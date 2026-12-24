@@ -533,7 +533,8 @@ import (
 // 5.141.0 reports the agent tokens that an account merge ends.
 // 5.142.0 reports visible email copies on timeline bursts and anchor messages.
 // 5.143.0 reports individual calls on the timeline.
-const APISchemaVersion = "5.143.0"
+// 5.146.0 adds timeline entry revisions and open target sizes.
+const APISchemaVersion = "5.146.0"
 
 // OpenAPIDocument builds the API schema from the same Huma route registration
 // used by the daemon. It binds no socket and needs no database.

@@ -5,6 +5,8 @@ import type { TimelineOpenArgs } from "./timelineOpenArgs";
 
 export interface TimelineOpen {
   args: TimelineOpenArgs;
+  messages?: number;
+  size_estimate?: number;
   tool: string;
   [key: string]: unknown;
 }

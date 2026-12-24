@@ -55,6 +55,7 @@ type TimelineBurst struct {
 	Outbound        int
 	MessageCount    int
 	AnchorMessageID int64
+	MessageIDs      string // counted message ids, ascending and comma-separated
 	Subject         string
 	Snippet         string
 	HiddenText      bool
@@ -200,7 +201,7 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			args = append(args, partArgs...)
 		}
 
-		// Size conversations over the full window on both sides of Around.
+		// Size conversations per day on both sides of Around.
 		// Copies share a timestamp, so discard whole groups outside the time
 		// bounds before ranking. Break ties by ID only after choosing a copy.
 		var bounds []string
@@ -264,7 +265,7 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 				WHERE ` + strings.Join(where, " AND ") + `
 			), sized AS (
 				SELECT eligible.*,
-				       COUNT(*) OVER (PARTITION BY source_id, conv_key) AS burst_size
+				       COUNT(*) OVER (PARTITION BY source_id, conv_key, local_date) AS burst_size
 				FROM eligible
 			), ranked AS (
 				SELECT source_id, conv_key, conv_id, local_date, channel, occurred_at, message_id,
@@ -292,7 +293,8 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			       SUM(CASE WHEN priority = 2 THEN 1 ELSE 0 END) AS outbound,
 			       COUNT(*) AS msg_count,
 			       MAX(copy_count) AS copies,
-			       MAX(CASE WHEN rn = 1 THEN message_id END) AS anchor_id
+			       MAX(CASE WHEN rn = 1 THEN message_id END) AS anchor_id,
+			       string_agg(CAST(message_id AS TEXT), ',' ORDER BY message_id) AS message_ids
 			FROM filtered
 			GROUP BY source_id, conv_key, conv_id, local_date
 			ORDER BY MAX(occurred_at) ` + order + `, MAX(CASE WHEN rn = 1 THEN message_id END) ` + order + `
@@ -309,7 +311,7 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			var firstAt, lastAt nullableTimestamp
 			if scanErr := rows.Scan(
 				&b.SourceID, &b.ConversationID, &b.LocalDate, &channel,
-				&firstAt, &lastAt, &b.Inbound, &b.Outbound, &b.MessageCount, &b.Copies, &b.AnchorMessageID,
+				&firstAt, &lastAt, &b.Inbound, &b.Outbound, &b.MessageCount, &b.Copies, &b.AnchorMessageID, &b.MessageIDs,
 			); scanErr != nil {
 				_ = rows.Close()
 				return fmt.Errorf("scan timeline burst: %w", scanErr)
@@ -939,4 +941,34 @@ func cmpBool(a, b bool) int {
 		return 1
 	}
 	return -1
+}
+
+// TimelineOpenSizesContext returns visible conversation counts and stored message size estimates.
+func (s *Store) TimelineOpenSizesContext(ctx context.Context, conversationIDs, messageIDs []int64) (counts map[int64]int64, sizes map[int64]int64, err error) {
+	counts, sizes = make(map[int64]int64), make(map[int64]int64)
+	scope, args := sourceScopeClause(ctx, "m.source_id")
+	err = s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
+		if err := queryInChunksContext(ctx, tx, conversationIDs, args, `SELECT m.conversation_id, COUNT(*)
+			FROM messages m WHERE `+LiveMessagesWhere("m", false)+scope+` AND `+LexicalMessageWhere("m", false)+`
+			AND m.conversation_id IN (%s) GROUP BY m.conversation_id`, func(rows *loggedRows) error {
+			var id, count int64
+			if err := rows.Scan(&id, &count); err != nil {
+				return err
+			}
+			counts[id] = count
+			return nil
+		}); err != nil {
+			return err
+		}
+		return queryInChunksContext(ctx, tx, messageIDs, args, `SELECT m.id, COALESCE(m.size_estimate, 0)
+			FROM messages m WHERE `+LiveMessagesWhere("m", false)+scope+` AND m.id IN (%s)`, func(rows *loggedRows) error {
+			var id, size int64
+			if err := rows.Scan(&id, &size); err != nil {
+				return err
+			}
+			sizes[id] = size
+			return nil
+		})
+	})
+	return counts, sizes, err
 }

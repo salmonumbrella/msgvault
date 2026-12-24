@@ -44,6 +44,8 @@ func TestMarkdownWithEntriesTracksExactLines(t *testing.T) {
 	}
 
 	text, entries := MarkdownWithEntries(tl)
+	tl.OpenLoops[0].Revision = "0123456789abcdef"
+	tl.OpenLoops[0].Open = []Open{{Tool: "list_messages", Messages: new(int64(3000))}}
 	assert.Equal(Markdown(tl), text)
 	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 	require.Len(entries, 3)

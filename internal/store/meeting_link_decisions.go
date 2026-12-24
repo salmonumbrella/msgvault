@@ -324,7 +324,7 @@ func (s *Store) DecideMeetingLinkContext(ctx context.Context, left, right Meetin
 			if err != nil {
 				return err
 			}
-			root, links := graph.reduce()
+			root, links, _ := graph.reduce()
 			for _, link := range links {
 				if root(link.a.ref()) == root(link.b.ref()) {
 					active = append(active, link)
@@ -391,7 +391,7 @@ func (s *Store) DecideMeetingLinkContext(ctx context.Context, left, right Meetin
 			}
 			conflict, found := meetingDecisionConflict(graph, ca, cb, state == "link", active)
 			if found {
-				root, _ := graph.reduce()
+				root, _, _ := graph.reduce()
 				for _, edge := range graph.candidates {
 					if edge.id != insertedID && edge.decision == "split" && ((root(edge.a.ref()) == root(conflict.a.ref()) && root(edge.b.ref()) == root(conflict.b.ref())) || (root(edge.b.ref()) == root(conflict.a.ref()) && root(edge.a.ref()) == root(conflict.b.ref()))) {
 						return fmt.Errorf("%w: %s %s", ErrMeetingLinkConflict, edge.a.ref(), edge.b.ref())

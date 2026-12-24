@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -122,6 +123,11 @@ func Build(ctx context.Context, src Sources, req Request) (*Timeline, error) {
 		}
 	default:
 		return nil, fmt.Errorf("%w: unsupported mode %q", ErrInvalidRequest, mode)
+	}
+	if req.Format != "markdown" {
+		if err := finishEntries(ctx, src, out); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
@@ -328,8 +334,12 @@ func buildDay(ctx context.Context, src Sources, req Request, loc *time.Location,
 		visibleOccDays := make([][]string, 0, len(occPage.Occurrences))
 		dayCounts := make(map[string]int, len(dates))
 		upcomingCount := 0
+		groups, err := src.Store.ResolveTimelineMeetingsContext(ctx, occPage.Occurrences)
+		if err != nil {
+			return err
+		}
 		for _, occ := range occPage.Occurrences {
-			if strings.EqualFold(occ.Status, "cancelled") || occ.DeletedFromSource {
+			if strings.EqualFold(occ.Status, "cancelled") || occ.DeletedFromSource || groups[occ.Ref].PreferredRef != occ.Ref {
 				continue
 			}
 			upcomingEligible := includeUpcoming && occurrenceEffectiveTime(occ, loc).After(now)
@@ -361,17 +371,12 @@ func buildDay(ctx context.Context, src Sources, req Request, loc *time.Location,
 		if err := maskCalendarOccurrences(ctx, src, visibleOccs); err != nil {
 			return err
 		}
-		linked, err := src.Store.ResolveTimelineMeetingsContext(ctx, visibleOccs)
-		if err != nil {
-			return err
-		}
-		for _, ids := range linked {
+		for i, occ := range visibleOccs {
+			ids := groups[occ.Ref].TranscriptIDs
 			for _, id := range ids {
 				linkedTranscripts[id] = true
 			}
-		}
-		for i, occ := range visibleOccs {
-			entry := meetingToEntry(occ, linked[occ.Ref], req.Scope)
+			entry := meetingToEntry(occ, ids, req.Scope)
 			if includeUpcoming && occurrenceEffectiveTime(occ, loc).After(now) && len(out.Upcoming) < maxUpcoming {
 				out.Upcoming = append(out.Upcoming, entry)
 			}
@@ -450,17 +455,11 @@ func buildDay(ctx context.Context, src Sources, req Request, loc *time.Location,
 			out.LoopsSkippedUnparseable = loopRes.SkippedUnparseable
 		}
 		for _, d := range dates {
-			notes, err := src.Store.ListDailyNoteEntriesContext(ctx, d, maxNotesPerDay+1, 0)
+			notes, err := dailyNoteEntries(ctx, src, d, loc, out)
 			if err != nil {
 				return err
 			}
-			if len(notes) > maxNotesPerDay {
-				out.Truncated = true
-				notes = notes[:maxNotesPerDay]
-			}
-			for _, n := range notes {
-				notesByDay[d] = append(notesByDay[d], noteToEntry(n, loc))
-			}
+			notesByDay[d] = notes
 		}
 	} else {
 		out.OmittedSections = append(out.OmittedSections, "open_loops", "notes")
@@ -475,6 +474,22 @@ func buildDay(ctx context.Context, src Sources, req Request, loc *time.Location,
 		out.Days = append(out.Days, Day{Date: d, Meetings: m, Bursts: b, Notes: n})
 	}
 	return nil
+}
+
+func dailyNoteEntries(ctx context.Context, src Sources, date string, loc *time.Location, out *Timeline) ([]Entry, error) {
+	notes, err := src.Store.ListDailyNoteEntriesContext(ctx, date, maxNotesPerDay+1, 0)
+	if err != nil {
+		return nil, err
+	}
+	if len(notes) > maxNotesPerDay {
+		out.Truncated = true
+		notes = notes[:maxNotesPerDay]
+	}
+	var entries []Entry
+	for _, n := range notes {
+		entries = append(entries, noteToEntry(n, loc))
+	}
+	return entries, nil
 }
 
 func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.Location, now time.Time, out *Timeline) error {
@@ -662,6 +677,7 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 
 	var anchorTime time.Time
 	var anchorEntry *Entry
+	var calendarAnchor *store.CalendarOccurrence
 	var anchorKind string
 	var anchorMsgID int64
 	switch ref.kind {
@@ -727,6 +743,10 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 		if err != nil {
 			return err
 		}
+		if occ, err = src.Store.LiveMeetingCopyContext(ctx, occ); err != nil {
+			return err
+		}
+		calendarAnchor = new(occ)
 		occSlice := []store.CalendarOccurrence{occ}
 		if err := maskCalendarOccurrences(ctx, src, occSlice); err != nil {
 			return err
@@ -738,7 +758,7 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 		}
 		anchorTime = occurrenceEffectiveTime(occ, loc)
 		anchorKind = "meeting"
-		e := meetingToEntry(occ, linked[occ.Ref], req.Scope)
+		e := meetingToEntry(occ, linked[occ.Ref].TranscriptIDs, req.Scope)
 		e.Anchor = true
 		anchorEntry = &e
 	case "date", "datetime":
@@ -833,12 +853,24 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 				return err
 			}
 			appendCalendarWarnings(out, occPage.Unexpandable)
+			candidates := occPage.Occurrences
+			if calendarAnchor != nil {
+				candidates = append(candidates, *calendarAnchor)
+			}
+			groups, err := src.Store.ResolveTimelineMeetingsContext(ctx, candidates)
+			if err != nil {
+				return err
+			}
+			var anchorCopy string
+			if calendarAnchor != nil {
+				anchorCopy = groups[calendarAnchor.Ref].PreferredRef
+			}
 			filtered := make([]store.CalendarOccurrence, 0, len(occPage.Occurrences))
 			for _, occ := range occPage.Occurrences {
 				if strings.EqualFold(occ.Status, "cancelled") || occ.DeletedFromSource {
 					continue
 				}
-				if anchorEntry != nil && anchorEntry.Kind == "meeting" && occ.Ref == anchorEntry.Ref {
+				if preferred := groups[occ.Ref].PreferredRef; preferred != occ.Ref || preferred == anchorCopy {
 					continue
 				}
 				filtered = append(filtered, occ)
@@ -867,17 +899,12 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 			if err := maskCalendarOccurrences(ctx, src, filtered); err != nil {
 				return err
 			}
-			linked, err := src.Store.ResolveTimelineMeetingsContext(ctx, filtered)
-			if err != nil {
-				return err
-			}
-			for _, ids := range linked {
+			for _, occ := range filtered {
+				ids := groups[occ.Ref].TranscriptIDs
 				for _, id := range ids {
 					linkedTranscripts[id] = true
 				}
-			}
-			for _, occ := range filtered {
-				meetingEntries = append(meetingEntries, meetingToEntry(occ, linked[occ.Ref], req.Scope))
+				meetingEntries = append(meetingEntries, meetingToEntry(occ, ids, req.Scope))
 			}
 		} else {
 			out.OmittedSections = append(out.OmittedSections, "meetings")
@@ -961,11 +988,24 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 		entries = append(entries, meetingEntries...)
 	}
 
-	slices.SortStableFunc(entries, func(a, b Entry) int {
-		if c := entryEffectiveTime(a, loc).Compare(entryEffectiveTime(b, loc)); c != 0 {
-			return c
+	if req.Scope.Owner {
+		dates := map[string]bool{cmp.Or(ref.date, anchorDate): true}
+		for _, e := range entries {
+			addEntryDates(dates, e, fromBound, toBound, loc)
 		}
-		return cmp.Compare(a.Ref, b.Ref)
+		for _, date := range slices.Sorted(maps.Keys(dates)) {
+			notes, err := dailyNoteEntries(ctx, src, date, loc, out)
+			if err != nil {
+				return err
+			}
+			entries = append(entries, notes...)
+		}
+	} else {
+		out.OmittedSections = append(out.OmittedSections, "notes")
+	}
+
+	slices.SortStableFunc(entries, func(a, b Entry) int {
+		return entryEffectiveTime(a, loc).Compare(entryEffectiveTime(b, loc))
 	})
 	out.History = entries
 	if len(entries) > 0 {
@@ -1030,6 +1070,7 @@ func burstToEntry(b store.TimelineBurst, scope Scope) Entry {
 		Ref:        ref,
 		AnchorRef:  fmt.Sprintf("msg:%d", b.AnchorMessageID),
 		Time:       b.LastAt,
+		messageIDs: b.MessageIDs,
 		Open:       filterOpenTargets(open, scope),
 		HiddenText: b.HiddenText,
 		Burst: &BurstEntry{
@@ -1390,7 +1431,27 @@ func occurrenceDatesInWindow(occ store.CalendarOccurrence, fromDate, toDate stri
 	return out
 }
 
-func sortedMapKeys(m map[int64]bool) []int64 {
+// addEntryDates adds e's local date to dates. A meeting that lasts into later
+// days also adds each of those days that falls in [fromDate, toDate].
+func addEntryDates(dates map[string]bool, e Entry, fromDate, toDate string, loc *time.Location) {
+	dates[EntryLocalDate(e, loc)] = true
+	m := e.Meeting
+	if m == nil {
+		return
+	}
+	occ := store.CalendarOccurrence{
+		Start:     m.Start,
+		End:       m.End,
+		AllDay:    m.AllDay,
+		StartDate: m.StartDate,
+		EndDate:   m.EndDate,
+	}
+	for _, date := range occurrenceDatesInWindow(occ, fromDate, toDate, loc) {
+		dates[date] = true
+	}
+}
+
+func sortedMapKeys[V any](m map[int64]V) []int64 {
 	if len(m) == 0 {
 		return nil
 	}

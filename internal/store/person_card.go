@@ -301,7 +301,7 @@ func (s *Store) coalescePersonMeetings(ctx context.Context, out []PersonMeetingS
 			truncated = true
 		}
 	}
-	root, _ := graph.reduce()
+	root, _, _ := graph.reduce()
 
 	merged := make([]PersonMeetingSummary, 0, len(out))
 	byRoot := make(map[string]int, len(out))

@@ -6,6 +6,7 @@ const text = (value: string): TimelineUntrustedText => ({ text: value });
 
 export const entries: TimelineEntry[] = [
   {
+    revision: '0123456789abcdef',
     kind: 'meeting',
     ref: 'evt:1@20261022T100000Z',
     anchor_ref: 'evt:1@20261022T100000Z',
@@ -24,6 +25,7 @@ export const entries: TimelineEntry[] = [
     ],
   },
   {
+    revision: '0123456789abcdef',
     kind: 'burst',
     ref: 'conv:3',
     anchor_ref: 'msg:13',
@@ -45,6 +47,7 @@ export const entries: TimelineEntry[] = [
     ],
   },
   {
+    revision: '0123456789abcdef',
     kind: 'message',
     ref: 'msg:14',
     anchor_ref: 'msg:14',
@@ -62,6 +65,7 @@ export const entries: TimelineEntry[] = [
     ],
   },
   {
+    revision: '0123456789abcdef',
     kind: 'loop',
     ref: 'conv:5',
     anchor_ref: 'msg:16',
@@ -79,6 +83,7 @@ export const entries: TimelineEntry[] = [
     ],
   },
   {
+    revision: '0123456789abcdef',
     kind: 'note',
     ref: 'note:17',
     anchor_ref: '2026-10-22',

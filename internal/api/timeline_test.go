@@ -352,6 +352,7 @@ func TestTimelineHTTPEndpoint(t *testing.T) {
 			ConversationID:  conv,
 			SourceID:        fx.src1ID,
 			SourceMessageID: "api-tl-otp",
+			SizeEstimate:    4096,
 			MessageType:     "email",
 			SentAt:          sql.NullTime{Time: day, Valid: true},
 			Subject:         sql.NullString{String: "Your verification code is 482913", Valid: true},
@@ -411,6 +412,16 @@ func TestTimelineHTTPEndpoint(t *testing.T) {
 			require.Equal(http.StatusOK, rec.Code, rec.Body.String())
 			assert.NotContains(rec.Body.String(), "482913", "path=%s", path)
 			assert.Contains(rec.Body.String(), "[verification content masked]", "path=%s", path)
+			if path == "/api/v1/timeline?date=2026-10-23" {
+				var tl timeline.Timeline
+				require.NoError(json.Unmarshal(rec.Body.Bytes(), &tl))
+				require.Len(tl.Days, 1)
+				require.Len(tl.Days[0].Bursts, 1)
+				targets := tl.Days[0].Bursts[0].Open
+				require.Len(targets, 1)
+				assert.Equal("get_message", targets[0].Tool)
+				assert.Equal(new(int64(4096)), targets[0].SizeEstimate)
+			}
 		}
 
 		_, revealSecret, _, err := fx.reg.Issue("with-verif", []agentgrant.Permission{

@@ -57,7 +57,10 @@ func TestMCPTimelineTool(t *testing.T) {
 	t.Run("json format returns timeline object", func(t *testing.T) {
 		require, assert := require.New(t), assert.New(t)
 		backend := &stubTimelineBackend{
-			result: &timeline.Timeline{Mode: timeline.ModeDay},
+			result: &timeline.Timeline{Mode: timeline.ModeDay, Upcoming: []timeline.Entry{{
+				Kind: "meeting", Ref: "evt:1", Revision: "0123456789abcdef",
+				Open: []timeline.Open{{Tool: "get_meeting_record", Args: map[string]any{"ref": "evt:1"}, Messages: new(int64(0))}, {Tool: "get_message", Args: map[string]any{"id": 42}, SizeEstimate: new(int64(42))}},
+			}}},
 		}
 		peer := newTask5RawStdioPeer(t, ServeOptions{
 			Engine:   &querytest.MockEngine{},
@@ -74,6 +77,16 @@ func TestMCPTimelineTool(t *testing.T) {
 		tl, ok := structured["timeline"].(map[string]any)
 		require.True(ok)
 		assert.Equal("day", tl["mode"])
+		entries, ok := tl["upcoming"].([]any)
+		require.True(ok)
+		require.Len(entries, 1)
+		entry, ok := entries[0].(map[string]any)
+		require.True(ok)
+		assert.Equal("0123456789abcdef", entry["revision"])
+		assert.Equal([]any{
+			map[string]any{"tool": "get_meeting_record", "args": map[string]any{"ref": "evt:1"}, "messages": float64(0)},
+			map[string]any{"tool": "get_message", "args": map[string]any{"id": float64(42)}, "size_estimate": float64(42)},
+		}, entry["open"])
 	})
 
 	t.Run("ambiguous reference returns structured tool error", func(t *testing.T) {

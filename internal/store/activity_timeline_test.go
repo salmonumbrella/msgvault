@@ -785,13 +785,15 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 				}
 			}
 			if tc.name == "observed and received" {
-				// Including the earlier day makes the second conversation fuller.
+				// Including the earlier day must not change today's winning copy.
+				require.Len(t, page.Bursts, 1)
+				winner := page.Bursts[0].AnchorMessageID
 				page, err := f.Store.ListTimelineBurstsContext(ctx, store.TimelineBurstQuery{Limit: 2})
 				require.NoError(t, err)
 				assert.False(t, page.Truncated)
 				require.Len(t, page.Bursts, 2)
 				assert.Equal(t, secondIDs['e'], page.Bursts[0].AnchorMessageID)
-				assert.Equal(t, secondIDs['a'], page.Bursts[1].AnchorMessageID)
+				assert.Equal(t, winner, page.Bursts[1].AnchorMessageID)
 			}
 		})
 	}

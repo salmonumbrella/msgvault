@@ -355,7 +355,7 @@ func (s *Store) suggestMeetingLinksContext(ctx context.Context, ref MeetingLinkR
 		if err != nil {
 			return page, err
 		}
-		root, links := graph.reduce()
+		root, links, _ := graph.reduce()
 		if root(a.ref()) == root(b.ref()) {
 			continue
 		}
