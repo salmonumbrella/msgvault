@@ -994,7 +994,7 @@ progress. There is no dedicated cancellation endpoint for these jobs.
 
 ### Filter text conversations
 
-On `main` (API 5.133.0), `GET /api/v1/text/conversations` accepts one
+On `main` (API 5.136.0), `GET /api/v1/text/conversations` accepts one
 `inbox_state` (`inbox`, `outside`, `unknown`) and one `read_state` (`read`,
 `unread`, `unknown`). Both filters apply before pagination. For example,
 `?source_type=beeper&inbox_state=inbox&read_state=unread` selects unarchived
@@ -1386,6 +1386,7 @@ Before running, generation checks for these conditions:
 
 | Status | Code | Meaning |
 |---|---|---|
+| `409` | `person_brief_consent_required` | Run `msgvault person provider consent` to review the provider disclosure, then rerun it with `--yes` to grant consent; if you changed the provider since the daemon started, also run `msgvault daemon restart` |
 | `409` | `person_brief_not_enrolled` | Enroll the person first |
 | `409` | `person_brief_lane_disabled` | `[people.sweep.brief] enabled` is `false` |
 | `409` | `person_brief_policy_refused` | The provider profile does not allow sensitive content |
