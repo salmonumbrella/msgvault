@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -502,10 +503,36 @@ func TestICalendarAttendeeEmailSearch(t *testing.T) {
 	assert.EqualValues(t, 1, total)
 }
 
+func TestICalendarCustomizedZone(t *testing.T) {
+	st := newRFC822IDBackfillBackendStore(t)
+	raw, err := os.ReadFile("../calevent/testdata/outlook.ics")
+	require.NoError(t, err)
+	text := strings.NewReplacer(
+		"TZID:Eastern Standard Time", `TZID:Head Office\, East`,
+		"Eastern Standard Time", "Head Office, East",
+		"20270706", "20271026",
+		"RDATE;", "RRULE:FREQ=WEEKLY;COUNT=3\r\nEXDATE;",
+		"20270707", "20271102",
+		"END:VCALENDAR", "BEGIN:VEVENT\r\nUID:second@example.test\r\nDTSTAMP:20270701T120000Z\r\n"+
+			"DTSTART;TZID=\"Head Office, East\":20271103T090000\r\nEND:VEVENT\r\nEND:VCALENDAR",
+	).Replace(string(raw))
+	_, err = importICalendarForTest(t, st, icsSource(t, st), []byte(text))
+	require.NoError(t, err)
+	from := time.Date(2027, 10, 26, 0, 0, 0, 0, time.UTC)
+	page, err := st.ListCalendarOccurrencesContext(t.Context(), from, from.AddDate(0, 0, 21))
+	require.NoError(t, err)
+	require.Empty(t, page.Unexpandable)
+	require.Len(t, page.Occurrences, 3)
+	// November 2 is excluded. The second meeting falls between weekly occurrences.
+	for i, want := range []string{"2027-10-26T13:00:00Z", "2027-11-03T13:00:00Z", "2027-11-09T14:00:00Z"} {
+		assert.Equal(t, want, page.Occurrences[i].Start.UTC().Format(time.RFC3339))
+	}
+}
+
 func TestICalendarRejectsInvalidZoneAtomically(t *testing.T) {
 	st := newRFC822IDBackfillBackendStore(t)
 	source := icsSource(t, st)
-	raw := []byte("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\nBEGIN:VTIMEZONE\r\nTZID:Custom/Test\r\nBEGIN:STANDARD\r\nDTSTART:20270101T000000\r\nTZOFFSETFROM:-0500\r\nTZOFFSETTO:-0500\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:sibling@example.com\r\nDTSTAMP:20260701T120000Z\r\nDTSTART:20270706T090000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:old@example.com\r\nDTSTAMP:20260701T120000Z\r\nDTSTART;TZID=Custom/Test:20260706T090000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+	raw := []byte("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\nBEGIN:VTIMEZONE\r\nTZID:Custom/Test\r\nBEGIN:STANDARD\r\nDTSTART:20270101T000000\r\nTZOFFSETFROM:-0400\r\nTZOFFSETTO:-0500\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:sibling@example.com\r\nDTSTAMP:20260701T120000Z\r\nDTSTART:20270706T090000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:old@example.com\r\nDTSTAMP:20260701T120000Z\r\nDTSTART;TZID=Custom/Test:20260706T090000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
 	_, err := importICalendarForTest(t, st, source, raw)
 	require.ErrorContains(t, err, "Custom/Test")
 	var count int

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -388,16 +389,25 @@ func TestEmailRederivationRetriesPostCommitInvite(t *testing.T) {
 func TestEmailRederivationExtractsMissingInvites(t *testing.T) {
 	assertions, requirements := assert.New(t), require.New(t)
 	st, src, id := archiveEmailSource(t, "gmail", "Invitation")
-	raw := []byte("From: organizer@example.com\r\nContent-Type: multipart/alternative; boundary=invite\r\n\r\n--invite\r\nContent-Type: text/plain\r\n\r\nInvitation\r\n--invite\r\nContent-Type: text/calendar\r\n\r\nBEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:backfill@example.org\r\nDTSTART:20270302\r\nSUMMARY:Archived invite\r\nORGANIZER:mailto:organizer@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n--invite--\r\n")
-	// Represent retained MIME written when bare dates were ignored.
-	_, err := st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE message_raw SET raw_data=?, compression=NULL WHERE message_id=?`), raw, id)
+	calendar, err := os.ReadFile("../calevent/testdata/customized-no-dst.ics")
 	requirements.NoError(err)
-	requirements.NoError(st.MarkMigrationApplied(LedgerKey(src.SourceType, src.Identifier, "email-v4")))
+	invite := strings.NewReplacer(
+		"BEGIN:VTIMEZONE", "METHOD:REQUEST\nBEGIN:VTIMEZONE",
+		"END:VEVENT", "ORGANIZER:mailto:organizer@example.com\nEND:VEVENT",
+	).Replace(strings.ReplaceAll(string(calendar), "\r\n", "\n"))
+	raw := []byte("From: organizer@example.com\r\nContent-Type: multipart/alternative; boundary=invite\r\n\r\n" +
+		"--invite\r\nContent-Type: text/plain\r\n\r\nInvitation\r\n--invite\r\nContent-Type: text/calendar\r\n\r\n" +
+		strings.ReplaceAll(invite, "\n", "\r\n") + "\r\n--invite--\r\n")
+	// Seed retained MIME directly because email-v6 could not resolve the file-defined zone.
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE message_raw SET raw_data=?, compression=NULL WHERE message_id=?`), raw, id)
+	requirements.NoError(err)
+	requirements.NoError(st.MarkMigrationApplied(LedgerKey(src.SourceType, src.Identifier, "email-v6")))
 	sum, _, err := RunIfStale(t.Context(), st, src.SourceType, src.Identifier, src.ID, nil)
 	requirements.NoError(err)
 	assertions.Zero(sum.Errors)
-	from := time.Date(2027, 3, 2, 0, 0, 0, 0, time.UTC)
+	from := time.Date(2026, 7, 15, 0, 0, 0, 0, time.UTC)
 	page, err := st.ListCalendarOccurrencesContext(t.Context(), from, from.AddDate(0, 0, 1))
 	requirements.NoError(err)
 	requirements.Len(page.Occurrences, 1)
+	assertions.Equal("2026-07-15T04:30:00Z", page.Occurrences[0].Start.UTC().Format(time.RFC3339))
 }
