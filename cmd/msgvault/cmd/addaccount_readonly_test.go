@@ -640,6 +640,8 @@ func TestAddAccount_AuthenticatedPreflightRegistersWiderGrant(t *testing.T) {
 	assert.Contains(out, "already authorized")
 	assert.Contains(out, "returned Gmail write access")
 	assert.NotContains(out, "Starting browser authorization")
+	assert.Contains(out, "If you signed in here but sync on a remote server, upload the token to it first:\n"+
+		"    msgvault export-token "+scopeEscalationAccount+"\nNext step:\n    msgvault sync-full "+scopeEscalationAccount+"\n")
 }
 
 func TestAddAccount_AuthenticatedPreflightRejectsCalendarOnlyToken(t *testing.T) {

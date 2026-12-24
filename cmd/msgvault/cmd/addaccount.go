@@ -646,6 +646,8 @@ func runAddAccountLocal(cmd *cobra.Command, args []string) error {
 		if err := printMailAccountResult(cmd, source.ID, source.Identifier); err != nil {
 			return err
 		}
+		fmt.Println("If you signed in here but sync on a remote server, upload the token to it first:")
+		oauth.PrintHeadlessCommand(os.Stdout, oauth.HeadlessSyncArgs("export-token", email)...)
 		fmt.Println("Next step:")
 		oauth.PrintHeadlessCommand(os.Stdout, oauth.HeadlessSyncArgs("sync-full", email)...)
 		return nil
@@ -706,6 +708,8 @@ func runAddAccountLocal(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	fmt.Printf("\nAccount %s authorized successfully!\n", email)
+	fmt.Println("If you signed in here but sync on a remote server, upload the token to it first:")
+	oauth.PrintHeadlessCommand(os.Stdout, oauth.HeadlessSyncArgs("export-token", email)...)
 	fmt.Println("You can now run:")
 	oauth.PrintHeadlessCommand(os.Stdout, oauth.HeadlessSyncArgs("sync-full", email)...)
 
