@@ -2896,6 +2896,12 @@ func (a *storeAPIAdapter) GetMessagesSummariesByIDsContext(
 	return a.store.GetMessagesSummariesByIDsContext(ctx, ids)
 }
 
+func (a *storeAPIAdapter) GetArchivedMessagesSummariesByIDsContext(
+	ctx context.Context, ids []int64,
+) ([]api.APIMessage, error) {
+	return a.store.GetArchivedMessagesSummariesByIDsContext(ctx, ids)
+}
+
 func (a *storeAPIAdapter) GetFileMetadata(ctx context.Context, id int64) (*store.FileMetadata, error) {
 	return a.store.GetFileMetadata(ctx, id)
 }

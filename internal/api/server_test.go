@@ -477,6 +477,10 @@ func (m *mockStore) GetMessagesSummariesByIDsContext(_ context.Context, ids []in
 	return m.GetMessagesSummariesByIDs(ids)
 }
 
+func (m *mockStore) GetArchivedMessagesSummariesByIDsContext(ctx context.Context, ids []int64) ([]APIMessage, error) {
+	return m.GetMessagesSummariesByIDsContext(ctx, ids)
+}
+
 func (m *mockStore) SearchMessages(query string, offset, limit int) ([]APIMessage, int64, error) {
 	m.searchMessagesCalls.Add(1)
 	return m.messages, m.total, nil

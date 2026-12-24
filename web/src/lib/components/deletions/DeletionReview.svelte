@@ -14,6 +14,7 @@
   import { preflightReasonLabel } from '../../explore/labels';
   import { formatBytes, formatDateTime } from '../../util/format';
   import Dialog from '../common/Dialog.svelte';
+  import DeletionSummary from './DeletionSummary.svelte';
 
   let {
     client,
@@ -57,29 +58,21 @@
       review = data;
     } catch (cause) {
       error = cause instanceof Error ? cause.message : "Can't check this selection.";
-    } finally {
-      pending = false;
     }
-  }
-
-  async function dryRun(): Promise<void> {
-    if (!review || pending) return;
-    pending = true;
-    error = '';
-    preview = undefined;
-    try {
-      const { data, error: responseError } = await generatedStageDeletion(
-        { selection, operation_token: review.operation_token, dry_run: true },
-        requestClient,
-      );
-      if (!data) throw new Error(messageFor(responseError, "Can't run the preview."));
-      if (controller.signal.aborted) return;
-      preview = data;
-    } catch (cause) {
-      error = cause instanceof Error ? cause.message : "Can't run the preview.";
-    } finally {
-      pending = false;
+    if (review && !blocked) {
+      try {
+        const { data, error: responseError } = await generatedStageDeletion(
+          { selection, operation_token: review.operation_token, dry_run: true },
+          requestClient,
+        );
+        if (!data) throw new Error(messageFor(responseError, "Can't run the preview."));
+        if (controller.signal.aborted) return;
+        preview = data;
+      } catch (cause) {
+        error = cause instanceof Error ? cause.message : "Can't run the preview.";
+      }
     }
+    pending = false;
   }
 
   // The reviewed operation token binds staging to this selection.
@@ -87,7 +80,6 @@
     if (!review || pending) return;
     pending = staging = true;
     error = '';
-    preview = undefined;
     try {
       const {
         data,
@@ -107,6 +99,7 @@
       result = data;
       onStaged(data.id);
     } catch (cause) {
+      preview = undefined;
       error = cause instanceof Error ? cause.message : "Can't stage these messages.";
     } finally {
       pending = staging = false;
@@ -117,7 +110,7 @@
     const staged = value.message_count;
     const skipped = value.skipped_count ?? Math.max((value.matched_count ?? staged) - staged, 0);
     const matched = value.matched_count ?? staged + skipped;
-    return `${value.dry_run ? 'Dry run' : 'Staged'}: Matched: ${matched.toLocaleString()} · Staged: ${staged.toLocaleString()} · Skipped: ${skipped.toLocaleString()}${value.account ? ` in ${value.account}` : ''}`;
+    return `Staged: Matched: ${matched.toLocaleString()} · Staged: ${staged.toLocaleString()} · Skipped: ${skipped.toLocaleString()}${value.account ? ` in ${value.account}` : ''}`;
   }
 
   function messageFor(value: unknown, fallback: string): string {
@@ -134,7 +127,7 @@
     cancellable={!result}
     cancelDisabled={staging}
     primaryLabel={result ? 'Done' : `Stage ${deletable.toLocaleString()} ${noun(deletable)}`}
-    primaryDisabled={!result && (pending || !review || deletable === 0 || Boolean(blocked))}
+    primaryDisabled={!result && (pending || !preview)}
     onprimary={() => result ? onclose() : void stage()}
   >
     {#if result}
@@ -143,12 +136,11 @@
       <p>Run <code>msgvault delete-staged</code> separately to delete these messages from the source.</p>
     {:else}
     <p>Stage eligible Gmail and Microsoft mail. The archive stays intact. Run <code>msgvault delete-staged</code> separately to execute deletion.</p>
-    <Button label="Dry run" disabled={pending || !review || deletable === 0 || Boolean(blocked)} onclick={() => void dryRun()} />
     {#if pending && !review}
       <p class="muted" role="status">Checking…</p>
     {:else if review}
       <div class="counts" role="status">
-        <strong>{review.count.toLocaleString()} {noun(review.count)} matched · {formatBytes(review.estimated_bytes)}</strong>
+        <strong>{review.count.toLocaleString()} {noun(review.count)} matched{blocked ? ` · ${formatBytes(review.estimated_bytes)}` : ''}</strong>
         <span>{deletable.toLocaleString()} eligible · {skipped.toLocaleString()} skipped</span>
         {#if selection.mode === 'all_matching' && selection.exclusions?.length}<span>After {selection.exclusions.length.toLocaleString()} {selection.exclusions.length === 1 ? 'exclusion' : 'exclusions'}.</span>{/if}
         <span>Review expires <time datetime={review.expires_at}>{formatDateTime(review.expires_at, 'long')}</time></span>
@@ -160,9 +152,10 @@
           {/if}
         {/if}
         {#if preview}
-          <span class="muted">
-            {resultSummary(preview)}
-          </span>
+          <span class="muted">{preview.account}</span>
+          {#if preview.summary}<DeletionSummary summary={preview.summary} />{/if}
+        {:else if pending}
+          <span class="muted">Checking…</span>
         {/if}
       </div>
     {/if}

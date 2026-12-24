@@ -189,6 +189,25 @@ func cliDeletionExecutionToGenerated(execution *deletion.Execution) *generated.E
 	}
 }
 
+// DeletionSummaryFromGenerated converts a staging response for terminal display.
+func DeletionSummaryFromGenerated(summary *generated.Summary) *deletion.Summary {
+	if summary == nil {
+		return nil
+	}
+	result := &deletion.Summary{
+		Accounts:       append([]string(nil), summary.Accounts...),
+		SampleSubjects: append([]string(nil), summary.SampleSubjects...),
+		MessageCount:   int(summary.MessageCount),
+		TotalSizeBytes: summary.TotalSizeBytes,
+		TopSenders:     make([]deletion.SenderCount, len(summary.TopSenders)),
+	}
+	copy(result.DateRange[:], summary.DateRange)
+	for i, sender := range summary.TopSenders {
+		result.TopSenders[i] = deletion.SenderCount{Sender: sender.Sender, Count: int(sender.Count)}
+	}
+	return result
+}
+
 func cliDeletionSummaryToGenerated(summary *deletion.Summary) *generated.Summary {
 	if summary == nil {
 		return nil
@@ -202,6 +221,7 @@ func cliDeletionSummaryToGenerated(summary *deletion.Summary) *generated.Summary
 	}
 	return &generated.Summary{
 		Accounts:       append([]string(nil), summary.Accounts...),
+		SampleSubjects: append([]string(nil), summary.SampleSubjects...),
 		DateRange:      []string{summary.DateRange[0], summary.DateRange[1]},
 		MessageCount:   int64(summary.MessageCount),
 		TopSenders:     topSenders,

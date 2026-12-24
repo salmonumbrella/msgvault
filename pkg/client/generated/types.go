@@ -17988,6 +17988,7 @@ type StageDeletionResponse struct {
 	SkippedCount   *int64           `json:"skipped_count,omitempty"`
 	Source         *SourceReference `json:"source,omitempty"`
 	Status         *string          `json:"status,omitzero"`
+	Summary        *Summary         `json:"summary,omitempty"`
 }
 
 func (s StageDeletionResponse) Validate() error {
@@ -17996,6 +17997,13 @@ func (s StageDeletionResponse) Validate() error {
 		if v, ok := any(s.Source).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Source", err)
+			}
+		}
+	}
+	if s.Summary != nil {
+		if v, ok := any(s.Summary).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Summary", err)
 			}
 		}
 	}
@@ -18222,6 +18230,7 @@ type Summary struct {
 	Accounts       []string      `json:"accounts" validate:"required"`
 	DateRange      []string      `json:"date_range" validate:"required"`
 	MessageCount   int64         `json:"message_count"`
+	SampleSubjects []string      `json:"sample_subjects,omitempty"`
 	TopSenders     []SenderCount `json:"top_senders" validate:"required"`
 	TotalSizeBytes int64         `json:"total_size_bytes"`
 }

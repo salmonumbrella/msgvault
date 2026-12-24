@@ -383,13 +383,16 @@ func TestManifest_FormatSummary(t *testing.T) {
 			name: "basic summary",
 			setupManifest: func(t *testing.T) *Manifest {
 				t.Helper()
-				return BuildManifest(t, "format test", "id1", "id2", "id3").
+				m := BuildManifest(t, "format test", "id1", "id2", "id3").
 					WithSummary(3, 5*1024*1024, [2]string{"2024-01-01", "2024-01-31"}, []SenderCount{
-						{Sender: "alice@example.com", Count: 2},
+						{Sender: "\x1b[31malice@example.com", Count: 2},
 						{Sender: "bob@example.com", Count: 1},
 					}).Build()
+				m.Summary.SampleSubjects = []string{"\x1b[31mReceipt", "Newsletter"}
+				return m
 			},
-			wantContains: []string{"pending", "Messages: 3", "5.00 MB", "2024-01-01", "alice@example.com"},
+			wantNotContains: []string{"\x1b"},
+			wantContains:    []string{"pending", "Messages: 3", "5.00 MB", "2024-01-01", "alice@example.com", "Sample Subjects:", "Receipt\n  Newsletter"},
 		},
 		{
 			name: "with execution",
@@ -408,7 +411,7 @@ func TestManifest_FormatSummary(t *testing.T) {
 				return BuildManifest(t, "empty date test", "id1").
 					WithSummary(1, 1024, [2]string{"", ""}, nil).Build()
 			},
-			wantNotContains: []string{"Date Range:"},
+			wantNotContains: []string{"Date Range:", "Sample Subjects:"},
 		},
 		{
 			name: "nil summary",

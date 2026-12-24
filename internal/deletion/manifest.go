@@ -20,6 +20,7 @@ import (
 	"github.com/gofrs/flock"
 	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/msgvault/internal/fileutil"
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 // Digest returns the canonical SHA-256 fingerprint of the complete serialized
@@ -78,6 +79,7 @@ type Summary struct {
 	DateRange      [2]string     `json:"date_range"` // [earliest, latest]
 	Accounts       []string      `json:"accounts"`
 	TopSenders     []SenderCount `json:"top_senders"`
+	SampleSubjects []string      `json:"sample_subjects,omitempty"`
 }
 
 // SenderCount represents a sender and their message count.
@@ -290,19 +292,7 @@ func (m *Manifest) FormatSummary() string {
 	fmt.Fprintf(&sb, "Messages: %d\n", len(m.GmailIDs))
 
 	if m.Summary != nil {
-		fmt.Fprintf(&sb, "Total Size: %.2f MB\n", float64(m.Summary.TotalSizeBytes)/(1024*1024))
-		if len(m.Summary.DateRange) == 2 && m.Summary.DateRange[0] != "" {
-			fmt.Fprintf(&sb, "Date Range: %s to %s\n", m.Summary.DateRange[0], m.Summary.DateRange[1])
-		}
-		if len(m.Summary.TopSenders) > 0 {
-			fmt.Fprintf(&sb, "\nTop Senders:\n")
-			for i, s := range m.Summary.TopSenders {
-				if i >= 10 {
-					break
-				}
-				fmt.Fprintf(&sb, "  %s: %d messages\n", s.Sender, s.Count)
-			}
-		}
+		sb.WriteString(m.Summary.Format())
 	}
 
 	if m.Execution != nil {
@@ -315,6 +305,31 @@ func (m *Manifest) FormatSummary() string {
 		}
 	}
 
+	return sb.String()
+}
+
+// Format describes the size, date range, top senders and sample subjects in a batch.
+func (summary *Summary) Format() string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Total Size: %.2f MB\n", float64(summary.TotalSizeBytes)/(1024*1024))
+	if summary.DateRange[0] != "" {
+		fmt.Fprintf(&sb, "Date Range: %s to %s\n", summary.DateRange[0], summary.DateRange[1])
+	}
+	if len(summary.TopSenders) > 0 {
+		fmt.Fprintf(&sb, "\nTop Senders:\n")
+		for i, s := range summary.TopSenders {
+			if i >= 10 {
+				break
+			}
+			fmt.Fprintf(&sb, "  %s: %d messages\n", textutil.SanitizeTerminal(s.Sender), s.Count)
+		}
+	}
+	if len(summary.SampleSubjects) > 0 {
+		sb.WriteString("\nSample Subjects:\n")
+		for _, subject := range summary.SampleSubjects {
+			fmt.Fprintf(&sb, "  %s\n", textutil.SanitizeTerminal(subject))
+		}
+	}
 	return sb.String()
 }
 

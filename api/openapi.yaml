@@ -18131,6 +18131,8 @@ components:
           $ref: "#/components/schemas/SourceReference"
         status:
           type: string
+        summary:
+          $ref: "#/components/schemas/Summary"
       required:
         - dry_run
         - message_count
@@ -18362,6 +18364,10 @@ components:
         message_count:
           format: int64
           type: integer
+        sample_subjects:
+          items:
+            type: string
+          type: array
         top_senders:
           items:
             $ref: "#/components/schemas/SenderCount"
@@ -19937,7 +19943,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.138.0
+  version: 5.139.0
 openapi: 3.1.0
 paths:
   /api/ping:

@@ -11,6 +11,7 @@ export interface Summary {
    */
   date_range: string[];
   message_count: number;
+  sample_subjects?: string[];
   top_senders: SenderCount[];
   total_size_bytes: number;
 }

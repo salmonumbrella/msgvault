@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -14,6 +15,7 @@ import (
 
 	"go.kenn.io/msgvault/internal/deletion"
 	"go.kenn.io/msgvault/internal/query"
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 // stageDeletionSampleSize caps the dry-run Gmail-ID preview.
@@ -104,6 +106,7 @@ type StageDeletionRequest struct {
 // MessageCount is the staged subset. MatchedCount and SkippedCount are
 // reported for reviewed selections and explicit ID lists.
 type StageDeletionResponse struct {
+	Summary        *deletion.Summary         `json:"summary,omitzero" nullable:"false"`
 	DryRun         bool                      `json:"dry_run"`
 	MessageCount   int                       `json:"message_count"`
 	MatchedCount   int                       `json:"matched_count,omitzero"`
@@ -229,6 +232,11 @@ func (s *Server) handleStageDeletion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	account := source.Identifier
+	summary, httpErr := s.deletionSummary(r.Context(), targets, account)
+	if httpErr != nil {
+		writeAPIHTTPError(w, httpErr)
+		return
+	}
 	gmailIDs := deletion.SourceMessageIDs(targets)
 
 	if req.DryRun {
@@ -237,6 +245,7 @@ func (s *Server) handleStageDeletion(w http.ResponseWriter, r *http.Request) {
 			sample = sample[:stageDeletionSampleSize]
 		}
 		writeJSON(w, http.StatusOK, StageDeletionResponse{
+			Summary:        summary,
 			DryRun:         true,
 			MessageCount:   len(gmailIDs),
 			MatchedCount:   matched,
@@ -253,6 +262,7 @@ func (s *Server) handleStageDeletion(w http.ResponseWriter, r *http.Request) {
 		description = "staged via API"
 	}
 	manifest := deletion.NewManifestForSource(description, gmailIDs, *source)
+	manifest.Summary = summary
 	manifest.CreatedBy = "api"
 	manifest.Filters = manifestFiltersFromRequest(req.Filter)
 	// delete-staged selects the mailbox to execute against from
@@ -290,6 +300,7 @@ func (s *Server) handleStageDeletion(w http.ResponseWriter, r *http.Request) {
 		claim.commit()
 	}
 	writeJSON(w, http.StatusCreated, StageDeletionResponse{
+		Summary:      summary,
 		MessageCount: len(gmailIDs),
 		MatchedCount: matched,
 		SkippedCount: max(matched-len(gmailIDs), 0),
@@ -298,6 +309,64 @@ func (s *Server) handleStageDeletion(w http.ResponseWriter, r *http.Request) {
 		Status:       string(manifest.Status),
 		Source:       source,
 	})
+}
+
+func (s *Server) deletionSummary(ctx context.Context, targets []query.DeletionTarget, account string) (*deletion.Summary, *apiHTTPError) {
+	store, ok := s.store.(CtxMessageStore)
+	if !ok {
+		return nil, newAPIHTTPError(http.StatusInternalServerError, "internal_error", "Archive summary reader unavailable")
+	}
+	summary := &deletion.Summary{MessageCount: len(targets), Accounts: []string{account}}
+	counts := make(map[string]int)
+	var first, last time.Time
+	// The archive reader binds one SQL parameter per ID.
+	for chunk := range slices.Chunk(targets, 500) {
+		ids := make([]int64, len(chunk))
+		for i, target := range chunk {
+			ids[i] = target.MessageID
+		}
+		messages, err := store.GetArchivedMessagesSummariesByIDsContext(ctx, ids)
+		if err != nil {
+			return nil, newAPIHTTPError(http.StatusInternalServerError, "internal_error", "Failed to read deletion summary")
+		}
+		if len(messages) != len(ids) {
+			return nil, newAPIHTTPError(http.StatusConflict, "selection_changed", "Some messages changed while they were being read; try again")
+		}
+		for _, msg := range messages {
+			summary.TotalSizeBytes += msg.SizeEstimate
+			subject := textutil.SanitizeUTF8(msg.Subject)
+			if len(summary.SampleSubjects) < 3 && strings.TrimSpace(subject) != "" && !slices.Contains(summary.SampleSubjects, subject) {
+				summary.SampleSubjects = append(summary.SampleSubjects, subject)
+			}
+			if sender := textutil.SanitizeUTF8(msg.FromEmail); sender != "" {
+				counts[sender]++
+			}
+			if msg.SentAt.IsZero() {
+				continue
+			}
+			if first.IsZero() || msg.SentAt.Before(first) {
+				first = msg.SentAt
+			}
+			if last.IsZero() || msg.SentAt.After(last) {
+				last = msg.SentAt
+			}
+		}
+	}
+	if !first.IsZero() {
+		summary.DateRange = [2]string{first.UTC().Format(time.DateOnly), last.UTC().Format(time.DateOnly)}
+	}
+	senders := make([]deletion.SenderCount, 0, len(counts))
+	for sender, count := range counts {
+		senders = append(senders, deletion.SenderCount{Sender: sender, Count: count})
+	}
+	slices.SortFunc(senders, func(a, b deletion.SenderCount) int {
+		if n := cmp.Compare(b.Count, a.Count); n != 0 {
+			return n
+		}
+		return strings.Compare(a.Sender, b.Sender)
+	})
+	summary.TopSenders = senders[:min(10, len(senders))]
+	return summary, nil
 }
 
 func sourceReferenceForTargets(targets []query.DeletionTarget) (*deletion.SourceReference, *apiHTTPError) {

@@ -279,19 +279,24 @@ func writeStageDeleteOutcome(w io.Writer, result *generated.StageDeletionRespons
 		if _, err := fmt.Fprintf(w, "Dry run: %d message(s) would be staged; no deletion batch was created.\n", result.MessageCount); err != nil {
 			return fmt.Errorf("write dry-run summary: %w", err)
 		}
-		if err := writeStageDeleteSkipped(w, result); err != nil {
-			return err
+	} else {
+		if result.ID == nil || strings.TrimSpace(*result.ID) == "" {
+			return errors.New("stage deletion response did not include a batch ID")
 		}
-		return nil
-	}
-	if result.ID == nil || strings.TrimSpace(*result.ID) == "" {
-		return errors.New("stage deletion response did not include a batch ID")
-	}
-	if _, err := fmt.Fprintf(w, "Staged %d message(s) for deletion in batch %s.\n", result.MessageCount, *result.ID); err != nil {
-		return fmt.Errorf("write staging summary: %w", err)
+		if _, err := fmt.Fprintf(w, "Staged %d message(s) for deletion in batch %s.\n", result.MessageCount, *result.ID); err != nil {
+			return fmt.Errorf("write staging summary: %w", err)
+		}
 	}
 	if err := writeStageDeleteSkipped(w, result); err != nil {
 		return err
+	}
+	if summary := daemonclient.DeletionSummaryFromGenerated(result.Summary); summary != nil {
+		if _, err := io.WriteString(w, summary.Format()); err != nil {
+			return fmt.Errorf("write deletion summary: %w", err)
+		}
+	}
+	if result.DryRun {
+		return nil
 	}
 	if _, err := fmt.Fprintf(w, "Review with 'msgvault show-deletion %s', then execute with 'msgvault delete-staged %s'.\n", *result.ID, *result.ID); err != nil {
 		return fmt.Errorf("write staging summary: %w", err)

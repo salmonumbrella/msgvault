@@ -163,10 +163,17 @@ test('archive management workspaces preserve reviewed authority and daemon job b
     rows: [row], total_count: 1, cache_revision: 'cache-management', search_provenance: {}
   } }));
   const batch = deletionBatch('batch-1', 'pending', 1);
+  const stageResponse = {
+    message_count: 1, matched_count: 1, account: 'archive@example.com', summary: {
+      message_count: 1, total_size_bytes: 20, date_range: ['2026-07-19', '2026-07-19'], accounts: ['archive@example.com'],
+      top_senders: [{ sender: 'sender@example.com', count: 1 }], sample_subjects: ['Reviewed message']
+    }
+  };
   await page.route('**/api/v1/deletions', route => {
     if (route.request().method() === 'POST') {
+      if (route.request().postDataJSON().dry_run) return route.fulfill({ json: { ...stageResponse, dry_run: true } });
       staged = true;
-      return route.fulfill({ status: 201, json: { id: 'batch-1', message_count: 1 } });
+      return route.fulfill({ status: 201, json: { ...stageResponse, dry_run: false, id: 'batch-1', status: 'pending' } });
     }
     return route.fulfill({ json: { manifests: staged ? [batch] : [] } });
   });

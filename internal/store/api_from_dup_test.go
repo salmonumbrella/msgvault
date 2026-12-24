@@ -149,4 +149,11 @@ func TestStoreAPI_MultipleFromRows_NoDuplication(t *testing.T) {
 		assert.Equal(t, 1, countOccurrences(msgs, dupID),
 			"multi-from message must appear exactly once in summaries")
 	})
+
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind("UPDATE messages SET size_estimate = NULL WHERE id = ?"), dupID)
+	require.NoError(err)
+	msgs, err := st.GetMessagesSummariesByIDs([]int64{dupID})
+	require.NoError(err)
+	require.Len(msgs, 1)
+	assert.Zero(t, msgs[0].SizeEstimate)
 }

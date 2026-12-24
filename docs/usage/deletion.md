@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-24"
 title: Deleting Email
 description: Stage messages for deletion, review manifests, and delete mail from Gmail, IMAP, or Microsoft Graph mail.
 ---
@@ -30,6 +30,8 @@ msgvault stage-delete 'from:newsletter@example.com before:2024-01-01'
 msgvault show-deletion BATCH_ID
 ```
 
+Both commands print the total size, the first and last dates, up to ten top senders, and up to three sample subjects of the messages that can be staged. A sender with only a few messages may not make that list, so run the same query with `msgvault search` and page through every match with `--offset` before you stage. To keep someone's mail, add an exclusion such as `-from:friend@example.com` to the query. `show-deletion` prints the same summary for the saved batch.
+
 CLI query staging uses the same search language as `msgvault search` and matches active messages only. If a query hits items that this staging path cannot delete, such as chats, meetings, or mail from IMAP or file imports, msgvault reports and skips them. The remaining targets must belong to one source. When several accounts match, narrow the query with `--source-id`:
 
 ```bash
@@ -54,11 +56,11 @@ Both CLI staging paths resolve Gmail and Microsoft Graph mail targets. Graph mai
 You can review and stage deletions directly from the **Messages** view:
 
 1. In **Messages**, select individual rows or all rows matching the current filter.
-2. Choose **Review deletion…**, or press `d` or `D`. The review dialog displays server preflight counts, exclusions, and expiration.
-3. Optional: select **Dry run** to see what would be staged without creating a batch.
+2. Choose **Review deletion…**, or press `d` or `D`. The dialog shows how many messages can be staged, then their account, total size, first and last dates, top senders, and up to three sample subjects. Nothing is staged yet.
+3. Check the senders and dates. **Stage** stays unavailable until they load.
 4. Select **Stage N messages** to create the batch and view its ID and counts, then select **Done** to return to **Messages**.
 
-The **Staged deletions** workspace lists batches by date, message count, and status. Select a row to inspect its account, description, and failed message IDs. If the account cannot be read, the panel shows "Account unavailable". Select **Cancel batch** and confirm to cancel the batch immediately. The sidebar shows **Staged deletions** while a listed batch is pending, running, or failed, and **Go to Staged deletions** in the command palette always opens the history. Executing a staged batch still requires the CLI command described below.
+The **Staged deletions** workspace lists batches by date, message count, and status. Select a row to inspect its account, description, summary, and failed message IDs. If the account cannot be read, the panel shows "Account unavailable". Select **Cancel batch** and confirm to cancel the batch immediately. The sidebar shows **Staged deletions** while a listed batch is pending, running, or failed, and **Go to Staged deletions** in the command palette always opens the history. Executing a staged batch still requires the CLI command described below.
 
 Each batch deletes mail from one account, so you can't stage a selection that holds Gmail or Microsoft mail from two or more. The review dialog names the accounts and disables **Stage N messages**. Changing the account filter clears your selection. In the TUI, press `A` to choose one account before you stage.
 
@@ -88,7 +90,7 @@ Owner MCP sessions can also list batches and read lifecycle receipts without ena
 
 ## Stage with the HTTP API
 
-Web dashboards and automation scripts can stage deletion manifests through the [web API](/docs/api-server/#post-apiv1deletions) without building a manifest by hand. `POST /api/v1/deletions` accepts structured filters, internal message IDs, or both, resolves the provider IDs on the server, and supports `"dry_run": true` to preview the count and a sample before writing anything. Any ID that does not resolve to a live deletable Gmail or Microsoft Graph mail message with a provider message ID is omitted, and the reported count reflects the targets resolved by the daemon.
+Web dashboards and automation scripts can stage deletion manifests through the [web API](/docs/api-server/#post-apiv1deletions) without building a manifest by hand. `POST /api/v1/deletions` accepts structured filters, internal message IDs, or both, resolves the provider IDs on the server, and supports `"dry_run": true` to preview the count, a summary, and a sample before writing anything. Any ID that does not resolve to a live deletable Gmail or Microsoft Graph mail message with a provider message ID is omitted, and the reported count reflects the targets resolved by the daemon.
 
 How you stage depends on the request shape. An explicit `message_ids` list stages directly. Filter-based staging requires a preflighted selection: send the reviewed predicate to [`POST /api/v1/explore/preflight`](/docs/api-server/#post-apiv1explorepreflight) to obtain a single-use `operation_token` (valid for five minutes), then stage with the same selection and token. A non-dry-run filter request without a preflighted selection is rejected with `428 preflight_required`.
 
