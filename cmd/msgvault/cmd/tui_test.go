@@ -210,12 +210,9 @@ func TestTUISemanticSearcherFollowsIndexScope(t *testing.T) {
 	}
 }
 
-// TestAnalyticsCacheNotice verifies the pre-launch warning keys off the
-// analytics mode the daemon itself reports on /health: only the live-SQL
-// fallback mode warns, while deliberate live SQL (engine = "sql",
-// PostgreSQL), cache-backed DuckDB, daemons predating the field, and
-// health-endpoint failures all stay silent.
-func TestAnalyticsCacheNotice(t *testing.T) {
+// TestTUIAnalyticsSettings checks that only SQL fallback warns and only
+// PostgreSQL disables Texts, even when a proxy blocks public health.
+func TestTUIAnalyticsSettings(t *testing.T) {
 	tests := []struct {
 		name             string
 		mode             string
@@ -223,17 +220,18 @@ func TestAnalyticsCacheNotice(t *testing.T) {
 		wantNotice       bool
 		wantDisableTexts bool
 	}{
-		{name: "sql fallback warns", mode: api.AnalyticsModeSQLFallback, statusCode: http.StatusOK, wantNotice: true},
-		{name: "duckdb is silent", mode: api.AnalyticsModeDuckDB, statusCode: http.StatusOK},
-		{name: "deliberate sql is silent", mode: api.AnalyticsModeSQL, statusCode: http.StatusOK},
-		{name: "postgres is silent", mode: api.AnalyticsModePostgres, statusCode: http.StatusOK, wantDisableTexts: true},
-		{name: "older daemon without field is silent", statusCode: http.StatusOK},
-		{name: "health error is silent", statusCode: http.StatusInternalServerError},
+		{name: "sql fallback warns and keeps Texts", mode: api.AnalyticsModeSQLFallback, statusCode: http.StatusOK, wantNotice: true},
+		{name: "duckdb keeps Texts without warning", mode: api.AnalyticsModeDuckDB, statusCode: http.StatusOK},
+		{name: "deliberate sql keeps Texts without warning", mode: api.AnalyticsModeSQL, statusCode: http.StatusOK},
+		{name: "postgres disables Texts without warning", mode: api.AnalyticsModePostgres, statusCode: http.StatusOK, wantDisableTexts: true},
+		{name: "older daemon without field keeps Texts without warning", statusCode: http.StatusOK},
+		{name: "health error keeps Texts without warning", statusCode: http.StatusInternalServerError},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			mux := http.NewServeMux()
-			mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
+			mux.Handle("/health", http.NotFoundHandler())
+			mux.HandleFunc("/api/v1/health", func(w http.ResponseWriter, _ *http.Request) {
 				if tt.statusCode != http.StatusOK {
 					http.Error(w, "health unavailable", tt.statusCode)
 					return
@@ -267,7 +265,7 @@ func TestAnalyticsCacheNoticeClearsAfterBackgroundSwap(t *testing.T) {
 	require := require.New(t)
 	var requests atomic.Int32
 	mux := http.NewServeMux()
-	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("/api/v1/health", func(w http.ResponseWriter, _ *http.Request) {
 		mode := api.AnalyticsModeSQLFallback
 		if requests.Add(1) > 1 {
 			mode = api.AnalyticsModeDuckDB

@@ -183,7 +183,7 @@ func (m Model) visibleEnd(count int) int {
 }
 
 // buildTitleBar builds the title bar line (line 1 of the header).
-// Format: "msgvault [version] - Account          update: vX.Y.Z".
+// Format: "msgvault [version] [Email] - Account          update: vX.Y.Z".
 func (m Model) buildTitleBar() string {
 	// Build title with version
 	titleText := "msgvault"
@@ -214,14 +214,8 @@ func (m Model) buildTitleBar() string {
 		}
 	}
 
-	// Mode indicator when text engine is available
-	modeStr := ""
-	if m.textEngine != nil {
-		modeStr = " [Email]"
-	}
-
 	// Build line content: "msgvault [hash] [Email] - Account          update: vX.Y.Z"
-	line1Content := fmt.Sprintf("%s%s - %s", titleText, modeStr, accountStr)
+	line1Content := fmt.Sprintf("%s [Email] - %s", titleText, accountStr)
 	if updateNotice != "" {
 		gap := m.width - 2 - lipgloss.Width(line1Content) - lipgloss.Width(updateNotice)
 		if gap > 1 {
@@ -1401,7 +1395,7 @@ var rawHelpLines = []string{
 	"  f           Filter (attachments, deleted)",
 	"  e           Browse attachments (in message view)",
 	"  s           Save email to current directory (in message view)",
-	"  m           Cycle Email/Texts/Meetings/People",
+	"  m           Cycle through available modes",
 	"  ,           Open Settings",
 	"  q           Quit",
 	"",
@@ -1427,7 +1421,7 @@ var meetingHelpLines = []string{
 	"  r           Reverse sort order",
 	"",
 	"Other",
-	"  m           Cycle Email/Texts/Meetings/People",
+	"  m           Cycle through available modes",
 	"  ,           Open Settings",
 	"  ?           Show this help",
 	"  q           Quit",
@@ -1454,7 +1448,7 @@ var peopleHelpLines = []string{
 	"  r           Retry a failed directory load",
 	"",
 	"Other",
-	"  m           Cycle Email/Texts/Meetings/People",
+	"  m           Cycle through available modes",
 	"  ,           Open Settings",
 	"  ?           Show this help",
 	"  q           Quit",

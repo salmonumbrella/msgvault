@@ -267,7 +267,9 @@ const (
 	analyticsCacheFallbackNotice        = "Aggregate views are using live SQL while the analytics cache initializes or because no usable cache is available; they may load slowly. If this continues, run 'msgvault build-cache', then restart the daemon."
 )
 
-// Older daemons and failed health checks leave Texts available.
+// tuiAnalyticsSettings uses daemon health without scanning the cache or archive.
+// Only SQL fallback warns. Missing modes and health errors leave Texts enabled
+// and launch without a notice.
 func tuiAnalyticsSettings(ctx context.Context, client *daemonclient.Client) (notice string, disableTexts bool) {
 	mode, _ := currentAnalyticsMode(ctx, client)
 	if mode == api.AnalyticsModeSQLFallback {
@@ -282,11 +284,14 @@ func currentAnalyticsMode(ctx context.Context, client *daemonclient.Client) (str
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	health, err := client.GetHealth(ctx)
+	health, err := client.Health(ctx)
 	if err != nil {
 		return "", err
 	}
-	return health.AnalyticsEngine, nil
+	if health == nil || health.AnalyticsEngine == nil {
+		return "", nil
+	}
+	return *health.AnalyticsEngine, nil
 }
 
 // refreshAnalyticsCacheNotice clears the launch notice when a background

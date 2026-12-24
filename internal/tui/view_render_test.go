@@ -256,9 +256,9 @@ func TestHeaderShowsTitleBar(t *testing.T) {
 			titleText := stripANSI(lines[0])
 			assert.Contains(titleText, "msgvault", "title bar")
 			if tt.wantVersion {
-				assert.Contains(titleText, tt.wantText, "title bar version")
+				assert.Contains(titleText, tt.wantText+" [Email]", "title bar version and mode")
 			} else {
-				assert.NotContains(titleText, "[", "expected no version in title bar")
+				assert.Contains(titleText, "msgvault [Email]", "expected no version in title bar")
 			}
 			assert.Contains(titleText, "All Accounts", "title bar")
 		})
