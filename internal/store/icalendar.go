@@ -109,8 +109,13 @@ func (s *Store) SupersedeICalendarEditContext(ctx context.Context, sourceID int6
 }
 
 // PrepareICalendar parses a calendar and checks retained event sizes.
-func PrepareICalendar(raw []byte) ([]PreparedICS, error) {
-	return prepareICalendar(raw, "", false)
+func PrepareICalendar(raw []byte) ([]PreparedICS, []error, error) {
+	components, skipped, err := calevent.ParseICSFile(raw)
+	if err != nil {
+		return nil, nil, &icsInterpretationError{err}
+	}
+	items, err := prepareICSComponents(components, false)
+	return items, skipped, err
 }
 
 // PersistICalendarContext imports prepared events atomically under the same
@@ -162,6 +167,10 @@ func prepareICalendarIn(raw []byte, method, calendarZone string, fromEmail bool)
 	if err != nil {
 		return nil, err
 	}
+	return prepareICSComponents(components, fromEmail)
+}
+
+func prepareICSComponents(components []calevent.ICSComponent, fromEmail bool) ([]PreparedICS, error) {
 	out := make([]PreparedICS, 0, len(components))
 	for _, c := range components {
 		if len(c.Raw) > maxMeetingRawBytes {

@@ -7,7 +7,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/importer"
-	"go.kenn.io/msgvault/internal/store"
 )
 
 func newImportICSCommand() *cobra.Command {
@@ -35,11 +34,13 @@ func newImportICSCommand() *cobra.Command {
 			}
 			defer cleanup()
 			summary, importErr := importer.ImportICS(ctx, st, args[0], identifier)
-			if importErr != nil {
-				return errors.Join(importErr, rebuildCacheAfterWrite(ctx, state.cfg.DatabaseDSN(), state))
+			if importErr == nil {
+				printICSImportSummary(cmd, summary)
+				if n := len(summary.Skipped); n > 0 {
+					importErr = fmt.Errorf("%d %s not imported", n, plural(int64(n), "event was", "events were"))
+				}
 			}
-			printICSImportSummary(cmd, summary)
-			return rebuildCacheAfterWrite(ctx, state.cfg.DatabaseDSN(), state)
+			return errors.Join(importErr, rebuildCacheAfterWrite(ctx, state.cfg.DatabaseDSN(), state))
 		},
 	}
 	cmd.Flags().StringVar(&identifier, "identifier", "", "Stable name for this calendar export (required)")
@@ -48,6 +49,13 @@ func newImportICSCommand() *cobra.Command {
 
 func init() { rootCmd.AddCommand(newImportICSCommand()) }
 
-func printICSImportSummary(cmd *cobra.Command, summary *store.ICalendarImportSummary) {
-	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Events: %d updated, %d not updated\n", summary.Changed, summary.Unchanged)
+func printICSImportSummary(cmd *cobra.Command, summary *importer.ICSImportSummary) {
+	for _, err := range summary.Skipped {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Skipped %v\n", err)
+	}
+	line := fmt.Sprintf("Events: %d updated, %d not updated", summary.Changed, summary.Unchanged)
+	if n := len(summary.Skipped); n > 0 {
+		line += fmt.Sprintf(", %d skipped", n)
+	}
+	_, _ = fmt.Fprintln(cmd.OutOrStdout(), line)
 }

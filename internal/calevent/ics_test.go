@@ -502,3 +502,36 @@ func TestICSEventTextCommas(t *testing.T) {
 	assert.Equal(t, "Room 1, West Wing", components[0].Location)
 	assert.Equal(t, "First, second, third\nFourth", components[0].Description)
 }
+
+func TestICSFileRetainsEachCalendar(t *testing.T) {
+	day := strings.NewReplacer("DTSTART;TZID=America/New_York:20270314T090000", "DTSTART;VALUE=DATE:20270314",
+		"DTEND;TZID=America/New_York:20270314T100000", "DTEND;VALUE=DATE:20270314").Replace(icsExample)
+	_, err := ParseICS([]byte(day), "", "")
+	require.ErrorContains(t, err, "event ends before its start")
+	for _, raw := range []string{day, day + strings.Replace(icsExample, "invite@example.com", "second@example.com", 1)} {
+		events, skipped, err := ParseICSFile([]byte(raw))
+		require.NoError(t, err)
+		require.Empty(t, skipped)
+		require.Len(t, events, strings.Count(raw, "BEGIN:VCALENDAR"))
+		if raw == day {
+			assert.Equal(t, []byte(raw), events[0].Raw)
+		} else {
+			assert.Equal(t, "second@example.com", events[1].UID)
+		}
+		for _, event := range events {
+			got, ok, err := DecodeICS(event.Raw, []byte("{}"), "")
+			require.NoError(t, err)
+			require.True(t, ok)
+			assert.Equal(t, event.UID, got.ICalUID)
+			if got.ICalUID == "invite@example.com" {
+				assert.Equal(t, "2027-03-15", got.EndDate)
+			}
+		}
+	}
+}
+
+func TestICSFileRejectsTrailingGarbage(t *testing.T) {
+	events, _, err := ParseICSFile([]byte(icsExample + "garbage\r\n"))
+	require.Error(t, err)
+	assert.Empty(t, events)
+}
