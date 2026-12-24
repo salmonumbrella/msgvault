@@ -72,6 +72,30 @@ func TestRender_AllSkills(t *testing.T) {
 	}
 }
 
+func TestRender_FeedbackPermissions(t *testing.T) {
+	rendered, err := Render("dev")
+	require.NoError(t, err)
+	var feedback string
+	for _, sk := range rendered {
+		if sk.Name == "msgvault-feedback" {
+			feedback = sk.Content
+			break
+		}
+	}
+	require.NotEmpty(t, feedback)
+	prose := strings.Join(strings.Fields(feedback), " ")
+	assert.Contains(t, prose, "Check permission separately for recording it in Kata, "+
+		"exporting a message or attachment, publishing externally and sending a reply.")
+
+	link, create, ok := strings.Cut(feedback, "Only if a new issue is needed and authorized")
+	require.True(t, ok, "issue creation must be a separate, conditional alternative")
+	assert.Contains(t, link, "Choose **one** write")
+	assert.Contains(t, link, "msgvault kata link example#abcd")
+	assert.NotContains(t, link, "msgvault kata create")
+	assert.Contains(t, create, "msgvault kata create --idempotency-key")
+	assert.NotContains(t, create, "msgvault kata link")
+}
+
 func TestRender_VersionDefaultsSafely(t *testing.T) {
 	rendered, err := Render("dev")
 	require.NoError(t, err)
