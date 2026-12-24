@@ -6475,7 +6475,7 @@ func (s *Store) WhatsAppLIDPhonesContext(ctx context.Context) (map[string]string
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	phones := make(map[string]string)
 	for rows.Next() {
 		var jid, phone string
