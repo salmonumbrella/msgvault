@@ -59,7 +59,7 @@ msgvault timeline --around msg:42 --conversation 7
 | `--days N` | Days ending today (1–31; default 2 when no other date bound is set). |
 | `--with <ref>` | One person's history: `person:<id>`, `participant:<id>`, email address, or name. With `--around`, keeps only entries involving them. If several people match, prints the candidates to stderr. |
 | `--around <ref>` | Anchor view around `msg:<id>`, `conv:<id>`, `evt:<id>[@occurrence]`, `YYYY-MM-DD`, or RFC3339 timestamp. The message or event you name always shows, even if `--with` or `--conversation` would leave it out. |
-| `--conversation <id>` | With `--around`, shows only that conversation's messages, one by one and however far apart. Without it, `--around` reaches 30 days each side. |
+| `--conversation <id>` | With `--around`, shows only that conversation's messages, one by one and however far apart. Without it, `--around` reaches 30 days each side. Each row names the people on that message, not necessarily its sender; open the message to see who sent it. An unknown ID shows only the anchor, or nothing for a date, with no error. |
 | `--before N`, `--after N` | Conversations, or messages with `--conversation`, to show before and after the anchor (0–50; default 5). Meetings, notes, and up to 50 others at the anchor's exact time are extra. |
 | `--json` | Output compact JSON instead of Markdown. |
 

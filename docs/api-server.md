@@ -40,8 +40,11 @@ linked transcripts, open loops, briefs, and daily notes.
   default 5), `conversation` (a positive ID), and `format` (`json` default, or
   `markdown`).
 - **Narrowing `around`**: `with` keeps entries involving that person, and
-  `conversation` returns only that conversation's messages, one entry each. You
-  can use both. The message or event named in `around` is always returned.
+  `conversation` returns only that conversation's messages, one entry each. Each
+  entry names the people on that message, not necessarily its sender; open the
+  message to see who sent it. An unknown conversation ID returns only the anchor,
+  or nothing for a date, with no error. You can use both parameters.
+  The message or event named in `around` is always returned.
   Items at its exact time don't count toward `before` or `after`; at most 50
   conversations or messages at that time are returned, and `truncated` is set
   when there are more. `conversation` without `around` returns `400`.
