@@ -1679,9 +1679,6 @@ func (s *Server) executeHybridSearch(
 		case errors.Is(err, vector.ErrNotEnabled):
 			writeError(w, http.StatusServiceUnavailable, "vector_not_enabled",
 				"vector search is not configured")
-		case errors.Is(err, vector.ErrEmbeddingUnavailable):
-			writeError(w, http.StatusServiceUnavailable, "embedding_unavailable",
-				"the embedding endpoint failed; check its availability and credentials")
 		case errors.Is(err, vector.ErrIndexStale):
 			s.writeIndexStale(reqCtx, w, err)
 		case errors.Is(err, vector.ErrIndexBuilding):
@@ -1698,6 +1695,11 @@ func (s *Server) executeHybridSearch(
 				"phase", diag.Phase, "accelerator", diag.Accelerator,
 				"took_ms", diag.TookMS, "query_embedding_ms", diag.QueryEmbeddingMS,
 				"retrieval_ms", diag.RetrievalMS, "error", err)
+			if errors.Is(err, vector.ErrEmbeddingUnavailable) {
+				writeError(w, http.StatusServiceUnavailable, "embedding_unavailable",
+					"the embedding endpoint failed; check its availability and credentials")
+				return "", true
+			}
 			writeError(w, http.StatusInternalServerError, "internal_error", "search failed")
 		}
 		return "", true
