@@ -111,8 +111,7 @@ func (s *Store) LatestTimelineActivityDateContext(ctx context.Context, before st
 // timelineParticipantPredicate matches activity_events rows involving any linked address
 // via message_recipients, sender_id fallback (when no 'from' recipient exists), or
 // conversation_participants fallback (when no direct to/cc/bcc recipients exist).
-func timelineParticipantPredicate(participantID int64, edges []linkEdge) (string, []any) {
-	members := sortedComponentMembers(participantID, edges)
+func timelineParticipantPredicate(members []int64) (string, []any) {
 	match := " IN (" + int64Placeholders(len(members)) + ")"
 	pred := `(
 		EXISTS (SELECT 1 FROM message_recipients mr WHERE mr.message_id = ae.message_id AND mr.participant_id` + match + `)
@@ -217,7 +216,7 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			if err != nil {
 				return err
 			}
-			partPred, partArgs := timelineParticipantPredicate(q.ParticipantID, edges)
+			partPred, partArgs := timelineParticipantPredicate(sortedComponentMembers(q.ParticipantID, edges))
 			where = append(where, partPred)
 			args = append(args, partArgs...)
 		}
@@ -890,7 +889,8 @@ func (s *Store) unsavedContactRows(ctx context.Context, tx *loggedTx, id int64) 
 	if err != nil {
 		return nil, err
 	}
-	pred, args := timelineParticipantPredicate(id, edges)
+	members := sortedComponentMembers(id, edges)
+	pred, args := timelineParticipantPredicate(members)
 	rows, err := contactRows(ctx, tx, pred, args...)
 	if err != nil {
 		return nil, err
@@ -899,7 +899,6 @@ func (s *Store) unsavedContactRows(ctx context.Context, tx *loggedTx, id int64) 
 	if err != nil {
 		return nil, err
 	}
-	members := sortedComponentMembers(id, edges)
 	// Give all aliases a single identity outside the persisted person ID space.
 	standIn := int64(-1)
 	direct := rows[:0]
@@ -939,7 +938,7 @@ func (c *TimelineContact) countInteractions(rows []contactStateActivityRow, now 
 		return
 	}
 	c.ConversationStarts = &TimelineConversationStarts{}
-	current := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+	current := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	months := make(map[string]int)
 	for i := -11; i <= 0; i++ {
 		month := current.AddDate(0, i, 0).Format("2006-01")

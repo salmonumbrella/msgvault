@@ -673,15 +673,20 @@ func TestTimelineContactDirectEvidence(t *testing.T) {
 		work  = "work@example.test"
 		other = "other@example.test"
 	)
+	loc, err := time.LoadLocation("America/Asuncion")
+	require.NoError(t, err)
+	october := time.Date(2023, 10, 31, 23, 30, 0, 0, loc)
 	for _, tc := range []struct {
 		name, from string
 		to         []string
+		now        time.Time
 		want       int64
 	}{
-		{"linked recipients", owner, []string{home, work}, 1},
-		{"outbound broadcast", owner, []string{home, other}, 0},
-		{"inbound broadcast", home, []string{owner, other}, 1},
-		{"shared group", other, []string{owner, home}, 0},
+		{"missing midnight on October 1", home, []string{owner}, october, 1},
+		{"linked recipients", owner, []string{home, work}, activityNow, 1},
+		{"outbound broadcast", owner, []string{home, other}, activityNow, 0},
+		{"inbound broadcast", home, []string{owner, other}, activityNow, 1},
+		{"shared group", other, []string{owner, home}, activityNow, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := storetest.New(t)
@@ -689,18 +694,22 @@ func TestTimelineContactDirectEvidence(t *testing.T) {
 			alias := f.EnsureParticipant(work, "Ana", "example.test")
 			_, err := f.Store.LinkParticipants(id, alias)
 			require.NoError(t, err)
-			f.PersistEmail(storetest.EmailSpec{From: tc.from, To: tc.to, SentAt: activityNow})
-			p, err := activity.NewProjector(f.Store, activity.Options{Timezone: "UTC", MaxDirectCounterparts: 1})
+			f.PersistEmail(storetest.EmailSpec{From: tc.from, To: tc.to, SentAt: tc.now})
+			p, err := activity.NewProjector(f.Store, activity.Options{Timezone: tc.now.Location().String(), MaxDirectCounterparts: 1})
 			require.NoError(t, err)
 			_, err = p.RunOnce(t.Context())
 			require.NoError(t, err)
-			got, err := f.Store.TimelineContactContext(t.Context(), 0, id, activityNow, time.UTC)
+			got, err := f.Store.TimelineContactContext(t.Context(), 0, id, tc.now, tc.now.Location())
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got.InteractionCount)
 			if tc.want == 0 {
 				assert.Nil(t, got.ConversationStarts)
 				assert.Empty(t, got.Channels)
 				assert.Empty(t, got.MonthlyCounts)
+			} else if tc.now.Equal(october) {
+				require.Len(t, got.MonthlyCounts, 12)
+				assert.Equal(t, "2022-11", got.MonthlyCounts[0].Month)
+				assert.Equal(t, store.TimelineMonthCount{Month: "2023-10", Count: 1}, got.MonthlyCounts[11])
 			}
 		})
 	}

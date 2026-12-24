@@ -161,7 +161,9 @@ func writePersonHeader(b *strings.Builder, p *PersonHeader, loc *time.Location) 
 	if p.Address != "" {
 		parts = append(parts, p.Address)
 	}
-	if p.InteractionCount > 0 {
+	if p.InteractionCount == 1 {
+		parts = append(parts, "1 interaction")
+	} else if p.InteractionCount > 1 {
 		parts = append(parts, fmt.Sprintf("%d interactions", p.InteractionCount))
 	}
 	if p.FirstContactAt != nil {

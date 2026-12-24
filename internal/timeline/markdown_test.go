@@ -95,6 +95,7 @@ func TestMarkdownPersonHeaderContactFacts(t *testing.T) {
 		{"they", header(&store.TimelineConversationStarts{You: 5, Them: 9}), facts + "They usually start (9 of 14)\n" + months},
 		{"tie", header(&store.TimelineConversationStarts{You: 7, Them: 7}), facts + "You start as often as they do (7 each)\n" + months},
 		{"meetings only", header(&store.TimelineConversationStarts{}), facts + months},
+		{"one interaction", &PersonHeader{InteractionCount: 1}, "1 interaction\n"},
 		{"no contact", &PersonHeader{Address: "alice@example.test"}, "alice@example.test\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
