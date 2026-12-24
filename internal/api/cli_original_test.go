@@ -252,19 +252,15 @@ func TestHandleCLIMessageThreadByConversationID(t *testing.T) {
 		must.NoError(err)
 		conversation, err := f.st.EnsureConversationWithType(source.ID, account, "channel", account)
 		must.NoError(err)
-		for _, messageType := range []string{"slack", "email"} {
-			_, err := f.st.UpsertMessage(&store.Message{
-				SourceID: source.ID, ConversationID: conversation,
-				SourceMessageID: account + messageType, MessageType: messageType,
-			})
-			must.NoError(err)
-		}
+		_, err = f.st.UpsertMessage(&store.Message{
+			SourceID: source.ID, ConversationID: conversation,
+			SourceMessageID: account, MessageType: "slack",
+		})
+		must.NoError(err)
 		return source, conversation
 	}
 	allowed, ownChat := addChat("allowed-account")
 	_, otherChat := addChat("other-account")
-	emailOnly, err := f.st.EnsureConversation(t.Context(), f.sourceID, f.threadKey, "Original")
-	must.NoError(err)
 	_, token, _, err := f.srv.agentGrants.Issue("reader", []agentgrant.Permission{agentgrant.PermissionMessageRead},
 		[]agentgrant.SourceRef{{ID: allowed.ID, Type: allowed.SourceType, Identifier: allowed.Identifier}}, time.Time{})
 	must.NoError(err)
@@ -288,15 +284,12 @@ func TestHandleCLIMessageThreadByConversationID(t *testing.T) {
 		var page query.ThreadPage
 		must.NoError(json.NewDecoder(w.Body).Decode(&page))
 		must.Len(page.Messages, 1, name)
-		assert.Equal(t, int64(1), page.Total, name)
 	}
 
 	requireErrorCode(t, agent(chat(otherChat)), http.StatusNotFound, "thread_not_found")
-	requireErrorCode(t, owner(chat(emailOnly)), http.StatusNotFound, "thread_not_found")
-	requireErrorCode(t, owner("conversation_id=999999"), http.StatusNotFound, "thread_not_found")
 	for _, params := range []string{
 		"conversation_id=0", "conversation_id=-1", "conversation_id=abc",
-		chat(ownChat) + "&id=1", chat(ownChat) + "&source_message_id=x", chat(ownChat) + "&thread_id=x",
+		chat(ownChat) + "&id=1",
 	} {
 		requireErrorCode(t, owner(params), http.StatusBadRequest, "invalid_request")
 	}

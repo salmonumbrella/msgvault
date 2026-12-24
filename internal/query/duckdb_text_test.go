@@ -445,7 +445,6 @@ func TestDuckDBListConversationsNamesUntitledDirectChats(t *testing.T) {
 	add(701, "direct_chat", "", &aliceID, false, 10)
 	add(701, "direct_chat", "", &ownerID, true, 11)
 	add(702, "direct_chat", "", &phoneID, false, 10)
-	add(702, "direct_chat", "", &ownerID, true, 11)
 	b.AddFrom(add(703, "direct_chat", "", nil, false, 10), emailID, "")
 	add(704, "direct_chat", "", &ownerID, true, 10)
 	add(705, "direct_chat", "Kept title", &aliceID, false, 10)

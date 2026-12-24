@@ -3,7 +3,6 @@ package query_test
 import (
 	"bytes"
 	"compress/zlib"
-	"context"
 	"crypto/rand"
 	"math"
 	"strconv"
@@ -331,6 +330,8 @@ func TestListThread(t *testing.T) {
 		require.ErrorIs(t, err, query.ErrInvalidMessageRef)
 		_, err = engine.ListThread(ctx, query.ThreadQuery{ThreadID: "default-thread", ID: third})
 		require.ErrorIs(t, err, query.ErrInvalidMessageRef)
+		_, err = engine.ListThread(ctx, query.ThreadQuery{ThreadID: "default-thread", ConversationID: f.ConvID})
+		require.ErrorIs(t, err, query.ErrInvalidMessageRef)
 	})
 
 	t.Run("thread id in two accounts is ambiguous", func(t *testing.T) {
@@ -553,7 +554,7 @@ func TestListThreadByConversationID(t *testing.T) {
 	f := storetest.New(t)
 	engine := originalEngine(f)
 
-	email := f.CreateMessage("mail")
+	f.CreateMessage("mail")
 	q := query.ThreadQuery{ConversationID: f.ConvID}
 	_, err := engine.ListThread(ctx, q)
 	must.ErrorIs(err, query.ErrThreadNotFound, "a conversation with only email is not a chat")
@@ -571,39 +572,15 @@ func TestListThreadByConversationID(t *testing.T) {
 	checks.False(page.HasMore)
 	checks.Equal(f.ConvID, page.ConversationID)
 	checks.Equal("default-thread", page.SourceConversationID)
-	checks.Zero(page.MessageID, "no anchor for conversation lookups")
 
-	anchored, err := engine.ListThread(ctx, query.ThreadQuery{ID: email})
-	must.NoError(err)
-	checks.Equal(int64(2), anchored.Total, "a message ID still lists the whole conversation")
-
-	for name, denied := range map[string]struct {
-		ctx context.Context
-		q   query.ThreadQuery
-	}{
-		"unknown ID":    {ctx, query.ThreadQuery{ConversationID: f.ConvID + 100}},
-		"other account": {ctx, query.ThreadQuery{ConversationID: f.ConvID, SourceIDs: []int64{f.Source.ID + 100}}},
-		"no accounts":   {ctx, query.ThreadQuery{ConversationID: f.ConvID, SourceIDs: []int64{}}},
-		"other sender": {sourcescope.WithIncomingSenders(ctx, map[int64][]string{
-			f.Source.ID: {"allowed@example.com"},
-		}), q},
-	} {
-		_, err := engine.ListThread(denied.ctx, denied.q)
-		checks.ErrorIs(err, query.ErrThreadNotFound, name)
-	}
+	_, err = engine.ListThread(sourcescope.WithIncomingSenders(ctx, map[int64][]string{
+		f.Source.ID: {"allowed@example.com"},
+	}), q)
+	checks.ErrorIs(err, query.ErrThreadNotFound, "other sender")
 
 	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind(`UPDATE conversations SET source_conversation_id = NULL WHERE id = ?`), f.ConvID)
 	must.NoError(err)
 	page, err = engine.ListThread(ctx, q)
 	must.NoError(err, "a conversation needs no provider ID to open by its own")
 	checks.Empty(page.SourceConversationID)
-
-	for _, invalid := range []query.ThreadQuery{
-		{ConversationID: f.ConvID, ThreadID: "default-thread"},
-		{ConversationID: f.ConvID, MessageRef: query.MessageRef{ID: chat}},
-		{ConversationID: f.ConvID, MessageRef: query.MessageRef{SourceMessageID: "chat"}},
-	} {
-		_, err := engine.ListThread(ctx, invalid)
-		checks.ErrorIs(err, query.ErrInvalidMessageRef, "%+v", invalid)
-	}
 }

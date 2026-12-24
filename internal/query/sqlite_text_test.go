@@ -548,7 +548,6 @@ func TestSQLiteListConversationsNamesUntitledDirectChats(t *testing.T) {
 			(801, 701, 7, '801', 'whatsapp', '2026-08-20 10:00:00', 11, FALSE),
 			(802, 701, 7, '802', 'whatsapp', '2026-08-20 11:00:00', 15, TRUE),
 			(803, 702, 7, '803', 'whatsapp', '2026-08-20 10:00:00', 12, FALSE),
-			(804, 702, 7, '804', 'whatsapp', '2026-08-20 11:00:00', 15, TRUE),
 			(805, 703, 7, '805', 'whatsapp', '2026-08-20 10:00:00', NULL, FALSE),
 			(806, 704, 7, '806', 'whatsapp', '2026-08-20 10:00:00', 15, TRUE),
 			(807, 705, 7, '807', 'whatsapp', '2026-08-20 10:00:00', 11, FALSE),

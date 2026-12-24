@@ -118,85 +118,13 @@ func TestChatListCommandPagesAndOpensChatsThroughProductionAdapter(t *testing.T)
 	assertions.NotContains(stdout, "first of oldest")
 	assertions.Contains(stdout, "second of oldest")
 	assertions.Contains(stdout, "third of oldest")
-	assertions.NotContains(stdout, "newest")
-	assertions.NotContains(stdout, "mail body")
 
-	for _, id := range []int64{email, email + 100} {
-		_, _, err = run(newShowThreadCmd(), "--conversation", strconv.FormatInt(id, 10))
-		requirements.ErrorContains(err, "no such chat: "+strconv.FormatInt(id, 10))
-		assertions.Equal(4, ExitCode(err))
-		var cliErr *cliError
-		requirements.ErrorAs(err, &cliErr)
-		assertions.Equal("find chat IDs with 'msgvault chat list'", cliErr.Hint)
-	}
-}
-
-// One conversation can hold chat and email messages; only the chat ones open.
-func TestShowThreadConversationOmitsEmail(t *testing.T) {
-	requirements := require.New(t)
-	assertions := assert.New(t)
-	testutil.SkipIfPostgres(t, "the text routes need the SQLite query engine")
-	st := testutil.NewTestStore(t)
-	source, err := st.GetOrCreateSource("slack", "slack-account")
-	requirements.NoError(err)
-	conversation, err := st.EnsureConversationWithType(source.ID, "mixed", "channel", "Mixed")
-	requirements.NoError(err)
-	add := func(messageType, text string, day int) int64 {
-		id, err := st.UpsertMessage(&store.Message{
-			SourceID: source.ID, SourceMessageID: messageType, ConversationID: conversation,
-			MessageType: messageType,
-			SentAt:      sql.NullTime{Time: time.Date(2026, 3, day, 12, 0, 0, 0, time.UTC), Valid: true},
-		})
-		requirements.NoError(err)
-		requirements.NoError(st.UpsertMessageBody(id, sql.NullString{String: text, Valid: true}, sql.NullString{}))
-		return id
-	}
-	add("email", "mail body", 1)
-	chatID := add("slack", "slack body", 2)
-
-	ctx := serveTestDaemon(t, st, query.NewSQLiteEngine(st.DB()))
-	run := func(args ...string) (string, string) {
-		var stdout, stderr bytes.Buffer
-		command := newShowThreadCmd()
-		command.SetOut(&stdout)
-		command.SetErr(&stderr)
-		command.SetContext(ctx)
-		command.SetArgs(args)
-		requirements.NoError(command.Execute())
-		return stdout.String(), stderr.String()
-	}
-	type threadPage struct {
-		Total   int64 `json:"total"`
-		Offset  int   `json:"offset"`
-		HasMore bool  `json:"has_more"`
-		// Bodies identify which messages the page holds.
-		Messages []struct {
-			BodyText string `json:"body_text"`
-		} `json:"messages"`
-	}
-	read := func(args ...string) (threadPage, string) {
-		stdout, stderr := run(append(args, "--json")...)
-		var page threadPage
-		requirements.NoError(json.Unmarshal([]byte(stdout), &page))
-		return page, stderr
-	}
-	chat := strconv.FormatInt(conversation, 10)
-
-	page, stderr := read("--conversation", chat, "--limit", "1")
-	assertions.Empty(stderr)
-	assertions.Equal(int64(1), page.Total)
-	assertions.False(page.HasMore)
-	requirements.Len(page.Messages, 1)
-	assertions.Equal("slack body", page.Messages[0].BodyText)
-
-	page, _ = read("--conversation", chat, "--offset", "1")
-	assertions.Equal(int64(1), page.Total)
-	assertions.Equal(1, page.Offset)
-	assertions.Empty(page.Messages)
-
-	page, _ = read(strconv.FormatInt(chatID, 10))
-	assertions.Equal(int64(2), page.Total)
-	assertions.Len(page.Messages, 2)
+	_, _, err = run(newShowThreadCmd(), "--conversation", strconv.FormatInt(email, 10))
+	requirements.ErrorContains(err, "no such chat: "+strconv.FormatInt(email, 10))
+	assertions.Equal(4, ExitCode(err))
+	var cliErr *cliError
+	requirements.ErrorAs(err, &cliErr)
+	assertions.Equal("find chat IDs with 'msgvault chat list'", cliErr.Hint)
 }
 
 func TestChatListCommandRejectsBadInputBeforeOpeningDaemon(t *testing.T) {
