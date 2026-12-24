@@ -322,7 +322,8 @@ func joinHeaders(headers map[string][]string, name string) string {
 	return strings.Join(headers[name], ", ")
 }
 
-var subjectQWord = regexp.MustCompile(`=\?[A-Za-z0-9._:-]+\?[Qq]\?((?:=[0-9A-Fa-f]{2}|[^=?\x00-\x20\x7f])+)\?=`)
+// Like mime.WordDecoder.DecodeHeader, stop at the first ?= even when Q text contains ?.
+var subjectQWord = regexp.MustCompile(`=\?[A-Za-z0-9._:-]+\?[Qq]\?((?:=[0-9A-Fa-f]{2}|[^=\x00-\x08\x0b\x0c\x0e-\x1f\x7f])+?)\?=`)
 
 // Some mailers leave high bytes unescaped in Q words. Quote those bytes
 // before decoding so the declared charset and adjacent-word rules still apply.
