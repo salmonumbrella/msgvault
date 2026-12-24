@@ -19,7 +19,7 @@ const (
 	maxMeetingsPerDay = 20
 	maxNotesPerDay    = 15
 	maxOpenLoops      = 15
-	maxUpcoming       = 10
+	maxUpcoming       = store.MaxTimelineUpcoming
 	maxHistoryBursts  = 40
 	maxSnippetRunes   = 240
 	maxBriefRunes     = 400

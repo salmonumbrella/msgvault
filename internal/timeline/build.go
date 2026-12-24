@@ -589,11 +589,11 @@ func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.
 		if err != nil {
 			return err
 		}
-		if pmPage.Truncated || len(pmPage.Upcoming) > maxUpcoming {
+		if pmPage.Truncated {
 			out.Truncated = true
 		}
 		appendCalendarWarnings(out, pmPage.Unexpandable)
-		for _, pm := range pmPage.Upcoming[:min(len(pmPage.Upcoming), maxUpcoming)] {
+		for _, pm := range pmPage.Upcoming {
 			out.Upcoming = append(out.Upcoming, meetingToEntry(*pm.Occurrence, pm.LinkedTranscriptIDs, req.Scope))
 		}
 		for _, pm := range pmPage.Meetings {

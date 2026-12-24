@@ -2187,7 +2187,11 @@ func TestTimelineRelationshipMeetingLimits(t *testing.T) {
 
 func TestTimelineRelationshipFutureTranscript(t *testing.T) {
 	f := storetest.New(t)
-	id := addTranscript(t, f, `{"summary_text":"Notes"}`)
+	var ref string
+	for i := 1; i <= 11; i++ {
+		ref = addCalendarCopy(t, f, "cal@example.test", fmt.Sprintf("sync%d", i), "confirmed", copyStart.Add(time.Duration(i)*time.Hour), "")
+	}
+	id := addLinkedTranscript(t, f, ref)
 	grace := f.EnsureParticipant("grace@example.test", "Grace", "example.test")
 	require.NoError(t, f.Store.ReplaceMessageRecipients(id, "to", []int64{grace}, nil))
 	src := copySources(t, f)
@@ -2195,11 +2199,12 @@ func TestTimelineRelationshipFutureTranscript(t *testing.T) {
 	tl, err := timeline.Build(t.Context(), src, req)
 	require.NoError(t, err)
 	assert.Empty(t, tl.History)
-	assert.Empty(t, tl.Upcoming)
+	assert.Len(t, tl.Upcoming, 10)
 	src.Clock = func() time.Time { return copyStart }
 	tl, err = timeline.Build(t.Context(), src, req)
 	require.NoError(t, err)
-	assert.Len(t, tl.History, 1)
+	require.Len(t, tl.History, 1)
+	assert.Equal(t, []int64{id}, tl.History[0].Meeting.LinkedTranscriptIDs)
 }
 
 func TestTimelineRelationshipDenseSeries(t *testing.T) {

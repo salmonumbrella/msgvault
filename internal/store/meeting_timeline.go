@@ -379,6 +379,9 @@ func (s *Store) ListTimelineTranscriptsContext(
 	return out, truncated, nil
 }
 
+// MaxTimelineUpcoming caps future meetings in the day and person views.
+const MaxTimelineUpcoming = 10
+
 // TimelinePersonMeetingQuery selects bounded calendar occurrences and
 // standalone meeting transcripts for either a saved person (PersonID > 0)
 // or an unbound participant (ParticipantID > 0).
@@ -436,23 +439,21 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 		}
 		return item.OccurredAt
 	}
-	sortPersonMeetings := func(items []TimelinePersonMeeting) {
-		slices.SortStableFunc(items, func(a, b TimelinePersonMeeting) int {
-			if c := meetingSortTime(b).Compare(meetingSortTime(a)); c != 0 {
-				return c
-			}
-			aRef, bRef := "", ""
-			if a.Occurrence != nil {
-				aRef = a.Occurrence.Ref
-			}
-			if b.Occurrence != nil {
-				bRef = b.Occurrence.Ref
-			}
-			if c := cmp.Compare(bRef, aRef); c != 0 {
-				return c
-			}
-			return cmp.Compare(b.MessageID, a.MessageID)
-		})
+	compareMeetings := func(a, b TimelinePersonMeeting) int {
+		if c := meetingSortTime(b).Compare(meetingSortTime(a)); c != 0 {
+			return c
+		}
+		aRef, bRef := "", ""
+		if a.Occurrence != nil {
+			aRef = a.Occurrence.Ref
+		}
+		if b.Occurrence != nil {
+			bRef = b.Occurrence.Ref
+		}
+		if c := cmp.Compare(bRef, aRef); c != 0 {
+			return c
+		}
+		return cmp.Compare(b.MessageID, a.MessageID)
 	}
 
 	var memberPred string
@@ -767,7 +768,7 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 	}
 
 	// Bound link reads, then count each meeting once toward the display limit.
-	sortPersonMeetings(calItems)
+	slices.SortStableFunc(calItems, compareMeetings)
 	// Keep the nearest future starts and the most recent history independently.
 	split := 0
 	for split < len(calItems) && meetingSortTime(calItems[split]).After(now) {
@@ -781,11 +782,8 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 	calItems = calItems[first:last]
 	split -= first
 
-	// 2. Resolve linked transcripts for the retained calendar occurrences before
-	// querying standalone transcripts so linked transcripts never consume
-	// separate meeting slots.
-	linkedTranscriptIDs := make([]int64, 0)
-	linkedSeen := make(map[int64]bool)
+	// 2. Cap preferred copies before reserving their transcripts.
+	linked := make(map[int64]int)
 	if len(calItems) > 0 {
 		occs := make([]CalendarOccurrence, len(calItems))
 		for i, item := range calItems {
@@ -802,25 +800,24 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 		result.Upcoming = slices.DeleteFunc(calItems[:split:split], isCopy)
 		calItems = slices.DeleteFunc(calItems[split:], isCopy)
 		slices.Reverse(result.Upcoming)
+		if len(result.Upcoming) > MaxTimelineUpcoming || len(calItems) > limit {
+			result.Truncated = true
+		}
+		result.Upcoming = result.Upcoming[:min(len(result.Upcoming), MaxTimelineUpcoming)]
+		calItems = calItems[:min(len(calItems), limit)]
 		for _, items := range [][]TimelinePersonMeeting{result.Upcoming, calItems} {
 			for i := range items {
-				ids := groups[items[i].Occurrence.Ref].TranscriptIDs
-				if len(ids) == 0 {
-					continue
-				}
-				items[i].LinkedTranscriptIDs = ids
-				for _, id := range ids {
-					if !linkedSeen[id] {
-						linkedSeen[id] = true
-						linkedTranscriptIDs = append(linkedTranscriptIDs, id)
-					}
+				items[i].LinkedTranscriptIDs = groups[items[i].Occurrence.Ref].TranscriptIDs
+				for _, id := range items[i].LinkedTranscriptIDs {
+					linked[id]++
 				}
 			}
 		}
 	}
 
-	// 3. Standalone meeting transcripts linked to the person or participant,
-	// excluding any transcript already linked to a retained calendar occurrence.
+	// 3. Keep linked rows available in case standalone transcripts displace
+	// their calendar meetings from history.
+	held := make(map[int64]TimelinePersonMeeting)
 	trWhere := []string{
 		"ae.ref_kind = 'meeting'",
 		"COALESCE(m.message_type, '') <> ?",
@@ -840,20 +837,13 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 		trWhere = append(trWhere, "ae.local_date <= ?")
 		trArgs = append(trArgs, toDate)
 	}
-	if len(linkedTranscriptIDs) > 0 {
-		trWhere = append(trWhere, "ae.message_id NOT IN ("+placeholders(len(linkedTranscriptIDs))+")")
-		for _, id := range linkedTranscriptIDs {
-			trArgs = append(trArgs, id)
-		}
-	}
 	if scope, scopeArgs := sourceScopeClause(ctx, "ae.source_id"); scope != "" {
 		trWhere = append(trWhere, strings.TrimPrefix(scope, " AND "))
 		trArgs = append(trArgs, scopeArgs...)
 	}
-	trArgs = append(trArgs, limit+1)
+	trArgs = append(trArgs, limit+1+len(linked))
 
-	merged := make([]TimelinePersonMeeting, 0, len(calItems)+limit)
-	merged = append(merged, calItems...)
+	merged := calItems
 	if err := func() error {
 		trRows, queryErr := reader.QueryContext(ctx, `
 			SELECT ae.message_id, COALESCE(m.subject, ''), ae.occurred_at, ae.local_date
@@ -866,30 +856,39 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 			return fmt.Errorf("list person transcripts: %w", queryErr)
 		}
 		defer func() { _ = trRows.Close() }()
-		trCount := 0
 		for trRows.Next() {
 			var item TimelinePersonMeeting
 			var occurred nullableTimestamp
 			if scanErr := trRows.Scan(&item.MessageID, &item.Subject, &occurred, &item.LocalDate); scanErr != nil {
 				return fmt.Errorf("scan person transcript: %w", scanErr)
 			}
-			if trCount == limit {
-				result.Truncated = true
+			item.OccurredAt = occurred.Time.UTC()
+			if linked[item.MessageID] > 0 {
+				held[item.MessageID] = item
 				continue
 			}
-			trCount++
-			item.OccurredAt = occurred.Time.UTC()
 			merged = append(merged, item)
+			if len(merged)-len(calItems) > limit {
+				break
+			}
 		}
 		return trRows.Err()
 	}(); err != nil {
 		return result, err
 	}
 
-	sortPersonMeetings(merged)
-	if len(merged) > limit {
+	slices.SortStableFunc(merged, compareMeetings)
+	for len(merged) > limit {
 		result.Truncated = true
-		merged = merged[:limit]
+		cut := merged[len(merged)-1]
+		merged = merged[:len(merged)-1]
+		for _, id := range cut.LinkedTranscriptIDs {
+			linked[id]--
+			if tr, ok := held[id]; ok && linked[id] == 0 {
+				pos, _ := slices.BinarySearchFunc(merged, tr, compareMeetings)
+				merged = slices.Insert(merged, pos, tr)
+			}
+		}
 	}
 	result.Meetings = merged
 	return result, nil
