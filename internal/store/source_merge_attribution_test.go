@@ -284,6 +284,8 @@ func TestMergeSourcesPreservesGmailLabelRoles(t *testing.T) {
 		wantCoalesced, wantInbound, wantDraft      bool
 	}{
 		{name: "legacy incoming junk", sourceType: "imap", providerID: "Junk", incomingName: "Junk", destinationRole: store.LabelSystemRoleJunk, wantCoalesced: true, wantInbound: true},
+		{name: "legacy incoming slash junk", sourceType: "imap", providerID: "INBOX/Junk", incomingName: "INBOX/Junk", destinationRole: store.LabelSystemRoleJunk, wantCoalesced: true, wantInbound: true},
+		{name: "legacy incoming dot junk", sourceType: "imap", providerID: "INBOX.jUnK", incomingName: "INBOX.jUnK", destinationRole: store.LabelSystemRoleJunk, wantCoalesced: true, wantInbound: true},
 		{name: "legacy incoming sent", providerID: "SENT", incomingName: "SENT", destinationRole: store.LabelSystemRoleSent, wantRole: store.LabelSystemRoleSent, wantCoalesced: true},
 		{name: "both sent roles absent", providerID: "SENT", incomingName: "SENT", wantRole: store.LabelSystemRoleSent, wantCoalesced: true},
 		{name: "both sent roles explicit", providerID: "SENT", incomingName: "SENT", incomingRole: store.LabelSystemRoleSent, destinationRole: store.LabelSystemRoleSent, wantRole: store.LabelSystemRoleSent, wantCoalesced: true},
@@ -311,7 +313,7 @@ func TestMergeSourcesPreservesGmailLabelRoles(t *testing.T) {
 			live.confirm("live@example.test")
 			history.confirm("history@example.test")
 			destinationID := "SENT"
-			if test.providerID == "DRAFT" || test.providerID == "Junk" {
+			if test.providerID == "DRAFT" || test.destinationRole == store.LabelSystemRoleJunk {
 				destinationID = test.providerID
 			}
 			liveLabels, err := live.st.EnsureLabelsBatch(t.Context(), live.source.ID, map[string]store.LabelInfo{

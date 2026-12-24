@@ -122,12 +122,13 @@ type LoopMark struct {
 	SnoozedUntil *time.Time
 }
 
-// Prefix the label path with a slash so the same suffix matches a top-level
-// name and the last component of a nested folder. Sprintf consumes one %.
+// Match isJunkMailboxName by normalizing both separators and prefixing
+// top-level names with a slash. The bytewise collation keeps PostgreSQL
+// LOWER ASCII-only. Sprintf consumes one % in the LIKE pattern.
 func loopJunkNameSQL() string {
 	conditions := make([]string, len(JunkMailboxNames))
 	for i, name := range JunkMailboxNames {
-		conditions[i] = `'/' || LOWER(l.name) LIKE '%%/` + strings.ToLower(name) + `'`
+		conditions[i] = `'/' || REPLACE(LOWER(l.name%[4]s), '.', '/') LIKE '%%/` + strings.ToLower(name) + `'`
 	}
 	return strings.Join(conditions, " OR ")
 }
@@ -144,7 +145,7 @@ var loopMessageFilterSQL = `%[1]s.sent_at IS NOT NULL AND %[1]s.deleted_at IS NU
 		AND (l.system_role = '` + LabelSystemRoleJunk + `' OR ` + loopJunkNameSQL() + `))`
 
 func (s *Store) loopLiveMessageSQL(m, src string) string {
-	return fmt.Sprintf(loopMessageFilterSQL, m, draftEvidenceSQL(m, src), sentConfirmedSQL(s.dialect, "", m, src))
+	return fmt.Sprintf(loopMessageFilterSQL, m, draftEvidenceSQL(m, src), sentConfirmedSQL(s.dialect, "", m, src), s.bytewiseTextCollation())
 }
 
 // loopTimeKey orders instants chronologically on SQLite, whose timestamp
