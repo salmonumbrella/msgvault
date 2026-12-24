@@ -233,9 +233,9 @@ limits, notification behavior, and reconciliation instructions.
 The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
-it is separate from the binary release version. The current schema is **5.134.0**.
+it is separate from the binary release version. The current schema is **5.136.0**.
 
-Schema 5.134.0 lets one Kata task be on several people's agendas. Items in an
+Schema 5.136.0 lets one Kata task be on several people's agendas. Items in an
 agenda list add optional `other_people`, the names of the other people on the
 task, and Kata issue creation accepts `person_ids` beside `person_id`. Linking
 a task that is already on someone else's agenda now adds the person instead of
@@ -1378,6 +1378,7 @@ Before running, generation checks for these conditions:
 
 | Status | Code | Meaning |
 |---|---|---|
+| `409` | `person_brief_consent_required` | Run `msgvault person provider consent` to review the provider disclosure, then rerun it with `--yes` to grant consent; if you changed the provider since the daemon started, also run `msgvault daemon restart` |
 | `409` | `person_brief_not_enrolled` | Enroll the person first |
 | `409` | `person_brief_lane_disabled` | `[people.sweep.brief] enabled` is `false` |
 | `409` | `person_brief_policy_refused` | The provider profile does not allow sensitive content |
