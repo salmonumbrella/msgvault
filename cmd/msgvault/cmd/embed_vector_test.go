@@ -245,15 +245,11 @@ func TestActivateBuiltGeneration_OpenAILegacyHintUnchanged(t *testing.T) {
 	assert.Equal(remainingCoverageHint(7, 3), stderr.String())
 }
 
-func TestSetupRejectsIncompleteGeneration(t *testing.T) {
+func TestActivateBuiltGenerationSetupRejectsIncomplete(t *testing.T) {
 	state := scheduler.ConvergenceResult{MessageCoverageMissing: 3, PersonCoverageComplete: true, ReconciliationComplete: true}
-	checker := cliConvergenceChecker{state: state}
-	activated, err := activateBuiltGeneration(t.Context(), &cliActivationBackend{}, checker, 7, vector.APIFormatKit, io.Discard, io.Discard, true)
+	activated, err := activateBuiltGeneration(t.Context(), &cliActivationBackend{}, cliConvergenceChecker{state: state}, 7, vector.APIFormatKit, io.Discard, io.Discard, true)
 	require.ErrorContains(t, err, "3 message(s) needing embedding")
 	assert.False(t, activated)
-
-	err = checkActiveGenerationCoverage(t.Context(), checker, 7)
-	require.ErrorContains(t, err, "3 message(s) needing embedding")
 }
 
 func TestActivateBuiltGeneration_OpenAICompleteUsesLegacyActivation(t *testing.T) {

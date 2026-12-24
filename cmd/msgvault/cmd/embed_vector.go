@@ -292,8 +292,12 @@ func runEmbedWithOptions(cmd *cobra.Command, opts managedEmbedOptions) error {
 		if yielded {
 			active, activeErr := backend.ActiveGeneration(ctx)
 			if activeErr == nil && active.ID == gen {
-				if err := checkActiveGenerationCoverage(ctx, runtime.Convergence, gen); err != nil {
-					return err
+				coverage, err := runtime.Convergence.CheckConvergence(ctx, gen)
+				if err != nil {
+					return fmt.Errorf("check generation convergence: %w", err)
+				}
+				if !coverage.Complete() {
+					return convergenceError(gen, coverage)
 				}
 				activated = true
 			}
@@ -311,19 +315,6 @@ func runEmbedWithOptions(cmd *cobra.Command, opts managedEmbedOptions) error {
 		if activated && (len(opts.accounts) > 0 || len(opts.collections) > 0) {
 			_, _ = fmt.Fprintln(errOut, "This active generation was scoped with --account/--collection. To keep it usable after a daemon restart, add equivalent accounts to [vector.embed.scope] in config.toml and restart the daemon; otherwise vector search reports index_stale.")
 		}
-	} else if opts.setupIfNeeded {
-		return checkActiveGenerationCoverage(ctx, runtime.Convergence, gen)
-	}
-	return nil
-}
-
-func checkActiveGenerationCoverage(ctx context.Context, checker scheduler.ConvergenceChecker, gen vector.GenerationID) error {
-	coverage, err := checker.CheckConvergence(ctx, gen)
-	if err != nil {
-		return fmt.Errorf("check generation convergence: %w", err)
-	}
-	if !coverage.Complete() {
-		return convergenceError(gen, coverage)
 	}
 	return nil
 }

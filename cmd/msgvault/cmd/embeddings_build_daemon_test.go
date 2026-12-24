@@ -99,10 +99,10 @@ func TestSetupTextBuildRecoversBelowWatermark(t *testing.T) {
 	assert.Zero(t, missing)
 	assert.Equal(t, int32(1), requests.Load())
 	require.NoError(t, defaultSetupProvidersDeps().textBuild(cmd))
-	rebuilt, err := backend.ActiveGeneration(ctx)
+	reused, err := backend.ActiveGeneration(ctx)
 	require.NoError(t, err)
-	assert.NotEqual(t, gen, rebuilt.ID)
-	assert.Equal(t, int32(2), requests.Load())
+	assert.Equal(t, gen, reused.ID)
+	assert.Equal(t, int32(1), requests.Load())
 }
 
 func TestManagedEmbeddingsReportsGateWait(t *testing.T) {
