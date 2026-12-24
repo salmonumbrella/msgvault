@@ -318,7 +318,7 @@ msgvault person observations list 12
 The sweep sends the provider messages the person wrote in direct and group
 chats, on platforms where msgvault trusts the sender. It does not read email,
 meeting transcripts, channels, or [cold rooms](../configuration.md#conversation-archive-tiers).
-It reads each message once, and again only if its text changes.
+It reads each message once, and again only if its text changes, however old it is.
 
 - Every statement is an exact quote from the person's message. The model judges
   whether it is about them, and can be wrong.

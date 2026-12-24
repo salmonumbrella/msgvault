@@ -21,7 +21,7 @@ func newPersonObservationsCommand() *cobra.Command {
 		Short: "List a person's statements and instructions, newest first",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			id, client, cleanup, err := openPersonReadClient(cmd, args[0])
+			id, client, cleanup, err := openPersonBriefClient(cmd, args[0])
 			if err != nil {
 				return err
 			}
@@ -43,7 +43,7 @@ func newPersonObservationsCommand() *cobra.Command {
 				return errors.New("person observations response was empty")
 			}
 			if jsonOutput {
-				return writePersonRawJSON(cmd, resp.Body)
+				return writePersonFactCLIRawJSON(cmd, resp.Body)
 			}
 			w := cmd.OutOrStdout()
 			if len(resp.JSON200.Observations) == 0 {

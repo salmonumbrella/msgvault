@@ -58,7 +58,7 @@ func newPersonBriefShowCommand() *cobra.Command {
 		Short: "Show a person's current brief version",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			personID, client, cleanup, err := openPersonReadClient(cmd, args[0])
+			personID, client, cleanup, err := openPersonBriefClient(cmd, args[0])
 			if err != nil {
 				return err
 			}
@@ -77,7 +77,7 @@ func newPersonBriefShowCommand() *cobra.Command {
 				return errors.New("person brief response was empty")
 			}
 			if jsonOutput {
-				return writePersonRawJSON(cmd, response.Body)
+				return writePersonBriefRawJSON(cmd, response.Body)
 			}
 			return writePersonBrief(cmd.OutOrStdout(), personID, *response.JSON200)
 		},
@@ -94,7 +94,7 @@ func newPersonBriefHistoryCommand() *cobra.Command {
 		Short: "List a person's brief version history",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			personID, client, cleanup, err := openPersonReadClient(cmd, args[0])
+			personID, client, cleanup, err := openPersonBriefClient(cmd, args[0])
 			if err != nil {
 				return err
 			}
@@ -123,7 +123,7 @@ func newPersonBriefHistoryCommand() *cobra.Command {
 				return errors.New("person brief history response was empty")
 			}
 			if jsonOutput {
-				return writePersonRawJSON(cmd, response.Body)
+				return writePersonBriefRawJSON(cmd, response.Body)
 			}
 			return writePersonBriefHistory(cmd.OutOrStdout(), response.JSON200.Versions)
 		},
@@ -141,7 +141,7 @@ func newPersonBriefGenerateCommand() *cobra.Command {
 		Long:  personBriefGenerateLong,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			personID, client, cleanup, err := openPersonReadClient(cmd, args[0])
+			personID, client, cleanup, err := openPersonBriefClient(cmd, args[0])
 			if err != nil {
 				return err
 			}
@@ -160,7 +160,7 @@ func newPersonBriefGenerateCommand() *cobra.Command {
 				return errors.New("person brief generation response was empty")
 			}
 			if jsonOutput {
-				return writePersonRawJSON(cmd, response.Body)
+				return writePersonBriefRawJSON(cmd, response.Body)
 			}
 			return writePersonBriefRun(cmd.OutOrStdout(), personID, *response.JSON200)
 		},
@@ -179,7 +179,7 @@ func newPersonBriefRejectCommand() *cobra.Command {
 			"history; the next generation produces the next version.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			personID, client, cleanup, err := openPersonReadClient(cmd, args[0])
+			personID, client, cleanup, err := openPersonBriefClient(cmd, args[0])
 			if err != nil {
 				return err
 			}
@@ -202,7 +202,7 @@ func newPersonBriefRejectCommand() *cobra.Command {
 				return errors.New("person brief rejection response was empty")
 			}
 			if jsonOutput {
-				return writePersonRawJSON(cmd, response.Body)
+				return writePersonBriefRawJSON(cmd, response.Body)
 			}
 			brief := *response.JSON200
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Person %d brief version %d: %s\nReason: %s\n",
@@ -230,7 +230,7 @@ func newPersonBriefEnrollmentCommand(action string, enrolled bool) *cobra.Comman
 		Short: short,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			personID, client, cleanup, err := openPersonReadClient(cmd, args[0])
+			personID, client, cleanup, err := openPersonBriefClient(cmd, args[0])
 			if err != nil {
 				return err
 			}
@@ -251,7 +251,7 @@ func newPersonBriefEnrollmentCommand(action string, enrolled bool) *cobra.Comman
 				return errors.New("person brief enrollment response was empty")
 			}
 			if jsonOutput {
-				return writePersonRawJSON(cmd, response.Body)
+				return writePersonBriefRawJSON(cmd, response.Body)
 			}
 			state := "not enrolled"
 			if response.JSON200.Enrolled {
@@ -272,9 +272,9 @@ func newPersonBriefEnrollmentCommand(action string, enrolled bool) *cobra.Comman
 	return command
 }
 
-// openPersonReadClient validates the person ID before any network call and
-// opens the daemon client the brief and observation commands use.
-func openPersonReadClient(
+// openPersonBriefClient validates the person ID before any network call and
+// opens the daemon client every brief command talks to.
+func openPersonBriefClient(
 	cmd *cobra.Command, rawPersonID string,
 ) (int64, *daemonclient.Client, func(), error) {
 	personID, err := positivePersonCLIArg(cmd, rawPersonID, personValue)
@@ -288,17 +288,17 @@ func openPersonReadClient(
 	return personID, client, func() { _ = client.Close() }, nil
 }
 
-// writePersonRawJSON forwards the daemon's exact response body, so --json
+// writePersonBriefRawJSON forwards the daemon's exact response body, so --json
 // never reshapes the contract a script depends on.
-func writePersonRawJSON(cmd *cobra.Command, body []byte) error {
+func writePersonBriefRawJSON(cmd *cobra.Command, body []byte) error {
 	if _, err := cmd.OutOrStdout().Write(body); err != nil {
-		return fmt.Errorf("write person JSON: %w", err)
+		return fmt.Errorf("write person brief JSON: %w", err)
 	}
 	if bytes.HasSuffix(body, []byte("\n")) {
 		return nil
 	}
 	if _, err := cmd.OutOrStdout().Write([]byte("\n")); err != nil {
-		return fmt.Errorf("write person JSON: %w", err)
+		return fmt.Errorf("write person brief JSON: %w", err)
 	}
 	return nil
 }

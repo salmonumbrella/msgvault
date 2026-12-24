@@ -422,9 +422,8 @@ max_bytes = 65536
 max_output_tokens = 2048
 ```
 
-`window` is how far back to read (365 days). A message already read is read again
-if its text changes, however old it is, within the provider's source dates. The
-other limits work as in `[people.sweep.commitments]` below.
+`window` is how far back to read (365 days). The other limits work as in
+`[people.sweep.commitments]` below.
 
 ### `[people.sweep.commitments]`
 

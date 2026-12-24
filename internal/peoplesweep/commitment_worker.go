@@ -122,7 +122,6 @@ func (p *commitmentPass) run(ctx context.Context, personID int64, scan func(cont
 	// A run that spends its budget must not always reach the same people first.
 	day := uint64(now.Unix() / int64((24*time.Hour)/time.Second))                                                      //nolint:gosec // The current day is positive.
 	rand.New(rand.NewPCG(day, 0)).Shuffle(len(people), func(i, j int) { people[i], people[j] = people[j], people[i] }) //nolint:gosec // Ordering, not security.
-
 	for _, id := range people {
 		p.person = p.spent[id]
 		err := p.readPerson(ctx, id, unread[id])
