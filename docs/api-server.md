@@ -38,6 +38,11 @@ linked transcripts, open loops, briefs, and daily notes.
   (1–31, default 2), `with`, `around` (`msg:<id>`, `conv:<id>`,
   `evt:<id>[@occurrence]`, `YYYY-MM-DD`, or RFC3339), `before`/`after` (0–50,
   default 5), and `format` (`json` default, or `markdown`).
+- **Left out**: API schema `5.144.0` adds `left_out`, one item for each section
+  that was cut short or failed to load. Each has `section` and `reason`, plus
+  `date` for a per-day limit and `see` when a CLI command can show the rest.
+  `truncated` means something was cut or a repeating meeting may extend beyond
+  the dates checked. A failed load alone does not set it.
 - **Ambiguity**: when `with` matches multiple saved people or participants, the
   endpoint returns `409 Conflict` (`ambiguous_reference`) with bounded
   `candidates`.

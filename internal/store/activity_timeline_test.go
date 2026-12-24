@@ -254,7 +254,7 @@ func TestTimelineStoreBurstsScopeAndResolution(t *testing.T) {
 		PersonID: alicePerson.ID, FromDate: "2026-10-14", ToDate: "2026-10-23", Location: time.UTC, Now: day, Limit: 20,
 	})
 	require.NoError(err)
-	assert.False(pmPage.Truncated)
+	assert.False(pmPage.MeetingsTruncated || pmPage.TranscriptsTruncated)
 	require.Len(pmPage.Meetings, 2)
 	assert.Equal("2026-10-22", pmPage.Meetings[0].LocalDate)
 	assert.Equal("2026-10-15", pmPage.Meetings[1].LocalDate)
@@ -369,7 +369,7 @@ func TestTimelineStoreBurstsScopeAndResolution(t *testing.T) {
 		PersonID: bobPerson.ID, FromDate: "2026-11-01", ToDate: "2026-11-30", Location: time.UTC, Now: pairBase.AddDate(0, 0, 15), Limit: 20,
 	})
 	require.NoError(err)
-	assert.False(pairPage.Truncated)
+	assert.False(pairPage.MeetingsTruncated || pairPage.TranscriptsTruncated)
 	require.Len(pairPage.Meetings, 11, "all 11 logical meetings must survive when 11 linked transcripts share timestamps")
 	for _, m := range pairPage.Meetings {
 		require.NotNil(m.Occurrence)
@@ -664,7 +664,7 @@ func TestTimelineStoreBurstsScopeAndResolution(t *testing.T) {
 		Limit:    1,
 	})
 	require.NoError(err)
-	assert.True(cutoffPage.Truncated)
+	assert.True(cutoffPage.MeetingsTruncated)
 	require.Len(cutoffPage.Meetings, 1)
 	assert.Equal(allDayID, cutoffPage.Meetings[0].MessageID, "newer Oct 23 all-day event must win Limit=1 over Oct 22 evening timed meeting")
 	assert.Equal(allDayStart, cutoffPage.Meetings[0].OccurredAt)

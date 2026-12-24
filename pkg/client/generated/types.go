@@ -19162,6 +19162,17 @@ func (t TimelineEntry) Validate() error {
 	return errors
 }
 
+type TimelineLeftOut struct {
+	Date    *string `json:"date,omitzero"`
+	Reason  string  `json:"reason" validate:"required"`
+	Section string  `json:"section" validate:"required"`
+	See     *string `json:"see,omitzero"`
+}
+
+func (t TimelineLeftOut) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(t))
+}
+
 type TimelineLoopEntry struct {
 	Channel       string                `json:"channel" validate:"required"`
 	Kind          string                `json:"kind" validate:"required"`
@@ -19349,6 +19360,7 @@ type TimelineResult struct {
 	CalendarWarnings        []TimelineCalendarWarning `json:"calendar_warnings,omitempty"`
 	Days                    []TimelineDay             `json:"days,omitempty"`
 	History                 []TimelineEntry           `json:"history,omitempty"`
+	LeftOut                 []TimelineLeftOut         `json:"left_out,omitempty"`
 	LoopsIncomplete         *bool                     `json:"loops_incomplete,omitempty"`
 	LoopsSkippedUnparseable *int64                    `json:"loops_skipped_unparseable,omitempty"`
 	Mode                    string                    `json:"mode" validate:"required"`
@@ -19390,6 +19402,13 @@ func (t TimelineResult) Validate() error {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("History[%d]", i), err)
+			}
+		}
+	}
+	for i, item := range t.LeftOut {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("LeftOut[%d]", i), err)
 			}
 		}
 	}

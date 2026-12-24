@@ -60,6 +60,11 @@ msgvault timeline --around msg:42 --before 5 --after 5
 | `--before N`, `--after N` | Anchor neighbor bursts before and after the target (0–50; default 5). |
 | `--json` | Output compact JSON instead of Markdown. |
 
+When a section is cut short or fails to load, the output ends with **Left out**
+(`left_out` in JSON). Each line gives the section, the day if the limit is per
+day, the reason, and a command for the rest if one exists. Replace `YYYY-MM-DD`
+in a suggested command with the dates you want.
+
 ## loops
 
 List conversations waiting on a reply through the selected daemon, and mark them

@@ -18,6 +18,7 @@ const (
 	maxNotesPerDay    = 15
 	maxOpenLoops      = 15
 	maxUpcoming       = 10
+	maxAgenda         = 10
 	maxHistoryBursts  = 40
 	maxSnippetRunes   = 240
 	maxBriefRunes     = 400
@@ -90,6 +91,7 @@ type Timeline struct {
 	Upcoming                []Entry           `json:"upcoming,omitempty"`
 	Days                    []Day             `json:"days,omitempty"`
 	History                 []Entry           `json:"history,omitempty"`
+	LeftOut                 []LeftOut         `json:"left_out,omitempty"`
 	Truncated               bool              `json:"truncated,omitempty"`
 	ActivityUninitialized   bool              `json:"activity_uninitialized,omitempty"`
 	ActivityPending         bool              `json:"activity_pending,omitempty"`
@@ -237,4 +239,12 @@ type LoopEntry struct {
 type NoteEntry struct {
 	Author string        `json:"author,omitempty"`
 	Body   UntrustedText `json:"untrusted_text"`
+}
+
+// LeftOut describes a timeline limit or an unavailable section.
+type LeftOut struct {
+	Section string `json:"section"`
+	Date    string `json:"date,omitempty"`
+	Reason  string `json:"reason"`
+	See     string `json:"see,omitempty"`
 }

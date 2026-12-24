@@ -19205,6 +19205,21 @@ components:
         - time
         - open
       type: object
+    TimelineLeftOut:
+      additionalProperties: true
+      properties:
+        date:
+          type: string
+        reason:
+          type: string
+        section:
+          type: string
+        see:
+          type: string
+      required:
+        - section
+        - reason
+      type: object
     TimelineLoopEntry:
       additionalProperties: true
       properties:
@@ -19381,6 +19396,10 @@ components:
         history:
           items:
             $ref: "#/components/schemas/TimelineEntry"
+          type: array
+        left_out:
+          items:
+            $ref: "#/components/schemas/TimelineLeftOut"
           type: array
         loops_incomplete:
           type: boolean
@@ -19942,7 +19961,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.141.0
+  version: 5.144.0
 openapi: 3.1.0
 paths:
   /api/ping:

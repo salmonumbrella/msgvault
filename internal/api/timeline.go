@@ -142,7 +142,9 @@ func (s *Server) handleTimeline(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	src.Clock = s.clockNow
-	src.Agenda = s.personAgendaOperations
+	if s.cfg != nil && s.cfg.Integrations.Kata.Enabled {
+		src.Agenda = s.personAgendaOperations
+	}
 	if src.Store != nil {
 		src.Loops = &gatedLoopEvidence{Store: src.Store, gate: s.operationGate}
 	}

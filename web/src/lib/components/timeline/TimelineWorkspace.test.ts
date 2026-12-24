@@ -327,7 +327,7 @@ describe('TimelineWorkspace', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /^Around date/ }).textContent).toContain('Oct 22, 2026'));
   });
 
-  it('gathers what may be missing into one notice above the results', async () => {
+  it('groups warnings above the results for older daemons that send truncated without left_out', async () => {
     let incomplete = true;
     const { timeline } = setup(() => Response.json(incomplete
       ? {
@@ -344,7 +344,7 @@ describe('TimelineWorkspace', () => {
     expect(within(notice).getByText('1 message could not be read, so a reply in it may have settled a loop listed here.')).toBeTruthy();
     expect(within(notice).getByText("2 recurring calendar events couldn't be expanded, so meetings may be missing.")).toBeTruthy();
     expect(within(notice).getByText("This access doesn't include open loops, notes.")).toBeTruthy();
-    expect(within(notice).getByText('Some sections reached their limit, so not everything is shown.')).toBeTruthy();
+    expect(within(notice).getByText('Not everything is shown.')).toBeTruthy();
     expect(notice.querySelector('pre')!.textContent).toBe('evt:90: recurrence rule is not supported\nevt:91: too many occurrences');
     expect(document.querySelectorAll('.inline-notice')).toHaveLength(1);
     expect(notice.compareDocumentPosition(screen.getByRole('region', { name: 'Open loops' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -354,6 +354,30 @@ describe('TimelineWorkspace', () => {
     await fireEvent.click(within(notice).getByRole('button', { name: 'Check more' }));
     await waitFor(() => expect(document.querySelector('.inline-notice')).toBeNull());
     expect(timeline()).toHaveLength(2);
+  });
+
+  it.each([
+    {
+      name: 'a load failure without truncation',
+      truncated: false,
+      left_out: [{ section: 'agenda', reason: 'failed to load' }],
+      lines: ['Agenda — failed to load.'],
+    },
+    {
+      name: 'dated and undated cuts without commands',
+      truncated: true,
+      left_out: [
+        { section: 'conversations', date: '2026-10-21', reason: 'limit of 30 reached', see: 'msgvault search --limit 500' },
+        { section: 'open_loops', reason: 'limit of 25 reached', see: 'msgvault loops list' },
+      ],
+      lines: ['Conversations on Oct 21 — limit of 30 reached.', 'Open loops — limit of 25 reached.'],
+    },
+  ])('shows $name in the left_out notice', async ({ truncated, left_out, lines }) => {
+    setup(() => Response.json({ ...golden(), truncated, left_out }));
+    const line = await screen.findByText(lines[0]);
+    const notice = line.closest('.inline-notice') as HTMLElement;
+    for (const text of lines.slice(1)) expect(within(notice).getByText(text)).toBeTruthy();
+    expect(notice.textContent).not.toMatch(/msgvault|open_loops|Not everything is shown/);
   });
 
   it('shows one empty state for a day with nothing, and says when meetings could not be read', async () => {

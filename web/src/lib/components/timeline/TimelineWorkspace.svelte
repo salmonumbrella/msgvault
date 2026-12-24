@@ -95,7 +95,12 @@
     if (result.omitted_sections?.length) {
       lines.push(`This access doesn't include ${result.omitted_sections.map((key) => OMITTED_SECTIONS[key] ?? key.replaceAll('_', ' ')).join(', ')}.`);
     }
-    if (result.truncated) lines.push('Some sections reached their limit, so not everything is shown.');
+    for (const item of result.left_out ?? []) {
+      const section = OMITTED_SECTIONS[item.section] ?? item.section.replaceAll('_', ' ');
+      const date = item.date ? ` on ${civilDateLabel(item.date, currentYear)}` : '';
+      lines.push(`${section.charAt(0).toUpperCase()}${section.slice(1)}${date} — ${item.reason}.`);
+    }
+    if (result.truncated && !result.left_out?.length) lines.push('Not everything is shown.');
     return lines;
   });
   const calendarDetails = $derived(

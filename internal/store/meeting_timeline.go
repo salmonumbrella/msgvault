@@ -255,11 +255,14 @@ type TimelineTranscriptQuery struct {
 }
 
 // TimelinePersonMeetingsPage returns capped person-linked meetings plus any
-// unexpandable calendar series warnings and truncation signal.
+// unexpandable calendar series warnings and per-section limits.
 type TimelinePersonMeetingsPage struct {
-	Meetings     []TimelinePersonMeeting
-	Unexpandable []CalendarUnexpandable
-	Truncated    bool
+	Meetings             []TimelinePersonMeeting
+	Unexpandable         []CalendarUnexpandable
+	MeetingsTruncated    bool
+	TranscriptsTruncated bool
+	EarlierRepeats       bool
+	LaterRepeats         bool
 }
 
 // ListTimelineTranscriptsContext returns bounded standalone meeting transcripts
@@ -377,6 +380,9 @@ func (s *Store) ListTimelineTranscriptsContext(
 	}
 	return out, truncated, nil
 }
+
+// TimelineCalendarLimit bounds calendar candidates for a relationship timeline.
+const TimelineCalendarLimit = maxTimelineBurstLimit
 
 // TimelinePersonMeetingQuery selects bounded calendar occurrences and
 // standalone meeting transcripts for either a saved person (PersonID > 0)
@@ -508,18 +514,34 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 		"m.deleted_from_source_at IS NULL",
 		FullActivityEventWhere("ae"),
 		memberPred,
-		"((" + seriesCond + ") OR (" + excPred + ") OR (" + singleCond + "))",
 	}
 	calArgs := []any{messageTypeCalendarEvent}
 	calArgs = append(calArgs, memberArgs...)
-	calArgs = append(calArgs, seriesArgs...)
-	calArgs = append(calArgs, excArgs...)
-	calArgs = append(calArgs, singleArgs...)
 	if scope, scopeArgs := sourceScopeClause(ctx, "ae.source_id"); scope != "" {
 		calWhere = append(calWhere, strings.TrimPrefix(scope, " AND "))
 		calArgs = append(calArgs, scopeArgs...)
 	}
-	calArgs = append(calArgs, maxTimelineBurstLimit+1)
+	calFrom := `FROM activity_events ae
+			JOIN messages m ON m.id = ae.message_id
+			JOIN calendar_events e ON e.message_id = ae.message_id
+			WHERE ` + strings.Join(calWhere, " AND ")
+	if undated {
+		// Check visible series and moved repeats independently of the calendar candidate cap.
+		err := reader.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 `+calFrom+`
+			AND COALESCE(e.status, '') <> ?
+			AND ((e.kind = ? AND (e.recurrence_end_at IS NULL OR e.recurrence_end_at >= ?))
+			  OR (e.kind = ? AND e.start_at >= ?))
+		)`, append(calArgs, calendarCancelledStatus, calendarSeriesKind, upper, calendarExceptionKind, upper)...).Scan(&result.LaterRepeats)
+		if err != nil {
+			return result, fmt.Errorf("check later person repeats: %w", err)
+		}
+	}
+	calFrom += " AND ((" + seriesCond + ") OR (" + excPred + ") OR (" + singleCond + "))"
+	calArgs = append(calArgs, seriesArgs...)
+	calArgs = append(calArgs, excArgs...)
+	calArgs = append(calArgs, singleArgs...)
+	calArgs = append(calArgs, TimelineCalendarLimit+1)
 
 	calIDs := make([]int64, 0)
 	personCalIDs := make(map[int64]bool)
@@ -527,10 +549,7 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 	if err := func() error {
 		idRows, queryErr := reader.QueryContext(ctx, `
 			SELECT ae.message_id, e.recurrence_end_at
-			FROM activity_events ae
-			JOIN messages m ON m.id = ae.message_id
-			JOIN calendar_events e ON e.message_id = ae.message_id
-			WHERE `+strings.Join(calWhere, " AND ")+`
+			`+calFrom+`
 			ORDER BY ae.occurred_at DESC, ae.message_id DESC
 			LIMIT ?`, calArgs...)
 		if queryErr != nil {
@@ -543,8 +562,8 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 			if scanErr := idRows.Scan(&id, &recEnd); scanErr != nil {
 				return fmt.Errorf("scan person calendar event: %w", scanErr)
 			}
-			if len(calIDs) == maxTimelineBurstLimit {
-				result.Truncated = true
+			if len(calIDs) == TimelineCalendarLimit {
+				result.MeetingsTruncated = true
 				continue
 			}
 			if !personCalIDs[id] {
@@ -578,6 +597,13 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 		expandSeedBatch := func(batch []CalendarEventRow, from, to time.Time) error {
 			if len(batch) == 0 {
 				return nil
+			}
+			// Compare with this batch's actual window, including the separate
+			// trailing year chosen for an older, completed series.
+			for _, row := range batch {
+				if undated && row.Event.Kind == calendarSeriesKind && row.Event.End != nil && !row.Event.End.After(from.Add(-calendarCandidateMargin)) {
+					result.EarlierRepeats = true
+				}
 			}
 			relatedRows, err := s.meetingRelatedRows(ctx, batch, from, to, &budget)
 			if err != nil {
@@ -767,9 +793,9 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 
 	// Bound link reads, then count each meeting once toward the display limit.
 	sortPersonMeetings(calItems)
-	if len(calItems) > maxTimelineBurstLimit {
-		result.Truncated = true
-		calItems = calItems[:maxTimelineBurstLimit]
+	if len(calItems) > TimelineCalendarLimit {
+		result.MeetingsTruncated = true
+		calItems = calItems[:TimelineCalendarLimit]
 	}
 
 	// 2. Resolve linked transcripts for the retained calendar occurrences before
@@ -792,7 +818,7 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 			return groups[ref].PreferredRef != ref
 		})
 		if len(calItems) > limit {
-			result.Truncated = true
+			result.MeetingsTruncated = true
 			calItems = calItems[:limit]
 		}
 		for i := range calItems {
@@ -864,7 +890,7 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 				return fmt.Errorf("scan person transcript: %w", scanErr)
 			}
 			if trCount == limit {
-				result.Truncated = true
+				result.TranscriptsTruncated = true
 				continue
 			}
 			trCount++
@@ -878,7 +904,13 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 
 	sortPersonMeetings(merged)
 	if len(merged) > limit {
-		result.Truncated = true
+		for _, dropped := range merged[limit:] {
+			if dropped.Occurrence == nil {
+				result.TranscriptsTruncated = true
+			} else {
+				result.MeetingsTruncated = true
+			}
+		}
 		merged = merged[:limit]
 	}
 	result.Meetings = merged
