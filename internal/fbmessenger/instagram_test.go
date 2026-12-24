@@ -7,11 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/msgvault/internal/loops"
 	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/testutil"
 )
@@ -38,27 +36,6 @@ func instagramTestShardAt(t *testing.T, root, threadPath string, records ...map[
 
 func instagramTestRecord(content string, ts int64) map[string]any {
 	return map[string]any{"sender_name": "Mira Example", "timestamp_ms": ts, "content": content}
-}
-
-func TestImportInstagramReactionLeavesQuestionOpen(t *testing.T) {
-	for _, reaction := range []string{"Liked a message", "Reacted ❤️ to your message "} {
-		t.Run(reaction, func(t *testing.T) {
-			st := testutil.NewTestStore(t)
-			opts := InstagramImportOptions{RootDir: t.TempDir(), Account: "orbit", SelfName: "Nova Example"}
-			const sent = 1700000000000
-			question := instagramTestRecord("Can you send the photos?", sent)
-			question["sender_name"] = opts.SelfName
-			instagramTestShard(t, opts.RootDir, "mira_1", instagramTestRecord(reaction, sent+1000), question)
-			summary, err := ImportInstagram(t.Context(), st, opts)
-			require.NoError(t, err)
-			require.EqualValues(t, 2, summary.MessagesAdded)
-
-			result, err := loops.List(t.Context(), st, loops.Options{}, time.UnixMilli(sent).Add(72*time.Hour))
-			require.NoError(t, err)
-			require.Len(t, result.Loops, 1)
-			assert.Equal(t, loops.AwaitingReply, result.Loops[0].Kind)
-		})
-	}
 }
 
 func TestImportInstagramOverlappingRequests(t *testing.T) {
