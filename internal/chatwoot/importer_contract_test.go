@@ -868,7 +868,20 @@ func TestImportContractInboxContactActivity(t *testing.T) {
 		"id": 601, "direction": "incoming", "status": "completed", "accepted_by_agent_id": 8,
 	}
 	addMessage(call)
-	assert.Equal(before+1, build().InteractionCount)
+	// Like an outgoing call, an answered call counts as its chat entry and its meeting.
+	state = build()
+	assert.Equal(before+2, state.InteractionCount)
+
+	before = state.InteractionCount
+	colleagueCall := chatwootapi.Message(107, 1767225607, customer)
+	colleagueCall["content_type"] = "voice_call"
+	colleagueCall["call"] = map[string]any{
+		"id": 602, "direction": "incoming", "status": "completed", "accepted_by_agent_id": 9,
+	}
+	addMessage(colleagueCall)
+	state = build()
+	assert.Equal(before+1, state.InteractionCount)
+	assert.Equal(ref(contractArchivedMessageID(t, st, "107")), state.LastInboundRef)
 }
 
 func TestImportContractShortPhone(t *testing.T) {

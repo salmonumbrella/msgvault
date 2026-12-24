@@ -505,14 +505,11 @@ func applyActivityEligibility(row *activityCandidateRow) {
 	}
 	if row.chatwootSelfAgent {
 		var message struct {
-			Type             *int   `json:"message_type"`
-			Private          bool   `json:"private"`
-			MeetingMessageID *int64 `json:"meeting_message_id"`
+			Type    *int `json:"message_type"`
+			Private bool `json:"private"`
 		}
 		if err := json.Unmarshal([]byte(row.metadata.String), &message); err == nil {
-			// A linked meeting already accounts for the call.
-			row.candidate.InboxCustomerMessage = message.Type != nil && *message.Type == 0 &&
-				!message.Private && message.MeetingMessageID == nil
+			row.candidate.InboxCustomerMessage = message.Type != nil && *message.Type == 0 && !message.Private
 		}
 	}
 	row.candidate.DateOnly = metadata.AllDay
