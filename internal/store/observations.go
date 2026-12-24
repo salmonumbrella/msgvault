@@ -25,7 +25,7 @@ func (s *Store) observationSQL(ctx context.Context, listing bool) (string, []any
 	trusted, types := personSweepAuthenticatedSenderPredicate()
 	from := " FROM messages m LEFT JOIN message_observations o ON o.message_id=m.id"
 	if listing {
-		// CROSS JOIN keeps SQLite from walking every chat before checking for observations.
+		// CROSS JOIN makes SQLite start from the saved observations, not from every message.
 		from = " FROM message_observations o CROSS JOIN messages m"
 	}
 	return from + ` JOIN sources src ON src.id=m.source_id
@@ -103,7 +103,8 @@ func (s *Store) ObservationSources(ctx context.Context, q peoplesweep.Commitment
 			authored := preprocess.MaskReplyQuotes(body)
 			hash := CommitmentBodyHash(body)
 			if strings.TrimSpace(authored) == "" {
-				// Record an empty read until the body changes.
+				// Nothing here is the sender's own text. Save an empty read so the
+				// message is skipped until its text changes.
 				if err := s.SaveObservationReads(ctx, []peoplesweep.CommitmentRead{{MessageID: id, BodySHA256: hash}}); err != nil {
 					return nil, nil, err
 				}

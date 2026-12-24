@@ -171,7 +171,7 @@ func (p *commitmentPass) readPerson(ctx context.Context, personID int64, ids []i
 			usable, err := p.readBatch(ctx, personID, batch)
 			half := len(batch) / 2
 			if errors.Is(err, ErrPersonBudgetExceeded) {
-				// Before the first send, a smaller message may still fit.
+				// If this pass has sent nothing yet, a smaller batch may still fit.
 				if p.person.Requests > start {
 					return err
 				}
