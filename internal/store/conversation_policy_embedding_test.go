@@ -283,6 +283,7 @@ func TestConversationPolicyChangeInvalidatesDepartedSenderContextEmbeddings(t *t
 	assertions := assert.New(t)
 
 	s := testutil.NewTestStore(t)
+	requirements.NoError(s.EnableEmbeddingChangeJournal(t.Context()))
 	source, err := s.GetOrCreateSource("beeper", "contextual-embedding-policy")
 	requirements.NoError(err)
 	changedRoom, err := s.EnsureConversation(t.Context(), source.ID, "changed", "Synthetic changed room")
@@ -355,10 +356,15 @@ func TestConversationPolicyPromotionBackfillsBelowWatermark(t *testing.T) {
 	assertions.Equal([]int64{id}, ids)
 }
 
-// Only the newest context block of another Full room renders participant names
-// filtered by room policy; older blocks render senders by ID and keep their
-// vectors when a shared member's room changes tier.
+// Plain vectors stay current in other rooms. Only the newest contextual
+// block renders participant names filtered by room policy.
 func TestConversationPolicyTierChangeKeepsOtherRoomVectors(t *testing.T) {
+	t.Run("journal off", func(t *testing.T) { testTierChangeOtherRoomVectors(t, false) })
+	t.Run("journal on", func(t *testing.T) { testTierChangeOtherRoomVectors(t, true) })
+}
+
+func testTierChangeOtherRoomVectors(t *testing.T, journal bool) {
+	t.Helper()
 	requirements := require.New(t)
 	assertions := assert.New(t)
 
@@ -410,18 +416,27 @@ func TestConversationPolicyTierChangeKeepsOtherRoomVectors(t *testing.T) {
 		return generation, revision
 	}
 	_, changingBefore := stamp(changingMsg)
-	_, otherOlderBefore := stamp(otherOlder)
-	_, otherNewestBefore := stamp(otherNewest)
+	before := make(map[int64]int64)
+	for _, id := range otherIDs {
+		_, before[id] = stamp(id)
+	}
+	if journal {
+		requirements.NoError(s.EnableEmbeddingChangeJournal(t.Context()))
+	}
 
 	requirements.NoError(s.SetConversationPolicyOverride(t.Context(), src.ID, "changing", conversationpolicy.Cold))
 
 	generation, revision := stamp(changingMsg)
 	assertions.False(generation.Valid, "the room that turned Cold loses its vectors")
 	assertions.Greater(revision, changingBefore)
-	generation, revision = stamp(otherOlder)
-	assertions.Equal(int64(73), generation.Int64, "a Full room's older block keeps its vectors")
-	assertions.Equal(otherOlderBefore, revision)
-	generation, revision = stamp(otherNewest)
-	assertions.False(generation.Valid, "a Full room's newest block rebuilds for policy-filtered participant names")
-	assertions.Greater(revision, otherNewestBefore)
+	for _, id := range otherIDs {
+		generation, revision := stamp(id)
+		if journal && id >= blockStart {
+			assertions.False(generation.Valid, "newest block rebuilds for participant names, message %d", id)
+			assertions.Greater(revision, before[id])
+			continue
+		}
+		assertions.Equal(sql.NullInt64{Int64: 73, Valid: true}, generation, "message %d", id)
+		assertions.Equal(before[id], revision, "message %d", id)
+	}
 }

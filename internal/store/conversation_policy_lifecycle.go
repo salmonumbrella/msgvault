@@ -182,13 +182,14 @@ func (s *Store) conversationPolicyRoomParticipantsTx(ctx context.Context, tx *lo
 	return sortedInt64Set(mapInt64Set(participants)), err
 }
 
-// invalidateContextualParticipantMessagesTx rebuilds the newest block of each
-// Full Beeper room these participants belong to or wrote in. That block
-// names participants, and which of their names and addresses it may show
-// changes when another room changes tier. Older blocks name no one, so their
-// vectors stay current. A room's newest block starts at its newest live Full
-// Beeper message with a body, as ContextWorker selects it. A room with no
-// bodied message has no block.
+// invalidateContextualParticipantMessagesTx skips plain embeddings. A later
+// contextual build reads current participant names from its source snapshot.
+// While the journal is enabled, invalidate the newest block of each Full
+// Beeper room these participants belong to or wrote in. A tier change can
+// change which names and addresses that block may show. Older blocks name
+// no one, so their vectors stay current. ContextWorker selects the block
+// containing the newest live Full Beeper message with a body. A room with
+// no bodied message has no block.
 func (s *Store) invalidateContextualParticipantMessagesTx(ctx context.Context, tx *loggedTx, participantIDs []int64) error {
 	participantIDs = sortedInt64Set(mapInt64Set(participantIDs))
 	if len(participantIDs) == 0 {
@@ -198,6 +199,13 @@ func (s *Store) invalidateContextualParticipantMessagesTx(ctx context.Context, t
 		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('msgvault.embedding_change_clock', 0))`); err != nil {
 			return err
 		}
+	}
+	var enabled bool
+	if err := tx.QueryRowContext(ctx, `SELECT enabled FROM embedding_change_clock WHERE singleton = 1`).Scan(&enabled); err != nil {
+		return err
+	}
+	if !enabled {
+		return nil
 	}
 	var rooms []int64
 	err := queryInChunksContext(ctx, tx, participantIDs, nil, `
