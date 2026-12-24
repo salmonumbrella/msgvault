@@ -60,6 +60,9 @@ func (h *handlers) listRelationships(ctx context.Context, req toolRequest) (*too
 		Limit: limit, ShowAll: showAll,
 	})
 	if err != nil {
+		if result := relationshipPaginationDaemonError(err); result != nil {
+			return result, nil
+		}
 		if result := directoryDaemonError(err); result != nil {
 			return result, nil
 		}
@@ -71,7 +74,7 @@ func (h *handlers) listRelationships(ctx context.Context, req toolRequest) (*too
 	return jsonResult(page)
 }
 
-func peopleDaemonError(toolName string, err error) *toolResult {
+func relationshipPaginationDaemonError(err error) *toolResult {
 	var coded daemonAPIErrorCoder
 	if !errors.As(err, &coded) {
 		return nil
@@ -79,16 +82,24 @@ func peopleDaemonError(toolName string, err error) *toolResult {
 	code := coded.APIErrorCode()
 	switch code {
 	case "archive_revision_changed", "identity_revision_changed", "cadence_revision_changed":
-		if toolName == ToolListRelationships {
-			return toolErrorResult(code + ": relationship results changed; restart without a cursor")
-		}
+		return toolErrorResult(code + ": relationship results changed; restart without a cursor")
+	default:
+		return nil
+	}
+}
+
+func peopleDaemonError(toolName string, err error) *toolResult {
+	apiErr, ok := errors.AsType[*daemonclient.APIError](err)
+	if !ok {
+		return nil
+	}
+	switch apiErr.Code {
 	case "participant_not_found":
-		if apiErr, ok := errors.AsType[*daemonclient.APIError](err); ok && apiErr.Status == http.StatusNotFound && toolName == ToolGetPersonRelationship {
+		if apiErr.Status == http.StatusNotFound && toolName == ToolGetPersonRelationship {
 			return toolErrorResult("no relationship was found for this person")
 		}
 	case "analytical_cache_unavailable":
-		apiErr, ok := errors.AsType[*daemonclient.APIError](err)
-		if !ok || apiErr.Status != http.StatusServiceUnavailable {
+		if apiErr.Status != http.StatusServiceUnavailable {
 			return nil
 		}
 		switch apiErr.AnalyticsEngine {
