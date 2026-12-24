@@ -89,6 +89,7 @@ type Action struct {
 }
 
 type LinkEvidence struct {
+	TeamsJoinURL                          string
 	GoogleEventID, ICalUID, CalendarOwner string
 	ScheduledAt                           *time.Time
 }

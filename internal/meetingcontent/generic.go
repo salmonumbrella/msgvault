@@ -9,6 +9,9 @@ import (
 
 func decodeGeneric(fields map[string]jsontext.Value) Content {
 	content := baseRecognizedContent()
+	if len(fields["teams"]) > 0 && !isNull(fields["teams"]) {
+		content.LinkEvidence.TeamsJoinURL, _ = optionalString(fields["join_url"])
+	}
 	content.Summary = decodeStringAliases(fields, "summary_markdown", "summary_text")
 	content.Notes = Section{State: StateUnsupported}
 	content.Transcript = decodeGenericTranscript(fields)

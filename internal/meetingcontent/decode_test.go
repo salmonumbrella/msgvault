@@ -390,3 +390,8 @@ func TestDecodeMuesliFallsBackToContactsIdentities(t *testing.T) {
 		{Name: "Phone Example", Phone: "+16045550101", Role: "to"},
 	}, content.SourceParticipants, "packets merge these with the archived recipients instead of listing them twice")
 }
+
+func TestTeamsJoinURL(t *testing.T) {
+	assert.Equal(t, "https://example.org/join", Decode("meeting_json", []byte(`{"teams":{},"join_url":"https://example.org/join"}`), nil).LinkEvidence.TeamsJoinURL)
+	assert.Empty(t, Decode("meeting_json", []byte(`{"join_url":"https://example.org/join"}`), nil).LinkEvidence.TeamsJoinURL)
+}

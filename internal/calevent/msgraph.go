@@ -153,6 +153,9 @@ func decodeGraphEvent(raw, metadata []byte, calendarZone string) (Event, bool, e
 	}
 
 	e := Event{ProviderEventID: g.ID, Status: "confirmed", Kind: "single", AllDay: g.IsAllDay, CalendarTimeZone: calendarZone}
+	if g.OnlineMeeting != nil {
+		e.JoinURL = g.OnlineMeeting.JoinURL
+	}
 	if g.IsCancelled {
 		e.Status = "cancelled"
 	}

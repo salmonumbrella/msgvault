@@ -271,19 +271,20 @@ func TestImportChatsArchivesAMeetingCallAsANote(t *testing.T) {
 		subject  string
 		sentAt   time.Time
 		duration float64
+		linkKey  string
 		deleted  bool
 	}
 	notes := func() []note {
 		_, err := imp.Import(t.Context(), ImportOptions{Email: "me@example.com", Full: true})
 		require.NoError(err)
 		var out []note
-		rows, err := st.DB().QueryContext(t.Context(), `SELECT m.id, m.subject, m.sent_at, d.duration_seconds, m.deleted_from_source_at IS NOT NULL
+		rows, err := st.DB().QueryContext(t.Context(), `SELECT m.id, m.subject, m.sent_at, d.duration_seconds, COALESCE(d.link_key, ''), m.deleted_from_source_at IS NOT NULL
 			FROM messages m JOIN meeting_details d ON d.message_id = m.id WHERE m.message_type = 'meeting_transcript' ORDER BY m.subject`)
 		require.NoError(err)
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var n note
-			require.NoError(rows.Scan(&n.id, &n.subject, &n.sentAt, &n.duration, &n.deleted))
+			require.NoError(rows.Scan(&n.id, &n.subject, &n.sentAt, &n.duration, &n.linkKey, &n.deleted))
 			out = append(out, n)
 		}
 		require.NoError(rows.Err())
@@ -297,6 +298,8 @@ func TestImportChatsArchivesAMeetingCallAsANote(t *testing.T) {
 	assert.Equal([]string{"Review", "Sync"}, []string{got[0].subject, got[1].subject})
 	assert.Equal(time.Date(2026, 11, 20, 15, 0, 0, 0, time.UTC), got[0].sentAt.UTC())
 	assert.InDelta(1800.0, got[0].duration, 1e-9)
+	assert.Equal(`["teams_join_url","","https://teams.microsoft.com/l/meetup-join/x",""]`, got[0].linkKey)
+	assert.Empty(got[1].linkKey)
 	assert.False(got[0].deleted)
 
 	var people []string

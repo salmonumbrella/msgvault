@@ -3967,6 +3967,7 @@ CREATE TABLE IF NOT EXISTS calendar_events (
     projection_version INTEGER NOT NULL,
     content_hash TEXT NOT NULL,
     provider_event_id TEXT NOT NULL DEFAULT '',
+    join_url TEXT NOT NULL DEFAULT '',
     ical_uid TEXT NOT NULL DEFAULT '',
     series_provider_id TEXT NOT NULL DEFAULT '',
     kind TEXT NOT NULL DEFAULT '',

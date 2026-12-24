@@ -29,10 +29,11 @@ type CalendarEventRow struct {
 const maxCalendarSeries = 2000
 const maxCalendarExceptions = 20000
 const calendarCandidateMargin = 28 * time.Hour
+const calendarSeriesWindow = `(e.start_at IS NULL OR e.start_at < ? OR e.recurrence_json LIKE '%RDATE%') AND (e.recurrence_end_at IS NULL OR e.recurrence_end_at >= ?)`
 
 var calendarEventSelect = `SELECT e.message_id, m.source_id, COALESCE(m.subject, ''),
  m.deleted_from_source_at IS NOT NULL,
- e.ical_uid, e.provider_event_id, e.series_provider_id, e.kind, e.original_start_at, e.original_start_date,
+ e.ical_uid, e.join_url, e.provider_event_id, e.series_provider_id, e.kind, e.original_start_at, e.original_start_date,
  e.status, e.all_day, e.start_at, e.end_at, e.start_date, e.end_date,
  e.event_time_zone, e.calendar_time_zone, e.recurrence_json
  ` + calendarEventFrom
@@ -103,7 +104,7 @@ func queryCalendarEventRows(ctx context.Context, r SQLReader, predicate string, 
 		var originalDate, recurrence string
 		var uid sql.NullString
 		err := result.Scan(&row.MessageID, &row.SourceID, &row.Subject, &row.DeletedFromSource,
-			&uid, &e.ProviderEventID, &e.SeriesProviderID, &e.Kind, &original, &originalDate, &e.Status, &e.AllDay,
+			&uid, &e.JoinURL, &e.ProviderEventID, &e.SeriesProviderID, &e.Kind, &original, &originalDate, &e.Status, &e.AllDay,
 			&start, &end, &e.StartDate, &e.EndDate, &e.EventTimeZone, &e.CalendarTimeZone, &recurrence)
 		if err != nil {
 			_ = result.Close()
@@ -192,7 +193,7 @@ func calendarEventRowsInWindow(ctx context.Context, r SQLReader, dialect Dialect
 	// expansion rather than treating their stored start as the earliest instance.
 	// A cancelled series, or one deleted at the source, keeps only its archived
 	// exceptions, so it never counts toward the series cap.
-	masters, err := queryCalendarSeriesWithinBudget(ctx, r, `e.kind = 'series' AND m.deleted_from_source_at IS NULL AND e.status <> 'cancelled' AND (e.start_at IS NULL OR e.start_at < ? OR e.recurrence_json LIKE '%RDATE%') AND (e.recurrence_end_at IS NULL OR e.recurrence_end_at >= ?)`, []any{upper, lower})
+	masters, err := queryCalendarSeriesWithinBudget(ctx, r, `e.kind = 'series' AND m.deleted_from_source_at IS NULL AND e.status <> 'cancelled' AND `+calendarSeriesWindow, []any{upper, lower})
 	if err != nil {
 		return nil, err
 	}

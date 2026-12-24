@@ -24,6 +24,16 @@ func (k meetingLinkKey) text() string {
 	return string(value)
 }
 
+// teamsJoinKey returns no key for a URL too long for a PostgreSQL B-tree entry:
+// 2704 bytes, less the index tuple (8) and text header (4).
+func teamsJoinKey(url string) meetingLinkKey {
+	key := canonicalMeetingKey("teams_join_url", "", url, nil)
+	if url == "" || len(key.text()) > 2704-8-4 {
+		return meetingLinkKey{}
+	}
+	return key
+}
+
 func deriveMeetingLinkKey(content meetingcontent.Content) meetingLinkKey {
 	evidence := content.LinkEvidence
 	if evidence.GoogleEventID != "" && strings.TrimSpace(evidence.CalendarOwner) != "" {
@@ -32,5 +42,5 @@ func deriveMeetingLinkKey(content meetingcontent.Content) meetingLinkKey {
 	if evidence.ICalUID != "" && evidence.ScheduledAt != nil {
 		return canonicalMeetingKey("ical_uid", "", evidence.ICalUID, evidence.ScheduledAt)
 	}
-	return meetingLinkKey{}
+	return teamsJoinKey(evidence.TeamsJoinURL)
 }

@@ -45,9 +45,10 @@ type suggestMember struct {
 	DurationKnown bool
 }
 
-func rankMeetingSuggestion(member suggestMember, event CalendarOccurrence) (MeetingSuggestion, bool) {
+// meetingOverlap is positive only when the note and event overlap.
+func meetingOverlap(member suggestMember, event CalendarOccurrence) time.Duration {
 	if event.Status == calendarCancelledStatus || event.Start.IsZero() || event.End.IsZero() || member.Start.IsZero() {
-		return MeetingSuggestion{}, false
+		return 0
 	}
 	start, end := member.Start, member.End
 	if event.Start.After(start) {
@@ -56,10 +57,15 @@ func rankMeetingSuggestion(member suggestMember, event CalendarOccurrence) (Meet
 	if event.End.Before(end) {
 		end = event.End
 	}
-	if !end.After(start) {
+	return end.Sub(start)
+}
+
+func rankMeetingSuggestion(member suggestMember, event CalendarOccurrence) (MeetingSuggestion, bool) {
+	overlap := meetingOverlap(member, event)
+	if overlap <= 0 {
 		return MeetingSuggestion{}, false
 	}
-	result := MeetingSuggestion{Ref: event.Ref, MemberMessageID: member.ID, OverlapMinutes: int((end.Sub(start)-1)/time.Minute) + 1}
+	result := MeetingSuggestion{Ref: event.Ref, MemberMessageID: member.ID, OverlapMinutes: int((overlap-1)/time.Minute) + 1}
 	if member.DurationKnown {
 		result.rankOverlap = result.OverlapMinutes
 	}
@@ -80,7 +86,7 @@ func rankMeetingSuggestion(member suggestMember, event CalendarOccurrence) (Meet
 	return result, true
 }
 
-func (s *Store) suggestionMembers(ctx context.Context, ids []int64) ([]suggestMember, error) {
+func (s *Store) meetingIntervals(ctx context.Context, ids []int64) ([]suggestMember, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -113,7 +119,15 @@ func (s *Store) suggestionMembers(ctx context.Context, ids []int64) ([]suggestMe
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
 	}
-	participants, err := loadMeetingContextParticipantsPage(ctx, r, ids)
+	return members, nil
+}
+
+func (s *Store) suggestionMembers(ctx context.Context, ids []int64) ([]suggestMember, error) {
+	members, err := s.meetingIntervals(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	participants, err := loadMeetingContextParticipantsPage(ctx, s.db, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -203,41 +217,13 @@ func (s *Store) suggestMeetingLinksContext(ctx context.Context, ref MeetingLinkR
 			seedIDs = append(seedIDs, seed.SubjectOriginID)
 		}
 		event := seed.occurrence
-		r := s.db
-		scope, args := sourceScopeClause(ctx, "m.source_id")
-		startExpr, duration := s.suggestionIntervalExpressions()
-		endExpr := startExpr + " + (" + duration + ") * interval '1 second'"
-		startBound, endBound := "?", "?"
-		if !s.IsPostgreSQL() {
-			startExpr = "julianday(" + startExpr + ")"
-			endExpr = startExpr + " + (" + duration + ") / 86400.0"
-			startBound, endBound = "julianday(?) + 1.0 / 86400", "julianday(?) - 1.0 / 86400"
-		}
 		candidateCap := 2000
 		if s.meetingSuggestionCandidateCapOverride > 0 {
 			candidateCap = s.meetingSuggestionCandidateCapOverride
 		}
-		values := []any{*seed.End, *seed.Start}
-		values = append(values, args...)
-		values = append(values, candidateCap+1)
-		rows, err := r.QueryContext(ctx, `SELECT m.id FROM messages m LEFT JOIN meeting_details d ON d.message_id=m.id WHERE m.message_type='meeting_transcript' AND m.deleted_at IS NULL AND `+duration+` > 0 AND `+startExpr+` < `+startBound+` AND `+endExpr+` > `+endBound+scope+` ORDER BY m.id LIMIT ?`, values...)
+		ids, err := s.overlappingNotes(ctx, event, "", candidateCap)
 		if err != nil {
 			return page, err
-		}
-		var ids []int64
-		for rows.Next() {
-			var id int64
-			if err := rows.Scan(&id); err != nil {
-				_ = rows.Close()
-				return page, err
-			}
-			ids = append(ids, id)
-		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-			return page, err
-		}
-		if len(ids) > candidateCap {
-			return page, ErrQueryTooBroad
 		}
 		for i := 0; i < len(ids); i += 400 {
 			members, err := s.suggestionMembers(ctx, ids[i:min(i+400, len(ids))])
@@ -404,4 +390,44 @@ func (s *Store) suggestMeetingLinksContext(ctx context.Context, ref MeetingLinkR
 		}
 	}
 	return page, nil
+}
+
+func (s *Store) overlappingNotes(ctx context.Context, event CalendarOccurrence, key string, candidateCap int) ([]int64, error) {
+	r := s.db
+	scope, args := sourceScopeClause(ctx, "m.source_id")
+	startExpr, duration := s.suggestionIntervalExpressions()
+	endExpr := startExpr + " + (" + duration + ") * interval '1 second'"
+	startBound, endBound := "?", "?"
+	if !s.IsPostgreSQL() {
+		startExpr = "julianday(" + startExpr + ")"
+		endExpr = startExpr + " + (" + duration + ") / 86400.0"
+		startBound, endBound = "julianday(?) + 1.0 / 86400", "julianday(?) - 1.0 / 86400"
+	}
+	values := []any{event.End, event.Start}
+	values = append(values, args...)
+	if key != "" {
+		scope += " AND d.link_key = ?"
+		values = append(values, key)
+	}
+	values = append(values, candidateCap+1)
+	rows, err := r.QueryContext(ctx, `SELECT m.id FROM messages m LEFT JOIN meeting_details d ON d.message_id=m.id WHERE m.message_type='meeting_transcript' AND m.deleted_at IS NULL AND `+duration+` > 0 AND `+startExpr+` < `+startBound+` AND `+endExpr+` > `+endBound+scope+` ORDER BY m.id LIMIT ?`, values...)
+	if err != nil {
+		return nil, err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	if len(ids) > candidateCap {
+		return nil, ErrQueryTooBroad
+	}
+	return ids, nil
 }

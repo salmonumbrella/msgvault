@@ -314,7 +314,19 @@ func (s *Store) meetingAutomaticRecord(ctx context.Context, ref MeetingLinkRef, 
 			if err := json.Unmarshal([]byte(raw.String), &key); err != nil {
 				return record, err
 			}
-			keys = append(keys, key)
+			if key[0] == "teams_join_url" {
+				if !notesOnly {
+					seed, err = s.teamsOccurrence(ctx, ref.MessageID, key[2], budget, &record.Unexpandable)
+					if err != nil {
+						return record, err
+					}
+					if seed.Ref != "" {
+						keys = occurrenceKeys(seed)
+					}
+				}
+			} else {
+				keys = append(keys, key)
+			}
 		}
 	} else {
 		rows, err := s.meetingEventRows(ctx, `e.message_id = ?`, []any{ref.MessageID}, budget)
@@ -447,18 +459,7 @@ func (s *Store) meetingAutomaticRecord(ctx context.Context, ref MeetingLinkRef, 
 					}
 					continue
 				}
-				var identity string
-				if o.original.AllDay {
-					identity = "date:" + o.original.Date
-				} else if o.original == (calrecur.Identity{}) && o.AllDay {
-					identity = "date:" + o.StartDate
-				} else {
-					original := o.Start
-					if o.original != (calrecur.Identity{}) {
-						original = o.original.Instant
-					}
-					identity = "time:" + original.UTC().Format(time.RFC3339Nano)
-				}
+				identity := occurrenceIdentityKey(o)
 				identities[identity] = true
 				if end != "" {
 					if ends[end] == nil {
@@ -496,6 +497,25 @@ func (s *Store) meetingAutomaticRecord(ctx context.Context, ref MeetingLinkRef, 
 		}
 	}
 	for _, o := range uniqueMeetingOccurrences(copies) {
+		url := o.row.Event.JoinURL
+		if url != "" && !o.Start.IsZero() && !o.End.IsZero() {
+			ids, err := s.overlappingNotes(ctx, o, canonicalMeetingKey("teams_join_url", "", url, nil).text(), *budget)
+			if err != nil {
+				return record, err
+			}
+			for _, id := range ids {
+				if ref.Kind == meetingRefMessage && id == ref.MessageID {
+					continue
+				}
+				match, err := s.teamsOccurrence(ctx, id, url, budget, &record.Unexpandable)
+				if err != nil {
+					return record, err
+				}
+				if match.Ref != "" && sameMeetingOccurrence(match, o) {
+					record.MessageIDs = append(record.MessageIDs, id)
+				}
+			}
+		}
 		record.Links = append(record.Links, MeetingLink{occurrence: o, MessageID: o.MessageID, SubjectOriginID: o.row.SubjectOriginID, Ref: o.Ref, Subject: o.Subject, Start: meetingBound(o.Start), End: meetingBound(o.End), Status: o.Status, DeletedFromSource: o.DeletedFromSource})
 	}
 	slices.Sort(record.MessageIDs)
@@ -513,4 +533,98 @@ func (s *Store) meetingAutomaticRecord(ctx context.Context, ref MeetingLinkRef, 
 func isMeetingInstanceKey(key meetingLinkKey) bool {
 	_, _, instance := calrecur.ParseInstanceID(key[2])
 	return instance
+}
+
+func occurrenceIdentityKey(o CalendarOccurrence) string {
+	var identity string
+	if o.original.AllDay {
+		identity = "date:" + o.original.Date
+	} else if o.original == (calrecur.Identity{}) && o.AllDay {
+		identity = "date:" + o.StartDate
+	} else {
+		original := o.Start
+		if o.original != (calrecur.Identity{}) {
+			original = o.original.Instant
+		}
+		identity = "time:" + original.UTC().Format(time.RFC3339Nano)
+	}
+	return identity
+}
+
+func sameMeetingOccurrence(a, b CalendarOccurrence) bool {
+	if a.Ref == b.Ref {
+		return true
+	}
+	if occurrenceIdentityKey(a) != occurrenceIdentityKey(b) {
+		return false
+	}
+	if a.row.Event.ICalUID != "" || b.row.Event.ICalUID != "" {
+		return a.row.Event.ICalUID == b.row.Event.ICalUID
+	}
+	keys := occurrenceKeys(b)
+	for _, key := range occurrenceKeys(a) {
+		if key[0] == "google_event_id" && slices.Contains(keys, key) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Store) teamsEventRows(ctx context.Context, url string, call suggestMember, budget *int) ([]CalendarEventRow, error) {
+	lower, upper := call.Start.UTC().Add(-calendarCandidateMargin), call.End.UTC().Add(calendarCandidateMargin)
+	window, args := calendarExceptionWindow(s.dialect, lower, upper)
+	predicate := `e.join_url = ? AND (e.kind = 'single' OR (e.kind = 'series' AND ` + calendarSeriesWindow + `) OR (` + window + `))`
+	return s.meetingEventRows(ctx, predicate, append([]any{url, upper, lower}, args...), budget)
+}
+
+func teamsSeriesWindows(rows []CalendarEventRow, call suggestMember) (meetingSeriesWindows, map[int64]bool) {
+	windows := meetingSeriesWindows{}
+	inactive := make(map[int64]bool)
+	for _, row := range rows {
+		if row.Event.Status == calendarCancelledStatus || row.Event.Kind == calendarSeriesKind && row.DeletedFromSource {
+			inactive[row.MessageID] = true
+		}
+		windows.add(row, call.Start)
+		windows.add(row, call.End)
+	}
+	return windows, inactive
+}
+
+// A join URL identifies a room; the call interval picks the occurrence.
+func (s *Store) teamsOccurrence(ctx context.Context, id int64, url string, budget *int, warnings *[]CalendarUnexpandable) (CalendarOccurrence, error) {
+	var match CalendarOccurrence
+	members, err := s.meetingIntervals(ctx, []int64{id})
+	if err != nil || len(members) == 0 {
+		return match, err
+	}
+	call := members[0]
+	if call.Start.IsZero() || !call.End.After(call.Start) {
+		return match, nil
+	}
+	rows, err := s.teamsEventRows(ctx, url, call, budget)
+	if err != nil {
+		return match, err
+	}
+	windows, inactive := teamsSeriesWindows(rows, call)
+	ambiguous := false
+	err = windows.expand(ctx, s, budget, func(page CalendarOccurrencePage) {
+		*warnings = append(*warnings, page.Unexpandable...)
+		ambiguous = ambiguous || slices.ContainsFunc(page.Unexpandable, func(w CalendarUnexpandable) bool {
+			return !inactive[w.MessageID]
+		})
+		for _, o := range page.Occurrences {
+			if o.row.Event.JoinURL != url || meetingOverlap(call, o) <= 0 {
+				continue
+			}
+			if match.Ref == "" {
+				match = o
+			} else if !sameMeetingOccurrence(match, o) {
+				ambiguous = true
+			}
+		}
+	})
+	if ambiguous {
+		return CalendarOccurrence{}, err
+	}
+	return match, err
 }

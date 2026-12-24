@@ -294,3 +294,7 @@ func TestGraphAllDayDateReadsConvertedBounds(t *testing.T) {
 	assertions.Equal("2027-01-12", GraphAllDayDate(converted, "UTC", "Europe/Berlin"))
 	assertions.Equal("2027-01-12", GraphAllDayDate(converted, "tzone://Microsoft/Custom", "Europe/Berlin"))
 }
+
+func TestGraphJoinURL(t *testing.T) {
+	assert.Equal(t, "https://example.org/join", decodeGraph(t, `{"id":"a","onlineMeeting":{"joinUrl":"https://example.org/join"}}`).JoinURL)
+}
