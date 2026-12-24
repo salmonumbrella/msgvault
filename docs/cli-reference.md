@@ -865,7 +865,9 @@ msgvault draft-forward <message-id> --source-id 42 \
 Every nonempty attachment must have a retained, readable file in the archive's
 catalog, even if its bytes are still in the original message. Forwarding reuses
 those catalog references and does not restore skipped or missing files from raw
-MIME. Empty attachment parts need no stored file.
+MIME. Empty attachment parts need no stored file. Files listed from inside
+`winmail.dat` are not attached separately; the draft carries them only within
+`winmail.dat` itself.
 
 Any pending, skipped, failed, unavailable, missing, unreadable, or unsupported
 occurrence stops the command before creating the draft, and it never creates a
@@ -7332,6 +7334,7 @@ omission and also accepts matching empty occurrences saved by message repair.
 Present rows with conflicting hashes or part keys, unexpected extra occurrences,
 and missing nonempty parts still report differences. This comparison does not
 check physical files or their recorded sizes; use `attachment verify` for those.
+The audit compares `winmail.dat` itself but not the files listed from inside it.
 
 After a repair succeeds, run the same audit again to check any remaining
 uncertainty; you do not need to re-sync or rebuild the cache. When stored part

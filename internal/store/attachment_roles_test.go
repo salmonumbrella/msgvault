@@ -3,6 +3,7 @@ package store_test
 import (
 	"database/sql"
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -148,6 +149,15 @@ func TestAttachmentSourcePartKeyPreservesDistinctDuplicateBytes(t *testing.T) {
 	f := storetest.New(t)
 	messageID := f.CreateMessage("duplicate-byte-parts")
 	hash := strings.Repeat("cd", 32)
+	// One OR per part would exceed SQLite's default expression depth of 1000.
+	parts := make([]store.AttachmentRef, 1001)
+	for i := range parts {
+		parts[i] = store.AttachmentRef{SourcePartKey: "mime:" + strconv.Itoa(i), ContentHash: hash}
+	}
+	stored, err := f.Store.AttachmentPartsStoredContext(t.Context(), messageID, parts)
+	require.NoError(t, err)
+	assert.False(t, stored)
+
 	for _, partKey := range []string{"mime:1.2", "mime:1.3"} {
 		require.NoError(t, f.Store.UpsertAttachmentRecord(t.Context(), messageID, store.AttachmentWrite{
 			Filename:      "same.png",

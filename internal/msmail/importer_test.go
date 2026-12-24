@@ -3,6 +3,7 @@ package msmail
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/nlink-jp/mailparse/msgtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/msgraph"
@@ -1586,5 +1588,34 @@ func TestImportMoveOnFirstDelta(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, map[string]string{"pickup": "Archive"}, state(t, st))
 		})
+	}
+}
+
+func TestImportRefreshWinmailDat(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	f := newFakeGraph(t)
+	f.attachDir = t.TempDir()
+	f.withAttachment["m1"] = true
+	const level = msgtest.LevelAttachment
+	start := msgtest.TNEFAttr(level, msgtest.AttAttachRendData, nil)
+	data := msgtest.TNEFAttr(level, msgtest.AttAttachData, []byte("x"))
+	two := msgtest.TNEF(start, data, start, data)
+	for _, tc := range []struct {
+		body []byte
+		want [2]int
+	}{
+		{two, [2]int{3, 3}},
+		{two[:len(two)-3], [2]int{2, 2}},
+	} {
+		f.attachmentBody["m1"] = base64.StdEncoding.EncodeToString(tc.body)
+		f.put("m1", "inbox")
+		sum, err := f.sync(t, st)
+		require.NoError(t, err)
+		assert.Zero(t, sum.Errors)
+		run, err := st.GetLastSuccessfulSync(sum.SourceID)
+		require.NoError(t, err)
+		require.NotNil(t, run)
+		assert.NotContains(t, run.CursorAfter.String, "retry:m1")
+		assert.Equal(t, tc.want, attachments(t, st))
 	}
 }

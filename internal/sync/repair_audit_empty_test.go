@@ -128,3 +128,36 @@ func syncEmptyMIMEAttachments(t *testing.T) (*TestEnv, *store.Source, int64) {
 	require.NoError(err)
 	return e, source, ids["empty-parts"]
 }
+
+// A message archived before this change has only the winmail.dat row.
+func TestAuditGmailMessagesWinmailWrapperOnly(t *testing.T) {
+	require := require.New(t)
+	env := newTestEnv(t)
+	source := env.CreateSource(t)
+	raw := testemail.NewMessage().Subject("r").Body("body").Header("Message-ID", "<gmail-a@example.com>").
+		WithAttachment("winmail.dat", "application/ms-tnef", append(testemail.WinmailPDF(), 0x02)).Bytes()
+	env.Mock.AddMessage("gmail-a", raw, []string{"INBOX"})
+	env.Mock.Profile.MessagesTotal = 1
+	env.Mock.Profile.HistoryID = 10
+	env.SetOptions(t, func(o *Options) { o.AttachmentsDir = filepath.Join(env.TmpDir, "att") })
+	runFullSync(t, env)
+	var id int64
+	require.NoError(env.Store.DB().QueryRowContext(t.Context(), `SELECT id FROM messages WHERE source_message_id='gmail-a'`).Scan(&id))
+	checkPDF := func() {
+		msg, err := env.Store.GetMessageContext(t.Context(), id)
+		require.NoError(err)
+		require.Len(msg.Attachments, 2)
+		assert.ElementsMatch(t, []string{"winmail.dat", "budget.pdf"}, []string{msg.Attachments[0].Filename, msg.Attachments[1].Filename})
+		assert.Empty(t, collectAudit(t, env.Syncer, source.ID))
+	}
+	checkPDF()
+	_, err := env.Store.DB().ExecContext(t.Context(), env.Store.Rebind(`DELETE FROM attachments WHERE message_id = ? AND filename = 'budget.pdf'`), id)
+	require.NoError(err)
+	require.NoError(env.Store.RecomputeMessageAttachmentStats(id))
+	assert.Empty(t, collectAudit(t, env.Syncer, source.ID))
+	logs := newSyncLogCapture(nil)
+	env.Syncer.WithLogger(logs.logger())
+	require.NoError(env.Syncer.RepairMessageAttachments(t.Context(), RepairRequest{Reference: "gmail-a", SourceID: source.ID}))
+	assert.Equal(t, 1, strings.Count(logs.String(), `level=WARN msg="Incomplete winmail.dat extraction`))
+	checkPDF()
+}

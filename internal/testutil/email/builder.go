@@ -4,6 +4,8 @@ import (
 	"encoding/base64"
 	"fmt"
 	"strings"
+
+	"github.com/nlink-jp/mailparse/msgtest"
 )
 
 // Attachment represents a MIME attachment for the builder.
@@ -173,4 +175,13 @@ func (b *MessageBuilder) Bytes() []byte {
 	}
 
 	return []byte(s.String())
+}
+
+// WinmailPDF wraps a synthetic budget.pdf in Outlook's TNEF format.
+func WinmailPDF() []byte {
+	return msgtest.TNEF(
+		msgtest.TNEFAttr(msgtest.LevelAttachment, msgtest.AttAttachRendData, nil),
+		msgtest.TNEFAttr(msgtest.LevelAttachment, msgtest.AttAttachTitle, []byte("budget.pdf")),
+		msgtest.TNEFAttr(msgtest.LevelAttachment, msgtest.AttAttachData, []byte("%PDF-1.4")),
+	)
 }

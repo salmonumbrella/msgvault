@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/mime"
+	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/email"
 )
@@ -731,4 +732,21 @@ func TestImportOtherPathLeavesFailure(t *testing.T) {
 			require.Zero(t, count(EMLImportOptions{}))
 		})
 	}
+}
+
+func TestImportEMLWinmailDat(t *testing.T) {
+	st, tmp := openTestStore(t)
+	raw := email.NewMessage().From("a@example.com").Subject("Report").Body("See attached").
+		WithAttachment("winmail.dat", "application/ms-tnef", email.WinmailPDF()).Bytes()
+	root := filepath.Join(tmp, "input.mailbox")
+	require.NoError(t, os.Mkdir(root, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "report.eml"), raw, 0o600))
+	dir := filepath.Join(tmp, "attachments")
+	_, err := ImportEMLDir(t.Context(), st, root, EMLImportOptions{
+		Identifier: "me@example.com", AttachmentsDir: dir, NoResume: true,
+	})
+	require.NoError(t, err)
+	rows, _, err := st.SearchMessagesQueryContext(t.Context(), search.Parse("filename:budget.pdf"), 0, 1)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
 }

@@ -155,6 +155,7 @@ func prepareRawMessage(ctx context.Context, st *store.Store,
 	log *slog.Logger, threadID string, strict bool, rules []mime.RelayedSenderRule,
 ) (*mime.Message, *store.MessagePersistData, error) {
 	parsed, parseErr := mime.ParseWithRecovery(raw, "(MIME parse error)")
+	parsed.AddWinmailFiles()
 	parsed.OmitNULIdentities()
 	// Speculative Apple Mail batches leave warnings to individual ingestion.
 	if strict && parseErr != nil {
@@ -312,6 +313,7 @@ func sanitizeMessageAddresses(parsed *mime.Message) {
 
 func repairSavedMessage(ctx context.Context, st *store.Store, sourceID int64, attachmentsDir string, messageID int64, raw []byte, log *slog.Logger, images *remoteimage.Fetcher) error {
 	parsed, _ := mime.ParseWithRecovery(raw, "(MIME parse error)")
+	parsed.AddWinmailFiles()
 	parsed.OmitNULIdentities()
 	sanitizeMessageAddresses(parsed)
 	return completeSavedMessage(ctx, st, sourceID, attachmentsDir, messageID, parsed, textutil.EnsureUTF8(parsed.Subject), textutil.EnsureUTF8(parsed.GetBodyText()), textutil.EnsureUTF8(parsed.BodyHTML), log, images, true, true)
