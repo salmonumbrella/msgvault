@@ -406,7 +406,7 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 		if err != nil {
 			return result, err
 		}
-		memberPred, memberArgs = timelineParticipantPredicate(q.ParticipantID, edges)
+		memberPred, memberArgs = timelineParticipantPredicate(sortedComponentMembers(q.ParticipantID, edges))
 	}
 
 	// 1. Person/participant-linked calendar candidates.

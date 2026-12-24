@@ -793,6 +793,7 @@ func (s *Store) contactStateTxContext(
 }
 
 type contactStateActivityRow struct {
+	localDate  string
 	occurredAt time.Time
 	messageID  int64
 	refKind    sql.NullString
@@ -806,32 +807,45 @@ type contactStateActivityRow struct {
 // the durable projection queue catches up. This prevents a policy demotion from
 // exposing cached timestamps or counts sourced only by the newly Cold room.
 func (s *Store) refreshContactActivityViewTx(ctx context.Context, tx *loggedTx, personID int64, state *ContactState) error {
+	evidence, err := savedContactRows(ctx, tx, personID)
+	if err != nil {
+		return err
+	}
+	foldContactActivity(state, evidence)
+	return nil
+}
+
+func savedContactRows(ctx context.Context, tx *loggedTx, personID int64) ([]contactStateActivityRow, error) {
+	return contactRows(ctx, tx, `ae.message_id IN (
+		SELECT aep.message_id FROM activity_event_persons aep
+		WHERE aep.person_id = ? AND aep.evidence = 'direct'
+	)`, personID)
+}
+
+func contactRows(ctx context.Context, tx *loggedTx, predicate string, args ...any) ([]contactStateActivityRow, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT ae.occurred_at, ae.message_id, ae.ref_kind, ae.channel,
+		SELECT ae.local_date, ae.occurred_at, ae.message_id, ae.ref_kind, ae.channel,
 		       ae.direction, ae.owner_source_id, ae.owner_address
 		FROM activity_events ae
-		JOIN messages m ON m.id=ae.message_id
-		WHERE EXISTS (
-			SELECT 1 FROM activity_event_persons aep
-			WHERE aep.message_id=ae.message_id AND aep.person_id=? AND aep.evidence='direct'
-		) AND `+FullMessageWhere("m")+`
-		ORDER BY ae.occurred_at, ae.message_id`, personID)
+		WHERE `+predicate+` AND `+FullActivityEventWhere("ae")+`
+		ORDER BY ae.occurred_at, ae.message_id`, args...)
 	if err != nil {
-		return fmt.Errorf("read Full contact activity for person %d: %w", personID, err)
+		return nil, fmt.Errorf("read contact activity: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var evidence []contactStateActivityRow
 	for rows.Next() {
 		var row contactStateActivityRow
-		if err := rows.Scan(&row.occurredAt, &row.messageID, &row.refKind, &row.channel,
+		if err := rows.Scan(&row.localDate, &row.occurredAt, &row.messageID, &row.refKind, &row.channel,
 			&row.direction, &row.sourceID, &row.owner); err != nil {
-			return fmt.Errorf("scan Full contact activity for person %d: %w", personID, err)
+			return nil, fmt.Errorf("scan contact activity: %w", err)
 		}
 		evidence = append(evidence, row)
 	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate Full contact activity for person %d: %w", personID, err)
-	}
+	return evidence, rows.Err()
+}
+
+func foldContactActivity(state *ContactState, evidence []contactStateActivityRow) {
 	if len(evidence) == 0 {
 		state.FirstContactAt, state.LastContactAt = nil, nil
 		state.FirstContactRef, state.LastContactRef = "", ""
@@ -842,7 +856,7 @@ func (s *Store) refreshContactActivityViewTx(ctx context.Context, tx *loggedTx, 
 		state.LastInboundRef, state.LastOutboundRef = "", ""
 		state.InteractionCount = 0
 		state.InferredChannel = ""
-		return nil
+		return
 	}
 	state.LastInboundAt, state.LastOutboundAt = nil, nil
 	state.LastInboundRef, state.LastOutboundRef = "", ""
@@ -868,7 +882,6 @@ func (s *Store) refreshContactActivityViewTx(ctx context.Context, tx *loggedTx, 
 		}
 	}
 	state.InferredChannel = ActivityChannel(selectMostCommonActivityChannel(channelCounts))
-	return nil
 }
 
 func timePointerUTC(value time.Time) *time.Time {

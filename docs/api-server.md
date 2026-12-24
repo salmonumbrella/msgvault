@@ -41,6 +41,12 @@ linked transcripts, open loops, briefs, and daily notes.
 - **Ambiguity**: when `with` matches multiple saved people or participants, the
   endpoint returns `409 Conflict` (`ambiguous_reference`) with bounded
   `candidates`.
+- **Contact facts**: API schema `5.141.0` adds `channels` (`{channel, count}`,
+  largest first), `monthly_counts` (`{month, count}`, 12 months, oldest first,
+  zeros included), and `conversation_starts` (`{you, them}`) to `person`. They
+  are omitted when there is no direct contact. Unsaved contacts now also get the
+  existing contact dates and counts, but no cadence. See
+  [what counts](cli-reference.md#timeline).
 - **Authorization**: delegated agent tokens require `message.read` on granted
   sources, cannot use `with` / relationship mode or incoming-sender-restricted
   grants, and omit calendar meetings, upcoming events, `evt:` anchors, and

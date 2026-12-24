@@ -113,8 +113,7 @@ func (s *Store) LatestTimelineActivityDateContext(ctx context.Context, before st
 // timelineParticipantPredicate matches activity_events rows involving any linked address
 // via message_recipients, sender_id fallback (when no 'from' recipient exists), or
 // conversation_participants fallback (when no direct to/cc/bcc recipients exist).
-func timelineParticipantPredicate(participantID int64, edges []linkEdge) (string, []any) {
-	members := sortedComponentMembers(participantID, edges)
+func timelineParticipantPredicate(members []int64) (string, []any) {
 	match := " IN (" + int64Placeholders(len(members)) + ")"
 	pred := `(
 		EXISTS (SELECT 1 FROM message_recipients mr WHERE mr.message_id = ae.message_id AND mr.participant_id` + match + `)
@@ -219,7 +218,7 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			if err != nil {
 				return err
 			}
-			partPred, partArgs := timelineParticipantPredicate(q.ParticipantID, edges)
+			partPred, partArgs := timelineParticipantPredicate(sortedComponentMembers(q.ParticipantID, edges))
 			where = append(where, partPred)
 			args = append(args, partArgs...)
 		}
@@ -865,4 +864,144 @@ func cmpBool(a, b bool) int {
 		return 1
 	}
 	return -1
+}
+
+// TimelineContact combines the contact summary with whole-history breakdowns.
+type TimelineContact struct {
+	ContactState
+
+	Channels           []TimelineChannelCount
+	MonthlyCounts      []TimelineMonthCount
+	ConversationStarts *TimelineConversationStarts
+}
+
+type TimelineChannelCount struct {
+	Channel string `json:"channel"`
+	Count   int    `json:"count"`
+}
+
+type TimelineMonthCount struct {
+	Month string `json:"month"`
+	Count int    `json:"count"`
+}
+
+type TimelineConversationStarts struct {
+	You  int `json:"you"`
+	Them int `json:"them"`
+}
+
+// TimelineContactContext reads direct interactions independently of the history window.
+func (s *Store) TimelineContactContext(ctx context.Context, personID, participantID int64, now time.Time, loc *time.Location) (TimelineContact, error) {
+	var result TimelineContact
+	err := s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
+		var rows []contactStateActivityRow
+		var err error
+		if personID > 0 {
+			result.ContactState, err = s.contactStateTxContext(ctx, tx, personID, now)
+			if err != nil {
+				return err
+			}
+			rows, err = savedContactRows(ctx, tx, personID)
+		} else {
+			rows, err = s.unsavedContactRows(ctx, tx, participantID)
+			if err == nil {
+				foldContactActivity(&result.ContactState, rows)
+			}
+		}
+		if err != nil {
+			return err
+		}
+		result.countInteractions(rows, now.In(loc))
+		return nil
+	})
+	return result, err
+}
+
+func (s *Store) unsavedContactRows(ctx context.Context, tx *loggedTx, id int64) ([]contactStateActivityRow, error) {
+	edges, err := s.loadComponentEdgesTxContext(ctx, tx, id, id)
+	if err != nil {
+		return nil, err
+	}
+	members := sortedComponentMembers(id, edges)
+	pred, args := timelineParticipantPredicate(members)
+	rows, err := contactRows(ctx, tx, pred, args...)
+	if err != nil {
+		return nil, err
+	}
+	limit, err := s.activityDirectLimitTransitionQueryContext(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	// Give all aliases a single identity outside the persisted person ID space.
+	standIn := int64(-1)
+	direct := rows[:0]
+	for batch := range slices.Chunk(rows, activityCandidateIDChunk) {
+		ids := make([]int64, len(batch))
+		for i, row := range batch {
+			ids[i] = row.messageID
+		}
+		candidates, err := s.loadActivityCandidatesByIDQueryerContext(ctx, tx, ids)
+		if err != nil {
+			return nil, err
+		}
+		matched := make(map[int64]ActivityDirection)
+		for _, c := range candidates {
+			for i, cp := range c.Counterparts {
+				if _, ok := slices.BinarySearch(members, cp.ParticipantID); ok {
+					c.Counterparts[i].PersonID = &standIn
+				}
+			}
+			classification := ClassifyActivityCandidate(c, limit.Target)
+			for _, p := range classification.Persons {
+				if p.PersonID == standIn && p.Evidence == EvidenceDirect {
+					matched[c.MessageID] = classification.Direction
+				}
+			}
+		}
+		for _, row := range batch {
+			if direction, ok := matched[row.messageID]; ok {
+				row.direction = string(direction)
+				direct = append(direct, row)
+			}
+		}
+	}
+	return direct, nil
+}
+
+func (c *TimelineContact) countInteractions(rows []contactStateActivityRow, now time.Time) {
+	if len(rows) == 0 {
+		return
+	}
+	c.ConversationStarts = &TimelineConversationStarts{}
+	current := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	months := make(map[string]int)
+	for i := -11; i <= 0; i++ {
+		month := current.AddDate(0, i, 0).Format("2006-01")
+		months[month] = len(c.MonthlyCounts)
+		c.MonthlyCounts = append(c.MonthlyCounts, TimelineMonthCount{Month: month})
+	}
+	channels := make(map[string]int)
+	var previous time.Time
+	for _, row := range rows {
+		channels[row.channel]++
+		if i, ok := months[row.localDate[:7]]; ok {
+			c.MonthlyCounts[i].Count++
+		}
+		if row.refKind.String != string(RefKindMessage) {
+			continue
+		}
+		if previous.IsZero() || row.occurredAt.Sub(previous) >= 7*24*time.Hour {
+			if row.direction == string(DirectionOutbound) {
+				c.ConversationStarts.You++
+			} else {
+				c.ConversationStarts.Them++
+			}
+		}
+		previous = row.occurredAt
+	}
+	for len(channels) > 0 {
+		channel := selectMostCommonActivityChannel(channels)
+		c.Channels = append(c.Channels, TimelineChannelCount{Channel: channel, Count: channels[channel]})
+		delete(channels, channel)
+	}
 }
