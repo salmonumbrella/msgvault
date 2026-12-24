@@ -171,7 +171,7 @@ func defaultSetupProvidersDeps(contexts ...context.Context) setupProvidersDeps {
 		},
 		restart: runServeRestart,
 		textBuild: func(cmd *cobra.Command) error {
-			return runDaemonCLICommandHTTPWithEnv(cmd, []string{"embeddings", "build", "--full-rebuild", "--setup-if-needed", "--backstop", "--yes"}, nil, false, false)
+			return runDaemonCLICommandHTTPWithEnv(cmd, []string{"embeddings", "build", "--setup-if-needed", "--backstop", "--yes"}, nil, false, false)
 		},
 		visualBuild: func(cmd *cobra.Command) error { return runVisualBuildLoop(cmd, true, true) },
 		personConsent: func(cmd *cobra.Command) error {
@@ -908,7 +908,7 @@ func gateDisclosure(gate string, plan *setupProvidersPlan) string {
 		if plan.Lanes[0].Model == embedlocal.Nemotron35Embed8BModel {
 			lines = append(lines, "Setup restarts the daemon and builds the message index. Existing search stays available until activation. Stored keys are preserved.")
 		} else {
-			lines = append(lines, "Setup then saves the config, removes the stored keys the plan names, restarts the daemon, and rebuilds the moved lanes. Semantic search is unavailable until the new index finishes.")
+			lines = append(lines, "Setup then saves the config, removes the stored keys the plan names, restarts the daemon, and builds the moved lanes, keeping indexes that already match. If the message index rebuilds, semantic search is unavailable until it finishes.")
 		}
 		if textLaneGate(plan) == gateServer {
 			lines = append(lines, "An unfinished build with a different recipe or scope may be retired, discarding its progress.")
@@ -1577,7 +1577,7 @@ func planServerText(loaded *config.Config, options setupProvidersOptions) setupL
 	if loaded.Vector.People.Enabled {
 		lane.Reason += ", plus one attribute document per person"
 	}
-	lane.Reason += "; the whole message index rebuilds; semantic search is unavailable until it finishes"
+	lane.Reason += "; unless the message index already matches, all of it rebuilds and semantic search is unavailable until it finishes"
 	if key == "" && e.APIKeyEnv != "" {
 		lane.Reason += "; api_key_env " + e.APIKeyEnv + " is cleared"
 	}
@@ -1625,7 +1625,7 @@ func planServerVisual(loaded *config.Config, options setupProvidersOptions) setu
 		}
 	}
 	lane.Action, lane.Gate, lane.Provider, lane.Model = planActionEnable, gateServer, "kit", candidate.Model
-	lane.Reason = "sends eligible images and video to " + serverEmbedURL(options.embeddingServer) + "; videos over 120 seconds are not indexed; the photo index rebuilds"
+	lane.Reason = "sends eligible images and video to " + serverEmbedURL(options.embeddingServer) + "; videos over 120 seconds are not indexed; unless the photo index already matches, it rebuilds"
 	if candidate.APIKeyEnv == "" && m.APIKeyEnv != "" {
 		lane.Reason += "; api_key_env " + m.APIKeyEnv + " is cleared"
 	}
