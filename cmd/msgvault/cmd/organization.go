@@ -311,9 +311,12 @@ var organizationMergeCmd = &cobra.Command{Use: "merge <survivor-id> <losing-id>"
 		fmt.Fprintf(&details, "Attribute: %s = %s\n", value.DefinitionSlug, textutil.SanitizeTerminal(formatCLIAttributeValue(value.Value)))
 	}
 	if details.Len() > 0 {
-		_, err = fmt.Fprintf(cmd.ErrOrStderr(), "Left on organization %d (%s), not copied to organization %d:\n%s", losing, textutil.SanitizeTerminal(org.Name), survivor, details.String())
+		_, err := fmt.Fprintf(cmd.ErrOrStderr(), "Left on organization %d (%s), not copied to organization %d:\n%s", losing, textutil.SanitizeTerminal(org.Name), survivor, details.String())
+		if err != nil {
+			return fmt.Errorf("organizations merged but failed to write details: %w", err)
+		}
 	}
-	return err
+	return nil
 }}
 
 func listCLIOrganizationAttributes(cmd *cobra.Command, client *daemonclient.Client, id int64, query *generated.ListOrganizationAttributesQuery) (*generated.OrganizationAttributesResponse, error) {
