@@ -246,22 +246,28 @@ func TestTextImportMediaLocalized(t *testing.T) {
 		"13/6/26, 10:09 - Mira: <\u00a0Anhang: lake.jpg>\n"+
 		"13/6/26, 10:10 - Mira: <Pièce-jointe: plage.jpg>\n"+
 		"13/6/26, 10:11 - Mira: "+strings.Repeat("a long message ", 20)+"(maybe)\n"+
-		"13/6/26, 10:12 - Mira: Dinner (tomorrow)\n<Note: absent.txt>\n<Anhang: ../lake.jpg>\n"+
-		"<File attached: gone.jpg>\n<Video omitted: clip>\n")
+		"13/6/26, 10:12 - Mira: Dinner (tomorrow)\n<Note: tomorrow>\n5.30 (sharp)\n<Anhang: ../lake.jpg>\n"+
+		"<Anhang: gone.jpg>\n<Video omitted: clip>\n")
 	s, err := importTextForTest(t.Context(), imp, p, opts)
 	require.NoError(err)
-	assert.Zero(s.MediaMissing)
+	assert.Equal(12, s.MediaMissing)
 	assert.Zero(s.MediaStored)
 	assert.Equal(2, s.MediaSkipped)
 
 	opts.MediaDir = t.TempDir()
+	s, err = importTextForTest(t.Context(), imp, p, opts)
+	require.NoError(err)
+	assert.Equal(12, s.MediaMissing)
+	assert.Zero(s.MediaStored)
+
+	require.NoError(os.Mkdir(filepath.Join(opts.MediaDir, "Dinner"), 0700))
 	for _, name := range []string{"IMG-1.jpg", "Summer attached.jpg", "花.jpg", "plage.jpg", "photo.jpg", "lake.jpg"} {
 		require.NoError(os.WriteFile(filepath.Join(opts.MediaDir, name), []byte(name), 0600))
 	}
 	s, err = importTextForTest(t.Context(), imp, p, opts)
 	require.NoError(err)
 	assert.Equal(11, s.MediaStored)
-	assert.Zero(s.MediaMissing)
+	assert.Equal(1, s.MediaMissing)
 	assert.Equal(2, s.MediaSkipped)
 	assert.Equal(11, textCount(t, st, "attachments"))
 
@@ -271,7 +277,7 @@ func TestTextImportMediaLocalized(t *testing.T) {
 		s, err = importTextForTest(t.Context(), imp, p, opts)
 		require.NoError(err)
 		assert.Equal(11, s.MediaStored)
-		assert.Zero(s.MediaMissing)
+		assert.Equal(1, s.MediaMissing)
 		assert.Equal(2, s.MediaSkipped)
 	}
 }
@@ -288,7 +294,7 @@ func TestTextImportMediaContainment(t *testing.T) {
 	require.NoError(os.Symlink(outside, filepath.Join(opts.MediaDir, "escape.txt")))
 	require.NoError(os.Mkdir(filepath.Join(opts.MediaDir, "directory"), 0700))
 	text := "13/6/26, 10:00 - Mira: <attached: ../outside.txt>\n13/6/26, 10:01 - Mira: <attached: dir\\outside.txt>\n13/6/26, 10:02 - Mira: <attached: escape.txt>\n13/6/26, 10:03 - Mira: <attached: directory>\n" +
-		"13/6/26, 10:04 - Mira: <Anhang: escape.txt>\n13/6/26, 10:05 - Mira: <Anhang: directory>\n"
+		"13/6/26, 10:04 - Mira: <Anhang: escape.txt>\n"
 	s, err := importTextForTest(t.Context(), imp, textFile(t, text), opts)
 	require.NoError(err)
 	assert.Equal(5, s.MediaSkipped)

@@ -17,6 +17,7 @@ import (
 var textAttached = regexp.MustCompile(`^<\s*attached:\s*(.+?)\s*>$`)
 var localizedAttached = regexp.MustCompile(`^<[\s\p{Zs}]*[\p{L}\p{M}][\p{L}\p{M}\p{Zs}'’‑-]*[:：][\s\p{Zs}]*(.+?)[\s\p{Zs}]*>$`)
 var localizedSuffix = regexp.MustCompile(`^(.+)\p{Zs}\([\p{L}\p{M}][\p{L}\p{M}\p{Zs}'’‑-]*\)$`)
+var localizedExtension = regexp.MustCompile(`^\.[a-zA-Z0-9]{1,10}$`)
 var textOmitted = regexp.MustCompile(`\x{200e}[\p{L} ]{2,40} omitted(?: \x{200e}<This message was edited>)?$`)
 
 func localizedMediaRef(marker string) string {
@@ -27,13 +28,12 @@ func localizedMediaRef(marker string) string {
 	if match == nil {
 		return ""
 	}
+	ext := path.Ext(match[1])
+	// A time like "5.30 (sharp)" has only digits after the dot.
+	if !localizedExtension.MatchString(ext) || strings.Trim(ext, ".0123456789") == "" {
+		return ""
+	}
 	return match[1]
-}
-
-// Export paths are portable relative names. Reject Windows drives and
-// backslashes as well as POSIX traversal before accessing the root.
-func validMediaRef(ref string) bool {
-	return fs.ValidPath(ref) && !strings.ContainsAny(ref, "\\:\x00")
 }
 
 func importTextMedia(ctx context.Context, st *store.Store, root *os.Root, messageID int64, body string, opts TextOptions, summary *TextSummary) error {
@@ -45,26 +45,23 @@ func importTextMedia(ctx context.Context, st *store.Store, root *os.Root, messag
 			continue
 		}
 		var ref string
-		localized := false
 		if match := textAttached.FindStringSubmatch(marker); match != nil {
 			ref = strings.TrimSpace(match[1])
 		} else if name, ok := strings.CutSuffix(marker, " (file attached)"); ok {
 			ref = name
 		} else {
 			ref = localizedMediaRef(marker)
-			// Unsupported English placeholders stay skipped even if the file exists.
-			// With no match, the whole marker is the label.
-			label := marker[:strings.LastIndex(marker, ref)]
-			if strings.HasPrefix(label, "<") && (strings.Contains(label, "attached") || strings.Contains(label, "omitted")) {
-				summary.MediaSkipped++
-				continue
-			}
-			localized = true
 		}
-		if !validMediaRef(ref) {
-			if !localized {
+		if ref == "" {
+			if strings.HasPrefix(marker, "<") && (strings.Contains(marker, "attached") || strings.Contains(marker, "omitted")) {
 				summary.MediaSkipped++
 			}
+			continue
+		}
+		// Export paths are portable relative names; deny Windows drives/backslashes
+		// as well as POSIX traversal, before opening anything under the supplied root.
+		if !fs.ValidPath(ref) || strings.ContainsAny(ref, "\\:\x00") {
+			summary.MediaSkipped++
 			continue
 		}
 		if existing == nil {
@@ -84,19 +81,21 @@ func importTextMedia(ctx context.Context, st *store.Store, root *os.Root, messag
 			summary.MediaStored++
 			continue
 		}
-		var info fs.FileInfo
-		err := fs.ErrNotExist
-		if root != nil {
-			info, err = root.Stat(ref)
+		if root == nil {
+			summary.MediaMissing++
+			continue
 		}
-		if err != nil || !info.Mode().IsRegular() {
-			switch {
-			case localized && err != nil: // No file confirmed this marker.
-			case errors.Is(err, fs.ErrNotExist):
+		info, err := root.Stat(ref)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
 				summary.MediaMissing++
-			default:
+			} else {
 				summary.MediaSkipped++
 			}
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			summary.MediaSkipped++
 			continue
 		}
 		const limit = 100 << 20
