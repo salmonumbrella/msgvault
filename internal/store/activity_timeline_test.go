@@ -691,7 +691,7 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 		{"empty brackets", "<", "<", 1, 1, 0},
 		{"chat", "a", "a", 1, 1, 0},
 		{"same account", "aa", "", 1, 0, 2},
-		{"observed and received", "a", "a", 1, 0, 2},
+		{"observed and received", "a", "ea", 1, 0, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -702,8 +702,13 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 			owner := f.EnsureParticipant("second@example.test", "Owner", "example.test")
 			require.NoError(t, f.Store.AddAccountIdentity(second.ID, "second@example.test", "manual"))
 			at := time.Date(2026, 10, 22, 14, 0, 0, 0, time.UTC)
-			var older int64
-			for source, keys := range map[int64]string{f.Source.ID: tc.left, second.ID: tc.right} {
+			secondIDs := make(map[rune]int64)
+			// Insert the second account first so message IDs oppose the source tie-break.
+			for _, account := range []struct {
+				source int64
+				keys   string
+			}{{second.ID, tc.right}, {f.Source.ID, tc.left}} {
+				source, keys := account.source, account.keys
 				kind := "email_thread"
 				if tc.name == "chat" {
 					kind = "chat"
@@ -718,6 +723,8 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 					switch key {
 					case 'b', 'c':
 						m.SentAt.Time = at.Add(time.Duration(key-'a') * time.Minute)
+					case 'e':
+						m.SentAt.Time = at.Add(-24 * time.Hour)
 					case 't':
 						key = 'a'
 						m.SentAt.Time = at.Add(time.Minute)
@@ -738,10 +745,8 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 					}
 					id, err := f.Store.UpsertMessage(m)
 					require.NoError(t, err)
-					if key == 'b' {
-						older = id
-					}
 					if source == second.ID {
+						secondIDs[key] = id
 						require.NoError(t, f.Store.ReplaceMessageRecipients(id, "to", []int64{owner}, nil))
 					}
 				}
@@ -755,7 +760,7 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 			if tc.wantLeft == 0 || tc.wantRight == 0 {
 				limit = 1
 			}
-			page, err := f.Store.ListTimelineBurstsContext(ctx, store.TimelineBurstQuery{Limit: limit})
+			page, err := f.Store.ListTimelineBurstsContext(ctx, store.TimelineBurstQuery{FromDate: at.Format(time.DateOnly), Limit: limit})
 			require.NoError(t, err)
 			assert.False(t, page.Truncated)
 			assert.Len(t, page.Bursts, limit)
@@ -770,7 +775,7 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 				if tc.name == "pair and another email" && b.SourceID == second.ID {
 					assert.Zero(t, b.Copies)
 				} else if tc.name == "shared newest" && b.SourceID == second.ID {
-					assert.Equal(t, older, b.AnchorMessageID)
+					assert.Equal(t, secondIDs['b'], b.AnchorMessageID)
 					assert.Zero(t, b.Copies)
 				} else {
 					assert.Equal(t, tc.copies, b.Copies)
@@ -778,6 +783,15 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 				if tc.name == "observed and received" {
 					assert.Equal(t, 1, b.Inbound)
 				}
+			}
+			if tc.name == "observed and received" {
+				// Including the earlier day makes the second conversation fuller.
+				page, err := f.Store.ListTimelineBurstsContext(ctx, store.TimelineBurstQuery{Limit: 2})
+				require.NoError(t, err)
+				assert.False(t, page.Truncated)
+				require.Len(t, page.Bursts, 2)
+				assert.Equal(t, secondIDs['e'], page.Bursts[0].AnchorMessageID)
+				assert.Equal(t, secondIDs['a'], page.Bursts[1].AnchorMessageID)
 			}
 		})
 	}
