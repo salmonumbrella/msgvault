@@ -43,7 +43,7 @@ Markdown covering the last two days in `[activity].timezone`. If those days have
 The timeline counts copies of an email once when the Message-ID, date and time, sender, and subject all match.
 A row shows `copies` when you can see more than one copy of an email, using the highest count for any one email in the row.
 Each Synctech or Google Voice call has its own row with who, direction, and its length, `missed`, `unanswered`, or `voicemail` when the archive knows; message counts leave calls out.
-With `--json`, each entry has a `revision` that changes only when its own content changes. Each `open` target gives a message count (`messages`) or a stored size estimate in bytes (`size_estimate`). See [Timeline](api-server.md#timeline) for what each covers.
+With `--json`, each entry has a `revision` that changes when its recorded content does. A conversation entry's can also change without an edit. Each `open` target gives a message count (`messages`) or a stored size estimate in bytes (`size_estimate`). See [Timeline](api-server.md#timeline) for what each covers.
 
 ```bash
 msgvault timeline

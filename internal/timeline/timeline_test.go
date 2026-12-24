@@ -2315,14 +2315,20 @@ func TestTimelineEntryRevisions(t *testing.T) {
 	bob := f.EnsureParticipant("bob@example.test", "Bob", "example.test")
 	members := []store.ConversationParticipantRef{{ParticipantID: alice}}
 	require.NoError(t, f.Store.ReplaceConversationParticipants(f.ConvID, members))
-	send := func(at time.Time, sender int64) {
+	send := func(at time.Time, sender int64) int64 {
 		m := f.NewMessage().WithSentAt(at).Build()
 		m.SenderID = sql.NullInt64{Int64: sender, Valid: true}
-		_, err := f.Store.UpsertMessage(m)
+		id, err := f.Store.UpsertMessage(m)
 		require.NoError(t, err)
+		return id
 	}
 	send(copyStart.Add(-24*time.Hour), alice)
-	send(copyStart, alice)
+	older := send(copyStart, alice)
+	writeBody := func(id int64, text string) {
+		t.Helper()
+		require.NoError(t, f.Store.UpsertMessageBodyContext(t.Context(), id, sql.NullString{String: text, Valid: true}, sql.NullString{}))
+	}
+	writeBody(older, "Original")
 	move := func(at time.Time) { addCalendarCopy(t, f, "home@example.test", "sync", "confirmed", at, "") }
 	move(copyStart)
 	read := func(now time.Time) []string {
@@ -2353,10 +2359,37 @@ func TestTimelineEntryRevisions(t *testing.T) {
 	assert.Equal(t, before[0], after[0])
 	assert.NotEqual(t, before[1], after[1])
 	assert.Equal(t, before[2], after[2])
+	writeBody(older, "Edited")
+	edited := read(now)
+	assert.Equal(t, after[0], edited[0])
+	assert.NotEqual(t, after[1], edited[1], "editing the older message must change its burst revision")
+	assert.Equal(t, after[2], edited[2])
+	writeBody(older, "Edited")
+	assert.Equal(t, edited, read(now))
+
 	move(copyStart.Add(2 * time.Hour))
 	moved := read(now)
-	assert.NotEqual(t, after[0], moved[0])
-	assert.Equal(t, after[1:], moved[1:])
+	assert.NotEqual(t, edited[0], moved[0])
+	assert.Equal(t, edited[1:], moved[1:])
+
+	hidden, err := f.Store.GetOrCreateSource("gmail", "hidden@example.test")
+	require.NoError(t, err)
+	m := f.NewMessage().WithSentAt(copyStart.Add(time.Minute)).Build()
+	m.SourceID = hidden.ID
+	id, err := f.Store.UpsertMessage(m)
+	require.NoError(t, err)
+	writeBody(id, "Private")
+	ctx := sourcescope.WithSourceIDs(t.Context(), []int64{f.Source.ID})
+	scoped := func() *timeline.Timeline {
+		t.Helper()
+		tl, err := timeline.Build(ctx, projectedSources(t, f, now), timeline.Request{Date: "2026-10-22", Scope: timeline.Scope{OpenTools: []string{"list_messages"}}})
+		require.NoError(t, err)
+		require.Len(t, tl.Days[0].Bursts, 1)
+		return tl
+	}
+	visible := scoped()
+	writeBody(id, "Private edit")
+	assert.Equal(t, visible, scoped())
 }
 
 func TestTimelineLoopRevision(t *testing.T) {
@@ -2433,11 +2466,12 @@ func TestTimelineMessageSizes(t *testing.T) {
 func TestTimelineMeetingSizes(t *testing.T) {
 	f := storetest.New(t)
 	ref := addCalendarCopy(t, f, "home@example.test", "sync", "confirmed", copyStart, "")
-	check := func(want int) {
+	check := func(want int) map[string]string {
 		t.Helper()
 		tl, err := timeline.Build(t.Context(), copySources(t, f), timeline.Request{Date: "2026-10-22", Scope: timeline.Scope{Owner: true}})
 		require.NoError(t, err)
 		require.NotEmpty(t, tl.Days[0].Meetings)
+		revisions := make(map[string]string)
 		for _, e := range tl.Days[0].Meetings {
 			key, err := store.ParseMeetingLinkRef(e.Ref)
 			require.NoError(t, err)
@@ -2447,7 +2481,10 @@ func TestTimelineMeetingSizes(t *testing.T) {
 			require.NotEmpty(t, e.Open)
 			assert.Equal(t, "get_meeting_record", e.Open[0].Tool)
 			assert.Equal(t, new(int64(len(record.MessageIDs))), e.Open[0].Messages)
+			assert.Equal(t, new(int64(len(e.Meeting.LinkedTranscriptIDs))), e.Open[0].Messages, "%s linked transcript count", e.Ref)
+			revisions[e.Ref] = e.Revision
 		}
+		return revisions
 	}
 	check(0)
 	addLinkedTranscript(t, f, ref)
@@ -2455,11 +2492,17 @@ func TestTimelineMeetingSizes(t *testing.T) {
 	f = storetest.New(t)
 	first := addTranscript(t, f, `{"summary_text":"Notes"}`)
 	second := addNamedTranscript(t, f, "second", `{"summary_text":"Other notes"}`)
+	before := check(1)
+	require.Len(t, before, 2)
 	a, err := store.ParseMeetingLinkRef(fmt.Sprintf("msg:%d", first))
 	require.NoError(t, err)
 	b, err := store.ParseMeetingLinkRef(fmt.Sprintf("msg:%d", second))
 	require.NoError(t, err)
 	_, err = f.Store.DecideMeetingLinkContext(t.Context(), a, b, "link")
 	require.NoError(t, err)
-	check(2)
+	after := check(2)
+	for ref, revision := range before {
+		require.Contains(t, after, ref)
+		assert.NotEqual(t, revision, after[ref], "linking transcripts must change %s revision", ref)
+	}
 }
