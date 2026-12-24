@@ -1099,6 +1099,6 @@ Your own message is stored as not sent when the export lists its recipients'
 send statuses and none is sent, delivered, read, or viewed. If you edited the
 message, an earlier version that went out counts as sent.
 [Open loops](open-loops.md) ignore messages that were not sent, so a failed
-reply does not close one. To correct messages you already archived, import the
-export again. If an export has no send statuses for a message, its stored status
-stays the same.
+reply does not close one. The last imported export that lists a message's send
+statuses sets its stored status. To correct messages you already archived, or
+after importing an older export, import the newest export again.
