@@ -2206,7 +2206,7 @@ func TestTimelineRepeatWindows(t *testing.T) {
 			require.NoError(t, err)
 			see := fmt.Sprintf("msgvault timeline --with participant:%d --from YYYY-MM-DD --to YYYY-MM-DD", id)
 			for _, reason := range []string{"only the last 12 months of a repeating meeting are checked", "repeats more than 30 days ahead are not checked"} {
-				reason += ". Ask for fewer days at a time (31 at most)"
+				reason += ". Ask for a shorter span, 31 days at most"
 				assert.Contains(t, string(data), `"section":"meetings","reason":"`+reason+`","see":"`+see+`"`)
 				assert.Contains(t, timeline.Markdown(tl), "- meetings: "+reason+" → "+see)
 			}
@@ -2302,11 +2302,25 @@ func TestTimelineDayAndPersonMeetingLimits(t *testing.T) {
 	req.With, req.Date, req.From, req.To = "grace@example.test", "", "2026-10-21", "2026-10-22"
 	tl, err = timeline.Build(t.Context(), src, req)
 	require.NoError(t, err)
-	assert.Contains(t, tl.LeftOut, timeline.LeftOut{Section: "meetings", Reason: "limit of 20 meetings and transcripts together reached", See: "msgvault calendar events --from 2026-10-21T00:00:00Z --to 2026-10-23T00:00:00Z"})
+	assert.Contains(t, tl.LeftOut, timeline.LeftOut{Section: "meetings", Reason: "meeting limit reached: at most 200 calendar events are checked, and 20 meetings and transcripts shown", See: "msgvault calendar events --from 2026-10-21T00:00:00Z --to 2026-10-23T00:00:00Z"})
 }
 
 func TestTimelineLegacyTruncation(t *testing.T) {
 	md := timeline.Markdown(&timeline.Timeline{Truncated: true})
 	assert.Contains(t, md, "Results capped to per-section limits")
 	assert.NotContains(t, md, "## Left out")
+}
+
+func TestTimelineWithCalendarLimit(t *testing.T) {
+	f := storetest.New(t)
+	for i := range 201 {
+		addCalendarCopy(t, f, "owner@example.test", fmt.Sprintf("tomorrow-%d", i), "confirmed", copyStart.AddDate(0, 0, 1), "")
+	}
+	src := projectedSources(t, f, copyStart)
+	req := timeline.Request{With: "grace@example.test", Date: "2026-10-22", Scope: timeline.Scope{Owner: true}}
+	tl, err := timeline.Build(t.Context(), src, req)
+	require.NoError(t, err)
+	assert.Empty(t, tl.History)
+	require.Len(t, tl.LeftOut, 1)
+	assert.Equal(t, "meeting limit reached: at most 200 calendar events are checked, and 20 meetings and transcripts shown", tl.LeftOut[0].Reason)
 }

@@ -489,7 +489,7 @@ func buildDay(ctx context.Context, src Sources, req Request, loc *time.Location,
 			out.OpenLoops = append(out.OpenLoops, loopToEntry(l, req.Scope))
 		}
 		if loopRes.Truncated {
-			out.limit("open_loops", "", maxOpenLoops, "msgvault loops list --limit 200")
+			out.limit("open_loops", "", maxOpenLoops, fmt.Sprintf("msgvault loops list --limit %d", loops.MaxLimit))
 		}
 		if loopRes.CoverageIncomplete {
 			out.LoopsIncomplete = true
@@ -616,7 +616,7 @@ func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.
 			out.OpenLoops = append(out.OpenLoops, loopToEntry(l, req.Scope))
 		}
 		if loopRes.Truncated {
-			out.limit("open_loops", "", maxOpenLoops, fmt.Sprintf("msgvault loops list --person %d --limit 200", target.PersonID))
+			out.limit("open_loops", "", maxOpenLoops, fmt.Sprintf("msgvault loops list --person %d --limit %d", target.PersonID, loops.MaxLimit))
 		}
 		if loopRes.CoverageIncomplete {
 			out.LoopsIncomplete = true
@@ -650,7 +650,7 @@ func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.
 		item := LeftOut{Section: section, Reason: reason}
 		if out.Window.From == "" || (section != "meetings" && out.Window.From != out.Window.To) {
 			item.See = withDates
-			item.Reason += fmt.Sprintf(". Ask for fewer days at a time (%d at most)", MaxDays)
+			item.Reason += fmt.Sprintf(". Ask for a shorter span, %d days at most", MaxDays)
 		} else if section != "notes" {
 			item.See = dateCommand(section, out.Window.From, out.Window.To, loc)
 		}
@@ -684,7 +684,7 @@ func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.
 			return err
 		}
 		if pmPage.MeetingsTruncated {
-			relationshipLimit("meetings", maxMeetingsPerDay)
+			relationshipCut("meetings", fmt.Sprintf("meeting limit reached: at most %d calendar events are checked, and %d meetings and transcripts shown", store.TimelineCalendarLimit, maxMeetingsPerDay))
 		}
 		if pmPage.TranscriptsTruncated {
 			relationshipLimit("transcripts", maxMeetingsPerDay)
@@ -732,6 +732,21 @@ func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.
 		}
 	}
 	return nil
+}
+
+func compareAnchorDistance(at, bt, anchorTime time.Time) int {
+	da := at.Sub(anchorTime)
+	if da < 0 {
+		da = -da
+	}
+	db := bt.Sub(anchorTime)
+	if db < 0 {
+		db = -db
+	}
+	if c := cmp.Compare(da, db); c != 0 {
+		return c
+	}
+	return at.Compare(bt)
 }
 
 func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Location, now time.Time, out *Timeline) error {
@@ -965,12 +980,7 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 				slices.SortStableFunc(filtered, func(a, b store.CalendarOccurrence) int {
 					at := occurrenceEffectiveTime(a, loc)
 					bt := occurrenceEffectiveTime(b, loc)
-					da := at.Sub(anchorTime).Abs()
-					db := bt.Sub(anchorTime).Abs()
-					if c := cmp.Compare(da, db); c != 0 {
-						return c
-					}
-					return at.Compare(bt)
+					return compareAnchorDistance(at, bt, anchorTime)
 				})
 				filtered = filtered[:maxMeetingsPerDay]
 			}
@@ -1047,12 +1057,7 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 			slices.SortStableFunc(meetingEntries, func(a, b Entry) int {
 				at := entryEffectiveTime(a, loc)
 				bt := entryEffectiveTime(b, loc)
-				da := at.Sub(anchorTime).Abs()
-				db := bt.Sub(anchorTime).Abs()
-				if c := cmp.Compare(da, db); c != 0 {
-					return c
-				}
-				return at.Compare(bt)
+				return compareAnchorDistance(at, bt, anchorTime)
 			})
 			for _, dropped := range meetingEntries[maxMeetingsPerDay:] {
 				section := "meetings"

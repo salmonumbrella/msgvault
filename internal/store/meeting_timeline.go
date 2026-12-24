@@ -381,6 +381,9 @@ func (s *Store) ListTimelineTranscriptsContext(
 	return out, truncated, nil
 }
 
+// TimelineCalendarLimit bounds calendar candidates for a relationship timeline.
+const TimelineCalendarLimit = maxTimelineBurstLimit
+
 // TimelinePersonMeetingQuery selects bounded calendar occurrences and
 // standalone meeting transcripts for either a saved person (PersonID > 0)
 // or an unbound participant (ParticipantID > 0).
@@ -535,7 +538,7 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 	calArgs = append(calArgs, seriesArgs...)
 	calArgs = append(calArgs, excArgs...)
 	calArgs = append(calArgs, singleArgs...)
-	calArgs = append(calArgs, maxTimelineBurstLimit+1)
+	calArgs = append(calArgs, TimelineCalendarLimit+1)
 
 	calIDs := make([]int64, 0)
 	personCalIDs := make(map[int64]bool)
@@ -556,7 +559,7 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 			if scanErr := idRows.Scan(&id, &recEnd); scanErr != nil {
 				return fmt.Errorf("scan person calendar event: %w", scanErr)
 			}
-			if len(calIDs) == maxTimelineBurstLimit {
+			if len(calIDs) == TimelineCalendarLimit {
 				result.MeetingsTruncated = true
 				continue
 			}
@@ -791,9 +794,9 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 
 	// Bound link reads, then count each meeting once toward the display limit.
 	sortPersonMeetings(calItems)
-	if len(calItems) > maxTimelineBurstLimit {
+	if len(calItems) > TimelineCalendarLimit {
 		result.MeetingsTruncated = true
-		calItems = calItems[:maxTimelineBurstLimit]
+		calItems = calItems[:TimelineCalendarLimit]
 	}
 
 	// 2. Resolve linked transcripts for the retained calendar occurrences before
