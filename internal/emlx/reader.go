@@ -53,6 +53,9 @@ type Message struct {
 	RestorationError error
 }
 
+// Deleted reports whether Apple Mail set the deleted bit in the plist.
+func (m *Message) Deleted() bool { return m.Flags&2 != 0 }
+
 // Parse parses an .emlx file from its raw bytes.
 func Parse(data []byte) (*Message, error) {
 	if len(data) == 0 {

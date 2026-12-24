@@ -352,6 +352,9 @@ func (r *emlxRun) finish(ctx context.Context, sourceID int64) (*EmlxImportSummar
 		}
 		return r.summary, nil
 	}
+	if err := r.occurrences.markDeleted(ctx); err != nil {
+		return r.summary, fmt.Errorf("mark deleted EMLX messages: %w", err)
+	}
 	// Reply resolution restarts because new old-date parents can precede an old
 	// reply cursor even when all historical occurrence content was skipped.
 	saveReplies := func(after int64) error {

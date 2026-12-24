@@ -147,3 +147,10 @@ func TestParse_WhitespaceAroundByteCount(t *testing.T) {
 	require.NoError(t, err, "Parse")
 	require.Equal(t, mime, string(msg.Raw))
 }
+
+func TestMessageDeleted(t *testing.T) {
+	for flags, want := range map[int]bool{0: false, 1: false, 2: true, 3: true, 8590195713: false} {
+		msg := Message{Flags: flags}
+		assert.Equal(t, want, msg.Deleted(), "flags %d", flags)
+	}
+}

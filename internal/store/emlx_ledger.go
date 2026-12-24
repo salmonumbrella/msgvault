@@ -195,3 +195,22 @@ func (s *Store) EmlxTargetsContext(
 	}
 	return out, nil
 }
+
+// WalkEmlxOccurrencesContext visits all receipts for a source, including
+// pending ones. The callback runs while the query is open.
+func (s *Store) WalkEmlxOccurrencesContext(ctx context.Context, sourceID int64, visit func(id, checksum, status string)) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT provider_id, COALESCE(checksum,''), status
+ FROM source_import_items WHERE source_id=? AND provider='emlx-occurrence'`, sourceID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id, checksum, status string
+		if err := rows.Scan(&id, &checksum, &status); err != nil {
+			return err
+		}
+		visit(id, checksum, status)
+	}
+	return rows.Err()
+}

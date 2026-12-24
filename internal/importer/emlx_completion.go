@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"os"
@@ -443,13 +444,19 @@ func (r *emlxOccurrenceImporter) importCold(
 		}
 		return out, err
 	}
+	// Only an in-place undelete supersedes an existing deletion mark.
+	if v.decoded && v.receipt.Target == c.targetID && v.receipt.Deleted && !c.msg.Deleted() {
+		if err := r.st.ClearMessageDeletedFromSourceContext(ctx, r.sourceID, c.targetID); err != nil {
+			return out, err
+		}
+	}
 	if r.needsIngest(v, c) {
 		intent := &emlxIntent{Occurrence: v.id, Parts: c.merged.SourceParts, Raw: emlxRawDigest(c.merged.Raw)}
 		// Before the write lands, the receipt only claims parts already credited
 		// to this occurrence for this target; the intent carries the rest.
-		writer, err := r.pendingItem(v, emlxReceipt{
-			Version: emlxReceiptVersion, ID: v.id, SourceParts: c.acknowledged, Target: c.targetID,
-		})
+		prior := r.receipt(v, c)
+		prior.SourceParts = c.acknowledged
+		writer, err := r.pendingItem(v, prior)
 		if err != nil {
 			return out, err
 		}
@@ -586,6 +593,7 @@ func (r *emlxOccurrenceImporter) needsIngest(v *emlxVisit, c *emlxCandidate) boo
 func (r *emlxOccurrenceImporter) receipt(v *emlxVisit, c *emlxCandidate) emlxReceipt {
 	return emlxReceipt{
 		Version: emlxReceiptVersion, ID: v.id, SourceParts: c.merged.SourceParts, Target: c.targetID,
+		Deleted: c.msg.Deleted(),
 	}
 }
 
@@ -654,4 +662,38 @@ func (r *emlxOccurrenceImporter) readyReceipt(
 		SourceID: r.sourceID, Provider: "emlx-occurrence", ProviderID: v.id, Name: v.rel,
 		Checksum: checksum, Size: c.size, Status: "imported",
 	}, err
+}
+
+// markDeleted waits for every mailbox so a live copy can veto deletion
+// regardless of traversal order. Pending receipts can veto but never mark.
+func (r *emlxOccurrenceImporter) markDeleted(ctx context.Context) error {
+	flagged := make(map[string]struct{})
+	live := make(map[string][]string)
+	err := r.st.WalkEmlxOccurrencesContext(ctx, r.sourceID, func(id, checksum, status string) {
+		receipt, ok := decodeEmlxReceipt(checksum, id)
+		if !ok {
+			return
+		}
+		if !receipt.Deleted {
+			live[receipt.Target] = append(live[receipt.Target], id)
+		} else if status == "imported" {
+			flagged[receipt.Target] = struct{}{}
+		}
+	})
+	if err != nil {
+		return err
+	}
+	for target := range flagged {
+		for _, id := range live[target] {
+			// Only this root can establish that a recorded copy is gone.
+			if rel, ok := strings.CutPrefix(id, r.prefix); ok {
+				if _, err := os.Stat(filepath.Join(r.root, rel)); errors.Is(err, fs.ErrNotExist) {
+					continue
+				}
+			}
+			delete(flagged, target)
+			break
+		}
+	}
+	return r.st.MarkMessagesDeletedBatch(ctx, r.sourceID, slices.Collect(maps.Keys(flagged)))
 }

@@ -20,6 +20,7 @@ type emlxReceipt struct {
 	Signature   string            `json:"signature"`
 	SourceParts map[string]string `json:"source_parts"`
 	Target      string            `json:"target"`
+	Deleted     bool              `json:"deleted,omitzero"`
 }
 
 // emlxCompletion is the checksum payload of an emlx-target ledger row. Run

@@ -163,3 +163,26 @@ func TestImportEmlxSkipsFileWithoutContent(t *testing.T) {
 	r.NoError(st.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM messages`).Scan(&messages))
 	a.Equal(1, messages)
 }
+
+func TestImportEmlxLegacyReceiptNeedsReconcileForDeletion(t *testing.T) {
+	st, tmp := openTestStore(t)
+	root := filepath.Join(tmp, "Mail")
+	opts := EmlxImportOptions{Identifier: "alice@example.com"}
+	writeFlaggedEmlx(t, root, "1.emlx", "Deleted", 3)
+	_, err := ImportEmlxDir(t.Context(), st, root, opts)
+	require.NoError(t, err)
+	// Simulate an archive imported before receipts recorded the deleted bit.
+	_, err = st.DB().ExecContext(t.Context(), `UPDATE source_import_items SET checksum=json_remove(checksum,'$.deleted')
+ WHERE provider='emlx-occurrence'`)
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(t.Context(), "UPDATE messages SET deleted_from_source_at=NULL")
+	require.NoError(t, err)
+	warm, err := ImportEmlxDir(t.Context(), st, root, opts)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), warm.FilesUnchanged)
+	assert.False(t, emlxDeletedAt(t, st, "Deleted").Valid)
+	opts.FullReconcile = true
+	_, err = ImportEmlxDir(t.Context(), st, root, opts)
+	require.NoError(t, err)
+	assert.True(t, emlxDeletedAt(t, st, "Deleted").Valid)
+}
