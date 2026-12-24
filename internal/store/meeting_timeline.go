@@ -124,8 +124,9 @@ type TimelineMeetingGroup struct {
 	TranscriptIDs []int64
 }
 
-// ResolveTimelineMeetingsContext indexes meeting groups by each candidate's ref.
-func (s *Store) ResolveTimelineMeetingsContext(ctx context.Context, occurrences []CalendarOccurrence) (map[string]TimelineMeetingGroup, error) {
+// ResolveTimelineMeetingsContext indexes meeting groups by candidate ref.
+// Only the first alone candidates without potential copies need transcript lookups.
+func (s *Store) ResolveTimelineMeetingsContext(ctx context.Context, occurrences []CalendarOccurrence, alone int) (map[string]TimelineMeetingGroup, error) {
 	if len(occurrences) == 0 {
 		return map[string]TimelineMeetingGroup{}, nil
 	}
@@ -134,10 +135,10 @@ func (s *Store) ResolveTimelineMeetingsContext(ctx context.Context, occurrences 
 		return nil, err
 	}
 	defer release()
-	return s.resolveTimelineMeetingsInSnapshot(ctx, occurrences)
+	return s.resolveTimelineMeetingsInSnapshot(ctx, occurrences, alone)
 }
 
-func (s *Store) resolveTimelineMeetingsInSnapshot(ctx context.Context, occurrences []CalendarOccurrence) (map[string]TimelineMeetingGroup, error) {
+func (s *Store) resolveTimelineMeetingsInSnapshot(ctx context.Context, occurrences []CalendarOccurrence, alone int) (map[string]TimelineMeetingGroup, error) {
 	out := make(map[string]TimelineMeetingGroup, len(occurrences))
 	if len(occurrences) == 0 {
 		return out, nil
@@ -146,20 +147,41 @@ func (s *Store) resolveTimelineMeetingsInSnapshot(ctx context.Context, occurrenc
 	budget := calrecur.RequestReadBudget
 	seeds := make([]meetingDecisionEndpoint, 0, len(occurrences))
 	seedByRef := make(map[string]meetingDecisionEndpoint, len(occurrences))
-	for _, occ := range occurrences {
+	// Resolving walks the link graph, so seed only the occurrences that might
+	// have a copy and the first "alone" others.
+	var meetings []PersonMeetingSummary
+	var mayCombine map[meetingDecisionEndpoint]bool
+	if len(occurrences) > alone {
+		meetings = make([]PersonMeetingSummary, len(occurrences))
+		for i, occ := range occurrences {
+			meetings[i] = personInvitation(occ)
+		}
+		markSharedMeetingIDs(meetings, occurrences)
+		copied, err := s.personMeetingSeeds(ctx, meetings)
+		if err != nil {
+			return nil, err
+		}
+		mayCombine = make(map[meetingDecisionEndpoint]bool, len(copied))
+		for _, endpoint := range copied {
+			mayCombine[endpoint] = true
+		}
+	}
+	for i, occ := range occurrences {
 		out[occ.Ref] = TimelineMeetingGroup{PreferredRef: occ.Ref}
 		if occ.Ref == "" {
 			continue
+		}
+		if meetings != nil && !mayCombine[meetings[i].endpoint] {
+			if alone <= 0 {
+				continue
+			}
+			alone--
 		}
 		parsed, err := ParseMeetingLinkRef(occ.Ref)
 		if err != nil {
 			continue
 		}
 		seed, err := s.meetingOccurrenceKey(ctx, endpointFromRef(parsed), &budget)
-		// A failed exception-count probe leaves the budget intact and may be the only seed.
-		if errors.Is(err, ErrQueryTooBroad) {
-			return nil, err
-		}
 		if err != nil {
 			continue
 		}
@@ -214,12 +236,35 @@ func (s *Store) resolveTimelineMeetingsInSnapshot(ctx context.Context, occurrenc
 	return out, nil
 }
 
-func preferTimelineCopy(a, b CalendarOccurrence) bool {
-	inactive := func(o CalendarOccurrence) bool {
-		return o.DeletedFromSource || strings.EqualFold(o.Status, calendarCancelledStatus)
+// LiveMeetingCopyContext returns a live copy of a cancelled or deleted
+// occurrence, or the occurrence itself when there is none.
+func (s *Store) LiveMeetingCopyContext(ctx context.Context, occ CalendarOccurrence) (CalendarOccurrence, error) {
+	if !inactiveMeetingCopy(occ) {
+		return occ, nil
 	}
-	if inactive(a) != inactive(b) {
-		return !inactive(a)
+	ref, err := ParseMeetingLinkRef(occ.Ref)
+	if err != nil {
+		return occ, err
+	}
+	record, err := s.MeetingRecordContext(ctx, ref)
+	if err != nil {
+		return occ, err
+	}
+	for _, link := range record.Links {
+		if !inactiveMeetingCopy(link.occurrence) && preferTimelineCopy(link.occurrence, occ) {
+			occ = link.occurrence
+		}
+	}
+	return occ, nil
+}
+
+func inactiveMeetingCopy(o CalendarOccurrence) bool {
+	return o.DeletedFromSource || strings.EqualFold(o.Status, calendarCancelledStatus)
+}
+
+func preferTimelineCopy(a, b CalendarOccurrence) bool {
+	if inactiveMeetingCopy(a) != inactiveMeetingCopy(b) {
+		return !inactiveMeetingCopy(a)
 	}
 	if a.row.EmailInvite != b.row.EmailInvite {
 		return !a.row.EmailInvite
@@ -753,10 +798,11 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 		}
 	}
 
+	// Bound link reads, then count each meeting once toward the display limit.
 	sortPersonMeetings(calItems)
-	if len(calItems) > limit {
+	if len(calItems) > maxTimelineBurstLimit {
 		result.Truncated = true
-		calItems = calItems[:limit]
+		calItems = calItems[:maxTimelineBurstLimit]
 	}
 
 	// 2. Resolve linked transcripts for the retained calendar occurrences before
@@ -769,7 +815,7 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 		for i, item := range calItems {
 			occs[i] = *item.Occurrence
 		}
-		groups, err := s.resolveTimelineMeetingsInSnapshot(ctx, occs)
+		groups, err := s.resolveTimelineMeetingsInSnapshot(ctx, occs, limit)
 		if err != nil {
 			return result, err
 		}
@@ -778,6 +824,10 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 			ref := item.Occurrence.Ref
 			return groups[ref].PreferredRef != ref
 		})
+		if len(calItems) > limit {
+			result.Truncated = true
+			calItems = calItems[:limit]
+		}
 		for i := range calItems {
 			ids := groups[calItems[i].Occurrence.Ref].TranscriptIDs
 			if len(ids) == 0 {

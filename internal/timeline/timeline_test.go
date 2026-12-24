@@ -1684,10 +1684,8 @@ func copySources(t *testing.T, f *storetest.Fixture) timeline.Sources {
 	return projectedSources(t, f, copyStart.Add(-time.Hour))
 }
 
-func TestTimelineMeetingCopies(t *testing.T) {
-	f := storetest.New(t)
-	first := addCalendarCopy(t, f, "work@example.test", "sync", "confirmed", copyStart, "")
-	second := addCalendarCopy(t, f, "home@example.test", "sync", "confirmed", copyStart, "")
+func addLinkedTranscript(t *testing.T, f *storetest.Fixture, ref string) int64 {
+	t.Helper()
 	tr, err := f.Store.GetOrCreateSource("granola", "owner@example.test")
 	require.NoError(t, err)
 	id, err := f.Store.PersistMessage(&store.MessagePersistData{
@@ -1696,12 +1694,74 @@ func TestTimelineMeetingCopies(t *testing.T) {
 		RawMIME:      []byte(`{"summary_text":"Notes"}`), RawFormat: "granola_json",
 	})
 	require.NoError(t, err)
-	ev, err := store.ParseMeetingLinkRef(second)
+	ev, err := store.ParseMeetingLinkRef(ref)
 	require.NoError(t, err)
 	msg, err := store.ParseMeetingLinkRef(fmt.Sprintf("msg:%d", id))
 	require.NoError(t, err)
 	_, err = f.Store.DecideMeetingLinkContext(t.Context(), ev, msg, "link")
 	require.NoError(t, err)
+	return id
+}
+
+func TestTimelineMeetingCopiesWithCap(t *testing.T) {
+	for _, n := range []int{12, 21} {
+		f := storetest.New(t)
+		for i := range n {
+			for _, acct := range []string{"work@example.test", "home@example.test"} {
+				addCalendarCopy(t, f, acct, fmt.Sprintf("s%d", i), "confirmed", copyStart.Add(time.Duration(i)*time.Hour), "")
+			}
+		}
+		tl, err := timeline.Build(t.Context(), copySources(t, f), timeline.Request{With: "grace@example.test", Scope: timeline.Scope{Owner: true}})
+		require.NoError(t, err)
+		assert.Len(t, tl.History, min(n, 20))
+		assert.Equal(t, n > 20, tl.Truncated)
+	}
+}
+
+func TestTimelineMeetingCopiesZeroNeighbors(t *testing.T) {
+	f := storetest.New(t)
+	cancelled := addCalendarCopy(t, f, "work@example.test", "sync", "cancelled", copyStart, "")
+	live := addCalendarCopy(t, f, "home@example.test", "sync", "confirmed", copyStart, "")
+	addCalendarCopy(t, f, "home@example.test", "other", "confirmed", copyStart, "")
+	src := copySources(t, f)
+	for _, ref := range []string{cancelled, live} {
+		tl, err := timeline.Build(t.Context(), src, timeline.Request{Around: ref, BeforeSet: true, AfterSet: true, Scope: timeline.Scope{Owner: true, AllowCalendar: true}})
+		require.NoError(t, err)
+		require.Len(t, tl.History, 1)
+		assert.Equal(t, ref, tl.Anchor.Ref)
+		assert.True(t, tl.History[0].Anchor)
+		assert.Equal(t, live, tl.History[0].Ref)
+		assert.False(t, tl.Truncated)
+	}
+}
+
+func TestTimelineMeetingCopiesDeletedTranscript(t *testing.T) {
+	f := storetest.New(t)
+	const account = "work@example.test"
+	ref := addCalendarCopy(t, f, account, "sync", "confirmed", copyStart, "")
+	id := addLinkedTranscript(t, f, ref)
+	cal, err := f.Store.GetOrCreateSource("gcal", account)
+	require.NoError(t, err)
+	require.NoError(t, f.Store.MarkMessageDeletedContext(t.Context(), cal.ID, account+"-sync"))
+	src := copySources(t, f)
+	for _, req := range []timeline.Request{{Date: "2026-10-22"}, {Around: copyStart.Format(time.RFC3339)}} {
+		req.Scope = timeline.Scope{Owner: true, AllowCalendar: true}
+		tl, err := timeline.Build(t.Context(), src, req)
+		require.NoError(t, err)
+		entries := tl.History
+		if req.Date != "" {
+			entries = tl.Days[0].Meetings
+		}
+		require.Len(t, entries, 1)
+		assert.Equal(t, fmt.Sprintf("msg:%d", id), entries[0].Ref)
+	}
+}
+
+func TestTimelineMeetingCopies(t *testing.T) {
+	f := storetest.New(t)
+	first := addCalendarCopy(t, f, "work@example.test", "sync", "confirmed", copyStart, "")
+	second := addCalendarCopy(t, f, "home@example.test", "sync", "confirmed", copyStart, "")
+	id := addLinkedTranscript(t, f, second)
 	src := copySources(t, f)
 	check := func(entries []timeline.Entry, want string) {
 		t.Helper()

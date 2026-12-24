@@ -13,16 +13,15 @@ const (
 	DefaultNeighbors   = 5
 	MaxAnchorNeighbors = 50
 
-	maxBurstsPerDay      = 30
-	maxMeetingsPerDay    = 20
-	maxMeetingCandidates = 200
-	maxNotesPerDay       = 15
-	maxOpenLoops         = 15
-	maxUpcoming          = 10
-	maxHistoryBursts     = 40
-	maxSnippetRunes      = 240
-	maxBriefRunes        = 400
-	anchorLookbackDay    = 30
+	maxBurstsPerDay   = 30
+	maxMeetingsPerDay = 20
+	maxNotesPerDay    = 15
+	maxOpenLoops      = 15
+	maxUpcoming       = 10
+	maxHistoryBursts  = 40
+	maxSnippetRunes   = 240
+	maxBriefRunes     = 400
+	anchorLookbackDay = 30
 )
 
 var (

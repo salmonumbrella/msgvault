@@ -325,65 +325,43 @@ func buildDay(ctx context.Context, src Sources, req Request, loc *time.Location,
 			}
 			return cmp.Compare(a.Ref, b.Ref)
 		})
-		// Keep each date's candidate bound independent of Upcoming. A
-		// multi-day event can qualify for one list but miss another's cutoff.
-		type placement struct {
-			days     []string
-			upcoming bool
-		}
-		var candidates []store.CalendarOccurrence
-		var placements []placement
-		counts := make(map[string]int, len(dates))
-		futureCount := 0
-		admit := func(place *placement, dayLimit, upcomingLimit int) bool {
-			if place.upcoming {
-				futureCount++
-				if futureCount > upcomingLimit {
-					out.Truncated = true
-					place.upcoming = false
-				}
-			}
-			place.days = slices.DeleteFunc(place.days, func(day string) bool {
-				counts[day]++
-				if counts[day] > dayLimit {
-					out.Truncated = true
-					return true
-				}
-				return false
-			})
-			return place.upcoming || len(place.days) > 0
-		}
-		for _, occ := range occPage.Occurrences {
-			if strings.EqualFold(occ.Status, "cancelled") || occ.DeletedFromSource {
-				continue
-			}
-			place := placement{
-				days:     occurrenceDatesInWindow(occ, fromDate, toDate, loc),
-				upcoming: includeUpcoming && occurrenceEffectiveTime(occ, loc).After(now),
-			}
-			if admit(&place, maxMeetingCandidates, maxMeetingCandidates) {
-				candidates = append(candidates, occ)
-				placements = append(placements, place)
-			}
-		}
-		groups, err := src.Store.ResolveTimelineMeetingsContext(ctx, candidates)
+		visibleOccs := make([]store.CalendarOccurrence, 0, len(occPage.Occurrences))
+		visibleOccDays := make([][]string, 0, len(occPage.Occurrences))
+		dayCounts := make(map[string]int, len(dates))
+		upcomingCount := 0
+		groups, err := src.Store.ResolveTimelineMeetingsContext(ctx, occPage.Occurrences, len(occPage.Occurrences))
 		if err != nil {
 			return err
 		}
-		// Filtering in place preserves the chosen copies' chronological order.
-		visibleOccs := candidates[:0]
-		visiblePlaces := placements[:0]
-		clear(counts)
-		futureCount = 0
-		for i, occ := range candidates {
-			if groups[occ.Ref].PreferredRef != occ.Ref {
+		for _, occ := range occPage.Occurrences {
+			if strings.EqualFold(occ.Status, "cancelled") || occ.DeletedFromSource || groups[occ.Ref].PreferredRef != occ.Ref {
 				continue
 			}
-			place := placements[i]
-			if admit(&place, maxMeetingsPerDay, maxUpcoming) {
-				visibleOccs = append(visibleOccs, occ)
-				visiblePlaces = append(visiblePlaces, place)
+			upcomingEligible := includeUpcoming && occurrenceEffectiveTime(occ, loc).After(now)
+			inUpcoming := upcomingEligible && upcomingCount < maxUpcoming
+			if upcomingEligible && !inUpcoming {
+				out.Truncated = true
 			}
+			occDays := occurrenceDatesInWindow(occ, fromDate, toDate, loc)
+			admittedDays := make([]string, 0, len(occDays))
+			for _, dayKey := range occDays {
+				if dayCounts[dayKey] >= maxMeetingsPerDay {
+					out.Truncated = true
+					continue
+				}
+				admittedDays = append(admittedDays, dayKey)
+			}
+			if !inUpcoming && len(admittedDays) == 0 {
+				continue
+			}
+			if inUpcoming {
+				upcomingCount++
+			}
+			for _, dayKey := range admittedDays {
+				dayCounts[dayKey]++
+			}
+			visibleOccs = append(visibleOccs, occ)
+			visibleOccDays = append(visibleOccDays, admittedDays)
 		}
 		if err := maskCalendarOccurrences(ctx, src, visibleOccs); err != nil {
 			return err
@@ -394,11 +372,13 @@ func buildDay(ctx context.Context, src Sources, req Request, loc *time.Location,
 				linkedTranscripts[id] = true
 			}
 			entry := meetingToEntry(occ, ids, req.Scope)
-			if visiblePlaces[i].upcoming {
+			if includeUpcoming && occurrenceEffectiveTime(occ, loc).After(now) && len(out.Upcoming) < maxUpcoming {
 				out.Upcoming = append(out.Upcoming, entry)
 			}
-			for _, day := range visiblePlaces[i].days {
-				meetingsByDay[day] = append(meetingsByDay[day], entry)
+			for _, dayKey := range visibleOccDays[i] {
+				if len(meetingsByDay[dayKey]) < maxMeetingsPerDay {
+					meetingsByDay[dayKey] = append(meetingsByDay[dayKey], entry)
+				}
 			}
 		}
 	} else {
@@ -758,23 +738,21 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 		if err != nil {
 			return err
 		}
-		anchorTime = occurrenceEffectiveTime(occ, loc)
-		anchorKind = "meeting"
-		// Resolve the anchor together with its neighbors so the same
-		// graph supplies its transcripts and identifies copies to omit.
-		if before > 0 || after > 0 {
-			calendarAnchor = &occ
-			break
+		if occ, err = src.Store.LiveMeetingCopyContext(ctx, occ); err != nil {
+			return err
 		}
+		calendarAnchor = new(occ)
 		occSlice := []store.CalendarOccurrence{occ}
 		if err := maskCalendarOccurrences(ctx, src, occSlice); err != nil {
 			return err
 		}
 		occ = occSlice[0]
-		linked, err := src.Store.ResolveTimelineMeetingsContext(ctx, occSlice)
+		linked, err := src.Store.ResolveTimelineMeetingsContext(ctx, occSlice, 1)
 		if err != nil {
 			return err
 		}
+		anchorTime = occurrenceEffectiveTime(occ, loc)
+		anchorKind = "meeting"
 		e := meetingToEntry(occ, linked[occ.Ref].TranscriptIDs, req.Scope)
 		e.Anchor = true
 		anchorEntry = &e
@@ -864,12 +842,6 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 				linkedTranscripts[id] = true
 			}
 		}
-		closestFirst := func(a, b time.Time) int {
-			if c := cmp.Compare(a.Sub(anchorTime).Abs(), b.Sub(anchorTime).Abs()); c != 0 {
-				return c
-			}
-			return a.Compare(b)
-		}
 		meetingEntries := make([]Entry, 0, maxMeetingsPerDay)
 		if req.Scope.Owner || req.Scope.AllowCalendar {
 			occPage, err := src.Store.ListCalendarOccurrencesContext(ctx, spanStart, spanEnd)
@@ -877,60 +849,47 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 				return err
 			}
 			appendCalendarWarnings(out, occPage.Unexpandable)
+			candidates := occPage.Occurrences
+			if calendarAnchor != nil {
+				candidates = append(candidates, *calendarAnchor)
+			}
+			groups, err := src.Store.ResolveTimelineMeetingsContext(ctx, candidates, len(candidates))
+			if err != nil {
+				return err
+			}
+			var anchorCopy string
+			if calendarAnchor != nil {
+				anchorCopy = groups[calendarAnchor.Ref].PreferredRef
+			}
 			filtered := make([]store.CalendarOccurrence, 0, len(occPage.Occurrences))
 			for _, occ := range occPage.Occurrences {
 				if strings.EqualFold(occ.Status, "cancelled") || occ.DeletedFromSource {
 					continue
 				}
-				if calendarAnchor != nil && occ.Ref == calendarAnchor.Ref {
+				if preferred := groups[occ.Ref].PreferredRef; preferred != occ.Ref || preferred == anchorCopy {
 					continue
 				}
 				filtered = append(filtered, occ)
 			}
-			// Removing copies preserves distance order, even for moved events.
-			slices.SortStableFunc(filtered, func(a, b store.CalendarOccurrence) int {
-				return closestFirst(occurrenceEffectiveTime(a, loc), occurrenceEffectiveTime(b, loc))
-			})
-			if len(filtered) > maxMeetingCandidates {
-				out.Truncated = true
-				filtered = filtered[:maxMeetingCandidates]
-			}
-			candidates := filtered
-			if calendarAnchor != nil {
-				candidates = append(candidates, *calendarAnchor)
-			}
-			groups, err := src.Store.ResolveTimelineMeetingsContext(ctx, candidates)
-			if err != nil {
-				return err
-			}
-			if calendarAnchor != nil {
-				group := groups[calendarAnchor.Ref]
-				selected := []store.CalendarOccurrence{*calendarAnchor}
-				if calendarAnchor.DeletedFromSource || strings.EqualFold(calendarAnchor.Status, "cancelled") {
-					for i := range filtered {
-						if filtered[i].Ref == group.PreferredRef {
-							selected[0] = filtered[i]
-							break
-						}
-					}
-				}
-				if err := maskCalendarOccurrences(ctx, src, selected); err != nil {
-					return err
-				}
-				ids := group.TranscriptIDs
-				for _, id := range ids {
-					linkedTranscripts[id] = true
-				}
-				e := meetingToEntry(selected[0], ids, req.Scope)
-				e.Anchor = true
-				entries = slices.Insert(entries, len(prevBursts), e)
-			}
-			filtered = slices.DeleteFunc(filtered, func(occ store.CalendarOccurrence) bool {
-				preferred := groups[occ.Ref].PreferredRef
-				return preferred != occ.Ref || calendarAnchor != nil && preferred == groups[calendarAnchor.Ref].PreferredRef
-			})
+			// Keep the meetings closest to the anchor when capping to maxMeetingsPerDay.
 			if len(filtered) > maxMeetingsPerDay {
 				out.Truncated = true
+				slices.SortStableFunc(filtered, func(a, b store.CalendarOccurrence) int {
+					at := occurrenceEffectiveTime(a, loc)
+					bt := occurrenceEffectiveTime(b, loc)
+					da := at.Sub(anchorTime)
+					if da < 0 {
+						da = -da
+					}
+					db := bt.Sub(anchorTime)
+					if db < 0 {
+						db = -db
+					}
+					if c := cmp.Compare(da, db); c != 0 {
+						return c
+					}
+					return at.Compare(bt)
+				})
 				filtered = filtered[:maxMeetingsPerDay]
 			}
 			if err := maskCalendarOccurrences(ctx, src, filtered); err != nil {
@@ -1005,7 +964,20 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 		if len(meetingEntries) > maxMeetingsPerDay {
 			out.Truncated = true
 			slices.SortStableFunc(meetingEntries, func(a, b Entry) int {
-				return closestFirst(entryEffectiveTime(a, loc), entryEffectiveTime(b, loc))
+				at := entryEffectiveTime(a, loc)
+				bt := entryEffectiveTime(b, loc)
+				da := at.Sub(anchorTime)
+				if da < 0 {
+					da = -da
+				}
+				db := bt.Sub(anchorTime)
+				if db < 0 {
+					db = -db
+				}
+				if c := cmp.Compare(da, db); c != 0 {
+					return c
+				}
+				return at.Compare(bt)
 			})
 			meetingEntries = meetingEntries[:maxMeetingsPerDay]
 		}

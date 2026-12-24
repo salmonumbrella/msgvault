@@ -511,7 +511,7 @@ func (s *Store) listPersonInvitedOccurrences(
 // personInvitations summarizes the live occurrences that invite the person.
 func personInvitations(occurrences []CalendarOccurrence, emailSet map[string]struct{}) []PersonMeetingSummary {
 	out := make([]PersonMeetingSummary, 0, len(occurrences))
-	firstWithKey := map[meetingLinkKey]int{}
+	invited := make([]CalendarOccurrence, 0, len(occurrences))
 	for _, occ := range occurrences {
 		if strings.EqualFold(occ.Status, calendarCancelledStatus) {
 			continue
@@ -519,19 +519,28 @@ func personInvitations(occurrences []CalendarOccurrence, emailSet map[string]str
 		if !occurrenceHasAttendeeEmail(occ, emailSet) {
 			continue
 		}
-		summary := personInvitation(occ)
+		out = append(out, personInvitation(occ))
+		invited = append(invited, occ)
+	}
+	markSharedMeetingIDs(out, invited)
+	return out
+}
+
+// markSharedMeetingIDs flags the meetings[i] whose occurrences[i] shares an
+// automatic identifier with another.
+func markSharedMeetingIDs(meetings []PersonMeetingSummary, occurrences []CalendarOccurrence) {
+	firstWithKey := map[meetingLinkKey]int{}
+	for i, occ := range occurrences {
 		// Ignore which calendar owns an ID: a false match only costs a lookup.
 		occ.row.CalendarID = "any"
 		for _, key := range occurrenceKeys(occ) {
 			if first, seen := firstWithKey[key]; !seen {
-				firstWithKey[key] = len(out)
-			} else if first != len(out) {
-				out[first].sharesID, summary.sharesID = true, true
+				firstWithKey[key] = i
+			} else if first != i {
+				meetings[first].sharesID, meetings[i].sharesID = true, true
 			}
 		}
-		out = append(out, summary)
 	}
-	return out
 }
 
 func personInvitation(occ CalendarOccurrence) PersonMeetingSummary {
