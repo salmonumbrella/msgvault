@@ -122,13 +122,13 @@ type LoopMark struct {
 	SnoozedUntil *time.Time
 }
 
-// Match isJunkMailboxName by normalizing both separators and prefixing
-// top-level names with a slash. The bytewise collation keeps PostgreSQL
+// Match isJunkMailboxName by stripping INBOX. only at the start of a
+// slash-delimited component. The bytewise collation keeps PostgreSQL
 // LOWER ASCII-only. Sprintf consumes one % in the LIKE pattern.
 func loopJunkNameSQL() string {
 	conditions := make([]string, len(JunkMailboxNames))
 	for i, name := range JunkMailboxNames {
-		conditions[i] = `'/' || REPLACE(LOWER(l.name%[4]s), '.', '/') LIKE '%%/` + strings.ToLower(name) + `'`
+		conditions[i] = `REPLACE('/' || LOWER(l.name%[4]s), '/inbox.', '/') LIKE '%%/` + strings.ToLower(name) + `'`
 	}
 	return strings.Join(conditions, " OR ")
 }

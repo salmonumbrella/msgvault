@@ -3846,13 +3846,11 @@ const LabelSystemRoleJunk = "junk"
 // JunkMailboxNames are common junk folders used by IMAP discovery and open loops.
 var JunkMailboxNames = []string{"Spam", "[Gmail]/Spam", "Junk", "Junk Email", "Junk E-mail"}
 
-// Match loopJunkNameSQL. All listed names are ASCII, so equal byte lengths
-// exclude Unicode equivalents such as the Kelvin sign in JunK.
+// Match loopJunkNameSQL using the same ASCII-only case folding.
 func isJunkMailboxName(name string) bool {
-	name = name[strings.LastIndexAny(name, "/.")+1:]
-	return slices.ContainsFunc(JunkMailboxNames, func(n string) bool {
-		return len(n) == len(name) && strings.EqualFold(n, name)
-	})
+	leaf := foldIdentifier(name[strings.LastIndexByte(name, '/')+1:])
+	leaf = strings.TrimPrefix(leaf, "inbox.")
+	return slices.ContainsFunc(JunkMailboxNames, func(n string) bool { return leaf == foldIdentifier(n) })
 }
 
 // EnsureLabel gets or creates a label, handling renames and ID changes.

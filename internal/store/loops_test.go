@@ -902,14 +902,14 @@ func TestLoopConversationPagingReadsHeadsOnce(t *testing.T) {
 
 func TestLoopsSkipJunkLabels(t *testing.T) {
 	for _, tc := range []struct {
-		name, labelType string
-		role            string
-		inbox           bool
-		listed          bool
+		name, labelType, role string
+		inbox, listed         bool
 	}{
 		{"Junk", "user", "", false, false},
 		{"Inbox/Junk", "user", "", false, false},
 		{"Junk/Receipts", "user", "", false, true},
+		{"Not.Spam", "user", "", false, true},
+		{"NotInbox.Spam", "user", "", false, true},
 		{"Spam", "user", "", false, false},
 		{"SPAM", "system", "", false, false},
 		{"Junk E-mail", "system", "", false, false},
