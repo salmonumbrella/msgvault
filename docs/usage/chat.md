@@ -1296,8 +1296,7 @@ protocol `2026-07-28` or newer; older HTTP clients get only `list_open_loops`.
 To [file a loop in Kata](open-loops.md#file-a-loop-in-kata), call
 `create_kata_issue_from_loop` with `loop_id`: the item's `anchor_message_id` as
 a string, or a promise's `id` such as `c12`. It needs
-[`--allow-kata-writes`](#write-controls), not `--allow-loop-writes`, and asks
-for approval on each call.
+[`--allow-kata-writes`](#write-controls), not `--allow-loop-writes`.
 
 Check the list's warnings before acting:
 

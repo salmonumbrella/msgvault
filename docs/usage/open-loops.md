@@ -145,26 +145,27 @@ msgvault loops file c12
 
 This files one issue that names the person and quotes the first 1,000 characters
 of the message. For promises, it quotes the promises instead: up to 32 from the
-message, 1,000 characters each. If the person is saved, the issue also appears
-on their [agenda](people.md). The loop stays open until it is answered or you
-mark it done.
+message, 1,000 characters each. A message with both a question and a promise
+lists as two loops, and each gets its own issue. Filing leaves the loop open.
 
-Run the command again to see the same issue, even after the issue or the loop is
-closed. If another issue already cites any question in the loop, msgvault shows
-that issue instead of filing a new one. If it finds no match but can't
-[check every issue](kata-issues.md#find-issues-that-already-cite-a-source), it
-files the loop and warns you.
+If the person is already saved, the issue also appears on their
+[agenda](people.md). If you save them later, add it with
+[`msgvault person agenda link`](../cli-reference.md#person-agenda).
 
-Saving the person after you file does not add the issue to their agenda.
+Run the command again to see the same issue, even after the issue is closed.
+Once the loop is answered, use the ID you filed it under. If an issue filed
+another way already cites the message, or an earlier question in the same loop,
+msgvault shows that issue instead of filing a new one. If it finds no match but
+can't [check every issue](kata-issues.md#find-issues-that-already-cite-a-source),
+it files the loop and warns you.
 
 ## Use loops from an assistant
 
 An MCP assistant connected as the owner can call `list_open_loops`. When started
 with `--allow-loop-writes`, it can also mark loops done, snooze them, or reopen
-them, with your approval on each call. Filing a loop in Kata needs
-`--allow-kata-writes` instead, and also asks each time. See
+them, with your approval on each call. See
 [Open loops in the MCP guide](chat.md#open-loops) for the tools and their
-parameters.
+parameters, including filing a loop in Kata.
 
 ## Use loops from the HTTP API
 
