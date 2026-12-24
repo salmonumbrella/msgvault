@@ -1790,7 +1790,7 @@ func (e *Engine) formatDetectionMethodology(sb *strings.Builder) {
 
 func (e *Engine) formatSurvivorMethodology(sb *strings.Builder) {
 	sb.WriteString("Survivor selection:\n")
-	sb.WriteString("  Exclude draft-only copies unless all are drafts. After sent-copy selection, prefer copies without draft evidence.\n")
+	sb.WriteString("  Skip drafts unless all are drafts. Among sent copies, prefer those in Sent and not in Drafts.\n")
 	for i, sourceType := range e.config.SourcePreference {
 		fmt.Fprintf(sb, "  %d. %s\n", i+1, sourceType)
 	}

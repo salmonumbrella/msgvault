@@ -21,11 +21,11 @@ The two passes run in sequence and do not merge into one transitive set. If a co
 
 Survivor selection is deterministic and explainable, and dry-run output prints the reasoning. Selection runs in two stages.
 
-**Stage 1, draft and sent-copy eligibility.** First, msgvault excludes draft-only copies unless every copy is draft-only. The dry run marks drafts with `[draft]`. For file imports, msgvault recognizes `DRAFT`, `Drafts`, and folder paths ending in `/Drafts`, regardless of case.
+**Stage 1, draft and sent-copy eligibility.** First, msgvault excludes draft-only copies unless every copy is draft-only. The dry run marks drafts with `[draft]`. For file imports, msgvault recognizes `DRAFT`, `Drafts`, and folder paths ending in `/Drafts` as drafts. It recognizes `Sent`, `Sent Items`, `Sent Messages`, `Sent Mail`, and folder paths ending in one of them as sent mail. Case does not matter.
 
-If any remaining message looks like a copy you sent, only sent copies are eligible to survive, and received copies drop out before tie-breaking. A message looks sent when it carries a Gmail `SENT` label, when ingest metadata flagged it as from you, or when its `From` address matches a confirmed [identity](/docs/usage/multi-account/#identities) for that account. Because "I sent this" is harder to recover from data than "I received this," a richer received copy is never allowed to silently win.
+If any remaining message looks like a copy you sent, only sent copies are eligible to survive, and received copies drop out before tie-breaking. A message looks sent when it has a Gmail `SENT` label or a Sent folder, when ingest metadata flagged it as from you, or when its `From` address matches a confirmed [identity](/docs/usage/multi-account/#identities) for that account. Because "I sent this" is harder to recover from data than "I received this," a richer received copy is never allowed to silently win.
 
-A previous merge can leave both Sent and Drafts labels on one copy. That copy stays eligible through the sent-copy check. After that check, msgvault prefers copies without draft evidence. If an earlier batch hid the sent message, run `msgvault deduplicate --undo <batch-id>` and then run `msgvault deduplicate` again.
+A previous merge can leave both Sent and Drafts labels on one copy. That copy stays eligible through the sent-copy check. After that check, msgvault prefers copies that have a Sent label or folder and no sign of being a draft. A mailing-list copy that only comes from your address does not get this preference. If an earlier batch hid the sent message, run `msgvault deduplicate --undo <batch-id>` and then run `msgvault deduplicate` again.
 
 **Stage 2, priority list.** Among the eligible copies, msgvault prefers, in order:
 
@@ -79,7 +79,7 @@ flowchart TD
     Draft --> B{Any sent copy?}
     B -- Yes --> C[Keep sent copies eligible]
     B -- No --> D[Keep all copies eligible]
-    C --> Mixed[Prefer copies without draft evidence]
+    C --> Mixed[Prefer copies with a Sent label or folder and no draft evidence]
     D --> Mixed
     Mixed --> E[1. Source preference]
     E --> F[2. Raw MIME present]

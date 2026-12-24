@@ -62,7 +62,7 @@ type DuplicateMessageRow struct {
 	LabelCount       int
 	IsFromMe         bool
 	DraftState       DraftState
-	HasSentLabel     bool // true if the message has the Gmail SENT label
+	HasSentLabel     bool // true for a SENT label from any source, or its own source's Sent folder or saved IMAP Sent origin
 	// Raw From: address with original case preserved. The dedup engine
 	// normalizes via NormalizeIdentifierForCompare for identity-match
 	// sent detection, which is case-insensitive for email shapes and
