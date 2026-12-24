@@ -160,6 +160,42 @@ func TestImportKeyVersionDecoupledAndFormatCheck(t *testing.T) {
 	require.ErrorIs(err, ErrNewerFormat)
 }
 
+func TestImportSendStatusAndReplay(t *testing.T) {
+	assert, require := assert.New(t), require.New(t)
+	st := testutil.NewTestStore(t)
+	root := t.TempDir()
+	opts := options(t, root)
+	checkItem := func(item string, want bool) {
+		t.Helper()
+		writeLines(t, root, []string{header, account, self, alice, direct, item})
+		_, err := Import(t.Context(), st, opts)
+		require.NoError(err)
+		require.Equal(1, messageCount(t, st))
+		var sent bool
+		require.NoError(st.DB().QueryRowContext(t.Context(), "SELECT is_sent FROM messages").Scan(&sent))
+		assert.Equal(want, sent, item)
+	}
+	check := func(outgoing string, want bool) {
+		t.Helper()
+		item := `{"chatItem":{"chatId":"7","authorId":"1","dateSent":"1700000000000","outgoing":` + outgoing + `,"standardMessage":{"text":{"body":"Sending it now"}}}}`
+		checkItem(item, want)
+	}
+	const failed = `{"sendStatus":[{"recipientId":"2","failed":{"reason":"NETWORK"}}]}`
+	check(failed, false)
+	check(`{"sendStatus":[{"delivered":{}}]}`, true)
+	check(`{}`, true)
+	check(failed, false)
+	check(`{"sendStatus":[{"sent":{}}]}`, true)
+	check(`{"sendStatus":[{"pending":{}},{"skipped":{}}]}`, false)
+	check(`{"sendStatus":[{"failed":{}},{"read":{}}]}`, true)
+	check(`{"sendStatus":[{"failed":{}}]}`, false)
+	check(`{"sendStatus":[{"viewed":{}}]}`, true)
+
+	check(failed, false)
+	// A failed edit keeps the earlier successful send.
+	checkItem(`{"chatItem":{"chatId":"7","authorId":"1","dateSent":"1700000001000","outgoing":{"sendStatus":[{"failed":{}}]},"revisions":[{"chatId":"7","authorId":"1","dateSent":"1700000000000","outgoing":{"sendStatus":[{"sent":{}}]},"standardMessage":{"text":{"body":"Original"}}}],"standardMessage":{"text":{"body":"Edited"}}}}`, true)
+}
+
 func TestImportEditsOmissionsAndSkips(t *testing.T) {
 	assert, require := assert.New(t), require.New(t)
 	st := testutil.NewTestStore(t)

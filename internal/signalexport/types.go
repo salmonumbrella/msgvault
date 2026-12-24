@@ -65,12 +65,23 @@ type receiveInfo struct {
 	DateReceived *decimal `json:"dateReceived"`
 }
 
+type outgoingInfo struct {
+	receiveInfo
+
+	SendStatus []struct {
+		Sent      *struct{} `json:"sent"`
+		Delivered *struct{} `json:"delivered"`
+		Read      *struct{} `json:"read"`
+		Viewed    *struct{} `json:"viewed"`
+	} `json:"sendStatus"`
+}
+
 type chatItem struct {
 	ChatID          decimal          `json:"chatId"`
 	AuthorID        decimal          `json:"authorId"`
 	DateSent        string           `json:"dateSent"`
 	Incoming        *receiveInfo     `json:"incoming"`
-	Outgoing        *receiveInfo     `json:"outgoing"`
+	Outgoing        *outgoingInfo    `json:"outgoing"`
 	SMS             bool             `json:"sms"`
 	ExpireStartDate *decimal         `json:"expireStartDate"`
 	ExpiresInMs     *decimal         `json:"expiresInMs"`

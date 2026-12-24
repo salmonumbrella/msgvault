@@ -1104,5 +1104,13 @@ Pass `--phone` in E.164 format. Contacts resolve using Signal's `signal_aci`
 and `signal_pni` identifiers plus phone matching (`EnsureParticipantByPhone`),
 matching `import signal`. Re-running with a newer export adds new messages and
 repairs missing attachment slots while preserving each message's first archived
-snapshot. Pass `--no-default-identity` to skip confirming `--phone` as this
-source's "me" identity.
+snapshot, except for its sent status. Pass `--no-default-identity` to skip
+confirming `--phone` as this source's "me" identity.
+
+Your own message is stored as not sent when the export lists its recipients'
+send statuses and none is sent, delivered, read, or viewed. If you edited the
+message, an earlier version that went out counts as sent.
+[Open loops](open-loops.md) ignore messages that were not sent, so a failed
+reply does not close one. The last imported export that lists a message's send
+statuses sets its stored status. To correct messages you already archived, or
+after importing an older export, import the newest export again.

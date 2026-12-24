@@ -310,6 +310,7 @@ func Import(ctx context.Context, st *store.Store, opts ImportOptions) (s *Import
 			writes := media.writes
 			text := sql.NullString{String: body, Valid: body != ""}
 			doc := store.FTSDoc{Body: body}
+			sent := p.item.isSent()
 			if id != 0 {
 				authorID, err := resolve(p.author)
 				if err != nil {
@@ -330,6 +331,11 @@ func Import(ctx context.Context, st *store.Store, opts ImportOptions) (s *Import
 				matches, err := st.TolerantMessageContentMatchesContext(ctx, id, text, doc)
 				if err != nil {
 					return err
+				}
+				if sent.Valid {
+					if err := st.SetMessageSentStateContext(ctx, id, sent.Bool); err != nil {
+						return err
+					}
 				}
 				s.MessagesExisting++
 				if !matches || media.mediaChanged {
@@ -391,6 +397,7 @@ func Import(ctx context.Context, st *store.Store, opts ImportOptions) (s *Import
 					SentAt:          sql.NullTime{Time: p.at, Valid: true},
 					SenderID:        sql.NullInt64{Int64: authorID, Valid: true},
 					IsFromMe:        p.fromMe,
+					IsSent:          sent,
 					Snippet:         sql.NullString{String: textutil.PrefixRunes(body, 200), Valid: body != ""},
 					SizeEstimate:    int64(len(body)),
 				},
@@ -539,6 +546,25 @@ func eligibleMessage(ctx context.Context, r *reader, claims map[string]int, alia
 		return conversation, author, "", "ambiguous_message", nil
 	}
 	return conversation, author, date, "", nil
+}
+
+// A failed edit does not undo a previous send. Without recipient statuses,
+// keep the stored state (new messages default to sent).
+func (m *chatItem) isSent() sql.NullBool {
+	var sent sql.NullBool
+	if m.Outgoing == nil {
+		return sent
+	}
+	for _, record := range append([]chatItem{*m}, m.Revisions...) {
+		if record.Outgoing == nil {
+			continue
+		}
+		for _, status := range record.Outgoing.SendStatus {
+			sent.Valid = true
+			sent.Bool = sent.Bool || status.Sent != nil || status.Delivered != nil || status.Read != nil || status.Viewed != nil
+		}
+	}
+	return sent
 }
 
 func countOmissions(s *ImportSummary, m *chatItem) {
