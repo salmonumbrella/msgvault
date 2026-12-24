@@ -616,3 +616,23 @@ func TestSweepSkipsForwardedChats(t *testing.T) {
 	assert.NotContains(t, strings.Join(s.model.texts, ""), "I'll call tomorrow.")
 	assert.Empty(t, s.listed(person))
 }
+
+func TestListSharesEvidenceBudgetWithPromises(t *testing.T) {
+	// serial: changes the package global listEvidenceBudget.
+	loops.SetListEvidenceBudgetForTest(t, 1)
+	s := newPromiseSweep(t)
+	s.email(alex, []string{me}, "Can you call?", ago(5*day))
+	const body = "I'll send it."
+	id := s.email(me, []string{alex}, body, ago(4*day))
+	require.NoError(t, s.f.Store.SaveCommitmentReads(t.Context(), []peoplesweep.CommitmentRead{{
+		MessageID: id, BodySHA256: store.CommitmentBodyHash(body),
+		Promises: []peoplesweep.CommitmentPromise{{Quote: body}},
+	}}))
+	counted := &countingStore{Store: s.f.Store}
+	first, err := loops.List(t.Context(), counted, loops.Options{}, now)
+	require.NoError(t, err)
+	assert.True(t, first.CoverageIncomplete)
+	assert.Equal(t, 1, counted.bodies)
+	assert.Empty(t, first.Commitments)
+	assert.Equal(t, []int64{id}, s.listed(0))
+}

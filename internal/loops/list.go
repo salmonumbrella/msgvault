@@ -136,10 +136,9 @@ func (r *storeReader) Evidence(id int64) (store.LoopMessageEvidence, error) {
 // find derives loops only from conversations whose detection completed. It
 // reads conversations oldest activity first, so a request that stops at
 // MaxListEvidenceComputations has reached the oldest ones.
-func find(ctx context.Context, st Store, q store.LoopQuery, now time.Time, marks map[int64]store.LoopMark, found func(Loop) error) (int, error) {
-	reader := &storeReader{ctx: ctx, st: st, left: listEvidenceBudget}
+func (reader *storeReader) find(q store.LoopQuery, now time.Time, marks map[int64]store.LoopMark, found func(Loop) error) (int, error) {
 	var unparsed int
-	for conv, err := range st.LoopConversationsContext(ctx, q) {
+	for conv, err := range reader.st.LoopConversationsContext(reader.ctx, q) {
 		if err != nil {
 			return unparsed, err
 		}
@@ -210,7 +209,8 @@ func List(ctx context.Context, st Store, opts Options, now time.Time) (Result, e
 		return Result{}, err
 	}
 	var kept []Loop
-	unparsed, err := find(ctx, st, store.LoopQuery{PersonID: opts.PersonID}, now, marks,
+	reader := &storeReader{ctx: ctx, st: st, left: listEvidenceBudget}
+	unparsed, err := reader.find(store.LoopQuery{PersonID: opts.PersonID}, now, marks,
 		func(l Loop) error {
 			if opts.PersonID != 0 && l.Counterparty.PersonID != opts.PersonID {
 				return nil
@@ -230,7 +230,7 @@ func List(ctx context.Context, st Store, opts Options, now time.Time) (Result, e
 	if len(kept) > opts.Limit {
 		result.Loops, result.Truncated = kept[:opts.Limit], true
 	}
-	commitments, err := listCommitments(ctx, st, opts, now)
+	commitments, err := reader.listCommitments(opts, now)
 	incomplete, err = stoppedEarly(ctx, err)
 	if err != nil {
 		return Result{}, err
@@ -319,7 +319,8 @@ func requireAnchor(ctx context.Context, st Store, messageID int64, questions []i
 		return Loop{}, err
 	}
 	var anchored Loop
-	_, err = find(ctx, st, store.LoopQuery{ConversationID: ref.ConversationID}, now, marks,
+	reader := &storeReader{ctx: ctx, st: st, left: listEvidenceBudget}
+	_, err = reader.find(store.LoopQuery{ConversationID: ref.ConversationID}, now, marks,
 		func(l Loop) error {
 			if l.Anchor.ID == messageID {
 				anchored = l

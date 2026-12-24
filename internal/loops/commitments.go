@@ -84,15 +84,14 @@ func commitmentVouched(m store.CommitmentMessage, r *storeReader) (bool, error) 
 
 // listCommitments returns up to one more than the limit, overdue first and
 // then oldest first. On an error it still returns those already checked.
-func listCommitments(ctx context.Context, st Store, opts Options, now time.Time) ([]Commitment, error) {
+func (reader *storeReader) listCommitments(opts Options, now time.Time) ([]Commitment, error) {
 	window := opts.CommitmentWindow
 	if window <= 0 {
 		window = peoplesweep.DefaultCommitmentWindow
 	}
-	reader := &storeReader{ctx: ctx, st: st, left: listEvidenceBudget}
 	today := now.Format(time.DateOnly)
 	var kept []Commitment
-	for m, err := range st.CommitmentMessagesContext(ctx, store.CommitmentQuery{Now: now}) {
+	for m, err := range reader.st.CommitmentMessagesContext(reader.ctx, store.CommitmentQuery{Now: now}) {
 		if err != nil {
 			return kept, err
 		}
