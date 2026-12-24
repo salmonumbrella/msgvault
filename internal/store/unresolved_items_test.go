@@ -136,6 +136,8 @@ func TestDiscordSkipsSettledByFirstArchive(t *testing.T) {
 	require.NoError(t, err)
 	for _, tc := range []struct{ id, archived, format string }{
 		{"recovered", "2002-01-01 00:00:00", "discord_package_json"},
+		{"native-call", "2002-01-01 00:00:00", "discord_json"},
+		{"exported-call", "2002-01-01 00:00:00", "discord_chat_exporter_json"},
 		{"earlier", "2000-01-01 00:00:00", "discord_package_json"},
 		{"skipped-again", "2002-01-01 00:00:00", "discord_package_json"},
 		{"same-time", "2001-01-01 00:00:00", "discord_package_json"},
@@ -155,7 +157,7 @@ func TestDiscordSkipsSettledByFirstArchive(t *testing.T) {
 	require.NoError(t, err)
 	oldRun, err := f.Store.StartSyncContext(t.Context(), source.ID, "import-discord-package")
 	require.NoError(t, err)
-	for _, id := range []string{"recovered", "earlier", "skipped-again", "same-time", "other-format", "other-source", ""} {
+	for _, id := range []string{"recovered", "native-call", "exported-call", "earlier", "skipped-again", "same-time", "other-format", "other-source", ""} {
 		require.NoError(t, f.Store.RecordSyncRunItemContext(t.Context(), store.SyncRunItem{SyncRunID: oldRun, SourceMessageID: id, Phase: "messages.json", Status: "skipped", ErrorKind: "empty_record", ErrorMessage: "record 1"}))
 	}
 	require.NoError(t, f.Store.CompleteSyncContext(t.Context(), oldRun, ""))

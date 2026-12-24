@@ -204,7 +204,7 @@ msgvault query --format table "
 ```
 
 Known values are `email`, `google_chat`, `calendar_event`, `meeting_transcript`,
-`sms`, `mms`, `rcs`, `whatsapp`, `signal`, `imessage`, `teams`, `discord`, `fbmessenger`,
+`sms`, `mms`, `rcs`, `whatsapp`, `signal`, `imessage`, `teams`, `discord`, `discord_call`, `fbmessenger`,
 `instagram`, `facebook_comments`, `instagram_comments`, `instagram_mentions`,
 `facebook_messages`, `instagram_messages`, `synctech_sms_call`,
 `google_voice_text`, `google_voice_call`, `google_voice_voicemail`, `beeper`,
