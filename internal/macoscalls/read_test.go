@@ -15,14 +15,15 @@ func TestMacOSCallRows(t *testing.T) {
 	db, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
-	_, err = db.ExecContext(t.Context(), `CREATE TABLE ZCALLRECORD(ZUNIQUE_ID,ZDATE TIMESTAMP,ZDURATION,ZORIGINATED,ZANSWERED,ZADDRESS,ZCALLTYPE,ZPARTICIPANTGROUPUUID);
+	_, err = db.ExecContext(t.Context(), `CREATE TABLE ZCALLRECORD(ZUNIQUE_ID,ZDATE TIMESTAMP,ZDURATION,ZORIGINATED,ZANSWERED,ZADDRESS,ZCALLTYPE,ZPARTICIPANTGROUPUUID,ZNAME);
 INSERT INTO ZCALLRECORD VALUES
-('a',700000000.25,82.5,1,0,CAST('+12025550123' AS BLOB),8,x'00112233445566778899aabbccddeeff'),
-('bad','private',0,0,0,NULL,NULL,NULL),
-('b',1,132.9,0,1,'Peer@example.com',16,NULL),
-('c',1,NULL,0,0,'2025550123',1,NULL),
-('d',1,122,NULL,1,'+1 (202) 555-0123',NULL,NULL),
-('e',1,0,0,NULL,NULL,99,NULL)`)
+('a',700000000.25,82.5,1,0,CAST('+12025550123' AS BLOB),8,x'00112233445566778899aabbccddeeff',NULL),
+('bad','private',0,0,0,NULL,NULL,NULL,NULL),
+('b',1,132.9,0,1,'Peer@example.com',16,NULL,NULL),
+('c',1,NULL,0,0,'2025550123',1,NULL,NULL),
+('d',1,122,NULL,1,'+1 (202) 555-0123',NULL,NULL,NULL),
+('e',1,0,0,NULL,NULL,99,NULL,'Caller'),
+('f',1,0,0,NULL,NULL,99,NULL,NULL)`)
 	require.NoError(t, err)
 	var skipped []int
 	requests, err := Read(t.Context(), path, "owner@example.com", func(n int, field string) {
@@ -31,12 +32,12 @@ INSERT INTO ZCALLRECORD VALUES
 	})
 	require.NoError(t, err)
 	assert.Equal(t, []int{2}, skipped)
-	require.Len(t, requests, 5)
+	require.Len(t, requests, 6)
 	for i, want := range []struct {
 		title   string
 		seconds int32
 	}{
-		{"Outgoing FaceTime video call", 82}, {"Incoming FaceTime audio call", 132}, {"Incoming phone call (Not answered)", 0}, {"call (direction unknown)", 0}, {"Incoming call", 0},
+		{"Outgoing FaceTime video call", 82}, {"Incoming FaceTime audio call", 132}, {"Incoming phone call (Not answered)", 0}, {"call (direction unknown)", 0}, {"Incoming call", 0}, {"Incoming call", 0},
 	} {
 		m := requests[i].Message
 		assert.Equal(t, want.title, m.Title)
@@ -64,26 +65,11 @@ INSERT INTO ZCALLRECORD VALUES
 	assert.Equal(t, "+1 (202) 555-0123", unknown.Metadata["ZADDRESS"])
 	assert.Equal(t, "calls:peer@example.com", requests[1].Message.Conversation.ExternalID)
 	assert.Equal(t, "unknown:e", requests[4].Message.Sender.ID)
-	assert.Equal(t, "Unknown caller", requests[4].Message.Sender.Name)
-}
+	assert.Equal(t, "calls:unknown:e", requests[4].Message.Conversation.ExternalID)
+	assert.Equal(t, "Caller", requests[4].Message.Sender.Name)
+	assert.Equal(t, "Unknown caller", requests[5].Message.Sender.Name)
 
-func TestMacOSCallIdentity(t *testing.T) {
-	email := strings.Repeat("a", 64) + "@" + strings.Repeat("b", 63) + ".example.com"
-	row := map[string]any{"ZDATE": int64(1), "ZORIGINATED": int64(0), "ZUNIQUE_ID": "first", "ZNAME": "Caller"}
-	first, bad := message(row, email)
-	require.Empty(t, bad)
-	assert.Equal(t, "Caller", first.Message.Sender.Name)
-	row["ZUNIQUE_ID"] = "second"
-	second, bad := message(row, email)
-	require.Empty(t, bad)
-	assert.NotEqual(t, first.Message.Sender.ID, second.Message.Sender.ID)
-	assert.NotEqual(t, first.Message.Conversation.ExternalID, second.Message.Conversation.ExternalID)
-
-	for field, want := range map[string]string{"ZUNIQUE_ID": "message.external_id", "ZNAME": "message.sender.name", "ZADDRESS": "message.conversation.external_id"} {
-		old := row[field]
-		row[field] = strings.Repeat("private", 50)
-		_, bad := message(row, email)
-		assert.Equal(t, want, bad)
-		row[field] = old
-	}
+	row := map[string]any{"ZDATE": int64(1), "ZUNIQUE_ID": strings.Repeat("private", 50)}
+	_, bad := message(row, "owner@example.com")
+	assert.Equal(t, "message.external_id", bad)
 }

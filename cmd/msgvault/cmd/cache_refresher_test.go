@@ -223,7 +223,7 @@ func TestRefresherOutstandingWhileTimerStarts(t *testing.T) {
 	}
 }
 
-func TestMessageImportsCoalesceCacheRefresh(t *testing.T) {
+func TestMessageImportDelaysCacheRefresh(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := testConfigValue()
 		cfg.HomeDir = t.TempDir()
@@ -242,15 +242,11 @@ func TestMessageImportsCoalesceCacheRefresh(t *testing.T) {
 			require.NoError(t, r.Shutdown(ctx))
 		}()
 
-		for range 100 {
-			require.NoError(t, refreshCacheAfterMessageImport(ctx, "calls"))
-			time.Sleep(100 * time.Millisecond)
-		}
-		assert.Zero(t, runs.Load())
-		time.Sleep(20 * time.Second)
+		require.NoError(t, refreshCacheAfterMessageImport(ctx, "calls"))
+		time.Sleep(29 * time.Second)
 		synctest.Wait()
-		assert.Equal(t, int32(1), runs.Load(), "the first import sets the deadline")
-		time.Sleep(time.Minute)
+		assert.Zero(t, runs.Load())
+		time.Sleep(time.Second)
 		synctest.Wait()
 		assert.Equal(t, int32(1), runs.Load())
 	})

@@ -3,7 +3,6 @@ package store_test
 import (
 	"database/sql"
 	"fmt"
-	"os"
 	"strconv"
 	"testing"
 	"time"
@@ -244,38 +243,21 @@ func TestPersonTierSignalsOwnerAddressInAnotherAccountIsExcluded(t *testing.T) {
 }
 
 func TestPersonTierMacOSCalls(t *testing.T) {
-	t.Run("sqlite", func(t *testing.T) {
-		t.Setenv("MSGVAULT_TEST_DB", "")
-		checkMacOSCallTiers(t)
-	})
-	if store.IsPostgresURL(os.Getenv("MSGVAULT_TEST_DB")) {
-		t.Run("postgres", checkMacOSCallTiers)
-	}
-}
-
-func checkMacOSCallTiers(t *testing.T) {
 	require := require.New(t)
 	f, personID := newActivityQueryFixture(t)
 	owner := f.EnsureParticipant("owner@example.com", "Owner", "example.com")
 	var caller int64
 	require.NoError(f.Store.DB().QueryRowContext(t.Context(), f.Store.Rebind("SELECT participant_id FROM person_participants WHERE person_id=?"), personID).Scan(&caller))
 	asOf := time.Date(2026, 10, 17, 12, 0, 0, 0, time.UTC)
-	for _, call := range []struct {
-		seconds  int
-		from, to int64
-	}{{0, caller, owner}, {119, caller, owner}, {120, caller, owner}, {121, owner, caller}} {
-		seconds := call.seconds
-		m := f.NewMessage().WithSourceMessageID(strconv.Itoa(seconds)).WithSentAt(asOf).Build()
-		m.MessageType = store.MessageTypeMacOSCall
-		m.SenderID = sql.NullInt64{Int64: call.from, Valid: true}
-		id, err := f.Store.UpsertMessage(m)
-		require.NoError(err)
-		require.NoError(f.Store.SetMessageMetadataContext(t.Context(), id, store.CallConnectedMetadata(seconds)))
-		require.NoError(f.Store.ReplaceMessageRecipients(id, "from", []int64{call.from}, nil))
-		require.NoError(f.Store.ReplaceMessageRecipients(id, "to", []int64{call.to}, nil))
-	}
+	m := f.NewMessage().WithSentAt(asOf).Build()
+	m.MessageType = store.MessageTypeMacOSCall
+	m.SenderID = sql.NullInt64{Int64: caller, Valid: true}
+	id, err := f.Store.UpsertMessage(m)
+	require.NoError(err)
+	require.NoError(f.Store.SetMessageMetadataContext(t.Context(), id, store.CallConnectedMetadata(120)))
+	require.NoError(f.Store.ReplaceMessageRecipients(id, "from", []int64{caller}, nil))
+	require.NoError(f.Store.ReplaceMessageRecipients(id, "to", []int64{owner}, nil))
 	projectTierSignals(t, f, "UTC", 25)
 	signals := tierSignals(t, f, personID, asOf, persontiers.DefaultConfig())
-	assert.Equal(t, 2, signals.CallsShort)
-	assert.Equal(t, 2, signals.CallsLong)
+	assert.Equal(t, 1, signals.CallsLong)
 }

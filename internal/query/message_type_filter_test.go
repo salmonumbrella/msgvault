@@ -17,6 +17,7 @@ import (
 // filtered correctly; this brings the query engine in line.
 func TestSearch_MessageTypeFilterCoversMultipleTypes(t *testing.T) {
 	t.Parallel()
+	assert.Contains(t, KnownMessageTypes, "macos_call")
 	env := newTestEnv(t)
 
 	// A unique term so we only count the rows we add, independent of the

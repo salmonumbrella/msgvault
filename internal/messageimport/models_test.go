@@ -139,6 +139,7 @@ func TestRequestNormalizeValidates(t *testing.T) {
 		{"recipient email", func(r *Request) {
 			r.Message.Recipients = []MessageImportSender{{Name: "First"}, {Email: "bad"}}
 		}, "message.recipients[1].email must be one email address"},
+		{"zero connected seconds", func(r *Request) { r.Message.CallConnectedSeconds = new(int32(0)) }, "message.call_connected_seconds must be positive"},
 		{"national phone", func(r *Request) { r.Message.Sender.Phone = "555 010 0123" }, "message.sender.phone must be an international number"},
 		{"sender id control", func(r *Request) { r.Message.Sender.ID = "a\nb" }, "message.sender.id must not contain control characters"},
 		{"relative sender url", func(r *Request) { r.Message.Sender.URL = "/blog" }, "message.sender.url must be an absolute URL"},

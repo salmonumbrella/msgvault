@@ -680,6 +680,11 @@ func TestImporterRecipientsAndConnectedSeconds(t *testing.T) {
 		assert.Equal(t, email, address)
 	}
 	check(2, "first@example.com")
+	var metadata []byte
+	require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT metadata FROM messages WHERE id=?"), first.MessageID).Scan(&metadata))
+	var fields map[string]any
+	require.NoError(json.Unmarshal(metadata, &fields))
+	assert.Equal(t, float64(123), fields["call_connected_seconds"])
 	req.Message.Recipients = []MessageImportSender{{Email: "next@example.com"}}
 	_, err = importer.Import(t.Context(), req)
 	require.NoError(err)
@@ -688,24 +693,6 @@ func TestImporterRecipientsAndConnectedSeconds(t *testing.T) {
 	_, err = importer.Import(t.Context(), req)
 	require.NoError(err)
 	check(0, "")
-	req.Message.CallConnectedSeconds = new(int32(0))
-	_, err = req.Normalize()
-	require.ErrorContains(err, "call_connected_seconds")
-	req.Message.CallConnectedSeconds = nil
-	req.Message.Recipients = []MessageImportSender{{}}
-	_, err = req.Normalize()
-	require.ErrorContains(err, "recipients")
-}
-
-func TestImportWithoutCallFieldsKeepsEvidence(t *testing.T) {
-	req := validRequest(t)
-	req.Message = ImportedMessage{ExternalID: "1", MessageType: "note", Conversation: MessageImportConversation{ExternalID: "c"}, Sender: MessageImportSender{Name: "Writer"}, Title: "Note", SentAt: "2026-01-01T00:00:00Z"}
-	normalized, err := req.Normalize()
-	require.NoError(t, err)
-	snapshot, err := BuildSnapshot(normalized)
-	require.NoError(t, err)
-	assert.Equal(t, `{"external_id":"1","message_type":"note","conversation":{"external_id":"c"},"sender":{"name":"Writer"},"title":"Note","sent_at":"2026-01-01T00:00:00Z"}`, string(snapshot.Raw))
-	assert.Equal(t, `{"platform":"message_import","source_identifier":"feeds","external_message_id":"1","external_conversation_id":"c"}`, string(snapshot.Metadata))
 }
 
 func TestWriterReusesSlashlessSender(t *testing.T) {

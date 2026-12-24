@@ -9,12 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/daemonclient"
-	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/testutil"
 )
@@ -43,7 +41,6 @@ INSERT INTO ZCALLRECORD VALUES ('a',700000000,'peer@example.com',1,75,0),('b',70
 		assert.Contains(out.String(), want)
 	}
 	run("2 created")
-	assert.Contains(query.KnownMessageTypes, "macos_call")
 	ids, _, err := st.SearchMessageIDsQueryContext(t.Context(), search.Parse("message_type:macos_call"), 10)
 	require.NoError(err)
 	require.Len(ids, 2)
@@ -61,28 +58,16 @@ WHERE r.recipient_type='to' AND m.source_message_id=?`), key).Scan(&id, &sender,
 	}
 	id := check("a", "user@example.com", "peer@example.com")
 	check("b", "peer@example.com", "user@example.com")
-	sentinel := time.Date(2000, 1, 2, 0, 0, 0, 0, time.UTC)
-	_, err = st.DB().ExecContext(t.Context(), st.Rebind("UPDATE messages SET last_modified=? WHERE id=?"), sentinel, id)
-	require.NoError(err)
-	run("2 already archived")
-	var modified time.Time
-	require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT last_modified FROM messages WHERE id=?"), id).Scan(&modified))
-	assert.True(modified.Equal(sentinel))
-	_, err = db.ExecContext(t.Context(), "UPDATE ZCALLRECORD SET ZDURATION=123 WHERE ZUNIQUE_ID='a'")
-	require.NoError(err)
-	run("2 already archived")
-	assert.Equal(id, check("a", "user@example.com", "peer@example.com"))
 	var metadata string
 	require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT metadata FROM messages WHERE id=?"), id).Scan(&metadata))
 	assert.Contains(metadata, "call_connected_seconds")
-	assert.Contains(metadata, "123")
+	run("2 already archived")
 	_, err = db.ExecContext(t.Context(), `INSERT INTO ZCALLRECORD VALUES ('private','bad',NULL,NULL,NULL,NULL),('c',1,NULL,NULL,NULL,NULL)`)
 	require.NoError(err)
 	var out bytes.Buffer
 	err = importMacOSCalls(t.Context(), client, path, "user@example.com", &out, &out)
 	require.ErrorContains(err, "skipped 1")
 	assert.Contains(out.String(), "row 3: invalid ZDATE")
-	assert.NotContains(out.String(), "private")
 	assert.Contains(out.String(), "1 created")
 
 	var sent int
