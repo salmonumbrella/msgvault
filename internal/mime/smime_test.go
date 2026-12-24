@@ -23,6 +23,8 @@ import (
 // openssl cms -sign -nodetach -signer cert -inkey key -in invite -outform DER -out invite.der
 // alternative combines "Kingfisher meeting" (text/plain) and invite in multipart/alternative.
 // openssl cms -sign -nodetach -signer cert -inkey key -in alternative -outform DER -out alternative.der
+// protected is inner prefixed with "Content-Type: message/rfc822" and a blank line.
+// openssl cms -sign -nodetach -signer cert -inkey key -in protected -outform DER -out protected.der
 // openssl crl2pkcs7 -nocrl -certfile cert -outform DER -out certs.p7c
 // printf 'Encrypted text.' | openssl cms -encrypt -aes256 -outform DER -out encrypted.der cert
 // Only the generated test messages are needed here.
@@ -53,6 +55,7 @@ func TestParseSignedData(t *testing.T) {
 		{"nested chunks", nested, "The kingfisher returned."},
 		{"legacy", der, "Signed text."},
 		{"streamed", stream, "The kingfisher returned."},
+		{"protected", read("protected.der"), "The kingfisher returned."},
 		{"encrypted", read("encrypted.der"), ""},
 		{"certificates", read("certs.p7c"), ""},
 		{"non-data", nonData, ""},
@@ -104,6 +107,10 @@ func TestParseSignedData(t *testing.T) {
 			}
 			require.NotEmpty(t, msg.Attachments)
 			assert.Equal(t, tc.data, msg.Attachments[0].Content)
+			if tc.name == "protected" {
+				require.Len(t, msg.Attachments, 2)
+				assert.Equal(t, "note.bin", msg.Attachments[1].Filename)
+			}
 		})
 	}
 }

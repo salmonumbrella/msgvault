@@ -120,7 +120,7 @@ func parse(raw []byte, inspect func(*enmime.Part)) (*Message, error) {
 
 	// Unwrap only once. Keep the original headers and wrapper attachment
 	// so saved attachment references still resolve.
-	inner, err := parseEntity(content, nil)
+	inner, err := parseSigned(content)
 	if err != nil {
 		msg.Incomplete = true
 		return msg, nil //nolint:nilerr // The outer message remains usable if the signed content cannot be parsed.
@@ -158,6 +158,20 @@ func signedEntity(msg *Message) []byte {
 		return signedContent(part.Content)
 	}
 	return nil
+}
+
+// parseSigned also unwraps a root message/rfc822, which header protection
+// (RFC 8551) puts around the signed message.
+func parseSigned(content []byte) (*Message, error) {
+	msg, err := parseEntity(content, nil)
+	if err != nil || len(msg.Attachments) != 1 {
+		return msg, err
+	}
+	root := msg.Attachments[0]
+	if root.PartKey != "mime:0" || root.ContentType != "message/rfc822" {
+		return msg, nil
+	}
+	return parseEntity(root.Content, nil)
 }
 
 func parseEntity(raw []byte, inspect func(*enmime.Part)) (*Message, error) {
