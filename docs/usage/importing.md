@@ -354,12 +354,7 @@ Changing the limit causes the next import to read each file once more.
 
 Some accounts keep a deleted message's `.emlx` file, flagged as deleted, until
 you erase the mailbox. `import-emlx` archives the message in full and marks it
-as deleted at the source, which hides it from search by default. To find marked
-mail, run:
-
-```bash
-msgvault search "old receipt" --deletion-scope deleted
-```
+as deleted at the source, which hides it from search by default.
 
 Moving a message can leave a flagged copy in the old mailbox. `import-emlx`
 therefore doesn't mark a message if another copy had no flag when last imported,
@@ -374,8 +369,7 @@ while the flagged file exists, the next import archives it again, still marked,
 and restores a mark you cleared with `msgvault deletion mark --undo`.
 
 To mark deleted mail you imported with an earlier version, import the same
-directory once with `--full-reconcile`. If that version was v0.22.0 or later, it
-recorded copies without the flag, so a message stays unmarked if one is now gone.
+directory once with `--full-reconcile`.
 
 ### Message identifiers and replies
 

@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-23"
+last_edited: "2026-12-22"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -3182,10 +3182,6 @@ skip reading files whose metadata has not changed and whose message is complete,
 reporting them as `Unchanged`. New files import regardless of sent date, a
 message found in another mailbox keeps its existing labels, and removing files
 from Apple Mail's local cache never deletes archived messages.
-
-Mail flagged as deleted in Apple Mail is archived but marked as deleted at the
-source, unless another copy had no flag when last imported; see
-[Mail deleted in Apple Mail](usage/importing.md#mail-deleted-in-apple-mail).
 
 A file counts as complete once its message, its attachments under the current
 `--no-attachments` setting, and its full-text index entry are stored. Skipping

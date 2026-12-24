@@ -277,8 +277,7 @@ msgvault deletion mark --ids 101 --undo
 ```
 
 Re-syncing a live source whose importer restores reappearing messages clears
-the mark if the message is synced again before `msgvault gc` runs. `import-emlx`
-also clears it when an unflagged copy appears in a new place.
+the mark if the message is synced again before `msgvault gc` runs.
 
 ## Mark mail you deleted from a local mail store
 
