@@ -297,12 +297,17 @@ func officialToolHandler(
 			}
 			result = translateDaemonRequestError(err)
 			if result == nil {
-				if toolName == ToolQuerySQL {
+				switch toolName {
+				case ToolGetPersonRelationship, ToolListRelationships, ToolSearchPeople:
+					result = peopleDaemonError(toolName, err)
+				case ToolQuerySQL:
 					if sqlErr := mapArchiveSQLFailure(err); sqlErr != nil {
 						return nil, nil, sqlErr
 					}
 				}
-				return nil, nil, mapInternalError(err)
+				if result == nil {
+					return nil, nil, mapInternalError(err)
+				}
 			}
 		}
 		if result == nil {
@@ -426,6 +431,8 @@ func attributeValidationValue(value any) any {
 	}
 }
 
+const analyticsCachePreparing = "the analytics cache may be initializing; try again later, or ask the archive owner to build the cache if it remains unavailable"
+
 func mapArchiveSQLFailure(err error) error {
 	apiErr, ok := errors.AsType[*daemonclient.APIError](err)
 	if !ok {
@@ -442,7 +449,7 @@ func mapArchiveSQLFailure(err error) error {
 	case apiErr.Status == http.StatusServiceUnavailable && apiErr.Code == "cache_build_unavailable":
 		message = "the analytics cache build is unavailable; ask the archive owner to check or build the cache"
 	case apiErr.Status == http.StatusServiceUnavailable && apiErr.Code == "analytical_cache_unavailable":
-		message = "the analytics cache may be initializing; try again later, or ask the archive owner to build the cache if it remains unavailable"
+		message = analyticsCachePreparing
 	default:
 		return nil
 	}

@@ -3,9 +3,11 @@ package mcp
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/internal/peoplebrowser"
 )
 
@@ -84,6 +86,34 @@ func relationshipPaginationDaemonError(err error) *toolResult {
 	default:
 		return nil
 	}
+}
+
+func peopleDaemonError(toolName string, err error) *toolResult {
+	apiErr, ok := errors.AsType[*daemonclient.APIError](err)
+	if !ok {
+		return nil
+	}
+	switch apiErr.Code {
+	case "participant_not_found":
+		if apiErr.Status == http.StatusNotFound && toolName == ToolGetPersonRelationship {
+			return toolErrorResult("no relationship was found for this person")
+		}
+	case "analytical_cache_unavailable":
+		if apiErr.Status != http.StatusServiceUnavailable {
+			return nil
+		}
+		switch apiErr.AnalyticsEngine {
+		case "postgres":
+			return toolErrorResult("this tool is not supported on PostgreSQL archives")
+		case "sql":
+			return toolErrorResult(`this tool is not supported with analytics engine = "sql"; ask the archive owner to change the engine`)
+		}
+		if apiErr.CacheReadiness == "building" {
+			return toolErrorResult(analyticsCachePreparing)
+		}
+		return toolErrorResult("the analytics cache is unavailable; ask the archive owner to run msgvault build-cache --full-rebuild, then retry")
+	}
+	return nil
 }
 
 func relationshipDueWithinDays(args map[string]any, cadence string) (int, bool, error) {
