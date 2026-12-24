@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -2941,6 +2941,11 @@ searches return HTTP `503` with typed error codes `embedding_timeout`,
 `query_timeout`, or `query_canceled` and privacy-safe `details` (`phase`,
 `accelerator`, `cancellation_origin`, `took_ms`, and per-phase timings) when a
 deadline expires or the caller cancels.
+
+Semantic search returns HTTP `503` with `embedding_unavailable` when the
+embedding endpoint fails for any other reason, such as a refused connection.
+Similar-message search returns HTTP `409` with `message_not_indexed` when the
+seed message has no current vector in the active index.
 
 See [Searching](/docs/usage/searching/) for the full query syntax reference and
 [Vector Search](/docs/usage/vector-search/) for vector and hybrid setup.
