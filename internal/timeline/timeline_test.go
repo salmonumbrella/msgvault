@@ -1736,25 +1736,34 @@ func TestTimelineMeetingCopiesWithCap(t *testing.T) {
 // Two listed copies that match only through an unlisted one must not leave the
 // meeting that then moves onto the page without its transcript.
 func TestTimelineMeetingCopiesBridged(t *testing.T) {
-	f := storetest.New(t)
-	at := func(h int) time.Time { return copyStart.Add(time.Duration(h) * time.Hour) }
-	oldest := addCalendarCopy(t, f, "work@example.test", "oldest", "confirmed", at(0), "")
-	for i := 1; i <= 18; i++ {
-		addCalendarCopy(t, f, "work@example.test", fmt.Sprintf("s%d", i), "confirmed", at(i), "")
-	}
-	// The cancelled copy shares a UID with one and an event ID with the other.
-	byUID := addCalendarCopy(t, f, "work@example.test", "sync", "confirmed", at(48), "")
-	addCalendarCopy(t, f, "home@example.test", "sync", "cancelled", at(48), "")
-	addCalendarEvent(t, f, "delegate@example.test", "home@example.test", "home@example.test-sync", "reissued", "confirmed", at(48), "")
-	id := addTranscript(t, f, `{"owner":{"email":"work@example.test"},"calendar_event":{"calendar_event_id":"work@example.test-oldest"},"summary_text":"Notes"}`)
+	for _, bridgeHour := range []int{48, -1} {
+		t.Run(fmt.Sprintf("bridge at hour %d", bridgeHour), func(t *testing.T) {
+			bridgeIndex, oldestIndex := 0, 19
+			if bridgeHour < 0 {
+				// Both live copies straddle the cap after 19 newer meetings.
+				bridgeIndex, oldestIndex = 19, 18
+			}
+			f := storetest.New(t)
+			at := func(h int) time.Time { return copyStart.Add(time.Duration(h) * time.Hour) }
+			oldest := addCalendarCopy(t, f, "work@example.test", "oldest", "confirmed", at(0), "")
+			for i := 1; i <= 18; i++ {
+				addCalendarCopy(t, f, "work@example.test", fmt.Sprintf("s%d", i), "confirmed", at(i), "")
+			}
+			// The cancelled copy shares a UID with one and an event ID with the other.
+			byUID := addCalendarCopy(t, f, "work@example.test", "sync", "confirmed", at(bridgeHour), "")
+			addCalendarCopy(t, f, "home@example.test", "sync", "cancelled", at(bridgeHour), "")
+			addCalendarEvent(t, f, "delegate@example.test", "home@example.test", "home@example.test-sync", "reissued", "confirmed", at(bridgeHour), "")
+			id := addTranscript(t, f, `{"owner":{"email":"work@example.test"},"calendar_event":{"calendar_event_id":"work@example.test-oldest"},"summary_text":"Notes"}`)
 
-	tl, err := timeline.Build(t.Context(), copySources(t, f), timeline.Request{With: "grace@example.test", Scope: timeline.Scope{Owner: true}})
-	require.NoError(t, err)
-	require.Len(t, tl.History, 20)
-	assert.Equal(t, byUID, tl.History[0].Ref)
-	assert.Equal(t, oldest, tl.History[19].Ref)
-	assert.Equal(t, []int64{id}, tl.History[19].Meeting.LinkedTranscriptIDs)
-	assert.False(t, tl.Truncated)
+			tl, err := timeline.Build(t.Context(), copySources(t, f), timeline.Request{With: "grace@example.test", Scope: timeline.Scope{Owner: true}})
+			require.NoError(t, err)
+			require.Len(t, tl.History, 20)
+			assert.Equal(t, byUID, tl.History[bridgeIndex].Ref)
+			assert.Equal(t, oldest, tl.History[oldestIndex].Ref)
+			assert.Equal(t, []int64{id}, tl.History[oldestIndex].Meeting.LinkedTranscriptIDs)
+			assert.False(t, tl.Truncated)
+		})
+	}
 }
 
 func TestTimelineMeetingCopiesDeletedTranscript(t *testing.T) {

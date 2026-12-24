@@ -125,8 +125,7 @@ type TimelineMeetingGroup struct {
 }
 
 // ResolveTimelineMeetingsContext indexes meeting groups by candidate ref.
-// Only the first alone candidates without potential copies need transcript lookups.
-func (s *Store) ResolveTimelineMeetingsContext(ctx context.Context, occurrences []CalendarOccurrence, alone int) (map[string]TimelineMeetingGroup, error) {
+func (s *Store) ResolveTimelineMeetingsContext(ctx context.Context, occurrences []CalendarOccurrence) (map[string]TimelineMeetingGroup, error) {
 	if len(occurrences) == 0 {
 		return map[string]TimelineMeetingGroup{}, nil
 	}
@@ -135,43 +134,18 @@ func (s *Store) ResolveTimelineMeetingsContext(ctx context.Context, occurrences 
 		return nil, err
 	}
 	defer release()
-	return s.resolveTimelineMeetingsInSnapshot(ctx, occurrences, alone)
+	return s.resolveTimelineMeetingsInSnapshot(ctx, occurrences)
 }
 
-func (s *Store) resolveTimelineMeetingsInSnapshot(ctx context.Context, occurrences []CalendarOccurrence, alone int) (map[string]TimelineMeetingGroup, error) {
+func (s *Store) resolveTimelineMeetingsInSnapshot(ctx context.Context, occurrences []CalendarOccurrence) (map[string]TimelineMeetingGroup, error) {
 	out := make(map[string]TimelineMeetingGroup, len(occurrences))
 	budget := calrecur.RequestReadBudget
 	seeds := make([]meetingDecisionEndpoint, 0, len(occurrences))
 	seedByRef := make(map[string]meetingDecisionEndpoint, len(occurrences))
-	// Resolving walks the link graph, so seed only the occurrences that might
-	// have a copy and the first "alone" others.
-	var meetings []PersonMeetingSummary
-	var mayCombine map[meetingDecisionEndpoint]bool
-	if len(occurrences) > alone {
-		meetings = make([]PersonMeetingSummary, len(occurrences))
-		for i, occ := range occurrences {
-			meetings[i] = personInvitation(occ)
-		}
-		markSharedMeetingIDs(meetings, occurrences)
-		copied, err := s.personMeetingSeeds(ctx, meetings)
-		if err != nil {
-			return nil, err
-		}
-		mayCombine = make(map[meetingDecisionEndpoint]bool, len(copied))
-		for _, endpoint := range copied {
-			mayCombine[endpoint] = true
-		}
-	}
-	for i, occ := range occurrences {
+	for _, occ := range occurrences {
 		out[occ.Ref] = TimelineMeetingGroup{PreferredRef: occ.Ref}
 		if occ.Ref == "" {
 			continue
-		}
-		if meetings != nil && !mayCombine[meetings[i].endpoint] {
-			if alone <= 0 {
-				continue
-			}
-			alone--
 		}
 		parsed, err := ParseMeetingLinkRef(occ.Ref)
 		if err != nil {
@@ -226,12 +200,6 @@ func (s *Store) resolveTimelineMeetingsInSnapshot(ctx context.Context, occurrenc
 	for ref, r := range groups {
 		out[ref] = TimelineMeetingGroup{PreferredRef: preferred[r].Ref, TranscriptIDs: transcripts[root(r)]}
 	}
-	for i, occ := range occurrences {
-		// A folded unflagged copy can let an unresolved candidate reach the page.
-		if meetings != nil && !mayCombine[meetings[i].endpoint] && out[occ.Ref].PreferredRef != occ.Ref {
-			return s.resolveTimelineMeetingsInSnapshot(ctx, occurrences, len(occurrences))
-		}
-	}
 	return out, nil
 }
 
@@ -252,7 +220,7 @@ func (s *Store) LiveMeetingCopyContext(ctx context.Context, occ CalendarOccurren
 			live = append(live, link.occurrence)
 		}
 	}
-	groups, err := s.ResolveTimelineMeetingsContext(ctx, live, len(live))
+	groups, err := s.ResolveTimelineMeetingsContext(ctx, live)
 	best := slices.IndexFunc(live, func(c CalendarOccurrence) bool { return c.Ref == groups[occ.Ref].PreferredRef })
 	return live[max(best, 0)], err
 }
@@ -814,7 +782,7 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 		for i, item := range calItems {
 			occs[i] = *item.Occurrence
 		}
-		groups, err := s.resolveTimelineMeetingsInSnapshot(ctx, occs, limit)
+		groups, err := s.resolveTimelineMeetingsInSnapshot(ctx, occs)
 		if err != nil {
 			return result, err
 		}

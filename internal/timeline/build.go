@@ -329,7 +329,7 @@ func buildDay(ctx context.Context, src Sources, req Request, loc *time.Location,
 		visibleOccDays := make([][]string, 0, len(occPage.Occurrences))
 		dayCounts := make(map[string]int, len(dates))
 		upcomingCount := 0
-		groups, err := src.Store.ResolveTimelineMeetingsContext(ctx, occPage.Occurrences, len(occPage.Occurrences))
+		groups, err := src.Store.ResolveTimelineMeetingsContext(ctx, occPage.Occurrences)
 		if err != nil {
 			return err
 		}
@@ -747,7 +747,7 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 			return err
 		}
 		occ = occSlice[0]
-		linked, err := src.Store.ResolveTimelineMeetingsContext(ctx, occSlice, 1)
+		linked, err := src.Store.ResolveTimelineMeetingsContext(ctx, occSlice)
 		if err != nil {
 			return err
 		}
@@ -853,7 +853,7 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 			if calendarAnchor != nil {
 				candidates = append(candidates, *calendarAnchor)
 			}
-			groups, err := src.Store.ResolveTimelineMeetingsContext(ctx, candidates, len(candidates))
+			groups, err := src.Store.ResolveTimelineMeetingsContext(ctx, candidates)
 			if err != nil {
 				return err
 			}
