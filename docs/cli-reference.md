@@ -60,6 +60,24 @@ msgvault timeline --around msg:42 --before 5 --after 5
 | `--before N`, `--after N` | Anchor neighbor bursts before and after the target (0–50; default 5). |
 | `--json` | Output compact JSON instead of Markdown. |
 
+With `--with`, the header shows how you keep in touch: total interactions, first
+and last contact, a count per channel, who usually starts, and a count for each
+of the last 12 months. It works for saved people and for contacts you never
+saved; only saved people have a cadence. Dates you pass narrow the entries
+below, not these facts.
+
+- **Interactions** are direct contact: what you send them, what they send you,
+  and meetings one of you organized. Messages you send to more people than
+  [`[activity].max_direct_counterparts`](configuration.md#activity) don't count.
+- **Counts** include every stored copy of an email, though the entries below may
+  show it once. Channel counts add up to the total, which matches
+  `msgvault person get`.
+- **Months** are calendar months in `[activity].timezone`, ending with the current one.
+- **Who starts**: a message starts a conversation when neither of you sent the
+  other a direct message on any channel in the 7 days (168 hours) before it.
+  The first message between you counts as a start. Meetings neither start nor
+  interrupt a conversation.
+
 ## loops
 
 List conversations waiting on a reply through the selected daemon, and mark them
