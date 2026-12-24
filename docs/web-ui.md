@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: Web UI
 description: Browse messages and files, maintain people, and monitor archive work from your browser.
 ---
@@ -816,12 +816,15 @@ match your current query and filters. Select **Review deletion…** in the
 selection bar, or press `d` or `D`, to open a review dialog over Messages. The
 daemon preflights your selection before enabling staging.
 
-The dialog shows the selected count and estimated size, eligible and skipped
-counts, exclusions, and when the review expires. Semantic search reviews warn
-that they cover active messages only. Select **Dry run** to check matched,
-staged, and skipped counts without creating a batch, or select **Stage N
-messages** to create the batch and view a success summary with its ID. Select
-**Done** to return to Messages. Staging supports Gmail and Microsoft Graph
+The dialog shows the matched, eligible, and skipped counts, exclusions, and when
+the review expires. Semantic search reviews warn that they cover active messages
+only. It then previews the eligible messages: their account, total size, first
+and last dates, and up to ten top senders. **Stage N messages** is available
+once the preview loads. If the preview fails, for example because the selection
+spans several accounts, the dialog shows why and offers **Try again**.
+
+Select **Stage N messages** to create the batch and view its ID, then **Done**
+to return to Messages. Staging supports Gmail and Microsoft Graph
 mail; run `msgvault delete-staged` to execute deletion. You can enable remote
 deletion for the daemon host with **Allow deletion from the source server** in
 **Settings → Advanced** instead of editing `config.toml` by hand.

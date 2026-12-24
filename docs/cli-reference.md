@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -7109,12 +7109,28 @@ exclusive with `--source-id`.
 
 | Flag | Description |
 |---|---|
-| `--dry-run` | Show the staged subset and skipped counts without creating a deletion batch |
+| `--dry-run` | Show the staged subset, skipped counts, and summary without creating a deletion batch |
 | `--source-id ID` | Restrict staging to one exact source ID |
 | `--ids IDS` | Stage positive, unique, comma-separated internal message IDs instead of a query |
 
 Query staging preflight reports the exact deletable subset. Queries follow the
 same search rules as `msgvault search`, and `--dry-run` previews the set staging would create.
+
+With or without `--dry-run`, both modes print a summary of the messages staged
+or that would be staged:
+
+```text
+Total Size: 5.20 MB
+Date Range: 2019-03-02 to 2024-11-30
+
+Top Senders:
+  newsletter@example.com: 41 messages
+  shop@example.com: 7 messages
+```
+
+Dates are in UTC, and at most ten senders are listed. The date range is omitted
+when no message has a date, and the sender list when no message has a sender
+address.
 
 Deletion staging applies only to email from Gmail and Microsoft Graph mail
 (`msmail`) sources. If a query also matches chats, meetings, calendar entries,
@@ -7155,7 +7171,7 @@ msgvault list-deletions
 
 ## show-deletion
 
-Show details of a deletion batch.
+Show details of a deletion batch, including the summary that `stage-delete` printed.
 
 ```bash
 msgvault show-deletion <batch-id>

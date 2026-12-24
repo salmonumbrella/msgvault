@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -3883,9 +3883,22 @@ the request and returns `200` without writing anything:
   "message_count": 1234,
   "account": "you@gmail.com",
   "source": {"id": 1, "type": "gmail", "identifier": "you@gmail.com"},
+  "summary": {
+    "message_count": 1234,
+    "total_size_bytes": 5452595,
+    "date_range": ["2019-01-04", "2019-12-30"],
+    "accounts": ["you@gmail.com"],
+    "top_senders": [{"sender": "newsletter@example.com", "count": 1234}]
+  },
   "sample_gmail_ids": ["18c2f5a1b2c3d4e5", "..."]
 }
 ```
+
+`summary` describes only the messages that would be staged. `date_range` holds
+the first and last dates in UTC, or two empty strings when no message has a
+date. `top_senders` lists up to ten addresses by message count and leaves out
+messages without a sender address. Created responses return the same `summary`
+and save it with the batch.
 
 #### Staging explicit message IDs
 
@@ -3909,6 +3922,13 @@ The server writes a pending manifest and returns `201`:
 {
   "dry_run": false,
   "message_count": 2,
+  "summary": {
+    "message_count": 2,
+    "total_size_bytes": 48213,
+    "date_range": ["2019-01-04", "2019-12-30"],
+    "accounts": ["you@gmail.com"],
+    "top_senders": [{"sender": "newsletter@example.com", "count": 2}]
+  },
   "account": "you@gmail.com",
   "source": {"id": 1, "type": "gmail", "identifier": "you@gmail.com"},
   "id": "20260706-153000-old-newsletters-a1b2",
@@ -3946,8 +3966,8 @@ re-evaluated filter, is what gets staged:
 }
 ```
 
-The response is the same `201` manifest shape as above, plus `matched_count`
-and `skipped_count`:
+The response is the same `201` manifest shape as above, including `summary`
+(omitted here), plus `matched_count` and `skipped_count`:
 
 ```json
 {
@@ -3973,8 +3993,8 @@ returns `409 selection_not_deletable`. Legacy Gmail rows with a blank
 (`400 invalid_request`). The server re-validates the selection against the
 preflight grant before staging: the selection, its match count, and the
 cache/search revisions must be unchanged. `"dry_run": true` may be combined
-with a selection to preview the same staged subset, counts, and sample; the
-token is validated but not consumed.
+with a selection to preview the same staged subset, counts, summary, and
+sample; the token is validated but not consumed.
 
 #### Errors
 
@@ -3991,7 +4011,7 @@ token is validated but not consumed.
 | `409` | `search_revision_changed` | The search index revision changed since preflight |
 | `400` | `invalid_selection_predicate` | The predicate query carries an empty `from` / `to` / `cc` / `bcc` value |
 | `409` | `selection_not_deletable` | No item in the selection can be deleted from its source |
-| `409` | `selection_changed` | The matching messages changed between preflight and staging |
+| `409` | `selection_changed` | The matching messages changed between preflight and staging, or while the summary was being read |
 
 ---
 
