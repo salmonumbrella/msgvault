@@ -535,17 +535,12 @@ func TestRepairEncodingCancelledAfterCommittedBatchResetsEmbeddings(t *testing.T
 }
 
 func TestRepairEncodingSkipsCacheOnPostgreSQL(t *testing.T) {
-	st := testutil.NewTestStore(t)
+	cfg, st := newAddTelegramTestConfig(t)
 	if !st.IsPostgreSQL() {
 		t.Skip("requires PostgreSQL")
 	}
-	dir := t.TempDir()
-	state := newInvocation()
-	state.cfg = &config.Config{HomeDir: dir, Data: config.DataConfig{DataDir: dir}}
-	setTestDatabaseURL(t, st, state.cfg)
-	state.logger = testDiscardLogger()
 	cmd := &cobra.Command{}
-	cmd.SetContext(withInvocation(t.Context(), state))
+	cmd.SetContext(withInvocation(t.Context(), testInvocationWithConfig(cfg)))
 
 	output := captureStdout(t)
 	err := runRepairEncodingLocal(cmd)
