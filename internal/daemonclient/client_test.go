@@ -36,6 +36,8 @@ func TestMCPDaemonAPIErrorPreservesMachineCodeAndVectorSemantics(t *testing.T) {
 		{code: "vector_not_enabled", status: http.StatusServiceUnavailable, sentinel: vector.ErrNotEnabled},
 		{code: "index_stale", status: http.StatusServiceUnavailable, sentinel: vector.ErrIndexStale},
 		{code: "index_building", status: http.StatusServiceUnavailable, sentinel: vector.ErrIndexBuilding},
+		{code: "embedding_unavailable", status: http.StatusServiceUnavailable, sentinel: vector.ErrEmbeddingUnavailable},
+		{code: "message_not_indexed", status: http.StatusConflict, sentinel: vector.ErrMessageNotIndexed},
 		{code: "embedding_timeout", status: http.StatusServiceUnavailable, sentinel: vector.ErrEmbeddingTimeout},
 		{code: "index_scope_mismatch", status: http.StatusBadRequest, sentinel: vector.ErrIndexScopeMismatch},
 	}

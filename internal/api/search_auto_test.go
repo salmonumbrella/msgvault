@@ -452,7 +452,9 @@ func TestHandleSearch_AutoFallbackReasons(t *testing.T) {
 		req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/search?q=invoice&mode=hybrid", nil)
 		w = httptest.NewRecorder()
 		srv.Router().ServeHTTP(w, req)
-		requireErrorCode(t, w, http.StatusInternalServerError, "internal_error")
+		assert.Contains(w.Body.String(), "embedding endpoint")
+		assert.NotContains(w.Body.String(), "127.0.0.1")
+		requireErrorCode(t, w, http.StatusServiceUnavailable, "embedding_unavailable")
 	})
 
 	t.Run("missing_free_text_bypasses_hybrid_window_cap", func(t *testing.T) {

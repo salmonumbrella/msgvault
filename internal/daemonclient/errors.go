@@ -86,6 +86,10 @@ func (e *APIError) Unwrap() error {
 		return vector.ErrIndexStale
 	case "index_building":
 		return vector.ErrIndexBuilding
+	case "embedding_unavailable":
+		return vector.ErrEmbeddingUnavailable
+	case "message_not_indexed":
+		return vector.ErrMessageNotIndexed
 	case "embedding_timeout":
 		return vector.ErrEmbeddingTimeout
 	case "index_scope_mismatch":

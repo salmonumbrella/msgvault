@@ -1679,6 +1679,9 @@ func (s *Server) executeHybridSearch(
 		case errors.Is(err, vector.ErrNotEnabled):
 			writeError(w, http.StatusServiceUnavailable, "vector_not_enabled",
 				"vector search is not configured")
+		case errors.Is(err, vector.ErrEmbeddingUnavailable):
+			writeError(w, http.StatusServiceUnavailable, "embedding_unavailable",
+				"the embedding endpoint failed; check its availability and credentials")
 		case errors.Is(err, vector.ErrIndexStale):
 			s.writeIndexStale(reqCtx, w, err)
 		case errors.Is(err, vector.ErrIndexBuilding):
@@ -2144,6 +2147,9 @@ func (s *Server) writeVectorSearchError(ctx context.Context, w http.ResponseWrit
 	case errors.Is(err, vector.ErrIndexBuilding):
 		writeError(w, http.StatusServiceUnavailable, "index_building",
 			"the initial vector index is still being built")
+	case errors.Is(err, vector.ErrMessageNotIndexed):
+		writeError(w, http.StatusConflict, "message_not_indexed",
+			"the message is not indexed yet; run `msgvault embeddings build`")
 	case errors.Is(err, vector.ErrEmbeddingTimeout):
 		writeError(w, http.StatusServiceUnavailable, "embedding_timeout",
 			"the embedding endpoint did not respond in time; retry, or raise [vector.embeddings].timeout")

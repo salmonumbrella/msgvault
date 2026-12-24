@@ -86,6 +86,9 @@ var (
 	// cannot delete the now-serving generation's embeddings.
 	ErrRefuseRetireActive = errors.New("refusing to retire the active (serving) generation without force")
 
+	// ErrMessageNotIndexed indicates that the active index lacks a current seed vector.
+	ErrMessageNotIndexed = errors.New("message is not indexed yet")
+
 	// ErrEmbeddingTimeout is returned by the hybrid engine when the
 	// embedding endpoint did not respond before the request context
 	// was cancelled (typically because the HTTP server's per-request

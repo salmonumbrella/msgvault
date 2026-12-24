@@ -8175,6 +8175,14 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 	require.Len(resp.Messages, 2, "messages")
 	assert.Equal(int64(2), resp.Messages[0].ID, "first result")
 	assert.Equal(int64(3), resp.Messages[1].ID, "second result")
+
+	backend.loadErr = fmt.Errorf("private seed detail: %w", vector.ErrMessageNotIndexed)
+	w = httptest.NewRecorder()
+	srv.Router().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/search/similar?message_id=4", nil))
+	assert.Contains(w.Body.String(), "not indexed yet")
+	assert.Contains(w.Body.String(), "msgvault embeddings build")
+	assert.NotContains(w.Body.String(), "private seed detail")
+	requireErrorCode(t, w, http.StatusConflict, "message_not_indexed")
 }
 
 func TestHandleSimilarSearchHasAttachmentFalseDoesNotFilter(t *testing.T) {

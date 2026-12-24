@@ -537,6 +537,8 @@ func TestMCPInternalErrorIsolationMapsOnlyKnownDaemonVectorCodes(t *testing.T) {
 		{code: "vector_not_enabled", status: http.StatusServiceUnavailable},
 		{code: "index_stale", status: http.StatusServiceUnavailable, messageExposed: true},
 		{code: "index_building", status: http.StatusServiceUnavailable},
+		{code: "embedding_unavailable", status: http.StatusServiceUnavailable},
+		{code: "message_not_indexed", status: http.StatusConflict},
 		{code: "embedding_timeout", status: http.StatusServiceUnavailable},
 		{code: "index_scope_mismatch", status: http.StatusBadRequest},
 	}

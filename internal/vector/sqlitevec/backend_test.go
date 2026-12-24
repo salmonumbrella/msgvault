@@ -1816,7 +1816,7 @@ func TestBackend_LoadVector_NotEmbedded(t *testing.T) {
 	require.NoError(b.ActivateGeneration(ctx, gid, true), "ActivateGeneration")
 
 	_, err = b.LoadVector(ctx, 999)
-	require.Error(err, "LoadVector for missing message should error")
+	require.ErrorIs(err, vector.ErrMessageNotIndexed)
 }
 
 func TestBackend_LoadVector_NoActive(t *testing.T) {

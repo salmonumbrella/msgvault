@@ -400,6 +400,9 @@ func TestBackend_LoadVector_RoundTrip(t *testing.T) {
 	require.NoError(
 		err, "LoadVector")
 
+	_, err = b.LoadVector(ctx, 999)
+	require.ErrorIs(err, vector.ErrMessageNotIndexed)
+
 	require.Len(got, len(original), "loaded len")
 	for i := range original {
 		assert.InDelta(t, original[i], got[i], 0, "dim[%d]", i)
