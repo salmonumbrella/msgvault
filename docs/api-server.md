@@ -233,11 +233,11 @@ limits, notification behavior, and reconciliation instructions.
 The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
-it is separate from the binary release version. The current schema is **5.131.0**.
+it is separate from the binary release version. The current schema is **5.134.0**.
+
+Schema 5.134.0 adds `publish_policy` (`manual` or `all`) to CardDAV book responses and, as an optional field, to `PATCH /api/v1/carddav/books/{id}`. `all` requires `write_target: true`; omitting the field keeps the current policy while the book remains the write target. See [Publish everyone automatically](usage/people-carddav.md#publish-everyone-automatically).
 
 Schema 5.131.0 adds `local` to visual attachment status, which is true when the built-in model indexes attachments on the daemon's computer.
-
-Schema 5.133.0 adds `publish_policy` (`manual` or `all`) to CardDAV book responses and, as an optional field, to `PATCH /api/v1/carddav/books/{id}`. `all` requires `write_target: true`; omitting the field keeps the current policy while the book remains the write target. See [Publish everyone automatically](usage/people-carddav.md#publish-everyone-automatically).
 
 Schema 5.118.0 adds `needs_sign_in` to source status and `POST /api/v1/mail-sign-in/reconnect` and `POST /api/v1/mail-sign-in/callback`, which [reconnect a Gmail source](#mail-sign-in).
 
