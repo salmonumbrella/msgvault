@@ -66,7 +66,7 @@ func OverrideListEvidenceBudgetForTest(budget int) func() {
 }
 
 // loopEvidenceRuleVersion changes when detection or body classification changes.
-const loopEvidenceRuleVersion = 5
+const loopEvidenceRuleVersion = 6
 
 // evidenceVersion packs detector, text preprocessing, and MIME producer
 // versions into separate 10-bit fields. Keep each value below 1024.
@@ -99,15 +99,17 @@ type Store interface {
 }
 
 type storeReader struct {
-	ctx  context.Context
-	st   Store
-	left int
-	chat bool
+	ctx      context.Context
+	st       Store
+	left     int
+	chat     bool
+	whatsapp bool
 }
 
 // in points the reader at one conversation's messages.
 func (r *storeReader) in(conv store.LoopConversation) *storeReader {
 	r.chat = conv.ConversationType == "direct_chat"
+	r.whatsapp = conv.SourceType == "whatsapp"
 	return r
 }
 
@@ -137,7 +139,7 @@ func (r *storeReader) Evidence(id int64) (store.LoopMessageEvidence, error) {
 	if err != nil {
 		return e, err
 	}
-	e = classify(body, signals, attachment, unreadable, r.chat)
+	e = classify(body, signals, attachment, unreadable, r.chat, r.whatsapp)
 	return e, r.st.SaveLoopMessageEvidenceContext(r.ctx, id, evidenceVersion, token, e)
 }
 
