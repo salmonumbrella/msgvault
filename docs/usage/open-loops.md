@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 title: Open loops
 description: See which conversations still wait on your reply, and which replies you are waiting on.
 ---
@@ -89,8 +89,10 @@ These messages neither start nor answer a loop:
   addresses.
 - Mail filed or labelled as spam or junk. In every account and imported file, this
   covers any folder or label named `Spam`, `[Gmail]/Spam`, `Junk`, `Junk Email`,
-  or `Junk E-mail`, in capitals or not, including one you made yourself. A junk
-  folder with another name counts after the account's next sync if Microsoft 365
+  or `Junk E-mail`, in capitals or not, including one you made yourself. A folder
+  inside another counts by name only if `/` separates them, as in `Archive/Junk`,
+  or it sits directly under `INBOX.`, as in `INBOX.Junk`. Any other junk folder,
+  such as `Archive.Junk`, counts after the account's next sync if Microsoft 365
   or your IMAP server marks it as junk.
 - A message with no text of its own and no file, such as a reply that only
   quotes yours.
