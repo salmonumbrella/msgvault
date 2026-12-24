@@ -935,7 +935,7 @@ func TestPrintAccumulatedUndoHint(t *testing.T) {
 	}
 }
 
-func TestDeduplicateUndoUnknownBatchContinuesToPendingBatch(t *testing.T) {
+func TestDeduplicateUndoUnknownBatchContinuesToManifestOnlyBatches(t *testing.T) {
 	resetDeduplicateRoutingGlobals(t)
 	markDaemonCLISubprocessForTest(t)
 	cfg := config.NewDefaultConfig()
@@ -943,20 +943,30 @@ func TestDeduplicateUndoUnknownBatchContinuesToPendingBatch(t *testing.T) {
 	cfg.HomeDir, cfg.Data.DataDir, cfg.Data.DatabaseURL = dir, dir, ""
 	mgr, err := deletion.NewManager(filepath.Join(dir, "deletions"))
 	require.NoError(t, err)
-	m := deletion.NewManifest("Dedup pruned duplicates (batch-abc)", []string{"g-1"})
-	m.ID = "batch-abc-synthetic"
+	const unknown = "dedup-20261222-112118-run"
+	const pendingBatch = "dedup-20261222-112118-run-534570ba"
+	const runningBatch = "dedup-20261222-112118-run-89abcdef"
+	m := deletion.NewManifest("Dedup pruned duplicates ("+pendingBatch+")", []string{"g-1"})
+	m.ID = pendingBatch + "-alice-example-com"
 	require.NoError(t, mgr.SaveManifest(m))
+	running := deletion.NewManifest("Dedup pruned duplicates ("+runningBatch+")", []string{"g-2"})
+	running.ID = runningBatch + "-alice-example-com"
+	running.Status = deletion.StatusInProgress
+	require.NoError(t, running.Save(filepath.Join(mgr.InProgressDir(), running.ID+".json")))
 
 	cmd := newDeduplicateRoutingTestCommand()
 	cmd.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
-	cmd.SetArgs([]string{"--undo", "batch-ab", "--undo", "batch-abc"})
+	cmd.SetArgs([]string{"--undo", unknown, "--undo", pendingBatch, "--undo", runningBatch})
 	cmd.SilenceUsage, cmd.SilenceErrors = true, true
 	stdout, stderr := captureStdout(t), captureStderr(t)
 	err = cmd.Execute()
 	out, warnings := stdout(), stderr()
-	require.EqualError(t, err, `undo dedup "batch-ab": batch not found`)
-	assert.NotContains(t, out, `"batch-ab"`)
-	assert.Contains(t, out, `Restored 0 messages from batch "batch-abc".`)
+	require.EqualError(t, err, `undo dedup "`+unknown+`": batch not found`)
+	assert.NotContains(t, out, `"`+unknown+`"`)
+	assert.Contains(t, out, `Restored 0 messages from batch "`+pendingBatch+`".`)
+	assert.Contains(t, out, `Restored 0 messages from batch "`+runningBatch+`".`)
+	assert.Contains(t, out, "deletion manifests are currently executing")
+	assert.Equal(t, 1, strings.Count(out, running.ID))
 	assert.NotContains(t, warnings, "Error cancelling")
 	pending, err := mgr.ListPending()
 	require.NoError(t, err)
