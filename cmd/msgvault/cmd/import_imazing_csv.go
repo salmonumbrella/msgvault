@@ -129,6 +129,7 @@ func runImportIMazingCSV(cmd *cobra.Command, exportDir string, opts imazingcsv.O
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  Files:               %d\n", summary.Files)
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  Conversations:       %d\n", summary.Conversations)
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  Messages:            %d\n", summary.Messages)
+	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  System skipped:      %d\n", summary.SystemSkipped)
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  Participants:        %d\n", summary.Participants)
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  Attachments stored:  %d\n", summary.AttachmentsStored)
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  Attachments missing: %d\n", summary.AttachmentsMissing)

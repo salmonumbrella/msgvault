@@ -37,6 +37,7 @@ type Summary struct {
 	Files              int
 	Conversations      int
 	Messages           int
+	SystemSkipped      int
 	Participants       int
 	AttachmentsStored  int
 	AttachmentsMissing int
@@ -142,7 +143,7 @@ func (importer *Importer) ImportPath(ctx context.Context, path string) (summary 
 	if err := importer.checkAndStoreTimezone(ctx, source.ID); err != nil {
 		return Summary{}, err
 	}
-	rows, err := ParseFiles(ctx, layout, importer.opts.Timezone)
+	rows, skipped, err := ParseFiles(ctx, layout, importer.opts.Timezone)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -217,6 +218,7 @@ func (importer *Importer) ImportPath(ctx context.Context, path string) (summary 
 		Files:              len(layout.CSVFiles),
 		Conversations:      len(chats),
 		Messages:           len(plans),
+		SystemSkipped:      skipped,
 		Participants:       participantCount,
 		AttachmentsStored:  attachmentsStored,
 		AttachmentsMissing: attachmentsMissing,

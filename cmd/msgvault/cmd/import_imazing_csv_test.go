@@ -78,6 +78,7 @@ func TestImportIMazingCSVReportsSummary(t *testing.T) {
 	require.NoError(command.Execute())
 	assert.Contains(output.String(), "Files:               1")
 	assert.Contains(output.String(), "Messages:            1")
+	assert.Contains(output.String(), "System skipped:      1")
 	assert.Contains(output.String(), "Attachments stored:  0")
 }
 
@@ -285,6 +286,10 @@ func writeIMazingCSVCommandFixture(t *testing.T) string {
 	require.NoError(t, writer.Write([]string{
 		"Alice", "2024-06-01 12:00:00", "", "", "iMessage", "Outgoing",
 		"", "", "", "", "", "hello", "", "",
+	}))
+	require.NoError(t, writer.Write([]string{
+		"", "", "", "", "", "nOtIfIcAtIoN",
+		"", "", "", "", "", "", "", "",
 	}))
 	writer.Flush()
 	require.NoError(t, writer.Error())

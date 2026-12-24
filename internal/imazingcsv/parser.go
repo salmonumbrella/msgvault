@@ -72,27 +72,28 @@ func Discover(path string) (Layout, error) {
 	}, nil
 }
 
-// ParseFiles parses all discovered files in deterministic order.
-func ParseFiles(ctx context.Context, layout Layout, timezone string) ([]Row, error) {
+// ParseFiles parses all discovered files in deterministic order and counts skipped notifications.
+func ParseFiles(ctx context.Context, layout Layout, timezone string) ([]Row, int, error) {
 	loc, err := time.LoadLocation(timezone)
 	if err != nil {
-		return nil, fmt.Errorf("load timezone %q: %w", timezone, err)
+		return nil, 0, fmt.Errorf("load timezone %q: %w", timezone, err)
 	}
 	var rows []Row
+	var skipped int
 	for _, path := range layout.CSVFiles {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
-		parsed, err := parseFile(ctx, path, loc)
+		parsed, err := parseFile(ctx, path, loc, &skipped)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		rows = append(rows, parsed...)
 	}
-	return rows, nil
+	return rows, skipped, nil
 }
 
-func parseFile(ctx context.Context, path string, loc *time.Location) ([]Row, error) {
+func parseFile(ctx context.Context, path string, loc *time.Location, skipped *int) ([]Row, error) {
 	delimiter, err := detectDelimiter(path)
 	if err != nil {
 		return nil, err
@@ -127,6 +128,10 @@ func parseFile(ctx context.Context, path string, loc *time.Location) ([]Row, err
 		}
 		if readErr != nil {
 			return nil, fmt.Errorf("parse %s record %d: %w", filepath.Base(path), record, readErr)
+		}
+		if strings.EqualFold(strings.TrimSpace(values[indexes["type"]]), "Notification") {
+			*skipped++
+			continue
 		}
 		row, rowErr := normalizeRow(values, indexes, originals, filepath.Base(path), record, loc)
 		if rowErr != nil {
