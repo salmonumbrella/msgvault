@@ -665,3 +665,106 @@ func TestTimelineStoreBurstsScopeAndResolution(t *testing.T) {
 	require.NotNil(cutoffPage.Meetings[0].Occurrence)
 	assert.Equal(allDayStart, cutoffPage.Meetings[0].Occurrence.Start.UTC())
 }
+
+func TestTimelineContactDirectEvidence(t *testing.T) {
+	const (
+		owner = storetest.OwnerAddress
+		home  = "home@example.test"
+		work  = "work@example.test"
+		other = "other@example.test"
+	)
+	for _, tc := range []struct {
+		name, from string
+		to         []string
+		want       int64
+	}{
+		{"linked recipients", owner, []string{home, work}, 1},
+		{"outbound broadcast", owner, []string{home, other}, 0},
+		{"inbound broadcast", home, []string{owner, other}, 1},
+		{"shared group", other, []string{owner, home}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := storetest.New(t)
+			id := f.EnsureParticipant(home, "Ana", "example.test")
+			alias := f.EnsureParticipant(work, "Ana", "example.test")
+			_, err := f.Store.LinkParticipants(id, alias)
+			require.NoError(t, err)
+			f.PersistEmail(storetest.EmailSpec{From: tc.from, To: tc.to, SentAt: activityNow})
+			p, err := activity.NewProjector(f.Store, activity.Options{Timezone: "UTC", MaxDirectCounterparts: 1})
+			require.NoError(t, err)
+			_, err = p.RunOnce(t.Context())
+			require.NoError(t, err)
+			got, err := f.Store.TimelineContactContext(t.Context(), 0, id, activityNow, time.UTC)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.InteractionCount)
+			if tc.want == 0 {
+				assert.Nil(t, got.ConversationStarts)
+				assert.Empty(t, got.Channels)
+				assert.Empty(t, got.MonthlyCounts)
+			}
+		})
+	}
+}
+
+func TestTimelineContactStarts(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	owner := f.EnsureParticipant(storetest.OwnerAddress, "Owner", "example.com")
+	id := f.EnsureParticipant("ana@example.test", "Ana", "example.test")
+	second, err := f.Store.GetOrCreateSource("gmail", "second@example.test")
+	require.NoError(t, err)
+	conv, err := f.Store.EnsureConversation(ctx, second.ID, "copy", "Copy")
+	require.NoError(t, err)
+	for _, source := range []int64{f.Source.ID, second.ID} {
+		require.NoError(t, f.Store.AddAccountIdentity(source, storetest.OwnerAddress, "manual"))
+	}
+	const week = 7 * 24 * time.Hour
+	first := activityNow.Add(-2 * week)
+	insert := func(source, room int64, kind string, at time.Time, from, to int64) {
+		t.Helper()
+		m := storetest.NewMessage(source, room).WithSentAt(at).WithIsFromMe(from == owner).Build()
+		m.MessageType = kind
+		if at.Equal(first) {
+			m.RFC822MessageID = sql.NullString{String: "<copy@example.test>", Valid: true}
+		}
+		m.SenderID = sql.NullInt64{Int64: from, Valid: true}
+		msg, err := f.Store.UpsertMessage(m)
+		require.NoError(t, err)
+		require.NoError(t, f.Store.ReplaceMessageRecipients(msg, "from", []int64{from}, nil))
+		require.NoError(t, f.Store.ReplaceMessageRecipients(msg, "to", []int64{to}, nil))
+	}
+	insert(f.Source.ID, f.ConvID, "email", first, owner, id)
+	insert(second.ID, conv, "email", first, owner, id)
+	reply := first.Add(week - time.Second)
+	insert(f.Source.ID, f.ConvID, "email", reply, id, owner)
+	insert(f.Source.ID, f.ConvID, "meeting_transcript", reply.Add(time.Hour), owner, id)
+	insert(f.Source.ID, f.ConvID, "email", reply.Add(week), id, owner)
+	p, err := activity.NewProjector(f.Store, activity.Options{Timezone: "UTC"})
+	require.NoError(t, err)
+	_, err = p.RunOnce(ctx)
+	require.NoError(t, err)
+	got, err := f.Store.TimelineContactContext(ctx, 0, id, activityNow, time.UTC)
+	require.NoError(t, err)
+	assert.Equal(t, int64(5), got.InteractionCount)
+	assert.Equal(t, []store.TimelineChannelCount{{Channel: "email", Count: 4}, {Channel: "meeting", Count: 1}}, got.Channels)
+	assert.Equal(t, &store.TimelineConversationStarts{You: 1, Them: 1}, got.ConversationStarts)
+}
+
+func TestTimelineContactColdRoom(t *testing.T) {
+	f := newActivityFixture(t)
+	ctx := t.Context()
+	require.NoError(t, f.s.SetConversationPolicyOverride(ctx, f.source, "room", "full"))
+	msg := f.message(t, "out", activityNow, true)
+	require.NoError(t, f.s.ReplaceMessageRecipients(msg, "to", []int64{f.other}, nil))
+	p, err := activity.NewProjector(f.s, activity.Options{Timezone: "UTC"})
+	require.NoError(t, err)
+	_, err = p.RunOnce(ctx)
+	require.NoError(t, err)
+	got, err := f.s.TimelineContactContext(ctx, 0, f.other, activityNow, time.UTC)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), got.InteractionCount)
+	require.NoError(t, f.s.SetConversationPolicyOverride(ctx, f.source, "room", "cold"))
+	got, err = f.s.TimelineContactContext(ctx, 0, f.other, activityNow, time.UTC)
+	require.NoError(t, err)
+	assert.Zero(t, got.InteractionCount)
+}

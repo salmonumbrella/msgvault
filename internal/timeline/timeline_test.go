@@ -1493,3 +1493,87 @@ func TestTimelineDateAnchorUsesLocalNoonAcrossDST(t *testing.T) {
 		})
 	}
 }
+
+func TestTimelineContactFacts(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	const address = "ana@example.test"
+	home := f.EnsureParticipant(address, "Ana", "example.test")
+	work := f.EnsureParticipant("work@example.test", "Ana", "example.test")
+	_, err := f.Store.LinkParticipants(home, work)
+	require.NoError(t, err)
+	owner := f.EnsureParticipant(storetest.OwnerAddress, "Owner", "example.com")
+	chat, err := f.Store.EnsureConversationWithType(f.Source.ID, "chat", "direct_chat", "Chat")
+	require.NoError(t, err)
+	loc, err := time.LoadLocation("America/Los_Angeles")
+	require.NoError(t, err)
+	first := time.Date(2025, 9, 3, 12, 0, 0, 0, loc)
+	now := time.Date(2026, 10, 31, 23, 30, 0, 0, loc)
+	for i := range 14 {
+		if i == 4 {
+			continue
+		}
+		at := first.AddDate(0, i, 0)
+		if i == 13 {
+			at = now.Add(-time.Minute)
+		}
+		if i%2 == 1 {
+			f.PersistEmail(storetest.EmailSpec{From: address, To: []string{storetest.OwnerAddress}, SentAt: at})
+			continue
+		}
+		id := storetest.NewMessage(f.Source.ID, chat).WithSourceMessageID(fmt.Sprintf("chat-%d", i)).WithSentAt(at).WithIsFromMe(true).Create(t, f.Store)
+		require.NoError(t, f.Store.ReplaceMessageRecipients(id, "from", []int64{owner}, nil))
+		require.NoError(t, f.Store.ReplaceMessageRecipients(id, "to", []int64{work}, nil))
+	}
+	projector, err := activity.NewProjector(f.Store, activity.Options{Timezone: loc.String()})
+	require.NoError(t, err)
+	src := timeline.Sources{Store: f.Store, Location: loc, Clock: func() time.Time { return now }}
+	req := timeline.Request{With: address, Scope: timeline.Scope{Owner: true}}
+	var personID int64
+	for _, saved := range []bool{false, true} {
+		if saved {
+			person, _, err := f.Store.CreatePersonFromParticipant(home)
+			require.NoError(t, err)
+			personID = person.ID
+		}
+		_, err = projector.RunOnce(ctx)
+		require.NoError(t, err)
+		tl, err := timeline.Build(ctx, src, req)
+		require.NoError(t, err)
+		h := tl.Person
+		require.NotNil(t, h)
+		assert.Equal(t, personID, h.PersonID)
+		require.NotNil(t, h.FirstContactAt)
+		require.NotNil(t, h.LastContactAt)
+		assert.Equal(t, first.UTC(), *h.FirstContactAt)
+		assert.Equal(t, now.Add(-time.Minute).UTC(), *h.LastContactAt)
+		assert.Equal(t, int64(13), h.InteractionCount)
+		assert.Equal(t, []store.TimelineChannelCount{{Channel: "email", Count: 7}, {Channel: "chat", Count: 6}}, h.Channels)
+		assert.Equal(t, &store.TimelineConversationStarts{You: 6, Them: 7}, h.ConversationStarts)
+		require.Len(t, h.MonthlyCounts, 12)
+		for i, m := range h.MonthlyCounts {
+			count := 1
+			if i == 2 {
+				count = 0
+			}
+			assert.Equal(t, store.TimelineMonthCount{Month: first.AddDate(0, i+2, 0).Format("2006-01"), Count: count}, m)
+		}
+		if saved {
+			state, err := f.Store.ContactStateContext(ctx, personID, now)
+			require.NoError(t, err)
+			assert.Equal(t, state.FirstContactAt, h.FirstContactAt)
+			assert.Equal(t, state.LastContactAt, h.LastContactAt)
+			assert.Equal(t, state.InteractionCount, h.InteractionCount)
+			assert.Equal(t, state.CadenceStatus, h.CadenceStatus)
+		} else {
+			assert.Empty(t, h.CadenceStatus)
+		}
+		window := req
+		window.Date = "2026-10-31"
+		narrow, err := timeline.Build(ctx, src, window)
+		require.NoError(t, err)
+		assert.Equal(t, h, narrow.Person)
+		assert.Len(t, narrow.History, 1)
+		assert.Greater(t, len(tl.History), len(narrow.History))
+	}
+}
