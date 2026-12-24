@@ -168,7 +168,7 @@ func attachmentWithData(method int32, kind pstlib.PropertyType, data []byte) *ps
 	block := append([]byte{2, 0, 1, 0, 0, 0, 10, 0, byte(10 + len(data)), 0}, data...)
 	reader := io.NewSectionReader(bytes.NewReader(block), 0, int64(len(block)))
 	return &pstlib.Attachment{
-		Attachment: properties.Attachment{AttachMethod: &method},
+		AttachMethod: &method,
 		PropertyContext: &pstlib.PropertyContext{
 			File:       &pstlib.File{},
 			HeapOnNode: &pstlib.HeapOnNode{Reader: pstlib.NewHeapOnNodeReader(pstlib.EncryptionTypeNone, *reader)},
