@@ -50,10 +50,20 @@ func TestImportReactions(t *testing.T) {
 	assert.Equal(t, got, run(full(""), 0))
 	assert.Equal(t, got, run(testHeader+"\n"+outgoing+"\n"+incoming+"\n", 0))
 	assert.Equal(t, got, run(testHeader+",Reactions\n"+outgoing+","+heart+"\n", 1))
-	updated := run(full("Ann Lee reacted with 👍 on 1/15/2024 7:07:00 PM"), 1)
+	updated := run(full("guest@example.test reacted with 👍 on 1/15/2024 7:07:00 PM"), 1)
 	require.Len(t, updated, 2)
 	assert.Contains(t, updated, got[0])
 	assert.Contains(t, []string{updated[0].Value, updated[1].Value}, "👍")
+
+	source, err := st.GetSourceByTypeAndIdentifier(ctx, SourceType, "+15550000001")
+	require.NoError(t, err)
+	var guest int64
+	require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT id FROM participants WHERE email_address = 'guest@example.test'`).Scan(&guest))
+	observations, err := st.ListParticipantObservationsContext(ctx, guest, true)
+	require.NoError(t, err)
+	require.Len(t, observations, 1)
+	require.NotNil(t, observations[0].SourceID)
+	assert.Equal(t, source.ID, *observations[0].SourceID)
 }
 
 func TestParseReactions(t *testing.T) {
@@ -65,6 +75,8 @@ func TestParseReactions(t *testing.T) {
 	}{
 		{"multiple", "You reacted with 👩🏽‍💻 on 1/15/2024 7:06:00 PM\r\n+15550000002 reacted with a sticker on 1/15/2024 7:06:00 PM\nAnn on call reacted with ❤️ on 1/15/2024 7:06:00 PM",
 			[]reaction{{"You", "emoji", "👩🏽‍💻", at}, {"+15550000002", "sticker", "sticker", at}, {"Ann on call", "emoji", "❤️", at}}, 0},
+		{"removal phrase in name", "Ann removed the reaction team reacted with ❤️ on 1/15/2024 7:06:00 PM",
+			[]reaction{{"Ann removed the reaction team", "emoji", "❤️", at}}, 0},
 		{"removed", "Ann removed the reaction ❤️ on 1/15/2024 7:06:00 PM", nil, 0},
 		{"unreadable", "unknown\nAnn reacted with 👍 on yesterday", nil, 2},
 		{"blank", " \n", nil, 0},

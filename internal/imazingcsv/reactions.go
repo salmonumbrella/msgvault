@@ -24,12 +24,14 @@ func parseReactions(cell string, loc *time.Location) ([]reaction, int) {
 	skipped := 0
 	for line := range strings.Lines(cell) {
 		line = strings.TrimSpace(line)
-		if line == "" || strings.Contains(line, "removed the reaction") {
+		if line == "" {
 			continue
 		}
 		parts := reactionLine.FindStringSubmatch(line)
 		if parts == nil {
-			skipped++
+			if !strings.Contains(line, "removed the reaction") {
+				skipped++
+			}
 			continue
 		}
 		wall, err := time.Parse("1/2/2006 3:04:05 PM", parts[3])
@@ -97,7 +99,14 @@ func reactorID(ctx context.Context, st *store.Store, owner participantIdentity, 
 	}
 	if strings.Contains(name, "@") || strings.IndexFunc(name, unicode.IsLetter) == -1 {
 		if identity, err := normalizeIdentity(name, ""); err == nil && identity.Kind != identityOpaque {
-			return ensureIdentity(ctx, st, identity)
+			id, err := ensureIdentity(ctx, st, identity)
+			if err != nil {
+				return 0, err
+			}
+			// Recipients are already saved. Keep the address for source observations.
+			addChatParticipant(chat, identity)
+			chat.participantIDs[identity.key()] = id
+			return id, nil
 		}
 	}
 	want := normalizeChat(name)
