@@ -352,6 +352,11 @@ Tapbacks whose target is missing from the source or archive are reported as
 dropped tapbacks. A resumed import does not retry them after advancing its
 cursor; a later full read can retry them if the source target is available.
 
+Group events with no text or attachment, such as a rename or someone leaving,
+are skipped and counted under `Events skipped` in the import summary. Events
+that carry text or an attachment, such as a new group photo, still import.
+Empty events archived by an earlier import stay in the archive.
+
 msgvault copies eligible attachments referenced by `chat.db` into the archive
 from the `Attachments` and `StickerCache` folders under `~/Library/Messages`.
 Full reads revisit those files, so changed files are archived again, and
