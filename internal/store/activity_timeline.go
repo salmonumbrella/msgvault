@@ -837,6 +837,7 @@ func cmpBool(a, b bool) int {
 // TimelineContact combines the contact summary with whole-history breakdowns.
 type TimelineContact struct {
 	ContactState
+
 	Channels           []TimelineChannelCount
 	MonthlyCounts      []TimelineMonthCount
 	ConversationStarts *TimelineConversationStarts

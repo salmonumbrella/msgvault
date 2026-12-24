@@ -70,9 +70,9 @@ below, not these facts.
   and meetings one of you organized. Messages you send to more people than
   [`[activity].max_direct_counterparts`](configuration.md#activity) don't count.
   Scheduled meetings count before they happen, so last contact can be a future
-  date, as in `msgvault person get`.
+  date, as in `msgvault person get --json`.
 - **Counts** include every stored copy of an email. Channel counts add up to the
-  total, which matches `msgvault person get`.
+  total, which matches `msgvault person get --json`.
 - **Months** are calendar months in `[activity].timezone`, ending with the current one.
 - **Who starts**: a message starts a conversation when neither of you sent the
   other a direct message on any channel in the 7 days (168 hours) before it.
