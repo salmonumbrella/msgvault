@@ -15,6 +15,7 @@
   } from '../../api/generated/api/api';
   import type { PersonAgendaItem as AgendaItem } from '../../api/generated/models';
   import type { APIClient } from '../../api/client';
+  import { joinWords } from '../../util/words';
 
   interface Props {
     client: APIClient;
@@ -235,7 +236,7 @@
   {#if truncated}<p class="line" role="status">More tasks are linked to this person.</p>{/if}
   {#if items.length}<div class="items">
   {#each items as item (item.uid)}
-    <DetailRow>
+    <DetailRow description={item.other_people?.length ? `With ${joinWords(item.other_people)}` : undefined}>
       {#if item.web_url}<a href={item.web_url} target="_blank" rel="noreferrer">{item.title}</a>{:else}{item.title}{/if}
       {#snippet actions()}
         <span class="unlink"><IconButton size="sm" ariaLabel={`Unlink ${item.title}`} disabled={mutating || !mutationReady} onclick={() => void unlink(item.ref)}><X size={14} /></IconButton></span>

@@ -46,15 +46,16 @@ func newPersonAgendaCommand() *cobra.Command {
 				return writeJSONOutput(cmd, result)
 			}
 			writer := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-			_, _ = fmt.Fprintln(writer, "LIST\tREF\tSTATE\tPRIORITY\tTITLE")
+			_, _ = fmt.Fprintln(writer, "LIST\tREF\tSTATE\tPRIORITY\tTITLE\tWITH")
 			for _, item := range result.Items {
 				priority := "-"
 				if item.Priority != nil {
 					priority = strconv.FormatInt(*item.Priority, 10)
 				}
-				_, _ = fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%s\n",
+				_, _ = fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%s\t%s\n",
 					textutil.SanitizeTerminal(item.List), textutil.SanitizeTerminal(item.Ref),
-					textutil.SanitizeTerminal(item.State), priority, textutil.SanitizeTerminal(item.Title))
+					textutil.SanitizeTerminal(item.State), priority, textutil.SanitizeTerminal(item.Title),
+					textutil.SanitizeTerminal(strings.Join(item.OtherPeople, ", ")))
 			}
 			if err := writer.Flush(); err != nil {
 				return fmt.Errorf("write agenda: %w", err)

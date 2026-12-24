@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -233,7 +233,13 @@ limits, notification behavior, and reconciliation instructions.
 The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
-it is separate from the binary release version. The current schema is **5.136.0**.
+it is separate from the binary release version. The current schema is **5.137.0**.
+
+Schema 5.137.0 lets one Kata task be on several people's agendas. Items in an
+agenda list add optional `other_people`, the names of the other people on the
+task, and Kata issue creation accepts `person_ids` beside `person_id`. Linking
+a task that is already on someone else's agenda now adds the person instead of
+returning `task_already_linked`.
 
 Schema 5.136.0 accepts `{"consent":false}` on `POST /api/v1/multimodal/build` only when the daemon uses the built-in model.
 For a hosted provider, the daemon returns 400 `visual_consent_required` before starting a build.

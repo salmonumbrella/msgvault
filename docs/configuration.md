@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: Configuration
 description: Configuration file reference, environment variables, and file locations.
 ---
@@ -1368,11 +1368,19 @@ variables, give msgvault the same ones, or enter Kata's address. Also enter an
 address if Kata uses PostgreSQL. An HTTP address also needs an API key.
 `[integrations.tasks]` does not configure person agendas.
 
-Each Kata task can belong to one person. The scalar metadata value
-`msgvault.person` stores the person's canonical vCard UID rather than their
-numeric msgvault person ID, and `msgvault.list` names the list (defaulting to
-`agenda`). Reads and unlink operations also recognize the person's UID aliases
-after a merge.
+A Kata task can be on several people's agendas. msgvault stores each link in the
+task's metadata, using the person's canonical vCard UID rather than their
+numeric msgvault person ID:
+
+| Metadata key | Value |
+|---|---|
+| `msgvault.person` | UID of one linked person; the first link goes here |
+| `msgvault.person.<uid>` | UID of another linked person, the same as in the key |
+| `msgvault.list` | List name, `agenda` by default |
+
+A task has one list, so moving a shared task to another list moves it for
+everyone on it. After a merge, msgvault also recognizes the person's earlier
+UIDs.
 
 Agendas show open tasks only, returning up to 100 items. If a response is
 marked `truncated`, open Kata to see the rest. The transport also caps each

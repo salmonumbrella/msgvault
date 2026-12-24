@@ -56,11 +56,11 @@ type Service struct {
 }
 
 type CreateInput struct {
-	Title    string                   `json:"title"`
-	Brief    string                   `json:"brief"`
-	List     string                   `json:"list"`
-	PersonID *int64                   `json:"person_id,omitzero"`
-	Evidence []kataevidence.Reference `json:"evidence"`
+	Title     string                   `json:"title"`
+	Brief     string                   `json:"brief"`
+	List      string                   `json:"list"`
+	PersonIDs []int64                  `json:"person_ids,omitempty"`
+	Evidence  []kataevidence.Reference `json:"evidence"`
 }
 
 // Result reports whether this call created the issue or found the one an
@@ -105,12 +105,16 @@ func (s *Service) Create(ctx context.Context, key string, input CreateInput) (Re
 		return s.replay(existing, hash)
 	}
 	metadata := map[string]any{taskclient.ActionMetadataKey: marker, RequestMetadataKey: hash}
-	if input.PersonID != nil {
-		uids, err := personagenda.PersonUIDs(ctx, s.People, *input.PersonID)
+	for i, id := range input.PersonIDs {
+		uids, err := personagenda.PersonUIDs(ctx, s.People, id)
 		if err != nil {
 			return Result{}, err
 		}
-		metadata[personagenda.PersonMetadataKey], metadata[personagenda.ListMetadataKey] = uids[0], input.List
+		key := personagenda.PersonMetadataKey
+		if i > 0 {
+			key = personagenda.AdditionalPersonKey(uids[0])
+		}
+		metadata[key], metadata[personagenda.ListMetadataKey] = uids[0], input.List
 	}
 	quotes, err := s.resolve(ctx, input.Evidence)
 	if err != nil {
@@ -444,7 +448,10 @@ func normalizeCreate(input CreateInput) (CreateInput, error) {
 		return CreateInput{}, ErrInvalidRequest
 	}
 	// A list names a section of a person's agenda, so it needs the person.
-	if input.PersonID != nil && *input.PersonID < 1 || input.PersonID == nil && strings.TrimSpace(input.List) != "" {
+	input.PersonIDs = slices.Clone(input.PersonIDs)
+	slices.Sort(input.PersonIDs)
+	input.PersonIDs = slices.Compact(input.PersonIDs)
+	if len(input.PersonIDs) > 0 && input.PersonIDs[0] < 1 || len(input.PersonIDs) == 0 && strings.TrimSpace(input.List) != "" {
 		return CreateInput{}, ErrInvalidRequest
 	}
 	list, err := personagenda.NormalizeList(input.List)
@@ -495,9 +502,9 @@ func requestHash(input CreateInput) string {
 		passages[i] = kataevidence.PassageLocation(ref)
 	}
 	slices.Sort(passages)
-	person := ""
-	if input.PersonID != nil {
-		person = strconv.FormatInt(*input.PersonID, 10)
+	people := make([]string, len(input.PersonIDs))
+	for i, id := range input.PersonIDs {
+		people[i] = strconv.FormatInt(id, 10)
 	}
-	return kataevidence.Digest("msgvault.kata.create-request.v1", append([]string{input.Title, input.Brief, input.List, person}, passages...)...)
+	return kataevidence.Digest("msgvault.kata.create-request.v1", append([]string{input.Title, input.Brief, input.List, strings.Join(people, ",")}, passages...)...)
 }

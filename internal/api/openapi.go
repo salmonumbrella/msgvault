@@ -526,7 +526,8 @@ import (
 // 5.134.0 preserves fractional seconds in message summaries and details.
 // 5.135.0 tells users how to grant missing provider consent for person briefs.
 // 5.136.0 accepts visual builds without upload consent only for the built-in model.
-const APISchemaVersion = "5.136.0"
+// 5.137.0 supports several people on a Kata task and names them on agendas.
+const APISchemaVersion = "5.137.0"
 
 // OpenAPIDocument builds the API schema from the same Huma route registration
 // used by the daemon. It binds no socket and needs no database.
@@ -787,7 +788,11 @@ func hardenActivitySchemas(doc *huma.OpenAPI) {
 			}
 		}
 	}
-	if request := doc.Components.Schemas.Map()["CreateDailyNoteEntryRequest"]; request != nil {
+	for _, name := range []string{"CreateDailyNoteEntryRequest", "KataIssueCreateRequest"} {
+		request := doc.Components.Schemas.Map()[name]
+		if request == nil {
+			continue
+		}
 		if personIDs := request.Properties["person_ids"]; personIDs != nil &&
 			personIDs.Items != nil {
 			minimum := float64(1)

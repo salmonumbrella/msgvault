@@ -8091,6 +8091,12 @@ components:
           format: int64
           minimum: 1
           type: integer
+        person_ids:
+          items:
+            format: int64
+            minimum: 1
+            type: integer
+          type: array
         title:
           maxLength: 512
           minLength: 1
@@ -12264,6 +12270,10 @@ components:
           type: array
         list:
           type: string
+        other_people:
+          items:
+            type: string
+          type: array
         owner:
           type: string
         priority:
@@ -19603,7 +19613,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.136.0
+  version: 5.137.0
 openapi: 3.0.3
 paths:
   /api/daemon/identity:

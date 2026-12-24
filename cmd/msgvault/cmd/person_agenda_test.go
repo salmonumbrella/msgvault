@@ -107,7 +107,7 @@ func agendaCLIItem(ref, title string) map[string]any {
 func TestPersonAgendaListTextShowsVirtualHierarchy(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, err := w.Write([]byte(`{"project":"msgvault","truncated":true,"items":[{"uid":"01TASK","ref":"task-1","qualified_ref":"msgvault#task-1","project":"msgvault","title":"Ask","revision":"1","list":"gift ideas","status":"open","state":"open"}]}`))
+		_, err := w.Write([]byte(`{"project":"msgvault","truncated":true,"items":[{"uid":"01TASK","ref":"task-1","qualified_ref":"msgvault#task-1","project":"msgvault","title":"Ask","other_people":["\u001b[31mBob\u001b[0m","Carol"],"revision":"1","list":"gift ideas","status":"open","state":"open"}]}`))
 		assert.NoError(t, err)
 	}))
 	t.Cleanup(server.Close)
@@ -116,5 +116,8 @@ func TestPersonAgendaListTextShowsVirtualHierarchy(t *testing.T) {
 	output, err := executePersonAgendaCommand(testCtx, t, "list", "7")
 	require.NoError(t, err)
 	assert.True(t, strings.Contains(output, "gift ideas") && strings.Contains(output, "task-1") && strings.Contains(output, "Ask"), output)
+	assert.Contains(t, output, "WITH")
+	assert.Contains(t, output, "Bob, Carol")
+	assert.NotContains(t, output, "\x1b")
 	assert.Contains(t, output, "More open tasks are linked to this person.")
 }

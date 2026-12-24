@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -5300,7 +5300,8 @@ shipped definitions and full workflow.
 
 Read and organize a person's live Kata tasks. Configure
 [`[integrations.kata]`](configuration.md#integrationskata) on the daemon first.
-Tasks belong to one person and stay in the configured Kata project.
+Tasks stay in the configured Kata project, and one task can be on several
+people's agendas.
 
 ```bash
 msgvault person agenda list <person-id> [--json]
@@ -5315,6 +5316,18 @@ creates a task and links it to the person, `link` attaches an existing task,
 `edit` changes only its list, and `unlink` removes the person link without
 deleting the task. To complete or reopen tasks, or to edit their title, body,
 priority, or labels, use Kata directly.
+
+To put one task on two agendas, link it to each person:
+
+```bash
+msgvault person agenda link 42 abcd
+msgvault person agenda link 57 abcd
+```
+
+Use the short ref, without the `project#` prefix.
+
+`unlink` removes only the person you name. A task has one list, so `edit`, or
+`link` with `--list`, moves a shared task for everyone on it.
 
 | Flag | Commands | Default | Description |
 |---|---|---|---|
@@ -5335,8 +5348,11 @@ msgvault person agenda create 42 --title "Discuss the proposal" --idempotency-ke
 ```
 
 `list` returns up to 100 open tasks and matches the person's current vCard UID
-and aliases. JSON sets `truncated` when more items remain; open Kata to view the
-rest. Oversized Kata responses return an explicit error. See
+and aliases. The `WITH` column names the other people on each task; JSON has
+them in `other_people`. A linked UID names someone only if it is a saved
+person's current or retired vCard UID.
+JSON sets `truncated` when more items remain; open Kata to view the rest.
+Oversized Kata responses return an explicit error. See
 [Kata configuration](configuration.md#integrationskata) for metadata and
 response limits.
 
@@ -6459,10 +6475,17 @@ reference.
 
 For Kata person agendas, `get_person_agenda` reads live open tasks and returns
 the person's canonical vCard UID and aliases. msgvault's agenda tool is
-read-only. Use Kata's MCP tools to create or update tasks, setting the scalar
-`msgvault.person` metadata value to the returned canonical UID and
-`msgvault.list` to the list name (`agenda` by default). See
-[Kata configuration](configuration.md#integrationskata) for setup and limits.
+read-only. Use Kata's MCP tools to create or update tasks. To link a person, set
+these metadata values:
+
+- If the task has no `msgvault.person`, set it to the returned canonical UID.
+- If `msgvault.person` holds someone else's UID, leave it and set
+  `msgvault.person.<uid>` to the returned canonical UID, using that same UID in
+  the key. Overwriting `msgvault.person` would remove the other person.
+- For a new task, set `msgvault.list` to the list name (`agenda` by default).
+  Changing it on a shared task moves the task for everyone on it.
+
+See [Kata configuration](configuration.md#integrationskata) for setup and limits.
 
 ---
 

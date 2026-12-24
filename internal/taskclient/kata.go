@@ -174,11 +174,11 @@ const issueListMaxResponseBytes = 16 << 20
 
 // ListPersonTasks filters before Kata serializes issues, so unrelated tasks do
 // not consume the bounded response. The caller requests one extra to detect truncation.
-func (c *KataClient) ListPersonTasks(ctx context.Context, project, personUID string, limit int) ([]KataTask, error) {
+func (c *KataClient) ListPersonTasks(ctx context.Context, project, key, personUID string, limit int) ([]KataTask, error) {
 	if strings.TrimSpace(personUID) == "" || limit < 1 || limit > 101 {
 		return nil, ErrRequestRejected
 	}
-	query := url.Values{"meta": {"msgvault.person=" + personUID}, "status": {"open"}, "limit": {strconv.Itoa(limit)}}
+	query := url.Values{"meta": {key + "=" + personUID}, "status": {"open"}, "limit": {strconv.Itoa(limit)}}
 	tasks, _, err := c.listProjectIssues(ctx, project, query)
 	return tasks, err
 }

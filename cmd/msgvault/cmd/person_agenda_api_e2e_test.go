@@ -42,7 +42,8 @@ func nativeKataStub(t *testing.T) *httptest.Server {
 				"created_at": "2026-09-22T00:00:00Z", "metadata": map[string]any{},
 			}}}))
 		case "/api/v1/projects/1/issues":
-			assert.True(t, strings.HasPrefix(r.URL.Query().Get("meta"), "msgvault.person="))
+			meta := r.URL.Query().Get("meta")
+			assert.True(t, strings.HasPrefix(meta, "msgvault.person"))
 			assert.Equal(t, "open", r.URL.Query().Get("status"))
 			assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"issues": []any{}}))
 		default:

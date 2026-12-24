@@ -6,6 +6,7 @@ export interface PersonAgendaItem {
   body?: string;
   labels?: string[];
   list: string;
+  other_people?: string[];
   owner?: string;
   priority?: number;
   project: string;

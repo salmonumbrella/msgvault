@@ -50,7 +50,7 @@ func TestPersonAgendaHTTP(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
-	operations := &fakePersonAgendaOperations{result: personagenda.Result{Project: "msgvault", PersonUID: "person-a", PersonUIDs: []string{"person-a", "retired-a"}, Truncated: true, Items: []personagenda.Item{{UID: "01ONE", Ref: "one", QualifiedRef: "msgvault#one", Project: "msgvault", Title: "Agenda item", Revision: "1", List: "agenda", Status: "open", State: personagenda.StateOpen}}}}
+	operations := &fakePersonAgendaOperations{result: personagenda.Result{Project: "msgvault", PersonUID: "person-a", PersonUIDs: []string{"person-a", "retired-a"}, Truncated: true, Items: []personagenda.Item{{UID: "01ONE", OtherPeople: []string{"Bob"}, Ref: "one", QualifiedRef: "msgvault#one", Project: "msgvault", Title: "Agenda item", Revision: "1", List: "agenda", Status: "open", State: personagenda.StateOpen}}}}
 	server := NewServerWithOptions(ServerOptions{Config: &config.Config{}, Store: &mockStore{}, Logger: testLogger(), PersonAgendaOperations: operations})
 
 	get := httptest.NewRecorder()
@@ -68,6 +68,7 @@ func TestPersonAgendaHTTP(t *testing.T) {
 	assert.Equal("one", result.Items[0].Ref)
 	assert.Equal("msgvault#one", result.Items[0].QualifiedRef)
 	assert.Equal("Agenda item", result.Items[0].Title)
+	assert.Equal([]string{"Bob"}, result.Items[0].OtherPeople)
 
 	createRequest := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/people/42/agenda", strings.NewReader(`{"title":"Send notes","body":"Context","list":"follow up","priority":0}`))
 	createRequest.Header.Set("Content-Type", "application/json")

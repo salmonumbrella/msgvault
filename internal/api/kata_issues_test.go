@@ -95,7 +95,7 @@ func TestKataIssueHTTP(t *testing.T) {
 	require.Len(operations.selectors, 1)
 	assert.Equal(1000, *operations.selectors[0].StartRune)
 
-	createBody := `{"title":"Send the budget","list":"follow up","person_id":3,"evidence":[{"version":1,"kind":"message","archive_uid":"archive","message_id":7,"source_type":"email","source_identifier":"inbox@example.com","source_message_id":"m7","message":{"body_sha256":"` + strings.Repeat("ab", 32) + `","start_rune":0,"end_rune":5}}]}`
+	createBody := `{"title":"Send the budget","list":"follow up","person_id":3,"person_ids":[4],"evidence":[{"version":1,"kind":"message","archive_uid":"archive","message_id":7,"source_type":"email","source_identifier":"inbox@example.com","source_message_id":"m7","message":{"body_sha256":"` + strings.Repeat("ab", 32) + `","start_rune":0,"end_rune":5}}]}`
 	missingKey := serveKataIssue(t.Context(), server, "/api/v1/integrations/kata/issues", createBody, nil)
 	assert.Equal(http.StatusPreconditionRequired, missingKey.Code)
 	assert.Empty(operations.key, "a key the daemon rejects never reaches the service")
@@ -108,8 +108,7 @@ func TestKataIssueHTTP(t *testing.T) {
 	assert.Empty(createdBody.Issue.WebURL, "only http(s) issue links reach the browser")
 	assert.Equal("key-1", operations.key)
 	assert.Equal("follow up", operations.created.List)
-	require.NotNil(operations.created.PersonID)
-	assert.Equal(int64(3), *operations.created.PersonID)
+	assert.ElementsMatch([]int64{3, 4}, operations.created.PersonIDs)
 
 	linked := serveKataIssue(t.Context(), server, "/api/v1/integrations/kata/issues/example%23abcd/evidence", `{"evidence":[]}`, nil)
 	require.Equal(http.StatusOK, linked.Code, linked.Body.String())
