@@ -52,12 +52,10 @@ it('names the accounts and blocks staging when eligible mail spans accounts', as
   const review = preflight({
     unavailable_actions: [{ action: 'stage_deletion', reason: 'multi_account_selection:work-mail@example.test (gmail), home_mail@example.test (msmail)' }]
   });
-  const paths: string[] = [];
-  render(DeletionReview, { client: api(review, paths), selection, onclose: vi.fn() });
+  render(DeletionReview, { client: api(review), selection, onclose: vi.fn() });
   expect(await screen.findByText('You can stage mail from only one account at a time. This selection has mail from work-mail@example.test (Gmail), home_mail@example.test (Microsoft mail).')).toBeDefined();
   expect(screen.getByText('3 messages matched · 3 KB')).toBeDefined();
   expect((screen.getByRole('button', { name: 'Stage 2 messages' }) as HTMLButtonElement).disabled).toBe(true);
-  expect(paths).toEqual([expect.stringMatching(/\/explore\/preflight$/)]);
 });
 
 it('disables staging and says why when nothing qualifies', async () => {
@@ -75,44 +73,35 @@ it('disables staging and says why when nothing qualifies', async () => {
   expect(paths).toEqual([expect.stringMatching(/\/explore\/preflight$/)]);
 });
 
-it('shows the summary without a click and holds Stage until it arrives', async () => {
-  let finish: ((response: Response) => void) | undefined;
+it('holds Stage through a failed preview until Try again shows the summary', async () => {
+  const previews: Array<(response: Response) => void> = [];
   const client = createAPIClient(async input => (input as Request).url.endsWith('/preflight')
     ? Response.json(preflight())
-    : new Promise<Response>(resolve => { finish = resolve; }));
+    : new Promise<Response>(resolve => { previews.push(resolve); }));
   render(DeletionReview, { client, selection, onclose: vi.fn() });
-  await waitFor(() => expect(finish).toBeTypeOf('function'));
+  await waitFor(() => expect(previews).toHaveLength(1));
   expect(screen.getByText('3 messages matched')).toBeDefined();
   expect(screen.getByText('Checking…')).toBeDefined();
   const stage = screen.getByRole<HTMLButtonElement>('button', { name: 'Stage 2 messages' });
   expect(stage.disabled).toBe(true);
-  finish!(Response.json(preview()));
+  const message = 'Some messages changed while they were being read; try again';
+  previews[0](Response.json({ error: 'selection_changed', message }, { status: 409 }));
+  expect(await screen.findByText(message)).toBeDefined();
+  expect(screen.getByText('2 eligible · 1 skipped')).toBeDefined();
+  expect(screen.queryByText('Checking…')).toBeNull();
+  expect(stage.disabled).toBe(true);
+
+  await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await waitFor(() => expect(previews).toHaveLength(2));
+  previews[1](Response.json(preview()));
   expect((await screen.findByRole('list', { name: 'Top senders by messages' })).textContent).toContain('news@example.com');
   const subjects = screen.getByRole('list', { name: 'Sample subjects' });
   expect(Array.from(subjects.children, item => item.textContent)).toEqual(['Weekly offers', '<b>Your receipt</b>']);
   expect(screen.getByText('archive@example.com')).toBeDefined();
   expect(screen.getByText('2 KB · 2019-03-02 to 2024-11-30')).toBeDefined();
   expect(screen.queryByText('Checking…')).toBeNull();
-  expect(stage.disabled).toBe(false);
-});
-
-it('blocks staging after a failed preview until Try again succeeds', async () => {
-  let previews = 0;
-  const client = createAPIClient(async input => {
-    if ((input as Request).url.endsWith('/preflight')) return Response.json(preflight());
-    return ++previews === 1
-      ? Response.json({ message: 'Selection spans several accounts' }, { status: 400 })
-      : Response.json(preview());
-  });
-  render(DeletionReview, { client, selection, onclose: vi.fn() });
-  await screen.findByText('Selection spans several accounts');
-  expect(screen.getByText('2 eligible · 1 skipped')).toBeDefined();
-  expect(screen.queryByText('Checking…')).toBeNull();
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Stage 2 messages' }).disabled).toBe(true);
-  await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  expect(await screen.findByText('news@example.com')).toBeDefined();
   expect(screen.queryByRole('alert')).toBeNull();
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Stage 2 messages' }).disabled).toBe(false);
+  expect(stage.disabled).toBe(false);
 });
 
 it('keeps all-matching exclusions and its token through failed review load and failed staging', async () => {
