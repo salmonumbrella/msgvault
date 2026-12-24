@@ -7090,6 +7090,15 @@ daemon's search and preflight checks before staging, while ID mode sends
 `message_ids` directly to the daemon. Staging never deletes messages from a
 provider.
 
+A query can match up to 100,000 items, including items that staging skips.
+Above that limit, `stage-delete` stages nothing, even if fewer messages are
+eligible. Split the search by date and preview each part separately:
+
+```bash
+msgvault stage-delete 'from:newsletter@example.com before:2024-01-01' --dry-run
+msgvault stage-delete 'from:newsletter@example.com after:2024-01-01' --dry-run
+```
+
 In query mode, staging refuses to run while the daemon is verifying or
 rebuilding its full-text search index, or while the analytical cache is
 unavailable, because an incomplete index could silently miss matching messages;

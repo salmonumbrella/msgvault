@@ -116,6 +116,7 @@ var exploreGroupDimensions = func() []ExploreGroupDimension {
 }()
 
 type ExploreHTTPRequest struct {
+	DeletionStaging     bool                    `json:"deletion_staging,omitempty" doc:"Raise the full-text match limit from 10,000 to 100,000 for deletion staging"`
 	Filters             []ExploreFilter         `json:"filters,omitempty"`
 	Query               string                  `json:"query,omitempty" doc:"Search query; full_text accepts standalone pipe-separated OR alternatives; other modes read pipes as text"`
 	SearchMode          string                  `json:"search_mode,omitempty" enum:"full_text,semantic,hybrid" doc:"Search mode; pipe OR is full_text only"`
@@ -1581,6 +1582,9 @@ func (s *Server) resolveExploreSearch(ctx context.Context, w http.ResponseWriter
 	candidateCap := s.lexicalCandidateCap
 	if candidateCap <= 0 {
 		candidateCap = query.MaxExploreCandidateMessageIDs
+		if request.DeletionStaging {
+			candidateCap = query.MaxDeletionTargetSearchResults - 1
+		}
 	}
 	ids := make([]int64, 0)
 	var reportedTotal int64

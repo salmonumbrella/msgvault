@@ -5484,12 +5484,15 @@ func (e ExploreGroupsHTTPResponse) Validate() error {
 }
 
 type ExploreHTTPRequest struct {
-	CandidateSnapshotID *string                         `json:"candidate_snapshot_id,omitzero"`
-	Cursor              *string                         `json:"cursor,omitzero"`
-	Filters             []ExploreFilter                 `json:"filters,omitempty"`
-	Grouping            []ExploreGroupDimension         `json:"grouping,omitempty"`
-	Limit               *int64                          `json:"limit,omitempty" validate:"omitempty,gte=0,lte=5000"`
-	Presentation        *ExploreHTTPRequestPresentation `json:"presentation,omitempty"`
+	CandidateSnapshotID *string `json:"candidate_snapshot_id,omitzero"`
+	Cursor              *string `json:"cursor,omitzero"`
+
+	// DeletionStaging Raise the full-text match limit from 10,000 to 100,000 for deletion staging
+	DeletionStaging *bool                           `json:"deletion_staging,omitempty"`
+	Filters         []ExploreFilter                 `json:"filters,omitempty"`
+	Grouping        []ExploreGroupDimension         `json:"grouping,omitempty"`
+	Limit           *int64                          `json:"limit,omitempty" validate:"omitempty,gte=0,lte=5000"`
+	Presentation    *ExploreHTTPRequestPresentation `json:"presentation,omitempty"`
 
 	// Query Search query; full_text accepts standalone pipe-separated OR alternatives; other modes read pipes as text
 	Query *string `json:"query,omitzero"`

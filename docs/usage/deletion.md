@@ -30,6 +30,15 @@ msgvault stage-delete 'from:newsletter@example.com before:2024-01-01'
 msgvault show-deletion BATCH_ID
 ```
 
+A query can match up to 100,000 items, including items that staging skips.
+Above that limit, `stage-delete` stages nothing, even if fewer messages are
+eligible. Split the search by date and preview each part separately:
+
+```bash
+msgvault stage-delete 'from:newsletter@example.com before:2024-01-01' --dry-run
+msgvault stage-delete 'from:newsletter@example.com after:2024-01-01' --dry-run
+```
+
 CLI query staging uses the same search language as `msgvault search` and matches active messages only. If a query hits items that this staging path cannot delete, such as chats, meetings, or mail from IMAP or file imports, msgvault reports and skips them. The remaining targets must belong to one source. When several accounts match, narrow the query with `--source-id`:
 
 ```bash

@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/daemonclient"
+	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/search"
 	apiclient "go.kenn.io/msgvault/pkg/client"
 	"go.kenn.io/msgvault/pkg/client/generated"
@@ -111,17 +112,19 @@ func runStageDeleteFromQuery(cmd *cobra.Command, queryText string) error {
 		})
 	}
 	predicate := generated.ExploreHTTPRequest{
-		Query:      &queryText,
-		Filters:    filters,
-		SearchMode: &searchMode,
+		DeletionStaging: new(true),
+		Query:           &queryText,
+		Filters:         filters,
+		SearchMode:      &searchMode,
 	}
 	exploreResp, err := daemonclient.APIResponse(store, func(client *apiclient.Client) (*generated.ExploreResp, error) {
 		return client.ExploreWithResponse(cmd.Context(), &generated.ExploreRequestOptions{
 			Body: &generated.ExploreBody{
-				Filters:    predicate.Filters,
-				Query:      predicate.Query,
-				SearchMode: predicate.SearchMode,
-				Limit:      &limit,
+				DeletionStaging: predicate.DeletionStaging,
+				Filters:         predicate.Filters,
+				Query:           predicate.Query,
+				SearchMode:      predicate.SearchMode,
+				Limit:           &limit,
 			},
 		})
 	})
@@ -329,6 +332,9 @@ func stageDeleteDaemonErr(op string, err error) error {
 		return fmt.Errorf("%s: %w", op, err)
 	}
 	switch apiErr.APIErrorCode() {
+	case "candidate_pool_saturated":
+		return fmt.Errorf("%s: the search matches more than %s items, the most stage-delete handles in one run; "+
+			"split it by date with before: and after: and run each part", op, formatCount(query.MaxDeletionTargetSearchResults-1))
 	case analyticalCacheUnavailableCode:
 		return fmt.Errorf("%s: %s; retry shortly if the analytical cache is still building, "+
 			"or run 'msgvault build-cache' and rerun stage-delete", op, apiErr.Message)

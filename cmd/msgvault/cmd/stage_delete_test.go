@@ -5,16 +5,24 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/api"
+	"go.kenn.io/msgvault/internal/cachebuild"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/daemonclient"
+	"go.kenn.io/msgvault/internal/query"
+	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
 
@@ -61,6 +69,70 @@ func newRegisteredStageDeleteTestRoot(t *testing.T, contexts ...context.Context)
 	}
 	root.AddCommand(registered)
 	return root
+}
+
+func TestStageDeleteLargeSearch(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "archive.db")
+	analytics := filepath.Join(dir, "analytics")
+	st := testutil.NewSQLiteTestStoreAt(t, dbPath)
+	source, err := st.GetOrCreateSource("gmail", "owner@example.test")
+	require.NoError(t, err)
+	conversation, err := st.EnsureConversation(ctx, source.ID, "thread", "Newsletters")
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, `INSERT INTO participants (id, email_address, domain)
+ VALUES (1, 'news@shop.example.com', 'shop.example.com')`)
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, `WITH RECURSIVE ids(id) AS (
+ SELECT 1 UNION ALL SELECT id+1 FROM ids WHERE id < 10500
+ ) INSERT INTO messages (source_id, source_message_id, conversation_id, subject, sent_at, sender_id, message_type)
+ SELECT ?, 'news-' || id, ?, 'Newsletter', '2026-01-01 00:00:00', 1, 'email' FROM ids`, source.ID, conversation)
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, `INSERT INTO message_recipients (message_id, participant_id, recipient_type)
+ SELECT id, 1, 'from' FROM messages`)
+	require.NoError(t, err)
+	_, err = st.BackfillFTSContext(ctx, nil)
+	require.NoError(t, err)
+	_, err = cachebuild.Build(ctx, dbPath, analytics, false)
+	require.NoError(t, err)
+	engine, err := query.NewDuckDBEngine(ctx, analytics, "", st.DB())
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, engine.Close()) })
+	cfg := config.NewDefaultConfig()
+	cfg.HomeDir, cfg.Data.DataDir = dir, dir
+	adapter := &storeAPIAdapter{store: st, config: cfg, analyticsDir: analytics}
+	fixture := api.NewServerWithOptions(api.ServerOptions{Config: cfg, Store: adapter, Engine: engine, Logger: slog.New(slog.DiscardHandler)})
+	t.Cleanup(func() { require.NoError(t, fixture.Shutdown(context.WithoutCancel(ctx))) })
+	server := httptest.NewServer(fixture.Router())
+	t.Cleanup(server.Close)
+	client, err := daemonclient.New(daemonclient.Config{URL: server.URL, AllowInsecure: true})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, client.Close()) })
+	const search = "from:news@shop.example.com"
+	require.Eventually(t, func() bool {
+		probe, err := client.GetCLISearch(ctx, daemonclient.CLISearchRequest{Query: search, Limit: 1})
+		return err == nil && probe.IndexState == ""
+	}, 10*time.Second, 50*time.Millisecond)
+
+	testCtx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}})
+	for _, dryRun := range []bool{true, false} {
+		root := newRegisteredStageDeleteTestRoot(t, testCtx)
+		var stdout bytes.Buffer
+		root.SetOut(&stdout)
+		root.SetArgs(append([]string{"stage-delete", search}, boolFlag(dryRun, "--dry-run")...))
+		require.NoError(t, root.Execute())
+		listed, err := adapter.ListDeletionManifests(ctx, "")
+		require.NoError(t, err)
+		if dryRun {
+			assert.Contains(t, stdout.String(), "10500 message(s) would be staged")
+			assert.Empty(t, listed)
+		} else {
+			assert.Contains(t, stdout.String(), "Staged 10500 message(s)")
+			require.Len(t, listed, 1)
+			assert.Len(t, listed[0].GmailIDs, 10500)
+		}
+	}
 }
 
 func TestStageDeleteCommand(t *testing.T) {
@@ -314,6 +386,7 @@ func TestStageDeleteCommand(t *testing.T) {
 			code string
 			want string
 		}{
+			{name: "too_many_matches", code: "candidate_pool_saturated", want: "100,000"},
 			{name: "non_deletable", code: "selection_not_deletable", want: "nothing the search matched can be deleted"},
 			{name: "multi_source", code: "multi_account_selection", want: "once per source with --source-id"},
 		} {
@@ -332,6 +405,12 @@ func TestStageDeleteCommand(t *testing.T) {
 							"candidate_snapshot_id": "snapshot-191",
 						})
 					case "/api/v1/explore/preflight":
+						if tt.code == "candidate_pool_saturated" {
+							writeStageDeleteJSON(t, w, http.StatusConflict, map[string]any{
+								"error": tt.code, "message": "bounded analytical candidate pool",
+							})
+							return
+						}
 						writeStageDeleteJSON(t, w, http.StatusOK, map[string]any{
 							"cache_revision":      "cache-191",
 							"count":               3,
@@ -343,6 +422,7 @@ func TestStageDeleteCommand(t *testing.T) {
 							"unavailable_actions": []any{},
 						})
 					case "/api/v1/deletions":
+						assert.NotEqual(t, "candidate_pool_saturated", tt.code, "failed preflight must stop staging")
 						writeStageDeleteJSON(t, w, http.StatusConflict, map[string]any{
 							"error":   tt.code,
 							"message": "the daemon rejected the reviewed selection",
@@ -360,7 +440,12 @@ func TestStageDeleteCommand(t *testing.T) {
 				root.SetArgs([]string{"stage-delete", "from:alice@example.com"})
 				err := root.Execute()
 
-				require.ErrorContains(t, err, "the daemon rejected the reviewed selection")
+				if tt.code == "candidate_pool_saturated" {
+					require.ErrorContains(t, err, "before:")
+					require.ErrorContains(t, err, "after:")
+				} else {
+					require.ErrorContains(t, err, "the daemon rejected the reviewed selection")
+				}
 				require.ErrorContains(t, err, tt.want)
 			})
 		}
@@ -443,6 +528,7 @@ func newStageDeleteTestServer(t *testing.T, wantQuery string, dryRun bool, stage
 		routes = append(routes, r.URL.Path)
 		assert.Equal(t, http.MethodGet, r.Method)
 		assert.Equal(t, wantQuery, r.URL.Query().Get("q"))
+		assert.False(t, r.URL.Query().Has("deletion_staging"))
 		writeStageDeleteJSON(t, w, http.StatusOK, map[string]any{"results": []any{}})
 	})
 	mux.HandleFunc("/api/v1/explore", func(w http.ResponseWriter, r *http.Request) {
@@ -460,6 +546,7 @@ func newStageDeleteTestServer(t *testing.T, wantQuery string, dryRun bool, stage
 		assert.Equal(t, wantQuery, *request.Query)
 		assert.Equal(t, generated.ExploreHTTPRequestSearchModeFullText, *request.SearchMode)
 		assert.Equal(t, int64(1), *request.Limit)
+		assert.Equal(t, new(true), request.DeletionStaging)
 		assertStageDeleteFilters(t, request.Filters, expectedSourceID)
 		writeStageDeleteJSON(t, w, http.StatusOK, map[string]any{
 			"cache_revision":        "cache-191",
@@ -484,6 +571,7 @@ func newStageDeleteTestServer(t *testing.T, wantQuery string, dryRun bool, stage
 		}
 		assert.Equal(t, wantQuery, *request.Selection.Predicate.Query)
 		assert.Equal(t, generated.ExploreHTTPRequestSearchModeFullText, *request.Selection.Predicate.SearchMode)
+		assert.Equal(t, new(true), request.Selection.Predicate.DeletionStaging)
 		assertStageDeleteFilters(t, request.Selection.Predicate.Filters, expectedSourceID)
 		if assert.NotNil(t, request.Selection.SearchProvenance.LexicalIndexRevision) {
 			assert.Equal(t, "lex-191", *request.Selection.SearchProvenance.LexicalIndexRevision)
@@ -516,6 +604,7 @@ func newStageDeleteTestServer(t *testing.T, wantQuery string, dryRun bool, stage
 		assert.Equal(t, "staged from CLI search", *request.Description)
 		assert.Equal(t, dryRun, *request.DryRun)
 		assert.Equal(t, generated.ExploreSelectionModeAllMatching, request.Selection.Mode)
+		assert.Equal(t, new(true), request.Selection.Predicate.DeletionStaging)
 		assertStageDeleteFilters(t, request.Selection.Predicate.Filters, expectedSourceID)
 		response := map[string]any{
 			"dry_run":       dryRun,

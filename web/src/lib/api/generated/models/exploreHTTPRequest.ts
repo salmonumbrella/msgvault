@@ -10,6 +10,8 @@ import type { ExploreSort } from "./exploreSort";
 export interface ExploreHTTPRequest {
   candidate_snapshot_id?: string;
   cursor?: string;
+  /** Raise the full-text match limit from 10,000 to 100,000 for deletion staging */
+  deletion_staging?: boolean;
   filters?: ExploreFilter[];
   grouping?: ExploreGroupDimension[];
   /**

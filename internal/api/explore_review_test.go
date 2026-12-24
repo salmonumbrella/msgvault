@@ -435,6 +435,11 @@ func TestExploreFullTextResolverBoundsCandidateTransfer(t *testing.T) {
 	}`, body.CacheRevision, body.SearchProvenance.LexicalIndexRevision))
 	assertions.Equal(http.StatusConflict, preflight.Code, preflight.Body.String())
 	assertions.Contains(preflight.Body.String(), "candidate_pool_saturated")
+
+	response = postExploreJSON(t, srv, "/api/v1/explore", `{"query":"alpha","search_mode":"full_text","deletion_staging":true,"limit":50}`)
+	require.Equal(http.StatusOK, response.Code, response.Body.String())
+	assertions.Equal(100_000, store.searchMessagesQueryLimits[len(store.searchMessagesQueryLimits)-1])
+	assertions.Len(engine.request.Search.CandidateMessageIDs, 10_001)
 }
 
 // filteredCandidateMockSearch returns a SearchMessagesQuery stub over a fixed
