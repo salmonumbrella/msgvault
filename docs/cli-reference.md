@@ -7726,7 +7726,8 @@ On Linux, add these lines to the end of `~/.bashrc`:
 . ~/.msgvault-completion.bash
 ```
 
-Then open a new terminal.
+Then open a new terminal. On macOS, if Bash isn't your default shell, start it
+with `bash -l` so it reads these lines.
 
 **Zsh:**
 
