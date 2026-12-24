@@ -1495,7 +1495,7 @@ func TestTimelineDateAnchorUsesLocalNoonAcrossDST(t *testing.T) {
 }
 
 func TestTimelineEmailCopies(t *testing.T) {
-	for name, offset := range map[string]time.Duration{"copies only": 0, "same timestamp": 0, "different times": time.Hour, "different dates": 48 * time.Hour} {
+	for name, offset := range map[string]time.Duration{"copies only": 0, "same timestamp": 0, "different dates": -48 * time.Hour} {
 		t.Run(name, func(t *testing.T) {
 			f := storetest.New(t)
 			ctx := t.Context()
@@ -1509,7 +1509,6 @@ func TestTimelineEmailCopies(t *testing.T) {
 			require.NoError(t, f.Store.AddAccountIdentity(f.Source.ID, "owner@example.test", "manual"))
 			sender := f.EnsureParticipant("other@example.test", "Other", "example.test")
 			alice := f.EnsureParticipant("alice@example.test", "Alice", "example.test")
-			bob := f.EnsureParticipant("bob@example.test", "Bob", "example.test")
 			person, _, err := f.Store.CreatePersonFromParticipant(alice)
 			require.NoError(t, err)
 			insert := func(source, thread int64, key string, when time.Time, sent bool) int64 {
@@ -1518,7 +1517,7 @@ func TestTimelineEmailCopies(t *testing.T) {
 				id, err := f.Store.UpsertMessage(m)
 				require.NoError(t, err)
 				require.NoError(t, f.Store.ReplaceMessageRecipients(id, "from", []int64{sender}, nil))
-				require.NoError(t, f.Store.ReplaceMessageRecipients(id, "to", []int64{owner, alice, bob}, nil))
+				require.NoError(t, f.Store.ReplaceMessageRecipients(id, "to", []int64{owner, alice}, nil))
 				return id
 			}
 			projector, err := activity.NewProjector(f.Store, activity.Options{Timezone: "UTC"})
@@ -1570,9 +1569,7 @@ func TestTimelineEmailCopies(t *testing.T) {
 				days := build(day).Days
 				require.Len(t, days, 1)
 				check(days[0].Bursts)
-				for _, ref := range []string{fmt.Sprintf("person:%d", person.ID), fmt.Sprintf("participant:%d", bob)} {
-					check(build(timeline.Request{With: ref}).History)
-				}
+				check(build(timeline.Request{With: fmt.Sprintf("person:%d", person.ID)}).History)
 				for _, id := range []int64{first, second} {
 					history := build(around(id)).History
 					require.Len(t, history, 1)

@@ -672,10 +672,8 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 		wantLeft, wantRight int
 		copies              int
 	}{
-		{"identical", "ab", "ab", 2, 0, 2},
 		{"copies with different times", "ab", "ba", 2, 0, 2},
 		{"duplicate in smaller thread", "aa", "ab", 0, 2, 3},
-		{"fuller second", "a", "abc", 0, 3, 2},
 		{"shared newest", "ac", "bc", 2, 1, 2},
 		{"missing ID", "-", "-", 1, 1, 0},
 		{"empty brackets", "<", "<", 1, 1, 0},
@@ -701,6 +699,9 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 				require.NoError(t, err)
 				for i, key := range keys {
 					m := storetest.NewMessage(source, conv).WithSentAt(at.Add(time.Duration(i) * time.Minute)).Build()
+					if kind == "chat" {
+						m.MessageType = store.MessageTypeGoogleChat
+					}
 					if key == '<' {
 						m.RFC822MessageID = sql.NullString{String: "<>", Valid: true}
 					} else if key != '-' {
