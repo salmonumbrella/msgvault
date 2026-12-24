@@ -1027,18 +1027,6 @@ func callToEntry(call *store.TimelineCall, direction store.ActivityDirection, id
 	}
 }
 
-// shownSnippet is the text an entry quotes: the snippet, else the subject, and
-// nothing for a message with hidden text.
-func shownSnippet(hidden bool, snippet, subject string) UntrustedText {
-	if hidden {
-		return UntrustedText{}
-	}
-	if strings.TrimSpace(snippet) == "" {
-		snippet = subject
-	}
-	return clipText(snippet, maxSnippetRunes)
-}
-
 func burstToEntry(b store.TimelineBurst, scope Scope) Entry {
 	people := make([]Person, 0, len(b.Counterparts))
 	for _, c := range b.Counterparts {
@@ -1065,7 +1053,14 @@ func burstToEntry(b store.TimelineBurst, scope Scope) Entry {
 		}
 		return callToEntry(b.Call, direction, b.AnchorMessageID, b.LastAt, people, filterOpenTargets(open, scope))
 	}
-	snippet := shownSnippet(b.HiddenText, b.Snippet, b.Subject)
+	snippet := UntrustedText{}
+	if !b.HiddenText {
+		text := b.Snippet
+		if strings.TrimSpace(text) == "" {
+			text = b.Subject
+		}
+		snippet = clipText(text, maxSnippetRunes)
+	}
 	ref := fmt.Sprintf("msg:%d", b.AnchorMessageID)
 	if b.ConversationID > 0 {
 		ref = fmt.Sprintf("conv:%d", b.ConversationID)
@@ -1077,8 +1072,6 @@ func burstToEntry(b store.TimelineBurst, scope Scope) Entry {
 		Time:       b.LastAt,
 		Open:       filterOpenTargets(open, scope),
 		HiddenText: b.HiddenText,
-		// Hashed into Revision, never serialized.
-		editRevision: b.EditRevision,
 		Burst: &BurstEntry{
 			Copies:          b.Copies,
 			Channel:         string(b.Channel),
@@ -1114,7 +1107,14 @@ func messageToEntry(m store.TimelineMessage, scope Scope, anchor bool) Entry {
 		e.Anchor = anchor
 		return e
 	}
-	snippet := shownSnippet(m.HiddenText, m.Snippet, m.Subject)
+	snippet := UntrustedText{}
+	if !m.HiddenText {
+		text := m.Snippet
+		if strings.TrimSpace(text) == "" {
+			text = m.Subject
+		}
+		snippet = clipText(text, maxSnippetRunes)
+	}
 	ref := fmt.Sprintf("msg:%d", m.ID)
 	return Entry{
 		Kind:       "message",

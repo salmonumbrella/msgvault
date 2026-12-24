@@ -2315,20 +2315,14 @@ func TestTimelineEntryRevisions(t *testing.T) {
 	bob := f.EnsureParticipant("bob@example.test", "Bob", "example.test")
 	members := []store.ConversationParticipantRef{{ParticipantID: alice}}
 	require.NoError(t, f.Store.ReplaceConversationParticipants(f.ConvID, members))
-	send := func(at time.Time, sender int64) int64 {
+	send := func(at time.Time, sender int64) {
 		m := f.NewMessage().WithSentAt(at).Build()
 		m.SenderID = sql.NullInt64{Int64: sender, Valid: true}
-		id, err := f.Store.UpsertMessage(m)
+		_, err := f.Store.UpsertMessage(m)
 		require.NoError(t, err)
-		return id
 	}
 	send(copyStart.Add(-24*time.Hour), alice)
-	older := send(copyStart, alice)
-	writeBody := func(id int64, text string) {
-		t.Helper()
-		require.NoError(t, f.Store.UpsertMessageBodyContext(t.Context(), id, sql.NullString{String: text, Valid: true}, sql.NullString{}))
-	}
-	writeBody(older, "Original")
+	send(copyStart, alice)
 	move := func(at time.Time) { addCalendarCopy(t, f, "home@example.test", "sync", "confirmed", at, "") }
 	move(copyStart)
 	read := func(now time.Time) []string {
@@ -2359,18 +2353,10 @@ func TestTimelineEntryRevisions(t *testing.T) {
 	assert.Equal(t, before[0], after[0])
 	assert.NotEqual(t, before[1], after[1])
 	assert.Equal(t, before[2], after[2])
-	writeBody(older, "Edited")
-	edited := read(now)
-	assert.Equal(t, after[0], edited[0])
-	assert.NotEqual(t, after[1], edited[1], "editing the older message must change its burst revision")
-	assert.Equal(t, after[2], edited[2])
-	writeBody(older, "Edited")
-	assert.Equal(t, edited, read(now))
-
 	move(copyStart.Add(2 * time.Hour))
 	moved := read(now)
-	assert.NotEqual(t, edited[0], moved[0])
-	assert.Equal(t, edited[1:], moved[1:])
+	assert.NotEqual(t, after[0], moved[0])
+	assert.Equal(t, after[1:], moved[1:])
 
 	hidden, err := f.Store.GetOrCreateSource("gmail", "hidden@example.test")
 	require.NoError(t, err)
@@ -2378,7 +2364,11 @@ func TestTimelineEntryRevisions(t *testing.T) {
 	m.SourceID = hidden.ID
 	id, err := f.Store.UpsertMessage(m)
 	require.NoError(t, err)
-	writeBody(id, "Private")
+	writeBody := func(text string) {
+		t.Helper()
+		require.NoError(t, f.Store.UpsertMessageBodyContext(t.Context(), id, sql.NullString{String: text, Valid: true}, sql.NullString{}))
+	}
+	writeBody("Private")
 	ctx := sourcescope.WithSourceIDs(t.Context(), []int64{f.Source.ID})
 	scoped := func() *timeline.Timeline {
 		t.Helper()
@@ -2388,7 +2378,7 @@ func TestTimelineEntryRevisions(t *testing.T) {
 		return tl
 	}
 	visible := scoped()
-	writeBody(id, "Private edit")
+	writeBody("Private edit")
 	assert.Equal(t, visible, scoped())
 }
 

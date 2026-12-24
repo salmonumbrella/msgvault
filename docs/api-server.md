@@ -38,13 +38,10 @@ When more than one copy is visible, `copies` gives the highest number of copies 
 Each Synctech or Google Voice call is its own entry with `kind: "call"`, listed with the `burst` entries and left out of their message counts.
 Its `call` object holds `people`, `direction`, `connected_seconds` when the archive has the call's length, and `outcome`: `answered`, `missed`, `voicemail`, or `unanswered` (declined or recorded with zero length).
 `outcome` is absent when the archive cannot tell.
-In JSON, each entry has a `revision` that changes when the entry's recorded content does, so a client can skip entries it has already read.
-Sizes in `open` are not part of the revision. Bursts, messages, calls, and open loops also leave out people.
-Apart from conversation entries, a revision covers only the text shown in the entry, so edits beyond the cutoff leave `revision` unchanged.
-A conversation entry also changes when the subject or body of a message it counts is edited.
-Edits to attachments, or to HTML when the message also has plain text, may not change it.
-Some archive maintenance may change it without an edit.
-For Beeper conversations, this includes a participant's name changing in another source, even one the caller cannot read.
+In JSON, each entry has a `revision` that changes only when the entry's own content does, so a client can skip entries it has already read.
+Changes to contact names, group membership, or sizes in `open` leave the revision unchanged. Bursts, messages, calls, and open loops exclude people from the revision.
+A revision covers only the text shown in the entry. Edits beyond the cutoff leave `revision` unchanged.
+A conversation entry covers its counts, times and the one message it shows, so an edit to another message leaves its `revision` alone.
 A meeting entry covers its own details and which transcripts are linked, not their text, so an edit to a linked note leaves its `revision` alone.
 Compare revisions within one view, because an anchor view can split a conversation's day into separate entries.
 For `list_messages`, `messages` counts the messages in the conversation. For `get_meeting_record`, it counts linked transcripts, which `linked_transcript_ids` lists.

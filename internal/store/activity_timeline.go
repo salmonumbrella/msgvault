@@ -55,13 +55,10 @@ type TimelineBurst struct {
 	Outbound        int
 	MessageCount    int
 	AnchorMessageID int64
-	// EditRevision sums the embedding revisions of the counted messages, which
-	// advance when a subject or body is edited.
-	EditRevision int64
-	Subject      string
-	Snippet      string
-	HiddenText   bool
-	Counterparts []TimelineCounterpart
+	Subject         string
+	Snippet         string
+	HiddenText      bool
+	Counterparts    []TimelineCounterpart
 }
 
 // TimelineBurstPage is a capped slice of bursts plus truncation signal.
@@ -143,29 +140,22 @@ func timelineParticipantPredicate(participantID int64, edges []linkEdge) (string
 	return pred, args
 }
 
-func (q TimelineBurstQuery) validate() error {
-	if q.Limit < 1 || q.Limit > maxTimelineBurstLimit {
-		return fmt.Errorf("%w: burst limit must be 1..%d", ErrInvalidActivityRequest, maxTimelineBurstLimit)
-	}
-	if q.FromDate != "" && !IsValidLocalDate(q.FromDate) {
-		return fmt.Errorf("%w: invalid from date", ErrInvalidActivityRequest)
-	}
-	if q.ToDate != "" && !IsValidLocalDate(q.ToDate) {
-		return fmt.Errorf("%w: invalid to date", ErrInvalidActivityRequest)
-	}
-	if q.FromDate != "" && q.ToDate != "" && q.FromDate > q.ToDate {
-		return fmt.Errorf("%w: from date after to date", ErrInvalidActivityRequest)
-	}
-	return nil
-}
-
 // ListTimelineBurstsContext groups projected activity_events rows by
 // (source_id, conversation_id, local_date) using indexed date/person predicates
 // and hydrates display metadata and counterparts in two batched queries.
 func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQuery) (TimelineBurstPage, error) {
 	page := TimelineBurstPage{Bursts: []TimelineBurst{}}
-	if err := q.validate(); err != nil {
-		return page, err
+	if q.Limit < 1 || q.Limit > maxTimelineBurstLimit {
+		return page, fmt.Errorf("%w: burst limit must be 1..%d", ErrInvalidActivityRequest, maxTimelineBurstLimit)
+	}
+	if q.FromDate != "" && !IsValidLocalDate(q.FromDate) {
+		return page, fmt.Errorf("%w: invalid from date", ErrInvalidActivityRequest)
+	}
+	if q.ToDate != "" && !IsValidLocalDate(q.ToDate) {
+		return page, fmt.Errorf("%w: invalid to date", ErrInvalidActivityRequest)
+	}
+	if q.FromDate != "" && q.ToDate != "" && q.FromDate > q.ToDate {
+		return page, fmt.Errorf("%w: from date after to date", ErrInvalidActivityRequest)
 	}
 
 	err := s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
@@ -266,7 +256,6 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 				       ae.direction,
 				       ae.message_id,
 				       m.sender_id,
-				       m.embedding_revision,
 				       COALESCE(m.subject, '') AS subject,
 				       CASE WHEN ae.channel = 'email' AND m.sender_id IS NOT NULL AND m.rfc822_message_id NOT IN ('', '<>')
 				            THEN ` + s.dialect.RFC822CanonicalIDExpr("m.rfc822_message_id") + ` END AS copy_key
@@ -278,7 +267,7 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 				       COUNT(*) OVER (PARTITION BY source_id, conv_key) AS burst_size
 				FROM eligible
 			), ranked AS (
-				SELECT source_id, conv_key, conv_id, local_date, channel, occurred_at, message_id, embedding_revision,
+				SELECT source_id, conv_key, conv_id, local_date, channel, occurred_at, message_id,
 				       COUNT(*) OVER copies AS copy_count,
 				       MAX(CASE WHEN message_id IN (?, ?) THEN 1 ELSE 0 END) OVER copies AS has_anchor,
 				       ` + timelineDirectionPriority + ` OVER copies AS priority,
@@ -303,7 +292,6 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			       SUM(CASE WHEN priority = 2 THEN 1 ELSE 0 END) AS outbound,
 			       COUNT(*) AS msg_count,
 			       MAX(copy_count) AS copies,
-			       CAST(SUM(embedding_revision) AS BIGINT) AS edit_revision,
 			       MAX(CASE WHEN rn = 1 THEN message_id END) AS anchor_id
 			FROM filtered
 			GROUP BY source_id, conv_key, conv_id, local_date
@@ -321,7 +309,7 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			var firstAt, lastAt nullableTimestamp
 			if scanErr := rows.Scan(
 				&b.SourceID, &b.ConversationID, &b.LocalDate, &channel,
-				&firstAt, &lastAt, &b.Inbound, &b.Outbound, &b.MessageCount, &b.Copies, &b.EditRevision, &b.AnchorMessageID,
+				&firstAt, &lastAt, &b.Inbound, &b.Outbound, &b.MessageCount, &b.Copies, &b.AnchorMessageID,
 			); scanErr != nil {
 				_ = rows.Close()
 				return fmt.Errorf("scan timeline burst: %w", scanErr)

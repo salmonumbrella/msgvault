@@ -8,7 +8,6 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	"go.kenn.io/msgvault/internal/store"
@@ -39,7 +38,7 @@ func entryRevision(e Entry) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(strconv.AppendInt(data, e.editRevision, 10))
+	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:8]), nil
 }
 

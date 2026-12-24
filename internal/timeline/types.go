@@ -190,10 +190,6 @@ type Entry struct {
 	Message    *MessageEntry `json:"message,omitempty"`
 	Loop       *LoopEntry    `json:"loop,omitempty"`
 	Note       *NoteEntry    `json:"note,omitempty"`
-
-	// editRevision moves when a counted message is edited, which the fields
-	// above may not show.
-	editRevision int64
 }
 
 // MeetingEntry describes one archived calendar occurrence and linked transcripts.
