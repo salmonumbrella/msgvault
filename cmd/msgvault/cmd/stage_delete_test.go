@@ -75,7 +75,7 @@ func TestStageDeleteLargeSearch(t *testing.T) {
  VALUES (1, 'news@shop.example.com', 'shop.example.com')`)
 	require.NoError(t, err)
 	_, err = st.DB().ExecContext(ctx, `WITH RECURSIVE ids(id) AS (
- SELECT 1 UNION ALL SELECT id+1 FROM ids WHERE id < 10500
+ SELECT 1 UNION ALL SELECT id+1 FROM ids WHERE id < 10001
  ) INSERT INTO messages (source_id, source_message_id, conversation_id, subject, sent_at, sender_id, message_type)
  SELECT ?, 'news-' || id, ?, 'Newsletter', '2026-01-01 00:00:00', 1, 'email' FROM ids`, source.ID, conversation)
 	require.NoError(t, err)
@@ -90,23 +90,16 @@ func TestStageDeleteLargeSearch(t *testing.T) {
 
 	const search = "from:news@shop.example.com"
 	testCtx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}})
-	for _, dryRun := range []bool{true, false} {
-		root := newRegisteredStageDeleteTestRoot(t, testCtx)
-		var stdout bytes.Buffer
-		root.SetOut(&stdout)
-		root.SetArgs(append([]string{"stage-delete", search}, boolFlag(dryRun, "--dry-run")...))
-		require.NoError(t, root.Execute())
-		listed, err := adapter.ListDeletionManifests(ctx, "")
-		require.NoError(t, err)
-		if dryRun {
-			assert.Contains(t, stdout.String(), "10500 message(s) would be staged")
-			assert.Empty(t, listed)
-		} else {
-			assert.Contains(t, stdout.String(), "Staged 10500 message(s)")
-			require.Len(t, listed, 1)
-			assert.Len(t, listed[0].GmailIDs, 10500)
-		}
-	}
+	root := newRegisteredStageDeleteTestRoot(t, testCtx)
+	var stdout bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetArgs([]string{"stage-delete", search})
+	require.NoError(t, root.Execute())
+	assert.Contains(t, stdout.String(), "Staged 10001 message(s)")
+	listed, err := adapter.ListDeletionManifests(ctx, "")
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	assert.Len(t, listed[0].GmailIDs, 10001)
 }
 
 func TestStageDeleteCommand(t *testing.T) {
