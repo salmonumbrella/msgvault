@@ -840,12 +840,6 @@ func TestImportContractInboxContactActivity(t *testing.T) {
 	addMessages(note, system)
 	assert.Equal(ref(latest), build().LastInboundRef)
 
-	call := chatwootapi.Message(106, 1767225606, customer)
-	call["content_type"] = "voice_call"
-	call["call"] = map[string]any{"id": 601, "direction": "incoming", "status": "no-answer"}
-	addMessages(call)
-	assert.Equal(ref(contractArchivedMessageID(t, st, "106")), build().LastInboundRef)
-
 	identities, err := st.ListAccountIdentities(source.ID)
 	require.NoError(err)
 	require.Len(identities, 1)
@@ -856,7 +850,7 @@ func TestImportContractInboxContactActivity(t *testing.T) {
 
 	agent := identities[0].Address
 	require.NoError(st.AddAccountIdentity(source.ID, agent, "manual"))
-	incoming := ref(contractArchivedMessageID(t, st, "106"))
+	incoming := ref(latest)
 	assert.Equal(incoming, build().LastInboundRef, "manually restored configured agent")
 
 	require.NoError(st.SyncChatwootSelfAgents(ctx, source.ID, nil))
@@ -868,6 +862,16 @@ func TestImportContractInboxContactActivity(t *testing.T) {
 	require.Equal(incoming, contactState().LastInboundRef)
 	require.NoError(st.SyncChatwootSelfAgents(ctx, source.ID, nil))
 	assert.Empty(build().LastInboundRef, "dropped a manually confirmed agent")
+
+	require.NoError(st.SyncChatwootSelfAgents(ctx, source.ID, []string{agent}))
+	before := build().InteractionCount
+	call := chatwootapi.Message(106, 1767225606, customer)
+	call["content_type"] = "voice_call"
+	call["call"] = map[string]any{
+		"id": 601, "direction": "incoming", "status": "completed", "accepted_by_agent_id": 8,
+	}
+	addMessages(call)
+	assert.Equal(before+1, build().InteractionCount)
 }
 
 func TestImportContractShortPhone(t *testing.T) {
