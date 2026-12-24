@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/msgvault/internal/identityindex"
 	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/sourcescope"
+	"go.kenn.io/msgvault/internal/sqldialect"
 	"go.kenn.io/msgvault/internal/store"
 )
 
@@ -931,7 +932,7 @@ func (e *SQLiteEngine) buildAggregateTextSearchConditions(
 	for _, term := range terms {
 		var textCondition string
 		var textArgs []any
-		if hasFTS {
+		if hasFTS && len(sqldialect.LiteralSearchTerms([]string{term})) == 0 {
 			expr, arg := e.dialect.BuildFTSTerm([]string{term})
 			if arg != "" && e.dialect.FTSJoin() != "" {
 				expr = store.SQLiteFTSRowIDCondition(expr)
@@ -941,9 +942,7 @@ func (e *SQLiteEngine) buildAggregateTextSearchConditions(
 				textArgs = append(textArgs, arg)
 			}
 		} else {
-			textCondition = `(LOWER(COALESCE(m.subject, '')) LIKE LOWER(?) ESCAPE '\' OR LOWER(COALESCE(m.snippet, '')) LIKE LOWER(?) ESCAPE '\')`
-			pattern := "%" + escapeSQLiteLike(term) + "%"
-			textArgs = append(textArgs, pattern, pattern)
+			textCondition, textArgs = e.literalSearchCondition(term, hasFTS)
 		}
 
 		combined := "(" + textCondition + " OR " + keyCondition + ")"
@@ -2273,8 +2272,10 @@ func (e *SQLiteEngine) buildSearchCriteria(ctx context.Context, q *search.Query,
 	}
 
 	// Full-text search: use dialect FTS if available, fall back to LIKE.
+	literals := sqldialect.LiteralSearchTerms(q.TextTerms)
 	if len(q.TextTerms) > 0 {
-		if e.hasFTSTable(ctx) {
+		indexed := e.hasFTSTable(ctx)
+		if indexed && len(literals) == 0 {
 			ftsJoin = e.dialect.FTSJoin()
 			expr, arg := e.dialect.BuildFTSTerm(q.TextTerms)
 			if arg == "" {
@@ -2288,14 +2289,14 @@ func (e *SQLiteEngine) buildSearchCriteria(ctx context.Context, q *search.Query,
 				args = append(args, arg)
 			}
 		} else {
-			// Fall back to LIKE-based search on subject/snippet only.
-			// LOWER both sides so PostgreSQL's case-sensitive LIKE
-			// returns the same hits as SQLite's ASCII-folded LIKE.
-			for _, term := range q.TextTerms {
-				likeTerm := "%" + escapeSQLiteLike(term) + "%"
-				conditions = append(conditions,
-					"(LOWER(m.subject) LIKE LOWER(?) ESCAPE '\\' OR LOWER(m.snippet) LIKE LOWER(?) ESCAPE '\\')")
-				args = append(args, likeTerm, likeTerm)
+			terms := q.TextTerms
+			if len(literals) > 0 {
+				terms = literals
+			}
+			for _, term := range terms {
+				expr, termArgs := e.literalSearchCondition(term, indexed)
+				conditions = append(conditions, expr)
+				args = append(args, termArgs...)
 			}
 		}
 	}
@@ -2310,6 +2311,21 @@ func (e *SQLiteEngine) buildSearchCriteria(ctx context.Context, q *search.Query,
 	conditions, args = e.appendSQLiteExclusionConditions(ctx, conditions, args, q)
 
 	return conditions, args, ftsJoin
+}
+
+func (e *SQLiteEngine) literalSearchCondition(term string, indexed bool) (string, []any) {
+	// LOWER both sides for PostgreSQL's case-sensitive LIKE.
+	pattern := "%" + escapeSQLiteLike(term) + "%"
+	expr := `(LOWER(COALESCE(m.subject, '')) LIKE LOWER(?) ESCAPE '\' OR LOWER(COALESCE(m.snippet, '')) LIKE LOWER(?) ESCAPE '\')`
+	args := []any{pattern, pattern}
+	// unicode61 indexes some emoji. Preserve body matches for each
+	// term without letting MATCH ignore the other symbols.
+	if indexed && e.dialect.FTSJoin() != "" {
+		match, arg := e.dialect.BuildFTSTerm([]string{term})
+		expr = "(" + expr + " OR " + store.SQLiteFTSRowIDCondition(match) + ")"
+		args = append(args, arg)
+	}
+	return expr, args
 }
 
 func (e *SQLiteEngine) appendSQLiteExclusionConditions(
@@ -2388,21 +2404,21 @@ func (e *SQLiteEngine) appendSQLiteExclusionConditions(
 		conditions = append(conditions, "(m.conversation_id IS NULL OR m.conversation_id NOT IN ("+strings.Join(placeholders, ",")+"))")
 	}
 	if len(excl.TextTerms) > 0 {
-		if e.hasFTSTable(ctx) {
+		indexed := e.hasFTSTable(ctx)
+		if indexed {
 			if expr, exclArgs := e.dialect.BuildFTSExclude(excl.TextTerms); expr != "" {
 				conditions = append(conditions, expr)
 				args = append(args, exclArgs...)
 			}
-		} else {
-			for _, term := range excl.TextTerms {
-				if term == "" {
-					continue
-				}
-				likeTerm := "%" + escapeSQLiteLike(term) + "%"
-				conditions = append(conditions,
-					"NOT (LOWER(COALESCE(m.subject, '')) LIKE LOWER(?) ESCAPE '\\' OR LOWER(COALESCE(m.snippet, '')) LIKE LOWER(?) ESCAPE '\\')")
-				args = append(args, likeTerm, likeTerm)
+		}
+		for _, term := range excl.TextTerms {
+			if term == "" || (indexed && len(sqldialect.LiteralSearchTerms([]string{term})) == 0) {
+				continue
 			}
+			likeTerm := "%" + escapeSQLiteLike(term) + "%"
+			conditions = append(conditions,
+				"NOT (LOWER(COALESCE(m.subject, '')) LIKE LOWER(?) ESCAPE '\\' OR LOWER(COALESCE(m.snippet, '')) LIKE LOWER(?) ESCAPE '\\')")
+			args = append(args, likeTerm, likeTerm)
 		}
 	}
 

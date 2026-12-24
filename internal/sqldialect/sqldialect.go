@@ -109,6 +109,21 @@ func hasSQLiteExcludeCandidate(s string) bool {
 	return false
 }
 
+// LiteralSearchTerms returns non-ASCII symbol terms for a subject and
+// snippet scan. A word or digit keeps the entire query on the index.
+func LiteralSearchTerms(terms []string) []string {
+	var literals []string
+	for _, term := range terms {
+		if HasFTSToken(term) {
+			return nil
+		}
+		if hasSQLiteExcludeCandidate(term) {
+			literals = append(literals, term)
+		}
+	}
+	return literals
+}
+
 func quoteSQLiteFTSTerm(t string) string {
 	t = strings.ReplaceAll(t, `"`, `""`)
 	t = strings.ReplaceAll(t, "*", "")

@@ -1020,6 +1020,26 @@ func TestAggregateSearchMatchesDisplayedKeysAndStats(t *testing.T) {
 		setup   func(*testEnv)
 	}{
 		{
+			name:    "emoji label",
+			query:   "🎉",
+			wantKey: "INBOX",
+			view:    ViewLabels,
+			setup: func(env *testEnv) {
+				_, err := env.DB.ExecContext(env.Ctx, `UPDATE messages SET snippet = '🎉' WHERE id = 3`)
+				require.NoError(env.T, err)
+			},
+		},
+		{
+			name:    "exclude emoji",
+			query:   "-🎉",
+			wantKey: "INBOX",
+			view:    ViewLabels,
+			setup: func(env *testEnv) {
+				_, err := env.DB.ExecContext(env.Ctx, `UPDATE messages SET snippet = '🎉' WHERE id <> 3`)
+				require.NoError(env.T, err)
+			},
+		},
+		{
 			name:    "label",
 			query:   "LabelOnly Needle",
 			wantKey: "LabelOnly Needle",
