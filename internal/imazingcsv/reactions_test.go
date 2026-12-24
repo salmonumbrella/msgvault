@@ -65,7 +65,7 @@ func TestParseReactions(t *testing.T) {
 	}{
 		{"multiple", "You reacted with 👩🏽‍💻 on 1/15/2024 7:06:00 PM\r\n+15550000002 reacted with a sticker on 1/15/2024 7:06:00 PM\nAnn on call reacted with ❤️ on 1/15/2024 7:06:00 PM",
 			[]reaction{{"You", "emoji", "👩🏽‍💻", at}, {"+15550000002", "sticker", "sticker", at}, {"Ann on call", "emoji", "❤️", at}}, 0},
-		{"removed", "Ann removed the reaction on 1/15/2024 7:06:00 PM", nil, 0},
+		{"removed", "Ann removed the reaction ❤️ on 1/15/2024 7:06:00 PM", nil, 0},
 		{"unreadable", "unknown\nAnn reacted with 👍 on yesterday", nil, 2},
 		{"blank", " \n", nil, 0},
 	} {
