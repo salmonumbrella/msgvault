@@ -31,7 +31,6 @@ func newShowThreadCmd() *cobra.Command {
 or the chat named by --conversation.
 --conversation takes a chat's conversation ID from 'msgvault chat list' instead
 of a message ID. It opens chats only, not email, as they are in the archive now.
-Agent tokens with message.read and read-only remote keys can use it.
 Messages appear oldest first, with undated messages last.
 SQLite compares instants to the millisecond, with ties in message-ID order.
 Quoted lines, complete single-line dated reply headers above them, and "-- "

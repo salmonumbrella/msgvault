@@ -599,7 +599,6 @@ func TestListThreadByConversationID(t *testing.T) {
 	checks.Empty(page.SourceConversationID)
 
 	for _, invalid := range []query.ThreadQuery{
-		{ConversationID: -1},
 		{ConversationID: f.ConvID, ThreadID: "default-thread"},
 		{ConversationID: f.ConvID, MessageRef: query.MessageRef{ID: chat}},
 		{ConversationID: f.ConvID, MessageRef: query.MessageRef{SourceMessageID: "chat"}},

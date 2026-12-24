@@ -331,7 +331,7 @@ func (e *SQLiteEngine) ListThread(ctx context.Context, q ThreadQuery) (*ThreadPa
 			anchors++
 		}
 	}
-	if anchors != 1 || q.ConversationID < 0 {
+	if anchors != 1 {
 		return nil, ErrInvalidMessageRef
 	}
 	limit := q.Limit
