@@ -1208,6 +1208,8 @@ func TestMergeSourcesSavedViews(t *testing.T) {
 	require.NoError(t, err)
 	into, err := st.GetOrCreateSource("gmail", "live@example.test")
 	require.NoError(t, err)
+	require.NoError(t, st.AddAccountIdentity(from.ID, "sender@example.test", "manual"))
+	require.NoError(t, st.AddAccountIdentity(into.ID, "sender@example.test", "manual"))
 	messageID := emailMergeFixtureMessage(t, st, from.ID, "history-message", []string{"alice@example.test"}, true)
 
 	state := func(id int64) string {
