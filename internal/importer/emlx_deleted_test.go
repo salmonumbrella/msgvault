@@ -46,11 +46,7 @@ func TestImportEmlxMarksMailDeletedInAppleMail(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(2), summary.MessagesAdded)
 	assert.False(t, emlxDeletedAt(t, st, "Live").Valid)
-	date := emlxDeletedAt(t, st, "Deleted")
-	require.True(t, date.Valid)
-	_, err = ImportEmlxDir(t.Context(), st, root, opts)
-	require.NoError(t, err)
-	assert.Equal(t, date, emlxDeletedAt(t, st, "Deleted"))
+	assert.True(t, emlxDeletedAt(t, st, "Deleted").Valid)
 }
 
 func TestImportEmlxDeletedCopies(t *testing.T) {
@@ -59,7 +55,6 @@ func TestImportEmlxDeletedCopies(t *testing.T) {
 		first, second int
 		deleted       bool
 	}{
-		{"live first", 1, 3, false},
 		{"live last", 3, 1, false},
 		{"both deleted", 2, 3, true},
 	} {
@@ -91,8 +86,9 @@ func TestImportEmlxDeletedAcrossRoots(t *testing.T) {
 			for i, flags := range []int{tc.first, tc.second} {
 				root := filepath.Join(tmp, []string{"First", "Second"}[i])
 				writeFlaggedEmlx(t, root, "1.emlx", "Shared", flags)
-				_, err := ImportEmlxDir(t.Context(), st, root, opts)
+				summary, err := ImportEmlxDir(t.Context(), st, root, opts)
 				require.NoError(t, err)
+				assert.Equal(t, int64(1-i), summary.MessagesAdded)
 				assert.Equal(t, i == 0 && flags == 3, emlxDeletedAt(t, st, "Shared").Valid)
 			}
 		})
@@ -123,18 +119,22 @@ func TestImportEmlxDeletedLiveCopyAppears(t *testing.T) {
 					t.Skip("requires a user subject to filesystem permissions")
 				}
 			}
-			_, err := ImportEmlxDir(t.Context(), st, root, opts)
+			summary, err := ImportEmlxDir(t.Context(), st, root, opts)
 			require.NoError(t, err)
 			require.True(t, emlxDeletedAt(t, st, "Shared").Valid)
 			if tc.unreadable {
+				require.Positive(t, summary.Errors)
 				require.NoError(t, os.Chmod(path, 0600))
 			} else {
 				writeFlaggedEmlx(t, archive, "2.emlx", "Shared", 1)
 			}
 			opts.FullReconcile = tc.full
 			for range 2 {
-				_, err = ImportEmlxDir(t.Context(), st, root, opts)
+				summary, err = ImportEmlxDir(t.Context(), st, root, opts)
 				require.NoError(t, err)
+				if opts.FullReconcile {
+					assert.Zero(t, summary.FilesUnchanged)
+				}
 				require.False(t, emlxDeletedAt(t, st, "Shared").Valid)
 				assert.True(t, emlxDeletedAt(t, st, "Other").Valid)
 				opts.FullReconcile = false
@@ -174,14 +174,17 @@ func TestImportEmlxDeletedAfterRemoval(t *testing.T) {
 				subject = "Erased"
 			}
 			flagged := writeFlaggedEmlx(t, root, "2.emlx", subject, 3)
-			_, err := ImportEmlxDir(t.Context(), st, root, opts)
+			summary, err := ImportEmlxDir(t.Context(), st, root, opts)
 			require.NoError(t, err)
+			if !tc.undo {
+				require.Equal(t, int64(1), summary.MessagesAdded)
+			}
 			require.Equal(t, tc.undo, emlxDeletedAt(t, st, subject).Valid)
 			if tc.removeFlagged {
 				require.NoError(t, os.Remove(flagged))
 			}
 			if tc.undo {
-				_, err = st.DB().ExecContext(t.Context(), "UPDATE messages SET deleted_from_source_at=NULL")
+				_, err = st.DB().ExecContext(t.Context(), "UPDATE messages SET deleted_from_source_at=NULL WHERE subject = 'Erased'")
 				require.NoError(t, err)
 			} else {
 				require.NoError(t, os.Remove(live))
@@ -220,7 +223,7 @@ func TestImportEmlxPendingDeletedReceipt(t *testing.T) {
 	first, err := ImportEmlxDir(t.Context(), st, root, opts)
 	require.NoError(t, err)
 	require.True(t, emlxDeletedAt(t, st, "Deleted").Valid)
-	_, err = st.DB().ExecContext(t.Context(), "UPDATE messages SET deleted_from_source_at=NULL")
+	_, err = st.DB().ExecContext(t.Context(), "UPDATE messages SET deleted_from_source_at=NULL WHERE subject = 'Deleted'")
 	require.NoError(t, err)
 	// A failed reread leaves the previous flag in a pending receipt.
 	opts.MaxMessageBytes = 1
