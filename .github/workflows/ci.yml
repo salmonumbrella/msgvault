@@ -618,6 +618,9 @@ jobs:
       - name: Save Go caches
         uses: $/.github/actions/go-cache-save
 
+      - name: Vulnerability check
+        run: DOWNLOAD_RETRY='kit-retry 3 5' make vulncheck
+
   frontend:
     needs: changes
     if: &web-changed ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'frontend')) }}
@@ -1046,6 +1049,11 @@ jobs:
         # -v logs peak memory and lint time, which shows how close a normal
         # run comes to the runner's 16 GB.
         run: '& "$env:RUNNER_TEMP/custom-gcl.exe" run -v ./...'
+
+      - name: Vulnerability check
+        shell: bash
+        env: *windows-lint-env
+        run: DOWNLOAD_RETRY='kit-retry 3 5' make vulncheck
 
   test-windows-slow-packages:
     needs: [changes, affected]
