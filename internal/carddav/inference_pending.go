@@ -115,5 +115,5 @@ func (s *Service) cancelPendingCreateUnlocked(ctx context.Context, pending *stor
 	if err != nil {
 		return err
 	}
-	return s.mutateUnlocked(ctx, Mutation{PersonID: pending.PersonID, Desired: false, ExpectedAddressBookID: expectedBookID})
+	return s.mutateUnlocked(ctx, Mutation{PersonID: pending.PersonID, Desired: false, ExpectedAddressBookID: expectedBookID}, false)
 }

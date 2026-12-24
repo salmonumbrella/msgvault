@@ -122,7 +122,12 @@ func (s *Service) reconcilePersonPublication(ctx context.Context, personID int64
 	if pendingOnly && publication.PendingOperation == "" {
 		return false, nil
 	}
-	return true, s.mutateUnlocked(ctx, Mutation{PersonID: personID, Desired: publication.Desired})
+	err = s.mutateUnlocked(ctx, Mutation{PersonID: personID, Desired: publication.Desired}, pendingOnly)
+	if errors.Is(err, errRetryPublication) {
+		// Leave the current edit for reconciliation after the pull.
+		return false, nil
+	}
+	return true, err
 }
 
 func (s *Service) mutate(ctx context.Context, mutation Mutation) error {
@@ -134,10 +139,12 @@ func (s *Service) mutate(ctx context.Context, mutation Mutation) error {
 		return err
 	}
 	defer release()
-	return s.mutateUnlocked(ctx, mutation)
+	return s.mutateUnlocked(ctx, mutation, false)
 }
 
-func (s *Service) mutateUnlocked(ctx context.Context, mutation Mutation) error {
+var errRetryPublication = errors.New("CardDAV publication ready to retry")
+
+func (s *Service) mutateUnlocked(ctx context.Context, mutation Mutation, pendingOnly bool) error {
 	if s == nil || s.store == nil || s.remote == nil || mutation.PersonID <= 0 {
 		return errors.New("CardDAV service is not configured")
 	}
@@ -173,7 +180,12 @@ func (s *Service) mutateUnlocked(ctx context.Context, mutation Mutation) error {
 			return store.ErrCardDAVPublicationPending
 		}
 		existing.RecoveryOnly, existing.ExpectedAddressBookID = true, mutation.ExpectedAddressBookID
-		return s.executeMutation(operationCtx, existing)
+		err := s.executeMutation(operationCtx, existing)
+		if pendingOnly || !errors.Is(err, errRetryPublication) {
+			return err
+		}
+		mutation.ExpectedAddressBookID = existing.AddressBookID
+		return s.mutateUnlocked(operationCtx, mutation, false)
 	} else if publicationErr != nil && !errors.Is(publicationErr, store.ErrCardDAVPublicationNotFound) {
 		return publicationErr
 	}
@@ -440,16 +452,13 @@ func (s *Service) executeMutation(ctx context.Context, pending *store.CardDAVPub
 			Publication: *pending, Remote: remote, Tombstone: tombstone,
 		})
 		if errors.Is(err, store.ErrCardDAVPublicationMismatch) {
-			if !pending.ConflictOwned && pending.ResolutionConflictID == 0 &&
-				!tombstone && pending.RemoteETag != "" && remote.RemoteETag == pending.RemoteETag {
-				// The server still has the base card. Keep the publication intent
-				// but prepare a fresh conditional write with any newer local edits.
+			if !conflictScoped && remote.RemoteETag == pending.RemoteETag {
+				// The server still has the base card. Keep the desired state
+				// and clear only this attempt so the next write uses current data.
 				if err := s.store.RollbackCardDAVPublicationThrottleContext(ctx, pending, time.Time{}); err != nil {
 					return err
 				}
-				return s.mutateUnlocked(ctx, Mutation{
-					PersonID: pending.PersonID, Desired: pending.Desired, ExpectedAddressBookID: pending.AddressBookID,
-				})
+				return errRetryPublication
 			}
 			return s.captureCardDAVMutationConflict(ctx, pending, remote, tombstone, true)
 		}

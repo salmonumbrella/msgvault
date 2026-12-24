@@ -634,8 +634,7 @@ update its imported values while preserving values added in msgvault or
 imported from other books.
 
 After a failed edit or removal, the next sync checks the card in the address
-book. If the server already applied the change, msgvault leaves the card
-alone. If the card is unchanged, msgvault retries the removal or sends the
+book. If the card is unchanged, msgvault retries the removal or sends the
 latest version of the contact, including edits made since the failure.
 
 If both msgvault and the address book changed the same card, or if a remote
