@@ -4252,6 +4252,13 @@ SQL, exports, writes, configuration, and grant management.
 
 Delegated reads use the daemon's ordinary request deadline, normally 60 seconds.
 
+By default, restarting the daemon invalidates agent tokens. To issue one
+that survives, send `"persist": true` to `POST /api/v1/agent-tokens`. The daemon
+then saves the grant and its secret's SHA-256 digest in the archive. Switching
+archives leaves saved grants behind. Restoring an older backup can restore
+revoked grants. Rotating `api_key` does not revoke saved grants. Disabling agent
+access keeps them for when you enable it again.
+
 See [agent-token](cli-reference.md#agent-token) for grant lifetime, expiry,
 revocation, issuance, remote CLI and MCP usage, and supported read capabilities.
 
@@ -4413,11 +4420,11 @@ filenames in metadata and download headers. Parent bodies and attachment
 metadata load in batches, so a shared hash can be checked across more than
 32,766 messages.
 
-By default, restarting the daemon invalidates agent tokens. Send `"persist": true`
-to `POST /api/v1/agent-tokens` to save the grant and its secret’s SHA-256 digest
-in the archive. Switching archives leaves saved grants behind. Restoring an
-older backup can restore revoked grants. Rotating `api_key` does not revoke saved grants.
-Disabling agent access keeps them for when you enable it again.
+Because temporary agent grants live only in daemon memory, temporary tokens
+issued before an upgrade stop working when the daemon restarts.
+[Saved tokens](#restricted-agent-reads) keep working. Replacement and saved
+tokens see masked verification messages and the attachment refusals above
+unless you include `verification.read` in the grant.
 
 A cue can precede its value by up to 60 runes, including blank lines, and a
 period can end the cue line or separate the cue from a code ending the same
