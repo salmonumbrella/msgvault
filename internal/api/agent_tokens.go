@@ -21,9 +21,39 @@ import (
 // It is used by operationGateExemptPaths to exempt both the collection
 // endpoint (POST/GET /api/v1/agent-tokens) and the member endpoint
 // (DELETE /api/v1/agent-tokens/{id}) from the generic mutation gate.
-// agentgrant.Registry is in-memory and process-scoped; revoke touches no
-// archive state, so these routes belong with the session endpoints.
 const agentTokensPath = "/api/v1/agent-tokens" //nolint:gosec // endpoint path, not a credential
+
+// The registry calls the store outside its mutex, after removing revoked
+// grants from memory. Only archive writes need to wait for a backup freeze.
+type gatedAgentGrantStore struct {
+	agentgrant.Store
+
+	server *Server
+}
+
+func (g gatedAgentGrantStore) write(ctx context.Context, method, path string, fn func(context.Context) error) error {
+	ctx, finish, busy, err := g.server.backupReads.enter(ctx, method, path, operationGateWaitLimit, g.server.clockNow)
+	if err != nil {
+		return err
+	}
+	if busy {
+		return errors.New("backup freeze in progress")
+	}
+	defer finish()
+	return fn(ctx)
+}
+
+func (g gatedAgentGrantStore) SaveAgentGrant(ctx context.Context, row agentgrant.Record) error {
+	return g.write(ctx, http.MethodPost, agentTokensPath, func(ctx context.Context) error {
+		return g.Store.SaveAgentGrant(ctx, row)
+	})
+}
+
+func (g gatedAgentGrantStore) DeleteAgentGrant(ctx context.Context, id string) error {
+	return g.write(ctx, http.MethodDelete, agentTokensPath+"/{id}", func(ctx context.Context) error {
+		return g.Store.DeleteAgentGrant(ctx, id)
+	})
+}
 
 // agentGrantSourceResolver is the narrow interface on s.store needed by
 // handleIssueAgentToken to resolve a source ID to a SourceRef.
@@ -33,6 +63,7 @@ type agentGrantSourceResolver interface {
 
 // agentTokenIssueRequest is the body for POST /agent-tokens.
 type agentTokenIssueRequest struct {
+	Persist          bool                `json:"persist,omitempty"`
 	ExpiresAt        *time.Time          `json:"expires_at,omitempty"`
 	Label            string              `json:"label"`
 	Permissions      []string            `json:"permissions"`
@@ -45,6 +76,7 @@ type agentTokenIssueRequest struct {
 // The secret is returned exactly once. Fields are inlined (not embedded) so the
 // schema generator exposes every field, including id, to generated clients.
 type agentTokenIssueResponse struct {
+	Persisted   bool                   `json:"persisted"`
 	ExpiresAt   *time.Time             `json:"expires_at,omitempty"`
 	ID          string                 `json:"id"`
 	Label       string                 `json:"label"`
@@ -57,6 +89,7 @@ type agentTokenIssueResponse struct {
 
 // agentTokenView is the list/revoke-safe view of a grant: no secret or digest.
 type agentTokenView struct {
+	Persisted   bool                   `json:"persisted"`
 	ExpiresAt   *time.Time             `json:"expires_at,omitempty"`
 	ID          string                 `json:"id"`
 	Label       string                 `json:"label"`
@@ -98,6 +131,7 @@ func grantToView(g agentgrant.Grant) agentTokenView {
 	return agentTokenView{
 		ID:          g.ID,
 		Label:       g.Label,
+		Persisted:   g.Persisted,
 		Permissions: perms,
 		Sources:     sources,
 		CreatedAt:   g.CreatedAt,
@@ -194,6 +228,10 @@ func decodeAgentTokenIssueRequest(w http.ResponseWriter, r *http.Request, req *a
 	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON request body")
+		return false
+	}
+	if string(fields["persist"]) == "null" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "persist must be a boolean")
 		return false
 	}
 	if string(fields["incoming_senders"]) == "null" {
@@ -355,9 +393,21 @@ func (s *Server) handleIssueAgentToken(w http.ResponseWriter, r *http.Request) {
 		}
 		expires = *req.ExpiresAt
 	}
-	_, secret, g, err := s.agentGrants.Issue(req.Label, perms, sources, expires)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+	var secret string
+	var g agentgrant.Grant
+	var issueErr error
+	if req.Persist {
+		_, secret, g, issueErr = s.agentGrants.IssuePersisted(r.Context(), req.Label, perms, sources, expires)
+	} else {
+		_, secret, g, issueErr = s.agentGrants.Issue(req.Label, perms, sources, expires)
+	}
+	if errors.Is(issueErr, agentgrant.ErrPersist) {
+		s.logger.Error("save agent grant", "error", issueErr)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Could not save agent grant")
+		return
+	}
+	if issueErr != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", issueErr.Error())
 		return
 	}
 
@@ -369,6 +419,7 @@ func (s *Server) handleIssueAgentToken(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, agentTokenIssueResponse{
 		ID:          v.ID,
 		Label:       v.Label,
+		Persisted:   v.Persisted,
 		Permissions: v.Permissions,
 		Sources:     v.Sources,
 		CreatedAt:   v.CreatedAt,
@@ -431,7 +482,11 @@ func (s *Server) handleRevokeAgentToken(w http.ResponseWriter, r *http.Request) 
 
 	id := r.PathValue("id")
 	if id != "" {
-		s.agentGrants.Revoke(id)
+		if err := s.agentGrants.Revoke(r.Context(), id); err != nil {
+			s.logger.Error("delete agent grant", "id", id, "error", err)
+			writeError(w, http.StatusInternalServerError, "internal_error", "Could not delete saved grant. Retry revocation before restarting the daemon.")
+			return
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

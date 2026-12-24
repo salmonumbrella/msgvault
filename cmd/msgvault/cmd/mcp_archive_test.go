@@ -32,7 +32,7 @@ import (
 func TestMCPDelegatedArchive(t *testing.T) {
 	requirements := require.New(t)
 	_, source, allowed, _, serverURL, owner, provider := newArchiveDaemon(t)
-	grant, err := owner.IssueAgentToken(t.Context(), "code reader", []string{"message.archive"}, []int64{source.ID}, nil, nil, time.Time{})
+	grant, err := owner.IssueAgentToken(t.Context(), "code reader", []string{"message.archive"}, []int64{source.ID}, nil, nil, time.Time{}, false)
 	requirements.NoError(err)
 	client, err := daemonclient.New(daemonclient.Config{URL: serverURL, AgentToken: grant.Secret, AllowInsecure: true})
 	requirements.NoError(err)

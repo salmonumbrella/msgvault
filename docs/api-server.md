@@ -235,7 +235,13 @@ limits, notification behavior, and reconciliation instructions.
 The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
-it is separate from the binary release version. The current schema is **5.138.0**.
+it is separate from the binary release version. The current schema is **5.141.0**.
+
+Schema 5.141.0 adds `persist` to agent token issuance and `persisted` to grant responses.
+
+Schema 5.140.0 requires `calendar.event.read` for delegated message and thread reads of calendar events.
+
+Schema 5.139.0 requires `message.read` for delegated replies and withholds sign-in codes from delegated draft output.
 
 Schema 5.138.0 returns `carddav_resource_ambiguous` with HTTP 409 when a person has more than one card in the address book you publish to.
 
@@ -4246,6 +4252,13 @@ SQL, exports, writes, configuration, and grant management.
 
 Delegated reads use the daemon's ordinary request deadline, normally 60 seconds.
 
+By default, restarting the daemon invalidates agent tokens. To issue one
+that survives, send `"persist": true` to `POST /api/v1/agent-tokens`. The daemon
+then saves the grant and its secret's SHA-256 digest in the archive. Switching
+archives leaves saved grants behind. Restoring an older backup can restore
+revoked grants. Rotating `api_key` does not revoke saved grants. Disabling agent
+access keeps them for when you enable it again.
+
 See [agent-token](cli-reference.md#agent-token) for grant lifetime, expiry,
 revocation, issuance, remote CLI and MCP usage, and supported read capabilities.
 
@@ -4407,9 +4420,10 @@ filenames in metadata and download headers. Parent bodies and attachment
 metadata load in batches, so a shared hash can be checked across more than
 32,766 messages.
 
-Because agent grants live in daemon memory, tokens issued before an upgrade
-stop working when the daemon restarts. Replacement tokens with the same
-permissions see masked verification messages and the attachment refusals above
+Because temporary agent grants live only in daemon memory, temporary tokens
+issued before an upgrade stop working when the daemon restarts.
+[Saved tokens](#restricted-agent-reads) keep working. Replacement and saved
+tokens see masked verification messages and the attachment refusals above
 unless you include `verification.read` in the grant.
 
 A cue can precede its value by up to 60 runes, including blank lines, and a

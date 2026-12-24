@@ -221,8 +221,7 @@ func TestAgentTokenNeverFallsBack(t *testing.T) {
 	})
 
 	t.Run("revoked grant", func(t *testing.T) {
-		revoked := reg.Revoke(grantID)
-		require.True(t, revoked)
+		require.NoError(t, reg.Revoke(t.Context(), grantID))
 		w := makeHealthReq(func(req *http.Request) {
 			req.Header.Set(apiprotocol.AgentTokenHeader, validSecret)
 		})

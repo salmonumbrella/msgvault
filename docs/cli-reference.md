@@ -7795,7 +7795,14 @@ Manage restricted agent grants. Your daemon must run with
 subcommands require the owner API key (keyless loopback is not enough), and a
 delegated caller cannot issue or modify grants.
 
-The daemon keeps grants in memory; restarting it invalidates their tokens.
+By default, restarting the daemon invalidates tokens. Use `agent-token issue --persist`
+for a scheduled job that needs to keep its grant across restarts.
+
+The daemon loads saved grants only from the configured archive. Restoring
+an older backup can bring back grants revoked since that backup. Changing
+`api_key` does not revoke them. Turning off `agent_access` suspends access but
+keeps saved grants. Unexpired grants work again when you turn it back on.
+You cannot list or revoke grants while agent access is off.
 
 ### What a token does and does not defend against
 
@@ -7812,9 +7819,8 @@ configuration, and the daemon binary outside the agent's control. A remote
 user-managed daemon or an isolated local agent environment achieves that, while
 a second daemon or data directory under the same unrestricted user does not.
 
-A grant stays valid until you revoke it, it reaches its optional expiry, or the
-daemon restarts. Revoking a grant blocks new authentication attempts, while
-requests already authenticated may finish.
+Revocation and expiry apply to both temporary and saved grants. Revoking a
+grant blocks new authentication attempts, while requests already authenticated may finish.
 
 ### Restrict incoming senders
 
@@ -7911,7 +7917,7 @@ people administration, and all other ungranted routes are rejected. Existing
 ### agent-token issue
 
 Issue a restricted grant for one agent. The daemon prints the secret once and
-keeps only its SHA-256 digest in memory; save the secret to a file the agent can
+keeps only its SHA-256 digest. Save the secret to a file the agent can
 read, and never pass it as a flag or environment variable.
 
 ```bash
@@ -7926,12 +7932,12 @@ msgvault agent-token issue --label <name> \
 | `--label <name>` | (required) Human-readable name for the grant |
 | `--permissions <perms>` | Comma-separated permissions: `search.read`, `message.read`, `attachment.read`, `stats.read`, `message.archive` for [archive and unarchive](#archive-and-unarchive), and the `verification.read` reveal modifier (see [scoped archive reads](#scoped-archive-reads)); `calendar.read` for availability, `calendar.event.read` for archived calendar events (`GET /api/v1/calendar/events` and MCP `list_calendar_events`) and provider-derived event details in delegated plans and write receipts, `calendar.write` for calendar mutations, and additional `calendar.invite` for guest changes; `draft.create` for `draft-compose` and `draft-get`, and together with `message.read` for `draft-reply`; `draft.edit` for `draft-get`, `draft-edit`, and `draft-recover`; `draft.delete` for `draft-get`, `draft-delete`, and `draft-recover` (see [managed drafts](#draft-get-draft-edit-draft-delete-and-draft-recover)) |
 | `--source-ids <ids>` | Comma-separated source IDs that the permissions apply to |
+| `--persist` | Keep the grant in this archive across daemon restarts |
 | `--expires <expiry>` | Optional future RFC3339 timestamp or positive duration such as `24h`; the CLI clock converts a duration to absolute expiry |
 | `--sender <source-id>=<address>` | Restrict a source to one confirmed sender identity; repeat for multiple choices |
 | `--incoming-sender <source-id>=<address>` | Limit incoming senders; see [incoming sender restrictions](#restrict-incoming-senders) |
 
-The grant stays valid until you revoke it, it reaches its optional expiry, or
-the daemon restarts.
+Only grants issued with `--persist` survive a daemon restart.
 
 If you omit `--sender` for a selected source, issuance snapshots every currently
 confirmed valid mailbox identity. All sender selections, whether explicit or
@@ -7962,14 +7968,16 @@ msgvault agent-token list
 ```
 
 Each row shows the grant ID, label, permissions, sources (`id/type/identifier`),
-frozen sender keys, creation time, and optional expiry. Expired grants stay in
-the list with an `(expired)` marker so you can revoke them, though they can no
-longer authenticate.
+frozen sender keys, creation time, optional expiry, and `PERSISTED` (yes or no).
+Expired grants cannot authenticate. They appear as `(expired)` until you revoke
+them or restart the daemon. At startup, the daemon removes expired grants
+from the archive.
 
 ### agent-token revoke
 
-Revoke a grant by ID. This always returns `204` whether the ID existed or not,
-preventing grant ID enumeration.
+Revoke a grant by ID. The API returns `204` even for an unknown ID. If deleting a saved
+grant fails, access stops immediately. Retry before restarting the daemon or the
+grant may become active again.
 
 ```bash
 msgvault agent-token revoke <id>

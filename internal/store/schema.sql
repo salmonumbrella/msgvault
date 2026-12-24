@@ -2545,6 +2545,16 @@ CREATE TABLE IF NOT EXISTS saved_views (
     updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS agent_grants (
+    id            TEXT PRIMARY KEY NOT NULL,
+    label         TEXT NOT NULL,
+    secret_sha256 TEXT NOT NULL,
+    permissions   JSON NOT NULL,
+    sources       JSON NOT NULL,
+    created_at    DATETIME NOT NULL,
+    expires_at    DATETIME
+);
+
 -- ============================================================================
 -- ACCOUNT IDENTITIES
 -- ============================================================================

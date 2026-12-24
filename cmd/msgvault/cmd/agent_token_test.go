@@ -54,8 +54,9 @@ func runAgentTokenCommand(
 }
 
 // agentTokenIssueResponseJSON returns a minimal JSON issue response for tests.
-func agentTokenIssueResponseJSON(secret string) string {
+func agentTokenIssueResponseJSON(secret string, persisted bool) string {
 	resp := agentTokenIssueFixture{
+		Persisted:   persisted,
 		ID:          "tok_abc123",
 		Label:       "Test Agent",
 		Permissions: []string{"draft.create"},
@@ -74,6 +75,7 @@ func agentTokenIssueResponseJSON(secret string) string {
 func agentTokenListResponseJSON() string {
 	resp := agentTokenListFixture{
 		Tokens: []agentTokenFixtureView{{
+			Persisted:   true,
 			ID:          "tok_abc123",
 			Label:       "Test Agent",
 			Permissions: []string{"draft.create"},
@@ -95,6 +97,7 @@ type agentTokenFixtureSource struct {
 }
 
 type agentTokenFixtureView struct {
+	Persisted   bool                      `json:"persisted"`
 	ID          string                    `json:"id"`
 	Label       string                    `json:"label"`
 	Permissions []string                  `json:"permissions"`
@@ -103,6 +106,7 @@ type agentTokenFixtureView struct {
 }
 
 type agentTokenIssueFixture struct {
+	Persisted   bool                      `json:"persisted"`
 	ID          string                    `json:"id"`
 	Label       string                    `json:"label"`
 	Permissions []string                  `json:"permissions"`
@@ -418,7 +422,7 @@ func TestDelegatedGmailDraftGetThroughAgentCLI(t *testing.T) {
 	owner, err := daemonclient.New(daemonclient.Config{URL: server.URL, APIKey: "owner-test-key", AllowInsecure: true})
 	require.NoError(err)
 	t.Cleanup(func() { _ = owner.Close() })
-	grant, err := owner.IssueAgentToken(t.Context(), "test agent", []string{"draft.create"}, []int64{fixture.source.ID}, nil, nil, time.Time{})
+	grant, err := owner.IssueAgentToken(t.Context(), "test agent", []string{"draft.create"}, []int64{fixture.source.ID}, nil, nil, time.Time{}, false)
 	require.NoError(err)
 	tokenFile := filepath.Join(t.TempDir(), "agent.token")
 	require.NoError(os.WriteFile(tokenFile, []byte(grant.Secret+"\n"), 0o600))
@@ -456,10 +460,11 @@ func TestAgentTokenIssueOutputsSecret(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotMethod = r.Method
 		gotPath = r.URL.Path
+		gotBody = nil
 		_ = json.NewDecoder(r.Body).Decode(&gotBody)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(agentTokenIssueResponseJSON(wantSecret)))
+		_, _ = w.Write([]byte(agentTokenIssueResponseJSON(wantSecret, gotBody["persist"] == true)))
 	}))
 	t.Cleanup(server.Close)
 	testCtx := withStoreResolverConfig(t, &config.Config{
@@ -477,10 +482,16 @@ func TestAgentTokenIssueOutputsSecret(t *testing.T) {
 	assert.Equal(http.MethodPost, gotMethod)
 	assert.Equal("/api/v1/agent-tokens", gotPath)
 	assert.Equal("Test Agent", gotBody["label"])
+	assert.NotContains(gotBody, "persist")
+	assert.Contains(output, "revoked or daemon restart")
 
 	assert.Contains(output, "tok_abc123")
 	assert.Contains(output, "Test Agent")
 	assert.Contains(output, wantSecret, "one-time secret must appear in issue output")
+	output, err = runAgentTokenCommand(testCtx, t, agentTokenIssueCmd, "--label", "Test Agent", "--permissions", "draft.create", "--source-ids", "1", "--persist")
+	require.NoError(err)
+	assert.Equal(true, gotBody["persist"])
+	assert.Contains(output, "Valid until: revoked\n")
 	output, err = runAgentTokenCommand(testCtx, t, agentTokenIssueCmd,
 		"--label", "Test Agent", "--permissions", "draft.create", "--source-ids", "1", "--json")
 	require.NoError(err)
@@ -516,6 +527,8 @@ func TestAgentTokenListFormatsTable(t *testing.T) {
 
 	assert.Contains(output, "tok_abc123")
 	assert.Contains(output, "Test Agent")
+	assert.Contains(output, "PERSISTED")
+	assert.True(strings.HasSuffix(strings.TrimSpace(output), "  yes"))
 	assert.Contains(output, "alice@example.com", "source identifier must appear in list output")
 	assert.NotContains(output, "mva1_", "secret must never appear in list output")
 }
@@ -570,7 +583,7 @@ func TestOpenAgentDelegatedStore(t *testing.T) {
 	})
 	require.NoError(err)
 	t.Cleanup(func() { _ = owner.Close() })
-	grant, err := owner.IssueAgentToken(t.Context(), "test agent", []string{"draft.create"}, []int64{source.ID}, nil, nil, time.Time{})
+	grant, err := owner.IssueAgentToken(t.Context(), "test agent", []string{"draft.create"}, []int64{source.ID}, nil, nil, time.Time{}, false)
 	require.NoError(err)
 
 	// Write the token to a temp file.

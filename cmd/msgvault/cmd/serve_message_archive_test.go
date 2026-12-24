@@ -168,7 +168,7 @@ func TestArchiveMessageDaemonGrantEnforcement(t *testing.T) {
 					if tc.senders != nil {
 						selections = map[int64][]string{tc.source: tc.senders}
 					}
-					token, err := owner.IssueAgentToken(t.Context(), tc.name, []string{"message.archive"}, []int64{tc.source}, nil, selections, time.Time{})
+					token, err := owner.IssueAgentToken(t.Context(), tc.name, []string{"message.archive"}, []int64{tc.source}, nil, selections, time.Time{}, false)
 					require.NoError(t, err)
 					client, err := daemonclient.New(daemonclient.Config{URL: serverURL, AgentToken: token.Secret, AllowInsecure: true})
 					require.NoError(t, err)
@@ -208,7 +208,7 @@ func TestArchiveMessageDaemonGrantEnforcement(t *testing.T) {
 
 func TestArchiveMessageDaemonAgentCLI(t *testing.T) {
 	_, source, id, _, serverURL, owner, _ := newArchiveDaemon(t) //nolint:dogsled // This case checks the CLI through the daemon.
-	cliGrant, err := owner.IssueAgentToken(t.Context(), "code reader", []string{"message.archive"}, []int64{source.ID}, nil, map[int64][]string{source.ID: {"codes@example.test"}}, time.Time{})
+	cliGrant, err := owner.IssueAgentToken(t.Context(), "code reader", []string{"message.archive"}, []int64{source.ID}, nil, map[int64][]string{source.ID: {"codes@example.test"}}, time.Time{}, false)
 	require.NoError(t, err)
 
 	tokenFile := filepath.Join(t.TempDir(), "agent.token")
@@ -443,7 +443,7 @@ func TestArchiveOnlyGrantFailureBodyHidesLabels(t *testing.T) {
 				permissions = append(permissions, "message.read")
 				incomingSenders = map[int64][]string{source.ID: {"codes@example.test"}}
 			}
-			token, err := owner.IssueAgentToken(t.Context(), caller, permissions, []int64{source.ID}, nil, incomingSenders, time.Time{})
+			token, err := owner.IssueAgentToken(t.Context(), caller, permissions, []int64{source.ID}, nil, incomingSenders, time.Time{}, false)
 			requirementsForTest.NoError(err)
 			client, err := daemonclient.New(daemonclient.Config{URL: serverURL, AgentToken: token.Secret, AllowInsecure: true})
 			requirementsForTest.NoError(err)
@@ -492,7 +492,7 @@ func TestArchivePreviewAuthorizesResolvedSourceDuringMerge(t *testing.T) {
 	st, source, id, adapter, serverURL, owner, _ := newArchiveDaemon(t)
 	destination, err := st.GetOrCreateSource("gmail", "destination@example.test")
 	requirementsForTest.NoError(err)
-	token, err := owner.IssueAgentToken(t.Context(), "source-bound preview", []string{"message.archive"}, []int64{source.ID}, nil, map[int64][]string{source.ID: {"codes@example.test"}}, time.Time{})
+	token, err := owner.IssueAgentToken(t.Context(), "source-bound preview", []string{"message.archive"}, []int64{source.ID}, nil, map[int64][]string{source.ID: {"codes@example.test"}}, time.Time{}, false)
 	requirementsForTest.NoError(err)
 	client, err := daemonclient.New(daemonclient.Config{URL: serverURL, AgentToken: token.Secret, AllowInsecure: true})
 	requirementsForTest.NoError(err)

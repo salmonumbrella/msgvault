@@ -19,6 +19,7 @@ func (c *Client) IssueAgentToken(
 	sourceIDs []int64,
 	senderSelections, incomingSenders map[int64][]string,
 	expires time.Time,
+	persist bool,
 ) (*generated.AgentTokenIssueResponse, error) {
 	encodedIncomingSenders := make(map[string][]string, len(incomingSenders))
 	for sourceID, values := range incomingSenders {
@@ -37,6 +38,7 @@ func (c *Client) IssueAgentToken(
 			Body: &generated.IssueAgentTokenBody{
 				Label: label, Permissions: permissions, SourceIds: sourceIDs,
 				ExpiresAt:        expiresAt,
+				Persist:          optionalBool(persist),
 				SenderSelections: encodedSelections,
 				IncomingSenders:  encodedIncomingSenders,
 			},

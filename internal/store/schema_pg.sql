@@ -2359,6 +2359,16 @@ CREATE TABLE IF NOT EXISTS saved_views (
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS agent_grants (
+    id            TEXT PRIMARY KEY NOT NULL,
+    label         TEXT NOT NULL,
+    secret_sha256 TEXT NOT NULL,
+    permissions   JSONB NOT NULL,
+    sources       JSONB NOT NULL,
+    created_at    TIMESTAMPTZ NOT NULL,
+    expires_at    TIMESTAMPTZ
+);
+
 -- Confirmed per-account "me" identities used by sent-message detection
 -- in dedup. Identity is account-scoped: an address confirmed for one
 -- source does not imply it is "me" in any other source.

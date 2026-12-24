@@ -255,6 +255,7 @@ type AgentTokenIssueRequest struct {
 	IncomingSenders  map[string][]string `json:"incoming_senders,omitempty"`
 	Label            string              `json:"label" validate:"required"`
 	Permissions      []string            `json:"permissions" validate:"required"`
+	Persist          *bool               `json:"persist,omitempty"`
 	SenderSelections map[string][]string `json:"sender_selections,omitempty"`
 	SourceIds        []int64             `json:"source_ids" validate:"required"`
 }
@@ -270,6 +271,7 @@ type AgentTokenIssueResponse struct {
 	ID          string                 `json:"id" validate:"required"`
 	Label       string                 `json:"label" validate:"required"`
 	Permissions []string               `json:"permissions" validate:"required"`
+	Persisted   bool                   `json:"persisted"`
 	Secret      string                 `json:"secret" validate:"required"`
 	Sources     []AgentTokenSourceView `json:"sources" validate:"required"`
 }
@@ -350,6 +352,7 @@ type AgentTokenView struct {
 	ID          string                 `json:"id" validate:"required"`
 	Label       string                 `json:"label" validate:"required"`
 	Permissions []string               `json:"permissions" validate:"required"`
+	Persisted   bool                   `json:"persisted"`
 	Sources     []AgentTokenSourceView `json:"sources" validate:"required"`
 }
 

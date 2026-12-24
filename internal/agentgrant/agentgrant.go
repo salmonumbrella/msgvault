@@ -1,6 +1,7 @@
 package agentgrant
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -53,15 +54,16 @@ func KnownPermission(s string) (Permission, bool) {
 
 // SourceRef matches Type and Identifier across re-adds; ID is diagnostic only.
 type SourceRef struct {
-	ID         int64
-	Type       string
-	Identifier string
-	SenderKeys []string
+	ID         int64    `json:"id"`
+	Type       string   `json:"type"`
+	Identifier string   `json:"identifier"`
+	SenderKeys []string `json:"sender_keys"`
 	// IncomingSenderKeys limits incoming From envelopes; empty permits all senders.
-	IncomingSenderKeys []string
+	IncomingSenderKeys []string `json:"incoming_senders"`
 }
 
 type Grant struct {
+	Persisted   bool
 	ID          string
 	Label       string
 	Permissions []Permission
@@ -106,6 +108,7 @@ func (g Grant) AllowsSender(p Permission, src SourceRef, senderKey string) bool 
 
 func cloneGrant(g Grant) Grant {
 	clone := Grant{
+		Persisted:   g.Persisted,
 		ID:          g.ID,
 		Label:       g.Label,
 		Permissions: append([]Permission(nil), g.Permissions...),
@@ -128,22 +131,64 @@ func cloneGrant(g Grant) Grant {
 const secretBytes = 32
 const secretPrefix = "mva1_"
 
-type entry struct {
-	digest [32]byte
-	grant  Grant
+type Store interface {
+	SaveAgentGrant(ctx context.Context, row Record) error
+	ListAgentGrants(ctx context.Context) ([]Record, error)
+	DeleteAgentGrant(ctx context.Context, id string) error
+}
+
+type Record struct {
+	Grant
+
+	Digest [32]byte
 }
 
 type Registry struct {
+	store   Store
 	mu      sync.Mutex
-	entries map[string]entry // keyed by grant ID
+	entries map[string]Record // keyed by grant ID
 }
 
 func NewRegistry() *Registry {
-	return &Registry{entries: make(map[string]entry)}
+	return &Registry{entries: make(map[string]Record)}
+}
+
+// Load attaches the archive before serving requests. Keep it attached even on
+// failure so the owner can revoke an unreadable grant by ID.
+func (r *Registry) Load(ctx context.Context, store Store) error {
+	r.store = store
+	rows, err := store.ListAgentGrants(ctx)
+	live := make(map[string]Record, len(rows))
+	for _, row := range rows {
+		if !row.ExpiresAt.IsZero() && !time.Now().Before(row.ExpiresAt) {
+			err = errors.Join(err, store.DeleteAgentGrant(ctx, row.ID))
+			continue
+		}
+		live[row.ID] = row
+	}
+	r.entries = live
+	return err
+}
+
+var ErrPersist = errors.New("cannot save agent grant")
+
+func (r *Registry) IssuePersisted(ctx context.Context, label string, perms []Permission, sources []SourceRef, expires time.Time) (string, string, Grant, error) {
+	// SQLite cannot round-trip a five-digit UTC year.
+	if expires.UTC().Year() > 9999 {
+		return "", "", Grant{}, errors.New("agentgrant: saved expiry must be before year 10000 UTC")
+	}
+	if r.store == nil {
+		return "", "", Grant{}, ErrPersist
+	}
+	return r.issue(label, perms, sources, expires, func(row Record) error { return r.store.SaveAgentGrant(ctx, row) })
 }
 
 // Issue creates a grant; a zero expiry keeps it valid until revoked or restart.
 func (r *Registry) Issue(label string, perms []Permission, sources []SourceRef, expires time.Time) (id, secret string, g Grant, err error) {
+	return r.issue(label, perms, sources, expires, nil)
+}
+
+func (r *Registry) issue(label string, perms []Permission, sources []SourceRef, expires time.Time, save func(Record) error) (id, secret string, g Grant, err error) {
 	if !expires.IsZero() && !expires.After(time.Now()) {
 		return "", "", Grant{}, errors.New("agentgrant: expiry must be in the future")
 	}
@@ -209,8 +254,15 @@ func (r *Registry) Issue(label string, perms []Permission, sources []SourceRef, 
 		ExpiresAt:   expires,
 	}
 
+	g.Persisted = save != nil
+	row := Record{Grant: cloneGrant(g), Digest: digest}
+	if save != nil {
+		if err := save(row); err != nil {
+			return "", "", Grant{}, fmt.Errorf("%w: %w", ErrPersist, err)
+		}
+	}
 	r.mu.Lock()
-	r.entries[id] = entry{digest: digest, grant: cloneGrant(g)}
+	r.entries[id] = row
 	r.mu.Unlock()
 
 	return id, secretPlain, cloneGrant(g), nil
@@ -223,8 +275,8 @@ func (r *Registry) Lookup(secret string) (Grant, bool) {
 	defer r.mu.Unlock()
 
 	for _, e := range r.entries {
-		if subtle.ConstantTimeCompare(digest[:], e.digest[:]) == 1 && (e.grant.ExpiresAt.IsZero() || time.Now().Before(e.grant.ExpiresAt)) {
-			return cloneGrant(e.grant), true
+		if subtle.ConstantTimeCompare(digest[:], e.Digest[:]) == 1 && (e.ExpiresAt.IsZero() || time.Now().Before(e.ExpiresAt)) {
+			return cloneGrant(e.Grant), true
 		}
 	}
 	return Grant{}, false
@@ -236,21 +288,26 @@ func (r *Registry) List() []Grant {
 	defer r.mu.Unlock()
 	var out []Grant
 	for _, e := range r.entries {
-		out = append(out, cloneGrant(e.grant))
+		out = append(out, cloneGrant(e.Grant))
 	}
 	return out
 }
 
-func (r *Registry) Revoke(id string) bool {
+func (r *Registry) Revoke(ctx context.Context, id string) error {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	_, ok := r.entries[id]
+	row, ok := r.entries[id]
 	delete(r.entries, id)
-	return ok
+	r.mu.Unlock()
+	// Retry failed deletes even after the in-memory entry is gone.
+	if r.store != nil && (!ok || row.Persisted) {
+		// Finish revocation after a disconnect so a restart cannot restore access.
+		return r.store.DeleteAgentGrant(context.WithoutCancel(ctx), id)
+	}
+	return nil
 }
 
 func (r *Registry) Close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.entries = make(map[string]entry)
+	r.entries = make(map[string]Record)
 }

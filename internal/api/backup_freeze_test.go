@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/msgvault/internal/apiprotocol"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/query"
+	"go.kenn.io/msgvault/internal/testutil"
 )
 
 // newBackupFreezeTestServer returns a server wired with a real serial
@@ -1121,4 +1122,30 @@ func TestBackupFreezeCheckpointsRealSQLiteWALWhenAPIReadBlocksCheckpoint(t *test
 	var errResp ErrorResponse
 	require.NoError(json.Unmarshal(queryResp.Body.Bytes(), &errResp))
 	assert.Equal("query_canceled", errResp.Error)
+}
+
+func TestBackupFreezeAgentTokens(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		st := testutil.NewTestStore(t)
+		srv, _ := agentTokenGateServer(t, st)
+		saved := issueGateToken(t, srv, true)
+		resume, err := srv.backupReads.pause(t.Context(), backupFreezeReadGraceTimeout, srv.clockNow, srv.logger)
+		require.NoError(t, err)
+		defer resume()
+
+		done := make(chan *httptest.ResponseRecorder, 1)
+		go func() { done <- gateTokenRequest(t, srv, http.MethodDelete, "/"+saved.ID, "") }()
+		synctest.Wait()
+		_, ok := srv.agentGrants.Lookup(saved.Secret)
+		assert.False(t, ok)
+		temp := issueGateToken(t, srv, false)
+		assert.Equal(t, http.StatusNoContent, gateTokenRequest(t, srv, http.MethodDelete, "/"+temp.ID, "").Code)
+		assert.Equal(t, http.StatusInternalServerError, gateTokenRequest(t, srv, http.MethodPost, "", gateTokenBody(true)).Code)
+		assert.Equal(t, http.StatusInternalServerError, (<-done).Code)
+		rows, err := st.ListAgentGrants(t.Context())
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, saved.ID, rows[0].ID)
+	})
 }

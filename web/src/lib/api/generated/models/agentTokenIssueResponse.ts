@@ -10,6 +10,7 @@ export interface AgentTokenIssueResponse {
   id: string;
   label: string;
   permissions: string[];
+  persisted: boolean;
   secret: string;
   sources: AgentTokenSourceView[];
   [key: string]: unknown;
