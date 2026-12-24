@@ -623,6 +623,19 @@ func TestEditedOldPromises(t *testing.T) {
 	edit(400*day, "2026-12-02") // Before SourceSince, despite a future deadline.
 	assert.Empty(s.listed(person))
 	assert.Equal([]int64{active}, s.run())
+
+	// UTC has advanced a day, but the deadline still lists west of UTC.
+	utc := now.Add(14 * time.Hour)
+	s.worker.Clock = func() time.Time { return utc }
+	due := utc.Add(-90 * day).Format(time.DateOnly)
+	boundary := edit(110*day, due)
+	s.model.due = &due
+	require.Equal([]int64{boundary}, s.run())
+	local := utc.In(time.FixedZone("UTC-7", -7*60*60))
+	result, err := loops.List(t.Context(), s.f.Store, loops.Options{PersonID: person}, local)
+	require.NoError(err)
+	require.Len(result.Commitments, 1)
+	assert.Equal(boundary, result.Commitments[0].MessageID)
 	assert.Empty(s.run())
 }
 

@@ -77,7 +77,7 @@ func (s *Store) commitmentRows(ctx context.Context, q CommitmentQuery) ([]Commit
 			marks, args = sortedIDPlaceholders(q.MessageIDs)
 			selected = `messages.id IN (` + marks + `)`
 		} else {
-			selected = "(" + selected + " OR mc.last_due_on > ?)"
+			selected = "(" + selected + " OR mc.last_due_on >= ?)"
 			args = append(args, s.dialect.TimestampParam(q.Since), q.Since.Format(time.DateOnly))
 		}
 		query = `SELECT messages.id, c.id, c.conversation_type, sources.source_type, '[]' FROM messages
