@@ -87,6 +87,7 @@ func TestListLoopsFilters(t *testing.T) {
 
 type deadlineLoopStore struct {
 	*store.Store
+
 	stalled atomic.Bool
 }
 

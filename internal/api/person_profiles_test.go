@@ -1007,6 +1007,7 @@ func mergeReadPerson(t *testing.T, st *store.Store, survivor, absorbed *store.Pe
 // Merge at the start of the list read so the interleaving is deterministic.
 type mergeDuringListStore struct {
 	*store.Store
+
 	merge func()
 }
 
