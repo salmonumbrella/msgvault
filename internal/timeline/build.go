@@ -699,7 +699,7 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 	var anchorEntry *Entry
 	var calendarAnchor *store.CalendarOccurrence
 	var anchorKind string
-	var anchorMsgID int64
+	var anchorMsgID, anchorConversationID int64
 	switch ref.kind {
 	case "msg":
 		msg, err := src.Store.GetTimelineMessageContext(ctx, ref.id)
@@ -717,7 +717,7 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 		}
 		anchorTime = msg.OccurredAt
 		anchorKind = "message"
-		anchorMsgID = msg.ID
+		anchorMsgID, anchorConversationID = msg.ID, msg.ConversationID
 		e := messageToEntry(msg, req.Scope, true)
 		anchorEntry = &e
 	case "conv":
@@ -746,7 +746,7 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 		}
 		anchorTime = msg.OccurredAt
 		anchorKind = "conversation"
-		anchorMsgID = msg.ID
+		anchorMsgID, anchorConversationID = msg.ID, msg.ConversationID
 		e := messageToEntry(msg, req.Scope, true)
 		anchorEntry = &e
 	case "evt":
@@ -784,6 +784,23 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 	case "date", "datetime":
 		anchorTime = ref.at
 		anchorKind = ref.kind
+	}
+	// The reference still positions the window when its row is filtered out.
+	if req.Conversation > 0 && anchorConversationID != req.Conversation {
+		anchorEntry, calendarAnchor = nil, nil
+	}
+	if req.With != "" && anchorEntry != nil {
+		id := anchorMsgID
+		if calendarAnchor != nil {
+			id = calendarAnchor.MessageID
+		}
+		members, err := src.Store.TimelineCalendarMembersContext(ctx, []store.CalendarOccurrence{{MessageID: id}}, target.PersonID, target.ParticipantID)
+		if err != nil {
+			return err
+		}
+		if !members[id] {
+			anchorEntry, calendarAnchor = nil, nil
+		}
 	}
 	if anchorTime.IsZero() {
 		anchorTime = now
@@ -873,14 +890,19 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 			if err != nil {
 				return err
 			}
-			appendCalendarWarnings(out, occPage.Unexpandable)
 			if req.With != "" {
-				members, err := src.Store.TimelineCalendarMembersContext(ctx, occPage.Occurrences, target.PersonID, target.ParticipantID)
+				probe := slices.Clone(occPage.Occurrences)
+				for _, u := range occPage.Unexpandable {
+					probe = append(probe, store.CalendarOccurrence{MessageID: u.MessageID})
+				}
+				members, err := src.Store.TimelineCalendarMembersContext(ctx, probe, target.PersonID, target.ParticipantID)
 				if err != nil {
 					return err
 				}
 				occPage.Occurrences = slices.DeleteFunc(occPage.Occurrences, func(occ store.CalendarOccurrence) bool { return !members[occ.MessageID] })
+				occPage.Unexpandable = slices.DeleteFunc(occPage.Unexpandable, func(u store.CalendarUnexpandable) bool { return !members[u.MessageID] })
 			}
+			appendCalendarWarnings(out, occPage.Unexpandable)
 			candidates := occPage.Occurrences
 			if calendarAnchor != nil {
 				candidates = append(candidates, *calendarAnchor)

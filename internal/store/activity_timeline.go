@@ -286,7 +286,7 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			b.FirstAt = firstAt.Time.UTC()
 			b.LastAt = lastAt.Time.UTC()
 			b.Key = fmt.Sprintf("burst:%d:%d:%s", b.SourceID, b.ConversationID, b.LocalDate)
-			if q.ByMessage || b.ConversationID == 0 {
+			if b.ConversationID == 0 {
 				b.Key = fmt.Sprintf("msg:%d", b.AnchorMessageID)
 			}
 			b.Counterparts = []TimelineCounterpart{}
