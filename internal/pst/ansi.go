@@ -214,11 +214,24 @@ func (f *File) loadANSIMessage(id pstlib.Identifier) (*pstlib.Message, error) {
 		return nil, fmt.Errorf("open message class: %w", err)
 	}
 	msg.Properties = &properties.Message{}
-	if err := pc.Populate(msg.Properties, descriptors); err != nil {
+	if err := withoutString8(*pc).Populate(msg.Properties, descriptors); err != nil {
 		return nil, fmt.Errorf("populate message: %w", err)
 	}
 	if err := hydrateString8(msg.Properties, pc, descriptors, cp); err != nil {
 		return nil, err
 	}
 	return msg, nil
+}
+
+// Populate reads String8 values in full but discards them. Leave them to
+// hydrateString8 and the size-limited HTML reader on the original context.
+func withoutString8(pc pstlib.PropertyContext) *pstlib.PropertyContext {
+	props := make([]pstlib.Property, 0, len(pc.Properties))
+	for _, p := range pc.Properties {
+		if p.Type != pstlib.PropertyTypeString8 {
+			props = append(props, p)
+		}
+	}
+	pc.Properties = props
+	return &pc
 }

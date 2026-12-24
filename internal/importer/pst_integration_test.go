@@ -439,7 +439,6 @@ func TestImportPst_32BitPST(t *testing.T) {
 }
 
 func TestImportPst_32BitMail(t *testing.T) {
-	st := openIntegrationStore(t)
 	data, err := os.ReadFile(filepath.Join(pstTestdataDir, "32-bit.pst"))
 	require.NoError(t, err)
 
@@ -471,6 +470,38 @@ func TestImportPst_32BitMail(t *testing.T) {
 	replace("Calendar", "\xc2\xf5\xee\xe4\xff\xf9\xe8\xe5") // Входящие
 	path := filepath.Join(t.TempDir(), "mail.pst")
 	require.NoError(t, os.WriteFile(path, data, 0600))
+	check32BitMail(t, path)
+
+	// Point the message’s String8 HTML at a missing local descriptor.
+	replace("\x13\x10\x1e\x00\x5f\x80\x00\x00", "\x13\x10\x1e\x00\x5f\xff\xff\x00")
+	require.NoError(t, os.WriteFile(path, data, 0600))
+	f, err := pstreader.Open(path)
+	require.NoError(t, err)
+	defer func() { _ = f.Close() }()
+	var found bool
+	err = f.WalkFolders(func(folder pstreader.FolderEntry, node *pstlib.Folder) error {
+		if folder.Name != "Входящие" {
+			return nil
+		}
+		found = true
+		it, err := f.GetMessageIterator(node)
+		require.NoError(t, err)
+		next := it.Next()
+		require.NoError(t, it.Err())
+		require.True(t, next)
+		entry, err := pstreader.ExtractMessage(it.Value(), folder.Name, 0)
+		require.ErrorContains(t, err, "html body")
+		require.NotNil(t, entry)
+		assert.Contains(t, entry.Subject, "д")
+		return nil
+	})
+	require.NoError(t, err)
+	require.True(t, found)
+}
+
+func check32BitMail(t *testing.T, path string) {
+	t.Helper()
+	st := openIntegrationStore(t)
 	skipped, err := ImportPst(t.Context(), openIntegrationStore(t), path, PstImportOptions{
 		Identifier: "user@example.com", SkipFolders: []string{"Входящие"},
 	})
