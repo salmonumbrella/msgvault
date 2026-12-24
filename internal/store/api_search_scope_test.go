@@ -330,7 +330,7 @@ func TestSearchMessagesQueryUnspacedScripts(t *testing.T) {
 }
 
 func TestSQLiteUnspacedScriptsUpgrade(t *testing.T) {
-	for _, version := range []string{"73", "74"} {
+	for _, version := range []string{"73", "75"} {
 		t.Run("from_"+version, func(t *testing.T) {
 			testSQLiteUnspacedScriptsUpgrade(t, version)
 		})
