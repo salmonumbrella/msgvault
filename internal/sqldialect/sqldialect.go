@@ -157,11 +157,19 @@ func segmentFTSText(s string, mapOffsets bool) (string, []int) {
 	var b strings.Builder
 	var offsets []int
 	start := 0
-	prev, letter := false, false
+	prev, letter, boundary := false, false, true
 	for i, r := range s {
+		// A migration retry can encounter rows already segmented by a sync.
+		if r == '\ufffe' {
+			prev, letter, boundary = false, false, true
+			continue
+		}
+		if letter && ftsMark(r-ftsMarkShift) {
+			continue
+		}
 		mark := ftsMark(r)
 		split := separateFTSRune(r)
-		if mark || ((prev || split) && (i > start || b.Len() > 0)) {
+		if mark || ((prev || split) && !boundary) {
 			b.WriteString(s[start:i])
 			if mapOffsets {
 				for j := start; j < i; j++ {
@@ -184,6 +192,7 @@ func segmentFTSText(s string, mapOffsets bool) (string, []int) {
 			}
 		}
 		if !mark {
+			boundary = false
 			prev, letter = split, split && unicode.IsLetter(r)
 		}
 	}

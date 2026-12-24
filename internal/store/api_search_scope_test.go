@@ -375,7 +375,14 @@ func testSQLiteUnspacedScriptsUpgrade(t *testing.T, version string) {
 	assert.Equal(t, body, raw)
 	_, err = st.DB().ExecContext(ctx, "DROP TRIGGER fail_segment_ledger")
 	require.NoError(t, err)
+	synced := f.CreateMessage("synced")
+	require.NoError(t, st.UpsertFTSContext(ctx, synced, "", "ที่", "", "", ""))
 	require.NoError(t, finish(ctx))
+	rows, _, err = st.SearchMessagesQuery(search.Parse("ที่"), 0, 10)
+	require.NoError(t, err)
+	if assert.Len(t, rows, 1) {
+		assert.Equal(t, synced, rows[0].ID)
+	}
 	var subject sql.NullString
 	require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT subject FROM messages_fts WHERE rowid = ?", plain).Scan(&subject))
 	assert.False(t, subject.Valid, "unchanged row was rewritten")

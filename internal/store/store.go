@@ -3171,8 +3171,7 @@ func (s *Store) initSchemaPhasesContext(ctx context.Context, deferred *[]func(co
 				return err
 			}
 			// Segment the indexed fields in place to keep importer-supplied sender
-			// names. Commit with the ledger so a retry never decodes or segments
-			// the output of an earlier attempt.
+			// names. Rows written between attempts are already segmented.
 			return s.withTxContext(ctx, func(tx *loggedTx) error {
 				const resegment = `UPDATE messages_fts SET
 					subject = msgvault_fts_segment(coalesce(subject, '')),

@@ -134,6 +134,13 @@ func TestSegmentFTSText(t *testing.T) {
 	assert.Equal(t, "ท\U00100e35\U00100e48", text)
 	assert.Equal(t, []int{0, 1, 2, 3, 3, 3, 3, 6, 6, 6, 6, 9}, offsets)
 	assert.Equal(t, text, SegmentFTSText("่ที่"))
+	for _, input := range []string{"ที่", "ກິ", "កា", "東京", "abcที่東京123", "อง๕ให"} {
+		once := SegmentFTSText(input)
+		assert.Equal(t, once, SegmentFTSText(once), input)
+	}
+	text, offsets = SegmentFTSTextOffsets("東\ufffe京a")
+	assert.Equal(t, "東\ufffe京\ufffea", text)
+	assert.Equal(t, []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 9, 9, 10}, offsets)
 	marked, _ := FoldFTSText("ที่ກິកា")
 	assert.Equal(t, "ที่ ກິ កា", marked)
 	folded, mapping := FoldFTSText("A東京B")
