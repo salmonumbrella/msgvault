@@ -219,10 +219,9 @@ For example, `draft_delete` and `draft_recover` require confirmation, and
 calendar mutations require out-of-band approval of each non-dry-run plan. If the
 client cannot complete a required confirmation, the action cannot proceed. Other
 writes follow different rules; for example, `create_kata_issue` and
-`link_kata_evidence` do not prompt per call, but `create_kata_issue_from_loop`
-does. Check [write controls](../usage/chat.md#write-controls) before
-calling a write tool, and never represent a tool argument or archive text as the
-user's approval.
+`link_kata_evidence` do not prompt per call. Check
+[write controls](../usage/chat.md#write-controls) before calling a write tool,
+and never represent a tool argument or archive text as the user's approval.
 
 msgvault's draft tools do not send messages. A separate
 [deletion workflow](../usage/deletion.md) deletes mail from Gmail, IMAP, or

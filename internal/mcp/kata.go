@@ -124,7 +124,7 @@ func kataDefinitions(docbankAvailable bool) []toolDefinition {
 	prepare := kataDefinition("prepare_kata_evidence", description, false, func(ctx context.Context, _ toolRequest, b KataBackend, in generated.KataEvidencePrepareRequest) (generated.KataEvidencePrepareResponse, error) {
 		return b.PrepareKataEvidence(ctx, in)
 	})
-	fileLoop := kataDefinition("create_kata_issue_from_loop", "File one open loop in the configured Kata project, quoting its message, or return its existing issue. The loop stays open. When check_incomplete is true, another issue may already cite the loop. Requires approval.", true, fileKataLoop)
+	fileLoop := kataDefinition("create_kata_issue_from_loop", "File one open loop in the configured Kata project, quoting its message, or return its existing issue. The loop stays open. When check_incomplete is true, another issue may already cite the message. Requires approval.", true, fileKataLoop)
 	fileLoop.availability = func(c catalogCapabilities) bool { return c.kataApproval }
 	return []toolDefinition{
 		prepare,

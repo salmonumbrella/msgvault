@@ -2476,7 +2476,7 @@ from that message. Agent tokens cannot use it.
 existing issue. Pass an item's `anchor_message_id` or a commitment's `id` as
 `loop_id`; there is no request body. The response has `issue`, `already_filed`
 (the issue existed before this request), and `check_incomplete` (msgvault
-couldn't check every Kata issue, so another may already cite the loop).
+couldn't check every Kata issue, so another may already cite the message).
 
 | Status | Error | When |
 |---|---|---|

@@ -6317,7 +6317,7 @@ components:
           description: The issue existed before this request
           type: boolean
         check_incomplete:
-          description: msgvault couldn't check every Kata issue, so another may already cite this loop
+          description: msgvault couldn't check every Kata issue, so another may already cite this message
           type: boolean
         issue:
           $ref: "#/components/schemas/KataIssueReceipt"

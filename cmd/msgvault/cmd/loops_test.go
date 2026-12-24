@@ -299,5 +299,5 @@ func TestLoopsFileIncompleteCheck(t *testing.T) {
 	cmd.SetArgs([]string{"file", "c12"})
 	require.NoError(t, cmd.ExecuteContext(configureRemoteDaemonForTest(t, daemon.URL)))
 	assert.Equal(t, "example#abcd\tPromised Alex: I'll send it.\n", stdout.String())
-	assert.Equal(t, "Warning: msgvault couldn't check every Kata issue. Another may already cite this loop.\n", stderr.String())
+	assert.Equal(t, "Warning: msgvault couldn't check every Kata issue. Another may already cite this message.\n", stderr.String())
 }

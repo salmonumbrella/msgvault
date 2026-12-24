@@ -421,7 +421,7 @@ The issue quotes the message. The loop stays open.`,
 					return loopActionError(id, err)
 				}
 				if result.CheckIncomplete {
-					if _, err := fmt.Fprintln(cmd.ErrOrStderr(), "Warning: msgvault couldn't check every Kata issue. Another may already cite this loop."); err != nil {
+					if _, err := fmt.Fprintln(cmd.ErrOrStderr(), "Warning: msgvault couldn't check every Kata issue. Another may already cite this message."); err != nil {
 						return fmt.Errorf("write loop filing warning: %w", err)
 					}
 				}

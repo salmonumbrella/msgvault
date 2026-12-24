@@ -17,7 +17,7 @@ import (
 type FileLoopResponse struct {
 	Issue           KataIssueReceipt `json:"issue"`
 	AlreadyFiled    bool             `json:"already_filed" doc:"The issue existed before this request"`
-	CheckIncomplete bool             `json:"check_incomplete" doc:"msgvault couldn't check every Kata issue, so another may already cite this loop"`
+	CheckIncomplete bool             `json:"check_incomplete" doc:"msgvault couldn't check every Kata issue, so another may already cite this message"`
 }
 
 func registerFileLoop(api huma.API) {

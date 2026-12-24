@@ -5971,7 +5971,7 @@ type FileLoopResponse struct {
 	// AlreadyFiled The issue existed before this request
 	AlreadyFiled bool `json:"already_filed"`
 
-	// CheckIncomplete msgvault couldn't check every Kata issue, so another may already cite this loop
+	// CheckIncomplete msgvault couldn't check every Kata issue, so another may already cite this message
 	CheckIncomplete bool             `json:"check_incomplete"`
 	Issue           KataIssueReceipt `json:"issue"`
 }

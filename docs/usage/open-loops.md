@@ -153,10 +153,10 @@ If the person is already saved, the issue also appears on their
 [`msgvault person agenda link`](../cli-reference.md#person-agenda).
 
 Run the command again to see the same issue, even after the issue is closed or
-the email moves to another folder. Once the loop is answered, use the ID you
-filed it under. If msgvault finds an issue filed another way that cites the
-message, or an earlier question in the same loop, it shows that issue instead of
-filing a new one. If it finds no match but can't
+the email moves to another folder. Any question in the loop works; once the loop
+is answered, use the ID you filed it under. If an issue filed another way cites
+the message you pass, msgvault shows it instead of filing a new one. If it finds
+no match but can't
 [check every issue](kata-issues.md#find-issues-that-already-cite-a-source), it
 files the loop and warns you.
 
