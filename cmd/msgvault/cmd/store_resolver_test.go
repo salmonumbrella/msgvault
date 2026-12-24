@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -540,11 +541,63 @@ func TestWaitForStartupCacheBuildOutcomeConsumesFatalResultAfterDaemonExit(t *te
 	assert.ErrorIs(statErr, os.ErrNotExist, "the parent must consume the one-shot result")
 }
 
+func TestOpenHTTPStoreRunningDaemonLogFlags(t *testing.T) {
+	dataDir := t.TempDir()
+	server, _ := statsHTTPDaemon(t)
+	writeStatsHTTPDaemonRuntime(t, dataDir, server)
+	const remoteWarning = "msgvault: the running daemon keeps the log settings it started with. To change them, set [log] in the config file on the daemon's host and restart the daemon there.\n"
+	health := func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]string{
+			"status": "ok", "api_schema_version": api.APISchemaVersion,
+		}))
+	}
+	for _, tt := range []struct {
+		kind     HTTPStoreKind
+		name     string
+		logFile  string
+		logLevel string
+		want     string
+	}{
+		{HTTPStoreLocalDaemon, "debug file", "debug.log", "debug", "log flags reach a daemon only when a command starts it"},
+		{HTTPStoreConfiguredRemote, "debug file", "debug.log", "debug", remoteWarning},
+		{HTTPStoreConfiguredRemote, "defaults", "", "", ""},
+		{HTTPStoreAgentDelegated, "debug file", "debug.log", "debug", remoteWarning},
+	} {
+		t.Run(string(tt.kind)+"/"+tt.name, func(t *testing.T) {
+			var ctx context.Context
+			switch tt.kind {
+			case HTTPStoreLocalDaemon:
+				ctx = testInvocationContext(t.Context(), lifecycleTestConfig(dataDir), invocationOptions{})
+			case HTTPStoreConfiguredRemote:
+				_, ctx = remoteSchemaStub(t, health)
+			case HTTPStoreAgentDelegated:
+				_, ctx = agentDelegatedSchemaStub(t, `{"auth_mode":"delegated"}`, health)
+			}
+			opts := &invocationFromContext(ctx).options
+			opts.logFile, opts.logLevel = tt.logFile, tt.logLevel
+			stderr := captureStderrDuring(t, func() {
+				st, info, err := OpenHTTPStore(ctx)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = st.Close() })
+				assert.Equal(t, tt.kind, info.Kind)
+				assert.False(t, info.StartedLocalDaemon)
+			})
+			if tt.kind == HTTPStoreLocalDaemon {
+				assert.Contains(t, stderr, tt.want)
+				assert.Contains(t, stderr, daemonRestartCommand(ctx))
+			} else {
+				assert.Equal(t, tt.want, stderr)
+			}
+		})
+	}
+}
+
 func TestOpenHTTPStoreReportsLocalDaemonStartupToStderr(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	dataDir := t.TempDir()
-	testCtx := withStoreResolverConfig(t, lifecycleTestConfig(dataDir))
+	testCtx := testInvocationContext(t.Context(), lifecycleTestConfig(dataDir), invocationOptions{logLevel: "debug"})
 	waitCh := make(chan error)
 	stubStartServeBackgroundProcess(t, func(*config.Config, backgroundServeStartOptions) (*backgroundServeProcess, error) {
 		return &backgroundServeProcess{
@@ -575,6 +628,7 @@ func TestOpenHTTPStoreReportsLocalDaemonStartupToStderr(t *testing.T) {
 	require.NoError(err, "OpenHTTPStore")
 	t.Cleanup(func() { _ = st.Close() })
 
+	assert.NotContains(stderr, "log flags")
 	assert.Contains(stderr, "Starting local msgvault daemon")
 	assert.Contains(stderr, "pid 4242")
 	assert.Contains(stderr, "Logs: /tmp/msgvault-serve.log")

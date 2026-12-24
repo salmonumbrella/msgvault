@@ -247,7 +247,24 @@ func newLocalDaemonClient(ctx context.Context, cfg *config.Config, rt *DaemonRun
 	return st, nil
 }
 
+// openHTTPStoreWithStartupCacheIntent opens the selected store and, when its
+// daemon was already running, warns that log flags don't reach that daemon.
 func openHTTPStoreWithStartupCacheIntent(
+	ctx context.Context,
+	intent startupCacheBuildIntent,
+) (*daemonclient.Client, HTTPStoreInfo, error) {
+	st, info, err := openSelectedHTTPStore(ctx, intent)
+	switch {
+	case err != nil || info.StartedLocalDaemon:
+	case info.Kind == HTTPStoreLocalDaemon:
+		warnRunningDaemonLogFlags(ctx, os.Stderr)
+	case len(appendLoggingArgs(nil, optionsFromContext(ctx))) > 0:
+		_, _ = fmt.Fprintln(os.Stderr, "msgvault: the running daemon keeps the log settings it started with. To change them, set [log] in the config file on the daemon's host and restart the daemon there.")
+	}
+	return st, info, err
+}
+
+func openSelectedHTTPStore(
 	ctx context.Context,
 	intent startupCacheBuildIntent,
 ) (*daemonclient.Client, HTTPStoreInfo, error) {

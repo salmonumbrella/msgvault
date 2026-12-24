@@ -695,6 +695,12 @@ func reportRetainedDaemonVersion(ctx context.Context, w io.Writer, rt *DaemonRun
 	return false
 }
 
+func warnRunningDaemonLogFlags(ctx context.Context, w io.Writer) {
+	if len(appendLoggingArgs(nil, optionsFromContext(ctx))) > 0 {
+		_, _ = fmt.Fprintf(w, "msgvault: log flags reach a daemon only when a command starts it. To change a running daemon's logging, set [log] in your config file and restart the daemon with `%s`, or through its supervisor if it has one.\n", daemonRestartCommand(ctx))
+	}
+}
+
 func daemonRestartCommand(ctx context.Context) string {
 	options := optionsFromContext(ctx)
 	args := invocationGlobalArgs(invocationOptions{cfgFile: options.cfgFile, homeDir: options.homeDir})

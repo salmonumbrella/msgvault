@@ -357,6 +357,7 @@ func daemonLifetimeLine(rt *DaemonRuntime) string {
 }
 
 func reportReusableDaemon(cmd *cobra.Command, rt *DaemonRuntime) {
+	warnRunningDaemonLogFlags(cmd.Context(), cmd.ErrOrStderr())
 	reportedVersion := reportRetainedDaemonVersion(cmd.Context(), cmd.ErrOrStderr(), rt)
 	_, _ = fmt.Fprint(cmd.OutOrStdout(), daemonRunningLine("already running", rt, rt.Record.PID))
 	if !reportedVersion && rt.Record.Metadata[runtimePersistent] != runtimeBackgroundValue && rt.Record.Metadata[runtimeBackground] == runtimeBackgroundValue {
@@ -1128,6 +1129,10 @@ func invocationGlobalArgs(o invocationOptions) []string {
 	if o.homeDir != "" {
 		args = append(args, "--home", o.homeDir)
 	}
+	return appendLoggingArgs(args, o)
+}
+
+func appendLoggingArgs(args []string, o invocationOptions) []string {
 	if o.verbose {
 		args = append(args, "--verbose")
 	}

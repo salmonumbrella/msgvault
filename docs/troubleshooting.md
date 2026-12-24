@@ -357,14 +357,25 @@ and follow the `Retry-After` header.
 
 ## Use logs for troubleshooting
 
-To capture detailed diagnostics, enable file logging in your `config.toml`:
+To capture detailed diagnostics, turn on debug logging in your `config.toml`:
 
 ```toml
 [log]
 enabled = true
+level = "debug"
+# sql_slow_ms = 50  # also log queries slower than 50 ms
+# sql_trace = true  # also log every SQL query (verbose)
 ```
 
-Then reproduce the issue. Each run gets a unique correlation ID (`run_id`) so you can isolate its log lines:
+Run `msgvault daemon restart` to apply the change, or restart the daemon through its supervisor if it has one. For a remote daemon, do both steps on its host. Log flags such as `--log-level` and `--log-sql` don't change a daemon that is already running.
+
+Then reproduce the issue. A sync or import prints its own log lines to the terminal, so save them to a file:
+
+```bash
+msgvault sync 2> debug.log
+```
+
+Each run gets a unique correlation ID (`run_id`) so you can isolate its log lines:
 
 ```bash
 # View today's log
@@ -381,22 +392,6 @@ msgvault logs --level error
 ```
 
 `msgvault logs` reads from the selected daemon. If `[remote].url` is configured, it shows the remote daemon's logs; otherwise it starts or contacts the local daemon.
-
-For one-off debugging without changing config, pass `--log-file`:
-
-```bash
-msgvault sync --log-file /tmp/debug.log --log-level debug
-```
-
-To trace slow SQL queries, lower the threshold or enable full SQL tracing:
-
-```bash
-# Log queries slower than 50ms
-msgvault tui --log-sql-slow-ms 50
-
-# Log every SQL query (verbose)
-msgvault tui --log-sql
-```
 
 Log files are stored in `<data_dir>/logs/` by default. Run `msgvault logs --path` to print the selected daemon's directory. See [Configuration: Log](/docs/configuration/#log) for all options.
 
