@@ -785,6 +785,11 @@ To remove an entry, pass its ordinal from `person attributes list 7`:
 msgvault person attributes clear 7 standing_instructions --ordinal 1
 ```
 
+If the archive already had a custom `standing_instructions` field, these
+commands use that field. For the system field, use the slug shown beside
+`Standing instructions (system)` in
+`msgvault attribute-definition list --object-type person`.
+
 An entry is a preference, not permission. It never allows a send, a recipient,
 or an address; delivery policies decide those. Sweeps and external enrichment
 never write this field.
