@@ -65,7 +65,8 @@ func parseObservations(output jsontext.Value, sources []CommitmentSource) ([]Com
 	return reads, nil
 }
 
-// MatchesObservations checks that a duplicate still contains the exact saved words.
+// MatchesObservations reports whether the author's own text contains every saved
+// quote exactly.
 func (source CommitmentSource) MatchesObservations(saved []Observation) bool {
 	for _, o := range saved {
 		citation, ok := source.cite(o.Quote)

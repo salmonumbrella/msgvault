@@ -322,8 +322,10 @@ It reads each message once, and again only if its text changes.
 
 - Every statement is an exact quote from the person's message. The model judges
   whether it is about them, and can be wrong.
-- Forwards an app doesn't mark, such as WhatsApp's, and pasted text can be saved
-  as the person's own words.
+- Some text by others can be saved as the person's own words: pasted text,
+  Telegram block quotes, and forwards an app doesn't mark, such as WhatsApp's.
+  So can Slack messages shared without a comment and synced before this release,
+  until `msgvault sync-slack --full` fetches them again.
 - The model also decides what is sensitive, such as health or money. The list
   hides those statements unless you pass `--include-sensitive`. It can miss some.
 - A person's older messages are read back 365 days by default, within the
