@@ -2,9 +2,11 @@ package mcp
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"go.kenn.io/msgvault/internal/api"
+	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
 
@@ -39,6 +41,9 @@ func (h *handlers) findWhoKnows(ctx context.Context, req toolRequest) (*toolResu
 	}
 	response, err := h.whoKnows.FindWhoKnows(ctx, query)
 	if err != nil {
+		if apiErr, ok := errors.AsType[*daemonclient.APIError](err); ok && apiErr.Code == "" {
+			err = daemonclient.SafeMCPError(err)
+		}
 		return toolErrorResult(err.Error()), nil
 	}
 	return jsonResult(response.JSON200)
