@@ -87,10 +87,12 @@ These messages neither start nor answer a loop:
   `Precedence: auto_reply`.
 - Mailing-list and bulk mail, calendar invitations, and mail from no-reply
   addresses.
-- Mail filed as spam or junk. This covers any folder or label named `Spam`,
-  `[Gmail]/Spam`, `Junk`, `Junk Email`, or `Junk E-mail`, in capitals or not,
-  including one you made yourself. A junk folder with another name counts after
-  the account's next sync if Microsoft 365 or your IMAP server marks it as junk.
+- Mail filed as spam or junk. This covers Gmail's own Spam and, in other accounts
+  and imported files, any folder or label named `Spam`, `[Gmail]/Spam`, `Junk`,
+  `Junk Email`, or `Junk E-mail`, in capitals or not. A label you made yourself in
+  a synced Gmail account doesn't count, whatever its name. A junk folder with
+  another name counts after the account's next sync if Microsoft 365 or your IMAP
+  server marks it as junk.
 - A message with no text of its own and no file, such as a reply that only
   quotes yours.
 - Drafts.
