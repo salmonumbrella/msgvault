@@ -31,7 +31,12 @@ func LexicalMessageWhere(alias string, includeCold bool) string {
 	if !includeCold {
 		return full
 	}
-	return "(" + full + " OR EXISTS (SELECT 1 FROM conversation_policy policy_cold WHERE policy_cold.conversation_id=" + alias + ".conversation_id AND policy_cold.effective_tier='cold'))"
+	return "(" + full + " OR " + ColdMessageWhere(alias) + ")"
+}
+
+// ColdMessageWhere identifies retained cold messages for lexical search.
+func ColdMessageWhere(alias string) string {
+	return "EXISTS (SELECT 1 FROM conversation_policy policy_cold WHERE policy_cold.conversation_id=" + alias + ".conversation_id AND policy_cold.effective_tier='cold')"
 }
 
 // sqliteLexicalMessageWhere builds the set of excluded conversations once per query.

@@ -19,26 +19,6 @@ import (
 	"go.kenn.io/msgvault/internal/sqliteutil"
 )
 
-// participantDisplaySQL formats a participant joined as `p` (with the
-// optional per-recipient `mr.display_name` row) into one display string
-// the way the query-backed engines do: "Name <addr>" when both name
-// and addr are present, otherwise the bare email/phone, otherwise the
-// bare name. The store-backed API used to read only p.email_address,
-// which dropped phone-only and identifier-only participants (synctech
-// SMS/MMS, etc.). Standard SQL (CASE + ||) — works on SQLite and PG.
-func participantNameValueSQL(value string) string {
-	return `CASE WHEN ` + FullParticipantNameWhere("p.id", value) +
-		` THEN NULLIF(TRIM(` + value + `), '') END`
-}
-
-// Service IDs are display fallbacks, not observed names.
-var participantIdentifierSQL = identityindex.ParticipantIdentifierExpr("p", "")
-
-func participantContactValueSQL(kind ContactAddressKind, value string) string {
-	return `CASE WHEN ` + FullParticipantValueWhere("p.id", "'"+string(kind)+"'", value) +
-		` THEN NULLIF(` + value + `, '') END`
-}
-
 const participantSenderJoinsSQL = `LEFT JOIN message_recipients mr ON mr.id = (
 			SELECT mr2.id FROM message_recipients mr2
 			WHERE mr2.message_id = m.id AND mr2.recipient_type = 'from'
@@ -48,32 +28,58 @@ const participantSenderJoinsSQL = `LEFT JOIN message_recipients mr ON mr.id = (
 
 // participantSenderAddressSQL keeps a relayed author's envelope address and
 // otherwise uses the participant's eligible email.
-var participantSenderAddressSQL = `COALESCE(CASE WHEN mr.is_relayed THEN NULLIF(mr.email_address, '') END, ` +
-	participantContactValueSQL(ContactAddressEmail, "p.email_address") + `)`
+func participantSenderAddressSQL(email string) string {
+	return `COALESCE(CASE WHEN mr.is_relayed THEN NULLIF(mr.email_address, '') END, ` + email + `)`
+}
 
-var participantDisplaySQL = func() string {
-	name := `COALESCE(` + participantNameValueSQL("mr.display_name") + `,` +
-		participantNameValueSQL("p.display_name") + `)`
-	address := `COALESCE(` + participantSenderAddressSQL + `,` +
-		participantContactValueSQL(ContactAddressPhone, "p.phone_number") + `)`
+func participantSenderColumns(eligible search.SenderEligibility) (display, senderEmail, senderName, summary string) {
+	value := func(column, kind string) string {
+		expr := column
+		if kind == "name" {
+			expr = "TRIM(" + column + ")"
+		}
+		return "CASE WHEN " + eligible("p", column, kind) + " THEN NULLIF(" + expr + ", '') END"
+	}
+	identifier := identityindex.ParticipantIdentifierExpr("p", "")
+	name := "COALESCE(" + value("mr.display_name", "name") + "," + value("p.display_name", "name") + ")"
+	email := participantSenderAddressSQL(value("p.email_address", "email"))
+	phone := value("p.phone_number", "phone")
+	address := "COALESCE(" + email + "," + phone + ")"
 	// Evaluate the eligibility checks once; repeating them makes PostgreSQL compile thousands of query functions.
-	return `(WITH display_values AS MATERIALIZED (SELECT ` + name + ` AS name, ` + address + ` AS address)
+	display = `(WITH display_values AS MATERIALIZED (SELECT ` + name + ` AS name, ` + address + ` AS address)
 		SELECT COALESCE(CASE
 			WHEN NULLIF(TRIM(name), '') IS NOT NULL AND NULLIF(address, '') IS NOT NULL
 			THEN name || ' <' || address || '>'
-			ELSE COALESCE(NULLIF(address, ''), NULLIF(TRIM(name), ''), ` + participantIdentifierSQL + `, '')
+			ELSE COALESCE(NULLIF(address, ''), NULLIF(TRIM(name), ''), ` + identifier + `, '')
 		END, '') FROM display_values)`
-}()
+	senderEmail = "COALESCE(" + email + ", '')"
+	senderName = "COALESCE(" + name + ", " + identifier + ", '')"
+	summary = display + ` as from_display,
+			` + senderEmail + ` as from_email,
+			` + senderName + ` as from_name,
+			COALESCE(` + phone + `, '') as from_phone`
+	return display, senderEmail, senderName, summary
+}
 
-var (
-	participantSenderEmailSQL   = `COALESCE(` + participantSenderAddressSQL + `, '')`
-	participantSenderNameSQL    = `COALESCE(NULLIF(TRIM(COALESCE(` + participantNameValueSQL("mr.display_name") + `,` + participantNameValueSQL("p.display_name") + `)), ''), ` + participantIdentifierSQL + `, '')`
-	participantSenderPhoneSQL   = `COALESCE(` + participantContactValueSQL(ContactAddressPhone, "p.phone_number") + `, '')`
-	participantSummarySenderSQL = participantDisplaySQL + ` as from_display,
-			` + participantSenderEmailSQL + ` as from_email,
-			` + participantSenderNameSQL + ` as from_name,
-			` + participantSenderPhoneSQL + ` as from_phone`
-)
+var participantDisplaySQL, participantSenderEmailSQL, participantSenderNameSQL, participantSummarySenderSQL = participantSenderColumns(SenderEligibility)
+var _, _, _, lexicalSummarySenderSQL = participantSenderColumns(lexicalSenderEligibility)
+
+// lexicalSenderEligibility permits cold-only values on the cold message itself.
+// A full message can share the same participant without supporting those values.
+func lexicalSenderEligibility(participant, value, kind string) string {
+	return "(" + ColdMessageWhere("m") + " OR " + SenderEligibility(participant, value, kind) + ")"
+}
+
+// LexicalSenderMatching keeps indexed sender lookups independent of the
+// outer message. Only cold messages may match without full-room evidence.
+func LexicalSenderMatching(address string, lower func(string) string, index search.SenderIndex, includeCold bool) (string, []any) {
+	matching, args := search.SenderMatching(address, lower, "messages", "message_recipients", "participants", index, SenderEligibility)
+	if !includeCold {
+		return matching, args
+	}
+	cold, coldArgs := search.SenderMatching(address, lower, "messages", "message_recipients", "participants", index, nil)
+	return matching + " UNION SELECT cm.id FROM messages cm WHERE cm.id IN (" + cold + ") AND " + ColdMessageWhere("cm"), append(args, coldArgs...)
+}
 
 // APIMessage represents a message for API responses.
 type APIMessage struct {
@@ -635,16 +641,17 @@ const MaxExploreCandidateMessageIDs = 10_000
 const messageSearchDateOrder = "COALESCE(m.sent_at, m.received_at, m.internal_date) DESC NULLS LAST, m.id DESC"
 
 type messageSearchSQL struct {
-	operators  []searchOperator
-	conditions []string
-	join       string
-	where      string
-	orderBy    string
-	rank       string
-	args       []any
-	orderArgs  []any
-	fts        bool
-	indexHint  string
+	includeCold bool
+	operators   []searchOperator
+	conditions  []string
+	join        string
+	where       string
+	orderBy     string
+	rank        string
+	args        []any
+	orderArgs   []any
+	fts         bool
+	indexHint   string
 }
 
 // buildMessageSearchSQL keeps candidate-only and full-message searches on the
@@ -684,6 +691,7 @@ func (s *Store) buildMessageSearchSQLMode(ctx context.Context, q *search.Query, 
 
 func (s *Store) buildMessageSearchSQLWithVisibilityMode(ctx context.Context, q *search.Query, ftsAvailable bool, visibility string, rowIDs bool) messageSearchSQL {
 	plan := s.buildMessageSearchCriteria(q, ftsAvailable, rowIDs)
+	plan.includeCold = q.IncludeCold
 	s.preferOperatorLookups(ctx, &plan)
 	// The policy condition binds no arguments; keep it after the operator
 	// conditions so each condition stays aligned with its arguments.
@@ -924,9 +932,16 @@ func (s *Store) buildMessageSearchCriteria(q *search.Query, ftsAvailable, rowIDs
 	// Operators come last so a condition before them identifies a search
 	// already narrowed by another filter.
 	var operators []searchOperator
+	senderLookup := func(address string) (string, string, []any) {
+		eligible := SenderEligibility
+		if q.IncludeCold {
+			eligible = lexicalSenderEligibility
+		}
+		return search.SenderLookup(address, s.dialect.UnicodeLowerExpression, "messages", "message_recipients", "participants", "m", eligible)
+	}
 	for _, address := range q.FromAddrs {
-		condition, matching, senderArgs := search.SenderLookup(address, s.dialect.UnicodeLowerExpression, "messages", "message_recipients", "participants", "m", SenderEligibility)
-		if !rowIDs {
+		condition, matching, senderArgs := senderLookup(address)
+		if !rowIDs && !q.IncludeCold {
 			operators = append(operators, searchOperator{condition: len(conditions), matching: matching, args: senderArgs})
 		}
 		conditions = append(conditions, condition)
@@ -1079,7 +1094,7 @@ func (s *Store) buildMessageSearchCriteria(q *search.Query, ftsAvailable, rowIDs
 		args = append(args, q.Exclude.BeforeDate.UTC())
 	}
 	for _, address := range q.Exclude.FromAddrs {
-		condition, _, senderArgs := search.SenderLookup(address, s.dialect.UnicodeLowerExpression, "messages", "message_recipients", "participants", "m", SenderEligibility)
+		condition, _, senderArgs := senderLookup(address)
 		conditions = append(conditions, "NOT ("+condition+")")
 		args = append(args, senderArgs...)
 	}
@@ -1187,6 +1202,10 @@ func (s *Store) preferOperatorLookups(ctx context.Context, plan *messageSearchSQ
 }
 
 func messageSearchPageSQL(plan messageSearchSQL, offset, limit int) (string, []any) {
+	senderSQL := participantSummarySenderSQL
+	if plan.includeCold {
+		senderSQL = lexicalSummarySenderSQL
+	}
 	rankColumn := ""
 	innerOrder := plan.orderBy
 	outerOrder := messageSearchDateOrder
@@ -1226,7 +1245,7 @@ func messageSearchPageSQL(plan messageSearchSQL, offset, limit int) (string, []a
 		LEFT JOIN participants p ON p.id = COALESCE(m.sender_id, mr.participant_id)
 		LEFT JOIN conversations c ON c.id = m.conversation_id
 		ORDER BY %s
-	`, participantSummarySenderSQL, rankColumn, plan.indexHint, plan.join, plan.where, innerOrder, outerOrder)
+	`, senderSQL, rankColumn, plan.indexHint, plan.join, plan.where, innerOrder, outerOrder)
 
 	// Bind rank in the SELECT list before WHERE; ORDER BY reuses its alias.
 	args := make([]any, 0, len(plan.args)+len(plan.orderArgs)+2)

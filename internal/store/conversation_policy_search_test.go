@@ -106,6 +106,11 @@ func TestConversationPolicySearchDefaultAndIncludeCold(t *testing.T) {
 		requirements.NoError(s.UpsertMessageBody(ids[tier], sql.NullString{String: "bodyneedle", Valid: true}, sql.NullString{}))
 		requirements.NoError(s.UpsertFTS(ids[tier], "needle", "bodyneedle", "", "", ""))
 	}
+	sender, err := s.EnsureParticipant("bob@example.test", "Robert", "example.test")
+	requirements.NoError(err)
+	for _, tier := range []string{"full", "cold"} {
+		requirements.NoError(s.ReplaceMessageRecipientsContext(t.Context(), ids[tier], "from", []int64{sender}, []string{""}))
+	}
 	emailSource, err := s.GetOrCreateSource("gmail", "synthetic:email")
 	requirements.NoError(err)
 	emailRoom, err := s.EnsureConversation(t.Context(), emailSource.ID, "email", "Email")
@@ -144,6 +149,10 @@ func TestConversationPolicySearchDefaultAndIncludeCold(t *testing.T) {
 		query string
 		want  []int64
 	}{
+		{"from:bob@example.test include:cold", []int64{ids["cold"]}},
+		{"bodyneedle from:Robert include:cold", []int64{ids["cold"]}},
+		{"from:@example.test | from:nobody include:cold", []int64{ids["cold"]}},
+		{"bodyneedle -from:bob@example.test include:cold", []int64{ids["full"], ids["email"]}},
 		{"subject:needle", []int64{ids["full"], ids["email"]}},
 		{"bodyneedle", []int64{ids["full"], ids["email"]}},
 		{"bodyneedle include:cold", []int64{ids["full"], ids["cold"], ids["email"]}},
@@ -163,6 +172,15 @@ func TestConversationPolicySearchDefaultAndIncludeCold(t *testing.T) {
 			requirements.NoError(err)
 			assertions.Len(messages, len(tc.want))
 			assertions.Equal(count, total)
+			for _, message := range messages {
+				if message.ID == ids["cold"] {
+					assertions.Equal("Robert <bob@example.test>", message.From)
+					assertions.Equal("Robert", message.FromName)
+					assertions.Equal("bob@example.test", message.FromEmail)
+				} else {
+					assertions.Empty(message.FromEmail)
+				}
+			}
 		})
 	}
 }

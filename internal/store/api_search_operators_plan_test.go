@@ -77,6 +77,11 @@ func TestSearchOperatorsLookupPlan(t *testing.T) {
 		plan := s.buildMessageSearchSQL(t.Context(), search.Parse(op+":"+value), true)
 		checks.NotContains(plan.where, "m.id IN (SELECT", op)
 	}
+	for _, input := range []string{"needle from:rare", "needle -from:rare"} {
+		plan := s.buildMessageSearchSQL(t.Context(), search.Parse(input+" include:cold"), true)
+		explained := explainPlan(t, s, "SELECT COUNT(*) FROM messages m "+plan.join+" WHERE "+plan.where, plan.args...)
+		checks.NotRegexp(`SCAN (mr2|p2)\b`, explained, input)
+	}
 	for _, input := range []string{"to:fanout", "label:fanout"} {
 		t.Run(input, func(t *testing.T) {
 			plan := s.buildMessageSearchSQL(t.Context(), search.Parse(input), true)

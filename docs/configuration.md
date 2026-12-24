@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: Configuration
 description: Configuration file reference, environment variables, and file locations.
 ---
@@ -844,6 +844,8 @@ participant-count rules as media policy. Newer `main` builds enforce two tiers:
 
 Cold text is never deleted. Message and conversation detail requests still read
 it, and lexical search finds it with `--include-cold` or `include:cold`.
+These searches also match senders in cold rooms with `from:` and show them in
+the results.
 Include-cold never makes cold text eligible for embedding or semantic search.
 `stub` and `skip` settings are rejected until retention and purge support ships.
 
