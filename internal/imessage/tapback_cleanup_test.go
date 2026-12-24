@@ -42,26 +42,6 @@ func legacyTapbackWithOtherChat(t *testing.T) (*evidenceFixture, *ImportSummary)
 	return f, summary
 }
 
-func TestTapbackCleanupRawHandle(t *testing.T) {
-	f := newTapbackFixture(t)
-	ctx := t.Context()
-	_, err := f.chat.ExecContext(ctx, `UPDATE handle SET id='ExampleAlerts';
- INSERT INTO message(guid,date,text) VALUES('heart',700000001,'Loved photo');
- UPDATE message SET service='RCS'`)
-	require.NoError(t, err)
-	c := f.client(t)
-	f.importChat(t, c)
-	_, err = f.chat.ExecContext(ctx, `UPDATE message SET associated_message_guid='p:0/target',associated_message_type=2000 WHERE ROWID=2`)
-	require.NoError(t, err)
-	preview, err := c.CleanTapbacks(ctx, f.st, f.srcID, true)
-	require.NoError(t, err)
-	require.Len(t, preview.MessageIDs, 1)
-	result, err := c.CleanTapbacks(ctx, f.st, f.srcID, false)
-	require.NoError(t, err)
-	assert.Equal(t, preview.MessageIDs, result.MessageIDs)
-	assert.Equal(t, 1, result.UpdatedTargets)
-}
-
 func TestTapbackCleanupArchiveReads(t *testing.T) {
 	testutil.SkipIfPostgres(t, "counts SQLite raw payload reads with a temporary view")
 	ctx := t.Context()
@@ -275,9 +255,6 @@ func TestTapbackCleanup(t *testing.T) {
 	again, err := c.CleanTapbacks(ctx, f.st, f.srcID, false)
 	require.NoError(t, err)
 	assert.Empty(t, again.MessageIDs)
-	n, err = f.st.UndoDedup(ctx, batch)
-	require.ErrorContains(t, err, "msgvault import imessage --clean-tapbacks --undo "+batch)
-	assert.Zero(t, n)
 	for _, bad := range []string{"dedup-other", batch + "x", "tapbacks-"} {
 		_, err := f.st.UndoTapbacks(ctx, bad)
 		require.Error(t, err)
@@ -297,6 +274,29 @@ func TestTapbackCleanup(t *testing.T) {
 		check(2, "Loved photo")
 	}
 	f.assertTapbacks(t, tapbackResult{"peer@example.test", "love"})
+}
+
+func TestTapbackCleanupWithoutOriginalOwner(t *testing.T) {
+	ctx := t.Context()
+	f := newTapbackFixture(t)
+	_, err := f.chat.ExecContext(ctx, `INSERT INTO message(guid,date,text,is_from_me) VALUES('heart',700000001,'Loved photo',1)`)
+	require.NoError(t, err)
+	const owner = "owner@example.test"
+	c := f.client(t, WithOwnerHandle(owner))
+	f.importChat(t, c)
+	_, err = f.st.EnsureParticipantContext(ctx, defaultOwnerEmail, "Me", "")
+	require.NoError(t, err)
+	_, err = f.chat.ExecContext(ctx, `UPDATE message SET associated_message_guid='target',associated_message_type=2000 WHERE ROWID=2`)
+	require.NoError(t, err)
+	f.importChat(t, c)
+	f.assertTapbacks(t, tapbackResult{owner, "love"})
+
+	result, err := f.client(t).CleanTapbacks(ctx, f.st, f.srcID, false)
+	require.NoError(t, err)
+	assert.Empty(t, result.MessageIDs)
+	assert.Zero(t, result.UpdatedTargets)
+	assert.Equal(t, "sender mismatch", result.Outcomes[2])
+	f.assertTapbacks(t, tapbackResult{owner, "love"})
 }
 
 func TestTapbackCleanupHistory(t *testing.T) {

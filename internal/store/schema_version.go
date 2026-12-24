@@ -14,8 +14,7 @@ import (
 // Runtime-only consumers require an exact match and never run migrations.
 // TestSchemaVersionContract catches most missed bumps. API, cache and optional
 // vector backend versions are independent.
-// Version 75 excludes older writers that purge reversible tapback batches.
-const SchemaVersion = 75
+const SchemaVersion = 74
 
 // SchemaVersionContext reads the stored completion marker without migrating.
 // A missing marker identifies a legacy archive and returns zero.

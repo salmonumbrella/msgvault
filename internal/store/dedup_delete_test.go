@@ -9,7 +9,6 @@ import (
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
@@ -366,33 +365,13 @@ func TestDeleteDedupedPreservesTapbacks(t *testing.T) {
 			s := f.Store
 			keep := newRFC822Message(t, f, "keep", "duplicate")
 			drop := newRFC822Message(t, f, "drop", "duplicate")
-			src, err := s.GetOrCreateSource("apple_messages", "fixture")
-			require.NoError(t, err)
-			conv, err := s.EnsureConversation(ctx, src.ID, "chat", "Chat")
-			require.NoError(t, err)
-			legacy, err := s.UpsertMessage(&store.Message{
-				ConversationID: conv, SourceID: src.ID, SourceMessageID: "2", MessageType: "imessage",
-				HasAttachments: true, AttachmentCount: 1,
-				RFC822MessageID: sql.NullString{String: "duplicate", Valid: true},
-			})
-			require.NoError(t, err)
+			legacy := f.NewMessage().Create(t, s)
 			const batch = "tapbacks-20261219-123456-deadbeef"
-			const path = "fixture/sticker.png"
-			require.NoError(t, s.UpsertAttachment(ctx, legacy, "sticker.png", "image/png", path, "fixture", 100))
-			_, err = s.MergeDuplicates(ctx, keep, []int64{drop}, "dedup-test")
+			_, err := s.MergeDuplicates(ctx, keep, []int64{drop}, "dedup-test")
 			require.NoError(t, err)
-			n, err := s.HideTapbacks(ctx, src.ID, []int64{legacy}, batch)
+			n, err := s.HideTapbacks(ctx, f.Source.ID, []int64{legacy}, batch)
 			require.NoError(t, err)
 			require.Equal(t, int64(1), n)
-			// A matching ID must not prompt dedup undo during source removal.
-			require.NoError(t, s.CheckSourceRemovalAllowedContext(ctx, f.Source.ID))
-			checkSticker := func() {
-				t.Helper()
-				var got string
-				require.NoError(t, s.DB().QueryRowContext(ctx, s.Rebind("SELECT storage_path FROM attachments WHERE message_id = ?"), legacy).Scan(&got))
-				assert.Equal(t, path, got)
-			}
-			checkSticker()
 			if mode == "batch" {
 				ids := []string{batch, "dedup-test"}
 				stats, total, err := s.CountDedupedBatchesContext(ctx, ids)
@@ -417,7 +396,33 @@ func TestDeleteDedupedPreservesTapbacks(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, int64(1), n)
 			assertDedupDeleted(t, s, legacy, false)
-			checkSticker()
 		})
 	}
+}
+
+func TestTapbackCleanupUndoOneBatch(t *testing.T) {
+	ctx := t.Context()
+	f := storetest.New(t)
+	s := f.Store
+	first := f.NewMessage().Create(t, s)
+	second := f.NewMessage().Create(t, s)
+	const original = `{"other":{"value":42},"tags":["one","two"]}`
+	require.NoError(t, s.SetMessageMetadataContext(ctx, first, sql.NullString{String: original, Valid: true}))
+	const batch = "tapbacks-20261219-123456-deadbeef"
+	for id, marker := range map[int64]string{first: batch, second: "tapbacks-20261219-123456-12345678"} {
+		n, err := s.HideTapbacks(ctx, f.Source.ID, []int64{id}, marker)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), n)
+	}
+	meta, err := s.GetMessageMetadataContext(ctx, first)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"other":{"value":42},"tags":["one","two"],"tapback_cleanup_batch":"`+batch+`"}`, meta.String)
+	n, err := s.UndoTapbacks(ctx, batch)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), n)
+	assertDedupDeleted(t, s, first, false)
+	assertDedupDeleted(t, s, second, true)
+	meta, err = s.GetMessageMetadataContext(ctx, first)
+	require.NoError(t, err)
+	assert.JSONEq(t, original, meta.String)
 }

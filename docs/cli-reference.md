@@ -3376,15 +3376,18 @@ cursor matches and no visible standalone reaction shares a ROWID with a
 reaction in `chat.db`. A missing event GUID is reported as a reason to keep
 the message.
 
-Omit filters, limits, contact and
-attachment options. Preview and apply skip missing or unverifiable messages.
+If you used `--me` for the import, supply the same handle with `--me` or in
+the configuration. Without it, your reactions stay visible when the archived
+sender differs from the default “Me” participant.
+
+Omit filters, limits, contact and attachment options. Preview and apply skip
+missing or unverifiable messages.
 Reactions with attachments, such as stickers with images, stay visible.
 An unmatched removal skips that sender’s entire history on that target,
 even a later add. Other senders remain eligible.
 
 Apply keeps bodies, raw data and attachments. The printed undo command restores
 visibility and counts without `chat.db` and keeps target reactions.
-`deduplicate --undo` rejects cleanup batches.
 
 If apply stops after saving reactions, fix the error and rerun it.
 Apply and undo refresh analytics unless you pass `--no-build-cache`.
@@ -5731,8 +5734,6 @@ visible. Undo restores visibility;
 ## delete-deduped
 
 Permanently delete dedup-hidden messages from the selected msgvault archive.
-Both `--batch` and `--all-hidden` exclude messages hidden by
-`msgvault import imessage --clean-tapbacks` from counts and deletion.
 
 ```bash
 msgvault delete-deduped --batch <batch-id>

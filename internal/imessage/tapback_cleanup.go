@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
-	"strings"
 
 	"go.kenn.io/msgvault/internal/store"
 )
@@ -130,12 +129,8 @@ func (c *Client) resolveCleanupSenders(ctx context.Context, s *store.Store, grou
 			}
 			pid, ok := participants[handle]
 			if !ok {
-				phone, email, name := resolveHandle(handle)
-				if name = strings.TrimSpace(name); name != "" && msg.IsFromMe == 0 {
-					pid, _, err = s.ParticipantByIdentifierContext(ctx, "imessage", name)
-				} else {
-					pid, err = lookupParticipant(ctx, s, phone, email)
-				}
+				phone, email, _ := resolveHandle(handle)
+				pid, err = lookupParticipant(ctx, s, phone, email)
 				if err != nil {
 					return err
 				}
@@ -178,7 +173,7 @@ func (p *tapbackCleanup) resolve(msg messageRow) (string, int64, error) {
 }
 
 // Only replay senders with a visible, verified standalone message.
-func (p *tapbackCleanup) candidates(events []messageRow) ([]messageRow, map[int64]string) {
+func (p *tapbackCleanup) candidates(events []messageRow, ownerHandle string) ([]messageRow, map[int64]string) {
 	invalid := map[int64]string{}
 	selected := map[int64]bool{}
 	for _, msg := range events {
@@ -192,7 +187,7 @@ func (p *tapbackCleanup) candidates(events []messageRow) ([]messageRow, map[int6
 			continue
 		}
 		matches := item.SenderID.Valid && item.SenderID.Int64 == pid
-		if msg.IsFromMe != 0 {
+		if msg.IsFromMe != 0 && ownerHandle != "" {
 			matches = item.SourceIsFromMe.Valid && item.SourceIsFromMe.Bool
 		}
 		if pid == 0 || !matches {

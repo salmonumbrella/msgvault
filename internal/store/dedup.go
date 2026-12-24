@@ -9,8 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"hash"
-	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -788,27 +786,6 @@ func (s *Store) StreamMessageRawContext(ctx context.Context, messageIDs []int64,
 // reversed — those changes are additive enrichment that leaves
 // survivors strictly better off.
 func (s *Store) UndoDedup(ctx context.Context, batchID string) (int64, error) {
-	if strings.HasPrefix(batchID, "tapbacks-") {
-		return 0, fmt.Errorf("restore tapback messages and counts with msgvault import imessage --clean-tapbacks --undo %s", batchID)
-	}
-	count, err := s.restoreHiddenBatch(ctx, batchID)
-	if err != nil {
-		return 0, fmt.Errorf("undo dedup: %w", err)
-	}
-	return count, nil
-}
-
-// UndoTapbacks follows the exact batch even if the source was merged.
-func (s *Store) UndoTapbacks(ctx context.Context, batch string) (int64, error) {
-	if !tapbackBatch.MatchString(batch) {
-		return 0, errors.New("invalid tapback cleanup batch")
-	}
-	return s.restoreHiddenBatch(ctx, batch)
-}
-
-const batchConversations = "id IN (SELECT conversation_id FROM messages WHERE delete_batch_id = ?)"
-
-func (s *Store) restoreHiddenBatch(ctx context.Context, batchID string) (int64, error) {
 	var count int64
 	err := s.withTxContext(ctx, func(tx *loggedTx) error {
 		result, err := tx.ExecContext(ctx, `UPDATE messages SET deleted_at=NULL WHERE delete_batch_id=?`, batchID)
@@ -822,7 +799,7 @@ func (s *Store) restoreHiddenBatch(ctx context.Context, batchID string) (int64, 
 		if count == 0 {
 			return nil
 		}
-		if err := s.recomputeConversationStatsWith(boundQuerier{ctx: ctx, q: tx}, batchConversations, batchID); err != nil {
+		if err := s.recomputeConversationStatsWith(boundQuerier{ctx: ctx, q: tx}, "id IN (SELECT conversation_id FROM messages WHERE delete_batch_id = ?)", batchID); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE messages SET delete_batch_id=NULL WHERE delete_batch_id=?`, batchID); err != nil {
@@ -831,15 +808,10 @@ func (s *Store) restoreHiddenBatch(ctx context.Context, batchID string) (int64, 
 		return s.journalDedupChange(ctx, tx, count)
 	})
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("undo dedup: %w", err)
 	}
 	return count, nil
 }
-
-// Tapback cleanup shares the soft-delete markers, but its messages must
-// remain recoverable. Use the same scope for planning, preservation and purge.
-const dedupPurgeWhere = `deleted_at IS NOT NULL AND delete_batch_id IS NOT NULL AND delete_batch_id NOT LIKE 'tapbacks-%'`
-const dedupBatchPurgeWhere = dedupPurgeWhere + ` AND delete_batch_id = ?`
 
 // DeleteDedupedBatch permanently deletes all hidden rows associated with a
 // dedup batch. Only deletes rows where deleted_at IS NOT NULL AND
@@ -886,10 +858,13 @@ func (s *Store) DeleteDedupedBatchesContext(
 			return err
 		}
 		for _, batchID := range batchIDs {
-			if err := s.preservePurgedMeetingDecisions(ctx, tx, dedupBatchPurgeWhere, batchID); err != nil {
+			if err := s.preservePurgedMeetingDecisions(ctx, tx, `delete_batch_id = ? AND deleted_at IS NOT NULL`, batchID); err != nil {
 				return err
 			}
-			result, err := tx.ExecContext(ctx, "DELETE FROM messages WHERE "+dedupBatchPurgeWhere, batchID)
+			result, err := tx.ExecContext(ctx, `
+				DELETE FROM messages
+				WHERE delete_batch_id = ? AND deleted_at IS NOT NULL
+			`, batchID)
 			if err != nil {
 				return fmt.Errorf("delete dedup batch %q: %w", batchID, err)
 			}
@@ -925,7 +900,7 @@ func (s *Store) CountDedupedBatchesContext(
 		}
 		var count int64
 		err := s.db.QueryRowContext(ctx,
-			s.Rebind("SELECT COUNT(*) FROM messages WHERE "+dedupBatchPurgeWhere),
+			s.Rebind("SELECT COUNT(*) FROM messages WHERE delete_batch_id = ? AND deleted_at IS NOT NULL"),
 			id,
 		).Scan(&count)
 		if err != nil {
@@ -946,12 +921,12 @@ func (s *Store) CountAllDedupedContext(
 	ctx context.Context,
 ) (total int64, distinctBatches int64, err error) {
 	if err := s.db.QueryRowContext(ctx,
-		s.Rebind("SELECT COUNT(*) FROM messages WHERE "+dedupPurgeWhere),
+		s.Rebind("SELECT COUNT(*) FROM messages WHERE deleted_at IS NOT NULL AND delete_batch_id IS NOT NULL"),
 	).Scan(&total); err != nil {
 		return 0, 0, fmt.Errorf("count hidden messages: %w", err)
 	}
 	if err := s.db.QueryRowContext(ctx,
-		s.Rebind("SELECT COUNT(DISTINCT delete_batch_id) FROM messages WHERE "+dedupPurgeWhere),
+		s.Rebind("SELECT COUNT(DISTINCT delete_batch_id) FROM messages WHERE deleted_at IS NOT NULL AND delete_batch_id IS NOT NULL"),
 	).Scan(&distinctBatches); err != nil {
 		return 0, 0, fmt.Errorf("count distinct batches: %w", err)
 	}
@@ -961,6 +936,14 @@ func (s *Store) CountAllDedupedContext(
 // DeleteAllDeduped permanently deletes every dedup-hidden row regardless of
 // batch. Returns the number of rows deleted and the number of distinct
 // batches affected.
+//
+// The delete is gated on the positive marker `delete_batch_id IS NOT NULL`
+// in addition to `deleted_at IS NOT NULL` so that the contract is "permanently
+// remove rows the dedup pipeline soft-hid." If a future feature ever adds
+// another soft-delete semantics that writes deleted_at without a batch ID
+// (e.g. a "trash" view, a per-message user hide), this command will leave
+// those rows alone — they are not dedup-hidden and have no business being
+// purged by the local dedup hard-delete rung.
 //
 // This is irreversible. Caller is responsible for backups.
 // Attachments cascade-delete from the metadata row; on-disk blobs are
@@ -985,16 +968,18 @@ func (s *Store) DeleteAllDedupedContext(
 		if err := tx.QueryRowContext(ctx, `
 			SELECT COUNT(DISTINCT delete_batch_id)
 			FROM messages
-			WHERE `+dedupPurgeWhere).Scan(&distinctBatches); err != nil {
+			WHERE deleted_at IS NOT NULL AND delete_batch_id IS NOT NULL
+		`).Scan(&distinctBatches); err != nil {
 			return fmt.Errorf("delete all dedup-hidden: count batches: %w", err)
 		}
-		if err := s.preservePurgedMeetingDecisions(ctx, tx, dedupPurgeWhere); err != nil {
+		if err := s.preservePurgedMeetingDecisions(ctx, tx, `deleted_at IS NOT NULL AND delete_batch_id IS NOT NULL`); err != nil {
 			return err
 		}
 
 		result, err := tx.ExecContext(ctx, `
 			DELETE FROM messages
-			WHERE `+dedupPurgeWhere)
+			WHERE deleted_at IS NOT NULL AND delete_batch_id IS NOT NULL
+		`)
 		if err != nil {
 			return fmt.Errorf("delete all dedup-hidden: delete: %w", err)
 		}
@@ -1356,41 +1341,6 @@ func deriveRFC822MessageID(rawData []byte, compression sql.NullString) (string, 
 	return normalizedID, normalizedID != ""
 }
 
-var tapbackBatch = regexp.MustCompile(`^tapbacks-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}$`)
-
-// HideTapbacks marks only still-visible messages from the verified source.
-func (s *Store) HideTapbacks(ctx context.Context, sourceID int64, ids []int64, batch string) (int64, error) {
-	if !tapbackBatch.MatchString(batch) {
-		return 0, errors.New("invalid tapback cleanup batch")
-	}
-	var count int64
-	err := s.withTxContext(ctx, func(tx *loggedTx) error {
-		for chunk := range slices.Chunk(ids, 500) {
-			result, err := tx.ExecContext(ctx, `UPDATE messages SET deleted_at=CURRENT_TIMESTAMP, delete_batch_id=?
- WHERE source_id=? AND deleted_at IS NULL AND id IN (`+sqlPlaceholders(len(chunk))+`)`, append([]any{batch, sourceID}, int64sToAny(chunk)...)...)
-			if err != nil {
-				return err
-			}
-			n, err := result.RowsAffected()
-			if err != nil {
-				return err
-			}
-			count += n
-		}
-		if count == 0 {
-			return nil
-		}
-		if err := s.recomputeConversationStatsWith(boundQuerier{ctx: ctx, q: tx}, batchConversations, batch); err != nil {
-			return err
-		}
-		return s.journalDedupChange(ctx, tx, count)
-	})
-	if err != nil {
-		return 0, err
-	}
-	return count, nil
-}
-
 func (s *Store) hiddenDuplicateBatches(ctx context.Context, q accountIdentityQuerier, sourceID int64) ([]string, error) {
 	canonical := s.dialect.RFC822CanonicalIDExpr
 	key := canonical("h.rfc822_message_id")
@@ -1398,7 +1348,7 @@ func (s *Store) hiddenDuplicateBatches(ctx context.Context, q accountIdentityQue
 			AND h.rfc822_message_id <> '' AND ` + canonical("m.rfc822_message_id") + ` = ` + key + `
 			AND ` + LiveMessagesWhere("m", false) + `)
 		FROM messages h
-		WHERE h.source_id <> ? AND ` + dedupPurgeWhere
+		WHERE h.source_id <> ? AND h.deleted_at IS NOT NULL AND h.delete_batch_id IS NOT NULL`
 	rows, err := q.QueryContext(ctx, s.Rebind(query), sourceID, sourceID)
 	if err != nil {
 		return nil, err
