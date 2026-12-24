@@ -50,17 +50,6 @@ side:
 - If it has two `after:` or `newer_than:` filters, keep only the later date.
 - Leave filters that start with `-`, such as `-before:`, unchanged.
 
-For example, to split `from:a@example.com before:2023-01-01 | from:b@example.com`
-at 2024-01-01, keep the earlier `before:2023-01-01` in both parts:
-
-```bash
-msgvault stage-delete 'from:a@example.com before:2023-01-01 | from:b@example.com before:2024-01-01' --dry-run
-msgvault stage-delete 'from:a@example.com before:2023-01-01 after:2024-01-01 | from:b@example.com after:2024-01-01' --dry-run
-```
-
-In the second part, the first side matches nothing because its messages are all
-in the first part.
-
 CLI query staging uses the same search language as `msgvault search` and matches active messages only. If a query hits items that this staging path cannot delete, such as chats, meetings, or mail from IMAP or file imports, msgvault reports and skips them. The remaining targets must belong to one source. When several accounts match, narrow the query with `--source-id`:
 
 ```bash
@@ -78,7 +67,7 @@ msgvault stage-delete --ids 123,456,789 --dry-run
 msgvault stage-delete --ids 123,456,789
 ```
 
-`--ids` accepts positive internal message IDs, not Gmail provider IDs, and cannot be combined with a query or `--source-id`. Missing, source-deleted, and unsupported targets are skipped and reported. Staging by explicit ID works without a ready analytical or full-text cache.
+`--ids` accepts positive internal message IDs, not Gmail provider IDs, and cannot be combined with a query or `--source-id`. Missing, source-deleted, and unsupported targets are skipped and reported. Staging by explicit ID works without a ready analytical or full-text cache, while query staging waits for a complete search index.
 
 Both CLI staging paths resolve Gmail and Microsoft Graph mail targets. Graph mail accounts are the ones added with `add-o365 --graph`. Creating a manifest never executes it.
 

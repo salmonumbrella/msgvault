@@ -7146,20 +7146,10 @@ side:
 - If it has two `after:` or `newer_than:` filters, keep only the later date.
 - Leave filters that start with `-`, such as `-before:`, unchanged.
 
-For example, to split `from:a@example.com before:2023-01-01 | from:b@example.com`
-at 2024-01-01, keep the earlier `before:2023-01-01` in both parts:
-
-```bash
-msgvault stage-delete 'from:a@example.com before:2023-01-01 | from:b@example.com before:2024-01-01' --dry-run
-msgvault stage-delete 'from:a@example.com before:2023-01-01 after:2024-01-01 | from:b@example.com after:2024-01-01' --dry-run
-```
-
-In the second part, the first side matches nothing because its messages are all
-in the first part.
-
-Query staging requires a ready analytical cache. Searches with text terms
-also require a complete full-text index. Filters such as `from:` and `subject:`
-work while the daemon checks or rebuilds the index. Like deletion staging
+In query mode, staging refuses to run while the daemon is verifying or
+rebuilding its full-text search index, or while the analytical cache is
+unavailable, because an incomplete index could silently miss matching messages;
+both resolve in the background, and you can retry once they finish. Like deletion staging
 in the TUI and Web UI, query mode also resolves against the committed analytical
 snapshot, so messages synced after the last cache build do not appear until the
 daemon refreshes the cache (which happens automatically after each sync). Run
