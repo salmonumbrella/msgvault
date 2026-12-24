@@ -405,7 +405,8 @@ func (r Resolver) scoreEvidence(
 }
 
 // Snapshot statement times before filtering so a later move back does not
-// revive evidence from before the intervening move.
+// revive evidence from before the intervening move. Undated messages use
+// archive time for both timestamps, which cannot establish statement order.
 func (r Resolver) supersedeOlderStatements(input ResolutionInput, candidates []resolverCandidate, current string) bool {
 	type statement struct {
 		value, claim string
@@ -435,9 +436,9 @@ func (r Resolver) supersedeOlderStatements(input ResolutionInput, candidates []r
 			latest = endings
 		}
 		for j := range c.supportedEvidence {
-			e := &c.supportedEvidence[j]
-			if e.Input.Directness == DirectSelf && e.Input.EventTime.After(latest[key].at) {
-				latest[key] = statement{key, c.claim.ClaimKey, e.Input.EventTime}
+			e := &c.supportedEvidence[j].Input
+			if e.Directness == DirectSelf && !e.EventTime.Equal(e.RecordedTime) && e.EventTime.After(latest[key].at) {
+				latest[key] = statement{key, c.claim.ClaimKey, e.EventTime}
 			}
 		}
 	}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/peoplesweep"
 	"go.kenn.io/msgvault/internal/personfacts"
 )
 
@@ -2100,7 +2101,7 @@ func TestPersonFactTextFieldTypeSelectsResolverVersion(t *testing.T) {
 func locationStatement(personID int64, target personfacts.TargetDescriptor, value, ref string, at time.Time) personfacts.ProposedClaim {
 	claim := personFactProjectionClaim(personID, target, value, ref)
 	e := briefApplyEvidence(personID, "message:"+ref)
-	e.EventTime, e.RecordedTime = at, at
+	e.EventTime, e.RecordedTime = at.Add(-time.Minute), at
 	claim.Evidence[0] = e
 	return claim
 }
@@ -2195,5 +2196,48 @@ func TestPersonFactFinishedTrip(t *testing.T) {
 				check("recheck", after, "Lisbon", trip)
 			}
 		})
+	}
+}
+
+func TestPersonFactUndatedMessageCannotReplaceLocation(t *testing.T) {
+	st, personID, _ := newPersonFactProjectionStore(t)
+	target := projectionTargetBySlug(t, st, AttributeSlugLocation)
+	source, err := st.GetOrCreateSource("slack", "locations")
+	require.NoError(t, err)
+	conv, err := st.EnsureConversationWithType(source.ID, "locations", "direct_chat", "Locations")
+	require.NoError(t, err)
+	sender, err := st.EnsureParticipant("alice@example.com", "Alice", "example.com")
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		city string
+		sent sql.NullTime
+	}{
+		{"Porto", sql.NullTime{Time: now.Add(-24 * time.Hour), Valid: true}},
+		{"Madrid", sql.NullTime{}},
+		{"Lisbon", sql.NullTime{Time: now.Add(-48 * time.Hour), Valid: true}},
+	} {
+		id, err := st.UpsertMessage(&Message{
+			SourceID: source.ID, SourceMessageID: tc.city, ConversationID: conv, MessageType: "chat",
+			SenderID: sql.NullInt64{Int64: sender, Valid: true}, SentAt: tc.sent,
+			Subject: sql.NullString{String: "I live in " + tc.city, Valid: true},
+		})
+		require.NoError(t, err)
+		items, _, err := st.hydratePersonSweepMessageSet(t.Context(), personID, peoplesweep.SourceConversationText, []int64{id}, 0)
+		require.NoError(t, err)
+		require.Len(t, items, 1)
+		claim := personFactProjectionClaim(personID, target, fmt.Sprintf("%q", tc.city), tc.city)
+		claim.Evidence[0], err = peoplesweep.PersonFactEvidenceInput(items[0])
+		require.NoError(t, err)
+		require.Equal(t, personfacts.DirectSelf, items[0].Directness)
+		require.Equal(t, !tc.sent.Valid, items[0].EventTime.Equal(items[0].RecordedTime))
+		input := personFactProjectionInput(personID, tc.city, []personfacts.ProposedClaim{claim}, nil)
+		input.ResolvedAt = items[0].RecordedTime
+		_, err = st.ApplyPersonFactGenerationContext(t.Context(), input, &stubBriefAligner{})
+		require.NoError(t, err)
+		active, err := st.ListPersonAttributeValuesContext(t.Context(), personID, PersonAttributeQuery{DefinitionSlug: AttributeSlugLocation})
+		require.NoError(t, err)
+		require.Len(t, active, 1)
+		assert.Equal(t, "Porto", *active[0].Value.Text)
 	}
 }

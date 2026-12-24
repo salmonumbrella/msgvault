@@ -1415,7 +1415,7 @@ func TestResolverNewerSelfStatements(t *testing.T) {
 	trip.Claim.ValidUntil = new(resolverTestNow.Add(-time.Hour))
 	home := statement("home", "Lisbon", RelationSupport, 200*day)
 	berlin := statement("berlin", "Berlin", RelationSupport, 221*day)
-	ended := []ResolvedClaim{lisbon, porto, statement("deny", "Porto", RelationContradict, 0)}
+	ended := []ResolvedClaim{lisbon, porto, statement("deny", "Porto", RelationContradict, time.Hour)}
 	withdrawn := statement("old", "Lisbon", RelationSupport, 12*time.Hour)
 	withdrawn.Claim.ValidUntil = new(resolverTestNow.Add(-time.Hour))
 	e := &withdrawn.Evidence[0]
@@ -1425,10 +1425,10 @@ func TestResolverNewerSelfStatements(t *testing.T) {
 		claims []ResolvedClaim
 		winner string
 	}{
-		{"later end", []ResolvedClaim{lisbon, porto, statement("end", "Lisbon", RelationContradict, 0)}, "new"},
+		{"later end", []ResolvedClaim{lisbon, porto, statement("end", "Lisbon", RelationContradict, time.Hour)}, "new"},
 		{"retire", []ResolvedClaim{lisbon, left}, "left"},
 		{"expired current", []ResolvedClaim{expired, move}, "new"},
-		{"move back", []ResolvedClaim{lisbon, porto, left, statement("back", "Lisbon", RelationSupport, 0)}, "back"},
+		{"move back", []ResolvedClaim{lisbon, porto, left, statement("back", "Lisbon", RelationSupport, time.Hour)}, "back"},
 		{"combined support", []ResolvedClaim{old, weak("a", "PORTO"), weak("b", "Porto"), statement("end", "Lisbon", RelationContradict, 200*day)}, "a"},
 		{"withdrawn", []ResolvedClaim{withdrawn, porto}, "new"},
 	} {
