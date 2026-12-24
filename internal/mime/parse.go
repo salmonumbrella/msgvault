@@ -334,8 +334,12 @@ func decodeSubject(raw, fallback string) string {
 	var out strings.Builder
 	last := 0
 	for _, match := range subjectQWord.FindAllStringSubmatchIndex(raw, -1) {
+		if strings.IndexFunc(raw[match[2]:match[3]], func(r rune) bool { return r >= utf8.RuneSelf }) < 0 {
+			continue
+		}
+		// Quote every literal ? so inserted escapes cannot create a ?= terminator.
 		for i := match[2]; i < match[3]; i++ {
-			if raw[i] >= 0x80 {
+			if raw[i] >= 0x80 || raw[i] == '?' {
 				out.WriteString(raw[last:i])
 				fmt.Fprintf(&out, "=%02X", raw[i])
 				last = i + 1
@@ -353,7 +357,7 @@ func decodeSubject(raw, fallback string) string {
 		return fallback
 	}
 	decoded := env.GetHeader("Subject")
-	if decoded == escaped || !utf8.ValidString(decoded) || strings.ContainsRune(decoded, utf8.RuneError) {
+	if strings.Contains(decoded, "=?") || !utf8.ValidString(decoded) || strings.ContainsRune(decoded, utf8.RuneError) {
 		return fallback
 	}
 	return decoded
