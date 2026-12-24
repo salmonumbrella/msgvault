@@ -321,12 +321,13 @@ var copyDedupLabelsSQL = mergedLabelsSelectSQL + `
 // dedupDraftStateSQL reads a DraftState for message m of source s. Folder
 // names count only for file imports, and only on labels of m's own source.
 func (s *Store) dedupDraftStateSQL() string {
+	sent := sentConfirmedSQL(s.dialect, "", "m", "s")
 	ownFileLabel := `s.source_type NOT IN ('gmail', 'imap', 'msmail') AND EXISTS (
 			SELECT 1 FROM message_labels ml JOIN labels l ON l.id = ml.label_id
 			WHERE ml.message_id = m.id AND l.source_id = m.source_id AND `
 	return `CASE WHEN NOT (` + draftEvidenceSQL("m", "s") + ` OR ` + imapContentOriginSQL(s.dialect, "m") + ` = 'drafts'
-		OR ` + ownFileLabel + draftFolderNameSQL + `)) THEN 0
-		WHEN ` + sentConfirmedSQL(s.dialect, "", "m", "s") + ` OR ` + ownFileLabel + `(
+		OR (m.draft_authored AND NOT ` + sent + `) OR ` + ownFileLabel + draftFolderNameSQL + `)) THEN 0
+		WHEN ` + sent + ` OR ` + ownFileLabel + `(
 		         UPPER(l.name) IN ('SENT', 'SENT ITEMS', 'SENT MESSAGES', 'SENT MAIL')
 		      OR UPPER(l.name) LIKE '%/SENT'
 		      OR UPPER(l.name) LIKE '%/SENT ITEMS'

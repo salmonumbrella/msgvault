@@ -39,8 +39,8 @@ generates two copies of the same RFC822 Message-ID inside one ingest
 source). Cross-source comparison requires --collection.
 
 Duplicates are grouped by the RFC822 Message-ID header. For each group the
-engine selects a survivor, unions the labels from every copy onto the
-survivor, and hides the pruned copies in the msgvault database.
+engine selects a survivor, merges all labels except draft labels onto it,
+and hides the pruned copies in the msgvault database.
 
 By default, deduplicate ONLY modifies the msgvault database. Your original
 source files and remote servers are never modified. Hidden rows can be
