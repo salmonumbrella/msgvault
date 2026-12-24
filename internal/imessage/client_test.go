@@ -1500,3 +1500,105 @@ func TestImportOutgoingFirstDirectChatTitle(t *testing.T) {
 		assert.Equal(t, "peer@example.test", title)
 	}
 }
+
+func TestImportKeepsConversationAfterChatRename(t *testing.T) {
+	for _, guid := range []string{"iMessage;-;+15550100001", "SMS;-;+15550100001", "RCS;-;+15550100001", "iMessage;+;group"} {
+		t.Run(guid, func(t *testing.T) {
+			ctx := t.Context()
+			f := newChatFixture(t)
+			f.addChatMessage(t, 1)
+			_, err := f.chat.ExecContext(ctx, "INSERT INTO chat (guid) VALUES (?)", guid)
+			require.NoError(t, err)
+			_, err = f.chat.ExecContext(ctx, "INSERT INTO chat_message_join VALUES (1,1)")
+			require.NoError(t, err)
+			f.importChat(t, f.client(t))
+			var id int64
+			require.NoError(t, f.st.DB().QueryRowContext(ctx, "SELECT id FROM conversations").Scan(&id))
+
+			_, suffix, _ := strings.Cut(guid, ";")
+			_, err = f.chat.ExecContext(ctx, "UPDATE chat SET guid = ?", "any;"+suffix)
+			require.NoError(t, err)
+			f.addChatMessage(t, 2)
+			_, err = f.chat.ExecContext(ctx, "INSERT INTO chat_message_join VALUES (1,2)")
+			require.NoError(t, err)
+			f.importChat(t, f.client(t))
+
+			var count int
+			require.NoError(t, f.st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM conversations").Scan(&count))
+			assert.Equal(t, 1, count)
+			require.NoError(t, f.st.DB().QueryRowContext(ctx, f.st.Rebind(
+				"SELECT COUNT(*) FROM messages WHERE conversation_id = ?"), id).Scan(&count))
+			assert.Equal(t, 2, count)
+		})
+	}
+}
+
+func TestImportKeepsServiceChatsApart(t *testing.T) {
+	ctx := t.Context()
+	f := newChatFixture(t)
+	_, err := f.chat.ExecContext(ctx, `
+		INSERT INTO chat (guid) VALUES ('iMessage;-;+15550100001'), ('SMS;-;+15550100001');
+		INSERT INTO message (guid, date, text, service) VALUES
+			('g-1', 700000001, 'one', 'iMessage'), ('g-2', 700000002, 'two', 'SMS'),
+			('g-3', 700000003, 'three', 'SMS'),
+			('g-4', 700000004, 'four', 'SMS');
+		INSERT INTO chat_message_join VALUES (1,1), (2,2), (1,3)`)
+	require.NoError(t, err)
+	conversationID := func(messageID string) int64 {
+		t.Helper()
+		var id int64
+		require.NoError(t, f.st.DB().QueryRowContext(ctx, f.st.Rebind(
+			"SELECT conversation_id FROM messages WHERE source_message_id = ?"), messageID).Scan(&id))
+		return id
+	}
+	f.importChat(t, f.client(t))
+	imessage, sms := conversationID("1"), conversationID("2")
+	require.NotEqual(t, imessage, sms)
+	require.Equal(t, imessage, conversationID("3"))
+	require.NotEqual(t, imessage, conversationID("4"))
+
+	_, err = f.chat.ExecContext(ctx, `
+		UPDATE chat_message_join SET chat_id = 1;
+		DELETE FROM chat WHERE ROWID = 2;
+		UPDATE chat SET guid = 'any;-;+15550100001';
+		INSERT INTO message (guid, date, text, service) VALUES ('g-5', 700000005, 'five', 'SMS');
+		INSERT INTO chat_message_join VALUES (1,4), (1,5)`)
+	require.NoError(t, err)
+	f.importChat(t, f.client(t))
+	assert.Equal(t, imessage, conversationID("1"))
+	assert.Equal(t, sms, conversationID("2"))
+	assert.Equal(t, imessage, conversationID("3"))
+	assert.Equal(t, imessage, conversationID("4"))
+	assert.Equal(t, imessage, conversationID("5"))
+	var count int
+	require.NoError(t, f.st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM conversations").Scan(&count))
+	assert.Equal(t, 3, count) // The original no-chat-4 conversation remains empty.
+}
+
+func TestImportReunitesSplitChat(t *testing.T) {
+	ctx := t.Context()
+	f := newChatFixture(t)
+	f.addChatMessage(t, 1)
+	f.addChatMessage(t, 2)
+	_, err := f.chat.ExecContext(ctx, `
+		INSERT INTO chat (guid) VALUES ('iMessage;-;+15550100001'), ('any;-;+15550100001');
+		INSERT INTO chat_message_join VALUES (1,1), (2,2)`)
+	require.NoError(t, err)
+	f.importChat(t, f.client(t))
+	countAny := func() int {
+		t.Helper()
+		var count int
+		require.NoError(t, f.st.DB().QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id
+			WHERE c.source_conversation_id = 'any;-;+15550100001'`).Scan(&count))
+		return count
+	}
+	require.Equal(t, 1, countAny())
+
+	_, err = f.chat.ExecContext(ctx, `
+		UPDATE chat_message_join SET chat_id = 2;
+		DELETE FROM chat WHERE ROWID = 1`)
+	require.NoError(t, err)
+	f.importChat(t, f.client(t))
+	assert.Equal(t, 2, countAny())
+}

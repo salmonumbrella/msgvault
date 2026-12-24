@@ -225,6 +225,15 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 		return summary, nil
 	}
 
+	conversationIDs, err := s.ListSourceConversationIDsContext(ctx, sourceID)
+	if err != nil {
+		return summary, err
+	}
+	archived := make(map[string]bool, len(conversationIDs))
+	for _, id := range conversationIDs {
+		archived[id] = true
+	}
+
 	// Pre-create service labels
 	imessageLabelID, err := s.EnsureLabel(
 		ctx,
@@ -355,7 +364,7 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 			if err := c.importMessage(
 				ctx, s, sourceID, &msg, stored, labels,
 				imessageLabelID, smsLabelID, rcsLabelID,
-				phoneCache, emailCache, convCache,
+				phoneCache, emailCache, convCache, archived,
 				ownerPID, summary,
 			); err != nil {
 				if summary.BodiesUndecoded > undecodedBefore && (fatalImportError(ctx, err) == nil || summary.AttachmentFailures > attachmentsBefore) {
@@ -500,6 +509,20 @@ func (c *Client) fetchPage(
 	return result, nil
 }
 
+// macOS 26 can replace a chat's service prefix with "any".
+func archivedChatGUID(guid string, archived map[string]bool) string {
+	suffix, ok := strings.CutPrefix(guid, "any;")
+	if !ok || archived[guid] {
+		return guid
+	}
+	for _, prefix := range []string{"iMessage;", "SMS;", "RCS;"} {
+		if candidate := prefix + suffix; archived[candidate] {
+			return candidate
+		}
+	}
+	return guid
+}
+
 // importMessage processes a single chat.db message row and writes it
 // to the msgvault store.
 func (c *Client) importMessage(
@@ -513,13 +536,14 @@ func (c *Client) importMessage(
 	phoneCache map[string]int64,
 	emailCache map[string]int64,
 	convCache map[string]int64,
+	archived map[string]bool,
 	ownerPID int64,
 	summary *ImportSummary,
 ) error {
 	// Determine conversation
 	chatGUID := "no-chat-" + strconv.FormatInt(msg.ROWID, 10)
 	if msg.ChatGUID != nil {
-		chatGUID = *msg.ChatGUID
+		chatGUID = archivedChatGUID(*msg.ChatGUID, archived)
 	}
 
 	convID, isNewConv, err := c.ensureConversation(
@@ -531,6 +555,17 @@ func (c *Client) importMessage(
 	}
 	if isNewConv {
 		summary.ConversationsImported++
+	}
+
+	sourceMessageID := strconv.FormatInt(msg.ROWID, 10)
+	existing, exists := stored[sourceMessageID]
+	if exists && msg.ChatGUID != nil && chatGUID != *msg.ChatGUID {
+		// Keep separate histories when multiple service chats become one.
+		_, suffix, _ := strings.Cut(chatGUID, ";")
+		_, filed, ok := strings.Cut(archivedRawChatGUID(existing.Raw), ";")
+		if ok && filed == suffix {
+			convID = existing.ConversationID
+		}
 	}
 
 	// Resolve sender
@@ -593,8 +628,6 @@ func (c *Client) importMessage(
 	if !msgDate.IsZero() {
 		sentAt = sql.NullTime{Time: msgDate, Valid: true}
 	}
-	sourceMessageID := strconv.FormatInt(msg.ROWID, 10)
-	existing, exists := stored[sourceMessageID]
 	if !decoded {
 		if exists {
 			body, err = s.GetMessageBodyText(ctx, existing.ID)

@@ -167,6 +167,16 @@ func archivedMessageGUID(raw []byte) (string, bool) {
 	return payload.GUID, payload.GUID != ""
 }
 
+func archivedRawChatGUID(raw []byte) string {
+	var payload struct {
+		ChatGUID string `json:"chat_guid"`
+	}
+	if json.Unmarshal(raw, &payload) != nil {
+		return ""
+	}
+	return payload.ChatGUID
+}
+
 // checkArchivedMessageGUID reports whether the archived payload carried a GUID and
 // fails when that GUID differs from the incoming one.
 func checkArchivedMessageGUID(rowID int64, incomingGUID string, archivedRaw []byte) (bool, error) {
