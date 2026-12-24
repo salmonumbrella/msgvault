@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/testutil/email"
 )
 
 const emailRaw = "From: Original <original@example.net>\r\nSubject: Archived mail\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n<p>Heizk=C3=B6rper</p>"
@@ -392,12 +394,31 @@ func TestEmailRederivationExtractsMissingInvites(t *testing.T) {
 	// Represent retained MIME written when bare dates were ignored.
 	_, err := st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE message_raw SET raw_data=?, compression=NULL WHERE message_id=?`), raw, id)
 	requirements.NoError(err)
+
+	// Older imports retained only the signed wrapper and no body.
+	signed, err := os.ReadFile("../mime/testdata/alternative.der")
+	requirements.NoError(err)
+	signedID := archiveEmail(t, st, src, "signed", "")
+	requirements.NoError(st.UpsertMessageBody(signedID, sql.NullString{}, sql.NullString{}))
+	requirements.NoError(st.UpsertMessageRaw(signedID, email.SignedRaw(signed)))
+
 	requirements.NoError(st.MarkMigrationApplied(LedgerKey(src.SourceType, src.Identifier, "email-v4")))
 	sum, _, err := RunIfStale(t.Context(), st, src.SourceType, src.Identifier, src.ID, nil)
 	requirements.NoError(err)
 	assertions.Zero(sum.Errors)
+
+	body, err := st.GetMessageBodyText(t.Context(), signedID)
+	requirements.NoError(err)
+	assertions.Equal("Kingfisher meeting", body)
+	matches, _, err := st.SearchMessages("kingfisher", 0, 10)
+	requirements.NoError(err)
+	requirements.Len(matches, 1)
+	assertions.Equal(signedID, matches[0].ID)
+
 	from := time.Date(2027, 3, 2, 0, 0, 0, 0, time.UTC)
 	page, err := st.ListCalendarOccurrencesContext(t.Context(), from, from.AddDate(0, 0, 1))
 	requirements.NoError(err)
-	requirements.Len(page.Occurrences, 1)
+	requirements.Len(page.Occurrences, 2)
+	assertions.ElementsMatch([]string{"Archived invite", "Signed meeting"},
+		[]string{page.Occurrences[0].Subject, page.Occurrences[1].Subject})
 }

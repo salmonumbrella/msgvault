@@ -145,7 +145,7 @@ func InSignature(partKey string) bool {
 }
 
 func signedEntity(msg *Message) []byte {
-	if msg.BodyText != "" || msg.BodyHTML != "" || len(msg.Attachments) != 1 {
+	if msg.BodyText != "" || msg.BodyHTML != "" || msg.HasCalendarPart || len(msg.Attachments) != 1 {
 		return nil
 	}
 	part := msg.Attachments[0]

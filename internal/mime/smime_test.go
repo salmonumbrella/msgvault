@@ -21,6 +21,8 @@ import (
 // openssl cms -sign -nodetach -stream -signer cert -inkey key -in inner -outform DER -out streamed.ber
 // invite is a text/calendar REQUEST with one VEVENT and summary "Signed meeting".
 // openssl cms -sign -nodetach -signer cert -inkey key -in invite -outform DER -out invite.der
+// alternative combines "Kingfisher meeting" (text/plain) and invite in multipart/alternative.
+// openssl cms -sign -nodetach -signer cert -inkey key -in alternative -outform DER -out alternative.der
 // openssl crl2pkcs7 -nocrl -certfile cert -outform DER -out certs.p7c
 // printf 'Encrypted text.' | openssl cms -encrypt -aes256 -outform DER -out encrypted.der cert
 // Only the generated test messages are needed here.
@@ -58,6 +60,7 @@ func TestParseSignedData(t *testing.T) {
 		{"unfinished stream", stream[:len(stream)-2], ""},
 		{"deep", bytes.Repeat([]byte{0x30, 0x80}, 10000), ""},
 		{"attached", der, "Outer body"},
+		{"calendar", der, ""},
 		{"document", der, ""},
 		{"unreadable", bytes.Replace(der, []byte("text/plain"), []byte("multipart/"), 1), ""},
 	} {
@@ -71,19 +74,25 @@ func TestParseSignedData(t *testing.T) {
 				Headers:     map[string]string{"Content-Transfer-Encoding": "base64"},
 				Body:        base64.StdEncoding.EncodeToString(tc.data),
 			}
-			if tc.name == "attached" || tc.name == "document" {
-				body, name := "Outer body", "smime.p7m"
+			if tc.name == "attached" || tc.name == "document" || tc.name == "calendar" {
+				part, name := "text/plain\r\n\r\nOuter body", "smime.p7m"
 				if tc.name == "document" {
-					body, name = "", "document.p7m"
+					part, name = "text/plain\r\n\r\n", "document.p7m"
+				} else if tc.name == "calendar" {
+					part = "text/calendar\r\n\r\nBEGIN:VCALENDAR\r\nEND:VCALENDAR"
 				}
 				opts = email.Options{
 					ContentType: "multipart/mixed; boundary=b",
-					Body: "--b\r\nContent-Type: text/plain\r\n\r\n" + body + "\r\n--b\r\nContent-Type: " + typ + "; name=" + name +
+					Body: "--b\r\nContent-Type: " + part + "\r\n--b\r\nContent-Type: " + typ + "; name=" + name +
 						"\r\nContent-Transfer-Encoding: base64\r\n\r\n" + opts.Body + "\r\n--b--\r\n",
 				}
 			}
 			msg, err := Parse(email.MakeRaw(opts))
 			require.NoError(t, err)
+			if tc.name == "calendar" {
+				assert.True(t, msg.HasCalendarPart)
+				assert.Len(t, msg.CalendarParts, 1)
+			}
 			if tc.name == "unreadable" {
 				assert.True(t, msg.Incomplete)
 			}
