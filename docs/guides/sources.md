@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-16"
+last_edited: "2026-12-23"
 title: Choose a source
 description: Find the right sync or import path for mail, chat, meetings, calendars, and contacts.
 ---
@@ -51,6 +51,7 @@ is also a separate opt-in, because downloading an image can trigger email tracki
 | TikTok data export | [TikTok export import](../usage/tiktok-export.md) | Local ZIP or extracted folder; DMs, your own comments, and profile identity |
 | LinkedIn member export | [LinkedIn import](../usage/linkedin.md) | Local ZIP or extracted folder; DMs, your own posts and comments, and optional connection identities |
 | SMS Backup & Restore | [Android SMS and call logs](../usage/text-messages.md) | Local XML/ZIP or scheduled imports from a configured Drive folder |
+| Zoom Phone | [Zoom Phone import](../usage/text-messages.md#import-zoom-phone) | Your own calls from the last six months; needs a Zoom app and a command that prints your access token |
 | Parcel deliveries | [Parcel deliveries](../usage/parcel.md) | Delivery status, carrier scans, and dispatch email links |
 | GitHub activity | [GitHub activity](../usage/github.md) | Issues, pull requests, and discussions your account writes in |
 | RSS, Atom, or JSON feeds | [Feeds](../usage/feeds.md) | Followed feeds fetched on a schedule; each item archived once |

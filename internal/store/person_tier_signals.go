@@ -116,7 +116,7 @@ func (s *Store) personTierRows(ctx context.Context, tx *loggedTx, personIDs []in
 		asOf.Format(time.DateOnly),
 		after.PersonID, after.LocalDate, after.MessageID,
 		cfg.MinCallSeconds, cfg.MinCallSeconds, personTierRowPage)
-	callTypes := `'` + MessageTypeSynctechCall + `','` + MessageTypeGoogleVoiceCall + `'`
+	callTypes := `'` + MessageTypeSynctechCall + `','` + MessageTypeGoogleVoiceCall + `','` + MessageTypeZoomPhoneCall + `'`
 	rows, err := tx.QueryContext(ctx, `SELECT aep.person_id,aep.message_id,aep.local_date,ae.channel,
  CASE WHEN ae.direction='inbound' THEN 1 ELSE 0 END,
  CASE WHEN ae.ref_kind='meeting' THEN 1 ELSE 0 END,

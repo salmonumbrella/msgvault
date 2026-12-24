@@ -10,6 +10,7 @@ import (
 const (
 	MessageTypeSynctechCall    = "synctech_sms_call"
 	MessageTypeGoogleVoiceCall = "google_voice_call"
+	MessageTypeZoomPhoneCall   = "zoom_phone_call"
 	// CallConnectedSecondsKey is the messages.metadata key for how long an
 	// answered call stayed connected. Missed, rejected, and voicemail calls
 	// never carry it.

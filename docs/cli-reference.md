@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -17,7 +17,7 @@ explains their defaults. Flags a parent command defines, such as
 | Task | Commands and guides |
 |---|---|
 | Add and sync a source | [Choose a source](guides/sources.md), [sync](#sync), [sync-full](#sync-full), [source feeds add](#source-feeds-add) |
-| Import local exports | [import ics](#import-ics), [import eml](#import-eml), [import mbox](#import-mbox), [import maildir](#import-maildir), [import emlx](#import-emlx), [import pst](#import-pst), [import slackdump](#import-slackdump), [import telegram](#import-telegram), [import google-chat](#import-google-chat), [import instagram](#import-instagram), [import signal-export](#import-signal-export), [import reddit](#import-reddit), [import discord-package](#import-discord-package), [import linkedin](#import-linkedin), [import tiktok](#import-tiktok), [import x](#import-x), [import line](#import-line), [import weechat](#import-weechat), [import imazing-csv](#import-imazing-csv), [import messages](#import-messages), [text imports](usage/text-messages.md) |
+| Import local exports | [import ics](#import-ics), [import eml](#import-eml), [import mbox](#import-mbox), [import maildir](#import-maildir), [import emlx](#import-emlx), [import pst](#import-pst), [import slackdump](#import-slackdump), [import telegram](#import-telegram), [import google-chat](#import-google-chat), [import zoom-phone](#import-zoom-phone), [import instagram](#import-instagram), [import signal-export](#import-signal-export), [import reddit](#import-reddit), [import discord-package](#import-discord-package), [import linkedin](#import-linkedin), [import tiktok](#import-tiktok), [import x](#import-x), [import line](#import-line), [import weechat](#import-weechat), [import imazing-csv](#import-imazing-csv), [import messages](#import-messages), [text imports](usage/text-messages.md) |
 | Search and browse | [search](#search), [timeline](#timeline), [chat find](#find-chat), [tui](#tui), [show](#show-message), [thread show](#show-thread), [media search](#media-search), [embeddings](#embeddings), [multimodal](#multimodal), [eval](#eval) |
 | Check search representations | [doctor fts](#doctor-fts) |
 | Maintain people and contacts | [loops](#loops), [person](#person), [people guide](usage/people.md), [CardDAV](usage/people-carddav.md) |
@@ -3648,6 +3648,26 @@ Replay adds missing messages and repairs missing media without changing stored
 snapshots. Partial counts print even if the import stops. See
 [Google Chat Takeout imports](usage/text-messages.md#import-google-chat) for
 layouts, finite limits, exact media matching and export coverage restrictions.
+
+---
+
+## import zoom-phone
+
+Import your own Zoom Phone calls from the last six months.
+
+```bash
+msgvault import zoom-phone --account-email <email>
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--account-email` | (required) | Email of the Zoom user whose token `token_command` prints |
+
+Requires [`[zoom_phone] token_command`](configuration.md#zoom-phone). Prints new,
+already archived, and skipped counts. If a Zoom request fails, the command keeps
+the calls already saved and exits with an error. See
+[Zoom Phone import](usage/text-messages.md#import-zoom-phone) for setup and what
+is imported.
 
 ---
 

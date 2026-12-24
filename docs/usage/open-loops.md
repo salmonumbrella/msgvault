@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-22
+last_edited: 2026-12-23
 title: Open loops
 description: See which conversations still wait on your reply, and which replies you are waiting on.
 ---
@@ -90,6 +90,7 @@ These messages neither start nor answer a loop:
 - A message with no text of its own and no file, such as a reply that only
   quotes yours.
 - Drafts.
+- Synctech and Zoom Phone calls.
 
 A message deleted at the provider stays in your archive and still counts.
 

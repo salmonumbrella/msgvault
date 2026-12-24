@@ -1,10 +1,10 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: Text Messages
 description: Import chats and texts from common exports, and browse synchronized Teams and Discord conversations in msgvault.
 ---
 
-You can search old texts and chats alongside your email. Import a local export
+You can search old texts, chats, and calls alongside your email. Import them
 using one of the commands below, or connect [Beeper](/docs/usage/beeper/),
 [Slack](/docs/usage/slack/), [Microsoft Teams](/docs/usage/teams/), or
 [Discord](/docs/usage/discord/) for ongoing sync.
@@ -13,7 +13,7 @@ In the [Web UI](/docs/web-ui/), chats appear grouped into conversations under
 **Messages**; open a conversation to read its messages. In the
 [TUI](/docs/usage/tui/), press `m` to switch to Texts mode.
 
-| Local source | What to provide |
+| Source | What to provide |
 |---|---|
 | [WhatsApp](#import-whatsapp) | Android `msgstore.db`, or `msgstore.db.crypt15` with its 64-digit key; Apple `ChatStorage.sqlite`, or unpacked per-chat TXT |
 | [Signal](#import-signal) | Signal Android backup decrypted by signalbackup-tools |
@@ -21,6 +21,7 @@ In the [Web UI](/docs/web-ui/), chats appear grouped into conversations under
 | [iMessage](#import-imessage) | macOS `chat.db` |
 | [iMazing Messages](#import-imazing-csv) | CSV export root or `csv/` directory |
 | [Google Voice](#import-gvoice) | Google Takeout Voice directory |
+| [Zoom Phone](#import-zoom-phone) | A Zoom app and a command that prints your access token; downloads the last six months of calls |
 | [Google Chat Takeout](#import-google-chat) | Extracted Takeout parts; explicit owner email |
 | [Reddit](#import-reddit) | Extracted account-data CSV export |
 | [Telegram](#import-telegram) | Telegram Desktop Machine-readable JSON export |
@@ -588,6 +589,63 @@ msgvault import-gvoice ~/Downloads/Takeout/Voice \
 2. Deselect all products, then select only **Google Voice**.
 3. Export and download the archive.
 4. Extract the ZIP file, then pass the `Voice` folder inside `Takeout` to `msgvault import-gvoice`.
+
+## import zoom-phone
+
+Import your own Zoom Phone calls from the last six months:
+
+```bash
+msgvault import zoom-phone --account-email you@example.com
+```
+
+Before the first run, [connect your Zoom account](#connect-zoom-phone). Use the
+email of the Zoom user whose token your command prints. msgvault files every
+call under that address and does not check that it matches.
+
+The command prints how many calls were new, already archived, and skipped.
+Skipped records lack an ID, a valid start time, or a direction. To see the
+calls, run `msgvault search message_type:zoom_phone_call`. Each one reads like
+this:
+
+```text
+inbound call · Ana Example (+12025550101) · answered · 2m30s talk time
+```
+
+- **Repeat runs.** There is no scheduled sync, so run the command at least every
+  five months to avoid gaps. Each run rereads all six months, updates calls Zoom
+  has corrected, and adds no duplicates.
+- **Missing calls.** msgvault saves the calls Zoom returns and does not compare
+  them with the total Zoom reports.
+- **The other person.** msgvault matches them by international phone number or
+  email, never by name. If the two lead to different entries in your archive, the
+  email wins when it belongs to a [saved person](/docs/usage/people/); otherwise
+  the number wins. An address that several entries share is not a match. If
+  nothing matches, the call goes to the entry with that main number or email, or
+  to a new one. A call with neither is kept but linked to nobody.
+- **Talk time.** msgvault uses Zoom's talk time, not its wait or hold time.
+  Missed calls, voicemails, calls someone else answered, and calls you
+  monitored, barged into, or took over show `no talk time`. An answered call
+  with at least two minutes of talk time counts toward that person's
+  [tier](../configuration.md#people-tiers); you can change the minimum.
+- **Not imported.** Recordings, voicemail audio, transcripts, Zoom meetings, and
+  other users' calls. Calls do not appear in the TUI's Texts mode.
+
+### Connect Zoom Phone
+
+You need a user-managed Zoom app with the `phone:read:list_call_logs` scope, and
+a command that prints a current access token for it. msgvault does not include
+that command; [Zoom's sign-in guide](https://developers.zoom.us/docs/integrations/PKCE/)
+explains how to get and renew tokens.
+
+The command must print only the access token. msgvault refuses output that is
+empty or contains spaces, double quotes, or braces, such as `Bearer ...` or
+Zoom's whole JSON reply, with this error:
+`zoom_phone.token_command must print only the access token`.
+A line break at the end is fine.
+
+Add the command to [`config.toml`](../configuration.md#zoom-phone), then run the
+import. If it fails partway, the calls already saved stay in your archive, and
+you can run it again.
 
 ## import instagram
 

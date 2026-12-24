@@ -2819,7 +2819,8 @@ func (s *Store) PersistMessageWithParticipantsContext(
 		return 0, errors.New("persist message requires a participant builder")
 	}
 	// The source is known only after build runs, so this entry locks none.
-	// Meeting archives are the only caller and meeting rows are not derived.
+	// Meeting archives and Zoom Phone calls both supply their own direction.
+	// Neither message type needs a source lock in attributionLockForMessage.
 	return s.persistMessageWithParticipantsTransaction(ctx, attributionLock{}, nil, participants, build, nil, nil)
 }
 

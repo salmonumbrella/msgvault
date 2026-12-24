@@ -98,3 +98,8 @@ func runSecretCommand(
 	}
 	return output.buffer.Bytes(), nil
 }
+
+// RunSecretCommand reads a secret from a validated command with no input.
+func RunSecretCommand(ctx context.Context, argv []string) ([]byte, error) {
+	return runSecretCommand(ctx, argv, nil, nil)
+}

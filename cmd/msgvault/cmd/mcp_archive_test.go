@@ -114,7 +114,7 @@ func TestMCPArchiveFamilies(t *testing.T) {
 		{"tiktok_export", "find_chat", true},
 		{"linkedin_export", "find_chat", true},
 		{"weechat", "find_chat", true},
-		{"inline", "find_chat", false}, {"google_voice", "find_chat", false}, {"gmail", "find_chat", false},
+		{"inline", "find_chat", false}, {"google_voice", "find_chat", false}, {"zoom_phone", "find_chat", false}, {"gmail", "find_chat", false},
 	} {
 		t.Run(tc.source, func(t *testing.T) {
 			assert := assert.New(t)
