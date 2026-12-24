@@ -626,14 +626,7 @@ func (s *Store) Close() error {
 			// Persist statistics for short-lived commands without draining a pool
 			// that may still have a checked-out connection during shutdown.
 			ctx, cancel := context.WithTimeout(context.Background(), sqliteOptimizeTimeout)
-			conn, err := s.db.Conn(ctx)
-			if err == nil {
-				_, err = conn.ExecContext(ctx, sampledAnalysisLimitPragma())
-				if err == nil {
-					err = optimizeSQLiteStatistics(ctx, conn)
-				}
-				_ = conn.Close()
-			}
+			err := s.optimizeSQLiteOnOneConnection(ctx)
 			// Log maintenance errors here so expected deadlines do not also emit SQL warnings.
 			logSQLiteOptimizeError("store close", err)
 			cancel()
@@ -772,6 +765,26 @@ func reloadSQLiteConnection(ctx context.Context, conn *sql.Conn) error {
 	return err
 }
 
+// Growth and shutdown both have a deadline and cannot wait for every reader.
+func (s *Store) optimizeSQLiteOnOneConnection(ctx context.Context) error {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.ExecContext(ctx, sampledAnalysisLimitPragma()); err != nil {
+		return err
+	}
+	// SQLite's busy handler can outwait context cancellation.
+	deadline, _ := ctx.Deadline()
+	restore, err := (&SQLiteDialect{}).narrowBusyTimeout(ctx, conn, max(0, time.Until(deadline)), "planner statistics")
+	if err != nil {
+		return err
+	}
+	defer restore()
+	return optimizeSQLiteStatistics(ctx, conn)
+}
+
 // optimizeSQLiteStatistics runs the sampled ANALYZE statements PRAGMA optimize
 // selects across all tables, except on FTS5 _data tables. Those tables carry no
 // statistics (see dropFTSDataStatistics), so optimize always selects them; once
@@ -794,11 +807,31 @@ func optimizeSQLiteStatistics(ctx context.Context, conn *sql.Conn) error {
 			SELECT printf('ANALYZE "main"."%w_data"', name) FROM sqlite_master
 			WHERE `+sqliteFTS5TablePredicate+`
 		)`).Scan(&statements)
-	if err == nil && statements != "" {
-		_, err = conn.ExecContext(ctx, statements)
-	}
 	if err != nil {
 		return err
+	}
+	// PRAGMA optimize estimates growth and can skip messages even past 10x.
+	const analyzeMessages = `ANALYZE "main"."messages"`
+	if !strings.Contains(statements, analyzeMessages) {
+		outgrown, err := sqliteStatisticsOutgrown(ctx, conn)
+		if err != nil {
+			return err
+		}
+		if outgrown {
+			statements += ";" + analyzeMessages
+		}
+	}
+	if strings.Contains(statements, analyzeMessages) {
+		// Change the schema cookie in the same commit so other connections
+		// reload sqlite_stat1 on their next query, even if maintenance stops here.
+		statements += `;
+			CREATE VIEW main.msgvault_refresh_statistics AS SELECT 1;
+			DROP VIEW main.msgvault_refresh_statistics`
+	}
+	if statements != "" {
+		if _, err := conn.ExecContext(ctx, statements); err != nil {
+			return err
+		}
 	}
 	if err := dropFTSDataStatistics(ctx, conn); err != nil {
 		return err
@@ -808,6 +841,14 @@ func optimizeSQLiteStatistics(ctx context.Context, conn *sql.Conn) error {
 }
 
 const sqliteFTS5TablePredicate = `type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE % USING fts5%'`
+
+func hasSQLiteStatistics(ctx context.Context, db contextRowQuerier) (bool, error) {
+	var analyzed bool
+	err := db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1')`,
+	).Scan(&analyzed)
+	return analyzed, err
+}
 
 // dropFTSDataStatistics keeps planner statistics off FTS5 _data shadow tables.
 // FTS5 merges segments by deleting rowid ranges from _data, and trigger-
@@ -819,10 +860,7 @@ const sqliteFTS5TablePredicate = `type = 'table' AND sql LIKE 'CREATE VIRTUAL TA
 // SQLite ignores NULL statistics, so rows left over from older archives are
 // nulled rather than deleted.
 func dropFTSDataStatistics(ctx context.Context, db contextStatementQuerier) error {
-	var analyzed bool
-	err := db.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1')`,
-	).Scan(&analyzed)
+	analyzed, err := hasSQLiteStatistics(ctx, db)
 	if err != nil {
 		return fmt.Errorf("check SQLite planner statistics: %w", err)
 	}

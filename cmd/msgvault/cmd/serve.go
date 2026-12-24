@@ -530,15 +530,17 @@ func runServe(cmd *cobra.Command, args []string) error {
 		<-syncAlertsDone
 	}()
 	if !s.IsPostgreSQL() {
-		walWatcherCtx, stopWALWatcher := context.WithCancel(ctx)
-		walWatcherDone := make(chan struct{})
-		go func() {
-			defer close(walWatcherDone)
-			runSQLiteWALWatcher(walWatcherCtx, s, operationGate, sqliteWALCheckInterval)
-		}()
+		watcherCtx, stopWatchers := context.WithCancel(ctx)
+		var watchers stdsync.WaitGroup
+		watchers.Go(func() {
+			runSQLiteWALWatcher(watcherCtx, s, operationGate, sqliteWALCheckInterval)
+		})
+		watchers.Go(func() {
+			runSQLiteStatisticsWatcher(watcherCtx, s, analyticsInitGate, sqliteStatisticsCheckInterval)
+		})
 		defer func() {
-			stopWALWatcher()
-			<-walWatcherDone
+			stopWatchers()
+			watchers.Wait()
 		}()
 	}
 	var mediaSched *scheduler.Scheduler
