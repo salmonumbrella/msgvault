@@ -176,6 +176,31 @@ func TestExportReaderOlderPeers(t *testing.T) {
 		})
 	}
 	for _, tc := range []struct {
+		name, id, fields string
+		want             []string
+	}{
+		{"numeric peers", "4294967299", `"date":"2020-01-01T12:00:00","from_id":3`, []string{"user3", "user4"}},
+		{"string peers", "3", `"date":"2020-01-01T12:00:00","from_id":"user3"`, []string{"user3", "user4294967300"}},
+		{"unix time", "3", `"date_unixtime":"1"`, []string{"user3", "user4294967300"}},
+		{"no evidence", "3", `"date":"2020-01-01T12:00:00"`, []string{"user3", "user4294967300"}},
+	} {
+		t.Run("empty chat beside "+tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			testutil.WriteFile(t, root, resultFile, []byte(`{"chats":{"list":[{"id":4294967300,"type":"personal_chat","messages":[]},`+
+				`{"id":`+tc.id+`,"type":"personal_chat","messages":[{"id":1,"type":"message",`+tc.fields+`,"text":"hello"}]}]}}`))
+			reader, err := OpenExport(t.Context(), root)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, reader.Close()) }()
+			reader.location = loc
+			var peers []string
+			require.NoError(t, reader.Chats(t.Context(), func(c *Chat) error {
+				peers = append(peers, c.PeerKey())
+				return nil
+			}))
+			assert.Equal(t, tc.want, peers)
+		})
+	}
+	for _, tc := range []struct {
 		name, chat, fields, peer, sender, reply string
 	}{
 		{"bare user", `"id":4294967299,"type":"personal_chat"`, `"from_id":3,`, "user3", "user3", ""},
