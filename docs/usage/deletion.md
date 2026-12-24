@@ -277,15 +277,16 @@ msgvault deletion mark --ids 101 --undo
 ```
 
 Re-syncing a live source whose importer restores reappearing messages clears
-the mark if the message is synced again before `msgvault gc` runs.
+the mark if the message is synced again before `msgvault gc` runs. `import-emlx`
+also clears it when an unflagged copy appears in a new place.
 
 ## Mark mail you deleted from a local mail store
 
 Maildir, mbox, EML, and Apple Mail imports never remove archived messages, so
 mail you delete from the mail store stays in search. The exception is mail that
 Apple Mail keeps but flags as deleted, which
-[`import-emlx` marks for you](importing.md#mail-deleted-in-apple-mail). For
-other deleted mail, use
+[`import-emlx` marks for you](importing.md#mail-deleted-in-apple-mail) unless
+another copy had no flag when last imported. For other deleted mail, use
 [`msgvault deletion mark-missing`](../cli-reference.md#deletion-mark-missing)
 with a listing of the messages the mail store still holds. Run it with
 `--dry-run` first and check the messages it names, because `gc` removes marked

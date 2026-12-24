@@ -362,17 +362,19 @@ msgvault search "old receipt" --deletion-scope deleted
 ```
 
 Moving a message can leave a flagged copy in the old mailbox. `import-emlx`
-therefore doesn't mark a message while an imported copy without the flag
-remains. If you undelete a message in the same mailbox, the next import clears
-the mark.
+therefore doesn't mark a message if another copy had no flag when last imported,
+even if that copy's file or folder is now gone. The next import clears the mark
+if you undelete the message or an unflagged copy appears in a new place. A new
+copy also clears a mark you set with `msgvault deletion mark`.
 
 [`msgvault gc`](deletion.md#permanently-purge-source-deleted-mail-from-the-local-archive)
 removes marked mail from the archive. Erase deleted mail in Apple Mail first:
-while the flagged file exists, the next import archives it again, still marked.
-It also restores a mark you cleared with `msgvault deletion mark --undo`.
+while the flagged file exists, the next import archives it again, still marked,
+and restores a mark you cleared with `msgvault deletion mark --undo`.
 
 To mark deleted mail you imported with an earlier version, import the same
-directory once with `--full-reconcile`.
+directory once with `--full-reconcile`. Earlier versions didn't record the flag,
+so a message stays unmarked if a copy they imported is now gone.
 
 ### Message identifiers and replies
 

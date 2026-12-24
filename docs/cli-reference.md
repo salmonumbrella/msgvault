@@ -3181,7 +3181,8 @@ message found in another mailbox keeps its existing labels, and removing files
 from Apple Mail's local cache never deletes archived messages.
 
 Mail flagged as deleted in Apple Mail is archived but marked as deleted at the
-source; see [Mail deleted in Apple Mail](usage/importing.md#mail-deleted-in-apple-mail).
+source, unless another copy had no flag when last imported; see
+[Mail deleted in Apple Mail](usage/importing.md#mail-deleted-in-apple-mail).
 
 A file counts as complete once its message, its attachments under the current
 `--no-attachments` setting, and its full-text index entry are stored. Skipping
