@@ -21,6 +21,7 @@ import (
 const searchModeFTS = "fts"
 
 var (
+	searchSimilarTo     string
 	searchSourceID      int64
 	searchLimit         int
 	searchOffset        int
@@ -37,8 +38,8 @@ var (
 )
 
 var searchCmd = &cobra.Command{
-	Use:   "search <query>",
-	Short: "Search messages using Gmail-like query syntax",
+	Use:   "search [query | --similar-to <id>]",
+	Short: "Search messages by query or find similar ones",
 	Long: `Search your archive using Gmail-like query syntax. Email, chat, and
 meeting records are all searchable; use message_type: to narrow to one of them.
 
@@ -51,6 +52,12 @@ Choose a search mode with --mode fts|vector|hybrid:
   vector: search by meaning with a natural-language description.
   hybrid: combine keyword and meaning search when wording is uncertain.
 Vector and hybrid require a usable embedding generation and free text.
+
+Use --similar-to <id> instead of a query to list the messages closest in
+meaning to one message, best match first. The ID is the number in the ID
+column of search results. Messages from its own conversation are left out.
+It needs a usable embedding generation that includes the message, and works
+with --limit, --snippet, and --json.
 
 Search covers full conversations by default. include:cold is equivalent to
 --include-cold.
@@ -110,7 +117,8 @@ Examples:
   msgvault search --json -- -from:alerts@example.com
   msgvault search 'planning the next release after:2026-01-01 from:sender@example.com' --mode hybrid --explain
   msgvault search 'a discussion about release planning newer_than:30d' --mode vector --sort date --snippet
-  msgvault search 'filename:"project plan.pdf"' --json`,
+  msgvault search 'filename:"project plan.pdf"' --json
+  msgvault search --similar-to 12345 --limit 10`,
 	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if cmd.Flags().Changed("source-id") && searchSourceID <= 0 {
@@ -122,7 +130,23 @@ Examples:
 			queryStr = strings.TrimSpace(queryStr + " include:cold")
 		}
 
-		if queryStr == "" && searchAccount == "" && searchSourceID == 0 && searchCollection == "" && len(searchMessageTypes) == 0 {
+		var similarID int64
+		similar := cmd.Flags().Changed("similar-to")
+		if similar {
+			var err error
+			similarID, err = strconv.ParseInt(searchSimilarTo, 10, 64)
+			if err != nil || similarID < 1 {
+				return usageErr(cmd, errors.New("--similar-to requires a positive message ID"))
+			}
+			if len(args) > 0 {
+				return usageErr(cmd, errors.New("--similar-to cannot be combined with query text"))
+			}
+			for _, name := range []string{cmdUseAccount, "source-id", "message-type", "offset", "sort", "collection", "mode", "include-cold", "explain", "deletion-scope"} {
+				if cmd.Flags().Changed(name) {
+					return usageErr(cmd, fmt.Errorf("--similar-to cannot be combined with --%s", name))
+				}
+			}
+		} else if queryStr == "" && searchAccount == "" && searchSourceID == 0 && searchCollection == "" && len(searchMessageTypes) == 0 {
 			return usageErr(cmd, errors.New("provide a search query, --account, --collection, --source-id, or --message-type"))
 		}
 
@@ -168,6 +192,10 @@ Examples:
 		}
 		if searchOffset < 0 {
 			return usageErr(cmd, fmt.Errorf("--offset must be non-negative, got %d", searchOffset))
+		}
+
+		if similar {
+			return runSimilarSearch(cmd, similarID)
 		}
 
 		// Reject known operators with invalid values (e.g. before:2025-13-45)
@@ -321,19 +349,44 @@ func runHTTPSearch(cmd *cobra.Command, queryStr string) (result error) {
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Hint: more messages match; use --offset %d for the next page\n", searchOffset+len(resp.Results))
 		}()
 	}
-	// JSON mode must stay machine-parseable even with zero results:
-	// emit an empty array, never prose.
-	if searchJSON {
-		result = outputSearchResultsJSON(resp.Results)
-	} else if len(resp.Results) == 0 {
-		_, result = fmt.Println("No messages found.")
-	} else {
-		result = outputSearchResultsTable(resp.Results)
+	return outputSearchResults(resp.Results)
+}
+
+func runSimilarSearch(cmd *cobra.Command, messageID int64) error {
+	state := invocationFromCommand(cmd)
+	if isRemoteModeFor(state) && len(state.cfg.Remote.CredentialProvider) > 0 {
+		return errors.New("--similar-to is not available through a remote with credential_provider")
 	}
-	return result
+	client, _, err := OpenHTTPStore(cmd.Context())
+	if err != nil {
+		return fmt.Errorf("open store: %w", err)
+	}
+	defer func() { _ = client.Close() }()
+	resp, err := client.FindSimilarMessages(cmd.Context(), daemonclient.SimilarSearchRequest{
+		MessageID:           messageID,
+		ExcludeConversation: true,
+		Limit:               searchLimit,
+	})
+	if err != nil {
+		return err
+	}
+	return outputSearchResults(resp.Messages)
+}
+
+func outputSearchResults(results []query.MessageSummary) error {
+	if searchJSON {
+		return outputSearchResultsJSON(results)
+	}
+	return outputSearchResultsTable(results)
 }
 
 func outputSearchResultsTable(results []query.MessageSummary) error {
+	if len(results) == 0 {
+		if _, err := fmt.Println("No messages found."); err != nil {
+			return fmt.Errorf("write search result count: %w", err)
+		}
+		return nil
+	}
 	return writeSearchResultsTable(os.Stdout, results)
 }
 
@@ -467,6 +520,7 @@ func searchRequestDeletionScope(cmd *cobra.Command, cfg *config.Config) string {
 
 func init() {
 	rootCmd.AddCommand(searchCmd)
+	searchCmd.Flags().StringVar(&searchSimilarTo, "similar-to", "", "Find messages in other conversations closest in meaning to this message ID (replaces the query)")
 	searchCmd.Flags().IntVarP(&searchLimit, "limit", "n", 50, "Maximum number of results")
 	searchCmd.Flags().IntVar(&searchOffset, "offset", 0, "Skip first N results")
 	searchCmd.Flags().BoolVar(&searchJSON, flagJSON, false, "Output as JSON")

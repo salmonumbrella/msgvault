@@ -56,6 +56,17 @@ export function relationshipDestination(participantID: number) {
   };
 }
 
+// Search by meaning is turned on from the settings overview.
+export function searchSettingsDestination() {
+  return {
+    workspace: 'settings' as const,
+    settingsCategory: 'overview' as const,
+    settingsAuthority: '' as const,
+    selectedRow: null,
+    conversationAnchor: null,
+  };
+}
+
 export function tasksSettingsDestination() {
   return {
     workspace: 'settings' as const,

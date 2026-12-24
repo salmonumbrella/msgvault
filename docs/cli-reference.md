@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -4012,6 +4012,7 @@ and hybrid modes.
 
 ```bash
 msgvault search <query> [flags]
+msgvault search --similar-to <id> [flags]
 ```
 
 | Flag | Description |
@@ -4020,7 +4021,7 @@ msgvault search <query> [flags]
 | `--offset N` | Skip first N results (only valid for `--mode fts`) |
 | `--json` | Output results as JSON |
 | `--account` | Limit results to a specific account |
-| `--source-id N` | Limit results to one source ID from `msgvault account list`; cannot be combined with `--account` or `--collection` (newer `main` builds) |
+| `--source-id N` | Limit results to one source ID from `msgvault account list`; cannot be combined with `--account`, `--collection`, or `--similar-to` (newer `main` builds) |
 | `--collection` | Limit results to all member accounts of a collection |
 | `--message-type` | Limit results to one or more message types, e.g. `email`, `teams`, `discord`, `calendar_event`, `sms`, or an imported type such as `feed_item` |
 | `--include-cold` | Include retained cold conversations; requires `--mode fts` (newer `main` builds). |
@@ -4028,6 +4029,7 @@ msgvault search <query> [flags]
 | `--mode` | Search mode: `fts` (default), `vector`, or `hybrid`. `vector` and `hybrid` require vector search to be configured. |
 | `--explain` | Include per-signal scores (RRF, BM25, vector) in the output. Only applies to `--mode vector` and `--mode hybrid`. |
 | `--snippet` | Add a bounded match-context column. |
+| `--similar-to ID` | List messages from other conversations that are closest in meaning to this message. Replaces the query and requires vector search to be configured. |
 | `--sort date` | Display the retrieved vector/hybrid page newest first; requires `--mode vector` or `--mode hybrid`. |
 
 Both `search` and `stats` reject an explicitly empty collection with
@@ -4076,6 +4078,18 @@ Use `--mode hybrid` for natural-language intent paired with lexical clues, and
 ```bash
 msgvault search 'how did we approve the budget from:sender@example.com after:2026-01-01' --mode hybrid --explain
 msgvault search 'release planning newer_than:90d' --mode vector --sort date --snippet
+```
+
+`--similar-to` takes the number in the `ID` column and lists the best match
+first. It works only with `--limit`, `--snippet`, and `--json`, which prints a
+bare array; query text and the other search flags are usage errors. The server
+caps `--limit` at `vector.search.max_page_size_hybrid` (default 50).
+`--similar-to` is not available through a remote configured with
+`credential_provider`. See
+[Find similar messages](/docs/usage/vector-search/#find-similar-messages).
+
+```bash
+msgvault search --similar-to 12345 --limit 10
 ```
 
 When a first-page FTS search with free text returns zero results and a usable

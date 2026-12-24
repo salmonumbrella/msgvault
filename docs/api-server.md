@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -233,7 +233,9 @@ limits, notification behavior, and reconciliation instructions.
 The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
-it is separate from the binary release version. The current schema is **5.131.0**.
+it is separate from the binary release version. The current schema is **5.136.0**.
+
+Schema 5.136.0 adds `exclude_conversation` to [`GET /api/v1/search/similar`](#similar-message-search), which now returns `404 message_not_embedded` when the seed message is not in the index and returns `400 index_scope_mismatch` only when `message_type` names a type outside the index.
 
 Schema 5.131.0 adds `local` to visual attachment status, which is true when the built-in model indexes attachments on the daemon's computer.
 
@@ -2935,9 +2937,16 @@ Finds nearest-neighbor messages to a seed `message_id` (required integer) using
 the active vector index, excluding the seed itself. Optional query parameters:
 `limit` (default `20`, capped at `[vector.search].max_page_size_hybrid`),
 `account`, `account_scopes`, `message_type`, `after`, `before` (RFC3339 or
-`YYYY-MM-DD`), and `has_attachment` (boolean). Success responses include
-`accelerator`, `took_ms`, and `timings` (`seed_lookup_ms`, `retrieval_ms`,
-`hydration_ms`).
+`YYYY-MM-DD`), `has_attachment` (boolean), and `exclude_conversation` (boolean,
+default `false`). Set `exclude_conversation=true` to leave out every message in
+the seed's conversation, so only other conversations count toward `limit`.
+Success responses include `accelerator`, `took_ms`, and `timings`
+(`seed_lookup_ms`, `retrieval_ms`, `hydration_ms`).
+
+If the index covers only some message types, a request without `message_type`
+searches those types, and one naming a type outside the index returns
+`400 index_scope_mismatch`. If the seed is not in the active index or was
+deleted from its source, the endpoint returns `404 message_not_embedded`.
 
 Semantic (`GET /api/v1/search` in `vector`/`hybrid` mode) and similar-message
 searches return HTTP `503` with typed error codes `embedding_timeout`,

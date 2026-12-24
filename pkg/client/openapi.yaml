@@ -19603,7 +19603,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.135.0
+  version: 5.136.0
 openapi: 3.0.3
 paths:
   /api/daemon/identity:
@@ -36631,6 +36631,11 @@ paths:
           schema:
             format: int64
             type: integer
+        - description: Exclude messages in the seed conversation
+          in: query
+          name: exclude_conversation
+          schema:
+            type: boolean
         - description: Maximum number of rows to return
           in: query
           name: limit

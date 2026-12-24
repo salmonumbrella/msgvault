@@ -302,7 +302,7 @@ describe('MessageCard', () => {
     expect(new URL(request.url).pathname).toBe('/api/v1/messages/42/recordings');
   });
 
-  it('offers related copies on email only', () => {
+  it('offers related copies only on email and similar messages on meetings and chats', () => {
     const fetchFn = vi.fn<typeof fetch>(async () => Response.json({}));
     const client = createAPIClient(fetchFn);
     const related = () => screen.queryByRole('button', { name: 'Related copies' });
@@ -316,6 +316,7 @@ describe('MessageCard', () => {
     for (const messageType of ['meeting_transcript', 'chat']) {
       const other = render(MessageCard, { props: { message: detail({ messageType }), expanded: true, client } });
       expect(related(), messageType).toBeNull();
+      expect(screen.getByRole('button', { name: 'Similar messages' })).toBeDefined();
       other.unmount();
     }
     render(MessageCard, { props: { message: detail(), expanded: true } });

@@ -161,7 +161,7 @@ func TestVectorFilterMessageIDsBeforeRanking(t *testing.T) {
 func TestVectorFilterConversationIDsBeforeRanking(t *testing.T) {
 	b, ctx := newFusedBackendForTest(t)
 	gen := seedAndEmbed(t, b, map[int64][]float32{
-		1: unitVec(768, 0), 2: unitVec(768, 0), 3: unitVec(768, 0),
+		1: unitVec(768, 0), 2: unitVec(768, 1), 3: unitVec(768, 0),
 	})
 	_, err := b.mainDB.ExecContext(ctx, `
 		UPDATE messages
@@ -182,6 +182,11 @@ func TestVectorFilterConversationIDsBeforeRanking(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, fused, 1)
 	assert.Equal(t, int64(2), fused[0].MessageID)
+
+	hits, err = b.Search(ctx, gen, unitVec(768, 0), 1, vector.Filter{Exclude: vector.FilterExclusions{ConversationIDs: []int64{11}}})
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	assert.Equal(t, int64(2), hits[0].MessageID)
 }
 
 // TestVectorFilterListIDsBeforeRanking catches semantic and fused candidate
@@ -345,4 +350,12 @@ func TestExactSenderExcludesRelayedEmail(t *testing.T) {
 	if assert.Len(t, fused, 1) {
 		assert.Equal(t, int64(1), fused[0].MessageID)
 	}
+}
+
+func TestLoadVector_MessageNotEmbedded(t *testing.T) {
+	b, ctx := newFusedBackendForTest(t)
+	gen := seedAndEmbed(t, b, map[int64][]float32{1: unitVec(4, 0)})
+	require.NoError(t, b.ActivateGeneration(ctx, gen, true))
+	_, err := b.LoadVector(ctx, 2)
+	require.ErrorIs(t, err, vector.ErrMessageNotEmbedded)
 }

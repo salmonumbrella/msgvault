@@ -3718,14 +3718,16 @@ func TestFindSimilarMessages_UsesDaemonSearcher(t *testing.T) {
 	}
 
 	resp := runTool[similarResponse](t, "find_similar_messages", h.findSimilarMessages, map[string]any{
-		"message_id":     float64(101),
-		"limit":          float64(3),
-		"account":        "alice@example.com",
-		"message_type":   "sms",
-		"after":          "2024-01-01",
-		"has_attachment": true,
+		"exclude_conversation": true,
+		"message_id":           float64(101),
+		"limit":                float64(3),
+		"account":              "alice@example.com",
+		"message_type":         "sms",
+		"after":                "2024-01-01",
+		"has_attachment":       true,
 	})
 
+	assert.True(gotReq.ExcludeConversation)
 	assert.Equal(int64(101), gotReq.MessageID, "message_id")
 	assert.Equal(3, gotReq.Limit, "limit")
 	assert.Equal("alice@example.com", gotReq.Account, "account")

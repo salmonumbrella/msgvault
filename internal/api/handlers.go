@@ -1949,39 +1949,52 @@ func (s *Server) handleSimilarSearch(w http.ResponseWriter, r *http.Request) {
 		writeAPIHTTPError(w, apiErr)
 		return
 	}
-	scoped := !filter.IsEmpty()
+	excludeConversation, _, err := queryBool(r, "exclude_conversation")
+	if err != nil {
+		s.rejectBadParam(w, err)
+		return
+	}
+	scoped := excludeConversation || !filter.IsEmpty()
+	// fail answers a phase error as an interrupted search, or else as a vector search error.
+	fail := func(err error, operation string, diag SearchPhaseDiagnostics) {
+		diag.TookMS = time.Since(start).Milliseconds()
+		if !s.writeSearchDeadlineOrCancelError(ctx, w, err, "similar_search", "similar", scoped, limit, diag) {
+			s.writeVectorSearchError(ctx, w, err, operation)
+		}
+	}
 
 	seedLookupStarted := time.Now()
 	active, err := vector.ResolveActiveForFingerprint(ctx, backend, vectorCfg.GenerationFingerprint())
 	if err != nil {
-		diag := SearchPhaseDiagnostics{
-			Phase:        "seed_lookup",
-			TookMS:       time.Since(start).Milliseconds(),
-			SeedLookupMS: time.Since(seedLookupStarted).Milliseconds(),
-		}
-		if s.writeSearchDeadlineOrCancelError(ctx, w, err, "similar_search", "similar", scoped, limit, diag) {
-			return
-		}
-		s.writeVectorSearchError(ctx, w, err, "active generation")
+		fail(err, "active generation", SearchPhaseDiagnostics{Phase: "seed_lookup", SeedLookupMS: time.Since(seedLookupStarted).Milliseconds()})
 		return
 	}
-	if err := hybrid.ValidateBuildScope(vectorCfg.Embed.Scope.BuildScope(), filter); err != nil {
-		s.writeVectorSearchError(ctx, w, err, "scope validation")
-		return
+	// Without a message type, a scoped index still answers from what it holds.
+	if len(filter.MessageTypes) > 0 {
+		if err := hybrid.ValidateBuildScope(vectorCfg.Embed.Scope.BuildScope(), filter); err != nil {
+			s.writeVectorSearchError(ctx, w, err, "scope validation")
+			return
+		}
 	}
 
 	seed, err := backend.LoadVector(ctx, seedID)
+	// Policy validation rejects missing or ineligible seeds before the vector lookup.
+	if errors.Is(err, store.ErrConversationPolicyStale) {
+		err = vector.ErrMessageNotEmbedded
+	}
+	if err == nil && excludeConversation {
+		var summaries []APIMessage
+		summaries, err = s.getMessagesSummariesByIDs(ctx, []int64{seedID})
+		if err == nil && len(summaries) == 0 {
+			err = vector.ErrMessageNotEmbedded
+		}
+		if err == nil {
+			filter.Exclude.ConversationIDs = []int64{summaries[0].ConversationID}
+		}
+	}
 	seedLookupDuration := time.Since(seedLookupStarted)
 	if err != nil {
-		diag := SearchPhaseDiagnostics{
-			Phase:        "seed_lookup",
-			TookMS:       time.Since(start).Milliseconds(),
-			SeedLookupMS: seedLookupDuration.Milliseconds(),
-		}
-		if s.writeSearchDeadlineOrCancelError(ctx, w, err, "similar_search", "similar", scoped, limit, diag) {
-			return
-		}
-		s.writeVectorSearchError(ctx, w, err, "load seed vector")
+		fail(err, "load seed vector", SearchPhaseDiagnostics{Phase: "seed_lookup", SeedLookupMS: seedLookupDuration.Milliseconds()})
 		return
 	}
 
@@ -1995,17 +2008,12 @@ func (s *Server) handleSimilarSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	retrievalDuration := time.Since(retrievalStarted)
 	if err != nil {
-		diag := SearchPhaseDiagnostics{
+		fail(err, "similar search", SearchPhaseDiagnostics{
 			Phase:        "retrieval",
 			Accelerator:  searchMeta.Accelerator,
-			TookMS:       time.Since(start).Milliseconds(),
 			SeedLookupMS: seedLookupDuration.Milliseconds(),
 			RetrievalMS:  retrievalDuration.Milliseconds(),
-		}
-		if s.writeSearchDeadlineOrCancelError(ctx, w, err, "similar_search", "similar", scoped, limit, diag) {
-			return
-		}
-		s.writeVectorSearchError(ctx, w, err, "similar search")
+		})
 		return
 	}
 
@@ -2022,20 +2030,19 @@ func (s *Server) handleSimilarSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	summaries, err := s.getMessagesSummariesByIDs(ctx, wantIDs)
+	var metadata map[int64]store.SearchMetadata
+	if err == nil {
+		metadata, err = s.searchMetadata(ctx, wantIDs, nil, false)
+	}
 	if err != nil {
-		diag := SearchPhaseDiagnostics{
+		fail(err, "hydrate similar hits", SearchPhaseDiagnostics{
 			Phase:        "hydration",
 			Accelerator:  searchMeta.Accelerator,
-			TookMS:       time.Since(start).Milliseconds(),
 			SeedLookupMS: seedLookupDuration.Milliseconds(),
 			RetrievalMS:  retrievalDuration.Milliseconds(),
 			HydrationMS:  time.Since(hydrationStarted).Milliseconds(),
-		}
-		if s.writeSearchDeadlineOrCancelError(ctx, w, err, "similar_search", "similar", scoped, limit, diag) {
-			return
-		}
-		s.logger.Warn("hydrate similar hits failed", "ids", len(wantIDs), "error", err)
-		summaries = nil
+		})
+		return
 	}
 	byID := make(map[int64]APIMessage, len(summaries))
 	for _, msg := range summaries {
@@ -2047,7 +2054,11 @@ func (s *Server) handleSimilarSearch(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			continue
 		}
-		messages = append(messages, toMessageSummary(msg))
+		summary := toMessageSummary(msg)
+		if extra, ok := metadata[id]; ok {
+			summary.AttachmentCount = &extra.AttachmentCount
+		}
+		messages = append(messages, summary)
 	}
 	hydrationDuration := time.Since(hydrationStarted)
 
@@ -2136,6 +2147,8 @@ func parseAPITime(value string) (time.Time, error) {
 
 func (s *Server) writeVectorSearchError(ctx context.Context, w http.ResponseWriter, err error, operation string) {
 	switch {
+	case errors.Is(err, vector.ErrMessageNotEmbedded):
+		writeError(w, http.StatusNotFound, "message_not_embedded", "this message is not in the semantic index")
 	case errors.Is(err, vector.ErrNotEnabled):
 		writeError(w, http.StatusServiceUnavailable, "vector_not_enabled",
 			"vector search is not configured")

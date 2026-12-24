@@ -8116,20 +8116,38 @@ func TestHandleSearch_VectorMatchEnrichmentIsOptInAndPageAware(t *testing.T) {
 	assert.Equal(4, backend.searchLimit, "ranking prefix includes one probe")
 }
 
+// similarMetadataStore adds the attachment lookup that mockStore leaves out.
+type similarMetadataStore struct {
+	*mockStore
+
+	metadataErr error
+}
+
+func (s *similarMetadataStore) GetSearchMetadata(_ context.Context, ids []int64, _ *search.Query, _ bool) (map[int64]store.SearchMetadata, error) {
+	result := make(map[int64]store.SearchMetadata, len(ids))
+	for _, msg := range s.messages {
+		if slices.Contains(ids, msg.ID) {
+			result[msg.ID] = store.SearchMetadata{AttachmentCount: msg.AttachmentCount}
+		}
+	}
+	return result, s.metadataErr
+}
+
 func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
-	store := &mockStore{
+	archive := &mockStore{
 		messages: []APIMessage{
-			{ID: 1, Subject: "seed", From: "seed@example.com", Snippet: "..."},
-			{ID: 2, Subject: "second", From: "a@example.com", Snippet: "..."},
+			{ID: 1, ConversationID: 42, Subject: "seed", From: "seed@example.com", Snippet: "..."},
+			{ID: 2, HasAttachments: true, AttachmentCount: 2, Subject: "second", From: "a@example.com", Snippet: "..."},
 			{ID: 3, Subject: "third", From: "b@example.com", Snippet: "..."},
 		},
 	}
 	cfg := vector.Config{
 		Embeddings: vector.EmbeddingsConfig{Model: "fake", Dimension: 4},
 	}
+	cfg.Embed.Scope.MessageTypes = []string{"sms"}
 	backend := &fakeVectorBackend{
 		active: &vector.Generation{
 			ID: 7, Model: "fake", Dimension: 4,
@@ -8142,9 +8160,10 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 			{MessageID: 3, Score: 0.8, Rank: 3},
 		},
 	}
+	metadataStore := &similarMetadataStore{mockStore: archive}
 	srv := NewServerWithOptions(ServerOptions{
 		Config:    &config.Config{Server: config.ServerConfig{APIPort: 8080}},
-		Store:     store,
+		Store:     metadataStore,
 		VectorCfg: cfg,
 		Backend:   backend,
 		Logger:    testLogger(),
@@ -8158,17 +8177,10 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 	assert.Equal([]string{"sms"}, backend.searchFilter.MessageTypes, "message types")
 	require.NotNil(backend.searchFilter.HasAttachment, "has attachment filter")
 	assert.True(*backend.searchFilter.HasAttachment, "has attachment filter")
-	assert.Equal(int32(1), store.getSummariesByIDsCalls.Load(), "bulk hydration calls")
-	assert.Equal([]int64{2, 3}, store.getSummariesByIDsLastIDs, "hydrated ids")
+	assert.Equal(int32(1), archive.getSummariesByIDsCalls.Load(), "bulk hydration calls")
+	assert.Equal([]int64{2, 3}, archive.getSummariesByIDsLastIDs, "hydrated ids")
 
-	var resp struct {
-		SeedMessageID int64 `json:"seed_message_id"`
-		Returned      int   `json:"returned"`
-		Generation    struct {
-			ID int64 `json:"id"`
-		} `json:"generation"`
-		Messages []MessageSummary `json:"messages"`
-	}
+	var resp similarSearchResponse
 	require.NoError(json.NewDecoder(w.Body).Decode(&resp), "decode")
 	assert.Equal(int64(1), resp.SeedMessageID, "seed_message_id")
 	assert.Equal(2, resp.Returned, "returned")
@@ -8176,6 +8188,33 @@ func TestHandleSimilarSearchUsesVectorBackend(t *testing.T) {
 	require.Len(resp.Messages, 2, "messages")
 	assert.Equal(int64(2), resp.Messages[0].ID, "first result")
 	assert.Equal(int64(3), resp.Messages[1].ID, "second result")
+	assert.Equal(new(2), resp.Messages[0].AttachmentCount, "attachment_count")
+	assert.Empty(backend.searchFilter.Exclude.ConversationIDs)
+
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/search/similar?message_id=1&exclude_conversation=true", nil)
+	w = httptest.NewRecorder()
+	srv.Router().ServeHTTP(w, req)
+	require.Equal(http.StatusOK, w.Code, w.Body.String())
+	var scoped similarSearchResponse
+	require.NoError(json.NewDecoder(w.Body).Decode(&scoped))
+	assert.Equal(2, scoped.Returned)
+	assert.Equal([]int64{42}, backend.searchFilter.Exclude.ConversationIDs)
+
+	reqMismatch := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/search/similar?message_id=1&message_type=email", nil)
+	w = httptest.NewRecorder()
+	srv.Router().ServeHTTP(w, reqMismatch)
+	assert.Equal(http.StatusBadRequest, w.Code, w.Body.String())
+	var mismatch ErrorResponse
+	require.NoError(json.NewDecoder(w.Body).Decode(&mismatch))
+	assert.Equal("index_scope_mismatch", mismatch.Error)
+
+	for _, cause := range []error{vector.ErrMessageNotEmbedded, store.ErrConversationPolicyStale} {
+		backend.loadErr = fmt.Errorf("missing: %w", cause)
+		w = httptest.NewRecorder()
+		srv.Router().ServeHTTP(w, req)
+		require.Equal(http.StatusNotFound, w.Code)
+		assert.Contains(w.Body.String(), "message_not_embedded")
+	}
 }
 
 func TestHandleSimilarSearchHasAttachmentFalseDoesNotFilter(t *testing.T) {
@@ -8305,13 +8344,11 @@ func TestHandleSearch_HybridHydrationContextErrorReturns503(t *testing.T) {
 	assert.Equal("query_canceled", resp.Error, "error code")
 }
 
-// TestHandleSimilarSearch_HydrationContextErrorReturns503 verifies the similar
-// search path surfaces a canceled hydration as a structured 503.
-func TestHandleSimilarSearch_HydrationContextErrorReturns503(t *testing.T) {
+func TestHandleSimilarSearch_HydrationErrors(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)
 	assert := assert.New(t)
-	store := &mockStore{
+	archive := &mockStore{
 		messages: []APIMessage{
 			{ID: 1, Subject: "seed", From: "seed@example.com", Snippet: "..."},
 			{ID: 2, Subject: "second", From: "a@example.com", Snippet: "..."},
@@ -8332,9 +8369,10 @@ func TestHandleSimilarSearch_HydrationContextErrorReturns503(t *testing.T) {
 			{MessageID: 2, Score: 0.9, Rank: 2},
 		},
 	}
+	metadataStore := &similarMetadataStore{mockStore: archive}
 	srv := NewServerWithOptions(ServerOptions{
 		Config:    &config.Config{Server: config.ServerConfig{APIPort: 8080}},
-		Store:     store,
+		Store:     metadataStore,
 		VectorCfg: cfg,
 		Backend:   backend,
 		Logger:    testLogger(),
@@ -8348,6 +8386,20 @@ func TestHandleSimilarSearch_HydrationContextErrorReturns503(t *testing.T) {
 	var resp ErrorResponse
 	require.NoError(json.NewDecoder(w.Body).Decode(&resp), "decode")
 	assert.Equal("query_canceled", resp.Error, "error code")
+
+	archive.summariesErr = errors.New("summary read failed")
+	w = httptest.NewRecorder()
+	srv.Router().ServeHTTP(w, req)
+	require.Equal(http.StatusInternalServerError, w.Code, w.Body.String())
+	var failure ErrorResponse
+	require.NoError(json.NewDecoder(w.Body).Decode(&failure))
+	assert.Equal("internal_error", failure.Error)
+	archive.summariesErr = nil
+
+	metadataStore.metadataErr = errors.New("metadata read failed")
+	w = httptest.NewRecorder()
+	srv.Router().ServeHTTP(w, req)
+	require.Equal(http.StatusInternalServerError, w.Code, w.Body.String())
 }
 
 // TestHandleSearch_HybridPoolSaturatedAlwaysEmitted regression-guards

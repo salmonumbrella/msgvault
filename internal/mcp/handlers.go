@@ -517,14 +517,15 @@ type SimilarSearcher interface {
 }
 
 type SimilarSearchRequest struct {
-	AccountScopes []search.AccountScope
-	MessageID     int64
-	Limit         int
-	Account       string
-	MessageType   string
-	After         *time.Time
-	Before        *time.Time
-	HasAttachment *bool
+	ExcludeConversation bool
+	AccountScopes       []search.AccountScope
+	MessageID           int64
+	Limit               int
+	Account             string
+	MessageType         string
+	After               *time.Time
+	Before              *time.Time
+	HasAttachment       *bool
 }
 
 type SimilarSearchResult struct {
@@ -586,6 +587,8 @@ func translateDaemonRequestError(err error) *toolResult {
 		message = "body_search_unavailable: exact message body search is unavailable"
 	case "body_search_index_unavailable":
 		message = "body_search_index_unavailable: message body search index is unavailable; ask the archive owner to search or run rebuild-fts, then retry"
+	case "message_not_embedded":
+		message = "message_not_embedded: this message is not in the semantic index"
 	case "invalid_message_id":
 		message = "invalid_message_id: seed message ID is invalid"
 	case "query_timeout":
@@ -1565,18 +1568,20 @@ func (h *handlers) findSimilarMessagesViaSearcher(ctx context.Context, req toolR
 	if v, ok := args["has_attachment"].(bool); ok {
 		hasAttachment = &v
 	}
-	scoped := account != "" || len(accountScopes) > 0 || messageType != "" || after != nil || before != nil || hasAttachment != nil
+	excludeConversation, _ := args["exclude_conversation"].(bool)
+	scoped := excludeConversation || account != "" || len(accountScopes) > 0 || messageType != "" || after != nil || before != nil || hasAttachment != nil
 
 	forwardStarted := time.Now()
 	result, err := h.similarSearcher.FindSimilar(ctx, SimilarSearchRequest{
-		AccountScopes: accountScopes,
-		MessageID:     seedID,
-		Limit:         limit,
-		Account:       account,
-		MessageType:   messageType,
-		After:         after,
-		Before:        before,
-		HasAttachment: hasAttachment,
+		ExcludeConversation: excludeConversation,
+		AccountScopes:       accountScopes,
+		MessageID:           seedID,
+		Limit:               limit,
+		Account:             account,
+		MessageType:         messageType,
+		After:               after,
+		Before:              before,
+		HasAttachment:       hasAttachment,
 	})
 	forwardDuration := time.Since(forwardStarted)
 	if err != nil {

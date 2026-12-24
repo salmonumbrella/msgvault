@@ -432,3 +432,21 @@ func TestExactSenderExcludesRelayedEmail(t *testing.T) {
 		assert.Equal(t, int64(1), hits[0].MessageID)
 	}
 }
+
+func TestVectorExcludeConversationBeforeRanking(t *testing.T) {
+	vecs := map[int64][]float32{1: unitVec(4, 0), 2: unitVec(4, 1)}
+	f := newFusedFixture(t)
+	b, ctx, db := f.b, f.ctx, f.db
+	_, err := db.ExecContext(ctx, `ALTER TABLE messages ADD COLUMN conversation_id BIGINT`)
+	require.NoError(t, err)
+	for id := int64(1); id <= 2; id++ {
+		f.seedMsg(t, id, "topic", "body", 10, time.Now(), false)
+	}
+	f.embedAll(t, vecs)
+	_, err = db.ExecContext(ctx, `UPDATE messages SET conversation_id = CASE WHEN id = 1 THEN 11 ELSE 22 END`)
+	require.NoError(t, err)
+	hits, err := b.Search(ctx, f.gen, unitVec(4, 0), 1, vector.Filter{Exclude: vector.FilterExclusions{ConversationIDs: []int64{11}}})
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	assert.Equal(t, int64(2), hits[0].MessageID)
+}

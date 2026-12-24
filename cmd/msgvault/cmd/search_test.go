@@ -159,6 +159,7 @@ func captureStderr(t *testing.T) func() string {
 }
 
 func resetSearchFlags() {
+	searchSimilarTo = ""
 	searchSourceID = 0
 	searchShowSnippet = false
 	searchSort = ""
@@ -1300,4 +1301,62 @@ func TestOutputSearchResultsJSONIncludesBrowserURL(t *testing.T) {
 	require.NoError(json.Unmarshal([]byte(done()), &result))
 	require.Len(result, 1)
 	assert.Equal("https://archive.example/messages/42", result[0]["web_url"])
+}
+
+func TestSearchCmd_SimilarTo(t *testing.T) {
+	resetSearchFlags()
+	t.Cleanup(resetSearchFlags)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/v1/search/similar", r.URL.Path)
+		q := r.URL.Query()
+		assert.Equal(t, "10", q.Get("message_id"))
+		assert.Equal(t, "true", q.Get("exclude_conversation"))
+		w.Header().Set("Content-Type", "application/json")
+		if q.Get("limit") == "1" {
+			_, _ = io.WriteString(w, `{"seed_message_id":10,"messages":[]}`)
+			return
+		}
+		assert.Equal(t, "3", q.Get("limit"))
+		_, _ = io.WriteString(w, `{"seed_message_id":10,"messages":[{"id":456,"subject":"Related"}]}`)
+	}))
+	t.Cleanup(srv.Close)
+	cfg := testConfigValue()
+	cfg.Remote.URL = srv.URL
+	cfg.Remote.AllowInsecure = true
+	root := newTestRootCmd()
+	root.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
+	root.AddCommand(searchCmd)
+	run := func(flags ...string) string {
+		t.Helper()
+		resetSearchFlags()
+		root.SetArgs(append([]string{"search", "--similar-to", "010"}, flags...))
+		done := captureStdout(t)
+		err := root.Execute()
+		out := done()
+		require.NoError(t, err)
+		return out
+	}
+	out := run("--limit", "3", "--json")
+	var rows []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &rows))
+	require.Len(t, rows, 1)
+	assert.InDelta(t, 456, rows[0]["id"], 0)
+
+	assert.Equal(t, "No messages found.\n", run("--limit", "1"))
+}
+
+func TestSearchCmd_SimilarToUsage(t *testing.T) {
+	for _, arg := range []string{"words", "--sort=date", "--mode=fts", "--offset=0", "--message-type=", "--account=", "--source-id=42"} {
+		t.Run(arg, func(t *testing.T) {
+			resetSearchFlags()
+			t.Cleanup(resetSearchFlags)
+			root := newTestRootCmd()
+			root.AddCommand(searchCmd)
+			root.SetArgs([]string{"search", "--similar-to", "123", arg})
+			var usage *cliError
+			require.ErrorAs(t, root.Execute(), &usage)
+			assert.Equal(t, "usage", usage.Kind)
+			assert.Contains(t, usage.Error(), "--similar-to")
+		})
+	}
 }

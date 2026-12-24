@@ -304,6 +304,17 @@ limit, the panel tells you which limit stopped it. An empty panel reports only
 what the search found and never claims that no related copy exists. Only the
 owner can use this panel.
 
+### Similar messages
+
+Select **Similar messages** above an email or meeting to list up to 20 messages
+from other conversations that are closest in meaning, best match first. Select a
+row to read that message. The panel searches each time you open it and makes no
+request while closed.
+
+This needs [search by meaning](usage/vector-search.md#turn-on-search-by-meaning).
+If it is off, the panel offers **Open Settings**. If the message has no entry in
+the semantic index, the panel says so. Only the owner can use this panel.
+
 ## Meeting context and follow-ups
 
 Filter Messages to meetings to see the meeting count and known duration, and

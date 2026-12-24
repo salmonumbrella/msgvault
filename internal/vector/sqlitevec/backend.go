@@ -1126,7 +1126,7 @@ func (b *Backend) LoadVector(ctx context.Context, messageID int64) ([]float32, e
 		var ok bool
 		currentRevision, ok = revisions[messageID]
 		if !ok {
-			return nil, fmt.Errorf("no eligible embedding for message %d", messageID)
+			return nil, fmt.Errorf("no eligible embedding for message %d: %w", messageID, vector.ErrMessageNotEmbedded)
 		}
 	}
 	// Keep the generation lookup, covering-index embedding_id lookup, and vec0
@@ -1162,13 +1162,13 @@ func (b *Backend) LoadVector(ctx context.Context, messageID int64) ([]float32, e
 		    AND chunk_index = 0`,
 		genID, messageID).Scan(&embeddingID, &vectorRevision)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("no embedding for message %d in generation %d", messageID, genID)
+		return nil, fmt.Errorf("no embedding for message %d in generation %d: %w", messageID, genID, vector.ErrMessageNotEmbedded)
 	}
 	if err != nil {
 		return nil, normalizeContextErr(ctx, fmt.Errorf("load vector metadata for message %d: %w", messageID, err))
 	}
 	if b.policyStore != nil && vectorRevision != currentRevision {
-		return nil, fmt.Errorf("no current embedding for message %d in generation %d", messageID, genID)
+		return nil, fmt.Errorf("no current embedding for message %d in generation %d: %w", messageID, genID, vector.ErrMessageNotEmbedded)
 	}
 	// vecTable name derives from VectorTableName(dimension) where
 	// dimension is sourced from index_generations; safe to interpolate.
@@ -1181,7 +1181,7 @@ func (b *Backend) LoadVector(ctx context.Context, messageID int64) ([]float32, e
 	var blob []byte
 	err = tx.QueryRowContext(ctx, q, genID, embeddingID).Scan(&blob)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("no embedding for message %d in generation %d", messageID, genID)
+		return nil, fmt.Errorf("no embedding for message %d in generation %d: %w", messageID, genID, vector.ErrMessageNotEmbedded)
 	}
 	if err != nil {
 		return nil, normalizeContextErr(ctx, fmt.Errorf("load vector for message %d: %w", messageID, err))
