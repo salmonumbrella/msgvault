@@ -259,6 +259,9 @@ func (s *Server) writePersonSearchError(ctx context.Context, w http.ResponseWrit
 			"The semantic person index is incomplete; run `msgvault embeddings resume --backstop` to embed curated person profiles")
 	case errors.Is(err, vector.ErrIndexBuilding):
 		writeError(w, http.StatusServiceUnavailable, "index_building", "The vector index is still being built")
+	case errors.Is(err, vector.ErrEmbeddingUnavailable):
+		s.logger.Error("semantic person search query embedding failed", "error", err)
+		writeError(w, http.StatusServiceUnavailable, "embedding_unavailable", vector.EmbeddingUnavailableMessage)
 	case errors.Is(err, vector.ErrEmbeddingTimeout):
 		writeError(w, http.StatusServiceUnavailable, "embedding_timeout", "The embedding endpoint did not respond in time")
 	default:

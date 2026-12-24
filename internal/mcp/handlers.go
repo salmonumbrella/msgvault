@@ -672,6 +672,10 @@ func translateVectorErr(err error) *toolResult {
 			"no_active_generation: vector search has no active index yet; " +
 				"run `msgvault embeddings build` to build one",
 		)
+	case errors.Is(err, vector.ErrEmbeddingUnavailable):
+		return toolErrorResult("embedding_unavailable: " + vector.EmbeddingUnavailableMessage)
+	case errors.Is(err, vector.ErrMessageNotIndexed):
+		return toolErrorResult("message_not_indexed: " + vector.MessageNotIndexedMessage)
 	case errors.Is(err, vector.ErrEmbeddingTimeout):
 		return toolErrorResult(
 			"embedding_timeout: the embedding endpoint did not respond in time; " +

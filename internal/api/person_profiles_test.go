@@ -847,6 +847,12 @@ func TestSemanticPersonSearchMapsGenerationAndEmbeddingErrors(t *testing.T) {
 			wantMessage: "run `msgvault embeddings resume --backstop` first",
 			wantDetail:  "if terminal rejections remain",
 		},
+		{
+			name:     "changed embedding provider",
+			err:      vector.EmbedQueryError("embed person query", vector.ErrSemanticPersonEmbeddingRuntimeStale),
+			wantCode: "index_stale",
+		},
+		{name: "embedding unavailable", err: vector.ErrEmbeddingUnavailable, wantCode: "embedding_unavailable", wantMessage: "embedding endpoint"},
 		{name: "embedding timeout", err: vector.ErrEmbeddingTimeout, wantCode: "embedding_timeout"},
 	}
 	for _, test := range tests {

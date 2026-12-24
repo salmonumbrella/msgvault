@@ -100,9 +100,22 @@ func TestLoadVectorRejectsColdConversationSeed(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, chunks[0].Vector, got)
 
+	got, err = b.LoadVector(ctx, id+1)
+	require.ErrorIs(t, err, vector.ErrMessageNotIndexed)
+	assert.Nil(t, got)
+
+	_, err = st.DB().ExecContext(ctx, st.Rebind(`UPDATE messages SET deleted_from_source_at=CURRENT_TIMESTAMP WHERE id=?`), id)
+	require.NoError(t, err)
+	got, err = b.LoadVector(ctx, id)
+	require.ErrorIs(t, err, vector.ErrMessageNotIndexed)
+	assert.Nil(t, got)
+
+	_, err = st.DB().ExecContext(ctx, st.Rebind(`UPDATE messages SET deleted_from_source_at=NULL WHERE id=?`), id)
+	require.NoError(t, err)
 	require.NoError(t, st.SetConversationPolicyOverride(ctx, sourceID, "room", conversationpolicy.Cold))
-	_, err = b.LoadVector(ctx, id)
-	require.ErrorIs(t, err, store.ErrConversationPolicyStale)
+	got, err = b.LoadVector(ctx, id)
+	require.ErrorIs(t, err, vector.ErrMessageNotIndexed)
+	assert.Nil(t, got)
 }
 
 func TestExactSearchDropsDeletedRevisionZeroVector(t *testing.T) {
@@ -154,7 +167,7 @@ func TestContextualVectorConsumersHideUnstampedEmbeddings(t *testing.T) {
 	_, err = st.DB().ExecContext(ctx, st.Rebind(`UPDATE messages SET embed_gen=NULL, embedding_revision=embedding_revision+1 WHERE id=?`), id)
 	require.NoError(t, err)
 	_, err = b.LoadVector(ctx, id)
-	require.Error(t, err, "a stale embedding cannot seed a contextual query")
+	require.ErrorIs(t, err, vector.ErrMessageNotIndexed, "a stale embedding cannot seed a contextual query")
 	hits, err = b.Search(ctx, gen, chunks[0].Vector, 10, vector.Filter{})
 	require.NoError(t, err)
 	assert.Empty(t, hits, "an unstamped embedding cannot appear in vector search")

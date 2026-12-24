@@ -2092,6 +2092,9 @@ func (s *Server) writeExploreVectorError(ctx context.Context, w http.ResponseWri
 		s.writeIndexStale(ctx, w, err)
 	case errors.Is(err, vector.ErrIndexBuilding):
 		writeError(w, http.StatusServiceUnavailable, "index_building", "The vector index is still being built")
+	case errors.Is(err, vector.ErrEmbeddingUnavailable):
+		s.logger.Error("explore query embedding failed", "error", err)
+		writeError(w, http.StatusServiceUnavailable, "embedding_unavailable", vector.EmbeddingUnavailableMessage)
 	case errors.Is(err, vector.ErrEmbeddingTimeout):
 		writeError(w, http.StatusServiceUnavailable, "embedding_timeout", "The embedding endpoint did not respond in time")
 	case errors.Is(err, vector.ErrIndexScopeMismatch):

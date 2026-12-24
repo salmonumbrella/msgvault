@@ -597,15 +597,23 @@ func TestEngineSearchReusesVectorGenerationErrors(t *testing.T) {
 	}
 }
 
-func TestEngineSearchMapsEmbeddingDeadline(t *testing.T) {
+func TestEngineSearchMapsEmbeddingErrors(t *testing.T) {
 	backend := &testBackend{active: &vector.Generation{
 		ID: 12, Fingerprint: "test:3:rperson-semantic-v1",
 	}}
-	engine := newTestEngine(backend, &testStore{}, &testEmbedder{err: context.DeadlineExceeded})
-
-	_, err := engine.Search(t.Context(), "synthetic query", 5, 0)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, vector.ErrEmbeddingTimeout)
+	for _, tc := range []struct{ cause, want error }{
+		{context.DeadlineExceeded, vector.ErrEmbeddingTimeout},
+		{context.Canceled, context.Canceled},
+		{errors.New("endpoint offline"), vector.ErrEmbeddingUnavailable},
+	} {
+		engine := newTestEngine(backend, &testStore{}, &testEmbedder{err: tc.cause})
+		_, err := engine.Search(t.Context(), "synthetic query", 5, 0)
+		require.ErrorIs(t, err, tc.cause)
+		require.ErrorIs(t, err, tc.want)
+		if !errors.Is(tc.want, vector.ErrEmbeddingUnavailable) {
+			assert.NotErrorIs(t, err, vector.ErrEmbeddingUnavailable)
+		}
+	}
 }
 
 func TestEngineSearchPropagatesPersonBackendError(t *testing.T) {

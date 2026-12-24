@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-24"
 title: Vector Search
 description: Find messages by meaning and set up separate people and visual search indexes.
 ---
@@ -914,6 +914,8 @@ body keywords.
 | `invalid_mode` | The requested mode is not supported by that surface. | Use `fts`, `vector`, or `hybrid` on the CLI (plus `auto` on HTTP `GET /api/v1/search`); use `vector`, `hybrid`, or omitted `mode` in MCP. |
 | `include_cold_lexical_only` | `include:cold` was passed to `mode=vector` or `mode=hybrid`. | Cold large rooms are not embedded; use `mode=fts` (or `mode=auto`, which falls back to FTS) to search cold rooms. |
 | `embedding_timeout` | The embedding endpoint did not respond before the request deadline (transient: slow/cold model, network blip). `details` reports phase timings, `accelerator`, and `cancellation_origin`. | Retry; if persistent, raise `[vector.embeddings].timeout` or use a faster endpoint. |
+| `embedding_unavailable` | During a semantic or hybrid message search, a web UI search, or a semantic person search, the query could not be embedded for a reason other than a timeout or a canceled request, such as a refused connection, rejected credentials, or a query that is too long. | Check that the embedding endpoint is running, that its credentials are valid, and that the query is not too long. For message search, you can also use the appropriate non-vector fallback. The server log records the underlying error. |
+| `message_not_indexed` | The message you passed to similar-message search has no current vector in the active index. | If the message is new or changed, run `msgvault embeddings build`, then retry. A build does not help if the message does not exist, was deleted (here or at the source), has no embeddable text, or is in a cold conversation or outside the index scope. |
 | `query_timeout` | Semantic or similar-message search exceeded its server or caller deadline during retrieval or hydration. `details` reports phase timings, `accelerator`, and `cancellation_origin`. | Narrow filters or retry; for large SQLite archives, run `msgvault embeddings optimize`. |
 | `query_canceled` | The caller canceled or disconnected before search finished. `details` reports phase timings and `cancellation_origin`. | Retry the request if the cancellation was unintended. |
 

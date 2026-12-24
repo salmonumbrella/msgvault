@@ -1698,6 +1698,11 @@ func (s *Server) executeHybridSearch(
 				"phase", diag.Phase, "accelerator", diag.Accelerator,
 				"took_ms", diag.TookMS, "query_embedding_ms", diag.QueryEmbeddingMS,
 				"retrieval_ms", diag.RetrievalMS, "error", err)
+			if errors.Is(err, vector.ErrEmbeddingUnavailable) {
+				writeError(w, http.StatusServiceUnavailable, "embedding_unavailable",
+					vector.EmbeddingUnavailableMessage)
+				return "", true
+			}
 			writeError(w, http.StatusInternalServerError, "internal_error", "search failed")
 		}
 		return "", true
@@ -2147,6 +2152,9 @@ func (s *Server) writeVectorSearchError(ctx context.Context, w http.ResponseWrit
 	case errors.Is(err, vector.ErrIndexBuilding):
 		writeError(w, http.StatusServiceUnavailable, "index_building",
 			"the initial vector index is still being built")
+	case errors.Is(err, vector.ErrMessageNotIndexed):
+		writeError(w, http.StatusConflict, "message_not_indexed",
+			vector.MessageNotIndexedMessage)
 	case errors.Is(err, vector.ErrEmbeddingTimeout):
 		writeError(w, http.StatusServiceUnavailable, "embedding_timeout",
 			"the embedding endpoint did not respond in time; retry, or raise [vector.embeddings].timeout")

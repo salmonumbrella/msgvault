@@ -1023,7 +1023,7 @@ func (b *Backend) LoadVector(ctx context.Context, messageID int64) ([]float32, e
 		if err := b.policyStore.LockPostgresConversationPolicyTx(ctx, tx, store.ConversationPolicyShared); err != nil {
 			return nil, fmt.Errorf("load vector for message %d: lock conversation policy: %w", messageID, err)
 		}
-		if err := b.policyStore.CheckConversationPolicyPublicationTx(ctx, tx, []int64{messageID}); err != nil {
+		if err := b.policyStore.CheckConversationPolicyPublicationTx(ctx, tx, nil); err != nil {
 			return nil, err
 		}
 		q = tx
@@ -1046,7 +1046,7 @@ func (b *Backend) LoadVector(ctx context.Context, messageID int64) ([]float32, e
 		  WHERE generation_id = $1 AND message_id = $2 AND chunk_index = 0`+policyClause,
 		int64(active.ID), messageID).Scan(&lit)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("no embedding for message %d in generation %d", messageID, active.ID)
+		return nil, fmt.Errorf("%w: message %d in generation %d", vector.ErrMessageNotIndexed, messageID, active.ID)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("load vector for message %d: %w", messageID, err)

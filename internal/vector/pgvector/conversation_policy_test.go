@@ -113,9 +113,22 @@ func TestPostgresLoadVectorRejectsColdConversationSeed(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, chunks[0].Vector, got)
 
+	got, err = b.LoadVector(ctx, id+1)
+	require.ErrorIs(t, err, vector.ErrMessageNotIndexed)
+	assert.Nil(t, got)
+
+	_, err = st.DB().ExecContext(ctx, st.Rebind(`UPDATE messages SET deleted_from_source_at=CURRENT_TIMESTAMP WHERE id=?`), id)
+	require.NoError(t, err)
+	got, err = b.LoadVector(ctx, id)
+	require.ErrorIs(t, err, vector.ErrMessageNotIndexed)
+	assert.Nil(t, got)
+
+	_, err = st.DB().ExecContext(ctx, st.Rebind(`UPDATE messages SET deleted_from_source_at=NULL WHERE id=?`), id)
+	require.NoError(t, err)
 	require.NoError(t, st.SetConversationPolicyOverride(ctx, sourceID, "room", conversationpolicy.Cold))
-	_, err = b.LoadVector(ctx, id)
-	require.ErrorIs(t, err, store.ErrConversationPolicyStale)
+	got, err = b.LoadVector(ctx, id)
+	require.ErrorIs(t, err, vector.ErrMessageNotIndexed)
+	assert.Nil(t, got)
 }
 
 func TestPostgresContextualVectorConsumersHideUnstampedEmbeddings(t *testing.T) {

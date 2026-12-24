@@ -159,10 +159,7 @@ func (e *Engine) Search(ctx context.Context, query string, limit int, organizati
 	}
 	queryVector, err := e.embedder.EmbedQuery(ctx, query)
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, fmt.Errorf("embed person query: %w: %w", vector.ErrEmbeddingTimeout, err)
-		}
-		return nil, fmt.Errorf("embed person query: %w", err)
+		return nil, vector.EmbedQueryError("embed person query", err)
 	}
 	searchLimit := limit
 	seen := make(map[store.PersonSemanticCandidate]struct{})

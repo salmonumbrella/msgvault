@@ -449,10 +449,19 @@ func TestHandleSearch_AutoFallbackReasons(t *testing.T) {
 		assert.Contains(logs.String(), "connection refused", "operators need the embedding failure that caused the fallback")
 
 		// Explicit hybrid has no fallback and still reports the failure.
+		logs.Reset()
 		req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/search?q=invoice&mode=hybrid", nil)
 		w = httptest.NewRecorder()
 		srv.Router().ServeHTTP(w, req)
-		requireErrorCode(t, w, http.StatusInternalServerError, "internal_error")
+		assert.Contains(logs.String(), "hybrid search failed")
+		assert.Contains(logs.String(), "connection refused")
+		assert.Contains(logs.String(), "phase=embedding")
+		assert.Contains(logs.String(), "took_ms=")
+		assert.Contains(logs.String(), "query_embedding_ms=")
+		assert.Contains(logs.String(), "retrieval_ms=")
+		assert.Contains(w.Body.String(), "embedding endpoint")
+		assert.NotContains(w.Body.String(), "127.0.0.1")
+		requireErrorCode(t, w, http.StatusServiceUnavailable, "embedding_unavailable")
 	})
 
 	t.Run("missing_free_text_bypasses_hybrid_window_cap", func(t *testing.T) {

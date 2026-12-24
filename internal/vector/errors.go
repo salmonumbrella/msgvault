@@ -1,6 +1,15 @@
 package vector
 
-import "errors"
+import (
+	"context"
+	"errors"
+	"fmt"
+)
+
+const (
+	EmbeddingUnavailableMessage = "The query could not be embedded; check that the embedding endpoint is running, that its credentials are valid, and that the query is not too long"
+	MessageNotIndexedMessage    = "The message has no current vector in the index; if it is new or changed, run `msgvault embeddings build`, then retry. A build does not help if the message does not exist, was deleted (here or at the source), has no embeddable text, or is in a cold conversation or outside the index scope"
+)
 
 // Sentinel errors used across the vector package. Callers should use
 // errors.Is to check for these.
@@ -86,7 +95,10 @@ var (
 	// cannot delete the now-serving generation's embeddings.
 	ErrRefuseRetireActive = errors.New("refusing to retire the active (serving) generation without force")
 
-	// ErrEmbeddingTimeout is returned by the hybrid engine when the
+	// ErrMessageNotIndexed indicates that the active index lacks a current seed vector.
+	ErrMessageNotIndexed = errors.New("message is not indexed yet")
+
+	// ErrEmbeddingTimeout is returned by search engines when the
 	// embedding endpoint did not respond before the request context
 	// was cancelled (typically because the HTTP server's per-request
 	// timeout elapsed first). Callers should map this to a 503-style
@@ -94,11 +106,10 @@ var (
 	// of treating it as a permanent failure.
 	ErrEmbeddingTimeout = errors.New("embedding request timed out")
 
-	// ErrEmbeddingUnavailable is returned by the hybrid engine when the
-	// embedding endpoint failed for a reason other than a timeout or a
-	// canceled request, such as a refused connection or an error status
-	// that persisted through retries. Keyword search does not need the
-	// endpoint, so callers that can fall back to it may do so.
+	// ErrEmbeddingUnavailable marks any query embedding failure except
+	// a timeout or cancellation. This includes queries rejected as too
+	// long before they reach the endpoint. Callers can fall back
+	// to keyword search, which does not need the endpoint.
 	ErrEmbeddingUnavailable = errors.New("embedding endpoint unavailable")
 
 	// ErrIndexScopeMismatch is returned when a scoped embedding index
@@ -119,3 +130,20 @@ var (
 	// that another publication changed the scope after source assembly.
 	ErrDocumentFenceChanged = errors.New("document scope changed before sequence fence")
 )
+
+// EmbedQueryError classifies a query-embedding failure. A deadline maps to
+// ErrEmbeddingTimeout so HTTP/MCP can return a transient 503 instead of a
+// generic 500: the handler timeout (default 60s) often fires before a cold
+// local embedding endpoint responds. Cancellation preserves the original
+// error without adding a sentinel. All other failures map to
+// ErrEmbeddingUnavailable, including queries rejected locally as too long.
+func EmbedQueryError(operation string, err error) error {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("%s: %w: %w", operation, ErrEmbeddingTimeout, err)
+	case errors.Is(err, context.Canceled):
+		return fmt.Errorf("%s: %w", operation, err)
+	default:
+		return fmt.Errorf("%s: %w: %w", operation, ErrEmbeddingUnavailable, err)
+	}
+}

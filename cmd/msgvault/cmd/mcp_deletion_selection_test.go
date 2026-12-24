@@ -226,12 +226,13 @@ func TestMCPDeletionSelectionRefusalAllowlist(t *testing.T) {
 	t.Cleanup(server.Close)
 	client, err := daemonclient.New(daemonclient.Config{URL: server.URL, AllowInsecure: true})
 	require.NoError(t, err)
-	backend := &daemonMCPOperations{client: client, supported: []string{"preflight_deletion_selection", "stage_deletion_selection"}}
+	backend := &daemonMCPOperations{client: client, supported: []string{"explore_deletion_selection", "preflight_deletion_selection", "stage_deletion_selection"}}
 	selection := map[string]any{"mode": "all_matching", "predicate": map[string]any{}, "cache_revision": "revision", "search_provenance": map[string]any{}}
 	for _, tc := range []struct {
 		operation, native, want string
 		uncertain               bool
 	}{
+		{"explore_deletion_selection", "embedding_unavailable", "embedding_unavailable", false},
 		{"preflight_deletion_selection", "search_revision_changed", "search_revision_changed", false},
 		{"preflight_deletion_selection", "candidate_snapshot_expired", "candidate_snapshot_expired", false},
 		{"preflight_deletion_selection", "internal_error", "operation_refused", false},
@@ -242,7 +243,10 @@ func TestMCPDeletionSelectionRefusalAllowlist(t *testing.T) {
 	} {
 		code = tc.native
 		args := map[string]any{"selection": selection}
-		if tc.operation == "stage_deletion_selection" {
+		switch tc.operation {
+		case "explore_deletion_selection":
+			args = map[string]any{"query": "synthetic", "search_mode": "semantic"}
+		case "stage_deletion_selection":
 			args["operation_token"] = "token"
 		}
 		result, err := backend.ExecuteOperation(t.Context(), tc.operation, args)
