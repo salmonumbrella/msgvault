@@ -79,7 +79,7 @@ func TestParseLogfmtRecord(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 
-	line := []byte(`time=2026-07-01T12:00:00.000-05:00 level=INFO msg="msgvault startup" command=serve run_id=abc123`)
+	line := []byte(`time=2026-07-01T12:00:00.000-05:00 level=INFO msg="msgvault startup" command=serve run_id=abc123 level=DEBUG`)
 	rec, ok := parseLogfmtRecord(line)
 	require.True(ok, "should parse slog text line")
 	assert.Equal("INFO", rec["level"], "level")
@@ -108,7 +108,7 @@ func TestRenderLogLine(t *testing.T) {
 	require.True(ok, "logfmt line should render")
 	assert.Contains(out, "disk low", "logfmt msg")
 
-	// Banner passes through verbatim when no level filter is set.
+	// Banner passes through verbatim without filters.
 	banner := []byte("--- msgvault serve background start ---")
 	out, ok = renderLogLine(banner, noFilter)
 	require.True(ok, "banner should pass through")
@@ -117,6 +117,23 @@ func TestRenderLogLine(t *testing.T) {
 	// A level filter drops unstructured lines.
 	_, ok = renderLogLine(banner, logFilter{Level: "error"})
 	assert.False(ok, "banner excluded when a level filter is active")
+
+	run := logFilter{RunID: "dead"}
+	_, ok = renderLogLine(jsonLine, run)
+	assert.True(ok, "run ID prefix matches")
+	_, ok = renderLogLine(logfmtLine, run)
+	assert.False(ok, "other run excluded")
+	_, ok = renderLogLine(banner, run)
+	assert.False(ok, "banner has no run ID")
+	legacy := []byte(`{"level":"INFO","msg":"msgvault startup","run_id":"cafe12","level":"DEBUG"}`)
+	_, ok = renderLogLine(legacy, run)
+	assert.False(ok, "legacy startup line excluded for another run")
+	_, ok = renderLogLine(legacy, logFilter{RunID: "cafe12"})
+	assert.True(ok, "legacy startup line included for its own run")
+	_, ok = renderLogLine(legacy, logFilter{RunID: "cafe12", Level: "info"})
+	assert.True(ok, "legacy startup line matches --level info for its own run")
+	_, ok = renderLogLine(legacy, logFilter{Level: "debug"})
+	assert.False(ok, "legacy startup line does not match --level debug")
 
 	// Level filter matches structured logfmt records.
 	_, ok = renderLogLine(logfmtLine, logFilter{Level: "warn"})

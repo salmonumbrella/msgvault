@@ -217,7 +217,7 @@ func newRootCommand() *cobra.Command {
 				"config_path", inv.cfg.ConfigFilePath(),
 				"data_dir", inv.cfg.Data.DataDir,
 				"log_file", inv.logResult.FilePath,
-				"level", inv.logResult.Level.String(),
+				"log_level", inv.logResult.Level.String(),
 			)
 			inv.logger.Debug("msgvault startup args",
 				"args", sanitizeArgs(args),

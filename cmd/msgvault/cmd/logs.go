@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"bufio"
+	"cmp"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -250,20 +252,14 @@ func (f logFilter) matches(raw []byte, rec map[string]any) bool {
 // returns its human-readable form. It accepts JSON records (the structured
 // logs directory) and logfmt records (the daemon's serve.log); lines that are
 // neither (e.g. serve.log restart banners) are passed through verbatim as long
-// as no level filter is active.
+// as the filter does not require structured fields.
 func renderLogLine(raw []byte, filter logFilter) (string, bool) {
-	if rec, ok := parseLogRecord(raw); ok {
-		if !filter.matches(raw, rec) {
-			return "", false
-		}
+	rec, ok := parseLogRecord(raw)
+	if !filter.matches(raw, rec) {
+		return "", false
+	}
+	if ok {
 		return formatLogRecord(rec), true
-	}
-	// An unstructured line carries no level, so a level filter excludes it.
-	if filter.Level != "" {
-		return "", false
-	}
-	if filter.Grep != "" && !strings.Contains(string(raw), filter.Grep) {
-		return "", false
 	}
 	if strings.TrimSpace(string(raw)) == "" {
 		return "", false
@@ -271,11 +267,22 @@ func renderLogLine(raw []byte, filter logFilter) (string, bool) {
 	return string(raw), true
 }
 
+// keepFirstValue makes a repeated JSON key keep its first value. slog writes
+// its own fields ahead of attributes, and older startup lines repeat "level".
+var keepFirstValue = json.WithUnmarshalers(json.UnmarshalFromFunc(
+	func(dec *jsontext.Decoder, v *any) error {
+		if *v == nil {
+			return errors.ErrUnsupported // first value: decode as usual
+		}
+		return dec.SkipValue()
+	},
+))
+
 // parseLogRecord decodes a log line as either a JSON object (structured logs)
 // or a logfmt line (the slog text handler used for serve.log).
 func parseLogRecord(raw []byte) (map[string]any, bool) {
 	var rec map[string]any
-	if json.Unmarshal(raw, &rec) == nil && rec != nil {
+	if json.Unmarshal(raw, &rec, jsontext.AllowDuplicateNames(true), keepFirstValue) == nil && rec != nil {
 		return rec, true
 	}
 	return parseLogfmtRecord(raw)
@@ -304,7 +311,7 @@ func parseLogfmtRecord(raw []byte) (map[string]any, bool) {
 		i++ // consume '='
 		var val string
 		val, i = readLogfmtValue(s, i)
-		rec[key] = val
+		rec[key] = cmp.Or[any](rec[key], val) // first wins, as in JSON
 	}
 	for _, k := range []string{"msg", "level", "time"} {
 		if _, ok := rec[k]; ok {

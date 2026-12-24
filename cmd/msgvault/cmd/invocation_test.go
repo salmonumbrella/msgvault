@@ -182,6 +182,12 @@ func TestInvocationLogLifecycle(t *testing.T) {
 		require.NoError(readErr)
 		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 		require.NotEmpty(lines)
+		startup, ok := parseLogRecord([]byte(lines[0]))
+		require.True(ok)
+		assert.Equal("msgvault startup", startup["msg"])
+		assert.Equal("INFO", startup["level"])
+		assert.NotEmpty(startup["log_level"])
+		assert.NotEmpty(startup["run_id"])
 		last := lines[len(lines)-1]
 		assert.Contains(last, `"msg":"msgvault exit"`)
 		assert.Contains(last, `"outcome":"`+test.outcome+`"`)
