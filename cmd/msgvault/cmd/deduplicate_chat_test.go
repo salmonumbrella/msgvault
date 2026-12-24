@@ -80,6 +80,13 @@ func chatCLIArchiveFixture(t *testing.T, rooms []string) (*config.Config, *store
 	st, err := store.OpenContext(t.Context(), cfg.DatabaseDSN())
 	require.NoError(t, err)
 	require.NoError(t, st.InitSchemaContext(t.Context()))
+	src, ids := seedChatCLIArchive(t, st, rooms)
+	require.NoError(t, st.Close())
+	return cfg, src, ids
+}
+
+func seedChatCLIArchive(t *testing.T, st *store.Store, rooms []string) (*store.Source, []int64) {
+	t.Helper()
 	src, err := st.GetOrCreateSource("beeper", "synthetic-chat")
 	require.NoError(t, err)
 	var ids []int64
@@ -96,8 +103,14 @@ func chatCLIArchiveFixture(t *testing.T, rooms []string) (*config.Config, *store
 		}
 		ids = append(ids, id)
 	}
-	require.NoError(t, st.Close())
-	return cfg, src, ids
+	return src, ids
+}
+
+func chatPairToken(t *testing.T, output string) string {
+	t.Helper()
+	match := regexp.MustCompile(`; --pair ([0-9]+:[0-9]+:[a-f0-9]{64})`).FindStringSubmatch(output)
+	require.Len(t, match, 2)
+	return match[1]
 }
 
 func TestDeduplicateChatCLIWithSyntheticArchive(t *testing.T) {
@@ -115,9 +128,7 @@ func TestDeduplicateChatCLIWithSyntheticArchive(t *testing.T) {
 	done := captureStdout(t)
 	run("--account", src.Identifier, "--across-conversations", "--dry-run")
 	output := done()
-	match := regexp.MustCompile(`; --pair ([0-9]+:[0-9]+:[a-f0-9]{64})`).FindStringSubmatch(output)
-	require.Len(t, match, 2)
-	token := match[1]
+	token := chatPairToken(t, output)
 	resetDeduplicateRoutingGlobals(t)
 	run("--account", src.Identifier, "--across-conversations", "--dry-run", "--yes", "--pair", token)
 	st, err := store.OpenContext(t.Context(), cfg.DatabaseDSN())
@@ -127,7 +138,11 @@ func TestDeduplicateChatCLIWithSyntheticArchive(t *testing.T) {
 	assert.False(t, hidden)
 	require.NoError(t, st.Close())
 	resetDeduplicateRoutingGlobals(t)
-	run("--account", src.Identifier, "--across-conversations", "--yes", "--no-backup", "--pair", token)
+	run("--account", src.Identifier, "--across-conversations", "--yes", "--pair", token)
+	backups, err := filepath.Glob(cfg.DatabaseDSN() + ".dedup-backup-*")
+	require.NoError(t, err)
+	require.Len(t, backups, 1)
+	assert.FileExists(t, backups[0])
 	st, err = store.OpenContext(t.Context(), cfg.DatabaseDSN())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, st.Close()) }()

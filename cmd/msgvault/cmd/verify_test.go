@@ -69,7 +69,17 @@ func TestRunVerifyLocalRawSamples(t *testing.T) {
 			testDB := os.Getenv("MSGVAULT_TEST_DB")
 			if store.IsPostgresURL(testDB) {
 				st = testutil.NewTestStore(t)
-				cfg.Data.DatabaseURL = commandPostgresDSN(t, st, testDB)
+				// Point the command at this fixture's clone or private schema,
+				// never the shared test database itself.
+				dsn, err := url.Parse(testDB)
+				require.NoError(err)
+				var database, schema string
+				require.NoError(st.DB().QueryRowContext(t.Context(), "SELECT current_database(), current_schema()").Scan(&database, &schema))
+				dsn.Path = "/" + database
+				query := dsn.Query()
+				query.Set("search_path", schema+",public")
+				dsn.RawQuery = query.Encode()
+				cfg.Data.DatabaseURL = dsn.String()
 			} else {
 				st = testutil.NewSQLiteTestStoreAt(t, cfg.DatabaseDSN())
 			}
@@ -253,19 +263,4 @@ func TestNewVerifyResult(t *testing.T) {
 			assert.Equal(tc.interrupted, got.SampleInterrupted)
 		})
 	}
-}
-
-func commandPostgresDSN(t *testing.T, st *store.Store, testDB string) string {
-	t.Helper()
-	// Point the command at this fixture's clone or private schema,
-	// never the shared test database itself.
-	dsn, err := url.Parse(testDB)
-	require.NoError(t, err)
-	var database, schema string
-	require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT current_database(), current_schema()").Scan(&database, &schema))
-	dsn.Path = "/" + database
-	query := dsn.Query()
-	query.Set("search_path", schema+",public")
-	dsn.RawQuery = query.Encode()
-	return dsn.String()
 }
