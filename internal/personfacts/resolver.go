@@ -421,12 +421,13 @@ func (r Resolver) supersedeOlderStatements(input ResolutionInput, candidates []r
 		}
 		key := DirectionKey(r.Policy.Version, input.Target, *c.claim.Normalized)
 		latest, evidence := supports, c.supportedEvidence
+		until := c.claim.Claim.ValidUntil
 		if !c.eligible {
-			until := c.claim.Claim.ValidUntil
 			if c.decision.Reason != ReasonOutsideValidity || until == nil || input.ResolvedAt.Before(*until) ||
 				c.claim.Claim.Relation != RelationSupport || (current != "" && key != current) {
 				continue
 			}
+			// An expired claim counts only if it had not ended when stated.
 			evidence = c.claim.Evidence
 		}
 		keys[i] = key
@@ -436,7 +437,8 @@ func (r Resolver) supersedeOlderStatements(input ResolutionInput, candidates []r
 		for j := range evidence {
 			e := &evidence[j]
 			if e.Input.Directness == DirectSelf && e.Input.EventTime.After(latest[key].at) &&
-				(c.eligible || (EvidenceUsable(*e, statuses[effectiveEvidenceTupleKey(*e)].supported) &&
+				(c.eligible || (e.Input.EventTime.Before(*until) &&
+					EvidenceUsable(*e, statuses[effectiveEvidenceTupleKey(*e)].supported) &&
 					r.validateCandidateEvidence(input.PersonID, *e) == nil)) {
 				latest[key] = statement{key, c.claim.ClaimKey, e.Input.EventTime}
 			}

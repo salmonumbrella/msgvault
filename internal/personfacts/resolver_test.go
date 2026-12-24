@@ -1525,3 +1525,35 @@ func TestResolverExpiredStatement(t *testing.T) {
 		})
 	}
 }
+
+func TestResolverHistoricalStatement(t *testing.T) {
+	const day = 24 * time.Hour
+	r, err := NewResolver(DefaultPolicyV4())
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name    string
+		moveAge time.Duration
+		saved   bool
+	}{
+		{"later recollection", 2 * day, false},
+		{"same message as move", 200 * day, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := resolverTestInput(resolverTestSingleTarget())
+			move := resolverTestEvidence("move", EvidenceArchive, DirectSelf, AuthorityOrdinary, tc.moveAge)
+			past := resolverTestEvidence("past", EvidenceArchive, DirectSelf, AuthorityOrdinary, day)
+			if tc.saved {
+				input.Current = []CurrentProjection{resolverTestCurrent("Lisbon", false, 1)}
+				input.Claims = []ResolvedClaim{resolverTestClaim("old", "Lisbon", 950, resolverTestEvidence("old", EvidenceArchive, DirectSelf, AuthorityOrdinary, 221*day))}
+				past = move
+			}
+			history := resolverTestClaim("past", "Lisbon", 950, past)
+			history.Claim.ValidUntil = new(past.Input.EventTime.Add(-day))
+			input.Claims = append(input.Claims, resolverTestClaim("new", "Porto", 950, move), history)
+			result, err := r.Resolve(input)
+			require.NoError(t, err)
+			require.Len(t, result.Projections, 1)
+			assert.Equal(t, "new", result.Projections[0].ClaimKey)
+		})
+	}
+}
