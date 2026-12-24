@@ -323,16 +323,10 @@ func requireAnchor(ctx context.Context, st Store, messageID int64, questions []i
 	return anchored, nil
 }
 
-// QuestionTurn lists the requested message first, then the remaining questions
-// oldest first. CitationCount includes the requested message and older questions.
-type QuestionTurn struct {
-	IDs           []int64
-	CitationCount int
-}
-
-// OpenQuestion checks the current anchor, retaining hidden and recent questions for retries.
-func OpenQuestion(ctx context.Context, st Store, messageID int64, now time.Time) (Loop, QuestionTurn, error) {
-	turn := QuestionTurn{IDs: []int64{messageID}, CitationCount: 1}
+// OpenQuestion checks the current anchor. For retries it returns the requested
+// ID first, followed by the other questions in the turn, oldest first.
+func OpenQuestion(ctx context.Context, st Store, messageID int64, now time.Time) (Loop, []int64, error) {
+	turn := []int64{messageID}
 	ref, err := st.MessageConversation(ctx, messageID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Loop{}, turn, ErrNotOpen
@@ -348,14 +342,12 @@ func OpenQuestion(ctx context.Context, st Store, messageID int64, now time.Time)
 	reader := &storeReader{ctx: ctx, st: st, left: listEvidenceBudget}
 	_, err = reader.find(store.LoopQuery{ConversationID: ref.ConversationID},
 		func(l Loop) error {
-			idx := slices.IndexFunc(l.Questions, func(q store.LoopMessage) bool { return q.ID == messageID })
-			if idx < 0 {
+			if !slices.ContainsFunc(l.Questions, func(q store.LoopMessage) bool { return q.ID == messageID }) {
 				return nil
 			}
-			turn.CitationCount = idx + 1
 			for _, q := range l.Questions {
 				if q.ID != messageID {
-					turn.IDs = append(turn.IDs, q.ID)
+					turn = append(turn, q.ID)
 				}
 			}
 			if l, ok := openQuestions(l, marks, now); ok && l.Anchor.ID == messageID {

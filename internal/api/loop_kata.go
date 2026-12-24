@@ -30,13 +30,13 @@ func registerFileLoop(api huma.API) {
 }
 
 type loopFiling struct {
-	turn      loops.QuestionTurn
+	turn      []int64
 	input     kataissues.CreateInput
 	selectors []kataevidence.Selector
 }
 
 func (s *Server) loopFiling(ctx context.Context, st loops.Store, id int64, promise bool) (loopFiling, error) {
-	f := loopFiling{turn: loops.QuestionTurn{IDs: []int64{id}, CitationCount: 1}}
+	f := loopFiling{turn: []int64{id}}
 	now, window, err := s.loopTime()
 	if err != nil {
 		return f, err

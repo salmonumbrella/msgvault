@@ -106,8 +106,26 @@ func (l *filingFixture) move(t *testing.T, id int64) {
 	require.NoError(t, err)
 }
 
+func (l *filingFixture) nextQuestion() int64 {
+	return l.f.PersistEmail(storetest.EmailSpec{Thread: "owed", From: "alex@example.test", To: []string{storetest.OwnerAddress}, Body: "Who signs?", SentAt: time.Now().UTC().Add(-48 * time.Hour)})
+}
+
+func (l *filingFixture) finishFirst(t *testing.T) int64 {
+	t.Helper()
+	id := l.nextQuestion()
+	w := l.do(t, "POST", fmt.Sprintf("/api/v1/loops/%d/done?question_message_ids=%d", l.owed, l.owed), "")
+	require.Equal(t, 200, w.Code, w.Body.String())
+	return id
+}
+
+func (l *filingFixture) hide(t *testing.T, id int64) {
+	t.Helper()
+	_, err := l.f.Store.DB().ExecContext(t.Context(), l.f.Store.Rebind("UPDATE messages SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?"), id)
+	require.NoError(t, err)
+}
+
 func TestFileLoopRepeat(t *testing.T) {
-	for _, change := range []string{"close", "answer", "done", "save", "merge", "move", "reuse"} {
+	for _, change := range []string{"close", "answer", "done", "save", "merge", "move", "reuse", "dedup"} {
 		t.Run(change, func(t *testing.T) {
 			l := newFilingFixture(t)
 			var from *store.Person
@@ -133,9 +151,9 @@ func TestFileLoopRepeat(t *testing.T) {
 			case "answer":
 				l.answer()
 			case "done":
-				id = l.f.PersistEmail(storetest.EmailSpec{Thread: "owed", From: "alex@example.test", To: []string{storetest.OwnerAddress}, Body: "Who signs?", SentAt: time.Now().UTC().Add(-48 * time.Hour)})
-				w := l.do(t, "POST", fmt.Sprintf("/api/v1/loops/%d/done?question_message_ids=%d", l.owed, l.owed), "")
-				require.Equal(t, 200, w.Code, w.Body.String())
+				id = l.finishFirst(t)
+			case "dedup":
+				l.hide(t, id)
 			case "save":
 				l.savePerson(t, "alex@example.test")
 			case "merge":
@@ -168,29 +186,37 @@ func (l *filingFixture) citeElsewhere(t *testing.T, id int64) string {
 }
 
 func TestFileLoopOtherCitations(t *testing.T) {
-	for _, later := range []bool{false, true} {
-		t.Run(fmt.Sprintf("later=%t", later), func(t *testing.T) {
+	for _, cited := range []string{"same", "later", "done"} {
+		t.Run(cited, func(t *testing.T) {
 			l := newFilingFixture(t)
-			id := l.owed
-			if later {
-				id = l.f.PersistEmail(storetest.EmailSpec{Thread: "owed", From: "alex@example.test", To: []string{storetest.OwnerAddress}, Body: "Who signs?", SentAt: time.Now().UTC().Add(-48 * time.Hour)})
+			id, requested := l.owed, l.owed
+			switch cited {
+			case "later":
+				id = l.nextQuestion()
+			case "done":
+				requested = l.finishFirst(t)
 			}
 			uid := l.citeElsewhere(t, id)
-			repeat := l.file(t, l.owed, 200)
-			if later {
+			repeat := l.file(t, requested, 200)
+			if cited != "same" {
 				assert.False(t, repeat.AlreadyFiled)
 				assert.NotEqual(t, uid, repeat.Issue.UID)
 				return
 			}
 			assert.True(t, repeat.AlreadyFiled)
 			assert.Equal(t, uid, repeat.Issue.UID)
-			_, err := l.client.CreateTask(t.Context(), katatest.Project, "broken", taskclient.KataCreate{Title: "Unreadable", Metadata: map[string]any{kataissues.EvidenceMetadataKey: "unknown"}})
-			require.NoError(t, err)
-			out := l.file(t, l.list(t, "").Items[0].AnchorMessageID, 200)
-			assert.True(t, out.CheckIncomplete)
-			assert.False(t, out.AlreadyFiled)
+			l.checkIncomplete(t)
 		})
 	}
+}
+
+func (l *filingFixture) checkIncomplete(t *testing.T) {
+	t.Helper()
+	_, err := l.client.CreateTask(t.Context(), katatest.Project, "broken", taskclient.KataCreate{Title: "Unreadable", Metadata: map[string]any{kataissues.EvidenceMetadataKey: "unknown"}})
+	require.NoError(t, err)
+	out := l.file(t, l.list(t, "").Items[0].AnchorMessageID, 200)
+	assert.True(t, out.CheckIncomplete)
+	assert.False(t, out.AlreadyFiled)
 }
 
 func TestFileLoopUnavailable(t *testing.T) {
@@ -209,8 +235,15 @@ func TestFileLoopUnavailable(t *testing.T) {
 	assert.Len(t, l.list(t, "").Items, 1)
 }
 
+func (l *filingFixture) checkRepeat(t *testing.T, loop any, uid string) {
+	t.Helper()
+	got := l.file(t, loop, 200)
+	assert.True(t, got.AlreadyFiled)
+	assert.Equal(t, uid, got.Issue.UID)
+}
+
 func TestFileLoopPromise(t *testing.T) {
-	for _, first := range []string{"question", "promise", "elsewhere"} {
+	for _, first := range []string{"question", "promise", "elsewhere", "dedup"} {
 		t.Run(first, func(t *testing.T) {
 			l := newFilingFixture(t)
 			const quote = "I'll send the draft."
@@ -224,11 +257,8 @@ func TestFileLoopPromise(t *testing.T) {
 			require.Equal(t, 200, l.do(t, "POST", path, `{"state":"open"}`).Code)
 			if first == "elsewhere" {
 				uid := l.citeElsewhere(t, id)
-				for _, loop := range []any{id, key} {
-					got := l.file(t, loop, 200)
-					assert.True(t, got.AlreadyFiled)
-					assert.Equal(t, uid, got.Issue.UID)
-				}
+				l.checkRepeat(t, id, uid)
+				l.checkRepeat(t, key, uid)
 				return
 			}
 			var question FileLoopResponse
@@ -236,6 +266,11 @@ func TestFileLoopPromise(t *testing.T) {
 				question = l.file(t, id, 200)
 			}
 			out := l.file(t, key, 200)
+			if first == "dedup" {
+				l.hide(t, id)
+				l.checkRepeat(t, key, out.Issue.UID)
+				return
+			}
 			if first == "promise" {
 				question = l.file(t, id, 200)
 			}
@@ -243,11 +278,8 @@ func TestFileLoopPromise(t *testing.T) {
 			assert.False(t, out.AlreadyFiled)
 			assert.NotEqual(t, question.Issue.UID, out.Issue.UID)
 			l.move(t, id)
-			for loop, want := range map[any]FileLoopResponse{id: question, key: out} {
-				got := l.file(t, loop, 200)
-				assert.True(t, got.AlreadyFiled)
-				assert.Equal(t, want.Issue.UID, got.Issue.UID)
-			}
+			l.checkRepeat(t, key, out.Issue.UID)
+			l.checkRepeat(t, id, question.Issue.UID)
 			assert.Equal(t, "Promised alex@example.test: "+quote, out.Issue.Title)
 			task, err := l.client.GetTask(t.Context(), katatest.Project, out.Issue.Ref)
 			require.NoError(t, err)

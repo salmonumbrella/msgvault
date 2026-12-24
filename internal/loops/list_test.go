@@ -917,6 +917,5 @@ func TestOpenQuestionIncludesRecentAndDoneQuestions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, second, l.Anchor.ID)
 	assert.Len(t, l.Questions, 1)
-	assert.Equal(t, []int64{second, first, recent}, turn.IDs)
-	assert.Equal(t, 2, turn.CitationCount)
+	assert.Equal(t, []int64{second, first, recent}, turn)
 }

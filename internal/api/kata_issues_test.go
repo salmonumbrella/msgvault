@@ -17,7 +17,6 @@ import (
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/kataevidence"
 	"go.kenn.io/msgvault/internal/kataissues"
-	"go.kenn.io/msgvault/internal/loops"
 	"go.kenn.io/msgvault/internal/personagenda"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/taskclient"
@@ -290,6 +289,6 @@ func TestKataIssueBackendOpenListsAndSearches(t *testing.T) {
 	assert.Equal(older.UID, issues[0].UID)
 }
 
-func (f *fakeKataIssueOperations) Filed(context.Context, loops.QuestionTurn, bool) (kataissues.Result, string, bool, error) {
+func (f *fakeKataIssueOperations) Filed(context.Context, []int64, bool) (kataissues.Result, string, bool, error) {
 	return kataissues.Result{}, "key", false, f.err
 }
