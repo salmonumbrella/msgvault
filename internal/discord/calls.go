@@ -74,7 +74,7 @@ func (f *callFile) readMessage(raw jsontext.Value, exporter bool) error {
 	return nil
 }
 
-func (f *callFile) read(ctx context.Context, path string) error {
+func (f *callFile) read(path string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -101,9 +101,6 @@ func (f *callFile) read(ctx context.Context, path string) error {
 		f.channel = file.Channel
 	}
 	for _, raw := range file.Messages {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
 		if err := f.readMessage(raw, f.channel != nil); err != nil {
 			return err
 		}
@@ -118,7 +115,7 @@ func ImportCalls(ctx context.Context, st *store.Store, me, path string) (summary
 		return summary, errors.New("invalid Discord --me")
 	}
 	f := callFile{names: make(map[string]string)}
-	if err := f.read(ctx, path); err != nil || len(f.calls) == 0 {
+	if err := f.read(path); err != nil || len(f.calls) == 0 {
 		return summary, err
 	}
 	ids := make([]string, len(f.calls))
@@ -181,8 +178,7 @@ func ImportCalls(ctx context.Context, st *store.Store, me, path string) (summary
 				return summary, err
 			}
 		} else {
-			id, err := f.persist(ctx, st, source.ID, cid, me, peer, m)
-			if err != nil {
+			if err := f.persist(ctx, st, source.ID, cid, me, peer, m); err != nil {
 				return summary, fmt.Errorf("persist Discord call %s: %w", m.ID, err)
 			}
 			if found {
@@ -190,7 +186,6 @@ func ImportCalls(ctx context.Context, st *store.Store, me, path string) (summary
 			} else {
 				summary.MessagesAdded++
 			}
-			existing[m.ID] = store.StoredMessage{ID: id}
 		}
 	}
 	return summary, nil
@@ -236,23 +231,23 @@ func nativeConversation(ctx context.Context, st *store.Store, sourceID, cid int6
 	return st.EnsureConversationWithTypeContext(ctx, sourceID, channelID, "chat", "")
 }
 
-func (f *callFile) persist(ctx context.Context, st *store.Store, sourceID, cid int64, me, peer string, m *Message) (int64, error) {
+func (f *callFile) persist(ctx context.Context, st *store.Store, sourceID, cid int64, me, peer string, m *Message) error {
 	format := discordRawFormat
 	if f.channel != nil {
 		format = "discord_chat_exporter_json"
 	}
 	cid, err := nativeConversation(ctx, st, sourceID, cid, m.ChannelID)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	sender, err := resolvePackageParticipant(ctx, st, cid, m.Author.ID, userDisplayName(m.Author))
 	if err != nil {
-		return 0, err
+		return err
 	}
 	body := renderSystemMessage(m, "")
 	to, err := f.otherPerson(ctx, st, cid, peer, m.Author.ID)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	if m.Call != nil {
 		names := make(map[string]string)
@@ -270,7 +265,7 @@ func (f *callFile) persist(ctx context.Context, st *store.Store, sourceID, cid i
 			if id != m.Author.ID {
 				pid, err := resolvePackageParticipant(ctx, st, cid, id, names[id])
 				if err != nil {
-					return 0, err
+					return err
 				}
 				to = append(to, pid)
 			}
@@ -286,7 +281,7 @@ func (f *callFile) persist(ctx context.Context, st *store.Store, sourceID, cid i
 	if len(to) > 0 {
 		sets = append(sets, store.RecipientSet{Type: "to", ParticipantIDs: to})
 	}
-	return st.PersistMessageContext(ctx, &store.MessagePersistData{
+	_, err = st.PersistMessageContext(ctx, &store.MessagePersistData{
 		Message: &store.Message{SourceID: sourceID, ConversationID: cid, SourceMessageID: m.ID, MessageType: "discord_call",
 			SenderID: sql.NullInt64{Int64: sender, Valid: true}, IsFromMe: m.Author.ID == me, SentAt: sql.NullTime{Time: m.Timestamp, Valid: !m.Timestamp.IsZero()},
 			Snippet: sql.NullString{String: textutil.PrefixRunes(body, 200), Valid: true}, SizeEstimate: int64(len(body))},
@@ -294,4 +289,5 @@ func (f *callFile) persist(ctx context.Context, st *store.Store, sourceID, cid i
 		Recipients: sets,
 		FTS:        &store.FTSDoc{Body: body}, PreserveLabels: true,
 	})
+	return err
 }
