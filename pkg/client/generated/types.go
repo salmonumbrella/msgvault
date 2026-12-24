@@ -4936,6 +4936,8 @@ func (e EndEmploymentBody) Validate() error {
 }
 
 type EntryRow struct {
+	// AllDayDate Calendar start date (YYYY-MM-DD) for an all-day event.
+	AllDayDate               *string `json:"all_day_date,omitzero"`
 	AnchorMessageID          *int64  `json:"anchor_message_id,omitempty"`
 	AttachmentCount          int64   `json:"attachment_count"`
 	AttachmentSize           int64   `json:"attachment_size"`
@@ -4961,12 +4963,15 @@ type EntryRow struct {
 	Preview                    string              `json:"preview" validate:"required"`
 
 	// ReadState Provider read status last observed by sync; separate from msgvault local read state.
-	ReadState        *EntryRowReadState `json:"read_state,omitempty"`
-	SenderLabel      *string            `json:"sender_label,omitzero"`
-	SourceID         int64              `json:"source_id"`
-	SourceIdentifier string             `json:"source_identifier" validate:"required"`
-	SourceType       string             `json:"source_type" validate:"required"`
-	Title            string             `json:"title" validate:"required"`
+	ReadState   *EntryRowReadState `json:"read_state,omitempty"`
+	SenderLabel *string            `json:"sender_label,omitzero"`
+
+	// SenderParticipantID Participant who sent the anchor message, when known.
+	SenderParticipantID *int64 `json:"sender_participant_id,omitempty"`
+	SourceID            int64  `json:"source_id"`
+	SourceIdentifier    string `json:"source_identifier" validate:"required"`
+	SourceType          string `json:"source_type" validate:"required"`
+	Title               string `json:"title" validate:"required"`
 }
 
 func (e EntryRow) Validate() error {
@@ -5483,7 +5488,7 @@ type ExploreHTTPRequest struct {
 	Cursor              *string                         `json:"cursor,omitzero"`
 	Filters             []ExploreFilter                 `json:"filters,omitempty"`
 	Grouping            []ExploreGroupDimension         `json:"grouping,omitempty"`
-	Limit               *int64                          `json:"limit,omitempty" validate:"omitempty,gte=0,lte=500"`
+	Limit               *int64                          `json:"limit,omitempty" validate:"omitempty,gte=0,lte=5000"`
 	Presentation        *ExploreHTTPRequestPresentation `json:"presentation,omitempty"`
 
 	// Query Search query; full_text accepts standalone pipe-separated OR alternatives; other modes read pipes as text
@@ -5511,7 +5516,7 @@ func (e ExploreHTTPRequest) Validate() error {
 		}
 	}
 	if e.Limit != nil {
-		if err := typesValidator.Var(e.Limit, "omitempty,gte=0,lte=500"); err != nil {
+		if err := typesValidator.Var(e.Limit, "omitempty,gte=0,lte=5000"); err != nil {
 			errors = errors.Append("Limit", err)
 		}
 	}
@@ -14869,9 +14874,14 @@ func (p PersonMergeResult) Validate() error {
 }
 
 type PersonMergeReviewCandidate struct {
-	AbsorbedValueID   int64      `json:"absorbed_value_id"`
-	CreatedAt         time.Time  `json:"created_at" validate:"required"`
-	DefinitionID      int64      `json:"definition_id"`
+	// AbsorbedValue Absorbed value returned only by the merge detail read.
+	AbsorbedValue   *string   `json:"absorbed_value,omitzero"`
+	AbsorbedValueID int64     `json:"absorbed_value_id"`
+	CreatedAt       time.Time `json:"created_at" validate:"required"`
+	DefinitionID    int64     `json:"definition_id"`
+
+	// FieldLabel Field name returned by merge detail and merge creation, omitted from candidate decisions.
+	FieldLabel        *string    `json:"field_label,omitzero"`
 	ID                int64      `json:"id"`
 	MergeID           int64      `json:"merge_id"`
 	PersonID          int64      `json:"person_id"`
@@ -14879,7 +14889,10 @@ type PersonMergeReviewCandidate struct {
 	ReviewedAt        *time.Time `json:"reviewed_at,omitempty"`
 	ReviewedBy        *string    `json:"reviewed_by,omitzero"`
 	State             string     `json:"state" validate:"required"`
-	SurvivorValueID   int64      `json:"survivor_value_id"`
+
+	// SurvivorValue Survivor value returned only by the merge detail read.
+	SurvivorValue   *string `json:"survivor_value,omitzero"`
+	SurvivorValueID int64   `json:"survivor_value_id"`
 }
 
 func (p PersonMergeReviewCandidate) Validate() error {
@@ -15621,6 +15634,7 @@ type PersonSummary struct {
 	Profile                        *PersonProfile                        `json:"profile,omitempty"`
 	SenderClassCeiling             *PersonSummarySenderClassCeiling      `json:"sender_class_ceiling,omitempty"`
 	SenderClassCeilingBasis        *PersonSummarySenderClassCeilingBasis `json:"sender_class_ceiling_basis,omitempty"`
+	SharedProfile                  *bool                                 `json:"shared_profile,omitempty"`
 	SourceCounts                   []SourceCount                         `json:"source_counts" validate:"required"`
 }
 
@@ -16325,6 +16339,7 @@ type RelationshipRow struct {
 	MemberIds          []int64              `json:"member_ids" validate:"required"`
 	PersonID           *int64               `json:"person_id,omitempty"`
 	Score              float64              `json:"score"`
+	SharedProfile      *bool                `json:"shared_profile,omitempty"`
 	Signals            RelationshipSignals  `json:"signals"`
 }
 
@@ -18051,26 +18066,29 @@ func (s StatsView) Validate() error {
 }
 
 type Status struct {
-	ActiveLeases           int64             `json:"active_leases"`
-	Converged              int64             `json:"converged"`
-	ConvergenceRatio       float64           `json:"convergence_ratio"`
-	ConvergenceTotal       int64             `json:"convergence_total"`
-	Current                int64             `json:"current"`
-	DuplicateCost          DuplicateCostRisk `json:"duplicate_cost"`
-	Eligible               int64             `json:"eligible"`
-	Formats                []FormatCoverage  `json:"formats" validate:"required"`
-	Generation             VisualGeneration  `json:"generation"`
-	JournalCursor          int64             `json:"journal_cursor"`
-	JournalHighWater       int64             `json:"journal_high_water"`
-	JournalLag             int64             `json:"journal_lag"`
-	ReconciliationComplete bool              `json:"reconciliation_complete"`
-	Retryable              int64             `json:"retryable"`
-	Stale                  int64             `json:"stale"`
-	Terminal               int64             `json:"terminal"`
-	Tombstoned             int64             `json:"tombstoned"`
-	Unavailable            int64             `json:"unavailable"`
-	UnknownRole            int64             `json:"unknown_role"`
-	Usage                  ProviderUsage     `json:"usage"`
+	ActiveLeases     int64             `json:"active_leases"`
+	Converged        int64             `json:"converged"`
+	ConvergenceRatio float64           `json:"convergence_ratio"`
+	ConvergenceTotal int64             `json:"convergence_total"`
+	Current          int64             `json:"current"`
+	DuplicateCost    DuplicateCostRisk `json:"duplicate_cost"`
+	Eligible         int64             `json:"eligible"`
+	Formats          []FormatCoverage  `json:"formats" validate:"required"`
+	Generation       VisualGeneration  `json:"generation"`
+	JournalCursor    int64             `json:"journal_cursor"`
+	JournalHighWater int64             `json:"journal_high_water"`
+	JournalLag       int64             `json:"journal_lag"`
+
+	// Local The built-in model indexes attachments on the daemon's computer
+	Local                  bool          `json:"local"`
+	ReconciliationComplete bool          `json:"reconciliation_complete"`
+	Retryable              int64         `json:"retryable"`
+	Stale                  int64         `json:"stale"`
+	Terminal               int64         `json:"terminal"`
+	Tombstoned             int64         `json:"tombstoned"`
+	Unavailable            int64         `json:"unavailable"`
+	UnknownRole            int64         `json:"unknown_role"`
+	Usage                  ProviderUsage `json:"usage"`
 }
 
 func (s Status) Validate() error {
