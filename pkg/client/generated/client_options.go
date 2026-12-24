@@ -6366,6 +6366,50 @@ func (o *SetCommitmentDecisionRequestOptions) GetHeader() (map[string]string, er
 	return nil, nil
 }
 
+// FileLoopRequestOptions is the options needed to make a request to FileLoop.
+type FileLoopRequestOptions struct {
+	PathParams *FileLoopPath
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *FileLoopRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *FileLoopRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *FileLoopRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *FileLoopRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *FileLoopRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // MarkLoopDoneRequestOptions is the options needed to make a request to MarkLoopDone.
 type MarkLoopDoneRequestOptions struct {
 	PathParams *MarkLoopDonePath

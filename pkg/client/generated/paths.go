@@ -389,6 +389,15 @@ func (s SetCommitmentDecisionPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(s))
 }
 
+type FileLoopPath struct {
+	// LoopID Message or commitment ID from the loop list
+	LoopID string `json:"loop_id" validate:"required"`
+}
+
+func (f FileLoopPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(f))
+}
+
 type MarkLoopDonePath struct {
 	// MessageID ID of the message that anchors the loop
 	MessageID int64 `json:"message_id" validate:"gte=1"`

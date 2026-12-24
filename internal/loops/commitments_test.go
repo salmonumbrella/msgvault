@@ -732,3 +732,17 @@ func TestListSharesEvidenceBudgetWithPromises(t *testing.T) {
 	assert.Empty(t, first.Commitments)
 	assert.Equal(t, []int64{id}, s.listed(0))
 }
+
+func TestOpenCommitmentSelectsOneMessage(t *testing.T) {
+	s := newPromiseSweep(t)
+	s.track(alex)
+	s.email(me, []string{alex}, "I'll send the deck tomorrow.", ago(3*day))
+	id := s.email(alex, []string{me}, "I'll review the draft.", ago(2*day))
+	s.run()
+	got, err := loops.OpenCommitment(t.Context(), s.f.Store, id, 0, now)
+	require.NoError(t, err)
+	assert.Equal(t, id, got.MessageID)
+	require.NoError(t, loops.DecideCommitment(t.Context(), s.f.Store, id, store.LoopStateDone, nil, now))
+	_, err = loops.OpenCommitment(t.Context(), s.f.Store, id, 0, now)
+	assert.ErrorIs(t, err, loops.ErrNotOpen)
+}

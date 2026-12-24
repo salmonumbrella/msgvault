@@ -6311,6 +6311,19 @@ components:
         - cache_revision
         - search_provenance
       type: object
+    FileLoopResponse:
+      properties:
+        already_filed:
+          type: boolean
+        check_incomplete:
+          type: boolean
+        issue:
+          $ref: "#/components/schemas/KataIssueReceipt"
+      required:
+        - issue
+        - already_filed
+        - check_incomplete
+      type: object
     FileMetadataResponse:
       properties:
         content_available:
@@ -19699,7 +19712,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.141.0
+  version: 5.142.0
 openapi: 3.0.3
 paths:
   /api/daemon/identity:
@@ -27620,6 +27633,82 @@ paths:
       security:
         - apiKey: []
       summary: Mark a message's promises done, snoozed, or open
+      tags:
+        - API
+  /api/v1/loops/{loop_id}/kata-issue:
+    post:
+      operationId: fileLoop
+      parameters:
+        - description: Message or commitment ID from the loop list
+          in: path
+          name: loop_id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileLoopResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: File an open loop in Kata or return its existing issue
       tags:
         - API
   /api/v1/loops/{message_id}/done:

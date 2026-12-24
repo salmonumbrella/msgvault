@@ -22,6 +22,9 @@ const kataEvidencePreparePath = "/api/v1/integrations/kata/evidence/prepare"
 
 // KataIssueOperations quotes archive evidence and files it in Kata.
 type KataIssueOperations interface {
+	// Filed returns any existing issue, the first message’s creation key,
+	// and whether the citation search was incomplete.
+	Filed(ctx context.Context, messageIDs []int64) (kataissues.Result, string, bool, error)
 	Open(ctx context.Context, query string) ([]taskclient.KataTask, bool, error)
 	Prepare(ctx context.Context, selectors []kataevidence.Selector) ([]kataevidence.Evidence, error)
 	Create(ctx context.Context, key string, input kataissues.CreateInput) (kataissues.Result, error)
@@ -431,4 +434,27 @@ func (b *kataIssueBackend) Open(ctx context.Context, query string) ([]taskclient
 		return client.OpenIssues(ctx, project, 25)
 	}
 	return client.SearchOpenIssues(ctx, project, query, 25)
+}
+
+func (b *kataIssueBackend) Filed(ctx context.Context, messageIDs []int64) (kataissues.Result, string, bool, error) {
+	var keys []string
+	for _, id := range messageIDs {
+		refs, err := b.store.KataCitationSource(ctx, id, 0)
+		if err != nil {
+			return kataissues.Result{}, "", false, kataevidence.ArchiveError(err)
+		}
+		if len(refs) == 0 {
+			return kataissues.Result{}, "", false, kataevidence.ErrUnavailable
+		}
+		keys = append(keys, kataevidence.SourceKeys(refs[0])[0])
+	}
+	if len(keys) == 0 {
+		return kataissues.Result{}, "", false, kataevidence.ErrUnavailable
+	}
+	service, err := b.service(ctx)
+	if err != nil {
+		return kataissues.Result{}, "", false, err
+	}
+	issue, incomplete, err := service.Filed(ctx, keys)
+	return kataissues.Result{Issue: issue, Replayed: issue.UID != ""}, keys[0], incomplete, err
 }

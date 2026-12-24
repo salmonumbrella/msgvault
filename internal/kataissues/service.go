@@ -96,7 +96,7 @@ func (s *Service) Create(ctx context.Context, key string, input CreateInput) (Re
 	}
 	// The marker doubles as Kata's Idempotency-Key, so concurrent identical
 	// creates also collapse into one issue inside Kata.
-	marker := kataevidence.Digest("msgvault.kata.create-marker.v1", archive, key)
+	marker := createMarker(archive, key)
 	existing, found, err := s.Kata.FindActionTask(ctx, s.Project, marker)
 	if err != nil {
 		return Result{}, err
@@ -500,4 +500,27 @@ func requestHash(input CreateInput) string {
 		person = strconv.FormatInt(*input.PersonID, 10)
 	}
 	return kataevidence.Digest("msgvault.kata.create-request.v1", append([]string{input.Title, input.Brief, input.List, person}, passages...)...)
+}
+
+func createMarker(archive, key string) string {
+	return kataevidence.Digest("msgvault.kata.create-marker.v1", archive, key)
+}
+
+// Filed checks durable creation markers before the bounded citation scan.
+func (s *Service) Filed(ctx context.Context, keys []string) (taskclient.KataTask, bool, error) {
+	archive, err := s.archiveUID(ctx)
+	if err != nil {
+		return taskclient.KataTask{}, false, err
+	}
+	for _, key := range keys {
+		issue, found, err := s.Kata.FindActionTask(ctx, s.Project, createMarker(archive, key))
+		if err != nil || found {
+			return issue, false, err
+		}
+	}
+	matches, incomplete, err := s.Citing(ctx, keys, 1)
+	if len(matches) > 0 {
+		return matches[0], false, nil
+	}
+	return taskclient.KataTask{}, incomplete, err
 }

@@ -5967,6 +5967,25 @@ func (f FileGroupsHTTPResponse) Validate() error {
 	return errors
 }
 
+type FileLoopResponse struct {
+	AlreadyFiled    bool             `json:"already_filed"`
+	CheckIncomplete bool             `json:"check_incomplete"`
+	Issue           KataIssueReceipt `json:"issue"`
+}
+
+func (f FileLoopResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(f.Issue).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Issue", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type FileMetadataResponse struct {
 	ContentAvailable bool    `json:"content_available"`
 	ContentHash      *string `json:"content_hash,omitzero"`

@@ -1,0 +1,196 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/kataevidence"
+	"go.kenn.io/msgvault/internal/kataissues"
+	"go.kenn.io/msgvault/internal/peoplesweep"
+	"go.kenn.io/msgvault/internal/personagenda"
+	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/taskclient"
+	"go.kenn.io/msgvault/internal/testutil/katatest"
+	"go.kenn.io/msgvault/internal/testutil/storetest"
+)
+
+type filingFixture struct {
+	*loopFixture
+
+	ops      KataIssueOperations
+	client   *taskclient.KataClient
+	endpoint katatest.Endpoint
+	server   *httptest.Server
+}
+
+func newFilingFixture(t *testing.T) *filingFixture {
+	t.Helper()
+	l := newLoopFixture(t)
+	native := katatest.New(t)
+	server := httptest.NewServer(native.Service.Handler())
+	t.Cleanup(server.Close)
+	cfg := config.NewDefaultConfig()
+	cfg.HomeDir = t.TempDir()
+	cfg.Data.DataDir = cfg.HomeDir
+	cfg.Integrations.Kata = config.TaskIntegrationConfig{Enabled: true, Endpoint: server.URL, APIKey: katatest.Token, DefaultProject: katatest.Project}
+	l.router = NewServerWithOptions(ServerOptions{Config: cfg, Store: l.f.Store, Scheduler: newMockScheduler(), Logger: testLogger()}).Router()
+	client, err := connectKata(t.Context(), cfg.Integrations.Kata)
+	require.NoError(t, err)
+	return &filingFixture{l, newKataIssueBackend(cfg, l.f.Store, testLogger()), client, native.Endpoint(server), server}
+}
+
+func (l *loopFixture) file(t *testing.T, id any, status int) FileLoopResponse {
+	t.Helper()
+	w := l.do(t, "POST", fmt.Sprintf("/api/v1/loops/%v/kata-issue", id), "")
+	require.Equal(t, status, w.Code, w.Body.String())
+	var out FileLoopResponse
+	switch status {
+	case 200:
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+		require.NotEmpty(t, out.Issue.UID)
+	case 404:
+		assert.Contains(t, w.Body.String(), "loop_not_found")
+	}
+	return out
+}
+
+func (l *filingFixture) savePerson(t *testing.T, address string) *store.Person {
+	t.Helper()
+	p, _, err := l.f.Store.CreatePersonFromParticipant(l.f.EnsureParticipant(address, "", "example.test"))
+	require.NoError(t, err)
+	return p
+}
+
+func TestFileLoop(t *testing.T) {
+	l := newFilingFixture(t)
+	person := l.savePerson(t, "alex@example.test")
+	first := l.file(t, l.owed, 200)
+	assert.False(t, first.AlreadyFiled)
+	assert.False(t, first.CheckIncomplete)
+	assert.Equal(t, "Reply to alex@example.test: Contract draft", first.Issue.Title)
+	repeat := l.file(t, l.owed, 200)
+	assert.True(t, repeat.AlreadyFiled)
+	assert.Equal(t, first.Issue, repeat.Issue)
+	assert.Len(t, l.list(t, "").Items, 2)
+	issues, _, err := l.ops.Find(t.Context(), l.owed, 0)
+	require.NoError(t, err)
+	require.Len(t, issues, 1)
+	assert.Equal(t, first.Issue.UID, issues[0].UID)
+	task, err := l.client.GetTask(t.Context(), katatest.Project, first.Issue.Ref)
+	require.NoError(t, err)
+	assert.Contains(t, task.Body, "Can you send the contract?")
+	uids, err := personagenda.PersonUIDs(t.Context(), l.f.Store, person.ID)
+	require.NoError(t, err)
+	tasks, err := l.client.ListPersonTasks(t.Context(), katatest.Project, uids[0], 10)
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	assert.Equal(t, first.Issue.UID, tasks[0].UID)
+}
+
+func (l *filingFixture) answer() {
+	l.f.PersistEmail(storetest.EmailSpec{Thread: "owed", From: storetest.OwnerAddress, To: []string{"alex@example.test"}, Body: "Here it is.", SentAt: time.Now().UTC()})
+}
+
+func TestFileLoopRepeat(t *testing.T) {
+	for _, change := range []string{"close", "answer", "done", "save", "merge"} {
+		t.Run(change, func(t *testing.T) {
+			l := newFilingFixture(t)
+			var from *store.Person
+			if change == "merge" {
+				from = l.savePerson(t, "alex@example.test")
+			}
+			first := l.file(t, l.owed, 200)
+			id := l.owed
+			switch change {
+			case "close":
+				l.endpoint.CloseIssue(t, first.Issue.UID)
+			case "answer":
+				l.answer()
+			case "done":
+				id = l.f.PersistEmail(storetest.EmailSpec{Thread: "owed", From: "alex@example.test", To: []string{storetest.OwnerAddress}, Body: "Who signs?", SentAt: time.Now().UTC().Add(-48 * time.Hour)})
+				w := l.do(t, "POST", fmt.Sprintf("/api/v1/loops/%d/done?question_message_ids=%d", l.owed, l.owed), "")
+				require.Equal(t, 200, w.Code, w.Body.String())
+			case "save":
+				l.savePerson(t, "alex@example.test")
+			case "merge":
+				into := l.savePerson(t, "sam@example.test")
+				_, err := l.f.Store.MergePersonsContext(t.Context(), store.PersonMergeRequest{SurvivorID: into.ID, AbsorbedID: from.ID, ExpectedSurvivorRevision: into.Revision, ExpectedAbsorbedRevision: from.Revision, IdempotencyKey: "merge", Actor: "test"})
+				require.NoError(t, err)
+			}
+			repeat := l.file(t, id, 200)
+			assert.True(t, repeat.AlreadyFiled)
+			assert.Equal(t, first.Issue.UID, repeat.Issue.UID)
+			if change == "close" {
+				assert.Equal(t, "closed", repeat.Issue.Status)
+			}
+		})
+	}
+}
+
+func TestFileLoopOtherCitations(t *testing.T) {
+	l := newFilingFixture(t)
+	evidence, err := l.ops.Prepare(t.Context(), []kataevidence.Selector{{Kind: "message", MessageID: l.owed, MaxChars: new(10)}})
+	require.NoError(t, err)
+	created, err := l.ops.Create(t.Context(), "elsewhere", kataissues.CreateInput{Title: "Review", Evidence: []kataevidence.Reference{evidence[0].Reference}})
+	require.NoError(t, err)
+	repeat := l.file(t, l.owed, 200)
+	assert.True(t, repeat.AlreadyFiled)
+	assert.Equal(t, created.Issue.UID, repeat.Issue.UID)
+	_, err = l.client.CreateTask(t.Context(), katatest.Project, "broken", taskclient.KataCreate{Title: "Unreadable", Metadata: map[string]any{kataissues.EvidenceMetadataKey: "unknown"}})
+	require.NoError(t, err)
+	out := l.file(t, l.list(t, "").Items[0].AnchorMessageID, 200)
+	assert.True(t, out.CheckIncomplete)
+	assert.False(t, out.AlreadyFiled)
+}
+
+func TestFileLoopUnavailable(t *testing.T) {
+	off := newLoopFixture(t)
+	off.file(t, off.owed, 503)
+	l := newFilingFixture(t)
+	l.file(t, "c0", 400)
+	l.file(t, 999999, 404)
+	l.answer()
+	l.file(t, l.owed, 404)
+	issues, _, err := l.ops.Open(t.Context(), "")
+	require.NoError(t, err)
+	assert.Empty(t, issues)
+	l.server.Close()
+	l.file(t, l.list(t, "").Items[0].AnchorMessageID, 503)
+	assert.Len(t, l.list(t, "").Items, 1)
+}
+
+func TestFileLoopPromise(t *testing.T) {
+	l := newFilingFixture(t)
+	const quote = "I'll send the draft."
+	const body = "Hi. " + quote + " Bye."
+	id := l.f.PersistEmail(storetest.EmailSpec{Thread: "promise", From: storetest.OwnerAddress, To: []string{"alex@example.test"}, Body: body, SentAt: time.Now().UTC().Add(-time.Hour)})
+	require.NoError(t, l.f.Store.SaveCommitmentReads(t.Context(), []peoplesweep.CommitmentRead{{MessageID: id, BodySHA256: store.CommitmentBodyHash(body), Promises: []peoplesweep.CommitmentPromise{{Summary: "Send draft", Quote: quote, Start: 4, End: 4 + int64(len(quote))}}}}))
+	key := fmt.Sprintf("c%d", id)
+	path := "/api/v1/loops/commitments/" + key + "/decision"
+	require.Equal(t, 200, l.do(t, "POST", path, `{"state":"done"}`).Code)
+	l.file(t, key, 404)
+	require.Equal(t, 200, l.do(t, "POST", path, `{"state":"open"}`).Code)
+	out := l.file(t, key, 200)
+	assert.Equal(t, "Promised alex@example.test: "+quote, out.Issue.Title)
+	task, err := l.client.GetTask(t.Context(), katatest.Project, out.Issue.Ref)
+	require.NoError(t, err)
+	assert.Contains(t, task.Body, quote)
+	assert.NotContains(t, task.Body, "Hi.")
+	assert.NotContains(t, task.Body, "Bye.")
+}
+
+func TestFileLoopDeletedIssue(t *testing.T) {
+	l := newFilingFixture(t)
+	first := l.file(t, l.owed, 200)
+	l.endpoint.DeleteIssue(t, first.Issue.UID, first.Issue.QualifiedRef)
+	w := l.do(t, "POST", fmt.Sprintf("/api/v1/loops/%d/kata-issue", l.owed), "")
+	require.Equal(t, 409, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "Restore the deleted issue in Kata")
+	assert.NotContains(t, w.Body.String(), "new idempotency key")
+}

@@ -19,7 +19,7 @@ import (
 type CommitmentQuery struct {
 	// Since limits selection to messages sent or due within the window.
 	Since time.Time
-	// MessageIDs selects those of these messages that are still unread.
+	// MessageIDs restricts either query to the selected messages.
 	MessageIDs []int64
 	// Now decides whether a snoozed promise is open again.
 	Now time.Time
@@ -96,9 +96,14 @@ func (s *Store) commitmentRows(ctx context.Context, q CommitmentQuery) ([]Commit
 			WHERE mc.promises <> '[]' AND (` + sent + ` > ` + s.loopTimeKey("?") + ` OR mc.last_due_on > ?)
 				AND c.conversation_type IN ('email_thread', 'direct_chat')
 				AND (d.message_id IS NULL OR (d.state = 'snoozed' AND ` + s.loopTimeKey("d.snoozed_until") + ` <= ` + s.loopTimeKey("?") + `))
-				AND ` + live + `
-			ORDER BY ` + sent + `, messages.id`
+				AND ` + live
 		args = append(args, s.dialect.TimestampParam(q.Since), q.Since.Format(time.DateOnly), s.dialect.TimestampParam(q.Now))
+		if len(q.MessageIDs) > 0 {
+			marks, ids := sortedIDPlaceholders(q.MessageIDs)
+			query += " AND messages.id IN (" + marks + ")"
+			args = append(args, ids...)
+		}
+		query += " ORDER BY " + sent + ", messages.id"
 	}
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {

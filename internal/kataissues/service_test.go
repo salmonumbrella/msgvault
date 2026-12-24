@@ -879,3 +879,21 @@ func TestCitingFindsEveryCitedSource(t *testing.T) {
 	_, _, err = service.Citing(t.Context(), kataevidence.SourceKeys(message), 10)
 	require.ErrorIs(err, taskclient.ErrUnreachable)
 }
+
+func TestFiledFindsClosedIssueByMarker(t *testing.T) {
+	f := newFixture(t)
+	service := f.connect(t)
+	ref := f.evidence(t, 0).Reference
+	keys := []string{"other", "loop-key"}
+	created, err := service.Create(t.Context(), keys[1], kataissues.CreateInput{Title: "Review the draft", Evidence: []kataevidence.Reference{ref}})
+	require.NoError(t, err)
+	f.kata.endpoint().CloseIssue(t, created.Issue.UID)
+	matches, _, err := service.Citing(t.Context(), keys, 1)
+	require.NoError(t, err)
+	assert.Empty(t, matches)
+	issue, incomplete, err := service.Filed(t.Context(), keys)
+	require.NoError(t, err)
+	assert.False(t, incomplete)
+	assert.Equal(t, created.Issue.UID, issue.UID)
+	assert.Equal(t, "closed", issue.Status)
+}

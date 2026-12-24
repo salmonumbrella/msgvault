@@ -288,3 +288,7 @@ func TestKataIssueBackendOpenListsAndSearches(t *testing.T) {
 	require.Len(issues, 1)
 	assert.Equal(older.UID, issues[0].UID)
 }
+
+func (f *fakeKataIssueOperations) Filed(context.Context, []int64) (kataissues.Result, string, bool, error) {
+	return kataissues.Result{}, "key", false, f.err
+}

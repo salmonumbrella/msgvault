@@ -70,6 +70,7 @@ func registerLoopRoutes(api huma.API) {
 	list.Parameters = loopListParameters()
 	registerRawHumaRoute(api, list, withServer((*Server).handleListLoops))
 	registerCommitmentDecision(api)
+	registerFileLoop(api)
 
 	for _, action := range []struct {
 		id, path, summary string
@@ -170,21 +171,31 @@ func (s *Server) handleListLoops(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listLoops(ctx context.Context, loopStore loops.Store, opts loops.Options) (loops.Result, error) {
+	now, window, err := s.loopTime()
+	if err != nil {
+		return loops.Result{}, err
+	}
+	opts.CommitmentWindow = window
+	return loops.List(ctx, &gatedLoopEvidence{Store: loopStore, gate: s.operationGate}, opts, now)
+}
+
+func (s *Server) loopTime() (time.Time, time.Duration, error) {
+	var window time.Duration
 	now := s.clockNow().UTC()
 	if s.cfg != nil {
 		cfg := s.cfg
 		if current, err := s.currentPersonTierConfig(); err == nil {
 			cfg = current
 		}
-		opts.CommitmentWindow = cfg.People.Sweep.Commitments.Window
+		window = cfg.People.Sweep.Commitments.Window
 		// A deadline is a calendar date, so overdue depends on your time zone.
 		location, err := time.LoadLocation(cfg.Activity.Timezone)
 		if err != nil {
-			return loops.Result{}, fmt.Errorf("load activity timezone: %w", err)
+			return time.Time{}, 0, fmt.Errorf("load activity timezone: %w", err)
 		}
 		now = now.In(location)
 	}
-	return loops.List(ctx, &gatedLoopEvidence{Store: loopStore, gate: s.operationGate}, opts, now)
+	return now, window, nil
 }
 
 // startLoopEvidence continues an incomplete request under the server lifetime.

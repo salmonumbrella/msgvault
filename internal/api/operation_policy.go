@@ -39,6 +39,7 @@ var operationPolicies = map[string]OperationPolicy{
 	"importMessage":              {},
 	"importMuesliRecording":      {},
 	"listCalendarEvents":         {AgentReadPermission: agentgrant.PermissionCalendarEventRead},
+	"fileLoop":                   {},
 	"listLoops":                  {},
 	"markLoopDone":               {},
 	"mergeCLIAccounts":           {},

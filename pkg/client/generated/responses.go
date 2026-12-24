@@ -1993,6 +1993,26 @@ type SetCommitmentDecisionErrorResponseJSON503 = ErrorResponse
 
 type SetCommitmentDecisionErrorResponseJSONDefault = ErrorResponse
 
+type FileLoopResponseJSON = FileLoopResponse
+
+type FileLoopErrorResponse = ErrorResponse
+
+type FileLoopErrorResponseJSON = ErrorResponse
+
+type FileLoopErrorResponseJSON403 = ErrorResponse
+
+type FileLoopErrorResponseJSON404 = ErrorResponse
+
+type FileLoopErrorResponseJSON409 = ErrorResponse
+
+type FileLoopErrorResponseJSON422 = ErrorResponse
+
+type FileLoopErrorResponseJSON500 = ErrorResponse
+
+type FileLoopErrorResponseJSON503 = ErrorResponse
+
+type FileLoopErrorResponseJSONDefault = ErrorResponse
+
 type MarkLoopDoneResponse = LoopDecisionResponse
 
 type MarkLoopDoneErrorResponse = ErrorResponse
@@ -6342,6 +6362,22 @@ type SetCommitmentDecisionResp struct {
 	JSON500      *SetCommitmentDecisionErrorResponseJSON500
 	JSON503      *SetCommitmentDecisionErrorResponseJSON503
 	JSONDefault  *SetCommitmentDecisionErrorResponseJSONDefault
+}
+
+type FileLoopResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *FileLoopResponseJSON
+	JSON400      *FileLoopErrorResponse
+	JSON401      *FileLoopErrorResponseJSON
+	JSON403      *FileLoopErrorResponseJSON403
+	JSON404      *FileLoopErrorResponseJSON404
+	JSON409      *FileLoopErrorResponseJSON409
+	JSON422      *FileLoopErrorResponseJSON422
+	JSON500      *FileLoopErrorResponseJSON500
+	JSON503      *FileLoopErrorResponseJSON503
+	JSONDefault  *FileLoopErrorResponseJSONDefault
 }
 
 type MarkLoopDoneResp503Headers struct {

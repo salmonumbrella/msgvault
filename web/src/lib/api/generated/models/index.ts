@@ -353,6 +353,8 @@ export * from "./fastSearchParams";
 export * from "./fieldDescriptor";
 export * from "./fileGroupsHTTPRequest";
 export * from "./fileGroupsHTTPResponse";
+export * from "./fileLoopPathParameters";
+export * from "./fileLoopResponse";
 export * from "./fileMetadataResponse";
 export * from "./fileMetadataResponseContentState";
 export * from "./fileSearchExplain";

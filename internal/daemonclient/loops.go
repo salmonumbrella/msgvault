@@ -112,3 +112,17 @@ func (c *Client) SetCommitmentDecision(ctx context.Context, id, state string, un
 	}
 	return *resp.JSON200, nil
 }
+
+// FileLoop files an open question or promise, or returns its existing issue.
+func (c *Client) FileLoop(ctx context.Context, id string) (generated.FileLoopResponse, error) {
+	resp, err := APIResponse(c, func(client *apiclient.Client) (*generated.FileLoopResp, error) {
+		return client.FileLoopWithResponse(ctx, &generated.FileLoopRequestOptions{PathParams: &generated.FileLoopPath{LoopID: id}})
+	})
+	if err != nil {
+		return generated.FileLoopResponse{}, err
+	}
+	if resp.JSON200 == nil {
+		return generated.FileLoopResponse{}, errors.New("empty loop filing response")
+	}
+	return *resp.JSON200, nil
+}
