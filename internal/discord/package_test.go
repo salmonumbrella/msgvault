@@ -58,8 +58,13 @@ func TestPackageImportSnapshot(t *testing.T) {
 		assert.ErrorContains(t, err, "Mensajes")
 		assert.ErrorContains(t, err, "Other")
 
-		testutil.WriteFile(t, root, "Other/user.json", []byte(`{"id":"2"}`))
-		_, err = ImportPackage(t.Context(), testutil.NewTestStore(t), root)
+		mixed := packageFixture(t, `[]`)
+		require.NoError(t, os.Rename(filepath.Join(mixed, "Messages"), filepath.Join(mixed, "Mensajes")))
+		_, err = ImportPackage(t.Context(), testutil.NewTestStore(t), mixed)
+		require.NoError(t, err)
+
+		testutil.WriteFile(t, mixed, "Cuenta/user.json", []byte(`{"id":"2"}`))
+		_, err = ImportPackage(t.Context(), testutil.NewTestStore(t), mixed)
 		require.ErrorContains(t, err, "multiple account folders")
 	})
 

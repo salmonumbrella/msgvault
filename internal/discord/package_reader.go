@@ -47,15 +47,17 @@ type packageReader struct {
 
 // Keep the known English layouts first, including empty messages folders.
 // For translated layouts, require a unique match so we never guess the owner.
-func (r *packageReader) findFolder(ctx context.Context, english, marker string, matches func(string) (bool, error)) (string, error) {
+func (r *packageReader) findFolder(ctx context.Context, english, marker string, preferEnglish bool, matches func(string) (bool, error)) (string, error) {
 	lower := strings.ToLower(english)
-	for _, name := range []string{lower, english} {
-		_, err := r.root.Stat(path.Join(name, marker))
-		if err == nil {
-			return name, nil
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return "", err
+	if preferEnglish {
+		for _, name := range []string{lower, english} {
+			_, err := r.root.Stat(path.Join(name, marker))
+			if err == nil {
+				return name, nil
+			}
+			if !errors.Is(err, os.ErrNotExist) {
+				return "", err
+			}
 		}
 	}
 	entries, err := fs.ReadDir(r.root.FS(), ".")
@@ -146,7 +148,14 @@ func openPackage(ctx context.Context, directory string) (*packageReader, error) 
 	}
 	r := &packageReader{root: root}
 	fail := func(err error) (*packageReader, error) { _ = root.Close(); return nil, err }
-	accountDir, err := r.findFolder(ctx, "Account", "user.json", func(name string) (bool, error) {
+	r.messages, err = r.findFolder(ctx, "Messages", "", true, func(name string) (bool, error) {
+		return r.hasTranscript(ctx, name)
+	})
+	if err != nil {
+		return fail(err)
+	}
+	englishMessages := r.messages == "messages" || r.messages == "Messages"
+	accountDir, err := r.findFolder(ctx, "Account", "user.json", englishMessages, func(name string) (bool, error) {
 		return r.hasFile(path.Join(name, "user.json"))
 	})
 	if err != nil {
@@ -169,12 +178,6 @@ func openPackage(ctx context.Context, directory string) (*packageReader, error) 
 	}
 	r.owner = user.ID
 	r.username = user.Username
-	r.messages, err = r.findFolder(ctx, "Messages", "", func(name string) (bool, error) {
-		return r.hasTranscript(ctx, name)
-	})
-	if err != nil {
-		return fail(err)
-	}
 	dir, err := root.Open(r.messages)
 	if err != nil {
 		return fail(err)
