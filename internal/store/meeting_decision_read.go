@@ -52,7 +52,7 @@ func (s *Store) MeetingTranscriptGroupsContext(ctx context.Context, through int6
 			return nil, calendarRecurrenceBudgetError()
 		}
 	}
-	root, _ := graph.reduce()
+	root, _, _ := graph.reduce()
 	minimum := make(map[string]int64)
 	for _, seed := range seeds {
 		key := root(seed.ref())
@@ -487,7 +487,7 @@ func (s *Store) meetingResolveOccurrenceLinks(ctx context.Context, record Meetin
 }
 
 func meetingDecisionConflict(graph *meetingDecisionGraph, a, b meetingDecisionEndpoint, linked bool, active []meetingDecisionEdge) (meetingDecisionEdge, bool) {
-	root, _ := graph.reduce()
+	root, _, _ := graph.reduce()
 	if (root(a.ref()) == root(b.ref())) != linked {
 		return meetingDecisionEdge{a: a, b: b}, true
 	}
@@ -499,19 +499,18 @@ func meetingDecisionConflict(graph *meetingDecisionGraph, a, b meetingDecisionEn
 	return meetingDecisionEdge{}, false
 }
 
-func (g *meetingDecisionGraph) reduce() (func(string) string, []meetingDecisionEdge) {
+// reduce returns the final group lookup, the explicit links, and each node's
+// root before note joins, which groups the copies of one meeting.
+func (g *meetingDecisionGraph) reduce() (func(string) string, []meetingDecisionEdge, map[string]string) {
 	var explicit, splits []meetingDecisionEdge
 	// Choose one effective contribution per pair.
 	effective := map[string]meetingDecisionEdge{}
 	for _, choice := range g.candidates {
-		left, right := choice.a, choice.b
-		if compareMeetingEndpoints(left, right) > 0 {
-			left, right = right, left
+		if compareMeetingEndpoints(choice.a, choice.b) > 0 {
+			choice.a, choice.b = choice.b, choice.a
 		}
-		choice.a, choice.b = left, right
-		key := left.ref() + "/" + right.ref()
-		old, exists := effective[key]
-		if !exists || newerMeetingDecision(choice, old) {
+		key := choice.a.ref() + "/" + choice.b.ref()
+		if old, exists := effective[key]; !exists || newerMeetingDecision(choice, old) {
 			effective[key] = choice
 		}
 	}
@@ -545,10 +544,7 @@ func (g *meetingDecisionGraph) reduce() (func(string) string, []meetingDecisionE
 		}
 	}
 	slices.SortFunc(explicit, func(a, b meetingDecisionEdge) int {
-		if c := compareMeetingEndpoints(a.a, b.a); c != 0 {
-			return c
-		}
-		return compareMeetingEndpoints(a.b, b.b)
+		return cmp.Or(compareMeetingEndpoints(a.a, b.a), compareMeetingEndpoints(a.b, b.b))
 	})
 	join := func(edge meetingDecisionEdge) {
 		a, b := root(edge.a.ref()), root(edge.b.ref())
@@ -566,6 +562,7 @@ func (g *meetingDecisionGraph) reduce() (func(string) string, []meetingDecisionE
 	slices.SortFunc(vertices, compareMeetingEndpoints)
 	// Join copies first so a note split applies to every copy still joined.
 	var others []meetingDecisionEndpoint
+	copies := make(map[string]string, len(parent))
 	for _, events := range []bool{true, false} {
 		for _, pair := range explicit {
 			if (pair.a.Kind == meetingRefEvent && pair.b.Kind == meetingRefEvent) == events {
@@ -588,13 +585,18 @@ func (g *meetingDecisionGraph) reduce() (func(string) string, []meetingDecisionE
 				}
 			}
 		}
+		if events {
+			for key := range parent {
+				copies[key] = root(key)
+			}
+		}
 	}
-	return root, explicit
+	return root, explicit, copies
 }
 
 func (g *meetingDecisionGraph) record(seed meetingDecisionEndpoint) MeetingRecord {
 	result := MeetingRecord{Links: []MeetingLink{}, MessageIDs: []int64{}, Unexpandable: []CalendarUnexpandable{}}
-	root, _ := g.reduce()
+	root, _, _ := g.reduce()
 	seedRoot := root(seed.ref())
 	visibleEvents := map[int64]bool{}
 	for key, n := range g.nodes {
