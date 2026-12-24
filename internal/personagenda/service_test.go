@@ -21,6 +21,8 @@ func (f fakeIdentityStore) ListPersonUIDsContext(_ context.Context, id int64) ([
 	switch id {
 	case 2:
 		return []string{"current", "retired"}, nil
+	case 3:
+		return []string{"other"}, nil
 	case 9:
 		return []string{"unnamed"}, nil
 	}
@@ -82,6 +84,8 @@ func (f fakeIdentityStore) GetPersonByUIDContext(_ context.Context, uid string) 
 		return nil, store.ErrPersonNotFound
 	case "ambiguous":
 		return nil, store.ErrPersonUIDAmbiguous
+	case "remote":
+		return &store.Person{ID: 3}, nil
 	case "unnamed":
 		return &store.Person{ID: 9}, nil
 	case "current", "retired":
@@ -94,8 +98,12 @@ func (f fakeIdentityStore) GetPersonByUIDContext(_ context.Context, uid string) 
 func TestOtherPeople(t *testing.T) {
 	lookupFailure := errors.New("identity store unavailable")
 	s := Service{People: fakeIdentityStore{err: lookupFailure}}
-	metadata := map[string]any{PersonMetadataKey: "self"}
-	for _, uid := range []string{"current", "retired", "unnamed", "missing", "ambiguous"} {
+	metadata := map[string]any{
+		PersonMetadataKey:               "self",
+		AdditionalPersonKey("invalid"):  7,
+		AdditionalPersonKey("mismatch"): "failed",
+	}
+	for _, uid := range []string{"current", "retired", "unnamed", "missing", "ambiguous", "remote"} {
 		metadata[AdditionalPersonKey(uid)] = uid
 	}
 	names, err := s.otherPeople(t.Context(), metadata, []string{"self"})

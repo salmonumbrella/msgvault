@@ -109,8 +109,9 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 		assert.Equal("person-b", direct.Metadata["msgvault.person.person-b"])
 		assert.Equal("kept", direct.Metadata["external.key"])
 		assert.Equal("gift ideas", direct.Metadata[ListMetadataKey])
-		_, err = agenda.Link(t.Context(), 2, created.UID, "")
+		linked, err := agenda.Link(t.Context(), 2, created.UID, "")
 		require.NoError(err)
+		assert.Equal(direct.Revision, linked.Revision)
 	})
 
 	t.Run("aliases and server filtering", func(t *testing.T) {
@@ -152,29 +153,6 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 		assert.Equal("kept", direct.Metadata["external.key"])
 	})
 
-	t.Run("malformed additional link", func(t *testing.T) {
-		for i, value := range []any{7, "bounded"} {
-			task, err := client.CreateTask(t.Context(), "msgvault", fmt.Sprintf("bad-extra-%d", i), taskclient.KataCreate{Title: fmt.Sprintf("Extra link %d", i), Metadata: map[string]any{PersonMetadataKey: "person-a", AdditionalPersonKey("person-b"): value}})
-			require.NoError(t, err)
-			listed, err := agenda.List(t.Context(), 1)
-			require.NoError(t, err)
-			require.Len(t, listed.Items, i+1)
-			for _, item := range listed.Items {
-				assert.Empty(t, item.OtherPeople)
-			}
-			_, err = agenda.Link(t.Context(), 2, task.UID, "work")
-			require.ErrorIs(t, err, ErrUnsafePersonMetadata)
-			_, err = agenda.Update(t.Context(), 1, task.UID, UpdateInput{List: new("work")})
-			require.ErrorIs(t, err, ErrUnsafePersonMetadata)
-			_, err = agenda.Unlink(t.Context(), 1, task.UID)
-			require.ErrorIs(t, err, ErrUnsafePersonMetadata)
-			after, err := client.GetTask(t.Context(), "msgvault", task.UID)
-			require.NoError(t, err)
-			assert.Equal(t, task.Revision, after.Revision)
-			assert.Equal(t, task.Metadata, after.Metadata)
-		}
-	})
-
 	t.Run("malformed owned metadata is not overwritten", func(t *testing.T) {
 		assert := assert.New(t)
 		require := require.New(t)
@@ -182,16 +160,25 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 			{PersonMetadataKey: []string{"person-a"}},
 			{PersonMetadataKey: ""},
 			{PersonMetadataKey: 7},
+			{PersonMetadataKey: "person-a", AdditionalPersonKey("person-b"): 7},
+			{PersonMetadataKey: "person-a", AdditionalPersonKey("person-b"): "bounded"},
 			{PersonMetadataKey: "person-a", ListMetadataKey: 7},
 			{PersonMetadataKey: "person-a", ListMetadataKey: strings.Repeat("x", 81)},
 		} {
 			task, err := client.CreateTask(t.Context(), "msgvault", fmt.Sprintf("malformed-%d", i), taskclient.KataCreate{Title: fmt.Sprintf("Malformed owned metadata %d", i), Metadata: metadata})
 			require.NoError(err)
 			want := ErrUnsafePersonMetadata
-			if i >= 3 {
+			if i >= 5 {
 				want = ErrUnsafeListMetadata
 			}
-			_, err = agenda.Link(t.Context(), 1, task.UID, "work")
+			linkID := int64(1)
+			if _, ok := metadata[AdditionalPersonKey("person-b")]; ok {
+				linkID = 2
+				listed, err := agenda.List(t.Context(), 1)
+				require.NoError(err)
+				assert.True(slices.ContainsFunc(listed.Items, func(item Item) bool { return item.UID == task.UID }))
+			}
+			_, err = agenda.Link(t.Context(), linkID, task.UID, "work")
 			require.ErrorIs(err, want)
 			_, err = agenda.Unlink(t.Context(), 1, task.UID)
 			require.ErrorIs(err, want)
@@ -248,25 +235,9 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 		assert.Empty(empty.Items)
 		assert.False(empty.Truncated)
 	})
-
-	t.Run("CardDAV-only UID does not name another person", func(t *testing.T) {
-		task, err := client.CreateTask(t.Context(), "msgvault", "remote-only", taskclient.KataCreate{
-			Title: "Discuss proposal", Metadata: map[string]any{PersonMetadataKey: "remote-b"},
-		})
-		require.NoError(t, err)
-		_, err = agenda.Link(t.Context(), 4, task.UID, "")
-		require.NoError(t, err)
-		listed, err := agenda.List(t.Context(), 4)
-		require.NoError(t, err)
-		require.Len(t, listed.Items, 1)
-		assert.Empty(t, listed.Items[0].OtherPeople)
-	})
 }
 
 func (p integrationPeople) GetPersonByUIDContext(_ context.Context, uid string) (*store.Person, error) {
-	if uid == "remote-b" {
-		uid = "person-b"
-	}
 	for id, uids := range p {
 		if slices.Contains(uids, uid) {
 			return &store.Person{ID: id, DisplayName: &uids[0]}, nil

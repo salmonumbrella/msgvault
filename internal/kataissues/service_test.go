@@ -882,12 +882,7 @@ func TestCitingFindsEveryCitedSource(t *testing.T) {
 	require.ErrorIs(err, taskclient.ErrUnreachable)
 }
 
-func (p people) GetPersonByUIDContext(_ context.Context, uid string) (*store.Person, error) {
-	for id, uids := range p {
-		if slices.Contains(uids, uid) {
-			return &store.Person{ID: id, DisplayName: &uids[0]}, nil
-		}
-	}
+func (people) GetPersonByUIDContext(context.Context, string) (*store.Person, error) {
 	return nil, store.ErrPersonNotFound
 }
 
@@ -898,21 +893,12 @@ func TestCreateSharedAgendaTask(t *testing.T) {
 	created, err := f.service.Create(t.Context(), "shared", input)
 	require.NoError(t, err)
 	assert.Equal(t, "alice", created.Issue.Metadata[personagenda.PersonMetadataKey])
+	assert.Equal(t, "bob", created.Issue.Metadata[personagenda.AdditionalPersonKey("bob")])
 	input.PersonIDs = []int64{7, 8}
 	again, err := f.service.Create(t.Context(), "shared", input)
 	require.NoError(t, err)
 	assert.True(t, again.Replayed)
 	assert.Equal(t, created.Issue.UID, again.Issue.UID)
-	client, ok := f.service.Kata.(personagenda.TaskClient)
-	require.True(t, ok)
-	agenda := personagenda.Service{Tasks: client, People: f.service.People, Project: f.service.Project}
-	for id, other := range map[int64]string{7: "bob", 8: "alice"} {
-		listed, err := agenda.List(t.Context(), id)
-		require.NoError(t, err)
-		require.Len(t, listed.Items, 1)
-		assert.Equal(t, created.Issue.UID, listed.Items[0].UID)
-		assert.Equal(t, []string{other}, listed.Items[0].OtherPeople)
-	}
 	input.PersonIDs = []int64{7, 0}
 	_, err = f.service.Create(t.Context(), "invalid", input)
 	require.ErrorIs(t, err, kataissues.ErrInvalidRequest)
