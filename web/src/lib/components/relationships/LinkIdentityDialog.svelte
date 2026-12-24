@@ -158,7 +158,7 @@
     const labels: string[] = [];
     for (const identifier of row.identifiers ?? []) {
       const label = identifier.display_value?.trim() || identifier.value;
-      const key = !label.includes(':') && mailtoHref(label) ? label.toLowerCase() : label;
+      const key = /^[^:]*@/.test(label) && mailtoHref(label) ? label.toLowerCase() : label;
       if (seen.has(key)) continue;
       seen.add(key);
       labels.push(label);
