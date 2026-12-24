@@ -62,7 +62,7 @@ const rssFeed = `<?xml version="1.0"?>
       <pubDate>Fri, 06 Nov 2026 09:30:00 -0500</pubDate>
       <description>&lt;p&gt;Second note about quokkas.&lt;/p&gt;</description>
       <category>animals</category>
-      <enclosure url="https://notes.example.net/note 2.mp3?title=Show 2" length="1234" type="audio/mpeg"/>
+      <enclosure url=" https://notes.example.net/note 2.mp3?title=Show 2 " length="1234" type="audio/mpeg"/>
     </item>
   </channel>
 </rss>`
