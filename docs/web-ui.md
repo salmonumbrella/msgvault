@@ -822,7 +822,8 @@ only. It then previews the eligible messages: their account, total size, first
 and last dates, up to ten top senders, and up to three sample subjects. **Stage
 N messages** is available once the preview loads. If the preview fails, the
 dialog shows why and offers **Try again**. If the selection holds Gmail or Microsoft mail from several
-accounts, the dialog names them, disables staging, and shows no preview.
+accounts, the dialog names them, disables staging, and shows the matched
+messages' estimated size instead of a preview.
 
 Select **Stage N messages** to create the batch and view its ID, then **Done**
 to return to Messages. Staging supports Gmail and Microsoft Graph
