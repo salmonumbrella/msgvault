@@ -1783,8 +1783,8 @@ you, and you can also edit them directly.
 ### Zoom Phone
 
 [`import zoom-phone`](usage/text-messages.md#import-zoom-phone) needs a command
-that prints your Zoom access token. For the Zoom app to create and what the
-command must do, see [Connect Zoom Phone](usage/text-messages.md#connect-zoom-phone).
+that prints your Zoom access token. See
+[Connect Zoom Phone](usage/text-messages.md#connect-zoom-phone) for setup.
 
 ```toml
 [zoom_phone]
@@ -1793,7 +1793,7 @@ token_command = ["/path/to/zoom-token"]
 
 | Key | Default | Description |
 |---|---|---|
-| `token_command` | (required for the import) | Program and arguments that print only a current access token with the `phone:read:list_call_logs` scope |
+| `token_command` | (required for the import) | Program and arguments that print only a current access token; output with spaces, double quotes, or braces is refused |
 
 The command runs once per import, on the machine that runs the daemon. It must
 exit with status 0 within 30 seconds, without asking for input. msgvault does

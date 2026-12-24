@@ -596,41 +596,26 @@ Before the first run, [connect your Zoom account](#connect-zoom-phone). Use the
 email of the Zoom user whose token your command prints. msgvault files every
 call under that address and does not check that it matches.
 
-```text
-Zoom Phone calls: 42 new, 0 already archived, 1 skipped
-```
-
+The command prints how many calls were new, already archived, and skipped.
 Skipped records lack an ID, a valid start time, or a direction. To see the
-calls:
-
-```bash
-msgvault search message_type:zoom_phone_call
-```
-
-Each call reads like this:
+calls, run `msgvault search message_type:zoom_phone_call`. Each one reads like
+this:
 
 ```text
 inbound call · Ana Example (+12025550101) · answered · 2m30s talk time
 ```
 
-- **Repeat runs.** Zoom Phone has no scheduled sync, so run the command at least
-  every five months to avoid gaps. Each run rereads all six months, updates calls
-  Zoom has corrected, and adds no duplicates.
-- **Transfers.** Zoom can split one call into several records, such as one for
-  each step of a transfer. msgvault keeps and counts each record separately.
-- **The other person.** msgvault matches them by phone number or email, never by
-  name:
-    - If only one of the two is in your archive, msgvault uses that entry.
-    - If the number and email lead to different entries in your archive, the
-      email wins when it belongs to a [saved person](/docs/usage/people/).
-      Otherwise the number wins.
-    - If neither is, msgvault adds a new entry under the number, or under the
-      email when there is no number.
-    - A number or email that several entries share does not count as a match. If
-      nothing else matches, the call goes to the entry that has it as its main
-      number or email, or to a new entry.
-    - Only international numbers, such as `+12025550101`, are used. A call with
-      no such number and no email is kept but linked to nobody.
+- **Repeat runs.** There is no scheduled sync, so run the command at least every
+  five months to avoid gaps. Each run rereads all six months, updates calls Zoom
+  has corrected, and adds no duplicates.
+- **Missing calls.** msgvault saves the calls Zoom returns and does not compare
+  them with the total Zoom reports.
+- **The other person.** msgvault matches them by international phone number or
+  email, never by name. If the two lead to different entries in your archive, the
+  email wins when it belongs to a [saved person](/docs/usage/people/); otherwise
+  the number wins. An address that several entries share is not a match. If
+  nothing matches, the call goes to the entry with that main number or email, or
+  to a new one. A call with neither is kept but linked to nobody.
 - **Talk time.** msgvault uses Zoom's talk time, not its wait or hold time.
   Missed calls, voicemails, calls someone else answered, and calls you
   monitored, barged into, or took over show `no talk time`. An answered call
@@ -641,63 +626,20 @@ inbound call · Ana Example (+12025550101) · answered · 2m30s talk time
 
 ### Connect Zoom Phone
 
-msgvault reads your calls through Zoom's API, which needs an access token: a
-temporary password that Zoom issues after you sign in to an app you created.
-You need three things: the app, a command that prints a current token, and a
-line in `config.toml`. msgvault does not include the command, so you or someone
-you trust must write it.
+You need a user-managed Zoom app with the `phone:read:list_call_logs` scope, and
+a command that prints a current access token for it. msgvault does not include
+that command; [Zoom's sign-in guide](https://developers.zoom.us/docs/integrations/PKCE/)
+explains how to get and renew tokens.
 
-Zoom offers this call history only to Business and Enterprise accounts, and you
-need a Zoom Phone license.
+The command must print only the access token. msgvault refuses output that is
+empty or contains spaces, double quotes, or braces, such as `Bearer ...` or
+Zoom's whole JSON reply, with this error:
+`zoom_phone.token_command must print only the access token`.
+A line break at the end is fine.
 
-1. **Create the app.** Sign in to the
-   [Zoom App Marketplace](https://marketplace.zoom.us/) and follow
-   [Zoom's steps](https://developers.zoom.us/docs/integrations/create/) to
-   create a **General app**. If you do not see **Developer** in the menu, ask
-   your Zoom admin for the **Zoom for developers** role.
-    - Set the app to **User-managed**, so it reaches only your own data.
-    - On the **Scopes** page, add `phone:read:list_call_logs`. A scope is a
-      permission, and this is the only one the import needs.
-    - Under **App Credentials**, turn on **Use Public Client OAuth** and copy the
-      public client ID. Your command uses it to sign in.
-    - Set the public client's redirect URL, where Zoom sends your browser after
-      you sign in. For a program on your own computer, use an address such as
-      `http://127.0.0.1/callback`.
-    - Use the development credentials. You do not need to publish the app to use
-      it within your own Zoom account.
-
-2. **Set up a command that prints a token.** It must sign you in to that app
-   once, then get later tokens by itself.
-   [Zoom's sign-in guide](https://developers.zoom.us/docs/integrations/PKCE/)
-   gives the exact requests to send.
-    - Access tokens last one hour, so the command should request a new one each
-      time it runs.
-    - Each request also returns a new refresh token, the code used to get the
-      next access token. The command must save it privately and use it next time.
-    - A refresh token expires after 90 days. If you go longer between imports,
-      sign in again.
-
-3. **Check what it prints.** The output must be the access token and nothing
-   else: no label, no `Bearer`, no quotes, and not Zoom's whole JSON reply. A
-   line break at the end is fine.
-
-    ```text
-    YOUR_ACCESS_TOKEN
-    ```
-
-    The command must finish within 30 seconds, without asking for input, and
-    exit with status 0. Send any other messages to standard error.
-
-4. **Tell msgvault about it.** On the machine that runs the msgvault daemon, add
-   the command's full path to [`config.toml`](../configuration.md#zoom-phone):
-
-    ```toml
-    [zoom_phone]
-    token_command = ["/path/to/zoom-token"]
-    ```
-
-Then run the import. If it fails partway, the calls already saved stay in your
-archive, and you can run it again.
+Add the command to [`config.toml`](../configuration.md#zoom-phone), then run the
+import. If it fails partway, the calls already saved stay in your archive, and
+you can run it again.
 
 ## import instagram
 
