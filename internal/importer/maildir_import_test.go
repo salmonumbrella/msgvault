@@ -9,7 +9,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/email"
 )
 
@@ -207,62 +206,29 @@ func TestImportMaildirJointAuthorDirectionUsesSender(t *testing.T) {
 	}
 }
 
-func reimportMaildirWithOldLabels(t *testing.T, folders ...string) (*store.Store, []int64) {
-	t.Helper()
+func TestImportMaildirRenamesEncodedLabelOnReimport(t *testing.T) {
 	ctx := t.Context()
 	st, tmp := openTestStore(t)
 	root := filepath.Join(tmp, "mail")
-	for _, encoded := range folders {
-		folder := filepath.Join(root, "."+encoded)
-		email.Maildir(t, folder)
-		raw := "Subject: " + encoded + "\r\n\r\nbody"
-		require.NoError(t, os.WriteFile(filepath.Join(folder, "new", "one"), []byte(raw), 0600))
-	}
+	const encoded = "Entw&APw-rfe"
+	folder := filepath.Join(root, "."+encoded)
+	email.Maildir(t, folder)
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "new", "one"), []byte("Subject: draft\r\n\r\nbody"), 0600))
 	opts := MaildirImportOptions{Identifier: "alice@example.com"}
 	first, err := ImportMaildir(ctx, st, root, opts)
 	require.NoError(t, err)
-	// Restore the folder labels written by earlier versions.
-	var ids []int64
-	for _, encoded := range folders {
-		id, err := st.EnsureLabel(ctx, first.SourceID, encoded, encoded, "user")
-		require.NoError(t, err)
-		ids = append(ids, id)
-	}
+	// Restore the folder label written by earlier versions.
+	id, err := st.EnsureLabel(ctx, first.SourceID, encoded, encoded, "user")
+	require.NoError(t, err)
+
 	second, err := ImportMaildir(ctx, st, root, opts)
 	require.NoError(t, err)
-	assert.Equal(t, int64(len(folders)), second.MessagesSkipped)
-	return st, ids
-}
-
-func TestImportMaildirRenamesEncodedLabelOnReimport(t *testing.T) {
-	st, ids := reimportMaildirWithOldLabels(t, "Entw&APw-rfe")
+	assert.Equal(t, int64(1), second.MessagesSkipped)
 	var gotID int64
 	var name string
-	require.NoError(t, st.DB().QueryRowContext(t.Context(), `
+	require.NoError(t, st.DB().QueryRowContext(ctx, `
 		SELECT MIN(l.id), MIN(l.name) FROM message_labels ml JOIN labels l ON l.id = ml.label_id
 		WHERE l.label_type = 'user' HAVING COUNT(*) = 1`).Scan(&gotID, &name))
-	assert.Equal(t, ids[0], gotID)
+	assert.Equal(t, id, gotID)
 	assert.Equal(t, "Entwürfe", name)
-}
-
-func TestImportMaildirKeepsDistinctFoldersOnReimport(t *testing.T) {
-	st, _ := reimportMaildirWithOldLabels(t, "Sales&--Ops", "Sales&-Ops")
-	rows, err := st.DB().QueryContext(t.Context(), `
-		SELECT m.subject, l.name FROM messages m
-		JOIN message_labels ml ON ml.message_id = m.id
-		JOIN labels l ON l.id = ml.label_id
-		WHERE l.label_type = 'user'`)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, rows.Close()) }()
-	got := make(map[string][]string)
-	for rows.Next() {
-		var subject, name string
-		require.NoError(t, rows.Scan(&subject, &name))
-		got[subject] = append(got[subject], name)
-	}
-	require.NoError(t, rows.Err())
-	assert.Equal(t, map[string][]string{
-		"Sales&--Ops": {"Sales&-Ops"},
-		"Sales&-Ops":  {"Sales&Ops"},
-	}, got)
 }

@@ -84,6 +84,7 @@ func TestDiscoverFolderNames(t *testing.T) {
 	for _, tt := range []struct{ folder, want string }{
 		{".Entw&APw-rfe", "Entwürfe"},
 		{".R&-D", "R&D"},
+		{".Sales&--Ops", "Sales&--Ops"},
 		{".Büro", "Büro"},
 		{".A&B", "A&B"},
 		{".Plain&AAA-Tail", "Plain�Tail"},

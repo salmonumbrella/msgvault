@@ -81,12 +81,7 @@ func Discover(root string) ([]Mailbox, error) {
 		// Keep the original label ID so reimports rename existing labels.
 		parts := strings.Split(label, "/")
 		for i, part := range parts {
-			if decoded, err := utf7.Encoding.NewDecoder().String(part); err == nil {
-				// The decoder also accepts literal names like Black&Decker-tools.
-				if encoded, err := utf7.Encoding.NewEncoder().String(decoded); err == nil && encoded == part {
-					parts[i] = decoded
-				}
-			}
+			parts[i] = decodeFolderName(part)
 		}
 		box := Mailbox{Path: path, SourceLabelID: label, Label: textutil.ReplaceNUL(strings.Join(parts, "/"))}
 		for _, dir := range []string{"cur", "new"} {
@@ -119,6 +114,24 @@ func Discover(root string) ([]Mailbox, error) {
 		return nil, fmt.Errorf("%w under %q", ErrNoMailboxes, root)
 	}
 	return boxes, nil
+}
+
+func decodeFolderName(name string) string {
+	decoded, err := utf7.Encoding.NewDecoder().String(name)
+	if err != nil || decoded == name {
+		return name
+	}
+	// The decoder also accepts literal names like Black&Decker-tools.
+	encoded, err := utf7.Encoding.NewEncoder().String(decoded)
+	if err != nil || encoded != name {
+		return name
+	}
+	// A second decode means this could be another folder's on-disk name.
+	// Reimporting would merge its old label even if that folder is absent.
+	if next, err := utf7.Encoding.NewDecoder().String(decoded); err == nil && next != decoded {
+		return name
+	}
+	return decoded
 }
 
 // Flags returns archival labels for the standard Maildir info suffix. Unknown

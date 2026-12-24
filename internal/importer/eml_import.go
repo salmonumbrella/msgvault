@@ -267,16 +267,6 @@ func importRawDirectory(ctx context.Context, st *store.Store, root string,
 		st: st, opts: opts, ingest: ingestFn, log: log, sourceID: source.ID,
 		sourceType: layout.sourceType, pending: pending, record: recordFile, failSync: failSync,
 	}
-	// Move old names out of the way together before one folder can claim
-	// another's old name. Resolve IDs below because equal names can merge.
-	labels := make(map[string]store.LabelInfo, len(mailboxes))
-	for _, mailbox := range mailboxes {
-		labels[mailbox.SourceLabelID] = store.LabelInfo{Name: mailbox.Label, Type: "user"}
-	}
-	if _, err := st.EnsureLabelsBatch(ownershipCtx, source.ID, labels); err != nil {
-		failSync(err.Error())
-		return nil, fmt.Errorf("ensure directory labels: %w", err)
-	}
 	flagLabelIDs := make(map[string]int64)
 	for boxIndex, mailbox := range mailboxes {
 		labelID, err := st.EnsureLabel(ownershipCtx, source.ID, mailbox.SourceLabelID, mailbox.Label, "user")
