@@ -5,6 +5,7 @@
   import { onDestroy, onMount } from 'svelte';
   import type { APIClient } from '../../api/client';
   import type { PersonSummary } from '../../explore/models';
+  import { mailtoHref } from '../../people/contact-links';
   import type { LinkOutcome } from '../../relationships/controller.svelte';
   import type { ValidatedPersonMergeRequired } from '../../directory/person-merge';
   const SEARCH_DEBOUNCE_MS = 250;
@@ -153,7 +154,15 @@
     onClose();
   }
   function identifiersSummary(row: PersonSummary): string {
-    const labels = (row.identifiers ?? []).map((identifier) => identifier.display_value?.trim() || identifier.value);
+    const seen = new Set<string>();
+    const labels: string[] = [];
+    for (const identifier of row.identifiers ?? []) {
+      const label = identifier.display_value?.trim() || identifier.value;
+      const key = /^[^:]*@/.test(label) && mailtoHref(label) ? label.toLowerCase() : label;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      labels.push(label);
+    }
     return labels.length > 0 ? labels.join(', ') : 'No stored identifiers';
   }
   function messageFor(value: unknown, status: number): string {

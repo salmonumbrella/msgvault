@@ -88,6 +88,27 @@ describe('LinkIdentityDialog', () => {
     }
   });
 
+  it('shows shared phone and WhatsApp labels and mixed-case email addresses once', async () => {
+    const bob = person(2, 'Bob');
+    const number = '+12025550101';
+    bob.identifiers = [
+      { type: 'phone', value: number, participant_id: 2, is_primary: true, provenance: 'participants' },
+      { type: 'whatsapp', value: number, participant_id: 2, is_primary: true, provenance: 'participant_identifiers' },
+      { type: 'email', value: 'Alice@[IPv6:2001:db8::1]', participant_id: 2, is_primary: false, provenance: 'participant_identifiers' },
+      { type: 'imessage', value: 'alice@[ipv6:2001:db8::1]', participant_id: 3, is_primary: false, provenance: 'participant_identifiers' },
+      { type: 'beeper', value: 'beeper:9:account-a:20:@Reader:beeper.local', participant_id: 4, is_primary: false, provenance: 'participant_identifiers' },
+      { type: 'beeper', value: 'beeper:9:account-a:20:@reader:beeper.local', participant_id: 5, is_primary: false, provenance: 'participant_identifiers' }
+    ];
+    renderDialog({}, {
+      '/api/v1/participants/search': async () => Response.json({
+        rows: [bob], total_count: 1, cache_revision: 'cache-rel', search_provenance: {}
+      })
+    });
+    await fireEvent.input(await openTypeahead('Search people'), { target: { value: 'Bob' } });
+
+    expect(await screen.findByText(`${number}, Alice@[IPv6:2001:db8::1], beeper:9:account-a:20:@Reader:beeper.local, beeper:9:account-a:20:@reader:beeper.local`)).toBeDefined();
+  });
+
   it('excludes the currently open cluster member from search results', async () => {
     const { fetchFn } = fetchHandler({
       '/api/v1/participants/search': async () => Response.json({

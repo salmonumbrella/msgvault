@@ -1412,7 +1412,8 @@ func TestObservedAddressesDeduplicateWithinMember(t *testing.T) {
 	legacy := b.AddPhoneParticipant(formatted+"  ", "Legacy")
 	stored := b.AddPhoneParticipant("+1 (202) 555-0103", "Stored")
 	alias := b.AddParticipant("alias@example.com", "example.com", "Alice Alias")
-	b.AddParticipantIdentifier(email, "email", "alice@EXAMPLE.com", "Alice mail", false)
+	b.AddParticipantIdentifier(email, "email", "alice@EXAMPLE.com", "Alice mail", true)
+	b.AddParticipantIdentifier(email, "email", "ALICE@example.com", "", false)
 	b.AddParticipantIdentifier(email, "whatsapp", "alice@example.com", "", false)
 	b.AddParticipantIdentifier(phone, "whatsapp", "+12025550101", "", true)
 	b.AddParticipantIdentifier(other, "username", "+1202.555.0101", "", false)
@@ -1424,7 +1425,7 @@ func TestObservedAddressesDeduplicateWithinMember(t *testing.T) {
 	b.AddFrom(msg, email, "Alice")
 	engine := b.BuildEngine()
 	want := []PersonIdentifier{
-		{Type: "email", Value: "alice@EXAMPLE.com", DisplayValue: "Alice mail", Provenance: "participant_identifiers", ParticipantID: email},
+		{Type: "email", Value: "alice@EXAMPLE.com", DisplayValue: "Alice mail", IsPrimary: true, Provenance: "participant_identifiers", ParticipantID: email},
 		{Type: "whatsapp", Value: "alice@example.com", Provenance: "participant_identifiers", ParticipantID: email},
 		{Type: "whatsapp", Value: "+12025550101", IsPrimary: true, Provenance: "participant_identifiers", ParticipantID: phone},
 		{Type: "phone", Value: "+1 (202) 555-0101", IsPrimary: true, Provenance: "participants", ParticipantID: phone},

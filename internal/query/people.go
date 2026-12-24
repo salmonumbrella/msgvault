@@ -44,28 +44,30 @@ type PersonIdentifier struct {
 // the same participant. Strip phone formatting only for comparison: search and
 // copy use the archived spelling, including optional trunk prefixes like (0).
 func observedIdentifiersJSONSQL(participants, identifiers, memberFilter string) string {
-	phone := store.StrippedPhoneSQL("trim(coalesce(raw.phone_number, ''))")
-	storedPhone := store.StrippedPhoneSQL("trim(coalesce(pi.identifier_value, ''))")
+	phone := store.StrippedPhoneSQL("trim(obs.value)")
 	return `COALESCE(CAST((SELECT to_json(list(struct_pack(
 		type := obs.type, value := obs.value, display_value := obs.display_value,
 		is_primary := obs.is_primary, provenance := obs.provenance, participant_id := obs.participant_id)
 		ORDER BY obs.is_primary DESC, obs.type, obs.value, obs.participant_id)) FROM (
-		SELECT pi.identifier_type AS type, pi.identifier_value AS value, pi.display_value,
-			pi.is_primary, 'participant_identifiers' AS provenance, try_cast(pi.participant_id AS BIGINT) AS participant_id
-		FROM ` + identifiers + ` pi
-		UNION ALL
-		SELECT 'email', lower(trim(raw.email_address)), '', true, 'participants', try_cast(raw.id AS BIGINT)
-		FROM ` + participants + ` raw WHERE trim(coalesce(raw.email_address, '')) <> '' AND NOT ` + identityindex.RoomDomainSQL("lower(coalesce(raw.domain, ''))") + `
-		AND NOT EXISTS (SELECT 1 FROM ` + identifiers + ` pi WHERE try_cast(pi.participant_id AS BIGINT) = try_cast(raw.id AS BIGINT)
-			AND pi.identifier_type = 'email'
-			AND lower(trim(pi.identifier_value)) = lower(trim(raw.email_address)))
-		UNION ALL
-		SELECT 'phone', trim(raw.phone_number), '', true, 'participants', try_cast(raw.id AS BIGINT)
-		FROM ` + participants + ` raw WHERE trim(coalesce(raw.phone_number, '')) <> '' AND NOT ` + identityindex.RoomDomainSQL("lower(coalesce(raw.domain, ''))") + `
-		AND NOT EXISTS (SELECT 1 FROM ` + identifiers + ` pi WHERE try_cast(pi.participant_id AS BIGINT) = try_cast(raw.id AS BIGINT)
-			AND pi.identifier_type = 'phone'
-			AND ` + storedPhone + ` = ` + phone + `)
-	) obs WHERE ` + memberFilter + `) AS VARCHAR), '[]')`
+		SELECT obs.* FROM (
+			SELECT pi.identifier_type AS type, pi.identifier_value AS value, pi.display_value,
+				pi.is_primary, 'participant_identifiers' AS provenance, try_cast(pi.participant_id AS BIGINT) AS participant_id
+			FROM ` + identifiers + ` pi
+			UNION ALL
+			SELECT 'email', lower(trim(raw.email_address)), '', true, 'participants', try_cast(raw.id AS BIGINT)
+			FROM ` + participants + ` raw WHERE trim(coalesce(raw.email_address, '')) <> '' AND NOT ` + identityindex.RoomDomainSQL("lower(coalesce(raw.domain, ''))") + `
+			UNION ALL
+			SELECT 'phone', trim(raw.phone_number), '', true, 'participants', try_cast(raw.id AS BIGINT)
+			FROM ` + participants + ` raw WHERE trim(coalesce(raw.phone_number, '')) <> '' AND NOT ` + identityindex.RoomDomainSQL("lower(coalesce(raw.domain, ''))") + `
+		) obs WHERE ` + memberFilter + `
+		QUALIFY row_number() OVER (
+			PARTITION BY obs.participant_id, obs.type, CASE obs.type
+				WHEN 'email' THEN lower(trim(obs.value))
+				WHEN 'phone' THEN ` + phone + `
+				ELSE obs.value END
+			ORDER BY (obs.provenance = 'participant_identifiers') DESC, obs.is_primary DESC, obs.value
+		) = 1
+	) obs) AS VARCHAR), '[]')`
 }
 
 // PersonClusterEdge is one participant_links edge within a person's cluster,
