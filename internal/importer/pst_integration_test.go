@@ -1319,6 +1319,17 @@ func TestImportPst_PartialAttachmentRead(t *testing.T) {
 		assert.False(t, hasAttachments)
 		assert.NotEmpty(t, body)
 	})
+	t.Run("complete forward exceeds limit", func(t *testing.T) {
+		st := openIntegrationStore(t)
+		email, err := pstreader.BuildRFC5322(&pstreader.MessageEntry{BodyText: "Attached"}, []pstreader.AttachmentEntry{{Filename: "large.bin", Content: make([]byte, 900<<10)}})
+		require.NoError(t, err)
+		files := []pstreader.AttachmentEntry{{Filename: "attached-message.eml", MIMEType: "message/rfc822", Content: email}}
+		omissions := run(t, files, nil, PstImportOptions{MaxMessageBytes: int64(len(email)), AttachmentsDir: t.TempDir()}, st)
+		assert.Contains(t, omissions[0], "some attachments are over the size limit")
+		var body string
+		require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT body_text FROM message_bodies WHERE message_id = (SELECT id FROM messages WHERE source_message_id = ?)`, supportImportantID).Scan(&body))
+		assert.NotEmpty(t, body)
+	})
 	t.Run("mixed failures", func(t *testing.T) {
 		var logs bytes.Buffer
 		opts := PstImportOptions{Logger: slog.New(slog.NewTextHandler(&logs, nil))}

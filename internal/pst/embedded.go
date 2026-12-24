@@ -4,12 +4,14 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"strings"
 
 	pstlib "github.com/mooijtech/go-pst/v6/pkg"
 	"github.com/mooijtech/go-pst/v6/pkg/properties"
 	"github.com/tinylib/msgp/msgp"
 )
 
+const propIDMessageClass = 0x001a
 const propIDAttachData = 0x3701
 
 // PtypObject stores a subnode ID and size, not the object's bytes. The
@@ -49,29 +51,29 @@ func embeddedMessage(att *pstlib.Attachment) (*pstlib.Message, error) {
 		return nil, ErrNotEmail
 	}
 
-	// Populate keys strings by property ID and type. The generated message
-	// decoder recognizes only Unicode keys, so replay String8 values as Unicode.
+	// Replay String8 as Unicode and check both encodings of the class.
+	var classErr error
 	cp := readCodepage(msg, propIDMessageCodepage)
 	for _, prop := range msg.PropertyContext.Properties {
-		if prop.Type != pstlib.PropertyTypeString8 || prop.HNID == 0 {
+		if prop.HNID == 0 || (prop.Type != pstlib.PropertyTypeString8 && prop.ID != propIDMessageClass) {
 			continue
 		}
 		reader, err := msg.PropertyContext.GetPropertyReader(prop.ID, msg.LocalDescriptors)
 		if err != nil {
-			return nil, fmt.Errorf("open String8 property %x: %w", prop.ID, err)
+			return nil, fmt.Errorf("open string property %x: %w", prop.ID, err)
 		}
 		data, err := readPropertyBytes(reader, 0)
 		if err != nil {
-			return nil, fmt.Errorf("read String8 property %x: %w", prop.ID, err)
+			return nil, fmt.Errorf("read string property %x: %w", prop.ID, err)
 		}
-		value := decodeHTMLBody(data, cp)
-		if prop.ID == 0x001a { // PidTagMessageClass
-			// GetMessage defaults to email for String8. Match its non-mail classes.
-			switch value {
-			case "IPM.Appointment", "IPM.Schedule.Meeting", "IPM.Schedule.Meeting.Request",
-				"IPM.OLE.CLASS.{00061055-0000-0000-C000-000000000046}", "IPM.Contact", "IPM.AbchPerson",
-				"IPM.Task", "IPM.Activity", "IPM.Post.Rss", "IPM.DistList":
-				return nil, ErrNotEmail
+		page := cp
+		if prop.Type == pstlib.PropertyTypeString {
+			page = 1200
+		}
+		value := decodeHTMLBody(data, page)
+		if prop.ID == propIDMessageClass {
+			if value != "" && value != "IPM.Note" && !strings.HasPrefix(value, "IPM.Note.") && value != "IPM.Post" && !strings.HasPrefix(value, "REPORT.") {
+				classErr = ErrNotEmail
 			}
 			continue
 		}
@@ -79,10 +81,10 @@ func embeddedMessage(att *pstlib.Attachment) (*pstlib.Message, error) {
 		field = msgp.AppendString(field, fmt.Sprintf("%d%d", prop.ID, pstlib.PropertyTypeString))
 		field = msgp.AppendString(field, value)
 		if _, err := props.UnmarshalMsg(field); err != nil {
-			return nil, fmt.Errorf("decode String8 property %x: %w", prop.ID, err)
+			return nil, fmt.Errorf("decode string property %x: %w", prop.ID, err)
 		}
 	}
-	return msg, nil
+	return msg, classErr
 }
 
 func readAttachedEmail(att *pstlib.Attachment, maxBytes int64, depth int) (AttachmentEntry, error) {
@@ -90,9 +92,9 @@ func readAttachedEmail(att *pstlib.Attachment, maxBytes int64, depth int) (Attac
 	if depth >= 32 {
 		return AttachmentEntry{}, errors.New("attached messages nested too deeply")
 	}
-	msg, err := embeddedMessage(att)
-	if err != nil {
-		return AttachmentEntry{}, err
+	msg, classErr := embeddedMessage(att)
+	if msg == nil {
+		return AttachmentEntry{}, classErr
 	}
 	entry, err := ExtractMessage(msg, "", maxBytes)
 	if errors.Is(err, ErrBodyTooLarge) {
@@ -112,12 +114,12 @@ func readAttachedEmail(att *pstlib.Attachment, maxBytes int64, depth int) (Attac
 		return AttachmentEntry{}, err
 	}
 	if maxBytes > 0 && int64(len(raw)) > maxBytes {
-		return AttachmentEntry{}, errors.Join(readErr, ErrAttachmentsOverLimit)
+		return AttachmentEntry{}, errors.Join(classErr, readErr, ErrAttachmentsOverLimit)
 	}
 	return AttachmentEntry{
 		Filename: "attached-message.eml",
 		MIMEType: "message/rfc822",
 		Content:  raw,
 		Size:     int32(len(raw)), // #nosec G115 -- PST metadata is int32. The limit uses the full length above.
-	}, readErr
+	}, errors.Join(classErr, readErr)
 }

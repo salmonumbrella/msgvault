@@ -410,9 +410,6 @@ func collectAttachments(count int, get func(int) (*pstlib.Attachment, error), ma
 			}
 			if err != nil {
 				failures = append(failures, fmt.Errorf("read attached message %d: %w", i, err))
-				if errors.Is(err, ErrAttachmentsOverLimit) {
-					return attachments, errors.Join(failures...)
-				}
 			}
 			continue
 		}

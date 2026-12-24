@@ -226,11 +226,21 @@ func TestAttachedMessageString8(t *testing.T) {
 }
 
 func TestAttachedMessageClass(t *testing.T) {
-	for _, class := range []string{"IPM.Post", "REPORT.IPM.Note.NDR"} {
+	for _, class := range []string{"IPM.Note.Custom", "IPM.Post", "REPORT.IPM.Note.NDR"} {
 		t.Run(class, func(t *testing.T) {
 			att := attachedMessage(class, []byte{'x', 0}, pstlib.PropertyTypeString, 0)
 			_, err := readAttachedEmail(att, 1024, 0)
 			require.NoError(t, err)
+		})
+	}
+	for _, class := range []string{"IPM.StickyNote", "IPM.Contact.Business"} {
+		t.Run(class, func(t *testing.T) {
+			for _, kind := range []pstlib.PropertyType{pstlib.PropertyTypeString, pstlib.PropertyTypeString8} {
+				att := attachedMessage(class, []byte{'x', 0}, kind, 0)
+				file, err := readAttachedEmail(att, 1024, 0)
+				assert.ErrorIs(t, err, ErrNotEmail, "type %v", kind)
+				assert.NotEmpty(t, file.Content)
+			}
 		})
 	}
 }
@@ -262,10 +272,14 @@ func TestAttachedMessage(t *testing.T) {
 	assert.Empty(t, files)
 }
 
-func TestAttachedMessageString8Contact(t *testing.T) {
-	att := attachedMessage("IPM.Contact", []byte("contact"), pstlib.PropertyTypeString8, 0)
-	_, err := readAttachedEmail(att, 1024, 0)
-	require.ErrorIs(t, err, ErrNotEmail)
+func TestAttachedMessageNonMail(t *testing.T) {
+	for _, class := range []string{"IPM.Contact", "IPM.Schedule.Meeting"} {
+		for _, kind := range []pstlib.PropertyType{pstlib.PropertyTypeString, pstlib.PropertyTypeString8} {
+			att := attachedMessage(class, []byte{'x', 0}, kind, 0)
+			_, err := readAttachedEmail(att, 1024, 0)
+			assert.ErrorIs(t, err, ErrNotEmail, "%s type %v", class, kind)
+		}
+	}
 }
 
 func TestAttachedMessageMixedFailure(t *testing.T) {
@@ -313,8 +327,16 @@ func TestAttachedMessageWithFiles(t *testing.T) {
 	}
 
 	t.Run("keep text when encoded files exceed limit", func(t *testing.T) {
-		partial, err := readAttachedEmail(att, int64(len(stored)-1), 0)
+		siblings, err := collectAttachments(2, func(i int) (*pstlib.Attachment, error) {
+			if i == 0 {
+				return att, nil
+			}
+			return attachmentWithData(1, pstlib.PropertyTypeBinary, []byte("hello")), nil
+		}, int64(len(stored)-1), 0)
 		require.ErrorIs(t, err, ErrAttachmentsOverLimit)
+		require.Len(t, siblings, 2)
+		assert.Equal(t, "hello", string(siblings[1].Content))
+		partial := siblings[0]
 		require.NotEmpty(t, partial.Content)
 		parsed, err := msgmime.Parse(partial.Content)
 		require.NoError(t, err)

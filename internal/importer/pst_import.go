@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -781,9 +782,9 @@ func importPstWithBatchSize(
 			}
 
 			raw, err := pstreader.BuildRFC5322(entry, attachments)
-			if err == nil && attachmentKind != "" && len(attachments) > 0 && opts.MaxMessageBytes > 0 && int64(len(raw)) > opts.MaxMessageBytes {
-				// MIME encoding can push a partial read over the limit. Keep the message text.
-				attachments, attachmentKind = nil, strings.Replace(attachmentKind, "_unreadable", "_mixed", 1)
+			if err == nil && len(attachments) > 0 && opts.MaxMessageBytes > 0 && int64(len(raw)) > opts.MaxMessageBytes {
+				// MIME encoding can push the complete message over the limit. Keep the message text.
+				attachments, attachmentKind = nil, cmp.Or(strings.Replace(attachmentKind, "_unreadable", "_mixed", 1), "pst_attachments_too_large")
 				raw, err = pstreader.BuildRFC5322(entry, nil)
 			}
 			if err != nil {

@@ -48,10 +48,14 @@ becomes a searchable label path. It imports email messages and skips calendar,
 contact, task, and note items automatically.
 
 The importer saves attached emails, including posts and delivery reports, as
-`attached-message.eml`. If the email fits within the size limit only without
-its files, the importer keeps the text and reports the missing files. If an
-attached item such as a meeting or contact can't be saved, the summary lists
-the message under "Not imported".
+`attached-message.eml`. If the attached email exceeds the size limit on its
+own, the importer keeps its text when it fits without the files. If the
+complete forward exceeds the limit, the importer drops all attachments and
+keeps the forward's text when it fits.
+
+The summary lists missing attachments under "Not imported". It also lists
+Outlook items such as contacts and meetings that the importer skips or saves
+only as text.
 
 ### Examples
 
