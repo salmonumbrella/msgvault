@@ -66,6 +66,10 @@ func TestTNEFAttachments(t *testing.T) {
 }
 
 func TestTNEFMessagePartLimit(t *testing.T) {
+	plain := Message{Attachments: make([]Attachment, 10_001)}
+	assert.False(t, plain.AddWinmailFiles())
+	require.Len(t, plain.Attachments, 10_001)
+
 	const level = msgtest.LevelAttachment
 	start := msgtest.TNEFAttr(level, msgtest.AttAttachRendData, nil)
 	data := msgtest.TNEFAttr(level, msgtest.AttAttachData, []byte("x"))

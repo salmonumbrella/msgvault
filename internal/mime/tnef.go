@@ -24,7 +24,7 @@ func (m *Message) AddWinmailFiles() (partial bool) {
 		// Allow two decoded copies at each of the decoder's four nesting levels.
 		size := int64(len(b))
 		decoded, err := mailparse.ParseBytes(b, mailparse.Options{
-			MaxSize: size, MaxParts: maxParts, MaxDecoded: max(mailparse.DefaultMaxDecoded, 8*size),
+			MaxSize: size, MaxParts: maxParts - len(m.Attachments), MaxDecoded: max(mailparse.DefaultMaxDecoded, 8*size),
 		})
 		if err != nil {
 			partial = true
@@ -37,10 +37,6 @@ func (m *Message) AddWinmailFiles() (partial bool) {
 			}
 		}
 		m.Attachments = appendTNEFFiles(m.Attachments, "tnef:"+m.Attachments[i].PartKey, decoded)
-	}
-	if len(m.Attachments) > maxParts {
-		m.Attachments = m.Attachments[:maxParts]
-		return true
 	}
 	return partial
 }
