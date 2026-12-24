@@ -556,6 +556,11 @@ HTML files. msgvault archives each available recording as an attachment to its
 voicemail so you can export it with the standard
 [attachment export commands](exporting.md#export-all-attachments-from-a-message).
 
+When Takeout includes a transcript of a voicemail, msgvault adds it to the
+voicemail's text, so search finds the words. If you imported voicemails before
+msgvault did this, run `import-gvoice` on the same export again. It updates them
+in place without adding copies.
+
 If a voicemail has no usable audio reference or its recording cannot be stored,
 msgvault still adds an attachment record marked `failed` with reason
 `fetch_failure` and zero stored bytes. A named recording keeps its source
