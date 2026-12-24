@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-15"
+last_edited: "2026-12-24"
 title: People and Profiles
 description: Find people across your archive, keep their details together, and understand your contact history.
 ---
@@ -569,10 +569,11 @@ msgvault person search "people who enjoy gardening" --limit 10
 
 This searches saved profiles across current names, categories, locations,
 employment, relationships, and eligible searchable attributes. It does not
-search your messages or private Notes, and sensitive attributes and `how_we_met`
-are excluded. Search text and curated person documents go to the configured
-embedding endpoint. `--limit` defaults to 20 and accepts 1 to 100, and `--json`
-includes person IDs, canonical vCard UIDs, names, and scores.
+search your messages or private Notes, and sensitive attributes, `how_we_met`,
+and `standing_instructions` are excluded. Search text and curated person
+documents go to the configured embedding endpoint. `--limit` defaults to 20 and
+accepts 1 to 100, and `--json` includes person IDs, canonical vCard UIDs, names,
+and scores.
 
 Use `person search "needs equipment" --organization-id 3 --json` to restrict
 ranked matches to the selected organization's current employees. In MCP, use
@@ -712,13 +713,15 @@ descriptive fields, including `ask_me_about` and `how_we_met`, accept up to 280
 characters per value. Pronouns accepts up to 64 characters, while the private
 `notes` field is a separate multiline text field. Older 120-character
 descriptive-field limits widen on the next store open. If an archive already has
-a custom `pronouns` field, that field and its values stay intact, and the system
-field appears as `Pronouns (system)`.
+a custom `pronouns` or `standing_instructions` field, that field and its values
+stay intact, and the system field appears as `Pronouns (system)` or
+`Standing instructions (system)`.
 
 | Slug | Label | Type | Cardinality | Sensitive | Behavior |
 |---|---|---|---|---|---|
 | `primary_channel` | Primary channel | text choice | single | no | Writable: email, phone, SMS, chat, or in person |
 | `pronouns` | Pronouns | text | single | no | How this person refers to themselves |
+| `standing_instructions` | Standing instructions | text | multiple | no | How this person wants to be addressed or contacted; [a preference, not permission](#record-standing-instructions) |
 | `contact_frequency` | Contact frequency | integer days | single | no | Writable |
 | `ask_me_about` | Ask me about | text | multiple | no | Writable and searchable |
 | `last_contacted` | Last contacted | timestamp | single | no | Read-only derived field; it remains empty until its producer supplies a value |
@@ -764,6 +767,27 @@ and `--expected-value-id` for compare-and-swap protection in automated updates.
 Scalar `--value` input handles text, integer, real, boolean, date, and timestamp
 definitions, while structured record and JSON values use `--value-json` with
 inline JSON, `@path`, or `-` for standard input.
+
+### Record standing instructions
+
+Use `standing_instructions` for how someone wants to be addressed or contacted,
+so an assistant reading their profile sees it. Without `--ordinal`, each `set`
+adds an entry:
+
+```bash
+msgvault person attributes set 7 standing_instructions --value "Call me Vee"
+msgvault person attributes set 7 standing_instructions --value "Text, don't call"
+```
+
+To remove an entry, pass its ordinal from `person attributes list 7`:
+
+```bash
+msgvault person attributes clear 7 standing_instructions --ordinal 1
+```
+
+An entry is a preference, not permission. It never allows a send, a recipient,
+or an address; delivery policies decide those. Sweeps and external enrichment
+never write this field.
 
 ## Create a portable field definition
 
