@@ -5,6 +5,7 @@ package vcard
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"slices"
@@ -29,6 +30,8 @@ type Contact struct {
 // phone-context assembly. A nil callback uses the package normalizer.
 type ParseFileOptions struct {
 	NormalizePhone func(string) string
+	// When set, skip malformed cards and append their locations to this list.
+	Skipped *[]SkippedCard
 }
 
 // ParseFile reads a vCard file and projects its contact identity fields.
@@ -45,7 +48,7 @@ func ParseFileWithOptions(path string, options ParseFileOptions) ([]Contact, err
 	}
 	defer func() { _ = file.Close() }()
 
-	document, err := Decode(file)
+	document, locations, err := decodeContactFile(file, options.Skipped != nil)
 	if err != nil {
 		return nil, fmt.Errorf("decode vCard %q: %w", path, err)
 	}
@@ -56,48 +59,111 @@ func ParseFileWithOptions(path string, options ParseFileOptions) ([]Contact, err
 	}
 
 	contacts := make([]Contact, 0, len(document.Cards))
-	for _, card := range document.Cards {
-		var contact Contact
-		fullNameRank := unrankedPreference
-		for _, property := range card.Properties {
-			switch {
-			case strings.EqualFold(property.Name, "FN"):
-				name, decodeErr := decodeLegacyText(property)
-				if decodeErr != nil {
-					return nil, fmt.Errorf("decode FN in %q: %w", path, decodeErr)
-				}
-				name = strings.TrimSpace(name)
-				if rank := preferenceRank(property); name != "" && rank <= fullNameRank {
-					contact.FullName = name
-					fullNameRank = rank
-				}
-			case strings.EqualFold(property.Name, "TEL"):
-				phone, decodeErr := decodeLegacyText(property)
-				if decodeErr != nil {
-					return nil, fmt.Errorf("decode TEL in %q: %w", path, decodeErr)
-				}
-				if normalized := normalizeLegacyPhone(strings.TrimSpace(phone), normalize); normalized != "" {
-					contact.Phones = append(contact.Phones, normalized)
-				}
-			case strings.EqualFold(property.Name, "EMAIL"):
-				email, decodeErr := decodeLegacyText(property)
-				if decodeErr != nil {
-					return nil, fmt.Errorf("decode EMAIL in %q: %w", path, decodeErr)
-				}
-				email = strings.ToLower(strings.TrimSpace(email))
-				if email != "" && strings.Contains(email, "@") {
-					contact.Emails = append(contact.Emails, email)
-				}
-			}
+	for i, card := range document.Cards {
+		contact, err := projectContact(card, normalize, path)
+		if options.Skipped != nil && (locations[i].broken || err != nil) {
+			*options.Skipped = append(*options.Skipped, SkippedCard{Line: locations[i].line, Name: contact.FullName})
+			continue
 		}
-		if contact.FullName == "" {
-			contact.FullName = card.structuredName()
+		if err != nil {
+			return nil, err
 		}
 		if contact.FullName != "" || len(contact.Phones) > 0 || len(contact.Emails) > 0 {
 			contacts = append(contacts, contact)
 		}
 	}
 	return contacts, nil
+}
+
+// SkippedCard identifies a malformed contact by its BEGIN line and readable name.
+type SkippedCard struct {
+	Line int
+	Name string
+}
+
+type cardLocation struct {
+	line   int
+	broken bool
+}
+
+func decodeContactFile(r io.Reader, recoverCards bool) (Document, []cardLocation, error) {
+	if !recoverCards {
+		doc, err := Decode(r)
+		return doc, nil, err
+	}
+	opts, err := normalizeDecodeOptions(DecodeOptions{})
+	if err != nil {
+		return Document{}, nil, err
+	}
+	d := documentDecoder{opts: opts}
+	var locations []cardLocation
+	// Keep reading properties after a bad line so a later FN can identify
+	// the card. An error outside a card still belongs to the file.
+	discardUnclosed := func() {
+		locations[len(locations)-1].broken = true
+		d.document.Cards = append(d.document.Cards, *d.current)
+		d.current = nil
+	}
+	err = readLogicalLines(r, opts, func(line sourceLine) error {
+		if d.current != nil && strings.EqualFold(line.text, "BEGIN:VCARD") {
+			discardUnclosed()
+		}
+		if d.current == nil {
+			if err := d.consumeLogicalLine(line); err != nil {
+				return err
+			}
+			if d.current != nil {
+				locations = append(locations, cardLocation{line: line.number})
+			}
+		} else if err := d.consumeLogicalLine(line); err != nil {
+			locations[len(locations)-1].broken = true
+		}
+		return nil
+	})
+	if d.current != nil {
+		discardUnclosed()
+	}
+	return d.document, locations, err
+}
+
+func projectContact(card Card, normalize func(string) string, path string) (Contact, error) {
+	var contact Contact
+	var firstErr error
+	fullNameRank := unrankedPreference
+	for _, property := range card.Properties {
+		switch property.Name {
+		case "FN", "TEL", "EMAIL":
+		default:
+			continue
+		}
+		value, err := decodeLegacyText(property)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("decode %s in %q: %w", property.Name, path, err)
+			}
+			continue
+		}
+		value = strings.TrimSpace(value)
+		switch property.Name {
+		case "FN":
+			if rank := preferenceRank(property); value != "" && rank <= fullNameRank {
+				contact.FullName = value
+				fullNameRank = rank
+			}
+		case "TEL":
+			if normalized := normalizeLegacyPhone(value, normalize); normalized != "" {
+				contact.Phones = append(contact.Phones, normalized)
+			}
+		case "EMAIL":
+			if strings.Contains(value, "@") {
+				contact.Emails = append(contact.Emails, strings.ToLower(value))
+			}
+		}
+	}
+	if contact.FullName == "" {
+		contact.FullName = card.structuredName()
+	}
+	return contact, firstErr
 }
 
 // unrankedPreference ranks a property without a valid PREF below every

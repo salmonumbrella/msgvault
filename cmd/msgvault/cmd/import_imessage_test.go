@@ -376,3 +376,16 @@ func TestImportImessageNoBuildCacheSkipsCacheRefresh(t *testing.T) {
 	require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM messages`).Scan(&count))
 	assert.Equal(t, 1, count)
 }
+
+func TestApplyImessageContactsSkipsBadCard(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	id, err := st.EnsureParticipantByPhone(t.Context(), "+12025550101", "", "imessage")
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "contacts.vcf")
+	require.NoError(t, os.WriteFile(path, []byte("BEGIN:VCARD\nFN:Wrong\nTEL:+12025550101\nBROKEN\nEND:VCARD\n"+
+		"BEGIN:VCARD\nFN:Example\nTEL:+12025550101\nEND:VCARD\n"), 0o600))
+	assert.True(t, applyImessageContacts(t.Context(), st, path))
+	names, err := st.ParticipantDisplayNamesContext(t.Context(), []int64{id})
+	require.NoError(t, err)
+	assert.Equal(t, "Example", names[id])
+}

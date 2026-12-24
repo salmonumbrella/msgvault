@@ -483,3 +483,42 @@ func TestParseFile_StructuredNameFallback(t *testing.T) {
 		})
 	}
 }
+
+func TestParseFileSkipsMalformedContacts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "contacts.vcf")
+	const cards = "BEGIN:VCARD\r\nFN:First\r\nEND:VCARD\r\n" +
+		"BEGIN:VCARD\r\nNOTE:first line\r\nsecond line\r\nBROKEN\r\nFN:Old Contact\r\nEND:VCARD\r\n" +
+		"BEGIN:VCARD\r\nTEL;CHARSET=unknown:+12025550101\r\nFN:Later Name\r\nEND:VCARD\r\n" +
+		"BEGIN:VCARD\r\nFN;CHARSET=unknown:Unreadable\r\nEND:VCARD\r\n" +
+		"BEGIN:VCARD\r\nFN:Bad Email\r\nEMAIL;CHARSET=unknown:a@example.test\r\nEND:VCARD\r\n" +
+		"BEGIN:VCARD\r\nFN:Unclosed\r\n" +
+		"BEGIN:VCARD\r\nF\xffN:Invalid\r\nEND:VCARD\r\n" +
+		"BEGIN:VCARD\r\nNOTE:raw\rbreak\r\nEND:VCARD\r\n" +
+		"BEGIN:VCARD\r\nFN:Last\r\nEND:VCARD\r\n"
+	require.NoError(t, os.WriteFile(path, []byte(cards), 0o600))
+	var skipped []SkippedCard
+	contacts, err := ParseFileWithOptions(path, ParseFileOptions{Skipped: &skipped})
+	require.NoError(t, err)
+	assert.Equal(t, []Contact{{FullName: "First"}, {FullName: "Last"}}, contacts)
+	assert.Equal(t, []SkippedCard{
+		{Line: 4, Name: "Old Contact"},
+		{Line: 10, Name: "Later Name"},
+		{Line: 14},
+		{Line: 17, Name: "Bad Email"},
+		{Line: 21, Name: "Unclosed"},
+		{Line: 23},
+		{Line: 26},
+	}, skipped)
+}
+
+func TestParseFileSkipKeepsFileErrors(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "contacts.vcf")
+	var skipped []SkippedCard
+	opts := ParseFileOptions{Skipped: &skipped}
+	_, err := ParseFileWithOptions(path, opts)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.NoError(t, os.WriteFile(path, []byte("not a vCard\n"), 0o600))
+	_, err = ParseFileWithOptions(path, opts)
+	require.ErrorContains(t, err, "physical line 1")
+	assert.Empty(t, skipped)
+}

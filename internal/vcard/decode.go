@@ -35,20 +35,24 @@ func DecodeWithOptions(r io.Reader, opts DecodeOptions) (Document, error) {
 	}
 
 	decoder := documentDecoder{opts: opts}
-	unfolder := logicalLineUnfolder{
-		limit:   opts.MaxLogicalLineBytes,
-		consume: decoder.consumeLogicalLine,
-	}
-	if err := readPhysicalLines(r, opts.MaxPhysicalLineBytes, unfolder.consumePhysicalLine); err != nil {
-		return Document{}, err
-	}
-	if err := unfolder.finish(); err != nil {
+	if err := readLogicalLines(r, opts, decoder.consumeLogicalLine); err != nil {
 		return Document{}, err
 	}
 	if err := decoder.finish(); err != nil {
 		return Document{}, err
 	}
 	return decoder.document, nil
+}
+
+func readLogicalLines(r io.Reader, opts DecodeOptions, consume func(sourceLine) error) error {
+	unfolder := logicalLineUnfolder{
+		limit:   opts.MaxLogicalLineBytes,
+		consume: consume,
+	}
+	if err := readPhysicalLines(r, opts.MaxPhysicalLineBytes, unfolder.consumePhysicalLine); err != nil {
+		return err
+	}
+	return unfolder.finish()
 }
 
 func normalizeDecodeOptions(opts DecodeOptions) (DecodeOptions, error) {
@@ -113,9 +117,6 @@ func readPhysicalLines(
 		if len(line) > 0 {
 			line = append(line, fragment...)
 			physical = line
-		}
-		if bytes.IndexByte(physical, '\r') >= 0 {
-			return &ParseError{PhysicalLine: lineNumber, Err: errors.New("bare CR is not allowed")}
 		}
 		if lineNumber == 1 {
 			physical = bytes.TrimPrefix(physical, []byte{0xef, 0xbb, 0xbf})
@@ -225,12 +226,6 @@ func (u *logicalLineUnfolder) flush() error {
 		return nil
 	}
 	line := sourceLine{number: u.physicalLine, text: string(u.buffer)}
-	if !contentLineHasValidEncoding(line.text) {
-		return &ParseError{
-			PhysicalLine: line.number,
-			Err:          errors.New("content line is not valid UTF-8"),
-		}
-	}
 	u.hasLine = false
 	return u.consume(line)
 }
@@ -295,6 +290,15 @@ type documentDecoder struct {
 }
 
 func (d *documentDecoder) consumeLogicalLine(line sourceLine) error {
+	if strings.ContainsRune(line.text, '\r') {
+		return &ParseError{PhysicalLine: line.number, Err: errors.New("bare CR is not allowed")}
+	}
+	if !contentLineHasValidEncoding(line.text) {
+		return &ParseError{
+			PhysicalLine: line.number,
+			Err:          errors.New("content line is not valid UTF-8"),
+		}
+	}
 	d.lastPhysicalLine = line.number
 	if line.text == "" {
 		return nil

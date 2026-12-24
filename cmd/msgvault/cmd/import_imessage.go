@@ -262,7 +262,9 @@ func retitleImessageChats(ctx context.Context, s *store.Store) bool {
 // currently empty — first-writer-wins from earlier sources is preserved.
 // Returns true if any participant was updated.
 func applyImessageContacts(ctx context.Context, s *store.Store, vcfPath string) bool {
-	contacts, err := vcard.ParseFile(vcfPath)
+	var skipped []vcard.SkippedCard
+	contacts, err := vcard.ParseFileWithOptions(vcfPath, vcard.ParseFileOptions{Skipped: &skipped})
+	reportSkippedContacts(os.Stderr, skipped)
 	if err != nil {
 		fmt.Printf("\nWarning: could not read contacts %s: %v\n", vcfPath, err)
 		return false

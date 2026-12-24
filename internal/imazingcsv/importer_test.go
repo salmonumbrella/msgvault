@@ -2006,7 +2006,9 @@ func TestImporterContactsFillOnlyEmptyNames(t *testing.T) {
 		{"Phone Friend & CSV Friend", "2024-06-01 12:01:00", "", "", "iMessage", "Incoming", "friend@example.test", "CSV Friend", "", "", "", "email", "", ""},
 	})
 	contacts := filepath.Join(t.TempDir(), "contacts.vcf")
-	require.NoError(os.WriteFile(contacts, []byte("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Contact Phone\r\nTEL:+15550000002\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:3.0\r\nFN:Contact Email\r\nEMAIL:friend@example.test\r\nEND:VCARD\r\n"), 0o600))
+	require.NoError(os.WriteFile(contacts, []byte("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Contact Phone\r\nTEL:+15550000002\r\nEND:VCARD\r\n"+
+		"BEGIN:VCARD\r\nBROKEN\r\nFN:Old Contact\r\nEND:VCARD\r\n"+
+		"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Contact Email\r\nEMAIL:friend@example.test\r\nEND:VCARD\r\n"), 0o600))
 
 	summary, err := NewImporter(st, Options{
 		Owner: "+15550000001", Timezone: "UTC", ContactsPath: contacts,
@@ -2014,6 +2016,8 @@ func TestImporterContactsFillOnlyEmptyNames(t *testing.T) {
 	require.NoError(err)
 	assert.Equal(1, summary.ContactsMatched)
 	assert.Equal(2, summary.ContactsTotal)
+	require.Len(summary.ContactsSkipped, 1)
+	assert.Equal("Old Contact", summary.ContactsSkipped[0].Name)
 
 	rows, err := st.DB().QueryContext(t.Context(), `
 		SELECT COALESCE(phone_number, ''), COALESCE(email_address, ''), COALESCE(display_name, '')

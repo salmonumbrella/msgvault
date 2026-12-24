@@ -9,8 +9,8 @@ import (
 	"go.kenn.io/msgvault/internal/vcard"
 )
 
-func importContacts(ctx context.Context, st *store.Store, path string) (matched, total int, retErr error) {
-	contacts, err := vcard.ParseFile(path)
+func importContacts(ctx context.Context, st *store.Store, path string, skipped *[]vcard.SkippedCard) (matched, total int, retErr error) {
+	contacts, err := vcard.ParseFileWithOptions(path, vcard.ParseFileOptions{Skipped: skipped})
 	if err != nil {
 		return 0, 0, fmt.Errorf("parse iMazing contacts: %w", err)
 	}
