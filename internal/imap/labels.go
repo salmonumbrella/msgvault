@@ -50,10 +50,10 @@ func systemRoleForMailbox(attrs []imap.MailboxAttr) string {
 	// Draft evidence wins conflicting metadata so a draft cannot count as sent.
 	case slices.Contains(attrs, imap.MailboxAttrDrafts):
 		return store.LabelSystemRoleDrafts
-	case slices.Contains(attrs, imap.MailboxAttrSent):
-		return store.LabelSystemRoleSent
 	case slices.Contains(attrs, imap.MailboxAttrJunk):
 		return store.LabelSystemRoleJunk
+	case slices.Contains(attrs, imap.MailboxAttrSent):
+		return store.LabelSystemRoleSent
 	}
 	return ""
 }

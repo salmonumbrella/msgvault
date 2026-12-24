@@ -122,6 +122,16 @@ type LoopMark struct {
 	SnoozedUntil *time.Time
 }
 
+// Prefix the label path with a slash so the same suffix matches a top-level
+// name and the last component of a nested folder. Sprintf consumes one %.
+func loopJunkNameSQL() string {
+	conditions := make([]string, len(JunkMailboxNames))
+	for i, name := range JunkMailboxNames {
+		conditions[i] = `'/' || LOWER(l.name) LIKE '%%/` + strings.ToLower(name) + `'`
+	}
+	return strings.Join(conditions, " OR ")
+}
+
 // loopMessageFilterSQL excludes junk even when the message also has a Sent label.
 // Messages deleted only at the source can still anchor and settle loops.
 // Draft markers exclude a message unless Sent evidence confirms it went out.
@@ -131,9 +141,7 @@ var loopMessageFilterSQL = `%[1]s.sent_at IS NOT NULL AND %[1]s.deleted_at IS NU
 	AND NOT ((%[1]s.draft_authored OR %[2]s) AND NOT %[3]s)
 	AND NOT EXISTS (SELECT 1 FROM message_labels ml JOIN labels l ON l.id = ml.label_id
 		WHERE ml.message_id = %[1]s.id AND l.source_id = %[1]s.source_id
-		AND (l.system_role = '` + LabelSystemRoleJunk + `' OR
-			LOWER(l.name) IN ('` +
-	strings.ToLower(strings.Join(JunkMailboxNames, "', '")) + `')))`
+		AND (l.system_role = '` + LabelSystemRoleJunk + `' OR ` + loopJunkNameSQL() + `))`
 
 func (s *Store) loopLiveMessageSQL(m, src string) string {
 	return fmt.Sprintf(loopMessageFilterSQL, m, draftEvidenceSQL(m, src), sentConfirmedSQL(s.dialect, "", m, src))

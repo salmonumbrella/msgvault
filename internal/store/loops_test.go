@@ -908,6 +908,8 @@ func TestLoopsSkipJunkLabels(t *testing.T) {
 		listed          bool
 	}{
 		{"Junk", "user", "", false, false},
+		{"Inbox/Junk", "user", "", false, false},
+		{"Junk/Receipts", "user", "", false, true},
 		{"Spam", "user", "", false, false},
 		{"SPAM", "system", "", false, false},
 		{"Junk E-mail", "system", "", false, false},
