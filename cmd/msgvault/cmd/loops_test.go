@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,7 +18,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
-	"go.kenn.io/msgvault/internal/loops"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
@@ -34,7 +34,7 @@ func runLoops(ctx context.Context, t *testing.T, args ...string) (string, error)
 	return output.String(), err
 }
 
-func loopsDaemon(t *testing.T) (context.Context, int64, int64) {
+func loopsDaemon(t *testing.T, query *url.Values) (context.Context, int64, int64) {
 	t.Helper()
 	f := storetest.New(t)
 	now := time.Now().UTC()
@@ -44,9 +44,15 @@ func loopsDaemon(t *testing.T) (context.Context, int64, int64) {
 	participant := f.EnsureParticipant("alex@example.test", "", "example.test")
 	person, _, err := f.Store.CreatePersonFromParticipant(participant)
 	require.NoError(t, err)
-	server := httptest.NewServer(api.NewServerWithOptions(api.ServerOptions{
+	router := api.NewServerWithOptions(api.ServerOptions{
 		Config: &config.Config{}, Store: &storeAPIAdapter{store: f.Store}, Logger: slog.New(slog.DiscardHandler),
-	}).Router())
+	}).Router()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if query != nil && r.URL.Path == "/api/v1/loops" {
+			*query = r.URL.Query()
+		}
+		router.ServeHTTP(w, r)
+	}))
 	t.Cleanup(server.Close)
 	return withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}}), anchor, person.ID
 }
@@ -54,7 +60,8 @@ func loopsDaemon(t *testing.T) (context.Context, int64, int64) {
 func TestLoopsListReadsTheDaemonAndPassesLimit(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	ctx, _, personID := loopsDaemon(t)
+	var query url.Values
+	ctx, _, personID := loopsDaemon(t, &query)
 	output, err := runLoops(ctx, t, "list")
 	require.NoError(err)
 	assert.Contains(output, "alex@example.test")
@@ -66,6 +73,19 @@ func TestLoopsListReadsTheDaemonAndPassesLimit(t *testing.T) {
 	require.NoError(json.Unmarshal([]byte(output), &decoded))
 	require.Len(decoded.Items, 1)
 	assert.True(decoded.Truncated, "--limit reached the daemon")
+	require.NotNil(decoded.NextCursor)
+	output, err = runLoops(ctx, t, "list", "--cursor", *decoded.NextCursor)
+	require.NoError(err)
+	assert.Contains(output, "Contract draft")
+	assert.NotContains(output, "Lunch Friday")
+	_, err = runLoops(ctx, t, "list", "--kind", "awaiting_reply", "--channel", "email", "--older-than", "4d", "--source", storetest.OwnerAddress)
+	require.NoError(err)
+	assert.Equal("awaiting_reply", query.Get("kind"))
+	assert.Equal("email", query.Get("channel"))
+	assert.Equal("4d", query.Get("older_than"))
+	assert.Equal(storetest.OwnerAddress, query.Get("source"))
+	_, err = runLoops(ctx, t, "list", "--collection", "missing")
+	require.Error(err)
 	output, err = runLoops(ctx, t, "list", "--person", strconv.FormatInt(personID, 10), "--json")
 	require.NoError(err)
 	var filtered generated.LoopListResponse
@@ -84,6 +104,12 @@ func TestLoopsListRejectsBadFlags(t *testing.T) {
 	t.Cleanup(server.Close)
 	ctx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}})
 	for _, args := range [][]string{
+		{"list", "--kind="},
+		{"list", "--channel="},
+		{"list", "--older-than="},
+		{"list", "--source="},
+		{"list", "--collection="},
+		{"list", "--cursor="},
 		{"list", "--limit", "201"}, {"list", "--limit", "0"},
 		{"list", "--person", "0"}, {"list", "--person", "-1"},
 		{"done", "7", "--questions", "7,0"}, {"snooze", "7", "--until", "48h", "--questions", "-1"},
@@ -103,13 +129,13 @@ func TestLoopsDoneAndSnooze(t *testing.T) {
 	t.Cleanup(func() { time.Local = local })
 	assert := assert.New(t)
 	require := require.New(t)
-	ctx, anchor, _ := loopsDaemon(t)
+	ctx, anchor, _ := loopsDaemon(t, nil)
 
 	output, err := runLoops(ctx, t, "snooze", strconv.FormatInt(anchor, 10), "--until", "48h")
 	require.NoError(err)
 	assert.Regexp(fmt.Sprintf(`^Snoozed %d until \w{3} \w{3} \d{1,2} \d{1,2}:\d{2} [AP]M \S+\.\n$`, anchor), output)
 
-	ctx, anchor, _ = loopsDaemon(t)
+	ctx, anchor, _ = loopsDaemon(t, nil)
 	date := time.Now().UTC().AddDate(0, 0, 3).Format(time.DateOnly)
 	start, err := time.Parse(time.DateOnly, date)
 	require.NoError(err)
@@ -121,7 +147,7 @@ func TestLoopsDoneAndSnooze(t *testing.T) {
 	_, err = runLoops(ctx, t, "done", strconv.FormatInt(missing, 10))
 	require.EqualError(err, fmt.Sprintf("%d isn't an open loop.", missing))
 
-	ctx, anchor, _ = loopsDaemon(t)
+	ctx, anchor, _ = loopsDaemon(t, nil)
 	_, err = runLoops(ctx, t, "done", strconv.FormatInt(anchor, 10), "--questions", fmt.Sprintf("%d,%d", anchor, missing))
 	require.EqualError(err, fmt.Sprintf("%d isn't an open loop.", anchor), "a listed question outside the loop refuses the action")
 	output, err = runLoops(ctx, t, "done", strconv.FormatInt(anchor, 10), "--questions", strconv.FormatInt(anchor, 10))
@@ -135,37 +161,36 @@ func TestLoopsDoneAndSnooze(t *testing.T) {
 func TestWriteLoopsLayout(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	now := time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)
-	item := func(kind, channel, summary string, ago time.Duration, name, address string, id int64) generated.LoopItem {
+	item := func(kind, channel, summary string, days int64, name, address string, id int64) generated.LoopItem {
 		return generated.LoopItem{
 			Kind: generated.LoopItemKind(kind), Channel: generated.LoopItemChannel(channel), Summary: summary,
-			OwedSinceAt: now.Add(-ago), AnchorMessageID: id,
+			WaitingDays: days, OwedSinceAt: time.Now().Add(-48 * time.Hour), AnchorMessageID: id,
 			Counterparty: generated.LoopCounterparty{DisplayName: name, Address: address},
 		}
 	}
 	var out strings.Builder
-	require.NoError(writeLoops(&out, generated.LoopListResponse{Truncated: true, Items: []generated.LoopItem{
-		item("awaiting_reply", "email", "Lunch Friday?", 120*time.Hour, "Sam Rivera", "", 4380),
-		item("reply_owed", "email", "Contract draft", 72*time.Hour, "Alex Example", "alex@example.test", 4521),
-	}}, 50, now))
+	require.NoError(writeLoops(&out, generated.LoopListResponse{Truncated: true, NextCursor: new("token"), Items: []generated.LoopItem{
+		item("awaiting_reply", "email", "Lunch Friday?", 5, "Sam Rivera", "", 4380),
+		item("reply_owed", "email", "Contract draft", 3, "Alex Example", "alex@example.test", 4521),
+	}}))
 	assert.Equal(`Waiting on you
   3d   Alex Example <alex@example.test>   Contract draft   4521
 Waiting on them
   5d   Sam Rivera                         Lunch Friday?    4380
 
-Showing the oldest 50. Use --limit up to 200 to see more.
+More loops remain. Next cursor: token
 `, out.String(), "a truncated page does not claim totals")
 
 	out.Reset()
-	require.NoError(writeLoops(&out, generated.LoopListResponse{Truncated: true, Items: []generated.LoopItem{
-		item("awaiting_reply", "email", "Lunch Friday?", 120*time.Hour, "Sam Rivera", "", 4380),
-	}}, loops.MaxLimit, now))
-	assert.Contains(out.String(), "Showing the oldest 200; more loops remain.\n")
+	require.NoError(writeLoops(&out, generated.LoopListResponse{Truncated: true, CoverageIncomplete: true, Items: []generated.LoopItem{
+		item("awaiting_reply", "email", "Lunch Friday?", 5, "Sam Rivera", "", 4380),
+	}}))
+	assert.Contains(out.String(), "\n\nMore loops remain.\nMore history remains. Run the list again to continue checking.\n")
 
 	out.Reset()
 	require.NoError(writeLoops(&out, generated.LoopListResponse{SkippedUnparseable: 2, Items: []generated.LoopItem{
-		item("reply_owed", "email", "Contract draft", 72*time.Hour, "Alex Example", "alex@example.test", 4521),
-	}}, 50, now))
+		item("reply_owed", "email", "Contract draft", 3, "Alex Example", "alex@example.test", 4521),
+	}}))
 	assert.Equal(`Waiting on you
   3d   Alex Example <alex@example.test>   Contract draft   4521
 
@@ -174,26 +199,26 @@ Showing the oldest 50. Use --limit up to 200 to see more.
 
 	out.Reset()
 	require.NoError(writeLoops(&out, generated.LoopListResponse{Items: []generated.LoopItem{
-		item("reply_owed", "chat", strings.Repeat("x", 80), 5*time.Hour, "", "+15550100", 4600),
-	}}, 50, now))
-	assert.Contains(out.String(), "  5h   +15550100   "+strings.Repeat("x", 57)+"...   4600\n", "a chat snippet is cut to 60 runes")
+		item("reply_owed", "chat", strings.Repeat("x", 80), 1, "", "+15550100", 4600),
+	}}))
+	assert.Contains(out.String(), "  1d   +15550100   "+strings.Repeat("x", 57)+"...   4600\n", "a chat snippet is cut to 60 runes")
 
 	out.Reset()
-	require.NoError(writeLoops(&out, generated.LoopListResponse{}, 50, now))
+	require.NoError(writeLoops(&out, generated.LoopListResponse{}))
 	assert.Equal("No open loops.\n", out.String(), "no line about unreadable messages when there are none")
 
 	out.Reset()
-	require.NoError(writeLoops(&out, generated.LoopListResponse{SkippedUnparseable: 1}, 50, now))
+	require.NoError(writeLoops(&out, generated.LoopListResponse{SkippedUnparseable: 1}))
 	assert.Equal("No open loops.\n1 stored message could not be read, so a reply in it may have settled a loop.\n", out.String())
 
 	out.Reset()
-	require.NoError(writeLoops(&out, generated.LoopListResponse{CoverageIncomplete: true}, 50, now))
+	require.NoError(writeLoops(&out, generated.LoopListResponse{CoverageIncomplete: true}))
 	assert.Equal("No open loops.\nMore history remains. Run the list again to continue checking.\n", out.String())
 
 	out.Reset()
 	require.NoError(writeLoops(&out, generated.LoopListResponse{Items: []generated.LoopItem{
-		item("awaiting_reply", "email", "", 80*time.Hour, "", "", 1),
-	}}, 50, now))
+		item("awaiting_reply", "email", "", 3, "", "", 1),
+	}}))
 	assert.Contains(out.String(), "(unknown)   (no subject)")
 	assert.NotContains(out.String(), "Waiting on you")
 }
@@ -201,7 +226,7 @@ Showing the oldest 50. Use --limit up to 200 to see more.
 func TestLoopsReopenClearsDecision(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	ctx, anchor, _ := loopsDaemon(t)
+	ctx, anchor, _ := loopsDaemon(t, nil)
 	id := strconv.FormatInt(anchor, 10)
 	_, err := runLoops(ctx, t, "done", id)
 	require.NoError(err)

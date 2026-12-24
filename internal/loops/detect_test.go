@@ -140,6 +140,17 @@ const (
 	day  = 24 * time.Hour
 )
 
+func TestDetectLoopOrderAtEqualTimes(t *testing.T) {
+	conv, reader := script{msgs: []msg{
+		{out: true, ago: 4 * day, body: "Can you send the contract?"},
+		{out: true, to: []store.LoopParticipant{sam}, ago: 4 * day, body: "Can you send the deck?"},
+	}}.conversation()
+	result, err := Detect(conv, reader)
+	require.NoError(t, err)
+	require.Len(t, result.Loops, 2)
+	assert.Equal(t, int64(1), result.Loops[0].Anchor.ID)
+}
+
 func TestDetect(t *testing.T) {
 	for _, tt := range []struct {
 		name             string

@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-22
+last_edited: 2026-12-23
 title: Open loops
 description: See which conversations still wait on your reply, and which replies you are waiting on.
 ---
@@ -24,6 +24,20 @@ The list splits into two sections, **Waiting on you** and **Waiting on them**,
 oldest first. Each row shows how long the wait has lasted, the person, the
 subject, and the ID of the message that started the wait. To read that message,
 run `msgvault show-message <id>`.
+
+Filter the list to the loops you want to deal with:
+
+```bash
+msgvault loops list --kind reply_owed --older-than 2w
+msgvault loops list --channel email --source you@example.com
+```
+
+The first command lists replies you have owed for two weeks or more. The second
+lists email loops in one account; use `--collection` instead of `--source` for
+every account in a [collection](multi-account.md).
+
+When more loops remain, the list prints a next cursor. To see the next page, run
+the same command with `--cursor <next cursor>`.
 
 In the Web UI, open a saved person in **People** and select **Details**. The
 **Open loops** section lists that person's loops, and selecting one opens its
@@ -155,7 +169,8 @@ Only the owner can use loops. Delegated agent tokens and remote clients can't.
 - **Large archives take more than one request.** Each request reads at most
   1,000 messages it hasn't seen before, oldest conversations first, and saves
   what it learned. If it stops early, the list notes that more history remains
-  (`coverage_incomplete` in JSON). Run the command again to continue, or select
+  (`coverage_incomplete` in JSON) and gives no next cursor, so paging can't skip
+  unchecked history. Run the same command again to continue, or select
   **Check more** in the **Details** card under **People**. The same thing
   happens when a request runs out of time.
 - **Unreadable messages are counted, not hidden.** If a stored email can't be

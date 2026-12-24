@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: MCP Server
 description: Expose your email, chat, calendar, and meeting archive to AI assistants over MCP.
 ---
@@ -1264,7 +1264,7 @@ the daemon offers its route.
 
 | Tool | Effect | Parameters |
 |---|---|---|
-| `list_open_loops` | List loops waiting on the owner (`reply_owed`) and on the other person (`awaiting_reply`). | Optional `person_id`; `limit` from 1 to 200, default 50 |
+| `list_open_loops` | List loops waiting on the owner (`reply_owed`) and on the other person (`awaiting_reply`). | Optional `kind`, `channel` (`email` or `chat`), `older_than` (such as `2w`), `person_id`, `source` (account or source ID) or `collection`, and `cursor`; `limit` from 1 to 200, default 50 |
 | `close_open_loop` | Mark the listed questions done. | `message_id` and `question_message_ids` |
 | `snooze_open_loop` | Hide the listed questions until a deadline. | `message_id`, `question_message_ids`, and `until` |
 | `reopen_open_loop` | Clear the decision on one question. | `message_id` |
@@ -1295,9 +1295,10 @@ protocol `2026-07-28` or newer; older HTTP clients get only `list_open_loops`.
 Check the list's warnings before acting:
 
 - **`coverage_incomplete`.** The daemon stopped before checking all history.
-  Call `list_open_loops` again to continue.
-- **`truncated`.** More loops are open than `limit`. Narrow the call with
-  `person_id`; there is no cursor.
+  Repeat the same `list_open_loops` call to continue.
+- **`truncated`.** More loops are open than `limit`. Pass `next_cursor` as
+  `cursor` with the same filters to get the next page. If it is missing,
+  coverage is incomplete; repeat the call first.
 - **`skipped_unparseable`.** Some stored emails could not be read, and a reply
   in one of them may have answered a listed loop.
 

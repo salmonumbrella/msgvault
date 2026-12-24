@@ -184,7 +184,7 @@ func (s *Server) handleTimeline(w http.ResponseWriter, r *http.Request) {
 		if result.Person != nil {
 			personID = result.Person.PersonID
 		}
-		s.startLoopEvidence(src.Store, personID)
+		s.startLoopEvidence(src.Store, store.LoopQuery{PersonID: personID})
 	}
 }
 

@@ -20,5 +20,7 @@ export interface LoopItem {
   source_id: number;
   /** The email subject, or the chat message text */
   summary: string;
+  /** Whole 24-hour days since owed_since_at */
+  waiting_days: number;
   [key: string]: unknown;
 }

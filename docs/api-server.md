@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -233,7 +233,9 @@ limits, notification behavior, and reconciliation instructions.
 The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
-it is separate from the binary release version. The current schema is **5.138.0**.
+it is separate from the binary release version. The current schema is **5.139.0**.
+
+Schema 5.139.0 adds filters, `cursor`, `next_cursor`, and `waiting_days` to the [open-loop](#open-loops) list.
 
 Schema 5.138.0 returns `carddav_resource_ambiguous` with HTTP 409 when a person has more than one card in the address book you publish to.
 
@@ -2432,19 +2434,33 @@ These owner-only routes back `msgvault loops`, the Open loops section in
 People Details, and the MCP loop tools. See [Open loops](usage/open-loops.md)
 for what counts as a loop.
 
-`GET /api/v1/loops` lists loops, oldest first. Optional query parameters are
-`person_id` and `limit` (1 to 200, default 50). The response has these fields:
+`GET /api/v1/loops` lists loops, oldest first. All query parameters are optional:
+
+| Parameter | Meaning |
+|---|---|
+| `kind` | `reply_owed` or `awaiting_reply`. |
+| `channel` | `email` or `chat`. |
+| `older_than` | Only loops waiting at least this long, such as `7d`, `2w`, `1m`, or `1y`. |
+| `person_id` | Only loops with this saved person. |
+| `source` | Only loops from this account (address or display name) or source ID. |
+| `collection` | Only loops from accounts in this collection. Can't be combined with `source`. |
+| `limit` | 1 to 200, default 50. |
+| `cursor` | `next_cursor` from the previous page. Send the same filters; `limit` can change. |
+
+The response has these fields:
 
 | Field | Meaning |
 |---|---|
-| `items` | The loops. Each has `kind` (`reply_owed` or `awaiting_reply`), `anchor_message_id` (the message that started the wait), `question_message_ids` (the questions it covers, oldest first), `conversation_id`, `source_id`, `channel` (`email` or `chat`), `counterparty` (`participant_id`, optional `person_id`, `display_name`, `address`), `summary`, `owed_since_at`, and `last_activity_at`. |
+| `items` | The loops. Each has `kind` (`reply_owed` or `awaiting_reply`), `anchor_message_id` (the message that started the wait), `question_message_ids` (the questions it covers, oldest first), `conversation_id`, `source_id`, `channel` (`email` or `chat`), `counterparty` (`participant_id`, optional `person_id`, `display_name`, `address`), `summary`, `owed_since_at`, `waiting_days` (whole 24-hour days since `owed_since_at`), and `last_activity_at`. |
 | `truncated` | More loops are open than `limit` returned. |
-| `coverage_incomplete` | The request stopped before checking all history, because it read 1,000 new messages or ran out of time. Items come only from conversations checked in full. Call again to continue; saved results carry over. |
+| `next_cursor` | Continues after this page. Absent on the last page and while `coverage_incomplete` is true. |
+| `coverage_incomplete` | The request stopped before checking all history, because it read 1,000 new messages or ran out of time. Items come only from conversations checked in full. Repeat the same request, including any `cursor`, to continue; saved results carry over. |
 | `skipped_unparseable` | Stored emails that couldn't be parsed. A reply in one of them may have answered a listed loop. |
 
 A list doesn't wait for backups or syncs. While one is running, the list still
 answers, but saves nothing new for the next request. A smaller `limit` doesn't
-shorten the scan. A bad parameter returns 400.
+shorten the scan. If requests keep running out of time, narrow them with
+`source`, `collection`, `channel`, or `person_id`, which do.
 
 `POST /api/v1/loops/{message_id}/done` marks a loop done.
 `POST /api/v1/loops/{message_id}/snooze` with `{"until": "<RFC3339 time>"}`
@@ -2461,6 +2477,9 @@ question and returns `state: "open"`.
 | Status | Error | When |
 |---|---|---|
 | 400 | `invalid_request` | A bad ID or parameter, a snooze time in the past, or `question_message_ids` that leaves out `message_id`. |
+| 400 | `invalid_cursor` | The cursor is malformed, or came from another archive or different filters. |
+| 400 | `invalid_scope` | `source` or `collection` matches nothing, or `source` matches several sources. |
+| 400 | `empty_scope` | The collection has no accounts. |
 | 404 | `loop_not_found` | The message doesn't start an open loop now. It was answered, it is still inside its 24- or 72-hour wait, or a listed question is no longer open. |
 | 404 | `loop_decision_not_found` | Reopen found no decision on that question. |
 | 503 | `loop_scan_incomplete` | Re-reading the conversation reached the 1,000-message limit. Nothing was saved. Retry after `Retry-After` (1 second). |

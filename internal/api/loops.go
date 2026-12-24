@@ -2,15 +2,20 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"go.kenn.io/msgvault/internal/collectionops"
 	"go.kenn.io/msgvault/internal/loops"
+	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/store"
 )
 
@@ -24,6 +29,7 @@ type LoopCounterparty struct {
 
 // LoopItem is one conversation turn that still waits on a reply.
 type LoopItem struct {
+	WaitingDays        int              `json:"waiting_days" doc:"Whole 24-hour days since owed_since_at"`
 	Kind               string           `json:"kind" enum:"reply_owed,awaiting_reply" doc:"reply_owed waits on you; awaiting_reply waits on them"`
 	AnchorMessageID    int64            `json:"anchor_message_id" doc:"The message that started the wait. Done and snooze use it as the loop ID."`
 	QuestionMessageIDs []int64          `json:"question_message_ids" doc:"The questions this loop covers, oldest first. Pass them to done or snooze so a question that appeared later stays open."`
@@ -38,6 +44,7 @@ type LoopItem struct {
 
 // LoopListResponse lists open loops oldest first.
 type LoopListResponse struct {
+	NextCursor         string     `json:"next_cursor,omitempty" doc:"Pass as cursor with the same filters to get the next page. Absent on the last page and when coverage_incomplete is true"`
 	Items              []LoopItem `json:"items"`
 	Truncated          bool       `json:"truncated" doc:"True when more loops are open than limit returned"`
 	CoverageIncomplete bool       `json:"coverage_incomplete" doc:"True when more history remains after checking 1,000 uncached messages; another request reuses saved evidence to continue"`
@@ -103,6 +110,12 @@ func loopListParameters() []*huma.Param {
 		return p
 	}
 	return []*huma.Param{
+		queryStringParam("kind", "Only loops of this kind: reply_owed or awaiting_reply", false),
+		queryStringParam("channel", "Only loops on this channel: email or chat", false),
+		queryStringParam("older_than", "Only loops waiting at least this long, such as 7d, 2w, 1m, or 1y", false),
+		queryStringParam("source", "Only loops from this account or source ID", false),
+		queryStringParam("collection", "Only loops from accounts in this collection; mutually exclusive with source", false),
+		queryStringParam("cursor", "next_cursor from the previous page, sent with the same filters", false),
 		queryIntegerParam("person_id", "Only loops with this person"),
 		bounded("limit", "Maximum loops to return", loops.DefaultLimit, loops.MaxLimit),
 	}
@@ -116,38 +129,127 @@ func (s *Server) loopStore(w http.ResponseWriter) (loops.Store, bool) {
 	return loopStore, ok
 }
 
+func (s *Server) loopArchiveUID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if uid := s.archiveUID(r.Context()); uid != "" {
+		return uid, true
+	}
+	writeError(w, http.StatusServiceUnavailable, "loops_unavailable", "Archive identity unavailable")
+	return "", false
+}
+
+func (s *Server) loopOptions(r *http.Request, now time.Time) (loops.Options, string, *apiHTTPError) {
+	var opts loops.Options
+	invalid := func(name string) (loops.Options, string, *apiHTTPError) {
+		return opts, "", newAPIHTTPError(http.StatusBadRequest, "invalid_request", "Invalid "+name)
+	}
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return invalid("query encoding")
+	}
+	for _, name := range []string{"kind", "channel", "older_than", "source", "collection", "cursor"} {
+		if values, ok := q[name]; ok && (len(values) != 1 || strings.TrimSpace(values[0]) == "") {
+			return invalid(name)
+		}
+	}
+	opts.Limit, err = boundedActivityQuery(r, "limit", loops.DefaultLimit, 1, loops.MaxLimit)
+	if err != nil {
+		return invalid("limit")
+	}
+	if values, ok := q["person_id"]; ok {
+		opts.PersonID, err = strconv.ParseInt(values[0], 10, 64)
+		if err != nil || len(values) != 1 || opts.PersonID < 1 {
+			return invalid("person_id")
+		}
+	}
+	opts.Kind = q.Get("kind")
+	if opts.Kind != "" && opts.Kind != loops.ReplyOwed && opts.Kind != loops.AwaitingReply {
+		return invalid("kind")
+	}
+	opts.Channel = store.ActivityChannel(q.Get("channel"))
+	if opts.Channel != "" && opts.Channel != store.ChannelEmail && opts.Channel != store.ChannelChat {
+		return invalid("channel")
+	}
+	age := q.Get("older_than")
+	if age != "" {
+		opts.OwedBefore = search.ParseRelativeDate(age, now)
+		if opts.OwedBefore == nil {
+			return invalid("older_than")
+		}
+	}
+	source, collection := q.Get("source"), q.Get("collection")
+	if source != "" && collection != "" {
+		return invalid("source with collection")
+	}
+	if source != "" || collection != "" {
+		st, e := s.cliStore()
+		if e != nil {
+			return opts, "", e
+		}
+		st = bindCLIStoreContext(r.Context(), st)
+		if source != "" {
+			opts.SourceIDs, err = collectionops.ResolveAccountList(r.Context(), st, []string{source})
+		} else {
+			var scope cliScope
+			scope, err = resolveCLICollectionScope(st, collection)
+			opts.SourceIDs = scope.sourceIDs()
+		}
+		if err != nil {
+			return opts, "", s.cliScopeError(err)
+		}
+		if len(opts.SourceIDs) == 0 {
+			return opts, "", newAPIHTTPError(http.StatusBadRequest, "empty_scope", cliEmptyScopeMessage(source, collection))
+		}
+		slices.Sort(opts.SourceIDs)
+	}
+	key := fmt.Sprintf("loops %d %q %q %q %v", opts.PersonID, opts.Kind, opts.Channel, age, opts.SourceIDs)
+	return opts, fmt.Sprintf("%x", sha256.Sum256([]byte(key))), nil
+}
+
 func (s *Server) handleListLoops(w http.ResponseWriter, r *http.Request) {
 	loopStore, ok := s.loopStore(w)
 	if !ok {
 		return
 	}
-	opts := loops.Options{}
-	// r.URL.Query drops a parameter it cannot decode, which would silently
-	// widen the result instead of refusing the filter.
-	_, err := url.ParseQuery(r.URL.RawQuery)
-	if err == nil {
-		opts.Limit, err = boundedActivityQuery(r, "limit", loops.DefaultLimit, 1, loops.MaxLimit)
-	}
-	if err == nil {
-		if values, supplied := r.URL.Query()["person_id"]; supplied {
-			if opts.PersonID, err = strconv.ParseInt(values[0], 10, 64); err != nil || len(values) != 1 || opts.PersonID < 1 {
-				err = store.ErrInvalidActivityRequest
-			}
-		}
-	}
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "person_id and limit must be valid")
+	now := s.clockNow().UTC()
+	opts, digest, apiErr := s.loopOptions(r, now)
+	if apiErr != nil {
+		writeAPIHTTPError(w, apiErr)
 		return
 	}
+	raw := r.URL.Query().Get("cursor")
+	var uid string
+	if raw != "" {
+		uid, ok = s.loopArchiveUID(w, r)
+		if !ok {
+			return
+		}
+		pos, err := decodeChangesCursor(raw)
+		id, found := pos.cursor.AfterID()
+		if err != nil || !found || id <= 0 || pos.boundTo(uid) != nil || pos.filter != digest {
+			writeError(w, http.StatusBadRequest, "invalid_cursor", "Invalid cursor for these filters and archive")
+			return
+		}
+		opts.After = &loops.Position{OwedSince: pos.cursor.At(), AnchorID: id}
+	}
 	evidence := &gatedLoopEvidence{Store: loopStore, gate: s.operationGate}
-	result, err := loops.List(r.Context(), evidence, opts, s.clockNow().UTC())
+	result, err := loops.List(r.Context(), evidence, opts, now)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to list open loops")
 		return
 	}
 	response := loopListResponse(result)
+	if result.Truncated && !result.CoverageIncomplete {
+		if uid == "" {
+			uid, ok = s.loopArchiveUID(w, r)
+			if !ok {
+				return
+			}
+		}
+		last := result.Loops[len(result.Loops)-1]
+		response.NextCursor = encodeChangesCursor(uid, store.ChangedMessagesAfter(last.OwedSince, last.Anchor.ID), digest)
+	}
 	for _, l := range result.Loops {
-		item := LoopItem{
+		item := LoopItem{WaitingDays: int(now.Sub(l.OwedSince) / (24 * time.Hour)),
 			Kind: l.Kind, AnchorMessageID: l.Anchor.ID, QuestionMessageIDs: loopQuestionIDs(l),
 			ConversationID: l.ConversationID, SourceID: l.SourceID,
 			Channel: string(l.Channel), Summary: l.Summary,
@@ -164,20 +266,22 @@ func (s *Server) handleListLoops(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, response)
 	if result.CoverageIncomplete {
-		s.startLoopEvidence(loopStore, opts.PersonID)
+		s.startLoopEvidence(loopStore, opts.ConversationQuery())
 	}
 }
 
 // startLoopEvidence continues an incomplete request under the server lifetime.
-func (s *Server) startLoopEvidence(st loops.Store, personID int64) {
+func (s *Server) startLoopEvidence(st loops.Store, query store.LoopQuery) {
 	s.importMu.Lock()
 	if s.importsClosed {
 		s.importMu.Unlock()
 		return
 	}
 	if s.loopEvidenceRunning {
-		if !slices.Contains(s.loopEvidencePending, personID) {
-			s.loopEvidencePending = append(s.loopEvidencePending, personID)
+		if !slices.ContainsFunc(s.loopEvidencePending, func(p store.LoopQuery) bool {
+			return p.PersonID == query.PersonID && p.Channel == query.Channel && slices.Equal(p.SourceIDs, query.SourceIDs)
+		}) {
+			s.loopEvidencePending = append(s.loopEvidencePending, query)
 		}
 		s.importMu.Unlock()
 		return
@@ -193,14 +297,14 @@ func (s *Server) startLoopEvidence(st loops.Store, personID int64) {
 	go func() {
 		defer s.importWG.Done()
 		defer finishIdle()
-		s.fillLoopEvidence(st, personID)
+		s.fillLoopEvidence(st, query)
 	}()
 }
 
-func (s *Server) fillLoopEvidence(st loops.Store, personID int64) {
+func (s *Server) fillLoopEvidence(st loops.Store, query store.LoopQuery) {
 	for {
 		ctx, cancel := context.WithTimeout(s.importContext, 2*time.Minute)
-		err := loops.Warm(ctx, &gatedLoopEvidence{Store: st, gate: s.operationGate, background: true}, personID)
+		err := loops.Warm(ctx, &gatedLoopEvidence{Store: st, gate: s.operationGate, background: true}, query)
 		if err != nil && ctx.Err() == nil && !errors.Is(err, errMutationGateBusy) {
 			s.logger.Error("fill loop evidence", "error", err)
 		}
@@ -212,7 +316,7 @@ func (s *Server) fillLoopEvidence(st loops.Store, personID int64) {
 			s.importMu.Unlock()
 			return
 		}
-		personID = s.loopEvidencePending[0]
+		query = s.loopEvidencePending[0]
 		s.loopEvidencePending = s.loopEvidencePending[1:]
 		s.importMu.Unlock()
 	}

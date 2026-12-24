@@ -18,7 +18,7 @@ import (
 
 func loopMCPCapabilities(hasRoute mcpRouteCheck, capabilities *apiprotocol.MCPCapabilities) []string {
 	var names []string
-	if hasRoute("listLoops", http.MethodGet, "/api/v1/loops", "person_id", "limit") {
+	if hasRoute("listLoops", http.MethodGet, "/api/v1/loops", "person_id", "limit", "kind", "channel", "older_than", "source", "collection", "cursor") {
 		names = append(names, "list_open_loops")
 	}
 	for _, route := range []struct {
@@ -36,10 +36,6 @@ func loopMCPCapabilities(hasRoute mcpRouteCheck, capabilities *apiprotocol.MCPCa
 	return names
 }
 
-type loopListArguments struct {
-	PersonID *int64 `json:"person_id,omitempty"`
-	Limit    *int64 `json:"limit,omitempty"`
-}
 type loopDecisionArguments struct {
 	MessageID int64 `json:"message_id"`
 }
@@ -76,14 +72,14 @@ func (b *daemonMCPOperations) executeLoopOperation(ctx context.Context, name str
 		return operationFailure(invalidArguments, false), true, nil
 	}
 	if name == "list_open_loops" {
-		input, err := decodeMCPOperationArguments[loopListArguments](args)
+		input, err := decodeMCPOperationArguments[generated.ListLoopsQuery](args)
 		if err != nil || input.PersonID != nil && !validLoopID(*input.PersonID) || input.Limit != nil && (*input.Limit < 1 || *input.Limit > 200) {
 			return invalid()
 		}
 		if input.Limit == nil {
 			input.Limit = new(int64(50))
 		}
-		result, err := readMCPLoopJSON[generated.LoopListResponse](ctx, b.client, http.MethodGet, "/api/v1/loops", &generated.ListLoopsRequestOptions{Query: &generated.ListLoopsQuery{PersonID: input.PersonID, Limit: input.Limit}})
+		result, err := readMCPLoopJSON[generated.LoopListResponse](ctx, b.client, http.MethodGet, "/api/v1/loops", &generated.ListLoopsRequestOptions{Query: &input})
 		return result, true, err
 	}
 	var id int64
@@ -179,7 +175,7 @@ func (b *daemonMCPOperations) loopOperationDisclosure(name string, args map[stri
 
 func loopRefusal(code string) bool {
 	switch code {
-	case "loop_not_found", "loop_decision_not_found", "loop_scan_incomplete", "loops_unavailable", "invalid_request", "server_busy":
+	case "loop_not_found", "loop_decision_not_found", "loop_scan_incomplete", "loops_unavailable", "invalid_request", "invalid_cursor", "invalid_scope", "empty_scope", "server_busy":
 		return true
 	default:
 		return false

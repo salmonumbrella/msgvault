@@ -482,7 +482,7 @@ var operators = map[string]operatorFn{
 		return nil
 	},
 	"older_than": func(q *Query, v string, now time.Time) error {
-		t := parseRelativeDate(v, now)
+		t := ParseRelativeDate(v, now)
 		if t == nil {
 			return operatorValueError("older_than", v, ageFormatHint)
 		}
@@ -490,7 +490,7 @@ var operators = map[string]operatorFn{
 		return nil
 	},
 	"newer_than": func(q *Query, v string, now time.Time) error {
-		t := parseRelativeDate(v, now)
+		t := ParseRelativeDate(v, now)
 		if t == nil {
 			return operatorValueError("newer_than", v, ageFormatHint)
 		}
@@ -969,8 +969,8 @@ func parseDate(value string) *time.Time {
 	return nil
 }
 
-// parseRelativeDate parses relative dates like 7d, 2w, 1m, 1y relative to now.
-func parseRelativeDate(value string, now time.Time) *time.Time {
+// ParseRelativeDate parses relative dates like 7d, 2w, 1m, 1y relative to now.
+func ParseRelativeDate(value string, now time.Time) *time.Time {
 	value = strings.TrimSpace(strings.ToLower(value))
 	re := regexp.MustCompile(`^(\d+)([dwmy])$`)
 	match := re.FindStringSubmatch(value)
@@ -978,7 +978,11 @@ func parseRelativeDate(value string, now time.Time) *time.Time {
 		return nil
 	}
 
-	amount, _ := strconv.Atoi(match[1])
+	n, err := strconv.ParseInt(match[1], 10, 32)
+	if err != nil {
+		return nil
+	}
+	amount := int(n)
 	unit := match[2]
 
 	var result time.Time

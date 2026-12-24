@@ -18,13 +18,21 @@ const LoopDecisionNotFoundCode = "loop_decision_not_found"
 
 // LoopListOptions selects loops. Zero values use the daemon's defaults.
 type LoopListOptions struct {
-	PersonID int64
-	Limit    int
+	Kind, Channel, OlderThan, Source, Collection, Cursor string
+	PersonID                                             int64
+	Limit                                                int
 }
 
 // ListLoops returns the open loops, oldest first.
 func (c *Client) ListLoops(ctx context.Context, opts LoopListOptions) (generated.LoopListResponse, error) {
-	query := &generated.ListLoopsQuery{}
+	query := &generated.ListLoopsQuery{
+		Kind:       optionalString(opts.Kind),
+		Channel:    optionalString(opts.Channel),
+		OlderThan:  optionalString(opts.OlderThan),
+		Source:     optionalString(opts.Source),
+		Collection: optionalString(opts.Collection),
+		Cursor:     optionalString(opts.Cursor),
+	}
 	if opts.PersonID != 0 {
 		query.PersonID = &opts.PersonID
 	}

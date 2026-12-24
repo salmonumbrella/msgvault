@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/loops"
 	"go.kenn.io/msgvault/internal/mime"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
 
@@ -35,6 +36,7 @@ func newLoopFixture(t *testing.T) *loopFixture {
 	owed := f.PersistEmail(storetest.EmailSpec{Thread: "owed", From: alex, To: []string{owner}, Subject: "Contract draft", Body: "Can you send the contract?", SentAt: now.Add(-5 * 24 * time.Hour)})
 	f.PersistEmail(storetest.EmailSpec{Thread: "asked", From: owner, To: []string{sam}, Subject: "Lunch Friday?", Body: "Are you free?", SentAt: now.Add(-20 * 24 * time.Hour)})
 	server := NewServerWithOptions(ServerOptions{Config: config.NewDefaultConfig(), Store: f.Store, Scheduler: newMockScheduler(), Logger: testLogger()})
+	t.Cleanup(func() { shutdownLoopServer(t, server) })
 	return &loopFixture{f: f, router: server.Router(), owed: owed}
 }
 
@@ -78,9 +80,47 @@ func TestListLoopsFilters(t *testing.T) {
 	assert.Equal("Contract draft", byPerson.Items[0].Summary)
 	assert.Equal("alex@example.test", byPerson.Items[0].Counterparty.Address)
 
-	truncated := l.list(t, "?limit=1")
-	assert.Len(truncated.Items, 1)
-	assert.True(truncated.Truncated)
+	first := l.list(t, "?limit=1")
+	assert.True(first.Truncated)
+	require.NotEmpty(first.NextCursor)
+	require.Len(first.Items, 1)
+	assert.Equal(20, first.Items[0].WaitingDays)
+	for _, tc := range []struct {
+		fixture *loopFixture
+		query   string
+	}{
+		{l, "garbage"}, {l, first.NextCursor + "&kind=reply_owed"}, {newLoopFixture(t), first.NextCursor},
+	} {
+		w := tc.fixture.do(t, http.MethodGet, "/api/v1/loops?cursor="+tc.query, "")
+		assert.Equal(http.StatusBadRequest, w.Code)
+		assert.Contains(w.Body.String(), "invalid_cursor")
+	}
+	w := l.do(t, http.MethodPost, fmt.Sprintf("/api/v1/loops/%d/done", first.Items[0].AnchorMessageID), "")
+	require.Equal(http.StatusOK, w.Code, w.Body.String())
+	last := l.list(t, "?cursor="+first.NextCursor)
+	require.Len(last.Items, 1)
+	assert.Equal(l.owed, last.Items[0].AnchorMessageID)
+	assert.Empty(last.NextCursor)
+
+	l = newLoopFixture(t)
+	persistOtherAccountLoop(t, l.f)
+	require.Len(l.list(t, "").Items, 3)
+	ids := []int64{l.f.Source.ID}
+	_, err = l.f.Store.CreateCollection("Selected", "", ids)
+	require.NoError(err)
+	for _, q := range []string{"?source=" + storetest.OwnerAddress, fmt.Sprintf("?source=%d", ids[0]), "?collection=Selected"} {
+		items := l.list(t, q).Items
+		require.Len(items, 2)
+		for _, item := range items {
+			assert.Equal(ids[0], item.SourceID)
+		}
+	}
+	assert.Empty(l.list(t, "?channel=chat").Items)
+	assert.Len(l.list(t, "?older_than=2w").Items, 1)
+	require.NoError(l.f.Store.RemoveSourcesFromCollection("Selected", ids))
+	w = l.do(t, http.MethodGet, "/api/v1/loops?collection=Selected", "")
+	assert.Equal(http.StatusBadRequest, w.Code)
+	assert.Contains(w.Body.String(), "empty_scope")
 }
 
 func TestListLoopsAnswersWhileGateBusyWithoutWritingEvidence(t *testing.T) {
@@ -187,7 +227,7 @@ func TestListLoopsHeldDuringBackupFreezeWithoutWritingEvidence(t *testing.T) { /
 
 func TestListLoopsRejectsBadQuery(t *testing.T) {
 	l := newLoopFixture(t)
-	for _, query := range []string{"?limit=0", "?limit=201", "?person_id=0", "?person_id=x", "?limit=1&limit=2", "?person_id=%ZZ", "?limit=%ZZ"} {
+	for _, query := range []string{"?limit=0", "?limit=201", "?person_id=0", "?person_id=x", "?limit=1&limit=2", "?person_id=%ZZ", "?limit=%ZZ", "?source=" + storetest.OwnerAddress + "&collection=y", "?kind=other", "?channel=sms", "?older_than=2h", "?source=", "?collection=", "?cursor=", "?kind=reply_owed&kind=reply_owed", "?source=missing"} {
 		t.Run(query, func(t *testing.T) {
 			assert := assert.New(t)
 			assert.Equal(http.StatusBadRequest, l.do(t, http.MethodGet, "/api/v1/loops"+query, "").Code)
@@ -358,8 +398,7 @@ func TestLoopReopenWithoutDecisionIsNotFound(t *testing.T) {
 }
 
 type pausedLoopStore struct {
-	MessageStore
-	loops.Store
+	*store.Store
 
 	reads     atomic.Int64
 	pauseAt   int64
@@ -401,6 +440,14 @@ func awaitLoopSignal(t *testing.T, ch <-chan struct{}) {
 	}
 }
 
+func persistOtherAccountLoop(t *testing.T, f *storetest.Fixture) {
+	t.Helper()
+	source, err := f.Store.GetOrCreateSource("gmail", "other@example.test")
+	require.NoError(t, err)
+	other := storetest.Fixture{T: t, Store: f.Store, Source: source}
+	other.PersistEmail(storetest.EmailSpec{Thread: "other", From: "sam@example.test", To: []string{storetest.OwnerAddress}, Body: "Can you send the agenda?", SentAt: time.Now().Add(-4 * 24 * time.Hour)})
+}
+
 func TestIncompleteListsContinueEachQueuedScope(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -410,7 +457,9 @@ func TestIncompleteListsContinueEachQueuedScope(t *testing.T) {
 	f := storetest.New(t)
 	now := time.Now().UTC()
 	storetest.PersistLoopOriginalReadFixture(f, budget+1, now)
-	st := &pausedLoopStore{MessageStore: f.Store, Store: f.Store, pauseAt: budget + 1, paused: make(chan struct{}), resume: make(chan struct{})}
+	persistOtherAccountLoop(t, f)
+	scoped := fmt.Sprintf("/api/v1/loops?source=%d", f.Source.ID)
+	st := &pausedLoopStore{Store: f.Store, pauseAt: budget + 1, paused: make(chan struct{}), resume: make(chan struct{})}
 	server := NewServerWithOptions(ServerOptions{Config: config.NewDefaultConfig(), Store: st, Scheduler: newMockScheduler(), Logger: testLogger()})
 	t.Cleanup(func() { shutdownLoopServer(t, server) })
 	list := func(ctx context.Context, path string) LoopListResponse {
@@ -422,7 +471,7 @@ func TestIncompleteListsContinueEachQueuedScope(t *testing.T) {
 		return result
 	}
 	ctx, cancel := context.WithCancel(t.Context())
-	require.True(list(ctx, "/api/v1/loops").CoverageIncomplete)
+	require.True(list(ctx, scoped).CoverageIncomplete)
 	cancel()
 	awaitLoopSignal(t, st.paused)
 	var first int64
@@ -439,7 +488,7 @@ func TestIncompleteListsContinueEachQueuedScope(t *testing.T) {
 	participant := f.EnsureParticipant("sam@example.test", "", "example.test")
 	person, _, err := f.Store.CreatePersonFromParticipant(participant)
 	require.NoError(err)
-	personPath := fmt.Sprintf("/api/v1/loops?person_id=%d", person.ID)
+	personPath := fmt.Sprintf("%s&person_id=%d", scoped, person.ID)
 	require.True(list(t.Context(), personPath).CoverageIncomplete)
 	close(st.resume)
 	require.Eventually(func() bool {
@@ -452,9 +501,10 @@ func TestIncompleteListsContinueEachQueuedScope(t *testing.T) {
 	assert.False(personResult.CoverageIncomplete)
 	require.Len(personResult.Items, 1)
 	assert.Equal(first, personResult.Items[0].AnchorMessageID)
+	assert.Equal(reads, st.reads.Load())
 	all := list(t.Context(), "/api/v1/loops")
 	assert.False(all.CoverageIncomplete)
-	assert.Equal(reads, st.reads.Load())
+	assert.Equal(reads+1, st.reads.Load(), "the other account should still need its first evidence read")
 }
 
 func TestLoopBackfillStopsWhenServerShutsDown(t *testing.T) {
@@ -464,11 +514,11 @@ func TestLoopBackfillStopsWhenServerShutsDown(t *testing.T) {
 	now := time.Now().UTC()
 	first := f.PersistEmail(storetest.EmailSpec{Thread: "first", From: "alex@example.test", To: []string{storetest.OwnerAddress}, Body: "Can you send it?", SentAt: now.Add(-5 * 24 * time.Hour)})
 	second := f.PersistEmail(storetest.EmailSpec{Thread: "second", From: "sam@example.test", To: []string{storetest.OwnerAddress}, Body: "Can you review it?", SentAt: now.Add(-4 * 24 * time.Hour)})
-	st := &pausedLoopStore{MessageStore: f.Store, Store: f.Store, pauseAt: 2, paused: make(chan struct{}), resume: make(chan struct{}), completed: make(chan struct{})}
+	st := &pausedLoopStore{Store: f.Store, pauseAt: 2, paused: make(chan struct{}), resume: make(chan struct{}), completed: make(chan struct{})}
 	gate := NewSerialOperationGate()
 	server := NewServerWithOptions(ServerOptions{Config: config.NewDefaultConfig(), Store: st, Scheduler: newMockScheduler(), Logger: testLogger(), OperationGate: gate})
 	t.Cleanup(func() { shutdownLoopServer(t, server) })
-	server.startLoopEvidence(st, 0)
+	server.startLoopEvidence(st, store.LoopQuery{})
 	awaitLoopSignal(t, st.paused)
 	release, ok := gate.BeginWorkContext(t.Context())
 	require.True(ok)
@@ -488,4 +538,18 @@ func TestLoopBackfillStopsWhenServerShutsDown(t *testing.T) {
 	assert.Equal(first, result.Items[0].AnchorMessageID)
 	assert.Equal(second, result.Items[1].AnchorMessageID)
 	assert.Equal(reads+1, st.reads.Load())
+}
+
+func TestListLoopsIncompletePage(t *testing.T) {
+	t.Cleanup(loops.OverrideListEvidenceBudgetForTest(2))
+	l := newLoopFixture(t)
+	l.f.PersistEmail(storetest.EmailSpec{Thread: "extra", From: storetest.OwnerAddress, To: []string{"other@example.test"}, Body: "Are you free?", SentAt: time.Now().Add(-15 * 24 * time.Hour)})
+	first := l.list(t, "?limit=1")
+	require.True(t, first.CoverageIncomplete)
+	assert.True(t, first.Truncated)
+	assert.Empty(t, first.NextCursor)
+	page := l.list(t, "?limit=1")
+	require.NotEmpty(t, page.NextCursor)
+	rest := l.list(t, "?cursor="+page.NextCursor)
+	assert.Len(t, rest.Items, 2)
 }

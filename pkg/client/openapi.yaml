@@ -8275,7 +8275,12 @@ components:
         summary:
           description: The email subject, or the chat message text
           type: string
+        waiting_days:
+          description: Whole 24-hour days since owed_since_at
+          format: int64
+          type: integer
       required:
+        - waiting_days
         - kind
         - anchor_message_id
         - question_message_ids
@@ -8296,6 +8301,9 @@ components:
           items:
             $ref: "#/components/schemas/LoopItem"
           type: array
+        next_cursor:
+          description: Pass as cursor with the same filters to get the next page. Absent on the last page and when coverage_incomplete is true
+          type: string
         skipped_unparseable:
           description: Stored originals that failed to parse and were passed over; a reply in one may have settled a listed loop
           format: int64
@@ -19609,7 +19617,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.138.0
+  version: 5.139.0
 openapi: 3.0.3
 paths:
   /api/daemon/identity:
@@ -27387,6 +27395,36 @@ paths:
     get:
       operationId: listLoops
       parameters:
+        - description: "Only loops of this kind: reply_owed or awaiting_reply"
+          in: query
+          name: kind
+          schema:
+            type: string
+        - description: "Only loops on this channel: email or chat"
+          in: query
+          name: channel
+          schema:
+            type: string
+        - description: Only loops waiting at least this long, such as 7d, 2w, 1m, or 1y
+          in: query
+          name: older_than
+          schema:
+            type: string
+        - description: Only loops from this account or source ID
+          in: query
+          name: source
+          schema:
+            type: string
+        - description: Only loops from accounts in this collection; mutually exclusive with source
+          in: query
+          name: collection
+          schema:
+            type: string
+        - description: next_cursor from the previous page, sent with the same filters
+          in: query
+          name: cursor
+          schema:
+            type: string
         - description: Only loops with this person
           in: query
           name: person_id

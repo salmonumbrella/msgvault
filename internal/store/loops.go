@@ -37,6 +37,8 @@ const (
 
 // LoopQuery selects the conversations a loop request reads.
 type LoopQuery struct {
+	SourceIDs      []int64
+	Channel        ActivityChannel
 	PersonID       int64
 	ConversationID int64
 }
@@ -204,6 +206,19 @@ func (s *Store) loopConversationQuery(q LoopQuery) (string, []any) {
 		WHERE c.conversation_type IN ('email_thread', 'direct_chat')
 			AND (m.list_id IS NULL OR m.list_id = '') AND ` + s.loopLiveMessageSQL("m", "src")
 	var args []any
+	if len(q.SourceIDs) > 0 {
+		clause, values := messageExportInClause("c.source_id", q.SourceIDs)
+		query += " AND " + clause
+		args = append(args, values...)
+	}
+	switch q.Channel {
+	case ChannelEmail:
+		query += " AND c.conversation_type = 'email_thread'"
+	case ChannelChat:
+		query += " AND c.conversation_type = 'direct_chat'"
+	case ChannelMeeting, ChannelOther:
+		// Only email and chat narrow the loop query.
+	}
 	if q.ConversationID > 0 {
 		query += ` AND m.conversation_id = ?`
 		args = append(args, q.ConversationID)

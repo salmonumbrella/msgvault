@@ -1,7 +1,7 @@
 ---
 title: Agent quickstart
 description: Connect an agent to msgvault and work safely with an archive.
-last_edited: "2026-11-17"
+last_edited: "2026-12-23"
 ---
 
 Use msgvault's MCP server to find and read conversations, analyze archive
@@ -92,11 +92,12 @@ and status, and an archived route does not prove current reachability or
 authorize sending.
 
 To see who is waiting on a reply and whose reply the owner awaits, call
-`list_open_loops`, optionally with a `person_id`. Each item names the message
-that started the wait. Marking a loop done or snoozing it changes the archive,
-so it needs `--allow-loop-writes` and the owner's approval for each call; see
-[Open loops](../usage/chat.md#open-loops). Open-loop tools are for owner clients
-only.
+`list_open_loops`. Filter by kind, channel, age, person, account, or collection,
+and pass `next_cursor` as `cursor` to read on. Each item names the message that
+started the wait and how many days it has lasted. Marking a loop done or
+snoozing it changes the archive, so it needs `--allow-loop-writes` and the
+owner's approval for each call; see [Open loops](../usage/chat.md#open-loops).
+Open-loop tools are for owner clients only.
 
 Call `list_thread` with exactly one of `id`, `source_message_id`, or `thread_id`
 to list messages oldest first, paging with `offset` and `limit`. Call

@@ -602,6 +602,7 @@ func TestParse_InvalidOperatorValues(t *testing.T) {
 		{"larger bad size", "larger:5X", "5X", "larger:"},
 		{"smaller bad size", "smaller:abc", "abc", "smaller:"},
 		{"older_than bad age", "older_than:99q", "99q", "older_than:"},
+		{"older_than overflow", "older_than:2147483648y", "2147483648y", "older_than:"},
 		{"newer_than bad age", "newer_than:7z", "7z", "newer_than:"},
 		{"empty from", "from:", "non-empty address", "from:"},
 		{"empty to with text", `receipt to:""`, "non-empty address", "to:"},

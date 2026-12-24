@@ -35,6 +35,7 @@ The wording rules read English only.`,
 }
 
 func newLoopsListCommand() *cobra.Command {
+	const sourceFlag = "source"
 	var opts daemonclient.LoopListOptions
 	var jsonOutput bool
 	command := &cobra.Command{
@@ -44,12 +45,24 @@ func newLoopsListCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		Example: `  msgvault loops list
   msgvault loops list --limit 10 --json
-  msgvault loops list --person 42`,
+  msgvault loops list --person 42
+  msgvault loops list --kind reply_owed --older-than 2w`,
 	}
+	command.Flags().StringVar(&opts.Kind, "kind", "", "Show only reply_owed (waiting on you) or awaiting_reply (waiting on them)")
+	command.Flags().StringVar(&opts.Channel, "channel", "", "Show only email or chat")
+	command.Flags().StringVar(&opts.OlderThan, "older-than", "", "Show loops waiting at least this long, such as 7d, 2w, 1m, or 1y")
+	command.Flags().StringVar(&opts.Source, sourceFlag, "", "Show loops from this account or source ID")
+	command.Flags().StringVar(&opts.Collection, "collection", "", "Show loops from every account in this collection; cannot be combined with --source")
+	command.Flags().StringVar(&opts.Cursor, "cursor", "", "Continue after the previous page: its next cursor, with the same filters")
 	command.Flags().IntVar(&opts.Limit, "limit", loops.DefaultLimit, "Maximum loops (1 through 200)")
 	command.Flags().Int64Var(&opts.PersonID, "person", 0, "Show loops with this person ID")
 	command.Flags().BoolVar(&jsonOutput, flagJSON, false, "Output as JSON")
 	command.RunE = func(cmd *cobra.Command, _ []string) error {
+		for _, name := range []string{"kind", "channel", "older-than", sourceFlag, "collection", "cursor"} {
+			if flag := cmd.Flags().Lookup(name); flag.Changed && strings.TrimSpace(flag.Value.String()) == "" {
+				return usageErr(cmd, fmt.Errorf("--%s cannot be empty", name))
+			}
+		}
 		if cmd.Flags().Changed("person") && opts.PersonID <= 0 {
 			return usageErr(cmd, errors.New("--person must be a positive person ID"))
 		}
@@ -64,7 +77,7 @@ func newLoopsListCommand() *cobra.Command {
 			if jsonOutput {
 				return writeJSONOutput(cmd, result)
 			}
-			return writeLoops(cmd.OutOrStdout(), result, opts.Limit, time.Now())
+			return writeLoops(cmd.OutOrStdout(), result)
 		})
 	}
 	return command
@@ -206,7 +219,7 @@ func withLoopsClient(cmd *cobra.Command, run func(*daemonclient.Client) error) e
 
 type loopRow struct{ age, with, subject, id string }
 
-func writeLoops(w io.Writer, result generated.LoopListResponse, limit int, now time.Time) error {
+func writeLoops(w io.Writer, result generated.LoopListResponse) error {
 	sections := []struct {
 		title, kind string
 		rows        []loopRow
@@ -223,7 +236,7 @@ func writeLoops(w io.Writer, result generated.LoopListResponse, limit int, now t
 	var ageWidth, withWidth, subjectWidth int
 	for _, item := range result.Items {
 		row := loopRow{
-			age:     loopAge(now.Sub(item.OwedSinceAt)),
+			age:     fmt.Sprintf("%dd", item.WaitingDays),
 			with:    loopWith(item.Counterparty),
 			subject: loopSubject(item),
 			id:      strconv.FormatInt(item.AnchorMessageID, 10),
@@ -250,12 +263,10 @@ func writeLoops(w io.Writer, result generated.LoopListResponse, limit int, now t
 		}
 	}
 	var notes strings.Builder
-	if result.Truncated {
-		if limit < loops.MaxLimit {
-			fmt.Fprintf(&notes, "Showing the oldest %d. Use --limit up to %d to see more.\n", limit, loops.MaxLimit)
-		} else {
-			fmt.Fprintf(&notes, "Showing the oldest %d; more loops remain.\n", limit)
-		}
+	if result.NextCursor != nil {
+		fmt.Fprintf(&notes, "More loops remain. Next cursor: %s\n", *result.NextCursor)
+	} else if result.Truncated {
+		notes.WriteString("More loops remain.\n")
 	}
 	writeLoopWarnings(&notes, result.SkippedUnparseable, result.CoverageIncomplete)
 	if notes.Len() > 0 {
@@ -278,13 +289,6 @@ func writeLoopWarnings(sb *strings.Builder, skipped int64, incomplete bool) {
 	if incomplete {
 		fmt.Fprint(sb, "More history remains. Run the list again to continue checking.\n")
 	}
-}
-
-func loopAge(d time.Duration) string {
-	if d < 24*time.Hour {
-		return fmt.Sprintf("%dh", max(int64(d/time.Hour), 0))
-	}
-	return fmt.Sprintf("%dd", int64(d/(24*time.Hour)))
 }
 
 func loopWith(c generated.LoopCounterparty) string {
