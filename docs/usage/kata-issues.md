@@ -92,7 +92,7 @@ issue and choose **Add quote** to post the passage as a comment that quotes it.
 ## From the CLI or an agent
 
 To file an open loop, use [`msgvault loops file`](open-loops.md#file-a-loop-in-kata).
-It prepares the quote and the retry key for you. For anything else:
+It prepares the quotes and the retry key for you. For anything else:
 
 1. Save a selector request as `evidence.json`, replacing the message ID:
 

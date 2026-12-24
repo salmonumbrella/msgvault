@@ -143,10 +143,10 @@ msgvault loops file 4521
 msgvault loops file c12
 ```
 
-This files one issue that names the person and quotes the first 1,000 characters
-of the message. For promises, it quotes the promises instead: up to 32 from the
-message, 1,000 characters each. A message with both a question and a promise
-lists as two loops, and each gets its own issue. Filing leaves the loop open.
+This files one issue that names the person and quotes the message in up to 32
+passages of up to 1,000 characters each. For promises, each passage quotes one
+promise instead. A message with both a question and a promise lists as two
+loops, and each gets its own issue. Filing leaves the loop open.
 
 If the person is already saved, the issue also appears on their
 [agenda](people.md). If you save them later, add it with
@@ -158,7 +158,8 @@ is answered, use the ID you filed it under. If an issue filed another way cites
 the message you pass, msgvault shows it instead of filing a new one. If it finds
 no match but can't
 [check every issue](kata-issues.md#find-issues-that-already-cite-a-source), it
-files the loop and warns you.
+files the loop and warns you. After `msgvault deduplicate` hides the copy you
+filed from, filing the surviving copy can create a second issue.
 
 ## Use loops from an assistant
 
