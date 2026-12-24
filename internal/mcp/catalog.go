@@ -169,7 +169,7 @@ func capabilitiesFor(opts ServeOptions) catalogCapabilities {
 		meetingDecisions:     opts.Meetings != nil && opts.MeetingDecisions,
 		personAgenda:         opts.PersonAgendaBackend != nil,
 		personCards:          opts.PersonCardsBackend != nil && !opts.DelegatedOnly,
-		whoKnows:             opts.WhoKnowsBackend != nil && !opts.DelegatedOnly,
+		whoKnows:             opts.WhoKnowsBackend != nil,
 		personTier:           opts.PersonTierBackend != nil,
 		kata:                 opts.Kata != nil,
 		kataLookup:           opts.Kata != nil && opts.KataLookup,
