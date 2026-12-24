@@ -163,9 +163,9 @@ func ImportCalls(ctx context.Context, st *store.Store, me, path string) (summary
 		if err != nil {
 			return summary, err
 		}
-		delete(f.names, me)
-		if kind == "direct_chat" && len(f.names) == 1 {
-			peer = slices.Collect(maps.Keys(f.names))[0]
+		others := slices.DeleteFunc(slices.Collect(maps.Keys(f.names)), func(id string) bool { return id == me })
+		if kind == "direct_chat" && len(others) == 1 {
+			peer = others[0]
 		}
 	}
 	for i := range f.calls {

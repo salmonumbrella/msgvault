@@ -27,6 +27,16 @@ func TestImportCallsDuplicateID(t *testing.T) {
 	assert.EqualValues(t, 1, summary.MessagesUpdated)
 }
 
+func TestImportCallsNamesOwnerFromExport(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	file := callFixture(t, `{"channel":{"id":"222","type":"DirectTextChat"},"messages":[`+exportedCall+`,{"type":"Default","author":{"id":"444","name":"Sam"}}]}`)
+	_, err := ImportCalls(t.Context(), st, "444", file)
+	require.NoError(t, err)
+	var name string
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT p.display_name FROM message_recipients mr JOIN participants p ON p.id=mr.participant_id WHERE mr.recipient_type='to'`).Scan(&name))
+	assert.Equal(t, "Sam", name)
+}
+
 func TestImportCallsExporter(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	ctx := t.Context()
