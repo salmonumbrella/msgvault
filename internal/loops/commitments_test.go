@@ -37,6 +37,7 @@ type promiseModel struct {
 	sent   []int64
 	texts  []string
 	calls  int
+	due    *string
 	before func()
 	// broken makes any call holding this text return unusable output.
 	broken string
@@ -68,7 +69,7 @@ func (m *promiseModel) answer(input string) (string, error) {
 		m.texts = append(m.texts, message.Text)
 		for line := range strings.Lines(message.Text) {
 			if line = strings.TrimSpace(line); strings.HasPrefix(line, "I'll") {
-				promises = append(promises, map[string]any{"message": message.Message, "quote": line, "summary": "Do it", "due_on": nil})
+				promises = append(promises, map[string]any{"message": message.Message, "quote": line, "summary": "Do it", "due_on": m.due})
 			}
 		}
 	}
@@ -558,8 +559,8 @@ func TestEditedOldPromises(t *testing.T) {
 
 func TestDuplicateMessagesTransferMatchingCitations(t *testing.T) {
 	const quote = "I'll call by 2026-12-01"
-	const body = "🙂\n" + quote
-	for _, kept := range []string{body + ".", quote, "🙂\nI'll wait by 2026-12-01"} {
+	const body = "🙂Hi\n" + quote
+	for _, kept := range []string{body, quote, "X\n> " + quote} {
 		t.Run(kept, func(t *testing.T) {
 			assert, require := assert.New(t), require.New(t)
 			s := newPromiseSweep(t)
@@ -569,13 +570,21 @@ func TestDuplicateMessagesTransferMatchingCitations(t *testing.T) {
 			due := "2026-12-01"
 			require.NoError(s.f.Store.SaveCommitmentReads(t.Context(), []peoplesweep.CommitmentRead{{
 				MessageID: drop, BodySHA256: store.CommitmentBodyHash(body),
-				Promises: []peoplesweep.CommitmentPromise{{Quote: quote, Start: 2, End: 2 + int64(len(quote)), DueOn: &due}},
+				Promises: []peoplesweep.CommitmentPromise{{Quote: quote, Start: 4, End: 4 + int64(len(quote)), DueOn: &due}},
 			}}))
 			_, err := s.f.Store.MergeDuplicates(t.Context(), keep, []int64{drop}, "batch")
 			require.NoError(err)
-			if kept == body+"." {
+			if kept == body {
 				assert.Equal([]int64{keep}, s.listed(person))
 			} else {
+				assert.Empty(s.listed(person))
+			}
+			s.model.due = &due
+			sent := s.run()
+			if kept == quote {
+				assert.Equal([]int64{keep}, sent)
+				assert.Equal([]int64{keep}, s.listed(person))
+			} else if kept != body {
 				assert.Empty(s.listed(person))
 			}
 			_, err = s.f.Store.UndoDedup(t.Context(), "batch")

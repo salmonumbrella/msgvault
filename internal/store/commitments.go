@@ -278,41 +278,35 @@ func (s *Store) SettleCommitmentBudget(ctx context.Context, utcDate string, rese
 	})
 }
 
-// copyCommitmentsTx keeps the survivor's own reading when available. A
-// duplicate can differ in text, so only transfer citations that still match.
+// copyCommitmentsTx transfers citations only for identical text. Otherwise
+// retain the deadline so even an old survivor can be read on the next sweep.
 func (s *Store) copyCommitmentsTx(ctx context.Context, tx *loggedTx, from, into int64) error {
-	var encoded string
-	err := tx.QueryRowContext(ctx, `SELECT promises FROM message_commitments
-		WHERE message_id = ? AND promises <> '[]' AND NOT EXISTS (
-			SELECT 1 FROM message_commitments WHERE message_id = ? AND promises IS NOT NULL)`, from, into).Scan(&encoded)
+	var promises, due, source sql.NullString
+	err := tx.QueryRowContext(ctx, `SELECT promises, last_due_on,
+		(SELECT body_text FROM message_bodies WHERE message_id = mc.message_id)
+		FROM message_commitments mc WHERE mc.message_id = ?
+		AND (promises IS NULL OR promises <> '[]') AND NOT EXISTS (
+			SELECT 1 FROM message_commitments WHERE message_id = ? AND promises IS NOT NULL)`,
+		from, into).Scan(&promises, &due, &source)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	body, err := s.lockCommitmentBodyTx(ctx, tx, into)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	var promises []peoplesweep.CommitmentPromise
-	if err := json.Unmarshal([]byte(encoded), &promises); err != nil {
-		return err
-	}
-	text := []rune(body)
-	matching := promises[:0]
-	for _, p := range promises {
-		if p.Start >= 0 && p.Start < p.End && p.End <= int64(len(text)) && string(text[p.Start:p.End]) == p.Quote {
-			matching = append(matching, p)
+	if promises.Valid {
+		body, err := s.lockCommitmentBodyTx(ctx, tx, into)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
 		}
+		promises.Valid = err == nil && source.Valid && source.String == body
 	}
-	if len(matching) == 0 {
-		return nil
-	}
-	return savePromisesTx(ctx, tx, into, matching)
+	_, err = tx.ExecContext(ctx, `INSERT INTO message_commitments(message_id, promises, last_due_on)
+		VALUES (?, ?, ?) ON CONFLICT (message_id) DO UPDATE SET promises = excluded.promises,
+		last_due_on = CASE WHEN message_commitments.last_due_on > COALESCE(excluded.last_due_on, '')
+			THEN message_commitments.last_due_on ELSE excluded.last_due_on END
+		WHERE message_commitments.promises IS NULL`, into, promises, due)
+	return err
 }
 
 func savePromisesTx(ctx context.Context, tx *loggedTx, id int64, promises []peoplesweep.CommitmentPromise) error {
