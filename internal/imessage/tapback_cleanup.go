@@ -172,8 +172,8 @@ func (p *tapbackCleanup) resolve(msg messageRow) (string, int64, error) {
 	return p.actors[msg.ROWID], p.senders[msg.ROWID], nil
 }
 
-// Only replay senders with a visible, verified standalone message.
-func (p *tapbackCleanup) candidates(events []messageRow, ownerHandle string) ([]messageRow, map[int64]string) {
+// Only replay senders with a visible, verified standalone message. Without --me, keep the recorded owner.
+func (p *tapbackCleanup) candidates(events []messageRow, ownerHandle, recorded string) ([]messageRow, map[int64]string) {
 	invalid := map[int64]string{}
 	selected := map[int64]bool{}
 	for _, msg := range events {
@@ -186,7 +186,7 @@ func (p *tapbackCleanup) candidates(events []messageRow, ownerHandle string) ([]
 			p.Outcomes[msg.ROWID] = "has attachment"
 			continue
 		}
-		matches := item.SenderID.Valid && item.SenderID.Int64 == pid
+		matches := item.SenderID.Valid && item.SenderID.Int64 == pid && (msg.IsFromMe == 0 || cmp.Or(recorded, tapbackActor(defaultOwnerEmail)) == tapbackActor(defaultOwnerEmail))
 		if msg.IsFromMe != 0 && ownerHandle != "" {
 			matches = item.SourceIsFromMe.Valid && item.SourceIsFromMe.Bool
 		}

@@ -272,6 +272,28 @@ func TestTapbackCleanup(t *testing.T) {
 	f.assertTapbacks(t, tapbackResult{"peer@example.test", "love"})
 }
 
+func TestTapbackCleanupPreservesConfiguredOwner(t *testing.T) {
+	ctx := t.Context()
+	f := newTapbackFixture(t)
+	_, err := f.chat.ExecContext(ctx, `INSERT INTO message(guid,date,text,is_from_me) VALUES('heart',700000001,'Loved photo',1)`)
+	require.NoError(t, err)
+	f.importChat(t, f.client(t))
+	_, err = f.chat.ExecContext(ctx, `UPDATE message SET associated_message_guid='target',associated_message_type=2000 WHERE ROWID=2`)
+	require.NoError(t, err)
+	const owner = "owner@example.test"
+	f.importChat(t, f.client(t, WithOwnerHandle(owner)))
+	f.assertTapbacks(t, tapbackResult{owner, "love"})
+
+	for _, preview := range []bool{true, false} {
+		result, err := f.client(t).CleanTapbacks(ctx, f.st, f.srcID, preview)
+		require.NoError(t, err)
+		assert.Empty(t, result.MessageIDs, "preview=%t", preview)
+		assert.Zero(t, result.UpdatedTargets, "preview=%t", preview)
+		assert.Equal(t, "sender mismatch", result.Outcomes[2], "preview=%t", preview)
+		f.assertTapbacks(t, tapbackResult{owner, "love"})
+	}
+}
+
 func TestTapbackCleanupWithoutOriginalOwner(t *testing.T) {
 	ctx := t.Context()
 	f := newTapbackFixture(t)

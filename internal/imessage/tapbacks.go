@@ -268,7 +268,7 @@ func (data *tapbackMetadata) apply(
 	e := data.Evidence
 	var invalid map[int64]string
 	if cleanup != nil {
-		events, invalid = cleanup.candidates(events, ownerHandle)
+		events, invalid = cleanup.candidates(events, ownerHandle, e.Owner)
 		resolve = cleanup.resolve
 	}
 	seen := make(map[string]int, len(e.Events))
