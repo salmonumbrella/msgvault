@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/mbox"
+	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/email"
@@ -1179,6 +1180,23 @@ func TestImportMbox_GoogleGroupsLabelFailureSettlesOnRetry(t *testing.T) {
 	require.Zero(t, unresolved.Messages)
 }
 
+func importBlockedAttachment(t *testing.T, data string) (*store.Store, string, string, MboxImportOptions, int64) {
+	t.Helper()
+	st, dir := openTestStore(t)
+	blocked := filepath.Join(dir, "blocked")
+	require.NoError(t, os.WriteFile(blocked, []byte("x"), 0o600))
+	path := filepath.Join(dir, "export.mbox")
+	require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+	opts := MboxImportOptions{Identifier: "me@example.com", NoResume: true, AttachmentsDir: blocked}
+	summary, err := ImportMbox(t.Context(), st, path, opts)
+	require.NoError(t, err)
+	failures, err := st.SummarizeUnresolved(t.Context(), summary.SourceID)
+	require.NoError(t, err)
+	require.Len(t, failures.Groups, 1)
+	require.Equal(t, store.UnresolvedCauseAttachments, failures.Groups[0].Cause)
+	return st, dir, path, opts, summary.SourceID
+}
+
 func TestImportMbox_AttachmentRetry(t *testing.T) {
 	entry := func(subject string, attachment bool) string {
 		msg := email.NewMessage().From("a@example.com").To("b@example.com").Subject(subject).Body("body")
@@ -1189,14 +1207,7 @@ func TestImportMbox_AttachmentRetry(t *testing.T) {
 	}
 	setup := func(t *testing.T) (*store.Store, string, string, MboxImportOptions) {
 		t.Helper()
-		st, dir := openTestStore(t)
-		blocked := filepath.Join(dir, "blocked")
-		require.NoError(t, os.WriteFile(blocked, []byte("x"), 0o600))
-		path := filepath.Join(dir, "export.mbox")
-		require.NoError(t, os.WriteFile(path, []byte(entry("A", true)+entry("B", false)), 0o600))
-		opts := MboxImportOptions{Identifier: "me@example.com", NoResume: true, AttachmentsDir: blocked}
-		_, err := ImportMbox(t.Context(), st, path, opts)
-		require.NoError(t, err)
+		st, dir, path, opts, _ := importBlockedAttachment(t, entry("A", true)+entry("B", false))
 		return st, dir, path, opts
 	}
 	t.Run("reordered file keeps the failure", func(t *testing.T) {
@@ -1483,6 +1494,186 @@ func TestImportMbox_InterruptedImagesStayPending(t *testing.T) {
 			assert.Equal(t, 1, count)
 		})
 	}
+}
+
+func TestImportMbox_TakeoutLabels(t *testing.T) {
+	const prefix = "From a@example.com Mon Jan 1 00:00:00 2024\nMessage-ID: <inv42@example.org>\nX-Gmail-Labels: "
+	const receipt = prefix + "Inbox\nFrom: a@example.com\nSubject: Receipt\n\nWestbridge invoice 42\n"
+	folded := strings.Replace(receipt, "Inbox", "Inbox,\n Expenses", 1)
+	run := func(t *testing.T, st *store.Store, path, data string, opts MboxImportOptions) int64 {
+		t.Helper()
+		require.NoError(t, os.WriteFile(path, []byte(data), 0600))
+		summary, err := ImportMbox(t.Context(), st, path, opts)
+		require.NoError(t, err)
+		require.Zero(t, summary.Errors)
+		return summary.LabelsUpdated
+	}
+	count := func(t *testing.T, st *store.Store, want int) {
+		t.Helper()
+		var n int
+		require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM messages").Scan(&n))
+		require.Equal(t, want, n)
+	}
+	original := func(t *testing.T, st *store.Store, want int) []byte {
+		t.Helper()
+		count(t, st, want)
+		var id int64
+		require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT id FROM messages ORDER BY id LIMIT 1").Scan(&id))
+		raw, err := st.GetMessageRawContext(t.Context(), id)
+		require.NoError(t, err)
+		return raw
+	}
+	hit := func(t *testing.T, st *store.Store, q string) {
+		t.Helper()
+		_, total, err := st.SearchMessagesQueryContext(t.Context(), search.ParseOR(q), 0, 10)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), total, q)
+	}
+	opts := MboxImportOptions{Identifier: "me@example.com", NoResume: true}
+	padding := strings.Repeat("X-Padding: "+strings.Repeat("x", 512)+"\n", 512)
+	for name, header := range map[string]string{
+		"plain Message-ID":   "Message-ID: <inv42@example.org>",
+		"late Message-ID":    padding + "Message-ID: <inv42@example.org>",
+		"encoded Message-ID": "Message-ID: =?utf-8?q?<inv42=40example.org>?=",
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, dir := openTestStore(t)
+			path := filepath.Join(dir, "mail.mbox")
+			data := strings.Replace(receipt, "Message-ID: <inv42@example.org>\nX-Gmail-Labels: Inbox", "X-Gmail-Labels: Inbox\n"+header, 1)
+			run(t, st, path, data, opts)
+			raw := original(t, st, 1)
+			relabeled := strings.Replace(data, "Inbox", "Inbox,\n Expenses", 1)
+			assert.Equal(t, int64(1), run(t, st, path, relabeled, opts))
+			assert.Zero(t, run(t, st, path, relabeled, opts))
+			assert.Equal(t, raw, original(t, st, 1))
+			hit(t, st, "Westbridge label:Expenses")
+		})
+	}
+	t.Run("Thunderbird deletion with archived label variant", func(t *testing.T) {
+		st, dir := openTestStore(t)
+		path := filepath.Join(dir, "mail.mbox")
+		data := strings.Replace(receipt, "Message-ID:", "X-Mozilla-Status: 0009\nX-Mozilla-Status2: 00000000\nMessage-ID:", 1)
+		msg, err := mbox.NewReader(strings.NewReader(data)).Next()
+		require.NoError(t, err)
+		src, err := st.GetOrCreateSource("mbox", opts.Identifier)
+		require.NoError(t, err)
+		hash := fmt.Sprintf("%x", sha256.Sum256(msg.Raw))
+		require.NoError(t, ingestRawEmail(t.Context(), st, src.ID, opts.Identifier, dir,
+			nil, store.MboxMessageKey(hash, 1), hash, msg, slog.Default()))
+
+		require.NoError(t, os.WriteFile(path, []byte(data+strings.Replace(data, "Inbox", "Expenses", 1)), 0600))
+		summary, err := ImportMbox(t.Context(), st, path, opts)
+		require.NoError(t, err)
+		assert.Zero(t, summary.Errors)
+		assert.EqualValues(t, 1, summary.MessagesSkipped)
+		assert.EqualValues(t, 1, summary.MessagesDeleted)
+		assert.Zero(t, summary.MessagesAdded)
+		count(t, st, 1)
+	})
+	t.Run("labels beyond the header limit", func(t *testing.T) {
+		st, dir := openTestStore(t)
+		path := filepath.Join(dir, "mail.mbox")
+		data := strings.Replace(receipt, "X-Gmail-Labels:", padding+"X-Gmail-Labels:", 1)
+		run(t, st, path, data, opts)
+		run(t, st, path, strings.Replace(data, "Inbox", "Expenses", 1), opts)
+		count(t, st, 2)
+	})
+	t.Run("retry after a label variant was saved", func(t *testing.T) {
+		st, dir := openTestStore(t)
+		path := filepath.Join(dir, "mail.mbox")
+		require.NoError(t, os.WriteFile(path, []byte(folded), 0600))
+		blocked := opts
+		blocked.IngestFunc = func(context.Context, *store.Store, int64, string, string, []int64, string, string, *mbox.Message, *slog.Logger) error {
+			return errors.New("disk full")
+		}
+		summary, err := ImportMbox(t.Context(), st, path, blocked)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, summary.Errors)
+		run(t, st, filepath.Join(dir, "another.mbox"), receipt, opts)
+		raw := original(t, st, 1)
+		run(t, st, path, folded, opts)
+		failures, err := st.SummarizeUnresolved(t.Context(), summary.SourceID)
+		require.NoError(t, err)
+		assert.Empty(t, failures.Groups)
+		assert.Equal(t, raw, original(t, st, 1))
+		hit(t, st, "Westbridge label:Expenses")
+	})
+	t.Run("same ID with other content", func(t *testing.T) {
+		st, dir := openTestStore(t)
+		path := filepath.Join(dir, "mail.mbox")
+		run(t, st, path, strings.Replace(receipt, "42\n", "43\n", 1), opts)
+		run(t, st, path, strings.Replace(receipt, "Subject:", "Received: by example.org\nSubject:", 1), opts)
+		run(t, st, path, receipt, opts)
+		count(t, st, 3)
+		assert.Equal(t, int64(1), run(t, st, path, folded, opts))
+		count(t, st, 3)
+	})
+	t.Run("variants in one file", func(t *testing.T) {
+		st, dir := openTestStore(t)
+		run(t, st, filepath.Join(dir, "mail.mbox"), receipt+strings.Replace(receipt, "Inbox", "Expenses", 1), opts)
+		count(t, st, 1)
+		hit(t, st, "Westbridge label:Inbox")
+		hit(t, st, "Westbridge label:Expenses")
+	})
+	t.Run("prefer visible copy", func(t *testing.T) {
+		st, dir := openTestStore(t)
+		path := filepath.Join(dir, "mail.mbox")
+		run(t, st, path, receipt, opts)
+		raw := []byte(strings.Replace(string(original(t, st, 1)), "Inbox", "Archive", 1))
+		var id, sourceID int64
+		require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT id, source_id FROM messages").Scan(&id, &sourceID))
+		sum := sha256.Sum256(raw)
+		hash := hex.EncodeToString(sum[:])
+		require.NoError(t, ingestRawEmail(t.Context(), st, sourceID, opts.Identifier, dir,
+			nil, store.MboxMessageKey(hash, 1), hash, &mbox.Message{Raw: raw}, slog.Default()))
+		_, err := st.DB().ExecContext(t.Context(), "UPDATE messages SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", id)
+		require.NoError(t, err)
+		run(t, st, path, folded, opts)
+		count(t, st, 2)
+		hit(t, st, "Westbridge label:Expenses")
+	})
+	t.Run("corrupt archived MIME", func(t *testing.T) {
+		st, dir := openTestStore(t)
+		path := filepath.Join(dir, "mail.mbox")
+		run(t, st, path, receipt, opts)
+		_, err := st.DB().ExecContext(t.Context(), st.Rebind("UPDATE message_raw SET raw_data = ?, compression = 'zlib'"), []byte("invalid"))
+		require.NoError(t, err)
+		run(t, st, path, folded, opts)
+		count(t, st, 2)
+		hit(t, st, "Westbridge label:Expenses")
+	})
+	t.Run("file retry export.mbox", func(t *testing.T) {
+		st, dir := openTestStore(t)
+		path := filepath.Join(dir, "export.mbox")
+		// A read failure retries the whole file, including the clean receipt.
+		large := "From b@example.com Mon Jan 1 00:00:01 2024\nSubject: Large\n\n" + strings.Repeat("x", 512) + "\n"
+		require.NoError(t, os.WriteFile(path, []byte(receipt+large), 0600))
+		limited := opts
+		limited.MaxMessageBytes = 256
+		summary, err := ImportMbox(t.Context(), st, path, limited)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, summary.Errors)
+		raw := original(t, st, 1)
+		run(t, st, path, folded+large, opts)
+		assert.Equal(t, raw, original(t, st, 2))
+		hit(t, st, "Westbridge label:Expenses")
+	})
+	t.Run("attachment retry another.mbox", func(t *testing.T) {
+		msg := email.NewMessage().From("a@example.com").To("b@example.com").Subject("Westbridge").Body("body").WithAttachment("a.txt", "text/plain", []byte("attachment"))
+		data := prefix + "Inbox\n" + string(msg.Bytes()) + "\n"
+		st, dir, _, retry, sourceID := importBlockedAttachment(t, data)
+		raw := original(t, st, 1)
+		retry.AttachmentsDir = filepath.Join(dir, "attachments")
+		run(t, st, filepath.Join(dir, "another.mbox"), strings.Replace(data, "Inbox", "Expenses", 1), retry)
+		assert.Equal(t, raw, original(t, st, 1))
+		failures, err := st.SummarizeUnresolved(t.Context(), sourceID)
+		require.NoError(t, err)
+		assert.Empty(t, failures.Groups)
+		var n int
+		require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM attachments").Scan(&n))
+		assert.Equal(t, 1, n)
+		hit(t, st, "Westbridge label:Expenses")
+	})
 }
 
 func TestImportMbox_SkipsMailDeletedInThunderbird(t *testing.T) {

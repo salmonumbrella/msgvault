@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -330,6 +331,8 @@ func ImportMbox(
 	type pendingMboxMessage struct {
 		Msg        *mbox.Message
 		RawHash    string
+		MessageID  string
+		Archived   []byte
 		SourceMsg  string
 		NextOffset int64
 		Seq        int64
@@ -619,6 +622,11 @@ func ImportMbox(
 				continue
 			}
 
+			// Keep the original evidence on repair or retry.
+			if p.Archived != nil {
+				p.Msg.Raw = p.Archived
+			}
+
 			alreadyExists := false
 			if anyOK {
 				_, alreadyExists = existingAny[p.SourceMsg]
@@ -780,15 +788,29 @@ func ImportMbox(
 		rawHash := hex.EncodeToString(sum[:])
 		nextOffset := r.NextFromOffset()
 		sourceMsgID := store.MboxMessageKey(rawHash, msgSeq)
-		for _, p := range pending {
-			if p.RawHash == rawHash {
-				if flushPending() {
-					return summary, runErr
-				}
-				break
+		if slices.ContainsFunc(pending, func(p pendingMboxMessage) bool { return p.RawHash == rawHash }) && flushPending() {
+			return summary, runErr
+		}
+		var archived []byte
+		var messageID string
+		storedKey, err := st.MboxKeyByHash(ctx, src.ID, rawHash)
+		// Only an exact copy counts as already archived for Thunderbird deletion.
+		if err == nil && storedKey == "" && !mime.DeletedInThunderbird(msg.Raw) {
+			// Match ingestion's decoded Message-ID only when the exact bytes are unknown.
+			parsed, _ := mime.ParseWithRecovery(msg.Raw, "(MIME parse error)")
+			parsed.OmitNULIdentities()
+			messageID = mime.NormalizeMessageID(parsed.MessageID)
+			if messageID != "" && slices.ContainsFunc(pending, func(p pendingMboxMessage) bool {
+				return p.MessageID == messageID
+			}) && flushPending() {
+				return summary, runErr
+			}
+			storedKey, archived, err = takeoutCopyKey(ctx, st, src.ID, messageID, msg.Raw)
+			if _, failed := savingHere[rawHash]; storedKey != "" && !failed {
+				sum = sha256.Sum256(archived)
+				rawHash = hex.EncodeToString(sum[:])
 			}
 		}
-		storedKey, err := st.MboxKeyByHash(ctx, src.ID, rawHash)
 		if err != nil {
 			if errors.Is(err, context.Canceled) && ctx.Err() != nil {
 				stopCancelled()
@@ -806,11 +828,13 @@ func ImportMbox(
 		pending = append(pending, pendingMboxMessage{
 			Msg:        msg,
 			RawHash:    rawHash,
+			MessageID:  messageID,
+			Archived:   archived,
 			SourceMsg:  sourceMsgID,
 			NextOffset: nextOffset,
 			Seq:        readSeq,
 		})
-		pendingBytes += int64(len(msg.Raw))
+		pendingBytes += int64(len(msg.Raw) + len(archived))
 
 		if len(pending) >= min(existsCheckBatchSize, opts.CheckpointInterval) || pendingBytes >= existsCheckBatchBytes {
 			if flushPending() {
@@ -962,6 +986,24 @@ func mboxMessageIngester(images *remoteimage.Fetcher, groupFallback string, rule
 			msg.Raw, fallbackDate, log, images, threadID, true, true, rules,
 		)
 	}
+}
+
+func takeoutCopyKey(ctx context.Context, st *store.Store, sourceID int64, messageID string, raw []byte) (string, []byte, error) {
+	copies, err := st.MboxCopiesByMessageID(ctx, sourceID, messageID)
+	if err != nil || len(copies) == 0 {
+		return "", nil, err
+	}
+	incoming := mime.WithoutGmailLabels(raw)
+	for _, row := range copies {
+		raws, err := st.GetMessageRawsContext(ctx, []int64{row.ID})
+		if err != nil {
+			return "", nil, err
+		}
+		if archived, ok := raws[row.ID]; ok && bytes.Equal(incoming, mime.WithoutGmailLabels(archived)) {
+			return row.SourceMessageID, archived, nil
+		}
+	}
+	return "", nil, nil
 }
 
 func mboxMessageFields(msg *mbox.Message, identifier, groupFallback string) (string, string, time.Time) {

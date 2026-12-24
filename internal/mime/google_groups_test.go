@@ -30,3 +30,9 @@ func TestParseGoogleGroupsHeaders(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) { assert.Equal(t, tt.want, ParseGoogleGroupsHeaders([]byte(tt.raw), tt.fallback)) })
 	}
 }
+
+func TestWithoutGmailLabels(t *testing.T) {
+	const tail = "X-Gmail-Labelſ: keep\nbroken line\nSubject: receipt\r\n \t\r\nX-Gmail-Labels: body\n"
+	const raw = "From: a@example.org\nx-gmail-labels: Inbox,\r\n Expenses\nX-Gmail-Labels: More\n\tfolded\n" + tail
+	assert.Equal(t, "From: a@example.org\n"+tail, string(WithoutGmailLabels([]byte(raw))))
+}
