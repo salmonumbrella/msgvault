@@ -86,7 +86,7 @@ imports the rest. Android msgstore.db imports reject both flags.`,
 				}
 			}
 			if !isDaemonCLISubprocess() {
-				return runDaemonCLICommandHTTPFromCobra(cmd, args)
+				return runDaemonCLICommandHTTPFromCobraWithLocalFiles(cmd, args)
 			}
 			return runWhatsAppImport(cmd, args[0])
 		},
@@ -396,7 +396,7 @@ var importCmd = &cobra.Command{
 	Args:       cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if !isDaemonCLISubprocess() {
-			return runDaemonCLICommandHTTPFromCobra(cmd, args)
+			return runDaemonCLICommandHTTPFromCobraWithLocalFiles(cmd, args)
 		}
 		if strings.ToLower(importType) != "whatsapp" {
 			return fmt.Errorf(
