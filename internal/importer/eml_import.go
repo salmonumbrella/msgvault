@@ -408,9 +408,8 @@ const (
 // marker, recorded before the save and resolved after it, lets a later
 // run repair a message an interruption left without its attachments.
 type directorySaver struct {
-	st   *store.Store
-	opts EMLImportOptions
-
+	st         *store.Store
+	opts       EMLImportOptions
 	log        *slog.Logger
 	sourceID   int64
 	sourceType string

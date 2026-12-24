@@ -1486,8 +1486,23 @@ func TestImportMbox_InterruptedImagesStayPending(t *testing.T) {
 	}
 }
 
+func batchMboxFile(t *testing.T, messages ...[]byte) string {
+	t.Helper()
+	var buf strings.Builder
+	for _, raw := range messages {
+		buf.WriteString("From me@example.com Mon Jan 1 12:00:00 2024\n")
+		buf.Write(raw)
+		if raw[len(raw)-1] != '\n' {
+			buf.WriteByte('\n')
+		}
+	}
+	path := filepath.Join(t.TempDir(), "mail.mbox")
+	require.NoError(t, os.WriteFile(path, []byte(buf.String()), 0o600))
+	return path
+}
+
 func TestImportMboxDraftReply(t *testing.T) {
-	st, tmp := openTestStore(t)
+	st, _ := openTestStore(t)
 	question := email.NewMessage().From("ann@example.com").To("me@example.com").
 		Subject("Schedule").Date("Mon, 01 Jan 2024 12:00:00 +0000").
 		Header("Message-ID", "<ask@example.com>").Body("Can you meet on Friday?").Bytes()
@@ -1499,9 +1514,7 @@ func TestImportMboxDraftReply(t *testing.T) {
 	}
 	draft, sent := reply("Drafts", "13", "Maybe."), reply("Sent", "14", "Friday works.")
 	opts := MboxImportOptions{Identifier: "me@example.com", SourceType: "mbox", NoResume: true, Labels: []string{"Drafts"}}
-	path := filepath.Join(tmp, "mail.mbox")
-	data := fmt.Sprintf("From ann@example.com Mon Jan 1 12:00:00 2024\n%s\nFrom me@example.com Mon Jan 1 13:00:00 2024\n%s\n", question, draft)
-	require.NoError(t, os.WriteFile(path, []byte(data), 0600))
+	path := batchMboxFile(t, question, draft)
 	first, err := ImportMbox(t.Context(), st, path, opts)
 	require.NoError(t, err)
 	require.Equal(t, int64(2), first.MessagesAdded)
@@ -1512,8 +1525,7 @@ func TestImportMboxDraftReply(t *testing.T) {
 	require.Len(t, result.Loops, 1)
 	assert.Equal(t, loops.ReplyOwed, result.Loops[0].Kind)
 
-	data += fmt.Sprintf("From me@example.com Mon Jan 1 14:00:00 2024\n%s\n", sent)
-	require.NoError(t, os.WriteFile(path, []byte(data), 0600))
+	path = batchMboxFile(t, sent)
 	_, err = ImportMbox(t.Context(), st, path, opts)
 	require.NoError(t, err)
 	result, err = loops.List(t.Context(), st, loops.Options{}, now)

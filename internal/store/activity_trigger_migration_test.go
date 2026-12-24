@@ -116,11 +116,16 @@ func TestActivityUpgradeRetractsUnsentContact(t *testing.T) {
 }
 
 func TestActivityUpgradeImportedDrafts(t *testing.T) {
-	for _, tc := range []struct{ source, name, typ string }{
-		{"mbox", "Drafts", "user"},
-		{"maildir", "DRAFT", "system"},
+	for _, tc := range []struct {
+		source, name, typ string
+		draft             bool
+	}{
+		{"mbox", "Drafts", "user", true},
+		{"maildir", "DRAFT", "system", true},
+		{"maildir", "DRAFT", "user", false},
+		{"apple-mail", "Drafts", "user", false},
 	} {
-		t.Run(tc.source, func(t *testing.T) {
+		t.Run(tc.source+"/"+tc.typ, func(t *testing.T) {
 			r := require.New(t)
 			ctx := t.Context()
 			f, personID := activityProjectionFixture(t)
@@ -128,17 +133,20 @@ func TestActivityUpgradeImportedDrafts(t *testing.T) {
 			_, err := activityExec(ctx, st, `UPDATE sources SET source_type = ? WHERE id = ?`, tc.source, f.Source.ID)
 			r.NoError(err)
 			at := time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC)
-			id := f.NewMessage().WithSentAt(at).Create(t, st)
+			id := f.NewMessage().WithSourceMessageID(tc.source+"-reply").WithSentAt(at).Create(t, st)
 			label := f.EnsureLabels(map[string]string{tc.name: tc.name}, tc.typ)[tc.name]
-			r.NoError(st.AddMessageLabels(ctx, id, []int64{label}))
-			ordinary := f.NewMessage().WithSentAt(at).Create(t, st)
+			// Older mbox imports retained the header without creating its label.
+			if tc.source != "mbox" {
+				r.NoError(st.AddMessageLabels(ctx, id, []int64{label}))
+			}
+			ordinary := f.NewMessage().WithSourceMessageID(tc.source+"-ordinary").WithSentAt(at).Create(t, st)
 			r.NoError(st.AddMessageLabels(ctx, ordinary, []int64{label}))
-			if tc.source == "mbox" {
-				r.NoError(st.UpsertMessageRawWithFormatContext(ctx, id, []byte("X-Gmail-Labels: Work, Drafts\r\n\r\nMaybe"), "mime"))
-				r.NoError(st.UpsertMessageRawWithFormatContext(ctx, ordinary, []byte("Subject: Hello\r\n\r\nDrafts"), "mime"))
-			} else {
+			if tc.source == "maildir" {
 				inbox := f.EnsureLabels(map[string]string{"INBOX": "INBOX"}, "user")["INBOX"]
 				r.NoError(st.AddMessageLabels(ctx, id, []int64{inbox}))
+			} else {
+				r.NoError(st.UpsertMessageRawWithFormatContext(ctx, id, []byte("X-Gmail-Labels: Work, Drafts\r\n\r\nMaybe"), "mime"))
+				r.NoError(st.UpsertMessageRawWithFormatContext(ctx, ordinary, []byte("Subject: Hello\r\n\r\nDrafts"), "mime"))
 			}
 			clean := activityProjectionForMessage(t, f, ordinary, personID, at)
 			clean.Event = nil
@@ -153,6 +161,10 @@ func TestActivityUpgradeImportedDrafts(t *testing.T) {
 			r.NoError(st.InitSchema())
 			queued, err := st.LoadQueuedActivityCandidatesContext(ctx, 10)
 			r.NoError(err)
+			if !tc.draft {
+				assert.Empty(t, queued)
+				return
+			}
 			r.Len(queued, 1)
 			r.Equal(id, queued[0].MessageID)
 			r.False(queued[0].Eligible)
