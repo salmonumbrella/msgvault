@@ -287,8 +287,8 @@ func openHTTPStoreWithStartupCacheIntent(
 		return nil, HTTPStoreInfo{}, err
 	}
 	reportRetainedDaemonVersion(ctx, os.Stderr, rt)
-	if !startup.Started && len(appendLoggingArgs(nil, inv.options)) > 0 {
-		_, _ = fmt.Fprintf(os.Stderr, "msgvault: the running daemon keeps the log settings it started with, so these flags don't change what it logs. To start it with them, run `%s` and retry.\n", daemonLifecycleCommand(ctx, "stop"))
+	if !startup.Started {
+		warnRunningDaemonLogFlags(ctx, os.Stderr)
 	}
 	return st, HTTPStoreInfo{
 		Kind:                     HTTPStoreLocalDaemon,

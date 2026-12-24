@@ -1,3 +1,3 @@
 ### Bug fixes
 
-- Commands now say when log flags such as `--log-file` and `--log-level` don't change what an already running daemon logs, and print the command that stops it so you can retry.
+- If you pass log flags such as `--log-level` to a command, or to `msgvault daemon start`, while the daemon is already running, msgvault now says that the daemon keeps its log settings and how to change them.

@@ -992,7 +992,7 @@ func TestRecordedDaemonStillPresentTreatsToleranceSkewAsLive(t *testing.T) {
 		"timestamp jitter must not make a signaled daemon look exited")
 }
 
-func TestRunServeStartAlreadyRunningWritesOnlyStdout(t *testing.T) {
+func TestRunServeStartAlreadyRunning(t *testing.T) {
 	assert := assert.New(t)
 	require :=
 		require.New(t)
@@ -1028,6 +1028,10 @@ func TestRunServeStartAlreadyRunningWritesOnlyStdout(t *testing.T) {
 			" (pid "+strconv.Itoa(os.Getpid())+")\n",
 		stdout.String())
 	assert.Empty(stderr.String())
+
+	cmd.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{logLevel: "debug"}))
+	require.NoError(runServeStart(cmd, cfg))
+	assert.Contains(stderr.String(), "the running daemon keeps the log settings")
 }
 
 func TestRunServeStartRecognizesLegacyDaemonWithIndeterminateCreateTime(t *testing.T) {
@@ -1333,7 +1337,7 @@ func testRunServeStartReportsRetainedDaemon(t *testing.T, contended bool, daemon
 			" (pid "+strconv.Itoa(os.Getpid())+")\n  Exits after 20m idle (started automatically)\n",
 		stdout.String())
 	assert.Contains(stderr.String(), "to use this version")
-	assert.Equal(1, strings.Count(stdout.String()+stderr.String(), daemonLifecycleCommand(cmd.Context(), "restart")))
+	assert.Equal(1, strings.Count(stdout.String()+stderr.String(), daemonRestartCommand(cmd.Context())))
 }
 
 func TestRunServeStartUpgradesOlderIncompatibleDaemon(t *testing.T) {

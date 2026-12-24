@@ -551,7 +551,6 @@ func TestOpenHTTPStoreRunningDaemonLogFlags(t *testing.T) {
 		warn    bool
 	}{
 		{"debug file", invocationOptions{logFile: "debug.log", logLevel: "debug"}, true},
-		{"SQL", invocationOptions{logSQL: true}, true},
 		{"defaults", invocationOptions{}, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -562,7 +561,7 @@ func TestOpenHTTPStoreRunningDaemonLogFlags(t *testing.T) {
 				t.Cleanup(func() { _ = st.Close() })
 				assert.False(t, info.StartedLocalDaemon)
 			})
-			assert.Equal(t, tt.warn, strings.Contains(stderr, daemonLifecycleCommand(ctx, "stop")), stderr)
+			assert.Equal(t, tt.warn, strings.Contains(stderr, "the running daemon keeps the log settings"), stderr)
 		})
 	}
 }

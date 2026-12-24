@@ -689,17 +689,23 @@ func reportRetainedDaemonVersion(ctx context.Context, w io.Writer, rt *DaemonRun
 		if rt.Record.Metadata[runtimePersistent] != runtimeBackgroundValue && rt.Record.Metadata[runtimeBackground] == runtimeBackgroundValue {
 			consequence += " and keep it running until stopped"
 		}
-		_, _ = fmt.Fprintf(w, "msgvault: daemon %s is running; this CLI is %s. Run %s to %s.\n", rt.Record.Version, Version, daemonLifecycleCommand(ctx, "restart"), consequence)
+		_, _ = fmt.Fprintf(w, "msgvault: daemon %s is running; this CLI is %s. Run %s to %s.\n", rt.Record.Version, Version, daemonRestartCommand(ctx), consequence)
 		return true
 	}
 	return false
 }
 
-func daemonLifecycleCommand(ctx context.Context, verb string) string {
+func warnRunningDaemonLogFlags(ctx context.Context, w io.Writer) {
+	if len(appendLoggingArgs(nil, optionsFromContext(ctx))) > 0 {
+		_, _ = fmt.Fprintf(w, "msgvault: the running daemon keeps the log settings it started with. To change them, set [log] in config.toml and run `%s`.\n", daemonRestartCommand(ctx))
+	}
+}
+
+func daemonRestartCommand(ctx context.Context) string {
 	options := optionsFromContext(ctx)
 	args := invocationGlobalArgs(invocationOptions{cfgFile: options.cfgFile, homeDir: options.homeDir})
-	command, _ := formatNativeCommand(append(args, "daemon", verb))
-	return command
+	restart, _ := formatNativeCommand(append(args, "daemon", "restart"))
+	return restart
 }
 
 func formatNativeCommand(args []string) (string, error) {
