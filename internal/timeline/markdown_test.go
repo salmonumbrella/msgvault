@@ -64,6 +64,7 @@ func TestEntryPeopleExtractsParticipantsAcrossKinds(t *testing.T) {
 	assert.Equal([]Person{alice}, EntryPeople(Entry{Kind: "meeting", Meeting: &MeetingEntry{Attendees: []Person{alice}}}))
 	assert.Equal([]Person{bob}, EntryPeople(Entry{Kind: "burst", Burst: &BurstEntry{People: []Person{bob}}}))
 	assert.Equal([]Person{alice}, EntryPeople(Entry{Kind: "message", Message: &MessageEntry{People: []Person{alice}}}))
+	assert.Equal([]Person{alice}, EntryPeople(Entry{Kind: "call", Call: &CallEntry{People: []Person{alice}}}))
 	assert.Equal([]Person{bob}, EntryPeople(Entry{Kind: "loop", Loop: &LoopEntry{Person: bob}}))
 	assert.Empty(EntryPeople(Entry{Kind: "note", Note: &NoteEntry{Body: UntrustedText{Text: "Note"}}}))
 }
@@ -88,7 +89,7 @@ func TestMarkdownCall(t *testing.T) {
 		seconds int
 		detail  string
 	}{
-		{"answered", 1200, " — 20m0s"},
+		{"answered", 1217, " — 20m17s"},
 		{"answered", 9223372037, " — 153722867m17s"},
 		{"missed", 0, " — missed"},
 		{"unanswered", 0, " — unanswered"},
@@ -100,6 +101,5 @@ func TestMarkdownCall(t *testing.T) {
 		var b strings.Builder
 		writeEntry(&b, e, time.UTC, false)
 		assert.Equal(t, "- 14:02 [call inbound] Alice"+tc.detail+" (msg:12)\n", b.String())
-		assert.Equal(t, e.Call.People, EntryPeople(e))
 	}
 }
