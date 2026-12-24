@@ -95,9 +95,6 @@ func (s *Server) revokePriorCodexEnrollmentAuthority(ctx context.Context) error 
 		if _, err := st.RevokePersonInferenceConsent(ctx, fingerprint, "web"); err != nil {
 			return err
 		}
-		if _, err := st.RevokePersonCommitmentConsent(ctx, fingerprint, "web"); err != nil {
-			return err
-		}
 		if _, err := st.InvalidatePersonInferenceCheck(ctx, fingerprint); err != nil {
 			return err
 		}

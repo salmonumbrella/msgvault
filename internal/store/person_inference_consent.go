@@ -336,9 +336,20 @@ func (s *Store) GrantPersonInferenceConsent(ctx context.Context, fingerprint, ac
 	return s.grantConsent(ctx, ConsentPeopleInference, fingerprint, actor)
 }
 
-// RevokePersonInferenceConsent stamps the current exact grant.
+// RevokePersonInferenceConsent withdraws both grants for this fingerprint.
 func (s *Store) RevokePersonInferenceConsent(ctx context.Context, fingerprint, actor string) (bool, error) {
-	return revokeConsent(ctx, s.db, ConsentPeopleInference, fingerprint, actor)
+	var revoked bool
+	err := s.withTxContext(ctx, func(tx *loggedTx) error {
+		for _, purpose := range []ConsentPurpose{ConsentPeopleInference, ConsentPeopleCommitments} {
+			changed, err := revokeConsent(ctx, tx, purpose, fingerprint, actor)
+			if err != nil {
+				return err
+			}
+			revoked = revoked || changed
+		}
+		return nil
+	})
+	return revoked && err == nil, err
 }
 
 // RevokeAllPersonInferenceConsents stamps every active inference and commitment grant.

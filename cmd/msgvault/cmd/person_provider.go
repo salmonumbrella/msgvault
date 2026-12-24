@@ -809,11 +809,6 @@ func revokePersonProviderSetConsent(
 		_, revokeErr := st.RevokePersonInferenceConsent(
 			command.Context(), fingerprint, personProviderConsentActor,
 		)
-		if revokeErr == nil {
-			_, revokeErr = st.RevokePersonCommitmentConsent(
-				command.Context(), fingerprint, personProviderConsentActor,
-			)
-		}
 		cleanup()
 		return revokeErr
 	}
@@ -1027,11 +1022,6 @@ func runPersonProviderRemove(
 	}
 	defer cleanup()
 	if _, err := st.RevokePersonInferenceConsent(
-		command.Context(), profile.Fingerprint, personProviderConsentActor,
-	); err != nil {
-		return rollback(err)
-	}
-	if _, err := st.RevokePersonCommitmentConsent(
 		command.Context(), profile.Fingerprint, personProviderConsentActor,
 	); err != nil {
 		return rollback(err)
@@ -1627,9 +1617,6 @@ func runPersonProviderRevoke(
 		// Fingerprint-guarded revocation precedes profile replacement.
 		// Its capability proof must not survive publication of a new credential.
 		if invalidateCheck {
-			if _, err := st.RevokePersonCommitmentConsent(command.Context(), fingerprint, personProviderConsentActor); err != nil {
-				return err
-			}
 			if _, err := st.InvalidatePersonInferenceCheck(command.Context(), fingerprint); err != nil {
 				return err
 			}
@@ -1710,13 +1697,6 @@ func runPersonProviderRevokeFingerprint(
 	if err != nil {
 		return err
 	}
-	commitmentRevoked, err := st.RevokePersonCommitmentConsent(
-		command.Context(), fingerprint, personProviderConsentActor,
-	)
-	if err != nil {
-		return err
-	}
-	revoked = revoked || commitmentRevoked
 	if jsonOutput {
 		return json.MarshalEncode(jsontext.NewEncoder(command.OutOrStdout()), personProviderRevokeFingerprintOutput{
 			Fingerprint: fingerprint, Revoked: revoked,
