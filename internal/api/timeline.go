@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -78,7 +79,7 @@ func parseTimelineRequest(rawQuery string) (timeline.Request, error) {
 	if q.Has("conversation") {
 		req.Conversation, err = strconv.ParseInt(q.Get("conversation"), 10, 64)
 		if err != nil || req.Conversation <= 0 {
-			return req, timeline.ErrInvalidRequest
+			return req, fmt.Errorf("%w: conversation must be a positive integer", timeline.ErrInvalidRequest)
 		}
 	}
 	if req.Format == "" {

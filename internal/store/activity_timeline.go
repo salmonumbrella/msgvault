@@ -155,10 +155,7 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 	}
 
 	err := s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
-		where := []string{
-			"ae.ref_kind = 'message'",
-			FullActivityEventWhere("ae"),
-		}
+		where := []string{"ae.ref_kind = 'message'", FullActivityEventWhere("ae")}
 		args := make([]any, 0, 8)
 		if q.FromDate != "" && q.ToDate != "" {
 			where = append(where, "ae.local_date BETWEEN ? AND ?")
@@ -193,9 +190,9 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			args = appendInt64Args(args, q.ExcludeIDs)
 		}
 		if q.ConversationID > 0 {
-			// Start from the messages index and exclude messages that have since moved.
-			where = append(where, "ae.conversation_id = ? AND ae.message_id IN (SELECT id FROM messages WHERE conversation_id = ?)")
-			args = append(args, q.ConversationID, q.ConversationID)
+			// A message can move before its activity event is reprojected.
+			where = append(where, "ae.message_id IN (SELECT id FROM messages WHERE conversation_id = ?)")
+			args = append(args, q.ConversationID)
 		}
 		if scope, scopeArgs := sourceScopeClause(ctx, "ae.source_id"); scope != "" {
 			where = append(where, strings.TrimPrefix(scope, " AND "))
@@ -280,6 +277,9 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			if len(page.Bursts) == q.Limit {
 				page.Truncated = true
 				continue
+			}
+			if q.ConversationID > 0 {
+				b.ConversationID = q.ConversationID
 			}
 			b.Channel = ActivityChannel(channel)
 			b.FirstAt = firstAt.Time.UTC()

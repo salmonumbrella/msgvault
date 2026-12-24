@@ -306,9 +306,10 @@ func TestTimelineHTTPEndpoint(t *testing.T) {
 		assert.NotContains(original, "Private Thread")
 		missing := chat("999999", http.StatusOK)
 		assert.Equal(missing, chat(hidden, http.StatusOK))
-		for _, id := range []string{"0", "-1", "", "bad", "1&conversation=2"} {
-			chat(id, http.StatusBadRequest)
+		for _, id := range []string{"0", "-1", "", "bad"} {
+			assert.Contains(chat(id, http.StatusBadRequest), "conversation must be a positive integer")
 		}
+		chat("1&conversation=2", http.StatusBadRequest)
 		chat(visible+"&with=Alice", http.StatusForbidden)
 		_, err = fx.st.UpsertMessage(&store.Message{
 			SourceID: fx.hiddenSource, ConversationID: fx.hiddenChat,

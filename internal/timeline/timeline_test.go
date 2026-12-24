@@ -2219,4 +2219,10 @@ func TestTimelineAnchorMovedMessage(t *testing.T) {
 		require.NoError(t, err, around)
 		assert.Empty(t, tl.History, around)
 	}
+	msg := fmt.Sprintf("msg:%d", id)
+	tl, err := timeline.Build(ctx, src, timeline.Request{Around: copyStart.Format(time.RFC3339), Conversation: dest, Scope: timeline.Scope{Owner: true}})
+	require.NoError(t, err)
+	require.Len(t, tl.History, 1)
+	assert.Equal(t, msg, tl.History[0].Ref)
+	assert.Contains(t, tl.History[0].Open, timeline.Open{Tool: "list_messages", Args: map[string]any{"conversation_id": dest}})
 }
