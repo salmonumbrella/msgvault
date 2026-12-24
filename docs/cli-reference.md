@@ -37,11 +37,13 @@ explains their defaults. Flags a parent command defines, such as
 
 ## timeline
 
-Read a bounded timeline of archived messages, meetings, linked transcripts, open
+Read a bounded timeline of archived messages, calls, meetings, linked transcripts, open
 loops, person briefs, and daily notes through the selected daemon. Defaults to
 Markdown covering the last two days in `[activity].timezone`. If those days have no conversations, it also includes the latest older conversations.
 Each day counts an email once, matched by Message-ID, however many mailboxes hold it; `--with` and `--around` count it once across their window.
 A row shows `copies` when you can see more than one copy of an email, using the highest count for any one email in the row.
+Each Synctech or Google Voice call has its own row with who, direction, and its length, `missed`, or `unanswered` when the archive knows; message counts leave calls out.
+Calls imported before 0.23.0 show no length until you [re-import the backup](configuration.md#people-tiers).
 
 ```bash
 msgvault timeline

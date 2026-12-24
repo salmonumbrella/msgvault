@@ -35,6 +35,9 @@ linked transcripts, open loops, briefs, and daily notes.
 Each day counts an email once, matched by Message-ID, however many mailboxes hold it, but copies with different dates can appear on each date.
 `relationship` and `anchor` modes count it at most once, and an anchor view asked for only one side can leave out an email whose kept copy is on the other side.
 `copies`, shown above one, is the most copies of any one email in the row inside the dates of that view (each day separately in `day` mode); the centre message of an anchor view counts all you can see.
+Each Synctech or Google Voice call is its own entry with `kind: "call"`, listed with the `burst` entries and left out of their message counts.
+Its `call` object holds `people`, `direction`, `connected_seconds` when the archive has the call's length, and `outcome`: `answered`, `missed`, or `unanswered` (declined, sent to voicemail, or recorded with zero length).
+`outcome` is absent when the archive cannot tell.
 
 - **Query parameters**: `mode` (`day`, `relationship`, or `anchor`; inferred
   from `with` or `around`), `date`, `from` + `to` (max 31 days), `days`
