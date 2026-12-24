@@ -256,7 +256,7 @@ func parseMessageDiv(div *html.Node) (msg textMessage, rawTimestamp string) {
 	return msg, rawTimestamp
 }
 
-// extractQBody extracts text content from a <q> element, converting <br> to
+// extractQBody extracts text content from an element, converting <br> to
 // newlines, including those nested in inline elements.
 func extractQBody(q *html.Node) string {
 	var b strings.Builder
@@ -378,7 +378,14 @@ func parseCallHTML(r io.Reader) (*callRecord, error) {
 
 			var audioSrcs []string
 			walkNodes(n, func(child *html.Node) bool {
-				if child.Type == html.ElementNode && child.Data == "audio" {
+				if child.Type != html.ElementNode {
+					return false
+				}
+				if child.Data == "span" && hasClass(child, "full-text") {
+					record.Transcript = strings.TrimSpace(extractQBody(child))
+					return true
+				}
+				if child.Data == "audio" {
 					if src := getAttr(child, "src"); strings.TrimSpace(src) != "" {
 						audioSrcs = append(audioSrcs, src)
 					}

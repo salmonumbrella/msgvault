@@ -543,6 +543,10 @@ func (c *Client) importCallEntry(
 	if record.Duration != "" {
 		fmt.Fprintf(&body, " (%s)", formatDuration(record.Duration))
 	}
+	if record.Transcript != "" {
+		body.WriteString("\n\n")
+		body.WriteString(record.Transcript)
+	}
 
 	msgType := MessageTypeForFileType(entry.FileType)
 
