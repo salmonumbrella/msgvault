@@ -32,7 +32,7 @@ func (s *Store) callConnectedSecondsSQL() string {
 	if s.dialect.DriverName() != postgresDriverName {
 		value = `CASE WHEN json_valid(m.metadata) THEN m.metadata ->> '` + CallConnectedSecondsKey + `' END`
 	}
-	return `CAST(COALESCE(` + value + `, '0') AS INTEGER)`
+	return `CAST(COALESCE(` + value + `, '0') AS BIGINT)`
 }
 
 const callTypes = `'` + MessageTypeSynctechCall + `','` + MessageTypeGoogleVoiceCall + `'`

@@ -22,6 +22,7 @@ import (
 
 	"go.kenn.io/msgvault/internal/attachmentstore"
 	"go.kenn.io/msgvault/internal/export"
+	"go.kenn.io/msgvault/internal/identityops"
 	"go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/packcatalog"
@@ -105,6 +106,7 @@ func (i *Importer) ImportPathIntoSource(ctx context.Context, sourceID int64, pat
 	if err != nil {
 		return ImportSummary{}, err
 	}
+	identityops.ConfirmDefaultIdentity(ctx, io.Discard, i.store, sourceID, i.opts.OwnerPhone, i.opts.OwnerPhone, "phone-e164", slog.Default())
 	return i.ImportFilesIntoSource(ctx, sourceID, files)
 }
 
