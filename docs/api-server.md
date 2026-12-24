@@ -39,14 +39,13 @@ Each Synctech or Google Voice call is its own entry with `kind: "call"`, listed 
 Its `call` object holds `people`, `direction`, `connected_seconds` when the archive has the call's length, and `outcome`: `answered`, `missed`, `voicemail`, or `unanswered` (declined or recorded with zero length).
 `outcome` is absent when the archive cannot tell.
 In JSON, each entry has a `revision` that changes only when the entry's own content does, so a client can skip entries it has already read.
-Changes to contact names, group membership, or sizes in `open` leave the revision unchanged. Bursts, messages, calls, and open loops exclude people from the revision.
-A revision covers only the text shown in the entry. Edits beyond the cutoff leave `revision` unchanged.
-A conversation entry covers which messages it counts, its times and the one message it shows, so an edit to another message leaves its `revision` alone.
-A meeting entry covers its own details and which transcripts are linked, not their text, so an edit to a linked note leaves its `revision` alone.
-Compare revisions within one view, because an anchor view can split a conversation's day into separate entries.
-For `list_messages`, `messages` counts the messages in the conversation. For `get_meeting_record`, it counts linked transcripts, which `linked_transcript_ids` lists.
-For `get_message`, `size_estimate` is the stored size estimate in bytes. MCP returns it as `size_estimate` and HTTP message detail as `size_bytes`.
-The estimate varies by source and may include attachments. It does not measure body length. The timeline returns `0` if no estimate was recorded.
+A conversation entry's revision covers which messages it counts, its times, and the one message it shows, not edits to its other messages.
+A meeting entry's revision covers its own details, including attendees, and which transcripts are linked, not edits to their text.
+No revision covers text cut from the entry, contact names, group membership, or the sizes in `open`.
+Compare revisions only within the same view, because an anchor view can split a conversation's day into separate entries.
+Each `open` target gives a size: `messages` counts the conversation's messages for `list_messages`, or the transcripts in `linked_transcript_ids` for `get_meeting_record`.
+For `get_message`, `size_estimate` is the message's stored size estimate in bytes, the same value as `size_estimate` in MCP and `size_bytes` in HTTP message detail.
+The estimate is not the body length: it varies by source, may include attachments, and is `0` when none was recorded.
 
 - **Query parameters**: `mode` (`day`, `relationship`, or `anchor`; inferred
   from `with` or `around`), `date`, `from` + `to` (max 31 days), `days`

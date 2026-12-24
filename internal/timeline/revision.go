@@ -18,7 +18,7 @@ import (
 // rosters can change independently. Meeting attendees belong to the recorded
 // event.
 func entryRevision(e Entry) (string, error) {
-	e.Anchor, e.Open, e.Revision = false, nil, ""
+	e.Anchor, e.Open = false, nil
 	if e.Burst != nil {
 		e.Burst = new(*e.Burst)
 		e.Burst.People = nil
@@ -120,9 +120,6 @@ func finishEntries(ctx context.Context, src Sources, out *Timeline) error {
 				o.Messages = new(int64(len(e.Meeting.LinkedTranscriptIDs)))
 			}
 		}
-	}
-	if len(conversations) == 0 && len(messages) == 0 {
-		return nil
 	}
 	counts, sizes, err := src.Store.TimelineOpenSizesContext(ctx, sortedMapKeys(conversations), sortedMapKeys(messages))
 	if err != nil {
