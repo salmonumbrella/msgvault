@@ -127,7 +127,7 @@ func (it *ansiIterator) messageID(row []pstlib.Property) (pstlib.Identifier, err
 	}
 	r, err := it.table.GetPropertyReader(row[0])
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("message identifier reader: %w", err)
 	}
 	id, err := r.GetInteger32()
 	return pstlib.Identifier(id), err
@@ -138,7 +138,7 @@ func (it *ansiIterator) messageID(row []pstlib.Property) (pstlib.Identifier, err
 func archiveCodepage(file *pstlib.File) int32 {
 	// go-pst's default in-memory store supports Scan beyond BTreeStore.
 	nodes, ok := file.NodeBTree.(interface {
-		Scan(func(pstlib.BTreeNode) bool)
+		Scan(visit func(pstlib.BTreeNode) bool)
 	})
 	if !ok {
 		return 0
@@ -176,7 +176,7 @@ func messageProperties(file *pstlib.File, node pstlib.BTreeNode) (*pstlib.Proper
 
 func (f *File) ansiMessageCodepage(msg *pstlib.Message) int32 {
 	cp := readCodepage(msg, propIDMessageCodepage)
-	if cp == 0 && f.ansiCodepage != 0 {
+	if cp == 0 && f.ansiCodepage > 0 {
 		cp = f.ansiCodepage
 		// HTML and attachments read the property again. Prepend the fallback
 		// because go-pst returns the first match, even for a stored zero.
