@@ -21,8 +21,8 @@ func mailCharset(label string) string {
 	return label
 }
 
-// Match addresses first because RFC 2047 words are literal inside an addr-spec.
-var addressOrEncodedWord = regexp.MustCompile(emailAddressTokenRe.String() + "|" + encodedWord.String())
+// Only an @ after the closing ?= marks a word as part of a local-part.
+var encodedWordWithAddressSuffix = regexp.MustCompile(encodedWord.String() + "(?:" + localPartChar + "*@)?")
 
 // NormalizeEncodedWords rewrites legacy charset labels before header decoding.
 // Go's WordDecoder handles ISO-8859-1 and US-ASCII before consulting
@@ -31,11 +31,15 @@ func NormalizeEncodedWords(value string) string {
 	if !strings.Contains(value, "=?") {
 		return value
 	}
-	return addressOrEncodedWord.ReplaceAllStringFunc(value, func(word string) string {
-		if !strings.HasSuffix(word, "?=") {
+	return encodedWordWithAddressSuffix.ReplaceAllStringFunc(value, func(word string) string {
+		if strings.HasSuffix(word, "@") {
 			return word
 		}
 		label, rest, _ := strings.Cut(word[2:], "?")
+		// net/mail parses a literal @ as address syntax before decoding a name.
+		if rest[0] == 'Q' || rest[0] == 'q' {
+			rest = strings.ReplaceAll(rest, "@", "=40")
+		}
 		return "=?" + mailCharset(label) + "?" + rest
 	})
 }

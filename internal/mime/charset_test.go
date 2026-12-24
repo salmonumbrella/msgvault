@@ -123,6 +123,15 @@ func TestParse_Windows1252Mail(t *testing.T) {
 	}
 }
 
+func TestParse_Windows1252MailWithEmbeddedAddress(t *testing.T) {
+	raw := "Subject: =?ISO-8859-1?Q?it=92s_from_bob@example.com?=\r\n" +
+		"From: =?ISO-8859-1?Q?bob@example.com_=80?= <bob@example.com>\r\n\r\n"
+	msg := mustParse(t, []byte(raw))
+	assert.Equal(t, "it’s from bob@example.com", msg.Subject)
+	assert.Equal(t, "bob@example.com €", msg.GetFirstFrom().Name)
+	assert.Equal(t, "bob@example.com", msg.GetFirstFrom().Email)
+}
+
 func TestParseWithRecovery_LiteralAddress(t *testing.T) {
 	const address = "a=?us-ascii?q?hi?=@example.test"
 	raw := "From: Test <" + address + ">\r\nContent-Type: multipart mixed; boundary=x\r\n\r\n--x--\r\n"

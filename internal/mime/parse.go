@@ -748,7 +748,9 @@ var dateFormats = []string{
 // numericOffsetRe matches numeric timezone offsets like +0000, -0700, +00:00, -07:00.
 var numericOffsetRe = regexp.MustCompile(`[+-]\d{2}:?\d{2}`)
 
-var emailAddressTokenRe = regexp.MustCompile("[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+")
+const localPartChar = "[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]"
+
+var emailAddressTokenRe = regexp.MustCompile(localPartChar + "+@[A-Za-z0-9.-]+")
 
 // hasNumericOffset returns true if the string contains a numeric timezone offset or Z (UTC).
 // Named timezones like "MST" have platform-dependent behavior in Go's time.Parse,
