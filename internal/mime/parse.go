@@ -234,7 +234,10 @@ func salvageHeaders(raw []byte) *Message {
 		msg.RawDateHeader = dateHeader
 		msg.Date = parseDate(dateHeader)
 	}
-	msg.From = salvageFrom(headers)
+	msg.From = parseSalvagedAddressList(joinHeaders(headers, "from"))
+	if len(msg.From) == 0 {
+		msg.From = parseMailmanFrom(decodeHeader(firstHeader(headers, "from")))
+	}
 	msg.Sender = parseSalvagedAddressList(joinHeaders(headers, "sender"))
 	msg.To = parseSalvagedAddressList(joinHeaders(headers, "to"))
 	msg.Cc = parseSalvagedAddressList(joinHeaders(headers, "cc"))
@@ -244,14 +247,6 @@ func salvageHeaders(raw []byte) *Message {
 		firstHeader(headers, "references"), "\uFFFD",
 	))
 	return msg
-}
-
-// salvageFrom reads the recovered From header, including Mailman's obscured form.
-func salvageFrom(headers map[string][]string) []Address {
-	if from := parseSalvagedAddressList(joinHeaders(headers, "from")); len(from) > 0 {
-		return from
-	}
-	return parseMailmanFrom(decodeHeader(firstHeader(headers, "from")))
 }
 
 func tokenizeHeaders(raw []byte) map[string][]string {
@@ -500,7 +495,7 @@ var mailmanFromRE = regexp.MustCompile(`^([^\s@]+) at ([^\s@()]+\.[^\s@()]+)( \(
 
 func parseMailmanFrom(value string) []Address {
 	parts := mailmanFromRE.FindStringSubmatch(strings.TrimSpace(value))
-	if parts == nil || strings.ContainsRune(value, 0) {
+	if parts == nil {
 		return nil
 	}
 	email := strings.ToLower(parts[1] + "@" + parts[2])
