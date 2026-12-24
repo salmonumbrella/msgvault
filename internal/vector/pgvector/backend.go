@@ -1023,7 +1023,7 @@ func (b *Backend) LoadVector(ctx context.Context, messageID int64) ([]float32, e
 		if err := b.policyStore.LockPostgresConversationPolicyTx(ctx, tx, store.ConversationPolicyShared); err != nil {
 			return nil, fmt.Errorf("load vector for message %d: lock conversation policy: %w", messageID, err)
 		}
-		if err := b.policyStore.CheckConversationPolicyPublicationTx(ctx, tx, []int64{messageID}); err != nil {
+		if err := b.policyStore.CheckConversationPolicyPublicationTx(ctx, tx, nil); err != nil {
 			return nil, err
 		}
 		q = tx

@@ -1112,7 +1112,7 @@ func blobToFloat32(b []byte, dim int) ([]float32, error) {
 // generation exists, or a descriptive error if the message is not
 // embedded in the active generation.
 func (b *Backend) LoadVector(ctx context.Context, messageID int64) ([]float32, error) {
-	release, err := b.acquirePolicyPublication(ctx, []int64{messageID})
+	release, err := b.acquirePolicyPublication(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1126,7 +1126,7 @@ func (b *Backend) LoadVector(ctx context.Context, messageID int64) ([]float32, e
 		var ok bool
 		currentRevision, ok = revisions[messageID]
 		if !ok {
-			return nil, fmt.Errorf("no eligible embedding for message %d", messageID)
+			return nil, fmt.Errorf("%w: no eligible embedding for message %d", vector.ErrMessageNotIndexed, messageID)
 		}
 	}
 	// Keep the generation lookup, covering-index embedding_id lookup, and vec0
