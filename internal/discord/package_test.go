@@ -39,6 +39,25 @@ func TestPackageImportSnapshot(t *testing.T) {
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, summary.MessagesAdded)
 
+		t.Run("transcript outside package", func(t *testing.T) {
+			dir := t.TempDir()
+			testutil.WriteFile(t, dir, "Account/user.json", []byte(`{"id":"1"}`))
+			channel := filepath.Join(dir, "Mensajes", "c1")
+			require.NoError(t, os.MkdirAll(channel, 0o700))
+			if err := os.Symlink(filepath.Join(t.TempDir(), "messages.json"), filepath.Join(channel, "messages.json")); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			_, err := openPackage(t.Context(), dir)
+			require.Error(t, err)
+			assert.NotErrorIs(t, err, os.ErrNotExist)
+		})
+
+		testutil.WriteFile(t, root, "Other/c1/messages.csv", nil)
+		_, err = ImportPackage(t.Context(), testutil.NewTestStore(t), root)
+		require.ErrorContains(t, err, "multiple messages folders")
+		assert.ErrorContains(t, err, "Mensajes")
+		assert.ErrorContains(t, err, "Other")
+
 		testutil.WriteFile(t, root, "Other/user.json", []byte(`{"id":"2"}`))
 		_, err = ImportPackage(t.Context(), testutil.NewTestStore(t), root)
 		require.ErrorContains(t, err, "multiple account folders")

@@ -47,7 +47,7 @@ type packageReader struct {
 
 // Keep the known English layouts first, including empty messages folders.
 // For translated layouts, require a unique match so we never guess the owner.
-func (r *packageReader) findFolder(ctx context.Context, english, marker string, matches func(string) bool) (string, error) {
+func (r *packageReader) findFolder(ctx context.Context, english, marker string, matches func(string) (bool, error)) (string, error) {
 	lower := strings.ToLower(english)
 	for _, name := range []string{lower, english} {
 		_, err := r.root.Stat(path.Join(name, marker))
@@ -67,11 +67,18 @@ func (r *packageReader) findFolder(ctx context.Context, english, marker string, 
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		if !entry.IsDir() || !matches(entry.Name()) {
+		if !entry.IsDir() {
+			continue
+		}
+		match, err := matches(entry.Name())
+		if err != nil {
+			return "", err
+		}
+		if !match {
 			continue
 		}
 		if found != "" {
-			return "", fmt.Errorf("discord package has multiple %s folders", lower)
+			return "", fmt.Errorf("discord package has multiple %s folders: %q and %q", lower, found, entry.Name())
 		}
 		found = entry.Name()
 	}
@@ -79,34 +86,49 @@ func (r *packageReader) findFolder(ctx context.Context, english, marker string, 
 		return "", err
 	}
 	if found == "" {
-		return "", fmt.Errorf("discord package %s folder: %w", lower, os.ErrNotExist)
+		if marker == "" {
+			marker = "messages.json or messages.csv in a channel folder"
+		}
+		return "", fmt.Errorf("discord package %s folder: %w; select the extracted package root containing %s", lower, os.ErrNotExist, marker)
 	}
 	return found, nil
 }
 
-func (r *packageReader) hasFile(name string) bool {
+func (r *packageReader) hasFile(name string) (bool, error) {
 	info, err := r.root.Stat(name)
-	return err == nil && info.Mode().IsRegular()
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil && info.Mode().IsRegular(), err
 }
 
 func packageChannel(name string) bool {
-	_, err := strconv.ParseUint(strings.TrimPrefix(name, "c"), 10, 64)
+	_, err := ParseSnowflake(strings.TrimPrefix(name, "c"))
 	return err == nil
 }
 
-func (r *packageReader) hasTranscript(ctx context.Context, folder string) bool {
+func (r *packageReader) hasTranscript(ctx context.Context, folder string) (bool, error) {
 	dir, err := r.root.Open(folder)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
 	if err != nil {
-		return false
+		return false, err
 	}
 	defer func() { _ = dir.Close() }()
 	for ctx.Err() == nil {
 		entries, err := dir.ReadDir(256)
+		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
 		for _, entry := range entries {
-			if entry.IsDir() && packageChannel(entry.Name()) {
-				base := path.Join(folder, entry.Name())
-				if r.hasFile(path.Join(base, "messages.json")) || r.hasFile(path.Join(base, "messages.csv")) {
-					return true
+			if !entry.IsDir() || !packageChannel(entry.Name()) {
+				continue
+			}
+			for _, file := range []string{"messages.json", "messages.csv"} {
+				found, err := r.hasFile(path.Join(folder, entry.Name(), file))
+				if err != nil || found {
+					return found, err
 				}
 			}
 		}
@@ -114,7 +136,7 @@ func (r *packageReader) hasTranscript(ctx context.Context, folder string) bool {
 			break
 		}
 	}
-	return false
+	return false, ctx.Err()
 }
 
 func openPackage(ctx context.Context, directory string) (*packageReader, error) {
@@ -124,7 +146,7 @@ func openPackage(ctx context.Context, directory string) (*packageReader, error) 
 	}
 	r := &packageReader{root: root}
 	fail := func(err error) (*packageReader, error) { _ = root.Close(); return nil, err }
-	accountDir, err := r.findFolder(ctx, "Account", "user.json", func(name string) bool {
+	accountDir, err := r.findFolder(ctx, "Account", "user.json", func(name string) (bool, error) {
 		return r.hasFile(path.Join(name, "user.json"))
 	})
 	if err != nil {
@@ -147,7 +169,7 @@ func openPackage(ctx context.Context, directory string) (*packageReader, error) 
 	}
 	r.owner = user.ID
 	r.username = user.Username
-	r.messages, err = r.findFolder(ctx, "Messages", "", func(name string) bool {
+	r.messages, err = r.findFolder(ctx, "Messages", "", func(name string) (bool, error) {
 		return r.hasTranscript(ctx, name)
 	})
 	if err != nil {
