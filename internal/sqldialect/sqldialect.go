@@ -182,9 +182,10 @@ var ftsDiacritics = &unicode.RangeTable{R16: []unicode.Range16{
 }}
 
 // nextFTSRune returns the search rune and its width in the original text.
-// Like unicode61 remove_diacritics=1, keep precomposed letters with
-// multiple accents and leave non-Latin letters alone. Consume combining
-// accents with their Latin base so excerpt spans include the original marks.
+// Keep precomposed letters with multiple accents and leave non-Latin letters
+// alone. Unlike SQLite unicode61, fold single accents even on bases such as
+// ø (ǿ becomes ø). Consume combining accents with their Latin base so excerpt
+// spans include the original marks.
 func nextFTSRune(s string) (rune, int) {
 	r, size := utf8.DecodeRuneInString(s)
 	if r < utf8.RuneSelf && (size == len(s) || s[size] < utf8.RuneSelf) {
@@ -195,8 +196,8 @@ func nextFTSRune(s string) (rune, int) {
 	}
 	if r >= utf8.RuneSelf {
 		d := norm.NFD.PropertiesString(s).Decomposition()
-		if utf8.RuneCount(d) == 2 && d[0] < utf8.RuneSelf {
-			r = rune(d[0])
+		if utf8.RuneCount(d) == 2 {
+			r, _ = utf8.DecodeRune(d)
 		}
 	}
 	for size < len(s) {

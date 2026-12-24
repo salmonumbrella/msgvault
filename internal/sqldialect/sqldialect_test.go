@@ -34,6 +34,7 @@ func TestEscapeTSQueryTerm(t *testing.T) {
 	}{
 		{"plain", "invoice", []string{"invoice"}},
 		{"latin_accents", "café", []string{"cafe"}},
+		{"non_ascii_latin_base", "ǿ", []string{"ø"}},
 		{"combining_accent", "cafe\u0301teria", []string{"cafeteria"}},
 		{"combining_overline", "x\u0305value", []string{"x", "value"}},
 		{"preserve_non_latin", "й ά 東京", []string{"й", "ά", "東京"}},
