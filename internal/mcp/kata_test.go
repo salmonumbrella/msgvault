@@ -167,11 +167,27 @@ func TestKataFileLoopApproval(t *testing.T) {
 	assert.NotContains(t, toolsByName(t, rawListTools(t, opts, true)), name)
 	backend := &fakeKataBackend{}
 	opts.Kata = backend
-	for _, approve := range []bool{false, true, false} {
+	for _, tc := range []struct {
+		id      string
+		approve bool
+		wantErr string
+	}{
+		{"c0", true, "commitment ID must be c followed by a positive integer"},
+		{"abc", true, "loop ID must be a positive integer or a commitment ID such as c12"},
+		{"c12", false, ""},
+		{"c12", true, ""},
+		{"c12", false, ""},
+	} {
 		var prompt string
-		result := confirmedCallTool(t, opts, name, map[string]any{"loop_id": "c12"}, approve, func(s string) { prompt = s })
+		result := confirmedCallTool(t, opts, name, map[string]any{"loop_id": tc.id}, tc.approve, func(s string) { prompt = s })
+		if tc.wantErr != "" {
+			assert.Empty(t, prompt)
+			assert.Equal(t, true, result["isError"])
+			assert.Contains(t, result["content"], map[string]any{"type": "text", "text": tc.wantErr})
+			continue
+		}
 		assert.Equal(t, "File loop c12 in the configured Kata project? This sends the person's name or address, any email subject, and quoted message text to that project.", prompt)
-		if !approve {
+		if !tc.approve {
 			assert.Equal(t, true, result["isError"])
 		} else {
 			assert.Contains(t, result["structuredContent"], "untrusted_text")

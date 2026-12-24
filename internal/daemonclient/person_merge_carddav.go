@@ -166,6 +166,7 @@ func SafeMCPError(err error) error {
 			"consent_required", "credential_unavailable", "scoring_disabled",
 			"invalid_config", "feature_unavailable", "scoring_status_unavailable", "history_unavailable",
 			"operation_in_progress", "server_busy",
+			"loop_not_found", "loop_scan_incomplete", "loops_unavailable",
 			"identity_matches_unavailable", "invalid_identity_match_state", "review_token_required",
 			"invalid_candidate_id", "invalid_participant_id", "invalid_before_id",
 			"invalid_limit", "identity_match_state_unavailable", "identity_match_not_found",

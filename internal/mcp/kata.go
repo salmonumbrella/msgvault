@@ -61,8 +61,8 @@ func kataDefinition[I, O any](name, description string, write bool, call func(co
 			return toolErrorResult("invalid Kata request"), nil //nolint:nilerr // MCP reports invalid tool input in its error result.
 		}
 		result, err := call(ctx, req, h.kata, in)
-		if approval, ok := errors.AsType[*kataApprovalError](err); ok {
-			return confirmationToolError(approval.error)
+		if local, ok := errors.AsType[*kataLocalError](err); ok {
+			return confirmationToolError(local.error)
 		}
 		if conflict, ok := errors.AsType[*daemonclient.KataIssueConflictError](err); ok {
 			data, _ := json.Marshal(kataToolResponse[generated.KataIssueConflictResponse]{ContentTrust: "untrusted", Handling: kataHandling,
@@ -85,7 +85,7 @@ func kataDefinition[I, O any](name, description string, write bool, call func(co
 	return definition
 }
 
-type kataApprovalError struct{ error }
+type kataLocalError struct{ error }
 
 type fileLoopArgs struct {
 	LoopID string `json:"loop_id" jsonschema:"anchor_message_id from list_open_loops as a string, or a commitment id such as c12"`
@@ -93,10 +93,10 @@ type fileLoopArgs struct {
 
 func fileKataLoop(ctx context.Context, req toolRequest, b KataBackend, in fileLoopArgs) (generated.FileLoopResponse, error) {
 	if _, _, err := loops.ParseID(in.LoopID); err != nil {
-		return generated.FileLoopResponse{}, err
+		return generated.FileLoopResponse{}, &kataLocalError{err}
 	}
 	if err := req.confirmUserAction(ctx, "File loop "+in.LoopID+" in the configured Kata project? This sends the person's name or address, any email subject, and quoted message text to that project."); err != nil {
-		return generated.FileLoopResponse{}, &kataApprovalError{err}
+		return generated.FileLoopResponse{}, &kataLocalError{err}
 	}
 	return b.FileLoop(ctx, in.LoopID)
 }
