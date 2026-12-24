@@ -815,9 +815,9 @@ summary.
 A later export adds new messages and fills in missing media. For messages
 marked as edited, msgvault updates the archived text and search results.
 An older edit and its media don't replace a newer one. The exception is an
-export with only local dates: edits made within an hour of each other around a
-clock change can be put in the wrong order. Original senders, sent times, stored
-media, and messages missing from the export stay in the archive.
+export with only local dates: edits made within an hour of each other can
+be put in the wrong order. Original senders, sent times, stored media, and
+messages missing from the export stay in the archive.
 
 Messages archived before msgvault supported Telegram edits have no stored
 edit time. Start with your newest export. The first time an export marks
