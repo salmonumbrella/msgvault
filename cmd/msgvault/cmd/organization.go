@@ -285,16 +285,6 @@ var organizationMergeCmd = &cobra.Command{Use: "merge <survivor-id> <losing-id>"
 	if err != nil {
 		return err
 	}
-	limit := int64(1000)
-	employments, err := daemonclient.APIResponse(client, func(api *apiclient.Client) (*generated.ListOrganizationEmploymentsResp, error) {
-		return api.ListOrganizationEmploymentsWithResponse(cmd.Context(), &generated.ListOrganizationEmploymentsRequestOptions{
-			PathParams: &generated.ListOrganizationEmploymentsPath{ID: losing},
-			Query:      &generated.ListOrganizationEmploymentsQuery{Limit: &limit},
-		})
-	})
-	if err != nil {
-		return err
-	}
 	body := generated.MergeOrganizationBody{LosingOrganizationID: losing, LosingRevision: loser.JSON200.Organization.Revision}
 	resp, err := daemonclient.APIResponse(client, func(api *apiclient.Client) (*generated.MergeOrganizationResp, error) {
 		return api.MergeOrganizationWithResponse(cmd.Context(), &generated.MergeOrganizationRequestOptions{PathParams: &generated.MergeOrganizationPath{ID: survivor}, Header: &generated.MergeOrganizationHeaders{IfMatch: organizationETag(survivor, current.JSON200.Organization.Revision)}, Body: &body})
@@ -307,6 +297,9 @@ var organizationMergeCmd = &cobra.Command{Use: "merge <survivor-id> <losing-id>"
 	}
 	org := loser.JSON200.Organization
 	var details strings.Builder
+	if org.Kind != "other" && org.Kind != resp.JSON200.Kind {
+		fmt.Fprintf(&details, "Kind: %s\n", org.Kind)
+	}
 	if org.PrimaryDomain != nil && *org.PrimaryDomain != "" {
 		fmt.Fprintf(&details, "Primary domain: %s\n", *org.PrimaryDomain)
 	}
@@ -316,11 +309,6 @@ var organizationMergeCmd = &cobra.Command{Use: "merge <survivor-id> <losing-id>"
 	writeCLIOrganizationRows(&details, loser.JSON200, false)
 	for _, value := range attributes.Values {
 		fmt.Fprintf(&details, "Attribute: %s = %s\n", value.DefinitionSlug, textutil.SanitizeTerminal(formatCLIAttributeValue(value.Value)))
-	}
-	for _, employment := range employments.JSON200.Employments {
-		if employment.AddressID != nil {
-			fmt.Fprintf(&details, "Employment %d: office address %d cleared\n", employment.ID, *employment.AddressID)
-		}
 	}
 	if details.Len() > 0 {
 		_, err = fmt.Fprintf(cmd.ErrOrStderr(), "Left on organization %d (%s), not copied to organization %d:\n%s", losing, textutil.SanitizeTerminal(org.Name), survivor, details.String())

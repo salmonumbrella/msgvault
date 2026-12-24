@@ -288,11 +288,11 @@ func runOrganizationCommand(ctx context.Context, t *testing.T, template *cobra.C
 }
 
 func TestOrganizationMergeListsDetailsLeftBehind(t *testing.T) {
-	const loser = `{"organization":{"id":2,"name":"Acme Inc","revision":1}}`
+	const loser = `{"organization":{"id":2,"name":"Acme Inc","kind":"other","revision":1}}`
 	const account = `{"values":[{"definition_slug":"account_number","value":{"type":"text","text":"AC-1"}}]}`
 	const header = "Left on organization 2 (Acme Inc), not copied to organization 1:\n"
 	const attribute = "Attribute: account_number = AC-1\n"
-	const full = `{"organization":{"id":2,"name":"Acme Inc","revision":1,
+	const full = `{"organization":{"id":2,"name":"Acme Inc","kind":"company","revision":1,
 		"primary_domain":"acme.example","description":"Synthetic description"},
 		"names":[{"name":"Acme Incorporated"}],
 		"identifiers":[{"identifier_value":"12-3456789"}],
@@ -301,17 +301,17 @@ func TestOrganizationMergeListsDetailsLeftBehind(t *testing.T) {
 		"media":[{"original_value":"logo.png"}],
 		"categories":[{"category":"Supplier"}]}`
 	for _, tc := range []struct {
-		name, profile, attributes, employments, want string
-		jsonOutput, failRead, failMerge              bool
+		name, profile, attributes, want string
+		jsonOutput, failRead, failMerge bool
 	}{
-		{name: "office link", profile: loser, attributes: `{"values":[]}`,
-			employments: `[{"id":9,"address_id":4},{"id":8}]`,
-			want:        header + "Employment 9: office address 4 cleared\n"},
+		{name: "different kind", attributes: `{"values":[]}`,
+			profile: `{"organization":{"id":2,"name":"Acme Inc","kind":"school","revision":1}}`,
+			want:    header + "Kind: school\n"},
 		{name: "inline media", attributes: `{"values":[]}`,
-			profile: `{"organization":{"id":2,"name":"Acme Inc","revision":1},"media":[{"media_kind":"logo","content_hash":"abc123"}]}`,
+			profile: `{"organization":{"id":2,"name":"Acme Inc","kind":"company","revision":1},"media":[{"media_kind":"logo","content_hash":"abc123"}]}`,
 			want:    header + "Media: logo abc123\n"},
 		{name: "line breaks",
-			profile:    `{"organization":{"id":2,"name":"Acme\nInc","revision":1,"description":"Notes\nAttribute: example"},"names":[{"name":"Acme\rCompany"}]}`,
+			profile:    `{"organization":{"id":2,"name":"Acme\nInc","kind":"company","revision":1,"description":"Notes\nAttribute: example"},"names":[{"name":"Acme\rCompany"}]}`,
 			attributes: `{"values":[{"definition_slug":"account_number","value":{"type":"text","text":"AC\n1"}}]}`,
 			want:       header + "Description: Notes Attribute: example\nName: Acme Company\nAttribute: account_number = AC 1\n"},
 		{name: "account number", profile: loser, attributes: account, want: header + attribute},
@@ -329,7 +329,7 @@ func TestOrganizationMergeListsDetailsLeftBehind(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
 				case "/api/v1/organizations/1":
-					_, _ = fmt.Fprint(w, `{"organization":{"id":1,"name":"Acme","revision":1}}`)
+					_, _ = fmt.Fprint(w, `{"organization":{"id":1,"name":"Acme","kind":"company","revision":1}}`)
 				case "/api/v1/organizations/2":
 					_, _ = fmt.Fprint(w, tc.profile)
 				case "/api/v1/organizations/2/attributes":
@@ -339,21 +339,13 @@ func TestOrganizationMergeListsDetailsLeftBehind(t *testing.T) {
 						return
 					}
 					_, _ = fmt.Fprint(w, tc.attributes)
-				case "/api/v1/organizations/2/employments":
-					assert.False(t, merged.Load())
-					assert.Equal(t, "1000", r.URL.Query().Get("limit"))
-					if tc.employments == "" {
-						_, _ = fmt.Fprint(w, `{"employments":[]}`)
-						return
-					}
-					_, _ = fmt.Fprintf(w, `{"employments":%s}`, tc.employments)
 				case "/api/v1/organizations/1/merge":
 					merged.Store(true)
 					if tc.failMerge {
 						w.WriteHeader(http.StatusConflict)
 						return
 					}
-					_, _ = fmt.Fprint(w, `{"id":1,"name":"Acme","revision":2}`)
+					_, _ = fmt.Fprint(w, `{"id":1,"name":"Acme","kind":"company","revision":2}`)
 				default:
 					http.NotFound(w, r)
 				}
