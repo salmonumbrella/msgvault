@@ -42,6 +42,7 @@ func TestSafeMCPErrorPreservesServedRouteCodesWithoutProse(t *testing.T) {
 		"bad_request", "not_found", "conflict", "invalid_request",
 		"invalid_config", "feature_unavailable", "scoring_status_unavailable", "history_unavailable",
 		"operation_in_progress", "server_busy",
+		"loop_not_found", "loop_scan_incomplete", "loops_unavailable",
 		"identity_matches_unavailable", "invalid_identity_match_state", "review_token_required",
 		"invalid_candidate_id", "invalid_participant_id", "invalid_before_id",
 		"invalid_offset", "invalid_ref",

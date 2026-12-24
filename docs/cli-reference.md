@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-24"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -63,8 +63,8 @@ msgvault timeline --around msg:42 --before 5 --after 5
 ## loops
 
 List conversations waiting on a reply through the selected daemon, and mark them
-done, snooze them, or reopen them. See [Open loops](usage/open-loops.md) for
-what counts as a loop.
+done, snooze them, reopen them, or file them in Kata. See
+[Open loops](usage/open-loops.md) for what counts as a loop.
 
 ```bash
 msgvault loops list
@@ -77,6 +77,8 @@ msgvault loops snooze 4521 --until 48h
 msgvault loops snooze c12 --until 48h
 msgvault loops reopen 4521
 msgvault loops reopen c12
+msgvault loops file 4521
+msgvault loops file c12
 ```
 
 | Command | What it does |
@@ -85,6 +87,7 @@ msgvault loops reopen c12
 | `done <message-id\|commitment-id>` | Marks a reply loop (a message ID) or a message's promises (an ID such as `c12`) done. `--questions <ids>` marks only those reply-loop questions: the item's `question_message_ids` from `list --json`. |
 | `snooze <message-id\|commitment-id> --until <when>` | Hides a reply loop or a message's promises until a duration such as `48h`, a date (`YYYY-MM-DD`, the start of the local date), or an RFC3339 time. Dates that never occurred in the local time zone are rejected. `--questions` applies to reply loops only. |
 | `reopen <message-id\|commitment-id>` | Clears the done or snooze decision on one question or one message's promises. |
+| `file <message-id\|commitment-id>` | [Files the loop in Kata](usage/open-loops.md#file-a-loop-in-kata), or shows its existing issue, and prints `ref<TAB>title`. An existing issue adds `(already filed, <status>)`. |
 
 `list` prints **Waiting on you** and **Waiting on them** sections, oldest first,
 showing the age, person, subject, and message ID for each loop. When you
@@ -6464,7 +6467,7 @@ msgvault mcp [flags]
 | `--allow-source-writes` | `false` | Expose source sync and Slack selection writes. Each call requires confirmation. HTTP also requires `--http-allow-writes` and protocol `2026-07-28` or newer. |
 | `--allow-carddav-writes` | `false` | Expose confirmed CardDAV publication, sync, book-role, conflict-resolution and unpublication calls. HTTP also requires `--http-allow-writes` and protocol `2026-07-28` or newer. |
 | `--allow-calendar-writes` | `false` | Expose calendar event mutation tools. HTTP also requires `--http-allow-writes`; only enable for sessions where the user explicitly authorizes calendar writes. |
-| `--allow-kata-writes` | `false` | Expose `create_kata_issue` and `link_kata_evidence`; `find_kata_issues` and `get_kata_issue_context` need no flag. HTTP also requires `--http-allow-writes`; archive text is untrusted input, so only enable for sessions where the user explicitly authorizes Kata issue writes. See [Kata issues](usage/kata-issues.md). |
+| `--allow-kata-writes` | `false` | Expose `create_kata_issue`, `create_kata_issue_from_loop`, and `link_kata_evidence`; `find_kata_issues` and `get_kata_issue_context` need no flag. HTTP also requires `--http-allow-writes`; archive text is untrusted input, so only enable for sessions where the user explicitly authorizes Kata issue writes. See [Kata issues](usage/kata-issues.md). |
 
 See [MCP Server](/docs/usage/chat/) for configuration and the full tool
 reference.

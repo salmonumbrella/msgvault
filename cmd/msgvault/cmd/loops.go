@@ -30,7 +30,7 @@ request. A reply you owe lists after 24 hours, and a reply you are waiting on
 lists after 72 hours. Quiet conversations stay eligible at any age.
 The wording rules read English only.`,
 	}
-	group.AddCommand(newLoopsListCommand(), newLoopsDoneCommand(), newLoopsSnoozeCommand(), newLoopsReopenCommand())
+	group.AddCommand(newLoopsListCommand(), newLoopsDoneCommand(), newLoopsSnoozeCommand(), newLoopsReopenCommand(), newLoopsFileCommand())
 	return group
 }
 
@@ -97,7 +97,7 @@ A distinct question can list again, whatever its message date.`,
 		}
 		return withLoopsClient(cmd, func(client *daemonclient.Client) error {
 			if _, err := client.MarkLoopDone(cmd.Context(), id, questions); err != nil {
-				return loopActionError(id, err)
+				return loopActionError(args[0], err)
 			}
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Marked %d done.\n", id); err != nil {
 				return fmt.Errorf("write loop result: %w", err)
@@ -162,7 +162,7 @@ Decisions apply to this person's currently open questions.`,
 		return withLoopsClient(cmd, func(client *daemonclient.Client) error {
 			decision, err := client.SnoozeLoop(cmd.Context(), id, questions, at)
 			if err != nil {
-				return loopActionError(id, err)
+				return loopActionError(args[0], err)
 			}
 			result := fmt.Sprintf("Snoozed %d until %s.\n", id, at.Local().Format("Mon Jan 2 3:04 PM MST"))
 			if decision.State == generated.Done {
@@ -231,9 +231,9 @@ func runCommitmentDecision(cmd *cobra.Command, id, state string, until *time.Tim
 	})
 }
 
-func loopActionError(id int64, err error) error {
+func loopActionError(id string, err error) error {
 	if apiErr, ok := errors.AsType[*daemonclient.APIError](err); ok && apiErr.Code == daemonclient.LoopNotFoundCode {
-		return errors.New(strconv.FormatInt(id, 10) + " isn't an open loop.")
+		return errors.New(id + " isn't an open loop.")
 	}
 	return err
 }
@@ -396,4 +396,36 @@ func loopSubject(item generated.LoopItem) string {
 		return "(no subject)"
 	}
 	return subject
+}
+
+func newLoopsFileCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "file <message-id|commitment-id>",
+		Short: "File a loop in Kata, or show its existing issue",
+		Long: `A number targets a reply loop: the message ID in the last column of its
+row in 'msgvault loops list'. A promise row starts with its ID, such as c12,
+which covers the promises in that message.
+The issue quotes the message. The loop stays open.`,
+		Example: `  msgvault loops file 4521
+  msgvault loops file c12`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id := args[0]
+			if _, _, err := loops.ParseID(id); err != nil {
+				return usageErr(cmd, err)
+			}
+			return withLoopsClient(cmd, func(client *daemonclient.Client) error {
+				result, err := client.FileLoop(cmd.Context(), id)
+				if err != nil {
+					return loopActionError(id, err)
+				}
+				if result.CheckIncomplete {
+					if _, err := fmt.Fprintln(cmd.ErrOrStderr(), "Warning: msgvault couldn't check every Kata issue. Another may already cite this message."); err != nil {
+						return fmt.Errorf("write loop filing warning: %w", err)
+					}
+				}
+				return writeKataIssue(cmd, generated.KataIssueResponse{Issue: result.Issue, Replayed: result.AlreadyFiled}, false)
+			})
+		},
+	}
 }

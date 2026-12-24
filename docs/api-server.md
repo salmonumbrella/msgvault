@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-24"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -2471,11 +2471,20 @@ one message. Pass an `id` from `commitments`, and send `{"state": "done"}`,
 future time. It returns 404 (`commitment_not_found`) when no promise was read
 from that message. Agent tokens cannot use it.
 
+`POST /api/v1/loops/{loop_id}/kata-issue`
+[files a loop in Kata](usage/open-loops.md#file-a-loop-in-kata) or returns its
+existing issue. Pass an item's `anchor_message_id` or a commitment's `id` as
+`loop_id`; there is no request body. The response has `issue`, `already_filed`
+(the issue existed before this request), and `check_incomplete` (msgvault
+couldn't check every Kata issue, so another may already cite the message).
+
 | Status | Error | When |
 |---|---|---|
 | 400 | `invalid_request` | A bad ID or parameter, a snooze time in the past, or `question_message_ids` that leaves out `message_id`. |
-| 404 | `loop_not_found` | The message doesn't start an open loop now. It was answered, it is still inside its 24- or 72-hour wait, or a listed question is no longer open. |
+| 404 | `loop_not_found` | The message doesn't start an open loop now. It was answered, it is still inside its 24- or 72-hour wait, or a listed question is no longer open. Filing returns this only when it finds no existing issue. |
 | 404 | `loop_decision_not_found` | Reopen found no decision on that question. |
+| 409 | `kata_issue_deleted` | The loop's issue was deleted in Kata, or msgvault can't see it. Restore it in Kata, then file again. |
+| 503 | `kata_unavailable` | Filing found Kata turned off or unreachable. |
 | 503 | `loop_scan_incomplete` | Re-reading the conversation reached the 1,000-message limit. Nothing was saved. Retry after `Retry-After` (1 second). |
 | 503 | `operation_in_progress` | Other archive work holds the daemon. Retry later. |
 

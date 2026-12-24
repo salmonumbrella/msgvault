@@ -136,7 +136,7 @@ func (r *storeReader) Evidence(id int64) (store.LoopMessageEvidence, error) {
 // find derives loops only from conversations whose detection completed. It
 // reads conversations oldest activity first, so a request that stops at
 // MaxListEvidenceComputations has reached the oldest ones.
-func (r *storeReader) find(q store.LoopQuery, now time.Time, marks map[int64]store.LoopMark, found func(Loop) error) (int, error) {
+func (r *storeReader) find(q store.LoopQuery, found func(Loop) error) (int, error) {
 	var unparsed int
 	for conv, err := range r.st.LoopConversationsContext(r.ctx, q) {
 		if err != nil {
@@ -148,10 +148,8 @@ func (r *storeReader) find(q store.LoopQuery, now time.Time, marks map[int64]sto
 		}
 		unparsed += detection.Unparsed
 		for _, loop := range detection.Loops {
-			if loop, ok := openQuestions(loop, marks, now); ok {
-				if err := found(loop); err != nil {
-					return 0, err
-				}
+			if err := found(loop); err != nil {
+				return 0, err
 			}
 		}
 	}
@@ -210,9 +208,10 @@ func List(ctx context.Context, st Store, opts Options, now time.Time) (Result, e
 	}
 	var kept []Loop
 	reader := &storeReader{ctx: ctx, st: st, left: listEvidenceBudget}
-	unparsed, err := reader.find(store.LoopQuery{PersonID: opts.PersonID}, now, marks,
+	unparsed, err := reader.find(store.LoopQuery{PersonID: opts.PersonID},
 		func(l Loop) error {
-			if opts.PersonID != 0 && l.Counterparty.PersonID != opts.PersonID {
+			l, ok := openQuestions(l, marks, now)
+			if !ok || (opts.PersonID != 0 && l.Counterparty.PersonID != opts.PersonID) {
 				return nil
 			}
 			at, _ := slices.BinarySearchFunc(kept, l, func(a, b Loop) int {
@@ -307,31 +306,9 @@ func Reopen(ctx context.Context, st Store, messageID int64) (store.LoopDecision,
 // closed loop. Covered questions cannot anchor an action. Listed questions
 // narrow the loop to exactly those, and each must still be open in it.
 func requireAnchor(ctx context.Context, st Store, messageID int64, questions []int64, now time.Time) (Loop, error) {
-	ref, err := st.MessageConversation(ctx, messageID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Loop{}, ErrNotOpen
-	}
+	anchored, _, err := OpenQuestion(ctx, st, messageID, now)
 	if err != nil {
 		return Loop{}, err
-	}
-	marks, err := st.LoopMarksContext(ctx)
-	if err != nil {
-		return Loop{}, err
-	}
-	var anchored Loop
-	reader := &storeReader{ctx: ctx, st: st, left: listEvidenceBudget}
-	_, err = reader.find(store.LoopQuery{ConversationID: ref.ConversationID}, now, marks,
-		func(l Loop) error {
-			if l.Anchor.ID == messageID {
-				anchored = l
-			}
-			return nil
-		})
-	if err != nil {
-		return Loop{}, err
-	}
-	if anchored.Anchor.ID != messageID {
-		return Loop{}, ErrNotOpen
 	}
 	if len(questions) > 0 {
 		listed := map[int64]bool{}
@@ -344,4 +321,45 @@ func requireAnchor(ctx context.Context, st Store, messageID int64, questions []i
 		}
 	}
 	return anchored, nil
+}
+
+// OpenQuestion checks the current anchor. For retries it returns the requested
+// ID first, followed by the other questions in the turn, oldest first.
+func OpenQuestion(ctx context.Context, st Store, messageID int64, now time.Time) (Loop, []int64, error) {
+	turn := []int64{messageID}
+	ref, err := st.MessageConversation(ctx, messageID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Loop{}, turn, ErrNotOpen
+	}
+	if err != nil {
+		return Loop{}, turn, err
+	}
+	marks, err := st.LoopMarksContext(ctx)
+	if err != nil {
+		return Loop{}, turn, err
+	}
+	var anchored Loop
+	reader := &storeReader{ctx: ctx, st: st, left: listEvidenceBudget}
+	_, err = reader.find(store.LoopQuery{ConversationID: ref.ConversationID},
+		func(l Loop) error {
+			if !slices.ContainsFunc(l.Questions, func(q store.LoopMessage) bool { return q.ID == messageID }) {
+				return nil
+			}
+			for _, q := range l.Questions {
+				if q.ID != messageID {
+					turn = append(turn, q.ID)
+				}
+			}
+			if l, ok := openQuestions(l, marks, now); ok && l.Anchor.ID == messageID {
+				anchored = l
+			}
+			return nil
+		})
+	if err != nil {
+		return Loop{}, turn, err
+	}
+	if anchored.Anchor.ID != messageID {
+		return Loop{}, turn, ErrNotOpen
+	}
+	return anchored, turn, nil
 }

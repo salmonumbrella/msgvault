@@ -149,6 +149,8 @@ import type {
   ExportCLIMessagesParams,
   FactSummary,
   FastSearchParams,
+  FileLoopPathParameters,
+  FileLoopResponse,
   FileMetadataResponse,
   FilterMessagesParams,
   FilteredMessagesResponse,
@@ -2486,6 +2488,21 @@ export const setCommitmentDecision = (
       method: "POST",
       headers: { "Content-Type": "application/json" },
       data: commitmentDecisionRequest,
+    },
+    options,
+  );
+};
+/**
+ * @summary File an open loop in Kata or return its existing issue
+ */
+export const fileLoop = (
+  { loopId }: FileLoopPathParameters,
+  options?: SecondParameter<typeof orvalFetch<FileLoopResponse>>,
+) => {
+  return orvalFetch<FileLoopResponse>(
+    {
+      url: `/api/v1/loops/${encodeURIComponent(String(loopId))}/kata-issue`,
+      method: "POST",
     },
     options,
   );

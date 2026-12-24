@@ -96,7 +96,7 @@ func (s *Service) Create(ctx context.Context, key string, input CreateInput) (Re
 	}
 	// The marker doubles as Kata's Idempotency-Key, so concurrent identical
 	// creates also collapse into one issue inside Kata.
-	marker := kataevidence.Digest("msgvault.kata.create-marker.v1", archive, key)
+	marker := createMarker(archive, key)
 	existing, found, err := s.Kata.FindActionTask(ctx, s.Project, marker)
 	if err != nil {
 		return Result{}, err
@@ -248,6 +248,10 @@ func (s *Service) Link(ctx context.Context, issueRef string, evidence []kataevid
 
 // Citing scans recent issues and returns matches oldest first, with a flag when the list may be incomplete.
 func (s *Service) Citing(ctx context.Context, keys []string, limit int) ([]taskclient.KataTask, bool, error) {
+	return s.citing(ctx, keys, limit, "")
+}
+
+func (s *Service) citing(ctx context.Context, keys []string, limit int, excluded string) ([]taskclient.KataTask, bool, error) {
 	const maxCandidates = 500
 	candidates, err := s.Kata.FindMetadataTasks(ctx, s.Project, EvidenceMetadataKey, maxCandidates+1)
 	incomplete := errors.Is(err, taskclient.ErrResponseTooLarge)
@@ -263,6 +267,9 @@ func (s *Service) Citing(ctx context.Context, keys []string, limit int) ([]taskc
 	}
 	var issues []taskclient.KataTask
 	for _, candidate := range candidates {
+		if marker, _ := candidate.Metadata[taskclient.ActionMetadataKey].(string); marker != "" && marker == excluded {
+			continue
+		}
 		envelope, err := parseEnvelope(candidate.Metadata[EvidenceMetadataKey])
 		if err != nil {
 			incomplete = true
@@ -500,4 +507,40 @@ func requestHash(input CreateInput) string {
 		person = strconv.FormatInt(*input.PersonID, 10)
 	}
 	return kataevidence.Digest("msgvault.kata.create-request.v1", append([]string{input.Title, input.Brief, input.List, person}, passages...)...)
+}
+
+func createMarker(archive, key string) string {
+	return kataevidence.Digest("msgvault.kata.create-marker.v1", archive, key)
+}
+
+// LoopKey separates a promise from a question in the same message.
+func LoopKey(source string, promise bool) string {
+	if promise {
+		return "promise:" + source
+	}
+	return source
+}
+
+// Filed checks durable creation markers before the bounded citation scan.
+func (s *Service) Filed(ctx context.Context, loopKeys, citedKeys []string, promise bool) (taskclient.KataTask, bool, error) {
+	archive, err := s.archiveUID(ctx)
+	if err != nil {
+		return taskclient.KataTask{}, false, err
+	}
+	for _, key := range loopKeys {
+		issue, found, err := s.Kata.FindActionTask(ctx, s.Project, createMarker(archive, LoopKey(key, promise)))
+		if err != nil || found {
+			return issue, false, err
+		}
+	}
+	if len(citedKeys) == 0 {
+		return taskclient.KataTask{}, false, nil
+	}
+	// A filing for the other loop cites the same message by construction.
+	excluded := createMarker(archive, LoopKey(loopKeys[0], !promise))
+	matches, incomplete, err := s.citing(ctx, citedKeys, 1, excluded)
+	if len(matches) > 0 {
+		return matches[0], false, nil
+	}
+	return taskclient.KataTask{}, incomplete, err
 }

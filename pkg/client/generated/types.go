@@ -5967,6 +5967,28 @@ func (f FileGroupsHTTPResponse) Validate() error {
 	return errors
 }
 
+type FileLoopResponse struct {
+	// AlreadyFiled The issue existed before this request
+	AlreadyFiled bool `json:"already_filed"`
+
+	// CheckIncomplete msgvault couldn't check every Kata issue, so another may already cite this message
+	CheckIncomplete bool             `json:"check_incomplete"`
+	Issue           KataIssueReceipt `json:"issue"`
+}
+
+func (f FileLoopResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(f.Issue).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Issue", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type FileMetadataResponse struct {
 	ContentAvailable bool    `json:"content_available"`
 	ContentHash      *string `json:"content_hash,omitzero"`
@@ -8015,7 +8037,7 @@ type LoopCommitment struct {
 	// Direction owed_by is a promise you made; owed_to is one made to you
 	Direction LoopCommitmentDirection `json:"direction" validate:"required"`
 
-	// ID The ID to pass to the decision route, for example c12. A decision covers every promise in the message.
+	// ID The ID to pass to the decision and Kata filing routes, for example c12. A decision covers every promise in the message.
 	ID         string              `json:"id" validate:"required"`
 	MessageID  int64               `json:"message_id"`
 	Overdue    bool                `json:"overdue"`
@@ -8088,7 +8110,7 @@ func (l LoopDecisionResponse) Validate() error {
 }
 
 type LoopItem struct {
-	// AnchorMessageID The message that started the wait. Done and snooze use it as the loop ID.
+	// AnchorMessageID The message that started the wait. Done, snooze, and Kata filing use it as the loop ID.
 	AnchorMessageID int64            `json:"anchor_message_id"`
 	Channel         LoopItemChannel  `json:"channel" validate:"required"`
 	ConversationID  int64            `json:"conversation_id"`

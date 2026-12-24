@@ -253,3 +253,42 @@ Promises to you
 Showing up to 50 messages with promises. Use --limit up to 200 to see more.
 `, out.String())
 }
+
+func TestLoopsFile(t *testing.T) {
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/loops/42/kata-issue":
+			_, _ = w.Write([]byte(`{"issue":{"uid":"01ISSUE","ref":"abcd","qualified_ref":"example#abcd","project":"example","title":"Lunch","status":"open","revision":"1"},"already_filed":true,"check_incomplete":false}`))
+		case "/api/v1/loops/c99999/kata-issue":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"loop_not_found","message":"That loop is not open"}`))
+		default:
+			assert.Fail(t, "unexpected path", r.URL.Path)
+		}
+	}))
+	t.Cleanup(daemon.Close)
+	ctx := configureRemoteDaemonForTest(t, daemon.URL)
+	repeat, err := runLoops(ctx, t, "file", "42")
+	require.NoError(t, err)
+	assert.Equal(t, "example#abcd\tLunch (already filed, open)\n", repeat)
+	_, err = runLoops(ctx, t, "file", "c99999")
+	require.EqualError(t, err, "c99999 isn't an open loop.")
+}
+
+func TestLoopsFileIncompleteCheck(t *testing.T) {
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/v1/loops/c12/kata-issue", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"issue":{"uid":"01ISSUE","ref":"abcd","qualified_ref":"example#abcd","project":"example","title":"Promised Alex: I'll send it.","status":"open","revision":"1"},"already_filed":false,"check_incomplete":true}`))
+	}))
+	t.Cleanup(daemon.Close)
+	cmd := newLoopsCommand()
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"file", "c12"})
+	require.NoError(t, cmd.ExecuteContext(configureRemoteDaemonForTest(t, daemon.URL)))
+	assert.Equal(t, "example#abcd\tPromised Alex: I'll send it.\n", stdout.String())
+	assert.Equal(t, "Warning: msgvault couldn't check every Kata issue. Another may already cite this message.\n", stderr.String())
+}

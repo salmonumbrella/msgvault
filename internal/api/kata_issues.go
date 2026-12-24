@@ -2,11 +2,14 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/msgvault/internal/config"
@@ -22,6 +25,9 @@ const kataEvidencePreparePath = "/api/v1/integrations/kata/evidence/prepare"
 
 // KataIssueOperations quotes archive evidence and files it in Kata.
 type KataIssueOperations interface {
+	// Filed returns any existing issue, the first message's creation key,
+	// and whether the citation search was incomplete.
+	Filed(ctx context.Context, turn []int64, promise bool) (kataissues.Result, string, bool, error)
 	Open(ctx context.Context, query string) ([]taskclient.KataTask, bool, error)
 	Prepare(ctx context.Context, selectors []kataevidence.Selector) ([]kataevidence.Evidence, error)
 	Create(ctx context.Context, key string, input kataissues.CreateInput) (kataissues.Result, error)
@@ -33,7 +39,8 @@ type KataIssueOperations interface {
 	Context(ctx context.Context, ref string, offset int) (kataissues.Context, error)
 }
 
-// kataIssueFindLimit bounds the issues one lookup returns.
+// kataIssueFindLimit bounds citation matches. Find can also return issues
+// filed for the message's loops beyond this limit.
 const kataIssueFindLimit = 10
 
 type KataEvidencePrepareRequest struct {
@@ -325,6 +332,7 @@ func (s *Server) writeKataIssueError(w http.ResponseWriter, err error) {
 }
 
 type kataIssueStore interface {
+	MessageConversation(ctx context.Context, messageID int64) (store.MessageConversationRef, error)
 	kataevidence.SourceReader
 	KataCitationSource(ctx context.Context, messageID, attachmentID int64) ([]kataevidence.Reference, error)
 	kataevidence.DocbankBindingStore
@@ -405,20 +413,59 @@ func (b *kataIssueBackend) Context(ctx context.Context, ref string, offset int) 
 }
 
 func (b *kataIssueBackend) Find(ctx context.Context, messageID, attachmentID int64) ([]taskclient.KataTask, bool, error) {
-	refs, err := b.store.KataCitationSource(ctx, messageID, attachmentID)
-	if err != nil {
-		return nil, false, kataevidence.ArchiveError(err)
-	}
-	service, err := b.service(ctx)
+	service, keys, err := b.citationSearch(ctx, messageID, attachmentID)
 	if err != nil {
 		return nil, false, err
+	}
+	issues, incomplete, err := service.Citing(ctx, keys, kataIssueFindLimit)
+	if err != nil || attachmentID != 0 {
+		return issues, incomplete, err
+	}
+	key, err := b.loopKey(ctx, messageID)
+	if err != nil {
+		return nil, false, err
+	}
+	// A provider move can invalidate the citation without changing the archived message.
+	for _, promise := range []bool{false, true} {
+		issue, _, err := service.Filed(ctx, []string{key}, nil, promise)
+		if err != nil {
+			return nil, false, err
+		}
+		if issue.UID != "" && !slices.ContainsFunc(issues, func(i taskclient.KataTask) bool { return i.UID == issue.UID }) {
+			issues = append(issues, issue)
+		}
+	}
+	return issues, incomplete, nil
+}
+
+func (b *kataIssueBackend) loopKey(ctx context.Context, id int64) (string, error) {
+	ref, err := b.store.MessageConversation(ctx, id)
+	if err != nil {
+		return "", loopKeyError(err)
+	}
+	// SQLite can reuse a deleted row's ID.
+	return fmt.Sprintf("msgvault.loop:%d:%s", id, ref.ArchivedAt.UTC().Format(time.RFC3339Nano)), nil
+}
+
+func loopKeyError(err error) error {
+	if errors.Is(err, sql.ErrNoRows) {
+		return kataevidence.ErrUnavailable
+	}
+	return kataevidence.ArchiveError(err)
+}
+
+func (b *kataIssueBackend) citationSearch(ctx context.Context, messageID, attachmentID int64) (*kataissues.Service, []string, error) {
+	refs, err := b.store.KataCitationSource(ctx, messageID, attachmentID)
+	if err != nil {
+		return nil, nil, kataevidence.ArchiveError(err)
 	}
 	var keys []string
 	for _, ref := range refs {
 		sourceKeys := kataevidence.SourceKeys(ref)
 		keys = append(keys, sourceKeys[len(sourceKeys)-1])
 	}
-	return service.Citing(ctx, keys, kataIssueFindLimit)
+	service, err := b.service(ctx)
+	return service, keys, err
 }
 
 func (b *kataIssueBackend) Open(ctx context.Context, query string) ([]taskclient.KataTask, bool, error) {
@@ -431,4 +478,34 @@ func (b *kataIssueBackend) Open(ctx context.Context, query string) ([]taskclient
 		return client.OpenIssues(ctx, project, 25)
 	}
 	return client.SearchOpenIssues(ctx, project, query, 25)
+}
+
+func (b *kataIssueBackend) loopKeys(ctx context.Context, turn []int64) ([]string, error) {
+	keys := make([]string, len(turn))
+	for i, id := range turn {
+		key, err := b.loopKey(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		keys[i] = key
+	}
+	return keys, nil
+}
+
+// Filed checks creation markers for the whole turn, even when dedup hides
+// the requested message from citation searches.
+func (b *kataIssueBackend) Filed(ctx context.Context, turn []int64, promise bool) (kataissues.Result, string, bool, error) {
+	keys, err := b.loopKeys(ctx, turn)
+	if err != nil {
+		return kataissues.Result{}, "", false, err
+	}
+	service, citedKeys, err := b.citationSearch(ctx, turn[0], 0)
+	if errors.Is(err, kataevidence.ErrUnavailable) {
+		service, err = b.service(ctx)
+	}
+	if err != nil {
+		return kataissues.Result{}, "", false, err
+	}
+	issue, incomplete, err := service.Filed(ctx, keys, citedKeys, promise)
+	return kataissues.Result{Issue: issue, Replayed: issue.UID != ""}, kataissues.LoopKey(keys[0], promise), incomplete, err
 }

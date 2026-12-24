@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-22
+last_edited: "2026-12-24"
 title: Open loops
 description: See which conversations still wait on your reply, and which replies you are waiting on.
 ---
@@ -133,18 +133,47 @@ Decisions follow their questions when duplicates or accounts are merged. If two
 copies of a question carry different decisions, done wins over snooze, and the
 later of two snoozes wins.
 
+## File a loop in Kata
+
+To plan the work in Kata, [connect Kata](kata-issues.md#connect-kata), then pass
+a message ID or [promise](#promises) ID from `msgvault loops list`:
+
+```bash
+msgvault loops file 4521
+msgvault loops file c12
+```
+
+This files one issue that names the person and quotes the message in up to 32
+passages of up to 1,000 characters each. For promises, each passage quotes one
+promise instead. A message with both a question and a promise lists as two
+loops, and each gets its own issue. Filing leaves the loop open.
+
+If the person is already saved, the issue also appears on their
+[agenda](people.md). If you save them later, add it with
+[`msgvault person agenda link`](../cli-reference.md#person-agenda).
+
+Run the command again to see the same issue, even after the issue is closed or
+the email moves to another folder. Any question in the loop works; once the loop
+is answered, use the ID you filed it under. If an issue filed another way cites
+the message you pass, msgvault shows it instead of filing a new one. If it finds
+no match but can't
+[check every issue](kata-issues.md#find-issues-that-already-cite-a-source), it
+files the loop and warns you. After `msgvault deduplicate` hides the copy you
+filed from, filing the surviving copy can create a second issue.
+
 ## Use loops from an assistant
 
 An MCP assistant connected as the owner can call `list_open_loops`. When started
 with `--allow-loop-writes`, it can also mark loops done, snooze them, or reopen
 them, with your approval on each call. See
 [Open loops in the MCP guide](chat.md#open-loops) for the tools and their
-parameters.
+parameters, including filing a loop in Kata.
 
 ## Use loops from the HTTP API
 
-You can also list loops, mark loops done, snooze them, and reopen them through
-the HTTP API. See the [HTTP API reference](../api-server.md#open-loops) for the
+You can also list loops, mark them done, snooze them, reopen them, and file them
+in Kata through the HTTP API. See the
+[HTTP API reference](../api-server.md#open-loops) for the
 routes and the [CLI reference](../cli-reference.md#loops) for every command
 flag.
 

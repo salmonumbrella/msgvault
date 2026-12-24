@@ -20,7 +20,7 @@ type CommitmentPromise struct {
 
 // LoopCommitment is one message with open promises.
 type LoopCommitment struct {
-	ID           string              `json:"id" doc:"The ID to pass to the decision route, for example c12. A decision covers every promise in the message."`
+	ID           string              `json:"id" doc:"The ID to pass to the decision and Kata filing routes, for example c12. A decision covers every promise in the message."`
 	MessageID    int64               `json:"message_id"`
 	Direction    string              `json:"direction" enum:"owed_by,owed_to" doc:"owed_by is a promise you made; owed_to is one made to you"`
 	Counterparty LoopCounterparty    `json:"counterparty"`

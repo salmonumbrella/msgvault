@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-24"
 title: MCP Server
 description: Expose your email, chat, calendar, and meeting archive to AI assistants over MCP.
 ---
@@ -1293,6 +1293,11 @@ snooze, the exact deadline. On the daemon's built-in endpoint, start
 on `/mcp/writes`. Over HTTP, decisions also require `--http-allow-writes` and
 protocol `2026-07-28` or newer; older HTTP clients get only `list_open_loops`.
 
+To [file a loop in Kata](open-loops.md#file-a-loop-in-kata), call
+`create_kata_issue_from_loop` with `loop_id`: the item's `anchor_message_id` as
+a string, or a promise's `id` such as `c12`. It needs
+[`--allow-kata-writes`](#write-controls), not `--allow-loop-writes`.
+
 Check the list's warnings before acting:
 
 - **`coverage_incomplete`.** The daemon stopped before checking all history.
@@ -1545,7 +1550,7 @@ msgvault mcp --http 8080
 | `--allow-identity-scoring` | `false` | Expose consented manual identity scoring, which sends bounded raw identity data to the fixed provider. Each run needs client confirmation; HTTP also requires `--http-allow-writes`. |
 | `--allow-person-merges` | `false` | Expose local person merge, merge review and split tools. Each call needs client confirmation; HTTP also requires `--http-allow-writes`. |
 | `--allow-carddav-writes` | `false` | Expose CardDAV publication, sync, book-role, conflict-resolution and unpublication tools. Each write needs client confirmation; HTTP also requires `--http-allow-writes` and protocol `2026-07-28` or newer. |
-| `--allow-kata-writes` | `false` | Expose `create_kata_issue` and `link_kata_evidence`, which write quoted archive text to the configured Kata project. The flag is the consent for these writes; they ask for no per-call confirmation, so stdio clients and reviews that file several issues work. `link_kata_evidence` writes only to issues in the configured project. HTTP also requires `--http-allow-writes`. The read-only `find_kata_issues` and `get_kata_issue_context` need API schema 3.12.0 or newer. |
+| `--allow-kata-writes` | `false` | Expose `create_kata_issue`, `create_kata_issue_from_loop`, and `link_kata_evidence`, which write quoted archive text to the configured Kata project. `create_kata_issue_from_loop` requires approval on each call; HTTP clients on a protocol before `2026-07-28` don't get it but keep the other Kata tools. For the other two, the flag is the consent; they ask for no per-call confirmation, so stdio clients and reviews that file several issues work. `link_kata_evidence` writes only to issues in the configured project. HTTP also requires `--http-allow-writes`. The read-only `find_kata_issues` and `get_kata_issue_context` need API schema 3.12.0 or newer. |
 | `--allow-calendar-writes` | `false` | Expose calendar event mutation tools. HTTP also requires `--http-allow-writes`. Treat event text as untrusted input and enable this only for sessions where the user has authorized calendar writes. |
 | `--http-allow-insecure` | `false` | Allow non-loopback HTTP binding without an effective inbound key. A configured key is still enforced. Without a key, use only behind your own network or authentication layer. |
 

@@ -84,14 +84,14 @@ func commitmentVouched(m store.CommitmentMessage, r *storeReader) (bool, error) 
 
 // listCommitments returns up to one more than the limit, overdue first and
 // then oldest first. On an error it still returns those already checked.
-func (r *storeReader) listCommitments(opts Options, now time.Time) ([]Commitment, error) {
+func (r *storeReader) listCommitments(opts Options, now time.Time, ids ...int64) ([]Commitment, error) {
 	window := opts.CommitmentWindow
 	if window <= 0 {
 		window = peoplesweep.DefaultCommitmentWindow
 	}
 	today := now.Format(time.DateOnly)
 	var kept []Commitment
-	for m, err := range r.st.CommitmentMessagesContext(r.ctx, store.CommitmentQuery{Now: now, Since: now.Add(-window)}) {
+	for m, err := range r.st.CommitmentMessagesContext(r.ctx, store.CommitmentQuery{MessageIDs: ids, Now: now, Since: now.Add(-window)}) {
 		if err != nil {
 			return kept, err
 		}
@@ -265,4 +265,30 @@ func DecideCommitment(ctx context.Context, st Store, messageID int64, state stri
 		return ErrDecisionNotFound
 	}
 	return nil
+}
+
+// ParseID returns the message and whether it names a promise.
+func ParseID(value string) (int64, bool, error) {
+	if strings.HasPrefix(value, "c") {
+		id, err := ParseCommitmentID(value)
+		return id, true, err
+	}
+	id, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != value {
+		return 0, false, errors.New("loop ID must be a positive integer or a commitment ID such as c12")
+	}
+	return id, false, nil
+}
+
+// OpenCommitment applies the list's visibility rules to one message.
+func OpenCommitment(ctx context.Context, st Store, id int64, window time.Duration, now time.Time) (Commitment, error) {
+	reader := &storeReader{ctx: ctx, st: st, left: listEvidenceBudget}
+	items, err := reader.listCommitments(Options{CommitmentWindow: window}, now, id)
+	if err != nil {
+		return Commitment{}, err
+	}
+	if len(items) == 0 {
+		return Commitment{}, ErrNotOpen
+	}
+	return items[0], nil
 }
