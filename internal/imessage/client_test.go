@@ -1501,10 +1501,26 @@ func TestImportOutgoingFirstDirectChatTitle(t *testing.T) {
 	}
 }
 
+func newGroupEventFixture(t *testing.T) *evidenceFixture {
+	t.Helper()
+	path, chat := testutil.NewIMessageAttachmentChatDB(t)
+	st := testutil.NewTestStore(t)
+	src, err := st.GetOrCreateSource("apple_messages", "fixture")
+	require.NoError(t, err)
+	_, err = chat.ExecContext(t.Context(), `
+		DELETE FROM message_attachment_join;
+		DELETE FROM chat_message_join;
+		DELETE FROM chat_handle_join;
+		DELETE FROM message;
+		DELETE FROM chat;
+		ALTER TABLE message ADD COLUMN item_type INTEGER;`)
+	require.NoError(t, err)
+	return &evidenceFixture{st: st, srcID: src.ID, path: path, chat: chat}
+}
+
 func TestImportGroupEvents(t *testing.T) {
-	f := newChatFixture(t)
+	f := newGroupEventFixture(t)
 	_, err := f.chat.ExecContext(t.Context(), `
-		ALTER TABLE message ADD COLUMN item_type INTEGER;
 		ALTER TABLE message ADD COLUMN group_title TEXT;
 		INSERT INTO chat VALUES ('iMessage;+;group', 'New name', 'group');
 		INSERT INTO handle VALUES ('other@example.test');
@@ -1530,10 +1546,9 @@ func TestImportGroupEvents(t *testing.T) {
 }
 
 func TestImportGroupEventsResumed(t *testing.T) {
-	f := newChatFixture(t)
+	f := newGroupEventFixture(t)
 	ctx := t.Context()
 	_, err := f.chat.ExecContext(ctx, `
-		ALTER TABLE message ADD COLUMN item_type INTEGER;
 		INSERT INTO chat VALUES ('iMessage;+;group', 'Old name', 'group');
 		INSERT INTO chat_handle_join VALUES (1,1);
 		INSERT INTO message (guid,date,text,item_type) VALUES ('first',700000001,'Hello',0);
@@ -1571,15 +1586,11 @@ func TestImportGroupEventsResumed(t *testing.T) {
 }
 
 func TestImportGroupEventsWithContent(t *testing.T) {
-	path, chat := testutil.NewIMessageAttachmentChatDB(t)
-	st := testutil.NewTestStore(t)
-	src, err := st.GetOrCreateSource("apple_messages", "fixture")
-	require.NoError(t, err)
-	f := &evidenceFixture{st: st, srcID: src.ID, path: path, chat: chat}
-	_, err = chat.ExecContext(t.Context(), `
-		ALTER TABLE message ADD COLUMN item_type INTEGER;
-		UPDATE message SET item_type = 3, text = NULL, cache_has_attachments = 0 WHERE ROWID = 1;
+	f := newGroupEventFixture(t)
+	_, err := f.chat.ExecContext(t.Context(), `
+		INSERT INTO message_attachment_join VALUES (1,1);
 		INSERT INTO message (guid,date,item_type,text,cache_has_attachments) VALUES
+			('photo',700000000,3,NULL,0),
 			('text',700000001,2,'New name',0),
 			('flag',700000002,3,NULL,1),
 			('ordinary',700000004,0,NULL,0),
@@ -1588,8 +1599,15 @@ func TestImportGroupEventsWithContent(t *testing.T) {
 		makeAttributedBodyBlob("Welcome"))
 	require.NoError(t, err)
 	c := f.client(t)
-	assert.Equal(t, int64(7), c.CountFilteredMessages(t.Context()))
+	assert.Equal(t, int64(6), c.CountFilteredMessages(t.Context()))
 	sum := f.importChat(t, c)
-	assert.Equal(t, 7, sum.MessagesImported)
+	assert.Equal(t, 6, sum.MessagesImported)
+	assert.Zero(t, sum.EventsSkipped)
+
+	_, err = f.chat.ExecContext(t.Context(), "ALTER TABLE message_attachment_join RENAME COLUMN attachment_id TO unreadable")
+	require.NoError(t, err)
+	c = f.client(t)
+	assert.Equal(t, int64(6), c.CountFilteredMessages(t.Context()))
+	sum = f.importChat(t, c)
 	assert.Zero(t, sum.EventsSkipped)
 }

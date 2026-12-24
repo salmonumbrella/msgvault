@@ -173,16 +173,13 @@ func (c *Client) dateFilter(col string) (string, []any) {
 // emptyEventSQL keeps any possible body, including attributed text we cannot
 // decode. A group photo can have an attachment link even with a stale cache flag.
 func (c *Client) emptyEventSQL() string {
-	if !c.messageColumns["item_type"] {
+	if !c.messageColumns["item_type"] || c.attachmentQuery == "" {
 		return "0"
 	}
-	event := `COALESCE(m.item_type, 0) IN (1, 2, 3)
+	return `(COALESCE(m.item_type, 0) IN (1, 2, 3)
 		AND COALESCE(m.text, '') = '' AND COALESCE(length(m.attributedBody), 0) = 0
-		AND m.cache_has_attachments = 0`
-	if c.attachmentQuery != "" {
-		event += " AND NOT EXISTS (SELECT 1 FROM message_attachment_join j WHERE j.message_id = m.ROWID)"
-	}
-	return "(" + event + ")"
+		AND m.cache_has_attachments = 0
+		AND NOT EXISTS (SELECT 1 FROM message_attachment_join j WHERE j.message_id = m.ROWID))`
 }
 
 // CountFilteredMessages returns the total count of messages matching
