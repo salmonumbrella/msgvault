@@ -522,23 +522,26 @@ func LoopKey(source string, promise bool) string {
 }
 
 // Filed checks durable creation markers before the bounded citation scan.
-func (s *Service) Filed(ctx context.Context, keys []string, citationCount int, promise bool) (taskclient.KataTask, bool, error) {
+func (s *Service) Filed(ctx context.Context, loopKeys, citedKeys []string, promise bool) (taskclient.KataTask, bool, error) {
 	archive, err := s.archiveUID(ctx)
 	if err != nil {
 		return taskclient.KataTask{}, false, err
 	}
-	for _, key := range keys {
+	for _, key := range loopKeys {
 		issue, found, err := s.Kata.FindActionTask(ctx, s.Project, createMarker(archive, LoopKey(key, promise)))
 		if err != nil || found {
 			return issue, false, err
 		}
 	}
+	if len(citedKeys) == 0 {
+		return taskclient.KataTask{}, false, nil
+	}
 	// A filing for the other loop cites the same message by construction.
-	excluded := make(map[string]bool, citationCount)
-	for _, key := range keys[:citationCount] {
+	excluded := make(map[string]bool, len(citedKeys))
+	for _, key := range loopKeys[:len(citedKeys)] {
 		excluded[createMarker(archive, LoopKey(key, !promise))] = true
 	}
-	matches, incomplete, err := s.citing(ctx, keys[:citationCount], 1, excluded)
+	matches, incomplete, err := s.citing(ctx, citedKeys, 1, excluded)
 	if len(matches) > 0 {
 		return matches[0], false, nil
 	}

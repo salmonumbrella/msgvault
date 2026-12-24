@@ -52,15 +52,17 @@ func TestKataWriteToolsRequireOptIn(t *testing.T) {
 	assert := assert.New(t)
 	for _, optIn := range []bool{false, true} {
 		for _, writes := range []bool{false, true} {
-			listed := toolsByName(t, rawListTools(t, ServeOptions{Engine: &querytest.MockEngine{}, Kata: &fakeKataBackend{}, KataLookup: true, AllowKataWrites: optIn}, writes))
-			assert.Contains(listed, "prepare_kata_evidence")
-			assert.Contains(listed, "find_kata_issues")
-			assert.Contains(listed, "get_kata_issue_context")
-			for _, name := range []string{"create_kata_issue", "link_kata_evidence", "create_kata_issue_from_loop"} {
-				if optIn && writes {
-					assert.Contains(listed, name)
-				} else {
-					assert.NotContains(listed, name)
+			for _, legacy := range []bool{false, true} {
+				listed := toolsByName(t, rawListTools(t, ServeOptions{legacyHTTP: legacy, Engine: &querytest.MockEngine{}, Kata: &fakeKataBackend{}, KataLookup: true, AllowKataWrites: optIn}, writes))
+				assert.Contains(listed, "prepare_kata_evidence")
+				assert.Contains(listed, "find_kata_issues")
+				assert.Contains(listed, "get_kata_issue_context")
+				for _, name := range []string{"create_kata_issue", "link_kata_evidence", "create_kata_issue_from_loop"} {
+					if optIn && writes && (!legacy || name != "create_kata_issue_from_loop") {
+						assert.Contains(listed, name)
+					} else {
+						assert.NotContains(listed, name)
+					}
 				}
 			}
 		}

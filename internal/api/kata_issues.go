@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/msgvault/internal/config"
@@ -329,6 +331,7 @@ func (s *Server) writeKataIssueError(w http.ResponseWriter, err error) {
 }
 
 type kataIssueStore interface {
+	MessageConversation(ctx context.Context, messageID int64) (store.MessageConversationRef, error)
 	kataevidence.SourceReader
 	KataCitationSource(ctx context.Context, messageID, attachmentID int64) ([]kataevidence.Reference, error)
 	kataevidence.DocbankBindingStore
@@ -413,7 +416,34 @@ func (b *kataIssueBackend) Find(ctx context.Context, messageID, attachmentID int
 	if err != nil {
 		return nil, false, err
 	}
-	return service.Citing(ctx, keys, kataIssueFindLimit)
+	issues, incomplete, err := service.Citing(ctx, keys, kataIssueFindLimit)
+	if err != nil || attachmentID != 0 {
+		return issues, incomplete, err
+	}
+	key, err := b.loopKey(ctx, messageID)
+	if err != nil {
+		return nil, false, err
+	}
+	// A provider move can invalidate the citation without changing the archived message.
+	for _, promise := range []bool{false, true} {
+		issue, _, err := service.Filed(ctx, []string{key}, nil, promise)
+		if err != nil {
+			return nil, false, err
+		}
+		if issue.UID != "" && !slices.ContainsFunc(issues, func(i taskclient.KataTask) bool { return i.UID == issue.UID }) {
+			issues = append(issues, issue)
+		}
+	}
+	return issues, incomplete, nil
+}
+
+func (b *kataIssueBackend) loopKey(ctx context.Context, id int64) (string, error) {
+	ref, err := b.store.MessageConversation(ctx, id)
+	if err != nil {
+		return "", kataevidence.ArchiveError(err)
+	}
+	// SQLite can reuse a deleted row's ID.
+	return fmt.Sprintf("msgvault.loop:%d:%s", id, ref.ArchivedAt.UTC().Format(time.RFC3339Nano)), nil
 }
 
 func (b *kataIssueBackend) citationSearch(ctx context.Context, messageIDs []int64, attachmentID int64) (*kataissues.Service, []string, error) {
@@ -445,10 +475,17 @@ func (b *kataIssueBackend) Open(ctx context.Context, query string) ([]taskclient
 }
 
 func (b *kataIssueBackend) Filed(ctx context.Context, turn loops.QuestionTurn, promise bool) (kataissues.Result, string, bool, error) {
-	service, keys, err := b.citationSearch(ctx, turn.IDs, 0)
+	service, citedKeys, err := b.citationSearch(ctx, turn.IDs[:turn.CitationCount], 0)
 	if err != nil {
 		return kataissues.Result{}, "", false, err
 	}
-	issue, incomplete, err := service.Filed(ctx, keys, turn.CitationCount, promise)
+	keys := make([]string, len(turn.IDs))
+	for i, id := range turn.IDs {
+		keys[i], err = b.loopKey(ctx, id)
+		if err != nil {
+			return kataissues.Result{}, "", false, err
+		}
+	}
+	issue, incomplete, err := service.Filed(ctx, keys, citedKeys, promise)
 	return kataissues.Result{Issue: issue, Replayed: issue.UID != ""}, kataissues.LoopKey(keys[0], promise), incomplete, err
 }

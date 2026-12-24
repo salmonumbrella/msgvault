@@ -100,8 +100,14 @@ func (l *filingFixture) answer() {
 	l.f.PersistEmail(storetest.EmailSpec{Thread: "owed", From: storetest.OwnerAddress, To: []string{"alex@example.test"}, Body: "Here it is.", SentAt: time.Now().UTC()})
 }
 
+func (l *filingFixture) move(t *testing.T, id int64) {
+	t.Helper()
+	_, err := l.f.Store.DB().ExecContext(t.Context(), l.f.Store.Rebind("UPDATE messages SET source_message_id = 'moved' WHERE id = ?"), id)
+	require.NoError(t, err)
+}
+
 func TestFileLoopRepeat(t *testing.T) {
-	for _, change := range []string{"close", "answer", "done", "save", "merge"} {
+	for _, change := range []string{"close", "answer", "done", "save", "merge", "move", "reuse"} {
 		t.Run(change, func(t *testing.T) {
 			l := newFilingFixture(t)
 			var from *store.Person
@@ -111,6 +117,17 @@ func TestFileLoopRepeat(t *testing.T) {
 			first := l.file(t, l.owed, 200)
 			id := l.owed
 			switch change {
+			case "move", "reuse":
+				l.move(t, id)
+				issues, _, err := l.ops.Find(t.Context(), id, 0)
+				require.NoError(t, err)
+				if assert.Len(t, issues, 1) {
+					assert.Equal(t, first.Issue.UID, issues[0].UID)
+				}
+				if change == "reuse" {
+					_, err = l.f.Store.DB().ExecContext(t.Context(), l.f.Store.Rebind("UPDATE messages SET archived_at = ? WHERE id = ?"), time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC), id)
+					require.NoError(t, err)
+				}
 			case "close":
 				l.endpoint.CloseIssue(t, first.Issue.UID)
 			case "answer":
@@ -127,6 +144,11 @@ func TestFileLoopRepeat(t *testing.T) {
 				require.NoError(t, err)
 			}
 			repeat := l.file(t, id, 200)
+			if change == "reuse" {
+				assert.False(t, repeat.AlreadyFiled)
+				assert.NotEqual(t, first.Issue.UID, repeat.Issue.UID)
+				return
+			}
 			assert.True(t, repeat.AlreadyFiled)
 			assert.Equal(t, first.Issue.UID, repeat.Issue.UID)
 			if change == "close" {
@@ -220,6 +242,7 @@ func TestFileLoopPromise(t *testing.T) {
 			assert.False(t, question.AlreadyFiled)
 			assert.False(t, out.AlreadyFiled)
 			assert.NotEqual(t, question.Issue.UID, out.Issue.UID)
+			l.move(t, id)
 			for loop, want := range map[any]FileLoopResponse{id: question, key: out} {
 				got := l.file(t, loop, 200)
 				assert.True(t, got.AlreadyFiled)

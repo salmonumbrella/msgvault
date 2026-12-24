@@ -64,6 +64,7 @@ type catalogCapabilities struct {
 	personCards          bool
 	personTier           bool
 	kata                 bool
+	kataApproval         bool
 	kataLookup           bool
 	kataDocbank          bool
 	contactRoutes        bool
@@ -170,6 +171,7 @@ func capabilitiesFor(opts ServeOptions) catalogCapabilities {
 		personCards:          opts.PersonCardsBackend != nil && !opts.DelegatedOnly,
 		personTier:           opts.PersonTierBackend != nil,
 		kata:                 opts.Kata != nil,
+		kataApproval:         opts.Kata != nil && !opts.legacyHTTP,
 		kataLookup:           opts.Kata != nil && opts.KataLookup,
 		kataDocbank:          opts.Kata != nil && opts.KataDocbank,
 		contactRoutes:        opts.ContactRoutesBackend != nil,

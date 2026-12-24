@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"go.kenn.io/msgvault/internal/attachmentpolicy"
 )
@@ -389,6 +390,7 @@ func (s *Store) AttachmentConversationMembershipContext(ctx context.Context, mes
 // MessageConversationRef identifies the archived conversation a message belongs
 // to, including the provider-side key.
 type MessageConversationRef struct {
+	ArchivedAt           time.Time
 	ConversationID       int64
 	SourceConversationID string
 	Type                 string
@@ -400,15 +402,17 @@ type MessageConversationRef struct {
 // before policy is evaluated again.
 func (s *Store) MessageConversation(ctx context.Context, messageID int64) (MessageConversationRef, error) {
 	var ref MessageConversationRef
+	var archived nullableTimestamp
 	err := s.db.QueryRowContext(ctx, `
-		SELECT c.id, COALESCE(c.source_conversation_id, ''), COALESCE(c.conversation_type, '')
+		SELECT c.id, COALESCE(c.source_conversation_id, ''), COALESCE(c.conversation_type, ''), m.archived_at
 		FROM messages m
 		JOIN conversations c ON c.id = m.conversation_id
 		WHERE m.id = ?
-	`, messageID).Scan(&ref.ConversationID, &ref.SourceConversationID, &ref.Type)
+	`, messageID).Scan(&ref.ConversationID, &ref.SourceConversationID, &ref.Type, &archived)
 	if err != nil {
 		return MessageConversationRef{}, fmt.Errorf("conversation for message %d: %w", messageID, err)
 	}
+	ref.ArchivedAt = archived.Time
 	return ref, nil
 }
 
