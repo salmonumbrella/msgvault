@@ -58,8 +58,11 @@ func readHTMLBody(msg *pstlib.Message, hydrated string, maxBytes int64) (string,
 	}
 
 	data, err := readPropertyBytes(reader, maxBytes)
-	if err != nil || len(data) == 0 {
-		return "", err
+	if err != nil {
+		return "", fmt.Errorf("read html body: %w", err)
+	}
+	if len(data) == 0 {
+		return "", nil
 	}
 
 	return decodeHTMLBody(data, htmlCodepage(msg, data)), nil
@@ -82,11 +85,11 @@ func htmlCodepage(msg *pstlib.Message, data []byte) int32 {
 
 func readPropertyBytes(reader pstlib.PropertyReader, maxBytes int64) ([]byte, error) {
 	if reader.HeapOnNodeReader == nil {
-		return nil, errors.New("html body missing heap-on-node reader")
+		return nil, errors.New("property missing heap-on-node reader")
 	}
 	size := reader.Size()
 	if size < 0 {
-		return nil, fmt.Errorf("html body has negative size %d", size)
+		return nil, fmt.Errorf("property has negative size %d", size)
 	}
 	if size == 0 {
 		return nil, nil
@@ -96,7 +99,7 @@ func readPropertyBytes(reader pstlib.PropertyReader, maxBytes int64) ([]byte, er
 	}
 	data := make([]byte, size)
 	if _, err := reader.ReadAt(data, 0); err != nil {
-		return nil, fmt.Errorf("read html body: %w", err)
+		return nil, err
 	}
 	return data, nil
 }

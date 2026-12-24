@@ -47,11 +47,11 @@ importer preserves the PST folder structure as labels, so `Inbox/Projects`
 becomes a searchable label path. It imports email messages and skips calendar,
 contact, task, and note items automatically.
 
-An email attached to a message is saved with its own files as
-`attached-message.eml`. The same rules apply to email in folders and in
-attachments, including posts and delivery reports. If an attached item such as
-a meeting or contact can't be saved, the summary lists the message under
-"Not imported".
+The importer saves attached emails, including posts and delivery reports, as
+`attached-message.eml`. If the email fits within the size limit only without
+its files, the importer keeps the text and reports the missing files. If an
+attached item such as a meeting or contact can't be saved, the summary lists
+the message under "Not imported".
 
 ### Examples
 

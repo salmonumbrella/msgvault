@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/mooijtech/go-pst/v6/pkg/properties"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/export"
 	msgmime "go.kenn.io/msgvault/internal/mime"
 )
 
@@ -185,17 +187,20 @@ func TestCollectAttachmentsBinaryOLE(t *testing.T) {
 }
 
 // Synthetic message heap with class, flags, body and Windows-1251 code page.
-func attachedMessage(class string, body []byte, kind pstlib.PropertyType) *pstlib.Attachment {
+func attachedMessage(class string, body []byte, kind pstlib.PropertyType, flags byte) *pstlib.Attachment {
 	block := []byte{
 		0, 0, 0xec, 0xbc, 0x20, 0, 0, 0, 0, 0, 0, 0,
 		0xb5, 2, 6, 0, 0x40, 0, 0, 0,
-		0x1a, 0, 31, 0, 0x60, 0, 0, 0,
-		7, 14, 3, 0, 0, 0, 0, 0,
+		0x1a, 0, byte(kind), 0, 0x60, 0, 0, 0,
+		7, 14, 3, 0, flags, 0, 0, 0,
 		0, 16, byte(kind), 0, 0x80, 0, 0, 0,
 		0xfd, 0x3f, 3, 0, 0xe3, 4, 0, 0,
 	}
 	for _, c := range []byte(class) {
-		block = append(block, c, 0)
+		block = append(block, c)
+		if kind == pstlib.PropertyTypeString {
+			block = append(block, 0)
+		}
 	}
 	start := byte(len(block))
 	block = append(block, body...)
@@ -212,7 +217,7 @@ func attachedMessage(class string, body []byte, kind pstlib.PropertyType) *pstli
 }
 
 func TestAttachedMessageString8(t *testing.T) {
-	att := attachedMessage("IPM.Note", []byte{0xcc, 0xe8, 0xf0}, pstlib.PropertyTypeString8)
+	att := attachedMessage("IPM.Note", []byte{0xcc, 0xe8, 0xf0}, pstlib.PropertyTypeString8, 0)
 	file, err := readAttachedEmail(att, 1024, 0)
 	require.NoError(t, err)
 	parsed, err := msgmime.Parse(file.Content)
@@ -223,7 +228,7 @@ func TestAttachedMessageString8(t *testing.T) {
 func TestAttachedMessageClass(t *testing.T) {
 	for _, class := range []string{"IPM.Post", "REPORT.IPM.Note.NDR"} {
 		t.Run(class, func(t *testing.T) {
-			att := attachedMessage(class, []byte{'x', 0}, pstlib.PropertyTypeString)
+			att := attachedMessage(class, []byte{'x', 0}, pstlib.PropertyTypeString, 0)
 			_, err := readAttachedEmail(att, 1024, 0)
 			require.NoError(t, err)
 		})
@@ -231,7 +236,7 @@ func TestAttachedMessageClass(t *testing.T) {
 }
 
 func TestAttachedMessage(t *testing.T) {
-	att := attachedMessage("IPM.Note", []byte{'H', 0, 'e', 0, 'l', 0, 'l', 0, 'o', 0}, pstlib.PropertyTypeString)
+	att := attachedMessage("IPM.Note", []byte{'H', 0, 'e', 0, 'l', 0, 'l', 0, 'o', 0}, pstlib.PropertyTypeString, 0)
 	get := func(int) (*pstlib.Attachment, error) { return att, nil }
 	files, err := collectAttachments(1, get, 1024, 0)
 	require.NoError(t, err)
@@ -255,4 +260,66 @@ func TestAttachedMessage(t *testing.T) {
 	files, err = collectAttachments(1, get, 0, 0)
 	require.ErrorIs(t, err, pstlib.ErrLocalDescriptorNotFound)
 	assert.Empty(t, files)
+}
+
+func TestAttachedMessageString8Contact(t *testing.T) {
+	att := attachedMessage("IPM.Contact", []byte("contact"), pstlib.PropertyTypeString8, 0)
+	_, err := readAttachedEmail(att, 1024, 0)
+	require.ErrorIs(t, err, ErrNotEmail)
+}
+
+func TestAttachedMessageMixedFailure(t *testing.T) {
+	// The flags indicate attachments, but the attachment table is missing.
+	att := attachedMessage("IPM.Note", []byte{'x', 0}, pstlib.PropertyTypeString, 0x10)
+	_, err := readAttachedEmail(att, 32, 0)
+	require.ErrorIs(t, err, ErrAttachmentsOverLimit)
+	require.ErrorContains(t, err, "get attachment count")
+}
+
+func TestAttachedMessageWithFiles(t *testing.T) {
+	f, err := Open(filepath.Join("testdata", "support.pst"))
+	require.NoError(t, err)
+	defer func() { _ = f.Close() }()
+	// Point the embedded reference at the fixture message with two files.
+	node, err := f.pstFile.GetNodeBTreeNode(2097540)
+	require.NoError(t, err)
+	// support.pst uses permuted bytes. This decodes to node 0x124 and size zero.
+	att := attachmentWithData(5, pstlib.PropertyTypeObject, []byte{219, 54, 65, 65, 65, 65, 65, 65})
+	att.PropertyContext.File = f.pstFile
+	att.LocalDescriptors = []pstlib.LocalDescriptor{{Identifier: 0x124, DataIdentifier: node.DataIdentifier, LocalDescriptorsIdentifier: node.LocalDescriptorsIdentifier}}
+	email, err := readAttachedEmail(att, 0, 0)
+	require.NoError(t, err)
+	raw, err := BuildRFC5322(&MessageEntry{BodyText: "Forward"}, []AttachmentEntry{email})
+	require.NoError(t, err)
+	outer, err := msgmime.Parse(raw)
+	require.NoError(t, err)
+	require.Len(t, outer.Attachments, 1)
+	dir := t.TempDir()
+	path, err := export.StoreAttachmentFile(dir, &outer.Attachments[0])
+	require.NoError(t, err)
+	stored, err := os.ReadFile(filepath.Join(dir, path))
+	require.NoError(t, err)
+	inner, err := msgmime.Parse(stored)
+	require.NoError(t, err)
+	require.Len(t, inner.Attachments, 2)
+	original, err := f.pstFile.GetMessage(2097540)
+	require.NoError(t, err)
+	files, err := ReadAttachments(original, 0)
+	require.NoError(t, err)
+	require.Len(t, files, 2)
+	for i, file := range files {
+		assert.Equal(t, file.Filename, inner.Attachments[i].Filename)
+		assert.Equal(t, file.Content, inner.Attachments[i].Content)
+	}
+
+	t.Run("keep text when encoded files exceed limit", func(t *testing.T) {
+		partial, err := readAttachedEmail(att, int64(len(stored)-1), 0)
+		require.ErrorIs(t, err, ErrAttachmentsOverLimit)
+		require.NotEmpty(t, partial.Content)
+		parsed, err := msgmime.Parse(partial.Content)
+		require.NoError(t, err)
+		assert.Empty(t, parsed.Attachments)
+		require.NotEmpty(t, inner.BodyText)
+		assert.Equal(t, inner.BodyText, parsed.BodyText)
+	})
 }

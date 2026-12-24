@@ -64,9 +64,20 @@ func embeddedMessage(att *pstlib.Attachment) (*pstlib.Message, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read String8 property %x: %w", prop.ID, err)
 		}
+		value := decodeHTMLBody(data, cp)
+		if prop.ID == 0x001a { // PidTagMessageClass
+			// GetMessage defaults to email for String8. Match its non-mail classes.
+			switch value {
+			case "IPM.Appointment", "IPM.Schedule.Meeting", "IPM.Schedule.Meeting.Request",
+				"IPM.OLE.CLASS.{00061055-0000-0000-C000-000000000046}", "IPM.Contact", "IPM.AbchPerson",
+				"IPM.Task", "IPM.Activity", "IPM.Post.Rss", "IPM.DistList":
+				return nil, ErrNotEmail
+			}
+			continue
+		}
 		field := msgp.AppendMapHeader(nil, 1)
 		field = msgp.AppendString(field, fmt.Sprintf("%d%d", prop.ID, pstlib.PropertyTypeString))
-		field = msgp.AppendString(field, decodeHTMLBody(data, cp))
+		field = msgp.AppendString(field, value)
 		if _, err := props.UnmarshalMsg(field); err != nil {
 			return nil, fmt.Errorf("decode String8 property %x: %w", prop.ID, err)
 		}
@@ -92,11 +103,16 @@ func readAttachedEmail(att *pstlib.Attachment, maxBytes int64, depth int) (Attac
 	}
 	files, readErr := readAttachments(msg, maxBytes, depth+1)
 	raw, err := BuildRFC5322(entry, files)
+	if err == nil && len(files) > 0 && maxBytes > 0 && int64(len(raw)) > maxBytes {
+		// MIME encoding can push the files over budget. Keep the message text.
+		readErr = errors.Join(readErr, ErrAttachmentsOverLimit)
+		raw, err = BuildRFC5322(entry, nil)
+	}
 	if err != nil {
 		return AttachmentEntry{}, err
 	}
 	if maxBytes > 0 && int64(len(raw)) > maxBytes {
-		return AttachmentEntry{}, ErrAttachmentsOverLimit
+		return AttachmentEntry{}, errors.Join(readErr, ErrAttachmentsOverLimit)
 	}
 	return AttachmentEntry{
 		Filename: "attached-message.eml",
