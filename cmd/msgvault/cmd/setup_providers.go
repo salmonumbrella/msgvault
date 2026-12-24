@@ -45,6 +45,8 @@ const (
 	gateOpenRouter = "openrouter"
 	gateVenice     = "venice"
 
+	setupBuiltinVisualProvider = "builtin"
+
 	ollamaProbeTimeout = 2 * time.Second
 	ollamaProbeMaxBody = 1 << 20
 
@@ -294,7 +296,7 @@ func detectSetupProviders(ctx context.Context, loaded *config.Config, deps setup
 		if err := env.googleCredentialError(); err != nil {
 			detection.visualUnavailable = "Google Application Default Credentials are unavailable"
 		}
-	} else if multimodal.Provider != "builtin" {
+	} else if multimodal.Provider != setupBuiltinVisualProvider {
 		credentials, _ := providercredentials.Read(loaded.TokensDir())
 		credential, _, err := credentials.Resolve(providercredentials.VectorMultimodalID, multimodal.Endpoint, multimodal.APIKeyEnv, deps.lookupEnv)
 		if err != nil {
@@ -431,7 +433,7 @@ func (p *setupProvidersPlan) declineGate(gate string) {
 // proposed again, and subsequent disclosures must describe the reduced plan.
 func (p *setupProvidersPlan) refreshDependencies(loaded *config.Config, detection setupDetection, options setupProvidersOptions, now time.Time) {
 	for i, lane := range p.Lanes {
-		if lane.Lane == laneVisualSearch && lane.Provider == "builtin" && loaded.Vector.Multimodal.Provider != "builtin" {
+		if lane.Lane == laneVisualSearch && lane.Provider == setupBuiltinVisualProvider && loaded.Vector.Multimodal.Provider != setupBuiltinVisualProvider {
 			p.Lanes[i] = planVisualSearch(loaded, detection, p.laneOn(laneTextSearch))
 		}
 		if lane.Action != planActionEnable && lane.Action != planActionOnboard {
@@ -754,7 +756,7 @@ func planVisualSearch(loaded *config.Config, detection setupDetection, textOn bo
 	lane := setupLanePlan{Lane: laneVisualSearch, Label: "Visual attachment search", Provider: loaded.Vector.Multimodal.Provider, Model: loaded.Vector.Multimodal.Model}
 	disabled := !loaded.Vector.Multimodal.Enabled && detection.configKeys.IsDefined(tomlTableVector, "multimodal", "enabled")
 	switch {
-	case loaded.Vector.Multimodal.Provider == "builtin":
+	case loaded.Vector.Multimodal.Provider == setupBuiltinVisualProvider:
 		return builtinVisualPlan(lane, disabled)
 	case loaded.Vector.Multimodal.UsesKit():
 		switch {
@@ -822,7 +824,7 @@ func planVisualSearch(loaded *config.Config, detection setupDetection, textOn bo
 }
 
 func builtinVisualPlan(lane setupLanePlan, disabled bool) setupLanePlan {
-	lane.Action, lane.Provider, lane.Model = planActionKeep, "builtin", vector.BuiltinVisualModel
+	lane.Action, lane.Provider, lane.Model = planActionKeep, setupBuiltinVisualProvider, vector.BuiltinVisualModel
 	lane.Reason = `runs on this computer; set vector.multimodal.provider = "voyage" to use Voyage`
 	if disabled {
 		lane.Reason = "turned off by enabled = false under [vector.multimodal]"
@@ -1387,7 +1389,7 @@ func writeSetupProvidersResult(
 			if status.Lane != lane.Lane {
 				continue
 			}
-			if options.dryRun && lane.Lane == laneVisualSearch && lane.Provider == "builtin" && status.Provider != "builtin" {
+			if options.dryRun && lane.Lane == laneVisualSearch && lane.Provider == setupBuiltinVisualProvider && status.Provider != setupBuiltinVisualProvider {
 				status.Provider, status.Model = lane.Provider, lane.Model
 				status.State, status.Reason, status.Next = laneStateOff, lane.Reason, nil
 			}
