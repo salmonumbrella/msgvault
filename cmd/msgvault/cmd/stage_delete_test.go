@@ -5,7 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -89,7 +89,7 @@ func TestStageDeleteWithoutCache(t *testing.T) {
 	cfg := &config.Config{HomeDir: t.TempDir()}
 	cfg.Data.DataDir = cfg.HomeDir
 	cfg.Analytics.Engine = "sql"
-	logger := slog.New(slog.DiscardHandler)
+	logger := testDiscardLogger()
 	server := api.NewServerWithOptions(api.ServerOptions{
 		Config: cfg, Store: &storeAPIAdapter{store: st, config: cfg, logger: logger},
 		Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), AnalyticsMode: mode, Logger: logger,
@@ -116,6 +116,11 @@ func TestStageDeleteWithoutCache(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond)
 	require.ErrorContains(t, err, "nothing the search matched can be deleted")
 	assert.Contains(t, out, "1 matching item(s); 0 message(s) can be staged; 1 item(s) will be skipped")
+	for _, args := range [][]string{{"from:absent@example.com"}, {"--source-id", "999999"}} {
+		_, err = run(args...)
+		require.EqualError(t, err, "API error (400): No messages matched the reviewed selection")
+		assert.Equal(t, 3, ExitCode(err))
+	}
 	out, err = run("--dry-run")
 	require.NoError(t, err)
 	assert.Contains(t, out, "Dry run: 1 message(s)")
@@ -127,25 +132,33 @@ func TestStageDeleteWithoutCache(t *testing.T) {
 }
 
 func TestStageDeleteSearchPages(t *testing.T) {
-	for _, tc := range []struct{ state, want string }{
-		{"checking", "being verified"},
-		{"building", "being rebuilt"},
-		{"", "once per source with --source-id"},
+	for _, tc := range []struct {
+		name, query, state string
+		more               bool
+		want               string
+	}{
+		{"checking", "newsletter", "checking", false, "being verified"},
+		{"unverified", "newsletter", "unverified", false, "being verified"},
+		{"building", "newsletter", "building", false, "being rebuilt"},
+		{"cold", "newsletter include:cold", "", false, "include:cold is for lexical search only; remove it before selecting deletion targets"},
+		{"partial", "newsletter", "", true, "narrow the query"},
+		{"multiple sources", "newsletter", "", false, "once per source with --source-id"},
 	} {
-		t.Run(tc.want, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
+			searches := 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/v1/health":
 					writeStageDeleteJSON(t, w, http.StatusOK, map[string]any{"status": "ok", "analytics_engine": "postgres"})
 				case "/api/v1/cli/search":
 					assert.Equal(t, "newsletter", r.URL.Query().Get("q"))
-					assert.Equal(t, "500", r.URL.Query().Get("limit"))
-					if r.URL.Query().Get("offset") == "" {
-						writeStageDeleteJSON(t, w, http.StatusOK, map[string]any{"has_more": true, "results": []query.MessageSummary{{ID: 1, SourceID: 42}}})
-						return
-					}
-					assert.Equal(t, "1", r.URL.Query().Get("offset"))
-					writeStageDeleteJSON(t, w, http.StatusOK, map[string]any{"index_state": tc.state, "results": []query.MessageSummary{{ID: 2, SourceID: 43}}})
+					searches++
+					assert.Equal(t, strconv.Itoa(math.MaxInt32-1), r.URL.Query().Get("limit"))
+					assert.False(t, r.URL.Query().Has("offset"))
+					writeStageDeleteJSON(t, w, http.StatusOK, map[string]any{
+						"index_state": tc.state, "has_more": tc.more,
+						"results": []query.MessageSummary{{ID: 1, SourceID: 42}, {ID: 2, SourceID: 43}},
+					})
 				case "/api/v1/deletions":
 					assert.Empty(t, tc.state)
 					var body generated.StageDeletionBody
@@ -160,8 +173,13 @@ func TestStageDeleteSearchPages(t *testing.T) {
 			ctx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: srv.URL, AllowInsecure: true}})
 			cmd := newStageDeleteCommand()
 			cmd.SilenceUsage, cmd.SilenceErrors = true, true
-			cmd.SetArgs([]string{"newsletter"})
+			cmd.SetArgs([]string{tc.query})
 			require.ErrorContains(t, cmd.ExecuteContext(ctx), tc.want)
+			if tc.name == "cold" {
+				assert.Zero(t, searches)
+			} else {
+				assert.Equal(t, 1, searches)
+			}
 		})
 	}
 }

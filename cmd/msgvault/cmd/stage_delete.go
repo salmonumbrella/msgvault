@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -176,12 +178,12 @@ func checkStageDeleteIndex(state string) error {
 		return errors.New("the full-text search index is being rebuilt in the background, " +
 			"so staging from search criteria could miss matching messages; " +
 			"retry when the rebuild finishes")
-	case "checking":
+	case "":
+		return nil
+	default:
 		return errors.New("full-text search index completeness is still being verified, " +
 			"so staging from search criteria could miss matching messages; retry shortly")
 	}
-
-	return nil
 }
 
 func writeStageDeletePreflight(w io.Writer, matched, deletable int64) error {
@@ -196,45 +198,51 @@ func writeStageDeletePreflight(w io.Writer, matched, deletable int64) error {
 	return nil
 }
 
-// SQL-only daemons have no Explore snapshot. Collect every page before
-// submitting one batch so the daemon checks eligibility and source ownership
-// across the whole selection.
+// SQL-only daemons have no Explore snapshot. Select in one query so
+// concurrent changes cannot shift matches across page boundaries.
 func stageDeleteSearchIDs(cmd *cobra.Command, store *daemonclient.Client, queryText string, sourceID int64) error {
-	req := daemonclient.CLISearchRequest{Query: queryText, Limit: 500} // remote search limit
-	var ids []int64
-	seen := make(map[int64]bool)
-	for {
-		page, err := store.GetCLISearch(cmd.Context(), req)
-		if err != nil {
-			return fmt.Errorf("search: %w", err)
-		}
-		if err := checkStageDeleteIndex(page.IndexState); err != nil {
-			return err
-		}
-		for _, msg := range page.Results {
-			if msg.ID <= 0 || seen[msg.ID] || (sourceID != 0 && msg.SourceID == 0) {
-				return errors.New("incomplete or inconsistent search results; retry staging")
-			}
-			seen[msg.ID] = true
-			if sourceID == 0 || msg.SourceID == sourceID {
-				ids = append(ids, msg.ID)
-			}
-		}
-		if !page.HasMore {
-			break
-		}
-		if len(page.Results) == 0 {
-			return errors.New("search returned an empty page with more matches; retry staging")
-		}
-		req.Offset += len(page.Results)
+	if search.ParseOR(queryText).IncludeCold {
+		return usageErr(cmd, errors.New("include:cold is for lexical search only; remove it before selecting deletion targets"))
 	}
-	if len(ids) == 0 {
-		return errors.New("stage deletion: No messages matched the reviewed selection")
+	page, err := store.GetCLISearch(cmd.Context(), daemonclient.CLISearchRequest{
+		Query: queryText, SourceID: sourceID,
+		Limit: math.MaxInt32 - 1, // The handler asks for one extra row to detect truncation.
+	})
+	if err != nil {
+		// An unknown source is an empty selection in Explore.
+		if apiErr, ok := errors.AsType[*daemonclient.APIError](err); sourceID != 0 && ok && apiErr.Code == "invalid_scope" {
+			return stageDeleteNoMatches()
+		}
+		return fmt.Errorf("search: %w", err)
+	}
+	if err := checkStageDeleteIndex(page.IndexState); err != nil {
+		return err
+	}
+	if page.HasMore {
+		return errors.New("search returned only part of the selection; narrow the query before staging")
+	}
+	if len(page.Results) == 0 {
+		return stageDeleteNoMatches()
+	}
+	ids := make([]int64, len(page.Results))
+	for i, msg := range page.Results {
+		if msg.ID <= 0 {
+			return errors.New("incomplete or inconsistent search results; retry staging")
+		}
+		ids[i] = msg.ID
 	}
 	description := "staged from CLI search"
 	return submitStageDelete(cmd, store, &generated.StageDeletionBody{
 		Description: &description, DryRun: &stageDeleteDryRun, MessageIds: ids,
 	}, int64(len(ids)))
+}
+
+func stageDeleteNoMatches() error {
+	return &daemonclient.APIError{
+		Status:  http.StatusBadRequest,
+		Code:    "no_messages_matched",
+		Message: "No messages matched the reviewed selection",
+	}
 }
 
 func runStageDeleteFromIDs(cmd *cobra.Command) error {
