@@ -33,8 +33,9 @@ func TestImportCallsExporter(t *testing.T) {
 	assert.Equal(t, "discord_call", first.MessageType)
 	assert.True(t, first.SourceIsFromMe.Bool)
 	assert.False(t, stored["334"].SourceIsFromMe.Bool)
-	assert.Equal(t, []byte(exportedCall), first.Raw)
-	assert.Equal(t, []byte(unknown), stored["334"].Raw)
+	for id, raw := range map[string]string{"333": exportedCall, "334": unknown} {
+		assert.Equal(t, []byte(raw), stored[id].Raw, id)
+	}
 	assert.Equal(t, "2026-01-01T00:00:00Z", first.SentAt.Time.UTC().Format(time.RFC3339))
 	body, err := st.GetMessageBodyText(ctx, first.ID)
 	require.NoError(t, err)
