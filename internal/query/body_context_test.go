@@ -3,7 +3,6 @@ package query
 import (
 	"context"
 	"database/sql"
-	"strings"
 	"testing"
 
 	"go.kenn.io/msgvault/internal/sqliteutil"
@@ -21,24 +20,6 @@ func TestParseMarkedBodyContextHonorsCancellation(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
-func TestBodyContextGuardRejectsArtificialTokenBoundary(t *testing.T) {
-	t.Parallel()
-	body := strings.Repeat("x", messageBodyContextChunkCoreBytes+100)
-	chunks := makeBodyContextChunks(1, body, 1)
-	require.GreaterOrEqual(t, len(chunks), 2)
-
-	second := chunks[1]
-	state := bodyContextSourceState{}
-	assert.False(t, bodyContextSpanIsSafe(second, bodyContextSpan{
-		start: 0,
-		end:   10,
-	}, state), "a token cut at the left guard cannot become a context match")
-	assert.True(t, bodyContextSpanIsSafe(second, bodyContextSpan{
-		start: second.coreStart - second.start,
-		end:   second.coreStart - second.start + 10,
-	}, state), "an interior match owned by the core is safe")
-}
-
 func TestValidBodyContextPrefixIsRuneSafe(t *testing.T) {
 	t.Parallel()
 	prefix, truncated, err := validBodyContextPrefix([]byte("abcéz"), 4)
@@ -47,7 +28,7 @@ func TestValidBodyContextPrefixIsRuneSafe(t *testing.T) {
 	assert.True(t, truncated)
 }
 
-func TestScanRawBodyContextsOrdersMatches(t *testing.T) {
+func TestScanBodyContextsOrdersMatches(t *testing.T) {
 	t.Parallel()
 	if !sqliteutil.Available {
 		t.Skip("SQLite driver unavailable")
@@ -55,10 +36,15 @@ func TestScanRawBodyContextsOrdersMatches(t *testing.T) {
 	db, err := sql.Open(sqliteutil.DriverName(), ":memory:")
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	rows, err := db.QueryContext(t.Context(), "VALUES (2,0,1,'d'), (1,1,1,'c'), (1,0,2,'b'), (1,0,1,'a')")
+	rows, err := db.QueryContext(t.Context(), "VALUES (2,0,'[b]'), (1,1,'[a]'), (1,0,'[a]')")
 	require.NoError(t, err)
 	defer func() { _ = rows.Close() }()
-	raw, err := scanRawBodyContexts(rows)
+	parsed, err := NewSQLiteEngine(db).scanBodyContexts(t.Context(), rows,
+		map[int64]string{1: "a", 2: "b"}, bodyContextMarkers{start: "[", end: "]"})
 	require.NoError(t, err)
-	assert.Equal(t, []rawBodyContext{{1, 0, 1, "a"}, {1, 0, 2, "b"}, {1, 1, 1, "c"}, {2, 0, 1, "d"}}, raw)
+	assert.Equal(t, []parsedBodyContext{
+		{messageID: 1, group: 0, plain: "a", spans: []bodyContextSpan{{0, 1}}},
+		{messageID: 1, group: 1, plain: "a", spans: []bodyContextSpan{{0, 1}}},
+		{messageID: 2, group: 0, plain: "b", spans: []bodyContextSpan{{0, 1}}},
+	}, parsed)
 }

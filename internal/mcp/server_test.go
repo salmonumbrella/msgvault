@@ -845,17 +845,17 @@ func TestSearchMessageBodies_RealEngineFTSNormalizedContext(t *testing.T) {
 		secondContext string
 	}{
 		{
-			name:        "phrase extends beyond previous chunk guard",
+			name:        "second phrase spans long whitespace",
 			query:       `"alpha beta"`,
-			body:        "alpha beta " + strings.Repeat("pad ", 1010) + "alpha" + strings.Repeat(" ", 2200) + "beta",
+			body:        "alpha beta " + strings.Repeat("1", 989) + " alpha" + strings.Repeat(" ", 6000) + "beta",
 			wantContext: "alpha beta",
 			truncated:   true,
 		},
 		{
-			name:         "oversized word starts near chunk edge",
-			query:        "needle",
-			body:         "needle " + strings.Repeat("pad ", 1000) + "needle" + strings.Repeat("x", 3000),
-			wantContext:  "needle",
+			name:         "single phrase at marker limit",
+			query:        `"a b"`,
+			body:         "a b " + strings.Repeat("a ", 2046),
+			wantContext:  "a b",
 			postgresOnly: true,
 		},
 		{
@@ -879,13 +879,6 @@ func TestSearchMessageBodies_RealEngineFTSNormalizedContext(t *testing.T) {
 			truncated:   true,
 		},
 		{
-			name:        "cut match in later core",
-			query:       "needle",
-			body:        "needle " + strings.Repeat(" ", 8180) + "needle" + strings.Repeat("x", 1200),
-			wantContext: "needle",
-			truncated:   true,
-		},
-		{
 			name:        "legacy NULs around match",
 			query:       "needle",
 			body:        "before\x00 needle after\x00 tail",
@@ -900,15 +893,15 @@ func TestSearchMessageBodies_RealEngineFTSNormalizedContext(t *testing.T) {
 			postgresOnly: true,
 		},
 		{
-			name:        "one match across multiple chunks",
+			name:        "one match late in a long body",
 			query:       "needle",
 			body:        strings.Repeat("padding ", 750) + "needle",
 			wantContext: "needle",
 		},
 		{
-			name:        "one excerpt covers matches on both sides of a chunk boundary",
+			name:        "one excerpt covers both matches",
 			query:       "needle",
-			body:        strings.Repeat("padding ", 511) + "needle  needle",
+			body:        "needle  needle",
 			wantContext: "needle  needle",
 		},
 		{
@@ -1235,7 +1228,7 @@ func TestSearchMessageBodies_SQLiteOversizedLexemeDoesNotEscapeContextBudget(t *
 	require.Len(response.Data, 1, "body hit")
 	assert.True(response.Data[0].MatchesTruncated)
 	assert.Empty(response.Data[0].Matches,
-		"a token cut by every bounded chunk must be omitted, not materialized whole")
+		"a token beyond the scan budget must be omitted, not materialized whole")
 }
 
 func TestSearchMessageBodies_DenseNativeMarkersStayBounded(t *testing.T) {

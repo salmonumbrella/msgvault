@@ -28,8 +28,6 @@ const (
 	// allowance by the HTTP result limit would otherwise make one request do
 	// hundreds of megabytes of tokenization work.
 	messageBodyContextRequestScanBytes = 1 * 1024 * 1024
-	messageBodyContextChunkCoreBytes   = 4 * 1024
-	messageBodyContextChunkGuardBytes  = 2 * 1024
 	// PostgreSQL's indexed body input is byte-capped at 700 kB on the
 	// incremental path. Keeping the canonical probe at or below that bound
 	// avoids creating a tsvector larger than the one that produced the hit.
@@ -56,27 +54,9 @@ type bodyContextSourceState struct {
 	scanTruncated bool
 }
 
-type bodyContextChunk struct {
-	id        int
-	messageID int64
-	body      string
-	start     int
-	end       int
-	coreStart int
-	coreEnd   int
-}
-
-type rawBodyContext struct {
-	messageID int64
-	group     int
-	chunkID   int
-	marked    string
-}
-
 type parsedBodyContext struct {
 	messageID int64
 	group     int
-	chunkID   int
 	plain     string
 	spans     []bodyContextSpan
 	truncated bool
@@ -210,7 +190,7 @@ func sqliteSearchableBodyContextTerms(ctx context.Context, terms []string) ([]st
 }
 
 // attachMessageBodySearchContexts extracts contexts in a bounded number of
-// set-based operations. Each backend searches bounded, overlapping chunks
+// set-based operations. Each backend searches each bounded body prefix
 // with its native FTS implementation, so context matching cannot drift from
 // SQLite unicode61 or PostgreSQL's simple text-search configuration.
 func (e *SQLiteEngine) attachMessageBodySearchContexts(
@@ -245,7 +225,7 @@ func (e *SQLiteEngine) attachMessageBodySearchContexts(
 	if e.dialect.messageBodyContextBackend() == messageBodyContextPostgreSQL {
 		perBodyScanBytes = min(perBodyScanBytes, messageBodyContextPostgresScanBytes)
 	}
-	states, chunks, bodies, err := e.loadBodyContextChunks(ctx, ids, perBodyScanBytes)
+	states, bodies, err := e.loadBodyContextPrefixes(ctx, ids, perBodyScanBytes)
 	if err != nil {
 		return err
 	}
@@ -272,17 +252,12 @@ func (e *SQLiteEngine) attachMessageBodySearchContexts(
 			}
 		}
 	}
-	chunksByID := make(map[int]bodyContextChunk, len(chunks))
-	for _, chunk := range chunks {
-		chunksByID[chunk.id] = chunk
-	}
-
-	var raw []rawBodyContext
+	var parsed []parsedBodyContext
 	switch e.dialect.messageBodyContextBackend() {
 	case messageBodyContextSQLite:
-		raw, err = e.sqliteBodyContexts(ctx, chunks, searchableTerms, markers)
+		parsed, err = e.sqliteBodyContexts(ctx, bodies, searchableTerms, markers)
 	case messageBodyContextPostgreSQL:
-		raw, err = e.postgresBodyContexts(ctx, chunks, searchableTerms, markers)
+		parsed, err = e.postgresBodyContexts(ctx, bodies, searchableTerms, markers)
 	default:
 		return errors.New("message body context is unavailable for this query dialect")
 	}
@@ -290,51 +265,17 @@ func (e *SQLiteEngine) attachMessageBodySearchContexts(
 		return err
 	}
 
-	parsed := make([]parsedBodyContext, 0, len(raw))
-	for _, item := range raw {
-		plain, spans, truncated, parseErr := parseMarkedBodyContext(
-			ctx, item.marked, markers,
-		)
-		if parseErr != nil {
-			return fmt.Errorf("parse message %d body context: %w", item.messageID, parseErr)
-		}
-		chunk, ok := chunksByID[item.chunkID]
-		if !ok {
-			return fmt.Errorf("message %d body context references an unknown chunk", item.messageID)
-		}
-		searchChunk := chunk
-		var offsets []int
-		if e.dialect.messageBodyContextBackend() == messageBodyContextPostgreSQL {
-			searchChunk.body, offsets = sqldialect.FoldFTSText(chunk.body)
-		}
-		if plain != searchChunk.body {
-			return fmt.Errorf("message %d backend-native body context does not align with its source chunk", item.messageID)
-		}
-		if offsets != nil {
-			for i := range spans {
-				spans[i].start = offsets[spans[i].start]
-				spans[i].end = offsets[spans[i].end]
-			}
-		}
-		parsed = append(parsed, parsedBodyContext{
-			messageID: item.messageID,
-			group:     item.group,
-			chunkID:   item.chunkID,
-			plain:     chunk.body,
-			spans:     spans,
-			truncated: truncated,
-		})
-	}
-
 	remaining := messageBodyContextMaxCandidateBytes
 	for i := range parsed {
 		item := &parsed[i]
-		chunk := chunksByID[item.chunkID]
-		state := states[item.messageID]
 		if e.dialect.messageBodyContextBackend() == messageBodyContextPostgreSQL {
-			item.validatePostgresBodyContextCandidates(searchableTerms[item.group], chunk, state, &remaining)
-		} else {
-			item.keepSafeMatches(chunk, state)
+			item.validatePostgresBodyContextCandidates(searchableTerms[item.group], &remaining)
+		}
+		// A token cut by the scan budget may be an artificial match.
+		if states[item.messageID].scanTruncated {
+			for len(item.spans) > 0 && item.spans[len(item.spans)-1].end == len(item.plain) {
+				item.spans = item.spans[:len(item.spans)-1]
+			}
 		}
 	}
 
@@ -355,14 +296,6 @@ func (e *SQLiteEngine) attachMessageBodySearchContexts(
 		acc.truncated = acc.truncated || item.truncated
 		spans := item.spans
 		if len(spans) == 0 {
-			continue
-		}
-		offset := chunksByID[item.chunkID].start
-		for j := range spans {
-			spans[j].start += offset
-			spans[j].end += offset
-		}
-		if _, represented := acc.groups[item.group]; represented {
 			continue
 		}
 		if item.group >= MessageBodyContextMaxSnippets {
@@ -424,11 +357,11 @@ func bodyContextIDPlaceholders(ids []int64) (string, []any) {
 	return strings.Join(placeholders, ", "), args
 }
 
-func (e *SQLiteEngine) loadBodyContextChunks(
+func (e *SQLiteEngine) loadBodyContextPrefixes(
 	ctx context.Context,
 	ids []int64,
 	scanBytes int,
-) (map[int64]bodyContextSourceState, []bodyContextChunk, map[int64]string, error) {
+) (map[int64]bodyContextSourceState, map[int64]string, error) {
 	idPlaceholders, idArgs := bodyContextIDPlaceholders(ids)
 	var args []any
 	var querySQL string
@@ -467,40 +400,37 @@ func (e *SQLiteEngine) loadBodyContextChunks(
 			ORDER BY mb.message_id
 		`, idPlaceholders)
 	default:
-		return nil, nil, nil, errors.New("message body context is unavailable for this query dialect")
+		return nil, nil, errors.New("message body context is unavailable for this query dialect")
 	}
 	rows, err := e.queryContext(ctx, querySQL, args...)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("load bounded message body prefixes: %w", err)
+		return nil, nil, fmt.Errorf("load bounded message body prefixes: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
 	states := make(map[int64]bodyContextSourceState, len(ids))
 	bodies := make(map[int64]string, len(ids))
-	chunks := make([]bodyContextChunk, 0)
 	for rows.Next() {
 		var messageID int64
 		var raw []byte
 		var sourceTruncated bool
 		if err := rows.Scan(&messageID, &raw, &sourceTruncated); err != nil {
-			return nil, nil, nil, fmt.Errorf("scan bounded message body prefix: %w", err)
+			return nil, nil, fmt.Errorf("scan bounded message body prefix: %w", err)
 		}
 		prefix, prefixTruncated, err := validBodyContextPrefix(raw, scanBytes)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("message %d body context: %w", messageID, err)
+			return nil, nil, fmt.Errorf("message %d body context: %w", messageID, err)
 		}
 		prefix = textutil.ReplaceNUL(prefix)
 		bodies[messageID] = prefix
-		messageChunks := makeBodyContextChunks(messageID, prefix, len(chunks)+1)
 		states[messageID] = bodyContextSourceState{
 			scanTruncated: sourceTruncated || prefixTruncated,
 		}
-		chunks = append(chunks, messageChunks...)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, nil, fmt.Errorf("iterate bounded message body prefixes: %w", err)
+		return nil, nil, fmt.Errorf("iterate bounded message body prefixes: %w", err)
 	}
-	return states, chunks, bodies, nil
+	return states, bodies, nil
 }
 
 func validBodyContextPrefix(raw []byte, scanBytes int) (string, bool, error) {
@@ -615,92 +545,13 @@ func scanCanonicalBodyContextMatches(rows *sql.Rows) (map[bodyContextGroupKey]st
 	return matches, nil
 }
 
-func makeBodyContextChunks(messageID int64, body string, firstID int) []bodyContextChunk {
-	chunks := make([]bodyContextChunk, 0, 1+len(body)/messageBodyContextChunkCoreBytes)
-	coreStart := 0
-	for coreStart < len(body) {
-		coreEnd := min(len(body), coreStart+messageBodyContextChunkCoreBytes)
-		for coreEnd > coreStart && coreEnd < len(body) && !utf8.RuneStart(body[coreEnd]) {
-			coreEnd--
-		}
-		if coreEnd == coreStart {
-			_, size := utf8.DecodeRuneInString(body[coreStart:])
-			coreEnd = coreStart + size
-		}
-
-		chunkStart := max(0, coreStart-messageBodyContextChunkGuardBytes)
-		for chunkStart > 0 && !utf8.RuneStart(body[chunkStart]) {
-			chunkStart--
-		}
-		chunkEnd := min(len(body), coreEnd+messageBodyContextChunkGuardBytes)
-		for chunkEnd < len(body) && !utf8.RuneStart(body[chunkEnd]) {
-			chunkEnd++
-		}
-		chunks = append(chunks, bodyContextChunk{
-			id:        firstID + len(chunks),
-			messageID: messageID,
-			body:      body[chunkStart:chunkEnd],
-			start:     chunkStart,
-			end:       chunkEnd,
-			coreStart: coreStart,
-			coreEnd:   coreEnd,
-		})
-		coreStart = coreEnd
-	}
-	return chunks
-}
-
-// bodyContextSpanIsSafe rejects matches manufactured by cutting through a
-// token at a chunk or request-prefix boundary. Each chunk owns match starts in
-// its non-overlapping core; guards provide enough original text on both sides
-// for ordinary snippets and phrases. A match touching an artificial edge is
-// omitted and advertised through the truncation flag instead of being shown as
-// if it came from the indexed body.
-func bodyContextSpanIsSafe(
-	chunk bodyContextChunk,
-	span bodyContextSpan,
-	state bodyContextSourceState,
-) bool {
-	if span.start < 0 || span.end <= span.start || span.end > len(chunk.body) {
-		return false
-	}
-	absoluteStart := chunk.start + span.start
-	if absoluteStart < chunk.coreStart || absoluteStart >= chunk.coreEnd {
-		return false
-	}
-	if span.start == 0 && chunk.start > 0 {
-		return false
-	}
-	if span.end == len(chunk.body) && (chunk.end > chunk.coreEnd || state.scanTruncated) {
-		return false
-	}
-	return true
-}
-
-func (item *parsedBodyContext) keepSafeMatches(chunk bodyContextChunk, state bodyContextSourceState) {
-	safe := item.spans[:0]
-	for _, span := range item.spans {
-		if bodyContextSpanIsSafe(chunk, span, state) {
-			safe = append(safe, span)
-			continue
-		}
-		// A match in the leading guard can extend past the previous chunk's reach.
-		start := chunk.start + span.start
-		if start >= chunk.coreStart && start < chunk.coreEnd ||
-			start < chunk.coreStart && chunk.start+span.end >= chunk.coreStart+messageBodyContextChunkGuardBytes {
-			item.truncated = true
-		}
-	}
-	item.spans = safe
-}
-
 func (e *SQLiteEngine) sqliteBodyContexts(
 	ctx context.Context,
-	chunks []bodyContextChunk,
+	bodies map[int64]string,
 	terms []string,
 	markers bodyContextMarkers,
-) ([]rawBodyContext, error) {
-	if len(chunks) == 0 {
+) ([]parsedBodyContext, error) {
+	if len(bodies) == 0 {
 		return nil, nil
 	}
 	scratch, err := sql.Open(sqliteutil.DriverName(), ":memory:")
@@ -709,23 +560,21 @@ func (e *SQLiteEngine) sqliteBodyContexts(
 	}
 	scratch.SetMaxOpenConns(1)
 	defer func() { _ = scratch.Close() }()
-	if _, err := scratch.ExecContext(ctx, `CREATE VIRTUAL TABLE body_chunks USING fts5(
-		message_id UNINDEXED,
-		chunk_id UNINDEXED,
+	if _, err := scratch.ExecContext(ctx, `CREATE VIRTUAL TABLE body_prefixes USING fts5(
 		body,
 		tokenize='unicode61 remove_diacritics 1'
 	)`); err != nil {
 		return nil, fmt.Errorf("create SQLite body-context scratch index: %w", err)
 	}
 
-	values := make([]string, len(chunks))
-	args := make([]any, 0, 4*len(chunks))
-	for i, chunk := range chunks {
-		values[i] = "(?, ?, ?, ?)"
-		args = append(args, chunk.id, chunk.messageID, chunk.id, chunk.body)
+	values := make([]string, 0, len(bodies))
+	args := make([]any, 0, 2*len(bodies))
+	for id, body := range bodies {
+		values = append(values, "(?, ?)")
+		args = append(args, id, body)
 	}
 	if _, err := scratch.ExecContext(ctx, fmt.Sprintf(`
-		INSERT INTO body_chunks(rowid, message_id, chunk_id, body) VALUES %s
+		INSERT INTO body_prefixes(rowid, body) VALUES %s
 	`, strings.Join(values, ", ")), args...); err != nil {
 		return nil, fmt.Errorf("populate SQLite body-context scratch index: %w", err)
 	}
@@ -738,43 +587,39 @@ func (e *SQLiteEngine) sqliteBodyContexts(
 			continue
 		}
 		rawParts = append(rawParts, fmt.Sprintf(`
-			SELECT message_id, %d AS group_id, chunk_id,
-				highlight(body_chunks, 2, ?, ?) AS marked
-			FROM body_chunks
-			WHERE body_chunks MATCH ?
+			SELECT rowid, %d AS group_id,
+				highlight(body_prefixes, 0, ?, ?) AS marked
+			FROM body_prefixes
+			WHERE body_prefixes MATCH ?
 		`, group))
 		args = append(args, markers.start, markers.end, arg)
 	}
 	if len(rawParts) == 0 {
 		return nil, errors.New("message body context query has no searchable terms")
 	}
-	rows, err := scratch.QueryContext(ctx, fmt.Sprintf(`
-		WITH raw_matches AS (%s)
-		SELECT message_id, group_id, chunk_id, marked
-		FROM raw_matches
-	`, strings.Join(rawParts, " UNION ALL ")), args...)
+	rows, err := scratch.QueryContext(ctx, strings.Join(rawParts, " UNION ALL "), args...)
 	if err != nil {
 		return nil, fmt.Errorf("query bounded SQLite body contexts: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	return scanRawBodyContexts(rows)
+	return e.scanBodyContexts(ctx, rows, bodies, markers)
 }
 
 func (e *SQLiteEngine) postgresBodyContexts(
 	ctx context.Context,
-	chunks []bodyContextChunk,
+	bodies map[int64]string,
 	terms []string,
 	markers bodyContextMarkers,
-) ([]rawBodyContext, error) {
-	if len(chunks) == 0 {
+) ([]parsedBodyContext, error) {
+	if len(bodies) == 0 {
 		return nil, nil
 	}
-	chunkValues := make([]string, len(chunks))
-	args := make([]any, 0, 3*len(chunks)+len(terms)+1)
-	for i, chunk := range chunks {
-		chunkValues[i] = "(?::integer, ?::bigint, ?::text, ?::text)"
-		folded, _ := sqldialect.FoldFTSText(chunk.body)
-		args = append(args, chunk.id, chunk.messageID, folded, sqldialect.CanonicalFTSText(folded))
+	sourceValues := make([]string, 0, len(bodies))
+	args := make([]any, 0, 3*len(bodies)+2*len(terms)+1)
+	for id, body := range bodies {
+		sourceValues = append(sourceValues, "(?::bigint, ?::text, ?::text)")
+		folded, _ := sqldialect.FoldFTSText(body)
+		args = append(args, id, folded, sqldialect.CanonicalFTSText(folded))
 	}
 	queryValues := make([]string, 0, len(terms))
 	for group, term := range terms {
@@ -795,48 +640,69 @@ func (e *SQLiteEngine) postgresBodyContexts(
 	args = append(args, options)
 	rows, err := e.queryContext(ctx, fmt.Sprintf(`
 		WITH
-		chunks(chunk_id, message_id, body, canonical) AS (VALUES %s),
+		prefixes(message_id, body, canonical) AS (VALUES %s),
 		query_groups(group_id, query, pattern) AS (VALUES %s)
-		SELECT c.message_id, q.group_id, c.chunk_id,
+		SELECT c.message_id, q.group_id,
 			ts_headline('simple', c.body, q.query, ?) AS marked
-		FROM chunks c
+		FROM prefixes c
 		CROSS JOIN query_groups q
 		WHERE strpos(' ' || c.canonical, ' ' || q.pattern) > 0
-	`, strings.Join(chunkValues, ", "), strings.Join(queryValues, ", ")), args...)
+	`, strings.Join(sourceValues, ", "), strings.Join(queryValues, ", ")), args...)
 	if err != nil {
 		return nil, fmt.Errorf("query bounded PostgreSQL body contexts: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	return scanRawBodyContexts(rows)
+	return e.scanBodyContexts(ctx, rows, bodies, markers)
 }
 
-func scanRawBodyContexts(rows *sql.Rows) ([]rawBodyContext, error) {
-	var raw []rawBodyContext
+func (e *SQLiteEngine) scanBodyContexts(
+	ctx context.Context, rows *sql.Rows, bodies map[int64]string, markers bodyContextMarkers,
+) ([]parsedBodyContext, error) {
+	var parsed []parsedBodyContext
 	for rows.Next() {
-		var item rawBodyContext
-		if err := rows.Scan(&item.messageID, &item.group, &item.chunkID, &item.marked); err != nil {
+		var item parsedBodyContext
+		var marked string
+		if err := rows.Scan(&item.messageID, &item.group, &marked); err != nil {
 			return nil, fmt.Errorf("scan body context: %w", err)
 		}
-		raw = append(raw, item)
+		plain, spans, truncated, err := parseMarkedBodyContext(ctx, marked, markers)
+		if err != nil {
+			return nil, fmt.Errorf("parse message %d body context: %w", item.messageID, err)
+		}
+		item.plain = bodies[item.messageID]
+		expected := item.plain
+		var offsets []int
+		if e.dialect.messageBodyContextBackend() == messageBodyContextPostgreSQL {
+			expected, offsets = sqldialect.FoldFTSText(item.plain)
+		}
+		if plain != expected {
+			return nil, fmt.Errorf("message %d backend-native body context does not align with its source", item.messageID)
+		}
+		if offsets != nil {
+			for i := range spans {
+				spans[i].start = offsets[spans[i].start]
+				spans[i].end = offsets[spans[i].end]
+			}
+		}
+		item.spans = spans
+		item.truncated = truncated
+		parsed = append(parsed, item)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate body contexts: %w", err)
 	}
 	// Keep highlighted bodies out of database temporary sort files.
-	sort.Slice(raw, func(i, j int) bool {
-		a, b := raw[i], raw[j]
+	sort.Slice(parsed, func(i, j int) bool {
+		a, b := parsed[i], parsed[j]
 		if a.messageID != b.messageID {
 			return a.messageID < b.messageID
 		}
-		if a.group != b.group {
-			return a.group < b.group
-		}
-		return a.chunkID < b.chunkID
+		return a.group < b.group
 	})
-	return raw, nil
+	return parsed, nil
 }
 
-func (item *parsedBodyContext) validatePostgresBodyContextCandidates(term string, chunk bodyContextChunk, state bodyContextSourceState, remaining *int) {
+func (item *parsedBodyContext) validatePostgresBodyContextCandidates(term string, remaining *int) {
 	lexemes := len(sqldialect.EscapeTSQueryTerm(term))
 	if lexemes > 1 {
 		// ts_headline marks individual words even outside a matching phrase.
@@ -859,7 +725,6 @@ func (item *parsedBodyContext) validatePostgresBodyContextCandidates(term string
 			}
 		}
 	}
-	item.keepSafeMatches(chunk, state)
 }
 
 func parseMarkedBodyContext(
@@ -899,10 +764,10 @@ func parseMarkedBodyContext(
 		spans = append(spans, bodyContextSpan{start: matchStart, end: plain.Len()})
 		cursor = markerEnd + len(markers.end)
 		if len(spans) >= messageBodyContextMaxMarkers {
+			truncated = strings.Contains(marked[cursor:], markers.start)
 			remainder := strings.ReplaceAll(marked[cursor:], markers.start, "")
 			remainder = strings.ReplaceAll(remainder, markers.end, "")
 			plain.WriteString(remainder)
-			truncated = true
 			break
 		}
 	}
