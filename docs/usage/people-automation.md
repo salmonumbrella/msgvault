@@ -301,7 +301,20 @@ The fact ledger separates three records:
    superseded a claim.
 
 Before changing a profile, the resolver checks the target field, attribution,
-evidence, and competing claims. Values you declare receive pins that prevent
+evidence, and competing claims. For fields that hold one value, such as
+Location, a newer message the person sent takes precedence over their older one
+when the two conflict, but only in sources where the platform itself sets the
+sender, such as iMessage, WhatsApp, Signal, Slack, SMS backups, GitHub, and
+Reddit, and not in Google Voice texts. What they say in a meeting record does
+not get this precedence. The message date determines which came later, even if
+you import the older message last.
+
+An old value already on a profile stays until a later sweep or evidence change
+makes automation recheck that field. The recheck can replace the old value, or
+clear it if the person said it ended. The old value stays if newer values tie,
+or if one sweep first reads both a newer value and that the newer value ended.
+
+Values you declare receive pins that prevent
 automation from replacing them. You can also place an explicit pin to protect
 an empty field, and unpinning lets the resolver reconsider retained claims.
 
