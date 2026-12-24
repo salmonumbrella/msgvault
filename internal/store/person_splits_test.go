@@ -301,9 +301,7 @@ func TestSplitPersonMerge_ExactReversal(t *testing.T) {
 		assert.ElementsMatch(instructions, texts)
 		pins, err := f.store.ListPersonFactPinsContext(ctx, personID)
 		require.NoError(err)
-		require.Len(pins, 1)
-		assert.Equal(store.AttributeUniversalIDStandingInstructions, pins[0].Target.Key)
-		assert.True(pins[0].Pinned)
+		assert.Empty(pins)
 	}
 	checkInstructions(f.survivor.ID)
 	result, err := f.store.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
