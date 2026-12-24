@@ -256,12 +256,12 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			), sized AS (
 				SELECT numbered.*,
 				       SUM(CASE WHEN occurrence = 1 THEN 1 ELSE 0 END) OVER (
-				           PARTITION BY source_id, conv_key, local_date
+				           PARTITION BY source_id, conv_key
 				       ) AS burst_size
 				FROM (
 					SELECT eligible.*,
 					       ROW_NUMBER() OVER (
-					           PARTITION BY source_id, conv_key, local_date, copy_key,
+					           PARTITION BY source_id, conv_key, copy_key,
 					                        CASE WHEN copy_key IS NULL THEN message_id END
 					       ) AS occurrence
 					FROM eligible

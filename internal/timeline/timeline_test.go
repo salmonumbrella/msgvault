@@ -1569,7 +1569,8 @@ func TestTimelineEmailCopies(t *testing.T) {
 				days := build(day).Days
 				require.Len(t, days, 1)
 				check(days[0].Bursts)
-				check(build(timeline.Request{With: fmt.Sprintf("person:%d", person.ID)}).History)
+				relationship := timeline.Request{With: fmt.Sprintf("person:%d", person.ID)}
+				check(build(relationship).History)
 				for _, id := range []int64{first, second} {
 					history := build(around(id)).History
 					require.Len(t, history, 1)
@@ -1577,6 +1578,18 @@ func TestTimelineEmailCopies(t *testing.T) {
 					assert.Equal(t, 2, history[0].Message.Copies)
 					assert.Equal(t, "outbound", history[0].Message.Direction)
 				}
+
+				// An earlier day makes the second conversation fuller while keeping two daily bursts.
+				earlier := insert(other.ID, conv, "b@example.test", at.Add(-24*time.Hour), true)
+				project()
+				history := build(relationship).History
+				require.Len(t, history, 2)
+				var anchors []int64
+				for _, entry := range history {
+					require.NotNil(t, entry.Burst)
+					anchors = append(anchors, entry.Burst.AnchorMessageID)
+				}
+				assert.ElementsMatch(t, []int64{second, earlier}, anchors)
 				return
 			}
 			for _, id := range []int64{first, second, neighbour} {
