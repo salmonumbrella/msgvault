@@ -10,6 +10,7 @@ import (
 	"github.com/jhillyerd/enmime/v2"
 	"github.com/jhillyerd/enmime/v2/mediatype"
 	"golang.org/x/net/html/charset"
+	"golang.org/x/text/encoding/charmap"
 )
 
 // Windows mail often uses the printable Windows-1252 bytes in the C1 range
@@ -24,10 +25,10 @@ func mailCharset(label string) string {
 // Only an @ after the closing ?= marks a word as part of a local-part.
 var encodedWordWithAddressSuffix = regexp.MustCompile(encodedWord.String() + "(?:" + localPartChar + "*@)?")
 
-// NormalizeEncodedWords rewrites legacy charset labels before header decoding.
+// normalizeEncodedWords rewrites legacy charset labels before header decoding.
 // Go's WordDecoder handles ISO-8859-1 and US-ASCII before consulting
 // CharsetReader, so change the label while the word is still encoded.
-func NormalizeEncodedWords(value string) string {
+func normalizeEncodedWords(value string) string {
 	if !strings.Contains(value, "=?") {
 		return value
 	}
@@ -36,12 +37,24 @@ func NormalizeEncodedWords(value string) string {
 			return word
 		}
 		label, rest, _ := strings.Cut(word[2:], "?")
-		// net/mail parses a literal @ as address syntax before decoding a name.
-		if rest[0] == 'Q' || rest[0] == 'q' {
-			rest = strings.ReplaceAll(rest, "@", "=40")
-		}
 		return "=?" + mailCharset(label) + "?" + rest
 	})
+}
+
+// Correct C1 controls after decoding so text attachments keep their archived bytes.
+func correctLatin1Bodies(root *enmime.Part) {
+	for _, part := range root.BreadthMatchAll(func(part *enmime.Part) bool {
+		return isBodyPart(part) && mailCharset(part.Charset) == "windows-1252" && utf8.Valid(part.Content)
+	}) {
+		part.Content = bytes.Map(func(r rune) rune {
+			if r >= 0x80 && r <= 0x9f {
+				if decoded := charmap.Windows1252.DecodeByte(byte(r)); decoded != utf8.RuneError {
+					return decoded
+				}
+			}
+			return r
+		}, part.Content)
+	}
 }
 
 var declaredCharsetParser = enmime.NewParser(
@@ -97,12 +110,9 @@ var extendedSegment = regexp.MustCompile(`(?i)"(?:[^"\\]|\\.)*"|;\s*(?:filename|
 var attachmentNameParser = enmime.NewParser(enmime.DisableCharacterDetection(true))
 
 func parseAttachmentMediaType(value string) (string, map[string]string, []string, error) {
-	kind, params, invalid, err := mediatype.Parse(NormalizeEncodedWords(value))
+	kind, params, invalid, err := mediatype.Parse(normalizeEncodedWords(value))
 	if err != nil {
 		return kind, params, invalid, fmt.Errorf("parse attachment parameters: %w", err)
-	}
-	if label := params["charset"]; label != "" {
-		params["charset"] = mailCharset(label)
 	}
 	return kind, params, invalid, nil
 }

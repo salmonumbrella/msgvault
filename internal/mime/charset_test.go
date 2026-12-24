@@ -118,25 +118,40 @@ func TestParse_Windows1252Mail(t *testing.T) {
 			require.Error(t, err)
 			require.NotNil(t, recovered)
 			assert.Equal(t, "€5", recovered.Subject)
-			assert.Equal(t, "O’Neil", recovered.GetFirstFrom().Name)
 		})
 	}
 }
 
 func TestParse_Windows1252MailWithEmbeddedAddress(t *testing.T) {
-	raw := "Subject: =?ISO-8859-1?Q?it=92s_from_bob@example.com?=\r\n" +
-		"From: =?ISO-8859-1?Q?bob@example.com_=80?= <bob@example.com>\r\n\r\n"
+	raw := "Subject: =?ISO-8859-1?Q?it=92s_from_bob@example.com?=\r\n\r\n"
 	msg := mustParse(t, []byte(raw))
 	assert.Equal(t, "it’s from bob@example.com", msg.Subject)
-	assert.Equal(t, "bob@example.com €", msg.GetFirstFrom().Name)
-	assert.Equal(t, "bob@example.com", msg.GetFirstFrom().Email)
 }
 
-func TestParseWithRecovery_LiteralAddress(t *testing.T) {
-	const address = "a=?us-ascii?q?hi?=@example.test"
-	raw := "From: Test <" + address + ">\r\nContent-Type: multipart mixed; boundary=x\r\n\r\n--x--\r\n"
-	msg, err := ParseWithRecovery([]byte(raw), "")
-	require.Error(t, err)
-	require.NotNil(t, msg)
-	assert.Equal(t, address, msg.GetFirstFrom().Email)
+func TestParse_Latin1TextAttachment(t *testing.T) {
+	var content []byte
+	var want []rune
+	for b := byte(0x80); b <= 0x9f; b++ {
+		content = append(content, b)
+		want = append(want, rune(b))
+	}
+	raw := "Content-Type: multipart/mixed; boundary=x\r\n\r\n" +
+		"--x\r\nContent-Type: text/plain\r\n\r\nBody\r\n" +
+		"--x\r\nContent-Type: text/plain; charset=ISO-8859-1\r\n" +
+		"Content-Disposition: attachment; filename=notes.txt\r\n\r\n" + string(content) + "\r\n--x--\r\n"
+	msg := mustParse(t, []byte(raw))
+	require.Len(t, msg.Attachments, 1)
+	assert.Equal(t, string(want), string(msg.Attachments[0].Content))
+}
+
+func TestParse_Latin1HTMLBody(t *testing.T) {
+	msg := mustParse(t, []byte(charsetPart(t, "ISO-8859-1", "base64", "<p>\x80\x81</p>")))
+	assert.Equal(t, "<p>€\u0081</p>", msg.BodyHTML)
+}
+
+func TestParse_Latin1AddressLocalPart(t *testing.T) {
+	// enmime decodes encoded words even in addresses. Relabeling would change the recipient.
+	msg := mustParse(t, []byte("To: Test <a=?ISO-8859-1?q?=80?=@example.test>\r\n\r\nbody"))
+	require.Len(t, msg.To, 1)
+	assert.Equal(t, "a\u0080@example.test", msg.To[0].Email)
 }

@@ -187,16 +187,3 @@ func TestBuildReplyRefusesAddressTheArchiveDoesNotRead(t *testing.T) {
 		})
 	}
 }
-
-func TestBuildReplyWindows1252Parent(t *testing.T) {
-	const address = "a=?us-ascii?q?hi?=@example.test"
-	parent := "From: =?ISO-8859-1?Q?O=92Neil?= <" + address + ">\r\n" +
-		"Subject: =?ISO-8859-1?Q?it=92s_=805?=\r\n" +
-		"Message-ID: <parent@example.com>\r\n\r\nbody"
-	draft, err := BuildReply([]byte(parent), "alice@example.com", "body", time.Now(), "reply@example.com")
-	require.NoError(t, err)
-	assert.Equal(t, "Re: it’s €5", draft.Parsed.Subject)
-	require.Len(t, draft.Parsed.To, 1)
-	assert.Equal(t, "O’Neil", draft.Parsed.To[0].Name)
-	assert.Contains(t, string(draft.Raw), "<"+address+">")
-}

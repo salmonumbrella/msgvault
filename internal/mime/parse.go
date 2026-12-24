@@ -114,12 +114,13 @@ func parse(raw []byte, inspect func(*enmime.Part)) (*Message, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read MIME envelope: Failed to ReadParts: %w", err)
 	}
+	correctLatin1Bodies(root)
 	restoreDeclaredUTF8(raw, root)
 	normalizeMalformedContentTypes(root)
 
 	for _, name := range []string{"Subject", "From", "Sender", "To", "Cc", "Bcc", "Reply-To"} {
 		for i, value := range root.Header[name] {
-			root.Header[name][i] = NormalizeEncodedWords(value)
+			root.Header[name][i] = normalizeEncodedWords(value)
 		}
 	}
 	env, err := envelopeFromPart(root)
@@ -332,10 +333,9 @@ func joinHeaders(headers map[string][]string, name string) string {
 	return strings.Join(headers[name], ", ")
 }
 
-var recoveryDecoder = &stdmime.WordDecoder{CharsetReader: charset.NewReaderLabel}
-
 func decodeHeader(value string) string {
-	decoded, err := recoveryDecoder.DecodeHeader(NormalizeEncodedWords(value))
+	decoder := stdmime.WordDecoder{CharsetReader: charset.NewReaderLabel}
+	decoded, err := decoder.DecodeHeader(normalizeEncodedWords(value))
 	if err != nil {
 		return value
 	}
@@ -346,8 +346,7 @@ func parseSalvagedAddressList(value string) []Address {
 	if value == "" {
 		return nil
 	}
-	parser := mail.AddressParser{WordDecoder: recoveryDecoder}
-	list, err := parser.ParseList(NormalizeEncodedWords(value))
+	list, err := mail.ParseAddressList(value)
 	if err != nil {
 		return fallbackAddressList(value)
 	}
