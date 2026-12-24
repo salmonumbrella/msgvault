@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-23"
+last_edited: "2026-12-24"
 title: Deleting Email
 description: Stage messages for deletion, review manifests, and delete mail from Gmail, IMAP, or Microsoft Graph mail.
 ---
@@ -30,7 +30,7 @@ msgvault stage-delete 'from:newsletter@example.com before:2024-01-01'
 msgvault show-deletion BATCH_ID
 ```
 
-Both commands print the total size, the first and last dates, and up to ten top senders of the messages that can be staged. Check the senders for anyone whose mail you want to keep. `show-deletion` prints the same summary for the saved batch.
+Both commands print the total size, the first and last dates, up to ten top senders, and up to three sample subjects of the messages that can be staged. Check the senders for anyone whose mail you want to keep. `show-deletion` prints the same summary for the saved batch.
 
 CLI query staging uses the same search language as `msgvault search` and matches active messages only. If a query hits items that this staging path cannot delete, such as chats, meetings, or mail from IMAP or file imports, msgvault reports and skips them. The remaining targets must belong to one source. When several accounts match, narrow the query with `--source-id`:
 
@@ -56,13 +56,13 @@ Both CLI staging paths resolve Gmail and Microsoft Graph mail targets. Graph mai
 You can review and stage deletions directly from the **Messages** view:
 
 1. In **Messages**, select individual rows or all rows matching the current filter.
-2. Choose **Review deletion…**, or press `d` or `D`. The dialog shows how many messages can be staged, then their account, total size, first and last dates, and top senders. Nothing is staged yet.
+2. Choose **Review deletion…**, or press `d` or `D`. The dialog shows how many messages can be staged, then their account, total size, first and last dates, top senders, and up to three sample subjects. Nothing is staged yet.
 3. Check the senders and dates. **Stage** stays unavailable until they load.
 4. Select **Stage N messages** to create the batch and view its ID and counts, then select **Done** to return to **Messages**.
 
 The **Staged deletions** workspace lists batches by date, message count, and status. Select a row to inspect its account, description, summary, and failed message IDs. If the account cannot be read, the panel shows "Account unavailable". Select **Cancel batch** and confirm to cancel the batch immediately. The sidebar shows **Staged deletions** while a listed batch is pending, running, or failed, and **Go to Staged deletions** in the command palette always opens the history. Executing a staged batch still requires the CLI command described below.
 
-Each batch deletes mail from one account, so you can't stage a selection that holds Gmail or Microsoft mail from two or more. When you open the review, the dialog names the accounts and disables **Stage N messages**. It shows no size, dates, or senders for that selection. Changing the account filter clears your selection, so filter to one account first, then select messages. In the TUI, press `A` to choose one account before you stage.
+Each batch deletes mail from one account, so you can't stage a selection that holds Gmail or Microsoft mail from two or more. When you open the review, the dialog names the accounts and disables **Stage N messages**. It shows no size, dates, senders, or subjects for that selection. Changing the account filter clears your selection, so filter to one account first, then select messages. In the TUI, press `A` to choose one account before you stage.
 
 ## Stage bulk deletions from aggregate groups
 

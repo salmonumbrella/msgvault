@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-23"
+last_edited: "2026-12-24"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -3924,7 +3924,8 @@ the request and returns `200` without writing anything:
     "total_size_bytes": 5452595,
     "date_range": ["2019-01-04", "2019-12-30"],
     "accounts": ["you@gmail.com"],
-    "top_senders": [{"sender": "newsletter@example.com", "count": 1234}]
+    "top_senders": [{"sender": "newsletter@example.com", "count": 1234}],
+    "sample_subjects": ["Your weekly digest", "Spring sale"]
   },
   "sample_gmail_ids": ["18c2f5a1b2c3d4e5", "..."]
 }
@@ -3933,8 +3934,9 @@ the request and returns `200` without writing anything:
 `summary` describes only the messages that would be staged. `date_range` holds
 the first and last dates in UTC, or two empty strings when no message has a
 date. `top_senders` lists up to ten addresses by message count and leaves out
-messages without a sender address. Created responses return the same `summary`
-and save it with the batch.
+messages without a sender address. `sample_subjects` holds the first three
+different subjects and is left out when no message has one. Created responses
+return the same `summary` and save it with the batch.
 
 #### Staging explicit message IDs
 
@@ -3963,7 +3965,8 @@ The server writes a pending manifest and returns `201`:
     "total_size_bytes": 48213,
     "date_range": ["2019-01-04", "2019-12-30"],
     "accounts": ["you@gmail.com"],
-    "top_senders": [{"sender": "newsletter@example.com", "count": 2}]
+    "top_senders": [{"sender": "newsletter@example.com", "count": 2}],
+    "sample_subjects": ["Your weekly digest", "Spring sale"]
   },
   "account": "you@gmail.com",
   "source": {"id": 1, "type": "gmail", "identifier": "you@gmail.com"},

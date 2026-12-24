@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-23"
+last_edited: "2026-12-24"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -7158,11 +7158,17 @@ Date Range: 2019-03-02 to 2024-11-30
 Top Senders:
   newsletter@example.com: 41 messages
   shop@example.com: 7 messages
+
+Sample Subjects:
+  Your weekly digest
+  Spring sale
+  Your order has shipped
 ```
 
-Dates are in UTC, and at most ten senders are listed. The date range is omitted
-when no message has a date, and the sender list when no message has a sender
-address.
+Dates are in UTC. At most ten senders are listed, and the sample subjects are the
+first three different ones. The date range is omitted when no message has a date,
+the sender list when no message has a sender address, and the sample subjects
+when no message has a subject.
 
 Deletion staging applies only to email from Gmail and Microsoft Graph mail
 (`msmail`) sources. If a query also matches chats, meetings, calendar entries,
