@@ -194,12 +194,6 @@ func (p *commitmentPass) call(ctx context.Context, personID int64, sources []Com
 	if err != nil {
 		return nil, err
 	}
-	// Tracking may have ended since the pass listed its people.
-	if tracked, err := p.Commitments.PersonTracked(ctx, personID); err != nil {
-		return nil, err
-	} else if !tracked {
-		return nil, errPersonUntracked
-	}
 	estimate := Usage{Requests: 1, InputTokens: tokens.InputTokens, OutputTokens: tokens.OutputTokens, EstimatedCostMicroUSD: cost}
 	day := p.now.UTC().Format(time.DateOnly)
 	if err := p.Commitments.ReserveCommitmentBudget(ctx, CommitmentReservation{
@@ -209,7 +203,13 @@ func (p *commitmentPass) call(ctx context.Context, personID int64, sources []Com
 		return nil, err
 	}
 	started := false
-	response, runErr := call.Execute(ctx, func(context.Context) error {
+	response, runErr := call.Execute(ctx, func(ctx context.Context) error {
+		// Tracking may have ended since the pass listed its people.
+		if tracked, err := p.Commitments.PersonTracked(ctx, personID); err != nil {
+			return err
+		} else if !tracked {
+			return errPersonUntracked
+		}
 		started = true
 		return nil
 	})

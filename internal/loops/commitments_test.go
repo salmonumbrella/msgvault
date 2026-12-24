@@ -257,6 +257,30 @@ func TestSweepSkipsMailThatReplyLoopsIgnore(t *testing.T) {
 	assert.Empty(list(t, s.f, loops.Options{}).Commitments)
 }
 
+type untrackOnReservation struct{ loops.CommitmentReader }
+
+func (r untrackOnReservation) ReserveCommitmentBudget(ctx context.Context, reservation peoplesweep.CommitmentReservation) error {
+	if err := r.CommitmentReader.ReserveCommitmentBudget(ctx, reservation); err != nil {
+		return err
+	}
+	_, err := r.SetPersonTrackingContext(ctx, reservation.PersonID, false)
+	return err
+}
+
+func TestSweepUntrackedDuringReservation(t *testing.T) {
+	s := newPromiseSweep(t)
+	s.track(alex)
+	s.email(alex, []string{me}, "I'll call.", ago(day))
+	s.worker.Commitments = untrackOnReservation{loops.CommitmentReader{Store: s.f.Store}}
+	assert.Empty(t, s.run())
+	assert.Zero(t, s.model.calls)
+	var reserved, actual int
+	require.NoError(t, s.f.Store.DB().QueryRowContext(t.Context(),
+		`SELECT reserved_requests, actual_requests FROM person_sweep_daily_usage`).Scan(&reserved, &actual))
+	assert.Zero(t, reserved)
+	assert.Zero(t, actual)
+}
+
 func TestSweepStopsReadingForSomeoneUntrackedDuringIt(t *testing.T) {
 	s := newPromiseSweep(t)
 	s.worker.Config.Commitments.MaxItems = 1
