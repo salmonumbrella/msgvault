@@ -784,7 +784,8 @@ msgvault import-telegram --me 482111 /path/to/chat-export
 Older exports record local dates without a time zone. By default, msgvault
 uses your computer's local time zone. If you exported in a different zone,
 or msgvault can't detect the local zone (including on Windows), specify the
-IANA name of the zone where you made the export.
+IANA name of the zone where you made the export. Check the time zone on
+your first import because later imports keep the original sent times.
 
 ```bash
 msgvault import-telegram --timezone Europe/Berlin /path/to/TelegramExport
@@ -800,9 +801,9 @@ summary.
 
 A later export adds new messages and fills in missing media. For messages
 marked as edited, msgvault updates the archived text and search results.
-When both edit times are known,
-msgvault ignores older edits, including their media. Original senders, sent
-times, stored media, and messages missing from the export stay in the archive.
+When both edit times are known, msgvault ignores older edits, including
+their media. Original senders, sent times, stored media, and messages
+missing from the export stay in the archive.
 
 Messages archived before msgvault supported Telegram edits have no stored
 edit time. Start with your newest export. The first time an export marks

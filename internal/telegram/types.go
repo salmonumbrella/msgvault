@@ -115,6 +115,7 @@ func (m *Message) UnmarshalJSON(data []byte) error {
 		exportMessage
 
 		From  exportPeer `json:"from_id"`
+		Actor exportPeer `json:"actor_id"`
 		Reply exportPeer `json:"reply_to_peer_id"`
 	}
 	if err := json.Unmarshal(data, &decoded); err != nil {
@@ -123,6 +124,9 @@ func (m *Message) UnmarshalJSON(data []byte) error {
 	*m = Message(decoded.exportMessage)
 	m.FromID, m.ReplyToPeerID = decoded.From.name, decoded.Reply.name
 	m.numericFrom, m.numericReply = decoded.From.number, decoded.Reply.number
+	if m.numericFrom == 0 && m.FromID == "" {
+		m.numericFrom = decoded.Actor.number
+	}
 	if m.ForwardedFrom == "" {
 		m.ForwardedFrom = m.ForwardedFromID
 	}
@@ -158,11 +162,12 @@ func editTime(value string) int64 {
 }
 
 // Only comparable Unix times prove an edit is older. Legacy rows lack raw JSON.
-func (m *Message) olderThan(raw []byte, loc *time.Location) bool {
+func (m *Message) olderThan(raw []byte, sentAt time.Time) bool {
 	if len(raw) == 0 || bytes.Equal(raw, m.RawPayload) {
 		return false
 	}
 	var prior struct {
+		Date           string `json:"date"`
 		DateUnixtime   string `json:"date_unixtime"`
 		Edited         string `json:"edited"`
 		EditedUnixtime string `json:"edited_unixtime"`
@@ -171,11 +176,15 @@ func (m *Message) olderThan(raw []byte, loc *time.Location) bool {
 	if incoming == 0 || json.Unmarshal(raw, &prior) != nil {
 		return false
 	}
-	if prior.DateUnixtime == "" && prior.EditedUnixtime == "" && prior.Edited != "" && loc != nil {
-		// Raw JSON preserves the original wall time. Compare older exports
-		// from the same export zone without rewriting that evidence.
-		edited, err := parseLocalDate(prior.Edited, loc)
-		return err == nil && edited.Unix() > incoming
+	if prior.DateUnixtime == "" && prior.EditedUnixtime == "" && prior.Edited != "" && !sentAt.IsZero() {
+		// Anchor the stored wall times to the original sent time, since
+		// the incoming export may have been made in another zone.
+		date, err := parseLocalDate(prior.Date, time.UTC)
+		if err != nil {
+			return false
+		}
+		edited, err := parseLocalDate(prior.Edited, time.UTC)
+		return err == nil && sentAt.Add(edited.Sub(date)).Unix() > incoming
 	}
 	return editTime(prior.EditedUnixtime) > incoming
 }

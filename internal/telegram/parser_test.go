@@ -90,6 +90,12 @@ func TestExportReaderLegacyTextArrayAndRawPayload(t *testing.T) {
 }
 
 func TestExportReaderMalformed(t *testing.T) {
+	t.Run("skipped hour", func(t *testing.T) {
+		loc, err := time.LoadLocation("Europe/Berlin")
+		require.NoError(t, err)
+		m := Message{Date: "2020-03-29T02:30:00"}
+		require.ErrorContains(t, m.parseDates(loc), "check --timezone")
+	})
 	for _, tc := range []struct{ name, data, want string }{
 		{"missing id", `{"type":"message","date_unixtime":"1","text":""}`, "id must be nonzero"},
 		{"sender", `{"id":1,"type":"message","date_unixtime":"1","from_id":"123","text":""}`, "invalid peer id"},
@@ -152,18 +158,29 @@ func TestExportReaderRichMessageEligibility(t *testing.T) {
 func TestExportReaderOlderPeers(t *testing.T) {
 	loc, err := time.LoadLocation("Europe/Berlin")
 	require.NoError(t, err)
+	t.Run("service only", func(t *testing.T) {
+		root := t.TempDir()
+		testutil.WriteFile(t, root, resultFile, []byte(`{"id":4294967299,"type":"personal_chat","messages":[{"id":1,"type":"service","actor_id":3,"action":"joined_telegram"}]}`))
+		reader, err := OpenExport(t.Context(), root)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, reader.Close()) }()
+		require.NoError(t, reader.Chats(t.Context(), func(c *Chat) error {
+			assert.Equal(t, "user3", c.PeerKey())
+			return nil
+		}))
+	})
 	for _, tc := range []struct {
 		name, chat, fields, peer, sender, reply string
 	}{
 		{"bare user", `"id":4294967299,"type":"personal_chat"`, `"from_id":3,`, "user3", "user3", ""},
 		{"group", `"id":8589934599,"type":"private_group"`, `"from_id":4294967299,"reply_to_peer_id":8589934599,`, "chat7", "user3", "chat7"},
 		{"supergroup", `"id":8589934599,"type":"private_supergroup"`, `"from_id":8589934599,"reply_to_peer_id":4294967299,`, "channel7", "channel7", "user3"},
-		{"channel post", `"id":8589934599,"type":"public_channel"`, "", "channel7", "channel7", ""},
+		{"channel post", `"id":8589934599,"type":"public_channel"`, "", "channel7", "", ""},
 		{"large bare user", `"id":4294967299,"type":"personal_chat"`, `"from_id":"user4294967299",`, "user4294967299", "user4294967299", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			raw := `{"id":1,"type":"message",` + tc.fields + `"date":"2020-01-01T12:00:00","edited":"1970-01-01T01:00:00","text":"hello"}`
+			raw := `{"id":1,"type":"message",` + tc.fields + `"date":"2020-01-01T12:00:00","edited":"1970-01-01T00:00:00","text":"hello"}`
 			testutil.WriteFile(t, root, resultFile, []byte(`{`+tc.chat+`,"messages":[`+raw+`]}`))
 			reader, err := OpenExport(t.Context(), root)
 			require.NoError(t, err)

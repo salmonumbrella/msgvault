@@ -236,9 +236,6 @@ func (c *Chat) validateMessage(m *Message, originalID int64, loc *time.Location)
 	if err := m.parseDates(loc); err != nil {
 		return err
 	}
-	if m.DateUnixtime == "" && m.numericFrom == 0 && m.FromID == "" && c.ConvType() == "channel" {
-		m.FromID = c.PeerKey()
-	}
 	var err error
 	if m.numericFrom != 0 {
 		m.FromID, err = c.numericPeer(m.numericFrom, originalID)
@@ -287,8 +284,9 @@ func (m *Message) parseDates(loc *time.Location) error {
 		if err != nil {
 			return fmt.Errorf("edited: %w", err)
 		}
-		if edited.Unix() == 0 {
-			// Early exports wrote the local Unix epoch for unedited messages.
+		if edited.Year() <= 1970 {
+			// Early exports marked unedited messages with the epoch in the
+			// exporter's local zone, which may differ from the import zone.
 			m.Edited = ""
 		} else {
 			m.EditedUnixtime = strconv.FormatInt(edited.Unix(), 10)
@@ -298,7 +296,11 @@ func (m *Message) parseDates(loc *time.Location) error {
 }
 
 func parseLocalDate(value string, loc *time.Location) (time.Time, error) {
-	return imazingcsv.ParseWallTime(strings.Replace(value, "T", " ", 1), loc)
+	parsed, err := imazingcsv.ParseWallTime(strings.Replace(value, "T", " ", 1), loc)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%w; check --timezone", err)
+	}
+	return parsed, nil
 }
 
 func joinEntities(entities []textEntity) string {

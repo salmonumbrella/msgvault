@@ -56,12 +56,8 @@ Examples:
 			if opts.Limit < 0 {
 				return errors.New("--limit must be non-negative")
 			}
-			if timezone == "" {
-				if zone, err := resolveLocalTimezone(); err == nil {
-					if err := cmd.Flags().Set("timezone", zone); err != nil {
-						return fmt.Errorf("forward resolved timezone: %w", err)
-					}
-				}
+			if err := forwardImportTimezone(cmd, timezone, false); err != nil {
+				return err
 			}
 			if timezone == "Local" {
 				return usageErr(cmd, errors.New("--timezone requires a concrete IANA name"))

@@ -1235,4 +1235,18 @@ func TestImportOlderTelegramEdits(t *testing.T) {
 		require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT snippet FROM messages WHERE source_message_id = 'user2:1'").Scan(&snippet))
 		assert.Equal(t, tc.want, snippet)
 	}
+
+	// The stored edit was at 21:30 UTC. A stale UTC export must not replace it.
+	opts.Location = time.UTC
+	writeChatExport(t, opts.RootDir, `{"id":1,"type":"message","from_id":"user2","date":"2020-01-01T20:00:00","edited":"2020-01-01T21:15:00","text":"stale"}`)
+	stale, err := Import(t.Context(), st, opts)
+	require.NoError(t, err)
+	assert.Zero(t, stale.MessagesUpdated)
+
+	// A current export edited at 21:45 UTC wins regardless of the import zone.
+	opts.Location = time.FixedZone("west", -10*3600)
+	writeChatExport(t, opts.RootDir, `{"id":1,"type":"message","from_id":"user2","date_unixtime":"1577908800","edited_unixtime":"1577915100","text":"newer"}`)
+	newer, err := Import(t.Context(), st, opts)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, newer.MessagesUpdated)
 }
