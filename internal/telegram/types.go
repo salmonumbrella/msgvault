@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -55,9 +56,30 @@ type PendingMedia struct {
 	SkipReason attachmentpolicy.SkipReason
 }
 
+type exportPeer struct {
+	name   string
+	number int64
+}
+
+func (p *exportPeer) UnmarshalJSON(data []byte) error {
+	if jsontext.Value(data).Kind() == '0' {
+		if err := json.Unmarshal(data, &p.number); err != nil {
+			return err
+		}
+		if p.number <= 0 {
+			return errors.New("invalid numeric peer id")
+		}
+		return nil
+	}
+	return json.Unmarshal(data, &p.name)
+}
+
 type Message struct {
+	numericFrom         int64
+	numericReply        int64
 	ID                  int64          `json:"id"`
 	Type                string         `json:"type"`
+	Date                string         `json:"date"`
 	DateUnixtime        string         `json:"date_unixtime"`
 	Edited              string         `json:"edited"`
 	EditedUnixtime      string         `json:"edited_unixtime"`
@@ -89,11 +111,18 @@ type Message struct {
 
 func (m *Message) UnmarshalJSON(data []byte) error {
 	type exportMessage Message
-	var decoded exportMessage
+	var decoded struct {
+		exportMessage
+
+		From  exportPeer `json:"from_id"`
+		Reply exportPeer `json:"reply_to_peer_id"`
+	}
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return err
 	}
-	*m = Message(decoded)
+	*m = Message(decoded.exportMessage)
+	m.FromID, m.ReplyToPeerID = decoded.From.name, decoded.Reply.name
+	m.numericFrom, m.numericReply = decoded.From.number, decoded.Reply.number
 	if m.ForwardedFrom == "" {
 		m.ForwardedFrom = m.ForwardedFromID
 	}
@@ -129,15 +158,26 @@ func editTime(value string) int64 {
 }
 
 // Only comparable Unix times prove an edit is older. Legacy rows lack raw JSON.
-func (m *Message) olderThan(raw []byte) bool {
+func (m *Message) olderThan(raw []byte, loc *time.Location) bool {
 	if len(raw) == 0 || bytes.Equal(raw, m.RawPayload) {
 		return false
 	}
 	var prior struct {
+		DateUnixtime   string `json:"date_unixtime"`
+		Edited         string `json:"edited"`
 		EditedUnixtime string `json:"edited_unixtime"`
 	}
 	incoming := editTime(m.EditedUnixtime)
-	return incoming > 0 && json.Unmarshal(raw, &prior) == nil && editTime(prior.EditedUnixtime) > incoming
+	if incoming == 0 || json.Unmarshal(raw, &prior) != nil {
+		return false
+	}
+	if prior.DateUnixtime == "" && prior.EditedUnixtime == "" && prior.Edited != "" && loc != nil {
+		// Raw JSON preserves the original wall time. Compare older exports
+		// from the same export zone without rewriting that evidence.
+		edited, err := parseLocalDate(prior.Edited, loc)
+		return err == nil && edited.Unix() > incoming
+	}
+	return editTime(prior.EditedUnixtime) > incoming
 }
 
 type textEntity struct {

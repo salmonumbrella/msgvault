@@ -28,6 +28,7 @@ type telegramCheckpoint struct {
 }
 
 type ImportOptions struct {
+	Location       *time.Location
 	Me             string
 	RootDir        string
 	AttachmentsDir string
@@ -78,6 +79,7 @@ func Import(ctx context.Context, st *store.Store, opts ImportOptions) (summary *
 		return summary, err
 	}
 	defer func() { retErr = errors.Join(retErr, reader.Close()) }()
+	reader.location = opts.Location
 	ownerID := reader.OwnerID()
 	if opts.Me != "" {
 		ownerID, err = strconv.ParseInt(strings.TrimSpace(opts.Me), 10, 64)
@@ -242,7 +244,7 @@ func importChatProgress(ctx context.Context, st *store.Store, resolve func(strin
 		}
 		key := fmt.Sprintf("%s:%d", peer, m.ID)
 		// A superseded revision must not fill a missing media slot.
-		if edit := edits[m.ID]; edit != nil && (edit != m || m.olderThan(stored[key].Raw)) {
+		if edit := edits[m.ID]; edit != nil && (edit != m || m.olderThan(stored[key].Raw, opts.Location)) {
 			summary.MessagesSkipped++
 			continue
 		}

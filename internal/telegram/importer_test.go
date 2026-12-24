@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1196,5 +1197,42 @@ func TestImportUnnamedForward(t *testing.T) {
 		var metadata string
 		require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT metadata FROM messages WHERE source_message_id = ?"), id).Scan(&metadata))
 		assert.JSONEq(t, want, metadata)
+	}
+}
+
+func TestImportTelegramWithoutChatIDs(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	root := t.TempDir()
+	testutil.WriteFile(t, root, resultFile, []byte(`{"personal_information":{"first_name":"Example"},"chats":{"list":[{"type":"personal_chat","messages":[]}]}}`))
+	for _, me := range []string{"", "1"} {
+		_, err := Import(t.Context(), st, ImportOptions{RootDir: root, Me: me})
+		require.ErrorContains(t, err, "too old")
+	}
+}
+
+func TestImportOlderTelegramEdits(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	opts := ImportOptions{RootDir: t.TempDir(), Me: "1", Location: time.FixedZone("west", -8*3600)}
+	writeChatExport(t, opts.RootDir, `{"id":1,"type":"message","from_id":"user2","date_unixtime":"1577908800","edited_unixtime":"1577912400","text":"current"}`)
+	first, err := Import(t.Context(), st, opts)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, first.MessagesAdded)
+	for _, tc := range []struct {
+		edited, want string
+		updated      int64
+	}{
+		{"1969-12-31T16:00:00", "current", 0},
+		{"2020-01-01T12:30:00", "current", 0},
+		{"2020-01-01T13:30:00", "2020-01-01T13:30:00", 1},
+		{"2020-01-01T13:15:00", "2020-01-01T13:30:00", 0},
+	} {
+		testutil.WriteFile(t, opts.RootDir, resultFile, []byte(`{"id":4294967298,"type":"personal_chat","messages":[{"id":1,"type":"message","from_id":2,"date":"2020-01-01T12:00:00","edited":"`+tc.edited+`","text":"`+tc.edited+`"}]}`))
+		summary, err := Import(t.Context(), st, opts)
+		require.NoError(t, err)
+		assert.Zero(t, summary.MessagesAdded)
+		assert.Equal(t, tc.updated, summary.MessagesUpdated)
+		var snippet string
+		require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT snippet FROM messages WHERE source_message_id = 'user2:1'").Scan(&snippet))
+		assert.Equal(t, tc.want, snippet)
 	}
 }

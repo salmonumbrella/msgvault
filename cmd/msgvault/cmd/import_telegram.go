@@ -13,6 +13,7 @@ import (
 // telegramCLIOptions holds import-telegram's flags for the closure-built
 // command, mirroring the Slackdump command's shape.
 type telegramCLIOptions struct {
+	Location          *time.Location
 	Me                string
 	Limit             int
 	NoResume          bool
@@ -21,6 +22,7 @@ type telegramCLIOptions struct {
 
 func newImportTelegramCmd() *cobra.Command {
 	var opts telegramCLIOptions
+	var timezone string
 	cmd := &cobra.Command{
 		Use:   "import-telegram <export-dir>",
 		Short: "Import a Telegram export",
@@ -31,6 +33,11 @@ Chats, plain-text messages, senders, and exported media are copied into the
 local archive. The exporting user is taken from the export's
 personal_information; pass --me <numeric-id> to override it (required for
 single-chat exports, which do not identify the owner).
+
+Older exports with local dates use the exporting computer's time zone.
+Pass --timezone Europe/Berlin if it differs from your local zone or cannot
+be detected (including on Windows). Unix timestamps ignore this flag.
+Exports without chat IDs are too old to import.
 
 Service messages (membership changes, calls, pins) are not imported.
 Re-importing adds new messages, fills missing media and updates the text of
@@ -49,12 +56,31 @@ Examples:
 			if opts.Limit < 0 {
 				return errors.New("--limit must be non-negative")
 			}
+			if timezone == "" {
+				if zone, err := resolveLocalTimezone(); err == nil {
+					if err := cmd.Flags().Set("timezone", zone); err != nil {
+						return fmt.Errorf("forward resolved timezone: %w", err)
+					}
+				}
+			}
+			if timezone == "Local" {
+				return usageErr(cmd, errors.New("--timezone requires a concrete IANA name"))
+			}
+			opts.Location = nil
+			if timezone != "" {
+				loc, err := time.LoadLocation(timezone)
+				if err != nil {
+					return usageErr(cmd, fmt.Errorf("--timezone: %w", err))
+				}
+				opts.Location = loc
+			}
 			if !isDaemonCLISubprocess() {
 				return runDaemonCLICommandHTTPFromCobraWithLocalFiles(cmd, args)
 			}
 			return runImportTelegram(cmd, args[0], opts)
 		},
 	}
+	cmd.Flags().StringVar(&timezone, "timezone", "", "IANA time zone for older exports with local dates (defaults to the local zone when available)")
 	cmd.Flags().StringVar(&opts.Me, "me", "", "your numeric Telegram user ID (overrides the export's owner)")
 	cmd.Flags().IntVar(&opts.Limit, "limit", 0, "maximum messages to add (0 imports all)")
 	cmd.Flags().BoolVar(&opts.NoDefaultIdentity, "no-default-identity", false, noDefaultIdentityHelp)
@@ -92,6 +118,7 @@ func runImportTelegram(cmd *cobra.Command, exportDir string, opts telegramCLIOpt
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Me: %s\n\n", owner)
 
 	summary, err := telegram.Import(ctx, s, telegram.ImportOptions{
+		Location:       opts.Location,
 		Me:             opts.Me,
 		RootDir:        exportDir,
 		AttachmentsDir: cfg.AttachmentsDir(),

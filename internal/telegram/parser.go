@@ -17,15 +17,17 @@ import (
 	"time"
 
 	"go.kenn.io/msgvault/internal/export"
+	"go.kenn.io/msgvault/internal/imazingcsv"
 )
 
 const resultFile = "result.json"
 
-var ErrNoOwner = errors.New("telegram: export does not identify the exporting user; pass --me <numeric-id>")
+var ErrNoOwner = errors.New("telegram: export does not identify the exporting user; pass --me <numeric-id> if the export includes chat IDs; exports without chat IDs are too old to import")
 var peerID = regexp.MustCompile(`^(user|chat|channel)[0-9]+$`)
 
 // ExportReader makes two passes and holds at most one chat in memory.
 type ExportReader struct {
+	location   *time.Location
 	file       *os.File
 	ownerID    int64
 	ownerName  string
@@ -97,7 +99,7 @@ func (r *ExportReader) Chats(ctx context.Context, visit func(*Chat) error) error
 		return err
 	}
 	if r.single {
-		return decodeChat(ctx, jsontext.NewDecoder(&export.ContextReader{Context: ctx, Reader: r.file}), visit)
+		return r.decodeChat(ctx, jsontext.NewDecoder(&export.ContextReader{Context: ctx, Reader: r.file}), visit)
 	}
 	for _, key := range []string{"chats", "left_chats"} {
 		offset, ok := r.containers[key]
@@ -119,7 +121,7 @@ func (r *ExportReader) Chats(ctx context.Context, visit func(*Chat) error) error
 				return fmt.Errorf("%s.list must be an array", key)
 			}
 			for dec.PeekKind() != ']' {
-				if err := decodeChat(ctx, dec, visit); err != nil {
+				if err := r.decodeChat(ctx, dec, visit); err != nil {
 					return err
 				}
 			}
@@ -158,15 +160,22 @@ func readObjectContents(dec *jsontext.Decoder, field func(string, *jsontext.Deco
 	return err
 }
 
-func decodeChat(ctx context.Context, dec *jsontext.Decoder, visit func(*Chat) error) error {
+func (r *ExportReader) decodeChat(ctx context.Context, dec *jsontext.Decoder, visit func(*Chat) error) error {
 	var chat Chat
 	if err := json.UnmarshalDecode(dec, &chat); err != nil {
 		return fmt.Errorf("telegram: decode chat: %w", err)
 	}
 	if chat.ID <= 0 {
-		return fmt.Errorf("telegram: chat %q needs a positive id", chat.Name)
+		return fmt.Errorf("telegram: chat %q needs a positive id; exports without chat IDs are too old to import", chat.Name)
 	}
 	if chat.PeerKey() != "" {
+		originalID := chat.ID
+		if chat.hasNumericPeers() && (chat.ID>>32 == 1 || chat.ID>>32 == 2) {
+			chat.ID &= 0xffffffff
+			if chat.ID == 0 {
+				return errors.New("telegram: invalid legacy chat id")
+			}
+		}
 		for i := range chat.Messages {
 			m := &chat.Messages[i]
 			if err := ctx.Err(); err != nil {
@@ -175,7 +184,7 @@ func decodeChat(ctx context.Context, dec *jsontext.Decoder, visit func(*Chat) er
 			if !m.isMessage() {
 				continue
 			}
-			if err := validateMessage(m); err != nil {
+			if err := chat.validateMessage(m, originalID, r.location); err != nil {
 				return fmt.Errorf("telegram: chat %q (%s) message %d: %w", chat.Name, chat.PeerKey(), m.ID, err)
 			}
 		}
@@ -183,15 +192,66 @@ func decodeChat(ctx context.Context, dec *jsontext.Decoder, visit func(*Chat) er
 	return visit(&chat)
 }
 
-func validateMessage(m *Message) error {
+// Before Desktop switched to string peers, chat IDs packed the peer kind
+// above bit 31. Modern bare IDs can be just as large.
+func (c *Chat) hasNumericPeers() bool {
+	senderlessPost := false
+	for i := range c.Messages {
+		m := &c.Messages[i]
+		if m.numericFrom != 0 || m.numericReply != 0 {
+			return true
+		}
+		if m.FromID != "" || m.ReplyToPeerID != "" || m.DateUnixtime != "" {
+			return false
+		}
+		if m.isMessage() && m.Date != "" {
+			senderlessPost = true
+		}
+	}
+	// Early channel posts omitted from_id entirely.
+	return senderlessPost && c.ConvType() == "channel" && c.ID>>32 == 2
+}
+
+func (c *Chat) numericPeer(id, originalID int64) (string, error) {
+	bare := id & 0xffffffff
+	if bare != 0 {
+		switch id >> 32 {
+		case 0, 1:
+			return "user" + strconv.FormatInt(bare, 10), nil
+		case 2:
+			if id == originalID {
+				return c.PeerKey(), nil
+			}
+			// External channel posts and replies don't identify a basic group.
+			return "channel" + strconv.FormatInt(bare, 10), nil
+		}
+	}
+	return "", fmt.Errorf("invalid numeric peer id %d", id)
+}
+
+func (c *Chat) validateMessage(m *Message, originalID int64, loc *time.Location) error {
 	if m.ID == 0 {
 		return errors.New("id must be nonzero")
 	}
-	unix, err := strconv.ParseInt(m.DateUnixtime, 10, 64)
-	if err != nil {
-		return fmt.Errorf("date_unixtime must be an integer: %w", err)
+	if err := m.parseDates(loc); err != nil {
+		return err
 	}
-	m.SentAt = time.Unix(unix, 0).UTC()
+	if m.DateUnixtime == "" && m.numericFrom == 0 && m.FromID == "" && c.ConvType() == "channel" {
+		m.FromID = c.PeerKey()
+	}
+	var err error
+	if m.numericFrom != 0 {
+		m.FromID, err = c.numericPeer(m.numericFrom, originalID)
+		if err != nil {
+			return err
+		}
+	}
+	if m.numericReply != 0 {
+		m.ReplyToPeerID, err = c.numericPeer(m.numericReply, originalID)
+		if err != nil {
+			return err
+		}
+	}
 	for _, id := range []string{m.FromID, m.ReplyToPeerID} {
 		if id != "" && !peerID.MatchString(id) {
 			return fmt.Errorf("invalid peer id %q", id)
@@ -203,6 +263,42 @@ func validateMessage(m *Message) error {
 	}
 	m.Text, err = decodeText(m.RawText)
 	return err
+}
+
+func (m *Message) parseDates(loc *time.Location) error {
+	var err error
+	if m.DateUnixtime != "" {
+		unix, err := strconv.ParseInt(m.DateUnixtime, 10, 64)
+		if err != nil {
+			return fmt.Errorf("date_unixtime must be an integer: %w", err)
+		}
+		m.SentAt = time.Unix(unix, 0).UTC()
+		return nil
+	}
+	if loc == nil {
+		return errors.New("missing date_unixtime; pass --timezone with the export computer's IANA timezone")
+	}
+	m.SentAt, err = parseLocalDate(m.Date, loc)
+	if err != nil {
+		return fmt.Errorf("date: %w", err)
+	}
+	if m.Edited != "" && m.EditedUnixtime == "" {
+		edited, err := parseLocalDate(m.Edited, loc)
+		if err != nil {
+			return fmt.Errorf("edited: %w", err)
+		}
+		if edited.Unix() == 0 {
+			// Early exports wrote the local Unix epoch for unedited messages.
+			m.Edited = ""
+		} else {
+			m.EditedUnixtime = strconv.FormatInt(edited.Unix(), 10)
+		}
+	}
+	return nil
+}
+
+func parseLocalDate(value string, loc *time.Location) (time.Time, error) {
+	return imazingcsv.ParseWallTime(strings.Replace(value, "T", " ", 1), loc)
 }
 
 func joinEntities(entities []textEntity) string {
