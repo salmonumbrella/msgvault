@@ -50,13 +50,18 @@ capability profile.`,
 		}
 		cfg := state.cfg
 		if cfg.Vector.Multimodal.Provider != "voyage" {
-			return errors.New("multimodal probe requires the voyage provider")
+			return errors.New(`multimodal probe requires the voyage provider; set vector.multimodal.provider = "voyage"`)
 		}
 		if strings.TrimSpace(multimodalProbeSeeds) == "" {
 			return usageErr(cmd, errors.New("--seeds is required: a private directory holding synthetic image_webp.webp, image_webp_alt.webp, video_mp4.mp4, and video_mp4_alt.mp4 seeds"))
 		}
 		if strings.TrimSpace(multimodalProbeOut) == "" {
 			return usageErr(cmd, errors.New("--output is required"))
+		}
+		if _, err := os.Lstat(multimodalProbeOut); err == nil {
+			return fmt.Errorf("refusing to overwrite an existing file: %s", multimodalProbeOut)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("check capability manifest path: %w", err)
 		}
 		// The lane may not be enabled yet (probing precedes enablement), so
 		// Config.Validate has not covered these settings. Confirm the provider
@@ -83,12 +88,13 @@ capability profile.`,
 		if !multimodalProbeYes {
 			return usageErr(cmd, errors.New("the probe sends synthetic fixture media to the configured provider; pass --yes to continue"))
 		}
-		policy, err := voyage.NewPolicy(voyage.PolicyConfig{
+		policy, err := (visual.VoyageConfig{
 			Model:     cfg.Vector.Multimodal.Model,
 			Dimension: cfg.Vector.Multimodal.Dimension,
-		})
+			Media:     visual.DefaultMediaPolicy(),
+		}).Policy()
 		if err != nil {
-			return fmt.Errorf("voyage policy: %w", err)
+			return err
 		}
 		fixtureDir := multimodalProbeFixtures
 		if fixtureDir == "" {

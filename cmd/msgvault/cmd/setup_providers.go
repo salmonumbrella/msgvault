@@ -45,6 +45,8 @@ const (
 	gateOpenRouter = "openrouter"
 	gateVenice     = "venice"
 
+	setupBuiltinVisualProvider = "builtin"
+
 	ollamaProbeTimeout = 2 * time.Second
 	ollamaProbeMaxBody = 1 << 20
 
@@ -294,7 +296,7 @@ func detectSetupProviders(ctx context.Context, loaded *config.Config, deps setup
 		if err := env.googleCredentialError(); err != nil {
 			detection.visualUnavailable = "Google Application Default Credentials are unavailable"
 		}
-	} else if multimodal.Provider != "builtin" {
+	} else if multimodal.Provider != setupBuiltinVisualProvider {
 		credentials, _ := providercredentials.Read(loaded.TokensDir())
 		credential, _, err := credentials.Resolve(providercredentials.VectorMultimodalID, multimodal.Endpoint, multimodal.APIKeyEnv, deps.lookupEnv)
 		if err != nil {
@@ -431,6 +433,9 @@ func (p *setupProvidersPlan) declineGate(gate string) {
 // proposed again, and subsequent disclosures must describe the reduced plan.
 func (p *setupProvidersPlan) refreshDependencies(loaded *config.Config, detection setupDetection, options setupProvidersOptions, now time.Time) {
 	for i, lane := range p.Lanes {
+		if lane.Lane == laneVisualSearch && lane.Provider == setupBuiltinVisualProvider && loaded.Vector.Multimodal.Provider != setupBuiltinVisualProvider {
+			p.Lanes[i] = planVisualSearch(loaded, detection, p.laneOn(laneTextSearch))
+		}
 		if lane.Action != planActionEnable && lane.Action != planActionOnboard {
 			continue
 		}
@@ -449,7 +454,8 @@ func (p *setupProvidersPlan) mergedEdits() []config.TableEdit {
 	var merged []config.TableEdit
 	index := map[string]int{}
 	for _, lane := range p.Lanes {
-		if lane.Action != planActionEnable && lane.Action != planActionPending {
+		// Keeping the photo provider can still complete its schedule.
+		if lane.Action != planActionEnable && lane.Action != planActionPending && lane.Action != planActionKeep {
 			continue
 		}
 		for _, edit := range lane.edits {
@@ -525,7 +531,7 @@ func planSetupProviders(loaded *config.Config, detection setupDetection, options
 	}
 	plan := setupProvidersPlan{Lanes: []setupLanePlan{text}, server: options.embeddingServer}
 	person := planPersonSearch(loaded, &plan, options)
-	visual := planVisualSearch(loaded, detection)
+	visual := planVisualSearch(loaded, detection, plan.laneOn(laneTextSearch))
 	if options.embeddingServer != "" {
 		visual = planServerVisual(loaded, options)
 	}
@@ -636,7 +642,7 @@ func planTextSearch(loaded *config.Config, detection setupDetection) setupLanePl
 		}}, setupScheduleEdits(detection.configKeys, "embed")...)
 	case detection.openAIKey && !detection.localEmbeddings:
 		lane.Action, lane.Provider, lane.Model, lane.Gate = planActionEnable, "openai", setupOpenAITextModel, gateOpenAI
-		lane.Reason = "per-message vectors; no conversation-window context and no visual lane, both are Voyage-only"
+		lane.Reason = "per-message vectors; conversation-window context needs Voyage"
 		lane.edits = append([]config.TableEdit{vectorEdit, {
 			Path: []string{tomlTableVector, tomlTableEmbeddings},
 			Values: map[string]any{
@@ -746,11 +752,12 @@ func planPersonSearch(loaded *config.Config, plan *setupProvidersPlan, options s
 	return lane
 }
 
-func planVisualSearch(loaded *config.Config, detection setupDetection) setupLanePlan {
+func planVisualSearch(loaded *config.Config, detection setupDetection, textOn bool) setupLanePlan {
 	lane := setupLanePlan{Lane: laneVisualSearch, Label: "Visual attachment search", Provider: loaded.Vector.Multimodal.Provider, Model: loaded.Vector.Multimodal.Model}
+	disabled := !loaded.Vector.Multimodal.Enabled && detection.configKeys.IsDefined(tomlTableVector, "multimodal", "enabled")
 	switch {
-	case loaded.Vector.Multimodal.Provider == "builtin":
-		lane.Action, lane.Reason = planActionKeep, `runs on this computer; set vector.multimodal.provider = "voyage" to use Voyage`
+	case loaded.Vector.Multimodal.Provider == setupBuiltinVisualProvider:
+		return builtinVisualPlan(lane, disabled)
 	case loaded.Vector.Multimodal.UsesKit():
 		switch {
 		case detection.visualUnavailable != "":
@@ -801,6 +808,26 @@ func planVisualSearch(loaded *config.Config, detection setupDetection) setupLane
 		lane.Reason = detection.voyageManifestError + "; the provider probe needs private synthetic WebP and MP4 seeds; the lane stays off until a valid manifest is configured"
 		lane.edits = setupScheduleEdits(detection.configKeys, "multimodal")
 		lane.next = []string{visualProbeCommand(loaded), "msgvault setup providers"}
+	}
+	// A validated manifest writes capabilities_file, so resolve the default
+	// only after deciding whether setup will configure Voyage.
+	projected := loaded.Vector
+	projected.Enabled = projected.Enabled || textOn
+	if lane.Action != planActionEnable && config.DefaultsToBuiltinVisual(projected, detection.configKeys) {
+		// An absent photo schedule inherits the text schedule on load.
+		if !detection.configKeys.IsDefined(tomlTableVector, "multimodal", "schedule") {
+			lane.edits = nil
+		}
+		return builtinVisualPlan(lane, disabled)
+	}
+	return lane
+}
+
+func builtinVisualPlan(lane setupLanePlan, disabled bool) setupLanePlan {
+	lane.Action, lane.Provider, lane.Model = planActionKeep, setupBuiltinVisualProvider, vector.BuiltinVisualModel
+	lane.Reason = `runs on this computer; set vector.multimodal.provider = "voyage" to use Voyage`
+	if disabled {
+		lane.Reason = "turned off by enabled = false under [vector.multimodal]"
 	}
 	return lane
 }
@@ -1008,9 +1035,10 @@ func newSetupProvidersCommand(deps setupProvidersDeps) *cobra.Command {
 		Long: `Read the environment and configure every lane that is still unset:
 
   ` + setupVoyageKeyEnv + `   search by meaning with Voyage contextual embeddings (conversation
-                   windows for chats, turn-aware chunks for meetings), semantic
-                   people search, and the visual attachment lane once its probe
-                   manifest exists
+                   windows for chats, turn-aware chunks for meetings) and
+                   semantic people search. Photo search runs on this computer by
+                   default; to use Voyage for photos, set
+                   vector.multimodal.provider = "voyage" before running the probe
   ` + setupOpenAIKeyEnv + `   search by meaning on the OpenAI-compatible path when no Voyage key
                    is present
   (no keys)        Ollama with granite-embedding:30m, or the shared local embedding server
@@ -1356,11 +1384,17 @@ func writeSetupProvidersResult(
 		}
 	}
 	for _, lane := range plan.Lanes {
-		if lane.local && lane.Action == planActionPending && !loaded.Vector.Enabled {
-			for i := range report.Lanes {
-				if report.Lanes[i].Lane == lane.Lane {
-					report.Lanes[i].State, report.Lanes[i].Reason, report.Lanes[i].Next = laneStatePending, lane.Reason, lane.next
-				}
+		for i := range report.Lanes {
+			status := &report.Lanes[i]
+			if status.Lane != lane.Lane {
+				continue
+			}
+			if options.dryRun && lane.Lane == laneVisualSearch && lane.Provider == setupBuiltinVisualProvider && status.Provider != setupBuiltinVisualProvider {
+				status.Provider, status.Model = lane.Provider, lane.Model
+				status.State, status.Reason, status.Next = laneStateOff, lane.Reason, nil
+			}
+			if lane.local && lane.Action == planActionPending && !loaded.Vector.Enabled {
+				status.State, status.Reason, status.Next = laneStatePending, lane.Reason, lane.next
 			}
 		}
 	}

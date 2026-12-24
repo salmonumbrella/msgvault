@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: Recommended Configuration
 description: Set up optional search and people features from your available provider keys, then check what still needs attention.
 ---
@@ -49,7 +49,7 @@ choose people to track, or enroll anyone in conversation briefs.
 
 | Key present                             | Lanes                                                                           | Model                                                                               | Notes                                                                                                                                                                                  |
 | --------------------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `VOYAGE_API_KEY`                        | text search, semantic people search, visual attachments (after the probe)       | `voyage-context-4` (1024), `voyage-multimodal-3.5` (1024)                           | Beeper chats use conversation windows; meetings use speaker turns. Other messages share the generation as individual documents.                                                        |
+| `VOYAGE_API_KEY`                        | text search, semantic people search (plus built-in local photo search when `[vector.multimodal]` is otherwise unconfigured); Voyage visual search after the probe | `voyage-context-4` (1024); built-in local visual model, or `voyage-multimodal-3.5` (1024) after the probe | Beeper chats use conversation windows; meetings use speaker turns. Other messages share the generation as individual documents.                                                        |
 | `OPENAI_API_KEY`                        | text search only when no Voyage key (plus built-in local photo search when `[vector.multimodal]` is otherwise unconfigured) | `text-embedding-3-small` (1536); built-in local visual model | The OpenAI text path gives per-message vectors. Built-in local photo search starts automatically when [`[vector.multimodal]`](../configuration.md#vectormultimodal) is otherwise unconfigured (and does not set `enabled = false`). |
 | no key for the feature being configured | text: Ollama with `granite-embedding:30m`, then the shared local server; photos: built-in local photo search once text search is on; sweep: loopback Ollama at `[chat].server` | `granite-embedding:30m` (384); built-in local visual model; `[chat].model` for the sweep with `--allow-sensitive` | Text uses Ollama only without Voyage or OpenAI keys. Local photo search starts automatically when search by meaning is enabled and [`[vector.multimodal]`](../configuration.md#vectormultimodal) is otherwise unconfigured without `enabled = false` (downloads about 650 MB on first use). Inference uses Ollama without an OpenAI key, even when Voyage or Mistral is configured. The Ollama model must already be installed. Setup asks before downloading missing files for the shared local server. |
 
@@ -92,11 +92,10 @@ enabled = true                   # one curated, non-sensitive document per perso
 retention_posture = "provider-declared"
 training_posture = "provider-declared"
 
-[vector.multimodal.schedule]
-run_after_sync = true
-cron = "*/15 * * * *"
-# [vector.multimodal] enabled = true and capabilities_file are written once the
-# probe manifest exists at <home>/voyage-capabilities.json.
+# Photo search runs on this computer by default and follows the
+# [vector.embed.schedule] above unless you add [vector.multimodal.schedule].
+# To use Voyage instead, set provider = "voyage" under [vector.multimodal]
+# before you run the probe.
 
 [people.sweep]
 enabled = true
@@ -294,9 +293,10 @@ fills it with the disclosed default or the corresponding explicit flag.
 
 Setup also preserves each explicit `cron` and `run_after_sync` setting for text
 and visual embeddings, including `cron = ""` and `run_after_sync = false`. Only
-absent keys receive schedule defaults. If embedding credentials are missing,
-text search and its dependent people-search lanes stay pending in the status
-report.
+absent keys receive schedule defaults. When photo search runs on this computer
+and `[vector.multimodal.schedule]` is absent, setup leaves it out and photos
+follow the text search schedule. If embedding credentials are missing, text
+search and its dependent people-search lanes stay pending in the status report.
 
 Configured vector lanes also stay pending if your binary lacks the backend that
 the archive database requires, and `setup status` includes the rebuild command.
