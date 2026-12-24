@@ -1037,6 +1037,61 @@ func TestOutlookEditKeepsSavedLines(t *testing.T) {
 		check func(t *testing.T, c *contact, body string)
 	}{
 		{
+			name:  "title edit keeps encoded international prefix",
+			saved: "FN:Ann\r\nTEL;VALUE=uri;TYPE=cell:tel:%2B447700900123\r\n",
+			edit: func(_ *testing.T, c *contact) {
+				c.JobTitle = "Engineer"
+			},
+			want: "FN:Ann\r\nTEL;VALUE=uri;TYPE=cell:tel:%2B447700900123\r\nTITLE:Engineer\r\n",
+		},
+		{
+			name:  "added international prefix",
+			saved: "FN:Ann\r\nTEL;TYPE=cell:447700900123\r\n",
+			edit: func(_ *testing.T, c *contact) {
+				c.MobilePhone = "(+44) 7700 900123"
+				c.JobTitle = "Engineer"
+			},
+			want: "FN:Ann\r\nTEL;TYPE=cell:(+44) 7700 900123\r\nTITLE:Engineer\r\n",
+		},
+		{
+			name: "added mobile prefix keeps Satellite line",
+			saved: "FN:Ann\r\nTEL;TYPE=cell:447700900123\r\n" +
+				"TEL;TYPE=work:111\r\nTEL;TYPE=work:222\r\nTEL;X-LABEL=Satellite:447700900123\r\n",
+			edit: func(_ *testing.T, c *contact) {
+				c.MobilePhone = "+447700900123"
+			},
+			check: func(t *testing.T, _ *contact, body string) {
+				t.Helper()
+				assert.Contains(t, body, "TEL;TYPE=cell:+447700900123\r\n")
+				assert.Contains(t, body, "TEL;X-LABEL=Satellite:447700900123\r\n")
+			},
+		},
+		{
+			name:  "removed international prefix",
+			saved: "FN:Ann\r\nTEL;TYPE=cell:+447700900123\r\n",
+			edit: func(_ *testing.T, c *contact) {
+				c.MobilePhone = "447700900123"
+				c.JobTitle = "Engineer"
+			},
+			want: "FN:Ann\r\nTEL;TYPE=cell:447700900123\r\nTITLE:Engineer\r\n",
+		},
+		{
+			name:  "overflow home number hidden despite added plus",
+			saved: "FN:Ann\r\nTEL;TYPE=home:111\r\nTEL;TYPE=home:222\r\nTEL;TYPE=home:447700900123\r\n",
+			edit: func(_ *testing.T, c *contact) {
+				c.HomePhones[0] = "+447700900123"
+			},
+			want: "FN:Ann\r\nTEL;TYPE=home:+447700900123\r\nTEL;TYPE=home:222\r\n",
+		},
+		{
+			name:  "remaining work number keeps its plus",
+			saved: "FN:Ann\r\nTEL;TYPE=work:447700900123\r\nTEL;TYPE=work:+447700900123\r\n",
+			edit: func(_ *testing.T, c *contact) {
+				c.BusinessPhones = c.BusinessPhones[1:]
+			},
+			want: "FN:Ann\r\nTEL;TYPE=work:+447700900123\r\n",
+		},
+		{
 			name: "moved and changed values",
 			saved: "FN:Alice\r\nEMAIL;TYPE=work;PREF=1:alice@work.test\r\nEMAIL;TYPE=home:alice@old.test\r\n" +
 				"EMAIL:alice@third.test\r\nEMAIL:alice@fourth.test\r\n" +
