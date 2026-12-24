@@ -685,6 +685,21 @@ func TestSetupProvidersPreservesExplicitSchedules(t *testing.T) {
 	}
 }
 
+func TestSetupProvidersBuiltinPhotosInheritTextSchedule(t *testing.T) {
+	f := newSetupProvidersFixture(t, setupProvidersMinimalConfig+`
+[vector.embed.schedule]
+cron = "0 3 * * *"
+run_after_sync = false
+`)
+	f.env[setupVoyageKeyEnv] = setupProvidersTestKey
+	output, err := f.run(t, "providers", "--yes")
+	require.NoError(t, err, output)
+	photos := f.load(t).Vector.Multimodal
+	require.Equal(t, "builtin", photos.Provider)
+	assert.Equal(t, "0 3 * * *", photos.Schedule.Cron)
+	assert.False(t, photos.Schedule.RunAfterSync)
+}
+
 func TestSetupProvidersCreatesMissingConfigFile(t *testing.T) {
 	require := require.New(t)
 	fixture := newSetupProvidersFixture(t, "")
@@ -698,6 +713,12 @@ func TestSetupProvidersCreatesMissingConfigFile(t *testing.T) {
 	require.Equal("builtin", loaded.Vector.Multimodal.Provider)
 	require.Contains(output, `runs on this computer; set vector.multimodal.provider = "voyage" to use Voyage`)
 	require.NotContains(output, "msgvault multimodal probe")
+
+	output, err = fixture.run(t, "providers", "--dry-run", "--json")
+	require.NoError(err, output)
+	var result setupProvidersOutput
+	require.NoError(json.Unmarshal([]byte(output), &result))
+	require.Equal(laneStateOn, findLane(t, result.Report, laneVisualSearch).State)
 }
 
 func TestSetupProvidersKeepsBuiltinPhotosOff(t *testing.T) {
@@ -1220,6 +1241,7 @@ func TestSetupProvidersDryRunWritesNothing(t *testing.T) {
 	require.NoError(err, output)
 	assert.Equal(before, fixture.readConfig(t))
 	assert.Contains(output, "Dry run: nothing written.")
+	assert.NotContains(output, "WebP and MP4 seeds")
 	assert.Contains(output, "Next steps after applying:")
 	assert.NotContains(output, "msgvault multimodal probe")
 	assert.NotContains(output, "eligible image and video attachment bytes")
@@ -1229,6 +1251,14 @@ func TestSetupProvidersDryRunWritesNothing(t *testing.T) {
 	output, err = fixture.run(t, "providers", "--dry-run", "--json")
 	require.NoError(err, output)
 	assert.NotContains(output, "msgvault multimodal probe")
+	var result setupProvidersOutput
+	require.NoError(json.Unmarshal([]byte(output), &result))
+	photos := findLane(t, result.Report, laneVisualSearch)
+	assert.Equal("builtin", photos.Provider)
+	assert.Equal(vector.BuiltinVisualModel, photos.Model)
+	assert.Equal(laneStateOff, photos.State)
+	assert.Contains(photos.Reason, "runs on this computer")
+	assert.Empty(photos.Next)
 }
 
 func TestSetupProvidersRequiresConsentWithoutTerminal(t *testing.T) {

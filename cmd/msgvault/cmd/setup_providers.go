@@ -812,6 +812,10 @@ func planVisualSearch(loaded *config.Config, detection setupDetection, textOn bo
 	projected := loaded.Vector
 	projected.Enabled = projected.Enabled || textOn
 	if lane.Action != planActionEnable && config.DefaultsToBuiltinVisual(projected, detection.configKeys) {
+		// An absent photo schedule inherits the text schedule on load.
+		if !detection.configKeys.IsDefined(tomlTableVector, "multimodal", "schedule") {
+			lane.edits = nil
+		}
 		return builtinVisualPlan(lane, disabled)
 	}
 	return lane
@@ -1366,13 +1370,6 @@ func writeSetupProvidersResult(
 		env.consent = deps.consentState(ctx, loaded)
 	}
 	report := buildLaneReport(loaded, env)
-	if options.dryRun && laneProvider(plan, laneVisualSearch) == "builtin" {
-		for i := range report.Lanes {
-			if report.Lanes[i].Lane == laneVisualSearch {
-				report.Lanes[i].Next = nil
-			}
-		}
-	}
 	if applied && plan.migrateText {
 		for i := range report.Lanes {
 			if report.Lanes[i].Lane == laneTextSearch {
@@ -1385,11 +1382,17 @@ func writeSetupProvidersResult(
 		}
 	}
 	for _, lane := range plan.Lanes {
-		if lane.local && lane.Action == planActionPending && !loaded.Vector.Enabled {
-			for i := range report.Lanes {
-				if report.Lanes[i].Lane == lane.Lane {
-					report.Lanes[i].State, report.Lanes[i].Reason, report.Lanes[i].Next = laneStatePending, lane.Reason, lane.next
-				}
+		for i := range report.Lanes {
+			status := &report.Lanes[i]
+			if status.Lane != lane.Lane {
+				continue
+			}
+			if options.dryRun && lane.Lane == laneVisualSearch && lane.Provider == "builtin" && status.Provider != "builtin" {
+				status.Provider, status.Model = lane.Provider, lane.Model
+				status.State, status.Reason, status.Next = laneStateOff, lane.Reason, nil
+			}
+			if lane.local && lane.Action == planActionPending && !loaded.Vector.Enabled {
+				status.State, status.Reason, status.Next = laneStatePending, lane.Reason, lane.next
 			}
 		}
 	}

@@ -58,6 +58,11 @@ capability profile.`,
 		if strings.TrimSpace(multimodalProbeOut) == "" {
 			return usageErr(cmd, errors.New("--output is required"))
 		}
+		if _, err := os.Lstat(multimodalProbeOut); err == nil {
+			return fmt.Errorf("refusing to overwrite an existing file: %s", multimodalProbeOut)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("check capability manifest path: %w", err)
+		}
 		// The lane may not be enabled yet (probing precedes enablement), so
 		// Config.Validate has not covered these settings. Confirm the provider
 		// and pinned destination before reading the credential: a key meant

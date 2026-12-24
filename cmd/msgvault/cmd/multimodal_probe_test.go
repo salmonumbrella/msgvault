@@ -31,16 +31,21 @@ func TestMultimodalProbeNamesRequiredProviderSetting(t *testing.T) {
 }
 
 func TestMultimodalProbeRequiresVoyageSeeds(t *testing.T) {
-	f := newSetupProvidersFixture(t, setupProvidersMinimalConfig+"\n[vector.multimodal]\nprovider = \"voyage\"\n")
+	cfg := lifecycleTestConfig(t.TempDir())
+	cfg.Vector.ApplyDefaults()
 	t.Setenv(setupVoyageKeyEnv, setupProvidersTestKey)
 	seeds, out, yes := multimodalProbeSeeds, multimodalProbeOut, multimodalProbeYes
 	t.Cleanup(func() {
 		multimodalProbeSeeds, multimodalProbeOut, multimodalProbeYes = seeds, out, yes
 	})
 
-	cmd := commandWithInvocation(t, cloneCommandDefinition(multimodalProbeCmd, "probe"), f.load(t), invocationOptions{})
-	seedDir := filepath.Join(f.dir, "seeds")
+	cmd := commandWithInvocation(t, cloneCommandDefinition(multimodalProbeCmd, "probe"), cfg, invocationOptions{})
+	path := filepath.Join(cfg.HomeDir, "manifest.json")
+	seedDir := filepath.Join(cfg.HomeDir, "seeds")
 	require.NoError(t, os.Mkdir(seedDir, 0o700))
-	require.NoError(t, cmd.ParseFlags([]string{"--seeds", seedDir, "--out", filepath.Join(f.dir, "manifest.json"), "--yes"}))
+	require.NoError(t, cmd.ParseFlags([]string{"--seeds", seedDir, "--out", path, "--yes"}))
 	require.ErrorContains(t, cmd.RunE(cmd, nil), "read Voyage probe seed image_webp.webp")
+
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	require.ErrorContains(t, cmd.RunE(cmd, nil), "refusing to overwrite an existing file")
 }
