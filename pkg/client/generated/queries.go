@@ -1914,19 +1914,19 @@ type GetTimelineQuery struct {
 	// Days Days ending today (1-31); defaults to two without other date bounds
 	Days *int64 `json:"days,omitempty"`
 
-	// With Person, participant, email, or exact display name reference
+	// With person:ID, participant:ID, email, or name; with around, keep only their entries
 	With *string `json:"with,omitempty"`
 
-	// Around Message, conversation, event, date, or RFC3339 datetime reference
+	// Around Look around msg:ID, conv:ID, evt:ID, a date, or an RFC3339 time
 	Around *string `json:"around,omitempty"`
 
 	// Conversation Positive conversation ID to show individual messages around the anchor
 	Conversation *int64 `json:"conversation,omitempty"`
 
-	// Before Anchor neighbors before the target (0-50); default five
+	// Before Neighbors before the anchor (0-50); default five
 	Before *int64 `json:"before,omitempty"`
 
-	// After Anchor neighbors after the target (0-50); default five
+	// After Neighbors after the anchor (0-50); default five
 	After *int64 `json:"after,omitempty"`
 
 	// Format Response encoding: json (default) or markdown

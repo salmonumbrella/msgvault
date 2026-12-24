@@ -45,11 +45,11 @@ func timelineParameters() []*huma.Param {
 		queryStringParam("from", "First local date, inclusive; requires to", false),
 		queryStringParam("to", "Last local date, inclusive; requires from", false),
 		queryIntegerParam("days", "Days ending today (1-31); defaults to two without other date bounds"),
-		queryStringParam("with", "Person, participant, email, or exact display name reference", false),
-		queryStringParam("around", "Message, conversation, event, date, or RFC3339 datetime reference", false),
+		queryStringParam("with", "person:ID, participant:ID, email, or name; with around, keep only their entries", false),
+		queryStringParam("around", "Look around msg:ID, conv:ID, evt:ID, a date, or an RFC3339 time", false),
 		queryIntegerParam("conversation", "Positive conversation ID to show individual messages around the anchor"),
-		queryIntegerParam("before", "Anchor neighbors before the target (0-50); default five"),
-		queryIntegerParam("after", "Anchor neighbors after the target (0-50); default five"),
+		queryIntegerParam("before", "Neighbors before the anchor (0-50); default five"),
+		queryIntegerParam("after", "Neighbors after the anchor (0-50); default five"),
 		queryStringParam("format", "Response encoding: json (default) or markdown", false),
 	}
 }

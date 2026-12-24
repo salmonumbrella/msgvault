@@ -42,10 +42,12 @@ linked transcripts, open loops, briefs, and daily notes.
 - **Narrowing `around`**: `with` keeps entries involving that person, and
   `conversation` returns only that conversation's messages, one entry each. Each
   entry names the people on that message, not necessarily its sender; open the
-  message to see who sent it. An unknown conversation ID returns only the anchor,
-  or nothing for a date, with no error. You can use both parameters.
-  The message or event named in `around` is always returned.
-  Items at its exact time don't count toward `before` or `after`; at most 50
+  message to see who sent it. An unknown conversation ID returns no entries and no
+  error, and so does a chat the timeline doesn't index, such as a large quiet room
+  or one set to [`cold`](configuration.md#conversation-archive-tiers). You can use
+  both parameters. If they leave out what `around` names, it gets no entry, but
+  `anchor` still gives its reference and time.
+  Items at the anchor's exact time don't count toward `before` or `after`; at most 50
   conversations or messages at that time are returned, and `truncated` is set
   when there are more. `conversation` without `around` returns `400`.
 - **Ambiguity**: when `with` matches multiple saved people or participants, the
