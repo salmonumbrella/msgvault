@@ -49,6 +49,7 @@ func TestImportTelegramEndToEnd(t *testing.T) {
 	require.NoError(os.WriteFile(filepath.Join(older, "result.json"), []byte(`{"id":4294967299,"type":"personal_chat","messages":[{"id":42,"type":"message","date":"2020-01-01T12:00:00","from_id":3,"text":"older"}]}`), 0600))
 	rootCmd.SetArgs([]string{"--home", tmp, "import-telegram", "--me", "1", "--timezone", "Europe/Berlin", older})
 	require.NoError(rootCmd.ExecuteContext(t.Context()))
+	assert.Contains(stdout.String(), "Time zone for local dates: Europe/Berlin")
 	st, err := store.Open(filepath.Join(tmp, "msgvault.db"))
 	require.NoError(err)
 	t.Cleanup(func() { _ = st.Close() })

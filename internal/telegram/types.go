@@ -155,31 +155,29 @@ func editTime(value string) int64 {
 }
 
 // Only skip an incoming edit when the stored payload proves it is newer.
-func (m *Message) olderThan(raw []byte, sentAt time.Time, loc *time.Location) bool {
+func (m *Message) olderThan(raw []byte) bool {
 	if len(raw) == 0 || bytes.Equal(raw, m.RawPayload) {
 		return false
 	}
-	var prior struct {
-		Date           string `json:"date"`
-		DateUnixtime   string `json:"date_unixtime"`
-		Edited         string `json:"edited"`
-		EditedUnixtime string `json:"edited_unixtime"`
-	}
-	incoming := editTime(m.EditedUnixtime)
-	if incoming == 0 || json.Unmarshal(raw, &prior) != nil {
+	var prior Message
+	if json.Unmarshal(raw, &prior) != nil {
 		return false
 	}
-	if prior.DateUnixtime == "" && prior.EditedUnixtime == "" && prior.Edited != "" && !sentAt.IsZero() && loc != nil {
-		// Use the import zone for offset changes between sending and editing,
-		// but anchor the elapsed time to the original send instant.
-		date, err := parseLocalDate(prior.Date, loc)
-		if err != nil {
-			return false
+	if prior.DateUnixtime == "" || m.DateUnixtime == "" {
+		// Time since sending cancels each export computer's local offset.
+		stored, ok := sinceSent(prior.Date, prior.Edited)
+		if next, valid := sinceSent(m.Date, m.Edited); ok && valid {
+			return stored > next
 		}
-		edited, err := parseLocalDate(prior.Edited, loc)
-		return err == nil && sentAt.Add(edited.Sub(date)).Unix() > incoming
 	}
-	return editTime(prior.EditedUnixtime) > incoming
+	incoming := editTime(m.EditedUnixtime)
+	return incoming != 0 && editTime(prior.EditedUnixtime) > incoming
+}
+
+func sinceSent(date, edited string) (time.Duration, bool) {
+	sent, sentErr := parseLocalDate(date, time.UTC)
+	changed, editErr := parseLocalDate(edited, time.UTC)
+	return changed.Sub(sent), sentErr == nil && editErr == nil
 }
 
 type textEntity struct {

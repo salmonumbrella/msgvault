@@ -244,7 +244,7 @@ func importChatProgress(ctx context.Context, st *store.Store, resolve func(strin
 		}
 		key := fmt.Sprintf("%s:%d", peer, m.ID)
 		// A superseded revision must not fill a missing media slot.
-		if edit := edits[m.ID]; edit != nil && (edit != m || m.olderThan(stored[key].Raw, stored[key].SentAt.Time, opts.Location)) {
+		if edit := edits[m.ID]; edit != nil && (edit != m || m.olderThan(stored[key].Raw)) {
 			summary.MessagesSkipped++
 			continue
 		}

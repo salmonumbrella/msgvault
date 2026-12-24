@@ -110,8 +110,11 @@ func runImportTelegram(cmd *cobra.Command, exportDir string, opts telegramCLIOpt
 	if owner == "" {
 		owner = "from export"
 	}
-	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Importing Telegram export from %s\n", exportDir)
-	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Me: %s\n\n", owner)
+	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Importing Telegram export from %s\nMe: %s\n", exportDir, owner)
+	if opts.Location != nil {
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Time zone for local dates: %s\n", opts.Location)
+	}
+	_, _ = fmt.Fprintln(cmd.OutOrStdout())
 
 	summary, err := telegram.Import(ctx, s, telegram.ImportOptions{
 		Location:       opts.Location,

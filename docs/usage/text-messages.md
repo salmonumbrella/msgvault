@@ -803,8 +803,11 @@ summary.
 
 A later export adds new messages and fills in missing media. For messages
 marked as edited, msgvault updates the archived text and search results.
-When both edit times are known, msgvault ignores older edits, including
-their media. Original senders, sent times, stored media, and messages
+When either export lacks a Unix send time, msgvault compares how long
+after sending each edit was made using the local dates in each export.
+Otherwise, or if local dates are missing, it compares Unix edit times
+when available. It skips older edits and their media.
+Original senders, sent times, stored media, and messages
 missing from the export stay in the archive.
 
 Messages archived before msgvault supported Telegram edits have no stored

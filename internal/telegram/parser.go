@@ -201,8 +201,8 @@ func (c *Chat) hasNumericPeers() bool {
 			return false
 		}
 	}
-	// Early channel posts and service entries could omit the sender.
-	return len(c.Messages) > 0 && c.ConvType() == "channel" && c.ID>>32 == 2
+	// Only user IDs currently reach this range without a packed peer kind.
+	return chatTypes[c.Type].prefix != "user" && c.ID>>32 == 2
 }
 
 func (c *Chat) numericPeer(id, originalID int64) (string, error) {

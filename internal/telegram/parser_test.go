@@ -160,6 +160,7 @@ func TestExportReaderOlderPeers(t *testing.T) {
 	require.NoError(t, err)
 	for _, tc := range []struct{ peer, chat string }{
 		{"user3", `{"id":4294967299,"type":"personal_chat","messages":[{"id":1,"type":"service","actor_id":3,"action":"joined_telegram"}]}`},
+		{"chat7", `{"id":8589934599,"type":"private_group","messages":[]}`},
 		{"channel7", `{"id":8589934599,"type":"private_channel","messages":[{"id":1,"type":"service","date":"2020-01-01T12:00:00","action":"create_channel"}]}`},
 	} {
 		t.Run("service only "+tc.peer, func(t *testing.T) {

@@ -1211,67 +1211,40 @@ func TestImportTelegramWithoutChatIDs(t *testing.T) {
 }
 
 func TestImportOlderTelegramEdits(t *testing.T) {
-	st := testutil.NewTestStore(t)
-	opts := ImportOptions{RootDir: t.TempDir(), Me: "1", Location: time.FixedZone("west", -8*3600)}
-	writeChatExport(t, opts.RootDir, `{"id":1,"type":"message","from_id":"user2","date_unixtime":"1577908800","edited_unixtime":"1577912400","text":"current"}`)
-	first, err := Import(t.Context(), st, opts)
-	require.NoError(t, err)
-	require.EqualValues(t, 1, first.MessagesAdded)
+	west := time.FixedZone("west", -8*3600)
+	const (
+		oldWest = `"from_id":2,"date":"2020-01-01T12:00:00","edited":"2020-01-01T13:00:00"`
+		oldUTC  = `"from_id":2,"date":"2020-01-01T20:00:00","edited":"2020-01-01T20:30:00"`
+		current = `"from_id":"user2","date":"2020-01-01T20:00:00","date_unixtime":"1577908800","edited":"2020-01-01T20:45:00","edited_unixtime":"1577911500"`
+	)
 	for _, tc := range []struct {
-		edited, want string
-		updated      int64
+		name, stored, incoming string
+		firstZone, nextZone    *time.Location
+		updated                int64
+		want                   string
 	}{
-		{"1969-12-31T16:00:00", "current", 0},
-		{"2020-01-01T12:30:00", "current", 0},
-		{"2020-01-01T13:30:00", "2020-01-01T13:30:00", 1},
-		{"2020-01-01T13:15:00", "2020-01-01T13:30:00", 0},
-	} {
-		testutil.WriteFile(t, opts.RootDir, resultFile, []byte(`{"id":4294967298,"type":"personal_chat","messages":[{"id":1,"type":"message","from_id":2,"date":"2020-01-01T12:00:00","edited":"`+tc.edited+`","text":"`+tc.edited+`"}]}`))
-		summary, err := Import(t.Context(), st, opts)
-		require.NoError(t, err)
-		assert.Zero(t, summary.MessagesAdded)
-		assert.Equal(t, tc.updated, summary.MessagesUpdated)
-		var snippet string
-		require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT snippet FROM messages WHERE source_message_id = 'user2:1'").Scan(&snippet))
-		assert.Equal(t, tc.want, snippet)
-	}
-
-	// The stored edit was at 21:30 UTC. A stale UTC export must not replace it.
-	opts.Location = time.UTC
-	writeChatExport(t, opts.RootDir, `{"id":1,"type":"message","from_id":"user2","date":"2020-01-01T20:00:00","edited":"2020-01-01T21:15:00","text":"stale"}`)
-	stale, err := Import(t.Context(), st, opts)
-	require.NoError(t, err)
-	assert.Zero(t, stale.MessagesUpdated)
-
-	// A current export edited at 21:45 UTC wins regardless of the import zone.
-	opts.Location = time.FixedZone("west", -10*3600)
-	writeChatExport(t, opts.RootDir, `{"id":1,"type":"message","from_id":"user2","date_unixtime":"1577908800","edited_unixtime":"1577915100","text":"newer"}`)
-	newer, err := Import(t.Context(), st, opts)
-	require.NoError(t, err)
-	assert.EqualValues(t, 1, newer.MessagesUpdated)
-
-	loc, err := time.LoadLocation("Europe/Berlin")
-	require.NoError(t, err)
-	for _, tc := range []struct {
-		name, date, edited, sentUnix, editUnix string
-		updated                                int64
-	}{
-		{"winter to summer", "2020-01-01T12:00:00", "2020-07-01T12:00:00", "1577876400", "1593599400", 1},
-		{"summer to winter", "2020-07-01T12:00:00", "2020-12-01T12:00:00", "1593597600", "1606818600", 0},
+		{"old then old in another zone", oldWest, oldUTC, west, time.UTC, 0, "stored"},
+		{"old then newer current", oldUTC, current, time.UTC, nil, 1, "incoming"},
+		{"old then older current", oldWest, current, west, nil, 0, "stored"},
+		{"current then old", current, oldWest, nil, west, 1, "incoming"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := testutil.NewTestStore(t)
-			opts := ImportOptions{RootDir: t.TempDir(), Me: "1", Location: loc}
-			writeChatExport(t, opts.RootDir, `{"id":1,"type":"message","from_id":2,"date":"`+tc.date+`","edited":"`+tc.edited+`","text":"stored"}`)
+			opts := ImportOptions{RootDir: t.TempDir(), Me: "1", Location: tc.firstZone}
+			writeChatExport(t, opts.RootDir, `{"id":1,"type":"message",`+tc.stored+`,"text":"stored"}`)
 			first, err := Import(t.Context(), st, opts)
 			require.NoError(t, err)
 			require.EqualValues(t, 1, first.MessagesAdded)
 
-			// 10:30 UTC falls after noon in summer and before noon in winter.
-			writeChatExport(t, opts.RootDir, `{"id":1,"type":"message","from_id":"user2","date_unixtime":"`+tc.sentUnix+`","edited_unixtime":"`+tc.editUnix+`","text":"incoming"}`)
+			opts.Location = tc.nextZone
+			writeChatExport(t, opts.RootDir, `{"id":1,"type":"message",`+tc.incoming+`,"text":"incoming"}`)
 			next, err := Import(t.Context(), st, opts)
 			require.NoError(t, err)
+			assert.Zero(t, next.MessagesAdded)
 			assert.Equal(t, tc.updated, next.MessagesUpdated)
+			var snippet string
+			require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT snippet FROM messages WHERE source_message_id = 'user2:1'").Scan(&snippet))
+			assert.Equal(t, tc.want, snippet)
 		})
 	}
 }
