@@ -50,16 +50,22 @@ func CanonicalFTSText(s string) string {
 
 // PostgreSQLSearchPredicate narrows unordered candidates to ordered phrases.
 func PostgreSQLSearchPredicate(arg string, terms []string) string {
-	clauses := []string{"m.search_fts @@ to_tsquery('simple', " + arg + ")"}
+	var pred strings.Builder
+	pred.WriteString("m.search_fts @@ to_tsquery('simple', " + arg + ")")
 	for _, term := range terms {
-		if len(EscapeTSQueryTerm(term)) < 2 {
-			continue
-		}
-		phrase := TSQuery([]string{term}, "", " <-> ")
-		canonical := CanonicalFTSText(term)
-		clauses = append(clauses, "((m.search_fts_fields IS NULL AND m.search_fts @@ to_tsquery('simple', '"+phrase+"')) OR (m.search_fts_fields IS NOT NULL AND EXISTS (SELECT 1 FROM unnest(m.search_fts_fields) AS f(value) WHERE strpos(' ' || f.value, ' "+canonical+"') > 0)))")
+		pred.WriteString(postgresPhraseClause(EscapeTSQueryTerm(strings.ToLower(term))))
 	}
-	return strings.Join(clauses, " AND ")
+	return pred.String()
+}
+
+// postgresPhraseClause checks token order in the stored fields when vector positions saturate.
+func postgresPhraseClause(parts []string) string {
+	if len(parts) < 2 {
+		return ""
+	}
+	phrase := "(" + strings.Join(parts, " <-> ") + ":*)"
+	canonical := strings.Join(parts, " ")
+	return " AND ((m.search_fts_fields IS NULL AND m.search_fts @@ to_tsquery('simple', '" + phrase + "')) OR (m.search_fts_fields IS NOT NULL AND EXISTS (SELECT 1 FROM unnest(m.search_fts_fields) AS f(value) WHERE strpos(' ' || f.value, ' " + canonical + "') > 0)))"
 }
 
 // PostgreSQLBodyPredicate confirms every term against the body field.
@@ -147,7 +153,7 @@ func SQLiteFTSExcludeExpr(terms []string) string {
 	return strings.Join(quoted, " OR ")
 }
 
-// PostgreSQLSearchExcludeClauses returns one NULL-safe NOT predicate per
+// PostgreSQLSearchExcludeClauses returns NULL-safe NOT predicates for each
 // usable excluded term so a message matching any excluded term is dropped.
 // Tokenless terms match nothing and are omitted.
 func PostgreSQLSearchExcludeClauses(terms []string, bodyOnly bool, bind func(any) string) []string {
@@ -157,18 +163,18 @@ func PostgreSQLSearchExcludeClauses(terms []string, bodyOnly bool, bind func(any
 		if arg == "" {
 			continue
 		}
-		placeholder := bind(arg)
-		var pred string
+		predicate := PostgreSQLSearchPredicate
 		if bodyOnly {
-			pred = PostgreSQLBodyPredicate(placeholder, []string{term})
-		} else {
-			pred = PostgreSQLSearchPredicate(placeholder, []string{term})
+			predicate = PostgreSQLBodyPredicate
 		}
+		pred := predicate(bind(arg), []string{term})
 		clauses = append(clauses, "NOT COALESCE("+pred+", FALSE)")
-		// Unrebuilt entries keep accents; rebuilt ones never hold such a letter.
+		// Older entries kept accented letters and split words at combining marks.
 		old := strings.FieldsFunc(strings.ToLower(term), func(r rune) bool { return !ftsTokenRune(r) })
-		if raw := strings.Join(old, " "); !bodyOnly && raw != CanonicalFTSText(raw) {
-			clauses = append(clauses, "NOT COALESCE(m.search_fts @@ to_tsquery('simple', "+bind(strings.Join(old, " <-> ")+":*")+"), FALSE)")
+		if raw := strings.Join(old, " "); !bodyOnly && raw != CanonicalFTSText(term) {
+			pred = "m.search_fts @@ to_tsquery('simple', " + bind(strings.Join(old, " & ")+":*") + ")"
+			pred += postgresPhraseClause(old)
+			clauses = append(clauses, "NOT COALESCE("+pred+", FALSE)")
 		}
 	}
 	return clauses
