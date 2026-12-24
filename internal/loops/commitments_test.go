@@ -608,15 +608,16 @@ func TestDuplicateMessagesTransferMatchingCitations(t *testing.T) {
 	const body = "> 🙂\n" + quote
 	const second = "I'll send the notes by 2026-12-01"
 	for _, tc := range []struct {
-		name, source, kept string
-		immediate          bool
-		afterSweep         int
+		name, source, kept      string
+		emptyReading, immediate bool
+		afterSweep              int
 	}{
-		{"identical", body, body, true, 0},
-		{"sign-off", body, body + "\nThanks!", true, 0},
-		{"shifted", body, quote, false, 1},
-		{"quoted history", body, "X\n> " + quote, false, 0},
-		{"partial match", body + "\n" + second, body + "\nHi\n" + second, false, 2},
+		{"identical", body, body, false, true, 0},
+		{"empty reading", body, body, true, true, 0},
+		{"sign-off", body, body + "\nThanks!", false, true, 0},
+		{"shifted", body, quote, false, false, 1},
+		{"quoted history", body, "X\n> " + quote, false, false, 0},
+		{"partial match", body + "\n" + second, body + "\nHi\n" + second, false, false, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert, require := assert.New(t), require.New(t)
@@ -637,6 +638,11 @@ func TestDuplicateMessagesTransferMatchingCitations(t *testing.T) {
 			require.NoError(s.f.Store.SaveCommitmentReads(t.Context(), []peoplesweep.CommitmentRead{{
 				MessageID: drop, BodySHA256: store.CommitmentBodyHash(tc.source), Promises: promises,
 			}}))
+			if tc.emptyReading {
+				require.NoError(s.f.Store.SaveCommitmentReads(t.Context(), []peoplesweep.CommitmentRead{{
+					MessageID: keep, BodySHA256: store.CommitmentBodyHash(tc.kept),
+				}}))
+			}
 			_, err := s.f.Store.MergeDuplicates(t.Context(), keep, []int64{drop}, "batch")
 			require.NoError(err)
 			if tc.immediate {

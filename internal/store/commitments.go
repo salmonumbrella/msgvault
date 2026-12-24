@@ -290,9 +290,7 @@ func (s *Store) copyCommitmentsTx(ctx context.Context, tx *loggedTx, from, into 
 	var promises, due sql.NullString
 	err := tx.QueryRowContext(ctx, `SELECT promises, last_due_on
 		FROM message_commitments WHERE message_id = ?
-		AND (promises IS NULL OR promises <> '[]') AND NOT EXISTS (
-			SELECT 1 FROM message_commitments WHERE message_id = ? AND promises IS NOT NULL)`,
-		from, into).Scan(&promises, &due)
+		AND (promises IS NULL OR promises <> '[]')`, from).Scan(&promises, &due)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -314,7 +312,8 @@ func (s *Store) copyCommitmentsTx(ctx context.Context, tx *loggedTx, from, into 
 		VALUES (?, ?, ?) ON CONFLICT (message_id) DO UPDATE SET promises = excluded.promises,
 		last_due_on = CASE WHEN message_commitments.last_due_on > COALESCE(excluded.last_due_on, '')
 			THEN message_commitments.last_due_on ELSE excluded.last_due_on END
-		WHERE message_commitments.promises IS NULL`, into, promises, due)
+		WHERE message_commitments.promises IS NULL
+			OR (message_commitments.promises = '[]' AND excluded.promises IS NOT NULL)`, into, promises, due)
 	return err
 }
 
