@@ -66,8 +66,8 @@ func (s *Store) CommitmentMessagesContext(ctx context.Context, q CommitmentQuery
 }
 
 func (s *Store) commitmentRows(ctx context.Context, q CommitmentQuery) ([]CommitmentMessage, error) {
-	live := `(m.list_id IS NULL OR m.list_id = '') AND ` + FullMessageWhere("m") + ` AND ` + s.loopLiveMessageSQL()
-	sent := s.loopTimeKey("m.sent_at")
+	live := `(messages.list_id IS NULL OR messages.list_id = '') AND ` + FullMessageWhere("messages") + ` AND ` + s.loopLiveMessageSQL("messages", "sources")
+	sent := s.loopTimeKey("messages.sent_at")
 	var query string
 	var args []any
 	if q.Now.IsZero() {
@@ -75,29 +75,29 @@ func (s *Store) commitmentRows(ctx context.Context, q CommitmentQuery) ([]Commit
 		if len(q.MessageIDs) > 0 {
 			var marks string
 			marks, args = sortedIDPlaceholders(q.MessageIDs)
-			selected = `m.id IN (` + marks + `)`
+			selected = `messages.id IN (` + marks + `)`
 		} else {
 			selected = "(" + selected + " OR mc.last_due_on > ?)"
 			args = append(args, s.dialect.TimestampParam(q.Since), q.Since.Format(time.DateOnly))
 		}
-		query = `SELECT m.id, c.id, c.conversation_type, src.source_type, '[]' FROM messages m
-			JOIN conversations c ON c.id = m.conversation_id
-			JOIN sources src ON src.id = m.source_id
-			LEFT JOIN message_commitments mc ON mc.message_id = m.id
+		query = `SELECT messages.id, c.id, c.conversation_type, sources.source_type, '[]' FROM messages
+			JOIN conversations c ON c.id = messages.conversation_id
+			JOIN sources ON sources.id = messages.source_id
+			LEFT JOIN message_commitments mc ON mc.message_id = messages.id
 			WHERE ` + selected + ` AND c.conversation_type IN ('email_thread', 'direct_chat') AND ` + live + `
 				AND mc.promises IS NULL
-			ORDER BY ` + sent + ` DESC, m.id DESC`
+			ORDER BY ` + sent + ` DESC, messages.id DESC`
 	} else {
-		query = `SELECT m.id, c.id, c.conversation_type, src.source_type, mc.promises FROM message_commitments mc
-			JOIN messages m ON m.id = mc.message_id
-			JOIN conversations c ON c.id = m.conversation_id
-			JOIN sources src ON src.id = m.source_id
-			LEFT JOIN commitment_decisions d ON d.message_id = m.id
+		query = `SELECT messages.id, c.id, c.conversation_type, sources.source_type, mc.promises FROM message_commitments mc
+			JOIN messages ON messages.id = mc.message_id
+			JOIN conversations c ON c.id = messages.conversation_id
+			JOIN sources ON sources.id = messages.source_id
+			LEFT JOIN commitment_decisions d ON d.message_id = messages.id
 			WHERE mc.promises <> '[]' AND (` + sent + ` > ` + s.loopTimeKey("?") + ` OR mc.last_due_on > ?)
 				AND c.conversation_type IN ('email_thread', 'direct_chat')
 				AND (d.message_id IS NULL OR (d.state = 'snoozed' AND ` + s.loopTimeKey("d.snoozed_until") + ` <= ` + s.loopTimeKey("?") + `))
 				AND ` + live + `
-			ORDER BY ` + sent + `, m.id`
+			ORDER BY ` + sent + `, messages.id`
 		args = append(args, s.dialect.TimestampParam(q.Since), q.Since.Format(time.DateOnly), s.dialect.TimestampParam(q.Now))
 	}
 	rows, err := s.db.QueryContext(ctx, query, args...)

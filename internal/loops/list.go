@@ -136,13 +136,13 @@ func (r *storeReader) Evidence(id int64) (store.LoopMessageEvidence, error) {
 // find derives loops only from conversations whose detection completed. It
 // reads conversations oldest activity first, so a request that stops at
 // MaxListEvidenceComputations has reached the oldest ones.
-func (reader *storeReader) find(q store.LoopQuery, now time.Time, marks map[int64]store.LoopMark, found func(Loop) error) (int, error) {
+func (r *storeReader) find(q store.LoopQuery, now time.Time, marks map[int64]store.LoopMark, found func(Loop) error) (int, error) {
 	var unparsed int
-	for conv, err := range reader.st.LoopConversationsContext(reader.ctx, q) {
+	for conv, err := range r.st.LoopConversationsContext(r.ctx, q) {
 		if err != nil {
 			return unparsed, err
 		}
-		detection, err := Detect(conv, reader.in(conv))
+		detection, err := Detect(conv, r.in(conv))
 		if err != nil {
 			return unparsed, err
 		}
