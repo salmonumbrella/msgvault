@@ -98,6 +98,13 @@ func BuildRFC5322(msg *MessageEntry, attachments []AttachmentEntry) ([]byte, err
 				disposition = "inline"
 			}
 			ah.Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": fname}))
+			// RFC 2046 section 5.2.1 forbids base64 for message/rfc822.
+			if strings.EqualFold(ct, "message/rfc822") {
+				ah.Set("Content-Transfer-Encoding", "8bit")
+				pw, _ := mw.CreatePart(ah)
+				_, _ = pw.Write(att.Content)
+				continue
+			}
 			ah.Set("Content-Transfer-Encoding", "base64")
 			pw, _ := mw.CreatePart(ah)
 			enc := base64.NewEncoder(base64.StdEncoding, pw)

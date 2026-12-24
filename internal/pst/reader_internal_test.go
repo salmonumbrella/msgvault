@@ -1,18 +1,17 @@
 package pst
 
 import (
-	"bufio"
+	"bytes"
 	"errors"
 	"io"
 	"path/filepath"
-	"strings"
 	"testing"
-	"testing/iotest"
 
 	pstlib "github.com/mooijtech/go-pst/v6/pkg"
 	"github.com/mooijtech/go-pst/v6/pkg/properties"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	msgmime "go.kenn.io/msgvault/internal/mime"
 )
 
 func TestWalkFoldersRecursive_SearchFolderRecord(t *testing.T) {
@@ -130,21 +129,26 @@ func TestCollectAttachments(t *testing.T) {
 	link, broken, good := "Budget.xlsx", "broken.pdf", "good.txt"
 	path := "https://example.test/Budget"
 	method := int32(7)
-	get := func(i int) (*properties.Attachment, io.WriterTo, error) {
+	get := func(i int) (*pstlib.Attachment, error) {
 		switch i {
 		case 0:
-			return &properties.Attachment{AttachMethod: &method, AttachLongFilename: &link, AttachLongPathname: &path}, nil, nil
+			return &pstlib.Attachment{Attachment: properties.Attachment{AttachMethod: &method, AttachLongFilename: &link, AttachLongPathname: &path}}, nil
 		case 1:
-			return nil, nil, errors.New("bad row")
+			return nil, errors.New("bad row")
 		case 2:
-			return &properties.Attachment{AttachMethod: &method}, nil, nil
+			return &pstlib.Attachment{Attachment: properties.Attachment{AttachMethod: &method}}, nil
 		case 3:
-			return &properties.Attachment{AttachFilename: &broken}, bufio.NewReader(iotest.ErrReader(errors.New("damaged"))), nil
+			return &pstlib.Attachment{Attachment: properties.Attachment{AttachFilename: &broken}, PropertyContext: &pstlib.PropertyContext{}}, nil
+		case 4:
+			return attachmentWithData(6, pstlib.PropertyTypeObject, make([]byte, 8)), nil
 		default:
-			return &properties.Attachment{AttachFilename: &good}, strings.NewReader("hello"), nil
+			att := attachmentWithData(1, pstlib.PropertyTypeBinary, []byte("hello"))
+			att.AttachFilename = &good
+			return att, nil
 		}
 	}
-	files, err := collectAttachments(5, get, 100)
+	files, err := collectAttachments(6, get, 100, 0)
+	require.ErrorContains(t, err, "unsupported embedded object")
 	require.ErrorContains(t, err, "bad row")
 	require.ErrorContains(t, err, broken)
 	require.Len(t, files, 3)
@@ -154,4 +158,62 @@ func TestCollectAttachments(t *testing.T) {
 	assert.Contains(t, string(files[1].Content), "No address")
 	assert.Equal(t, good, files[2].Filename)
 	assert.Equal(t, "hello", string(files[2].Content))
+}
+
+// attachmentWithData puts PidTagAttachData in the first allocation of a
+// synthetic heap. Object values reference a subnode in the attachment.
+func attachmentWithData(method int32, kind pstlib.PropertyType, data []byte) *pstlib.Attachment {
+	block := append([]byte{2, 0, 1, 0, 0, 0, 10, 0, byte(10 + len(data)), 0}, data...)
+	reader := io.NewSectionReader(bytes.NewReader(block), 0, int64(len(block)))
+	return &pstlib.Attachment{
+		Attachment: properties.Attachment{AttachMethod: &method},
+		PropertyContext: &pstlib.PropertyContext{
+			File:       &pstlib.File{},
+			HeapOnNode: &pstlib.HeapOnNode{Reader: pstlib.NewHeapOnNodeReader(pstlib.EncryptionTypeNone, *reader)},
+			Properties: []pstlib.Property{{ID: propIDAttachData, Type: kind, HNID: 0x20}},
+		},
+	}
+}
+
+func TestAttachedMessage(t *testing.T) {
+	// A property context with IPM.Note, no attachment flag, and body "Hello".
+	block := []byte{
+		70, 0, 0xec, 0xbc, 0x20, 0, 0, 0, 0, 0, 0, 0,
+		0xb5, 2, 6, 0, 0x40, 0, 0, 0,
+		0x1a, 0, 31, 0, 0x60, 0, 0, 0,
+		7, 14, 3, 0, 0, 0, 0, 0,
+		0, 16, 31, 0, 0x80, 0, 0, 0,
+		'I', 0, 'P', 0, 'M', 0, '.', 0, 'N', 0, 'o', 0, 't', 0, 'e', 0,
+		'H', 0, 'e', 0, 'l', 0, 'l', 0, 'o', 0,
+		4, 0, 0, 0, 12, 0, 20, 0, 44, 0, 60, 0, 70, 0,
+	}
+	att := attachmentWithData(5, pstlib.PropertyTypeObject, []byte{0x24, 1, 0, 0, 70, 0, 0, 0})
+	file := att.PropertyContext.File
+	file.Reader = pstlib.NewDefaultReader(bytes.NewReader(block))
+	file.BlockBTree = pstlib.NewBTreeStoreInMemory()
+	file.BlockBTree.Load(pstlib.BTreeNode{Identifier: 4, Size: uint16(len(block))})
+	att.LocalDescriptors = []pstlib.LocalDescriptor{{Identifier: 0x124, DataIdentifier: 4}}
+	get := func(int) (*pstlib.Attachment, error) { return att, nil }
+	files, err := collectAttachments(1, get, 1024, 0)
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	assert.Equal(t, "attached-message.eml", files[0].Filename)
+	assert.Equal(t, "message/rfc822", files[0].MIMEType)
+	raw, err := BuildRFC5322(&MessageEntry{BodyText: "Forward"}, files)
+	require.NoError(t, err)
+	outer, err := msgmime.Parse(raw)
+	require.NoError(t, err)
+	require.Len(t, outer.Attachments, 1)
+	assert.Equal(t, "message/rfc822", outer.Attachments[0].ContentType)
+	inner, err := msgmime.Parse(outer.Attachments[0].Content)
+	require.NoError(t, err)
+	assert.Equal(t, "Hello\r\n", inner.BodyText)
+	assert.EqualValues(t, len(files[0].Content), files[0].Size)
+	files, err = collectAttachments(1, get, 32, 0)
+	require.ErrorIs(t, err, ErrAttachmentsOverLimit)
+	assert.Empty(t, files)
+	att.LocalDescriptors = nil
+	files, err = collectAttachments(1, get, 0, 0)
+	require.ErrorIs(t, err, pstlib.ErrLocalDescriptorNotFound)
+	assert.Empty(t, files)
 }
