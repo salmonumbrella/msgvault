@@ -41,6 +41,12 @@ linked transcripts, open loops, briefs, and daily notes.
 - **Ambiguity**: when `with` matches multiple saved people or participants, the
   endpoint returns `409 Conflict` (`ambiguous_reference`) with bounded
   `candidates`.
+- **Contact facts**: API schema `5.141.0` adds `channels` (`{channel, count}`,
+  largest first), `monthly_counts` (`{month, count}`, 12 months, oldest first,
+  zeros included), and `conversation_starts` (`{you, them}`) to `person`. They
+  are omitted when there is no direct contact. Unsaved contacts now also get the
+  existing contact dates and counts, but no cadence. See
+  [what counts](cli-reference.md#timeline).
 - **Authorization**: delegated agent tokens require `message.read` on granted
   sources, cannot use `with` / relationship mode or incoming-sender-restricted
   grants, and omit calendar meetings, upcoming events, `evt:` anchors, and
@@ -4243,6 +4249,12 @@ attachment outside the grant returns the same `404` as a missing one. At most
 two agent reads run at once; others wait, and a request that ends while waiting
 returns `503 agent_read_busy`. Unsupported routes stay owner-only, including
 SQL, exports, writes, configuration, and grant management.
+
+msgvault keeps one name, email address and phone number per contact, and any
+account can provide them. A read within granted sources leaves out a value that no
+granted source supports, and shows the address on the message instead. The
+timeline then lists the participants of each message without your saved profiles.
+Names in aggregate views are not checked this way.
 
 Delegated reads use the daemon's ordinary request deadline, normally 60 seconds.
 
