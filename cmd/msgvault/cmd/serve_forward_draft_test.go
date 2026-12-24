@@ -670,3 +670,24 @@ func TestDraftForwardAttachmentsSurviveParentRemoval(t *testing.T) {
 	requirements.NoError(reader.Close())
 	assertions.Equal(content, got)
 }
+
+func TestDraftForwardArchivedMislabelledAttachment(t *testing.T) {
+	fixture := newAttachmentMaintenanceFixture(t)
+	fixture.addLoose([]byte("file"))
+	raw := "Content-Type: multipart/mixed; boundary=x\r\n\r\n" +
+		"--x\r\nContent-Type: application/pdf\r\n" +
+		"Content-Disposition: attachment; filename=\"=?ISO-8859-1?q?=805?=.pdf\"\r\n\r\nfile\r\n--x--\r\n"
+	parent, err := msgmime.Parse([]byte(raw))
+	require.NoError(t, err)
+	require.Len(t, parent.Attachments, 1)
+	require.Equal(t, "€5.pdf", parent.Attachments[0].Filename)
+	refs, err := fixture.store.MessageMIMEAttachmentsContext(t.Context(), fixture.messageID)
+	require.NoError(t, err)
+	require.Len(t, refs, 1)
+	refs[0].SourcePartKey = "mime:1"
+	refs[0].Filename = "\u00805.pdf"
+	adapter := &storeAPIAdapter{attachmentMaintenance: fixture.maintenance}
+	attachments, problems := adapter.readForwardAttachments(t.Context(), parent, refs)
+	require.Empty(t, problems)
+	assert.Len(t, attachments, 1)
+}

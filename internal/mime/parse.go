@@ -120,7 +120,7 @@ func parse(raw []byte, inspect func(*enmime.Part)) (*Message, error) {
 
 	for _, name := range []string{"Subject", "From", "Sender", "To", "Cc", "Bcc", "Reply-To"} {
 		for i, value := range root.Header[name] {
-			root.Header[name][i] = normalizeEncodedWords(value)
+			root.Header[name][i] = normalizeEncodedWords(value, name != "Subject")
 		}
 	}
 	env, err := envelopeFromPart(root)
@@ -335,7 +335,7 @@ func joinHeaders(headers map[string][]string, name string) string {
 
 func decodeHeader(value string) string {
 	decoder := stdmime.WordDecoder{CharsetReader: charset.NewReaderLabel}
-	decoded, err := decoder.DecodeHeader(normalizeEncodedWords(value))
+	decoded, err := decoder.DecodeHeader(normalizeEncodedWords(value, false))
 	if err != nil {
 		return value
 	}

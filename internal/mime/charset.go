@@ -23,22 +23,27 @@ func mailCharset(label string) string {
 }
 
 // Only an @ after the closing ?= marks a word as part of a local-part.
-var encodedWordWithAddressSuffix = regexp.MustCompile(encodedWord.String() + "(?:" + localPartChar + "*@)?")
+var encodedWordWithAddressSuffix = regexp.MustCompile(encodedWord.String() + "(?:" + localPartChar + `*"?@)?`)
 
 // normalizeEncodedWords rewrites legacy charset labels before header decoding.
 // Go's WordDecoder handles ISO-8859-1 and US-ASCII before consulting
 // CharsetReader, so change the label while the word is still encoded.
-func normalizeEncodedWords(value string) string {
+func normalizeEncodedWords(value string, address bool) string {
 	if !strings.Contains(value, "=?") {
 		return value
 	}
-	return encodedWordWithAddressSuffix.ReplaceAllStringFunc(value, func(word string) string {
-		if strings.HasSuffix(word, "@") {
-			return word
-		}
-		label, rest, _ := strings.Cut(word[2:], "?")
-		return "=?" + mailCharset(label) + "?" + rest
-	})
+	if address {
+		return encodedWordWithAddressSuffix.ReplaceAllStringFunc(value, normalizeEncodedWord)
+	}
+	return encodedWord.ReplaceAllStringFunc(value, normalizeEncodedWord)
+}
+
+func normalizeEncodedWord(word string) string {
+	if strings.HasSuffix(word, "@") {
+		return word
+	}
+	label, rest, _ := strings.Cut(word[2:], "?")
+	return "=?" + mailCharset(label) + "?" + rest
 }
 
 // Correct C1 controls after decoding so text attachments keep their archived bytes.
@@ -110,7 +115,7 @@ var extendedSegment = regexp.MustCompile(`(?i)"(?:[^"\\]|\\.)*"|;\s*(?:filename|
 var attachmentNameParser = enmime.NewParser(enmime.DisableCharacterDetection(true))
 
 func parseAttachmentMediaType(value string) (string, map[string]string, []string, error) {
-	kind, params, invalid, err := mediatype.Parse(normalizeEncodedWords(value))
+	kind, params, invalid, err := mediatype.Parse(normalizeEncodedWords(value, false))
 	if err != nil {
 		return kind, params, invalid, fmt.Errorf("parse attachment parameters: %w", err)
 	}

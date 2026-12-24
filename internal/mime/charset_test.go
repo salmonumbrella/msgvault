@@ -155,3 +155,23 @@ func TestParse_Latin1AddressLocalPart(t *testing.T) {
 	require.Len(t, msg.To, 1)
 	assert.Equal(t, "a\u0080@example.test", msg.To[0].Email)
 }
+
+func TestParse_Latin1QuotedAddressLocalPart(t *testing.T) {
+	msg := mustParse(t, []byte("To: Test <\"a=?ISO-8859-1?q?=80?=\"@example.test>\r\n\r\nbody"))
+	require.Len(t, msg.To, 1)
+	assert.Equal(t, "a\u0080@example.test", msg.To[0].Email)
+}
+
+func TestParse_Latin1SubjectBeforeAt(t *testing.T) {
+	msg := mustParse(t, []byte("Subject: =?ISO-8859-1?q?=80?=@home\r\n\r\nbody"))
+	assert.Equal(t, "€@home", msg.Subject)
+}
+
+func TestParse_Latin1FilenameBeforeAt(t *testing.T) {
+	raw := "Content-Type: multipart/mixed; boundary=x\r\n\r\n" +
+		"--x\r\nContent-Type: application/pdf\r\n" +
+		"Content-Disposition: attachment; filename=\"=?ISO-8859-1?q?=80?=@home.pdf\"\r\n\r\nfile\r\n--x--\r\n"
+	msg := mustParse(t, []byte(raw))
+	require.Len(t, msg.Attachments, 1)
+	assert.Equal(t, "€@home.pdf", msg.Attachments[0].Filename)
+}

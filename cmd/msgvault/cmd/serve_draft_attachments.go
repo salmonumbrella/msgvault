@@ -25,8 +25,8 @@ func (a *storeAPIAdapter) forwardDraftAttachmentWrites(ctx context.Context, curr
 }
 
 // matchForwardAttachmentRef prefers the first unused keyed row with the part's
-// metadata, then a keyless legacy row. Part keys are not compared: a forward
-// numbers its parts differently from the message its rows came from.
+// hash and Content-ID, then a keyless legacy row. A forward renumbers parts,
+// and reparsing archived mail can change how a filename decodes.
 func matchForwardAttachmentRef(part msgmime.Attachment, refs []store.AttachmentRef, used []bool) int {
 	named, legacy := -1, -1
 	for i, ref := range refs {
@@ -35,7 +35,7 @@ func matchForwardAttachmentRef(part msgmime.Attachment, refs []store.AttachmentR
 		}
 		if ref.SourcePartKey != "" {
 			// Keyed rows record one occurrence each, with its own Content-ID.
-			if !used[i] && ref.Filename == part.Filename && ref.ContentID == part.ContentID {
+			if !used[i] && ref.ContentID == part.ContentID {
 				return i
 			}
 			continue
