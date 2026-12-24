@@ -1513,8 +1513,7 @@ func TestTimelineEmailCopies(t *testing.T) {
 			person, _, err := f.Store.CreatePersonFromParticipant(alice)
 			require.NoError(t, err)
 			insert := func(source, thread int64, key string, when time.Time, sent bool) int64 {
-				m := f.NewMessage().WithSentAt(when).WithIsFromMe(sent).Build()
-				m.SourceID, m.ConversationID = source, thread
+				m := storetest.NewMessage(source, thread).WithSentAt(when).WithIsFromMe(sent).Build()
 				m.RFC822MessageID = sql.NullString{String: key, Valid: true}
 				id, err := f.Store.UpsertMessage(m)
 				require.NoError(t, err)

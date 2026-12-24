@@ -678,6 +678,7 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 		{"fuller second", "a", "abc", 0, 3, 2},
 		{"shared newest", "ac", "bc", 2, 1, 2},
 		{"missing ID", "-", "-", 1, 1, 0},
+		{"empty brackets", "<", "<", 1, 1, 0},
 		{"chat", "a", "a", 1, 1, 0},
 		{"same account", "aa", "", 1, 0, 2},
 		{"observed and received", "a", "a", 1, 0, 2},
@@ -699,9 +700,10 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 				conv, err := f.Store.EnsureConversationWithType(source, "thread", kind, "Thread")
 				require.NoError(t, err)
 				for i, key := range keys {
-					m := f.NewMessage().WithSentAt(at.Add(time.Duration(i) * time.Minute)).Build()
-					m.SourceID, m.ConversationID = source, conv
-					if key != '-' {
+					m := storetest.NewMessage(source, conv).WithSentAt(at.Add(time.Duration(i) * time.Minute)).Build()
+					if key == '<' {
+						m.RFC822MessageID = sql.NullString{String: "<>", Valid: true}
+					} else if key != '-' {
 						m.RFC822MessageID = sql.NullString{String: string(key) + "@example.test", Valid: true}
 					}
 					id, err := f.Store.UpsertMessage(m)
@@ -726,8 +728,13 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 			page, err := f.Store.ListTimelineBurstsContext(ctx, store.TimelineBurstQuery{Limit: limit})
 			require.NoError(t, err)
 			assert.False(t, page.Truncated)
-			require.Len(t, page.Bursts, limit)
+			assert.Len(t, page.Bursts, limit)
 			for _, b := range page.Bursts {
+				if tc.copies == 0 {
+					anchor, err := f.Store.GetTimelineMessageContext(ctx, b.AnchorMessageID)
+					require.NoError(t, err)
+					assert.Zero(t, anchor.Copies)
+				}
 				assert.Equal(t, want[b.SourceID], b.MessageCount)
 				delete(want, b.SourceID)
 				if tc.name == "shared newest" && b.SourceID == second.ID {

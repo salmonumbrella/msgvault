@@ -248,7 +248,7 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 				       ae.occurred_at,
 				       ae.direction,
 				       ae.message_id,
-				       CASE WHEN ae.channel = 'email' AND m.rfc822_message_id <> ''
+				       CASE WHEN ae.channel = 'email' AND m.rfc822_message_id NOT IN ('', '<>')
 				            THEN ` + s.dialect.RFC822CanonicalIDExpr("m.rfc822_message_id") + ` END AS copy_key
 				FROM activity_events ae
 				JOIN messages m ON m.id = ae.message_id
@@ -599,7 +599,7 @@ func (s *Store) GetTimelineMessageContext(ctx context.Context, messageID int64) 
 		var occurred nullableTimestamp
 		err := tx.QueryRowContext(ctx, `
 			SELECT ae.message_id, ae.source_id, COALESCE(ae.conversation_id, 0),
-			       ae.channel, ae.direction, ae.occurred_at, ae.local_date, COALESCE(m.rfc822_message_id, '') <> '',
+			       ae.channel, ae.direction, ae.occurred_at, ae.local_date, COALESCE(m.rfc822_message_id, '') NOT IN ('', '<>'),
 			       COALESCE(m.subject, ''), COALESCE(m.snippet, ''), COALESCE(m.hidden_text_present, FALSE)
 			FROM activity_events ae
 			JOIN messages m ON m.id = ae.message_id
