@@ -338,13 +338,17 @@ type draftEvidenceSource struct {
 	from, messageID, sourceID, condition string
 }
 
+func draftLabelSQL(src string) string {
+	return "(l.system_role = '" + LabelSystemRoleDrafts + "' OR (" + src + ".source_type = 'gmail' AND l.source_label_id = 'DRAFT'))"
+}
+
 // draftEvidenceSources defines each evidence arm once for both correlated
 // message checks and the cache's evidence-first candidate scan.
 func draftEvidenceSources(schema, src string) []draftEvidenceSource {
 	return []draftEvidenceSource{
 		{from: schema + "message_labels ml JOIN " + schema + "labels l ON l.id = ml.label_id",
 			messageID: "ml.message_id", sourceID: "l.source_id",
-			condition: "(l.system_role = '" + LabelSystemRoleDrafts + "' OR (" + src + ".source_type = 'gmail' AND l.source_label_id = 'DRAFT'))"},
+			condition: draftLabelSQL(src)},
 		{from: schema + "imap_message_memberships imm", messageID: "imm.message_id", sourceID: "imm.source_id",
 			condition: `LOWER(CAST(imm.flags AS TEXT)) LIKE '%"\\draft"%' ESCAPE '!'`},
 		{from: schema + "imap_drafts d", messageID: "d.current_message_id"},

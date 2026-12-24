@@ -424,9 +424,21 @@ func TestStore_MergeDuplicates_UnionsLabels(t *testing.T) {
 	idKeep := newRFC822Message(t, f, "keep", "rfc822-merge")
 	idDrop := newRFC822Message(t, f, "drop", "rfc822-merge")
 
-	labels := f.EnsureLabels(
-		map[string]string{"INBOX": "Inbox", "IMPORTANT": "Important", "WORK": "Work"}, "user",
-	)
+	labels, err := f.Store.EnsureLabelsBatch(t.Context(), f.Source.ID, map[string]store.LabelInfo{
+		"INBOX":     {Name: "Inbox", Type: "user"},
+		"IMPORTANT": {Name: "Important", Type: "user"},
+		"WORK":      {Name: "Drafts", Type: "user"},
+		"DRAFT":     {Name: "Draft", Type: "system"},
+	})
+	require.NoError(err)
+	imap, err := f.Store.GetOrCreateSource("imap", "other@example.com")
+	require.NoError(err)
+	local, err := f.Store.EnsureLabelsBatch(t.Context(), imap.ID, map[string]store.LabelInfo{
+		"LOCAL": {Name: "Brouillons", Type: "system", SystemRole: store.LabelSystemRoleDrafts},
+	})
+	require.NoError(err)
+	require.NoError(f.Store.LinkMessageLabel(t.Context(), idDrop, local["LOCAL"]))
+	require.NoError(f.Store.LinkMessageLabel(t.Context(), idDrop, labels["DRAFT"]))
 	require.NoError(f.Store.LinkMessageLabel(t.Context(), idKeep, labels["INBOX"]), "link INBOX to keep")
 	require.NoError(f.Store.LinkMessageLabel(t.Context(), idDrop, labels["IMPORTANT"]), "link IMPORTANT to drop")
 	require.NoError(f.Store.LinkMessageLabel(t.Context(), idDrop, labels["WORK"]), "link WORK to drop")
@@ -436,6 +448,8 @@ func TestStore_MergeDuplicates_UnionsLabels(t *testing.T) {
 	assert.Equal(2, result.LabelsTransferred, "labelsTransferred")
 
 	f.AssertLabelCount(idKeep, 3)
+	f.AssertMessageHasLabel(idKeep, labels["WORK"])
+	f.AssertMessageHasLabel(idKeep, labels["IMPORTANT"])
 	assertDedupDeleted(t, f.Store, idDrop, true)
 
 	restored, err := f.Store.UndoDedup(t.Context(), "batch-labels")
@@ -1293,6 +1307,77 @@ func TestDedupCandidatesUseRelayedFrom(t *testing.T) {
 	requirements.NoError(err)
 	requirements.Len(candidates, 1)
 	assertions.Equal("relay@relay.test", candidates[0].FromEmail)
+}
+
+func TestStore_DedupDraftState(t *testing.T) {
+	ctx, st := t.Context(), testutil.NewTestStore(t)
+	foreign, err := st.GetOrCreateSource("mbox", "other@example.com")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, provider, label, foreignLabel string
+		want                                store.DraftState
+	}{
+		{"folder", "maildir", "Drafts", "", store.DraftOnly},
+		{"nested", "maildir", "INBOX/Drafts", "", store.DraftOnly},
+		{"flag", "maildir", "DRAFT", "", store.DraftOnly},
+		{"imap", "imap", "", "", store.DraftOnly},
+		{"retired draft", "gmail", "", "", store.DraftOnly},
+		{"draft sent", "gmail", "SENT", "", store.NoDraftEvidence},
+		{"saved origin", "imap", "", "", store.DraftOnly},
+		{"imap Sent folder", "imap", "Sent", "", store.DraftOnly},
+		{"merged", "maildir", "Sent", "", store.DraftAndSent},
+		{"sent items", "maildir", "Sent Items", "", store.DraftAndSent},
+		{"nested sent", "maildir", "INBOX/Sent", "", store.DraftAndSent},
+		{"foreign sent", "maildir", "Drafts", "Sent", store.DraftOnly},
+		{"user label", "gmail", "Drafts", "", store.NoDraftEvidence},
+		{"foreign draft", "maildir", "", "Drafts", store.NoDraftEvidence},
+		{"suffix", "maildir", "Contract drafts", "", store.NoDraftEvidence},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src, err := st.GetOrCreateSource(tc.provider, strings.ReplaceAll(tc.name, " ", "-")+"@example.com")
+			require.NoError(t, err)
+			conv, err := st.EnsureConversation(ctx, src.ID, "thread", "Offer")
+			require.NoError(t, err)
+			const key = "offer@example.com"
+			id := newRFC822Message(t, &storetest.Fixture{Store: st, Source: src, ConvID: conv}, "copy", key)
+			require.NoError(t, st.UpsertMessageRaw(id, []byte("Subject: Offer\r\n\r\nOffer")))
+			link := func(source int64, name string) {
+				if name == "" {
+					return
+				}
+				label, err := st.EnsureLabel(ctx, source, name, name, "user")
+				require.NoError(t, err)
+				require.NoError(t, st.LinkMessageLabel(ctx, id, label))
+			}
+			link(src.ID, tc.label)
+			link(foreign.ID, tc.foreignLabel)
+			if tc.want == store.DraftAndSent {
+				link(src.ID, "Drafts")
+			}
+			if tc.name == "retired draft" || tc.name == "draft sent" {
+				_, err = st.DB().ExecContext(ctx, st.Rebind(`UPDATE messages SET draft_authored = TRUE WHERE id = ?`), id)
+				require.NoError(t, err)
+			} else if tc.name == "saved origin" {
+				require.NoError(t, st.SetMessageMetadata(id, sql.NullString{String: `{"imap_content_origin":"drafts"}`, Valid: true}))
+			} else if tc.provider == "imap" {
+				_, err = st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO imap_message_memberships
+					(source_id, mailbox, uidvalidity, uid, message_id, flags)
+					VALUES (?, 'Scratch', 1, 1, ?, ?)`), src.ID, id, `["\\Draft"]`)
+				require.NoError(t, err)
+			}
+			rows, err := st.GetDuplicateGroupMessages(key, src.ID)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			assert.Equal(t, tc.want, rows[0].DraftState)
+			batch, err := st.GetDuplicateGroupMessagesBatch([]string{key}, src.ID)
+			require.NoError(t, err)
+			assert.Equal(t, rows, batch[key])
+			raw, err := st.GetAllRawMIMECandidates(ctx, src.ID)
+			require.NoError(t, err)
+			require.Len(t, raw, 1)
+			assert.Equal(t, tc.want, raw[0].DraftState)
+		})
+	}
 }
 
 func TestRemoveSourceHiddenCopies(t *testing.T) {
