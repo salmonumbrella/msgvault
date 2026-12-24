@@ -302,7 +302,7 @@ The fact ledger separates three records:
 
 Before changing a profile, the resolver checks the target field, attribution,
 evidence, and competing claims. For fields that hold one value, such as
-Location, a newer chat or text message the person sent takes precedence over
+Location, a newer chat, text, GitHub, or Reddit message the person sent takes precedence over
 their older one when the two conflict. What they say in a meeting record does
 not get this precedence. The message date determines which came later, even if
 you import the older message last.
