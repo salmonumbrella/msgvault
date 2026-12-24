@@ -143,10 +143,10 @@ func TestImportEmlxInterruptedIngestCreditsIntent(t *testing.T) {
 			ingest := stopped.ingest
 			stopped.ingest = func(
 				ctx context.Context, s *store.Store, sid int64, identifier, dest string, labels []int64,
-				target, hash string, raw []byte, date time.Time, log *slog.Logger,
+				target, hash string, raw []byte, date time.Time, log *slog.Logger, draft bool,
 			) error {
 				if committed {
-					r.NoError(ingest(ctx, s, sid, identifier, dest, labels, target, hash, raw, date, log))
+					r.NoError(ingest(ctx, s, sid, identifier, dest, labels, target, hash, raw, date, log, draft))
 				}
 				return errors.New("simulated process stop")
 			}
@@ -208,9 +208,9 @@ func TestImportEmlxCreditReachesLaterFileInChunk(t *testing.T) {
 	ingest := stopped.ingest
 	stopped.ingest = func(
 		ctx context.Context, s *store.Store, sid int64, identifier, dest string, labels []int64,
-		target, hash string, raw []byte, date time.Time, log *slog.Logger,
+		target, hash string, raw []byte, date time.Time, log *slog.Logger, draft bool,
 	) error {
-		r.NoError(ingest(ctx, s, sid, identifier, dest, labels, target, hash, raw, date, log))
+		r.NoError(ingest(ctx, s, sid, identifier, dest, labels, target, hash, raw, date, log, draft))
 		return errors.New("simulated process stop")
 	}
 	_, err = importEmlxDir(t.Context(), st, root, opts, stopped)
@@ -248,9 +248,9 @@ func TestImportEmlxCreditKeepsNewerReceiptForOtherMessage(t *testing.T) {
 	ingest := stopped.ingest
 	stopped.ingest = func(
 		ctx context.Context, s *store.Store, sid int64, identifier, dest string, labels []int64,
-		target, hash string, raw []byte, date time.Time, log *slog.Logger,
+		target, hash string, raw []byte, date time.Time, log *slog.Logger, draft bool,
 	) error {
-		r.NoError(ingest(ctx, s, sid, identifier, dest, labels, target, hash, raw, date, log))
+		r.NoError(ingest(ctx, s, sid, identifier, dest, labels, target, hash, raw, date, log, draft))
 		return errors.New("simulated process stop")
 	}
 	_, err := importEmlxDir(t.Context(), st, rootA, opts, stopped)
@@ -294,9 +294,9 @@ func stoppedAfterCommit(t *testing.T, opts EmlxImportOptions) emlxImportIO {
 	ingest := io.ingest
 	io.ingest = func(
 		ctx context.Context, s *store.Store, sid int64, identifier, dest string, labels []int64,
-		target, hash string, raw []byte, date time.Time, log *slog.Logger,
+		target, hash string, raw []byte, date time.Time, log *slog.Logger, draft bool,
 	) error {
-		require.NoError(t, ingest(ctx, s, sid, identifier, dest, labels, target, hash, raw, date, log))
+		require.NoError(t, ingest(ctx, s, sid, identifier, dest, labels, target, hash, raw, date, log, draft))
 		return errors.New("simulated process stop")
 	}
 	return io

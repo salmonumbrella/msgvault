@@ -234,6 +234,7 @@ func TestImportMaildirDraftFlags(t *testing.T) {
 	check("draft", true)
 	require.NoError(t, os.Rename(filepath.Join(dir, "cur", "one:2,S"), filepath.Join(dir, "cur", "one:2,DS")))
 	write("three:2,D", email.NewMessage().Subject("attachment").WithAttachment("a.txt", "text/plain", []byte("test")).Bytes())
+	opts.CheckpointInterval = 1
 	opts.AttachmentsDir = filepath.Join(tmp, "blocked")
 	require.NoError(t, os.WriteFile(opts.AttachmentsDir, []byte("blocked"), 0600))
 	result, err := ImportMaildir(t.Context(), st, root, opts)

@@ -50,7 +50,7 @@ func rawMessageIngester(images *remoteimage.Fetcher, rules []mime.RelayedSenderR
 
 func strictRawMessageIngester(images *remoteimage.Fetcher, rules []mime.RelayedSenderRule) rawMessageIngestFunc {
 	return func(ctx context.Context, st *store.Store, sourceID int64, identifier, attachmentsDir string, labelIDs []int64, sourceMsgID, rawHash string, raw []byte, fallbackDate time.Time, log *slog.Logger) error {
-		return ingestRawMessageWithCompletion(ctx, st, sourceID, identifier, attachmentsDir, labelIDs, sourceMsgID, rawHash, raw, fallbackDate, log, images, "", true, true, rules)
+		return ingestRawMessageWithCompletion(ctx, st, sourceID, identifier, attachmentsDir, labelIDs, sourceMsgID, rawHash, raw, fallbackDate, log, images, mailMetadata{}, true, true, rules)
 	}
 }
 
@@ -124,7 +124,12 @@ func ingestRawMessage(
 	log *slog.Logger, images *remoteimage.Fetcher, threadID string, rules []mime.RelayedSenderRule,
 ) error {
 	return ingestRawMessageWithCompletion(ctx, st, sourceID, identifier, attachmentsDir, labelIDs,
-		sourceMsgID, rawHash, raw, fallbackDate, log, images, threadID, false, false, rules)
+		sourceMsgID, rawHash, raw, fallbackDate, log, images, mailMetadata{threadID: threadID}, false, false, rules)
+}
+
+type mailMetadata struct {
+	threadID string
+	draft    bool
 }
 
 // ingestRawMessageWithCompletion reports, when strict, attachment storage and
@@ -136,9 +141,9 @@ func ingestRawMessage(
 func ingestRawMessageWithCompletion(ctx context.Context, st *store.Store,
 	sourceID int64, identifier, attachmentsDir string, labelIDs []int64,
 	sourceMsgID, rawHash string, raw []byte, fallbackDate time.Time,
-	log *slog.Logger, images *remoteimage.Fetcher, threadID string, strict, requireImages bool, rules []mime.RelayedSenderRule,
+	log *slog.Logger, images *remoteimage.Fetcher, meta mailMetadata, strict, requireImages bool, rules []mime.RelayedSenderRule,
 ) error {
-	parsed, data, err := prepareRawMessage(ctx, st, sourceID, identifier, labelIDs, sourceMsgID, rawHash, raw, fallbackDate, log, threadID, strict, rules)
+	parsed, data, err := prepareRawMessage(ctx, st, sourceID, identifier, labelIDs, sourceMsgID, rawHash, raw, fallbackDate, log, meta, strict, rules)
 	if err != nil {
 		return err
 	}
@@ -152,11 +157,15 @@ func ingestRawMessageWithCompletion(ctx context.Context, st *store.Store,
 func prepareRawMessage(ctx context.Context, st *store.Store,
 	sourceID int64, identifier string, labelIDs []int64,
 	sourceMsgID, rawHash string, raw []byte, fallbackDate time.Time,
-	log *slog.Logger, threadID string, strict bool, rules []mime.RelayedSenderRule,
+	log *slog.Logger, meta mailMetadata, strict bool, rules []mime.RelayedSenderRule,
 ) (*mime.Message, *store.MessagePersistData, error) {
 	parsed, parseErr := mime.ParseWithRecovery(raw, "(MIME parse error)")
 	parsed.OmitNULIdentities()
+	// Speculative Apple Mail batches leave warnings to individual ingestion.
 	if strict && parseErr != nil {
+		if log == nil {
+			return nil, nil, parseErr
+		}
 		log.Warn("archived malformed MIME with salvaged headers", "source_msg", sourceMsgID, "error", parseErr)
 	}
 
@@ -200,6 +209,7 @@ func prepareRawMessage(ctx context.Context, st *store.Store,
 
 	isFromMe := isOwnerAuthored(parsed, identifier)
 
+	threadID := meta.threadID
 	if threadID == "" {
 		threadID = threadKey(parsed, rawHash)
 	}
@@ -217,19 +227,13 @@ func prepareRawMessage(ctx context.Context, st *store.Store,
 	}
 
 	now := time.Now().UTC()
-	resolvedDate, dateSource := mime.ResolveMessageDate(
-		parsed.Date,
-		parsed.ReceivedDates,
-		fallbackDate,
-		now,
-	)
+	resolvedDate, dateSource := mime.ResolveMessageDate(parsed.Date, parsed.ReceivedDates, fallbackDate, now)
 	if !parsed.Date.IsZero() && !mime.IsPlausibleDate(parsed.Date, now) {
-		log.Warn(
-			"ignored implausible email Date header",
-			"source_message_id", sourceMsgID,
-			"header_date", parsed.Date.UTC(),
-			"replacement_source", dateSource,
-		)
+		if log == nil {
+			return nil, nil, fmt.Errorf("implausible email Date header: %v", parsed.Date)
+		}
+		log.Warn("ignored implausible email Date header", "source_message_id", sourceMsgID,
+			"header_date", parsed.Date.UTC(), "replacement_source", dateSource)
 	}
 	var sentAt sql.NullTime
 	if !resolvedDate.IsZero() {
@@ -267,7 +271,7 @@ func prepareRawMessage(ctx context.Context, st *store.Store,
 		AttachmentCount: attachmentCount,
 	}
 
-	if strings.HasPrefix(sourceMsgID, "mbox-") && slices.Contains(mime.ParseGmailLabels(raw), "Drafts") {
+	if meta.draft {
 		rec.IsSent = sql.NullBool{Valid: true, Bool: false}
 	}
 
@@ -531,4 +535,40 @@ func prepareAttachment(attachmentsDir string, att *mime.Attachment, includeEmpty
 		SourcePartKey: att.PartKey,
 		ContentID:     att.ContentID,
 	}, nil
+}
+
+const (
+	mailBatchSize  = 50
+	mailBatchBytes = 32 << 20
+)
+
+// prepareMailSnapshot stages the files and includes all local completion
+// writes in the message transaction. Only use it for new mail without downloads.
+func prepareMailSnapshot(ctx context.Context, st *store.Store, sourceID int64, identifier, attachmentsDir string, labelIDs []int64, sourceMsgID, rawHash string, raw []byte, fallbackDate time.Time, log *slog.Logger, meta mailMetadata, rules []mime.RelayedSenderRule) (*store.MessagePersistData, error) {
+	parsed, data, err := prepareRawMessage(ctx, st, sourceID, identifier, labelIDs, sourceMsgID, rawHash, raw, fallbackDate, log, meta, true, rules)
+	if err != nil {
+		return nil, err
+	}
+	metadata, err := store.EmailReplyMetadata(parsed.InReplyTo)
+	if err != nil {
+		return nil, err
+	}
+	if metadata.Valid {
+		data.Metadata = &metadata
+	}
+	data.FTS = emailFTSDoc(parsed, data.Message.Subject.String, data.BodyText.String)
+	for i := range parsed.Attachments {
+		row, err := prepareAttachment(attachmentsDir, &parsed.Attachments[i], true)
+		if err != nil {
+			return nil, err
+		}
+		if row != nil {
+			data.Attachments = append(data.Attachments, *row)
+		}
+	}
+	if attachmentsDir != "" && len(parsed.Attachments) > 0 && len(data.Attachments) == 0 {
+		data.Message.HasAttachments = false
+		data.Message.AttachmentCount = 0
+	}
+	return data, nil
 }

@@ -25,10 +25,10 @@ func countIngests(opts EmlxImportOptions, calls *int) emlxImportIO {
 	ingest := io.ingest
 	io.ingest = func(
 		ctx context.Context, s *store.Store, sid int64, identifier, dest string, labels []int64,
-		target, hash string, raw []byte, date time.Time, log *slog.Logger,
+		target, hash string, raw []byte, date time.Time, log *slog.Logger, draft bool,
 	) error {
 		*calls++
-		return ingest(ctx, s, sid, identifier, dest, labels, target, hash, raw, date, log)
+		return ingest(ctx, s, sid, identifier, dest, labels, target, hash, raw, date, log, draft)
 	}
 	return io
 }
@@ -94,7 +94,7 @@ func TestImportEmlxCancellationIsNotAnError(t *testing.T) {
 	io := defaultEmlxImportIO(opts)
 	io.ingest = func(
 		context.Context, *store.Store, int64, string, string, []int64, string, string, []byte, time.Time,
-		*slog.Logger,
+		*slog.Logger, bool,
 	) error {
 		cancel()
 		return context.Canceled
@@ -171,11 +171,14 @@ func TestImportEmlxDraftReceiptUpgrade(t *testing.T) {
 	root := filepath.Join(tmp, "Mail")
 	dir := filepath.Join(root, "DRAFT.mbox", "Messages")
 	r.NoError(os.MkdirAll(dir, 0700))
-	for i, flags := range []int{65, 1} {
+	write := func(i, flags int) {
+		t.Helper()
 		raw := email.NewMessage().From("me@example.com").Subject(fmt.Sprintf("message %d", i)).Body("Hello").Bytes()
 		data := fmt.Sprintf("%d\n%s<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>flags</key><integer>%d</integer></dict></plist>", len(raw), raw, flags)
 		r.NoError(os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.emlx", i+1)), []byte(data), 0600))
 	}
+	write(0, 65)
+	write(1, 1)
 	opts := EmlxImportOptions{Identifier: "me@example.com"}
 	first, err := ImportEmlxDir(t.Context(), st, root, opts)
 	r.NoError(err)
@@ -207,4 +210,13 @@ func TestImportEmlxDraftReceiptUpgrade(t *testing.T) {
 	warm, err := ImportEmlxDir(t.Context(), st, root, opts)
 	r.NoError(err)
 	assert.Equal(t, int64(2), warm.FilesUnchanged)
+
+	// A lone new file goes through importCold.
+	write(2, 64)
+	single, err := ImportEmlxDir(t.Context(), st, root, opts)
+	r.NoError(err)
+	r.Equal(int64(1), single.MessagesAdded)
+	var unsent bool
+	r.NoError(st.DB().QueryRowContext(t.Context(), "SELECT is_sent IS FALSE FROM messages WHERE subject='message 2'").Scan(&unsent))
+	assert.True(t, unsent)
 }

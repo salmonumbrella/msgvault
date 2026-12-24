@@ -335,11 +335,6 @@ func ImportMbox(
 		Seq        int64
 	}
 
-	const (
-		existsCheckBatchSize  = 50
-		existsCheckBatchBytes = 32 << 20 // 32 MiB
-	)
-
 	var pending []pendingMboxMessage
 	var pendingBytes int64
 	headerLabelIDs := make(map[string]int64)
@@ -812,7 +807,7 @@ func ImportMbox(
 		})
 		pendingBytes += int64(len(msg.Raw))
 
-		if len(pending) >= min(existsCheckBatchSize, opts.CheckpointInterval) || pendingBytes >= existsCheckBatchBytes {
+		if len(pending) >= min(mailBatchSize, opts.CheckpointInterval) || pendingBytes >= mailBatchBytes {
 			if flushPending() {
 				return summary, runErr
 			}
@@ -955,55 +950,30 @@ func ingestRawEmail(
 
 func mboxMessageIngester(images *remoteimage.Fetcher, groupFallback string, rules []mime.RelayedSenderRule) func(context.Context, *store.Store, int64, string, string, []int64, string, string, *mbox.Message, *slog.Logger) error {
 	return func(ctx context.Context, st *store.Store, sourceID int64, identifier, attachmentsDir string, labelIDs []int64, sourceMsgID, rawHash string, msg *mbox.Message, log *slog.Logger) error {
-		identifier, threadID, fallbackDate := mboxMessageFields(msg, identifier, groupFallback)
+		identifier, meta, fallbackDate := mboxMessageFields(msg, identifier, groupFallback)
 		return ingestRawMessageWithCompletion(
 			ctx, st, sourceID, identifier, attachmentsDir,
 			labelIDs, sourceMsgID, rawHash,
-			msg.Raw, fallbackDate, log, images, threadID, true, true, rules,
+			msg.Raw, fallbackDate, log, images, meta, true, true, rules,
 		)
 	}
 }
 
-func mboxMessageFields(msg *mbox.Message, identifier, groupFallback string) (string, string, time.Time) {
-	threadID := ""
+func mboxMessageFields(msg *mbox.Message, identifier, groupFallback string) (string, mailMetadata, time.Time) {
+	meta := mailMetadata{draft: slices.Contains(mime.ParseGmailLabels(msg.Raw), "Drafts")}
 	if groupFallback != "" {
 		metadata := mime.ParseGoogleGroupsHeaders(msg.Raw, groupFallback)
 		if metadata.ThreadID != "" {
 			hash := sha256.Sum256([]byte(metadata.Group + "\x00" + metadata.ThreadID))
-			threadID = "google-groups:" + hex.EncodeToString(hash[:])
+			meta.threadID = "google-groups:" + hex.EncodeToString(hash[:])
 		}
 		identifier = ""
 	}
 	fallbackDate, _ := parseFromLineDate(msg.FromLine)
-	return identifier, threadID, fallbackDate
+	return identifier, meta, fallbackDate
 }
 
 func prepareMboxMessage(ctx context.Context, st *store.Store, sourceID int64, opts MboxImportOptions, groupFallback string, labelIDs []int64, sourceMsgID, rawHash string, msg *mbox.Message, log *slog.Logger) (*store.MessagePersistData, error) {
-	identifier, threadID, fallbackDate := mboxMessageFields(msg, opts.Identifier, groupFallback)
-	parsed, data, err := prepareRawMessage(ctx, st, sourceID, identifier, labelIDs, sourceMsgID, rawHash, msg.Raw, fallbackDate, log, threadID, true, opts.RelayedSenders)
-	if err != nil {
-		return nil, err
-	}
-	metadata, err := store.EmailReplyMetadata(parsed.InReplyTo)
-	if err != nil {
-		return nil, err
-	}
-	if metadata.Valid {
-		data.Metadata = &metadata
-	}
-	data.FTS = emailFTSDoc(parsed, data.Message.Subject.String, data.BodyText.String)
-	for i := range parsed.Attachments {
-		row, err := prepareAttachment(opts.AttachmentsDir, &parsed.Attachments[i], true)
-		if err != nil {
-			return nil, err
-		}
-		if row != nil {
-			data.Attachments = append(data.Attachments, *row)
-		}
-	}
-	if opts.AttachmentsDir != "" && len(parsed.Attachments) > 0 && len(data.Attachments) == 0 {
-		data.Message.HasAttachments = false
-		data.Message.AttachmentCount = 0
-	}
-	return data, nil
+	identifier, meta, fallbackDate := mboxMessageFields(msg, opts.Identifier, groupFallback)
+	return prepareMailSnapshot(ctx, st, sourceID, identifier, opts.AttachmentsDir, labelIDs, sourceMsgID, rawHash, msg.Raw, fallbackDate, log, meta, opts.RelayedSenders)
 }
