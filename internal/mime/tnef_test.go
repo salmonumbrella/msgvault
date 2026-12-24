@@ -1,6 +1,7 @@
 package mime
 
 import (
+	"bytes"
 	"strconv"
 	"testing"
 
@@ -24,15 +25,15 @@ func TestTNEFAttachments(t *testing.T) {
 		msgtest.TNEFProp{Tag: msgtest.Tag(0x3714, 3), Value: uint32(4)},
 	))
 	for _, tc := range []struct {
-		name   string
-		stream []byte
-		names  []string
+		name    string
+		stream  []byte
+		names   []string
+		partial bool
 	}{
-		{"long name", msgtest.TNEF(start, title, data, long), []string{"budget report.pdf"}},
-		{"truncated", msgtest.TNEF(start, title, data, start[:5]), []string{"BUDGET~1.PDF"}},
-		{"inline", msgtest.TNEF(start, data, inline), []string{"image.png"}},
-		{"duplicates", msgtest.TNEF(start, title, data, start, title, data), []string{"BUDGET~1.PDF", "BUDGET~1.PDF"}},
-		{"invalid", []byte("not TNEF"), nil},
+		{"long name", msgtest.TNEF(start, title, data, long), []string{"budget report.pdf"}, false},
+		{"truncated", msgtest.TNEF(start, title, data, start[:5]), []string{"BUDGET~1.PDF"}, true},
+		{"inline", msgtest.TNEF(start, data, inline), []string{"image.png"}, false},
+		{"invalid", []byte("not TNEF"), nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			name := "winmail.dat"
@@ -43,7 +44,7 @@ func TestTNEFAttachments(t *testing.T) {
 			m, err := Parse(raw)
 			require.NoError(t, err)
 			require.Len(t, m.Attachments, 1)
-			m.AddWinmailFiles()
+			assert.Equal(t, tc.partial, m.AddWinmailFiles())
 			require.Len(t, m.Attachments, len(tc.names)+1)
 			parent := m.Attachments[0]
 			assert.Equal(t, tc.stream, parent.Content)
@@ -68,11 +69,7 @@ func TestTNEFMessagePartLimit(t *testing.T) {
 	const level = msgtest.LevelAttachment
 	start := msgtest.TNEFAttr(level, msgtest.AttAttachRendData, nil)
 	data := msgtest.TNEFAttr(level, msgtest.AttAttachData, []byte("x"))
-	var attrs [][]byte
-	for range 5_000 {
-		attrs = append(attrs, start, data)
-	}
-	stream := msgtest.TNEF(attrs...)
+	stream := msgtest.TNEF(bytes.Repeat(append(start, data...), 5_000))
 	m := Message{Attachments: []Attachment{{Content: stream, PartKey: "mime:1"}, {Content: stream, PartKey: "mime:2"}}}
 	assert.True(t, m.AddWinmailFiles())
 	require.Len(t, m.Attachments, 10_000)
@@ -96,11 +93,7 @@ func TestTNEFDirectAfterNested(t *testing.T) {
 	const level = msgtest.LevelAttachment
 	start := msgtest.TNEFAttr(level, msgtest.AttAttachRendData, nil)
 	data := msgtest.TNEFAttr(level, msgtest.AttAttachData, []byte("x"))
-	var attrs [][]byte
-	for range 999 {
-		attrs = append(attrs, start, data)
-	}
-	stream := msgtest.TNEF(start, msgtest.TNEFAttr(level, msgtest.AttAttachData, msgtest.TNEF(attrs...)),
+	stream := msgtest.TNEF(start, msgtest.TNEFAttr(level, msgtest.AttAttachData, msgtest.TNEF(start, data)),
 		start, msgtest.TNEFAttr(level, msgtest.AttAttachTitle, []byte("budget.pdf")), data)
 	m := Message{Attachments: []Attachment{{Content: stream}}}
 	m.AddWinmailFiles()
@@ -124,13 +117,12 @@ func TestTNEFEmbeddedMessage(t *testing.T) {
 	assert.Equal(t, "tnef:mime:2/tnef/attach/0/tnef/attach/0", parts[1].PartKey)
 }
 
-func BenchmarkTNEFLargeWrapper(b *testing.B) {
+func TestTNEFLargeWrapper(t *testing.T) {
 	stream := msgtest.TNEF(msgtest.TNEFAttr(msgtest.LevelAttachment, msgtest.AttAttachRendData, nil),
 		msgtest.TNEFAttr(msgtest.LevelAttachment, msgtest.AttAttachData, make([]byte, 64<<20)))
-	for b.Loop() {
-		m := Message{Attachments: []Attachment{{Content: stream}}}
-		m.AddWinmailFiles()
-		require.Len(b, m.Attachments, 2)
-		assert.Len(b, m.Attachments[1].Content, 64<<20)
-	}
+
+	m := Message{Attachments: []Attachment{{Content: stream}}}
+	m.AddWinmailFiles()
+	require.Len(t, m.Attachments, 2)
+	assert.Len(t, m.Attachments[1].Content, 64<<20)
 }

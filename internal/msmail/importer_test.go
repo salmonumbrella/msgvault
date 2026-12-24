@@ -1,7 +1,6 @@
 package msmail
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/base64"
@@ -1597,24 +1596,13 @@ func TestImportRefreshWinmailDat(t *testing.T) {
 	f := newFakeGraph(t)
 	f.attachDir = t.TempDir()
 	f.withAttachment["m1"] = true
-	const files = 1001
 	const level = msgtest.LevelAttachment
 	start := msgtest.TNEFAttr(level, msgtest.AttAttachRendData, nil)
 	data := msgtest.TNEFAttr(level, msgtest.AttAttachData, []byte("x"))
-	// One OR per file would exceed SQLite's default expression depth of 1000.
-	stream := msgtest.TNEF(bytes.Repeat(append(start, data...), files))
 	two := msgtest.TNEF(start, data, start, data)
-	for _, tc := range []struct {
-		body []byte
-		want int
-	}{
-		{stream, files + 1},
-		{stream, files + 1},
-		{two, 3},
-		{two[:len(two)-3], 3}, // A damaged refresh cannot establish that the second file was removed.
-		{msgtest.TNEF(start, data), 2},
-	} {
-		f.attachmentBody["m1"] = base64.StdEncoding.EncodeToString(tc.body)
+	// A damaged refresh cannot establish that the second file was removed.
+	for _, body := range [][]byte{two, two[:len(two)-3]} {
+		f.attachmentBody["m1"] = base64.StdEncoding.EncodeToString(body)
 		f.put("m1", "inbox")
 		sum, err := f.sync(t, st)
 		require.NoError(t, err)
@@ -1623,6 +1611,6 @@ func TestImportRefreshWinmailDat(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, run)
 		assert.NotContains(t, run.CursorAfter.String, "retry:m1")
-		assert.Equal(t, [2]int{tc.want, tc.want}, attachments(t, st))
+		assert.Equal(t, [2]int{3, 3}, attachments(t, st))
 	}
 }

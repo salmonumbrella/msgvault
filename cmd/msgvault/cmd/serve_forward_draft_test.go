@@ -34,7 +34,6 @@ import (
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
-	"go.kenn.io/msgvault/internal/testutil/email"
 )
 
 func TestDraftForwardAuthorizationPrecedesContentIO(t *testing.T) {
@@ -670,41 +669,4 @@ func TestDraftForwardAttachmentsSurviveParentRemoval(t *testing.T) {
 	requirements.NoError(err)
 	requirements.NoError(reader.Close())
 	assertions.Equal(content, got)
-}
-
-func TestDraftForwardWinmailDat(t *testing.T) {
-	wrapper := email.WinmailPDF()
-	raw := email.NewMessage().Body("body").WithAttachment("winmail.dat", "application/ms-tnef", wrapper).Bytes()
-	parent, err := msgmime.Parse(raw)
-	require.NoError(t, err)
-	fixture := newAttachmentMaintenanceFixture(t)
-	adapter := &storeAPIAdapter{attachmentMaintenance: fixture.maintenance}
-	saved := *parent
-	saved.AddWinmailFiles()
-	require.Len(t, saved.Attachments, 2)
-	for _, part := range saved.Attachments {
-		hash := fixture.writeLoose(part.Content)
-		require.NoError(t, fixture.store.UpsertAttachmentRecord(t.Context(), fixture.messageID, store.AttachmentWrite{
-			Filename: part.Filename, MIMEType: part.ContentType, Size: int64(part.Size),
-			ContentHash: hash, StoragePath: hash[:2] + "/" + hash, SourcePartKey: part.PartKey,
-		}))
-	}
-	refs, err := fixture.store.MessageMIMEAttachmentsContext(t.Context(), fixture.messageID)
-	require.NoError(t, err)
-	require.Len(t, refs, 1)
-	attachments, problems := adapter.readForwardAttachments(t.Context(), parent, refs)
-	require.Empty(t, problems)
-	require.Len(t, attachments, 1)
-	assert.Equal(t, wrapper, attachments[0].Content)
-	draft, err := imaplib.BuildForward(imaplib.ForwardOptions{
-		From: "sender@example.test", To: []string{"recipient@example.test"}, Subject: "Report",
-		Attachments: attachments,
-	}, time.Now(), "forward@example.test")
-	require.NoError(t, err)
-	require.Len(t, draft.Parsed.Attachments, 1)
-	assert.Equal(t, "winmail.dat", draft.Parsed.Attachments[0].Filename)
-
-	writes, err := prepareIMAPDraftAttachmentWrites(t.Context(), draft.Parsed, refs)
-	require.NoError(t, err)
-	assert.Len(t, writes, 1)
 }

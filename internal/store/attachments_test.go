@@ -40,6 +40,11 @@ func TestMIMEAttachmentOccurrencesAndMissingSlots(t *testing.T) {
 		Role: store.AttachmentRoleInline, RoleSource: store.AttachmentRoleSourceMIMEDisposition,
 		State: attachmentpolicy.StateStored,
 	}))
+	requirements.NoError(st.UpsertAttachmentRecord(t.Context(), messageID, store.AttachmentWrite{
+		Filename: "budget.pdf", MIMEType: "application/pdf", StoragePath: "aa/" + hash,
+		ContentHash: hash, Size: 12, SourcePartKey: "tnef:mime:1/tnef/attach/0",
+		State: attachmentpolicy.StateStored,
+	}))
 	refs, err := st.MessageMIMEAttachmentsContext(t.Context(), messageID)
 	requirements.NoError(err)
 	requirements.Len(refs, 1)
