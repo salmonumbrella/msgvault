@@ -1059,3 +1059,25 @@ func TestParseReturnedMessageWithoutDisposition(t *testing.T) {
 	assert.Empty(t, file.Disposition)
 	assert.False(t, file.IsInline)
 }
+
+func TestParseSubjectQWords(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"=?iso-8859-1?Q?Die_Fr\xf6sche?=", "Die Frösche"},
+		{"Re: =?UTF-8?q?Grü=C3=9Fe?=\r\n =?iso-8859-1?Q?_Fr=F6sche?=", "Re: Grüße Frösche"},
+		{"=?iso-8859-1?Q?Die_Fr=F6sche?=", "Die Frösche"},
+		{"Frösche =?UTF-8?B?4pyT?=", "Frösche ✓"},
+		{"=?UTF-8?Q?ü=XX?= =?UTF-8?Q?ok?=", "=?UTF-8?Q?ü=XX?= ok"},
+		{"=?unknown?Q?Grüße?=", "=?unknown?Q?Grüße?="},
+	} {
+		msg := mustParse(t, []byte("Subject: "+tc.raw+"\r\n\r\nBody"))
+		assert.Equal(t, tc.want, msg.Subject, "%q", tc.raw)
+	}
+}
+
+func TestParseWithRecoverySubjectQWord(t *testing.T) {
+	raw := []byte("Subject: =?iso-8859-1?Q?Die_Fr\xf6sche?=\r\nContent-Type: multipart mixed; boundary=outer\r\n\r\n--outer--\r\n")
+	msg, err := ParseWithRecovery(raw, "fallback")
+	require.ErrorContains(t, err, "expected slash after first token")
+	require.NotNil(t, msg)
+	assert.Equal(t, "Die Frösche", msg.Subject)
+}

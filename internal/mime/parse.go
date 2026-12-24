@@ -16,6 +16,7 @@ import (
 	"github.com/jhillyerd/enmime/v2"
 	"go.kenn.io/kit/htmltext"
 	xhtml "golang.org/x/net/html"
+	"golang.org/x/net/html/charset"
 )
 
 const (
@@ -29,7 +30,7 @@ const (
 
 // DecoderVersion invalidates saved inconclusive attachment repair outcomes.
 // Bump it on any msgvault parser change or enmime upgrade; older builds ignore higher versions.
-const DecoderVersion = 3
+const DecoderVersion = 4
 
 var envelopeParser = enmime.NewParser(
 	enmime.DisableTextConversion(true),
@@ -122,7 +123,7 @@ func parse(raw []byte, inspect func(*enmime.Part)) (*Message, error) {
 	}
 
 	msg := &Message{
-		Subject:         env.GetHeader("Subject"),
+		Subject:         decodeSubject(root.Header.Get("Subject"), env.GetHeader("Subject")),
 		MessageID:       env.GetHeader("Message-ID"),
 		InReplyTo:       env.GetHeader("In-Reply-To"),
 		ListID:          NormalizeListID(env.GetHeader("List-Id")),
@@ -215,8 +216,9 @@ func IsRecoveryPlaceholder(body string) bool {
 
 func salvageHeaders(raw []byte) *Message {
 	headers := tokenizeHeaders(raw)
+	subject := firstHeader(headers, "subject")
 	msg := &Message{
-		Subject:         decodeHeader(firstHeader(headers, "subject")),
+		Subject:         decodeSubject(subject, decodeHeader(subject)),
 		ReceivedDates:   ParseReceivedChain(headers["received"]),
 		MessageID:       strings.ToValidUTF8(firstHeader(headers, "message-id"), "\uFFFD"),
 		InReplyTo:       strings.ToValidUTF8(firstHeader(headers, "in-reply-to"), "\uFFFD"),
@@ -318,6 +320,37 @@ func firstHeader(headers map[string][]string, name string) string {
 
 func joinHeaders(headers map[string][]string, name string) string {
 	return strings.Join(headers[name], ", ")
+}
+
+var subjectQWord = regexp.MustCompile(`=\?[A-Za-z0-9._:-]+\?[Qq]\?((?:=[0-9A-Fa-f]{2}|[^=?\x00-\x20\x7f])+)\?=`)
+
+// Some mailers leave high bytes unescaped in Q words. Quote those bytes
+// before decoding so the declared charset and adjacent-word rules still apply.
+func decodeSubject(raw, fallback string) string {
+	if !strings.Contains(fallback, "=?") {
+		return fallback
+	}
+	var out strings.Builder
+	last := 0
+	for _, match := range subjectQWord.FindAllStringSubmatchIndex(raw, -1) {
+		for i := match[2]; i < match[3]; i++ {
+			if raw[i] >= 0x80 {
+				out.WriteString(raw[last:i])
+				fmt.Fprintf(&out, "=%02X", raw[i])
+				last = i + 1
+			}
+		}
+	}
+	if last == 0 {
+		return fallback
+	}
+	out.WriteString(raw[last:])
+	decoder := stdmime.WordDecoder{CharsetReader: charset.NewReaderLabel}
+	decoded, err := decoder.DecodeHeader(out.String())
+	if err != nil {
+		return fallback
+	}
+	return decoded
 }
 
 func decodeHeader(value string) string {
