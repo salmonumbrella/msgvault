@@ -537,7 +537,7 @@ func (s *Store) MboxCopiesByMessageID(ctx context.Context, sourceID int64, messa
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var copies []MboxCopy
 	for rows.Next() {
 		var src int64
