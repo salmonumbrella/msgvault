@@ -241,6 +241,9 @@ func (s *Server) writePersonSearchError(ctx context.Context, w http.ResponseWrit
 		s.logger.Error("semantic person embedding policy unavailable", "error", err)
 		writeError(w, http.StatusServiceUnavailable, "person_embedding_policy_unavailable",
 			"Semantic person search cannot verify the current semantic person embedding policy or exact consent; check the live configuration and consent store")
+	case errors.Is(err, vector.ErrEmbeddingUnavailable):
+		s.logger.Error("semantic person search query embedding failed", "error", err)
+		writeError(w, http.StatusServiceUnavailable, "embedding_unavailable", vector.EmbeddingUnavailableMessage)
 	case errors.Is(err, vector.ErrNotEnabled):
 		writeError(w, http.StatusServiceUnavailable, "vector_not_enabled", "Vector search is not configured")
 	case errors.Is(err, vector.ErrSemanticPersonEmbeddingRuntimeStale):

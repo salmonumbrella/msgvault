@@ -232,6 +232,7 @@ func TestMCPDeletionSelectionRefusalAllowlist(t *testing.T) {
 		operation, native, want string
 		uncertain               bool
 	}{
+		{"preflight_deletion_selection", "embedding_unavailable", "embedding_unavailable", false},
 		{"preflight_deletion_selection", "search_revision_changed", "search_revision_changed", false},
 		{"preflight_deletion_selection", "candidate_snapshot_expired", "candidate_snapshot_expired", false},
 		{"preflight_deletion_selection", "internal_error", "operation_refused", false},

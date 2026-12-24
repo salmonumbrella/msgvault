@@ -1,6 +1,15 @@
 package vector
 
-import "errors"
+import (
+	"context"
+	"errors"
+	"fmt"
+)
+
+const (
+	EmbeddingUnavailableMessage = "the embedding endpoint failed; check its availability and credentials"
+	MessageNotIndexedMessage    = "the message has no vector in the index; if it is new, run `msgvault embeddings build` (messages with no embeddable text or outside the index scope are never embedded)"
+)
 
 // Sentinel errors used across the vector package. Callers should use
 // errors.Is to check for these.
@@ -89,7 +98,7 @@ var (
 	// ErrMessageNotIndexed indicates that the active index lacks a current seed vector.
 	ErrMessageNotIndexed = errors.New("message is not indexed yet")
 
-	// ErrEmbeddingTimeout is returned by the hybrid engine when the
+	// ErrEmbeddingTimeout is returned by search engines when the
 	// embedding endpoint did not respond before the request context
 	// was cancelled (typically because the HTTP server's per-request
 	// timeout elapsed first). Callers should map this to a 503-style
@@ -97,7 +106,7 @@ var (
 	// of treating it as a permanent failure.
 	ErrEmbeddingTimeout = errors.New("embedding request timed out")
 
-	// ErrEmbeddingUnavailable is returned by the hybrid engine when the
+	// ErrEmbeddingUnavailable is returned by search engines when the
 	// embedding endpoint failed for a reason other than a timeout or a
 	// canceled request, such as a refused connection or an error status
 	// that persisted through retries. Keyword search does not need the
@@ -122,3 +131,20 @@ var (
 	// that another publication changed the scope after source assembly.
 	ErrDocumentFenceChanged = errors.New("document scope changed before sequence fence")
 )
+
+// EmbedQueryError classifies a query-embedding failure. A deadline maps to
+// ErrEmbeddingTimeout so HTTP/MCP can return a transient 503 instead of a
+// generic 500: the handler timeout (default 60s) often fires before a cold
+// local embedding endpoint responds. Any other failure except a canceled
+// request maps to ErrEmbeddingUnavailable so callers can tell an endpoint
+// outage from a retrieval or database error.
+func EmbedQueryError(operation string, err error) error {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("%s: %w: %w", operation, ErrEmbeddingTimeout, err)
+	case errors.Is(err, context.Canceled):
+		return fmt.Errorf("%s: %w", operation, err)
+	default:
+		return fmt.Errorf("%s: %w: %w", operation, ErrEmbeddingUnavailable, err)
+	}
+}

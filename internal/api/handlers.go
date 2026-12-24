@@ -727,7 +727,7 @@ func messageDetailFromQuery(qMsg *query.MessageDetail) MessageDetail {
 		To:                toAddrs,
 		Cc:                ccAddrs,
 		Bcc:               bccAddrs,
-		SentAt:            qMsg.SentAt.UTC().Format(time.RFC3339),
+		SentAt:            qMsg.SentAt.UTC().Format(time.RFC3339Nano),
 		DeletedAt:         formatDeletedAt(qMsg.DeletedAt),
 		Snippet:           qMsg.Snippet,
 		Labels:            labels,
@@ -767,7 +767,7 @@ func toMessageSummary(m APIMessage) MessageSummary {
 		To:                to,
 		Cc:                m.Cc,
 		Bcc:               m.Bcc,
-		SentAt:            m.SentAt.UTC().Format(time.RFC3339),
+		SentAt:            m.SentAt.UTC().Format(time.RFC3339Nano),
 		DeletedAt:         formatDeletedAt(m.DeletedAt),
 		Snippet:           m.Snippet,
 		Labels:            labels,
@@ -1697,7 +1697,7 @@ func (s *Server) executeHybridSearch(
 				"retrieval_ms", diag.RetrievalMS, "error", err)
 			if errors.Is(err, vector.ErrEmbeddingUnavailable) {
 				writeError(w, http.StatusServiceUnavailable, "embedding_unavailable",
-					"the embedding endpoint failed; check its availability and credentials")
+					vector.EmbeddingUnavailableMessage)
 				return "", true
 			}
 			writeError(w, http.StatusInternalServerError, "internal_error", "search failed")
@@ -2151,7 +2151,7 @@ func (s *Server) writeVectorSearchError(ctx context.Context, w http.ResponseWrit
 			"the initial vector index is still being built")
 	case errors.Is(err, vector.ErrMessageNotIndexed):
 		writeError(w, http.StatusConflict, "message_not_indexed",
-			"the message is not indexed yet; run `msgvault embeddings build`")
+			vector.MessageNotIndexedMessage)
 	case errors.Is(err, vector.ErrEmbeddingTimeout):
 		writeError(w, http.StatusServiceUnavailable, "embedding_timeout",
 			"the embedding endpoint did not respond in time; retry, or raise [vector.embeddings].timeout")
@@ -3755,7 +3755,7 @@ func toMessageSummaryFromQuery(m query.MessageSummary) MessageSummary {
 		To:                formatQueryAddresses(m.To),
 		Cc:                formatQueryAddresses(m.Cc),
 		Bcc:               formatQueryAddresses(m.Bcc),
-		SentAt:            m.SentAt.UTC().Format(time.RFC3339),
+		SentAt:            m.SentAt.UTC().Format(time.RFC3339Nano),
 		DeletedAt:         formatDeletedAt(m.DeletedAt),
 		Snippet:           m.Snippet,
 		Labels:            labels,

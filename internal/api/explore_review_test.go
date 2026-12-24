@@ -902,6 +902,21 @@ func TestExploreSemanticVectorFilterMergeMirrorsLexicalPushdown(t *testing.T) {
 	}
 }
 
+func TestExploreSemanticEmbeddingUnavailable(t *testing.T) {
+	t.Parallel()
+	backend := &fakeVectorBackend{active: &vector.Generation{ID: 7, Model: "test", Dimension: 2, Fingerprint: "test:2", State: vector.GenerationActive}}
+	embedder := failingEmbedder{err: fmt.Errorf("private endpoint detail")}
+	srv := NewServerWithOptions(ServerOptions{
+		Config: &config.Config{Server: config.ServerConfig{APIPort: 8080}}, Store: &mockStore{stats: &StoreStats{}},
+		Engine: newExploreDuckDBFixture(t), Backend: backend, Logger: testLogger(),
+		HybridEngine: hybrid.NewEngine(backend, nil, embedder, hybrid.Config{ExpectedFingerprint: "test:2"}),
+	})
+	response := postExploreJSON(t, srv, "/api/v1/explore", `{"query":"alpha","search_mode":"semantic"}`)
+	assert.Contains(t, response.Body.String(), "embedding endpoint")
+	assert.NotContains(t, response.Body.String(), "private endpoint detail")
+	requireErrorCode(t, response, http.StatusServiceUnavailable, "embedding_unavailable")
+}
+
 func TestExploreSemanticDisjointFilterShortCircuitsToEmptyCandidates(t *testing.T) {
 	t.Parallel()
 	requirements := require.New(t)

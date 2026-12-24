@@ -1181,7 +1181,7 @@ func (b *Backend) LoadVector(ctx context.Context, messageID int64) ([]float32, e
 	var blob []byte
 	err = tx.QueryRowContext(ctx, q, genID, embeddingID).Scan(&blob)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("%w: message %d in generation %d", vector.ErrMessageNotIndexed, messageID, genID)
+		return nil, fmt.Errorf("no embedding for message %d in generation %d", messageID, genID)
 	}
 	if err != nil {
 		return nil, normalizeContextErr(ctx, fmt.Errorf("load vector for message %d: %w", messageID, err))
@@ -1785,7 +1785,7 @@ func (b *Backend) filteredMessageIDsLimit(ctx context.Context, f vector.Filter, 
 		args = append(args, *f.SmallerThan)
 	}
 	for _, term := range f.SubjectSubstrings {
-		clauses = append(clauses, `m.subject LIKE ? ESCAPE '\'`)
+		clauses = append(clauses, `m.subject IS NOT NULL AND `+sqliteutil.UnicodeLowerFunction+`(m.subject) LIKE `+sqliteutil.UnicodeLowerFunction+`(?) ESCAPE '\'`)
 		args = append(args, "%"+escapeLikeSubject(term)+"%")
 	}
 	for _, filename := range f.FilenameSubstrings {
