@@ -809,15 +809,15 @@ func TestImportEmlxDir_PartialAttachmentRestoredFromSiblingDir(t *testing.T) {
 	assert.Equal(int64(len(pdf)), size)
 }
 
-func TestImportEmlxDir_WarnsOnAttachmentReadFailure(t *testing.T) {
+func TestImportEmlxDir_WarnsOnAttachmentReadFailureForDeletedMail(t *testing.T) {
 	for _, deniedRel := range []string{"Attachments/3/2/invoice.pdf", "Attachments/3/2", "Attachments"} {
 		t.Run(deniedRel, func(t *testing.T) {
 			require := require.New(t)
 			assert := assert.New(t)
-			st, tmp := openTestStore(t)
+			st, tmp := testutil.NewTestStore(t), t.TempDir()
 			root := filepath.Join(tmp, "Test.mbox")
-			raw := []byte("From: a@example.com\nContent-Type: multipart/mixed; boundary=b\n\n--b\nContent-Type: text/plain\n\nbody\n--b\nContent-Disposition: attachment; filename=invoice.pdf\nX-Apple-Content-Length: 12\n\n\n--b--\n")
-			mkMailboxDir(t, root, map[string][]byte{"3.partial.emlx": raw})
+			raw := []byte("From: a@example.com\nSubject: Deleted\nContent-Type: multipart/mixed; boundary=b\n\n--b\nContent-Type: text/plain\n\nbody\n--b\nContent-Disposition: attachment; filename=invoice.pdf\nX-Apple-Content-Length: 12\n\n\n--b--\n")
+			writeEmlxWithFlags(t, filepath.Join(root, "Messages"), "3.partial.emlx", raw, 3)
 			file := filepath.Join(root, "Attachments", "3", "2", "invoice.pdf")
 			require.NoError(os.MkdirAll(filepath.Dir(file), 0700))
 			require.NoError(os.WriteFile(file, []byte("%PDF-test"), 0600))
@@ -833,6 +833,7 @@ func TestImportEmlxDir_WarnsOnAttachmentReadFailure(t *testing.T) {
 			})
 			require.NoError(err)
 			assert.Equal(int64(1), summary.MessagesAdded)
+			assert.True(emlxDeletedAt(t, st, "Deleted").Valid)
 			assert.Zero(summary.AttachmentsRestored)
 			assert.False(summary.HardErrors, "an unreadable cache file leaves the file pending, not a failed run")
 			assert.Positive(summary.Errors)

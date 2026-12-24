@@ -450,7 +450,9 @@ func (r *emlxOccurrenceImporter) importCold(
 		return out, err
 	}
 	// A newly live copy clears the mark. Re-reading a known live copy preserves an owner's mark.
-	if !c.msg.Deleted() && (!v.decoded || v.receipt.Target != c.targetID || v.receipt.Deleted) {
+	if c.msg.Deleted() {
+		r.flagged[c.targetID] = struct{}{}
+	} else if c.target.MessageID != 0 && (!v.decoded || v.receipt.Target != c.targetID || v.receipt.Deleted) {
 		if err := r.st.ClearMessageDeletedFromSourceContext(ctx, r.sourceID, c.targetID); err != nil {
 			return out, err
 		}
@@ -500,6 +502,7 @@ func (r *emlxOccurrenceImporter) importCold(
 func (r *emlxOccurrenceImporter) saveNew(ctx context.Context, chunk *emlxChunk, start int) ([]emlxOutcome, error) {
 	var batch []*store.MessagePersistData
 	var saved []emlxOutcome
+	var flagged []string
 	seen := make(map[string]bool)
 	size := 0
 	for _, v := range chunk.visits[start:] {
@@ -525,6 +528,9 @@ func (r *emlxOccurrenceImporter) saveNew(ctx context.Context, chunk *emlxChunk, 
 		data.EmlxLedger = []store.SourceImportItem{completed, receipt}
 		batch = append(batch, data)
 		seen[c.targetID] = true
+		if c.msg.Deleted() {
+			flagged = append(flagged, c.targetID)
+		}
 		size += len(c.merged.Raw)
 		out := emlxOutcome{kind: emlxOutcomeAdded, restored: int64(c.merged.ChangedParts)}
 		if emlx.IsPartial(filepath.Base(v.file)) {
@@ -535,7 +541,13 @@ func (r *emlxOccurrenceImporter) saveNew(ctx context.Context, chunk *emlxChunk, 
 	if len(batch) < 2 {
 		return nil, nil
 	}
-	return saved, r.commitNew(ctx, chunk, batch)
+	if err := r.commitNew(ctx, chunk, batch); err != nil {
+		return saved, err
+	}
+	for _, id := range flagged {
+		r.flagged[id] = struct{}{}
+	}
+	return saved, nil
 }
 
 func (r *emlxOccurrenceImporter) commitNew(ctx context.Context, chunk *emlxChunk, batch []*store.MessagePersistData) error {
@@ -668,9 +680,6 @@ func (r *emlxOccurrenceImporter) publishReceipt(
 	if err == nil {
 		err = r.st.PutEmlxLedgerItemsContext(ctx, append(completed, receipt)...)
 		if err == nil {
-			if c.msg.Deleted() {
-				r.flagged[c.targetID] = struct{}{}
-			}
 			return nil
 		}
 	}
@@ -725,7 +734,7 @@ func (r *emlxOccurrenceImporter) readyReceipt(
 	}, err
 }
 
-// Only flagged copies completed this run can mark a message. Any recorded
+// Only flagged copies read or verified this run can mark a message. Any recorded
 // live copy vetoes deletion, even if pending or evicted from Mail's cache.
 func (r *emlxOccurrenceImporter) markDeleted(ctx context.Context) error {
 	if len(r.flagged) == 0 {

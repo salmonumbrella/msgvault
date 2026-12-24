@@ -10,14 +10,19 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/email"
 )
 
 func writeFlaggedEmlx(t *testing.T, root, name, subject string, flags int) string {
 	t.Helper()
-	dir := filepath.Join(root, "Inbox.mbox", "Messages")
-	require.NoError(t, os.MkdirAll(dir, 0700))
 	raw := email.NewMessage().From("alice@example.com").Subject(subject).Body("Hello").Bytes()
+	return writeEmlxWithFlags(t, filepath.Join(root, "Inbox.mbox", "Messages"), name, raw, flags)
+}
+
+func writeEmlxWithFlags(t *testing.T, dir, name string, raw []byte, flags int) string {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(dir, 0700))
 	data := fmt.Sprintf("%d\n%s<plist><dict><key>flags</key><integer>%d</integer></dict></plist>", len(raw), raw, flags)
 	path := filepath.Join(dir, name)
 	require.NoError(t, os.WriteFile(path, []byte(data), 0600))
@@ -27,12 +32,12 @@ func writeFlaggedEmlx(t *testing.T, root, name, subject string, flags int) strin
 func emlxDeletedAt(t *testing.T, st *store.Store, subject string) sql.NullString {
 	t.Helper()
 	var date sql.NullString
-	require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT deleted_from_source_at FROM messages WHERE subject = ?", subject).Scan(&date))
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT deleted_from_source_at FROM messages WHERE subject = ?"), subject).Scan(&date))
 	return date
 }
 
 func TestImportEmlxMarksMailDeletedInAppleMail(t *testing.T) {
-	st, tmp := openTestStore(t)
+	st, tmp := testutil.NewTestStore(t), t.TempDir()
 	root := filepath.Join(tmp, "Mail")
 	writeFlaggedEmlx(t, root, "1.emlx", "Live", 1)
 	writeFlaggedEmlx(t, root, "2.emlx", "Deleted", 3)
@@ -59,7 +64,7 @@ func TestImportEmlxDeletedCopies(t *testing.T) {
 		{"both deleted", 2, 3, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st, tmp := openTestStore(t)
+			st, tmp := testutil.NewTestStore(t), t.TempDir()
 			root := filepath.Join(tmp, "Mail")
 			writeFlaggedEmlx(t, root, "1.emlx", "Shared", tc.first)
 			writeFlaggedEmlx(t, root, "2.emlx", "Shared", tc.second)
@@ -81,7 +86,7 @@ func TestImportEmlxDeletedAcrossRoots(t *testing.T) {
 		{"live last", 3, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st, tmp := openTestStore(t)
+			st, tmp := testutil.NewTestStore(t), t.TempDir()
 			opts := EmlxImportOptions{Identifier: "alice@example.com"}
 			for i, flags := range []int{tc.first, tc.second} {
 				root := filepath.Join(tmp, []string{"First", "Second"}[i])
@@ -104,7 +109,7 @@ func TestImportEmlxDeletedLiveCopyAppears(t *testing.T) {
 		{"unreadable", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st, tmp := openTestStore(t)
+			st, tmp := testutil.NewTestStore(t), t.TempDir()
 			root := filepath.Join(tmp, "Mail")
 			archive := filepath.Join(root, "Archive")
 			opts := EmlxImportOptions{Identifier: "alice@example.com"}
@@ -139,7 +144,7 @@ func TestImportEmlxDeletedLiveCopyAppears(t *testing.T) {
 }
 
 func TestImportEmlxDeletedFlagChanges(t *testing.T) {
-	st, tmp := openTestStore(t)
+	st, tmp := testutil.NewTestStore(t), t.TempDir()
 	root := filepath.Join(tmp, "Mail")
 	opts := EmlxImportOptions{Identifier: "alice@example.com"}
 	for _, flags := range []int{1, 15, 1} {
@@ -160,7 +165,7 @@ func TestImportEmlxDeletedAfterRemoval(t *testing.T) {
 		{"undo after erase", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st, tmp := openTestStore(t)
+			st, tmp := testutil.NewTestStore(t), t.TempDir()
 			root := filepath.Join(tmp, "Mail")
 			opts := EmlxImportOptions{Identifier: "alice@example.com"}
 			live := writeFlaggedEmlx(t, root, "1.emlx", "Shared", 1)
@@ -189,7 +194,7 @@ func TestImportEmlxDeletedAfterRemoval(t *testing.T) {
 }
 
 func TestImportEmlxPreservesOwnerDeletion(t *testing.T) {
-	st, tmp := openTestStore(t)
+	st, tmp := testutil.NewTestStore(t), t.TempDir()
 	root := filepath.Join(tmp, "Mail")
 	opts := EmlxImportOptions{Identifier: "alice@example.com"}
 	writeFlaggedEmlx(t, root, "1.emlx", "Live", 1)
@@ -208,7 +213,7 @@ func TestImportEmlxPreservesOwnerDeletion(t *testing.T) {
 }
 
 func TestImportEmlxPendingDeletedReceipt(t *testing.T) {
-	st, tmp := openTestStore(t)
+	st, tmp := testutil.NewTestStore(t), t.TempDir()
 	root := filepath.Join(tmp, "Mail")
 	opts := EmlxImportOptions{Identifier: "alice@example.com"}
 	writeFlaggedEmlx(t, root, "1.emlx", "Deleted", 3)

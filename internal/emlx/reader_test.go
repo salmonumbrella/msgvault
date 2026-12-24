@@ -41,6 +41,16 @@ func TestParse_ValidEmlxWithPlist(t *testing.T) {
 	require.Equal("imap://user@example.com/INBOX", msg.OrigMailbox)
 }
 
+func TestParse_NestedFlags(t *testing.T) {
+	const nested = "<key>metadata</key><dict><key>flags</key><integer>2</integer></dict>"
+	const live = "<key>flags</key><integer>1</integer>"
+	for _, keys := range []string{nested + live, live + nested} {
+		msg, err := Parse([]byte("1\nx<plist><dict>" + keys + "</dict></plist>"))
+		require.NoError(t, err)
+		assert.Equal(t, 1, msg.Flags, keys)
+	}
+}
+
 func TestParse_ValidEmlxNoPlist(t *testing.T) {
 	mime := "From: alice@example.com\r\nSubject: Hello\r\n\r\nBody\r\n"
 	data := fmt.Sprintf("%d\n%s", len(mime), mime)
