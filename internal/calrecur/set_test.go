@@ -307,7 +307,6 @@ func TestParseSetRejectsUnsupportedSelectors(t *testing.T) {
 		"FREQ=DAILY;BYSECOND=0",
 		"FREQ=DAILY;BYMONTHDAY=2",
 		"FREQ=DAILY;BYSETPOS=1",
-		"FREQ=DAILY;WKST=MO",
 		"FREQ=DAILY;BYDAY=1TU",
 		"FREQ=WEEKLY;BYMONTH=3",
 		"FREQ=WEEKLY;BYMONTHDAY=2",
@@ -316,12 +315,10 @@ func TestParseSetRejectsUnsupportedSelectors(t *testing.T) {
 		"FREQ=MONTHLY;BYMONTH=3",
 		"FREQ=MONTHLY;BYMONTHDAY=2;BYDAY=TU",
 		"FREQ=MONTHLY;BYSETPOS=1",
-		"FREQ=MONTHLY;WKST=MO",
 		"FREQ=YEARLY;BYMONTHDAY=2",
 		"FREQ=YEARLY;BYDAY=TU",
 		"FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=2;BYDAY=TU",
 		"FREQ=YEARLY;BYMONTH=3;BYDAY=TU;BYSETPOS=1",
-		"FREQ=YEARLY;WKST=MO",
 	} {
 		t.Run(rule, func(t *testing.T) {
 			_, err := ParseSet(instant(t, "2027-03-02T17:00:00Z"), false, "", time.UTC, []string{"RRULE:" + rule})
@@ -369,12 +366,15 @@ func TestParseSetRejectsImpossibleMonthDays(t *testing.T) {
 
 func TestParseSetSupportedSubset(t *testing.T) {
 	for _, rule := range []string{
+		"FREQ=DAILY;WKST=MO",
 		"FREQ=DAILY;BYDAY=MO,WE;BYMONTH=3,4",
 		"FREQ=WEEKLY;BYDAY=MO,WE;WKST=SU",
+		"FREQ=MONTHLY;WKST=MO",
 		"FREQ=MONTHLY;BYMONTHDAY=-31,31",
 		"FREQ=MONTHLY;BYDAY=1MO,-1FR",
 		"FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1",
 		"FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=-1",
+		"FREQ=YEARLY;WKST=MO",
 		"FREQ=YEARLY;BYMONTH=2,3;BYMONTHDAY=30",
 		"FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-29",
 		"FREQ=YEARLY;BYMONTH=4;BYMONTHDAY=-30",
@@ -481,6 +481,15 @@ func TestExpandMonthDayPositionFallsBackToLastDay(t *testing.T) {
 		instant(t, "2027-03-31T17:00:00Z"),
 		instant(t, "2027-04-30T17:00:00Z"),
 	}, starts)
+}
+
+func TestIterMonthlyWeekStart(t *testing.T) {
+	start := instant(t, "2027-01-31T17:00:00Z")
+	plain, err := ParseSet(start, false, "", time.UTC, []string{"RRULE:FREQ=MONTHLY;BYMONTHDAY=31"})
+	require.NoError(t, err)
+	withWeekStart, err := ParseSet(start, false, "", time.UTC, []string{"RRULE:FREQ=MONTHLY;WKST=SU;BYMONTHDAY=31"})
+	require.NoError(t, err)
+	assert.Equal(t, keys(t, plain), keys(t, withWeekStart))
 }
 
 func TestIterMonthlyOrdinalWeekday(t *testing.T) {

@@ -182,7 +182,7 @@ func supportedRule(opt *rrule.ROption, seen map[string]bool, start time.Time) er
 	for key := range seen {
 		allowed := false
 		switch key {
-		case "FREQ", "COUNT", "UNTIL", "INTERVAL", "BYDAY":
+		case "FREQ", "COUNT", "UNTIL", "INTERVAL", "BYDAY", "WKST":
 			allowed = true
 		case "BYMONTH":
 			allowed = opt.Freq == rrule.DAILY || opt.Freq == rrule.YEARLY
@@ -190,8 +190,6 @@ func supportedRule(opt *rrule.ROption, seen map[string]bool, start time.Time) er
 			allowed = opt.Freq == rrule.MONTHLY || opt.Freq == rrule.YEARLY
 		case "BYSETPOS":
 			allowed = opt.Freq == rrule.MONTHLY
-		case "WKST":
-			allowed = opt.Freq == rrule.WEEKLY
 		}
 		if !allowed {
 			return fmt.Errorf("rule parameter %s is not supported for this frequency", key)
