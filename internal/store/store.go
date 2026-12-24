@@ -626,14 +626,7 @@ func (s *Store) Close() error {
 			// Persist statistics for short-lived commands without draining a pool
 			// that may still have a checked-out connection during shutdown.
 			ctx, cancel := context.WithTimeout(context.Background(), sqliteOptimizeTimeout)
-			conn, err := s.db.Conn(ctx)
-			if err == nil {
-				_, err = conn.ExecContext(ctx, sampledAnalysisLimitPragma())
-				if err == nil {
-					err = optimizeSQLiteStatistics(ctx, conn)
-				}
-				_ = conn.Close()
-			}
+			err := s.optimizeSQLiteOnOneConnection(ctx)
 			// Log maintenance errors here so expected deadlines do not also emit SQL warnings.
 			logSQLiteOptimizeError("store close", err)
 			cancel()
@@ -767,27 +760,29 @@ func (s *Store) sqlitePlannerStatisticsWithin(ctx context.Context, timeout time.
 	return result
 }
 
-// SQLite's busy handler can outwait context cancellation. ANALYZE can
-// also wait for a writer when reloading after a failed BEGIN IMMEDIATE.
-func limitSQLitePlannerWait(ctx context.Context, conn *sql.Conn) (func(), error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	deadline, ok := ctx.Deadline()
-	if !ok {
-		return func() {}, nil
-	}
-	return (&SQLiteDialect{}).narrowBusyTimeout(ctx, conn, max(0, time.Until(deadline)), "planner statistics")
+func reloadSQLiteConnection(ctx context.Context, conn *sql.Conn) error {
+	_, err := conn.ExecContext(ctx, "ANALYZE sqlite_schema")
+	return err
 }
 
-func reloadSQLiteConnection(ctx context.Context, conn *sql.Conn) error {
-	restore, err := limitSQLitePlannerWait(ctx, conn)
+// Growth and shutdown both have a deadline and cannot wait for every reader.
+func (s *Store) optimizeSQLiteOnOneConnection(ctx context.Context) error {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.ExecContext(ctx, sampledAnalysisLimitPragma()); err != nil {
+		return err
+	}
+	// SQLite's busy handler can outwait context cancellation.
+	deadline, _ := ctx.Deadline()
+	restore, err := (&SQLiteDialect{}).narrowBusyTimeout(ctx, conn, max(0, time.Until(deadline)), "planner statistics")
 	if err != nil {
 		return err
 	}
 	defer restore()
-	_, err = conn.ExecContext(ctx, "ANALYZE sqlite_schema")
-	return err
+	return optimizeSQLiteStatistics(ctx, conn)
 }
 
 // optimizeSQLiteStatistics runs the sampled ANALYZE statements PRAGMA optimize
@@ -796,13 +791,8 @@ func reloadSQLiteConnection(ctx context.Context, conn *sql.Conn) error {
 // analyzed only to be dropped again, every pass rewrote sqlite_stat1 and could
 // leave free pages behind in an archive VACUUM had just compacted.
 func optimizeSQLiteStatistics(ctx context.Context, conn *sql.Conn) error {
-	restore, err := limitSQLitePlannerWait(ctx, conn)
-	if err != nil {
-		return err
-	}
-	defer restore()
 	// Acquire the write lock before reading so concurrent ingest cannot invalidate the snapshot.
-	_, err = conn.ExecContext(ctx, "BEGIN IMMEDIATE")
+	_, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE")
 	if err != nil {
 		return err
 	}
@@ -817,9 +807,6 @@ func optimizeSQLiteStatistics(ctx context.Context, conn *sql.Conn) error {
 			SELECT printf('ANALYZE "main"."%w_data"', name) FROM sqlite_master
 			WHERE `+sqliteFTS5TablePredicate+`
 		)`).Scan(&statements)
-	if err == nil && statements != "" {
-		_, err = conn.ExecContext(ctx, statements)
-	}
 	if err != nil {
 		return err
 	}
@@ -831,9 +818,19 @@ func optimizeSQLiteStatistics(ctx context.Context, conn *sql.Conn) error {
 			return err
 		}
 		if outgrown {
-			if _, err := conn.ExecContext(ctx, analyzeMessages); err != nil {
-				return err
-			}
+			statements += ";" + analyzeMessages
+		}
+	}
+	if strings.Contains(statements, analyzeMessages) {
+		// Change the schema cookie in the same commit so other connections
+		// reload sqlite_stat1 on their next query, even if maintenance stops here.
+		statements += `;
+			CREATE VIEW main.msgvault_refresh_statistics AS SELECT 1;
+			DROP VIEW main.msgvault_refresh_statistics`
+	}
+	if statements != "" {
+		if _, err := conn.ExecContext(ctx, statements); err != nil {
+			return err
 		}
 	}
 	if err := dropFTSDataStatistics(ctx, conn); err != nil {

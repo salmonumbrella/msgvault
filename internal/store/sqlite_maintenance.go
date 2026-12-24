@@ -230,8 +230,9 @@ func (s *Store) OptimizeSQLiteAfterGrowth(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, sqliteOptimizeTimeout)
 	defer cancel()
 	outgrown, err := sqliteStatisticsOutgrown(ctx, s.DB())
-	if err == nil && outgrown {
-		err = s.optimizeSQLite(ctx)
+	if err == nil && outgrown && s.sqliteOptimizeMu.TryLock() {
+		defer s.sqliteOptimizeMu.Unlock()
+		err = s.optimizeSQLiteOnOneConnection(ctx)
 	}
 	logSQLiteOptimizeError("message growth", err)
 }
