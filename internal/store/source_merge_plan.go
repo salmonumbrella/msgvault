@@ -14,6 +14,7 @@ import (
 	"time"
 
 	msgmime "go.kenn.io/msgvault/internal/mime"
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 type mergeConversation struct {
@@ -50,11 +51,8 @@ func mergeMessageFingerprint(ctx context.Context, tx *loggedTx, m mergeMessage) 
 		var complete bool
 		var err error
 		recipients, complete, err = mergeEmailRecipients(ctx, tx, m.id)
-		if err != nil {
+		if err != nil || !complete {
 			return "", err
-		}
-		if !complete {
-			return "", nil
 		}
 		senderEvidence, err = mergeEmailSenderEvidence(ctx, tx, m.id)
 		if err != nil {
@@ -66,7 +64,7 @@ func mergeMessageFingerprint(ctx context.Context, tx *loggedTx, m mergeMessage) 
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT COALESCE(a.content_hash, ''), COALESCE(a.attachment_role, ''), COALESCE(a.content_id, '')
+	rows, err := tx.QueryContext(ctx, `SELECT COALESCE(a.content_hash, ''), COALESCE(a.attachment_role, ''), COALESCE(a.content_id, ''), COALESCE(a.source_part_key, '')
 		FROM attachments a
 		WHERE a.message_id = ?
 		  AND NOT EXISTS (SELECT 1 FROM source_merge_preserved_attachments spa WHERE spa.attachment_id = a.id)
@@ -78,10 +76,15 @@ func mergeMessageFingerprint(ctx context.Context, tx *loggedTx, m mergeMessage) 
 	mediaByHash := make(map[string]int)
 	incomplete := false
 	for rows.Next() {
-		var hash, role, cid string
-		if err := rows.Scan(&hash, &role, &cid); err != nil {
+		var hash, role, cid, partKey string
+		if err := rows.Scan(&hash, &role, &cid, &partKey); err != nil {
 			_ = rows.Close()
 			return "", err
+		}
+		// The wrapper hash covers inner files even on older copies that
+		// never cataloged them separately.
+		if msgmime.InSignature(partKey) {
+			continue
 		}
 		if hash == "" {
 			incomplete = true
@@ -113,9 +116,15 @@ func mergeMessageFingerprint(ctx context.Context, tx *loggedTx, m mergeMessage) 
 			if err != nil {
 				return "", nil //nolint:nilerr // Unparseable MIME cannot prove complete attachment evidence.
 			}
+			if text.String == "" && html.String == "" { // Older imports left signed bodies unparsed.
+				text.String, html.String = textutil.EnsureUTF8(parsed.GetBodyText()), textutil.EnsureUTF8(parsed.BodyHTML)
+			}
 			// Ingest commits MIME before best-effort attachment writes. Every
-			// MIME attachment must have extracted evidence before hiding a copy.
+			// outer MIME attachment must have extracted evidence before hiding a copy.
 			for _, attachment := range parsed.Attachments {
+				if msgmime.InSignature(attachment.PartKey) {
+					continue
+				}
 				if mediaByHash[attachment.ContentHash] == 0 {
 					return "", nil
 				}

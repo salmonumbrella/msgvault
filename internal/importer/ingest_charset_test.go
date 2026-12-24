@@ -6,12 +6,15 @@ import (
 	"encoding/hex"
 	"log/slog"
 	"mime/quotedprintable"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/testutil/email"
 )
 
 func TestIngestRawMessage_DeclaredUTF8HTML(t *testing.T) {
@@ -47,4 +50,54 @@ func TestIngestRawMessage_DeclaredUTF8HTML(t *testing.T) {
 	message, err := st.GetMessage(results[0].ID)
 	require.NoError(err)
 	assert.Contains(message.Snippet, "Heizkörper")
+}
+
+func ingestSignedMail(t *testing.T, fixture string) (*store.Store, []byte) {
+	t.Helper()
+	testutil.SkipIfPostgres(t, "SQLite fixtures require SQLite")
+	require := require.New(t)
+	st := testutil.NewSQLiteTestStore(t)
+	source, err := st.GetOrCreateSource("mbox", "archive@example.org")
+	require.NoError(err)
+	data, err := os.ReadFile("../mime/testdata/" + fixture)
+	require.NoError(err)
+	raw := email.SignedRaw(data)
+	digest := sha256.Sum256(raw)
+	err = IngestRawMessage(t.Context(), st, source.ID, "archive@example.org", t.TempDir(),
+		nil, "signed-1", hex.EncodeToString(digest[:]), raw, time.Time{}, slog.Default(), nil)
+	require.NoError(err)
+	return st, raw
+}
+
+func TestIngestRawMessage_SignedData(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	st, raw := ingestSignedMail(t, "streamed.ber")
+	require.True(st.FTS5Available())
+	results, total, err := st.SearchMessages("kingfisher", 0, 10)
+	require.NoError(err)
+	require.Equal(int64(1), total)
+	require.Len(results, 1)
+	msg, err := st.GetMessage(results[0].ID)
+	require.NoError(err)
+	body, stored, err := st.GetMessageBodyAndRawContext(t.Context(), msg.ID)
+	require.NoError(err)
+	assert.Contains(body, "The kingfisher returned.")
+	assert.Equal(raw, stored)
+	files, err := st.MessageMIMEAttachmentsContext(t.Context(), msg.ID)
+	require.NoError(err)
+	require.Len(files, 2)
+	names := map[string]string{}
+	for _, file := range files {
+		names[file.SourcePartKey] = file.Filename
+	}
+	assert.Equal(map[string]string{"mime:0": "smime.p7m", "mime:0.2": "note.bin"}, names)
+}
+
+func TestIngestRawMessage_SignedInvite(t *testing.T) {
+	st, _ := ingestSignedMail(t, "invite.der")
+	var count int
+	require.NoError(t, st.DB().QueryRowContext(t.Context(),
+		"SELECT COUNT(*) FROM messages WHERE message_type='calendar_event'").Scan(&count))
+	assert.Equal(t, 1, count)
 }

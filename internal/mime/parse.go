@@ -29,7 +29,7 @@ const (
 
 // DecoderVersion invalidates saved inconclusive attachment repair outcomes.
 // Bump it on any msgvault parser change or enmime upgrade; older builds ignore higher versions.
-const DecoderVersion = 3
+const DecoderVersion = 4
 
 var envelopeParser = enmime.NewParser(
 	enmime.DisableTextConversion(true),
@@ -109,6 +109,73 @@ func Parse(raw []byte) (*Message, error) {
 }
 
 func parse(raw []byte, inspect func(*enmime.Part)) (*Message, error) {
+	msg, err := parseEntity(raw, inspect)
+	if err != nil {
+		return msg, err
+	}
+	content := signedEntity(msg)
+	if len(content) == 0 {
+		return msg, nil
+	}
+
+	// Unwrap only once. Keep the original headers and wrapper attachment
+	// so saved attachment references still resolve.
+	inner, err := parseSigned(content)
+	if err != nil {
+		msg.Incomplete = true
+		return msg, nil //nolint:nilerr // The outer message remains usable if the signed content cannot be parsed.
+	}
+	msg.BodyText, msg.BodyHTML = inner.BodyText, inner.BodyHTML
+	msg.CalendarParts, msg.HasCalendarPart = inner.CalendarParts, inner.HasCalendarPart
+	msg.HasReactionPart = inner.HasReactionPart
+	msg.Incomplete = msg.Incomplete || inner.Incomplete
+	msg.Errors = append(msg.Errors, inner.Errors...)
+	for _, att := range inner.Attachments {
+		att.PartKey = strings.Replace(att.PartKey, "mime:", signaturePrefix, 1)
+		msg.Attachments = append(msg.Attachments, att)
+	}
+	return msg, nil
+}
+
+const signaturePrefix = "mime:0."
+
+// InSignature reports whether the part is already carried by the signed wrapper.
+func InSignature(partKey string) bool {
+	return strings.HasPrefix(partKey, signaturePrefix)
+}
+
+// PST can preserve the wrapper's Content-Disposition on the empty multipart root.
+func signedEntity(msg *Message) []byte {
+	parts := msg.Attachments
+	if len(parts) == 2 && parts[0].PartKey == "mime:0" && parts[0].ContentType == "multipart/mixed" && parts[0].Size == 0 {
+		parts = parts[1:]
+	}
+	if msg.BodyText != "" || msg.BodyHTML != "" || msg.HasCalendarPart || len(parts) != 1 {
+		return nil
+	}
+	part := parts[0]
+	if (part.PartKey == "mime:0" || strings.EqualFold(part.Filename, "smime.p7m")) &&
+		(part.ContentType == "application/pkcs7-mime" || part.ContentType == "application/x-pkcs7-mime") {
+		return signedContent(part.Content)
+	}
+	return nil
+}
+
+// parseSigned also unwraps a root message/rfc822, which header protection
+// (RFC 8551) puts around the signed message.
+func parseSigned(content []byte) (*Message, error) {
+	msg, err := parseEntity(content, nil)
+	if err != nil || len(msg.Attachments) != 1 {
+		return msg, err
+	}
+	root := msg.Attachments[0]
+	if root.PartKey != "mime:0" || root.ContentType != "message/rfc822" || root.Filename != "" || root.Disposition == "attachment" {
+		return msg, nil
+	}
+	return parseEntity(root.Content, nil)
+}
+
+func parseEntity(raw []byte, inspect func(*enmime.Part)) (*Message, error) {
 	root, err := envelopeParser.ReadParts(bytes.NewReader(raw))
 	if err != nil {
 		return nil, fmt.Errorf("read MIME envelope: Failed to ReadParts: %w", err)

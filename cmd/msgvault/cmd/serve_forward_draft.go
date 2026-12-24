@@ -177,6 +177,10 @@ func (a *storeAPIAdapter) readForwardAttachments(
 			used[index] = true
 			boundHashes[strings.ToLower(refs[index].ContentHash)] = true
 		}
+		if msgmime.InSignature(part.PartKey) {
+			// Forwarding the wrapper already carries this file.
+			continue
+		}
 		if err := imaplib.ValidateForwardAttachment(attachment); err != nil {
 			problems = append(problems, draftForwardProblem{
 				Filename: part.Filename, PartKey: part.PartKey, Reason: "unrepresentable_attachment", Detail: err.Error(),

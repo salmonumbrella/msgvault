@@ -865,10 +865,12 @@ msgvault draft-forward <message-id> --source-id 42 \
 Every nonempty attachment must have a retained, readable file in the archive's
 catalog, even if its bytes are still in the original message. Forwarding reuses
 those catalog references and does not restore skipped or missing files from raw
-MIME. Empty attachment parts need no stored file.
+MIME. Empty attachment parts need no stored file. Files inside an S/MIME
+signature are an exception: only `smime.p7m` is attached, since it already
+carries them, whether or not the archive also holds them separately.
 
-Any pending, skipped, failed, unavailable, missing, unreadable, or unsupported
-occurrence stops the command before creating the draft, and it never creates a
+Any other pending, skipped, failed, unavailable, missing, unreadable, or
+unsupported occurrence stops the command before creating the draft, and it never creates a
 partial draft. An IMAP source must have an enabled `[[imap.drafts]]` entry and a
 Gmail source an enabled `[[gmail.drafts]]` entry, and the selected sender must
 be a confirmed identity on that source. A Gmail forward starts a new thread.
