@@ -10,17 +10,12 @@ import (
 
 // FindWhoKnows preserves both the daemon's JSON and its typed rendering data.
 func (c *Client) FindWhoKnows(ctx context.Context, query generated.FindPeopleWhoKnowQuery) (*generated.FindPeopleWhoKnowResp, error) {
-	response, err := APIResponseWithNotFound(c, func(client *apiclient.Client) (*generated.FindPeopleWhoKnowResp, error) {
+	response, err := APIResponse(c, func(client *apiclient.Client) (*generated.FindPeopleWhoKnowResp, error) {
 		return client.FindPeopleWhoKnowWithResponse(ctx, &generated.FindPeopleWhoKnowRequestOptions{Query: &query})
-	}, func(*generated.FindPeopleWhoKnowResp) error {
-		// No matches is a successful response with empty lists.
-		return errors.New("the msgvault daemon does not support who-knows; update and restart the daemon")
 	})
-	if err != nil {
-		return nil, err
+	// Older daemons match /people/who-knows as /people/{id}.
+	if apiErr, ok := errors.AsType[*APIError](err); ok && apiErr.Code == "invalid_person_id" {
+		return nil, errors.New("the msgvault daemon does not support who-knows; update and restart the daemon")
 	}
-	if response.JSON200 == nil || len(response.Body) == 0 {
-		return nil, errors.New("the msgvault daemon returned an empty who-knows response")
-	}
-	return response, nil
+	return response, err
 }

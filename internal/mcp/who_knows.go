@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"encoding/json/jsontext"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"go.kenn.io/msgvault/internal/api"
@@ -34,9 +33,6 @@ func findWhoKnowsDefinition() toolDefinition {
 }
 
 func (h *handlers) findWhoKnows(ctx context.Context, req toolRequest) (*toolResult, error) {
-	if h.delegatedOnly || h.whoKnows == nil {
-		return toolErrorResult("find_who_knows requires owner access"), nil
-	}
 	var query generated.FindPeopleWhoKnowQuery
 	if err := req.decodeArguments(&query); err != nil {
 		return toolErrorResult(err.Error()), nil
@@ -45,5 +41,5 @@ func (h *handlers) findWhoKnows(ctx context.Context, req toolRequest) (*toolResu
 	if err != nil {
 		return toolErrorResult(err.Error()), nil
 	}
-	return jsonResult(jsontext.Value(response.Body))
+	return jsonResult(response.JSON200)
 }
