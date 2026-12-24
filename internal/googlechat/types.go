@@ -3,6 +3,7 @@ package googlechat
 
 import (
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"strings"
 	"time"
 
@@ -33,13 +34,57 @@ type person struct {
 }
 
 type message struct {
-	ID        string         `json:"message_id"`
-	Topic     string         `json:"topic_id"`
-	Creator   person         `json:"creator"`
-	Created   string         `json:"created_date"`
-	Text      string         `json:"text"`
-	Reactions jsontext.Value `json:"reactions"`
-	Files     []attachedFile `json:"attached_files"`
+	ID          string         `json:"message_id"`
+	Topic       string         `json:"topic_id"`
+	Creator     person         `json:"creator"`
+	Created     string         `json:"created_date"`
+	Text        string         `json:"text"`
+	Annotations jsontext.Value `json:"annotations"`
+	Reactions   jsontext.Value `json:"reactions"`
+	Files       []attachedFile `json:"attached_files"`
+}
+
+type annotation struct {
+	Drive struct {
+		ID    string `json:"id"`
+		Title string `json:"title"`
+	} `json:"drive_metadata"`
+}
+
+func decodeEntries[T any](data jsontext.Value) []T {
+	var entries []jsontext.Value
+	if json.Unmarshal(data, &entries) != nil {
+		return nil
+	}
+	var decoded []T
+	for _, raw := range entries {
+		var entry T
+		if json.Unmarshal(raw, &entry) == nil {
+			decoded = append(decoded, entry)
+		}
+	}
+	return decoded
+}
+
+func (m *message) bodyText() string {
+	body := m.Text
+	for _, a := range decodeEntries[annotation](m.Annotations) {
+		id := a.Drive.ID
+		if id == "" {
+			continue
+		}
+		if strings.Contains(body, id) {
+			continue
+		}
+		if body != "" && !strings.HasSuffix(body, "\n") {
+			body += "\n"
+		}
+		if title := strings.TrimSpace(a.Drive.Title); title != "" {
+			body += title + " "
+		}
+		body += "https://drive.google.com/open?id=" + id
+	}
+	return body
 }
 
 type reaction struct {

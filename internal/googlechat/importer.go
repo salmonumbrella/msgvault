@@ -316,12 +316,13 @@ func importGroup(ctx context.Context, st *store.Store, reader *exportReader, gro
 		if len(reactions) > 0 {
 			snapshot = &reactions
 		}
-		snippet := textutil.PrefixRunes(strings.TrimSpace(m.Text), 200)
+		body := m.bodyText()
+		snippet := textutil.PrefixRunes(strings.TrimSpace(body), 200)
 		id, err = st.PersistMessageContext(ctx, &store.MessagePersistData{
 			Reactions:    snapshot,
 			Message:      &store.Message{SourceID: sourceID, SourceMessageID: m.ID, MessageType: store.MessageTypeGoogleChat, SentAt: sql.NullTime{Time: sent, Valid: !sent.IsZero()}, SenderID: sql.NullInt64{Int64: sender, Valid: sender != 0}, IsFromMe: sender != 0 && email == owner, Snippet: sql.NullString{String: snippet, Valid: snippet != ""}, SizeEstimate: int64(len(record))},
 			Conversation: &store.ConversationPersistData{SourceConversationID: group, ConversationType: kind, Title: info.Name, Participants: refs, PreserveExistingParticipants: true, PreserveExistingType: kind != "group_chat"},
-			RawMIME:      record, RawFormat: "google_chat_json", BodyText: sql.NullString{String: m.Text, Valid: m.Text != ""}, Metadata: &sql.NullString{String: string(metadata), Valid: true}, Recipients: recipients, MIMEAttachmentReplacement: replacement, FTS: &store.FTSDoc{Body: m.Text, FromAddr: email, ToAddrs: toAddr},
+			RawMIME:      record, RawFormat: "google_chat_json", BodyText: sql.NullString{String: body, Valid: body != ""}, Metadata: &sql.NullString{String: string(metadata), Valid: true}, Recipients: recipients, MIMEAttachmentReplacement: replacement, FTS: &store.FTSDoc{Body: body, FromAddr: email, ToAddrs: toAddr},
 		})
 		if err != nil {
 			return false, fmt.Errorf("googlechat: persist message: %w", err)
@@ -471,14 +472,9 @@ func (summary *ImportSummary) addMediaOutcomes(media ImportSummary) {
 }
 
 func (m *message) reactionRefs(resolve func(person) (int64, error)) ([]store.ReactionRef, error) {
-	var entries []jsontext.Value
-	if json.Unmarshal(m.Reactions, &entries) != nil {
-		entries = nil
-	}
 	var refs []store.ReactionRef
-	for _, raw := range entries {
-		var r reaction
-		if json.Unmarshal(raw, &r) != nil || strings.TrimSpace(r.Emoji.Unicode) == "" {
+	for _, r := range decodeEntries[reaction](m.Reactions) {
+		if strings.TrimSpace(r.Emoji.Unicode) == "" {
 			continue
 		}
 		for _, email := range r.ReactorEmails {
