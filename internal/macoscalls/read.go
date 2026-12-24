@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"go.kenn.io/msgvault/internal/apiimport"
 	"go.kenn.io/msgvault/internal/messageimport"
 	"go.kenn.io/msgvault/internal/sqliteutil"
 )
@@ -92,11 +91,9 @@ func columnValue(field string, value any) (any, bool) {
 			id, err := uuid.FromBytes(v)
 			return id.String(), err == nil
 		}
-	case string:
-		return v, apiimport.ValidateText(field, v) == nil
 	case float64:
 		return v, !math.IsInf(v, 0) && !math.IsNaN(v)
-	case int64:
+	case int64, string:
 		return v, true
 	}
 	return nil, false

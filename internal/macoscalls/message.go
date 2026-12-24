@@ -24,8 +24,7 @@ func message(row map[string]any, email string) (messageimport.Request, string) {
 	var req messageimport.Request
 	id, _ := row["ZUNIQUE_ID"].(string)
 	date, ok := number(row["ZDATE"])
-	// Keep the timestamp in the four-digit year range accepted by the API.
-	if !ok || date < -63113904000 || date >= 252423993600 {
+	if !ok {
 		return req, "ZDATE"
 	}
 	duration, known := number(row["ZDURATION"])
