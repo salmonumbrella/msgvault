@@ -18,8 +18,9 @@ var (
 	// or "please" plus an action verb.
 	request = regexp.MustCompile(`(?i)\?|\b(?:(?:can|could|would|will)\s+you|let\s+(?:me|us)\s+know|lmk|please\s+(?:(?:kindly|just)\s+)?(?:send|confirm|review|reply|advise|share|check|call))\b`)
 
-	chatReaction    = regexp.MustCompile(`^(?:Liked|Loved|Disliked|Laughed at|Emphasized|Questioned|(?:Reacted )?` + reactionEmoji + ` to|Removed (?:a heart|a like|a dislike|a laugh|an exclamation|a question mark|a ` + reactionEmoji + `) from) (?:“(?:[^“”]|“[^“”]*”)+”|"(?:[^"]| "[^" ][^"]*")+")$`)
-	acknowledgement = regexp.MustCompile(`(?i)^(?:(?:thanks|thank you|thx|ty|many thanks|got it|noted|received|ack|ok|okay|cheers|perfect|great|(?:👍|🙏|👌|👏|🙌)(?:🏻|🏼|🏽|🏾|🏿)?|✅|❤|💯)[\s!.,]*)+$`)
+	instagramReaction = regexp.MustCompile(`^(?:Liked a message|Reacted ` + reactionEmoji + ` to your message)$`)
+	chatReaction      = regexp.MustCompile(`^(?:Liked|Loved|Disliked|Laughed at|Emphasized|Questioned|(?:Reacted )?` + reactionEmoji + ` to|Removed (?:a heart|a like|a dislike|a laugh|an exclamation|a question mark|a ` + reactionEmoji + `) from) (?:“(?:[^“”]|“[^“”]*”)+”|"(?:[^"]| "[^" ][^"]*")+")$`)
+	acknowledgement   = regexp.MustCompile(`(?i)^(?:(?:thanks|thank you|thx|ty|many thanks|got it|noted|received|ack|ok|okay|cheers|perfect|great|(?:👍|🙏|👌|👏|🙌)(?:🏻|🏼|🏽|🏾|🏿)?|✅|❤|💯)[\s!.,]*)+$`)
 )
 
 // ownText removes loop-specific quotations while preserving replies above and below them.
@@ -53,7 +54,11 @@ func isAcknowledgementOnly(text string) bool {
 // classify reduces a message's body and stored-original facts to the evidence
 // Detect reads.
 func classify(body string, signals mime.AutomationSignals, attachment, unreadable, chat bool) store.LoopMessageEvidence {
-	reaction := signals.ReactionPart || chat && chatReaction.MatchString(strings.Join(strings.Fields(body), " "))
+	reaction := signals.ReactionPart
+	if chat && !reaction {
+		line := strings.Join(strings.Fields(body), " ")
+		reaction = chatReaction.MatchString(line) || instagramReaction.MatchString(line)
+	}
 	text := ownText(body)
 	return store.LoopMessageEvidence{
 		Empty:           text == "",
