@@ -253,7 +253,7 @@ func dateBounds(first, last string, loc *time.Location) (time.Time, time.Time, e
 	}
 	day, err := time.Parse(time.DateOnly, last)
 	if err != nil {
-		return time.Time{}, time.Time{}, err
+		return time.Time{}, time.Time{}, fmt.Errorf("parse timeline end date: %w", err)
 	}
 	to, _, err := calrecur.CivilDateBoundary(day.AddDate(0, 0, 1).Format(time.DateOnly), loc)
 	return from, to, err

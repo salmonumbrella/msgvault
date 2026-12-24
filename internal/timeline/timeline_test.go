@@ -2068,7 +2068,11 @@ func (a previewAgenda) List(context.Context, int64) (personagenda.Result, error)
 }
 
 func TestTimelineAgendaPreview(t *testing.T) {
-	f, src, id, _, _, _ := seedTimelineArchive(t)
+	f := storetest.New(t)
+	alice := f.EnsureParticipant("alice@example.test", "Alice", "example.test")
+	person, _, err := f.Store.CreatePersonFromParticipant(alice)
+	require.NoError(t, err)
+	src := copySources(t, f)
 	req := timeline.Request{With: "alice@example.test", Scope: timeline.Scope{Owner: true}}
 	var agenda previewAgenda
 	for i := 1; i <= 10; i++ {
@@ -2087,7 +2091,7 @@ func TestTimelineAgendaPreview(t *testing.T) {
 	assert.True(t, tl.Truncated)
 	require.Len(t, tl.Person.Agenda, 10)
 	assert.Equal(t, "Proposal 10", tl.Person.Agenda[9])
-	see := fmt.Sprintf("msgvault person agenda list %d", id)
+	see := fmt.Sprintf("msgvault person agenda list %d", person.ID)
 	assert.Equal(t, []timeline.LeftOut{{Section: "agenda", Reason: "limit of 10 reached", See: see}}, tl.LeftOut)
 	assert.Contains(t, timeline.Markdown(tl), "## Left out\n- agenda: limit of 10 reached → "+see)
 
