@@ -30,7 +30,11 @@ Clocks use `H:mm`/`HH:mm`, optional `:ss`, and optional English AM/PM or a.m./p.
 A normal, no-break or narrow no-break space may precede AM/PM. Initial LRM/RLM
 and directional embedding marks are ignored only for recognizing a header;
 raw records retain them. Attachment references are whole-line `<attached: NAME>`
-(with optional spaces inside brackets) or `NAME (file attached)`;
+(with optional spaces inside brackets) or `NAME (file attached)`.
+Localized `<label: NAME>` and `NAME (label)` lines follow the same rules
+when the extension has 1–10 ASCII letters or digits, including at least one
+letter. Unavailable files count as missing unless already archived for the
+message. Lines such as `Dinner (tomorrow)` and `5.30 (sharp)` stay plain text.
 `<Media omitted>` and U+200E-marked English iPhone `… omitted` placeholders
 count omitted media, including the optional marked English edited note.
 Other dialects are not promised.

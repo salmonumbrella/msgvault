@@ -15,7 +15,26 @@ import (
 )
 
 var textAttached = regexp.MustCompile(`^<\s*attached:\s*(.+?)\s*>$`)
+var localizedAttached = regexp.MustCompile(`^<[\s\p{Zs}]*[\p{L}\p{M}][\p{L}\p{M}\p{Zs}'’‑-]*[:：][\s\p{Zs}]*(.+?)[\s\p{Zs}]*>$`)
+var localizedSuffix = regexp.MustCompile(`^(.+)\p{Zs}\([\p{L}\p{M}][\p{L}\p{M}\p{Zs}'’‑-]*\)$`)
+var localizedExtension = regexp.MustCompile(`^\.[a-zA-Z0-9]{1,10}$`)
 var textOmitted = regexp.MustCompile(`\x{200e}[\p{L} ]{2,40} omitted(?: \x{200e}<This message was edited>)?$`)
+
+func localizedMediaRef(marker string) string {
+	match := localizedAttached.FindStringSubmatch(marker)
+	if match == nil {
+		match = localizedSuffix.FindStringSubmatch(marker)
+	}
+	if match == nil {
+		return ""
+	}
+	ext := path.Ext(match[1])
+	// A time like "5.30 (sharp)" has only digits after the dot.
+	if !localizedExtension.MatchString(ext) || strings.Trim(ext, ".0123456789") == "" {
+		return ""
+	}
+	return match[1]
+}
 
 func importTextMedia(ctx context.Context, st *store.Store, root *os.Root, messageID int64, body string, opts TextOptions, summary *TextSummary) error {
 	var existing map[string]bool
@@ -25,11 +44,13 @@ func importTextMedia(ctx context.Context, st *store.Store, root *os.Root, messag
 			summary.MediaOmitted++
 			continue
 		}
-		ref := ""
+		var ref string
 		if match := textAttached.FindStringSubmatch(marker); match != nil {
 			ref = strings.TrimSpace(match[1])
 		} else if name, ok := strings.CutSuffix(marker, " (file attached)"); ok {
 			ref = name
+		} else {
+			ref = localizedMediaRef(marker)
 		}
 		if ref == "" {
 			if strings.HasPrefix(marker, "<") && (strings.Contains(marker, "attached") || strings.Contains(marker, "omitted")) {

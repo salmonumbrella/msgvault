@@ -152,6 +152,12 @@ date order or timezone.
   kept. `<Media omitted>` and marked English iPhone `… omitted` placeholders
   count omitted media.
 
+  Localized markers such as `<Anhang: photo.jpg>` and `photo.jpg (Datei angehängt)`
+  follow the same rules when the filename ends in a short extension containing
+  a letter. Check the missing count before deleting your export. A wrong or
+  incomplete media folder can leave photos missing even when all messages import.
+  Files already archived for that message still count as stored without the folder.
+
 ### Apple WhatsApp on macOS
 
 Point `import-whatsapp` at the native WhatsApp database or a copy of it:
