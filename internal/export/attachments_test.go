@@ -771,14 +771,19 @@ func TestAttachmentsToDirPolicySkips(t *testing.T) {
 		"size_cap":              "max_media_mb",
 		"participant_threshold": "media_max_participants",
 		"policy_scope":          "media_scope",
-		"account_policy":        "media",
+		"account_policy":        "media disabled for this account (media), or an iMessage file path outside the Messages folder",
 	} {
 		t.Run(reason, func(t *testing.T) {
-			atts := []query.AttachmentInfo{{Filename: "video.mov", State: "skipped", SkipReason: reason}}
+			atts := []query.AttachmentInfo{
+				{Filename: "video.mov", State: "skipped", SkipReason: reason},
+				{Filename: "linked.mov", URL: "https://example.test/file", State: "skipped", SkipReason: reason},
+			}
 			result := AttachmentsToDirWithOpener(t.TempDir(), atts, nil)
 			require.Empty(t, result.Errors)
 			assert.Empty(t, result.Files)
-			require.Len(t, result.PolicySkips, 1)
+			require.Len(t, result.PolicySkips, 2)
+			assert.Contains(t, result.PolicySkips[1], "linked.mov: not archived")
+			assert.Contains(t, result.PolicySkips[1], setting)
 			assert.Contains(t, result.PolicySkips[0], setting)
 		})
 	}

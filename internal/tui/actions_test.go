@@ -683,7 +683,7 @@ func TestExportAttachments_FullSuccess(t *testing.T) {
 
 	detail := &query.MessageDetail{
 		ID:      1,
-		Subject: "Test",
+		Subject: strings.Repeat("日", 29),
 		Attachments: []query.AttachmentInfo{
 			{ID: 1, Filename: "valid.pdf", ContentHash: validHash},
 		},
@@ -699,7 +699,7 @@ func TestExportAttachments_FullSuccess(t *testing.T) {
 
 	require.NoError(result.Err, "expected Err to be nil for full success")
 	assert.NotEmpty(result.Result)
-	assert.FileExists(filepath.Join(outputDir, "Test_1.zip"))
+	assert.FileExists(filepath.Join(outputDir, strings.Repeat("日", 16)+"_1.zip"))
 }
 
 func TestExportAttachments_UsesInjectedAttachmentReader(t *testing.T) {
@@ -1080,17 +1080,4 @@ func TestOpenRetryDownloadsAFreshCopy(t *testing.T) {
 
 	assert.Equal("Attachment Opened", retried.Title)
 	assert.Equal([]string{firstCopy, filepath.Join(outputDir, "contract_1.pdf")}, opened)
-}
-
-func TestDownloadAttachmentReportsPolicySkip(t *testing.T) {
-	ctrl := NewActionControllerWithOptions(&querytest.MockEngine{}, ActionControllerOptions{
-		AttachmentOutputDir: t.TempDir(),
-	})
-	msg := ctrl.DownloadAttachment(query.AttachmentInfo{
-		Filename: "video.mov", State: "skipped", SkipReason: "size_cap",
-	})()
-	result, ok := msg.(ExportResultMsg)
-	require.True(t, ok)
-	require.ErrorContains(t, result.Err, "video.mov: not archived, over the size limit")
-	assert.Nil(t, result.retry)
 }

@@ -289,13 +289,13 @@ func AttachmentsToDirWithOpener(outputDir string, attachments []query.Attachment
 	usedNames := make(map[string]int)
 
 	for _, att := range attachments {
+		if reason, skipped := attachmentpolicy.PolicySkip(att.State, att.SkipReason); skipped && att.ContentHash == "" {
+			result.PolicySkips = append(result.PolicySkips, fmt.Sprintf("%s: not archived, %s", att.Filename, reason))
+			continue
+		}
 		if att.URL != "" {
 			result.Skipped++
 			result.Errors = append(result.Errors, fmt.Sprintf("%s: URL-backed attachment is available at %s", att.Filename, att.URL))
-			continue
-		}
-		if reason, skipped := attachmentpolicy.PolicySkip(att.State, att.SkipReason); skipped && att.ContentHash == "" {
-			result.PolicySkips = append(result.PolicySkips, fmt.Sprintf("%s: not archived, %s", att.Filename, reason))
 			continue
 		}
 		if err := ValidateContentHash(att.ContentHash); err != nil {

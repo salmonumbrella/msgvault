@@ -154,6 +154,22 @@ func TestExportAttachmentsUsesLocalDaemonHTTPAndPreservesDirectoryOutput(t *test
 	assert.Contains(stderr, "to "+outputDir, "summary dir")
 }
 
+func TestExportAttachments_PolicySkipAndFailure(t *testing.T) {
+	fixture := setupExportAttachmentsHTTPTest(t)
+	oldOutput := exportAttachmentsOutput
+	t.Cleanup(func() { exportAttachmentsOutput = oldOutput })
+	exportAttachmentsOutput = t.TempDir()
+	cmd := exportAttachmentsCmd
+	cmd.SetContext(fixture.ctx)
+
+	doneErr := captureStderr(t)
+	err := runExportAttachments(cmd, []string{"2"})
+	stderr := doneErr()
+	require.EqualError(t, err, "1 of 2 attachment(s) failed to export")
+	assert.Contains(t, stderr, "  skipped: video.mov: not archived, over the size limit (max_media_mb)")
+	assert.Contains(t, stderr, "  error: broken.jpg: invalid content hash")
+}
+
 func TestExportAttachments_GmailIDFallback(t *testing.T) {
 	fixture := setupExportAttachmentsHTTPTest(t)
 
@@ -237,6 +253,14 @@ func exportAttachmentsHTTPDaemon(
 			return
 		}
 		id := r.URL.Query().Get("id")
+		if id == "2" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `{"id": 2, "has_attachments": true, "attachments": [
+				{"id": 3, "filename": "video.mov", "content_hash": "", "attachment_state": "skipped", "attachment_skip_reason": "size_cap"},
+				{"id": 4, "filename": "broken.jpg", "content_hash": "damaged"}
+			]}`)
+			return
+		}
 		if id != "1" && id != "gmail_abc123" {
 			http.Error(w, "not found", http.StatusNotFound)
 			return

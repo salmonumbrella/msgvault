@@ -66,7 +66,7 @@ func PolicySkip(state, reason string) (string, bool) {
 	case SkipPolicyScope:
 		return "excluded by media settings (media or media_scope)", true
 	case SkipAccountPolicy:
-		return "media disabled for this account (media)", true
+		return "media disabled for this account (media), or an iMessage file path outside the Messages folder", true
 	default:
 		return "", false
 	}

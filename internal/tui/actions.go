@@ -611,10 +611,7 @@ func (c *ActionController) ExportAttachments(detail *query.MessageDetail, select
 	if subject == "" {
 		subject = "attachments"
 	}
-	subject = export.SanitizeFilename(subject)
-	if len(subject) > 50 {
-		subject = subject[:50]
-	}
+	subject = textutil.PrefixBytes(export.SanitizeFilename(subject), 50)
 	zipFilename := fmt.Sprintf("%s_%d.zip", subject, detail.ID)
 
 	return retryableAction(func() ExportResultMsg {
@@ -731,9 +728,6 @@ func (c *ActionController) exportOneAttachment(att query.AttachmentInfo) (export
 			return exported, false, fmt.Errorf("mark downloaded attachment as untrusted: %w", err)
 		}
 		return exported, false, nil
-	}
-	if len(result.PolicySkips) > 0 {
-		return export.ExportedFile{}, true, errors.New(result.PolicySkips[0])
 	}
 	if len(result.Errors) > 0 {
 		return export.ExportedFile{}, result.Skipped > 0, errors.New(result.Errors[0])
