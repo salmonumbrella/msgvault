@@ -136,3 +136,18 @@ func TestPublishLegacyEscapedPhone(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, `1800556\,\,123`, projection.Value)
 }
+
+func TestPublishCorrectedPhone(t *testing.T) {
+	t.Parallel()
+	point := store.PersonContactPoint{AddressKind: store.ContactAddressPhone, OriginalValue: "02079460958", URI: new("tel:02079460958;ext=123")}
+	projection, ok := point.VCardProjection()
+	require.True(t, ok)
+	assert.Equal(t, *point.URI, projection.Value)
+	assert.Equal(t, new("uri"), projection.ValueType)
+
+	point.OriginalValue = "+442079460958"
+	projection, ok = point.VCardProjection()
+	require.True(t, ok)
+	assert.Equal(t, point.OriginalValue, projection.Value)
+	assert.Nil(t, projection.ValueType)
+}

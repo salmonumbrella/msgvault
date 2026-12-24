@@ -261,11 +261,14 @@ func (s *Store) applyPersonProfilePatchTx(
 			}
 		}
 		for _, input := range patch.ContactPoints.Add {
-			if err := validateEnteredPhone(input.AddressKind, input.OriginalValue); err != nil {
+			point, err := s.addPersonContactPointTx(ctx, tx, personID, input)
+			if err != nil {
 				return err
 			}
-			if _, err := s.addPersonContactPointTx(ctx, tx, personID, input); err != nil {
-				return err
+			if point.AddressKind == ContactAddressPhone || point.Normalization == NormalizationPhoneE164 {
+				if err := validateEnteredPhone(point.OriginalValue); err != nil {
+					return err
+				}
 			}
 		}
 	}

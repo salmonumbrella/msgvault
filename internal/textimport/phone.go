@@ -7,7 +7,7 @@ import (
 	"unicode"
 )
 
-// HasTrunkZero reports whether a number starts with zero after any
+// HasTrunkZero reports whether a number starts with zero or a non-ASCII digit after any
 // international dialing prefix. Check both forms because NormalizePhone
 // removes (0), which can hide a national prefix or expose another zero.
 func HasTrunkZero(raw string) bool {
@@ -23,7 +23,7 @@ func HasTrunkZero(raw string) bool {
 		if !strings.HasPrefix(value, "+") {
 			number = strings.TrimPrefix(number, "00")
 		}
-		if strings.HasPrefix(number, "0") {
+		if number != "" && (number[0] < '1' || number[0] > '9') {
 			return true
 		}
 	}

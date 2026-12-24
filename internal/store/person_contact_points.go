@@ -53,7 +53,7 @@ func (p PersonContactPoint) VCardValue() string {
 		return value
 	case ContactAddressPhone:
 		// Imported tel: text can contain spaces and carry an extension.
-		if vcard.IsURIValue(uri) || len(uri) >= 4 && strings.EqualFold(uri[:4], "tel:") && vcard.TelephoneNumber(uri) == value {
+		if len(uri) >= 4 && strings.EqualFold(uri[:4], "tel:") && vcard.TelephoneNumber(uri) == value {
 			return uri
 		}
 		return strings.ReplaceAll(strings.ReplaceAll(value, `\,`, ","), `\;`, ";")
@@ -79,8 +79,7 @@ func (p PersonContactPoint) VCardProjection() (PersonContactPointVCardProjection
 		projection.Property, projection.Value = "EMAIL", vcard.EscapeText(value)
 	case ContactAddressPhone:
 		projection.Property = "TEL"
-		if p.URI != nil && vcard.IsURIValue(strings.TrimSpace(*p.URI)) ||
-			len(value) >= 4 && strings.EqualFold(value[:4], "tel:") && vcard.IsURIValue(value) {
+		if len(value) >= 4 && strings.EqualFold(value[:4], "tel:") && vcard.IsURIValue(value) {
 			projection.ValueType = new("uri")
 		} else {
 			if vcard.IsURIValue(value) {
