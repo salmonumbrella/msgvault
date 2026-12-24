@@ -8334,8 +8334,12 @@ components:
           type: integer
         incoming_only:
           type: boolean
-      required:
-        - conversation_id
+        person_id:
+          format: int64
+          type: integer
+        source_id:
+          format: int64
+          type: integer
       type: object
     MCPEventsDelivery:
       additionalProperties: false
@@ -19609,7 +19613,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.140.0
+  version: 5.141.0
 openapi: 3.0.3
 paths:
   /api/daemon/identity:

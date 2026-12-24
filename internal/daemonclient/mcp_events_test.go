@@ -58,26 +58,31 @@ func TestClientMCPEventsRoundTrip(t *testing.T) {
 	t.Cleanup(func() { _ = client.Close() })
 
 	secret := "whsec_" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x55}, 32))
-	sub, err := client.MCPEventsSubscribe(t.Context(), mcpevents.MCPEventsSubscribeRequest{
-		Name:      mcpevents.EventName,
-		Arguments: mcpevents.MCPEventsArguments{ConversationID: convID},
-		Delivery:  mcpevents.MCPEventsDelivery{Mode: "webhook", URL: "https://hooks.example.com/client", Secret: secret},
-		TTLMs:     new(mcpevents.MaxTTLMs),
-	})
+	participant, err := st.EnsureParticipant("bob@example.com", "Bob", "example.com")
 	require.NoError(t, err)
-	assert.NotEmpty(t, sub.ID)
-	assert.False(t, sub.RefreshBefore.IsZero())
+	person, _, err := st.CreatePersonFromParticipant(participant)
+	require.NoError(t, err)
+	for _, args := range []mcpevents.MCPEventsArguments{{ConversationID: &convID}, {PersonID: &person.ID}, {SourceID: &src.ID}} {
+		sub, err := client.MCPEventsSubscribe(t.Context(), mcpevents.MCPEventsSubscribeRequest{
+			Name:      mcpevents.EventName,
+			Arguments: args,
+			Delivery:  mcpevents.MCPEventsDelivery{Mode: "webhook", URL: "https://hooks.example.com/client", Secret: secret},
+			TTLMs:     new(mcpevents.MaxTTLMs),
+		})
+		require.NoError(t, err)
+		assert.NotEmpty(t, sub.ID)
+		assert.False(t, sub.RefreshBefore.IsZero())
 
-	require.NoError(t, client.MCPEventsUnsubscribe(t.Context(), mcpevents.MCPEventsUnsubscribeRequest{
-		Name:      mcpevents.EventName,
-		Arguments: mcpevents.MCPEventsArguments{ConversationID: convID},
-		Delivery:  mcpevents.MCPEventsDelivery{Mode: "webhook", URL: "https://hooks.example.com/client"},
-	}))
+		require.NoError(t, client.MCPEventsUnsubscribe(t.Context(), mcpevents.MCPEventsUnsubscribeRequest{
+			Name:      mcpevents.EventName,
+			Arguments: args,
+			Delivery:  mcpevents.MCPEventsDelivery{Mode: "webhook", URL: "https://hooks.example.com/client"},
+		}))
+	}
 
-	// Subscribing to a missing conversation surfaces HTTP 404 with reason "conversation".
 	_, err = client.MCPEventsSubscribe(t.Context(), mcpevents.MCPEventsSubscribeRequest{
 		Name:      mcpevents.EventName,
-		Arguments: mcpevents.MCPEventsArguments{ConversationID: 999999},
+		Arguments: mcpevents.MCPEventsArguments{ConversationID: new(int64(999999))},
 		Delivery:  mcpevents.MCPEventsDelivery{Mode: "webhook", URL: "https://hooks.example.com/client", Secret: secret},
 	})
 	var eventErr *mcpevents.Error

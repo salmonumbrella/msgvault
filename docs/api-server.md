@@ -4091,8 +4091,33 @@ two owner-only endpoints that back native MCP Events (`events/list`,
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/api/v1/mcp-events/subscribe` | Create or refresh a signed webhook subscription for one `conversation_id` (`incoming_only` defaults to `true`). New subscriptions complete a signed verification challenge before activating. |
+| `POST` | `/api/v1/mcp-events/subscribe` | Create or refresh a signed webhook subscription for one conversation, person, or source (`incoming_only` defaults to `true`). New subscriptions complete a signed verification challenge before activating. |
 | `POST` | `/api/v1/mcp-events/unsubscribe` | Idempotently remove a subscription by `(name, arguments, delivery.url)`. |
+
+Pass exactly one selector in `arguments`. After a ping, call `list_changes` with
+your own cursor and the matching filter. Its `incoming_only` defaults to
+`false`, so set it to `true` to match a default subscription.
+
+| Selector | Pings for | `list_changes` filter |
+|---|---|---|
+| `conversation_id` | Messages in that conversation | `conversation_ids` |
+| `person_id` | Messages a saved person sends from any linked identity, in any conversation; not messages sent to them | `person_id` |
+| `source_id` | Messages in any conversation of one source, such as a Gmail account | `source_ids` |
+
+- **Selector errors:** none, several, or an ID below 1 returns
+  `400 invalid_arguments`. A new subscription to an ID that does not exist, or to
+  a merged source, returns `404` with `conversation`, `person`, or `source` as
+  the error, before any callback is sent.
+- **Linked identities:** linking or unlinking one applies from the next scan;
+  messages already scanned send no ping.
+- **Merged person:** pings continue for the surviving person, and the original
+  `person_id` still refreshes or removes the subscription. `list_changes`
+  returns `404` for that ID, so find the survivor with `search_people` and start
+  a new cursor.
+- **Deleted person, or removed or merged source:** new messages no longer match,
+  but the subscription still gets the one ping sent after each daemon restart
+  until it expires or you unsubscribe. Unsubscribe when you remove a source: a
+  later source can reuse its ID, and the old subscription would ping for it.
 
 Both routes require owner authentication and are denied to delegated agent
 tokens and remote clients. Outbound pings carry only `subscription_id` and

@@ -85,13 +85,13 @@ func TestMCPEventsRoutesRequireOwnerAuthorization(t *testing.T) {
 
 	subBody, err := json.Marshal(mcpevents.MCPEventsSubscribeRequest{
 		Name:      mcpevents.EventName,
-		Arguments: mcpevents.MCPEventsArguments{ConversationID: convID},
+		Arguments: mcpevents.MCPEventsArguments{ConversationID: &convID},
 		Delivery:  mcpevents.MCPEventsDelivery{Mode: "webhook", URL: "https://hooks.example.com/e", Secret: mcpEventsTestSecret(1)},
 	})
 	require.NoError(t, err)
 	unsubBody, err := json.Marshal(mcpevents.MCPEventsUnsubscribeRequest{
 		Name:      mcpevents.EventName,
-		Arguments: mcpevents.MCPEventsArguments{ConversationID: convID},
+		Arguments: mcpevents.MCPEventsArguments{ConversationID: &convID},
 		Delivery:  mcpevents.MCPEventsDelivery{Mode: "webhook", URL: "https://hooks.example.com/e"},
 	})
 	require.NoError(t, err)
@@ -149,7 +149,7 @@ func TestMCPEventsDisabledByDefaultAndCapabilitiesGated(t *testing.T) {
 	// Subscribe returns 503 with standard ErrorResponse{Error: "disabled"}.
 	body, err := json.Marshal(mcpevents.MCPEventsSubscribeRequest{
 		Name:      mcpevents.EventName,
-		Arguments: mcpevents.MCPEventsArguments{ConversationID: convID},
+		Arguments: mcpevents.MCPEventsArguments{ConversationID: &convID},
 		Delivery:  mcpevents.MCPEventsDelivery{Mode: "webhook", URL: "https://hooks.example.com/e", Secret: mcpEventsTestSecret(2)},
 	})
 	require.NoError(t, err)
@@ -198,7 +198,7 @@ func TestMCPEventsLifecycleAndGateExemption(t *testing.T) {
 	secret := mcpEventsTestSecret(9)
 	subBody, err := json.Marshal(mcpevents.MCPEventsSubscribeRequest{
 		Name:      mcpevents.EventName,
-		Arguments: mcpevents.MCPEventsArguments{ConversationID: convID},
+		Arguments: mcpevents.MCPEventsArguments{ConversationID: &convID},
 		Delivery:  mcpevents.MCPEventsDelivery{Mode: "webhook", URL: callbackURL, Secret: secret},
 	})
 	require.NoError(t, err)
@@ -218,7 +218,7 @@ func TestMCPEventsLifecycleAndGateExemption(t *testing.T) {
 	// Unsubscribe works while archive gate is held and is idempotent.
 	unsubBody, err := json.Marshal(mcpevents.MCPEventsUnsubscribeRequest{
 		Name:      mcpevents.EventName,
-		Arguments: mcpevents.MCPEventsArguments{ConversationID: convID},
+		Arguments: mcpevents.MCPEventsArguments{ConversationID: &convID},
 		Delivery:  mcpevents.MCPEventsDelivery{Mode: "webhook", URL: callbackURL},
 	})
 	require.NoError(t, err)

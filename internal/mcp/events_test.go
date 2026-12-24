@@ -133,7 +133,7 @@ func TestNativeEventsProtocolVersionAndWriteGating(t *testing.T) {
 	subRec := postModernMCP(t, writeHandler, "2026-07-28", "events/subscribe", mcpevents.EventName, subWithTTLNull)
 	require.Equal(t, http.StatusOK, subRec.Code, subRec.Body.String())
 	require.Len(t, backend.subCalls, 1)
-	assert.Equal(t, int64(7), backend.subCalls[0].Arguments.ConversationID)
+	assert.Equal(t, new(int64(7)), backend.subCalls[0].Arguments.ConversationID)
 	require.NotNil(t, backend.subCalls[0].TTLMs)
 	assert.Equal(t, mcpevents.MaxTTLMs, *backend.subCalls[0].TTLMs)
 	var subResp struct {
@@ -175,6 +175,12 @@ func TestNativeEventsProtocolVersionAndWriteGating(t *testing.T) {
 	assert.Equal(t, codeHeaderMismatch, errResp.Error.Code)
 	assert.Equal(t, "HeaderMismatch", errResp.Error.Message)
 	assert.Equal(t, "Mcp-Name", errResp.Error.Data["header"])
+
+	backend.subErr = &mcpevents.Error{Status: http.StatusNotFound, Reason: "conversation"}
+	missingRec := postModernMCP(t, writeHandler, "2026-07-28", "events/subscribe", mcpevents.EventName, subReq)
+	require.NoError(t, json.Unmarshal(missingRec.Body.Bytes(), &errResp))
+	assert.Equal(t, codeNotFound, errResp.Error.Code)
+	assert.Equal(t, "conversation", errResp.Error.Data["kind"])
 
 	// Disabled daemon maps to SEP-3415 -32023 NotFound on subscribe.
 	backend.subErr = &mcpevents.Error{Status: http.StatusServiceUnavailable, Reason: "disabled"}

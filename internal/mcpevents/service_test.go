@@ -87,9 +87,15 @@ func (d *deterministicSQLiteStore) ListChangedMessages(ctx context.Context, curs
 	return page, nil
 }
 
-func (d *deterministicSQLiteStore) insertMessage(t *testing.T, sourceID, convID int64, sourceMsgID string, sentAt time.Time, isFromMe bool) int64 {
+func (d *deterministicSQLiteStore) insertMessage(t *testing.T, sourceID, convID int64, sourceMsgID string, sentAt time.Time, isFromMe bool) {
+	t.Helper()
+	d.insertFrom(t, sourceID, convID, sourceMsgID, sentAt, isFromMe, 0)
+}
+
+func (d *deterministicSQLiteStore) insertFrom(t *testing.T, sourceID, convID int64, sourceMsgID string, sentAt time.Time, isFromMe bool, sender int64) {
 	t.Helper()
 	msgID, err := d.UpsertMessage(&store.Message{
+		SenderID:        sql.NullInt64{Int64: sender, Valid: sender != 0},
 		ConversationID:  convID,
 		SourceID:        sourceID,
 		SourceMessageID: sourceMsgID,
@@ -114,7 +120,6 @@ func (d *deterministicSQLiteStore) insertMessage(t *testing.T, sourceID, convID 
 	)
 	require.NoError(t, err)
 	d.watermark = d.watermark.Add(time.Second)
-	return msgID
 }
 
 type recordedWebhook struct {
@@ -217,7 +222,7 @@ func (h *webhookHarness) serviceOptions(t *testing.T, st Store, statePath string
 func subscribeReq(convID int64, secret string, ttlMs ...int64) MCPEventsSubscribeRequest {
 	req := MCPEventsSubscribeRequest{
 		Name:      EventName,
-		Arguments: MCPEventsArguments{ConversationID: convID},
+		Arguments: MCPEventsArguments{ConversationID: &convID},
 		Delivery:  MCPEventsDelivery{Mode: "webhook", URL: testCallbackURL, Secret: secret},
 	}
 	if len(ttlMs) > 0 {
@@ -321,7 +326,10 @@ func TestValidationRejectsUnsafeCallbacksAndMalformedRequests(t *testing.T) {
 		}{
 			{"unknown field", `{"name":"msgvault.messages.changed","arguments":{"conversation_id":1},"delivery":{"mode":"webhook","url":"https://hooks.example.com/e","secret":"` + validSecret + `"},"extra":true}`, http.StatusBadRequest, "invalid_params"},
 			{"wrong event name", `{"name":"other.event","arguments":{"conversation_id":1},"delivery":{"mode":"webhook","url":"https://hooks.example.com/e","secret":"` + validSecret + `"}}`, http.StatusNotFound, "event"},
-			{"missing conversation_id", `{"name":"msgvault.messages.changed","arguments":{},"delivery":{"mode":"webhook","url":"https://hooks.example.com/e","secret":"` + validSecret + `"}}`, http.StatusBadRequest, "invalid_arguments"},
+			{"two selectors", `{"name":"msgvault.messages.changed","arguments":{"person_id":1,"source_id":1}}`, http.StatusBadRequest, "invalid_arguments"},
+			{"extra zero selector", `{"name":"msgvault.messages.changed","arguments":{"person_id":1,"source_id":0}}`, http.StatusBadRequest, "invalid_arguments"},
+			{"negative selector", `{"name":"msgvault.messages.changed","arguments":{"person_id":-1}}`, http.StatusBadRequest, "invalid_arguments"},
+			{"missing selector", `{"name":"msgvault.messages.changed","arguments":{},"delivery":{"mode":"webhook","url":"https://hooks.example.com/e","secret":"` + validSecret + `"}}`, http.StatusBadRequest, "invalid_arguments"},
 			{"missing mode", `{"name":"msgvault.messages.changed","arguments":{"conversation_id":1},"delivery":{"url":"https://hooks.example.com/e","secret":"` + validSecret + `"}}`, http.StatusBadRequest, "invalid_delivery"},
 			{"unsupported mode", `{"name":"msgvault.messages.changed","arguments":{"conversation_id":1},"delivery":{"mode":"stream","url":"https://hooks.example.com/e","secret":"` + validSecret + `"}}`, http.StatusBadRequest, "unsupported_delivery"},
 			{"non-positive ttl", `{"name":"msgvault.messages.changed","arguments":{"conversation_id":1},"delivery":{"mode":"webhook","url":"https://hooks.example.com/e","secret":"` + validSecret + `"},"ttlMs":0}`, http.StatusBadRequest, "invalid_ttl"},
@@ -420,6 +428,12 @@ func TestSubscribeDeliveryFilteringRotationRetryAndRestart(t *testing.T) {
 
 	secret1 := testSecret(10)
 
+	for kind, args := range map[string]MCPEventsArguments{"person": {PersonID: new(int64(999999))}, "source": {SourceID: new(int64(999999))}} {
+		req := subscribeReq(0, secret1)
+		req.Arguments = args
+		_, err = svc.Subscribe(t.Context(), req)
+		requireEventError(t, err, http.StatusNotFound, kind)
+	}
 	// Unknown conversation fails with NotFound before any outbound challenge.
 	_, err = svc.Subscribe(t.Context(), subscribeReq(999999, secret1))
 	requireEventError(t, err, http.StatusNotFound, "conversation")
@@ -563,7 +577,7 @@ func TestSubscribeDeliveryFilteringRotationRetryAndRestart(t *testing.T) {
 	// Unsubscribe is idempotent and removes subscription.
 	unsubReq := MCPEventsUnsubscribeRequest{
 		Name:      EventName,
-		Arguments: MCPEventsArguments{ConversationID: convID},
+		Arguments: MCPEventsArguments{ConversationID: &convID},
 		Delivery:  MCPEventsDelivery{Mode: "webhook", URL: testCallbackURL},
 	}
 	require.NoError(t, restarted.Unsubscribe(t.Context(), unsubReq))
@@ -625,6 +639,8 @@ func TestRunLoopStopsCleanlyOnCancel(t *testing.T) {
 }
 
 type fakeChangeStore struct {
+	Store
+
 	mu              sync.Mutex
 	completeThrough time.Time
 	serverTime      time.Time
@@ -1013,7 +1029,7 @@ func TestIdleHoldFollowsActiveSubscriptions(t *testing.T) {
 	// Removing one of two subscriptions keeps the hold; removing the last releases it.
 	require.NoError(t, svc.Unsubscribe(t.Context(), MCPEventsUnsubscribeRequest{
 		Name:      EventName,
-		Arguments: MCPEventsArguments{ConversationID: 1},
+		Arguments: MCPEventsArguments{ConversationID: new(int64(1))},
 		Delivery:  MCPEventsDelivery{Mode: "webhook", URL: testCallbackURL},
 	}))
 	active, _, releases = idle.counts()
@@ -1022,7 +1038,7 @@ func TestIdleHoldFollowsActiveSubscriptions(t *testing.T) {
 
 	require.NoError(t, svc.Unsubscribe(t.Context(), MCPEventsUnsubscribeRequest{
 		Name:      EventName,
-		Arguments: MCPEventsArguments{ConversationID: 2},
+		Arguments: MCPEventsArguments{ConversationID: new(int64(2))},
 		Delivery:  MCPEventsDelivery{Mode: "webhook", URL: testCallbackURL},
 	}))
 	active, _, releases = idle.counts()
@@ -1063,3 +1079,227 @@ func TestIdleHoldFollowsActiveSubscriptions(t *testing.T) {
 func sqlNullString(s string) sql.NullString { return sql.NullString{String: s, Valid: true} }
 
 func sqlNullTime(ts time.Time) sql.NullTime { return sql.NullTime{Time: ts, Valid: true} }
+
+func TestPersonAndSourceWakeups(t *testing.T) {
+	ctx := t.Context()
+	raw, gmail, _ := openTestArchive(t)
+	st := newDeterministicSQLiteStore(raw)
+	chat, err := st.GetOrCreateSource("whatsapp", "chat")
+	require.NoError(t, err)
+	email, err := st.EnsureParticipant("bob@example.com", "Bob", "example.com")
+	require.NoError(t, err)
+	phone, err := st.EnsureParticipantByIdentifierContext(ctx, "whatsapp", "15550100123@s.whatsapp.net", "Bob")
+	require.NoError(t, err)
+	other, err := st.EnsureParticipant("other@example.com", "Other", "example.com")
+	require.NoError(t, err)
+	bob, _, err := st.CreatePersonFromParticipantContext(ctx, email)
+	require.NoError(t, err)
+	h := newWebhookHarness(t)
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	opts := h.serviceOptions(t, st, filepath.Join(t.TempDir(), "events.json"), func() time.Time { return now })
+	svc, err := NewService(opts)
+	require.NoError(t, err)
+	req := subscribeReq(0, testSecret(1))
+	req.Arguments = MCPEventsArguments{PersonID: new(bob.ID)}
+	person, err := svc.Subscribe(ctx, req)
+	require.NoError(t, err)
+	inbox := subscribeReq(0, testSecret(2))
+	inbox.Arguments = MCPEventsArguments{SourceID: &gmail}
+	source, err := svc.Subscribe(ctx, inbox)
+	require.NoError(t, err)
+	require.NotEqual(t, person.ID, source.ID)
+	thread, err := st.EnsureConversation(ctx, gmail, "new-thread", "New")
+	require.NoError(t, err)
+	group, err := st.EnsureConversation(ctx, chat.ID, "group", "Group")
+	require.NoError(t, err)
+	send := func(src, conv, sender int64, mine bool, want ...string) {
+		t.Helper()
+		before := len(h.received())
+		st.insertFrom(t, src, conv, st.watermark.String(), now, mine, sender)
+		require.NoError(t, svc.RunPass(ctx))
+		var got []string
+		for _, r := range h.received()[before:] {
+			got = append(got, r.headers.Get("X-Mcp-Subscription-Id"))
+		}
+		require.ElementsMatch(t, want, got)
+	}
+	send(gmail, thread, email, false, person.ID, source.ID)
+	send(gmail, thread, other, false, source.ID)
+	send(gmail, thread, email, true)
+	send(chat.ID, group, phone, false)
+	_, err = st.LinkParticipants(email, phone)
+	require.NoError(t, err)
+	send(chat.ID, group, phone, false, person.ID)
+	require.NoError(t, svc.Unsubscribe(ctx, MCPEventsUnsubscribeRequest{Name: EventName, Arguments: inbox.Arguments, Delivery: inbox.Delivery}))
+
+	survivor, _, err := st.CreatePersonFromParticipantContext(ctx, other)
+	require.NoError(t, err)
+	bob, err = st.GetPersonContext(ctx, bob.ID)
+	require.NoError(t, err)
+	merged, err := st.MergePersonsContext(ctx, store.PersonMergeRequest{
+		SurvivorID: survivor.ID, AbsorbedID: bob.ID, ExpectedSurvivorRevision: survivor.Revision, ExpectedAbsorbedRevision: bob.Revision,
+		IdempotencyKey: "events-merge", Actor: "test"})
+	require.NoError(t, err)
+	send(chat.ID, group, other, false, person.ID)
+	svc, err = NewService(opts)
+	require.NoError(t, err)
+	require.NoError(t, svc.RunPass(ctx))
+	refreshed, err := svc.Subscribe(ctx, req)
+	require.NoError(t, err)
+	assert.Equal(t, person.ID, refreshed.ID)
+	send(gmail, thread, email, false, person.ID)
+	split, err := st.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
+		SourcePersonID: merged.Person.ID, MergeID: merged.Merge.ID, ParticipantIDs: bob.ParticipantIDs,
+		ExpectedSourceRevision: merged.Person.Revision, IdempotencyKey: "events-split", Actor: "test"})
+	require.NoError(t, err)
+	send(chat.ID, group, other, false)
+	send(chat.ID, group, phone, false, person.ID)
+	// A remote card reusing the retired UID must not silence the watch.
+	_, books, err := st.ReplaceCardDAVDiscoveryContext(ctx, store.CardDAVDiscoveryInput{
+		BaseURL: "https://contacts.example.test/dav", Username: "synthetic", PrincipalURL: "https://contacts.example.test/principal/",
+		HomeURL: "https://contacts.example.test/books/", Books: []store.CardDAVDiscoveredBook{{CanonicalURL: "https://contacts.example.test/books/personal/", DisplayName: "Personal"}}})
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, `INSERT INTO carddav_resources (
+ address_book_id,href,remote_etag,remote_body,remote_semantic_hash,local_hash,mapping_status,governance,person_id,remote_uid
+ ) VALUES (?, ?, 'etag', ?, 'remote', 'local','mapped','remote',?,?)`, books[0].ID, books[0].CanonicalURL+"other.vcf", []byte("card"), survivor.ID, bob.VCardUID)
+	require.NoError(t, err)
+	send(chat.ID, group, phone, false, person.ID)
+	send(chat.ID, group, other, false)
+	require.NoError(t, st.DeletePersonContext(ctx, split.NewPerson.ID, split.NewPerson.Revision))
+	send(gmail, thread, email, false)
+	send(chat.ID, group, other, false)
+	require.NoError(t, svc.Unsubscribe(ctx, MCPEventsUnsubscribeRequest{Name: EventName, Arguments: req.Arguments, Delivery: req.Delivery}))
+	assert.Empty(t, svc.subs)
+}
+
+func TestLegacyConversationState(t *testing.T) {
+	raw, _, _ := openTestArchive(t)
+	h := newWebhookHarness(t)
+	path := filepath.Join(t.TempDir(), "events.json")
+	state := `{"version":1,"subscriptions":[{"id":"846ccac3100a9f00cda8e322a43ce5ef","conversation_id":7,"incoming_only":true,"url":"https://hooks.example.com/events","secret":"` + strings.TrimPrefix(testSecret(0), "whsec_") + `","expires_at":"2027-01-01T00:00:00Z"}]}`
+	require.NoError(t, os.WriteFile(path, []byte(state), 0o600))
+	svc, err := NewService(h.serviceOptions(t, newDeterministicSQLiteStore(raw), path, func() time.Time { return time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC) }))
+	require.NoError(t, err)
+	require.NoError(t, svc.RunPass(t.Context()))
+	got := h.received()
+	require.Len(t, got, 1)
+	assert.Equal(t, "846ccac3100a9f00cda8e322a43ce5ef", got[0].headers.Get("X-Mcp-Subscription-Id"))
+	assert.True(t, verifySignature(t, got[0], testSecret(0)))
+}
+
+func TestSourceWatchIncludesOwnerWhenRequested(t *testing.T) {
+	ctx := t.Context()
+	raw, id, conv := openTestArchive(t)
+	st := newDeterministicSQLiteStore(raw)
+	h := newWebhookHarness(t)
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	opts := h.serviceOptions(t, st, filepath.Join(t.TempDir(), "events.json"), func() time.Time { return now })
+	svc, err := NewService(opts)
+	require.NoError(t, err)
+	req := subscribeReq(0, testSecret(1))
+	req.Arguments = MCPEventsArguments{SourceID: &id, IncomingOnly: new(false)}
+	_, err = svc.Subscribe(ctx, req)
+	require.NoError(t, err)
+	st.insertMessage(t, id, conv, "from-owner", now, true)
+	require.NoError(t, svc.RunPass(ctx))
+	require.Len(t, h.received(), 2)
+}
+
+func TestSubscribeRejectsMergedSource(t *testing.T) {
+	ctx := t.Context()
+	raw, id, _ := openTestArchive(t)
+	dest, err := raw.GetOrCreateSource("gmail", "destination@example.com")
+	require.NoError(t, err)
+	_, err = raw.MergeSourcesContext(ctx, store.MergeSourcesRequest{FromSourceID: id, IntoSourceID: dest.ID})
+	require.NoError(t, err)
+
+	h := newWebhookHarness(t)
+	svc, err := NewService(h.serviceOptions(t, raw, filepath.Join(t.TempDir(), "events.json"), time.Now))
+	require.NoError(t, err)
+	req := subscribeReq(0, testSecret(1))
+	req.Arguments = MCPEventsArguments{SourceID: &id}
+	_, err = svc.Subscribe(ctx, req)
+	requireEventError(t, err, http.StatusNotFound, "source")
+	assert.Empty(t, h.received())
+}
+
+// failingPersonStore fails one person's read, as a damaged row would.
+type failingPersonStore struct {
+	*deterministicSQLiteStore
+
+	failID int64
+}
+
+func (f *failingPersonStore) GetPersonContext(ctx context.Context, id int64) (*store.Person, error) {
+	if id == f.failID {
+		return nil, errors.New("synthetic person read failure")
+	}
+	return f.deterministicSQLiteStore.GetPersonContext(ctx, id)
+}
+
+func TestFailedPersonReadDoesNotStallWatches(t *testing.T) {
+	ctx := t.Context()
+	raw, gmail, conv := openTestArchive(t)
+	st := &failingPersonStore{deterministicSQLiteStore: newDeterministicSQLiteStore(raw)}
+	bobAddr, err := st.EnsureParticipant("bob@example.com", "Bob", "example.com")
+	require.NoError(t, err)
+	other, err := st.EnsureParticipant("other@example.com", "Other", "example.com")
+	require.NoError(t, err)
+	bob, _, err := st.CreatePersonFromParticipantContext(ctx, bobAddr)
+	require.NoError(t, err)
+	elsewhere, err := st.EnsureConversation(ctx, gmail, "elsewhere", "Elsewhere")
+	require.NoError(t, err)
+
+	h := newWebhookHarness(t)
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	opts := h.serviceOptions(t, st, filepath.Join(t.TempDir(), "events.json"), func() time.Time { return now })
+	svc, err := NewService(opts)
+	require.NoError(t, err)
+	thread, err := svc.Subscribe(ctx, subscribeReq(conv, testSecret(1)))
+	require.NoError(t, err)
+	req := subscribeReq(0, testSecret(2))
+	req.Arguments = MCPEventsArguments{PersonID: new(bob.ID)}
+	person, err := svc.Subscribe(ctx, req)
+	require.NoError(t, err)
+	st.failID = bob.ID
+
+	send := func(conversation, sender int64, want ...string) {
+		t.Helper()
+		before := len(h.received())
+		st.insertFrom(t, gmail, conversation, st.watermark.String(), now, false, sender)
+		require.NoError(t, svc.RunPass(ctx))
+		var got []string
+		for _, r := range h.received()[before:] {
+			got = append(got, r.headers.Get("X-Mcp-Subscription-Id"))
+		}
+		require.ElementsMatch(t, want, got)
+	}
+	before := len(h.received())
+	st.insertFrom(t, gmail, conv, "historical", now.Add(-1000*time.Hour), false, bobAddr)
+	require.NoError(t, svc.RunPass(ctx))
+	require.Len(t, h.received(), before)
+
+	// The cached list still matches Bob and excludes other senders.
+	send(conv, other, thread.ID)
+	send(elsewhere, bobAddr, person.ID)
+
+	// A restart leaves no participant list to match against.
+	svc, err = NewService(opts)
+	require.NoError(t, err)
+	require.NoError(t, svc.RunPass(ctx))
+	send(elsewhere, bobAddr)
+
+	// Once reads recover, an undelivered ping is kept and later activity follows it.
+	st.failID = 0
+	h.setStatus(http.StatusInternalServerError)
+	send(elsewhere, bobAddr, person.ID)
+	pending := svc.subs[person.ID].pending
+	require.NotNil(t, pending)
+	send(elsewhere, bobAddr)
+	assert.Same(t, pending, svc.subs[person.ID].pending)
+	assert.True(t, svc.subs[person.ID].dirty)
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	require.ErrorIs(t, svc.refreshPeople(canceled), context.Canceled)
+}
