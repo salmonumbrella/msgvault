@@ -1,11 +1,34 @@
 ---
 name: msgvault-search
-description: Search and read messages in a msgvault archive (email, SMS, WhatsApp, iMessage, Teams). Use when asked to find, read, count, or export messages or email conversations from a personal message archive using the msgvault CLI.
+description: Guide archive setup and diagnose empty or stale results. Search and read messages in a msgvault archive (email, SMS, WhatsApp, iMessage, Teams). Use when asked to find, read, count, or export messages or email conversations from a personal message archive using the msgvault CLI.
 ---
 
 # Searching a msgvault archive
 
 {{template "basics" .}}
+
+## Only for explicitly authorized setup
+
+1. Before connecting accounts, use a clean environment and a disposable
+   home (`tmp=$(mktemp -d)`, stop if it fails). Create `"$tmp/demo.mbox"`
+   with one synthetic message. Run
+   `msgvault import-mbox --local --home "$tmp" demo@example.test "$tmp/demo.mbox"`.
+   Search for its unique subject with the same local flags, then run
+   `msgvault daemon stop --local --home "$tmp"` before discarding the home.
+2. Return to the approved destination. Have the owner approve Gmail or
+   Microsoft OAuth scopes or configure IMAP credentials privately. Check
+   for an existing source before adding one.
+3. Skip sync for time-limited access. A source ID never limits dates.
+   After initial Gmail or IMAP sync, `msgvault sync --source-id <id>`
+   fetches changes. Expired Gmail history can trigger whole-mailbox
+   reconciliation.
+4. For MCP sync under the same limits, check `list_source_status` and
+   confirm the full job scope (generic jobs can cover multiple accounts). Only with approval
+   call `sync_source` with the exact `account` and `source_type`. After
+   acceptance, recheck `list_source_status` to verify completion.
+5. For file imports, verify format and layout first. Loose EML files outside
+   `.mailbox` directories are skipped. Resume an interrupted MBOX import
+   with the same identifier and unchanged file to reuse its checkpoint.
 
 ## Find messages
 
