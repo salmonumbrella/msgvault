@@ -59,7 +59,7 @@ func TestMCPTimelineTool(t *testing.T) {
 		backend := &stubTimelineBackend{
 			result: &timeline.Timeline{Mode: timeline.ModeDay, Upcoming: []timeline.Entry{{
 				Kind: "meeting", Ref: "evt:1", Revision: "0123456789abcdef",
-				Open: []timeline.Open{{Tool: "get_meeting_record", Args: map[string]any{"ref": "evt:1"}, Messages: new(int64(0))}, {Tool: "get_message", Args: map[string]any{"id": 42}, Bytes: new(int64(42))}},
+				Open: []timeline.Open{{Tool: "get_meeting_record", Args: map[string]any{"ref": "evt:1"}, Messages: new(int64(0))}, {Tool: "get_message", Args: map[string]any{"id": 42}, SizeEstimate: new(int64(42))}},
 			}}},
 		}
 		peer := newTask5RawStdioPeer(t, ServeOptions{
@@ -85,7 +85,7 @@ func TestMCPTimelineTool(t *testing.T) {
 		assert.Equal("0123456789abcdef", entry["revision"])
 		assert.Equal([]any{
 			map[string]any{"tool": "get_meeting_record", "args": map[string]any{"ref": "evt:1"}, "messages": float64(0)},
-			map[string]any{"tool": "get_message", "args": map[string]any{"id": float64(42)}, "bytes": float64(42)},
+			map[string]any{"tool": "get_message", "args": map[string]any{"id": float64(42)}, "size_estimate": float64(42)},
 		}, entry["open"])
 	})
 

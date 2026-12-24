@@ -1,3 +1,3 @@
 ### Improvements
 
-- Agents and scripts reading the timeline as JSON can now skip entries they have already read and see how much an entry leads to before opening it. Each entry has a `revision` that changes only when its own content does, and each `open` target gives its size in `messages` or `bytes`.
+- Agents can use `revision` in timeline JSON to skip unchanged entries. Each `open` target gives a message count (`messages`) or a stored size estimate in bytes (`size_estimate`).

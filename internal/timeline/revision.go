@@ -9,9 +9,7 @@ import (
 	"fmt"
 	"strings"
 
-	"go.kenn.io/msgvault/internal/remoteimage"
 	"go.kenn.io/msgvault/internal/store"
-	"go.kenn.io/msgvault/internal/verification"
 )
 
 // Hash the entry's recorded activity. Anchor selection, open sizes and
@@ -99,20 +97,6 @@ func finishEntries(ctx context.Context, src Sources, out *Timeline) error {
 			o.Messages = new(int64(len(groups[ref].TranscriptIDs)))
 		}
 	}
-	if src.MaskMessages != nil && len(messages) > 0 {
-		withheld, err := src.MaskMessages(ctx, sortedMapKeys(messages))
-		if err != nil {
-			return fmt.Errorf("%w: %w", ErrVerificationUnavailable, err)
-		}
-		for id, masked := range withheld {
-			if masked {
-				for _, o := range messages[id] {
-					o.Bytes = new(int64(len(verification.Masked)))
-				}
-				delete(messages, id)
-			}
-		}
-	}
 	if len(conversations) == 0 && len(messages) == 0 {
 		return nil
 	}
@@ -126,16 +110,8 @@ func finishEntries(ctx context.Context, src Sources, out *Timeline) error {
 		}
 	}
 	for id, targets := range messages {
-		body := sizes[id]
-		if body.HTML != "" {
-			refs, err := src.Store.MessageRemoteImagesContext(ctx, id)
-			if err != nil {
-				return err
-			}
-			body.Bytes = int64(len(remoteimage.RewriteHTML(body.HTML, refs)))
-		}
 		for _, o := range targets {
-			o.Bytes = new(body.Bytes)
+			o.SizeEstimate = new(sizes[id])
 		}
 	}
 	return nil

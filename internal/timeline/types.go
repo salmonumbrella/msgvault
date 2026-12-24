@@ -119,10 +119,10 @@ type UntrustedText struct {
 
 // Open names an existing MCP tool and arguments that open an entry's details.
 type Open struct {
-	Messages *int64         `json:"messages,omitempty"`
-	Bytes    *int64         `json:"bytes,omitempty"`
-	Tool     string         `json:"tool"`
-	Args     map[string]any `json:"args"`
+	Messages     *int64         `json:"messages,omitempty"`
+	SizeEstimate *int64         `json:"size_estimate,omitempty"`
+	Tool         string         `json:"tool"`
+	Args         map[string]any `json:"args"`
 }
 
 // Person carries display metadata for a burst or meeting participant.

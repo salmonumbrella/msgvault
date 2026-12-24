@@ -40,10 +40,13 @@ Its `call` object holds `people`, `direction`, `connected_seconds` when the arch
 `outcome` is absent when the archive cannot tell.
 In JSON, each entry has a `revision` that changes only when the entry's own content does, so a client can skip entries it has already read.
 Changes to contact names, group membership, or sizes in `open` leave the revision unchanged. Bursts, messages, calls, and open loops exclude people from the revision.
+A revision covers only the text shown in the entry. Edits beyond the cutoff leave `revision` unchanged.
 A conversation entry covers its counts and the one message it shows, so an edit to another message leaves its `revision` alone.
 A meeting entry covers its own details and which transcripts are linked, not their text, so an edit to a linked note leaves its `revision` alone.
 Compare revisions within one view, because an anchor view can split a conversation's day into separate entries.
-Each `open` target gives its size: `messages` for `list_messages` (messages in the conversation) and `get_meeting_record` (linked transcripts, `0` for none), or `bytes` for `get_message` (length of the message body, without attachments).
+For `list_messages`, `messages` counts the messages in the conversation. For `get_meeting_record`, it counts linked transcripts.
+For `get_message`, `size_estimate` is the stored size estimate in bytes. MCP returns it as `size_estimate` and HTTP message detail as `size_bytes`.
+The estimate varies by source and may include attachments. It does not measure body length. The timeline returns `0` if no estimate was recorded.
 
 - **Query parameters**: `mode` (`day`, `relationship`, or `anchor`; inferred
   from `with` or `around`), `date`, `from` + `to` (max 31 days), `days`

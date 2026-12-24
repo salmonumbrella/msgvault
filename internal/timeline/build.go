@@ -124,8 +124,10 @@ func Build(ctx context.Context, src Sources, req Request) (*Timeline, error) {
 	default:
 		return nil, fmt.Errorf("%w: unsupported mode %q", ErrInvalidRequest, mode)
 	}
-	if err := finishEntries(ctx, src, out); err != nil {
-		return nil, err
+	if req.Format != "markdown" {
+		if err := finishEntries(ctx, src, out); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }

@@ -22,7 +22,6 @@ import (
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/internal/timeline"
-	"go.kenn.io/msgvault/internal/verification"
 )
 
 type timelineAPIFixture struct {
@@ -353,6 +352,7 @@ func TestTimelineHTTPEndpoint(t *testing.T) {
 			ConversationID:  conv,
 			SourceID:        fx.src1ID,
 			SourceMessageID: "api-tl-otp",
+			SizeEstimate:    4096,
 			MessageType:     "email",
 			SentAt:          sql.NullTime{Time: day, Valid: true},
 			Subject:         sql.NullString{String: "Your verification code is 482913", Valid: true},
@@ -420,7 +420,7 @@ func TestTimelineHTTPEndpoint(t *testing.T) {
 				targets := tl.Days[0].Bursts[0].Open
 				require.Len(targets, 1)
 				assert.Equal("get_message", targets[0].Tool)
-				assert.Equal(new(int64(len(verification.Masked))), targets[0].Bytes)
+				assert.Equal(new(int64(4096)), targets[0].SizeEstimate)
 			}
 		}
 

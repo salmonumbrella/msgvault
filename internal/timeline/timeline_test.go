@@ -2,7 +2,6 @@ package timeline_test
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json/v2"
 	"fmt"
@@ -2394,7 +2393,6 @@ func TestTimelineMessageSizes(t *testing.T) {
 	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind("UPDATE messages SET deleted_at=CURRENT_TIMESTAMP WHERE id=?"), hidden)
 	require.NoError(t, err)
 	id := f.NewMessage().WithSentAt(copyStart).Create(t, f.Store)
-	require.NoError(t, f.Store.UpsertMessageBody(id, sql.NullString{}, sql.NullString{String: "<p>Résumé</p>", Valid: true}))
 	engine := query.NewEngine(f.Store.DB(), f.Store.IsPostgreSQL())
 	filter := query.MessageFilter{ConversationID: &f.ConvID, Pagination: query.Pagination{Limit: 1}}
 	for {
@@ -2406,35 +2404,30 @@ func TestTimelineMessageSizes(t *testing.T) {
 		filter.Pagination.Offset += len(page)
 	}
 	require.Equal(t, 2, filter.Pagination.Offset)
-	detail, err := engine.GetMessage(ctx, id)
-	require.NoError(t, err)
-	require.NotEmpty(t, detail.BodyHTML)
-	tl, err := timeline.Build(ctx, copySources(t, f), timeline.Request{Date: "2026-10-22", Scope: timeline.Scope{Owner: true}})
+	req := timeline.Request{Date: "2026-10-22", Scope: timeline.Scope{Owner: true}}
+	for _, estimate := range []any{4096, 0, nil} {
+		_, err := f.Store.DB().ExecContext(ctx, f.Store.Rebind("UPDATE messages SET size_estimate=? WHERE id=?"), estimate, id)
+		require.NoError(t, err)
+		detail, err := engine.GetMessage(ctx, id)
+		require.NoError(t, err)
+		tl, err := timeline.Build(ctx, copySources(t, f), req)
+		require.NoError(t, err)
+		require.Len(t, tl.Days[0].Bursts, 1)
+		assert.Equal(t, []timeline.Open{
+			{Tool: "list_messages", Args: map[string]any{"conversation_id": f.ConvID}, Messages: new(int64(filter.Pagination.Offset))},
+			{Tool: "get_message", Args: map[string]any{"id": id}, SizeEstimate: new(detail.SizeEstimate)},
+		}, tl.Days[0].Bursts[0].Open)
+	}
+
+	req.Format = "markdown"
+	tl, err := timeline.Build(ctx, copySources(t, f), req)
 	require.NoError(t, err)
 	require.Len(t, tl.Days[0].Bursts, 1)
-	assert.Equal(t, []timeline.Open{
-		{Tool: "list_messages", Args: map[string]any{"conversation_id": f.ConvID}, Messages: new(int64(filter.Pagination.Offset))},
-		{Tool: "get_message", Args: map[string]any{"id": id}, Bytes: new(int64(len(detail.BodyHTML)))},
-	}, tl.Days[0].Bursts[0].Open)
-	checkBytes := func(want string) {
-		t.Helper()
-		tl, err := timeline.Build(ctx, copySources(t, f), timeline.Request{Date: "2026-10-22", Scope: timeline.Scope{Owner: true}})
-		require.NoError(t, err)
-		require.Len(t, tl.Days[0].Bursts[0].Open, 2)
-		target := tl.Days[0].Bursts[0].Open[1]
-		assert.Equal(t, id, target.Args["id"])
-		require.NotNil(t, target.Bytes)
-		assert.Equal(t, int64(len(want)), *target.Bytes)
-	}
-	const url = "https://example.test/image.png"
-	key := fmt.Sprintf("remote-image:%x", sha256.Sum256([]byte(url)))
-	require.NoError(t, f.Store.UpsertRemoteImageAttachment(ctx, id, store.AttachmentWrite{SourcePartKey: key, SourceAttachmentID: key, ContentID: key, ContentHash: "image", StoragePath: "image.png", MIMEType: "image/png"}))
-	require.NoError(t, f.Store.UpsertMessageBody(id, sql.NullString{}, sql.NullString{String: `<img src="` + url + `">`, Valid: true}))
-	checkBytes(`<img src="cid:` + key + `">`)
-
-	id = f.NewMessage().WithSentAt(copyStart.Add(time.Hour)).Create(t, f.Store)
-	require.NoError(t, f.Store.UpsertMessageRaw(id, []byte("Content-Type: text/plain\r\n\r\nHello world")))
-	checkBytes("Hello world")
+	entry := tl.Days[0].Bursts[0]
+	assert.Empty(t, entry.Revision)
+	require.Len(t, entry.Open, 2)
+	assert.Nil(t, entry.Open[0].Messages)
+	assert.Nil(t, entry.Open[1].SizeEstimate)
 }
 
 func TestTimelineMeetingSizes(t *testing.T) {

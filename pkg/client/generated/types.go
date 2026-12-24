@@ -19330,10 +19330,10 @@ func (t TimelineNoteEntry) Validate() error {
 }
 
 type TimelineOpen struct {
-	Args     map[string]jsontext.Value `json:"args"`
-	Bytes    *int64                    `json:"bytes,omitempty"`
-	Messages *int64                    `json:"messages,omitempty"`
-	Tool     string                    `json:"tool" validate:"required"`
+	Args         map[string]jsontext.Value `json:"args"`
+	Messages     *int64                    `json:"messages,omitempty"`
+	SizeEstimate *int64                    `json:"size_estimate,omitempty"`
+	Tool         string                    `json:"tool" validate:"required"`
 }
 
 func (t TimelineOpen) Validate() error {
