@@ -16,6 +16,7 @@ import (
 	"github.com/jhillyerd/enmime/v2"
 	"go.kenn.io/kit/htmltext"
 	xhtml "golang.org/x/net/html"
+	"golang.org/x/net/html/charset"
 )
 
 const (
@@ -29,7 +30,7 @@ const (
 
 // DecoderVersion invalidates saved inconclusive attachment repair outcomes.
 // Bump it on any msgvault parser change or enmime upgrade; older builds ignore higher versions.
-const DecoderVersion = 3
+const DecoderVersion = 4
 
 var envelopeParser = enmime.NewParser(
 	enmime.DisableTextConversion(true),
@@ -113,6 +114,11 @@ func parse(raw []byte, inspect func(*enmime.Part)) (*Message, error) {
 	restoreDeclaredUTF8(raw, root)
 	normalizeMalformedContentTypes(root)
 
+	for _, name := range []string{"Subject", "From", "Sender", "To", "Cc", "Bcc", "Reply-To"} {
+		for i, value := range root.Header[name] {
+			root.Header[name][i] = normalizeEncodedWords(value)
+		}
+	}
 	env, err := envelopeFromPart(root)
 	if err != nil {
 		return nil, err
@@ -320,8 +326,10 @@ func joinHeaders(headers map[string][]string, name string) string {
 	return strings.Join(headers[name], ", ")
 }
 
+var recoveryDecoder = &stdmime.WordDecoder{CharsetReader: charset.NewReaderLabel}
+
 func decodeHeader(value string) string {
-	decoded, err := new(stdmime.WordDecoder).DecodeHeader(value)
+	decoded, err := recoveryDecoder.DecodeHeader(normalizeEncodedWords(value))
 	if err != nil {
 		return value
 	}
@@ -332,7 +340,8 @@ func parseSalvagedAddressList(value string) []Address {
 	if value == "" {
 		return nil
 	}
-	list, err := mail.ParseAddressList(value)
+	parser := mail.AddressParser{WordDecoder: recoveryDecoder}
+	list, err := parser.ParseList(normalizeEncodedWords(value))
 	if err != nil {
 		return fallbackAddressList(value)
 	}

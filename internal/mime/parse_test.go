@@ -1007,6 +1007,9 @@ func TestParse_ExtendedAttachmentName(t *testing.T) {
 	for _, tc := range []struct{ contentType, disposition, want string }{
 		{"application/pdf", "attachment; filename*=UTF-8''caf%C3%A9.pdf; filename*=ISO-8859-1''Fa%E7ade.pdf", "café.pdf"},
 		{"application/pdf", "attachment; filename*=ISO-8859-1''Fa%E7ade.pdf", "Façade.pdf"},
+		{"application/pdf", "attachment; filename*=US-ASCII''%80.pdf", "€.pdf"},
+		{"application/pdf", "attachment; filename*=ISO-8859-1''%80.pdf", "€.pdf"},
+		{"application/pdf", `attachment; filename="=?US-ASCII?Q?=80.pdf?="`, "€.pdf"},
 		{"application/pdf; name*=windows-1252'en'%80.pdf", "attachment", "€.pdf"},
 		{"application/pdf", "attachment; filename=fallback.pdf; filename*0*=gb2312''%D6; filename*1*=%D0.pdf", "中.pdf"},
 		{"application/pdf; name*0*=koi8-r''%D1; name*1=.pdf", "attachment", "я.pdf"},

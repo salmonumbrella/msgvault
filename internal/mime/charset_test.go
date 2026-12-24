@@ -103,3 +103,22 @@ func TestParse_InvalidDeclaredUTF8StillRecovered(t *testing.T) {
 	assert.Equal(t, charsetHTML, msg.BodyHTML)
 	assert.Equal(t, charsetText, msg.BodyText)
 }
+
+func TestParse_Windows1252Mail(t *testing.T) {
+	for _, label := range []string{"ISO-8859-1", "iso_8859-1", "US-ASCII"} {
+		t.Run(label, func(t *testing.T) {
+			headers := "Subject: =?" + label + "?Q?=805?=\r\n" +
+				"From: =?" + label + "?Q?O=92Neil?= <sender@example.test>\r\n"
+			msg := mustParse(t, []byte(headers+"Content-Type: text/plain; charset="+label+"\r\n\r\n\x93Hi\x94 \x96 it\x92s \x805"))
+			assert.Equal(t, "“Hi” – it’s €5", msg.BodyText)
+			assert.Equal(t, "€5", msg.Subject)
+			assert.Equal(t, "O’Neil", msg.GetFirstFrom().Name)
+
+			recovered, err := ParseWithRecovery([]byte(headers+"Content-Type: multipart mixed; boundary=x\r\n\r\n--x--\r\n"), "")
+			require.Error(t, err)
+			require.NotNil(t, recovered)
+			assert.Equal(t, "€5", recovered.Subject)
+			assert.Equal(t, "O’Neil", recovered.GetFirstFrom().Name)
+		})
+	}
+}

@@ -11,6 +11,29 @@ import (
 	"github.com/jhillyerd/enmime/v2/mediatype"
 )
 
+// Windows mail often uses the printable Windows-1252 bytes in the C1 range
+// even when it declares Latin-1 or ASCII.
+func mailCharset(label string) string {
+	switch strings.ToLower(label) {
+	case "iso-8859-1", "iso8859-1", "iso8859_1", "iso88591", "iso_8859-1", "iso_8859-1:1987",
+		"latin1", "us-ascii", "ascii":
+		return "windows-1252"
+	}
+	return label
+}
+
+// Go's WordDecoder handles ISO-8859-1 and US-ASCII before consulting
+// CharsetReader, so change the label while the word is still encoded.
+func normalizeEncodedWords(value string) string {
+	if !strings.Contains(value, "=?") {
+		return value
+	}
+	return encodedWord.ReplaceAllStringFunc(value, func(word string) string {
+		label, rest, _ := strings.Cut(word[2:], "?")
+		return "=?" + mailCharset(label) + "?" + rest
+	})
+}
+
 var declaredCharsetParser = enmime.NewParser(
 	enmime.SetCustomParseMediaType(parseMediaTypeLenient),
 	enmime.DisableCharacterDetection(true),
@@ -64,9 +87,12 @@ var extendedSegment = regexp.MustCompile(`(?i)"(?:[^"\\]|\\.)*"|;\s*(?:filename|
 var attachmentNameParser = enmime.NewParser(enmime.DisableCharacterDetection(true))
 
 func parseAttachmentMediaType(value string) (string, map[string]string, []string, error) {
-	kind, params, invalid, err := mediatype.Parse(value)
+	kind, params, invalid, err := mediatype.Parse(normalizeEncodedWords(value))
 	if err != nil {
 		return kind, params, invalid, fmt.Errorf("parse attachment parameters: %w", err)
+	}
+	if label := params["charset"]; label != "" {
+		params["charset"] = mailCharset(label)
 	}
 	return kind, params, invalid, nil
 }
@@ -88,7 +114,7 @@ func parseAttachmentParams(value string) (string, map[string]string, []string, e
 			return match
 		}
 		m := extendedName.FindStringSubmatchIndex(match)
-		label := match[m[4]:m[5]]
+		label := mailCharset(match[m[4]:m[5]])
 		key := strings.ToLower(match[m[2]:m[3]])
 		if encodings == nil {
 			encodings = make(map[string]string)
@@ -97,7 +123,7 @@ func parseAttachmentParams(value string) (string, map[string]string, []string, e
 			return match
 		}
 		encodings[key] = label
-		if strings.EqualFold(label, "utf-8") || strings.EqualFold(label, "us-ascii") {
+		if strings.EqualFold(label, "utf-8") {
 			return match
 		}
 		return match[:m[4]] + "utf-8''%00"
@@ -118,7 +144,7 @@ func parseAttachmentParams(value string) (string, map[string]string, []string, e
 	}
 	kind, params, invalid, err := parseAttachmentMediaType(value)
 	for key, label := range encodings {
-		if strings.EqualFold(label, "utf-8") || strings.EqualFold(label, "us-ascii") {
+		if strings.EqualFold(label, "utf-8") {
 			continue
 		}
 		plain, hasPlain := ordinary[key]
