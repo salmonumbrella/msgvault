@@ -4,7 +4,6 @@ package googlechat
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -71,9 +70,12 @@ func decodeEntries[T any](data jsontext.Value) []T {
 func (m *message) bodyText() string {
 	body := m.Text
 	for _, a := range decodeEntries[annotation](m.Annotations) {
-		id := strings.TrimSpace(a.Drive.ID)
+		id := a.Drive.ID
+		if id == "" {
+			continue
+		}
 		linked := regexp.MustCompile(`https?://\S*[/=]` + regexp.QuoteMeta(id) + `([^\w-]|$)`)
-		if id == "" || linked.MatchString(body) {
+		if linked.MatchString(body) {
 			continue
 		}
 		if body != "" && !strings.HasSuffix(body, "\n") {
@@ -82,7 +84,7 @@ func (m *message) bodyText() string {
 		if title := strings.TrimSpace(a.Drive.Title); title != "" {
 			body += title + " "
 		}
-		body += "https://drive.google.com/open?id=" + url.QueryEscape(id)
+		body += "https://drive.google.com/open?id=" + id
 	}
 	return body
 }
