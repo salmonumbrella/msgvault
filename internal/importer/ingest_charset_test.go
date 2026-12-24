@@ -3,9 +3,11 @@ package importer
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"log/slog"
 	"mime/quotedprintable"
+	"os"
 	"testing"
 	"time"
 
@@ -47,4 +49,43 @@ func TestIngestRawMessage_DeclaredUTF8HTML(t *testing.T) {
 	message, err := st.GetMessage(results[0].ID)
 	require.NoError(err)
 	assert.Contains(message.Snippet, "Heizkörper")
+}
+
+func TestIngestRawMessage_SignedData(t *testing.T) {
+	testutil.SkipIfPostgres(t, "SQLite fixtures require SQLite")
+	assert := assert.New(t)
+	require := require.New(t)
+	st := testutil.NewSQLiteTestStore(t)
+	require.True(st.FTS5Available())
+	source, err := st.GetOrCreateSource("mbox", "archive@example.org")
+	require.NoError(err)
+	data, err := os.ReadFile("../mime/testdata/streamed.ber")
+	require.NoError(err)
+	raw := []byte("From: sender@example.org\r\nSubject: Outer\r\nMIME-Version: 1.0\r\n" +
+		"Content-Type: application/pkcs7-mime; name=smime.p7m\r\n" +
+		"Content-Transfer-Encoding: base64\r\n\r\n" + base64.StdEncoding.EncodeToString(data))
+	digest := sha256.Sum256(raw)
+	err = IngestRawMessage(t.Context(), st, source.ID, "archive@example.org", t.TempDir(),
+		nil, "signed-1", hex.EncodeToString(digest[:]), raw, time.Time{}, slog.Default(), nil)
+	require.NoError(err)
+	results, total, err := st.SearchMessages("kingfisher", 0, 10)
+	require.NoError(err)
+	require.Equal(int64(1), total)
+	require.Len(results, 1)
+	msg, err := st.GetMessage(results[0].ID)
+	require.NoError(err)
+	assert.Equal("Outer", msg.Subject)
+	assert.Equal("sender@example.org", msg.FromEmail)
+	body, stored, err := st.GetMessageBodyAndRawContext(t.Context(), msg.ID)
+	require.NoError(err)
+	assert.Contains(body, "The kingfisher returned.")
+	assert.Equal(raw, stored)
+	files, err := st.MessageMIMEAttachmentsContext(t.Context(), msg.ID)
+	require.NoError(err)
+	require.Len(files, 2)
+	names := map[string]string{}
+	for _, file := range files {
+		names[file.SourcePartKey] = file.Filename
+	}
+	assert.Equal(map[string]string{"mime:0": "smime.p7m", "mime:0.2": "note.bin"}, names)
 }

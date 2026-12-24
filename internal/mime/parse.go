@@ -29,7 +29,7 @@ const (
 
 // DecoderVersion invalidates saved inconclusive attachment repair outcomes.
 // Bump it on any msgvault parser change or enmime upgrade; older builds ignore higher versions.
-const DecoderVersion = 3
+const DecoderVersion = 4
 
 var envelopeParser = enmime.NewParser(
 	enmime.DisableTextConversion(true),
@@ -106,6 +106,39 @@ func Parse(raw []byte) (*Message, error) {
 }
 
 func parse(raw []byte, inspect func(*enmime.Part)) (*Message, error) {
+	var content []byte
+	msg, err := parseEntity(raw, func(root *enmime.Part) {
+		switch root.ContentType {
+		case "application/pkcs7-mime", "application/x-pkcs7-mime":
+			content = signedContent(root.Content)
+		}
+		if inspect != nil {
+			inspect(root)
+		}
+	})
+	if err != nil || len(content) == 0 {
+		return msg, err
+	}
+
+	// Unwrap only once. Keep the original headers and wrapper attachment
+	// so saved attachment references still resolve.
+	inner, err := parseEntity(content, nil)
+	if err != nil {
+		return msg, nil
+	}
+	msg.BodyText, msg.BodyHTML = inner.BodyText, inner.BodyHTML
+	msg.CalendarParts, msg.HasCalendarPart = inner.CalendarParts, inner.HasCalendarPart
+	msg.HasReactionPart = inner.HasReactionPart
+	msg.Incomplete = msg.Incomplete || inner.Incomplete
+	msg.Errors = append(msg.Errors, inner.Errors...)
+	for _, att := range inner.Attachments {
+		att.PartKey = strings.Replace(att.PartKey, "mime:", "mime:0.", 1)
+		msg.Attachments = append(msg.Attachments, att)
+	}
+	return msg, nil
+}
+
+func parseEntity(raw []byte, inspect func(*enmime.Part)) (*Message, error) {
 	root, err := envelopeParser.ReadParts(bytes.NewReader(raw))
 	if err != nil {
 		return nil, fmt.Errorf("read MIME envelope: Failed to ReadParts: %w", err)

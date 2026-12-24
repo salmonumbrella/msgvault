@@ -1,0 +1,72 @@
+package mime
+
+import (
+	"bytes"
+	"encoding/base64"
+	"os"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// Synthetic fixtures generated with OpenSSL. The short input is a text/plain
+// entity containing "Signed text.". The streamed input is multipart/mixed with
+// inner From and Subject headers, 180 lines of "A line of signed text.", the
+// last sentence below and a note.bin attachment containing "file".
+//
+// openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=Example -keyout key -out cert
+// openssl cms -sign -nodetach -signer cert -inkey key -in short -outform DER -out signed.der
+// openssl cms -sign -nodetach -stream -signer cert -inkey key -in inner -outform DER -out streamed.ber
+// openssl crl2pkcs7 -nocrl -certfile cert -outform DER -out certs.p7c
+// printf 'Encrypted text.' | openssl cms -encrypt -aes256 -outform DER -out encrypted.der cert
+func TestParseSignedData(t *testing.T) {
+	read := func(name string) []byte {
+		t.Helper()
+		data, err := os.ReadFile("testdata/" + name)
+		require.NoError(t, err)
+		return data
+	}
+	der := read("signed.der")
+	stream := read("streamed.ber")
+	// Change the encapsulated content type from id-data to id-signedData.
+	nonData := bytes.Replace(der, []byte("\x2a\x86\x48\x86\xf7\x0d\x01\x07\x01"),
+		[]byte("\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02"), 1)
+	for _, tc := range []struct {
+		name string
+		data []byte
+		want string
+	}{
+		{"DER", der, "Signed text."},
+		{"legacy", der, "Signed text."},
+		{"streamed", stream, "The kingfisher returned."},
+		{"encrypted", read("encrypted.der"), ""},
+		{"certificates", read("certs.p7c"), ""},
+		{"non-data", nonData, ""},
+		{"truncated", der[:len(der)-1], ""},
+		{"unfinished stream", stream[:len(stream)-2], ""},
+		{"deep", bytes.Repeat([]byte{0x30, 0x80}, 10000), ""},
+		{"attached", der, "Outer body"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			typ := "application/pkcs7-mime"
+			if tc.name == "legacy" {
+				typ = "application/x-pkcs7-mime"
+			}
+			raw := "Content-Type: " + typ + "; name=smime.p7m\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+				base64.StdEncoding.EncodeToString(tc.data)
+			if tc.name == "attached" {
+				raw = "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nOuter body\r\n--b\r\n" + raw + "\r\n--b--\r\n"
+			}
+			msg, err := Parse([]byte(raw))
+			require.NoError(t, err)
+			if tc.want == "" {
+				assert.Empty(t, msg.BodyText)
+			} else {
+				assert.Contains(t, msg.BodyText, tc.want)
+			}
+			require.NotEmpty(t, msg.Attachments)
+			assert.Equal(t, tc.data, msg.Attachments[0].Content)
+		})
+	}
+}
