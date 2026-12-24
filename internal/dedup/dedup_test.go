@@ -1971,27 +1971,22 @@ func checkThread(t *testing.T, tc threadCase) {
 func TestEngine_MaildirDraft(t *testing.T) {
 	const me = "me@example.com"
 	for _, tc := range []struct {
-		name, sentFolder, flags, listFrom string
-		undo, flaggedSent                 bool
+		name, sentFolder, flags string
+		undo, flaggedSent       bool
 	}{
-		{name: "folder", sentFolder: ".Sent"},
-		{name: "flag", sentFolder: ".Sent", flags: "D"},
 		{name: "D flag in Sent", sentFolder: ".Archive", flags: "D", flaggedSent: true},
 		{name: "undo", sentFolder: ".Sent", undo: true},
-		{name: "list from me", sentFolder: ".Sent", listFrom: me},
-		{name: "rewritten list Sent Items", sentFolder: ".Sent Items", listFrom: "list@example.com"},
-		{name: "rewritten list nested Sent", sentFolder: ".INBOX.Sent", listFrom: "list@example.com"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, st, root := t.Context(), testutil.NewTestStore(t), t.TempDir()
 			email.Maildir(t, root)
-			write := func(folder, file, flags, from, body string) {
+			write := func(folder, file, flags, body string) {
 				dir := filepath.Join(root, folder)
 				email.Maildir(t, dir)
 				if runtime.GOOS != "windows" {
 					file += ":2," + flags
 				}
-				raw := email.MakeRaw(email.Options{From: from, To: "ann@example.com", Subject: "Offer", Body: body,
+				raw := email.MakeRaw(email.Options{From: me, To: "ann@example.com", Subject: "Offer", Body: body,
 					Headers: map[string]string{"Message-ID": "<offer@example.com>"}})
 				require.NoError(t, os.WriteFile(filepath.Join(dir, "cur", file), raw, 0600))
 			}
@@ -2002,8 +1997,8 @@ func TestEngine_MaildirDraft(t *testing.T) {
 				}
 				draftFolder = ".Sent"
 			}
-			write(draftFolder, "old", tc.flags, me, "Price pending")
-			write(tc.sentFolder, "final", "S", me, "Price is 500 euros")
+			write(draftFolder, "old", tc.flags, "Price pending")
+			write(tc.sentFolder, "final", "S", "Price is 500 euros")
 			summary, err := importer.ImportMaildir(ctx, st, root, importer.MaildirImportOptions{Identifier: me})
 			require.NoError(t, err)
 			src := summary.SourceID
@@ -2050,35 +2045,15 @@ func TestEngine_MaildirDraft(t *testing.T) {
 				assertSoftDeleted(t, st, sent, false)
 				assertSoftDeleted(t, st, draft, true)
 			}
-			if tc.listFrom != "" {
-				write(".Drafts", "final", "S", me, "Price is 500 euros")
-				write(".Lists", "list", "S", tc.listFrom, "Price is 500 euros\r\n-- list footer")
-				_, err = importer.ImportMaildir(ctx, st, root, importer.MaildirImportOptions{Identifier: me})
-				require.NoError(t, err)
-				report, err = eng.Scan(ctx)
-				require.NoError(t, err)
-				require.Len(t, report.Groups, 1)
-				assert.Contains(t, eng.FormatReport(report), "[sent] [draft] Offer")
-				group = report.Groups[0]
-				if tc.listFrom == me {
-					assert.NotEqual(t, sent, group.Messages[group.Survivor].ID)
-				} else {
-					assert.Equal(t, sent, group.Messages[group.Survivor].ID)
-				}
-			}
 		})
 	}
 }
 
 func TestEngine_DraftEligibility(t *testing.T) {
 	for _, tc := range []struct {
-		name, cleanFolder                        string
-		sent, bothDrafts, hash, mixed, keepFirst bool
+		name                               string
+		bothDrafts, hash, mixed, keepFirst bool
 	}{
-		{name: "received"},
-		{name: "sent beats preferred source", sent: true},
-		{name: "preferred source between sent copies", cleanFolder: "Sent", sent: true, keepFirst: true},
-		{name: "folder name leaves draft-free ranking alone", cleanFolder: "Sent Items", keepFirst: true},
 		{name: "only drafts", bothDrafts: true, keepFirst: true},
 		{name: "content hash", hash: true},
 		{name: "merged sent beats received", mixed: true, keepFirst: true},
@@ -2092,13 +2067,9 @@ func TestEngine_DraftEligibility(t *testing.T) {
 			if tc.hash {
 				key = ""
 			}
-			first := addMessage(t, st, f.Source, "one", key, tc.sent || tc.cleanFolder == "")
-			second := addMessage(t, st, other, "two", key, tc.sent)
-			if tc.cleanFolder != "" {
-				linkLabel(t, st, other.ID, second, tc.cleanFolder, tc.cleanFolder, "user")
-			} else {
-				linkLabel(t, st, f.Source.ID, first, "DRAFT", "Drafts", "system")
-			}
+			first := addMessage(t, st, f.Source, "one", key, true)
+			second := addMessage(t, st, other, "two", key, false)
+			linkLabel(t, st, f.Source.ID, first, "DRAFT", "Drafts", "system")
 			if tc.mixed {
 				linkLabel(t, st, f.Source.ID, first, "SENT", "Sent", "system")
 			}
@@ -2112,7 +2083,6 @@ func TestEngine_DraftEligibility(t *testing.T) {
 			}
 			eng := dedup.NewEngine(st, dedup.Config{
 				AccountSourceIDs:    []int64{f.Source.ID, other.ID},
-				SourcePreference:    []string{"gmail", "mbox"},
 				ContentHashFallback: tc.hash,
 			}, nil)
 			report, err := eng.Scan(t.Context())

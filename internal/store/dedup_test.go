@@ -428,11 +428,16 @@ func TestStore_MergeDuplicates_UnionsLabels(t *testing.T) {
 		"INBOX":     {Name: "Inbox", Type: "user"},
 		"IMPORTANT": {Name: "Important", Type: "user"},
 		"WORK":      {Name: "Drafts", Type: "user"},
-		"LOCAL":     {Name: "Brouillons", Type: "system", SystemRole: store.LabelSystemRoleDrafts},
 		"DRAFT":     {Name: "Draft", Type: "system"},
 	})
 	require.NoError(err)
-	require.NoError(f.Store.LinkMessageLabel(t.Context(), idDrop, labels["LOCAL"]))
+	imap, err := f.Store.GetOrCreateSource("imap", "other@example.com")
+	require.NoError(err)
+	local, err := f.Store.EnsureLabelsBatch(t.Context(), imap.ID, map[string]store.LabelInfo{
+		"LOCAL": {Name: "Brouillons", Type: "system", SystemRole: store.LabelSystemRoleDrafts},
+	})
+	require.NoError(err)
+	require.NoError(f.Store.LinkMessageLabel(t.Context(), idDrop, local["LOCAL"]))
 	require.NoError(f.Store.LinkMessageLabel(t.Context(), idDrop, labels["DRAFT"]))
 	require.NoError(f.Store.LinkMessageLabel(t.Context(), idKeep, labels["INBOX"]), "link INBOX to keep")
 	require.NoError(f.Store.LinkMessageLabel(t.Context(), idDrop, labels["IMPORTANT"]), "link IMPORTANT to drop")
@@ -1318,7 +1323,9 @@ func TestStore_DedupDraftState(t *testing.T) {
 		{"imap", "imap", "", "", store.DraftOnly},
 		{"saved origin", "imap", "", "", store.DraftOnly},
 		{"imap Sent folder", "imap", "Sent", "", store.DraftOnly},
-		{"merged", "maildir", "Drafts", "", store.DraftAndSent},
+		{"merged", "maildir", "Sent", "", store.DraftAndSent},
+		{"sent items", "maildir", "Sent Items", "", store.DraftAndSent},
+		{"nested sent", "maildir", "INBOX/Sent", "", store.DraftAndSent},
 		{"foreign sent", "maildir", "Drafts", "Sent", store.DraftOnly},
 		{"user label", "gmail", "Drafts", "", store.NoDraftEvidence},
 		{"foreign draft", "maildir", "", "Drafts", store.NoDraftEvidence},
@@ -1342,8 +1349,8 @@ func TestStore_DedupDraftState(t *testing.T) {
 			}
 			link(src.ID, tc.label)
 			link(foreign.ID, tc.foreignLabel)
-			if tc.name == "merged" {
-				link(src.ID, "Sent")
+			if tc.want == store.DraftAndSent {
+				link(src.ID, "Drafts")
 			}
 			if tc.name == "saved origin" {
 				require.NoError(t, st.SetMessageMetadata(id, sql.NullString{String: `{"imap_content_origin":"drafts"}`, Valid: true}))
