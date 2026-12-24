@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+	_ "time/tzdata"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -19,6 +21,7 @@ func TestImportTelegramEndToEnd(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	markDaemonCLISubprocessForTest(t)
+	setSetupTimezone(t, unavailableSetupTimezone)
 	command, _, err := rootCmd.Find([]string{"import-telegram"})
 	require.NoError(err)
 	homeFlag := rootCmd.PersistentFlags().Lookup("home")
@@ -42,12 +45,20 @@ func TestImportTelegramEndToEnd(t *testing.T) {
 	rootCmd.SetArgs([]string{"--home", tmp, "import-telegram", "--limit", "3", fixture})
 	require.NoError(rootCmd.ExecuteContext(t.Context()))
 	assert.Contains(stdout.String(), "Import paused at --limit. More messages remain; re-run to continue.")
+	older := t.TempDir()
+	require.NoError(os.WriteFile(filepath.Join(older, "result.json"), []byte(`{"id":4294967299,"type":"personal_chat","messages":[{"id":42,"type":"message","date":"2020-01-01T12:00:00","from_id":3,"text":"older"}]}`), 0600))
+	rootCmd.SetArgs([]string{"--home", tmp, "import-telegram", "--me", "1", "--timezone", "Europe/Berlin", older})
+	require.NoError(rootCmd.ExecuteContext(t.Context()))
+	assert.Contains(stdout.String(), "Time zone for local dates: Europe/Berlin")
 	st, err := store.Open(filepath.Join(tmp, "msgvault.db"))
 	require.NoError(err)
 	t.Cleanup(func() { _ = st.Close() })
 	var n int
 	require.NoError(st.DB().QueryRowContext(t.Context(), "SELECT count(*) FROM messages WHERE message_type = 'telegram'").Scan(&n))
-	assert.Equal(3, n)
+	assert.Equal(4, n)
+	var sent time.Time
+	require.NoError(st.DB().QueryRowContext(t.Context(), "SELECT sent_at FROM messages WHERE source_message_id = 'user3:42'").Scan(&sent))
+	assert.True(sent.Equal(time.Date(2020, 1, 1, 11, 0, 0, 0, time.UTC)))
 }
 
 func TestImportTelegramRefreshesCacheAfterPartialFailure(t *testing.T) {

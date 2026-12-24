@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -85,6 +86,41 @@ func TestImportConversationPerExportedChat(t *testing.T) {
 				assert.Equal(originalID, id)
 			}
 		})
+	}
+}
+
+// A time that doesn't exist in the zone must be found before anything is stored,
+// because a rerun never rewrites stored sent times.
+func TestImportWrongZoneStoresNothing(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	newYork, err := time.LoadLocation("America/New_York")
+	require.NoError(err)
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	require.NoError(err)
+	st := testutil.NewTestStore(t)
+	root := t.TempDir()
+	// 02:30 on 2020-03-08 is skipped in New York but not in Berlin.
+	testutil.WriteFile(t, root, resultFile, []byte(`{"personal_information":{"user_id":1},"chats":{"list":[{"id":2,"type":"personal_chat","messages":[{"id":1,"type":"message","from_id":2,"date":"2020-01-01T12:00:00","text":"first"}]},{"id":3,"type":"personal_chat","messages":[{"id":1,"type":"message","from_id":3,"date":"2020-03-08T02:30:00","text":"second"}]}]}}`))
+	opts := ImportOptions{RootDir: root, Location: newYork}
+	_, err = Import(t.Context(), st, opts)
+	require.ErrorContains(err, "check --timezone")
+	assert.Zero(countMessages(t, st))
+	var sources int
+	require.NoError(st.DB().QueryRowContext(t.Context(), "SELECT count(*) FROM sources").Scan(&sources))
+	assert.Zero(sources)
+
+	opts.Location = berlin
+	summary, err := Import(t.Context(), st, opts)
+	require.NoError(err)
+	assert.EqualValues(2, summary.MessagesAdded)
+	for key, want := range map[string]time.Time{
+		"user2:1": time.Date(2020, 1, 1, 11, 0, 0, 0, time.UTC),
+		"user3:1": time.Date(2020, 3, 8, 1, 30, 0, 0, time.UTC),
+	} {
+		var sent time.Time
+		require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT sent_at FROM messages WHERE source_message_id = ?"), key).Scan(&sent))
+		assert.Equal(want, sent.UTC(), key)
 	}
 }
 
@@ -1208,5 +1244,54 @@ func TestImportUnnamedForward(t *testing.T) {
 		var metadata string
 		require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT metadata FROM messages WHERE source_message_id = ?"), id).Scan(&metadata))
 		assert.JSONEq(t, want, metadata)
+	}
+}
+
+func TestImportTelegramWithoutChatIDs(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	root := t.TempDir()
+	testutil.WriteFile(t, root, resultFile, []byte(`{"personal_information":{"first_name":"Example"},"chats":{"list":[{"type":"personal_chat","messages":[]}]}}`))
+	for _, me := range []string{"", "1"} {
+		_, err := Import(t.Context(), st, ImportOptions{RootDir: root, Me: me})
+		require.ErrorContains(t, err, "too old")
+	}
+}
+
+func TestImportOlderTelegramEdits(t *testing.T) {
+	west := time.FixedZone("west", -8*3600)
+	const (
+		oldWest = `"from_id":2,"date":"2020-01-01T12:00:00","edited":"2020-01-01T13:00:00"`
+		oldUTC  = `"from_id":2,"date":"2020-01-01T20:00:00","edited":"2020-01-01T20:30:00"`
+		current = `"from_id":"user2","date":"2020-01-01T20:00:00","date_unixtime":"1577908800","edited":"2020-01-01T20:45:00","edited_unixtime":"1577911500"`
+	)
+	for _, tc := range []struct {
+		name, stored, incoming string
+		firstZone, nextZone    *time.Location
+		updated                int64
+		want                   string
+	}{
+		{"old then old in another zone", oldWest, oldUTC, west, time.UTC, 0, "stored"},
+		{"old then newer current", oldUTC, current, time.UTC, nil, 1, "incoming"},
+		{"old then older current", oldWest, current, west, nil, 0, "stored"},
+		{"current then old", current, oldWest, nil, west, 1, "incoming"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := testutil.NewTestStore(t)
+			opts := ImportOptions{RootDir: t.TempDir(), Me: "1", Location: tc.firstZone}
+			writeChatExport(t, opts.RootDir, `{"id":1,"type":"message",`+tc.stored+`,"text":"stored"}`)
+			first, err := Import(t.Context(), st, opts)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, first.MessagesAdded)
+
+			opts.Location = tc.nextZone
+			writeChatExport(t, opts.RootDir, `{"id":1,"type":"message",`+tc.incoming+`,"text":"incoming"}`)
+			next, err := Import(t.Context(), st, opts)
+			require.NoError(t, err)
+			assert.Zero(t, next.MessagesAdded)
+			assert.Equal(t, tc.updated, next.MessagesUpdated)
+			var snippet string
+			require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT snippet FROM messages WHERE source_message_id = 'user2:1'").Scan(&snippet))
+			assert.Equal(t, tc.want, snippet)
+		})
 	}
 }

@@ -791,6 +791,21 @@ pass your numeric Telegram user ID with `--me`:
 msgvault import-telegram --me 482111 /path/to/chat-export
 ```
 
+Exports made before mid-2022 can hold local dates without a time zone.
+msgvault reads them in this computer's time zone. If you made the export in
+another zone, name that zone with `--timezone`. These exports always need
+`--timezone` on Windows, and on any computer where msgvault can't detect the
+zone:
+
+```bash
+msgvault import-telegram --timezone Europe/Berlin /path/to/TelegramExport
+```
+
+Pass the same `--timezone` every time you import these exports, including when
+you resume an import. Sent times already stored aren't changed.
+
+The oldest exports have no chat IDs and can't be imported.
+
 Imported messages include senders, replies, edit markers, and available media.
 The importer skips service messages, unsupported entries, and polls, locations,
 or contacts that have no text or media, and counts missing media in the import
@@ -798,9 +813,10 @@ summary.
 
 A later export adds new messages and fills in missing media. For messages
 marked as edited, msgvault updates the archived text and search results.
-If the archive and the incoming message both have a positive `edited_unixtime`,
-msgvault ignores older edits, including their media. Original senders, sent
-times, stored media, and messages missing from the export stay in the archive.
+An older edit and its media don't replace a newer one. The exception is an
+export with only local dates: edits made within an hour of each other can
+be put in the wrong order. Original senders, sent times, stored media, and
+messages missing from the export stay in the archive.
 
 Messages archived before msgvault supported Telegram edits have no stored
 edit time. Start with your newest export. The first time an export marks
