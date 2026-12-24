@@ -71,16 +71,16 @@ func TestImportGoogleChatDriveFiles(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	root := t.TempDir()
 	write(t, root, "Groups/DM drive/messages.json", `{"messages":[
-		{"message_id":"share","annotations":[{"drive_metadata":{"id":"abc","title":"Budgetneedle","thumbnail_url":"https://example.com/thumb"}}]},
-		{"message_id":"linked","text":"See https://drive.google.com/open?id=abc","annotations":[{"drive_metadata":{"id":"abc","title":"Budgetneedle"}}]},
-		{"message_id":"mixed","text":"Files","annotations":[{},{"drive_metadata":{"id":"abcdef","title":""}},{"drive_metadata":{"id":"abc","title":"Notes"}}]}
+		{"message_id":"share","annotations":[{"drive_metadata":{"id":"1Ab7Cd9Ef2Gh4Jk6Mn8Pq0Rs3Tu5Vw_Xy","title":"Budgetneedle","thumbnail_url":"https://example.com/thumb"}}]},
+		{"message_id":"linked","text":"See https://docs.google.com/document/d/1Ab7Cd9Ef2Gh4Jk6Mn8Pq0Rs3Tu5Vw_Xy/edit","annotations":[{"drive_metadata":{"id":"1Ab7Cd9Ef2Gh4Jk6Mn8Pq0Rs3Tu5Vw_Xy","title":"Budgetneedle"}}]},
+		{"message_id":"mixed","text":"Files","annotations":[{},{"drive_metadata":{"id":"1Y5pTx9mW2qR6nC4vK8sJ0dL3fB7aH_zE","title":""}},{"drive_metadata":{"id":"1Ab7Cd9Ef2Gh4Jk6Mn8Pq0Rs3Tu5Vw_Xy","title":"Notes"}}]}
 	]}`)
 	_, err := Import(t.Context(), st, ImportOptions{Me: "owner@example.com", Roots: []string{root}})
 	require.NoError(t, err)
 	for sourceID, want := range map[string]string{
-		"share":  "Budgetneedle https://drive.google.com/open?id=abc",
-		"linked": "See https://drive.google.com/open?id=abc",
-		"mixed":  "Files\nhttps://drive.google.com/open?id=abcdef\nNotes https://drive.google.com/open?id=abc",
+		"share":  "Budgetneedle https://drive.google.com/open?id=1Ab7Cd9Ef2Gh4Jk6Mn8Pq0Rs3Tu5Vw_Xy",
+		"linked": "See https://docs.google.com/document/d/1Ab7Cd9Ef2Gh4Jk6Mn8Pq0Rs3Tu5Vw_Xy/edit",
+		"mixed":  "Files\nhttps://drive.google.com/open?id=1Y5pTx9mW2qR6nC4vK8sJ0dL3fB7aH_zE\nNotes https://drive.google.com/open?id=1Ab7Cd9Ef2Gh4Jk6Mn8Pq0Rs3Tu5Vw_Xy",
 	} {
 		var id int64
 		var snippet string

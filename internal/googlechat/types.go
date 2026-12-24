@@ -3,7 +3,6 @@ package googlechat
 
 import (
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 
@@ -50,43 +49,22 @@ type annotation struct {
 	} `json:"drive_metadata"`
 }
 
-const driveLinkPrefix = "https://drive.google.com/open?id="
-
-var driveLink = regexp.MustCompile(regexp.QuoteMeta(driveLinkPrefix) + `[a-zA-Z0-9_-]+`)
-
 func (m *message) bodyText() string {
-	if len(m.Annotations) == 0 {
-		return m.Text
-	}
-	seen := make(map[string]bool)
-	for _, link := range driveLink.FindAllString(m.Text, -1) {
-		seen[link] = true
-	}
-	var body strings.Builder
-	body.WriteString(m.Text)
-	separator := "\n"
-	if m.Text == "" || strings.HasSuffix(m.Text, "\n") {
-		separator = ""
-	}
+	body := m.Text
 	for _, a := range m.Annotations {
 		id := strings.TrimSpace(a.Drive.ID)
-		if id == "" {
+		if id == "" || strings.Contains(body, id) {
 			continue
 		}
-		link := driveLinkPrefix + url.QueryEscape(id)
-		if seen[link] {
-			continue
+		if body != "" && !strings.HasSuffix(body, "\n") {
+			body += "\n"
 		}
-		seen[link] = true
-		body.WriteString(separator)
-		separator = "\n"
 		if title := strings.TrimSpace(a.Drive.Title); title != "" {
-			body.WriteString(title)
-			body.WriteByte(' ')
+			body += title + " "
 		}
-		body.WriteString(link)
+		body += "https://drive.google.com/open?id=" + url.QueryEscape(id)
 	}
-	return body.String()
+	return body
 }
 
 type attachedFile struct {
