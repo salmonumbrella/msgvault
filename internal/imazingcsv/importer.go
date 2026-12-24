@@ -41,6 +41,8 @@ type Summary struct {
 	AttachmentsStored  int
 	AttachmentsMissing int
 	AttachmentsSkipped int
+	Reactions          int
+	ReactionsSkipped   int
 	RepliesLinked      int
 	RepliesUnresolved  int
 	ContactsMatched    int
@@ -187,6 +189,10 @@ func (importer *Importer) ImportPath(ctx context.Context, path string) (summary 
 	if err != nil {
 		return Summary{}, err
 	}
+	reactions, reactionsSkipped, err := importReactions(ctx, syncStore, owner, plans)
+	if err != nil {
+		return Summary{}, fmt.Errorf("import iMazing CSV reactions: %w", err)
+	}
 	attachmentsStored, attachmentsMissing, attachmentsSkipped, err := importAttachments(
 		ctx, syncStore, layout, importer.opts, plans,
 	)
@@ -221,6 +227,8 @@ func (importer *Importer) ImportPath(ctx context.Context, path string) (summary 
 		AttachmentsStored:  attachmentsStored,
 		AttachmentsMissing: attachmentsMissing,
 		AttachmentsSkipped: attachmentsSkipped,
+		Reactions:          reactions,
+		ReactionsSkipped:   reactionsSkipped,
 		RepliesLinked:      repliesLinked,
 		RepliesUnresolved:  repliesUnresolved,
 		ContactsMatched:    contactsMatched,
