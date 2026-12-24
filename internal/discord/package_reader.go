@@ -74,7 +74,7 @@ func (r *packageReader) packageFolders(ctx context.Context) (string, error) {
 
 	entries, err := fs.ReadDir(r.root.FS(), ".")
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("discord package folder could not be listed: %w", err)
 	}
 	var account string
 	r.messages = ""

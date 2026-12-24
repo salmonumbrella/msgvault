@@ -108,7 +108,7 @@ func TestPackageFolderDiscovery(t *testing.T) {
 			testutil.WriteFile(t, root, filepath.Join(tt.folder, tt.transcript), []byte(tt.contents))
 			_, err := ImportPackage(t.Context(), testutil.NewTestStore(t), root)
 			require.ErrorContains(t, err, "multiple messages folders")
-			assert.ErrorContains(t, err, "Mensajes")
+			require.ErrorContains(t, err, "Mensajes")
 			assert.ErrorContains(t, err, tt.folder)
 		})
 	}
