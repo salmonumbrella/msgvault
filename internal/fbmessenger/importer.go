@@ -402,7 +402,7 @@ func resolveConversationKeys(ctx context.Context, st *store.Store, sourceID int6
 		if td.FilePath != "" || counts[td.Name] != 1 || stored[td.ConversationKey] != 0 {
 			continue
 		}
-		if td.ConversationKey, err = movedConversationKey(ctx, st, sourceID, *td, ids, stored); err != nil {
+		if td.ConversationKey, err = movedConversationKey(ctx, st, sourceID, *td, threads, ids, stored); err != nil {
 			return err
 		}
 	}
@@ -410,16 +410,16 @@ func resolveConversationKeys(ctx context.Context, st *store.Store, sourceID int6
 }
 
 // movedConversationKey returns the newest stored ID for a moved folder, or
-// its current key if there is none. A conversation holding messages from a
-// standalone E2EE file belongs to that file, so a folder never takes it.
-func movedConversationKey(ctx context.Context, st *store.Store, sourceID int64, td ThreadDir, ids []string, stored map[string]int) (string, error) {
+// its current key if there is none. A standalone E2EE file, in this export or
+// stored from an earlier one, owns its conversation: a folder never takes it.
+func movedConversationKey(ctx context.Context, st *store.Store, sourceID int64, td ThreadDir, threads []ThreadDir, ids []string, stored map[string]int) (string, error) {
 	key, newest := td.ConversationKey, 0
 	for _, section := range knownSections {
 		candidate := section + "/" + td.Name
-		if stored[candidate] <= newest {
+		// Flat files are only ever stored under e2ee_cutover.
+		if stored[candidate] <= newest || section == "e2ee_cutover" && slices.ContainsFunc(threads, func(f ThreadDir) bool { return f.FilePath != "" && f.Name == td.Name }) {
 			continue
 		}
-		// Flat files are only ever stored under e2ee_cutover.
 		if section == "e2ee_cutover" {
 			var fromFile bool
 			err := st.DB().QueryRowContext(ctx, st.Rebind(`SELECT EXISTS (

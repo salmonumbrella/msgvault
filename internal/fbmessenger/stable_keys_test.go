@@ -309,6 +309,7 @@ func TestImportDYI_FlatFileAndSameNameFolderStaySeparate(t *testing.T) {
 	}{
 		{"folder replaces file", [2]export{flat, {section: "inbox"}}},
 		{"folder moves alongside file", [2]export{both, {file: true, section: "archived_threads"}}},
+		{"folder moves to inbox as file appears", [2]export{{section: "e2ee_cutover"}, both}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := testutil.NewTestStore(t)
@@ -328,6 +329,15 @@ func TestImportDYI_FlatFileAndSameNameFolderStaySeparate(t *testing.T) {
 			}
 			counts := snapshotRowCounts(t, st)
 			assert.Equal(t, 2, counts["conversations"])
+			if tc.exports[0].section == "e2ee_cutover" {
+				// The file joins the old folder's history. The incoming folder starts over in Inbox.
+				assert.Equal(t, 4, countMessages(t, st, `conversation_id IN (
+					SELECT id FROM conversations WHERE source_conversation_id='e2ee_cutover/alice_1')`))
+				assert.Equal(t, 1, countMessages(t, st, `conversation_id IN (
+					SELECT id FROM conversations WHERE source_conversation_id='inbox/alice_1')
+					AND id IN (SELECT message_id FROM message_raw WHERE raw_format='fbmessenger_json')`))
+				return
+			}
 			assert.Equal(t, 4, counts["messages"])
 			var n int
 			err := st.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM message_labels ml JOIN labels l ON l.id=ml.label_id WHERE l.name='Messenger / E2EE'`).Scan(&n)
