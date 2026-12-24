@@ -54,9 +54,8 @@ links, and forwarded text don't count. These rules read English only, and a
 statement such as "See you Saturday!" starts nothing.
 
 Linked addresses count as one person even if you never saved the contact.
-Every address across your accounts counts as you, along with every
-address linked to your own person. Mail between your own accounts never starts
-a loop.
+Your account addresses and any addresses linked to them or to your saved
+person count as you. Mail between your own accounts never starts a loop.
 
 A loop keeps the age of its oldest unanswered question. For example, if Alex
 asks "Can you send the contract?" on Aug 20 and sends "Thanks!" on Oct 18, the

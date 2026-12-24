@@ -943,3 +943,44 @@ func TestListParticipantFilter(t *testing.T) {
 	require.Len(t, result.Loops, 2)
 	assert.ElementsMatch(t, []int64{homeID, workID}, []int64{result.Loops[0].Counterparty.ParticipantID, result.Loops[1].Counterparty.ParticipantID})
 }
+
+func TestListUnsavedOwnerAlias(t *testing.T) {
+	f := storetest.New(t)
+	const alias = "alias@example.test"
+	_, err := f.Store.LinkParticipants(f.EnsureParticipant(me, "", "example.test"), f.EnsureParticipant(alias, "", "example.test"))
+	require.NoError(t, err)
+	f.PersistEmail(storetest.EmailSpec{Thread: "self", From: me, To: []string{alias}, Body: "Can you send the report?", SentAt: ago(5 * day)})
+	assert.Empty(t, list(t, f, loops.Options{}).Loops)
+	id := f.PersistEmail(storetest.EmailSpec{Thread: "other", From: alex, To: []string{alias}, Body: "Can you send the contract?", SentAt: ago(4 * day)})
+	got := list(t, f, loops.Options{})
+	require.Len(t, got.Loops, 1)
+	assert.Equal(t, id, got.Loops[0].Anchor.ID)
+}
+
+func TestListVisibleCounterparty(t *testing.T) {
+	for _, direction := range []string{"inbound", "outbound"} {
+		t.Run(direction, func(t *testing.T) {
+			f := storetest.New(t)
+			const home = "alex@home.example.test"
+			homeID := f.EnsureParticipant(home, "", "home.example.test")
+			_, err := f.Store.LinkParticipants(f.EnsureParticipant(alex, "", "example.test"), homeID)
+			require.NoError(t, err)
+			ask := func(address string, age time.Duration) int64 {
+				from, to := address, me
+				if direction == "outbound" {
+					from, to = to, from
+				}
+				return f.PersistEmail(storetest.EmailSpec{From: from, To: []string{to}, Body: "Can you send the report?", SentAt: ago(age)})
+			}
+			old := ask(alex, 5*day)
+			fresh := ask(home, time.Hour)
+			_, err = loops.Done(t.Context(), f.Store, old, nil, now)
+			require.NoError(t, err)
+			got, err := loops.List(t.Context(), f.Store, loops.Options{}, now.Add(4*day))
+			require.NoError(t, err)
+			require.Len(t, got.Loops, 1)
+			assert.Equal(t, fresh, got.Loops[0].Anchor.ID)
+			assert.Equal(t, homeID, got.Loops[0].Counterparty.ParticipantID)
+		})
+	}
+}

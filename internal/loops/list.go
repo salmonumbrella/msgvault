@@ -236,6 +236,12 @@ func openQuestions(loop Loop, marks map[int64]store.LoopMark, now time.Time) (Lo
 		return Loop{}, false
 	}
 	loop.Anchor = loop.Questions[0]
+	if loop.Kind == ReplyOwed {
+		loop.Counterparty = loop.Anchor.Sender
+	} else {
+		w := walker{email: loop.Channel == store.ChannelEmail}
+		loop.Counterparty, _ = w.awaitedParticipant(loop.Anchor)
+	}
 	loop.Summary, loop.OwedSince = summary(loop.Anchor), loop.Anchor.OccurredAt
 	return loop, true
 }

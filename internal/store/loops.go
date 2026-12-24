@@ -448,6 +448,20 @@ func (s *Store) loopOwnerIdentities(ctx context.Context) (loopOwners, error) {
 	if err != nil {
 		return loopOwners{}, err
 	}
+	owners.links, err = s.ParticipantClusters(ctx)
+	if err != nil {
+		return loopOwners{}, fmt.Errorf("load loop participant links: %w", err)
+	}
+	for id := range owners.participants {
+		if cluster, ok := owners.links[id]; ok {
+			owners.participants[cluster] = struct{}{}
+		}
+	}
+	for id, cluster := range owners.links {
+		if _, ok := owners.participants[cluster]; ok {
+			owners.participants[id] = struct{}{}
+		}
+	}
 	err = queryInChunksContext(ctx, s.db, slices.Collect(maps.Keys(owners.participants)), nil,
 		`SELECT person_id FROM person_participants WHERE participant_id IN (%s)`,
 		func(rows *loggedRows) error {
@@ -460,10 +474,6 @@ func (s *Store) loopOwnerIdentities(ctx context.Context) (loopOwners, error) {
 		})
 	if err != nil {
 		return loopOwners{}, fmt.Errorf("load owner persons: %w", err)
-	}
-	owners.links, err = s.ParticipantClusters(ctx)
-	if err != nil {
-		return loopOwners{}, fmt.Errorf("load loop participant links: %w", err)
 	}
 	return owners, nil
 }
