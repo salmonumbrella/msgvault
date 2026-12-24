@@ -14,13 +14,13 @@ func (c *Client) FindWhoKnows(ctx context.Context, query generated.FindPeopleWho
 		return client.FindPeopleWhoKnowWithResponse(ctx, &generated.FindPeopleWhoKnowRequestOptions{Query: &query})
 	}, func(*generated.FindPeopleWhoKnowResp) error {
 		// No matches is a successful response with empty lists.
-		return errors.New("this daemon does not support who-knows; update and restart msgvault")
+		return errors.New("the msgvault daemon does not support who-knows; update and restart the daemon")
 	})
 	if err != nil {
 		return nil, err
 	}
 	if response.JSON200 == nil || len(response.Body) == 0 {
-		return nil, errors.New("who-knows response was empty")
+		return nil, errors.New("the msgvault daemon returned an empty who-knows response")
 	}
 	return response, nil
 }
