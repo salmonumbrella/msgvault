@@ -249,7 +249,7 @@ func (s *Store) LiveMeetingCopyContext(ctx context.Context, occ CalendarOccurren
 	}
 	live := []CalendarOccurrence{occ}
 	for _, link := range record.Links {
-		if !inactiveMeetingCopy(link.occurrence) {
+		if !inactiveMeetingCopy(link.occurrence) && !link.occurrence.Start.IsZero() {
 			live = append(live, link.occurrence)
 		}
 	}
