@@ -582,18 +582,18 @@ func (s *Store) AttachmentPartsStoredContext(ctx context.Context, messageID int6
 	if len(want) == 0 {
 		return true, nil
 	}
-	args := []any{messageID}
-	match := make([]string, 0, len(want))
-	for kh := range want {
-		match = append(match, "(COALESCE(source_part_key, '') = ? AND content_hash = ?)")
-		args = append(args, kh[0], kh[1])
-	}
-	var n int
-	err := s.db.QueryRowContext(ctx, `
-		SELECT COUNT(DISTINCT COALESCE(source_part_key, '') || ':' || content_hash) FROM attachments
-		WHERE message_id = ? AND (`+strings.Join(match, " OR ")+`)`, args...).Scan(&n)
+	rows, err := s.db.QueryContext(ctx, `SELECT COALESCE(source_part_key, ''), content_hash
+		FROM attachments WHERE message_id = ? AND content_hash IS NOT NULL`, messageID)
 	if err != nil {
 		return false, fmt.Errorf("check stored attachment parts: %w", err)
 	}
-	return n == len(want), nil
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var pair [2]string
+		if err := rows.Scan(&pair[0], &pair[1]); err != nil {
+			return false, err
+		}
+		delete(want, pair)
+	}
+	return len(want) == 0, rows.Err()
 }

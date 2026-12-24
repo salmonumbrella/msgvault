@@ -96,11 +96,13 @@ func TestTNEFEmbeddedMessage(t *testing.T) {
 	assert.Equal(t, "tnef:mime:2/tnef/attach/0/tnef/attach/0", parts[1].PartKey)
 }
 
-func TestTNEFLargeWrapper(t *testing.T) {
+func BenchmarkTNEFLargeWrapper(b *testing.B) {
 	stream := msgtest.TNEF(msgtest.TNEFAttr(msgtest.LevelAttachment, msgtest.AttAttachRendData, nil),
 		msgtest.TNEFAttr(msgtest.LevelAttachment, msgtest.AttAttachData, make([]byte, 64<<20)))
-	m := Message{Attachments: []Attachment{{Content: stream}}}
-	m.AddWinmailFiles()
-	require.Len(t, m.Attachments, 2)
-	assert.Len(t, m.Attachments[1].Content, 64<<20)
+	for b.Loop() {
+		m := Message{Attachments: []Attachment{{Content: stream}}}
+		m.AddWinmailFiles()
+		require.Len(b, m.Attachments, 2)
+		assert.Len(b, m.Attachments[1].Content, 64<<20)
+	}
 }

@@ -1,6 +1,7 @@
 package msmail
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/base64"
@@ -19,12 +20,12 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/nlink-jp/mailparse/msgtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/msgraph"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
-	"go.kenn.io/msgvault/internal/testutil/email"
 )
 
 // fakeGraph is a Graph mail server that applies what it is given. It holds
@@ -1596,11 +1597,18 @@ func TestImportRefreshWinmailDat(t *testing.T) {
 	f := newFakeGraph(t)
 	f.attachDir = t.TempDir()
 	f.withAttachment["m1"] = true
-	f.attachmentBody["m1"] = base64.StdEncoding.EncodeToString(email.WinmailPDF())
+	const files = 1001
+	const level = msgtest.LevelAttachment
+	start := msgtest.TNEFAttr(level, msgtest.AttAttachRendData, nil)
+	data := msgtest.TNEFAttr(level, msgtest.AttAttachData, []byte("x"))
+	// One OR per file would exceed SQLite's default expression depth of 1000.
+	stream := msgtest.TNEF(bytes.Repeat(append(start, data...), files))
+	f.attachmentBody["m1"] = base64.StdEncoding.EncodeToString(stream)
 	for range 2 {
 		f.put("m1", "inbox")
-		_, err := f.sync(t, st)
+		sum, err := f.sync(t, st)
 		require.NoError(t, err)
-		assert.Equal(t, [2]int{2, 2}, attachments(t, st))
+		assert.Zero(t, sum.Errors)
+		assert.Equal(t, [2]int{files + 1, files + 1}, attachments(t, st))
 	}
 }
