@@ -20,17 +20,22 @@ import (
 )
 
 func TestImportIndexesMessageBodies(t *testing.T) {
-	for _, kind := range []string{"Text", "Received"} {
+	for _, kind := range []string{"Text", "Received", "Voicemail"} {
 		t.Run(kind, func(t *testing.T) {
 			assert, require := assert.New(t), require.New(t)
 			voice := t.TempDir()
 			require.NoError(os.Mkdir(filepath.Join(voice, "Calls"), 0o700))
 			require.NoError(os.WriteFile(filepath.Join(voice, "Phones.vcf"), []byte("BEGIN:VCARD\nVERSION:3.0\nitem1.TEL:+12025550100\nitem1.X-ABLabel:Google Voice\nEND:VCARD\n"), 0o600))
 			content, token, imported := sampleTextHTML, "Awesome", 2
-			if kind == "Received" {
-				data, err := os.ReadFile(filepath.Join("testdata", "voicemail", "received-with-audio.html"))
+			if kind != "Text" {
+				fixture := "received-with-audio.html"
+				token = "callmarker"
+				if kind == "Voicemail" {
+					fixture, token = "no-audio.html", "plumber"
+				}
+				data, err := os.ReadFile(filepath.Join("testdata", "voicemail", fixture))
 				require.NoError(err)
-				content, token, imported = string(data), "callmarker", 1
+				content, imported = string(data), 1
 			}
 			content = strings.ReplaceAll(content, "Test User", "callmarker")
 			content = strings.ReplaceAll(content, token, strings.Repeat("padding ", 20)+token)

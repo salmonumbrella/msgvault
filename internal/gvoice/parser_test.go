@@ -342,6 +342,7 @@ func TestParseCallHTML_VoicemailAudioSrcLeadingSpace(t *testing.T) {
 
 func TestParseCallHTML_VoicemailNoAudio(t *testing.T) {
 	record := parseVoicemailFixture(t, "no-audio.html")
+	assert.Equal(t, "Please call\nthe plumber back.", record.Transcript)
 	assert.Empty(t, record.AudioSrc)
 }
 
