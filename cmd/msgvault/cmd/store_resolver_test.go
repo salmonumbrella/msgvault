@@ -100,7 +100,7 @@ func TestOpenHTTPStoreUsesCLIModeForConfiguredRemote(t *testing.T) {
 
 	assert.Zero(st.Timeout(), "configured remote operations use caller duration")
 	_, err = st.Health(testCtx)
-	require.NoError(err, "GetHealth")
+	require.NoError(err, "Health")
 	assert.Equal(apiprotocol.ClientClassCLI, marker.Load())
 }
 

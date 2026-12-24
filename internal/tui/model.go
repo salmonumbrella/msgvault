@@ -67,6 +67,7 @@ type Options struct {
 	ThreadMessageLimit int
 
 	// TextEngine provides text message query operations.
+	// Texts participates in the top-level mode cycle only when it is non-nil.
 	TextEngine query.TextEngine
 
 	// PeopleBackend provides the People directory and contact workspace.

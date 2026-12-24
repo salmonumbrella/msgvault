@@ -171,7 +171,7 @@ Implemented:
 
 Not implemented:
 
-- Texts mode in the TUI. Pressing `m` skips from Email to Meetings.
+- Texts mode in the TUI.
 - SQLite to PostgreSQL archive migration.
 - PostgreSQL Parquet or materialized aggregate acceleration.
 - The Web UI's cache-backed analytical surfaces (Explore, including its

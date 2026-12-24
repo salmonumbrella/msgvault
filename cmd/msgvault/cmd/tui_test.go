@@ -282,7 +282,7 @@ func TestAnalyticsCacheNoticeClearsAfterBackgroundSwap(t *testing.T) {
 
 	client, err := daemonclient.New(daemonclient.Config{URL: srv.URL, AllowInsecure: true})
 	require.NoError(err, "daemonclient.New")
-	notice, _, _ := (&tuiBackend{client: client}).launchSettings(t.Context())
+	notice, _, _ := (&tuiBackend{client: client, engine: daemonclient.NewEngineAdapter(client)}).launchSettings(t.Context())
 	assert.NotEmpty(notice,
 		"launch during initialization must show the live-SQL notice")
 
@@ -315,7 +315,7 @@ func TestTUITimelineBackendRequiresTimelineSchema(t *testing.T) {
 			client, err := daemonclient.New(daemonclient.Config{URL: srv.URL, AllowInsecure: true})
 			require.NoError(err)
 			t.Cleanup(func() { require.NoError(client.Close()) })
-			_, _, backend := (&tuiBackend{client: client}).launchSettings(t.Context())
+			_, _, backend := (&tuiBackend{client: client, engine: daemonclient.NewEngineAdapter(client)}).launchSettings(t.Context())
 			if version != "5.98.0" {
 				assert.Nil(backend)
 			} else {
@@ -344,7 +344,7 @@ func TestTUITimelineProbeFailureIsLogged(t *testing.T) {
 	client, err := daemonclient.New(daemonclient.Config{URL: srv.URL, AllowInsecure: true})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, client.Close()) })
-	_, _, timeline := (&tuiBackend{client: client}).launchSettings(t.Context())
+	_, _, timeline := (&tuiBackend{client: client, engine: daemonclient.NewEngineAdapter(client)}).launchSettings(t.Context())
 	assertions.Nil(timeline)
 	assertions.Equal(int32(1), requests.Load())
 	assertions.Contains(strings.ToLower(output.String()), "timeline")
