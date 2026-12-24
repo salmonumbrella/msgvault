@@ -2965,6 +2965,7 @@ type CliMessageResponse struct {
 	MessageType       *string                `json:"message_type,omitzero"`
 	ReceivedAt        *time.Time             `json:"received_at" validate:"required"`
 	RelatedMessageID  *int64                 `json:"related_message_id,omitempty"`
+	ReplyToMessageID  *int64                 `json:"reply_to_message_id,omitempty"`
 	Rfc822MessageID   *string                `json:"rfc822_message_id,omitzero"`
 	SenderAuth        *SenderAuthVerdict     `json:"sender_auth,omitempty"`
 
@@ -9148,6 +9149,7 @@ type MessageDetail struct {
 	MessageType      *string            `json:"message_type,omitzero"`
 	Recipients       *MessageRecipients `json:"recipients,omitempty"`
 	RelatedMessageID *int64             `json:"related_message_id,omitempty"`
+	ReplyToMessageID *int64             `json:"reply_to_message_id,omitempty"`
 	SenderAuth       *SenderAuthVerdict `json:"sender_auth,omitempty"`
 
 	// SenderClass Authentication-gated sender identity class, derived at read time.
@@ -15634,6 +15636,7 @@ type PersonSummary struct {
 	Profile                        *PersonProfile                        `json:"profile,omitempty"`
 	SenderClassCeiling             *PersonSummarySenderClassCeiling      `json:"sender_class_ceiling,omitempty"`
 	SenderClassCeilingBasis        *PersonSummarySenderClassCeilingBasis `json:"sender_class_ceiling_basis,omitempty"`
+	SharedProfile                  *bool                                 `json:"shared_profile,omitempty"`
 	SourceCounts                   []SourceCount                         `json:"source_counts" validate:"required"`
 }
 
@@ -16338,6 +16341,7 @@ type RelationshipRow struct {
 	MemberIds          []int64              `json:"member_ids" validate:"required"`
 	PersonID           *int64               `json:"person_id,omitempty"`
 	Score              float64              `json:"score"`
+	SharedProfile      *bool                `json:"shared_profile,omitempty"`
 	Signals            RelationshipSignals  `json:"signals"`
 }
 
