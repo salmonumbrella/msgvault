@@ -234,7 +234,7 @@ func salvageHeaders(raw []byte) *Message {
 		msg.RawDateHeader = dateHeader
 		msg.Date = parseDate(dateHeader)
 	}
-	msg.From = parseSalvagedAddressList(joinHeaders(headers, "from"))
+	msg.From = salvageFrom(headers)
 	msg.Sender = parseSalvagedAddressList(joinHeaders(headers, "sender"))
 	msg.To = parseSalvagedAddressList(joinHeaders(headers, "to"))
 	msg.Cc = parseSalvagedAddressList(joinHeaders(headers, "cc"))
@@ -244,6 +244,14 @@ func salvageHeaders(raw []byte) *Message {
 		firstHeader(headers, "references"), "\uFFFD",
 	))
 	return msg
+}
+
+// salvageFrom reads the recovered From header, including Mailman's obscured form.
+func salvageFrom(headers map[string][]string) []Address {
+	if from := parseSalvagedAddressList(joinHeaders(headers, "from")); len(from) > 0 {
+		return from
+	}
+	return parseMailmanFrom(decodeHeader(firstHeader(headers, "from")))
 }
 
 func tokenizeHeaders(raw []byte) map[string][]string {
@@ -487,6 +495,7 @@ func NormalizeListID(value string) string {
 }
 
 // Mailman 2 obscures the From mailbox and puts the author's name in a comment.
+// A comment that only repeats the obscured mailbox is not a name.
 var mailmanFromRE = regexp.MustCompile(`^([^\s@]+) at ([^\s@()]+\.[^\s@()]+)( \(.*\))?$`)
 
 func parseMailmanFrom(value string) []Address {
@@ -495,7 +504,7 @@ func parseMailmanFrom(value string) []Address {
 		return nil
 	}
 	email := strings.ToLower(parts[1] + "@" + parts[2])
-	if addr, err := mail.ParseAddress(email + parts[3]); err == nil && addr.Address == email {
+	if addr, err := mail.ParseAddress(email + strings.TrimSuffix(parts[3], " ("+parts[1]+" at "+parts[2]+")")); err == nil && addr.Address == email {
 		return []Address{{Name: addr.Name, Email: email, Domain: ExtractDomain(email)}}
 	}
 	return nil
