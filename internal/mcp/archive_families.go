@@ -5,7 +5,7 @@ import "strings"
 // ArchiveFamilies describes source and integration families present in an archive.
 // A nil snapshot preserves the catalog for embedders without archive discovery.
 type ArchiveFamilies struct {
-	Calendar, CalendarRecords, Meetings, Chat, Slack, Drafts, CardDAV, Kata bool
+	Calendar, CalendarRecords, Meetings, Chat, Beeper, Slack, Drafts, CardDAV, Kata bool
 	// CardDAVSaved also counts orphaned saved connections, whose stored books,
 	// runs and conflicts remain readable, and book roles writable, without a
 	// configured connection.
@@ -33,6 +33,8 @@ func (f *ArchiveFamilies) allows(name string) bool {
 		return f.Meetings || f.Calendar || f.CalendarRecords
 	case ToolGetMeetingContext, ToolListMeetingActionItems, ToolGetMeetingMetrics:
 		return f.Meetings
+	case ToolMarkMessageRead:
+		return f.Beeper
 	case ToolFindChat:
 		return f.Chat
 	case ToolGetCardDAVPublication, ToolPreviewCardDAVPublication, ToolApproveCardDAVPublication, ToolSyncCardDAV, ToolGetCardDAVSyncStatus,

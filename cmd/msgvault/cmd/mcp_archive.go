@@ -23,6 +23,9 @@ func addMCPSourceFamilies(f *mcpserver.ArchiveFamilies, kind string) {
 	case "gmail", "google_voice", "inline", "beeper", "slack", "slackdump", "teams", "discord", "discord_package", "whatsapp", "signal", "signal_export", "telegram", "telegram_sync", "google_chat", "reddit", "x_archive", "line", "tiktok_export", "linkedin_export", "weechat", "matrix", "apple_messages", "synctech_sms", "imazing_csv", "facebook_messenger", "instagram_export", "chatwoot":
 		f.Chat = true
 	}
+	if kind == "beeper" {
+		f.Beeper = true
+	}
 	if kind == "slack" || kind == "slackdump" {
 		f.Slack = true
 	}
