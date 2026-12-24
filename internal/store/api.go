@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/msgvault/internal/senderauth"
 	"go.kenn.io/msgvault/internal/senderclass"
 	"go.kenn.io/msgvault/internal/sourcescope"
+	"go.kenn.io/msgvault/internal/sqldialect"
 	"go.kenn.io/msgvault/internal/sqliteutil"
 )
 
@@ -712,7 +713,8 @@ func (s *Store) buildMessageSearchCriteria(q *search.Query, ftsAvailable, rowIDs
 	// FTS text terms. ftsEnabled is the authoritative signal that FTS is
 	// active — ftsJoin may be empty on dialects (e.g. PostgreSQL) whose
 	// tsvector lives on the main table and needs no extra join.
-	ftsEnabled := len(q.TextTerms) > 0 && ftsAvailable
+	literals := sqldialect.LiteralSearchTerms(q.TextTerms)
+	ftsEnabled := len(q.TextTerms) > 0 && ftsAvailable && len(literals) == 0
 	var ftsJoin, ftsOrder, ftsExpr string
 	var ftsOrderArgCount int
 	if ftsEnabled {
@@ -740,18 +742,14 @@ func (s *Store) buildMessageSearchCriteria(q *search.Query, ftsAvailable, rowIDs
 			args = append(args, ftsExpr)
 		}
 	} else if len(q.TextTerms) > 0 {
-		// FTS unavailable but the caller still has free-text terms.
-		// Match each term against subject OR snippet so the no-FTS
-		// path catches snippet hits, not just subjects. Per CLAUDE.md,
-		// search queries never scan message_bodies.
+		// Symbol-only searches use the preview even when FTS is available.
+		terms := q.TextTerms
+		if len(literals) > 0 {
+			terms = literals
+		}
 		added := 0
-		for _, term := range q.TextTerms {
-			// Skip terms with no searchable token (empty string,
-			// punctuation-only). hasFTSToken is the same predicate the
-			// FTS path uses via BuildFTSArg, so both paths agree on what
-			// is "tokenless". Without this, term=="" becomes LIKE '%%'
-			// and matches every message instead of nothing.
-			if !hasFTSToken(term) {
+		for _, term := range terms {
+			if len(literals) == 0 && !hasFTSToken(term) {
 				continue
 			}
 			like := "%" + escapeLike(strings.ToLower(term)) + "%"
@@ -991,9 +989,11 @@ func (s *Store) buildMessageSearchCriteria(q *search.Query, ftsAvailable, rowIDs
 				args = append(args, exclArgs...)
 				ftsUsed = true
 			}
-		} else {
+		}
+		if !ftsAvailable || len(literals) > 0 {
 			for _, term := range q.Exclude.TextTerms {
-				if !hasFTSToken(term) {
+				symbol := len(literals) > 0 && len(sqldialect.LiteralSearchTerms([]string{term})) > 0
+				if !symbol && (ftsAvailable || !hasFTSToken(term)) {
 					continue
 				}
 				like := "%" + escapeLike(strings.ToLower(term)) + "%"

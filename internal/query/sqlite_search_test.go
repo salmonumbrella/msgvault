@@ -233,6 +233,36 @@ func TestSearch_WithFTS(t *testing.T) {
 	assert.Equal(t, "Hello World", results[0].Subject)
 }
 
+func TestSearch_WithFTS_Emoji(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t)
+	_, err := env.DB.ExecContext(t.Context(), `UPDATE messages SET snippet = CASE id WHEN 1 THEN '🎉 love🥰' WHEN 2 THEN '🥰' END WHERE id IN (1, 2)`)
+	require.NoError(t, err)
+	_, err = env.DB.ExecContext(t.Context(), `UPDATE message_bodies SET body_text = '🥰 later in the message 🫨 🫨🫨' WHERE message_id = 2`)
+	require.NoError(t, err)
+	env.EnableFTS()
+
+	t.Run("preview", func(t *testing.T) {
+		assertMessageIDs(t, env.MustSearch(search.ParseOR("🎉"), 100, 0), []int64{1})
+	})
+	t.Run("excluded emoji", func(t *testing.T) {
+		assert.Empty(t, env.MustSearch(search.ParseOR("🎉 -🎉"), 100, 0))
+	})
+	t.Run("both emoji required", func(t *testing.T) {
+		assert.Empty(t, env.MustSearch(search.ParseOR("🎉 🫨"), 100, 0))
+	})
+	t.Run("attached and standalone", func(t *testing.T) {
+		assertMessageIDs(t, env.MustSearch(search.ParseOR("🥰"), 100, 0), []int64{1, 2})
+	})
+	t.Run("indexed body only", func(t *testing.T) {
+		assertMessageIDs(t, env.MustSearch(search.ParseOR("🫨🫨"), 100, 0), []int64{2})
+		assertMessageIDs(t, env.MustSearch(search.ParseOR("🥰 -🫨🫨"), 100, 0), []int64{1})
+	})
+	t.Run("ignore punctuation", func(t *testing.T) {
+		assertMessageIDs(t, env.MustSearch(search.ParseOR("🎉 !!!"), 100, 0), []int64{1})
+	})
+}
+
 func TestSearch_MessageTypeFilter(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)

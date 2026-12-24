@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/msgvault/internal/identityindex"
 	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/sourcescope"
+	"go.kenn.io/msgvault/internal/sqldialect"
 	"go.kenn.io/msgvault/internal/store"
 )
 
@@ -2273,8 +2274,10 @@ func (e *SQLiteEngine) buildSearchCriteria(ctx context.Context, q *search.Query,
 	}
 
 	// Full-text search: use dialect FTS if available, fall back to LIKE.
+	literals := sqldialect.LiteralSearchTerms(q.TextTerms)
 	if len(q.TextTerms) > 0 {
-		if e.hasFTSTable(ctx) {
+		indexed := e.hasFTSTable(ctx)
+		if indexed && len(literals) == 0 {
 			ftsJoin = e.dialect.FTSJoin()
 			expr, arg := e.dialect.BuildFTSTerm(q.TextTerms)
 			if arg == "" {
@@ -2291,11 +2294,22 @@ func (e *SQLiteEngine) buildSearchCriteria(ctx context.Context, q *search.Query,
 			// Fall back to LIKE-based search on subject/snippet only.
 			// LOWER both sides so PostgreSQL's case-sensitive LIKE
 			// returns the same hits as SQLite's ASCII-folded LIKE.
-			for _, term := range q.TextTerms {
+			terms := q.TextTerms
+			if len(literals) > 0 {
+				terms = literals
+			}
+			for _, term := range terms {
 				likeTerm := "%" + escapeSQLiteLike(term) + "%"
-				conditions = append(conditions,
-					"(LOWER(m.subject) LIKE LOWER(?) ESCAPE '\\' OR LOWER(m.snippet) LIKE LOWER(?) ESCAPE '\\')")
+				expr := `(LOWER(m.subject) LIKE LOWER(?) ESCAPE '\' OR LOWER(m.snippet) LIKE LOWER(?) ESCAPE '\')`
 				args = append(args, likeTerm, likeTerm)
+				// unicode61 indexes some emoji. Preserve body matches for each
+				// term without letting MATCH ignore the other symbols.
+				if indexed && e.dialect.FTSJoin() != "" {
+					match, arg := e.dialect.BuildFTSTerm([]string{term})
+					expr = "(" + expr + " OR " + store.SQLiteFTSRowIDCondition(match) + ")"
+					args = append(args, arg)
+				}
+				conditions = append(conditions, expr)
 			}
 		}
 	}
@@ -2307,13 +2321,13 @@ func (e *SQLiteEngine) buildSearchCriteria(ctx context.Context, q *search.Query,
 	)
 
 	// Excluded criteria (-word, -op:value).
-	conditions, args = e.appendSQLiteExclusionConditions(ctx, conditions, args, q)
+	conditions, args = e.appendSQLiteExclusionConditions(ctx, conditions, args, q, len(literals) > 0)
 
 	return conditions, args, ftsJoin
 }
 
 func (e *SQLiteEngine) appendSQLiteExclusionConditions(
-	ctx context.Context, conditions []string, args []any, q *search.Query,
+	ctx context.Context, conditions []string, args []any, q *search.Query, symbolSearch bool,
 ) ([]string, []any) {
 	excl := q.Exclude
 	if excl.IsEmpty() {
@@ -2388,14 +2402,16 @@ func (e *SQLiteEngine) appendSQLiteExclusionConditions(
 		conditions = append(conditions, "(m.conversation_id IS NULL OR m.conversation_id NOT IN ("+strings.Join(placeholders, ",")+"))")
 	}
 	if len(excl.TextTerms) > 0 {
-		if e.hasFTSTable(ctx) {
+		indexed := e.hasFTSTable(ctx)
+		if indexed {
 			if expr, exclArgs := e.dialect.BuildFTSExclude(excl.TextTerms); expr != "" {
 				conditions = append(conditions, expr)
 				args = append(args, exclArgs...)
 			}
-		} else {
+		}
+		if !indexed || symbolSearch {
 			for _, term := range excl.TextTerms {
-				if term == "" {
+				if term == "" || (indexed && len(sqldialect.LiteralSearchTerms([]string{term})) == 0) {
 					continue
 				}
 				likeTerm := "%" + escapeSQLiteLike(term) + "%"

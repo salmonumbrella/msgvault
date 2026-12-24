@@ -94,7 +94,7 @@ func TestSearchMessages_LegacyRawString(t *testing.T) {
 	msg1 := f.NewMessage().
 		WithSourceMessageID("legacy-msg-1").
 		WithSubject("urgent invoice").
-		WithSnippet("please review").
+		WithSnippet("please review 🎉").
 		Create(t, f.Store)
 	require.NoError(t, f.Store.UpsertMessageBody(msg1,
 		sql.NullString{String: "invoice body for review", Valid: true},
@@ -111,6 +111,19 @@ func TestSearchMessages_LegacyRawString(t *testing.T) {
 
 	_, err := f.Store.BackfillFTS(nil)
 	require.NoError(t, err, "BackfillFTS")
+
+	t.Run("emoji_in_preview", func(t *testing.T) {
+		msgs, total, err := f.Store.SearchMessages("🎉", 0, 50)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), total)
+		require.Len(t, msgs, 1)
+		assert.Equal(t, msg1, msgs[0].ID)
+
+		msgs, total, err = f.Store.SearchMessagesQuery(search.Parse("🎉 -🎉"), 0, 50)
+		require.NoError(t, err)
+		assert.Zero(t, total)
+		assert.Empty(t, msgs)
+	})
 
 	// Multi-word query was the canonical PG failure: "invoice review"
 	// fed straight into to_tsquery would error. Now it tokenizes into
