@@ -149,6 +149,7 @@ func (p *commitmentPass) run(ctx context.Context, personID int64, scan func(cont
 // output is unusable, or whose text changed during the call, stays unread and
 // waits for the next run.
 func (p *commitmentPass) readPerson(ctx context.Context, personID int64, ids []int64) error {
+	start := p.person.Requests
 	cfg := p.cfg
 	for len(ids) > 0 {
 		sources, rest, err := p.sources(ctx, CommitmentQuery{
@@ -171,7 +172,7 @@ func (p *commitmentPass) readPerson(ctx context.Context, personID int64, ids []i
 			half := len(batch) / 2
 			if errors.Is(err, ErrPersonBudgetExceeded) {
 				// Before the first send, a smaller message may still fit.
-				if p.person.Requests > 0 {
+				if p.person.Requests > start {
 					return err
 				}
 			} else if err != nil && (half == 0 || !errors.Is(err, ErrBudgetExceeded)) {
@@ -216,7 +217,6 @@ func (p *commitmentPass) call(ctx context.Context, personID int64, sources []Com
 	if err != nil {
 		return nil, err
 	}
-
 	prepared, err := p.Runner.PrepareStructured(ctx, request)
 	if err != nil {
 		return nil, err

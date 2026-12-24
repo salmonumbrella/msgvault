@@ -158,6 +158,16 @@ func messageReadingRequest(sources []CommitmentSource, cfg CommitmentConfig, pro
 	}, nil
 }
 
+func messageReads(sources []CommitmentSource) ([]CommitmentRead, map[string]int) {
+	reads := make([]CommitmentRead, len(sources))
+	index := make(map[string]int, len(sources))
+	for i, source := range sources {
+		reads[i] = CommitmentRead{MessageID: source.MessageID, BodySHA256: source.BodySHA256}
+		index[commitmentMessageKey(source.MessageID)] = i
+	}
+	return reads, index
+}
+
 // ParseCommitments returns one read per source. It keeps only promises whose
 // quote is in the author's own text, and drops the rest.
 func ParseCommitments(output jsontext.Value, sources []CommitmentSource) ([]CommitmentRead, error) {
@@ -175,12 +185,7 @@ func ParseCommitments(output jsontext.Value, sources []CommitmentSource) ([]Comm
 	if err := decodeSingleJSON(output, &parsed); err != nil {
 		return nil, err
 	}
-	reads := make([]CommitmentRead, len(sources))
-	index := make(map[string]int, len(sources))
-	for i, source := range sources {
-		reads[i] = CommitmentRead{MessageID: source.MessageID, BodySHA256: source.BodySHA256}
-		index[commitmentMessageKey(source.MessageID)] = i
-	}
+	reads, index := messageReads(sources)
 	for _, found := range parsed.Promises {
 		i, ok := index[found.Message]
 		if !ok {

@@ -43,12 +43,7 @@ func parseObservations(output jsontext.Value, sources []CommitmentSource) ([]Com
 	if err := decodeSingleJSON(output, &parsed); err != nil {
 		return nil, err
 	}
-	reads := make([]CommitmentRead, len(sources))
-	index := make(map[string]int, len(sources))
-	for i, src := range sources {
-		reads[i] = CommitmentRead{MessageID: src.MessageID, BodySHA256: src.BodySHA256}
-		index[commitmentMessageKey(src.MessageID)] = i
-	}
+	reads, index := messageReads(sources)
 	for _, item := range parsed.Observations {
 		i, ok := index[item.Message]
 		if !ok {

@@ -20,21 +20,25 @@ type PersonObservation struct {
 // observationSQL joins each message to the person who wrote it, as linked now, so
 // merges and splits need no repair. Tracking is left to the caller: it limits what
 // is sent, not what is listed.
-func (s *Store) observationSQL(ctx context.Context) (string, []any) {
+func (s *Store) observationSQL(ctx context.Context, listing bool) (string, []any) {
 	eligible, args := s.personSweepEligibleSQL(ctx)
 	trusted, types := personSweepAuthenticatedSenderPredicate()
-	return ` FROM messages m JOIN sources src ON src.id=m.source_id
+	from := " FROM messages m LEFT JOIN message_observations o ON o.message_id=m.id"
+	if listing {
+		// CROSS JOIN keeps SQLite from walking every chat before checking for observations.
+		from = " FROM message_observations o CROSS JOIN messages m"
+	}
+	return from + ` JOIN sources src ON src.id=m.source_id
 JOIN conversations c ON c.id=m.conversation_id
 JOIN person_participants pp ON pp.participant_id=COALESCE(m.sender_id,
  (SELECT MIN(fr.participant_id) FROM message_recipients fr WHERE fr.message_id=m.id AND fr.recipient_type='from' HAVING MIN(fr.participant_id)=MAX(fr.participant_id)))
-LEFT JOIN message_observations o ON o.message_id=m.id
 WHERE c.conversation_type IN ('direct_chat','group_chat') AND NOT COALESCE(m.is_from_me,FALSE)
 AND m.sent_at IS NOT NULL AND m.message_type NOT IN ('email','calendar_event','meeting_transcript','synctech_sms_call')
 AND ` + eligible + ` AND ` + trusted, append(args, types...)
 }
 
 func (s *Store) UnreadObservations(ctx context.Context, since time.Time) (map[int64][]int64, error) {
-	from, args := s.observationSQL(ctx)
+	from, args := s.observationSQL(ctx, false)
 	sent := s.loopTimeKey("m.sent_at")
 	rows, err := s.db.QueryContext(ctx, `SELECT pp.person_id,m.id`+from+`
  AND EXISTS (SELECT 1 FROM person_tracking t WHERE t.person_id=pp.person_id)
@@ -61,7 +65,7 @@ func (s *Store) ObservationSources(ctx context.Context, q peoplesweep.Commitment
 		return nil, nil, err
 	}
 	batch := peoplesweep.CommitmentBatch{MaxItems: q.MaxItems, MaxBytes: q.MaxBytes}
-	from, args := s.observationSQL(ctx)
+	from, args := s.observationSQL(ctx, false)
 	ids := q.MessageIDs
 	for len(ids) > 0 {
 		page := ids[:min(len(ids), q.MaxItems, 200)]
@@ -84,28 +88,41 @@ func (s *Store) ObservationSources(ctx context.Context, q peoplesweep.Commitment
 		if err != nil {
 			return nil, nil, err
 		}
-		for _, id := range page {
+		for i, id := range page {
 			at, ok := times[id]
-			if ok && !details[id].Forwarded {
-				body, err := s.GetMessageBodyText(ctx, id)
-				if err != nil {
+			if !ok || details[id].Forwarded {
+				continue
+			}
+			body, err := s.GetMessageBodyText(ctx, id)
+			if err != nil {
+				return nil, nil, err
+			}
+			if body == "" {
+				continue
+			}
+			authored := preprocess.MaskReplyQuotes(body)
+			hash := CommitmentBodyHash(body)
+			if strings.TrimSpace(authored) == "" {
+				// Record an empty read until the body changes.
+				if err := s.SaveObservationReads(ctx, []peoplesweep.CommitmentRead{{MessageID: id, BodySHA256: hash}}); err != nil {
 					return nil, nil, err
 				}
-				if body != "" {
-					fits, err := batch.Add(peoplesweep.CommitmentSource{MessageID: id, SentAt: at, Body: body, Authored: preprocess.MaskReplyQuotes(body), BodySHA256: CommitmentBodyHash(body)})
-					if err != nil {
-						return nil, nil, err
-					}
-					if !fits {
-						return batch.Sources, ids, nil
-					}
-				}
+				continue
 			}
-			ids = ids[1:]
+			fits, err := batch.Add(peoplesweep.CommitmentSource{
+				MessageID: id, SentAt: at, Body: body, Authored: authored, BodySHA256: hash,
+			})
+			if err != nil {
+				return nil, nil, err
+			}
+			if !fits {
+				return batch.Sources, ids[i:], nil
+			}
 			if len(batch.Sources) == q.MaxItems {
-				return batch.Sources, ids, nil
+				return batch.Sources, ids[i+1:], nil
 			}
 		}
+		ids = ids[len(page):]
 	}
 	return batch.Sources, nil, nil
 }
@@ -122,8 +139,8 @@ func (s *Store) SaveObservationReads(ctx context.Context, reads []peoplesweep.Co
 }
 
 func (s *Store) PersonObservations(ctx context.Context, personID int64, includeSensitive bool) ([]PersonObservation, error) {
-	from, args := s.observationSQL(ctx)
-	rows, err := s.db.QueryContext(ctx, `SELECT m.id,m.sent_at,o.observations`+from+` AND pp.person_id=? AND o.observations <> '[]' ORDER BY `+s.loopTimeKey("m.sent_at")+` DESC,m.id DESC`, append(args, personID)...)
+	query, args := s.personObservationsQuery(ctx, personID)
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -154,4 +171,9 @@ func scheduleObservationTx(ctx context.Context, tx *loggedTx, from, into int64) 
 SELECT ? FROM message_observations WHERE message_id=? AND (observations IS NULL OR observations <> '[]')
 ON CONFLICT(message_id) DO NOTHING`, into, from)
 	return err
+}
+
+func (s *Store) personObservationsQuery(ctx context.Context, personID int64) (string, []any) {
+	from, args := s.observationSQL(ctx, true)
+	return `SELECT m.id,m.sent_at,o.observations` + from + ` AND pp.person_id=? AND o.message_id=m.id AND o.observations <> '[]' ORDER BY ` + s.loopTimeKey("m.sent_at") + ` DESC,m.id DESC`, append(args, personID)
 }

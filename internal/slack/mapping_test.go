@@ -3,11 +3,13 @@ package slack
 import (
 	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/vector/preprocess"
 )
 
 func TestMapMessageSizeEstimate(t *testing.T) {
@@ -392,6 +394,13 @@ func TestMapMessagePayloadRules(t *testing.T) {
 	t.Parallel()
 	lookup := func(string) string { return "" }
 	unfurl := []LegacyAttachment{{Fallback: "Some Page Title — example.com"}}
+
+	t.Run("shared attachment has no authored words", func(t *testing.T) {
+		m := Message{TS: "1.000001", User: "U1", Attachments: unfurl}
+		_, text := mapMessage(&m, "C1", 1, 1, false, lookup)
+		assert.Contains(t, text, unfurl[0].Fallback)
+		assert.Empty(t, strings.TrimSpace(preprocess.MaskReplyQuotes(text)))
+	})
 
 	t.Run("bot message with empty text gets payload body", func(t *testing.T) {
 		m := Message{TS: "1.000001", BotID: "B1", Attachments: unfurl}

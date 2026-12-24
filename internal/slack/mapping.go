@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/msgvault/internal/msgsegment"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/textutil"
 )
@@ -391,7 +392,9 @@ func mapMessage(m *Message, channelID string, conversationID, storeSourceID int6
 	text := strings.TrimSpace(renderText(m.Text, lookupName))
 	if m.rendersPayload(text) {
 		if extra := payloadText(m, lookupName); extra != "" {
-			if text == "" || strings.Contains("\n"+extra+"\n", "\n"+text+"\n") {
+			if m.BotID == "" && len(m.Attachments) > 0 {
+				text = msgsegment.ForwardedSeparator + "\n" + extra
+			} else if text == "" || strings.Contains("\n"+extra+"\n", "\n"+text+"\n") {
 				text = extra
 			} else {
 				text += "\n" + extra

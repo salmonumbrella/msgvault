@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -218,11 +219,16 @@ func TestObservationFromRecipientAndEmptyRead(t *testing.T) {
 	s.update("INSERT INTO message_recipients(message_id,participant_id,recipient_type) SELECT id,sender_id,'from' FROM messages WHERE id=?", id)
 	s.update("UPDATE messages SET sender_id=NULL WHERE id=?", id)
 	empty := s.chat("direct_chat", "> quoted history", day)
-	assert.ElementsMatch(t, []int64{id, empty}, s.run())
+	assert.Equal(t, []int64{id}, s.run())
+	unread, err := s.f.Store.UnreadObservations(t.Context(), now.Add(-365*day))
+	require.NoError(t, err)
+	assert.Empty(t, unread[person])
 	rows := s.observations(person)
 	require.Len(t, rows, 1)
 	assert.Equal(t, id, rows[0].MessageID)
 	assert.Empty(t, s.run())
+	s.update("UPDATE message_bodies SET body_text='I run' WHERE message_id=?", empty)
+	assert.Equal(t, []int64{empty}, s.run())
 }
 
 type failedSettlement struct{ loops.CommitmentReader }
@@ -244,4 +250,15 @@ func TestObservationBudgetAfterFailedSettlement(t *testing.T) {
 	_, err := s.worker.Run(t.Context(), peoplesweep.RunRequest{Kind: peoplesweep.RunScheduled, Mode: peoplesweep.RunIncremental})
 	require.ErrorIs(t, err, errSettlement)
 	assert.Equal(t, []int64{mail}, s.model.sent)
+}
+
+func TestObservationHalvesAfterPromise(t *testing.T) {
+	s, _ := newObservationSweep(t)
+	grantObservations(t, s)
+	s.worker.Config.Commitments.Enabled = true
+	s.worker.Config.Budgets.MaxInputTokensPerPerson = 1600
+	mail := s.email(alex, []string{me}, "I'll call.", ago(day))
+	s.chat("group_chat", "I like "+strings.Repeat("details ", 500), day)
+	chat := s.chat("group_chat", "I run", 2*day)
+	assert.Equal(t, []int64{mail, chat}, s.run())
 }
