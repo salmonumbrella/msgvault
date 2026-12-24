@@ -169,7 +169,7 @@ func runStageDeleteFromQuery(cmd *cobra.Command, queryText string) error {
 	operationToken := preflightResp.JSON200.OperationToken
 	return submitStageDelete(cmd, store, &generated.StageDeletionBody{
 		Description: &description, DryRun: &stageDeleteDryRun, OperationToken: &operationToken, Selection: &selection,
-	}, 0)
+	}, false)
 }
 
 func checkStageDeleteIndex(state string) error {
@@ -234,15 +234,15 @@ func stageDeleteSearchIDs(cmd *cobra.Command, store *daemonclient.Client, queryT
 	description := "staged from CLI search"
 	return submitStageDelete(cmd, store, &generated.StageDeletionBody{
 		Description: &description, DryRun: &stageDeleteDryRun, MessageIds: ids,
-	}, int64(len(ids)))
+	}, true)
 }
 
 func stageDeleteNoMatches() error {
-	return &daemonclient.APIError{
+	return stageDeleteDaemonErr("stage deletion", &daemonclient.APIError{
 		Status:  http.StatusBadRequest,
 		Code:    "no_messages_matched",
 		Message: "No messages matched the reviewed selection",
-	}
+	})
 }
 
 func runStageDeleteFromIDs(cmd *cobra.Command) error {
@@ -264,23 +264,22 @@ func runStageDeleteFromIDs(cmd *cobra.Command) error {
 	description := "staged from CLI message IDs"
 	return submitStageDelete(cmd, store, &generated.StageDeletionBody{
 		Description: &description, DryRun: &stageDeleteDryRun, MessageIds: messageIDs,
-	}, 0)
+	}, false)
 }
 
-// matched is the search count when submitting search results as IDs.
-func submitStageDelete(cmd *cobra.Command, store *daemonclient.Client, body *generated.StageDeletionBody, matched int64) error {
+func submitStageDelete(cmd *cobra.Command, store *daemonclient.Client, body *generated.StageDeletionBody, searchIDs bool) error {
 	stageResp, err := daemonclient.APIResponseWithStatuses(store, []int{200, 201}, func(client *apiclient.Client) (*generated.StageDeletionResp, error) {
 		return client.StageDeletionWithResponse(cmd.Context(), &generated.StageDeletionRequestOptions{
 			Body: body,
 		})
 	})
 	if err != nil {
-		if body.Selection == nil && matched == 0 {
+		if body.Selection == nil && !searchIDs {
 			return stageDeleteMessageIDsDaemonErr(err)
 		}
 		var apiErr *daemonclient.APIError
-		if matched > 0 && errors.As(err, &apiErr) && apiErr.APIErrorCode() == "no_messages_matched" {
-			if err := writeStageDeletePreflight(cmd.OutOrStdout(), matched, 0); err != nil {
+		if searchIDs && errors.As(err, &apiErr) && apiErr.APIErrorCode() == "no_messages_matched" {
+			if err := writeStageDeletePreflight(cmd.OutOrStdout(), int64(len(body.MessageIds)), 0); err != nil {
 				return err
 			}
 			return stageDeleteNotDeletable("stage deletion", "No item in the reviewed selection can be deleted from its source")
@@ -304,11 +303,8 @@ func submitStageDelete(cmd *cobra.Command, store *daemonclient.Client, body *gen
 		return errors.New("stage deletion returned no response body")
 	}
 
-	if matched > 0 {
-		skipped := matched - result.MessageCount
-		result.MatchedCount = &matched
-		result.SkippedCount = &skipped
-		if err := writeStageDeletePreflight(cmd.OutOrStdout(), matched, result.MessageCount); err != nil {
+	if searchIDs && result.MatchedCount != nil {
+		if err := writeStageDeletePreflight(cmd.OutOrStdout(), *result.MatchedCount, result.MessageCount); err != nil {
 			return err
 		}
 	}

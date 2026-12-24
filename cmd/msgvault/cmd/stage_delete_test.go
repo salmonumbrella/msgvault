@@ -118,13 +118,14 @@ func TestStageDeleteWithoutCache(t *testing.T) {
 	assert.Contains(t, out, "1 matching item(s); 0 message(s) can be staged; 1 item(s) will be skipped")
 	for _, args := range [][]string{{"from:absent@example.com"}, {"--source-id", "999999"}} {
 		_, err = run(args...)
-		require.EqualError(t, err, "API error (400): No messages matched the reviewed selection")
+		require.EqualError(t, err, "stage deletion: API error (400): No messages matched the reviewed selection")
 		assert.Equal(t, 3, ExitCode(err))
 	}
 	out, err = run("--dry-run")
 	require.NoError(t, err)
-	assert.Contains(t, out, "Dry run: 1 message(s)")
-	assert.Contains(t, out, "1 of 2 matching item(s)")
+	assert.Equal(t, "Preflight: 2 matching item(s); 1 message(s) can be staged; 1 item(s) will be skipped.\n"+
+		"Dry run: 1 message(s) would be staged; no deletion batch was created.\n"+
+		"1 of 2 item(s) were skipped: not found, already deleted, or not deletable from their source (such as chats, meetings, or mail from other sources).\n", out)
 	out, err = run("--source-id", strconv.FormatInt(gmail, 10))
 	require.NoError(t, err)
 	assert.Contains(t, out, "Staged 1 message(s)")
