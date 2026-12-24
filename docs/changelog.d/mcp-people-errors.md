@@ -1,3 +1,3 @@
 ### Bug fixes
 
-- MCP `get_person_relationship` now explains when a contact has no relationship history. It joins `list_relationships` and `search_people` in explaining when to retry, when to rebuild the analytics cache, and when the archive’s analytics engine cannot run the tool.
+- MCP `get_person_relationship` now says when a person has no relationship instead of returning an internal error. It, `list_relationships`, and `search_people` also say when to retry, when the analytics cache needs a rebuild, and that they don't work on PostgreSQL or with `engine = "sql"`.

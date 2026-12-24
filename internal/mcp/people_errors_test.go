@@ -22,10 +22,10 @@ func TestMCPPeopleDaemonErrors(t *testing.T) {
 		{"list", ToolListRelationships, "POST /api/v1/relationships", "sql-fallback", "building", building},
 		{"observed", ToolSearchPeople, "POST /api/v1/participants/search", "sql-fallback", "building", building},
 		{"profiles", ToolSearchPeople, "POST /api/v1/participants/search", "sql-fallback", "building", building},
-		{"postgres", ToolSearchPeople, "POST /api/v1/participants/search", "postgres", "absent", "this tool is unavailable on PostgreSQL archives"},
-		{"sql", ToolSearchPeople, "POST /api/v1/participants/search", "sql", "absent", `this tool is unavailable with analytics engine = "sql"`},
+		{"postgres", ToolSearchPeople, "POST /api/v1/participants/search", "postgres", "absent", "this tool is not supported on PostgreSQL archives"},
+		{"sql", ToolSearchPeople, "POST /api/v1/participants/search", "sql", "absent", `this tool is not supported with analytics engine = "sql"; ask the archive owner to change the engine`},
 		{"contact", ToolGetPersonRelationship, "GET /api/v1/participants/11", "initializing", "building", building},
-		{"missing", ToolSearchPeople, "POST /api/v1/participants/search", "sql-fallback", "absent", "the analytics cache is unavailable; ask the archive owner to run msgvault build-cache --full-rebuild"},
+		{"missing", ToolSearchPeople, "POST /api/v1/participants/search", "sql-fallback", "absent", "the analytics cache is unavailable; ask the archive owner to run msgvault build-cache --full-rebuild, then retry"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

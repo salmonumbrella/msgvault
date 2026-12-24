@@ -104,14 +104,14 @@ func peopleDaemonError(toolName string, err error) *toolResult {
 		}
 		switch apiErr.AnalyticsEngine {
 		case "postgres":
-			return toolErrorResult("this tool is unavailable on PostgreSQL archives")
+			return toolErrorResult("this tool is not supported on PostgreSQL archives")
 		case "sql":
-			return toolErrorResult(`this tool is unavailable with analytics engine = "sql"`)
+			return toolErrorResult(`this tool is not supported with analytics engine = "sql"; ask the archive owner to change the engine`)
 		}
 		if apiErr.CacheReadiness == "building" {
 			return toolErrorResult(analyticsCachePreparing)
 		}
-		return toolErrorResult("the analytics cache is unavailable; ask the archive owner to run msgvault build-cache --full-rebuild")
+		return toolErrorResult("the analytics cache is unavailable; ask the archive owner to run msgvault build-cache --full-rebuild, then retry")
 	}
 	return nil
 }
