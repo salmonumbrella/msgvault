@@ -1274,16 +1274,23 @@ func TestFailedPersonReadDoesNotStallWatches(t *testing.T) {
 		}
 		require.ElementsMatch(t, want, got)
 	}
-	// The person watch can't be matched reliably, so it is pinged as well.
-	send(conv, other, thread.ID, person.ID)
+	before := len(h.received())
+	st.insertFrom(t, gmail, conv, "historical", now.Add(-1000*time.Hour), false, bobAddr)
+	require.NoError(t, svc.RunPass(ctx))
+	require.Len(t, h.received(), before)
+
+	// The cached list still matches Bob and excludes other senders.
+	send(conv, other, thread.ID)
+	send(elsewhere, bobAddr, person.ID)
 
 	// A restart leaves no participant list to match against.
 	svc, err = NewService(opts)
 	require.NoError(t, err)
 	require.NoError(t, svc.RunPass(ctx))
-	send(elsewhere, bobAddr, person.ID)
+	send(elsewhere, bobAddr)
 
-	// An undelivered ping is kept, and later activity follows it.
+	// Once reads recover, an undelivered ping is kept and later activity follows it.
+	st.failID = 0
 	h.setStatus(http.StatusInternalServerError)
 	send(elsewhere, bobAddr, person.ID)
 	pending := svc.subs[person.ID].pending
