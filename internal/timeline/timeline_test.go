@@ -1586,7 +1586,7 @@ func TestTimelineDateAnchorUsesLocalNoonAcrossDST(t *testing.T) {
 }
 
 func TestTimelineEmailCopies(t *testing.T) {
-	for _, name := range []string{"copies only", "same timestamp", "different dates", "different subjects"} {
+	for _, name := range []string{"rolling window", "copies only", "same timestamp", "different dates", "different subjects"} {
 		t.Run(name, func(t *testing.T) {
 			f := storetest.New(t)
 			ctx := t.Context()
@@ -1640,6 +1640,23 @@ func TestTimelineEmailCopies(t *testing.T) {
 			var beforeDay, beforeAnchor string
 			var neighbour int64
 			switch name {
+			case "rolling window":
+				insert(other.ID, conv, "a@example.test", at, true)
+				insert(f.Source.ID, f.ConvID, "b@example.test", at.Add(time.Minute), false)
+				insert(other.ID, conv, "c@example.test", at.Add(2*time.Minute), true)
+				insert(other.ID, conv, "older@example.test", at.Add(-24*time.Hour), true)
+				project()
+				req := timeline.Request{With: fmt.Sprintf("person:%d", person.ID), Days: 2}
+				before := build(req).History
+				require.Len(t, before, 3)
+				at = at.AddDate(0, 0, 1)
+				after := build(req).History
+				require.Len(t, after, 2)
+				for i, entry := range after {
+					assert.Equal(t, before[i].Ref, entry.Ref)
+					assert.Equal(t, before[i].Revision, entry.Revision)
+				}
+				return
 			case "copies only":
 				project()
 				beforeDay, beforeAnchor = scoped(day), scoped(around(first))

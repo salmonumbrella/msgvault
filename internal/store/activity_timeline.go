@@ -201,7 +201,7 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			args = append(args, partArgs...)
 		}
 
-		// Size conversations over the full window on both sides of Around.
+		// Size conversations per day on both sides of Around.
 		// Copies share a timestamp, so discard whole groups outside the time
 		// bounds before ranking. Break ties by ID only after choosing a copy.
 		var bounds []string
@@ -265,7 +265,7 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 				WHERE ` + strings.Join(where, " AND ") + `
 			), sized AS (
 				SELECT eligible.*,
-				       COUNT(*) OVER (PARTITION BY source_id, conv_key) AS burst_size
+				       COUNT(*) OVER (PARTITION BY source_id, conv_key, local_date) AS burst_size
 				FROM eligible
 			), ranked AS (
 				SELECT source_id, conv_key, conv_id, local_date, channel, occurred_at, message_id,
@@ -293,7 +293,8 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			       SUM(CASE WHEN priority = 2 THEN 1 ELSE 0 END) AS outbound,
 			       COUNT(*) AS msg_count,
 			       MAX(copy_count) AS copies,
-			       MAX(CASE WHEN rn = 1 THEN message_id END) AS anchor_id, string_agg(CAST(message_id AS TEXT), ',' ORDER BY message_id) AS message_ids
+			       MAX(CASE WHEN rn = 1 THEN message_id END) AS anchor_id,
+			       string_agg(CAST(message_id AS TEXT), ',' ORDER BY message_id) AS message_ids
 			FROM filtered
 			GROUP BY source_id, conv_key, conv_id, local_date
 			ORDER BY MAX(occurred_at) ` + order + `, MAX(CASE WHEN rn = 1 THEN message_id END) ` + order + `

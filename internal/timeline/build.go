@@ -1066,10 +1066,11 @@ func burstToEntry(b store.TimelineBurst, scope Scope) Entry {
 		ref = fmt.Sprintf("conv:%d", b.ConversationID)
 	}
 	return Entry{
-		Kind:      "burst",
-		Ref:       ref,
-		AnchorRef: fmt.Sprintf("msg:%d", b.AnchorMessageID),
-		Time:      b.LastAt, messageIDs: b.MessageIDs,
+		Kind:       "burst",
+		Ref:        ref,
+		AnchorRef:  fmt.Sprintf("msg:%d", b.AnchorMessageID),
+		Time:       b.LastAt,
+		messageIDs: b.MessageIDs,
 		Open:       filterOpenTargets(open, scope),
 		HiddenText: b.HiddenText,
 		Burst: &BurstEntry{
