@@ -114,8 +114,19 @@ func PrepareICalendar(raw []byte) ([]PreparedICS, []error, error) {
 	if err != nil {
 		return nil, nil, &icsInterpretationError{err}
 	}
-	items, err := prepareICSComponents(components, false)
+	items, err := prepareICSComponents(skipOversizedICS(components, &skipped), false)
 	return items, skipped, err
+}
+
+// skipOversizedICS moves events too large to read back into skipped.
+func skipOversizedICS(components []calevent.ICSComponent, skipped *[]error) []calevent.ICSComponent {
+	return slices.DeleteFunc(components, func(c calevent.ICSComponent) bool {
+		if len(c.Raw) <= maxMeetingRawBytes {
+			return false
+		}
+		*skipped = append(*skipped, fmt.Errorf("VEVENT (UID %q): %w", c.UID, errMeetingRawTooLarge))
+		return true
+	})
 }
 
 // PersistICalendarContext imports prepared events atomically under the same

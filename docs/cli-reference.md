@@ -2964,11 +2964,11 @@ msgvault import-ics calendar.ics --identifier personal-calendar
 ```
 
 Pick a stable `--identifier` for each export. The file can contain consecutive
-`VCALENDAR` blocks. msgvault skips any event it cannot read and reports its
-calendar and event numbers, UID when available, and the error. It imports the
-readable events, prints the skipped count, and exits with a nonzero status
-if it skipped any events. It rejects the entire file if it cannot parse it
-as iCalendar or encounters an unsupported `METHOD`.
+`VCALENDAR` blocks. msgvault skips any event it cannot read and reports the
+error, naming the event by its UID, its calendar and event numbers, or both.
+It imports the readable events, prints the skipped count, and exits with a
+nonzero status if it skipped any events. It rejects the entire file if it
+cannot parse it as iCalendar or encounters an unsupported `METHOD`.
 An all-day event that ends on its start date counts as one day.
 
 Each readable `VEVENT` becomes its own

@@ -67,8 +67,10 @@ func TestImportICSCommandImportsFile(t *testing.T) {
 	oversized := filepath.Join(t.TempDir(), "oversized.ics")
 	large := "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:large@example.com\r\nDTSTART:20270302T120000Z\r\nDESCRIPTION:" + strings.Repeat("x", 64<<20) + "\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
 	requirements.NoError(os.WriteFile(oversized, []byte(large), 0600))
-	_, err = importer.ImportICS(t.Context(), st, oversized, "oversized-export")
-	requirements.Error(err)
+	result, err := importer.ImportICS(t.Context(), st, oversized, "oversized-export")
+	requirements.NoError(err)
+	requirements.Len(result.Skipped, 1)
+	assertions.ErrorContains(result.Skipped[0], "large@example.com")
 	_, err = st.GetSourceByTypeAndIdentifier(t.Context(), "ics", "oversized-export")
 	requirements.ErrorIs(err, store.ErrSourceNotFound)
 }
