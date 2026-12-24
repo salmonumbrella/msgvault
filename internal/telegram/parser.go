@@ -22,7 +22,7 @@ import (
 
 const resultFile = "result.json"
 
-var ErrNoOwner = errors.New("telegram: export does not identify the exporting user; pass --me <numeric-id> if the export includes chat IDs; exports without chat IDs are too old to import")
+var ErrNoOwner = errors.New("telegram: export does not identify the exporting user; pass --me <numeric-id>, unless the export has no chat IDs and is too old to import")
 var peerID = regexp.MustCompile(`^(user|chat|channel)[0-9]+$`)
 
 // ExportReader makes two passes. It holds one chat in memory, plus any
@@ -192,7 +192,7 @@ func (r *ExportReader) decodeChat(dec *jsontext.Decoder, visit func(*Chat) error
 		return fmt.Errorf("telegram: decode chat: %w", err)
 	}
 	if chat.ID <= 0 {
-		return fmt.Errorf("telegram: chat %q needs a positive id; exports without chat IDs are too old to import", chat.Name)
+		return fmt.Errorf("telegram: chat %q has no valid chat ID; exports without chat IDs are too old to import", chat.Name)
 	}
 	return visit(&chat)
 }
@@ -296,7 +296,7 @@ func (m *Message) parseDates(loc *time.Location) error {
 		return nil
 	}
 	if loc == nil {
-		return errors.New("missing date_unixtime; pass --timezone with the export computer's IANA timezone")
+		return errors.New("date has no time zone; pass --timezone with the zone where the export was made, such as Europe/Berlin")
 	}
 	m.SentAt, err = parseLocalDate(m.Date, loc)
 	if err != nil {
@@ -321,7 +321,7 @@ func (m *Message) parseDates(loc *time.Location) error {
 func parseLocalDate(value string, loc *time.Location) (time.Time, error) {
 	parsed, err := imazingcsv.ParseWallTime(strings.Replace(value, "T", " ", 1), loc)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("%w; check --timezone", err)
+		return time.Time{}, fmt.Errorf("%w; check --timezone is the zone where the export was made", err)
 	}
 	return parsed, nil
 }

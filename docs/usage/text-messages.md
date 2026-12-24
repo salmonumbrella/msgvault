@@ -791,20 +791,21 @@ pass your numeric Telegram user ID with `--me`:
 msgvault import-telegram --me 482111 /path/to/chat-export
 ```
 
-Older exports record local dates without a time zone. By default, msgvault
-uses your computer's local time zone. If you exported in a different zone,
-or msgvault can't detect the local zone (including on Windows), specify the
-IANA name of the zone where you made the export. Check the time zone on
-your first import because later imports keep the original sent times.
-If an import stops on a date that doesn't exist in that zone, chats already
-imported keep times from that zone.
+Exports made before mid-2022 can hold local dates without a time zone.
+msgvault reads them in this computer's time zone. If you made the export in
+another zone, name that zone with `--timezone`. These exports always need
+`--timezone` on Windows, and on any computer where msgvault can't detect the
+zone:
 
 ```bash
 msgvault import-telegram --timezone Europe/Berlin /path/to/TelegramExport
 ```
 
-Unix timestamps take precedence over local dates. Exports without chat IDs
-are too old to import.
+Set the right zone on your first import, because later imports keep the sent
+times already stored. If an import stops on a date that doesn't exist in the
+zone, the chats already imported stay in the archive with times from that zone.
+
+The oldest exports have no chat IDs and can't be imported.
 
 Imported messages include senders, replies, edit markers, and available media.
 The importer skips service messages, unsupported entries, and polls, locations,
@@ -813,12 +814,10 @@ summary.
 
 A later export adds new messages and fills in missing media. For messages
 marked as edited, msgvault updates the archived text and search results.
-When either export lacks a Unix send time, msgvault compares how long
-after sending each edit was made using the local dates in each export.
-Otherwise, or if local dates are missing, it compares Unix edit times
-when available. It skips older edits and their media.
-Original senders, sent times, stored media, and messages
-missing from the export stay in the archive.
+An older edit doesn't replace a newer one. The exception is an export with only
+local dates: edits made within an hour of each other around a clock change can
+be put in the wrong order. Original senders, sent times, stored media, and
+messages missing from the export stay in the archive.
 
 Messages archived before msgvault supported Telegram edits have no stored
 edit time. Start with your newest export. The first time an export marks

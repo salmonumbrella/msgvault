@@ -3581,7 +3581,7 @@ msgvault import-telegram <export-dir>
 | Flag | Default | Description |
 |---|---|---|
 | `--me` | Export owner | Numeric Telegram user ID; required for single-chat exports |
-| `--timezone` | Local zone if detected | IANA time zone for older exports with local dates, such as `Europe/Berlin`. Required for those exports on Windows. Unix timestamps ignore it. |
+| `--timezone` | This computer's zone | Time zone where the export was made, such as `Europe/Berlin`. Used only for local dates without a zone, found in some exports made before mid-2022. Required for those exports on Windows and wherever the zone can't be detected. |
 | `--limit` | `0` | Maximum messages added; `0` imports all messages |
 | `--no-resume` | `false` | Scan every chat, ignoring the resume checkpoint |
 | `--no-default-identity` | `false` | Skip automatic account identity creation |

@@ -34,10 +34,12 @@ local archive. The exporting user is taken from the export's
 personal_information; pass --me <numeric-id> to override it (required for
 single-chat exports, which do not identify the owner).
 
-Older exports with local dates use the exporting computer's time zone.
-Pass --timezone Europe/Berlin if it differs from your local zone or cannot
-be detected (including on Windows). Unix timestamps ignore this flag.
-Exports without chat IDs are too old to import.
+Exports made before mid-2022 can hold local dates without a time zone. They are
+read in this computer's zone. If the export was made in another zone, pass that
+zone, such as --timezone Europe/Berlin. These exports always need --timezone on
+Windows, and wherever the zone can't be detected. Set it on the first import;
+later imports keep the sent times. The oldest exports, which have no chat IDs,
+can't be imported.
 
 Service messages (membership changes, calls, pins) are not imported.
 Re-importing adds new messages, fills missing media and updates the text of
@@ -60,7 +62,7 @@ Examples:
 				return err
 			}
 			if timezone == "Local" {
-				return usageErr(cmd, errors.New("--timezone requires a concrete IANA name"))
+				return usageErr(cmd, errors.New("--timezone needs a zone name such as Europe/Berlin, not Local"))
 			}
 			opts.Location = nil
 			if timezone != "" {
@@ -76,7 +78,7 @@ Examples:
 			return runImportTelegram(cmd, args[0], opts)
 		},
 	}
-	cmd.Flags().StringVar(&timezone, "timezone", "", "IANA time zone for older exports with local dates (defaults to the local zone when available)")
+	cmd.Flags().StringVar(&timezone, "timezone", "", "time zone where an export with local dates was made, such as Europe/Berlin (default: this computer's zone, if detected)")
 	cmd.Flags().StringVar(&opts.Me, "me", "", "your numeric Telegram user ID (overrides the export's owner)")
 	cmd.Flags().IntVar(&opts.Limit, "limit", 0, "maximum messages to add (0 imports all)")
 	cmd.Flags().BoolVar(&opts.NoDefaultIdentity, "no-default-identity", false, noDefaultIdentityHelp)

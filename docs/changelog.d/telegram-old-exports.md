@@ -1,3 +1,3 @@
 ### Improvements
 
-- `import-telegram` now reads older Telegram Desktop exports with numeric sender IDs and local dates. Use `--timezone` to specify the time zone of the computer that made the export.
+- `import-telegram` now reads Telegram Desktop exports made before mid-2022. If yours was made in another time zone, or you use Windows, name the zone with `--timezone` on the first import. The oldest exports, which have no chat IDs, still can't be imported.
