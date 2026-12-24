@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,7 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
-	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
 
@@ -68,9 +66,7 @@ func newRegisteredStageDeleteTestRoot(t *testing.T, contexts ...context.Context)
 
 func TestStageDeleteLargeSearch(t *testing.T) {
 	ctx := t.Context()
-	dir := t.TempDir()
-	dbPath := filepath.Join(dir, "archive.db")
-	st := testutil.NewSQLiteTestStoreAt(t, dbPath)
+	st, dbPath := mcpSQLiteStoreWithPath(t)
 	source, err := st.GetOrCreateSource("gmail", "owner@example.test")
 	require.NoError(t, err)
 	conversation, err := st.EnsureConversation(ctx, source.ID, "thread", "Newsletters")
