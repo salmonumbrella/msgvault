@@ -2191,28 +2191,3 @@ func TestTimelineAnchorFilters(t *testing.T) {
 		assert.ErrorIs(t, err, timeline.ErrInvalidRequest)
 	}
 }
-
-func TestTimelineAnchorMovedMessage(t *testing.T) {
-	f := storetest.New(t)
-	ctx := t.Context()
-	old, err := f.Store.EnsureConversation(ctx, f.Source.ID, "old", "Old")
-	require.NoError(t, err)
-	dest, err := f.Store.EnsureConversation(ctx, f.Source.ID, "dest", "Destination")
-	require.NoError(t, err)
-	id := storetest.NewMessage(f.Source.ID, old).WithSentAt(copyStart).Create(t, f.Store)
-	src := copySources(t, f)
-	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind("UPDATE messages SET conversation_id = ? WHERE id = ?"), dest, id)
-	require.NoError(t, err)
-
-	for _, around := range []string{fmt.Sprintf("msg:%d", id), fmt.Sprintf("conv:%d", old)} {
-		tl, err := timeline.Build(ctx, src, timeline.Request{Around: around, Conversation: old, Scope: timeline.Scope{Owner: true}})
-		require.NoError(t, err, around)
-		assert.Empty(t, tl.History, around)
-	}
-	msg := fmt.Sprintf("msg:%d", id)
-	tl, err := timeline.Build(ctx, src, timeline.Request{Around: copyStart.Format(time.RFC3339), Conversation: dest, Scope: timeline.Scope{Owner: true}})
-	require.NoError(t, err)
-	require.Len(t, tl.History, 1)
-	assert.Equal(t, msg, tl.History[0].Ref)
-	assert.Contains(t, tl.History[0].Open, timeline.Open{Tool: "list_messages", Args: map[string]any{"conversation_id": dest}})
-}

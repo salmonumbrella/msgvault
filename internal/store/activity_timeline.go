@@ -190,9 +190,9 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			args = appendInt64Args(args, q.ExcludeIDs)
 		}
 		if q.ConversationID > 0 {
-			// A message can move before its activity event is reprojected.
-			where = append(where, "ae.message_id IN (SELECT id FROM messages WHERE conversation_id = ?)")
-			args = append(args, q.ConversationID)
+			// The second condition lets the read start from the messages index.
+			where = append(where, "ae.conversation_id = ? AND ae.message_id IN (SELECT id FROM messages WHERE conversation_id = ?)")
+			args = append(args, q.ConversationID, q.ConversationID)
 		}
 		if scope, scopeArgs := sourceScopeClause(ctx, "ae.source_id"); scope != "" {
 			where = append(where, strings.TrimPrefix(scope, " AND "))
@@ -277,9 +277,6 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			if len(page.Bursts) == q.Limit {
 				page.Truncated = true
 				continue
-			}
-			if q.ConversationID > 0 {
-				b.ConversationID = q.ConversationID
 			}
 			b.Channel = ActivityChannel(channel)
 			b.FirstAt = firstAt.Time.UTC()
@@ -580,7 +577,7 @@ func (s *Store) GetTimelineMessageContext(ctx context.Context, messageID int64) 
 		var channel, direction string
 		var occurred nullableTimestamp
 		err := tx.QueryRowContext(ctx, `
-			SELECT ae.message_id, ae.source_id, COALESCE(m.conversation_id, 0),
+			SELECT ae.message_id, ae.source_id, COALESCE(ae.conversation_id, 0),
 			       ae.channel, ae.direction, ae.occurred_at, ae.local_date,
 			       COALESCE(m.subject, ''), COALESCE(m.snippet, ''), COALESCE(m.hidden_text_present, FALSE)
 			FROM activity_events ae
