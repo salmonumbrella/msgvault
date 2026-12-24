@@ -118,11 +118,16 @@ func (s *Store) GetCalendarOccurrenceContext(ctx context.Context, rawRef string)
 	return CalendarOccurrence{}, ErrCalendarOccurrenceNotFound
 }
 
-// ResolveTimelineMeetingsContext resolves linked meeting transcript message IDs
-// for all occurrences in one batched decision-graph lookup (no per-meeting N+1).
-func (s *Store) ResolveTimelineMeetingsContext(ctx context.Context, occurrences []CalendarOccurrence) (map[string][]int64, error) {
+// TimelineMeetingGroup identifies the preferred visible copy and all linked transcripts.
+type TimelineMeetingGroup struct {
+	PreferredRef  string
+	TranscriptIDs []int64
+}
+
+// ResolveTimelineMeetingsContext indexes meeting groups by each candidate's ref.
+func (s *Store) ResolveTimelineMeetingsContext(ctx context.Context, occurrences []CalendarOccurrence) (map[string]TimelineMeetingGroup, error) {
 	if len(occurrences) == 0 {
-		return map[string][]int64{}, nil
+		return map[string]TimelineMeetingGroup{}, nil
 	}
 	ctx, release, err := s.BeginReadSnapshotContext(ctx)
 	if err != nil {
@@ -132,8 +137,8 @@ func (s *Store) ResolveTimelineMeetingsContext(ctx context.Context, occurrences 
 	return s.resolveTimelineMeetingsInSnapshot(ctx, occurrences)
 }
 
-func (s *Store) resolveTimelineMeetingsInSnapshot(ctx context.Context, occurrences []CalendarOccurrence) (map[string][]int64, error) {
-	out := make(map[string][]int64, len(occurrences))
+func (s *Store) resolveTimelineMeetingsInSnapshot(ctx context.Context, occurrences []CalendarOccurrence) (map[string]TimelineMeetingGroup, error) {
+	out := make(map[string]TimelineMeetingGroup, len(occurrences))
 	if len(occurrences) == 0 {
 		return out, nil
 	}
@@ -142,6 +147,7 @@ func (s *Store) resolveTimelineMeetingsInSnapshot(ctx context.Context, occurrenc
 	seeds := make([]meetingDecisionEndpoint, 0, len(occurrences))
 	seedByRef := make(map[string]meetingDecisionEndpoint, len(occurrences))
 	for _, occ := range occurrences {
+		out[occ.Ref] = TimelineMeetingGroup{PreferredRef: occ.Ref}
 		if occ.Ref == "" {
 			continue
 		}
@@ -150,6 +156,9 @@ func (s *Store) resolveTimelineMeetingsInSnapshot(ctx context.Context, occurrenc
 			continue
 		}
 		seed, err := s.meetingOccurrenceKey(ctx, endpointFromRef(parsed), &budget)
+		if errors.Is(err, ErrQueryTooBroad) || errors.Is(err, calrecur.ErrBudgetExceeded) {
+			return nil, err
+		}
 		if err != nil {
 			continue
 		}
@@ -167,14 +176,40 @@ func (s *Store) resolveTimelineMeetingsInSnapshot(ctx context.Context, occurrenc
 	if err != nil {
 		return nil, err
 	}
-	for ref, seed := range seedByRef {
-		record := graph.record(seed)
-		if len(record.MessageIDs) == 0 {
+	root, _ := graph.reduce()
+	transcripts := make(map[string][]int64)
+	for key, node := range graph.nodes {
+		if node.endpoint.Kind == meetingRefMessage {
+			r := root(key)
+			transcripts[r] = append(transcripts[r], node.endpoint.ID)
+		}
+	}
+	for _, ids := range transcripts {
+		slices.Sort(ids)
+	}
+
+	// Only candidates can represent a group. Other graph nodes may be
+	// cancelled, outside the window or unrelated to the requested person.
+	preferred := make(map[string]CalendarOccurrence)
+	groups := make(map[string]string)
+	for _, occ := range occurrences {
+		seed, ok := seedByRef[occ.Ref]
+		if !ok {
 			continue
 		}
-		ids := slices.Clone(record.MessageIDs)
-		slices.Sort(ids)
-		out[ref] = slices.Compact(ids)
+		if _, ok := graph.nodes[seed.ref()]; !ok {
+			continue
+		}
+		r := root(seed.ref())
+		groups[occ.Ref] = r
+		best, ok := preferred[r]
+		if !ok || best.row.EmailInvite && !occ.row.EmailInvite ||
+			best.row.EmailInvite == occ.row.EmailInvite && occ.MessageID < best.MessageID {
+			preferred[r] = occ
+		}
+	}
+	for ref, r := range groups {
+		out[ref] = TimelineMeetingGroup{PreferredRef: preferred[r].Ref, TranscriptIDs: transcripts[r]}
 	}
 	return out, nil
 }
@@ -706,9 +741,9 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 	}
 
 	sortPersonMeetings(calItems)
-	if len(calItems) > limit {
+	if len(calItems) > maxTimelineBurstLimit {
 		result.Truncated = true
-		calItems = calItems[:limit]
+		calItems = calItems[:maxTimelineBurstLimit]
 	}
 
 	// 2. Resolve linked transcripts for the retained calendar occurrences before
@@ -721,12 +756,21 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 		for i, item := range calItems {
 			occs[i] = *item.Occurrence
 		}
-		linkedByRef, err := s.resolveTimelineMeetingsInSnapshot(ctx, occs)
+		groups, err := s.resolveTimelineMeetingsInSnapshot(ctx, occs)
 		if err != nil {
 			return result, err
 		}
+		// Filtering in place preserves the person view's sort order.
+		calItems = slices.DeleteFunc(calItems, func(item TimelinePersonMeeting) bool {
+			ref := item.Occurrence.Ref
+			return groups[ref].PreferredRef != ref
+		})
+		if len(calItems) > limit {
+			result.Truncated = true
+			calItems = calItems[:limit]
+		}
 		for i := range calItems {
-			ids := linkedByRef[calItems[i].Occurrence.Ref]
+			ids := groups[calItems[i].Occurrence.Ref].TranscriptIDs
 			if len(ids) == 0 {
 				continue
 			}
