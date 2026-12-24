@@ -89,6 +89,41 @@ func TestImportConversationPerExportedChat(t *testing.T) {
 	}
 }
 
+// A time that doesn't exist in the zone must be found before anything is stored,
+// because a rerun never rewrites stored sent times.
+func TestImportWrongZoneStoresNothing(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	newYork, err := time.LoadLocation("America/New_York")
+	require.NoError(err)
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	require.NoError(err)
+	st := testutil.NewTestStore(t)
+	root := t.TempDir()
+	// 02:30 on 2020-03-08 is skipped in New York but not in Berlin.
+	testutil.WriteFile(t, root, resultFile, []byte(`{"personal_information":{"user_id":1},"chats":{"list":[{"id":2,"type":"personal_chat","messages":[{"id":1,"type":"message","from_id":2,"date":"2020-01-01T12:00:00","text":"first"}]},{"id":3,"type":"personal_chat","messages":[{"id":1,"type":"message","from_id":3,"date":"2020-03-08T02:30:00","text":"second"}]}]}}`))
+	opts := ImportOptions{RootDir: root, Location: newYork}
+	_, err = Import(t.Context(), st, opts)
+	require.ErrorContains(err, "check --timezone")
+	assert.Zero(countMessages(t, st))
+	var sources int
+	require.NoError(st.DB().QueryRowContext(t.Context(), "SELECT count(*) FROM sources").Scan(&sources))
+	assert.Zero(sources)
+
+	opts.Location = berlin
+	summary, err := Import(t.Context(), st, opts)
+	require.NoError(err)
+	assert.EqualValues(2, summary.MessagesAdded)
+	for key, want := range map[string]time.Time{
+		"user2:1": time.Date(2020, 1, 1, 11, 0, 0, 0, time.UTC),
+		"user3:1": time.Date(2020, 3, 8, 1, 30, 0, 0, time.UTC),
+	} {
+		var sent time.Time
+		require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT sent_at FROM messages WHERE source_message_id = ?"), key).Scan(&sent))
+		assert.Equal(want, sent.UTC(), key)
+	}
+}
+
 func TestImportCrossPeerAndLaterReplies(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

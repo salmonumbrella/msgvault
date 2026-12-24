@@ -23,6 +23,7 @@ import (
 const resultFile = "result.json"
 
 var ErrNoOwner = errors.New("telegram: export does not identify the exporting user; pass --me <numeric-id>, unless the export has no chat IDs and is too old to import")
+var errLocalDate = errors.New("check --timezone is the zone where the export was made")
 var peerID = regexp.MustCompile(`^(user|chat|channel)[0-9]+$`)
 
 // ExportReader makes two passes. It holds one chat in memory, plus any
@@ -321,7 +322,7 @@ func (m *Message) parseDates(loc *time.Location) error {
 func parseLocalDate(value string, loc *time.Location) (time.Time, error) {
 	parsed, err := imazingcsv.ParseWallTime(strings.Replace(value, "T", " ", 1), loc)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("%w; check --timezone is the zone where the export was made", err)
+		return time.Time{}, fmt.Errorf("%w; %w", err, errLocalDate)
 	}
 	return parsed, nil
 }

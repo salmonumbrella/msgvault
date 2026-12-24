@@ -91,6 +91,12 @@ func Import(ctx context.Context, st *store.Store, opts ImportOptions) (summary *
 		return summary, ErrNoOwner
 	}
 	owner := "user" + strconv.FormatInt(ownerID, 10)
+	// Stored sent times are never rewritten, so reject a wrong zone before
+	// writing. Other errors recur in the import pass, after earlier chats.
+	err = reader.Chats(ctx, func(*Chat) error { return nil })
+	if errors.Is(err, errLocalDate) {
+		return summary, err
+	}
 	source, err := st.GetOrCreateSource(SourceType, owner)
 	if err != nil {
 		return summary, err
