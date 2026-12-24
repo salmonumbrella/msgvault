@@ -88,12 +88,14 @@ describe('LinkIdentityDialog', () => {
     }
   });
 
-  it('shows a shared phone and WhatsApp label once', async () => {
+  it('shows shared phone and WhatsApp labels and mixed-case email addresses once', async () => {
     const bob = person(2, 'Bob');
     const number = '+12025550101';
     bob.identifiers = [
       { type: 'phone', value: number, participant_id: 2, is_primary: true, provenance: 'participants' },
-      { type: 'whatsapp', value: number, participant_id: 2, is_primary: true, provenance: 'participant_identifiers' }
+      { type: 'whatsapp', value: number, participant_id: 2, is_primary: true, provenance: 'participant_identifiers' },
+      { type: 'email', value: 'Work@example.test', participant_id: 2, is_primary: false, provenance: 'participants' },
+      { type: 'email', value: 'work@example.test', participant_id: 3, is_primary: false, provenance: 'participants' }
     ];
     renderDialog({}, {
       '/api/v1/participants/search': async () => Response.json({
@@ -102,7 +104,7 @@ describe('LinkIdentityDialog', () => {
     });
     await fireEvent.input(await openTypeahead('Search people'), { target: { value: 'Bob' } });
 
-    expect(await screen.findByText(number)).toBeDefined();
+    expect(await screen.findByText(`${number}, Work@example.test`)).toBeDefined();
   });
 
   it('excludes the currently open cluster member from search results', async () => {

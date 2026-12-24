@@ -17,7 +17,12 @@ func TestPeopleDirectoryViewShowsIdentityAndActivityColumns(t *testing.T) {
 	model.width = 120
 	model.peopleState.initialized = true
 	model.peopleState.totalCount = 7
-	model.peopleState.rows = []query.PersonSummary{testPerson(1, "Test Person")}
+	person := testPerson(1, "Test Person")
+	person.Identifiers = append(person.Identifiers, query.PersonIdentifier{
+		Type: emailMessageType, Value: "person-1@example.test", ParticipantID: 2,
+	})
+	person.Identifiers[0].DisplayValue = "Person-1@example.test"
+	model.peopleState.rows = []query.PersonSummary{person}
 
 	view := stripANSI(model.renderView())
 
@@ -29,7 +34,8 @@ func TestPeopleDirectoryViewShowsIdentityAndActivityColumns(t *testing.T) {
 	assert.Contains(view, "Activity")
 	assert.Contains(view, "Files")
 	assert.Contains(view, "▶  Test Person")
-	assert.Contains(view, "person-1@example.test")
+	assert.Contains(view, "Person-1@example.test")
+	assert.NotContains(view, "Person-1@example.test,")
 	assert.Contains(view, "2026-08-01 12:30")
 	assert.Contains(view, "10")
 	assert.Contains(view, "1")

@@ -153,8 +153,16 @@
     onClose();
   }
   function identifiersSummary(row: PersonSummary): string {
-    const labels = (row.identifiers ?? []).map((identifier) => identifier.display_value?.trim() || identifier.value);
-    return labels.length > 0 ? [...new Set(labels)].join(', ') : 'No stored identifiers';
+    const seen = new Set<string>();
+    const labels: string[] = [];
+    for (const identifier of row.identifiers ?? []) {
+      const label = identifier.display_value?.trim() || identifier.value;
+      const key = label.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      labels.push(label);
+    }
+    return labels.length > 0 ? labels.join(', ') : 'No stored identifiers';
   }
   function messageFor(value: unknown, status: number): string {
     if (typeof value === 'object' && value !== null && 'message' in value) {

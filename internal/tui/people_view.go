@@ -169,10 +169,11 @@ func compactPeopleIdentifiers(identifiers []query.PersonIdentifier) string {
 		if value == "" {
 			continue
 		}
-		if _, ok := seen[value]; ok {
+		key := strings.ToLower(value)
+		if _, ok := seen[key]; ok {
 			continue
 		}
-		seen[value] = struct{}{}
+		seen[key] = struct{}{}
 		values = append(values, value)
 	}
 	if len(values) == 0 {
