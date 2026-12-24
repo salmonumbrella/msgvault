@@ -282,12 +282,26 @@ func stableCommandPath(cmd *cobra.Command) string {
 	return strings.Join(cligrammar.Legacy(daemonCLICommandPath(cmd)), " ")
 }
 
-// LauncherArgs supports the hook executable name without a deprecated command.
+// LauncherArgs resolves executable and command shortcuts before Cobra parses flags.
 func LauncherArgs(argv []string) []string {
 	if len(argv) == 1 && strings.TrimSuffix(filepath.Base(argv[0]), ".exe") == "msgvault-muesli-hook" {
 		return []string{argv[0], "source", "muesli", "hook"}
 	}
-	return slices.Clone(argv)
+	args := slices.Clone(argv)
+	for i, arg := range args {
+		if i == 0 || arg != "--version" {
+			continue
+		}
+		// Only a complete set of global flags may precede the alias. Parse
+		// on a fresh root so we never consume flags on the real invocation.
+		flags := newRootCommand().PersistentFlags()
+		flags.SetInterspersed(false)
+		if flags.Parse(args[1:i]) == nil && flags.NArg() == 0 && flags.ArgsLenAtDash() < 0 {
+			args[i] = "version"
+			break
+		}
+	}
+	return args
 }
 
 const legacyCommandAnnotation = "msgvault.legacy_command"
