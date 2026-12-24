@@ -526,12 +526,13 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 			JOIN calendar_events e ON e.message_id = ae.message_id
 			WHERE ` + strings.Join(calWhere, " AND ")
 	if undated {
-		// Check all visible series independently of the calendar candidate cap.
+		// Check visible series and moved repeats independently of the calendar candidate cap.
 		err := reader.QueryRowContext(ctx, `SELECT EXISTS (
 			SELECT 1 `+calFrom+`
-			AND e.kind = ? AND COALESCE(e.status, '') <> ?
-			AND (e.recurrence_end_at IS NULL OR e.recurrence_end_at >= ?)
-		)`, append(calArgs, calendarSeriesKind, calendarCancelledStatus, upper)...).Scan(&result.LaterRepeats)
+			AND COALESCE(e.status, '') <> ?
+			AND ((e.kind = ? AND (e.recurrence_end_at IS NULL OR e.recurrence_end_at >= ?))
+			  OR (e.kind = ? AND e.start_at >= ?))
+		)`, append(calArgs, calendarCancelledStatus, calendarSeriesKind, upper, calendarExceptionKind, upper)...).Scan(&result.LaterRepeats)
 		if err != nil {
 			return result, fmt.Errorf("check later person repeats: %w", err)
 		}

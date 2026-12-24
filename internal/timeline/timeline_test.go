@@ -2123,6 +2123,43 @@ func TestTimelineDayOpenLoopLimit(t *testing.T) {
 
 func TestTimelineRepeatWindows(t *testing.T) {
 	now := time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name     string
+		onSeries bool
+		status   string
+		later    bool
+	}{
+		{"moved repeat beyond window", true, "confirmed", true},
+		{"only on moved repeat", false, "confirmed", true},
+		{"cancelled moved repeat", true, "cancelled", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := storetest.New(t)
+			const owner = "owner@example.test"
+			rule := `,"recurrence":["RRULE:FREQ=DAILY;COUNT=2"]`
+			if tc.onSeries {
+				rule = graceAttendees + rule
+			}
+			ref := addCalendarEvent(t, f, owner, owner, "lesson", "lesson", "lesson", "confirmed", now, rule)
+			if !tc.onSeries {
+				// addCalendarEvent always records Grace as a recipient.
+				var id int64
+				_, err := fmt.Sscanf(ref, "evt:%d", &id)
+				require.NoError(t, err)
+				require.NoError(t, f.Store.ReplaceMessageRecipients(id, "to", nil, nil))
+			}
+			extra := fmt.Sprintf(`,"recurringEventId":"lesson","originalStartTime":{"dateTime":%q}`, now.AddDate(0, 0, 1).Format(time.RFC3339))
+			addCalendarEvent(t, f, owner, owner, "moved", "lesson", "lesson", tc.status, now.AddDate(0, 0, 60), graceAttendees+extra)
+			projectedSources(t, f, now)
+			id := f.EnsureParticipant("grace@example.test", "Grace", "example.test")
+			page, err := f.Store.ListTimelinePersonMeetingsContext(t.Context(), store.TimelinePersonMeetingQuery{
+				ParticipantID: id, Now: now, Location: time.UTC, Limit: 20,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tc.later, page.LaterRepeats)
+		})
+	}
+
 	old := time.Date(2023, 1, 1, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name                  string
