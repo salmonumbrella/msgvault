@@ -228,6 +228,7 @@ type personMergeInspectionFixture struct {
 	store               *store.Store
 	person, unrelated   *store.Person
 	absorbedParticipant int64
+	absorbedAlias       int64
 	merge               *store.PersonMergeResult
 	survivorValueID     int64
 	absorbedValueID     int64
@@ -276,7 +277,7 @@ func newPersonMergeInspectionFixture(t *testing.T, key string) personMergeInspec
 	require.NoError(err)
 	return personMergeInspectionFixture{
 		store: st, person: &merged.Person, unrelated: unrelated,
-		absorbedParticipant: absorbed.ParticipantIDs[0], merge: merged,
+		absorbedParticipant: absorbed.ParticipantIDs[0], absorbedAlias: absorbedAlias, merge: merged,
 		survivorValueID: survivorValue.Value.ID, absorbedValueID: absorbedValue.Value.ID,
 	}
 }

@@ -30,7 +30,6 @@ var (
 	ErrPersonSplitIdempotency       = errors.New("person split idempotency conflict")
 	ErrPersonSplitParticipants      = errors.New("invalid person split participants")
 	ErrPersonSplitOwnership         = errors.New("person merge is not owned by source person")
-	ErrPersonSplitReviewed          = errors.New("person merge has accepted review candidates")
 )
 
 // PersonMergeRequest identifies the surviving and absorbed profiles and the

@@ -153,17 +153,6 @@ func (s *Store) splitPersonMergeOnce(
 		if err != nil {
 			return err
 		}
-		if selection.restoresAbsorbed {
-			reviewed, err := personSplitHasPostMergeAcceptedCandidateTx(
-				ctx, tx, request.MergeID, snapshot,
-			)
-			if err != nil {
-				return err
-			}
-			if reviewed {
-				return ErrPersonSplitReviewed
-			}
-		}
 		ancestorRestorations, transferredMergeIDs, err :=
 			s.loadPersonSplitAncestorRestorationsTx(ctx, tx, request)
 		if err != nil {
@@ -357,6 +346,15 @@ func (s *Store) splitPersonMergeOnce(
 				return fmt.Errorf("finalize exact-split review candidates: %w", err)
 			}
 		}
+		// Accepting a candidate after a merge creates a value outside the
+		// merge journal. Keep it with its candidate if the split moved it.
+		if _, err := tx.ExecContext(ctx, `UPDATE person_attribute_values SET person_id = ?
+			WHERE person_id = ? AND id IN (
+				SELECT resolution_value_id FROM person_merge_review_candidates
+				WHERE survivor_person_id = ? AND state = 'accepted'
+			)`, newPersonID, request.SourcePersonID, newPersonID); err != nil {
+			return fmt.Errorf("move accepted split candidate values: %w", err)
+		}
 		if err := s.reconcilePersonSplitCounterpartProjectionsTx(
 			ctx, tx, splitID, request.SourcePersonID, newPersonID,
 		); err != nil {
@@ -480,51 +478,6 @@ func (s *Store) splitPersonMergeOnce(
 		return nil, err
 	}
 	return result, nil
-}
-
-func personSplitHasPostMergeAcceptedCandidateTx(
-	ctx context.Context, tx *loggedTx, mergeID int64, snapshot personMergeSnapshot,
-) (bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT candidate.merge_id, journal.snapshot_path
-		FROM person_merge_review_candidates candidate
-		LEFT JOIN person_merge_rows journal
-		  ON journal.merge_id = ?
-		 AND journal.table_name = 'person_merge_review_candidates'
-		 AND journal.origin_side = 'absorbed'
-		 AND journal.original_row_id = candidate.id
-		WHERE candidate.state = 'accepted'
-		  AND (candidate.merge_id = ? OR journal.snapshot_path IS NOT NULL)
-		ORDER BY candidate.id`, mergeID, mergeID)
-	if err != nil {
-		return false, fmt.Errorf("inspect exact-split review candidates: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	snapshotByPath := make(map[string]personMergeSnapshotRow, len(snapshot.Rows))
-	for index, row := range snapshot.Rows {
-		snapshotByPath["rows/"+strconv.Itoa(index)] = row
-	}
-	for rows.Next() {
-		var candidateMergeID int64
-		var snapshotPath sql.NullString
-		if err := rows.Scan(&candidateMergeID, &snapshotPath); err != nil {
-			return false, fmt.Errorf("scan exact-split review candidate: %w", err)
-		}
-		if candidateMergeID == mergeID {
-			return true, nil
-		}
-		snapshotRow, ok := snapshotByPath[snapshotPath.String]
-		if !ok {
-			return false, fmt.Errorf("%w: missing candidate snapshot path %q",
-				ErrPersonMergeSnapshotCorrupt, snapshotPath.String)
-		}
-		if personSplitSnapshotRowText(snapshotRow, "state") != "accepted" {
-			return true, nil
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return false, fmt.Errorf("iterate exact-split review candidates: %w", err)
-	}
-	return false, nil
 }
 
 func personSplitRequestHash(request PersonSplitRequest) (string, error) {
@@ -689,15 +642,6 @@ func (s *Store) loadPersonSplitAncestorRestorationsTx(
 		merge, snapshot, err := s.loadPersonSplitMergeTx(ctx, tx, mergeID)
 		if err != nil {
 			return nil, nil, err
-		}
-		reviewed, err := personSplitHasPostMergeAcceptedCandidateTx(
-			ctx, tx, mergeID, snapshot,
-		)
-		if err != nil {
-			return nil, nil, err
-		}
-		if reviewed {
-			return nil, nil, ErrPersonSplitReviewed
 		}
 		absorbedRoot, err := absorbedPersonMergeSnapshotRoot(snapshot)
 		if err != nil {

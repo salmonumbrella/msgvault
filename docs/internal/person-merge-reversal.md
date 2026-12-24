@@ -31,6 +31,11 @@ the pre-merge profiles to be restored. Partial splits move only attributable
 rows and report ambiguous or unrestored rows. The implementation must not call
 a split exact when any required row was skipped.
 
+Accepting a review candidate does not prevent an exact reversal. The accepted
+value is a new row outside the merge journal, so splitting that merge leaves it
+with the source person. If splitting a later merge moves the candidate to the
+new person, the accepted value moves with it.
+
 ## Lifecycle boundaries
 
 - Active merge lineage prevents deletion of the current person. A completed

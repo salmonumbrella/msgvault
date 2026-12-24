@@ -682,11 +682,17 @@ msgvault person split 7 \
   --idempotency-key split-42-91
 ```
 
-An exact reversal restores the two pre-merge profiles when their lineage and
-dependencies are still intact. A partial split moves participant-attributable
-data instead of guessing; pass `--json` to inspect ambiguous or unrestored rows.
-An active merge prevents deletion of its current person; complete the split
-first.
+You can still split a merge after accepting a value. The first person keeps the
+accepted value, and their earlier value stays in the field's history. The second
+person gets their original value back when you move all of their participants in
+one split. If you later merged the first person into someone else, the accepted
+value moves back out only when you split out everyone that later merge brought in.
+
+An exact reversal restores the two pre-merge profiles, apart from accepted
+values, when their lineage and dependencies are still intact. A partial split
+moves participant-attributable data instead of guessing; pass `--json` to inspect
+ambiguous or unrestored rows. An active merge prevents deletion of its current
+person; complete the split first.
 
 Profiles with an active CardDAV publication cannot be merged. This keeps a local
 merge from silently reassigning a UID that an external address book is already

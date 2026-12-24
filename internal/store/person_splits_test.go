@@ -2017,34 +2017,14 @@ func TestSplitPersonMerge_ExactReversalFinalizesPendingCandidates(t *testing.T) 
 	assert.True(reviewedAt.Valid)
 }
 
-func TestSplitPersonMerge_ExactReversalRejectsAcceptedCandidates(t *testing.T) {
+func TestSplitPersonMerge_ExactReversalKeepsAcceptedCandidates(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 	ctx := t.Context()
-	f := storetest.New(t)
-	survivor := mustPromotedPerson(t.Context(), t, f.Store, "split-reviewed-survivor@example.com", "Survivor")
-	absorbed := mustPromotedPerson(t.Context(), t, f.Store, "split-reviewed-absorbed@example.com", "Absorbed")
-	for personID, channel := range map[int64]string{survivor.ID: "email", absorbed.ID: "chat"} {
-		_, err := f.Store.SetPersonAttributeValueContext(ctx, store.PersonAttributeValueInput{
-			PersonID: personID, DefinitionSlug: store.AttributeSlugPrimaryChannel,
-			Value:  store.AttributeValue{Type: store.AttributeValueText, Text: &channel},
-			Source: store.ProvenanceUser,
-		})
-		require.NoError(err)
-	}
-	survivor, err := f.Store.GetPersonContext(ctx, survivor.ID)
-	require.NoError(err)
-	absorbed, err = f.Store.GetPersonContext(ctx, absorbed.ID)
-	require.NoError(err)
-	merged, err := f.Store.MergePersonsContext(ctx, store.PersonMergeRequest{
-		SurvivorID: survivor.ID, AbsorbedID: absorbed.ID,
-		ExpectedSurvivorRevision: survivor.Revision,
-		ExpectedAbsorbedRevision: absorbed.Revision,
-		IdempotencyKey:           "split-reviewed-merge", Actor: "test",
-	})
-	require.NoError(err)
+	f := newPersonMergeInspectionFixture(t, "split-reviewed")
+	merged := f.merge
 	require.Len(merged.ReviewCandidates, 1)
-	accepted, err := f.Store.DecidePersonMergeCandidateContext(ctx,
+	accepted, err := f.store.DecidePersonMergeCandidateContext(ctx,
 		store.PersonMergeCandidateDecisionRequest{
 			CandidateID: merged.ReviewCandidates[0].ID, PersonID: merged.Person.ID,
 			ExpectedPersonRevision: merged.Person.Revision,
@@ -2052,66 +2032,61 @@ func TestSplitPersonMerge_ExactReversalRejectsAcceptedCandidates(t *testing.T) {
 		})
 	require.NoError(err)
 	assert.Equal("accepted", accepted.State)
-	current, err := f.Store.GetPersonContext(ctx, merged.Person.ID)
+	current, err := f.store.GetPersonContext(ctx, merged.Person.ID)
 	require.NoError(err)
-	var peopleBefore int
-	require.NoError(f.Store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM persons`).Scan(&peopleBefore))
-
-	_, err = f.Store.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
+	split, err := f.store.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
 		SourcePersonID: current.ID, MergeID: merged.Merge.ID,
-		ParticipantIDs:         absorbed.ParticipantIDs,
+		ParticipantIDs:         []int64{f.absorbedParticipant, f.absorbedAlias},
 		ExpectedSourceRevision: current.Revision,
 		IdempotencyKey:         "split-reviewed-exact", Actor: "test",
 	})
-	require.ErrorIs(err, store.ErrPersonSplitReviewed)
-	var peopleAfter, splitCount int
-	require.NoError(f.Store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM persons`).Scan(&peopleAfter))
-	require.NoError(f.Store.DB().QueryRowContext(ctx,
-		f.Store.Rebind(`SELECT COUNT(*) FROM person_splits WHERE merge_id = ?`), merged.Merge.ID).Scan(&splitCount))
-	assert.Equal(peopleBefore, peopleAfter)
-	assert.Zero(splitCount)
+	require.NoError(err)
+	assert.True(split.ExactReversal)
+	detail, err := f.store.GetPersonMergeContext(ctx, merged.Merge.ID)
+	require.NoError(err)
+	require.Len(detail.ReviewCandidates, 1)
+	assert.Equal("accepted", detail.ReviewCandidates[0].State)
+	for _, person := range []store.Person{split.SourcePerson, split.NewPerson} {
+		requireSplitChatChannel(t, f.store, person.ID)
+		require.NoError(f.store.DeletePersonContext(ctx, person.ID, person.Revision))
+	}
 }
 
-func TestSplitPersonMerge_ExactReversalRejectsAcceptedAbsorbedCandidateFromEarlierMerge(
-	t *testing.T,
-) {
+func requireSplitChatChannel(t *testing.T, st *store.Store, personID int64) int64 {
+	t.Helper()
+	values, err := st.ListPersonAttributeValuesContext(t.Context(), personID,
+		store.PersonAttributeQuery{DefinitionSlug: store.AttributeSlugPrimaryChannel})
+	require.NoError(t, err)
+	require.Len(t, values, 1)
+	assert.Equal(t, new("chat"), values[0].Value.Text)
+	return values[0].ID
+}
+
+func TestSplitPersonMerge_AcceptedCandidateFromEarlierMerge(t *testing.T) {
+	t.Run("restore both people together", func(t *testing.T) {
+		testSplitAcceptedCandidateFromEarlierMerge(t, false)
+	})
+	t.Run("restore only the earlier absorbed person", func(t *testing.T) {
+		testSplitAcceptedCandidateFromEarlierMerge(t, true)
+	})
+}
+
+func testSplitAcceptedCandidateFromEarlierMerge(t *testing.T, ancestorOnly bool) {
+	t.Helper()
 	require := require.New(t)
 	assert := assert.New(t)
 	ctx := t.Context()
-	f := storetest.New(t)
-	first := mustPromotedPerson(t.Context(), t, f.Store, "split-reviewed-chain-first@example.com", "First")
-	second := mustPromotedPerson(t.Context(), t, f.Store, "split-reviewed-chain-second@example.com", "Second")
-	third := mustPromotedPerson(t.Context(), t, f.Store, "split-reviewed-chain-third@example.com", "Third")
-	for personID, channel := range map[int64]string{first.ID: "email", second.ID: "chat"} {
-		_, err := f.Store.SetPersonAttributeValueContext(ctx, store.PersonAttributeValueInput{
-			PersonID: personID, DefinitionSlug: store.AttributeSlugPrimaryChannel,
-			Value:  store.AttributeValue{Type: store.AttributeValueText, Text: &channel},
-			Source: store.ProvenanceUser,
-		})
-		require.NoError(err)
-	}
-	first, err := f.Store.GetPersonContext(ctx, first.ID)
-	require.NoError(err)
-	second, err = f.Store.GetPersonContext(ctx, second.ID)
-	require.NoError(err)
-	firstMerge, err := f.Store.MergePersonsContext(ctx, store.PersonMergeRequest{
-		SurvivorID: first.ID, AbsorbedID: second.ID,
-		ExpectedSurvivorRevision: first.Revision,
-		ExpectedAbsorbedRevision: second.Revision,
-		IdempotencyKey:           "split-reviewed-chain-first-merge", Actor: "test",
-	})
-	require.NoError(err)
+	f := newPersonMergeInspectionFixture(t, "split-reviewed-chain")
+	firstMerge := f.merge
 	require.Len(firstMerge.ReviewCandidates, 1)
-	third, err = f.Store.GetPersonContext(ctx, third.ID)
-	require.NoError(err)
-	secondMerge, err := f.Store.MergePersonsContext(ctx, store.PersonMergeRequest{
-		SurvivorID: third.ID, AbsorbedID: firstMerge.Person.ID,
-		ExpectedSurvivorRevision: third.Revision,
+	secondMerge, err := f.store.MergePersonsContext(ctx, store.PersonMergeRequest{
+		SurvivorID: f.unrelated.ID, AbsorbedID: firstMerge.Person.ID,
+		ExpectedSurvivorRevision: f.unrelated.Revision,
 		ExpectedAbsorbedRevision: firstMerge.Person.Revision,
 		IdempotencyKey:           "split-reviewed-chain-second-merge", Actor: "test",
 	})
 	require.NoError(err)
-	accepted, err := f.Store.DecidePersonMergeCandidateContext(ctx,
+	accepted, err := f.store.DecidePersonMergeCandidateContext(ctx,
 		store.PersonMergeCandidateDecisionRequest{
 			CandidateID: firstMerge.ReviewCandidates[0].ID, PersonID: secondMerge.Person.ID,
 			ExpectedPersonRevision: secondMerge.Person.Revision,
@@ -2119,56 +2094,40 @@ func TestSplitPersonMerge_ExactReversalRejectsAcceptedAbsorbedCandidateFromEarli
 		})
 	require.NoError(err)
 	assert.Equal("accepted", accepted.State)
-	current, err := f.Store.GetPersonContext(ctx, secondMerge.Person.ID)
+	current, err := f.store.GetPersonContext(ctx, secondMerge.Person.ID)
 	require.NoError(err)
-	var peopleBefore int
-	require.NoError(f.Store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM persons`).Scan(&peopleBefore))
-
-	_, err = f.Store.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
+	participants := firstMerge.Person.ParticipantIDs
+	if ancestorOnly {
+		participants = []int64{f.absorbedParticipant, f.absorbedAlias}
+	}
+	split, err := f.store.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
 		SourcePersonID: current.ID, MergeID: secondMerge.Merge.ID,
-		ParticipantIDs:         firstMerge.Person.ParticipantIDs,
+		ParticipantIDs:         participants,
 		ExpectedSourceRevision: current.Revision,
 		IdempotencyKey:         "split-reviewed-chain-exact", Actor: "test",
 	})
-	require.ErrorIs(err, store.ErrPersonSplitReviewed)
-	var peopleAfter, splitCount int
-	require.NoError(f.Store.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM persons`).Scan(&peopleAfter))
-	require.NoError(f.Store.DB().QueryRowContext(ctx,
-		f.Store.Rebind(`SELECT COUNT(*) FROM person_splits WHERE merge_id = ?`),
-		secondMerge.Merge.ID).Scan(&splitCount))
-	assert.Equal(peopleBefore, peopleAfter)
-	assert.Zero(splitCount)
+	require.NoError(err)
+	require.NotNil(accepted.ResolutionValueID)
+	if !ancestorOnly {
+		require.NoError(f.store.DeletePersonContext(ctx, split.SourcePerson.ID, split.SourcePerson.Revision))
+	}
+	restoredID := requireSplitChatChannel(t, f.store, split.NewPerson.ID)
+	if ancestorOnly {
+		assert.NotEqual(*accepted.ResolutionValueID, restoredID)
+		assert.Equal(*accepted.ResolutionValueID, requireSplitChatChannel(t, f.store, split.SourcePerson.ID))
+		return
+	}
+	assert.Equal(*accepted.ResolutionValueID, restoredID)
 }
 
 func TestSplitPersonMerge_ExactReversalAllowsCandidateAcceptedBeforeMerge(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 	ctx := t.Context()
-	f := storetest.New(t)
-	first := mustPromotedPerson(t.Context(), t, f.Store, "split-preaccepted-first@example.com", "First")
-	second := mustPromotedPerson(t.Context(), t, f.Store, "split-preaccepted-second@example.com", "Second")
-	third := mustPromotedPerson(t.Context(), t, f.Store, "split-preaccepted-third@example.com", "Third")
-	for personID, channel := range map[int64]string{first.ID: "email", second.ID: "chat"} {
-		_, err := f.Store.SetPersonAttributeValueContext(ctx, store.PersonAttributeValueInput{
-			PersonID: personID, DefinitionSlug: store.AttributeSlugPrimaryChannel,
-			Value:  store.AttributeValue{Type: store.AttributeValueText, Text: &channel},
-			Source: store.ProvenanceUser,
-		})
-		require.NoError(err)
-	}
-	first, err := f.Store.GetPersonContext(ctx, first.ID)
-	require.NoError(err)
-	second, err = f.Store.GetPersonContext(ctx, second.ID)
-	require.NoError(err)
-	firstMerge, err := f.Store.MergePersonsContext(ctx, store.PersonMergeRequest{
-		SurvivorID: first.ID, AbsorbedID: second.ID,
-		ExpectedSurvivorRevision: first.Revision,
-		ExpectedAbsorbedRevision: second.Revision,
-		IdempotencyKey:           "split-preaccepted-first-merge", Actor: "test",
-	})
-	require.NoError(err)
+	f := newPersonMergeInspectionFixture(t, "split-preaccepted")
+	firstMerge := f.merge
 	require.Len(firstMerge.ReviewCandidates, 1)
-	accepted, err := f.Store.DecidePersonMergeCandidateContext(ctx,
+	accepted, err := f.store.DecidePersonMergeCandidateContext(ctx,
 		store.PersonMergeCandidateDecisionRequest{
 			CandidateID: firstMerge.ReviewCandidates[0].ID, PersonID: firstMerge.Person.ID,
 			ExpectedPersonRevision: firstMerge.Person.Revision,
@@ -2176,18 +2135,16 @@ func TestSplitPersonMerge_ExactReversalAllowsCandidateAcceptedBeforeMerge(t *tes
 		})
 	require.NoError(err)
 	assert.Equal("accepted", accepted.State)
-	currentFirst, err := f.Store.GetPersonContext(ctx, firstMerge.Person.ID)
+	currentFirst, err := f.store.GetPersonContext(ctx, firstMerge.Person.ID)
 	require.NoError(err)
-	third, err = f.Store.GetPersonContext(ctx, third.ID)
-	require.NoError(err)
-	secondMerge, err := f.Store.MergePersonsContext(ctx, store.PersonMergeRequest{
-		SurvivorID: third.ID, AbsorbedID: currentFirst.ID,
-		ExpectedSurvivorRevision: third.Revision,
+	secondMerge, err := f.store.MergePersonsContext(ctx, store.PersonMergeRequest{
+		SurvivorID: f.unrelated.ID, AbsorbedID: currentFirst.ID,
+		ExpectedSurvivorRevision: f.unrelated.Revision,
 		ExpectedAbsorbedRevision: currentFirst.Revision,
 		IdempotencyKey:           "split-preaccepted-second-merge", Actor: "test",
 	})
 	require.NoError(err)
-	split, err := f.Store.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
+	split, err := f.store.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
 		SourcePersonID: secondMerge.Person.ID, MergeID: secondMerge.Merge.ID,
 		ParticipantIDs:         currentFirst.ParticipantIDs,
 		ExpectedSourceRevision: secondMerge.Person.Revision,
@@ -2196,6 +2153,8 @@ func TestSplitPersonMerge_ExactReversalAllowsCandidateAcceptedBeforeMerge(t *tes
 	require.NoError(err)
 	assert.True(split.ExactReversal)
 	assert.Empty(split.UnrestoredRows)
+	require.NotNil(accepted.ResolutionValueID)
+	assert.Equal(*accepted.ResolutionValueID, requireSplitChatChannel(t, f.store, split.NewPerson.ID))
 }
 
 func TestSplitPersonMerge_IdempotencyReplaysCommittedResultAfterLaterChanges(t *testing.T) {

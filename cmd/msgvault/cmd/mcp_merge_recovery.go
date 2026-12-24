@@ -58,7 +58,7 @@ type mergeSplitArgs struct {
 
 func mergeRecoveryRefusal(code string) bool {
 	switch code {
-	case "person_merge_not_found", "person_merge_invalid", "person_merge_revision_conflict", "person_merge_already_split", "person_merge_candidate_not_found", "person_merge_candidate_state_changed", "person_split_idempotency_conflict", "person_split_reviewed_candidates", "person_split_merge_not_owned", "person_split_invalid_participants", "person_carddav_published", "invalid_merge_id", "invalid_candidate_id", "invalid_limit", "invalid_offset", "invalid_if_match", "idempotency_key_required", "invalid_idempotency_key", serverBusyCode:
+	case "person_merge_not_found", "person_merge_invalid", "person_merge_revision_conflict", "person_merge_already_split", "person_merge_candidate_not_found", "person_merge_candidate_state_changed", "person_split_idempotency_conflict", "person_split_merge_not_owned", "person_split_invalid_participants", "person_carddav_published", "invalid_merge_id", "invalid_candidate_id", "invalid_limit", "invalid_offset", "invalid_if_match", "idempotency_key_required", "invalid_idempotency_key", serverBusyCode:
 		return true
 	}
 	return false
@@ -214,7 +214,7 @@ func (b *daemonMCPOperations) mergeDecisionValues(ctx context.Context, in mergeD
 	shown := &mergeDecisionDisclosure{Operation: "decide_person_merge_candidate", Decision: in.Decision, Candidate: candidate, Effect: "Keep the current value."}
 	wanted := "rejected"
 	if in.Decision == "accept" {
-		wanted, shown.Effect = "accepted", "Replace the current value with the absorbed value; an exact split becomes unavailable."
+		wanted, shown.Effect = "accepted", "Replace the current value with the absorbed value. If this merge is split, the person it is split from keeps the accepted value."
 	}
 	if candidate.State == wanted {
 		shown.Effect = "This decision is already recorded; the daemon replays it without changes."

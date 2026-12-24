@@ -335,9 +335,6 @@ func (s *Server) writePersonMergeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrPersonMergeAlreadySplit):
 		writeError(w, http.StatusConflict, "person_merge_already_split",
 			"The selected merge lineage has already been split")
-	case errors.Is(err, store.ErrPersonSplitReviewed):
-		writeError(w, http.StatusConflict, "person_split_reviewed_candidates",
-			"Exact reversal is unavailable after a merge review candidate was accepted")
 	case errors.Is(err, store.ErrPersonSplitOwnership):
 		writeError(w, http.StatusConflict, "person_split_merge_not_owned",
 			"The selected merge is no longer owned by this person")
