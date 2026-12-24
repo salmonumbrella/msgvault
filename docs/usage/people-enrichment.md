@@ -41,8 +41,8 @@ Before configuring a provider, create a
 identity details and run `msgvault person track 7`. Then run
 `msgvault person facts catalog` to see which fields automation can maintain;
 configuration uses the catalog's **key**, not its slug. The catalog omits
-[`standing_instructions`](people.md#record-standing-instructions), so enrichment
-never writes it.
+the built-in [Standing instructions field](people.md#record-standing-instructions),
+so enrichment never writes it.
 
 Review the provider's retention and training terms, then configure the provider
 either in the Web UI under **Settings → People** (**People lookups** and

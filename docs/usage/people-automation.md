@@ -284,7 +284,8 @@ eligible custom fields, plus employment, rather than using a fixed allowlist of
 seeded fields. To be eligible, an attribute must be active, API-editable, and
 non-derived, with a supported value type and a description of 1 to 280
 characters. Attributes that link to another record are excluded. Sweeps never
-pick [`standing_instructions`](people.md#record-standing-instructions), and
+pick the built-in
+[Standing instructions field](people.md#record-standing-instructions), and
 external enrichment never writes it. To inspect the current set, run
 `msgvault person facts catalog --include-sensitive`.
 

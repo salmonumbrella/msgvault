@@ -570,10 +570,10 @@ msgvault person search "people who enjoy gardening" --limit 10
 This searches saved profiles across current names, categories, locations,
 employment, relationships, and eligible searchable attributes. It does not
 search your messages or private Notes, and sensitive attributes, `how_we_met`,
-and `standing_instructions` are excluded. Search text and curated person
-documents go to the configured embedding endpoint. `--limit` defaults to 20 and
-accepts 1 to 100, and `--json` includes person IDs, canonical vCard UIDs, names,
-and scores.
+and the built-in Standing instructions field are excluded. Search text and
+curated person documents go to the configured embedding endpoint. `--limit`
+defaults to 20 and accepts 1 to 100, and `--json` includes person IDs, canonical
+vCard UIDs, names, and scores.
 
 Use `person search "needs equipment" --organization-id 3 --json` to restrict
 ranked matches to the selected organization's current employees. In MCP, use
@@ -792,7 +792,8 @@ commands use that field. For the system field, use the slug shown beside
 
 An entry is a preference, not permission. It never allows a send, a recipient,
 or an address; delivery policies decide those. Sweeps and external enrichment
-never write this field.
+never write the built-in Standing instructions field, but they treat a custom
+`standing_instructions` field like any other custom field.
 
 ## Create a portable field definition
 
