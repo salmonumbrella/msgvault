@@ -53,6 +53,7 @@ type ActivityCandidate struct {
 	// archive owner sent a message outranks counterpart resolution, which can
 	// miss entirely when the sender participant is unresolved.
 	SourceIsFromMe          bool
+	InboxCustomerMessage    bool
 	Queue                   ActivityQueueObservation
 	TimezoneTransition      ActivityTimezoneTransition
 	DirectLimitTransition   ActivityDirectLimitTransition
@@ -73,6 +74,7 @@ type activityCandidateRow struct {
 	deletedFromSourceAt *time.Time
 	metadata            sql.NullString
 	emailInvite         bool
+	chatwootSelfAgent   bool
 }
 
 const activityCandidateStateCTE = `
@@ -141,11 +143,21 @@ func sentConfirmedSQL(dialect Dialect, schema, m, src string) string {
 }
 
 func (s *Store) activityCandidateColumns() string {
+	configuredAgent := `ai.address IN (SELECT value FROM json_each(inbox.sync_config, '$.chatwoot_self_agents'))`
+	if s.dialect.DriverName() == postgresDriverName {
+		configuredAgent = `(inbox.sync_config -> 'chatwoot_self_agents') @> jsonb_build_array(ai.address)`
+	}
 	return `
 	m.id, m.source_id, m.conversation_id,
 	COALESCE(c.conversation_type, ''), COALESCE(m.message_type, ''),
 	m.sent_at, m.received_at, m.internal_date, m.last_modified,
 	m.deleted_at, m.deleted_from_source_at, m.metadata,
+	CASE WHEN m.message_type = 'chatwoot' THEN m.source_id IN (
+		SELECT inbox.id FROM sources inbox
+		JOIN account_identities ai ON ai.source_id = inbox.id
+		WHERE inbox.source_type = 'chatwoot'
+		  AND ` + configuredAgent + `
+	) ELSE FALSE END,
 	COALESCE(m.source_is_from_me, FALSE), ` + s.activityUnsentSQL() + `, ` + calevent.EmailInviteSQL("m.message_type", "src.source_type", "EXISTS (SELECT 1 FROM source_merge_archive_only_messages a WHERE a.message_id = m.id)") + `,
 	CASE WHEN ` + FullMessageWhere("m") + ` THEN 1 ELSE 0 END,
 	r.identity_revision, r.account_identity_revision,
@@ -440,6 +452,7 @@ func scanActivityCandidateRows(rows rowsScanner) ([]ActivityCandidate, error) {
 			&row.deletedAt,
 			&row.deletedFromSourceAt,
 			&row.metadata,
+			&row.chatwootSelfAgent,
 			&row.candidate.SourceIsFromMe,
 			&row.candidate.Unsent,
 			&row.emailInvite,
@@ -489,6 +502,15 @@ func applyActivityEligibility(row *activityCandidateRow) {
 	var metadata activityMessageMetadata
 	if row.metadata.Valid {
 		_ = json.Unmarshal([]byte(row.metadata.String), &metadata)
+	}
+	if row.chatwootSelfAgent {
+		var message struct {
+			Type    *int `json:"message_type"`
+			Private bool `json:"private"`
+		}
+		if err := json.Unmarshal([]byte(row.metadata.String), &message); err == nil {
+			row.candidate.InboxCustomerMessage = message.Type != nil && *message.Type == 0 && !message.Private
+		}
 	}
 	row.candidate.DateOnly = metadata.AllDay
 	hasTimestamp := ActivityUsableTime(row.candidate.SentAt) ||

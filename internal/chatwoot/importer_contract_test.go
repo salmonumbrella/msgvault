@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/activity"
 	"go.kenn.io/msgvault/internal/attachmentpolicy"
 	"go.kenn.io/msgvault/internal/meetingarchive"
 	"go.kenn.io/msgvault/internal/meetingcontent"
@@ -764,6 +765,123 @@ func TestImportContractRelatedMessageSubset(t *testing.T) {
 	queried, err := engine.GetMessage(t.Context(), id)
 	must.NoError(err)
 	checks.Nil(queried.RelatedMessageID)
+}
+
+func TestImportContractInboxContactActivity(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	require := require.New(t)
+	assert := assert.New(t)
+	customer := map[string]any{"id": int64(7), "type": "contact", "name": "Example Contact"}
+	hello := chatwootapi.Message(101, 1767225601, customer)
+	hello["content"] = "hello"
+	reply := chatwootapi.Message(102, 1767225602, map[string]any{"id": int64(8), "type": "user"})
+	reply["message_type"], reply["content"] = 1, "How can I help?"
+	followUp := chatwootapi.Message(103, 1767225603, customer)
+	followUp["content"] = "My order never arrived."
+	api := newContractAPI(t, 3, []map[string]any{hello, reply, followUp})
+	api.Contact = customer
+	st := testutil.NewTestStore(t)
+	importer, source := contractRegister(t, st, api)
+	opts := ImportOptions{InboxID: 7, IncludePrivate: true, SelfAgentIDs: []int64{8}}
+	_, err := importer.Import(ctx, opts)
+	require.NoError(err)
+	latest := contractArchivedMessageID(t, st, "103")
+	person, _, err := st.CreatePersonFromParticipantContext(ctx, contractSender(t, st, latest).Int64)
+	require.NoError(err)
+	projector, err := activity.NewProjector(st, activity.Options{})
+	require.NoError(err)
+	contactState := func() store.ContactState {
+		t.Helper()
+		state, err := st.ContactStateContext(ctx, person.ID, time.Unix(1767225700, 0))
+		require.NoError(err)
+		return state
+	}
+	build := func() store.ContactState {
+		t.Helper()
+		_, err := projector.RunOnce(ctx)
+		require.NoError(err)
+		return contactState()
+	}
+	state := build()
+	ref := func(id int64) string { return "message:" + strconv.FormatInt(id, 10) }
+	incoming := ref(latest)
+	assert.Equal(ref(contractArchivedMessageID(t, st, "102")), state.LastOutboundRef)
+	assert.Equal(incoming, state.LastInboundRef)
+	assert.Equal(incoming, state.LastContactRef)
+
+	// Restore the two customer events as they were projected before inbox ownership counted.
+	first := contractArchivedMessageID(t, st, "101")
+	_, err = st.DB().ExecContext(ctx, st.Rebind(`
+		UPDATE activity_events SET direction = 'observed', owner_source_id = NULL, owner_address = ''
+		WHERE message_id IN (?, ?)`), first, latest)
+	require.NoError(err)
+	_, err = st.DB().ExecContext(ctx, st.Rebind(`
+		UPDATE activity_event_persons SET evidence = 'co_presence'
+		WHERE message_id IN (?, ?)`), first, latest)
+	require.NoError(err)
+	require.NoError(st.MarkContactStateDirtyContext(ctx, person.ID))
+	require.Empty(build().LastInboundRef, "pre-upgrade projection")
+	_, err = projector.RunBackstop(ctx)
+	require.NoError(err)
+	assert.Equal(incoming, contactState().LastInboundRef, "backstop repairs pre-upgrade events")
+
+	addMessage := func(message map[string]any) {
+		t.Helper()
+		api.Mu.Lock()
+		api.Conversations[42] = append(api.Conversations[42], message)
+		api.Mu.Unlock()
+		_, err := importer.Import(ctx, opts)
+		require.NoError(err)
+	}
+	note := chatwootapi.Message(104, 1767225604, customer)
+	note["private"] = true
+	addMessage(note)
+	assert.Equal(incoming, build().LastInboundRef)
+
+	identities, err := st.ListAccountIdentities(source.ID)
+	require.NoError(err)
+	require.Len(identities, 1)
+	_, err = st.RemoveAccountIdentity(source.ID, identities[0].Address)
+	require.NoError(err)
+	require.NoError(st.AddAccountIdentity(source.ID, "unrelated@example.com", "manual"))
+	assert.Empty(build().LastInboundRef, "the identity must match a configured agent")
+
+	agent := identities[0].Address
+	require.NoError(st.AddAccountIdentity(source.ID, agent, "manual"))
+	assert.Equal(incoming, build().LastInboundRef, "manually restored configured agent")
+
+	require.NoError(st.SyncChatwootSelfAgents(ctx, source.ID, nil))
+	assert.Empty(build().LastInboundRef, "manual confirmation alone does not own the inbox")
+	require.NoError(st.SyncChatwootSelfAgents(ctx, source.ID, []string{agent}))
+	assert.Equal(incoming, build().LastInboundRef, "configured a manually confirmed agent")
+
+	// Reconfiguring added the Chatwoot signal alongside manual confirmation.
+	require.NoError(st.SyncChatwootSelfAgents(ctx, source.ID, nil))
+	assert.Empty(build().LastInboundRef, "removing only the Chatwoot signal must refresh contact")
+
+	require.NoError(st.SyncChatwootSelfAgents(ctx, source.ID, []string{agent}))
+	before := build().InteractionCount
+	call := chatwootapi.Message(106, 1767225606, customer)
+	call["content_type"] = "voice_call"
+	call["call"] = map[string]any{
+		"id": 601, "direction": "incoming", "status": "completed", "accepted_by_agent_id": 8,
+	}
+	addMessage(call)
+	// Like an outgoing call, an answered call counts as its chat entry and its meeting.
+	state = build()
+	assert.Equal(before+2, state.InteractionCount)
+
+	before = state.InteractionCount
+	colleagueCall := chatwootapi.Message(107, 1767225607, customer)
+	colleagueCall["content_type"] = "voice_call"
+	colleagueCall["call"] = map[string]any{
+		"id": 602, "direction": "incoming", "status": "completed", "accepted_by_agent_id": 9,
+	}
+	addMessage(colleagueCall)
+	state = build()
+	assert.Equal(before+1, state.InteractionCount)
+	assert.Equal(ref(contractArchivedMessageID(t, st, "107")), state.LastInboundRef)
 }
 
 func TestImportContractShortPhone(t *testing.T) {

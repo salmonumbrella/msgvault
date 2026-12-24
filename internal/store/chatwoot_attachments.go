@@ -143,6 +143,13 @@ func (s *Store) syncChatwootSelfAgentsTx(ctx context.Context, tx *loggedTx, sour
 	if err != nil {
 		return fmt.Errorf("list account identities: %w", err)
 	}
+	// Inbox ownership can change even when a manually confirmed identity remains.
+	owned := func(agents []string) bool {
+		return slices.ContainsFunc(identities, func(i AccountIdentity) bool {
+			return slices.Contains(agents, i.Address)
+		})
+	}
+	changed = changed || owned(prior) != owned(wanted)
 	for _, identity := range identities {
 		if slices.Contains(wanted, identity.Address) {
 			continue
