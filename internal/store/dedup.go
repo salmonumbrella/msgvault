@@ -307,17 +307,38 @@ const (
 	DraftOnly
 )
 
+func (s *Store) dedupSentSQL() string {
+	return `(` + sentConfirmedSQL(s.dialect, "", "m", "s") + ` OR EXISTS (
+		SELECT 1 FROM message_labels ml JOIN labels l ON l.id = ml.label_id
+		WHERE ml.message_id = m.id AND l.source_id = m.source_id
+		  AND (l.source_label_id = 'SENT' OR UPPER(l.name) = 'SENT'
+		    OR (s.source_type NOT IN ('gmail', 'imap', 'msmail') AND (
+		         UPPER(l.name) IN ('SENT ITEMS', 'SENT MESSAGES', 'SENT MAIL')
+		      OR UPPER(l.name) LIKE '%/SENT'
+		      OR UPPER(l.name) LIKE '%/SENT ITEMS'
+		      OR UPPER(l.name) LIKE '%/SENT MESSAGES'
+		      OR UPPER(l.name) LIKE '%/SENT MAIL')))))`
+}
+
 func (s *Store) dedupDraftStateSQL() string {
 	return `CASE WHEN ` + draftEvidenceSQL("m", "s") + ` OR (
 		s.source_type NOT IN ('gmail', 'imap', 'msmail') AND EXISTS (
 			SELECT 1 FROM message_labels ml JOIN labels l ON l.id = ml.label_id
 			WHERE ml.message_id = m.id AND l.source_id = m.source_id
 			  AND (UPPER(l.name) IN ('DRAFT', 'DRAFTS') OR UPPER(l.name) LIKE '%/DRAFTS')
-		)) THEN CASE WHEN ` + sentConfirmedSQL(s.dialect, "", "m", "s") + ` OR EXISTS (
-			SELECT 1 FROM message_labels ml JOIN labels l ON l.id = ml.label_id
-			WHERE ml.message_id = m.id AND l.source_id = m.source_id
-			  AND (l.source_label_id = 'SENT' OR UPPER(l.name) = 'SENT')
-		) THEN 1 ELSE 2 END ELSE 0 END`
+		)) THEN CASE WHEN ` + s.dedupSentSQL() + ` THEN 1 ELSE 2 END ELSE 0 END`
+}
+
+// Inherited SENT labels count for sent preference, but only a copy's own
+// source can supply the sent evidence that keeps a draft eligible.
+func (s *Store) dedupStatusColumns() string {
+	return `CASE WHEN EXISTS (
+	    SELECT 1 FROM message_labels ml2
+	    JOIN labels l ON l.id = ml2.label_id
+	    WHERE ml2.message_id = m.id
+	      AND (l.source_label_id = 'SENT' OR UPPER(l.name) = 'SENT')
+	) OR ` + s.dedupSentSQL() + ` THEN 1 ELSE 0 END AS has_sent_label,
+	` + s.dedupDraftStateSQL() + ` AS draft_state`
 }
 
 // duplicateGroupMessageColumns is shared by single and batch Message-ID reads.
@@ -338,13 +359,7 @@ func (s *Store) duplicateGroupMessageColumns() string {
 		       (SELECT COUNT(*) FROM message_labels ml
 		          WHERE ml.message_id = m.id) AS label_count,
 		       CASE WHEN COALESCE(m.is_from_me, FALSE) THEN 1 ELSE 0 END AS is_from_me,
-		       CASE WHEN EXISTS (
-		           SELECT 1 FROM message_labels ml2
-		           JOIN labels l ON l.id = ml2.label_id
-		           WHERE ml2.message_id = m.id
-		             AND (l.source_label_id = 'SENT' OR UPPER(l.name) = 'SENT')
-		       ) THEN 1 ELSE 0 END AS has_sent_label,
-		       ` + s.dedupDraftStateSQL() + ` AS draft_state,
+		       ` + s.dedupStatusColumns() + `,
 		       COALESCE((
 		           SELECT ` + identityindex.SenderAddressExpr("mr_from", "p_from") + `
 		           FROM message_recipients mr_from
@@ -680,13 +695,7 @@ func (s *Store) GetAllRawMIMECandidates(
 		       (SELECT COUNT(*) FROM message_labels ml
 		          WHERE ml.message_id = m.id) AS label_count,
 		       CASE WHEN COALESCE(m.is_from_me, FALSE) THEN 1 ELSE 0 END AS is_from_me,
-		       CASE WHEN EXISTS (
-		           SELECT 1 FROM message_labels ml2
-		           JOIN labels l ON l.id = ml2.label_id
-		           WHERE ml2.message_id = m.id
-		             AND (l.source_label_id = 'SENT' OR UPPER(l.name) = 'SENT')
-		       ) THEN 1 ELSE 0 END AS has_sent_label,
-		       ` + s.dedupDraftStateSQL() + ` AS draft_state,
+		       ` + s.dedupStatusColumns() + `,
 		       COALESCE((
 		           SELECT ` + identityindex.SenderAddressExpr("mr_from", "p_from") + `
 		           FROM message_recipients mr_from

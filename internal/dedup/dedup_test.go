@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -1968,26 +1969,34 @@ func checkThread(t *testing.T, tc threadCase) {
 }
 
 func TestEngine_MaildirDraft(t *testing.T) {
+	const me = "me@example.com"
 	for _, tc := range []struct {
-		name, flags string
-		undo        bool
+		name, sentFolder, flags, listFrom string
+		undo                              bool
 	}{
-		{name: "folder"},
-		{name: "flag", flags: "D"},
-		{name: "undo", undo: true},
+		{name: "folder", sentFolder: ".Sent"},
+		{name: "flag", sentFolder: ".Sent", flags: "D"},
+		{name: "undo", sentFolder: ".Sent", undo: true},
+		{name: "undo Sent Items", sentFolder: ".Sent Items", undo: true},
+		{name: "list from me", sentFolder: ".Sent", listFrom: me},
+		{name: "rewritten list Sent Items", sentFolder: ".Sent Items", listFrom: "list@example.com"},
+		{name: "rewritten list nested Sent", sentFolder: ".INBOX.Sent", listFrom: "list@example.com"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, st, root := t.Context(), testutil.NewTestStore(t), t.TempDir()
-			const me = "me@example.com"
 			email.Maildir(t, root)
-			write := func(folder, file, body string) {
+			write := func(folder, file, flags, from, body string) {
 				dir := filepath.Join(root, folder)
 				email.Maildir(t, dir)
-				raw := "From: " + me + "\r\nTo: ann@example.com\r\nMessage-ID: <offer@example.com>\r\nSubject: Offer\r\n\r\n" + body
-				require.NoError(t, os.WriteFile(filepath.Join(dir, "cur", file), []byte(raw), 0600))
+				if runtime.GOOS != "windows" {
+					file += ":2," + flags
+				}
+				raw := email.MakeRaw(email.Options{From: from, To: "ann@example.com", Subject: "Offer", Body: body,
+					Headers: map[string]string{"Message-ID": "<offer@example.com>"}})
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "cur", file), raw, 0600))
 			}
-			write(".Drafts", "old:2,"+tc.flags, "Price pending")
-			write(".Sent", "final:2,S", "Price is 500 euros")
+			write(".Drafts", "old", tc.flags, me, "Price pending")
+			write(tc.sentFolder, "final", "S", me, "Price is 500 euros")
 			summary, err := importer.ImportMaildir(ctx, st, root, importer.MaildirImportOptions{Identifier: me})
 			require.NoError(t, err)
 			src := summary.SourceID
@@ -2024,6 +2033,16 @@ func TestEngine_MaildirDraft(t *testing.T) {
 			require.NoError(t, err)
 			assertSoftDeleted(t, st, sent, false)
 			assertSoftDeleted(t, st, draft, true)
+			if tc.listFrom != "" {
+				write(".Lists", "list", "S", tc.listFrom, "Price is 500 euros\r\n-- list footer")
+				_, err = importer.ImportMaildir(ctx, st, root, importer.MaildirImportOptions{Identifier: me})
+				require.NoError(t, err)
+				report, err = eng.Scan(ctx)
+				require.NoError(t, err)
+				require.Len(t, report.Groups, 1)
+				group = report.Groups[0]
+				assert.Equal(t, sent, group.Messages[group.Survivor].ID)
+			}
 		})
 	}
 }

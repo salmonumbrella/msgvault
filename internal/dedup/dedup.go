@@ -888,7 +888,7 @@ func (e *Engine) survivorCandidates(group *DuplicateGroup) ([]int, bool) {
 	prefer(func(m DuplicateMessage) bool { return m.DraftState != store.DraftOnly })
 	prefer(func(m DuplicateMessage) bool { return !m.ArchiveOnly })
 	prefer(DuplicateMessage.IsSentCopy)
-	prefer(func(m DuplicateMessage) bool { return m.DraftState == store.NoDraftEvidence })
+	prefer(func(m DuplicateMessage) bool { return m.DraftState == store.NoDraftEvidence && m.HasSentLabel })
 
 	// Restored MIME may differ only at placeholder positions. Gate the entire
 	// group so unrelated same-ID collisions retain the deterministic fallback
