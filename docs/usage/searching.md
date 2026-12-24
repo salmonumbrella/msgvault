@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-11-20"
+last_edited: "2026-12-23"
 title: Searching
 description: Find archived messages by words, meaning, account, conversation, or message type.
 ---
@@ -85,6 +85,14 @@ msgvault supports a local subset of Gmail-like search syntax.
 | `include:cold` | Include cold large chat rooms (lexical search only) | `include:cold release` |
 
 Bare words and `"quoted phrases"` run a full-text search across message subjects and bodies.
+
+### Search for emoji
+
+In newer `main` builds, `msgvault search 🎉` finds messages with 🎉 in the subject or in the preview, the short opening text msgvault stores with each message. Deep search in the TUI, Explore in the web app, and `/api/v1/search` find them too.
+
+- An emoji that appears only later in a long message can be missed. The command line and the TUI can find some newer emoji, such as 🫨, anywhere in a message. Explore and the API look for emoji only in subjects and previews.
+- `🎉 🫨` finds only messages with both. `🎉 -👍` leaves out messages with 👍 in the subject or preview.
+- Many emoji are ignored next to a word. `party 🎉` returns every `party` match, and `party -🎉` can still return messages with 🎉.
 
 ### Exclude terms and filters
 
