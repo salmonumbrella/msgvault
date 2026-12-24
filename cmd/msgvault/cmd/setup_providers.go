@@ -860,10 +860,7 @@ func planPeopleInference(
 	case detection.openAIKey:
 		lane.Action = planActionSkip
 		command := peopleInferencePresetSetupCommand("openai", setupOpenAIKeyEnv)
-		codexCommand := peopleInferenceCodexEnrollCommand()
-		lane.Reason = setupOpenAIKeyEnv + " is available for embeddings; select people inference explicitly with `" + command + "`, or enroll Codex with `" + codexCommand + "` (requires a terminal)"
-		lane.next = []string{command, codexCommand}
-		return lane, nil
+		lane.Reason = setupOpenAIKeyEnv + " is available for embeddings; select people inference explicitly with `" + command + "`"
 	case detection.ollama.Reachable && detection.ollamaLoopback && detection.ollama.hasModel(loaded.Chat.Model):
 		if _, exists := loaded.People.Sweep.Providers[setupOllamaProfile]; exists {
 			lane.Action = planActionSkip
@@ -884,16 +881,20 @@ func planPeopleInference(
 	case detection.ollama.Reachable && !detection.ollamaLoopback:
 		lane.Action = planActionSkip
 		lane.Reason = "Ollama at " + detection.ollamaEndpoint + " is not loopback; add an authenticated profile with `msgvault person provider add`"
+		return lane, nil
 	case detection.ollama.Reachable:
 		lane.Action = planActionSkip
 		lane.Reason = "Ollama has no " + loaded.Chat.Model + "; run `ollama pull " + loaded.Chat.Model +
 			"` or set [chat].model to an available chat model, then re-run setup"
+		return lane, nil
 	default:
 		lane.Action = planActionSkip
 		command := peopleInferencePresetSetupCommand("<openai|openrouter|venice>", "<KEY_ENV>")
-		codexCommand := peopleInferenceCodexEnrollCommand()
-		lane.Reason = "choose an HTTP people inference provider with `" + command + "`, enroll Codex with `" + codexCommand + "` (requires a terminal), or run local Ollama"
-		lane.next = []string{command, codexCommand}
+		lane.Reason = "choose a hosted people inference provider with `" + command + "`, or run local Ollama"
+	}
+	if peoplesweep.CodexReleaseAvailable() {
+		command := peopleInferenceCodexEnrollCommand()
+		lane.Reason += ". You can also enroll Codex with `" + command + "` (requires a terminal)"
 	}
 	return lane, nil
 }
@@ -1019,10 +1020,6 @@ Choose a hosted people inference provider with --provider openai, openrouter,
 or venice. Supply --model, a credential source, retention and training
 assertions, and --allow-sensitive=true or --allow-sensitive=false. Setup checks
 the named provider with a synthetic request before consent and selection.
-For a Codex subscription, run msgvault person provider enroll-codex with a
-profile name and explicit source scope and policy flags. Codex enrollment
-requires a terminal and uses daemon device login; setup never starts the login
-flow.
 
 Hosted lanes require confirmation. Setup prints the planned changes and asks
 before writing them. Configured lanes keep their settings unless a server switch is requested. Probe
@@ -1039,6 +1036,14 @@ The people sweep can send archive excerpts and infer personal attributes.
 			}
 			return runSetupProviders(command, deps, options)
 		},
+	}
+	if peoplesweep.CodexReleaseAvailable() {
+		command.Long += `
+
+For a Codex subscription, run msgvault person provider enroll-codex with a
+profile name and explicit source scope and policy flags. Codex enrollment
+requires a terminal and uses daemon device login; setup never starts the login
+flow.`
 	}
 	flags := command.Flags()
 	flags.StringVar(&options.embeddingServer, "embedding-server", "", "Embedding server API base URL")
