@@ -12,6 +12,9 @@ type GetAggregatesQuery struct {
 	// ViewType Aggregate view type
 	ViewType *string `json:"view_type,omitempty"`
 
+	// IncludeUndated Count undated mail in cached sender and domain lists without a date range or search query
+	IncludeUndated *bool `json:"include_undated,omitempty"`
+
 	// AccountScopes JSON list of account scopes that intersect, for structured clients
 	AccountScopes *string `json:"account_scopes,omitempty"`
 

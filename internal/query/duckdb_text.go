@@ -390,7 +390,7 @@ func (e *DuckDBEngine) TextAggregate(
 		TimeGranularity: opts.TimeGranularity,
 	}
 
-	return e.runAggregation(ctx, def, whereClause, args, aggOpts)
+	return e.runAggregation(ctx, def, whereClause, args, aggOpts, nil)
 }
 
 // ListConversationMessages returns messages within a conversation,

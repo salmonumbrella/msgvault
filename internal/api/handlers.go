@@ -3362,6 +3362,9 @@ func parseAggregateOptions(r *http.Request) (query.AggregateOptions, error) {
 	if opts.WithAttachmentsOnly, _, err = queryBool(r, "attachments_only"); err != nil {
 		return opts, err
 	}
+	if opts.IncludeUndated, _, err = queryBool(r, "include_undated"); err != nil {
+		return opts, err
+	}
 	if opts.HideDeletedFromSource, _, err = queryBool(r, "hide_deleted"); err != nil {
 		return opts, err
 	}

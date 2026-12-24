@@ -1204,6 +1204,7 @@ func TestEngineAggregateUsesGeneratedClientAdapter(t *testing.T) {
 		assert.Equal("asc", r.URL.Query().Get("direction"), "direction")
 		assert.Equal("25", r.URL.Query().Get("limit"), "limit")
 		assert.Equal("7", r.URL.Query().Get("source_id"), "source_id")
+		assert.Equal("true", r.URL.Query().Get("include_undated"), "include_undated")
 		writeJSONResponse(t, w, map[string]any{
 			"view_type": "senders",
 			"rows": []map[string]any{{
@@ -1220,10 +1221,11 @@ func TestEngineAggregateUsesGeneratedClientAdapter(t *testing.T) {
 	engine := NewEngineAdapter(store)
 
 	rows, err := engine.Aggregate(t.Context(), query.ViewSenders, query.AggregateOptions{
-		SourceID:      &sourceID,
-		SortField:     query.SortByName,
-		SortDirection: query.SortAsc,
-		Limit:         25,
+		IncludeUndated: true,
+		SourceID:       &sourceID,
+		SortField:      query.SortByName,
+		SortDirection:  query.SortAsc,
+		Limit:          25,
 	})
 	require.NoError(err, "Aggregate")
 	require.Len(rows, 1, "rows")

@@ -46,7 +46,7 @@ func decodeErrorEnvelope(t *testing.T, w *httptest.ResponseRecorder) ErrorRespon
 
 func TestFilterBooleans(t *testing.T) {
 	t.Parallel()
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/?attachments_only=True&hide_deleted=1", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/?attachments_only=True&hide_deleted=1&include_undated=True", nil)
 	filter, err := parseMessageFilter(r)
 	require.NoError(t, err)
 	assert.True(t, filter.WithAttachmentsOnly)
@@ -55,6 +55,7 @@ func TestFilterBooleans(t *testing.T) {
 	opts, err := parseAggregateOptions(r)
 	require.NoError(t, err)
 	assert.True(t, opts.WithAttachmentsOnly)
+	assert.True(t, opts.IncludeUndated)
 	assert.True(t, opts.HideDeletedFromSource)
 }
 
@@ -67,6 +68,7 @@ func TestInvalidQueryParamsReturn400(t *testing.T) {
 		wantParam string // substring expected in the message
 	}{
 		{"aggregate attachments_only not boolean", "/api/v1/aggregates?view_type=senders&attachments_only=perhaps", "invalid_attachments_only", "attachments_only"},
+		{"aggregate include_undated not boolean", "/api/v1/aggregates?view_type=senders&include_undated=perhaps", "invalid_include_undated", "include_undated"},
 		{"aggregate hide_deleted not boolean", "/api/v1/aggregates?view_type=senders&hide_deleted=perhaps", "invalid_hide_deleted", "hide_deleted"},
 		{"filter attachments_only not boolean", "/api/v1/messages/filter?attachments_only=perhaps", "invalid_attachments_only", "attachments_only"},
 		{"filter hide_deleted not boolean", "/api/v1/messages/filter?hide_deleted=perhaps", "invalid_hide_deleted", "hide_deleted"},

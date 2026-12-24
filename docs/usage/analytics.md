@@ -35,6 +35,8 @@ msgvault stats --collection work
 `list-senders`, `list-domains`, and `list-labels` read the analytics cache and
 exclude conversations classified as `cold` under
 [conversation archive tiers](../configuration.md#conversation-archive-tiers).
+The sender and domain lists also count messages without a date unless you set
+`--after` or `--before`.
 
 ```bash
 # Top 20 senders

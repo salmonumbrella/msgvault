@@ -8,6 +8,10 @@ export type GetAggregatesParams = {
    */
   view_type?: string;
   /**
+   * Count undated mail in cached sender and domain lists without a date range or search query
+   */
+  include_undated?: boolean;
+  /**
    * JSON list of account scopes that intersect, for structured clients
    */
   account_scopes?: string;
