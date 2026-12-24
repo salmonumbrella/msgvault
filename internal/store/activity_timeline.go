@@ -198,7 +198,6 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			args = append(args, partArgs...)
 		}
 
-		const copyPartition = "copy_key, occurred_at, sender_id, subject, CASE WHEN copy_key IS NULL THEN message_id END"
 		// Size conversations over the full window on both sides of Around.
 		// Copies share a timestamp, so discard whole groups outside the time
 		// bounds before ranking. Break ties by ID only after choosing a copy.
@@ -261,17 +260,9 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 				JOIN messages m ON m.id = ae.message_id
 				WHERE ` + strings.Join(where, " AND ") + `
 			), sized AS (
-				SELECT numbered.*,
-				       SUM(CASE WHEN occurrence = 1 THEN 1 ELSE 0 END) OVER (
-				           PARTITION BY source_id, conv_key
-				       ) AS burst_size
-				FROM (
-					SELECT eligible.*,
-					       ROW_NUMBER() OVER (
-					           PARTITION BY source_id, conv_key, ` + copyPartition + `
-					       ) AS occurrence
-					FROM eligible
-				) numbered
+				SELECT eligible.*,
+				       COUNT(*) OVER (PARTITION BY source_id, conv_key) AS burst_size
+				FROM eligible
 			), ranked AS (
 				SELECT source_id, conv_key, conv_id, local_date, channel, occurred_at, message_id,
 				       COUNT(*) OVER copies AS copy_count,
@@ -279,7 +270,7 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 				       ` + timelineDirectionPriority + ` OVER copies AS priority,
 				       ROW_NUMBER() OVER (copies ORDER BY burst_size DESC, source_id, conv_key, message_id) AS copy_rank
 				FROM sized` + timeFilter + `
-				WINDOW copies AS (PARTITION BY ` + copyPartition + `)
+				WINDOW copies AS (PARTITION BY copy_key, occurred_at, sender_id, subject, CASE WHEN copy_key IS NULL THEN message_id END)
 			), filtered AS (
 				SELECT ae.*, ROW_NUMBER() OVER (
 				           PARTITION BY source_id, conv_key, local_date

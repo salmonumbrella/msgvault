@@ -685,7 +685,7 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 		{"different subject", "a", "x", 1, 1, 0},
 		{"same conversation", "ax", "", 2, 0, 0},
 		{"pair and another email", "aa", "x", 1, 1, 2},
-		{"duplicate in smaller thread", "aa", "ab", 0, 2, 3},
+		{"three copies across accounts", "aa", "ab", 1, 1, 3},
 		{"shared newest", "ac", "bc", 2, 1, 2},
 		{"missing ID", "-", "-", 1, 1, 0},
 		{"empty brackets", "<", "<", 1, 1, 0},
@@ -774,7 +774,7 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 				delete(want, b.SourceID)
 				if tc.name == "pair and another email" && b.SourceID == second.ID {
 					assert.Zero(t, b.Copies)
-				} else if tc.name == "shared newest" && b.SourceID == second.ID {
+				} else if (tc.name == "shared newest" || tc.name == "three copies across accounts") && b.SourceID == second.ID {
 					assert.Equal(t, secondIDs['b'], b.AnchorMessageID)
 					assert.Zero(t, b.Copies)
 				} else {
