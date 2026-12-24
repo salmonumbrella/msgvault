@@ -90,9 +90,7 @@ func runCreateSubset(cmd *cobra.Command, args []string) error {
 	}
 
 	srcDBPath := cfg.DatabaseDSN()
-	// store.CopySubset uses ATTACH DATABASE + SQLite-only file-stat
-	// semantics; refuse early on a PG DSN to mirror the equivalent
-	// guard in backupDatabase (cmd/msgvault/cmd/deduplicate.go).
+	// store.CopySubset requires SQLite ATTACH DATABASE and a local file.
 	if store.IsPostgresURL(srcDBPath) {
 		return errors.New("create-subset is SQLite-only (uses ATTACH DATABASE); not supported with PostgreSQL stores")
 	}

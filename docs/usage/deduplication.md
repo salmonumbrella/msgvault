@@ -189,7 +189,7 @@ Follow this sequence to scan, apply, and optionally undo or hard-delete duplicat
     msgvault deduplicate --collection Personal --dry-run
     ```
 
-2. **Apply the scan.** When the dry run looks right, run `deduplicate` to write a backup, hide redundant copies, and print a batch ID:
+2. **Apply the scan.** When the dry run looks right, run `deduplicate` to hide redundant copies and print a batch ID. SQLite creates a backup automatically. On PostgreSQL, back up with `pg_dump` first and add `--no-backup` to this command.
 
     ```bash
     msgvault deduplicate --collection Personal

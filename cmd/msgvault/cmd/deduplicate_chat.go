@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -86,7 +85,7 @@ func resolveChatDeduplicateSourceID(ctx context.Context, st *store.Store, input 
 	return 0, opserr.NotFound(fmt.Errorf("no account found for %q (try 'msgvault list-accounts')", input))
 }
 
-func runDeduplicateChat(cmd *cobra.Command, st *store.Store, dbPath string, sourceID int64) error {
+func runDeduplicateChat(cmd *cobra.Command, st *store.Store, sourceID int64) error {
 	source, err := st.GetSourceByIDContext(cmd.Context(), sourceID)
 	if err != nil {
 		return err
@@ -124,9 +123,7 @@ func runDeduplicateChat(cmd *cobra.Command, st *store.Store, dbPath string, sour
 		selections = append(selections, p)
 	}
 	if !dedupNoBackup {
-		backupPath := fmt.Sprintf("%s.dedup-backup-%s", dbPath, time.Now().Format("20060102-150405"))
-		fmt.Printf("Backing up database to %s...\n", filepath.Base(backupPath))
-		if err := backupDatabase(st, backupPath); err != nil {
+		if err := backupDeduplicateDatabase(cmd, st); err != nil {
 			return fmt.Errorf("backup database: %w", err)
 		}
 	}
