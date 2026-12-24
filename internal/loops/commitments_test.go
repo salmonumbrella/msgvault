@@ -555,3 +555,32 @@ func TestEditedOldPromises(t *testing.T) {
 	assert.Equal([]int64{active}, s.run())
 	assert.Empty(s.run())
 }
+
+func TestDuplicateMessagesTransferMatchingCitations(t *testing.T) {
+	const quote = "I'll call by 2026-12-01"
+	const body = "🙂\n" + quote
+	for _, kept := range []string{body + ".", quote, "🙂\nI'll wait by 2026-12-01"} {
+		t.Run(kept, func(t *testing.T) {
+			assert, require := assert.New(t), require.New(t)
+			s := newPromiseSweep(t)
+			person := s.track(alex)
+			drop := s.email(alex, []string{me}, body, ago(100*day))
+			keep := s.email(alex, []string{me}, kept, ago(100*day))
+			due := "2026-12-01"
+			require.NoError(s.f.Store.SaveCommitmentReads(t.Context(), []peoplesweep.CommitmentRead{{
+				MessageID: drop, BodySHA256: store.CommitmentBodyHash(body),
+				Promises: []peoplesweep.CommitmentPromise{{Quote: quote, Start: 2, End: 2 + int64(len(quote)), DueOn: &due}},
+			}}))
+			_, err := s.f.Store.MergeDuplicates(t.Context(), keep, []int64{drop}, "batch")
+			require.NoError(err)
+			if kept == body+"." {
+				assert.Equal([]int64{keep}, s.listed(person))
+			} else {
+				assert.Empty(s.listed(person))
+			}
+			_, err = s.f.Store.UndoDedup(t.Context(), "batch")
+			require.NoError(err)
+			assert.Contains(s.listed(person), drop)
+		})
+	}
+}

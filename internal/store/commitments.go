@@ -168,24 +168,8 @@ func (s *Store) SaveCommitmentReads(ctx context.Context, reads []peoplesweep.Com
 			if CommitmentBodyHash(body.String) != read.BodySHA256 {
 				continue
 			}
-			promises := read.Promises
-			if promises == nil {
-				promises = []peoplesweep.CommitmentPromise{}
-			}
-			var lastDue string
-			for _, promise := range promises {
-				if promise.DueOn != nil {
-					lastDue = max(lastDue, *promise.DueOn)
-				}
-			}
-			encoded, err := json.Marshal(promises)
-			if err != nil {
+			if err := savePromisesTx(ctx, tx, read.MessageID, read.Promises); err != nil {
 				return err
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO message_commitments(message_id, promises, last_due_on) VALUES (?, ?, ?)
-				ON CONFLICT (message_id) DO UPDATE SET promises = excluded.promises,
-				last_due_on = excluded.last_due_on`, read.MessageID, string(encoded), lastDue); err != nil {
-				return fmt.Errorf("save promises of message %d: %w", read.MessageID, err)
 			}
 		}
 		return nil
@@ -292,4 +276,64 @@ func (s *Store) SettleCommitmentBudget(ctx context.Context, utcDate string, rese
 	return s.withTxContext(ctx, func(tx *loggedTx) error {
 		return s.adjustPersonSweepDailyUsage(ctx, tx, utcDate, negatePersonSweepUsage(reserved), actual)
 	})
+}
+
+// copyCommitmentsTx keeps the survivor's own reading when available. A
+// duplicate can differ in text, so only transfer citations that still match.
+func (s *Store) copyCommitmentsTx(ctx context.Context, tx *loggedTx, from, into int64) error {
+	var encoded string
+	err := tx.QueryRowContext(ctx, `SELECT promises FROM message_commitments
+		WHERE message_id = ? AND promises <> '[]' AND NOT EXISTS (
+			SELECT 1 FROM message_commitments WHERE message_id = ? AND promises IS NOT NULL)`, from, into).Scan(&encoded)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var body sql.NullString
+	err = tx.QueryRowContext(ctx, `SELECT body_text FROM message_bodies WHERE message_id = ?`+s.dialect.SelectForUpdate(), into).Scan(&body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var promises []peoplesweep.CommitmentPromise
+	if err := json.Unmarshal([]byte(encoded), &promises); err != nil {
+		return err
+	}
+	text := []rune(body.String)
+	matching := promises[:0]
+	for _, p := range promises {
+		if p.Start >= 0 && p.Start < p.End && p.End <= int64(len(text)) && string(text[p.Start:p.End]) == p.Quote {
+			matching = append(matching, p)
+		}
+	}
+	if len(matching) == 0 {
+		return nil
+	}
+	return savePromisesTx(ctx, tx, into, matching)
+}
+
+func savePromisesTx(ctx context.Context, tx *loggedTx, id int64, promises []peoplesweep.CommitmentPromise) error {
+	if promises == nil {
+		promises = []peoplesweep.CommitmentPromise{}
+	}
+	var lastDue string
+	for _, promise := range promises {
+		if promise.DueOn != nil {
+			lastDue = max(lastDue, *promise.DueOn)
+		}
+	}
+	encoded, err := json.Marshal(promises)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO message_commitments(message_id, promises, last_due_on) VALUES (?, ?, ?)
+				ON CONFLICT (message_id) DO UPDATE SET promises = excluded.promises,
+				last_due_on = excluded.last_due_on`, id, string(encoded), lastDue); err != nil {
+		return fmt.Errorf("save promises of message %d: %w", id, err)
+	}
+	return nil
 }

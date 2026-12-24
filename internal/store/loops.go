@@ -801,7 +801,7 @@ func (s *Store) copyLoopDecisionTx(ctx context.Context, tx *loggedTx, from, into
 			return err
 		}
 	}
-	return nil
+	return s.copyCommitmentsTx(ctx, tx, from, into)
 }
 
 // LoopMessageEvidence retains classification facts, never message text.
