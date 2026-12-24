@@ -3958,10 +3958,11 @@ do not count, even in a chat conversation.
 
 The table shows each chat's ID, last message time, title, latest message preview,
 source, and message count. Titles and previews shorten to fit a terminal and
-stay whole when piped. An untitled direct chat shows the other person's name,
-phone, email, or X or LINE ID, only when all its incoming messages give the same
-one. A title or date that is still missing shows as `-`. When more chats exist,
-stderr prints `More chats: use --offset N`. An empty page prints `No chats found.`
+stay whole when piped. Some direct chats, including those imported from
+WhatsApp databases, have no stored title. A missing title or date shows as `-`.
+The DuckDB cache leaves out undated messages, so only SQLite lists a chat with
+no dated message. When more chats exist, stderr prints
+`More chats: use --offset N`. An empty page prints `No chats found.`
 
 JSON output has `data`, `returned`, `offset`, and `has_more`, with no total.
 Each chat in `data` has `conversation_id`, `title`, `source_type`,

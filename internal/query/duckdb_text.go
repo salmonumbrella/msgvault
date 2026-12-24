@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"slices"
 	"strings"
 
 	"go.kenn.io/msgvault/internal/search"
@@ -231,22 +230,8 @@ func (e *DuckDBEngine) listConversations(
 		limit = 100
 	}
 
-	// An untitled direct chat takes a name only when every incoming message gives
-	// that same one: an owner not identified as such makes them differ.
-	peerName := participantNameExpr("p_sender")
 	query := fmt.Sprintf(`
 		WITH %s,
-		peer AS (
-			SELECT
-				msg.conversation_id,
-				CASE WHEN COUNT(DISTINCT COALESCE(%s, '')) = 1 THEN MIN(%s) END AS name
-			FROM msg
-			JOIN conv ON conv.id = msg.conversation_id
-				AND conv.conversation_type = 'direct_chat' AND conv.title = ''
-			%s
-			WHERE NOT msg.is_from_me AND %s
-			GROUP BY msg.conversation_id
-		),
 		conv_stats AS (
 			SELECT
 				msg.conversation_id,
@@ -262,7 +247,7 @@ func (e *DuckDBEngine) listConversations(
 		)
 		SELECT
 			conv.id,
-			COALESCE(NULLIF(conv.title, ''), peer.name, '') AS title,
+			COALESCE(conv.title, '') AS title,
 			COALESCE(src.source_type, '') AS source_type,
 			cs.message_count,
 			cs.participant_count,
@@ -271,13 +256,11 @@ func (e *DuckDBEngine) listConversations(
 		FROM conv_stats cs
 		JOIN conv ON conv.id = cs.conversation_id
 		LEFT JOIN src ON src.id = cs.source_id
-		LEFT JOIN peer ON peer.conversation_id = cs.conversation_id
 		ORDER BY %s
 		LIMIT ? OFFSET ?
-	`, e.parquetCTEs(), peerName, peerName, textSenderJoin, where, where, orderBy)
+	`, e.parquetCTEs(), where, orderBy)
 
-	// The filter appears twice: name and aggregate.
-	args = append(slices.Concat(args, args), limit, filter.Pagination.Offset)
+	args = append(args, limit, filter.Pagination.Offset)
 
 	rows, err := e.db.QueryContext(ctx, query, args...)
 	if err != nil {

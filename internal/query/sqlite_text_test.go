@@ -522,54 +522,6 @@ func TestSQLiteUnnamedLINEParticipantsAcrossViews(t *testing.T) {
 	assert.Equal("line-id", detail.To[0].Name)
 }
 
-// An untitled direct chat takes the one name its incoming messages give, and
-// stays untitled when they give different names.
-func TestSQLiteListConversationsNamesUntitledDirectChats(t *testing.T) {
-	t.Parallel()
-	require := require.New(t)
-	dbtest.SkipIfPostgres(t, "SQLite fixtures require SQLite")
-	tdb := dbtest.NewTestDB(t, "../store/schema.sql")
-	_, err := tdb.DB.ExecContext(t.Context(), `
-		INSERT INTO sources (id, source_type, identifier) VALUES (7, 'whatsapp', 'owner@chat.test');
-		INSERT INTO participants (id, phone_number, email_address, display_name) VALUES
-			(11, '+15550000011', NULL, 'Alice'),
-			(12, '+15550000012', NULL, ''),
-			(13, NULL, 'carol@chat.test', ''),
-			(15, '+15550000015', NULL, 'Owner');
-		INSERT INTO conversations (id, source_id, source_conversation_id, conversation_type, title) VALUES
-			(701, 7, 'named', 'direct_chat', ''),
-			(702, 7, 'phone', 'direct_chat', NULL),
-			(703, 7, 'email', 'direct_chat', ''),
-			(704, 7, 'outgoing-only', 'direct_chat', ''),
-			(705, 7, 'titled', 'direct_chat', 'Kept title'),
-			(706, 7, 'group', 'group_chat', ''),
-			(707, 7, 'unmarked-owner', 'direct_chat', '');
-		INSERT INTO messages (id, conversation_id, source_id, source_message_id, message_type, sent_at, sender_id, is_from_me) VALUES
-			(801, 701, 7, '801', 'whatsapp', '2026-08-20 10:00:00', 11, FALSE),
-			(802, 701, 7, '802', 'whatsapp', '2026-08-20 11:00:00', 15, TRUE),
-			(803, 702, 7, '803', 'whatsapp', '2026-08-20 10:00:00', 12, FALSE),
-			(805, 703, 7, '805', 'whatsapp', '2026-08-20 10:00:00', NULL, FALSE),
-			(806, 704, 7, '806', 'whatsapp', '2026-08-20 10:00:00', 15, TRUE),
-			(807, 705, 7, '807', 'whatsapp', '2026-08-20 10:00:00', 11, FALSE),
-			(808, 706, 7, '808', 'whatsapp', '2026-08-20 10:00:00', 11, FALSE),
-			(809, 707, 7, '809', 'whatsapp', '2026-08-20 10:00:00', 11, FALSE),
-			(810, 707, 7, '810', 'whatsapp', '2026-08-20 11:00:00', 15, FALSE);
-		INSERT INTO message_recipients (message_id, participant_id, recipient_type) VALUES (805, 13, 'from');
-	`)
-	require.NoError(err)
-
-	rows, err := NewSQLiteEngine(tdb.DB).ListConversations(t.Context(), TextFilter{})
-	require.NoError(err)
-	titles := make(map[int64]string, len(rows))
-	for _, row := range rows {
-		titles[row.ConversationID] = row.Title
-	}
-	assert.Equal(t, map[int64]string{
-		701: "Alice", 702: "+15550000012", 703: "carol@chat.test",
-		704: "", 705: "Kept title", 706: "", 707: "",
-	}, titles)
-}
-
 // A stored time zone offset must not reorder chats or previews.
 func TestSQLiteListConversationsOrdersOffsetTimestampsByInstant(t *testing.T) {
 	t.Parallel()
@@ -580,19 +532,25 @@ func TestSQLiteListConversationsOrdersOffsetTimestampsByInstant(t *testing.T) {
 		INSERT INTO sources (id, source_type, identifier) VALUES (1, 'imessage', 'archive@example.com');
 		INSERT INTO conversations (id, source_id, source_conversation_id, conversation_type) VALUES
 			(1, 1, 'offset', 'group_chat'),
-			(2, 1, 'utc', 'group_chat');
+			(2, 1, 'utc', 'group_chat'),
+			(3, 1, 'undated', 'group_chat');
 		INSERT INTO messages (id, source_id, conversation_id, source_message_id, message_type, sent_at, snippet) VALUES
 			(1, 1, 1, '1', 'imessage', '2026-03-01 12:00:00+10:00', 'sent at 02:00 UTC'),
 			(2, 1, 1, '2', 'imessage', '2026-03-01 03:00:00', 'sent at 03:00 UTC'),
-			(3, 1, 2, '3', 'imessage', '2026-03-01 04:00:00', 'sent at 04:00 UTC');
+			(3, 1, 2, '3', 'imessage', '2026-03-01 04:00:00', 'sent at 04:00 UTC'),
+			(4, 1, 3, '4', 'imessage', '0001-01-01 00:00:00', 'zero-dated'),
+			(5, 1, 3, '5', 'imessage', NULL, 'undated');
 	`)
 	require.NoError(err)
 
 	rows, err := NewSQLiteEngine(tdb.DB).ListConversations(t.Context(), TextFilter{})
 	require.NoError(err)
-	require.Len(rows, 2)
+	require.Len(rows, 3)
 	assert.Equal(int64(2), rows[0].ConversationID)
 	assert.Equal(int64(1), rows[1].ConversationID)
 	assert.Equal("sent at 03:00 UTC", rows[1].LastPreview)
 	assert.Equal(time.Date(2026, time.March, 1, 3, 0, 0, 0, time.UTC), rows[1].LastMessageAt)
+	// A zero time is undated, so the later ID gives the preview.
+	assert.Equal("undated", rows[2].LastPreview)
+	assert.Zero(rows[2].LastMessageAt)
 }

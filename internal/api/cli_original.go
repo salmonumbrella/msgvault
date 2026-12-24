@@ -143,7 +143,7 @@ func (s *Server) writeOriginalExportError(w http.ResponseWriter, operation strin
 	switch {
 	case errors.Is(err, query.ErrInvalidMessageRef):
 		writeError(w, http.StatusBadRequest, "invalid_request",
-			"Provide exactly one of id, source_message_id, thread_id, or conversation_id")
+			"Provide exactly one of id, source_message_id, or thread_id")
 	case errors.Is(err, store.ErrMessageNotFound):
 		writeError(w, http.StatusNotFound, cliErrorMessageNotFound, "Message not found")
 	case errors.Is(err, query.ErrThreadTooLarge):
