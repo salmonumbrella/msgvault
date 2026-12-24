@@ -51,7 +51,8 @@ linked transcripts, open loops, briefs, and daily notes.
   for unsaved contacts. `upcoming` lists up to 10 future meetings, soonest
   first. `history` includes up to 20 meetings that have started, including
   today's all-day events. Date bounds apply to both meeting lists. Without
-  bounds, recurring meetings expand 30 days ahead.
+  bounds, recurring meetings expand 30 days ahead. A note about a person
+  appears in `history` once its local date arrives.
 - **Authorization**: delegated agent tokens require `message.read` on granted
   sources, cannot use `with` / relationship mode or incoming-sender-restricted
   grants, and omit calendar meetings, upcoming events, `evt:` anchors, and

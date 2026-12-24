@@ -53,8 +53,8 @@ reply, advise, share, check, or call. Quoted earlier messages, signatures,
 links, and forwarded text don't count. These rules read English only, and a
 statement such as "See you Saturday!" starts nothing.
 
-Each person has their own loop, and all addresses saved on one person count as
-that person. Every address across your accounts counts as you, along with every
+Linked addresses count as one person even if you never saved the contact.
+Every address across your accounts counts as you, along with every
 address linked to your own person. Mail between your own accounts never starts
 a loop.
 

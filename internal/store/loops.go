@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -46,6 +47,7 @@ type LoopQuery struct {
 // shows.
 type LoopParticipant struct {
 	ParticipantID int64
+	LinkID        int64 `json:"-"`
 	PersonID      int64
 	DisplayName   string
 	Address       string
@@ -305,7 +307,7 @@ func (s *Store) loopChunk(ctx context.Context, chunk []LoopConversation, owners 
 			if _, ok := owners.persons[personID]; ok {
 				owner = true
 			}
-			key := "participant:" + strconv.FormatInt(participantID, 10)
+			key := "participant:" + strconv.FormatInt(cmp.Or(owners.links[participantID], participantID), 10)
 			if personID != 0 {
 				key = "person:" + strconv.FormatInt(personID, 10)
 			}
@@ -412,6 +414,7 @@ func (s *Store) loopMessagePageQuery(conversationID, after int64, limit int) (st
 // loopOwners is who counts as you: every participant that holds an address of
 // any account, and the people those participants belong to.
 type loopOwners struct {
+	links        map[int64]int64
 	participants map[int64]struct{}
 	persons      map[int64]struct{}
 }
@@ -457,6 +460,10 @@ func (s *Store) loopOwnerIdentities(ctx context.Context) (loopOwners, error) {
 		})
 	if err != nil {
 		return loopOwners{}, fmt.Errorf("load owner persons: %w", err)
+	}
+	owners.links, err = s.ParticipantClusters(ctx)
+	if err != nil {
+		return loopOwners{}, fmt.Errorf("load loop participant links: %w", err)
 	}
 	return owners, nil
 }
@@ -508,6 +515,7 @@ func (s *Store) loopMessages(ctx context.Context, ids []int64, owners loopOwners
 		for _, cp := range c.Counterparts {
 			p := participants[cp.ParticipantID]
 			p.ParticipantID = cp.ParticipantID
+			p.LinkID = owners.links[cp.ParticipantID]
 			if cp.PersonID != nil {
 				p.PersonID = *cp.PersonID
 			}

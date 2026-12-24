@@ -82,7 +82,8 @@ below, not these facts.
 **Open loops** shows unanswered questions across the contact's linked addresses,
 even if you never saved them. **Upcoming** lists the next 10 meetings, soonest
 first. **Activity** has room for 20 meetings that have started, including
-meetings in progress and today's all-day events.
+meetings in progress and today's all-day events. If you date a note about
+someone ahead, it appears in their Activity when that day comes.
 
 Dates narrow both Upcoming and Activity. For example, `--days 7` ends today,
 so Upcoming shows only the rest of today. Without dates, recurring meetings

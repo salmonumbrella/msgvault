@@ -777,8 +777,9 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 	last := min(len(calItems), split+maxTimelineBurstLimit)
 	if first > 0 || last < len(calItems) {
 		result.Truncated = true
-		calItems = calItems[first:last]
 	}
+	calItems = calItems[first:last]
+	split -= first
 
 	// 2. Resolve linked transcripts for the retained calendar occurrences before
 	// querying standalone transcripts so linked transcripts never consume
@@ -794,33 +795,29 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 		if err != nil {
 			return result, err
 		}
-		// Filtering in place preserves the person view's sort order.
-		calItems = slices.DeleteFunc(calItems, func(item TimelinePersonMeeting) bool {
+		isCopy := func(item TimelinePersonMeeting) bool {
 			ref := item.Occurrence.Ref
 			return groups[ref].PreferredRef != ref
-		})
-		for i := range calItems {
-			ids := groups[calItems[i].Occurrence.Ref].TranscriptIDs
-			if len(ids) == 0 {
-				continue
-			}
-			calItems[i].LinkedTranscriptIDs = ids
-			for _, id := range ids {
-				if !linkedSeen[id] {
-					linkedSeen[id] = true
-					linkedTranscriptIDs = append(linkedTranscriptIDs, id)
+		}
+		result.Upcoming = slices.DeleteFunc(calItems[:split:split], isCopy)
+		calItems = slices.DeleteFunc(calItems[split:], isCopy)
+		slices.Reverse(result.Upcoming)
+		for _, items := range [][]TimelinePersonMeeting{result.Upcoming, calItems} {
+			for i := range items {
+				ids := groups[items[i].Occurrence.Ref].TranscriptIDs
+				if len(ids) == 0 {
+					continue
+				}
+				items[i].LinkedTranscriptIDs = ids
+				for _, id := range ids {
+					if !linkedSeen[id] {
+						linkedSeen[id] = true
+						linkedTranscriptIDs = append(linkedTranscriptIDs, id)
+					}
 				}
 			}
 		}
 	}
-
-	// The newest-first prefix contains future meetings. Keep their slots
-	// separate from history and show the nearest start first.
-	for len(calItems) > 0 && meetingSortTime(calItems[0]).After(now) {
-		result.Upcoming = append(result.Upcoming, calItems[0])
-		calItems = calItems[1:]
-	}
-	slices.Reverse(result.Upcoming)
 
 	// 3. Standalone meeting transcripts linked to the person or participant,
 	// excluding any transcript already linked to a retained calendar occurrence.

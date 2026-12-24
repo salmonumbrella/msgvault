@@ -349,6 +349,26 @@ func TestListPersonFilterRetainsUnansweredQuestionAfterAnotherPersonIsAnswered(t
 	assert.Empty(list(t, f, loops.Options{PersonID: alexPerson.ID}).Loops)
 }
 
+func TestListReplyToUnsavedLinkedAddressSettles(t *testing.T) {
+	f := storetest.New(t)
+	const home = "alex@home.example.test"
+	workID := f.EnsureParticipant(alex, "", "example.test")
+	homeID := f.EnsureParticipant(home, "", "home.example.test")
+	_, err := f.Store.LinkParticipants(workID, homeID)
+	require.NoError(t, err)
+
+	f.PersistEmail(storetest.EmailSpec{From: alex, To: []string{me}, Body: "Can you send the contract?", SentAt: ago(5 * day)})
+	filter := loops.Options{ParticipantIDs: []int64{workID, homeID}}
+	open := list(t, f, filter)
+	require.Len(t, open.Loops, 1)
+	assert.Zero(t, open.Loops[0].Counterparty.PersonID)
+	assert.Equal(t, workID, open.Loops[0].Counterparty.ParticipantID)
+
+	f.PersistEmail(storetest.EmailSpec{From: me, To: []string{home}, Body: "Here is the contract.", SentAt: ago(4 * day)})
+	assert.Empty(t, list(t, f, filter).Loops)
+	assert.Empty(t, list(t, f, loops.Options{}).Loops)
+}
+
 func TestListReplyFromLinkedAddressSettles(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -365,6 +385,7 @@ func TestListReplyFromLinkedAddressSettles(t *testing.T) {
 
 	_, err := f.Store.LinkParticipants(work, home)
 	require.NoError(err)
+	assert.Empty(list(t, f, loops.Options{}).Loops)
 	person, _, err := f.Store.CreatePersonFromParticipant(work)
 	require.NoError(err)
 	assert.Empty(list(t, f, loops.Options{}).Loops)

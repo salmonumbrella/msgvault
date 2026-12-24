@@ -138,6 +138,9 @@ func participantIdentity(p store.LoopParticipant) loopParticipantIdentity {
 	if p.PersonID != 0 {
 		return loopParticipantIdentity{personID: p.PersonID}
 	}
+	if p.LinkID != 0 {
+		return loopParticipantIdentity{participantID: p.LinkID}
+	}
 	if p.ParticipantID != 0 {
 		return loopParticipantIdentity{participantID: p.ParticipantID}
 	}
@@ -285,7 +288,7 @@ func (w *walker) answers(run []store.LoopMessage, sender store.LoopParticipant) 
 		} else if !vouched {
 			continue
 		}
-		if m.Sender.ParticipantID == sender.ParticipantID || (m.Sender.PersonID != 0 && m.Sender.PersonID == sender.PersonID) {
+		if participantIdentity(m.Sender) == participantIdentity(sender) {
 			return true, nil
 		}
 	}
@@ -353,7 +356,7 @@ func (w *walker) answeredByNewerOutbound(sender store.LoopParticipant) (bool, er
 	for _, m := range w.sent {
 		if !slices.ContainsFunc(m.Recipients, func(r store.LoopRecipient) bool {
 			return (r.Type == "to" || r.Type == "cc" || r.Type == "bcc") && !r.IsOwner &&
-				(r.ParticipantID == sender.ParticipantID || (r.PersonID != 0 && r.PersonID == sender.PersonID))
+				participantIdentity(r.LoopParticipant) == participantIdentity(sender)
 		}) {
 			continue
 		}
