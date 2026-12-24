@@ -247,6 +247,8 @@ func TestSearch_WithFTS_Emoji(t *testing.T) {
 	})
 	t.Run("excluded emoji", func(t *testing.T) {
 		assert.Empty(t, env.MustSearch(search.ParseOR("🎉 -🎉"), 100, 0))
+		assertMessageIDs(t, env.MustSearch(search.ParseOR("-🎉"), 100, 0), []int64{2, 3, 4, 5})
+		assertMessageIDs(t, env.MustSearch(search.ParseOR("hello -🎉"), 100, 0), []int64{2})
 	})
 	t.Run("both emoji required", func(t *testing.T) {
 		assert.Empty(t, env.MustSearch(search.ParseOR("🎉 🫨"), 100, 0))

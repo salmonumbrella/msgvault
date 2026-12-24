@@ -92,7 +92,7 @@ In newer `main` builds, `msgvault search 🎉` finds messages with 🎉 in the s
 
 - An emoji that appears only later in a long message can be missed. The command line and the TUI can find some newer emoji, such as 🫨, anywhere in a message. Explore and the API look for emoji only in subjects and previews.
 - `🎉 🫨` finds only messages with both. `🎉 -👍` leaves out messages with 👍 in the subject or preview.
-- Many emoji are ignored next to a word. `party 🎉` returns every `party` match, and `party -🎉` can still return messages with 🎉.
+- Many emoji are ignored next to a word. `party 🎉` returns every `party` match, but `party -🎉` leaves out matches with 🎉 in the subject or preview.
 
 ### Exclude terms and filters
 

@@ -2321,13 +2321,13 @@ func (e *SQLiteEngine) buildSearchCriteria(ctx context.Context, q *search.Query,
 	)
 
 	// Excluded criteria (-word, -op:value).
-	conditions, args = e.appendSQLiteExclusionConditions(ctx, conditions, args, q, len(literals) > 0)
+	conditions, args = e.appendSQLiteExclusionConditions(ctx, conditions, args, q)
 
 	return conditions, args, ftsJoin
 }
 
 func (e *SQLiteEngine) appendSQLiteExclusionConditions(
-	ctx context.Context, conditions []string, args []any, q *search.Query, symbolSearch bool,
+	ctx context.Context, conditions []string, args []any, q *search.Query,
 ) ([]string, []any) {
 	excl := q.Exclude
 	if excl.IsEmpty() {
@@ -2409,16 +2409,14 @@ func (e *SQLiteEngine) appendSQLiteExclusionConditions(
 				args = append(args, exclArgs...)
 			}
 		}
-		if !indexed || symbolSearch {
-			for _, term := range excl.TextTerms {
-				if term == "" || (indexed && len(sqldialect.LiteralSearchTerms([]string{term})) == 0) {
-					continue
-				}
-				likeTerm := "%" + escapeSQLiteLike(term) + "%"
-				conditions = append(conditions,
-					"NOT (LOWER(COALESCE(m.subject, '')) LIKE LOWER(?) ESCAPE '\\' OR LOWER(COALESCE(m.snippet, '')) LIKE LOWER(?) ESCAPE '\\')")
-				args = append(args, likeTerm, likeTerm)
+		for _, term := range excl.TextTerms {
+			if term == "" || (indexed && len(sqldialect.LiteralSearchTerms([]string{term})) == 0) {
+				continue
 			}
+			likeTerm := "%" + escapeSQLiteLike(term) + "%"
+			conditions = append(conditions,
+				"NOT (LOWER(COALESCE(m.subject, '')) LIKE LOWER(?) ESCAPE '\\' OR LOWER(COALESCE(m.snippet, '')) LIKE LOWER(?) ESCAPE '\\')")
+			args = append(args, likeTerm, likeTerm)
 		}
 	}
 

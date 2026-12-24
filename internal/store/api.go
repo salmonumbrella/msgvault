@@ -990,17 +990,15 @@ func (s *Store) buildMessageSearchCriteria(q *search.Query, ftsAvailable, rowIDs
 				ftsUsed = true
 			}
 		}
-		if !ftsAvailable || len(literals) > 0 {
-			for _, term := range q.Exclude.TextTerms {
-				symbol := len(literals) > 0 && len(sqldialect.LiteralSearchTerms([]string{term})) > 0
-				if !symbol && (ftsAvailable || !hasFTSToken(term)) {
-					continue
-				}
-				like := "%" + escapeLike(strings.ToLower(term)) + "%"
-				conditions = append(conditions,
-					`NOT (LOWER(COALESCE(m.subject, '')) LIKE ? ESCAPE '\' OR LOWER(COALESCE(m.snippet, '')) LIKE ? ESCAPE '\')`)
-				args = append(args, like, like)
+		for _, term := range q.Exclude.TextTerms {
+			symbol := len(sqldialect.LiteralSearchTerms([]string{term})) > 0
+			if !symbol && (ftsAvailable || !hasFTSToken(term)) {
+				continue
 			}
+			like := "%" + escapeLike(strings.ToLower(term)) + "%"
+			conditions = append(conditions,
+				`NOT (LOWER(COALESCE(m.subject, '')) LIKE ? ESCAPE '\' OR LOWER(COALESCE(m.snippet, '')) LIKE ? ESCAPE '\')`)
+			args = append(args, like, like)
 		}
 	}
 	for _, term := range q.Exclude.SubjectTerms {

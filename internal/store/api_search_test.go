@@ -125,6 +125,16 @@ func TestSearchMessages_LegacyRawString(t *testing.T) {
 		assert.Empty(t, msgs)
 	})
 
+	for _, query := range []string{"-🎉", "body -🎉"} {
+		t.Run(query, func(t *testing.T) {
+			msgs, total, err := f.Store.SearchMessagesQuery(search.Parse(query), 0, 50)
+			require.NoError(t, err)
+			assert.Equal(t, int64(1), total)
+			require.Len(t, msgs, 1)
+			assert.Equal(t, msg2, msgs[0].ID)
+		})
+	}
+
 	// Multi-word query was the canonical PG failure: "invoice review"
 	// fed straight into to_tsquery would error. Now it tokenizes into
 	// two terms AND'd by the dialect helper.
