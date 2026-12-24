@@ -93,18 +93,21 @@ func briefPeople(people []Person) []Person {
 
 func briefName(name string) string {
 	name = strings.TrimSpace(name)
-	if at := strings.LastIndexByte(name, '@'); at > 0 && !strings.ContainsFunc(name[at+1:], unicode.IsSpace) {
-		name = "Address at " + name[at+1:]
-	} else {
-		var digits []rune
-		for _, r := range name {
-			if unicode.IsDigit(r) {
-				digits = append(digits, r)
+	for word := range strings.FieldsSeq(name) {
+		if at := strings.LastIndexByte(word, '@'); at > 0 {
+			if domain := strings.Trim(word[at+1:], `()<>[]"',;:.`); domain != "" {
+				return clipText("Address at "+domain, 120).Text
 			}
 		}
-		if len(digits) > 4 {
-			return "Phone ending " + string(digits[len(digits)-4:])
+	}
+	var digits []rune
+	for _, r := range name {
+		if unicode.IsDigit(r) {
+			digits = append(digits, r)
 		}
+	}
+	if len(digits) > 4 {
+		return "Phone ending " + string(digits[len(digits)-4:])
 	}
 	return clipText(name, 120).Text
 }

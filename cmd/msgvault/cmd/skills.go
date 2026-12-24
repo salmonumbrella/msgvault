@@ -86,6 +86,9 @@ over. With --dir, only skill files are removed.`,
 		if cmd.Flags().Changed("dir") && dir == "" {
 			return errors.New("--dir needs a directory")
 		}
+		if cmd.Flags().Changed("agent") && len(agents) == 0 {
+			return errors.New("--agent needs claude or codex")
+		}
 		return runSkillsUninstall(cmd.OutOrStdout(), agents, dir)
 	},
 }

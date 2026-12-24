@@ -42,6 +42,8 @@ func TestBriefNames(t *testing.T) {
 		"Alice @ Acme":                "Alice @ Acme",
 		"Studio 5550100":              "Phone ending 0100",
 		"alice smith@example.com":     "Address at example.com",
+		"pat@example.test (work)":     "Address at example.test",
+		"Pat <pat@example.test>":      "Address at example.test",
 		"@taro":                       "@taro",
 	} {
 		p := timeline.Person{Name: name}
@@ -49,7 +51,7 @@ func TestBriefNames(t *testing.T) {
 			OpenLoops: []timeline.Entry{{Kind: "loop", Loop: &timeline.LoopEntry{Person: p}}},
 			Days:      []timeline.Day{{Bursts: []timeline.Entry{{Kind: "burst", Burst: &timeline.BurstEntry{People: []timeline.Person{p}}}}}},
 		})
-		assert.Equal(t, 2, strings.Count(got, want), name)
+		assert.Equal(t, 2, strings.Count(got, want+" "), name)
 		if name != want {
 			assert.NotContains(t, got, name)
 		}

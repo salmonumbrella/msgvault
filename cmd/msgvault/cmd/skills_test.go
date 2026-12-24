@@ -246,20 +246,25 @@ func TestSkillsBriefingRejectsOverrides(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, entries)
 	})
-	t.Run("empty uninstall dir", func(t *testing.T) {
-		home := t.TempDir()
-		setTestHome(t, home)
-		root := filepath.Join(home, ".claude")
-		require.NoError(t, os.Mkdir(root, 0700))
-		var out bytes.Buffer
-		require.NoError(t, runSkillsInstall(&out, nil, "", false, true))
-		flags := skillsUninstallCmd.Flags()
-		t.Cleanup(func() { flags.Lookup("dir").Changed = false })
-		require.NoError(t, flags.Parse([]string{"--dir="}))
-		require.ErrorContains(t, skillsUninstallCmd.RunE(skillsUninstallCmd, nil), "--dir needs a directory")
-		assert.FileExists(t, filepath.Join(root, "skills", "msgvault-search", "SKILL.md"))
-		data, err := os.ReadFile(filepath.Join(root, "settings.json"))
-		require.NoError(t, err)
-		assert.Contains(t, string(data), briefingCommand)
-	})
+	for name, want := range map[string]string{
+		"dir":   "--dir needs a directory",
+		"agent": "--agent needs claude or codex",
+	} {
+		t.Run("empty uninstall "+name, func(t *testing.T) {
+			home := t.TempDir()
+			setTestHome(t, home)
+			root := filepath.Join(home, ".claude")
+			require.NoError(t, os.Mkdir(root, 0700))
+			var out bytes.Buffer
+			require.NoError(t, runSkillsInstall(&out, nil, "", false, true))
+			flags := skillsUninstallCmd.Flags()
+			t.Cleanup(func() { flags.Lookup(name).Changed = false })
+			require.NoError(t, flags.Parse([]string{"--" + name + "="}))
+			require.ErrorContains(t, skillsUninstallCmd.RunE(skillsUninstallCmd, nil), want)
+			assert.FileExists(t, filepath.Join(root, "skills", "msgvault-search", "SKILL.md"))
+			data, err := os.ReadFile(filepath.Join(root, "settings.json"))
+			require.NoError(t, err)
+			assert.Contains(t, string(data), briefingCommand)
+		})
+	}
 }
