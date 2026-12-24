@@ -126,12 +126,8 @@ func ParseICS(raw []byte, method, calendarZone string) ([]ICSComponent, error) {
 func ParseICSFile(raw []byte) ([]ICSComponent, []error, error) {
 	var events []ICSComponent
 	var skipped []error
-	calendars := splitICSCalendars(raw)
 	hasEvents := false
-	for i, data := range calendars {
-		if len(calendars) > 1 {
-			data = bytes.TrimPrefix(data, []byte("\ufeff"))
-		}
+	for i, data := range splitICSCalendars(raw) {
 		components, err := parseICS(data, "", "", icsParseOptions{
 			allowSameDay: true,
 			skip: func(err error) {
@@ -158,9 +154,16 @@ func ParseICSFile(raw []byte) ([]ICSComponent, []error, error) {
 func splitICSCalendars(raw []byte) [][]byte {
 	var calendars [][]byte
 	start, end := 0, 0
+	var logical []byte
 	for line := range bytes.Lines(raw) {
 		end += len(line)
-		if !bytes.EqualFold(bytes.TrimRight(line, "\r\n"), []byte("END:VCALENDAR")) {
+		if line[0] == ' ' || line[0] == '\t' {
+			line = line[1:]
+		} else {
+			logical = logical[:0]
+		}
+		logical = append(logical, bytes.TrimRight(line, "\r\n")...)
+		if !bytes.EqualFold(logical, []byte("END:VCALENDAR")) {
 			continue
 		}
 		tail := raw[end:]

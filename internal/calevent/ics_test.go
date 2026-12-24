@@ -536,6 +536,7 @@ func TestICSFileCalendarShapes(t *testing.T) {
 	first := strings.Replace(icsExample, "PRODID:-//Example//EN\r\n", "", 1)
 	second := strings.NewReplacer("invite@", "second@", "DTSTAMP:20270301T120000Z\r\n", "").Replace(icsExample)
 	folded := strings.Replace(icsExample, " line\r\n", " END:VCALENDAR\r\n", 1)
+	foldedEnd := strings.Replace(icsExample, "END:VCALENDAR", "END:VCAL\r\n ENDAR", 1)
 	bad := strings.ReplaceAll(icsExample, "America/New_York", "Unknown/Zone")
 	for _, tc := range []struct {
 		name, raw     string
@@ -544,10 +545,11 @@ func TestICSFileCalendarShapes(t *testing.T) {
 	}{
 		{"single", single, []string{single}, "", ""},
 		{"original bytes", first + second, []string{first, second}, "", ""},
-		{"later BOM", "\ufeff" + icsExample + "\ufeff" + second, []string{icsExample, second}, "", ""},
+		{"later BOM", "\ufeff" + icsExample + "\ufeff" + second, []string{"\ufeff" + icsExample, "\ufeff" + second}, "", ""},
 		{"tasks between events", first + todo + second, []string{first, second}, "", ""},
 		{"tasks only", todo + todo, nil, ErrNoEvent.Error(), ""},
 		{"all skipped", todo + bad, nil, "", "calendar 2 VEVENT 1"},
+		{"folded end", foldedEnd + second, []string{foldedEnd, second}, "", ""},
 		{"folded description", folded + second, []string{folded, second}, "", ""},
 		{"truncated", icsExample + icsExample + strings.TrimSuffix(second, "END:VCALENDAR\r\n"), nil, "calendar 3", ""},
 		{"trailing garbage", icsExample + "garbage\r\n", nil, "calendar 2", ""},
@@ -569,6 +571,10 @@ func TestICSFileCalendarShapes(t *testing.T) {
 			require.Len(t, events, len(tc.want))
 			for i, want := range tc.want {
 				assert.Equal(t, want, string(events[i].Raw))
+				got, ok, err := DecodeICS(events[i].Raw, []byte("{}"), "")
+				require.NoError(t, err)
+				require.True(t, ok)
+				assert.Equal(t, events[i].UID, got.ICalUID)
 			}
 		})
 	}
