@@ -70,14 +70,19 @@ func htmlCodepage(msg *pstlib.Message, data []byte) int32 {
 		return cp
 	}
 	msgCP := readCodepage(msg, propIDMessageCodepage)
-	switch msgCP {
-	case 1200, 1201, 50220, 50221, 50222, 52936:
-		return msgCP
-	}
-	if !utf8.Valid(bytes.TrimRight(data, "\x00")) {
+	if htmlOnlyCodepage(msgCP) || !utf8.Valid(bytes.TrimRight(data, "\x00")) {
 		return msgCP
 	}
 	return 0
+}
+
+// UTF-16 and 7-bit escape encodings can describe HTML but not String8 properties.
+func htmlOnlyCodepage(cp int32) bool {
+	switch cp {
+	case 1200, 1201, 50220, 50221, 50222, 52936:
+		return true
+	}
+	return false
 }
 
 func readPropertyBytes(reader pstlib.PropertyReader, maxBytes int64) ([]byte, error) {

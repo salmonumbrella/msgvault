@@ -11,6 +11,13 @@ import (
 	"github.com/tinylib/msgp/msgp"
 )
 
+func string8Codepage(cp int32) int32 {
+	if htmlOnlyCodepage(cp) || codepageEncodings[cp] == nil {
+		return 0
+	}
+	return cp
+}
+
 func readText(reader pstlib.PropertyReader, cp int32) (string, error) {
 	if reader.Property.Type != pstlib.PropertyTypeString8 {
 		value, err := reader.GetString()
@@ -23,7 +30,7 @@ func readText(reader pstlib.PropertyReader, cp int32) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return decodeCodepage(data, cp), nil
+	return decodeCodepage(data, string8Codepage(cp)), nil
 }
 
 // go-pst's generated fields use the Unicode type suffix (31). Populate
@@ -47,9 +54,6 @@ func hydrateString8(dst msgp.Decodable, pc *pstlib.PropertyContext, descriptors 
 			return fmt.Errorf("read property %x: %w", p.ID, err)
 		}
 		fields[fmt.Sprintf("%d%d", p.ID, pstlib.PropertyTypeString)] = value
-	}
-	if len(fields) == 0 {
-		return nil
 	}
 	data := msgp.AppendMapStrStr(nil, fields)
 	if err := dst.DecodeMsg(msgp.NewReader(bytes.NewReader(data))); err != nil {
@@ -134,9 +138,7 @@ func archiveCodepage(file *pstlib.File) int32 {
 			if err == nil {
 				// PidTagMessageCodepage is an inline integer, so no descriptors are needed.
 				candidate := readCodepage(&pstlib.Message{PropertyContext: pc}, propIDMessageCodepage)
-				if codepageEncodings[candidate] != nil {
-					cp = candidate
-				}
+				cp = string8Codepage(candidate)
 			}
 		}
 		return cp == 0

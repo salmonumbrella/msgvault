@@ -25,13 +25,13 @@ func TestHydrateString8(t *testing.T) {
 	var msg properties.Message
 	require.NoError(t, hydrateString8(&msg, property(0x0037, "\xcf\xf0\xe8\xe2\xe5\xf2"), nil, 1251))
 	assert.Equal(t, "Привет", msg.GetSubject())
-	require.NoError(t, hydrateString8(&msg, property(0x1000, "café"), nil, 0))
-	assert.Equal(t, "café", msg.GetBody())
+	for _, cp := range []int32{0, 1200, 1201, 50220, 50221, 50222, 52936} {
+		require.NoError(t, hydrateString8(&msg, property(0x1000, "café"), nil, cp))
+		assert.Equal(t, "café", msg.GetBody(), "code page %d", cp)
+	}
 	assert.Equal(t, "Привет", msg.GetSubject())
-
 	require.NoError(t, hydrateString8(&msg, property(0x0037, "\xff\xfe"), nil, 1251))
 	assert.Equal(t, "яю", msg.GetSubject())
-
 	var att properties.Attachment
 	require.NoError(t, hydrateString8(&att, property(0x3707, "caf\xe9.txt"), nil, 1252))
 	assert.Equal(t, "café.txt", att.GetAttachLongFilename())
