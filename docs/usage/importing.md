@@ -47,6 +47,10 @@ importer preserves the PST folder structure as labels, so `Inbox/Projects`
 becomes a searchable label path. It imports email messages and skips calendar,
 contact, task, and note items automatically.
 
+An email attached to a message is saved with its own files as
+`attached-message.eml`. Other attached Outlook items, such as meetings and
+contacts, aren't saved, and the summary lists the message under "Not imported".
+
 ### Examples
 
 ```bash
