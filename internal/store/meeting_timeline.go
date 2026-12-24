@@ -199,7 +199,7 @@ func (s *Store) resolveTimelineMeetingsInSnapshot(ctx context.Context, occurrenc
 	if err != nil {
 		return nil, err
 	}
-	root, _ := graph.reduce()
+	root, _, copies := graph.reduce()
 	transcripts := make(map[string][]int64)
 	for key, node := range graph.nodes {
 		if node.endpoint.Kind == meetingRefMessage {
@@ -223,7 +223,7 @@ func (s *Store) resolveTimelineMeetingsInSnapshot(ctx context.Context, occurrenc
 		if _, ok := graph.nodes[seed.ref()]; !ok {
 			continue
 		}
-		r := root(seed.ref())
+		r := copies[seed.ref()]
 		groups[occ.Ref] = r
 		best, ok := preferred[r]
 		if !ok || preferTimelineCopy(occ, best) {
@@ -231,7 +231,7 @@ func (s *Store) resolveTimelineMeetingsInSnapshot(ctx context.Context, occurrenc
 		}
 	}
 	for ref, r := range groups {
-		out[ref] = TimelineMeetingGroup{PreferredRef: preferred[r].Ref, TranscriptIDs: transcripts[r]}
+		out[ref] = TimelineMeetingGroup{PreferredRef: preferred[r].Ref, TranscriptIDs: transcripts[root(r)]}
 	}
 	return out, nil
 }
@@ -239,23 +239,23 @@ func (s *Store) resolveTimelineMeetingsInSnapshot(ctx context.Context, occurrenc
 // LiveMeetingCopyContext returns a live copy of a cancelled or deleted
 // occurrence, or the occurrence itself when there is none.
 func (s *Store) LiveMeetingCopyContext(ctx context.Context, occ CalendarOccurrence) (CalendarOccurrence, error) {
-	if !inactiveMeetingCopy(occ) {
-		return occ, nil
-	}
 	ref, err := ParseMeetingLinkRef(occ.Ref)
-	if err != nil {
+	if err != nil || !inactiveMeetingCopy(occ) {
 		return occ, err
 	}
 	record, err := s.MeetingRecordContext(ctx, ref)
 	if err != nil {
 		return occ, err
 	}
+	live := []CalendarOccurrence{occ}
 	for _, link := range record.Links {
-		if !inactiveMeetingCopy(link.occurrence) && preferTimelineCopy(link.occurrence, occ) {
-			occ = link.occurrence
+		if !inactiveMeetingCopy(link.occurrence) {
+			live = append(live, link.occurrence)
 		}
 	}
-	return occ, nil
+	groups, err := s.ResolveTimelineMeetingsContext(ctx, live, len(live))
+	best := slices.IndexFunc(live, func(c CalendarOccurrence) bool { return c.Ref == groups[occ.Ref].PreferredRef })
+	return live[max(best, 0)], err
 }
 
 func inactiveMeetingCopy(o CalendarOccurrence) bool {

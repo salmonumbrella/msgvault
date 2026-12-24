@@ -1077,7 +1077,7 @@ func TestMeetingDecisionGraphResolvesLinkedOccurrencesWithinBudget(t *testing.T)
 	budget := 50_000
 	graph, err := st.loadMeetingDecisionGraph(t.Context(), seeds, &budget, false)
 	r.NoError(err)
-	root, _ := graph.reduce()
+	root, _, _ := graph.reduce()
 	roots := make(map[string]bool, linkCount)
 	for index := range linkCount {
 		eventRoot := root(endpointFromRef(events[index]).ref())

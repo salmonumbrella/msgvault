@@ -1763,7 +1763,7 @@ func TestTimelineMeetingCopies(t *testing.T) {
 	second := addCalendarCopy(t, f, "home@example.test", "sync", "confirmed", copyStart, "")
 	id := addLinkedTranscript(t, f, second)
 	src := copySources(t, f)
-	check := func(entries []timeline.Entry, want string) {
+	check := func(t *testing.T, entries []timeline.Entry, want string) {
 		t.Helper()
 		if assert.Len(t, entries, 1) {
 			assert.Equal(t, want, entries[0].Ref)
@@ -1775,14 +1775,55 @@ func TestTimelineMeetingCopies(t *testing.T) {
 		tl, err := timeline.Build(t.Context(), src, req)
 		require.NoError(t, err)
 		if req.Date != "" {
-			check(tl.Days[0].Meetings, first)
-			check(tl.Upcoming, first)
+			check(t, tl.Days[0].Meetings, first)
+			check(t, tl.Upcoming, first)
 		} else if req.Around == second {
-			check(tl.History, second)
+			check(t, tl.History, second)
 		} else {
-			check(tl.History, first)
+			check(t, tl.History, first)
 		}
 	}
+
+	// A recording can span distinct meetings. The earlier meeting has the
+	// lower ID, so it would win if the recording also merged their copies.
+	t.Run("shared recording", func(t *testing.T) {
+		next := copyStart.AddDate(0, 0, 1)
+		cancelled := addCalendarCopy(t, f, "work@example.test", "followup", "cancelled", next, "")
+		live := addCalendarCopy(t, f, "home@example.test", "followup", "confirmed", next, "")
+		ev, err := store.ParseMeetingLinkRef(live)
+		require.NoError(t, err)
+		msg, err := store.ParseMeetingLinkRef(fmt.Sprintf("msg:%d", id))
+		require.NoError(t, err)
+		_, err = f.Store.DecideMeetingLinkContext(t.Context(), ev, msg, "link")
+		require.NoError(t, err)
+
+		src := copySources(t, f)
+		scope := timeline.Scope{Owner: true, AllowCalendar: true}
+		both := func(entries []timeline.Entry) {
+			t.Helper()
+			var refs []string
+			for _, e := range entries {
+				refs = append(refs, e.Ref)
+				assert.Equal(t, []int64{id}, e.Meeting.LinkedTranscriptIDs)
+			}
+			assert.ElementsMatch(t, []string{first, live}, refs)
+		}
+		tl, err := timeline.Build(t.Context(), src, timeline.Request{From: "2026-10-22", To: "2026-10-23", Scope: scope})
+		require.NoError(t, err)
+		if assert.Len(t, tl.Days, 2) {
+			check(t, tl.Days[0].Meetings, live)
+			check(t, tl.Days[1].Meetings, first)
+		}
+		both(tl.Upcoming)
+
+		with, err := timeline.Build(t.Context(), src, timeline.Request{With: "grace@example.test", Scope: scope})
+		require.NoError(t, err)
+		both(with.History)
+
+		around, err := timeline.Build(t.Context(), src, timeline.Request{Around: cancelled, BeforeSet: true, AfterSet: true, Scope: scope})
+		require.NoError(t, err)
+		check(t, around.History, live)
+	})
 }
 
 func TestTimelineMeetingCopiesUpcoming(t *testing.T) {
