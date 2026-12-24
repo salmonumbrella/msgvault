@@ -4,7 +4,9 @@
 import type { KataIssueReceipt } from "./kataIssueReceipt";
 
 export interface FileLoopResponse {
+  /** The issue existed before this request */
   already_filed: boolean;
+  /** msgvault couldn't check every Kata issue, so another may already cite this loop */
   check_incomplete: boolean;
   issue: KataIssueReceipt;
   [key: string]: unknown;

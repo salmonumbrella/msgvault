@@ -26,7 +26,7 @@ type LoopCounterparty struct {
 // LoopItem is one conversation turn that still waits on a reply.
 type LoopItem struct {
 	Kind               string           `json:"kind" enum:"reply_owed,awaiting_reply" doc:"reply_owed waits on you; awaiting_reply waits on them"`
-	AnchorMessageID    int64            `json:"anchor_message_id" doc:"The message that started the wait. Done and snooze use it as the loop ID."`
+	AnchorMessageID    int64            `json:"anchor_message_id" doc:"The message that started the wait. Done, snooze, and Kata filing use it as the loop ID."`
 	QuestionMessageIDs []int64          `json:"question_message_ids" doc:"The questions this loop covers, oldest first. Pass them to done or snooze so a question that appeared later stays open."`
 	ConversationID     int64            `json:"conversation_id"`
 	SourceID           int64            `json:"source_id"`

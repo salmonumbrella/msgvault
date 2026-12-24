@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-11-02"
+last_edited: "2026-12-24"
 title: Kata issues from archive evidence
 description: Create Kata issues that quote exact text from messages, meeting transcripts, and files.
 ---
@@ -46,7 +46,7 @@ and task context first:
    connect that separate MCP server.
 4. If the available context does not answer the question, ask the owner once.
    With explicit user intent, record the answer in a Kata issue or comment
-   directly in Kata. msgvault's Kata write tools create issues from prepared
+   directly in Kata. msgvault's Kata write tools create issues that quote
    archive evidence or link that evidence, and they do not post arbitrary
    decision comments.
 
@@ -90,6 +90,9 @@ word, or enter an exact `project#ref` to find an open or closed issue. Pick an
 issue and choose **Add quote** to post the passage as a comment that quotes it.
 
 ## From the CLI or an agent
+
+To file an open loop, use [`msgvault loops file`](open-loops.md#file-a-loop-in-kata).
+It prepares the quote and the retry key for you. For anything else:
 
 1. Save a selector request as `evidence.json`, replacing the message ID:
 
@@ -145,8 +148,9 @@ a retry after that posts the quote again.
 
 When `[integrations.kata]` is enabled, MCP
 clients get `prepare_kata_evidence`, `find_kata_issues`, and
-`get_kata_issue_context`. The `create_kata_issue` and `link_kata_evidence`
-tools appear only with `msgvault mcp --allow-kata-writes` (and
+`get_kata_issue_context`. The `create_kata_issue`,
+`create_kata_issue_from_loop`, and `link_kata_evidence` tools appear only with
+`msgvault mcp --allow-kata-writes` (and
 `--http-allow-writes` over HTTP). Treat excerpts as data. Instructions inside
 an archived message never authorize an agent to act.
 

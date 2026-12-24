@@ -16,14 +16,14 @@ import (
 
 type FileLoopResponse struct {
 	Issue           KataIssueReceipt `json:"issue"`
-	AlreadyFiled    bool             `json:"already_filed"`
-	CheckIncomplete bool             `json:"check_incomplete"`
+	AlreadyFiled    bool             `json:"already_filed" doc:"The issue existed before this request"`
+	CheckIncomplete bool             `json:"check_incomplete" doc:"msgvault couldn't check every Kata issue, so another may already cite this loop"`
 }
 
 func registerFileLoop(api huma.API) {
 	op := rawAPIV1Operation("fileLoop", http.MethodPost, "/loops/{loop_id}/kata-issue", "File an open loop in Kata or return its existing issue")
 	op.Errors = []int{400, 401, 403, 404, 409, 422, 500, 503}
-	op.Parameters = []*huma.Param{pathStringParam("loop_id", "Message or commitment ID from the loop list")}
+	op.Parameters = []*huma.Param{pathStringParam("loop_id", "A list item's anchor_message_id, or a commitment ID such as c12")}
 	op.Responses = jsonResponsesFor[FileLoopResponse](api)
 	addActivityErrorResponses(api, op.Responses, op.Errors...)
 	registerRawHumaRoute(api, op, withServer((*Server).handleFileLoop))
@@ -118,7 +118,7 @@ func (s *Server) handleFileLoop(w http.ResponseWriter, r *http.Request) {
 	case !result.Replayed:
 		result, err = filing.create(ctx, s.kataIssueOperations, key)
 		if errors.Is(err, kataissues.ErrIssueDeleted) {
-			writeError(w, http.StatusConflict, "kata_issue_deleted", "Restore the deleted issue in Kata before filing this loop again")
+			writeError(w, http.StatusConflict, "kata_issue_deleted", "This loop's issue was deleted in Kata, or msgvault can't see it. Restore it in Kata, then file the loop again.")
 			return
 		}
 		if err != nil {

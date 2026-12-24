@@ -88,14 +88,14 @@ func kataDefinition[I, O any](name, description string, write bool, call func(co
 type kataApprovalError struct{ error }
 
 type fileLoopArgs struct {
-	LoopID string `json:"loop_id"`
+	LoopID string `json:"loop_id" jsonschema:"anchor_message_id from list_open_loops as a string, or a commitment id such as c12"`
 }
 
 func fileKataLoop(ctx context.Context, req toolRequest, b KataBackend, in fileLoopArgs) (generated.FileLoopResponse, error) {
 	if _, _, err := loops.ParseID(in.LoopID); err != nil {
 		return generated.FileLoopResponse{}, err
 	}
-	if err := req.confirmUserAction(ctx, "File loop "+in.LoopID+" in the configured Kata project? This sends quoted message text to that project."); err != nil {
+	if err := req.confirmUserAction(ctx, "File loop "+in.LoopID+" in the configured Kata project? This sends the person's name or address, any email subject, and quoted message text to that project."); err != nil {
 		return generated.FileLoopResponse{}, &kataApprovalError{err}
 	}
 	return b.FileLoop(ctx, in.LoopID)
@@ -127,7 +127,7 @@ func kataDefinitions(docbankAvailable bool) []toolDefinition {
 	return []toolDefinition{
 		prepare,
 		create,
-		kataDefinition("create_kata_issue_from_loop", "With your approval, file one open loop by loop_id in the configured Kata project with quoted message text, or return its existing issue. The loop stays open.", true, fileKataLoop),
+		kataDefinition("create_kata_issue_from_loop", "File one open loop in the configured Kata project, quoting its message, or return its existing issue. The loop stays open. When check_incomplete is true, another issue may already cite the loop. Requires approval.", true, fileKataLoop),
 		find,
 		issueContext,
 		kataDefinition("link_kata_evidence", "Add prepared evidence to an existing Kata issue in the configured project. Repeating a link adds nothing.", true, func(ctx context.Context, _ toolRequest, b KataBackend, in kataLinkArgs) (generated.KataIssueResponse, error) {

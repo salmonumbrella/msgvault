@@ -168,7 +168,7 @@ func TestKataFileLoopApproval(t *testing.T) {
 	for _, approve := range []bool{false, true, false} {
 		var prompt string
 		result := confirmedCallTool(t, opts, name, map[string]any{"loop_id": "c12"}, approve, func(s string) { prompt = s })
-		assert.Equal(t, "File loop c12 in the configured Kata project? This sends quoted message text to that project.", prompt)
+		assert.Equal(t, "File loop c12 in the configured Kata project? This sends the person's name or address, any email subject, and quoted message text to that project.", prompt)
 		if !approve {
 			assert.Equal(t, true, result["isError"])
 		} else {

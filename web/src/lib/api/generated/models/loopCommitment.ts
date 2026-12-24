@@ -9,7 +9,7 @@ export interface LoopCommitment {
   counterparty: LoopCounterparty;
   /** owed_by is a promise you made; owed_to is one made to you */
   direction: LoopCommitmentDirection;
-  /** The ID to pass to the decision route, for example c12. A decision covers every promise in the message. */
+  /** The ID to pass to the decision and Kata filing routes, for example c12. A decision covers every promise in the message. */
   id: string;
   message_id: number;
   overdue: boolean;

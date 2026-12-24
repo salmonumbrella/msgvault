@@ -22,7 +22,7 @@ const kataEvidencePreparePath = "/api/v1/integrations/kata/evidence/prepare"
 
 // KataIssueOperations quotes archive evidence and files it in Kata.
 type KataIssueOperations interface {
-	// Filed returns any existing issue, the first message’s creation key,
+	// Filed returns any existing issue, the first message's creation key,
 	// and whether the citation search was incomplete.
 	Filed(ctx context.Context, messageIDs []int64) (kataissues.Result, string, bool, error)
 	Open(ctx context.Context, query string) ([]taskclient.KataTask, bool, error)

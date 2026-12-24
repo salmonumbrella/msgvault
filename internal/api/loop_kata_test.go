@@ -191,6 +191,6 @@ func TestFileLoopDeletedIssue(t *testing.T) {
 	l.endpoint.DeleteIssue(t, first.Issue.UID, first.Issue.QualifiedRef)
 	w := l.do(t, "POST", fmt.Sprintf("/api/v1/loops/%d/kata-issue", l.owed), "")
 	require.Equal(t, 409, w.Code, w.Body.String())
-	assert.Contains(t, w.Body.String(), "Restore the deleted issue in Kata")
+	assert.Contains(t, w.Body.String(), "Restore it in Kata")
 	assert.NotContains(t, w.Body.String(), "new idempotency key")
 }

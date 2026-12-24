@@ -5968,7 +5968,10 @@ func (f FileGroupsHTTPResponse) Validate() error {
 }
 
 type FileLoopResponse struct {
-	AlreadyFiled    bool             `json:"already_filed"`
+	// AlreadyFiled The issue existed before this request
+	AlreadyFiled bool `json:"already_filed"`
+
+	// CheckIncomplete msgvault couldn't check every Kata issue, so another may already cite this loop
 	CheckIncomplete bool             `json:"check_incomplete"`
 	Issue           KataIssueReceipt `json:"issue"`
 }
@@ -8034,7 +8037,7 @@ type LoopCommitment struct {
 	// Direction owed_by is a promise you made; owed_to is one made to you
 	Direction LoopCommitmentDirection `json:"direction" validate:"required"`
 
-	// ID The ID to pass to the decision route, for example c12. A decision covers every promise in the message.
+	// ID The ID to pass to the decision and Kata filing routes, for example c12. A decision covers every promise in the message.
 	ID         string              `json:"id" validate:"required"`
 	MessageID  int64               `json:"message_id"`
 	Overdue    bool                `json:"overdue"`
@@ -8107,7 +8110,7 @@ func (l LoopDecisionResponse) Validate() error {
 }
 
 type LoopItem struct {
-	// AnchorMessageID The message that started the wait. Done and snooze use it as the loop ID.
+	// AnchorMessageID The message that started the wait. Done, snooze, and Kata filing use it as the loop ID.
 	AnchorMessageID int64            `json:"anchor_message_id"`
 	Channel         LoopItemChannel  `json:"channel" validate:"required"`
 	ConversationID  int64            `json:"conversation_id"`

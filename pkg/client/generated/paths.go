@@ -390,7 +390,7 @@ func (s SetCommitmentDecisionPath) Validate() error {
 }
 
 type FileLoopPath struct {
-	// LoopID Message or commitment ID from the loop list
+	// LoopID A list item's anchor_message_id, or a commitment ID such as c12
 	LoopID string `json:"loop_id" validate:"required"`
 }
 

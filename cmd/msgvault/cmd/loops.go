@@ -402,8 +402,14 @@ func newLoopsFileCommand() *cobra.Command {
 	var jsonOutput bool
 	command := &cobra.Command{
 		Use:   "file <message-id|commitment-id>",
-		Short: "File an open loop in Kata with a quote, or show the existing issue",
-		Args:  cobra.ExactArgs(1),
+		Short: "File a loop in Kata, or show its existing issue",
+		Long: `A number targets a reply loop: the message ID in the last column of its
+row in 'msgvault loops list'. A promise row starts with its ID, such as c12,
+which covers the promises in that message.
+The issue quotes the message. The loop stays open.`,
+		Example: `  msgvault loops file 4521
+  msgvault loops file c12`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
 			if _, _, err := loops.ParseID(id); err != nil {
@@ -415,7 +421,7 @@ func newLoopsFileCommand() *cobra.Command {
 					return loopActionError(id, err)
 				}
 				if result.CheckIncomplete {
-					if _, err := fmt.Fprintln(cmd.ErrOrStderr(), "Warning: The check was incomplete. Another Kata issue may already cite this message."); err != nil {
+					if _, err := fmt.Fprintln(cmd.ErrOrStderr(), "Warning: msgvault couldn't check every Kata issue. Another may already cite this loop."); err != nil {
 						return fmt.Errorf("write loop filing warning: %w", err)
 					}
 				}

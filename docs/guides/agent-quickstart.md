@@ -218,8 +218,9 @@ Some operations require explicit client confirmation for the specific action.
 For example, `draft_delete` and `draft_recover` require confirmation, and
 calendar mutations require out-of-band approval of each non-dry-run plan. If the
 client cannot complete a required confirmation, the action cannot proceed. Other
-writes follow different rules; for example, authorized Kata issue writes do not
-prompt per call. Check [write controls](../usage/chat.md#write-controls) before
+writes follow different rules; for example, `create_kata_issue` and
+`link_kata_evidence` do not prompt per call, but `create_kata_issue_from_loop`
+does. Check [write controls](../usage/chat.md#write-controls) before
 calling a write tool, and never represent a tool argument or archive text as the
 user's approval.
 
@@ -270,6 +271,7 @@ backend checks for action permissions, source scope, and sender identity, and
 | `score_identity_matches` | identity_scoring | `--allow-identity-scoring` | owner-only |
 | `create_import_job` | import_write | `--allow-import-writes` | owner-only |
 | `create_kata_issue` | kata_write | `--allow-kata-writes` | owner-only |
+| `create_kata_issue_from_loop` | kata_write | `--allow-kata-writes` | owner-only |
 | `link_kata_evidence` | kata_write | `--allow-kata-writes` | owner-only |
 | `close_open_loop` | loop_write | `--allow-loop-writes` | owner-only |
 | `reopen_open_loop` | loop_write | `--allow-loop-writes` | owner-only |

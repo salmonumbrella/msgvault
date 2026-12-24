@@ -6314,8 +6314,10 @@ components:
     FileLoopResponse:
       properties:
         already_filed:
+          description: The issue existed before this request
           type: boolean
         check_incomplete:
+          description: msgvault couldn't check every Kata issue, so another may already cite this loop
           type: boolean
         issue:
           $ref: "#/components/schemas/KataIssueReceipt"
@@ -8273,7 +8275,7 @@ components:
             - owed_to
           type: string
         id:
-          description: The ID to pass to the decision route, for example c12. A decision covers every promise in the message.
+          description: The ID to pass to the decision and Kata filing routes, for example c12. A decision covers every promise in the message.
           type: string
         message_id:
           format: int64
@@ -8334,7 +8336,7 @@ components:
     LoopItem:
       properties:
         anchor_message_id:
-          description: The message that started the wait. Done and snooze use it as the loop ID.
+          description: The message that started the wait. Done, snooze, and Kata filing use it as the loop ID.
           format: int64
           type: integer
         channel:
@@ -27639,7 +27641,7 @@ paths:
     post:
       operationId: fileLoop
       parameters:
-        - description: Message or commitment ID from the loop list
+        - description: A list item's anchor_message_id, or a commitment ID such as c12
           in: path
           name: loop_id
           required: true
