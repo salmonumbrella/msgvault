@@ -119,9 +119,9 @@ func TestHandleMediaFile(t *testing.T) {
 	})
 }
 
-func TestImportClassifiesStoredMediaAttachments(t *testing.T) {
+func createStoredMediaFixture(t *testing.T) (string, ImportOptions) {
+	t.Helper()
 	require := require.New(t)
-	assert := assert.New(t)
 
 	mediaDir := filepath.Join(t.TempDir(), "Media")
 	require.NoError(os.MkdirAll(filepath.Join(mediaDir, "WhatsApp Documents"), 0o700))
@@ -154,8 +154,9 @@ func TestImportClassifiesStoredMediaAttachments(t *testing.T) {
 			(1, '15555550101', 's.whatsapp.net', '15555550101@s.whatsapp.net');
 		INSERT INTO chat VALUES (10, 1, 0, NULL, 2000);
 		INSERT INTO message VALUES
-			(100, 10, 1, 'document-message', NULL, 1000, 13, NULL, 0, 0),
-			(101, 10, 1, 'sticker-message', NULL, 2000, 90, NULL, 0, 0);
+			(100, 10, 1, 'document-message', NULL, 1000, 9, 'Signed lease', 0, 0),
+			(101, 10, 1, 'sticker-message', NULL, 2000, 20, NULL, 0, 0),
+			(103, 10, 1, 'missing-media', NULL, 4000, 1, 'Receipt', 0, 0);
 		INSERT INTO message_media VALUES
 			(100, 'application/pdf', 0, 'Media/WhatsApp Documents/report.pdf', NULL, NULL, NULL),
 			(101, 'image/webp', 999, 'sticker.webp', NULL, NULL, NULL);
@@ -163,18 +164,58 @@ func TestImportClassifiesStoredMediaAttachments(t *testing.T) {
 	require.NoError(err)
 	require.NoError(waDB.Close())
 
+	return waDBPath, ImportOptions{
+		Phone: "+15555550100", MediaDir: mediaDir, AttachmentsDir: attachmentsDir,
+	}
+}
+
+func TestImportCountsAttachmentAfterMetadataFailure(t *testing.T) {
+	waDBPath, opts := createStoredMediaFixture(t)
+	st := testutil.NewSQLiteTestStore(t)
+	_, err := st.DB().ExecContext(t.Context(), `
+		CREATE TRIGGER reject_document_metadata BEFORE UPDATE OF width ON attachments
+		WHEN OLD.filename = 'report.pdf'
+		BEGIN SELECT RAISE(ABORT, 'metadata rejected'); END;`)
+	require.NoError(t, err)
+
+	progress := &importProgressRecorder{}
+	summary, err := NewImporter(st, progress).Import(t.Context(), waDBPath, opts)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, summary.Errors)
+	require.Len(t, progress.errors, 1)
+	assert.Contains(t, progress.errors[0], "document-message")
+	assert.Contains(t, progress.errors[0], "metadata rejected")
+
+	var marked bool
+	var count int
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), `
+		SELECT has_attachments, attachment_count FROM messages
+		WHERE source_message_id = 'document-message'`).Scan(&marked, &count))
+	assert.True(t, marked)
+	assert.Equal(t, 1, count)
+}
+
+func TestImportClassifiesStoredMediaAttachments(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	waDBPath, opts := createStoredMediaFixture(t)
 	st := testutil.NewTestStore(t)
 	imp := NewImporter(st, nil)
-	summary, err := imp.Import(t.Context(), waDBPath, ImportOptions{
-		Phone: "+15555550100", MediaDir: mediaDir, AttachmentsDir: attachmentsDir,
-	})
+	summary, err := imp.Import(t.Context(), waDBPath, opts)
 	require.NoError(err)
+	var documentID int64
+	require.NoError(st.DB().QueryRowContext(t.Context(), `
+		SELECT id FROM messages WHERE source_message_id = 'document-message'`).Scan(&documentID))
+	body, err := st.GetMessageBodyText(t.Context(), documentID)
+	require.NoError(err)
+	assert.Equal("Signed lease", body)
+
 	assert.Equal(int64(2), summary.AttachmentsFound)
 	assert.Equal(int64(2), summary.MediaCopied)
 	assert.Zero(summary.MediaMissing)
 
 	rows, err := st.DB().QueryContext(t.Context(), `
-		SELECT a.filename, a.attachment_role, a.role_source, a.size,
+		SELECT a.filename, a.media_type, a.attachment_role, a.role_source, a.size,
 		       COALESCE(a.source_part_key, '')
 		FROM attachments a
 		ORDER BY a.filename`)
@@ -182,29 +223,53 @@ func TestImportClassifiesStoredMediaAttachments(t *testing.T) {
 	defer func() { require.NoError(rows.Close()) }()
 
 	type attachmentRole struct {
-		filename, role, roleSource, sourcePartKey string
-		size                                      int64
+		filename, mediaType, role, roleSource, sourcePartKey string
+		size                                                 int64
 	}
 	var got []attachmentRole
 	for rows.Next() {
 		var item attachmentRole
-		require.NoError(rows.Scan(&item.filename, &item.role, &item.roleSource, &item.size, &item.sourcePartKey))
+		require.NoError(rows.Scan(&item.filename, &item.mediaType, &item.role, &item.roleSource, &item.size, &item.sourcePartKey))
 		got = append(got, item)
 	}
 	require.NoError(rows.Err())
 	require.Len(got, 2)
 	assert.Equal(attachmentRole{
-		filename: "report.pdf", role: string(store.AttachmentRoleStandalone),
+		filename: "report.pdf", mediaType: "document", role: string(store.AttachmentRoleStandalone),
 		roleSource:    string(store.AttachmentRoleSourceImporterSemantics),
 		sourcePartKey: "whatsapp:media",
 		size:          int64(len("document bytes")),
 	}, got[0])
 	assert.Equal(attachmentRole{
-		filename: "sticker.webp", role: string(store.AttachmentRoleSticker),
+		filename: "sticker.webp", mediaType: "sticker", role: string(store.AttachmentRoleSticker),
 		roleSource:    string(store.AttachmentRoleSourceProviderExplicit),
 		sourcePartKey: "whatsapp:media",
 		size:          int64(len("sticker bytes")),
 	}, got[1])
+
+	// Older imports left stored stickers unlabelled.
+	_, err = st.DB().ExecContext(t.Context(), `
+		UPDATE attachments SET media_type = ''
+		WHERE filename = 'sticker.webp'`)
+	require.NoError(err)
+	// Older imports counted images even when no file was stored.
+	_, err = st.DB().ExecContext(t.Context(), `
+		UPDATE messages SET has_attachments = TRUE, attachment_count = 1
+		WHERE source_message_id = 'missing-media'`)
+	require.NoError(err)
+	_, err = imp.Import(t.Context(), waDBPath, ImportOptions{Phone: "+15555550100"})
+	require.NoError(err)
+	var mediaType string
+	require.NoError(st.DB().QueryRowContext(t.Context(), `
+		SELECT media_type FROM attachments WHERE filename = 'sticker.webp'`).Scan(&mediaType))
+	assert.Equal("sticker", mediaType)
+	var hasAttachments bool
+	var count int
+	require.NoError(st.DB().QueryRowContext(t.Context(), `
+		SELECT has_attachments, attachment_count FROM messages
+		WHERE source_message_id = 'missing-media'`).Scan(&hasAttachments, &count))
+	assert.False(hasAttachments)
+	assert.Zero(count)
 }
 
 func TestImportMediaCaptionSnippet(t *testing.T) {
