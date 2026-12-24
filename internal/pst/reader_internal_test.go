@@ -26,7 +26,7 @@ func TestWalkFoldersRecursive_SearchFolderRecord(t *testing.T) {
 		}
 		var got []FolderEntry
 
-		err := walkFoldersRecursive(&folder, "ROOT_FOLDER/Search Root", func(entry FolderEntry, _ *pstlib.Folder) error {
+		err := new(File).walkFoldersRecursive(&folder, "ROOT_FOLDER/Search Root", func(entry FolderEntry, _ *pstlib.Folder) error {
 			got = append(got, entry)
 			return nil
 		}, nil)
@@ -47,7 +47,7 @@ func TestWalkFoldersRecursive_SearchFolderRecord(t *testing.T) {
 		}
 		var got []FolderEntry
 
-		err := walkFoldersRecursive(&folder, "ROOT_FOLDER/Search Root", func(entry FolderEntry, _ *pstlib.Folder) error {
+		err := new(File).walkFoldersRecursive(&folder, "ROOT_FOLDER/Search Root", func(entry FolderEntry, _ *pstlib.Folder) error {
 			got = append(got, entry)
 			return nil
 		}, nil)

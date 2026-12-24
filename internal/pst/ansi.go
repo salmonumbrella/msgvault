@@ -66,7 +66,7 @@ type MessageIterator interface {
 
 // GetMessageIterator bypasses go-pst's Unicode-only class lookup for ANSI
 // files, where it prints a stack trace and treats even appointments as mail.
-func GetMessageIterator(folder *pstlib.Folder) (MessageIterator, error) {
+func (f *File) GetMessageIterator(folder *pstlib.Folder) (MessageIterator, error) {
 	if folder.File.FormatType != pstlib.FormatTypeANSI {
 		it, err := folder.GetMessageIterator()
 		if err != nil {
@@ -74,18 +74,15 @@ func GetMessageIterator(folder *pstlib.Folder) (MessageIterator, error) {
 		}
 		return &it, nil
 	}
-	if folder.MessageCount == 0 || folder.Identifier.GetType() == pstlib.IdentifierTypeSearchFolder {
-		return nil, pstlib.ErrMessagesNotFound
-	}
 	table, err := folder.GetMessageTableContext()
 	if err != nil {
 		return nil, fmt.Errorf("message table: %w", err)
 	}
-	return &ansiIterator{file: folder.File, table: table}, nil
+	return &ansiIterator{file: f, table: table}, nil
 }
 
 type ansiIterator struct {
-	file    *pstlib.File
+	file    *File
 	table   pstlib.TableContext
 	current *pstlib.Message
 	err     error
@@ -115,18 +112,35 @@ func (it *ansiIterator) Next() bool {
 		it.err = err
 		return false
 	}
-	it.current, it.err = loadANSIMessage(it.file, pstlib.Identifier(id))
+	it.current, it.err = it.file.loadANSIMessage(pstlib.Identifier(id))
 	return it.err == nil
 }
 
-func loadANSIMessage(file *pstlib.File, id pstlib.Identifier) (*pstlib.Message, error) {
-	if id.GetType() != pstlib.IdentifierTypeNormalMessage {
-		return nil, pstlib.ErrMessageIdentifierTypeInvalid
+// ANSI folders have no code page. Use the first one recorded by a message
+// in node ID order, leaving zero for heuristic decoding if none is available.
+func archiveCodepage(file *pstlib.File) int32 {
+	// go-pst's default in-memory store supports Scan beyond BTreeStore.
+	nodes, ok := file.NodeBTree.(interface {
+		Scan(func(pstlib.BTreeNode) bool)
+	})
+	if !ok {
+		return 0
 	}
-	node, err := file.GetNodeBTreeNode(id)
-	if err != nil {
-		return nil, fmt.Errorf("message node: %w", err)
-	}
+	var cp int32
+	nodes.Scan(func(node pstlib.BTreeNode) bool {
+		if node.Identifier.GetType() == pstlib.IdentifierTypeNormalMessage {
+			pc, err := messageProperties(file, node)
+			if err == nil {
+				// PidTagMessageCodepage is an inline integer, so no descriptors are needed.
+				cp = readCodepage(&pstlib.Message{PropertyContext: pc}, propIDMessageCodepage)
+			}
+		}
+		return cp == 0
+	})
+	return cp
+}
+
+func messageProperties(file *pstlib.File, node pstlib.BTreeNode) (*pstlib.PropertyContext, error) {
 	block, err := file.GetBlockBTreeNode(node.DataIdentifier)
 	if err != nil {
 		return nil, fmt.Errorf("message block: %w", err)
@@ -135,16 +149,35 @@ func loadANSIMessage(file *pstlib.File, id pstlib.Identifier) (*pstlib.Message, 
 	if err != nil {
 		return nil, fmt.Errorf("message heap: %w", err)
 	}
-	descriptors, err := file.GetLocalDescriptors(node)
-	if err != nil {
-		return nil, fmt.Errorf("message descriptors: %w", err)
-	}
 	pc, err := file.GetPropertyContext(heap)
 	if err != nil {
 		return nil, fmt.Errorf("message properties: %w", err)
 	}
+	return pc, nil
+}
+
+func (f *File) loadANSIMessage(id pstlib.Identifier) (*pstlib.Message, error) {
+	if id.GetType() != pstlib.IdentifierTypeNormalMessage {
+		return nil, pstlib.ErrMessageIdentifierTypeInvalid
+	}
+	file := f.pstFile
+	node, err := file.GetNodeBTreeNode(id)
+	if err != nil {
+		return nil, fmt.Errorf("message node: %w", err)
+	}
+	pc, err := messageProperties(file, node)
+	if err != nil {
+		return nil, err
+	}
+	descriptors, err := file.GetLocalDescriptors(node)
+	if err != nil {
+		return nil, fmt.Errorf("message descriptors: %w", err)
+	}
 	msg := &pstlib.Message{File: file, Identifier: id, PropertyContext: pc, LocalDescriptors: descriptors}
 	cp := readCodepage(msg, propIDMessageCodepage)
+	if cp == 0 {
+		cp = f.ansiCodepage
+	}
 	r, err := pc.GetPropertyReader(0x001a, descriptors)
 	if err == nil {
 		class, err := readText(r, cp)

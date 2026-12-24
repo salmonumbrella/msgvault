@@ -38,8 +38,9 @@ func unixNanoToTime(ns int64) time.Time {
 
 // File wraps a PST file for reading.
 type File struct {
-	pstFile *pstlib.File
-	closer  io.Closer
+	pstFile      *pstlib.File
+	closer       io.Closer
+	ansiCodepage int32
 }
 
 // Open opens a PST file at path for reading.
@@ -53,7 +54,11 @@ func Open(path string) (*File, error) {
 		_ = f.Close()
 		return nil, fmt.Errorf("parse pst: %w", err)
 	}
-	return &File{pstFile: pstFile, closer: f}, nil
+	file := &File{pstFile: pstFile, closer: f}
+	if pstFile.FormatType == pstlib.FormatTypeANSI {
+		file.ansiCodepage = archiveCodepage(pstFile)
+	}
+	return file, nil
 }
 
 // Close releases all resources held by the File.
@@ -146,10 +151,10 @@ func (f *File) WalkFoldersReportingSkips(fn WalkFolderFunc, skipped SkippedFunc)
 	if err != nil {
 		return fmt.Errorf("get root folder: %w", err)
 	}
-	return walkFoldersRecursive(&rootFolder, "", fn, skipped)
+	return f.walkFoldersRecursive(&rootFolder, "", fn, skipped)
 }
 
-func walkFoldersRecursive(folder *pstlib.Folder, parentPath string, fn WalkFolderFunc, skipped SkippedFunc) error {
+func (f *File) walkFoldersRecursive(folder *pstlib.Folder, parentPath string, fn WalkFolderFunc, skipped SkippedFunc) error {
 	// Search folders are saved queries over messages stored in real folders.
 	// go-pst refuses to iterate them even when their stored count is nonzero.
 	if folder.Identifier.GetType() == pstlib.IdentifierTypeSearchFolder {
@@ -178,7 +183,7 @@ func walkFoldersRecursive(folder *pstlib.Folder, parentPath string, fn WalkFolde
 
 	// Some PST variants can fail to read sub-folder
 	// metadata; report it and keep walking the folders that read.
-	subFolders, rowErrs, err := readSubFolders(folder)
+	subFolders, rowErrs, err := f.readSubFolders(folder)
 	if skipped != nil {
 		if err != nil {
 			skipped(entry, -1, err)
@@ -188,7 +193,7 @@ func walkFoldersRecursive(folder *pstlib.Folder, parentPath string, fn WalkFolde
 		}
 	}
 	for i := range subFolders {
-		if err := walkFoldersRecursive(&subFolders[i], path, fn, skipped); err != nil {
+		if err := f.walkFoldersRecursive(&subFolders[i], path, fn, skipped); err != nil {
 			return err
 		}
 	}
@@ -198,13 +203,13 @@ func walkFoldersRecursive(folder *pstlib.Folder, parentPath string, fn WalkFolde
 // readSubFolders reads each subfolder entry on its own, where go-pst's
 // GetSubFolders drops every entry when one fails to decode. It returns the
 // entries that decode and each other entry's error by index.
-func readSubFolders(folder *pstlib.Folder) ([]pstlib.Folder, map[int]error, error) {
+func (f *File) readSubFolders(folder *pstlib.Folder) ([]pstlib.Folder, map[int]error, error) {
 	table, err := folder.GetSubFoldersTableContext()
 	if err != nil {
 		return nil, nil, fmt.Errorf("subfolder table: %w", err)
 	}
 	folders, rowErrs := collectSubFolders(len(table.Properties), func(i int) (pstlib.Folder, error) {
-		return decodeSubFolder(folder.File, &table, table.Properties[i])
+		return f.decodeSubFolder(&table, table.Properties[i])
 	})
 	return folders, rowErrs, nil
 }
@@ -226,8 +231,8 @@ func collectSubFolders(n int, decode func(i int) (pstlib.Folder, error)) ([]pstl
 
 // decodeSubFolder decodes one subfolder table row the way go-pst's
 // GetSubFolders does.
-func decodeSubFolder(file *pstlib.File, table *pstlib.TableContext, row []pstlib.Property) (pstlib.Folder, error) {
-	folder := pstlib.Folder{File: file}
+func (f *File) decodeSubFolder(table *pstlib.TableContext, row []pstlib.Property) (pstlib.Folder, error) {
+	folder := pstlib.Folder{File: f.pstFile}
 	for _, property := range row {
 		reader, err := table.GetPropertyReader(property)
 		if err != nil {
@@ -235,7 +240,7 @@ func decodeSubFolder(file *pstlib.File, table *pstlib.TableContext, row []pstlib
 		}
 		switch property.ID {
 		case 12289:
-			folder.Name, err = readText(reader, 0)
+			folder.Name, err = readText(reader, f.ansiCodepage)
 		case 26610:
 			var id int32
 			id, err = reader.GetInteger32()

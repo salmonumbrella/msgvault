@@ -466,8 +466,19 @@ func TestImportPst_32BitMail(t *testing.T) {
 	}
 	replace("IPM.Appointment", "IPM.Note.Custom")
 	replace("\x01\nUpd", "\x01\n\xe4pd")
+	// PidTagMessageCodepage (0x3FFD, Integer32) from 1252 to 1251.
+	replace("\xfd\x3f\x03\x00\xe4\x04\x00\x00", "\xfd\x3f\x03\x00\xe3\x04\x00\x00")
+	replace("Calendar", "\xc2\xf5\xee\xe4\xff\xf9\xe8\xe5") // Входящие
 	path := filepath.Join(t.TempDir(), "mail.pst")
 	require.NoError(t, os.WriteFile(path, data, 0600))
+	skipped, err := ImportPst(t.Context(), openIntegrationStore(t), path, PstImportOptions{
+		Identifier: "user@example.com", SkipFolders: []string{"Входящие"},
+	})
+	require.NoError(t, err)
+	assert.Zero(t, skipped.Errors)
+	assert.Zero(t, skipped.FoldersTotal)
+	assert.Zero(t, skipped.MessagesAdded)
+
 	summary, err := ImportPst(t.Context(), st, path, PstImportOptions{Identifier: "user@example.com", NoResume: true})
 	require.NoError(t, err)
 	require.Equal(t, int64(1), summary.MessagesAdded)
@@ -480,8 +491,8 @@ func TestImportPst_32BitMail(t *testing.T) {
         SELECT m.id,m.subject,mb.body_text,mb.body_html FROM messages m
         JOIN message_bodies mb ON mb.message_id=m.id
         JOIN message_labels ml ON ml.message_id=m.id
-        JOIN labels l ON l.id=ml.label_id WHERE l.name='Calendar'`).Scan(&id, &subject, &body, &html))
-	assert.Contains(t, subject, "ä")
+        JOIN labels l ON l.id=ml.label_id WHERE l.name='Входящие'`).Scan(&id, &subject, &body, &html))
+	assert.Contains(t, subject, "д")
 	assert.NotEmpty(t, body)
 	assert.NotEmpty(t, html)
 	raw, err := st.GetMessageRawContext(t.Context(), id)
