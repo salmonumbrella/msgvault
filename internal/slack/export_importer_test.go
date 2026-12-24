@@ -785,6 +785,14 @@ func TestImportSlackdumpExcludesBotFromTopicAuthors(t *testing.T) {
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"Ada", "CI"}, testutil.CountedTopicNames(t, st, "quartz", 3))
 
+	botID, _, err := st.ParticipantByIdentifier(participantIdentifierType, "T_TEST:UBUILD")
+	require.NoError(t, err)
+	var slackIDs int
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind(`
+		SELECT COUNT(*) FROM participant_identifiers
+		WHERE participant_id = ? AND identifier_type = 'slack'`), botID).Scan(&slackIDs))
+	assert.Equal(t, 1, slackIDs)
+
 	// The later export lists CI as a bot and no longer holds its older message.
 	writeUsers(true)
 	require.NoError(t, os.Remove(filepath.Join(root, "general/2024-01-01.json")))

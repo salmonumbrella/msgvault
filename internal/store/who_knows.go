@@ -183,7 +183,7 @@ func automatedParticipantSQL(p string) string {
 	return `EXISTS (
 		SELECT 1 FROM participant_identifiers bi
 		WHERE bi.participant_id = ` + p + `.id AND (
-			bi.identifier_type IN ('discord_webhook_id', 'discord_application_id', 'discord_automated_id')
+			bi.identifier_type IN ('discord_webhook_id', 'discord_application_id', 'discord_automated_id', 'slack_bot_user')
 			OR (bi.identifier_type = 'slack' AND (
 				bi.identifier_value LIKE '%:bot:%'
 				OR bi.identifier_value LIKE '%:USLACKBOT'))

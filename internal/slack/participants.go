@@ -13,8 +13,8 @@ import (
 // participantIdentifierType namespaces Slack user IDs in
 // participant_identifiers. IDs are only unique per workspace, so the stored
 // identifier value is "<team_id>:<user_id>". A bot posting without a user is
-// "<team_id>:bot:<bot_id>", and a user listed as a bot also carries
-// "<team_id>:bot:<user_id>".
+// "<team_id>:bot:<bot_id>". Users listed as bots also carry the same
+// workspace-scoped user ID under "slack_bot_user".
 const participantIdentifierType = "slack"
 
 // participantResolver resolves Slack user IDs to msgvault participant IDs,
@@ -231,7 +231,7 @@ func (r *participantResolver) markBot(ctx context.Context, userID string, pid in
 	if !r.users[userID].IsBot {
 		return nil
 	}
-	return r.store.SetParticipantIdentifierContext(ctx, pid, participantIdentifierType, r.identifierValue("bot:"+userID))
+	return r.store.SetParticipantIdentifierContext(ctx, pid, "slack_bot_user", r.identifierValue(userID))
 }
 
 // resolvePage resolves every participant a page's messages (and optional extra
