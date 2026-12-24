@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-09-08"
+last_edited: "2026-12-23"
 title: External Person Enrichment
 description: Look up public profile information with explicit provider policies, request limits, and opt-outs.
 ---
@@ -129,6 +129,10 @@ interval can also create maintenance work.
 Any change to the consented policy creates a different fingerprint and requires
 new consent. Sweep-provider consent and semantic-embedding consent do not cover
 external enrichment.
+
+Renaming a provider in `config.toml` keeps its consent. If you saved its API key
+in Settings, save the key again under the new name. A key supplied through
+`api_key_env` keeps working.
 
 ## Stop lookups for a person or provider
 

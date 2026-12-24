@@ -10,8 +10,8 @@ import (
 	"go.kenn.io/msgvault/internal/personenrichment"
 )
 
-// EnsurePersonEnrichmentProfile inserts one immutable canonical policy or
-// verifies that the row already stored under its fingerprint is identical.
+// EnsurePersonEnrichmentProfile inserts a canonical policy or updates the
+// provider name after verifying the existing policy. It reports whether it inserted a row.
 func (s *Store) EnsurePersonEnrichmentProfile(
 	ctx context.Context,
 	profile personenrichment.ProviderProfile,
@@ -35,13 +35,13 @@ func (s *Store) EnsurePersonEnrichmentProfile(
 	if err != nil {
 		return false, fmt.Errorf("read person enrichment profile insert result: %w", err)
 	}
-	if err := s.verifyPersonEnrichmentProfile(ctx, profile); err != nil {
+	if err := s.reconcilePersonEnrichmentProfile(ctx, profile); err != nil {
 		return false, err
 	}
 	return rows == 1, nil
 }
 
-func (s *Store) verifyPersonEnrichmentProfile(
+func (s *Store) reconcilePersonEnrichmentProfile(
 	ctx context.Context,
 	profile personenrichment.ProviderProfile,
 ) error {
@@ -55,10 +55,17 @@ func (s *Store) verifyPersonEnrichmentProfile(
 	if err != nil {
 		return fmt.Errorf("read person enrichment profile: %w", err)
 	}
-	if fingerprint != profile.Fingerprint || name != profile.Name || kind != profile.Kind ||
+	if fingerprint != profile.Fingerprint || kind != profile.Kind ||
 		namespace != profile.ProviderNamespace || endpoint != profile.Endpoint ||
 		apiKeyEnv != profile.APIKeyEnv || !equalJSON([]byte(policyJSON), profile.PolicyJSON) {
 		return errors.New("person enrichment profile fingerprint already has different immutable policy")
+	}
+	if name != profile.Name {
+		_, err := s.db.ExecContext(ctx, `UPDATE person_enrichment_profiles
+			SET provider_name = ? WHERE fingerprint = ?`, profile.Name, profile.Fingerprint)
+		if err != nil {
+			return fmt.Errorf("rename person enrichment provider: %w", err)
+		}
 	}
 	return nil
 }
