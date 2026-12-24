@@ -149,9 +149,10 @@ func (s *SearchConfig) Validate() error {
 
 // IntegrationsConfig groups optional, server-side integrations.
 type IntegrationsConfig struct {
-	Tasks   TaskIntegrationConfig    `toml:"tasks"`
-	Kata    TaskIntegrationConfig    `toml:"kata"`
-	Docbank DocbankIntegrationConfig `toml:"docbank"`
+	LinkTracking LinkTrackingConfig       `toml:"link_tracking"`
+	Tasks        TaskIntegrationConfig    `toml:"tasks"`
+	Kata         TaskIntegrationConfig    `toml:"kata"`
+	Docbank      DocbankIntegrationConfig `toml:"docbank"`
 }
 
 // DocbankIntegrationConfig configures the optional stored-media destination.
@@ -1117,8 +1118,9 @@ func NewDefaultConfig() *Config {
 		},
 		Search: SearchConfig{DefaultDeletionScope: string(search.DeletionScopeActive)},
 		Integrations: IntegrationsConfig{
-			Tasks: TaskIntegrationConfig{DefaultProject: "msgvault"},
-			Kata:  TaskIntegrationConfig{DefaultProject: "msgvault"},
+			LinkTracking: LinkTrackingConfig{PreserveEmbeds: true, PollMinutes: 15, Activity: "summary"},
+			Tasks:        TaskIntegrationConfig{DefaultProject: "msgvault"},
+			Kata:         TaskIntegrationConfig{DefaultProject: "msgvault"},
 		},
 		Activity: ActivityConfig{
 			Timezone:              "UTC",
@@ -1336,6 +1338,9 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 		slog.Warn("[attachments.documents] was removed; delete it and set [integrations.docbank] document_profile, see the Docbank section of docs/configuration.md; for Mistral run docbank processing probe --profile <name> --seeds <dir> (Docbank v0.17.0 or later)")
 	}
 	for _, key := range metadata.Undecoded() {
+		if len(key) >= 3 && strings.EqualFold(key[0], "integrations") && strings.EqualFold(key[1], "link_tracking") {
+			cfg.deferDaemonError(errors.New("unknown integrations.link_tracking config key"))
+		}
 		if len(key) > 0 && (key[0] == "facebook_messages" || key[0] == "instagram_messages") {
 			return nil, fmt.Errorf("unknown Meta inbox config key %q", key.String())
 		}
@@ -1504,6 +1509,7 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 	cfg.deferDaemonError(cfg.Integrations.Kata.Validate("kata"))
 	cfg.Integrations.Docbank.DocumentProfile = strings.TrimSpace(cfg.Integrations.Docbank.DocumentProfile)
 	cfg.deferDaemonError(cfg.Integrations.Docbank.validate())
+	cfg.deferDaemonError(cfg.Integrations.LinkTracking.validate())
 	cfg.Activity.ApplyDefaults()
 	if err := cfg.Activity.Validate(); err != nil {
 		return nil, err
