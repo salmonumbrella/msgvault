@@ -218,26 +218,34 @@ func printSetupNextSteps(w io.Writer, addAccountCmd string, hasRemote, bundleHas
 	var b strings.Builder
 	b.WriteString("\nSetup complete! Next steps:\n\n")
 	if addAccountCmd != "" {
-		b.WriteString("  1. Add a Gmail account:\n")
-		b.WriteString("     " + addAccountCmd + "\n\n")
-		b.WriteString("  2. Sync your emails:\n")
-		b.WriteString("     msgvault sync-full you@example.com\n\n")
+		syncStep := "3"
 		switch {
-		case hasRemote && serviceAccount:
-			b.WriteString("  3. Configure the same service-account key on your NAS.\n")
+		case !hasRemote:
+			b.WriteString("  1. Add a Gmail account:\n")
+			b.WriteString("     " + addAccountCmd + "\n\n")
+			syncStep = "2"
+		case serviceAccount:
+			b.WriteString("  1. Configure the same service-account key on your NAS.\n")
 			b.WriteString("     Service accounts mint tokens on demand, so there is no token to export.\n\n")
-		case hasRemote && bundleHasSecrets:
-			b.WriteString("  3. Export token to your NAS (after add-account):\n")
-			b.WriteString("     msgvault export-token you@example.com\n\n")
-		case hasRemote:
-			b.WriteString("  3. Configure the same OAuth app and token storage on your NAS.\n")
-			b.WriteString("     The bundle does not carry these client credentials. After add-account:\n")
+			b.WriteString("  2. Add a Gmail account on your NAS:\n")
+			b.WriteString("     " + addAccountCmd + "\n\n")
+		default:
+			b.WriteString("  1. Sign in to Gmail on this computer:\n")
+			b.WriteString("     " + addAccountCmd + " --local\n\n")
+			if bundleHasSecrets {
+				b.WriteString("  2. Export the token to your NAS:\n")
+			} else {
+				b.WriteString("  2. Configure the same OAuth app and token storage on your NAS.\n")
+				b.WriteString("     The bundle does not carry these client credentials. Then export the token from this computer:\n")
+			}
 			b.WriteString("     msgvault export-token you@example.com\n\n")
 			if namedOAuthApp != "" {
 				b.WriteString("     On the NAS, after token upload, bind the account to this app with:\n")
 				b.WriteString("     " + addAccountCmd + "\n\n")
 			}
 		}
+		b.WriteString("  " + syncStep + ". Sync your emails:\n")
+		b.WriteString("     msgvault sync-full you@example.com\n\n")
 	} else {
 		b.WriteString("  Add a source, for example:\n")
 		b.WriteString("     msgvault add-imap --host imap.example.com --username you@example.com\n")

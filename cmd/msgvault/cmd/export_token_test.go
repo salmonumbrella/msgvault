@@ -134,8 +134,8 @@ func TestExport_MissingToken(t *testing.T) {
 
 	e := newTestExporter(srv, t.TempDir())
 	_, err := e.export(t.Context(), "nobody@example.com", srv.URL, "key", false)
-	require.Error(t, err, "export should fail with missing token")
-	assert.ErrorContains(t, err, "no token found")
+	require.ErrorContains(t, err, "no token found")
+	assert.ErrorContains(t, err, "msgvault add-account nobody@example.com --local")
 }
 
 func TestExport_HTTPSRequired(t *testing.T) {

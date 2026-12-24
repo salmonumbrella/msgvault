@@ -114,7 +114,7 @@ func (e *tokenExporter) export(
 
 	tokenData, err := oauth.NewTokenStore(e.tokensDir, e.tokenCommands).Read(ctx, email)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("no token found for %s\n\nRun 'msgvault add-account %s' first to authenticate", email, email)
+		return nil, fmt.Errorf("no token found for %s\n\nRun 'msgvault add-account %s --local' first to authenticate on this computer", email, email)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to read token: %w", err)

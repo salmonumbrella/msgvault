@@ -622,6 +622,8 @@ func TestAddAccount_LegacyTokenStillReusableWithoutReadonly(t *testing.T) {
 	require.NoError(err)
 	assert.Contains(out, "already authorized")
 	assert.NotContains(out, "Warning")
+	assert.Contains(out, "Next step:")
+	assert.NotContains(out, "export-token", "no remote server is configured")
 }
 
 func TestAddAccount_AuthenticatedPreflightRegistersWiderGrant(t *testing.T) {
@@ -633,13 +635,22 @@ func TestAddAccount_AuthenticatedPreflightRegistersWiderGrant(t *testing.T) {
 	defer restore()
 	t.Setenv(daemonCLISubprocessEnv, strconv.Itoa(os.Getppid()))
 
-	out, err := runAddAccountForTestContext(gmailProfileContext(t, scopeEscalationAccount), t,
+	home := os.Getenv("MSGVAULT_HOME")
+	cfg := config.NewDefaultConfig()
+	cfg.HomeDir, cfg.Data.DataDir = home, home
+	cfg.OAuth.ClientSecrets = filepath.Join(home, "client_secret.json")
+	cfg.Remote.URL = "https://archive.example.com"
+	ctx := testInvocationContext(gmailProfileContext(t, scopeEscalationAccount), cfg, invocationOptions{})
+
+	out, err := runAddAccountForTestContext(ctx, t,
 		scopeEscalationAccount, "--readonly", "--grant-decided", "--no-default-identity")
 
 	require.NoError(err)
 	assert.Contains(out, "already authorized")
 	assert.Contains(out, "returned Gmail write access")
 	assert.NotContains(out, "Starting browser authorization")
+	assert.Contains(out, "If you signed in here but sync on a remote server, upload the token to it first:\n"+
+		"    msgvault export-token "+scopeEscalationAccount+"\nNext step:\n    msgvault sync-full "+scopeEscalationAccount+"\n")
 }
 
 func TestAddAccount_AuthenticatedPreflightRejectsCalendarOnlyToken(t *testing.T) {
