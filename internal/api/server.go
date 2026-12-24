@@ -353,7 +353,7 @@ type Server struct {
 	importMu                  sync.Mutex
 	importsClosed             bool
 	loopEvidenceRunning       bool
-	loopEvidencePending       []int64
+	loopEvidencePending       []store.LoopQuery
 	importWG                  sync.WaitGroup
 	localEmbeddings           LocalEmbeddingsController
 	localSetup                LocalEmbeddingsStatus

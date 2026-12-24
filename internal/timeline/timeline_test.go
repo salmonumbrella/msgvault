@@ -2131,3 +2131,32 @@ func TestTimelineRelationshipFutureTranscript(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, tl.History, 1)
 }
+
+func TestTimelineRelationshipDenseSeries(t *testing.T) {
+	f := storetest.New(t)
+	// Seven daily series expand beyond the 200-occurrence link lookup limit.
+	for i := range 7 {
+		addCalendarCopy(t, f, "cal@example.test", strconv.Itoa(i), "confirmed", copyStart.Add(time.Duration(i)*time.Hour), `,"recurrence":["RRULE:FREQ=DAILY;COUNT=29"]`)
+	}
+	tl, err := timeline.Build(t.Context(), projectedSources(t, f, copyStart), timeline.Request{With: "grace@example.test", Scope: timeline.Scope{Owner: true}})
+	require.NoError(t, err)
+	require.NotEmpty(t, tl.Upcoming)
+	assert.Equal(t, copyStart.Add(time.Hour), tl.Upcoming[0].Time)
+	assert.Len(t, tl.History, 1)
+}
+
+func TestTimelineRelationshipFutureActivity(t *testing.T) {
+	f := storetest.New(t)
+	const address = "grace@example.test"
+	id := f.EnsureParticipant(address, "Grace", "example.test")
+	person, _, err := f.Store.CreatePersonFromParticipant(id)
+	require.NoError(t, err)
+	f.PersistEmail(storetest.EmailSpec{From: address, To: []string{storetest.OwnerAddress}, Body: "Tomorrow", SentAt: copyStart.Add(time.Hour)})
+	_, err = f.Store.CreateDailyNoteEntry(store.DailyNoteEntryInput{LocalDate: "2026-10-23", Body: "Call Grace", PersonIDs: []int64{person.ID}})
+	require.NoError(t, err)
+	tl, err := timeline.Build(t.Context(), projectedSources(t, f, copyStart), timeline.Request{With: address, Scope: timeline.Scope{Owner: true}})
+	require.NoError(t, err)
+	for _, entry := range tl.History {
+		assert.False(t, entry.Time.After(copyStart), "future %s at %s", entry.Kind, entry.Time)
+	}
+}

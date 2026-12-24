@@ -768,9 +768,16 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 
 	// Bound link reads, then count each meeting once toward the display limit.
 	sortPersonMeetings(calItems)
-	if len(calItems) > maxTimelineBurstLimit {
+	// Keep the nearest future starts and the most recent history independently.
+	split := 0
+	for split < len(calItems) && meetingSortTime(calItems[split]).After(now) {
+		split++
+	}
+	first := max(0, split-maxTimelineBurstLimit)
+	last := min(len(calItems), split+maxTimelineBurstLimit)
+	if first > 0 || last < len(calItems) {
 		result.Truncated = true
-		calItems = calItems[:maxTimelineBurstLimit]
+		calItems = calItems[first:last]
 	}
 
 	// 2. Resolve linked transcripts for the retained calendar occurrences before

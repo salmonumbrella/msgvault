@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -20,6 +19,7 @@ import (
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/loops"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/internal/timeline"
 )
@@ -38,12 +38,7 @@ func newTimelineTestServer(t *testing.T) timelineAPIFixture {
 	t.Helper()
 	require := require.New(t)
 
-	dbPath := filepath.Join(t.TempDir(), "timeline-api.db")
-	st, err := store.Open(dbPath)
-	require.NoError(err)
-	t.Cleanup(func() { _ = st.Close() })
-	require.NoError(st.InitSchema())
-
+	st := testutil.NewTestStore(t)
 	ctx := t.Context()
 	src1, err := st.GetOrCreateSource("gmail", "owner@example.test")
 	require.NoError(err)
@@ -157,28 +152,32 @@ func newTimelineTestServer(t *testing.T) timelineAPIFixture {
 
 func TestTimelineContinuesLoopEvidence(t *testing.T) { //nolint:paralleltest // overrides the package-wide evidence budget
 	t.Cleanup(loops.OverrideListEvidenceBudgetForTest(0))
-	fx := newTimelineTestServer(t)
-	t.Cleanup(func() { shutdownLoopServer(t, fx.srv) })
-	read := func(query string) timeline.Timeline {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/timeline?"+query, nil)
-		req.Header.Set("X-Api-Key", "owner-key")
-		rec := httptest.NewRecorder()
-		fx.srv.Router().ServeHTTP(rec, req)
-		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		var tl timeline.Timeline
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &tl))
-		return tl
-	}
-	const alice = "with=alice@example.test"
-	require.True(t, read(alice).LoopsIncomplete)
-	fx.srv.importWG.Wait()
-	require.False(t, read(alice).LoopsIncomplete)
+	for _, contact := range []string{"alice", "bob"} {
+		t.Run(contact, func(t *testing.T) {
+			fx := newTimelineTestServer(t)
+			t.Cleanup(func() { shutdownLoopServer(t, fx.srv) })
+			read := func(query string) timeline.Timeline {
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/timeline?"+query, nil)
+				req.Header.Set("X-Api-Key", "owner-key")
+				rec := httptest.NewRecorder()
+				fx.srv.Router().ServeHTTP(rec, req)
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				var tl timeline.Timeline
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &tl))
+				return tl
+			}
+			query := "with=" + contact + "@example.test"
+			require.True(t, read(query).LoopsIncomplete)
+			fx.srv.importWG.Wait()
+			require.False(t, read(query).LoopsIncomplete)
 
-	// Bob's messages should still need preparation after viewing Alice.
-	const day = "date=2026-10-22"
-	require.True(t, read(day).LoopsIncomplete)
-	fx.srv.importWG.Wait()
-	assert.False(t, read(day).LoopsIncomplete)
+			// The other contact's messages should still need preparation.
+			const day = "date=2026-10-22"
+			require.True(t, read(day).LoopsIncomplete)
+			fx.srv.importWG.Wait()
+			assert.False(t, read(day).LoopsIncomplete)
+		})
+	}
 }
 
 func TestTimelineHTTPEndpoint(t *testing.T) {

@@ -164,20 +164,22 @@ func (s *Server) handleListLoops(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, response)
 	if result.CoverageIncomplete {
-		s.startLoopEvidence(loopStore, opts.PersonID)
+		s.startLoopEvidence(loopStore, store.LoopQuery{PersonID: opts.PersonID})
 	}
 }
 
 // startLoopEvidence continues an incomplete request under the server lifetime.
-func (s *Server) startLoopEvidence(st loops.Store, personID int64) {
+func (s *Server) startLoopEvidence(st loops.Store, q store.LoopQuery) {
 	s.importMu.Lock()
 	if s.importsClosed {
 		s.importMu.Unlock()
 		return
 	}
 	if s.loopEvidenceRunning {
-		if !slices.Contains(s.loopEvidencePending, personID) {
-			s.loopEvidencePending = append(s.loopEvidencePending, personID)
+		if !slices.ContainsFunc(s.loopEvidencePending, func(pending store.LoopQuery) bool {
+			return pending.PersonID == q.PersonID && slices.Equal(pending.ParticipantIDs, q.ParticipantIDs)
+		}) {
+			s.loopEvidencePending = append(s.loopEvidencePending, q)
 		}
 		s.importMu.Unlock()
 		return
@@ -193,14 +195,14 @@ func (s *Server) startLoopEvidence(st loops.Store, personID int64) {
 	go func() {
 		defer s.importWG.Done()
 		defer finishIdle()
-		s.fillLoopEvidence(st, personID)
+		s.fillLoopEvidence(st, q)
 	}()
 }
 
-func (s *Server) fillLoopEvidence(st loops.Store, personID int64) {
+func (s *Server) fillLoopEvidence(st loops.Store, q store.LoopQuery) {
 	for {
 		ctx, cancel := context.WithTimeout(s.importContext, 2*time.Minute)
-		err := loops.Warm(ctx, &gatedLoopEvidence{Store: st, gate: s.operationGate, background: true}, personID)
+		err := loops.Warm(ctx, &gatedLoopEvidence{Store: st, gate: s.operationGate, background: true}, q)
 		if err != nil && ctx.Err() == nil && !errors.Is(err, errMutationGateBusy) {
 			s.logger.Error("fill loop evidence", "error", err)
 		}
@@ -212,7 +214,7 @@ func (s *Server) fillLoopEvidence(st loops.Store, personID int64) {
 			s.importMu.Unlock()
 			return
 		}
-		personID = s.loopEvidencePending[0]
+		q = s.loopEvidencePending[0]
 		s.loopEvidencePending = s.loopEvidencePending[1:]
 		s.importMu.Unlock()
 	}
