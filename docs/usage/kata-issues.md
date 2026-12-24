@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-11-02"
+last_edited: "2026-12-23"
 title: Kata issues from archive evidence
 description: Create Kata issues that quote exact text from messages, meeting transcripts, and files.
 ---
@@ -124,10 +124,13 @@ citations keep their saved quote and show as unavailable.
 
 To cite an exact sentence without counting characters, pass `quote` instead of
 `start_rune`, `end_rune`, and `max_chars`. msgvault finds that text in the
-message and cites exactly that text. The quote must appear once and be at most
-1,000 characters. Otherwise, `prepare` returns `quote_not_found`, or
-`quote_ambiguous` when the text appears more than once. For `quote_ambiguous`,
-quote more of the sentence.
+message and cites exactly that text. A plain newline in the quote also matches a
+CRLF line ending in the message, and the citation keeps the original ending.
+The quote must appear once and be at most 1,000 characters as stored in the
+message, where each CRLF counts as two. `prepare` returns `invalid_evidence`
+when the quote is over that limit, `quote_not_found` when the text does not
+appear, or `quote_ambiguous` when it appears more than once. For
+`quote_ambiguous`, quote more of the sentence.
 
 `create` accepts an optional `person_id`, which adds the issue to that person's
 [agenda](people.md), and an optional `list` within that agenda (`list` requires

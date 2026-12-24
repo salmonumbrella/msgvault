@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -229,15 +230,24 @@ func selectorRange(sel Selector) (int, int, error) {
 
 // quoteRange finds the single place quote appears in text, in runes.
 func quoteRange(text, quote string) (int, int, error) {
-	at := strings.Index(text, quote)
-	if at < 0 {
+	quote = strings.ReplaceAll(quote, "\r\n", "\n")
+	pattern := strings.ReplaceAll(regexp.QuoteMeta(quote), "\n", `\r?\n`)
+	re := regexp.MustCompile(pattern)
+	match := re.FindStringIndex(text)
+	if match == nil {
 		return 0, 0, ErrQuoteNotFound
 	}
-	if strings.Contains(text[at+1:], quote) {
+	// Allow overlaps, but don't count the LF of a leading CRLF twice.
+	excerpt := text[match[0]:match[1]]
+	_, width := utf8.DecodeRuneInString(excerpt)
+	if strings.HasPrefix(excerpt, "\r\n") {
+		width++
+	}
+	if re.MatchString(text[match[0]+width:]) {
 		return 0, 0, ErrQuoteAmbiguous
 	}
-	start := utf8.RuneCountInString(text[:at])
-	return start, start + utf8.RuneCountInString(quote), nil
+	start := utf8.RuneCountInString(text[:match[0]])
+	return start, start + utf8.RuneCountInString(excerpt), nil
 }
 
 func setRange(ref Reference, start, end int) Reference {
