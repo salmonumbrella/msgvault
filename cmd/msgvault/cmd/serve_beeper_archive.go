@@ -75,7 +75,7 @@ func (a *storeAPIAdapter) archiveBeeperChat(ctx context.Context, id int64, chang
 		return nil, emailtags.Failure("remote_unknown", "Beeper archive outcome is unknown; retry the desired state", nil, err)
 	}
 	// Serialize the read-back with its save.
-	save := a.config.Beeper.AccountIncluded(source.Identifier) && !source.HistoryOnly && source.MergedIntoSourceID == 0
+	save := a.config.Beeper.AccountIncluded(source.Identifier) && !source.HistoryOnly
 	if save && acquireWrite != nil {
 		release, err := acquireWrite(ctx)
 		if err != nil {
