@@ -640,8 +640,15 @@ func TestMergeDuplicatesKeepsTheStrongestLoopMark(t *testing.T) {
 			putLoopMark(t, f.Store, drop, tt.drop)
 			putLoopMark(t, f.Store, keep, tt.keep)
 
-			_, err := f.Store.MergeDuplicates(t.Context(), keep, []int64{drop}, "batch-loop-marks")
+			ref, err := f.Store.MessageConversation(t.Context(), drop)
 			require.NoError(err)
+			_, err = f.Store.SetLoopMuteContext(t.Context(), "conversation", ref.ConversationID, true)
+			require.NoError(err)
+			_, err = f.Store.MergeDuplicates(t.Context(), keep, []int64{drop}, "batch-loop-marks")
+			require.NoError(err)
+			mutes, err := f.Store.LoopMutesContext(t.Context())
+			require.NoError(err)
+			assert.Len(mutes, 2)
 			got := storedLoopMark(t, f.Store, keep)
 			assert.Equal(tt.want.State, got.State)
 			assert.Equal(tt.want.Until, got.Until)
@@ -781,8 +788,19 @@ func TestSourceMergeKeepsEachKnownQuestionState(t *testing.T) {
 				if reverse {
 					from, into = into, from
 				}
+				_, err = f.Store.SetLoopMuteContext(t.Context(), "conversation", left, true)
+				require.NoError(err)
 				result, err := f.Store.MergeSourcesContext(t.Context(), store.MergeSourcesRequest{FromSourceID: from.ID, IntoSourceID: into.ID})
 				require.NoError(err)
+				mutes, err := f.Store.LoopMutesContext(t.Context())
+				require.NoError(err)
+				if reverse {
+					require.Len(mutes, 1)
+				} else {
+					require.Len(mutes, 2)
+					assert.Equal(right, mutes[1].ID)
+				}
+				assert.Equal(left, mutes[0].ID)
 				if duplicate {
 					assert.Equal(int64(1), result.DuplicatesHidden)
 				} else {
@@ -898,4 +916,154 @@ func TestLoopConversationPagingReadsHeadsOnce(t *testing.T) {
 		}
 	}
 	assert.Equal(1, aggregates, "the grouped conversation-head aggregate runs once for both pages")
+}
+
+func TestLoopMutePersonMergeSplit(t *testing.T) {
+	for _, reverse := range []bool{false, true} {
+		t.Run(strconv.FormatBool(reverse), func(t *testing.T) {
+			ctx := t.Context()
+			f := storetest.New(t)
+			st := f.Store
+			for _, from := range []string{loopAlex, "sam@example.test"} {
+				f.PersistEmail(storetest.EmailSpec{Thread: from, From: from, To: []string{loopOwner}, Body: "Can you confirm?", SentAt: loopAgo(5 * loopDay)})
+			}
+			a := f.EnsureParticipant(loopAlex, "", "example.test")
+			b := f.EnsureParticipant("sam@example.test", "", "example.test")
+			left, _, err := st.CreatePersonFromParticipant(a)
+			require.NoError(t, err)
+			right, _, err := st.CreatePersonFromParticipant(b)
+			require.NoError(t, err)
+			_, err = st.SetLoopMuteContext(ctx, "sender", a, true)
+			require.NoError(t, err)
+			absorbed := b
+			if reverse {
+				absorbed = a
+				left, right = right, left
+			}
+			merged, err := st.MergePersonsContext(ctx, store.PersonMergeRequest{SurvivorID: left.ID, AbsorbedID: right.ID, ExpectedSurvivorRevision: left.Revision, ExpectedAbsorbedRevision: right.Revision, Actor: "test", IdempotencyKey: "mute-merge"})
+			require.NoError(t, err)
+			assert.Empty(t, listLoops(t, f, loopNow))
+			_, err = st.SplitPersonMergeContext(ctx, store.PersonSplitRequest{ParticipantIDs: []int64{absorbed}, SourcePersonID: merged.Person.ID, MergeID: merged.Merge.ID, ExpectedSourceRevision: merged.Person.Revision, Actor: "test", IdempotencyKey: "mute-split"})
+			require.NoError(t, err)
+			got := listLoops(t, f, loopNow)
+			require.Len(t, got, 1)
+			assert.Equal(t, b, got[0].Counterparty.ParticipantID)
+		})
+	}
+}
+
+func TestLoopMuteParticipantMerge(t *testing.T) {
+	f := storetest.New(t)
+	a := f.EnsureParticipant(loopAlex, "", "example.test")
+	b := f.EnsureParticipant("sam@example.test", "", "example.test")
+	_, err := f.Store.SetLoopMuteContext(t.Context(), "sender", a, true)
+	require.NoError(t, err)
+	require.NoError(t, f.Store.MergeParticipantsContext(t.Context(), a, b))
+	mutes, err := f.Store.LoopMutesContext(t.Context())
+	require.NoError(t, err)
+	require.Len(t, mutes, 1)
+	assert.Equal(t, b, mutes[0].ID)
+	f.PersistEmail(storetest.EmailSpec{Thread: "returned", From: loopAlex, To: []string{loopOwner}, Body: "Can you confirm?", SentAt: loopAgo(5 * loopDay)})
+	require.NotEqual(t, b, f.EnsureParticipant(loopAlex, "", "example.test"))
+	assert.Empty(t, listLoops(t, f, loopNow))
+}
+
+func TestLoopMutePhoneMerge(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	st := f.Store
+	phone := func(number string) int64 {
+		var id int64
+		require.NoError(t, st.DB().QueryRowContext(ctx, st.Rebind("INSERT INTO participants(phone_number) VALUES (?) RETURNING id"), number).Scan(&id))
+		return id
+	}
+	a, b := phone("+12025550101"), phone("+12025550102")
+	_, err := st.SetLoopMuteContext(ctx, "sender", a, true)
+	require.NoError(t, err)
+	require.NoError(t, st.MergeParticipantsContext(ctx, a, b))
+	for i, sender := range []int64{phone("+12025550101"), b} {
+		key := strconv.Itoa(i)
+		conv, err := st.EnsureConversationWithType(f.Source.ID, key, "direct_chat", "Delivery")
+		require.NoError(t, err)
+		_, err = st.PersistMessageContext(ctx, &store.MessagePersistData{
+			Message: &store.Message{
+				SourceID: f.Source.ID, ConversationID: conv, SourceMessageID: key, MessageType: "whatsapp",
+				SenderID: sql.NullInt64{Int64: sender, Valid: true},
+				SentAt:   sql.NullTime{Time: loopAgo(4 * loopDay), Valid: true},
+			},
+			BodyText: sql.NullString{String: "Can you confirm?", Valid: true},
+		})
+		require.NoError(t, err)
+	}
+	assert.Empty(t, listLoops(t, f, loopNow))
+	mutes, err := st.LoopMutesContext(ctx)
+	require.NoError(t, err)
+	assert.Len(t, mutes, 2)
+}
+
+func TestLoopMuteReimportMove(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	id := persistLoopDirectChat(t, f, "before", []loopChatMessage{{body: "Can you confirm?"}})[0]
+	_, err := f.Store.SetLoopMuteContext(ctx, "conversation", conversationOf(t, f, id), true)
+	require.NoError(t, err)
+	next, err := f.Store.EnsureConversationWithType(f.Source.ID, "after", "direct_chat", "Moved")
+	require.NoError(t, err)
+	moved, err := f.Store.UpsertMessageContext(ctx, &store.Message{
+		SourceID: f.Source.ID, ConversationID: next, MessageType: "whatsapp", SourceMessageID: "before-0",
+		SenderID: sql.NullInt64{Int64: f.EnsureParticipant(loopAlex, "", "example.test"), Valid: true},
+		SentAt:   sql.NullTime{Time: loopAgo(4 * loopDay), Valid: true},
+	})
+	require.NoError(t, err)
+	require.Equal(t, id, moved)
+	require.Equal(t, next, conversationOf(t, f, id))
+	assert.Empty(t, listLoops(t, f, loopNow))
+}
+
+func TestLoopMuteUpgradeAndReimport(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	st := f.Store
+	ask := func() int64 {
+		return persistLoopDirectChat(t, f, "repeat", []loopChatMessage{{body: "Can you confirm?"}})[0]
+	}
+	original := ask()
+	for _, q := range []string{"DROP TABLE loop_muted_addresses", "ALTER TABLE conversations DROP COLUMN loop_muted", "UPDATE archive_metadata SET value='76' WHERE key='schema_version'"} {
+		_, err := st.DB().ExecContext(ctx, q)
+		require.NoError(t, err)
+	}
+	require.NoError(t, st.InitSchemaContext(ctx))
+	got := listLoops(t, f, loopNow)
+	require.Len(t, got, 1)
+	for scope, id := range map[string]int64{"conversation": got[0].ConversationID, "sender": got[0].Counterparty.ParticipantID} {
+		_, err := st.SetLoopMuteContext(ctx, scope, id, true)
+		require.NoError(t, err)
+	}
+	require.Equal(t, original, ask())
+	mutes, err := st.LoopMutesContext(ctx)
+	require.NoError(t, err)
+	assert.Len(t, mutes, 2)
+}
+
+func TestLoopMuteUntitledChat(t *testing.T) {
+	for _, outgoing := range []bool{false, true} {
+		t.Run(strconv.FormatBool(outgoing), func(t *testing.T) {
+			f := storetest.New(t)
+			ctx := t.Context()
+			ids := persistLoopDirectChat(t, f, "untitled", []loopChatMessage{{fromOwner: outgoing, body: "Can you confirm?"}})
+			conv := conversationOf(t, f, ids[0])
+			_, err := f.Store.DB().ExecContext(ctx, "DELETE FROM account_identities")
+			require.NoError(t, err)
+			_, err = f.Store.DB().ExecContext(ctx, "UPDATE conversations SET title=''")
+			require.NoError(t, err)
+			_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind("UPDATE messages SET is_from_me=?"), outgoing)
+			require.NoError(t, err)
+			_, err = f.Store.SetLoopMuteContext(ctx, "conversation", conv, true)
+			require.NoError(t, err)
+			mutes, err := f.Store.LoopMutesContext(ctx)
+			require.NoError(t, err)
+			require.Len(t, mutes, 1)
+			assert.Equal(t, loopAlex, mutes[0].Address)
+		})
+	}
 }

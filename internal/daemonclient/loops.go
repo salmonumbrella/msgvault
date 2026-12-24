@@ -95,3 +95,42 @@ func (c *Client) ReopenLoop(ctx context.Context, messageID int64) (generated.Loo
 	}
 	return *resp.JSON200, nil
 }
+
+func (c *Client) ListLoopMutes(ctx context.Context) (generated.LoopMutesResponse, error) {
+	resp, err := APIResponse(c, func(client *apiclient.Client) (*generated.ListLoopMutesResp, error) {
+		return client.ListLoopMutesWithResponse(ctx)
+	})
+	if err != nil {
+		return generated.LoopMutesResponse{}, err
+	}
+	if resp.JSON200 == nil {
+		return generated.LoopMutesResponse{}, errors.New("empty loop mutes response")
+	}
+	return *resp.JSON200, nil
+}
+
+func (c *Client) MuteLoop(ctx context.Context, messageID int64, scope string) (generated.LoopMuteTarget, error) {
+	resp, err := APIResponse(c, func(client *apiclient.Client) (*generated.MuteLoopResp, error) {
+		return client.MuteLoopWithResponse(ctx, &generated.MuteLoopRequestOptions{PathParams: &generated.MuteLoopPath{MessageID: messageID}, Body: &generated.MuteLoopBody{Scope: generated.LoopMuteRequestScope(scope)}})
+	})
+	if err != nil {
+		return generated.LoopMuteTarget{}, err
+	}
+	if resp.JSON200 == nil {
+		return generated.LoopMuteTarget{}, errors.New("empty loop mute response")
+	}
+	return *resp.JSON200, nil
+}
+
+func (c *Client) UnmuteLoop(ctx context.Context, scope string, id int64) error {
+	resp, err := APIResponse(c, func(client *apiclient.Client) (*generated.UnmuteLoopResp, error) {
+		return client.UnmuteLoopWithResponse(ctx, &generated.UnmuteLoopRequestOptions{Body: &generated.UnmuteLoopBody{Scope: generated.LoopMuteTargetScope(scope), ID: id}})
+	})
+	if err != nil {
+		return err
+	}
+	if resp.JSON200 == nil {
+		return errors.New("empty loop unmute response")
+	}
+	return nil
+}

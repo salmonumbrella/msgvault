@@ -277,6 +277,10 @@ func TestMergeSourcesCanonicalizesRFC822MessageIDs(t *testing.T) {
 	require.NoError(err)
 	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE messages SET rfc822_message_id = ? WHERE id = ?`), "shared@example.test", historical)
 	require.NoError(err)
+	old, err := st.MessageConversation(t.Context(), historical)
+	require.NoError(err)
+	_, err = st.SetLoopMuteContext(t.Context(), "conversation", old.ConversationID, true)
+	require.NoError(err)
 
 	result, err := st.MergeSourcesContext(t.Context(), store.MergeSourcesRequest{
 		FromSourceID: from.ID, IntoSourceID: into.ID,
@@ -291,6 +295,11 @@ func TestMergeSourcesCanonicalizesRFC822MessageIDs(t *testing.T) {
 	require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(
 		`SELECT match_basis FROM source_merge_messages WHERE message_id = ?`), historical).Scan(&basis))
 	assert.Equal("rfc822-or-payload", basis)
+	current, err := st.MessageConversation(t.Context(), survivor)
+	require.NoError(err)
+	changed, err := st.SetLoopMuteContext(t.Context(), "conversation", current.ConversationID, false)
+	require.NoError(err)
+	assert.True(changed)
 }
 
 func TestMergeSourcesConflictingRFC822EvidenceCannotRetargetDeletion(t *testing.T) {

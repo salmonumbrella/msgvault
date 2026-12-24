@@ -5775,6 +5775,36 @@ func TestCopySubsetPreservesSelectedMessageEligibility(t *testing.T) {
 	}
 }
 
+func TestSubsetKeepsPartialSenderMute(t *testing.T) {
+	ctx := t.Context()
+	path := createTestSourceDB(t, t.TempDir(), 4)
+	src, err := Open(path)
+	require.NoError(t, err)
+	_, err = src.SetLoopMuteContext(ctx, "sender", 1, true)
+	require.NoError(t, err)
+	_, err = src.LinkParticipants(1, 2)
+	require.NoError(t, err)
+	_, _, err = src.CreatePersonFromParticipant(1)
+	require.NoError(t, err)
+	require.NoError(t, src.Close())
+	dir := filepath.Join(t.TempDir(), "subset")
+	_, err = CopySubset(ctx, path, dir, 1, false)
+	require.NoError(t, err)
+	dst, err := Open(filepath.Join(dir, "msgvault.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, dst.Close()) })
+	mutes, err := dst.LoopMutesContext(ctx)
+	require.NoError(t, err)
+	require.Len(t, mutes, 1)
+	assert.Equal(t, int64(2), mutes[0].ID)
+	var total, kept int
+	require.NoError(t, dst.DB().QueryRowContext(ctx, `SELECT COUNT(*), COUNT(p.id)
+		FROM loop_muted_addresses a LEFT JOIN participants p
+		ON p.id=2 AND a.identifier_type='email' AND a.identifier_value=LOWER(p.email_address)`).Scan(&total, &kept))
+	assert.Equal(t, 1, total)
+	assert.Equal(t, 1, kept)
+}
+
 func TestSubsetCopiesLoopDecisions(t *testing.T) {
 	require := require.New(t)
 	ctx := t.Context()
@@ -5782,6 +5812,10 @@ func TestSubsetCopiesLoopDecisions(t *testing.T) {
 	source, err := Open(sourcePath)
 	require.NoError(err)
 	require.NoError(source.MarkMessageDeleted(1, "msg_4"))
+	for _, scope := range []string{"conversation", "sender"} {
+		_, err = source.SetLoopMuteContext(ctx, scope, 1, true)
+		require.NoError(err)
+	}
 	_, err = source.DB().ExecContext(ctx, `INSERT INTO loop_decisions(message_id,state,snoozed_until) VALUES (1,'snoozed','2026-10-25T12:00:00Z'),(2,'done',NULL),(4,'done',NULL)`)
 	require.NoError(err)
 	require.NoError(source.Close())
@@ -5792,6 +5826,9 @@ func TestSubsetCopiesLoopDecisions(t *testing.T) {
 	destination, err := Open(filepath.Join(destinationDir, "msgvault.db"))
 	require.NoError(err)
 	t.Cleanup(func() { require.NoError(destination.Close()) })
+	mutes, err := destination.LoopMutesContext(ctx)
+	require.NoError(err)
+	require.Len(mutes, 2)
 	var state string
 	require.NoError(destination.DB().QueryRowContext(ctx, `SELECT state FROM loop_decisions WHERE message_id = 2`).Scan(&state))
 	require.Equal(LoopStateDone, state)

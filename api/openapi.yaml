@@ -8306,7 +8306,7 @@ components:
       additionalProperties: true
       properties:
         anchor_message_id:
-          description: The message that started the wait. Done and snooze use it as the loop ID.
+          description: The message that started the wait. Done, snooze, and mute use it as the loop ID.
           format: int64
           type: integer
         channel:
@@ -8377,6 +8377,69 @@ components:
         - truncated
         - coverage_incomplete
         - skipped_unparseable
+      type: object
+    LoopMute:
+      additionalProperties: true
+      properties:
+        address:
+          description: The sender's email address or phone number, or the other participant's for a chat without a title
+          type: string
+        display_name:
+          description: The conversation title or the sender's name. For a chat without a title, the other participant's name.
+          type: string
+        id:
+          description: A conversation ID, or a participant ID for a sender. Pass it with scope to unmute.
+          format: int64
+          type: integer
+        scope:
+          enum:
+            - conversation
+            - sender
+          type: string
+      required:
+        - scope
+        - id
+        - display_name
+        - address
+      type: object
+    LoopMuteRequest:
+      additionalProperties: false
+      properties:
+        scope:
+          description: conversation mutes the loop's conversation; sender mutes the person it is with, at every address saved on them
+          enum:
+            - conversation
+            - sender
+          type: string
+      required:
+        - scope
+      type: object
+    LoopMuteTarget:
+      additionalProperties: false
+      properties:
+        id:
+          description: A conversation ID, or a participant ID for a sender
+          format: int64
+          minimum: 1
+          type: integer
+        scope:
+          enum:
+            - conversation
+            - sender
+          type: string
+      required:
+        - scope
+        - id
+      type: object
+    LoopMutesResponse:
+      additionalProperties: true
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/LoopMute"
+          type: array
+      required:
+        - items
       type: object
     MCPCapabilities:
       additionalProperties: true
@@ -27758,6 +27821,126 @@ paths:
       summary: List conversations waiting on a reply
       tags:
         - API
+  /api/v1/loops/mutes:
+    get:
+      operationId: listLoopMutes
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoopMutesResponse"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: List muted conversations and senders
+      tags:
+        - API
+  /api/v1/loops/unmute:
+    post:
+      operationId: unmuteLoop
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoopMuteTarget"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoopMuteTarget"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "415":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Unmute a conversation or sender
+      tags:
+        - API
   /api/v1/loops/{message_id}/done:
     post:
       operationId: markLoopDone
@@ -27847,6 +28030,90 @@ paths:
       security:
         - apiKey: []
       summary: Mark a loop done
+      tags:
+        - API
+  /api/v1/loops/{message_id}/mute:
+    post:
+      operationId: muteLoop
+      parameters:
+        - description: Anchor message ID
+          in: path
+          name: message_id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoopMuteRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoopMuteTarget"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "415":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Mute a loop's conversation or sender
       tags:
         - API
   /api/v1/loops/{message_id}/reopen:

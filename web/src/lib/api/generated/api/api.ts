@@ -309,6 +309,9 @@ import type {
   LocalEmbeddingsStatus,
   LoopDecisionResponse,
   LoopListResponse,
+  LoopMuteRequest,
+  LoopMuteTarget,
+  LoopMutesResponse,
   MCPCapabilities,
   MCPEventsSubscribeRequest,
   MCPEventsSubscribeResult,
@@ -341,6 +344,7 @@ import type {
   MessageTagResult,
   MuesliRemoteRequest,
   MuesliRemoteResult,
+  MuteLoopPathParameters,
   OperationRunDetail,
   OperationRunsResponse,
   OperationStatusResponse,
@@ -2470,6 +2474,34 @@ export const listLoops = (
   );
 };
 /**
+ * @summary List muted conversations and senders
+ */
+export const listLoopMutes = (
+  options?: SecondParameter<typeof orvalFetch<LoopMutesResponse>>,
+) => {
+  return orvalFetch<LoopMutesResponse>(
+    { url: `/api/v1/loops/mutes`, method: "GET" },
+    options,
+  );
+};
+/**
+ * @summary Unmute a conversation or sender
+ */
+export const unmuteLoop = (
+  loopMuteTarget: LoopMuteTarget,
+  options?: SecondParameter<typeof orvalFetch<LoopMuteTarget>>,
+) => {
+  return orvalFetch<LoopMuteTarget>(
+    {
+      url: `/api/v1/loops/unmute`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: loopMuteTarget,
+    },
+    options,
+  );
+};
+/**
  * @summary Mark a loop done
  */
 export const markLoopDone = (
@@ -2482,6 +2514,24 @@ export const markLoopDone = (
       url: `/api/v1/loops/${encodeURIComponent(String(messageId))}/done`,
       method: "POST",
       params,
+    },
+    options,
+  );
+};
+/**
+ * @summary Mute a loop's conversation or sender
+ */
+export const muteLoop = (
+  { messageId }: MuteLoopPathParameters,
+  loopMuteRequest: LoopMuteRequest,
+  options?: SecondParameter<typeof orvalFetch<LoopMuteTarget>>,
+) => {
+  return orvalFetch<LoopMuteTarget>(
+    {
+      url: `/api/v1/loops/${encodeURIComponent(String(messageId))}/mute`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: loopMuteRequest,
     },
     options,
   );

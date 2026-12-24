@@ -226,6 +226,9 @@ func (s *Store) applyPstThreadGroups(ctx context.Context, tx *loggedTx, sourceID
 			return fmt.Errorf("count moved PST messages: %w", err)
 		}
 		if count > 0 {
+			if err := copyMuteBetweenConversationsTx(boundQuerier{ctx: ctx, q: tx}, id, target); err != nil {
+				return err
+			}
 			affected[id] = true
 			affected[target] = true
 		}

@@ -131,9 +131,14 @@ func TestChatDuplicatesMergeBackfillAndUndo(t *testing.T) {
 	if !st.IsPostgreSQL() {
 		require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT COALESCE(MAX(seq), 0) FROM cache_related_change_journal`).Scan(&beforeHideSeq))
 	}
+	_, err = st.SetLoopMuteContext(t.Context(), "conversation", pair.ArchiveConversationID, true)
+	require.NoError(t, err)
 	n, err := st.HideChatDuplicates(t.Context(), live.ID, "test-batch", []store.ChatPairSelection{pair.ChatPairSelection})
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
+	mutes, err := st.LoopMutesContext(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, mutes, 2)
 	var beforeUndoSeq int64
 	if !st.IsPostgreSQL() {
 		invalidated, err := st.CachedMessageFactsInvalidated(t.Context(), beforeHideSeq)

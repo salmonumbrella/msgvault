@@ -187,8 +187,13 @@ func TestBeeperMergedCopiesRepair(t *testing.T) {
 		assert.Equal(t, 2, live)
 		exec(`DROP TRIGGER repair_stats_failure`)
 	}
+	_, err = f.Store.SetLoopMuteContext(t.Context(), "conversation", copyConv, true)
+	require.NoError(t, err)
 	batch, n, err := f.Store.ApplyBeeperMergedCopies(t.Context())
 	require.NoError(t, err)
+	mutes, err := f.Store.LoopMutesContext(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, mutes, 2)
 	assert.NotEmpty(t, batch)
 	assert.Equal(t, 1, n)
 	var stats int64

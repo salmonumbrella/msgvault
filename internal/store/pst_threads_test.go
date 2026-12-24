@@ -43,7 +43,14 @@ func TestPstThreadReconciliation(t *testing.T) {
 	unrelated, unrelatedConv := pstThreadMessage(t, st, other.ID, "middle@example.test", "other@example.test")
 	before, err := st.DerivedDataRevision()
 	require.NoError(err)
+	_, err = st.SetLoopMuteContext(t.Context(), "conversation", childConv, true)
+	require.NoError(err)
 	require.NoError(st.ReconcilePstEmailThreadsContext(t.Context(), f.Source.ID))
+	mutes, err := st.LoopMutesContext(t.Context())
+	require.NoError(err)
+	require.Len(mutes, 2)
+	assert.Equal(childConv, mutes[1].ID)
+	assert.Equal(rootConv, mutes[0].ID)
 	for _, id := range []int64{root, middle, child} {
 		assert.Equal(rootConv, pstMessageConversation(t, st, id))
 	}

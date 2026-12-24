@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-24"
 title: MCP Server
 description: Expose your email, chat, calendar, and meeting archive to AI assistants over MCP.
 ---
@@ -1269,6 +1269,9 @@ the daemon offers its route.
 | `close_open_loop` | Mark the listed questions done. | `message_id` and `question_message_ids` |
 | `snooze_open_loop` | Hide the listed questions until a deadline. | `message_id`, `question_message_ids`, and `until` |
 | `reopen_open_loop` | Clear the decision on one question. | `message_id` |
+| `list_muted_loops` | List muted conversations and senders. | None |
+| `mute_open_loop` | Hide a loop's conversation or sender, including new questions. | `message_id` and `scope` (`conversation` or `sender`) |
+| `unmute_open_loop` | Remove one mute. | `scope` and `id` |
 
 To act on a loop:
 
@@ -1285,13 +1288,17 @@ To act on a loop:
    between approval and saving.
 4. To undo a decision, call `reopen_open_loop` with the question's
    `message_id` from an earlier list or receipt.
+5. To [mute](open-loops.md#mute-a-conversation-or-sender), pass the item's
+   `anchor_message_id` as `message_id` to `mute_open_loop`. To unmute, pass the
+   `scope` and `id` from `list_muted_loops` to `unmute_open_loop`.
 
-Every decision requires `--allow-loop-writes` and per-call approval. The
-approval prompt shows the action, the message ID, the question IDs, and for a
-snooze, the exact deadline. On the daemon's built-in endpoint, start
+Every decision, mute, and unmute requires `--allow-loop-writes` and per-call approval. The
+approval prompt shows the action and its IDs, the exact deadline for a snooze,
+and what a mute or unmute covers. On the daemon's built-in endpoint, start
 `msgvault serve --mcp-allow-writes --mcp-allow-loop-writes` to expose decisions
 on `/mcp/writes`. Over HTTP, decisions also require `--http-allow-writes` and
-protocol `2026-07-28` or newer; older HTTP clients get only `list_open_loops`.
+protocol `2026-07-28` or newer; older HTTP clients get only `list_open_loops`
+and `list_muted_loops`.
 
 Check the list's warnings before acting:
 
@@ -1385,7 +1392,7 @@ Enable only the write categories your assistant session needs:
 | Person attributes and attribute definitions | `--allow-attribute-writes` | `--http-allow-writes --allow-attribute-writes` |
 | Person brief enrollment | `--allow-brief-writes` | `--http-allow-writes --allow-brief-writes` |
 | Person fact pins and tracking | `--allow-person-fact-writes` | `--http-allow-writes --allow-person-fact-writes` |
-| Open-loop done, snooze, and reopen | `--allow-loop-writes` | `--http-allow-writes --allow-loop-writes` |
+| Open-loop done, snooze, reopen, mute, and unmute | `--allow-loop-writes` | `--http-allow-writes --allow-loop-writes` |
 | Historical imports | `--allow-import-writes` | `--http-allow-writes --allow-import-writes`, protocol `2026-07-28` or newer |
 | Source sync and Slack selection | `--allow-source-writes` | `--http-allow-writes --allow-source-writes` |
 | Existing enrichment policy | `--allow-enrichment-settings-writes` | `--http-allow-writes --allow-enrichment-settings-writes` |
@@ -1536,7 +1543,7 @@ msgvault mcp --http 8080
 | `--allow-attribute-writes` | `false` | Expose person attribute and definition writes that require client confirmation. HTTP also requires `--http-allow-writes` and protocol `2026-07-28` or newer. |
 | `--allow-brief-writes` | `false` | Expose approved person brief enrollment changes. HTTP also requires `--http-allow-writes` and protocol `2026-07-28` or newer. |
 | `--allow-person-fact-writes` | `false` | Expose person fact pin and tracking writes. Each call requires client confirmation; the client must obtain user approval. HTTP also requires `--http-allow-writes` and protocol `2026-07-28` or newer. |
-| `--allow-loop-writes` | `false` | Expose open-loop done, snooze, and reopen decisions. Each call requires approval. HTTP also requires `--http-allow-writes` and protocol `2026-07-28` or newer. |
+| `--allow-loop-writes` | `false` | Expose open-loop done, snooze, reopen, mute, and unmute. Each call requires approval. HTTP also requires `--http-allow-writes` and protocol `2026-07-28` or newer. |
 | `--allow-enrichment-settings-writes` | `false` | Expose approved edits to existing enrichment provider enabled state and numeric limits. HTTP also requires `--http-allow-writes` and protocol `2026-07-28` or newer. |
 | `--confirm-sensitive-drafts` | `false` | Require client confirmation before creating or editing drafts with detected sensitive content. Grants no tools; HTTP writes still require `--http-allow-writes`. |
 | `--allow-import-writes` | `false` | Expose bounded historical import creation with per-call confirmation. HTTP also requires `--http-allow-writes` and protocol `2026-07-28` or newer. |

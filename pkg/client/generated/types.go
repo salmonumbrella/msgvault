@@ -8017,7 +8017,7 @@ func (l LoopDecisionResponse) Validate() error {
 }
 
 type LoopItem struct {
-	// AnchorMessageID The message that started the wait. Done and snooze use it as the loop ID.
+	// AnchorMessageID The message that started the wait. Done, snooze, and mute use it as the loop ID.
 	AnchorMessageID int64            `json:"anchor_message_id"`
 	Channel         LoopItemChannel  `json:"channel" validate:"required"`
 	ConversationID  int64            `json:"conversation_id"`
@@ -8081,6 +8081,99 @@ type LoopListResponse struct {
 }
 
 func (l LoopListResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(l.Items, "required"); err != nil {
+		errors = errors.Append("Items", err)
+	}
+	for i, item := range l.Items {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Items[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type LoopMute struct {
+	// Address The sender's email address or phone number, or the other participant's for a chat without a title
+	Address string `json:"address" validate:"required"`
+
+	// DisplayName The conversation title or the sender's name. For a chat without a title, the other participant's name.
+	DisplayName string `json:"display_name" validate:"required"`
+
+	// ID A conversation ID, or a participant ID for a sender. Pass it with scope to unmute.
+	ID    int64         `json:"id"`
+	Scope LoopMuteScope `json:"scope" validate:"required"`
+}
+
+func (l LoopMute) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(l.Address, "required"); err != nil {
+		errors = errors.Append("Address", err)
+	}
+	if err := typesValidator.Var(l.DisplayName, "required"); err != nil {
+		errors = errors.Append("DisplayName", err)
+	}
+	if v, ok := any(l.Scope).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Scope", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type LoopMuteRequest struct {
+	// Scope conversation mutes the loop's conversation; sender mutes the person it is with, at every address saved on them
+	Scope LoopMuteRequestScope `json:"scope" validate:"required"`
+}
+
+func (l LoopMuteRequest) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(l.Scope).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Scope", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type LoopMuteTarget struct {
+	// ID A conversation ID, or a participant ID for a sender
+	ID    int64               `json:"id" validate:"gte=1"`
+	Scope LoopMuteTargetScope `json:"scope" validate:"required"`
+}
+
+func (l LoopMuteTarget) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(l.ID, "gte=1"); err != nil {
+		errors = errors.Append("ID", err)
+	}
+	if v, ok := any(l.Scope).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Scope", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type LoopMutesResponse struct {
+	Items []LoopMute `json:"items" validate:"required"`
+}
+
+func (l LoopMutesResponse) Validate() error {
 	var errors runtime.ValidationErrors
 	if err := typesValidator.Var(l.Items, "required"); err != nil {
 		errors = errors.Append("Items", err)

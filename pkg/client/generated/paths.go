@@ -389,6 +389,15 @@ func (m MarkLoopDonePath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(m))
 }
 
+type MuteLoopPath struct {
+	// MessageID Anchor message ID
+	MessageID int64 `json:"message_id" validate:"gte=1"`
+}
+
+func (m MuteLoopPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(m))
+}
+
 type ReopenLoopPath struct {
 	// MessageID ID of the message that anchors the loop
 	MessageID int64 `json:"message_id" validate:"gte=1"`

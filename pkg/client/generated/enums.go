@@ -1441,6 +1441,58 @@ func (l LoopItemKind) Validate() error {
 	}
 }
 
+type LoopMuteScope string
+
+const (
+	Conversation LoopMuteScope = "conversation"
+	Sender       LoopMuteScope = "sender"
+)
+
+// Validate checks if the LoopMuteScope value is valid
+func (l LoopMuteScope) Validate() error {
+	switch l {
+	case Conversation, Sender:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid LoopMuteScope value, got: %v", l))
+	}
+}
+
+// LoopMuteRequestScope conversation mutes the loop's conversation; sender mutes the person it is with, at every address saved on them
+type LoopMuteRequestScope string
+
+const (
+	LoopMuteRequestScopeConversation LoopMuteRequestScope = "conversation"
+	LoopMuteRequestScopeSender       LoopMuteRequestScope = "sender"
+)
+
+// Validate checks if the LoopMuteRequestScope value is valid
+func (l LoopMuteRequestScope) Validate() error {
+	switch l {
+	case LoopMuteRequestScopeConversation, LoopMuteRequestScopeSender:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid LoopMuteRequestScope value, got: %v", l))
+	}
+}
+
+type LoopMuteTargetScope string
+
+const (
+	LoopMuteTargetScopeConversation LoopMuteTargetScope = "conversation"
+	LoopMuteTargetScopeSender       LoopMuteTargetScope = "sender"
+)
+
+// Validate checks if the LoopMuteTargetScope value is valid
+func (l LoopMuteTargetScope) Validate() error {
+	switch l {
+	case LoopMuteTargetScopeConversation, LoopMuteTargetScopeSender:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid LoopMuteTargetScope value, got: %v", l))
+	}
+}
+
 type MailSignInRequestProvider string
 
 const (

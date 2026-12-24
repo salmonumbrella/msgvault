@@ -57,3 +57,10 @@ func (a *storeAPIAdapter) SaveLoopMessageEvidenceContext(ctx context.Context, id
 func (a *storeAPIAdapter) CachedLoopMessageEvidenceContext(ctx context.Context, id int64, version int) (store.LoopMessageEvidence, bool, error) {
 	return a.store.CachedLoopMessageEvidenceContext(ctx, id, version)
 }
+
+func (a *storeAPIAdapter) SetLoopMuteContext(ctx context.Context, scope string, id int64, muted bool) (bool, error) {
+	return a.store.SetLoopMuteContext(ctx, scope, id, muted)
+}
+func (a *storeAPIAdapter) LoopMutesContext(ctx context.Context) ([]store.LoopMute, error) {
+	return a.store.LoopMutesContext(ctx)
+}

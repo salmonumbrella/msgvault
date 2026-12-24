@@ -154,6 +154,10 @@ type CreateKataIssueBody = KataIssueCreateRequest
 
 type LinkKataEvidenceBody = KataEvidenceLinkRequest
 
+type UnmuteLoopBody = LoopMuteTarget
+
+type MuteLoopBody = LoopMuteRequest
+
 type SnoozeLoopBody = SnoozeLoopRequest
 
 type StartMailSignInBody = MailSignInRequest

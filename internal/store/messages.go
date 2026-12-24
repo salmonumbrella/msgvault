@@ -1987,6 +1987,11 @@ func applyExistingMessagePostEffects(
 	if upsertMessageActivityChanged(prior, msg, srcFrom) {
 		dirtyConvs = []int64{prior.conversationID.Int64, msg.ConversationID}
 	}
+	if prior.conversationID.Valid && prior.conversationID.Int64 != msg.ConversationID {
+		if err := copyMuteBetweenConversationsTx(q, prior.conversationID.Int64, msg.ConversationID); err != nil {
+			return nil, err
+		}
+	}
 	if err := scheduleConversationPolicyMoveCleanupWith(q, d, id, prior, msg); err != nil {
 		return nil, err
 	}
@@ -6231,6 +6236,11 @@ func (s *Store) mergeParticipantsTx(ctx context.Context, tx *loggedTx, oldID, ne
 	if err := s.verifyParticipantsExistTxContext(ctx, tx, oldID, newID); err != nil {
 		return err
 	}
+	// The merge can discard a phone number when both rows have one.
+	var muted bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM (`+mutedLoopParticipants("")+`) m WHERE m.id=?)`, oldID).Scan(&muted); err != nil {
+		return err
+	}
 	edges, err := s.loadComponentEdgesTxContext(ctx, tx, oldID, newID)
 	if err != nil {
 		return err
@@ -6442,6 +6452,11 @@ func (s *Store) mergeParticipantsTx(ctx context.Context, tx *loggedTx, oldID, ne
 		ctx, tx, oldID, newID,
 	); err != nil {
 		return err
+	}
+	if muted {
+		if _, err := tx.ExecContext(ctx, `WITH targets AS (SELECT id FROM participants WHERE id=?)`+insertLoopAddresses, newID); err != nil {
+			return err
+		}
 	}
 	_, err = tx.ExecContext(ctx, `DELETE FROM participants WHERE id = ?`, oldID)
 	if err != nil {

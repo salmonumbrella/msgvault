@@ -1351,6 +1351,7 @@ CREATE TABLE IF NOT EXISTS conversations (
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 
+    loop_muted BOOLEAN NOT NULL DEFAULT FALSE,
     UNIQUE(source_id, source_conversation_id)
 );
 
@@ -4405,6 +4406,12 @@ CREATE TABLE IF NOT EXISTS calendar_event_attendees (
     rsvp TEXT NOT NULL,
     is_copy_self BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (message_id, ordinal)
+);
+
+CREATE TABLE IF NOT EXISTS loop_muted_addresses (
+    identifier_type TEXT NOT NULL,
+    identifier_value TEXT NOT NULL,
+    PRIMARY KEY (identifier_type, identifier_value)
 );
 
 CREATE TABLE IF NOT EXISTS loop_decisions (
