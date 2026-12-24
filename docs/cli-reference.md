@@ -3058,7 +3058,7 @@ If an earlier version's interrupted ZIP import is followed by a changed ZIP, rer
 | `--label` | — | Label(s) to apply to imported messages (repeatable, or comma-separated) |
 | `--no-resume` | `false` | Start fresh, ignoring interrupted progress |
 | `--checkpoint-interval` | `200` | Save progress every N messages |
-| `--no-attachments` | `false` | Skip writing attachments to disk |
+| `--no-attachments` | `false` | Do not save attachments as separate files or list them in the archive. The original email, attachments included, is kept, and `export-eml` returns it. Messages are still marked as having attachments. Importing again without this flag does not add attachments to messages already imported, unless an earlier import of that file left unresolved errors. |
 | `--no-default-identity` | `false` | Do not auto-confirm the identifier as this source's "me" identity |
 
 For Google Groups Takeout, pass `--source-type google-groups` to keep Groups
@@ -3163,7 +3163,7 @@ run added.
 | `--full-reconcile` | `false` | Invalidate this root's receipts and reconcile every discovered file |
 | `--max-message-bytes` | `134217728` (128 MiB) | Maximum EMLX file and merged MIME size in bytes, including MIME encoding; explicit values must be 1–9223372036854775806 |
 | `--checkpoint-interval` | `200` | Save progress every N messages |
-| `--no-attachments` | `false` | Skip writing attachments to disk |
+| `--no-attachments` | `false` | Do not save attachments as separate files or list them in the archive. The email is kept with the attachments msgvault finds on this computer, and `export-eml` returns it. Messages are still marked as having attachments. Importing again without this flag adds the attachments Apple Mail has on this computer to messages already imported. |
 | `--no-default-identity` | `false` | Do not auto-confirm the identifier as this source's "me" identity |
 | `--no-build-cache` | `false` | Skip analytics cache refresh after this import |
 
