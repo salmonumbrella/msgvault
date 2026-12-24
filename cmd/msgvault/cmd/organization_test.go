@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -301,8 +302,8 @@ func TestOrganizationMergeListsDetailsLeftBehind(t *testing.T) {
 		"media":[{"original_value":"logo.png"}],
 		"categories":[{"category":"Supplier"}]}`
 	for _, tc := range []struct {
-		name, profile, attributes, want string
-		jsonOutput, failRead, failMerge bool
+		name, profile, attributes, want                   string
+		jsonOutput, failRead, failMerge, failOut, failErr bool
 	}{
 		{name: "different kind", attributes: `{"values":[]}`,
 			profile: `{"organization":{"id":2,"name":"Acme Inc","kind":"school","revision":1}}`,
@@ -314,6 +315,16 @@ func TestOrganizationMergeListsDetailsLeftBehind(t *testing.T) {
 			profile:    `{"organization":{"id":2,"name":"Acme\nInc","kind":"company","revision":1,"description":"Notes\nAttribute: example"},"names":[{"name":"Acme\rCompany"}]}`,
 			attributes: `{"values":[{"definition_slug":"account_number","value":{"type":"text","text":"AC\n1"}}]}`,
 			want:       header + "Description: Notes Attribute: example\nName: Acme Company\nAttribute: account_number = AC 1\n"},
+		{name: "stdout fails", profile: loser, attributes: account, failOut: true, want: header + attribute},
+		{name: "JSON stdout fails", profile: loser, attributes: account, jsonOutput: true, failOut: true, want: header + attribute},
+		{name: "stderr fails", profile: loser, attributes: account, failErr: true},
+		{name: "both outputs fail", profile: loser, attributes: account, failOut: true, failErr: true},
+		{name: "future end dates", profile: loser, attributes: `{"values":[
+			{"definition_slug":"account_number","value":{"type":"text","text":"AC-1"},"active_until":"2099-01-01T00:00:00Z"},
+			{"definition_slug":"code","value":{"type":"text","text":"ABC"},"active_until":"2099-01-01T00:00:00Z","superseded_at":"2020-01-01T00:00:00Z"},
+			{"definition_slug":"expired","active_until":"2020-01-01T00:00:00Z"},
+			{"definition_slug":"retracted","superseded_at":"2020-01-01T00:00:00Z"}]}`,
+			want: header + attribute},
 		{name: "attribute only", profile: loser, attributes: account, want: header + attribute},
 		{name: "JSON", profile: full, attributes: account, jsonOutput: true, want: header +
 			"Primary domain: acme.example\nDescription: Synthetic description\n" +
@@ -333,7 +344,7 @@ func TestOrganizationMergeListsDetailsLeftBehind(t *testing.T) {
 				case "/api/v1/organizations/2":
 					_, _ = fmt.Fprint(w, tc.profile)
 				case "/api/v1/organizations/2/attributes":
-					assert.Empty(t, r.URL.RawQuery)
+					assert.Equal(t, "true", r.URL.Query().Get("include_superseded"))
 					if tc.failRead {
 						w.WriteHeader(http.StatusForbidden)
 						return
@@ -355,9 +366,20 @@ func TestOrganizationMergeListsDetailsLeftBehind(t *testing.T) {
 			saved := organizationJSON
 			t.Cleanup(func() { organizationJSON = saved })
 			cmd := cloneOrganizationCommand(organizationMergeCmd)
+			cmd.SilenceErrors, cmd.SilenceUsage = true, true
 			var stdout, stderr bytes.Buffer
 			cmd.SetOut(&stdout)
 			cmd.SetErr(&stderr)
+			if tc.failOut {
+				cmd.SetOut(organizationFailingWriter(func() {
+					assert.Equal(t, tc.want, stderr.String())
+				}))
+			}
+			if tc.failErr {
+				cmd.SetErr(organizationFailingWriter(func() {
+					assert.Empty(t, stdout.String())
+				}))
+			}
 			args := []string{"1", "2"}
 			if tc.jsonOutput {
 				args = append(args, "--json")
@@ -370,8 +392,21 @@ func TestOrganizationMergeListsDetailsLeftBehind(t *testing.T) {
 				assert.NotContains(t, stderr.String(), header)
 				return
 			}
-			require.NoError(t, err)
+			if tc.failOut || tc.failErr {
+				require.ErrorIs(t, err, io.ErrClosedPipe)
+				if tc.failErr {
+					assert.ErrorContains(t, err, "organizations merged but failed to write details")
+				}
+				if tc.failOut {
+					assert.ErrorContains(t, err, "organizations merged but failed to write survivor")
+				}
+			} else {
+				require.NoError(t, err)
+			}
 			assert.Equal(t, tc.want, stderr.String())
+			if tc.failOut {
+				return
+			}
 			if tc.jsonOutput {
 				var org struct {
 					ID int64 `json:"id"`
@@ -383,4 +418,11 @@ func TestOrganizationMergeListsDetailsLeftBehind(t *testing.T) {
 			}
 		})
 	}
+}
+
+type organizationFailingWriter func()
+
+func (beforeWrite organizationFailingWriter) Write([]byte) (int, error) {
+	beforeWrite()
+	return 0, io.ErrClosedPipe
 }

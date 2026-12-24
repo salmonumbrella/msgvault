@@ -281,7 +281,7 @@ var organizationMergeCmd = &cobra.Command{Use: "merge <survivor-id> <losing-id>"
 	if current.JSON200 == nil || loser.JSON200 == nil {
 		return errors.New("organization response was empty")
 	}
-	attributes, err := listCLIOrganizationAttributes(cmd, client, losing, &generated.ListOrganizationAttributesQuery{})
+	attributes, err := listCLIOrganizationAttributes(cmd, client, losing, &generated.ListOrganizationAttributesQuery{IncludeSuperseded: new(true)})
 	if err != nil {
 		return err
 	}
@@ -292,8 +292,8 @@ var organizationMergeCmd = &cobra.Command{Use: "merge <survivor-id> <losing-id>"
 	if err != nil {
 		return err
 	}
-	if err := writeCLIOrganization(cmd, resp.JSON200); err != nil {
-		return err
+	if resp.JSON200 == nil {
+		return errors.New("organization response was empty")
 	}
 	org := loser.JSON200.Organization
 	var details strings.Builder
@@ -307,16 +307,24 @@ var organizationMergeCmd = &cobra.Command{Use: "merge <survivor-id> <losing-id>"
 		fmt.Fprintf(&details, "Description: %s\n", textutil.SanitizeTerminal(*org.Description))
 	}
 	writeCLIOrganizationRows(&details, loser.JSON200, false)
+	now := time.Now()
 	for _, value := range attributes.Values {
+		if value.SupersededAt != nil || (value.ActiveUntil != nil && !value.ActiveUntil.After(now)) {
+			continue
+		}
 		fmt.Fprintf(&details, "Attribute: %s = %s\n", value.DefinitionSlug, textutil.SanitizeTerminal(formatCLIAttributeValue(value.Value)))
 	}
+	var detailsErr error
 	if details.Len() > 0 {
 		_, err := fmt.Fprintf(cmd.ErrOrStderr(), "Left on organization %d (%s), not copied to organization %d:\n%s", losing, textutil.SanitizeTerminal(org.Name), survivor, details.String())
 		if err != nil {
-			return fmt.Errorf("organizations merged but failed to write details: %w", err)
+			detailsErr = fmt.Errorf("organizations merged but failed to write details: %w", err)
 		}
 	}
-	return nil
+	if err := writeCLIOrganization(cmd, resp.JSON200); err != nil {
+		return errors.Join(detailsErr, fmt.Errorf("organizations merged but failed to write survivor: %w", err))
+	}
+	return detailsErr
 }}
 
 func listCLIOrganizationAttributes(cmd *cobra.Command, client *daemonclient.Client, id int64, query *generated.ListOrganizationAttributesQuery) (*generated.OrganizationAttributesResponse, error) {
@@ -482,8 +490,8 @@ func writeCLIOrganization(cmd *cobra.Command, org *generated.Organization) error
 	if org.RetiredAt != nil {
 		status = "retired"
 	}
-	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Organization: %d\nName: %s\nKind: %s\nPrimary domain: %s\nDescription: %s\nStatus: %s\nRevision: %d\n", org.ID, org.Name, org.Kind, cliString(org.PrimaryDomain), cliString(org.Description), status, org.Revision)
-	return nil
+	_, err := fmt.Fprintf(cmd.OutOrStdout(), "Organization: %d\nName: %s\nKind: %s\nPrimary domain: %s\nDescription: %s\nStatus: %s\nRevision: %d\n", org.ID, org.Name, org.Kind, cliString(org.PrimaryDomain), cliString(org.Description), status, org.Revision)
+	return err
 }
 func writeCLIOrganizationProfile(cmd *cobra.Command, profile *generated.OrganizationProfile) error {
 	if profile == nil {
