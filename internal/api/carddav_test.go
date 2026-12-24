@@ -1799,9 +1799,10 @@ func TestCardDAVBookPublishPolicy(t *testing.T) {
 		policy string
 		status int
 	}{
-		{name: "all", target: true, policy: "all", status: http.StatusOK},
-		{name: "invalid policy", target: true, policy: "unknown", status: http.StatusBadRequest},
-		{name: "non-target", target: false, policy: "all", status: http.StatusBadRequest},
+		{name: "all", target: true, policy: `"all"`, status: http.StatusOK},
+		{name: "invalid policy", target: true, policy: `"unknown"`, status: http.StatusBadRequest},
+		{name: "null policy", target: true, policy: `null`, status: http.StatusBadRequest},
+		{name: "non-target", target: false, policy: `"all"`, status: http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, st, _ := savedCardDAVFixture(t)
@@ -1811,7 +1812,7 @@ func TestCardDAVBookPublishPolicy(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, books, 1)
 			path := fmt.Sprintf("/api/v1/carddav/books/%d", books[0].ID)
-			field := fmt.Sprintf(`"publish_policy":%q`, tc.policy)
+			field := `"publish_policy":` + tc.policy
 			body := fmt.Sprintf(`{"write_target":%t,"subscribed":true,"lookup_source":true,%s}`, tc.target, field)
 			resp := cardDAVRouteResponse(t, svc, http.MethodPatch, path, body)
 			require.Equal(t, tc.status, resp.Code, resp.Body.String())

@@ -302,3 +302,48 @@ func TestPublishPolicySkipsAmbiguousAndGroupCards(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, ids)
 }
+
+func TestPublishPolicyAcceptUnpublishedRemoteDeletion(t *testing.T) {
+	for _, target := range []bool{true, false} {
+		name := "other book"
+		if target {
+			name = "write target"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			svc, remote, book := newPolicyService(t)
+			setPublishPolicy(t, svc, book.ID, "manual")
+			source, other, work := svc, remote, book
+			if !target {
+				source, other, work = policySource(t, svc)
+			}
+			href := work.CanonicalURL + "alice"
+			other.set(href, conflictCard("alice", "Alice"))
+			_, err := source.Sync(ctx, SyncOptions{})
+			require.NoError(t, err)
+			resource, err := svc.store.GetCardDAVResourceContext(ctx, work.ID, href)
+			require.NoError(t, err)
+			require.NotNil(t, resource.PersonID)
+			id := *resource.PersonID
+			addProjectedEmail(t, svc.store, id)
+			require.NoError(t, other.Delete(ctx, href, other.etags[href]))
+			_, err = source.Sync(ctx, SyncOptions{})
+			require.NoError(t, err)
+			conflicts, err := source.ListConflicts(ctx)
+			require.NoError(t, err)
+			require.Len(t, conflicts, 1)
+			require.True(t, conflicts[0].RemoteTombstone)
+			require.NoError(t, source.ResolveConflict(ctx, conflicts[0].ID, ResolutionKeepRemote))
+			setPublishPolicy(t, svc, book.ID, "all")
+			_, err = svc.Sync(ctx, SyncOptions{})
+			require.NoError(t, err)
+			_, err = svc.store.GetPersonContext(ctx, id)
+			require.NoError(t, err)
+			if target {
+				assert.Empty(t, remote.cards)
+			} else {
+				assert.Len(t, remote.cards, 1)
+			}
+		})
+	}
+}

@@ -1625,11 +1625,12 @@ func (s *Server) handleCardDAVBookRoles(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var req CardDAVBookRolesRequest
-	if !decodeCardDAV(w, r, &req) {
+	fields, ok := decodeEntityRequestFields(w, r, &req, "CardDAV")
+	if !ok {
 		return
 	}
-	if req.WriteTarget == nil || req.Subscribed == nil || req.LookupSource == nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "write_target, subscribed, and lookup_source are required")
+	if req.WriteTarget == nil || req.Subscribed == nil || req.LookupSource == nil || string(fields["publish_policy"]) == "null" {
+		writeError(w, http.StatusBadRequest, "bad_request", "write_target, subscribed, and lookup_source are required; publish_policy cannot be null")
 		return
 	}
 	roles := carddav.BookRoles{WriteTarget: *req.WriteTarget, Subscribed: *req.Subscribed, LookupSource: *req.LookupSource}

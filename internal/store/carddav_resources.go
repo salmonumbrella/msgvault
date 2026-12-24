@@ -2192,21 +2192,43 @@ func (s *Store) removeCardDAVResourceWithModeTx(
 	if mode != cardDAVRemovalRemoteDelete || resource.PersonID == nil {
 		return true, nil
 	}
+	if err := s.optOutDeletedCardDAVPersonTx(ctx, tx, *resource.PersonID, bookID, href); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// optOutDeletedCardDAVPersonTx keeps a remote deletion from being undone by
+// automatic publishing. It runs after the deleted card's resource row is gone.
+func (s *Store) optOutDeletedCardDAVPersonTx(
+	ctx context.Context, tx *loggedTx, personID, bookID int64, href string,
+) error {
 	result, err := tx.ExecContext(ctx, `DELETE FROM carddav_publications
-		WHERE person_id = ? AND address_book_id = ? AND href = ?`, *resource.PersonID, bookID, href)
+		WHERE person_id = ? AND address_book_id = ? AND href = ?`, personID, bookID, href)
 	if err != nil {
-		return false, fmt.Errorf("clear publication for deleted CardDAV resource: %w", err)
+		return fmt.Errorf("clear publication for deleted CardDAV resource: %w", err)
 	}
 	deleted, err := result.RowsAffected()
 	if err != nil {
-		return false, err
+		return err
 	}
-	if deleted > 0 {
-		if err := s.clearPersonCardDAVInferenceApprovalTx(ctx, tx, *resource.PersonID); err != nil {
-			return false, err
+	if deleted == 0 {
+		var lastTargetCard bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM carddav_address_books b
+			WHERE b.id = ? AND b.is_write_target AND NOT EXISTS (SELECT 1 FROM carddav_resources
+				WHERE address_book_id = b.id AND person_id = ?))`, bookID, personID).Scan(&lastTargetCard); err != nil {
+			return fmt.Errorf("check deleted CardDAV write-target card: %w", err)
+		}
+		if !lastTargetCard {
+			return nil
 		}
 	}
-	return true, nil
+	// Cleanup may already have removed an untouched imported person.
+	err = s.clearPersonCardDAVInferenceApprovalTx(ctx, tx, personID)
+	if errors.Is(err, ErrPersonNotFound) {
+		return nil
+	}
+	return err
 }
 
 func (s *Store) demoteCardDAVBookResourcesTx(ctx context.Context, tx *loggedTx, bookID int64) error {
