@@ -15,6 +15,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/email"
 )
 
@@ -230,7 +231,7 @@ func TestImportMaildirCompressed(t *testing.T) {
 	require.NoError(t, gz.Close())
 	zw, err := zstd.NewWriter(nil)
 	require.NoError(t, err)
-	defer zw.Close()
+	defer func() { assert.NoError(t, zw.Close()) }()
 	zipped := zw.EncodeAll(raw, nil)
 
 	for name, data := range map[string][]byte{
@@ -246,6 +247,11 @@ func TestImportMaildirCompressed(t *testing.T) {
 	result, err := ImportMaildir(t.Context(), st, root, opts)
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), result.Errors)
+	unresolved, err := st.SummarizeUnresolved(t.Context(), result.SourceID)
+	require.NoError(t, err)
+	assert.Contains(t, unresolved.Groups, store.UnresolvedItemGroup{
+		Cause: store.UnresolvedCauseTooLarge, Count: 1, Examples: []string{filepath.Join(root, "new", "large")},
+	})
 	assert.Equal(t, int64(1), result.MessagesAdded)
 	assert.Equal(t, int64(1), result.MessagesSkipped)
 	var id int64

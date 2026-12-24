@@ -85,7 +85,7 @@ func readMaildirMessage(r *bufio.Reader, maxBytes int64) ([]byte, error) {
 	// Dovecot keeps ordinary Maildir filenames for compressed messages.
 	header, err := r.Peek(4)
 	if err != nil && err != io.EOF {
-		return nil, err
+		return nil, fmt.Errorf("read Maildir message header: %w", err)
 	}
 	switch {
 	case bytes.HasPrefix(header, []byte("\x1f\x8b")):
@@ -94,7 +94,11 @@ func readMaildirMessage(r *bufio.Reader, maxBytes int64) ([]byte, error) {
 			return nil, fmt.Errorf("open gzip message: %w", err)
 		}
 		defer func() { _ = gz.Close() }()
-		return readLimitedMessage(gz, maxBytes)
+		raw, err := readLimitedMessage(gz, maxBytes)
+		if err != nil {
+			return nil, fmt.Errorf("read gzip message: %w", err)
+		}
+		return raw, nil
 	case string(header) == "\x28\xb5\x2f\xfd":
 		zr, err := zstd.NewReader(r, zstd.WithDecoderConcurrency(1),
 			zstd.WithDecoderMaxMemory(uint64(defaultMaxEMLMessageBytes)))
@@ -102,7 +106,11 @@ func readMaildirMessage(r *bufio.Reader, maxBytes int64) ([]byte, error) {
 			return nil, fmt.Errorf("open zstd message: %w", err)
 		}
 		defer zr.Close()
-		return readLimitedMessage(zr, maxBytes)
+		raw, err := readLimitedMessage(zr, maxBytes)
+		if err != nil {
+			return nil, fmt.Errorf("read zstd message: %w", err)
+		}
+		return raw, nil
 	default:
 		return readLimitedMessage(r, maxBytes)
 	}
