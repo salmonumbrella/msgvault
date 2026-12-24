@@ -2963,9 +2963,17 @@ messages:
 msgvault import-ics calendar.ics --identifier personal-calendar
 ```
 
-Pick a stable `--identifier` for each calendar. Each `VEVENT` becomes its own
+Pick a stable `--identifier` for each export. The file can contain consecutive
+`VCALENDAR` blocks. msgvault skips any event it cannot read and reports the
+error, naming the event by its UID, its calendar and event numbers, or both.
+It imports the readable events, prints the skipped count, and exits with a
+nonzero status if it skipped any events. It rejects the entire file if it
+cannot parse it as iCalendar or encounters an unsupported `METHOD`.
+An all-day event that ends on its start date counts as one day.
+
+Each readable `VEVENT` becomes its own
 event keyed by UID and original recurrence identity, keeping its own `VEVENT`
-and the time zone definitions it uses; a single-`VEVENT` file stays
+and the time zone definitions it uses; a file with one calendar and one event stays
 byte-identical. Events missing from a later file stay archived with their
 previous status. Re-importing updates events by letting a higher `SEQUENCE` win,
 breaking equal sequences with `DTSTAMP`, and letting a cancellation win an exact

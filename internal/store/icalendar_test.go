@@ -14,7 +14,8 @@ import (
 
 func importICalendarForTest(t *testing.T, st *Store, sourceID int64, raw []byte) (ICalendarImportSummary, error) {
 	t.Helper()
-	prepared, err := PrepareICalendar(raw)
+	prepared, skipped, err := PrepareICalendar(raw)
+	require.Empty(t, skipped)
 	if err != nil {
 		return ICalendarImportSummary{}, err
 	}
@@ -425,14 +426,21 @@ func TestICalendarOversizedRevisionPreservesEvent(t *testing.T) {
 	initial := calendarDocument("REQUEST", "DTSTART:20270302T120000Z\r\nDURATION:PT1H\r\nSUMMARY:Original")
 	_, err := importICalendarForTest(t, st, source, initial)
 	requirements.NoError(err)
-	revision := calendarDocument("REQUEST", "SEQUENCE:1\r\nDTSTART:20270302T120000Z\r\nDURATION:PT1H\r\nSUMMARY:Updated\r\nDESCRIPTION:"+strings.Repeat("x", maxMeetingRawBytes))
-	_, err = importICalendarForTest(t, st, source, revision)
-	requirements.ErrorIs(err, errMeetingRawTooLarge)
+	revision := calendarDocument("REQUEST", "SEQUENCE:1\r\nDTSTAMP:20270301T120000Z\r\nDTSTART:20270302T120000Z\r\nDURATION:PT1H\r\nSUMMARY:Updated\r\nDESCRIPTION:"+strings.Repeat("x", maxMeetingRawBytes)+
+		"\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:sibling@example.com\r\nDTSTAMP:20270301T120000Z\r\nDTSTART:20270302T140000Z\r\nDURATION:PT1H\r\nSUMMARY:Sibling")
+	prepared, skipped, err := PrepareICalendar(revision)
+	requirements.NoError(err)
+	requirements.Len(skipped, 1)
+	requirements.ErrorIs(skipped[0], errMeetingRawTooLarge)
+	requirements.ErrorContains(skipped[0], "family@example.com")
+	_, err = st.PersistICalendarContext(t.Context(), source, prepared)
+	requirements.NoError(err)
 	from := time.Date(2027, 3, 2, 0, 0, 0, 0, time.UTC)
 	page, err := st.ListCalendarOccurrencesContext(t.Context(), from, from.AddDate(0, 0, 1))
 	requirements.NoError(err)
-	requirements.Len(page.Occurrences, 1)
+	requirements.Len(page.Occurrences, 2)
 	assertions.Equal("Original", page.Occurrences[0].Subject)
+	assertions.Equal("Sibling", page.Occurrences[1].Subject)
 	assertions.Empty(page.Unexpandable)
 }
 
@@ -502,15 +510,21 @@ func TestICalendarAttendeeEmailSearch(t *testing.T) {
 	assert.EqualValues(t, 1, total)
 }
 
-func TestICalendarRejectsInvalidZoneAtomically(t *testing.T) {
+func TestICalendarSkipsInvalidZone(t *testing.T) {
 	st := newRFC822IDBackfillBackendStore(t)
 	source := icsSource(t, st)
 	raw := []byte("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\nBEGIN:VTIMEZONE\r\nTZID:Custom/Test\r\nBEGIN:STANDARD\r\nDTSTART:20270101T000000\r\nTZOFFSETFROM:-0500\r\nTZOFFSETTO:-0500\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:sibling@example.com\r\nDTSTAMP:20260701T120000Z\r\nDTSTART:20270706T090000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:old@example.com\r\nDTSTAMP:20260701T120000Z\r\nDTSTART;TZID=Custom/Test:20260706T090000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
-	_, err := importICalendarForTest(t, st, source, raw)
+	_, err := PrepareCalendarResource(raw, "")
 	require.ErrorContains(t, err, "Custom/Test")
-	var count int
-	require.NoError(t, st.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM messages WHERE source_id=?`, source).Scan(&count))
-	require.Zero(t, count)
+	prepared, skipped, err := PrepareICalendar(raw)
+	require.NoError(t, err)
+	require.Len(t, skipped, 1)
+	require.ErrorContains(t, skipped[0], "Custom/Test")
+	_, err = st.PersistICalendarContext(t.Context(), source, prepared)
+	require.NoError(t, err)
+	ids := emailEvents(t, st, source)
+	require.Len(t, ids, 1)
+	assert.Equal(t, "sibling@example.com", calendarRows(t, st, ids[0])[0].Event.ICalUID)
 }
 
 func TestICalendarNominalDurationUnexpandable(t *testing.T) {

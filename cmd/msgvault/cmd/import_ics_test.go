@@ -67,8 +67,33 @@ func TestImportICSCommandImportsFile(t *testing.T) {
 	oversized := filepath.Join(t.TempDir(), "oversized.ics")
 	large := "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:large@example.com\r\nDTSTART:20270302T120000Z\r\nDESCRIPTION:" + strings.Repeat("x", 64<<20) + "\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
 	requirements.NoError(os.WriteFile(oversized, []byte(large), 0600))
-	_, err = importer.ImportICS(t.Context(), st, oversized, "oversized-export")
-	requirements.Error(err)
+	result, err := importer.ImportICS(t.Context(), st, oversized, "oversized-export")
+	requirements.NoError(err)
+	requirements.Len(result.Skipped, 1)
+	requirements.ErrorContains(result.Skipped[0], "large@example.com")
 	_, err = st.GetSourceByTypeAndIdentifier(t.Context(), "ics", "oversized-export")
 	requirements.ErrorIs(err, store.ErrSourceNotFound)
+}
+
+func TestImportICSCommandSkipsUnreadableEvents(t *testing.T) {
+	t.Setenv(daemonCLISubprocessEnv, strconv.Itoa(os.Getppid()))
+	ctx := withStoreResolverConfig(t, lifecycleTestConfig(t.TempDir()))
+	path := filepath.Join(t.TempDir(), "mixed.ics")
+	raw := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\n" +
+		"BEGIN:VEVENT\r\nUID:title@example.com\r\nDTSTAMP:20270301T120000Z\r\nDTSTART:20270302T120000Z\r\nSUMMARY:Bad\\: title\r\nEND:VEVENT\r\n" +
+		"BEGIN:VEVENT\r\nUID:zone@example.com\r\nDTSTAMP:20270301T120000Z\r\nDTSTART;TZID=Customized Time Zone:20270302T090000\r\nEND:VEVENT\r\n" +
+		"BEGIN:VEVENT\r\nUID:good@example.com\r\nDTSTAMP:20270301T120000Z\r\nDTSTART:20270302T120000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+	require.NoError(t, os.WriteFile(path, []byte(raw), 0600))
+	cmd := newImportICSCommand()
+	var out, diagnostics bytes.Buffer
+	cmd.SetContext(ctx)
+	cmd.SetOut(&out)
+	cmd.SetErr(&diagnostics)
+	cmd.SetArgs([]string{path, "--identifier", "mixed"})
+	require.ErrorContains(t, cmd.Execute(), "2 events were not imported")
+	assert.Contains(t, out.String(), "Events: 1 updated, 0 not updated, 2 skipped")
+	assert.Contains(t, diagnostics.String(), "title@example.com")
+	assert.Contains(t, diagnostics.String(), "invalid escape sequence")
+	assert.Contains(t, diagnostics.String(), "zone@example.com")
+	assert.Contains(t, diagnostics.String(), "unknown time zone")
 }

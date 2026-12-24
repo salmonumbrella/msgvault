@@ -76,7 +76,7 @@ func DecodeICS(raw, metadata []byte, calendarZone string) (Event, bool, error) {
 		return Event{}, false, nil
 	}
 	// A MIME-only cancellation can omit both METHOD and DTSTART in retained raw.
-	components, err := parseICS(raw, "", calendarZone, meta.Status == "cancelled")
+	components, err := parseICS(raw, "", calendarZone, icsParseOptions{retainedCancellation: meta.Status == "cancelled", allowSameDay: true})
 	if err != nil {
 		return Event{}, false, err
 	}
@@ -119,10 +119,70 @@ func encodeICSEvent(cal *ical.Calendar, zones []*ical.Component, event *ical.Com
 // byte for byte; each event of a larger file keeps its own VEVENT and the
 // shared calendar lines. An unsupported zone rejects the calendar.
 func ParseICS(raw []byte, method, calendarZone string) ([]ICSComponent, error) {
-	return parseICS(raw, method, calendarZone, false)
+	return parseICS(raw, method, calendarZone, icsParseOptions{})
 }
 
-func parseICS(raw []byte, method, calendarZone string, retainedCancellation bool) (out []ICSComponent, err error) {
+// ParseICSFile reads consecutive calendars and reports unreadable events separately.
+func ParseICSFile(raw []byte) ([]ICSComponent, []error, error) {
+	var events []ICSComponent
+	var skipped []error
+	hasEvents := false
+	for i, data := range splitICSCalendars(raw) {
+		components, err := parseICS(data, "", "", icsParseOptions{
+			allowSameDay: true,
+			skip: func(err error) {
+				skipped = append(skipped, fmt.Errorf("calendar %d %w", i+1, err))
+			},
+		})
+		if errors.Is(err, ErrNoEvent) {
+			continue
+		}
+		if err != nil {
+			return nil, skipped, fmt.Errorf("calendar %d: %w", i+1, err)
+		}
+		hasEvents = true
+		events = append(events, components...)
+	}
+	if !hasEvents {
+		return nil, nil, ErrNoEvent
+	}
+	return events, skipped, nil
+}
+
+// Split only at an unfolded END line. Keep trailing blank lines with the
+// final calendar so a single calendar retains its original bytes.
+func splitICSCalendars(raw []byte) [][]byte {
+	var calendars [][]byte
+	start, end := 0, 0
+	var logical []byte
+	for line := range bytes.Lines(raw) {
+		end += len(line)
+		if line[0] == ' ' || line[0] == '\t' {
+			line = line[1:]
+		} else {
+			logical = logical[:0]
+		}
+		logical = append(logical, bytes.TrimRight(line, "\r\n")...)
+		if !bytes.EqualFold(logical, []byte("END:VCALENDAR")) {
+			continue
+		}
+		tail := raw[end:]
+		if len(bytes.TrimSpace(tail)) == 0 || tail[0] == ' ' || tail[0] == '\t' {
+			continue
+		}
+		calendars = append(calendars, raw[start:end])
+		start = end
+	}
+	return append(calendars, raw[start:])
+}
+
+type icsParseOptions struct {
+	skip                 func(error)
+	allowSameDay         bool
+	retainedCancellation bool
+}
+
+func parseICS(raw []byte, method, calendarZone string, opts icsParseOptions) (out []ICSComponent, err error) {
 	defer func() {
 		if recover() != nil {
 			out = nil
@@ -169,23 +229,27 @@ func parseICS(raw []byte, method, calendarZone string, retainedCancellation bool
 	}
 	for index, event := range events {
 		comp := event.Component
+		retained := raw
 		loc, err := LoadZone(calendarZone)
 		if err != nil {
-			return nil, fmt.Errorf("calendar time zone: %w", err)
-		}
-		retained := raw
-		if len(events) > 1 {
+			err = fmt.Errorf("calendar time zone: %w", err)
+		} else if len(events) > 1 {
 			retained, err = encodeICSEvent(cal, icsEventZoneComponents(zoneComponents, comp, calendarZone), comp, calendarZone)
-			if err != nil {
-				return nil, fmt.Errorf("retain VEVENT %d: %w", index+1, err)
-			}
 		}
-		if err := normalizeICSParams(comp.Props); err != nil {
-			return nil, fmt.Errorf("VEVENT %d: %w", index+1, err)
+		var result ICSComponent
+		if err == nil {
+			result, err = parseICSEvent(comp, method, loc, opts)
 		}
-		result, err := parseICSEvent(comp, method, loc, retainedCancellation)
 		if err != nil {
-			return nil, fmt.Errorf("VEVENT %d: %w", index+1, err)
+			if opts.skip == nil {
+				return nil, fmt.Errorf("VEVENT %d: %w", index+1, err)
+			}
+			name := fmt.Sprintf("VEVENT %d", index+1)
+			if uid := comp.Props.Get("UID"); uid != nil {
+				name += fmt.Sprintf(" (UID %q)", uid.Value)
+			}
+			opts.skip(fmt.Errorf("%s: %w", name, err))
+			continue
 		}
 		result.Raw = bytes.Clone(retained)
 		out = append(out, result)
@@ -325,7 +389,10 @@ func icsDuration(value string) (int, time.Duration, error) {
 	return int(days), time.Duration(secs) * time.Second, nil
 }
 
-func parseICSEvent(comp *ical.Component, method string, loc *time.Location, retainedCancellation bool) (ICSComponent, error) {
+func parseICSEvent(comp *ical.Component, method string, loc *time.Location, opts icsParseOptions) (ICSComponent, error) {
+	if err := normalizeICSParams(comp.Props); err != nil {
+		return ICSComponent{}, err
+	}
 	p := comp.Props
 	c := ICSComponent{OrganizerEmail: icsEmail(p.Get("ORGANIZER"))}
 	for name, target := range map[string]*string{"UID": &c.UID, "SUMMARY": &c.Summary, "DESCRIPTION": &c.Description, "LOCATION": &c.Location} {
@@ -361,7 +428,7 @@ func parseICSEvent(comp *ical.Component, method string, loc *time.Location, reta
 	if err != nil {
 		return ICSComponent{}, fmt.Errorf("DTSTART: %w", err)
 	}
-	if start.IsZero() && e.Status != "cancelled" && !retainedCancellation {
+	if start.IsZero() && e.Status != "cancelled" && !opts.retainedCancellation {
 		return ICSComponent{}, errors.New("active event requires DTSTART")
 	}
 	end, endAllDay, err := icsTime(p.Get("DTEND"), loc)
@@ -389,7 +456,7 @@ func parseICSEvent(comp *ical.Component, method string, loc *time.Location, reta
 		if allDay {
 			e.AllDay = true
 			e.StartDate = start.Format(time.DateOnly)
-			if end.IsZero() {
+			if end.IsZero() || (opts.allowSameDay && end.Equal(start)) {
 				end = start.AddDate(0, 0, days)
 			}
 			e.EndDate = end.Format(time.DateOnly)

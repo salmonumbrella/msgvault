@@ -109,8 +109,24 @@ func (s *Store) SupersedeICalendarEditContext(ctx context.Context, sourceID int6
 }
 
 // PrepareICalendar parses a calendar and checks retained event sizes.
-func PrepareICalendar(raw []byte) ([]PreparedICS, error) {
-	return prepareICalendar(raw, "", false)
+func PrepareICalendar(raw []byte) ([]PreparedICS, []error, error) {
+	components, skipped, err := calevent.ParseICSFile(raw)
+	if err != nil {
+		return nil, nil, &icsInterpretationError{err}
+	}
+	items, err := prepareICSComponents(skipOversizedICS(components, &skipped), false)
+	return items, skipped, err
+}
+
+// skipOversizedICS moves events too large to read back into skipped.
+func skipOversizedICS(components []calevent.ICSComponent, skipped *[]error) []calevent.ICSComponent {
+	return slices.DeleteFunc(components, func(c calevent.ICSComponent) bool {
+		if len(c.Raw) <= maxMeetingRawBytes {
+			return false
+		}
+		*skipped = append(*skipped, fmt.Errorf("VEVENT (UID %q): %w", c.UID, errMeetingRawTooLarge))
+		return true
+	})
 }
 
 // PersistICalendarContext imports prepared events atomically under the same
@@ -162,6 +178,10 @@ func prepareICalendarIn(raw []byte, method, calendarZone string, fromEmail bool)
 	if err != nil {
 		return nil, err
 	}
+	return prepareICSComponents(components, fromEmail)
+}
+
+func prepareICSComponents(components []calevent.ICSComponent, fromEmail bool) ([]PreparedICS, error) {
 	out := make([]PreparedICS, 0, len(components))
 	for _, c := range components {
 		if len(c.Raw) > maxMeetingRawBytes {
