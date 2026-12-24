@@ -244,6 +244,15 @@ func TestParse_InvalidMultipartContentTypeWithBoundaryRemainsFatal(t *testing.T)
 	require.ErrorContains(t, err, "expected slash after first token")
 }
 
+func TestParseWithRecovery_LeadingUTF8BOM(t *testing.T) {
+	raw := []byte("\ufeffFrom: sender@example.test\r\nContent-Type: multipart mixed; boundary=outer\r\n\r\n")
+	msg, err := ParseWithRecovery(raw, "")
+	require.ErrorContains(t, err, "expected slash after first token")
+	require.NotNil(t, msg)
+	require.Len(t, msg.From, 1)
+	assert.Equal(t, "sender@example.test", msg.From[0].Email)
+}
+
 func TestParseWithRecovery_FatalMultipartSalvagesHeaders(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

@@ -742,13 +742,26 @@ func TestImportEMLDirLeadingUTF8BOM(t *testing.T) {
 	raw := []byte("\ufeffFrom: Alice <alice@example.com>\r\nSubject: One\r\n\r\nBody\r\n")
 	require.NoError(t, os.WriteFile(filepath.Join(root, "one.eml"), raw, 0o600))
 
-	_, err := ImportEMLDir(t.Context(), st, root, EMLImportOptions{Identifier: "me@example.com", NoResume: true})
-	require.NoError(t, err)
+	opts := EMLImportOptions{Identifier: "me@example.com", NoResume: true}
+	for _, added := range []int64{1, 0} {
+		summary, err := ImportEMLDir(t.Context(), st, root, opts)
+		require.NoError(t, err)
+		assert.Equal(t, added, summary.MessagesAdded)
+		id := checkMarkedMessage(t, st, raw)
+		assert.Equal(t, fmt.Sprintf("eml-%x", sha256.Sum256(raw)), id)
+	}
+}
 
+func checkMarkedMessage(t *testing.T, st *store.Store, raw []byte) string {
+	t.Helper()
+	var messageID int64
 	var id, sender string
 	require.NoError(t, st.DB().QueryRowContext(t.Context(), `
-		SELECT m.source_message_id, p.display_name
-		FROM messages m JOIN participants p ON p.id = m.sender_id`).Scan(&id, &sender))
+		SELECT m.id, m.source_message_id, p.display_name
+		FROM messages m JOIN participants p ON p.id = m.sender_id`).Scan(&messageID, &id, &sender))
 	assert.Equal(t, "Alice", sender)
-	assert.Equal(t, fmt.Sprintf("eml-%x", sha256.Sum256(raw)), id)
+	storedRaw, err := st.GetMessageRaw(messageID)
+	require.NoError(t, err)
+	assert.Equal(t, raw, storedRaw)
+	return id
 }

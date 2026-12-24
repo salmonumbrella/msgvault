@@ -102,7 +102,7 @@ type Attachment struct {
 // NUL becomes U+FFFD in display/search text. Identity evidence, original bytes
 // and attachment contents are unchanged; new writes use OmitNULIdentities.
 func Parse(raw []byte) (*Message, error) {
-	return parse(raw, nil)
+	return parse(bytes.TrimPrefix(raw, []byte("\ufeff")), nil)
 }
 
 func parse(raw []byte, inspect func(*enmime.Part)) (*Message, error) {
@@ -182,7 +182,7 @@ func parse(raw []byte, inspect func(*enmime.Part)) (*Message, error) {
 // malformed MIME structure prevents full envelope parsing. A narrowly recognized
 // legacy CSV framing defect is retried on a copy before falling back to headers.
 func ParseWithRecovery(raw []byte, fallbackSubject string) (*Message, error) {
-	return parseWithRecovery(raw, fallbackSubject, nil)
+	return parseWithRecovery(bytes.TrimPrefix(raw, []byte("\ufeff")), fallbackSubject, nil)
 }
 
 func parseWithRecovery(raw []byte, fallbackSubject string, inspect func(*enmime.Part)) (*Message, error) {

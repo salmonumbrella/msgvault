@@ -1,7 +1,6 @@
 package importer
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -452,8 +451,6 @@ func (d *directorySaver) save(ctx context.Context, filename string, raw []byte, 
 			return outcome, nil, err
 		}
 	}
-	// Keep the original file hash for compatibility with earlier imports.
-	raw = bytes.TrimPrefix(raw, []byte("\ufeff"))
 	if repair {
 		fileErr = repairSavedMessage(ctx, d.st, d.sourceID, d.opts.AttachmentsDir, messageID, raw, d.log, d.opts.RemoteImages)
 		if fileErr == nil {
