@@ -7110,18 +7110,22 @@ loses the quoted text. Backups made before the removal still contain it.
 
 Stage active messages as a pending deletion batch using either Gmail-like search
 criteria or a comma-separated list of internal message IDs. Query mode runs the
-daemon's search and preflight checks before staging, while ID mode sends
+daemon's search and eligibility checks before staging, while ID mode sends
 `message_ids` directly to the daemon. Staging never deletes messages from a
 provider.
 
 In query mode, staging refuses to run while the daemon is verifying or
-rebuilding its full-text search index, or while the analytical cache is
-unavailable, because an incomplete index could silently miss matching messages;
-both resolve in the background, and you can retry once they finish. Like deletion staging
-in the TUI and Web UI, query mode also resolves against the committed analytical
-snapshot, so messages synced after the last cache build do not appear until the
-daemon refreshes the cache (which happens automatically after each sync). Run
-the command again after the refresh to stage newly synced matches.
+rebuilding its full-text search index, because an incomplete index could
+silently miss matching messages. Retry once the background work finishes. Query
+mode also refuses `include:cold`.
+
+On PostgreSQL archives, and on SQLite archives with `engine = "sql"` under
+[`[analytics]`](configuration.md#analytics), query mode finds messages as
+soon as they are archived. Other SQLite archives use the analytical cache:
+staging refuses to run while the cache is unavailable, and messages synced after
+the last cache build do not appear until the daemon refreshes the cache (by
+default, automatically after each sync). Run the command again after the refresh
+to stage newly synced matches.
 
 ```bash
 msgvault stage-delete <query>

@@ -4,11 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/daemonclient"
+	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/search"
 	apiclient "go.kenn.io/msgvault/pkg/client"
 	"go.kenn.io/msgvault/pkg/client/generated"
@@ -29,7 +32,8 @@ source supports deleting, such as chats, meetings, and mail from IMAP or file im
 reported and skipped rather than rejecting the whole search. Use --dry-run to
 see the same staged subset and counts without creating a batch.
 Alternatively, pass a comma-separated --ids list to stage explicit internal
-message IDs; this form bypasses search and analytical-cache readiness.
+message IDs; this form bypasses search. PostgreSQL and SQLite with the SQL
+analytics engine can stage search results without an analytical cache.
 Review a created batch with show-deletion before running delete-staged.`,
 		Args: cobra.ArbitraryArgs,
 		RunE: runStageDelete,
@@ -88,14 +92,19 @@ func runStageDeleteFromQuery(cmd *cobra.Command, queryText string) error {
 	if err != nil {
 		return fmt.Errorf("check search index readiness: %w", err)
 	}
-	switch indexProbe.IndexState {
-	case "building":
-		return errors.New("the full-text search index is being rebuilt in the background, " +
-			"so staging from search criteria could miss matching messages; " +
-			"retry when the rebuild finishes")
-	case "checking":
-		return errors.New("full-text search index completeness is still being verified, " +
-			"so staging from search criteria could miss matching messages; retry shortly")
+	if err := checkStageDeleteIndex(indexProbe.IndexState); err != nil {
+		return err
+	}
+
+	health, err := store.Health(cmd.Context())
+	if err != nil {
+		return fmt.Errorf("check analytics engine: %w", err)
+	}
+	if health != nil && health.AnalyticsEngine != nil {
+		switch *health.AnalyticsEngine {
+		case api.AnalyticsModeSQL, api.AnalyticsModePostgres:
+			return stageDeleteSearchIDs(cmd, store, queryText, sourceID, parsed.IncludeCold)
+		}
 	}
 
 	searchMode := generated.ExploreHTTPRequestSearchModeFullText
@@ -152,47 +161,82 @@ func runStageDeleteFromQuery(cmd *cobra.Command, queryText string) error {
 	}
 
 	reviewed := preflightResp.JSON200
-	if reviewed.DeletableCount < reviewed.Count {
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(),
-			"Preflight: %d matching item(s); %d message(s) can be staged; %d item(s) will be skipped.\n",
-			reviewed.Count, reviewed.DeletableCount, reviewed.Count-reviewed.DeletableCount); err != nil {
-			return fmt.Errorf("write preflight summary: %w", err)
-		}
+	if err := writeStageDeletePreflight(cmd.OutOrStdout(), reviewed.Count, reviewed.DeletableCount); err != nil {
+		return err
 	}
 
 	description := "staged from CLI search"
 	operationToken := preflightResp.JSON200.OperationToken
-	stageResp, err := daemonclient.APIResponseWithStatuses(store, []int{200, 201}, func(client *apiclient.Client) (*generated.StageDeletionResp, error) {
-		return client.StageDeletionWithResponse(cmd.Context(), &generated.StageDeletionRequestOptions{
-			Body: &generated.StageDeletionBody{
-				Description:    &description,
-				DryRun:         &stageDeleteDryRun,
-				OperationToken: &operationToken,
-				Selection:      &selection,
-			},
-		})
+	return submitStageDelete(cmd, store, &generated.StageDeletionBody{
+		Description: &description, DryRun: &stageDeleteDryRun, OperationToken: &operationToken, Selection: &selection,
+	}, false)
+}
+
+func checkStageDeleteIndex(state string) error {
+	switch state {
+	case "building":
+		return errors.New("the full-text search index is being rebuilt in the background, " +
+			"so staging from search criteria could miss matching messages; " +
+			"retry when the rebuild finishes")
+	case "":
+		return nil
+	default:
+		return errors.New("full-text search index completeness is still being verified, " +
+			"so staging from search criteria could miss matching messages; retry shortly")
+	}
+}
+
+func writeStageDeletePreflight(w io.Writer, matched, deletable int64) error {
+	if deletable < matched {
+		if _, err := fmt.Fprintf(w,
+			"Preflight: %d matching item(s); %d message(s) can be staged; %d item(s) will be skipped.\n",
+			matched, deletable, matched-deletable); err != nil {
+			return fmt.Errorf("write preflight summary: %w", err)
+		}
+	}
+
+	return nil
+}
+
+// SQL-only daemons have no Explore snapshot. Select in one query so
+// concurrent changes cannot shift matches across page boundaries.
+func stageDeleteSearchIDs(cmd *cobra.Command, store *daemonclient.Client, queryText string, sourceID int64, includeCold bool) error {
+	if includeCold {
+		return usageErr(cmd, errors.New("include:cold is for lexical search only; remove it before selecting deletion targets"))
+	}
+	const limit = query.MaxDeletionTargetSearchResults - 1
+	page, err := store.GetCLISearch(cmd.Context(), daemonclient.CLISearchRequest{
+		Query: queryText, SourceID: sourceID, Limit: limit,
 	})
 	if err != nil {
-		return stageDeleteDaemonErr("stage deletion", err)
+		// An unknown source is an empty selection in Explore.
+		if apiErr, ok := errors.AsType[*daemonclient.APIError](err); sourceID != 0 && ok && apiErr.Code == "invalid_scope" {
+			return stageDeleteNoMatches()
+		}
+		return fmt.Errorf("search: %w", err)
 	}
-	if stageResp == nil {
-		return errors.New("stage deletion returned no response")
+	if page.HasMore {
+		return fmt.Errorf("the search matches more than %s items, the most stage-delete handles in one run; split it by date with before: and after: and run each part", formatCount(limit))
 	}
+	if len(page.Results) == 0 {
+		return stageDeleteNoMatches()
+	}
+	ids := make([]int64, len(page.Results))
+	for i, msg := range page.Results {
+		ids[i] = msg.ID
+	}
+	description := "staged from CLI search"
+	return submitStageDelete(cmd, store, &generated.StageDeletionBody{
+		Description: &description, DryRun: &stageDeleteDryRun, MessageIds: ids,
+	}, true)
+}
 
-	var result *generated.StageDeletionResponse
-	switch {
-	case stageResp.JSON200 != nil:
-		result = stageResp.JSON200
-	case stageResp.JSON201 != nil:
-		result = stageResp.JSON201
-	default:
-		return errors.New("stage deletion returned no response body")
-	}
-	if result == nil {
-		return errors.New("stage deletion returned no response body")
-	}
-
-	return writeStageDeleteOutcome(cmd.OutOrStdout(), result)
+func stageDeleteNoMatches() error {
+	return stageDeleteDaemonErr("stage deletion", &daemonclient.APIError{
+		Status:  http.StatusBadRequest,
+		Code:    "no_messages_matched",
+		Message: api.DeletionNoMatchesMessage,
+	})
 }
 
 func runStageDeleteFromIDs(cmd *cobra.Command) error {
@@ -212,17 +256,29 @@ func runStageDeleteFromIDs(cmd *cobra.Command) error {
 	defer func() { _ = store.Close() }()
 
 	description := "staged from CLI message IDs"
+	return submitStageDelete(cmd, store, &generated.StageDeletionBody{
+		Description: &description, DryRun: &stageDeleteDryRun, MessageIds: messageIDs,
+	}, false)
+}
+
+func submitStageDelete(cmd *cobra.Command, store *daemonclient.Client, body *generated.StageDeletionBody, searchIDs bool) error {
 	stageResp, err := daemonclient.APIResponseWithStatuses(store, []int{200, 201}, func(client *apiclient.Client) (*generated.StageDeletionResp, error) {
 		return client.StageDeletionWithResponse(cmd.Context(), &generated.StageDeletionRequestOptions{
-			Body: &generated.StageDeletionBody{
-				Description: &description,
-				DryRun:      &stageDeleteDryRun,
-				MessageIds:  messageIDs,
-			},
+			Body: body,
 		})
 	})
 	if err != nil {
-		return stageDeleteMessageIDsDaemonErr(err)
+		if body.Selection == nil && !searchIDs {
+			return stageDeleteMessageIDsDaemonErr(err)
+		}
+		var apiErr *daemonclient.APIError
+		if searchIDs && errors.As(err, &apiErr) && apiErr.APIErrorCode() == "no_messages_matched" {
+			if err := writeStageDeletePreflight(cmd.OutOrStdout(), int64(len(body.MessageIds)), 0); err != nil {
+				return err
+			}
+			return stageDeleteNotDeletable("stage deletion", api.DeletionNothingDeletableMessage)
+		}
+		return stageDeleteDaemonErr("stage deletion", err)
 	}
 	if stageResp == nil {
 		return errors.New("stage deletion returned no response")
@@ -241,6 +297,11 @@ func runStageDeleteFromIDs(cmd *cobra.Command) error {
 		return errors.New("stage deletion returned no response body")
 	}
 
+	if searchIDs && result.MatchedCount != nil {
+		if err := writeStageDeletePreflight(cmd.OutOrStdout(), *result.MatchedCount, result.MessageCount); err != nil {
+			return err
+		}
+	}
 	return writeStageDeleteOutcome(cmd.OutOrStdout(), result)
 }
 
@@ -333,15 +394,19 @@ func stageDeleteDaemonErr(op string, err error) error {
 		return fmt.Errorf("%s: %s; retry shortly if the analytical cache is still building, "+
 			"or run 'msgvault build-cache' and rerun stage-delete", op, apiErr.Message)
 	case "selection_not_deletable":
-		return fmt.Errorf("%s: %s; nothing the search matched can be deleted from its "+
-			"source. Deletion currently covers Gmail and Microsoft Graph mail only, so widen or retarget the "+
-			"search, for example with --source-id <source-id>",
-			op, apiErr.Message)
+		return stageDeleteNotDeletable(op, apiErr.Message)
 	case "multi_account_selection":
 		return fmt.Errorf("%s: %s; rerun stage-delete once per source with --source-id",
 			op, apiErr.Message)
 	}
 	return fmt.Errorf("%s: %w", op, err)
+}
+
+func stageDeleteNotDeletable(op, message string) error {
+	return fmt.Errorf("%s: %s; nothing the search matched can be deleted from its "+
+		"source. Deletion currently covers Gmail and Microsoft Graph mail only, so widen or retarget the "+
+		"search, for example with --source-id <source-id>",
+		op, message)
 }
 
 func init() {
