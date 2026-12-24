@@ -634,8 +634,9 @@ update its imported values while preserving values added in msgvault or
 imported from other books.
 
 After a failed edit or removal, the next sync checks the card in the address
-book. If the card is unchanged, msgvault retries the removal or sends the
-latest version of the contact, including edits made since the failure.
+book. If its version tag (ETag) still matches the one used for the failed
+write, msgvault retries the removal or sends the latest version of the
+contact, including edits made since the failure.
 
 If both msgvault and the address book changed the same card, or if a remote
 edit would overwrite another owner's value, msgvault records a conflict for

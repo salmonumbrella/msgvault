@@ -28,7 +28,8 @@ type memoryRemote struct {
 	writeHref string
 	writeErr  error
 	// failed counts the writes that writeErr failed.
-	failed int
+	failed     int
+	beforePull func()
 }
 
 func newMemoryRemote() *memoryRemote {
@@ -46,6 +47,9 @@ func (m *memoryRemote) Discover(context.Context, string) (Discovery, error) { re
 func (m *memoryRemote) Pull(
 	_ context.Context, _ store.CardDAVAddressBook, _ string, _ *Budget,
 ) (store.CardDAVSyncPlan, error) {
+	if m.beforePull != nil {
+		m.beforePull()
+	}
 	plan := store.CardDAVSyncPlan{ReplaceAll: true, NextSyncToken: strconv.Itoa(m.version)}
 	for href, body := range m.cards {
 		resource, err := parseRemoteResource(href, m.etags[href], body)
@@ -250,6 +254,54 @@ func TestTokenFailureStopsThePublicationSweep(t *testing.T) {
 	require.Equal(1, remote.failed)
 }
 
+func publishMemoryPerson(t *testing.T, service *Service, uid string) int64 {
+	t.Helper()
+	var id int64
+	st := service.store
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind(`INSERT INTO persons (vcard_uid, display_name)
+		VALUES (?, ?) RETURNING id`), uid, uid).Scan(&id))
+	require.NoError(t, service.PublishPerson(t.Context(), id))
+	return id
+}
+
+func TestPendingDeleteConflictsWithEditDuringPull(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st, book, remote := newMemoryBook(t)
+	service := NewRemoteService(st, remote)
+	id := publishMemoryPerson(t, service, "alice")
+	_, err := service.Sync(ctx, SyncOptions{})
+	require.NoError(t, err)
+	remote.writeErr = &StatusError{StatusCode: http.StatusInternalServerError}
+	require.ErrorIs(t, service.UnpublishPerson(ctx, id), remote.writeErr)
+	remote.writeErr = nil
+	href := book.CanonicalURL + "alice"
+	edited := conflictCardWithEmail("alice", "alice", "elsewhere@example.test")
+	remote.beforePull = func() { remote.set(href, edited) }
+	_, err = service.Sync(ctx, SyncOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, edited, remote.cards[href])
+	conflicts, err := service.ListConflicts(ctx)
+	require.NoError(t, err)
+	assert.Len(t, conflicts, 1)
+}
+
+func TestUnpublishAfterRepeatedUpdateFailure(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st, book, remote := newMemoryBook(t)
+	service := NewRemoteService(st, remote)
+	id := publishMemoryPerson(t, service, "alice")
+	addProjectedEmail(t, st, id)
+	remote.writeErr = &StatusError{StatusCode: http.StatusInternalServerError}
+	require.ErrorIs(t, service.PublishPerson(ctx, id), remote.writeErr)
+	_, err := service.Sync(ctx, SyncOptions{})
+	require.ErrorIs(t, err, remote.writeErr)
+	remote.writeErr = nil
+	require.NoError(t, service.UnpublishPerson(ctx, id))
+	assert.NotContains(t, remote.cards, book.CanonicalURL+"alice")
+}
+
 func TestSyncRetriesFailedUpdatesOnUnchangedCards(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -258,15 +310,8 @@ func TestSyncRetriesFailedUpdatesOnUnchangedCards(t *testing.T) {
 	service := NewRemoteService(st, remote)
 	remote.set(book.CanonicalURL+"carol", conflictCard("carol", "Carol"))
 	for _, uid := range []string{"alice", "bob"} {
-		var id int64
-		require.NoError(st.DB().QueryRowContext(ctx, st.Rebind(`INSERT INTO persons (vcard_uid, display_name)
-			VALUES (?, ?) RETURNING id`), uid, uid).Scan(&id))
-		require.NoError(service.PublishPerson(ctx, id))
-		_, err := st.AddPersonContactPointContext(ctx, id, store.PersonContactPointInput{
-			AddressKind: store.ContactAddressEmail, OriginalValue: uid + "@example.test",
-			Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
-		})
-		require.NoError(err)
+		id := publishMemoryPerson(t, service, uid)
+		addProjectedEmail(t, st, id)
 	}
 	remote.writeErr = &StatusError{StatusCode: http.StatusInternalServerError}
 	_, err := service.Sync(ctx, SyncOptions{})
@@ -280,13 +325,12 @@ func TestSyncRetriesFailedUpdatesOnUnchangedCards(t *testing.T) {
 		require.ErrorIs(err, remote.writeErr)
 		assert.Equal(t, 1, result.Updated)
 		assert.Equal(t, 3+i, remote.failed)
-		assert.Contains(t, string(remote.cards[book.CanonicalURL+"bob"]), "bob@example.test")
+		assert.Contains(t, string(remote.cards[book.CanonicalURL+"bob"]), "alice.updated@example.test")
 	}
 	remote.writeErr = nil
-	remote.set(remote.writeHref, remote.cards[remote.writeHref])
 	_, err = service.Sync(ctx, SyncOptions{})
 	require.NoError(err)
-	assert.Contains(t, string(remote.cards[book.CanonicalURL+"alice"]), "alice@example.test")
+	assert.Contains(t, string(remote.cards[book.CanonicalURL+"alice"]), "alice.updated@example.test")
 	conflicts, err := service.ListConflicts(ctx)
 	require.NoError(err)
 	assert.Empty(t, conflicts)
@@ -297,30 +341,22 @@ func TestPendingUpdateSurvivesInterruptedSyncAndRetriesOnPublish(t *testing.T) {
 	ctx := t.Context()
 	st, book, remote := newMemoryBook(t)
 	service := NewRemoteService(st, remote)
-	var id int64
-	require.NoError(t, st.DB().QueryRowContext(ctx, st.Rebind(`INSERT INTO persons (vcard_uid, display_name)
-		VALUES (?, ?) RETURNING id`), "alice", "Alice").Scan(&id))
-	require.NoError(t, service.PublishPerson(ctx, id))
-	_, err := st.AddPersonContactPointContext(ctx, id, store.PersonContactPointInput{
-		AddressKind: store.ContactAddressEmail, OriginalValue: "alice@example.test",
-		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
-	})
-	require.NoError(t, err)
+	id := publishMemoryPerson(t, service, "alice")
+	addProjectedEmail(t, st, id)
 	remote.writeErr = &StatusError{StatusCode: http.StatusInternalServerError}
 	require.ErrorIs(t, service.PublishPerson(ctx, id), remote.writeErr)
 	remote.writeErr = nil
 
 	// Stop at the boundary between recovery and the pull.
-	_, err = service.recoverPendingPublications(ctx)
+	_, err := service.recoverPendingPublications(ctx)
 	require.NoError(t, err)
 	publication, err := st.GetCardDAVPublicationContext(ctx, id)
 	require.NoError(t, err)
 	assert.Equal(t, store.CardDAVMutationUpdate, publication.PendingOperation)
 
 	href := book.CanonicalURL + "alice"
-	remote.set(href, remote.cards[href])
 	require.NoError(t, service.PublishPerson(ctx, id))
-	assert.Contains(t, string(remote.cards[href]), "alice@example.test")
+	assert.Contains(t, string(remote.cards[href]), "alice.updated@example.test")
 }
 
 func TestSyncRetriesFailedDeleteOnUnchangedCard(t *testing.T) {
@@ -328,10 +364,7 @@ func TestSyncRetriesFailedDeleteOnUnchangedCard(t *testing.T) {
 	ctx := t.Context()
 	st, book, remote := newMemoryBook(t)
 	service := NewRemoteService(st, remote)
-	var id int64
-	require.NoError(t, st.DB().QueryRowContext(ctx, st.Rebind(`INSERT INTO persons (vcard_uid, display_name)
-		VALUES (?, ?) RETURNING id`), "alice", "Alice").Scan(&id))
-	require.NoError(t, service.PublishPerson(ctx, id))
+	id := publishMemoryPerson(t, service, "alice")
 	remote.writeErr = &StatusError{StatusCode: http.StatusInternalServerError}
 	require.ErrorIs(t, service.UnpublishPerson(ctx, id), remote.writeErr)
 	remote.writeErr = nil

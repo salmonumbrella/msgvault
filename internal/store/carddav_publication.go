@@ -821,7 +821,7 @@ func (s *Store) resolvePublicationConflictAuditTx(
 func (s *Store) RollbackCardDAVPublicationThrottleContext(
 	ctx context.Context, pending *CardDAVPublication, retryAfter time.Time,
 ) error {
-	return s.rollbackCardDAVPublicationContext(ctx, pending, &retryAfter, "")
+	return s.rollbackCardDAVPublicationContext(ctx, pending, &retryAfter)
 }
 
 // RollbackCardDAVPublicationContext clears a definitively rejected remote
@@ -829,19 +829,11 @@ func (s *Store) RollbackCardDAVPublicationThrottleContext(
 func (s *Store) RollbackCardDAVPublicationContext(
 	ctx context.Context, pending *CardDAVPublication,
 ) error {
-	return s.rollbackCardDAVPublicationContext(ctx, pending, nil, "")
-}
-
-// RollbackCardDAVPublicationForRetryContext preserves the desired state and
-// refreshes the unchanged card's validator for the next conditional write.
-func (s *Store) RollbackCardDAVPublicationForRetryContext(
-	ctx context.Context, pending *CardDAVPublication, etag string,
-) error {
-	return s.rollbackCardDAVPublicationContext(ctx, pending, &time.Time{}, etag)
+	return s.rollbackCardDAVPublicationContext(ctx, pending, nil)
 }
 
 func (s *Store) rollbackCardDAVPublicationContext(
-	ctx context.Context, pending *CardDAVPublication, retryAfter *time.Time, etag string,
+	ctx context.Context, pending *CardDAVPublication, retryAfter *time.Time,
 ) error {
 	if pending == nil {
 		return ErrCardDAVInvalidPlan
@@ -866,10 +858,9 @@ func (s *Store) rollbackCardDAVPublicationContext(
 
 		if current.PendingOperation != CardDAVMutationCreate {
 			result, err := tx.ExecContext(ctx, `UPDATE carddav_resources SET
-				mapping_revision = ?, remote_etag = COALESCE(NULLIF(?, ''), remote_etag),
-				updated_at = `+s.dialect.Now()+`
+				mapping_revision = ?, updated_at = `+s.dialect.Now()+`
 				WHERE address_book_id = ? AND person_id = ? AND href = ? AND mapping_revision = ?`,
-				current.PreviousMappingRevision, etag, current.AddressBookID, current.PersonID,
+				current.PreviousMappingRevision, current.AddressBookID, current.PersonID,
 				current.Href, current.MappingRevision)
 			if err != nil {
 				return err
