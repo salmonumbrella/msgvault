@@ -667,17 +667,41 @@ func (s *Store) loopParticipants(ctx context.Context, candidates []ActivityCandi
 	return out, nil
 }
 
-// LoopOriginalEvidenceContext reads the automation and file-attachment
-// evidence of an email's stored original with the parser sync uses. A message
-// with no readable original has no evidence. unreadable is true when
-// decompression or MIME parsing fails, so it says nothing about the sender.
+// LoopOriginalEvidenceContext reads email automation and attachment evidence
+// or Android WhatsApp media types. Missing originals supply no evidence.
+// Decompression and parse failures mark the original unreadable.
 func (s *Store) LoopOriginalEvidenceContext(ctx context.Context, messageID int64) (signals mime.AutomationSignals, hasFileAttachment bool, unreadable bool, err error) {
-	raw, err := s.GetMessageRawContext(ctx, messageID)
+	var raw []byte
+	var compression sql.NullString
+	var format string
+	err = s.db.QueryRowContext(ctx, `SELECT raw_data, compression, raw_format
+		FROM message_raw WHERE message_id = ?`, messageID).Scan(&raw, &compression, &format)
+	if err == nil {
+		raw, err = decodeMessageRaw(raw, compression)
+	}
 	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, ErrInvalidMessageRaw) {
 		return mime.AutomationSignals{}, false, errors.Is(err, ErrInvalidMessageRaw), nil
 	}
 	if err != nil {
 		return mime.AutomationSignals{}, false, false, err
+	}
+	switch format {
+	case "whatsapp_json":
+		var record struct {
+			MessageType int `json:"message_type"`
+		}
+		if err := json.Unmarshal(raw, &record); err != nil {
+			return mime.AutomationSignals{}, false, true, nil //nolint:nilerr // Count unreadable originals.
+		}
+		// Android records photos, audio (including voice notes), and videos
+		// even when the backup omits the file.
+		switch record.MessageType {
+		case 1, 2, 3:
+			hasFileAttachment = true
+		}
+		return mime.AutomationSignals{}, hasFileAttachment, false, nil
+	case "whatsapp_apple_json", "whatsapp_txt":
+		return mime.AutomationSignals{}, false, false, nil
 	}
 	msg, err := mime.ParseWithRecovery(raw, "")
 	if err != nil {

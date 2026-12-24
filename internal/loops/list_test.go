@@ -818,7 +818,7 @@ func TestListChatDoesNotReadMIMEOriginal(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	f := storetest.New(t)
-	question, _ := persistChatQuestion(t, f, "whatsapp", "")
+	question, _ := persistChatQuestion(t, f, "slack", "")
 	counted := &countingStore{Store: f.Store}
 
 	result, err := loops.List(t.Context(), counted, loops.Options{}, now)
@@ -826,7 +826,19 @@ func TestListChatDoesNotReadMIMEOriginal(t *testing.T) {
 	require.Len(result.Loops, 1)
 	assert.Equal(question, result.Loops[0].Anchor.ID)
 	assert.Equal(store.ChannelChat, result.Loops[0].Channel)
-	assert.Zero(counted.originals, "chat detection must skip email MIME evidence")
+	assert.Zero(counted.originals, "Slack detection must skip original reads")
+}
+
+func TestListWhatsAppAppleMediaTypeIsNotAndroidPhoto(t *testing.T) {
+	f := storetest.New(t)
+	question, reply := persistChatQuestion(t, f, "whatsapp", " ")
+	require.NoError(t, f.Store.UpsertMessageRawWithFormat(reply, []byte(`{"message_type":1}`), "whatsapp_apple_json"))
+
+	result, err := loops.List(t.Context(), f.Store, loops.Options{}, now)
+	require.NoError(t, err)
+	require.Len(t, result.Loops, 1)
+	assert.Equal(t, question, result.Loops[0].Anchor.ID)
+	assert.Zero(t, result.SkippedUnparseable)
 }
 
 func TestListIgnoresAutomaticRepliesAndReactions(t *testing.T) {
