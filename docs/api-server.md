@@ -41,7 +41,7 @@ linked transcripts, open loops, briefs, and daily notes.
 - **Ambiguity**: when `with` matches multiple saved people or participants, the
   endpoint returns `409 Conflict` (`ambiguous_reference`) with bounded
   `candidates`.
-- **Contact facts**: API schema `5.141.0` adds `channels` (`{channel, count}`,
+- **Contact facts**: API schema `5.142.0` adds `channels` (`{channel, count}`,
   largest first), `monthly_counts` (`{month, count}`, 12 months, oldest first,
   zeros included), and `conversation_starts` (`{you, them}`) to `person`. They
   are omitted when there is no direct contact. Unsaved contacts now also get the
