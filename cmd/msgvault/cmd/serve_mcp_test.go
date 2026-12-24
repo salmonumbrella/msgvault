@@ -114,6 +114,54 @@ func TestNativeMCPBridge(t *testing.T) {
 			})
 		})
 	}
+	t.Run("busy write retries for one minute", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			require := require.New(t)
+			cfg := lifecycleTestConfig(t.TempDir())
+			cfg.Server.APIKey = "owner"
+			const gateWait = 10 * time.Second
+			t.Cleanup(api.SetOperationGateWaitLimitForTest(gateWait))
+			gate := &api.SerialOperationGate{}
+			server := api.NewServerWithOptions(api.ServerOptions{
+				Config: cfg, OperationGate: gate,
+				Store:  &storeAPIAdapter{store: testutil.NewTestStore(t), config: cfg},
+				Logger: slog.New(slog.DiscardHandler),
+				Engine: &querytest.MockEngine{GetDeletionTargetsByFilterFunc: func(context.Context, query.MessageFilter) ([]query.DeletionTarget, error) {
+					return []query.DeletionTarget{{MessageID: 1, SourceID: 1, SourceType: "gmail", SourceIdentifier: "me@example.com", SourceMessageID: "abc1"}}, nil
+				}},
+			})
+			defer func() { require.NoError(server.Shutdown(t.Context())) }()
+			cmd := &cobra.Command{Use: "serve"}
+			addServeConfigFlags(cmd)
+			require.NoError(cmd.Flags().Set("mcp-allow-writes", "true"))
+			require.NoError(installServeMCP(t.Context(), cmd, server, &invocation{cfg: cfg}))
+			write := func(hold time.Duration) (string, time.Duration) {
+				t.Helper()
+				release, ok := gate.BeginLabeledWorkContext(t.Context(), "msgvault import-mbox")
+				require.True(ok)
+				timer := time.AfterFunc(hold, release)
+				defer timer.Stop()
+				defer release()
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp/writes", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"stage_deletion","arguments":{"from":"sender@example.com"}}}`))
+				req.Header.Set("Authorization", "Bearer owner")
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Accept", "application/json, text/event-stream")
+				req.Header.Set("Mcp-Protocol-Version", "2025-11-25")
+				rec := httptest.NewRecorder()
+				start := time.Now()
+				server.Router().ServeHTTP(rec, req)
+				return rec.Body.String(), time.Since(start)
+			}
+			body, elapsed := write(30 * time.Second)
+			require.Contains(body, `"result"`)
+			require.NotContains(body, `"isError":true`)
+			require.Equal(30*time.Second, elapsed)
+
+			body, elapsed = write(2 * time.Minute)
+			require.Contains(body, `"error"`)
+			require.InDelta(time.Minute.Seconds(), elapsed.Seconds(), gateWait.Seconds())
+		})
+	})
 	t.Run("canceled read drains before shutdown", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			assert := assert.New(t)

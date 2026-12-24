@@ -119,11 +119,13 @@ func installServeMCP(ctx context.Context, cmd *cobra.Command, server *api.Server
 	}
 	client, err := newDaemonCLIClient(context.WithoutCancel(ctx), daemonclient.Config{
 		URL: nativeMCPOrigin, APIKey: key, AllowInsecure: true,
-		HTTPClient: &http.Client{Transport: nativeMCPTransport{handler: server.Router()}},
+		BusyWaitLimit: time.Minute,
+		HTTPClient:    &http.Client{Transport: nativeMCPTransport{handler: server.Router()}},
 	})
 	if err != nil {
 		return err
 	}
+	client.SetBusyNotifier(nil)
 	discoveryCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	opts := daemonMCPServeOptions(discoveryCtx, client, state)

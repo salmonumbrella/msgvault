@@ -356,6 +356,8 @@ func openTUIBackendWithLocal(ctx context.Context, forceLocal bool) (*tuiBackend,
 	if err != nil {
 		return nil, err
 	}
+	// Saving a deletion manifest blocks the TUI update loop.
+	st.SetBusyWaitLimit(time.Minute)
 	engine := daemonclient.NewEngineAdapter(st)
 	return &tuiBackend{
 		engine:   engine,
