@@ -302,8 +302,10 @@ The fact ledger separates three records:
 
 Before changing a profile, the resolver checks the target field, attribution,
 evidence, and competing claims. For fields that hold one value, such as
-Location, a newer chat, text, GitHub, or Reddit message the person sent takes precedence over
-their older one when the two conflict. What they say in a meeting record does
+Location, a newer message the person sent takes precedence over their older one
+when the two conflict, but only in sources where the platform itself sets the
+sender, such as iMessage, WhatsApp, Signal, Slack, SMS backups, GitHub, and
+Reddit, and not in Google Voice texts. What they say in a meeting record does
 not get this precedence. The message date determines which came later, even if
 you import the older message last.
 
