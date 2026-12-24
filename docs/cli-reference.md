@@ -6894,9 +6894,10 @@ msgvault show-thread --conversation <conversation-id> [--limit N] [--offset N] [
 
 `--conversation` takes the ID from [`chat list`](#chat-list). Give either a
 message ID or `--conversation`, not both. The flag opens chats only, not email,
-and reads the live archive. It needs the owner's credentials and a SQLite
-archive, so agent tokens and read-only remote keys cannot use it. An ID with no
-chat messages exits with code 4 and `no such chat`.
+and reads the live archive. Besides the owner, agent tokens with `message.read`
+and read-only remote keys can use it; an agent token opens only chats within its
+accounts and senders. An ID with no chat messages that the caller may read exits
+with code 4 and `no such chat`.
 
 Pages default to 100 messages (up to 500), ordered by timestamp instant and ID
 with undated messages last. SQLite compares instants to the millisecond and

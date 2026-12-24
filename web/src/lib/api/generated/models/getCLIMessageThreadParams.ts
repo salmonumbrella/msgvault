@@ -20,9 +20,9 @@ export type GetCLIMessageThreadParams = {
    */
   account?: string;
   /**
-   * List and count chat messages only, leaving out email that shares the conversation
+   * Internal conversation ID of a chat; lists and counts its chat messages only
    */
-  chat_only?: boolean;
+  conversation_id?: number;
   /**
    * Return fixed membership for the entire conversation; cannot be combined with limit or offset
    */

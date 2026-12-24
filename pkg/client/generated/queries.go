@@ -311,8 +311,8 @@ type GetCLIMessageThreadQuery struct {
 	// Account Source identifier that narrows the lookup
 	Account *string `json:"account,omitempty"`
 
-	// ChatOnly List and count chat messages only, leaving out email that shares the conversation
-	ChatOnly *bool `json:"chat_only,omitempty"`
+	// ConversationID Internal conversation ID of a chat; lists and counts its chat messages only
+	ConversationID *int64 `json:"conversation_id,omitempty"`
 
 	// All Return fixed membership for the entire conversation; cannot be combined with limit or offset
 	All *bool `json:"all,omitempty"`

@@ -271,20 +271,20 @@ const (
 )
 
 // ThreadQuery selects one conversation by exactly one of an anchor message
-// (MessageRef.ID or MessageRef.SourceMessageID) or a provider conversation
-// ID (ThreadID). MessageRef.Account narrows either lookup to one source.
+// (MessageRef.ID or MessageRef.SourceMessageID), a provider conversation ID
+// (ThreadID) or an internal one (ConversationID). MessageRef.Account narrows
+// any lookup to one source.
 type ThreadQuery struct {
 	MessageRef
 
 	SourceIDs []int64
 
 	ThreadID string
-	Limit    int
-	Offset   int
-
-	// ChatOnly leaves out messages that are not chat messages, such as email
-	// sharing the conversation, from both the page and its totals.
-	ChatOnly bool
+	// ConversationID opens a chat: only its chat messages are listed and
+	// counted, and a conversation without any is not found.
+	ConversationID int64
+	Limit          int
+	Offset         int
 
 	// All returns fixed membership from one query, ignoring Limit and Offset.
 	All bool
@@ -325,12 +325,12 @@ type ThreadPage struct {
 // SQLite compares instants to the millisecond, with ties in message-ID order.
 func (e *SQLiteEngine) ListThread(ctx context.Context, q ThreadQuery) (*ThreadPage, error) {
 	anchors := 0
-	for _, set := range []bool{q.ID != 0, q.SourceMessageID != "", q.ThreadID != ""} {
+	for _, set := range []bool{q.ID != 0, q.SourceMessageID != "", q.ThreadID != "", q.ConversationID != 0} {
 		if set {
 			anchors++
 		}
 	}
-	if anchors != 1 {
+	if anchors != 1 || q.ConversationID < 0 {
 		return nil, ErrInvalidMessageRef
 	}
 	limit := q.Limit
@@ -345,8 +345,8 @@ func (e *SQLiteEngine) ListThread(ctx context.Context, q ThreadQuery) (*ThreadPa
 
 	var header *MessageRecord
 	var err error
-	if q.ThreadID != "" {
-		header, err = e.resolveThreadRecord(ctx, q.ThreadID, q.Account, q.SourceIDs)
+	if q.ThreadID != "" || q.ConversationID != 0 {
+		header, err = e.resolveThreadRecord(ctx, q)
 	} else {
 		header, err = e.resolveMessageRecord(ctx, q.MessageRef, q.SourceIDs)
 	}
@@ -357,7 +357,7 @@ func (e *SQLiteEngine) ListThread(ctx context.Context, q ThreadQuery) (*ThreadPa
 	conditions, args := appendSourceFilter([]string{"m.conversation_id = ?", store.LiveMessagesWhere("m", false)}, []any{header.ConversationID}, "m.", nil, q.SourceIDs)
 	conditions, args = appendSourceFilter(conditions, args, "m.", nil, sourcescope.IDs(ctx))
 	conditions, args = e.appendIncomingScope(ctx, conditions, args)
-	if q.ChatOnly {
+	if q.ConversationID != 0 {
 		conditions = append(conditions, textMsgTypeFilter())
 	}
 	where := strings.Join(conditions, " AND ")
@@ -428,20 +428,26 @@ func (e *SQLiteEngine) ListThread(ctx context.Context, q ThreadQuery) (*ThreadPa
 	return page, nil
 }
 
-func (e *SQLiteEngine) resolveThreadRecord(ctx context.Context, threadID, account string, sourceIDs []int64) (*MessageRecord, error) {
-	incoming, incomingArgs := sourcescope.IncomingPredicate(ctx, "m.id", "m.source_id", e.dialect.UnicodeLowerExpression)
-	conditions := `conv.source_conversation_id = ? AND EXISTS (
-		SELECT 1 FROM messages m WHERE m.conversation_id = conv.id AND ` + store.LiveMessagesWhere("m", false) + ` AND ` + incoming + `
-	)`
-	args := append([]any{threadID}, incomingArgs...)
-	if account != "" {
-		conditions += " AND s.identifier = ?"
-		args = append(args, account)
+func (e *SQLiteEngine) resolveThreadRecord(ctx context.Context, q ThreadQuery) (*MessageRecord, error) {
+	anchor, value, name := "conv.source_conversation_id", any(q.ThreadID), "thread "+q.ThreadID
+	member := store.LiveMessagesWhere("m", false)
+	if q.ConversationID != 0 {
+		anchor, value, name = "conv.id", q.ConversationID, fmt.Sprintf("conversation %d", q.ConversationID)
+		member += " AND " + textMsgTypeFilter()
 	}
-	filtered, args := appendSourceFilter([]string{conditions}, args, "conv.", nil, sourceIDs)
+	incoming, incomingArgs := sourcescope.IncomingPredicate(ctx, "m.id", "m.source_id", e.dialect.UnicodeLowerExpression)
+	conditions := anchor + ` = ? AND EXISTS (
+		SELECT 1 FROM messages m WHERE m.conversation_id = conv.id AND ` + member + ` AND ` + incoming + `
+	)`
+	args := append([]any{value}, incomingArgs...)
+	if q.Account != "" {
+		conditions += " AND s.identifier = ?"
+		args = append(args, q.Account)
+	}
+	filtered, args := appendSourceFilter([]string{conditions}, args, "conv.", nil, q.SourceIDs)
 	filtered, args = appendSourceFilter(filtered, args, "conv.", nil, sourcescope.IDs(ctx))
 	rows, err := e.queryContext(ctx, `
-		SELECT conv.id, conv.source_conversation_id, s.id, s.identifier, s.source_type, s.last_sync_at
+		SELECT conv.id, COALESCE(conv.source_conversation_id, ''), s.id, s.identifier, s.source_type, s.last_sync_at
 		FROM conversations conv
 		JOIN sources s ON s.id = conv.source_id
 		WHERE `+strings.Join(filtered, " AND ")+`
@@ -466,7 +472,7 @@ func (e *SQLiteEngine) resolveThreadRecord(ctx context.Context, threadID, accoun
 	}
 	switch len(records) {
 	case 0:
-		return nil, fmt.Errorf("thread %s: %w", threadID, ErrThreadNotFound)
+		return nil, fmt.Errorf("%s: %w", name, ErrThreadNotFound)
 	case 1:
 		return &records[0], nil
 	}
@@ -474,7 +480,7 @@ func (e *SQLiteEngine) resolveThreadRecord(ctx context.Context, threadID, accoun
 	for _, record := range records {
 		accounts = append(accounts, record.Account)
 	}
-	return nil, &AmbiguousError{Kind: "thread_id " + threadID, Accounts: sortedUnique(accounts)}
+	return nil, &AmbiguousError{Kind: "thread_id " + q.ThreadID, Accounts: sortedUnique(accounts)}
 }
 
 func (e *SQLiteEngine) fillThreadParticipants(ctx context.Context, messages []ThreadMessage, index map[int64]int) error {

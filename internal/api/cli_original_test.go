@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/agentgrant"
+	"go.kenn.io/msgvault/internal/apiprotocol"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
@@ -235,6 +237,69 @@ func TestHandleCLIMessageThreadAll(t *testing.T) {
 	}
 	requireErrorCode(t, f.get(t, "/api/v1/cli/message/thread?thread_id=thread-original&all=invalid"),
 		http.StatusBadRequest, "invalid_request")
+}
+
+func TestHandleCLIMessageThreadByConversationID(t *testing.T) {
+	t.Parallel()
+	must := require.New(t)
+	f := newCLIOriginalFixture(t, func(o *ServerOptions) {
+		o.Config.Server.APIKey = "owner"
+		o.Config.Server.AgentAccess = true
+	})
+	t.Cleanup(f.srv.agentGrants.Close)
+	addChat := func(account string) (*store.Source, int64) {
+		source, err := f.st.GetOrCreateSource("slack", account)
+		must.NoError(err)
+		conversation, err := f.st.EnsureConversationWithType(source.ID, account, "channel", account)
+		must.NoError(err)
+		for _, messageType := range []string{"slack", "email"} {
+			_, err := f.st.UpsertMessage(&store.Message{
+				SourceID: source.ID, ConversationID: conversation,
+				SourceMessageID: account + messageType, MessageType: messageType,
+			})
+			must.NoError(err)
+		}
+		return source, conversation
+	}
+	allowed, ownChat := addChat("allowed-account")
+	_, otherChat := addChat("other-account")
+	emailOnly, err := f.st.EnsureConversation(t.Context(), f.sourceID, f.threadKey, "Original")
+	must.NoError(err)
+	_, token, _, err := f.srv.agentGrants.Issue("reader", []agentgrant.Permission{agentgrant.PermissionMessageRead},
+		[]agentgrant.SourceRef{{ID: allowed.ID, Type: allowed.SourceType, Identifier: allowed.Identifier}}, time.Time{})
+	must.NoError(err)
+	get := func(header, secret, params string) *httptest.ResponseRecorder {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/cli/message/thread?"+params, nil)
+		r.Header.Set(header, secret)
+		w := httptest.NewRecorder()
+		f.srv.Router().ServeHTTP(w, r)
+		return w
+	}
+	owner := func(params string) *httptest.ResponseRecorder { return get("X-Api-Key", "owner", params) }
+	agent := func(params string) *httptest.ResponseRecorder {
+		return get(apiprotocol.AgentTokenHeader, token, params)
+	}
+	chat := func(id int64) string { return "conversation_id=" + strconv.FormatInt(id, 10) }
+
+	for name, w := range map[string]*httptest.ResponseRecorder{
+		"owner": owner(chat(ownChat)), "owner, other account": owner(chat(otherChat)), "agent": agent(chat(ownChat)),
+	} {
+		must.Equal(http.StatusOK, w.Code, "%s: %s", name, w.Body.String())
+		var page query.ThreadPage
+		must.NoError(json.NewDecoder(w.Body).Decode(&page))
+		must.Len(page.Messages, 1, name)
+		assert.Equal(t, int64(1), page.Total, name)
+	}
+
+	requireErrorCode(t, agent(chat(otherChat)), http.StatusNotFound, "thread_not_found")
+	requireErrorCode(t, owner(chat(emailOnly)), http.StatusNotFound, "thread_not_found")
+	requireErrorCode(t, owner("conversation_id=999999"), http.StatusNotFound, "thread_not_found")
+	for _, params := range []string{
+		"conversation_id=0", "conversation_id=-1", "conversation_id=abc",
+		chat(ownChat) + "&id=1", chat(ownChat) + "&source_message_id=x", chat(ownChat) + "&thread_id=x",
+	} {
+		requireErrorCode(t, owner(params), http.StatusBadRequest, "invalid_request")
+	}
 }
 
 func TestHandleCLIMessageRawVisibility(t *testing.T) {

@@ -3,6 +3,7 @@ package query_test
 import (
 	"bytes"
 	"compress/zlib"
+	"context"
 	"crypto/rand"
 	"math"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/query"
+	"go.kenn.io/msgvault/internal/sourcescope"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
@@ -541,4 +543,68 @@ func TestListThreadMixedOffsetsBeforePagination(t *testing.T) {
 		ids = append(ids, message.ID)
 	}
 	assert.Equal([]int64{dated, firstInvalid, undated, secondInvalid, zeroTime}, ids)
+}
+
+func TestListThreadByConversationID(t *testing.T) {
+	t.Parallel()
+	checks := assert.New(t)
+	must := require.New(t)
+	ctx := t.Context()
+	f := storetest.New(t)
+	engine := originalEngine(f)
+
+	email := f.CreateMessage("mail")
+	q := query.ThreadQuery{ConversationID: f.ConvID}
+	_, err := engine.ListThread(ctx, q)
+	must.ErrorIs(err, query.ErrThreadNotFound, "a conversation with only email is not a chat")
+
+	sms := f.NewMessage().WithSourceMessageID("chat").Build()
+	sms.MessageType = "sms"
+	chat, err := f.Store.UpsertMessage(sms)
+	must.NoError(err)
+
+	page, err := engine.ListThread(ctx, q)
+	must.NoError(err)
+	must.Len(page.Messages, 1)
+	checks.Equal(chat, page.Messages[0].ID)
+	checks.Equal(int64(1), page.Total)
+	checks.False(page.HasMore)
+	checks.Equal(f.ConvID, page.ConversationID)
+	checks.Equal("default-thread", page.SourceConversationID)
+	checks.Zero(page.MessageID, "no anchor for conversation lookups")
+
+	anchored, err := engine.ListThread(ctx, query.ThreadQuery{ID: email})
+	must.NoError(err)
+	checks.Equal(int64(2), anchored.Total, "a message ID still lists the whole conversation")
+
+	for name, denied := range map[string]struct {
+		ctx context.Context
+		q   query.ThreadQuery
+	}{
+		"unknown ID":    {ctx, query.ThreadQuery{ConversationID: f.ConvID + 100}},
+		"other account": {ctx, query.ThreadQuery{ConversationID: f.ConvID, SourceIDs: []int64{f.Source.ID + 100}}},
+		"no accounts":   {ctx, query.ThreadQuery{ConversationID: f.ConvID, SourceIDs: []int64{}}},
+		"other sender": {sourcescope.WithIncomingSenders(ctx, map[int64][]string{
+			f.Source.ID: {"allowed@example.com"},
+		}), q},
+	} {
+		_, err := engine.ListThread(denied.ctx, denied.q)
+		checks.ErrorIs(err, query.ErrThreadNotFound, name)
+	}
+
+	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind(`UPDATE conversations SET source_conversation_id = NULL WHERE id = ?`), f.ConvID)
+	must.NoError(err)
+	page, err = engine.ListThread(ctx, q)
+	must.NoError(err, "a conversation needs no provider ID to open by its own")
+	checks.Empty(page.SourceConversationID)
+
+	for _, invalid := range []query.ThreadQuery{
+		{ConversationID: -1},
+		{ConversationID: f.ConvID, ThreadID: "default-thread"},
+		{ConversationID: f.ConvID, MessageRef: query.MessageRef{ID: chat}},
+		{ConversationID: f.ConvID, MessageRef: query.MessageRef{SourceMessageID: "chat"}},
+	} {
+		_, err := engine.ListThread(ctx, invalid)
+		checks.ErrorIs(err, query.ErrInvalidMessageRef, "%+v", invalid)
+	}
 }

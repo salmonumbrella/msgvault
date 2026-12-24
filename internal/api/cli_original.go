@@ -89,11 +89,12 @@ func (s *Server) handleCLIMessageThread(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	q.ChatOnly, _, err = queryBool(r, "chat_only")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+	conversationID, present, err := queryInt64(r, "conversation_id")
+	if err != nil || (present && conversationID <= 0) {
+		writeError(w, http.StatusBadRequest, "invalid_request", "query parameter \"conversation_id\" must be a positive integer")
 		return
 	}
+	q.ConversationID = conversationID
 	if s.remoteClientRequest(r) {
 		q.MaxMembers = query.ThreadMaxLimit
 	}
@@ -137,7 +138,7 @@ func (s *Server) writeOriginalExportError(w http.ResponseWriter, operation strin
 	switch {
 	case errors.Is(err, query.ErrInvalidMessageRef):
 		writeError(w, http.StatusBadRequest, "invalid_request",
-			"Provide exactly one of id, source_message_id, or thread_id")
+			"Provide exactly one of id, source_message_id, thread_id, or conversation_id")
 	case errors.Is(err, store.ErrMessageNotFound):
 		writeError(w, http.StatusNotFound, cliErrorMessageNotFound, "Message not found")
 	case errors.Is(err, query.ErrThreadTooLarge):

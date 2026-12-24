@@ -30,8 +30,8 @@ func newShowThreadCmd() *cobra.Command {
 		Long: `Show the thread containing an internal message ID or provider message ID,
 or the chat named by --conversation.
 --conversation takes a chat's conversation ID from 'msgvault chat list' instead
-of a message ID. It opens chats only, not email, as they are in the archive now,
-and needs the owner's credentials and a SQLite archive.
+of a message ID. It opens chats only, not email, as they are in the archive now.
+Agent tokens with message.read and read-only remote keys can use it.
 Messages appear oldest first, with undated messages last.
 SQLite compares instants to the millisecond, with ties in message-ID order.
 Quoted lines, complete single-line dated reply headers above them, and "-- "
@@ -88,27 +88,14 @@ Examples:
 			}
 			defer func() { _ = client.Close() }()
 			engine := daemonclient.NewEngineAdapter(client)
-			request := query.ThreadQuery{Limit: limit, Offset: offset}
-			if id == "" {
-				// Any one message of the chat names its thread; --offset
-				// applies to the thread, not to this lookup.
-				first, err := engine.ListConversationMessages(cmd.Context(), conversation,
-					query.TextFilter{Pagination: query.Pagination{Limit: 1}})
-				if err != nil {
-					return fmt.Errorf("get chat: %w", err)
-				}
-				if len(first) == 0 {
-					return notFoundChatErr(conversation)
-				}
-				request.ID = first[0].ID
-				request.ChatOnly = true
-			} else if numeric, parseErr := strconv.ParseInt(id, 10, 64); parseErr == nil && numeric > 0 {
+			request := query.ThreadQuery{ConversationID: conversation, Limit: limit, Offset: offset}
+			if numeric, parseErr := strconv.ParseInt(id, 10, 64); parseErr == nil && numeric > 0 {
 				request.ID = numeric
 			} else {
 				request.SourceMessageID = id
 			}
 			page, err := engine.ListThread(cmd.Context(), request)
-			if id != "" && request.ID != 0 && errors.Is(err, store.ErrMessageNotFound) {
+			if request.ID != 0 && errors.Is(err, store.ErrMessageNotFound) {
 				request.ID = 0
 				request.SourceMessageID = id
 				page, err = engine.ListThread(cmd.Context(), request)
@@ -116,11 +103,11 @@ Examples:
 			if errors.Is(err, query.ErrAmbiguousReference) {
 				return errors.New("provider message ID is ambiguous; use an internal message ID")
 			}
+			if id == "" && errors.Is(err, query.ErrThreadNotFound) {
+				return notFoundChatErr(conversation)
+			}
 			if err != nil {
 				return fmt.Errorf("get thread: %w", err)
-			}
-			if id == "" && page.ConversationID != conversation {
-				return fmt.Errorf("thread message %d changed conversation during retrieval", request.ID)
 			}
 			messages, err := loadThreadMessages(cmd.Context(), client, page)
 			if err != nil {

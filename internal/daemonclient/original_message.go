@@ -55,11 +55,11 @@ func (e *Engine) ListThread(ctx context.Context, q query.ThreadQuery) (*query.Th
 				ID:              optionalPositiveInt64Value(q.ID),
 				SourceMessageID: optionalString(q.SourceMessageID),
 				ThreadID:        optionalString(q.ThreadID),
+				ConversationID:  optionalPositiveInt64Value(q.ConversationID),
 				Account:         optionalString(q.Account),
 				Limit:           optionalPositiveInt64(q.Limit),
 				Offset:          optionalPositiveInt64(q.Offset),
 				All:             optionalBool(q.All),
-				ChatOnly:        optionalBool(q.ChatOnly),
 			},
 		})
 	})

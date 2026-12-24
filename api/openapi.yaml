@@ -23705,11 +23705,12 @@ paths:
           name: account
           schema:
             type: string
-        - description: List and count chat messages only, leaving out email that shares the conversation
+        - description: Internal conversation ID of a chat; lists and counts its chat messages only
           in: query
-          name: chat_only
+          name: conversation_id
           schema:
-            type: boolean
+            format: int64
+            type: integer
         - description: Return fixed membership for the entire conversation; cannot be combined with limit or offset
           in: query
           name: all

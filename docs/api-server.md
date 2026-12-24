@@ -235,7 +235,7 @@ The API publishes its generated OpenAPI contract at `/openapi.json`.
 opening an archive. OpenAPI `info.version` is the **API schema version**;
 it is separate from the binary release version. The current schema is **5.133.0**.
 
-Schema 5.133.0 gives an untitled direct chat in `GET /api/v1/text/conversations` a `title`: the name, phone, email, or X or LINE ID of whoever sent its latest incoming message. A chat with only outgoing messages keeps an empty title. It also adds `chat_only=true` to `GET /api/v1/cli/message/thread`, which leaves email that shares the conversation out of the messages, `total` and `has_more`.
+Schema 5.133.0 gives an untitled direct chat in `GET /api/v1/text/conversations` a `title`: the name, phone, email, or X or LINE ID of whoever sent its latest incoming message. A chat with only outgoing messages keeps an empty title. It also adds `conversation_id` to `GET /api/v1/cli/message/thread`, which opens a chat by its conversation ID. Messages, `total` and `has_more` cover chat messages only; a conversation with none, an unknown ID, and one outside the caller's accounts or senders all return `404 thread_not_found`. Combining it with `id`, `source_message_id` or `thread_id` returns `400`. As with other thread lookups, agent tokens with `message.read` and read-only remote keys can use it.
 
 Schema 5.131.0 adds `local` to visual attachment status, which is true when the built-in model indexes attachments on the daemon's computer.
 

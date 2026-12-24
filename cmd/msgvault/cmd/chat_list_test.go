@@ -121,8 +121,14 @@ func TestChatListCommandPagesAndOpensChatsThroughProductionAdapter(t *testing.T)
 	assertions.NotContains(stdout, "newest")
 	assertions.NotContains(stdout, "mail body")
 
-	_, _, err = run(newShowThreadCmd(), "--conversation", strconv.FormatInt(email, 10))
-	requirements.ErrorContains(err, "no such chat")
+	for _, id := range []int64{email, email + 100} {
+		_, _, err = run(newShowThreadCmd(), "--conversation", strconv.FormatInt(id, 10))
+		requirements.ErrorContains(err, "no such chat: "+strconv.FormatInt(id, 10))
+		assertions.Equal(4, ExitCode(err))
+		var cliErr *cliError
+		requirements.ErrorAs(err, &cliErr)
+		assertions.Equal("find chat IDs with 'msgvault chat list'", cliErr.Hint)
+	}
 }
 
 // One conversation can hold chat and email messages; only the chat ones open.

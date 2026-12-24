@@ -523,7 +523,7 @@ import (
 // 5.131.0 reports in visual status whether the built-in model runs locally.
 // 5.132.0 reports matched and skipped counts when staging deletions by message ID.
 // 5.133.0 names untitled direct chats after their incoming sender and adds
-// chat_only to the thread route.
+// conversation_id to the thread route.
 const APISchemaVersion = "5.133.0"
 
 // OpenAPIDocument builds the API schema from the same Huma route registration
