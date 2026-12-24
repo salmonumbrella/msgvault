@@ -35,12 +35,14 @@ func TestTimelineCommand(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		cmd.SetOut(&stdout)
 		cmd.SetErr(&stderr)
-		cmd.SetArgs([]string{"--around", "msg:42", "--before", "0", "--after", "0"})
+		cmd.SetArgs([]string{"--around", "msg:42", "--conversation", "7", "--with", "Alice", "--before", "0", "--after", "0"})
 		require.NoError(t, cmd.ExecuteContext(t.Context()))
 		assert.Equal(t, "# Timeline 2026-10-22\n- 14:00 [email] Alice — Ready\n", stdout.String())
 		assert.NotContains(t, stdout.String(), "\x1b")
 		assert.Equal(t, "markdown", stub.gotReq.Format)
 		assert.Equal(t, "msg:42", stub.gotReq.Around)
+		assert.Equal(t, int64(7), stub.gotReq.Conversation)
+		assert.Equal(t, "Alice", stub.gotReq.With)
 		assert.True(t, stub.gotReq.BeforeSet)
 		assert.Zero(t, stub.gotReq.Before)
 		assert.True(t, stub.gotReq.AfterSet)
@@ -62,6 +64,13 @@ func TestTimelineCommand(t *testing.T) {
 		assert.Equal(t, "json", stub.gotReq.Format)
 		assert.Contains(t, stdout.String(), `"mode":"day"`)
 	})
+
+	for _, bad := range []string{"0", "-1", "bad"} {
+		cmd := newTimelineCommand()
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
+		cmd.SetArgs([]string{"--around", "msg:42", "--conversation", bad})
+		require.Error(t, cmd.ExecuteContext(t.Context()))
+	}
 
 	t.Run("rejects explicit zero days", func(t *testing.T) {
 		cmd := newTimelineCommand()

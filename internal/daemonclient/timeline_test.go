@@ -41,15 +41,17 @@ func TestClientTimelineQueryAndDecoding(t *testing.T) {
 	t.Run("markdown default and explicit zero before/after", func(t *testing.T) {
 		require, assert := require.New(t), assert.New(t)
 		res, md, err := client.Timeline(t.Context(), timeline.Request{
-			Around:    "msg:42",
-			Before:    0,
-			BeforeSet: true,
-			After:     0,
-			AfterSet:  true,
+			Around:       "msg:42",
+			Conversation: 7,
+			Before:       0,
+			BeforeSet:    true,
+			After:        0,
+			AfterSet:     true,
 		})
 		require.NoError(err)
 		assert.Nil(res)
 		assert.Equal("# Timeline 2026-10-22\n", md)
+		assert.Contains(lastQuery, "conversation=7")
 		assert.Contains(lastQuery, "before=0")
 		assert.Contains(lastQuery, "after=0")
 		assert.Contains(lastQuery, "format=markdown")

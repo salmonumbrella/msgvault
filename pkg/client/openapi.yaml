@@ -19609,7 +19609,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.140.0
+  version: 5.142.0
 openapi: 3.0.3
 paths:
   /api/daemon/identity:
@@ -38979,6 +38979,12 @@ paths:
           name: around
           schema:
             type: string
+        - description: Positive conversation ID to show individual messages around the anchor
+          in: query
+          name: conversation
+          schema:
+            format: int64
+            type: integer
         - description: Anchor neighbors before the target (0-50); default five
           in: query
           name: before

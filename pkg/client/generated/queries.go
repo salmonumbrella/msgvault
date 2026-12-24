@@ -1920,6 +1920,9 @@ type GetTimelineQuery struct {
 	// Around Message, conversation, event, date, or RFC3339 datetime reference
 	Around *string `json:"around,omitempty"`
 
+	// Conversation Positive conversation ID to show individual messages around the anchor
+	Conversation *int64 `json:"conversation,omitempty"`
+
 	// Before Anchor neighbors before the target (0-50); default five
 	Before *int64 `json:"before,omitempty"`
 

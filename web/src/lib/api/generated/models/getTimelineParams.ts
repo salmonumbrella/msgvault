@@ -32,6 +32,10 @@ export type GetTimelineParams = {
    */
   around?: string;
   /**
+   * Positive conversation ID to show individual messages around the anchor
+   */
+  conversation?: number;
+  /**
    * Anchor neighbors before the target (0-50); default five
    */
   before?: number;

@@ -73,6 +73,9 @@ func timelineQuery(req timeline.Request) url.Values {
 			q.Set(name, strconv.Itoa(value))
 		}
 	}
+	if req.Conversation != 0 {
+		q.Set("conversation", strconv.FormatInt(req.Conversation, 10))
+	}
 	return q
 }
 

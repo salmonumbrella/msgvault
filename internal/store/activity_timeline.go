@@ -18,14 +18,14 @@ type TimelineBurstQuery struct {
 	FromDate              string
 	ToDate                string
 	OccurredAfter         *time.Time
-	OccurredAfterID       int64
 	OccurredAfterOrEqual  bool
 	OccurredBefore        *time.Time
-	OccurredBeforeID      int64
 	OccurredBeforeOrEqual bool
 	PersonID              int64
 	ParticipantID         int64
 	ConversationID        int64
+	ByMessage             bool // Keep each message separate even within a conversation.
+	ExcludeIDs            []int64
 	Descending            bool
 	Limit                 int
 }
@@ -170,35 +170,31 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 		}
 		if q.OccurredAfter != nil {
 			after := q.OccurredAfter.UTC()
-			switch {
-			case q.OccurredAfterID > 0:
-				where = append(where, "(ae.occurred_at > ? OR (ae.occurred_at = ? AND ae.message_id > ?))")
-				args = append(args, after, after, q.OccurredAfterID)
-			case q.OccurredAfterOrEqual:
+			if q.OccurredAfterOrEqual {
 				where = append(where, "ae.occurred_at >= ?")
-				args = append(args, after)
-			default:
+			} else {
 				where = append(where, "ae.occurred_at > ?")
-				args = append(args, after)
 			}
+			args = append(args, after)
 		}
 		if q.OccurredBefore != nil {
 			before := q.OccurredBefore.UTC()
-			switch {
-			case q.OccurredBeforeID > 0:
-				where = append(where, "(ae.occurred_at < ? OR (ae.occurred_at = ? AND ae.message_id < ?))")
-				args = append(args, before, before, q.OccurredBeforeID)
-			case q.OccurredBeforeOrEqual:
+			if q.OccurredBeforeOrEqual {
 				where = append(where, "ae.occurred_at <= ?")
-				args = append(args, before)
-			default:
+			} else {
 				where = append(where, "ae.occurred_at < ?")
-				args = append(args, before)
+			}
+			args = append(args, before)
+		}
+		if len(q.ExcludeIDs) > 0 {
+			where = append(where, "ae.message_id NOT IN ("+placeholders(len(q.ExcludeIDs))+")")
+			for _, id := range q.ExcludeIDs {
+				args = append(args, id)
 			}
 		}
 		if q.ConversationID > 0 {
-			where = append(where, "ae.conversation_id = ?")
-			args = append(args, q.ConversationID)
+			where = append(where, "ae.conversation_id = ? AND ae.message_id IN (SELECT id FROM messages WHERE conversation_id = ?)")
+			args = append(args, q.ConversationID, q.ConversationID)
 		}
 		if scope, scopeArgs := sourceScopeClause(ctx, "ae.source_id"); scope != "" {
 			where = append(where, strings.TrimPrefix(scope, " AND "))
@@ -228,10 +224,14 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 		}
 		args = append(args, q.Limit+1)
 
+		key := "COALESCE(ae.conversation_id, -ae.message_id)"
+		if q.ByMessage {
+			key = "-ae.message_id"
+		}
 		query := `
 			WITH filtered AS (
 				SELECT ae.source_id,
-				       COALESCE(ae.conversation_id, -ae.message_id) AS conv_key,
+				       ` + key + ` AS conv_key,
 				       COALESCE(ae.conversation_id, 0) AS conv_id,
 				       ae.local_date,
 				       ae.channel,
@@ -239,7 +239,7 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 				       ae.direction,
 				       ae.message_id,
 				       ROW_NUMBER() OVER (
-				           PARTITION BY ae.source_id, COALESCE(ae.conversation_id, -ae.message_id), ae.local_date
+				           PARTITION BY ae.source_id, ` + key + `, ae.local_date
 				           ORDER BY ae.occurred_at DESC, ae.message_id DESC
 				       ) AS rn
 				FROM activity_events ae
@@ -284,7 +284,7 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			b.FirstAt = firstAt.Time.UTC()
 			b.LastAt = lastAt.Time.UTC()
 			b.Key = fmt.Sprintf("burst:%d:%d:%s", b.SourceID, b.ConversationID, b.LocalDate)
-			if b.ConversationID == 0 {
+			if q.ByMessage || b.ConversationID == 0 {
 				b.Key = fmt.Sprintf("msg:%d", b.AnchorMessageID)
 			}
 			b.Counterparts = []TimelineCounterpart{}
