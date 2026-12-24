@@ -226,13 +226,9 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 		return summary, nil
 	}
 
-	conversationIDs, err := s.ListSourceConversationIDsContext(ctx, sourceID)
+	renamed, err := loadRenamedChats(ctx, s, sourceID)
 	if err != nil {
 		return summary, err
-	}
-	archived := make(map[string]bool, len(conversationIDs))
-	for _, id := range conversationIDs {
-		archived[id] = true
 	}
 
 	// Pre-create service labels
@@ -369,7 +365,7 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 			if err := c.importMessage(
 				ctx, s, sourceID, &msg, stored, labels,
 				imessageLabelID, smsLabelID, rcsLabelID,
-				phoneCache, emailCache, convCache, archived,
+				phoneCache, emailCache, convCache, renamed,
 				ownerPID, summary,
 			); err != nil {
 				if summary.BodiesUndecoded > undecodedBefore && (fatalImportError(ctx, err) == nil || summary.AttachmentFailures > attachmentsBefore) {
@@ -518,20 +514,6 @@ func (c *Client) fetchPage(
 	return result, nil
 }
 
-// macOS 26 can replace a chat's service prefix with "any".
-func archivedChatGUID(guid string, archived map[string]bool) string {
-	suffix, ok := strings.CutPrefix(guid, "any;")
-	if !ok || archived[guid] {
-		return guid
-	}
-	for _, prefix := range []string{"iMessage;", "SMS;", "RCS;"} {
-		if candidate := prefix + suffix; archived[candidate] {
-			return candidate
-		}
-	}
-	return guid
-}
-
 // importMessage processes a single chat.db message row and writes it
 // to the msgvault store.
 func (c *Client) importMessage(
@@ -545,14 +527,13 @@ func (c *Client) importMessage(
 	phoneCache map[string]int64,
 	emailCache map[string]int64,
 	convCache map[string]int64,
-	archived map[string]bool,
+	renamed *renamedChats,
 	ownerPID int64,
 	summary *ImportSummary,
 ) error {
-	// Determine conversation
-	chatGUID := "no-chat-" + strconv.FormatInt(msg.ROWID, 10)
-	if msg.ChatGUID != nil {
-		chatGUID = archivedChatGUID(*msg.ChatGUID, archived)
+	chatGUID, err := c.conversationKey(ctx, s, sourceID, msg, renamed)
+	if err != nil {
+		return err
 	}
 
 	convID, isNewConv, err := c.ensureConversation(
@@ -569,12 +550,9 @@ func (c *Client) importMessage(
 	sourceMessageID := strconv.FormatInt(msg.ROWID, 10)
 	existing, exists := stored[sourceMessageID]
 	if exists && msg.ChatGUID != nil && chatGUID != *msg.ChatGUID {
-		// Keep separate histories when multiple service chats become one.
-		_, suffix, _ := strings.Cut(chatGUID, ";")
-		_, archivedChat := archivedGUIDs(existing.Raw)
-		_, filed, ok := strings.Cut(archivedChat, ";")
-		if ok && filed == suffix {
-			convID = existing.ConversationID
+		convID, err = c.keepStoredHistory(ctx, s, sourceID, msg, chatGUID, existing, convID, renamed, phoneCache, emailCache, summary)
+		if err != nil {
+			return err
 		}
 	}
 
@@ -949,8 +927,31 @@ func (c *Client) ensureConversation(
 		return id, false, nil
 	}
 
-	// Determine conversation type from chat GUID format.
-	// iMessage uses "any;+;" for group chats, "any;-;" for 1:1 direct.
+	convType, title := chatTitle(msg, chatGUID)
+	convID, err := s.EnsureConversationWithTypeContext(
+		ctx,
+		sourceID, chatGUID, convType, title,
+	)
+	if err != nil {
+		return 0, false, err
+	}
+	// Purge trusts the stored roster size, so refresh it for every chat the run sees.
+	if msg.ChatROWID != nil {
+		if _, err := c.chatParticipantCount(ctx, s, convID, *msg.ChatROWID); err != nil {
+			return 0, false, err
+		}
+	}
+	convCache[chatGUID] = convID
+
+	if err := c.linkRoster(ctx, s, sourceID, msg, convID, convType, title, phoneCache, emailCache, summary); err != nil {
+		return 0, false, err
+	}
+	return convID, true, nil
+}
+
+// chatTitle returns the chat's type and title; an unnamed group has no title yet.
+func chatTitle(msg *messageRow, chatGUID string) (string, string) {
+	// Group chat GUIDs contain ";+;" and direct chat GUIDs ";-;".
 	convType := "direct_chat"
 	if chatGUID != "" && strings.Contains(chatGUID, ";+;") {
 		convType = "group_chat"
@@ -977,31 +978,20 @@ func (c *Client) ensureConversation(
 			}
 		}
 	}
-	// Group chats without a display_name: title will be set after
-	// participants are resolved (below).
+	return convType, title
+}
 
-	convID, err := s.EnsureConversationWithTypeContext(
-		ctx,
-		sourceID, chatGUID, convType, title,
-	)
-	if err != nil {
-		return 0, false, err
-	}
-	// Purge trusts the stored roster size, so refresh it for every chat the run sees.
-	if msg.ChatROWID != nil {
-		if _, err := c.chatParticipantCount(ctx, s, convID, *msg.ChatROWID); err != nil {
-			return 0, false, err
-		}
-	}
-	convCache[chatGUID] = convID
-
-	// Link chat participants to the conversation
+// linkRoster links the chat's members and names an untitled group after them.
+func (c *Client) linkRoster(
+	ctx context.Context, s *store.Store, sourceID int64, msg *messageRow, convID int64, convType, title string,
+	phoneCache, emailCache map[string]int64, summary *ImportSummary,
+) error {
 	if msg.ChatROWID != nil {
 		if err := c.linkChatParticipants(
 			ctx, s, sourceID, *msg.ChatROWID, convID,
 			phoneCache, emailCache, summary,
 		); err != nil {
-			return 0, false, fmt.Errorf("link chat participants: %w", err)
+			return fmt.Errorf("link chat participants: %w", err)
 		}
 	}
 
@@ -1016,8 +1006,7 @@ func (c *Client) ensureConversation(
 			)
 		}
 	}
-
-	return convID, true, nil
+	return nil
 }
 
 // buildGroupTitle builds a group chat title from participant names/phones.
