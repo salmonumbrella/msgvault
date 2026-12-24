@@ -400,9 +400,10 @@ func TestEmailRederivationExtractsMissingInvites(t *testing.T) {
 	requirements.NoError(err)
 	signedID := archiveEmail(t, st, src, "signed", "")
 	requirements.NoError(st.UpsertMessageBody(signedID, sql.NullString{}, sql.NullString{}))
-	requirements.NoError(st.UpsertMessageRaw(signedID, email.SignedRaw(signed)))
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE message_raw SET raw_data=?, compression=NULL WHERE message_id=?`), email.SignedRaw(signed), signedID)
+	requirements.NoError(err)
 
-	requirements.NoError(st.MarkMigrationApplied(LedgerKey(src.SourceType, src.Identifier, "email-v4")))
+	requirements.NoError(st.MarkMigrationApplied(LedgerKey(src.SourceType, src.Identifier, "email-v6")))
 	sum, _, err := RunIfStale(t.Context(), st, src.SourceType, src.Identifier, src.ID, nil)
 	requirements.NoError(err)
 	assertions.Zero(sum.Errors)

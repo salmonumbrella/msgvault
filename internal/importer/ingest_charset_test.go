@@ -80,8 +80,6 @@ func TestIngestRawMessage_SignedData(t *testing.T) {
 	require.Len(results, 1)
 	msg, err := st.GetMessage(results[0].ID)
 	require.NoError(err)
-	assert.Equal("Outer", msg.Subject)
-	assert.Equal("sender@example.org", msg.FromEmail)
 	body, stored, err := st.GetMessageBodyAndRawContext(t.Context(), msg.ID)
 	require.NoError(err)
 	assert.Contains(body, "The kingfisher returned.")

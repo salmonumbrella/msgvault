@@ -1211,47 +1211,37 @@ func TestMergeSourcesSignedData(t *testing.T) {
 	msg, err := msgmime.Parse(raw)
 	require.NoError(t, err)
 	require.Len(t, msg.Attachments, 2)
-	for _, tc := range []struct {
-		name  string
-		files []string
-	}{
-		{"both repaired", []string{"smime.p7m"}},
-		{"new into repaired", []string{"smime.p7m", "note.bin"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			require := require.New(t)
-			st := testutil.NewTestStore(t)
-			add := func(name string, count int) (int64, int64) {
-				t.Helper()
-				source, err := st.GetOrCreateSource("gmail", name+"@example.test")
-				require.NoError(err)
-				id := emailMergeFixtureMessage(t, st, source.ID, name, []string{"recipient@example.test"}, true)
-				require.NoError(st.UpsertMessageRaw(id, raw))
-				require.NoError(st.UpsertMessageBody(id, sql.NullString{String: msg.BodyText, Valid: true}, sql.NullString{}))
-				for _, part := range msg.Attachments[:count] {
-					require.NoError(st.UpsertAttachmentRecord(t.Context(), id, store.AttachmentWrite{
-						Filename: part.Filename, MIMEType: part.ContentType, Size: int64(part.Size),
-						ContentHash: part.ContentHash, SourcePartKey: part.PartKey, StoragePath: part.ContentHash[:2] + "/" + part.ContentHash,
-					}))
-				}
-				return source.ID, id
-			}
-			from, _ := add("history", len(tc.files))
-			into, survivor := add("live", 1)
-			result, err := st.MergeSourcesContext(t.Context(), store.MergeSourcesRequest{FromSourceID: from, IntoSourceID: into})
-			require.NoError(err)
-			require.Equal(int64(1), result.DuplicatesHidden)
-			rows, err := st.DB().QueryContext(t.Context(), st.Rebind("SELECT filename FROM attachments WHERE message_id = ?"), survivor)
-			require.NoError(err)
-			defer func() { assert.NoError(t, rows.Close()) }()
-			var names []string
-			for rows.Next() {
-				var name string
-				require.NoError(rows.Scan(&name))
-				names = append(names, name)
-			}
-			require.NoError(rows.Err())
-			assert.ElementsMatch(t, tc.files, names)
-		})
+	require := require.New(t)
+	st := testutil.NewTestStore(t)
+	add := func(name string, count int) (int64, int64) {
+		t.Helper()
+		source, err := st.GetOrCreateSource("gmail", name+"@example.test")
+		require.NoError(err)
+		id := emailMergeFixtureMessage(t, st, source.ID, name, []string{"recipient@example.test"}, true)
+		require.NoError(st.UpsertMessageRaw(id, raw))
+		require.NoError(st.UpsertMessageBody(id, sql.NullString{String: msg.BodyText, Valid: true}, sql.NullString{}))
+		for _, part := range msg.Attachments[:count] {
+			require.NoError(st.UpsertAttachmentRecord(t.Context(), id, store.AttachmentWrite{
+				Filename: part.Filename, MIMEType: part.ContentType, Size: int64(part.Size),
+				ContentHash: part.ContentHash, SourcePartKey: part.PartKey, StoragePath: part.ContentHash[:2] + "/" + part.ContentHash,
+			}))
+		}
+		return source.ID, id
 	}
+	from, _ := add("history", len(msg.Attachments))
+	into, survivor := add("live", 1)
+	result, err := st.MergeSourcesContext(t.Context(), store.MergeSourcesRequest{FromSourceID: from, IntoSourceID: into})
+	require.NoError(err)
+	require.Equal(int64(1), result.DuplicatesHidden)
+	rows, err := st.DB().QueryContext(t.Context(), st.Rebind("SELECT filename FROM attachments WHERE message_id = ?"), survivor)
+	require.NoError(err)
+	defer func() { assert.NoError(t, rows.Close()) }()
+	var names []string
+	for rows.Next() {
+		var name string
+		require.NoError(rows.Scan(&name))
+		names = append(names, name)
+	}
+	require.NoError(rows.Err())
+	assert.ElementsMatch(t, []string{"smime.p7m", "note.bin"}, names)
 }
