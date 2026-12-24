@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
@@ -18,14 +19,16 @@ type HexSource struct {
 	Enabled           bool   `toml:"enabled"`
 	Recordings        *bool  `toml:"recordings"`
 	RecordingMaxBytes int64  `toml:"recording_max_bytes"`
+
+	resolvedMeetingsDir string
 }
 
 func (s HexSource) EffectiveAccountEmail() (string, error) {
 	return effectiveMeetingAccountEmail("hex", s.Identifier, s.AccountEmail)
 }
 func (s HexSource) EffectiveMeetingsDir() string {
-	if s.MeetingsDir != "" {
-		return s.MeetingsDir
+	if dir := cmp.Or(s.resolvedMeetingsDir, s.MeetingsDir); dir != "" {
+		return dir
 	}
 	return DefaultHexMeetingsDir()
 }
@@ -39,7 +42,7 @@ func (s HexSource) RecordingsEnabled() bool {
 	meetings := DefaultHexMeetingsDir()
 	support := filepath.Dir(meetings)
 	if !matchesHexDirectory(os.Getenv("HEX_APPLICATION_SUPPORT_DIR"), support) ||
-		!matchesHexDirectory(s.MeetingsDir, meetings) {
+		!matchesHexDirectory(s.EffectiveMeetingsDir(), meetings) {
 		return false
 	}
 	return hexKeepsAudio(filepath.Join(support, "settings.json"))

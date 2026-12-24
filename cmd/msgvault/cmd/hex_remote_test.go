@@ -2,15 +2,19 @@ package cmd
 
 import (
 	"context"
+	"encoding/json/v2"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/api"
@@ -97,4 +101,77 @@ func TestHexRecorderToHTTPArchiveAndMeetingContext(t *testing.T) {
 	after, err := st.GetMessageRaw(id)
 	must.NoError(err)
 	check.Equal(string(raw), string(after), "invalid transfers must preserve archived evidence")
+}
+
+func TestSyncHexContinuesAfterMissingFolder(t *testing.T) {
+	for _, mode := range []string{"local", "remote"} {
+		t.Run(mode, func(t *testing.T) {
+			cfg := lifecycleTestConfig(t.TempDir())
+			t.Setenv("HEX_APPLICATION_SUPPORT_DIR", t.TempDir())
+			cfg.Hex = []config.HexSource{
+				{Identifier: "missing", AccountEmail: "you@example.com", MeetingsDir: filepath.Join(cfg.HomeDir, "missing")},
+				{Identifier: "healthy", AccountEmail: "you@example.com", MeetingsDir: t.TempDir()},
+			}
+			cmd := commandWithInvocation(t, &cobra.Command{}, cfg, invocationOptions{})
+			if mode == "remote" {
+				t.Setenv(daemonCLISubprocessEnv, "")
+				server, _ := newDaemonCLIRunnerTestServer(t, nil)
+				cmd.SetContext(configureRemoteDaemonForTest(t, server.URL, cfg))
+			} else {
+				t.Setenv(daemonCLISubprocessEnv, strconv.Itoa(os.Getppid()))
+				st, cleanup, err := openWritableStoreAndInitForIngestInvocation(cmd.Context(), invocationFromCommand(cmd))
+				require.NoError(t, err)
+				for _, source := range cfg.Hex {
+					_, err = st.GetOrCreateSource(hex.SourceType, source.Identifier)
+					require.NoError(t, err)
+				}
+				cleanup()
+			}
+			var out strings.Builder
+			cmd.SetOut(&out)
+			err := syncHexCmd.RunE(cmd, nil)
+			require.ErrorContains(t, err, cfg.Hex[0].MeetingsDir)
+			assert.Equal(t, 1, strings.Count(out.String(), "Hex sync complete!"))
+		})
+	}
+}
+
+func TestSyncHexBuildCacheSkipsMissingFolder(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		healthy bool
+		want    []string
+	}{
+		{"every folder missing", false, nil},
+		{"one folder readable", true, []string{"healthy"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var refreshed []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var request hex.RemoteRequest
+				if !assert.NoError(t, json.UnmarshalRead(r.Body, &request)) {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				assert.Equal(t, "refresh", request.Action)
+				assert.True(t, request.BuildCache)
+				refreshed = append(refreshed, request.Source.Identifier)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			t.Cleanup(server.Close)
+			cfg := lifecycleTestConfig(t.TempDir())
+			cfg.Hex = []config.HexSource{{Identifier: "missing", AccountEmail: "you@example.com", MeetingsDir: filepath.Join(cfg.HomeDir, "missing")}}
+			if tc.healthy {
+				cfg.Hex = append(cfg.Hex, config.HexSource{Identifier: "healthy", AccountEmail: "you@example.com", MeetingsDir: t.TempDir()})
+			}
+			t.Setenv(daemonCLISubprocessEnv, "")
+			cmd := addManualSyncCacheFlags(&cobra.Command{})
+			require.NoError(t, cmd.Flags().Set("build-cache", "true"))
+			cmd.SetContext(configureRemoteDaemonForTest(t, server.URL, cfg))
+			cmd.SetOut(io.Discard)
+			require.ErrorContains(t, syncHexCmd.RunE(cmd, nil), cfg.Hex[0].MeetingsDir)
+			assert.Equal(t, tc.want, refreshed)
+		})
+	}
 }
