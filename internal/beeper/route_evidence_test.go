@@ -1484,7 +1484,7 @@ func TestAppliedRosterRefreshesRouteAccountAndMerge(t *testing.T) {
 				detail := &listing.Items[0]
 				opts := ImportOptions{AccountID: "signal", NoMedia: true, ShouldStop: func() bool { return false }, routeAccount: &Account{AccountID: "signal", Bridge: &AccountBridge{Type: "signal"}, Status: "connected"}}
 				state := NewSyncState()
-				_, _, err = imp.syncChat(t.Context(), 0, source.ID, detail, opts, state, time.Time{}, false, false, &ImportSummary{})
+				_, _, err = imp.syncChat(t.Context(), 0, source.ID, detail, opts, state, time.Time{}, time.Time{}, false, false, &ImportSummary{})
 				requirements.NoError(err)
 				requirements.Equal("done", state.Chats[chat.ID].RosterWork.Phase)
 				peer := participantForBeeperUser(t, st, "@signal_ann:beeper.local")
@@ -1499,7 +1499,7 @@ func TestAppliedRosterRefreshesRouteAccountAndMerge(t *testing.T) {
 					state.Chats[chat.ID].RosterWork.MemberFirst = false
 					opts.routeAccount.Status = "disconnected"
 					imp = NewImporter(st, imp.client)
-					_, _, err = imp.syncChat(t.Context(), 0, source.ID, detail, opts, state, time.Time{}, false, false, &ImportSummary{})
+					_, _, err = imp.syncChat(t.Context(), 0, source.ID, detail, opts, state, time.Time{}, time.Time{}, false, false, &ImportSummary{})
 					requirements.NoError(err)
 					after, err := st.GetPersonMessagingRoutesContext(t.Context(), query)
 					requirements.NoError(err)
@@ -1508,7 +1508,7 @@ func TestAppliedRosterRefreshesRouteAccountAndMerge(t *testing.T) {
 					if truncated {
 						assertions.Contains(after.Routes.Items[0].Reasons, "membership_incomplete")
 						state.Chats[chat.ID].RosterWork.MemberFirst = true
-						_, _, err = imp.syncChat(t.Context(), 0, source.ID, detail, opts, state, time.Time{}, false, false, &ImportSummary{})
+						_, _, err = imp.syncChat(t.Context(), 0, source.ID, detail, opts, state, time.Time{}, time.Time{}, false, false, &ImportSummary{})
 						requirements.NoError(err)
 						after, err = st.GetPersonMessagingRoutesContext(t.Context(), query)
 						requirements.NoError(err)
@@ -1518,7 +1518,7 @@ func TestAppliedRosterRefreshesRouteAccountAndMerge(t *testing.T) {
 					opts.routeAccount.Status = "connected"
 					state.Chats[chat.ID].RosterWork.MemberFirst = false
 					imp = NewImporter(st, imp.client)
-					_, _, err = imp.syncChat(t.Context(), 0, source.ID, detail, opts, state, time.Time{}, false, false, &ImportSummary{})
+					_, _, err = imp.syncChat(t.Context(), 0, source.ID, detail, opts, state, time.Time{}, time.Time{}, false, false, &ImportSummary{})
 					requirements.NoError(err)
 					recovered, err := st.GetPersonMessagingRoutesContext(t.Context(), query)
 					requirements.NoError(err)
@@ -1526,7 +1526,7 @@ func TestAppliedRosterRefreshesRouteAccountAndMerge(t *testing.T) {
 					if truncated {
 						assertions.Equal("unresolved", recovered.Routes.Items[0].Status)
 						state.Chats[chat.ID].RosterWork.MemberFirst = true
-						_, _, err = imp.syncChat(t.Context(), 0, source.ID, detail, opts, state, time.Time{}, false, false, &ImportSummary{})
+						_, _, err = imp.syncChat(t.Context(), 0, source.ID, detail, opts, state, time.Time{}, time.Time{}, false, false, &ImportSummary{})
 						requirements.NoError(err)
 						recovered, err = st.GetPersonMessagingRoutesContext(t.Context(), query)
 						requirements.NoError(err)
@@ -1543,7 +1543,7 @@ func TestAppliedRosterRefreshesRouteAccountAndMerge(t *testing.T) {
 					f.mu.Unlock()
 					opts.routeAccount.Status = "connected"
 					imp = NewImporter(st, imp.client)
-					_, _, err = imp.syncChat(t.Context(), 0, source.ID, detail, opts, state, time.Time{}, false, false, &ImportSummary{})
+					_, _, err = imp.syncChat(t.Context(), 0, source.ID, detail, opts, state, time.Time{}, time.Time{}, false, false, &ImportSummary{})
 					requirements.NoError(err)
 					merged, err := st.GetPersonMessagingRoutesContext(t.Context(), query)
 					requirements.NoError(err)
@@ -1551,7 +1551,7 @@ func TestAppliedRosterRefreshesRouteAccountAndMerge(t *testing.T) {
 					if truncated {
 						assertions.Equal("unresolved", merged.Routes.Items[0].Status)
 						state.Chats[chat.ID].RosterWork.MemberFirst = true
-						_, _, err = imp.syncChat(t.Context(), 0, source.ID, detail, opts, state, time.Time{}, false, false, &ImportSummary{})
+						_, _, err = imp.syncChat(t.Context(), 0, source.ID, detail, opts, state, time.Time{}, time.Time{}, false, false, &ImportSummary{})
 						requirements.NoError(err)
 						merged, err = st.GetPersonMessagingRoutesContext(t.Context(), query)
 						requirements.NoError(err)
