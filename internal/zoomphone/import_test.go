@@ -60,7 +60,7 @@ func TestZoomPhoneHistory(t *testing.T) {
 			if run == 1 {
 				result = "no_answer"
 			}
-			_, _ = fmt.Fprintf(w, `{"next_page_token":%q,"call_elements":[{"call_element_id":%q,"direction":"inbound","start_time":%q,"caller_did_number":"+12025550101","result":%q,"talk_time":150,"wait_time":70}]}`, next, from+token, from, result)
+			_, _ = fmt.Fprintf(w, `{"next_page_token":%q,"call_elements":[{"call_element_id":%q,"direction":"inbound","start_time":%q,"caller_did_number":"+12025550101","result":%q,"talk_time":150,"wait_time":70}]}`, next, from+token, from, result) //nolint:gosec // local test server returns fixture JSON
 		})
 		summary, err := client.Import(t.Context(), st, owner, now)
 		require.NoError(t, err)

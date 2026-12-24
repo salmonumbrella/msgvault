@@ -61,11 +61,11 @@ func (c *Client) fetch(ctx context.Context, params url.Values) (page, error) {
 		return c.http.Do(req)
 	}, func(resp *http.Response) bool { return resp.StatusCode == http.StatusTooManyRequests })
 	if err != nil {
-		return page{}, cmp.Or(ctx.Err(), errors.New("Zoom Phone request failed"))
+		return page{}, fmt.Errorf("fetch Zoom Phone calls: %w", cmp.Or(ctx.Err(), errors.New("request failed")))
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return page{}, fmt.Errorf("Zoom Phone returned HTTP %d", resp.StatusCode)
+		return page{}, fmt.Errorf("fetch Zoom Phone calls: HTTP %d", resp.StatusCode)
 	}
 	var p *page
 	if err := json.UnmarshalRead(resp.Body, &p); err != nil || p == nil || (p.Elements == nil && (p.Total == nil || *p.Total != 0)) {
@@ -96,7 +96,7 @@ func (c *Client) history(ctx context.Context, now time.Time, save func([]jsontex
 				break
 			}
 			if seen[p.Next] {
-				return errors.New("Zoom Phone repeated a page token")
+				return errors.New("fetch Zoom Phone calls: repeated page token")
 			}
 			seen[p.Next] = true
 			params.Set("next_page_token", p.Next)
