@@ -3055,6 +3055,8 @@ If an earlier version's interrupted ZIP import is followed by a changed ZIP, rer
 
 `import-mbox` does not import mail you deleted in Thunderbird or the old copies of mail you moved, except mail downloaded over POP. The summary counts any messages left out. See [Mail deleted in Thunderbird](usage/importing.md#mail-deleted-in-thunderbird).
 
+A message counts as an unsent draft when its `X-Gmail-Labels` header lists `Drafts`.
+
 | Flag | Default | Description |
 |---|---|---|
 | `--source-type` | `mbox` | Source type recorded in database (e.g., `hey` or `google-groups`) |
@@ -3100,6 +3102,9 @@ Maildir flags map to `DRAFT`, `STARRED`, `PASSED`, `REPLIED`, and `TRASH`
 labels. Messages without the seen (`S`) flag get `UNREAD`, and trashed messages
 are still archived.
 
+A message counts as an unsent draft when its file has the draft (`D`) flag. It
+stays a draft if you later clear the flag and import the unchanged file again.
+
 | Flag | Default | Description |
 |---|---|---|
 | `--identifier` | — | Required account identifier |
@@ -3136,6 +3141,9 @@ run the import on that host with `--local`.
 Pass an Apple Mail mailbox tree containing `.mbox` or `.imapmbox` directories
 with `Messages/` subdirectories of `.emlx` files, or point directly at one
 `.mbox` directory. Labels come from directory names.
+
+A message counts as an unsent draft when Apple Mail marked it as a draft in its
+`.emlx` file.
 
 If the import succeeds but its analytics cache refresh fails, your imported
 messages stay saved and searchable. The command exits nonzero and states in the
