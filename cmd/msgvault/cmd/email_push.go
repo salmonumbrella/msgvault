@@ -227,7 +227,7 @@ func runEmailPushSource(ctx context.Context, src *store.Source, st *store.Store,
 	)
 	switch src.SourceType {
 	case sourceTypeMSMail:
-		result, syncErr := runMSMailSync(ctx, st, src, nil, state)
+		result, syncErr := runScheduledMSMailSync(ctx, src, st, state)
 		err = syncErr
 		if result != nil {
 			summary = &gmail.SyncSummary{Errors: int64(result.Errors)}

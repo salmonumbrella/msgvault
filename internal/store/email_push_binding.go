@@ -11,8 +11,9 @@ import (
 )
 
 const (
-	emailPushIMAPSourceType  = "imap"
-	emailPushGmailSourceType = "gmail"
+	emailPushIMAPSourceType   = "imap"
+	emailPushGmailSourceType  = "gmail"
+	emailPushMSMailSourceType = "msmail"
 )
 
 func emailPushBindingKey(sourceID int64) string {
@@ -44,7 +45,7 @@ func (s *Store) BindEmailPushSource(ctx context.Context, sourceID int64) (*Sourc
 		if source.HistoryOnly || source.MergedIntoSourceID != 0 {
 			return fmt.Errorf("source %d: %w", sourceID, ErrSourceRetired)
 		}
-		if source.SourceType != emailPushIMAPSourceType && source.SourceType != emailPushGmailSourceType && source.SourceType != "msmail" {
+		if source.SourceType != emailPushIMAPSourceType && source.SourceType != emailPushGmailSourceType && source.SourceType != emailPushMSMailSourceType {
 			return fmt.Errorf("%w: email push requires an active IMAP, Gmail or Graph mail source", ErrSourceSettingsInvalid)
 		}
 		key := emailPushBindingKey(sourceID)

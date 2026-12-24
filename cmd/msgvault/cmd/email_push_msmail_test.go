@@ -133,3 +133,26 @@ func TestEmailPushMSMailListener(t *testing.T) {
 		<-done
 	})
 }
+
+func TestEmailPushMSMailDefaultIdentity(t *testing.T) {
+	for _, optOut := range []bool{false, true} {
+		t.Run(fmt.Sprintf("optOut=%t", optOut), func(t *testing.T) {
+			st, state, src, _ := graphWakeFixture(t)
+			ctx := t.Context()
+			if optOut {
+				require.NoError(t, st.UpdateSourceSyncConfig(ctx, src.ID, `{"no_default_identity":true}`))
+			}
+			// Account setup runs before Graph credentials are required.
+			_, err := runEmailPushSource(ctx, src, st, state, nil)
+			require.Error(t, err)
+			ids, err := st.ListAccountIdentitiesContext(ctx, src.ID)
+			require.NoError(t, err)
+			if optOut {
+				assert.Empty(t, ids)
+				return
+			}
+			require.Len(t, ids, 1)
+			assert.Equal(t, src.Identifier, ids[0].Address)
+		})
+	}
+}

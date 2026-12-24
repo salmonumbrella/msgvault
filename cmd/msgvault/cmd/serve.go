@@ -5076,7 +5076,7 @@ func runScheduledSync(ctx context.Context, identifier string, s *store.Store, ge
 		case sourceTypeTeams:
 			err = runScheduledTeamsSync(ctx, src, s, state)
 		case sourceTypeMSMail:
-			err = runScheduledMSMailSync(ctx, src, s, state)
+			_, err = runScheduledMSMailSync(ctx, src, s, state)
 		case sourceTypeDiscord:
 			var discordSummary *discord.ImportSummary
 			discordSummary, err = importDiscordSourceForScheduledRun(

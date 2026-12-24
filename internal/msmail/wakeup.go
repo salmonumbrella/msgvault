@@ -40,6 +40,11 @@ func (c *Client) Changed(ctx context.Context, st *store.Store, sourceID int64) (
 // are paused.
 func wakeCursors(ctx context.Context, st *store.Store, sourceID int64) (map[string]string, error) {
 	cursors := map[string]string{}
+	if _, err := st.GetActiveSync(sourceID); err == nil {
+		return cursors, nil
+	} else if !errors.Is(err, store.ErrSyncRunNotFound) {
+		return nil, err
+	}
 	run, err := st.GetLatestSyncContext(ctx, sourceID, 0)
 	if errors.Is(err, store.ErrSyncRunNotFound) {
 		return cursors, nil
@@ -48,11 +53,11 @@ func wakeCursors(ctx context.Context, st *store.Store, sourceID int64) (map[stri
 		return nil, err
 	}
 	// The wait bounds full syncs while a failure persists.
-	if run.Status == store.SyncStatusRunning || run.Status != store.SyncStatusCompleted &&
+	if run.Status != store.SyncStatusCompleted &&
 		(!run.CompletedAt.Valid || time.Since(run.CompletedAt.Time) < 15*time.Minute) {
 		return cursors, nil
 	}
-	run, err = st.GetLastSuccessfulSyncContext(ctx, sourceID)
+	run, err = st.GetLastSuccessfulSyncByType(ctx, sourceID, SourceType)
 	if errors.Is(err, store.ErrSyncRunNotFound) {
 		return cursors, nil
 	}

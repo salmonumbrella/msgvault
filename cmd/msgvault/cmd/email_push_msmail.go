@@ -14,7 +14,7 @@ const graphCheckInterval = time.Minute
 
 func runMSMailPushListener(ctx context.Context, b emailPushBinding, sched *scheduler.Scheduler, state *invocation, check func(context.Context) (bool, error)) {
 	delay := graphCheckInterval
-	for waitEmailPushRetry(ctx, delay) {
+	for waitForRetry(ctx, delay) {
 		changed, err := check(ctx)
 		if ctx.Err() != nil {
 			return

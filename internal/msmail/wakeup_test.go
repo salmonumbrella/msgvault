@@ -133,3 +133,47 @@ func TestImportRemovedSource(t *testing.T) {
 	_, err = st.GetSourceByTypeAndIdentifier(t.Context(), SourceType, src.Identifier)
 	require.ErrorIs(err, store.ErrSourceNotFound)
 }
+
+func pendingGraphWake(t *testing.T) (*store.Store, *store.Source, *Client) {
+	t.Helper()
+	st := testutil.NewTestStore(t)
+	f := newFakeGraph(t)
+	_, err := f.sync(t, st)
+	require.NoError(t, err)
+	src, err := st.GetOrCreateSource(SourceType, "me@example.com")
+	require.NoError(t, err)
+	f.put("next", "inbox")
+	c := NewClient(f.srv.URL, func(context.Context) (string, error) { return "tok", nil }, 1000)
+	return st, src, c
+}
+
+func TestMSMailWakeAfterMboxImport(t *testing.T) {
+	st, src, c := pendingGraphWake(t)
+	run, err := st.StartSync(src.ID, "import-mbox")
+	require.NoError(t, err)
+	require.NoError(t, st.CompleteSyncAndPreserveSourceCursorContext(t.Context(), run, src.ID, "offset:42"))
+	changed, err := c.Changed(t.Context(), st, src.ID)
+	require.NoError(t, err)
+	assert.True(t, changed)
+}
+
+func TestMSMailWakeAbandonedSync(t *testing.T) {
+	st, src, c := pendingGraphWake(t)
+	ctx := t.Context()
+	execution, err := st.AcquireSyncExecutionContext(ctx, src.ID)
+	require.NoError(t, err)
+	run, err := execution.StartSyncContext(ctx, SourceType, "")
+	require.NoError(t, err)
+	require.NoError(t, execution.Release())
+	changed, err := c.Changed(ctx, st, src.ID)
+	require.NoError(t, err)
+	assert.False(t, changed)
+	latest, err := st.GetLatestSync(src.ID)
+	require.NoError(t, err)
+	assert.Equal(t, store.SyncStatusFailed, latest.Status)
+	_, err = st.DB().ExecContext(ctx, st.Rebind(`UPDATE sync_runs SET completed_at = ? WHERE id = ?`), time.Now().UTC().Add(-15*time.Minute), run)
+	require.NoError(t, err)
+	changed, err = c.Changed(ctx, st, src.ID)
+	require.NoError(t, err)
+	assert.True(t, changed)
+}
