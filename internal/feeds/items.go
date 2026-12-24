@@ -249,10 +249,10 @@ func siteURL(documentURL string, feed *gofeed.Feed) string {
 // https URLs that the archive accepts.
 func resolveURL(base, ref string) string {
 	ref = strings.TrimSpace(ref)
-	if ref == "" || strings.ContainsFunc(ref, func(r rune) bool { return r <= ' ' }) {
+	if ref == "" || strings.ContainsFunc(ref, func(r rune) bool { return r < ' ' }) {
 		return ""
 	}
-	parsed, err := url.Parse(ref)
+	parsed, err := url.Parse(strings.ReplaceAll(ref, " ", "%20"))
 	if err != nil {
 		return ""
 	}
