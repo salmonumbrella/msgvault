@@ -39,6 +39,19 @@ func archiveEmailSource(t *testing.T, sourceType, body string) (*store.Store, *s
 	return st, src, archiveEmail(t, st, src, "old", body)
 }
 
+func TestEmailRebuildsSoftHyphenSearch(t *testing.T) {
+	const pasted = "Kranken\u00adversicherung"
+	st, src, id := archiveEmailSource(t, "gmail", pasted)
+	raw := strings.Replace(emailRaw, "Heizk=C3=B6rper", "Kranken&shy;versicherung", 1)
+	require.NoError(t, st.UpsertMessageRaw(id, []byte(raw)))
+	Heal(t.Context(), slog.New(slog.DiscardHandler), st, src)
+	for _, query := range []string{"Krankenversicherung", pasted} {
+		matches, _, err := st.SearchMessagesContext(t.Context(), query, 0, 10)
+		require.NoError(t, err)
+		assert.Len(t, matches, 1, query)
+	}
+}
+
 func TestEmailRebuildsArchivedText(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

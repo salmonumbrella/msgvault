@@ -16,6 +16,11 @@ import (
 	"golang.org/x/text/encoding/traditionalchinese"
 )
 
+// WithoutSoftHyphens removes discretionary line breaks from searchable words.
+func WithoutSoftHyphens(s string) string {
+	return strings.ReplaceAll(s, "\u00ad", "")
+}
+
 // WithoutUTF8BOM removes a leading UTF-8 BOM before parsing bytes.
 func WithoutUTF8BOM(reader io.Reader) io.Reader {
 	buffered := bufio.NewReader(reader)
