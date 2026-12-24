@@ -18,6 +18,8 @@ import (
 // openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=Example -keyout key -out cert
 // openssl cms -sign -nodetach -signer cert -inkey key -in short -outform DER -out signed.der
 // openssl cms -sign -nodetach -stream -signer cert -inkey key -in inner -outform DER -out streamed.ber
+// invite is a text/calendar REQUEST with one VEVENT and summary "Signed meeting".
+// openssl cms -sign -nodetach -signer cert -inkey key -in invite -outform DER -out invite.der
 // openssl crl2pkcs7 -nocrl -certfile cert -outform DER -out certs.p7c
 // printf 'Encrypted text.' | openssl cms -encrypt -aes256 -outform DER -out encrypted.der cert
 func TestParseSignedData(t *testing.T) {
@@ -29,6 +31,11 @@ func TestParseSignedData(t *testing.T) {
 	}
 	der := read("signed.der")
 	stream := read("streamed.ber")
+	padded := append([]byte{0x30, 0x83, 0}, der[2:]...)
+	// Wrap the first 4096-byte segment (including its four header bytes)
+	// in a constructed OCTET STRING, leaving the next segment at the top level.
+	nested := bytes.Replace(stream, []byte{0x04, 0x82, 0x10, 0},
+		[]byte{0x24, 0x82, 0x10, 4, 0x04, 0x82, 0x10, 0}, 1)
 	// Change the encapsulated content type from id-data to id-signedData.
 	nonData := bytes.Replace(der, []byte("\x2a\x86\x48\x86\xf7\x0d\x01\x07\x01"),
 		[]byte("\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02"), 1)
@@ -38,6 +45,8 @@ func TestParseSignedData(t *testing.T) {
 		want string
 	}{
 		{"DER", der, "Signed text."},
+		{"padded length", padded, "Signed text."},
+		{"nested chunks", nested, "The kingfisher returned."},
 		{"legacy", der, "Signed text."},
 		{"streamed", stream, "The kingfisher returned."},
 		{"encrypted", read("encrypted.der"), ""},

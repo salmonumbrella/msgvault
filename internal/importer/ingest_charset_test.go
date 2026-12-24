@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
@@ -51,15 +52,14 @@ func TestIngestRawMessage_DeclaredUTF8HTML(t *testing.T) {
 	assert.Contains(message.Snippet, "Heizkörper")
 }
 
-func TestIngestRawMessage_SignedData(t *testing.T) {
+func ingestSignedMail(t *testing.T, fixture string) (*store.Store, []byte) {
+	t.Helper()
 	testutil.SkipIfPostgres(t, "SQLite fixtures require SQLite")
-	assert := assert.New(t)
 	require := require.New(t)
 	st := testutil.NewSQLiteTestStore(t)
-	require.True(st.FTS5Available())
 	source, err := st.GetOrCreateSource("mbox", "archive@example.org")
 	require.NoError(err)
-	data, err := os.ReadFile("../mime/testdata/streamed.ber")
+	data, err := os.ReadFile("../mime/testdata/" + fixture)
 	require.NoError(err)
 	raw := []byte("From: sender@example.org\r\nSubject: Outer\r\nMIME-Version: 1.0\r\n" +
 		"Content-Type: application/pkcs7-mime; name=smime.p7m\r\n" +
@@ -68,6 +68,14 @@ func TestIngestRawMessage_SignedData(t *testing.T) {
 	err = IngestRawMessage(t.Context(), st, source.ID, "archive@example.org", t.TempDir(),
 		nil, "signed-1", hex.EncodeToString(digest[:]), raw, time.Time{}, slog.Default(), nil)
 	require.NoError(err)
+	return st, raw
+}
+
+func TestIngestRawMessage_SignedData(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	st, raw := ingestSignedMail(t, "streamed.ber")
+	require.True(st.FTS5Available())
 	results, total, err := st.SearchMessages("kingfisher", 0, 10)
 	require.NoError(err)
 	require.Equal(int64(1), total)
@@ -88,4 +96,12 @@ func TestIngestRawMessage_SignedData(t *testing.T) {
 		names[file.SourcePartKey] = file.Filename
 	}
 	assert.Equal(map[string]string{"mime:0": "smime.p7m", "mime:0.2": "note.bin"}, names)
+}
+
+func TestIngestRawMessage_SignedInvite(t *testing.T) {
+	st, _ := ingestSignedMail(t, "invite.der")
+	var count int
+	require.NoError(t, st.DB().QueryRowContext(t.Context(),
+		"SELECT COUNT(*) FROM messages WHERE message_type='calendar_event'").Scan(&count))
+	assert.Equal(t, 1, count)
 }

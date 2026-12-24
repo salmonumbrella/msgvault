@@ -173,6 +173,11 @@ func (a *storeAPIAdapter) readForwardAttachments(
 			Disposition: part.Disposition, IsInline: part.IsInline, Content: part.Content,
 		}
 		index := matchForwardAttachmentRef(part, refs, used)
+		if index < 0 && strings.HasPrefix(part.PartKey, "mime:0.") {
+			// Older archives cataloged only smime.p7m. Forwarding that
+			// wrapper already carries the inner file.
+			continue
+		}
 		if part.Size != 0 && index >= 0 {
 			used[index] = true
 			boundHashes[strings.ToLower(refs[index].ContentHash)] = true

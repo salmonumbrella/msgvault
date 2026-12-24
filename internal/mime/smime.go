@@ -1,7 +1,5 @@
 package mime
 
-import "encoding/asn1"
-
 // signedContent extracts the MIME entity from CMS SignedData. It makes no
 // assertion about the signature or the signer's identity.
 func signedContent(data []byte) []byte {
@@ -27,22 +25,37 @@ func signedContent(data []byte) []byte {
 	if len(encap) != 0 {
 		return nil
 	}
-	if text := content.take(0x04); text != nil && len(content) == 0 {
-		return text
-	}
-	chunks := content.take(0x24)
-	if len(content) != 0 {
+	text, ok := content.octets(nil, 0)
+	if !ok || len(content) != 0 {
 		return nil
 	}
-	var text []byte
-	for len(chunks) > 0 {
-		chunk := chunks.take(0x04)
-		if chunk == nil {
-			return nil
-		}
-		text = append(text, chunk...)
-	}
 	return text
+}
+
+// Constructed OCTET STRINGs can themselves contain constructed segments.
+// Bound recursion and append all leaves into the same buffer.
+func (fields *cmsFields) octets(dst []byte, depth int) ([]byte, bool) {
+	if chunk := fields.take(0x04); chunk != nil {
+		if depth == 0 {
+			return chunk, true
+		}
+		return append(dst, chunk...), true
+	}
+	if depth >= 32 {
+		return nil, false
+	}
+	chunks := fields.take(0x24)
+	if chunks == nil {
+		return nil, false
+	}
+	for len(chunks) > 0 {
+		var ok bool
+		dst, ok = chunks.octets(dst, depth+1)
+		if !ok {
+			return nil, false
+		}
+	}
+	return dst, true
 }
 
 // cmsFields is a cursor over siblings in a BER container.
@@ -54,13 +67,7 @@ func (fields *cmsFields) take(tag byte) cmsFields {
 		return nil
 	}
 	if data[1] != 0x80 {
-		var value asn1.RawValue
-		rest, err := asn1.Unmarshal(data, &value)
-		if err != nil {
-			return nil
-		}
-		*fields = rest
-		return value.Bytes
+		return fields.takeDefinite()
 	}
 
 	// Streaming CMS uses indefinite lengths. Count nested containers
@@ -83,13 +90,40 @@ func (fields *cmsFields) take(tag byte) cmsFields {
 			depth++
 			rest = rest[2:]
 		default:
-			var value asn1.RawValue
-			next, err := asn1.Unmarshal(rest, &value)
-			if err != nil {
+			if rest.takeDefinite() == nil {
 				return nil
 			}
-			rest = next
 		}
 	}
 	return nil
+}
+
+// takeDefinite consumes a single-byte tag and a definite BER length.
+// Unlike DER, BER permits leading zeroes and long form for short values.
+func (fields *cmsFields) takeDefinite() cmsFields {
+	data := *fields
+	if data[0]&0x1f == 0x1f {
+		return nil // high-tag-number form
+	}
+	n := int(data[1])
+	data = data[2:]
+	if n >= 128 {
+		width := n & 0x7f
+		if width == 0 || width == 127 || width > len(data) {
+			return nil
+		}
+		n = 0
+		for _, b := range data[:width] {
+			if n > len(data)>>8 {
+				return nil
+			}
+			n = n<<8 | int(b)
+		}
+		data = data[width:]
+	}
+	if n > len(data) {
+		return nil
+	}
+	*fields = data[n:]
+	return data[:n]
 }

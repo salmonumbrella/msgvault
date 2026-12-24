@@ -670,3 +670,25 @@ func TestDraftForwardAttachmentsSurviveParentRemoval(t *testing.T) {
 	requirements.NoError(reader.Close())
 	assertions.Equal(content, got)
 }
+
+func TestDraftForwardSignedWrapperOnly(t *testing.T) {
+	fixture := newAttachmentMaintenanceFixture(t)
+	data, err := os.ReadFile("../../../internal/mime/testdata/streamed.ber")
+	require.NoError(t, err)
+	parent, err := msgmime.Parse([]byte("Content-Type: application/pkcs7-mime; name=smime.p7m\r\n" +
+		"Content-Transfer-Encoding: base64\r\n\r\n" + base64.StdEncoding.EncodeToString(data)))
+	require.NoError(t, err)
+	require.Len(t, parent.Attachments, 2)
+	hash := fixture.writeLoose(data)
+	require.NoError(t, fixture.store.UpsertAttachment(t.Context(), fixture.messageID,
+		"smime.p7m", "application/pkcs7-mime", hash[:2]+"/"+hash, hash, len(data)))
+	refs, err := fixture.store.MessageMIMEAttachmentsContext(t.Context(), fixture.messageID)
+	require.NoError(t, err)
+	require.Len(t, refs, 1)
+	adapter := &storeAPIAdapter{attachmentMaintenance: fixture.maintenance}
+	attachments, problems := adapter.readForwardAttachments(t.Context(), parent, refs)
+	assert.Empty(t, problems)
+	require.Len(t, attachments, 1)
+	assert.Equal(t, "smime.p7m", attachments[0].Filename)
+	assert.Equal(t, data, attachments[0].Content)
+}
