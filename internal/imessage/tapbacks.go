@@ -119,53 +119,6 @@ func tapbackTarget(associated *string) string {
 	return guid
 }
 
-// Read only the requested GUIDs, including targets older than the import cursor.
-func (c *Client) tapbackRowIDs(ctx context.Context, targets []string, cleanup bool) (map[string]int64, error) {
-	args := make([]any, len(targets))
-	for i, guid := range targets {
-		args[i] = guid
-	}
-	in := strings.Repeat("?,", len(args)-1) + "?"
-	var guid string
-	var id int64
-	var code *int64
-	dest := []any{&guid, &id}
-	grouped := ` FROM message WHERE guid IN (` + in + `) GROUP BY guid`
-	query := `SELECT guid, MIN(ROWID)` + grouped
-	if cleanup {
-		query = `SELECT guid, MIN(ROWID), MAX(associated_message_type)` + grouped + ` HAVING COUNT(*) = 1`
-		dest = append(dest, &code)
-	}
-	rows, err := c.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("look up tapback targets: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	ids := make(map[string]int64, len(targets))
-	for rows.Next() {
-		if err := rows.Scan(dest...); err != nil {
-			return nil, err
-		}
-		if !cleanup || !isTapback(code) {
-			ids[guid] = id
-		}
-	}
-	return ids, rows.Err()
-}
-
-func (cleanup *tapbackCleanup) readTargets(ctx context.Context, s *store.Store, sourceID int64, rowIDs map[string]int64) ([]string, map[string]store.StoredMessage, error) {
-	readMessages := s.StoredMessagesContext
-	if cleanup != nil {
-		readMessages = s.TapbackMessagesContext
-	}
-	keys := make([]string, 0, len(rowIDs))
-	for _, id := range rowIDs {
-		keys = append(keys, strconv.FormatInt(id, 10))
-	}
-	stored, err := readMessages(ctx, sourceID, rawFormatIMessage, keys)
-	return keys, stored, err
-}
-
 func (c *Client) flushTapbacks(
 	ctx context.Context, s *store.Store, sourceID int64, groups map[string][]messageRow,
 	ownerID int64, phones, emails map[string]int64, summary *ImportSummary, cleanup *tapbackCleanup,
@@ -181,11 +134,7 @@ func (c *Client) flushTapbacks(
 		return tapbackActor(*msg.HandleID), pid, err
 	}
 	for targets := range slices.Chunk(slices.Collect(maps.Keys(groups)), sqliteBindChunkSize) {
-		rowIDs, err := c.tapbackRowIDs(ctx, targets, cleanup != nil)
-		if err != nil {
-			return err
-		}
-		keys, stored, err := cleanup.readTargets(ctx, s, sourceID, rowIDs)
+		rowIDs, keys, stored, err := c.storedTargets(ctx, s, sourceID, targets, cleanup != nil)
 		if err != nil {
 			return err
 		}
