@@ -74,6 +74,8 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 		require.NoError(err)
 		assert.Equal(created.UID, retried.UID)
 
+		_, err = client.MutateMetadataKey(t.Context(), "msgvault", created.UID, "msgvault.person.note", nil, "from calendar")
+		require.NoError(err)
 		_, err = agenda.Link(t.Context(), 2, created.Ref, "")
 		require.NoError(err)
 		for id, other := range map[int64]string{1: "person-b", 2: "person-a"} {
@@ -109,6 +111,7 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 		assert.Equal("person-b", direct.Metadata["msgvault.person.person-b"])
 		assert.Equal("kept", direct.Metadata["external.key"])
 		assert.Equal("gift ideas", direct.Metadata[ListMetadataKey])
+		assert.Equal("from calendar", direct.Metadata["msgvault.person.note"])
 		linked, err := agenda.Link(t.Context(), 2, created.UID, "")
 		require.NoError(err)
 		assert.Equal(direct.Revision, linked.Revision)
@@ -171,23 +174,36 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 			if i >= 5 {
 				want = ErrUnsafeListMetadata
 			}
-			linkID := int64(1)
+			personID := int64(1)
 			if _, ok := metadata[AdditionalPersonKey("person-b")]; ok {
-				linkID = 2
+				personID = 2
 				listed, err := agenda.List(t.Context(), 1)
 				require.NoError(err)
 				assert.True(slices.ContainsFunc(listed.Items, func(item Item) bool { return item.UID == task.UID }))
 			}
-			_, err = agenda.Link(t.Context(), linkID, task.UID, "work")
+			_, err = agenda.Link(t.Context(), personID, task.UID, "work")
 			require.ErrorIs(err, want)
-			_, err = agenda.Unlink(t.Context(), 1, task.UID)
+			_, err = agenda.Unlink(t.Context(), personID, task.UID)
 			require.ErrorIs(err, want)
-			_, err = agenda.Update(t.Context(), 1, task.UID, UpdateInput{List: new("work")})
+			_, err = agenda.Update(t.Context(), personID, task.UID, UpdateInput{List: new("work")})
 			require.ErrorIs(err, want)
 			after, err := client.GetTask(t.Context(), "msgvault", task.UID)
 			require.NoError(err)
 			assert.Equal(task.Revision, after.Revision)
 			assert.Equal(task.Metadata, after.Metadata)
+
+			if personID == 2 {
+				_, err = agenda.Update(t.Context(), 1, task.UID, UpdateInput{List: new("work")})
+				require.NoError(err)
+				_, err = agenda.Unlink(t.Context(), 1, task.UID)
+				require.NoError(err)
+				after, err = client.GetTask(t.Context(), "msgvault", task.UID)
+				require.NoError(err)
+				assert.NotContains(after.Metadata, PersonMetadataKey)
+				assert.Equal("work", after.Metadata[ListMetadataKey])
+				key := AdditionalPersonKey("person-b")
+				assert.Equal(task.Metadata[key], after.Metadata[key])
+			}
 		}
 	})
 

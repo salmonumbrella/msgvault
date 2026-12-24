@@ -283,10 +283,6 @@ func PersonUIDs(ctx context.Context, people IdentityStore, personID int64) ([]st
 // AdditionalPersonKey lets Kata filter a shared task by each additional UID.
 func AdditionalPersonKey(uid string) string { return PersonMetadataKey + "." + uid }
 
-func isPersonKey(key string) bool {
-	return key == PersonMetadataKey || strings.HasPrefix(key, PersonMetadataKey+".")
-}
-
 func personLinkUID(key string, value any) (string, bool) {
 	uid, ok := value.(string)
 	return uid, ok && strings.TrimSpace(uid) != "" && (key == PersonMetadataKey || key == AdditionalPersonKey(uid))
@@ -295,12 +291,12 @@ func personLinkUID(key string, value any) (string, bool) {
 func personLinks(metadata map[string]any, uids []string) ([]string, error) {
 	var links []string
 	for key, value := range metadata {
-		if !isPersonKey(key) {
-			continue
-		}
 		uid, ok := personLinkUID(key, value)
 		if !ok {
-			return nil, ErrUnsafePersonMetadata
+			if key == PersonMetadataKey || slices.ContainsFunc(uids, func(u string) bool { return key == AdditionalPersonKey(u) }) {
+				return nil, ErrUnsafePersonMetadata
+			}
+			continue
 		}
 		if slices.Contains(uids, uid) {
 			links = append(links, key)
