@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/agentmcp"
 	"go.kenn.io/kit/agentsetup"
 )
 
@@ -19,6 +20,43 @@ func TestAgentSetup(t *testing.T) {
 	report, err := agentsetup.Run(t.Context(), opts)
 	require.NoError(t, err)
 	require.Len(t, report.Rows, 1)
+}
+
+func TestAgentSetupForeignMCP(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+	t.Setenv("PATH", t.TempDir())
+	path := filepath.Join(home, ".claude.json")
+	original := []byte(`{"mcpServers":{"msgvault":{"command":"wrapper","_managedBy":"skillshare:msgvault"}}}`)
+	require.NoError(t, os.WriteFile(path, original, 0o600))
+
+	opts := agentsetup.Options{Agents: []string{"claude"}, SetupCommand: "msgvault agent setup", Items: agentSetupItems}
+	for _, checkOnly := range []bool{true, false} {
+		runOpts := opts
+		runOpts.CheckOnly = checkOnly
+		report, err := agentsetup.Run(t.Context(), runOpts)
+		require.NoError(t, err)
+		require.Len(t, report.Rows, 2)
+		mcp := report.Rows[1]
+		require.Equal(t, "mcp msgvault", mcp.Piece)
+		assert.Equal(t, agentsetup.StateForeign, mcp.State, "checkOnly=%v", checkOnly)
+		assert.Contains(t, mcp.Reason, "skillshare")
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		require.Equal(t, original, data, "checkOnly=%v", checkOnly)
+	}
+
+	opts.ReplaceForeign = true
+	_, err := agentsetup.Run(t.Context(), opts)
+	require.NoError(t, err)
+	// Claude is absent from PATH, so verify the registration directly.
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	want, err := agentmcp.MarshalConfig(agentmcp.AgentClaude, "msgvault", agentmcp.Server{
+		Command: "msgvault", Args: []string{"mcp"},
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, string(want), string(data))
 }
 
 func TestAgentSetupCustomRootsAndModifiedSkill(t *testing.T) {
