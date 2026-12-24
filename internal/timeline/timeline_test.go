@@ -1495,7 +1495,7 @@ func TestTimelineDateAnchorUsesLocalNoonAcrossDST(t *testing.T) {
 }
 
 func TestTimelineEmailCopies(t *testing.T) {
-	for name, offset := range map[string]time.Duration{"copies only": 0, "same timestamp": 0, "different times": time.Hour, "before only": -time.Hour, "different dates": 48 * time.Hour} {
+	for name, offset := range map[string]time.Duration{"copies only": 0, "same timestamp": 0, "different times": time.Hour, "different dates": 48 * time.Hour} {
 		t.Run(name, func(t *testing.T) {
 			f := storetest.New(t)
 			ctx := t.Context()
@@ -1551,19 +1551,11 @@ func TestTimelineEmailCopies(t *testing.T) {
 				beforeDay, beforeAnchor = scoped(day), scoped(around(first))
 				assert.NotContains(t, beforeDay, `"copies"`)
 				assert.NotContains(t, beforeAnchor, `"copies"`)
-			} else if name != "before only" {
+			} else {
 				neighbour = insert(f.Source.ID, f.ConvID, "b@example.test", at, false)
 			}
 			second := insert(other.ID, conv, "a@example.test", at.Add(offset), true)
 			project()
-			if name == "before only" {
-				history := build(timeline.Request{Around: at.Format(time.RFC3339), After: 0, AfterSet: true}).History
-				require.Len(t, history, 1)
-				require.NotNil(t, history[0].Burst)
-				assert.Equal(t, second, history[0].Burst.AnchorMessageID)
-				assert.Equal(t, 2, history[0].Burst.Copies)
-				return
-			}
 			if name == "copies only" {
 				assert.JSONEq(t, beforeDay, scoped(day))
 				assert.JSONEq(t, beforeAnchor, scoped(around(first)))

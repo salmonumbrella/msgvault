@@ -270,7 +270,7 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 				SELECT sized.*,
 				       COUNT(*) OVER copies AS copy_count,
 				       ` + timelineDirectionPriority + ` OVER copies AS priority,
-				       ROW_NUMBER() OVER (copies ORDER BY occurred_at, burst_size DESC, source_id, conv_key, message_id) AS copy_rank
+				       ROW_NUMBER() OVER (copies ORDER BY burst_size DESC, source_id, conv_key, message_id) AS copy_rank
 				FROM sized
 				WINDOW copies AS (PARTITION BY copy_key, CASE WHEN copy_key IS NULL THEN message_id END)
 			), filtered AS (
