@@ -192,6 +192,10 @@ A folder filter limits which remote IMAP folders msgvault scans during that run.
 It never deletes messages from the server or removes messages already stored in
 your local archive.
 
+The one-time [cleanup of Outlook error notices](/docs/troubleshooting/#undelivered-outlook-messages)
+isn't limited by folder filters: the first sync after upgrading removes them from
+every folder, including skipped ones.
+
 An email can live in more than one IMAP folder. When your only filter is a saved
 exclusion in `sync.imap_skip_folders` that skips only Trash or Junk mailboxes, a
 clean unlimited sync keeps deletion tracking active for the folders it scans.

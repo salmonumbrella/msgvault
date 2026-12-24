@@ -123,6 +123,7 @@ type Syncer struct {
 	successfulHook     SuccessfulSyncHook
 
 	acquisitionSyncID         int64
+	undeliverable             map[string]bool
 	pendingAcquisitions       map[string]struct{}
 	pendingAttachmentRepairs  map[string]materializationWork
 	deferredAttachmentRepairs map[string]int
@@ -1078,6 +1079,14 @@ func (s *Syncer) processBatchWithArchivedRows(
 			raw := fetch.Message
 
 			if raw == nil {
+				if !alreadyExists && errors.Is(fetch.Err, gmail.ErrMessageUndeliverable) {
+					if err := s.recordUndeliverable(ctx, sourceID, syncID, sourceMessageID); err != nil {
+						return nil, fmt.Errorf("record undeliverable message: %w", err)
+					}
+					summary.MessagesUndeliverable++
+					result.acknowledged = append(result.acknowledged, sourceMessageID)
+					continue
+				}
 				if kind, gone := messageGoneKind(fetch.Err); gone {
 					s.logger.Debug("skipping message deleted before fetch", "id", sourceMessageID)
 					s.recordSyncItem(syncID, sourceMessageID, syncItemPhaseFetch, store.SyncRunItemStatusSkipped, kind, fetch.Err)
@@ -1425,6 +1434,11 @@ func (s *Syncer) runWithSyncExecution(
 	}
 	if src != nil {
 		rederive.Heal(ctx, s.logger, s.store, src)
+		if src.SourceType == sourceTypeIMAP {
+			if err := s.removeIMAPNotices(ctx, src); err != nil {
+				s.logger.WarnContext(ctx, "Failed to remove archived Outlook retrieval-failure notices", "source_id", sourceID, "error", err)
+			}
+		}
 	}
 	return run(execution)
 }
@@ -1573,6 +1587,7 @@ func (s *Syncer) full(
 	reconcilePresence bool,
 	execution *store.SyncExecution,
 ) (summary *gmail.SyncSummary, err error) {
+	s.undeliverable = nil
 	startTime := time.Now()
 	summary = &gmail.SyncSummary{StartTime: startTime}
 
@@ -1895,7 +1910,7 @@ func (s *Syncer) full(
 	summary.MessagesFound = state.checkpoint.MessagesProcessed
 	summary.MessagesAdded = state.checkpoint.MessagesAdded
 	summary.MessagesUpdated = state.checkpoint.MessagesUpdated
-	summary.MessagesSkipped = state.checkpoint.MessagesProcessed - state.checkpoint.MessagesAdded - state.checkpoint.MessagesUpdated
+	summary.MessagesSkipped = state.checkpoint.MessagesProcessed - state.checkpoint.MessagesAdded - state.checkpoint.MessagesUpdated - summary.MessagesUndeliverable
 	summary.Errors = state.checkpoint.ErrorsCount
 	summary.FinalHistoryID = completionHistoryID
 

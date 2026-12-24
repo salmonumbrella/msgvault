@@ -167,9 +167,10 @@ type missingUIDSession struct {
 // missingUIDConfig is shared by every session the server opens, so the UID can
 // be hidden after one run has already fetched it.
 type missingUIDConfig struct {
-	refuse  bool
-	mailbox string
-	uid     imap.UID
+	substitute atomic.Pointer[[]byte]
+	mailbox    string
+	uid        imap.UID
+	refuse     bool
 	// hideRemaining is negative to hide the UID from every FETCH, zero to hide
 	// it from none, and positive to hide it from that many more responses.
 	hideRemaining atomic.Int64
@@ -235,9 +236,24 @@ func (s *missingUIDSession) Fetch(
 	if !static {
 		return fetch(numSet)
 	}
-	// Spend the budget only once the response is known to be one that would
-	// have carried the UID, so a one-shot omission is not used up elsewhere.
-	if !s.config.takeHide() {
+	// The substitute replaces the first message in the fixture.
+	if raw := s.config.substitute.Load(); raw != nil && len(options.BodySection) == 1 && options.BodySection[0].Specifier == "" {
+		msg := w.CreateMessage(1)
+		msg.WriteUID(s.config.uid)
+		msg.WriteFlags(nil)
+		msg.WriteInternalDate(time.Now())
+		msg.WriteRFC822Size(int64(len(*raw)))
+		body := msg.WriteBodySection(options.BodySection[0], int64(len(*raw)))
+		if _, err := body.Write(*raw); err != nil {
+			return err
+		}
+		if err := body.Close(); err != nil {
+			return err
+		}
+		if err := msg.Close(); err != nil {
+			return fmt.Errorf("close substitute FETCH response: %w", err)
+		}
+	} else if !s.config.takeHide() {
 		return fetch(numSet)
 	}
 	if s.config.expunged.Load() {
@@ -298,6 +314,16 @@ func (s *missingUIDSession) Search(
 	}
 	filtered.All = kept
 	return &filtered, nil
+}
+
+// StartIMAPMemServerWithSubstitute serves a replacement body for INBOX|1
+// until the returned function restores the original message at the same UID.
+func StartIMAPMemServerWithSubstitute(t *testing.T, raw []byte) (string, func()) {
+	t.Helper()
+	config := &missingUIDConfig{mailbox: "INBOX", uid: 1}
+	config.substitute.Store(&raw)
+	addr, _ := startIMAPMemServer(t, map[string]int{"INBOX": 2}, nil, "", 0, "", config)
+	return addr, func() { config.substitute.Store(nil) }
 }
 
 // StartIMAPMemServerWithMissingUID runs an in-memory IMAP server that can

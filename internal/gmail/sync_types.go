@@ -19,19 +19,20 @@ type SyncProgress interface {
 
 // SyncSummary contains statistics about a completed sync.
 type SyncSummary struct {
-	SyncRunID        int64
-	StartTime        time.Time
-	EndTime          time.Time
-	Duration         time.Duration
-	MessagesFound    int64
-	MessagesAdded    int64
-	MessagesUpdated  int64
-	MessagesSkipped  int64
-	BytesDownloaded  int64
-	Errors           int64
-	FinalHistoryID   uint64
-	WasResumed       bool
-	ResumedFromToken string
+	SyncRunID             int64
+	StartTime             time.Time
+	EndTime               time.Time
+	Duration              time.Duration
+	MessagesFound         int64
+	MessagesAdded         int64
+	MessagesUpdated       int64
+	MessagesSkipped       int64
+	MessagesUndeliverable int64
+	BytesDownloaded       int64
+	Errors                int64
+	FinalHistoryID        uint64
+	WasResumed            bool
+	ResumedFromToken      string
 }
 
 // SyncProgressWithDate is an optional extension of SyncProgress

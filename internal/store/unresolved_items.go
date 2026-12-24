@@ -76,7 +76,8 @@ var unresolvedCauses = map[string]string{
 	"pst_attachments_too_large": UnresolvedCauseAttachmentsTooLarge, "pst_attachments_unreadable": UnresolvedCauseAttachments,
 	"pst_attachments_mixed": UnresolvedCauseAttachments,
 	"pst_folder_unreadable": UnresolvedCauseFolders, "pst_folders_unreadable": UnresolvedCauseFolders, "pst_subfolders_unreadable": UnresolvedCauseFolders, "pst_subfolder_unreadable": UnresolvedCauseFolders,
-	"fetch_error": UnresolvedCauseDownload, "batch_fetch_error": UnresolvedCauseDownload, "msmail_download": UnresolvedCauseDownload,
+	"undeliverable": UnresolvedCauseDownload,
+	"fetch_error":   UnresolvedCauseDownload, "batch_fetch_error": UnresolvedCauseDownload, "msmail_download": UnresolvedCauseDownload,
 	"ingest_error": UnresolvedCauseSave, "mbox_ingest": UnresolvedCauseSave, "directory_ingest_error": UnresolvedCauseSave,
 	"attachment_error": UnresolvedCauseAttachments, "msmail_attachment": UnresolvedCauseAttachments,
 	"directory_attachment": UnresolvedCauseAttachments, "mbox_attachment": UnresolvedCauseAttachments,
@@ -105,7 +106,7 @@ func UnresolvedBaseKind(kind string) string {
 }
 
 // messageErrorKinds name failures to archive a whole message, which its later arrival resolves.
-var messageErrorKinds = map[string]bool{"fetch_error": true, "batch_fetch_error": true, "ingest_error": true, "msmail_download": true}
+var messageErrorKinds = map[string]bool{"undeliverable": true, "fetch_error": true, "batch_fetch_error": true, "ingest_error": true, "msmail_download": true}
 
 // UnresolvedItemGroup counts a source's unresolved items with one cause.
 type UnresolvedItemGroup struct {

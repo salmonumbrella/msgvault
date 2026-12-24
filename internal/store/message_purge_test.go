@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil"
 )
 
 func TestNormalizePurgeFilterRejectsInvalidCombinations(t *testing.T) {
@@ -282,4 +283,38 @@ func TestExecutePurgeRejectsSubstitutionsWithoutDeleting(t *testing.T) {
 		assert.Zero(deleted)
 		assert.ElementsMatch([]int64{kept, reused}, remainingGCMessageIDs(t, f.Store))
 	})
+}
+
+func TestPurgeIMAPNotices(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	src, err := st.GetOrCreateSource("imap", "mail@example.com")
+	require.NoError(t, err)
+	conv, err := st.EnsureConversation(ctx, src.ID, "thread", "Thread")
+	require.NoError(t, err)
+	f := imapMembershipFixture{store: st, source: src, convID: conv}
+	notice := f.createMessage(t, "INBOX|1", "")
+	keep := f.createMessage(t, "INBOX|2", "<keep@example.com>")
+	require.NoError(t, st.ApplyIMAPMailboxDeltas(src.ID, []store.IMAPMailboxDelta{{
+		Mailbox: "INBOX", State: store.IMAPFolderState{Mailbox: "INBOX", UIDValidity: 17, UIDNext: 3},
+		Memberships: []store.IMAPMembershipObservation{
+			{Mailbox: "INBOX", UIDValidity: 17, UID: 1, SourceMessageID: "INBOX|1"},
+			{Mailbox: "INBOX", UIDValidity: 17, UID: 2, SourceMessageID: "INBOX|2"},
+		},
+	}, {Mailbox: "Archive", State: store.IMAPFolderState{Mailbox: "Archive", UIDValidity: 17, UIDNext: 9}}}))
+	require.NoError(t, st.PurgeIMAPNotices(ctx, src.ID, []int64{notice}))
+	states, err := st.GetIMAPFolderStates(src.ID)
+	require.NoError(t, err)
+	require.Len(t, states, 2)
+	for _, state := range states {
+		assert.Zero(t, state.UIDNext)
+		assert.EqualValues(t, 17, state.UIDValidity)
+	}
+	known, err := st.GetIMAPKnownUIDs(src.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []uint32{2}, known["INBOX"])
+	assert.Equal(t, []string{"INBOX"}, messageLabels(t, st, keep))
+	remaining, err := st.MessageExistsBatchContext(ctx, src.ID, []string{"INBOX|1", "INBOX|2"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int64{"INBOX|2": keep}, remaining)
 }

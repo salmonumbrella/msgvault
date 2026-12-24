@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/gmail"
 	imaplib "go.kenn.io/msgvault/internal/imap"
+	"go.kenn.io/msgvault/internal/rederive"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 	testemail "go.kenn.io/msgvault/internal/testutil/email"
@@ -1027,4 +1028,127 @@ func TestApplyIMAPMailboxDeltas_SettlesFailuresInDeletedMailbox(t *testing.T) {
 	items, err := st.ListUnresolvedSyncItemErrors(t.Context(), src.ID)
 	require.NoError(err)
 	assert.Empty(t, items)
+}
+
+const outlookNotice = "From: \"Microsoft Exchange Server\"\r\nSubject: Retrieval using the IMAP4 protocol failed for the following message:\r\n 1657\r\n\r\n" +
+	"The server couldn't retrieve the following message:\r\n\r\n" +
+	"Subject: \"Example\"\r\nFrom: \"Alex Example\" (\"alex@example.com\")\r\n" +
+	"Sent date: 4/27/2024 12:58:40 PM\r\n\r\n" +
+	"The message hasn't been deleted. You might be able to view it using either Outlook or Outlook Web App. " +
+	"You can also contact the sender to find out what the message says."
+
+func TestScheduledIMAPRetrievalNotice(t *testing.T) {
+	addr, restore := testutil.StartIMAPMemServerWithSubstitute(t, []byte(outlookNotice))
+	st, src, _, ctx := scheduledIMAPSyncFixture(t, addr)
+	invocationFromContext(ctx).logger = testDiscardLogger()
+	var firstRun int64
+	for run := range 2 {
+		sum, err := runScheduledIMAPSync(ctx, src, st, invocationFromContext(ctx))
+		require.NoError(t, err)
+		if run == 0 {
+			firstRun = sum.SyncRunID
+		}
+		assert.EqualValues(t, 2-run, sum.MessagesFound)
+		assert.EqualValues(t, 1-run, sum.MessagesAdded)
+		assert.Zero(t, sum.Errors)
+		assert.EqualValues(t, 1, sum.MessagesUndeliverable)
+		items, err := st.ListUnresolvedSyncItemErrors(ctx, src.ID)
+		require.NoError(t, err)
+		require.Len(t, items, 1)
+		assert.Equal(t, "INBOX|1", items[0].SourceMessageID)
+		assert.Equal(t, firstRun, items[0].SyncRunID)
+		unresolved, err := st.SummarizeUnresolved(ctx, src.ID)
+		require.NoError(t, err)
+		require.Len(t, unresolved.Groups, 1)
+		assert.Equal(t, store.UnresolvedCauseDownload, unresolved.Groups[0].Cause)
+		assert.Equal(t, 1, imapMembershipRowCount(t, st, src.ID))
+	}
+	states, err := loadIMAPFolderStates(st, src.ID)
+	require.NoError(t, err)
+	require.Contains(t, states, "INBOX")
+	assert.Zero(t, states["INBOX"].UIDNext)
+	restore()
+	next, err := runScheduledIMAPSync(ctx, src, st, invocationFromContext(ctx))
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, next.MessagesAdded)
+	assert.Zero(t, next.Errors)
+	assert.Zero(t, next.MessagesUndeliverable)
+	unresolved, err := st.SummarizeUnresolved(ctx, src.ID)
+	require.NoError(t, err)
+	assert.Zero(t, unresolved.Messages)
+	states, err = loadIMAPFolderStates(st, src.ID)
+	require.NoError(t, err)
+	assert.NotZero(t, states["INBOX"].UIDNext)
+	assert.ElementsMatch(t, []uint32{1, 2}, states["INBOX"].KnownUIDs)
+}
+
+func TestScheduledIMAPNoticeExpunge(t *testing.T) {
+	addr, user := testutil.StartIMAPMemServer(t, map[string]int{"INBOX": 1})
+	testutil.AppendIMAPRawMessage(t, user, "INBOX", []byte(outlookNotice))
+	st, src, _, ctx := scheduledIMAPSyncFixture(t, addr)
+	invocationFromContext(ctx).logger = testDiscardLogger()
+	run := func() *gmail.SyncSummary {
+		sum, err := runScheduledIMAPSync(ctx, src, st, invocationFromContext(ctx))
+		require.NoError(t, err)
+		require.Zero(t, sum.Errors)
+		return sum
+	}
+	require.EqualValues(t, 1, run().MessagesAdded)
+	testutil.ExpungeIMAPMessage(t, addr, "INBOX", 1)
+	assert.EqualValues(t, 1, run().MessagesUndeliverable)
+	assert.Equal(t, 1, imapTombstonedMessageCount(t, st, src.ID))
+	testutil.ExpungeIMAPMessage(t, addr, "INBOX", 2)
+	assert.Zero(t, run().MessagesUndeliverable)
+	items, err := st.ListUnresolvedSyncItemErrors(ctx, src.ID)
+	require.NoError(t, err)
+	assert.Empty(t, items)
+}
+
+func TestScheduledIMAPArchivedNotice(t *testing.T) {
+	addr, user := testutil.StartIMAPMemServer(t, map[string]int{"INBOX": 1})
+	testutil.AppendIMAPRawMessage(t, user, "INBOX", []byte(outlookNotice))
+	st, src, _, ctx := scheduledIMAPSyncFixture(t, addr)
+	var logs bytes.Buffer
+	invocationFromContext(ctx).logger = slog.New(slog.NewTextHandler(&logs, nil))
+	client := listedIMAPClient(t, addr)
+	seedObservedIMAPMessages(t, st, src, client)
+	require.NoError(t, saveIMAPFolderStates(ctx, st, src, client, completedIMAPSyncSummary(t, st, src), 0))
+	ids, err := st.MessageExistsBatchContext(ctx, src.ID, []string{"INBOX|1", "INBOX|2"})
+	require.NoError(t, err)
+	require.Len(t, ids, 2)
+	const subject = "Retrieval using the IMAP4 protocol failed for the following message: 1657"
+	quote := outlookNotice + "\r\nCan you help?"
+	for key, id := range ids {
+		_, err := st.DB().ExecContext(ctx, st.Rebind("UPDATE messages SET subject = ? WHERE id = ?"), subject, id)
+		require.NoError(t, err)
+		raw := outlookNotice
+		if key == "INBOX|1" {
+			raw = quote
+		}
+		require.NoError(t, st.UpsertMessageRaw(id, []byte(raw)))
+	}
+	_, err = st.DB().ExecContext(ctx, st.Rebind("UPDATE message_raw SET raw_data = ? WHERE message_id = ?"), []byte("broken zlib"), ids["INBOX|1"])
+	require.NoError(t, err)
+	sum, err := runScheduledIMAPSync(ctx, src, st, invocationFromContext(ctx))
+	require.NoError(t, err)
+	assert.Zero(t, sum.Errors)
+	assert.EqualValues(t, 1, sum.MessagesUndeliverable)
+	assert.Zero(t, imapTombstonedMessageCount(t, st, src.ID))
+	remaining, err := st.MessageExistsBatchContext(ctx, src.ID, []string{"INBOX|2"})
+	require.NoError(t, err)
+	assert.Empty(t, remaining)
+	assert.Contains(t, logs.String(), "1 unreadable")
+	key := rederive.LedgerKey(src.SourceType, src.Identifier, "imap-notices-v1")
+	applied, err := st.IsMigrationAppliedContext(ctx, key, 1)
+	require.NoError(t, err)
+	assert.False(t, applied)
+	require.NoError(t, st.UpsertMessageRaw(ids["INBOX|1"], []byte(quote)))
+	_, err = runScheduledIMAPSync(ctx, src, st, invocationFromContext(ctx))
+	require.NoError(t, err)
+	after, err := st.GetMessageRawContext(ctx, ids["INBOX|1"])
+	require.NoError(t, err)
+	assert.Equal(t, []byte(quote), after)
+	applied, err = st.IsMigrationAppliedContext(ctx, key, 1)
+	require.NoError(t, err)
+	assert.True(t, applied)
 }

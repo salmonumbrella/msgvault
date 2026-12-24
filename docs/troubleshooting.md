@@ -231,6 +231,26 @@ This uploads the token and registers the account. If the token file already exis
 docker exec msgvault msgvault add-account you@gmail.com
 ```
 
+## Outlook messages missing after an IMAP sync {#undelivered-outlook-messages}
+
+For some messages, Microsoft's mail server sends an error notice over IMAP
+instead of the message. msgvault doesn't archive these notices. Each sync
+reports how many messages are missing and asks the server for them again. The
+next sync also deletes notices that earlier versions archived as mail.
+
+To get a message before the server delivers it:
+
+- **Read it.** Open it in Outlook or Outlook on the web.
+- **Archive it through Microsoft Graph.** Add the mailbox again with
+  [`add-o365 --graph`](/docs/guides/oauth-setup/#microsoft-graph-mail-sync).
+  This creates a second account, with second copies of mail you already have.
+- **Archive it from a PST file.** Export the mail from Outlook, then
+  [import the file](/docs/usage/importing/#import-pst).
+
+We haven't tested whether Graph or a PST export returns these messages. The
+IMAP account keeps counting a message as missing until IMAP delivers it or you
+delete it from the mailbox.
+
 ## Rate limiting
 
 If you hit Gmail API rate limits during large syncs, the sync error names

@@ -442,13 +442,13 @@ func imapFolderStateOptions(
 	}
 
 	var opts []imaplib.Option
-	states, err := loadIMAPFolderStates(s, src.ID)
-	if err != nil {
-		repairLogger(logger).Warn("failed to load IMAP folder states", "source", src.Identifier, "error", err)
-	} else if len(states) > 0 {
-		opts = append(opts, imaplib.WithFolderStates(states))
-	}
-	opts = append(opts, imaplib.WithSourceMessageAliasLoader(
+	opts = append(opts, imaplib.WithFolderStateLoader(func() map[string]imaplib.FolderState {
+		states, err := loadIMAPFolderStates(s, src.ID)
+		if err != nil {
+			repairLogger(logger).Warn("failed to load IMAP folder states", "source", src.Identifier, "error", err)
+		}
+		return states
+	}), imaplib.WithSourceMessageAliasLoader(
 		func(mailbox string, uids []uint32) (map[string]string, error) {
 			return s.GetIMAPSourceMessageAliases(src.ID, mailbox, uids)
 		}), imaplib.WithStoredMembershipLoader(
@@ -790,6 +790,10 @@ func runFullSync(ctx context.Context, s *store.Store, getOAuthMgr func(ctx conte
 			summary.MessagesFound, summary.MessagesAdded, summary.MessagesSkipped)
 	}
 	fmt.Printf("  Downloaded:    %.2f MB\n", float64(summary.BytesDownloaded)/(1024*1024))
+	if n := summary.MessagesUndeliverable; n > 0 {
+		noun := plural(n, "message", "messages")
+		fmt.Printf("  Not archived:  %d %s the mail server couldn't deliver. The next sync tries again. See https://msgvault.io/docs/troubleshooting/#undelivered-outlook-messages\n", n, noun)
+	}
 	if summary.Errors > 0 {
 		fmt.Printf("  Errors:        %d\n", summary.Errors)
 	}

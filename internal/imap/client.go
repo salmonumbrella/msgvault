@@ -173,6 +173,7 @@ type Client struct {
 	savedFolderExclusions bool
 
 	forceFullEnumeration  bool
+	loadFolderStates      func() map[string]FolderState
 	priorFolderStates     map[string]FolderState // saved states from the last completed sync
 	observedFolderStates  map[string]FolderState // states captured during this session's listing
 	folderStateSave       func(string, FolderState)
@@ -998,19 +999,21 @@ func (c *Client) planMailboxScan(
 		return full()
 	}
 
-	uids, err := c.enumerateMailbox(ctx, mailbox, imap.UID(prior.UIDNext))
-	if err != nil {
-		return mailboxScan{err: err}
+	if prior.UIDNext != 0 {
+		uids, err := c.enumerateMailbox(ctx, mailbox, imap.UID(prior.UIDNext))
+		if err != nil {
+			return mailboxScan{err: err}
+		}
+		// Count the union rather than the sum: "UID SEARCH UID n:*" always returns
+		// the last message in the mailbox even when n is past it (RFC 3501 6.4.8),
+		// so a search above the high water mark can re-report a UID already in the
+		// baseline.
+		known := mergeKnownUIDs(prior.KnownUIDs, uids)
+		if statusMessageCount(status, len(known)) {
+			return mailboxScan{uids: uids, known: known}
+		}
 	}
-	// Count the union rather than the sum: "UID SEARCH UID n:*" always returns
-	// the last message in the mailbox even when n is past it (RFC 3501 6.4.8),
-	// so a search above the high water mark can re-report a UID already in the
-	// baseline.
-	known := mergeKnownUIDs(prior.KnownUIDs, uids)
-	if statusMessageCount(status, len(known)) {
-		return mailboxScan{uids: uids, known: known}
-	}
-	// The counts disagree: something at or below the high water mark vanished.
+	// A missing membership can mask a deletion even when counts agree.
 	// Only a full enumeration can say what, but its answer is a diff, not a
 	// reason to republish: prior.KnownUIDs is read back from the stored
 	// memberships, so the difference between it and the current UID set names
@@ -1288,6 +1291,9 @@ func (c *Client) buildLabelMap(
 // mailboxes so labels are preserved.
 // Caller must hold mu and have an active connection.
 func (c *Client) buildMessageListCache(ctx context.Context) error {
+	if c.loadFolderStates != nil {
+		c.priorFolderStates = c.loadFolderStates()
+	}
 	// Stay conservative until both membership collection and message
 	// enumeration finish. Any recoverable mailbox failure makes labels from
 	// this listing additive rather than authoritative.

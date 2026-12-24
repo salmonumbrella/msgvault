@@ -116,6 +116,15 @@ func (c *Client) forgetMembershipLocked(mailbox string, uid imap.UID) {
 	)
 }
 
+// relistMailboxLocked saves UIDNEXT 0 so the next listing compares every UID.
+func (c *Client) relistMailboxLocked(mailbox string) {
+	for i := range c.observedMailboxDeltas {
+		if c.observedMailboxDeltas[i].Mailbox == mailbox {
+			c.observedMailboxDeltas[i].State.UIDNext = 0
+		}
+	}
+}
+
 // FolderState is the change-detection state of one mailbox.
 type FolderState struct {
 	UIDValidity   uint32
@@ -136,6 +145,11 @@ func cloneKnownUIDs(uids []uint32) []uint32 {
 		return nil
 	}
 	return append([]uint32{}, uids...)
+}
+
+// WithFolderStateLoader reads the baseline after pre-sync archive repairs.
+func WithFolderStateLoader(load func() map[string]FolderState) Option {
+	return func(c *Client) { c.loadFolderStates = load }
 }
 
 // WithFolderStates provides per-mailbox states saved after the last

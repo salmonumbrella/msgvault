@@ -153,6 +153,14 @@ func (c *Client) applyFetchResults(
 			continue
 		}
 
+		if mime.IsRetrievalNotice(rawMIME) {
+			c.relistMailboxLocked(mailbox)
+			c.forgetMembershipLocked(mailbox, msgBuf.UID)
+			results[idx].Message = nil
+			results[idx].Err = gmailapi.ErrMessageUndeliverable
+			continue
+		}
+
 		// Dedup by RFC822 Message-ID when fully enumerated mailboxes overlap.
 		// Return a non-nil stub with empty Raw so the caller treats this as a
 		// skip, not a fetch error.
