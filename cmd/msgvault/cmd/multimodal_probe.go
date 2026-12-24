@@ -83,12 +83,13 @@ capability profile.`,
 		if !multimodalProbeYes {
 			return usageErr(cmd, errors.New("the probe sends synthetic fixture media to the configured provider; pass --yes to continue"))
 		}
-		policy, err := voyage.NewPolicy(voyage.PolicyConfig{
+		policy, err := (visual.VoyageConfig{
 			Model:     cfg.Vector.Multimodal.Model,
 			Dimension: cfg.Vector.Multimodal.Dimension,
-		})
+			Media:     visual.DefaultMediaPolicy(),
+		}).Policy()
 		if err != nil {
-			return fmt.Errorf("voyage policy: %w", err)
+			return err
 		}
 		fixtureDir := multimodalProbeFixtures
 		if fixtureDir == "" {

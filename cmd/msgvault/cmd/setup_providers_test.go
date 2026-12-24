@@ -700,6 +700,20 @@ func TestSetupProvidersCreatesMissingConfigFile(t *testing.T) {
 	require.NotContains(output, "msgvault multimodal probe")
 }
 
+func TestSetupProvidersKeepsBuiltinPhotosOff(t *testing.T) {
+	for name, setting := range map[string]string{"default": "", "explicit": `provider = "builtin"`} {
+		t.Run(name, func(t *testing.T) {
+			f := newSetupProvidersFixture(t, setupProvidersMinimalConfig+"\n[vector.multimodal]\nenabled = false\n"+setting+"\n")
+			f.env[setupVoyageKeyEnv] = setupProvidersTestKey
+
+			output, err := f.run(t, "providers", "--yes")
+			require.NoError(t, err, output)
+			assert.Contains(t, output, "off in configuration")
+			assert.False(t, f.load(t).Vector.Multimodal.Enabled)
+		})
+	}
+}
+
 func TestSetupProvidersKeepsVoyageProbeForExplicitSettings(t *testing.T) {
 	for _, setting := range []string{
 		`provider = "voyage"`,
@@ -810,7 +824,7 @@ func TestSetupProvidersExplicitOpenAIOnboardsInference(t *testing.T) {
 	assert.True(consented)
 	assert.EqualValues(1, fixture.checker.calls.Load())
 
-	assert.Contains(output, "no conversation-window context")
+	assert.Contains(output, "per-message vectors; no conversation-window context, which is Voyage-only")
 	assert.Contains(output, "msgvault person track <person-id>")
 	assert.NotContains(output, setupProvidersTestKey)
 
@@ -1206,12 +1220,15 @@ func TestSetupProvidersDryRunWritesNothing(t *testing.T) {
 	require.NoError(err, output)
 	assert.Equal(before, fixture.readConfig(t))
 	assert.Contains(output, "Dry run: nothing written.")
-	_, steps, ok := strings.Cut(output, "Next steps after applying:")
-	require.True(ok, output)
-	assert.NotContains(steps, "msgvault multimodal probe")
+	assert.Contains(output, "Next steps after applying:")
+	assert.NotContains(output, "msgvault multimodal probe")
 	assert.NotContains(output, "eligible image and video attachment bytes")
 	assert.Contains(output, "Voyage AI ("+setupVoyageEndpoint+") receives:")
 	assert.Contains(output, "message, chat, and meeting text")
+
+	output, err = fixture.run(t, "providers", "--dry-run", "--json")
+	require.NoError(err, output)
+	assert.NotContains(output, "msgvault multimodal probe")
 }
 
 func TestSetupProvidersRequiresConsentWithoutTerminal(t *testing.T) {

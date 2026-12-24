@@ -640,7 +640,7 @@ func planTextSearch(loaded *config.Config, detection setupDetection) setupLanePl
 		}}, setupScheduleEdits(detection.configKeys, "embed")...)
 	case detection.openAIKey && !detection.localEmbeddings:
 		lane.Action, lane.Provider, lane.Model, lane.Gate = planActionEnable, "openai", setupOpenAITextModel, gateOpenAI
-		lane.Reason = "per-message vectors; no conversation-window context and no visual lane, both are Voyage-only"
+		lane.Reason = "per-message vectors; no conversation-window context, which is Voyage-only"
 		lane.edits = append([]config.TableEdit{vectorEdit, {
 			Path: []string{tomlTableVector, tomlTableEmbeddings},
 			Values: map[string]any{
@@ -752,9 +752,10 @@ func planPersonSearch(loaded *config.Config, plan *setupProvidersPlan, options s
 
 func planVisualSearch(loaded *config.Config, detection setupDetection, textOn bool) setupLanePlan {
 	lane := setupLanePlan{Lane: laneVisualSearch, Label: "Visual attachment search", Provider: loaded.Vector.Multimodal.Provider, Model: loaded.Vector.Multimodal.Model}
+	disabled := !loaded.Vector.Multimodal.Enabled && detection.configKeys.IsDefined(tomlTableVector, "multimodal", "enabled")
 	switch {
 	case loaded.Vector.Multimodal.Provider == "builtin":
-		return builtinVisualPlan(lane)
+		return builtinVisualPlan(lane, disabled)
 	case loaded.Vector.Multimodal.UsesKit():
 		switch {
 		case detection.visualUnavailable != "":
@@ -811,15 +812,17 @@ func planVisualSearch(loaded *config.Config, detection setupDetection, textOn bo
 	projected := loaded.Vector
 	projected.Enabled = projected.Enabled || textOn
 	if lane.Action != planActionEnable && config.DefaultsToBuiltinVisual(projected, detection.configKeys) {
-		return builtinVisualPlan(lane)
+		return builtinVisualPlan(lane, disabled)
 	}
 	return lane
 }
 
-func builtinVisualPlan(lane setupLanePlan) setupLanePlan {
+func builtinVisualPlan(lane setupLanePlan, disabled bool) setupLanePlan {
 	lane.Action, lane.Provider, lane.Model = planActionKeep, "builtin", vector.BuiltinVisualModel
 	lane.Reason = `runs on this computer; set vector.multimodal.provider = "voyage" to use Voyage`
-	lane.next = nil
+	if disabled {
+		lane.Reason = "off in configuration"
+	}
 	return lane
 }
 
@@ -1362,6 +1365,13 @@ func writeSetupProvidersResult(
 		env.consent = deps.consentState(ctx, loaded)
 	}
 	report := buildLaneReport(loaded, env)
+	if options.dryRun && laneProvider(plan, laneVisualSearch) == "builtin" {
+		for i := range report.Lanes {
+			if report.Lanes[i].Lane == laneVisualSearch {
+				report.Lanes[i].Next = nil
+			}
+		}
+	}
 	if applied && plan.migrateText {
 		for i := range report.Lanes {
 			if report.Lanes[i].Lane == laneTextSearch {
