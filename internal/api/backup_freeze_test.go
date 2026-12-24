@@ -750,18 +750,6 @@ func TestBackupFreezeHoldsNewAPIReadsUntilEndOrWatchdog(t *testing.T) {
 		assert.Equal("operation_in_progress", delegatedErr.Error)
 		assert.Equal("another operation is running", delegatedErr.Message, "delegated error omits internal freeze label")
 
-		// Saved grants can change the archive, even though they bypass sync.
-		for _, req := range []*http.Request{
-			loopbackRequest(t.Context(), agentTokensPath, []byte(`{"persist":true}`)),
-			httptest.NewRequestWithContext(t.Context(), http.MethodDelete, agentTokensPath+"/test", nil),
-		} {
-			req.Header.Set("X-Api-Key", apiKey)
-			resp := httptest.NewRecorder()
-			srv.Router().ServeHTTP(resp, req)
-			assert.Equal(http.StatusServiceUnavailable, resp.Code, "%s %s: %s", req.Method, req.URL.Path, resp.Body.String())
-			assert.Contains(resp.Body.String(), "backup freeze")
-		}
-
 		// Watchdog expiry also unfreezes API reads.
 		synctest.Sleep(backupFreezeWatchdogTimeout)
 		afterWatchdogReq := loopbackRequest(t.Context(), queryEndpointPath, []byte(`{"sql":"SELECT 1"}`))
@@ -1133,4 +1121,29 @@ func TestBackupFreezeCheckpointsRealSQLiteWALWhenAPIReadBlocksCheckpoint(t *test
 	var errResp ErrorResponse
 	require.NoError(json.Unmarshal(queryResp.Body.Bytes(), &errResp))
 	assert.Equal("query_canceled", errResp.Error)
+}
+
+func TestBackupFreezeAgentTokens(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		srv, _, st := agentTokenGateServer(t)
+		saved := issueGateToken(t, srv, true)
+		resume, err := srv.backupReads.pause(t.Context(), backupFreezeReadGraceTimeout, srv.clockNow, srv.logger)
+		require.NoError(t, err)
+		defer resume()
+
+		done := make(chan *httptest.ResponseRecorder, 1)
+		go func() { done <- gateTokenRequest(t, srv, http.MethodDelete, "/"+saved.ID, "") }()
+		synctest.Wait()
+		_, ok := srv.agentGrants.Lookup(saved.Secret)
+		assert.False(t, ok)
+		temp := issueGateToken(t, srv, false)
+		assert.Equal(t, http.StatusNoContent, gateTokenRequest(t, srv, http.MethodDelete, "/"+temp.ID, "").Code)
+		assert.Equal(t, http.StatusInternalServerError, gateTokenRequest(t, srv, http.MethodPost, "", gateTokenBody(true)).Code)
+		assert.Equal(t, http.StatusInternalServerError, (<-done).Code)
+		rows, err := st.ListAgentGrants(t.Context())
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, saved.ID, rows[0].ID)
+	})
 }

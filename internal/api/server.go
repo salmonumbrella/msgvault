@@ -768,18 +768,6 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		spaHandler:               opts.SPAHandler,
 		telemetryCapture:         opts.TelemetryCapture,
 		sessions:                 newSessionStore(defaultSessionTTL),
-		agentGrants: func() *agentgrant.Registry {
-			if opts.Config != nil && opts.Config.Server.AgentAccess {
-				reg := agentgrant.NewRegistry()
-				if opts.AgentGrantStore != nil {
-					if err := reg.Load(importContext, opts.AgentGrantStore); err != nil {
-						opts.Logger.Warn("some saved agent grants were not loaded", "error", err)
-					}
-				}
-				return reg
-			}
-			return nil
-		}(),
 		exploreState:             newExploreServerState(time.Now),
 		exploreCursorKey:         newExploreCursorKey(),
 		trustedProxies:           trustedProxyPrefixes(opts.Config.Server.TrustedProxies),
@@ -796,6 +784,15 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		readSnapshotSlots:        make(chan struct{}, readSnapshotConcurrency),
 		mcpEvents:                opts.MCPEvents,
 		analyticsRefreshPending:  opts.AnalyticsRefreshPending,
+	}
+	if opts.Config != nil && opts.Config.Server.AgentAccess {
+		s.agentGrants = agentgrant.NewRegistry()
+		if opts.AgentGrantStore != nil {
+			grants := gatedAgentGrantStore{Store: opts.AgentGrantStore, server: s}
+			if err := s.agentGrants.Load(importContext, grants); err != nil {
+				opts.Logger.Warn("some saved agent grants were not loaded", "error", err)
+			}
+		}
 	}
 	s.analyticsState.Store(&analyticsEngineState{
 		engine: opts.Engine, mode: opts.AnalyticsMode,

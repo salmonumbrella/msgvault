@@ -424,84 +424,54 @@ func TestAgentTokenSecretNotInListResponse(t *testing.T) {
 	assert.NotContains(w2.Body.String(), issueResp.Secret, "secret must not appear in list response")
 }
 
+func agentTokenGateServer(t *testing.T) (*Server, *SerialOperationGate, *store.Store) {
+	gate := NewSerialOperationGate()
+	st := testutil.NewTestStore(t)
+	srv := NewServerWithOptions(ServerOptions{
+		Config:          &config.Config{Server: config.ServerConfig{APIKey: agentTokenTestAPIKey, AgentAccess: true}},
+		Store:           &stubSourceStore{src: &store.Source{ID: 1, SourceType: "imap", Identifier: "alice@example.com"}},
+		AgentGrantStore: st, Logger: testLogger(), Scheduler: newMockScheduler(), OperationGate: gate,
+	})
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
+	return srv, gate, st
+}
+
+func gateTokenRequest(t *testing.T, srv *Server, method, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequestWithContext(t.Context(), method, agentTokensPath+path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Api-Key", agentTokenTestAPIKey)
+	w := httptest.NewRecorder()
+	srv.Router().ServeHTTP(w, req)
+	return w
+}
+
+func gateTokenBody(persist bool) string {
+	return fmt.Sprintf(`{"label":"reader","permissions":["draft.create"],"source_ids":[1],"persist":%t}`, persist)
+}
+
+func issueGateToken(t *testing.T, srv *Server, persist bool) agentTokenIssueResponse {
+	t.Helper()
+	w := gateTokenRequest(t, srv, http.MethodPost, "", gateTokenBody(persist))
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	var issued agentTokenIssueResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &issued))
+	return issued
+}
+
 // A leaked token must remain revocable during a long sync or import.
 func TestAgentTokenRoutesAvailableDuringSync(t *testing.T) {
 	t.Parallel()
-	require := require.New(t)
-	gate := NewSerialOperationGate()
-	stub := &stubSourceStore{
-		src: &store.Source{ID: 1, SourceType: "imap", Identifier: "alice@example.com"},
-	}
-	cfg := &config.Config{
-		Server: config.ServerConfig{
-			APIKey:      agentTokenTestAPIKey,
-			AgentAccess: true,
-		},
-	}
-	srv := NewServerWithOptions(ServerOptions{
-		Config:        cfg,
-		Store:         stub,
-		Logger:        testLogger(),
-		Scheduler:     newMockScheduler(),
-		OperationGate: gate,
-	})
-	reg := agentgrant.NewRegistry()
-	srv.agentGrants = reg
-
-	// Issue a grant before holding the gate so we have an ID to revoke.
-	prereq := agentTokenIssueRequest{
-		Label:       "pre-hold",
-		Permissions: []string{string(agentgrant.PermissionDraftCreate)},
-		SourceIDs:   []int64{1},
-	}
-	prereqBytes, err := json.Marshal(prereq)
-	require.NoError(err)
-	preReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/agent-tokens", bytes.NewReader(prereqBytes))
-	preReq.Header.Set("Content-Type", "application/json")
-	preReq.Header.Set("X-Api-Key", agentTokenTestAPIKey)
-	preW := httptest.NewRecorder()
-	srv.Router().ServeHTTP(preW, preReq)
-	require.Equal(http.StatusCreated, preW.Code, "pre-hold issue: %s", preW.Body.String())
-	var preIssued agentTokenIssueResponse
-	require.NoError(json.NewDecoder(preW.Body).Decode(&preIssued))
-	require.NotEmpty(preIssued.ID)
-
-	// Hold the gate so all normal mutations would block.
+	srv, gate, _ := agentTokenGateServer(t)
 	release, ok := gate.BeginLabeledWorkContext(t.Context(), "msgvault sync alice@example.com")
-	require.True(ok, "must acquire gate")
+	require.True(t, ok)
 	defer release()
-
-	// Revoke must succeed (204) while gate is held.
-	t.Run("revoke succeeds under gate contention", func(t *testing.T) {
-		revokeReq := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/api/v1/agent-tokens/"+preIssued.ID, nil)
-		revokeReq.Header.Set("X-Api-Key", agentTokenTestAPIKey)
-		revokeW := httptest.NewRecorder()
-		srv.Router().ServeHTTP(revokeW, revokeReq)
-		assert.Equal(t, http.StatusNoContent, revokeW.Code, "revoke while gate held: %s", revokeW.Body.String())
-
-		// Grant must be gone immediately.
-		grants := reg.List()
-		for _, g := range grants {
-			assert.NotEqual(t, preIssued.ID, g.ID, "revoked grant must not appear in registry")
-		}
-	})
-
-	// Issue must also succeed (201) while gate is held.
-	t.Run("issue succeeds under gate contention", func(t *testing.T) {
-		issueReq := agentTokenIssueRequest{
-			Label:       "under-contention",
-			Permissions: []string{string(agentgrant.PermissionDraftCreate)},
-			SourceIDs:   []int64{1},
-		}
-		issueBytes, marshalErr := json.Marshal(issueReq)
-		require.NoError(marshalErr)
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/agent-tokens", bytes.NewReader(issueBytes))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Api-Key", agentTokenTestAPIKey)
-		w := httptest.NewRecorder()
-		srv.Router().ServeHTTP(w, req)
-		assert.Equal(t, http.StatusCreated, w.Code, "issue while gate held: %s", w.Body.String())
-	})
+	for _, persist := range []bool{false, true} {
+		issued := issueGateToken(t, srv, persist)
+		w := gateTokenRequest(t, srv, http.MethodDelete, "/"+issued.ID, "")
+		assert.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+		_, ok := srv.agentGrants.Lookup(issued.Secret)
+		assert.False(t, ok)
+	}
 }
 
 // TestHandleIssueAgentTokenValidation covers every validation branch added by

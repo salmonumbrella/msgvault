@@ -18,7 +18,41 @@ import (
 )
 
 // agentTokensPath is the base path for all agent-token management routes.
+// It is used by operationGateExemptPaths to exempt both the collection
+// endpoint (POST/GET /api/v1/agent-tokens) and the member endpoint
+// (DELETE /api/v1/agent-tokens/{id}) from the generic mutation gate.
 const agentTokensPath = "/api/v1/agent-tokens" //nolint:gosec // endpoint path, not a credential
+
+// The registry calls the store outside its mutex, after removing revoked
+// grants from memory. Only archive writes need to wait for a backup freeze.
+type gatedAgentGrantStore struct {
+	agentgrant.Store
+	server *Server
+}
+
+func (g gatedAgentGrantStore) write(ctx context.Context, method, path string, fn func(context.Context) error) error {
+	ctx, finish, busy, err := g.server.backupReads.enter(ctx, method, path, operationGateWaitLimit, g.server.clockNow)
+	if err != nil {
+		return err
+	}
+	if busy {
+		return errors.New("backup freeze in progress")
+	}
+	defer finish()
+	return fn(ctx)
+}
+
+func (g gatedAgentGrantStore) SaveAgentGrant(ctx context.Context, row agentgrant.Record) error {
+	return g.write(ctx, http.MethodPost, agentTokensPath, func(ctx context.Context) error {
+		return g.Store.SaveAgentGrant(ctx, row)
+	})
+}
+
+func (g gatedAgentGrantStore) DeleteAgentGrant(ctx context.Context, id string) error {
+	return g.write(ctx, http.MethodDelete, agentTokensPath+"/{id}", func(ctx context.Context) error {
+		return g.Store.DeleteAgentGrant(ctx, id)
+	})
+}
 
 // agentGrantSourceResolver is the narrow interface on s.store needed by
 // handleIssueAgentToken to resolve a source ID to a SourceRef.

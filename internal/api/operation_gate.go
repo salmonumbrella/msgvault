@@ -470,8 +470,8 @@ func writeOperationGateBusyWithUpgradeFailed(w http.ResponseWriter, r *http.Requ
 	writeError(w, http.StatusServiceUnavailable, "operation_in_progress", message)
 }
 
-// operationGateExemptPaths bypass the generic mutation gate. Most only read.
-// Sessions are process-local.
+// operationGateExemptPaths bypass the generic mutation gate. Most only read;
+// Session and agent-token endpoints mutate process-local authentication state.
 // Google OAuth endpoints manage pending authorization under their own mutex and
 // write token files without changing the archive. They remain available during
 // archive work. Verify is NOT exempt: its subprocess opens the store read-write
@@ -484,6 +484,9 @@ func writeOperationGateBusyWithUpgradeFailed(w http.ResponseWriter, r *http.Requ
 // authenticated upload cannot hold the gate. Backup freeze end bypasses the
 // gate so it can release the freeze held by begin. Routing these through the
 // generic middleware would deadlock their coordination.
+//
+// DELETE /api/v1/agent-tokens/{id} uses a dynamic path; its exemption is
+// handled by the strings.HasPrefix check in operationGateRequest below.
 var operationGateExemptPaths = map[string]bool{
 	"/api/v1/daemon/restart": true,
 	// MCP envelopes delegate gate acquisition to their nested API requests.
@@ -503,6 +506,7 @@ var operationGateExemptPaths = map[string]bool{
 	queryEndpointPath:                  true,
 	archiveQueryEndpointPath:           true,
 	sessionPath:                        true,
+	agentTokensPath:                    true,
 	sessionLoginPath:                   true,
 	importJobsEndpointPath:             true,
 	localEmbeddingsEndpointPath:        true,
@@ -672,11 +676,10 @@ const (
 	requestGateAPIRead
 )
 
-// backupReadPostPaths bypass the serial mutation gate but must wait for
-// backup freezes. Issuing and revoking saved grants can write the archive
-// and must remain available during sync.
+// backupReadPostPaths are operation-gate-exempt POST paths that read the
+// archive without holding the serial mutation gate and must be quiesced and
+// held during a backup freeze.
 var backupReadPostPaths = map[string]bool{
-	agentTokensPath:                   true,
 	queryEndpointPath:                 true,
 	archiveQueryEndpointPath:          true,
 	"/api/v1/cli/add-calendar/plan":   true,
@@ -699,10 +702,10 @@ func classifyRequestGate(r *http.Request, auth requestAuthentication) (requestGa
 		}
 		return requestGateNone, "", nil
 	}
-	if backupReadPostPaths[r.URL.Path] || strings.HasPrefix(r.URL.Path, agentTokensPath+"/") {
+	if backupReadPostPaths[r.URL.Path] {
 		return requestGateAPIRead, "", nil
 	}
-	if operationGateExemptPaths[r.URL.Path] || strings.HasPrefix(r.URL.Path, "/api/v1/cli/runs/") || strings.HasPrefix(r.URL.Path, "/api/v1/carddav/microsoft/authorize") {
+	if operationGateExemptPaths[r.URL.Path] || strings.HasPrefix(r.URL.Path, "/api/v1/cli/runs/") || strings.HasPrefix(r.URL.Path, agentTokensPath+"/") || strings.HasPrefix(r.URL.Path, "/api/v1/carddav/microsoft/authorize") {
 		return requestGateNone, "", nil
 	}
 	if readOnlyPostRouteRequest(r) {
