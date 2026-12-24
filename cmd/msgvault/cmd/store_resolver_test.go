@@ -559,7 +559,7 @@ func TestOpenHTTPStoreRunningDaemonLogFlags(t *testing.T) {
 		logLevel string
 		want     string
 	}{
-		{HTTPStoreLocalDaemon, "debug file", "debug.log", "debug", "the running daemon keeps the log settings"},
+		{HTTPStoreLocalDaemon, "debug file", "debug.log", "debug", "log flags reach a daemon only when a command starts it"},
 		{HTTPStoreConfiguredRemote, "debug file", "debug.log", "debug", remoteWarning},
 		{HTTPStoreConfiguredRemote, "defaults", "", "", ""},
 		{HTTPStoreAgentDelegated, "debug file", "debug.log", "debug", remoteWarning},
@@ -628,7 +628,7 @@ func TestOpenHTTPStoreReportsLocalDaemonStartupToStderr(t *testing.T) {
 	require.NoError(err, "OpenHTTPStore")
 	t.Cleanup(func() { _ = st.Close() })
 
-	assert.NotContains(stderr, "log settings")
+	assert.NotContains(stderr, "log flags")
 	assert.Contains(stderr, "Starting local msgvault daemon")
 	assert.Contains(stderr, "pid 4242")
 	assert.Contains(stderr, "Logs: /tmp/msgvault-serve.log")

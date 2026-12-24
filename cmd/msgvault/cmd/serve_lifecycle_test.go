@@ -1055,7 +1055,7 @@ func TestRunServeStartAlreadyRunning(t *testing.T) {
 
 	cmd.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{logLevel: "debug"}))
 	require.NoError(runServeStart(cmd, cfg))
-	assert.Contains(stderr.String(), "the running daemon keeps the log settings")
+	assert.Contains(stderr.String(), "log flags reach a daemon only when a command starts it")
 }
 
 func TestRunServeStartRecognizesLegacyDaemonWithIndeterminateCreateTime(t *testing.T) {
