@@ -191,6 +191,18 @@ func TestSearchTableConversationColumn(t *testing.T) {
 		}
 	})
 
+	t.Run("uses spare width", func(t *testing.T) {
+		row := query.MessageSummary{ID: 1, MessageType: "imessage", FromName: "Sam", Subject: "Plans", ConversationTitle: "Weekend hiking group"}
+		other := row
+		other.ConversationTitle = "Weekend hiking planning"
+		var out bytes.Buffer
+		require.NoError(t, writeSearchResultsTableWidth(&out, []query.MessageSummary{row, other}, 80))
+		lines := strings.Split(out.String(), "\n")
+		require.GreaterOrEqual(t, len(lines), 4)
+		assertTableColumn(t, lines[0], "CHAT", lines[2], row.ConversationTitle)
+		assertTableColumn(t, lines[0], "CHAT", lines[3], other.ConversationTitle)
+	})
+
 	t.Run("keeps chat IDs", func(t *testing.T) {
 		previous := searchShowSnippet
 		searchShowSnippet = true

@@ -94,8 +94,10 @@ func searchTableStates(count int, labels func(int) []string) []string {
 // Fixed fields are never truncated, even when a terminal needs to soft wrap.
 func writeSearchTable(out io.Writer, headers []string, rows [][]searchTableCell, width int) error {
 	widths, chatFloor := make([]int, len(headers)), 8
+	rules := make([]string, len(headers))
 	for i, header := range headers {
 		widths[i] = ansi.StringWidth(header)
+		rules[i] = strings.Repeat("─", widths[i]/ansi.StringWidth("─"))
 	}
 	for _, row := range rows {
 		for i, cell := range row {
@@ -111,10 +113,10 @@ func writeSearchTable(out io.Writer, headers []string, rows [][]searchTableCell,
 				fixed += cells
 			}
 		}
-		available := width - fixed
+		available, chat := width-fixed, 0
 		if chatIndex >= 0 {
-			widths[chatIndex] = min(widths[chatIndex], 30, max(chatFloor, available/4))
-			available -= widths[chatIndex]
+			chat = min(widths[chatIndex], 30, max(chatFloor, available/4))
+			available -= chat
 		}
 		if snippetIndex < 0 {
 			if chatIndex >= 0 {
@@ -128,9 +130,25 @@ func writeSearchTable(out io.Writer, headers []string, rows [][]searchTableCell,
 			widths[3] = max(7, min(widths[3], available/3))
 			widths[snippetIndex] = max(7, min(widths[snippetIndex], available-widths[2]-widths[3]))
 		}
+		if chatIndex >= 0 {
+			// CHAT gets its share, or more if the other columns leave cells unused.
+			room := width - 2*(len(headers)-1) + widths[chatIndex]
+			for _, cells := range widths {
+				room -= cells
+			}
+			widths[chatIndex] = min(widths[chatIndex], 30, max(chat, room))
+		}
 	}
 
-	writeRow := func(cells []string) error {
+	table := [][]string{headers, rules}
+	for _, row := range rows {
+		cells := make([]string, len(row))
+		for i, cell := range row {
+			cells[i] = cell.display(widths[i])
+		}
+		table = append(table, cells)
+	}
+	for _, cells := range table {
 		var line strings.Builder
 		for i, cell := range cells {
 			line.WriteString(cell)
@@ -140,26 +158,6 @@ func writeSearchTable(out io.Writer, headers []string, rows [][]searchTableCell,
 		}
 		if _, err := fmt.Fprintln(out, line.String()); err != nil {
 			return fmt.Errorf("write search table row: %w", err)
-		}
-		return nil
-	}
-	if err := writeRow(headers); err != nil {
-		return err
-	}
-	rules := make([]string, len(headers))
-	for i, header := range headers {
-		rules[i] = strings.Repeat("─", ansi.StringWidth(header)/ansi.StringWidth("─"))
-	}
-	if err := writeRow(rules); err != nil {
-		return err
-	}
-	for _, row := range rows {
-		cells := make([]string, len(row))
-		for i, cell := range row {
-			cells[i] = cell.display(widths[i])
-		}
-		if err := writeRow(cells); err != nil {
-			return err
 		}
 	}
 	return nil
