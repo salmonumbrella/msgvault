@@ -50,7 +50,7 @@ func readHTMLBody(msg *pstlib.Message, hydrated string, maxBytes int64) (string,
 		return "", fmt.Errorf("read html body property: %w", err)
 	}
 	switch reader.Property.Type {
-	case pstlib.PropertyTypeBinary:
+	case pstlib.PropertyTypeBinary, pstlib.PropertyTypeString8:
 	case pstlib.PropertyTypeString:
 		return "", nil
 	default:
@@ -70,23 +70,28 @@ func htmlCodepage(msg *pstlib.Message, data []byte) int32 {
 		return cp
 	}
 	msgCP := readCodepage(msg, propIDMessageCodepage)
-	switch msgCP {
-	case 1200, 1201, 50220, 50221, 50222, 52936:
-		return msgCP
-	}
-	if !utf8.Valid(bytes.TrimRight(data, "\x00")) {
+	if htmlOnlyCodepage(msgCP) || !utf8.Valid(bytes.TrimRight(data, "\x00")) {
 		return msgCP
 	}
 	return 0
 }
 
+// UTF-16 and 7-bit escape encodings can describe HTML but not String8 properties.
+func htmlOnlyCodepage(cp int32) bool {
+	switch cp {
+	case 1200, 1201, 50220, 50221, 50222, 52936:
+		return true
+	}
+	return false
+}
+
 func readPropertyBytes(reader pstlib.PropertyReader, maxBytes int64) ([]byte, error) {
 	if reader.HeapOnNodeReader == nil {
-		return nil, errors.New("html body missing heap-on-node reader")
+		return nil, errors.New("property missing heap-on-node reader")
 	}
 	size := reader.Size()
 	if size < 0 {
-		return nil, fmt.Errorf("html body has negative size %d", size)
+		return nil, fmt.Errorf("property has negative size %d", size)
 	}
 	if size == 0 {
 		return nil, nil
@@ -96,7 +101,7 @@ func readPropertyBytes(reader pstlib.PropertyReader, maxBytes int64) ([]byte, er
 	}
 	data := make([]byte, size)
 	if _, err := reader.ReadAt(data, 0); err != nil {
-		return nil, fmt.Errorf("read html body: %w", err)
+		return nil, fmt.Errorf("read property: %w", err)
 	}
 	return data, nil
 }
@@ -125,7 +130,10 @@ func decodeHTMLBody(data []byte, codepage int32) string {
 			return string(trimmed)
 		}
 	}
+	return decodeCodepage(data, codepage)
+}
 
+func decodeCodepage(data []byte, codepage int32) string {
 	if enc := codepageEncodings[codepage]; enc != nil {
 		if decoded, err := enc.NewDecoder().Bytes(data); err == nil {
 			// Trim after decoding so UTF-16 code units ending in 0x00 (e.g. U+4E00) survive.

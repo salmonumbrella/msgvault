@@ -84,10 +84,10 @@ func TestReadPropertyBytes_ErrorsAndBounds(t *testing.T) {
 		msg := &pstlib.Message{
 			Identifier:      7,
 			Properties:      &properties.Message{},
-			PropertyContext: &pstlib.PropertyContext{Properties: []pstlib.Property{{ID: propIDHTML, Type: pstlib.PropertyTypeString8, Data: []byte("<p>hi</p>")}}},
+			PropertyContext: &pstlib.PropertyContext{Properties: []pstlib.Property{{ID: propIDHTML, Type: pstlib.PropertyTypeInteger32, Data: []byte{1, 0, 0, 0}}}},
 		}
 		entry, err := ExtractMessage(msg, "Inbox", 0)
-		require.Error(t, err)
+		require.ErrorContains(t, err, "unsupported html body property type")
 		require.NotNil(t, entry)
 		assert.Equal(t, "7", entry.EntryID)
 	})
@@ -121,6 +121,15 @@ func TestHTMLCodepage_MessageFallback(t *testing.T) {
 		}
 		return &pstlib.Message{PropertyContext: &pstlib.PropertyContext{Properties: props}}
 	}
+
+	t.Run("ANSI archive replaces stored zero", func(t *testing.T) {
+		f := &File{ansiCodepage: 1251}
+		msg := msgWith(0, 0)
+		msg.PropertyContext.Properties = []pstlib.Property{cpProp(propIDMessageCodepage, 0)}
+		assert.Equal(t, int32(1251), f.ansiMessageCodepage(msg))
+		assert.Equal(t, int32(1251), readCodepage(msg, propIDMessageCodepage))
+		assert.Equal(t, int32(1251), htmlCodepage(msg, []byte("\xcf")))
+	})
 
 	for _, tc := range []struct {
 		name       string
