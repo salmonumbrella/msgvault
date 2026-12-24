@@ -2,6 +2,8 @@
 package googlechat
 
 import (
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"net/url"
 	"strings"
 	"time"
@@ -21,7 +23,7 @@ type ImportOptions struct {
 type ImportSummary struct {
 	SourceID                                                                            int64
 	Duration                                                                            time.Duration
-	Conversations, MembershipWithoutMessages, MessagesSupplied                          int
+	Conversations, MembershipWithoutMessages, MessagesSupplied, ReactionsSupplied       int
 	Duplicates, Unsupported, DatesUnparsed, UnknownSenders, UnknownMembers              int
 	AttachmentsStored, AttachmentsMissing, AttachmentsUnsupported, AttachmentsOversized int
 	MessagesAdded                                                                       int64
@@ -38,7 +40,8 @@ type message struct {
 	Creator     person         `json:"creator"`
 	Created     string         `json:"created_date"`
 	Text        string         `json:"text"`
-	Annotations []annotation   `json:"annotations"`
+	Annotations jsontext.Value `json:"annotations"`
+	Reactions   jsontext.Value `json:"reactions"`
 	Files       []attachedFile `json:"attached_files"`
 }
 
@@ -51,7 +54,15 @@ type annotation struct {
 
 func (m *message) bodyText() string {
 	body := m.Text
-	for _, a := range m.Annotations {
+	var entries []jsontext.Value
+	if json.Unmarshal(m.Annotations, &entries) != nil {
+		return body
+	}
+	for _, raw := range entries {
+		var a annotation
+		if json.Unmarshal(raw, &a) != nil {
+			continue
+		}
 		id := strings.TrimSpace(a.Drive.ID)
 		if id == "" || strings.Contains(body, id) {
 			continue
@@ -65,6 +76,13 @@ func (m *message) bodyText() string {
 		body += "https://drive.google.com/open?id=" + url.QueryEscape(id)
 	}
 	return body
+}
+
+type reaction struct {
+	Emoji struct {
+		Unicode string `json:"unicode"`
+	} `json:"emoji"`
+	ReactorEmails []string `json:"reactor_emails"`
 }
 
 type attachedFile struct {
