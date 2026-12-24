@@ -249,6 +249,8 @@ it is separate from the binary release version. The current schema is **5.142.0*
 
 Schema 5.142.0 lets `GET /api/v1/timeline` narrow `around` with `with` or the new `conversation` parameter. See [Timeline](#timeline).
 
+Schema 5.141.0 reports which agent tokens an account merge ends.
+
 Schema 5.138.0 returns `carddav_resource_ambiguous` with HTTP 409 when a person has more than one card in the address book you publish to.
 
 Schema 5.137.0 adds optional `reply_to_message_id` to [message details](#get-apiv1messagesid) and `GET /api/v1/cli/message`.
@@ -4255,6 +4257,12 @@ attachment outside the grant returns the same `404` as a missing one. At most
 two agent reads run at once; others wait, and a request that ends while waiting
 returns `503 agent_read_busy`. Unsupported routes stay owner-only, including
 SQL, exports, writes, configuration, and grant management.
+
+msgvault keeps one name, email address and phone number per contact, and any
+account can provide them. A read within granted sources leaves out a value that no
+granted source supports, and shows the address on the message instead. The
+timeline then lists the participants of each message without your saved profiles.
+Names in aggregate views are not checked this way.
 
 Delegated reads use the daemon's ordinary request deadline, normally 60 seconds.
 
