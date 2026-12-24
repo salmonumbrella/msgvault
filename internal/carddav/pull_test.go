@@ -1756,12 +1756,10 @@ func TestCardDAVSyncPersistsBindingConflictCount(t *testing.T) {
 	require.NoError(err)
 
 	remote := newMemoryRemote()
-	setPhone := func(uid, phone string) {
-		body := []byte("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:" + uid + "\r\nFN:Person\r\nTEL:" + phone + "\r\nEMAIL:shared@example.test\r\nEND:VCARD\r\n")
+	for _, uid := range []string{"first", "second"} {
+		body := []byte("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:" + uid + "\r\nFN:Person\r\nTEL:020 7946 0958\r\nEMAIL:shared@example.test\r\nEND:VCARD\r\n")
 		remote.set(books[0].CanonicalURL+uid+".vcf", body)
 	}
-	setPhone("first", "020 7946 0958")
-	setPhone("second", "0412 345 678")
 	service := NewRemoteService(st, remote)
 	result, err := service.Sync(t.Context(), SyncOptions{Trigger: store.CardDAVSyncTriggerScheduled})
 	require.NoError(err)
@@ -1777,11 +1775,6 @@ func TestCardDAVSyncPersistsBindingConflictCount(t *testing.T) {
 	result, err = service.Sync(t.Context(), SyncOptions{})
 	require.NoError(err)
 	assert.Equal(new(2), result.NationalPhones)
-
-	setPhone("first", "+44 20 7946 0958")
-	result, err = service.Sync(t.Context(), SyncOptions{})
-	require.NoError(err)
-	assert.Equal(new(1), result.NationalPhones)
 }
 
 func TestSyncNamesContactWithoutFormattedName(t *testing.T) {

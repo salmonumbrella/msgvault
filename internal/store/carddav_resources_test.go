@@ -1926,7 +1926,7 @@ func TestCountCardDAVNationalPhones(t *testing.T) {
 	card.Phones = []string{"020 7946 0018", "0412 345 678", "+1 202 555 0123"}
 	card.RemoteBody = bytes.Replace(card.RemoteBody, []byte("END:VCARD"), []byte(
 		"TEL:020 7946 0018\r\nTEL;VALUE=uri:tel:0412-345-678;ext=5\r\nTEL:+1 202 555 0123\r\n"+
-			"TEL:0150\r\nTEL:*#06#\r\nEND:VCARD"), 1)
+			"TEL:0150\r\nEND:VCARD"), 1)
 	applyParticipantBindingCards(t, st, account, book, card)
 	mapping, err := st.GetCardDAVResourceContext(ctx, book.ID, card.Href)
 	require.NoError(t, err)

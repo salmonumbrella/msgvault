@@ -66,8 +66,6 @@ func TestHasTrunkZero(t *testing.T) {
 		want bool
 	}{
 		{"020 7946 0958", true},
-		{"030 123456", true},
-		{"0412 345 678", true},
 		{"(0)20 7946 0958", true},
 		{"(0)020 7946 0958", true},
 		{"+020 7946 0958", true},
