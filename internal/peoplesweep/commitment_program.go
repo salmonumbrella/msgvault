@@ -247,11 +247,17 @@ func (c *CommitmentConfig) Validate(budget BudgetConfig) error {
 	if !c.Enabled {
 		return nil
 	}
-	if c.Window <= 0 || c.MaxItems <= 0 || c.MaxItems > 2000 ||
-		c.MaxBytes < 1024 || c.MaxBytes > 120<<10 ||
-		c.MaxOutputTokens <= 0 || c.MaxOutputTokens > maxStructuredOutputTokens ||
-		c.MaxOutputTokens > budget.MaxOutputTokensPerPerson {
-		return errors.New("[people.sweep.commitments] limits must be positive and fit the per-person budget (max_items <= 2000, max_bytes from 1024 through 122880, max_output_tokens <= 32768)")
+	switch {
+	case c.Window <= 0:
+		return errors.New("invalid [people.sweep.commitments] window: must be positive")
+	case c.MaxItems <= 0 || c.MaxItems > 2000:
+		return errors.New("invalid [people.sweep.commitments] max_items: must be between 1 and 2000")
+	case c.MaxBytes < 1024 || c.MaxBytes > 120<<10:
+		return errors.New("invalid [people.sweep.commitments] max_bytes: must be between 1024 and 122880")
+	case c.MaxOutputTokens <= 0 || c.MaxOutputTokens > maxStructuredOutputTokens:
+		return fmt.Errorf("invalid [people.sweep.commitments] max_output_tokens: must be between 1 and %d", maxStructuredOutputTokens)
+	case c.MaxOutputTokens > budget.MaxOutputTokensPerPerson:
+		return fmt.Errorf("invalid [people.sweep.commitments] max_output_tokens: must not exceed max_output_tokens_per_person (%d)", budget.MaxOutputTokensPerPerson)
 	}
 	return nil
 }

@@ -78,3 +78,24 @@ func TestCommitmentBatchFillsOneProviderCall(t *testing.T) {
 		assert.Contains(request.InputText, batch.Sources[0].Authored[:9])
 	}
 }
+
+func TestCommitmentConfigInvalidLimits(t *testing.T) {
+	for _, tc := range []struct {
+		key    string
+		config CommitmentConfig
+		want   string
+	}{
+		{"window", CommitmentConfig{Window: -time.Hour}, "must be positive"},
+		{"max_items", CommitmentConfig{MaxItems: 2001}, "2000"},
+		{"max_bytes", CommitmentConfig{MaxBytes: 1023}, "1024"},
+		{"max_output_tokens", CommitmentConfig{MaxOutputTokens: 32769}, "32768"},
+		{"max_output_tokens", CommitmentConfig{MaxOutputTokens: 4097}, "max_output_tokens_per_person (4096)"},
+	} {
+		cfg := tc.config
+		cfg.Enabled = true
+		cfg.applyDefaults()
+		err := cfg.Validate(BudgetConfig{MaxOutputTokensPerPerson: 4096})
+		require.ErrorContains(t, err, "invalid [people.sweep.commitments] "+tc.key+":")
+		assert.ErrorContains(t, err, tc.want)
+	}
+}

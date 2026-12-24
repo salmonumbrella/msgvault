@@ -430,8 +430,9 @@ max_output_tokens = 2048
 | `max_items` | `60` | Most messages per call (1 through 2000). |
 | `max_bytes` | `65536` | Most message text per call (1024 through 122880 bytes). A longer message is read from its start up to this limit. |
 | `max_output_tokens` | `2048` | Most output tokens per call, within the per-person budget. |
-Omitting a limit or setting it to `0` uses the default; to stop reading promises, set `enabled = false`.
 
+Omitting a limit or setting it to `0` uses the default; to stop reading
+promises, set `enabled = false`.
 
 If you set an invalid value, configuration validation fails and names the
 offending key instead of clamping it.
