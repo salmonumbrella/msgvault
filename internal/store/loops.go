@@ -473,6 +473,15 @@ INSERT INTO loop_muted_addresses(identifier_type, identifier_value)
 ` + loopAddresses + `
 ON CONFLICT DO NOTHING`
 
+const deleteLoopAddresses = `
+DELETE FROM loop_muted_addresses
+WHERE (identifier_type, identifier_value) IN (` + loopAddresses + `)
+   OR (identifier_type='phone' AND identifier_value IN (
+       SELECT identifier_value FROM participant_identifiers
+       WHERE participant_id IN (SELECT id FROM targets) AND identifier_type<>'email'))
+   OR (identifier_type<>'email' AND identifier_value IN (
+       SELECT phone_number FROM participants WHERE id IN (SELECT id FROM targets)))`
+
 // A merged alias still counts even if the survivor has a different primary
 // email. The prefix selects the attached source archive during subset export.
 func mutedLoopParticipants(prefix string) string {
@@ -483,7 +492,7 @@ func mutedLoopParticipants(prefix string) string {
 	JOIN ` + prefix + `participants p ON a.identifier_type<>'email' AND p.phone_number=a.identifier_value
 	UNION
 	SELECT pi.participant_id FROM ` + prefix + `loop_muted_addresses a
-	JOIN ` + prefix + `participant_identifiers pi ON pi.identifier_type=a.identifier_type AND ` +
+	JOIN ` + prefix + `participant_identifiers pi ON (pi.identifier_type=a.identifier_type OR (a.identifier_type='phone' AND pi.identifier_type<>'email')) AND ` +
 		ownerIdentifierMatch("pi.identifier_type", "pi.identifier_value", "a.identifier_value", "")
 }
 
@@ -988,9 +997,7 @@ func (s *Store) SetLoopMuteContext(ctx context.Context, scope string, id int64, 
 		)`
 		query := targets + insertLoopAddresses
 		if !muted {
-			query = targets + ` DELETE FROM loop_muted_addresses
-				WHERE (identifier_type='email', identifier_value) IN (
-					SELECT identifier_type='email', identifier_value FROM (` + loopAddresses + `) x)`
+			query = targets + deleteLoopAddresses
 		}
 		result, err = s.db.ExecContext(ctx, query, id, id)
 	default:

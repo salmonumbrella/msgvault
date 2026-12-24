@@ -1112,3 +1112,49 @@ func TestLoopMuteUntitledChat(t *testing.T) {
 		})
 	}
 }
+
+func TestLoopMutePlatformIDs(t *testing.T) {
+	st := storetest.New(t).Store
+	ctx := t.Context()
+	x, err := st.EnsureParticipantByIdentifierContext(ctx, "x", "123456", "")
+	require.NoError(t, err)
+	discord, err := st.EnsureParticipantByIdentifierContext(ctx, "discord", "123456", "")
+	require.NoError(t, err)
+	set := func(id int64, muted bool) bool {
+		changed, err := st.SetLoopMuteContext(ctx, "sender", id, muted)
+		require.NoError(t, err)
+		return changed
+	}
+	require.True(t, set(x, true))
+	assert.False(t, set(discord, false))
+	require.True(t, set(discord, true))
+	require.True(t, set(discord, false))
+	mutes, err := st.LoopMutesContext(ctx)
+	require.NoError(t, err)
+	require.Len(t, mutes, 1)
+	assert.Equal(t, x, mutes[0].ID)
+}
+
+func TestLoopMuteReturnedPhone(t *testing.T) {
+	st := storetest.New(t).Store
+	ctx := t.Context()
+	const number = "+12025550103"
+	signal, err := st.EnsureParticipantByIdentifierContext(ctx, "signal", number, "")
+	require.NoError(t, err)
+	phone, err := st.EnsureParticipantByPhone(ctx, number, "", "phone")
+	require.NoError(t, err)
+	require.NotEqual(t, signal, phone)
+	for _, pair := range [][2]int64{{signal, phone}, {phone, signal}} {
+		_, err = st.SetLoopMuteContext(ctx, "sender", pair[0], true)
+		require.NoError(t, err)
+		mutes, err := st.LoopMutesContext(ctx)
+		require.NoError(t, err)
+		require.Len(t, mutes, 2)
+		changed, err := st.SetLoopMuteContext(ctx, "sender", pair[1], false)
+		require.NoError(t, err)
+		assert.True(t, changed)
+		mutes, err = st.LoopMutesContext(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, mutes)
+	}
+}

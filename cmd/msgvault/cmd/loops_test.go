@@ -254,3 +254,11 @@ func TestLoopsMuteCommands(t *testing.T) {
 	require.ErrorContains(t, err, "isn't muted.")
 	assert.Equal(t, "Nothing is muted.\n", run("muted"))
 }
+
+func TestLoopsUnmuteDecimal(t *testing.T) {
+	ctx, _, _ := loopsDaemon(t)
+	for _, scope := range []string{"conversation", "sender"} {
+		_, err := runLoops(ctx, t, "unmute", "--"+scope, "010")
+		assert.ErrorContains(t, err, scope+" 10 isn't muted.")
+	}
+}

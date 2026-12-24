@@ -357,7 +357,7 @@ stay hidden too, until you unmute it. The message ID is the last column of
 }
 
 func newLoopsUnmuteCommand() *cobra.Command {
-	var conversation, sender int64
+	var raw string
 	command := &cobra.Command{
 		Use:   "unmute",
 		Short: "Remove a mute",
@@ -367,17 +367,18 @@ snooze decisions stay. The ID is the last column of 'msgvault loops muted'.`,
   msgvault loops unmute --sender 77`,
 		Args: cobra.NoArgs,
 	}
-	command.Flags().Int64Var(&conversation, loopConversationScope, 0, "Unmute the conversation with this ID")
-	command.Flags().Int64Var(&sender, "sender", 0, "Unmute the sender with this participant ID, at every address saved on the same person")
+	command.Flags().StringVar(&raw, loopConversationScope, "", "Unmute the conversation with this ID")
+	command.Flags().StringVar(&raw, "sender", "", "Unmute the sender with this participant ID, at every address saved on the same person")
 	command.MarkFlagsOneRequired(loopConversationScope, "sender")
 	command.MarkFlagsMutuallyExclusive(loopConversationScope, "sender")
 	command.RunE = func(cmd *cobra.Command, _ []string) error {
-		scope, id := loopConversationScope, conversation
+		scope := loopConversationScope
 		if cmd.Flags().Changed("sender") {
-			scope, id = "sender", sender
+			scope = "sender"
 		}
-		if id < 1 {
-			return usageErr(cmd, errors.New("ID must be a positive integer"))
+		id, err := positivePersonCLIArg(cmd, raw, scope)
+		if err != nil {
+			return err
 		}
 		return withLoopsClient(cmd, func(client *daemonclient.Client) error {
 			if err := client.UnmuteLoop(cmd.Context(), scope, id); err != nil {
@@ -386,8 +387,7 @@ snooze decisions stay. The ID is the last column of 'msgvault loops muted'.`,
 				}
 				return err
 			}
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Unmuted %s %d.\n", scope, id)
-			if err != nil {
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Unmuted %s %d.\n", scope, id); err != nil {
 				return fmt.Errorf("write loop result: %w", err)
 			}
 			return nil
