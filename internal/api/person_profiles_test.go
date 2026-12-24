@@ -951,3 +951,98 @@ func personRequest(
 	srv.Router().ServeHTTP(response, req)
 	return response
 }
+
+func TestPersonScopedReadsRequireExistingPerson(t *testing.T) {
+	t.Parallel()
+	st := testutil.NewTestStore(t)
+	cfg := config.NewDefaultConfig()
+	cfg.HomeDir = t.TempDir()
+	cfg.Data.DataDir = cfg.HomeDir
+	srv := NewServer(cfg, st, nil, testLogger())
+	survivor, absorbed := personReadPair(t, st)
+	mergeReadPerson(t, st, survivor, absorbed)
+	for _, tc := range []struct {
+		name, path, code, list string
+	}{
+		{"relationships", peoplePath + "/%d/relationships", "person_not_found", "relationships"},
+		{"brief history", peoplePath + "/%d/brief/versions", "person_profile_not_found", "versions"},
+		{"loops", "/api/v1/loops?person_id=%d", "person_profile_not_found", "items"},
+		{"tier", peoplePath + "/%d/tier", "person_profile_not_found", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, id := range []int64{999999, absorbed.ID} {
+				resp := personRequest(t, srv, http.MethodGet, fmt.Sprintf(tc.path, id), nil, "")
+				require.Equal(t, http.StatusNotFound, resp.Code, resp.Body.String())
+				var failure ErrorResponse
+				require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &failure))
+				assert.Equal(t, tc.code, failure.Error)
+			}
+			resp := personRequest(t, srv, http.MethodGet, fmt.Sprintf(tc.path, survivor.ID), nil, "")
+			require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+			if tc.list != "" {
+				var body map[string]json.RawMessage
+				require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &body))
+				assert.JSONEq(t, "[]", string(body[tc.list]))
+			}
+		})
+	}
+}
+
+func personReadPair(t *testing.T, st *store.Store) (*store.Person, *store.Person) {
+	t.Helper()
+	return mustAPIPerson(t, st, "survivor@example.com", "Survivor"),
+		mustAPIPerson(t, st, "absorbed@example.com", "Absorbed")
+}
+
+func mergeReadPerson(t *testing.T, st *store.Store, survivor, absorbed *store.Person) {
+	t.Helper()
+	_, err := st.MergePersonsContext(t.Context(), store.PersonMergeRequest{
+		SurvivorID: survivor.ID, AbsorbedID: absorbed.ID,
+		ExpectedSurvivorRevision: survivor.Revision, ExpectedAbsorbedRevision: absorbed.Revision,
+		IdempotencyKey: "person-scoped-reads", Actor: "test",
+	})
+	require.NoError(t, err)
+}
+
+// Merge at the start of the list read so the interleaving is deterministic.
+type mergeDuringListStore struct {
+	*store.Store
+
+	merge func()
+}
+
+func (s *mergeDuringListStore) ListPersonRelationshipsContext(ctx context.Context, id int64, opts store.PersonRelationshipListOptions) ([]store.PersonRelationshipView, error) {
+	s.merge()
+	return s.Store.ListPersonRelationshipsContext(ctx, id, opts)
+}
+
+func (s *mergeDuringListStore) ListPersonBriefVersionsContext(ctx context.Context, id int64, before, limit int) ([]store.PersonBrief, error) {
+	s.merge()
+	return s.Store.ListPersonBriefVersionsContext(ctx, id, before, limit)
+}
+
+func (s *mergeDuringListStore) LoopMarksContext(ctx context.Context) (map[int64]store.LoopMark, error) {
+	s.merge()
+	return s.Store.LoopMarksContext(ctx)
+}
+
+func TestPersonListsConcurrentMerge(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{
+		peoplePath + "/%d/relationships",
+		peoplePath + "/%d/brief/versions",
+		"/api/v1/loops?person_id=%d",
+	} {
+		t.Run(path, func(t *testing.T) {
+			st := testutil.NewTestStore(t)
+			survivor, absorbed := personReadPair(t, st)
+			wrapped := &mergeDuringListStore{Store: st, merge: func() { mergeReadPerson(t, st, survivor, absorbed) }}
+			cfg := config.NewDefaultConfig()
+			cfg.HomeDir = t.TempDir()
+			cfg.Data.DataDir = cfg.HomeDir
+			srv := NewServer(cfg, wrapped, nil, testLogger())
+			resp := personRequest(t, srv, http.MethodGet, fmt.Sprintf(path, absorbed.ID), nil, "")
+			require.Equal(t, http.StatusNotFound, resp.Code, resp.Body.String())
+		})
+	}
+}

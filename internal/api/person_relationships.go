@@ -121,7 +121,7 @@ func registerPersonRelationshipRoutes(api huma.API) {
 	addRelationshipIDParameter(&listForPerson, "Durable person ID")
 	listForPerson.Parameters = append(listForPerson.Parameters, &huma.Param{Name: "include_ended", In: queryParamLocation, Schema: &huma.Schema{Type: huma.TypeBoolean}})
 	listForPerson.Responses = jsonResponsesFor[PersonRelationshipsResponse](api)
-	addErrorResponses(api, listForPerson.Responses, http.StatusBadRequest, http.StatusServiceUnavailable)
+	addErrorResponses(api, listForPerson.Responses, http.StatusBadRequest, http.StatusNotFound, http.StatusServiceUnavailable)
 	registerRawHumaRoute(api, listForPerson, withServer((*Server).handleListPersonRelationships))
 
 	createEdge := rawAPIV1Operation("createPersonRelationship", http.MethodPost, "/person-relationships", "Declare a relationship between two persons")
@@ -305,6 +305,9 @@ func (s *Server) handleListPersonRelationships(w http.ResponseWriter, r *http.Re
 	views, err := relationships.ListPersonRelationshipsContext(r.Context(), personID, store.PersonRelationshipListOptions{IncludeEnded: includeEnded})
 	if err != nil {
 		s.writeRelationshipError(w, err)
+		return
+	}
+	if !s.requirePerson(w, r, personID, s.writeRelationshipError) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")

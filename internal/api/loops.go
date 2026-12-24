@@ -59,7 +59,7 @@ type SnoozeLoopRequest struct {
 
 func registerLoopRoutes(api huma.API) {
 	list := rawAPIV1Operation("listLoops", http.MethodGet, "/loops", "List conversations waiting on a reply")
-	list.Errors = []int{400, 401, 403, 500, 503}
+	list.Errors = []int{400, 401, 403, 404, 500, 503}
 	list.Responses = jsonResponsesFor[LoopListResponse](api)
 	addActivityErrorResponses(api, list.Responses, list.Errors...)
 	list.Parameters = loopListParameters()
@@ -160,6 +160,11 @@ func (s *Server) handleListLoops(w http.ResponseWriter, r *http.Request) {
 			item.Counterparty.PersonID = &l.Counterparty.PersonID
 		}
 		response.Items = append(response.Items, item)
+	}
+	// loops.List keeps partial results past the deadline, so this lookup must too.
+	checkReq := r.WithContext(context.WithoutCancel(r.Context()))
+	if opts.PersonID != 0 && !s.requirePerson(w, checkReq, opts.PersonID, s.writePersonError) {
+		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, response)

@@ -1320,7 +1320,8 @@ Returns newest-first history in a `versions` array (each entry shaped like the
 current-brief response) and a `has_more` boolean indicating whether older
 versions exist beyond the returned page. Versions are immutable: regenerating a
 brief inserts the new version as `current` and marks the previous one
-`superseded`.
+`superseded`. A missing or merged-away person returns `404` /
+`person_profile_not_found`.
 
 ---
 
@@ -2443,6 +2444,7 @@ question and returns `state: "open"`.
 | Status | Error | When |
 |---|---|---|
 | 400 | `invalid_request` | A bad ID or parameter, a snooze time in the past, or `question_message_ids` that leaves out `message_id`. |
+| 404 | `person_profile_not_found` | The list's `person_id` is not a saved person, or was merged into another one. |
 | 404 | `loop_not_found` | The message doesn't start an open loop now. It was answered, it is still inside its 24- or 72-hour wait, or a listed question is no longer open. |
 | 404 | `loop_decision_not_found` | Reopen found no decision on that question. |
 | 503 | `loop_scan_incomplete` | Re-reading the conversation reached the 1,000-message limit. Nothing was saved. Retry after `Retry-After` (1 second). |

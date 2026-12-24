@@ -359,6 +359,7 @@ func TestMCPLoopRealRefusals(t *testing.T) {
 		args map[string]any
 		code string
 	}{
+		{"list_open_loops", map[string]any{"person_id": 999999}, "person_profile_not_found"},
 		{"close_open_loop", map[string]any{"message_id": anchor - 1, "question_message_ids": []int64{anchor - 1}}, "loop_not_found"},
 		{"close_open_loop", map[string]any{"message_id": anchor, "question_message_ids": []int64{anchor, anchor - 1}}, "loop_not_found"},
 		{"close_open_loop", map[string]any{"message_id": anchor, "question_message_ids": []int64{anchor - 1}}, "invalid_request"},
