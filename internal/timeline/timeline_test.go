@@ -1513,6 +1513,7 @@ func TestTimelineEmailCopies(t *testing.T) {
 			require.NoError(t, err)
 			insert := func(source, thread int64, key string, when time.Time, sent bool) int64 {
 				m := storetest.NewMessage(source, thread).WithSentAt(when).WithIsFromMe(sent).Build()
+				m.SenderID = sql.NullInt64{Int64: sender, Valid: true}
 				if name == "different subjects" && source == other.ID {
 					m.Subject = sql.NullString{String: "Another scan", Valid: true}
 				}

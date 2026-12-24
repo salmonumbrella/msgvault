@@ -681,6 +681,7 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 		{"same emails in reverse order", "ab", "ba", 2, 0, 2},
 		{"different time", "a", "t", 1, 1, 0},
 		{"different sender", "a", "s", 1, 1, 0},
+		{"missing sender", "a", "a", 1, 1, 0},
 		{"different subject", "a", "x", 1, 1, 0},
 		{"same conversation", "ax", "", 2, 0, 0},
 		{"pair and another email", "aa", "x", 1, 1, 2},
@@ -697,6 +698,7 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 			f := storetest.New(t)
 			second, err := f.Store.GetOrCreateSource("gmail", "second@example.test")
 			require.NoError(t, err)
+			sender := f.EnsureParticipant("sender@example.test", "Sender", "example.test")
 			owner := f.EnsureParticipant("second@example.test", "Owner", "example.test")
 			require.NoError(t, f.Store.AddAccountIdentity(second.ID, "second@example.test", "manual"))
 			at := time.Date(2026, 10, 22, 14, 0, 0, 0, time.UTC)
@@ -710,6 +712,9 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 				require.NoError(t, err)
 				for _, key := range keys {
 					m := storetest.NewMessage(source, conv).WithSentAt(at).Build()
+					if tc.name != "missing sender" {
+						m.SenderID = sql.NullInt64{Int64: sender, Valid: true}
+					}
 					switch key {
 					case 'b', 'c':
 						m.SentAt.Time = at.Add(time.Duration(key-'a') * time.Minute)

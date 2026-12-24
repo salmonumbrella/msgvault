@@ -253,9 +253,9 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 				       ae.occurred_at,
 				       ae.direction,
 				       ae.message_id,
-				       COALESCE(m.sender_id, 0) AS sender_id,
+				       m.sender_id,
 				       COALESCE(m.subject, '') AS subject,
-				       CASE WHEN ae.channel = 'email' AND m.rfc822_message_id NOT IN ('', '<>')
+				       CASE WHEN ae.channel = 'email' AND m.sender_id IS NOT NULL AND m.rfc822_message_id NOT IN ('', '<>')
 				            THEN ` + s.dialect.RFC822CanonicalIDExpr("m.rfc822_message_id") + ` END AS copy_key
 				FROM activity_events ae
 				JOIN messages m ON m.id = ae.message_id
@@ -637,7 +637,8 @@ func (s *Store) GetTimelineMessageContext(ctx context.Context, messageID int64) 
 		var occurred nullableTimestamp
 		err := tx.QueryRowContext(ctx, `
 			SELECT ae.message_id, ae.source_id, COALESCE(ae.conversation_id, 0),
-			       ae.channel, ae.direction, ae.occurred_at, ae.local_date, COALESCE(m.rfc822_message_id, '') NOT IN ('', '<>'),
+			       ae.channel, ae.direction, ae.occurred_at, ae.local_date,
+			       m.sender_id IS NOT NULL AND COALESCE(m.rfc822_message_id, '') NOT IN ('', '<>'),
 			       COALESCE(m.sender_id, 0), COALESCE(m.subject, ''), COALESCE(m.snippet, ''), COALESCE(m.hidden_text_present, FALSE)
 			FROM activity_events ae
 			JOIN messages m ON m.id = ae.message_id
@@ -666,7 +667,7 @@ func (s *Store) GetTimelineMessageContext(ctx context.Context, messageID int64) 
 				    SELECT `+canonical("rfc822_message_id")+` FROM messages WHERE id = ?
 				) AND ae.channel = 'email' AND ae.ref_kind = 'message'
 				  AND `+FullMessageWhere("m")+scope+`
-				  AND ae.occurred_at = ? AND COALESCE(m.sender_id, 0) = ? AND COALESCE(m.subject, '') = ?`, args...).Scan(&out.Copies, &priority)
+				  AND ae.occurred_at = ? AND m.sender_id = ? AND COALESCE(m.subject, '') = ?`, args...).Scan(&out.Copies, &priority)
 			if err != nil {
 				return fmt.Errorf("read timeline copies: %w", err)
 			}
