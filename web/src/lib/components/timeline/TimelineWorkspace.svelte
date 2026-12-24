@@ -374,7 +374,7 @@
                 {#if dayHasActivity(day)}
                   <div class="groups">
                     {@render group('Meetings', day.meetings)}
-                    {@render group('Conversations', day.bursts)}
+                    {@render group('Conversations and calls', day.bursts)}
                     {@render group('Notes', day.notes)}
                   </div>
                 {:else}
