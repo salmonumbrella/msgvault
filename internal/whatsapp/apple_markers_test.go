@@ -15,14 +15,14 @@ import (
 // fixture.
 func createAppleMarkerFixture(t *testing.T) string {
 	t.Helper()
-	path := createAppleChatFixture(t)
+	path := testutil.NewWhatsAppAppleChatStorage(t)
 	execAppleFixture(t, path, appleMarkerSchema+`
 		INSERT INTO Z_METADATA VALUES (1, 'store-uuid-a', NULL);
 	`)
 	return path
 }
 
-// appleMarkerSchema extends appleFixtureSchema with the change-marker inputs.
+// appleMarkerSchema extends testutil.WhatsAppAppleFixtureSchema with the change-marker inputs.
 const appleMarkerSchema = `
 	ALTER TABLE ZWAMESSAGE ADD COLUMN Z_OPT INTEGER DEFAULT 1;
 	ALTER TABLE ZWAGROUPMEMBER ADD COLUMN Z_OPT INTEGER DEFAULT 1;
@@ -42,7 +42,7 @@ func TestImportAppleCompletesAndUpdatesSourceFreshness(t *testing.T) {
 	require.NoError(err)
 	require.True(before.LastSyncAt.Valid)
 
-	_, err = NewImporter(st, nil).Import(t.Context(), createAppleChatFixture(t), opts)
+	_, err = NewImporter(st, nil).Import(t.Context(), testutil.NewWhatsAppAppleChatStorage(t), opts)
 	require.NoError(err)
 	after, err := st.GetSourceByID(source.ID)
 	require.NoError(err)
@@ -58,7 +58,7 @@ func TestImportAppleRerunSkipsUnchangedChats(t *testing.T) {
 	assert := assert.New(t)
 
 	chatDBPath := createAppleMarkerFixture(t)
-	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+	testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 	st := testutil.NewTestStore(t)
 	importer := NewImporter(st, nil)
 	first, err := importer.Import(t.Context(), chatDBPath, appleTestOptions())
@@ -96,7 +96,7 @@ func TestImportAppleRerunReadsChangedChats(t *testing.T) {
 	assert := assert.New(t)
 
 	chatDBPath := createAppleMarkerFixture(t)
-	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+	testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 	st := testutil.NewTestStore(t)
 	importer := NewImporter(st, nil)
 	_, err := importer.Import(t.Context(), chatDBPath, appleTestOptions())
@@ -133,7 +133,7 @@ func TestImportAppleRerunReadsChatsWithGroupMemberChange(t *testing.T) {
 	assert := assert.New(t)
 
 	chatDBPath := createAppleMarkerFixture(t)
-	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+	testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 	st := testutil.NewTestStore(t)
 	importer := NewImporter(st, nil)
 	_, err := importer.Import(t.Context(), chatDBPath, appleTestOptions())
@@ -209,7 +209,7 @@ func TestImportAppleRerunInvalidatesMarkers(t *testing.T) {
 			name: "LID mapping appears",
 			change: func(t *testing.T, chatDBPath string, _ int64, _ *Importer) {
 				t.Helper()
-				createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+				testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 			},
 		},
 		{
@@ -412,7 +412,7 @@ func TestImportAppleRerunReadsChatsWithoutMarkers(t *testing.T) {
 		name    string
 		fixture func(t *testing.T) string
 	}{
-		{name: "no Z_OPT columns", fixture: createAppleChatFixture},
+		{name: "no Z_OPT columns", fixture: testutil.NewWhatsAppAppleChatStorage},
 		{
 			name: "no store identity",
 			fixture: func(t *testing.T) string {
@@ -438,7 +438,7 @@ func TestImportAppleRerunReadsChatsWithoutMarkers(t *testing.T) {
 			assert := assert.New(t)
 
 			chatDBPath := tt.fixture(t)
-			createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+			testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 			st := testutil.NewTestStore(t)
 			importer := NewImporter(st, nil)
 			_, err := importer.Import(t.Context(), chatDBPath, appleTestOptions())
@@ -462,7 +462,7 @@ func TestImportAppleLimitLeavesTruncatedChatUnmarked(t *testing.T) {
 	assert := assert.New(t)
 
 	chatDBPath := createAppleMarkerFixture(t)
-	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+	testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 	// Chat 1 comes first, so the limit stops between its two messages.
 	execAppleFixture(t, chatDBPath, appleDirectChatFirst)
 	st := testutil.NewTestStore(t)

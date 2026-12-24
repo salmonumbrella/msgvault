@@ -16,11 +16,7 @@ import (
 
 func execAppleFixture(tb testing.TB, path, statements string) {
 	tb.Helper()
-	db, err := sql.Open("sqlite3", path)
-	require.NoError(tb, err)
-	_, err = db.ExecContext(tb.Context(), statements)
-	require.NoError(tb, err)
-	require.NoError(tb, db.Close())
+	testutil.ExecSQLite(tb, path, statements)
 }
 
 var appleRerunSentinel = time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC)
@@ -141,8 +137,8 @@ func TestImportAppleRerunSkipsUnchangedMessages(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 
-	chatDBPath := createAppleChatFixture(t)
-	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+	chatDBPath := testutil.NewWhatsAppAppleChatStorage(t)
+	testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 	// A sub-microsecond fraction must not read as a change on PostgreSQL.
 	execAppleFixture(t, chatDBPath, `UPDATE ZWAMESSAGE SET ZMESSAGEDATE = 700000001.1234567 WHERE Z_PK = 2`)
 
@@ -166,8 +162,8 @@ func TestImportAppleRerunUpdatesEditedMessage(t *testing.T) {
 	assert := assert.New(t)
 
 	prefix := strings.Repeat("a", 100)
-	chatDBPath := createAppleChatFixture(t)
-	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+	chatDBPath := testutil.NewWhatsAppAppleChatStorage(t)
+	testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 	execAppleFixture(t, chatDBPath, `UPDATE ZWAMESSAGE SET ZTEXT = '`+prefix+` originaltail' WHERE Z_PK = 1`)
 
 	st := testutil.NewTestStore(t)
@@ -212,14 +208,14 @@ func TestImportAppleRerunReattributesLIDSenders(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 
-	chatDBPath := createAppleChatFixture(t)
+	chatDBPath := testutil.NewWhatsAppAppleChatStorage(t)
 	st := testutil.NewTestStore(t)
 	importer := NewImporter(st, nil)
 	_, err := importer.Import(t.Context(), chatDBPath, appleTestOptions())
 	require.NoError(err)
 	markAppleMessagesUnwritten(t, st)
 
-	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+	testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 	second, err := importer.Import(t.Context(), chatDBPath, appleTestOptions())
 	require.NoError(err)
 	assert.Equal(int64(2), second.MessagesUpdated)
@@ -299,8 +295,8 @@ func TestImportAppleFailedWriteLeavesNoPartialMessage(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 
-	chatDBPath := createAppleChatFixture(t)
-	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+	chatDBPath := testutil.NewWhatsAppAppleChatStorage(t)
+	testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 	st := testutil.NewTestStore(t)
 	importer := NewImporter(st, nil)
 	_, err := importer.Import(t.Context(), chatDBPath, appleTestOptions())
@@ -353,8 +349,8 @@ func TestImportAppleRerunRepairsPartialWrites(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 
-	chatDBPath := createAppleChatFixture(t)
-	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+	chatDBPath := testutil.NewWhatsAppAppleChatStorage(t)
+	testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 	st := testutil.NewTestStore(t)
 	importer := NewImporter(st, nil)
 	_, err := importer.Import(t.Context(), chatDBPath, appleTestOptions())
@@ -404,8 +400,8 @@ func TestImportAppleRerunFollowsChatMove(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 
-	chatDBPath := createAppleChatFixture(t)
-	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+	chatDBPath := testutil.NewWhatsAppAppleChatStorage(t)
+	testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 	st := testutil.NewTestStore(t)
 	importer := NewImporter(st, nil)
 	_, err := importer.Import(t.Context(), chatDBPath, appleTestOptions())
@@ -435,8 +431,8 @@ func TestImportAppleRerunSkipsIdentityAttributedMessage(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 
-	chatDBPath := createAppleChatFixture(t)
-	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+	chatDBPath := testutil.NewWhatsAppAppleChatStorage(t)
+	testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 	st := testutil.NewTestStore(t)
 	importer := NewImporter(st, nil)
 	first, err := importer.Import(t.Context(), chatDBPath, appleTestOptions())
@@ -459,7 +455,7 @@ func TestImportAppleRerunRefreshesNamesWithoutWrites(t *testing.T) {
 	assert := assert.New(t)
 
 	chatDBPath := createApplePushNameFixture(t)
-	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+	testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 	execAppleFixture(t, chatDBPath, `DELETE FROM ZWAPROFILEPUSHNAME WHERE Z_PK = 2`)
 	st := testutil.NewTestStore(t)
 	importer := NewImporter(st, nil)
@@ -487,8 +483,8 @@ func TestImportAppleLimitSkipsUnchangedPrefix(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 
-	chatDBPath := createAppleChatFixture(t)
-	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+	chatDBPath := testutil.NewWhatsAppAppleChatStorage(t)
+	testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 	execAppleFixture(t, chatDBPath, `
 		INSERT INTO ZWAMESSAGE VALUES
 			(11, 1, NULL, 'extra-1', 0, 700000011, 'extra one', 0, '15555550101@s.whatsapp.net'),
@@ -562,7 +558,7 @@ func TestImportAppleDateWindowThenFullImport(t *testing.T) {
 	assert := assert.New(t)
 
 	chatDBPath := createAppleMarkerFixture(t)
-	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+	testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 	st := testutil.NewTestStore(t)
 	importer := NewImporter(st, nil)
 
@@ -622,8 +618,8 @@ func TestImportAppleBeforeWindowIsExclusiveAndDoesNotRemove(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 
-	chatDBPath := createAppleChatFixture(t)
-	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+	chatDBPath := testutil.NewWhatsAppAppleChatStorage(t)
+	testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 	st := testutil.NewTestStore(t)
 	importer := NewImporter(st, nil)
 
@@ -645,8 +641,8 @@ func TestImportAppleDateWindowSkipsUndatedMessage(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 
-	chatDBPath := createAppleChatFixture(t)
-	createAppleLIDFixture(t, filepath.Dir(chatDBPath))
+	chatDBPath := testutil.NewWhatsAppAppleChatStorage(t)
+	testutil.WriteWhatsAppAppleLID(t, filepath.Dir(chatDBPath))
 	execAppleFixture(t, chatDBPath, `UPDATE ZWAMESSAGE SET ZMESSAGEDATE = NULL WHERE Z_PK = 1`)
 	st := testutil.NewTestStore(t)
 	importer := NewImporter(st, nil)

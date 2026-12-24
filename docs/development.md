@@ -216,6 +216,8 @@ make test-cli-e2e
 ```
 
 `test-cli-e2e` uses an isolated archive and a fixed synthetic embedding provider.
+It also imports each synthetic export twice, checks that the source files stay
+byte-for-byte identical and compares archive counts across both runs.
 Linux CI runs it against the built release binary. To reuse a binary locally,
 set `MSGVAULT_E2E_BINARY` to its absolute path.
 
