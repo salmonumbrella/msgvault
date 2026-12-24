@@ -68,12 +68,14 @@ func TestSoftHyphenUpgrade(t *testing.T) {
 	check := func(term string, want int) {
 		t.Helper()
 		hits, err := engine.Search(ctx, &search.Query{TextTerms: []string{term}}, 10, 0)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		assert.Len(t, hits, want, term)
 	}
 	finish, err := s.PrepareSchemaForDaemonContext(ctx)
 	require.NoError(t, err)
-	result, err := engine.(query.MessageBodySearcher).SearchMessageBodies(ctx, &search.Query{TextTerms: []string{"orchard"}}, 10, 0)
+	bodies, ok := engine.(query.MessageBodySearcher)
+	require.True(t, ok)
+	result, err := bodies.SearchMessageBodies(ctx, &search.Query{TextTerms: []string{"orchard"}}, 10, 0)
 	if assert.NoError(t, err) {
 		assert.Len(t, result.Messages, 1)
 	}

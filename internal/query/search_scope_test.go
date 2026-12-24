@@ -834,7 +834,8 @@ func TestSearchSoftHyphen(t *testing.T) {
 	require.Len(t, hits, 1)
 	assert.Equal(t, separateID, hits[0].ID)
 
-	bodies := engine.(query.MessageBodySearcher)
+	bodies, ok := engine.(query.MessageBodySearcher)
+	require.True(t, ok)
 	result, err := bodies.SearchMessageBodies(t.Context(), &search.Query{TextTerms: []string{pasted}}, 50, 0)
 	require.NoError(t, err)
 	assert.Len(t, result.Messages, 3)
