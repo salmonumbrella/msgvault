@@ -17,7 +17,7 @@ type reaction struct {
 	at                time.Time
 }
 
-var reactionLine = regexp.MustCompile(`^(.+) reacted with (.+) on (.+)$`)
+var reactionLine = regexp.MustCompile(`^(.+?) reacted with (.+?) on (.+)$`)
 
 func parseReactions(cell string, loc *time.Location) ([]reaction, int) {
 	var reactions []reaction
@@ -29,9 +29,7 @@ func parseReactions(cell string, loc *time.Location) ([]reaction, int) {
 		}
 		parts := reactionLine.FindStringSubmatch(line)
 		if parts == nil {
-			if !strings.Contains(line, "removed the reaction") {
-				skipped++
-			}
+			skipped++
 			continue
 		}
 		wall, err := time.Parse("1/2/2006 3:04:05 PM", parts[3])
