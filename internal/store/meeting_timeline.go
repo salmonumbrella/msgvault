@@ -257,6 +257,7 @@ type TimelineTranscriptQuery struct {
 // TimelinePersonMeetingsPage returns capped person-linked meetings plus any
 // unexpandable calendar series warnings and truncation signal.
 type TimelinePersonMeetingsPage struct {
+	Upcoming     []TimelinePersonMeeting
 	Meetings     []TimelinePersonMeeting
 	Unexpandable []CalendarUnexpandable
 	Truncated    bool
@@ -378,6 +379,9 @@ func (s *Store) ListTimelineTranscriptsContext(
 	return out, truncated, nil
 }
 
+// MaxTimelineUpcoming caps future meetings in the day and person views.
+const MaxTimelineUpcoming = 10
+
 // TimelinePersonMeetingQuery selects bounded calendar occurrences and
 // standalone meeting transcripts for either a saved person (PersonID > 0)
 // or an unbound participant (ParticipantID > 0).
@@ -466,7 +470,7 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 		if err != nil {
 			return result, err
 		}
-		memberPred, memberArgs = timelineParticipantPredicate(q.ParticipantID, edges)
+		memberPred, memberArgs = timelineParticipantPredicate(sortedComponentMembers(q.ParticipantID, edges))
 	}
 
 	// 1. Person/participant-linked calendar candidates.
@@ -767,10 +771,18 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 
 	// Bound link reads, then count each meeting once toward the display limit.
 	sortPersonMeetings(calItems)
-	if len(calItems) > maxTimelineBurstLimit {
-		result.Truncated = true
-		calItems = calItems[:maxTimelineBurstLimit]
+	// Keep the nearest future starts and the most recent history independently.
+	split := 0
+	for split < len(calItems) && meetingSortTime(calItems[split]).After(now) {
+		split++
 	}
+	first := max(0, split-maxTimelineBurstLimit)
+	last := min(len(calItems), split+maxTimelineBurstLimit)
+	if first > 0 || last < len(calItems) {
+		result.Truncated = true
+	}
+	calItems = calItems[first:last]
+	split -= first
 
 	// 2. Resolve linked transcripts for the retained calendar occurrences before
 	// querying standalone transcripts so linked transcripts never consume
@@ -786,25 +798,30 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 		if err != nil {
 			return result, err
 		}
-		// Filtering in place preserves the person view's sort order.
-		calItems = slices.DeleteFunc(calItems, func(item TimelinePersonMeeting) bool {
+		isCopy := func(item TimelinePersonMeeting) bool {
 			ref := item.Occurrence.Ref
 			return groups[ref].PreferredRef != ref
-		})
-		if len(calItems) > limit {
-			result.Truncated = true
-			calItems = calItems[:limit]
 		}
-		for i := range calItems {
-			ids := groups[calItems[i].Occurrence.Ref].TranscriptIDs
-			if len(ids) == 0 {
-				continue
-			}
-			calItems[i].LinkedTranscriptIDs = ids
-			for _, id := range ids {
-				if !linkedSeen[id] {
-					linkedSeen[id] = true
-					linkedTranscriptIDs = append(linkedTranscriptIDs, id)
+		result.Upcoming = slices.DeleteFunc(calItems[:split:split], isCopy)
+		calItems = slices.DeleteFunc(calItems[split:], isCopy)
+		slices.Reverse(result.Upcoming)
+		if len(result.Upcoming) > MaxTimelineUpcoming || len(calItems) > limit {
+			result.Truncated = true
+		}
+		result.Upcoming = result.Upcoming[:min(len(result.Upcoming), MaxTimelineUpcoming)]
+		calItems = calItems[:min(len(calItems), limit)]
+		for _, items := range [][]TimelinePersonMeeting{result.Upcoming, calItems} {
+			for i := range items {
+				ids := groups[items[i].Occurrence.Ref].TranscriptIDs
+				if len(ids) == 0 {
+					continue
+				}
+				items[i].LinkedTranscriptIDs = ids
+				for _, id := range ids {
+					if !linkedSeen[id] {
+						linkedSeen[id] = true
+						linkedTranscriptIDs = append(linkedTranscriptIDs, id)
+					}
 				}
 			}
 		}
@@ -815,10 +832,11 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 	trWhere := []string{
 		"ae.ref_kind = 'meeting'",
 		"COALESCE(m.message_type, '') <> ?",
+		"ae.occurred_at <= ?",
 		FullActivityEventWhere("ae"),
 		memberPred,
 	}
-	trArgs := []any{messageTypeCalendarEvent}
+	trArgs := []any{messageTypeCalendarEvent, now.UTC()}
 	trArgs = append(trArgs, memberArgs...)
 	if fromDate != "" && toDate != "" {
 		trWhere = append(trWhere, "ae.local_date BETWEEN ? AND ?")

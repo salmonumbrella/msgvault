@@ -17,8 +17,9 @@ import (
 
 // Options selects which loops List returns. A zero Limit means the default.
 type Options struct {
-	PersonID int64
-	Limit    int
+	ParticipantIDs []int64
+	PersonID       int64
+	Limit          int
 }
 
 // Result is the oldest-first slice of open loops. Truncated is set when more
@@ -152,10 +153,10 @@ func find(ctx context.Context, st Store, q store.LoopQuery, now time.Time, marks
 	return unparsed, nil
 }
 
-// Warm prepares evidence for a person, or all conversations when personID is zero.
-func Warm(ctx context.Context, st Store, personID int64) error {
+// Warm prepares evidence for the same conversations as the incomplete request.
+func Warm(ctx context.Context, st Store, q store.LoopQuery) error {
 	reader := &storeReader{ctx: ctx, st: st, left: math.MaxInt}
-	for conv, err := range st.LoopConversationsContext(ctx, store.LoopQuery{PersonID: personID}) {
+	for conv, err := range st.LoopConversationsContext(ctx, q) {
 		if err != nil {
 			return err
 		}
@@ -186,9 +187,12 @@ func List(ctx context.Context, st Store, opts Options, now time.Time) (Result, e
 		return Result{}, err
 	}
 	var kept []Loop
-	unparsed, err := find(ctx, st, store.LoopQuery{PersonID: opts.PersonID}, now, marks,
+	unparsed, err := find(ctx, st, store.LoopQuery{PersonID: opts.PersonID, ParticipantIDs: opts.ParticipantIDs}, now, marks,
 		func(l Loop) error {
 			if opts.PersonID != 0 && l.Counterparty.PersonID != opts.PersonID {
+				return nil
+			}
+			if len(opts.ParticipantIDs) > 0 && !slices.Contains(opts.ParticipantIDs, l.Counterparty.ParticipantID) {
 				return nil
 			}
 			at, _ := slices.BinarySearchFunc(kept, l, func(a, b Loop) int {
@@ -232,6 +236,12 @@ func openQuestions(loop Loop, marks map[int64]store.LoopMark, now time.Time) (Lo
 		return Loop{}, false
 	}
 	loop.Anchor = loop.Questions[0]
+	if loop.Kind == ReplyOwed {
+		loop.Counterparty = loop.Anchor.Sender
+	} else {
+		w := walker{email: loop.Channel == store.ChannelEmail}
+		loop.Counterparty, _ = w.awaitedParticipant(loop.Anchor)
+	}
 	loop.Summary, loop.OwedSince = summary(loop.Anchor), loop.Anchor.OccurredAt
 	return loop, true
 }

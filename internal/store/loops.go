@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -37,6 +38,7 @@ const (
 
 // LoopQuery selects the conversations a loop request reads.
 type LoopQuery struct {
+	ParticipantIDs []int64
 	PersonID       int64
 	ConversationID int64
 }
@@ -45,6 +47,7 @@ type LoopQuery struct {
 // shows.
 type LoopParticipant struct {
 	ParticipantID int64
+	LinkID        int64 `json:"-"`
 	PersonID      int64
 	DisplayName   string
 	Address       string
@@ -208,15 +211,22 @@ func (s *Store) loopConversationQuery(q LoopQuery) (string, []any) {
 		query += ` AND m.conversation_id = ?`
 		args = append(args, q.ConversationID)
 	}
-	if q.PersonID > 0 {
+	if q.PersonID > 0 || len(q.ParticipantIDs) > 0 {
+		var participants string
+		if q.PersonID > 0 {
+			participants = "SELECT participant_id FROM person_participants WHERE person_id = ?"
+			args = append(args, q.PersonID)
+		} else {
+			participants = "SELECT id AS participant_id FROM participants WHERE id IN (" + placeholders(len(q.ParticipantIDs)) + ")"
+			args = appendInt64Args(args, q.ParticipantIDs)
+		}
 		// Unary + makes SQLite search this conversation before checking the sender.
-		query += ` AND EXISTS (SELECT 1 FROM person_participants pp WHERE pp.person_id = ? AND (
+		query += ` AND EXISTS (SELECT 1 FROM (` + participants + `) pp WHERE (
 			EXISTS (SELECT 1 FROM messages pm WHERE pm.conversation_id = c.id AND +pm.sender_id = pp.participant_id)
 			OR EXISTS (SELECT 1 FROM message_recipients pr JOIN messages pm ON pm.id = pr.message_id
 				WHERE pm.conversation_id = c.id AND pr.participant_id = pp.participant_id)
 			OR EXISTS (SELECT 1 FROM conversation_participants cp
 				WHERE cp.conversation_id = c.id AND cp.participant_id = pp.participant_id)))`
-		args = append(args, q.PersonID)
 	}
 	query += ` GROUP BY m.conversation_id, c.source_id, src.source_type, c.conversation_type`
 	return query, args
@@ -297,7 +307,7 @@ func (s *Store) loopChunk(ctx context.Context, chunk []LoopConversation, owners 
 			if _, ok := owners.persons[personID]; ok {
 				owner = true
 			}
-			key := "participant:" + strconv.FormatInt(participantID, 10)
+			key := "participant:" + strconv.FormatInt(cmp.Or(owners.links[participantID], participantID), 10)
 			if personID != 0 {
 				key = "person:" + strconv.FormatInt(personID, 10)
 			}
@@ -404,6 +414,7 @@ func (s *Store) loopMessagePageQuery(conversationID, after int64, limit int) (st
 // loopOwners is who counts as you: every participant that holds an address of
 // any account, and the people those participants belong to.
 type loopOwners struct {
+	links        map[int64]int64
 	participants map[int64]struct{}
 	persons      map[int64]struct{}
 }
@@ -436,6 +447,20 @@ func (s *Store) loopOwnerIdentities(ctx context.Context) (loopOwners, error) {
 	_ = rows.Close()
 	if err != nil {
 		return loopOwners{}, err
+	}
+	owners.links, err = s.ParticipantClusters(ctx)
+	if err != nil {
+		return loopOwners{}, fmt.Errorf("load loop participant links: %w", err)
+	}
+	for id := range owners.participants {
+		if cluster, ok := owners.links[id]; ok {
+			owners.participants[cluster] = struct{}{}
+		}
+	}
+	for id, cluster := range owners.links {
+		if _, ok := owners.participants[cluster]; ok {
+			owners.participants[id] = struct{}{}
+		}
 	}
 	err = queryInChunksContext(ctx, s.db, slices.Collect(maps.Keys(owners.participants)), nil,
 		`SELECT person_id FROM person_participants WHERE participant_id IN (%s)`,
@@ -500,6 +525,7 @@ func (s *Store) loopMessages(ctx context.Context, ids []int64, owners loopOwners
 		for _, cp := range c.Counterparts {
 			p := participants[cp.ParticipantID]
 			p.ParticipantID = cp.ParticipantID
+			p.LinkID = owners.links[cp.ParticipantID]
 			if cp.PersonID != nil {
 				p.PersonID = *cp.PersonID
 			}

@@ -180,11 +180,7 @@ func (s *Server) handleTimeline(w http.ResponseWriter, r *http.Request) {
 	// #nosec G705 -- Encoded JSON or Markdown is served as non-HTML with nosniff.
 	_, _ = w.Write(data)
 	if result.LoopsIncomplete {
-		var personID int64
-		if result.Person != nil {
-			personID = result.Person.PersonID
-		}
-		s.startLoopEvidence(src.Store, personID)
+		s.startLoopEvidence(src.Store, result.LoopQuery)
 	}
 }
 

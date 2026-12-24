@@ -41,6 +41,19 @@ linked transcripts, open loops, briefs, and daily notes.
 - **Ambiguity**: when `with` matches multiple saved people or participants, the
   endpoint returns `409 Conflict` (`ambiguous_reference`) with bounded
   `candidates`.
+- **Contact facts**: API schema `5.143.0` adds `channels` (`{channel, count}`,
+  largest first), `monthly_counts` (`{month, count}`, 12 months, oldest first,
+  zeros included), and `conversation_starts` (`{you, them}`) to `person`. They
+  are omitted when there is no direct contact. Unsaved contacts now also get the
+  existing contact dates and counts, but no cadence. See
+  [what counts](cli-reference.md#timeline).
+- **Relationship entries**: API schema `5.144.0` moves future meetings from
+  `history` to `upcoming` and includes `open_loops` across linked addresses for
+  unsaved contacts. `upcoming` lists up to 10 future meetings, soonest
+  first. `history` includes up to 20 meetings that have started, including
+  today's all-day events. Date bounds apply to both meeting lists. Without
+  bounds, recurring meetings expand 30 days ahead. A note about a person
+  appears in `history` once its local date arrives.
 - **Authorization**: delegated agent tokens require `message.read` on granted
   sources, cannot use `with` / relationship mode or incoming-sender-restricted
   grants, and omit calendar meetings, upcoming events, `evt:` anchors, and

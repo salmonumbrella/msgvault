@@ -433,21 +433,8 @@ func buildDay(ctx context.Context, src Sources, req Request, loc *time.Location,
 
 	notesByDay := make(map[string][]Entry, len(dates))
 	if req.Scope.Owner {
-		loopRes, err := loops.List(ctx, src.loopStore(), loops.Options{Limit: maxOpenLoops}, now)
-		if err != nil {
+		if err := appendOpenLoops(ctx, src, req.Scope, now, out); err != nil {
 			return err
-		}
-		for _, l := range loopRes.Loops {
-			out.OpenLoops = append(out.OpenLoops, loopToEntry(l, req.Scope))
-		}
-		if loopRes.Truncated {
-			out.Truncated = true
-		}
-		if loopRes.CoverageIncomplete {
-			out.LoopsIncomplete = true
-		}
-		if loopRes.SkippedUnparseable > 0 {
-			out.LoopsSkippedUnparseable = loopRes.SkippedUnparseable
 		}
 		for _, d := range dates {
 			notes, err := dailyNoteEntries(ctx, src, d, loc, out)
@@ -523,17 +510,22 @@ func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.
 		Address:       target.Address,
 	}
 
+	state, err := src.Store.TimelineContactContext(ctx, target.PersonID, target.ParticipantID, now, loc)
+	if err != nil {
+		return err
+	}
+	header.Channels = state.Channels
+	header.MonthlyCounts = state.MonthlyCounts
+	header.ConversationStarts = state.ConversationStarts
+	header.FirstContactAt = state.FirstContactAt
+	header.LastContactAt = state.LastContactAt
+	header.LastInboundAt = state.LastInboundAt
+	header.LastOutboundAt = state.LastOutboundAt
+	header.InteractionCount = state.InteractionCount
+	header.InferredChannel = string(state.InferredChannel)
+	header.CadenceStatus = state.CadenceStatus
+	header.CadenceDueAt = state.CadenceDueAt
 	if target.PersonID > 0 {
-		if state, err := src.Store.ContactStateContext(ctx, target.PersonID, now); err == nil {
-			header.FirstContactAt = state.FirstContactAt
-			header.LastContactAt = state.LastContactAt
-			header.LastInboundAt = state.LastInboundAt
-			header.LastOutboundAt = state.LastOutboundAt
-			header.InteractionCount = state.InteractionCount
-			header.InferredChannel = string(state.InferredChannel)
-			header.CadenceStatus = state.CadenceStatus
-			header.CadenceDueAt = state.CadenceDueAt
-		}
 		if brief, err := src.Store.GetPersonBriefContext(ctx, target.PersonID, 0); err == nil && brief != nil && strings.TrimSpace(brief.RenderedText) != "" {
 			clipped := clipText(brief.RenderedText, maxBriefRunes)
 			header.Brief = &clipped
@@ -550,30 +542,20 @@ func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.
 				}
 			}
 		}
-		loopRes, err := loops.List(ctx, src.loopStore(), loops.Options{PersonID: target.PersonID, Limit: maxOpenLoops}, now)
-		if err != nil {
-			return err
-		}
-		for _, l := range loopRes.Loops {
-			out.OpenLoops = append(out.OpenLoops, loopToEntry(l, req.Scope))
-		}
-		if loopRes.Truncated {
-			out.Truncated = true
-		}
-		if loopRes.CoverageIncomplete {
-			out.LoopsIncomplete = true
-		}
-		if loopRes.SkippedUnparseable > 0 {
-			out.LoopsSkippedUnparseable = loopRes.SkippedUnparseable
-		}
+	}
+	out.LoopQuery = store.LoopQuery{PersonID: target.PersonID, ParticipantIDs: state.ParticipantIDs}
+	if err := appendOpenLoops(ctx, src, req.Scope, now, out); err != nil {
+		return err
 	}
 	out.Person = header
 
 	q := store.TimelineBurstQuery{
-		PersonID:      target.PersonID,
-		ParticipantID: target.ParticipantID,
-		Descending:    true,
-		Limit:         maxHistoryBursts,
+		PersonID:              target.PersonID,
+		ParticipantID:         target.ParticipantID,
+		Descending:            true,
+		Limit:                 maxHistoryBursts,
+		OccurredBefore:        &now,
+		OccurredBeforeOrEqual: true,
 	}
 	if req.Date != "" || req.From != "" || req.To != "" || req.Days != 0 {
 		fromDate, toDate, _, err := resolveDateWindow(req, loc, now)
@@ -611,6 +593,9 @@ func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.
 			out.Truncated = true
 		}
 		appendCalendarWarnings(out, pmPage.Unexpandable)
+		for _, pm := range pmPage.Upcoming {
+			out.Upcoming = append(out.Upcoming, meetingToEntry(*pm.Occurrence, pm.LinkedTranscriptIDs, req.Scope))
+		}
 		for _, pm := range pmPage.Meetings {
 			if pm.Occurrence != nil {
 				out.History = append(out.History, meetingToEntry(*pm.Occurrence, pm.LinkedTranscriptIDs, req.Scope))
@@ -621,7 +606,9 @@ func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.
 	}
 
 	if target.PersonID > 0 {
-		notes, err := src.Store.ListDailyNoteEntriesForPersonWindowContext(ctx, target.PersonID, q.FromDate, q.ToDate, maxNotesPerDay+1, 0)
+		today := now.In(loc).Format(time.DateOnly)
+		toDate := min(cmp.Or(q.ToDate, today), today)
+		notes, err := src.Store.ListDailyNoteEntriesForPersonWindowContext(ctx, target.PersonID, q.FromDate, toDate, maxNotesPerDay+1, 0)
 		if err != nil {
 			return err
 		}
@@ -1149,6 +1136,22 @@ func meetingToEntry(occ store.CalendarOccurrence, transcriptIDs []int64, scope S
 			LinkedTranscriptIDs: transcriptIDs,
 		},
 	}
+}
+
+func appendOpenLoops(ctx context.Context, src Sources, scope Scope, now time.Time, out *Timeline) error {
+	res, err := loops.List(ctx, src.loopStore(), loops.Options{
+		PersonID: out.LoopQuery.PersonID, ParticipantIDs: out.LoopQuery.ParticipantIDs, Limit: maxOpenLoops,
+	}, now)
+	if err != nil {
+		return err
+	}
+	for _, l := range res.Loops {
+		out.OpenLoops = append(out.OpenLoops, loopToEntry(l, scope))
+	}
+	out.Truncated = out.Truncated || res.Truncated
+	out.LoopsIncomplete = res.CoverageIncomplete
+	out.LoopsSkippedUnparseable = res.SkippedUnparseable
+	return nil
 }
 
 func loopToEntry(l loops.Loop, scope Scope) Entry {

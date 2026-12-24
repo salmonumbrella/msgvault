@@ -19043,6 +19043,20 @@ func (t TimelineCandidate) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(t))
 }
 
+type TimelineChannelCount struct {
+	Channel string `json:"channel" validate:"required"`
+	Count   int64  `json:"count"`
+}
+
+func (t TimelineChannelCount) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(t))
+}
+
+type TimelineConversationStarts struct {
+	Them int64 `json:"them"`
+	You  int64 `json:"you"`
+}
+
 type TimelineDay struct {
 	Bursts   []TimelineEntry `json:"bursts,omitempty"`
 	Date     string          `json:"date" validate:"required"`
@@ -19269,6 +19283,15 @@ func (t TimelineMessageEntry) Validate() error {
 	return errors
 }
 
+type TimelineMonthCount struct {
+	Count int64  `json:"count"`
+	Month string `json:"month" validate:"required"`
+}
+
+func (t TimelineMonthCount) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(t))
+}
+
 type TimelineNoteEntry struct {
 	Author        *string               `json:"author,omitzero"`
 	UntrustedText TimelineUntrustedText `json:"untrusted_text"`
@@ -19308,20 +19331,23 @@ func (t TimelinePerson) Validate() error {
 }
 
 type TimelinePersonHeader struct {
-	Address          *string                `json:"address,omitzero"`
-	Agenda           []string               `json:"agenda,omitempty"`
-	Brief            *TimelineUntrustedText `json:"brief,omitempty"`
-	CadenceDueAt     *time.Time             `json:"cadence_due_at,omitempty"`
-	CadenceStatus    *string                `json:"cadence_status,omitzero"`
-	FirstContactAt   *time.Time             `json:"first_contact_at,omitempty"`
-	InferredChannel  *string                `json:"inferred_channel,omitzero"`
-	InteractionCount *int64                 `json:"interaction_count,omitempty"`
-	LastContactAt    *time.Time             `json:"last_contact_at,omitempty"`
-	LastInboundAt    *time.Time             `json:"last_inbound_at,omitempty"`
-	LastOutboundAt   *time.Time             `json:"last_outbound_at,omitempty"`
-	Name             string                 `json:"name" validate:"required"`
-	ParticipantID    *int64                 `json:"participant_id,omitempty"`
-	PersonID         *int64                 `json:"person_id,omitempty"`
+	Address            *string                     `json:"address,omitzero"`
+	Agenda             []string                    `json:"agenda,omitempty"`
+	Brief              *TimelineUntrustedText      `json:"brief,omitempty"`
+	CadenceDueAt       *time.Time                  `json:"cadence_due_at,omitempty"`
+	CadenceStatus      *string                     `json:"cadence_status,omitzero"`
+	Channels           []TimelineChannelCount      `json:"channels,omitempty"`
+	ConversationStarts *TimelineConversationStarts `json:"conversation_starts,omitempty"`
+	FirstContactAt     *time.Time                  `json:"first_contact_at,omitempty"`
+	InferredChannel    *string                     `json:"inferred_channel,omitzero"`
+	InteractionCount   *int64                      `json:"interaction_count,omitempty"`
+	LastContactAt      *time.Time                  `json:"last_contact_at,omitempty"`
+	LastInboundAt      *time.Time                  `json:"last_inbound_at,omitempty"`
+	LastOutboundAt     *time.Time                  `json:"last_outbound_at,omitempty"`
+	MonthlyCounts      []TimelineMonthCount        `json:"monthly_counts,omitempty"`
+	Name               string                      `json:"name" validate:"required"`
+	ParticipantID      *int64                      `json:"participant_id,omitempty"`
+	PersonID           *int64                      `json:"person_id,omitempty"`
 }
 
 func (t TimelinePersonHeader) Validate() error {
@@ -19330,6 +19356,27 @@ func (t TimelinePersonHeader) Validate() error {
 		if v, ok := any(t.Brief).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Brief", err)
+			}
+		}
+	}
+	for i, item := range t.Channels {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Channels[%d]", i), err)
+			}
+		}
+	}
+	if t.ConversationStarts != nil {
+		if v, ok := any(t.ConversationStarts).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("ConversationStarts", err)
+			}
+		}
+	}
+	for i, item := range t.MonthlyCounts {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("MonthlyCounts[%d]", i), err)
 			}
 		}
 	}

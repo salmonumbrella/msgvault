@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/loops"
 	"go.kenn.io/msgvault/internal/mime"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
 
@@ -468,7 +469,7 @@ func TestLoopBackfillStopsWhenServerShutsDown(t *testing.T) {
 	gate := NewSerialOperationGate()
 	server := NewServerWithOptions(ServerOptions{Config: config.NewDefaultConfig(), Store: st, Scheduler: newMockScheduler(), Logger: testLogger(), OperationGate: gate})
 	t.Cleanup(func() { shutdownLoopServer(t, server) })
-	server.startLoopEvidence(st, 0)
+	server.startLoopEvidence(st, store.LoopQuery{})
 	awaitLoopSignal(t, st.paused)
 	release, ok := gate.BeginWorkContext(t.Context())
 	require.True(ok)

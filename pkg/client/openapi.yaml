@@ -18841,6 +18841,29 @@ components:
         - display_name
         - address
       type: object
+    TimelineChannelCount:
+      properties:
+        channel:
+          type: string
+        count:
+          format: int64
+          type: integer
+      required:
+        - channel
+        - count
+      type: object
+    TimelineConversationStarts:
+      properties:
+        them:
+          format: int64
+          type: integer
+        you:
+          format: int64
+          type: integer
+      required:
+        - you
+        - them
+      type: object
     TimelineDay:
       properties:
         bursts:
@@ -18967,6 +18990,17 @@ components:
         - direction
         - untrusted_text
       type: object
+    TimelineMonthCount:
+      properties:
+        count:
+          format: int64
+          type: integer
+        month:
+          type: string
+      required:
+        - month
+        - count
+      type: object
     TimelineNoteEntry:
       properties:
         author:
@@ -19020,6 +19054,12 @@ components:
           type: string
         cadence_status:
           type: string
+        channels:
+          items:
+            $ref: "#/components/schemas/TimelineChannelCount"
+          type: array
+        conversation_starts:
+          $ref: "#/components/schemas/TimelineConversationStarts"
         first_contact_at:
           format: date-time
           type: string
@@ -19037,6 +19077,10 @@ components:
         last_outbound_at:
           format: date-time
           type: string
+        monthly_counts:
+          items:
+            $ref: "#/components/schemas/TimelineMonthCount"
+          type: array
         name:
           type: string
         participant_id:
@@ -19614,7 +19658,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.141.0
+  version: 5.144.0
 openapi: 3.0.3
 paths:
   /api/daemon/identity:

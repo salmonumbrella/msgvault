@@ -216,7 +216,7 @@ describe('TimelineWorkspace', () => {
           timezone_is_default: true,
           person: {
             person_id: 7, name: 'Alex Example', address: 'alex@example.test', interaction_count: 1200,
-            inferred_channel: 'chat', last_contact_at: '2026-10-21T02:00:00Z',
+            inferred_channel: 'chat', first_contact_at: '2025-09-03T15:00:00Z', last_contact_at: '2026-10-21T02:00:00Z',
             cadence_status: 'overdue', cadence_due_at: '2026-10-15T00:00:00Z',
             brief: { text: 'Leads the survey', truncated: true }, agenda: ['Confirm dates'],
           },
@@ -232,7 +232,7 @@ describe('TimelineWorkspace', () => {
     await fireEvent.click(link);
     expect(onOpenPerson).toHaveBeenCalledWith(7);
     // Last contact reads in the archive's zone; the keep-in-touch date is a UTC day.
-    expect(screen.getByText('alex@example.test · 1,200 interactions · Mostly chat · Last contact Oct 20 · Overdue since Oct 15')).toBeTruthy();
+    expect(screen.getByText('alex@example.test · 1,200 interactions · Mostly chat · First contact Sep 3, 2025 · Last contact Oct 20 · Overdue since Oct 15')).toBeTruthy();
     const page = document.querySelector('main')!.textContent!;
     for (const raw of ['America/Chicago', 'default timezone', 'primary:', 'overdue ·', '2026-10-']) expect(page).not.toContain(raw);
     expect(within(screen.getByRole('region', { name: 'Brief' })).getByText('Leads the survey…')).toBeTruthy();

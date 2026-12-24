@@ -5,6 +5,8 @@ package timeline
 import (
 	"errors"
 	"time"
+
+	"go.kenn.io/msgvault/internal/store"
 )
 
 const (
@@ -17,7 +19,7 @@ const (
 	maxMeetingsPerDay = 20
 	maxNotesPerDay    = 15
 	maxOpenLoops      = 15
-	maxUpcoming       = 10
+	maxUpcoming       = store.MaxTimelineUpcoming
 	maxHistoryBursts  = 40
 	maxSnippetRunes   = 240
 	maxBriefRunes     = 400
@@ -93,6 +95,7 @@ type Timeline struct {
 	Truncated               bool              `json:"truncated,omitempty"`
 	ActivityUninitialized   bool              `json:"activity_uninitialized,omitempty"`
 	ActivityPending         bool              `json:"activity_pending,omitempty"`
+	LoopQuery               store.LoopQuery   `json:"-"`
 	LoopsIncomplete         bool              `json:"loops_incomplete,omitempty"`
 	LoopsSkippedUnparseable int               `json:"loops_skipped_unparseable,omitempty"`
 	CalendarWarnings        []CalendarWarning `json:"calendar_warnings,omitempty"`
@@ -139,7 +142,7 @@ type Candidate struct {
 	Address       string `json:"address"`
 }
 
-// PersonHeader summarizes relationship state from ContactStateContext, brief, and agenda.
+// PersonHeader summarizes direct contact, brief, and agenda for a relationship.
 type PersonHeader struct {
 	PersonID         int64          `json:"person_id,omitempty"`
 	ParticipantID    int64          `json:"participant_id,omitempty"`
@@ -155,6 +158,10 @@ type PersonHeader struct {
 	CadenceDueAt     *time.Time     `json:"cadence_due_at,omitempty"`
 	Brief            *UntrustedText `json:"brief,omitempty"`
 	Agenda           []string       `json:"agenda,omitempty"`
+
+	Channels           []store.TimelineChannelCount      `json:"channels,omitempty"`
+	MonthlyCounts      []store.TimelineMonthCount        `json:"monthly_counts,omitempty"`
+	ConversationStarts *store.TimelineConversationStarts `json:"conversation_starts,omitempty"`
 }
 
 // Anchor describes the resolved center of an anchor view.
