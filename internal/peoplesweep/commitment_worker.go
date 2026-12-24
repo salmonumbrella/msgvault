@@ -99,11 +99,15 @@ func (w *Worker) readCommitments(ctx context.Context, runID string, personID int
 		}
 		if errors.Is(err, ErrBudgetExceeded) {
 			// The rest stays unread for the next run.
-			return pass.usage, nil
+			break
 		}
 		if err != nil {
 			return pass.usage, fmt.Errorf("read promises for person %d: %w", id, err)
 		}
+	}
+	// A small pass can exhaust its budget before the consecutive failure limit.
+	if pass.invalid > 0 && pass.invalid == pass.usage.Requests {
+		return pass.usage, ErrInvalidStructuredOutput
 	}
 	return pass.usage, nil
 }

@@ -462,6 +462,18 @@ func TestSweepIsolatesAMessageTheProviderCannotRead(t *testing.T) {
 	assert.Equal([]int64{bad}, s.run(), "it is tried again on the next run")
 }
 
+func TestSweepFailsOnOneUnreadableMessage(t *testing.T) {
+	s := newPromiseSweep(t)
+	s.track(alex)
+	s.email(alex, []string{me}, "I'll do the task.", ago(day))
+	s.model.broken = "task"
+	_, err := s.worker.Run(t.Context(), peoplesweep.RunRequest{Kind: peoplesweep.RunScheduled, Mode: peoplesweep.RunIncremental})
+	assert.ErrorIs(t, err, peoplesweep.ErrInvalidStructuredOutput)
+	var status string
+	require.NoError(t, s.f.Store.DB().QueryRowContext(t.Context(), `SELECT status FROM person_sweep_runs`).Scan(&status))
+	assert.Equal(t, string(peoplesweep.RunFailed), status)
+}
+
 func TestSweepStopsWhenAProviderNeverReturnsUsableOutput(t *testing.T) {
 	assert := assert.New(t)
 	s := newPromiseSweep(t)
