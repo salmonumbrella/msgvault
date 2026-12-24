@@ -76,9 +76,10 @@ func TestParseSignedData(t *testing.T) {
 			}
 			if tc.name == "attached" || tc.name == "document" || tc.name == "calendar" {
 				part, name := "text/plain\r\n\r\nOuter body", "smime.p7m"
-				if tc.name == "document" {
+				switch tc.name {
+				case "document":
 					part, name = "text/plain\r\n\r\n", "document.p7m"
-				} else if tc.name == "calendar" {
+				case "calendar":
 					part = "text/calendar\r\n\r\nBEGIN:VCALENDAR\r\nEND:VCALENDAR"
 				}
 				opts = email.Options{
