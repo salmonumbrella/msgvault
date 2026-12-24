@@ -667,7 +667,7 @@ func searchMessageBodiesDefinition(_ *handlers) toolDefinition {
 		"each with matches — up to 5 excerpt snippets centered on matched terms. " +
 		hiddenTextFlagDoc +
 		"Backend excerpts may omit char_offset and line when efficient source locations are unavailable; use search_in_message when exact locations are needed. " +
-		"When matches_truncated is true on a hit, more than 5 excerpts matched — use search_in_message or get_message to read the full body. " +
+		"When matches_truncated is true on a hit, some matches were omitted or the body was only partially searched — use search_in_message or get_message to read the full body. " +
 		"Known Gmail operators (from:, subject:, label:, etc.) apply as metadata filters only and do not satisfy the free-text requirement. " +
 		"Filter-only queries such as from:alice are rejected — use search_metadata for filter-only queries. " +
 		"Unrecognized word:value tokens (e.g. RXD2:V2) are treated as literal body text, not filters. " +

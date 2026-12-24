@@ -2,60 +2,23 @@ package query
 
 import (
 	"context"
-	"strings"
+	"database/sql"
 	"testing"
-	"unicode/utf8"
+
+	"go.kenn.io/msgvault/internal/sqliteutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestMarkedFragmentContext(t *testing.T) {
-	t.Parallel()
-	require := require.New(t)
-	assert := assert.New(t)
-	startMarker := "__start__"
-	endMarker := "__end__"
-	ellipsisMarker := "__ellipsis__"
-	marked := ellipsisMarker + strings.Repeat("quoted history ", 30) +
-		startMarker + "needle" + endMarker + " answer" + ellipsisMarker
-
-	snippets, truncated, err := markedFragmentContext(
-		t.Context(), marked, startMarker, endMarker, ellipsisMarker,
-	)
-	require.NoError(err, "marked fragment context")
-	require.Len(snippets, 1)
-	assert.Contains(snippets[0], "needle")
-	assert.LessOrEqual(len(snippets[0]), MessageBodyContextSnippetBytes)
-	assert.True(utf8.ValidString(snippets[0]))
-	assert.True(truncated, "native ellipses advertise omitted body text")
-}
-
-func TestMarkedFragmentContextHonorsCancellation(t *testing.T) {
+func TestParseMarkedBodyContextHonorsCancellation(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	_, _, err := markedFragmentContext(ctx, "body", "<s>", "</s>", "...")
+	plain, _, err := parseMarkedBodyContext(ctx, "body", bodyContextMarkers{})
 	require.ErrorIs(t, err, context.Canceled)
-}
-
-func TestBodyContextGuardRejectsArtificialTokenBoundary(t *testing.T) {
-	t.Parallel()
-	body := strings.Repeat("x", messageBodyContextChunkCoreBytes+100)
-	chunks := makeBodyContextChunks(1, body, 1)
-	require.GreaterOrEqual(t, len(chunks), 2)
-
-	second := chunks[1]
-	state := bodyContextSourceState{chunked: true}
-	assert.False(t, bodyContextSpanIsSafe(second, bodyContextSpan{
-		start: 0,
-		end:   10,
-	}, state), "a token cut at the left guard cannot become a context match")
-	assert.True(t, bodyContextSpanIsSafe(second, bodyContextSpan{
-		start: second.coreStart - second.start,
-		end:   second.coreStart - second.start + 10,
-	}, state), "an interior match owned by the core is safe")
+	assert.Empty(t, plain)
 }
 
 func TestValidBodyContextPrefixIsRuneSafe(t *testing.T) {
@@ -66,24 +29,23 @@ func TestValidBodyContextPrefixIsRuneSafe(t *testing.T) {
 	assert.True(t, truncated)
 }
 
-func TestBodyContextSnippetsCapsDistantMatches(t *testing.T) {
+func TestScanBodyContextsOrdersMatches(t *testing.T) {
 	t.Parallel()
-	require := require.New(t)
-	assert := assert.New(t)
-	var body strings.Builder
-	spans := make([]bodyContextSpan, 0, MessageBodyContextMaxSnippets+1)
-	for range MessageBodyContextMaxSnippets + 1 {
-		start := body.Len()
-		body.WriteString("needle")
-		spans = append(spans, bodyContextSpan{start: start, end: body.Len()})
-		body.WriteString(strings.Repeat(" padding", MessageBodyContextSnippetBytes))
+	if !sqliteutil.Available {
+		t.Skip("SQLite driver unavailable")
 	}
-
-	snippets, truncated := bodyContextSnippets(body.String(), spans)
-	require.Len(snippets, MessageBodyContextMaxSnippets)
-	assert.True(truncated)
-	for _, snippet := range snippets {
-		assert.LessOrEqual(len(snippet), MessageBodyContextSnippetBytes)
-		assert.True(utf8.ValidString(snippet))
-	}
+	db, err := sql.Open(sqliteutil.DriverName(), ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	rows, err := db.QueryContext(t.Context(), "VALUES (2,0,'[b]'), (1,1,'[a]'), (1,0,'[a]')")
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	parsed, err := NewSQLiteEngine(db).scanBodyContexts(t.Context(), rows,
+		map[int64]string{1: "a", 2: "b"}, bodyContextMarkers{start: "[", end: "]"})
+	require.NoError(t, err)
+	assert.Equal(t, []parsedBodyContext{
+		{messageID: 1, group: 0, plain: "a", spans: []bodyContextSpan{{0, 1}}},
+		{messageID: 1, group: 1, plain: "a", spans: []bodyContextSpan{{0, 1}}},
+		{messageID: 2, group: 0, plain: "b", spans: []bodyContextSpan{{0, 1}}},
+	}, parsed)
 }
