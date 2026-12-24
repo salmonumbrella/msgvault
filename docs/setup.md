@@ -113,11 +113,13 @@ binary on the archive host. If you have a remote server configured, pass
 3. Back up the archive before migrating. For SQLite, copy the files or run
    [`msgvault backup create`](usage/backup.md) from the installed binary. The
    candidate would upgrade the archive before backing it up. `backup create`
-   starts the daemon, so stop it from the installed binary once the backup
-   succeeds:
+   needs an [initialized and configured repository](usage/backup.md#quick-start)
+   and a running daemon. Start the daemon from the installed binary, and stop it
+   once the backup succeeds:
 
    ```bash
-   msgvault --home /path/to/archive-home backup create --local &&
+   msgvault --home /path/to/archive-home daemon start &&
+     msgvault --home /path/to/archive-home backup create --local &&
      msgvault --home /path/to/archive-home daemon stop
    ```
 
