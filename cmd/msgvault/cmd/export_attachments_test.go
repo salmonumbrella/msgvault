@@ -149,7 +149,7 @@ func TestExportAttachmentsUsesLocalDaemonHTTPAndPreservesDirectoryOutput(t *test
 	assert.Equal(2, int(fixture.attachmentRequests.Load()), "attachment endpoint calls")
 	assert.Contains(stderr, "  report.pdf (", "report stderr")
 	assert.Contains(stderr, "  photo.jpg (", "photo stderr")
-	assert.Contains(stderr, "  skipped: video.mov: not archived, over the size limit (max_media_mb)")
+	assert.Contains(stderr, "  skipped: video.mov: not archived, over the size limit (max_media_mb, where the source has that setting)")
 	assert.Contains(stderr, "Exported 2 attachment(s)", "summary")
 	assert.Contains(stderr, "to "+outputDir, "summary dir")
 }
@@ -166,7 +166,7 @@ func TestExportAttachments_PolicySkipAndFailure(t *testing.T) {
 	err := runExportAttachments(cmd, []string{"2"})
 	stderr := doneErr()
 	require.EqualError(t, err, "1 of 2 attachment(s) failed to export")
-	assert.Contains(t, stderr, "  skipped: video.mov: not archived, over the size limit (max_media_mb)")
+	assert.Contains(t, stderr, "  skipped: video.mov: not archived, over the size limit (max_media_mb, where the source has that setting)")
 	assert.Contains(t, stderr, "  error: broken.jpg: invalid content hash")
 }
 

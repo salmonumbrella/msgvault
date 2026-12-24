@@ -60,9 +60,9 @@ func PolicySkip(state, reason string) (string, bool) {
 	}
 	switch SkipReason(reason) {
 	case SkipSizeCap:
-		return "over the size limit (max_media_mb)", true
+		return "over the size limit (max_media_mb, where the source has that setting)", true
 	case SkipParticipantThreshold:
-		return "over the participant limit (media_max_participants)", true
+		return "over the participant limit, or participant count unknown (media_max_participants)", true
 	case SkipPolicyScope:
 		return "excluded by media settings (media or media_scope)", true
 	case SkipAccountPolicy:

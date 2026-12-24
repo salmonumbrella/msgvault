@@ -290,7 +290,14 @@ func AttachmentsToDirWithOpener(outputDir string, attachments []query.Attachment
 
 	for _, att := range attachments {
 		if reason, skipped := attachmentpolicy.PolicySkip(att.State, att.SkipReason); skipped && att.ContentHash == "" {
-			result.PolicySkips = append(result.PolicySkips, fmt.Sprintf("%s: not archived, %s", att.Filename, reason))
+			name := att.Filename
+			if name == "" {
+				name = fmt.Sprintf("attachment %d", att.ID)
+			}
+			if att.URL != "" {
+				reason += "; available at " + att.URL
+			}
+			result.PolicySkips = append(result.PolicySkips, fmt.Sprintf("%s: not archived, %s", name, reason))
 			continue
 		}
 		if att.URL != "" {
