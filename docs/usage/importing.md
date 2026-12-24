@@ -50,8 +50,8 @@ contact, task, and note items automatically.
 The importer saves attached emails, including posts and delivery reports, as
 `attached-message.eml`. If the attached email exceeds the size limit on its
 own, the importer keeps its text when it fits without the files. If the
-complete forward exceeds the limit, the importer drops all attachments and
-keeps the forward's text when it fits.
+complete forward exceeds the limit, the importer drops attached emails first
+and keeps the forward's text and other files if they fit.
 
 The summary lists missing attachments under "Not imported". It also lists
 attached items such as contacts and meetings that the importer skips or saves

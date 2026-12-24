@@ -1322,15 +1322,23 @@ func TestImportPst_PartialAttachmentRead(t *testing.T) {
 		assert.NotEmpty(t, body)
 	})
 	t.Run("complete forward exceeds limit", func(t *testing.T) {
-		st := openIntegrationStore(t)
 		email, err := pstreader.BuildRFC5322(&pstreader.MessageEntry{BodyText: "Attached"}, []pstreader.AttachmentEntry{{Filename: "large.bin", Content: make([]byte, 900<<10)}})
 		require.NoError(t, err)
-		files := []pstreader.AttachmentEntry{{Filename: "attached-message.eml", MIMEType: "message/rfc822", Content: email}}
-		omissions := run(t, files, nil, PstImportOptions{MaxMessageBytes: int64(len(email)), AttachmentsDir: t.TempDir()}, st)
-		assert.Contains(t, omissions[0], "some attachments are over the size limit")
-		var body string
-		require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT body_text FROM message_bodies WHERE message_id = (SELECT id FROM messages WHERE source_message_id = ?)`, supportImportantID).Scan(&body))
-		assert.NotEmpty(t, body)
+		for _, mimeType := range []string{"message/rfc822", "Message/RFC822"} {
+			t.Run(mimeType, func(t *testing.T) {
+				st := openIntegrationStore(t)
+				files := []pstreader.AttachmentEntry{{Filename: "notes.txt", MIMEType: "text/plain", Content: []byte("notes")}, {Filename: "attached-message.eml", MIMEType: mimeType, Content: email}}
+				omissions := run(t, files, nil, PstImportOptions{MaxMessageBytes: int64(len(email)), AttachmentsDir: t.TempDir()}, st)
+				assert.Contains(t, omissions[0], "some attachments are over the size limit")
+				var body, stored string
+				var count int
+				require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT body_text FROM message_bodies WHERE message_id = (SELECT id FROM messages WHERE source_message_id = ?)`, supportImportantID).Scan(&body))
+				assert.NotEmpty(t, body)
+				require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT COALESCE(MIN(a.filename), ''), COUNT(*) FROM attachments a JOIN messages m ON m.id = a.message_id WHERE m.source_message_id = ?`, supportImportantID).Scan(&stored, &count))
+				assert.Equal(t, "notes.txt", stored)
+				assert.Equal(t, 1, count)
+			})
+		}
 	})
 	t.Run("mixed failures", func(t *testing.T) {
 		var logs bytes.Buffer
