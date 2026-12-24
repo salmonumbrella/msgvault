@@ -414,8 +414,14 @@ func TestExploreFullTextResolverBoundsCandidateTransfer(t *testing.T) {
 		}
 		return messages, resolverResultCount, nil
 	}
-	base := newExploreDuckDBFixture(t)
-	engine := &candidateDeletionEngine{&recordingExploreEngine{Engine: base, Explorer: base}}
+	base, _ := newExploreDuckDBFixtureWithMessages(t, `SELECT i, 1::BIGINT, 'm' || i,
+		101::BIGINT, 'Alpha', 'alpha match', TIMESTAMP '2026-07-18 10:00:00',
+		100::BIGINT, false, 0, NULL::TIMESTAMP, 1::BIGINT, NULL::BIGINT,
+		'email', NULL::VARCHAR, false, 2026, 7 FROM range(1, 10002) AS ids(i)`, 10_001)
+	engine := &struct {
+		*recordingExploreEngine
+		deletionMessageIDResolver
+	}{&recordingExploreEngine{Engine: base, Explorer: base}, base}
 	srv := newDeletionTestServer(t, store, engine)
 	srv.ftsIndexComplete.Store(true)
 
@@ -462,37 +468,6 @@ func TestExploreFullTextResolverBoundsCandidateTransfer(t *testing.T) {
 	timeline := postExploreJSON(t, srv, "/api/v1/domains/example.com/timeline", staging)
 	require.Equal(http.StatusOK, timeline.Code, timeline.Body.String())
 	assertions.Equal(10_000, store.searchMessagesQueryLimits[len(store.searchMessagesQueryLimits)-1])
-}
-
-// Treat every synthetic search hit as a deletable message while retaining
-// the fixture's cache revision and search provenance.
-type candidateDeletionEngine struct {
-	*recordingExploreEngine
-}
-
-func (e *candidateDeletionEngine) ExploreSelectionStats(ctx context.Context, req query.ExploreSelectionRequest) (*query.ExploreSelectionStats, error) {
-	stats, err := e.Explorer.ExploreSelectionStats(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	ids := req.Explore.Search.CandidateMessageIDs
-	stats.Count = int64(len(ids))
-	stats.DeletableCount = stats.Count
-	if req.IncludeDeletableMessageIDs {
-		stats.DeletableMessageIDs = ids
-	}
-	return stats, nil
-}
-
-func (e *candidateDeletionEngine) GetDeletionTargetsByMessageIDs(_ context.Context, ids []int64) ([]query.DeletionTarget, error) {
-	targets := make([]query.DeletionTarget, len(ids))
-	for i, id := range ids {
-		targets[i] = query.DeletionTarget{
-			MessageID: id, SourceID: 1, SourceType: "gmail",
-			SourceIdentifier: "owner@example.test", SourceMessageID: fmt.Sprintf("gm-%d", id),
-		}
-	}
-	return targets, nil
 }
 
 // filteredCandidateMockSearch returns a SearchMessagesQuery stub over a fixed

@@ -1083,7 +1083,7 @@ func newExploreDuckDBFixtureWithDir(t *testing.T) (*query.DuckDBEngine, string) 
 }
 
 // newExploreDuckDBFixtureWithMessages builds the explore Parquet fixture with
-// a caller-supplied messages VALUES list (matching the standard column list
+// a messages VALUES list or SELECT query (matching the standard column list
 // below) so tests can vary message rows — e.g. mark one source-deleted —
 // while sharing the surrounding sources/participants/attachments tables.
 func newExploreDuckDBFixtureWithMessages(
@@ -1162,7 +1162,11 @@ func newExploreDuckDBFixtureWithClusters(
 			if strings.HasPrefix(table.dir, "messages/") {
 				projection += ", false AS archive_only"
 			}
-			_, err := db.ExecContext(tb.Context(), fmt.Sprintf("COPY (SELECT %s FROM (VALUES %s) AS t(%s)%s) TO '%s' (FORMAT PARQUET)", projection, table.values, table.columns, where, path))
+			rows := table.values
+			if !strings.HasPrefix(rows, "SELECT ") {
+				rows = "VALUES " + rows
+			}
+			_, err := db.ExecContext(tb.Context(), fmt.Sprintf("COPY (SELECT %s FROM (%s) AS t(%s)%s) TO '%s' (FORMAT PARQUET)", projection, rows, table.columns, where, path))
 			require.NoError(tb, err, "write %s", table.dir)
 		}
 		ensureIdentityCacheFixtureDatasets(tb, db, analyticsDir, options)
