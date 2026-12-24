@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/text/cases"
 
+	"go.kenn.io/msgvault/internal/attachmentpolicy"
 	"go.kenn.io/msgvault/internal/fileutil"
 
 	"go.kenn.io/msgvault/internal/query"
@@ -264,7 +265,8 @@ type ExportedFile struct {
 
 // DirExportResult contains the results of exporting attachments to a directory.
 type DirExportResult struct {
-	Files []ExportedFile
+	Files       []ExportedFile
+	PolicySkips []string
 	// Skipped counts links and invalid content hashes, which no export can
 	// write; each also has an entry in Errors.
 	Skipped int
@@ -287,6 +289,17 @@ func AttachmentsToDirWithOpener(outputDir string, attachments []query.Attachment
 	usedNames := make(map[string]int)
 
 	for _, att := range attachments {
+		if reason, skipped := attachmentpolicy.PolicySkip(att.State, att.SkipReason); skipped && att.ContentHash == "" {
+			name := att.Filename
+			if name == "" {
+				name = fmt.Sprintf("attachment %d", att.ID)
+			}
+			if att.URL != "" {
+				reason += "; available at " + att.URL
+			}
+			result.PolicySkips = append(result.PolicySkips, fmt.Sprintf("%s: not archived, %s", name, reason))
+			continue
+		}
 		if att.URL != "" {
 			result.Skipped++
 			result.Errors = append(result.Errors, fmt.Sprintf("%s: URL-backed attachment is available at %s", att.Filename, att.URL))

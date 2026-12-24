@@ -494,6 +494,8 @@ func cliMessageAttachmentsFromGenerated(
 	out := make([]query.AttachmentInfo, len(attachments))
 	for i, attachment := range attachments {
 		out[i] = query.AttachmentInfo{
+			State:       stringValue(attachment.AttachmentState),
+			SkipReason:  stringValue(attachment.AttachmentSkipReason),
 			ID:          attachment.ID,
 			Filename:    attachment.Filename,
 			MimeType:    attachment.MimeType,

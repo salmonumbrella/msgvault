@@ -765,3 +765,42 @@ func TestAttachmentsReservesGeneratedZipNames(t *testing.T) {
 		})
 	}
 }
+
+func TestAttachmentsToDirPolicySkips(t *testing.T) {
+	for reason, explanation := range map[string]string{
+		"size_cap":              "over the size limit (max_media_mb, where the source has that setting)",
+		"participant_threshold": "over the participant limit, or participant count unknown (media_max_participants)",
+		"policy_scope":          "excluded by media settings (media or media_scope)",
+		"account_policy":        "media disabled for this account (media), or an iMessage file path outside the Messages folder",
+	} {
+		t.Run(reason, func(t *testing.T) {
+			atts := []query.AttachmentInfo{
+				{Filename: "video.mov", State: "skipped", SkipReason: reason},
+				{Filename: "linked.mov", URL: "https://example.test/file", State: "skipped", SkipReason: reason},
+				{ID: 42, State: "skipped", SkipReason: reason},
+			}
+			result := AttachmentsToDirWithOpener(t.TempDir(), atts, nil)
+			require.Empty(t, result.Errors)
+			assert.Empty(t, result.Files)
+			assert.Equal(t, []string{
+				"video.mov: not archived, " + explanation,
+				"linked.mov: not archived, " + explanation + "; available at https://example.test/file",
+				"attachment 42: not archived, " + explanation,
+			}, result.PolicySkips)
+		})
+	}
+}
+
+func TestAttachmentsToDirPolicySkipsDoNotHideErrors(t *testing.T) {
+	atts := []query.AttachmentInfo{
+		{State: "failed", SkipReason: "fetch_failure"},
+		{State: "pending", SkipReason: "size_cap"},
+		{State: "unavailable", SkipReason: "source_unavailable"},
+		{State: "skipped", SkipReason: "unknown"},
+		{State: "skipped", SkipReason: "size_cap", ContentHash: "damaged"},
+		{State: "stored"},
+	}
+	result := AttachmentsToDirWithOpener(t.TempDir(), atts, nil)
+	assert.Empty(t, result.PolicySkips)
+	assert.Len(t, result.Errors, len(atts))
+}

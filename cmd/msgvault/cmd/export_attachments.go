@@ -133,6 +133,10 @@ func printExportAttachmentsResult(result export.DirExportResult, attachmentCount
 			filepath.Base(f.Path), export.FormatBytesLong(f.Size))
 	}
 
+	for _, skip := range result.PolicySkips {
+		fmt.Fprintf(os.Stderr, "  skipped: %s\n", skip)
+	}
+
 	// Print errors
 	for _, e := range result.Errors {
 		fmt.Fprintf(os.Stderr, "  error: %s\n", e)
@@ -144,7 +148,7 @@ func printExportAttachmentsResult(result export.DirExportResult, attachmentCount
 			len(result.Files), export.FormatBytesLong(result.TotalSize()), outputDir)
 	}
 
-	if len(result.Errors) > 0 && len(result.Files) == 0 {
+	if len(result.Errors) > 0 && len(result.Errors) == attachmentCount {
 		return fmt.Errorf("all %d attachment(s) failed to export", len(result.Errors))
 	}
 	if len(result.Errors) > 0 {

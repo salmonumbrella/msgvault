@@ -373,7 +373,8 @@ func fetchParticipantsShared(ctx context.Context, db store.SQLReader, rebind reb
 // rebind rewrites the ? placeholders for the driver in use.
 func fetchAttachmentsShared(ctx context.Context, db store.SQLReader, rebind rebindFunc, msg *MessageDetail) error {
 	rows, err := db.QueryContext(ctx, rebind(`
-		SELECT id, COALESCE(filename, ''), COALESCE(mime_type, ''), COALESCE(size, 0), COALESCE(content_hash, ''), COALESCE(storage_path, ''), COALESCE(source_attachment_id, '')
+		SELECT id, COALESCE(filename, ''), COALESCE(mime_type, ''), COALESCE(size, 0), COALESCE(content_hash, ''), COALESCE(storage_path, ''), COALESCE(source_attachment_id, ''),
+		       COALESCE(attachment_state, ''), COALESCE(attachment_skip_reason, '')
 		FROM attachments
 		WHERE message_id = ?
 	`), msg.ID)
@@ -386,7 +387,7 @@ func fetchAttachmentsShared(ctx context.Context, db store.SQLReader, rebind rebi
 	for rows.Next() {
 		var att AttachmentInfo
 		var storagePath, sourceAttachmentID string
-		if err := rows.Scan(&att.ID, &att.Filename, &att.MimeType, &att.Size, &att.ContentHash, &storagePath, &sourceAttachmentID); err != nil {
+		if err := rows.Scan(&att.ID, &att.Filename, &att.MimeType, &att.Size, &att.ContentHash, &storagePath, &sourceAttachmentID, &att.State, &att.SkipReason); err != nil {
 			return err
 		}
 		var receiptHash string

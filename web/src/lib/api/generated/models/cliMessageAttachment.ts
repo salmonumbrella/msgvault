@@ -4,6 +4,8 @@
 import type { DocbankAttachmentRef } from "./docbankAttachmentRef";
 
 export interface CliMessageAttachment {
+  attachment_skip_reason?: string;
+  attachment_state?: string;
   content_hash: string;
   docbank?: DocbankAttachmentRef[];
   filename: string;

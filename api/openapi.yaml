@@ -3139,6 +3139,10 @@ components:
     CliMessageAttachment:
       additionalProperties: true
       properties:
+        attachment_skip_reason:
+          type: string
+        attachment_state:
+          type: string
         content_hash:
           type: string
         docbank:
@@ -19931,7 +19935,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.136.0
+  version: 5.137.0
 openapi: 3.1.0
 paths:
   /api/ping:

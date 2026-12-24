@@ -2913,13 +2913,15 @@ func (c CliMessageAddress) Validate() error {
 }
 
 type CliMessageAttachment struct {
-	ContentHash string                 `json:"content_hash" validate:"required"`
-	Docbank     []DocbankAttachmentRef `json:"docbank,omitempty"`
-	Filename    string                 `json:"filename" validate:"required"`
-	ID          int64                  `json:"id"`
-	MimeType    string                 `json:"mime_type" validate:"required"`
-	Size        int64                  `json:"size"`
-	URL         *string                `json:"url,omitzero"`
+	AttachmentSkipReason *string                `json:"attachment_skip_reason,omitzero"`
+	AttachmentState      *string                `json:"attachment_state,omitzero"`
+	ContentHash          string                 `json:"content_hash" validate:"required"`
+	Docbank              []DocbankAttachmentRef `json:"docbank,omitempty"`
+	Filename             string                 `json:"filename" validate:"required"`
+	ID                   int64                  `json:"id"`
+	MimeType             string                 `json:"mime_type" validate:"required"`
+	Size                 int64                  `json:"size"`
+	URL                  *string                `json:"url,omitzero"`
 }
 
 func (c CliMessageAttachment) Validate() error {
