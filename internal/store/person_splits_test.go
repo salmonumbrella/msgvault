@@ -2108,6 +2108,9 @@ func testSplitAcceptedCandidateFromEarlierMerge(t *testing.T, ancestorOnly bool)
 	})
 	require.NoError(err)
 	require.NotNil(accepted.ResolutionValueID)
+	if !ancestorOnly {
+		require.NoError(f.store.DeletePersonContext(ctx, split.SourcePerson.ID, split.SourcePerson.Revision))
+	}
 	restoredID := requireSplitChatChannel(t, f.store, split.NewPerson.ID)
 	if ancestorOnly {
 		assert.NotEqual(*accepted.ResolutionValueID, restoredID)
@@ -2115,7 +2118,6 @@ func testSplitAcceptedCandidateFromEarlierMerge(t *testing.T, ancestorOnly bool)
 		return
 	}
 	assert.Equal(*accepted.ResolutionValueID, restoredID)
-	require.NoError(f.store.DeletePersonContext(ctx, split.SourcePerson.ID, split.SourcePerson.Revision))
 }
 
 func TestSplitPersonMerge_ExactReversalAllowsCandidateAcceptedBeforeMerge(t *testing.T) {
@@ -2151,6 +2153,8 @@ func TestSplitPersonMerge_ExactReversalAllowsCandidateAcceptedBeforeMerge(t *tes
 	require.NoError(err)
 	assert.True(split.ExactReversal)
 	assert.Empty(split.UnrestoredRows)
+	require.NotNil(accepted.ResolutionValueID)
+	assert.Equal(*accepted.ResolutionValueID, requireSplitChatChannel(t, f.store, split.NewPerson.ID))
 }
 
 func TestSplitPersonMerge_IdempotencyReplaysCommittedResultAfterLaterChanges(t *testing.T) {
