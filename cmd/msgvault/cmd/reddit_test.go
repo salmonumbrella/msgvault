@@ -74,6 +74,21 @@ contact = "operator@example.com"
 	})
 	assert.Contains(t, run("add", "r/GoLang"), "1 new post")
 	assert.Contains(t, run("list"), "r/golang")
+	t.Run("failed add leaves the shared source healthy", func(t *testing.T) {
+		failures["golnag"] = true
+		out, err := runRootForTest(t, home, "source", "reddit", "add", "r/golnag")
+		require.Error(t, err)
+		assert.Contains(t, out, "r/golnag failed")
+		st, err := store.OpenForTest(t.Context(), filepath.Join(home, "msgvault.db"))
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, st.Close()) })
+		src, err := st.GetSourceByTypeAndIdentifier(t.Context(), reddit.PublicSourceType, reddit.PublicIdentifier)
+		require.NoError(t, err)
+		latest, err := st.GetLatestSyncContext(t.Context(), src.ID, 0)
+		require.NoError(t, err)
+		assert.Equal(t, store.SyncStatusCompleted, latest.Status)
+		assert.EqualValues(t, 1, latest.ErrorsCount)
+	})
 	run("add", "r/example")
 	failures["example"] = true
 	assert.Contains(t, run("sync", "r/golang"), "r/golang")

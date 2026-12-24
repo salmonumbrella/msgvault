@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -36,11 +35,6 @@ func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 && resp.Header.Get("X-Ratelimit-Remaining") == "0" {
 			resp.Header.Set("X-Ratelimit-Remaining", "0.0")
 		}
-		// go-reddit buffers the response to check for errors even on HTTP 200.
-		resp.Body = struct {
-			io.Reader
-			io.Closer
-		}{io.LimitReader(resp.Body, 8<<20), resp.Body}
 	}
 	return resp, err
 }

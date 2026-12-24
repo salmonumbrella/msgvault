@@ -140,7 +140,7 @@ func TestRedditPublicListingOnly(t *testing.T) {
 				}
 			})
 			results, err := s.Follow(t.Context(), "r/golang")
-			require.ErrorIs(t, err, ErrAllFailed)
+			require.NoError(t, err)
 			require.Len(t, results, 1)
 			require.Error(t, results[0].Err)
 			assert.NotContains(t, results[0].Err.Error(), "fixture-secret")

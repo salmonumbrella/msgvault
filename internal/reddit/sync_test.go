@@ -63,7 +63,7 @@ func TestRedditEmptyFollowThenTwoPages(t *testing.T) {
 	require.ErrorContains(t, Remove(ctx, s.Store, "r/golang"), "r/golang is not followed")
 	_, err := s.Follow(ctx, "r/golang")
 	require.NoError(t, err)
-	first.Store(pageJSON("t3_c", "b", "c"))
+	first.Store(strings.Replace(pageJSON("t3_c", "b", "c"), `"author"`, `"selftext_html":"`+strings.Repeat("x", 8<<20)+`","author"`, 1))
 	result, err := s.Sync(ctx, "")
 	require.NoError(t, err)
 	assert.Equal(t, 3, result[0].Added)
@@ -133,7 +133,7 @@ func TestRedditReplayAfterStatsFailure(t *testing.T) {
 
 func TestRedditSubscriptionReplay(t *testing.T) {
 	var first, second atomic.Value
-	first.Store(pageJSON("t3_y", "a", "b", "x", "y"))
+	first.Store(strings.Replace(pageJSON("t3_y", "a", "b", "x", "y"), "Post b", "[deleted]", 1))
 	second.Store("")
 	s := listingFixture(t, testutil.NewTestStore(t), &first, &second, "t3_d")
 	ctx := t.Context()

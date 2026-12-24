@@ -20,7 +20,7 @@ type post struct {
 
 func (p post) removed() bool {
 	body := strings.TrimSpace(p.Body)
-	return p.Removed || p.RemovedByCategory != "" || body == "[removed]" || body == "[deleted]" || p.Title == "[removed]" || p.Title == "[deleted]"
+	return p.Removed || p.RemovedByCategory != "" || body == "[removed]" || body == "[deleted]"
 }
 
 func (p post) message(name string) (messageimport.ImportedMessage, error) {

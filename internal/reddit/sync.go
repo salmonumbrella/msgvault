@@ -152,7 +152,7 @@ func (s Syncer) run(ctx context.Context, name string, follow bool) (results []Re
 		}
 		results = append(results, Result{Name: sub.Name, Added: int(cp.MessagesAdded - before), Gap: sub.Gap, Err: err})
 	}
-	if len(results) > 0 && int(cp.ErrorsCount) == len(results) {
+	if !follow && len(results) > 0 && int(cp.ErrorsCount) == len(results) {
 		return results, ErrAllFailed
 	}
 	return results, nil
