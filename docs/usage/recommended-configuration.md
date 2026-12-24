@@ -92,11 +92,10 @@ enabled = true                   # one curated, non-sensitive document per perso
 retention_posture = "provider-declared"
 training_posture = "provider-declared"
 
-[vector.multimodal.schedule]
-run_after_sync = true
-cron = "*/15 * * * *"
-# Photo search runs on this computer by default. To use Voyage instead, set
-# provider = "voyage" under [vector.multimodal] before you run the probe.
+# Photo search runs on this computer by default and follows the
+# [vector.embed.schedule] above unless you add [vector.multimodal.schedule].
+# To use Voyage instead, set provider = "voyage" under [vector.multimodal]
+# before you run the probe.
 
 [people.sweep]
 enabled = true
@@ -294,9 +293,10 @@ fills it with the disclosed default or the corresponding explicit flag.
 
 Setup also preserves each explicit `cron` and `run_after_sync` setting for text
 and visual embeddings, including `cron = ""` and `run_after_sync = false`. Only
-absent keys receive schedule defaults. If embedding credentials are missing,
-text search and its dependent people-search lanes stay pending in the status
-report.
+absent keys receive schedule defaults. When photo search runs on this computer
+and `[vector.multimodal.schedule]` is absent, setup leaves it out and photos
+follow the text search schedule. If embedding credentials are missing, text
+search and its dependent people-search lanes stay pending in the status report.
 
 Configured vector lanes also stay pending if your binary lacks the backend that
 the archive database requires, and `setup status` includes the rebuild command.
