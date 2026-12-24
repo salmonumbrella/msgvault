@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/search"
+	"go.kenn.io/msgvault/internal/sqldialect"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
 
@@ -294,4 +295,104 @@ func TestSearchMessagesPipeOR(t *testing.T) {
 		assert.Equal(int64(len(ids)), total)
 		assert.Len(rows, len(ids))
 	})
+}
+
+func TestSearchMessagesQueryUnspacedScripts(t *testing.T) {
+	t.Parallel()
+	f := storetest.New(t)
+	ctx := t.Context()
+	const body = "明日の会議は東京駅で行います ที่ ກິ កា อง๕ให"
+	id := f.NewMessage().WithSourceMessageID("scripts").WithSubject("meeting").Create(t, f.Store)
+	require.NoError(t, f.Store.UpsertMessageBody(id, sql.NullString{String: body, Valid: true}, sql.NullString{}))
+	other := f.NewMessage().WithSourceMessageID("plain").WithSubject("meeting 東で京 ประเทศ ກ ក").Create(t, f.Store)
+	_, err := f.Store.BackfillFTS(nil)
+	require.NoError(t, err)
+	for _, term := range []string{"ที่", "ກິ", "កា", "東京", "อง๕ให"} {
+		q := search.Parse(term)
+		rows, total, err := f.Store.SearchMessagesQuery(q, 0, 10)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), total)
+		if assert.Len(t, rows, 1, term) {
+			assert.Equal(t, id, rows[0].ID)
+		}
+		if !f.Store.IsPostgreSQL() {
+			metadata, err := f.Store.GetSearchMetadata(ctx, []int64{id}, q, true)
+			require.NoError(t, err)
+			assert.Contains(t, metadata[id].MatchSnippet, term)
+			assert.NotContains(t, metadata[id].MatchSnippet, sqldialect.FTSSeparator)
+		}
+	}
+	excluded, _, err := f.Store.SearchMessagesQuery(search.Parse("meeting -東京"), 0, 10)
+	require.NoError(t, err)
+	if assert.Len(t, excluded, 1) {
+		assert.Equal(t, other, excluded[0].ID)
+	}
+}
+
+func TestSQLiteUnspacedScriptsUpgrade(t *testing.T) {
+	for _, version := range []string{"73", "76"} {
+		t.Run("from_"+version, func(t *testing.T) {
+			testSQLiteUnspacedScriptsUpgrade(t, version)
+		})
+	}
+}
+
+func testSQLiteUnspacedScriptsUpgrade(t *testing.T, version string) {
+	t.Helper()
+	f := storetest.New(t)
+	st := f.Store
+	if st.IsPostgreSQL() {
+		t.Skip("SQLite migration")
+	}
+	ctx := t.Context()
+	const body = "明日の会議は東京駅で行います"
+	id := f.NewMessage().WithSourceMessageID("legacy").Create(t, st)
+	require.NoError(t, st.UpsertMessageBody(id, sql.NullString{String: body, Valid: true}, sql.NullString{}))
+	_, err := st.DB().ExecContext(ctx, "INSERT OR REPLACE INTO messages_fts(rowid,message_id,body,from_addr) VALUES(?,?,?,?)", id, id, body, "Alice")
+	require.NoError(t, err)
+	plain := f.CreateMessage("unchanged")
+	// Rewriting this English-only row would turn its NULL fields into empty strings.
+	_, err = st.DB().ExecContext(ctx, "INSERT OR REPLACE INTO messages_fts(rowid,message_id,body) VALUES(?,?,?)", plain, plain, "ordinary text")
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, "DELETE FROM applied_migrations WHERE name = 'fts_unspaced_scripts'")
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, "UPDATE archive_metadata SET value = ? WHERE key = 'schema_version'", version)
+	require.NoError(t, err)
+	finish, err := st.PrepareSchemaForDaemonContext(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, finish)
+	q := search.Parse("東京")
+	rows, _, err := st.SearchMessagesQuery(q, 0, 10)
+	require.NoError(t, err)
+	assert.Empty(t, rows)
+	// A failed ledger write must leave raw input for the next attempt.
+	_, err = st.DB().ExecContext(ctx, `CREATE TRIGGER fail_segment_ledger BEFORE INSERT ON applied_migrations
+		WHEN NEW.name = 'fts_unspaced_scripts' BEGIN SELECT RAISE(ABORT, 'ledger write failed'); END`)
+	require.NoError(t, err)
+	require.ErrorContains(t, finish(ctx), "ledger write failed")
+	var raw string
+	require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT body FROM messages_fts WHERE rowid = ?", id).Scan(&raw))
+	assert.Equal(t, body, raw)
+	_, err = st.DB().ExecContext(ctx, "DROP TRIGGER fail_segment_ledger")
+	require.NoError(t, err)
+	synced := f.CreateMessage("synced")
+	require.NoError(t, st.UpsertFTSContext(ctx, synced, "", "ที่", "", "", ""))
+	require.NoError(t, finish(ctx))
+	rows, _, err = st.SearchMessagesQuery(search.Parse("ที่"), 0, 10)
+	require.NoError(t, err)
+	if assert.Len(t, rows, 1) {
+		assert.Equal(t, synced, rows[0].ID)
+	}
+	var subject sql.NullString
+	require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT subject FROM messages_fts WHERE rowid = ?", plain).Scan(&subject))
+	assert.False(t, subject.Valid, "unchanged row was rewritten")
+	rows, _, err = st.SearchMessagesQuery(q, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, id, rows[0].ID)
+	rows, _, err = st.SearchMessagesQuery(search.Parse("Alice"), 0, 10)
+	require.NoError(t, err)
+	if assert.Len(t, rows, 1) {
+		assert.Equal(t, id, rows[0].ID)
+	}
 }

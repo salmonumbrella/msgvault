@@ -69,16 +69,18 @@ type bodyContextChunk struct {
 }
 
 type rawBodyContext struct {
-	messageID int64
-	group     int
-	chunkID   int
-	marked    string
+	messageID   int64
+	group       int
+	chunkID     int
+	marked      string
+	lexemeCount int
 }
 
 type parsedBodyContext struct {
 	messageID     int64
 	group         int
 	chunkID       int
+	lexemeCount   int
 	fragmentStart int
 	plain         string
 	spans         []bodyContextSpan
@@ -177,7 +179,7 @@ func sqliteSearchableBodyContextTerms(ctx context.Context, terms []string) ([]st
 		// SQLiteQueryDialect removes embedded '*' before quoting the MATCH
 		// phrase, so probe the same literal text rather than tokenizing '*' as
 		// a separator here.
-		args = append(args, i+1, i, strings.ReplaceAll(term, "*", ""))
+		args = append(args, i+1, i, sqldialect.SegmentFTSText(strings.ReplaceAll(term, "*", "")))
 	}
 	if _, err := scratch.ExecContext(ctx, fmt.Sprintf(`
 		INSERT INTO term_probe(rowid, term_id, body) VALUES %s
@@ -318,6 +320,8 @@ func (e *SQLiteEngine) attachMessageBodySearchContexts(
 		var offsets []int
 		if e.dialect.messageBodyContextBackend() == messageBodyContextPostgreSQL {
 			searchChunk.body, offsets = sqldialect.FoldFTSText(chunk.body)
+		} else {
+			searchChunk.body, offsets = sqldialect.SegmentFTSTextOffsets(chunk.body)
 		}
 		fragmentStart := bodyContextFragmentStart(
 			searchChunk, plain, spans, states[item.messageID],
@@ -325,7 +329,7 @@ func (e *SQLiteEngine) attachMessageBodySearchContexts(
 		if fragmentStart < 0 {
 			return fmt.Errorf("message %d backend-native body context does not align with its source chunk", item.messageID)
 		}
-		if e.dialect.messageBodyContextBackend() == messageBodyContextPostgreSQL {
+		if offsets != nil {
 			start := offsets[fragmentStart]
 			end := offsets[fragmentStart+len(plain)]
 			for i := range spans {
@@ -339,6 +343,7 @@ func (e *SQLiteEngine) attachMessageBodySearchContexts(
 			messageID:     item.messageID,
 			group:         item.group,
 			chunkID:       item.chunkID,
+			lexemeCount:   item.lexemeCount,
 			fragmentStart: fragmentStart,
 			plain:         plain,
 			spans:         spans,
@@ -602,7 +607,7 @@ func (e *SQLiteEngine) canonicalBodyContextMatches(
 		args := make([]any, 0, 3*len(ids))
 		for i, messageID := range ids {
 			values[i] = "(?, ?, ?)"
-			args = append(args, i+1, messageID, bodies[messageID])
+			args = append(args, i+1, messageID, sqldialect.SegmentFTSText(bodies[messageID]))
 		}
 		if _, err := scratch.ExecContext(ctx, fmt.Sprintf(`
 			INSERT INTO canonical_bodies(rowid, message_id, body) VALUES %s
@@ -806,7 +811,7 @@ func (e *SQLiteEngine) sqliteBodyContexts(
 	args := make([]any, 0, 4*len(chunks))
 	for i, chunk := range chunks {
 		values[i] = "(?, ?, ?, ?)"
-		args = append(args, chunk.id, chunk.messageID, chunk.id, chunk.body)
+		args = append(args, chunk.id, chunk.messageID, chunk.id, sqldialect.SegmentFTSText(chunk.body))
 	}
 	if _, err := scratch.ExecContext(ctx, fmt.Sprintf(`
 		INSERT INTO body_chunks(rowid, message_id, chunk_id, body) VALUES %s
@@ -834,7 +839,7 @@ func (e *SQLiteEngine) sqliteBodyContexts(
 	}
 	rows, err := scratch.QueryContext(ctx, fmt.Sprintf(`
 		WITH raw_matches AS (%s)
-		SELECT message_id, group_id, chunk_id, marked
+		SELECT message_id, group_id, chunk_id, marked, 0
 		FROM raw_matches
 		ORDER BY message_id, group_id, chunk_id
 	`, strings.Join(rawParts, " UNION ALL ")), args...)
@@ -874,7 +879,7 @@ func (e *SQLiteEngine) postgresBodyContexts(
 		return nil, errors.New("message body context query has no searchable terms")
 	}
 	options := fmt.Sprintf(
-		"StartSel=%s, StopSel=%s, MaxWords=64, MinWords=1, MaxFragments=1, FragmentDelimiter=%s",
+		"StartSel=%s, StopSel=%s, MaxWords=64, MinWords=1, ShortWord=0, MaxFragments=1, FragmentDelimiter=%s",
 		markers.start, markers.end, markers.ellipsis,
 	)
 	args = append(args, options)
@@ -883,7 +888,8 @@ func (e *SQLiteEngine) postgresBodyContexts(
 		chunks(chunk_id, message_id, body, canonical) AS (VALUES %s),
 		query_groups(group_id, query, pattern) AS (VALUES %s)
 		SELECT c.message_id, q.group_id, c.chunk_id,
-			ts_headline('simple', c.body, q.query, ?) AS marked
+			ts_headline('simple', c.body, q.query, ?) AS marked,
+			(numnode(q.query) + 1) / 2 AS lexeme_count
 		FROM chunks c
 		CROSS JOIN query_groups q
 		WHERE strpos(' ' || c.canonical, ' ' || q.pattern) > 0
@@ -900,7 +906,7 @@ func scanRawBodyContexts(rows *sql.Rows) ([]rawBodyContext, error) {
 	var raw []rawBodyContext
 	for rows.Next() {
 		var item rawBodyContext
-		if err := rows.Scan(&item.messageID, &item.group, &item.chunkID, &item.marked); err != nil {
+		if err := rows.Scan(&item.messageID, &item.group, &item.chunkID, &item.marked, &item.lexemeCount); err != nil {
 			return nil, fmt.Errorf("scan body context: %w", err)
 		}
 		raw = append(raw, item)
@@ -930,8 +936,10 @@ func (e *SQLiteEngine) validatePostgresBodyContextCandidates(
 		if item.truncated {
 			uncertain[key] = struct{}{}
 		}
-		lexemeCount := len(sqldialect.EscapeTSQueryTerm(terms[item.group]))
-		if lexemeCount <= 1 {
+		// PostgreSQL can discard tokens. A parsed phrase with N lexemes
+		// has N-1 operators, so the query returns (numnode + 1) / 2.
+		lexemeCount := max(1, item.lexemeCount)
+		if lexemeCount <= 1 && len(sqldialect.EscapeTSQueryTerm(terms[item.group])) <= 1 {
 			for _, span := range item.spans {
 				if bodyContextSpanIsSafe(chunk, item.spanInChunk(span), state) {
 					if len(accepted[parsedIndex]) == 0 {
@@ -947,44 +955,38 @@ func (e *SQLiteEngine) validatePostgresBodyContextCandidates(
 			continue
 		}
 		queryArg := sqldialect.CanonicalFTSText(terms[item.group])
-		foundBudget := false
-		for start := range item.spans {
-			for width := 1; width <= lexemeCount && start+width <= len(item.spans); width++ {
-				if len(candidates) >= messageBodyContextMaxCandidates {
-					uncertain[key] = struct{}{}
-					parsed[parsedIndex].truncated = true
-					foundBudget = true
-					break
-				}
-				end := start + width
-				fragmentStart := item.spans[start].start
-				fragmentEnd := item.spans[end-1].end
-				if !bodyContextSpanIsSafe(chunk, item.spanInChunk(bodyContextSpan{
-					start: fragmentStart,
-					end:   fragmentEnd,
-				}), state) {
-					uncertain[key] = struct{}{}
-					continue
-				}
-				fragment := item.plain[fragmentStart:fragmentEnd]
-				if totalCandidateBytes+len(fragment) > messageBodyContextMaxCandidateBytes {
-					uncertain[key] = struct{}{}
-					parsed[parsedIndex].truncated = true
-					foundBudget = true
-					break
-				}
-				totalCandidateBytes += len(fragment)
-				componentSpans := append([]bodyContextSpan(nil), item.spans[start:end]...)
-				candidates = append(candidates, postgresBodyContextCandidate{
-					parsedIndex: parsedIndex,
-					query:       queryArg,
-					fragment:    fragment,
-					spans:       componentSpans,
-				})
-			}
-			if foundBudget {
+		// A phrase needs one marked span per lexeme. Shorter windows
+		// cannot match and would consume the shared candidate budget.
+		for start := 0; start+lexemeCount <= len(item.spans); start++ {
+			if len(candidates) >= messageBodyContextMaxCandidates {
+				uncertain[key] = struct{}{}
+				parsed[parsedIndex].truncated = true
 				break
 			}
+			end := start + lexemeCount
+			fragmentStart := item.spans[start].start
+			fragmentEnd := item.spans[end-1].end
+			if !bodyContextSpanIsSafe(chunk, item.spanInChunk(bodyContextSpan{
+				start: fragmentStart,
+				end:   fragmentEnd,
+			}), state) {
+				uncertain[key] = struct{}{}
+				continue
+			}
+			fragment := item.plain[fragmentStart:fragmentEnd]
+			if totalCandidateBytes+len(fragment) > messageBodyContextMaxCandidateBytes {
+				uncertain[key] = struct{}{}
+				parsed[parsedIndex].truncated = true
+				break
+			}
+			totalCandidateBytes += len(fragment)
+			componentSpans := append([]bodyContextSpan(nil), item.spans[start:end]...)
+			candidates = append(candidates, postgresBodyContextCandidate{
+				parsedIndex: parsedIndex,
+				query:       queryArg,
+				fragment:    fragment,
+				spans:       componentSpans,
+			})
 		}
 	}
 	if len(candidates) == 0 {

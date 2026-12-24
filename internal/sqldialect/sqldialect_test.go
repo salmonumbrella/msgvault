@@ -33,6 +33,10 @@ func TestEscapeTSQueryTerm(t *testing.T) {
 		want []string
 	}{
 		{"plain", "invoice", []string{"invoice"}},
+		{"mixed", "新しいiPhone", []string{"新", "し", "い", "iPhone"}},
+		{"digits", "๕่G໕G៥G", []string{"๕", "G", "໕", "G", "៥", "G"}},
+		{"marks", "่ที่ກິកា", []string{"ที่", "ກິ", "កា"}},
+		{"prolonged_sound", "スーパーSALE", []string{"ス", "ー", "パ", "ー", "SALE"}},
 		{"unicode_kept", "café", []string{"café"}},
 		{"strip_meta_inline", "in&voice|!", []string{"in", "voice"}},
 		{"whitespace_splits", "hello world", []string{"hello", "world"}},
@@ -107,15 +111,39 @@ func TestPostgreSQLSearchExcludeClauses(t *testing.T) {
 	assert.Len(t, clauses, 2)
 	assert.Equal(t, []any{"sam:*", "weekly & digest:*"}, args)
 	assert.Contains(t, clauses[0], "NOT COALESCE(")
-	assert.Contains(t, clauses[1], "weekly <-> digest:*")
+	assert.Contains(t, clauses[1], "''weekly'' <-> ''digest'':*")
 
 	// Body-only exclusions scope to weight D / search_fts_fields[5].
 	var bodyArgs []any
-	bodyClauses := PostgreSQLSearchExcludeClauses([]string{"sam"}, true, func(v any) string {
+	bodyClauses := PostgreSQLSearchExcludeClauses([]string{"sam", "อง๕ให"}, true, func(v any) string {
 		bodyArgs = append(bodyArgs, v)
 		return "?"
 	})
-	assert.Len(t, bodyClauses, 1)
-	assert.Equal(t, []any{"sam:*"}, bodyArgs)
+	assert.Len(t, bodyClauses, 2)
+	assert.Equal(t, []any{"sam:*", "อ & ง & ๕ & ใ & ห:*"}, bodyArgs)
 	assert.Contains(t, bodyClauses[0], "sam:*D")
+	assert.Contains(t, bodyClauses[1], "''อ ง ๕ ใ'':D <-> ''ห'':*D")
+}
+
+func TestSegmentFTSText(t *testing.T) {
+	assert.Equal(t, "café 123", SegmentFTSText("café 123"))
+	text, offsets := SegmentFTSTextOffsets("a東京b")
+	assert.Equal(t, "a\ufffe東\ufffe京\ufffeb", text)
+	assert.Equal(t, []int{0, 1, 1, 1, 1, 2, 3, 4, 4, 4, 4, 5, 6, 7, 7, 7, 7, 8}, offsets)
+	text, offsets = SegmentFTSTextOffsets("ที่")
+	assert.Equal(t, "ท\U00100e35\U00100e48", text)
+	assert.Equal(t, []int{0, 1, 2, 3, 3, 3, 3, 6, 6, 6, 6, 9}, offsets)
+	assert.Equal(t, text, SegmentFTSText("่ที่"))
+	for _, input := range []string{"ที่", "ກິ", "កា", "東京", "abcที่東京123", "อง๕ให"} {
+		once := SegmentFTSText(input)
+		assert.Equal(t, once, SegmentFTSText(once), input)
+	}
+	text, offsets = SegmentFTSTextOffsets("東\ufffe京a")
+	assert.Equal(t, "東\ufffe京\ufffea", text)
+	assert.Equal(t, []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9, 9, 9, 10}, offsets)
+	marked, _ := FoldFTSText("ที่ກິកា")
+	assert.Equal(t, "ที่ ກິ កា", marked)
+	folded, mapping := FoldFTSText("A東京B")
+	assert.Equal(t, "a 東 京 b", folded)
+	assert.Equal(t, []int{0, 1, 1, 1, 1, 4, 4, 4, 4, 7, 7, 8}, mapping)
 }

@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-14"
+last_edited: "2026-12-22"
 title: Data Storage
 description: Database schema, Parquet analytics cache, content-addressed attachments, and token storage.
 ---
@@ -369,12 +369,18 @@ owns file obligations and settlement separately.
 
 #### What is compared in the current format?
 
-`CurrentFTSIndexingVersion` is **3** for PostgreSQL. `preparePostgresFTSDoc`
+`CurrentFTSIndexingVersion` is **4** for PostgreSQL. `preparePostgresFTSDoc`
 prepares subject, body, sender, To, Cc and saved voice transcripts separately.
 It bounds each input to 700,000 bytes without splitting a UTF-8 rune, then
 600,000 runes, normalizes Unicode letters and numbers into lowercase
 space-separated tokens, and caps bytes again. The combined vector can still
 exceed PostgreSQL's 1,048,575-byte limit.
+
+Both backends index each Han, Hiragana, Katakana, Thai, Lao and Khmer letter as
+its own token, keeping Thai, Lao and Khmer marks with their letters. SQLite
+uses U+FFFE between tokens in `messages_fts` and shifts those marks into the
+private-use range by adding U+100000. PostgreSQL uses a space and retains the
+original marks. Queries are split the same way and match as phrases.
 
 `pgFTSVectorFields` builds weighted `simple` vectors with separator lexemes
 between fields. `search_fts_fields` stores the prepared subject, sender, To, Cc,
@@ -394,7 +400,7 @@ and can create a missing one.
 
 Missing entries, different versions, mismatching documents, and SQL comparison
 errors are distinct outcomes. A document with no searchable text is also
-distinct from overflow: v3's vector builder still inserts separator lexemes
+distinct from overflow: v4's vector builder still inserts separator lexemes
 when the prepared fields contain no tokens. An empty vector records no
 durable reason explaining how it arose; do not infer its history from the
 vector alone. The terminal check tests only an empty vector and current
@@ -402,7 +408,7 @@ version, not a separately persisted overflow cause.
 
 The read-only [FTS diagnostic](../cli-reference.md#doctor-fts) compares saved
 search documents with stored message text, subjects, senders, recipient search
-fields and saved voice transcripts. It also checks the extra data PostgreSQL v3
+fields and saved voice transcripts. It also checks the extra data PostgreSQL v4
 uses for phrase searches.
 It reports missing, obsolete and differing entries, and inconclusive comparisons.
 Each message is checked at one point in time; different messages and pages can

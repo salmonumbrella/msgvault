@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-11-20"
+last_edited: "2026-12-22"
 title: Searching
 description: Find archived messages by words, meaning, account, conversation, or message type.
 ---
@@ -85,6 +85,8 @@ msgvault supports a local subset of Gmail-like search syntax.
 | `include:cold` | Include cold large chat rooms (lexical search only) | `include:cold release` |
 
 Bare words and `"quoted phrases"` run a full-text search across message subjects and bodies.
+
+In newer `main` builds, Chinese, Japanese, Thai, Lao, and Khmer words match anywhere in a run of text, so `京都` also finds `東京都`. Spaces and punctuation between characters are ignored, so `東京` also finds `東、京`.
 
 ### Exclude terms and filters
 

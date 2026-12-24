@@ -5,6 +5,7 @@ package sqliteutil
 
 const (
 	driverName           = "msgvault_sqlite3"
+	FTSSegmentFunction   = "msgvault_fts_segment"
 	importDriverName     = "msgvault_sqlite3_import"
 	UnicodeLowerFunction = "msgvault_unicode_lower"
 )
