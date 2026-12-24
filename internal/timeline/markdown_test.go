@@ -69,11 +69,11 @@ func TestEntryPeopleExtractsParticipantsAcrossKinds(t *testing.T) {
 }
 
 func TestMarkdownEmailCopies(t *testing.T) {
-	for _, n := range []int{1, 2} {
+	for _, n := range []int{0, 2} {
 		var b strings.Builder
 		writeEntry(&b, Entry{Kind: "burst", Burst: &BurstEntry{Channel: "email", Inbound: 2, Outbound: 1, Copies: n}}, time.UTC, false)
 		writeEntry(&b, Entry{Kind: "message", Anchor: true, Message: &MessageEntry{Channel: "email", Direction: "inbound", Copies: n}}, time.UTC, false)
-		if n == 1 {
+		if n == 0 {
 			assert.NotContains(t, b.String(), "copies")
 			continue
 		}

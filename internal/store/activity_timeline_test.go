@@ -673,6 +673,7 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 		copies              int
 	}{
 		{"identical", "ab", "ab", 2, 0, 2},
+		{"duplicate in smaller thread", "aa", "ab", 0, 2, 3},
 		{"fuller second", "a", "abc", 0, 3, 2},
 		{"shared newest", "ac", "bc", 2, 1, 2},
 		{"missing ID", "-", "-", 1, 1, 0},

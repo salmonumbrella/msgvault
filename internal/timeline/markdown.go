@@ -188,7 +188,7 @@ func writePersonHeader(b *strings.Builder, p *PersonHeader, loc *time.Location) 
 }
 
 func copyLabel(n int) string {
-	if n < 2 {
+	if n == 0 {
 		return ""
 	}
 	return fmt.Sprintf(", %d copies", n)
