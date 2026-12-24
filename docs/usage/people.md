@@ -65,6 +65,12 @@ A type uses 1 to 64 letters, digits, or hyphens. Creation accepts up to 200
 emails and 200 phones, and phone numbers must normalize to the international
 `+<country-code><number>` E.164 format.
 
+When you create a person or edit a profile, msgvault rejects national numbers
+that start with zero, including an existing one you save again. For example,
+enter `+44 20 7946 0958` or `0044 20 7946 0958` instead of `020 7946 0958`.
+Ten-digit US numbers still work. Sync and import still accept national numbers,
+and `msgvault sync-carddav` reports how many synced ones can't match messages.
+
 Passing `--org` creates a current, primary employment record. It reuses the
 active organization with that name or alias, whatever its kind, or creates a
 company when none matches. If several match, it uses the only company among them.

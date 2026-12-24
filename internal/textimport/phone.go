@@ -7,6 +7,29 @@ import (
 	"unicode"
 )
 
+// HasTrunkZero reports whether a number starts with zero after any
+// international dialing prefix. Check both forms because NormalizePhone
+// removes (0), which can hide a national prefix or expose another zero.
+func HasTrunkZero(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	for _, value := range []string{raw, strings.ReplaceAll(raw, "(0)", "")} {
+		var digits strings.Builder
+		for _, r := range value {
+			if unicode.IsDigit(r) {
+				digits.WriteRune(r)
+			}
+		}
+		number := digits.String()
+		if !strings.HasPrefix(value, "+") {
+			number = strings.TrimPrefix(number, "00")
+		}
+		if strings.HasPrefix(number, "0") {
+			return true
+		}
+	}
+	return false
+}
+
 // NormalizePhone normalizes a phone number to E.164 format.
 // Returns an error for inputs that are not phone numbers (emails,
 // short codes, system identifiers).

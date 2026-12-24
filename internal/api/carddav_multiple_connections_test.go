@@ -160,6 +160,7 @@ func TestCardDAVMultipleConnectionsAggregateSyncReportsActiveAndUnavailable(t *t
 	// Only one run starts here, so this checks that its count reaches the result.
 	require.NotNil(result.BindingConflicts)
 	assertions.Zero(*result.BindingConflicts)
+	assertions.Equal(new(0), result.NationalPhones)
 	runs, err := controller.store.ListCardDAVSyncRunsContext(t.Context(), 25, nil, store.AllCardDAVAccounts)
 	require.NoError(err)
 	assertions.Len(runs, 2, "unavailable and leased connections do not insert additional runs")

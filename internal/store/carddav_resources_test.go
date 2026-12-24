@@ -1782,6 +1782,18 @@ func TestCardDAVDisplayNameOwnershipUpgrade(t *testing.T) {
 	}
 }
 
+func TestCardDAVApplyKeepsNationalPhone(t *testing.T) {
+	st, account, book := newCardDAVResourceStore(t)
+	card := phoneCard(book, "national", "020 7946 0018")
+	applyParticipantBindingCards(t, st, account, book, card)
+	person := bindingCardPerson(t, st, book, card.Href)
+	points, err := st.ListPersonContactPointsContext(t.Context(), person.ID, true)
+	require.NoError(t, err)
+	require.Len(t, points, 1)
+	assert.Equal(t, store.ContactAddressPhone, points[0].AddressKind)
+	assert.Equal(t, "020 7946 0018", points[0].OriginalValue)
+}
+
 func TestCardDAVMergedCardBaselines(t *testing.T) {
 	for _, action := range []string{"remote update", "move", "split", "published split", "local edit", "unresolved conflict", "pending publication"} {
 		t.Run(action, func(t *testing.T) {
@@ -1901,4 +1913,58 @@ func TestCardDAVPublishedCardAfterOtherAccountMove(t *testing.T) {
 	conflict, err := st.CardDAVRemoteUpdateNeedsConflictContext(ctx, work.ID, card.Href, card)
 	require.NoError(t, err)
 	assert.False(t, conflict)
+}
+
+func TestCountCardDAVNationalPhones(t *testing.T) {
+	ctx := t.Context()
+	st, account, book := newCardDAVResourceStore(t)
+	person, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{
+		Name: "Alex Example", Emails: []store.PersonCreateContact{{Value: "alex@example.test"}},
+	})
+	require.NoError(t, err)
+	card := remoteResource(book.CanonicalURL+"alex.vcf", "alex", "Alex Example", "alex@example.test", "one")
+	card.Phones = []string{"020 7946 0018", "0412 345 678", "+1 202 555 0123"}
+	card.RemoteBody = bytes.Replace(card.RemoteBody, []byte("END:VCARD"), []byte(
+		"TEL:020 7946 0018\r\nTEL;VALUE=uri:tel:0412-345-678;ext=5\r\nTEL:+1 202 555 0123\r\n"+
+			"TEL:0150\r\nEND:VCARD"), 1)
+	applyParticipantBindingCards(t, st, account, book, card)
+	mapping, err := st.GetCardDAVResourceContext(ctx, book.ID, card.Href)
+	require.NoError(t, err)
+	require.Equal(t, &person.ID, mapping.PersonID)
+	count, err := st.CountCardDAVNationalPhonesContext(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 2, count)
+
+	// The remote edit fixes one number while the resource still holds the old card.
+	capture := conflictCapture(mapping)
+	capture.RemoteBody = bytes.Replace(card.RemoteBody, []byte("020 7946 0018"), []byte("+44 20 7946 0018"), 1)
+	conflict, err := st.RecordCardDAVConflictContext(ctx, capture)
+	require.NoError(t, err)
+	count, err = st.CountCardDAVNationalPhonesContext(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
+
+	// A remote deletion can leave the old card in place until a conflict is resolved.
+	capture.ExpectedMappingRevision = conflict.MappingRevision
+	capture.RemoteTombstone, capture.RemoteBody, capture.RemoteETag = true, nil, ""
+	_, err = st.RecordCardDAVConflictContext(ctx, capture)
+	require.NoError(t, err)
+	count, err = st.CountCardDAVNationalPhonesContext(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, count)
+
+	lookup := discoverTwoCardDAVBooks(t, st)[0]
+	other, err := st.GetCardDAVAccountByIDContext(ctx, lookup.AccountID)
+	require.NoError(t, err)
+	require.NoError(t, st.SetCardDAVBookRolesContext(ctx, lookup.ID, store.CardDAVBookRoles{IsLookupSource: true}, nil))
+	card.Href = lookup.CanonicalURL + "alex.vcf"
+	applyParticipantBindingCards(t, st, *other, lookup, card)
+	count, err = st.CountCardDAVNationalPhonesContext(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 2, count)
+
+	require.NoError(t, st.SetCardDAVBookRolesContext(ctx, lookup.ID, store.CardDAVBookRoles{}, nil))
+	count, err = st.CountCardDAVNationalPhonesContext(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, count)
 }

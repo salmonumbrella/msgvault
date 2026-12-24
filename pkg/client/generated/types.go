@@ -18262,9 +18262,12 @@ type SyncResult struct {
 	Books            int64                   `json:"books"`
 	Connections      []ConnectionSyncOutcome `json:"connections,omitempty"`
 	Created          int64                   `json:"created"`
-	Removed          int64                   `json:"removed"`
-	Status           *SyncResultStatus       `json:"status,omitempty"`
-	Updated          int64                   `json:"updated"`
+
+	// NationalPhones Active CardDAV phone numbers with a national prefix of zero archive-wide at this run.
+	NationalPhones *int64            `json:"national_phones,omitempty"`
+	Removed        int64             `json:"removed"`
+	Status         *SyncResultStatus `json:"status,omitempty"`
+	Updated        int64             `json:"updated"`
 }
 
 func (s SyncResult) Validate() error {

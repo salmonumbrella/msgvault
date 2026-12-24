@@ -1,0 +1,1 @@
+Reject national phone numbers starting with zero on person creation and profile edits and report their count in CardDAV sync results.

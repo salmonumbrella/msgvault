@@ -244,7 +244,7 @@ func TestSyncCardDAVUsesTheDaemonServiceRoute(t *testing.T) {
 	assertions := assert.New(t)
 
 	var full bool
-	conflicts := 2
+	conflicts, phones := 2, 3
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assertions.Equal(http.MethodPost, r.Method)
 		assertions.Equal("/api/v1/carddav/sync", r.URL.Path)
@@ -254,7 +254,7 @@ func TestSyncCardDAVUsesTheDaemonServiceRoute(t *testing.T) {
 		assertions.NoError(json.NewDecoder(r.Body).Decode(&body))
 		full = body.Full
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"books":1,"created":2,"updated":3,"removed":4,"binding_conflicts":%d}`, conflicts)
+		_, _ = fmt.Fprintf(w, `{"books":1,"created":2,"updated":3,"removed":4,"binding_conflicts":%d,"national_phones":%d}`, conflicts, phones)
 	}))
 	t.Cleanup(server.Close)
 
@@ -271,8 +271,15 @@ func TestSyncCardDAVUsesTheDaemonServiceRoute(t *testing.T) {
 	cmd.SetArgs([]string{"--full"})
 	require.NoError(t, cmd.Execute())
 	assertions.True(full)
-	assertions.Equal("CardDAV sync: 1 books, 2 created, 3 updated, 4 removed\n2 CardDAV binding conflicts archive-wide at this run. Run msgvault carddav bind-participants --dry-run for details.\n", stdout.String())
-	conflicts = 0
+	assertions.Equal("CardDAV sync: 1 books, 2 created, 3 updated, 4 removed\n2 CardDAV binding conflicts archive-wide at this run. Run msgvault carddav bind-participants --dry-run for details.\n3 synced phone numbers start with 0 and can't match messages. Add the country code in your address book.\n", stdout.String())
+	conflicts, phones = 0, 1
+	stdout.Reset()
+	cmd = newSyncCardDAVCmd()
+	cmd.SetContext(testCtx)
+	cmd.SetOut(&stdout)
+	require.NoError(t, cmd.Execute())
+	assertions.Contains(stdout.String(), "1 synced phone number starts with 0 and can't match messages. Add the country code in your address book.\n")
+	phones = 0
 	stdout.Reset()
 	cmd = newSyncCardDAVCmd()
 	cmd.SetContext(testCtx)

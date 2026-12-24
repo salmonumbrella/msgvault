@@ -59,3 +59,21 @@ func TestNormalizePhone(t *testing.T) {
 		})
 	}
 }
+
+func TestHasTrunkZero(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want bool
+	}{
+		{"020 7946 0958", true},
+		{"(0)20 7946 0958", true},
+		{"(0)020 7946 0958", true},
+		{"+020 7946 0958", true},
+		{"00020 7946 0958", true},
+		{"+44 (0)20 7946 0958", false},
+		{"0044 20 7946 0958", false},
+		{"202-555-0123", false},
+	} {
+		assert.Equal(t, tc.want, HasTrunkZero(tc.raw), tc.raw)
+	}
+}

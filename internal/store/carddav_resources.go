@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/msgvault/internal/textimport"
 	"go.kenn.io/msgvault/internal/vcard"
 )
 
@@ -2548,6 +2549,48 @@ func (s *Store) GetCardDAVResourceForPersonContext(
 	ctx context.Context, bookID, personID int64,
 ) (*CardDAVResource, error) {
 	return findCardDAVResourceForPersonTx(ctx, s.db, bookID, personID, "")
+}
+
+// CountCardDAVNationalPhonesContext reads the cards because matching an existing
+// person does not necessarily import the card's phone numbers into their profile.
+func (s *Store) CountCardDAVNationalPhonesContext(ctx context.Context) (int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT COALESCE(c.remote_body, r.remote_body) FROM carddav_resources r
+		JOIN carddav_address_books b ON b.id = r.address_book_id
+		LEFT JOIN carddav_conflicts c ON c.address_book_id = r.address_book_id
+			AND c.href = r.href AND c.status = 'unresolved'
+		WHERE (b.is_subscribed = TRUE OR b.is_lookup_source = TRUE)
+			AND COALESCE(c.remote_tombstone, FALSE) = FALSE`)
+	if err != nil {
+		return 0, fmt.Errorf("list CardDAV cards for phone count: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	count := 0
+	for rows.Next() {
+		var body []byte
+		if err := rows.Scan(&body); err != nil {
+			return 0, fmt.Errorf("scan CardDAV card for phone count: %w", err)
+		}
+		envelope, err := vcard.ParseResourceEnvelope(body)
+		if err != nil {
+			continue
+		}
+		for _, occurrence := range envelope.PropertyTree {
+			property := occurrence.Property
+			if !strings.EqualFold(property.Name, "TEL") {
+				continue
+			}
+			property.RawValue, err = vcard.DecodeLegacyRawValue(property)
+			if err != nil {
+				continue
+			}
+			value, _, err := vcard.ContactPointValue(envelope.RenderMetadata.StoredVersion, property)
+			phone := vcard.TelephoneNumber(value)
+			if _, normErr := textimport.NormalizePhone(phone); err == nil && normErr == nil && textimport.HasTrunkZero(phone) {
+				count++
+			}
+		}
+	}
+	return count, rows.Err()
 }
 
 func (s *Store) ListCardDAVResourcesContext(

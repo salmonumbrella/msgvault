@@ -301,3 +301,37 @@ func seedFullProfile(t *testing.T, st *store.Store, personID int64) {
 	})
 	require.NoError(err)
 }
+
+func TestPatchRejectsTrunkZeroAndKeepsPhone(t *testing.T) {
+	for _, tc := range []struct {
+		kind    store.ContactAddressKind
+		service string
+	}{
+		{store.ContactAddressPhone, "telegram"},
+		{store.ContactAddressIMPP, "whatsapp"},
+	} {
+		t.Run(tc.service, func(t *testing.T) {
+			f := storetest.New(t)
+			ctx := t.Context()
+			personID := curatedContact(f, store.ContactAddressPhone, "+442079460958")
+			before, err := f.Store.GetPersonProfileContext(ctx, personID)
+			require.NoError(t, err)
+			require.Len(t, before.ContactPoints, 1)
+
+			_, err = f.Store.ApplyPersonProfilePatchContext(ctx, personID, before.Person.Revision, store.PersonProfilePatch{
+				ContactPoints: &store.PersonContactPointPatch{
+					Supersede: []int64{before.ContactPoints[0].Envelope.ID},
+					Add: []store.PersonContactPointInput{{
+						AddressKind: tc.kind, ServiceSlug: new(tc.service),
+						OriginalValue: "020 7946 0958", Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+					}},
+				},
+			})
+			require.ErrorIs(t, err, store.ErrNormalizationRejected)
+			after, err := f.Store.GetPersonProfileContext(ctx, personID)
+			require.NoError(t, err)
+			assert.Equal(t, before.ContactPoints, after.ContactPoints)
+			assert.Equal(t, before.Person.Revision, after.Person.Revision)
+		})
+	}
+}

@@ -18393,6 +18393,10 @@ components:
         created:
           format: int64
           type: integer
+        national_phones:
+          description: Active CardDAV phone numbers with a national prefix of zero archive-wide at this run.
+          format: int64
+          type: integer
         removed:
           format: int64
           type: integer
@@ -19937,7 +19941,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.140.0
+  version: 5.141.0
 openapi: 3.1.0
 paths:
   /api/ping:
