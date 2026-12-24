@@ -422,7 +422,7 @@ func (r Resolver) supersedeOlderStatements(input ResolutionInput, candidates []r
 		}
 		key := DirectionKey(r.Policy.Version, input.Target, *c.claim.Normalized)
 		if !c.eligible {
-			// Expired support counts as replaced unless live support remains.
+			// Ineligible support for the current value counts as replaced unless live support remains.
 			if key == current && c.claim.Claim.Relation == RelationSupport {
 				replaced = true
 			}

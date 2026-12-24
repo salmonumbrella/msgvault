@@ -2950,6 +2950,7 @@ func (p *personFactAttributeProjector) retireUnsupported(
 	for _, decision := range decisions {
 		claim := claimByKey[decision.ClaimKey]
 		if claim.Normalized == nil || claim.Claim.Relation != personfacts.RelationSupport ||
+			decision.Reason == personfacts.ReasonExplicitSupersession ||
 			decision.Reason == personfacts.ReasonEvidenceUnsupported ||
 			decision.Reason == personfacts.ReasonOutsideValidity ||
 			decision.Action == personfacts.DecisionInvalid ||
@@ -2989,7 +2990,8 @@ func (p *personFactAttributeProjector) retireUnsupported(
 			if claim.Normalized == nil || personfacts.DirectionKey(version, descriptor, *claim.Normalized) != currentKey {
 				continue
 			}
-			if decision.Reason == personfacts.ReasonEvidenceUnsupported {
+			if decision.Reason == personfacts.ReasonEvidenceUnsupported ||
+				(decision.Reason == personfacts.ReasonExplicitSupersession && claim.Claim.Relation == personfacts.RelationSupport) {
 				claimKey = decision.ClaimKey
 				expiredAt = nil
 				break

@@ -2098,29 +2098,68 @@ func TestPersonFactTextFieldTypeSelectsResolverVersion(t *testing.T) {
 	}
 }
 
+func locationStatement(personID int64, target personfacts.TargetDescriptor, value, ref string, at time.Time) personfacts.ProposedClaim {
+	claim := personFactProjectionClaim(personID, target, value, ref)
+	e := briefApplyEvidence(personID, "message:"+ref)
+	e.EventTime, e.RecordedTime = at, at
+	claim.Evidence[0] = e
+	return claim
+}
+
+func TestPersonFactNewerStatementEnded(t *testing.T) {
+	for _, mode := range []string{"together", "separate"} {
+		t.Run(mode, func(t *testing.T) {
+			st, personID, _ := newPersonFactProjectionStore(t)
+			target := projectionTargetBySlug(t, st, AttributeSlugLocation)
+			apply := func(ref string, at time.Time, claims ...personfacts.ProposedClaim) *personfacts.GenerationResult {
+				input := personFactProjectionInput(personID, ref, claims, nil)
+				input.ResolvedAt = at
+				result, err := st.ApplyPersonFactGenerationContext(t.Context(), input, &stubBriefAligner{})
+				require.NoError(t, err)
+				return result
+			}
+			first := locationStatement(personID, target, `"Lisbon"`, "first", personFactLedgerNow)
+			saved := apply("first", personFactLedgerNow, first)
+			require.Len(t, saved.Decisions, 1)
+			require.NotNil(t, saved.Decisions[0].Projection)
+			move := personFactLedgerNow.Add(21 * 24 * time.Hour)
+			end := move.Add(24 * time.Hour)
+			porto := locationStatement(personID, target, `"Porto"`, "move", move)
+			left := locationStatement(personID, target, `"Porto"`, "left", end)
+			left.Relation = personfacts.RelationContradict
+			if mode == "together" {
+				apply("left", end, porto, left)
+			} else {
+				apply("move", move, porto)
+				apply("left", end, left)
+			}
+			active, err := st.ListPersonAttributeValuesContext(t.Context(), personID, PersonAttributeQuery{DefinitionSlug: AttributeSlugLocation})
+			require.NoError(t, err)
+			assert.Empty(t, active)
+			rows, err := st.ListPersonFactDecisionsContext(t.Context(), personID, personfacts.DecisionFilter{ClaimKey: saved.Decisions[0].ClaimKey})
+			require.NoError(t, err)
+			require.NotEmpty(t, rows)
+			if mode == "together" {
+				require.Len(t, rows, 2)
+				assert.Equal(t, personfacts.ReasonExplicitSupersession, rows[0].Reason)
+				assert.Equal(t, saved.Decisions[0].Projection, rows[0].Projection)
+				require.NotNil(t, rows[0].Outcome)
+				assert.Equal(t, personfacts.OutcomeValueRetired, *rows[0].Outcome)
+			}
+		})
+	}
+}
+
 func TestPersonFactNewerStatementReplacesLocation(t *testing.T) {
 	st, personID, _ := newPersonFactProjectionStore(t)
 	target := projectionTargetBySlug(t, st, AttributeSlugLocation)
-	aligner := projectionAlignerFunc(func(_ context.Context, e personfacts.EvidenceInput) (personfacts.AlignmentResult, error) {
-		return personfacts.AlignmentResult{Accepted: true, SourceVersion: e.SourceVersion, ContentSHA256: e.ContentSHA256}, nil
-	})
-	message := func(value, ref string, at time.Time) personfacts.ProposedClaim {
-		claim := personFactProjectionClaim(personID, target, value, ref)
-		e := &claim.Evidence[0]
-		e.SourceClass, e.Authority = personfacts.EvidenceArchive, personfacts.AuthorityOrdinary
-		e.SourceURL, e.SourceRef = "", "message:"+ref
-		e.EventTime, e.RecordedTime = at, at
-		e.ContentSHA256 = strings.Repeat("a", 64)
-		start, end := int64(0), int64(len(e.Excerpt))
-		e.SpanStart, e.SpanEnd = &start, &end
-		return claim
-	}
-	first := message(`"Lisbon"`, "first", personFactLedgerNow)
+	aligner := &stubBriefAligner{}
+	first := locationStatement(personID, target, `"Lisbon"`, "first", personFactLedgerNow)
 	_, err := st.ApplyPersonFactGenerationContext(t.Context(), personFactProjectionInput(personID, "first", []personfacts.ProposedClaim{first}, nil), aligner)
 	require.NoError(t, err)
 	move := personFactLedgerNow.Add(21 * 24 * time.Hour)
-	porto := message(`"Porto"`, "move", move)
-	left := message(`"Lisbon"`, "move", move)
+	porto := locationStatement(personID, target, `"Porto"`, "move", move)
+	left := locationStatement(personID, target, `"Lisbon"`, "move", move)
 	left.Relation = personfacts.RelationContradict
 	input := personFactProjectionInput(personID, "move", []personfacts.ProposedClaim{porto, left}, nil)
 	input.ResolvedAt = move
