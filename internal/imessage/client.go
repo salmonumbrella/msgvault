@@ -436,7 +436,7 @@ func (c *Client) fetchPage(
 		}
 	}
 	optionalMessageColumns := strings.Join([]string{
-		optionalColumn(c.messageColumns, "m", "is_sent", "1"),
+		optionalColumn(c.messageColumns, "m", "is_sent", "0"),
 		optionalColumn(c.messageColumns, "m", "error", "0"),
 		optionalColumn(c.messageColumns, "m", "date_edited", "0"),
 		optionalColumn(c.messageColumns, "m", "date_retracted", "0"),
