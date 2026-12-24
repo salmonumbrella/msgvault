@@ -197,7 +197,8 @@ func itemMetadata(item *gofeed.Item, base string) map[string]any {
 		if enclosure == nil {
 			continue
 		}
-		if href := resolveURL(base, enclosure.URL); href != "" {
+		ref := strings.ReplaceAll(strings.TrimSpace(enclosure.URL), " ", "%20")
+		if href := resolveURL(base, ref); href != "" {
 			entry := map[string]any{"url": href}
 			if enclosure.Type != "" {
 				entry["type"] = enclosure.Type
@@ -249,10 +250,10 @@ func siteURL(documentURL string, feed *gofeed.Feed) string {
 // https URLs that the archive accepts.
 func resolveURL(base, ref string) string {
 	ref = strings.TrimSpace(ref)
-	if ref == "" || strings.ContainsFunc(ref, func(r rune) bool { return r < ' ' }) {
+	if ref == "" || strings.ContainsFunc(ref, func(r rune) bool { return r <= ' ' }) {
 		return ""
 	}
-	parsed, err := url.Parse(strings.ReplaceAll(ref, " ", "%20"))
+	parsed, err := url.Parse(ref)
 	if err != nil {
 		return ""
 	}

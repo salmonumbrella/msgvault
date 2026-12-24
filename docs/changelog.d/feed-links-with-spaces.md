@@ -1,3 +1,3 @@
 ### Bug fixes
 
-- Feed archives now keep links that contain spaces, including links to podcast audio files.
+- Newly archived feed items now keep enclosure links that contain spaces, such as links to podcast audio files.
