@@ -44,7 +44,7 @@ func importTextMedia(ctx context.Context, st *store.Store, root *os.Root, messag
 			summary.MediaOmitted++
 			continue
 		}
-		ref := ""
+		var ref string
 		localized := false
 		if match := textAttached.FindStringSubmatch(marker); match != nil {
 			ref = strings.TrimSpace(match[1])
