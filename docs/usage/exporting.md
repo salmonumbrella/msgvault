@@ -173,3 +173,8 @@ msgvault export-attachments 18f0abc123def
 
 msgvault sanitizes and deduplicates filenames automatically. It never overwrites
 existing files, and appends a numeric suffix when a filename conflicts.
+
+If your media settings kept a file out of the archive, the command lists it with
+the reason and setting, such as `skipped: video.mov: not archived, over the size
+limit (max_media_mb)`, and still succeeds. The command fails if any file failed
+to download or is pending, unavailable, or damaged.
