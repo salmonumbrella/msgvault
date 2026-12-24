@@ -45,10 +45,19 @@ func TestImportReactions(t *testing.T) {
 
 	// Without Ann's incoming message, the same reaction has only a name to match.
 	assert.Equal(t, got, run(testHeader+",Reactions\n"+outgoing+","+heart+"\n", 1))
+
+	// A later export adds Bob's heart in the same second as Ann's.
+	both := full(heart + "\nBob reacted with ❤️ on 1/15/2024 7:06:00 PM")
+	hearts := run(both, 2)
+	require.Len(t, hearts, 2)
+	assert.Contains(t, hearts, got[0])
+	assert.NotEqual(t, hearts[0].ParticipantID, hearts[1].ParticipantID)
+	assert.ElementsMatch(t, hearts, run(both, 2))
+
 	updated := run(full("guest@example.test reacted with 👍 on 1/15/2024 7:07:00 PM"), 1)
-	require.Len(t, updated, 2)
-	assert.Contains(t, updated, got[0])
-	assert.Contains(t, []string{updated[0].Value, updated[1].Value}, "👍")
+	require.Len(t, updated, 3)
+	assert.Subset(t, updated, hearts)
+	assert.Contains(t, []string{updated[0].Value, updated[1].Value, updated[2].Value}, "👍")
 
 	t.Run("retry restores reactor observation", func(t *testing.T) {
 		source, err := st.GetSourceByTypeAndIdentifier(ctx, SourceType, "+15550000001")
@@ -80,6 +89,8 @@ func TestParseReactions(t *testing.T) {
 			[]reaction{{"You", "emoji", "👩🏽‍💻", at}, {"+15550000002", "sticker", "sticker", at}, {"Ann on call", "emoji", "❤️", at}}, 0},
 		{"removal phrase in name", "Ann removed the reaction team reacted with ❤️ on 1/15/2024 7:06:00 PM",
 			[]reaction{{"Ann removed the reaction team", "emoji", "❤️", at}}, 0},
+		{"reaction phrase in name", "Ann reacted with joy reacted with ❤️ on 1/15/2024 7:06:00 PM",
+			[]reaction{{"Ann reacted with joy", "emoji", "❤️", at}}, 0},
 		{"removed", "Ann removed the reaction ❤️ on 1/15/2024 7:06:00 PM", nil, 1},
 		{"joined", "Ann reacted with ❤️ on 1/15/2024 7:06:00 PM Bob reacted with 👍 on 1/15/2024 7:07:00 PM", nil, 1},
 		{"count both unknown line and bad time", "unknown\nAnn reacted with 👍 on yesterday", nil, 2},

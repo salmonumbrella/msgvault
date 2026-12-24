@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -17,7 +16,7 @@ type reaction struct {
 	at                time.Time
 }
 
-var reactionLine = regexp.MustCompile(`^(.+?) reacted with (.+?) on (.+)$`)
+var reactionLine = regexp.MustCompile(`^(.+?) reacted with (a sticker|\S+) on (.+)$`)
 
 func parseReactions(cell string, loc *time.Location) ([]reaction, int) {
 	var reactions []reaction
@@ -86,10 +85,7 @@ func saveReaction(
 	if err != nil {
 		return fmt.Errorf("resolve reactor address: %w", err)
 	}
-	// A shorter export can lose the sender row linking a name to a phone.
-	if slices.ContainsFunc(archived, func(old store.ReactionRef) bool {
-		return old.Value == r.value && old.CreatedAt.Equal(r.at)
-	}) {
+	if r.alreadyArchived(plan.row.Reactions, archived) {
 		return nil
 	}
 	if id == 0 {
@@ -101,6 +97,27 @@ func saveReaction(
 		return fmt.Errorf("save reaction: %w", err)
 	}
 	return nil
+}
+
+// A shorter export can lose the sender row linking a name to a phone.
+// Count matches because several people can send the same emoji in one second.
+func (r reaction) alreadyArchived(cell []reaction, archived []store.ReactionRef) bool {
+	saved := 0
+	for _, old := range archived {
+		if old.Value == r.value && old.CreatedAt.Equal(r.at) {
+			saved++
+		}
+	}
+	if saved == 0 {
+		return false
+	}
+	listed := 0
+	for _, line := range cell {
+		if line.value == r.value && line.at.Equal(r.at) {
+			listed++
+		}
+	}
+	return saved >= listed
 }
 
 // addressReactorID returns 0 when name is not an email address or phone number.
