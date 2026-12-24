@@ -114,6 +114,12 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 		return nil, fmt.Errorf("fetch lid map: %w", err)
 	}
 
+	edits, err := fetchAndroidEdits(ctx, waDB)
+	if err != nil {
+		syncErr = err
+		return nil, fmt.Errorf("fetch message edits: %w", err)
+	}
+
 	batchSize := opts.BatchSize
 	if batchSize <= 0 {
 		batchSize = 1000
@@ -324,6 +330,14 @@ func (imp *Importer) Import(ctx context.Context, waDBPath string, opts ImportOpt
 					summary.Errors++
 					imp.progress.OnError(fmt.Errorf("upsert message %s: %w", waMsg.KeyID, err))
 					continue
+				}
+
+				waMsg.EditedTimestamp, waMsg.Edited = edits[waMsg.RowID]
+				if waMsg.Edited {
+					if err := imp.store.SetMessageEditedContext(ctx, messageID); err != nil {
+						summary.Errors++
+						imp.progress.OnError(fmt.Errorf("mark message %s edited: %w", waMsg.KeyID, err))
+					}
 				}
 
 				// Track for reply threading.

@@ -40,6 +40,8 @@ type appleMessage struct {
 	GroupContact   string              `json:"group_contact_name"`
 	GroupFirstName string              `json:"group_first_name"`
 	QuotedStanzaID string              `json:"-"`
+
+	EditedTimestamp int64 `json:"edited_timestamp,omitzero"`
 }
 
 // appleTimestampValue accepts both numeric Core Data timestamp values and the
@@ -219,6 +221,10 @@ func (imp *Importer) importApple(
 	if storeIdentity == "" {
 		markersAvailable, aggregates = false, nil
 	}
+	editIndex, err := indexAppleEdits(ctx, db)
+	if err != nil {
+		return nil, fmt.Errorf("read Apple message edits: %w", err)
+	}
 	importContext, err := appleImportContext(
 		storeIdentity, selfParticipantID, lidMap, pushNames, duplicateStanzas,
 	)
@@ -337,6 +343,10 @@ func (imp *Importer) importApple(
 			}
 		}
 
+		edits, err := fetchAppleEdits(ctx, db, editIndex, chat.RowID, aggregates)
+		if err != nil {
+			return summary, fmt.Errorf("read Apple message edits: %w", err)
+		}
 		marker := appleChatMarker(aggregates, chat, conversationID)
 		if marker != "" && previousMarkers[chat.RowID] == marker {
 			imp.progress.OnChatComplete(canonicalChatJID, 0)
@@ -424,12 +434,14 @@ func (imp *Importer) importApple(
 				message := mapAppleMessage(
 					sourceMessage, conversationID, source.ID, senderID,
 				)
+				sourceMessage.EditedTimestamp = edits[sourceMessage.RowID]
 				rawJSON, err := json.Marshal(sourceMessage, json.Deterministic(true))
 				if err != nil {
 					return summary, fmt.Errorf("encode Apple message raw data: %w", err)
 				}
 				data := &store.MessagePersistData{
 					Message:        &message,
+					Edited:         sourceMessage.EditedTimestamp > 0,
 					BodyText:       sourceMessage.Text,
 					RawMIME:        rawJSON,
 					RawFormat:      appleRawFormat,
