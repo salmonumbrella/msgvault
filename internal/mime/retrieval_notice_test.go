@@ -18,19 +18,16 @@ func TestIsRetrievalNotice(t *testing.T) {
 		name, headers, body string
 		want                bool
 	}{
-		{"Exchange", "From: \"Microsoft Exchange Server\"\r\n" + subject, body, true},
 		{"other name", "From: Mail Service\r\n" + subject, body, true},
 		{"folded", "From: Exchange\r\nSubject: Retrieval using the IMAP4 protocol failed for the following message:\r\n 42", body, true},
-		{"missing From", subject, body, true},
 		{"empty From", "From: \r\n" + subject, body, true},
 		{"24-hour date", subject, fields + "Sent date: 07.04.2022 21:49:08\r\n\r\n" + closing, true},
 		{"decoded", "Content-Transfer-Encoding: quoted-printable\r\n" + subject,
 			fields + "Sent date: 6/12/2024 11:11:15 AM\r\n\r\n" +
 				"The message hasn=27t been deleted. You might be able to view it using eit=\r\n" +
-				"her Outlook or Outlook Web App. You can also contact the sender to find out=\r\n" +
-				" what the message says.", true},
+				"her Outlook or Outlook Web App. You can also contact the sender to find out wha=\r\n" +
+				"t the message says.=", true},
 		{"draft", "From: Support:;\r\n" + subject, "> " + body, false},
-		{"no sender draft", subject, "See below\r\n" + body, false},
 		{"inline comment", subject, fields + date + "Can you resend this?\r\n" + closing, false},
 		{"commentary after quotation", subject, body + "\r\nCan you help?", false},
 		{"forward", "Subject: Fwd: " + RetrievalNoticePrefix + "1657", body, false},

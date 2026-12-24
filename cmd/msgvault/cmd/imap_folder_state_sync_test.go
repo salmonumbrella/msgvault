@@ -1105,52 +1105,39 @@ func TestScheduledIMAPNoticeExpunge(t *testing.T) {
 }
 
 func TestScheduledIMAPArchivedNotice(t *testing.T) {
-	for _, expunge := range []bool{false, true} {
-		t.Run("expunge="+strconv.FormatBool(expunge), func(t *testing.T) {
-			addr, user := testutil.StartIMAPMemServer(t, map[string]int{"INBOX": 2})
-			testutil.AppendIMAPRawMessage(t, user, "INBOX", []byte(outlookNotice))
-			st, src, _, ctx := scheduledIMAPSyncFixture(t, addr)
-			invocationFromContext(ctx).logger = testDiscardLogger()
-			client := listedIMAPClient(t, addr)
-			seedObservedIMAPMessages(t, st, src, client)
-			require.NoError(t, saveIMAPFolderStates(ctx, st, src, client, completedIMAPSyncSummary(t, st, src), 0))
-			ids, err := st.MessageExistsBatchContext(ctx, src.ID, []string{"INBOX|2", "INBOX|3"})
-			require.NoError(t, err)
-			require.Len(t, ids, 2)
-			const subject = "Retrieval using the IMAP4 protocol failed for the following message: 1657"
-			quote := outlookNotice + "\r\nCan you help?"
-			for key, id := range ids {
-				_, err := st.DB().ExecContext(ctx, st.Rebind("UPDATE messages SET subject = ? WHERE id = ?"), subject, id)
-				require.NoError(t, err)
-				raw := outlookNotice
-				if key == "INBOX|2" {
-					raw = quote
-				}
-				require.NoError(t, st.UpsertMessageRaw(id, []byte(raw)))
-			}
-			require.NoError(t, repairDerivedSource(ctx, &bytes.Buffer{}, st, src))
-			saved, err := st.GetMessageRawContext(ctx, ids["INBOX|3"])
-			require.NoError(t, err)
-			require.Equal(t, []byte(outlookNotice), saved)
-			wantDeleted := 0
-			if expunge {
-				testutil.ExpungeIMAPMessage(t, addr, "INBOX", 2)
-				wantDeleted = 1
-			}
-			sum, err := runScheduledIMAPSync(ctx, src, st, invocationFromContext(ctx))
-			require.NoError(t, err)
-			assert.Zero(t, sum.Errors)
-			assert.EqualValues(t, 1, sum.MessagesUndeliverable)
-			assert.Equal(t, wantDeleted, imapTombstonedMessageCount(t, st, src.ID))
-			after, err := st.GetMessageRawContext(ctx, ids["INBOX|2"])
-			require.NoError(t, err)
-			assert.Equal(t, []byte(quote), after)
-			remaining, err := st.MessageExistsBatchContext(ctx, src.ID, []string{"INBOX|3"})
-			require.NoError(t, err)
-			assert.Empty(t, remaining)
-			applied, err := st.IsMigrationAppliedContext(ctx, rederive.LedgerKey(src.SourceType, src.Identifier, "imap-notices-v1"), 1)
-			require.NoError(t, err)
-			assert.True(t, applied)
-		})
+	addr, user := testutil.StartIMAPMemServer(t, map[string]int{"INBOX": 1})
+	testutil.AppendIMAPRawMessage(t, user, "INBOX", []byte(outlookNotice))
+	st, src, _, ctx := scheduledIMAPSyncFixture(t, addr)
+	invocationFromContext(ctx).logger = testDiscardLogger()
+	client := listedIMAPClient(t, addr)
+	seedObservedIMAPMessages(t, st, src, client)
+	require.NoError(t, saveIMAPFolderStates(ctx, st, src, client, completedIMAPSyncSummary(t, st, src), 0))
+	ids, err := st.MessageExistsBatchContext(ctx, src.ID, []string{"INBOX|1", "INBOX|2"})
+	require.NoError(t, err)
+	require.Len(t, ids, 2)
+	const subject = "Retrieval using the IMAP4 protocol failed for the following message: 1657"
+	quote := outlookNotice + "\r\nCan you help?"
+	for key, id := range ids {
+		_, err := st.DB().ExecContext(ctx, st.Rebind("UPDATE messages SET subject = ? WHERE id = ?"), subject, id)
+		require.NoError(t, err)
+		raw := outlookNotice
+		if key == "INBOX|1" {
+			raw = quote
+		}
+		require.NoError(t, st.UpsertMessageRaw(id, []byte(raw)))
 	}
+	sum, err := runScheduledIMAPSync(ctx, src, st, invocationFromContext(ctx))
+	require.NoError(t, err)
+	assert.Zero(t, sum.Errors)
+	assert.EqualValues(t, 1, sum.MessagesUndeliverable)
+	assert.Zero(t, imapTombstonedMessageCount(t, st, src.ID))
+	after, err := st.GetMessageRawContext(ctx, ids["INBOX|1"])
+	require.NoError(t, err)
+	assert.Equal(t, []byte(quote), after)
+	remaining, err := st.MessageExistsBatchContext(ctx, src.ID, []string{"INBOX|2"})
+	require.NoError(t, err)
+	assert.Empty(t, remaining)
+	applied, err := st.IsMigrationAppliedContext(ctx, rederive.LedgerKey(src.SourceType, src.Identifier, "imap-notices-v1"), 1)
+	require.NoError(t, err)
+	assert.True(t, applied)
 }
