@@ -496,11 +496,11 @@ func TestParseFileSkipsMalformedContacts(t *testing.T) {
 	assert.Equal(t, contacts, withoutReport)
 
 	assert.Equal(t, []SkippedCard{
-		{Line: 4, Contact: Contact{FullName: "Old Contact"}},
-		{Line: 9, Contact: Contact{FullName: "Later Name"}},
+		{Line: 4, FullName: "Old Contact"},
+		{Line: 9, FullName: "Later Name"},
 		{Line: 13},
-		{Line: 16, Contact: Contact{FullName: "Bad Email"}},
-		{Line: 20, Contact: Contact{FullName: "Unclosed"}},
+		{Line: 16, FullName: "Bad Email"},
+		{Line: 20, FullName: "Unclosed"},
 		{Line: 22},
 		{Line: 25},
 	}, skipped)
@@ -521,7 +521,7 @@ func TestParseFileSkipsMalformedContacts(t *testing.T) {
 			contacts, err := ParseFileWithOptions(path, ParseFileOptions{Skipped: &skipped})
 			require.NoError(t, err)
 			assert.Equal(t, []Contact{{FullName: "First"}, {FullName: "Inner"}, {FullName: "Last"}}, contacts)
-			assert.Equal(t, []SkippedCard{{Line: 4, Contact: Contact{FullName: "Outer"}}}, skipped)
+			assert.Equal(t, []SkippedCard{{Line: 4, FullName: "Outer"}}, skipped)
 		})
 	}
 }

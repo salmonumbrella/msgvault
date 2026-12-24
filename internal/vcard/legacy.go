@@ -77,8 +77,8 @@ func ParseFileWithOptions(path string, options ParseFileOptions) ([]Contact, err
 
 // SkippedCard retains the BEGIN line and readable fields of a malformed card.
 type SkippedCard struct {
-	Line int
 	Contact
+	Line int
 }
 
 type cardLocation struct {
@@ -129,10 +129,11 @@ func decodeContactFile(r io.Reader) (Document, []cardLocation, error) {
 }
 
 func projectContact(card Card, normalize func(string) string) (contact Contact, broken bool) {
+	const telephoneProperty = "TEL"
 	fullNameRank := unrankedPreference
 	for _, property := range card.Properties {
 		switch property.Name {
-		case "FN", "TEL", "EMAIL":
+		case "FN", telephoneProperty, "EMAIL":
 		default:
 			continue
 		}
@@ -148,7 +149,7 @@ func projectContact(card Card, normalize func(string) string) (contact Contact, 
 				contact.FullName = value
 				fullNameRank = rank
 			}
-		case "TEL":
+		case telephoneProperty:
 			if normalized := normalizeLegacyPhone(value, normalize); normalized != "" {
 				contact.Phones = append(contact.Phones, normalized)
 			}
