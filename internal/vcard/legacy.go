@@ -98,36 +98,20 @@ func decodeContactFile(r io.Reader) (Document, []cardLocation, error) {
 	d := documentDecoder{opts: opts}
 	var locations []cardLocation
 	// Keep reading properties after a bad line so a later FN can identify
-	// the card. An error outside a card still belongs to the file.
+	// the card. After the first card starts, ignore stray properties and
+	// END lines left behind when a nested BEGIN replaces an open card.
 	discardUnclosed := func() {
 		locations[len(locations)-1].broken = true
 		d.document.Cards = append(d.document.Cards, *d.current)
 		d.current = nil
 	}
-	agentDepth := 0
 	err = readLogicalLines(r, opts, func(line sourceLine) error {
 		begin := strings.EqualFold(line.text, "BEGIN:VCARD")
-		if agentDepth > 0 {
-			if begin {
-				agentDepth++
-			} else if strings.EqualFold(line.text, "END:VCARD") {
-				agentDepth--
-			}
-			return nil
-		}
 		if d.current != nil && begin {
-			// An inline vCard 2.1 AGENT belongs to the outer card. Skip its
-			// properties so they cannot supply the outer contact's identity.
-			props := d.current.Properties
-			if len(props) > 0 && props[len(props)-1].Name == "AGENT" && props[len(props)-1].RawValue == "" {
-				locations[len(locations)-1].broken = true
-				agentDepth = 1
-				return nil
-			}
 			discardUnclosed()
 		}
 		if d.current == nil {
-			if err := d.consumeLogicalLine(line); err != nil {
+			if err := d.consumeLogicalLine(line); err != nil && (len(locations) == 0 || begin) {
 				return err
 			}
 			if d.current != nil {

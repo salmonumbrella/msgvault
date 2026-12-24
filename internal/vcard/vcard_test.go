@@ -504,19 +504,26 @@ func TestParseFileSkipsMalformedContacts(t *testing.T) {
 		{Line: 22},
 		{Line: 25},
 	}, skipped)
-}
 
-func TestParseFileSkipsInlineAgent(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "contacts.vcf")
-	const cards = "BEGIN:VCARD\nFN:First\nEND:VCARD\n" +
-		"BEGIN:VCARD\nVERSION:2.1\nFN:Outer\nAGENT:\nBEGIN:VCARD\nFN:Agent\nEND:VCARD\nNOTE:after agent\nEND:VCARD\n" +
-		"BEGIN:VCARD\nFN:Last\nEND:VCARD\n"
-	require.NoError(t, os.WriteFile(path, []byte(cards), 0o600))
-	var skipped []SkippedCard
-	contacts, err := ParseFileWithOptions(path, ParseFileOptions{Skipped: &skipped})
-	require.NoError(t, err)
-	assert.Equal(t, []Contact{{FullName: "First"}, {FullName: "Last"}}, contacts)
-	assert.Equal(t, []SkippedCard{{Line: 4, Contact: Contact{FullName: "Outer"}}}, skipped)
+	for _, tc := range []struct{ name, before, after string }{
+		{"unclosed agent", "AGENT:\n", ""},
+		{"nested card", "", "END:VCARD\n"},
+		{"property after nested card", "", "NOTE:after\nEND:VCARD\n"},
+		{"inline agent", "AGENT:\n", "NOTE:after\nEND:VCARD\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cards := "BEGIN:VCARD\nFN:First\nEND:VCARD\n" +
+				"BEGIN:VCARD\nVERSION:2.1\nFN:Outer\n" + tc.before +
+				"BEGIN:VCARD\nFN:Inner\nEND:VCARD\n" + tc.after +
+				"BEGIN:VCARD\nFN:Last\nEND:VCARD\n"
+			require.NoError(t, os.WriteFile(path, []byte(cards), 0o600))
+			var skipped []SkippedCard
+			contacts, err := ParseFileWithOptions(path, ParseFileOptions{Skipped: &skipped})
+			require.NoError(t, err)
+			assert.Equal(t, []Contact{{FullName: "First"}, {FullName: "Inner"}, {FullName: "Last"}}, contacts)
+			assert.Equal(t, []SkippedCard{{Line: 4, Contact: Contact{FullName: "Outer"}}}, skipped)
+		})
+	}
 }
 
 func TestParseFileSkipKeepsFileErrors(t *testing.T) {
