@@ -347,6 +347,10 @@ var ErrAttachmentsOverLimit = errors.New("attachments exceed the size limit")
 // Individual attachment read errors are returned as a non-nil error.
 // Attachments past maxBytes are left out, with the ones read and ErrAttachmentsOverLimit.
 func ReadAttachments(msg *pstlib.Message, maxBytes int64) ([]AttachmentEntry, error) {
+	return readAttachments(msg, maxBytes, 0)
+}
+
+func readAttachments(msg *pstlib.Message, maxBytes int64, depth int) ([]AttachmentEntry, error) {
 	count, err := msg.GetAttachmentCount()
 	if noAttachments(err) {
 		return nil, nil
@@ -354,21 +358,15 @@ func ReadAttachments(msg *pstlib.Message, maxBytes int64) ([]AttachmentEntry, er
 	if err != nil {
 		return nil, fmt.Errorf("get attachment count: %w", err)
 	}
-	return collectAttachments(count, func(i int) (*properties.Attachment, io.WriterTo, error) {
-		att, err := msg.GetAttachment(i)
-		if err != nil {
-			return nil, nil, err //nolint:wrapcheck // collectAttachments wraps the error with the attachment index.
-		}
-		return &att.Attachment, att, nil
-	}, maxBytes)
+	return collectAttachments(count, msg.GetAttachment, maxBytes, depth)
 }
 
-func collectAttachments(count int, get func(int) (*properties.Attachment, io.WriterTo, error), maxBytes int64) ([]AttachmentEntry, error) {
+func collectAttachments(count int, get func(int) (*pstlib.Attachment, error), maxBytes int64, depth int) ([]AttachmentEntry, error) {
 	var failures []error
 	var attachments []AttachmentEntry
 	var totalBytes int64
 	for i := range count {
-		att, data, err := get(i)
+		att, err := get(i)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("get attachment %d: %w", i, err))
 			continue
@@ -401,6 +399,24 @@ func collectAttachments(count int, get func(int) (*properties.Attachment, io.Wri
 				Size:     int32(len(path)), // #nosec G115 -- Match PST's int32 size metadata; the limit uses the full byte count above.
 			})
 			continue
+		case 5: // Embedded message.
+			if maxBytes > 0 && totalBytes == maxBytes {
+				return attachments, errors.Join(append(failures, ErrAttachmentsOverLimit)...)
+			}
+			email, err := readAttachedEmail(att, maxBytes-totalBytes, depth)
+			if email.Content != nil {
+				attachments = append(attachments, email)
+				totalBytes += int64(len(email.Content))
+			}
+			if err != nil {
+				failures = append(failures, fmt.Errorf("read attached message %d: %w", i, err))
+			}
+			continue
+		}
+		prop, _ := att.PropertyContext.GetPropertyByID(propIDAttachData)
+		if prop.Type == pstlib.PropertyTypeObject {
+			failures = append(failures, fmt.Errorf("attachment %d: unsupported embedded object", i))
+			continue
 		}
 
 		mimeType := att.GetAttachMimeTag()
@@ -424,7 +440,7 @@ func collectAttachments(count int, get func(int) (*properties.Attachment, io.Wri
 		if maxBytes > 0 {
 			w = &limitWriter{w: &buf, remaining: maxBytes - totalBytes}
 		}
-		written, err := data.WriteTo(w)
+		written, err := att.WriteTo(w)
 		if err != nil {
 			// ErrAttachmentTooLarge means we hit the cap; stop reading further attachments.
 			if errors.Is(err, errAttachmentTooLarge) {

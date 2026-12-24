@@ -2,7 +2,9 @@ package pst
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"mime"
 	"mime/multipart"
@@ -46,7 +48,7 @@ func BuildRFC5322(msg *MessageEntry, attachments []AttachmentEntry) ([]byte, err
 	switch {
 	case hasAtts:
 		// Wrap body and attachments in multipart/mixed.
-		mw := multipart.NewWriter(&bodyBuf)
+		mw := multipartWriter(&bodyBuf, msg, attachments)
 		fmt.Fprintf(&headerBuf, "MIME-Version: 1.0\r\nContent-Type: multipart/mixed;\r\n\tboundary=%q\r\n\r\n", mw.Boundary())
 
 		// Body sub-part.
@@ -55,7 +57,7 @@ func BuildRFC5322(msg *MessageEntry, attachments []AttachmentEntry) ([]byte, err
 			// Build the multipart/alternative sub-part into a buffer so we know
 			// the boundary before writing the outer part header.
 			var innerBuf bytes.Buffer
-			altW := multipart.NewWriter(&innerBuf)
+			altW := multipartWriter(&innerBuf, msg, nil)
 			writeTextPart(altW, msg.BodyText)
 			writeHTMLPart(altW, msg.BodyHTML)
 			_ = altW.Close()
@@ -98,6 +100,13 @@ func BuildRFC5322(msg *MessageEntry, attachments []AttachmentEntry) ([]byte, err
 				disposition = "inline"
 			}
 			ah.Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": fname}))
+			// RFC 2046 section 5.2.1 forbids base64 for message/rfc822.
+			if strings.EqualFold(ct, "message/rfc822") {
+				ah.Set("Content-Transfer-Encoding", "8bit")
+				pw, _ := mw.CreatePart(ah)
+				_, _ = pw.Write(att.Content)
+				continue
+			}
 			ah.Set("Content-Transfer-Encoding", "base64")
 			pw, _ := mw.CreatePart(ah)
 			enc := base64.NewEncoder(base64.StdEncoding, pw)
@@ -108,7 +117,7 @@ func BuildRFC5322(msg *MessageEntry, attachments []AttachmentEntry) ([]byte, err
 
 	case hasText && hasHTML:
 		// multipart/alternative with no attachments.
-		mw := multipart.NewWriter(&bodyBuf)
+		mw := multipartWriter(&bodyBuf, msg, attachments)
 		fmt.Fprintf(&headerBuf, "MIME-Version: 1.0\r\nContent-Type: multipart/alternative;\r\n\tboundary=%q\r\n\r\n", mw.Boundary())
 		writeTextPart(mw, msg.BodyText)
 		writeHTMLPart(mw, msg.BodyHTML)
@@ -125,6 +134,22 @@ func BuildRFC5322(msg *MessageEntry, attachments []AttachmentEntry) ([]byte, err
 	}
 
 	return append(headerBuf.Bytes(), bodyBuf.Bytes()...), nil
+}
+
+// Stable boundaries keep reconstructed emails content-addressable. Include
+// unencoded nested messages so their boundaries differ from the parent's.
+func multipartWriter(buf *bytes.Buffer, msg *MessageEntry, attachments []AttachmentEntry) *multipart.Writer {
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "%d:%d:%s%s", len(msg.BodyText), len(msg.BodyHTML), msg.BodyText, msg.BodyHTML)
+	for i := range attachments {
+		data := attachments[i].Content
+		_, _ = fmt.Fprintf(h, ":%d:", len(data))
+		h.Write(data)
+	}
+	w := multipart.NewWriter(buf)
+	// Match the standard writer's 60 hex characters to preserve size limits.
+	_ = w.SetBoundary(hex.EncodeToString(h.Sum(nil)[:30]))
+	return w
 }
 
 // writeTextPart writes a text/plain MIME part to mw.

@@ -3,6 +3,8 @@ package importer
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -166,4 +168,10 @@ func TestPstFolderItemIDsKeepFolderOmissionsApart(t *testing.T) {
 	if pstFolderItemID("pst-folder-x-", hashed, "") == pstFolderItemID("pst-folder-x-", parent, "#subfolders") {
 		t.Fatal("a folder's messages and another's subfolders use one ID")
 	}
+}
+
+func TestPSTAttachmentFailureNested(t *testing.T) {
+	mixed := errors.Join(errors.New("bad object"), pstreader.ErrAttachmentsOverLimit)
+	assert.Equal(t, "pst_attachments_mixed", pstAttachmentFailure(errors.Join(fmt.Errorf("attachment: %w", mixed))))
+	assert.Equal(t, "pst_attachments_too_large", pstAttachmentFailure(errors.Join(pstreader.ErrAttachmentsOverLimit, pstreader.ErrAttachmentsOverLimit)))
 }

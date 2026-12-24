@@ -491,3 +491,14 @@ func TestPstMixedRecipients(t *testing.T) {
 	assert.Equal(t, "Bob Lee", parsed.To[0].Name)
 	assert.Equal(t, "casey@example.test", parsed.To[1].Email)
 }
+
+func TestBuildRFC5322StableMultipart(t *testing.T) {
+	msg := &MessageEntry{BodyText: "hello", BodyHTML: "<p>hello</p>"}
+	for _, files := range [][]AttachmentEntry{nil, {{Filename: "a.txt", Content: []byte("file")}}} {
+		first, err := BuildRFC5322(msg, files)
+		require.NoError(t, err)
+		second, err := BuildRFC5322(msg, files)
+		require.NoError(t, err)
+		assert.True(t, bytes.Equal(first, second), "multipart bytes changed with %d attachments", len(files))
+	}
+}

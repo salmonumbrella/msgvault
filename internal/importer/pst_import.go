@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -849,10 +850,10 @@ func importPstWithBatchSize(
 			}
 
 			raw, err := pstreader.BuildRFC5322(entry, attachments)
-			if err == nil && attachmentKind != "" && len(attachments) > 0 && opts.MaxMessageBytes > 0 && int64(len(raw)) > opts.MaxMessageBytes {
-				// MIME encoding can push a partial read over the limit. Keep the message text.
-				attachments, attachmentKind = nil, strings.Replace(attachmentKind, "_unreadable", "_mixed", 1)
-				raw, err = pstreader.BuildRFC5322(entry, nil)
+			for err == nil && (attachmentKind != "" && len(attachments) > 0 || slices.ContainsFunc(attachments, isAttachedEmail)) && opts.MaxMessageBytes > 0 && int64(len(raw)) > opts.MaxMessageBytes {
+				// MIME encoding can push a partial read or forward over the limit. Keep the message text.
+				attachments, attachmentKind = shrinkPstAttachments(attachments, attachmentKind)
+				raw, err = pstreader.BuildRFC5322(entry, attachments)
 			}
 			if err != nil {
 				if !archivedComplete() {
@@ -1004,6 +1005,19 @@ var readPstAttachments = pstreader.ReadAttachments
 // extractPstMessage lets tests fail message body extraction, which a sound PST fixture can't.
 var extractPstMessage = pstreader.ExtractMessage
 
+func isAttachedEmail(a pstreader.AttachmentEntry) bool {
+	return strings.EqualFold(a.MIMEType, "message/rfc822")
+}
+
+// shrinkPstAttachments drops the attached emails, or every file when there are none.
+func shrinkPstAttachments(files []pstreader.AttachmentEntry, kind string) ([]pstreader.AttachmentEntry, string) {
+	kind = cmp.Or(strings.Replace(kind, "_unreadable", "_mixed", 1), "pst_attachments_too_large")
+	if slices.ContainsFunc(files, isAttachedEmail) {
+		return slices.DeleteFunc(files, isAttachedEmail), kind
+	}
+	return nil, kind
+}
+
 func pstAttachmentFailure(err error) string {
 	if err == nil {
 		return ""
@@ -1011,7 +1025,7 @@ func pstAttachmentFailure(err error) string {
 	if !errors.Is(err, pstreader.ErrAttachmentsOverLimit) {
 		return "pst_attachments_unreadable"
 	}
-	if joined, ok := err.(interface{ Unwrap() []error }); ok && len(joined.Unwrap()) > 1 {
+	if !OnlyErrorsOf(err, pstreader.ErrAttachmentsOverLimit) {
 		return "pst_attachments_mixed"
 	}
 	return "pst_attachments_too_large"
