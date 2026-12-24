@@ -4785,18 +4785,25 @@ func (s *Store) MarkMessagesDeletedBatch(ctx context.Context, sourceID int64, so
 func (s *Store) ReconcileSourceMessageSnapshot(
 	ctx context.Context, sourceID int64, present map[string]struct{},
 ) (int64, error) {
-	return s.reconcileMessageSnapshot(ctx, sourceID, nil, present)
+	return s.reconcileMessageSnapshot(ctx, sourceID, nil, present, nil)
 }
 
 // ReconcileConversationMessageSnapshot marks missing messages in one conversation.
 func (s *Store) ReconcileConversationMessageSnapshot(
 	ctx context.Context, sourceID, conversationID int64, present map[string]struct{},
 ) (int64, error) {
-	return s.reconcileMessageSnapshot(ctx, sourceID, &conversationID, present)
+	return s.reconcileMessageSnapshot(ctx, sourceID, &conversationID, present, nil)
+}
+
+// ReconcileConversationMessageWindow marks only missing IDs covered by the read.
+func (s *Store) ReconcileConversationMessageWindow(
+	ctx context.Context, sourceID, conversationID int64, present map[string]struct{}, covered func(string) bool,
+) (int64, error) {
+	return s.reconcileMessageSnapshot(ctx, sourceID, &conversationID, present, covered)
 }
 
 func (s *Store) reconcileMessageSnapshot(
-	ctx context.Context, sourceID int64, conversationID *int64, present map[string]struct{},
+	ctx context.Context, sourceID int64, conversationID *int64, present map[string]struct{}, covered func(string) bool,
 ) (int64, error) {
 	if present == nil {
 		return 0, errors.New("reconcile source message snapshot: nil snapshot")
@@ -4833,7 +4840,7 @@ func (s *Store) reconcileMessageSnapshot(
 				_ = rows.Close()
 				return fmt.Errorf("reconcile source message snapshot: scan live message: %w", err)
 			}
-			if _, ok := present[sourceMessageID]; !ok {
+			if _, ok := present[sourceMessageID]; !ok && (covered == nil || covered(sourceMessageID)) {
 				missing = append(missing, sourceMessageID)
 			}
 		}
@@ -5400,7 +5407,7 @@ func (s *Store) backfillFTSBatchContext(
 const latestConversationPreviewSubquery = `(SELECT snippet FROM messages
 	WHERE conversation_id = conversations.id
 	  AND deleted_at IS NULL
-	ORDER BY COALESCE(sent_at, received_at, internal_date) DESC, id DESC
+	ORDER BY COALESCE(sent_at, received_at, internal_date) DESC NULLS LAST, id DESC
 	LIMIT 1)`
 
 // RecomputeConversationStats updates the denormalized stats columns on all conversations
@@ -7835,7 +7842,7 @@ func (s *Store) UpsertReaction(ctx context.Context, messageID, participantID int
 			return err
 		}
 		_, err := q.Exec(s.dialect.InsertOrIgnore(`INSERT OR IGNORE INTO reactions (message_id, participant_id, reaction_type, reaction_value, created_at)
-			VALUES (?, ?, ?, ?, ?)`), messageID, participantID, reactionType, reactionValue, createdAt)
+			VALUES (?, ?, ?, ?, ?)`), messageID, participantID, reactionType, reactionValue, sql.NullTime{Time: createdAt, Valid: !createdAt.IsZero()})
 		return err
 	}
 	if s.syncGeneration != nil {
