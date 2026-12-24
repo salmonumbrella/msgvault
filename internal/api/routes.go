@@ -448,6 +448,7 @@ func registerHumaRoutes(api huma.API, apiV1 huma.API) {
 	registerAttributeDefinitionRoutes(apiV1)
 	registerPersonAttributeRoutes(apiV1)
 	registerPersonFactRoutes(apiV1)
+	registerPersonObservationRoutes(apiV1)
 	registerParticipantRoutes(apiV1)
 	registerRelationshipRoutes(apiV1)
 	registerPersonRelationshipRoutes(apiV1)

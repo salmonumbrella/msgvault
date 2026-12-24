@@ -1999,34 +1999,59 @@ func TestPersonProviderLoginAndModelsUseConfiguredTimeout(t *testing.T) {
 	}
 }
 
-func TestPersonProviderCommitmentConsentDisclosure(t *testing.T) {
-	assert := assert.New(t)
-	require := require.New(t)
-	cfg := personProviderTestConfig()
-	mutateConfiguredPersonProvider(&cfg, func(provider *peoplesweep.ProviderConfig) {
-		provider.AllowSensitive = true
-	})
-	profile, err := cfg.Profile()
-	require.NoError(err)
-	st := testutil.NewSQLiteTestStore(t)
-	deps := localPersonProviderDeps(cfg, st, nil)
+func TestPersonProviderProgramConsentDisclosure(t *testing.T) {
+	for _, flag := range []string{"--commitments", "--observations"} {
+		t.Run(flag, func(t *testing.T) {
+			assert := assert.New(t)
+			require := require.New(t)
+			cfg := personProviderTestConfig()
+			mutateConfiguredPersonProvider(&cfg, func(provider *peoplesweep.ProviderConfig) {
+				provider.AllowSensitive = true
+			})
+			profile, err := cfg.Profile()
+			require.NoError(err)
+			st := testutil.NewTestStore(t)
+			deps := localPersonProviderDeps(cfg, st, nil)
 
-	out, err := executePersonProviderCommand(t, deps, "consent", "--commitments")
-	require.Error(err)
-	assert.Contains(err.Error(), "--yes")
-	assert.Contains(out, profile.Fingerprint)
-	assert.Contains(out, "email they sent to you", "the disclosure covers mail you receive")
-	assert.Contains(out, "This grant covers reading promises only.")
-	assert.NotContains(out, personBriefProviderDisclosureLine)
+			out, err := executePersonProviderCommand(t, deps, "consent", flag)
+			require.Error(err)
+			assert.Contains(err.Error(), "--yes")
+			assert.Contains(out, profile.Fingerprint)
+			args := []string{"consent", flag, "--yes"}
+			if flag == "--observations" {
+				assert.Contains(out, "direct and group chats")
+				assert.NotContains(out, personFactProviderDisclosureLine)
+				assert.Contains(out, "sensitive text")
+				args = append(args, "--json")
+			} else {
+				assert.Contains(out, "email they sent to you", "the disclosure covers mail you receive")
+				assert.Contains(out, "This grant covers reading promises only.")
+				assert.NotContains(out, personBriefProviderDisclosureLine)
+			}
+			out, err = executePersonProviderCommand(t, deps, args...)
+			require.NoError(err)
+			if flag == "--observations" {
+				var status personProviderStatusOutput
+				require.NoError(json.Unmarshal([]byte(out), &status))
+				require.NotNil(status.ObservationsConsent)
+				require.NotNil(status.CommitmentsConsent)
+				assert.True(*status.ObservationsConsent)
+				assert.False(*status.CommitmentsConsent)
+				_, err = executePersonProviderCommand(t, deps, "revoke", flag)
+				require.NoError(err)
+				active, err := st.HasActivePersonObservationConsent(t.Context(), status.Profile.Fingerprint)
+				require.NoError(err)
+				assert.False(active)
+				return
+			}
+			assert.Contains(out, "Commitment consent active.")
+			assert.NotContains(out, personBriefProviderDisclosureLine)
 
-	out, err = executePersonProviderCommand(t, deps, "consent", "--commitments", "--yes")
-	require.NoError(err)
-	assert.Contains(out, "Commitment consent active.")
-	assert.NotContains(out, personBriefProviderDisclosureLine)
-
-	active, err := st.HasActivePersonCommitmentConsent(t.Context(), profile.Fingerprint)
-	require.NoError(err)
-	assert.True(active)
+			active, err := st.HasActivePersonCommitmentConsent(t.Context(), profile.Fingerprint)
+			require.NoError(err)
+			assert.True(active)
+		})
+	}
 }
 
 var _ personProviderStore = (*store.Store)(nil)

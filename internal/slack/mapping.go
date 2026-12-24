@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/msgvault/internal/msgsegment"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/textutil"
 )
@@ -383,15 +384,19 @@ func containsWords(text, phrase string) bool {
 // plain-text body. isFromMe is decided by the caller (archiving user's ID).
 //
 // Legacy-attachment/block text is appended for bot-authored messages and
-// used as the body for text-less ones. Message text that the payload already
-// contains as whole lines is not repeated. User messages WITH text keep only
-// that text: their attachments are link unfurls, and indexing page previews
-// would pollute FTS with content the person never wrote.
+// used as the body for text-less ones. In a text-less user message with
+// attachments, it goes under a forward marker, since the sender may not have
+// written it. Message text that the payload already contains as whole lines is
+// not repeated. User messages WITH text keep only that text: their attachments
+// are link unfurls or shared messages, and indexing them would pollute FTS with
+// content the person never wrote.
 func mapMessage(m *Message, channelID string, conversationID, storeSourceID int64, isFromMe bool, lookupName func(string) string) (store.Message, string) {
 	text := strings.TrimSpace(renderText(m.Text, lookupName))
 	if m.rendersPayload(text) {
 		if extra := payloadText(m, lookupName); extra != "" {
-			if text == "" || strings.Contains("\n"+extra+"\n", "\n"+text+"\n") {
+			if m.BotID == "" && len(m.Attachments) > 0 {
+				text = msgsegment.ForwardedSeparator + "\n" + extra
+			} else if text == "" || strings.Contains("\n"+extra+"\n", "\n"+text+"\n") {
 				text = extra
 			} else {
 				text += "\n" + extra

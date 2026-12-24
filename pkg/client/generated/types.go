@@ -49,6 +49,22 @@ func (a AccountListResponse) Validate() error {
 	return errors
 }
 
+type AccountMergeResult struct {
+	// AgentTokensEnded Labels of agent tokens that the merge ends, or would end in a dry run, because it adds messages they were not issued for.
+	AgentTokensEnded    []string `json:"agent_tokens_ended,omitempty"`
+	AlreadyMerged       bool     `json:"already_merged"`
+	AmbiguousMatches    int64    `json:"ambiguous_matches"`
+	AttachmentsCopied   int64    `json:"attachments_copied"`
+	CheckpointConflicts int64    `json:"checkpoint_conflicts"`
+	ConversationsMoved  int64    `json:"conversations_moved"`
+	DryRun              bool     `json:"dry_run"`
+	DuplicatesHidden    int64    `json:"duplicates_hidden"`
+	FromSourceID        int64    `json:"from_source_id"`
+	IdentitiesMerged    int64    `json:"identities_merged"`
+	IntoSourceID        int64    `json:"into_source_id"`
+	MessagesMoved       int64    `json:"messages_moved"`
+}
+
 type AccountScope struct {
 	Addresses    []string `json:"addresses,omitempty"`
 	Inbound      *bool    `json:"inbound,omitempty"`
@@ -15295,6 +15311,40 @@ func (p PersonNetwork) Validate() error {
 	return errors
 }
 
+type PersonObservation struct {
+	Instruction bool      `json:"instruction"`
+	MessageID   int64     `json:"message_id"`
+	Quote       string    `json:"quote" validate:"required"`
+	SaidAt      time.Time `json:"said_at" validate:"required"`
+	Sensitive   bool      `json:"sensitive"`
+}
+
+func (p PersonObservation) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
+type PersonObservationsResponse struct {
+	Observations []PersonObservation `json:"observations" validate:"required"`
+}
+
+func (p PersonObservationsResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.Observations, "required"); err != nil {
+		errors = errors.Append("Observations", err)
+	}
+	for i, item := range p.Observations {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Observations[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type PersonProfile struct {
 	DisplayName *string `json:"display_name,omitzero"`
 	ID          int64   `json:"id"`
@@ -17881,20 +17931,6 @@ type SourceIdentityResponse struct {
 
 func (s SourceIdentityResponse) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(s))
-}
-
-type SourceMergeResult struct {
-	AlreadyMerged       bool  `json:"already_merged"`
-	AmbiguousMatches    int64 `json:"ambiguous_matches"`
-	AttachmentsCopied   int64 `json:"attachments_copied"`
-	CheckpointConflicts int64 `json:"checkpoint_conflicts"`
-	ConversationsMoved  int64 `json:"conversations_moved"`
-	DryRun              bool  `json:"dry_run"`
-	DuplicatesHidden    int64 `json:"duplicates_hidden"`
-	FromSourceID        int64 `json:"from_source_id"`
-	IdentitiesMerged    int64 `json:"identities_merged"`
-	IntoSourceID        int64 `json:"into_source_id"`
-	MessagesMoved       int64 `json:"messages_moved"`
 }
 
 type SourceReference struct {

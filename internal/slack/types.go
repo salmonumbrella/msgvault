@@ -188,7 +188,8 @@ type Edited struct {
 
 // LegacyAttachment is Slack's pre-Block-Kit rich payload ("secondary
 // attachment"). Bots and integrations often carry their entire content here
-// with an empty message text; user messages get them as link unfurls.
+// with an empty message text; user messages get them as link unfurls
+// and shared messages.
 type LegacyAttachment struct {
 	Blocks   []Block `json:"blocks"`
 	Fallback string  `json:"fallback"` // required plain-text summary

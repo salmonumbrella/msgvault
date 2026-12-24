@@ -2,6 +2,7 @@ package peoplesweep
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"maps"
@@ -63,24 +64,55 @@ type commitmentPass struct {
 	usage   Usage
 	person  Usage
 	invalid int
+	spent   map[int64]Usage
+	cfg     CommitmentConfig
+	request func([]CommitmentSource, CommitmentConfig) (StructuredRequest, error)
+	parse   func(jsontext.Value, []CommitmentSource) ([]CommitmentRead, error)
+	consent func(context.Context, string) (bool, error)
+	sources func(context.Context, CommitmentQuery) ([]CommitmentSource, []int64, error)
+	save    func(context.Context, []CommitmentRead) error
 }
 
 // readCommitments looks for messages no sweep has read, person by person. It
 // keeps no position: a message that becomes eligible later, for any reason, is
 // simply still unread on the next run.
 func (w *Worker) readCommitments(ctx context.Context, runID string, personID int64, profile ProviderProfile, now time.Time) (Usage, error) {
-	if w.Commitments == nil || !w.Config.Commitments.Enabled || !profile.AllowSensitive ||
-		!slices.Contains(profile.AllowedSources, SourceConversationText) {
+	if w.Commitments == nil || !profile.AllowSensitive || !slices.Contains(profile.AllowedSources, SourceConversationText) {
 		return Usage{}, nil
 	}
-	active, err := w.Commitments.HasActivePersonCommitmentConsent(ctx, profile.Fingerprint)
+	pass := &commitmentPass{Worker: w, runID: runID, profile: profile, now: now, spent: map[int64]Usage{}}
+	var err error
+	if w.Config.Commitments.Enabled {
+		pass.request, pass.parse = commitmentRequest, ParseCommitments
+		pass.cfg = w.Config.Commitments
+		pass.consent = w.Commitments.HasActivePersonCommitmentConsent
+		pass.sources = w.Commitments.CommitmentSources
+		pass.save = w.Commitments.SaveCommitmentReads
+		err = pass.run(ctx, personID, w.Commitments.UnreadCommitments)
+	}
+	if w.Config.Observations.Enabled && w.Observations != nil && ctx.Err() == nil {
+		pass.request, pass.parse = observationRequest, parseObservations
+		pass.cfg = w.Config.Observations
+		pass.consent = w.Observations.HasActivePersonObservationConsent
+		pass.sources = w.Observations.ObservationSources
+		pass.save = w.Observations.SaveObservationReads
+		err = errors.Join(err, pass.run(ctx, personID, w.Observations.UnreadObservations))
+	}
+	return pass.usage, err
+}
+
+func (p *commitmentPass) run(ctx context.Context, personID int64, scan func(context.Context, time.Time) (map[int64][]int64, error)) error {
+	active, err := p.consent(ctx, p.profile.Fingerprint)
 	if err != nil || !active {
-		return Usage{}, err
+		return err
 	}
-	unread, err := w.Commitments.UnreadCommitments(ctx, now.Add(-w.Config.Commitments.Window))
+	now := p.now
+	unread, err := scan(ctx, now.Add(-p.cfg.Window))
 	if err != nil {
-		return Usage{}, err
+		return err
 	}
+	p.invalid = 0
+	start := p.usage.Requests
 	var people []int64
 	for _, id := range slices.Sorted(maps.Keys(unread)) {
 		if len(unread[id]) > 0 && (personID == 0 || id == personID) {
@@ -90,10 +122,10 @@ func (w *Worker) readCommitments(ctx context.Context, runID string, personID int
 	// A run that spends its budget must not always reach the same people first.
 	day := uint64(now.Unix() / int64((24*time.Hour)/time.Second))                                                      //nolint:gosec // The current day is positive.
 	rand.New(rand.NewPCG(day, 0)).Shuffle(len(people), func(i, j int) { people[i], people[j] = people[j], people[i] }) //nolint:gosec // Ordering, not security.
-	pass := &commitmentPass{Worker: w, runID: runID, profile: profile, now: now}
 	for _, id := range people {
-		pass.person = Usage{}
-		err := pass.readPerson(ctx, id, unread[id])
+		p.person = p.spent[id]
+		err := p.readPerson(ctx, id, unread[id])
+		p.spent[id] = p.person
 		if errors.Is(err, ErrPersonBudgetExceeded) || errors.Is(err, errPersonUntracked) {
 			continue
 		}
@@ -102,23 +134,24 @@ func (w *Worker) readCommitments(ctx context.Context, runID string, personID int
 			break
 		}
 		if err != nil {
-			return pass.usage, fmt.Errorf("read promises for person %d: %w", id, err)
+			return fmt.Errorf("read messages for person %d: %w", id, err)
 		}
 	}
 	// A small pass can exhaust its budget before the consecutive failure limit.
-	if pass.invalid > 0 && pass.invalid == pass.usage.Requests {
-		return pass.usage, ErrInvalidStructuredOutput
+	if p.invalid > 0 && p.invalid == p.usage.Requests-start {
+		return ErrInvalidStructuredOutput
 	}
-	return pass.usage, nil
+	return nil
 }
 
 // readPerson goes through one person's unread messages once. A message whose
 // output is unusable, or whose text changed during the call, stays unread and
 // waits for the next run.
 func (p *commitmentPass) readPerson(ctx context.Context, personID int64, ids []int64) error {
-	cfg := p.Config.Commitments
+	start := p.person.Requests
+	cfg := p.cfg
 	for len(ids) > 0 {
-		sources, rest, err := p.Commitments.CommitmentSources(ctx, CommitmentQuery{
+		sources, rest, err := p.sources(ctx, CommitmentQuery{
 			PersonID: personID, MessageIDs: ids,
 			SourceSince: p.profile.SourceSince, SourceUntil: p.profile.SourceUntil,
 			MaxItems: cfg.MaxItems, MaxBytes: cfg.MaxBytes,
@@ -137,8 +170,9 @@ func (p *commitmentPass) readPerson(ctx context.Context, personID int64, ids []i
 			usable, err := p.readBatch(ctx, personID, batch)
 			half := len(batch) / 2
 			if errors.Is(err, ErrPersonBudgetExceeded) {
-				// Before the first send, a smaller message may still fit.
-				if p.person.Requests > 0 {
+				// If this pass has sent nothing and the person has requests left, a
+				// smaller batch may still fit.
+				if p.person.Requests > start || p.person.Requests >= p.Config.Budgets.MaxRequestsPerPerson {
 					return err
 				}
 			} else if err != nil && (half == 0 || !errors.Is(err, ErrBudgetExceeded)) {
@@ -167,19 +201,19 @@ func (p *commitmentPass) readBatch(ctx context.Context, personID int64, sources 
 		return false, err
 	}
 	p.invalid = 0
-	active, err := p.Commitments.HasActivePersonCommitmentConsent(ctx, p.profile.Fingerprint)
+	active, err := p.consent(ctx, p.profile.Fingerprint)
 	if err != nil {
 		return false, err
 	}
 	if !active {
 		return false, ErrPersonSweepConsentRevoked
 	}
-	return true, p.Commitments.SaveCommitmentReads(ctx, reads)
+	return true, p.save(ctx, reads)
 }
 
 func (p *commitmentPass) call(ctx context.Context, personID int64, sources []CommitmentSource) ([]CommitmentRead, error) {
 	budget := p.Config.Budgets
-	request, err := commitmentRequest(sources, p.Config.Commitments)
+	request, err := p.request(sources, p.cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -235,19 +269,19 @@ func (p *commitmentPass) call(ctx context.Context, personID int64, sources []Com
 	}
 	settleCtx, cancel := personSweepCleanupContext(ctx)
 	defer cancel()
-	if err := p.Commitments.SettleCommitmentBudget(settleCtx, day, estimate, actual); err != nil {
-		return nil, errors.Join(runErr, err)
-	}
 	if p.usage, err = addUsage(p.usage, actual); err != nil {
 		return nil, err
 	}
 	if p.person, err = addUsage(p.person, actual); err != nil {
 		return nil, err
 	}
+	if err := p.Commitments.SettleCommitmentBudget(settleCtx, day, estimate, actual); err != nil {
+		return nil, errors.Join(runErr, err)
+	}
 	if runErr != nil {
 		return nil, runErr
 	}
-	reads, err := ParseCommitments(response.Output, sources)
+	reads, err := p.parse(response.Output, sources)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidStructuredOutput, err)
 	}

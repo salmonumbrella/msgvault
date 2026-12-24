@@ -114,6 +114,7 @@ type Config struct {
 	RetryBase                 time.Duration             `toml:"retry_base"`
 	RetryMax                  time.Duration             `toml:"retry_max"`
 	Budgets                   BudgetConfig              `toml:"budgets"`
+	Observations              CommitmentConfig          `toml:"observations"`
 	Commitments               CommitmentConfig          `toml:"commitments"`
 	Brief                     BriefConfig               `toml:"brief"`
 	Provider                  ProviderSelection         `toml:"provider"`
@@ -245,6 +246,8 @@ type ProviderProfile struct {
 // ApplyDefaults fills operational defaults without enabling inference.
 func (c *Config) ApplyDefaults() {
 	c.Commitments.applyDefaults()
+	setDefaultDuration(&c.Observations.Window, 365*24*time.Hour)
+	c.Observations.applyDefaults()
 	setDefaultString(&c.Schedule, "15 2 * * *")
 	setDefaultInt(&c.WorkBatchSize, 25)
 	setDefaultInt(&c.ChangeBatchSize, 256)
@@ -470,6 +473,9 @@ func (c Config) validateOperationalConfig() error {
 		return fmt.Errorf("invalid [people.sweep.budgets] max_output_tokens_per_person: must be at least %d, the extraction_max_output_tokens value", c.ExtractionMaxOutputTokens)
 	}
 	if err := c.Commitments.Validate(c.Budgets); err != nil {
+		return err
+	}
+	if err := c.Observations.validate(c.Budgets, "observations"); err != nil {
 		return err
 	}
 	if err := c.Brief.validate(c.Budgets); err != nil {

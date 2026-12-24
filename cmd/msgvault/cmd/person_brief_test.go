@@ -99,6 +99,18 @@ const personBriefCLIPayload = `{
   "superseded_at": null
 }`
 
+func TestPersonObservationsJSON(t *testing.T) {
+	const body = `{"observations":[{"message_id":12,"said_at":"2026-04-10T12:00:00Z","quote":"please call me Vee","instruction":true,"sensitive":true}]}`
+	d := newPersonBriefTestDaemon(t, body)
+	cmd := newPersonObservationsCommand()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"list", "2", "--include-sensitive", "--json"})
+	require.NoError(t, cmd.ExecuteContext(d.ctx))
+	assert.Equal(t, "/api/v1/people/2/observations?include_sensitive=true", d.path)
+	assert.JSONEq(t, body, out.String())
+}
+
 func TestPersonBriefShowPrintsParagraphVersionLineAndEvidenceDates(t *testing.T) {
 	assertions := assert.New(t)
 	requirements := require.New(t)

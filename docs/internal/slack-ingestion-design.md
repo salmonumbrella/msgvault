@@ -101,7 +101,7 @@ Reuses the existing generic chat schema — **no new core tables**.
 | Thread reply | `reply_to_message_id` → root (`thread_ts` identifies the root) |
 | Sender | `message_recipients` `"from"`; conversation members via `conversation_participants` |
 | `<@U…>` mention | `message_recipients` `"mention"` (resolved via users cache) |
-| mrkdwn text | `message_bodies.body_text` (mrkdwn → plain text for FTS; raw mrkdwn preserved in `message_raw`) |
+| mrkdwn text | `message_bodies.body_text` (mrkdwn → plain text for FTS; raw mrkdwn preserved in `message_raw`). A person's message with attachments but no text of its own, such as a message shared without a comment, stores the attachment text under a `Forwarded message` line |
 | Reactions | `reactions` table (emoji name; custom emoji stored by name) |
 | File (≤ size cap) | `attachments` (downloaded bytes, content-addressed) |
 | File (> cap) / external | `attachments` row: filename + permalink + metadata, no bytes |

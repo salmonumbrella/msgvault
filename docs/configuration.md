@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-24"
 title: Configuration
 description: Configuration file reference, environment variables, and file locations.
 ---
@@ -180,7 +180,7 @@ min_meeting_days_long = 2
 | `short_window_days` | `90` | Days counted for tier 1. At least 1 and at most `long_window_days`. |
 | `long_window_days` | `365` | Days counted for tier 2. At most 3650. |
 | `exclude_list_messages` | `true` | Ignore messages that carry a mailing-list ID. |
-| `exclude_address_patterns` | `noreply`, `notifications`, `alerts`, and similar | Lower-case local parts of automated addresses. A trailing `*` matches a prefix. A person whose addresses all match, and who has no phone or chat identity, is never listed. |
+| `exclude_address_patterns` | `noreply`, `notifications`, `alerts`, and similar | Lower-case local parts of automated addresses. A trailing `*` matches a prefix. A person whose addresses all match, and who has no phone or chat identity, is never listed. [People sweeps and person briefs](usage/people-automation.md) also skip email from matching senders. |
 | `exclude_domain_patterns` | `resource.calendar.google.com` | Lower-case domains of rooms and resources. A person whose addresses all match is never listed. See [People's room exclusions](/docs/usage/people/). |
 | `min_call_seconds` | `120` | How long an answered Synctech or Google Voice call must stay connected to count. Each counted call adds one to the outbound and inbound counts and is its own channel. `0` stops calls from counting. |
 | `tier1.min_outbound_short`, `tier1.min_inbound_short` | `2`, `2` | Messages you sent to the person and they sent to you in the short window, plus counted calls. Both are required, so one-way mail never qualifies. |
@@ -405,6 +405,25 @@ max_rendered_runes = 560
 | `overlap_items` | `8` | Items already covered by the previous brief's window that may be re-admitted so a continued thread is recognizable. Must not be negative or exceed `max_items`. |
 | `max_output_tokens` | `2048` | Output cap for the brief call. Must be positive and must not exceed `[people.sweep.budgets] max_output_tokens_per_person`, because a brief is one more call against the same per-person ceiling. |
 | `max_rendered_runes` | `560` | Target length of the rendered paragraph, in Unicode runes. After the model answers, msgvault drops structured items from the tail: uncertainties first, then follow-ups, then ordinary highlights. It keeps event highlights and the last-interaction sentence, and never trims mid-sentence, so the paragraph can exceed this target. Every dropped item is counted in the version's `dropped_item_count`, and the stored structure and evidence pointers are the trimmed ones. Must be at least 240, which is the interaction summary's own maximum length. |
+
+### `[people.sweep.observations]`
+
+Saves [what tracked people say about themselves](usage/people-automation.md#keep-statements-from-chats)
+in direct and group chats, as the last step of each people sweep. It needs
+`msgvault person provider consent --observations --yes`, and a provider profile
+that allows sensitive content and `conversation_text`.
+
+```toml
+[people.sweep.observations]
+enabled = false
+window = "8760h"
+max_items = 60
+max_bytes = 65536
+max_output_tokens = 2048
+```
+
+`window` is how far back to read (365 days). The other limits work as in
+`[people.sweep.commitments]` below.
 
 ### `[people.sweep.commitments]`
 
@@ -912,6 +931,9 @@ msgvault policy list
 msgvault policy set 1 example-room cold
 msgvault policy reset 1 example-room
 ```
+
+If you merge two accounts, or an Outlook file import joins two mail threads, the
+result is `cold` if one of the two was set to `cold`.
 
 `list` prints JSON with source IDs, provider room IDs, roster status, effective
 tiers and selected overrides. Use its source ID and provider ID with `set` or

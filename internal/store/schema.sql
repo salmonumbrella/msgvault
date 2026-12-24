@@ -4466,6 +4466,21 @@ AFTER DELETE ON message_bodies FOR EACH ROW BEGIN
  UPDATE message_commitments SET promises = NULL WHERE message_id = OLD.message_id;
 END;
 
+-- Empty observations mark a completed read. NULL schedules another read after an edit.
+CREATE TABLE IF NOT EXISTS message_observations (
+ message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+ observations TEXT
+);
+CREATE TRIGGER IF NOT EXISTS trg_message_observations_bodies_update
+AFTER UPDATE ON message_bodies FOR EACH ROW
+WHEN OLD.message_id IS NOT NEW.message_id OR OLD.body_text IS NOT NEW.body_text BEGIN
+ UPDATE message_observations SET observations = NULL WHERE message_id IN (OLD.message_id, NEW.message_id);
+END;
+CREATE TRIGGER IF NOT EXISTS trg_message_observations_bodies_delete
+AFTER DELETE ON message_bodies FOR EACH ROW BEGIN
+ UPDATE message_observations SET observations = NULL WHERE message_id = OLD.message_id;
+END;
+
 -- Done and snoozed choices outlive message_commitments, so a message read
 -- again keeps its choice.
 CREATE TABLE IF NOT EXISTS commitment_decisions (

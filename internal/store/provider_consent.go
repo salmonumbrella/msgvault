@@ -15,6 +15,7 @@ type ConsentPurpose string
 
 const (
 	ConsentPeopleCommitments       ConsentPurpose = "people_commitments"
+	ConsentPeopleObservations      ConsentPurpose = "people_observations"
 	ConsentPeopleInference         ConsentPurpose = "people_inference"
 	ConsentPersonEnrichment        ConsentPurpose = "person_enrichment"
 	ConsentPersonSemanticEmbedding ConsentPurpose = "person_semantic_embedding"
@@ -22,6 +23,7 @@ const (
 
 var consentPurposes = map[ConsentPurpose]struct{ profileTable, label string }{
 	ConsentPeopleCommitments:       {"person_inference_profiles", "people commitments (both conversation sides)"},
+	ConsentPeopleObservations:      {"person_inference_profiles", "people observations"},
 	ConsentPeopleInference:         {"person_inference_profiles", "people inference"},
 	ConsentPersonEnrichment:        {"person_enrichment_profiles", "person enrichment"},
 	ConsentPersonSemanticEmbedding: {"person_semantic_embedding_profiles", "semantic person embedding"},

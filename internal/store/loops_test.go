@@ -899,3 +899,16 @@ func TestLoopConversationPagingReadsHeadsOnce(t *testing.T) {
 	}
 	assert.Equal(1, aggregates, "the grouped conversation-head aggregate runs once for both pages")
 }
+
+func seedDuplicateObservation(t *testing.T, st *store.Store, id int64) {
+	t.Helper()
+	_, err := st.DB().ExecContext(t.Context(), st.Rebind(`INSERT INTO message_observations(message_id,observations) VALUES (?, '[{"quote":"example"}]')`), id)
+	require.NoError(t, err)
+}
+
+func assertObservationPending(t *testing.T, st *store.Store, id int64) {
+	t.Helper()
+	var pending bool
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT observations IS NULL FROM message_observations WHERE message_id=?"), id).Scan(&pending))
+	assert.True(t, pending)
+}

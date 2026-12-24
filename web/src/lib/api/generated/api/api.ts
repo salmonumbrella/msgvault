@@ -300,6 +300,8 @@ import type {
   ListPersonMatchJudgmentsParams,
   ListPersonMergesParams,
   ListPersonMergesPathParameters,
+  ListPersonObservationsParams,
+  ListPersonObservationsPathParameters,
   ListPersonRelationshipReviewsParams,
   ListPersonRelationshipsParams,
   ListPersonRelationshipsPathParameters,
@@ -419,6 +421,7 @@ import type {
   PersonMergesResponse,
   PersonMessagingRoutesPage,
   PersonNetwork,
+  PersonObservationsResponse,
   PersonProfileHistory,
   PersonProfilePatchRequest,
   PersonRelationship,
@@ -3971,6 +3974,23 @@ export const appendPersonNote = (
       method: "POST",
       headers: { "Content-Type": "application/json" },
       data: appendPersonNoteRequest,
+      params,
+    },
+    options,
+  );
+};
+/**
+ * @summary List a person's own statements, newest first
+ */
+export const listPersonObservations = (
+  { id }: ListPersonObservationsPathParameters,
+  params?: ListPersonObservationsParams,
+  options?: SecondParameter<typeof orvalFetch<PersonObservationsResponse>>,
+) => {
+  return orvalFetch<PersonObservationsResponse>(
+    {
+      url: `/api/v1/people/${encodeURIComponent(String(id))}/observations`,
+      method: "GET",
       params,
     },
     options,

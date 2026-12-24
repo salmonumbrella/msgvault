@@ -461,7 +461,7 @@ type UpdateCLIAccountErrorResponseJSON500 = APIHTTPError
 
 type UpdateCLIAccountErrorResponseJSON503 = APIHTTPError
 
-type MergeCLIAccountsResponse = SourceMergeResult
+type MergeCLIAccountsResponse = AccountMergeResult
 
 type MergeCLIAccountsErrorResponse = APIHTTPError
 
@@ -3442,6 +3442,16 @@ type AppendPersonNoteErrorResponseJSON409 = ErrorResponse
 type AppendPersonNoteErrorResponseJSON503 = ErrorResponse
 
 type AppendPersonNoteErrorResponseJSONDefault = ErrorResponse
+
+type ListPersonObservationsResponse = PersonObservationsResponse
+
+type ListPersonObservationsErrorResponse = ErrorResponse
+
+type ListPersonObservationsErrorResponseJSON = ErrorResponse
+
+type ListPersonObservationsErrorResponseJSON503 = ErrorResponse
+
+type ListPersonObservationsErrorResponseJSONDefault = ErrorResponse
 
 type GetPersonStructuredProfileResponse = StructuredPersonProfile
 
@@ -7656,6 +7666,17 @@ type AppendPersonNoteResp struct {
 	JSON409      *AppendPersonNoteErrorResponseJSON409
 	JSON503      *AppendPersonNoteErrorResponseJSON503
 	JSONDefault  *AppendPersonNoteErrorResponseJSONDefault
+}
+
+type ListPersonObservationsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ListPersonObservationsResponse
+	JSON400      *ListPersonObservationsErrorResponse
+	JSON404      *ListPersonObservationsErrorResponseJSON
+	JSON503      *ListPersonObservationsErrorResponseJSON503
+	JSONDefault  *ListPersonObservationsErrorResponseJSONDefault
 }
 
 type GetPersonStructuredProfileResp200Headers struct {

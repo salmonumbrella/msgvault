@@ -2001,11 +2001,13 @@ func cliRunPersonProviderFlags(operation string, args []string) (*pflag.FlagSet,
 		flags.Bool("json", false, "")
 		flags.Bool("semantic-embeddings", false, "")
 		flags.Bool("commitments", false, "")
+		flags.Bool("observations", false, "")
 	case "revoke":
 		flags.Bool("all", false, "")
 		flags.Bool("json", false, "")
 		flags.Bool("semantic-embeddings", false, "")
 		flags.Bool("commitments", false, "")
+		flags.Bool("observations", false, "")
 		flags.String("if-fingerprint", "", "")
 		flags.String("fingerprint", "", "")
 	case "history":
@@ -3644,7 +3646,9 @@ func (s *Server) handleCLIMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	msg.SenderAuth = s.senderAuth(r.Context(), msg.ID, msg.SourceID, msg.MessageType, from)
 	msg.Readout = s.senderClass(r.Context(), msg.ID, from, msg.SenderAuth)
-	s.maskMessageDetail(r, msg)
+	if !s.maskMessageDetail(w, r, msg) {
+		return
+	}
 	writeJSON(w, http.StatusOK, cliMessageResponseFromQuery(msg))
 }
 

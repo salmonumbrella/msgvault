@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-10-30"
+last_edited: "2026-12-24"
 title: Profile Automation
 description: Maintain tracked people's profile facts from archive evidence and inspect why a value changed.
 ---
@@ -8,6 +8,17 @@ Keep profile details such as locations, interests, and employment up to date
 for the people you choose to track. A people sweep reads a limited amount of
 archived text, asks your chosen model for supported facts, and updates eligible
 profile fields. Each update keeps its evidence and decision history.
+
+Sweeps and person briefs leave out drafts, unsent chats, messages flagged for
+hidden text, and mailing list posts. This also applies to background context.
+They skip email from addresses whose local part (before `@`) matches
+`exclude_address_patterns` in `[people.tiers]`. The defaults include
+`noreply`, `no-reply`, `notifications`, and `newsletter`.
+
+Sweeps recheck messages cited by a person's facts and briefs. One is due after
+new activity, when a brief is due, or every `backstop_interval` (default 24
+hours). Excluded messages stop supporting facts. A brief citing one is retired
+and can be rebuilt. A draft can count again once sent.
 
 An owner assistant can inspect and run sweeps using the [MCP guide](chat.md#people-sweep).
 
@@ -276,6 +287,58 @@ request that pass explicitly, run `person sweep run --backstop --limit 5`.
 Status and history are redacted operational records. Use them to inspect
 progress, failures, and usage without printing message packets. A failed
 provider call does not authorize a switch to another provider.
+
+## Keep statements from chats
+
+A sweep can also save what tracked people say about themselves that no profile
+field holds, such as "I never check email on weekends" or "please call me Vee".
+This is off by default and needs its own consent, on top of the sweep consent.
+Your provider profile must allow `conversation_text` and sensitive text. Turn it
+on in `config.toml`:
+
+```toml
+[people.sweep.observations]
+enabled = true
+```
+
+Read the disclosure, consent, then restart the daemon:
+
+```bash
+msgvault person provider consent --observations
+msgvault person provider consent --observations --yes
+msgvault daemon restart
+```
+
+After the next sweep, list what it found:
+
+```bash
+msgvault person observations list 12
+```
+
+The sweep sends the provider messages the person wrote in direct and group
+chats, on platforms where msgvault trusts the sender. It does not read email,
+meeting transcripts, channels, or [cold rooms](../configuration.md#conversation-archive-tiers).
+It skips Instagram and Messenger messages that a JSON export marks as a shared
+post or link, including any comment sent with them, because the import joins
+both into one text.
+It reads each message once, and again only if its text changes, however old it is.
+
+- Every statement is an exact quote from the person's message. The model judges
+  whether it is about them, and can be wrong.
+- Some text by others can be saved as the person's own words: pasted text,
+  Telegram block quotes, and forwards an app doesn't mark, such as WhatsApp's.
+  So can Slack messages shared without a comment and synced before this release,
+  until `msgvault sync-slack --full` fetches them again.
+- The model also decides what is sensitive, such as health or money. The list
+  hides those statements unless you pass `--include-sensitive`. It can miss some.
+- A person's older messages are read back 365 days by default, within the
+  provider's source dates.
+- Facts, briefs, and promises go first and share the same limits, so a busy
+  person can take many nights.
+- Deleting a message, here or at its source, removes its statements from the
+  list.
+- Stop with `msgvault person provider revoke --observations`. Statements already
+  found stay listed. Revoking the sweep consent stops this too.
 
 ## Understand and correct automatic facts
 

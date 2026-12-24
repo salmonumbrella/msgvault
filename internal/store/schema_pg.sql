@@ -4060,6 +4060,24 @@ DROP TRIGGER IF EXISTS trg_message_commitments_bodies ON message_bodies;
 CREATE TRIGGER trg_message_commitments_bodies AFTER UPDATE OR DELETE ON message_bodies
  FOR EACH ROW EXECUTE FUNCTION invalidate_message_commitments();
 
+-- Empty observations mark a completed read. NULL schedules another read after an edit.
+CREATE TABLE IF NOT EXISTS message_observations (
+ message_id BIGINT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+ observations TEXT
+);
+CREATE OR REPLACE FUNCTION invalidate_message_observations() RETURNS TRIGGER AS $$
+BEGIN
+ IF TG_OP = 'UPDATE' AND OLD.message_id IS NOT DISTINCT FROM NEW.message_id AND OLD.body_text IS NOT DISTINCT FROM NEW.body_text THEN
+ RETURN NULL;
+ END IF;
+ UPDATE message_observations SET observations = NULL WHERE message_id = NEW.message_id OR message_id = OLD.message_id;
+ RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS trg_message_observations_bodies ON message_bodies;
+CREATE TRIGGER trg_message_observations_bodies AFTER UPDATE OR DELETE ON message_bodies
+ FOR EACH ROW EXECUTE FUNCTION invalidate_message_observations();
+
 -- Done and snoozed choices outlive message_commitments, so a message read
 -- again keeps its choice.
 CREATE TABLE IF NOT EXISTS commitment_decisions (

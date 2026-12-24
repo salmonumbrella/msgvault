@@ -582,6 +582,9 @@ func (s *Store) HideChatDuplicates(ctx context.Context, sourceID int64, batchID 
 			matches = append(matches, p.matches...)
 		}
 		for _, m := range matches {
+			if err := s.scheduleObservationTx(ctx, tx, m.loser, m.survivor); err != nil {
+				return err
+			}
 			result, err := tx.ExecContext(ctx, fmt.Sprintf(`UPDATE messages SET deleted_at=%s,delete_batch_id=? WHERE id=? AND source_id=? AND deleted_at IS NULL AND deleted_from_source_at IS NULL`, s.dialect.Now()), batchID, m.loser, sourceID)
 			if err != nil {
 				return err

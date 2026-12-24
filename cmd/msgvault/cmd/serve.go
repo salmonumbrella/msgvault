@@ -2551,6 +2551,11 @@ var _ api.MessageStore = (*storeAPIAdapter)(nil)
 var _ api.CtxMessageStore = (*storeAPIAdapter)(nil)
 var _ api.MessageIdentityStore = (*storeAPIAdapter)(nil)
 var _ api.PersonFactStore = (*storeAPIAdapter)(nil)
+
+func (a *storeAPIAdapter) PersonObservations(ctx context.Context, id int64, sensitive bool) ([]store.PersonObservation, error) {
+	return a.store.PersonObservations(ctx, id, sensitive)
+}
+
 var _ api.PersonBriefStore = (*storeAPIAdapter)(nil)
 var _ api.MeetingImporter = (*storeAPIAdapter)(nil)
 var _ api.MessageImporter = (*storeAPIAdapter)(nil)
@@ -2874,6 +2879,10 @@ func (a *storeAPIAdapter) ListMessagesContext(
 }
 
 var _ api.MessageBodyLoader = (*storeAPIAdapter)(nil)
+
+func (a *storeAPIAdapter) ForeignContactValuesContext(ctx context.Context, messageIDs []int64) (map[int64]store.ForeignContactValues, error) {
+	return a.store.ForeignContactValuesContext(ctx, messageIDs)
+}
 
 func (a *storeAPIAdapter) PopulateMessageBodiesContext(ctx context.Context, messages []store.APIMessage) error {
 	return a.store.PopulateMessageBodiesContext(ctx, messages)

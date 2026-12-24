@@ -5776,7 +5776,7 @@ func TestCopySubsetPreservesSelectedMessageEligibility(t *testing.T) {
 }
 
 func TestSubsetCopiesLoopDecisions(t *testing.T) {
-	for _, table := range []string{"loop_decisions", "commitment_decisions"} {
+	for _, table := range []string{"loop_decisions", "commitment_decisions", "message_observations"} {
 		t.Run(table, func(t *testing.T) { testSubsetCopiesDecisions(t, table) })
 	}
 }
@@ -5789,7 +5789,11 @@ func testSubsetCopiesDecisions(t *testing.T, table string) {
 	source, err := Open(sourcePath)
 	require.NoError(err)
 	require.NoError(source.MarkMessageDeleted(1, "msg_4"))
-	_, err = source.DB().ExecContext(ctx, `INSERT INTO `+table+`(message_id,state,snoozed_until) VALUES (1,'snoozed','2026-10-25T12:00:00Z'),(2,'done',NULL),(4,'done',NULL)`)
+	if table == "message_observations" {
+		_, err = source.DB().ExecContext(ctx, `INSERT INTO message_observations(message_id,observations) VALUES (1,'[{"quote":"hello"}]'),(4,'[]')`)
+	} else {
+		_, err = source.DB().ExecContext(ctx, `INSERT INTO `+table+`(message_id,state,snoozed_until) VALUES (1,'snoozed','2026-10-25T12:00:00Z'),(2,'done',NULL),(4,'done',NULL)`)
+	}
 	require.NoError(err)
 	require.NoError(source.Close())
 
@@ -5799,6 +5803,12 @@ func testSubsetCopiesDecisions(t *testing.T, table string) {
 	destination, err := Open(filepath.Join(destinationDir, "msgvault.db"))
 	require.NoError(err)
 	t.Cleanup(func() { require.NoError(destination.Close()) })
+	if table == "message_observations" {
+		var data string
+		require.NoError(destination.DB().QueryRowContext(ctx, "SELECT group_concat(observations) FROM message_observations").Scan(&data))
+		require.JSONEq(`[{"quote":"hello"}]`, data)
+		return
+	}
 	var state string
 	require.NoError(destination.DB().QueryRowContext(ctx, `SELECT state FROM `+table+` WHERE message_id = 2`).Scan(&state))
 	require.Equal(LoopStateDone, state)

@@ -48,7 +48,8 @@ type sentMessage struct {
 	Text    string `json:"text"`
 }
 
-func (m *promiseModel) answer(input string) (string, error) {
+func (m *promiseModel) answer(req peoplesweep.StructuredRequest) (string, error) {
+	input := req.InputText
 	m.calls++
 	if m.before != nil {
 		m.before()
@@ -59,6 +60,7 @@ func (m *promiseModel) answer(input string) (string, error) {
 	if err := json.Unmarshal([]byte(input[strings.Index(input, "\n")+1:]), &packet); err != nil {
 		return "", err
 	}
+	observations := req.ProgramID == peoplesweep.ObservationProgramID
 	promises := []map[string]any{}
 	for _, message := range packet.Messages {
 		id, err := strconv.ParseInt(message.Message[1:], 10, 64)
@@ -67,6 +69,15 @@ func (m *promiseModel) answer(input string) (string, error) {
 		}
 		m.sent = append(m.sent, id)
 		m.texts = append(m.texts, message.Text)
+		if observations {
+			for _, line := range append(strings.Split(message.Text, "\n"), "invented", "quoted history") {
+				line = strings.TrimSpace(line)
+				if line != "" {
+					promises = append(promises, map[string]any{"message": message.Message, "quote": line, "instruction": strings.HasPrefix(line, "please"), "sensitive": strings.Contains(line, "diabetes")})
+				}
+			}
+			continue
+		}
 		for line := range strings.Lines(message.Text) {
 			if line = strings.TrimSpace(line); strings.HasPrefix(line, "I'll") {
 				promises = append(promises, map[string]any{"message": message.Message, "quote": line, "summary": "Do it", "due_on": m.due})
@@ -76,7 +87,11 @@ func (m *promiseModel) answer(input string) (string, error) {
 	if m.broken != "" && strings.Contains(input, m.broken) {
 		return "", peoplesweep.ErrInvalidStructuredOutput
 	}
-	out, err := json.Marshal(map[string]any{"promises": promises})
+	key := "promises"
+	if observations {
+		key = "observations"
+	}
+	out, err := json.Marshal(map[string]any{key: promises})
 	return string(out), err
 }
 
@@ -128,7 +143,7 @@ func (s promiseSession) Execute(ctx context.Context, started func(context.Contex
 	if err := started(ctx); err != nil {
 		return peoplesweep.StructuredResponse{}, err
 	}
-	output, err := s.model.answer(s.prepared.Request().InputText)
+	output, err := s.model.answer(s.prepared.Request())
 	return peoplesweep.StructuredResponse{Output: jsontext.Value(output), ProviderVersion: "test", ModelVersion: "test"}, err
 }
 

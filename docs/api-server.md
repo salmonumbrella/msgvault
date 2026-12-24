@@ -1222,6 +1222,19 @@ endpoint above.
 
 ---
 
+### Person observations {#get-apiv1peopleidobservations}
+
+**Endpoint:** `GET /api/v1/people/{id}/observations`
+
+Lists [what the person said about themselves in chats](usage/people-automation.md#keep-statements-from-chats),
+newest first. Owner only. Each entry in `observations` has `message_id`,
+`said_at`, the exact `quote`, `instruction` (how to address or contact them),
+and `sensitive`. The model sets both flags. Sensitive entries are left out
+unless you pass `include_sensitive=true`. With nothing to show, the array is
+empty. An unknown person returns `404` / `person_profile_not_found`.
+
+---
+
 ### Current person brief {#get-apiv1peopleidbrief}
 
 **Endpoint:** `GET /api/v1/people/{id}/brief`
@@ -4251,6 +4264,12 @@ attachment outside the grant returns the same `404` as a missing one. At most
 two agent reads run at once; others wait, and a request that ends while waiting
 returns `503 agent_read_busy`. Unsupported routes stay owner-only, including
 SQL, exports, writes, configuration, and grant management.
+
+msgvault keeps one name, email address and phone number per contact, and any
+account can provide them. A read within granted sources leaves out a value that no
+granted source supports, and shows the address on the message instead. The
+timeline then lists the participants of each message without your saved profiles.
+Names in aggregate views are not checked this way.
 
 Delegated reads use the daemon's ordinary request deadline, normally 60 seconds.
 
