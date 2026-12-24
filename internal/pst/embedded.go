@@ -13,6 +13,7 @@ import (
 
 const propIDMessageClass = 0x001a
 const propIDAttachData = 0x3701
+const propIDRTFCompressed = 0x1009
 
 // PtypObject stores a subnode ID and size, not the object's bytes. The
 // subnode belongs to this attachment, outside the file's top-level node tree.
@@ -103,7 +104,7 @@ func readAttachedEmail(att *pstlib.Attachment, maxBytes int64, depth int) (Attac
 	if err != nil {
 		return AttachmentEntry{}, err
 	}
-	files, readErr := readAttachments(msg, maxBytes, depth+1)
+	files, readErr := readAttachedContent(msg, entry, maxBytes, depth+1)
 	raw, err := BuildRFC5322(entry, files)
 	if err == nil && len(files) > 0 && maxBytes > 0 && int64(len(raw)) > maxBytes {
 		// MIME encoding can push the files over budget. Keep the message text.
@@ -122,4 +123,15 @@ func readAttachedEmail(att *pstlib.Attachment, maxBytes int64, depth int) (Attac
 		Content:  raw,
 		Size:     int32(len(raw)), // #nosec G115 -- PST metadata is int32. The limit uses the full length above.
 	}, errors.Join(classErr, readErr)
+}
+
+// readAttachedContent reads an attached email's files and reports a body stored
+// only as RTF, which msgvault doesn't read.
+func readAttachedContent(msg *pstlib.Message, entry *MessageEntry, maxBytes int64, depth int) ([]AttachmentEntry, error) {
+	files, err := readAttachments(msg, maxBytes, depth)
+	_, rtfErr := msg.PropertyContext.GetPropertyByID(propIDRTFCompressed)
+	if rtfErr == nil && entry.BodyText == "" && entry.BodyHTML == "" {
+		err = errors.Join(err, errors.New("RTF body not imported"))
+	}
+	return files, err
 }

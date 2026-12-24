@@ -188,12 +188,16 @@ func TestCollectAttachmentsBinaryOLE(t *testing.T) {
 
 // Synthetic message heap with class, flags, body and Windows-1251 code page.
 func attachedMessage(class string, body []byte, kind pstlib.PropertyType, flags byte) *pstlib.Attachment {
+	return attachedMessageWithBody(class, body, kind, flags, 0x1000, kind)
+}
+
+func attachedMessageWithBody(class string, body []byte, kind pstlib.PropertyType, flags byte, bodyID uint16, bodyType pstlib.PropertyType) *pstlib.Attachment {
 	block := []byte{
 		0, 0, 0xec, 0xbc, 0x20, 0, 0, 0, 0, 0, 0, 0,
 		0xb5, 2, 6, 0, 0x40, 0, 0, 0,
 		0x1a, 0, byte(kind), 0, 0x60, 0, 0, 0,
 		7, 14, 3, 0, flags, 0, 0, 0,
-		0, 16, byte(kind), 0, 0x80, 0, 0, 0,
+		byte(bodyID), byte(bodyID >> 8), byte(bodyType), byte(bodyType >> 8), 0x80, 0, 0, 0,
 		0xfd, 0x3f, 3, 0, 0xe3, 4, 0, 0,
 	}
 	for _, c := range []byte(class) {
@@ -344,4 +348,11 @@ func TestAttachedMessageWithFiles(t *testing.T) {
 		require.NotEmpty(t, inner.BodyText)
 		assert.Equal(t, inner.BodyText, parsed.BodyText)
 	})
+}
+
+func TestAttachedMessageRTFOnly(t *testing.T) {
+	att := attachedMessageWithBody("IPM.Note", []byte("rtf"), pstlib.PropertyTypeString, 0, 0x1009, pstlib.PropertyTypeBinary)
+	file, err := readAttachedEmail(att, 1024, 0)
+	assert.ErrorContains(t, err, "RTF body not imported")
+	assert.NotEmpty(t, file.Content)
 }

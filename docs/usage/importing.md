@@ -54,7 +54,7 @@ complete forward exceeds the limit, the importer drops all attachments and
 keeps the forward's text when it fits.
 
 The summary lists missing attachments under "Not imported". It also lists
-Outlook items such as contacts and meetings that the importer skips or saves
+attached items such as contacts and meetings that the importer skips or saves
 only as text.
 
 ### Examples

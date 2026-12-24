@@ -782,8 +782,8 @@ func importPstWithBatchSize(
 			}
 
 			raw, err := pstreader.BuildRFC5322(entry, attachments)
-			if err == nil && len(attachments) > 0 && opts.MaxMessageBytes > 0 && int64(len(raw)) > opts.MaxMessageBytes {
-				// MIME encoding can push the complete message over the limit. Keep the message text.
+			if err == nil && (attachmentKind != "" && len(attachments) > 0 || slices.ContainsFunc(attachments, isAttachedEmail)) && opts.MaxMessageBytes > 0 && int64(len(raw)) > opts.MaxMessageBytes {
+				// MIME encoding can push a partial read or forward over the limit. Keep the message text.
 				attachments, attachmentKind = nil, cmp.Or(strings.Replace(attachmentKind, "_unreadable", "_mixed", 1), "pst_attachments_too_large")
 				raw, err = pstreader.BuildRFC5322(entry, nil)
 			}
@@ -936,6 +936,8 @@ var readPstAttachments = pstreader.ReadAttachments
 
 // extractPstMessage lets tests fail message body extraction, which a sound PST fixture can't.
 var extractPstMessage = pstreader.ExtractMessage
+
+func isAttachedEmail(a pstreader.AttachmentEntry) bool { return a.MIMEType == "message/rfc822" }
 
 func pstAttachmentFailure(err error) string {
 	if err == nil {
