@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"iter"
-	"math"
 	"time"
 
 	"go.kenn.io/msgvault/internal/peoplesweep"
@@ -222,10 +221,6 @@ func (s *Store) TrackedPersonIDsContext(ctx context.Context) ([]int64, error) {
 // ReserveCommitmentBudget counts one provider call against the same limits as
 // the rest of the sweep before it is sent.
 func (s *Store) ReserveCommitmentBudget(ctx context.Context, r peoplesweep.CommitmentReservation) error {
-	const usage = `SELECT b.status, b.reserved_requests, b.reserved_input_tokens, b.reserved_output_tokens,
-			b.reserved_cost_micro_usd, b.actual_requests, b.actual_input_tokens,
-			b.actual_output_tokens, b.actual_cost_micro_usd
-		FROM person_sweep_batches b JOIN person_sweep_attempts a ON a.id = b.attempt_id WHERE a.run_id = ?`
 	err := s.withTxContext(ctx, func(tx *loggedTx) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO person_sweep_daily_usage (utc_day, updated_at)
 			VALUES (?, `+s.dialect.Now()+`) ON CONFLICT (utc_day) DO NOTHING`, r.UTCDate); err != nil {
@@ -235,29 +230,18 @@ func (s *Store) ReserveCommitmentBudget(ctx context.Context, r peoplesweep.Commi
 		if err != nil {
 			return err
 		}
-		run, err := personSweepBudgetUsageTx(ctx, tx, usage, r.RunID)
+		person, run, err := personSweepBudgetUsageTx(ctx, tx, r.RunID, r.PersonID)
 		if err != nil {
 			return err
 		}
 		if run, err = addPersonSweepUsage(run, r.RunUsage); err != nil {
 			return err
 		}
-		person, err := personSweepBudgetUsageTx(ctx, tx, usage+` AND a.person_id = ?`, r.RunID, r.PersonID)
-		if err != nil {
-			return err
-		}
 		if person, err = addPersonSweepUsage(person, r.PersonUsage); err != nil {
 			return err
 		}
-		// One call too large for a person's share must not look like a spent run.
-		shared := r.Budget
-		shared.MaxRequestsPerPerson = math.MaxInt
-		shared.MaxInputTokensPerPerson, shared.MaxOutputTokensPerPerson = math.MaxInt64, math.MaxInt64
-		if err := enforcePersonSweepBudget(peoplesweep.Usage{}, run, day, r.Estimate, shared); err != nil {
+		if err := enforcePersonSweepBudget(person, run, day, r.Estimate, r.Budget); err != nil {
 			return err
-		}
-		if enforcePersonSweepBudget(person, run, day, r.Estimate, r.Budget) != nil {
-			return peoplesweep.ErrPersonBudgetExceeded
 		}
 		return s.adjustPersonSweepDailyUsage(ctx, tx, r.UTCDate, r.Estimate, peoplesweep.Usage{})
 	})

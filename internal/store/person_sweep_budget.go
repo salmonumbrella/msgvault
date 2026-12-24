@@ -325,23 +325,7 @@ func (s *Store) ReservePersonSweepBudget(
 		if err := validatePersonSweepCallPredecessorTx(ctx, tx, input); err != nil {
 			return err
 		}
-		personUsage, err := personSweepBudgetUsageTx(ctx, tx,
-			`SELECT b.status, b.reserved_requests, b.reserved_input_tokens, b.reserved_output_tokens,
-			        b.reserved_cost_micro_usd, b.actual_requests, b.actual_input_tokens,
-			        b.actual_output_tokens, b.actual_cost_micro_usd
-			 FROM person_sweep_batches b
-			 JOIN person_sweep_attempts a ON a.id = b.attempt_id
-			 WHERE a.run_id = ? AND a.person_id = ?`, input.RunID, input.PersonID)
-		if err != nil {
-			return fmt.Errorf("sum person sweep run-person budget: %w", err)
-		}
-		runUsage, err := personSweepBudgetUsageTx(ctx, tx,
-			`SELECT b.status, b.reserved_requests, b.reserved_input_tokens,
-			        b.reserved_output_tokens, b.reserved_cost_micro_usd,
-			        b.actual_requests, b.actual_input_tokens, b.actual_output_tokens,
-			        b.actual_cost_micro_usd
-			 FROM person_sweep_batches b
-			 JOIN person_sweep_attempts a ON a.id = b.attempt_id WHERE a.run_id = ?`, input.RunID)
+		personUsage, runUsage, err := personSweepBudgetUsageTx(ctx, tx, input.RunID, input.PersonID)
 		if err != nil {
 			return fmt.Errorf("sum person sweep run budget: %w", err)
 		}
@@ -471,32 +455,39 @@ func (s *Store) lockPersonSweepDailyUsage(
 }
 
 func personSweepBudgetUsageTx(
-	ctx context.Context, tx *loggedTx, query string, args ...any,
-) (peoplesweep.Usage, error) {
-	rows, err := tx.QueryContext(ctx, query, args...)
+	ctx context.Context, tx *loggedTx, runID string, personID int64,
+) (person, run peoplesweep.Usage, err error) {
+	const usage = `SELECT a.person_id, b.status, b.reserved_requests, b.reserved_input_tokens, b.reserved_output_tokens,
+			b.reserved_cost_micro_usd, b.actual_requests, b.actual_input_tokens,
+			b.actual_output_tokens, b.actual_cost_micro_usd
+		FROM person_sweep_batches b JOIN person_sweep_attempts a ON a.id = b.attempt_id WHERE a.run_id = ?`
+	rows, err := tx.QueryContext(ctx, usage, runID)
 	if err != nil {
-		return peoplesweep.Usage{}, err
+		return person, run, err
 	}
 	defer func() { _ = rows.Close() }()
-	var total peoplesweep.Usage
 	for rows.Next() {
+		var id int64
 		var status string
 		var reserved, actual peoplesweep.Usage
-		if err := rows.Scan(&status, &reserved.Requests, &reserved.InputTokens,
+		if err := rows.Scan(&id, &status, &reserved.Requests, &reserved.InputTokens,
 			&reserved.OutputTokens, &reserved.EstimatedCostMicroUSD, &actual.Requests,
 			&actual.InputTokens, &actual.OutputTokens, &actual.EstimatedCostMicroUSD); err != nil {
-			return peoplesweep.Usage{}, err
+			return person, run, err
 		}
 		if status == "reserved" || status == personSweepBatchStatusRunning {
 			actual = reserved
 		}
-		var addErr error
-		total, addErr = addPersonSweepUsage(total, actual)
-		if addErr != nil {
-			return peoplesweep.Usage{}, addErr
+		if run, err = addPersonSweepUsage(run, actual); err != nil {
+			return person, run, err
+		}
+		if id == personID {
+			if person, err = addPersonSweepUsage(person, actual); err != nil {
+				return person, run, err
+			}
 		}
 	}
-	return total, rows.Err()
+	return person, run, rows.Err()
 }
 
 func enforcePersonSweepBudget(attempt, run peoplesweep.Usage, day personSweepDailyUsage,
@@ -518,15 +509,18 @@ func enforcePersonSweepBudget(attempt, run peoplesweep.Usage, day personSweepDai
 	if err != nil {
 		return err
 	}
-	if exceedsPersonSweepUsage(personTotal, budget.MaxRequestsPerPerson,
-		budget.MaxInputTokensPerPerson, budget.MaxOutputTokensPerPerson, 0) ||
-		exceedsPersonSweepUsage(runTotal, budget.MaxRequestsPerRun,
-			budget.MaxInputTokensPerRun, budget.MaxOutputTokensPerRun,
-			budget.MaxEstimatedCostMicroUSDPerRun) ||
+	if exceedsPersonSweepUsage(runTotal, budget.MaxRequestsPerRun,
+		budget.MaxInputTokensPerRun, budget.MaxOutputTokensPerRun,
+		budget.MaxEstimatedCostMicroUSDPerRun) ||
 		exceedsPersonSweepUsage(dayTotal, budget.MaxRequestsPerDay,
 			budget.MaxInputTokensPerDay, budget.MaxOutputTokensPerDay,
 			budget.MaxEstimatedCostMicroUSDPerDay) {
 		return peoplesweep.ErrBudgetExceeded
+	}
+	// Only skip this person if another could still fit the shared limits.
+	if exceedsPersonSweepUsage(personTotal, budget.MaxRequestsPerPerson,
+		budget.MaxInputTokensPerPerson, budget.MaxOutputTokensPerPerson, 0) {
+		return peoplesweep.ErrPersonBudgetExceeded
 	}
 	return nil
 }
