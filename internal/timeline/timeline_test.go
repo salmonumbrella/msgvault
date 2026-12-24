@@ -1624,6 +1624,7 @@ func TestTimelineCalls(t *testing.T) {
 	const phone = "+15550000008"
 	sms, err := f.Store.GetOrCreateSource(synctechsms.SourceType, owner)
 	require.NoError(t, err)
+	require.NoError(t, f.Store.AddAccountIdentity(sms.ID, owner, "manual"))
 	dir := t.TempDir()
 	testutil.WriteFile(t, dir, "sms.xml", []byte(fmt.Sprintf(`<smses count="1"><sms address="%s" contact_name="Alice" date="%d" type="1" body="Hello" read="1" status="-1"/></smses>`, phone, at.UnixMilli())))
 	testutil.WriteFile(t, dir, "calls.xml", []byte(fmt.Sprintf(`<calls count="2">
