@@ -321,13 +321,13 @@ func (s *Store) dedupSentSQL() string {
 
 const draftFolderNameSQL = `(UPPER(l.name) IN ('DRAFT', 'DRAFTS') OR UPPER(l.name) LIKE '%/DRAFTS')`
 
-// Undo leaves merged labels in place. Keep file-import draft evidence on
+// Undo leaves merged labels in place. Keep draft evidence on
 // the original copy so it cannot make a sent survivor look like a draft.
-const copyDedupLabelsSQL = mergedLabelsSelectSQL + `
+var copyDedupLabelsSQL = mergedLabelsSelectSQL + `
  AND NOT EXISTS (
  SELECT 1 FROM labels l JOIN sources s ON s.id = l.source_id
- WHERE l.id = ml.label_id AND s.source_type NOT IN ('gmail', 'imap', 'msmail')
- AND ` + draftFolderNameSQL + `)` + mergedLabelsConflictSQL
+ WHERE l.id = ml.label_id AND (` + draftLabelSQL("s") + ` OR (
+     s.source_type NOT IN ('gmail', 'imap', 'msmail') AND ` + draftFolderNameSQL + `)))` + mergedLabelsConflictSQL
 
 func (s *Store) dedupDraftStateSQL() string {
 	return `CASE WHEN ` + draftEvidenceSQL("m", "s") + ` OR (

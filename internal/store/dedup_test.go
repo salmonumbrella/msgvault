@@ -424,9 +424,16 @@ func TestStore_MergeDuplicates_UnionsLabels(t *testing.T) {
 	idKeep := newRFC822Message(t, f, "keep", "rfc822-merge")
 	idDrop := newRFC822Message(t, f, "drop", "rfc822-merge")
 
-	labels := f.EnsureLabels(
-		map[string]string{"INBOX": "Inbox", "IMPORTANT": "Important", "WORK": "Work"}, "user",
-	)
+	labels, err := f.Store.EnsureLabelsBatch(t.Context(), f.Source.ID, map[string]store.LabelInfo{
+		"INBOX":     {Name: "Inbox", Type: "user"},
+		"IMPORTANT": {Name: "Important", Type: "user"},
+		"WORK":      {Name: "Drafts", Type: "user"},
+		"LOCAL":     {Name: "Brouillons", Type: "system", SystemRole: store.LabelSystemRoleDrafts},
+		"DRAFT":     {Name: "Draft", Type: "system"},
+	})
+	require.NoError(err)
+	require.NoError(f.Store.LinkMessageLabel(t.Context(), idDrop, labels["LOCAL"]))
+	require.NoError(f.Store.LinkMessageLabel(t.Context(), idDrop, labels["DRAFT"]))
 	require.NoError(f.Store.LinkMessageLabel(t.Context(), idKeep, labels["INBOX"]), "link INBOX to keep")
 	require.NoError(f.Store.LinkMessageLabel(t.Context(), idDrop, labels["IMPORTANT"]), "link IMPORTANT to drop")
 	require.NoError(f.Store.LinkMessageLabel(t.Context(), idDrop, labels["WORK"]), "link WORK to drop")
@@ -436,6 +443,8 @@ func TestStore_MergeDuplicates_UnionsLabels(t *testing.T) {
 	assert.Equal(2, result.LabelsTransferred, "labelsTransferred")
 
 	f.AssertLabelCount(idKeep, 3)
+	f.AssertMessageHasLabel(idKeep, labels["WORK"])
+	f.AssertMessageHasLabel(idKeep, labels["IMPORTANT"])
 	assertDedupDeleted(t, f.Store, idDrop, true)
 
 	restored, err := f.Store.UndoDedup(t.Context(), "batch-labels")
