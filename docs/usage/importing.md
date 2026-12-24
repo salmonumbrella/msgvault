@@ -138,7 +138,7 @@ msgvault import-mbox you@hey.com hey-export.zip --source-type hey --label hey
 | `--label` | — | Label(s) to apply to imported messages (repeatable, or comma-separated) |
 | `--no-resume` | `false` | Start fresh instead of resuming an interrupted import |
 | `--checkpoint-interval` | `200` | Save progress every N messages |
-| `--no-attachments` | `false` | Do not save attachments as separate files or list them in the archive. The original email, attachments included, is kept, and `export-eml` returns it. Messages are still marked as having attachments. Importing again without this flag does not add attachments to messages already imported. |
+| `--no-attachments` | `false` | Do not save attachments as separate files or list them in the archive. The original email, attachments included, is kept, and `export-eml` returns it. Messages are still marked as having attachments. Importing again without this flag does not add attachments to messages already imported, unless an earlier import of that file left unresolved errors. |
 | `--no-default-identity` | `false` | Do not auto-confirm the identifier as this source's "me" identity |
 
 ### Where to get MBOX files
@@ -332,7 +332,7 @@ msgvault import-emlx me@gmail.com ~/Mail/INBOX.mbox/
 | `--full-reconcile` | `false` | Reconcile every file after invalidating the selected root's receipts |
 | `--max-message-bytes` | 128 MiB | Maximum EMLX file and merged MIME bytes, including encoding |
 | `--checkpoint-interval` | `200` | Save progress every N messages |
-| `--no-attachments` | `false` | Do not save attachments as separate files or list them in the archive. The original email, attachments included, is kept, and `export-eml` returns it. Messages are still marked as having attachments. Importing again without this flag adds attachments to messages already imported. |
+| `--no-attachments` | `false` | Do not save attachments as separate files or list them in the archive. The email is kept with the attachments msgvault finds on this computer, and `export-eml` returns it. Messages are still marked as having attachments. Importing again without this flag adds the attachments Apple Mail has on this computer to messages already imported. |
 | `--no-default-identity` | `false` | Do not auto-confirm the identifier as this source's "me" identity |
 
 If restoring attachments pushes a message over the byte limit, msgvault leaves
