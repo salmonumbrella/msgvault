@@ -187,7 +187,6 @@ func reportTUISession(ctx context.Context, cfg *config.Config, info HTTPStoreInf
 			return
 		}
 		defer func() { _ = client.Close() }()
-		client.SetBusyNotifier(nil)
 		_ = gate.report(ctx, client, telemetry.EventSessionEnded, "duration_bucket", telemetry.DurationBucket(duration))
 	})
 }

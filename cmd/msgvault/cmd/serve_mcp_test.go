@@ -114,12 +114,12 @@ func TestNativeMCPBridge(t *testing.T) {
 			})
 		})
 	}
-	t.Run("busy write returns after one gate wait", func(t *testing.T) {
+	t.Run("busy write retries for one minute", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			require := require.New(t)
 			cfg := lifecycleTestConfig(t.TempDir())
 			cfg.Server.APIKey = "owner"
-			const gateWait = 5 * time.Second
+			const gateWait = 10 * time.Second
 			t.Cleanup(api.SetOperationGateWaitLimitForTest(gateWait))
 			gate := &api.SerialOperationGate{}
 			server := api.NewServerWithOptions(api.ServerOptions{
@@ -135,19 +135,31 @@ func TestNativeMCPBridge(t *testing.T) {
 			addServeConfigFlags(cmd)
 			require.NoError(cmd.Flags().Set("mcp-allow-writes", "true"))
 			require.NoError(installServeMCP(t.Context(), cmd, server, &invocation{cfg: cfg}))
-			release, ok := gate.BeginLabeledWorkContext(t.Context(), "msgvault import-mbox")
-			require.True(ok)
-			time.AfterFunc(time.Minute, release)
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp/writes", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"stage_deletion","arguments":{"from":"sender@example.com"}}}`))
-			req.Header.Set("Authorization", "Bearer owner")
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("Accept", "application/json, text/event-stream")
-			req.Header.Set("Mcp-Protocol-Version", "2025-11-25")
-			rec := httptest.NewRecorder()
-			start := time.Now()
-			server.Router().ServeHTTP(rec, req)
-			require.Contains(rec.Body.String(), `"error"`)
-			require.Equal(gateWait, time.Since(start))
+			write := func(hold time.Duration) (string, time.Duration) {
+				t.Helper()
+				release, ok := gate.BeginLabeledWorkContext(t.Context(), "msgvault import-mbox")
+				require.True(ok)
+				timer := time.AfterFunc(hold, release)
+				defer timer.Stop()
+				defer release()
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp/writes", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"stage_deletion","arguments":{"from":"sender@example.com"}}}`))
+				req.Header.Set("Authorization", "Bearer owner")
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Accept", "application/json, text/event-stream")
+				req.Header.Set("Mcp-Protocol-Version", "2025-11-25")
+				rec := httptest.NewRecorder()
+				start := time.Now()
+				server.Router().ServeHTTP(rec, req)
+				return rec.Body.String(), time.Since(start)
+			}
+			body, elapsed := write(30 * time.Second)
+			require.Contains(body, `"result"`)
+			require.NotContains(body, `"isError":true`)
+			require.Equal(30*time.Second, elapsed)
+
+			body, elapsed = write(2 * time.Minute)
+			require.Contains(body, `"error"`)
+			require.InDelta(time.Minute.Seconds(), elapsed.Seconds(), gateWait.Seconds())
 		})
 	})
 	t.Run("canceled read drains before shutdown", func(t *testing.T) {

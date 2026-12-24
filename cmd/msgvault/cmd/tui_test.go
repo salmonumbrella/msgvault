@@ -32,9 +32,6 @@ import (
 func TestOpenTUIEngineUsesConfiguredRemoteHTTP(t *testing.T) {
 	cfg := lifecycleTestConfig(t.TempDir())
 
-	assert := assert.New(t)
-	require := require.New(t)
-
 	var requests atomic.Int32
 	srv := httptest.NewServer(tuiAccountsHandler(&requests, "remote@example.com"))
 	t.Cleanup(srv.Close)
@@ -43,28 +40,28 @@ func TestOpenTUIEngineUsesConfiguredRemoteHTTP(t *testing.T) {
 	cfg.Remote.AllowInsecure = true
 
 	backend, err := openTUIBackend(ctx)
-	require.NoError(
-		err, "openTUIBackend")
+	require.NoError(t, err, "openTUIBackend")
 
 	t.Cleanup(backend.cleanup)
 
 	accounts, err := backend.engine.ListAccounts(t.Context())
-	require.NoError(
-		err, "ListAccounts")
+	require.NoError(t, err, "ListAccounts")
 
-	require.Len(accounts, 1, "accounts")
-	assert.Equal(HTTPStoreConfiguredRemote, backend.info.Kind)
-	assert.Equal(srv.URL, backend.info.URL)
-	assert.Implements((*query.TextEngine)(nil), backend.engine,
+	require.Len(t, accounts, 1, "accounts")
+	assert.Equal(t, HTTPStoreConfiguredRemote, backend.info.Kind)
+	assert.Equal(t, srv.URL, backend.info.URL)
+	assert.Implements(t, (*query.TextEngine)(nil), backend.engine,
 		"TUI backend should expose daemon-backed text queries")
-	assert.Implements((*peoplebrowser.Backend)(nil), daemonclient.NewPeopleBrowser(backend.engine),
+	assert.Implements(t, (*peoplebrowser.Backend)(nil), daemonclient.NewPeopleBrowser(backend.engine),
 		"TUI backend should expose the daemon-backed People wrapper")
-	assert.NotNil(backend.settings, "TUI backend should expose daemon-backed settings")
-	assert.Equal("remote@example.com", accounts[0].Identifier)
-	assert.Equal("gmail", accounts[0].SourceType)
-	assert.Equal(int32(1), requests.Load())
+	assert.NotNil(t, backend.settings, "TUI backend should expose daemon-backed settings")
+	assert.Equal(t, "remote@example.com", accounts[0].Identifier)
+	assert.Equal(t, "gmail", accounts[0].SourceType)
+	assert.Equal(t, int32(1), requests.Load())
 
 	synctest.Test(t, func(t *testing.T) {
+		assert := assert.New(t)
+		require := require.New(t)
 		previous := http.DefaultTransport
 		defer func() { http.DefaultTransport = previous }()
 		http.DefaultTransport = testTransport(func(req *http.Request) (*http.Response, error) {
@@ -86,7 +83,7 @@ func TestOpenTUIEngineUsesConfiguredRemoteHTTP(t *testing.T) {
 		start := time.Now()
 		err = backend.client.SaveManifest(deletion.NewManifest("synthetic", []string{"gid1"}))
 		var busy *daemonclient.OperationInProgressError
-		assert.ErrorAs(err, &busy)
+		require.ErrorAs(err, &busy)
 		assert.Equal(time.Minute, time.Since(start), "manifest save should wait at most a minute")
 	})
 }
