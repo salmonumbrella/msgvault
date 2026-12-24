@@ -64,6 +64,18 @@ func TestImportReactions(t *testing.T) {
 	require.Len(t, observations, 1)
 	require.NotNil(t, observations[0].SourceID)
 	assert.Equal(t, source.ID, *observations[0].SourceID)
+
+	t.Run("retry restores reactor observation", func(t *testing.T) {
+		// Simulate an import interrupted after saving the reaction.
+		_, err := st.DB().ExecContext(ctx, st.Rebind("DELETE FROM participant_contact_observations WHERE participant_id = ?"), guest)
+		require.NoError(t, err)
+		_, err = importer.ImportPath(ctx, dir)
+		require.NoError(t, err)
+		restored, err := st.ListParticipantObservationsContext(ctx, guest, true)
+		require.NoError(t, err)
+		require.Len(t, restored, 1)
+		assert.Equal(t, observations[0].SourceID, restored[0].SourceID)
+	})
 }
 
 func TestParseReactions(t *testing.T) {
