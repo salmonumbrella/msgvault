@@ -2,14 +2,18 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -384,4 +388,62 @@ func TestRunSavedViewFilesDeclaresSemanticDeletionScope(t *testing.T) {
 	assertions.Equal(string(savedview.ResultFiles), page.ResultKind)
 	assertions.Equal("active", page.SearchDeletionScope)
 	assertions.NotEmpty(page.CandidateSnapshotID)
+}
+
+func TestRunSavedViewsAfterSourceMerge(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	require := require.New(t)
+	path := filepath.Join(t.TempDir(), "archive.db")
+	st := testutil.NewSQLiteTestStoreAt(t, path)
+	from, err := st.GetOrCreateSource("gmail", "history@example.test")
+	require.NoError(err)
+	into, err := st.GetOrCreateSource("gmail", "live@example.test")
+	require.NoError(err)
+	for _, address := range []string{"live@example.test", "a@example.test", "b@example.test"} {
+		require.NoError(st.AddAccountIdentity(into.ID, address, "manual"))
+	}
+
+	// Two confirmed original recipients leave the destination message ambiguous.
+	var ids []int64
+	for _, mail := range []struct {
+		sourceID int64
+		key, raw string
+	}{
+		{from.ID, "moved", "X-Delivered-To: live@example.test\r\n\r\nbody"},
+		{into.ID, "conflict", "X-Original-To: a@example.test, b@example.test\r\n\r\nbody"},
+	} {
+		conv, err := st.EnsureConversation(ctx, mail.sourceID, mail.key, mail.key)
+		require.NoError(err)
+		id, err := st.PersistMessageContext(ctx, &store.MessagePersistData{
+			Message: &store.Message{
+				SourceID: mail.sourceID, ConversationID: conv, SourceMessageID: mail.key, MessageType: "email",
+				SentAt: sql.NullTime{Time: time.Unix(1700000000, 0).UTC(), Valid: true},
+			},
+			RawMIME: []byte(mail.raw),
+		})
+		require.NoError(err)
+		ids = append(ids, id)
+	}
+	source := createRunTestView(t, st, "History", fmt.Sprintf(`{"filters":[{"field":"source","operator":"in","values":["%d"]}]}`, from.ID))
+	unattributed := createRunTestView(t, st, "Unattributed", fmt.Sprintf(`{"filters":[{"field":"account","operator":"eq","values":["%s"]}]}`, store.VirtualUnattributedKey(from.ID)))
+	_, err = st.MergeSourcesContext(ctx, store.MergeSourcesRequest{FromSourceID: from.ID, IntoSourceID: into.ID})
+	require.NoError(err)
+
+	engine := query.NewLiveExploreEngine(st.DB(), path)
+	t.Cleanup(func() { require.NoError(engine.Close()) })
+	srv := NewServerWithOptions(ServerOptions{
+		Config: &config.Config{}, Store: st, SavedViewStore: st, Engine: engine, Logger: testLogger(),
+	})
+	t.Cleanup(func() { require.NoError(srv.Shutdown(context.WithoutCancel(ctx))) })
+	for view, want := range map[*store.SavedView][]int64{source: ids, unattributed: ids[1:]} {
+		response, page := runSavedView(t, srv, view.ID, `{}`)
+		require.Equal(http.StatusOK, response.Code, response.Body.String())
+		var got []int64
+		for _, row := range page.Rows {
+			require.NotNil(row.AnchorMessageID)
+			got = append(got, *row.AnchorMessageID)
+		}
+		assert.ElementsMatch(t, want, got, view.Name)
+	}
 }
