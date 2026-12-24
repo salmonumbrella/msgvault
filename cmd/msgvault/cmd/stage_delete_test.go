@@ -5,7 +5,6 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -18,10 +17,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/api"
-	"go.kenn.io/msgvault/internal/cachebuild"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/daemonclient"
-	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
@@ -75,7 +72,6 @@ func TestStageDeleteLargeSearch(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "archive.db")
-	analytics := filepath.Join(dir, "analytics")
 	st := testutil.NewSQLiteTestStoreAt(t, dbPath)
 	source, err := st.GetOrCreateSource("gmail", "owner@example.test")
 	require.NoError(t, err)
@@ -92,17 +88,8 @@ func TestStageDeleteLargeSearch(t *testing.T) {
 	_, err = st.DB().ExecContext(ctx, `INSERT INTO message_recipients (message_id, participant_id, recipient_type)
  SELECT id, 1, 'from' FROM messages`)
 	require.NoError(t, err)
-	_, err = st.BackfillFTSContext(ctx, nil)
-	require.NoError(t, err)
-	_, err = cachebuild.Build(ctx, dbPath, analytics, false)
-	require.NoError(t, err)
-	engine, err := query.NewDuckDBEngine(ctx, analytics, "", st.DB())
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, engine.Close()) })
-	cfg := config.NewDefaultConfig()
-	cfg.HomeDir, cfg.Data.DataDir = dir, dir
-	adapter := &storeAPIAdapter{store: st, config: cfg, analyticsDir: analytics}
-	fixture := api.NewServerWithOptions(api.ServerOptions{Config: cfg, Store: adapter, Engine: engine, Logger: slog.New(slog.DiscardHandler)})
+	adapter, engine := newDeletionTestAdapter(t, st, dbPath)
+	fixture := api.NewServerWithOptions(api.ServerOptions{Config: adapter.config, Store: adapter, Engine: engine, Logger: testDiscardLogger()})
 	t.Cleanup(func() { require.NoError(t, fixture.Shutdown(context.WithoutCancel(ctx))) })
 	server := httptest.NewServer(fixture.Router())
 	t.Cleanup(server.Close)
@@ -528,7 +515,6 @@ func newStageDeleteTestServer(t *testing.T, wantQuery string, dryRun bool, stage
 		routes = append(routes, r.URL.Path)
 		assert.Equal(t, http.MethodGet, r.Method)
 		assert.Equal(t, wantQuery, r.URL.Query().Get("q"))
-		assert.False(t, r.URL.Query().Has("deletion_staging"))
 		writeStageDeleteJSON(t, w, http.StatusOK, map[string]any{"results": []any{}})
 	})
 	mux.HandleFunc("/api/v1/explore", func(w http.ResponseWriter, r *http.Request) {

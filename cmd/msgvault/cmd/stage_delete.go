@@ -117,15 +117,11 @@ func runStageDeleteFromQuery(cmd *cobra.Command, queryText string) error {
 		Filters:         filters,
 		SearchMode:      &searchMode,
 	}
+	body := predicate
+	body.Limit = &limit
 	exploreResp, err := daemonclient.APIResponse(store, func(client *apiclient.Client) (*generated.ExploreResp, error) {
 		return client.ExploreWithResponse(cmd.Context(), &generated.ExploreRequestOptions{
-			Body: &generated.ExploreBody{
-				DeletionStaging: predicate.DeletionStaging,
-				Filters:         predicate.Filters,
-				Query:           predicate.Query,
-				SearchMode:      predicate.SearchMode,
-				Limit:           &limit,
-			},
+			Body: &body,
 		})
 	})
 	if err != nil {
