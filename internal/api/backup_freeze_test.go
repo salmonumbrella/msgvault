@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/msgvault/internal/apiprotocol"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/query"
+	"go.kenn.io/msgvault/internal/testutil"
 )
 
 // newBackupFreezeTestServer returns a server wired with a real serial
@@ -1126,7 +1127,8 @@ func TestBackupFreezeCheckpointsRealSQLiteWALWhenAPIReadBlocksCheckpoint(t *test
 func TestBackupFreezeAgentTokens(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		srv, _, st := agentTokenGateServer(t)
+		st := testutil.NewTestStore(t)
+		srv, _ := agentTokenGateServer(t, st)
 		saved := issueGateToken(t, srv, true)
 		resume, err := srv.backupReads.pause(t.Context(), backupFreezeReadGraceTimeout, srv.clockNow, srv.logger)
 		require.NoError(t, err)

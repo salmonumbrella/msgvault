@@ -27,6 +27,7 @@ const agentTokensPath = "/api/v1/agent-tokens" //nolint:gosec // endpoint path, 
 // grants from memory. Only archive writes need to wait for a backup freeze.
 type gatedAgentGrantStore struct {
 	agentgrant.Store
+
 	server *Server
 }
 

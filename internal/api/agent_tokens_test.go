@@ -424,19 +424,20 @@ func TestAgentTokenSecretNotInListResponse(t *testing.T) {
 	assert.NotContains(w2.Body.String(), issueResp.Secret, "secret must not appear in list response")
 }
 
-func agentTokenGateServer(t *testing.T) (*Server, *SerialOperationGate, *store.Store) {
+func agentTokenGateServer(t *testing.T, st agentgrant.Store) (*Server, *SerialOperationGate) {
+	t.Helper()
 	gate := NewSerialOperationGate()
-	st := testutil.NewTestStore(t)
 	srv := NewServerWithOptions(ServerOptions{
 		Config:          &config.Config{Server: config.ServerConfig{APIKey: agentTokenTestAPIKey, AgentAccess: true}},
 		Store:           &stubSourceStore{src: &store.Source{ID: 1, SourceType: "imap", Identifier: "alice@example.com"}},
 		AgentGrantStore: st, Logger: testLogger(), Scheduler: newMockScheduler(), OperationGate: gate,
 	})
 	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
-	return srv, gate, st
+	return srv, gate
 }
 
 func gateTokenRequest(t *testing.T, srv *Server, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
 	req := httptest.NewRequestWithContext(t.Context(), method, agentTokensPath+path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Api-Key", agentTokenTestAPIKey)
@@ -461,7 +462,7 @@ func issueGateToken(t *testing.T, srv *Server, persist bool) agentTokenIssueResp
 // A leaked token must remain revocable during a long sync or import.
 func TestAgentTokenRoutesAvailableDuringSync(t *testing.T) {
 	t.Parallel()
-	srv, gate, _ := agentTokenGateServer(t)
+	srv, gate := agentTokenGateServer(t, testutil.NewTestStore(t))
 	release, ok := gate.BeginLabeledWorkContext(t.Context(), "msgvault sync alice@example.com")
 	require.True(t, ok)
 	defer release()
@@ -823,51 +824,32 @@ func (s *retryGrantStore) DeleteAgentGrant(ctx context.Context, id string) error
 func TestAgentTokenPersistence(t *testing.T) {
 	t.Parallel()
 	st := &retryGrantStore{Store: testutil.NewTestStore(t)}
-	start := func() *Server {
-		srv := NewServerWithOptions(ServerOptions{
-			Config:          &config.Config{Server: config.ServerConfig{APIKey: agentTokenTestAPIKey, AgentAccess: true}},
-			Store:           &stubSourceStore{src: &store.Source{ID: 1, SourceType: "imap", Identifier: "alice@example.com"}},
-			AgentGrantStore: st, Logger: testLogger(), Scheduler: newMockScheduler(),
-		})
-		t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
-		return srv
-	}
-	srv := start()
-	ctx := t.Context()
-	request := func(method, path, body string, status int) *httptest.ResponseRecorder {
-		t.Helper()
-		req := httptest.NewRequestWithContext(ctx, method, agentTokensPath+path, strings.NewReader(body))
-		req.Header.Set("X-Api-Key", agentTokenTestAPIKey)
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		srv.Router().ServeHTTP(w, req)
-		require.Equal(t, status, w.Code, w.Body.String())
-		return w
-	}
-	const reader = `{"label":"reader","permissions":["message.read"],"source_ids":[1],"incoming_senders":{"1":["codes@example.test"]}`
-	issue := func(extra string) agentTokenIssueResponse {
-		w := request(http.MethodPost, "", reader+extra+"}", 201)
-		var issued agentTokenIssueResponse
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &issued))
-		return issued
-	}
-	invalid := request(http.MethodPost, "", reader+`,"persist":null}`, http.StatusBadRequest)
+	srv, _ := agentTokenGateServer(t, st)
+	invalid := gateTokenRequest(t, srv, http.MethodPost, "", strings.Replace(gateTokenBody(true), "true", "null", 1))
+	require.Equal(t, http.StatusBadRequest, invalid.Code)
 	assert.Contains(t, invalid.Body.String(), "persist must be a boolean")
 
-	temp := issue("")
-	saved := issue(`,"persist":true`)
+	temp := issueGateToken(t, srv, false)
+	saved := issueGateToken(t, srv, true)
+	revoked := issueGateToken(t, srv, true)
 	assert.True(t, saved.Persisted)
 	assert.False(t, temp.Persisted)
-	srv = start()
-	_, ok := srv.agentGrants.Lookup(temp.Secret)
-	assert.False(t, ok)
-	_, ok = srv.agentGrants.Lookup(saved.Secret)
-	require.True(t, ok)
 	st.failDelete = true
-	request(http.MethodDelete, "/"+saved.ID, "", 500)
+	w := gateTokenRequest(t, srv, http.MethodDelete, "/"+revoked.ID, "")
+	require.Equal(t, http.StatusInternalServerError, w.Code)
 	st.failDelete = false
-	request(http.MethodDelete, "/"+saved.ID, "", 204)
-	srv = start()
-	_, ok = srv.agentGrants.Lookup(saved.Secret)
-	assert.False(t, ok)
+	w = gateTokenRequest(t, srv, http.MethodDelete, "/"+revoked.ID, "")
+	require.Equal(t, http.StatusNoContent, w.Code)
+
+	restarted, _ := agentTokenGateServer(t, st)
+	health := func(secret string) int {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/health", nil)
+		req.Header.Set(apiprotocol.AgentTokenHeader, secret)
+		w := httptest.NewRecorder()
+		restarted.Router().ServeHTTP(w, req)
+		return w.Code
+	}
+	assert.Equal(t, http.StatusOK, health(saved.Secret))
+	assert.Equal(t, http.StatusUnauthorized, health(revoked.Secret))
+	assert.Equal(t, http.StatusUnauthorized, health(temp.Secret))
 }
