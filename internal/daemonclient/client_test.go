@@ -1010,32 +1010,37 @@ func TestAttributeWriteErrorResponseIsBounded(t *testing.T) {
 	require.ErrorContains(t, err, "error response exceeds 1024 KiB")
 }
 
+func busyCollectionClient(t *testing.T, limit time.Duration) (*Client, *atomic.Int64) {
+	t.Helper()
+	available := time.Now().Add(75 * time.Second)
+	var hits atomic.Int64
+	client, err := New(Config{
+		URL:           "http://127.0.0.1:8080",
+		APIKey:        "key",
+		AllowInsecure: true,
+		Context:       t.Context(),
+		BusyWaitLimit: limit,
+		HTTPClient: &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+			hits.Add(1)
+			status, body := http.StatusOK, `{}`
+			if time.Now().Before(available) {
+				status, body = http.StatusServiceUnavailable, `{"error":"operation_in_progress","message":"msgvault activity has been running for 9m26s"}`
+			}
+			return &http.Response{
+				StatusCode: status,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+			}, nil
+		})},
+	})
+	require.NoError(t, err)
+	return client, &hits
+}
+
 func TestGeneratedNonStreamingBusyRetryWaitsPastMinuteByDefault(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		available := time.Now().Add(75 * time.Second)
-		httpClient := &http.Client{
-			Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
-				status, body := http.StatusOK, `{}`
-				if time.Now().Before(available) {
-					status, body = http.StatusServiceUnavailable, `{"error":"operation_in_progress","message":"import running"}`
-				}
-				return &http.Response{
-					StatusCode: status,
-					Header:     http.Header{"Content-Type": []string{"application/json"}},
-					Body:       io.NopCloser(strings.NewReader(body)),
-				}, nil
-			}),
-		}
-		c, err := New(Config{
-			URL:           "http://127.0.0.1:8080",
-			APIKey:        "key",
-			AllowInsecure: true,
-			HTTPClient:    httpClient,
-			Context:       t.Context(),
-		})
-		require.NoError(t, err)
-
-		_, err = c.GetStats()
+		c, _ := busyCollectionClient(t, 0)
+		_, err := c.CreateCLICollection(t.Context(), CLICollectionCreateRequest{Name: "work"})
 		require.NoError(t, err)
 	})
 }
@@ -1044,32 +1049,11 @@ func TestGeneratedNonStreamingBusyRetryHonorsCeiling(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		require := require.New(t)
 		assert := assert.New(t)
-
-		var hits atomic.Int64
-		httpClient := &http.Client{
-			Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
-				hits.Add(1)
-				return &http.Response{
-					StatusCode: http.StatusServiceUnavailable,
-					Header:     http.Header{"Content-Type": []string{"application/json"}},
-					Body:       io.NopCloser(strings.NewReader(`{"error":"operation_in_progress","message":"msgvault activity has been running for 9m26s"}`)),
-				}, nil
-			}),
-		}
-
-		c, err := New(Config{
-			URL:           "http://127.0.0.1:8080",
-			APIKey:        "key",
-			AllowInsecure: true,
-			HTTPClient:    httpClient,
-			BusyWaitLimit: 5 * time.Second,
-		})
-		require.NoError(err)
-
+		c, hits := busyCollectionClient(t, 5*time.Second)
 		var notified []string
 		c.SetBusyNotifier(func(message string) { notified = append(notified, message) })
 
-		_, err = c.GetStats()
+		_, err := c.CreateCLICollection(t.Context(), CLICollectionCreateRequest{Name: "work"})
 		require.Error(err)
 		busy, ok := errors.AsType[*OperationInProgressError](err)
 		require.True(ok, "expected OperationInProgressError, got %T: %v", err, err)

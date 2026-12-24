@@ -187,6 +187,7 @@ func reportTUISession(ctx context.Context, cfg *config.Config, info HTTPStoreInf
 			return
 		}
 		defer func() { _ = client.Close() }()
+		client.SetBusyNotifier(nil)
 		_ = gate.report(ctx, client, telemetry.EventSessionEnded, "duration_bucket", telemetry.DurationBucket(duration))
 	})
 }
@@ -356,6 +357,8 @@ func openTUIBackendWithLocal(ctx context.Context, forceLocal bool) (*tuiBackend,
 	if err != nil {
 		return nil, err
 	}
+	// Saving a deletion manifest blocks the TUI update loop.
+	st.SetBusyWaitLimit(time.Minute)
 	engine := daemonclient.NewEngineAdapter(st)
 	return &tuiBackend{
 		engine:   engine,

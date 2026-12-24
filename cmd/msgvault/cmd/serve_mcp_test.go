@@ -114,6 +114,42 @@ func TestNativeMCPBridge(t *testing.T) {
 			})
 		})
 	}
+	t.Run("busy write returns after one gate wait", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			require := require.New(t)
+			cfg := lifecycleTestConfig(t.TempDir())
+			cfg.Server.APIKey = "owner"
+			const gateWait = 5 * time.Second
+			t.Cleanup(api.SetOperationGateWaitLimitForTest(gateWait))
+			gate := &api.SerialOperationGate{}
+			server := api.NewServerWithOptions(api.ServerOptions{
+				Config: cfg, OperationGate: gate,
+				Store:  &storeAPIAdapter{store: testutil.NewTestStore(t), config: cfg},
+				Logger: slog.New(slog.DiscardHandler),
+				Engine: &querytest.MockEngine{GetDeletionTargetsByFilterFunc: func(context.Context, query.MessageFilter) ([]query.DeletionTarget, error) {
+					return []query.DeletionTarget{{MessageID: 1, SourceID: 1, SourceType: "gmail", SourceIdentifier: "me@example.com", SourceMessageID: "abc1"}}, nil
+				}},
+			})
+			defer func() { require.NoError(server.Shutdown(t.Context())) }()
+			cmd := &cobra.Command{Use: "serve"}
+			addServeConfigFlags(cmd)
+			require.NoError(cmd.Flags().Set("mcp-allow-writes", "true"))
+			require.NoError(installServeMCP(t.Context(), cmd, server, &invocation{cfg: cfg}))
+			release, ok := gate.BeginLabeledWorkContext(t.Context(), "msgvault import-mbox")
+			require.True(ok)
+			time.AfterFunc(time.Minute, release)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp/writes", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"stage_deletion","arguments":{"from":"sender@example.com"}}}`))
+			req.Header.Set("Authorization", "Bearer owner")
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			req.Header.Set("Mcp-Protocol-Version", "2025-11-25")
+			rec := httptest.NewRecorder()
+			start := time.Now()
+			server.Router().ServeHTTP(rec, req)
+			require.Contains(rec.Body.String(), `"error"`)
+			require.Equal(gateWait, time.Since(start))
+		})
+	})
 	t.Run("canceled read drains before shutdown", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			assert := assert.New(t)

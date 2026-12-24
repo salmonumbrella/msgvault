@@ -164,7 +164,6 @@ func openAgentDelegatedStore(ctx context.Context, state *invocation) (*daemoncli
 	if err != nil {
 		return nil, HTTPStoreInfo{}, err
 	}
-	st.SetBusyNotifier(reportDaemonBusyWait)
 	if err := verifyRemoteAPISchemaVersion(ctx, st); err != nil {
 		_ = st.Close()
 		if apiErr, ok := errors.AsType[*daemonclient.APIError](err); ok && apiErr.Status == http.StatusUnauthorized {
@@ -234,17 +233,12 @@ func OpenHTTPStore(ctx context.Context) (*daemonclient.Client, HTTPStoreInfo, er
 
 // newLocalDaemonClient connects to the local daemon described by rt.
 func newLocalDaemonClient(ctx context.Context, cfg *config.Config, rt *DaemonRuntime) (*daemonclient.Client, error) {
-	st, err := newDaemonCLIClient(ctx, daemonclient.Config{
+	return newDaemonCLIClient(ctx, daemonclient.Config{
 		URL:              urlFromDaemonRuntime(rt),
 		APIKey:           cfg.Server.AuthenticationKey(),
 		LocalDaemonToken: rt.Record.Metadata[runtimeShutdownToken],
 		AllowInsecure:    true,
 	})
-	if err != nil {
-		return nil, err
-	}
-	st.SetBusyNotifier(reportDaemonBusyWait)
-	return st, nil
 }
 
 func openHTTPStoreWithStartupCacheIntent(
@@ -305,7 +299,12 @@ func reportDaemonBusyWait(message string) {
 func newDaemonCLIClient(ctx context.Context, clientConfig daemonclient.Config) (*daemonclient.Client, error) {
 	clientConfig.Context = ctx
 	clientConfig.RequestMode = daemonclient.RequestModeCLI
-	return daemonclient.New(clientConfig)
+	client, err := daemonclient.New(clientConfig)
+	if err != nil {
+		return nil, err
+	}
+	client.SetBusyNotifier(reportDaemonBusyWait)
+	return client, nil
 }
 
 func openRemoteStore(ctx context.Context, state *invocation) (*daemonclient.Client, error) {
@@ -334,7 +333,6 @@ func openRemoteStore(ctx context.Context, state *invocation) (*daemonclient.Clie
 	if err != nil {
 		return nil, err
 	}
-	st.SetBusyNotifier(reportDaemonBusyWait)
 	if err := verifyRemoteAPISchemaVersion(ctx, st); err != nil {
 		_ = st.Close()
 		return nil, err

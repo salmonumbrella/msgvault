@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -22,6 +23,7 @@ import (
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/daemonclient"
+	"go.kenn.io/msgvault/internal/deletion"
 	"go.kenn.io/msgvault/internal/peoplebrowser"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/tui"
@@ -61,6 +63,32 @@ func TestOpenTUIEngineUsesConfiguredRemoteHTTP(t *testing.T) {
 	assert.Equal("remote@example.com", accounts[0].Identifier)
 	assert.Equal("gmail", accounts[0].SourceType)
 	assert.Equal(int32(1), requests.Load())
+
+	synctest.Test(t, func(t *testing.T) {
+		previous := http.DefaultTransport
+		defer func() { http.DefaultTransport = previous }()
+		http.DefaultTransport = testTransport(func(req *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			if req.Method == http.MethodPost {
+				rec.Header().Set("Content-Type", "application/json")
+				rec.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = rec.WriteString(`{"error":"operation_in_progress","message":"import running"}`)
+			} else {
+				srv.Config.Handler.ServeHTTP(rec, req)
+			}
+			return rec.Result(), nil
+		})
+		ctx, cancel := context.WithTimeout(withTUIConfig(t, cfg), 2*time.Minute)
+		defer cancel()
+		backend, err := openTUIBackend(ctx)
+		require.NoError(err)
+		defer backend.cleanup()
+		start := time.Now()
+		err = backend.client.SaveManifest(deletion.NewManifest("synthetic", []string{"gid1"}))
+		var busy *daemonclient.OperationInProgressError
+		assert.ErrorAs(err, &busy)
+		assert.Equal(time.Minute, time.Since(start), "manifest save should wait at most a minute")
+	})
 }
 
 func TestOpenTUIEngineLocalFlagUsesLocalDaemonHTTP(t *testing.T) {
