@@ -15,6 +15,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // RebindPostgreSQL converts `?` placeholders in query to PostgreSQL
@@ -48,16 +50,22 @@ func CanonicalFTSText(s string) string {
 
 // PostgreSQLSearchPredicate narrows unordered candidates to ordered phrases.
 func PostgreSQLSearchPredicate(arg string, terms []string) string {
-	clauses := []string{"m.search_fts @@ to_tsquery('simple', " + arg + ")"}
+	var pred strings.Builder
+	pred.WriteString("m.search_fts @@ to_tsquery('simple', " + arg + ")")
 	for _, term := range terms {
-		if len(EscapeTSQueryTerm(term)) < 2 {
-			continue
-		}
-		phrase := TSQuery([]string{term}, "", " <-> ")
-		canonical := CanonicalFTSText(term)
-		clauses = append(clauses, "((m.search_fts_fields IS NULL AND m.search_fts @@ to_tsquery('simple', '"+phrase+"')) OR (m.search_fts_fields IS NOT NULL AND EXISTS (SELECT 1 FROM unnest(m.search_fts_fields) AS f(value) WHERE strpos(' ' || f.value, ' "+canonical+"') > 0)))")
+		pred.WriteString(postgresPhraseClause(EscapeTSQueryTerm(strings.ToLower(term))))
 	}
-	return strings.Join(clauses, " AND ")
+	return pred.String()
+}
+
+// postgresPhraseClause checks token order in the stored fields when vector positions saturate.
+func postgresPhraseClause(parts []string) string {
+	if len(parts) < 2 {
+		return ""
+	}
+	phrase := "(" + strings.Join(parts, " <-> ") + ":*)"
+	canonical := strings.Join(parts, " ")
+	return " AND ((m.search_fts_fields IS NULL AND m.search_fts @@ to_tsquery('simple', '" + phrase + "')) OR (m.search_fts_fields IS NOT NULL AND EXISTS (SELECT 1 FROM unnest(m.search_fts_fields) AS f(value) WHERE strpos(' ' || f.value, ' " + canonical + "') > 0)))"
 }
 
 // PostgreSQLBodyPredicate confirms every term against the body field.
@@ -145,7 +153,7 @@ func SQLiteFTSExcludeExpr(terms []string) string {
 	return strings.Join(quoted, " OR ")
 }
 
-// PostgreSQLSearchExcludeClauses returns one NULL-safe NOT predicate per
+// PostgreSQLSearchExcludeClauses returns NULL-safe NOT predicates for each
 // usable excluded term so a message matching any excluded term is dropped.
 // Tokenless terms match nothing and are omitted.
 func PostgreSQLSearchExcludeClauses(terms []string, bodyOnly bool, bind func(any) string) []string {
@@ -155,20 +163,66 @@ func PostgreSQLSearchExcludeClauses(terms []string, bodyOnly bool, bind func(any
 		if arg == "" {
 			continue
 		}
-		placeholder := bind(arg)
-		var pred string
+		predicate := PostgreSQLSearchPredicate
 		if bodyOnly {
-			pred = PostgreSQLBodyPredicate(placeholder, []string{term})
-		} else {
-			pred = PostgreSQLSearchPredicate(placeholder, []string{term})
+			predicate = PostgreSQLBodyPredicate
 		}
+		pred := predicate(bind(arg), []string{term})
 		clauses = append(clauses, "NOT COALESCE("+pred+", FALSE)")
+		// Older entries kept accented letters and split words at combining marks.
+		old := strings.FieldsFunc(strings.ToLower(term), func(r rune) bool { return !ftsTokenRune(r) })
+		if raw := strings.Join(old, " "); !bodyOnly && raw != CanonicalFTSText(term) {
+			pred = "m.search_fts @@ to_tsquery('simple', " + bind(strings.Join(old, " & ")+":*") + ")"
+			pred += postgresPhraseClause(old)
+			clauses = append(clauses, "NOT COALESCE("+pred+", FALSE)")
+		}
 	}
 	return clauses
 }
 
+// ftsDiacritics mirrors the masks in SQLite's sqlite3Fts5UnicodeIsdiacritic.
+var ftsDiacritics = &unicode.RangeTable{R16: []unicode.Range16{
+	{0x0300, 0x0304, 1},
+	{0x0306, 0x030C, 1},
+	{0x030F, 0x030F, 1},
+	{0x0311, 0x0311, 1},
+	{0x031B, 0x031B, 1},
+	{0x0323, 0x0328, 1},
+	{0x032D, 0x032E, 1},
+	{0x0330, 0x0331, 1},
+}}
+
+// nextFTSRune returns the search rune and its width in the original text.
+// Keep precomposed letters with multiple accents and leave non-Latin letters
+// alone. Unlike SQLite unicode61, fold single accents even on bases such as
+// ø (ǿ becomes ø). Consume combining accents with their Latin base so excerpt
+// spans include the original marks.
+func nextFTSRune(s string) (rune, int) {
+	r, size := utf8.DecodeRuneInString(s)
+	if r < utf8.RuneSelf && (size == len(s) || s[size] < utf8.RuneSelf) {
+		return r, size
+	}
+	if !unicode.Is(unicode.Latin, r) {
+		return r, size
+	}
+	if r >= utf8.RuneSelf {
+		d := norm.NFD.PropertiesString(s).Decomposition()
+		if utf8.RuneCount(d) == 2 {
+			r, _ = utf8.DecodeRune(d)
+		}
+	}
+	for size < len(s) {
+		mark, width := utf8.DecodeRuneInString(s[size:])
+		if !unicode.Is(ftsDiacritics, mark) {
+			break
+		}
+		size += width
+	}
+	return r, size
+}
+
 // EscapeTSQueryTerm tokenizes a single user-supplied search term into
-// PostgreSQL `to_tsquery`-safe lexemes. The input is split on every
+// PostgreSQL `to_tsquery`-safe lexemes. After folding Latin accents, split on every
 // rune that isn't a Unicode letter or digit, so inputs that previously
 // produced invalid tsquery fragments — `---` (parse error), `foo-bar`
 // (the `-` is the NOT operator), `user@example.com`, `a.b.c` — now
@@ -187,7 +241,9 @@ func EscapeTSQueryTerm(s string) []string {
 			cur.Reset()
 		}
 	}
-	for _, r := range s {
+	for len(s) > 0 {
+		r, size := nextFTSRune(s)
+		s = s[size:]
 		if ftsTokenRune(r) {
 			cur.WriteRune(r)
 		} else {
@@ -203,9 +259,9 @@ func FoldFTSText(s string) (string, []int) {
 	var b strings.Builder
 	b.Grow(len(s))
 	offsets := make([]int, 1, len(s)+1)
-	for i, r := range s {
-		end := i + utf8.RuneLen(r)
-		length := end - i
+	for i := 0; i < len(s); {
+		r, length := nextFTSRune(s[i:])
+		end := i + length
 		if ftsTokenRune(r) {
 			length, _ = b.WriteRune(unicode.ToLower(r))
 		} else {
@@ -220,6 +276,7 @@ func FoldFTSText(s string) (string, []int) {
 				offsets = append(offsets, i)
 			}
 		}
+		i = end
 	}
 	return b.String(), offsets
 }

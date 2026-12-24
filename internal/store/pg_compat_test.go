@@ -189,8 +189,8 @@ func TestPostgresFTSSaturatedPhrases(t *testing.T) {
 		assert.Contains(ids, id)
 	}
 	unicodeID := f.NewMessage().WithSourceMessageID("unicode-saturated").Create(t, f.Store)
-	require.NoError(f.Store.UpsertFTS(unicodeID, "", strings.Repeat("filler ", 17000)+"CAFÉ@東京.example e\u0301xample", "", "", ""))
-	for _, term := range []string{"café@東京.exam", "e@xam"} {
+	require.NoError(f.Store.UpsertFTS(unicodeID, "", strings.Repeat("filler ", 17000)+"CAFÉ@東京.example", "", "", ""))
+	for _, term := range []string{"café@東京.exam", "cafe@東京.exam"} {
 		ids, _, err := f.Store.SearchMessageIDsQueryContext(t.Context(), &search.Query{TextTerms: []string{term}}, 10)
 		require.NoError(err)
 		assert.Contains(ids, unicodeID)

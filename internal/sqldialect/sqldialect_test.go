@@ -33,7 +33,12 @@ func TestEscapeTSQueryTerm(t *testing.T) {
 		want []string
 	}{
 		{"plain", "invoice", []string{"invoice"}},
-		{"unicode_kept", "café", []string{"café"}},
+		{"latin_accents", "café", []string{"cafe"}},
+		{"non_ascii_latin_base", "ǿ", []string{"ø"}},
+		{"combining_accent", "cafe\u0301teria", []string{"cafeteria"}},
+		{"combining_overline", "x\u0305value", []string{"x", "value"}},
+		{"preserve_non_latin", "й ά 東京", []string{"й", "ά", "東京"}},
+		{"multiple_accents", "ộ", []string{"ộ"}},
 		{"strip_meta_inline", "in&voice|!", []string{"in", "voice"}},
 		{"whitespace_splits", "hello world", []string{"hello", "world"}},
 		{"all_meta_empty", "&|!():*\\'<>#$=", nil},
@@ -57,6 +62,13 @@ func TestEscapeTSQueryTerm(t *testing.T) {
 			assert.Equal(t, tc.want, EscapeTSQueryTerm(tc.in), "EscapeTSQueryTerm(%q)", tc.in)
 		})
 	}
+}
+
+func TestFoldFTSTextAccentOffsets(t *testing.T) {
+	const original = "Été: re\u0301sume\u0301!"
+	folded, offsets := FoldFTSText(original)
+	assert.Equal(t, "ete  resume ", folded)
+	assert.Equal(t, []int{0, 2, 3, 5, 6, 7, 8, 11, 12, 13, 14, 17, 18}, offsets)
 }
 
 func TestSQLiteFTSExpr(t *testing.T) {

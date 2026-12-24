@@ -136,20 +136,19 @@ func TestPostgreSQLDialect_FTSVectorWeights(t *testing.T) {
 	assert.Contains(vector, "), 'D')", "body weight")
 }
 
-func TestPostgreSQLDialect_FTSNeedsBackfillSQLUsesLiteralVersion(t *testing.T) {
-	sql := postgresFTSNeedsBackfillSQL()
-	assert.Contains(t, sql, "indexing_version IS DISTINCT FROM 3")
-	assert.NotContains(t, sql, "$1", "partial-index predicate must remain plan-time provable")
-}
-
 func TestPostgreSQLDialect_EnsureFTSIndexUsesVersionedStalePredicate(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 	d := &PostgreSQLDialect{}
 	q := &recordingFTSQuerier{}
 	require.NoError(d.EnsureFTSIndex(q), "EnsureFTSIndex")
-	assert.Contains(q.all[1], "idx_messages_search_fts_stale_v3")
-	assert.Contains(q.all[1], "indexing_version IS DISTINCT FROM 3")
+	assert.Contains(q.all[1], "idx_messages_search_fts_stale_v4")
+	const predicate = "indexing_version IS DISTINCT FROM 4"
+	assert.Contains(q.all[1], predicate)
+
+	sql := postgresFTSNeedsBackfillSQL()
+	assert.Contains(sql, predicate)
+	assert.NotContains(sql, "$1", "partial-index predicate must remain plan-time provable")
 }
 
 func TestPostgreSQLDialect_InsertOrIgnorePrefix(t *testing.T) {

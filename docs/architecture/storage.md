@@ -369,12 +369,15 @@ owns file obligations and settlement separately.
 
 #### What is compared in the current format?
 
-`CurrentFTSIndexingVersion` is **3** for PostgreSQL. `preparePostgresFTSDoc`
+`CurrentFTSIndexingVersion` is **4** for PostgreSQL. `preparePostgresFTSDoc`
 prepares subject, body, sender, To, Cc and saved voice transcripts separately.
 It bounds each input to 700,000 bytes without splitting a UTF-8 rune, then
 600,000 runes, normalizes Unicode letters and numbers into lowercase
-space-separated tokens, and caps bytes again. The combined vector can still
-exceed PostgreSQL's 1,048,575-byte limit.
+space-separated tokens, and caps bytes again. Like SQLite's tokenizer, it
+removes accents from Latin letters but keeps precomposed letters with several
+accents, such as `ộ`. Queries are folded the same way; exclusions also match the
+accented spelling that older entries keep until they are rebuilt. The combined
+vector can still exceed PostgreSQL's 1,048,575-byte limit.
 
 `pgFTSVectorFields` builds weighted `simple` vectors with separator lexemes
 between fields. `search_fts_fields` stores the prepared subject, sender, To, Cc,
@@ -394,7 +397,7 @@ and can create a missing one.
 
 Missing entries, different versions, mismatching documents, and SQL comparison
 errors are distinct outcomes. A document with no searchable text is also
-distinct from overflow: v3's vector builder still inserts separator lexemes
+distinct from overflow: v4's vector builder still inserts separator lexemes
 when the prepared fields contain no tokens. An empty vector records no
 durable reason explaining how it arose; do not infer its history from the
 vector alone. The terminal check tests only an empty vector and current
@@ -402,7 +405,7 @@ version, not a separately persisted overflow cause.
 
 The read-only [FTS diagnostic](../cli-reference.md#doctor-fts) compares saved
 search documents with stored message text, subjects, senders, recipient search
-fields and saved voice transcripts. It also checks the extra data PostgreSQL v3
+fields and saved voice transcripts. It also checks the extra data PostgreSQL v4
 uses for phrase searches.
 It reports missing, obsolete and differing entries, and inconclusive comparisons.
 Each message is checked at one point in time; different messages and pages can
