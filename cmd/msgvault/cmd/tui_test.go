@@ -227,7 +227,7 @@ func TestTUILaunchSettings(t *testing.T) {
 		{name: "older daemon without field keeps Texts without warning", statusCode: http.StatusOK},
 		{name: "5.97.0", statusCode: http.StatusOK, schema: "5.97.0"},
 		{name: "5.98.0", statusCode: http.StatusOK, schema: "5.98.0", wantTimeline: true},
-		{name: "health error keeps Texts without warning", statusCode: http.StatusServiceUnavailable},
+		{name: "health error disables Texts", statusCode: http.StatusServiceUnavailable, wantNoTexts: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

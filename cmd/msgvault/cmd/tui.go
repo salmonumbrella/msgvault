@@ -270,12 +270,12 @@ const (
 const timelineMinAPISchemaVersion = "5.98.0"
 
 func (b *tuiBackend) launchSettings(ctx context.Context) (notice string, texts query.TextEngine, timeline tui.TimelineBackend) {
-	texts = b.engine
 	health, err := b.client.Health(ctx)
 	if err != nil {
-		slog.Warn("Timeline capability probe failed", "error", err)
+		slog.Warn("Timeline and Texts capability probe failed", "error", err)
 		return "", texts, nil
 	}
+	texts = b.engine
 	if health.AnalyticsEngine != nil {
 		switch *health.AnalyticsEngine {
 		case api.AnalyticsModeSQLFallback:
