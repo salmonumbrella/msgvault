@@ -966,7 +966,7 @@ Export works for every email source that keeps MIME:
 | Source | What `export_eml` returns |
 |---|---|
 | Gmail, IMAP (including Outlook and Microsoft 365 over IMAP) | The exact bytes the server delivered |
-| mbox, `.eml`, `.emlx`, and Maildir imports | The exact bytes of the imported message |
+| mbox, `.eml`, `.emlx`, and Maildir imports | The exact bytes of the imported message, without any byte-order mark at the start |
 | PST imports | MIME rebuilt from Outlook data, with the original transport headers when the PST kept them; `source_type` is `pst` |
 
 Gmail threads use Gmail's `threadId`. Because IMAP and file imports have no

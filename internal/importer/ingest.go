@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -154,6 +155,8 @@ func prepareRawMessage(ctx context.Context, st *store.Store,
 	sourceMsgID, rawHash string, raw []byte, fallbackDate time.Time,
 	log *slog.Logger, threadID string, strict bool, rules []mime.RelayedSenderRule,
 ) (*mime.Message, *store.MessagePersistData, error) {
+	// Callers already hashed the original bytes, so stripping the BOM leaves message IDs unchanged.
+	raw = bytes.TrimPrefix(raw, []byte("\ufeff"))
 	parsed, parseErr := mime.ParseWithRecovery(raw, "(MIME parse error)")
 	parsed.OmitNULIdentities()
 	// Speculative Apple Mail batches leave warnings to individual ingestion.

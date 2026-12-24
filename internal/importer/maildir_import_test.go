@@ -19,7 +19,7 @@ func TestImportMaildirPreservesRawAndMergesFolders(t *testing.T) {
 	root := filepath.Join(tmp, "mail")
 	email.Maildir(t, root)
 	email.Maildir(t, filepath.Join(root, ".Archive"))
-	raw := []byte("From: alice@example.com\r\nTo: bob@example.com\r\nSubject: Maildir message\r\nMessage-ID: <one@example.com>\r\n\r\nArchive me.\r\n")
+	raw := []byte("\ufeffFrom: Alice <alice@example.com>\r\nTo: bob@example.com\r\nSubject: Maildir message\r\nMessage-ID: <one@example.com>\r\n\r\nArchive me.\r\n")
 	seenName := "one:2,S"
 	if runtime.GOOS == "windows" {
 		// Colons select alternate data streams on Windows, not regular files.
@@ -38,11 +38,7 @@ func TestImportMaildirPreservesRawAndMergesFolders(t *testing.T) {
 	require.NoError(st.DB().QueryRowContext(t.Context(), `SELECT s.source_type, mr.raw_format FROM messages m JOIN sources s ON s.id=m.source_id JOIN message_raw mr ON mr.message_id=m.id`).Scan(&sourceType, &rawFormat))
 	assert.Equal("maildir", sourceType)
 	assert.Equal("mime", rawFormat)
-	var messageID int64
-	require.NoError(st.DB().QueryRowContext(t.Context(), `SELECT id FROM messages`).Scan(&messageID))
-	storedRaw, err := st.GetMessageRaw(messageID)
-	require.NoError(err)
-	assert.Equal(raw, storedRaw)
+	checkMarkedMessage(t, st, raw)
 	rows, err := st.DB().QueryContext(t.Context(), `SELECT l.name FROM message_labels ml JOIN labels l ON l.id=ml.label_id ORDER BY l.name`)
 	require.NoError(err)
 	defer func() { require.NoError(rows.Close()) }()

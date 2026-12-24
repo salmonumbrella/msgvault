@@ -1,8 +1,11 @@
 package importer
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -731,4 +734,52 @@ func TestImportOtherPathLeavesFailure(t *testing.T) {
 			require.Zero(t, count(EMLImportOptions{}))
 		})
 	}
+}
+
+func TestImportEMLDirLeadingUTF8BOM(t *testing.T) {
+	st, tmp := openTestStore(t)
+	root := filepath.Join(tmp, "Inbox.mailbox")
+	require.NoError(t, os.MkdirAll(root, 0o700))
+	raw := []byte("\ufeffFrom: Alice <alice@example.com>\r\nSubject: One\r\n\r\nBody\r\n")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "one.eml"), raw, 0o600))
+
+	opts := EMLImportOptions{Identifier: "me@example.com", NoResume: true}
+	for _, added := range []int64{1, 0} {
+		summary, err := ImportEMLDir(t.Context(), st, root, opts)
+		require.NoError(t, err)
+		assert.Equal(t, added, summary.MessagesAdded)
+		id := checkMarkedMessage(t, st, raw)
+		assert.Equal(t, fmt.Sprintf("eml-%x", sha256.Sum256(raw)), id)
+	}
+}
+
+func TestImportEMLDirLeadingUTF8BOMRelayedSender(t *testing.T) {
+	st, tmp := openTestStore(t)
+	root := filepath.Join(tmp, "Inbox.mailbox")
+	require.NoError(t, os.MkdirAll(root, 0o700))
+	raw := []byte("\ufeffX-GitHub-Sender: alice\r\nFrom: notifications@github.com\r\nSubject: Notice\r\n\r\nBody\r\n")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "notice.eml"), raw, 0o600))
+
+	_, err := ImportEMLDir(t.Context(), st, root, EMLImportOptions{Identifier: "me@example.com"})
+	require.NoError(t, err)
+	var sender string
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), `
+		SELECT pi.identifier_value FROM messages m
+		JOIN participant_identifiers pi ON pi.participant_id = m.sender_id
+		WHERE pi.identifier_type = 'github'`).Scan(&sender))
+	assert.Equal(t, "alice", sender)
+}
+
+func checkMarkedMessage(t *testing.T, st *store.Store, raw []byte) string {
+	t.Helper()
+	var messageID int64
+	var id, sender string
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), `
+		SELECT m.id, m.source_message_id, p.display_name
+		FROM messages m JOIN participants p ON p.id = m.sender_id`).Scan(&messageID, &id, &sender))
+	assert.Equal(t, "Alice", sender)
+	storedRaw, err := st.GetMessageRaw(messageID)
+	require.NoError(t, err)
+	assert.Equal(t, bytes.TrimPrefix(raw, []byte("\ufeff")), storedRaw)
+	return id
 }
