@@ -37,6 +37,8 @@ func (s *Store) callConnectedSecondsSQL() string {
 
 const callTypes = `'` + MessageTypeSynctechCall + `','` + MessageTypeGoogleVoiceCall + `'`
 
+const timelineCallTypes = callTypes + `,'google_voice_voicemail'`
+
 // TimelineCall holds only what the archive establishes about a call.
 type TimelineCall struct {
 	Outcome          string
@@ -45,7 +47,7 @@ type TimelineCall struct {
 
 // A NULL result distinguishes other messages from calls with no stored length.
 func (s *Store) timelineCallSQL() string {
-	return "CASE WHEN m.message_type IN (" + callTypes + ") THEN " + s.callConnectedSecondsSQL() + " END"
+	return "CASE WHEN m.message_type IN (" + timelineCallTypes + ") THEN " + s.callConnectedSecondsSQL() + " END"
 }
 
 func timelineCall(seconds sql.NullInt64, snippet string) *TimelineCall {
@@ -60,9 +62,9 @@ func callOutcome(seconds int, text string) string {
 	switch {
 	case seconds > 0:
 		return "answered"
-	case strings.HasPrefix(text, "Call missed,"), strings.HasPrefix(text, "Missed call from "):
+	case strings.HasPrefix(text, "Call missed,"), strings.HasPrefix(text, "Missed call from"):
 		return "missed"
-	case strings.HasPrefix(text, "Call voicemail,"), strings.HasPrefix(text, "Call rejected,"), strings.HasPrefix(text, "Call refused,"),
+	case strings.HasPrefix(text, "Voicemail from"), strings.HasPrefix(text, "Call voicemail,"), strings.HasPrefix(text, "Call rejected,"), strings.HasPrefix(text, "Call refused,"),
 		strings.HasSuffix(text, ", 0 seconds"), strings.HasSuffix(text, "(0s)"):
 		return "unanswered"
 	default:

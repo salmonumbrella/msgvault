@@ -243,7 +243,7 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 		query := `
 			WITH eligible AS (
 				SELECT ae.source_id,
-				       CASE WHEN m.message_type IN (` + callTypes + `) THEN -ae.message_id
+				       CASE WHEN m.message_type IN (` + timelineCallTypes + `) THEN -ae.message_id
 				            ELSE COALESCE(ae.conversation_id, -ae.message_id) END AS conv_key,
 				       COALESCE(ae.conversation_id, 0) AS conv_id,
 				       ae.local_date,
@@ -354,9 +354,6 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			id := page.Bursts[i].AnchorMessageID
 			if d, ok := displays[id]; ok {
 				page.Bursts[i].Call = d.call
-				if d.call != nil {
-					page.Bursts[i].Key = fmt.Sprintf("msg:%d", id)
-				}
 				page.Bursts[i].Subject = d.subject
 				page.Bursts[i].Snippet = d.snippet
 				page.Bursts[i].HiddenText = d.hiddenText
