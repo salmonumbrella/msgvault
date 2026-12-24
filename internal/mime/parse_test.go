@@ -618,18 +618,11 @@ func TestParseDate(t *testing.T) {
 	}
 }
 
-func TestParsePlainTextSoftHyphens(t *testing.T) {
-	msg := mustParse(t, []byte("Content-Type: text/plain; charset=utf-8\r\n\r\nKranken\u00adversicherung E-Mail"))
-	assert.Equal(t, "Krankenversicherung E-Mail", msg.BodyText)
-}
-
 func TestParseHTMLBodyText(t *testing.T) {
 	for _, tc := range []struct{ html, want string }{
 		{`<p><b>Sale</b> to<i>day</i>: CPU < 5%</p><table><tr><td>Plan</td><td>Free</td></tr></table><div><a href="https://shop.example">Shop</a> <img alt="now"><script>skip()</script></div>`, "Sale today: CPU < 5%\n\nPlan\tFree\nShop (https://shop.example) now"},
 		{`<img src="cid:logo@example.com">`, ""},
 		{"<template>draft</template>", "draft"},
-		{"<p>Kranken&shy;versicherung</p>", "Krankenversicherung"},
-		{"<template>soft&#173;hyphen</template>", "softhyphen"},
 		{strings.Repeat("<div>", 520) + "deep", "deep"},
 	} {
 		msg := mustParse(t, []byte("Content-Type: text/html; charset=utf-8\r\n\r\n"+tc.html))

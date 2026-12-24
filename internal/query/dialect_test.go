@@ -36,7 +36,7 @@ func TestSQLiteBuildFTSTerm(t *testing.T) {
 		{
 			name:    "pasted soft hyphen",
 			terms:   []string{"in\u00advoice"},
-			wantArg: `("in` + "\u00ad" + `voice"* OR "invoice"*)`,
+			wantArg: `"invoice"*`,
 		},
 		{
 			name:    "stray star stripped",

@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"go.kenn.io/msgvault/internal/conversationpolicy"
-	"go.kenn.io/msgvault/internal/identityindex"
+
 	"go.kenn.io/msgvault/internal/sqliteutil"
 	"go.kenn.io/msgvault/internal/vcard"
 )
@@ -3029,40 +3029,7 @@ func updateConversationCounts(ctx context.Context, db *sql.DB) error {
 
 // populateFTS rebuilds the FTS5 index from the copied data.
 func populateFTS(ctx context.Context, db *sql.DB) error {
-	_, err := db.ExecContext(ctx, `
-		INSERT OR REPLACE INTO messages_fts(
-			rowid, message_id, subject, body,
-			from_addr, to_addr, cc_addr
-		)
-		SELECT m.id, m.id, COALESCE(m.subject, ''),
-			COALESCE(mb.body_text, ''),
-			COALESCE(
-				CASE WHEN m.message_type != 'email' AND m.message_type IS NOT NULL AND m.message_type != ''
-				     THEN (SELECT COALESCE(p.phone_number, p.email_address) FROM participants p WHERE p.id = m.sender_id)
-				END,
-				(SELECT GROUP_CONCAT(`+identityindex.SenderAddressExpr("mr", "p")+`, ' ')
-				 FROM message_recipients mr
-				 JOIN participants p ON p.id = mr.participant_id
-				 WHERE mr.message_id = m.id
-				   AND mr.recipient_type = 'from'),
-				''
-			),
-			COALESCE((
-				SELECT GROUP_CONCAT(p.email_address, ' ')
-				FROM message_recipients mr
-				JOIN participants p ON p.id = mr.participant_id
-				WHERE mr.message_id = m.id
-				  AND mr.recipient_type = 'to'
-			), ''),
-			COALESCE((
-				SELECT GROUP_CONCAT(p.email_address, ' ')
-				FROM message_recipients mr
-				JOIN participants p ON p.id = mr.participant_id
-				WHERE mr.message_id = m.id
-				  AND mr.recipient_type = 'cc'
-			), '')
-		FROM messages m
-		LEFT JOIN message_bodies mb ON mb.message_id = m.id`)
+	_, err := db.ExecContext(ctx, sqliteFTSBackfillSQL())
 	return err
 }
 

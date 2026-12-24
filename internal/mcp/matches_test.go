@@ -67,3 +67,15 @@ func TestExtractContextMatches_keywordShape(t *testing.T) {
 	assert.Equal(2, *matches[0].Line)
 	assert.Nil(matches[0].Score)
 }
+
+func TestFindTermMatchesSoftHyphen(t *testing.T) {
+	const body = "Ä \u00adin\u00advoice"
+	for _, term := range []string{"invoice", "in\u00advoice"} {
+		hits, total, err := findTermMatches(t.Context(), body, term, 0, 1)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), total)
+		require.Len(t, hits, 1)
+		assert.Equal(t, len("Ä \u00ad"), *hits[0].CharOffset)
+		assert.Equal(t, body, hits[0].Snippet)
+	}
+}

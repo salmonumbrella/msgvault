@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/msgvault/internal/sqldialect"
 	"go.kenn.io/msgvault/internal/sqliteutil"
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 const (
@@ -87,7 +88,7 @@ type parsedBodyContext struct {
 
 type postgresBodyContextCandidate struct {
 	parsedIndex int
-	query       []string
+	query       string
 	fragment    string
 	spans       []bodyContextSpan
 }
@@ -177,7 +178,7 @@ func sqliteSearchableBodyContextTerms(ctx context.Context, terms []string) ([]st
 		// SQLiteQueryDialect removes embedded '*' before quoting the MATCH
 		// phrase, so probe the same literal text rather than tokenizing '*' as
 		// a separator here.
-		args = append(args, i+1, i, strings.ReplaceAll(term, "*", ""))
+		args = append(args, i+1, i, strings.ReplaceAll(textutil.WithoutSoftHyphens(term), "*", ""))
 	}
 	if _, err := scratch.ExecContext(ctx, fmt.Sprintf(`
 		INSERT INTO term_probe(rowid, term_id, body) VALUES %s
@@ -547,6 +548,7 @@ func (e *SQLiteEngine) loadBodyContextChunks(
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("message %d body context: %w", messageID, err)
 		}
+		prefix = textutil.WithoutSoftHyphens(prefix)
 		bodies[messageID] = prefix
 		messageChunks := makeBodyContextChunks(messageID, prefix, len(chunks)+1)
 		states[messageID] = bodyContextSourceState{
@@ -639,8 +641,8 @@ func (e *SQLiteEngine) canonicalBodyContextMatches(
 	}
 	queryValues := make([]string, len(terms))
 	for group, term := range terms {
-		queryValues[group] = fmt.Sprintf("(%d, ?::text[])", group)
-		args = append(args, sqldialect.CanonicalFTSTerms(term))
+		queryValues[group] = fmt.Sprintf("(%d, ?::text)", group)
+		args = append(args, sqldialect.CanonicalFTSText(term))
 	}
 	rows, err := e.queryContext(ctx, fmt.Sprintf(`
 		WITH
@@ -649,7 +651,7 @@ func (e *SQLiteEngine) canonicalBodyContextMatches(
 		SELECT b.message_id, q.group_id
 		FROM canonical_bodies b
 		CROSS JOIN query_groups q
-		WHERE EXISTS (SELECT 1 FROM unnest(q.query) AS term WHERE strpos(' ' || b.body, ' ' || term) > 0)
+		WHERE strpos(' ' || b.body, ' ' || q.query) > 0
 	`, strings.Join(sourceValues, ", "), strings.Join(queryValues, ", ")), args...)
 	if err != nil {
 		return nil, fmt.Errorf("query PostgreSQL canonical body-context probe: %w", err)
@@ -867,8 +869,8 @@ func (e *SQLiteEngine) postgresBodyContexts(
 		if arg == "" {
 			continue
 		}
-		queryValues = append(queryValues, fmt.Sprintf("(%d, to_tsquery('simple', ?), ?::text[])", group))
-		args = append(args, arg, sqldialect.CanonicalFTSTerms(term))
+		queryValues = append(queryValues, fmt.Sprintf("(%d, to_tsquery('simple', ?), ?::text)", group))
+		args = append(args, arg, sqldialect.CanonicalFTSText(term))
 	}
 	if len(queryValues) == 0 {
 		return nil, errors.New("message body context query has no searchable terms")
@@ -886,7 +888,7 @@ func (e *SQLiteEngine) postgresBodyContexts(
 			ts_headline('simple', c.body, q.query, ?) AS marked
 		FROM chunks c
 		CROSS JOIN query_groups q
-		WHERE EXISTS (SELECT 1 FROM unnest(q.pattern) AS term WHERE strpos(' ' || c.canonical, ' ' || term) > 0)
+		WHERE strpos(' ' || c.canonical, ' ' || q.pattern) > 0
 		ORDER BY c.message_id, q.group_id, c.chunk_id
 	`, strings.Join(chunkValues, ", "), strings.Join(queryValues, ", ")), args...)
 	if err != nil {
@@ -946,7 +948,7 @@ func (e *SQLiteEngine) validatePostgresBodyContextCandidates(
 			}
 			continue
 		}
-		queryArg := sqldialect.CanonicalFTSTerms(terms[item.group])
+		queryArg := sqldialect.CanonicalFTSText(terms[item.group])
 		foundBudget := false
 		for start := range item.spans {
 			for width := 1; width <= lexemeCount && start+width <= len(item.spans); width++ {
@@ -994,14 +996,14 @@ func (e *SQLiteEngine) validatePostgresBodyContextCandidates(
 	values := make([]string, len(candidates))
 	args := make([]any, 0, 3*len(candidates))
 	for i, candidate := range candidates {
-		values[i] = "(?::integer, ?::text, ?::text[])"
+		values[i] = "(?::integer, ?::text, ?::text)"
 		args = append(args, i, sqldialect.CanonicalFTSText(candidate.fragment), candidate.query)
 	}
 	rows, err := e.queryContext(ctx, fmt.Sprintf(`
 		WITH candidates(candidate_id, fragment, query_text) AS (VALUES %s)
 		SELECT candidate_id
 		FROM candidates
-		WHERE EXISTS (SELECT 1 FROM unnest(query_text) AS term WHERE strpos(' ' || fragment, ' ' || term) > 0)
+		WHERE strpos(' ' || fragment, ' ' || query_text) > 0
 		ORDER BY candidate_id
 	`, strings.Join(values, ", ")), args...)
 	if err != nil {

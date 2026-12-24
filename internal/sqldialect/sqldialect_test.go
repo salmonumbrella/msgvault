@@ -33,7 +33,7 @@ func TestEscapeTSQueryTerm(t *testing.T) {
 		want []string
 	}{
 		{"plain", "invoice", []string{"invoice"}},
-		{"soft hyphen", "in\u00advoice", []string{"in", "voice"}},
+		{"soft hyphen", "in\u00advoice", []string{"invoice"}},
 		{"unicode_kept", "café", []string{"café"}},
 		{"strip_meta_inline", "in&voice|!", []string{"in", "voice"}},
 		{"whitespace_splits", "hello world", []string{"hello", "world"}},

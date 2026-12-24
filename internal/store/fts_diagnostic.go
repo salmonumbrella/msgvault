@@ -299,6 +299,9 @@ func (s *Store) diagnoseFTSMessage(ctx context.Context, id int64) (FTSDiagnostic
 			return e, nil
 		}
 	}
+	if !pg {
+		doc = prepareSQLiteFTSDoc(doc)
+	}
 	emptyDoc := doc
 	if pg {
 		emptyDoc, _ = preparePostgresFTSDoc(doc)

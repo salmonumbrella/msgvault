@@ -10,9 +10,9 @@ import (
 )
 
 // CurrentFTSIndexingVersion identifies the PostgreSQL search format.
-// Version 3 normalizes punctuation before building the weighted vector.
+// Version 4 joins words across soft hyphens.
 const (
-	CurrentFTSIndexingVersion = 3
+	CurrentFTSIndexingVersion = 4
 	postgresDriverName        = "pgx"
 )
 

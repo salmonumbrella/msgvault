@@ -15,7 +15,6 @@ import (
 
 	"github.com/jhillyerd/enmime/v2"
 	"go.kenn.io/kit/htmltext"
-	"go.kenn.io/msgvault/internal/textutil"
 	xhtml "golang.org/x/net/html"
 )
 
@@ -130,7 +129,7 @@ func parse(raw []byte, inspect func(*enmime.Part)) (*Message, error) {
 		MessageID:       env.GetHeader("Message-ID"),
 		InReplyTo:       env.GetHeader("In-Reply-To"),
 		ListID:          NormalizeListID(env.GetHeader("List-Id")),
-		BodyText:        textutil.WithoutSoftHyphens(env.Text),
+		BodyText:        env.Text,
 		BodyHTML:        env.HTML,
 		AutoSubmitted:   env.GetHeader("Auto-Submitted"),
 		AutoRespond:     env.GetHeader("X-Autorespond"),
@@ -903,11 +902,10 @@ func PreserveTextLines(s string) string {
 
 // HTMLBodyText converts message HTML to searchable text, including link addresses.
 func HTMLBodyText(rawHTML string) string {
-	text, err := htmltext.Convert(rawHTML, htmltext.Options{KeepLinks: true})
-	if err != nil || text == "" {
-		text = StripHTML(rawHTML)
+	if text, err := htmltext.Convert(rawHTML, htmltext.Options{KeepLinks: true}); err == nil && text != "" {
+		return text
 	}
-	return textutil.WithoutSoftHyphens(text)
+	return StripHTML(rawHTML)
 }
 
 // GetBodyText returns the best available body text.

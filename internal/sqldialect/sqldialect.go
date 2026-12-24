@@ -48,26 +48,6 @@ func CanonicalFTSText(s string) string {
 	return strings.ToLower(strings.Join(EscapeTSQueryTerm(s), " "))
 }
 
-// CanonicalFTSTerms keeps the original token boundaries for existing indexes
-// and also matches the joined spelling stored in cleaned email bodies.
-func CanonicalFTSTerms(term string) []string {
-	original := CanonicalFTSText(term)
-	if joined := textutil.WithoutSoftHyphens(term); joined != term {
-		if canonical := CanonicalFTSText(joined); canonical != original {
-			return []string{original, canonical}
-		}
-	}
-	return []string{original}
-}
-
-func postgresPhraseCheck(field, term string) string {
-	var checks []string
-	for _, canonical := range CanonicalFTSTerms(term) {
-		checks = append(checks, "strpos(' ' || "+field+", ' "+canonical+"') > 0")
-	}
-	return "(" + strings.Join(checks, " OR ") + ")"
-}
-
 // PostgreSQLSearchPredicate narrows unordered candidates to ordered phrases.
 func PostgreSQLSearchPredicate(arg string, terms []string) string {
 	clauses := []string{"m.search_fts @@ to_tsquery('simple', " + arg + ")"}
@@ -76,8 +56,8 @@ func PostgreSQLSearchPredicate(arg string, terms []string) string {
 			continue
 		}
 		phrase := TSQuery([]string{term}, "", " <-> ")
-		check := postgresPhraseCheck("f.value", term)
-		clauses = append(clauses, "((m.search_fts_fields IS NULL AND m.search_fts @@ to_tsquery('simple', '"+phrase+"')) OR (m.search_fts_fields IS NOT NULL AND EXISTS (SELECT 1 FROM unnest(m.search_fts_fields) AS f(value) WHERE "+check+")))")
+		canonical := CanonicalFTSText(term)
+		clauses = append(clauses, "((m.search_fts_fields IS NULL AND m.search_fts @@ to_tsquery('simple', '"+phrase+"')) OR (m.search_fts_fields IS NOT NULL AND EXISTS (SELECT 1 FROM unnest(m.search_fts_fields) AS f(value) WHERE strpos(' ' || f.value, ' "+canonical+"') > 0)))")
 	}
 	return strings.Join(clauses, " AND ")
 }
@@ -86,8 +66,9 @@ func PostgreSQLSearchPredicate(arg string, terms []string) string {
 func PostgreSQLBodyPredicate(arg string, terms []string) string {
 	checks := []string{}
 	for _, term := range terms {
-		if HasFTSToken(term) {
-			checks = append(checks, postgresPhraseCheck("m.search_fts_fields[5]", term))
+		canonical := CanonicalFTSText(term)
+		if canonical != "" {
+			checks = append(checks, "strpos(' ' || m.search_fts_fields[5], ' "+canonical+"') > 0")
 		}
 	}
 	return "(m.search_fts @@ to_tsquery('simple', " + arg + ") AND ((m.search_fts_fields IS NULL AND m.search_fts @@ to_tsquery('simple', '" + TSQuery(terms, "D", " <-> ") + "')) OR (m.search_fts_fields IS NOT NULL AND " + strings.Join(checks, " AND ") + ")))"
@@ -130,37 +111,26 @@ func hasSQLiteExcludeCandidate(s string) bool {
 	return false
 }
 
-// SQLiteFTSTerms quotes literal prefix terms. FTS5 requires explicit AND
-// next to a parenthesized OR group.
-func SQLiteFTSTerms(terms []string, separator string) string {
-	quoted := make([]string, 0, len(terms))
-	for _, term := range terms {
-		term = strings.ReplaceAll(term, `"`, `""`)
-		term = strings.ReplaceAll(term, "*", "")
-		expr := `"` + term + `"*`
-		if joined := textutil.WithoutSoftHyphens(term); joined != term {
-			expr = "(" + expr + ` OR "` + joined + `"*)`
-			if separator == " " {
-				separator = " AND "
-			}
-		}
-		quoted = append(quoted, expr)
-	}
-	return strings.Join(quoted, separator)
+// QuoteSQLiteFTSTerm quotes one literal FTS5 prefix term.
+func QuoteSQLiteFTSTerm(t string) string {
+	t = textutil.WithoutSoftHyphens(t)
+	t = strings.ReplaceAll(t, `"`, `""`)
+	t = strings.ReplaceAll(t, "*", "")
+	return `"` + t + `"*`
 }
 
 // SQLiteFTSExpr formats positive user-supplied terms as an FTS5 MATCH argument
 // joined by separator (" " for implicit AND, " OR " for disjunction). Terms
 // without a Unicode letter or digit are dropped; returns "" when none remain.
 func SQLiteFTSExpr(terms []string, separator string) string {
-	filtered := make([]string, 0, len(terms))
+	quoted := make([]string, 0, len(terms))
 	for _, t := range terms {
 		if !HasFTSToken(t) {
 			continue
 		}
-		filtered = append(filtered, t)
+		quoted = append(quoted, QuoteSQLiteFTSTerm(t))
 	}
-	return SQLiteFTSTerms(filtered, separator)
+	return strings.Join(quoted, separator)
 }
 
 // SQLiteFTSExcludeExpr formats excluded user-supplied terms as an OR-joined
@@ -169,14 +139,14 @@ func SQLiteFTSExpr(terms []string, separator string) string {
 // indexes (such as post-6.1 emoji); non-indexed Unicode 6.1 separators produce
 // harmless FTS5_EOF matches inside NOT IN.
 func SQLiteFTSExcludeExpr(terms []string) string {
-	filtered := make([]string, 0, len(terms))
+	quoted := make([]string, 0, len(terms))
 	for _, t := range terms {
 		if !hasSQLiteExcludeCandidate(t) {
 			continue
 		}
-		filtered = append(filtered, t)
+		quoted = append(quoted, QuoteSQLiteFTSTerm(t))
 	}
-	return SQLiteFTSTerms(filtered, " OR ")
+	return strings.Join(quoted, " OR ")
 }
 
 // PostgreSQLSearchExcludeClauses returns one NULL-safe NOT predicate per
@@ -222,6 +192,9 @@ func EscapeTSQueryTerm(s string) []string {
 		}
 	}
 	for _, r := range s {
+		if r == '\u00ad' {
+			continue
+		}
 		if ftsTokenRune(r) {
 			cur.WriteRune(r)
 		} else {
@@ -262,30 +235,23 @@ func FoldFTSText(s string) (string, []int) {
 func TSQuery(terms []string, weight, separator string) string {
 	var groups []string
 	for _, term := range terms {
-		alternatives := CanonicalFTSTerms(term)
-		if alternatives[0] == "" {
-			continue
-		}
-		for n, canonical := range alternatives {
-			parts := strings.Fields(canonical)
-			for i := range parts {
-				if i == len(parts)-1 {
-					parts[i] += ":*" + weight
-				} else if weight != "" {
-					parts[i] += ":" + weight
-				}
+		parts := EscapeTSQueryTerm(strings.ToLower(term))
+		for i := range parts {
+			if i == len(parts)-1 {
+				parts[i] += ":*" + weight
+			} else if weight != "" {
+				parts[i] += ":" + weight
 			}
+		}
+		if len(parts) == 1 {
+			groups = append(groups, parts[0])
+		} else if len(parts) > 1 {
 			group := strings.Join(parts, separator)
-			if len(parts) > 1 && separator != " & " {
+			if separator != " & " {
 				group = "(" + group + ")"
 			}
-			alternatives[n] = group
+			groups = append(groups, group)
 		}
-		group := alternatives[0]
-		if len(alternatives) > 1 {
-			group = "(" + strings.Join(alternatives, " | ") + ")"
-		}
-		groups = append(groups, group)
 	}
 	return strings.Join(groups, " & ")
 }
