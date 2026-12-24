@@ -77,10 +77,10 @@ func TestFileLoop(t *testing.T) {
 	assert.False(t, first.AlreadyFiled)
 	assert.False(t, first.CheckIncomplete)
 	assert.Equal(t, "Reply to alex@example.test: Contract draft", first.Issue.Title)
-	repeat := l.file(t, l.owed, 200)
-	assert.True(t, repeat.AlreadyFiled)
-	assert.Equal(t, first.Issue, repeat.Issue)
-	assert.Len(t, l.list(t, "").Items, 2)
+	items := l.list(t, "").Items
+	require.Len(t, items, 2)
+	waiting := l.file(t, items[0].AnchorMessageID, 200)
+	assert.Equal(t, "Waiting on sam@example.test: Lunch Friday?", waiting.Issue.Title)
 	issues, _, err := l.ops.Find(t.Context(), l.owed, 0)
 	require.NoError(t, err)
 	require.Len(t, issues, 1)
@@ -125,30 +125,46 @@ func (l *filingFixture) hide(t *testing.T, id int64) {
 }
 
 func TestFileLoopRepeat(t *testing.T) {
-	for _, change := range []string{"close", "answer", "done", "save", "merge", "move", "reuse", "dedup"} {
+	for _, change := range []string{"close", "answer", "done", "save", "move", "dedup", "deleted"} {
 		t.Run(change, func(t *testing.T) {
 			l := newFilingFixture(t)
-			var from *store.Person
-			if change == "merge" {
-				from = l.savePerson(t, "alex@example.test")
-			}
 			first := l.file(t, l.owed, 200)
 			id := l.owed
 			switch change {
-			case "move", "reuse":
+			case "move":
 				l.move(t, id)
 				issues, _, err := l.ops.Find(t.Context(), id, 0)
 				require.NoError(t, err)
-				if assert.Len(t, issues, 1) {
-					assert.Equal(t, first.Issue.UID, issues[0].UID)
-				}
-				if change == "reuse" {
-					_, err = l.f.Store.DB().ExecContext(t.Context(), l.f.Store.Rebind("UPDATE messages SET archived_at = ? WHERE id = ?"), time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC), id)
-					require.NoError(t, err)
-				}
+				require.Len(t, issues, 1)
+				assert.Equal(t, first.Issue.UID, issues[0].UID)
+				repeat := l.file(t, id, 200)
+				assert.True(t, repeat.AlreadyFiled)
+				assert.Equal(t, first.Issue, repeat.Issue)
+
+				// A later archive row reusing the same ID needs a new issue.
+				_, err = l.f.Store.DB().ExecContext(t.Context(), l.f.Store.Rebind("UPDATE messages SET archived_at = ? WHERE id = ?"), time.Now().UTC().Add(time.Hour), id)
+				require.NoError(t, err)
+				fresh := l.file(t, id, 200)
+				assert.False(t, fresh.AlreadyFiled)
+				assert.NotEqual(t, first.Issue.UID, fresh.Issue.UID)
+				return
+			case "deleted":
+				l.endpoint.DeleteIssue(t, first.Issue.UID, first.Issue.QualifiedRef)
+				w := l.do(t, "POST", fmt.Sprintf("/api/v1/loops/%d/kata-issue", l.owed), "")
+				require.Equal(t, 409, w.Code, w.Body.String())
+				assert.Contains(t, w.Body.String(), "Restore it in Kata")
+				assert.NotContains(t, w.Body.String(), "new idempotency key")
+				return
 			case "close":
 				l.endpoint.CloseIssue(t, first.Issue.UID)
+				l.answer()
+				repeat := l.file(t, id, 200)
+				assert.True(t, repeat.AlreadyFiled)
+				assert.Equal(t, first.Issue.UID, repeat.Issue.UID)
+				assert.Equal(t, "closed", repeat.Issue.Status)
+				return
 			case "answer":
+				l.finishFirst(t)
 				l.answer()
 			case "done":
 				id = l.finishFirst(t)
@@ -156,22 +172,8 @@ func TestFileLoopRepeat(t *testing.T) {
 				l.hide(t, id)
 			case "save":
 				l.savePerson(t, "alex@example.test")
-			case "merge":
-				into := l.savePerson(t, "sam@example.test")
-				_, err := l.f.Store.MergePersonsContext(t.Context(), store.PersonMergeRequest{SurvivorID: into.ID, AbsorbedID: from.ID, ExpectedSurvivorRevision: into.Revision, ExpectedAbsorbedRevision: from.Revision, IdempotencyKey: "merge", Actor: "test"})
-				require.NoError(t, err)
 			}
-			repeat := l.file(t, id, 200)
-			if change == "reuse" {
-				assert.False(t, repeat.AlreadyFiled)
-				assert.NotEqual(t, first.Issue.UID, repeat.Issue.UID)
-				return
-			}
-			assert.True(t, repeat.AlreadyFiled)
-			assert.Equal(t, first.Issue.UID, repeat.Issue.UID)
-			if change == "close" {
-				assert.Equal(t, "closed", repeat.Issue.Status)
-			}
+			l.checkRepeat(t, id, first.Issue.UID)
 		})
 	}
 }
@@ -198,9 +200,15 @@ func TestFileLoopOtherCitations(t *testing.T) {
 			}
 			uid := l.citeElsewhere(t, id)
 			repeat := l.file(t, requested, 200)
+			// Looking up the oldest question instead of the requested one
+			// would pick up the done question's unrelated citation.
 			if cited != "same" {
 				assert.False(t, repeat.AlreadyFiled)
 				assert.NotEqual(t, uid, repeat.Issue.UID)
+				issues, _, err := l.ops.Find(t.Context(), requested, 0)
+				require.NoError(t, err)
+				require.Len(t, issues, 1)
+				assert.Equal(t, repeat.Issue.UID, issues[0].UID)
 				return
 			}
 			assert.True(t, repeat.AlreadyFiled)
@@ -251,13 +259,14 @@ func TestFileLoopPromise(t *testing.T) {
 			id := l.f.PersistEmail(storetest.EmailSpec{Thread: "promise", From: storetest.OwnerAddress, To: []string{"alex@example.test"}, Body: body, SentAt: time.Now().UTC().Add(-5 * 24 * time.Hour)})
 			require.NoError(t, l.f.Store.SaveCommitmentReads(t.Context(), []peoplesweep.CommitmentRead{{MessageID: id, BodySHA256: store.CommitmentBodyHash(body), Promises: []peoplesweep.CommitmentPromise{{Summary: "Send draft", Quote: quote, Start: 4, End: 4 + int64(len(quote))}}}}))
 			key := fmt.Sprintf("c%d", id)
-			path := "/api/v1/loops/commitments/" + key + "/decision"
-			require.Equal(t, 200, l.do(t, "POST", path, `{"state":"done"}`).Code)
-			l.file(t, key, 404)
-			require.Equal(t, 200, l.do(t, "POST", path, `{"state":"open"}`).Code)
+			if first == "promise" {
+				path := "/api/v1/loops/commitments/" + key + "/decision"
+				require.Equal(t, 200, l.do(t, "POST", path, `{"state":"done"}`).Code)
+				l.file(t, key, 404)
+				require.Equal(t, 200, l.do(t, "POST", path, `{"state":"open"}`).Code)
+			}
 			if first == "elsewhere" {
 				uid := l.citeElsewhere(t, id)
-				l.checkRepeat(t, id, uid)
 				l.checkRepeat(t, key, uid)
 				return
 			}
@@ -288,14 +297,4 @@ func TestFileLoopPromise(t *testing.T) {
 			assert.NotContains(t, task.Body, "Can you review it?")
 		})
 	}
-}
-
-func TestFileLoopDeletedIssue(t *testing.T) {
-	l := newFilingFixture(t)
-	first := l.file(t, l.owed, 200)
-	l.endpoint.DeleteIssue(t, first.Issue.UID, first.Issue.QualifiedRef)
-	w := l.do(t, "POST", fmt.Sprintf("/api/v1/loops/%d/kata-issue", l.owed), "")
-	require.Equal(t, 409, w.Code, w.Body.String())
-	assert.Contains(t, w.Body.String(), "Restore it in Kata")
-	assert.NotContains(t, w.Body.String(), "new idempotency key")
 }

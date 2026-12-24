@@ -67,7 +67,9 @@ func TestKataWriteToolsRequireOptIn(t *testing.T) {
 			}
 		}
 	}
-	assert.NotContains(toolsByName(t, rawListTools(t, ServeOptions{Engine: &querytest.MockEngine{}}, true)), "prepare_kata_evidence")
+	missing := toolsByName(t, rawListTools(t, ServeOptions{Engine: &querytest.MockEngine{}, AllowKataWrites: true}, true))
+	assert.NotContains(missing, "prepare_kata_evidence")
+	assert.NotContains(missing, "create_kata_issue_from_loop")
 	// Older daemons serve the evidence tools without lookup or context.
 	older := toolsByName(t, rawListTools(t, ServeOptions{Engine: &querytest.MockEngine{}, Kata: &fakeKataBackend{}}, false))
 	assert.Contains(older, "prepare_kata_evidence")
@@ -163,10 +165,8 @@ func (f *fakeKataBackend) FileLoop(_ context.Context, id string) (generated.File
 
 func TestKataFileLoopApproval(t *testing.T) {
 	const name = "create_kata_issue_from_loop"
-	opts := ServeOptions{Engine: &querytest.MockEngine{}, AllowKataWrites: true}
-	assert.NotContains(t, toolsByName(t, rawListTools(t, opts, true)), name)
 	backend := &fakeKataBackend{}
-	opts.Kata = backend
+	opts := ServeOptions{Engine: &querytest.MockEngine{}, AllowKataWrites: true, Kata: backend}
 	for _, tc := range []struct {
 		id      string
 		approve bool
@@ -174,13 +174,14 @@ func TestKataFileLoopApproval(t *testing.T) {
 	}{
 		{"c0", true, "commitment ID must be c followed by a positive integer"},
 		{"abc", true, "loop ID must be a positive integer or a commitment ID such as c12"},
-		{"c12", false, ""},
 		{"c12", true, ""},
 		{"c12", false, ""},
 	} {
+		before := len(backend.filed)
 		var prompt string
 		result := confirmedCallTool(t, opts, name, map[string]any{"loop_id": tc.id}, tc.approve, func(s string) { prompt = s })
 		if tc.wantErr != "" {
+			assert.Len(t, backend.filed, before)
 			assert.Empty(t, prompt)
 			assert.Equal(t, true, result["isError"])
 			assert.Contains(t, result["content"], map[string]any{"type": "text", "text": tc.wantErr})
@@ -188,6 +189,7 @@ func TestKataFileLoopApproval(t *testing.T) {
 		}
 		assert.Equal(t, "File loop c12 in the configured Kata project? This sends the person's name or address, any email subject, and quoted message text to that project.", prompt)
 		if !tc.approve {
+			assert.Len(t, backend.filed, before)
 			assert.Equal(t, true, result["isError"])
 		} else {
 			assert.Contains(t, result["structuredContent"], "untrusted_text")

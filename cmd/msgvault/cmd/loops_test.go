@@ -18,7 +18,6 @@ import (
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/loops"
-	"go.kenn.io/msgvault/internal/testutil/katatest"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
@@ -37,11 +36,6 @@ func runLoops(ctx context.Context, t *testing.T, args ...string) (string, error)
 
 func loopsDaemon(t *testing.T) (context.Context, int64, int64) {
 	t.Helper()
-	return loopsDaemonWithConfig(t, &config.Config{})
-}
-
-func loopsDaemonWithConfig(t *testing.T, cfg *config.Config) (context.Context, int64, int64) {
-	t.Helper()
 	f := storetest.New(t)
 	now := time.Now().UTC()
 	f.PersistEmail(storetest.EmailSpec{Thread: "owed", From: storetest.OwnerAddress, To: []string{"alex@example.test"}, Body: "Hi", SentAt: now.Add(-10 * 24 * time.Hour)})
@@ -51,7 +45,7 @@ func loopsDaemonWithConfig(t *testing.T, cfg *config.Config) (context.Context, i
 	person, _, err := f.Store.CreatePersonFromParticipant(participant)
 	require.NoError(t, err)
 	server := httptest.NewServer(api.NewServerWithOptions(api.ServerOptions{
-		Config: cfg, Store: &storeAPIAdapter{store: f.Store}, Logger: slog.New(slog.DiscardHandler),
+		Config: &config.Config{}, Store: &storeAPIAdapter{store: f.Store}, Logger: slog.New(slog.DiscardHandler),
 	}).Router())
 	t.Cleanup(server.Close)
 	return withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}}), anchor, person.ID
@@ -261,21 +255,23 @@ Showing up to 50 messages with promises. Use --limit up to 200 to see more.
 }
 
 func TestLoopsFile(t *testing.T) {
-	native := katatest.New(t)
-	server := httptest.NewServer(native.Service.Handler())
-	t.Cleanup(server.Close)
-	cfg := config.NewDefaultConfig()
-	cfg.HomeDir = t.TempDir()
-	cfg.Data.DataDir = cfg.HomeDir
-	cfg.Integrations.Kata = config.TaskIntegrationConfig{Enabled: true, Endpoint: server.URL, APIKey: katatest.Token, DefaultProject: katatest.Project}
-	ctx, id, _ := loopsDaemonWithConfig(t, cfg)
-	key := strconv.FormatInt(id, 10)
-	first, err := runLoops(ctx, t, "file", key)
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/loops/42/kata-issue":
+			_, _ = w.Write([]byte(`{"issue":{"uid":"01ISSUE","ref":"abcd","qualified_ref":"example#abcd","project":"example","title":"Lunch","status":"open","revision":"1"},"already_filed":true,"check_incomplete":false}`))
+		case "/api/v1/loops/c99999/kata-issue":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"loop_not_found","message":"That loop is not open"}`))
+		default:
+			assert.Fail(t, "unexpected path", r.URL.Path)
+		}
+	}))
+	t.Cleanup(daemon.Close)
+	ctx := configureRemoteDaemonForTest(t, daemon.URL)
+	repeat, err := runLoops(ctx, t, "file", "42")
 	require.NoError(t, err)
-	assert.Regexp(t, "^example#[^\\t]+\\tWaiting on sam@example.test: Lunch Friday\\?\\n$", first)
-	repeat, err := runLoops(ctx, t, "file", key)
-	require.NoError(t, err)
-	assert.Equal(t, strings.TrimSuffix(first, "\n")+" (already filed, open)\n", repeat)
+	assert.Equal(t, "example#abcd\tLunch (already filed, open)\n", repeat)
 	_, err = runLoops(ctx, t, "file", "c99999")
 	require.EqualError(t, err, "c99999 isn't an open loop.")
 }

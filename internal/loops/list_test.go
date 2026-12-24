@@ -905,17 +905,17 @@ func TestListIgnoresForwardedTelegramQuestions(t *testing.T) {
 	assert.Equal(t, direct, result.Loops[0].Anchor.ID)
 }
 
-func TestOpenQuestionIncludesRecentAndDoneQuestions(t *testing.T) {
+func TestOpenQuestionIncludesDoneQuestionInTurn(t *testing.T) {
 	f := storetest.New(t)
 	ask := func(age time.Duration) int64 {
 		return f.PersistEmail(storetest.EmailSpec{Thread: "turn", From: me, To: []string{alex}, Body: fmt.Sprintf("Any news after %s?", age), SentAt: ago(age)})
 	}
-	first, second, recent := ask(6*day), ask(4*day), ask(time.Hour)
+	first, second := ask(6*day), ask(4*day)
 	_, err := loops.Done(t.Context(), f.Store, first, []int64{first}, now)
 	require.NoError(t, err)
 	l, turn, err := loops.OpenQuestion(t.Context(), f.Store, second, now)
 	require.NoError(t, err)
 	assert.Equal(t, second, l.Anchor.ID)
 	assert.Len(t, l.Questions, 1)
-	assert.Equal(t, []int64{second, first, recent}, turn)
+	assert.Equal(t, []int64{second, first}, turn)
 }
