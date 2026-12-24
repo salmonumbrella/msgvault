@@ -472,6 +472,26 @@ func copyData(ctx context.Context, db *sql.DB, tx *sql.Tx, rowCount int, options
 	if result.Sources, err = res.RowsAffected(); err != nil {
 		return nil, fmt.Errorf("sources rows affected: %w", err)
 	}
+	// Deduplication can leave a selected message with another source's label.
+	// Leave sync settings behind for these label owners.
+	res, err = tx.ExecContext(ctx, `
+		INSERT INTO sources (id, source_type, identifier)
+		SELECT id, source_type, identifier FROM src.sources
+		WHERE id IN (
+			SELECT source_id FROM src.labels WHERE id IN (
+				SELECT label_id FROM src.message_labels
+				WHERE message_id IN (SELECT id FROM selected_messages)
+			)
+		) AND id NOT IN (SELECT id FROM sources)`)
+	if err != nil {
+		return nil, fmt.Errorf("copy label sources: %w", err)
+	}
+	labelSources, err := res.RowsAffected()
+	if err != nil {
+		return nil, fmt.Errorf("label sources rows affected: %w", err)
+	}
+	result.Sources += labelSources
+
 	hasRouteFailures, err := sourceTableExists(ctx, tx, "source_messaging_route_failures")
 	if err != nil {
 		return nil, fmt.Errorf("check source messaging route failure schema: %w", err)
@@ -1050,6 +1070,10 @@ func copyData(ctx context.Context, db *sql.DB, tx *sql.Tx, rowCount int, options
 			return nil, fmt.Errorf("copy source preserved-attachment markers: %w", err)
 		}
 	}
+	if err := copySourceMergeLifecycle(ctx, tx); err != nil {
+		return nil, err
+	}
+
 	res, err = copyByName(ctx, tx, "labels", `source_id IN (SELECT source_id FROM selected_message_sources)
 		   OR id IN (
 			SELECT label_id FROM src.message_labels
@@ -1060,22 +1084,6 @@ func copyData(ctx context.Context, db *sql.DB, tx *sql.Tx, rowCount int, options
 	}
 	if result.Labels, err = res.RowsAffected(); err != nil {
 		return nil, fmt.Errorf("labels rows affected: %w", err)
-	}
-
-	// Deduplication can leave a message with labels from another source.
-	// Copy their owners before source settings, without widening message scope.
-	res, err = copyByName(ctx, tx, "sources", `id IN (SELECT source_id FROM labels)
-		AND id NOT IN (SELECT id FROM sources)`)
-	if err != nil {
-		return nil, fmt.Errorf("copy label sources: %w", err)
-	}
-	labelSources, err := res.RowsAffected()
-	if err != nil {
-		return nil, fmt.Errorf("label sources rows affected: %w", err)
-	}
-	result.Sources += labelSources
-	if err := copySourceMergeLifecycle(ctx, tx); err != nil {
-		return nil, err
 	}
 	if present, err := sourceTableExists(ctx, tx, "source_merge_preserved_labels"); err != nil {
 		return nil, fmt.Errorf("inspect archived label markers: %w", err)
@@ -3089,7 +3097,7 @@ func copySubsetAccountIdentities(ctx context.Context, tx *sql.Tx, includeAll, ha
 	if err != nil || !present {
 		return err
 	}
-	where := `source_id IN (SELECT source_id FROM selected_message_sources)`
+	where := `source_id IN (SELECT id FROM sources)`
 	if !includeAll {
 		if err := selectSubsetIdentityKeys(ctx, tx, hasDeliveryAddresses); err != nil {
 			return err
