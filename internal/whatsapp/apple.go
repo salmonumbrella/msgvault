@@ -324,25 +324,21 @@ func (imp *Importer) importApple(
 					return summary, fmt.Errorf("add Apple group participant: %w", err)
 				}
 			}
-		} else {
-			participantID, address, err := resolveAppleParticipant(
-				ctx, imp.store, source.ID, chat.RawJID, chat.Name, lidMap, participantIDs, summary,
-			)
-			if err != nil {
-				return summary, err
+		} else if participantID, address, err := resolveAppleParticipant(
+			ctx, imp.store, source.ID, chat.RawJID, chat.Name, lidMap, participantIDs, summary,
+		); err != nil {
+			return summary, err
+		} else if address != "" {
+			if strings.TrimSpace(chat.Name) == "" {
+				if pushName := applePushNameFor(pushNames, chat.RawJID); pushName != "" {
+					pendingPushNames[address] = pushName
+				}
 			}
-			if address != "" {
-				if strings.TrimSpace(chat.Name) == "" {
-					if pushName := applePushNameFor(pushNames, chat.RawJID); pushName != "" {
-						pendingPushNames[address] = pushName
-					}
-				}
-				if err := imp.store.EnsureConversationParticipantContext(
-					ctx,
-					conversationID, participantID, "member",
-				); err != nil {
-					return summary, fmt.Errorf("add Apple direct participant: %w", err)
-				}
+			if err := imp.store.EnsureConversationParticipantContext(
+				ctx,
+				conversationID, participantID, "member",
+			); err != nil {
+				return summary, fmt.Errorf("add Apple direct participant: %w", err)
 			}
 		}
 
@@ -841,10 +837,7 @@ func resolveAppleMessageSender(
 		name = firstNonEmptyApple(name, chat.Name)
 	}
 	id, address, err := resolveAppleParticipant(ctx, s, sourceID, jid, name, lidMap, participantIDs, summary)
-	if err != nil || address == "" {
-		return sql.NullInt64{}, "", err
-	}
-	return sql.NullInt64{Int64: id, Valid: true}, address, nil
+	return sql.NullInt64{Int64: id, Valid: id != 0}, address, err
 }
 
 func resolveAppleParticipant(
