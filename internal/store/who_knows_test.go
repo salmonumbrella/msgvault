@@ -214,6 +214,8 @@ func TestTopicAuthorsResolvesPeopleClustersOwnerAutomationAndOneWay(t *testing.T
 	require.NoError(err)
 	_, err = st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO participant_identifiers(participant_id, identifier_type, identifier_value, display_value, is_primary) VALUES (?, 'slack', 'T1:bot:B1', 'Deploy Bot', TRUE)`), slackBotID)
 	require.NoError(err)
+	reservedSlackbotID, err := st.EnsureParticipantByIdentifier("slack", "T1:USLACKBOT", "Slackbot")
+	require.NoError(err)
 	slackHumanID, err := st.EnsureParticipant("carol@example.test", "Carol Chat", "example.test")
 	require.NoError(err)
 	slackUserBotID, err := st.EnsureParticipant("ci-user-bot@example.test", "CI Bot User", "example.test")
@@ -254,6 +256,7 @@ func TestTopicAuthorsResolvesPeopleClustersOwnerAutomationAndOneWay(t *testing.T
 	ownerAliasMsg := msg(mailSrc.ID, convMail, "owner-alt-1", "email", ownerAliasID, false, "")
 	noreplyMsg := msg(mailSrc.ID, convMail, "bot-1", "email", botID, false, "")
 	slackBotMsg := msg(slackSrc.ID, convSlack, "sbot-1", "slack", slackBotID, false, "")
+	archivedSlackbotMsg := msg(slackSrc.ID, convSlack, "slackbot-1", "slack", reservedSlackbotID, false, "")
 	slackHumanMsg := msg(slackSrc.ID, convSlack, "carol-1", "slack", slackHumanID, false, "")
 	require.NoError(st.UpsertMessageRawWithFormatContext(ctx, slackHumanMsg, []byte(`{"type":"message","user":"U_CAROL","text":"hello"}`), "slack_json"))
 	slackUserBotMsg := msg(slackSrc.ID, convSlack, "sbot-user-1", "slack", slackUserBotID, false, "")
@@ -273,7 +276,7 @@ func TestTopicAuthorsResolvesPeopleClustersOwnerAutomationAndOneWay(t *testing.T
 	assert.Contains(owner, ownerAliasID)
 
 	authors, err := st.TopicAuthorsContext(ctx, []int64{
-		aliceMsg, bobMsg, ownerAliasMsg, noreplyMsg, slackBotMsg, slackHumanMsg,
+		aliceMsg, bobMsg, ownerAliasMsg, noreplyMsg, slackBotMsg, archivedSlackbotMsg, slackHumanMsg,
 		slackUserBotMsg, slackJoinMsg, teamsAppMsg, teamsSysMsg, teamsHumanMsg,
 	}, owner)
 	require.NoError(err)
@@ -293,6 +296,7 @@ func TestTopicAuthorsResolvesPeopleClustersOwnerAutomationAndOneWay(t *testing.T
 	assert.False(authors[ownerAliasMsg].Counts)
 	assert.False(authors[noreplyMsg].Counts)
 	assert.False(authors[slackBotMsg].Counts)
+	assert.False(authors[archivedSlackbotMsg].Counts)
 	assert.False(authors[slackUserBotMsg].Counts)
 	assert.False(authors[slackJoinMsg].Counts)
 	assert.False(authors[teamsAppMsg].Counts)

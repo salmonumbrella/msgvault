@@ -88,6 +88,10 @@ func mapMessage(msg *tg.Message, dialog Dialog, ownerKey, ownerName string, n na
 	switch {
 	case msg.FromID != nil:
 		m.FromID, m.FromName = peerKey(msg.FromID), n.of(msg.FromID)
+		if from, ok := msg.FromID.(*tg.PeerUser); ok {
+			user := n.users[from.UserID]
+			m.FromBot = user != nil && user.Bot
+		}
 	case msg.Out:
 		m.FromID, m.FromName = ownerKey, ownerName
 	default:

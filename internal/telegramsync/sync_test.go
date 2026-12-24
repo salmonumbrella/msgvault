@@ -769,3 +769,28 @@ func TestSyncRecordsEarlyStopsAsRunsAndKeepsCursor(t *testing.T) {
 		})
 	}
 }
+
+func TestSyncExcludesGroupBotFromTopicAuthors(t *testing.T) {
+	ctx := t.Context()
+	st, sourceID := newSyncStore(t)
+	mock := tgmock.New(t)
+	peer := &tg.PeerChat{ChatID: 22}
+	mock.Expect().ThenResult(&tg.UserClassVector{Elems: []tg.UserClass{&tg.User{ID: 42, Self: true, FirstName: "Me"}}})
+	mock.Expect().ThenResult(&tg.MessagesDialogs{
+		Dialogs:  []tg.DialogClass{&tg.Dialog{Peer: peer, TopMessage: 2}},
+		Messages: []tg.MessageClass{&tg.Message{ID: 2, PeerID: peer}},
+		Chats:    []tg.ChatClass{&tg.Chat{ID: 22, Title: "Team", Photo: &tg.ChatPhotoEmpty{}}},
+	})
+	expectHistory(t, mock, 0, &tg.MessagesMessages{
+		Users: []tg.UserClass{&tg.User{ID: 11, FirstName: "Ada"}, &tg.User{ID: 12, FirstName: "Build", Bot: true}},
+		Messages: []tg.MessageClass{
+			&tg.Message{ID: 2, PeerID: peer, FromID: &tg.PeerUser{UserID: 12}, Date: int(syncStart.Unix()), Message: "quartz"},
+			&tg.Message{ID: 1, PeerID: peer, FromID: &tg.PeerUser{UserID: 11}, Date: int(syncStart.Unix()), Message: "quartz"},
+		},
+	})
+	expectHistory(t, mock, 2, &tg.MessagesMessages{})
+	_, err := Sync(ctx, tg.NewClient(mock), st, sourceID, SyncOptions{})
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"Ada"}, testutil.CountedTopicNames(t, st, "quartz", 2))
+}

@@ -263,13 +263,14 @@ func importChatProgress(ctx context.Context, st *store.Store, resolve func(strin
 			}
 		}
 		fromMe := sender != 0 && sender == ownerPID
+		automated := !fromMe && (chat.Type == "bot_chat" || m.FromBot)
 		id, exists := existing[key]
 		writes, err := mediaWrites(ctx, st, id, m, opts, summary)
 		if err != nil {
 			return lastFlushedID, err
 		}
 		if exists {
-			if chat.Type == "bot_chat" && !fromMe {
+			if automated {
 				if err := markExistingMessageAutomated(ctx, st, id); err != nil {
 					return lastFlushedID, err
 				}
@@ -318,7 +319,7 @@ func importChatProgress(ctx context.Context, st *store.Store, resolve func(strin
 			Automated           bool   `json:"automated,omitzero"`
 		}{
 			ForwardedFrom: m.ForwardedFrom,
-			Automated:     chat.Type == "bot_chat" && !fromMe,
+			Automated:     automated,
 		}
 		if m.ReplyTo != 0 {
 			parentPeer := m.ReplyToPeerID

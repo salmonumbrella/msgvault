@@ -12,7 +12,9 @@ import (
 
 // participantIdentifierType namespaces Slack user IDs in
 // participant_identifiers. IDs are only unique per workspace, so the stored
-// identifier value is "<team_id>:<user_id>".
+// identifier value is "<team_id>:<user_id>". A bot posting without a user is
+// "<team_id>:bot:<bot_id>". Users listed as bots also carry the same
+// workspace-scoped user ID under "slack_bot_user".
 const participantIdentifierType = "slack"
 
 // participantResolver resolves Slack user IDs to msgvault participant IDs,
@@ -202,6 +204,7 @@ func (r *participantResolver) resolveIdentity(ctx context.Context, room int64, k
 		pid, fallbackErr := r.store.EnsureParticipantByIdentifierContext(ctx, participantIdentifierType, input.IdentifierValue, "")
 		if fallbackErr == nil {
 			r.fallback[key] = pid
+			fallbackErr = r.markBot(ctx, key, pid)
 		}
 		return pid, fallbackErr
 	}
@@ -218,7 +221,17 @@ func (r *participantResolver) resolveIdentity(ctx context.Context, room int64, k
 	} else {
 		r.fallback[key] = result.ParticipantID
 	}
-	return result.ParticipantID, nil
+	return result.ParticipantID, r.markBot(ctx, key, result.ParticipantID)
+}
+
+// markBot records that a user listed as a bot is automated, so messages stored
+// before Slack said so stop counting. It takes the exclusive policy lock, so it
+// must run before the page transaction opens.
+func (r *participantResolver) markBot(ctx context.Context, userID string, pid int64) error {
+	if !r.users[userID].IsBot {
+		return nil
+	}
+	return r.store.SetParticipantIdentifierContext(ctx, pid, "slack_bot_user", r.identifierValue(userID))
 }
 
 // resolvePage resolves every participant a page's messages (and optional extra
@@ -319,6 +332,9 @@ func (r *participantResolver) resolvePage(ctx context.Context, room int64, msgs 
 				r.fallback[p.key] = pid
 			}
 			r.resolving[p.key] = pid
+			if err := r.markBot(ctx, p.key, pid); err != nil {
+				return err
+			}
 		}
 		r.page = r.resolving
 		return nil

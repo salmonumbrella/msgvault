@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -757,4 +758,48 @@ func TestImportSlackdumpMentionsFollowMergeOfEarlierMention(t *testing.T) {
 	}
 	requirements.NoError(rows.Err())
 	assertions.Equal([]int64{survivor}, mentions)
+}
+
+func TestImportSlackdumpExcludesBotFromTopicAuthors(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(root, "general"), 0o755))
+	writeUsers := func(ciIsBot bool) {
+		require.NoError(t, os.WriteFile(filepath.Join(root, "users.json"), fmt.Appendf(nil, `[
+ {"id":"UALICE","team_id":"T_TEST","name":"alice"},
+ {"id":"UADA","team_id":"T_TEST","name":"ada","profile":{"display_name":"Ada","email":"ada@example.com"}},
+ {"id":"UBUILD","team_id":"T_TEST","name":"build","is_bot":true,"profile":{"display_name":"Build"}},
+ {"id":"UCI","team_id":"T_TEST","name":"ci","is_bot":%t,"profile":{"display_name":"CI"}}
+]`, ciIsBot), 0o644))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(root, "channels.json"), []byte(`[{"id":"C001","name":"general","is_channel":true,"is_member":true,"members":["UALICE","UADA","UBUILD","UCI"]}]`), 0o644))
+	writeUsers(false)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "general/2024-01-01.json"), []byte(`[
+ {"type":"message","ts":"1704067200.000001","user":"UADA","text":"quartz"},
+ {"type":"message","ts":"1704067201.000001","user":"UBUILD","text":"quartz"},
+ {"type":"message","ts":"1704067202.000001","user":"UCI","text":"quartz"}
+]`), 0o644))
+
+	st := testutil.NewTestStore(t)
+	_, err := ImportSlackdump(t.Context(), st, root, SlackdumpImportOptions{Me: "UALICE"})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"Ada", "CI"}, testutil.CountedTopicNames(t, st, "quartz", 3))
+
+	botID, _, err := st.ParticipantByIdentifier(participantIdentifierType, "T_TEST:UBUILD")
+	require.NoError(t, err)
+	var slackIDs int
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind(`
+		SELECT COUNT(*) FROM participant_identifiers
+		WHERE participant_id = ? AND identifier_type = 'slack'`), botID).Scan(&slackIDs))
+	assert.Equal(t, 1, slackIDs)
+
+	// The later export lists CI as a bot and no longer holds its older message.
+	writeUsers(true)
+	require.NoError(t, os.Remove(filepath.Join(root, "general/2024-01-01.json")))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "general/2024-01-02.json"), []byte(`[
+ {"type":"message","ts":"1704153600.000001","user":"UCI","bot_id":"B002","text":"quartz"}
+]`), 0o644))
+	_, err = ImportSlackdump(t.Context(), st, root, SlackdumpImportOptions{Me: "UALICE"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Ada"}, testutil.CountedTopicNames(t, st, "quartz", 4))
 }
