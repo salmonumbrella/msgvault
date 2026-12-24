@@ -74,7 +74,7 @@ func commitmentParties(m store.CommitmentMessage) (direction string, other store
 // judge it. It may parse the stored original, so callers check the parties
 // first.
 func commitmentVouched(m store.CommitmentMessage, r *storeReader) (bool, error) {
-	r.chat = m.ConversationType == "direct_chat"
+	r.in(store.LoopConversation{ConversationType: m.ConversationType, SourceType: m.SourceType})
 	w := walker{email: !r.chat, r: r, evidence: map[int64]store.LoopMessageEvidence{}}
 	if neutral, err := w.neutral(m.LoopMessage); err != nil || neutral {
 		return false, err

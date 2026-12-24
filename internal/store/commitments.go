@@ -34,6 +34,7 @@ type CommitmentMessage struct {
 	LoopMessage
 
 	ConversationType string
+	SourceType       string
 	GroupChat        bool
 	Promises         []peoplesweep.CommitmentPromise
 }
@@ -81,7 +82,7 @@ func (s *Store) commitmentRows(ctx context.Context, q CommitmentQuery) ([]Commit
 			selected = "(" + selected + " OR mc.last_due_on > ?)"
 			args = append(args, s.dialect.TimestampParam(q.Since), q.Since.Format(time.DateOnly))
 		}
-		query = `SELECT m.id, c.id, c.conversation_type, '[]' FROM messages m
+		query = `SELECT m.id, c.id, c.conversation_type, src.source_type, '[]' FROM messages m
 			JOIN conversations c ON c.id = m.conversation_id
 			JOIN sources src ON src.id = m.source_id
 			LEFT JOIN message_commitments mc ON mc.message_id = m.id
@@ -89,7 +90,7 @@ func (s *Store) commitmentRows(ctx context.Context, q CommitmentQuery) ([]Commit
 				AND mc.promises IS NULL
 			ORDER BY ` + sent + ` DESC, m.id DESC`
 	} else {
-		query = `SELECT m.id, c.id, c.conversation_type, mc.promises FROM message_commitments mc
+		query = `SELECT m.id, c.id, c.conversation_type, src.source_type, mc.promises FROM message_commitments mc
 			JOIN messages m ON m.id = mc.message_id
 			JOIN conversations c ON c.id = m.conversation_id
 			JOIN sources src ON src.id = m.source_id
@@ -109,7 +110,7 @@ func (s *Store) commitmentRows(ctx context.Context, q CommitmentQuery) ([]Commit
 	for rows.Next() {
 		var m CommitmentMessage
 		var promises string
-		if err := rows.Scan(&m.ID, &m.ConversationID, &m.ConversationType, &promises); err != nil {
+		if err := rows.Scan(&m.ID, &m.ConversationID, &m.ConversationType, &m.SourceType, &promises); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(promises), &m.Promises); err != nil {

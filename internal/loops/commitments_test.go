@@ -584,3 +584,13 @@ func TestDuplicateMessagesTransferMatchingCitations(t *testing.T) {
 		})
 	}
 }
+
+func TestSweepPreservesWhatsAppQuestionAfterDeletion(t *testing.T) {
+	s := newPromiseSweep(t)
+	s.track(alex)
+	question, notice := persistChatQuestion(t, s.f, "whatsapp", "You deleted this message.")
+	assert.NotContains(t, s.run(), notice)
+	result := list(t, s.f, loops.Options{})
+	require.Len(t, result.Loops, 1)
+	assert.Equal(t, question, result.Loops[0].Anchor.ID)
+}
