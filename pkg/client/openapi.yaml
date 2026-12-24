@@ -18777,6 +18777,9 @@ components:
           type: integer
         channel:
           type: string
+        copies:
+          format: int64
+          type: integer
         first_at:
           format: date-time
           type: string
@@ -18947,6 +18950,9 @@ components:
       properties:
         channel:
           type: string
+        copies:
+          format: int64
+          type: integer
         direction:
           type: string
         people:
@@ -19609,7 +19615,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 5.140.0
+  version: 5.141.0
 openapi: 3.0.3
 paths:
   /api/daemon/identity:

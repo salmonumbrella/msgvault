@@ -665,3 +665,79 @@ func TestTimelineStoreBurstsScopeAndResolution(t *testing.T) {
 	require.NotNil(cutoffPage.Meetings[0].Occurrence)
 	assert.Equal(allDayStart, cutoffPage.Meetings[0].Occurrence.Start.UTC())
 }
+
+func TestTimelineBurstEmailCopies(t *testing.T) {
+	for _, tc := range []struct {
+		name, left, right   string
+		wantLeft, wantRight int
+		copies              int
+	}{
+		{"identical", "ab", "ab", 2, 0, 2},
+		{"fuller second", "a", "abc", 0, 3, 2},
+		{"shared newest", "ac", "bc", 2, 1, 2},
+		{"missing ID", "-", "-", 1, 1, 0},
+		{"chat", "a", "a", 1, 1, 0},
+		{"same account", "aa", "", 1, 0, 2},
+		{"observed and received", "a", "a", 1, 0, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			f := storetest.New(t)
+			second, err := f.Store.GetOrCreateSource("gmail", "second@example.test")
+			require.NoError(t, err)
+			owner := f.EnsureParticipant("second@example.test", "Owner", "example.test")
+			require.NoError(t, f.Store.AddAccountIdentity(second.ID, "second@example.test", "manual"))
+			at := time.Date(2026, 10, 22, 14, 0, 0, 0, time.UTC)
+			var older int64
+			for source, keys := range map[int64]string{f.Source.ID: tc.left, second.ID: tc.right} {
+				kind := "email_thread"
+				if tc.name == "chat" {
+					kind = "chat"
+				}
+				conv, err := f.Store.EnsureConversationWithType(source, "thread", kind, "Thread")
+				require.NoError(t, err)
+				for i, key := range keys {
+					m := f.NewMessage().WithSentAt(at.Add(time.Duration(i) * time.Minute)).Build()
+					m.SourceID, m.ConversationID = source, conv
+					if key != '-' {
+						m.RFC822MessageID = sql.NullString{String: string(key) + "@example.test", Valid: true}
+					}
+					id, err := f.Store.UpsertMessage(m)
+					require.NoError(t, err)
+					if key == 'b' {
+						older = id
+					}
+					if source == second.ID {
+						require.NoError(t, f.Store.ReplaceMessageRecipients(id, "to", []int64{owner}, nil))
+					}
+				}
+			}
+			projector, err := activity.NewProjector(f.Store, activity.Options{Timezone: "UTC"})
+			require.NoError(t, err)
+			_, err = projector.RunOnce(ctx)
+			require.NoError(t, err)
+			want := map[int64]int{f.Source.ID: tc.wantLeft, second.ID: tc.wantRight}
+			limit := 2
+			if tc.wantLeft == 0 || tc.wantRight == 0 {
+				limit = 1
+			}
+			page, err := f.Store.ListTimelineBurstsContext(ctx, store.TimelineBurstQuery{Limit: limit})
+			require.NoError(t, err)
+			assert.False(t, page.Truncated)
+			require.Len(t, page.Bursts, limit)
+			for _, b := range page.Bursts {
+				assert.Equal(t, want[b.SourceID], b.MessageCount)
+				delete(want, b.SourceID)
+				if tc.name == "shared newest" && b.SourceID == second.ID {
+					assert.Equal(t, older, b.AnchorMessageID)
+					assert.Zero(t, b.Copies)
+				} else {
+					assert.Equal(t, tc.copies, b.Copies)
+				}
+				if tc.name == "observed and received" {
+					assert.Equal(t, 1, b.Inbound)
+				}
+			}
+		})
+	}
+}

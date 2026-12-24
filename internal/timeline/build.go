@@ -755,15 +755,14 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 	fromBound := anchorCivil.AddDate(0, 0, -anchorLookbackDay).Format(time.DateOnly)
 	toBound := anchorCivil.AddDate(0, 0, anchorLookbackDay).Format(time.DateOnly)
 	anchorDate := anchorCivil.Format(time.DateOnly)
-	beforeToDate := anchorCivil.AddDate(0, 0, 1).Format(time.DateOnly)
-	afterFromDate := anchorCivil.AddDate(0, 0, -1).Format(time.DateOnly)
 
+	// Rank copies over the same dates on both sides of the anchor.
 	entries := make([]Entry, 0, before+after+1)
 	var prevBursts, nextBursts []store.TimelineBurst
 	if before > 0 {
 		prev, err := src.Store.ListTimelineBurstsContext(ctx, store.TimelineBurstQuery{
 			FromDate:              fromBound,
-			ToDate:                beforeToDate,
+			ToDate:                toBound,
 			OccurredBefore:        &anchorTime,
 			OccurredBeforeID:      anchorMsgID,
 			OccurredBeforeOrEqual: anchorMsgID == 0 && after == 0,
@@ -780,7 +779,7 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 	}
 	if after > 0 {
 		next, err := src.Store.ListTimelineBurstsContext(ctx, store.TimelineBurstQuery{
-			FromDate:             afterFromDate,
+			FromDate:             fromBound,
 			ToDate:               toBound,
 			OccurredAfter:        &anchorTime,
 			OccurredAfterID:      anchorMsgID,
@@ -1017,6 +1016,7 @@ func burstToEntry(b store.TimelineBurst, scope Scope) Entry {
 		Open:       filterOpenTargets(open, scope),
 		HiddenText: b.HiddenText,
 		Burst: &BurstEntry{
+			Copies:          b.Copies,
 			Channel:         string(b.Channel),
 			People:          people,
 			Inbound:         b.Inbound,
@@ -1063,6 +1063,7 @@ func messageToEntry(m store.TimelineMessage, scope Scope, anchor bool) Entry {
 		Anchor:     anchor,
 		HiddenText: m.HiddenText,
 		Message: &MessageEntry{
+			Copies:    m.Copies,
 			Channel:   string(m.Channel),
 			Direction: string(m.Direction),
 			People:    people,

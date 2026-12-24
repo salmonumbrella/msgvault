@@ -40,6 +40,7 @@ type TimelineCounterpart struct {
 
 // TimelineBurst groups projected messages for one conversation and local date.
 type TimelineBurst struct {
+	Copies          int
 	Key             string
 	SourceID        int64
 	ConversationID  int64
@@ -65,6 +66,7 @@ type TimelineBurstPage struct {
 
 // TimelineMessage carries metadata for one anchor or representative message.
 type TimelineMessage struct {
+	Copies         int
 	ID             int64
 	SourceID       int64
 	ConversationID int64
@@ -168,34 +170,6 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			where = append(where, "ae.local_date <= ?")
 			args = append(args, q.ToDate)
 		}
-		if q.OccurredAfter != nil {
-			after := q.OccurredAfter.UTC()
-			switch {
-			case q.OccurredAfterID > 0:
-				where = append(where, "(ae.occurred_at > ? OR (ae.occurred_at = ? AND ae.message_id > ?))")
-				args = append(args, after, after, q.OccurredAfterID)
-			case q.OccurredAfterOrEqual:
-				where = append(where, "ae.occurred_at >= ?")
-				args = append(args, after)
-			default:
-				where = append(where, "ae.occurred_at > ?")
-				args = append(args, after)
-			}
-		}
-		if q.OccurredBefore != nil {
-			before := q.OccurredBefore.UTC()
-			switch {
-			case q.OccurredBeforeID > 0:
-				where = append(where, "(ae.occurred_at < ? OR (ae.occurred_at = ? AND ae.message_id < ?))")
-				args = append(args, before, before, q.OccurredBeforeID)
-			case q.OccurredBeforeOrEqual:
-				where = append(where, "ae.occurred_at <= ?")
-				args = append(args, before)
-			default:
-				where = append(where, "ae.occurred_at < ?")
-				args = append(args, before)
-			}
-		}
 		if q.ConversationID > 0 {
 			where = append(where, "ae.conversation_id = ?")
 			args = append(args, q.ConversationID)
@@ -222,6 +196,42 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			args = append(args, partArgs...)
 		}
 
+		// Apply time cursors only after choosing a representative. Either copy
+		// can be the requested anchor, including one that lost the ranking.
+		cursor := []string{"copy_rank = 1"}
+		const excludeAnchor = "NOT COALESCE(ae.copy_key = (SELECT copy_key FROM eligible WHERE message_id = ?), FALSE)"
+		if q.OccurredAfter != nil {
+			after := q.OccurredAfter.UTC()
+			switch {
+			case q.OccurredAfterID > 0:
+				cursor = append(cursor, "(ae.occurred_at > ? OR (ae.occurred_at = ? AND ae.message_id > ?))")
+				args = append(args, after, after, q.OccurredAfterID)
+				cursor = append(cursor, excludeAnchor)
+				args = append(args, q.OccurredAfterID)
+			case q.OccurredAfterOrEqual:
+				cursor = append(cursor, "ae.occurred_at >= ?")
+				args = append(args, after)
+			default:
+				cursor = append(cursor, "ae.occurred_at > ?")
+				args = append(args, after)
+			}
+		}
+		if q.OccurredBefore != nil {
+			before := q.OccurredBefore.UTC()
+			switch {
+			case q.OccurredBeforeID > 0:
+				cursor = append(cursor, "(ae.occurred_at < ? OR (ae.occurred_at = ? AND ae.message_id < ?))")
+				args = append(args, before, before, q.OccurredBeforeID)
+				cursor = append(cursor, excludeAnchor)
+				args = append(args, q.OccurredBeforeID)
+			case q.OccurredBeforeOrEqual:
+				cursor = append(cursor, "ae.occurred_at <= ?")
+				args = append(args, before)
+			default:
+				cursor = append(cursor, "ae.occurred_at < ?")
+				args = append(args, before)
+			}
+		}
 		order := "ASC"
 		if q.Descending {
 			order = "DESC"
@@ -229,7 +239,7 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 		args = append(args, q.Limit+1)
 
 		query := `
-			WITH filtered AS (
+			WITH eligible AS (
 				SELECT ae.source_id,
 				       COALESCE(ae.conversation_id, -ae.message_id) AS conv_key,
 				       COALESCE(ae.conversation_id, 0) AS conv_id,
@@ -238,12 +248,28 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 				       ae.occurred_at,
 				       ae.direction,
 				       ae.message_id,
-				       ROW_NUMBER() OVER (
+				       CASE WHEN ae.channel = 'email' AND m.rfc822_message_id <> ''
+				            THEN ` + s.dialect.RFC822CanonicalIDExpr("m.rfc822_message_id") + ` END AS copy_key,
+				       COUNT(*) OVER (
 				           PARTITION BY ae.source_id, COALESCE(ae.conversation_id, -ae.message_id), ae.local_date
-				           ORDER BY ae.occurred_at DESC, ae.message_id DESC
-				       ) AS rn
+				       ) AS burst_size
 				FROM activity_events ae
+				JOIN messages m ON m.id = ae.message_id
 				WHERE ` + strings.Join(where, " AND ") + `
+			), ranked AS (
+				SELECT eligible.*,
+				       COUNT(*) OVER copies AS copy_count,
+				       ` + timelineDirectionPriority + ` OVER copies AS priority,
+				       ROW_NUMBER() OVER (copies ORDER BY burst_size DESC, source_id, conv_key, message_id) AS copy_rank
+				FROM eligible
+				WINDOW copies AS (PARTITION BY copy_key, CASE WHEN copy_key IS NULL THEN message_id END)
+			), filtered AS (
+				SELECT ae.*, ROW_NUMBER() OVER (
+				           PARTITION BY source_id, conv_key, local_date
+				           ORDER BY occurred_at DESC, message_id DESC
+				       ) AS rn
+				FROM ranked ae
+				WHERE ` + strings.Join(cursor, " AND ") + `
 			)
 			SELECT source_id,
 			       conv_id,
@@ -251,9 +277,10 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			       MIN(channel) AS channel,
 			       MIN(occurred_at) AS first_at,
 			       MAX(occurred_at) AS last_at,
-			       SUM(CASE WHEN direction = 'inbound' THEN 1 ELSE 0 END) AS inbound,
-			       SUM(CASE WHEN direction = 'outbound' THEN 1 ELSE 0 END) AS outbound,
+			       SUM(CASE WHEN priority = 1 THEN 1 ELSE 0 END) AS inbound,
+			       SUM(CASE WHEN priority = 2 THEN 1 ELSE 0 END) AS outbound,
 			       COUNT(*) AS msg_count,
+			       COALESCE(NULLIF(MAX(copy_count), 1), 0) AS copies,
 			       MAX(CASE WHEN rn = 1 THEN message_id END) AS anchor_id
 			FROM filtered
 			GROUP BY source_id, conv_key, conv_id, local_date
@@ -271,7 +298,7 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			var firstAt, lastAt nullableTimestamp
 			if scanErr := rows.Scan(
 				&b.SourceID, &b.ConversationID, &b.LocalDate, &channel,
-				&firstAt, &lastAt, &b.Inbound, &b.Outbound, &b.MessageCount, &b.AnchorMessageID,
+				&firstAt, &lastAt, &b.Inbound, &b.Outbound, &b.MessageCount, &b.Copies, &b.AnchorMessageID,
 			); scanErr != nil {
 				_ = rows.Close()
 				return fmt.Errorf("scan timeline burst: %w", scanErr)
@@ -535,6 +562,9 @@ func (s *Store) loadTimelineCounterpartsTx(ctx context.Context, tx *loggedTx, id
 	return out, nil
 }
 
+// A sent copy takes precedence over a received copy, then an observed one.
+const timelineDirectionPriority = `MAX(CASE direction WHEN 'outbound' THEN 2 WHEN 'inbound' THEN 1 ELSE 0 END)`
+
 // GetTimelineMessageContext loads one source-scoped eligible message for anchor views.
 func (s *Store) GetTimelineMessageContext(ctx context.Context, messageID int64) (TimelineMessage, error) {
 	if messageID <= 0 {
@@ -547,16 +577,17 @@ func (s *Store) GetTimelineMessageContext(ctx context.Context, messageID int64) 
 		args = append(args, messageID)
 		args = append(args, scopeArgs...)
 		var channel, direction string
+		var hasID bool
 		var occurred nullableTimestamp
 		err := tx.QueryRowContext(ctx, `
 			SELECT ae.message_id, ae.source_id, COALESCE(ae.conversation_id, 0),
-			       ae.channel, ae.direction, ae.occurred_at, ae.local_date,
+			       ae.channel, ae.direction, ae.occurred_at, ae.local_date, COALESCE(m.rfc822_message_id, '') <> '',
 			       COALESCE(m.subject, ''), COALESCE(m.snippet, ''), COALESCE(m.hidden_text_present, FALSE)
 			FROM activity_events ae
 			JOIN messages m ON m.id = ae.message_id
 			WHERE ae.message_id = ? AND `+FullActivityEventWhere("ae")+scope, args...).Scan(
 			&out.ID, &out.SourceID, &out.ConversationID,
-			&channel, &direction, &occurred, &out.LocalDate,
+			&channel, &direction, &occurred, &out.LocalDate, &hasID,
 			&out.Subject, &out.Snippet, &out.HiddenText,
 		)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -568,6 +599,24 @@ func (s *Store) GetTimelineMessageContext(ctx context.Context, messageID int64) 
 		out.Channel = ActivityChannel(channel)
 		out.Direction = ActivityDirection(direction)
 		out.OccurredAt = occurred.Time.UTC()
+		if out.Channel == ChannelEmail && hasID {
+			canonical := s.dialect.RFC822CanonicalIDExpr
+			var priority int
+			err = tx.QueryRowContext(ctx, `
+				SELECT COUNT(*), `+timelineDirectionPriority+`
+				FROM messages m JOIN activity_events ae ON ae.message_id = m.id
+				WHERE `+canonical("m.rfc822_message_id")+` = (
+				    SELECT `+canonical("rfc822_message_id")+` FROM messages WHERE id = ?
+				) AND ae.channel = 'email' AND ae.ref_kind = 'message'
+				  AND `+FullActivityEventWhere("ae")+scope, args...).Scan(&out.Copies, &priority)
+			if err != nil {
+				return fmt.Errorf("read timeline copies: %w", err)
+			}
+			if out.Copies == 1 {
+				out.Copies = 0
+			}
+			out.Direction = [...]ActivityDirection{DirectionObserved, DirectionInbound, DirectionOutbound}[priority]
+		}
 		counterparts, err := s.loadTimelineCounterpartsTx(ctx, tx, []int64{out.ID})
 		if err != nil {
 			return err

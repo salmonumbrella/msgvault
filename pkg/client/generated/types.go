@@ -18982,6 +18982,7 @@ func (t TimelineAnchor) Validate() error {
 type TimelineBurstEntry struct {
 	AnchorMessageID int64                 `json:"anchor_message_id"`
 	Channel         string                `json:"channel" validate:"required"`
+	Copies          *int64                `json:"copies,omitempty"`
 	FirstAt         time.Time             `json:"first_at" validate:"required"`
 	Inbound         int64                 `json:"inbound"`
 	LastAt          time.Time             `json:"last_at" validate:"required"`
@@ -19235,6 +19236,7 @@ func (t TimelineMeetingEntry) Validate() error {
 
 type TimelineMessageEntry struct {
 	Channel       string                `json:"channel" validate:"required"`
+	Copies        *int64                `json:"copies,omitempty"`
 	Direction     string                `json:"direction" validate:"required"`
 	People        []TimelinePerson      `json:"people,omitempty"`
 	Subject       *string               `json:"subject,omitzero"`

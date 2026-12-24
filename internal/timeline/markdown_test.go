@@ -67,3 +67,17 @@ func TestEntryPeopleExtractsParticipantsAcrossKinds(t *testing.T) {
 	assert.Equal([]Person{bob}, EntryPeople(Entry{Kind: "loop", Loop: &LoopEntry{Person: bob}}))
 	assert.Empty(EntryPeople(Entry{Kind: "note", Note: &NoteEntry{Body: UntrustedText{Text: "Note"}}}))
 }
+
+func TestMarkdownEmailCopies(t *testing.T) {
+	for _, n := range []int{1, 2} {
+		var b strings.Builder
+		writeEntry(&b, Entry{Kind: "burst", Burst: &BurstEntry{Channel: "email", Inbound: 2, Outbound: 1, Copies: n}}, time.UTC, false)
+		writeEntry(&b, Entry{Kind: "message", Anchor: true, Message: &MessageEntry{Channel: "email", Direction: "inbound", Copies: n}}, time.UTC, false)
+		if n == 1 {
+			assert.NotContains(t, b.String(), "copies")
+			continue
+		}
+		assert.Contains(t, b.String(), "(↓2 ↑1, 2 copies)")
+		assert.Contains(t, b.String(), "[anchor] 00:00 [email inbound, 2 copies]")
+	}
+}

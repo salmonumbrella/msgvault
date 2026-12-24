@@ -32,6 +32,7 @@ Connect AI assistants through the [native MCP endpoints](usage/chat.md#native-da
 API schema `5.98.0` adds `GET /api/v1/timeline` (`operationId: getTimeline`) for
 bounded day, relationship, and anchor reads over archived messages, meetings,
 linked transcripts, open loops, briefs, and daily notes.
+When emails share a Message-ID, the timeline counts them once and reports `copies` only for multiple visible copies (the highest count for any email in a burst).
 
 - **Query parameters**: `mode` (`day`, `relationship`, or `anchor`; inferred
   from `with` or `around`), `date`, `from` + `to` (max 31 days), `days`

@@ -187,6 +187,13 @@ func writePersonHeader(b *strings.Builder, p *PersonHeader, loc *time.Location) 
 	}
 }
 
+func copyLabel(n int) string {
+	if n < 2 {
+		return ""
+	}
+	return fmt.Sprintf(", %d copies", n)
+}
+
 func writeEntry(b *strings.Builder, e Entry, loc *time.Location, showDate bool) {
 	marker := "-"
 	if e.Anchor {
@@ -252,7 +259,7 @@ func writeEntry(b *strings.Builder, e Entry, loc *time.Location, showDate bool) 
 			return
 		}
 		names := joinPeople(br.People)
-		counts := fmt.Sprintf("↓%d ↑%d", br.Inbound, br.Outbound)
+		counts := fmt.Sprintf("↓%d ↑%d", br.Inbound, br.Outbound) + copyLabel(br.Copies)
 		snippet := br.Snippet.Text
 		if e.HiddenText {
 			snippet = "[hidden text]"
@@ -268,7 +275,7 @@ func writeEntry(b *strings.Builder, e Entry, loc *time.Location, showDate bool) 
 		if e.HiddenText {
 			snippet = "[hidden text]"
 		}
-		fmt.Fprintf(b, "%s %s [%s %s] %s — %s (%s)\n", marker, clock, msg.Channel, msg.Direction, names, snippet, e.Ref)
+		fmt.Fprintf(b, "%s %s [%s %s] %s — %s (%s)\n", marker, clock, msg.Channel, msg.Direction+copyLabel(msg.Copies), names, snippet, e.Ref)
 	case "loop":
 		l := e.Loop
 		if l == nil {

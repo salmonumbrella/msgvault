@@ -40,6 +40,7 @@ explains their defaults. Flags a parent command defines, such as
 Read a bounded timeline of archived messages, meetings, linked transcripts, open
 loops, person briefs, and daily notes through the selected daemon. Defaults to
 Markdown covering the last two days in `[activity].timezone`. If those days have no conversations, it also includes the latest older conversations.
+The timeline counts emails with the same Message-ID once and shows the largest copy count in a conversation when any email has multiple visible copies.
 
 ```bash
 msgvault timeline

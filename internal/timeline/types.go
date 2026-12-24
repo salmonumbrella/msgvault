@@ -203,6 +203,7 @@ type MeetingEntry struct {
 
 // BurstEntry summarizes messages for one conversation on one local date.
 type BurstEntry struct {
+	Copies          int           `json:"copies,omitempty,omitzero"`
 	Channel         string        `json:"channel"`
 	People          []Person      `json:"people,omitempty"`
 	Inbound         int           `json:"inbound"`
@@ -217,6 +218,7 @@ type BurstEntry struct {
 
 // MessageEntry describes a single anchor message.
 type MessageEntry struct {
+	Copies    int           `json:"copies,omitempty,omitzero"`
 	Channel   string        `json:"channel"`
 	Direction string        `json:"direction"`
 	People    []Person      `json:"people,omitempty"`
