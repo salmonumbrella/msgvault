@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"mime"
 	"mime/multipart"
@@ -139,15 +140,15 @@ func BuildRFC5322(msg *MessageEntry, attachments []AttachmentEntry) ([]byte, err
 // unencoded nested messages so their boundaries differ from the parent's.
 func multipartWriter(buf *bytes.Buffer, msg *MessageEntry, attachments []AttachmentEntry) *multipart.Writer {
 	h := sha256.New()
-	fmt.Fprintf(h, "%d:%d:%s%s", len(msg.BodyText), len(msg.BodyHTML), msg.BodyText, msg.BodyHTML)
+	_, _ = fmt.Fprintf(h, "%d:%d:%s%s", len(msg.BodyText), len(msg.BodyHTML), msg.BodyText, msg.BodyHTML)
 	for i := range attachments {
 		data := attachments[i].Content
-		fmt.Fprintf(h, ":%d:", len(data))
+		_, _ = fmt.Fprintf(h, ":%d:", len(data))
 		h.Write(data)
 	}
 	w := multipart.NewWriter(buf)
 	// Match the standard writer's 60 hex characters to preserve size limits.
-	_ = w.SetBoundary(fmt.Sprintf("%x", h.Sum(nil)[:30]))
+	_ = w.SetBoundary(hex.EncodeToString(h.Sum(nil)[:30]))
 	return w
 }
 

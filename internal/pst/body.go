@@ -99,7 +99,7 @@ func readPropertyBytes(reader pstlib.PropertyReader, maxBytes int64) ([]byte, er
 	}
 	data := make([]byte, size)
 	if _, err := reader.ReadAt(data, 0); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read property: %w", err)
 	}
 	return data, nil
 }

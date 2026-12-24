@@ -134,13 +134,13 @@ func TestCollectAttachments(t *testing.T) {
 	get := func(i int) (*pstlib.Attachment, error) {
 		switch i {
 		case 0:
-			return &pstlib.Attachment{Attachment: properties.Attachment{AttachMethod: &method, AttachLongFilename: &link, AttachLongPathname: &path}}, nil
+			return &pstlib.Attachment{AttachMethod: &method, AttachLongFilename: &link, AttachLongPathname: &path}, nil
 		case 1:
 			return nil, errors.New("bad row")
 		case 2:
-			return &pstlib.Attachment{Attachment: properties.Attachment{AttachMethod: &method}}, nil
+			return &pstlib.Attachment{AttachMethod: &method}, nil
 		case 3:
-			return &pstlib.Attachment{Attachment: properties.Attachment{AttachFilename: &broken}, PropertyContext: &pstlib.PropertyContext{}}, nil
+			return &pstlib.Attachment{AttachFilename: &broken, PropertyContext: &pstlib.PropertyContext{}}, nil
 		case 4:
 			return attachmentWithData(6, pstlib.PropertyTypeObject, make([]byte, 8)), nil
 		default:
@@ -242,7 +242,7 @@ func TestAttachedMessageClass(t *testing.T) {
 			for _, kind := range []pstlib.PropertyType{pstlib.PropertyTypeString, pstlib.PropertyTypeString8} {
 				att := attachedMessage(class, []byte{'x', 0}, kind, 0)
 				file, err := readAttachedEmail(att, 1024, 0)
-				assert.ErrorIs(t, err, ErrNotEmail, "type %v", kind)
+				require.ErrorIs(t, err, ErrNotEmail, "type %v", kind)
 				assert.NotEmpty(t, file.Content)
 			}
 		})
@@ -353,6 +353,6 @@ func TestAttachedMessageWithFiles(t *testing.T) {
 func TestAttachedMessageRTFOnly(t *testing.T) {
 	att := attachedMessageWithBody("IPM.Note", []byte("rtf"), pstlib.PropertyTypeString, 0, 0x1009, pstlib.PropertyTypeBinary)
 	file, err := readAttachedEmail(att, 1024, 0)
-	assert.ErrorContains(t, err, "RTF body not imported")
+	require.ErrorContains(t, err, "RTF body not imported")
 	assert.NotEmpty(t, file.Content)
 }
