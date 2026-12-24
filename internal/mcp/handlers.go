@@ -165,6 +165,7 @@ type handlers struct {
 	timelineBackend      TimelineBackend
 	personAgendaBackend  PersonAgendaBackend
 	personCards          PersonCardsBackend
+	whoKnows             WhoKnowsBackend
 	personTierBackend    PersonTierBackend
 	kata                 KataBackend
 	identityReview       IdentityReviewBackend

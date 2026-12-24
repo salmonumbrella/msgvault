@@ -156,6 +156,7 @@ type ServeOptions struct {
 	ChatDiscoveryBackend   ChatDiscoveryBackend
 	PersonAgendaBackend    PersonAgendaBackend
 	PersonCardsBackend     PersonCardsBackend
+	WhoKnowsBackend        WhoKnowsBackend
 	PersonTierBackend      PersonTierBackend
 	Kata                   KataBackend
 	ContactRoutesBackend   ContactRoutesBackend
@@ -568,6 +569,7 @@ func newMCPServerWithPolicy(
 		timelineBackend:      opts.Timeline,
 		personAgendaBackend:  opts.PersonAgendaBackend,
 		personCards:          opts.PersonCardsBackend,
+		whoKnows:             opts.WhoKnowsBackend,
 		personTierBackend:    opts.PersonTierBackend,
 		kata:                 opts.Kata,
 		identityReview:       opts.IdentityReview,
