@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -10,9 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/api"
-	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/internal/textutil"
-	apiclient "go.kenn.io/msgvault/pkg/client"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
 
@@ -61,16 +58,9 @@ you and from automated senders do not count.`,
 				return err
 			}
 			defer func() { _ = client.Close() }()
-			response, err := daemonclient.APIResponse(client,
-				func(c *apiclient.Client) (*generated.FindPeopleWhoKnowResp, error) {
-					return c.FindPeopleWhoKnowWithResponse(cmd.Context(),
-						&generated.FindPeopleWhoKnowRequestOptions{Query: &query})
-				})
+			response, err := client.FindWhoKnows(cmd.Context(), query)
 			if err != nil {
 				return err
-			}
-			if response.JSON200 == nil || len(response.Body) == 0 {
-				return errors.New("who-knows response was empty")
 			}
 			if jsonOutput {
 				_, err = cmd.OutOrStdout().Write(response.Body)

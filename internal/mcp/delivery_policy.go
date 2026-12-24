@@ -29,14 +29,6 @@ var stableDeliveryPolicyDefinitions = []toolDefinition{
 	explicitlyConfirmedWriteDefinition(ToolClearDeliveryPolicy, "Clear a delivery policy override back to inheritance after owner confirmation (omit endpoint for person default; requires expected_revision and reason).", outputSchemaFor[store.DeliveryPolicyWrite](), outputSchemaFor[store.DeliveryPolicyReceipt](), (*handlers).clearDeliveryPolicy, toolSecurityDeliveryPolicyWrite),
 }
 
-func decodeDeliveryToolArgs(req toolRequest, dst any) error {
-	data, err := json.Marshal(req.GetArguments())
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(data, dst)
-}
-
 func deliveryPolicyResult(value any, err error) (*toolResult, error) {
 	if err != nil {
 		return toolErrorResult(daemonclient.SafeMCPError(err).Error()), nil
@@ -49,7 +41,7 @@ func deliveryPolicyResult(value any, err error) (*toolResult, error) {
 
 func (h *handlers) getDeliveryPolicy(ctx context.Context, req toolRequest) (*toolResult, error) {
 	var query store.DeliveryPolicyQuery
-	if err := decodeDeliveryToolArgs(req, &query); err != nil {
+	if err := req.decodeArguments(&query); err != nil {
 		return toolErrorResult("invalid_policy: " + store.ErrDeliveryPolicyInvalid.Error()), nil //nolint:nilerr // MCP tool errors are returned as error results.
 	}
 	state, err := h.deliveryPolicies.GetDeliveryPolicy(ctx, query)
@@ -66,7 +58,7 @@ func (h *handlers) clearDeliveryPolicy(ctx context.Context, req toolRequest) (*t
 
 func (h *handlers) writeDeliveryPolicy(ctx context.Context, req toolRequest, reset bool) (*toolResult, error) {
 	var write store.DeliveryPolicyWrite
-	if err := decodeDeliveryToolArgs(req, &write); err != nil {
+	if err := req.decodeArguments(&write); err != nil {
 		return toolErrorResult("invalid_policy: " + store.ErrDeliveryPolicyInvalid.Error()), nil //nolint:nilerr // MCP tool errors are returned as error results.
 	}
 	write.Clear = reset

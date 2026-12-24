@@ -622,8 +622,13 @@ transcripts, and calendar entries are excluded. A citation's
 `sender_authenticated` is true only when the source sets the sender; email
 citations print `unverified sender`.
 
-The owner-only [HTTP endpoint](/docs/api-server/#find-who-knows-about-a-topic)
-provides the same result. See the [CLI options](/docs/cli-reference/#person-who-knows).
+Owner sessions can call the MCP tool `find_who_knows` with a plain-language
+`topic`. It returns the same ranking and citations as the
+[HTTP endpoint](/docs/api-server/#find-who-knows-about-a-topic) and the CLI’s
+`--json` output. Pass a citation’s `message_id` as `id` to `get_message` to
+read the original. If `limits` is non-empty, the search may be incomplete.
+
+See the [CLI options](/docs/cli-reference/#person-who-knows).
 
 ## Find files related to a person
 

@@ -54,6 +54,7 @@ func daemonProxyMemoryOptions() ServeOptions {
 		}{},
 		PersonAgendaBackend:  struct{ PersonAgendaBackend }{},
 		PersonCardsBackend:   struct{ PersonCardsBackend }{},
+		WhoKnowsBackend:      struct{ WhoKnowsBackend }{},
 		PersonTierBackend:    struct{ PersonTierBackend }{},
 		ContactRoutesBackend: struct{ ContactRoutesBackend }{},
 		Kata:                 struct{ KataBackend }{},

@@ -297,6 +297,7 @@ backend checks for action permissions, source scope, and sender identity, and
 | `find_contact_candidates` | read | — | owner-only |
 | `find_kata_issues` | read | — | owner-only |
 | `find_similar_messages` | read | — | owner-only |
+| `find_who_knows` | read | — | owner-only |
 | `get_attachment` | read | — | attachment.read |
 | `get_attribute_definition` | read | — | owner-only |
 | `get_cache_build_status` | read | — | owner-only |

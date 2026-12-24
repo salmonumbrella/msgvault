@@ -280,6 +280,7 @@ func daemonMCPServeOptions(ctx context.Context, st *daemonclient.Client, state *
 	opts.EmailFamilyBackend = st
 	opts.PersonAgendaBackend = st
 	opts.PersonCardsBackend = st
+	opts.WhoKnowsBackend = st
 	opts.PersonTierBackend = st
 	opts.Kata = st
 	opts.KataLookup = true
