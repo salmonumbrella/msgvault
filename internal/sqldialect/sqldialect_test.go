@@ -111,17 +111,18 @@ func TestPostgreSQLSearchExcludeClauses(t *testing.T) {
 	assert.Len(t, clauses, 2)
 	assert.Equal(t, []any{"sam:*", "weekly & digest:*"}, args)
 	assert.Contains(t, clauses[0], "NOT COALESCE(")
-	assert.Contains(t, clauses[1], "weekly <-> digest:*")
+	assert.Contains(t, clauses[1], "''weekly'' <-> ''digest'':*")
 
 	// Body-only exclusions scope to weight D / search_fts_fields[5].
 	var bodyArgs []any
-	bodyClauses := PostgreSQLSearchExcludeClauses([]string{"sam"}, true, func(v any) string {
+	bodyClauses := PostgreSQLSearchExcludeClauses([]string{"sam", "อง๕ให"}, true, func(v any) string {
 		bodyArgs = append(bodyArgs, v)
 		return "?"
 	})
-	assert.Len(t, bodyClauses, 1)
-	assert.Equal(t, []any{"sam:*"}, bodyArgs)
+	assert.Len(t, bodyClauses, 2)
+	assert.Equal(t, []any{"sam:*", "อ & ง & ๕ & ใ & ห:*"}, bodyArgs)
 	assert.Contains(t, bodyClauses[0], "sam:*D")
+	assert.Contains(t, bodyClauses[1], "''อ ง ๕ ใ'':D <-> ''ห'':*D")
 }
 
 func TestSegmentFTSText(t *testing.T) {

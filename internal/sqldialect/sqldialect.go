@@ -53,7 +53,7 @@ func PostgreSQLSearchPredicate(arg string, terms []string) string {
 		if len(EscapeTSQueryTerm(term)) < 2 {
 			continue
 		}
-		phrase := TSQuery([]string{term}, "", " <-> ")
+		phrase := strings.ReplaceAll(TSQuery([]string{term}, "", " <-> "), "'", "''")
 		canonical := CanonicalFTSText(term)
 		clauses = append(clauses, "((m.search_fts_fields IS NULL AND m.search_fts @@ to_tsquery('simple', '"+phrase+"')) OR (m.search_fts_fields IS NOT NULL AND EXISTS (SELECT 1 FROM unnest(m.search_fts_fields) AS f(value) WHERE strpos(' ' || f.value, ' "+canonical+"') > 0)))")
 	}
@@ -69,7 +69,8 @@ func PostgreSQLBodyPredicate(arg string, terms []string) string {
 			checks = append(checks, "strpos(' ' || m.search_fts_fields[5], ' "+canonical+"') > 0")
 		}
 	}
-	return "(m.search_fts @@ to_tsquery('simple', " + arg + ") AND ((m.search_fts_fields IS NULL AND m.search_fts @@ to_tsquery('simple', '" + TSQuery(terms, "D", " <-> ") + "')) OR (m.search_fts_fields IS NOT NULL AND " + strings.Join(checks, " AND ") + ")))"
+	phrase := strings.ReplaceAll(TSQuery(terms, "D", " <-> "), "'", "''")
+	return "(m.search_fts @@ to_tsquery('simple', " + arg + ") AND ((m.search_fts_fields IS NULL AND m.search_fts @@ to_tsquery('simple', '" + phrase + "')) OR (m.search_fts_fields IS NOT NULL AND " + strings.Join(checks, " AND ") + ")))"
 }
 
 func ftsTokenRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
@@ -343,6 +344,12 @@ func TSQuery(terms []string, weight, separator string) string {
 	var groups []string
 	for _, term := range terms {
 		parts := EscapeTSQueryTerm(strings.ToLower(term))
+		if len(parts) > 1 && separator == " <-> " {
+			// Parse the leading text together so discarded tokens leave
+			// the same positions as in the indexed document.
+			last := len(parts) - 1
+			parts = []string{"'" + strings.Join(parts[:last], " ") + "'", "'" + parts[last] + "'"}
+		}
 		for i := range parts {
 			if i == len(parts)-1 {
 				parts[i] += ":*" + weight

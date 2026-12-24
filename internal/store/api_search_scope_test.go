@@ -301,13 +301,13 @@ func TestSearchMessagesQueryUnspacedScripts(t *testing.T) {
 	t.Parallel()
 	f := storetest.New(t)
 	ctx := t.Context()
-	const body = "明日の会議は東京駅で行います ที่ ກິ កា"
+	const body = "明日の会議は東京駅で行います ที่ ກິ កា อง๕ให"
 	id := f.NewMessage().WithSourceMessageID("scripts").WithSubject("meeting").Create(t, f.Store)
 	require.NoError(t, f.Store.UpsertMessageBody(id, sql.NullString{String: body, Valid: true}, sql.NullString{}))
 	other := f.NewMessage().WithSourceMessageID("plain").WithSubject("meeting 東で京 ประเทศ ກ ក").Create(t, f.Store)
 	_, err := f.Store.BackfillFTS(nil)
 	require.NoError(t, err)
-	for _, term := range []string{"ที่", "ກິ", "កា", "東京"} {
+	for _, term := range []string{"ที่", "ກິ", "កា", "東京", "อง๕ให"} {
 		q := search.Parse(term)
 		rows, total, err := f.Store.SearchMessagesQuery(q, 0, 10)
 		require.NoError(t, err)

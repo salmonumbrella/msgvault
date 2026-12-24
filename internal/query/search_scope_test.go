@@ -816,13 +816,13 @@ func TestSearchMessageBodies_SQLiteLiteralMarkers(t *testing.T) {
 func TestSearchMessageBodies_UnspacedDigits(t *testing.T) {
 	t.Parallel()
 	f := storetest.New(t)
-	const body = "ห้องสอบ๕Gใหม่"
+	const body = "ห้องสอบ๕Gใหม่ อง๕ให"
 	id := createSearchScopeMessage(t, f, "digits", "ordinary", "preview", body, 0, 0)
 	_, err := f.Store.BackfillFTS(nil)
 	require.NoError(t, err)
 	searcher, ok := query.NewEngine(f.Store.DB(), f.Store.IsPostgreSQL()).(query.MessageBodySearcher)
 	require.True(t, ok)
-	for _, term := range []string{"G", "๕G"} {
+	for _, term := range []string{"G", "๕G", "อง๕ให"} {
 		result, err := searcher.SearchMessageBodies(t.Context(), search.Parse(term), 10, 0)
 		require.NoError(t, err, term)
 		require.Len(t, result.Messages, 1, term)
