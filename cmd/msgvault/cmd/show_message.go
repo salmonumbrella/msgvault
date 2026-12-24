@@ -117,7 +117,7 @@ func outputMessageText(w io.Writer, msg *query.MessageDetail) error {
 	}
 	// Header section
 	_, _ = fmt.Fprintln(output, "═══════════════════════════════════════════════════════════════════════════════")
-	_, _ = fmt.Fprintf(output, "Message ID: %d (Source ID: %s)\n", msg.ID, msg.SourceMessageID)
+	_, _ = fmt.Fprintf(output, "Message ID: %d (Source ID: %s)\n", msg.ID, textutil.SanitizeTerminal(msg.SourceMessageID))
 	if msg.ReplyToMessageID != nil {
 		_, _ = fmt.Fprintf(output, "In reply to: %d (show-message %d)\n", *msg.ReplyToMessageID, *msg.ReplyToMessageID)
 	}
@@ -150,7 +150,7 @@ func outputMessageText(w io.Writer, msg *query.MessageDetail) error {
 	}
 
 	// Subject
-	_, _ = fmt.Fprintf(output, "Subject: %s\n", msg.Subject)
+	_, _ = fmt.Fprintf(output, "Subject: %s\n", textutil.SanitizeTerminal(msg.Subject))
 
 	// Date
 	_, _ = fmt.Fprintf(output, "Date:    %s\n", textutil.FormatMessageDate(msg.SentAt, time.RFC1123))
@@ -160,7 +160,11 @@ func outputMessageText(w io.Writer, msg *query.MessageDetail) error {
 
 	// Labels
 	if len(msg.Labels) > 0 {
-		_, _ = fmt.Fprintf(output, "Labels:  %s\n", textutil.SanitizeTerminal(strings.Join(msg.Labels, ", ")))
+		labels := make([]string, len(msg.Labels))
+		for i, label := range msg.Labels {
+			labels[i] = textutil.SanitizeTerminal(label)
+		}
+		_, _ = fmt.Fprintf(output, "Labels:  %s\n", strings.Join(labels, ", "))
 	}
 	if msg.DeletedAt != nil {
 		_, _ = fmt.Fprintf(output, "Deleted from source: %s\n", msg.DeletedAt.UTC().Format(time.RFC3339))
@@ -170,10 +174,12 @@ func outputMessageText(w io.Writer, msg *query.MessageDetail) error {
 	if len(msg.Attachments) > 0 {
 		_, _ = fmt.Fprintln(output, "\nAttachments:")
 		for _, att := range msg.Attachments {
+			filename := textutil.SanitizeTerminal(att.Filename)
+			mimeType := textutil.SanitizeTerminal(att.MimeType)
 			if att.URL != "" {
-				_, _ = fmt.Fprintf(output, "  • %s (%s, link) %s\n", att.Filename, att.MimeType, att.URL)
+				_, _ = fmt.Fprintf(output, "  • %s (%s, link) %s\n", filename, mimeType, textutil.SanitizeTerminal(att.URL))
 			} else {
-				_, _ = fmt.Fprintf(output, "  • %s (%s, %s)\n", att.Filename, att.MimeType, formatSize(att.Size))
+				_, _ = fmt.Fprintf(output, "  • %s (%s, %s)\n", filename, mimeType, formatSize(att.Size))
 			}
 			for _, ref := range att.Docbank {
 				_, _ = fmt.Fprintf(output, "    Docbank node %d (%s)\n", ref.NodeID, textutil.SanitizeTerminal(ref.Endpoint+ref.Folder))
@@ -306,6 +312,8 @@ func outputMessageJSON(w io.Writer, msg *query.MessageDetail) error {
 func formatAddresses(addrs []query.Address) string {
 	parts := make([]string, len(addrs))
 	for i, addr := range addrs {
+		addr.Name = textutil.SanitizeTerminal(addr.Name)
+		addr.Email = textutil.SanitizeTerminal(addr.Email)
 		if addr.Name != "" {
 			parts[i] = fmt.Sprintf("%s <%s>", addr.Name, addr.Email)
 		} else {
