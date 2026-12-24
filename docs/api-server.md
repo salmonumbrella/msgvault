@@ -32,9 +32,9 @@ Connect AI assistants through the [native MCP endpoints](usage/chat.md#native-da
 API schema `5.98.0` adds `GET /api/v1/timeline` (`operationId: getTimeline`) for
 bounded day, relationship, and anchor reads over archived messages, meetings,
 linked transcripts, open loops, briefs, and daily notes.
-Each day counts an email once, matched by Message-ID, however many mailboxes hold it, but copies with different dates can appear on each date.
-`relationship` and `anchor` modes count it at most once, and an anchor view asked for only one side can leave out an email whose kept copy is on the other side.
-`copies`, shown above one, is the most copies of any one email in the row inside the dates of that view (each day separately in `day` mode); the centre message of an anchor view counts all you can see.
+The timeline counts an email once across mailboxes when the Message-ID, date and time, sender, and subject all match.
+A one-sided anchor view can omit an email sent at exactly the centre message’s time if the chosen copy falls on the other side.
+When more than one copy is visible, `copies` gives the highest number of copies of any one email in the row.
 
 - **Query parameters**: `mode` (`day`, `relationship`, or `anchor`; inferred
   from `with` or `around`), `date`, `from` + `to` (max 31 days), `days`

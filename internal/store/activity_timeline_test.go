@@ -678,7 +678,12 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 		wantLeft, wantRight int
 		copies              int
 	}{
-		{"copies with different times", "ab", "ba", 2, 0, 2},
+		{"same emails in reverse order", "ab", "ba", 2, 0, 2},
+		{"different time", "a", "t", 1, 1, 0},
+		{"different sender", "a", "s", 1, 1, 0},
+		{"different subject", "a", "x", 1, 1, 0},
+		{"same conversation", "ax", "", 2, 0, 0},
+		{"pair and another email", "aa", "x", 1, 1, 2},
 		{"duplicate in smaller thread", "aa", "ab", 0, 2, 3},
 		{"shared newest", "ac", "bc", 2, 1, 2},
 		{"missing ID", "-", "-", 1, 1, 0},
@@ -703,8 +708,21 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 				}
 				conv, err := f.Store.EnsureConversationWithType(source, "thread", kind, "Thread")
 				require.NoError(t, err)
-				for i, key := range keys {
-					m := storetest.NewMessage(source, conv).WithSentAt(at.Add(time.Duration(i) * time.Minute)).Build()
+				for _, key := range keys {
+					m := storetest.NewMessage(source, conv).WithSentAt(at).Build()
+					switch key {
+					case 'b', 'c':
+						m.SentAt.Time = at.Add(time.Duration(key-'a') * time.Minute)
+					case 't':
+						key = 'a'
+						m.SentAt.Time = at.Add(time.Minute)
+					case 's':
+						key = 'a'
+						m.SenderID = sql.NullInt64{Int64: owner, Valid: true}
+					case 'x':
+						key = 'a'
+						m.Subject = sql.NullString{String: "Another scan", Valid: true}
+					}
 					if kind == "chat" {
 						m.MessageType = store.MessageTypeGoogleChat
 					}
@@ -744,7 +762,9 @@ func TestTimelineBurstEmailCopies(t *testing.T) {
 				}
 				assert.Equal(t, want[b.SourceID], b.MessageCount)
 				delete(want, b.SourceID)
-				if tc.name == "shared newest" && b.SourceID == second.ID {
+				if tc.name == "pair and another email" && b.SourceID == second.ID {
+					assert.Zero(t, b.Copies)
+				} else if tc.name == "shared newest" && b.SourceID == second.ID {
 					assert.Equal(t, older, b.AnchorMessageID)
 					assert.Zero(t, b.Copies)
 				} else {

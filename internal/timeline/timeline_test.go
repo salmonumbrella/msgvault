@@ -1495,7 +1495,7 @@ func TestTimelineDateAnchorUsesLocalNoonAcrossDST(t *testing.T) {
 }
 
 func TestTimelineEmailCopies(t *testing.T) {
-	for name, offset := range map[string]time.Duration{"copies only": 0, "same timestamp": 0, "different dates": -48 * time.Hour} {
+	for _, name := range []string{"copies only", "same timestamp", "different dates", "different subjects"} {
 		t.Run(name, func(t *testing.T) {
 			f := storetest.New(t)
 			ctx := t.Context()
@@ -1513,11 +1513,14 @@ func TestTimelineEmailCopies(t *testing.T) {
 			require.NoError(t, err)
 			insert := func(source, thread int64, key string, when time.Time, sent bool) int64 {
 				m := storetest.NewMessage(source, thread).WithSentAt(when).WithIsFromMe(sent).Build()
+				if name == "different subjects" && source == other.ID {
+					m.Subject = sql.NullString{String: "Another scan", Valid: true}
+				}
 				m.RFC822MessageID = sql.NullString{String: key, Valid: true}
 				id, err := f.Store.UpsertMessage(m)
 				require.NoError(t, err)
-				require.NoError(t, f.Store.ReplaceMessageRecipients(id, "from", []int64{sender}, nil))
-				require.NoError(t, f.Store.ReplaceMessageRecipients(id, "to", []int64{owner, alice}, nil))
+				require.NoError(t, f.Store.ReplaceMessageRecipients(id, "from", []int64{sender}, []string{"Other"}))
+				require.NoError(t, f.Store.ReplaceMessageRecipients(id, "to", []int64{owner, alice}, []string{"Owner", "Alice"}))
 				return id
 			}
 			projector, err := activity.NewProjector(f.Store, activity.Options{Timezone: "UTC"})
@@ -1526,7 +1529,7 @@ func TestTimelineEmailCopies(t *testing.T) {
 				_, err := projector.RunOnce(ctx)
 				require.NoError(t, err)
 			}
-			first := insert(f.Source.ID, f.ConvID, "<a@example.test>", at.Add(-offset), false)
+			first := insert(f.Source.ID, f.ConvID, "<a@example.test>", at, false)
 			around := func(id int64) timeline.Request { return timeline.Request{Around: fmt.Sprintf("msg:%d", id)} }
 			day := timeline.Request{Date: "2026-10-22"}
 			scoped := func(req timeline.Request) string {
@@ -1549,10 +1552,14 @@ func TestTimelineEmailCopies(t *testing.T) {
 				beforeDay, beforeAnchor = scoped(day), scoped(around(first))
 				assert.NotContains(t, beforeDay, `"copies"`)
 				assert.NotContains(t, beforeAnchor, `"copies"`)
-			} else {
+			} else if name == "same timestamp" {
 				neighbour = insert(f.Source.ID, f.ConvID, "b@example.test", at, false)
 			}
-			second := insert(other.ID, conv, "a@example.test", at.Add(offset), true)
+			when := at
+			if name == "different dates" {
+				when = at.Add(-24 * time.Hour)
+			}
+			second := insert(other.ID, conv, "a@example.test", when, true)
 			project()
 			if name == "copies only" {
 				assert.JSONEq(t, beforeDay, scoped(day))
@@ -1590,6 +1597,33 @@ func TestTimelineEmailCopies(t *testing.T) {
 					anchors = append(anchors, entry.Burst.AnchorMessageID)
 				}
 				assert.ElementsMatch(t, []int64{second, earlier}, anchors)
+				return
+			}
+			if neighbour == 0 {
+				check := func(entries []timeline.Entry) {
+					var ids []string
+					for _, e := range entries {
+						if e.Anchor {
+							require.NotNil(t, e.Message)
+							assert.Zero(t, e.Message.Copies)
+							ids = append(ids, e.Ref)
+						} else {
+							require.NotNil(t, e.Burst)
+							assert.Equal(t, 1, e.Burst.MessageCount)
+							assert.Zero(t, e.Burst.Copies)
+							ids = append(ids, e.AnchorRef)
+						}
+					}
+					assert.ElementsMatch(t, []string{around(first).Around, around(second).Around}, ids)
+				}
+				var bursts []timeline.Entry
+				for _, d := range build(timeline.Request{From: "2026-10-21", To: "2026-10-22"}).Days {
+					bursts = append(bursts, d.Bursts...)
+				}
+				check(bursts)
+				check(build(timeline.Request{With: fmt.Sprintf("person:%d", person.ID)}).History)
+				check(build(around(first)).History)
+				check(build(around(second)).History)
 				return
 			}
 			for _, id := range []int64{first, second, neighbour} {
