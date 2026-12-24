@@ -62,7 +62,7 @@ You can review and stage deletions directly from the **Messages** view:
 
 The **Staged deletions** workspace lists batches by date, message count, and status. Select a row to inspect its account, description, summary, and failed message IDs. If the account cannot be read, the panel shows "Account unavailable". Select **Cancel batch** and confirm to cancel the batch immediately. The sidebar shows **Staged deletions** while a listed batch is pending, running, or failed, and **Go to Staged deletions** in the command palette always opens the history. Executing a staged batch still requires the CLI command described below.
 
-Each batch deletes from exactly one mailbox. If your selection spans more than one account, the review dialog reports it when it opens and you cannot stage. Before you review an all-matching selection that could span more than one account, filter to a single source or account using `A` in the TUI or the source filter in the Web UI.
+Each batch deletes mail from one account, so you can't stage a selection that holds Gmail or Microsoft mail from two or more. When you open the review, the dialog names the accounts and disables **Stage N messages**. It shows no size, dates, or senders for that selection. Changing the account filter clears your selection, so filter to one account first, then select messages. In the TUI, press `A` to choose one account before you stage.
 
 ## Stage bulk deletions from aggregate groups
 

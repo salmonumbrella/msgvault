@@ -820,8 +820,9 @@ The dialog shows the matched, eligible, and skipped counts, exclusions, and when
 the review expires. Semantic search reviews warn that they cover active messages
 only. It then previews the eligible messages: their account, total size, first
 and last dates, and up to ten top senders. **Stage N messages** is available
-once the preview loads. If the preview fails, for example because the selection
-spans several accounts, the dialog shows why and offers **Try again**.
+once the preview loads. If the preview fails, the dialog shows why and offers
+**Try again**. If the selection holds Gmail or Microsoft mail from several
+accounts, the dialog names them, disables staging, and shows no preview.
 
 Select **Stage N messages** to create the batch and view its ID, then **Done**
 to return to Messages. Staging supports Gmail and Microsoft Graph
@@ -883,7 +884,7 @@ Settings opens on **Overview**, showing status and setup or build actions for
 background features. The **Settings** heading sits in the category rail, with
 **Refresh feature status** beside the **Overview** heading to update status
 after background work changes. **Build index** appears when the daemon offers
-it and asks for confirmation before starting a full rebuild.
+it and asks for confirmation before building.
 
 Settings is organized into eight categories: **Overview**, **Appearance**,
 **Search by meaning**, **People**, **Connections**, **Contacts**, **Sources**,
