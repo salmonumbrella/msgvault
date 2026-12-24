@@ -3,7 +3,9 @@
   import { formatBytes } from '../../util/format';
 
   let { summary }: { summary: Summary } = $props();
-  const sendersLabelID = $props.id();
+  const id = $props.id();
+  const sendersLabelID = `${id}-senders`;
+  const subjectsLabelID = `${id}-subjects`;
 </script>
 
 <span class="muted">
@@ -12,9 +14,19 @@
 {#if summary.top_senders?.length}
   <div class="top">
     <span class="muted" id={sendersLabelID}>Top senders by messages</span>
-    <ul class="senders" aria-labelledby={sendersLabelID}>
+    <ul class="list" aria-labelledby={sendersLabelID}>
       {#each summary.top_senders as sender (sender.sender)}
-        <li><span class="address">{sender.sender}</span><span class="muted count">{sender.count.toLocaleString()}</span></li>
+        <li><span class="text">{sender.sender}</span><span class="muted count">{sender.count.toLocaleString()}</span></li>
+      {/each}
+    </ul>
+  </div>
+{/if}
+{#if summary.sample_subjects?.length}
+  <div class="top">
+    <span class="muted" id={subjectsLabelID}>Sample subjects</span>
+    <ul class="list" aria-labelledby={subjectsLabelID}>
+      {#each summary.sample_subjects as subject (subject)}
+        <li><span class="text">{subject}</span></li>
       {/each}
     </ul>
   </div>
@@ -27,22 +39,22 @@
     font-size: var(--font-size-sm);
   }
   .top,
-  .senders {
+  .list {
     display: grid;
     gap: var(--label-gap);
   }
-  .senders {
+  .list {
     margin: 0;
     padding: 0;
     list-style: none;
     font-size: var(--font-size-sm);
   }
-  .senders li {
+  .list li {
     display: flex;
     justify-content: space-between;
     gap: var(--control-gap);
   }
-  .address {
+  .text {
     min-width: 0;
     overflow-wrap: anywhere;
   }

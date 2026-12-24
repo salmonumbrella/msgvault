@@ -32,7 +32,8 @@ function preview(account = 'archive@example.com') {
     dry_run: true, message_count: 2, matched_count: 3, skipped_count: 1, account,
     summary: {
       message_count: 2, total_size_bytes: 2 * 1024, date_range: ['2019-03-02', '2024-11-30'], accounts: [account],
-      top_senders: [{ sender: 'news@example.com', count: 2 }]
+      top_senders: [{ sender: 'news@example.com', count: 2 }],
+      sample_subjects: ['Weekly offers', '<b>Your receipt</b>']
     }
   };
 }
@@ -86,6 +87,8 @@ it('shows the summary without a click and holds Stage until it arrives', async (
   expect(stage.disabled).toBe(true);
   finish!(Response.json(preview()));
   expect((await screen.findByRole('list', { name: 'Top senders by messages' })).textContent).toContain('news@example.com');
+  const subjects = screen.getByRole('list', { name: 'Sample subjects' });
+  expect(Array.from(subjects.children, item => item.textContent)).toEqual(['Weekly offers', '<b>Your receipt</b>']);
   expect(screen.getByText('archive@example.com')).toBeDefined();
   expect(screen.getByText('2 KB · 2019-03-02 to 2024-11-30')).toBeDefined();
   expect(screen.queryByText('Checking…')).toBeNull();
