@@ -39,6 +39,10 @@ msgvault stage-delete 'from:newsletter@example.com before:2024-01-01' --dry-run
 msgvault stage-delete 'from:newsletter@example.com after:2024-01-01' --dry-run
 ```
 
+If the search contains `|` (OR), add the date on both sides of every `|`, as in
+`from:a@example.com before:2024-01-01 | from:b@example.com before:2024-01-01`.
+Messages with no date match neither part.
+
 CLI query staging uses the same search language as `msgvault search` and matches active messages only. If a query hits items that this staging path cannot delete, such as chats, meetings, or mail from IMAP or file imports, msgvault reports and skips them. The remaining targets must belong to one source. When several accounts match, narrow the query with `--source-id`:
 
 ```bash

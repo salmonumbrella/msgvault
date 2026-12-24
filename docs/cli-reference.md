@@ -7123,6 +7123,10 @@ msgvault stage-delete 'from:newsletter@example.com before:2024-01-01' --dry-run
 msgvault stage-delete 'from:newsletter@example.com after:2024-01-01' --dry-run
 ```
 
+If the search contains `|` (OR), add the date on both sides of every `|`, as in
+`from:a@example.com before:2024-01-01 | from:b@example.com before:2024-01-01`.
+Messages with no date match neither part.
+
 In query mode, staging refuses to run while the daemon is verifying or
 rebuilding its full-text search index, or while the analytical cache is
 unavailable, because an incomplete index could silently miss matching messages;
