@@ -470,14 +470,9 @@ func (summary *ImportSummary) addMediaOutcomes(media ImportSummary) {
 }
 
 func (m *message) reactionRefs(resolve func(person) (int64, error)) ([]store.ReactionRef, error) {
-	var entries []jsontext.Value
-	if json.Unmarshal(m.Reactions, &entries) != nil {
-		entries = nil
-	}
 	var refs []store.ReactionRef
-	for _, raw := range entries {
-		var r reaction
-		if json.Unmarshal(raw, &r) != nil || strings.TrimSpace(r.Emoji.Unicode) == "" {
+	for _, r := range decodeEntries[reaction](m.Reactions) {
+		if strings.TrimSpace(r.Emoji.Unicode) == "" {
 			continue
 		}
 		for _, email := range r.ReactorEmails {

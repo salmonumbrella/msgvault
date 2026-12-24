@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -52,19 +53,27 @@ type annotation struct {
 	} `json:"drive_metadata"`
 }
 
+func decodeEntries[T any](data jsontext.Value) []T {
+	var entries []jsontext.Value
+	if json.Unmarshal(data, &entries) != nil {
+		return nil
+	}
+	var decoded []T
+	for _, raw := range entries {
+		var entry T
+		if json.Unmarshal(raw, &entry) == nil {
+			decoded = append(decoded, entry)
+		}
+	}
+	return decoded
+}
+
 func (m *message) bodyText() string {
 	body := m.Text
-	var entries []jsontext.Value
-	if json.Unmarshal(m.Annotations, &entries) != nil {
-		return body
-	}
-	for _, raw := range entries {
-		var a annotation
-		if json.Unmarshal(raw, &a) != nil {
-			continue
-		}
+	for _, a := range decodeEntries[annotation](m.Annotations) {
 		id := strings.TrimSpace(a.Drive.ID)
-		if id == "" || strings.Contains(body, id) {
+		linked := regexp.MustCompile(`https?://\S*[/=]` + regexp.QuoteMeta(id) + `([^\w-]|$)`)
+		if id == "" || linked.MatchString(body) {
 			continue
 		}
 		if body != "" && !strings.HasSuffix(body, "\n") {

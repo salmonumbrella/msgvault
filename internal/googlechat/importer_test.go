@@ -73,6 +73,8 @@ func TestImportGoogleChatDriveFiles(t *testing.T) {
 	write(t, root, "Groups/DM drive/messages.json", `{"messages":[
 		{"message_id":"share","annotations":[{"drive_metadata":{"id":"1Ab7Cd9Ef2Gh4Jk6Mn8Pq0Rs3Tu5Vw_Xy","title":"Budgetneedle","thumbnail_url":"https://example.com/thumb"}}]},
 		{"message_id":"linked","text":"See https://docs.google.com/document/d/1Ab7Cd9Ef2Gh4Jk6Mn8Pq0Rs3Tu5Vw_Xy/edit","annotations":[{"drive_metadata":{"id":"1Ab7Cd9Ef2Gh4Jk6Mn8Pq0Rs3Tu5Vw_Xy","title":"Budgetneedle"}}]},
+		{"message_id":"bare","text":"File abc_123","annotations":[{"drive_metadata":{"id":"abc_123","title":"Budgetneedle"}}]},
+		{"message_id":"longer","text":"See https://drive.google.com/open?id=abc_123-more","annotations":[{"drive_metadata":{"id":"abc_123","title":"Budgetneedle"}}]},
 		{"message_id":"odd","text":"Still here","annotations":{}},
 		{"message_id":"mixed","text":"Files","annotations":[{},{"drive_metadata":{"id":42}},{"drive_metadata":{"id":"1Y5pTx9mW2qR6nC4vK8sJ0dL3fB7aH_zE","title":""}},{"drive_metadata":{"id":"1Ab7Cd9Ef2Gh4Jk6Mn8Pq0Rs3Tu5Vw_Xy","title":"Notes"}}]}
 	]}`)
@@ -81,6 +83,8 @@ func TestImportGoogleChatDriveFiles(t *testing.T) {
 	for sourceID, want := range map[string]string{
 		"share":  "Budgetneedle https://drive.google.com/open?id=1Ab7Cd9Ef2Gh4Jk6Mn8Pq0Rs3Tu5Vw_Xy",
 		"linked": "See https://docs.google.com/document/d/1Ab7Cd9Ef2Gh4Jk6Mn8Pq0Rs3Tu5Vw_Xy/edit",
+		"bare":   "File abc_123\nBudgetneedle https://drive.google.com/open?id=abc_123",
+		"longer": "See https://drive.google.com/open?id=abc_123-more\nBudgetneedle https://drive.google.com/open?id=abc_123",
 		"odd":    "Still here",
 		"mixed":  "Files\nhttps://drive.google.com/open?id=1Y5pTx9mW2qR6nC4vK8sJ0dL3fB7aH_zE\nNotes https://drive.google.com/open?id=1Ab7Cd9Ef2Gh4Jk6Mn8Pq0Rs3Tu5Vw_Xy",
 	} {
@@ -94,7 +98,7 @@ func TestImportGoogleChatDriveFiles(t *testing.T) {
 	}
 	_, count, err := st.SearchMessagesContext(t.Context(), "Budgetneedle", 0, 10)
 	require.NoError(t, err)
-	assert.EqualValues(t, 1, count)
+	assert.EqualValues(t, 3, count)
 }
 
 func TestImportGoogleChatReplayKeepsSnapshot(t *testing.T) {
