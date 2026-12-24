@@ -169,6 +169,18 @@ func PostgreSQLSearchExcludeClauses(terms []string, bodyOnly bool, bind func(any
 	return clauses
 }
 
+// ftsDiacritics mirrors the masks in SQLite's sqlite3Fts5UnicodeIsdiacritic.
+var ftsDiacritics = &unicode.RangeTable{R16: []unicode.Range16{
+	{0x0300, 0x0304, 1},
+	{0x0306, 0x030C, 1},
+	{0x030F, 0x030F, 1},
+	{0x0311, 0x0311, 1},
+	{0x031B, 0x031B, 1},
+	{0x0323, 0x0328, 1},
+	{0x032D, 0x032E, 1},
+	{0x0330, 0x0331, 1},
+}}
+
 // nextFTSRune returns the search rune and its width in the original text.
 // Like unicode61 remove_diacritics=1, keep precomposed letters with
 // multiple accents and leave non-Latin letters alone. Consume combining
@@ -189,7 +201,7 @@ func nextFTSRune(s string) (rune, int) {
 	}
 	for size < len(s) {
 		mark, width := utf8.DecodeRuneInString(s[size:])
-		if !unicode.Is(unicode.Mn, mark) || !unicode.Is(unicode.Diacritic, mark) {
+		if !unicode.Is(ftsDiacritics, mark) {
 			break
 		}
 		size += width
