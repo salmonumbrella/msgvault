@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: Text Messages
 description: Import chats and texts from common exports, and browse synchronized Teams and Discord conversations in msgvault.
 ---
@@ -481,6 +481,15 @@ The importer identifies group chats from observed senders. A title like
 `A & B & C` can supply extra member names only after messages identify at least
 two other senders, and a title alone does not create participants.
 
+Each line in the `Reactions` column, such as
+`Ann Lee reacted with ❤️ on 1/15/2024 7:06:00 PM`, becomes a reaction with its
+emoji or sticker, sender, and time. msgvault matches the sender to someone in
+the chat by name, or uses the exported phone number or email address. Otherwise,
+it saves the reaction under the exported name. In the import summary,
+`Reactions` counts every reaction read, including ones already archived, and
+`Reactions skipped` counts lines msgvault could not read. Reactions are saved in
+the archive, but no view shows them yet.
+
 ### Flags
 
 | Flag | Default | Description |
@@ -506,6 +515,10 @@ nonblank text. The mark stays even if a later export omits the date.
 
 msgvault keeps `Deleted Date` in the raw row. It never infers that a message
 was unsent or deleted from that date, a blank cell, or a missing row.
+
+Importing again adds new reactions to messages you already archived and removes
+none. If someone changed their reaction between exports, the message keeps both.
+msgvault ignores lines that say a reaction was removed.
 
 If several messages share the same chat, send time, direction, sender, and
 service, msgvault uses the other exported fields to tell them apart. When

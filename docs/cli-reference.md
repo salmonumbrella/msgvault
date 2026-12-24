@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-23"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -3366,6 +3366,7 @@ skipped; missing files and ambiguous filenames remain visible as missing
 attachment occurrences. None of these outcomes fail the import or block contact
 enrichment, and a later rerun can fill in missing files. Reply links are added
 only when the exported reply text identifies exactly one earlier message.
+Reactions come from the `Reactions` column; reruns add new ones and remove none.
 
 CSV exports do not share stable message IDs with `chat.db`; importing the same
 history through both commands can create cross-source duplicates.
