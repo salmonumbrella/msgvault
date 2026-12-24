@@ -115,6 +115,62 @@ func TestActivityUpgradeRetractsUnsentContact(t *testing.T) {
 	assert.Equal(int64(1), state.InteractionCount)
 }
 
+func TestActivityUpgradeImportedDrafts(t *testing.T) {
+	for _, tc := range []struct{ source, name, typ string }{
+		{"mbox", "Drafts", "user"},
+		{"maildir", "DRAFT", "system"},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			r := require.New(t)
+			ctx := t.Context()
+			f, personID := activityProjectionFixture(t)
+			st := f.Store
+			_, err := activityExec(ctx, st, `UPDATE sources SET source_type = ? WHERE id = ?`, tc.source, f.Source.ID)
+			r.NoError(err)
+			at := time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC)
+			id := f.NewMessage().WithSentAt(at).Create(t, st)
+			label := f.EnsureLabels(map[string]string{tc.name: tc.name}, tc.typ)[tc.name]
+			r.NoError(st.AddMessageLabels(ctx, id, []int64{label}))
+			ordinary := f.NewMessage().WithSentAt(at).Create(t, st)
+			r.NoError(st.AddMessageLabels(ctx, ordinary, []int64{label}))
+			if tc.source == "mbox" {
+				r.NoError(st.UpsertMessageRawWithFormatContext(ctx, id, []byte("X-Gmail-Labels: Work, Drafts\r\n\r\nMaybe"), "mime"))
+				r.NoError(st.UpsertMessageRawWithFormatContext(ctx, ordinary, []byte("Subject: Hello\r\n\r\nDrafts"), "mime"))
+			} else {
+				inbox := f.EnsureLabels(map[string]string{"INBOX": "INBOX"}, "user")["INBOX"]
+				r.NoError(st.AddMessageLabels(ctx, id, []int64{inbox}))
+			}
+			clean := activityProjectionForMessage(t, f, ordinary, personID, at)
+			clean.Event = nil
+			_, err = st.ProjectActivityBatchContext(ctx, []store.ActivityProjection{activityProjectionForMessage(t, f, id, personID, at), clean})
+			r.NoError(err)
+			state, err := st.ContactStateContext(ctx, personID, at)
+			r.NoError(err)
+			r.NotNil(state.LastContactAt)
+
+			_, err = activityExec(ctx, st, `DELETE FROM applied_migrations WHERE name = 'import_drafts'`)
+			r.NoError(err)
+			r.NoError(st.InitSchema())
+			queued, err := st.LoadQueuedActivityCandidatesContext(ctx, 10)
+			r.NoError(err)
+			r.Len(queued, 1)
+			r.Equal(id, queued[0].MessageID)
+			r.False(queued[0].Eligible)
+			projection := activityProjectionFromCandidate(t, queued[0], personID, at)
+			projection.Event = nil
+			_, err = st.ProjectActivityBatchContext(ctx, []store.ActivityProjection{projection})
+			r.NoError(err)
+			state, err = st.ContactStateContext(ctx, personID, at)
+			r.NoError(err)
+			assert.Nil(t, state.LastContactAt)
+			r.NoError(st.InitSchema())
+			queued, err = st.LoadQueuedActivityCandidatesContext(ctx, 10)
+			r.NoError(err)
+			assert.Empty(t, queued)
+		})
+	}
+}
+
 // A fresh archive has both the combined message and attachment trigger
 // migration and the activity triggers installed.
 func TestPostgresActivityTriggersInstallAfterCombinedTriggerMigration(t *testing.T) {

@@ -443,6 +443,12 @@ func (r *emlxOccurrenceImporter) importCold(
 		}
 		return out, err
 	}
+	markDraft := func() error {
+		if c.msg.IsDraft() {
+			return r.st.MarkMessageUnsentContext(ctx, r.sourceID, c.targetID)
+		}
+		return nil
+	}
 	if r.needsIngest(v, c) {
 		intent := &emlxIntent{Occurrence: v.id, Parts: c.merged.SourceParts, Raw: emlxRawDigest(c.merged.Raw)}
 		// Before the write lands, the receipt only claims parts already credited
@@ -455,7 +461,7 @@ func (r *emlxOccurrenceImporter) importCold(
 		}
 		completed, err := r.ingestTarget(ctx, chunk, c.targetID, c.target, c.merged.Raw, c.fallbackDate,
 			intent, &writer)
-		if err != nil {
+		if err = errors.Join(err, markDraft()); err != nil {
 			return out, err
 		}
 		out.kind = emlxOutcomeAdded
@@ -464,6 +470,9 @@ func (r *emlxOccurrenceImporter) importCold(
 		}
 		out.restored = int64(c.merged.ChangedParts)
 		return out, r.publishReceipt(ctx, v, c, completed)
+	}
+	if err := markDraft(); err != nil {
+		return out, err
 	}
 	out.kind = emlxOutcomeSkipped
 	if c.recovered {

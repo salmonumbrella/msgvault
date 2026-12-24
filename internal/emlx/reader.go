@@ -229,3 +229,6 @@ func parsePlist(data []byte, msg *Message) {
 		}
 	}
 }
+
+// IsDraft reports whether Apple Mail marked this message as an unsent draft.
+func (m *Message) IsDraft() bool { return m.Flags&(1<<6) != 0 }

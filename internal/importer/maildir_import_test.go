@@ -205,3 +205,40 @@ func TestImportMaildirJointAuthorDirectionUsesSender(t *testing.T) {
 		})
 	}
 }
+
+func TestImportMaildirDraftFlags(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Maildir flag separator is invalid on Windows")
+	}
+	st, tmp := openTestStore(t)
+	root := filepath.Join(tmp, "mail")
+	email.Maildir(t, root)
+	dir := filepath.Join(root, ".DRAFT")
+	email.Maildir(t, dir)
+	write := func(name string, raw []byte) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "cur", name), raw, 0600))
+	}
+	write("one:2,S", email.NewMessage().Subject("ordinary").Body("Hello").Bytes())
+	write("two:2,DS", email.NewMessage().Subject("draft").Body("Maybe").Bytes())
+	opts := MaildirImportOptions{Identifier: "me@example.com", NoResume: true}
+	_, err := ImportMaildir(t.Context(), st, root, opts)
+	require.NoError(t, err)
+	check := func(subject string, unsent bool) {
+		t.Helper()
+		var got bool
+		require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT is_sent IS FALSE FROM messages WHERE subject=?", subject).Scan(&got))
+		assert.Equal(t, unsent, got, subject)
+	}
+	check("ordinary", false)
+	check("draft", true)
+	require.NoError(t, os.Rename(filepath.Join(dir, "cur", "one:2,S"), filepath.Join(dir, "cur", "one:2,DS")))
+	write("three:2,D", email.NewMessage().Subject("attachment").WithAttachment("a.txt", "text/plain", []byte("test")).Bytes())
+	opts.AttachmentsDir = filepath.Join(tmp, "blocked")
+	require.NoError(t, os.WriteFile(opts.AttachmentsDir, []byte("blocked"), 0600))
+	result, err := ImportMaildir(t.Context(), st, root, opts)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, result.Errors)
+	check("ordinary", true)
+	check("attachment", true)
+}

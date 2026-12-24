@@ -4663,6 +4663,22 @@ func (s *Store) MarkMessageDeletedContext(ctx context.Context, sourceID int64, s
 	return s.withTxContext(ctx, func(tx *loggedTx) error { return write(boundQuerier{ctx: ctx, q: tx}) })
 }
 
+// MarkMessageUnsentContext records draft evidence even if only metadata was saved.
+func (s *Store) MarkMessageUnsentContext(ctx context.Context, sourceID int64, sourceMessageID string) error {
+	if err := s.requireSyncSource(sourceID); err != nil {
+		return err
+	}
+	write := func(q querier) error {
+		_, err := q.Exec(`UPDATE messages SET is_sent = FALSE
+			WHERE source_id = ? AND source_message_id = ? AND is_sent IS NOT FALSE`, sourceID, sourceMessageID)
+		return err
+	}
+	if s.syncGeneration == nil {
+		return write(boundQuerier{ctx: ctx, q: s.db})
+	}
+	return s.withTxContext(ctx, func(tx *loggedTx) error { return write(boundQuerier{ctx: ctx, q: tx}) })
+}
+
 // MarkMessageThreadDeletedContext marks a source message and every archived
 // reply below it in the same source as deleted from source.
 func (s *Store) MarkMessageThreadDeletedContext(ctx context.Context, sourceID int64, sourceMessageID string) error {

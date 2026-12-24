@@ -3265,6 +3265,12 @@ func (s *Store) initSchemaPhasesContext(ctx context.Context, deferred *[]func(co
 		return err
 	}
 
+	if err := runOrDefer(func(ctx context.Context) error {
+		return s.runOnceMigration(ctx, "import_drafts", 1, false, s.migrateImportDrafts)
+	}); err != nil {
+		return fmt.Errorf("repair imported drafts: %w", err)
+	}
+
 	return runOrDefer(func(ctx context.Context) error {
 		if _, err := s.db.ExecContext(ctx, `INSERT INTO archive_metadata (key, value)
 			VALUES ('schema_version', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, strconv.Itoa(SchemaVersion)); err != nil {

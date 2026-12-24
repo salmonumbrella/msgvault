@@ -299,8 +299,12 @@ func importRawDirectory(ctx context.Context, st *store.Store, root string,
 			}
 
 			labelIDs := []int64{labelID}
+			var draft bool
 			if layout.labels != nil {
 				for _, label := range layout.labels(filename) {
+					if label == "DRAFT" {
+						draft = true
+					}
 					id, ok := flagLabelIDs[label]
 					if !ok {
 						id, err = st.EnsureLabel(ctx, source.ID, label, label, "system")
@@ -318,7 +322,7 @@ func importRawDirectory(ctx context.Context, st *store.Store, root string,
 					}
 				}
 			}
-			outcome, fileErr, err := saver.save(ctx, filename, raw, labelIDs)
+			outcome, fileErr, err := saver.save(ctx, filename, raw, labelIDs, draft)
 			if err != nil {
 				return nil, err
 			}
@@ -401,7 +405,7 @@ type directorySaver struct {
 }
 
 // save returns a failure of this file as fileErr and a fatal one as err.
-func (d *directorySaver) save(ctx context.Context, filename string, raw []byte, labelIDs []int64) (outcome directoryOutcome, fileErr, err error) {
+func (d *directorySaver) save(ctx context.Context, filename string, raw []byte, labelIDs []int64, draft bool) (outcome directoryOutcome, fileErr, err error) {
 	hash := sha256.Sum256(raw)
 	rawHash := hex.EncodeToString(hash[:])
 	sourceMessageID := d.sourceType + "-" + rawHash
@@ -420,6 +424,11 @@ func (d *directorySaver) save(ctx context.Context, filename string, raw []byte, 
 	if ok && d.pending[filename] == "" && !repair {
 		if err := d.st.AddMessageLabels(ctx, messageID, labelIDs); err != nil {
 			return fatal("add directory label to existing message", err)
+		}
+		if draft {
+			if err := d.st.MarkMessageUnsentContext(ctx, d.sourceID, sourceMessageID); err != nil {
+				return fatal("mark archived draft", err)
+			}
 		}
 		return directorySkipped, nil, nil
 	}
@@ -458,6 +467,9 @@ func (d *directorySaver) save(ctx context.Context, filename string, raw []byte, 
 		}
 	} else {
 		fileErr = d.ingest(ctx, d.st, d.sourceID, d.opts.Identifier, d.opts.AttachmentsDir, labelIDs, sourceMessageID, rawHash, raw, time.Time{}, d.log)
+	}
+	if draft {
+		fileErr = errors.Join(fileErr, d.st.MarkMessageUnsentContext(ctx, d.sourceID, sourceMessageID))
 	}
 	if fileErr != nil {
 		return outcome, fileErr, nil

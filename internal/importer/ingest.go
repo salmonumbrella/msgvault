@@ -267,6 +267,10 @@ func prepareRawMessage(ctx context.Context, st *store.Store,
 		AttachmentCount: attachmentCount,
 	}
 
+	if strings.HasPrefix(sourceMsgID, "mbox-") && slices.Contains(mime.ParseGmailLabels(raw), "Drafts") {
+		rec.IsSent = sql.NullBool{Valid: true, Bool: false}
+	}
+
 	// Build recipient sets
 	recipientSets := []store.RecipientSet{
 		buildRecipientSet("from", parsed.From, participantMap),

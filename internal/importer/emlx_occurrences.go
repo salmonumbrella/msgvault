@@ -142,5 +142,5 @@ func emlxPolicy(st *store.Store, opts EmlxImportOptions) string {
 // emlxSignature binds a filesystem fingerprint to the settings that decide
 // what a completed occurrence contributed.
 func emlxSignature(fingerprint, label string, maxBytes int64) string {
-	return emlxDigest(fmt.Sprintf("%d:%s:%s:%d", emlxReceiptVersion, fingerprint, label, maxBytes))
+	return emlxDigest(fmt.Sprintf("draft:%d:%s:%s:%d", emlxReceiptVersion, fingerprint, label, maxBytes))
 }
