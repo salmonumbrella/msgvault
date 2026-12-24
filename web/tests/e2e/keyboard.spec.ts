@@ -62,7 +62,10 @@ test('pointer-free archive journey leaves an overflowing Display menu and preser
   } }));
   await page.route('**/api/v1/deletions', (route) => route.fulfill({ json:
     route.request().method() === 'POST'
-      ? { message_count: 1, account: 'archive@example.com', dry_run: true }
+      ? { message_count: 1, account: 'archive@example.com', dry_run: true, summary: {
+        message_count: 1, total_size_bytes: 20, date_range: ['2026-01-03', '2026-01-03'],
+        accounts: ['archive@example.com'], top_senders: []
+      } }
       : { manifests: [] }
   }));
   await page.route('**/api/v1/relationships', (route) => route.fulfill({ json: {

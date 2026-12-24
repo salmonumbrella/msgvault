@@ -133,8 +133,9 @@ it('keeps all-matching exclusions and its token through failed review load and f
   await screen.findByText('2 eligible · 1 skipped');
   await stageWhenReady();
   await screen.findByText('Review expired');
-  expect(screen.getByText('outlook@example.com')).toBeDefined();
-  expect(screen.getByText('news@example.com')).toBeDefined();
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Stage 2 messages' }).disabled).toBe(true);
+  expect(screen.queryByText('outlook@example.com')).toBeNull();
+  expect(screen.queryByText('news@example.com')).toBeNull();
   expect(onStaged).not.toHaveBeenCalled();
   await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   await stageWhenReady();

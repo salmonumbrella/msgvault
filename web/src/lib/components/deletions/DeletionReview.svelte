@@ -59,7 +59,7 @@
     } catch (cause) {
       error = cause instanceof Error ? cause.message : "Can't check this selection.";
     }
-    if (review && deletable > 0 && !blocked) {
+    if (review && !blocked) {
       try {
         const { data, error: responseError } = await generatedStageDeletion(
           { selection, operation_token: review.operation_token, dry_run: true },
@@ -99,6 +99,7 @@
       result = data;
       onStaged(data.id);
     } catch (cause) {
+      preview = undefined;
       error = cause instanceof Error ? cause.message : "Can't stage these messages.";
     } finally {
       pending = staging = false;
@@ -151,7 +152,7 @@
           {/if}
         {/if}
         {#if preview}
-          <span class="muted">{preview.account || 'Account unavailable'}</span>
+          <span class="muted">{preview.account}</span>
           {#if preview.summary}<DeletionSummary summary={preview.summary} />{/if}
         {:else if pending}
           <span class="muted">Checking…</span>
