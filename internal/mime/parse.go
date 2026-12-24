@@ -16,7 +16,6 @@ import (
 	"github.com/jhillyerd/enmime/v2"
 	"go.kenn.io/kit/htmltext"
 	xhtml "golang.org/x/net/html"
-	"golang.org/x/net/html/charset"
 )
 
 const (
@@ -334,8 +333,7 @@ func joinHeaders(headers map[string][]string, name string) string {
 }
 
 func decodeHeader(value string) string {
-	decoder := stdmime.WordDecoder{CharsetReader: charset.NewReaderLabel}
-	decoded, err := decoder.DecodeHeader(normalizeEncodedWords(value, false))
+	decoded, err := new(stdmime.WordDecoder).DecodeHeader(value)
 	if err != nil {
 		return value
 	}

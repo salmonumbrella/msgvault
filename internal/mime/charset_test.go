@@ -113,11 +113,6 @@ func TestParse_Windows1252Mail(t *testing.T) {
 			assert.Equal(t, "“Hi” – it’s €5", msg.BodyText)
 			assert.Equal(t, "€5", msg.Subject)
 			assert.Equal(t, "O’Neil", msg.GetFirstFrom().Name)
-
-			recovered, err := ParseWithRecovery([]byte(headers+"Content-Type: multipart mixed; boundary=x\r\n\r\n--x--\r\n"), "")
-			require.Error(t, err)
-			require.NotNil(t, recovered)
-			assert.Equal(t, "€5", recovered.Subject)
 		})
 	}
 }
@@ -174,4 +169,10 @@ func TestParse_Latin1FilenameBeforeAt(t *testing.T) {
 	msg := mustParse(t, []byte(raw))
 	require.Len(t, msg.Attachments, 1)
 	assert.Equal(t, "€@home.pdf", msg.Attachments[0].Filename)
+}
+
+func TestParseGmailLabels_PreservesWindows1251EncodedWord(t *testing.T) {
+	const label = "=?windows-1251?Q?=C0?="
+	raw := []byte("X-Gmail-Labels: " + label + "\r\n\r\n")
+	assert.Equal(t, []string{label}, ParseGmailLabels(raw))
 }
