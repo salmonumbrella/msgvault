@@ -124,10 +124,53 @@ func ParseICS(raw []byte, method, calendarZone string) ([]ICSComponent, error) {
 
 // ParseICSFile reads consecutive calendars and reports unreadable events separately.
 func ParseICSFile(raw []byte) ([]ICSComponent, []error, error) {
+	var events []ICSComponent
 	var skipped []error
-	events, err := parseICS(raw, "", "", icsParseOptions{allowSameDay: true,
-		skip: func(err error) { skipped = append(skipped, err) }})
-	return events, skipped, err
+	calendars := splitICSCalendars(raw)
+	hasEvents := false
+	for i, data := range calendars {
+		if len(calendars) > 1 {
+			data = bytes.TrimPrefix(data, []byte("\ufeff"))
+		}
+		components, err := parseICS(data, "", "", icsParseOptions{
+			allowSameDay: true,
+			skip: func(err error) {
+				skipped = append(skipped, fmt.Errorf("calendar %d %w", i+1, err))
+			},
+		})
+		if errors.Is(err, ErrNoEvent) {
+			continue
+		}
+		if err != nil {
+			return nil, skipped, fmt.Errorf("calendar %d: %w", i+1, err)
+		}
+		hasEvents = true
+		events = append(events, components...)
+	}
+	if !hasEvents {
+		return nil, nil, ErrNoEvent
+	}
+	return events, skipped, nil
+}
+
+// Split only at an unfolded END line. Keep trailing blank lines with the
+// final calendar so a single calendar retains its original bytes.
+func splitICSCalendars(raw []byte) [][]byte {
+	var calendars [][]byte
+	start, end := 0, 0
+	for line := range bytes.Lines(raw) {
+		end += len(line)
+		if !bytes.EqualFold(bytes.TrimRight(line, "\r\n"), []byte("END:VCALENDAR")) {
+			continue
+		}
+		tail := raw[end:]
+		if len(bytes.TrimSpace(tail)) == 0 || tail[0] == ' ' || tail[0] == '\t' {
+			continue
+		}
+		calendars = append(calendars, raw[start:end])
+		start = end
+	}
+	return append(calendars, raw[start:])
 }
 
 type icsParseOptions struct {
@@ -155,32 +198,10 @@ func parseICS(raw []byte, method, calendarZone string, opts icsParseOptions) (ou
 	if err != nil {
 		return nil, fmt.Errorf("decode iCalendar: %w", err)
 	}
-	for number := 1; ; number++ {
-		next, err := decoder.Decode()
-		if !errors.Is(err, io.EOF) {
-			if opts.skip == nil {
-				return nil, errors.New("calendar has trailing content")
-			}
-			if err != nil {
-				return nil, fmt.Errorf("decode iCalendar %d: %w", number+1, err)
-			}
-			// The original bytes span multiple calendars, even for one-event calendars.
-			raw = nil
-		}
-		events, err := parseICSCalendar(cal, number, raw, method, calendarZone, opts)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, events...)
-		if next == nil {
-			return out, nil
-		}
-		cal = next
+	if _, err := decoder.Decode(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("calendar has trailing content")
 	}
-}
-
-func parseICSCalendar(cal *ical.Calendar, number int, raw []byte, method, calendarZone string, opts icsParseOptions) ([]ICSComponent, error) {
-	method, err := icsMethod(cal, method)
+	method, err = icsMethod(cal, method)
 	if err != nil {
 		return nil, err
 	}
@@ -207,15 +228,11 @@ func parseICSCalendar(cal *ical.Calendar, number int, raw []byte, method, calend
 	if err != nil {
 		return nil, fmt.Errorf("calendar time zone: %w", err)
 	}
-	if len(events) > 1 {
-		raw = nil
-	}
-	var out []ICSComponent
 	for index, event := range events {
 		comp := event.Component
 		var err error
 		retained := raw
-		if retained == nil {
+		if len(events) > 1 {
 			retained, err = encodeICSEvent(cal, icsEventZoneComponents(zoneComponents, comp, calendarZone), comp, calendarZone)
 		}
 		var result ICSComponent
@@ -226,7 +243,7 @@ func parseICSCalendar(cal *ical.Calendar, number int, raw []byte, method, calend
 			if opts.skip == nil {
 				return nil, fmt.Errorf("VEVENT %d: %w", index+1, err)
 			}
-			name := fmt.Sprintf("calendar %d VEVENT %d", number, index+1)
+			name := fmt.Sprintf("VEVENT %d", index+1)
 			if uid := comp.Props.Get("UID"); uid != nil {
 				name += fmt.Sprintf(" (UID %q)", uid.Value)
 			}

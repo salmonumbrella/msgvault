@@ -530,8 +530,46 @@ func TestICSFileRetainsEachCalendar(t *testing.T) {
 	}
 }
 
-func TestICSFileRejectsTrailingGarbage(t *testing.T) {
-	events, _, err := ParseICSFile([]byte(icsExample + "garbage\r\n"))
-	require.Error(t, err)
-	assert.Empty(t, events)
+func TestICSFileCalendarShapes(t *testing.T) {
+	const todo = "BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:task@example.com\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"
+	const single = "\ufeff" + icsExample + "\r\n"
+	first := strings.Replace(icsExample, "PRODID:-//Example//EN\r\n", "", 1)
+	second := strings.NewReplacer("invite@", "second@", "DTSTAMP:20270301T120000Z\r\n", "").Replace(icsExample)
+	folded := strings.Replace(icsExample, " line\r\n", " END:VCALENDAR\r\n", 1)
+	bad := strings.ReplaceAll(icsExample, "America/New_York", "Unknown/Zone")
+	for _, tc := range []struct {
+		name, raw     string
+		want          []string
+		wantErr, skip string
+	}{
+		{"single", single, []string{single}, "", ""},
+		{"original bytes", first + second, []string{first, second}, "", ""},
+		{"later BOM", "\ufeff" + icsExample + "\ufeff" + second, []string{icsExample, second}, "", ""},
+		{"tasks between events", first + todo + second, []string{first, second}, "", ""},
+		{"tasks only", todo + todo, nil, ErrNoEvent.Error(), ""},
+		{"all skipped", todo + bad, nil, "", "calendar 2 VEVENT 1"},
+		{"folded description", folded + second, []string{folded, second}, "", ""},
+		{"truncated", icsExample + icsExample + strings.TrimSuffix(second, "END:VCALENDAR\r\n"), nil, "calendar 3", ""},
+		{"trailing garbage", icsExample + "garbage\r\n", nil, "calendar 2", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			events, skipped, err := ParseICSFile([]byte(tc.raw))
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				assert.Empty(t, events)
+				return
+			}
+			require.NoError(t, err)
+			if tc.skip != "" {
+				require.Len(t, skipped, 1)
+				assert.ErrorContains(t, skipped[0], tc.skip)
+			} else {
+				require.Empty(t, skipped)
+			}
+			require.Len(t, events, len(tc.want))
+			for i, want := range tc.want {
+				assert.Equal(t, want, string(events[i].Raw))
+			}
+		})
+	}
 }

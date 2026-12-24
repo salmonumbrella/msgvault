@@ -2964,10 +2964,12 @@ msgvault import-ics calendar.ics --identifier personal-calendar
 ```
 
 Pick a stable `--identifier` for each export. The file can contain consecutive
-`VCALENDAR` blocks. If an event is unreadable, the command reports its calendar
-and event numbers, UID when available, and the error. It imports the readable
-events, prints the skipped count, and exits with a nonzero status. An all-day
-event that ends on its start date counts as one day.
+`VCALENDAR` blocks. If msgvault cannot interpret a value in an event, it
+skips that event and reports its calendar and event numbers, UID when available,
+and the error. It imports the readable events, prints the skipped count, and
+exits with a nonzero status. A malformed content line or invalid component
+structure rejects the whole file.
+An all-day event that ends on its start date counts as one day.
 
 Each readable `VEVENT` becomes its own
 event keyed by UID and original recurrence identity, keeping its own `VEVENT`
