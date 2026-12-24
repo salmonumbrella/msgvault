@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-24"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -7125,6 +7125,10 @@ criteria or a comma-separated list of internal message IDs. Query mode runs the
 daemon's search and preflight checks before staging, while ID mode sends
 `message_ids` directly to the daemon. Staging never deletes messages from a
 provider.
+
+If a query matches more than 100,000 items, `stage-delete` stages nothing. See
+[Split a large search](usage/deletion.md#split-a-large-search) to stage it in
+parts by date.
 
 In query mode, staging refuses to run while the daemon is verifying or
 rebuilding its full-text search index, or while the analytical cache is

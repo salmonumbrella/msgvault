@@ -327,6 +327,7 @@ func TestStageDeleteCommand(t *testing.T) {
 			code string
 			want string
 		}{
+			{name: "too_many_matches", code: "candidate_pool_saturated", want: "100,000"},
 			{name: "non_deletable", code: "selection_not_deletable", want: "nothing the search matched can be deleted"},
 			{name: "multi_source", code: "multi_account_selection", want: "once per source with --source-id"},
 		} {
@@ -345,6 +346,12 @@ func TestStageDeleteCommand(t *testing.T) {
 							"candidate_snapshot_id": "snapshot-191",
 						})
 					case "/api/v1/explore/preflight":
+						if tt.code == "candidate_pool_saturated" {
+							writeStageDeleteJSON(t, w, http.StatusConflict, map[string]any{
+								"error": tt.code, "message": "bounded analytical candidate pool",
+							})
+							return
+						}
 						writeStageDeleteJSON(t, w, http.StatusOK, map[string]any{
 							"cache_revision":      "cache-191",
 							"count":               3,
@@ -356,6 +363,7 @@ func TestStageDeleteCommand(t *testing.T) {
 							"unavailable_actions": []any{},
 						})
 					case "/api/v1/deletions":
+						assert.NotEqual(t, "candidate_pool_saturated", tt.code, "failed preflight must stop staging")
 						writeStageDeleteJSON(t, w, http.StatusConflict, map[string]any{
 							"error":   tt.code,
 							"message": "the daemon rejected the reviewed selection",
@@ -373,7 +381,12 @@ func TestStageDeleteCommand(t *testing.T) {
 				root.SetArgs([]string{"stage-delete", "from:alice@example.com"})
 				err := root.Execute()
 
-				require.ErrorContains(t, err, "the daemon rejected the reviewed selection")
+				if tt.code == "candidate_pool_saturated" {
+					require.ErrorContains(t, err, "before:")
+					require.ErrorContains(t, err, "after:")
+				} else {
+					require.ErrorContains(t, err, "the daemon rejected the reviewed selection")
+				}
 				require.ErrorContains(t, err, tt.want)
 			})
 		}
@@ -475,6 +488,7 @@ func newStageDeleteTestServer(t *testing.T, wantQuery string, dryRun bool, stage
 		assert.Equal(t, wantQuery, *request.Query)
 		assert.Equal(t, generated.ExploreHTTPRequestSearchModeFullText, *request.SearchMode)
 		assert.Equal(t, int64(1), *request.Limit)
+		assert.Equal(t, new(true), request.DeletionStaging)
 		assertStageDeleteFilters(t, request.Filters, expectedSourceID)
 		writeStageDeleteJSON(t, w, http.StatusOK, map[string]any{
 			"cache_revision":        "cache-191",
@@ -499,6 +513,7 @@ func newStageDeleteTestServer(t *testing.T, wantQuery string, dryRun bool, stage
 		}
 		assert.Equal(t, wantQuery, *request.Selection.Predicate.Query)
 		assert.Equal(t, generated.ExploreHTTPRequestSearchModeFullText, *request.Selection.Predicate.SearchMode)
+		assert.Equal(t, new(true), request.Selection.Predicate.DeletionStaging)
 		assertStageDeleteFilters(t, request.Selection.Predicate.Filters, expectedSourceID)
 		if assert.NotNil(t, request.Selection.SearchProvenance.LexicalIndexRevision) {
 			assert.Equal(t, "lex-191", *request.Selection.SearchProvenance.LexicalIndexRevision)
@@ -531,6 +546,7 @@ func newStageDeleteTestServer(t *testing.T, wantQuery string, dryRun bool, stage
 		assert.Equal(t, "staged from CLI search", *request.Description)
 		assert.Equal(t, dryRun, *request.DryRun)
 		assert.Equal(t, generated.ExploreSelectionModeAllMatching, request.Selection.Mode)
+		assert.Equal(t, new(true), request.Selection.Predicate.DeletionStaging)
 		assertStageDeleteFilters(t, request.Selection.Predicate.Filters, expectedSourceID)
 		response := map[string]any{
 			"dry_run":       dryRun,

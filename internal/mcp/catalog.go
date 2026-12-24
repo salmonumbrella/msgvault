@@ -985,7 +985,7 @@ func stageDeletionDefinition(selection bool) toolDefinition {
 		toolArgBefore:    beforeProperty(),
 		"has_attachment": booleanSchema("Only messages with attachments"),
 	})
-	description := fmt.Sprintf("Stage deletion without deleting immediately. Queries select Gmail, Microsoft Graph, and IMAP mail, report undeletable matches in skipped_count, and refuse above %d matches or when none are deletable. Structured filters select eligible Gmail and Microsoft Graph mail. ", maxStageDeletionResults) +
+	description := fmt.Sprintf("Stage deletion without deleting immediately. Queries select Gmail, Microsoft Graph, and IMAP mail, report undeletable matches in skipped_count, and refuse above %d matches or when none are deletable. Structured filters select eligible Gmail and Microsoft Graph mail. ", query.MaxStageDeletionResults) +
 		"Use EITHER 'query' (Gmail-style search) OR structured filters (from, domain, label, etc.), not both. "
 	output := outputSchemaFor[stageDeletionResponse]()
 	if selection {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/daemonclient"
+	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/search"
 	apiclient "go.kenn.io/msgvault/pkg/client"
 	"go.kenn.io/msgvault/pkg/client/generated"
@@ -97,18 +98,16 @@ func runStageDeleteFromQuery(cmd *cobra.Command, queryText string) error {
 		})
 	}
 	predicate := generated.ExploreHTTPRequest{
-		Query:      &queryText,
-		Filters:    filters,
-		SearchMode: &searchMode,
+		DeletionStaging: new(true),
+		Query:           &queryText,
+		Filters:         filters,
+		SearchMode:      &searchMode,
 	}
+	body := predicate
+	body.Limit = &limit
 	exploreResp, err := daemonclient.APIResponse(store, func(client *apiclient.Client) (*generated.ExploreResp, error) {
 		return client.ExploreWithResponse(cmd.Context(), &generated.ExploreRequestOptions{
-			Body: &generated.ExploreBody{
-				Filters:    predicate.Filters,
-				Query:      predicate.Query,
-				SearchMode: predicate.SearchMode,
-				Limit:      &limit,
-			},
+			Body: &body,
 		})
 	})
 	if err != nil {
@@ -341,6 +340,10 @@ func stageDeleteDaemonErr(op string, err error) error {
 		return fmt.Errorf("%s: %w", op, err)
 	}
 	switch apiErr.APIErrorCode() {
+	case "candidate_pool_saturated":
+		return fmt.Errorf("%s: the search matches over %s items; split it by date, "+
+			"adding before: a date in one run and after: that date in the next, on every side of any |, "+
+			"but never add a date looser than one already there", op, formatCount(query.MaxStageDeletionResults))
 	case analyticalCacheUnavailableCode:
 		return fmt.Errorf("%s: %s; retry shortly if the analytical cache is still building, "+
 			"or run 'msgvault build-cache' and rerun stage-delete", op, apiErr.Message)

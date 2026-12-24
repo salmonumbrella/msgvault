@@ -116,6 +116,7 @@ var exploreGroupDimensions = func() []ExploreGroupDimension {
 }()
 
 type ExploreHTTPRequest struct {
+	DeletionStaging     bool                    `json:"deletion_staging,omitempty" doc:"Raise the full-text match limit from 10,000 to 100,000 only for Explore, deletion preflight, and staging"`
 	Filters             []ExploreFilter         `json:"filters,omitempty"`
 	Query               string                  `json:"query,omitempty" doc:"Search query; full_text accepts standalone pipe-separated OR alternatives; other modes read pipes as text"`
 	SearchMode          string                  `json:"search_mode,omitempty" enum:"full_text,semantic,hybrid" doc:"Search mode; pipe OR is full_text only"`
@@ -330,6 +331,9 @@ func (s *Server) handleExploreWithScope(w http.ResponseWriter, r *http.Request, 
 	if !decodeExploreJSON(w, r, &request) {
 		return
 	}
+	if scope != nil { // Identity timelines share this handler.
+		request.DeletionStaging = false
+	}
 	canonicalizeExploreRequest(&request)
 	engine := s.queryEngineForContext(r.Context())
 	explorer, _ := engine.(query.Explorer)
@@ -367,7 +371,7 @@ func (s *Server) handleExploreWithScope(w http.ResponseWriter, r *http.Request, 
 		prepared.request.CandidateSnapshotID = cursor.Snapshot
 	}
 	candidatesStarted := time.Now()
-	searchSpec, snapshotID, ok := s.resolveExploreSearch(r.Context(), w, prepared.request)
+	searchSpec, snapshotID, ok := s.resolveExploreSearchWith(r.Context(), w, prepared.request, false)
 	addExploreTiming(w, "candidates", time.Since(candidatesStarted))
 	if !ok {
 		return
@@ -707,7 +711,7 @@ func (s *Server) handleExplorePreflight(w http.ResponseWriter, r *http.Request) 
 		}
 		predicate.request.CandidateSnapshotID = selection.CandidateSnapshotID
 	}
-	searchSpec, _, ok := s.resolveExploreSearch(r.Context(), w, predicate.request)
+	searchSpec, _, ok := s.resolveExploreSearchWith(r.Context(), w, predicate.request, false)
 	if !ok || !requireCompleteCandidatePool(w, searchSpec) {
 		return
 	}
@@ -1542,6 +1546,8 @@ func (s *Server) resolvePagedExploreSearch(
 }
 
 func (s *Server) resolveExploreSearch(ctx context.Context, w http.ResponseWriter, request ExploreHTTPRequest) (query.SearchSpec, string, bool) {
+	// Only Explore, preflight, and stage may raise the full-text limit.
+	request.DeletionStaging = false
 	return s.resolveExploreSearchWith(ctx, w, request, false)
 }
 
@@ -1590,6 +1596,9 @@ func (s *Server) resolveExploreSearchWith(
 	candidateCap := s.lexicalCandidateCap
 	if candidateCap <= 0 {
 		candidateCap = query.MaxExploreCandidateMessageIDs
+		if request.DeletionStaging {
+			candidateCap = query.MaxStageDeletionResults
+		}
 	}
 	ids := make([]int64, 0)
 	var reportedTotal int64

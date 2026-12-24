@@ -399,7 +399,8 @@ func TestExploreFullTextResolverBoundsCandidateTransfer(t *testing.T) {
 	assertions := assert.New(t)
 	require := require.New(t)
 	require.Equal(10_000, query.MaxExploreCandidateMessageIDs)
-	store := &mockStore{stats: &StoreStats{}}
+	store := &deletionMockStore{}
+	store.stats = &StoreStats{}
 	store.searchMessagesQueryFunc = func(_ *search.Query, offset, limit int) ([]APIMessage, int64, error) {
 		const resolverResultCount = 10_001
 		remaining := resolverResultCount - offset
@@ -413,12 +414,16 @@ func TestExploreFullTextResolverBoundsCandidateTransfer(t *testing.T) {
 		}
 		return messages, resolverResultCount, nil
 	}
-	base := newExploreDuckDBFixture(t)
-	engine := &recordingExploreEngine{Engine: base, Explorer: base}
-	srv := NewServerWithOptions(ServerOptions{
-		Config: &config.Config{Server: config.ServerConfig{APIPort: 8080}},
-		Store:  store, Engine: engine, Logger: testLogger(),
-	})
+	base, _ := newExploreDuckDBFixtureWithMessages(t, `SELECT i, 1::BIGINT, 'm' || i,
+		101::BIGINT, 'Alpha', 'alpha match', TIMESTAMP '2026-07-18 10:00:00',
+		100::BIGINT, false, 0, NULL::TIMESTAMP, 1::BIGINT, NULL::BIGINT,
+		'email', NULL::VARCHAR, false, 2026, 7 FROM range(1, 10002) AS ids(i)`, 10_001)
+	engine := &struct {
+		*recordingExploreEngine
+		deletionMessageIDResolver
+	}{&recordingExploreEngine{Engine: base, Explorer: base}, base}
+	srv := newDeletionTestServer(t, store, engine)
+	srv.ftsIndexComplete.Store(true)
 
 	response := postExploreJSON(t, srv, "/api/v1/explore", `{"query":"alpha","search_mode":"full_text","limit":50}`)
 	require.Equal(http.StatusOK, response.Code, response.Body.String())
@@ -429,12 +434,40 @@ func TestExploreFullTextResolverBoundsCandidateTransfer(t *testing.T) {
 	assertions.Equal([]int{query.MaxExploreCandidateMessageIDs}, store.searchMessagesQueryLimits)
 	assertions.Equal(10_000, store.searchMessagesQueryTransferred)
 	assertions.Len(engine.request.Search.CandidateMessageIDs, 10_000)
-	preflight := postExploreJSON(t, srv, "/api/v1/explore/preflight", fmt.Sprintf(`{
-		"selection":{"mode":"all_matching","predicate":{"query":"alpha","search_mode":"full_text"},
-		"exclusions":[],"cache_revision":%q,"search_provenance":{"lexical_index_revision":%q}}
-	}`, body.CacheRevision, body.SearchProvenance.LexicalIndexRevision))
+	const selection = `{"mode":"all_matching","predicate":%s,"exclusions":[],
+		"cache_revision":%q,"search_provenance":{"lexical_index_revision":%q}}`
+	preflight := postExploreJSON(t, srv, "/api/v1/explore/preflight", `{"selection":`+fmt.Sprintf(selection,
+		`{"query":"alpha","search_mode":"full_text"}`, body.CacheRevision, body.SearchProvenance.LexicalIndexRevision)+`}`)
 	assertions.Equal(http.StatusConflict, preflight.Code, preflight.Body.String())
 	assertions.Contains(preflight.Body.String(), "candidate_pool_saturated")
+
+	const staging = `{"query":"alpha","search_mode":"full_text","deletion_staging":true}`
+	response = postExploreJSON(t, srv, "/api/v1/explore", staging)
+	require.Equal(http.StatusOK, response.Code, response.Body.String())
+	assertions.Equal(100_000, store.searchMessagesQueryLimits[len(store.searchMessagesQueryLimits)-1])
+	assertions.Len(engine.request.Search.CandidateMessageIDs, 10_001)
+	require.NoError(json.Unmarshal(response.Body.Bytes(), &body))
+	selected := fmt.Sprintf(selection, staging, body.CacheRevision, body.SearchProvenance.LexicalIndexRevision)
+	preflight = postExploreJSON(t, srv, "/api/v1/explore/preflight", `{"selection":`+selected+`}`)
+	require.Equal(http.StatusOK, preflight.Code, preflight.Body.String())
+	var reviewed ExplorePreflightResponse
+	require.NoError(json.Unmarshal(preflight.Body.Bytes(), &reviewed))
+	require.NotEmpty(reviewed.OperationToken)
+
+	dryRun := postDeletions(t, srv, fmt.Sprintf(`{"selection":%s,"operation_token":%q,"dry_run":true}`, selected, reviewed.OperationToken))
+	require.Equal(http.StatusOK, dryRun.Code, dryRun.Body.String())
+	var preview StageDeletionResponse
+	require.NoError(json.Unmarshal(dryRun.Body.Bytes(), &preview))
+	assertions.True(preview.DryRun)
+	assertions.Equal(10_001, preview.MatchedCount)
+
+	counts := postExploreJSON(t, srv, "/api/v1/explore/match-counts", `{"predicate":`+staging+`,"row_keys":["source:1:message:m1"]}`)
+	assertions.Equal(http.StatusConflict, counts.Code, counts.Body.String())
+	files := postExploreJSON(t, srv, "/api/v1/explore/files", `{"predicate":`+staging+`}`)
+	assertions.Equal(http.StatusConflict, files.Code, files.Body.String())
+	timeline := postExploreJSON(t, srv, "/api/v1/domains/example.com/timeline", staging)
+	require.Equal(http.StatusOK, timeline.Code, timeline.Body.String())
+	assertions.Equal(10_000, store.searchMessagesQueryLimits[len(store.searchMessagesQueryLimits)-1])
 }
 
 // filteredCandidateMockSearch returns a SearchMessagesQuery stub over a fixed

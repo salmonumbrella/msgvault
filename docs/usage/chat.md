@@ -1465,7 +1465,7 @@ Queries containing OR and text terms run full-text search once so body and
 metadata matches share date ordering and one limit. Other queries check
 metadata first and fall back to full-text search only when metadata finds
 nothing and the query includes text terms. The CLI `stage-delete` command
-refuses candidate sets above 10,000 messages.
+also accepts up to 100,000 matches, including items it skips.
 
 To stage exactly the messages you reviewed, call `explore_deletion_selection`
 first. Build a `selection` from its response: the returned `predicate`
