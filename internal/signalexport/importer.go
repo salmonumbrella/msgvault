@@ -555,19 +555,13 @@ func (m *chatItem) isSent() sql.NullBool {
 	if m.Outgoing == nil {
 		return sent
 	}
-	for _, status := range m.Outgoing.SendStatus {
-		sent.Valid = true
-		if status.Sent != nil || status.Delivered != nil || status.Read != nil || status.Viewed != nil {
-			sent.Bool = true
-			return sent
+	for _, record := range append([]chatItem{*m}, m.Revisions...) {
+		if record.Outgoing == nil {
+			continue
 		}
-	}
-	for i := range m.Revisions {
-		if prior := m.Revisions[i].isSent(); prior.Valid {
-			sent = prior
-			if sent.Bool {
-				break
-			}
+		for _, status := range record.Outgoing.SendStatus {
+			sent.Valid = true
+			sent.Bool = sent.Bool || status.Sent != nil || status.Delivered != nil || status.Read != nil || status.Viewed != nil
 		}
 	}
 	return sent
