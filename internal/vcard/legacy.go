@@ -75,7 +75,7 @@ func ParseFileWithOptions(path string, options ParseFileOptions) ([]Contact, err
 	return contacts, nil
 }
 
-// SkippedCard retains the BEGIN line and readable fields of a malformed card.
+// SkippedCard retains the starting line and readable fields of a malformed card.
 type SkippedCard struct {
 	Contact
 
@@ -98,9 +98,9 @@ func decodeContactFile(r io.Reader) (Document, []cardLocation, error) {
 	}
 	d := documentDecoder{opts: opts}
 	var locations []cardLocation
-	// Keep reading properties after a bad line so a later FN can identify
-	// the card. After the first card starts, ignore stray properties and
-	// END lines left behind when a nested BEGIN replaces an open card.
+	// After the first card starts, treat an unreadable line outside a card
+	// as a damaged BEGIN. Keep reading so later fields can identify the
+	// skipped contact and flag shared phone numbers.
 	discardUnclosed := func() {
 		locations[len(locations)-1].broken = true
 		d.document.Cards = append(d.document.Cards, *d.current)
@@ -113,11 +113,15 @@ func decodeContactFile(r io.Reader) (Document, []cardLocation, error) {
 			discardUnclosed()
 		}
 		if d.current == nil {
-			if err := d.consumeLogicalLine(line); err != nil && (len(locations) == 0 || begin) {
-				return err
+			err := d.consumeLogicalLine(line)
+			if err != nil {
+				if len(locations) == 0 || begin {
+					return err
+				}
+				d.current = &Card{}
 			}
 			if d.current != nil {
-				locations = append(locations, cardLocation{line: line.number})
+				locations = append(locations, cardLocation{line: line.number, broken: err != nil})
 			}
 		} else if err := d.consumeLogicalLine(line); err != nil {
 			locations[len(locations)-1].broken = true

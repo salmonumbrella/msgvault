@@ -486,7 +486,10 @@ func TestParseFileSkipsMalformedContacts(t *testing.T) {
 		"BEGIN:VCARD\r\nF\xffN:Invalid\r\nEND:VCARD\r\n" +
 		"BEGIN:VCARD\r\nNOTE:raw\rbreak\r\nEND:VCARD\r\n" +
 		"BEGIN:VCARD\r\nFN:Last\r\nEND:VCARD\r\n" +
-		"BEGIN:VCARD \r\nFN:Padded\r\nEND:VCARD\t\r\n"
+		"BEGIN:VCARD \r\nFN:Padded\r\nEND:VCARD\t\r\n" +
+		"\ufeffBEGIN:VCARD\r\nFN:Joined\r\nEND:VCARD\r\n" +
+		"junkBEGIN:VCARD\r\nFN:Prefixed\r\nEND:VCARD\r\n" +
+		"BEGIN:VCARD\rFN:CR Only\rEND:VCARD\r"
 	require.NoError(t, os.WriteFile(path, []byte(cards), 0o600))
 	var skipped []SkippedCard
 	contacts, err := ParseFileWithOptions(path, ParseFileOptions{Skipped: &skipped})
@@ -504,6 +507,9 @@ func TestParseFileSkipsMalformedContacts(t *testing.T) {
 		{Line: 20, FullName: "Unclosed"},
 		{Line: 22},
 		{Line: 25},
+		{Line: 34, FullName: "Joined"},
+		{Line: 37, FullName: "Prefixed"},
+		{Line: 40},
 	}, skipped)
 
 	for _, tc := range []struct{ name, before, after string }{
@@ -522,7 +528,11 @@ func TestParseFileSkipsMalformedContacts(t *testing.T) {
 			contacts, err := ParseFileWithOptions(path, ParseFileOptions{Skipped: &skipped})
 			require.NoError(t, err)
 			assert.Equal(t, []Contact{{FullName: "First"}, {FullName: "Inner"}, {FullName: "Last"}}, contacts)
-			assert.Equal(t, []SkippedCard{{Line: 4, FullName: "Outer"}}, skipped)
+			want := []SkippedCard{{Line: 4, FullName: "Outer"}}
+			if tc.after != "" {
+				want = append(want, SkippedCard{Line: 10 + strings.Count(tc.before, "\n")})
+			}
+			assert.Equal(t, want, skipped)
 		})
 	}
 }

@@ -2072,6 +2072,7 @@ func TestImporterContactsLeaveSharedPhoneUnnamed(t *testing.T) {
 	}{
 		"alex first":      {alex + robin, "Robin Example", 2},
 		"robin first":     {robin + alex, "Robin Example", 2},
+		"joined robin":    {alex + "\ufeff" + robin, "", 1},
 		"malformed robin": {alex + strings.Replace(robin, "END:VCARD", "BROKEN\r\nEND:VCARD", 1), "", 1},
 	} {
 		t.Run(name, func(t *testing.T) {
