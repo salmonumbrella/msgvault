@@ -92,6 +92,7 @@ func TestTextConversationsParticipantIDs(t *testing.T) {
 
 	for _, target := range []string{
 		"/api/v1/text/conversations?read_state=inbox",
+		"/api/v1/text/conversations?read_state=",
 		"/api/v1/text/conversations?read_state=%ZZ",
 		"/api/v1/text/conversations?read_state=unread&inbox_state=%ZZ",
 		"/api/v1/text/conversations?inbox_state=archived",
@@ -102,6 +103,9 @@ func TestTextConversationsParticipantIDs(t *testing.T) {
 		response = httptest.NewRecorder()
 		srv.Router().ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil))
 		assert.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+		if target == "/api/v1/text/conversations?read_state=inbox" {
+			assert.Contains(t, response.Body.String(), "expected exactly one of unread, read, unknown")
+		}
 	}
 }
 

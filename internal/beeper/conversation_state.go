@@ -102,6 +102,9 @@ func (i *Importer) RefreshConversationState(ctx context.Context, accounts []*sto
 	if scanErr != nil {
 		errs = append(errs, scanErr)
 	}
+	// Save completed pages even if the listing was interrupted.
+	saveCtx, cancelSave := opts.finalizeContext(ctx)
+	defer cancelSave()
 	for _, src := range sources {
 		var observations []store.ProviderConversationObservation
 		var removed []string
@@ -115,7 +118,7 @@ func (i *Importer) RefreshConversationState(ctx context.Context, accounts []*sto
 		if len(observations)+len(removed) == 0 {
 			continue
 		}
-		err := i.store.ObserveProviderConversationsContext(ctx, src.id, at, observations, removed)
+		err := i.store.ObserveProviderConversationsContext(saveCtx, src.id, at, observations, removed)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("save Beeper source %d state: %w", src.id, err))
 		}

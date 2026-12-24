@@ -5121,8 +5121,8 @@ func (s *Server) handleTextConversations(w http.ResponseWriter, r *http.Request)
 		if !ok {
 			continue
 		}
-		if len(values) != 1 || explorecatalog.ValidateMailboxStates(key, values) != nil {
-			writeError(w, http.StatusBadRequest, "invalid_"+key, "Invalid "+key)
+		if err := explorecatalog.ValidateMailboxStateParam(key, values); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_"+key, err.Error())
 			return
 		}
 		*dst = values[0]

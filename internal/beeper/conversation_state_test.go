@@ -1,6 +1,7 @@
 package beeper
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -119,9 +120,10 @@ func TestRefreshConversationStateMissing(t *testing.T) {
 }
 
 func TestRefreshConversationStatePartialListing(t *testing.T) {
-	for _, reason := range []string{"failed", "capped", "yielded"} {
+	for _, reason := range []string{"failed", "capped", "yielded", "interrupted"} {
 		t.Run(reason, func(t *testing.T) {
-			ctx := t.Context()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
 			st := testutil.NewTestStore(t)
 			src, err := st.GetOrCreateSource("beeper", "one")
 			require.NoError(t, err)
@@ -138,6 +140,10 @@ func TestRefreshConversationStatePartialListing(t *testing.T) {
 					return
 				}
 				if r.URL.Query().Has("cursor") {
+					if reason == "interrupted" {
+						cancel()
+						return
+					}
 					if reason == "capped" {
 						<-r.Context().Done()
 						return
@@ -162,7 +168,7 @@ func TestRefreshConversationStatePartialListing(t *testing.T) {
 			if reason == "yielded" {
 				require.ErrorIs(t, err, errBeeperEnumerationStopped)
 			}
-			ids, err := st.SourceConversationObservationsContext(ctx, src.ID)
+			ids, err := st.SourceConversationObservationsContext(t.Context(), src.ID)
 			require.NoError(t, err)
 			assert.Equal(t, map[string]bool{"absent": true, "quiet": true, "second": true}, ids)
 		})
