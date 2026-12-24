@@ -6,6 +6,6 @@ export interface MessageImportSource {
   account_email: string;
   /** @maxLength 256 */
   display_name?: string;
-  /** @maxLength 128 */
+  /** @maxLength 266 */
   identifier: string;
 }

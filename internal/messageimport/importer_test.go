@@ -682,9 +682,11 @@ func TestImporterRecipientsAndConnectedSeconds(t *testing.T) {
 	check(2, "first@example.com")
 	var metadata []byte
 	require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT metadata FROM messages WHERE id=?"), first.MessageID).Scan(&metadata))
-	var fields map[string]any
+	var fields struct {
+		CallConnectedSeconds int32 `json:"call_connected_seconds"`
+	}
 	require.NoError(json.Unmarshal(metadata, &fields))
-	assert.Equal(t, float64(123), fields["call_connected_seconds"])
+	assert.Equal(t, int32(123), fields.CallConnectedSeconds)
 	req.Message.Recipients = []MessageImportSender{{Email: "next@example.com"}}
 	_, err = importer.Import(t.Context(), req)
 	require.NoError(err)

@@ -65,7 +65,7 @@ func importMacOSCalls(ctx context.Context, client *daemonclient.Client, path, em
 	skipped := 0
 	requests, err := macoscalls.Read(ctx, path, email, func(n int, field string) {
 		skipped++
-		fmt.Fprintf(stderr, "Skipping row %d: invalid %s\n", n, field)
+		_, _ = fmt.Fprintf(stderr, "Skipping row %d: invalid %s\n", n, field)
 	})
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) || sqliteutil.IsSQLitePermissionError(err) {
@@ -81,9 +81,9 @@ func importMacOSCalls(ctx context.Context, client *daemonclient.Client, path, em
 	}
 	created, existing := 0, 0
 	defer func() {
-		fmt.Fprintf(out, "%d created, %d already archived\n", created, existing)
+		_, _ = fmt.Fprintf(out, "%d created, %d already archived\n", created, existing)
 	}()
-	fmt.Fprintf(stderr, "Importing %d calls...\n", len(requests))
+	_, _ = fmt.Fprintf(stderr, "Importing %d calls...\n", len(requests))
 	for _, req := range requests {
 		result, err := client.ImportMessage(ctx, req)
 		if err != nil {
