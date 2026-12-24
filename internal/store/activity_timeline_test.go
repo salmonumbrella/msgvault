@@ -715,6 +715,25 @@ func TestTimelineContactDirectEvidence(t *testing.T) {
 	}
 }
 
+func TestTimelineContactNewOwnerIdentity(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	const sender = "alias@example.test"
+	const recipient = "ana@example.test"
+	id := f.EnsureParticipant(recipient, "Ana", "example.test")
+	f.PersistEmail(storetest.EmailSpec{From: sender, To: []string{recipient}, SentAt: activityNow})
+	p, err := activity.NewProjector(f.Store, activity.Options{Timezone: "UTC"})
+	require.NoError(t, err)
+	_, err = p.RunOnce(ctx)
+	require.NoError(t, err)
+
+	require.NoError(t, f.Store.AddAccountIdentity(f.Source.ID, sender, "manual"))
+	got, err := f.Store.TimelineContactContext(ctx, 0, id, activityNow, time.UTC)
+	require.NoError(t, err)
+	assert.Equal(t, &store.TimelineConversationStarts{You: 1}, got.ConversationStarts)
+	assert.Equal(t, &activityNow, got.LastOutboundAt)
+}
+
 func TestTimelineContactStarts(t *testing.T) {
 	f := storetest.New(t)
 	ctx := t.Context()

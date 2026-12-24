@@ -911,21 +911,23 @@ func (s *Store) unsavedContactRows(ctx context.Context, tx *loggedTx, id int64) 
 		if err != nil {
 			return nil, err
 		}
-		matched := make(map[int64]bool)
+		matched := make(map[int64]ActivityDirection)
 		for _, c := range candidates {
 			for i, cp := range c.Counterparts {
 				if _, ok := slices.BinarySearch(members, cp.ParticipantID); ok {
 					c.Counterparts[i].PersonID = &standIn
 				}
 			}
-			for _, p := range ClassifyActivityCandidate(c, limit.Target).Persons {
+			classification := ClassifyActivityCandidate(c, limit.Target)
+			for _, p := range classification.Persons {
 				if p.PersonID == standIn && p.Evidence == EvidenceDirect {
-					matched[c.MessageID] = true
+					matched[c.MessageID] = classification.Direction
 				}
 			}
 		}
 		for _, row := range batch {
-			if matched[row.messageID] {
+			if direction, ok := matched[row.messageID]; ok {
+				row.direction = string(direction)
 				direct = append(direct, row)
 			}
 		}
