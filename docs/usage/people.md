@@ -683,11 +683,13 @@ msgvault person split 7 \
 ```
 
 You can still split a merge after accepting a value. The first person keeps the
-accepted value and their earlier value stays in the field’s history. The second
-person gets their original value back.
+accepted value, and their earlier value stays in the field's history. The second
+person gets their original value back when you move all of their participants in
+one split. If splitting a later merge moves this merge to a new person, the
+accepted value goes with it.
 
-An exact reversal restores the two pre-merge profiles when their lineage and
-dependencies are still intact. A partial split moves participant-attributable
+An exact reversal restores the two pre-merge profiles, apart from accepted
+values, when their lineage and dependencies are still intact. A partial split moves participant-attributable
 data instead of guessing; pass `--json` to inspect ambiguous or unrestored rows.
 An active merge prevents deletion of its current person; complete the split
 first.

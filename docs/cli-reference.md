@@ -5270,8 +5270,8 @@ If snapshot verification fails, both values appear as `(unavailable)`. `merge-ca
 | `--snapshot` | `merge-show` | Read and verify the immutable merge snapshot |
 | `--json` | all merge commands | Output structured JSON |
 
-Exact splits restore the pre-merge profiles when their lineage and referenced
-rows are still available. For partial splits, pass `--json` to inspect ambiguous
+Exact splits restore the pre-merge profiles, apart from accepted values, when
+their lineage and referenced rows are still available. For partial splits, pass `--json` to inspect ambiguous
 or unrestored rows. Complete merge packets keep merge-time profile values even
 after later redaction and require the strongest profile-data options when copied
 into a subset. See

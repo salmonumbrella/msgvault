@@ -214,7 +214,7 @@ func (b *daemonMCPOperations) mergeDecisionValues(ctx context.Context, in mergeD
 	shown := &mergeDecisionDisclosure{Operation: "decide_person_merge_candidate", Decision: in.Decision, Candidate: candidate, Effect: "Keep the current value."}
 	wanted := "rejected"
 	if in.Decision == "accept" {
-		wanted, shown.Effect = "accepted", "Replace the current value with the absorbed value. A later split keeps the accepted value."
+		wanted, shown.Effect = "accepted", "Replace the current value with the absorbed value. If this merge is split, the person it is split from keeps the accepted value. If splitting a later merge moves this merge to a new person, the accepted value goes with it."
 	}
 	if candidate.State == wanted {
 		shown.Effect = "This decision is already recorded; the daemon replays it without changes."
