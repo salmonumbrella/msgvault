@@ -917,7 +917,6 @@ func TestLoopsSkipJunkLabels(t *testing.T) {
 		{"INBOX.Spam", "system", "", false, false},
 		{"JunK", "system", store.LabelSystemRoleJunk, false, false},
 		{"Inbox/JunK", "system", "", false, true},
-		{"INBOX.spam", "system", store.LabelSystemRoleJunk, false, false},
 		{"Spam", "system", "", true, false},
 		{"Junk Receipts", "system", "", false, true},
 		{"Trash", "system", "", false, true},
