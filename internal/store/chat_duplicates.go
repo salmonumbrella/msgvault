@@ -523,6 +523,8 @@ func chatDuplicateSafe(ctx context.Context, q chatQuerier, loser, survivor int64
  EXISTS(SELECT 1 FROM messages a JOIN messages b ON b.id=? WHERE a.id=? AND a.reply_to_message_id IS NOT NULL AND b.reply_to_message_id IS NULL) OR
  EXISTS(SELECT 1 FROM loop_decisions l WHERE l.message_id=? AND NOT EXISTS
    (SELECT 1 FROM loop_decisions s WHERE s.message_id=? AND s.state=l.state AND (s.snoozed_until=l.snoozed_until OR (s.snoozed_until IS NULL AND l.snoozed_until IS NULL)))) OR
+ EXISTS(SELECT 1 FROM commitment_decisions l WHERE l.message_id=? AND NOT EXISTS
+   (SELECT 1 FROM commitment_decisions s WHERE s.message_id=? AND s.state=l.state AND (s.snoozed_until=l.snoozed_until OR (s.snoozed_until IS NULL AND l.snoozed_until IS NULL)))) OR
  EXISTS(SELECT 1 FROM message_labels l WHERE l.message_id=? AND NOT EXISTS
    (SELECT 1 FROM message_labels s WHERE s.message_id=? AND s.label_id=l.label_id)) OR
  EXISTS(SELECT 1 FROM reactions r WHERE r.message_id=? AND r.removed_at IS NULL AND NOT EXISTS
@@ -532,7 +534,7 @@ func chatDuplicateSafe(ctx context.Context, q chatQuerier, loser, survivor int64
    (SELECT COUNT(*) FROM message_recipients x WHERE x.message_id=? AND x.recipient_type='mention' AND x.participant_id=r.participant_id)) OR
  EXISTS(SELECT 1 FROM message_recipients r WHERE r.message_id=? AND r.recipient_type='mention' AND
    (SELECT COUNT(*) FROM message_recipients x WHERE x.message_id=r.message_id AND x.recipient_type='mention' AND x.participant_id=r.participant_id) <>
-   (SELECT COUNT(*) FROM message_recipients x WHERE x.message_id=? AND x.recipient_type='mention' AND x.participant_id=r.participant_id))`, loser, survivor, loser, loser, survivor, loser, survivor, loser, survivor, loser, survivor, survivor, loser).Scan(&unsafe)
+   (SELECT COUNT(*) FROM message_recipients x WHERE x.message_id=? AND x.recipient_type='mention' AND x.participant_id=r.participant_id))`, loser, survivor, loser, loser, survivor, loser, survivor, loser, survivor, loser, survivor, loser, survivor, survivor, loser).Scan(&unsafe)
 	if err != nil || unsafe {
 		return false, err
 	}
@@ -549,7 +551,7 @@ func (s *Store) HideChatDuplicates(ctx context.Context, sourceID int64, batchID 
 		if s.IsPostgreSQL() {
 			// Sync writes evidence in separate tables, including direct body and raw
 			// upserts. Fail immediately on contention and hold them stable through commit.
-			_, err := tx.ExecContext(ctx, `LOCK TABLE conversations, messages, message_bodies, message_raw, attachments, participant_identifiers, source_merge_archive_only_messages, reactions, message_recipients, loop_decisions, message_labels IN SHARE ROW EXCLUSIVE MODE NOWAIT`)
+			_, err := tx.ExecContext(ctx, `LOCK TABLE conversations, messages, message_bodies, message_raw, attachments, participant_identifiers, source_merge_archive_only_messages, reactions, message_recipients, loop_decisions, commitment_decisions, message_labels IN SHARE ROW EXCLUSIVE MODE NOWAIT`)
 			if err != nil {
 				return fmt.Errorf("lock chat duplicate evidence (retry after concurrent writes finish): %w", err)
 			}

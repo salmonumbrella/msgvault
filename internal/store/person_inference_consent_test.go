@@ -67,6 +67,27 @@ func TestPersonInferenceProfileNormalizesNullAndEmptySourceUntil(t *testing.T) {
 	assert.Equal(profile.Fingerprint, profiles[0].Fingerprint)
 }
 
+func TestPersonInferenceConsentRevokesCommitments(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	ctx := t.Context()
+	profile := inferenceTestProfile(t)
+	_, err := st.EnsurePersonInferenceProfile(ctx, profile)
+	require.NoError(t, err)
+	fp := profile.Fingerprint
+	_, _, err = st.GrantPersonInferenceConsent(ctx, fp, "cli")
+	require.NoError(t, err)
+	for _, grants := range []string{"both grants", "commitments only"} {
+		_, _, err = st.GrantPersonCommitmentConsent(ctx, fp, "cli")
+		require.NoError(t, err)
+		changed, err := st.RevokePersonInferenceConsent(ctx, fp, "web")
+		require.NoError(t, err)
+		assert.True(t, changed, grants)
+		active, err := st.HasActivePersonCommitmentConsent(ctx, fp)
+		require.NoError(t, err)
+		assert.False(t, active, grants)
+	}
+}
+
 func TestPersonInferenceConsentLifecycle(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

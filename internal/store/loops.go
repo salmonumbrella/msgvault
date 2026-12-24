@@ -280,9 +280,36 @@ func (s *Store) loopChunk(ctx context.Context, chunk []LoopConversation, owners 
 	for _, m := range messages {
 		byConversation[m.ConversationID] = append(byConversation[m.ConversationID], m)
 	}
-	// Importer membership snapshots avoid hydrating message history for groups.
+	groups, err := s.loopGroupChats(ctx, directIDs, owners)
+	if err != nil {
+		return nil, err
+	}
+	for i := range chunk {
+		chunk[i].GroupChat = groups[chunk[i].ConversationID]
+	}
+	out := chunk[:0:0]
+	for _, c := range chunk {
+		if count[c.ConversationID] == 0 {
+			continue
+		}
+		c.Messages = byConversation[c.ConversationID]
+		limit := loopPageMessages
+		if c.ConversationType == string(MessageExportConversationDirectChat) {
+			limit = loopFirstChatMessages
+		}
+		if count[c.ConversationID] == limit {
+			c.earlier = s.loopEarlier(ctx, c.ConversationID, lastID[c.ConversationID], owners)
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// loopGroupChats reports which direct chats have more than one other person.
+// Importer membership snapshots avoid hydrating message history for groups.
+func (s *Store) loopGroupChats(ctx context.Context, directIDs []int64, owners loopOwners) (map[int64]bool, error) {
 	members := map[int64]map[string]bool{}
-	err = queryInChunksContext(ctx, s.db, directIDs, nil,
+	err := queryInChunksContext(ctx, s.db, directIDs, nil,
 		`SELECT cp.conversation_id, cp.participant_id, COALESCE(pp.person_id,0)
    FROM conversation_participants cp LEFT JOIN person_participants pp ON pp.participant_id = cp.participant_id
    WHERE cp.conversation_id IN (%s)`, func(rows *loggedRows) error {
@@ -307,9 +334,10 @@ func (s *Store) loopChunk(ctx context.Context, chunk []LoopConversation, owners 
 	if err != nil {
 		return nil, fmt.Errorf("load loop chat membership: %w", err)
 	}
-	for i := range chunk {
+	groups := map[int64]bool{}
+	for conversationID, chat := range members {
 		external, ownerKnown := 0, false
-		for _, owner := range members[chunk[i].ConversationID] {
+		for _, owner := range chat {
 			if owner {
 				ownerKnown = true
 			} else {
@@ -320,24 +348,9 @@ func (s *Store) loopChunk(ctx context.Context, chunk []LoopConversation, owners 
 		if ownerKnown {
 			limit = 1
 		}
-		chunk[i].GroupChat = external > limit
+		groups[conversationID] = external > limit
 	}
-	out := chunk[:0:0]
-	for _, c := range chunk {
-		if count[c.ConversationID] == 0 {
-			continue
-		}
-		c.Messages = byConversation[c.ConversationID]
-		limit := loopPageMessages
-		if c.ConversationType == string(MessageExportConversationDirectChat) {
-			limit = loopFirstChatMessages
-		}
-		if count[c.ConversationID] == limit {
-			c.earlier = s.loopEarlier(ctx, c.ConversationID, lastID[c.ConversationID], owners)
-		}
-		out = append(out, c)
-	}
-	return out, nil
+	return groups, nil
 }
 
 // loopEarlier yields a conversation's live messages older than the one with
@@ -770,19 +783,24 @@ func (s *Store) putLoopDecision(ctx context.Context, d LoopDecision, questions [
 	return d, nil
 }
 
-// copyLoopDecisionTx copies a decision to a confirmed duplicate survivor.
-// Hidden messages retain their own decisions so undo can restore them.
+// copyLoopDecisionTx copies reply-loop and promise decisions to a confirmed
+// duplicate survivor. Hidden messages retain their own decisions so undo can
+// restore them.
 func (s *Store) copyLoopDecisionTx(ctx context.Context, tx *loggedTx, from, into int64) error {
 	if from == into {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO loop_decisions(message_id,state,snoozed_until)
-  SELECT ?,state,snoozed_until FROM loop_decisions WHERE message_id = ?
+	for _, t := range []string{"loop_decisions", "commitment_decisions"} {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO `+t+`(message_id,state,snoozed_until)
+  SELECT ?,state,snoozed_until FROM `+t+` WHERE message_id = ?
   ON CONFLICT (message_id) DO UPDATE SET
-   state = CASE WHEN loop_decisions.state = 'done' OR excluded.state = 'done' THEN 'done' ELSE 'snoozed' END,
-   snoozed_until = CASE WHEN loop_decisions.state = 'done' OR excluded.state = 'done' THEN NULL
-    WHEN loop_decisions.snoozed_until > excluded.snoozed_until THEN loop_decisions.snoozed_until ELSE excluded.snoozed_until END`, into, from)
-	return err
+   state = CASE WHEN `+t+`.state = 'done' OR excluded.state = 'done' THEN 'done' ELSE 'snoozed' END,
+   snoozed_until = CASE WHEN `+t+`.state = 'done' OR excluded.state = 'done' THEN NULL
+    WHEN `+t+`.snoozed_until > excluded.snoozed_until THEN `+t+`.snoozed_until ELSE excluded.snoozed_until END`, into, from); err != nil {
+			return err
+		}
+	}
+	return s.copyCommitmentsTx(ctx, tx, from, into)
 }
 
 // LoopMessageEvidence retains classification facts, never message text.

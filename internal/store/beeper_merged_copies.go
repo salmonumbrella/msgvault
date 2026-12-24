@@ -103,7 +103,7 @@ func (s *Store) ApplyBeeperMergedCopies(ctx context.Context) (string, int, error
 			if err := s.lockSyncMaintenanceGate(ctx, tx); err != nil {
 				return err
 			}
-			_, err := tx.ExecContext(ctx, `LOCK TABLE sources, conversations, conversation_policy, attachments, messages, message_recipients, message_labels, message_bodies, message_raw, voice_transcripts, labels, participant_identifiers, reactions, person_participants, source_settings, source_merge_archive_only_messages, loop_decisions IN SHARE ROW EXCLUSIVE MODE`)
+			_, err := tx.ExecContext(ctx, `LOCK TABLE sources, conversations, conversation_policy, attachments, messages, message_recipients, message_labels, message_bodies, message_raw, voice_transcripts, labels, participant_identifiers, reactions, person_participants, source_settings, source_merge_archive_only_messages, loop_decisions, commitment_decisions IN SHARE ROW EXCLUSIVE MODE`)
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE messages SET id=id WHERE 1=0`)
@@ -509,7 +509,8 @@ func compareMergedDependents(ctx context.Context, q *loggedTx, owner, copyRow *m
 		}
 	}
 	var hasDecision bool
-	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM loop_decisions WHERE message_id=?)`, copyRow.MessageID).Scan(&hasDecision); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM loop_decisions WHERE message_id=?) OR
+		EXISTS (SELECT 1 FROM commitment_decisions WHERE message_id=?)`, copyRow.MessageID, copyRow.MessageID).Scan(&hasDecision); err != nil {
 		return "", err
 	}
 	if hasDecision {
