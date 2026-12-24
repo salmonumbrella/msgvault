@@ -300,10 +300,7 @@ func (i *Importer) importCall(ctx context.Context, sourceID int64, call Call) (i
 		recipientIDs = []int64{remoteID}
 	}
 	recipients := textRecipientSets(senderID, recipientIDs)
-	body := "Call " + callTypeLabel(call.Type)
-	if seconds, err := strconv.Atoi(call.RawAttrs["duration"]); err == nil {
-		body += fmt.Sprintf(", %d seconds", seconds)
-	}
+	body := fmt.Sprintf("Call %s, %d seconds", callTypeLabel(call.Type), call.DurationSeconds)
 	// Only incoming and outgoing calls connected; a voicemail's duration is
 	// the recording, not a conversation.
 	connected := 0

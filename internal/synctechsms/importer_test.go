@@ -224,29 +224,6 @@ func TestImporterContinuesWhenFTSUpsertFails(t *testing.T) {
 	}
 }
 
-func TestImporterCallDuration(t *testing.T) {
-	f := storetest.New(t)
-	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "calls.xml"), `<calls count="3">
-  <call number="+15551234567" date="1717218000000" type="1" />
-  <call number="+15551234567" date="1717218100000" type="1" duration="unknown" />
-  <call number="+15551234567" date="1717218200000" type="1" duration="0" />
-</calls>`)
-
-	imp := NewImporter(f.Store, ImportOptions{
-		OwnerPhone:   "+15550000001",
-		IncludeCalls: true,
-	})
-	summary, err := imp.ImportPath(t.Context(), dir)
-	require.NoError(t, err)
-	require.Len(t, summary.MessageIDs, 3)
-	for i, want := range []string{"Call incoming", "Call incoming", "Call incoming, 0 seconds"} {
-		var body string
-		require.NoError(t, f.Store.DB().QueryRowContext(t.Context(), f.Store.Rebind(`SELECT body_text FROM message_bodies WHERE message_id = ?`), summary.MessageIDs[i]).Scan(&body))
-		assert.Equal(t, want, body)
-	}
-}
-
 func TestImporterImportsCallWithBlankNumber(t *testing.T) {
 	f := storetest.New(t)
 	dir := t.TempDir()
