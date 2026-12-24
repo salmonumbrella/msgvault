@@ -327,7 +327,7 @@ describe('TimelineWorkspace', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /^Around date/ }).textContent).toContain('Oct 22, 2026'));
   });
 
-  it('gathers what may be missing into one notice above the results', async () => {
+  it('groups warnings above the results for older daemons that send truncated without left_out', async () => {
     let incomplete = true;
     const { timeline } = setup(() => Response.json(incomplete
       ? {
@@ -356,24 +356,27 @@ describe('TimelineWorkspace', () => {
     expect(timeline()).toHaveLength(2);
   });
 
-  it('names a section that failed to load although nothing was cut', async () => {
-    setup(() => Response.json({ ...golden(), truncated: false, left_out: [{ section: 'agenda', reason: 'failed to load' }] }));
-    const line = await screen.findByText('Agenda — failed to load.');
-    expect(line.closest('.inline-notice')!.textContent).not.toContain('Not everything is shown.');
-  });
-
-  it('names each cut with its date, without the commands', async () => {
-    setup(() => Response.json({
-      ...golden(),
+  it.each([
+    {
+      name: 'a load failure without truncation',
+      truncated: false,
+      left_out: [{ section: 'agenda', reason: 'failed to load' }],
+      lines: ['Agenda — failed to load.'],
+    },
+    {
+      name: 'dated and undated cuts without commands',
       truncated: true,
       left_out: [
         { section: 'conversations', date: '2026-10-21', reason: 'limit of 30 reached', see: 'msgvault search --limit 500' },
         { section: 'open_loops', reason: 'limit of 25 reached', see: 'msgvault loops list' },
       ],
-    }));
-    const line = await screen.findByText('Conversations on Oct 21 — limit of 30 reached.');
+      lines: ['Conversations on Oct 21 — limit of 30 reached.', 'Open loops — limit of 25 reached.'],
+    },
+  ])('shows $name in the left_out notice', async ({ truncated, left_out, lines }) => {
+    setup(() => Response.json({ ...golden(), truncated, left_out }));
+    const line = await screen.findByText(lines[0]);
     const notice = line.closest('.inline-notice') as HTMLElement;
-    expect(within(notice).getByText('Open loops — limit of 25 reached.')).toBeTruthy();
+    for (const text of lines.slice(1)) expect(within(notice).getByText(text)).toBeTruthy();
     expect(notice.textContent).not.toMatch(/msgvault|open_loops|Not everything is shown/);
   });
 

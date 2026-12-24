@@ -640,7 +640,7 @@ func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.
 	if target.PersonID > 0 {
 		personRef = fmt.Sprintf("person:%d", target.PersonID)
 	}
-	withDates := fmt.Sprintf("msgvault timeline --with %s --from YYYY-MM-DD --to YYYY-MM-DD # ask for a shorter span, %d days at most", personRef, MaxDays)
+	withDates := fmt.Sprintf("msgvault timeline --with %s --from YYYY-MM-DD --to YYYY-MM-DD", personRef)
 	relationshipCut := func(section, reason string) {
 		item := LeftOut{Section: section, Reason: reason}
 		if out.Window.From == "" || (section != "meetings" && out.Window.From != out.Window.To) {
