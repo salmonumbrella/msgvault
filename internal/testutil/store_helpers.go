@@ -305,14 +305,14 @@ func CreateIndexedSourceMessage(ctx context.Context, st *store.Store, identifier
 }
 
 // CountedTopicNames returns the authors who count among the expected topic matches.
-func CountedTopicNames(t testing.TB, st *store.Store, topic string, matches int) []string {
-	t.Helper()
-	ctx := t.Context()
+func CountedTopicNames(tb testing.TB, st *store.Store, topic string, matches int) []string {
+	tb.Helper()
+	ctx := tb.Context()
 	ids, _, _, err := st.SearchTopicMessageIDsContext(ctx, []string{topic}, nil, nil, matches+1)
-	require.NoError(t, err)
-	require.Len(t, ids, matches)
+	require.NoError(tb, err)
+	require.Len(tb, ids, matches)
 	authors, err := st.TopicAuthorsContext(ctx, ids, nil)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	var counted []string
 	for _, author := range authors {
 		if author.Counts {
