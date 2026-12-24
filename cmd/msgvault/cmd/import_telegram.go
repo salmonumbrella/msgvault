@@ -37,9 +37,9 @@ single-chat exports, which do not identify the owner).
 Exports made before mid-2022 can hold local dates without a time zone. They are
 read in this computer's zone. If the export was made in another zone, pass that
 zone, such as --timezone Europe/Berlin. These exports always need --timezone on
-Windows, and wherever the zone can't be detected. Set it on the first import;
-later imports keep the sent times. The oldest exports, which have no chat IDs,
-can't be imported.
+Windows, and wherever the zone can't be detected. Pass the same --timezone every
+time you import them, including resumed runs: sent times already stored aren't
+changed. The oldest exports, which have no chat IDs, can't be imported.
 
 Service messages (membership changes, calls, pins) are not imported.
 Re-importing adds new messages, fills missing media and updates the text of

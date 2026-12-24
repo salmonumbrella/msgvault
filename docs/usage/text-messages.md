@@ -801,9 +801,8 @@ zone:
 msgvault import-telegram --timezone Europe/Berlin /path/to/TelegramExport
 ```
 
-Set the right zone on your first import, because later imports keep the sent
-times already stored. If an import stops on a date that doesn't exist in the
-zone, the chats already imported stay in the archive with times from that zone.
+Pass the same `--timezone` every time you import these exports, including when
+you resume an import. Sent times already stored aren't changed.
 
 The oldest exports have no chat IDs and can't be imported.
 
