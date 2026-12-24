@@ -984,9 +984,9 @@ func TestDeduplicateUndoReportsRestoredCountOnManifestError(t *testing.T) {
 	resetDeduplicateRoutingGlobals(t)
 	markDaemonCLISubprocessForTest(t)
 	f := storetest.New(t)
+	keepID := f.CreateMessage("keep")
 	id := f.CreateMessage("duplicate")
-	_, err := f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(
-		"UPDATE messages SET deleted_at = CURRENT_TIMESTAMP, delete_batch_id = 'batch' WHERE id = ?"), id)
+	_, err := f.Store.MergeDuplicates(t.Context(), keepID, []int64{id}, "batch")
 	require.NoError(t, err)
 	cfg := config.NewDefaultConfig()
 	cfg.HomeDir = t.TempDir()
