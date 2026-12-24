@@ -979,6 +979,14 @@ func buildAnchor(ctx context.Context, src Sources, req Request, loc *time.Locati
 	return nil
 }
 
+func callToEntry(call *store.TimelineCall, direction store.ActivityDirection, id int64, at time.Time, people []Person, open []Open) Entry {
+	ref := fmt.Sprintf("msg:%d", id)
+	return Entry{
+		Kind: "call", Ref: ref, AnchorRef: ref, Time: at, Open: open,
+		Call: &CallEntry{Direction: string(direction), Outcome: call.Outcome, ConnectedSeconds: call.ConnectedSeconds, People: people},
+	}
+}
+
 func burstToEntry(b store.TimelineBurst, scope Scope) Entry {
 	people := make([]Person, 0, len(b.Counterparts))
 	for _, c := range b.Counterparts {
@@ -995,6 +1003,15 @@ func burstToEntry(b store.TimelineBurst, scope Scope) Entry {
 	}
 	if b.AnchorMessageID > 0 {
 		open = append(open, Open{Tool: "get_message", Args: map[string]any{"id": b.AnchorMessageID}})
+	}
+	if b.Call != nil {
+		direction := store.DirectionObserved
+		if b.Inbound > 0 {
+			direction = store.DirectionInbound
+		} else if b.Outbound > 0 {
+			direction = store.DirectionOutbound
+		}
+		return callToEntry(b.Call, direction, b.AnchorMessageID, b.LastAt, people, filterOpenTargets(open, scope))
 	}
 	snippet := UntrustedText{}
 	if !b.HiddenText {
@@ -1044,6 +1061,11 @@ func messageToEntry(m store.TimelineMessage, scope Scope, anchor bool) Entry {
 	open := []Open{{Tool: "get_message", Args: map[string]any{"id": m.ID}}}
 	if m.ConversationID > 0 {
 		open = append(open, Open{Tool: "list_messages", Args: map[string]any{"conversation_id": m.ConversationID}})
+	}
+	if m.Call != nil {
+		e := callToEntry(m.Call, m.Direction, m.ID, m.OccurredAt, people, filterOpenTargets(open, scope))
+		e.Anchor = anchor
+		return e
 	}
 	snippet := UntrustedText{}
 	if !m.HiddenText {

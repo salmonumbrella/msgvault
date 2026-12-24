@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 )
 
 // Call records whose importers store how long an answered call stayed
@@ -32,4 +33,39 @@ func (s *Store) callConnectedSecondsSQL() string {
 		value = `CASE WHEN json_valid(m.metadata) THEN m.metadata ->> '` + CallConnectedSecondsKey + `' END`
 	}
 	return `CAST(COALESCE(` + value + `, '0') AS INTEGER)`
+}
+
+const callTypes = `'` + MessageTypeSynctechCall + `','` + MessageTypeGoogleVoiceCall + `'`
+
+// TimelineCall holds only what the archive establishes about a call.
+type TimelineCall struct {
+	Outcome          string
+	ConnectedSeconds int
+}
+
+// A NULL result distinguishes other messages from calls with no stored length.
+func (s *Store) timelineCallSQL() string {
+	return "CASE WHEN m.message_type IN (" + callTypes + ") THEN " + s.callConnectedSecondsSQL() + " END"
+}
+
+func timelineCall(seconds sql.NullInt64, snippet string) *TimelineCall {
+	if !seconds.Valid {
+		return nil
+	}
+	n := int(seconds.Int64)
+	return &TimelineCall{Outcome: callOutcome(n, snippet), ConnectedSeconds: n}
+}
+
+func callOutcome(seconds int, text string) string {
+	switch {
+	case seconds > 0:
+		return "answered"
+	case strings.HasPrefix(text, "Call missed,"), strings.HasPrefix(text, "Missed call from "):
+		return "missed"
+	case strings.HasPrefix(text, "Call voicemail,"), strings.HasPrefix(text, "Call rejected,"), strings.HasPrefix(text, "Call refused,"),
+		strings.HasSuffix(text, ", 0 seconds"), strings.HasSuffix(text, "(0s)"):
+		return "unanswered"
+	default:
+		return ""
+	}
 }

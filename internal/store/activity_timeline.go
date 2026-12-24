@@ -40,6 +40,7 @@ type TimelineCounterpart struct {
 
 // TimelineBurst groups projected messages for one conversation and local date.
 type TimelineBurst struct {
+	Call            *TimelineCall
 	Copies          int
 	Key             string
 	SourceID        int64
@@ -66,6 +67,7 @@ type TimelineBurstPage struct {
 
 // TimelineMessage carries metadata for one anchor or representative message.
 type TimelineMessage struct {
+	Call           *TimelineCall
 	Copies         int
 	ID             int64
 	SourceID       int64
@@ -241,7 +243,8 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 		query := `
 			WITH eligible AS (
 				SELECT ae.source_id,
-				       COALESCE(ae.conversation_id, -ae.message_id) AS conv_key,
+				       CASE WHEN m.message_type IN (` + callTypes + `) THEN -ae.message_id
+				            ELSE COALESCE(ae.conversation_id, -ae.message_id) END AS conv_key,
 				       COALESCE(ae.conversation_id, 0) AS conv_id,
 				       ae.local_date,
 				       ae.channel,
@@ -339,7 +342,7 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			return nil
 		}
 
-		displays, err := loadTimelineDisplaysTx(ctx, tx, anchorIDs)
+		displays, err := s.loadTimelineDisplaysTx(ctx, tx, anchorIDs)
 		if err != nil {
 			return err
 		}
@@ -350,6 +353,10 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 		for i := range page.Bursts {
 			id := page.Bursts[i].AnchorMessageID
 			if d, ok := displays[id]; ok {
+				page.Bursts[i].Call = d.call
+				if d.call != nil {
+					page.Bursts[i].Key = fmt.Sprintf("msg:%d", id)
+				}
 				page.Bursts[i].Subject = d.subject
 				page.Bursts[i].Snippet = d.snippet
 				page.Bursts[i].HiddenText = d.hiddenText
@@ -364,12 +371,13 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 }
 
 type timelineMessageDisplay struct {
+	call       *TimelineCall
 	subject    string
 	snippet    string
 	hiddenText bool
 }
 
-func loadTimelineDisplaysTx(ctx context.Context, tx *loggedTx, ids []int64) (map[int64]timelineMessageDisplay, error) {
+func (s *Store) loadTimelineDisplaysTx(ctx context.Context, tx *loggedTx, ids []int64) (map[int64]timelineMessageDisplay, error) {
 	out := make(map[int64]timelineMessageDisplay, len(ids))
 	if len(ids) == 0 {
 		return out, nil
@@ -380,8 +388,8 @@ func loadTimelineDisplaysTx(ctx context.Context, tx *loggedTx, ids []int64) (map
 		args = append(args, id)
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, COALESCE(subject, ''), COALESCE(snippet, ''), COALESCE(hidden_text_present, FALSE)
-		FROM messages
+		SELECT id, COALESCE(subject, ''), COALESCE(snippet, ''), COALESCE(hidden_text_present, FALSE), `+s.timelineCallSQL()+`
+		FROM messages m
 		WHERE id IN (`+marks+`)`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read timeline message displays: %w", err)
@@ -390,9 +398,11 @@ func loadTimelineDisplaysTx(ctx context.Context, tx *loggedTx, ids []int64) (map
 	for rows.Next() {
 		var id int64
 		var d timelineMessageDisplay
-		if err := rows.Scan(&id, &d.subject, &d.snippet, &d.hiddenText); err != nil {
+		var seconds sql.NullInt64
+		if err := rows.Scan(&id, &d.subject, &d.snippet, &d.hiddenText, &seconds); err != nil {
 			return nil, fmt.Errorf("scan timeline message display: %w", err)
 		}
+		d.call = timelineCall(seconds, d.snippet)
 		out[id] = d
 	}
 	return out, rows.Err()
@@ -531,8 +541,19 @@ func (s *Store) loadTimelineCounterpartsTx(ctx context.Context, tx *loggedTx, id
 	for i, pid := range uniquePartIDs {
 		pArgs[i] = pid
 	}
+	nameExpr := "COALESCE(p.display_name, '')"
+	if scope != "" {
+		// Another account can populate the shared phone participant's display name.
+		nameExpr = `CASE WHEN NULLIF(p.phone_number, '') IS NOT NULL THEN COALESCE((
+			SELECT MIN(NULLIF(mr.display_name, ''))
+			FROM message_recipients mr
+			JOIN messages m ON m.id = mr.message_id
+			WHERE mr.participant_id = p.id` + scope + `
+		), '') ELSE COALESCE(p.display_name, '') END`
+		pArgs = append(scopeArgs, pArgs...)
+	}
 	pRows, err := tx.QueryContext(ctx, `
-		SELECT p.id, COALESCE(p.display_name, ''),
+		SELECT p.id, `+nameExpr+`,
 		       COALESCE(NULLIF(p.email_address, ''), p.phone_number, '')
 		FROM participants p
 		WHERE p.id IN (`+placeholders(len(uniquePartIDs))+`)
@@ -596,17 +617,18 @@ func (s *Store) GetTimelineMessageContext(ctx context.Context, messageID int64) 
 		args = append(args, scopeArgs...)
 		var channel, direction string
 		var hasID bool
+		var seconds sql.NullInt64
 		var occurred nullableTimestamp
 		err := tx.QueryRowContext(ctx, `
 			SELECT ae.message_id, ae.source_id, COALESCE(ae.conversation_id, 0),
 			       ae.channel, ae.direction, ae.occurred_at, ae.local_date, COALESCE(m.rfc822_message_id, '') NOT IN ('', '<>'),
-			       COALESCE(m.subject, ''), COALESCE(m.snippet, ''), COALESCE(m.hidden_text_present, FALSE)
+			       COALESCE(m.subject, ''), COALESCE(m.snippet, ''), COALESCE(m.hidden_text_present, FALSE), `+s.timelineCallSQL()+`
 			FROM activity_events ae
 			JOIN messages m ON m.id = ae.message_id
 			WHERE ae.message_id = ? AND `+FullMessageWhere("m")+scope, args...).Scan(
 			&out.ID, &out.SourceID, &out.ConversationID,
 			&channel, &direction, &occurred, &out.LocalDate, &hasID,
-			&out.Subject, &out.Snippet, &out.HiddenText,
+			&out.Subject, &out.Snippet, &out.HiddenText, &seconds,
 		)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrMessageNotFound
@@ -615,6 +637,7 @@ func (s *Store) GetTimelineMessageContext(ctx context.Context, messageID int64) 
 			return fmt.Errorf("read timeline message %d: %w", messageID, err)
 		}
 		out.Channel = ActivityChannel(channel)
+		out.Call = timelineCall(seconds, out.Snippet)
 		out.Direction = ActivityDirection(direction)
 		out.OccurredAt = occurred.Time.UTC()
 		if out.Channel == ChannelEmail && hasID {
