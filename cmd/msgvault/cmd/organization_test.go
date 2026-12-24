@@ -314,7 +314,7 @@ func TestOrganizationMergeListsDetailsLeftBehind(t *testing.T) {
 			profile:    `{"organization":{"id":2,"name":"Acme\nInc","kind":"company","revision":1,"description":"Notes\nAttribute: example"},"names":[{"name":"Acme\rCompany"}]}`,
 			attributes: `{"values":[{"definition_slug":"account_number","value":{"type":"text","text":"AC\n1"}}]}`,
 			want:       header + "Description: Notes Attribute: example\nName: Acme Company\nAttribute: account_number = AC 1\n"},
-		{name: "account number", profile: loser, attributes: account, want: header + attribute},
+		{name: "attribute only", profile: loser, attributes: account, want: header + attribute},
 		{name: "JSON", profile: full, attributes: account, jsonOutput: true, want: header +
 			"Primary domain: acme.example\nDescription: Synthetic description\n" +
 			"Name: Acme Incorporated\nIdentifier: 12-3456789\nAddress: 1 Example Road\n" +
