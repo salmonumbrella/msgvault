@@ -1500,3 +1500,54 @@ func TestImportOutgoingFirstDirectChatTitle(t *testing.T) {
 		assert.Equal(t, "peer@example.test", title)
 	}
 }
+
+func TestImportGroupEvents(t *testing.T) {
+	f := newChatFixture(t)
+	_, err := f.chat.ExecContext(t.Context(), `
+		ALTER TABLE message ADD COLUMN item_type INTEGER;
+		ALTER TABLE message ADD COLUMN group_title TEXT;
+		INSERT INTO chat VALUES ('iMessage;+;group', 'New name', 'group');
+		INSERT INTO handle VALUES ('other@example.test');
+		INSERT INTO chat_handle_join VALUES (1,1),(1,2);
+		INSERT INTO message (guid,date,handle_id,item_type,text,group_title) VALUES
+			('first',700000001,1,0,'Hello',NULL),
+			('rename',700000002,1,2,NULL,'New name'),
+			('reply',700000003,2,0,'Hi',NULL),
+			('left',700000004,2,3,'',NULL);
+		INSERT INTO chat_message_join VALUES (1,1),(1,2),(1,3),(1,4);`)
+	require.NoError(t, err)
+	c := f.client(t)
+	assert.Equal(t, int64(2), c.CountFilteredMessages(t.Context()))
+	sum := f.importChat(t, c)
+	assert.Equal(t, 2, sum.MessagesImported)
+	assert.Zero(t, sum.Errors())
+	assert.Equal(t, 2, sum.EventsSkipped)
+	assert.Equal(t, "left", sum.LastGUID)
+	var events int
+	require.NoError(t, f.st.DB().QueryRowContext(t.Context(),
+		`SELECT COUNT(*) FROM messages WHERE source_message_id IN ('2','4')`).Scan(&events))
+	assert.Zero(t, events)
+}
+
+func TestImportGroupEventsWithContent(t *testing.T) {
+	f := newChatFixture(t)
+	_, err := f.chat.ExecContext(t.Context(), `
+		ALTER TABLE message ADD COLUMN item_type INTEGER;
+		CREATE TABLE attachment (filename TEXT);
+		CREATE TABLE message_attachment_join (message_id INTEGER, attachment_id INTEGER);
+		INSERT INTO attachment VALUES ('photo.jpg');
+		INSERT INTO message_attachment_join VALUES (3,1);
+		INSERT INTO message (guid,date,item_type,text,cache_has_attachments) VALUES
+			('text',700000001,2,'New name',0),
+			('flag',700000002,3,NULL,1),
+			('photo',700000003,3,NULL,0),
+			('ordinary',700000004,0,NULL,0);
+		INSERT INTO message (guid,date,item_type,attributedBody) VALUES ('body',700000005,1,?)`,
+		makeAttributedBodyBlob("Welcome"))
+	require.NoError(t, err)
+	c := f.client(t)
+	assert.Equal(t, int64(5), c.CountFilteredMessages(t.Context()))
+	sum := f.importChat(t, c)
+	assert.Equal(t, 5, sum.MessagesImported)
+	assert.Zero(t, sum.EventsSkipped)
+}

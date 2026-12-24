@@ -170,15 +170,37 @@ func (c *Client) dateFilter(col string) (string, []any) {
 	return " AND ((" + seconds + comparisons.String() + ") OR (" + nanoseconds + comparisons.String() + "))", append(secondArgs, nanoArgs...)
 }
 
+// emptyEventSQL keeps any possible body, including attributed text we cannot
+// decode. A group photo can have an attachment link even with a stale cache flag.
+func (c *Client) emptyEventSQL() string {
+	if !c.messageColumns["item_type"] {
+		return "0"
+	}
+	event := optionalColumn(c.messageColumns, "m", "item_type", "0") + ` <> 0
+		AND COALESCE(m.text, '') = '' AND COALESCE(length(m.attributedBody), 0) = 0
+		AND m.cache_has_attachments = 0`
+	if c.attachmentQuery != "" {
+		event += " AND NOT EXISTS (SELECT 1 FROM message_attachment_join j WHERE j.message_id = m.ROWID)"
+	}
+	return "(" + event + ")"
+}
+
 // CountFilteredMessages returns the total count of messages matching
 // the date filters, for progress reporting.
 func (c *Client) CountFilteredMessages(ctx context.Context) int64 {
-	sqlQuery := "SELECT COUNT(*) FROM message WHERE 1=1"
+	sqlQuery := "SELECT COUNT(*) FROM message m WHERE 1=1"
 	if err := c.prepareMessageColumns(ctx); err != nil {
 		c.logger.Warn("could not inspect iMessage columns for progress count", "error", err)
 	}
 	if c.messageColumns["associated_message_guid"] && c.messageColumns["associated_message_type"] {
 		sqlQuery += " AND (associated_message_type IS NULL OR associated_message_type NOT BETWEEN 2000 AND 2007 AND associated_message_type NOT BETWEEN 3000 AND 3007)"
+	}
+	if c.messageColumns["item_type"] {
+		if err := c.prepareAttachments(ctx); err != nil {
+			c.logger.Warn("could not inspect iMessage attachments for progress count", "error", err)
+		} else {
+			sqlQuery += " AND NOT " + c.emptyEventSQL()
+		}
 	}
 	clause, args := c.dateFilter("date")
 	sqlQuery += clause
@@ -351,6 +373,10 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 				})
 				continue
 			}
+			if msg.EmptyEvent {
+				summary.EventsSkipped++
+				continue
+			}
 			undecodedBefore, attachmentsBefore := summary.BodiesUndecoded, summary.AttachmentFailures
 			if err := c.importMessage(
 				ctx, s, sourceID, &msg, stored, labels,
@@ -444,7 +470,7 @@ func (c *Client) fetchPage(
 		SELECT
 			m.ROWID, m.guid, m.text, m.attributedBody,
 			m.date, m.is_from_me, m.service,
-			m.cache_has_attachments,
+			m.cache_has_attachments, ` + c.emptyEventSQL() + `,
 			h.id,
 			c.ROWID, c.guid, c.display_name, c.chat_identifier,
 			` + assocType + `, ` + assocGUID + `, ` + assocEmoji + `,
@@ -482,7 +508,7 @@ func (c *Client) fetchPage(
 		if err := dbRows.Scan(
 			&msg.ROWID, &msg.GUID, &msg.Text, &msg.AttributedBody,
 			&msg.Date, &msg.IsFromMe, &msg.Service,
-			&msg.HasAttachments,
+			&msg.HasAttachments, &msg.EmptyEvent,
 			&msg.HandleID,
 			&msg.ChatROWID, &msg.ChatGUID, &msg.ChatDisplayName,
 			&msg.ChatIdentifier,

@@ -27,6 +27,7 @@ type messageRow struct {
 	SummaryInfo     []byte
 	IsFromMe        int
 	Service         *string // "iMessage", "RCS", "SMS", or NULL for system messages
+	EmptyEvent      bool
 	HasAttachments  int
 	HandleID        *string // handle.id (phone or email), NULL for is_from_me
 	ChatROWID       *int64  // chat.ROWID for participant lookup
@@ -49,6 +50,8 @@ type ImportSummary struct {
 	// DatesCleared counts existing archived dates removed for invalid source timestamps.
 	DatesCleared int
 	Skipped      int
+	// EventsSkipped counts service events without text or attachments.
+	EventsSkipped int
 	// TapbacksDropped counts skipped tapbacks without blocking cursor progress.
 	TapbacksDropped int
 	// AttachmentFailures counts imported messages whose attachment capture failed.
