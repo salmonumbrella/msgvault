@@ -810,3 +810,38 @@ func TestReplyParentVisibility(t *testing.T) {
 		})
 	}
 }
+
+func TestSearchSoftHyphen(t *testing.T) {
+	t.Parallel()
+	f := storetest.New(t)
+	const pasted = "Unfall\u00adversicherung"
+	const joined = "Unfallversicherung"
+	createSearchScopeMessage(t, f, "subject", pasted, "", "report", 0, 0)
+	originalID := createSearchScopeMessage(t, f, "original", "report", "", pasted, 0, 0)
+	createSearchScopeMessage(t, f, "clean", "report", "", joined, 0, 0)
+	createSearchScopeMessage(t, f, "other", "other", "", joined, 0, 0)
+	_, err := f.Store.BackfillFTS(nil)
+	require.NoError(t, err)
+	engine := query.NewEngine(f.Store.DB(), f.Store.IsPostgreSQL())
+	q := &search.Query{TextTerms: []string{"report", pasted}}
+	hits, err := engine.Search(t.Context(), q, 50, 0)
+	require.NoError(t, err)
+	assert.Len(t, hits, 3)
+	q = &search.Query{TextTerms: []string{"report"}, Exclude: search.Exclusions{TextTerms: []string{pasted}}}
+	hits, err = engine.Search(t.Context(), q, 50, 0)
+	require.NoError(t, err)
+	assert.Empty(t, hits)
+
+	bodies := engine.(query.MessageBodySearcher)
+	result, err := bodies.SearchMessageBodies(t.Context(), &search.Query{TextTerms: []string{pasted}}, 50, 0)
+	require.NoError(t, err)
+	assert.Len(t, result.Messages, 3)
+	for _, hit := range result.Messages {
+		require.NotEmpty(t, hit.BodyContextSnippets)
+		want := joined
+		if hit.ID == originalID {
+			want = pasted
+		}
+		assert.Contains(t, hit.BodyContextSnippets[0], want)
+	}
+}

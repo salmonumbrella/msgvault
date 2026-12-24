@@ -181,11 +181,7 @@ func (SQLiteQueryDialect) FTSJoin() string {
 // BuildFTSTerm for SQLite FTS5: quote each term and add "*" for prefix match,
 // AND them together. Escaping double-quotes prevents injection of FTS5 operators.
 func (SQLiteQueryDialect) BuildFTSTerm(terms []string) (expr string, arg string) {
-	ftsTerms := make([]string, len(terms))
-	for i, term := range terms {
-		ftsTerms[i] = sqldialect.QuoteSQLiteFTSTerm(term)
-	}
-	return "messages_fts MATCH ?", strings.Join(ftsTerms, " ")
+	return "messages_fts MATCH ?", sqldialect.SQLiteFTSTerms(terms, " ")
 }
 
 func (SQLiteQueryDialect) BuildFTSExclude(terms []string) (expr string, args []any) {
