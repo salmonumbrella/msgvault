@@ -493,17 +493,22 @@ func TestPstMixedRecipients(t *testing.T) {
 	assert.Equal(t, "casey@example.test", parsed.To[1].Email)
 }
 
+const signedTransportHeaders = "From: sender@example.com\r\n" +
+	"Content-Type: application/pkcs7-mime; smime-type=signed-data; name=smime.p7m\r\n" +
+	"Content-Disposition: attachment;\r\n\tfilename=smime.p7m\r\n" +
+	"Content-Transfer-Encoding: base64\r\n"
+
 func TestBuildRFC5322_SignedData(t *testing.T) {
 	data, err := os.ReadFile("../mime/testdata/streamed.ber")
 	require.NoError(t, err)
-	raw, err := BuildRFC5322(&MessageEntry{SenderEmail: "sender@example.com"}, []AttachmentEntry{
+	raw, err := BuildRFC5322(&MessageEntry{TransportHeaders: signedTransportHeaders}, []AttachmentEntry{
 		{Filename: "smime.p7m", MIMEType: "application/pkcs7-mime", Content: data},
 	})
 	require.NoError(t, err)
 	msg, err := msgmime.Parse(raw)
 	require.NoError(t, err)
 	assert.Contains(t, msg.BodyText, "The kingfisher returned.")
-	require.Len(t, msg.Attachments, 2)
-	assert.Equal(t, "note.bin", msg.Attachments[1].Filename)
-	assert.Equal(t, []byte("file"), msg.Attachments[1].Content)
+	require.Len(t, msg.Attachments, 3)
+	assert.Equal(t, "note.bin", msg.Attachments[2].Filename)
+	assert.Equal(t, []byte("file"), msg.Attachments[2].Content)
 }

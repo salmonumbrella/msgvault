@@ -29,14 +29,11 @@ import (
 // printf 'Encrypted text.' | openssl cms -encrypt -aes256 -outform DER -out encrypted.der cert
 // Only the generated test messages are needed here.
 func TestParseSignedData(t *testing.T) {
-	read := func(name string) []byte {
-		t.Helper()
-		data, err := os.ReadFile("testdata/" + name)
-		require.NoError(t, err)
-		return data
-	}
-	der := read("signed.der")
-	stream := read("streamed.ber")
+	protected := readSignedFixture(t, "protected.der")
+	forwarded := bytes.Replace(protected, []byte("\r\nFrom: inner@example.org\r\nSubject: Inner"),
+		[]byte("; name=forwarded.eml\r\n\r\nSubject: Forward!"), 1)
+	der := readSignedFixture(t, "signed.der")
+	stream := readSignedFixture(t, "streamed.ber")
 	padded := append([]byte{0x30, 0x83, 0}, der[2:]...)
 	// Wrap the first 4096-byte segment (including its four header bytes)
 	// in a constructed OCTET STRING, leaving the next segment at the top level.
@@ -45,6 +42,7 @@ func TestParseSignedData(t *testing.T) {
 	// Change the encapsulated content type from id-data to id-signedData.
 	nonData := bytes.Replace(der, []byte("\x2a\x86\x48\x86\xf7\x0d\x01\x07\x01"),
 		[]byte("\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02"), 1)
+	innerFile := map[string]string{"protected": "note.bin", "forwarded": "forwarded.eml"}
 	for _, tc := range []struct {
 		name string
 		data []byte
@@ -55,9 +53,10 @@ func TestParseSignedData(t *testing.T) {
 		{"nested chunks", nested, "The kingfisher returned."},
 		{"legacy", der, "Signed text."},
 		{"streamed", stream, "The kingfisher returned."},
-		{"protected", read("protected.der"), "The kingfisher returned."},
-		{"encrypted", read("encrypted.der"), ""},
-		{"certificates", read("certs.p7c"), ""},
+		{"forwarded", forwarded, ""},
+		{"protected", protected, "The kingfisher returned."},
+		{"encrypted", readSignedFixture(t, "encrypted.der"), ""},
+		{"certificates", readSignedFixture(t, "certs.p7c"), ""},
 		{"non-data", nonData, ""},
 		{"truncated", der[:len(der)-1], ""},
 		{"unfinished stream", stream[:len(stream)-2], ""},
@@ -107,10 +106,17 @@ func TestParseSignedData(t *testing.T) {
 			}
 			require.NotEmpty(t, msg.Attachments)
 			assert.Equal(t, tc.data, msg.Attachments[0].Content)
-			if tc.name == "protected" {
+			if name := innerFile[tc.name]; name != "" {
 				require.Len(t, msg.Attachments, 2)
-				assert.Equal(t, "note.bin", msg.Attachments[1].Filename)
+				assert.Equal(t, name, msg.Attachments[1].Filename)
 			}
 		})
 	}
+}
+
+func readSignedFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile("testdata/" + name)
+	require.NoError(t, err)
+	return data
 }

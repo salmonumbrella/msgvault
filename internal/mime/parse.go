@@ -144,17 +144,18 @@ func InSignature(partKey string) bool {
 	return strings.HasPrefix(partKey, signaturePrefix)
 }
 
+// PST can preserve the wrapper's Content-Disposition on the empty multipart root.
 func signedEntity(msg *Message) []byte {
-	if msg.BodyText != "" || msg.BodyHTML != "" || msg.HasCalendarPart || len(msg.Attachments) != 1 {
+	parts := msg.Attachments
+	if len(parts) == 2 && parts[0].PartKey == "mime:0" && parts[0].ContentType == "multipart/mixed" && parts[0].Size == 0 {
+		parts = parts[1:]
+	}
+	if msg.BodyText != "" || msg.BodyHTML != "" || msg.HasCalendarPart || len(parts) != 1 {
 		return nil
 	}
-	part := msg.Attachments[0]
-	// PST exports wrap smime.p7m in multipart/mixed. Leave signed documents alone.
-	if part.PartKey != "mime:0" && !strings.EqualFold(part.Filename, "smime.p7m") {
-		return nil
-	}
-	switch part.ContentType {
-	case "application/pkcs7-mime", "application/x-pkcs7-mime":
+	part := parts[0]
+	if (part.PartKey == "mime:0" || strings.EqualFold(part.Filename, "smime.p7m")) &&
+		(part.ContentType == "application/pkcs7-mime" || part.ContentType == "application/x-pkcs7-mime") {
 		return signedContent(part.Content)
 	}
 	return nil
@@ -168,7 +169,7 @@ func parseSigned(content []byte) (*Message, error) {
 		return msg, err
 	}
 	root := msg.Attachments[0]
-	if root.PartKey != "mime:0" || root.ContentType != "message/rfc822" {
+	if root.PartKey != "mime:0" || root.ContentType != "message/rfc822" || root.Filename != "" || root.Disposition == "attachment" {
 		return msg, nil
 	}
 	return parseEntity(root.Content, nil)
