@@ -1500,3 +1500,220 @@ func TestImportOutgoingFirstDirectChatTitle(t *testing.T) {
 		assert.Equal(t, "peer@example.test", title)
 	}
 }
+
+func TestImportKeepsConversationAfterChatRename(t *testing.T) {
+	for _, guid := range []string{"iMessage;-;+15550100001", "SMS;-;+15550100001", "RCS;-;+15550100001", "iMessage;+;group"} {
+		t.Run(guid, func(t *testing.T) {
+			ctx := t.Context()
+			f := newChatFixture(t)
+			f.addChatMessage(t, 1)
+			_, err := f.chat.ExecContext(ctx, "INSERT INTO chat (guid) VALUES (?)", guid)
+			require.NoError(t, err)
+			_, err = f.chat.ExecContext(ctx, "INSERT INTO chat_message_join VALUES (1,1)")
+			require.NoError(t, err)
+			f.importChat(t, f.client(t))
+			var id int64
+			require.NoError(t, f.st.DB().QueryRowContext(ctx, "SELECT id FROM conversations").Scan(&id))
+
+			_, suffix, _ := strings.Cut(guid, ";")
+			_, err = f.chat.ExecContext(ctx, "UPDATE chat SET guid = ?", "any;"+suffix)
+			require.NoError(t, err)
+			f.addChatMessage(t, 2)
+			_, err = f.chat.ExecContext(ctx, "INSERT INTO chat_message_join VALUES (1,2)")
+			require.NoError(t, err)
+			f.importChat(t, f.client(t))
+
+			var count int
+			require.NoError(t, f.st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM conversations").Scan(&count))
+			assert.Equal(t, 1, count)
+			require.NoError(t, f.st.DB().QueryRowContext(ctx, f.st.Rebind(
+				"SELECT COUNT(*) FROM messages WHERE conversation_id = ?"), id).Scan(&count))
+			assert.Equal(t, 2, count)
+		})
+	}
+}
+
+func TestImportKeepsServiceChatsApart(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("live older chat and new any chat", func(t *testing.T) {
+		f := newChatFixture(t)
+		f.addChatMessage(t, 1)
+		_, err := f.chat.ExecContext(ctx, `
+			INSERT INTO chat (guid) VALUES ('iMessage;-;+15550100001');
+			INSERT INTO chat_message_join VALUES (1,1)`)
+		require.NoError(t, err)
+		f.importChat(t, f.client(t))
+
+		f.addChatMessage(t, 2)
+		_, err = f.chat.ExecContext(ctx, `
+			INSERT INTO chat (guid) VALUES ('any;-;+15550100001');
+			INSERT INTO chat_message_join VALUES (2,2)`)
+		require.NoError(t, err)
+		for i := range 2 {
+			f.importChat(t, f.client(t))
+			assert.NotEqual(t, f.conversationForMessage(t, "1"), f.conversationForMessage(t, "2"), "reimport %d", i+1)
+		}
+	})
+
+	t.Run("renamed chat with no archived messages left in chat.db", func(t *testing.T) {
+		f := newChatFixture(t)
+		f.addChatMessage(t, 1)
+		// Keep an unrelated message so the importer can verify the source database.
+		f.addChatMessage(t, 2)
+		_, err := f.chat.ExecContext(ctx, `
+			INSERT INTO chat (guid) VALUES ('iMessage;-;+15550100001'), ('iMessage;-;+15550100002');
+			INSERT INTO chat_message_join VALUES (1,1), (2,2)`)
+		require.NoError(t, err)
+		f.importChat(t, f.client(t))
+		original := f.conversationForMessage(t, "1")
+
+		_, err = f.chat.ExecContext(ctx, `
+			DELETE FROM chat_message_join WHERE chat_id = 1;
+			DELETE FROM message WHERE ROWID = 1;
+			UPDATE chat SET guid = 'any;-;+15550100001' WHERE ROWID = 1;
+			INSERT INTO chat_message_join VALUES (1,3)`)
+		require.NoError(t, err)
+		f.addChatMessage(t, 3)
+		f.importChat(t, f.client(t))
+		assert.Equal(t, original, f.conversationForMessage(t, "3"))
+	})
+
+	t.Run("merged direct chats", func(t *testing.T) {
+		f := newChatFixture(t)
+		_, err := f.chat.ExecContext(ctx, `
+			INSERT INTO chat (guid) VALUES ('iMessage;-;+15550100001'), ('SMS;-;+15550100001');
+			INSERT INTO message (guid, date, text, service) VALUES
+				('g-1', 700000001, 'one', 'iMessage'), ('g-2', 700000002, 'two', 'SMS'),
+				('g-3', 700000003, 'three', 'SMS'),
+				('g-4', 700000004, 'four', 'SMS');
+			INSERT INTO chat_message_join VALUES (1,1), (2,2), (1,3)`)
+		require.NoError(t, err)
+		f.importChat(t, f.client(t))
+		imessage, sms := f.conversationForMessage(t, "1"), f.conversationForMessage(t, "2")
+		require.NotEqual(t, imessage, sms)
+		require.Equal(t, imessage, f.conversationForMessage(t, "3"))
+		require.NotEqual(t, imessage, f.conversationForMessage(t, "4"))
+
+		_, err = f.chat.ExecContext(ctx, `
+			UPDATE chat_message_join SET chat_id = 1;
+			DELETE FROM chat WHERE ROWID = 2;
+			UPDATE chat SET guid = 'any;-;+15550100001';
+			INSERT INTO message (guid, date, text, service) VALUES ('g-5', 700000005, 'five', 'SMS');
+			INSERT INTO chat_message_join VALUES (1,4), (1,5)`)
+		require.NoError(t, err)
+		f.importChat(t, f.client(t))
+		assert.Equal(t, imessage, f.conversationForMessage(t, "1"))
+		assert.Equal(t, sms, f.conversationForMessage(t, "2"))
+		assert.Equal(t, imessage, f.conversationForMessage(t, "3"))
+		// A previously unlinked message has no service history to preserve.
+		assert.Equal(t, imessage, f.conversationForMessage(t, "4"))
+		assert.Equal(t, imessage, f.conversationForMessage(t, "5"))
+		var count int
+		require.NoError(t, f.st.DB().QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM conversations WHERE source_conversation_id <> 'no-chat-4'`).Scan(&count))
+		assert.Equal(t, 2, count)
+
+		// Both histories now have any; in their raw records. Their IDs still differ.
+		f.importChat(t, f.client(t))
+		assert.Equal(t, sms, f.conversationForMessage(t, "2"))
+	})
+
+	t.Run("only SMS history survives", func(t *testing.T) {
+		f := newChatFixture(t)
+		_, err := f.chat.ExecContext(ctx, `
+			INSERT INTO chat (guid) VALUES ('SMS;-;+15550100001'), ('iMessage;-;+15550100001');
+			INSERT INTO message (guid, date, text, service) VALUES
+				('g-1', 700000001, 'one', 'SMS'), ('g-2', 700000002, 'two', 'iMessage');
+			INSERT INTO chat_message_join VALUES (1,1), (2,2)`)
+		require.NoError(t, err)
+		f.importChat(t, f.client(t))
+		sms := f.conversationForMessage(t, "1")
+		require.NotEqual(t, sms, f.conversationForMessage(t, "2"))
+
+		// Only the older SMS history survives in chat.db. Don't reuse the deleted ROWID.
+		_, err = f.chat.ExecContext(ctx, `
+			DELETE FROM chat_message_join WHERE chat_id = 2;
+			DELETE FROM message WHERE ROWID = 2;
+			DELETE FROM chat WHERE ROWID = 2;
+			UPDATE chat SET guid = 'any;-;+15550100001';
+			INSERT INTO message (ROWID, guid, date, text, service) VALUES (3, 'g-3', 700000003, 'three', 'SMS');
+			INSERT INTO chat_message_join VALUES (1,3)`)
+		require.NoError(t, err)
+		f.importChat(t, f.client(t))
+		assert.Equal(t, sms, f.conversationForMessage(t, "3"))
+	})
+
+	t.Run("merged groups", func(t *testing.T) {
+		f := newChatFixture(t)
+		_, err := f.chat.ExecContext(ctx, `
+			INSERT INTO chat (guid) VALUES ('iMessage;+;group'), ('SMS;+;group');
+			INSERT INTO chat_handle_join VALUES (1,1), (2,1);
+			INSERT INTO message (guid, date, text, service) VALUES
+				('g-1', 700000001, 'one', 'iMessage'), ('g-2', 700000002, 'two', 'iMessage');
+			INSERT INTO chat_message_join VALUES (1,1), (2,2)`)
+		require.NoError(t, err)
+		f.importChat(t, f.client(t))
+		first, second := f.conversationForMessage(t, "1"), f.conversationForMessage(t, "2")
+		require.NotEqual(t, first, second)
+
+		_, err = f.chat.ExecContext(ctx, `
+			UPDATE chat_message_join SET chat_id = 1;
+			DELETE FROM chat_handle_join WHERE chat_id = 2;
+			DELETE FROM chat WHERE ROWID = 2;
+			UPDATE chat SET guid = 'any;+;group';
+			INSERT INTO handle (id) VALUES ('new@example.test');
+			INSERT INTO chat_handle_join VALUES (1,2)`)
+		require.NoError(t, err)
+		f.importChat(t, f.client(t))
+		require.Equal(t, first, f.conversationForMessage(t, "1"))
+		require.Equal(t, second, f.conversationForMessage(t, "2"))
+		for _, id := range []int64{first, second} {
+			var title, metadata string
+			require.NoError(t, f.st.DB().QueryRowContext(ctx, f.st.Rebind(
+				"SELECT title, CAST(metadata AS TEXT) FROM conversations WHERE id = ?"), id).Scan(&title, &metadata))
+			var record struct {
+				MemberCount int `json:"member_count"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(metadata), &record))
+			assert.Equal(t, 3, record.MemberCount, "conversation %d", id)
+			assert.Equal(t, "peer@example.test, new@example.test", title, "conversation %d", id)
+		}
+	})
+}
+
+func (f *evidenceFixture) conversationForMessage(t *testing.T, messageID string) int64 {
+	t.Helper()
+	var id int64
+	require.NoError(t, f.st.DB().QueryRowContext(t.Context(), f.st.Rebind(
+		"SELECT conversation_id FROM messages WHERE source_message_id = ?"), messageID).Scan(&id))
+	return id
+}
+
+func TestImportReunitesSplitChat(t *testing.T) {
+	ctx := t.Context()
+	f := newChatFixture(t)
+	f.addChatMessage(t, 1)
+	f.addChatMessage(t, 2)
+	_, err := f.chat.ExecContext(ctx, `
+		INSERT INTO chat (guid) VALUES ('iMessage;-;+15550100001'), ('any;-;+15550100001');
+		INSERT INTO chat_message_join VALUES (1,1), (2,2)`)
+	require.NoError(t, err)
+	f.importChat(t, f.client(t))
+	countAny := func() int {
+		t.Helper()
+		var count int
+		require.NoError(t, f.st.DB().QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id
+			WHERE c.source_conversation_id = 'any;-;+15550100001'`).Scan(&count))
+		return count
+	}
+	require.Equal(t, 1, countAny())
+
+	_, err = f.chat.ExecContext(ctx, `
+		UPDATE chat_message_join SET chat_id = 2;
+		DELETE FROM chat WHERE ROWID = 1`)
+	require.NoError(t, err)
+	f.importChat(t, f.client(t))
+	assert.Equal(t, 2, countAny())
+}

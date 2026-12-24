@@ -43,6 +43,8 @@ type Client struct {
 	attachmentQuery   string
 	participantCounts map[int64]int
 	messageColumns    map[string]bool
+	archivedChats     map[string]bool        // chat IDs archived before this run
+	renamedChats      map[string]renamedChat // current chat ID -> archived conversations
 	// afterFingerprint lets tests change chat.db between the fingerprint and the full check.
 	afterFingerprint func()
 }
@@ -204,7 +206,7 @@ func (c *Client) Import(
 func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceID int64, onProgress func(ImportSummary)) (summary *ImportSummary, err error) {
 	summary = &ImportSummary{LastROWID: c.afterROWID, LastGUID: c.afterGUID}
 	// Refresh optional columns in case chat.db's schema changed between imports.
-	c.messageColumns = nil
+	c.messageColumns, c.archivedChats = nil, nil
 	if err := c.prepareMessageColumns(ctx); err != nil {
 		return summary, fmt.Errorf("read message schema: %w", err)
 	}
@@ -525,10 +527,9 @@ func (c *Client) importMessage(
 	ownerPID int64,
 	summary *ImportSummary,
 ) error {
-	// Determine conversation
-	chatGUID := "no-chat-" + strconv.FormatInt(msg.ROWID, 10)
-	if msg.ChatGUID != nil {
-		chatGUID = *msg.ChatGUID
+	chatGUID, err := c.conversationKey(ctx, s, sourceID, msg, stored)
+	if err != nil {
+		return fmt.Errorf("find conversation: %w", err)
 	}
 
 	convID, isNewConv, err := c.ensureConversation(
@@ -915,8 +916,7 @@ func (c *Client) ensureConversation(
 		return id, false, nil
 	}
 
-	// Determine conversation type from chat GUID format.
-	// iMessage uses "any;+;" for group chats, "any;-;" for 1:1 direct.
+	// Group chat GUIDs contain ";+;" and direct chat GUIDs ";-;".
 	convType := "direct_chat"
 	if chatGUID != "" && strings.Contains(chatGUID, ";+;") {
 		convType = "group_chat"
@@ -955,6 +955,7 @@ func (c *Client) ensureConversation(
 	}
 	// Purge trusts the stored roster size, so refresh it for every chat the run sees.
 	if msg.ChatROWID != nil {
+		delete(c.participantCounts, *msg.ChatROWID) // a cached count skips the write
 		if _, err := c.chatParticipantCount(ctx, s, convID, *msg.ChatROWID); err != nil {
 			return 0, false, err
 		}
