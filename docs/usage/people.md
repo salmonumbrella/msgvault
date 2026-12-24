@@ -432,6 +432,10 @@ msgvault person attributes set 7 contact_frequency --list A
 msgvault person attributes set 7 contact_frequency --value 45
 ```
 
+In the Web UI, open the person's **Details** and add or edit **Contact
+frequency**, then pick a list from the menu beside the number of days or type
+any other number.
+
 The Directory derives each person's due date from their last contact plus the
 interval and stores nothing else. Filter and order the roster by that cadence to
 get a reach-out queue:

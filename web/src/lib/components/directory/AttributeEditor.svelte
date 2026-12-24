@@ -6,6 +6,7 @@
     AttributeDefinition as GeneratedAttributeDefinition,
     AttributeValue as GeneratedAttributeValue,
     PersonAttributeValue as GeneratedPersonAttributeValue,
+    Preset,
   } from '../../api/generated/models';
   import { editorKind } from './attribute-value';
   import { attributeTextLength, trimAttributeText } from '../../directory/attribute-text';
@@ -45,6 +46,8 @@
   const constraintID = `${inputID}-constraint`;
   const editing = initialCurrent !== undefined;
   const targetOrdinal = initialCurrent?.ordinal ?? 0;
+  // The seeded field's universal ID, because a user-defined field can own the contact_frequency slug.
+  const isContactFrequency = initialDefinition.universal_id === '34b52841-dcf5-40c6-a24e-628b049e85b2';
 
   const initialDraft =
     mayReadInitialValue && initialCurrent ? canonicalValue(initialCurrent.value) : defaultDraft(initialDefinition);
@@ -56,9 +59,13 @@
   let submitting = $state(false);
   let validationError = $state<string | null>(null);
   let formElement = $state<HTMLFormElement>();
+  let contactLists = $state<Preset[]>([]);
   let calendarMonth = $state(/^\d{4}-\d{2}-\d{2}$/.test(initialDraft) ? initialDraft : todayStr());
 
   onMount(() => {
+    if (isContactFrequency) {
+      void controller.contactLists().then((lists) => (contactLists = lists));
+    }
     void tick().then(() =>
       formElement
         ?.querySelector<HTMLElement>('input, select, textarea, [aria-pressed="true"], .kit-calendar__day')
@@ -138,6 +145,7 @@
         if (!Number.isFinite(parsed)) return invalid('Enter a number.');
         if (initialDefinition.value_type === 'integer') {
           if (!Number.isSafeInteger(parsed)) return invalid('Enter a whole number.');
+          if (isContactFrequency && parsed < 1) return invalid('Enter a positive number of days.');
           return { type: 'integer', integer: parsed };
         }
         return { type: 'real', real: parsed };
@@ -249,7 +257,8 @@
   function request(value: AttributeValue): SetPersonAttributeRequest {
     return {
       value,
-      ...(!convertToNew && expectedValueID !== undefined ? { expected_value_id: expectedValueID } : {}),
+      // Zero requires that no current value exists, so a first write cannot replace one saved meanwhile.
+      expected_value_id: convertToNew ? 0 : (expectedValueID ?? 0),
       ...(!convertToNew && editing && initialDefinition.cardinality === 'multi' ? { ordinal: targetOrdinal } : {}),
     };
   }
@@ -368,6 +377,24 @@
           size="lg"
         />
         {#if initialDefinition.options?.unit}<span>{initialDefinition.options.unit}</span>{/if}
+        {#if contactLists.length > 0}
+          <select
+            aria-label="Contact list"
+            value={contactLists.find((preset) => preset.days === numericDraft(draft))?.list ?? ''}
+            onchange={(event) => {
+              const picked = contactLists.find((preset) => preset.list === event.currentTarget.value);
+              if (!picked) return;
+              draft = String(picked.days);
+              validationError = null;
+            }}
+            disabled={!definitionAllowsSet || submitting}
+          >
+            <option value="" disabled>{numericDraft(draft) === null ? 'Choose a list' : 'Custom'}</option>
+            {#each contactLists as preset (preset.list)}
+              <option value={preset.list}>List {preset.list} ({preset.days} days)</option>
+            {/each}
+          </select>
+        {/if}
       </div>
     {:else if kind === 'person'}
       <label for={inputID}>{initialDefinition.label}</label>
@@ -509,6 +536,7 @@
   }
   .number-control {
     display: flex;
+    min-width: 0;
     align-items: center;
     gap: var(--space-group);
     color: var(--text-muted);
@@ -517,6 +545,11 @@
   .number-control :global(.kit-number-input) {
     flex: 1;
     min-width: 0;
+  }
+  /* On a phone the days field gives up width first, so the longest list name stays whole. */
+  .number-control select {
+    flex: 1;
+    min-width: max-content;
   }
   .editor-actions {
     display: flex;
