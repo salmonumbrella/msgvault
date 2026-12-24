@@ -170,15 +170,34 @@ func (c *Client) dateFilter(col string) (string, []any) {
 	return " AND ((" + seconds + comparisons.String() + ") OR (" + nanoseconds + comparisons.String() + "))", append(secondArgs, nanoArgs...)
 }
 
+// emptyEventSQL keeps any possible body, including attributed text we cannot
+// decode. A group photo can have an attachment link even with a stale cache flag.
+func (c *Client) emptyEventSQL() string {
+	if !c.messageColumns["item_type"] || c.attachmentQuery == "" {
+		return "0"
+	}
+	return `(COALESCE(m.item_type, 0) IN (1, 2, 3)
+		AND COALESCE(m.text, '') = '' AND COALESCE(length(m.attributedBody), 0) = 0
+		AND m.cache_has_attachments = 0
+		AND NOT EXISTS (SELECT 1 FROM message_attachment_join j WHERE j.message_id = m.ROWID))`
+}
+
 // CountFilteredMessages returns the total count of messages matching
 // the date filters, for progress reporting.
 func (c *Client) CountFilteredMessages(ctx context.Context) int64 {
-	sqlQuery := "SELECT COUNT(*) FROM message WHERE 1=1"
+	sqlQuery := "SELECT COUNT(*) FROM message m WHERE 1=1"
 	if err := c.prepareMessageColumns(ctx); err != nil {
 		c.logger.Warn("could not inspect iMessage columns for progress count", "error", err)
 	}
 	if c.messageColumns["associated_message_guid"] && c.messageColumns["associated_message_type"] {
 		sqlQuery += " AND (associated_message_type IS NULL OR associated_message_type NOT BETWEEN 2000 AND 2007 AND associated_message_type NOT BETWEEN 3000 AND 3007)"
+	}
+	if c.messageColumns["item_type"] {
+		if err := c.prepareAttachments(ctx); err != nil {
+			c.logger.Warn("could not inspect iMessage attachments for progress count", "error", err)
+		} else {
+			sqlQuery += " AND NOT " + c.emptyEventSQL()
+		}
 	}
 	clause, args := c.dateFilter("date")
 	sqlQuery += clause
@@ -278,8 +297,8 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 	imported := 0
 	// Recompute counts even when cancellation stops the scan after messages were saved.
 	finalize := func(err error) error {
-		// A run that processed no message left every count as the last run computed it.
-		if err == nil && imported == 0 && summary.Skipped == 0 {
+		// Group events can refresh a conversation even when no messages were imported.
+		if err == nil && imported == 0 && summary.Skipped == 0 && summary.EventsSkipped == 0 {
 			return err
 		}
 		if statsErr := s.RecomputeConversationStatsContext(context.WithoutCancel(ctx), sourceID); statsErr != nil {
@@ -352,7 +371,7 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 				})
 				continue
 			}
-			if guid := msg.OriginatorGUID; guid != "" {
+			if guid := msg.OriginatorGUID; !msg.EmptyEvent && guid != "" {
 				key := strconv.FormatInt(msg.ROWID, 10)
 				replies[guid] = append(replies[guid], key)
 			}
@@ -384,7 +403,9 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 				continue
 			}
 
-			imported++
+			if !msg.EmptyEvent {
+				imported++
+			}
 		}
 
 		if onProgress != nil {
@@ -399,7 +420,7 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 		return summary, err
 	}
 
-	if !identity.hasCursor && identity.hasDBFirst && identity.dbFirst.GUID != "" && summary.MessagesImported > 0 {
+	if !identity.hasCursor && identity.hasDBFirst && identity.dbFirst.GUID != "" && summary.ConversationsImported > 0 {
 		encoded, marshalErr := json.Marshal(SyncCursor{
 			Version:    CursorVersion,
 			FirstROWID: identity.dbFirst.ROWID,
@@ -453,7 +474,7 @@ func (c *Client) fetchPage(
 		SELECT
 			m.ROWID, m.guid, m.text, m.attributedBody,
 			m.date, m.is_from_me, m.service,
-			m.cache_has_attachments,
+			m.cache_has_attachments, ` + c.emptyEventSQL() + `,
 			h.id,
 			c.ROWID, c.guid, c.display_name, c.chat_identifier,
 			` + assocType + `, ` + assocGUID + `, ` + assocEmoji + `,
@@ -491,7 +512,7 @@ func (c *Client) fetchPage(
 		if err := dbRows.Scan(
 			&msg.ROWID, &msg.GUID, &msg.Text, &msg.AttributedBody,
 			&msg.Date, &msg.IsFromMe, &msg.Service,
-			&msg.HasAttachments,
+			&msg.HasAttachments, &msg.EmptyEvent,
 			&msg.HandleID,
 			&msg.ChatROWID, &msg.ChatGUID, &msg.ChatDisplayName,
 			&msg.ChatIdentifier,
@@ -525,6 +546,11 @@ func (c *Client) importMessage(
 	ownerPID int64,
 	summary *ImportSummary,
 ) error {
+	if msg.EmptyEvent && msg.ChatGUID == nil {
+		summary.EventsSkipped++
+		return nil
+	}
+
 	// Determine conversation
 	chatGUID := "no-chat-" + strconv.FormatInt(msg.ROWID, 10)
 	if msg.ChatGUID != nil {
@@ -540,6 +566,10 @@ func (c *Client) importMessage(
 	}
 	if isNewConv {
 		summary.ConversationsImported++
+	}
+	if msg.EmptyEvent {
+		summary.EventsSkipped++
+		return nil
 	}
 
 	// Resolve sender

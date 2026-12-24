@@ -490,6 +490,9 @@ func printImessageSummary(
 	fmt.Printf("  Messages:         %d imported, %d added, %d updated\n", summary.MessagesImported, summary.MessagesAdded, summary.MessagesUpdated)
 	fmt.Printf("  Conversations:    %d\n", summary.ConversationsImported)
 	fmt.Printf("  Participants:     %d resolved\n", summary.ParticipantsResolved)
+	if summary.EventsSkipped > 0 {
+		fmt.Printf("  Events skipped:   %d\n", summary.EventsSkipped)
+	}
 	if summary.TapbacksDropped > 0 {
 		fmt.Printf("  Tapbacks dropped: %d\n", summary.TapbacksDropped)
 	}

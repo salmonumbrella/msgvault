@@ -34,3 +34,31 @@ func TestImportInlineReplies(t *testing.T) {
 	}
 	assert.False(t, stored["4"].ReplyToMessageID.Valid)
 }
+
+func TestImportInlineRepliesSkippedGroupEvents(t *testing.T) {
+	f := newGroupEventFixture(t)
+	_, err := f.chat.ExecContext(t.Context(), `
+		ALTER TABLE message ADD COLUMN thread_originator_guid TEXT;
+		INSERT INTO message (guid,date,item_type,text) VALUES
+			('first',700000001,0,'Hello'),
+			('legacy',700000002,0,NULL);`)
+	require.NoError(t, err)
+	f.importChat(t, f.client(t))
+
+	// An earlier import archived the event before it was classified as empty.
+	_, err = f.chat.ExecContext(t.Context(), `
+		UPDATE message SET item_type=2, thread_originator_guid='first' WHERE guid='legacy';
+		INSERT INTO message (guid,date,item_type,text,thread_originator_guid) VALUES
+			('rename',700000003,2,NULL,NULL),
+			('reply',700000004,0,'Hi','rename');`)
+	require.NoError(t, err)
+	sum := f.importChat(t, f.client(t))
+	assert.Equal(t, 2, sum.EventsSkipped)
+	stored, err := f.st.StoredMessagesContext(t.Context(), f.srcID, rawFormatIMessage, []string{"2", "3", "4"})
+	require.NoError(t, err)
+	require.Contains(t, stored, "2")
+	require.Contains(t, stored, "4")
+	assert.NotContains(t, stored, "3")
+	assert.False(t, stored["2"].ReplyToMessageID.Valid)
+	assert.False(t, stored["4"].ReplyToMessageID.Valid)
+}

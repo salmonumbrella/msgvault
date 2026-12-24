@@ -362,6 +362,11 @@ Inline replies link to the first message of their thread if it is archived and
 still in `chat.db` at that import. Links already set stay if Messages later
 deletes that message. A full read also links replies archived earlier.
 
+Group events with no text or attachment, such as a rename or someone leaving,
+are skipped and counted under `Events skipped` in the import summary. Events
+that carry text or an attachment, such as a new group photo, still import.
+Empty events archived by an earlier import stay in the archive.
+
 msgvault copies eligible attachments referenced by `chat.db` into the archive
 from the `Attachments` and `StickerCache` folders under `~/Library/Messages`.
 Full reads revisit those files, so changed files are archived again, and

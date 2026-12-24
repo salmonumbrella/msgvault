@@ -164,15 +164,18 @@ func TestFinishImessageImportSkipsCacheBuildForPostgres(t *testing.T) {
 func TestPrintImessageSummaryReportsCountersAndClearedDates(t *testing.T) {
 	assert := assert.New(t)
 	done := captureStdout(t)
-	printImessageSummary(&imessage.ImportSummary{BodiesUndecoded: 2, DatesCleared: 2, MessagesImported: 3, MessagesAdded: 1, MessagesUpdated: 2}, time.Now())
+	printImessageSummary(&imessage.ImportSummary{EventsSkipped: 2, BodiesUndecoded: 2, DatesCleared: 2, MessagesImported: 3, MessagesAdded: 1, MessagesUpdated: 2}, time.Now())
 	output := done()
 	assert.Contains(output, "  Unreadable text:  2 errors\n")
+	assert.Contains(output, "  Events skipped:   2\n")
 	assert.Contains(output, "  Dates cleared:    2\n")
 	assert.Contains(output, "3 imported, 1 added, 2 updated")
 
 	done = captureStdout(t)
 	printImessageSummary(&imessage.ImportSummary{}, time.Now())
-	assert.NotContains(done(), "Dates cleared")
+	output = done()
+	assert.NotContains(output, "Dates cleared")
+	assert.NotContains(output, "Events skipped")
 }
 
 func TestPrintImessageSummaryUsesSingularError(t *testing.T) {
