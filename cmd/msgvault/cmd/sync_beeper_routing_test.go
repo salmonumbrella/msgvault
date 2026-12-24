@@ -28,49 +28,53 @@ import (
 )
 
 func TestManualSyncBeeperRefreshesChatStateWithoutMessages(t *testing.T) {
-	resetSyncBeeperRoutingGlobals(t)
-	t.Setenv(daemonCLISubprocessEnv, strconv.Itoa(os.Getppid()))
-	cfg, st, _, _ := beeperStateFixture(t, false)
-	require.NoError(t, st.Close())
-	cmd := newSyncBeeperCmd()
-	cmd.SetContext(withInvocation(t.Context(), testInvocationWithConfig(cfg)))
-	var output bytes.Buffer
-	cmd.SetOut(&output)
-	cmd.SetErr(&output)
-	require.NoError(t, cmd.Execute(), output.String())
-	var err error
-	st, err = store.Open(cfg.DatabaseDSN())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = st.Close() })
-	for chat, want := range map[string]int{"archived": 1, "unread": 1, "excluded": 0} {
-		var count int
-		require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM provider_conversation_observations o JOIN conversations c ON c.id=o.conversation_id WHERE c.source_conversation_id=?`, chat).Scan(&count))
-		assert.Equal(t, want, count, chat)
+	for _, tc := range []struct {
+		name   string
+		broken bool
+	}{
+		{name: "all accounts"}, {name: "independent explicit accounts", broken: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetSyncBeeperRoutingGlobals(t)
+			t.Setenv(daemonCLISubprocessEnv, strconv.Itoa(os.Getppid()))
+			cfg, st, _, _ := beeperStateFixture(t, tc.broken)
+			if tc.broken {
+				src, err := st.GetOrCreateSource(sourceTypeBeeper, "broken")
+				require.NoError(t, err)
+				_, err = st.EnsureConversation(t.Context(), src.ID, "broken-chat", "Broken")
+				require.NoError(t, err)
+			}
+			require.NoError(t, st.Close())
+			cmd := newSyncBeeperCmd()
+			cmd.SetContext(withInvocation(t.Context(), testInvocationWithConfig(cfg)))
+			if tc.broken {
+				cmd.SetArgs([]string{"--account", "broken", "--account", "ready"})
+			}
+			var output bytes.Buffer
+			cmd.SetOut(&output)
+			cmd.SetErr(&output)
+			err := cmd.Execute()
+			if tc.broken {
+				require.ErrorContains(t, err, "beeper conversation state")
+			} else {
+				require.NoError(t, err, output.String())
+			}
+			st, err = store.Open(cfg.DatabaseDSN())
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = st.Close() })
+			if tc.broken {
+				var count int
+				require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM provider_conversation_observations WHERE unread_count=2").Scan(&count))
+				assert.Equal(t, 1, count)
+				return
+			}
+			for chat, want := range map[string]int{"archived": 1, "unread": 1, "excluded": 0} {
+				var count int
+				require.NoError(t, st.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM provider_conversation_observations o JOIN conversations c ON c.id=o.conversation_id WHERE c.source_conversation_id=?`, chat).Scan(&count))
+				assert.Equal(t, want, count, chat)
+			}
+		})
 	}
-}
-
-func TestManualSyncBeeperIndependentAccountState(t *testing.T) {
-	resetSyncBeeperRoutingGlobals(t)
-	t.Setenv(daemonCLISubprocessEnv, strconv.Itoa(os.Getppid()))
-	cfg, st, _, _ := beeperStateFixture(t, true)
-	src, err := st.GetOrCreateSource(sourceTypeBeeper, "broken")
-	require.NoError(t, err)
-	_, err = st.EnsureConversation(t.Context(), src.ID, "broken-chat", "Broken")
-	require.NoError(t, err)
-	require.NoError(t, st.Close())
-	cmd := newSyncBeeperCmd()
-	cmd.SetContext(withInvocation(t.Context(), testInvocationWithConfig(cfg)))
-	cmd.SetArgs([]string{"--account", "broken", "--account", "ready"})
-	var output bytes.Buffer
-	cmd.SetOut(&output)
-	cmd.SetErr(&output)
-	require.ErrorContains(t, cmd.Execute(), "beeper conversation state")
-	st, err = store.Open(cfg.DatabaseDSN())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = st.Close() })
-	var count int
-	require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT COUNT(*) FROM provider_conversation_observations WHERE unread_count=2").Scan(&count))
-	assert.Equal(t, 1, count)
 }
 
 func TestScheduledBeeperAccountsKeepIndependentFailuresAcrossPartialPass(t *testing.T) {
@@ -220,25 +224,14 @@ func TestFilterBeeperReanchorMarkedAccounts(t *testing.T) {
 	assert.Contains(logs.String(), fmt.Sprintf("source_id=%d", blocked.ID))
 	assert.Contains(logs.String(), "msgvault sync-beeper reanchor --account blocked")
 	assert.Contains(logs.String(), fmt.Sprintf("msgvault update-account --source-id %d --history-only", blocked.ID))
-}
 
-func TestFilterBeeperStateAccountsKeepsResolvableAccounts(t *testing.T) {
-	st := testutil.NewTestStore(t)
-	blocked, err := st.GetOrCreateSource(sourceTypeBeeper, "blocked")
-	require.NoError(t, err)
-	_, err = st.GetOrCreateSource(sourceTypeBeeper, "ready")
-	require.NoError(t, err)
-	require.NoError(t, st.SetArchiveMarker(t.Context(), store.BeeperReanchorMarkerKey(blocked.ID), "verification required"))
-	previous := slog.Default()
-	var logs bytes.Buffer
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
-	eligible, err := filterBeeperStateAccounts(t.Context(), st, []string{"missing", "blocked", "ready"})
-	require.Error(t, err)
-	require.Len(t, eligible, 1)
-	assert.Equal(t, "ready", eligible[0].Identifier)
-	assert.Contains(t, logs.String(), "skipping Beeper conversation state refresh")
-	assert.NotContains(t, logs.String(), "scheduled")
+	logs.Reset()
+	eligible, err = filterBeeperStateAccounts(t.Context(), st, []string{"missing", "blocked", "ready"})
+	require.Error(err)
+	require.Len(eligible, 1)
+	assert.Equal("ready", eligible[0].Identifier)
+	assert.Contains(logs.String(), "skipping Beeper conversation state refresh")
+	assert.NotContains(logs.String(), "scheduled")
 }
 
 func TestScheduledBeeperAttemptsRebuildAfterPartialFailure(t *testing.T) {

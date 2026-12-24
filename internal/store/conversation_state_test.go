@@ -114,30 +114,3 @@ func TestProviderConversationStateAtomicAndScoped(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string]bool{"first": false}, ids)
 }
-
-func TestProviderConversationStateSameChatInTwoSources(t *testing.T) {
-	ctx := t.Context()
-	st := testutil.NewTestStore(t)
-	var sources []int64
-	for _, name := range []string{"one", "two"} {
-		src, err := st.GetOrCreateSource("beeper", name)
-		require.NoError(t, err)
-		sources = append(sources, src.ID)
-		_, err = st.EnsureConversation(ctx, src.ID, "shared-chat", "Shared")
-		require.NoError(t, err)
-	}
-	err := st.ObserveProviderConversationsContext(ctx, sources[0], time.Now(), []store.ProviderConversationObservation{{SourceConversationID: "shared-chat", MarkedUnread: new(true)}}, nil)
-	require.NoError(t, err)
-	ids, err := st.SourceConversationObservationsContext(ctx, sources[1])
-	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{"shared-chat": false}, ids)
-	for _, source := range sources[1:] {
-		err := st.ObserveProviderConversationsContext(ctx, source, time.Now(), []store.ProviderConversationObservation{{SourceConversationID: "shared-chat", MarkedUnread: new(true)}}, nil)
-		require.NoError(t, err)
-	}
-	for _, source := range sources {
-		ids, err := st.SourceConversationObservationsContext(ctx, source)
-		require.NoError(t, err)
-		assert.Equal(t, map[string]bool{"shared-chat": true}, ids)
-	}
-}

@@ -120,7 +120,7 @@ func TestRefreshConversationStateMissing(t *testing.T) {
 }
 
 func TestRefreshConversationStatePartialListing(t *testing.T) {
-	for _, reason := range []string{"failed", "capped", "yielded", "interrupted"} {
+	for _, reason := range []string{"failed", "capped", "yielded", "interrupted", "empty cursor"} {
 		t.Run(reason, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -133,8 +133,16 @@ func TestRefreshConversationStatePartialListing(t *testing.T) {
 			}
 			err = st.ObserveProviderConversationsContext(ctx, src.ID, time.Now(), []store.ProviderConversationObservation{{SourceConversationID: "absent"}}, nil)
 			require.NoError(t, err)
+			cursor := "next"
+			if reason == "empty cursor" {
+				cursor = ""
+			}
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/v1/chats/absent" {
+					if reason == "empty cursor" {
+						writeJSON(t, w, map[string]any{"id": "absent", "isArchived": true})
+						return
+					}
 					assert.Fail(t, "unexpected missing-chat read")
 					http.NotFound(w, r)
 					return
@@ -151,7 +159,7 @@ func TestRefreshConversationStatePartialListing(t *testing.T) {
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
-				writeJSON(t, w, map[string]any{"items": []map[string]any{{"id": "quiet", "unreadCount": 4}, {"id": "second"}}, "hasMore": true, "oldestCursor": "next"})
+				writeJSON(t, w, map[string]any{"items": []map[string]any{{"id": "quiet", "unreadCount": 4}, {"id": "second"}}, "hasMore": true, "oldestCursor": cursor})
 			}))
 			t.Cleanup(srv.Close)
 			imp := NewImporter(st, NewClient(srv.URL, testToken, 10000))
@@ -164,7 +172,14 @@ func TestRefreshConversationStatePartialListing(t *testing.T) {
 				opts.ShouldStop = func() bool { checks++; return checks > 1 }
 			}
 			_, err = imp.RefreshConversationState(ctx, []*store.Source{src}, "", opts)
-			require.Error(t, err)
+			if reason == "empty cursor" {
+				require.NoError(t, err)
+				var archived bool
+				require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT is_archived FROM provider_conversation_observations obs JOIN conversations c ON c.id=obs.conversation_id WHERE c.source_conversation_id='absent'").Scan(&archived))
+				assert.True(t, archived)
+			} else {
+				require.Error(t, err)
+			}
 			if reason == "yielded" {
 				require.ErrorIs(t, err, errBeeperEnumerationStopped)
 			}
@@ -173,29 +188,4 @@ func TestRefreshConversationStatePartialListing(t *testing.T) {
 			assert.Equal(t, map[string]bool{"absent": true, "quiet": true, "second": true}, ids)
 		})
 	}
-}
-
-func TestRefreshConversationStateShortListingRequiresNotFound(t *testing.T) {
-	ctx := t.Context()
-	st := testutil.NewTestStore(t)
-	src, err := st.GetOrCreateSource("beeper", "one")
-	require.NoError(t, err)
-	_, err = st.EnsureConversation(ctx, src.ID, "retained", "retained")
-	require.NoError(t, err)
-	err = st.ObserveProviderConversationsContext(ctx, src.ID, time.Now(), []store.ProviderConversationObservation{{SourceConversationID: "retained", IsArchived: new(true)}}, nil)
-	require.NoError(t, err)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/chats/search" {
-			writeJSON(t, w, map[string]any{"items": []any{}, "hasMore": true, "oldestCursor": ""})
-			return
-		}
-		writeJSON(t, w, map[string]any{"id": "retained", "isArchived": true})
-	}))
-	t.Cleanup(srv.Close)
-	imp := NewImporter(st, NewClient(srv.URL, testToken, 10000))
-	_, err = imp.RefreshConversationState(ctx, []*store.Source{src}, "", ImportOptions{})
-	require.NoError(t, err)
-	ids, err := st.SourceConversationObservationsContext(ctx, src.ID)
-	require.NoError(t, err)
-	assert.Equal(t, map[string]bool{"retained": true}, ids)
 }

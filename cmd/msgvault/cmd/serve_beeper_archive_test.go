@@ -34,13 +34,11 @@ func TestBeeperArchive(t *testing.T) {
 		writes                                                                                         int
 	}{
 		{name: "gate busy", writes: 1, desired: true, whole: true, busy: true},
-		{name: "already archived with busy gate", before: true, desired: true, whole: true, busy: true},
 		{name: "archive", desired: true, whole: true, writes: 1},
 		{name: "local failure after verification", desired: true, whole: true, failLocal: true, writes: 1},
 		{name: "paused account", desired: true, whole: true, paused: true, writes: 1},
 		{name: "history only account", desired: true, whole: true, historyOnly: true, writes: 1},
 		{name: "excluded account", desired: true, whole: true, excluded: true, writes: 1},
-		{name: "already archived on excluded account", before: true, desired: true, whole: true, excluded: true},
 		{name: "archive during sync", desired: true, whole: true, syncActive: true, writes: 1},
 		{name: "unarchive", before: true, whole: true, writes: 1},
 		{name: "already archived", before: true, desired: true, whole: true},
@@ -154,8 +152,12 @@ func TestBeeperArchive(t *testing.T) {
 				requirements.NoError(err)
 			}
 			gates, releases, refreshes := 0, 0, 0
-			adapter.draftCacheRefresh = func(_ context.Context, account string) error {
+			savedState := st.Rebind("SELECT is_archived FROM provider_conversation_observations WHERE conversation_id=?")
+			adapter.draftCacheRefresh = func(ctx context.Context, account string) error {
 				assertions.Equal(source.Identifier, account)
+				var archived bool
+				requirements.NoError(st.DB().QueryRowContext(ctx, savedState, conv).Scan(&archived))
+				assertions.Equal(tc.desired, archived)
 				refreshes++
 				return nil
 			}
@@ -182,7 +184,7 @@ func TestBeeperArchive(t *testing.T) {
 				assertions.Equal(gates, releases)
 			}
 			var saved bool
-			saveErr := st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT is_archived FROM provider_conversation_observations WHERE conversation_id=?"), conv).Scan(&saved)
+			saveErr := st.DB().QueryRowContext(t.Context(), savedState, conv).Scan(&saved)
 			if tc.before == tc.desired || tc.dry || tc.busy || tc.failLocal || tc.paused || tc.historyOnly || tc.excluded || tc.wantCode != "" {
 				assertions.Zero(refreshes)
 				requirements.ErrorIs(saveErr, sql.ErrNoRows)

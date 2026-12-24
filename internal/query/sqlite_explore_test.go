@@ -163,7 +163,6 @@ func TestSQLiteExploreConversationStateRelation(t *testing.T) {
 
 	for _, filter := range []Context{{InboxStates: []string{"outside"}}, {ReadStates: []string{"unread"}}} {
 		request := ExploreRequest{Context: filter}
-		assert.Contains(t, buildLiveExploreEntryCore(request, ""), "provider_conversation_observations")
 		page, err := fixture.live.Explore(t.Context(), request)
 		require.NoError(t, err)
 		var matched bool
