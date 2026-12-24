@@ -280,6 +280,7 @@ func TestImportMissingMediaReply(t *testing.T) {
 		omitMedia, legacy      bool
 	}{
 		{name: "voice note", messageType: 2},
+		// The importer must preserve the reply type even when it skips media handling.
 		{name: "voice note without media row", messageType: 2, omitMedia: true},
 		{name: "photo", messageType: 1},
 		{name: "video", messageType: 3},
@@ -288,7 +289,7 @@ func TestImportMissingMediaReply(t *testing.T) {
 		{name: "video note", messageType: 81},
 		{name: "view-once voice note", messageType: 82},
 		{name: "legacy photo", messageType: 1, legacy: true},
-		{name: "location", messageType: 5, wantLoops: 1},
+		{name: "location", messageType: 5, omitMedia: true, wantLoops: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := testutil.NewTestStore(t)

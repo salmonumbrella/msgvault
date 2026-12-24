@@ -829,10 +829,14 @@ func TestListChatDoesNotReadMIMEOriginal(t *testing.T) {
 	assert.Zero(counted.originals, "Slack detection must skip original reads")
 }
 
-func TestListWhatsAppAppleTextIsNotUnreadableEmail(t *testing.T) {
+func TestListWhatsAppAppleQuestionRemainsOpen(t *testing.T) {
 	f := storetest.New(t)
 	question, _ := persistChatQuestion(t, f, "whatsapp", "")
-	raw := `{"stanza_id":"question","message_type":0,"text":{"String":"What happened to my pinned post?","Valid":true}}`
+	// An iPhone text original is valid even though it supplies no Android media evidence.
+	const raw = `{"row_id":1,"chat_row_id":1,"stanza_id":"question","from_me":0,` +
+		`"message_date":{"seconds":720000000,"valid":true},` +
+		`"text":{"String":"What happened to my pinned post?","Valid":true},"message_type":0,` +
+		`"from_jid":"12025550123@s.whatsapp.net","group_member_jid":"","group_contact_name":"","group_first_name":""}`
 	require.NoError(t, f.Store.UpsertMessageRawWithFormat(question, []byte(raw), "whatsapp_apple_json"))
 
 	result, err := loops.List(t.Context(), f.Store, loops.Options{}, now)
