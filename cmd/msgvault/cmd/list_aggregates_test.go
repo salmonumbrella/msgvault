@@ -88,6 +88,9 @@ func aggregateHTTPDaemon(t *testing.T, viewType string, totalUnique int) (*httpt
 		requests.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		assert.Equal(t, "50", r.URL.Query().Get("limit"))
+		if viewType == "senders" || viewType == "domains" {
+			assert.Equal(t, "true", r.URL.Query().Get("include_undated"))
+		}
 		rows := make([]map[string]any, 50)
 		for i := range rows {
 			key := fmt.Sprintf("sender-%d@example.com", i)

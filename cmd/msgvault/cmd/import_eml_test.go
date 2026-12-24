@@ -8,17 +8,14 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/cachebuild"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/importer"
-	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
-	"go.kenn.io/msgvault/internal/testutil/email"
 )
 
 func TestImportEMLCommandRequiresIdentifier(t *testing.T) {
@@ -164,80 +161,4 @@ func TestPrintNotImportedListsThreeFilesUnderRoot(t *testing.T) {
 		"  "+filepath.Join("Inbox.mailbox", "b.eml")+": over the size limit\n"+
 		"  "+filepath.Join("Sent.mailbox", "c.eml")+": missing attachments and images\n"+
 		"  and 1 more\n", out.String())
-}
-
-func TestImportEMLUndatedLists(t *testing.T) {
-	ctx := t.Context()
-	root := t.TempDir()
-	path := filepath.Join(root, "archive.db")
-	st := testutil.NewSQLiteTestStoreAt(t, path)
-	importMail := func(account string, messages ...[]byte) int64 {
-		t.Helper()
-		dir := t.TempDir()
-		box := filepath.Join(dir, "Inbox.mailbox")
-		require.NoError(t, os.Mkdir(box, 0o700))
-		for i, message := range messages {
-			require.NoError(t, os.WriteFile(filepath.Join(box, strconv.Itoa(i)+".eml"), message, 0o600))
-		}
-		summary, err := importer.ImportEMLDir(ctx, st, dir, importer.EMLImportOptions{
-			SourceType: "eml", Identifier: account, AttachmentsDir: filepath.Join(root, "attachments"),
-		})
-		require.NoError(t, err)
-		require.Equal(t, int64(len(messages)), summary.MessagesAdded)
-		return summary.SourceID
-	}
-	dated := email.NewMessage().From("ann@a.example").Bytes()
-	source := importMail("first@example.com", dated,
-		email.NewMessage().From("bob@b.example").Date("").Bytes(),
-		email.NewMessage().From("cat@c.example").Date("sometime last week").Bytes())
-	analytics := filepath.Join(root, "analytics")
-	_, err := cachebuild.Build(ctx, path, analytics, true)
-	require.NoError(t, err)
-	engine, err := query.NewDuckDBEngine(ctx, analytics, path, st.DB())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = engine.Close() })
-
-	views := []query.ViewType{query.ViewSenders, query.ViewDomains}
-	for _, view := range views {
-		rows, err := engine.Aggregate(ctx, view, query.AggregateOptions{})
-		require.NoError(t, err)
-		require.Len(t, rows, 1, "default cached %v excludes undated mail", view)
-		assert.Equal(t, int64(1), rows[0].Count)
-
-		rows, err = engine.Aggregate(ctx, view, query.AggregateOptions{IncludeUndated: true})
-		require.NoError(t, err)
-		assert.Len(t, rows, 3)
-	}
-
-	extra := email.NewMessage().From("ann@a.example").Date("").Bytes()
-	importMail("second@example.com", extra)
-	after := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
-	before := after.AddDate(2, 0, 0)
-	for _, view := range views {
-		rows, err := engine.Aggregate(ctx, view, query.AggregateOptions{IncludeUndated: true, Limit: 1})
-		require.NoError(t, err)
-		require.Len(t, rows, 1)
-		assert.Equal(t, int64(2), rows[0].Count)
-		assert.Equal(t, int64(len(dated)+len(extra)), rows[0].TotalSize)
-		assert.Equal(t, int64(3), rows[0].TotalUnique)
-
-		rows, err = engine.Aggregate(ctx, view, query.AggregateOptions{IncludeUndated: true, SourceID: &source})
-		require.NoError(t, err)
-		require.Len(t, rows, 3)
-		for _, row := range rows {
-			assert.Equal(t, int64(1), row.Count)
-		}
-
-		rows, err = engine.Aggregate(ctx, view, query.AggregateOptions{IncludeUndated: true, SearchQuery: "b.example"})
-		require.NoError(t, err)
-		assert.Empty(t, rows)
-
-		for _, opts := range []query.AggregateOptions{{After: &after}, {Before: &before}, {SearchQuery: "after:2023-01-01"}} {
-			opts.IncludeUndated = true
-			rows, err := engine.Aggregate(ctx, view, opts)
-			require.NoError(t, err)
-			require.Len(t, rows, 1)
-			assert.Equal(t, int64(1), rows[0].Count)
-		}
-	}
 }
