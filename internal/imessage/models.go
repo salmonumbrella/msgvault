@@ -28,7 +28,7 @@ type messageRow struct {
 	IsFromMe        int
 	IsSent          int
 	SendError       int
-	Service         *string // "iMessage", "SMS", or NULL for system messages
+	Service         *string // "iMessage", "RCS", "SMS", or NULL for system messages
 	HasAttachments  int
 	HandleID        *string // handle.id (phone or email), NULL for is_from_me
 	ChatROWID       *int64  // chat.ROWID for participant lookup
