@@ -177,8 +177,8 @@ func (c *Client) CountFilteredMessages(ctx context.Context) int64 {
 	if err := c.prepareMessageColumns(ctx); err != nil {
 		c.logger.Warn("could not inspect iMessage columns for progress count", "error", err)
 	}
-	if c.messageColumns["associated_message_guid"] && c.messageColumns["associated_message_type"] {
-		sqlQuery += " AND (associated_message_type IS NULL OR associated_message_type NOT BETWEEN 2000 AND 2007 AND associated_message_type NOT BETWEEN 3000 AND 3007)"
+	if c.hasTapbackColumns() {
+		sqlQuery += " AND (associated_message_type IS NULL OR NOT " + tapbackPredicate + ")"
 	}
 	clause, args := c.dateFilter("date")
 	sqlQuery += clause
@@ -346,10 +346,7 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 					continue
 				}
 				// Keep only the event fields while later pages import its target.
-				tapbacks[target] = append(tapbacks[target], messageRow{
-					ROWID: msg.ROWID, GUID: msg.GUID, Date: msg.Date, IsFromMe: msg.IsFromMe, ChatROWID: msg.ChatROWID,
-					HandleID: msg.HandleID, AssocType: msg.AssocType, AssocEmoji: msg.AssocEmoji,
-				})
+				tapbacks[target] = append(tapbacks[target], compactTapback(msg))
 				continue
 			}
 			if guid := msg.OriginatorGUID; guid != "" {
@@ -395,7 +392,7 @@ func (c *Client) ImportWithProgress(ctx context.Context, s *store.Store, sourceI
 	if err := c.flushReplies(ctx, s, sourceID, replies); err != nil {
 		return summary, err
 	}
-	if err := c.flushTapbacks(ctx, s, sourceID, tapbacks, ownerPID, phoneCache, emailCache, summary); err != nil {
+	if err := c.flushTapbacks(ctx, s, sourceID, tapbacks, ownerPID, phoneCache, emailCache, summary, nil); err != nil {
 		return summary, err
 	}
 
@@ -436,7 +433,7 @@ func (c *Client) fetchPage(
 	afterROWID int64,
 ) ([]messageRow, error) {
 	assocType, assocGUID, assocEmoji := "NULL", "NULL", "NULL"
-	if c.messageColumns["associated_message_guid"] && c.messageColumns["associated_message_type"] {
+	if c.hasTapbackColumns() {
 		assocType = "m.associated_message_type"
 		assocGUID = "m.associated_message_guid"
 		if c.messageColumns["associated_message_emoji"] {
@@ -1091,6 +1088,17 @@ func (c *Client) linkChatParticipants(
 	return nil
 }
 
+func lookupParticipant(ctx context.Context, s *store.Store, phone, email string) (int64, error) {
+	switch {
+	case phone != "":
+		return s.PhoneParticipantContext(ctx, phone)
+	case email != "":
+		return s.EmailParticipantContext(ctx, email)
+	default:
+		return 0, nil
+	}
+}
+
 // resolveParticipant resolves a handle ID to a participant ID in the
 // store, creating the participant if needed.
 func (c *Client) resolveParticipant(
@@ -1103,14 +1111,21 @@ func (c *Client) resolveParticipant(
 ) (int64, error) {
 	phone, email, _ := resolveHandle(handleID)
 
+	cache, key := emailCache, email
 	if phone != "" {
-		if pid, ok := phoneCache[phone]; ok {
-			return pid, nil
-		}
-		pid, err := s.PhoneParticipantContext(ctx, phone)
-		if err != nil {
-			return 0, err
-		}
+		cache, key = phoneCache, phone
+	}
+	if key == "" {
+		return 0, nil
+	}
+	if pid, ok := cache[key]; ok {
+		return pid, nil
+	}
+	pid, err := lookupParticipant(ctx, s, phone, email)
+	if err != nil {
+		return 0, err
+	}
+	if phone != "" {
 		if pid == 0 {
 			// Leave the display name for an import with contact names.
 			pid, err = s.EnsureParticipantByPhone(ctx, phone, "", "imessage")
@@ -1120,32 +1135,16 @@ func (c *Client) resolveParticipant(
 		if err != nil {
 			return 0, fmt.Errorf("resolve iMessage phone participant: %w", err)
 		}
-		phoneCache[phone] = pid
-		summary.ParticipantsResolved++
-		return pid, nil
-	}
-
-	if email != "" {
-		if pid, ok := emailCache[email]; ok {
-			return pid, nil
-		}
-		pid, err := s.EmailParticipantContext(ctx, email)
+	} else if pid == 0 {
+		result, err := s.EnsureParticipantsBatch(ctx, []mime.Address{{Email: email}})
 		if err != nil {
-			return 0, err
+			return 0, fmt.Errorf("ensure participant by email %s: %w", email, err)
 		}
-		if pid == 0 {
-			result, err := s.EnsureParticipantsBatch(ctx, []mime.Address{{Email: email}})
-			if err != nil {
-				return 0, fmt.Errorf("ensure participant by email %s: %w", email, err)
-			}
-			pid = result[email]
-		}
-		emailCache[email] = pid
-		summary.ParticipantsResolved++
-		return pid, nil
+		pid = result[email]
 	}
-
-	return 0, nil
+	cache[key] = pid
+	summary.ParticipantsResolved++
+	return pid, nil
 }
 
 func (c *Client) resolveImportedParticipant(
@@ -1203,4 +1202,11 @@ func originalEmailHandle(handleID string) string {
 		return ""
 	}
 	return strings.TrimSpace(handleID)
+}
+
+func compactTapback(msg messageRow) messageRow {
+	return messageRow{
+		ROWID: msg.ROWID, GUID: msg.GUID, Date: msg.Date, IsFromMe: msg.IsFromMe, ChatROWID: msg.ChatROWID,
+		HandleID: msg.HandleID, AssocType: msg.AssocType, AssocEmoji: msg.AssocEmoji,
+	}
 }

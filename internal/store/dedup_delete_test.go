@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -354,4 +355,74 @@ func TestDeleteDedupedBatch_ThenUndoNoOps(t *testing.T) {
 	restored, err := f.Store.UndoDedup(t.Context(), "batch-noop")
 	require.NoError(err, "UndoDedup after delete")
 	assert.Equal(t, int64(0), restored, "UndoDedup after delete restored")
+}
+
+func TestDeleteDedupedPreservesTapbacks(t *testing.T) {
+	for _, mode := range []string{"batch", "all-hidden"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			f := storetest.New(t)
+			s := f.Store
+			keep := newRFC822Message(t, f, "keep", "duplicate")
+			drop := newRFC822Message(t, f, "drop", "duplicate")
+			legacy := f.NewMessage().Create(t, s)
+			const batch = "tapbacks-20261219-123456-deadbeef"
+			_, err := s.MergeDuplicates(ctx, keep, []int64{drop}, "dedup-test")
+			require.NoError(t, err)
+			n, err := s.HideTapbacks(ctx, f.Source.ID, []int64{legacy}, batch)
+			require.NoError(t, err)
+			require.Equal(t, int64(1), n)
+			if mode == "batch" {
+				ids := []string{batch, "dedup-test"}
+				stats, total, err := s.CountDedupedBatchesContext(ctx, ids)
+				require.NoError(t, err)
+				require.Len(t, stats, 2)
+				assert.Zero(t, stats[0].Count)
+				assert.Equal(t, int64(1), total)
+				n, err = s.DeleteDedupedBatchesContext(ctx, ids)
+				require.NoError(t, err)
+			} else {
+				total, batches, err := s.CountAllDedupedContext(ctx)
+				require.NoError(t, err)
+				assert.Equal(t, int64(1), total)
+				assert.Equal(t, int64(1), batches)
+				n, batches, err = s.DeleteAllDedupedContext(ctx)
+				require.NoError(t, err)
+				assert.Equal(t, int64(1), batches)
+			}
+			assert.Equal(t, int64(1), n)
+			assertDedupDeleted(t, s, legacy, true)
+			n, err = s.UndoTapbacks(ctx, batch)
+			require.NoError(t, err)
+			assert.Equal(t, int64(1), n)
+			assertDedupDeleted(t, s, legacy, false)
+		})
+	}
+}
+
+func TestTapbackCleanupUndoOneBatch(t *testing.T) {
+	ctx := t.Context()
+	f := storetest.New(t)
+	s := f.Store
+	first := f.NewMessage().Create(t, s)
+	second := f.NewMessage().Create(t, s)
+	const original = `{"other":{"value":42},"tags":["one","two"]}`
+	require.NoError(t, s.SetMessageMetadataContext(ctx, first, sql.NullString{String: original, Valid: true}))
+	const batch = "tapbacks-20261219-123456-deadbeef"
+	for id, marker := range map[int64]string{first: batch, second: "tapbacks-20261219-123456-12345678"} {
+		n, err := s.HideTapbacks(ctx, f.Source.ID, []int64{id}, marker)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), n)
+	}
+	meta, err := s.GetMessageMetadataContext(ctx, first)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"other":{"value":42},"tags":["one","two"],"tapback_cleanup_batch":"`+batch+`"}`, meta.String)
+	n, err := s.UndoTapbacks(ctx, batch)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), n)
+	assertDedupDeleted(t, s, first, false)
+	assertDedupDeleted(t, s, second, true)
+	meta, err = s.GetMessageMetadataContext(ctx, first)
+	require.NoError(t, err)
+	assert.JSONEq(t, original, meta.String)
 }

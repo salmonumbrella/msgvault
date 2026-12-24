@@ -12,33 +12,43 @@ import (
 )
 
 // Read only the requested GUIDs, including targets older than the import cursor.
-func (c *Client) messageRowIDs(ctx context.Context, targets []string) (map[string]int64, error) {
+func (c *Client) messageRowIDs(ctx context.Context, targets []string, cleanup bool) (map[string]int64, error) {
 	args := make([]any, len(targets))
 	for i, guid := range targets {
 		args[i] = guid
 	}
 	in := strings.Repeat("?,", len(args)-1) + "?"
-	rows, err := c.db.QueryContext(ctx, `SELECT guid, MIN(ROWID) FROM message WHERE guid IN (`+in+`) GROUP BY guid`, args...)
+	var guid string
+	var id int64
+	var code *int64
+	dest := []any{&guid, &id}
+	grouped := ` FROM message WHERE guid IN (` + in + `) GROUP BY guid`
+	query := `SELECT guid, MIN(ROWID)` + grouped
+	if cleanup {
+		query = `SELECT guid, MIN(ROWID), MAX(associated_message_type)` + grouped + ` HAVING COUNT(*) = 1`
+		dest = append(dest, &code)
+	}
+	rows, err := c.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("look up message GUIDs: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	ids := make(map[string]int64, len(targets))
 	for rows.Next() {
-		var guid string
-		var id int64
-		if err := rows.Scan(&guid, &id); err != nil {
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
-		ids[guid] = id
+		if !cleanup || !isTapback(code) {
+			ids[guid] = id
+		}
 	}
 	return ids, rows.Err()
 }
 
 func (c *Client) storedTargets(
-	ctx context.Context, s *store.Store, sourceID int64, targets []string,
+	ctx context.Context, s *store.Store, sourceID int64, targets []string, cleanup bool,
 ) (map[string]int64, []string, map[string]store.StoredMessage, error) {
-	rowIDs, err := c.messageRowIDs(ctx, targets)
+	rowIDs, err := c.messageRowIDs(ctx, targets, cleanup)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -46,7 +56,11 @@ func (c *Client) storedTargets(
 	for _, id := range rowIDs {
 		keys = append(keys, strconv.FormatInt(id, 10))
 	}
-	stored, err := s.StoredMessagesContext(ctx, sourceID, rawFormatIMessage, keys)
+	readMessages := s.StoredMessagesContext
+	if cleanup {
+		readMessages = s.TapbackMessagesContext
+	}
+	stored, err := readMessages(ctx, sourceID, rawFormatIMessage, keys)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -56,7 +70,7 @@ func (c *Client) storedTargets(
 // Resolve after the scan because a parent can have a higher ROWID than its reply.
 func (c *Client) flushReplies(ctx context.Context, s *store.Store, sourceID int64, replies map[string][]string) error {
 	for targets := range slices.Chunk(slices.Collect(maps.Keys(replies)), sqliteBindChunkSize) {
-		rowIDs, _, stored, err := c.storedTargets(ctx, s, sourceID, targets)
+		rowIDs, _, stored, err := c.storedTargets(ctx, s, sourceID, targets, false)
 		if err != nil {
 			return err
 		}

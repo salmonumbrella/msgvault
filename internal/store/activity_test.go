@@ -2428,6 +2428,45 @@ func TestProjectActivityBatchRollsBackEveryItemOnLaterFailure(t *testing.T) {
 	}
 }
 
+func TestTapbackCleanupContactState(t *testing.T) {
+	ctx := t.Context()
+	f, personID := activityProjectionFixture(t)
+	sent := time.Date(2026, 7, 30, 12, 0, 0, 0, time.UTC)
+	id := f.NewMessage().WithSentAt(sent).Create(t, f.Store)
+	project := func(visible bool) {
+		t.Helper()
+		queued, err := f.Store.LoadQueuedActivityCandidatesContext(ctx, 10)
+		require.NoError(t, err)
+		require.Len(t, queued, 1)
+		require.Equal(t, id, queued[0].MessageID)
+		require.Equal(t, visible, queued[0].Eligible)
+		projection := activityProjectionFromCandidate(t, queued[0], personID, sent)
+		if !visible {
+			projection.Event = nil
+		}
+		_, err = f.Store.ProjectActivityBatchContext(ctx, []store.ActivityProjection{projection})
+		require.NoError(t, err)
+		state, err := f.Store.ContactStateContext(ctx, personID, sent)
+		require.NoError(t, err)
+		if visible {
+			require.NotNil(t, state.LastContactAt)
+			assert.Equal(t, sent, state.LastContactAt.UTC())
+		} else {
+			assert.Nil(t, state.LastContactAt)
+		}
+	}
+	project(true)
+	const batch = "tapbacks-20261219-123456-deadbeef"
+	n, err := f.Store.HideTapbacks(ctx, f.Source.ID, []int64{id}, batch)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), n)
+	project(false)
+	n, err = f.Store.UndoTapbacks(ctx, batch)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), n)
+	project(true)
+}
+
 func TestProjectActivityBatchRestoresContactAfterAuthoritativeRetraction(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

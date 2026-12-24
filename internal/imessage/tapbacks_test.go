@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/testutil"
 )
 
 func TestTapbackMapping(t *testing.T) {
@@ -34,10 +35,8 @@ func TestTapbackMapping(t *testing.T) {
 func newTapbackFixture(t *testing.T) *evidenceFixture {
 	t.Helper()
 	f := newChatFixture(t)
-	_, err := f.chat.ExecContext(t.Context(), `ALTER TABLE message ADD COLUMN associated_message_guid TEXT;
- ALTER TABLE message ADD COLUMN associated_message_type INTEGER;
- ALTER TABLE message ADD COLUMN associated_message_emoji TEXT;
- INSERT INTO message (guid, date, text) VALUES ('target', 700000000, 'hello')`)
+	testutil.AddIMessageTapbackColumns(t, f.chat)
+	_, err := f.chat.ExecContext(t.Context(), `INSERT INTO message (guid, date, text) VALUES ('target', 700000000, 'hello')`)
 	require.NoError(t, err)
 	return f
 }
@@ -106,6 +105,21 @@ func TestImportTapbacks(t *testing.T) {
 			f.assertTapbacks(t, tc.want...)
 		})
 	}
+}
+
+func TestImportTapbacksResumeIgnoresOldTargetType(t *testing.T) {
+	ctx := t.Context()
+	f := newTapbackFixture(t)
+	c := f.client(t)
+	first := f.importChat(t, c)
+	// Resolving an already archived target needs only its GUID and ROWID.
+	_, err := f.chat.ExecContext(ctx, `UPDATE message SET associated_message_type='unreadable' WHERE guid='target';
+ INSERT INTO message (guid, date, associated_message_guid, associated_message_type)
+ VALUES ('heart', 700000001, 'target', 2000)`)
+	require.NoError(t, err)
+	c.ResumeAfter(ctx, first.LastROWID, first.LastGUID)
+	f.importChat(t, c)
+	f.assertTapbacks(t, tapbackResult{"peer@example.test", "love"})
 }
 
 func TestImportTapbacksResumedEmojiAndOrdering(t *testing.T) {

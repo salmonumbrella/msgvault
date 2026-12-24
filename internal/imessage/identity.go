@@ -116,10 +116,11 @@ type messageAnchor struct {
 }
 
 type sourceIdentityCheck struct {
-	cursor     SyncCursor
-	hasCursor  bool
-	dbFirst    messageAnchor
-	hasDBFirst bool
+	cursor        SyncCursor
+	hasCursor     bool
+	cursorMatched bool
+	dbFirst       messageAnchor
+	hasDBFirst    bool
 
 	// Evidence for the cursor the caller may save after an import that wrote nothing.
 	archiveMatched int
@@ -275,10 +276,7 @@ func (c *Client) fetchIdentityPage(ctx context.Context, afterROWID int64, limit 
 	return result, nil
 }
 
-// verifySourceIdentity confirms that c.db matches the database previously
-// archived into sourceID and that no incoming row collides with an archived
-// message under a different GUID, before any writes occur.
-func (c *Client) verifySourceIdentity(ctx context.Context, s *store.Store, sourceID int64) (sourceIdentityCheck, error) {
+func (c *Client) verifyCursorAnchors(ctx context.Context, s *store.Store, sourceID int64) (sourceIdentityCheck, error) {
 	var check sourceIdentityCheck
 
 	src, err := s.GetSourceByIDContext(ctx, sourceID)
@@ -305,7 +303,6 @@ func (c *Client) verifySourceIdentity(ctx context.Context, s *store.Store, sourc
 
 	// 1. Check any saved cursor anchors against chat.db.
 	cursorAnchors := collectCursorAnchors(check.cursor, check.hasCursor)
-	matched := 0
 	if len(cursorAnchors) > 0 {
 		rowIDs := make([]int64, 0, len(cursorAnchors))
 		for _, a := range cursorAnchors {
@@ -327,10 +324,21 @@ func (c *Client) verifySourceIdentity(ctx context.Context, s *store.Store, sourc
 					IncomingGUID: incomingGUID,
 				}
 			}
-			matched++
+			check.cursorMatched = true
 		}
 	}
 
+	return check, nil
+}
+
+// verifySourceIdentity confirms that c.db matches the database previously
+// archived into sourceID and that no incoming row collides with an archived
+// message under a different GUID, before any writes occur.
+func (c *Client) verifySourceIdentity(ctx context.Context, s *store.Store, sourceID int64) (sourceIdentityCheck, error) {
+	check, err := c.verifyCursorAnchors(ctx, s, sourceID)
+	if err != nil || !check.hasDBFirst {
+		return check, err
+	}
 	// 2. Verify all overlapping rows in chat.db against the archive before
 	// writing anything, regardless of --after/--before date filters or
 	// afterROWID resume position, while preserving those filters for the actual
@@ -398,7 +406,6 @@ func (c *Client) verifySourceIdentity(ctx context.Context, s *store.Store, sourc
 				return check, err
 			}
 			if hasGUID {
-				matched++
 				archiveMatched++
 			}
 		}
@@ -408,13 +415,15 @@ func (c *Client) verifySourceIdentity(ctx context.Context, s *store.Store, sourc
 	if revisionKnown {
 		check.checkedDigest = hex.EncodeToString(scanHash.Sum(nil))
 	}
-	if matched > 0 {
+	if check.cursorMatched || archiveMatched > 0 {
 		return check, nil
 	}
 
 	// 3. Step 2 checked every row in chat.db and found zero overlaps with the
 	// archive. Distinguish a fresh archive from a disjoint database by checking
 	// whether this source has any saved anchor or archived message with a GUID.
+	dbFirst := check.dbFirst
+	cursorAnchors := collectCursorAnchors(check.cursor, check.hasCursor)
 	if len(cursorAnchors) > 0 {
 		return check, &SourceDatabaseMismatchError{
 			ExpectedROWID: cursorAnchors[0].ROWID,

@@ -3346,6 +3346,10 @@ trees, and voice notes.
 
 | Flag | Default | Description |
 |---|---|---|
+| `--source-id` | — | Select an active Apple Messages source by positive ID for cleanup preview or apply only |
+| `--clean-tapbacks` | `false` | Preview cleanup of standalone reaction messages |
+| `--apply` | `false` | With `--clean-tapbacks`, record reactions and hide represented messages |
+| `--undo` | — | With `--clean-tapbacks`, restore messages from a cleanup batch |
 | `--db-path` | `~/Library/Messages/chat.db` | Path to chat.db |
 | `--before` | — | Only messages before this date (YYYY-MM-DD) |
 | `--after` | — | Only messages after this date (YYYY-MM-DD) |
@@ -3359,6 +3363,43 @@ trees, and voice notes.
 
 The participant limit and the default size cap come from `[imessage]` in
 [Configuration](/docs/configuration/#imessage).
+
+### Clean up standalone reactions
+
+Reimporting leaves old standalone reactions in search results. Preview the
+counts and skip reasons before applying cleanup.
+
+```bash
+msgvault import imessage --clean-tapbacks
+msgvault import imessage --clean-tapbacks --apply
+msgvault import imessage --clean-tapbacks --undo <batch>
+```
+
+Preview and apply prefer the newest active non-local source, then the local
+source. To clean another archive, pass the same `--source-id <id>` and original
+`--db-path` and `--me` to both commands. Merged sources are retired. Undo
+uses the batch alone. Cleanup reports unverified overlap and stops if no saved
+cursor matches and no visible standalone reaction shares a ROWID with a
+reaction in `chat.db`. A missing event GUID is reported as a reason to keep
+the message.
+
+If you used `--me` for the import, supply the same handle with `--me` or in
+the configuration. Without it, your reactions stay visible when the archived
+sender differs from the default “Me” participant.
+
+Omit filters, limits, contact and attachment options. Preview and apply skip
+missing or unverifiable messages.
+Reactions with attachments, such as stickers with images, stay visible.
+An unmatched removal skips that sender’s entire history on that target,
+even a later add. Other senders remain eligible.
+
+Apply keeps bodies, raw data and attachments. The printed undo command restores
+visibility and counts without `chat.db` and keeps target reactions.
+
+If apply stops after saving reactions, fix the error and rerun it.
+Apply and undo refresh analytics unless you pass `--no-build-cache`.
+If refresh fails, visibility changes have committed. Fix the error and run
+`msgvault build-cache --full-rebuild`.
 
 See [Text Messages](/docs/usage/text-messages/) for usage examples.
 

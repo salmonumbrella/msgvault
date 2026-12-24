@@ -34,6 +34,15 @@ func NewIMessageChatDB(t *testing.T) (string, *sql.DB) {
 	return path, db
 }
 
+// AddIMessageTapbackColumns enables reaction events on a synthetic chat.db.
+func AddIMessageTapbackColumns(t *testing.T, db *sql.DB) {
+	t.Helper()
+	_, err := db.ExecContext(t.Context(), `ALTER TABLE message ADD COLUMN associated_message_guid TEXT;
+ ALTER TABLE message ADD COLUMN associated_message_type INTEGER;
+ ALTER TABLE message ADD COLUMN associated_message_emoji TEXT;`)
+	require.NoError(t, err)
+}
+
 // NewIMessageAttachmentChatDB extends NewIMessageChatDB with one direct chat whose
 // two messages share one audio attachment (~/Library/Messages/Attachments/voice.caf).
 func NewIMessageAttachmentChatDB(t *testing.T) (string, *sql.DB) {

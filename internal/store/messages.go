@@ -630,6 +630,16 @@ func sameStoredInstant(stored, derived sql.NullTime) bool {
 func (s *Store) StoredMessagesContext(
 	ctx context.Context, sourceID int64, rawFormat string, sourceMessageIDs []string,
 ) (map[string]StoredMessage, error) {
+	return s.storedMessages(ctx, sourceID, rawFormat, sourceMessageIDs, "")
+}
+
+// TapbackMessagesContext excludes hidden messages and archive-only merge copies.
+func (s *Store) TapbackMessagesContext(ctx context.Context, sourceID int64, rawFormat string, keys []string) (map[string]StoredMessage, error) {
+	return s.storedMessages(ctx, sourceID, rawFormat, keys, " AND "+LiveMessagesWhere("m", false)+`
+ AND NOT EXISTS (SELECT 1 FROM source_merge_archive_only_messages am WHERE am.message_id = m.id)`)
+}
+
+func (s *Store) storedMessages(ctx context.Context, sourceID int64, rawFormat string, sourceMessageIDs []string, filter string) (map[string]StoredMessage, error) {
 	result := make(map[string]StoredMessage, len(sourceMessageIDs))
 	err := queryInChunksContext(ctx, s.db, sourceMessageIDs, []any{rawFormat, sourceID}, `
 		SELECT m.source_message_id, m.id, m.conversation_id, m.sender_id,
@@ -639,7 +649,7 @@ func (s *Store) StoredMessagesContext(
 		       m.deleted_from_source_at, r.raw_data, r.compression
 		FROM messages m
 		LEFT JOIN message_raw r ON r.message_id = m.id AND r.raw_format = ?
-		WHERE m.source_id = ? AND m.source_message_id IN (%s)`,
+		WHERE m.source_id = ? AND m.source_message_id IN (%s)`+filter,
 		func(rows *loggedRows) error {
 			var sourceMessageID string
 			var stored StoredMessage
