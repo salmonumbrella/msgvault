@@ -1256,6 +1256,6 @@ func TestStandalonePersonRejectsTrunkZero(t *testing.T) {
 		Phones: []store.PersonCreateContact{{Value: "020 7946 0958"}},
 	})
 	require.ErrorIs(t, err, store.ErrPersonCreateInvalid)
-	assert.ErrorIs(t, err, store.ErrNormalizationRejected)
-	assert.ErrorContains(t, err, "+ and the country code")
+	require.ErrorIs(t, err, store.ErrNormalizationRejected)
+	require.ErrorContains(t, err, "+ and the country code")
 }
