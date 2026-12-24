@@ -198,38 +198,44 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 			args = append(args, partArgs...)
 		}
 
-		// Apply time cursors only after choosing a representative. Either copy
-		// can be the requested anchor, including one that lost the ranking.
 		const copyPartition = "copy_key, occurred_at, sender_id, subject, CASE WHEN copy_key IS NULL THEN message_id END"
+		// Size conversations over the full window on both sides of Around.
+		// Copies share a timestamp, so discard whole groups outside the time
+		// bounds before ranking. Break ties by ID only after choosing a copy.
+		var bounds []string
+		var tieArgs []any
 		cursor := []string{"copy_rank = 1", "has_anchor = 0"}
 		args = append(args, q.OccurredAfterID, q.OccurredBeforeID)
 		if q.OccurredAfter != nil {
 			after := q.OccurredAfter.UTC()
-			switch {
-			case q.OccurredAfterID > 0:
-				cursor = append(cursor, "(ae.occurred_at > ? OR (ae.occurred_at = ? AND ae.message_id > ?))")
-				args = append(args, after, after, q.OccurredAfterID)
-			case q.OccurredAfterOrEqual:
-				cursor = append(cursor, "ae.occurred_at >= ?")
-				args = append(args, after)
-			default:
-				cursor = append(cursor, "ae.occurred_at > ?")
-				args = append(args, after)
+			if q.OccurredAfterID > 0 || q.OccurredAfterOrEqual {
+				bounds = append(bounds, "occurred_at >= ?")
+			} else {
+				bounds = append(bounds, "occurred_at > ?")
+			}
+			args = append(args, after)
+			if q.OccurredAfterID > 0 {
+				cursor = append(cursor, "(occurred_at > ? OR message_id > ?)")
+				tieArgs = append(tieArgs, after, q.OccurredAfterID)
 			}
 		}
 		if q.OccurredBefore != nil {
 			before := q.OccurredBefore.UTC()
-			switch {
-			case q.OccurredBeforeID > 0:
-				cursor = append(cursor, "(ae.occurred_at < ? OR (ae.occurred_at = ? AND ae.message_id < ?))")
-				args = append(args, before, before, q.OccurredBeforeID)
-			case q.OccurredBeforeOrEqual:
-				cursor = append(cursor, "ae.occurred_at <= ?")
-				args = append(args, before)
-			default:
-				cursor = append(cursor, "ae.occurred_at < ?")
-				args = append(args, before)
+			if q.OccurredBeforeID > 0 || q.OccurredBeforeOrEqual {
+				bounds = append(bounds, "occurred_at <= ?")
+			} else {
+				bounds = append(bounds, "occurred_at < ?")
 			}
+			args = append(args, before)
+			if q.OccurredBeforeID > 0 {
+				cursor = append(cursor, "(occurred_at < ? OR message_id < ?)")
+				tieArgs = append(tieArgs, before, q.OccurredBeforeID)
+			}
+		}
+		args = append(args, tieArgs...)
+		timeFilter := ""
+		if len(bounds) > 0 {
+			timeFilter = " WHERE " + strings.Join(bounds, " AND ")
 		}
 		order := "ASC"
 		if q.Descending {
@@ -267,12 +273,12 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 					FROM eligible
 				) numbered
 			), ranked AS (
-				SELECT sized.*,
+				SELECT source_id, conv_key, conv_id, local_date, channel, occurred_at, message_id,
 				       COUNT(*) OVER copies AS copy_count,
 				       MAX(CASE WHEN message_id IN (?, ?) THEN 1 ELSE 0 END) OVER copies AS has_anchor,
 				       ` + timelineDirectionPriority + ` OVER copies AS priority,
 				       ROW_NUMBER() OVER (copies ORDER BY burst_size DESC, source_id, conv_key, message_id) AS copy_rank
-				FROM sized
+				FROM sized` + timeFilter + `
 				WINDOW copies AS (PARTITION BY ` + copyPartition + `)
 			), filtered AS (
 				SELECT ae.*, ROW_NUMBER() OVER (
