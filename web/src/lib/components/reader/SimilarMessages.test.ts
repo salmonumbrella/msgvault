@@ -63,6 +63,15 @@ describe('SimilarMessages', () => {
     expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 
+  it('shows no date on a row whose date is unknown', async () => {
+    const { client } = serve(() => Response.json({ messages: [summary(4, { sent_at: '0001-01-01T00:00:00Z' })] }));
+    render(SimilarMessages, { props: { client, messageID: 1 } });
+    await toggle();
+
+    await screen.findByRole('link', { name: 'Message 4' });
+    expect(screen.getByRole('listitem').querySelector('time')).toBeNull();
+  });
+
   it.each([
     { code: 'empty', status: 200, shown: 'No similar messages in other conversations.' },
     { code: 'vector_not_enabled', status: 503, detail: 'not configured', shown: 'Search by meaning is off.' },

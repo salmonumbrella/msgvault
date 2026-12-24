@@ -83,7 +83,8 @@
           <li class="row">
             <a class="subject" href={`/messages/${message.id}`}>{message.subject || message.snippet || '(no subject)'}</a>
             <span class="sender">{message.from_name || message.from}</span>
-            <time datetime={message.sent_at} data-mono>{formatShortDate(message.sent_at)}</time>
+            <!-- The API sends an unknown date as year one. -->
+            {#if !message.sent_at.startsWith('0001-01-01')}<time datetime={message.sent_at} data-mono>{formatShortDate(message.sent_at)}</time>{/if}
           </li>
         {/each}
       </ul>
