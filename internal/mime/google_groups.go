@@ -61,11 +61,15 @@ func ParseGmailLabels(raw []byte) []string {
 
 // WithoutGmailLabels removes only Takeout label fields, preserving even
 // malformed header lines and the original line endings for byte comparison.
+// Follow tokenizeHeaders for the header boundary and size limit so we never
+// skip a label the importer cannot read.
 func WithoutGmailLabels(raw []byte) []byte {
 	var out []byte
 	dropping := false
+	end := 0
 	for line := range bytes.Lines(raw) {
-		if len(bytes.TrimSpace(line)) == 0 {
+		end += len(line)
+		if end > maxRecoveryHeaderBytes || len(bytes.TrimSpace(line)) == 0 {
 			return append(out, raw...)
 		}
 		if line[0] != ' ' && line[0] != '\t' {

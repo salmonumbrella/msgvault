@@ -464,7 +464,7 @@ func ImportMbox(
 				}
 				_, exists := existingAny[p.SourceMsg]
 				_, repair := savingHere[p.RawHash]
-				if p.Archived != nil || exists || repair || mime.DeletedInThunderbird(p.Msg.Raw) {
+				if exists || repair || mime.DeletedInThunderbird(p.Msg.Raw) {
 					continue
 				}
 				labels, err := resolveLabels(i)
@@ -806,7 +806,7 @@ func ImportMbox(
 				return summary, runErr
 			}
 			storedKey, archived, err = takeoutCopyKey(ctx, st, src.ID, messageID, msg.Raw)
-			if storedKey != "" {
+			if _, failed := savingHere[rawHash]; storedKey != "" && !failed {
 				sum = sha256.Sum256(archived)
 				rawHash = hex.EncodeToString(sum[:])
 			}
@@ -989,9 +989,6 @@ func mboxMessageIngester(images *remoteimage.Fetcher, groupFallback string, rule
 }
 
 func takeoutCopyKey(ctx context.Context, st *store.Store, sourceID int64, messageID string, raw []byte) (string, []byte, error) {
-	if messageID == "" || strings.ContainsRune(messageID, 0) {
-		return "", nil, nil
-	}
 	copies, err := st.MboxCopiesByMessageID(ctx, sourceID, messageID)
 	if err != nil || len(copies) == 0 {
 		return "", nil, err

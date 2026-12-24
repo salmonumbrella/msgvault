@@ -1570,6 +1570,34 @@ func TestImportMbox_TakeoutLabels(t *testing.T) {
 		assert.Zero(t, summary.MessagesAdded)
 		count(t, st, 1)
 	})
+	t.Run("labels beyond the header limit", func(t *testing.T) {
+		st, dir := openTestStore(t)
+		path := filepath.Join(dir, "mail.mbox")
+		data := strings.Replace(receipt, "X-Gmail-Labels:", padding+"X-Gmail-Labels:", 1)
+		run(t, st, path, data, opts)
+		run(t, st, path, strings.Replace(data, "Inbox", "Expenses", 1), opts)
+		count(t, st, 2)
+	})
+	t.Run("retry after a label variant was saved", func(t *testing.T) {
+		st, dir := openTestStore(t)
+		path := filepath.Join(dir, "mail.mbox")
+		require.NoError(t, os.WriteFile(path, []byte(folded), 0600))
+		blocked := opts
+		blocked.IngestFunc = func(context.Context, *store.Store, int64, string, string, []int64, string, string, *mbox.Message, *slog.Logger) error {
+			return errors.New("disk full")
+		}
+		summary, err := ImportMbox(t.Context(), st, path, blocked)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, summary.Errors)
+		run(t, st, filepath.Join(dir, "another.mbox"), receipt, opts)
+		raw := original(t, st, 1)
+		run(t, st, path, folded, opts)
+		failures, err := st.SummarizeUnresolved(t.Context(), summary.SourceID)
+		require.NoError(t, err)
+		assert.Empty(t, failures.Groups)
+		assert.Equal(t, raw, original(t, st, 1))
+		hit(t, st, "Westbridge label:Expenses")
+	})
 	t.Run("same ID with other content", func(t *testing.T) {
 		st, dir := openTestStore(t)
 		path := filepath.Join(dir, "mail.mbox")
