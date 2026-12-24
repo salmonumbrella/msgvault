@@ -56,6 +56,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/mooijtech/go-pst/v6 v6.0.2
 	github.com/netresearch/go-cron v0.18.0
+	github.com/nlink-jp/mailparse v0.3.1
 	github.com/rivo/uniseg v0.4.7
 	github.com/rotisserie/eris v0.5.4
 	github.com/shirou/gopsutil/v4 v4.26.11

@@ -28,8 +28,9 @@ const (
 )
 
 // DecoderVersion invalidates saved inconclusive attachment repair outcomes.
-// Bump it on any msgvault parser change or enmime upgrade; older builds ignore higher versions.
-const DecoderVersion = 3
+// Bump it when changing the parser or upgrading enmime or mailparse.
+// Older builds ignore higher versions.
+const DecoderVersion = 4
 
 var envelopeParser = enmime.NewParser(
 	enmime.DisableTextConversion(true),

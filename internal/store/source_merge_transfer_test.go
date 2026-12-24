@@ -10,8 +10,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
+	testemail "go.kenn.io/msgvault/internal/testutil/email"
 )
 
 func mergeFixtureMessage(t *testing.T, st *store.Store, sourceID int64, chat, providerID, body string, minute int) (int64, int64) {
@@ -1199,4 +1201,47 @@ func TestMergeSourcesTransfersAcrossBatchBoundaries(t *testing.T) {
  WHERE m.source_id = ? AND m.deleted_at IS NULL AND EXISTS (
  SELECT 1 FROM source_merge_archive_only_messages a WHERE a.message_id = m.id AND a.original_source_message_id LIKE 'message-%')`), into.ID).Scan(&count))
 	assert.Equal(205, count)
+}
+
+func TestMergeSourcesWinmailDat(t *testing.T) {
+	raw := testemail.NewMessage().Body("body").WithAttachment("winmail.dat", "application/ms-tnef", testemail.WinmailPDF()).Bytes()
+	for _, expanded := range []string{"history", "live"} {
+		t.Run(expanded, func(t *testing.T) {
+			require := require.New(t)
+			st := testutil.NewTestStore(t)
+			from, err := st.GetOrCreateSource("gmail", "history@example.test")
+			require.NoError(err)
+			into, err := st.GetOrCreateSource("gmail", "live@example.test")
+			require.NoError(err)
+			add := func(src int64, name string) int64 {
+				id := emailMergeFixtureMessage(t, st, src, name, []string{"a@example.test"}, true)
+				require.NoError(st.UpsertMessageRaw(id, raw))
+				parsed, err := mime.Parse(raw)
+				require.NoError(err)
+				if name == expanded {
+					parsed.AddWinmailFiles()
+				}
+				for _, part := range parsed.Attachments {
+					hash := part.ContentHash
+					require.NoError(st.UpsertAttachmentRecord(t.Context(), id, store.AttachmentWrite{
+						Filename: part.Filename, MIMEType: part.ContentType, Size: int64(part.Size),
+						ContentHash: hash, StoragePath: hash[:2] + "/" + hash, SourcePartKey: part.PartKey,
+					}))
+				}
+				return id
+			}
+			survivor := add(into.ID, "live")
+			add(from.ID, "history")
+			res, err := st.MergeSourcesContext(t.Context(), store.MergeSourcesRequest{FromSourceID: from.ID, IntoSourceID: into.ID})
+			require.NoError(err)
+			assert.Equal(t, int64(1), res.DuplicatesHidden)
+			msg, err := st.GetMessageContext(t.Context(), survivor)
+			require.NoError(err)
+			var names []string
+			for _, a := range msg.Attachments {
+				names = append(names, a.Filename)
+			}
+			assert.ElementsMatch(t, []string{"winmail.dat", "budget.pdf"}, names)
+		})
+	}
 }

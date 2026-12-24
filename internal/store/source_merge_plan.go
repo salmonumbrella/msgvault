@@ -69,6 +69,7 @@ func mergeMessageFingerprint(ctx context.Context, tx *loggedTx, m mergeMessage) 
 	rows, err := tx.QueryContext(ctx, `SELECT COALESCE(a.content_hash, ''), COALESCE(a.attachment_role, ''), COALESCE(a.content_id, '')
 		FROM attachments a
 		WHERE a.message_id = ?
+		  AND COALESCE(a.source_part_key, '') NOT LIKE 'tnef:%'
 		  AND NOT EXISTS (SELECT 1 FROM source_merge_preserved_attachments spa WHERE spa.attachment_id = a.id)
 		ORDER BY a.content_hash, a.attachment_role, a.content_id`, m.id)
 	if err != nil {

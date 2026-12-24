@@ -390,6 +390,7 @@ func (s *Store) loadGmailAuditEvidenceTx(
 		SELECT content_hash, source_part_key
 		FROM attachments
 		WHERE message_id = ? AND source_attachment_id IS NULL
+		  AND COALESCE(source_part_key, '') NOT LIKE 'tnef:%'
 		  AND NOT EXISTS (
 			SELECT 1 FROM source_merge_preserved_attachments marker
 			WHERE marker.attachment_id = attachments.id

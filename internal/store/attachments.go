@@ -58,9 +58,11 @@ func (s *Store) MessageIMessageAttachmentsContext(ctx context.Context, messageID
 }
 
 // MessageMIMEAttachmentsContext returns a message's MIME attachment rows in
-// row order, including pending and skipped occurrences.
+// row order, including pending and skipped occurrences. Files inside a
+// TNEF wrapper have their own rows but are not separate MIME parts.
 func (s *Store) MessageMIMEAttachmentsContext(ctx context.Context, messageID int64) ([]AttachmentRef, error) {
 	return s.messageAttachmentsWhere(ctx, messageID, `source_attachment_id IS NULL
+		AND COALESCE(source_part_key, '') NOT LIKE 'tnef:%'
 		AND NOT EXISTS (
 			SELECT 1 FROM source_merge_preserved_attachments spa
 			WHERE spa.attachment_id = attachments.id

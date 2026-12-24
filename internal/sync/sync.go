@@ -2089,6 +2089,7 @@ func (s *Syncer) prepareMessage(
 	}
 
 	originalMessageID := parsed.MessageID
+	parsed.AddWinmailFiles()
 	parsed.OmitNULIdentities()
 
 	// For IMAP sources, the API provides no real thread info —

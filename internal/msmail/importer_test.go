@@ -3,6 +3,7 @@ package msmail
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"go.kenn.io/msgvault/internal/msgraph"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/testutil/email"
 )
 
 // fakeGraph is a Graph mail server that applies what it is given. It holds
@@ -1586,5 +1588,19 @@ func TestImportMoveOnFirstDelta(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, map[string]string{"pickup": "Archive"}, state(t, st))
 		})
+	}
+}
+
+func TestImportRefreshWinmailDat(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	f := newFakeGraph(t)
+	f.attachDir = t.TempDir()
+	f.withAttachment["m1"] = true
+	f.attachmentBody["m1"] = base64.StdEncoding.EncodeToString(email.WinmailPDF())
+	for range 2 {
+		f.put("m1", "inbox")
+		_, err := f.sync(t, st)
+		require.NoError(t, err)
+		assert.Equal(t, [2]int{2, 2}, attachments(t, st))
 	}
 }
