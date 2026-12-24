@@ -122,7 +122,12 @@ func (s *Service) reconcilePersonPublication(ctx context.Context, personID int64
 	if pendingOnly && publication.PendingOperation == "" {
 		return false, nil
 	}
-	return true, s.mutateUnlocked(ctx, Mutation{PersonID: personID, Desired: publication.Desired})
+	err = s.mutateUnlocked(ctx, Mutation{PersonID: personID, Desired: publication.Desired}, pendingOnly)
+	if errors.Is(err, errRetryPublication) {
+		// Leave the current edit for reconciliation after the pull.
+		return false, nil
+	}
+	return true, err
 }
 
 func (s *Service) mutate(ctx context.Context, mutation Mutation) error {
@@ -134,10 +139,12 @@ func (s *Service) mutate(ctx context.Context, mutation Mutation) error {
 		return err
 	}
 	defer release()
-	return s.mutateUnlocked(ctx, mutation)
+	return s.mutateUnlocked(ctx, mutation, false)
 }
 
-func (s *Service) mutateUnlocked(ctx context.Context, mutation Mutation) error {
+var errRetryPublication = errors.New("CardDAV publication ready to retry")
+
+func (s *Service) mutateUnlocked(ctx context.Context, mutation Mutation, pendingOnly bool) error {
 	if s == nil || s.store == nil || s.remote == nil || mutation.PersonID <= 0 {
 		return errors.New("CardDAV service is not configured")
 	}
@@ -166,14 +173,19 @@ func (s *Service) mutateUnlocked(ctx context.Context, mutation Mutation) error {
 		} else if !errors.Is(conflictErr, store.ErrCardDAVConflictNotFound) {
 			return conflictErr
 		}
-		if existing.Desired != mutation.Desired {
+		if existing.Desired != mutation.Desired && existing.PendingOperation != store.CardDAVMutationUpdate {
 			if !mutation.Desired && existing.PendingOperation == store.CardDAVMutationCreate {
 				return s.cancelPendingCreateUnlocked(operationCtx, existing, mutation.ExpectedAddressBookID)
 			}
 			return store.ErrCardDAVPublicationPending
 		}
 		existing.RecoveryOnly, existing.ExpectedAddressBookID = true, mutation.ExpectedAddressBookID
-		return s.executeMutation(operationCtx, existing)
+		err := s.executeMutation(operationCtx, existing)
+		retry := errors.Is(err, errRetryPublication) && !pendingOnly
+		unpublish := err == nil && existing.Desired != mutation.Desired
+		if !retry && !unpublish {
+			return err
+		}
 	} else if publicationErr != nil && !errors.Is(publicationErr, store.ErrCardDAVPublicationNotFound) {
 		return publicationErr
 	}
@@ -432,17 +444,7 @@ func (s *Service) executeMutation(ctx context.Context, pending *store.CardDAVPub
 		if pending.PendingOperation == store.CardDAVMutationCreate {
 			return s.recoverCreate(ctx, pending)
 		}
-		remote, tombstone, err := s.fetchCanonical(ctx, pending.Href)
-		if err != nil {
-			return err
-		}
-		err = s.commitCardDAVCanonicalMutation(ctx, store.CardDAVCanonicalMutation{
-			Publication: *pending, Remote: remote, Tombstone: tombstone,
-		})
-		if errors.Is(err, store.ErrCardDAVPublicationMismatch) {
-			return s.captureCardDAVMutationConflict(ctx, pending, remote, tombstone, true)
-		}
-		return err
+		return s.commitCanonical(ctx, pending)
 	}
 	if pending.PendingOperation == store.CardDAVMutationUpdate || pending.PendingOperation == store.CardDAVMutationDelete {
 		resource, err := s.store.GetCardDAVResourceContext(ctx, pending.AddressBookID, pending.Href)
@@ -524,7 +526,7 @@ func (s *Service) executeMutation(ctx context.Context, pending *store.CardDAVPub
 			return err
 		}
 		// Transport ambiguity and conditional failures retain the exact
-		// intent. Mapped recovery never replays this request.
+		// intent until recovery checks the server card.
 		return err
 	}
 	return s.commitCanonical(ctx, pending)
@@ -611,13 +613,21 @@ func (s *Service) commitCanonical(ctx context.Context, pending *store.CardDAVPub
 	err = s.commitCardDAVCanonicalMutation(ctx, store.CardDAVCanonicalMutation{
 		Publication: *pending, Remote: remote, Tombstone: tombstone,
 	})
-	if errors.Is(err, store.ErrCardDAVPublicationMismatch) {
-		if pending.PendingOperation == store.CardDAVMutationCreate && !tombstone {
-			return s.captureCardDAVCreateConflict(ctx, pending, remote)
-		}
-		return s.captureCardDAVMutationConflict(ctx, pending, remote, tombstone, true)
+	if !errors.Is(err, store.ErrCardDAVPublicationMismatch) {
+		return err
 	}
-	return err
+	if pending.PendingOperation == store.CardDAVMutationCreate && !tombstone {
+		return s.captureCardDAVCreateConflict(ctx, pending, remote)
+	}
+	if pending.RecoveryOnly && pending.ResolutionConflictID == 0 && pending.PendingOperation == store.CardDAVMutationUpdate &&
+		!tombstone && remote.RemoteETag == pending.RemoteETag {
+		// Clear the failed edit before a pull can record a new conflict.
+		if err := s.store.RollbackCardDAVPublicationThrottleContext(ctx, pending, time.Time{}); err != nil {
+			return err
+		}
+		return errRetryPublication
+	}
+	return s.captureCardDAVMutationConflict(ctx, pending, remote, tombstone, true)
 }
 
 func (s *Service) captureCardDAVCreateConflict(

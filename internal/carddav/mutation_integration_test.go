@@ -33,6 +33,7 @@ type mutationFixture struct {
 	deleteMissingStatus int
 	deleteTimeout       bool
 	throttleDeletes     int
+	dropPut             bool
 	putStatus           int
 	putRetryAfter       string
 	deleteStatus        int
@@ -71,6 +72,9 @@ func (f *mutationFixture) handler(t *testing.T) http.HandlerFunc {
 			} else {
 				assert.Equal(t, f.etag, r.Header.Get("If-Match"))
 				assert.Empty(t, r.Header.Get("If-None-Match"))
+			}
+			if f.dropPut {
+				panic(http.ErrAbortHandler)
 			}
 			if f.putStatus != 0 {
 				if f.putRetryAfter != "" {
@@ -1436,4 +1440,24 @@ func TestPublishUneditedImportKeepsPhoneLines(t *testing.T) {
 			assert.ElementsMatch(t, append(tc.phones, tc.want...), got)
 		})
 	}
+}
+
+func TestPublishAfterDroppedUpdate(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fixture := &mutationFixture{}
+	service, st, id, _ := seededMutationService(t, fixture)
+	require.NoError(t, service.PublishPerson(ctx, id))
+	addProjectedEmail(t, st, id)
+	fixture.dropPut = true
+	require.Error(t, service.PublishPerson(ctx, id))
+	fixture.dropPut = false
+	_, err := st.AddPersonContactPointContext(ctx, id, store.PersonContactPointInput{
+		AddressKind: store.ContactAddressEmail, OriginalValue: "later@example.test",
+		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+	})
+	require.NoError(t, err)
+	require.NoError(t, service.PublishPerson(ctx, id))
+	assert.Contains(t, string(fixture.body), "alice.updated@example.test")
+	assert.Contains(t, string(fixture.body), "later@example.test")
 }

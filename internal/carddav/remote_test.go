@@ -24,10 +24,12 @@ type memoryRemote struct {
 	etags   map[string]string
 	version int
 	puts    int
-	// writeErr, when set, fails every write before it is sent.
-	writeErr error
+	// writeHref limits the injected write failure to one card.
+	writeHref string
+	writeErr  error
 	// failed counts the writes that writeErr failed.
-	failed int
+	failed     int
+	beforePull func()
 }
 
 func newMemoryRemote() *memoryRemote {
@@ -45,6 +47,9 @@ func (m *memoryRemote) Discover(context.Context, string) (Discovery, error) { re
 func (m *memoryRemote) Pull(
 	_ context.Context, _ store.CardDAVAddressBook, _ string, _ *Budget,
 ) (store.CardDAVSyncPlan, error) {
+	if m.beforePull != nil {
+		m.beforePull()
+	}
 	plan := store.CardDAVSyncPlan{ReplaceAll: true, NextSyncToken: strconv.Itoa(m.version)}
 	for href, body := range m.cards {
 		resource, err := parseRemoteResource(href, m.etags[href], body)
@@ -66,7 +71,7 @@ func (m *memoryRemote) Get(_ context.Context, href string) (store.CardDAVRemoteR
 }
 
 func (m *memoryRemote) Put(_ context.Context, href string, body []byte, etag string, create bool) error {
-	if m.writeErr != nil {
+	if m.writeErr != nil && (m.writeHref == "" || href == m.writeHref) {
 		m.failed++
 		return m.writeErr
 	}
@@ -97,20 +102,24 @@ func (m *memoryRemote) CreateHref(collectionURL, uid string) (string, error) {
 
 func (m *memoryRemote) Limits() (time.Duration, int64) { return time.Minute, defaultOperationBytes }
 
-func TestServiceSyncsAndPublishesThroughAnyRemote(t *testing.T) {
-	t.Parallel()
-	assert := assert.New(t)
-	require := require.New(t)
-
+func newMemoryBook(t *testing.T) (*store.Store, store.CardDAVAddressBook, *memoryRemote) {
+	t.Helper()
 	st := testutil.NewTestStore(t)
 	allowed := true
 	_, books, err := st.ReplaceCardDAVDiscoveryContext(t.Context(), store.CardDAVDiscoveryInput{
 		BaseURL: "https://memory.test", Username: "alice", PrincipalURL: "https://memory.test/principal/", HomeURL: "https://memory.test/books/",
 		Books: []store.CardDAVDiscoveredBook{{CanonicalURL: "https://memory.test/books/personal/", DisplayName: "Personal", CanCreate: &allowed}},
 	})
-	require.NoError(err)
-	book := books[0]
-	remote := newMemoryRemote()
+	require.NoError(t, err)
+	return st, books[0], newMemoryRemote()
+}
+
+func TestServiceSyncsAndPublishesThroughAnyRemote(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+
+	st, book, remote := newMemoryBook(t)
 	remote.set(book.CanonicalURL+"bob", []byte("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:bob\r\nFN:Bob Remote\r\nEMAIL:bob@example.test\r\nEND:VCARD\r\n"))
 	service := NewRemoteService(st, remote)
 
@@ -243,4 +252,106 @@ func TestTokenFailureStopsThePublicationSweep(t *testing.T) {
 	_, err = service.Sync(t.Context(), SyncOptions{})
 	require.ErrorIs(err, ErrMicrosoftTokenUnavailable)
 	require.Equal(1, remote.failed)
+}
+
+func publishMemoryPerson(t *testing.T, service *Service, uid string) int64 {
+	t.Helper()
+	var id int64
+	st := service.store
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind(`INSERT INTO persons (vcard_uid, display_name)
+		VALUES (?, ?) RETURNING id`), uid, uid).Scan(&id))
+	require.NoError(t, service.PublishPerson(t.Context(), id))
+	return id
+}
+
+func TestKeepLocalAfterFailedUpdateAndEditDuringPull(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st, book, remote := newMemoryBook(t)
+	service := NewRemoteService(st, remote)
+	id := publishMemoryPerson(t, service, "alice")
+	_, err := service.Sync(ctx, SyncOptions{})
+	require.NoError(t, err)
+	remote.writeErr = &StatusError{StatusCode: http.StatusInternalServerError}
+	addProjectedEmail(t, st, id)
+	require.ErrorIs(t, service.PublishPerson(ctx, id), remote.writeErr)
+	remote.writeErr = nil
+	href := book.CanonicalURL + "alice"
+	edited := conflictCardWithEmail("alice", "alice", "elsewhere@example.test")
+	remote.beforePull = func() { remote.set(href, edited) }
+	_, err = service.Sync(ctx, SyncOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, edited, remote.cards[href])
+	conflicts, err := service.ListConflicts(ctx)
+	require.NoError(t, err)
+	require.Len(t, conflicts, 1)
+	require.NoError(t, service.ResolveConflict(ctx, conflicts[0].ID, ResolutionKeepLocal))
+	assert.Contains(t, string(remote.cards[href]), "alice.updated@example.test")
+}
+
+func TestUnpublishAfterRepeatedUpdateFailure(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st, book, remote := newMemoryBook(t)
+	service := NewRemoteService(st, remote)
+	id := publishMemoryPerson(t, service, "alice")
+	addProjectedEmail(t, st, id)
+	remote.writeErr = &StatusError{StatusCode: http.StatusInternalServerError}
+	require.ErrorIs(t, service.PublishPerson(ctx, id), remote.writeErr)
+	_, err := service.Sync(ctx, SyncOptions{})
+	require.ErrorIs(t, err, remote.writeErr)
+	remote.writeErr = nil
+	require.NoError(t, service.UnpublishPerson(ctx, id))
+	assert.NotContains(t, remote.cards, book.CanonicalURL+"alice")
+}
+
+func TestSyncRetriesFailedUpdatesOnUnchangedCards(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	require := require.New(t)
+	st, book, remote := newMemoryBook(t)
+	service := NewRemoteService(st, remote)
+	remote.set(book.CanonicalURL+"carol", conflictCard("carol", "Carol"))
+	for _, uid := range []string{"alice", "bob"} {
+		id := publishMemoryPerson(t, service, uid)
+		addProjectedEmail(t, st, id)
+	}
+	remote.writeErr = &StatusError{StatusCode: http.StatusInternalServerError}
+	_, err := service.Sync(ctx, SyncOptions{})
+	require.ErrorIs(err, remote.writeErr)
+	require.Equal(2, remote.failed)
+
+	remote.writeHref = book.CanonicalURL + "alice"
+	for i, name := range []string{"Carol Updated", "Carol Renamed"} {
+		remote.set(book.CanonicalURL+"carol", conflictCard("carol", name))
+		result, err := service.Sync(ctx, SyncOptions{})
+		require.ErrorIs(err, remote.writeErr)
+		assert.Equal(t, 1, result.Updated)
+		assert.Equal(t, 3+i, remote.failed)
+		assert.Contains(t, string(remote.cards[book.CanonicalURL+"bob"]), "alice.updated@example.test")
+	}
+	remote.writeErr = nil
+	_, err = service.Sync(ctx, SyncOptions{})
+	require.NoError(err)
+	assert.Contains(t, string(remote.cards[book.CanonicalURL+"alice"]), "alice.updated@example.test")
+	conflicts, err := service.ListConflicts(ctx)
+	require.NoError(err)
+	assert.Empty(t, conflicts)
+}
+
+func TestSyncRecordsConflictAfterFailedDeleteOnUnchangedCard(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st, book, remote := newMemoryBook(t)
+	service := NewRemoteService(st, remote)
+	id := publishMemoryPerson(t, service, "alice")
+	remote.writeErr = &StatusError{StatusCode: http.StatusInternalServerError}
+	require.ErrorIs(t, service.UnpublishPerson(ctx, id), remote.writeErr)
+	remote.writeErr = nil
+	_, err := service.Sync(ctx, SyncOptions{})
+	require.NoError(t, err)
+	assert.Contains(t, remote.cards, book.CanonicalURL+"alice")
+	conflicts, err := service.ListConflicts(ctx)
+	require.NoError(t, err)
+	assert.Len(t, conflicts, 1)
 }
