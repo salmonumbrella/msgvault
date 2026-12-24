@@ -30,6 +30,22 @@ func packageFixture(t *testing.T, transcript string) string {
 }
 
 func TestPackageImportSnapshot(t *testing.T) {
+	t.Run("empty Messages", func(t *testing.T) {
+		root := t.TempDir()
+		testutil.WriteFile(t, root, "Account/user.json", []byte(`{"id":"1"}`))
+		require.NoError(t, os.Mkdir(filepath.Join(root, "Messages"), 0o700))
+		summary, err := ImportPackage(t.Context(), testutil.NewTestStore(t), root)
+		require.NoError(t, err)
+		assert.Zero(t, summary.MessagesAdded)
+	})
+
+	t.Run("Account beside another user.json", func(t *testing.T) {
+		root := packageFixture(t, `[]`)
+		testutil.WriteFile(t, root, "Other/user.json", []byte(`{"id":"2"}`))
+		_, err := ImportPackage(t.Context(), testutil.NewTestStore(t), root)
+		require.NoError(t, err)
+	})
+
 	t.Run("translated folders", func(t *testing.T) {
 		root := packageFixture(t, `[{"ID":"300000000000000001","Timestamp":"2024-03-15T18:22:41-07:00","Contents":"hello"}]`)
 		require.NoError(t, os.Rename(filepath.Join(root, "Account"), filepath.Join(root, "Cuenta")))
