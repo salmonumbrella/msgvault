@@ -1650,9 +1650,15 @@ var copyStart = time.Date(2026, 10, 22, 14, 0, 0, 0, time.UTC)
 
 func addCalendarCopy(t *testing.T, f *storetest.Fixture, account, uid, status string, start time.Time, extra string) string {
 	t.Helper()
+	return addCalendarEvent(t, f, account, account, account+"-"+uid, uid, status, start, extra)
+}
+
+// addCalendarEvent lets account archive an event of a calendar it shares.
+func addCalendarEvent(t *testing.T, f *storetest.Fixture, account, calendar, key, uid, status string, start time.Time, extra string) string {
+	t.Helper()
 	cal, err := f.Store.GetOrCreateSource("gcal", account)
 	require.NoError(t, err)
-	key := account + "-" + uid
+	require.NoError(t, f.Store.UpdateSourceSyncConfig(t.Context(), cal.ID, fmt.Sprintf(`{"calendar_id":%q}`, calendar)))
 	raw := fmt.Sprintf(`{"id":%q,"iCalUID":%q,"status":%q,"start":{"dateTime":%q,"timeZone":"UTC"},"end":{"dateTime":%q,"timeZone":"UTC"},"attendees":[{"email":"grace@example.test"}]%s}`, key, uid, status, start.Format(time.RFC3339), start.Add(time.Hour).Format(time.RFC3339), extra)
 	if start.IsZero() {
 		raw = fmt.Sprintf(`{"id":%q,"iCalUID":%q,"status":%q}`, key, uid, status)
@@ -1660,7 +1666,7 @@ func addCalendarCopy(t *testing.T, f *storetest.Fixture, account, uid, status st
 	id, err := f.Store.PersistMessage(&store.MessagePersistData{
 		Message:      &store.Message{SourceID: cal.ID, SourceMessageID: key, MessageType: "calendar_event", SentAt: sql.NullTime{Time: start, Valid: true}, Subject: sql.NullString{String: uid, Valid: true}},
 		Conversation: &store.ConversationPersistData{SourceConversationID: key, ConversationType: "calendar", Title: uid},
-		RawMIME:      []byte(raw), RawFormat: "gcal_json", Metadata: &sql.NullString{String: fmt.Sprintf(`{"calendar_id":%q}`, account), Valid: true},
+		RawMIME:      []byte(raw), RawFormat: "gcal_json", Metadata: &sql.NullString{String: fmt.Sprintf(`{"calendar_id":%q}`, calendar), Valid: true},
 	})
 	require.NoError(t, err)
 	grace := f.EnsureParticipant("grace@example.test", "Grace", "example.test")
@@ -1687,16 +1693,22 @@ func copySources(t *testing.T, f *storetest.Fixture) timeline.Sources {
 	return projectedSources(t, f, copyStart.Add(-time.Hour))
 }
 
-func addLinkedTranscript(t *testing.T, f *storetest.Fixture, ref string) int64 {
+func addTranscript(t *testing.T, f *storetest.Fixture, raw string) int64 {
 	t.Helper()
 	tr, err := f.Store.GetOrCreateSource("granola", "owner@example.test")
 	require.NoError(t, err)
 	id, err := f.Store.PersistMessage(&store.MessagePersistData{
 		Message:      &store.Message{SourceID: tr.ID, SourceMessageID: "notes", MessageType: "meeting_transcript", SentAt: sql.NullTime{Time: copyStart, Valid: true}, Subject: sql.NullString{String: "Notes", Valid: true}},
 		Conversation: &store.ConversationPersistData{SourceConversationID: "notes", ConversationType: "meeting", Title: "Notes"},
-		RawMIME:      []byte(`{"summary_text":"Notes"}`), RawFormat: "granola_json",
+		RawMIME:      []byte(raw), RawFormat: "granola_json",
 	})
 	require.NoError(t, err)
+	return id
+}
+
+func addLinkedTranscript(t *testing.T, f *storetest.Fixture, ref string) int64 {
+	t.Helper()
+	id := addTranscript(t, f, `{"summary_text":"Notes"}`)
 	ev, err := store.ParseMeetingLinkRef(ref)
 	require.NoError(t, err)
 	msg, err := store.ParseMeetingLinkRef(fmt.Sprintf("msg:%d", id))
@@ -1719,6 +1731,30 @@ func TestTimelineMeetingCopiesWithCap(t *testing.T) {
 		assert.Len(t, tl.History, min(n, 20))
 		assert.Equal(t, n > 20, tl.Truncated)
 	}
+}
+
+// Two listed copies that match only through an unlisted one must not leave the
+// meeting that then moves onto the page without its transcript.
+func TestTimelineMeetingCopiesBridged(t *testing.T) {
+	f := storetest.New(t)
+	at := func(h int) time.Time { return copyStart.Add(time.Duration(h) * time.Hour) }
+	oldest := addCalendarCopy(t, f, "work@example.test", "oldest", "confirmed", at(0), "")
+	for i := 1; i <= 18; i++ {
+		addCalendarCopy(t, f, "work@example.test", fmt.Sprintf("s%d", i), "confirmed", at(i), "")
+	}
+	// The cancelled copy shares a UID with one and an event ID with the other.
+	byUID := addCalendarCopy(t, f, "work@example.test", "sync", "confirmed", at(48), "")
+	addCalendarCopy(t, f, "home@example.test", "sync", "cancelled", at(48), "")
+	addCalendarEvent(t, f, "delegate@example.test", "home@example.test", "home@example.test-sync", "reissued", "confirmed", at(48), "")
+	id := addTranscript(t, f, `{"owner":{"email":"work@example.test"},"calendar_event":{"calendar_event_id":"work@example.test-oldest"},"summary_text":"Notes"}`)
+
+	tl, err := timeline.Build(t.Context(), copySources(t, f), timeline.Request{With: "grace@example.test", Scope: timeline.Scope{Owner: true}})
+	require.NoError(t, err)
+	require.Len(t, tl.History, 20)
+	assert.Equal(t, byUID, tl.History[0].Ref)
+	assert.Equal(t, oldest, tl.History[19].Ref)
+	assert.Equal(t, []int64{id}, tl.History[19].Meeting.LinkedTranscriptIDs)
+	assert.False(t, tl.Truncated)
 }
 
 func TestTimelineMeetingCopiesDeletedTranscript(t *testing.T) {

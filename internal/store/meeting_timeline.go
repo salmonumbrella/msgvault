@@ -140,10 +140,6 @@ func (s *Store) ResolveTimelineMeetingsContext(ctx context.Context, occurrences 
 
 func (s *Store) resolveTimelineMeetingsInSnapshot(ctx context.Context, occurrences []CalendarOccurrence, alone int) (map[string]TimelineMeetingGroup, error) {
 	out := make(map[string]TimelineMeetingGroup, len(occurrences))
-	if len(occurrences) == 0 {
-		return out, nil
-	}
-
 	budget := calrecur.RequestReadBudget
 	seeds := make([]meetingDecisionEndpoint, 0, len(occurrences))
 	seedByRef := make(map[string]meetingDecisionEndpoint, len(occurrences))
@@ -183,9 +179,6 @@ func (s *Store) resolveTimelineMeetingsInSnapshot(ctx context.Context, occurrenc
 		}
 		seed, err := s.meetingOccurrenceKey(ctx, endpointFromRef(parsed), &budget)
 		if err != nil {
-			continue
-		}
-		if _, dup := seedByRef[occ.Ref]; dup {
 			continue
 		}
 		seedByRef[occ.Ref] = seed
@@ -232,6 +225,12 @@ func (s *Store) resolveTimelineMeetingsInSnapshot(ctx context.Context, occurrenc
 	}
 	for ref, r := range groups {
 		out[ref] = TimelineMeetingGroup{PreferredRef: preferred[r].Ref, TranscriptIDs: transcripts[root(r)]}
+	}
+	for i, occ := range occurrences {
+		// A folded unflagged copy can let an unresolved candidate reach the page.
+		if meetings != nil && !mayCombine[meetings[i].endpoint] && out[occ.Ref].PreferredRef != occ.Ref {
+			return s.resolveTimelineMeetingsInSnapshot(ctx, occurrences, len(occurrences))
+		}
 	}
 	return out, nil
 }
