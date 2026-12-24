@@ -81,7 +81,7 @@ it over and sets the timeout to 30 seconds.
 
 The brief shortens names by their shape, including names you saved:
 
-- A name that ends in an email address appears as `Address at example.com`.
+- A name that contains an email address appears as `Address at example.com`.
 - Any other name with five or more digits appears as `Phone ending 0001`.
 
 The same rules apply to the name in a `Call from` or `Call to` meeting title,

@@ -52,7 +52,7 @@ msgvault timeline --around msg:42 --before 5 --after 5
 
 | Flag | What it does |
 |---|---|
-| `--brief` | Print the default view in at most 6,144 bytes, for the [start of an agent session](guides/agent-skills.md#start-sessions-with-a-brief). Shortens names that end in an email address or have five or more digits, and in `Call from` or `Call to` titles when the name is one word or doesn't start with a letter. Previews, other titles, and notes appear as written. Cannot be combined with the other flags in this table. |
+| `--brief` | Print the default view in at most 6,144 bytes, for the [start of an agent session](guides/agent-skills.md#start-sessions-with-a-brief). Shortens names that contain an email address or have five or more digits, and in `Call from` or `Call to` titles when the name is one word or doesn't start with a letter. Previews, other titles, and notes appear as written. Cannot be combined with the other flags in this table. |
 | `--date YYYY-MM-DD` | One local date. |
 | `--from`, `--to YYYY-MM-DD` | Inclusive local date range (at most 31 days); pass both together. |
 | `--days N` | Days ending today (1–31; default 2 when no other date bound is set). |
