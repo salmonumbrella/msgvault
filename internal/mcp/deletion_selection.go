@@ -13,7 +13,10 @@ import (
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
 
-const toolExploreDeletionSelection = "explore_deletion_selection"
+const (
+	toolExploreDeletionSelection = "explore_deletion_selection"
+	toolPreviewBulkAction        = "preview_bulk_action"
+)
 
 // Daemon operations behind stage_deletion's selection input. They are
 // capabilities rather than tools: stage_deletion runs both itself.
@@ -46,18 +49,33 @@ func selectionProperty(input *jsonschema.Schema) *jsonschema.Schema {
 	selection.Schema = ""
 	input.Defs, selection.Defs = selection.Defs, nil
 	input.Definitions, selection.Definitions = selection.Definitions, nil
-	selection.Description = "Exact selection built from explore_deletion_selection; cannot be combined with other arguments"
+	selection.Description = "Exact selection built from explore_deletion_selection"
 	return selection
 }
 
-// stageDeletionSelection preflights the selection, shows the owner what the
-// daemon's dry run would stage, and stages it with the same operation token.
+type bulkActionPreview struct {
+	MatchedCount     int64    `json:"matched_count"`
+	WouldStageCount  int64    `json:"would_stage_count"`
+	SkippedCount     int64    `json:"skipped_count"`
+	SkipReason       string   `json:"skip_reason,omitempty"`
+	Account          *string  `json:"account,omitempty"`
+	SampleMessageIDs []string `json:"sample_message_ids"`
+}
+
+func (h *handlers) previewBulkAction(ctx context.Context, req toolRequest) (*toolResult, error) {
+	return h.runDeletionSelection(ctx, req, toolPreviewBulkAction)
+}
+
 func (h *handlers) stageDeletionSelection(ctx context.Context, req toolRequest) (*toolResult, error) {
-	if h.deletionSelections == nil {
-		return toolErrorResult("selection staging is not supported by this daemon"), nil
-	}
 	if len(req.arguments) != 1 {
 		return toolErrorResult("selection cannot be combined with other arguments"), nil
+	}
+	return h.runDeletionSelection(ctx, req, ToolStageDeletion)
+}
+
+func (h *handlers) runDeletionSelection(ctx context.Context, req toolRequest, tool string) (*toolResult, error) {
+	if h.deletionSelections == nil {
+		return toolErrorResult("selection staging is not supported by this daemon"), nil
 	}
 	var selection generated.ExploreSelection
 	data, err := json.Marshal(req.arguments["selection"])
@@ -69,20 +87,30 @@ func (h *handlers) stageDeletionSelection(ctx context.Context, req toolRequest) 
 	}
 	preflight, err := h.deletionSelections.ExecuteOperation(ctx, operationPreflightDeletionSelection, map[string]any{"selection": selection})
 	if err != nil || preflight == nil || preflight.IsError {
-		return operationalToolResponse(ToolStageDeletion, preflight, err)
+		return operationalToolResponse(tool, preflight, err)
 	}
 	grant, ok := preflight.Output.(generated.ExplorePreflightResponse)
 	if !ok {
 		return nil, newInternalError("preflight deletion selection", errors.New("unexpected response"))
 	}
+	if tool == toolPreviewBulkAction && grant.DeletableCount == 0 {
+		// The daemon refuses a dry run without eligible targets.
+		return deletionPreviewResult(grant.Count, generated.StageDeletionResponse{})
+	}
 	args := map[string]any{"selection": selection, "operation_token": grant.OperationToken, "dry_run": true}
 	dryRun, err := h.deletionSelections.ExecuteOperation(ctx, operationStageDeletionSelection, args)
 	if err != nil || dryRun == nil || dryRun.IsError {
-		return operationalToolResponse(ToolStageDeletion, dryRun, err)
+		return operationalToolResponse(tool, dryRun, err)
 	}
 	counts, ok := dryRun.Output.(generated.StageDeletionResponse)
 	if !ok || counts.Account == nil {
 		return nil, newInternalError("dry run deletion selection", errors.New("unexpected response"))
+	}
+	if tool == toolPreviewBulkAction {
+		if !counts.DryRun || counts.MessageCount != grant.DeletableCount {
+			return nil, newInternalError("dry run deletion selection", errors.New("inconsistent preview response"))
+		}
+		return deletionPreviewResult(grant.Count, counts)
 	}
 	if err := req.confirmUserAction(ctx, deletionSelectionDisclosure(selection, counts)); err != nil {
 		return confirmationToolError(err)
@@ -105,6 +133,18 @@ func (h *handlers) stageDeletionSelection(ctx context.Context, req toolRequest) 
 		BatchID: *staged.ID, Status: *staged.Status, MessageCount: int(staged.MessageCount), SkippedCount: skipped,
 		NextStep: deletionNextStep(*staged.ID, skipped, int(staged.MessageCount), ""),
 	})
+}
+
+func deletionPreviewResult(matched int64, counts generated.StageDeletionResponse) (*toolResult, error) {
+	preview := bulkActionPreview{
+		MatchedCount: matched, WouldStageCount: counts.MessageCount,
+		SkippedCount: matched - counts.MessageCount, Account: counts.Account,
+		SampleMessageIDs: counts.SampleGmailIds,
+	}
+	if preview.SkippedCount > 0 {
+		preview.SkipReason = "Ineligible for source deletion"
+	}
+	return jsonResult(preview)
 }
 
 // deletionSelectionDisclosure states what the owner approves: the selection
