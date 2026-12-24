@@ -53,7 +53,7 @@ func ParseCommitmentID(value string) (int64, error) {
 // rules that open a reply loop. Choosing what a sweep reads and listing what it
 // found both call it, so identity links are always the current ones.
 func commitmentParties(m store.CommitmentMessage) (direction string, other store.LoopParticipant, ok bool) {
-	if m.GroupChat {
+	if m.GroupChat || m.Forwarded {
 		return "", store.LoopParticipant{}, false
 	}
 	w := walker{email: m.ConversationType == "email_thread"}
@@ -241,10 +241,7 @@ func (r CommitmentReader) commitmentSource(ctx context.Context, m store.Commitme
 	if err != nil {
 		return peoplesweep.CommitmentSource{}, false, err
 	}
-	authored := body
-	if !reader.chat {
-		authored = preprocess.MaskReplyQuotes(body)
-	}
+	authored := preprocess.MaskReplyQuotes(body)
 	return peoplesweep.CommitmentSource{
 		MessageID: m.ID, FromOwner: direction == OwedBy, SentAt: m.OccurredAt,
 		Body: body, BodySHA256: store.CommitmentBodyHash(body), Authored: authored,

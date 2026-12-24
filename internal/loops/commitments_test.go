@@ -594,3 +594,16 @@ func TestSweepPreservesWhatsAppQuestionAfterDeletion(t *testing.T) {
 	require.Len(t, result.Loops, 1)
 	assert.Equal(t, question, result.Loops[0].Anchor.ID)
 }
+
+func TestSweepSkipsForwardedChats(t *testing.T) {
+	s := newPromiseSweep(t)
+	person := s.track(alex)
+	forward := addChatQuestion(t, s.f, "forward", false, `{"forwarded_from":"Channel"}`)
+	_, reply := persistChatQuestion(t, s.f, "discord", "For context:\n---------- Forwarded message ----------\nI'll call tomorrow.")
+	sent := s.run()
+	assert.NotContains(t, sent, forward)
+	assert.Contains(t, sent, reply)
+	assert.Contains(t, strings.Join(s.model.texts, ""), "For context:")
+	assert.NotContains(t, strings.Join(s.model.texts, ""), "I'll call tomorrow.")
+	assert.Empty(t, s.listed(person))
+}
