@@ -531,8 +531,8 @@ import (
 // 5.139.0 requires message.read for delegated replies and withholds sign-in codes from delegated draft output.
 // 5.140.0 requires calendar.event.read for delegated message and thread reads of calendar events.
 // 5.141.0 reports the agent tokens that an account merge ends.
-// 5.143.0 reports timeline limits and load failures in left_out.
-const APISchemaVersion = "5.143.0"
+// 5.144.0 reports timeline limits and load failures in left_out.
+const APISchemaVersion = "5.144.0"
 
 // OpenAPIDocument builds the API schema from the same Huma route registration
 // used by the daemon. It binds no socket and needs no database.
