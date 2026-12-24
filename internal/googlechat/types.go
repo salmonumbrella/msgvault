@@ -4,7 +4,6 @@ package googlechat
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"regexp"
 	"strings"
 	"time"
 
@@ -74,8 +73,7 @@ func (m *message) bodyText() string {
 		if id == "" {
 			continue
 		}
-		linked := regexp.MustCompile(`(://|\w\.\w)\S*[/=]` + regexp.QuoteMeta(id) + `([^\w-]|$)`)
-		if linked.MatchString(body) {
+		if strings.Contains(body, id) {
 			continue
 		}
 		if body != "" && !strings.HasSuffix(body, "\n") {
