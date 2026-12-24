@@ -1503,19 +1503,13 @@ func TestImportOutgoingFirstDirectChatTitle(t *testing.T) {
 
 func newGroupEventFixture(t *testing.T) *evidenceFixture {
 	t.Helper()
-	path, chat := testutil.NewIMessageAttachmentChatDB(t)
-	st := testutil.NewTestStore(t)
-	src, err := st.GetOrCreateSource("apple_messages", "fixture")
-	require.NoError(t, err)
-	_, err = chat.ExecContext(t.Context(), `
-		DELETE FROM message_attachment_join;
-		DELETE FROM chat_message_join;
-		DELETE FROM chat_handle_join;
-		DELETE FROM message;
-		DELETE FROM chat;
+	f := newChatFixture(t)
+	_, err := f.chat.ExecContext(t.Context(), `
+		CREATE TABLE attachment (filename TEXT);
+		CREATE TABLE message_attachment_join (message_id INTEGER, attachment_id INTEGER);
 		ALTER TABLE message ADD COLUMN item_type INTEGER;`)
 	require.NoError(t, err)
-	return &evidenceFixture{st: st, srcID: src.ID, path: path, chat: chat}
+	return f
 }
 
 func TestImportGroupEvents(t *testing.T) {
@@ -1529,7 +1523,8 @@ func TestImportGroupEvents(t *testing.T) {
 			('first',700000001,1,0,'Hello',NULL),
 			('rename',700000002,1,2,NULL,'New name'),
 			('reply',700000003,2,0,'Hi',NULL),
-			('left',700000004,2,3,'',NULL);
+			('left',700000004,2,3,'',NULL),
+			('orphan',700000005,1,2,NULL,NULL);
 		INSERT INTO chat_message_join VALUES (1,1),(1,2),(1,3),(1,4);`)
 	require.NoError(t, err)
 	c := f.client(t)
@@ -1537,8 +1532,9 @@ func TestImportGroupEvents(t *testing.T) {
 	sum := f.importChat(t, c)
 	assert.Equal(t, 2, sum.MessagesImported)
 	assert.Zero(t, sum.Errors())
-	assert.Equal(t, 2, sum.EventsSkipped)
-	assert.Equal(t, "left", sum.LastGUID)
+	assert.Equal(t, 3, sum.EventsSkipped)
+	assert.Equal(t, "orphan", sum.LastGUID)
+	assert.Equal(t, 1, sum.ConversationsImported)
 	var events int
 	require.NoError(t, f.st.DB().QueryRowContext(t.Context(),
 		`SELECT COUNT(*) FROM messages WHERE source_message_id IN ('2','4')`).Scan(&events))
@@ -1571,16 +1567,17 @@ func TestImportGroupEventsResumed(t *testing.T) {
 	assert.Zero(t, sum.MessagesImported)
 
 	var title string
-	var messages int
+	var messages, participants int
 	var linked bool
 	require.NoError(t, f.st.DB().QueryRowContext(ctx, `
-		SELECT title, (SELECT COUNT(*) FROM messages),
+		SELECT title, participant_count, (SELECT COUNT(*) FROM messages),
 			EXISTS (SELECT 1 FROM conversation_participants cp
 				JOIN participants p ON p.id = cp.participant_id
 				WHERE cp.conversation_id = c.id AND p.email_address = 'added@example.test')
-		FROM conversations c`).Scan(&title, &messages, &linked))
+		FROM conversations c`).Scan(&title, &participants, &messages, &linked))
 	assert.Equal(t, "New name", title)
 	assert.Equal(t, 3, conversationMemberCount(t, importFixtureParts{st: f.st, source: f.srcID}))
+	assert.Equal(t, 2, participants)
 	assert.True(t, linked)
 	assert.Equal(t, 1, messages)
 }
@@ -1604,10 +1601,13 @@ func TestImportGroupEventsWithContent(t *testing.T) {
 	assert.Equal(t, 6, sum.MessagesImported)
 	assert.Zero(t, sum.EventsSkipped)
 
-	_, err = f.chat.ExecContext(t.Context(), "ALTER TABLE message_attachment_join RENAME COLUMN attachment_id TO unreadable")
+	_, err = f.chat.ExecContext(t.Context(), `
+		ALTER TABLE message_attachment_join RENAME COLUMN attachment_id TO unreadable;
+		INSERT INTO message (guid,date,item_type) VALUES ('empty',700000007,2);`)
 	require.NoError(t, err)
 	c = f.client(t)
-	assert.Equal(t, int64(6), c.CountFilteredMessages(t.Context()))
+	assert.Equal(t, int64(7), c.CountFilteredMessages(t.Context()))
 	sum = f.importChat(t, c)
+	assert.Equal(t, 1, sum.MessagesAdded)
 	assert.Zero(t, sum.EventsSkipped)
 }

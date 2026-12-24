@@ -537,6 +537,11 @@ func (c *Client) importMessage(
 	ownerPID int64,
 	summary *ImportSummary,
 ) error {
+	if msg.EmptyEvent && msg.ChatGUID == nil {
+		summary.EventsSkipped++
+		return nil
+	}
+
 	// Determine conversation
 	chatGUID := "no-chat-" + strconv.FormatInt(msg.ROWID, 10)
 	if msg.ChatGUID != nil {
