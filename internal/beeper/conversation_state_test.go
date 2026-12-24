@@ -172,17 +172,18 @@ func TestRefreshConversationStatePartialListing(t *testing.T) {
 				opts.ShouldStop = func() bool { checks++; return checks > 1 }
 			}
 			_, err = imp.RefreshConversationState(ctx, []*store.Source{src}, "", opts)
-			if reason == "empty cursor" {
+			switch reason {
+			case "empty cursor":
 				require.NoError(t, err)
 				var archived bool
 				require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT is_archived FROM provider_conversation_observations obs JOIN conversations c ON c.id=obs.conversation_id WHERE c.source_conversation_id='absent'").Scan(&archived))
 				assert.True(t, archived)
-			} else if reason == "yielded" || reason == "before member GET" {
+			case "yielded", "before member GET":
 				require.ErrorIs(t, err, errBeeperEnumerationStopped)
 				var unread int
 				require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT obs.unread_count FROM provider_conversation_observations obs JOIN conversations c ON c.id=obs.conversation_id WHERE c.source_conversation_id='quiet'").Scan(&unread))
 				assert.Equal(t, 4, unread)
-			} else {
+			default:
 				require.Error(t, err)
 			}
 			ids, err := st.SourceConversationObservationsContext(t.Context(), src.ID)

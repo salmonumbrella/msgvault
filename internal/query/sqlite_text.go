@@ -556,7 +556,7 @@ func buildSQLiteTextFilterConditions(d Dialect, filter TextFilter) (string, []an
 			SELECT 1 FROM message_labels ml_lf
 			JOIN labels lbl_lf ON lbl_lf.id = ml_lf.label_id
 			WHERE ml_lf.message_id = m.id
-			  AND LOWER(lbl_lf.name) = LOWER(?)
+			  AND `+exactLabelCondition(d, "lbl_lf.name")+`
 		)`)
 		args = append(args, filter.Label)
 	}
@@ -635,7 +635,7 @@ func eligibleTextContactExpr(alias string) string {
 
 // textAggSQLiteDimension returns the dimension definition for a text aggregate view.
 func textAggSQLiteDimension(
-	view TextViewType, granularity TimeGranularity,
+	d Dialect, view TextViewType, granularity TimeGranularity,
 ) (aggDimension, error) {
 	switch view {
 	case TextViewContacts:
@@ -667,12 +667,7 @@ func textAggSQLiteDimension(
 			whereExpr: "s_agg.source_type IS NOT NULL",
 		}, nil
 	case TextViewLabels:
-		return aggDimension{
-			keyExpr: "lbl_agg.name",
-			joins: `JOIN message_labels ml_agg ON ml_agg.message_id = m.id
-				JOIN labels lbl_agg ON lbl_agg.id = ml_agg.label_id`,
-			whereExpr: "lbl_agg.name IS NOT NULL",
-		}, nil
+		return aggDimensionForView(d, ViewLabels, granularity)
 	case TextViewTime:
 		var timeExprStr string
 		switch granularity {
@@ -701,7 +696,7 @@ func (e *SQLiteEngine) TextAggregate(
 	viewType TextViewType,
 	opts TextAggregateOptions,
 ) ([]AggregateRow, error) {
-	dim, err := textAggSQLiteDimension(viewType, opts.EffectiveTimeGranularity())
+	dim, err := textAggSQLiteDimension(e.dialect, viewType, opts.EffectiveTimeGranularity())
 	if err != nil {
 		return nil, err
 	}
@@ -943,7 +938,7 @@ func (e *SQLiteEngine) GetTextStats(
 	}
 
 	labelQuery := fmt.Sprintf(`
-		SELECT COUNT(DISTINCT lbl.name)
+		SELECT COUNT(DISTINCT `+e.dialect.UnicodeLowerExpression("lbl.name")+`)
 		FROM messages m
 		JOIN message_labels ml ON ml.message_id = m.id
 		JOIN labels lbl ON lbl.id = ml.label_id
