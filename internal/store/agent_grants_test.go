@@ -46,6 +46,13 @@ func TestAgentGrantStorage(t *testing.T) {
 	rows, err = st.ListAgentGrants(ctx)
 	require.ErrorContains(t, err, "fixed")
 	assert.Empty(t, rows)
+	if !st.IsPostgreSQL() {
+		_, err = st.DB().ExecContext(ctx, `UPDATE agent_grants SET permissions='["message.read"]', expires_at='invalid' WHERE id='fixed'`)
+		require.NoError(t, err)
+		rows, err = st.ListAgentGrants(ctx)
+		require.ErrorContains(t, err, "fixed")
+		assert.Empty(t, rows)
+	}
 	require.NoError(t, st.DeleteAgentGrant(ctx, "fixed"))
 
 	reg := agentgrant.NewRegistry()

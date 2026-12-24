@@ -885,6 +885,9 @@ func TestAgentTokenPersistence(t *testing.T) {
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &issued))
 		return issued
 	}
+	invalid := request(http.MethodPost, "", reader+`,"persist":null}`, http.StatusBadRequest)
+	assert.Contains(t, invalid.Body.String(), "persist must be a boolean")
+
 	temp := issue("")
 	saved := issue(`,"persist":true`)
 	assert.True(t, saved.Persisted)

@@ -199,6 +199,10 @@ func decodeAgentTokenIssueRequest(w http.ResponseWriter, r *http.Request, req *a
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON request body")
 		return false
 	}
+	if string(fields["persist"]) == "null" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "persist must be a boolean")
+		return false
+	}
 	if string(fields["incoming_senders"]) == "null" {
 		writeError(w, http.StatusBadRequest, "invalid_request", "incoming_senders must be an object")
 		return false

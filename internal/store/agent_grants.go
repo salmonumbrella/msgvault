@@ -55,6 +55,9 @@ func scanAgentGrant(rows scanner) (agentgrant.Record, error) {
 	if err := rows.Scan(&row.ID, &row.Label, &digest, &permissions, &sources, &row.CreatedAt, &expiry); err != nil {
 		return row, fmt.Errorf("scan agent grant %q: %w", row.ID, err)
 	}
+	if expiry.Valid && expiry.Time.IsZero() {
+		return row, fmt.Errorf("invalid expiry for grant %q", row.ID)
+	}
 	if len(digest) != hex.EncodedLen(len(row.Digest)) {
 		return row, fmt.Errorf("invalid digest for grant %q", row.ID)
 	}
