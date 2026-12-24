@@ -25,15 +25,19 @@ import (
 
 func emailPushFixture(t *testing.T) (*store.Store, *config.Config, *store.Source) {
 	t.Helper()
-	requirements := require.New(t)
-	st := testutil.NewTestStore(t)
-	src, err := st.GetOrCreateSource(sourceTypeIMAP, "imap://owner@example.test")
-	requirements.NoError(err)
-	dir := t.TempDir()
-	cfg := config.NewDefaultConfig()
-	cfg.HomeDir = dir
-	cfg.Data.DataDir = dir
+	st, cfg, src := scheduledEmailPushFixture(t, sourceTypeIMAP, "imap://owner@example.test")
 	cfg.EmailPush.IMAPSourceIDs = []int64{src.ID}
+	return st, cfg, src
+}
+
+func scheduledEmailPushFixture(t *testing.T, sourceType, identifier string) (*store.Store, *config.Config, *store.Source) {
+	t.Helper()
+	st := testutil.NewTestStore(t)
+	src, err := st.GetOrCreateSource(sourceType, identifier)
+	require.NoError(t, err)
+	cfg := config.NewDefaultConfig()
+	cfg.HomeDir = t.TempDir()
+	cfg.Data.DataDir = cfg.HomeDir
 	cfg.Accounts = []config.AccountSchedule{{Email: src.Identifier, Schedule: "0 0 * * *", Enabled: true}}
 	return st, cfg, src
 }

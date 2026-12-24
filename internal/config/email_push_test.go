@@ -32,18 +32,25 @@ func TestEmailPushSourceIDsProperty(t *testing.T) {
 }
 
 func TestEmailPushConfigDecoderRejectsInvalidSourceIDs(t *testing.T) {
-	for _, values := range []string{"[0]", "[-1]", "[1, 1]", "[1,2,3,4,5,6,7,8,9]"} {
-		t.Run(values, func(t *testing.T) {
-			assertions := assert.New(t)
-			requirements := require.New(t)
+	const nine = "[1,2,3,4,5,6,7,8,9]"
+	for _, tc := range []struct{ key, values string }{
+		{"imap_source_ids", "[0]"}, {"imap_source_ids", "[-1]"}, {"imap_source_ids", "[1,1]"}, {"imap_source_ids", nine},
+		{"msmail_source_ids", "[0]"}, {"msmail_source_ids", nine},
+	} {
+		t.Run(tc.key+tc.values, func(t *testing.T) {
+			require := require.New(t)
 			dir := t.TempDir()
 			path := filepath.Join(dir, "config.toml")
-			requirements.NoError(os.WriteFile(path, []byte("[email_push]\nimap_source_ids = "+values+"\n"), 0o600))
+			require.NoError(os.WriteFile(path, []byte("[email_push]\n"+tc.key+" = "+tc.values+"\n"), 0o600))
 			snapshot, err := ReadConfigFile(path)
-			requirements.NoError(err)
-			_, err = LoadConfigFile(snapshot, dir)
-			requirements.Error(err)
-			assertions.Contains(err.Error(), "email_push.imap_source_ids")
+			require.NoError(err)
+			cfg, err := LoadConfigFile(snapshot, dir)
+			if tc.key == "msmail_source_ids" && tc.values == nine {
+				require.NoError(err)
+				require.Len(cfg.EmailPush.MSMailSourceIDs, 9)
+				return
+			}
+			require.ErrorContains(err, "email_push."+tc.key)
 		})
 	}
 }
@@ -53,6 +60,7 @@ func TestEmailPushDefaultOffAndLimits(t *testing.T) {
 	requirements := require.New(t)
 	cfg := NewDefaultConfig()
 	assertions.Empty(cfg.EmailPush.IMAPSourceIDs)
+	assertions.Empty(cfg.EmailPush.MSMailSourceIDs)
 	requirements.NoError(cfg.EmailPush.Validate())
 	requirements.NoError((EmailPushConfig{IMAPSourceIDs: []int64{1, 2, 3, 4, 5, 6, 7, 8}}).Validate())
 	requirements.Error((EmailPushConfig{IMAPSourceIDs: []int64{1, 2, 3, 4, 5, 6, 7, 8, 9}}).Validate())

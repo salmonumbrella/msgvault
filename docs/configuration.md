@@ -1667,7 +1667,7 @@ enabled = true
 
 ### `[email_push]`
 
-Use IMAP INBOX hints or mailbox-wide Gmail notifications to prompt the existing
+Use IMAP INBOX hints, Graph mail checks or Gmail notifications to prompt the existing
 incremental sync. Push is off by default and still requires an enabled polling
 schedule for every selected source. Register and sync each mailbox normally,
 then use its numeric source ID from `msgvault list-accounts`.
@@ -1704,6 +1704,21 @@ backoff; unsupported IDLE or an authentication/configuration failure stops the
 listener and logs polling fallback. Sources removed, retired, or replaced after
 startup cannot receive a pending push sync. Embeddings keep their existing
 asynchronous post-sync behavior. Restart the daemon after changing push settings.
+
+#### Microsoft Graph mail checks
+
+Add `msmail_source_ids = [23]` to `[email_push]`, replacing 23 with your
+Microsoft 365 or Outlook.com Graph mail source ID. Checks use existing
+credentials and need no public webhook.
+
+Each check reads the saved deltas for previously synced folders. A change in
+any folder prompts a normal mailbox sync. Only the sync advances the cursors.
+An idle mailbox with 20 folders typically costs 20 requests per check. The
+daemon waits a minute between checks, longer if Graph requests a delay.
+Checks pause while a sync is running and for 15 minutes after one fails or is
+canceled, then resume from the last completed sync, so a persistent failure can
+start a full sync about every 15 minutes while changes are waiting. Cron covers
+the first sync, new folders and expired links.
 
 #### Gmail notifications
 
