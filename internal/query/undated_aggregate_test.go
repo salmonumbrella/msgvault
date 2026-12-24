@@ -72,4 +72,24 @@ func TestImportEMLUndatedLists(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, rows)
 	}
+
+	// Legacy archives can contain bytes that today's importer sanitizes.
+	importMail("legacy@example.com", email.NewMessage().From("cam@c.example").Date("").Bytes())
+	_, err = st.DB().ExecContext(ctx, "UPDATE participants SET email_address = ? WHERE email_address = ?", "bob\xff@b.example", "bob@b.example")
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, "UPDATE participants SET domain = ? WHERE email_address = ?", "c\xff.example", "cam@c.example")
+	require.NoError(t, err)
+	for view, want := range map[query.ViewType][]string{
+		query.ViewSenders: {"ann@a.example", "bob\ufffd@b.example", "cam@c.example"},
+		query.ViewDomains: {"a.example", "b.example", "c\ufffd.example"},
+	} {
+		rows, err := engine.Aggregate(ctx, view, query.AggregateOptions{IncludeUndated: true})
+		if assert.NoError(t, err, "view %v", view) {
+			var keys []string
+			for _, row := range rows {
+				keys = append(keys, row.Key)
+			}
+			assert.ElementsMatch(t, want, keys)
+		}
+	}
 }

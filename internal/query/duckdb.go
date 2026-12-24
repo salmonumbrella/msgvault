@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/msgvault/internal/identityindex"
 	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 // duckDBQueryConcurrency caps how many heavy analytic queries execute
@@ -1615,7 +1616,7 @@ func (e *DuckDBEngine) runAggregation(ctx context.Context, def aggViewDef, where
 		counts, sizes := make([]int64, len(undated)), make([]int64, len(undated))
 		attSizes, attCounts := make([]int64, len(undated)), make([]int64, len(undated))
 		for i, row := range undated {
-			keys[i], counts[i], sizes[i] = row.Key, row.Count, row.TotalSize
+			keys[i], counts[i], sizes[i] = textutil.SanitizeUTF8(row.Key), row.Count, row.TotalSize
 			attSizes[i], attCounts[i] = row.AttachmentSize, row.AttachmentCount
 		}
 		args = append(args, keys, counts, sizes, attSizes, attCounts)
