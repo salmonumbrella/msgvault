@@ -64,6 +64,22 @@ func TestTNEFAttachments(t *testing.T) {
 	}
 }
 
+func TestTNEFMessagePartLimit(t *testing.T) {
+	const level = msgtest.LevelAttachment
+	start := msgtest.TNEFAttr(level, msgtest.AttAttachRendData, nil)
+	data := msgtest.TNEFAttr(level, msgtest.AttAttachData, []byte("x"))
+	var attrs [][]byte
+	for range 5_000 {
+		attrs = append(attrs, start, data)
+	}
+	stream := msgtest.TNEF(attrs...)
+	m := Message{Attachments: []Attachment{{Content: stream, PartKey: "mime:1"}, {Content: stream, PartKey: "mime:2"}}}
+	m.AddWinmailFiles()
+	require.Equal(t, 10_000, len(m.Attachments))
+	assert.Equal(t, "mime:2", m.Attachments[1].PartKey)
+	assert.Equal(t, "tnef:mime:2/tnef/attach/4997", m.Attachments[9_999].PartKey)
+}
+
 func TestTNEFDirectAfterNested(t *testing.T) {
 	const level = msgtest.LevelAttachment
 	start := msgtest.TNEFAttr(level, msgtest.AttAttachRendData, nil)
