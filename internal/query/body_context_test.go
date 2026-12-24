@@ -16,8 +16,9 @@ func TestParseMarkedBodyContextHonorsCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	_, _, _, err := parseMarkedBodyContext(ctx, "body", bodyContextMarkers{})
+	plain, _, _, err := parseMarkedBodyContext(ctx, "body", bodyContextMarkers{})
 	require.ErrorIs(t, err, context.Canceled)
+	assert.Empty(t, plain)
 }
 
 func TestValidBodyContextPrefixIsRuneSafe(t *testing.T) {
