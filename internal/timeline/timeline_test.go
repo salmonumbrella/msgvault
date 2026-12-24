@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/gvoice"
 	"go.kenn.io/msgvault/internal/loops"
+	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/sourcescope"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/synctechsms"
@@ -1946,10 +1947,15 @@ func copySources(t *testing.T, f *storetest.Fixture) timeline.Sources {
 
 func addTranscript(t *testing.T, f *storetest.Fixture, raw string) int64 {
 	t.Helper()
+	return addNamedTranscript(t, f, "notes", raw)
+}
+
+func addNamedTranscript(t *testing.T, f *storetest.Fixture, key, raw string) int64 {
+	t.Helper()
 	tr, err := f.Store.GetOrCreateSource("granola", "owner@example.test")
 	require.NoError(t, err)
 	id, err := f.Store.PersistMessage(&store.MessagePersistData{
-		Message:      &store.Message{SourceID: tr.ID, SourceMessageID: "notes", MessageType: "meeting_transcript", SentAt: sql.NullTime{Time: copyStart, Valid: true}, Subject: sql.NullString{String: "Notes", Valid: true}},
+		Message:      &store.Message{SourceID: tr.ID, SourceMessageID: key, MessageType: "meeting_transcript", SentAt: sql.NullTime{Time: copyStart, Valid: true}, Subject: sql.NullString{String: "Notes", Valid: true}},
 		Conversation: &store.ConversationPersistData{SourceConversationID: "notes", ConversationType: "meeting", Title: "Notes"},
 		RawMIME:      []byte(raw), RawFormat: "granola_json",
 	})
@@ -2235,18 +2241,25 @@ func TestTimelineMeetingCopiesScope(t *testing.T) {
 		assert.Equal(t, "sync", e.Meeting.Title.Text)
 		assert.Equal(t, []timeline.Person{{Name: "grace@example.test", Address: "grace@example.test"}}, e.Meeting.Attendees)
 		assert.Empty(t, e.Meeting.LinkedTranscriptIDs)
-		assert.Equal(t, []timeline.Open{{Tool: "get_meeting_record", Args: map[string]any{"ref": visible}}}, e.Open)
+		assert.Equal(t, []timeline.Open{{Tool: "get_meeting_record", Args: map[string]any{"ref": visible}, Messages: new(int64(0))}}, e.Open)
 	}
 	day, err := timeline.Build(ctx, src, timeline.Request{Date: date, Scope: scope})
 	require.NoError(t, err)
 	require.Len(t, day.Days, 1)
 	check(day.Days[0].Meetings)
 	check(day.Upcoming)
+	require.NotEmpty(t, day.Upcoming[0].Revision)
+	addCalendarCopy(t, f, "work@example.test", "private", "confirmed", copyStart.Add(time.Hour), "")
+	again, err := timeline.Build(ctx, copySources(t, f), timeline.Request{Date: date, Scope: scope})
+	require.NoError(t, err)
+	assert.Equal(t, day.Upcoming, again.Upcoming)
+	assert.Equal(t, day.Days, again.Days)
 	assert.Empty(t, day.Days[0].Notes)
 	for _, anchor := range []string{visible, copyStart.Format(time.RFC3339)} {
 		around, err := timeline.Build(ctx, src, timeline.Request{Around: anchor, Scope: scope})
 		require.NoError(t, err)
 		check(around.History)
+		assert.Equal(t, day.Upcoming[0].Revision, around.History[0].Revision)
 	}
 	// A cancelled anchor cannot be replaced by a live copy outside the grant.
 	around, err := timeline.Build(ctx, src, timeline.Request{Around: cancelled, BeforeSet: true, AfterSet: true, Scope: scope})
@@ -2294,4 +2307,136 @@ func TestTimelineMeetingCopiesMoved(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, tl.Days[0].Meetings, 1)
 	assert.Equal(t, copyStart, tl.Days[0].Meetings[0].Meeting.Start)
+}
+
+func TestTimelineEntryRevisions(t *testing.T) {
+	f := storetest.New(t)
+	send := func(at time.Time, body string) {
+		f.PersistEmail(storetest.EmailSpec{From: "alice@example.test", To: []string{storetest.OwnerAddress}, Subject: "Update", Body: body, SentAt: at})
+	}
+	send(copyStart.Add(-24*time.Hour), "First update")
+	send(copyStart, "Second update")
+	move := func(at time.Time) { addCalendarCopy(t, f, "home@example.test", "sync", "confirmed", at, "") }
+	move(copyStart)
+	read := func(now time.Time) []string {
+		t.Helper()
+		tl, err := timeline.Build(t.Context(), projectedSources(t, f, now), timeline.Request{From: "2026-10-21", To: "2026-10-22", Scope: timeline.Scope{Owner: true}})
+		require.NoError(t, err)
+		require.Empty(t, tl.OpenLoops)
+		require.Len(t, tl.Days, 2)
+		require.Len(t, tl.Days[0].Meetings, 1)
+		revisions := []string{tl.Days[0].Meetings[0].Revision}
+		for _, d := range tl.Days {
+			require.Len(t, d.Bursts, 1)
+			revisions = append(revisions, d.Bursts[0].Revision)
+		}
+		for _, r := range revisions {
+			assert.Regexp(t, "^[0-9a-f]{16}$", r)
+		}
+		return revisions
+	}
+	now := copyStart.Add(48 * time.Hour)
+	before := read(now)
+	assert.Equal(t, before, read(now.Add(24*time.Hour)))
+	send(copyStart.Add(time.Hour), "Third update")
+	after := read(now)
+	assert.Equal(t, before[0], after[0])
+	assert.NotEqual(t, before[1], after[1])
+	assert.Equal(t, before[2], after[2])
+	move(copyStart.Add(2 * time.Hour))
+	moved := read(now)
+	assert.NotEqual(t, after[0], moved[0])
+	assert.Equal(t, after[1:], moved[1:])
+}
+
+func TestTimelineLoopRevision(t *testing.T) {
+	f := storetest.New(t)
+	ask := func(at time.Time, body string) int64 {
+		return f.PersistEmail(storetest.EmailSpec{From: "alice@example.test", To: []string{storetest.OwnerAddress}, Subject: "Contract", Body: body, SentAt: at})
+	}
+	first := ask(copyStart, "Can you send the contract?")
+	ask(copyStart.Add(time.Hour), "Can you send the invoice?")
+	read := func(days int) timeline.Entry {
+		t.Helper()
+		tl, err := timeline.Build(t.Context(), projectedSources(t, f, copyStart.AddDate(0, 0, days)), timeline.Request{Date: "2026-10-22", Scope: timeline.Scope{Owner: true}})
+		require.NoError(t, err)
+		require.Len(t, tl.OpenLoops, 1)
+		return tl.OpenLoops[0]
+	}
+	before := read(4)
+	assert.NotEmpty(t, before.Revision)
+	assert.Equal(t, before.Revision, read(5).Revision)
+	_, err := f.Store.MarkLoopDoneContext(t.Context(), first, []store.LoopMessage{{ID: first}})
+	require.NoError(t, err)
+	after := read(5)
+	assert.NotEqual(t, before.Loop.OwedSince, after.Loop.OwedSince)
+	assert.NotEqual(t, before.Revision, after.Revision)
+}
+
+func TestTimelineMessageSizes(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	deleted := f.NewMessage().WithSentAt(copyStart.Add(-time.Hour)).Create(t, f.Store)
+	hidden := f.NewMessage().WithSentAt(copyStart.Add(-2*time.Hour)).Create(t, f.Store)
+	_, err := f.Store.DB().ExecContext(ctx, f.Store.Rebind("UPDATE messages SET deleted_from_source_at=CURRENT_TIMESTAMP WHERE id=?"), deleted)
+	require.NoError(t, err)
+	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind("UPDATE messages SET deleted_at=CURRENT_TIMESTAMP WHERE id=?"), hidden)
+	require.NoError(t, err)
+	id := f.NewMessage().WithSentAt(copyStart).Create(t, f.Store)
+	require.NoError(t, f.Store.UpsertMessageBody(id, sql.NullString{}, sql.NullString{String: "<p>Résumé</p>", Valid: true}))
+	engine := query.NewEngine(f.Store.DB(), f.Store.IsPostgreSQL())
+	filter := query.MessageFilter{ConversationID: &f.ConvID, Pagination: query.Pagination{Limit: 1}}
+	for {
+		page, err := engine.ListMessages(ctx, filter)
+		require.NoError(t, err)
+		if len(page) == 0 {
+			break
+		}
+		filter.Pagination.Offset += len(page)
+	}
+	require.Equal(t, 2, filter.Pagination.Offset)
+	detail, err := engine.GetMessage(ctx, id)
+	require.NoError(t, err)
+	require.NotEmpty(t, detail.BodyHTML)
+	tl, err := timeline.Build(ctx, copySources(t, f), timeline.Request{Date: "2026-10-22", Scope: timeline.Scope{Owner: true}})
+	require.NoError(t, err)
+	require.Len(t, tl.Days[0].Bursts, 1)
+	assert.Equal(t, []timeline.Open{
+		{Tool: "list_messages", Args: map[string]any{"conversation_id": f.ConvID}, Messages: new(int64(filter.Pagination.Offset))},
+		{Tool: "get_message", Args: map[string]any{"id": id}, Bytes: new(int64(len(detail.BodyHTML)))},
+	}, tl.Days[0].Bursts[0].Open)
+}
+
+func TestTimelineMeetingSizes(t *testing.T) {
+	f := storetest.New(t)
+	ref := addCalendarCopy(t, f, "home@example.test", "sync", "confirmed", copyStart, "")
+	check := func(want int) {
+		t.Helper()
+		tl, err := timeline.Build(t.Context(), copySources(t, f), timeline.Request{Date: "2026-10-22", Scope: timeline.Scope{Owner: true}})
+		require.NoError(t, err)
+		require.NotEmpty(t, tl.Days[0].Meetings)
+		for _, e := range tl.Days[0].Meetings {
+			key, err := store.ParseMeetingLinkRef(e.Ref)
+			require.NoError(t, err)
+			record, err := f.Store.MeetingRecordContext(t.Context(), key)
+			require.NoError(t, err)
+			require.Len(t, record.MessageIDs, want)
+			require.NotEmpty(t, e.Open)
+			assert.Equal(t, "get_meeting_record", e.Open[0].Tool)
+			assert.Equal(t, new(int64(len(record.MessageIDs))), e.Open[0].Messages)
+		}
+	}
+	check(0)
+	addLinkedTranscript(t, f, ref)
+	check(1)
+	f = storetest.New(t)
+	first := addTranscript(t, f, `{"summary_text":"Notes"}`)
+	second := addNamedTranscript(t, f, "second", `{"summary_text":"Other notes"}`)
+	a, err := store.ParseMeetingLinkRef(fmt.Sprintf("msg:%d", first))
+	require.NoError(t, err)
+	b, err := store.ParseMeetingLinkRef(fmt.Sprintf("msg:%d", second))
+	require.NoError(t, err)
+	_, err = f.Store.DecideMeetingLinkContext(t.Context(), a, b, "link")
+	require.NoError(t, err)
+	check(2)
 }

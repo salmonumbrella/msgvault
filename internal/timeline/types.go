@@ -119,8 +119,10 @@ type UntrustedText struct {
 
 // Open names an existing MCP tool and arguments that open an entry's details.
 type Open struct {
-	Tool string         `json:"tool"`
-	Args map[string]any `json:"args"`
+	Messages *int64         `json:"messages,omitempty"`
+	Bytes    *int64         `json:"bytes,omitempty"`
+	Tool     string         `json:"tool"`
+	Args     map[string]any `json:"args"`
 }
 
 // Person carries display metadata for a burst or meeting participant.
@@ -174,6 +176,7 @@ type Day struct {
 
 // Entry is a tagged timeline item. Kind: "meeting" | "burst" | "call" | "message" | "loop" | "note".
 type Entry struct {
+	Revision   string        `json:"revision"`
 	Kind       string        `json:"kind"`
 	Ref        string        `json:"ref"`
 	AnchorRef  string        `json:"anchor_ref"`

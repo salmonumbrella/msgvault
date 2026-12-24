@@ -124,6 +124,9 @@ func Build(ctx context.Context, src Sources, req Request) (*Timeline, error) {
 	default:
 		return nil, fmt.Errorf("%w: unsupported mode %q", ErrInvalidRequest, mode)
 	}
+	if err := finishEntries(ctx, src, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -1445,7 +1448,7 @@ func addEntryDates(dates map[string]bool, e Entry, fromDate, toDate string, loc 
 	}
 }
 
-func sortedMapKeys(m map[int64]bool) []int64 {
+func sortedMapKeys[V any](m map[int64]V) []int64 {
 	if len(m) == 0 {
 		return nil
 	}

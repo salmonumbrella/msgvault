@@ -19124,6 +19124,7 @@ type TimelineEntry struct {
 	Note       *TimelineNoteEntry    `json:"note,omitempty"`
 	Open       []TimelineOpen        `json:"open" validate:"required"`
 	Ref        string                `json:"ref" validate:"required"`
+	Revision   string                `json:"revision" validate:"required"`
 	Time       time.Time             `json:"time" validate:"required"`
 }
 
@@ -19189,6 +19190,9 @@ func (t TimelineEntry) Validate() error {
 	}
 	if err := typesValidator.Var(t.Ref, "required"); err != nil {
 		errors = errors.Append("Ref", err)
+	}
+	if err := typesValidator.Var(t.Revision, "required"); err != nil {
+		errors = errors.Append("Revision", err)
 	}
 	if err := typesValidator.Var(t.Time, "required"); err != nil {
 		errors = errors.Append("Time", err)
@@ -19326,8 +19330,10 @@ func (t TimelineNoteEntry) Validate() error {
 }
 
 type TimelineOpen struct {
-	Args map[string]jsontext.Value `json:"args"`
-	Tool string                    `json:"tool" validate:"required"`
+	Args     map[string]jsontext.Value `json:"args"`
+	Bytes    *int64                    `json:"bytes,omitempty"`
+	Messages *int64                    `json:"messages,omitempty"`
+	Tool     string                    `json:"tool" validate:"required"`
 }
 
 func (t TimelineOpen) Validate() error {

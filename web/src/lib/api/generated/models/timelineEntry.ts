@@ -22,6 +22,7 @@ export interface TimelineEntry {
   note?: TimelineNoteEntry;
   open: TimelineOpen[];
   ref: string;
+  revision: string;
   time: string;
   [key: string]: unknown;
 }

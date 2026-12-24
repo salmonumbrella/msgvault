@@ -96,6 +96,7 @@ describe('TimelineWorkspace', () => {
 
   it('shows each call with its direction, length or outcome, and what it opens', async () => {
     const call = (id: number, direction: string, extra: { outcome?: string; connected_seconds?: number }): TimelineEntry => ({
+      revision: '0123456789abcdef',
       kind: 'call',
       ref: `msg:${id}`,
       anchor_ref: `msg:${id}`,

@@ -940,3 +940,33 @@ func cmpBool(a, b bool) int {
 	}
 	return -1
 }
+
+// TimelineOpenSizesContext counts visible conversation messages and measures
+// the default body (text, falling back to HTML) for individual message IDs.
+func (s *Store) TimelineOpenSizesContext(ctx context.Context, conversationIDs, messageIDs []int64) (counts, sizes map[int64]int64, err error) {
+	counts, sizes = make(map[int64]int64), make(map[int64]int64)
+	scope, args := sourceScopeClause(ctx, "m.source_id")
+	scan := func(dst map[int64]int64) func(*loggedRows) error {
+		return func(rows *loggedRows) error {
+			var id, size int64
+			if err := rows.Scan(&id, &size); err != nil {
+				return err
+			}
+			dst[id] = size
+			return nil
+		}
+	}
+	err = s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
+		if err := queryInChunksContext(ctx, tx, conversationIDs, args, `SELECT m.conversation_id, COUNT(*)
+			FROM messages m WHERE `+LiveMessagesWhere("m", false)+scope+` AND `+LexicalMessageWhere("m", false)+`
+			AND m.conversation_id IN (%s) GROUP BY m.conversation_id`, scan(counts)); err != nil {
+			return err
+		}
+		return queryInChunksContext(ctx, tx, messageIDs, args, `SELECT message_id,
+			COALESCE(NULLIF(octet_length(body_text), 0), octet_length(body_html), 0)
+			FROM message_bodies WHERE message_id IN (
+				SELECT m.id FROM messages m WHERE `+LiveMessagesWhere("m", false)+scope+` AND m.id IN (%s)
+			)`, scan(sizes))
+	})
+	return counts, sizes, err
+}
