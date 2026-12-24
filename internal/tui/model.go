@@ -67,11 +67,7 @@ type Options struct {
 	ThreadMessageLimit int
 
 	// TextEngine provides text message query operations.
-	// Defaults to the main engine when it implements query.TextEngine.
 	TextEngine query.TextEngine
-
-	// DisableTexts overrides engine discovery when the daemon cannot serve text queries.
-	DisableTexts bool
 
 	// PeopleBackend provides the People directory and contact workspace.
 	// When nil, the People mode is skipped.
@@ -593,20 +589,12 @@ func New(engine query.Engine, opts Options) Model {
 		threadLimit = defaultThreadMessageLimit
 	}
 
-	var textEngine query.TextEngine
-	if !opts.DisableTexts {
-		textEngine = opts.TextEngine
-		if textEngine == nil {
-			textEngine, _ = engine.(query.TextEngine)
-		}
-	}
-
 	return Model{
 		reportScreen:          opts.ReportScreen,
 		reportAction:          opts.ReportAction,
 		contentScreen:         "email",
 		engine:                engine,
-		textEngine:            textEngine,
+		textEngine:            opts.TextEngine,
 		collectionScopeLister: opts.CollectionScopeLister,
 		sourceScope:           allSourceScope(),
 		peopleBackend:         opts.PeopleBackend,

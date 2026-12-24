@@ -77,7 +77,7 @@ func TestOpenHTTPStoreUsesCLIModeForConfiguredRemote(t *testing.T) {
 	require := require.New(t)
 	var marker atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal("/health", r.URL.Path)
+		assert.Equal("/api/v1/health", r.URL.Path)
 		assert.Equal("remote-daemon-secret", r.Header.Get("X-Api-Key"))
 		marker.Store(r.Header.Get(apiprotocol.ClientClassHeader))
 		w.Header().Set("Content-Type", "application/json")
@@ -99,7 +99,7 @@ func TestOpenHTTPStoreUsesCLIModeForConfiguredRemote(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 
 	assert.Zero(st.Timeout(), "configured remote operations use caller duration")
-	_, err = st.GetHealth(testCtx)
+	_, err = st.Health(testCtx)
 	require.NoError(err, "GetHealth")
 	assert.Equal(apiprotocol.ClientClassCLI, marker.Load())
 }
@@ -242,7 +242,7 @@ func TestOpenHTTPStoreUsesMintedKeyAfterLocalDaemonStartup(t *testing.T) { //nol
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	require.True(t, info.StartedLocalDaemon)
-	_, err = st.GetHealth(testCtx)
+	_, err = st.Health(testCtx)
 	require.NoError(t, err, "the CLI client must use the key minted by the daemon")
 }
 

@@ -14,7 +14,6 @@ import (
 	"go.kenn.io/msgvault/internal/apiprotocol"
 	"go.kenn.io/msgvault/internal/httpretry"
 	apiclient "go.kenn.io/msgvault/pkg/client"
-	"go.kenn.io/msgvault/pkg/client/generated"
 	"go.opentelemetry.io/otel/propagation"
 )
 
@@ -540,31 +539,4 @@ func requestEditor(apiKey, agentToken string, credential func(context.Context) (
 		daemonW3CPropagator.Inject(ctx, propagation.HeaderCarrier(req.Header))
 		return nil
 	}
-}
-
-// DaemonHealth is the subset of the daemon's /health payload the CLI
-// consumes.
-type DaemonHealth struct {
-	Status          string
-	AnalyticsEngine string
-}
-
-// GetHealth fetches the daemon's health status, including the analytics
-// engine mode the daemon selected at startup (empty on daemons that
-// predate the field).
-func (c *Client) GetHealth(ctx context.Context) (*DaemonHealth, error) {
-	resp, err := APIResponse(c, func(client *apiclient.Client) (*generated.HealthResp, error) {
-		return client.HealthWithResponse(ctx)
-	})
-	if err != nil {
-		return nil, err
-	}
-	health := &DaemonHealth{}
-	if resp.JSON200 != nil {
-		health.Status = resp.JSON200.Status
-		if resp.JSON200.AnalyticsEngine != nil {
-			health.AnalyticsEngine = *resp.JSON200.AnalyticsEngine
-		}
-	}
-	return health, nil
 }

@@ -210,20 +210,20 @@ func TestTUISemanticSearcherFollowsIndexScope(t *testing.T) {
 	}
 }
 
-// TestTUIAnalyticsSettings checks that only SQL fallback warns and only
+// TestTUILaunchSettings checks that only SQL fallback warns and only
 // PostgreSQL disables Texts, even when a proxy blocks public health.
-func TestTUIAnalyticsSettings(t *testing.T) {
+func TestTUILaunchSettings(t *testing.T) {
 	tests := []struct {
-		name             string
-		mode             string
-		statusCode       int
-		wantNotice       bool
-		wantDisableTexts bool
+		name        string
+		mode        string
+		statusCode  int
+		wantNotice  bool
+		wantNoTexts bool
 	}{
 		{name: "sql fallback warns and keeps Texts", mode: api.AnalyticsModeSQLFallback, statusCode: http.StatusOK, wantNotice: true},
 		{name: "duckdb keeps Texts without warning", mode: api.AnalyticsModeDuckDB, statusCode: http.StatusOK},
 		{name: "deliberate sql keeps Texts without warning", mode: api.AnalyticsModeSQL, statusCode: http.StatusOK},
-		{name: "postgres disables Texts without warning", mode: api.AnalyticsModePostgres, statusCode: http.StatusOK, wantDisableTexts: true},
+		{name: "postgres disables Texts without warning", mode: api.AnalyticsModePostgres, statusCode: http.StatusOK, wantNoTexts: true},
 		{name: "older daemon without field keeps Texts without warning", statusCode: http.StatusOK},
 		{name: "health error keeps Texts without warning", statusCode: http.StatusInternalServerError},
 	}
@@ -249,8 +249,9 @@ func TestTUIAnalyticsSettings(t *testing.T) {
 			client, err := daemonclient.New(daemonclient.Config{URL: srv.URL, AllowInsecure: true})
 			require.NoError(t, err, "daemonclient.New")
 
-			notice, disableTexts := tuiAnalyticsSettings(t.Context(), client)
-			assert.Equal(t, tt.wantDisableTexts, disableTexts)
+			backend := tuiBackend{client: client, engine: daemonclient.NewEngineAdapter(client)}
+			notice, texts, _ := backend.launchSettings(t.Context())
+			assert.Equal(t, tt.wantNoTexts, texts == nil)
 			if tt.wantNotice {
 				assert.Contains(t, notice, "msgvault build-cache")
 			} else {
@@ -281,7 +282,7 @@ func TestAnalyticsCacheNoticeClearsAfterBackgroundSwap(t *testing.T) {
 
 	client, err := daemonclient.New(daemonclient.Config{URL: srv.URL, AllowInsecure: true})
 	require.NoError(err, "daemonclient.New")
-	notice, _ := tuiAnalyticsSettings(t.Context(), client)
+	notice, _, _ := (&tuiBackend{client: client}).launchSettings(t.Context())
 	assert.NotEmpty(notice,
 		"launch during initialization must show the live-SQL notice")
 
@@ -303,7 +304,6 @@ func TestAnalyticsCacheNoticeClearsAfterBackgroundSwap(t *testing.T) {
 }
 
 func TestTUITimelineBackendRequiresTimelineSchema(t *testing.T) {
-	assert.Nil(t, tuiTimelineBackend(t.Context(), nil))
 	for _, version := range []string{"5.97.0", "5.98.0"} {
 		t.Run(version, func(t *testing.T) {
 			assert, require := assert.New(t), require.New(t)
@@ -315,7 +315,7 @@ func TestTUITimelineBackendRequiresTimelineSchema(t *testing.T) {
 			client, err := daemonclient.New(daemonclient.Config{URL: srv.URL, AllowInsecure: true})
 			require.NoError(err)
 			t.Cleanup(func() { require.NoError(client.Close()) })
-			backend := tuiTimelineBackend(t.Context(), client)
+			_, _, backend := (&tuiBackend{client: client}).launchSettings(t.Context())
 			if version != "5.98.0" {
 				assert.Nil(backend)
 			} else {
@@ -328,18 +328,25 @@ func TestTUITimelineBackendRequiresTimelineSchema(t *testing.T) {
 
 func TestTUITimelineProbeFailureIsLogged(t *testing.T) {
 	assertions := assert.New(t)
+	var requests atomic.Int32
 	var output bytes.Buffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&output, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) > 1 {
+			_ = json.NewEncoder(w).Encode(map[string]any{"analytics_engine": api.AnalyticsModePostgres, "api_schema_version": "5.98.0"})
+			return
+		}
 		http.Error(w, "schema probe unavailable", http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(srv.Close)
 	client, err := daemonclient.New(daemonclient.Config{URL: srv.URL, AllowInsecure: true})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, client.Close()) })
-	assertions.Nil(tuiTimelineBackend(t.Context(), client))
+	_, _, timeline := (&tuiBackend{client: client}).launchSettings(t.Context())
+	assertions.Nil(timeline)
+	assertions.Equal(int32(1), requests.Load())
 	assertions.Contains(strings.ToLower(output.String()), "timeline")
 	assertions.Contains(output.String(), "503")
 }

@@ -45,7 +45,7 @@ func TestLocalDaemonRecoveryFollowsSuccessiveRestarts(t *testing.T) {
 	})
 	// Exercise the generated client, then the raw generated-request path. Neither
 	// may retain its original URL after the transport has found the replacement.
-	health, err := client.GetHealth(t.Context())
+	health, err := client.Health(t.Context())
 	requirements.NoError(err)
 	assertions.Equal("recovered", health.Status)
 	resp, err := client.DoGeneratedRequestWithContext(t.Context(), http.MethodGet, "/health", &generated.RunCLIRequestOptions{})
@@ -60,7 +60,7 @@ func TestLocalDaemonRecoveryFollowsSuccessiveRestarts(t *testing.T) {
 	t.Cleanup(restarted.Close)
 	target.Close()
 	target = restarted
-	health, err = client.GetHealth(t.Context())
+	health, err = client.Health(t.Context())
 	requirements.NoError(err)
 	assertions.Equal("restarted", health.Status)
 	assertions.Equal(2, resolutions)
@@ -145,12 +145,12 @@ func TestLocalDaemonRecoveryFailureIsBoundedAndLaterCallsCanRecover(t *testing.T
 				}
 				return LocalDaemonEndpoint{URL: target}, nil
 			})
-			_, err = client.GetHealth(t.Context())
+			_, err = client.Health(t.Context())
 			var unavailable *LocalDaemonUnavailableError
 			requirements.ErrorAs(err, &unavailable)
 			assertions.Equal(1, resolutions, "no retry loop when recovery fails")
 			target = server.URL
-			health, err := client.GetHealth(t.Context())
+			health, err := client.Health(t.Context())
 			requirements.NoError(err)
 			assertions.Equal("ok", health.Status)
 			assertions.Equal(2, resolutions)
@@ -221,7 +221,7 @@ func TestLocalDaemonRecoveryDoesNotRetryHTTPFailures(t *testing.T) {
 		require.Fail(t, "HTTP errors must not trigger discovery")
 		return LocalDaemonEndpoint{}, errors.New("unexpected discovery")
 	})
-	_, err = client.GetHealth(t.Context())
+	_, err = client.Health(t.Context())
 	requirements.Error(err)
 	var unavailable *LocalDaemonUnavailableError
 	assertions.NotErrorAs(err, &unavailable)
@@ -262,7 +262,7 @@ func TestLocalDaemonRecoveryConcurrentCallsShareResolution(t *testing.T) {
 	var workers sync.WaitGroup
 	for range callers {
 		workers.Go(func() {
-			health, err := client.GetHealth(t.Context())
+			health, err := client.Health(t.Context())
 			if assert.NoError(t, err) {
 				assert.Equal(t, "ok", health.Status)
 			}
@@ -295,7 +295,7 @@ func TestLocalDaemonRecoveryWaiterCanCancel(t *testing.T) {
 		}
 	})
 	done := make(chan error, 1)
-	go func() { _, err := client.GetHealth(t.Context()); done <- err }()
+	go func() { _, err := client.Health(t.Context()); done <- err }()
 	<-entered
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -344,7 +344,7 @@ func TestLocalDaemonRecoveryRootCancellationStopsDiscovery(t *testing.T) {
 		return LocalDaemonEndpoint{}, ctx.Err()
 	})
 	done := make(chan error, 1)
-	go func() { _, err := client.GetHealth(t.Context()); done <- err }()
+	go func() { _, err := client.Health(t.Context()); done <- err }()
 	<-entered
 	cancel()
 	assertions.ErrorIs(<-done, context.Canceled)

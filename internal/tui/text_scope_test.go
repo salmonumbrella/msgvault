@@ -27,7 +27,8 @@ func textAccountScopeModel(t *testing.T) Model {
 			(801, 'hello first', ''), (802, 'hello second', '');
 	`)
 	require.NoError(t, err)
-	model := New(query.NewSQLiteEngine(tdb.DB), Options{DataDir: t.TempDir(), Version: "test"})
+	engine := query.NewSQLiteEngine(tdb.DB)
+	model := New(engine, Options{TextEngine: engine, DataDir: t.TempDir(), Version: "test"})
 	model.mode = modeTexts
 	model.textState.sourceID = new(int64(7))
 	return model
@@ -72,7 +73,8 @@ func TestContactDrillTimelineShowsBothSides(t *testing.T) {
 					VALUES (802, 701, 7, 'message-802', 'imessage', '2026-01-01 11:00:00', 1);
 			`)
 			require.NoError(err)
-			model := New(query.NewSQLiteEngine(tdb.DB), Options{DataDir: t.TempDir(), Version: "test"})
+			engine := query.NewSQLiteEngine(tdb.DB)
+			model := New(engine, Options{TextEngine: engine, DataDir: t.TempDir(), Version: "test"})
 			model.mode = modeTexts
 			model.textState.viewType = view
 			model.textState.level = textLevelAggregate

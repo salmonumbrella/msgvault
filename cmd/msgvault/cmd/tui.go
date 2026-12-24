@@ -99,7 +99,7 @@ HTTP Mode:
 
 		peopleBackend := tuiPeopleBackend(backend.client, backend.engine)
 
-		notice, disableTexts := tuiAnalyticsSettings(cmd.Context(), backend.client)
+		notice, textEngine, timeline := backend.launchSettings(cmd.Context())
 		if notice != "" {
 			fmt.Println(notice)
 		}
@@ -114,10 +114,10 @@ HTTP Mode:
 			ExportDir:             currentCfg.ExportDir(),
 			Version:               Version,
 			Distribution:          Distribution,
-			DisableTexts:          disableTexts,
+			TextEngine:            textEngine,
 			PeopleBackend:         peopleBackend,
 			LocalTimezone:         localTimezone,
-			Timeline:              tuiTimelineBackend(cmd.Context(), backend.client),
+			Timeline:              timeline,
 			ManifestSaver:         backend.client,
 			AttachmentReader:      tuiAttachmentOpener{client: backend.client},
 			SemanticSearch:        semanticSearch,
@@ -267,31 +267,29 @@ const (
 	analyticsCacheFallbackNotice        = "Aggregate views are using live SQL while the analytics cache initializes or because no usable cache is available; they may load slowly. If this continues, run 'msgvault build-cache', then restart the daemon."
 )
 
-// tuiAnalyticsSettings uses daemon health without scanning the cache or archive.
-// Only SQL fallback warns. Missing modes and health errors leave Texts enabled
-// and launch without a notice.
-func tuiAnalyticsSettings(ctx context.Context, client *daemonclient.Client) (notice string, disableTexts bool) {
-	mode, _ := currentAnalyticsMode(ctx, client)
-	if mode == api.AnalyticsModeSQLFallback {
-		notice = analyticsCacheFallbackNotice
-	}
-	return notice, mode == api.AnalyticsModePostgres
-}
+const timelineMinAPISchemaVersion = "5.98.0"
 
-func currentAnalyticsMode(ctx context.Context, client *daemonclient.Client) (string, error) {
-	if client == nil {
-		return "", errors.New("daemon client unavailable")
+func (b *tuiBackend) launchSettings(ctx context.Context) (notice string, texts query.TextEngine, timeline tui.TimelineBackend) {
+	if b.engine != nil {
+		texts = b.engine
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	health, err := client.Health(ctx)
+	health, err := b.client.Health(ctx)
 	if err != nil {
-		return "", err
+		slog.Warn("Timeline capability probe failed", "error", err)
+		return "", texts, nil
 	}
-	if health == nil || health.AnalyticsEngine == nil {
-		return "", nil
+	if health.AnalyticsEngine != nil {
+		switch *health.AnalyticsEngine {
+		case api.AnalyticsModeSQLFallback:
+			notice = analyticsCacheFallbackNotice
+		case api.AnalyticsModePostgres:
+			texts = nil
+		}
 	}
-	return *health.AnalyticsEngine, nil
+	if health.APISchemaVersion != nil && daemonclient.APISchemaVersionAtLeast(*health.APISchemaVersion, timelineMinAPISchemaVersion) {
+		timeline = b.client
+	}
+	return notice, texts, timeline
 }
 
 // refreshAnalyticsCacheNotice clears the launch notice when a background
@@ -316,11 +314,10 @@ func refreshAnalyticsCacheNotice(
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			mode, err := currentAnalyticsMode(ctx, client)
-			if err != nil {
-				continue
-			}
-			if mode == api.AnalyticsModeDuckDB {
+			probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			health, err := client.Health(probeCtx)
+			cancel()
+			if err == nil && health.AnalyticsEngine != nil && *health.AnalyticsEngine == api.AnalyticsModeDuckDB {
 				send(tui.AnalyticsNoticeMsg{})
 				return
 			}
@@ -385,22 +382,4 @@ func tuiActionReporter(gate *tuiTelemetryGate, client *daemonclient.Client) func
 		}
 		return gate.report(ctx, client, event, property, value)
 	}
-}
-
-const timelineMinAPISchemaVersion = "5.98.0"
-
-// tuiTimelineBackend gates the mode on the selected daemon's actual schema.
-func tuiTimelineBackend(ctx context.Context, client *daemonclient.Client) tui.TimelineBackend {
-	if client == nil {
-		return nil
-	}
-	health, err := client.Health(ctx)
-	if err != nil {
-		slog.Warn("Timeline capability probe failed", "error", err)
-		return nil
-	}
-	if health == nil || health.APISchemaVersion == nil || !daemonclient.APISchemaVersionAtLeast(*health.APISchemaVersion, timelineMinAPISchemaVersion) {
-		return nil
-	}
-	return client
 }
