@@ -190,11 +190,10 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 		}
 		if len(q.ExcludeIDs) > 0 {
 			where = append(where, "ae.message_id NOT IN ("+placeholders(len(q.ExcludeIDs))+")")
-			for _, id := range q.ExcludeIDs {
-				args = append(args, id)
-			}
+			args = appendInt64Args(args, q.ExcludeIDs)
 		}
 		if q.ConversationID > 0 {
+			// Start from the messages index and exclude messages that have since moved.
 			where = append(where, "ae.conversation_id = ? AND ae.message_id IN (SELECT id FROM messages WHERE conversation_id = ?)")
 			args = append(args, q.ConversationID, q.ConversationID)
 		}
@@ -581,7 +580,7 @@ func (s *Store) GetTimelineMessageContext(ctx context.Context, messageID int64) 
 		var channel, direction string
 		var occurred nullableTimestamp
 		err := tx.QueryRowContext(ctx, `
-			SELECT ae.message_id, ae.source_id, COALESCE(ae.conversation_id, 0),
+			SELECT ae.message_id, ae.source_id, COALESCE(m.conversation_id, 0),
 			       ae.channel, ae.direction, ae.occurred_at, ae.local_date,
 			       COALESCE(m.subject, ''), COALESCE(m.snippet, ''), COALESCE(m.hidden_text_present, FALSE)
 			FROM activity_events ae
