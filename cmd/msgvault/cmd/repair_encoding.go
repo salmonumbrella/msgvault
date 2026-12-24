@@ -114,9 +114,8 @@ func runRepairEncodingLocal(cmd *cobra.Command) (runErr error) {
 		}
 	}
 
-	var buildErr error
 	if usesAnalyticsCache {
-		_, buildErr = cachebuild.BuildLocked(
+		_, buildErr := cachebuild.BuildLocked(
 			ctx,
 			dbPath,
 			analyticsDir,
@@ -124,19 +123,11 @@ func runRepairEncodingLocal(cmd *cobra.Command) (runErr error) {
 			false,
 			cachebuild.AnalyticsBuilderOverrides(cfg.Analytics),
 		)
-	} else {
-		_, buildErr = cachebuild.Build(
-			ctx,
-			dbPath,
-			analyticsDir,
-			true,
-			cachebuild.AnalyticsBuilderOverrides(cfg.Analytics),
-		)
+		if buildErr != nil {
+			return fmt.Errorf("encoding repair completed, but analytics cache refresh failed: %w", buildErr)
+		}
+		fmt.Println("\nAnalytics cache rebuilt.")
 	}
-	if buildErr != nil {
-		return fmt.Errorf("encoding repair completed, but analytics cache refresh failed: %w", buildErr)
-	}
-	fmt.Println("\nAnalytics cache rebuilt.")
 	return nil
 }
 
