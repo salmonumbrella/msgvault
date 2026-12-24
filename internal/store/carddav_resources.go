@@ -2558,7 +2558,8 @@ func (s *Store) CountCardDAVNationalPhonesContext(ctx context.Context) (int, err
 		JOIN carddav_address_books b ON b.id = r.address_book_id
 		LEFT JOIN carddav_conflicts c ON c.address_book_id = r.address_book_id
 			AND c.href = r.href AND c.status = 'unresolved'
-		WHERE b.is_subscribed = TRUE AND COALESCE(c.remote_tombstone, FALSE) = FALSE`)
+		WHERE (b.is_subscribed = TRUE OR b.is_lookup_source = TRUE)
+			AND COALESCE(c.remote_tombstone, FALSE) = FALSE`)
 	if err != nil {
 		return 0, fmt.Errorf("list CardDAV cards for phone count: %w", err)
 	}

@@ -1952,4 +1952,19 @@ func TestCountCardDAVNationalPhones(t *testing.T) {
 	count, err = st.CountCardDAVNationalPhonesContext(ctx)
 	require.NoError(t, err)
 	assert.Zero(t, count)
+
+	lookup := discoverTwoCardDAVBooks(t, st)[0]
+	other, err := st.GetCardDAVAccountByIDContext(ctx, lookup.AccountID)
+	require.NoError(t, err)
+	require.NoError(t, st.SetCardDAVBookRolesContext(ctx, lookup.ID, store.CardDAVBookRoles{IsLookupSource: true}, nil))
+	card.Href = lookup.CanonicalURL + "alex.vcf"
+	applyParticipantBindingCards(t, st, *other, lookup, card)
+	count, err = st.CountCardDAVNationalPhonesContext(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 2, count)
+
+	require.NoError(t, st.SetCardDAVBookRolesContext(ctx, lookup.ID, store.CardDAVBookRoles{}, nil))
+	count, err = st.CountCardDAVNationalPhonesContext(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, count)
 }

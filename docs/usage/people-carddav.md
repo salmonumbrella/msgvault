@@ -420,8 +420,9 @@ msgvault sync-carddav
 ```
 
 If any synced phone numbers start with zero, the command prints how many can't
-match messages. The count covers all subscribed address books, even when you
-sync one connection. Add the country code in your address book (for example,
+match messages. Even when you sync one connection, the count covers every
+address book you sync, whether subscribed or used only for lookup.
+Add the country code in your address book (for example,
 replace `020 7946 0958` with `+44 20 7946 0958`) and sync again.
 
 An unqualified sync runs every configured, enabled connection. To sync one
