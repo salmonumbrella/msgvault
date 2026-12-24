@@ -1544,18 +1544,11 @@ func TestImportKeepsServiceChatsApart(t *testing.T) {
 			('g-4', 700000004, 'four', 'SMS');
 		INSERT INTO chat_message_join VALUES (1,1), (2,2), (1,3)`)
 	require.NoError(t, err)
-	conversationID := func(messageID string) int64 {
-		t.Helper()
-		var id int64
-		require.NoError(t, f.st.DB().QueryRowContext(ctx, f.st.Rebind(
-			"SELECT conversation_id FROM messages WHERE source_message_id = ?"), messageID).Scan(&id))
-		return id
-	}
 	f.importChat(t, f.client(t))
-	imessage, sms := conversationID("1"), conversationID("2")
+	imessage, sms := f.conversationForMessage(t, "1"), f.conversationForMessage(t, "2")
 	require.NotEqual(t, imessage, sms)
-	require.Equal(t, imessage, conversationID("3"))
-	require.NotEqual(t, imessage, conversationID("4"))
+	require.Equal(t, imessage, f.conversationForMessage(t, "3"))
+	require.NotEqual(t, imessage, f.conversationForMessage(t, "4"))
 
 	_, err = f.chat.ExecContext(ctx, `
 		UPDATE chat_message_join SET chat_id = 1;
@@ -1564,15 +1557,14 @@ func TestImportKeepsServiceChatsApart(t *testing.T) {
 		INSERT INTO message (guid, date, text, service) VALUES ('g-5', 700000005, 'five', 'SMS');
 		INSERT INTO chat_message_join VALUES (1,4), (1,5)`)
 	require.NoError(t, err)
-	// The first import stores the "any;" prefix in chat_guid.
-	// The next full import must still preserve both histories.
+	// Importing again must keep both histories in place too.
 	for range 2 {
 		f.importChat(t, f.client(t))
-		assert.Equal(t, imessage, conversationID("1"))
-		assert.Equal(t, sms, conversationID("2"))
-		assert.Equal(t, imessage, conversationID("3"))
-		assert.Equal(t, imessage, conversationID("4"))
-		assert.Equal(t, imessage, conversationID("5"))
+		assert.Equal(t, imessage, f.conversationForMessage(t, "1"))
+		assert.Equal(t, sms, f.conversationForMessage(t, "2"))
+		assert.Equal(t, imessage, f.conversationForMessage(t, "3"))
+		assert.Equal(t, imessage, f.conversationForMessage(t, "4"))
+		assert.Equal(t, imessage, f.conversationForMessage(t, "5"))
 		var count int
 		require.NoError(t, f.st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM conversations").Scan(&count))
 		assert.Equal(t, 3, count) // The original no-chat-4 conversation remains empty.

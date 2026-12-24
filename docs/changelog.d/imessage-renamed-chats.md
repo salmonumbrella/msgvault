@@ -1,3 +1,3 @@
 ### Bug fixes
 
-- `import-imessage` now keeps each chat in its existing conversation after macOS 26 changes the chat's ID.
+- After macOS 26 changes chat IDs, `import-imessage` now keeps adding to your existing conversations instead of moving each chat to a new one and leaving an empty copy behind.

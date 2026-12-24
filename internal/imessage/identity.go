@@ -154,25 +154,24 @@ func writeFingerprintRow(h io.Writer, rowID int64, guid string) {
 	_, _ = fmt.Fprintf(h, "%d:%d:%s;", rowID, len(guid), guid)
 }
 
-func archivedGUIDs(raw []byte) (messageGUID, chatGUID string) {
+func archivedMessageGUID(raw []byte) (string, bool) {
+	if len(raw) == 0 {
+		return "", false
+	}
 	var payload struct {
-		GUID     any `json:"guid"`
-		ChatGUID any `json:"chat_guid"`
+		GUID string `json:"guid"`
 	}
-	if len(raw) == 0 || json.Unmarshal(raw, &payload) != nil {
-		return "", ""
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return "", false
 	}
-	// A malformed field must not hide the other ID.
-	messageGUID, _ = payload.GUID.(string)
-	chatGUID, _ = payload.ChatGUID.(string)
-	return messageGUID, chatGUID
+	return payload.GUID, payload.GUID != ""
 }
 
 // checkArchivedMessageGUID reports whether the archived payload carried a GUID and
 // fails when that GUID differs from the incoming one.
 func checkArchivedMessageGUID(rowID int64, incomingGUID string, archivedRaw []byte) (bool, error) {
-	archivedGUID, _ := archivedGUIDs(archivedRaw)
-	if archivedGUID == "" {
+	archivedGUID, ok := archivedMessageGUID(archivedRaw)
+	if !ok {
 		return false, nil
 	}
 	if incomingGUID != archivedGUID {
@@ -442,7 +441,7 @@ func (c *Client) verifySourceIdentity(ctx context.Context, s *store.Store, sourc
 			if err != nil || rowID <= 0 {
 				continue
 			}
-			if guid, _ := archivedGUIDs(item.Raw); guid != "" {
+			if guid, ok := archivedMessageGUID(item.Raw); ok {
 				return check, &SourceDatabaseMismatchError{
 					ExpectedROWID: rowID,
 					ExpectedGUID:  guid,
