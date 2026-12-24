@@ -85,7 +85,7 @@ it('shows the summary without a click and holds Stage until it arrives', async (
   const stage = screen.getByRole<HTMLButtonElement>('button', { name: 'Stage 2 messages' });
   expect(stage.disabled).toBe(true);
   finish!(Response.json(preview()));
-  expect(await screen.findByText('news@example.com')).toBeDefined();
+  expect((await screen.findByRole('list', { name: 'Top senders by messages' })).textContent).toContain('news@example.com');
   expect(screen.getByText('archive@example.com')).toBeDefined();
   expect(screen.getByText('2 KB · 2019-03-02 to 2024-11-30')).toBeDefined();
   expect(screen.queryByText('Checking…')).toBeNull();
