@@ -95,6 +95,11 @@ func reactorID(ctx context.Context, st *store.Store, owner participantIdentity, 
 	if name == "You" {
 		return chat.participantIDs[owner.key()], nil
 	}
+	if strings.Contains(name, "@") || strings.IndexFunc(name, unicode.IsLetter) == -1 {
+		if identity, err := normalizeIdentity(name, ""); err == nil && identity.Kind != identityOpaque {
+			return ensureIdentity(ctx, st, identity)
+		}
+	}
 	want := normalizeChat(name)
 	var match int64
 	for key, participant := range chat.participants {
@@ -108,11 +113,6 @@ func reactorID(ctx context.Context, st *store.Store, owner participantIdentity, 
 	}
 	if match != 0 {
 		return match, nil
-	}
-	if strings.Contains(name, "@") || strings.IndexFunc(name, unicode.IsLetter) == -1 {
-		if identity, err := normalizeIdentity(name, ""); err == nil && identity.Kind != identityOpaque {
-			return ensureIdentity(ctx, st, identity)
-		}
 	}
 	return ensureIdentity(ctx, st, syntheticIdentity(owner.Value, chat.key, "member", name))
 }

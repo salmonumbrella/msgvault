@@ -485,7 +485,9 @@ Each line in the `Reactions` column, such as
 `Ann Lee reacted with ❤️ on 1/15/2024 7:06:00 PM`, becomes a reaction with its
 emoji or sticker, sender, and time. msgvault matches the sender to someone in
 the chat by name, or uses the exported phone number or email address. Otherwise,
-it saves the reaction under the exported name. In the import summary,
+it saves the reaction under the exported name. A saved reaction keeps its first
+sender, even if a later export includes that person's phone number or email
+address. In the import summary,
 `Reactions` counts every reaction read, including ones already archived, and
 `Reactions skipped` counts lines msgvault could not read. Reactions are saved in
 the archive, but no view shows them yet.

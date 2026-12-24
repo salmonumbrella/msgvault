@@ -86,6 +86,7 @@ func TestReactionIdentities(t *testing.T) {
 Guest 1234567890 reacted with 👋 on 1/15/2024 7:06:02 PM
 Sam reacted with a sticker on 1/15/2024 7:06:03 PM"
 Friends,2024-01-15 19:01:00,,,SMS,Incoming,+15550000003,Sam,,,,reply,,,
+Friends,2024-01-15 19:02:00,,,SMS,Incoming,+15550000005,+1 (555) 000-0004,,,,another reply,,,
 `)
 	_, err := NewImporter(st, Options{Owner: "+15550000001", Timezone: "UTC"}).ImportPath(ctx, dir)
 	require.NoError(t, err)
