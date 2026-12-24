@@ -261,29 +261,32 @@ func normalizeRow(values []string, indexes map[string]int, originals []string, f
 	// Only a valid Edited Date is evidence. Keep unrecognized values and
 	// Deleted Date in Raw without inferring a change in message state.
 	_, edited, _ := parseOptionalTime(value("edited date"), loc)
+	reactions, skipped := parseReactions(rawValue("reactions"), loc)
 
 	return Row{
-		ChatSession:    chatSession,
-		MessageDate:    messageDate,
-		DeliveredDate:  value("delivered date"),
-		ReadDate:       value("read date"),
-		Service:        service,
-		SenderID:       value("sender id"),
-		SenderName:     value("sender name"),
-		Status:         value("status"),
-		ReplyingTo:     rawValue("replying to"),
-		Subject:        rawValue("subject"),
-		Text:           rawValue("text"),
-		Edited:         edited,
-		Attachment:     value("attachment"),
-		AttachmentType: value("attachment type"),
-		Direction:      direction,
-		SentAt:         sentAt,
-		DeliveredAt:    deliveredAt,
-		ReadAt:         readAt,
-		Raw:            raw,
-		File:           file,
-		Record:         record,
+		ChatSession:      chatSession,
+		MessageDate:      messageDate,
+		DeliveredDate:    value("delivered date"),
+		ReadDate:         value("read date"),
+		Service:          service,
+		SenderID:         value("sender id"),
+		SenderName:       value("sender name"),
+		Status:           value("status"),
+		ReplyingTo:       rawValue("replying to"),
+		Reactions:        reactions,
+		ReactionsSkipped: skipped,
+		Subject:          rawValue("subject"),
+		Text:             rawValue("text"),
+		Edited:           edited,
+		Attachment:       value("attachment"),
+		AttachmentType:   value("attachment type"),
+		Direction:        direction,
+		SentAt:           sentAt,
+		DeliveredAt:      deliveredAt,
+		ReadAt:           readAt,
+		Raw:              raw,
+		File:             file,
+		Record:           record,
 	}, nil
 }
 

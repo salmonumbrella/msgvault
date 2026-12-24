@@ -79,6 +79,8 @@ func TestImportIMazingCSVReportsSummary(t *testing.T) {
 	assert.Contains(output.String(), "Files:               1")
 	assert.Contains(output.String(), "Messages:            1")
 	assert.Contains(output.String(), "Attachments stored:  0")
+	assert.Contains(output.String(), "Reactions:           1")
+	assert.Contains(output.String(), "Reactions skipped:   1")
 }
 
 // TestImportIMazingCSVRebuildsCacheAfterPartialImportFailure catches the
@@ -280,11 +282,11 @@ func writeIMazingCSVCommandFixture(t *testing.T) string {
 	writer := csv.NewWriter(file)
 	require.NoError(t, writer.Write([]string{
 		"Chat Session", "Message Date", "Delivered Date", "Read Date", "Service", "Type",
-		"Sender ID", "Sender Name", "Status", "Replying to", "Subject", "Text", "Attachment", "Attachment type",
+		"Sender ID", "Sender Name", "Status", "Replying to", "Subject", "Text", "Attachment", "Attachment type", "Reactions",
 	}))
 	require.NoError(t, writer.Write([]string{
 		"Alice", "2024-06-01 12:00:00", "", "", "iMessage", "Outgoing",
-		"", "", "", "", "", "hello", "", "",
+		"", "", "", "", "", "hello", "", "", "Ann Lee reacted with ❤️ on 1/15/2024 7:06:00 PM\nunknown",
 	}))
 	writer.Flush()
 	require.NoError(t, writer.Error())
