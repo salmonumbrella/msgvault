@@ -22,9 +22,10 @@ func (s *Store) migrateImportDrafts(ctx context.Context) error {
 	}
 
 	// Older mbox imports lack labels. Check the original header only for mbox IDs,
-	// since other importers can preserve inherited Gmail headers.
+	// excluding IMAP mailbox|uid IDs that can preserve inherited Gmail headers.
 	rows, err := s.db.QueryContext(ctx, `SELECT m.id FROM messages m
-		WHERE m.is_sent IS NOT FALSE AND m.source_message_id LIKE 'mbox-%'`)
+		WHERE m.is_sent IS NOT FALSE AND m.source_message_id LIKE 'mbox-%'
+		  AND m.source_message_id NOT LIKE '%|%'`)
 	if err != nil {
 		return err
 	}

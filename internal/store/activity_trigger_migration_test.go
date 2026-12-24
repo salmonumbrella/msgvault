@@ -117,13 +117,14 @@ func TestActivityUpgradeRetractsUnsentContact(t *testing.T) {
 
 func TestActivityUpgradeImportedDrafts(t *testing.T) {
 	for _, tc := range []struct {
-		source, name, typ string
-		draft             bool
+		source, name, typ, messageID string
+		draft                        bool
 	}{
-		{"mbox", "Drafts", "user", true},
-		{"maildir", "DRAFT", "system", true},
-		{"maildir", "DRAFT", "user", false},
-		{"apple-mail", "Drafts", "user", false},
+		{"mbox", "Drafts", "user", "mbox-reply", true},
+		{"imap", "Drafts", "user", "mbox-archive|42", false},
+		{"maildir", "DRAFT", "system", "maildir-reply", true},
+		{"maildir", "DRAFT", "user", "maildir-reply", false},
+		{"apple-mail", "Drafts", "user", "apple-mail-reply", false},
 	} {
 		t.Run(tc.source+"/"+tc.typ, func(t *testing.T) {
 			r := require.New(t)
@@ -133,7 +134,7 @@ func TestActivityUpgradeImportedDrafts(t *testing.T) {
 			_, err := activityExec(ctx, st, `UPDATE sources SET source_type = ? WHERE id = ?`, tc.source, f.Source.ID)
 			r.NoError(err)
 			at := time.Date(2026, 7, 20, 12, 0, 0, 0, time.UTC)
-			id := f.NewMessage().WithSourceMessageID(tc.source+"-reply").WithSentAt(at).Create(t, st)
+			id := f.NewMessage().WithSourceMessageID(tc.messageID).WithSentAt(at).Create(t, st)
 			label := f.EnsureLabels(map[string]string{tc.name: tc.name}, tc.typ)[tc.name]
 			// Older mbox imports retained the header without creating its label.
 			if tc.source != "mbox" {
