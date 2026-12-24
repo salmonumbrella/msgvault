@@ -1,6 +1,7 @@
 package mime
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -28,6 +29,8 @@ func TestIsRetrievalNotice(t *testing.T) {
 				"her Outlook or Outlook Web App. You can also contact the sender to find out wha=\r\n" +
 				"t the message says.=", true},
 		{"draft", "From: Support:;\r\n" + subject, "> " + body, false},
+		{"two notices with comment", subject, body + "\r\nCan you help?\r\n" + body, false},
+		{"quoted comment between fields", subject, strings.Replace(body, "From:", "Can you resend \"this\"\r\nFrom:", 1), false},
 		{"inline comment", subject, fields + date + "Can you resend this?\r\n" + closing, false},
 		{"commentary after quotation", subject, body + "\r\nCan you help?", false},
 		{"forward", "Subject: Fwd: " + RetrievalNoticePrefix + "1657", body, false},

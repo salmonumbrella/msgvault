@@ -22,12 +22,13 @@ func (s *Syncer) removeIMAPNotices(ctx context.Context, src *store.Source) error
 	if err != nil {
 		return err
 	}
-	removed := 0
+	removed, unreadable := 0, 0
 	for batch := range slices.Chunk(ids, 100) {
 		raws, err := s.store.GetMessageRawsContext(ctx, batch)
 		if err != nil {
 			return err
 		}
+		unreadable += len(batch) - len(raws)
 		var notices []int64
 		for _, id := range batch {
 			if mime.IsRetrievalNotice(raws[id]) {
@@ -41,6 +42,9 @@ func (s *Syncer) removeIMAPNotices(ctx context.Context, src *store.Source) error
 	}
 	if removed > 0 {
 		s.logger.InfoContext(ctx, "Removed archived Outlook retrieval-failure notices", "source_id", src.ID, "count", removed)
+	}
+	if unreadable > 0 {
+		return fmt.Errorf("%d unreadable message originals", unreadable)
 	}
 	return s.store.MarkMigrationAppliedContext(ctx, key, 1)
 }

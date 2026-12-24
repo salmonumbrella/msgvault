@@ -14,9 +14,9 @@ import (
 const RetrievalNoticePrefix = "Retrieval using the IMAP4 protocol failed for the following message: "
 
 var retrievalNoticeBody = regexp.MustCompile(
-	`^The server couldn't retrieve the following message: ` +
-		`Subject: ".*" From: ".*" \(".*"\) Sent date: \S+ \S+(?: AM| PM)? ` +
-		`The message hasn't been deleted\. You might be able to view it using either Outlook or Outlook Web App\. ` +
+	`^The server couldn't retrieve the following message:\s+` +
+		`Subject:\s+".*"\s+From:\s+".*"\s+\(".*"\)\s+Sent date:\s+\S+\s+\S+(?:\s+[AP]M)?\s+` +
+		`The message hasn't been deleted\.\s+You might be able to view it using either Outlook or Outlook Web App\.\s+` +
 		`You can also contact the sender to find out what the message says\.$`,
 )
 
@@ -40,6 +40,5 @@ func IsRetrievalNotice(raw []byte) bool {
 	if err != nil {
 		return false
 	}
-	text := strings.Join(strings.Fields(string(body)), " ")
-	return retrievalNoticeBody.MatchString(text)
+	return retrievalNoticeBody.Match(bytes.TrimSpace(body))
 }
