@@ -79,3 +79,23 @@ func TestDiscoverDoesNotDescendIntoMessageOrTemporaryDirectories(t *testing.T) {
 	require.Len(boxes, 1)
 	assert.Empty(boxes[0].Files)
 }
+
+func TestDiscoverFolderNames(t *testing.T) {
+	for _, tt := range []struct{ folder, want string }{
+		{".Entw&APw-rfe", "Entwürfe"},
+		{".R&-D", "R&D"},
+		{".Büro", "Büro"},
+		{".A&B", "A&B"},
+		{".R&-D.A&B.Entw&APw-rfe", "R&D/A&B/Entwürfe"},
+		{"R&-D/Büro/Entw&APw-rfe", "R&D/Büro/Entwürfe"},
+	} {
+		t.Run(tt.folder, func(t *testing.T) {
+			root := t.TempDir()
+			email.Maildir(t, filepath.Join(root, tt.folder))
+			boxes, err := Discover(root)
+			require.NoError(t, err)
+			require.Len(t, boxes, 1)
+			assert.Equal(t, tt.want, boxes[0].Label)
+		})
+	}
+}

@@ -205,3 +205,30 @@ func TestImportMaildirJointAuthorDirectionUsesSender(t *testing.T) {
 		})
 	}
 }
+
+func TestImportMaildirRenamesEncodedLabelOnReimport(t *testing.T) {
+	ctx := t.Context()
+	st, tmp := openTestStore(t)
+	root := filepath.Join(tmp, "mail")
+	const encoded = "Entw&APw-rfe"
+	folder := filepath.Join(root, "."+encoded)
+	email.Maildir(t, folder)
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "new", "one"), []byte("Subject: draft\r\n\r\nbody"), 0600))
+	opts := MaildirImportOptions{Identifier: "alice@example.com"}
+	first, err := ImportMaildir(ctx, st, root, opts)
+	require.NoError(t, err)
+	// Restore the folder label written by earlier versions.
+	id, err := st.EnsureLabel(ctx, first.SourceID, encoded, encoded, "user")
+	require.NoError(t, err)
+
+	second, err := ImportMaildir(ctx, st, root, opts)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), second.MessagesSkipped)
+	var gotID int64
+	var name string
+	require.NoError(t, st.DB().QueryRowContext(ctx, `
+		SELECT MIN(l.id), MIN(l.name) FROM message_labels ml JOIN labels l ON l.id = ml.label_id
+		WHERE l.label_type = 'user' HAVING COUNT(*) = 1`).Scan(&gotID, &name))
+	assert.Equal(t, id, gotID)
+	assert.Equal(t, "Entwürfe", name)
+}

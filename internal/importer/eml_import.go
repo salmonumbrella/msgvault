@@ -85,7 +85,7 @@ func ImportEMLDir(
 			boxes, err := eml.DiscoverMailboxes(root)
 			result := make([]directoryMailbox, len(boxes))
 			for i, box := range boxes {
-				result[i] = directoryMailbox(box)
+				result[i] = directoryMailbox{Path: box.Path, SourceLabelID: box.Label, Label: box.Label, Files: box.Files}
 			}
 			return result, err
 		},
@@ -93,11 +93,7 @@ func ImportEMLDir(
 	})
 }
 
-type directoryMailbox struct {
-	Path  string
-	Label string
-	Files []string
-}
+type directoryMailbox = maildir.Mailbox
 
 type rawDirectoryLayout struct {
 	sourceType string
@@ -273,7 +269,7 @@ func importRawDirectory(ctx context.Context, st *store.Store, root string,
 	}
 	flagLabelIDs := make(map[string]int64)
 	for boxIndex, mailbox := range mailboxes {
-		labelID, err := st.EnsureLabel(ownershipCtx, source.ID, mailbox.Label, mailbox.Label, "user")
+		labelID, err := st.EnsureLabel(ownershipCtx, source.ID, mailbox.SourceLabelID, mailbox.Label, "user")
 		if err != nil {
 			failSync(err.Error())
 			return nil, fmt.Errorf("ensure directory label %q: %w", mailbox.Label, err)

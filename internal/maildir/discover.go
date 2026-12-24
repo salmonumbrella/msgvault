@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/emersion/go-imap/utf7"
 )
 
 // ErrNoMailboxes means discovery found no mailboxes.
@@ -14,9 +16,10 @@ var ErrNoMailboxes = errors.New("no Maildir mailboxes (cur, new, tmp) found")
 
 // Mailbox contains the delivered files and archive label of one Maildir.
 type Mailbox struct {
-	Path  string
-	Label string
-	Files []string
+	Path          string
+	SourceLabelID string
+	Label         string
+	Files         []string
 }
 
 // Discover finds standard and Maildir++ mailboxes below root. It never follows
@@ -73,7 +76,14 @@ func Discover(root string) ([]Mailbox, error) {
 			}
 			label = strings.Join(parts, "/")
 		}
-		box := Mailbox{Path: path, Label: label}
+		// Keep the original label ID so reimports rename existing labels.
+		parts := strings.Split(label, "/")
+		for i, part := range parts {
+			if decoded, err := utf7.Encoding.NewDecoder().String(part); err == nil {
+				parts[i] = decoded
+			}
+		}
+		box := Mailbox{Path: path, SourceLabelID: label, Label: strings.Join(parts, "/")}
 		for _, dir := range []string{"cur", "new"} {
 			entries, err := os.ReadDir(filepath.Join(path, dir))
 			if err != nil {
