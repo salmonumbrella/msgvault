@@ -337,6 +337,9 @@ names the zone above the results.
   typed name or address up across everyone in the archive. When more than one
   person matches, choose from the matches. The person's name links to their
   People page.
+  **Open loops** includes questions across linked addresses, even for unsaved
+  contacts. **Upcoming** shows the next 10 meetings, soonest first. Meetings
+  already underway and today's all-day events appear in **Activity**.
 - **Around** shows the entries just before and after one entry. Select
   **Around** on any row, or enter a date. **Before** and **After** set how many
   neighbors to show, up to 50 each. Your daily notes for the date you chose and

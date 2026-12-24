@@ -555,22 +555,24 @@ func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.
 				}
 			}
 		}
-		loopRes, err := loops.List(ctx, src.loopStore(), loops.Options{PersonID: target.PersonID, Limit: maxOpenLoops}, now)
-		if err != nil {
-			return err
-		}
-		for _, l := range loopRes.Loops {
-			out.OpenLoops = append(out.OpenLoops, loopToEntry(l, req.Scope))
-		}
-		if loopRes.Truncated {
-			out.Truncated = true
-		}
-		if loopRes.CoverageIncomplete {
-			out.LoopsIncomplete = true
-		}
-		if loopRes.SkippedUnparseable > 0 {
-			out.LoopsSkippedUnparseable = loopRes.SkippedUnparseable
-		}
+	}
+	loopRes, err := loops.List(ctx, src.loopStore(), loops.Options{
+		PersonID: target.PersonID, ParticipantIDs: state.ParticipantIDs, Limit: maxOpenLoops,
+	}, now)
+	if err != nil {
+		return err
+	}
+	for _, l := range loopRes.Loops {
+		out.OpenLoops = append(out.OpenLoops, loopToEntry(l, req.Scope))
+	}
+	if loopRes.Truncated {
+		out.Truncated = true
+	}
+	if loopRes.CoverageIncomplete {
+		out.LoopsIncomplete = true
+	}
+	if loopRes.SkippedUnparseable > 0 {
+		out.LoopsSkippedUnparseable = loopRes.SkippedUnparseable
 	}
 	out.Person = header
 
@@ -612,10 +614,13 @@ func buildRelationship(ctx context.Context, src Sources, req Request, loc *time.
 		if err != nil {
 			return err
 		}
-		if pmPage.Truncated {
+		if pmPage.Truncated || len(pmPage.Upcoming) > maxUpcoming {
 			out.Truncated = true
 		}
 		appendCalendarWarnings(out, pmPage.Unexpandable)
+		for _, pm := range pmPage.Upcoming[:min(len(pmPage.Upcoming), maxUpcoming)] {
+			out.Upcoming = append(out.Upcoming, meetingToEntry(*pm.Occurrence, pm.LinkedTranscriptIDs, req.Scope))
+		}
 		for _, pm := range pmPage.Meetings {
 			if pm.Occurrence != nil {
 				out.History = append(out.History, meetingToEntry(*pm.Occurrence, pm.LinkedTranscriptIDs, req.Scope))

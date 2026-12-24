@@ -252,7 +252,7 @@ func TestTimelineStoreBurstsScopeAndResolution(t *testing.T) {
 	require.NoError(err)
 
 	pmPage, err := f.Store.ListTimelinePersonMeetingsContext(t.Context(), store.TimelinePersonMeetingQuery{
-		PersonID: alicePerson.ID, FromDate: "2026-10-14", ToDate: "2026-10-23", Location: time.UTC, Now: day, Limit: 20,
+		PersonID: alicePerson.ID, FromDate: "2026-10-14", ToDate: "2026-10-23", Location: time.UTC, Now: day.Add(3 * time.Hour), Limit: 20,
 	})
 	require.NoError(err)
 	assert.False(pmPage.Truncated)
@@ -503,7 +503,7 @@ func TestTimelineStoreBurstsScopeAndResolution(t *testing.T) {
 	require.NoError(err)
 
 	frankPage, err := f.Store.ListTimelinePersonMeetingsContext(t.Context(), store.TimelinePersonMeetingQuery{
-		ParticipantID: frank, FromDate: "2026-10-20", ToDate: "2026-10-23", Location: time.UTC, Now: day, Limit: 20,
+		ParticipantID: frank, FromDate: "2026-10-20", ToDate: "2026-10-23", Location: time.UTC, Now: day.Add(3 * time.Hour), Limit: 20,
 	})
 	require.NoError(err)
 	require.Len(frankPage.Meetings, 2)
@@ -661,7 +661,7 @@ func TestTimelineStoreBurstsScopeAndResolution(t *testing.T) {
 		FromDate: "2026-10-22",
 		ToDate:   "2026-10-23",
 		Location: nyLoc,
-		Now:      timedStart,
+		Now:      timedStart.Add(4 * time.Hour),
 		Limit:    1,
 	})
 	require.NoError(err)

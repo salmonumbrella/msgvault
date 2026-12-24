@@ -870,6 +870,8 @@ func cmpBool(a, b bool) int {
 type TimelineContact struct {
 	ContactState
 
+	ParticipantIDs []int64 `json:"-"`
+
 	Channels           []TimelineChannelCount
 	MonthlyCounts      []TimelineMonthCount
 	ConversationStarts *TimelineConversationStarts
@@ -903,7 +905,7 @@ func (s *Store) TimelineContactContext(ctx context.Context, personID, participan
 			}
 			rows, err = savedContactRows(ctx, tx, personID)
 		} else {
-			rows, err = s.unsavedContactRows(ctx, tx, participantID)
+			rows, result.ParticipantIDs, err = s.unsavedContactRows(ctx, tx, participantID)
 			if err == nil {
 				foldContactActivity(&result.ContactState, rows)
 			}
@@ -917,20 +919,20 @@ func (s *Store) TimelineContactContext(ctx context.Context, personID, participan
 	return result, err
 }
 
-func (s *Store) unsavedContactRows(ctx context.Context, tx *loggedTx, id int64) ([]contactStateActivityRow, error) {
+func (s *Store) unsavedContactRows(ctx context.Context, tx *loggedTx, id int64) ([]contactStateActivityRow, []int64, error) {
 	edges, err := s.loadComponentEdgesTxContext(ctx, tx, id, id)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	members := sortedComponentMembers(id, edges)
 	pred, args := timelineParticipantPredicate(members)
 	rows, err := contactRows(ctx, tx, pred, args...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	limit, err := s.activityDirectLimitTransitionQueryContext(ctx, tx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// Give all aliases a single identity outside the persisted person ID space.
 	standIn := int64(-1)
@@ -942,7 +944,7 @@ func (s *Store) unsavedContactRows(ctx context.Context, tx *loggedTx, id int64) 
 		}
 		candidates, err := s.loadActivityCandidatesByIDQueryerContext(ctx, tx, ids)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		matched := make(map[int64]ActivityDirection)
 		for _, c := range candidates {
@@ -965,7 +967,7 @@ func (s *Store) unsavedContactRows(ctx context.Context, tx *loggedTx, id int64) 
 			}
 		}
 	}
-	return direct, nil
+	return direct, members, nil
 }
 
 func (c *TimelineContact) countInteractions(rows []contactStateActivityRow, now time.Time) {

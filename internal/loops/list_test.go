@@ -904,3 +904,21 @@ func TestListIgnoresForwardedTelegramQuestions(t *testing.T) {
 	require.Len(result.Loops, 1)
 	assert.Equal(t, direct, result.Loops[0].Anchor.ID)
 }
+
+func TestListParticipantFilter(t *testing.T) {
+	f := storetest.New(t)
+	const work = "work@example.test"
+	homeID := f.EnsureParticipant(alex, "", "example.test")
+	workID := f.EnsureParticipant(work, "", "example.test")
+	_, err := f.Store.LinkParticipants(homeID, workID)
+	require.NoError(t, err)
+	f.PersistEmail(storetest.EmailSpec{Thread: "shared", From: alex, To: []string{me}, Body: "Hello", SentAt: ago(6 * day)})
+	f.PersistEmail(storetest.EmailSpec{Thread: "shared", From: "sam@example.test", To: []string{me}, Body: "Can you send the budget?", SentAt: ago(5 * day)})
+	for _, address := range []string{alex, work} {
+		f.PersistEmail(storetest.EmailSpec{Thread: address, From: address, To: []string{me}, Body: "Can you review this?", SentAt: ago(3 * day)})
+	}
+	require.Len(t, list(t, f, loops.Options{}).Loops, 3)
+	result := list(t, f, loops.Options{ParticipantIDs: []int64{homeID, workID}})
+	require.Len(t, result.Loops, 2)
+	assert.ElementsMatch(t, []int64{homeID, workID}, []int64{result.Loops[0].Counterparty.ParticipantID, result.Loops[1].Counterparty.ParticipantID})
+}

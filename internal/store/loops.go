@@ -37,6 +37,7 @@ const (
 
 // LoopQuery selects the conversations a loop request reads.
 type LoopQuery struct {
+	ParticipantIDs []int64
 	PersonID       int64
 	ConversationID int64
 }
@@ -208,15 +209,22 @@ func (s *Store) loopConversationQuery(q LoopQuery) (string, []any) {
 		query += ` AND m.conversation_id = ?`
 		args = append(args, q.ConversationID)
 	}
-	if q.PersonID > 0 {
+	if q.PersonID > 0 || len(q.ParticipantIDs) > 0 {
+		var participants string
+		if q.PersonID > 0 {
+			participants = "SELECT participant_id FROM person_participants WHERE person_id = ?"
+			args = append(args, q.PersonID)
+		} else {
+			participants = "SELECT id AS participant_id FROM participants WHERE id IN (" + placeholders(len(q.ParticipantIDs)) + ")"
+			args = appendInt64Args(args, q.ParticipantIDs)
+		}
 		// Unary + makes SQLite search this conversation before checking the sender.
-		query += ` AND EXISTS (SELECT 1 FROM person_participants pp WHERE pp.person_id = ? AND (
+		query += ` AND EXISTS (SELECT 1 FROM (` + participants + `) pp WHERE (
 			EXISTS (SELECT 1 FROM messages pm WHERE pm.conversation_id = c.id AND +pm.sender_id = pp.participant_id)
 			OR EXISTS (SELECT 1 FROM message_recipients pr JOIN messages pm ON pm.id = pr.message_id
 				WHERE pm.conversation_id = c.id AND pr.participant_id = pp.participant_id)
 			OR EXISTS (SELECT 1 FROM conversation_participants cp
 				WHERE cp.conversation_id = c.id AND cp.participant_id = pp.participant_id)))`
-		args = append(args, q.PersonID)
 	}
 	query += ` GROUP BY m.conversation_id, c.source_id, src.source_type, c.conversation_type`
 	return query, args

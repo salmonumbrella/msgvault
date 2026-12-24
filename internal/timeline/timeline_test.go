@@ -352,7 +352,9 @@ func TestTimelineDayRelationshipAnchorAndCalendarPermission(t *testing.T) {
 			kinds = append(kinds, e.Kind)
 		}
 		assert.Contains(kinds, "burst")
-		assert.Contains(kinds, "meeting")
+		assert.NotContains(kinds, "meeting")
+		require.Len(tl.Upcoming, 1)
+		assert.Equal(evtRef, tl.Upcoming[0].Ref)
 		assert.Contains(kinds, "note")
 
 		md := timeline.Markdown(tl)
@@ -1459,6 +1461,7 @@ func TestTimelineDayRelationshipAnchorAndCalendarPermission(t *testing.T) {
 
 		// 3. Unbounded relationship view with Alice: Oct 23 all-day meeting must sort newer
 		// than Oct 22 21:00 EDT message and span Window 2026-10-22..2026-10-23.
+		nySrc.Clock = func() time.Time { return time.Date(2026, 10, 23, 4, 0, 0, 0, time.UTC) }
 		relTL, err := timeline.Build(t.Context(), nySrc, timeline.Request{
 			With:  "alice-tz@example.test",
 			Scope: timeline.Scope{Owner: true, AllowCalendar: true},
@@ -1726,7 +1729,7 @@ func TestTimelineMeetingCopiesWithCap(t *testing.T) {
 				addCalendarCopy(t, f, acct, fmt.Sprintf("s%d", i), "confirmed", copyStart.Add(time.Duration(i)*time.Hour), "")
 			}
 		}
-		tl, err := timeline.Build(t.Context(), copySources(t, f), timeline.Request{With: "grace@example.test", Scope: timeline.Scope{Owner: true}})
+		tl, err := timeline.Build(t.Context(), projectedSources(t, f, copyStart.Add(49*time.Hour)), timeline.Request{With: "grace@example.test", Scope: timeline.Scope{Owner: true}})
 		require.NoError(t, err)
 		assert.Len(t, tl.History, min(n, 20))
 		assert.Equal(t, n > 20, tl.Truncated)
@@ -1755,7 +1758,7 @@ func TestTimelineMeetingCopiesBridged(t *testing.T) {
 			addCalendarEvent(t, f, "delegate@example.test", "home@example.test", "home@example.test-sync", "reissued", "confirmed", at(bridgeHour), "")
 			id := addTranscript(t, f, `{"owner":{"email":"work@example.test"},"calendar_event":{"calendar_event_id":"work@example.test-oldest"},"summary_text":"Notes"}`)
 
-			tl, err := timeline.Build(t.Context(), copySources(t, f), timeline.Request{With: "grace@example.test", Scope: timeline.Scope{Owner: true}})
+			tl, err := timeline.Build(t.Context(), projectedSources(t, f, copyStart.Add(49*time.Hour)), timeline.Request{With: "grace@example.test", Scope: timeline.Scope{Owner: true}})
 			require.NoError(t, err)
 			require.Len(t, tl.History, 20)
 			assert.Equal(t, byUID, tl.History[bridgeIndex].Ref)
@@ -1808,6 +1811,9 @@ func TestTimelineMeetingCopies(t *testing.T) {
 		if req.Date != "" {
 			check(t, tl.Days[0].Meetings, first)
 			check(t, tl.Upcoming, first)
+		} else if req.With != "" {
+			check(t, tl.Upcoming, first)
+			assert.Empty(t, tl.History)
 		} else if req.Around == second {
 			check(t, tl.History, second)
 		} else {
@@ -1849,7 +1855,7 @@ func TestTimelineMeetingCopies(t *testing.T) {
 
 		with, err := timeline.Build(t.Context(), src, timeline.Request{With: "grace@example.test", Scope: scope})
 		require.NoError(t, err)
-		both(with.History)
+		both(with.Upcoming)
 
 		around, err := timeline.Build(t.Context(), src, timeline.Request{Around: cancelled, BeforeSet: true, AfterSet: true, Scope: scope})
 		require.NoError(t, err)
@@ -2056,4 +2062,72 @@ func TestTimelineContactFacts(t *testing.T) {
 		assert.Len(t, narrow.History, 1)
 		assert.Greater(t, len(tl.History), len(narrow.History))
 	}
+}
+
+func TestTimelineUnsavedUpcoming(t *testing.T) {
+	f := storetest.New(t)
+	const address = "grace@example.test"
+	const work = "other@example.test"
+	homeID := f.EnsureParticipant(address, "Grace", "example.test")
+	workID := f.EnsureParticipant(work, "Grace", "example.test")
+	_, err := f.Store.LinkParticipants(homeID, workID)
+	require.NoError(t, err)
+	f.PersistEmail(storetest.EmailSpec{From: work, To: []string{storetest.OwnerAddress}, Body: "Can you send the contract?", SentAt: copyStart.Add(-48 * time.Hour)})
+	addCalendarCopy(t, f, "cal@example.test", "weekly", "confirmed", copyStart, `,"recurrence":["RRULE:FREQ=WEEKLY;COUNT=3"]`)
+	older := copyStart.AddDate(0, 0, -3)
+	addCalendarCopy(t, f, "cal@example.test", "previous", "confirmed", older, "")
+	tl, err := timeline.Build(t.Context(), projectedSources(t, f, copyStart.Add(time.Hour)), timeline.Request{With: address, Scope: timeline.Scope{Owner: true}})
+	require.NoError(t, err)
+	assert.Len(t, tl.OpenLoops, 1)
+	var past, future []time.Time
+	for _, entry := range tl.History {
+		if entry.Meeting != nil {
+			past = append(past, entry.Time)
+		}
+	}
+	for _, entry := range tl.Upcoming {
+		future = append(future, entry.Time)
+	}
+	assert.Equal(t, []time.Time{copyStart, older}, past)
+	assert.Equal(t, []time.Time{copyStart.AddDate(0, 0, 7), copyStart.AddDate(0, 0, 14)}, future)
+}
+
+func TestTimelineRelationshipMeetingLimits(t *testing.T) {
+	f := storetest.New(t)
+	for i := -19; i <= 11; i++ {
+		addCalendarCopy(t, f, "cal@example.test", fmt.Sprintf("sync%d", i), "confirmed", copyStart.Add(time.Duration(i)*time.Hour), "")
+	}
+	src := projectedSources(t, f, copyStart.Add(30*time.Minute))
+	req := timeline.Request{With: "grace@example.test", Scope: timeline.Scope{Owner: true}}
+	tl, err := timeline.Build(t.Context(), src, req)
+	require.NoError(t, err)
+	assert.True(t, tl.Truncated)
+	require.Len(t, tl.History, 20)
+	assert.Equal(t, copyStart, tl.History[0].Time)
+	require.Len(t, tl.Upcoming, 10)
+	assert.Equal(t, copyStart.Add(time.Hour), tl.Upcoming[0].Time)
+	assert.Equal(t, copyStart.Add(10*time.Hour), tl.Upcoming[9].Time)
+
+	req.Days = 7
+	tl, err = timeline.Build(t.Context(), src, req)
+	require.NoError(t, err)
+	assert.Len(t, tl.Upcoming, 9)
+	assert.False(t, tl.Truncated)
+}
+
+func TestTimelineRelationshipFutureTranscript(t *testing.T) {
+	f := storetest.New(t)
+	id := addTranscript(t, f, `{"summary_text":"Notes"}`)
+	grace := f.EnsureParticipant("grace@example.test", "Grace", "example.test")
+	require.NoError(t, f.Store.ReplaceMessageRecipients(id, "to", []int64{grace}, nil))
+	src := copySources(t, f)
+	req := timeline.Request{With: "grace@example.test", Scope: timeline.Scope{Owner: true}}
+	tl, err := timeline.Build(t.Context(), src, req)
+	require.NoError(t, err)
+	assert.Empty(t, tl.History)
+	assert.Empty(t, tl.Upcoming)
+	src.Clock = func() time.Time { return copyStart }
+	tl, err = timeline.Build(t.Context(), src, req)
+	require.NoError(t, err)
+	assert.Len(t, tl.History, 1)
 }

@@ -79,6 +79,15 @@ below, not these facts.
   The first message between you counts as a start. Meetings neither start nor
   interrupt a conversation.
 
+**Open loops** shows unanswered questions across the contact's linked addresses,
+even if you never saved them. **Upcoming** lists the next 10 meetings, soonest
+first. **Activity** has room for 20 meetings that have started, including
+meetings in progress and today's all-day events.
+
+Dates narrow both Upcoming and Activity. For example, `--days 7` ends today,
+so Upcoming shows only the rest of today. Without dates, recurring meetings
+extend 30 days ahead.
+
 After you save a contact, their facts and history appear once the activity index
 has updated, hourly by default or when you run `msgvault activity build`.
 

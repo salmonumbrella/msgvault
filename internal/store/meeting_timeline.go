@@ -257,6 +257,7 @@ type TimelineTranscriptQuery struct {
 // TimelinePersonMeetingsPage returns capped person-linked meetings plus any
 // unexpandable calendar series warnings and truncation signal.
 type TimelinePersonMeetingsPage struct {
+	Upcoming     []TimelinePersonMeeting
 	Meetings     []TimelinePersonMeeting
 	Unexpandable []CalendarUnexpandable
 	Truncated    bool
@@ -791,10 +792,6 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 			ref := item.Occurrence.Ref
 			return groups[ref].PreferredRef != ref
 		})
-		if len(calItems) > limit {
-			result.Truncated = true
-			calItems = calItems[:limit]
-		}
 		for i := range calItems {
 			ids := groups[calItems[i].Occurrence.Ref].TranscriptIDs
 			if len(ids) == 0 {
@@ -810,15 +807,24 @@ func (s *Store) ListTimelinePersonMeetingsContext(
 		}
 	}
 
+	// The newest-first prefix contains future meetings. Keep their slots
+	// separate from history and show the nearest start first.
+	for len(calItems) > 0 && meetingSortTime(calItems[0]).After(now) {
+		result.Upcoming = append(result.Upcoming, calItems[0])
+		calItems = calItems[1:]
+	}
+	slices.Reverse(result.Upcoming)
+
 	// 3. Standalone meeting transcripts linked to the person or participant,
 	// excluding any transcript already linked to a retained calendar occurrence.
 	trWhere := []string{
 		"ae.ref_kind = 'meeting'",
 		"COALESCE(m.message_type, '') <> ?",
+		"ae.occurred_at <= ?",
 		FullActivityEventWhere("ae"),
 		memberPred,
 	}
-	trArgs := []any{messageTypeCalendarEvent}
+	trArgs := []any{messageTypeCalendarEvent, now.UTC()}
 	trArgs = append(trArgs, memberArgs...)
 	if fromDate != "" && toDate != "" {
 		trWhere = append(trWhere, "ae.local_date BETWEEN ? AND ?")
