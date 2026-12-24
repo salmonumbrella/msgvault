@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 const (
@@ -83,10 +85,7 @@ func commitmentText(authored string, maxBytes int) (string, int, error) {
 		}
 		// Encoding only grows text, so scaling by the overshoot converges.
 		cut := min(len(text)*maxBytes/len(encoded), len(text)-1)
-		for cut > 0 && !utf8.RuneStart(text[cut]) {
-			cut--
-		}
-		text = text[:cut]
+		text = textutil.PrefixBytes(text, cut)
 	}
 }
 
