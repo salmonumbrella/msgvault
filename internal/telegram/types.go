@@ -75,6 +75,7 @@ type Message struct {
 	MediaType           string         `json:"media_type"`
 	MimeType            string         `json:"mime_type"`
 	FileName            string         `json:"file_name"`
+	FromBot             bool           `json:"-"`
 	Text                string         `json:"-"`
 	SentAt              time.Time      `json:"-"`
 	PendingMedia        *PendingMedia  `json:"-"`

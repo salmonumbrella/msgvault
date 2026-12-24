@@ -758,3 +758,37 @@ func TestImportSlackdumpMentionsFollowMergeOfEarlierMention(t *testing.T) {
 	requirements.NoError(rows.Err())
 	assertions.Equal([]int64{survivor}, mentions)
 }
+
+func TestImportSlackdumpExcludesBotFromTopicAuthors(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(root, "general"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "users.json"), []byte(`[
+ {"id":"UALICE","team_id":"T_TEST","name":"alice"},
+ {"id":"UADA","team_id":"T_TEST","name":"ada","profile":{"display_name":"Ada","email":"ada@example.com"}},
+ {"id":"UBUILD","team_id":"T_TEST","name":"build","is_bot":true,"profile":{"display_name":"Build"}}
+]`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "channels.json"), []byte(`[{"id":"C001","name":"general","is_channel":true,"is_member":true,"members":["UALICE","UADA","UBUILD"]}]`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "general/2024-01-01.json"), []byte(`[
+ {"type":"message","ts":"1704067200.000001","user":"UADA","text":"quartz"},
+ {"type":"message","ts":"1704067201.000001","user":"UBUILD","text":"quartz"}
+]`), 0o644))
+
+	st := testutil.NewTestStore(t)
+	_, err := ImportSlackdump(ctx, st, root, SlackdumpImportOptions{Me: "UALICE"})
+	require.NoError(t, err)
+
+	ids, _, _, err := st.SearchTopicMessageIDsContext(ctx, []string{"quartz"}, nil, nil, 10)
+	require.NoError(t, err)
+	require.Len(t, ids, 2)
+	authors, err := st.TopicAuthorsContext(ctx, ids, nil)
+	require.NoError(t, err)
+	var counted []string
+	for _, author := range authors {
+		if author.Counts {
+			counted = append(counted, author.Contact.Name)
+		}
+	}
+	assert.Equal(t, []string{"Ada"}, counted)
+}
