@@ -78,6 +78,7 @@ func ParseFileWithOptions(path string, options ParseFileOptions) ([]Contact, err
 // SkippedCard retains the BEGIN line and readable fields of a malformed card.
 type SkippedCard struct {
 	Contact
+
 	Line int
 }
 
