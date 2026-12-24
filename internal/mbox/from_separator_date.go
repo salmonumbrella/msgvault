@@ -220,23 +220,23 @@ func fromSeparatorFields(line string) []string {
 	if !ok {
 		return strings.Fields(line)
 	}
-	if !strings.HasPrefix(rest, `"`) {
-		// Require Mailman's literal "at" and the full
-		// ctime date after two spaces to avoid splitting unescaped prose.
-		if sender, date, found := strings.Cut(rest, "  "); found {
-			if parts := strings.Fields(sender); len(parts) == 3 && parts[1] == "at" {
+	// Require Mailman's full ctime date after two spaces to avoid splitting prose.
+	if sender, date, found := strings.Cut(rest, "  "); found {
+		if local, host, ok := strings.Cut(sender, " at "); ok && local != "" && host != "" {
+			mailbox := local + "@" + host
+			if !strings.ContainsFunc(mailbox, unicode.IsSpace) || (strings.HasPrefix(local, `"`) && quotedMailboxLen(mailbox) == len(mailbox)) {
 				if _, err := time.Parse(time.ANSIC, strings.TrimSpace(date)); err == nil {
 					return append([]string{"From", sender}, strings.Fields(date)...)
 				}
 			}
 		}
-		return strings.Fields(line)
 	}
-	n := quotedMailboxLen(rest)
-	if n < 0 {
-		return strings.Fields(line)
+	if strings.HasPrefix(rest, `"`) {
+		if n := quotedMailboxLen(rest); n >= 0 {
+			return append([]string{"From", rest[:n]}, strings.Fields(rest[n:])...)
+		}
 	}
-	return append([]string{"From", rest[:n]}, strings.Fields(rest[n:])...)
+	return strings.Fields(line)
 }
 
 // quotedMailboxLen returns the length of the leading "local"@domain mailbox in
