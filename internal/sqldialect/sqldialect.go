@@ -15,6 +15,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 // RebindPostgreSQL converts `?` placeholders in query to PostgreSQL
@@ -109,7 +111,9 @@ func hasSQLiteExcludeCandidate(s string) bool {
 	return false
 }
 
-func quoteSQLiteFTSTerm(t string) string {
+// QuoteSQLiteFTSTerm quotes one literal FTS5 prefix term.
+func QuoteSQLiteFTSTerm(t string) string {
+	t = textutil.WithoutSoftHyphens(t)
 	t = strings.ReplaceAll(t, `"`, `""`)
 	t = strings.ReplaceAll(t, "*", "")
 	return `"` + t + `"*`
@@ -124,7 +128,7 @@ func SQLiteFTSExpr(terms []string, separator string) string {
 		if !HasFTSToken(t) {
 			continue
 		}
-		quoted = append(quoted, quoteSQLiteFTSTerm(t))
+		quoted = append(quoted, QuoteSQLiteFTSTerm(t))
 	}
 	return strings.Join(quoted, separator)
 }
@@ -140,7 +144,7 @@ func SQLiteFTSExcludeExpr(terms []string) string {
 		if !hasSQLiteExcludeCandidate(t) {
 			continue
 		}
-		quoted = append(quoted, quoteSQLiteFTSTerm(t))
+		quoted = append(quoted, QuoteSQLiteFTSTerm(t))
 	}
 	return strings.Join(quoted, " OR ")
 }
@@ -188,6 +192,9 @@ func EscapeTSQueryTerm(s string) []string {
 		}
 	}
 	for _, r := range s {
+		if r == '\u00ad' {
+			continue
+		}
 		if ftsTokenRune(r) {
 			cur.WriteRune(r)
 		} else {

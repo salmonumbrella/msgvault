@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/msgvault/internal/sqldialect"
 	"go.kenn.io/msgvault/internal/sqliteutil"
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 const (
@@ -177,7 +178,7 @@ func sqliteSearchableBodyContextTerms(ctx context.Context, terms []string) ([]st
 		// SQLiteQueryDialect removes embedded '*' before quoting the MATCH
 		// phrase, so probe the same literal text rather than tokenizing '*' as
 		// a separator here.
-		args = append(args, i+1, i, strings.ReplaceAll(term, "*", ""))
+		args = append(args, i+1, i, strings.ReplaceAll(textutil.WithoutSoftHyphens(term), "*", ""))
 	}
 	if _, err := scratch.ExecContext(ctx, fmt.Sprintf(`
 		INSERT INTO term_probe(rowid, term_id, body) VALUES %s
@@ -547,6 +548,7 @@ func (e *SQLiteEngine) loadBodyContextChunks(
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("message %d body context: %w", messageID, err)
 		}
+		prefix = textutil.WithoutSoftHyphens(prefix)
 		bodies[messageID] = prefix
 		messageChunks := makeBodyContextChunks(messageID, prefix, len(chunks)+1)
 		states[messageID] = bodyContextSourceState{

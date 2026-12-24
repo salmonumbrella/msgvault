@@ -40,6 +40,28 @@ func TestStoreRebuildFTSRelayedSender(t *testing.T) {
 	assertFTSContains(t, f.Store, "notifications", 1)
 }
 
+func addChatFTSMessage(f *storetest.Fixture, kind, sender, recipient, body string) int64 {
+	f.T.Helper()
+	ctx := f.T.Context()
+	from, err := f.Store.EnsureParticipantByIdentifierContext(ctx, kind, sender, sender)
+	require.NoError(f.T, err)
+	roles := []store.RecipientSet{{Type: "from", ParticipantIDs: []int64{from}, DisplayNames: []string{sender}}}
+	if recipient != "" {
+		to, err := f.Store.EnsureParticipantByIdentifierContext(ctx, kind, recipient, recipient)
+		require.NoError(f.T, err)
+		roles = append(roles, store.RecipientSet{Type: "to", ParticipantIDs: []int64{to}, DisplayNames: []string{recipient}})
+	}
+	id, err := f.Store.PersistMessageContext(ctx, &store.MessagePersistData{
+		Message: &store.Message{ConversationID: f.ConvID, SourceID: f.Source.ID, SourceMessageID: kind + "-" + sender,
+			MessageType: kind, SenderID: sql.NullInt64{Int64: from, Valid: true}},
+		Recipients: roles,
+		BodyText:   sql.NullString{String: body, Valid: true},
+		FTS:        &store.FTSDoc{Body: body, FromAddr: sender, ToAddrs: recipient},
+	})
+	require.NoError(f.T, err)
+	return id
+}
+
 // TestStore_RebuildFTS_HappyPath verifies RebuildFTS on a healthy database
 // recreates the FTS index with correct searchable content.
 // Runs on both SQLite and PostgreSQL — PG verification uses the tsvector column.
@@ -65,10 +87,16 @@ func TestStore_RebuildFTS_HappyPath(t *testing.T) {
 		sql.NullString{String: "banana bread recipe", Valid: true}, sql.NullString{}),
 		"UpsertMessageBody 2")
 
+	addChatFTSMessage(f, "linkedin", "Piper", "Morgan", "hello")
+	addChatFTSMessage(f, "tiktok_export", "Quinn", "", "hello")
+
 	n, err := f.Store.RebuildFTS(nil)
 	require.NoError(err, "RebuildFTS")
-	assert.Equal(int64(2), n, "RebuildFTS rows")
+	assert.Equal(int64(4), n, "RebuildFTS rows")
 
+	assertFTSContains(t, f.Store, "Piper", 1)
+	assertFTSContains(t, f.Store, "Morgan", 1)
+	assertFTSContains(t, f.Store, "Quinn", 1)
 	assertFTSContains(t, f.Store, "banana", 1)
 	assertFTSContains(t, f.Store, "alice", 1)
 }

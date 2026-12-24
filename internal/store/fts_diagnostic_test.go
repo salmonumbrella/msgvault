@@ -21,6 +21,7 @@ func TestFTSDiagnosticDocuments(t *testing.T) {
 		change            func(*testing.T, *store.Store, int64)
 	}{
 		{name: "matching", body: "private synthetic orchard"},
+		{name: "soft hyphen", body: "in\u00advoice"},
 		{name: "legitimately empty"},
 		{name: "missing", issue: "missing", change: func(t *testing.T, st *store.Store, id int64) {
 			t.Helper()
@@ -103,7 +104,7 @@ func TestFTSDiagnosticVoiceTranscript(t *testing.T) {
 	mappings, err := st.VoiceTranscriptMappings(t.Context(), "destination", 0, 8)
 	require.NoError(t, err)
 	require.Len(t, mappings, 1)
-	require.NoError(t, st.SaveVoiceTranscript(t.Context(), mappings[0], "dinner Thursday"))
+	require.NoError(t, st.SaveVoiceTranscript(t.Context(), mappings[0], "dinner Thurs\u00adday"))
 
 	got, err := st.DiagnoseFTSContext(t.Context(), store.FTSDiagnosticOptions{})
 	require.NoError(t, err)

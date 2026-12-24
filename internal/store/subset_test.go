@@ -2996,7 +2996,13 @@ func TestCopySubset_FTSPopulated(t *testing.T) {
 
 	srcDB := createTestSourceDB(t, srcDir, 5)
 
-	_, err := CopySubset(t.Context(), srcDB, dstDir, 5, false)
+	src, err := sql.Open(sqliteutil.DriverName(), srcDB)
+	require.NoError(t, err)
+	_, err = src.ExecContext(t.Context(), "UPDATE messages SET subject = ?", "in\u00advoice")
+	require.NoError(t, err)
+	require.NoError(t, src.Close())
+
+	_, err = CopySubset(t.Context(), srcDB, dstDir, 5, false)
 	require.NoError(t, err, "CopySubset")
 
 	db, err := sql.Open(sqliteutil.DriverName(), filepath.Join(dstDir, "msgvault.db"))
@@ -3004,7 +3010,7 @@ func TestCopySubset_FTSPopulated(t *testing.T) {
 	defer func() { _ = db.Close() }()
 
 	var count int64
-	err = db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM messages_fts").Scan(&count)
+	err = db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH 'invoice'").Scan(&count)
 	if err != nil {
 		t.Skip("FTS5 not available")
 	}

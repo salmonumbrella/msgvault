@@ -29,6 +29,7 @@ import (
 // startup on a large archive).
 const (
 	migrationPersonFactOutcomes               = "person_fact_outcomes_v1"
+	migrationSoftHyphenFTS                    = "soft_hyphen_fts"
 	migrationCalendarEventProjectionV1        = "calendar_event_projection_v1"
 	migrationAppleWhatsAppNameProvenance      = "apple_whatsapp_name_provenance_v1"
 	migrationNativeEmailObservationProvenance = "native_email_observation_provenance_v1"

@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/msgvault/internal/sqldialect"
 	"go.kenn.io/msgvault/internal/sqliteutil"
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 // SQLiteTimestampLayout is the Go layout matching strftime('%Y-%m-%d %H:%M:%f').
@@ -400,13 +401,28 @@ func (d *SQLiteDialect) InsertOrIgnorePrefix(sql string) string { return sql }
 // InsertOrIgnoreSuffix returns "" for SQLite — OR IGNORE is in the statement prefix.
 func (d *SQLiteDialect) InsertOrIgnoreSuffix() string { return "" }
 
+func prepareSQLiteFTSDoc(doc FTSDoc) FTSDoc {
+	doc.Subject = textutil.WithoutSoftHyphens(doc.Subject)
+	doc.Body = textutil.WithoutSoftHyphens(doc.Body)
+	doc.FromAddr = textutil.WithoutSoftHyphens(doc.FromAddr)
+	doc.ToAddrs = textutil.WithoutSoftHyphens(doc.ToAddrs)
+	doc.CcAddrs = textutil.WithoutSoftHyphens(doc.CcAddrs)
+	return doc
+}
+
+// SQLite stores voice text after Cc, separated by a newline when present.
+func sqliteFTSVoiceSuffix(messageID string) string {
+	return `COALESCE(char(10) || NULLIF(replace(` + voiceSearchSQL(false, messageID) + `, char(173), ''), ''), '')`
+}
+
 // FTSUpsert inserts or replaces an FTS5 row. FTS5 requires rowid to be
 // specified explicitly so the virtual table's rowid matches messages.id;
 // the dialect owns this detail so callers don't pass messageID twice.
 func (d *SQLiteDialect) FTSUpsert(q querier, doc FTSDoc) error {
+	doc = prepareSQLiteFTSDoc(doc)
 	_, err := q.Exec(
 		`INSERT OR REPLACE INTO messages_fts(rowid, message_id, subject, body, from_addr, to_addr, cc_addr)
-		VALUES (?, ?, ?, ?, ?, ?, ? || COALESCE(char(10) || NULLIF(`+voiceSearchSQL(false, "?")+`, ''), ''))`,
+		VALUES (?, ?, ?, ?, ?, ?, ? || `+sqliteFTSVoiceSuffix("?")+`)`,
 		doc.MessageID, doc.MessageID, doc.Subject, doc.Body,
 		doc.FromAddr, doc.ToAddrs, doc.CcAddrs, doc.MessageID,
 	)
@@ -426,7 +442,8 @@ func (d *SQLiteDialect) FTSMatches(q querier, doc FTSDoc) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	voice := speech.String
+	doc = prepareSQLiteFTSDoc(doc)
+	voice := textutil.WithoutSoftHyphens(speech.String)
 	if voice != "" {
 		voice = "\n" + voice
 	}
@@ -499,13 +516,19 @@ func (d *SQLiteDialect) InvalidateFTSForMessage(q querier, messageID int64) erro
 // FTSBackfillBatchSQL returns the SQL to backfill FTS5 for a range of message IDs.
 // Parameters: fromID(?), toID(?)
 func (d *SQLiteDialect) FTSBackfillBatchSQL() string {
+	return sqliteFTSBackfillSQL() + " WHERE m.id >= ? AND m.id < ?"
+}
+
+func sqliteFTSBackfillSQL() string {
 	envelope := storedFTSEnvelopeSQL("GROUP_CONCAT")
+	fields := []string{envelope.subject, "COALESCE(mb.body_text, '')", envelope.fromAddr, envelope.toAddrs, envelope.ccAddrs}
+	for i, field := range fields {
+		fields[i] = "replace(" + field + ", char(173), '')"
+	}
 	return `INSERT OR REPLACE INTO messages_fts (rowid, message_id, subject, body, from_addr, to_addr, cc_addr)
-		SELECT m.id, m.id, ` + envelope.subject + `, COALESCE(mb.body_text, ''), ` +
-		envelope.fromAddr + `, ` + envelope.toAddrs + `, ` + envelope.ccAddrs + ` || COALESCE(char(10) || NULLIF(` + voiceSearchSQL(false, "m.id") + `, ''), '')` + `
+		SELECT m.id, m.id, ` + strings.Join(fields, ", ") + " || " + sqliteFTSVoiceSuffix("m.id") + `
 		FROM messages m
-		LEFT JOIN message_bodies mb ON mb.message_id = m.id
-		WHERE m.id >= ? AND m.id < ?`
+		LEFT JOIN message_bodies mb ON mb.message_id = m.id`
 }
 
 func (d *SQLiteDialect) FTSBackfillMissingBatchSQL(ctx context.Context, db *sql.DB) (string, error) {

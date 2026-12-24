@@ -3136,6 +3136,12 @@ func (s *Store) initSchemaPhasesContext(ctx context.Context, deferred *[]func(co
 	}
 
 	if err := runOrDefer(func(ctx context.Context) error {
+		return s.runOnceMigration(ctx, migrationSoftHyphenFTS, 1, false, s.repairSoftHyphenFTS)
+	}); err != nil {
+		return fmt.Errorf("repair soft-hyphen search entries: %w", err)
+	}
+
+	if err := runOrDefer(func(ctx context.Context) error {
 		if err := s.ensureMetadataFTS(ctx, available); err != nil {
 			return fmt.Errorf("initialize metadata substring index: %w", err)
 		}
