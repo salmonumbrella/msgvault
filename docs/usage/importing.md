@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-23"
+last_edited: "2026-12-24"
 title: Importing Local Email
 description: Bring local email archives into msgvault, or backfill older Gmail and IMAP messages.
 ---
@@ -363,9 +363,10 @@ msgvault search "old receipt" --deletion-scope deleted
 
 Moving a message can leave a flagged copy in the old mailbox. `import-emlx`
 therefore doesn't mark a message if another copy had no flag when last imported,
-even if that copy's file or folder is now gone. The next import clears the mark
-if you undelete the message or an unflagged copy appears in a new place. A new
-copy also clears a mark you set with `msgvault deletion mark`.
+even if that copy's file or folder is now gone. The next import clears the mark,
+including one you set with `msgvault deletion mark`, if you undelete the message
+or the import reads an unflagged file it has no record of, such as a new copy or
+a file last imported before v0.22.0. You can then mark the message again.
 
 [`msgvault gc`](deletion.md#permanently-purge-source-deleted-mail-from-the-local-archive)
 removes marked mail from the archive. Erase deleted mail in Apple Mail first:
@@ -373,8 +374,8 @@ while the flagged file exists, the next import archives it again, still marked,
 and restores a mark you cleared with `msgvault deletion mark --undo`.
 
 To mark deleted mail you imported with an earlier version, import the same
-directory once with `--full-reconcile`. Earlier versions didn't record the flag,
-so a message stays unmarked if a copy they imported is now gone.
+directory once with `--full-reconcile`. If that version was v0.22.0 or later, it
+recorded copies without the flag, so a message stays unmarked if one is now gone.
 
 ### Message identifiers and replies
 
