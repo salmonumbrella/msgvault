@@ -341,10 +341,9 @@ func stageDeleteDaemonErr(op string, err error) error {
 	}
 	switch apiErr.APIErrorCode() {
 	case "candidate_pool_saturated":
-		return fmt.Errorf("%s: the search matches more than %s items, the most stage-delete handles in one run; "+
-			"pick a date and run the search twice, first with before: and then with after: that date, on every side of any |; "+
-			"if a side then has two before: or older_than: filters, keep only the earlier date; "+
-			"if it has two after: or newer_than: filters, keep only the later date", op, formatCount(query.MaxStageDeletionResults))
+		return fmt.Errorf("%s: the search matches over %s items; split it by date, "+
+			"adding before: a date in one run and after: that date in the next, on every side of any |, "+
+			"but never add a date looser than one already there", op, formatCount(query.MaxStageDeletionResults))
 	case analyticalCacheUnavailableCode:
 		return fmt.Errorf("%s: %s; retry shortly if the analytical cache is still building, "+
 			"or run 'msgvault build-cache' and rerun stage-delete", op, apiErr.Message)
