@@ -1486,23 +1486,32 @@ func TestImportMbox_InterruptedImagesStayPending(t *testing.T) {
 	}
 }
 
+func batchMboxFile(t *testing.T, messages ...[]byte) string {
+	t.Helper()
+	var buf strings.Builder
+	for _, raw := range messages {
+		buf.WriteString("From me@example.com Mon Jan 1 12:00:00 2024\n")
+		buf.Write(raw)
+		if raw[len(raw)-1] != '\n' {
+			buf.WriteByte('\n')
+		}
+	}
+	path := filepath.Join(t.TempDir(), "mail.mbox")
+	require.NoError(t, os.WriteFile(path, []byte(buf.String()), 0o600))
+	return path
+}
+
 func TestImportMboxLoopsSkipSpam(t *testing.T) {
-	testutil.SkipIfPostgres(t, "SQLite fixtures require SQLite")
-	tmp := t.TempDir()
-	st := testutil.NewSQLiteTestStoreAt(t, filepath.Join(tmp, "msgvault.db"))
+	st := testutil.NewTestStore(t)
 	const owner = "owner@example.com"
-	var data strings.Builder
-	for _, label := range []string{"Spam", "Inbox"} {
-		data.WriteString("From sender@example.com Mon Jan 1 12:00:00 2024\n")
-		data.Write(email.NewMessage().From("sender@example.com").To(owner).
+	question := func(label string) []byte {
+		return email.NewMessage().From("sender@example.com").To(owner).
 			Date("Mon, 01 Jan 2024 12:00:00 +0000").Subject(label).
 			Header("Message-ID", "<"+label+"@example.com>").
 			Header("X-Gmail-Labels", label).
-			Body("Can you confirm your bank details today?\n").Bytes())
-		data.WriteString("\n")
+			Body("Can you confirm your bank details today?\n").Bytes()
 	}
-	path := filepath.Join(tmp, "questions.mbox")
-	require.NoError(t, os.WriteFile(path, []byte(data.String()), 0600))
+	path := batchMboxFile(t, question("Spam"), question("Inbox"))
 	summary, err := ImportMbox(t.Context(), st, path, MboxImportOptions{
 		SourceType: "mbox", Identifier: owner, NoResume: true,
 	})

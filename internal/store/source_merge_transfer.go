@@ -178,7 +178,9 @@ func (s *Store) applySourceMergePlan(ctx context.Context, tx *loggedTx, from, in
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if err == nil && (targetRole != l.role || l.preserved) {
+		// Older syncs left junk folders without a role. Renaming them would lose the junk name match.
+		legacyJunk := l.role == "" && targetRole == LabelSystemRoleJunk
+		if err == nil && (l.preserved || targetRole != l.role && !legacyJunk) {
 			// Sharing a name does not prove the same provider role. Keep the
 			// incoming role without changing the destination label's meaning.
 			// Previously archived roles also stay separate across later merges.

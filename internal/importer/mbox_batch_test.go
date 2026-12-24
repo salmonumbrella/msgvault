@@ -9,8 +9,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/mattn/go-sqlite3"
@@ -21,21 +19,6 @@ import (
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/email"
 )
-
-func batchMboxFile(t *testing.T, messages ...[]byte) string {
-	t.Helper()
-	var buf strings.Builder
-	for _, raw := range messages {
-		buf.WriteString("From me@example.com Mon Jan 1 12:00:00 2024\n")
-		buf.Write(raw)
-		if raw[len(raw)-1] != '\n' {
-			buf.WriteByte('\n')
-		}
-	}
-	path := filepath.Join(t.TempDir(), "mail.mbox")
-	require.NoError(t, os.WriteFile(path, []byte(buf.String()), 0o600))
-	return path
-}
 
 func TestImportMboxBatchCommit(t *testing.T) {
 	st, _ := openTestStore(t)

@@ -902,17 +902,18 @@ func TestLoopConversationPagingReadsHeadsOnce(t *testing.T) {
 
 func TestLoopsSkipJunkLabels(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		role   string
-		inbox  bool
-		listed bool
+		name, labelType string
+		role            string
+		inbox           bool
+		listed          bool
 	}{
-		{"SPAM", "", false, false},
-		{"Junk E-mail", "", false, false},
-		{"INBOX.spam", store.LabelSystemRoleJunk, false, false},
-		{"Spam", "", true, false},
-		{"Junk Receipts", "", false, true},
-		{"Trash", "", false, true},
+		{"Junk", "user", "", false, true},
+		{"SPAM", "system", "", false, false},
+		{"Junk E-mail", "system", "", false, false},
+		{"INBOX.spam", "system", store.LabelSystemRoleJunk, false, false},
+		{"Spam", "system", "", true, false},
+		{"Junk Receipts", "system", "", false, true},
+		{"Trash", "system", "", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := storetest.New(t)
@@ -920,7 +921,7 @@ func TestLoopsSkipJunkLabels(t *testing.T) {
 				From: loopAlex, To: []string{loopOwner}, Body: "Can you send the contract?", SentAt: loopAgo(3 * loopDay),
 			})
 			labels, err := f.Store.EnsureLabelsBatch(t.Context(), f.Source.ID, map[string]store.LabelInfo{
-				tc.name: {Name: tc.name, Type: "system", SystemRole: tc.role},
+				tc.name: {Name: tc.name, Type: tc.labelType, SystemRole: tc.role},
 			})
 			require.NoError(t, err)
 			require.NoError(t, f.Store.LinkMessageLabel(t.Context(), id, labels[tc.name]))
