@@ -156,6 +156,47 @@ func TestObservationOldEditAndVisibility(t *testing.T) {
 	assert.Empty(t, s.observations(person))
 }
 
+func TestObservationDuplicateAfterRevocation(t *testing.T) {
+	s, person := newObservationSweep(t)
+	fp := grantObservations(t, s)
+	drop := s.chat("direct_chat", "I run", day)
+	require.Equal(t, []int64{drop}, s.run())
+	_, err := s.f.Store.RevokePersonObservationConsent(t.Context(), fp, "owner")
+	require.NoError(t, err)
+	keep := s.chat("direct_chat", "I run.", day)
+	s.update("INSERT INTO message_observations(message_id, observations) VALUES (?, '[]')", keep)
+	_, err = s.f.Store.MergeDuplicates(t.Context(), keep, []int64{drop}, "observations")
+	require.NoError(t, err)
+	rows := s.observations(person)
+	require.Len(t, rows, 1)
+	assert.Equal(t, keep, rows[0].MessageID)
+	assert.Equal(t, "I run", rows[0].Quote)
+}
+
+func TestObservationOwnerAccount(t *testing.T) {
+	s, person := newObservationSweep(t)
+	grantObservations(t, s)
+	first := s.chat("direct_chat", "I run", day)
+	s.chat("direct_chat", "I walk", day)
+	s.update("UPDATE sources SET source_type='google_chat' WHERE source_type='telegram'")
+	s.update("UPDATE messages SET message_type='google_chat' WHERE message_type='telegram'")
+	s.update(`INSERT INTO message_observations(message_id, observations) VALUES (?, '[{"quote":"I run"}]')`, first)
+	require.NoError(t, s.f.Store.AddAccountIdentity(s.f.Source.ID, alex, "manual"))
+	assert.Empty(t, s.run())
+	assert.Empty(t, s.observations(person))
+}
+
+type countingReservations struct {
+	peoplesweep.CommitmentStore
+
+	attempts int
+}
+
+func (r *countingReservations) ReserveCommitmentBudget(ctx context.Context, reservation peoplesweep.CommitmentReservation) error {
+	r.attempts++
+	return r.CommitmentStore.ReserveCommitmentBudget(ctx, reservation)
+}
+
 func TestObservationBudget(t *testing.T) {
 	s, _ := newObservationSweep(t)
 	grantObservations(t, s)
@@ -163,8 +204,12 @@ func TestObservationBudget(t *testing.T) {
 	s.worker.Config.Budgets.MaxRequestsPerPerson = 1
 	mail := s.email(alex, []string{me}, "I'll call.", ago(day))
 	chat := s.chat("group_chat", "I run", day)
+	other := s.chat("group_chat", "I walk", day)
+	counter := &countingReservations{CommitmentStore: s.worker.Commitments}
+	s.worker.Commitments = counter
 	assert.Equal(t, []int64{mail}, s.run())
-	assert.Equal(t, []int64{chat}, s.run())
+	assert.Equal(t, 2, counter.attempts)
+	assert.ElementsMatch(t, []int64{chat, other}, s.run())
 }
 
 func TestObservationIdentityChanges(t *testing.T) {

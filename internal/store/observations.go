@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/v2"
+	"errors"
 	"strings"
 	"time"
 
@@ -33,6 +35,8 @@ JOIN conversations c ON c.id=m.conversation_id
 JOIN person_participants pp ON pp.participant_id=COALESCE(m.sender_id,
  (SELECT MIN(fr.participant_id) FROM message_recipients fr WHERE fr.message_id=m.id AND fr.recipient_type='from' HAVING MIN(fr.participant_id)=MAX(fr.participant_id)))
 WHERE c.conversation_type IN ('direct_chat','group_chat') AND NOT COALESCE(m.is_from_me,FALSE)
+AND NOT EXISTS (SELECT 1 FROM person_participants own
+ WHERE own.person_id=pp.person_id AND own.participant_id IN (` + OwnerParticipantIDsSQL() + `))
 AND m.sent_at IS NOT NULL AND m.message_type NOT IN ('email','calendar_event','meeting_transcript','synctech_sms_call')
 AND ` + eligible + ` AND ` + trusted, append(args, types...)
 }
@@ -167,10 +171,31 @@ func (s *Store) PersonObservations(ctx context.Context, personID int64, includeS
 	return out, rows.Err()
 }
 
-func scheduleObservationTx(ctx context.Context, tx *loggedTx, from, into int64) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO message_observations(message_id)
-SELECT ? FROM message_observations WHERE message_id=? AND (observations IS NULL OR observations <> '[]')
-ON CONFLICT(message_id) DO NOTHING`, into, from)
+func (s *Store) scheduleObservationTx(ctx context.Context, tx *loggedTx, from, into int64) error {
+	var raw sql.NullString
+	err := tx.QueryRowContext(ctx, `SELECT observations FROM message_observations
+		WHERE message_id=? AND (observations IS NULL OR observations <> '[]')`, from).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if raw.Valid {
+		body, err := s.lockCommitmentBodyTx(ctx, tx, into)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		var saved []peoplesweep.Observation
+		if err := json.Unmarshal([]byte(raw.String), &saved); err != nil {
+			return err
+		}
+		source := peoplesweep.CommitmentSource{Body: body, Authored: preprocess.MaskReplyQuotes(body)}
+		raw.Valid = err == nil && source.MatchesObservations(saved)
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO message_observations(message_id, observations)
+		VALUES (?, ?) ON CONFLICT(message_id) DO UPDATE SET observations=excluded.observations
+		WHERE message_observations.observations IS NULL OR message_observations.observations='[]'`, into, raw)
 	return err
 }
 

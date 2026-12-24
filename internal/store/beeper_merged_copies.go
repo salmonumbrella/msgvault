@@ -119,7 +119,7 @@ func (s *Store) ApplyBeeperMergedCopies(ctx context.Context) (string, int, error
 			end := min(start+256, len(report.Hide))
 			args := []any{batch}
 			for _, row := range report.Hide[start:end] {
-				if err := scheduleObservationTx(ctx, tx, row.MessageID, row.survivor); err != nil {
+				if err := s.scheduleObservationTx(ctx, tx, row.MessageID, row.survivor); err != nil {
 					return err
 				}
 				args = append(args, row.MessageID)

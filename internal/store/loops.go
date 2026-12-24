@@ -800,7 +800,7 @@ func (s *Store) copyLoopDecisionTx(ctx context.Context, tx *loggedTx, from, into
 			return err
 		}
 	}
-	if err := scheduleObservationTx(ctx, tx, from, into); err != nil {
+	if err := s.scheduleObservationTx(ctx, tx, from, into); err != nil {
 		return err
 	}
 	return s.copyCommitmentsTx(ctx, tx, from, into)
