@@ -125,7 +125,7 @@ func TestICSCalendarTimeZone(t *testing.T) {
 
 func TestICSCalendarTimeZoneRetained(t *testing.T) {
 	for _, tc := range []struct{ name, declared, context, want string }{
-		{"declared custom", "Customized Time Zone", "", ""},
+		{"declared custom", "Customized Time Zone", "", "2026-07-15T04:30:00Z"},
 		{"explicit context", "America/New_York", "Asia/Tokyo", "2026-07-15T01:00:00Z"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -138,10 +138,6 @@ func TestICSCalendarTimeZoneRetained(t *testing.T) {
 			text = strings.Replace(text, "DTSTART;TZID=Customized Time Zone:20260715T100000", "DTSTART:20260715T100000", 1)
 			text = strings.Replace(text, "END:VCALENDAR", "BEGIN:VEVENT\nUID:second@example.com\nDTSTAMP:20260101T000000Z\nDTSTART:20260715T100000\nEND:VEVENT\nEND:VCALENDAR", 1)
 			components, err := ParseICS([]byte(text), "", tc.context)
-			if tc.want == "" {
-				requirements.Error(err)
-				return
-			}
 			requirements.NoError(err)
 			requirements.Len(components, 2)
 			for _, component := range components {
@@ -448,7 +444,7 @@ func TestICSRecurrenceAndBounds(t *testing.T) {
 }
 
 func TestICSRejectMalformed(t *testing.T) {
-	const zone = "BEGIN:VCALENDAR\r\nBEGIN:VTIMEZONE\r\nTZID:Custom/Test\r\nBEGIN:STANDARD\r\nDTSTART:20270101T000000\r\nTZOFFSETFROM:-0500\r\nTZOFFSETTO:-0500\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:test@example.com\r\nDTSTART;TZID=Custom/Test:20270302T120000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+	const zone = "BEGIN:VCALENDAR\r\nBEGIN:VTIMEZONE\r\nTZID:Custom/Test\r\nBEGIN:STANDARD\r\nDTSTART:20270101T000000\r\nTZOFFSETFROM:-0400\r\nTZOFFSETTO:-0500\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:test@example.com\r\nDTSTART;TZID=Custom/Test:20270302T120000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
 	for _, tc := range []struct{ name, raw, want string }{
 		{"custom VTIMEZONE rejects", zone, `load time zone "Custom/Test"`},
 		{"unknown excluded date zone", strings.Replace(icsExample, "SUMMARY:", "EXDATE;TZID=Unknown/Zone:20270315T090000\r\nSUMMARY:", 1), `load time zone "Unknown/Zone"`},
@@ -477,14 +473,67 @@ func TestICSRejectMalformed(t *testing.T) {
 }
 
 func TestParseICSCustomizedZone(t *testing.T) {
-	t.Run("custom zone rejects", func(t *testing.T) {
-		raw, err := os.ReadFile("testdata/customized-no-dst.ics")
+	fixed, err := os.ReadFile("testdata/customized-no-dst.ics")
+	require.NoError(t, err)
+	t.Run("UTC with TZID", func(t *testing.T) {
+		text := strings.Replace(string(fixed), "END:VEVENT", "EXDATE;TZID=Customized Time Zone:20260715T043000Z\r\nEND:VEVENT", 1)
+		components, err := ParseICS([]byte(text), "", "")
 		require.NoError(t, err)
-		_, err = ParseICS(raw, "", "")
-		require.ErrorContains(t, err, "time zone")
+		require.Len(t, components, 1)
+		assert.Equal(t, "2026-07-15T04:30:00Z", components[0].Event.Start.Format(time.RFC3339))
+		assert.Equal(t, []string{"EXDATE;TZID=<+0530>-05:30:20260715T043000Z"}, components[0].Event.Recurrence)
 	})
+	// Fixed offsets bypass transition parsing, but still require one start per observance.
+	const start = "DTSTART:16010101T000000"
+	for _, tc := range []struct{ name, replacement string }{
+		{"missing start", ""},
+		{"duplicate start", start + "\r\n" + start},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseICS([]byte(strings.Replace(string(fixed), start, tc.replacement, 1)), "", "")
+			require.ErrorContains(t, err, "load time zone")
+		})
+	}
+
+	raw, err := os.ReadFile("testdata/outlook.ics")
+	require.NoError(t, err)
+	base := strings.ReplaceAll(string(raw), "Eastern Standard Time", "Customized Time Zone")
+	base = strings.Replace(base, "BYMONTH=11", "BYMONTH=11;INTERVAL=1;WKST=MO", 1)
+	t.Run("last Sunday", func(t *testing.T) {
+		text := strings.NewReplacer("2SU", "-1SU", "20270706", "20270316").Replace(base)
+		components, err := ParseICS([]byte(text), "", "")
+		require.NoError(t, err)
+		require.Len(t, components, 1)
+		assert.Equal(t, "2027-03-16T14:00:00Z", components[0].Event.Start.Format(time.RFC3339))
+	})
+	t.Run("last Friday", func(t *testing.T) {
+		text := strings.NewReplacer("2SU", "-1FR", "20270706", "20270327").Replace(base)
+		components, err := ParseICS([]byte(text), "", "")
+		require.NoError(t, err)
+		require.Len(t, components, 1)
+		assert.Equal(t, "2027-03-27T13:00:00Z", components[0].Event.Start.Format(time.RFC3339))
+	})
+	for _, tc := range []struct{ name, old, replacement string }{
+		{"RDATE", "END:STANDARD", "RDATE:20261101T020000\r\nEND:STANDARD"},
+		{"EXDATE", "END:DAYLIGHT", "EXDATE:20270314T020000\r\nEND:DAYLIGHT"},
+		{"EXRULE", "END:STANDARD", "EXRULE:FREQ=YEARLY\r\nEND:STANDARD"},
+		{"fractional start", "16010311T020000", "16010311T020000.5"},
+		{"until", "INTERVAL=1", "UNTIL=20300101T000000Z"},
+		{"month day", "INTERVAL=1", "BYMONTHDAY=1"},
+		{"January", "BYMONTH=11", "BYMONTH=1"},
+		{"conflicting definitions", "BEGIN:VTIMEZONE", "BEGIN:VTIMEZONE\r\nTZID:Customized Time Zone\r\nBEGIN:STANDARD\r\nDTSTART:16010101T000000\r\nTZOFFSETFROM:+0530\r\nTZOFFSETTO:+0530\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VTIMEZONE"},
+		{"start year", "16011104", "20261104"},
+		{"mismatched offsets", "TZOFFSETFROM:-0400", "TZOFFSETFROM:-0300"},
+		{"two names", "TZID:Customized Time Zone", "TZID:Customized Time Zone\r\nTZID:Other"},
+		{"unrelated definition", "TZID:Customized Time Zone", "TZID:Other"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseICS([]byte(strings.Replace(base, tc.old, tc.replacement, 1)), "", "")
+			require.ErrorContains(t, err, "load time zone")
+		})
+	}
 	t.Run("unused unsupported zone", func(t *testing.T) {
-		raw := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTIMEZONE\r\nTZID:Custom/Test\r\nBEGIN:STANDARD\r\nDTSTART:20270101T000000\r\nTZOFFSETFROM:-0500\r\nTZOFFSETTO:-0500\r\nRDATE:20270301T020000\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:valid@example.com\r\nDTSTART:20270302T120000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+		raw := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTIMEZONE\r\nTZID:Custom/Test\r\nBEGIN:STANDARD\r\nDTSTART:20270101T000000\r\nTZOFFSETFROM:-0400\r\nTZOFFSETTO:-0500\r\nRDATE:20270301T020000\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:valid@example.com\r\nDTSTART:20270302T120000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
 		components, err := ParseICS([]byte(raw), "", "")
 		require.NoError(t, err)
 		require.Len(t, components, 1)

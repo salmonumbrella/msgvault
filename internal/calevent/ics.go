@@ -105,7 +105,7 @@ func icsEventZoneComponents(zones []*ical.Component, event *ical.Component, cale
 	used := icsEventZones(event)
 	used[calendarZone] = true
 	return slices.DeleteFunc(slices.Clone(zones), func(comp *ical.Component) bool {
-		return !used[normalizeICSZone(comp.Props.Get("TZID").Value)]
+		return !used[icsZoneID(comp)]
 	})
 }
 
@@ -171,10 +171,11 @@ func parseICS(raw []byte, method, calendarZone string, retainedCancellation bool
 			zoneComponents = append(zoneComponents, comp)
 		}
 	}
+	zones := icsFileZones(zoneComponents)
 	retainedBytes := 0
 	for index, event := range events {
 		comp := event.Component
-		loc, err := LoadZone(calendarZone)
+		loc, err := LoadZone(cmp.Or(zones[calendarZone], calendarZone))
 		if err != nil {
 			return nil, fmt.Errorf("calendar time zone: %w", err)
 		}
@@ -188,7 +189,7 @@ func parseICS(raw []byte, method, calendarZone string, retainedCancellation bool
 				return nil, fmt.Errorf("calendar is too large: its events retain more than %d bytes", maxRetainedICSBytes)
 			}
 		}
-		if err := normalizeICSParams(comp.Props); err != nil {
+		if err := normalizeICSParams(comp.Props, zones); err != nil {
 			return nil, fmt.Errorf("VEVENT %d: %w", index+1, err)
 		}
 		result, err := parseICSEvent(comp, method, loc, retainedCancellation)
@@ -231,7 +232,7 @@ func propText(props ical.Props, name string) (string, error) {
 	}
 	text := parts[0]
 	switch name {
-	case "UID", "SUMMARY", "LOCATION", "DESCRIPTION":
+	case "UID", "SUMMARY", "LOCATION", "DESCRIPTION", "TZID":
 		// These fields contain one string, even when the sender left commas unescaped.
 		text = strings.Join(parts, ",")
 	}
@@ -241,7 +242,7 @@ func propText(props ical.Props, name string) (string, error) {
 var icsDates = regexp.MustCompile(`^[0-9]{8}(,[0-9]{8})*$`)
 
 // Normalize bare dates and resolve Windows IDs and libical's prefixed IANA names.
-func normalizeICSParams(props ical.Props) error {
+func normalizeICSParams(props ical.Props, zones map[string]string) error {
 	for name, values := range props {
 		for i, prop := range values {
 			switch name {
@@ -251,6 +252,7 @@ func normalizeICSParams(props ical.Props) error {
 				}
 			}
 			zone := normalizeICSZone(prop.Params.Get("TZID"))
+			zone = cmp.Or(zones[zone], zone)
 			parsedTime := (name == "DTSTART" || name == "DTEND" || name == "RECURRENCE-ID" || name == "DTSTAMP") && i == 0 && prop.ValueType() != ical.ValueDate && !strings.HasSuffix(prop.Value, "Z")
 			if zone != "" && !parsedTime {
 				if _, err := LoadZone(zone); err != nil {
@@ -464,14 +466,14 @@ func parseICSEvent(comp *ical.Component, method string, loc *time.Location, reta
 	for _, name := range []string{"RRULE", "RDATE", "EXDATE", "EXRULE"} {
 		for _, prop := range p.Values(name) {
 			value := prop.Value
-			if (name == "RDATE" || name == "EXDATE") && prop.Params.Get("TZID") == "" && prop.ValueType() == ical.ValueDateTime {
+			if (name == "RDATE" || name == "EXDATE") && (prop.Params.Get("TZID") == "" || customZonePattern.MatchString(prop.Params.Get("TZID"))) && prop.ValueType() == ical.ValueDateTime {
 				values := strings.Split(value, ",")
 				valid := true
 				for i, v := range values {
 					date := prop
 					date.Value = v
 					resolved, _, err := icsTime(&date, loc)
-					if err != nil {
+					if err != nil || (strings.HasSuffix(v, "Z") && prop.Params.Get("TZID") != "") {
 						valid = false
 						break
 					}
@@ -479,6 +481,7 @@ func parseICSEvent(comp *ical.Component, method string, loc *time.Location, reta
 				}
 				if valid {
 					value = strings.Join(values, ",")
+					prop.Params.Del("TZID")
 				}
 			}
 			var line strings.Builder
