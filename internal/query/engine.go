@@ -134,10 +134,11 @@ const (
 	DeletionSearchAggregate DeletionSearchMode = "aggregate"
 )
 
-// MaxDeletionTargetSearchResults is the largest permitted bounded search
-// result set. Callers use the extra row as an overflow sentinel for the
-// 100,000-match staging limit.
-const MaxDeletionTargetSearchResults = 100_001
+// MaxStageDeletionResults limits matches per staging request.
+const MaxStageDeletionResults = 100_000
+
+// MaxDeletionTargetSearchResults includes one extra row to detect overflow.
+const MaxDeletionTargetSearchResults = MaxStageDeletionResults + 1
 
 // DeletionTargetSearchResolver resolves a filtered search and source deletion
 // eligibility in one backend query. Keeping this capability separate from

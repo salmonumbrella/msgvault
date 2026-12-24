@@ -2558,9 +2558,6 @@ func stringArrayArg(args map[string]any, key string) ([]string, error) {
 	return result, nil
 }
 
-// maxStageDeletionResults limits how many messages can be staged in one call.
-const maxStageDeletionResults = query.MaxDeletionTargetSearchResults - 1
-
 func (h *handlers) stageDeletion(ctx context.Context, req toolRequest) (*toolResult, error) {
 	args := req.GetArguments()
 	if _, ok := args["selection"]; ok {
@@ -2634,15 +2631,15 @@ func (h *handlers) stageDeletion(ctx context.Context, req toolRequest) (*toolRes
 		}
 		filter := query.MessageFilter{SourceID: sourceID}
 		var matched int
-		targets, matched, err = resolver.GetDeletionTargetsBySearchBounded(ctx, q, filter, mode, maxStageDeletionResults+1)
+		targets, matched, err = resolver.GetDeletionTargetsBySearchBounded(ctx, q, filter, mode, query.MaxDeletionTargetSearchResults)
 		if err == nil && mode == query.DeletionSearchFast && matched == 0 && q.HasTextTerms() {
-			targets, matched, err = resolver.GetDeletionTargetsBySearchBounded(ctx, q, filter, query.DeletionSearchDeep, maxStageDeletionResults+1)
+			targets, matched, err = resolver.GetDeletionTargetsBySearchBounded(ctx, q, filter, query.DeletionSearchDeep, query.MaxDeletionTargetSearchResults)
 		}
 		if err != nil {
 			return dependencyError("search messages for deletion", err)
 		}
-		if matched > maxStageDeletionResults {
-			return toolErrorResult(fmt.Sprintf("more than %d Gmail, Microsoft Graph, or IMAP messages match; stage_deletion stages at most %d per call. Narrow the selection with before:/after: or account and stage each part", maxStageDeletionResults, maxStageDeletionResults)), nil
+		if matched > query.MaxStageDeletionResults {
+			return toolErrorResult(fmt.Sprintf("more than %d Gmail, Microsoft Graph, or IMAP messages match; stage_deletion stages at most %d per call. Narrow the selection with before:/after: or account and stage each part", query.MaxStageDeletionResults, query.MaxStageDeletionResults)), nil
 		}
 		if matched > 0 && len(targets) == 0 {
 			return toolErrorResult(fmt.Sprintf("%d messages match, but none can be deleted from their source", matched)), nil
@@ -2663,7 +2660,7 @@ func (h *handlers) stageDeletion(ctx context.Context, req toolRequest) (*toolRes
 			After:               afterDate,
 			Before:              beforeDate,
 			Pagination: query.Pagination{
-				Limit: maxStageDeletionResults + 1,
+				Limit: query.MaxDeletionTargetSearchResults,
 			},
 		}
 		selection.applyToFilter(&filter)
@@ -2674,8 +2671,8 @@ func (h *handlers) stageDeletion(ctx context.Context, req toolRequest) (*toolRes
 			return nil, newInternalError("filter messages for deletion", err)
 		}
 
-		if len(targets) > maxStageDeletionResults {
-			return toolErrorResult(fmt.Sprintf("more than %d messages match; stage_deletion stages at most %d per call. Narrow the selection with before:/after: or account and stage each part", maxStageDeletionResults, maxStageDeletionResults)), nil
+		if len(targets) > query.MaxStageDeletionResults {
+			return toolErrorResult(fmt.Sprintf("more than %d messages match; stage_deletion stages at most %d per call. Narrow the selection with before:/after: or account and stage each part", query.MaxStageDeletionResults, query.MaxStageDeletionResults)), nil
 		}
 
 		// Build description from filters

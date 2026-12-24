@@ -343,7 +343,7 @@ func stageDeleteDaemonErr(op string, err error) error {
 	case "candidate_pool_saturated":
 		return fmt.Errorf("%s: the search matches more than %s items, the most stage-delete handles in one run; "+
 			"split it by date with before: and after: and run each part; "+
-			"if the search contains |, add the date on both sides of every |", op, formatCount(query.MaxDeletionTargetSearchResults-1))
+			"if the search contains |, add the date on both sides of every |", op, formatCount(query.MaxStageDeletionResults))
 	case analyticalCacheUnavailableCode:
 		return fmt.Errorf("%s: %s; retry shortly if the analytical cache is still building, "+
 			"or run 'msgvault build-cache' and rerun stage-delete", op, apiErr.Message)

@@ -1592,7 +1592,7 @@ func (s *Server) resolveExploreSearchWith(
 	if candidateCap <= 0 {
 		candidateCap = query.MaxExploreCandidateMessageIDs
 		if request.DeletionStaging {
-			candidateCap = query.MaxDeletionTargetSearchResults - 1
+			candidateCap = query.MaxStageDeletionResults
 		}
 	}
 	ids := make([]int64, 0)
