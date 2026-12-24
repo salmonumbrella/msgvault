@@ -2051,9 +2051,10 @@ func TestEngine_MaildirDraft(t *testing.T) {
 
 func TestEngine_DraftEligibility(t *testing.T) {
 	for _, tc := range []struct {
-		name                               string
-		bothDrafts, hash, mixed, keepFirst bool
+		name                                         string
+		bothSent, bothDrafts, hash, mixed, keepFirst bool
 	}{
+		{name: "preferred source between sent copies", bothSent: true, keepFirst: true},
 		{name: "only drafts", bothDrafts: true, keepFirst: true},
 		{name: "content hash", hash: true},
 		{name: "merged sent beats received", mixed: true, keepFirst: true},
@@ -2068,8 +2069,12 @@ func TestEngine_DraftEligibility(t *testing.T) {
 				key = ""
 			}
 			first := addMessage(t, st, f.Source, "one", key, true)
-			second := addMessage(t, st, other, "two", key, false)
-			linkLabel(t, st, f.Source.ID, first, "DRAFT", "Drafts", "system")
+			second := addMessage(t, st, other, "two", key, tc.bothSent)
+			if tc.bothSent {
+				linkLabel(t, st, other.ID, second, "Sent", "Sent", "user")
+			} else {
+				linkLabel(t, st, f.Source.ID, first, "DRAFT", "Drafts", "system")
+			}
 			if tc.mixed {
 				linkLabel(t, st, f.Source.ID, first, "SENT", "Sent", "system")
 			}
@@ -2083,6 +2088,7 @@ func TestEngine_DraftEligibility(t *testing.T) {
 			}
 			eng := dedup.NewEngine(st, dedup.Config{
 				AccountSourceIDs:    []int64{f.Source.ID, other.ID},
+				SourcePreference:    []string{"gmail", "mbox"},
 				ContentHashFallback: tc.hash,
 			}, nil)
 			report, err := eng.Scan(t.Context())
