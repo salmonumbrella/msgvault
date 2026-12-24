@@ -34,8 +34,10 @@ instance via the API. Use this to set up msgvault on a NAS or server
 without a browser.
 
 By default, the remote server also registers an enabled daily Gmail sync
-account. Use --upload-only to store the token without registering that account,
-for example when setting up Calendar-only access.
+account. Daily syncs work only after the server has completed a sync-full of
+the account without --limit, --query, --after, or --before. Use --upload-only
+to store the token without registering that account, for example when setting up
+Calendar-only access.
 
 SECURITY: HTTPS is required by default to protect OAuth tokens in transit.
 Use --allow-insecure only for trusted local networks (e.g., Tailscale).
@@ -302,9 +304,11 @@ func runExportTokenWithClient(cmd *cobra.Command, args []string, client *http.Cl
 		fmt.Println("\nSetup complete! The token was uploaded without registering a Gmail sync account.")
 		fmt.Println("Run the appropriate account-registration command on the remote server.")
 	} else {
-		fmt.Println("\nSetup complete! The remote server will sync daily at 2am.")
-		fmt.Printf("To trigger an immediate sync:\n")
-		fmt.Printf("  curl -X POST -H 'X-API-Key: ...' %s/api/v1/sync/%s\n",
+		fmt.Println("\nIf the server has never completed a full sync of this account, run this on the server:")
+		oauth.PrintHeadlessCommand(os.Stdout, oauth.HeadlessSyncArgs("sync-full", email)...)
+		fmt.Println("Scheduled daily syncs work only after a full sync without --limit, --query, --after, or --before.")
+		fmt.Println("To start a later sync yourself:")
+		fmt.Printf("    curl -X POST -H 'X-API-Key: ...' %s/api/v1/sync/%s\n",
 			result.remoteURL, email)
 	}
 

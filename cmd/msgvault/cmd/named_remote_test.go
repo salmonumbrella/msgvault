@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -158,7 +159,16 @@ allow_insecure = true
 	command.Flags().String("api-key", "", "")
 	command.Flags().Bool("allow-insecure", false, "")
 	command.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{remoteName: "work"}))
-	require.NoError(runExportTokenWithClient(command, []string{"account@example.test"}, http.DefaultClient))
+	readOutput := captureStdout(t)
+	err = runExportTokenWithClient(command, []string{"account@example.test"}, http.DefaultClient)
+	output := readOutput()
+	require.NoError(err)
+
+	beforeCurl, _, found := strings.Cut(output, "curl -X POST")
+	require.True(found, "expected a curl command for later syncs")
+	assert.Contains(beforeCurl, "If the server has never completed a full sync of this account, run this on the server:")
+	assert.Contains(beforeCurl, "msgvault sync-full account@example.test")
+	assert.Contains(beforeCurl, "Scheduled daily syncs work only after a full sync without --limit, --query, --after, or --before.")
 
 	assert.Empty(received["environment"], "the environment's server receives nothing under --remote")
 	assert.Equal([]string{"work-remote-key", "work-remote-key"}, received["work"], "token upload and account registration")
