@@ -130,7 +130,7 @@ func runImportImessage(cmd *cobra.Command, args []string) error {
 		return errors.New("configuration is unavailable")
 	}
 	if !isDaemonCLISubprocess() {
-		return runDaemonCLICommandHTTPFromCobra(cmd, args)
+		return runDaemonCLICommandHTTPFromCobraWithLocalFiles(cmd, args)
 	}
 
 	if cleanTapbacks {

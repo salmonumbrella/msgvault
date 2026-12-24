@@ -42,6 +42,26 @@ func legacyTapbackWithOtherChat(t *testing.T) (*evidenceFixture, *ImportSummary)
 	return f, summary
 }
 
+func TestTapbackCleanupRawHandle(t *testing.T) {
+	f := newTapbackFixture(t)
+	ctx := t.Context()
+	_, err := f.chat.ExecContext(ctx, `UPDATE handle SET id='ExampleAlerts';
+ INSERT INTO message(guid,date,text) VALUES('heart',700000001,'Loved photo');
+ UPDATE message SET service='RCS'`)
+	require.NoError(t, err)
+	c := f.client(t)
+	f.importChat(t, c)
+	_, err = f.chat.ExecContext(ctx, `UPDATE message SET associated_message_guid='p:0/target',associated_message_type=2000 WHERE ROWID=2`)
+	require.NoError(t, err)
+	preview, err := c.CleanTapbacks(ctx, f.st, f.srcID, true)
+	require.NoError(t, err)
+	require.Len(t, preview.MessageIDs, 1)
+	result, err := c.CleanTapbacks(ctx, f.st, f.srcID, false)
+	require.NoError(t, err)
+	assert.Equal(t, preview.MessageIDs, result.MessageIDs)
+	assert.Equal(t, 1, result.UpdatedTargets)
+}
+
 func TestTapbackCleanupArchiveReads(t *testing.T) {
 	testutil.SkipIfPostgres(t, "counts SQLite raw payload reads with a temporary view")
 	ctx := t.Context()

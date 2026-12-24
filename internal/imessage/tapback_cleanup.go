@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	"go.kenn.io/msgvault/internal/store"
 )
@@ -129,8 +130,12 @@ func (c *Client) resolveCleanupSenders(ctx context.Context, s *store.Store, grou
 			}
 			pid, ok := participants[handle]
 			if !ok {
-				phone, email, _ := resolveHandle(handle)
-				pid, err = lookupParticipant(ctx, s, phone, email)
+				phone, email, name := resolveHandle(handle)
+				if name = strings.TrimSpace(name); name != "" && msg.IsFromMe == 0 {
+					pid, _, err = s.ParticipantByIdentifierContext(ctx, "imessage", name)
+				} else {
+					pid, err = lookupParticipant(ctx, s, phone, email)
+				}
 				if err != nil {
 					return err
 				}
