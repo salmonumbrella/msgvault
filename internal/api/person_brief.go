@@ -227,9 +227,6 @@ func (s *Server) handleListPersonBriefVersions(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "invalid_before_version", "before_version must be positive")
 		return
 	}
-	if !s.requirePerson(w, r, personID, s.writePersonBriefError) {
-		return
-	}
 	rows, err := briefs.ListPersonBriefVersionsContext(r.Context(), personID, beforeVersion, limit)
 	if err != nil {
 		s.writePersonBriefError(w, err)
@@ -249,6 +246,9 @@ func (s *Server) handleListPersonBriefVersions(w http.ResponseWriter, r *http.Re
 			return
 		}
 		response.Versions = append(response.Versions, version)
+	}
+	if !s.requirePerson(w, r, personID, s.writePersonBriefError) {
+		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, response)

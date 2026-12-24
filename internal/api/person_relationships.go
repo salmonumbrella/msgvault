@@ -302,12 +302,12 @@ func (s *Server) handleListPersonRelationships(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	if !s.requirePerson(w, r, personID, s.writeRelationshipError) {
-		return
-	}
 	views, err := relationships.ListPersonRelationshipsContext(r.Context(), personID, store.PersonRelationshipListOptions{IncludeEnded: includeEnded})
 	if err != nil {
 		s.writeRelationshipError(w, err)
+		return
+	}
+	if !s.requirePerson(w, r, personID, s.writeRelationshipError) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")

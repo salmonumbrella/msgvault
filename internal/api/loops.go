@@ -139,9 +139,6 @@ func (s *Server) handleListLoops(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "person_id and limit must be valid")
 		return
 	}
-	if opts.PersonID != 0 && !s.requirePerson(w, r, opts.PersonID, s.writePersonError) {
-		return
-	}
 	evidence := &gatedLoopEvidence{Store: loopStore, gate: s.operationGate}
 	result, err := loops.List(r.Context(), evidence, opts, s.clockNow().UTC())
 	if err != nil {
@@ -163,6 +160,9 @@ func (s *Server) handleListLoops(w http.ResponseWriter, r *http.Request) {
 			item.Counterparty.PersonID = &l.Counterparty.PersonID
 		}
 		response.Items = append(response.Items, item)
+	}
+	if opts.PersonID != 0 && !s.requirePerson(w, r, opts.PersonID, s.writePersonError) {
+		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, response)

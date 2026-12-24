@@ -959,17 +959,8 @@ func TestPersonScopedReadsRequireExistingPerson(t *testing.T) {
 	cfg.HomeDir = t.TempDir()
 	cfg.Data.DataDir = cfg.HomeDir
 	srv := NewServer(cfg, st, nil, testLogger())
-	survivorID, absorbedID := mustHTTPPersons(t, newStubIdentityCacheStore(st))
-	survivor, err := st.GetPersonContext(t.Context(), survivorID)
-	require.NoError(t, err)
-	absorbed, err := st.GetPersonContext(t.Context(), absorbedID)
-	require.NoError(t, err)
-	_, err = st.MergePersonsContext(t.Context(), store.PersonMergeRequest{
-		SurvivorID: survivor.ID, AbsorbedID: absorbed.ID,
-		ExpectedSurvivorRevision: survivor.Revision, ExpectedAbsorbedRevision: absorbed.Revision,
-		IdempotencyKey: "person-scoped-reads", Actor: "test",
-	})
-	require.NoError(t, err)
+	survivor, absorbed := personReadPair(t, st)
+	mergeReadPerson(t, st, survivor, absorbed)
 	for _, tc := range []struct {
 		name, path, code, list string
 	}{
@@ -993,6 +984,64 @@ func TestPersonScopedReadsRequireExistingPerson(t *testing.T) {
 				require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &body))
 				assert.JSONEq(t, "[]", string(body[tc.list]))
 			}
+		})
+	}
+}
+
+func personReadPair(t *testing.T, st *store.Store) (*store.Person, *store.Person) {
+	t.Helper()
+	return mustAPIPerson(t, st, "survivor@example.com", "Survivor"),
+		mustAPIPerson(t, st, "absorbed@example.com", "Absorbed")
+}
+
+func mergeReadPerson(t *testing.T, st *store.Store, survivor, absorbed *store.Person) {
+	t.Helper()
+	_, err := st.MergePersonsContext(t.Context(), store.PersonMergeRequest{
+		SurvivorID: survivor.ID, AbsorbedID: absorbed.ID,
+		ExpectedSurvivorRevision: survivor.Revision, ExpectedAbsorbedRevision: absorbed.Revision,
+		IdempotencyKey: "person-scoped-reads", Actor: "test",
+	})
+	require.NoError(t, err)
+}
+
+// Merge at the start of the list read so the interleaving is deterministic.
+type mergeDuringListStore struct {
+	*store.Store
+	merge func()
+}
+
+func (s *mergeDuringListStore) ListPersonRelationshipsContext(ctx context.Context, id int64, opts store.PersonRelationshipListOptions) ([]store.PersonRelationshipView, error) {
+	s.merge()
+	return s.Store.ListPersonRelationshipsContext(ctx, id, opts)
+}
+
+func (s *mergeDuringListStore) ListPersonBriefVersionsContext(ctx context.Context, id int64, before, limit int) ([]store.PersonBrief, error) {
+	s.merge()
+	return s.Store.ListPersonBriefVersionsContext(ctx, id, before, limit)
+}
+
+func (s *mergeDuringListStore) LoopMarksContext(ctx context.Context) (map[int64]store.LoopMark, error) {
+	s.merge()
+	return s.Store.LoopMarksContext(ctx)
+}
+
+func TestPersonListsConcurrentMerge(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{
+		peoplePath + "/%d/relationships",
+		peoplePath + "/%d/brief/versions",
+		"/api/v1/loops?person_id=%d",
+	} {
+		t.Run(path, func(t *testing.T) {
+			st := testutil.NewTestStore(t)
+			survivor, absorbed := personReadPair(t, st)
+			wrapped := &mergeDuringListStore{Store: st, merge: func() { mergeReadPerson(t, st, survivor, absorbed) }}
+			cfg := config.NewDefaultConfig()
+			cfg.HomeDir = t.TempDir()
+			cfg.Data.DataDir = cfg.HomeDir
+			srv := NewServer(cfg, wrapped, nil, testLogger())
+			resp := personRequest(t, srv, http.MethodGet, fmt.Sprintf(path, absorbed.ID), nil, "")
+			require.Equal(t, http.StatusNotFound, resp.Code, resp.Body.String())
 		})
 	}
 }
