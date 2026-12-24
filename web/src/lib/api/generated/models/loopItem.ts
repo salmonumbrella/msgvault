@@ -6,7 +6,7 @@ import type { LoopItemChannel } from "./loopItemChannel";
 import type { LoopItemKind } from "./loopItemKind";
 
 export interface LoopItem {
-  /** The message that started the wait. Done and snooze use it as the loop ID. */
+  /** The message that started the wait. Done, snooze, and mute use it as the loop ID. */
   anchor_message_id: number;
   channel: LoopItemChannel;
   conversation_id: number;

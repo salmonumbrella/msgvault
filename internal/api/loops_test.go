@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/loops"
 	"go.kenn.io/msgvault/internal/mime"
+	"go.kenn.io/msgvault/internal/personcard"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
 
@@ -488,4 +489,39 @@ func TestLoopBackfillStopsWhenServerShutsDown(t *testing.T) {
 	assert.Equal(first, result.Items[0].AnchorMessageID)
 	assert.Equal(second, result.Items[1].AnchorMessageID)
 	assert.Equal(reads+1, st.reads.Load())
+}
+
+func TestLoopMuteRoutesAndViews(t *testing.T) {
+	l := newLoopFixture(t)
+	ctx := t.Context()
+	st := l.f.Store
+	person, _, err := st.CreatePersonFromParticipant(l.f.EnsureParticipant("alex@example.test", "", "example.test"))
+	require.NoError(t, err)
+	srv := NewServerWithOptions(ServerOptions{Config: config.NewDefaultConfig(), Store: st, Logger: testLogger()})
+	checkPersonCard := func(count int) {
+		t.Helper()
+		var in personcard.Inputs
+		srv.gatherPersonCardLoops(ctx, person.ID, &in, personcard.Options{AsOf: time.Now()})
+		assert.Len(t, in.Loops, count)
+	}
+	checkPersonCard(1)
+	path := fmt.Sprintf("/api/v1/loops/%d/mute", l.owed)
+	assert.Equal(t, 400, l.do(t, http.MethodPost, path, `{"scope":"account"}`).Code)
+	w := l.do(t, http.MethodPost, path, `{"scope":"sender"}`)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	checkPersonCard(0)
+	assert.Len(t, l.list(t, "").Items, 1)
+	var mutes LoopMutesResponse
+	listed := l.do(t, http.MethodGet, "/api/v1/loops/mutes", "")
+	require.NoError(t, json.Unmarshal(listed.Body.Bytes(), &mutes))
+	require.Len(t, mutes.Items, 1)
+	assert.Equal(t, "alex@example.test", mutes.Items[0].Address)
+	unmute := func() *httptest.ResponseRecorder {
+		return l.do(t, http.MethodPost, "/api/v1/loops/unmute", w.Body.String())
+	}
+	require.Equal(t, 200, unmute().Code)
+	checkPersonCard(1)
+	missing := unmute()
+	assert.Equal(t, 404, missing.Code)
+	assert.Contains(t, missing.Body.String(), "loop_mute_not_found")
 }

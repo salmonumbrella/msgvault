@@ -144,6 +144,23 @@ func TestMCPLoopsSDKDecisionsAndList(t *testing.T) {
 	filtered := loopToolOutput[generated.LoopListResponse](t, call("list_open_loops", map[string]any{"person_id": person.ID}))
 	requirements.Len(filtered.Items, 1)
 	assertions.Equal(anchor, filtered.Items[0].AnchorMessageID)
+	muteArgs := map[string]any{"message_id": anchor, "scope": "sender"}
+	approved = false
+	assertions.True(call("mute_open_loop", muteArgs).IsError)
+	assertions.Empty(loopToolOutput[generated.LoopMutesResponse](t, call("list_muted_loops", nil)).Items)
+	approved = true
+	target := loopToolOutput[generated.LoopMuteTarget](t, call("mute_open_loop", muteArgs))
+	assertions.Contains(disclosures[len(disclosures)-1], "new questions")
+	assertions.Contains(disclosures[len(disclosures)-1], fmt.Sprintf(`"message_id":%d`, anchor))
+	mutes := loopToolOutput[generated.LoopMutesResponse](t, call("list_muted_loops", nil))
+	requirements.Len(mutes.Items, 1)
+	assertions.Equal(target.ID, mutes.Items[0].ID)
+	clearArgs := map[string]any{"id": target.ID, "scope": "sender"}
+	approved = false
+	assertions.True(call("unmute_open_loop", clearArgs).IsError)
+	approved = true
+	loopToolOutput[generated.LoopMuteTarget](t, call("unmute_open_loop", clearArgs))
+	assertions.Equal("loop_mute_not_found", loopToolFailure(t, call("unmute_open_loop", clearArgs))["error"])
 	disclosureCount := len(disclosures)
 	invalidSnooze := call("snooze_open_loop", map[string]any{"message_id": anchor, "question_message_ids": []int64{anchor}, "until": "24h"})
 	assertions.Equal("invalid_arguments", loopToolFailure(t, invalidSnooze)["error"])
@@ -192,6 +209,7 @@ func TestMCPLoopArgumentValidationAndDateResolution(t *testing.T) {
 		name string
 		args map[string]any
 	}{
+		{"mute_open_loop", map[string]any{"message_id": 1, "scope": "account"}}, {"unmute_open_loop", map[string]any{"id": 0, "scope": "sender"}},
 		{"list_open_loops", map[string]any{"limit": 0}}, {"list_open_loops", map[string]any{"limit": 201}}, {"list_open_loops", map[string]any{"limit": 1.5}},
 		{"list_open_loops", map[string]any{"person_id": 0}}, {"list_open_loops", map[string]any{"person_id": int64(1 << 53)}}, {"list_open_loops", map[string]any{"kind": "reply_owed"}},
 		{"close_open_loop", map[string]any{"message_id": 0, "question_message_ids": []int64{anchor}}}, {"close_open_loop", map[string]any{"message_id": int64(1 << 53), "question_message_ids": []int64{anchor}}}, {"close_open_loop", map[string]any{"message_id": anchor, "question_message_ids": []int64{anchor}, "note": "x"}},
@@ -350,6 +368,21 @@ func TestMCPLoopAndGenericResponseClassifiers(t *testing.T) {
 	}
 }
 
+func TestMCPLoopNoSenderToMute(t *testing.T) {
+	f, backend, anchor := loopOperationFixture(t)
+	ctx := t.Context()
+	alex := f.EnsureParticipant("alex@example.test", "", "example.test")
+	sam := f.EnsureParticipant("sam@example.test", "", "example.test")
+	require.NoError(t, f.Store.ReplaceMessageRecipients(anchor, "from", []int64{alex, sam}, []string{"alex@example.test", "sam@example.test"}))
+	_, err := f.Store.DB().ExecContext(ctx, f.Store.Rebind("UPDATE messages SET sender_id=NULL WHERE id=?"), anchor)
+	require.NoError(t, err)
+	result, err := backend.ExecuteOperation(ctx, "mute_open_loop", map[string]any{"message_id": anchor, "scope": "sender"})
+	require.NoError(t, err)
+	assertLoopRefusal(t, result, "no_sender_to_mute", false)
+	_, err = backend.client.MuteLoop(ctx, anchor, "sender")
+	require.ErrorContains(t, loopActionError(anchor, err), "no sender to mute; mute the conversation instead")
+}
+
 func TestMCPLoopRealRefusals(t *testing.T) {
 	requirements := require.New(t)
 	assertions := assert.New(t)
@@ -468,10 +501,10 @@ func TestMCPLoopListExposesSkippedUnparseable(t *testing.T) {
 
 func TestMCPLoopDiscoveryRequiresEveryDescriptorDetail(t *testing.T) {
 	_, backend, _ := loopOperationFixture(t)
-	for _, tc := range []struct{ name, id string }{{"list_open_loops", "listLoops"}, {"close_open_loop", "markLoopDone"}, {"snooze_open_loop", "snoozeLoop"}, {"reopen_open_loop", "reopenLoop"}} {
+	for _, tc := range []struct{ name, id string }{{"list_muted_loops", "listLoopMutes"}, {"mute_open_loop", "muteLoop"}, {"unmute_open_loop", "unmuteLoop"}, {"list_open_loops", "listLoops"}, {"close_open_loop", "markLoopDone"}, {"snooze_open_loop", "snoozeLoop"}, {"reopen_open_loop", "reopenLoop"}} {
 		for _, mutation := range []string{"missing", "method", "path", "query-person", "query-limit", "query-questions", "body"} {
 			t.Run(tc.id+"/"+mutation, func(t *testing.T) {
-				if (mutation == "query-person" || mutation == "query-limit") && tc.id != "listLoops" || mutation == "body" && tc.id != "snoozeLoop" ||
+				if (mutation == "query-person" || mutation == "query-limit") && tc.id != "listLoops" || mutation == "body" && tc.id != "snoozeLoop" && tc.id != "muteLoop" && tc.id != "unmuteLoop" ||
 					mutation == "query-questions" && tc.id != "markLoopDone" && tc.id != "snoozeLoop" {
 					return
 				}

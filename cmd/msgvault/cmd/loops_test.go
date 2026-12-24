@@ -87,6 +87,8 @@ func TestLoopsListRejectsBadFlags(t *testing.T) {
 		{"list", "--limit", "201"}, {"list", "--limit", "0"},
 		{"list", "--person", "0"}, {"list", "--person", "-1"},
 		{"done", "7", "--questions", "7,0"}, {"snooze", "7", "--until", "48h", "--questions", "-1"},
+		{"mute", "7"}, {"mute", "7", "--conversation", "--sender"},
+		{"unmute", "--sender", "1", "--conversation", "2"}, {"unmute", "--sender", "0"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			require := require.New(t)
@@ -218,4 +220,39 @@ func TestLoopsReopenClearsDecision(t *testing.T) {
 		anchors = append(anchors, item.AnchorMessageID)
 	}
 	assert.Contains(anchors, anchor)
+}
+
+func TestLoopsMuteCommands(t *testing.T) {
+	ctx, anchor, _ := loopsDaemon(t)
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := runLoops(ctx, t, args...)
+		require.NoError(t, err)
+		return out
+	}
+	assert.Equal(t, "Nothing is muted.\n", run("muted"))
+	assert.JSONEq(t, `{"items":[]}`, run("muted", "--json"))
+	id := strconv.FormatInt(anchor, 10)
+	var list generated.LoopListResponse
+	require.NoError(t, json.Unmarshal([]byte(run("list", "--json")), &list))
+	require.Len(t, list.Items, 2)
+	conv := strconv.FormatInt(list.Items[0].ConversationID, 10)
+	sender := strconv.FormatInt(list.Items[1].Counterparty.ParticipantID, 10)
+	assert.Equal(t, "Muted conversation "+conv+".\n", run("mute", id, "--conversation"))
+	_, err := runLoops(ctx, t, "mute", id, "--sender")
+	require.ErrorContains(t, err, "isn't an open loop.")
+	assert.Equal(t, "Muted sender "+sender+".\n", run("mute", strconv.FormatInt(list.Items[1].AnchorMessageID, 10), "--sender"))
+	assert.Equal(t, "Conversations\n  Lunch Friday?       "+conv+"\nPeople\n  alex@example.test   "+sender+"\n", run("muted"))
+	var mutes generated.LoopMutesResponse
+	require.NoError(t, json.Unmarshal([]byte(run("muted", "--json")), &mutes))
+	require.Len(t, mutes.Items, 2)
+	assert.Equal(t, "Unmuted conversation "+conv+".\n", run("unmute", "--conversation", conv))
+	assert.Equal(t, "Unmuted sender "+sender+".\n", run("unmute", "--sender", sender))
+	_, err = runLoops(ctx, t, "unmute", "--sender", sender)
+	require.ErrorContains(t, err, "isn't muted.")
+	assert.Equal(t, "Nothing is muted.\n", run("muted"))
+	for _, scope := range []string{"conversation", "sender"} {
+		_, err := runLoops(ctx, t, "unmute", "--"+scope, "010")
+		assert.ErrorContains(t, err, scope+" 10 isn't muted.")
+	}
 }

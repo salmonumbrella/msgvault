@@ -68,6 +68,8 @@ var ErrEvidenceIncomplete = &EvidenceIncompleteError{}
 // Store is what List, Done, and Snooze read and write; *store.Store
 // implements it.
 type Store interface {
+	SetLoopMuteContext(ctx context.Context, scope string, id int64, muted bool) (bool, error)
+	LoopMutesContext(ctx context.Context) ([]store.LoopMute, error)
 	LoopConversationsContext(ctx context.Context, q store.LoopQuery) iter.Seq2[store.LoopConversation, error]
 	LoopMarksContext(ctx context.Context) (map[int64]store.LoopMark, error)
 	GetMessageBodyText(ctx context.Context, messageID int64) (string, error)
@@ -142,6 +144,9 @@ func find(ctx context.Context, st Store, q store.LoopQuery, now time.Time, marks
 		}
 		unparsed += detection.Unparsed
 		for _, loop := range detection.Loops {
+			if loop.Counterparty.Muted {
+				continue
+			}
 			if loop, ok := openQuestions(loop, marks, now); ok {
 				if err := found(loop); err != nil {
 					return 0, err
@@ -317,4 +322,37 @@ func requireAnchor(ctx context.Context, st Store, messageID int64, questions []i
 		}
 	}
 	return anchored, nil
+}
+
+var ErrMuteNotFound = errors.New("loop mute not found")
+var ErrNoSenderToMute = errors.New("this loop has no sender to mute; mute the conversation instead")
+
+func Mute(ctx context.Context, st Store, messageID int64, scope string, now time.Time) (int64, error) {
+	if scope != "conversation" && scope != "sender" {
+		return 0, store.ErrLoopMuteScope
+	}
+	l, err := requireAnchor(ctx, st, messageID, nil, now)
+	if err != nil {
+		return 0, err
+	}
+	id := l.ConversationID
+	if scope == "sender" {
+		id = l.Counterparty.ParticipantID
+		if id == 0 {
+			return 0, ErrNoSenderToMute
+		}
+	}
+	changed, err := st.SetLoopMuteContext(ctx, scope, id, true)
+	if err == nil && !changed && scope == "sender" {
+		return 0, ErrNoSenderToMute
+	}
+	return id, err
+}
+
+func Unmute(ctx context.Context, st Store, scope string, id int64) error {
+	changed, err := st.SetLoopMuteContext(ctx, scope, id, false)
+	if err == nil && !changed {
+		return ErrMuteNotFound
+	}
+	return err
 }

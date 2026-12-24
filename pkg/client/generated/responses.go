@@ -461,7 +461,7 @@ type UpdateCLIAccountErrorResponseJSON500 = APIHTTPError
 
 type UpdateCLIAccountErrorResponseJSON503 = APIHTTPError
 
-type MergeCLIAccountsResponse = SourceMergeResult
+type MergeCLIAccountsResponse = AccountMergeResult
 
 type MergeCLIAccountsErrorResponse = APIHTTPError
 
@@ -1973,6 +1973,38 @@ type ListLoopsErrorResponseJSON503 = ErrorResponse
 
 type ListLoopsErrorResponseJSONDefault = ErrorResponse
 
+type ListLoopMutesResponse = LoopMutesResponse
+
+type ListLoopMutesErrorResponse = ErrorResponse
+
+type ListLoopMutesErrorResponseJSON = ErrorResponse
+
+type ListLoopMutesErrorResponseJSON500 = ErrorResponse
+
+type ListLoopMutesErrorResponseJSON503 = ErrorResponse
+
+type ListLoopMutesErrorResponseJSONDefault = ErrorResponse
+
+type UnmuteLoopResponse = LoopMuteTarget
+
+type UnmuteLoopErrorResponse = ErrorResponse
+
+type UnmuteLoopErrorResponseJSON = ErrorResponse
+
+type UnmuteLoopErrorResponseJSON403 = ErrorResponse
+
+type UnmuteLoopErrorResponseJSON404 = ErrorResponse
+
+type UnmuteLoopErrorResponseJSON413 = ErrorResponse
+
+type UnmuteLoopErrorResponseJSON415 = ErrorResponse
+
+type UnmuteLoopErrorResponseJSON500 = ErrorResponse
+
+type UnmuteLoopErrorResponseJSON503 = ErrorResponse
+
+type UnmuteLoopErrorResponseJSONDefault = ErrorResponse
+
 type MarkLoopDoneResponse = LoopDecisionResponse
 
 type MarkLoopDoneErrorResponse = ErrorResponse
@@ -1992,6 +2024,26 @@ type MarkLoopDoneErrorResponseJSON500 = ErrorResponse
 type MarkLoopDoneErrorResponseJSON503 = ErrorResponse
 
 type MarkLoopDoneErrorResponseJSONDefault = ErrorResponse
+
+type MuteLoopResponse = LoopMuteTarget
+
+type MuteLoopErrorResponse = ErrorResponse
+
+type MuteLoopErrorResponseJSON = ErrorResponse
+
+type MuteLoopErrorResponseJSON403 = ErrorResponse
+
+type MuteLoopErrorResponseJSON404 = ErrorResponse
+
+type MuteLoopErrorResponseJSON413 = ErrorResponse
+
+type MuteLoopErrorResponseJSON415 = ErrorResponse
+
+type MuteLoopErrorResponseJSON500 = ErrorResponse
+
+type MuteLoopErrorResponseJSON503 = ErrorResponse
+
+type MuteLoopErrorResponseJSONDefault = ErrorResponse
 
 type ReopenLoopResponse = LoopDecisionResponse
 
@@ -6308,6 +6360,34 @@ type ListLoopsResp struct {
 	JSONDefault  *ListLoopsErrorResponseJSONDefault
 }
 
+type ListLoopMutesResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ListLoopMutesResponse
+	JSON401      *ListLoopMutesErrorResponse
+	JSON403      *ListLoopMutesErrorResponseJSON
+	JSON500      *ListLoopMutesErrorResponseJSON500
+	JSON503      *ListLoopMutesErrorResponseJSON503
+	JSONDefault  *ListLoopMutesErrorResponseJSONDefault
+}
+
+type UnmuteLoopResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *UnmuteLoopResponse
+	JSON400      *UnmuteLoopErrorResponse
+	JSON401      *UnmuteLoopErrorResponseJSON
+	JSON403      *UnmuteLoopErrorResponseJSON403
+	JSON404      *UnmuteLoopErrorResponseJSON404
+	JSON413      *UnmuteLoopErrorResponseJSON413
+	JSON415      *UnmuteLoopErrorResponseJSON415
+	JSON500      *UnmuteLoopErrorResponseJSON500
+	JSON503      *UnmuteLoopErrorResponseJSON503
+	JSONDefault  *UnmuteLoopErrorResponseJSONDefault
+}
+
 type MarkLoopDoneResp503Headers struct {
 	RetryAfter string `header:"Retry-After"`
 }
@@ -6327,6 +6407,22 @@ type MarkLoopDoneResp struct {
 	JSON503      *MarkLoopDoneErrorResponseJSON503
 	Headers503   *MarkLoopDoneResp503Headers
 	JSONDefault  *MarkLoopDoneErrorResponseJSONDefault
+}
+
+type MuteLoopResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *MuteLoopResponse
+	JSON400      *MuteLoopErrorResponse
+	JSON401      *MuteLoopErrorResponseJSON
+	JSON403      *MuteLoopErrorResponseJSON403
+	JSON404      *MuteLoopErrorResponseJSON404
+	JSON413      *MuteLoopErrorResponseJSON413
+	JSON415      *MuteLoopErrorResponseJSON415
+	JSON500      *MuteLoopErrorResponseJSON500
+	JSON503      *MuteLoopErrorResponseJSON503
+	JSONDefault  *MuteLoopErrorResponseJSONDefault
 }
 
 type ReopenLoopResp503Headers struct {

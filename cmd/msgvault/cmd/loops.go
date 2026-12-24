@@ -30,7 +30,7 @@ request. A reply you owe lists after 24 hours, and a reply you are waiting on
 lists after 72 hours. Quiet conversations stay eligible at any age.
 The wording rules read English only.`,
 	}
-	group.AddCommand(newLoopsListCommand(), newLoopsDoneCommand(), newLoopsSnoozeCommand(), newLoopsReopenCommand())
+	group.AddCommand(newLoopsListCommand(), newLoopsDoneCommand(), newLoopsSnoozeCommand(), newLoopsReopenCommand(), newLoopsMuteCommand(), newLoopsMutedCommand(), newLoopsUnmuteCommand())
 	return group
 }
 
@@ -309,4 +309,140 @@ func loopSubject(item generated.LoopItem) string {
 		return "(no subject)"
 	}
 	return subject
+}
+
+const loopConversationScope = "conversation"
+
+func newLoopsMuteCommand() *cobra.Command {
+	var conversation, sender bool
+	command := &cobra.Command{
+		Use:   "mute <message-id>",
+		Short: "Hide a conversation or sender from open loops",
+		Long: `Hide a listed loop's conversation, or the person it is with. New questions
+stay hidden too, until you unmute it. The message ID is the last column of
+'msgvault loops list'.`,
+		Example: `  msgvault loops mute 4521 --conversation
+  msgvault loops mute 4521 --sender`,
+		Args: cobra.ExactArgs(1),
+	}
+	command.Flags().BoolVar(&conversation, loopConversationScope, false, "Mute the loop's conversation")
+	command.Flags().BoolVar(&sender, "sender", false, "Mute the person the loop is with, at every address saved on them")
+	command.MarkFlagsOneRequired(loopConversationScope, "sender")
+	command.MarkFlagsMutuallyExclusive(loopConversationScope, "sender")
+	command.RunE = func(cmd *cobra.Command, args []string) error {
+		if !conversation && !sender {
+			return usageErr(cmd, errors.New("a mute scope must be enabled"))
+		}
+		id, err := positivePersonCLIArg(cmd, args[0], "message")
+		if err != nil {
+			return err
+		}
+		scope := loopConversationScope
+		if sender {
+			scope = "sender"
+		}
+		return withLoopsClient(cmd, func(client *daemonclient.Client) error {
+			target, err := client.MuteLoop(cmd.Context(), id, scope)
+			if err != nil {
+				return loopActionError(id, err)
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Muted %s %d.\n", scope, target.ID)
+			if err != nil {
+				return fmt.Errorf("write loop result: %w", err)
+			}
+			return nil
+		})
+	}
+	return command
+}
+
+func newLoopsUnmuteCommand() *cobra.Command {
+	var raw string
+	command := &cobra.Command{
+		Use:   "unmute",
+		Short: "Remove a mute",
+		Long: `Unanswered questions list again unless another mute hides them. Done and
+snooze decisions stay. The ID is the last column of 'msgvault loops muted'.`,
+		Example: `  msgvault loops unmute --conversation 318
+  msgvault loops unmute --sender 77`,
+		Args: cobra.NoArgs,
+	}
+	command.Flags().StringVar(&raw, loopConversationScope, "", "Unmute the conversation with this ID")
+	command.Flags().StringVar(&raw, "sender", "", "Unmute the sender with this participant ID, at every address saved on the same person")
+	command.MarkFlagsOneRequired(loopConversationScope, "sender")
+	command.MarkFlagsMutuallyExclusive(loopConversationScope, "sender")
+	command.RunE = func(cmd *cobra.Command, _ []string) error {
+		scope := loopConversationScope
+		if cmd.Flags().Changed("sender") {
+			scope = "sender"
+		}
+		id, err := positivePersonCLIArg(cmd, raw, scope)
+		if err != nil {
+			return err
+		}
+		return withLoopsClient(cmd, func(client *daemonclient.Client) error {
+			if err := client.UnmuteLoop(cmd.Context(), scope, id); err != nil {
+				if apiErr, ok := errors.AsType[*daemonclient.APIError](err); ok && apiErr.Code == "loop_mute_not_found" {
+					return errors.New(scope + " " + strconv.FormatInt(id, 10) + " isn't muted.")
+				}
+				return err
+			}
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Unmuted %s %d.\n", scope, id); err != nil {
+				return fmt.Errorf("write loop result: %w", err)
+			}
+			return nil
+		})
+	}
+	return command
+}
+
+func newLoopsMutedCommand() *cobra.Command {
+	var jsonOutput bool
+	command := &cobra.Command{Use: "muted", Short: "List muted conversations and senders", Args: cobra.NoArgs}
+	command.Flags().BoolVar(&jsonOutput, flagJSON, false, "Output as JSON")
+	command.RunE = func(cmd *cobra.Command, _ []string) error {
+		return withLoopsClient(cmd, func(client *daemonclient.Client) error {
+			result, err := client.ListLoopMutes(cmd.Context())
+			if err != nil {
+				return err
+			}
+			if jsonOutput {
+				return writeJSONOutput(cmd, result)
+			}
+			return writeLoopMutes(cmd.OutOrStdout(), result.Items)
+		})
+	}
+	return command
+}
+
+func writeLoopMutes(w io.Writer, items []generated.LoopMute) error {
+	var out strings.Builder
+	labels := make([]string, len(items))
+	var width int
+	for i, item := range items {
+		name := loopWith(generated.LoopCounterparty{DisplayName: item.DisplayName, Address: item.Address})
+		if string(item.Scope) == loopConversationScope && item.DisplayName == "" && item.Address == "" {
+			name = "(untitled)"
+		}
+		labels[i] = strings.Join(strings.Fields(name), " ")
+		width = max(width, utf8.RuneCountInString(labels[i]))
+	}
+	var previous string
+	for i, item := range items {
+		scope := string(item.Scope)
+		if scope != previous {
+			if scope == loopConversationScope {
+				out.WriteString("Conversations\n")
+			} else {
+				out.WriteString("People\n")
+			}
+			previous = scope
+		}
+		fmt.Fprintf(&out, "  %-*s   %d\n", width, labels[i], item.ID)
+	}
+	if len(items) == 0 {
+		out.WriteString("Nothing is muted.\n")
+	}
+	_, err := io.WriteString(w, out.String())
+	return err
 }

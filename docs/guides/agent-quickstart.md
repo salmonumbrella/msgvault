@@ -1,7 +1,7 @@
 ---
 title: Agent quickstart
 description: Connect an agent to msgvault and work safely with an archive.
-last_edited: "2026-11-17"
+last_edited: "2026-12-24"
 ---
 
 Use msgvault's MCP server to find and read conversations, analyze archive
@@ -93,8 +93,9 @@ authorize sending.
 
 To see who is waiting on a reply and whose reply the owner awaits, call
 `list_open_loops`, optionally with a `person_id`. Each item names the message
-that started the wait. Marking a loop done or snoozing it changes the archive,
-so it needs `--allow-loop-writes` and the owner's approval for each call; see
+that started the wait. Marking a loop done, snoozing it, or muting its
+conversation or sender changes the archive, so it needs `--allow-loop-writes`
+and the owner's approval for each call; see
 [Open loops](../usage/chat.md#open-loops). Open-loop tools are for owner clients
 only.
 
@@ -272,8 +273,10 @@ backend checks for action permissions, source scope, and sender identity, and
 | `create_kata_issue` | kata_write | `--allow-kata-writes` | owner-only |
 | `link_kata_evidence` | kata_write | `--allow-kata-writes` | owner-only |
 | `close_open_loop` | loop_write | `--allow-loop-writes` | owner-only |
+| `mute_open_loop` | loop_write | `--allow-loop-writes` | owner-only |
 | `reopen_open_loop` | loop_write | `--allow-loop-writes` | owner-only |
 | `snooze_open_loop` | loop_write | `--allow-loop-writes` | owner-only |
+| `unmute_open_loop` | loop_write | `--allow-loop-writes` | owner-only |
 | `set_person_fact_pin` | person_fact_write | `--allow-person-fact-writes` | owner-only |
 | `set_person_tracking` | person_fact_write | `--allow-person-fact-writes` | owner-only |
 | `decide_person_merge_candidate` | person_merge | `--allow-person-merges` | owner-only |
@@ -356,6 +359,7 @@ backend checks for action permissions, source scope, and sender identity, and
 | `list_meeting_action_items` | read | — | owner-only |
 | `list_message_collections` | read | — | owner-only |
 | `list_messages` | read | — | search.read |
+| `list_muted_loops` | read | — | owner-only |
 | `list_open_loops` | read | — | owner-only |
 | `list_operation_runs` | read | — | owner-only |
 | `list_organizations` | read | — | owner-only |

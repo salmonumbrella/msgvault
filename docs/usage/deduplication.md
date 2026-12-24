@@ -159,9 +159,12 @@ fails immediately if concurrent writers hold conflicting locks; retry after sync
 or other archive writes finish.
 
 The command prints a batch ID for `msgvault deduplicate --undo <batch-id>`,
-which restores visibility. No loop decisions are copied. This command deletes
-nothing; `deletion purge-deduped` is a separate permanent purge and prevents undo of
-purged rows. The usual backup and PostgreSQL `--no-backup` rules below apply.
+which restores visibility. No loop decisions are copied. If the hidden message's
+conversation is [muted](open-loops.md#mute-a-conversation-or-sender), the
+remaining copy's conversation is muted too, and stays muted after an undo. This
+command deletes nothing; `deletion purge-deduped` is a separate permanent purge
+and prevents undo of purged rows. The usual backup and PostgreSQL `--no-backup`
+rules below apply.
 
 ## The safety ladder
 

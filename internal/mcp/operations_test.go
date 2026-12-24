@@ -165,12 +165,12 @@ func TestOperationalWriteConfirmsCurrentDisclosureBeforeExecution(t *testing.T) 
 func TestLoopCatalogGatesSchemasAndAnnotations(t *testing.T) {
 	requirements := require.New(t)
 	assertions := assert.New(t)
-	names := []string{"list_open_loops", "close_open_loop", "snooze_open_loop", "reopen_open_loop"}
+	names := []string{"list_open_loops", "close_open_loop", "snooze_open_loop", "reopen_open_loop", "list_muted_loops", "mute_open_loop", "unmute_open_loop"}
 	opts := ServeOptions{Operations: operationalTestBackend{}, OperationCapabilities: append(names, "sync_source")}
-	requirements.Len(operationalCatalog(opts, true), 1)
+	requirements.Len(operationalCatalog(opts, true), 2)
 	opts.OperationWriteFamilies = []OperationFamily{OperationFamilyLoops}
 	first := operationalCatalog(opts, true)
-	requirements.Len(first, 4)
+	requirements.Len(first, len(names))
 	second := operationalCatalog(opts, true)
 	for i, definition := range first {
 		assertions.Equal(names[i], definition.definition.name)
@@ -179,7 +179,7 @@ func TestLoopCatalogGatesSchemasAndAnnotations(t *testing.T) {
 		requirements.NotNil(definition.definition.annotations.OpenWorldHint)
 		assertions.False(*definition.definition.annotations.OpenWorldHint)
 	}
-	requirements.Len(operationalCatalog(opts, false), 1)
+	requirements.Len(operationalCatalog(opts, false), 2)
 	opts.OperationWriteFamilies = append(opts.OperationWriteFamilies, OperationFamilySources)
 	for _, definition := range operationalCatalog(opts, true) {
 		if definition.definition.name == "sync_source" {

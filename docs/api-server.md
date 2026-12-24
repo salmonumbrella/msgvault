@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-24"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -235,7 +235,9 @@ limits, notification behavior, and reconciliation instructions.
 The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
-it is separate from the binary release version. The current schema is **5.138.0**.
+it is separate from the binary release version. The current schema is **5.142.0**.
+
+Schema 5.142.0 adds [open-loop](#open-loops) routes to mute and unmute a conversation or sender and to list mutes.
 
 Schema 5.138.0 returns `carddav_resource_ambiguous` with HTTP 409 when a person has more than one card in the address book you publish to.
 
@@ -2463,11 +2465,25 @@ conversation first and return `anchor_message_id`, `state` (`done` or
 `POST /api/v1/loops/{message_id}/reopen` clears the decision on that one
 question and returns `state: "open"`.
 
+These routes [mute](usage/open-loops.md#mute-a-conversation-or-sender) a
+conversation or sender, which `GET /api/v1/loops` then leaves out:
+
+| Route | Body | Returns |
+|---|---|---|
+| `POST /api/v1/loops/{message_id}/mute` | `{"scope": "conversation"}` or `{"scope": "sender"}` | `scope` and the muted `id` |
+| `GET /api/v1/loops/mutes` | None | `items`, each with `scope`, `id`, `display_name`, and `address` |
+| `POST /api/v1/loops/unmute` | `scope` and `id` | The same `scope` and `id` |
+
+Mute takes a listed loop's `anchor_message_id` as `message_id` and re-reads the
+conversation first. `id` is a conversation ID, or a participant ID for a sender.
+
 | Status | Error | When |
 |---|---|---|
-| 400 | `invalid_request` | A bad ID or parameter, a snooze time in the past, or `question_message_ids` that leaves out `message_id`. |
+| 400 | `invalid_request` | A bad ID, parameter, or `scope`, a snooze time in the past, or `question_message_ids` that leaves out `message_id`. |
+| 400 | `no_sender_to_mute` | The loop has no sender to mute. Mute the conversation instead. |
 | 404 | `loop_not_found` | The message doesn't start an open loop now. It was answered, it is still inside its 24- or 72-hour wait, or a listed question is no longer open. |
 | 404 | `loop_decision_not_found` | Reopen found no decision on that question. |
+| 404 | `loop_mute_not_found` | Unmute found no mute with that `scope` and `id`. |
 | 503 | `loop_scan_incomplete` | Re-reading the conversation reached the 1,000-message limit. Nothing was saved. Retry after `Retry-After` (1 second). |
 | 503 | `operation_in_progress` | Other archive work holds the daemon. Retry later. |
 

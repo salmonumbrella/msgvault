@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-24"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -63,7 +63,7 @@ msgvault timeline --around msg:42 --before 5 --after 5
 ## loops
 
 List conversations waiting on a reply through the selected daemon, and mark them
-done, snooze them, or reopen them. See [Open loops](usage/open-loops.md) for
+done, snooze, reopen, or mute them. See [Open loops](usage/open-loops.md) for
 what counts as a loop.
 
 ```bash
@@ -74,6 +74,9 @@ msgvault loops done 4521
 msgvault loops done 4521 --questions 4521,4530
 msgvault loops snooze 4521 --until 48h
 msgvault loops reopen 4521
+msgvault loops mute 4521 --sender
+msgvault loops muted
+msgvault loops unmute --sender 77
 ```
 
 | Command | What it does |
@@ -82,6 +85,9 @@ msgvault loops reopen 4521
 | `done <message-id>` | Marks the loop done. `--questions <ids>` marks only those questions: the item's `question_message_ids` from `list --json`. |
 | `snooze <message-id> --until <when>` | Hides the loop until a duration such as `48h`, a date (`YYYY-MM-DD`, the start of the local date), or an RFC3339 time. Dates that never occurred in the local time zone are rejected. Takes `--questions` like `done`. |
 | `reopen <message-id>` | Clears the done or snooze decision on one question. |
+| `mute <message-id>` | Hides the loop's conversation (`--conversation`) or the person it is with (`--sender`), [including new questions](usage/open-loops.md#mute-a-conversation-or-sender). Pass exactly one flag. |
+| `muted` | Lists mutes under **Conversations** and **People**, each row ending with the ID `unmute` takes. `--json` for machine-readable output. |
+| `unmute` | Removes one mute: `--conversation <id>` or `--sender <participant-id>`. |
 
 `list` prints **Waiting on you** and **Waiting on them** sections, oldest first,
 showing the age, person, subject, and message ID for each loop. It adds a note
@@ -91,7 +97,9 @@ completed work on later requests, while JSON output sets `coverage_incomplete`.
 If the daemon stops or its background pass times out, a later incomplete request
 starts another pass. When nothing is open, `list` prints `No open loops.` If you
 act on a message that does not start an open loop, such as one you already
-answered, the command fails with `<id> isn't an open loop.`
+answered, the command fails with `<id> isn't an open loop.` With no mutes,
+`muted` prints `Nothing is muted.`, and `unmute` fails with
+`<conversation or sender> <id> isn't muted.` when nothing matches.
 
 ## cli search
 
@@ -640,7 +648,9 @@ these checks, in order, and the first failure stops it:
    an archive-verified direct route to exactly one person, and that person's
    person-wide policy must be `send_allowed`. Group chats, chats with unbound
    members, stale route evidence, and `draft_only` people return
-   `draft_required` before Beeper is contacted.
+   `draft_required` before Beeper is contacted. So does a chat that was archived
+   after you approved the person, with reason `approval_predates_chat`: check
+   the chat, then approve the person again.
 6. Beeper still reports a direct chat for the same account, and the archived
    `--reply-to` message is unchanged. A chat that has become a group since the
    last sync returns `draft_required` with reason `chat_not_direct`.
@@ -6452,7 +6462,7 @@ msgvault mcp [flags]
 | `--allow-attribute-writes` | `false` | Expose person attribute and definition writes that require client confirmation. HTTP also requires `--http-allow-writes` and protocol `2026-07-28` or newer. |
 | `--allow-brief-writes` | `false` | Expose approved person brief enrollment changes. HTTP also requires `--http-allow-writes` and protocol `2026-07-28` or newer. |
 | `--allow-person-fact-writes` | `false` | Expose person fact pin and tracking writes. Each call requires client confirmation; the client must obtain user approval. HTTP also requires `--http-allow-writes` and protocol `2026-07-28` or newer. |
-| `--allow-loop-writes` | `false` | Expose open-loop done, snooze, and reopen decisions. Each call requires approval. HTTP also requires `--http-allow-writes` and protocol `2026-07-28` or newer. |
+| `--allow-loop-writes` | `false` | Expose open-loop done, snooze, reopen, mute, and unmute. Each call requires approval. HTTP also requires `--http-allow-writes` and protocol `2026-07-28` or newer. |
 | `--allow-enrichment-settings-writes` | `false` | Expose approved existing enrichment provider policy edits. HTTP also requires `--http-allow-writes` and protocol `2026-07-28` or newer. See [write controls](usage/chat.md#write-controls). |
 | `--confirm-sensitive-drafts` | `false` | Require client confirmation before creating or editing drafts with detected sensitive content. Grants no tools; HTTP writes still require `--http-allow-writes`. |
 | `--allow-import-writes` | `false` | Expose bounded historical import creation with per-call confirmation. HTTP also requires `--http-allow-writes` and protocol `2026-07-28` or newer. |
@@ -6636,7 +6646,7 @@ owner bearer key; native MCP never allows keyless access.
 | `--mcp-allow-attribute-writes` | `false` | Enable person attribute and definition writes that require client confirmation. |
 | `--mcp-allow-brief-writes` | `false` | Enable approved person brief enrollment changes. |
 | `--mcp-allow-person-fact-writes` | `false` | Expose person fact pin and tracking writes. Each call requires client confirmation; the client must obtain user approval. |
-| `--mcp-allow-loop-writes` | `false` | Enable approved open-loop done, snooze, and reopen decisions. |
+| `--mcp-allow-loop-writes` | `false` | Enable approved open-loop done, snooze, reopen, mute, and unmute. |
 | `--mcp-allow-enrichment-settings-writes` | `false` | Enable approved existing enrichment provider policy edits. |
 | `--mcp-confirm-sensitive-drafts` | `false` | Require client confirmation before creating or editing drafts with detected sensitive content. Writes still require `--mcp-allow-writes`. |
 | `--mcp-allow-import-writes` | `false` | Enable confirmed bounded historical import creation. |
@@ -7064,6 +7074,11 @@ and derived-data revisions, and invalidates embeddings for rebuilding. Provider 
 original source rather than transferring resume state, destination re-anchor
 markers stay unchanged, and the retired source can no longer sync or accept
 imports.
+
+A merge ends every [agent token](#agent-token) that would gain messages from it,
+such as a token for the destination that does not also cover the original source.
+The dry run and the report list the labels of these tokens. Issue a new token if
+the agent may read the merged messages.
 
 Retrying a committed merge into the same destination returns the saved report,
 while retrying into a different destination fails. A later Beeper history

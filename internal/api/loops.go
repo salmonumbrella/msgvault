@@ -25,7 +25,7 @@ type LoopCounterparty struct {
 // LoopItem is one conversation turn that still waits on a reply.
 type LoopItem struct {
 	Kind               string           `json:"kind" enum:"reply_owed,awaiting_reply" doc:"reply_owed waits on you; awaiting_reply waits on them"`
-	AnchorMessageID    int64            `json:"anchor_message_id" doc:"The message that started the wait. Done and snooze use it as the loop ID."`
+	AnchorMessageID    int64            `json:"anchor_message_id" doc:"The message that started the wait. Done, snooze, and mute use it as the loop ID."`
 	QuestionMessageIDs []int64          `json:"question_message_ids" doc:"The questions this loop covers, oldest first. Pass them to done or snooze so a question that appeared later stays open."`
 	ConversationID     int64            `json:"conversation_id"`
 	SourceID           int64            `json:"source_id"`
@@ -57,7 +57,41 @@ type SnoozeLoopRequest struct {
 	Until time.Time `json:"until"`
 }
 
+type LoopMuteRequest struct {
+	Scope string `json:"scope" enum:"conversation,sender" doc:"conversation mutes the loop's conversation; sender mutes the person it is with, at every address saved on them"`
+}
+
+type LoopMuteTarget struct {
+	Scope string `json:"scope" enum:"conversation,sender"`
+	ID    int64  `json:"id" minimum:"1" doc:"A conversation ID, or a participant ID for a sender"`
+}
+
+type LoopMutesResponse struct {
+	Items []store.LoopMute `json:"items"`
+}
+
 func registerLoopRoutes(api huma.API) {
+	mutes := rawAPIV1Operation("listLoopMutes", http.MethodGet, "/loops/mutes", "List muted conversations and senders")
+	mutes.Errors = []int{401, 403, 500, 503}
+	mutes.Responses = jsonResponsesFor[LoopMutesResponse](api)
+	addActivityErrorResponses(api, mutes.Responses, mutes.Errors...)
+	registerRawHumaRoute(api, mutes, withServer((*Server).handleLoopMutes))
+
+	registerMute := func(op huma.Operation, handler http.HandlerFunc) {
+		op.Errors = []int{400, 401, 403, 404, 413, 415, 500, 503}
+		op.Responses = jsonResponsesFor[LoopMuteTarget](api)
+		addActivityErrorResponses(api, op.Responses, op.Errors...)
+		registerRawHumaRoute(api, op, handler)
+	}
+	mute := rawAPIV1Operation("muteLoop", http.MethodPost, "/loops/{message_id}/mute", "Mute a loop's conversation or sender")
+	mute.RequestBody = jsonRequestBodyFor[LoopMuteRequest](api)
+	addPositiveInt64PathParameter(&mute, "message_id", "Anchor message ID")
+	registerMute(mute, withServer((*Server).handleLoopMute))
+
+	unmute := rawAPIV1Operation("unmuteLoop", http.MethodPost, "/loops/unmute", "Unmute a conversation or sender")
+	unmute.RequestBody = jsonRequestBodyFor[LoopMuteTarget](api)
+	registerMute(unmute, withServer((*Server).handleLoopUnmute))
+
 	list := rawAPIV1Operation("listLoops", http.MethodGet, "/loops", "List conversations waiting on a reply")
 	list.Errors = []int{400, 401, 403, 500, 503}
 	list.Responses = jsonResponsesFor[LoopListResponse](api)
@@ -83,10 +117,7 @@ func registerLoopRoutes(api huma.API) {
 		addActivityErrorResponses(api, op.Responses, op.Errors...)
 		op.Responses["503"].Description = "Open loops unavailable, or loop_scan_incomplete: retry to continue checking retained evidence"
 		op.Responses["503"].Headers = map[string]*huma.Param{"Retry-After": {Description: "Seconds before retrying an incomplete evidence scan", Schema: &huma.Schema{Type: huma.TypeString}}}
-		id := pathNamedIntegerParam("message_id", "ID of the message that anchors the loop")
-		minimum := float64(1)
-		id.Schema.Minimum = &minimum
-		op.Parameters = []*huma.Param{id}
+		addPositiveInt64PathParameter(&op, "message_id", "ID of the message that anchors the loop")
 		if action.id != "reopenLoop" {
 			op.Parameters = append(op.Parameters, queryIntegerArrayParam("question_message_ids",
 				"The list item's question_message_ids; only these are marked. Omit to cover every question visible now."))
@@ -258,9 +289,8 @@ func (s *Server) applyLoopDecision(
 	if !ok {
 		return
 	}
-	id, err := strconv.ParseInt(r.PathValue("message_id"), 10, 64)
-	if err != nil || id < 1 {
-		writeError(w, http.StatusBadRequest, "invalid_request", "message_id must be a positive integer")
+	id, ok := loopMessageID(w, r)
+	if !ok {
 		return
 	}
 	if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
@@ -269,6 +299,7 @@ func (s *Server) applyLoopDecision(
 	}
 	var questions []int64
 	if takesQuestions {
+		var err error
 		questions, _, err = queryInt64s(r, "question_message_ids")
 		if err == nil && slices.ContainsFunc(questions, func(q int64) bool { return q < 1 }) {
 			err = store.ErrInvalidActivityRequest
@@ -288,7 +319,26 @@ func (s *Server) applyLoopDecision(
 		return
 	}
 	decision, err := apply(loopStore, id, questions)
+	writeLoopAction(w, LoopDecisionResponse{AnchorMessageID: decision.AnchorMessageID, State: decision.State, SnoozedUntil: decision.SnoozedUntil}, err)
+}
+
+func loopMessageID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("message_id"), 10, 64)
+	if err != nil || id < 1 {
+		writeError(w, http.StatusBadRequest, "invalid_request", "message_id must be a positive integer")
+		return 0, false
+	}
+	return id, true
+}
+
+func writeLoopAction(w http.ResponseWriter, response any, err error) {
 	switch {
+	case errors.Is(err, store.ErrLoopMuteScope):
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+	case errors.Is(err, loops.ErrNoSenderToMute):
+		writeError(w, http.StatusBadRequest, "no_sender_to_mute", err.Error())
+	case errors.Is(err, loops.ErrMuteNotFound):
+		writeError(w, http.StatusNotFound, "loop_mute_not_found", "That conversation or sender is not muted")
 	case errors.Is(err, errSnoozeNotFuture):
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, loops.ErrEvidenceIncomplete):
@@ -302,9 +352,7 @@ func (s *Server) applyLoopDecision(
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to update the loop")
 	default:
 		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusOK, LoopDecisionResponse{
-			AnchorMessageID: decision.AnchorMessageID, State: decision.State, SnoozedUntil: decision.SnoozedUntil,
-		})
+		writeJSON(w, http.StatusOK, response)
 	}
 }
 
@@ -378,4 +426,51 @@ func (g *gatedLoopEvidence) SaveLoopMessageEvidenceContext(ctx context.Context, 
 	}
 	defer release()
 	return g.Store.SaveLoopMessageEvidenceContext(ctx, id, version, token, e)
+}
+
+func (s *Server) handleLoopMutes(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.loopStore(w)
+	if !ok {
+		return
+	}
+	items, err := st.LoopMutesContext(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to list loop mutes")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, LoopMutesResponse{Items: items})
+}
+
+func (s *Server) handleLoopMute(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.loopStore(w)
+	if !ok {
+		return
+	}
+	id, ok := loopMessageID(w, r)
+	if !ok {
+		return
+	}
+	var req LoopMuteRequest
+	if !decodeEntityRequest(w, r, &req, "loop") {
+		return
+	}
+	target, err := loops.Mute(r.Context(), st, id, req.Scope, s.clockNow().UTC())
+	writeLoopAction(w, LoopMuteTarget{Scope: req.Scope, ID: target}, err)
+}
+
+func (s *Server) handleLoopUnmute(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.loopStore(w)
+	if !ok {
+		return
+	}
+	var req LoopMuteTarget
+	if !decodeEntityRequest(w, r, &req, "loop") {
+		return
+	}
+	if req.ID < 1 {
+		writeError(w, http.StatusBadRequest, "invalid_request", "id must be a positive integer")
+		return
+	}
+	writeLoopAction(w, req, loops.Unmute(r.Context(), st, req.Scope, req.ID))
 }

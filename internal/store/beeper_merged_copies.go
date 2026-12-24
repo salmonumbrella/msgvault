@@ -20,6 +20,7 @@ import (
 
 // BeeperMergedCopy identifies a candidate and explains its disposition.
 type BeeperMergedCopy struct {
+	survivorID     int64
 	MessageID      int64
 	ConversationID int64
 	Account        string
@@ -118,6 +119,9 @@ func (s *Store) ApplyBeeperMergedCopies(ctx context.Context) (string, int, error
 			end := min(start+256, len(report.Hide))
 			args := []any{batch}
 			for _, row := range report.Hide[start:end] {
+				if err := copyConversationMuteTx(ctx, tx, row.MessageID, row.survivorID); err != nil {
+					return err
+				}
 				args = append(args, row.MessageID)
 				conversations[row.ConversationID] = true
 			}
@@ -305,6 +309,7 @@ func (s *Store) beeperMergedCopies(ctx context.Context, q *loggedTx, pageSize in
 			entry := r.BeeperMergedCopy
 			entry.Reason = reason
 			if reason == "hide" {
+				entry.survivorID = owner.MessageID
 				report.Hide = append(report.Hide, entry)
 			} else {
 				report.Keep = append(report.Keep, entry)

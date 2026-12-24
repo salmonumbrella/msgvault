@@ -605,7 +605,7 @@ func addMCPWriteFlags(cmd *cobra.Command, prefix string) {
 	flags.BoolVar(bind(&mcpAllowPersonFactWrites), prefix+"allow-person-fact-writes", false,
 		"Expose person fact pin and tracking writes; each call requires confirmation.")
 	flags.BoolVar(bind(&mcpAllowLoopWrites), prefix+"allow-loop-writes", false,
-		"Allow approved open-loop done, snooze, and reopen decisions")
+		"Allow approved open-loop done, snooze, reopen, mute, and unmute")
 	flags.BoolVar(bind(&mcpAllowEnrichmentSettingsWrites), prefix+"allow-enrichment-settings-writes", false,
 		"Expose approved edits to existing enrichment provider policy. HTTP also requires the general write opt-in.")
 	flags.BoolVar(bind(&mcpAllowImportWrites), prefix+"allow-import-writes", false,

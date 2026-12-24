@@ -18,6 +18,15 @@ import (
 
 func loopMCPCapabilities(hasRoute mcpRouteCheck, capabilities *apiprotocol.MCPCapabilities) []string {
 	var names []string
+	if hasRoute("listLoopMutes", http.MethodGet, "/api/v1/loops/mutes") {
+		names = append(names, "list_muted_loops")
+	}
+	if hasRoute("muteLoop", http.MethodPost, "/api/v1/loops/{message_id}/mute") && mcpRequestPropertiesPresent(capabilities, "muteLoop", "scope") {
+		names = append(names, "mute_open_loop")
+	}
+	if hasRoute("unmuteLoop", http.MethodPost, "/api/v1/loops/unmute") && mcpRequestPropertiesPresent(capabilities, "unmuteLoop", "scope", "id") {
+		names = append(names, "unmute_open_loop")
+	}
 	if hasRoute("listLoops", http.MethodGet, "/api/v1/loops", "person_id", "limit") {
 		names = append(names, "list_open_loops")
 	}
@@ -34,6 +43,23 @@ func loopMCPCapabilities(hasRoute mcpRouteCheck, capabilities *apiprotocol.MCPCa
 		}
 	}
 	return names
+}
+
+type loopMuteArguments struct {
+	Scope     string `json:"scope"`
+	MessageID int64  `json:"message_id,omitempty"`
+	ID        int64  `json:"id,omitempty"`
+}
+
+func parseLoopMute(name string, args map[string]any) (loopMuteArguments, bool) {
+	input, err := decodeMCPOperationArguments[loopMuteArguments](args)
+	if err != nil || len(args) != 2 || (input.Scope != loopConversationScope && input.Scope != "sender") {
+		return input, false
+	}
+	if name == "mute_open_loop" {
+		return input, validLoopID(input.MessageID)
+	}
+	return input, validLoopID(input.ID)
 }
 
 type loopListArguments struct {
@@ -74,6 +100,29 @@ func (b *daemonMCPOperations) loopDeadline(value string) (time.Time, error) {
 func (b *daemonMCPOperations) executeLoopOperation(ctx context.Context, name string, args map[string]any) (*mcpserver.OperationResult, bool, error) {
 	invalid := func() (*mcpserver.OperationResult, bool, error) {
 		return operationFailure(invalidArguments, false), true, nil
+	}
+	if name == "list_muted_loops" {
+		if len(args) != 0 {
+			return invalid()
+		}
+		result, err := readMCPLoopJSON[generated.LoopMutesResponse](ctx, b.client, http.MethodGet, "/api/v1/loops/mutes", nil)
+		return result, true, err
+	}
+	if name == "mute_open_loop" || name == "unmute_open_loop" {
+		input, ok := parseLoopMute(name, args)
+		if !ok {
+			return invalid()
+		}
+		var options runtime.RequestOptions
+		path := "/api/v1/loops/unmute"
+		if name == "mute_open_loop" {
+			path = "/api/v1/loops/{message_id}/mute"
+			options = &generated.MuteLoopRequestOptions{PathParams: &generated.MuteLoopPath{MessageID: input.MessageID}, Body: &generated.MuteLoopBody{Scope: generated.LoopMuteRequestScope(input.Scope)}}
+		} else {
+			options = &generated.UnmuteLoopRequestOptions{Body: &generated.UnmuteLoopBody{Scope: generated.LoopMuteTargetScope(input.Scope), ID: input.ID}}
+		}
+		result, err := readMCPLoopJSON[generated.LoopMuteTarget](ctx, b.client, http.MethodPost, path, options)
+		return result, true, err
 	}
 	if name == "list_open_loops" {
 		input, err := decodeMCPOperationArguments[loopListArguments](args)
@@ -137,6 +186,26 @@ func (b *daemonMCPOperations) loopOperationDisclosure(name string, args map[stri
 	var questions []int64
 	var until string
 	switch name {
+	case "mute_open_loop", "unmute_open_loop":
+		input, ok := parseLoopMute(name, args)
+		if !ok {
+			return "", true, &mcpserver.OperationRefusalError{Code: invalidArguments}
+		}
+		target := "this conversation"
+		if input.Scope == "sender" {
+			target = "this sender, at every address saved on the same person"
+		}
+		effect := "unmute " + target + "; unanswered questions list again unless another mute hides them"
+		if name == "mute_open_loop" {
+			effect = "mute " + target + "; open loops hide it until unmuted, including new questions"
+		}
+		data, err := json.Marshal(struct {
+			loopMuteArguments
+
+			Operation string `json:"operation"`
+			Effect    string `json:"effect"`
+		}{input, name, effect}, json.Deterministic(true))
+		return string(data), true, err
 	case "reopen_open_loop":
 		input, err := decodeMCPOperationArguments[loopDecisionArguments](args)
 		if err != nil || !validLoopID(input.MessageID) {
@@ -179,7 +248,7 @@ func (b *daemonMCPOperations) loopOperationDisclosure(name string, args map[stri
 
 func loopRefusal(code string) bool {
 	switch code {
-	case "loop_not_found", "loop_decision_not_found", "loop_scan_incomplete", "loops_unavailable", "invalid_request", "server_busy":
+	case "no_sender_to_mute", "loop_mute_not_found", "loop_not_found", "loop_decision_not_found", "loop_scan_incomplete", "loops_unavailable", "invalid_request", "server_busy":
 		return true
 	default:
 		return false

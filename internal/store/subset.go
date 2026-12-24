@@ -884,6 +884,23 @@ func copyData(ctx context.Context, db *sql.DB, tx *sql.Tx, rowCount int, options
 		return nil, fmt.Errorf("copy participant_identifiers: %w", err)
 	}
 
+	// Resolve the person in the source, but take addresses only from the
+	// subset so excluded participants cannot leak into the export.
+	if present, err := sourceTableExists(ctx, tx, "loop_muted_addresses"); err != nil {
+		return nil, err
+	} else if present {
+		if _, err := tx.ExecContext(ctx, `WITH muted AS (`+mutedLoopParticipants("src.")+`),
+			targets AS (
+				SELECT id FROM muted UNION ALL
+				SELECT participant_id FROM src.person_participants WHERE person_id IN (
+					SELECT person_id FROM src.person_participants WHERE participant_id IN (SELECT id FROM muted)
+					AND person_id NOT IN (SELECT id FROM persons)
+				)
+			)`+insertLoopAddresses); err != nil {
+			return nil, fmt.Errorf("copy sender mutes: %w", err)
+		}
+	}
+
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO conversation_participants
 		SELECT * FROM src.conversation_participants

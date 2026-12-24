@@ -49,6 +49,7 @@ type LoopParticipant struct {
 	DisplayName   string
 	Address       string
 	IsOwner       bool
+	Muted         bool
 }
 
 type LoopRecipient struct {
@@ -149,7 +150,7 @@ func (s *Store) loopTimeKey(expression string) string {
 // conversation walks messages newest first on demand.
 func (s *Store) LoopConversationsContext(ctx context.Context, q LoopQuery) iter.Seq2[LoopConversation, error] {
 	return func(yield func(LoopConversation, error) bool) {
-		owners, err := s.loopOwnerIdentities(ctx)
+		owners, err := s.loopIdentities(ctx)
 		var heads []LoopConversation
 		if err == nil {
 			heads, err = s.loopConversationHeads(ctx, q)
@@ -201,7 +202,7 @@ func (s *Store) loopConversationQuery(q LoopQuery) (string, []any) {
 		FROM messages m
 		JOIN conversations c ON c.id = m.conversation_id
 		JOIN sources src ON src.id = m.source_id
-		WHERE c.conversation_type IN ('email_thread', 'direct_chat')
+		WHERE NOT c.loop_muted AND c.conversation_type IN ('email_thread', 'direct_chat')
 			AND (m.list_id IS NULL OR m.list_id = '') AND ` + s.loopLiveMessageSQL("m", "src")
 	var args []any
 	if q.ConversationID > 0 {
@@ -404,8 +405,9 @@ func (s *Store) loopMessagePageQuery(conversationID, after int64, limit int) (st
 // loopOwners is who counts as you: every participant that holds an address of
 // any account, and the people those participants belong to.
 type loopOwners struct {
-	participants map[int64]struct{}
-	persons      map[int64]struct{}
+	mutedParticipants, mutedPersons map[int64]bool
+	participants                    map[int64]struct{}
+	persons                         map[int64]struct{}
 }
 
 // loopOwnerIdentities loads the owners once per request. A participant that
@@ -451,6 +453,71 @@ func (s *Store) loopOwnerIdentities(ctx context.Context) (loopOwners, error) {
 		return loopOwners{}, fmt.Errorf("load owner persons: %w", err)
 	}
 	return owners, nil
+}
+
+// Addresses outlive participant rows. Select only addresses belonging to the
+// requested participants, even when exporting part of a person.
+const loopAddresses = `
+SELECT 'email' AS identifier_type, LOWER(email_address) AS identifier_value
+FROM participants WHERE id IN (SELECT id FROM targets) AND TRIM(email_address) <> ''
+UNION ALL
+SELECT 'phone', phone_number FROM participants
+WHERE id IN (SELECT id FROM targets) AND TRIM(phone_number) <> ''
+UNION ALL
+SELECT identifier_type, CASE WHEN identifier_type='email' THEN LOWER(identifier_value) ELSE identifier_value END
+FROM participant_identifiers
+WHERE participant_id IN (SELECT id FROM targets) AND TRIM(identifier_value) <> ''`
+
+const insertLoopAddresses = `
+INSERT INTO loop_muted_addresses(identifier_type, identifier_value)
+` + loopAddresses + `
+ON CONFLICT DO NOTHING`
+
+const deleteLoopAddresses = `
+DELETE FROM loop_muted_addresses
+WHERE (identifier_type, identifier_value) IN (` + loopAddresses + `)
+   OR (identifier_type='phone' AND identifier_value IN (
+       SELECT identifier_value FROM participant_identifiers
+       WHERE participant_id IN (SELECT id FROM targets) AND identifier_type<>'email'))
+   OR (identifier_type<>'email' AND identifier_value IN (
+       SELECT phone_number FROM participants WHERE id IN (SELECT id FROM targets)))`
+
+// A merged alias still counts even if the survivor has a different primary
+// email. The prefix selects the attached source archive during subset export.
+func mutedLoopParticipants(prefix string) string {
+	return `SELECT p.id FROM ` + prefix + `loop_muted_addresses a
+	JOIN ` + prefix + `participants p ON a.identifier_type='email' AND ` + ownerEmailMatch("p.email_address", "a.identifier_value") + `
+	UNION
+	SELECT p.id FROM ` + prefix + `loop_muted_addresses a
+	JOIN ` + prefix + `participants p ON a.identifier_type<>'email' AND p.phone_number=a.identifier_value
+	UNION
+	SELECT pi.participant_id FROM ` + prefix + `loop_muted_addresses a
+	CROSS JOIN ` + prefix + `participant_identifiers pi WHERE (pi.identifier_type=a.identifier_type OR (a.identifier_type='phone' AND pi.identifier_type<>'email')) AND ` +
+		ownerIdentifierMatch("pi.identifier_type", "pi.identifier_value", "a.identifier_value", "")
+}
+
+func (s *Store) loopIdentities(ctx context.Context) (loopOwners, error) {
+	owners, err := s.loopOwnerIdentities(ctx)
+	if err != nil {
+		return loopOwners{}, err
+	}
+	owners.mutedParticipants, owners.mutedPersons = map[int64]bool{}, map[int64]bool{}
+	rows, err := s.db.QueryContext(ctx, `SELECT p.id, COALESCE(pp.person_id,0) FROM (`+mutedLoopParticipants("")+`) p LEFT JOIN person_participants pp ON pp.participant_id=p.id`)
+	if err != nil {
+		return loopOwners{}, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id, person int64
+		if err := rows.Scan(&id, &person); err != nil {
+			return loopOwners{}, err
+		}
+		owners.mutedParticipants[id] = true
+		if person != 0 {
+			owners.mutedPersons[person] = true
+		}
+	}
+	return owners, rows.Err()
 }
 
 // loopMessages loads and classifies messages, keeping the order of ids and
@@ -505,6 +572,7 @@ func (s *Store) loopMessages(ctx context.Context, ids []int64, owners loopOwners
 			}
 			_, ownerParticipant := owners.participants[cp.ParticipantID]
 			_, ownerPerson := owners.persons[p.PersonID]
+			p.Muted = owners.mutedParticipants[p.ParticipantID] || owners.mutedPersons[p.PersonID]
 			p.IsOwner = ownerLinked(cp) || ownerParticipant || ownerPerson
 			switch {
 			case cp.RecipientType == meetingSenderRole && cp.ParticipantID == m.Sender.ParticipantID:
@@ -776,6 +844,9 @@ func (s *Store) copyLoopDecisionTx(ctx context.Context, tx *loggedTx, from, into
 	if from == into {
 		return nil
 	}
+	if err := copyConversationMuteTx(ctx, tx, from, into); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO loop_decisions(message_id,state,snoozed_until)
   SELECT ?,state,snoozed_until FROM loop_decisions WHERE message_id = ?
   ON CONFLICT (message_id) DO UPDATE SET
@@ -900,4 +971,130 @@ func (s *Store) SaveLoopMessageEvidenceContext(ctx context.Context, id int64, ve
 		return err
 	}
 	return s.writeSQLiteLoopEvidence(ctx, save, string(facts), id, version, token)
+}
+
+// LoopMute identifies a muted conversation, or a participant whose address is muted.
+type LoopMute struct {
+	Scope       string `json:"scope" enum:"conversation,sender"`
+	ID          int64  `json:"id" doc:"A conversation ID, or a participant ID for a sender. Pass it with scope to unmute."`
+	DisplayName string `json:"display_name" doc:"The conversation title or the sender's name. For a chat without a title, the other participant's name."`
+	Address     string `json:"address" doc:"The sender's email address, phone number, or chat handle. For a chat without a title, the other participant's email address or phone number."`
+}
+
+var ErrLoopMuteScope = errors.New("scope must be conversation or sender")
+
+func (s *Store) SetLoopMuteContext(ctx context.Context, scope string, id int64, muted bool) (bool, error) {
+	var result sql.Result
+	var err error
+	switch scope {
+	case "conversation":
+		result, err = s.db.ExecContext(ctx, `UPDATE conversations SET loop_muted=? WHERE id=? AND loop_muted<>?`, muted, id, muted)
+	case "sender":
+		const targets = `WITH targets AS (
+			SELECT id FROM participants WHERE id=? UNION ALL
+			SELECT participant_id FROM person_participants WHERE person_id=
+				(SELECT person_id FROM person_participants WHERE participant_id=?)
+		)`
+		query := targets + insertLoopAddresses
+		if !muted {
+			query = targets + deleteLoopAddresses
+		}
+		result, err = s.db.ExecContext(ctx, query, id, id)
+	default:
+		return false, ErrLoopMuteScope
+	}
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n > 0, err
+}
+
+// Unary + keeps both SQLite sender checks on the conversation index.
+const mutedConversationsSQL = `
+ SELECT c.id,COALESCE(c.title,''),COALESCE(p.id,0),COALESCE(pp.person_id,0), COALESCE(p.display_name,''),COALESCE(NULLIF(p.email_address,''),p.phone_number,'')
+ FROM conversations c
+ LEFT JOIN conversation_participants cp ON cp.conversation_id=c.id AND c.conversation_type='direct_chat' AND COALESCE(c.title,'')=''
+ LEFT JOIN participants p ON p.id=cp.participant_id
+ AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id=c.id AND +m.sender_id=p.id AND m.is_from_me)
+ LEFT JOIN person_participants pp ON pp.participant_id=p.id
+ WHERE c.loop_muted ORDER BY c.id,
+ EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id=c.id AND +m.sender_id=p.id) DESC,p.id`
+
+func (s *Store) LoopMutesContext(ctx context.Context) ([]LoopMute, error) {
+	owners, err := s.loopOwnerIdentities(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, mutedConversationsSQL)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []LoopMute{}
+	for rows.Next() {
+		var id, pid, person int64
+		var title, name, address string
+		if err := rows.Scan(&id, &title, &pid, &person, &name, &address); err != nil {
+			return nil, err
+		}
+		if len(out) == 0 || out[len(out)-1].ID != id {
+			out = append(out, LoopMute{Scope: "conversation", ID: id, DisplayName: title})
+		}
+		item := &out[len(out)-1]
+		_, own := owners.participants[pid]
+		_, linked := owners.persons[person]
+		if !own && !linked && item.DisplayName == "" && item.Address == "" {
+			item.DisplayName, item.Address = name, address
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	senders, err := s.db.QueryContext(ctx, `SELECT p.id,COALESCE(pp.person_id,0),COALESCE(p.display_name,''),
+ COALESCE(NULLIF(p.email_address,''),NULLIF(p.phone_number,''),(SELECT MIN(identifier_value) FROM participant_identifiers WHERE participant_id=p.id),'')
+ FROM participants p LEFT JOIN person_participants pp ON pp.participant_id=p.id WHERE p.id IN (`+mutedLoopParticipants("")+`) ORDER BY p.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = senders.Close() }()
+	seen := map[int64]bool{}
+	for senders.Next() {
+		item := LoopMute{Scope: "sender"}
+		var person int64
+		if err := senders.Scan(&item.ID, &person, &item.DisplayName, &item.Address); err != nil {
+			return nil, err
+		}
+		if person != 0 && seen[person] {
+			continue
+		}
+		seen[person] = true
+		out = append(out, item)
+	}
+	return out, senders.Err()
+}
+
+// A hidden copy may return on undo. Keep its flag and copy it to the survivor.
+func copyConversationMuteTx(ctx context.Context, tx *loggedTx, from, into int64) error {
+	_, err := tx.ExecContext(ctx, `UPDATE conversations SET loop_muted=TRUE
+ WHERE id=(SELECT conversation_id FROM messages WHERE id=?) AND EXISTS
+ (SELECT 1 FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE m.id=? AND c.loop_muted)`, into, from)
+	return err
+}
+
+func copyMuteBetweenConversationsTx(q querier, from, into int64) error {
+	_, err := q.Exec(`UPDATE conversations SET loop_muted=TRUE WHERE id=? AND EXISTS (SELECT 1 FROM conversations WHERE id=? AND loop_muted)`, into, from)
+	return err
+}
+
+func moveIdentifierMuteTx(ctx context.Context, tx *loggedTx, identifierType, from, into string) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO loop_muted_addresses(identifier_type, identifier_value)
+		SELECT identifier_type, ? FROM loop_muted_addresses
+		WHERE identifier_type = ? AND identifier_value = ?
+		ON CONFLICT DO NOTHING`, into, identifierType, from); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM loop_muted_addresses
+		WHERE identifier_type = ? AND identifier_value = ?`, identifierType, from)
+	return err
 }

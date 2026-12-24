@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/beeperidentity"
 	"go.kenn.io/msgvault/internal/loops"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/email"
@@ -640,8 +641,15 @@ func TestMergeDuplicatesKeepsTheStrongestLoopMark(t *testing.T) {
 			putLoopMark(t, f.Store, drop, tt.drop)
 			putLoopMark(t, f.Store, keep, tt.keep)
 
-			_, err := f.Store.MergeDuplicates(t.Context(), keep, []int64{drop}, "batch-loop-marks")
+			ref, err := f.Store.MessageConversation(t.Context(), drop)
 			require.NoError(err)
+			_, err = f.Store.SetLoopMuteContext(t.Context(), "conversation", ref.ConversationID, true)
+			require.NoError(err)
+			_, err = f.Store.MergeDuplicates(t.Context(), keep, []int64{drop}, "batch-loop-marks")
+			require.NoError(err)
+			mutes, err := f.Store.LoopMutesContext(t.Context())
+			require.NoError(err)
+			assert.Len(mutes, 2)
 			got := storedLoopMark(t, f.Store, keep)
 			assert.Equal(tt.want.State, got.State)
 			assert.Equal(tt.want.Until, got.Until)
@@ -781,8 +789,19 @@ func TestSourceMergeKeepsEachKnownQuestionState(t *testing.T) {
 				if reverse {
 					from, into = into, from
 				}
+				_, err = f.Store.SetLoopMuteContext(t.Context(), "conversation", left, true)
+				require.NoError(err)
 				result, err := f.Store.MergeSourcesContext(t.Context(), store.MergeSourcesRequest{FromSourceID: from.ID, IntoSourceID: into.ID})
 				require.NoError(err)
+				mutes, err := f.Store.LoopMutesContext(t.Context())
+				require.NoError(err)
+				if reverse {
+					require.Len(mutes, 1)
+				} else {
+					require.Len(mutes, 2)
+					assert.Equal(right, mutes[1].ID)
+				}
+				assert.Equal(left, mutes[0].ID)
 				if duplicate {
 					assert.Equal(int64(1), result.DuplicatesHidden)
 				} else {
@@ -898,4 +917,248 @@ func TestLoopConversationPagingReadsHeadsOnce(t *testing.T) {
 		}
 	}
 	assert.Equal(1, aggregates, "the grouped conversation-head aggregate runs once for both pages")
+}
+
+func TestLoopMutePersonMergeSplit(t *testing.T) {
+	ctx := t.Context()
+	f := storetest.New(t)
+	st := f.Store
+	for _, from := range []string{loopAlex, "sam@example.test"} {
+		f.PersistEmail(storetest.EmailSpec{Thread: from, From: from, To: []string{loopOwner}, Body: "Can you confirm?", SentAt: loopAgo(5 * loopDay)})
+	}
+	a := f.EnsureParticipant(loopAlex, "", "example.test")
+	b := f.EnsureParticipant("sam@example.test", "", "example.test")
+	absorbed, _, err := st.CreatePersonFromParticipant(a)
+	require.NoError(t, err)
+	survivor, _, err := st.CreatePersonFromParticipant(b)
+	require.NoError(t, err)
+	_, err = st.SetLoopMuteContext(ctx, "sender", a, true)
+	require.NoError(t, err)
+	merged, err := st.MergePersonsContext(ctx, store.PersonMergeRequest{SurvivorID: survivor.ID, AbsorbedID: absorbed.ID, ExpectedSurvivorRevision: survivor.Revision, ExpectedAbsorbedRevision: absorbed.Revision, Actor: "test", IdempotencyKey: "mute-merge"})
+	require.NoError(t, err)
+	assert.Empty(t, listLoops(t, f, loopNow))
+	_, err = st.SplitPersonMergeContext(ctx, store.PersonSplitRequest{ParticipantIDs: []int64{a}, SourcePersonID: merged.Person.ID, MergeID: merged.Merge.ID, ExpectedSourceRevision: merged.Person.Revision, Actor: "test", IdempotencyKey: "mute-split"})
+	require.NoError(t, err)
+	got := listLoops(t, f, loopNow)
+	require.Len(t, got, 1)
+	assert.Equal(t, b, got[0].Counterparty.ParticipantID)
+}
+
+func TestLoopMuteParticipantMerge(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.New(t).Store
+	const number = "+12025550101"
+	// The Signal identifier belongs to another participant, so merging
+	// the phone row cannot carry the mute through an identifier alias.
+	signal, err := st.EnsureParticipantByIdentifierContext(ctx, "signal", number, "")
+	require.NoError(t, err)
+	a, err := st.EnsureParticipantByPhone(ctx, number, "", "signal")
+	require.NoError(t, err)
+	require.NotEqual(t, signal, a)
+	b, err := st.EnsureParticipantByPhone(ctx, "+12025550102", "", "signal")
+	require.NoError(t, err)
+	_, err = st.SetLoopMuteContext(ctx, "sender", a, true)
+	require.NoError(t, err)
+	require.NoError(t, st.MergeParticipantsContext(ctx, a, b))
+	mutes, err := st.LoopMutesContext(ctx)
+	require.NoError(t, err)
+	assert.True(t, slices.ContainsFunc(mutes, func(m store.LoopMute) bool {
+		return m.Scope == "sender" && m.ID == b
+	}), "survivor %d missing from %v", b, mutes)
+}
+
+func unmuteListedSenders(t *testing.T, st *store.Store) {
+	t.Helper()
+	ctx := t.Context()
+	mutes, err := st.LoopMutesContext(ctx)
+	require.NoError(t, err)
+	require.NotEmpty(t, mutes)
+	for _, m := range mutes {
+		_, err = st.SetLoopMuteContext(ctx, m.Scope, m.ID, false)
+		require.NoError(t, err)
+	}
+	var n int
+	require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM loop_muted_addresses").Scan(&n))
+	assert.Zero(t, n)
+}
+
+func persistPhoneQuestions(t *testing.T, f *storetest.Fixture, senders ...int64) {
+	t.Helper()
+	st, ctx := f.Store, t.Context()
+	for i, sender := range senders {
+		key := strconv.Itoa(i)
+		conv, err := st.EnsureConversationWithType(f.Source.ID, key, "direct_chat", "Delivery")
+		require.NoError(t, err)
+		_, err = st.PersistMessageContext(ctx, &store.MessagePersistData{
+			Message: &store.Message{
+				SourceID: f.Source.ID, ConversationID: conv, SourceMessageID: key, MessageType: "whatsapp",
+				SenderID: sql.NullInt64{Int64: sender, Valid: true},
+				SentAt:   sql.NullTime{Time: loopAgo(4 * loopDay), Valid: true},
+			},
+			BodyText: sql.NullString{String: "Can you confirm?", Valid: true},
+		})
+		require.NoError(t, err)
+	}
+}
+
+func TestLoopMutePhoneMerge(t *testing.T) {
+	for _, unmute := range []bool{false, true} {
+		t.Run("unmute="+strconv.FormatBool(unmute), func(t *testing.T) {
+			f := storetest.New(t)
+			ctx := t.Context()
+			st := f.Store
+			phone := func(number string) int64 {
+				id, err := st.EnsureParticipantByPhone(ctx, number, "", "signal")
+				require.NoError(t, err)
+				return id
+			}
+			a, b := phone("+12025550101"), phone("+12025550102")
+			_, err := st.SetLoopMuteContext(ctx, "sender", a, true)
+			require.NoError(t, err)
+			require.NoError(t, st.MergeParticipantsContext(ctx, a, b))
+			if unmute {
+				unmuteListedSenders(t, st)
+			}
+			persistPhoneQuestions(t, f, phone("+12025550101"), b)
+			if unmute {
+				assert.Len(t, listLoops(t, f, loopNow), 2)
+				return
+			}
+			assert.Empty(t, listLoops(t, f, loopNow))
+			mutes, err := st.LoopMutesContext(ctx)
+			require.NoError(t, err)
+			assert.Len(t, mutes, 2)
+		})
+	}
+}
+
+func TestLoopMuteReimportMove(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	ask := func() int64 {
+		return persistLoopDirectChat(t, f, "before", []loopChatMessage{{body: "Can you confirm?"}})[0]
+	}
+	id := ask()
+	_, err := f.Store.SetLoopMuteContext(ctx, "conversation", conversationOf(t, f, id), true)
+	require.NoError(t, err)
+	require.Equal(t, id, ask())
+	assert.Empty(t, listLoops(t, f, loopNow))
+	next, err := f.Store.EnsureConversationWithType(f.Source.ID, "after", "direct_chat", "Moved")
+	require.NoError(t, err)
+	moved, err := f.Store.UpsertMessageContext(ctx, &store.Message{
+		SourceID: f.Source.ID, ConversationID: next, MessageType: "whatsapp", SourceMessageID: "before-0",
+		SenderID: sql.NullInt64{Int64: f.EnsureParticipant(loopAlex, "", "example.test"), Valid: true},
+		SentAt:   sql.NullTime{Time: loopAgo(4 * loopDay), Valid: true},
+	})
+	require.NoError(t, err)
+	require.Equal(t, id, moved)
+	require.Equal(t, next, conversationOf(t, f, id))
+	assert.Empty(t, listLoops(t, f, loopNow))
+}
+
+func TestLoopMuteUpgrade(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	st := f.Store
+	persistLoopDirectChat(t, f, "repeat", []loopChatMessage{{body: "Can you confirm?"}})
+	for _, q := range []string{"DROP TABLE loop_muted_addresses", "ALTER TABLE conversations DROP COLUMN loop_muted", "UPDATE archive_metadata SET value='76' WHERE key='schema_version'"} {
+		_, err := st.DB().ExecContext(ctx, q)
+		require.NoError(t, err)
+	}
+	require.NoError(t, st.InitSchemaContext(ctx))
+	got := listLoops(t, f, loopNow)
+	require.Len(t, got, 1)
+	for scope, id := range map[string]int64{"conversation": got[0].ConversationID, "sender": got[0].Counterparty.ParticipantID} {
+		_, err := st.SetLoopMuteContext(ctx, scope, id, true)
+		require.NoError(t, err)
+	}
+}
+
+func TestLoopMuteUntitledChat(t *testing.T) {
+	for _, outgoing := range []bool{false, true} {
+		t.Run(strconv.FormatBool(outgoing), func(t *testing.T) {
+			f := storetest.New(t)
+			ctx := t.Context()
+			ids := persistLoopDirectChat(t, f, "untitled", []loopChatMessage{{fromOwner: outgoing, body: "Can you confirm?"}})
+			conv := conversationOf(t, f, ids[0])
+			_, err := f.Store.DB().ExecContext(ctx, "DELETE FROM account_identities")
+			require.NoError(t, err)
+			_, err = f.Store.DB().ExecContext(ctx, "UPDATE conversations SET title=''")
+			require.NoError(t, err)
+			_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind("UPDATE messages SET is_from_me=?"), outgoing)
+			require.NoError(t, err)
+			_, err = f.Store.SetLoopMuteContext(ctx, "conversation", conv, true)
+			require.NoError(t, err)
+			mutes, err := f.Store.LoopMutesContext(ctx)
+			require.NoError(t, err)
+			require.Len(t, mutes, 1)
+			assert.Equal(t, loopAlex, mutes[0].Address)
+		})
+	}
+}
+
+func TestLoopMutePlatformIDs(t *testing.T) {
+	st := storetest.New(t).Store
+	ctx := t.Context()
+	x, err := st.EnsureParticipantByIdentifierContext(ctx, "x", "123456", "")
+	require.NoError(t, err)
+	discord, err := st.EnsureParticipantByIdentifierContext(ctx, "discord", "123456", "")
+	require.NoError(t, err)
+	set := func(id int64, muted bool) bool {
+		changed, err := st.SetLoopMuteContext(ctx, "sender", id, muted)
+		require.NoError(t, err)
+		return changed
+	}
+	require.True(t, set(x, true))
+	assert.False(t, set(discord, false))
+	require.True(t, set(discord, true))
+	require.True(t, set(discord, false))
+	mutes, err := st.LoopMutesContext(ctx)
+	require.NoError(t, err)
+	require.Len(t, mutes, 1)
+	assert.Equal(t, x, mutes[0].ID)
+	assert.Equal(t, "123456", mutes[0].Address)
+}
+
+func TestLoopMuteReturnedPhone(t *testing.T) {
+	st := storetest.New(t).Store
+	ctx := t.Context()
+	const number = "+12025550103"
+	signal, err := st.EnsureParticipantByIdentifierContext(ctx, "signal", number, "")
+	require.NoError(t, err)
+	phone, err := st.EnsureParticipantByPhone(ctx, number, "", "phone")
+	require.NoError(t, err)
+	require.NotEqual(t, signal, phone)
+	for _, pair := range [][2]int64{{signal, phone}, {phone, signal}} {
+		_, err = st.SetLoopMuteContext(ctx, "sender", pair[0], true)
+		require.NoError(t, err)
+		mutes, err := st.LoopMutesContext(ctx)
+		require.NoError(t, err)
+		require.Len(t, mutes, 2)
+		changed, err := st.SetLoopMuteContext(ctx, "sender", pair[1], false)
+		require.NoError(t, err)
+		assert.True(t, changed)
+		mutes, err = st.LoopMutesContext(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, mutes)
+	}
+}
+
+func TestLoopMuteBeeperRename(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.New(t).Store
+	const legacy = "@member:example.org"
+	scoped := beeperidentity.Fallback("garden-account", legacy)
+	id, err := st.EnsureParticipantByIdentifierContext(ctx, "beeper", legacy, "Member")
+	require.NoError(t, err)
+	_, err = st.SetLoopMuteContext(ctx, "sender", id, true)
+	require.NoError(t, err)
+	adopted, err := st.AdoptLegacyParticipantIdentifier(ctx, "beeper", legacy, scoped, beeperidentity.Prefix+":")
+	require.NoError(t, err)
+	require.Equal(t, id, adopted)
+
+	mutes, err := st.LoopMutesContext(ctx)
+	require.NoError(t, err)
+	require.Len(t, mutes, 1)
+	assert.Equal(t, id, mutes[0].ID)
 }

@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -17,4 +18,15 @@ func TestLoopLookupPlans(t *testing.T) {
 	plan = explainPlan(t, st, fmt.Sprintf(loopMessageDetailsSQL, "?"), 1)
 	assert.Regexp(t, `SEARCH mr [^\n]*\(message_id=\?`, plan)
 	assert.NotContains(t, plan, "idx_message_recipients_participant")
+}
+
+func TestLoopMuteLookupPlans(t *testing.T) {
+	st := openTestStore(t)
+	plan := explainPlan(t, st, mutedLoopParticipants(""))
+	assert.NotContains(t, plan, "SCAN pi")
+	assert.Contains(t, plan, "SEARCH pi ")
+
+	plan = explainPlan(t, st, mutedConversationsSQL)
+	probes := regexp.MustCompile(`SEARCH m [^\n]*\(conversation_id=\?`)
+	assert.Len(t, probes.FindAllString(plan, -1), 2, plan)
 }

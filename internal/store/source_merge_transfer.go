@@ -44,6 +44,9 @@ func (s *Store) applySourceMergePlan(ctx context.Context, tx *loggedTx, from, in
 				return err
 			}
 		} else {
+			if err := copyMuteBetweenConversationsTx(boundQuerier{ctx: ctx, q: tx}, c.id, c.destination); err != nil {
+				return err
+			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO participant_contact_observation_conversations(observation_id,conversation_id)
                 SELECT observation_id,? FROM participant_contact_observation_conversations WHERE conversation_id=?
                 ON CONFLICT(observation_id,conversation_id) DO NOTHING`, c.destination, c.id); err != nil {

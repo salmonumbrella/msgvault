@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-22
+last_edited: 2026-12-24
 title: Open loops
 description: See which conversations still wait on your reply, and which replies you are waiting on.
 ---
@@ -116,7 +116,8 @@ msgvault loops reopen 4521
 
 Decisions belong to questions rather than to the conversation. A new question
 from the same person brings the loop back after its own 24- or 72-hour wait,
-and an older question imported later does the same.
+and an older question imported later does the same. To hide new questions too,
+[mute the conversation or sender](#mute-a-conversation-or-sender).
 
 Both `done` and `snooze` check the conversation again before saving. If the
 person answered in the meantime, the command fails with
@@ -133,20 +134,70 @@ Decisions follow their questions when duplicates or accounts are merged. If two
 copies of a question carry different decisions, done wins over snooze, and the
 later of two snoozes wins.
 
+## Mute a conversation or sender
+
+A mute hides everything from one conversation or one person, including new
+questions, until you remove it. Use it for a delivery bot that keeps asking you
+to confirm your address, or a thread you no longer follow. Pass the message ID
+of a listed loop:
+
+```bash
+msgvault loops mute 4521 --conversation
+msgvault loops mute 4521 --sender
+```
+
+| Choice | What it hides | Until |
+|---|---|---|
+| Done | The loop's current questions | You reopen them |
+| Snooze | The loop's current questions | The time you set |
+| Mute | Every question in the conversation, or every question to or from the person | You unmute it |
+
+Muted loops are hidden everywhere msgvault lists loops, including **People**
+and **Timeline**.
+
+A sender mute follows addresses, not the saved contact. `--sender` mutes every
+email address, phone number, and chat handle saved on the person when you run
+it, and works for senders you haven't saved. Other people at the same company
+still list. When saved people change:
+
+- **Merged, or an address added.** If any address on the person is muted, all
+  of that person's loops are hidden.
+- **Split.** The mute stays with the addresses it covered when you set it. The
+  person's other addresses list again.
+
+To see your mutes and remove one, use the ID at the end of its row:
+
+```bash
+msgvault loops muted
+msgvault loops unmute --conversation 318
+msgvault loops unmute --sender 77
+```
+
+Unmuting a sender covers every address now saved on that person. Unanswered
+questions return at their original age, and earlier done and snooze decisions
+still apply.
+
+A conversation mute and a sender mute can hide the same loop. Remove both to
+see it again.
+
+When msgvault hides a duplicate, merges accounts, or moves a message on
+re-import, messages can end up in another conversation. If the old one was
+muted, the new one is muted too. `loops muted` lists both, even if the old one
+is empty.
+
 ## Use loops from an assistant
 
 An MCP assistant connected as the owner can call `list_open_loops`. When started
-with `--allow-loop-writes`, it can also mark loops done, snooze them, or reopen
-them, with your approval on each call. See
-[Open loops in the MCP guide](chat.md#open-loops) for the tools and their
+with `--allow-loop-writes`, it can also mark loops done, snooze or reopen them,
+and mute or unmute a conversation or sender, with your approval on each call.
+See [Open loops in the MCP guide](chat.md#open-loops) for the tools and their
 parameters.
 
 ## Use loops from the HTTP API
 
-You can also list loops, mark loops done, snooze them, and reopen them through
-the HTTP API. See the [HTTP API reference](../api-server.md#open-loops) for the
-routes and the [CLI reference](../cli-reference.md#loops) for every command
-flag.
+The HTTP API offers the same actions. See the
+[HTTP API reference](../api-server.md#open-loops) for the routes and the
+[CLI reference](../cli-reference.md#loops) for every command flag.
 
 Only the owner can use loops. Delegated agent tokens and remote clients can't.
 
@@ -165,6 +216,7 @@ Only the owner can use loops. Delegated agent tokens and remote clients can't.
   your accounts, that reply sits in a different conversation, and the loop stays
   open until you mark it done.
 - **Chats have no headers to check.** A bot or short-code sender that asks
-  something starts a loop. Mark it done to clear it.
+  something starts a loop. [Mute the sender](#mute-a-conversation-or-sender) to
+  keep it out.
 - **Email threads and direct chats only.** Group chats, channels, and meetings
   are skipped.
