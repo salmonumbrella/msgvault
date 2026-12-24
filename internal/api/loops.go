@@ -161,7 +161,9 @@ func (s *Server) handleListLoops(w http.ResponseWriter, r *http.Request) {
 		}
 		response.Items = append(response.Items, item)
 	}
-	if opts.PersonID != 0 && !s.requirePerson(w, r, opts.PersonID, s.writePersonError) {
+	// loops.List keeps partial results past the deadline, so this lookup must too.
+	checkReq := r.WithContext(context.WithoutCancel(r.Context()))
+	if opts.PersonID != 0 && !s.requirePerson(w, checkReq, opts.PersonID, s.writePersonError) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")

@@ -135,9 +135,7 @@ func TestPersonTiersExplainMissingPerson(t *testing.T) {
 		_, _ = w.Write([]byte(`{"error":"person_profile_not_found","message":"Person profile not found"}`))
 	}))
 	t.Cleanup(server.Close)
-	ctx := withStoreResolverConfig(t, &config.Config{
-		Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true},
-	})
+	ctx := configureRemoteDaemonForTest(t, server.URL)
 	_, _, err := executePersonTiersCommandContext(ctx, defaultPersonTiersCommandDeps(), "explain", "7")
 	require.ErrorContains(t, err, "Person profile not found")
 	assert.Equal(t, 4, ExitCode(err))
@@ -178,9 +176,7 @@ func TestPersonTiersExplain(t *testing.T) {
 		assert.NoError(json.NewEncoder(w).Encode(st.explanation))
 	}))
 	t.Cleanup(server.Close)
-	ctx := withStoreResolverConfig(t, &config.Config{
-		Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true},
-	})
+	ctx := configureRemoteDaemonForTest(t, server.URL)
 	got, warning, err := executePersonTiersCommandContext(ctx, defaultPersonTiersCommandDeps(), "explain", "7")
 	require.NoError(err)
 	assert.Equal(stdout, got)

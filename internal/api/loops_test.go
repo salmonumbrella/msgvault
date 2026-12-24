@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"iter"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -17,6 +18,7 @@ import (
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/loops"
 	"go.kenn.io/msgvault/internal/mime"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
 
@@ -81,6 +83,46 @@ func TestListLoopsFilters(t *testing.T) {
 	truncated := l.list(t, "?limit=1")
 	assert.Len(truncated.Items, 1)
 	assert.True(truncated.Truncated)
+}
+
+type deadlineLoopStore struct {
+	*store.Store
+	stalled atomic.Bool
+}
+
+func (s *deadlineLoopStore) LoopConversationsContext(ctx context.Context, q store.LoopQuery) iter.Seq2[store.LoopConversation, error] {
+	return func(yield func(store.LoopConversation, error) bool) {
+		for conv, err := range s.Store.LoopConversationsContext(ctx, q) {
+			if !yield(conv, err) {
+				return
+			}
+		}
+		// Stall the next read only for the request, leaving background warming alone.
+		if !s.stalled.Swap(true) {
+			<-ctx.Done()
+			yield(store.LoopConversation{}, ctx.Err())
+		}
+	}
+}
+
+func TestListLoopsPersonDeadlineKeepsPartialResults(t *testing.T) {
+	l := newLoopFixture(t)
+	alex := l.f.EnsureParticipant("alex@example.test", "", "example.test")
+	person, _, err := l.f.Store.CreatePersonFromParticipant(alex)
+	require.NoError(t, err)
+	server := NewServer(config.NewDefaultConfig(), &deadlineLoopStore{Store: l.f.Store}, nil, testLogger())
+	t.Cleanup(func() { shutdownLoopServer(t, server) })
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	path := fmt.Sprintf("/api/v1/loops?person_id=%d", person.ID)
+	w := httptest.NewRecorder()
+	server.Router().ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var out LoopListResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+	assert.True(t, out.CoverageIncomplete)
+	require.Len(t, out.Items, 1)
+	assert.Equal(t, l.owed, out.Items[0].AnchorMessageID)
 }
 
 func TestListLoopsAnswersWhileGateBusyWithoutWritingEvidence(t *testing.T) {
