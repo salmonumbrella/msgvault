@@ -72,7 +72,7 @@ func TestImportGoogleChatDriveFiles(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "Groups/DM drive/messages.json", `{"messages":[
 		{"message_id":"share","annotations":[{"drive_metadata":{"id":"1Ab7Cd9Ef2Gh4Jk6Mn8Pq0Rs3Tu5Vw_Xy","title":"Budgetneedle","thumbnail_url":"https://example.com/thumb"}}]},
-		{"message_id":"linked","text":"See https://docs.google.com/document/d/1Ab7Cd9Ef2Gh4Jk6Mn8Pq0Rs3Tu5Vw_Xy/edit","annotations":[{"drive_metadata":{"id":"1Ab7Cd9Ef2Gh4Jk6Mn8Pq0Rs3Tu5Vw_Xy","title":"Budgetneedle"}}]},
+		{"message_id":"linked","text":"See HTTPS://docs.google.com/document/d/1Ab7Cd9Ef2Gh4Jk6Mn8Pq0Rs3Tu5Vw_Xy/edit","annotations":[{"drive_metadata":{"id":"1Ab7Cd9Ef2Gh4Jk6Mn8Pq0Rs3Tu5Vw_Xy","title":"Budgetneedle"}}]},
 		{"message_id":"bare","text":"File abc_123","annotations":[{"drive_metadata":{"id":"abc_123","title":"Budgetneedle"}}]},
 		{"message_id":"longer","text":"See https://drive.google.com/open?id=abc_123-more","annotations":[{"drive_metadata":{"id":"abc_123","title":"Budgetneedle"}}]},
 		{"message_id":"odd","text":"Still here","annotations":{}},
@@ -82,7 +82,7 @@ func TestImportGoogleChatDriveFiles(t *testing.T) {
 	require.NoError(t, err)
 	for sourceID, want := range map[string]string{
 		"share":  "Budgetneedle https://drive.google.com/open?id=1Ab7Cd9Ef2Gh4Jk6Mn8Pq0Rs3Tu5Vw_Xy",
-		"linked": "See https://docs.google.com/document/d/1Ab7Cd9Ef2Gh4Jk6Mn8Pq0Rs3Tu5Vw_Xy/edit",
+		"linked": "See HTTPS://docs.google.com/document/d/1Ab7Cd9Ef2Gh4Jk6Mn8Pq0Rs3Tu5Vw_Xy/edit",
 		"bare":   "File abc_123\nBudgetneedle https://drive.google.com/open?id=abc_123",
 		"longer": "See https://drive.google.com/open?id=abc_123-more\nBudgetneedle https://drive.google.com/open?id=abc_123",
 		"odd":    "Still here",
