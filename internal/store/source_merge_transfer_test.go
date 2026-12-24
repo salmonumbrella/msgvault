@@ -1211,67 +1211,47 @@ func TestMergeSourcesSignedData(t *testing.T) {
 	msg, err := msgmime.Parse(raw)
 	require.NoError(t, err)
 	require.Len(t, msg.Attachments, 2)
-	body := msg.GetBodyText()
-	require.NotEmpty(t, body)
 	for _, tc := range []struct {
-		name, history, live     string
-		retainRaw               bool
+		name, history           string
 		historyParts, liveParts int
 	}{
-		{"unrepaired into new", "", body, true, 1, 2},
-		{"new into repaired", body, body, true, 2, 1},
-		{"stored text without raw", "previous text", "previous text", false, 1, 1},
-		{"empty without raw", "", "", false, 1, 1},
+		{"unrepaired into new", "", 1, 2},
+		{"new into repaired", msg.BodyText, 2, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require := require.New(t)
 			st := testutil.NewTestStore(t)
-			historyRaw := raw
-			if !tc.retainRaw {
-				historyRaw = nil
+			add := func(name, body string, count int) (int64, int64) {
+				t.Helper()
+				source, err := st.GetOrCreateSource("gmail", name+"@example.test")
+				require.NoError(err)
+				id := emailMergeFixtureMessage(t, st, source.ID, name, []string{"recipient@example.test"}, true)
+				require.NoError(st.UpsertMessageRaw(id, raw))
+				require.NoError(st.UpsertMessageBody(id, sql.NullString{String: body, Valid: body != ""}, sql.NullString{}))
+				for _, part := range msg.Attachments[:count] {
+					require.NoError(st.UpsertAttachmentRecord(t.Context(), id, store.AttachmentWrite{
+						Filename: part.Filename, MIMEType: part.ContentType, Size: int64(part.Size),
+						ContentHash: part.ContentHash, SourcePartKey: part.PartKey, StoragePath: part.ContentHash[:2] + "/" + part.ContentHash,
+					}))
+				}
+				return source.ID, id
 			}
-			from, _ := addSignedMergeCopy(t, st, "history", tc.history, historyRaw, msg.Attachments[:tc.historyParts])
-			into, survivor := addSignedMergeCopy(t, st, "live", tc.live, raw, msg.Attachments[:tc.liveParts])
+			from, _ := add("history", tc.history, tc.historyParts)
+			into, survivor := add("live", msg.BodyText, tc.liveParts)
 			result, err := st.MergeSourcesContext(t.Context(), store.MergeSourcesRequest{FromSourceID: from, IntoSourceID: into})
 			require.NoError(err)
 			require.Equal(int64(1), result.DuplicatesHidden)
-			want := []string{"smime.p7m", "note.bin"}
-			assert.ElementsMatch(t, want[:max(tc.historyParts, tc.liveParts)], mergedAttachmentNames(t, st, survivor))
+			rows, err := st.DB().QueryContext(t.Context(), st.Rebind("SELECT filename FROM attachments WHERE message_id = ?"), survivor)
+			require.NoError(err)
+			defer func() { assert.NoError(t, rows.Close()) }()
+			var names []string
+			for rows.Next() {
+				var name string
+				require.NoError(rows.Scan(&name))
+				names = append(names, name)
+			}
+			require.NoError(rows.Err())
+			assert.ElementsMatch(t, []string{"smime.p7m", "note.bin"}, names)
 		})
 	}
-}
-
-func mergedAttachmentNames(t *testing.T, st *store.Store, survivor int64) []string {
-	t.Helper()
-	require := require.New(t)
-	rows, err := st.DB().QueryContext(t.Context(), st.Rebind("SELECT filename FROM attachments WHERE message_id = ?"), survivor)
-	require.NoError(err)
-	defer func() { assert.NoError(t, rows.Close()) }()
-	var names []string
-	for rows.Next() {
-		var name string
-		require.NoError(rows.Scan(&name))
-		names = append(names, name)
-	}
-	require.NoError(rows.Err())
-	return names
-}
-
-func addSignedMergeCopy(t *testing.T, st *store.Store, name, body string, raw []byte, parts []msgmime.Attachment) (int64, int64) {
-	t.Helper()
-	require := require.New(t)
-	source, err := st.GetOrCreateSource("gmail", name+"@example.test")
-	require.NoError(err)
-	id := emailMergeFixtureMessage(t, st, source.ID, name, []string{"recipient@example.test"}, true)
-	if raw != nil {
-		require.NoError(st.UpsertMessageRaw(id, raw))
-	}
-	require.NoError(st.UpsertMessageBody(id, sql.NullString{String: body, Valid: body != ""}, sql.NullString{}))
-	for _, part := range parts {
-		require.NoError(st.UpsertAttachmentRecord(t.Context(), id, store.AttachmentWrite{
-			Filename: part.Filename, MIMEType: part.ContentType, Size: int64(part.Size),
-			ContentHash: part.ContentHash, SourcePartKey: part.PartKey, StoragePath: part.ContentHash[:2] + "/" + part.ContentHash,
-		}))
-	}
-	return source.ID, id
 }

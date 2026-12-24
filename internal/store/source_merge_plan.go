@@ -30,7 +30,7 @@ type mergeMessage struct {
 	sender                                                     sql.NullInt64
 	sent, deleted, removed                                     sql.NullTime
 	archiveOnly                                                bool
-	fingerprint, parsedFingerprint                             string
+	fingerprint                                                string
 	survivor                                                   int64
 	archivalID                                                 string
 }
@@ -42,7 +42,7 @@ type sourceMergePlan struct {
 // Source-local provider IDs are never treated as global identities. A body
 // fingerprint needs the sender, timestamp, conversation and complete media
 // hashes; snippets and incomplete media are insufficient evidence.
-func mergeMessageFingerprint(ctx context.Context, tx *loggedTx, m *mergeMessage) (string, error) {
+func mergeMessageFingerprint(ctx context.Context, tx *loggedTx, m mergeMessage) (string, error) {
 	if !m.sender.Valid || !m.sent.Valid || (m.kind.String != MessageTypeEmail && !stableMergeConversationID(m.chatID.String)) {
 		return "", nil
 	}
@@ -99,7 +99,6 @@ func mergeMessageFingerprint(ctx context.Context, tx *loggedTx, m *mergeMessage)
 	if incomplete || (text.String == "" && html.String == "" && len(media) == 0) {
 		return "", nil
 	}
-	var parsed *msgmime.Message
 	if m.kind.String == MessageTypeEmail {
 		var compressed []byte
 		var compression sql.NullString
@@ -113,9 +112,12 @@ func mergeMessageFingerprint(ctx context.Context, tx *loggedTx, m *mergeMessage)
 			if err != nil {
 				return "", nil //nolint:nilerr // Unreadable MIME cannot prove complete attachment evidence.
 			}
-			parsed, err = msgmime.Parse(raw)
+			parsed, err := msgmime.Parse(raw)
 			if err != nil {
 				return "", nil //nolint:nilerr // Unparseable MIME cannot prove complete attachment evidence.
+			}
+			if text.String == "" && html.String == "" { // Older imports left signed bodies unparsed.
+				text.String, html.String = textutil.EnsureUTF8(parsed.GetBodyText()), textutil.EnsureUTF8(parsed.BodyHTML)
 			}
 			// Ingest commits MIME before best-effort attachment writes. Every
 			// outer MIME attachment must have extracted evidence before hiding a copy.
@@ -130,18 +132,6 @@ func mergeMessageFingerprint(ctx context.Context, tx *loggedTx, m *mergeMessage)
 			}
 		}
 	}
-	if parsed != nil && text.String == "" && html.String == "" && (parsed.BodyText != "" || parsed.BodyHTML != "") {
-		m.parsedFingerprint, err = mergePayloadDigest(*m,
-			textutil.EnsureUTF8(parsed.GetBodyText()), textutil.EnsureUTF8(parsed.BodyHTML),
-			senderEvidence, recipients, media)
-		if err != nil {
-			return "", err
-		}
-	}
-	return mergePayloadDigest(*m, text.String, html.String, senderEvidence, recipients, media)
-}
-
-func mergePayloadDigest(m mergeMessage, text, html string, senderEvidence, recipients, media []string) (string, error) {
 	payload, err := json.Marshal(struct {
 		Chat, Kind, Subject, Text, HTML, Metadata, Sent string
 		RFC822, ListID                                  string
@@ -149,7 +139,7 @@ func mergePayloadDigest(m mergeMessage, text, html string, senderEvidence, recip
 		SenderEvidence, Recipients                      []string
 		Media                                           []string
 	}{
-		mergeFingerprintConversation(m), m.kind.String, m.subject.String, text, html,
+		mergeFingerprintConversation(m), m.kind.String, m.subject.String, text.String, html.String,
 		m.metadata.String, m.sent.Time.UTC().Format(time.RFC3339Nano),
 		strings.ToLower(strings.TrimSpace(m.rfcID.String)), strings.ToLower(strings.TrimSpace(m.listID.String)),
 		m.sender.Int64, senderEvidence, recipients, media})
@@ -397,7 +387,7 @@ func mergeFingerprintMessages(
 			(!matchingRFC822ID || messages[i].kind.String != MessageTypeEmail) {
 			continue
 		}
-		fingerprint, err := mergeMessageFingerprint(ctx, tx, &messages[i])
+		fingerprint, err := mergeMessageFingerprint(ctx, tx, messages[i])
 		if err != nil {
 			return err
 		}
@@ -511,6 +501,8 @@ func buildSourceMergePlan(ctx context.Context, tx *loggedTx, from, into int64, r
 	}
 	fingerprints := map[string][]int64{}
 	rfcIDs := map[string][]int64{}
+	sourceFingerprints := map[string]int{}
+	sourceRFCIDs := map[string]int{}
 	usedIDs := map[string]bool{}
 	collisionRows, err := tx.QueryContext(ctx, `SELECT source_message_id FROM messages WHERE source_id = ? AND source_message_id LIKE ?`, into, fmt.Sprintf("msgvault-archive:%d:%%", from))
 	if err != nil {
@@ -539,7 +531,17 @@ func buildSourceMergePlan(ctx context.Context, tx *loggedTx, from, into int64, r
 			rfcIDs[m.rfcID.String] = append(rfcIDs[m.rfcID.String], m.id)
 		}
 	}
-	sourceFingerprints, sourceRFCIDs := mergeSourceCounts(plan.messages, fingerprints)
+	for _, m := range plan.messages {
+		if m.deleted.Valid || m.removed.Valid {
+			continue
+		}
+		if m.fingerprint != "" {
+			sourceFingerprints[m.fingerprint]++
+		}
+		if m.kind.String == MessageTypeEmail && m.rfcID.String != "" {
+			sourceRFCIDs[m.rfcID.String]++
+		}
+	}
 	usedSurvivors := map[int64]bool{}
 	for i := range plan.messages {
 		m := &plan.messages[i]
@@ -589,37 +591,6 @@ func buildSourceMergePlan(ctx context.Context, tx *loggedTx, from, into int64, r
 	// source; count destination key conflicts rather than merging resume state.
 	err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sync_checkpoints a WHERE a.source_id = ? AND EXISTS (SELECT 1 FROM sync_checkpoints b WHERE b.source_id = ? AND b.checkpoint_type = a.checkpoint_type)`, from, into).Scan(&result.CheckpointConflicts)
 	return plan, err
-}
-
-func mergeSourceCounts(messages []mergeMessage, destinations map[string][]int64) (map[string]int, map[string]int) {
-	fingerprints, rfcIDs := map[string]int{}, map[string]int{}
-	fallback := map[string][]int{}
-	for i, m := range messages {
-		if m.deleted.Valid || m.removed.Valid {
-			continue
-		}
-		if m.fingerprint != "" {
-			fingerprints[m.fingerprint]++
-		}
-		if m.kind.String == MessageTypeEmail && m.rfcID.String != "" {
-			rfcIDs[m.rfcID.String]++
-		}
-		if m.parsedFingerprint != "" && len(destinations[m.fingerprint]) == 0 && len(destinations[m.parsedFingerprint]) != 0 {
-			fallback[m.parsedFingerprint] = append(fallback[m.parsedFingerprint], i)
-		}
-	}
-	// Prefer stored matches, even when only one copy retains MIME. Never
-	// let an unrepaired copy displace a source that already matches.
-	for digest, indices := range fallback {
-		if fingerprints[digest] != 0 {
-			continue
-		}
-		for _, i := range indices {
-			messages[i].fingerprint = digest
-		}
-		fingerprints[digest] = len(indices)
-	}
-	return fingerprints, rfcIDs
 }
 
 // Provider-recorded families are stronger evidence than mutable display names.
