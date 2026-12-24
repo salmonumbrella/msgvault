@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/store"
 )
 
 func TestMarkdownWithEntriesTracksExactLines(t *testing.T) {
@@ -66,4 +67,39 @@ func TestEntryPeopleExtractsParticipantsAcrossKinds(t *testing.T) {
 	assert.Equal([]Person{alice}, EntryPeople(Entry{Kind: "message", Message: &MessageEntry{People: []Person{alice}}}))
 	assert.Equal([]Person{bob}, EntryPeople(Entry{Kind: "loop", Loop: &LoopEntry{Person: bob}}))
 	assert.Empty(EntryPeople(Entry{Kind: "note", Note: &NoteEntry{Body: UntrustedText{Text: "Note"}}}))
+}
+
+func TestMarkdownPersonHeaderContactFacts(t *testing.T) {
+	first := time.Date(2025, 9, 3, 2, 0, 0, 0, time.UTC)
+	last := time.Date(2026, 10, 22, 15, 0, 0, 0, time.UTC)
+	header := func(starts *store.TimelineConversationStarts) *PersonHeader {
+		return &PersonHeader{
+			Address: "alice@example.test", InteractionCount: 57, InferredChannel: "chat",
+			FirstContactAt: &first, LastContactAt: &last, CadenceStatus: "ok",
+			Channels:           []store.TimelineChannelCount{{Channel: "chat", Count: 40}, {Channel: "email", Count: 17}},
+			MonthlyCounts:      []store.TimelineMonthCount{{Month: "2025-11", Count: 3}, {Month: "2025-12"}, {Month: "2026-10", Count: 6}},
+			ConversationStarts: starts,
+		}
+	}
+	const (
+		top    = "# Timeline — Relationship (America/Chicago)\n"
+		facts  = "alice@example.test · 57 interactions · first: 2025-09-02 · last: 2026-10-22 · cadence: ok\nChannels: chat 40, email 17\n"
+		months = "By month: 2025-11 3 · 2025-12 0 · 2026-10 6\n"
+	)
+	for _, tc := range []struct {
+		name   string
+		person *PersonHeader
+		want   string
+	}{
+		{"you", header(&store.TimelineConversationStarts{You: 9, Them: 5}), facts + "You usually start (9 of 14)\n" + months},
+		{"they", header(&store.TimelineConversationStarts{You: 5, Them: 9}), facts + "They usually start (9 of 14)\n" + months},
+		{"tie", header(&store.TimelineConversationStarts{You: 7, Them: 7}), facts + "You start as often as they do (7 each)\n" + months},
+		{"meetings only", header(&store.TimelineConversationStarts{}), facts + months},
+		{"no contact", &PersonHeader{Address: "alice@example.test"}, "alice@example.test\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Markdown(&Timeline{Mode: ModeRelationship, Timezone: "America/Chicago", Person: tc.person})
+			assert.Equal(t, top+tc.want, got)
+		})
+	}
 }

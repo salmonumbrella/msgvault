@@ -164,8 +164,8 @@ func writePersonHeader(b *strings.Builder, p *PersonHeader, loc *time.Location) 
 	if p.InteractionCount > 0 {
 		parts = append(parts, fmt.Sprintf("%d interactions", p.InteractionCount))
 	}
-	if p.InferredChannel != "" {
-		parts = append(parts, "primary: "+p.InferredChannel)
+	if p.FirstContactAt != nil {
+		parts = append(parts, "first: "+p.FirstContactAt.In(loc).Format(time.DateOnly))
 	}
 	if p.LastContactAt != nil {
 		parts = append(parts, "last: "+p.LastContactAt.In(loc).Format(time.DateOnly))
@@ -176,6 +176,7 @@ func writePersonHeader(b *strings.Builder, p *PersonHeader, loc *time.Location) 
 	if len(parts) > 0 {
 		fmt.Fprintf(b, "%s\n", strings.Join(parts, " · "))
 	}
+	writeContactFacts(b, p)
 	if p.Brief != nil && p.Brief.Text != "" {
 		fmt.Fprintf(b, "\n> %s\n", p.Brief.Text)
 	}
@@ -184,6 +185,33 @@ func writePersonHeader(b *strings.Builder, p *PersonHeader, loc *time.Location) 
 		for _, item := range p.Agenda {
 			fmt.Fprintf(b, "- %s\n", item)
 		}
+	}
+}
+
+func writeContactFacts(b *strings.Builder, p *PersonHeader) {
+	if len(p.Channels) > 0 {
+		channels := make([]string, len(p.Channels))
+		for i, c := range p.Channels {
+			channels[i] = fmt.Sprintf("%s %d", c.Channel, c.Count)
+		}
+		fmt.Fprintf(b, "Channels: %s\n", strings.Join(channels, ", "))
+	}
+	if s := p.ConversationStarts; s != nil {
+		switch total := s.You + s.Them; {
+		case s.You > s.Them:
+			fmt.Fprintf(b, "You usually start (%d of %d)\n", s.You, total)
+		case s.Them > s.You:
+			fmt.Fprintf(b, "They usually start (%d of %d)\n", s.Them, total)
+		case total > 0:
+			fmt.Fprintf(b, "You start as often as they do (%d each)\n", s.You)
+		}
+	}
+	if len(p.MonthlyCounts) > 0 {
+		months := make([]string, len(p.MonthlyCounts))
+		for i, m := range p.MonthlyCounts {
+			months[i] = fmt.Sprintf("%s %d", m.Month, m.Count)
+		}
+		fmt.Fprintf(b, "By month: %s\n", strings.Join(months, " · "))
 	}
 }
 

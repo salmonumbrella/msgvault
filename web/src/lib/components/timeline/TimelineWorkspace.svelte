@@ -116,6 +116,7 @@
       person.address,
       person.interaction_count ? `${person.interaction_count.toLocaleString()} ${person.interaction_count === 1 ? 'interaction' : 'interactions'}` : '',
       person.inferred_channel ? `Mostly ${channelLabel(person.inferred_channel).toLowerCase()}` : '',
+      person.first_contact_at ? `First contact ${dateLabel(person.first_contact_at, timezone, now)}` : '',
       person.last_contact_at ? `Last contact ${dateLabel(person.last_contact_at, timezone, now)}` : '',
       cadence,
     ].filter(Boolean).join(' · ');
