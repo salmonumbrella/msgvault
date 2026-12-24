@@ -30,14 +30,13 @@ func registerFileLoop(api huma.API) {
 }
 
 type loopFiling struct {
-	ids       []int64
+	turn      loops.QuestionTurn
 	input     kataissues.CreateInput
 	selectors []kataevidence.Selector
-	quotes    []string
 }
 
 func (s *Server) loopFiling(ctx context.Context, st loops.Store, id int64, promise bool) (loopFiling, error) {
-	f := loopFiling{ids: []int64{id}}
+	f := loopFiling{turn: loops.QuestionTurn{IDs: []int64{id}, CitationCount: 1}}
 	now, window, err := s.loopTime()
 	if err != nil {
 		return f, err
@@ -61,11 +60,10 @@ func (s *Server) loopFiling(ctx context.Context, st loops.Store, id int64, promi
 			selector.StartRune = new(int(p.Start))
 			selector.EndRune = new(int(min(p.End, p.Start+kataevidence.MaxChars)))
 			f.selectors = append(f.selectors, selector)
-			f.quotes = append(f.quotes, textutil.PrefixRunes(p.Quote, kataevidence.MaxChars))
 		}
 	} else {
-		l, ids, err := loops.OpenQuestion(ctx, st, id, now)
-		f.ids = ids
+		l, turn, err := loops.OpenQuestion(ctx, st, id, now)
+		f.turn = turn
 		if err != nil {
 			return f, err
 		}
@@ -97,13 +95,13 @@ func (s *Server) handleFileLoop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	filing, openErr := s.loopFiling(ctx, &gatedLoopEvidence{Store: st, gate: s.operationGate}, id, promise)
+	filing, openErr := s.loopFiling(ctx, st, id, promise)
 	if openErr != nil && !errors.Is(openErr, loops.ErrNotOpen) && !errors.Is(openErr, loops.ErrEvidenceIncomplete) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to check the loop")
 		return
 	}
 	// A filed issue is still useful after a reply or a decision closes the loop.
-	result, key, incomplete, err := s.kataIssueOperations.Filed(ctx, filing.ids)
+	result, key, incomplete, err := s.kataIssueOperations.Filed(ctx, filing.turn, promise)
 	switch {
 	case errors.Is(err, kataevidence.ErrUnavailable), err == nil && !result.Replayed && errors.Is(openErr, loops.ErrNotOpen):
 		writeError(w, http.StatusNotFound, "loop_not_found", "That loop is not open")
@@ -135,14 +133,7 @@ func (f loopFiling) create(ctx context.Context, ops KataIssueOperations, key str
 	if err != nil {
 		return kataissues.Result{}, err
 	}
-	if len(evidence) != len(f.selectors) {
-		return kataissues.Result{}, kataevidence.ErrUnavailable
-	}
-	for i, e := range evidence {
-		// A sync can edit the message between checking the promise and preparing its citation.
-		if len(f.quotes) > 0 && e.Excerpt != f.quotes[i] {
-			return kataissues.Result{}, kataevidence.ErrChanged
-		}
+	for _, e := range evidence {
 		f.input.Evidence = append(f.input.Evidence, e.Reference)
 	}
 	result, err := ops.Create(ctx, key, f.input)

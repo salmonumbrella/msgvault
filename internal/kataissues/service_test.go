@@ -891,7 +891,7 @@ func TestFiledFindsClosedIssueByMarker(t *testing.T) {
 	matches, _, err := service.Citing(t.Context(), keys, 1)
 	require.NoError(t, err)
 	assert.Empty(t, matches)
-	issue, incomplete, err := service.Filed(t.Context(), keys)
+	issue, incomplete, err := service.Filed(t.Context(), keys, 1, false)
 	require.NoError(t, err)
 	assert.False(t, incomplete)
 	assert.Equal(t, created.Issue.UID, issue.UID)
