@@ -165,8 +165,10 @@ func TestResolveImessageSource(t *testing.T) {
 // to their registered defaults and resets the command's output and arguments.
 func restoreImessageFlags(t *testing.T) {
 	t.Helper()
+	canonical, _, err := rootCmd.Find([]string{"import", "imessage"})
+	require.NoError(t, err)
 	t.Cleanup(func() {
-		for _, flags := range []*pflag.FlagSet{rootCmd.PersistentFlags(), importImessageCmd.Flags()} {
+		for _, flags := range []*pflag.FlagSet{rootCmd.PersistentFlags(), importImessageCmd.Flags(), canonical.Flags()} {
 			flags.VisitAll(func(flag *pflag.Flag) {
 				_ = flag.Value.Set(flag.DefValue)
 				flag.Changed = false
@@ -190,7 +192,7 @@ func executeImessageImport(t *testing.T, home string, args ...string) (string, e
 	t.Helper()
 	restoreImessageFlags(t)
 	t.Setenv(daemonCLISubprocessEnv, strconv.Itoa(os.Getppid()))
-	rootCmd.SetArgs(append([]string{"--home", home, "import-imessage"}, args...))
+	rootCmd.SetArgs(append([]string{"--home", home, "import", "imessage"}, args...))
 	done := captureStdout(t)
 	err := executeRootContext(t.Context(), rootCmd)
 	output := done()
@@ -474,7 +476,7 @@ func TestTapbackCleanupCLI(t *testing.T) {
 			require.Contains(t, output, "Hid 1")
 			batch := regexp.MustCompile(`tapbacks-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}`).FindString(output)
 			require.NotEmpty(t, batch)
-			assert.Contains(t, output, "import-imessage --clean-tapbacks --undo "+batch)
+			assert.Contains(t, output, "Undo: msgvault import imessage --clean-tapbacks --undo "+batch)
 			if !merge {
 				// A no-op must skip the blocked analytics cache.
 				assert.Contains(t, run("--apply", "--db-path", path), "Hid 0")

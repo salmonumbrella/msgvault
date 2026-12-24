@@ -3348,9 +3348,9 @@ Reimporting leaves old standalone reactions in search results. Preview the
 counts and skip reasons before applying cleanup.
 
 ```bash
-msgvault import-imessage --clean-tapbacks
-msgvault import-imessage --clean-tapbacks --apply
-msgvault import-imessage --clean-tapbacks --undo <batch>
+msgvault import imessage --clean-tapbacks
+msgvault import imessage --clean-tapbacks --apply
+msgvault import imessage --clean-tapbacks --undo <batch>
 ```
 
 Preview and apply prefer the newest active non-local source, then the local
@@ -5708,7 +5708,7 @@ visible. Undo restores visibility;
 
 Permanently delete dedup-hidden messages from the selected msgvault archive.
 Both `--batch` and `--all-hidden` exclude messages hidden by
-`import-imessage --clean-tapbacks` from counts and deletion.
+`msgvault import imessage --clean-tapbacks` from counts and deletion.
 
 ```bash
 msgvault delete-deduped --batch <batch-id>

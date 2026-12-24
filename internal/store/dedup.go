@@ -789,7 +789,7 @@ func (s *Store) StreamMessageRawContext(ctx context.Context, messageIDs []int64,
 // survivors strictly better off.
 func (s *Store) UndoDedup(ctx context.Context, batchID string) (int64, error) {
 	if strings.HasPrefix(batchID, "tapbacks-") {
-		return 0, fmt.Errorf("restore tapback messages and counts with msgvault import-imessage --clean-tapbacks --undo %s", batchID)
+		return 0, fmt.Errorf("restore tapback messages and counts with msgvault import imessage --clean-tapbacks --undo %s", batchID)
 	}
 	count, err := s.restoreHiddenBatch(ctx, batchID)
 	if err != nil {

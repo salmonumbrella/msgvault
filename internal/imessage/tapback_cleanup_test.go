@@ -256,7 +256,7 @@ func TestTapbackCleanup(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, again.MessageIDs)
 	n, err = f.st.UndoDedup(ctx, batch)
-	require.ErrorContains(t, err, "--clean-tapbacks --undo "+batch)
+	require.ErrorContains(t, err, "msgvault import imessage --clean-tapbacks --undo "+batch)
 	assert.Zero(t, n)
 	for _, bad := range []string{"dedup-other", batch + "x", "tapbacks-"} {
 		_, err := f.st.UndoTapbacks(ctx, bad)

@@ -703,13 +703,14 @@ func runTapbackCleanup(ctx context.Context, state *invocation) error {
 		for _, reason := range result.Outcomes {
 			counts[reason]++
 		}
-		for _, reason := range slices.Sorted(maps.Keys(counts)) {
-			action := "Keep"
-			switch reason {
-			case "final reaction", "superseded", "matching removal":
-				action = "Hide"
+		for _, reason := range []string{"final reaction", "matching removal", "superseded"} {
+			if n := counts[reason]; n > 0 {
+				fmt.Printf("Hide (%s): %d\n", reason, n)
+				delete(counts, reason)
 			}
-			fmt.Printf("%s (%s): %d\n", action, reason, counts[reason])
+		}
+		for _, reason := range slices.Sorted(maps.Keys(counts)) {
+			fmt.Printf("Keep (%s): %d\n", reason, counts[reason])
 		}
 		if !applyTapbacks {
 			fmt.Printf("Would hide %d standalone messages and keep %d. Run again with --apply to hide them.\n", len(result.MessageIDs), len(result.Outcomes)-len(result.MessageIDs))
@@ -722,7 +723,7 @@ func runTapbackCleanup(ctx context.Context, state *invocation) error {
 		}
 		fmt.Printf("Hid %d standalone messages.\n", changed)
 		if changed > 0 {
-			fmt.Printf("Undo: msgvault import-imessage --clean-tapbacks --undo %s\n", batch)
+			fmt.Printf("Undo: msgvault import imessage --clean-tapbacks --undo %s\n", batch)
 		}
 	}
 	if changed > 0 && !importImessageNoBuildCache {

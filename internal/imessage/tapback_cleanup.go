@@ -204,11 +204,7 @@ func (p *tapbackCleanup) candidates(events []messageRow) ([]messageRow, map[int6
 func (p *tapbackCleanup) record(events []messageRow, invalid map[int64]string, last map[int64]appliedTapback) {
 	for _, msg := range events {
 		item, ok := p.archived[msg.ROWID]
-		if !ok {
-			continue
-		}
-		if item.HasAttachments {
-			p.Outcomes[msg.ROWID] = "has attachment"
+		if !ok || item.HasAttachments {
 			continue
 		}
 		pid := p.senders[msg.ROWID]
