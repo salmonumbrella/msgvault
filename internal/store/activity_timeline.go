@@ -541,19 +541,8 @@ func (s *Store) loadTimelineCounterpartsTx(ctx context.Context, tx *loggedTx, id
 	for i, pid := range uniquePartIDs {
 		pArgs[i] = pid
 	}
-	nameExpr := "COALESCE(p.display_name, '')"
-	if scope != "" {
-		// Another account can populate the shared phone participant's display name.
-		nameExpr = `CASE WHEN NULLIF(p.phone_number, '') IS NOT NULL THEN COALESCE((
-			SELECT MIN(NULLIF(mr.display_name, ''))
-			FROM message_recipients mr
-			JOIN messages m ON m.id = mr.message_id
-			WHERE mr.participant_id = p.id` + scope + `
-		), '') ELSE COALESCE(p.display_name, '') END`
-		pArgs = append(scopeArgs, pArgs...)
-	}
 	pRows, err := tx.QueryContext(ctx, `
-		SELECT p.id, `+nameExpr+`,
+		SELECT p.id, COALESCE(p.display_name, ''),
 		       COALESCE(NULLIF(p.email_address, ''), p.phone_number, '')
 		FROM participants p
 		WHERE p.id IN (`+placeholders(len(uniquePartIDs))+`)

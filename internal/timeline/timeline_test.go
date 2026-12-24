@@ -1630,10 +1630,10 @@ func TestTimelineCalls(t *testing.T) {
 	write := func(name, body string) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0600))
 	}
-	write("sms.xml", fmt.Sprintf(`<smses count="1"><sms address="%s" date="%d" type="1" body="Hello" read="1" status="-1"/></smses>`, phone, at.UnixMilli()))
+	write("sms.xml", fmt.Sprintf(`<smses count="1"><sms address="%s" contact_name="Alice" date="%d" type="1" body="Hello" read="1" status="-1"/></smses>`, phone, at.UnixMilli()))
 	write("calls.xml", fmt.Sprintf(`<calls count="2">
- <call number="%s" duration="1200" date="%d" type="2" presentation="1"/>
- <call number="%s" duration="0" date="%d" type="3" presentation="1"/>
+ <call number="%s" contact_name="Alice" duration="1200" date="%d" type="2" presentation="1"/>
+ <call number="%s" contact_name="Alice" duration="0" date="%d" type="3" presentation="1"/>
  </calls>`, phone, at.Add(time.Minute).UnixMilli(), phone, at.Add(2*time.Minute).UnixMilli()))
 	_, err = synctechsms.NewImporter(f.Store, synctechsms.ImportOptions{OwnerPhone: owner, IncludeSMS: true, IncludeCalls: true}).ImportPath(ctx, dir)
 	require.NoError(t, err)
