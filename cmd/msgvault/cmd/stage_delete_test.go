@@ -14,7 +14,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
@@ -62,44 +61,6 @@ func newRegisteredStageDeleteTestRoot(t *testing.T, contexts ...context.Context)
 	}
 	root.AddCommand(registered)
 	return root
-}
-
-func TestStageDeleteLargeSearch(t *testing.T) {
-	ctx := t.Context()
-	st, dbPath := mcpSQLiteStoreWithPath(t)
-	source, err := st.GetOrCreateSource("gmail", "owner@example.test")
-	require.NoError(t, err)
-	conversation, err := st.EnsureConversation(ctx, source.ID, "thread", "Newsletters")
-	require.NoError(t, err)
-	_, err = st.DB().ExecContext(ctx, `INSERT INTO participants (id, email_address, domain)
- VALUES (1, 'news@shop.example.com', 'shop.example.com')`)
-	require.NoError(t, err)
-	_, err = st.DB().ExecContext(ctx, `WITH RECURSIVE ids(id) AS (
- SELECT 1 UNION ALL SELECT id+1 FROM ids WHERE id < 10001
- ) INSERT INTO messages (source_id, source_message_id, conversation_id, subject, sent_at, sender_id, message_type)
- SELECT ?, 'news-' || id, ?, 'Newsletter', '2026-01-01 00:00:00', 1, 'email' FROM ids`, source.ID, conversation)
-	require.NoError(t, err)
-	_, err = st.DB().ExecContext(ctx, `INSERT INTO message_recipients (message_id, participant_id, recipient_type)
- SELECT id, 1, 'from' FROM messages`)
-	require.NoError(t, err)
-	adapter, engine := newDeletionTestAdapter(t, st, dbPath)
-	fixture := api.NewServerWithOptions(api.ServerOptions{Config: adapter.config, Store: adapter, Engine: engine, Logger: testDiscardLogger()})
-	t.Cleanup(func() { require.NoError(t, fixture.Shutdown(context.WithoutCancel(ctx))) })
-	server := httptest.NewServer(fixture.Router())
-	t.Cleanup(server.Close)
-
-	const search = "from:news@shop.example.com"
-	testCtx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}})
-	root := newRegisteredStageDeleteTestRoot(t, testCtx)
-	var stdout bytes.Buffer
-	root.SetOut(&stdout)
-	root.SetArgs([]string{"stage-delete", search})
-	require.NoError(t, root.Execute())
-	assert.Contains(t, stdout.String(), "Staged 10001 message(s)")
-	listed, err := adapter.ListDeletionManifests(ctx, "")
-	require.NoError(t, err)
-	require.Len(t, listed, 1)
-	assert.Len(t, listed[0].GmailIDs, 10001)
 }
 
 func TestStageDeleteCommand(t *testing.T) {

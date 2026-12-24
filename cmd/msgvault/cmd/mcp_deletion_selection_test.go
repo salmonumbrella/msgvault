@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -74,25 +75,10 @@ func (e exploredSelection) selection(mode string, extra map[string]any) map[stri
 	return selection
 }
 
-func newDeletionTestAdapter(t *testing.T, st *store.Store, dbPath string) (*storeAPIAdapter, *query.DuckDBEngine) {
-	t.Helper()
-	dir := filepath.Dir(dbPath)
-	analytics := filepath.Join(dir, "analytics")
-	_, err := st.BackfillFTSContext(t.Context(), nil)
-	require.NoError(t, err)
-	_, err = cachebuild.Build(t.Context(), dbPath, analytics, false)
-	require.NoError(t, err)
-	engine, err := query.NewDuckDBEngine(t.Context(), analytics, "", st.DB())
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, engine.Close()) })
-	cfg := config.NewDefaultConfig()
-	cfg.HomeDir, cfg.Data.DataDir = dir, dir
-	return &storeAPIAdapter{store: st, config: cfg, analyticsDir: analytics}, engine
-}
-
 func TestMCPStageDeletionSelectionConfirmsReviewedSelection(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "archive.db")
+	analytics := filepath.Join(dir, "analytics")
 	st := testutil.NewSQLiteTestStoreAt(t, dbPath)
 	source, err := st.GetOrCreateSource("gmail", "owner@example.test")
 	require.NoError(t, err)
@@ -108,9 +94,18 @@ func TestMCPStageDeletionSelectionConfirmsReviewedSelection(t *testing.T) {
 	// still be explorable.
 	addMessage("first", "")
 	addMessage("second", "synthetic preview")
-	adapter, engine := newDeletionTestAdapter(t, st, dbPath)
+	_, err = st.BackfillFTSContext(t.Context(), nil)
+	require.NoError(t, err)
+	_, err = cachebuild.Build(t.Context(), dbPath, analytics, false)
+	require.NoError(t, err)
+	engine, err := query.NewDuckDBEngine(t.Context(), analytics, "", st.DB())
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, engine.Close()) })
+	cfg := config.NewDefaultConfig()
+	cfg.Data.DataDir = dir
+	adapter := &storeAPIAdapter{store: st, config: cfg, analyticsDir: analytics}
 	daemon := func(storeAdapter api.MessageStore) *daemonMCPOperations {
-		return sourceOperationFixture(t, api.NewServerWithOptions(api.ServerOptions{Config: adapter.config, Store: storeAdapter, Engine: engine, Logger: testDiscardLogger()}))
+		return sourceOperationFixture(t, api.NewServerWithOptions(api.ServerOptions{Config: cfg, Store: storeAdapter, Engine: engine, Logger: slog.New(slog.DiscardHandler)}))
 	}
 	backend := daemon(adapter)
 	assert.Subset(t, backend.capabilities(), []string{"explore_deletion_selection", "preflight_deletion_selection", "stage_deletion_selection"})
@@ -191,7 +186,7 @@ func TestMCPStageDeletionSelectionConfirmsReviewedSelection(t *testing.T) {
 
 	// A selection explored before the archive changed is refused unchanged.
 	addMessage("third", "synthetic preview")
-	_, err = cachebuild.Build(t.Context(), dbPath, adapter.analyticsDir, false)
+	_, err = cachebuild.Build(t.Context(), dbPath, analytics, false)
 	require.NoError(t, err)
 	failure := loopToolFailure(t, call(session, "stage_deletion", map[string]any{"selection": selection}))
 	assert.Equal(t, map[string]any{"error": "archive_revision_changed", "operation_may_have_completed": false}, failure)
