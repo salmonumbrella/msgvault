@@ -2,41 +2,22 @@ package query
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
-	"unicode/utf8"
+
+	"go.kenn.io/msgvault/internal/sqliteutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestMarkedFragmentContext(t *testing.T) {
-	t.Parallel()
-	require := require.New(t)
-	assert := assert.New(t)
-	startMarker := "__start__"
-	endMarker := "__end__"
-
-	marked := strings.Repeat("quoted history ", 30) +
-		startMarker + "needle" + endMarker + " answer"
-
-	snippets, truncated, err := markedFragmentContext(
-		t.Context(), marked, startMarker, endMarker,
-	)
-	require.NoError(err, "marked fragment context")
-	require.Len(snippets, 1)
-	assert.Contains(snippets[0], "needle")
-	assert.LessOrEqual(len(snippets[0]), MessageBodyContextSnippetBytes)
-	assert.True(utf8.ValidString(snippets[0]))
-	assert.False(truncated, "the excerpt contains the only match")
-}
-
-func TestMarkedFragmentContextHonorsCancellation(t *testing.T) {
+func TestParseMarkedBodyContextHonorsCancellation(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	_, _, err := markedFragmentContext(ctx, "body", "<s>", "</s>")
+	_, _, _, err := parseMarkedBodyContext(ctx, "body", bodyContextMarkers{})
 	require.ErrorIs(t, err, context.Canceled)
 }
 
@@ -66,24 +47,18 @@ func TestValidBodyContextPrefixIsRuneSafe(t *testing.T) {
 	assert.True(t, truncated)
 }
 
-func TestBodyContextSnippetsCapsDistantMatches(t *testing.T) {
+func TestScanRawBodyContextsOrdersMatches(t *testing.T) {
 	t.Parallel()
-	require := require.New(t)
-	assert := assert.New(t)
-	var body strings.Builder
-	spans := make([]bodyContextSpan, 0, MessageBodyContextMaxSnippets+1)
-	for range MessageBodyContextMaxSnippets + 1 {
-		start := body.Len()
-		body.WriteString("needle")
-		spans = append(spans, bodyContextSpan{start: start, end: body.Len()})
-		body.WriteString(strings.Repeat(" padding", MessageBodyContextSnippetBytes))
+	if !sqliteutil.Available {
+		t.Skip("SQLite driver unavailable")
 	}
-
-	snippets, truncated := bodyContextSnippets(body.String(), spans)
-	require.Len(snippets, MessageBodyContextMaxSnippets)
-	assert.True(truncated)
-	for _, snippet := range snippets {
-		assert.LessOrEqual(len(snippet), MessageBodyContextSnippetBytes)
-		assert.True(utf8.ValidString(snippet))
-	}
+	db, err := sql.Open(sqliteutil.DriverName(), ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	rows, err := db.QueryContext(t.Context(), "VALUES (2,0,1,'d'), (1,1,1,'c'), (1,0,2,'b'), (1,0,1,'a')")
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	raw, err := scanRawBodyContexts(rows)
+	require.NoError(t, err)
+	assert.Equal(t, []rawBodyContext{{1, 0, 1, "a"}, {1, 0, 2, "b"}, {1, 1, 1, "c"}, {2, 0, 1, "d"}}, raw)
 }

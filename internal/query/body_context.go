@@ -29,7 +29,7 @@ const (
 	// hundreds of megabytes of tokenization work.
 	messageBodyContextRequestScanBytes = 1 * 1024 * 1024
 	messageBodyContextChunkCoreBytes   = 4 * 1024
-	messageBodyContextChunkGuardBytes  = 1 * 1024
+	messageBodyContextChunkGuardBytes  = 2 * 1024
 	// PostgreSQL's indexed body input is byte-capped at 700 kB on the
 	// incremental path. Keeping the canonical probe at or below that bound
 	// avoids creating a tsvector larger than the one that produced the hit.
@@ -365,16 +365,15 @@ func (e *SQLiteEngine) attachMessageBodySearchContexts(
 		if _, represented := acc.groups[item.group]; represented {
 			continue
 		}
-		acc.groups[item.group] = spans[0]
 		if item.group >= MessageBodyContextMaxSnippets {
+			acc.groups[item.group] = bodyContextSpan{}
 			continue
 		}
-		snippets, snippetsTruncated := bodyContextSnippets(bodies[item.messageID], spans[:1])
-		acc.truncated = acc.truncated || snippetsTruncated
-		for _, snippet := range snippets {
-			if _, duplicate := acc.seen[snippet]; duplicate {
-				continue
-			}
+		body := bodies[item.messageID]
+		window := bodyContextWindow(body, spans[0])
+		acc.groups[item.group] = window
+		snippet := body[window.start:window.end]
+		if _, duplicate := acc.seen[snippet]; !duplicate {
 			acc.seen[snippet] = struct{}{}
 			acc.snippets = append(acc.snippets, snippet)
 		}
@@ -385,8 +384,8 @@ func (e *SQLiteEngine) attachMessageBodySearchContexts(
 		acc := accumulators[item.messageID]
 	matches:
 		for _, span := range item.spans {
-			for group, first := range acc.groups {
-				if group < MessageBodyContextMaxSnippets && bodyContextSpanInSnippet(bodies[item.messageID], first, span) {
+			for _, window := range acc.groups {
+				if span.start >= window.start && span.end <= window.end {
 					continue matches
 				}
 			}
@@ -683,7 +682,12 @@ func (item *parsedBodyContext) keepSafeMatches(chunk bodyContextChunk, state bod
 	for _, span := range item.spans {
 		if bodyContextSpanIsSafe(chunk, span, state) {
 			safe = append(safe, span)
-		} else if start := chunk.start + span.start; start >= chunk.coreStart && start < chunk.coreEnd {
+			continue
+		}
+		// A match in the leading guard can extend past the previous chunk's reach.
+		start := chunk.start + span.start
+		if start >= chunk.coreStart && start < chunk.coreEnd ||
+			start < chunk.coreStart && chunk.start+span.end >= chunk.coreStart+messageBodyContextChunkGuardBytes {
 			item.truncated = true
 		}
 	}
@@ -748,7 +752,6 @@ func (e *SQLiteEngine) sqliteBodyContexts(
 		WITH raw_matches AS (%s)
 		SELECT message_id, group_id, chunk_id, marked
 		FROM raw_matches
-		ORDER BY message_id, group_id, chunk_id
 	`, strings.Join(rawParts, " UNION ALL ")), args...)
 	if err != nil {
 		return nil, fmt.Errorf("query bounded SQLite body contexts: %w", err)
@@ -799,7 +802,6 @@ func (e *SQLiteEngine) postgresBodyContexts(
 		FROM chunks c
 		CROSS JOIN query_groups q
 		WHERE strpos(' ' || c.canonical, ' ' || q.pattern) > 0
-		ORDER BY c.message_id, q.group_id, c.chunk_id
 	`, strings.Join(chunkValues, ", "), strings.Join(queryValues, ", ")), args...)
 	if err != nil {
 		return nil, fmt.Errorf("query bounded PostgreSQL body contexts: %w", err)
@@ -820,6 +822,17 @@ func scanRawBodyContexts(rows *sql.Rows) ([]rawBodyContext, error) {
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate body contexts: %w", err)
 	}
+	// Keep highlighted bodies out of database temporary sort files.
+	sort.Slice(raw, func(i, j int) bool {
+		a, b := raw[i], raw[j]
+		if a.messageID != b.messageID {
+			return a.messageID < b.messageID
+		}
+		if a.group != b.group {
+			return a.group < b.group
+		}
+		return a.chunkID < b.chunkID
+	})
 	return raw, nil
 }
 
@@ -847,11 +860,6 @@ func (item *parsedBodyContext) validatePostgresBodyContextCandidates(term string
 		}
 	}
 	item.keepSafeMatches(chunk, state)
-}
-
-func bodyContextSpanInSnippet(body string, first, span bodyContextSpan) bool {
-	start, end := bodyContextWindow(len(body), first.start, min(first.end-first.start, MessageBodyContextSnippetBytes), MessageBodyContextSnippetBytes)
-	return span.start >= start && span.end <= end
 }
 
 func parseMarkedBodyContext(
@@ -904,91 +912,16 @@ func parseMarkedBodyContext(
 	return plain.String(), spans, truncated, nil
 }
 
-// markedFragmentContext is retained as a focused parser seam for unit tests.
-func markedFragmentContext(
-	ctx context.Context,
-	marked string,
-	startMarker string,
-	endMarker string,
-) ([]string, bool, error) {
-	plain, spans, truncated, err := parseMarkedBodyContext(ctx, marked, bodyContextMarkers{
-		start: startMarker, end: endMarker,
-	})
-	if err != nil {
-		return nil, false, err
-	}
-	snippets, capped := bodyContextSnippets(plain, spans)
-	return snippets, truncated || capped, nil
-}
-
-func bodyContextSnippets(body string, spans []bodyContextSpan) ([]string, bool) {
-	if len(spans) == 0 {
-		return nil, false
-	}
-	sort.Slice(spans, func(i, j int) bool {
-		if spans[i].start == spans[j].start {
-			return spans[i].end < spans[j].end
-		}
-		return spans[i].start < spans[j].start
-	})
-	merged := make([]bodyContextSpan, 0, MessageBodyContextMaxSnippets)
-	truncated := false
-	for _, span := range spans {
-		matchLen := span.end - span.start
-		if matchLen > MessageBodyContextSnippetBytes {
-			matchLen = MessageBodyContextSnippetBytes
-			truncated = true
-		}
-		start, end := bodyContextWindow(
-			len(body), span.start, matchLen, MessageBodyContextSnippetBytes,
-		)
-		candidate := bodyContextSpan{start: start, end: end}
-		if len(merged) > 0 {
-			last := &merged[len(merged)-1]
-			unionStart := min(last.start, candidate.start)
-			unionEnd := max(last.end, candidate.end)
-			if candidate.start <= last.end && unionEnd-unionStart <= MessageBodyContextSnippetBytes {
-				last.start = unionStart
-				last.end = unionEnd
-				continue
-			}
-		}
-		if len(merged) >= MessageBodyContextMaxSnippets {
-			truncated = true
-			continue
-		}
-		merged = append(merged, candidate)
-	}
-	snippets := make([]string, 0, len(merged))
-	for _, span := range merged {
-		snippet := bodyContextByteSlice(body, span.start, span.end)
-		snippets = append(snippets, snippet)
-	}
-	return snippets, truncated
-}
-
-func bodyContextWindow(bodyLen, pos, matchLen, contextBytes int) (start, end int) {
-	start = pos - (contextBytes-matchLen)/2
-	end = start + contextBytes
-	if start < 0 {
-		start = 0
-		end = min(bodyLen, contextBytes)
-	} else if end > bodyLen {
-		end = bodyLen
-		start = max(0, end-contextBytes)
-	}
-	return start, end
-}
-
-func bodyContextByteSlice(body string, start, end int) string {
-	start = max(0, min(start, len(body)))
-	end = max(start, min(end, len(body)))
-
+func bodyContextWindow(body string, match bodyContextSpan) bodyContextSpan {
+	matchLen := min(match.end-match.start, MessageBodyContextSnippetBytes)
+	start := max(0, match.start-(MessageBodyContextSnippetBytes-matchLen)/2)
+	end := min(len(body), start+MessageBodyContextSnippetBytes)
+	start = max(0, end-MessageBodyContextSnippetBytes)
 	for start < end && !utf8.RuneStart(body[start]) {
 		start++
 	}
 	for end > start && end < len(body) && !utf8.RuneStart(body[end]) {
 		end--
 	}
-	return body[start:end]
+	return bodyContextSpan{start: start, end: end}
 }

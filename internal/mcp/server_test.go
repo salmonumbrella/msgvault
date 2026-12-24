@@ -845,6 +845,20 @@ func TestSearchMessageBodies_RealEngineFTSNormalizedContext(t *testing.T) {
 		secondContext string
 	}{
 		{
+			name:        "phrase extends beyond previous chunk guard",
+			query:       `"alpha beta"`,
+			body:        "alpha beta " + strings.Repeat("pad ", 1010) + "alpha" + strings.Repeat(" ", 2200) + "beta",
+			wantContext: "alpha beta",
+			truncated:   true,
+		},
+		{
+			name:         "oversized word starts near chunk edge",
+			query:        "needle",
+			body:         "needle " + strings.Repeat("pad ", 1000) + "needle" + strings.Repeat("x", 3000),
+			wantContext:  "needle",
+			postgresOnly: true,
+		},
+		{
 			name:          "later term covers repeated match",
 			query:         "redwood violet",
 			body:          "redwood " + strings.Repeat("padding ", 100) + "redwood violet",
