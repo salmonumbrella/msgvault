@@ -114,16 +114,16 @@ func (s *Store) syncChatwootSelfAgentsTx(ctx context.Context, tx *loggedTx, sour
 			return fmt.Errorf("decode no_default_identity: %w", err)
 		}
 	}
-	// Inbox ownership can change even when a manually confirmed identity remains.
-	changed := !slices.Equal(prior, wanted)
+	changed := false
 	for _, address := range wanted {
 		if slices.Contains(prior, address) {
 			continue
 		}
-		_, _, err := s.mergeAccountIdentitySignalsTxWith(ctx, tx, sourceID, address, []string{signal}, newIdentifierMatch(address), applied || (!imported && !optedOut))
+		added, _, err := s.mergeAccountIdentitySignalsTxWith(ctx, tx, sourceID, address, []string{signal}, newIdentifierMatch(address), applied || (!imported && !optedOut))
 		if err != nil {
 			return fmt.Errorf("add self agent identity: %w", err)
 		}
+		changed = changed || added
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT address, source_signal FROM account_identities WHERE source_id = ?`, sourceID)
 	if err != nil {
@@ -143,6 +143,13 @@ func (s *Store) syncChatwootSelfAgentsTx(ctx context.Context, tx *loggedTx, sour
 	if err != nil {
 		return fmt.Errorf("list account identities: %w", err)
 	}
+	// Inbox ownership can change even when a manually confirmed identity remains.
+	owned := func(agents []string) bool {
+		return slices.ContainsFunc(identities, func(i AccountIdentity) bool {
+			return slices.Contains(agents, i.Address)
+		})
+	}
+	changed = changed || owned(prior) != owned(wanted)
 	for _, identity := range identities {
 		if slices.Contains(wanted, identity.Address) {
 			continue

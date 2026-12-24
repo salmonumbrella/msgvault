@@ -48,6 +48,20 @@ func TestSyncChatwootSelfAgentsWritesOnlyChangedConfiguration(t *testing.T) {
 	require.NoError(st.SyncChatwootSelfAgents(t.Context(), source.ID, []string{second}))
 	assert.False(untouched(), "a changed agent list is saved")
 	assert.Equal([]string{second}, identities())
+
+	// Adding an already confirmed agent leaves this inbox owned.
+	require.NoError(st.AddAccountIdentity(source.ID, first, "manual"))
+	identityRevision, err := st.IdentityRevision()
+	require.NoError(err)
+	accountRevision, err := st.AccountIdentityRevision()
+	require.NoError(err)
+	require.NoError(st.SyncChatwootSelfAgents(t.Context(), source.ID, []string{first, second}))
+	afterIdentity, err := st.IdentityRevision()
+	require.NoError(err)
+	afterAccount, err := st.AccountIdentityRevision()
+	require.NoError(err)
+	assert.Equal(identityRevision, afterIdentity)
+	assert.Equal(accountRevision, afterAccount)
 }
 
 func TestSyncChatwootSelfAgentsReportsMissingSource(t *testing.T) {
