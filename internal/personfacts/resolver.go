@@ -204,7 +204,7 @@ func (r Resolver) Resolve(input ResolutionInput) (Resolution, error) {
 	} else {
 		switch input.Target.Cardinality {
 		case CardinalitySingle:
-			r.resolveSingle(input, candidates)
+			r.resolveSingle(input, candidates, statuses)
 		case CardinalityMulti:
 			r.resolveMulti(input, candidates)
 		}
@@ -406,14 +406,13 @@ func (r Resolver) scoreEvidence(
 
 // Snapshot statement times before filtering so a later move back does not
 // revive evidence from before the intervening move.
-func (r Resolver) supersedeOlderStatements(input ResolutionInput, candidates []resolverCandidate, current string) bool {
+func (r Resolver) supersedeOlderStatements(input ResolutionInput, candidates []resolverCandidate, current string, statuses map[string]effectiveEvidenceStatus) bool {
 	type statement struct {
 		value, claim string
 		at           time.Time
 	}
 	supports := make(map[string]statement)
 	endings := make(map[string]statement)
-	replaced := false
 	keys := make([]string, len(candidates))
 	for i := range candidates {
 		c := &candidates[i]
@@ -421,21 +420,24 @@ func (r Resolver) supersedeOlderStatements(input ResolutionInput, candidates []r
 			continue
 		}
 		key := DirectionKey(r.Policy.Version, input.Target, *c.claim.Normalized)
+		latest, evidence := supports, c.supportedEvidence
 		if !c.eligible {
-			// Ineligible support for the current value counts as replaced unless live support remains.
-			if key == current && c.claim.Claim.Relation == RelationSupport {
-				replaced = true
+			until := c.claim.Claim.ValidUntil
+			if c.decision.Reason != ReasonOutsideValidity || until == nil || input.ResolvedAt.Before(*until) ||
+				c.claim.Claim.Relation != RelationSupport || (current != "" && key != current) {
+				continue
 			}
-			continue
+			evidence = c.claim.Evidence
 		}
 		keys[i] = key
-		latest := supports
 		if c.claim.Claim.Relation != RelationSupport {
 			latest = endings
 		}
-		for j := range c.supportedEvidence {
-			e := &c.supportedEvidence[j]
-			if e.Input.Directness == DirectSelf && e.Input.EventTime.After(latest[key].at) {
+		for j := range evidence {
+			e := &evidence[j]
+			if e.Input.Directness == DirectSelf && e.Input.EventTime.After(latest[key].at) &&
+				(c.eligible || (EvidenceUsable(*e, statuses[effectiveEvidenceTupleKey(*e)].supported) &&
+					r.validateCandidateEvidence(input.PersonID, *e) == nil)) {
 				latest[key] = statement{key, c.claim.ClaimKey, e.Input.EventTime}
 			}
 		}
@@ -464,10 +466,6 @@ func (r Resolver) supersedeOlderStatements(input ResolutionInput, candidates []r
 			if end := endings[key]; end.at.After(conflict.at) {
 				conflict = end
 			}
-			if key == current {
-				own, stated := supports[key]
-				replaced = stated && conflict.at.After(own.at)
-			}
 		}
 		before := len(c.supportedEvidence)
 		c.supportedEvidence = slices.DeleteFunc(c.supportedEvidence, func(e Evidence) bool {
@@ -480,10 +478,11 @@ func (r Resolver) supersedeOlderStatements(input ResolutionInput, candidates []r
 			c.score = r.scoreClaim(input.ResolvedAt, c.claim, c.supportedEvidence)
 		}
 	}
-	return replaced
+	own, stated := supports[current]
+	return stated && (first.at.After(own.at) || endings[current].at.After(own.at))
 }
 
-func (r Resolver) resolveSingle(input ResolutionInput, candidates []resolverCandidate) {
+func (r Resolver) resolveSingle(input ResolutionInput, candidates []resolverCandidate, statuses map[string]effectiveEvidenceStatus) {
 	activeCurrent := activeResolverCurrent(input)
 	if len(activeCurrent) > 1 {
 		for index := range candidates {
@@ -499,7 +498,7 @@ func (r Resolver) resolveSingle(input ResolutionInput, candidates []resolverCand
 		current = DirectionKey(r.Policy.Version, input.Target, activeCurrent[0].Normalized)
 	}
 	newer := r.Policy.Version == ResolverVersionV3 || r.Policy.Version == ResolverVersionV4
-	replaced := newer && r.supersedeOlderStatements(input, candidates, current)
+	replaced := newer && r.supersedeOlderStatements(input, candidates, current, statuses)
 	directions := r.singleValueDirections(input, candidates)
 	directions = r.scopeSingleValueNegativeDirections(input, candidates, directions, current)
 	if len(directions) == 0 {
@@ -515,12 +514,8 @@ func (r Resolver) resolveSingle(input ResolutionInput, candidates []resolverCand
 		if d.score.Total < r.Policy.ApplyThreshold {
 			return false
 		}
-		if replaced {
-			for _, i := range d.indexes {
-				if slices.ContainsFunc(candidates[i].supportedEvidence, func(e Evidence) bool { return e.Input.Directness == DirectSelf }) {
-					return true
-				}
-			}
+		if replaced && d.score.Directness == r.Policy.DirectnessWeights[DirectSelf] {
+			return true
 		}
 		return d.score.Total >= r.Policy.ApplyThreshold+r.Policy.ReplacementMargin+r.Policy.HysteresisMargin
 	}

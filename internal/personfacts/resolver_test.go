@@ -1499,3 +1499,29 @@ func TestResolverNewerSelfStatements(t *testing.T) {
 		})
 	}
 }
+
+func TestResolverExpiredStatement(t *testing.T) {
+	lisbon := resolverTestClaim("old", "Lisbon", 950, resolverTestEvidence("old", EvidenceArchive, DirectSelf, AuthorityOrdinary, 48*time.Hour))
+	porto := resolverTestClaim("new", "Porto", 950, resolverTestEvidence("new", EvidenceArchive, DirectSelf, AuthorityOrdinary, 24*time.Hour))
+	porto.Claim.ValidUntil = new(resolverTestNow.Add(-time.Hour))
+	for _, current := range []string{"Porto", "", "Lisbon"} {
+		t.Run("current="+current, func(t *testing.T) {
+			input := resolverTestInput(resolverTestSingleTarget())
+			if current != "" {
+				input.Current = []CurrentProjection{resolverTestCurrent(current, false, 1)}
+			}
+			input.Claims = []ResolvedClaim{lisbon, porto}
+			r, err := NewResolver(DefaultPolicyV4())
+			require.NoError(t, err)
+			result, err := r.Resolve(input)
+			require.NoError(t, err)
+			assert.Empty(t, result.Projections)
+			if current == "Lisbon" {
+				resolverTestDecision(t, result, "old", DecisionApplied)
+			} else {
+				d := resolverTestDecision(t, result, "old", DecisionSuperseded)
+				assert.Equal(t, ReasonExplicitSupersession, d.Reason)
+			}
+		})
+	}
+}
