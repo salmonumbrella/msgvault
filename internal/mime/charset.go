@@ -24,7 +24,7 @@ func mailCharset(label string) string {
 }
 
 // Only an @ after the closing ?= marks a word as part of a local-part.
-var encodedWordWithAddressSuffix = regexp.MustCompile(encodedWord.String() + `(?:[^"<>]*"@|(?:` + localPartChar + `|[^\x00-\x7f])*@)?`)
+var encodedWordWithAddressSuffix = regexp.MustCompile(encodedWord.String() + `(?:(?:\\.|[^"\\<>])*"@|(?:` + localPartChar + `|[^\x00-\x7f])*@)?`)
 
 // normalizeEncodedWords rewrites legacy charset labels before header decoding.
 // Go's WordDecoder handles ISO-8859-1 and US-ASCII before consulting

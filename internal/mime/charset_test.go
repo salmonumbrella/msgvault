@@ -147,10 +147,11 @@ func TestParse_Latin1HTMLBody(t *testing.T) {
 func TestParse_Latin1AddressLocalPart(t *testing.T) {
 	// enmime decodes encoded words even in addresses. Relabeling would change the recipient.
 	for local, want := range map[string]string{
-		"a=?ISO-8859-1?q?=80?=":     "a\u0080",
-		`"a=?ISO-8859-1?q?=80?="`:   "a\u0080",
-		`"a=?ISO-8859-1?q?=80?= b"`: "a\u0080 b",
-		"a=?ISO-8859-1?q?=80?=é":    "a\u0080é",
+		"a=?ISO-8859-1?q?=80?=":        "a\u0080",
+		`"a=?ISO-8859-1?q?=80?="`:      "a\u0080",
+		`"a=?ISO-8859-1?q?=80?= b"`:    "a\u0080 b",
+		`"a=?ISO-8859-1?q?=80?= b\"c"`: "a\u0080 b\"c",
+		"a=?ISO-8859-1?q?=80?=é":       "a\u0080é",
 	} {
 		msg := mustParse(t, []byte("To: Test <"+local+"@example.test>\r\n\r\nbody"))
 		require.Len(t, msg.To, 1)
