@@ -158,7 +158,7 @@ type MessageListResponse struct {
 	ResultSizeEstimate int64
 }
 
-// MessageID represents a message reference from list operations.
+// MessageID represents a Gmail message and its thread.
 type MessageID struct {
 	ID       string
 	ThreadID string

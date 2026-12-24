@@ -163,7 +163,8 @@ func (c *Client) requestWithRetryBudget(ctx context.Context, op Operation, metho
 	// (oauth.refreshHTTPTimeout per call) instead of sharing this deadline.
 	// Any other TokenSource keeps its own refresh behavior.
 	timeout := defaultTimeout
-	if op == OpMessagesGetRaw || op == OpDraftsGet {
+	sending := op == OpMessagesSend || op == OpDraftsSend
+	if op == OpMessagesGetRaw || op == OpDraftsGet || sending {
 		timeout = rawRequestTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -202,7 +203,7 @@ func (c *Client) requestWithRetryBudget(ctx context.Context, op Operation, metho
 		}
 
 		var wroteRequest atomic.Bool
-		if remoteMutation {
+		if remoteMutation && !sending {
 			trace := &httptrace.ClientTrace{
 				GotConn: func(httptrace.GotConnInfo) {
 					wroteRequest.Store(true)
@@ -214,7 +215,20 @@ func (c *Client) requestWithRetryBudget(ctx context.Context, op Operation, metho
 			req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
 		}
 
-		resp, err := c.httpClient.Do(req)
+		client := c.httpClient
+		if sending {
+			// A 307/308 can otherwise replay a POST inside Do, independently
+			// of our retry policy. Keep the shared client's policy unchanged.
+			once := *client
+			once.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			client = &once
+			// A cancelled context can still acquire available quota. After
+			// dispatch, cancellation no longer rules out delivery.
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		resp, err := client.Do(req)
 		if err != nil {
 			if remoteMutation {
 				// A token failure, such as a refresh that could not be saved,
@@ -226,7 +240,7 @@ func (c *Client) requestWithRetryBudget(ctx context.Context, op Operation, metho
 					return nil, fmt.Errorf("http request: %w", err)
 				}
 				if (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) &&
-					!wroteRequest.Load() {
+					!sending && !wroteRequest.Load() {
 					return nil, fmt.Errorf("http request: %w", err)
 				}
 				return nil, fmt.Errorf("%w: http request: %w", errWriteOutcomeUnknown, err)
@@ -256,6 +270,10 @@ func (c *Client) requestWithRetryBudget(ctx context.Context, op Operation, metho
 		// Check for success
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			return respBody, nil
+		}
+
+		if sending && (resp.StatusCode < 400 || resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode >= 500) {
+			return nil, fmt.Errorf("%w: %w", errWriteOutcomeUnknown, newStatusError(resp.StatusCode, respBody))
 		}
 
 		// Handle specific error codes
@@ -581,12 +599,14 @@ func (c *Client) ListSendAs(ctx context.Context) ([]SendAs, error) {
 	return entries, nil
 }
 
+func newDraftMessageJSON(raw []byte, threadID string) draftMessageJSON {
+	return draftMessageJSON{Raw: base64.URLEncoding.EncodeToString(raw), ThreadID: threadID}
+}
+
 func marshalDraftRequest(draftID string, raw []byte, threadID string) ([]byte, error) {
 	request := draftRequestJSON{
-		ID: draftID,
-		Message: draftMessageJSON{
-			Raw: base64.URLEncoding.EncodeToString(raw), ThreadID: threadID,
-		},
+		ID:      draftID,
+		Message: newDraftMessageJSON(raw, threadID),
 	}
 	return json.Marshal(request, json.Deterministic(true))
 }

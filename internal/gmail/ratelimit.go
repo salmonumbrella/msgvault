@@ -43,6 +43,8 @@ const (
 	OpSendAsList       // 1 unit
 	OpMessagesModify   // 5 units
 	OpWatch            // 100 units
+	OpMessagesSend     // 100 units
+	OpDraftsSend       // 100 units
 )
 
 // Cost returns the quota cost for an operation.
@@ -54,7 +56,7 @@ func (o Operation) Cost() int {
 		return 10
 	case OpMessagesBatchDelete:
 		return 50
-	case OpWatch:
+	case OpWatch, OpMessagesSend, OpDraftsSend:
 		return 100 // https://developers.google.com/workspace/gmail/api/reference/quota
 	case OpHistoryList:
 		return 2
@@ -71,7 +73,7 @@ func (o Operation) Cost() int {
 
 func (o Operation) remoteMutation() bool {
 	switch o {
-	case OpDraftsCreate, OpDraftsUpdate, OpDraftsDelete, OpMessagesModify:
+	case OpDraftsCreate, OpDraftsUpdate, OpDraftsDelete, OpMessagesModify, OpMessagesSend, OpDraftsSend:
 		return true
 	default:
 		return false
