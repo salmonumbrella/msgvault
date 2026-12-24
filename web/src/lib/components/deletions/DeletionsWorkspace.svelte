@@ -28,11 +28,12 @@
     DeletionManifestSummary as GeneratedDeletionManifestSummary,
     DeletionManifestDetail,
   } from '../../api/generated/models';
-  import { formatBytes, formatDateTime } from '../../util/format';
+  import { formatDateTime } from '../../util/format';
   import { EmptyState } from '@kenn-io/kit-ui';
   import SidePanel from '../common/SidePanel.svelte';
   import Dialog from '../common/Dialog.svelte';
   import InlineNotice from '../common/InlineNotice.svelte';
+  import DeletionSummary from './DeletionSummary.svelte';
 
   type Batch = GeneratedDeletionManifestSummary;
   const DELETE_COMMAND = 'msgvault delete-staged';
@@ -186,18 +187,7 @@
       {#if panelDetail?.description}<p>{panelDetail.description}</p>{/if}
       <section class="block" aria-label="Messages">
         <h3>{messageCount(selectedBatch.message_count)}</h3>
-        {#if panelDetail?.summary}
-          <span class="muted">
-            {formatBytes(panelDetail.summary.total_size_bytes)}{#if panelDetail.summary.date_range?.[0]} · {panelDetail.summary.date_range[0].slice(0, 10)} to {panelDetail.summary.date_range[1]?.slice(0, 10)}{/if}
-          </span>
-          {#if panelDetail.summary.top_senders?.length}
-            <ul class="senders">
-              {#each panelDetail.summary.top_senders as sender (sender.sender)}
-                <li><span>{sender.sender}</span><span class="muted">{sender.count.toLocaleString()}</span></li>
-              {/each}
-            </ul>
-          {/if}
-        {/if}
+        {#if panelDetail?.summary}<DeletionSummary summary={panelDetail.summary} />{/if}
       </section>
       {#if panelDetail?.execution}
         <span class="muted">
@@ -301,19 +291,6 @@
     margin: 0;
     font-size: var(--font-size-md);
     font-weight: var(--font-weight-semibold);
-  }
-  .senders {
-    display: grid;
-    gap: var(--label-gap);
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    font-size: var(--font-size-sm);
-  }
-  .senders li {
-    display: flex;
-    justify-content: space-between;
-    gap: var(--control-gap);
   }
   .id {
     display: grid;

@@ -200,9 +200,9 @@ test('pointer-free archive journey leaves an overflowing Display menu and preser
   await page.keyboard.press('d');
   await expect(page.getByRole('dialog', { name: 'Review deletion' })).toBeVisible();
   await expect(page.getByRole('main', { name: 'Messages', exact: true })).toBeVisible();
-  await tabTo(page, 'Dry run');
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('status').filter({ hasText: /Dry run/i })).toBeVisible();
+  // The automatic preview has returned once Stage is enabled.
+  await expect(page.getByRole('button', { name: 'Stage 1 message', exact: true })).toBeEnabled();
+  await tabTo(page, 'Stage 1 message');
 
   await page.keyboard.press('Escape');
   await expect(page).toHaveURL(everythingURL);

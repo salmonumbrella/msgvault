@@ -165,6 +165,7 @@ test('archive management workspaces preserve reviewed authority and daemon job b
   const batch = deletionBatch('batch-1', 'pending', 1);
   await page.route('**/api/v1/deletions', route => {
     if (route.request().method() === 'POST') {
+      if (route.request().postDataJSON().dry_run) return route.fulfill({ json: { dry_run: true, message_count: 1 } });
       staged = true;
       return route.fulfill({ status: 201, json: { id: 'batch-1', message_count: 1 } });
     }
