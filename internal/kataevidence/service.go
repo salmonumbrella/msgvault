@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strings"
 	"unicode/utf8"
 
+	"go.kenn.io/msgvault/internal/grounding"
 	"go.kenn.io/msgvault/internal/textutil"
 )
 
@@ -229,15 +229,15 @@ func selectorRange(sel Selector) (int, int, error) {
 
 // quoteRange finds the single place quote appears in text, in runes.
 func quoteRange(text, quote string) (int, int, error) {
-	at := strings.Index(text, quote)
-	if at < 0 {
+	match := grounding.Grounded(text, quote, grounding.Exact)
+	switch match.Status {
+	case grounding.Unique:
+		return match.Start, match.End, nil
+	case grounding.Ambiguous:
+		return 0, 0, ErrQuoteAmbiguous
+	default:
 		return 0, 0, ErrQuoteNotFound
 	}
-	if strings.Contains(text[at+1:], quote) {
-		return 0, 0, ErrQuoteAmbiguous
-	}
-	start := utf8.RuneCountInString(text[:at])
-	return start, start + utf8.RuneCountInString(quote), nil
 }
 
 func setRange(ref Reference, start, end int) Reference {
