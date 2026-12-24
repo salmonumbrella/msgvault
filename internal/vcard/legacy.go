@@ -107,6 +107,7 @@ func decodeContactFile(r io.Reader) (Document, []cardLocation, error) {
 		d.current = nil
 	}
 	err = readLogicalLines(r, opts, func(line sourceLine) error {
+		line.text = strings.TrimRight(line.text, " \t")
 		begin := strings.EqualFold(line.text, "BEGIN:VCARD")
 		if d.current != nil && begin {
 			discardUnclosed()

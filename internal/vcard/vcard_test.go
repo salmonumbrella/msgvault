@@ -485,12 +485,13 @@ func TestParseFileSkipsMalformedContacts(t *testing.T) {
 		"BEGIN:VCARD\r\nFN:Unclosed\r\n" +
 		"BEGIN:VCARD\r\nF\xffN:Invalid\r\nEND:VCARD\r\n" +
 		"BEGIN:VCARD\r\nNOTE:raw\rbreak\r\nEND:VCARD\r\n" +
-		"BEGIN:VCARD\r\nFN:Last\r\nEND:VCARD\r\n"
+		"BEGIN:VCARD\r\nFN:Last\r\nEND:VCARD\r\n" +
+		"BEGIN:VCARD \r\nFN:Padded\r\nEND:VCARD\t\r\n"
 	require.NoError(t, os.WriteFile(path, []byte(cards), 0o600))
 	var skipped []SkippedCard
 	contacts, err := ParseFileWithOptions(path, ParseFileOptions{Skipped: &skipped})
 	require.NoError(t, err)
-	assert.Equal(t, []Contact{{FullName: "First"}, {FullName: "Last"}}, contacts)
+	assert.Equal(t, []Contact{{FullName: "First"}, {FullName: "Last"}, {FullName: "Padded"}}, contacts)
 	withoutReport, err := ParseFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, contacts, withoutReport)
