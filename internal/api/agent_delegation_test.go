@@ -123,6 +123,11 @@ func TestDelegatedFailsPrivilegedPredicate(t *testing.T) {
 		assert.Equal(t, http.StatusNotFound, w.Code, "pprof must be hidden from delegated callers")
 	})
 
+	t.Run("person observations require the owner", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		srv.Router().ServeHTTP(w, makeRequest(http.MethodGet, "/api/v1/people/1/observations?include_sensitive=true"))
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
 	t.Run("backup freeze begin returns 401", func(t *testing.T) {
 		req := makeRequest(http.MethodPost, "/api/v1/backup/freeze/begin")
 		req.Header.Set("Content-Type", "application/json")

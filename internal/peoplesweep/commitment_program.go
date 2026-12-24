@@ -3,7 +3,6 @@ package peoplesweep
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -55,9 +54,10 @@ type CommitmentPromise struct {
 // CommitmentRead is the outcome of reading one message. No promises is a
 // result, not a failure.
 type CommitmentRead struct {
-	MessageID  int64
-	BodySHA256 string
-	Promises   []CommitmentPromise
+	MessageID    int64
+	BodySHA256   string
+	Promises     []CommitmentPromise
+	Observations []Observation
 }
 
 type commitmentInputMessage struct {
@@ -89,7 +89,7 @@ func commitmentText(authored string, maxBytes int) (string, int, error) {
 	}
 }
 
-func commitmentInput(sources []CommitmentSource, maxBytes int) (string, error) {
+func commitmentInput(sources []CommitmentSource, maxBytes int, prompt string) (string, error) {
 	messages := make([]commitmentInputMessage, len(sources))
 	for i, source := range sources {
 		text, _, err := commitmentText(source.Authored, maxBytes)
@@ -108,7 +108,7 @@ func commitmentInput(sources []CommitmentSource, maxBytes int) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("encode commitment input: %w", err)
 	}
-	return commitmentProgramText + "\n" + string(body), nil
+	return prompt + "\n" + string(body), nil
 }
 
 // CommitmentBatch gathers the messages one provider call can carry.
@@ -131,7 +131,7 @@ func (b *CommitmentBatch) Add(source CommitmentSource) (bool, error) {
 	}
 	total := b.used + size + commitmentMessageOverhead
 	if len(b.Sources) > 0 && (len(b.Sources) >= b.MaxItems || b.used+size > b.MaxBytes ||
-		total+len(commitmentProgramText) > maxStructuredInputBytes) {
+		total+max(len(commitmentProgramText), len(observationPrompt)) > maxStructuredInputBytes) {
 		return false, nil
 	}
 	b.Sources, b.used = append(b.Sources, source), total
@@ -139,7 +139,11 @@ func (b *CommitmentBatch) Add(source CommitmentSource) (bool, error) {
 }
 
 func commitmentRequest(sources []CommitmentSource, cfg CommitmentConfig) (StructuredRequest, error) {
-	input, err := commitmentInput(sources, cfg.MaxBytes)
+	return messageReadingRequest(sources, cfg, commitmentProgramText, CommitmentProgramID, CommitmentSchemaName, commitmentSchema)
+}
+
+func messageReadingRequest(sources []CommitmentSource, cfg CommitmentConfig, prompt, programID, schemaName string, schema jsontext.Value) (StructuredRequest, error) {
+	input, err := commitmentInput(sources, cfg.MaxBytes, prompt)
 	if err != nil {
 		return StructuredRequest{}, err
 	}
@@ -148,8 +152,8 @@ func commitmentRequest(sources []CommitmentSource, cfg CommitmentConfig) (Struct
 		descriptors[i] = SourceDescriptor{Class: SourceConversationText, ObservedOn: source.SentAt.UTC().Format(time.DateOnly)}
 	}
 	return StructuredRequest{
-		ProgramID: CommitmentProgramID, ProgramVersion: CommitmentProgramVersion,
-		InputText: input, SchemaName: CommitmentSchemaName, JSONSchema: slices.Clone(commitmentSchema),
+		ProgramID: programID, ProgramVersion: CommitmentProgramVersion,
+		InputText: input, SchemaName: schemaName, JSONSchema: slices.Clone(schema),
 		ContainsSensitive: true, Sources: descriptors, MaxOutputTokens: int(cfg.MaxOutputTokens),
 	}, nil
 }
@@ -244,20 +248,24 @@ func (c *CommitmentConfig) applyDefaults() {
 }
 
 func (c *CommitmentConfig) Validate(budget BudgetConfig) error {
+	return c.validate(budget, "commitments")
+}
+
+func (c *CommitmentConfig) validate(budget BudgetConfig, section string) error {
 	if !c.Enabled {
 		return nil
 	}
 	switch {
 	case c.Window <= 0:
-		return errors.New("invalid [people.sweep.commitments] window: must be positive")
+		return fmt.Errorf("invalid [people.sweep.%s] window: must be positive", section)
 	case c.MaxItems <= 0 || c.MaxItems > 2000:
-		return errors.New("invalid [people.sweep.commitments] max_items: must be between 1 and 2000")
+		return fmt.Errorf("invalid [people.sweep.%s] max_items: must be between 1 and 2000", section)
 	case c.MaxBytes < 1024 || c.MaxBytes > 120<<10:
-		return errors.New("invalid [people.sweep.commitments] max_bytes: must be between 1024 and 122880")
+		return fmt.Errorf("invalid [people.sweep.%s] max_bytes: must be between 1024 and 122880", section)
 	case c.MaxOutputTokens <= 0 || c.MaxOutputTokens > maxStructuredOutputTokens:
-		return fmt.Errorf("invalid [people.sweep.commitments] max_output_tokens: must be between 1 and %d", maxStructuredOutputTokens)
+		return fmt.Errorf("invalid [people.sweep.%s] max_output_tokens: must be between 1 and %d", section, maxStructuredOutputTokens)
 	case c.MaxOutputTokens > budget.MaxOutputTokensPerPerson:
-		return fmt.Errorf("invalid [people.sweep.commitments] max_output_tokens: must not exceed max_output_tokens_per_person (%d)", budget.MaxOutputTokensPerPerson)
+		return fmt.Errorf("invalid [people.sweep.%s] max_output_tokens: must not exceed max_output_tokens_per_person (%d)", section, budget.MaxOutputTokensPerPerson)
 	}
 	return nil
 }

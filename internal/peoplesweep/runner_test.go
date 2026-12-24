@@ -553,6 +553,38 @@ func (c *commitmentConsent) HasActivePersonCommitmentConsent(
 	return c.commitmentActive, c.commitmentErr
 }
 
+type observationConsent struct {
+	*commitmentConsent
+
+	activeObservation bool
+}
+
+func (c *observationConsent) HasActivePersonObservationConsent(context.Context, string) (bool, error) {
+	return c.activeObservation, nil
+}
+
+func TestRunnerObservationConsent(t *testing.T) {
+	consent := &observationConsent{commitmentConsent: &commitmentConsent{countingConsent: &countingConsent{active: true}, commitmentActive: true}}
+	transport := &repairTransport{}
+	runner, err := peoplesweep.NewRunner(runnerTestConfig(), consent, testDriverRegistry(transport), lookupCredentialResolver(func(string) (string, bool) { return "test-key", true }))
+	require.NoError(t, err)
+	req := structuredTestRequest()
+	req.ProgramID = peoplesweep.ObservationProgramID
+	primary, err := runner.PrepareStructured(t.Context(), req)
+	require.NoError(t, err)
+	_, err = runner.BeginStructuredExecution(t.Context(), primary)
+	require.ErrorIs(t, err, peoplesweep.ErrPersonSweepConsentRevoked)
+	consent.activeObservation = true
+	session, err := runner.BeginStructuredExecution(t.Context(), primary)
+	require.NoError(t, err)
+	call, err := session.PrimaryCall(primary)
+	require.NoError(t, err)
+	consent.activeObservation = false
+	_, err = call.Execute(t.Context(), func(context.Context) error { return errors.New("unexpected send") })
+	require.ErrorIs(t, err, peoplesweep.ErrPersonSweepConsentRevoked)
+	assert.Zero(t, transport.calls)
+}
+
 func commitmentTestRequest() peoplesweep.StructuredRequest {
 	request := structuredTestRequest()
 	request.ProgramID = peoplesweep.CommitmentProgramID

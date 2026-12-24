@@ -15311,6 +15311,40 @@ func (p PersonNetwork) Validate() error {
 	return errors
 }
 
+type PersonObservation struct {
+	Instruction bool      `json:"instruction"`
+	MessageID   int64     `json:"message_id"`
+	Quote       string    `json:"quote" validate:"required"`
+	SaidAt      time.Time `json:"said_at" validate:"required"`
+	Sensitive   bool      `json:"sensitive"`
+}
+
+func (p PersonObservation) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
+type PersonObservationsResponse struct {
+	Observations []PersonObservation `json:"observations" validate:"required"`
+}
+
+func (p PersonObservationsResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.Observations, "required"); err != nil {
+		errors = errors.Append("Observations", err)
+	}
+	for i, item := range p.Observations {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Observations[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type PersonProfile struct {
 	DisplayName *string `json:"display_name,omitzero"`
 	ID          int64   `json:"id"`

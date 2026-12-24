@@ -407,6 +407,7 @@ type Worker struct {
 	Brief   BriefStore
 	Archive BriefArchive
 	// Commitments reads promises after the people in a run. Nil turns it off.
+	Observations   ObservationStore
 	Commitments    CommitmentStore
 	SenderAuthPins map[int64][]string
 	Clock          func() time.Time

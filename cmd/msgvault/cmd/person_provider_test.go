@@ -1999,6 +1999,30 @@ func TestPersonProviderLoginAndModelsUseConfiguredTimeout(t *testing.T) {
 	}
 }
 
+func TestPersonProviderObservationConsentDisclosure(t *testing.T) {
+	cfg := personProviderTestConfig()
+	mutateConfiguredPersonProvider(&cfg, func(p *peoplesweep.ProviderConfig) { p.AllowSensitive = true })
+	st := testutil.NewTestStore(t)
+	deps := localPersonProviderDeps(cfg, st, nil)
+	out, err := executePersonProviderCommand(t, deps, "consent", "--observations")
+	require.ErrorContains(t, err, "--yes")
+	assert.Contains(t, out, "direct and group chats")
+	assert.NotContains(t, out, personFactProviderDisclosureLine)
+	assert.Contains(t, out, "sensitive text")
+	out, err = executePersonProviderCommand(t, deps, "consent", "--observations", "--yes", "--json")
+	require.NoError(t, err)
+	var status personProviderStatusOutput
+	require.NoError(t, json.Unmarshal([]byte(out), &status))
+	require.NotNil(t, status.ObservationsConsent)
+	assert.True(t, *status.ObservationsConsent)
+	assert.False(t, *status.CommitmentsConsent)
+	_, err = executePersonProviderCommand(t, deps, "revoke", "--observations")
+	require.NoError(t, err)
+	active, err := st.HasActivePersonObservationConsent(t.Context(), status.Profile.Fingerprint)
+	require.NoError(t, err)
+	assert.False(t, active)
+}
+
 func TestPersonProviderCommitmentConsentDisclosure(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

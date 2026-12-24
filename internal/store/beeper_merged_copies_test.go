@@ -191,9 +191,11 @@ func TestBeeperMergedCopiesRepair(t *testing.T) {
 		assert.Equal(t, 2, live)
 		exec(`DROP TRIGGER repair_stats_failure`)
 	}
+	seedDuplicateObservation(t, f.Store, copyID)
 	batch, n, err := f.Store.ApplyBeeperMergedCopies(t.Context())
 	require.NoError(t, err)
 	assert.NotEmpty(t, batch)
+	assertObservationPending(t, f.Store, id)
 	assert.Equal(t, 1, n)
 	var stats int64
 	require.NoError(t, db.QueryRowContext(t.Context(), f.Store.Rebind(`SELECT message_count FROM conversations WHERE id=?`), copyConv).Scan(&stats))

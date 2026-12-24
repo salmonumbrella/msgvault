@@ -1114,7 +1114,7 @@ func copyData(ctx context.Context, db *sql.DB, tx *sql.Tx, rowCount int, options
 		return nil, fmt.Errorf("preserve subset draft evidence: %w", err)
 	}
 	result.Labels += preservedLabels
-	for _, table := range []string{"loop_decisions", "message_commitments", "commitment_decisions"} {
+	for _, table := range []string{"loop_decisions", "message_commitments", "message_observations", "commitment_decisions"} {
 		present, err := sourceTableExists(ctx, tx, table)
 		if err != nil {
 			return nil, err

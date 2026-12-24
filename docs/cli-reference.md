@@ -5570,6 +5570,20 @@ sensitive attributes, and media are excluded.
 
 ---
 
+## person observations
+
+```bash
+msgvault person observations list <person-id> [--include-sensitive] [--json]
+```
+
+Lists the person's chat statements newest first, with the date, message ID,
+kind and exact quote. Instructions include requests about how to address or
+contact the person. Sensitive quotes are hidden by default. See
+[Keep statements from chats](usage/people-automation.md#keep-statements-from-chats)
+for `person provider consent --observations` and `revoke --observations`.
+
+---
+
 ## person brief
 
 Read a short summary before your next conversation with someone, or generate a

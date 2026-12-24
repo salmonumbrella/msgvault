@@ -155,6 +155,12 @@ func (s *Store) hydrateCommitments(ctx context.Context, rows []CommitmentMessage
 // messages with no promise, so no later sweep reads them again. A message
 // whose text changed during the provider call is left unread.
 func (s *Store) SaveCommitmentReads(ctx context.Context, reads []peoplesweep.CommitmentRead) error {
+	return s.saveMessageReads(ctx, reads, func(ctx context.Context, tx *loggedTx, read peoplesweep.CommitmentRead) error {
+		return savePromisesTx(ctx, tx, read.MessageID, read.Promises)
+	})
+}
+
+func (s *Store) saveMessageReads(ctx context.Context, reads []peoplesweep.CommitmentRead, save func(context.Context, *loggedTx, peoplesweep.CommitmentRead) error) error {
 	return s.withSourceMaintenanceGateContext(ctx, func(tx *loggedTx) error {
 		for _, read := range reads {
 			body, err := s.lockCommitmentBodyTx(ctx, tx, read.MessageID)
@@ -167,7 +173,7 @@ func (s *Store) SaveCommitmentReads(ctx context.Context, reads []peoplesweep.Com
 			if CommitmentBodyHash(body) != read.BodySHA256 {
 				continue
 			}
-			if err := savePromisesTx(ctx, tx, read.MessageID, read.Promises); err != nil {
+			if err := save(ctx, tx, read); err != nil {
 				return err
 			}
 		}

@@ -601,6 +601,22 @@ func (r *Runner) requireVerifiedAndConsented(ctx context.Context, fingerprint, p
 				ErrPersonSweepConsentRevoked)
 		}
 	}
+	if program == ObservationProgramID {
+		authority, ok := r.authority.(interface {
+			HasActivePersonObservationConsent(ctx context.Context, fingerprint string) (bool, error)
+		})
+		if !ok {
+			return ErrPersonSweepConsentRevoked
+		}
+		observationActive, err := authority.HasActivePersonObservationConsent(ctx, fingerprint)
+		if err != nil {
+			return fmt.Errorf("check exact people observation consent: %w", err)
+		}
+		if !observationActive {
+			return fmt.Errorf("%w: people observation extraction requires active exact consent",
+				ErrPersonSweepConsentRevoked)
+		}
+	}
 	return nil
 }
 

@@ -2551,6 +2551,11 @@ var _ api.MessageStore = (*storeAPIAdapter)(nil)
 var _ api.CtxMessageStore = (*storeAPIAdapter)(nil)
 var _ api.MessageIdentityStore = (*storeAPIAdapter)(nil)
 var _ api.PersonFactStore = (*storeAPIAdapter)(nil)
+
+func (a *storeAPIAdapter) PersonObservations(ctx context.Context, id int64, sensitive bool) ([]store.PersonObservation, error) {
+	return a.store.PersonObservations(ctx, id, sensitive)
+}
+
 var _ api.PersonBriefStore = (*storeAPIAdapter)(nil)
 var _ api.MeetingImporter = (*storeAPIAdapter)(nil)
 var _ api.MessageImporter = (*storeAPIAdapter)(nil)

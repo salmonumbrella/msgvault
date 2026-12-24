@@ -36,8 +36,11 @@ const (
 type personProviderStore interface {
 	EnsurePersonInferenceProfile(ctx context.Context, profile peoplesweep.ProviderProfile) (bool, error)
 	GrantPersonCommitmentConsent(ctx context.Context, fingerprint, actor string) (*store.ProviderConsent, bool, error)
+	GrantPersonObservationConsent(ctx context.Context, fingerprint, actor string) (*store.ProviderConsent, bool, error)
 	RevokePersonCommitmentConsent(ctx context.Context, fingerprint, actor string) (bool, error)
+	RevokePersonObservationConsent(ctx context.Context, fingerprint, actor string) (bool, error)
 	HasActivePersonCommitmentConsent(ctx context.Context, fingerprint string) (bool, error)
+	HasActivePersonObservationConsent(ctx context.Context, fingerprint string) (bool, error)
 	ListPersonInferenceProfiles(ctx context.Context) ([]peoplesweep.ProviderProfile, error)
 	GrantPersonInferenceConsent(ctx context.Context, fingerprint, actor string) (*store.ProviderConsent, bool, error)
 	RevokePersonInferenceConsent(ctx context.Context, fingerprint, actor string) (bool, error)
@@ -101,6 +104,7 @@ type personProviderStatusOutput struct {
 	Check               *store.PersonInferenceCheck         `json:"check,omitzero"`
 	Consent             store.ProviderConsentStatus         `json:"consent"`
 	CommitmentsConsent  *bool                               `json:"commitments_consent_active,omitempty"`
+	ObservationsConsent *bool                               `json:"observations_consent_active,omitempty"`
 	StaleProgramCheck   bool                                `json:"stale_program_check,omitzero"`
 	StaleProgramConsent bool                                `json:"stale_program_consent,omitzero"`
 	CodexIsolation      *personProviderCodexIsolationStatus `json:"codex_isolation,omitzero"`
@@ -1150,12 +1154,15 @@ func removePersonProviderWithDaemon(ctx context.Context, name, ifMatch string) e
 func newPersonProviderConsentCommand(deps personProviderCommandDeps) *cobra.Command {
 	var confirmed bool
 	var jsonOutput bool
-	var semanticEmbeddings, commitments bool
+	var semanticEmbeddings, commitments, observations bool
 	command := &cobra.Command{
 		Use:   "consent [name]",
 		Short: "Consent to the exact people inference policy",
 		Args:  optionalPersonProviderNameArgs,
 		RunE: func(command *cobra.Command, args []string) error {
+			if observations && (commitments || semanticEmbeddings) {
+				return errors.New("--observations selects a separate grant")
+			}
 			if commitments && semanticEmbeddings {
 				return errors.New("--commitments and --semantic-embeddings select different grants")
 			}
@@ -1174,8 +1181,8 @@ func newPersonProviderConsentCommand(deps personProviderCommandDeps) *cobra.Comm
 					return err
 				}
 			}
-			if commitments {
-				return runPersonCommitmentConsent(command, runDeps, confirmed, jsonOutput)
+			if commitments || observations {
+				return runPersonReadingConsent(command, runDeps, confirmed, jsonOutput, observations)
 			}
 			return runPersonProviderConsent(command, runDeps, confirmed, jsonOutput, semanticEmbeddings)
 		},
@@ -1184,28 +1191,38 @@ func newPersonProviderConsentCommand(deps personProviderCommandDeps) *cobra.Comm
 	command.Flags().BoolVar(&jsonOutput, flagJSON, false, "Output structured JSON")
 	command.Flags().BoolVar(&semanticEmbeddings, "semantic-embeddings", false,
 		"Select the curated-person semantic embedding policy")
+	command.Flags().BoolVar(&observations, "observations", false, "Select the separate grant for statements in direct and group chats")
 	command.Flags().BoolVar(&commitments, "commitments", false, "Review consent to scan both people's messages for promises")
 	return command
 }
 
-func runPersonCommitmentConsent(command *cobra.Command, deps personProviderCommandDeps, confirmed, jsonOutput bool) error {
+func runPersonReadingConsent(command *cobra.Command, deps personProviderCommandDeps, confirmed, jsonOutput, observations bool) error {
+	label := "Commitment"
+	if observations {
+		label = "Observation"
+	}
 	cfg := deps.config()
 	profile, err := cfg.Profile()
 	if err != nil {
 		return err
 	}
 	if !profile.AllowSensitive || !slices.Contains(profile.AllowedSources, peoplesweep.SourceConversationText) {
-		return errors.New("commitment extraction requires allowing sensitive conversation text in the provider profile")
+		return errors.New(strings.ToLower(label) + " extraction requires allowing sensitive conversation text in the provider profile")
 	}
 	if !confirmed || !jsonOutput {
 		w := command.OutOrStdout()
 		printPersonProviderPolicyBase(w, profile)
-		if _, err := fmt.Fprintf(w, "Reading promises sends the text of recent messages between you and each person you track: one-to-one chats, email you sent to one person, and email they sent to you. Both sides' words are sent, up to %d bytes per request. Quoted history is removed from email; chat messages are sent as stored. This grant covers reading promises only.\n", cfg.Commitments.MaxBytes); err != nil {
-			return fmt.Errorf("write commitment policy disclosure: %w", err)
+		if observations {
+			_, err = fmt.Fprintf(w, "Reading observations sends tracked people's own messages in direct and group chats, including sensitive text, up to %d bytes per request. The archive keeps exact quotes and marks contact instructions and sensitive statements. Email and meetings are excluded. This grant covers observations only.\n", cfg.Observations.MaxBytes)
+		} else {
+			_, err = fmt.Fprintf(w, "Reading promises sends the text of recent messages between you and each person you track: one-to-one chats, email you sent to one person, and email they sent to you. Both sides' words are sent, up to %d bytes per request. Quoted history is removed from email; chat messages are sent as stored. This grant covers reading promises only.\n", cfg.Commitments.MaxBytes)
+		}
+		if err != nil {
+			return fmt.Errorf("write provider policy disclosure: %w", err)
 		}
 	}
 	if !confirmed {
-		return errors.New("commitment consent requires --yes after reviewing the provider disclosure")
+		return errors.New(strings.ToLower(label) + " consent requires --yes after reviewing the provider disclosure")
 	}
 	st, cleanup, err := deps.openStore()
 	if err != nil {
@@ -1215,7 +1232,11 @@ func runPersonCommitmentConsent(command *cobra.Command, deps personProviderComma
 	if _, err := st.EnsurePersonInferenceProfile(command.Context(), profile); err != nil {
 		return err
 	}
-	if _, _, err := st.GrantPersonCommitmentConsent(command.Context(), profile.Fingerprint, personProviderConsentActor); err != nil {
+	grant := st.GrantPersonCommitmentConsent
+	if observations {
+		grant = st.GrantPersonObservationConsent
+	}
+	if _, _, err := grant(command.Context(), profile.Fingerprint, personProviderConsentActor); err != nil {
 		return err
 	}
 	if jsonOutput {
@@ -1225,8 +1246,8 @@ func runPersonCommitmentConsent(command *cobra.Command, deps personProviderComma
 		}
 		return writeJSONOutput(command, output)
 	}
-	if _, err := fmt.Fprintln(command.OutOrStdout(), "Commitment consent active."); err != nil {
-		return fmt.Errorf("write commitment consent active: %w", err)
+	if _, err := fmt.Fprintln(command.OutOrStdout(), label+" consent active."); err != nil {
+		return fmt.Errorf("write provider consent active: %w", err)
 	}
 	return nil
 }
@@ -1234,7 +1255,7 @@ func runPersonCommitmentConsent(command *cobra.Command, deps personProviderComma
 func newPersonProviderRevokeCommand(deps personProviderCommandDeps) *cobra.Command {
 	var all bool
 	var jsonOutput bool
-	var semanticEmbeddings, commitments bool
+	var semanticEmbeddings, commitments, observations bool
 	var ifFingerprint string
 	var fingerprint string
 	command := &cobra.Command{
@@ -1243,6 +1264,9 @@ func newPersonProviderRevokeCommand(deps personProviderCommandDeps) *cobra.Comma
 		Args:  optionalPersonProviderNameArgs,
 		RunE: func(command *cobra.Command, args []string) error {
 			deps := personProviderDepsForContext(command.Context(), deps)
+			if observations && (commitments || all || semanticEmbeddings || fingerprint != "" || ifFingerprint != "") {
+				return errors.New("--observations cannot be combined with other revoke selectors")
+			}
 			if commitments && (all || semanticEmbeddings || fingerprint != "" || ifFingerprint != "") {
 				return errors.New("--commitments selects one provider's commitment grant and cannot be combined with other revoke selectors")
 			}
@@ -1293,8 +1317,8 @@ func newPersonProviderRevokeCommand(deps personProviderCommandDeps) *cobra.Comma
 			if fingerprint != "" {
 				return errors.New("--fingerprint requires one named people provider revoke")
 			}
-			if commitments {
-				return runPersonCommitmentRevoke(command, runDeps, jsonOutput)
+			if commitments || observations {
+				return runPersonReadingRevoke(command, runDeps, jsonOutput, observations)
 			}
 			return runPersonProviderRevoke(command, runDeps, all, jsonOutput, semanticEmbeddings, ifFingerprint != "")
 		},
@@ -1303,6 +1327,7 @@ func newPersonProviderRevokeCommand(deps personProviderCommandDeps) *cobra.Comma
 	command.Flags().BoolVar(&jsonOutput, flagJSON, false, "Output structured JSON")
 	command.Flags().BoolVar(&semanticEmbeddings, "semantic-embeddings", false,
 		"Select the curated-person semantic embedding policy")
+	command.Flags().BoolVar(&observations, "observations", false, "Select the separate grant for statements in direct and group chats")
 	command.Flags().BoolVar(&commitments, "commitments", false, "Revoke consent to scan both people's messages for promises")
 	command.Flags().StringVar(&ifFingerprint, personProviderIfFingerprintFlag, "",
 		"Require an exact provider fingerprint")
@@ -1643,25 +1668,35 @@ func personProviderRevokeFingerprints(name, saved string) []string {
 	return fingerprints
 }
 
-func runPersonCommitmentRevoke(command *cobra.Command, deps personProviderCommandDeps, jsonOutput bool) error {
+func runPersonReadingRevoke(command *cobra.Command, deps personProviderCommandDeps, jsonOutput, observations bool) error {
+	label := "Commitment"
+	if observations {
+		label = "Observation"
+	}
 	profile, st, cleanup, err := openPersonProviderProfile(deps)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
+	revoke := st.RevokePersonCommitmentConsent
+	purpose := store.ConsentPeopleCommitments
+	if observations {
+		revoke = st.RevokePersonObservationConsent
+		purpose = store.ConsentPeopleObservations
+	}
 	revoked := false
 	for _, fingerprint := range personProviderRevokeFingerprints(deps.config().Provider.Name, profile.Fingerprint) {
-		changed, err := st.RevokePersonCommitmentConsent(command.Context(), fingerprint, personProviderConsentActor)
+		changed, err := revoke(command.Context(), fingerprint, personProviderConsentActor)
 		if err != nil {
 			return err
 		}
 		revoked = revoked || changed
 	}
 	if jsonOutput {
-		return writeJSONOutput(command, map[string]any{"purpose": "people_commitments", "fingerprint": profile.Fingerprint, "revoked": revoked})
+		return writeJSONOutput(command, map[string]any{"purpose": purpose, "fingerprint": profile.Fingerprint, "revoked": revoked})
 	}
-	if _, err := fmt.Fprintf(command.OutOrStdout(), "Commitment consent revoked (%s).\n", profile.Fingerprint); err != nil {
-		return fmt.Errorf("write commitment consent revoked: %w", err)
+	if _, err := fmt.Fprintf(command.OutOrStdout(), label+" consent revoked (%s).\n", profile.Fingerprint); err != nil {
+		return fmt.Errorf("write provider consent revoked: %w", err)
 	}
 	return nil
 }
@@ -2150,6 +2185,11 @@ func personProviderStatusFor(
 		return personProviderStatusOutput{}, err
 	}
 	output.CommitmentsConsent = &active
+	observations, err := st.HasActivePersonObservationConsent(ctx, profile.Fingerprint)
+	if err != nil {
+		return personProviderStatusOutput{}, err
+	}
+	output.ObservationsConsent = &observations
 	return output, nil
 }
 
@@ -2236,6 +2276,13 @@ func writePersonProviderStatus(
 			commitmentState = accountStateActive
 		}
 		_, _ = fmt.Fprintf(w, "Commitment consent: %s\n", commitmentState)
+	}
+	if output.ObservationsConsent != nil {
+		observationState := "inactive"
+		if *output.ObservationsConsent {
+			observationState = accountStateActive
+		}
+		_, _ = fmt.Fprintf(w, "Observation consent: %s\n", observationState)
 	}
 	if output.StaleProgramConsent {
 		_, _ = fmt.Fprintf(w, "Consent: a matching grant uses a different extraction program; run msgvault person provider reverify %s --yes\n", output.Name)
@@ -2404,12 +2451,12 @@ func printPersonProviderPolicyBase(w io.Writer, profile peoplesweep.ProviderProf
 		profile.RetentionPosture, profile.TrainingPosture)
 	_, _ = fmt.Fprintf(w, "Allowed sources: %s\n", strings.Join(sources, ", "))
 	_, _ = fmt.Fprintf(w, "Source dates: %s\n", dateRange)
-	_, _ = fmt.Fprintln(w, personFactProviderDisclosureLine)
 	_, _ = fmt.Fprintf(w, "Sensitive content: %s\n", sensitive)
 }
 
 func printPersonProviderDisclosure(w io.Writer, profile peoplesweep.ProviderProfile) {
 	printPersonProviderPolicyBase(w, profile)
+	_, _ = fmt.Fprintln(w, personFactProviderDisclosureLine)
 	_, _ = fmt.Fprintf(w, "Packet renderer: %s\n", profile.PacketRendererPolicy)
 	_, _ = fmt.Fprintf(w, "Extraction program fingerprint: %s\n", profile.ProgramFingerprint)
 	_, _ = fmt.Fprintln(w, personBriefProviderDisclosureLine)

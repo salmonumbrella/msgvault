@@ -406,6 +406,24 @@ max_rendered_runes = 560
 | `max_output_tokens` | `2048` | Output cap for the brief call. Must be positive and must not exceed `[people.sweep.budgets] max_output_tokens_per_person`, because a brief is one more call against the same per-person ceiling. |
 | `max_rendered_runes` | `560` | Target length of the rendered paragraph, in Unicode runes. After the model answers, msgvault drops structured items from the tail: uncertainties first, then follow-ups, then ordinary highlights. It keeps event highlights and the last-interaction sentence, and never trims mid-sentence, so the paragraph can exceed this target. Every dropped item is counted in the version's `dropped_item_count`, and the stored structure and evidence pointers are the trimmed ones. Must be at least 240, which is the interaction summary's own maximum length. |
 
+### `[people.sweep.observations]`
+
+The last pass of a people sweep saves a tracked person's own statements from
+direct and group chats. It requires separate [consent](usage/people-automation.md#keep-statements-from-chats).
+The window limits first reads. An edit to a message already read schedules a
+new read even outside the window, within the provider's allowed dates.
+
+```toml
+[people.sweep.observations]
+enabled = false
+window = "8760h"
+max_items = 60
+max_bytes = 65536
+max_output_tokens = 2048
+```
+
+The three request limits use the same units and ranges as commitments below.
+
 ### `[people.sweep.commitments]`
 
 Reads [promises](usage/open-loops.md#promises) from messages at the end of each

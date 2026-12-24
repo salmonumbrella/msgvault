@@ -340,7 +340,7 @@ func (s *Store) GrantPersonInferenceConsent(ctx context.Context, fingerprint, ac
 func (s *Store) RevokePersonInferenceConsent(ctx context.Context, fingerprint, actor string) (bool, error) {
 	var revoked bool
 	err := s.withTxContext(ctx, func(tx *loggedTx) error {
-		for _, purpose := range []ConsentPurpose{ConsentPeopleInference, ConsentPeopleCommitments} {
+		for _, purpose := range []ConsentPurpose{ConsentPeopleInference, ConsentPeopleCommitments, ConsentPeopleObservations} {
 			changed, err := revokeConsent(ctx, tx, purpose, fingerprint, actor)
 			if err != nil {
 				return err
@@ -356,7 +356,7 @@ func (s *Store) RevokePersonInferenceConsent(ctx context.Context, fingerprint, a
 func (s *Store) RevokeAllPersonInferenceConsents(ctx context.Context, actor string) (int64, error) {
 	var revoked int64
 	err := s.withTxContext(ctx, func(tx *loggedTx) error {
-		for _, purpose := range []ConsentPurpose{ConsentPeopleInference, ConsentPeopleCommitments} {
+		for _, purpose := range []ConsentPurpose{ConsentPeopleInference, ConsentPeopleCommitments, ConsentPeopleObservations} {
 			count, err := revokeAllConsents(ctx, tx, purpose, actor)
 			if err != nil {
 				return err
@@ -395,4 +395,19 @@ func (s *Store) HasActivePersonCommitmentConsent(ctx context.Context, fingerprin
 // RevokePersonCommitmentConsent stops the separately authorized two-sided lane.
 func (s *Store) RevokePersonCommitmentConsent(ctx context.Context, fingerprint, actor string) (bool, error) {
 	return revokeConsent(ctx, s.db, ConsentPeopleCommitments, fingerprint, actor)
+}
+
+// GrantPersonObservationConsent authorizes the separately disclosed observation pass.
+func (s *Store) GrantPersonObservationConsent(ctx context.Context, fingerprint, actor string) (*ProviderConsent, bool, error) {
+	return s.grantConsent(ctx, ConsentPeopleObservations, fingerprint, actor)
+}
+
+// HasActivePersonObservationConsent reports whether observation consent is active.
+func (s *Store) HasActivePersonObservationConsent(ctx context.Context, fingerprint string) (bool, error) {
+	return s.hasActiveConsent(ctx, ConsentPeopleObservations, fingerprint)
+}
+
+// RevokePersonObservationConsent stops the separately authorized observation pass.
+func (s *Store) RevokePersonObservationConsent(ctx context.Context, fingerprint, actor string) (bool, error) {
+	return revokeConsent(ctx, s.db, ConsentPeopleObservations, fingerprint, actor)
 }

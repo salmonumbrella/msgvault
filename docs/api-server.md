@@ -1222,6 +1222,16 @@ endpoint above.
 
 ---
 
+### Person observations {#get-apiv1peopleidobservations}
+
+**Endpoint:** `GET /api/v1/people/{id}/observations`
+
+Only the owner can list a person's statements. The `observations` array is
+ordered newest first. Each entry has `message_id`, `said_at`, `quote`,
+`instruction` and `sensitive`. Pass `include_sensitive=true` to include entries
+marked sensitive. An existing person without visible statements returns an
+empty array.
+
 ### Current person brief {#get-apiv1peopleidbrief}
 
 **Endpoint:** `GET /api/v1/people/{id}/brief`

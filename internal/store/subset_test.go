@@ -5775,6 +5775,26 @@ func TestCopySubsetPreservesSelectedMessageEligibility(t *testing.T) {
 	}
 }
 
+func TestSubsetCopiesObservations(t *testing.T) {
+	ctx := t.Context()
+	sourcePath := createTestSourceDB(t, t.TempDir(), 4)
+	source, err := Open(sourcePath)
+	require.NoError(t, err)
+	require.NoError(t, source.MarkMessageDeleted(1, "msg_4"))
+	_, err = source.DB().ExecContext(ctx, `INSERT INTO message_observations(message_id,observations) VALUES (1,'[{"quote":"hello"}]'),(4,'[]')`)
+	require.NoError(t, err)
+	require.NoError(t, source.Close())
+	dir := filepath.Join(t.TempDir(), "subset")
+	_, err = CopySubset(ctx, sourcePath, dir, 3, false)
+	require.NoError(t, err)
+	dst, err := Open(filepath.Join(dir, "msgvault.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, dst.Close()) })
+	var data string
+	require.NoError(t, dst.DB().QueryRowContext(ctx, "SELECT group_concat(observations) FROM message_observations").Scan(&data))
+	assert.JSONEq(t, `[{"quote":"hello"}]`, data)
+}
+
 func TestSubsetCopiesLoopDecisions(t *testing.T) {
 	for _, table := range []string{"loop_decisions", "commitment_decisions"} {
 		t.Run(table, func(t *testing.T) { testSubsetCopiesDecisions(t, table) })

@@ -288,6 +288,32 @@ Status and history are redacted operational records. Use them to inspect
 progress, failures, and usage without printing message packets. A failed
 provider call does not authorize a switch to another provider.
 
+## Keep statements from chats
+
+To remember preferences that do not fit a profile field, set `enabled = true`
+under `[people.sweep.observations]`. This optional pass uses the checked sweep
+provider. It needs the usual sweep consent, `conversation_text`,
+`allow_sensitive = true` and a separate grant. Review the disclosure first.
+
+```bash
+msgvault person provider consent --observations
+msgvault person provider consent --observations --yes
+msgvault person provider status
+msgvault person observations list 12
+```
+
+The provider reads a tracked person's own messages in direct and group chats
+on platforms that authenticate the sender. This pass skips email, meetings,
+channels and cold rooms. It looks back 365 days by default. Facts, briefs and
+promises go first and share the same person, run and day limits. Catching up
+can take many nights.
+
+The list shows exact quotes, including requests such as “please call me Vee”.
+The model marks sensitive topics such as health or money. Review its labels
+with `--include-sensitive`. Deleting a message locally or at its source removes
+it from the list. To stop new calls, run `msgvault person provider revoke --observations`.
+Revoking sweep consent also revokes this grant.
+
 ## Understand and correct automatic facts
 
 Sweeps pick fields from the archive's current attribute definitions, including

@@ -1303,6 +1303,11 @@ type AppendPersonNoteQuery struct {
 	DryRun *bool `json:"dry_run,omitempty"`
 }
 
+type ListPersonObservationsQuery struct {
+	// IncludeSensitive Include sensitive statements
+	IncludeSensitive *bool `json:"include_sensitive,omitempty"`
+}
+
 type ListPersonRelationshipsQuery struct {
 	IncludeEnded *bool `json:"include_ended,omitempty"`
 }

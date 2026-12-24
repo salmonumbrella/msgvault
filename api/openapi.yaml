@@ -15574,6 +15574,38 @@ components:
         - nodes
         - edges
       type: object
+    PersonObservation:
+      additionalProperties: true
+      properties:
+        instruction:
+          type: boolean
+        message_id:
+          format: int64
+          type: integer
+        quote:
+          type: string
+        said_at:
+          format: date-time
+          type: string
+        sensitive:
+          type: boolean
+      required:
+        - message_id
+        - said_at
+        - quote
+        - instruction
+        - sensitive
+      type: object
+    PersonObservationsResponse:
+      additionalProperties: true
+      properties:
+        observations:
+          items:
+            $ref: "#/components/schemas/PersonObservation"
+          type: array
+      required:
+        - observations
+      type: object
     PersonProfile:
       additionalProperties: true
       properties:
@@ -34448,6 +34480,58 @@ paths:
       security:
         - apiKey: []
       summary: Append to a person's notes
+      tags:
+        - API
+  /api/v1/people/{id}/observations:
+    get:
+      operationId: listPersonObservations
+      parameters:
+        - description: Durable person ID
+          in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - description: Include sensitive statements
+          in: query
+          name: include_sensitive
+          schema:
+            type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonObservationsResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: List a person's own statements, newest first
       tags:
         - API
   /api/v1/people/{id}/profile:
