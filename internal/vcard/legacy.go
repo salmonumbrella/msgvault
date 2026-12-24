@@ -64,7 +64,7 @@ func ParseFileWithOptions(path string, options ParseFileOptions) ([]Contact, err
 		contact, broken := projectContact(card, normalize)
 		if locations[i].broken || broken {
 			if options.Skipped != nil {
-				*options.Skipped = append(*options.Skipped, SkippedCard{Line: locations[i].line, Name: contact.FullName})
+				*options.Skipped = append(*options.Skipped, SkippedCard{Line: locations[i].line, Contact: contact})
 			}
 			continue
 		}
@@ -75,10 +75,10 @@ func ParseFileWithOptions(path string, options ParseFileOptions) ([]Contact, err
 	return contacts, nil
 }
 
-// SkippedCard identifies a malformed contact by its BEGIN line and readable name.
+// SkippedCard retains the BEGIN line and readable fields of a malformed card.
 type SkippedCard struct {
 	Line int
-	Name string
+	Contact
 }
 
 type cardLocation struct {
@@ -104,8 +104,26 @@ func decodeContactFile(r io.Reader) (Document, []cardLocation, error) {
 		d.document.Cards = append(d.document.Cards, *d.current)
 		d.current = nil
 	}
+	agentDepth := 0
 	err = readLogicalLines(r, opts, func(line sourceLine) error {
-		if d.current != nil && strings.EqualFold(line.text, "BEGIN:VCARD") {
+		begin := strings.EqualFold(line.text, "BEGIN:VCARD")
+		if agentDepth > 0 {
+			if begin {
+				agentDepth++
+			} else if strings.EqualFold(line.text, "END:VCARD") {
+				agentDepth--
+			}
+			return nil
+		}
+		if d.current != nil && begin {
+			// An inline vCard 2.1 AGENT belongs to the outer card. Skip its
+			// properties so they cannot supply the outer contact's identity.
+			props := d.current.Properties
+			if len(props) > 0 && props[len(props)-1].Name == "AGENT" && props[len(props)-1].RawValue == "" {
+				locations[len(locations)-1].broken = true
+				agentDepth = 1
+				return nil
+			}
 			discardUnclosed()
 		}
 		if d.current == nil {

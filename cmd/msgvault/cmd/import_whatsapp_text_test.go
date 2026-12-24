@@ -219,19 +219,24 @@ func TestImportWhatsAppNoBuildCacheSkipsCacheRefresh(t *testing.T) {
 		cfg.Data.DataDir = home
 		fixture := createWhatsAppIdentityFixture(t, false, false)
 
+		contacts := filepath.Join(home, "contacts.vcf")
+		require.NoError(t, os.WriteFile(contacts, []byte("BEGIN:VCARD\nFN:Old Contact\nBROKEN\nEND:VCARD\n"), 0o600))
 		command := &cobra.Command{Use: "test"}
 		command.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
 		command.AddCommand(newImportWhatsAppCmd())
 		var out bytes.Buffer
 		command.SetOut(&out)
-		command.SetErr(&out)
+		var warnings bytes.Buffer
+		command.SetErr(&warnings)
 		command.SetArgs([]string{
 			"import-whatsapp", fixture,
 			"--phone", whatsappIdentityTestPhone,
 			"--no-build-cache",
+			"--contacts", contacts,
 		})
 		require.NoError(t, command.Execute())
 
+		assert.Contains(t, warnings.String(), "Warning: malformed contacts skipped: 1\n  line 1 (\"Old Contact\")")
 		readiness, err := query.InspectCacheReadiness(cfg.AnalyticsDir())
 		require.NoError(t, err)
 		assert.Equal(t, query.CacheAbsent, readiness, "--no-build-cache must skip creating the analytics cache")

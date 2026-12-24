@@ -478,7 +478,7 @@ func TestParseFile_StructuredNameFallback(t *testing.T) {
 func TestParseFileSkipsMalformedContacts(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "contacts.vcf")
 	const cards = "BEGIN:VCARD\r\nFN:First\r\nEND:VCARD\r\n" +
-		"BEGIN:VCARD\r\nNOTE:first line\r\nsecond line\r\nBROKEN\r\nFN:Old Contact\r\nEND:VCARD\r\n" +
+		"BEGIN:VCARD\r\nNOTE:first line\r\nsecond line\r\nFN:Old Contact\r\nEND:VCARD\r\n" +
 		"BEGIN:VCARD\r\nTEL;CHARSET=unknown:+12025550101\r\nFN:Later Name\r\nEND:VCARD\r\n" +
 		"BEGIN:VCARD\r\nFN;CHARSET=unknown:Unreadable\r\nEND:VCARD\r\n" +
 		"BEGIN:VCARD\r\nFN:Bad Email\r\nEMAIL;CHARSET=unknown:a@example.test\r\nEND:VCARD\r\n" +
@@ -496,14 +496,27 @@ func TestParseFileSkipsMalformedContacts(t *testing.T) {
 	assert.Equal(t, contacts, withoutReport)
 
 	assert.Equal(t, []SkippedCard{
-		{Line: 4, Name: "Old Contact"},
-		{Line: 10, Name: "Later Name"},
-		{Line: 14},
-		{Line: 17, Name: "Bad Email"},
-		{Line: 21, Name: "Unclosed"},
-		{Line: 23},
-		{Line: 26},
+		{Line: 4, Contact: Contact{FullName: "Old Contact"}},
+		{Line: 9, Contact: Contact{FullName: "Later Name"}},
+		{Line: 13},
+		{Line: 16, Contact: Contact{FullName: "Bad Email"}},
+		{Line: 20, Contact: Contact{FullName: "Unclosed"}},
+		{Line: 22},
+		{Line: 25},
 	}, skipped)
+}
+
+func TestParseFileSkipsInlineAgent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "contacts.vcf")
+	const cards = "BEGIN:VCARD\nFN:First\nEND:VCARD\n" +
+		"BEGIN:VCARD\nVERSION:2.1\nFN:Outer\nAGENT:\nBEGIN:VCARD\nFN:Agent\nEND:VCARD\nNOTE:after agent\nEND:VCARD\n" +
+		"BEGIN:VCARD\nFN:Last\nEND:VCARD\n"
+	require.NoError(t, os.WriteFile(path, []byte(cards), 0o600))
+	var skipped []SkippedCard
+	contacts, err := ParseFileWithOptions(path, ParseFileOptions{Skipped: &skipped})
+	require.NoError(t, err)
+	assert.Equal(t, []Contact{{FullName: "First"}, {FullName: "Last"}}, contacts)
+	assert.Equal(t, []SkippedCard{{Line: 4, Contact: Contact{FullName: "Outer"}}}, skipped)
 }
 
 func TestParseFileSkipKeepsFileErrors(t *testing.T) {

@@ -432,8 +432,8 @@ func reportSkippedContacts(w io.Writer, skipped []vcard.SkippedCard) {
 	_, _ = fmt.Fprintf(w, "Warning: malformed contacts skipped: %d\n", len(skipped))
 	for _, card := range skipped {
 		_, _ = fmt.Fprintf(w, "  line %d", card.Line)
-		if card.Name != "" {
-			_, _ = fmt.Fprintf(w, " (%q)", card.Name)
+		if card.FullName != "" {
+			_, _ = fmt.Fprintf(w, " (%q)", card.FullName)
 		}
 		_, _ = fmt.Fprintln(w)
 	}
