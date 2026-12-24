@@ -1925,7 +1925,8 @@ func TestCountCardDAVNationalPhones(t *testing.T) {
 	card := remoteResource(book.CanonicalURL+"alex.vcf", "alex", "Alex Example", "alex@example.test", "one")
 	card.Phones = []string{"020 7946 0018", "0412 345 678", "+1 202 555 0123"}
 	card.RemoteBody = bytes.Replace(card.RemoteBody, []byte("END:VCARD"), []byte(
-		"TEL:020 7946 0018\r\nTEL;VALUE=uri:tel:0412-345-678;ext=5\r\nTEL:+1 202 555 0123\r\nEND:VCARD"), 1)
+		"TEL:020 7946 0018\r\nTEL;VALUE=uri:tel:0412-345-678;ext=5\r\nTEL:+1 202 555 0123\r\n"+
+			"TEL:0150\r\nTEL:*#06#\r\nEND:VCARD"), 1)
 	applyParticipantBindingCards(t, st, account, book, card)
 	mapping, err := st.GetCardDAVResourceContext(ctx, book.ID, card.Href)
 	require.NoError(t, err)
@@ -1934,8 +1935,17 @@ func TestCountCardDAVNationalPhones(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, count)
 
-	// A remote deletion can leave the old card in place until a conflict is resolved.
+	// The remote edit fixes one number while the resource still holds the old card.
 	capture := conflictCapture(mapping)
+	capture.RemoteBody = bytes.Replace(card.RemoteBody, []byte("020 7946 0018"), []byte("+44 20 7946 0018"), 1)
+	conflict, err := st.RecordCardDAVConflictContext(ctx, capture)
+	require.NoError(t, err)
+	count, err = st.CountCardDAVNationalPhonesContext(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
+
+	// A remote deletion can leave the old card in place until a conflict is resolved.
+	capture.ExpectedMappingRevision = conflict.MappingRevision
 	capture.RemoteTombstone, capture.RemoteBody, capture.RemoteETag = true, nil, ""
 	_, err = st.RecordCardDAVConflictContext(ctx, capture)
 	require.NoError(t, err)

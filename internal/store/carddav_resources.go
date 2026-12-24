@@ -2554,13 +2554,11 @@ func (s *Store) GetCardDAVResourceForPersonContext(
 // CountCardDAVNationalPhonesContext reads the cards because matching an existing
 // person does not necessarily import the card's phone numbers into their profile.
 func (s *Store) CountCardDAVNationalPhonesContext(ctx context.Context) (int, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT r.remote_body FROM carddav_resources r
+	rows, err := s.db.QueryContext(ctx, `SELECT COALESCE(c.remote_body, r.remote_body) FROM carddav_resources r
 		JOIN carddav_address_books b ON b.id = r.address_book_id
-		WHERE b.is_subscribed = TRUE AND NOT EXISTS (
-			SELECT 1 FROM carddav_conflicts c
-			WHERE c.address_book_id = r.address_book_id AND c.href = r.href
-			AND c.status = 'unresolved' AND c.remote_tombstone = TRUE
-		)`)
+		LEFT JOIN carddav_conflicts c ON c.address_book_id = r.address_book_id
+			AND c.href = r.href AND c.status = 'unresolved'
+		WHERE b.is_subscribed = TRUE AND COALESCE(c.remote_tombstone, FALSE) = FALSE`)
 	if err != nil {
 		return 0, fmt.Errorf("list CardDAV cards for phone count: %w", err)
 	}
@@ -2585,7 +2583,8 @@ func (s *Store) CountCardDAVNationalPhonesContext(ctx context.Context) (int, err
 				continue
 			}
 			value, _, err := vcard.ContactPointValue(envelope.RenderMetadata.StoredVersion, property)
-			if err == nil && textimport.HasTrunkZero(vcard.TelephoneNumber(value)) {
+			phone := vcard.TelephoneNumber(value)
+			if _, normErr := textimport.NormalizePhone(phone); err == nil && normErr == nil && textimport.HasTrunkZero(phone) {
 				count++
 			}
 		}
