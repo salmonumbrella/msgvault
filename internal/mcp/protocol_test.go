@@ -276,7 +276,7 @@ func TestMCPPostHandlerErrorIsolationModernStdio(t *testing.T) {
 	task6AssertPostHandlerFailureIsPrivate(t, response, raw, logs.String(), sentinel)
 }
 
-func task5AssertRawJSONParity(t *testing.T, result map[string]any) {
+func task5AssertRawJSONParity(t *testing.T, result map[string]any) string {
 	t.Helper()
 	assert.NotEqual(t, true, result["isError"], "result: %#v", result)
 	structured, ok := result["structuredContent"]
@@ -293,6 +293,7 @@ func task5AssertRawJSONParity(t *testing.T, result map[string]any) {
 	var textJSON any
 	require.NoError(t, json.Unmarshal([]byte(text), &textJSON))
 	assert.Equal(t, textJSON, structured)
+	return text
 }
 
 func TestRawStdioModern(t *testing.T) {

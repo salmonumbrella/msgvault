@@ -9,10 +9,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"unicode"
 
-	"golang.org/x/text/cases"
-	"golang.org/x/text/unicode/norm"
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 const (
@@ -543,20 +541,11 @@ func (s *Store) deleteDirectoryProjectionPersonTx(ctx context.Context, tx *logge
 }
 
 func normalizeDirectoryText(value string) string {
-	return strings.Join(strings.Fields(foldDirectoryText(value)), " ")
+	return strings.Join(strings.Fields(textutil.Fold(value)), " ")
 }
 
 func directoryTokens(value string) []string {
-	value = foldDirectoryText(value)
-	return strings.FieldsFunc(value, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsNumber(r)
-	})
-}
-
-// foldDirectoryText builds its Caser per call: x/text documents a Caser as
-// possibly stateful, so one shared value must not be used across goroutines.
-func foldDirectoryText(value string) string {
-	return cases.Fold().String(norm.NFC.String(value))
+	return textutil.FoldedWords(value)
 }
 
 func directoryKey(value string) string {

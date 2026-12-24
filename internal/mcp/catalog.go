@@ -299,6 +299,7 @@ func operationDefinitions(capabilities catalogCapabilities) []toolDefinition {
 		getMeetingMetricsDefinition(nil),
 		getPersonNotesDefinition(nil),
 		getPersonProfileDefinition(nil),
+		recallPersonFactsDefinition(),
 		getPersonRelationshipDefinition(nil),
 		getPersonAgendaDefinition(),
 		getPersonCardDefinition(),
