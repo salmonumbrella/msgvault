@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -471,12 +472,12 @@ func TestStageDeletionStagesDeletableSubsetOfMixedSelection(t *testing.T) {
 	engine, _ := newExploreDuckDBFixtureWithMessages(t, mixedDeletabilityFixtureMessages, 3)
 	st := &deletionMockStore{}
 	st.messages = []APIMessage{
-		{ID: 1, Subject: "Receipt", FromEmail: "shop@example.com", SizeEstimate: 100, SentAt: time.Date(2026, 7, 18, 1, 0, 0, 0, time.FixedZone("UTC+2", 7200))},
+		{ID: 1, Subject: "Receipt\xff", FromEmail: "shop\xff@example.com", SizeEstimate: 100, SentAt: time.Date(2026, 7, 18, 1, 0, 0, 0, time.FixedZone("UTC+2", 7200))},
 		{ID: 2, Subject: "Skipped", FromEmail: "calendar@example.com", SizeEstimate: 200},
-		{ID: 3, FromEmail: "shop@example.com", SizeEstimate: 300, SentAt: time.Date(2026, 7, 18, 9, 0, 0, 0, time.UTC)},
+		{ID: 3, Subject: "Receipt\xfe", FromEmail: "shop\xfe@example.com", SizeEstimate: 300, SentAt: time.Date(2026, 7, 18, 9, 0, 0, 0, time.UTC)},
 	}
-	want := &deletion.Summary{MessageCount: 2, TotalSizeBytes: 400, SampleSubjects: []string{"Receipt"}, Accounts: []string{"archive-a@example.com"},
-		DateRange: [2]string{"2026-07-17", "2026-07-18"}, TopSenders: []deletion.SenderCount{{Sender: "shop@example.com", Count: 2}}}
+	want := &deletion.Summary{MessageCount: 2, TotalSizeBytes: 400, SampleSubjects: []string{"Receipt\ufffd"}, Accounts: []string{"archive-a@example.com"},
+		DateRange: [2]string{"2026-07-17", "2026-07-18"}, TopSenders: []deletion.SenderCount{{Sender: "shop\ufffd@example.com", Count: 2}}}
 	srv := newDeletionTestServer(t, st, engine)
 
 	explore := postExploreJSON(t, srv, "/api/v1/explore", `{"filters":[{"dimension":"source","values":["1"]}]}`)
@@ -523,6 +524,7 @@ func TestStageDeletionStagesDeletableSubsetOfMixedSelection(t *testing.T) {
 	requirements.Len(st.saved, 1)
 	assertions.Equal(want, staged.Summary)
 	assertions.Equal(want, st.saved[0].Summary)
+	requirements.NoError(st.saved[0].Save(filepath.Join(t.TempDir(), "manifest.json")))
 	assertions.ElementsMatch([]string{"m1", "m3"}, st.saved[0].GmailIDs)
 }
 

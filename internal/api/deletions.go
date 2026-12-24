@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/msgvault/internal/deletion"
 	"go.kenn.io/msgvault/internal/query"
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 // stageDeletionSampleSize caps the dry-run Gmail-ID preview.
@@ -333,11 +334,12 @@ func (s *Server) deletionSummary(ctx context.Context, targets []query.DeletionTa
 		}
 		for _, msg := range messages {
 			summary.TotalSizeBytes += msg.SizeEstimate
-			if len(summary.SampleSubjects) < 3 && msg.Subject != "" && !slices.Contains(summary.SampleSubjects, msg.Subject) {
-				summary.SampleSubjects = append(summary.SampleSubjects, msg.Subject)
+			subject := textutil.SanitizeUTF8(msg.Subject)
+			if len(summary.SampleSubjects) < 3 && subject != "" && !slices.Contains(summary.SampleSubjects, subject) {
+				summary.SampleSubjects = append(summary.SampleSubjects, subject)
 			}
-			if msg.FromEmail != "" {
-				counts[msg.FromEmail]++
+			if sender := textutil.SanitizeUTF8(msg.FromEmail); sender != "" {
+				counts[sender]++
 			}
 			if msg.SentAt.IsZero() {
 				continue

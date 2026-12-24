@@ -143,8 +143,15 @@ func TestStoreAPI_MultipleFromRows_NoDuplication(t *testing.T) {
 	})
 
 	t.Run("GetMessagesSummariesByIDs returns each id exactly once", func(t *testing.T) {
+		_, err := st.DB().ExecContext(t.Context(), st.Rebind("UPDATE messages SET size_estimate = NULL WHERE id = ?"), dupID)
+		require.NoError(err)
 		msgs, err := st.GetMessagesSummariesByIDs(ids)
 		require.NoError(err, "GetMessagesSummariesByIDs")
+		for _, msg := range msgs {
+			if msg.ID == dupID {
+				assert.Zero(t, msg.SizeEstimate)
+			}
+		}
 		assert.Len(t, msgs, n, "summaries must hold every distinct id once")
 		assert.Equal(t, 1, countOccurrences(msgs, dupID),
 			"multi-from message must appear exactly once in summaries")

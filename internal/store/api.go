@@ -533,7 +533,7 @@ func (s *Store) messageSummariesByIDs(ctx context.Context, ids []int64, visibili
 			COALESCE(m.snippet, '') as snippet,
 			m.has_attachments,
 			m.hidden_text_present,
-			m.size_estimate
+			COALESCE(m.size_estimate, 0)
 		FROM messages m
 		LEFT JOIN message_recipients mr ON mr.id = (
 			SELECT mr2.id FROM message_recipients mr2
