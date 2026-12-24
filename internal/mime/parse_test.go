@@ -1059,3 +1059,34 @@ func TestParseReturnedMessageWithoutDisposition(t *testing.T) {
 	assert.Empty(t, file.Disposition)
 	assert.False(t, file.IsInline)
 }
+
+func TestParseSubjectQWords(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"=?iso-8859-1?Q?Die_Fr\xf6sche?=", "Die Frösche"},
+		{"=?iso-8859-1?Q?Die Fr\xf6sche?=", "Die Frösche"},
+		{"=?iso-8859-1?Q?Fr\xf6sche??=", "Frösche?"},
+		{"=?iso-8859-1?Q?Fr\xf6sche_=3D=3F?=", "Frösche =?"},
+		{"=?iso-8859-1?Q?A??\xf6?=", "A??ö"},
+		{"Re: =?UTF-8?q?Grü=C3=9Fe?=\r\n =?iso-8859-1?Q?_Fr=F6sche?=", "Re: Grüße Frösche"},
+		{"=?iso-8859-1?Q?Die_Fr=F6sche?=", "Die Frösche"},
+		{"Frösche =?UTF-8?B?4pyT?=", "Frösche ✓"},
+		{"=?UTF-8?Q?ü=XX?= =?UTF-8?Q?ok?=", "=?UTF-8?Q?ü=XX?= ok"},
+		{"=?iso-8859-1?Q?a?= =?broken?xx?= =?UTF-8?Q?Grüße?=", "a =?broken?xx?= =?UTF-8?Q?Grüße?="},
+		{"=?windows-1252?Q?Price_\x80?=", "Price €"},
+		{"=?cp850?Q?Fr\x94sche?=", "Frösche"},
+		{"=?us-ascii?Q?Fr\xf6sche?=", "=?us-ascii?Q?Fr\xf6sche?="},
+		{"=?utf-8?Q?Fr\xf6sche?=", "=?utf-8?Q?Fr\xf6sche?="},
+		{"=?unknown?Q?Grüße?= =?iso-8859-1?Q?Fr\xf6sche?=", "=?unknown?Q?Grüße?= =?iso-8859-1?Q?Fr\xf6sche?="},
+	} {
+		msg := mustParse(t, []byte("Subject: "+tc.raw+"\r\n\r\nBody"))
+		assert.Equal(t, tc.want, msg.Subject, "%q", tc.raw)
+	}
+}
+
+func TestParseWithRecoverySubjectQWord(t *testing.T) {
+	raw := []byte("Subject: =?windows-1252?Q?Price_\x80?=\r\nContent-Type: multipart mixed; boundary=outer\r\n\r\n--outer--\r\n")
+	msg, err := ParseWithRecovery(raw, "fallback")
+	require.ErrorContains(t, err, "expected slash after first token")
+	require.NotNil(t, msg)
+	assert.Equal(t, "Price €", msg.Subject)
+}
