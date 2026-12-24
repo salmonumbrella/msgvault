@@ -39,9 +39,27 @@ msgvault stage-delete 'from:newsletter@example.com before:2024-01-01' --dry-run
 msgvault stage-delete 'from:newsletter@example.com after:2024-01-01' --dry-run
 ```
 
-If the search contains `|` (OR), add the date on both sides of every `|`, as in
-`from:a@example.com before:2024-01-01 | from:b@example.com before:2024-01-01`.
+If the search contains `|` (OR), add the date on every side of each `|`.
 Messages with no date match neither part.
+
+If a side already has a date filter, adding another can replace it and stage
+messages your original search left out. Before you run each part, check every
+side:
+
+- If it has two `before:` or `older_than:` filters, keep only the earlier date.
+- If it has two `after:` or `newer_than:` filters, keep only the later date.
+- Leave filters that start with `-`, such as `-before:`, unchanged.
+
+For example, to split `from:a@example.com before:2023-01-01 | from:b@example.com`
+at 2024-01-01, keep the earlier `before:2023-01-01` in both parts:
+
+```bash
+msgvault stage-delete 'from:a@example.com before:2023-01-01 | from:b@example.com before:2024-01-01' --dry-run
+msgvault stage-delete 'from:a@example.com before:2023-01-01 after:2024-01-01 | from:b@example.com after:2024-01-01' --dry-run
+```
+
+In the second part, the first side matches nothing because its messages are all
+in the first part.
 
 CLI query staging uses the same search language as `msgvault search` and matches active messages only. If a query hits items that this staging path cannot delete, such as chats, meetings, or mail from IMAP or file imports, msgvault reports and skips them. The remaining targets must belong to one source. When several accounts match, narrow the query with `--source-id`:
 
