@@ -171,27 +171,27 @@ func Import(ctx context.Context, st *store.Store, c *Client, opts Options, log *
 		freshRound := false
 		switch {
 		case link == "":
-			link, seen = DeltaStartURL(f.ID), map[string]bool{}
+			link, seen = c.DeltaStartURL(f.ID), map[string]bool{}
 		case strings.HasPrefix(link, walkPrefix):
-			link, seen = DeltaStartURL(f.ID), map[string]bool{}
+			link, seen = c.DeltaStartURL(f.ID), map[string]bool{}
 		case strings.HasPrefix(link, categoryDeltaPrefix):
 			link = strings.TrimPrefix(link, categoryDeltaPrefix)
 		default:
 			oldCursor = strings.TrimPrefix(link, "categories-v1:")
-			link, seen = DeltaStartURL(f.ID), map[string]bool{}
+			link, seen = c.DeltaStartURL(f.ID), map[string]bool{}
 		}
 		for {
 			page, perr := c.DeltaPage(ctx, link)
-			if errors.Is(perr, msgraph.ErrGone) && replacementCursor != "" {
-				// The old cursor expired, but the replacement walk is complete.
+			stale := errors.Is(perr, msgraph.ErrGone) || errors.Is(perr, msgraph.ErrNotFound)
+			if stale && replacementCursor != "" {
+				// The old cursor is unusable, but the replacement walk is complete.
 				link, replacementCursor = replacementCursor, ""
 				continue
 			}
-			if errors.Is(perr, msgraph.ErrGone) && !restarted {
-				// The token expired. Walk the folder again; messages already
-				// in the vault are not downloaded again.
-				log.Info("delta token expired, walking folder again", "folder", f.Path)
-				link, seen, restarted = DeltaStartURL(f.ID), map[string]bool{}, true
+			if stale && !restarted {
+				// A cursor can expire or point to a previous mailbox root.
+				log.Info("delta cursor unavailable, walking folder again", "folder", f.Path)
+				link, seen, restarted = c.DeltaStartURL(f.ID), map[string]bool{}, true
 				continue
 			}
 			if perr != nil {

@@ -20,7 +20,7 @@ type categorySnapshot struct {
 
 func (c *Client) readCategories(ctx context.Context, id string) (categorySnapshot, error) {
 	var snapshot categorySnapshot
-	err := c.GetJSON(ctx, "/me/messages/"+url.PathEscape(id)+"?$select=id,categories", &snapshot)
+	err := c.GetJSON(ctx, c.root+"/messages/"+url.PathEscape(id)+"?$select=id,categories", &snapshot)
 	if err != nil {
 		return snapshot, err
 	}
@@ -84,7 +84,7 @@ func (c *Client) MessageTags(ctx context.Context, id string, input *emailtags.Me
 		body := struct {
 			Categories []string `json:"categories"`
 		}{Categories: emailtags.Project(result.Tags, change, true)}
-		response, err := c.SendNoRetry(ctx, http.MethodPatch, "/me/messages/"+url.PathEscape(id), body, snapshot.ETag)
+		response, err := c.SendNoRetry(ctx, http.MethodPatch, c.root+"/messages/"+url.PathEscape(id), body, snapshot.ETag)
 		if err != nil {
 			if _, throttled := errors.AsType[*msgraph.ThrottledError](err); throttled {
 				return result, emailtags.Failure("provider_write_failed", "Microsoft rejected the category update due to throttling; retry after the limit clears", result, err)

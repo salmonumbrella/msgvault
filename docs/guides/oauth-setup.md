@@ -795,7 +795,7 @@ account with type `msmail`. Each mail folder becomes a label. The first sync
 downloads every folder, and later syncs fetch only changes, including folder
 moves and deletes. The daemon schedules the account like any other.
 
-To delete messages at the source with `delete-staged`, also add the delegated
+For personal mail, to delete messages with `delete-staged`, also add the delegated
 permission `Mail.ReadWrite`. Sync does not use this permission; the first
 `delete-staged` run for the account prompts you to upgrade the token. See
 [Deleting Email](/docs/usage/deletion/).
@@ -806,6 +806,27 @@ To sync Microsoft contacts, also add the delegated permission
 A Graph account is stored as a separate account. If you also sync the same
 mailbox over IMAP, your vault holds two copies. Run `msgvault dedup --collection`
 to hide the extra copies, and pass `--undo` to reverse it.
+
+#### Shared Microsoft 365 mailboxes
+
+Add `Mail.Read.Shared` alongside `Mail.Read`, then sign in as the delegate, Alex.
+
+```bash
+msgvault add-o365 team@example.com --graph --sign-in alex@example.com
+msgvault sync team@example.com
+```
+
+New shared mailboxes start with automatic identity confirmation turned off.
+To count `team@example.com` as a “me” identity, add `--no-default-identity=false`
+at setup or when reauthorizing. Later syncs and reauthorization keep your choice.
+For your own mailbox, omit `--sign-in`.
+
+Before saving a read-only grant, msgvault verifies Alex and reads the first Inbox delta page.
+
+Reauthorize with `msgvault add-o365 team@example.com --graph`. This reuses
+the app, delegate and saved tenant, which overrides `--tenant`. Repeat the setup
+command with `--sign-in` to recreate a lost or unreadable grant. If the original
+OAuth app configuration is missing, restore it first.
 
 ### Microsoft Graph Calendars
 

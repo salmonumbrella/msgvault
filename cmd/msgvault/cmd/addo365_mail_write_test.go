@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
@@ -145,8 +146,8 @@ func TestAddO365IgnoresMergedSourceBeforeConsent(t *testing.T) {
 func TestAddO365ConsentUsesStoredAndExplicitApp(t *testing.T) {
 	for _, graph := range []bool{false, true} {
 		t.Run(fmt.Sprintf("graph=%t", graph), func(t *testing.T) {
-			oldGraph, oldHeadless, oldApp := o365Graph, o365Headless, o365OAuthApp
-			t.Cleanup(func() { o365Graph, o365Headless, o365OAuthApp = oldGraph, oldHeadless, oldApp })
+			oldGraph, oldHeadless, oldApp, oldSignIn := o365Graph, o365Headless, o365OAuthApp, o365SignIn
+			t.Cleanup(func() { o365Graph, o365Headless, o365OAuthApp, o365SignIn = oldGraph, oldHeadless, oldApp, oldSignIn })
 			dir := t.TempDir()
 			cfg := lifecycleTestConfig(dir)
 			cfg.Microsoft.Apps = map[string]config.MicrosoftApp{"orgb": {ClientID: "client-b"}, "other": {ClientID: "client-c"}}
@@ -165,8 +166,17 @@ func TestAddO365ConsentUsesStoredAndExplicitApp(t *testing.T) {
 			requestErr := errors.New("consent failed")
 			ctx := withStoreResolverConfig(t, cfg)
 			expectedClient := "client-b"
+			sharedTenant := ""
+			requests := 0
 			ctx = context.WithValue(ctx, oauth2.HTTPClient, &http.Client{Transport: testTransport(func(req *http.Request) (*http.Response, error) {
-				require.NoError(t, req.ParseForm())
+				requests++
+				if err := req.ParseForm(); err != nil {
+					return nil, err
+				}
+				if sharedTenant != "" {
+					assert.Equal(t, "/"+sharedTenant+"/oauth2/v2.0/devicecode", req.URL.Path)
+					assert.Contains(t, req.Form.Get("scope"), "Mail.Read.Shared")
+				}
 				assert.Equal(t, expectedClient, req.Form.Get("client_id"))
 				return nil, requestErr
 			})})
@@ -184,9 +194,82 @@ func TestAddO365ConsentUsesStoredAndExplicitApp(t *testing.T) {
 			require.NoError(t, cmd.Flags().Set("oauth-app", "other"))
 			_, err = preflightAddO365Authorize(cmd, "USER@example.com")
 			require.ErrorIs(t, err, requestErr)
+			if graph {
+				requests = 0
+				tokenPath := func(app string) string {
+					_, dir, err := microsoftMailApp(cfg, app)
+					require.NoError(t, err)
+					require.NoError(t, os.MkdirAll(dir, 0700))
+					return microsoft.NewGraphMailManager("", "", "", dir, nil).TokenPath(identifier)
+				}
+				storedPath, replacementPath := tokenPath("orgb"), tokenPath("other")
+				for _, blank := range []string{"", "  "} {
+					cmd := newAddO365LocalCmd()
+					cmd.SetContext(ctx)
+					require.NoError(t, cmd.Flags().Parse([]string{"--graph", "--headless", "--oauth-app=other", "--sign-in=alex@example.test"}))
+					_, err = preflightAddO365Authorize(cmd, blank)
+					require.ErrorContains(t, err, "mailbox address cannot be blank")
+					require.ErrorContains(t, runAddO365Local(cmd, []string{blank}), "mailbox address cannot be blank")
+				}
+				assert.Zero(t, requests)
+				shared := sharedGraphGrant(t)
+				for _, tc := range []struct{ grant, flag, want string }{
+					{"", "--sign-in=alex@example.test", ""},
+					{`{"access_token":"personal"}`, "--sign-in=alex@example.test", "conflicts"},
+					{shared, "--sign-in=pat@example.test", "conflicts"},
+					{shared, "--sign-in= ", "cannot be blank"},
+					{shared, "--mail-write", "read-only"},
+					{shared, "", ""},
+				} {
+					sharedTenant = "common"
+					if tc.grant != "" {
+						sharedTenant = "org"
+						require.NoError(t, os.WriteFile(storedPath, []byte(tc.grant), 0600))
+					}
+					cmd := newAddO365LocalCmd()
+					cmd.SetContext(ctx)
+					flags := []string{"--graph", "--headless", "--oauth-app=other"}
+					if tc.flag != "" {
+						flags = append(flags, tc.flag)
+					}
+					require.NoError(t, cmd.Flags().Parse(flags))
+					require.NoError(t, cmd.ValidateFlagGroups())
+					_, err = preflightAddO365Authorize(cmd, identifier)
+					localErr := runAddO365Local(cmd, []string{identifier})
+					if tc.want == "" {
+						require.ErrorIs(t, err, requestErr)
+						require.ErrorIs(t, localErr, requestErr)
+					} else {
+						require.ErrorContains(t, err, tc.want)
+						require.ErrorContains(t, localErr, tc.want)
+					}
+					if tc.grant != "" {
+						data, err := os.ReadFile(storedPath)
+						require.NoError(t, err)
+						assert.Equal(t, tc.grant, string(data))
+					}
+					assert.NoFileExists(t, replacementPath)
+				}
+				assert.Equal(t, 4, requests)
+				sharedTenant = ""
+				require.NoError(t, os.Remove(storedPath))
+				delete(cfg.Microsoft.Apps, "orgb")
+				cmd = newAddO365LocalCmd()
+				cmd.SetContext(ctx)
+				require.NoError(t, cmd.Flags().Parse([]string{"--graph", "--headless", "--oauth-app=other"}))
+				_, err = preflightAddO365Authorize(cmd, "USER@example.com")
+				require.ErrorIs(t, err, requestErr)
+				require.ErrorIs(t, runAddO365Local(cmd, []string{"USER@example.com"}), requestErr)
+
+				require.NoError(t, cmd.Flags().Set("sign-in", "alex@example.test"))
+				_, err = preflightAddO365Authorize(cmd, "USER@example.com")
+				require.ErrorContains(t, err, "restore the original OAuth app")
+				require.ErrorContains(t, runAddO365Local(cmd, []string{"USER@example.com"}), "restore the original OAuth app")
+			}
 		})
 	}
 }
+
 func TestAddO365PreflightUndeterminedIMAPBinding(t *testing.T) {
 	previousGraph, previousHeadless, previousTenant, previousApp := o365Graph, o365Headless, o365TenantID, o365OAuthApp
 	t.Cleanup(func() {
@@ -377,4 +460,11 @@ func TestAddO365ReauthorizesSelectedSource(t *testing.T) {
 			assert.Equal(t, "new", sourceOAuthApp(second))
 		})
 	}
+}
+
+func sharedGraphGrant(t *testing.T) string {
+	t.Helper()
+	scopes, err := json.Marshal(append(microsoft.GraphMailScopes(), "https://graph.microsoft.com/Mail.Read.Shared"))
+	require.NoError(t, err)
+	return fmt.Sprintf(`{"scopes":["msmail-shared-v1"],"shared_mail":{"delegate":"alex@example.test","tenant_id":"org","access_token":"old","scopes":%s}}`, scopes)
 }

@@ -1,7 +1,9 @@
 package microsoft
 
 import (
+	"bytes"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -426,6 +428,22 @@ func TestRefreshingAccessTokenPersistsToEachManagerFileAndNamesProduct(t *testin
 	graph := NewGraphManager("client", "common", "", t.TempDir(), slog.Default())
 	graph.authorityURL = srv.URL
 	expired := &oauth2.Token{AccessToken: "stale", RefreshToken: "r1", TokenType: "Bearer", Expiry: time.Now().Add(-time.Hour)}
+	t.Run("legacy personal Graph mail", func(t *testing.T) {
+		const email = "user@example.com"
+		mail := NewGraphMailManager("client", "common", "", t.TempDir(), nil)
+		mail.authorityURL = srv.URL
+		require.NoError(t, mail.saveToken(email, expired, nil, ""))
+		token, err := mail.TokenSource(t.Context(), email)
+		require.NoError(t, err)
+		_, err = token(t.Context())
+		require.NoError(t, err)
+		saved, err := mail.loadTokenFile(email)
+		require.NoError(t, err)
+		assert.Equal(t, GraphMailScopes(), saved.Scopes)
+		ok, err := mail.HasScopes(email)
+		require.NoError(t, err)
+		assert.True(t, ok)
+	})
 	managers := []struct {
 		product string
 		path    string
@@ -469,4 +487,175 @@ func TestRefreshingAccessTokenPersistsToEachManagerFileAndNamesProduct(t *testin
 			require.ErrorIs(err, context.DeadlineExceeded)
 		})
 	}
+}
+
+func TestGraphSharedMailAuthorization(t *testing.T) {
+	const mailbox = "team@example.test"
+	const signer = "alex@example.test"
+	ctx := t.Context()
+	mgr := NewGraphMailManager("client", "common", "", t.TempDir(), nil)
+	mgr.verifyIDTokenFn = testVerifyFn
+	actual := signer
+	mgr.browserFlowFn = func(_ context.Context, hint string, scopes []string) (*oauth2.Token, string, error) {
+		if hint == mailbox {
+			assert.ElementsMatch(t, GraphMailScopes(), scopes)
+		} else {
+			assert.Equal(t, signer, hint)
+			assert.ElementsMatch(t, append(GraphMailScopes(), scopeGraphMailShared), scopes)
+		}
+		id := makeIDToken(t, map[string]any{"email": actual, "tid": "org"})
+		tok := (&oauth2.Token{AccessToken: "candidate", RefreshToken: "refresh", Expiry: time.Now().Add(time.Hour)}).WithExtra(map[string]any{"id_token": id})
+		return tok, "", nil
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/org/oauth2/v2.0/token":
+			_, _ = w.Write([]byte(`{"access_token":"fresh","token_type":"Bearer","expires_in":3600}`))
+		case "/me":
+			_, _ = w.Write([]byte(`{"mail":"alex@example.test"}`))
+		case "/users/team@example.test/mailFolders/inbox/messages/delta":
+			assert.Equal(t, "Bearer candidate", r.Header.Get("Authorization"))
+			assert.Equal(t, "receivedDateTime,categories,isRead", r.URL.Query().Get("$select"))
+			_, _ = w.Write([]byte(`{"value":[],"@odata.nextLink":"opaque"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	mgr.graphURL = srv.URL
+	for _, blank := range []string{"", "   "} {
+		require.ErrorContains(t, mgr.AuthorizeMail(ctx, blank, signer, nil), "cannot be blank")
+		assert.NoFileExists(t, mgr.TokenPath(blank))
+	}
+	require.ErrorContains(t, mgr.Authorize(ctx, mailbox), "--sign-in")
+	assert.NoFileExists(t, mgr.TokenPath(mailbox))
+	t.Run("profile lookup failure", func(t *testing.T) {
+		failed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, "/me", r.URL.Path)
+			http.NotFound(w, r)
+		}))
+		t.Cleanup(failed.Close)
+		mgr.graphURL = failed.URL
+		require.ErrorContains(t, mgr.AuthorizeMail(ctx, mailbox, signer, nil), "could not confirm the signed-in mailbox")
+		assert.NoFileExists(t, mgr.TokenPath(mailbox))
+	})
+	own := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/me", r.URL.Path)
+		_, _ = w.Write([]byte(`{"mail":"team@example.test"}`))
+	}))
+	t.Cleanup(own.Close)
+	mgr.graphURL = own.URL
+	require.ErrorContains(t, mgr.AuthorizeMail(ctx, mailbox, signer, nil), "add-o365 "+mailbox+" --graph' without --sign-in")
+	assert.NoFileExists(t, mgr.TokenPath(mailbox))
+	mgr.graphURL = srv.URL
+	require.NoError(t, mgr.AuthorizeMail(ctx, mailbox, signer, &mgr.tokensDir))
+	require.NoError(t, os.WriteFile(mgr.TokenPath(mailbox), []byte("{"), 0600))
+	require.NoError(t, mgr.AuthorizeMail(ctx, mailbox, signer, nil))
+	original, err := os.ReadFile(mgr.TokenPath(mailbox))
+	require.NoError(t, err)
+	checkLegacy := func(raw []byte) {
+		t.Helper()
+		// Before shared mail, a missing scopes field meant a personal grant.
+		var old struct {
+			oauth2.Token
+
+			Scopes []string `json:"scopes"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &old))
+		assert.Empty(t, old.AccessToken)
+		assert.Empty(t, old.RefreshToken)
+		require.NotEmpty(t, old.Scopes)
+		assert.NotEmpty(t, missingGraphScopes(old.Scopes, GraphMailScopes()))
+	}
+	checkLegacy(original)
+	for _, tc := range []struct {
+		name, user, body string
+		status           int
+	}{
+		{"wrong signer", "pat@example.test", `{"mail":"team@example.test"}`, 200},
+		{"forbidden", signer, `{"error":{"code":"ErrorAccessDenied"}}`, 403},
+		{"no link", signer, `{"value":[]}`, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			actual = tc.user
+			failed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/me" && tc.user == signer {
+					_, _ = w.Write([]byte(`{"mail":"alex@example.test"}`))
+					return
+				}
+				if tc.user != signer {
+					assert.Equal(t, "/me", r.URL.Path)
+				} else {
+					assert.Equal(t, "/users/team@example.test/mailFolders/inbox/messages/delta", r.URL.Path)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			t.Cleanup(failed.Close)
+			mgr.graphURL = failed.URL
+			err := mgr.Authorize(ctx, mailbox)
+			require.ErrorContains(t, err, signer)
+			require.ErrorContains(t, err, mailbox)
+			if tc.user != signer {
+				require.ErrorContains(t, err, "rerun the original command and sign in as "+signer)
+			}
+			saved, err := os.ReadFile(mgr.TokenPath(mailbox))
+			require.NoError(t, err)
+			assert.Equal(t, original, saved)
+		})
+	}
+	var warnings bytes.Buffer
+	next := NewGraphMailManager("other", "override", "", t.TempDir(), slog.New(slog.NewTextHandler(&warnings, nil)))
+	next.graphURL, next.authorityURL = srv.URL, srv.URL
+	next.verifyIDTokenFn, next.browserFlowFn = testVerifyFn, mgr.browserFlowFn
+	actual = signer
+	require.ErrorContains(t, next.AuthorizeMail(ctx, mailbox, "pat@example.test", &mgr.tokensDir), "conflicts")
+	require.NoError(t, next.AuthorizeMail(ctx, mailbox, "", &mgr.tokensDir))
+	assert.Contains(t, warnings.String(), "requires the saved tenant")
+	grant, err := next.loadTokenFile(mailbox)
+	require.NoError(t, err)
+	grant.Expiry = time.Now().Add(-time.Hour)
+	require.NoError(t, saveTokenFile(next.tokensDir, next.TokenPath(mailbox), *grant))
+	token, target, err := next.MailTokenSource(ctx, mailbox)
+	require.NoError(t, err)
+	assert.Equal(t, mailbox, target)
+	access, err := token(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "fresh", access)
+	grant, err = next.loadTokenFile(mailbox)
+	require.NoError(t, err)
+	assert.Equal(t, signer, grant.Delegate)
+	assert.Equal(t, "org", grant.TenantID)
+	assert.Equal(t, "fresh", grant.AccessToken)
+	refreshed, err := os.ReadFile(next.TokenPath(mailbox))
+	require.NoError(t, err)
+	checkLegacy(refreshed)
+	for _, invalid := range [][]byte{
+		bytes.Replace(refreshed, []byte(sharedMailFormat), []byte("msmail-shared-v2"), 1),
+		bytes.Replace(refreshed, []byte(signer), nil, 1),
+		bytes.Replace(refreshed, []byte(scopeGraphMailShared), nil, 1),
+	} {
+		require.NoError(t, os.WriteFile(next.TokenPath(mailbox), invalid, 0600))
+		_, err = next.TokenSource(ctx, mailbox)
+		require.ErrorContains(t, err, "shared mail")
+		require.ErrorContains(t, next.Authorize(ctx, mailbox), "sign in to the account that owns")
+		after, err := os.ReadFile(next.TokenPath(mailbox))
+		require.NoError(t, err)
+		assert.Equal(t, invalid, after)
+	}
+	grant.Scopes = append(GraphMailWriteScopes(), scopeGraphMailShared)
+	require.NoError(t, saveTokenFile(next.tokensDir, next.TokenPath(mailbox), *grant))
+	require.ErrorContains(t, next.AuthorizeMail(ctx, mailbox, "", new(string)), "restore the original")
+	write := NewGraphMailWriteManager("other", "common", "", next.tokensDir, nil)
+	write.browserFlowFn = func(context.Context, string, []string) (*oauth2.Token, string, error) {
+		assert.Fail(t, "unexpected consent")
+		return nil, "", nil
+	}
+	require.ErrorContains(t, write.Authorize(ctx, mailbox), "read-only")
+	_, err = write.HasScopes(mailbox)
+	require.ErrorContains(t, err, "read-only")
+	_, err = write.TokenSource(ctx, mailbox)
+	require.ErrorContains(t, err, "read-only")
+	require.ErrorContains(t, next.AuthorizeMail(ctx, mailbox, "", new(t.TempDir())), "conflicting grant")
 }

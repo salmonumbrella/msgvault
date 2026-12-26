@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,8 +30,9 @@ import (
 // folders and messages, and a change log. A deltaLink encodes a position in
 // that log, so the next delta returns only the changes made after it.
 type fakeGraph struct {
-	t   *testing.T
-	srv *httptest.Server
+	t    *testing.T
+	srv  *httptest.Server
+	root string
 
 	mu         sync.Mutex
 	folders    []string            // folder IDs, in list order
@@ -80,6 +82,7 @@ type httpError struct {
 func newFakeGraph(t *testing.T) *fakeGraph {
 	t.Helper()
 	f := &fakeGraph{t: t, folder: map[string]string{}, expired: map[string]bool{}, gone: map[string]bool{}, version: map[string]int{}, withAttachment: map[string]bool{}, shifted: map[string]bool{}, attachmentBody: map[string]string{}, broken: map[string]bool{}, goneOnValue: map[string]bool{}, badValue: map[string]bool{}, pageSize: 2, stopStatus: http.StatusBadRequest}
+	f.root = "/me"
 	f.folders = []string{"inbox", "archive"}
 	f.expiredStatus = http.StatusGone
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
@@ -136,7 +139,13 @@ func (f *fakeGraph) writeJSON(w http.ResponseWriter, v any) {
 func (f *fakeGraph) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	p := r.URL.Path
+	path, ok := strings.CutPrefix(r.URL.EscapedPath(), f.root+"/")
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	p, err := url.PathUnescape("/me/" + path)
+	assert.NoError(f.t, err)
 	q := r.URL.Query()
 	switch {
 	case p == "/me/mailFolders":
@@ -209,7 +218,7 @@ func (f *fakeGraph) serve(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"error":{"code":"ErrorItemNotFound"}}`, http.StatusNotFound)
 			return
 		}
-		item := map[string]any{"parentFolderId": folder, "receivedDateTime": "2024-01-01T10:00:00Z"}
+		item := map[string]any{"id": id, "parentFolderId": folder, "receivedDateTime": "2024-01-01T10:00:00Z"}
 		if f.categories != nil {
 			assert.Contains(f.t, strings.Split(q.Get("$select"), ","), "categories")
 		}
@@ -279,7 +288,7 @@ func (f *fakeGraph) delta(w http.ResponseWriter, folder string, q map[string][]s
 		f.log = append(f.log, change{id, f.folder[id]})
 	}
 	link := func(kind string, vals ...string) string {
-		return f.srv.URL + "/me/mailFolders/" + folder + "/messages/delta?" + kind + "&" + strings.Join(vals, "&")
+		return f.srv.URL + f.root + "/mailFolders/" + folder + "/messages/delta?" + kind + "&" + strings.Join(vals, "&")
 	}
 	pos := get("pos")
 	if pos == "" {
@@ -509,6 +518,27 @@ func TestImportExpiredTokenWalksAgain(t *testing.T) {
 	assert.EqualValues(1, f.mimeCalls.Load())
 	assert.EqualValues(1, f.walkStarts.Load(), "inbox walks again")
 	assert.Equal(map[string]string{"m1": "Inbox", "m2": "Inbox", "m3": "Inbox"}, state(t, st))
+}
+
+func TestImportPersonalCursorToSharedMailbox(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	f := newFakeGraph(t)
+	f.put("m1", "inbox")
+	c := NewClient(f.srv.URL, func(context.Context) (string, error) { return "tok", nil }, 1000)
+	opts := Options{Email: "team@example.test", AttachmentsDir: t.TempDir()}
+	_, err := Import(t.Context(), st, c, opts, slog.Default())
+	require.NoError(t, err)
+
+	f.mu.Lock()
+	f.root = "/users/" + opts.Email
+	f.mu.Unlock()
+	f.mimeCalls.Store(0)
+	f.walkStarts.Store(0)
+	_, err = Import(t.Context(), st, c.ForMailbox(opts.Email), opts, slog.Default())
+	require.NoError(t, err)
+	assert.EqualValues(t, len(f.folders), f.walkStarts.Load())
+	assert.Zero(t, f.mimeCalls.Load())
+	assert.Equal(t, map[string]string{"m1": "Inbox"}, state(t, st))
 }
 
 // snippets returns message ID -> snippet, the stored body start.

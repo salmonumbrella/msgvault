@@ -2,14 +2,17 @@ package microsoft
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"go.kenn.io/msgvault/internal/msgraph"
+	"go.kenn.io/msgvault/internal/msmail"
 	"golang.org/x/oauth2"
 )
 
@@ -27,6 +30,7 @@ const (
 	// Private and shared channels carry their own membership, read via
 	// GET /teams/{id}/channels/{id}/members.
 	scopeGraphChannelMemberRead = "https://graph.microsoft.com/ChannelMember.Read.All"
+	scopeGraphMailShared        = "https://graph.microsoft.com/Mail.Read.Shared"
 	scopeGraphMailRead          = "https://graph.microsoft.com/Mail.Read"
 	scopeGraphMailReadWrite     = "https://graph.microsoft.com/Mail.ReadWrite"
 	scopeGraphContactsReadWrite = "https://graph.microsoft.com/Contacts.ReadWrite"
@@ -201,32 +205,117 @@ func (m *GraphManager) TokenPath(email string) string {
 	return filepath.Join(m.tokensDir, m.tokenPrefix+sanitizeEmail(email)+".json")
 }
 
-// Authorize runs the interactive browser auth-code flow requesting Graph
-// scopes, verifies the returned ID token matches the expected email, and
-// persists the token. Unlike Manager.Authorize there is no IMAP scope
-// correction step — Graph scopes are identical across account types.
+// Authorize verifies the signer and any saved shared mailbox before replacing
+// the grant. Mail app changes use AuthorizeMail with the original binding.
 func (m *GraphManager) Authorize(ctx context.Context, email string) error {
-	scopes := m.scopes
-	d := m.delegate()
-	token, nonce, err := d.doBrowserFlow(ctx, email, scopes)
+	if m.tokenPrefix == "msmail_" {
+		return m.AuthorizeMail(ctx, email, "", nil)
+	}
+	return m.authorize(ctx, email, tokenFile{})
+}
+
+// AuthorizeMail preserves the source's mailbox identity across app changes.
+// currentDir is nil for a new source. An empty directory on an existing
+// source means its original app is gone, so only personal recovery is safe.
+func (m *GraphManager) AuthorizeMail(ctx context.Context, email, signIn string, currentDir *string) error {
+	if strings.TrimSpace(email) == "" {
+		return errors.New("mailbox address cannot be blank")
+	}
+	// Only readable grants establish a binding. Recovery still has to prove
+	// mailbox ownership or delegated access before replacing the file.
+	readGrant := func(path string) *tokenFile {
+		grant, err := readTokenFile(path)
+		if err != nil {
+			return nil
+		}
+		return grant
+	}
+	dst := readGrant(m.TokenPath(email))
+	grant := dst
+	if currentDir != nil && *currentDir == "" {
+		grant = nil
+	} else if currentDir != nil && *currentDir != m.tokensDir {
+		grant = readGrant(filepath.Join(*currentDir, filepath.Base(m.TokenPath(email))))
+	}
+	if grant == nil {
+		grant = &tokenFile{Delegate: signIn}
+	}
+	if signIn != "" && !strings.EqualFold(signIn, grant.Delegate) {
+		return fmt.Errorf("--sign-in conflicts with the existing grant for %s", email)
+	}
+	if dst != nil && (!strings.EqualFold(dst.Delegate, grant.Delegate) || (grant.Delegate != "" && dst.TenantID != grant.TenantID)) {
+		return fmt.Errorf("destination app has a conflicting grant for %s; restore the original OAuth app", email)
+	}
+	return m.authorize(ctx, email, *grant)
+}
+
+func (m *GraphManager) requiredScopes(delegate string) ([]string, error) {
+	if delegate == "" {
+		return m.scopes, nil
+	}
+	if slices.Contains(m.scopes, scopeGraphMailReadWrite) {
+		return nil, msmail.ErrSharedReadOnly
+	}
+	return append(GraphMailScopes(), scopeGraphMailShared), nil
+}
+
+func (m *GraphManager) authorize(ctx context.Context, email string, grant tokenFile) error {
+	scopes, err := m.requiredScopes(grant.Delegate)
 	if err != nil {
 		return err
 	}
-	_, claims, err := d.resolveTokenEmail(ctx, email, token, nonce)
+	signer := email
+	d := m.delegate()
+	if grant.Delegate != "" {
+		signer = grant.Delegate
+		if grant.TenantID != "" {
+			if d.tenantID != grant.TenantID {
+				m.logger.Warn("Shared mailbox reauthorization requires the saved tenant, overriding the selected tenant", "mailbox", email, "selected", d.tenantID, "saved", grant.TenantID)
+			}
+			d.tenantID = grant.TenantID
+		}
+	}
+	token, nonce, err := d.doBrowserFlow(ctx, signer, scopes)
+	if err != nil {
+		return err
+	}
+	_, claims, err := d.resolveTokenEmail(ctx, signer, token, nonce)
 	if err != nil && claims != nil {
-		err = m.confirmMailbox(ctx, email, token.AccessToken, err)
+		err = m.confirmMailbox(ctx, signer, token.AccessToken, err)
 		if err != nil {
-			return fmt.Errorf("%w; run '%s' again and sign in to the account that owns %s", err, fmt.Sprintf(m.reauthCmd, email), email)
+			if grant.Delegate != "" {
+				return fmt.Errorf("%w for shared mailbox %s; rerun the original command and sign in as %s", err, email, signer)
+			}
+			if m.tokenPrefix == "msmail_" {
+				return fmt.Errorf("%w; sign in to the account that owns %s or use --sign-in <delegate> for a shared mailbox", err, signer)
+			}
+			return fmt.Errorf("%w; run '%s' again and sign in to the account that owns %s", err, fmt.Sprintf(m.reauthCmd, email), signer)
 		}
 	}
 	if err != nil {
 		return err
 	}
-	tenantID := ""
-	if claims != nil {
-		tenantID = claims.TenantID
+	if grant.Delegate == "" {
+		return m.saveToken(email, token, scopes, claims.TenantID)
 	}
-	return m.saveToken(email, token, scopes, tenantID)
+	mismatch := errors.New("mailbox not on profile")
+	if err := m.confirmMailbox(ctx, email, token.AccessToken, mismatch); err == nil {
+		return fmt.Errorf("%s is your own mailbox; run 'add-o365 %s --graph' without --sign-in", email, email)
+	} else if err != mismatch { //nolint:errorlint // A wrapped mismatch means the profile lookup failed.
+		return err
+	}
+	if grant.TenantID != "" && grant.TenantID != claims.TenantID {
+		return fmt.Errorf("tenant changed for shared mailbox %s", email)
+	}
+	client := msmail.NewClient(m.graphURL, func(context.Context) (string, error) { return token.AccessToken, nil }, 0).ForMailbox(email)
+	page, err := client.DeltaPage(ctx, client.DeltaStartURL("inbox"))
+	if err == nil && page.NextLink == "" && page.DeltaLink == "" {
+		err = errors.New("missing continuation or delta link")
+	}
+	if err != nil {
+		return fmt.Errorf("%s cannot read Inbox delta for shared mailbox %s: %w", signer, email, err)
+	}
+	return saveTokenFile(m.tokensDir, m.TokenPath(email), tokenFile{Token: *token, Scopes: scopes, TenantID: claims.TenantID, Delegate: grant.Delegate})
 }
 
 // confirmMailbox accepts a sign-in name that differs from email when the
@@ -263,16 +352,31 @@ func (m *GraphManager) confirmMailbox(ctx context.Context, email, accessToken st
 // cancelled if the caller's context expires between calls; each attempt is
 // bounded by tokenRefreshTimeout.
 func (m *GraphManager) TokenSource(ctx context.Context, email string) (func(context.Context) (string, error), error) {
+	token, _, err := m.MailTokenSource(ctx, email)
+	return token, err
+}
+
+// MailTokenSource returns the token and shared mailbox from the same grant.
+// An empty mailbox selects the signed-in user's profile.
+func (m *GraphManager) MailTokenSource(ctx context.Context, email string) (msgraph.TokenFunc, string, error) {
 	tf, err := m.loadTokenFile(email)
 	if err != nil {
-		return nil, fmt.Errorf("no valid token for %s: %w", email, err)
+		return nil, "", fmt.Errorf("no valid token for %s: %w", email, err)
 	}
 
+	want, err := m.requiredScopes(tf.Delegate)
+	if err != nil {
+		return nil, "", err
+	}
+	target := ""
+	if tf.Delegate != "" {
+		target = email
+	}
 	scopes := tf.Scopes
-	if len(scopes) == 0 {
+	if len(scopes) == 0 && target == "" {
 		scopes = m.scopes
-	} else if missing := missingGraphScopes(scopes, m.scopes); len(missing) > 0 {
-		return nil, fmt.Errorf(
+	} else if missing := missingGraphScopes(scopes, want); len(missing) > 0 {
+		return nil, "", fmt.Errorf(
 			"token for %s is missing Microsoft Graph scopes %s — run '%s' to re-authorize",
 			email, strings.Join(missing, ", "), fmt.Sprintf(m.reauthCmd, email),
 		)
@@ -286,8 +390,11 @@ func (m *GraphManager) TokenSource(ctx context.Context, email string) (func(cont
 	// context.Background so refreshes outlive the caller's (sync-scoped) ctx.
 	ts := oauthCfg.TokenSource(context.Background(), &tf.Token)
 	return refreshingAccessToken(ts, tf, email, "Microsoft Graph", func(tok *oauth2.Token) error {
-		return m.saveToken(email, tok, scopes, tf.TenantID)
-	}), nil
+		updated := *tf
+		updated.Token = *tok
+		updated.Scopes = scopes
+		return saveTokenFile(m.tokensDir, m.TokenPath(email), updated)
+	}), target, nil
 }
 
 // HasScopes reports whether the saved token has the scopes needed at runtime.
@@ -296,7 +403,11 @@ func (m *GraphManager) HasScopes(email string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return len(missingGraphScopes(tf.Scopes, m.scopes)) == 0, nil
+	want, err := m.requiredScopes(tf.Delegate)
+	if err != nil {
+		return false, err
+	}
+	return len(missingGraphScopes(tf.Scopes, want)) == 0, nil
 }
 
 // HasToken reports whether a persisted Graph token exists for the account.
@@ -318,7 +429,7 @@ func (m *GraphManager) DeleteToken(email string) error {
 // saveToken atomically persists the token in the same on-disk JSON format as
 // the IMAP Manager (tokenFile), under the capability's filename prefix.
 func (m *GraphManager) saveToken(email string, token *oauth2.Token, scopes []string, tenantID string) error {
-	return saveTokenFile(m.tokensDir, m.TokenPath(email), token, scopes, tenantID)
+	return saveTokenFile(m.tokensDir, m.TokenPath(email), tokenFile{Token: *token, Scopes: scopes, TenantID: tenantID})
 }
 
 func (m *GraphManager) loadTokenFile(email string) (*tokenFile, error) {

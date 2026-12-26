@@ -192,3 +192,34 @@ func TestMessageTagsMicrosoftIncompleteSnapshotDoesNotWrite(t *testing.T) {
 		})
 	}
 }
+
+func TestSharedMailboxReads(t *testing.T) {
+	ctx := t.Context()
+	f := newFakeGraph(t)
+	f.root = "/users/team%23ops@example.test"
+	f.pageSize = 1
+	f.put("a", "inbox")
+	f.put("b", "inbox")
+	f.categories = map[string][]string{"a": {"Blue"}}
+	c := NewClient(f.srv.URL, func(context.Context) (string, error) { return "token", nil }, 1000).ForMailbox("team#ops@example.test")
+	folders, err := c.ListFolders(ctx)
+	require.NoError(t, err)
+	require.Len(t, folders, 2)
+	id, err := c.WellKnownFolderID(ctx, "inbox")
+	require.NoError(t, err)
+	page, err := c.DeltaPage(ctx, c.DeltaStartURL(id))
+	require.NoError(t, err)
+	require.NotEmpty(t, page.NextLink)
+	page, err = c.DeltaPage(ctx, page.NextLink)
+	require.NoError(t, err)
+	assert.NotEmpty(t, page.DeltaLink)
+	mime, err := c.GetMIME(ctx, "a")
+	require.NoError(t, err)
+	assert.Equal(t, raw("a", 0), string(mime))
+	info, err := c.LookupMessage(ctx, "a")
+	require.NoError(t, err)
+	assert.Equal(t, "inbox", info.ParentFolderID)
+	tags, err := c.MessageTags(ctx, "a", nil)
+	require.NoError(t, err)
+	assert.True(t, tags.Verified)
+}
