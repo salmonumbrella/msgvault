@@ -57,26 +57,25 @@ func readAccountIdentityRevision(q rowQuerier) (int64, error) {
 	return revision, nil
 }
 
-// bumpAccountIdentityRevisionContext increments the account-identity revision
-// inside tx, seeding the row with 0 first if it does not exist yet. Follows
-// bumpIdentityRevision's approach in participant_links.go. Callers are the
-// identity mutations that invalidate baked message data: AddAccountIdentity,
-// RemoveAccountIdentity, and the participant-merge paths (MergeParticipants,
-// mergeParticipant); none of them expose the new value, so unlike
-// bumpIdentityRevision this returns only an error.
 func (s *Store) bumpAccountIdentityRevisionContext(ctx context.Context, tx *loggedTx) error {
+	_, err := s.incrementAccountIdentityRevisionTx(ctx, tx)
+	return err
+}
+
+func (s *Store) incrementAccountIdentityRevisionTx(ctx context.Context, tx *loggedTx) (int64, error) {
 	if _, err := tx.ExecContext(ctx, s.dialect.InsertOrIgnore(
 		`INSERT OR IGNORE INTO archive_metadata (key, value) VALUES (?, '0')`),
 		accountIdentityRevisionKey); err != nil {
-		return fmt.Errorf("seed account identity revision: %w", err)
+		return 0, fmt.Errorf("seed account identity revision: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx,
+	var revision int64
+	if err := tx.QueryRowContext(ctx,
 		`UPDATE archive_metadata SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)
-		 WHERE key = ?`,
-		accountIdentityRevisionKey); err != nil {
-		return fmt.Errorf("bump account identity revision: %w", err)
+		 WHERE key = ? RETURNING CAST(value AS INTEGER)`,
+		accountIdentityRevisionKey).Scan(&revision); err != nil {
+		return 0, fmt.Errorf("bump account identity revision: %w", err)
 	}
-	return nil
+	return revision, nil
 }
 
 // AccountIdentity is one confirmed "me" address for one source.

@@ -177,7 +177,7 @@ func (s *Store) activityCandidateColumns() string {
 	COALESCE(c.conversation_type, ''), COALESCE(m.message_type, ''),
 	m.sent_at, m.received_at, m.internal_date, m.last_modified,
 	m.deleted_at, m.deleted_from_source_at, m.metadata,
-	src.source_type = 'apple_messages',
+	COALESCE(src.source_type = 'apple_messages', FALSE),
 	COALESCE(src.source_type = 'apple_messages' AND (c.source_conversation_id LIKE 'no-chat-%' OR c.source_conversation_id = '' OR m.source_is_from_me IS NULL), FALSE),
 	COALESCE(m.source_is_from_me, FALSE), ` + s.activityUnsentSQL() + `, ` + calevent.EmailInviteSQL("m.message_type", "src.source_type", "EXISTS (SELECT 1 FROM source_merge_archive_only_messages a WHERE a.message_id = m.id)") + `,
 	CASE WHEN ` + FullMessageWhere("m") + ` THEN 1 ELSE 0 END,
@@ -304,7 +304,13 @@ func (s *Store) ScanForActivityProjectionContext(
 		return []ActivityCandidate{}, nil
 	}
 	rows, err := s.db.QueryContext(ctx, s.dialect.Rebind(
-		activityCandidateStateCTE+`
+		activityCandidateStateCTE+`,
+		source_floors AS MATERIALIZED (
+			SELECT CAST(substr(key, length('`+activitySourceFloorPrefix+`') + 1) AS BIGINT) AS source_id,
+			       CAST(value AS BIGINT) AS revision
+			FROM archive_metadata
+			WHERE substr(key, 1, length('`+activitySourceFloorPrefix+`')) = '`+activitySourceFloorPrefix+`'
+		)
 		SELECT `+s.activityCandidateColumns()+`,
 		       CASE WHEN q.message_id IS NULL THEN 0 ELSE 1 END AS queue_exists,
 		       COALESCE(q.revision, 0), COALESCE(q.processed_revision, 0)
@@ -313,6 +319,7 @@ func (s *Store) ScanForActivityProjectionContext(
 		LEFT JOIN conversations c ON c.id = m.conversation_id
 		LEFT JOIN activity_events ae ON ae.message_id = m.id
 		LEFT JOIN activity_projection_queue q ON q.message_id = m.id
+		LEFT JOIN source_floors sf ON sf.source_id = m.source_id
 		CROSS JOIN activity_current_state r
 		WHERE m.id > ?
 		  AND (
@@ -325,10 +332,7 @@ func (s *Store) ScanForActivityProjectionContext(
 			)
 			OR ae.projected_identity_revision NOT BETWEEN r.min_identity AND r.identity_revision
 			OR ae.projected_account_identity_revision NOT BETWEEN r.min_account AND r.account_identity_revision
-			OR ae.projected_account_identity_revision < COALESCE((
-				SELECT CAST(value AS BIGINT) FROM archive_metadata
-				WHERE key = '`+activitySourceFloorPrefix+`' || CAST(m.source_id AS TEXT)
-			), 0)
+			OR ae.projected_account_identity_revision < COALESCE(sf.revision, 0)
 		  )
 		ORDER BY m.id
 		LIMIT ?

@@ -2606,10 +2606,7 @@ func (s *Store) bumpSourceIdentityRevisionsTx(
 	if err != nil {
 		return err
 	}
-	if err := s.bumpAccountIdentityRevisionContext(ctx, tx); err != nil {
-		return err
-	}
-	account, _, err := activityMetadataRevisionTx(ctx, tx, accountIdentityRevisionKey)
+	account, err := s.incrementAccountIdentityRevisionTx(ctx, tx)
 	if err != nil {
 		return err
 	}
