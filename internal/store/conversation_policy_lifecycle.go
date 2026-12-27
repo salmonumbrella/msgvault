@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json/v2"
 	"slices"
 	"strconv"
@@ -182,13 +181,11 @@ func (s *Store) conversationPolicyRoomParticipantsTx(ctx context.Context, tx *lo
 	return sortedInt64Set(mapInt64Set(participants)), err
 }
 
-// invalidateContextualParticipantMessagesTx rebuilds the newest block of each
-// Full Beeper room these participants belong to or wrote in. That block
-// names participants, and which of their names and addresses it may show
-// changes when another room changes tier. Older blocks name no one, so their
-// vectors stay current. A room's newest block starts at its newest live Full
-// Beeper message with a body, as ContextWorker selects it. A room with no
-// bodied message has no block.
+// invalidateContextualParticipantMessagesTx resets the block containing the
+// newest live message with a body in each affected Full Beeper room. Only
+// that block shows participant names and addresses. The reset is skipped
+// when no contextual generation is active or building. A contextual rebuild
+// still requires a reset even if the active index is plain.
 func (s *Store) invalidateContextualParticipantMessagesTx(ctx context.Context, tx *loggedTx, participantIDs []int64) error {
 	participantIDs = sortedInt64Set(mapInt64Set(participantIDs))
 	if len(participantIDs) == 0 {
@@ -198,6 +195,13 @@ func (s *Store) invalidateContextualParticipantMessagesTx(ctx context.Context, t
 		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('msgvault.embedding_change_clock', 0))`); err != nil {
 			return err
 		}
+	}
+	var enabled bool
+	if err := tx.QueryRowContext(ctx, `SELECT enabled FROM embedding_change_clock WHERE singleton = 1`).Scan(&enabled); err != nil {
+		return err
+	}
+	if !enabled {
+		return nil
 	}
 	var rooms []int64
 	err := queryInChunksContext(ctx, tx, participantIDs, nil, `
@@ -260,10 +264,7 @@ func (s *Store) invalidateContextualParticipantMessagesTx(ctx context.Context, t
 	}
 	for _, room := range sortedInt64Set(mapInt64Set(rooms)) {
 		var sequence int64
-		err := tx.QueryRowContext(ctx, `UPDATE embedding_change_clock SET sequence=sequence+1 WHERE singleton=1 AND enabled=TRUE RETURNING sequence`).Scan(&sequence)
-		if err == sql.ErrNoRows {
-			return nil
-		}
+		err := tx.QueryRowContext(ctx, `UPDATE embedding_change_clock SET sequence=sequence+1 WHERE singleton=1 RETURNING sequence`).Scan(&sequence)
 		if err != nil {
 			return err
 		}
