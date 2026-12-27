@@ -94,12 +94,13 @@ type attachmentRef struct {
 
 // callRecord is a parsed call log entry.
 type callRecord struct {
-	CallType  fileType // received, placed, missed, voicemail
-	Phone     string   // contact phone number
-	Name      string   // contact display name
-	Timestamp time.Time
-	Duration  string   // ISO 8601 duration (e.g., "PT1M23S")
-	Labels    []string // from the HTML tags section
+	CallType   fileType // received, placed, missed, voicemail
+	Phone      string   // contact phone number
+	Name       string   // contact display name
+	Timestamp  time.Time
+	Transcript string
+	Duration   string   // ISO 8601 duration (e.g., "PT1M23S")
+	Labels     []string // from the HTML tags section
 	// AudioSrc is the raw src attribute of the audio element inside the
 	// .haudio subtree. It is empty when the export names no audio.
 	AudioSrc string
