@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-09-08"
+last_edited: "2026-12-24"
 title: External Person Enrichment
 description: Look up public profile information with explicit provider policies, request limits, and opt-outs.
 ---
@@ -40,7 +40,9 @@ Before configuring a provider, create a
 [saved profile](/docs/usage/people/#promote-a-durable-person) with the required
 identity details and run `msgvault person track 7`. Then run
 `msgvault person facts catalog` to see which fields automation can maintain;
-configuration uses the catalog's **key**, not its slug.
+configuration uses the catalog's **key**, not its slug. The catalog omits
+the built-in [Standing instructions field](people.md#record-standing-instructions),
+so enrichment never writes it.
 
 Review the provider's retention and training terms, then configure the provider
 either in the Web UI under **Settings → People** (**People lookups** and

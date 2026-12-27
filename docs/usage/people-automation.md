@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-10-30"
+last_edited: "2026-12-24"
 title: Profile Automation
 description: Maintain tracked people's profile facts from archive evidence and inspect why a value changed.
 ---
@@ -283,10 +283,13 @@ Sweeps pick fields from the archive's current attribute definitions, including
 eligible custom fields, plus employment, rather than using a fixed allowlist of
 seeded fields. To be eligible, an attribute must be active, API-editable, and
 non-derived, with a supported value type and a description of 1 to 280
-characters. Attributes that link to another record are excluded. To inspect the
-full catalog, run `msgvault person facts catalog --include-sensitive`. The
-catalog includes `contact_frequency` and `personality`, but sweeps never
-extract either field. Set them by hand.
+characters. Attributes that link to another record are excluded. Sweeps never
+pick the built-in
+[Standing instructions field](people.md#record-standing-instructions), and
+external enrichment never writes it. To inspect the full catalog, run
+`msgvault person facts catalog --include-sensitive`. The catalog includes
+`contact_frequency` and `personality`, but sweeps never extract either field.
+Set them by hand.
 
 Setting `allow_sensitive = true` permits both private archive evidence and
 sensitive targets, including religion, politics, and Notes. There is no

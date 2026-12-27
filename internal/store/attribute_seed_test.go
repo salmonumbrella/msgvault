@@ -32,6 +32,7 @@ func TestInitSchemaSeedsTheSystemPersonCatalog(t *testing.T) {
 	assert.Equal([]string{
 		store.AttributeSlugPrimaryChannel,
 		store.AttributeSlugPronouns,
+		store.AttributeSlugStandingInstructions,
 		store.AttributeSlugContactFrequency,
 		store.AttributeSlugAskMeAbout,
 		store.AttributeSlugLastContacted,
@@ -57,6 +58,7 @@ func TestSeededAttributeDefinitionsIncludeExpandedPersonCatalog(t *testing.T) {
 		sensitive   bool
 		searchable  bool
 	}{
+		{"standing_instructions", "a171902c-12da-4482-b330-aa2a2bfd25f9", "Standing instructions", store.AttributeCardinalityMulti, false, false},
 		{"location", "2068efb0-9808-498b-ac3a-8e0a87d4513a", "Location", store.AttributeCardinalitySingle, false, true},
 		{"birthplace", "cd5aaad0-4368-4686-85e1-4dbdb86cc54b", "Born in", store.AttributeCardinalitySingle, false, true},
 		{"membership", "fbf748ac-585a-4f79-aac3-f7eda023b5e4", "Membership", store.AttributeCardinalityMulti, false, true},
@@ -389,7 +391,16 @@ func TestReSeedingRefusesValueTypeRepairWhenValuesExist(t *testing.T) {
 	assert.Equal(t, store.AttributeValueRecordReference, drifted.ValueType)
 }
 
-func TestInitSchemaPreservesCustomPronounsOnUpgrade(t *testing.T) {
+func TestInitSchemaPreservesCustomFieldsOnUpgrade(t *testing.T) {
+	for _, slug := range []string{store.AttributeSlugPronouns, store.AttributeSlugStandingInstructions} {
+		t.Run(slug, func(t *testing.T) {
+			testSeedSlugCollision(t, definitionBySlug(t, store.SeededAttributeDefinitions(), slug))
+		})
+	}
+}
+
+func testSeedSlugCollision(t *testing.T, seed store.AttributeDefinitionInput) {
+	t.Helper()
 	require := require.New(t)
 	assert := assert.New(t)
 	st := testutil.NewTestStore(t)
@@ -397,9 +408,9 @@ func TestInitSchemaPreservesCustomPronounsOnUpgrade(t *testing.T) {
 
 	_, err := st.DB().ExecContext(ctx, st.Rebind(`
 		DELETE FROM attribute_definitions WHERE universal_id = ?
-	`), store.AttributeUniversalIDPronouns)
+	`), seed.UniversalID)
 	require.NoError(err)
-	custom := definitionBySlug(t, store.SeededAttributeDefinitions(), store.AttributeSlugPronouns)
+	custom := seed
 	custom.UniversalID = "994e8d78-4711-42ec-9801-e3348e6fd133"
 	custom.Ownership = store.AttributeOwnershipUser
 	custom.IsDeletable = true
@@ -409,30 +420,37 @@ func TestInitSchemaPreservesCustomPronounsOnUpgrade(t *testing.T) {
 	require.NoError(err)
 	person, _, err := st.CreatePersonFromParticipant(participantID)
 	require.NoError(err)
-	value := "they/them"
+	value := "Custom value"
 	_, err = st.SetPersonAttributeValueContext(ctx, store.PersonAttributeValueInput{
 		PersonID: person.ID, DefinitionSlug: custom.Slug,
 		Value: store.AttributeValue{Type: store.AttributeValueText, Text: &value}, Source: store.ProvenanceUser,
 	})
 	require.NoError(err)
 
+	before, err := st.BuildPersonFactCatalogContext(ctx, true)
+	require.NoError(err)
 	require.NoError(st.InitSchema())
+	if seed.UniversalID == store.AttributeUniversalIDStandingInstructions {
+		after, err := st.BuildPersonFactCatalogContext(ctx, true)
+		require.NoError(err)
+		assert.Equal(before.Fingerprint, after.Fingerprint)
+	}
 	definitions, err := st.ListAttributeDefinitionsContext(ctx,
 		store.AttributeDefinitionFilter{ObjectType: store.AttributeObjectPerson})
 	require.NoError(err)
 	var system *store.AttributeDefinition
 	for i := range definitions {
-		if definitions[i].UniversalID == store.AttributeUniversalIDPronouns {
+		if definitions[i].UniversalID == seed.UniversalID {
 			system = &definitions[i]
 		}
 	}
 	require.NotNil(system)
-	assert.Equal("Pronouns (system)", system.Label)
+	assert.Equal(seed.Label+" (system)", system.Label)
 	assert.NotEqual(custom.Slug, system.Slug)
 	preserved, err := st.GetAttributeDefinitionBySlugContext(ctx, store.AttributeObjectPerson, custom.Slug)
 	require.NoError(err)
 	assert.Equal(created.ID, preserved.ID)
-	assert.Equal("Pronouns", preserved.Label)
+	assert.Equal(custom.Label, preserved.Label)
 	values, err := st.ListPersonAttributeValuesContext(ctx, person.ID,
 		store.PersonAttributeQuery{DefinitionSlug: custom.Slug})
 	require.NoError(err)

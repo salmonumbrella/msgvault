@@ -315,6 +315,9 @@ func (s *Store) ListPersonFactPinsContext(
 		}
 
 		for _, target := range targetKeys {
+			if target.Kind == personfacts.TargetAttribute && target.Key == AttributeUniversalIDStandingInstructions {
+				continue
+			}
 			descriptor, _, loadErr := s.loadPersonFactTargetDescriptorSnapshotTx(
 				ctx, tx, target.Kind, target.Key, nil, true)
 			if loadErr != nil {
