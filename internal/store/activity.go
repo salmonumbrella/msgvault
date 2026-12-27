@@ -2588,3 +2588,39 @@ func activityProjectionRetryable(s *Store, err error) bool {
 	var sqlState sqlStateError
 	return errors.As(err, &sqlState) && sqlState.SQLState() == "40001"
 }
+
+const activitySourceFloorPrefix = "activity_spine_source_floor_"
+
+// Under the exclusive identity lock, preserve the scan's global floors so
+// unfinished full walks still find stale events. Only this source needs the
+// new account revision. Leave history to the walk after new mail drains.
+func (s *Store) bumpSourceIdentityRevisionsTx(
+	ctx context.Context, tx *loggedTx, sourceID int64,
+) error {
+	var identityFloor, accountFloor int64
+	if err := tx.QueryRowContext(ctx, activityCandidateStateCTE+`
+		SELECT min_identity, min_account FROM activity_current_state`).Scan(&identityFloor, &accountFloor); err != nil {
+		return fmt.Errorf("read activity revision floors: %w", err)
+	}
+	identity, err := s.bumpIdentityRevisionContext(ctx, tx)
+	if err != nil {
+		return err
+	}
+	account, err := s.incrementAccountIdentityRevisionTx(ctx, tx)
+	if err != nil {
+		return err
+	}
+	sourceFloor := activitySourceFloorPrefix + strconv.FormatInt(sourceID, 10)
+	for key, value := range map[string]int64{
+		sourceFloor:                       account,
+		"activity_spine_identity_floor":   identityFloor,
+		"activity_spine_account_floor":    accountFloor,
+		"activity_spine_identity_through": identity,
+		"activity_spine_account_through":  account,
+	} {
+		if err := setArchiveMetadataValueTx(ctx, tx, key, strconv.FormatInt(value, 10)); err != nil {
+			return err
+		}
+	}
+	return nil
+}

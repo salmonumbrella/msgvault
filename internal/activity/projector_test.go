@@ -1790,3 +1790,47 @@ func TestProjectorCompletesDespiteAnImpossibleMessageDate(t *testing.T) {
 		})
 	}
 }
+
+func TestProjectorProcessesNewMailBeforeAccountHistory(t *testing.T) {
+	ctx := t.Context()
+	const history = 5
+	f, _ := projectorManyFixture(t, history)
+	other, err := f.Store.GetOrCreateSource("gmail", "other@example.com")
+	require.NoError(t, err)
+	conv, err := f.Store.EnsureConversation(ctx, other.ID, "other", "Other")
+	require.NoError(t, err)
+	sent := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+	otherID := storetest.NewMessage(other.ID, conv).WithSentAt(sent).Create(t, f.Store)
+	stamps := func(id int64) store.ContactRevisions {
+		t.Helper()
+		var got store.ContactRevisions
+		require.NoError(t, f.Store.DB().QueryRowContext(ctx, f.Store.Rebind(`
+			SELECT projected_identity_revision, projected_account_identity_revision
+			FROM activity_events WHERE message_id = ?`), id).Scan(&got.IdentityRevision, &got.AccountIdentityRevision))
+		return got
+	}
+	initial, err := NewProjector(f.Store, Options{})
+	require.NoError(t, err)
+	_, err = initial.RunOnce(ctx)
+	require.NoError(t, err)
+
+	before := stamps(otherID)
+	require.NoError(t, f.Store.AddAccountIdentityContext(ctx, f.Source.ID, "counterpart@example.com", "manual"))
+	newID := f.NewMessage().WithSentAt(sent).Create(t, f.Store)
+	limited, err := NewProjector(f.Store, Options{BatchSize: 2, MaxBatches: 2})
+	require.NoError(t, err)
+	partial, err := limited.RunOnce(ctx)
+	require.ErrorIs(t, err, ErrWorkRemaining)
+	current, err := f.Store.ContactRevisionsContext(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, current, stamps(newID), "queued mail is projected before history finishes")
+
+	rest, err := initial.RunOnce(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, history+1, partial.Processed+rest.Processed, "only new mail and the changed account's history")
+	assert.Equal(t, before, stamps(otherID), "the other account's event stays untouched")
+	reconciled, ok, err := f.Store.ActivityReconciledRevisionsContext(ctx)
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, current, reconciled)
+}

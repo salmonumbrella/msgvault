@@ -3698,3 +3698,112 @@ func TestArchivedOutgoingDraftMark(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, marks[id].IsDraft)
 }
+
+const (
+	activityAlias = "counterpart@example.com"
+	activityAgent = "https://chat.example.com/accounts/1/user/7"
+)
+
+type activityRevisionFixture struct {
+	*storetest.Fixture
+
+	chatSource          int64
+	first, second, chat int64
+	person              int64
+	sent                time.Time
+}
+
+func newActivityRevisionFixture(t *testing.T) activityRevisionFixture {
+	t.Helper()
+	ctx := t.Context()
+	f, person := activityProjectionFixture(t)
+	other, err := f.Store.GetOrCreateSource("chatwoot", "https://chat.example.com/accounts/1/inboxes/7")
+	require.NoError(t, err)
+	require.NoError(t, f.Store.SyncChatwootSelfAgents(ctx, other.ID, []string{activityAgent}))
+	conv, err := f.Store.EnsureConversation(ctx, other.ID, "chat", "Chat")
+	require.NoError(t, err)
+	sent := time.Date(2026, 7, 30, 12, 0, 0, 0, time.UTC)
+	first := f.NewMessage().WithSentAt(sent).Create(t, f.Store)
+	sender := f.EnsureParticipant(activityAlias, "Counterpart", "example.com")
+	require.NoError(t, f.Store.ReplaceMessageRecipients(first, "from", []int64{sender}, []string{"Counterpart"}))
+	second := f.NewMessage().WithSentAt(sent).Create(t, f.Store)
+	chat := storetest.NewMessage(other.ID, conv).WithSentAt(sent).Create(t, f.Store)
+	r := activityRevisionFixture{
+		Fixture: f, chatSource: other.ID, person: person, sent: sent,
+		first: first, second: second, chat: chat,
+	}
+	r.project(t, r.scan(t, first, second, chat))
+	return r
+}
+
+func (f activityRevisionFixture) scan(t *testing.T, want ...int64) []store.ActivityCandidate {
+	t.Helper()
+	items, err := f.Store.ScanForActivityProjectionContext(t.Context(), 0, 10)
+	require.NoError(t, err)
+	var ids []int64
+	for _, item := range items {
+		ids = append(ids, item.MessageID)
+	}
+	require.Equal(t, want, ids)
+	return items
+}
+
+func (f activityRevisionFixture) project(t *testing.T, items []store.ActivityCandidate) {
+	t.Helper()
+	var batch []store.ActivityProjection
+	for _, item := range items {
+		batch = append(batch, activityProjectionFromCandidate(t, item, f.person, f.sent))
+	}
+	_, err := f.Store.ProjectActivityBatchContext(t.Context(), batch)
+	require.NoError(t, err)
+}
+
+func TestActivityScanScopesAccountIdentityChanges(t *testing.T) {
+	ctx := t.Context()
+	f := newActivityRevisionFixture(t)
+	check := func() {
+		t.Helper()
+		queue, err := f.Store.ListActivityProjectionQueueContext(ctx, 1)
+		require.NoError(t, err)
+		assert.Empty(t, queue, "identity changes must leave history out of the new mail queue")
+		// Only the first message names the alias. Both belong to the changed account.
+		f.project(t, f.scan(t, f.first, f.second))
+	}
+	require.NoError(t, f.Store.AddAccountIdentityContext(ctx, f.Source.ID, activityAlias, "manual"))
+	check()
+	_, err := f.Store.RemoveAccountIdentityContext(ctx, f.Source.ID, activityAlias)
+	require.NoError(t, err)
+	check()
+	_, err = f.Store.AddAccountIdentitiesBatchContext(ctx, f.Source.ID, []store.IdentityConfirmation{
+		{Identifier: activityAlias, Signals: []string{"manual"}},
+	})
+	require.NoError(t, err)
+	check()
+}
+
+func TestActivityScanScopesChatwootSelfAgentChanges(t *testing.T) {
+	f := newActivityRevisionFixture(t)
+	const second = "https://chat.example.com/accounts/1/user/8"
+	for _, agents := range [][]string{{activityAgent, second}, {activityAgent}} {
+		require.NoError(t, f.Store.SyncChatwootSelfAgents(t.Context(), f.chatSource, agents))
+		f.project(t, f.scan(t, f.chat))
+	}
+}
+
+func TestActivityRevisionFloorsAcrossIdentityChanges(t *testing.T) {
+	ctx := t.Context()
+	f := newActivityRevisionFixture(t)
+	for _, address := range []string{"one@example.com", "two@example.com"} {
+		require.NoError(t, f.Store.AddAccountIdentityContext(ctx, f.chatSource, address, "manual"))
+	}
+	f.project(t, f.scan(t, f.chat))
+	_, err := f.Store.LinkParticipants(
+		f.EnsureParticipant("left@example.com", "Left", "example.com"),
+		f.EnsureParticipant("right@example.com", "Right", "example.com"))
+	require.NoError(t, err)
+	stale := f.scan(t, f.first, f.second, f.chat)
+	f.project(t, stale[:1])
+	// The scoped change must preserve the unfinished part of the full walk.
+	require.NoError(t, f.Store.AddAccountIdentityContext(ctx, f.chatSource, "three@example.com", "manual"))
+	f.scan(t, f.second, f.chat)
+}

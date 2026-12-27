@@ -82,12 +82,16 @@ type activityCandidateRow struct {
 }
 
 const activityCandidateStateCTE = `
-	WITH activity_current_state AS (
+	WITH activity_metadata AS (
 		SELECT
 			COALESCE(MAX(CASE WHEN key = 'identity_revision'
 				THEN CAST(value AS BIGINT) END), 0) AS identity_revision,
 			COALESCE(MAX(CASE WHEN key = 'account_identity_revision'
 				THEN CAST(value AS BIGINT) END), 0) AS account_identity_revision,
+			MAX(CASE WHEN key = 'activity_spine_identity_floor' THEN CAST(value AS BIGINT) END) AS identity_floor,
+			MAX(CASE WHEN key = 'activity_spine_account_floor' THEN CAST(value AS BIGINT) END) AS account_floor,
+			MAX(CASE WHEN key = 'activity_spine_identity_through' THEN CAST(value AS BIGINT) END) AS identity_through,
+			MAX(CASE WHEN key = 'activity_spine_account_through' THEN CAST(value AS BIGINT) END) AS account_through,
 			COUNT(CASE WHEN key = 'activity_spine_timezone_active' THEN 1 END)
 				AS timezone_active,
 			COALESCE(
@@ -113,6 +117,10 @@ const activityCandidateStateCTE = `
 		WHERE key IN (
 			'identity_revision',
 			'account_identity_revision',
+			'activity_spine_identity_floor',
+			'activity_spine_account_floor',
+			'activity_spine_identity_through',
+			'activity_spine_account_through',
 			'activity_spine_timezone',
 			'activity_spine_timezone_active',
 			'activity_spine_timezone_generation',
@@ -120,6 +128,13 @@ const activityCandidateStateCTE = `
 			'activity_spine_max_direct_counterparts_active',
 			'activity_spine_max_direct_counterparts_generation'
 		)
+	), activity_current_state AS (
+		SELECT activity_metadata.*,
+			CASE WHEN identity_through = identity_revision AND account_through = account_identity_revision
+				THEN COALESCE(identity_floor, identity_revision) ELSE identity_revision END AS min_identity,
+			CASE WHEN identity_through = identity_revision AND account_through = account_identity_revision
+				THEN COALESCE(account_floor, account_identity_revision) ELSE account_identity_revision END AS min_account
+		FROM activity_metadata
 	)`
 
 // activityUnsentSQL keeps sent copies eligible even when dedup retained draft
@@ -289,7 +304,13 @@ func (s *Store) ScanForActivityProjectionContext(
 		return []ActivityCandidate{}, nil
 	}
 	rows, err := s.db.QueryContext(ctx, s.dialect.Rebind(
-		activityCandidateStateCTE+`
+		activityCandidateStateCTE+`,
+		source_floors AS MATERIALIZED (
+			SELECT CAST(substr(key, length('`+activitySourceFloorPrefix+`') + 1) AS BIGINT) AS source_id,
+			       CAST(value AS BIGINT) AS revision
+			FROM archive_metadata
+			WHERE substr(key, 1, length('`+activitySourceFloorPrefix+`')) = '`+activitySourceFloorPrefix+`'
+		)
 		SELECT `+s.activityCandidateColumns()+`,
 		       CASE WHEN q.message_id IS NULL THEN 0 ELSE 1 END AS queue_exists,
 		       COALESCE(q.revision, 0), COALESCE(q.processed_revision, 0)
@@ -298,6 +319,7 @@ func (s *Store) ScanForActivityProjectionContext(
 		LEFT JOIN conversations c ON c.id = m.conversation_id
 		LEFT JOIN activity_events ae ON ae.message_id = m.id
 		LEFT JOIN activity_projection_queue q ON q.message_id = m.id
+		LEFT JOIN source_floors sf ON sf.source_id = m.source_id
 		CROSS JOIN activity_current_state r
 		WHERE m.id > ?
 		  AND (
@@ -308,8 +330,9 @@ func (s *Store) ScanForActivityProjectionContext(
 					OR q.revision > q.processed_revision
 				)
 			)
-			OR ae.projected_identity_revision <> r.identity_revision
-			OR ae.projected_account_identity_revision <> r.account_identity_revision
+			OR ae.projected_identity_revision NOT BETWEEN r.min_identity AND r.identity_revision
+			OR ae.projected_account_identity_revision NOT BETWEEN r.min_account AND r.account_identity_revision
+			OR ae.projected_account_identity_revision < COALESCE(sf.revision, 0)
 		  )
 		ORDER BY m.id
 		LIMIT ?

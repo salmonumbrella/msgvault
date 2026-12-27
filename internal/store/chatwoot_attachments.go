@@ -175,10 +175,7 @@ func (s *Store) syncChatwootSelfAgentsTx(ctx context.Context, tx *loggedTx, sour
 	if !changed {
 		return nil
 	}
-	if _, err = s.bumpIdentityRevisionContext(ctx, tx); err != nil {
-		return err
-	}
-	if err = s.bumpAccountIdentityRevisionContext(ctx, tx); err != nil {
+	if err = s.bumpSourceIdentityRevisionsTx(ctx, tx, sourceID); err != nil {
 		return err
 	}
 	return refreshSourceMessageAttributionContext(ctx, tx, sourceID)
