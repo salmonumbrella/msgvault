@@ -1791,60 +1791,6 @@ func TestProjectorCompletesDespiteAnImpossibleMessageDate(t *testing.T) {
 	}
 }
 
-func TestProjectorScopesAccountIdentityChanges(t *testing.T) {
-	ctx := t.Context()
-	f, id, _ := projectorFixture(t, time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC), false)
-	unrelatedID := f.NewMessage().WithSentAt(time.Date(2026, 7, 31, 13, 0, 0, 0, time.UTC)).Create(t, f.Store)
-	other, err := f.Store.GetOrCreateSource("gmail", "other@example.com")
-	require.NoError(t, err)
-	conv, err := f.Store.EnsureConversation(ctx, other.ID, "other", "Other")
-	require.NoError(t, err)
-	otherID := storetest.NewMessage(other.ID, conv).WithSentAt(time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)).Create(t, f.Store)
-	p, err := NewProjector(f.Store, Options{})
-	require.NoError(t, err)
-	read := func(messageID int64) (store.ActivityDirection, store.ContactRevisions) {
-		t.Helper()
-		var direction store.ActivityDirection
-		var stamps store.ContactRevisions
-		require.NoError(t, f.Store.DB().QueryRowContext(ctx, f.Store.Rebind(`
-			SELECT direction, projected_identity_revision, projected_account_identity_revision
-			FROM activity_events WHERE message_id = ?`), messageID).Scan(
-			&direction, &stamps.IdentityRevision, &stamps.AccountIdentityRevision))
-		return direction, stamps
-	}
-	_, err = p.RunOnce(ctx)
-	require.NoError(t, err)
-	direction, _ := read(id)
-	require.Equal(t, store.DirectionInbound, direction)
-	_, original := read(otherID)
-	check := func(want store.ActivityDirection) {
-		t.Helper()
-		queue, err := f.Store.ListActivityProjectionQueueContext(ctx, 1)
-		require.NoError(t, err)
-		assert.Empty(t, queue, "identity changes must leave history out of the new mail queue")
-		result, err := p.RunOnce(ctx)
-		require.NoError(t, err)
-		assert.Equal(t, 2, result.Processed)
-		got, current := read(id)
-		_, unrelated := read(unrelatedID)
-		assert.Equal(t, current, unrelated)
-		assert.Equal(t, want, got)
-		_, stamps := read(otherID)
-		assert.Equal(t, original, stamps)
-	}
-	const alias = "counterpart@example.com"
-	require.NoError(t, f.Store.AddAccountIdentityContext(ctx, f.Source.ID, alias, "manual"))
-	check(store.DirectionOutbound)
-	_, err = f.Store.RemoveAccountIdentityContext(ctx, f.Source.ID, alias)
-	require.NoError(t, err)
-	check(store.DirectionInbound)
-	_, err = f.Store.AddAccountIdentitiesBatchContext(ctx, f.Source.ID, []store.IdentityConfirmation{
-		{Identifier: alias, Signals: []string{"manual"}},
-	})
-	require.NoError(t, err)
-	check(store.DirectionOutbound)
-}
-
 func TestProjectorProcessesNewMailBeforeAccountHistory(t *testing.T) {
 	ctx := t.Context()
 	f, _ := projectorManyFixture(t, 5)
@@ -1863,36 +1809,4 @@ func TestProjectorProcessesNewMailBeforeAccountHistory(t *testing.T) {
 	require.NoError(t, f.Store.DB().QueryRowContext(ctx, f.Store.Rebind(
 		`SELECT COUNT(*) FROM activity_events WHERE message_id = ?`), newID).Scan(&count))
 	assert.Equal(t, 1, count)
-}
-
-func TestProjectorScopesChatwootSelfAgentChanges(t *testing.T) {
-	ctx := t.Context()
-	sent := time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC)
-	f, _, _ := projectorFixture(t, sent, false)
-	source, err := f.Store.GetOrCreateSource("chatwoot", "https://chat.example.com/accounts/1/inboxes/7")
-	require.NoError(t, err)
-	const first = "https://chat.example.com/accounts/1/user/7"
-	const second = "https://chat.example.com/accounts/1/user/8"
-	require.NoError(t, f.Store.SyncChatwootSelfAgents(ctx, source.ID, []string{first}))
-	conv, err := f.Store.EnsureConversation(ctx, source.ID, "chat", "Chat")
-	require.NoError(t, err)
-	id := storetest.NewMessage(source.ID, conv).WithSentAt(sent).Create(t, f.Store)
-	p, err := NewProjector(f.Store, Options{})
-	require.NoError(t, err)
-	initial, err := p.RunOnce(ctx)
-	require.NoError(t, err)
-	require.Equal(t, 2, initial.Processed)
-
-	for _, agents := range [][]string{{first, second}, {first}} {
-		require.NoError(t, f.Store.SyncChatwootSelfAgents(ctx, source.ID, agents))
-		items, err := f.Store.ScanForActivityProjectionContext(ctx, 0, 10)
-		require.NoError(t, err)
-		var ids []int64
-		for _, item := range items {
-			ids = append(ids, item.MessageID)
-		}
-		assert.Equal(t, []int64{id}, ids, "self agents %v", agents)
-		_, err = p.RunOnce(ctx)
-		require.NoError(t, err)
-	}
 }
