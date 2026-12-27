@@ -1002,3 +1002,85 @@ func TestDailyMaintenanceRepairsSampledMessageStatistics(t *testing.T) {
 		})
 	}
 }
+
+func growSQLiteMessages(t *testing.T, s *Store, n int) {
+	t.Helper()
+	_, err := s.db.ExecContext(t.Context(), `WITH RECURSIVE batch(i) AS (
+		VALUES(1) UNION ALL SELECT i+1 FROM batch WHERE i < ?
+	) INSERT INTO messages (conversation_id, source_id, source_message_id, message_type, subject)
+	SELECT 1, 1, 'batch-' || ? || '-' || i, 'email', 'invoice' FROM batch`, n, n)
+	require.NoError(t, err)
+}
+
+func TestOptimizeSQLiteAfterGrowthReloadsSearchPlans(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	s := sqliteTestStoreAt(t, path)
+	s.db.SetMaxOpenConns(2)
+	s.db.SetMaxIdleConns(2)
+	seedLiveMessages(t, s, 1)
+	require.NoError(t, s.optimizeSQLite(ctx))
+
+	const search = `SELECT m.id FROM messages m JOIN messages_fts ON messages_fts.rowid = m.id
+		WHERE messages_fts MATCH 'invoice' AND m.deleted_from_source_at IS NULL
+		ORDER BY m.sent_at DESC LIMIT 50`
+	conn, err := s.db.Conn(ctx)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, conn.Close()) }()
+	checkPlan := func(want string, matches int) {
+		t.Helper()
+		// Execute the search so SQLite checks the schema cookie. EXPLAIN alone never steps the query.
+		var got int
+		require.NoError(t, conn.QueryRowContext(ctx, "SELECT count(*) FROM ("+search+")").Scan(&got))
+		assert.Equal(t, matches, got)
+		var id, parent, unused int
+		var first string
+		// Prepare a fresh EXPLAIN instead of reusing its cached bytecode.
+		explain := "EXPLAIN QUERY PLAN " + search + " /* " + want + " */"
+		require.NoError(t, conn.QueryRowContext(ctx, explain).Scan(&id, &parent, &unused, &first))
+		assert.True(t, strings.HasPrefix(first+" ", want+" "), "first search step: %s, want %s", first, want)
+	}
+	checkPlan("SCAN m", 0)
+	writer, err := OpenForTest(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, writer.Close()) })
+	growSQLiteMessages(t, writer, 100)
+	_, err = writer.db.ExecContext(ctx, `INSERT INTO messages_fts (rowid, message_id, subject)
+		SELECT id, id, subject FROM messages`)
+	require.NoError(t, err)
+	s.OptimizeSQLiteAfterGrowth(ctx)
+	var stat int
+	require.NoError(t, writer.db.QueryRowContext(ctx, `SELECT MAX(CAST(stat AS INTEGER)) FROM sqlite_stat1 WHERE tbl='messages'`).Scan(&stat))
+	assert.Greater(t, stat, 1)
+	checkPlan("SCAN messages_fts", 50)
+}
+
+func TestOptimizeSQLiteAfterGrowthRetriesBusyWriter(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	s := sqliteTestStoreAt(t, path)
+	seedLiveMessages(t, s, 2)
+	require.NoError(t, s.optimizeSQLite(ctx))
+	stat := func() int {
+		var n int
+		require.NoError(t, s.db.QueryRowContext(ctx,
+			`SELECT MAX(CAST(stat AS INTEGER)) FROM sqlite_stat1 WHERE tbl='messages'`).Scan(&n))
+		return n
+	}
+	growSQLiteMessages(t, s, 18)
+	s.OptimizeSQLiteAfterGrowth(ctx)
+	assert.Equal(t, 2, stat())
+	growSQLiteMessages(t, s, 1)
+	writer, err := OpenForTest(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, writer.Close()) })
+	tx, err := writer.db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	_, err = tx.ExecContext(ctx, "UPDATE messages SET subject='busy' WHERE id=1")
+	require.NoError(t, err)
+	s.OptimizeSQLiteAfterGrowth(ctx)
+	require.NoError(t, tx.Rollback())
+	s.OptimizeSQLiteAfterGrowth(ctx)
+	assert.Equal(t, 21, stat())
+}
