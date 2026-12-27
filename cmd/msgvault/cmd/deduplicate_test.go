@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -139,7 +140,7 @@ func TestDeduplicateSingleAndMultiSourceBackfillOnlyOmitUndo(t *testing.T) {
 
 		done := captureStdout(t)
 		err := runDeduplicateOnce(
-			cmd, f.Store, "", cfgScoped,
+			cmd, f.Store, cfgScoped,
 			dedup.NewEngine(f.Store, cfgScoped, nil),
 		)
 		out := done()
@@ -169,7 +170,7 @@ func TestDeduplicateSingleAndMultiSourceBackfillOnlyOmitUndo(t *testing.T) {
 
 		done := captureStdout(t)
 		err := runDeduplicateOnce(
-			cmd, f.Store, "", cfgScoped,
+			cmd, f.Store, cfgScoped,
 			dedup.NewEngine(f.Store, cfgScoped, nil),
 		)
 		out := done()
@@ -203,7 +204,7 @@ func TestDeduplicateSingleAndMultiSourceBackfillOnlyOmitUndo(t *testing.T) {
 		cmd.SetContext(t.Context())
 
 		done := captureStdout(t)
-		err = runDeduplicatePerSource(cmd, f.Store, "", dedup.Config{}, testDiscardLogger())
+		err = runDeduplicatePerSource(cmd, f.Store, dedup.Config{}, testDiscardLogger())
 		out := done()
 
 		require.NoError(err)
@@ -218,6 +219,17 @@ func TestDeduplicateSingleAndMultiSourceBackfillOnlyOmitUndo(t *testing.T) {
 	})
 }
 
+func duplicateMessageFixture(t *testing.T) *storetest.Fixture {
+	t.Helper()
+	f := storetest.New(t)
+	ids := f.CreateMessages(2)
+	_, err := f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(
+		`UPDATE messages SET rfc822_message_id = ? WHERE id IN (?, ?)`),
+		"duplicate@example.test", ids[0], ids[1])
+	require.NoError(t, err)
+	return f
+}
+
 func TestDeduplicateLocalAndPerSourceMergeOutputIncludesBatch(t *testing.T) {
 	t.Run("single source", func(t *testing.T) {
 		require := require.New(t)
@@ -225,12 +237,7 @@ func TestDeduplicateLocalAndPerSourceMergeOutputIncludesBatch(t *testing.T) {
 		resetDeduplicateRoutingGlobals(t)
 		dedupYes = true
 		dedupNoBackup = true
-		f := storetest.New(t)
-		messageIDs := f.CreateMessages(2)
-		_, err := f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(
-			`UPDATE messages SET rfc822_message_id = ? WHERE id IN (?, ?)`),
-			"local-merge@example.test", messageIDs[0], messageIDs[1])
-		require.NoError(err)
+		f := duplicateMessageFixture(t)
 		cfgScoped := dedup.Config{
 			AccountSourceIDs: []int64{f.Source.ID},
 			Account:          f.Source.Identifier,
@@ -239,8 +246,8 @@ func TestDeduplicateLocalAndPerSourceMergeOutputIncludesBatch(t *testing.T) {
 		cmd.SetContext(t.Context())
 
 		done := captureStdout(t)
-		err = runDeduplicateOnce(
-			cmd, f.Store, "", cfgScoped,
+		err := runDeduplicateOnce(
+			cmd, f.Store, cfgScoped,
 			dedup.NewEngine(f.Store, cfgScoped, nil),
 		)
 		out := done()
@@ -258,17 +265,12 @@ func TestDeduplicateLocalAndPerSourceMergeOutputIncludesBatch(t *testing.T) {
 		resetDeduplicateRoutingGlobals(t)
 		dedupYes = true
 		dedupNoBackup = true
-		f := storetest.New(t)
-		messageIDs := f.CreateMessages(2)
-		_, err := f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(
-			`UPDATE messages SET rfc822_message_id = ? WHERE id IN (?, ?)`),
-			"per-source-merge@example.test", messageIDs[0], messageIDs[1])
-		require.NoError(err)
+		f := duplicateMessageFixture(t)
 		cmd := &cobra.Command{}
 		cmd.SetContext(t.Context())
 
 		done := captureStdout(t)
-		err = runDeduplicatePerSource(cmd, f.Store, "", dedup.Config{}, testDiscardLogger())
+		err := runDeduplicatePerSource(cmd, f.Store, dedup.Config{}, testDiscardLogger())
 		out := done()
 
 		require.NoError(err)
@@ -300,7 +302,7 @@ func TestDeduplicateLocalAndDaemonPromptDescribeDerivationFence(t *testing.T) {
 		cmd.SetIn(strings.NewReader("n\n"))
 
 		done := captureStdout(t)
-		err := runDeduplicateOnce(cmd, f.Store, "", cfgScoped, dedup.NewEngine(f.Store, cfgScoped, nil))
+		err := runDeduplicateOnce(cmd, f.Store, cfgScoped, dedup.NewEngine(f.Store, cfgScoped, nil))
 		out := done()
 
 		require.NoError(err)
@@ -362,7 +364,7 @@ func TestDeduplicateLocalAndDaemonPromptDescribeDerivationFence(t *testing.T) {
 		cmd.SetIn(strings.NewReader("n\n"))
 
 		done := captureStdout(t)
-		err := runDeduplicatePerSource(cmd, f.Store, "", dedup.Config{}, testDiscardLogger())
+		err := runDeduplicatePerSource(cmd, f.Store, dedup.Config{}, testDiscardLogger())
 		out := done()
 
 		require.NoError(err)
@@ -391,7 +393,7 @@ func TestDeduplicateLocalAndDaemonPromptDescribeDerivationFence(t *testing.T) {
 		cmd.SetIn(strings.NewReader("n\nn\n"))
 
 		done := captureStdout(t)
-		err = runDeduplicatePerSource(cmd, f.Store, "", dedup.Config{}, testDiscardLogger())
+		err = runDeduplicatePerSource(cmd, f.Store, dedup.Config{}, testDiscardLogger())
 		out := done()
 
 		require.NoError(err)
@@ -409,12 +411,7 @@ func TestDeduplicatePromptRetainsUndoGuidanceForDuplicateMerge(t *testing.T) {
 	assert := assert.New(t)
 	resetDeduplicateRoutingGlobals(t)
 	dedupNoBackup = true
-	f := storetest.New(t)
-	messageIDs := f.CreateMessages(2)
-	_, err := f.Store.DB().ExecContext(t.Context(), f.Store.Rebind(
-		`UPDATE messages SET rfc822_message_id = ? WHERE id IN (?, ?)`),
-		"prompt-duplicate@example.test", messageIDs[0], messageIDs[1])
-	require.NoError(err)
+	f := duplicateMessageFixture(t)
 	cfgScoped := dedup.Config{
 		AccountSourceIDs: []int64{f.Source.ID},
 		Account:          f.Source.Identifier,
@@ -424,7 +421,7 @@ func TestDeduplicatePromptRetainsUndoGuidanceForDuplicateMerge(t *testing.T) {
 	cmd.SetIn(strings.NewReader("n\n"))
 
 	done := captureStdout(t)
-	err = runDeduplicateOnce(cmd, f.Store, "", cfgScoped, dedup.NewEngine(f.Store, cfgScoped, nil))
+	err := runDeduplicateOnce(cmd, f.Store, cfgScoped, dedup.NewEngine(f.Store, cfgScoped, nil))
 	out := done()
 
 	require.NoError(err)
@@ -455,7 +452,7 @@ func TestDeduplicatePlanChangedOutputReportsCommitAndNoBatch(t *testing.T) {
 
 	done := captureStdout(t)
 	err = runDeduplicateOnce(
-		cmd, f.Store, "", cfgScoped,
+		cmd, f.Store, cfgScoped,
 		dedup.NewEngine(f.Store, cfgScoped, nil),
 	)
 	out := done()
@@ -931,4 +928,51 @@ func TestPrintAccumulatedUndoHint(t *testing.T) {
 			}
 		})
 	}
+}
+
+// serial: command flags and stdout are process globals.
+func TestDeduplicatePostgres(t *testing.T) {
+	testDB := os.Getenv("MSGVAULT_TEST_DB")
+	if !store.IsPostgresURL(testDB) {
+		t.Skip("requires PostgreSQL")
+	}
+	resetDeduplicateRoutingGlobals(t)
+	markDaemonCLISubprocessForTest(t)
+	f := duplicateMessageFixture(t)
+	cfg := config.NewDefaultConfig()
+	cfg.Data.DataDir = t.TempDir()
+	cfg.Data.DatabaseURL = commandFixtureDSN(t, f.Store)
+	run := func(args ...string) (string, error) {
+		cmd := newDeduplicateRoutingTestCommand()
+		cmd.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
+		cmd.SetArgs(args)
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
+		done := captureStdout(t)
+		err := cmd.Execute()
+		return done(), err
+	}
+	out, err := run("--dry-run")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Duplicate groups found: 1")
+	chat, _ := seedChatCLIArchive(t, f.Store, []string{"archive", "live"})
+	out, err = run("--account", chat.Identifier, "--across-conversations", "--dry-run")
+	require.NoError(t, err)
+	token := chatPairToken(t, out)
+	for _, args := range [][]string{
+		{"--yes"},
+		{"--yes", "--account", f.Source.Identifier},
+		{"--yes", "--account", chat.Identifier, "--across-conversations", "--pair", token},
+	} {
+		out, err = run(args...)
+		require.ErrorContains(t, err, "pg_dump")
+		require.ErrorContains(t, err, "--no-backup")
+		assert.NotContains(t, out, "Backing up database")
+	}
+	out, err = run("--no-backup", "--yes")
+	require.NoError(t, err)
+	_, batch, ok := strings.Cut(out, "Batch ID:")
+	require.True(t, ok, "%s", out)
+	out, err = run("--undo", strings.Fields(batch)[0])
+	require.NoError(t, err)
+	assert.Contains(t, out, "Restored 1 messages")
 }

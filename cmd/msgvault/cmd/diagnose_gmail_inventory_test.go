@@ -386,7 +386,7 @@ func TestDiagnoseGmailInventoryCommand(t *testing.T) {
 		}
 		return inventoryPage([]string{"c", "b"}, next), nil
 	})
-	dsn := inventoryFixtureDSN(t, st)
+	dsn := commandFixtureDSN(t, st)
 	deps := gmailInventoryDeps{openStore: func(ctx context.Context) (*store.Store, func(), error) {
 		reader, openErr := store.OpenReadOnlyContext(ctx, dsn)
 		if openErr != nil {
@@ -583,7 +583,7 @@ func inventoryArchiveState(t *testing.T, st *store.Store) map[string][]string {
 	return result
 }
 
-func inventoryFixtureDSN(t *testing.T, st *store.Store) string {
+func commandFixtureDSN(t *testing.T, st *store.Store) string {
 	t.Helper()
 	if st.IsPostgreSQL() {
 		dsn, err := url.Parse(os.Getenv("MSGVAULT_TEST_DB"))
