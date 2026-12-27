@@ -234,10 +234,7 @@ func (s *Store) addAccountIdentityOnce(
 			return err
 		}
 		if added {
-			if _, err := s.bumpIdentityRevisionContext(ctx, tx); err != nil {
-				return err
-			}
-			if err := s.bumpAccountIdentityRevisionContext(ctx, tx); err != nil {
+			if err := s.bumpAccountIdentityRevisionsForAddressesTx(ctx, tx, sourceID, []string{addr}); err != nil {
 				return err
 			}
 			if onInsert != nil {
@@ -581,10 +578,7 @@ func (s *Store) RemoveAccountIdentityContext(
 				return err
 			}
 		}
-		if _, err := s.bumpIdentityRevisionContext(ctx, tx); err != nil {
-			return err
-		}
-		if err := s.bumpAccountIdentityRevisionContext(ctx, tx); err != nil {
+		if err := s.bumpAccountIdentityRevisionsForAddressesTx(ctx, tx, sourceID, removedAddresses); err != nil {
 			return err
 		}
 		if err := refreshIdentityMessageAttributionContext(ctx, tx, sourceID, removedAddresses, ""); err != nil {

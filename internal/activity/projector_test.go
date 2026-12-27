@@ -1423,6 +1423,19 @@ func formatProjectorID(value int64) string {
 	return strconv.FormatInt(value, 10)
 }
 
+// Merge unrelated participants to invalidate every event without queueing a message.
+func mergeForRevision(ctx context.Context, st *store.Store, name string) error {
+	oldID, err := st.EnsureParticipantContext(ctx, name+"@example.com", name, "example.com")
+	if err != nil {
+		return err
+	}
+	newID, err := st.EnsureParticipantContext(ctx, "winner@example.com", "Winner", "example.com")
+	if err != nil {
+		return err
+	}
+	return st.MergeParticipantsContext(ctx, oldID, newID)
+}
+
 func TestRevisionReconciliationResumesAcrossBoundedRuns(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -1431,7 +1444,7 @@ func TestRevisionReconciliationResumesAcrossBoundedRuns(t *testing.T) {
 	require.NoError(err)
 	_, err = initial.RunOnce(t.Context())
 	require.NoError(err)
-	require.NoError(f.Store.AddAccountIdentity(f.Source.ID, "alias@example.com", "manual"))
+	require.NoError(mergeForRevision(t.Context(), f.Store, "alias"))
 	revisions, err := f.Store.ContactRevisionsContext(t.Context())
 	require.NoError(err)
 	var total int
@@ -1482,8 +1495,7 @@ func TestRevisionReconciliationResumesAcrossIdentityChanges(t *testing.T) {
 	var complete bool
 	for run := range 12 {
 		if run < 3 {
-			require.NoError(f.Store.AddAccountIdentityContext(t.Context(), f.Source.ID,
-				fmt.Sprintf("alias-%d@example.com", run), "manual"))
+			require.NoError(mergeForRevision(t.Context(), f.Store, fmt.Sprintf("alias-%d", run)))
 		}
 		observed := &recordActivityScanStore{projectorStore: f.Store, Store: f.Store}
 		p, err := NewProjector(observed, Options{Timezone: "UTC", BatchSize: 1, MaxBatches: 2})
@@ -1520,13 +1532,13 @@ func TestRevisionReconciliationFiniteIdentityChurn(t *testing.T) {
 			require.NoError(err)
 			_, err = initial.RunOnce(t.Context())
 			require.NoError(err)
-			require.NoError(f.Store.AddAccountIdentityContext(t.Context(), f.Source.ID, "start@example.com", "manual"))
+			require.NoError(mergeForRevision(t.Context(), f.Store, "start"))
 			candidates, err := f.Store.ScanForActivityProjectionContext(t.Context(), 0, 1)
 			require.NoError(err)
 			require.Len(candidates, 1)
 			tracing := &finiteRevisionChurnStore{
 				projectorStore: f.Store, Store: f.Store,
-				sourceID: f.Source.ID, firstID: candidates[0].MessageID, maxChanges: changes,
+				firstID: candidates[0].MessageID, maxChanges: changes,
 				freshnessChanges: changes == projectorPassRetries,
 			}
 			p, err := NewProjector(tracing, Options{Timezone: "UTC", BatchSize: 1})
@@ -1562,7 +1574,7 @@ func TestRevisionReconciliationFiniteIdentityChurn(t *testing.T) {
 type finiteRevisionChurnStore struct {
 	recordActivityScanStore
 
-	sourceID, firstID                            int64
+	firstID                                      int64
 	changes, maxChanges                          int
 	freshnessChanges, tailReached, startedAtZero bool
 	zeroStartRemainders                          int
@@ -1574,8 +1586,7 @@ func (s *finiteRevisionChurnStore) SetActivityProjectionCursorContext(ctx contex
 	}
 	if !s.freshnessChanges && pass == "revisions" && afterID == s.firstID && s.changes < s.maxChanges {
 		s.changes++
-		return s.Store.AddAccountIdentityContext(ctx, s.sourceID,
-			fmt.Sprintf("churn-%d@example.com", s.changes), "manual")
+		return mergeForRevision(ctx, s.Store, fmt.Sprintf("churn-%d", s.changes))
 	}
 	return nil
 }
@@ -1596,8 +1607,7 @@ func (s *finiteRevisionChurnStore) ScanForActivityProjectionContext(ctx context.
 		s.tailReached = false
 		if s.changes < s.maxChanges {
 			s.changes++
-			if err := s.Store.AddAccountIdentityContext(ctx, s.sourceID,
-				fmt.Sprintf("churn-%d@example.com", s.changes), "manual"); err != nil {
+			if err := mergeForRevision(ctx, s.Store, fmt.Sprintf("churn-%d", s.changes)); err != nil {
 				return nil, err
 			}
 		}
@@ -1647,7 +1657,7 @@ func TestProjectionYieldsAtBatchBoundary(t *testing.T) {
 	require.NoError(err)
 	_, err = initial.RunOnce(t.Context())
 	require.NoError(err)
-	require.NoError(f.Store.AddAccountIdentity(f.Source.ID, "yield-alias@example.com", "manual"))
+	require.NoError(mergeForRevision(t.Context(), f.Store, "yield-alias"))
 	ctx, preempt := jobctx.WithPreemption(t.Context())
 	st := &preemptAfterActivityBatchStore{projectorStore: f.Store, preempt: preempt}
 	p, err := NewProjector(st, Options{Timezone: "UTC", BatchSize: 1})
@@ -1699,7 +1709,7 @@ func TestTimezoneTransitionResumesAcrossIdentityChange(t *testing.T) {
 	require.NoError(err)
 	_, err = limited.RunOnce(t.Context())
 	require.ErrorIs(err, ErrWorkRemaining)
-	require.NoError(f.Store.AddAccountIdentity(f.Source.ID, "tz-alias@example.com", "manual"))
+	require.NoError(mergeForRevision(t.Context(), f.Store, "tz-alias"))
 	observed := &recordActivityScanAllStore{projectorStore: f.Store}
 	resumed, err := NewProjector(observed, Options{Timezone: "America/New_York", BatchSize: 1, MaxBatches: 2})
 	require.NoError(err)
@@ -1789,4 +1799,52 @@ func TestProjectorCompletesDespiteAnImpossibleMessageDate(t *testing.T) {
 			assert.Empty(t, queued)
 		})
 	}
+}
+
+func TestProjectorScopesAccountIdentityChanges(t *testing.T) {
+	ctx := t.Context()
+	f, id, _ := projectorFixture(t, time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC), false)
+	other, err := f.Store.GetOrCreateSource("gmail", "other@example.com")
+	require.NoError(t, err)
+	conv, err := f.Store.EnsureConversation(ctx, other.ID, "other", "Other")
+	require.NoError(t, err)
+	otherID := storetest.NewMessage(other.ID, conv).WithSentAt(time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)).Create(t, f.Store)
+	p, err := NewProjector(f.Store, Options{})
+	require.NoError(t, err)
+	read := func(messageID int64) (store.ActivityDirection, store.ContactRevisions) {
+		t.Helper()
+		var direction store.ActivityDirection
+		var stamps store.ContactRevisions
+		require.NoError(t, f.Store.DB().QueryRowContext(ctx, f.Store.Rebind(`
+			SELECT direction, projected_identity_revision, projected_account_identity_revision
+			FROM activity_events WHERE message_id = ?`), messageID).Scan(
+			&direction, &stamps.IdentityRevision, &stamps.AccountIdentityRevision))
+		return direction, stamps
+	}
+	_, err = p.RunOnce(ctx)
+	require.NoError(t, err)
+	direction, _ := read(id)
+	require.Equal(t, store.DirectionInbound, direction)
+	_, original := read(otherID)
+	check := func(want store.ActivityDirection) {
+		t.Helper()
+		result, err := p.RunOnce(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, 1, result.Processed)
+		got, _ := read(id)
+		assert.Equal(t, want, got)
+		_, stamps := read(otherID)
+		assert.Equal(t, original, stamps)
+	}
+	const alias = "counterpart@example.com"
+	require.NoError(t, f.Store.AddAccountIdentityContext(ctx, f.Source.ID, alias, "manual"))
+	check(store.DirectionOutbound)
+	_, err = f.Store.RemoveAccountIdentityContext(ctx, f.Source.ID, alias)
+	require.NoError(t, err)
+	check(store.DirectionInbound)
+	_, err = f.Store.AddAccountIdentitiesBatchContext(ctx, f.Source.ID, []store.IdentityConfirmation{
+		{Identifier: alias, Signals: []string{"manual"}},
+	})
+	require.NoError(t, err)
+	check(store.DirectionOutbound)
 }

@@ -2588,3 +2588,74 @@ func activityProjectionRetryable(s *Store, err error) bool {
 	var sqlState sqlStateError
 	return errors.As(err, &sqlState) && sqlState.SQLState() == "40001"
 }
+
+// Account identity writers hold the exclusive identity lock. Only consecutive
+// changes covered by the queue can extend the range of valid event stamps.
+// Reading the scan's effective floors preserves any unfinished full walk.
+func (s *Store) bumpAccountIdentityRevisionsForAddressesTx(
+	ctx context.Context, tx *loggedTx, sourceID int64, addresses []string,
+) error {
+	var identityFloor, accountFloor int64
+	if err := tx.QueryRowContext(ctx, activityCandidateStateCTE+`
+		SELECT min_identity, min_account FROM activity_current_state`).Scan(&identityFloor, &accountFloor); err != nil {
+		return fmt.Errorf("read activity revision floors: %w", err)
+	}
+	identity, err := s.bumpIdentityRevisionContext(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if err := s.bumpAccountIdentityRevisionContext(ctx, tx); err != nil {
+		return err
+	}
+	account, _, err := activityMetadataRevisionTx(ctx, tx, accountIdentityRevisionKey)
+	if err != nil {
+		return err
+	}
+	for key, value := range map[string]int64{
+		"activity_spine_identity_floor":   identityFloor,
+		"activity_spine_account_floor":    accountFloor,
+		"activity_spine_identity_through": identity,
+		"activity_spine_account_through":  account,
+	} {
+		if err := setArchiveMetadataValueTx(ctx, tx, key, strconv.FormatInt(value, 10)); err != nil {
+			return err
+		}
+	}
+
+	// Mirror the envelope precedence and fallbacks in the counterpart query.
+	const selectMessages = `SELECT m.id, 1, CURRENT_TIMESTAMP FROM messages m WHERE m.source_id = ? AND `
+	// The trimmed predicate uses the normalized email index. The projector
+	// compares the original envelope, including any surrounding spaces.
+	envelopes := requeueActivityProjectionSQL(selectMessages + `m.id IN (
+		SELECT message_id FROM message_recipients
+		WHERE LOWER(TRIM(email_address)) = LOWER(TRIM(?))
+		  AND ` + ownerEmailMatch("email_address", "?") + `)`)
+	for _, address := range addresses {
+		if _, err := tx.ExecContext(ctx, envelopes, sourceID, address, address); err != nil {
+			return fmt.Errorf("queue activity by envelope: %w", err)
+		}
+	}
+	ids, err := participantIDsForAddressesContext(ctx, tx, addresses)
+	if err != nil {
+		return err
+	}
+	for _, match := range []string{
+		`m.sender_id IN (%s) AND NOT EXISTS (
+			SELECT 1 FROM message_recipients WHERE message_id = m.id AND recipient_type = 'from')`,
+		`m.id IN (
+			SELECT r.message_id FROM message_recipients r
+			WHERE r.participant_id IN (%s) AND (r.email_address IS NULL OR TRIM(r.email_address) = '')
+			  AND (r.recipient_type <> 'from' OR NOT EXISTS (
+				SELECT 1 FROM message_recipients f WHERE f.message_id = r.message_id
+				  AND f.recipient_type = 'from' AND TRIM(f.email_address) <> '')))`,
+		`m.conversation_id IN (
+			SELECT conversation_id FROM conversation_participants WHERE participant_id IN (%s))
+		 AND NOT EXISTS (SELECT 1 FROM message_recipients
+			WHERE message_id = m.id AND recipient_type IN ('to', 'cc', 'bcc'))`,
+	} {
+		if err := execInChunksContext(ctx, tx, ids, []any{sourceID}, requeueActivityProjectionSQL(selectMessages+match)); err != nil {
+			return fmt.Errorf("queue activity by participant: %w", err)
+		}
+	}
+	return nil
+}
