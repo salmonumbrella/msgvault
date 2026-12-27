@@ -46,15 +46,8 @@ Examples:
 `,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if timezone == "" {
-				zone, err := resolveLocalTimezone()
-				if err != nil {
-					return fmt.Errorf("resolve local timezone; pass --timezone with an IANA name: %w", err)
-				}
-				timezone = zone
-				if err := cmd.Flags().Set("timezone", zone); err != nil {
-					return fmt.Errorf("forward resolved timezone: %w", err)
-				}
+			if err := forwardImportTimezone(cmd, timezone, true); err != nil {
+				return err
 			}
 			location, err := time.LoadLocation(timezone)
 			if err != nil {

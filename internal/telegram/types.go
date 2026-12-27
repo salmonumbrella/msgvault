@@ -55,9 +55,24 @@ type PendingMedia struct {
 	SkipReason attachmentpolicy.SkipReason
 }
 
+type exportPeer struct {
+	name   string
+	number int64
+}
+
+func (p *exportPeer) UnmarshalJSON(data []byte) error {
+	if jsontext.Value(data).Kind() == '0' {
+		return json.Unmarshal(data, &p.number)
+	}
+	return json.Unmarshal(data, &p.name)
+}
+
 type Message struct {
+	numericFrom         int64
+	numericReply        int64
 	ID                  int64          `json:"id"`
 	Type                string         `json:"type"`
+	Date                string         `json:"date"`
 	DateUnixtime        string         `json:"date_unixtime"`
 	Edited              string         `json:"edited"`
 	EditedUnixtime      string         `json:"edited_unixtime"`
@@ -89,11 +104,22 @@ type Message struct {
 
 func (m *Message) UnmarshalJSON(data []byte) error {
 	type exportMessage Message
-	var decoded exportMessage
+	var decoded struct {
+		exportMessage
+
+		From  exportPeer `json:"from_id"`
+		Actor exportPeer `json:"actor_id"`
+		Reply exportPeer `json:"reply_to_peer_id"`
+	}
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return err
 	}
-	*m = Message(decoded)
+	*m = Message(decoded.exportMessage)
+	m.FromID, m.ReplyToPeerID = decoded.From.name, decoded.Reply.name
+	m.numericFrom, m.numericReply = decoded.From.number, decoded.Reply.number
+	if m.numericFrom == 0 && m.FromID == "" {
+		m.numericFrom = decoded.Actor.number
+	}
 	if m.ForwardedFrom == "" {
 		m.ForwardedFrom = m.ForwardedFromID
 	}
@@ -128,16 +154,30 @@ func editTime(value string) int64 {
 	return unix
 }
 
-// Only comparable Unix times prove an edit is older. Legacy rows lack raw JSON.
+// Only skip an incoming edit when the stored payload proves it is newer.
 func (m *Message) olderThan(raw []byte) bool {
 	if len(raw) == 0 || bytes.Equal(raw, m.RawPayload) {
 		return false
 	}
-	var prior struct {
-		EditedUnixtime string `json:"edited_unixtime"`
+	var prior Message
+	if json.Unmarshal(raw, &prior) != nil {
+		return false
+	}
+	if prior.DateUnixtime == "" || m.DateUnixtime == "" {
+		// Time since sending cancels each export computer's local offset.
+		stored, ok := sinceSent(prior.Date, prior.Edited)
+		if next, valid := sinceSent(m.Date, m.Edited); ok && valid {
+			return stored > next
+		}
 	}
 	incoming := editTime(m.EditedUnixtime)
-	return incoming > 0 && json.Unmarshal(raw, &prior) == nil && editTime(prior.EditedUnixtime) > incoming
+	return incoming != 0 && editTime(prior.EditedUnixtime) > incoming
+}
+
+func sinceSent(date, edited string) (time.Duration, bool) {
+	sent, sentErr := parseLocalDate(date, time.UTC)
+	changed, editErr := parseLocalDate(edited, time.UTC)
+	return changed.Sub(sent), sentErr == nil && editErr == nil
 }
 
 type textEntity struct {

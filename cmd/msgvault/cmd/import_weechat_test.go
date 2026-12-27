@@ -15,6 +15,7 @@ import (
 )
 
 func TestImportWeechatValidation(t *testing.T) {
+	setSetupTimezone(t, unavailableSetupTimezone)
 	for _, tc := range []struct {
 		name string
 		args []string
@@ -22,6 +23,7 @@ func TestImportWeechatValidation(t *testing.T) {
 	}{
 		{"missing directory", []string{"--me", "alex"}, "accepts 1 arg(s)"},
 		{"missing --me", []string{"logs"}, `required flag(s) "me" not set`},
+		{"missing local zone", []string{"logs", "--me", "alex"}, "pass --timezone"},
 		{"unknown time zone", []string{"logs", "--me", "alex", "--timezone", "Example/Nowhere"}, "--timezone"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

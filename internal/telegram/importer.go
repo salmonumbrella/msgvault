@@ -28,6 +28,7 @@ type telegramCheckpoint struct {
 }
 
 type ImportOptions struct {
+	Location       *time.Location
 	Me             string
 	RootDir        string
 	AttachmentsDir string
@@ -78,6 +79,7 @@ func Import(ctx context.Context, st *store.Store, opts ImportOptions) (summary *
 		return summary, err
 	}
 	defer func() { retErr = errors.Join(retErr, reader.Close()) }()
+	reader.location = opts.Location
 	ownerID := reader.OwnerID()
 	if opts.Me != "" {
 		ownerID, err = strconv.ParseInt(strings.TrimSpace(opts.Me), 10, 64)
@@ -89,6 +91,12 @@ func Import(ctx context.Context, st *store.Store, opts ImportOptions) (summary *
 		return summary, ErrNoOwner
 	}
 	owner := "user" + strconv.FormatInt(ownerID, 10)
+	// Stored sent times are never rewritten, so reject a wrong zone before
+	// writing. Other errors recur in the import pass, after earlier chats.
+	err = reader.Chats(ctx, func(*Chat) error { return nil })
+	if errors.Is(err, errLocalDate) {
+		return summary, err
+	}
 	source, err := st.GetOrCreateSource(SourceType, owner)
 	if err != nil {
 		return summary, err

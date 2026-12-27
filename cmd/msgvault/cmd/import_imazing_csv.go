@@ -16,6 +16,23 @@ import (
 
 var resolveLocalTimezone = ResolveLocalTimezone
 
+func forwardImportTimezone(cmd *cobra.Command, timezone string, required bool) error {
+	if timezone != "" {
+		return nil
+	}
+	zone, err := resolveLocalTimezone()
+	if err != nil {
+		if !required {
+			return nil
+		}
+		return fmt.Errorf("resolve local timezone; pass --timezone with an IANA name: %w", err)
+	}
+	if err := cmd.Flags().Set("timezone", zone); err != nil {
+		return fmt.Errorf("forward resolved timezone: %w", err)
+	}
+	return nil
+}
+
 // ResolveLocalTimezone returns a concrete IANA timezone for offset-free CSV
 // timestamps on Unix hosts, where TZ, /etc/localtime, or /etc/timezone name
 // the local zone. Go's opaque "Local" label is not stable enough to persist.
@@ -62,15 +79,8 @@ IANA zone; Windows has no dependable local IANA zone, so --timezone is required
 there.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if opts.Timezone == "" {
-				zone, err := resolveLocalTimezone()
-				if err != nil {
-					return fmt.Errorf("resolve local timezone; pass --timezone with an IANA name: %w", err)
-				}
-				opts.Timezone = zone
-				if err := cmd.Flags().Set("timezone", zone); err != nil {
-					return fmt.Errorf("forward resolved timezone: %w", err)
-				}
+			if err := forwardImportTimezone(cmd, opts.Timezone, true); err != nil {
+				return err
 			}
 			if !isDaemonCLISubprocess() {
 				// The export directory and --contacts file are caller-local
