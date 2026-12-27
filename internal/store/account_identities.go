@@ -62,6 +62,8 @@ func (s *Store) bumpAccountIdentityRevisionContext(ctx context.Context, tx *logg
 	return err
 }
 
+// incrementAccountIdentityRevisionTx increments the revision inside tx and returns the
+// new value. The bump invalidates the is_from_me flags in message Parquet shards.
 func (s *Store) incrementAccountIdentityRevisionTx(ctx context.Context, tx *loggedTx) (int64, error) {
 	if _, err := tx.ExecContext(ctx, s.dialect.InsertOrIgnore(
 		`INSERT OR IGNORE INTO archive_metadata (key, value) VALUES (?, '0')`),

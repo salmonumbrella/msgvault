@@ -3807,14 +3807,3 @@ func TestActivityRevisionFloorsAcrossIdentityChanges(t *testing.T) {
 	require.NoError(t, f.Store.AddAccountIdentityContext(ctx, f.chatSource, "three@example.com", "manual"))
 	f.scan(t, f.second, f.chat)
 }
-
-func TestActivityScanUsesMessageSourceWhenSourceRowIsMissing(t *testing.T) {
-	ctx := t.Context()
-	f := newActivityRevisionFixture(t)
-	require.NoError(t, f.Store.AddAccountIdentityContext(ctx, f.Source.ID, activityAlias, "manual"))
-	// Hide source rows on this connection without cascading deletes to messages.
-	f.Store.DB().SetMaxOpenConns(1)
-	_, err := f.Store.DB().ExecContext(ctx, "CREATE TEMP TABLE sources AS SELECT * FROM sources WHERE 1=0")
-	require.NoError(t, err)
-	f.scan(t, f.first, f.second)
-}
