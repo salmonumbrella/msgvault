@@ -1804,6 +1804,7 @@ func TestProjectorCompletesDespiteAnImpossibleMessageDate(t *testing.T) {
 func TestProjectorScopesAccountIdentityChanges(t *testing.T) {
 	ctx := t.Context()
 	f, id, _ := projectorFixture(t, time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC), false)
+	unrelatedID := f.NewMessage().WithSentAt(time.Date(2026, 7, 31, 13, 0, 0, 0, time.UTC)).Create(t, f.Store)
 	other, err := f.Store.GetOrCreateSource("gmail", "other@example.com")
 	require.NoError(t, err)
 	conv, err := f.Store.EnsureConversation(ctx, other.ID, "other", "Other")
@@ -1828,10 +1829,15 @@ func TestProjectorScopesAccountIdentityChanges(t *testing.T) {
 	_, original := read(otherID)
 	check := func(want store.ActivityDirection) {
 		t.Helper()
+		queue, err := f.Store.ListActivityProjectionQueueContext(ctx, 1)
+		require.NoError(t, err)
+		assert.Empty(t, queue, "identity changes must leave history out of the new mail queue")
 		result, err := p.RunOnce(ctx)
 		require.NoError(t, err)
-		assert.Equal(t, 1, result.Processed)
-		got, _ := read(id)
+		assert.Equal(t, 2, result.Processed)
+		got, current := read(id)
+		_, unrelated := read(unrelatedID)
+		assert.Equal(t, current, unrelated)
 		assert.Equal(t, want, got)
 		_, stamps := read(otherID)
 		assert.Equal(t, original, stamps)
@@ -1847,4 +1853,24 @@ func TestProjectorScopesAccountIdentityChanges(t *testing.T) {
 	})
 	require.NoError(t, err)
 	check(store.DirectionOutbound)
+}
+
+func TestProjectorProcessesNewMailBeforeAccountHistory(t *testing.T) {
+	ctx := t.Context()
+	f, _ := projectorManyFixture(t, 5)
+	initial, err := NewProjector(f.Store, Options{})
+	require.NoError(t, err)
+	_, err = initial.RunOnce(ctx)
+	require.NoError(t, err)
+
+	require.NoError(t, f.Store.AddAccountIdentityContext(ctx, f.Source.ID, "counterpart@example.com", "manual"))
+	newID := f.NewMessage().WithSentAt(time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)).Create(t, f.Store)
+	limited, err := NewProjector(f.Store, Options{BatchSize: 2, MaxBatches: 2})
+	require.NoError(t, err)
+	_, err = limited.RunOnce(ctx)
+	require.ErrorIs(t, err, ErrWorkRemaining)
+	var count int
+	require.NoError(t, f.Store.DB().QueryRowContext(ctx, f.Store.Rebind(
+		`SELECT COUNT(*) FROM activity_events WHERE message_id = ?`), newID).Scan(&count))
+	assert.Equal(t, 1, count)
 }

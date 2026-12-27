@@ -325,6 +325,10 @@ func (s *Store) ScanForActivityProjectionContext(
 			)
 			OR ae.projected_identity_revision NOT BETWEEN r.min_identity AND r.identity_revision
 			OR ae.projected_account_identity_revision NOT BETWEEN r.min_account AND r.account_identity_revision
+			OR ae.projected_account_identity_revision < COALESCE((
+				SELECT CAST(value AS BIGINT) FROM archive_metadata
+				WHERE key = '`+activitySourceFloorPrefix+`' || CAST(m.source_id AS TEXT)
+			), 0)
 		  )
 		ORDER BY m.id
 		LIMIT ?

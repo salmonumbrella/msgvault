@@ -417,7 +417,7 @@ func (s *Store) addAccountIdentityConfirmationChunkOnce(
 		if len(addedAddresses) == 0 {
 			return nil
 		}
-		if err := s.bumpAccountIdentityRevisionsForAddressesTx(ctx, tx, sourceID, addedAddresses); err != nil {
+		if err := s.bumpSourceIdentityRevisionsTx(ctx, tx, sourceID); err != nil {
 			return err
 		}
 		if err := refreshIdentityMessageAttributionContext(ctx, tx, sourceID, addedAddresses, ""); err != nil {

@@ -3700,81 +3700,11 @@ func TestArchivedOutgoingDraftMark(t *testing.T) {
 	assert.False(t, marks[id].IsDraft)
 }
 
-func TestAccountIdentityQueuesMatchingActivity(t *testing.T) {
-	ctx := t.Context()
-	f := storetest.New(t)
-	const alias = "Alias@Example.com"
-	const handle = "@owner:example.test"
-	owner := f.EnsureParticipant("alias@example.com", "Alias", "example.com")
-	other := f.EnsureParticipant("other@example.com", "Other", "example.com")
-	matrix, err := f.Store.EnsureParticipantByIdentifier("matrix", handle, "Owner")
-	require.NoError(t, err)
-	otherSource, err := f.Store.GetOrCreateSource("gmail", "other@example.com")
-	require.NoError(t, err)
-	recipient := func(role string, id int64, address string) []store.RecipientSet {
-		return []store.RecipientSet{{Type: role, ParticipantIDs: []int64{id}, EmailAddresses: []string{address}}}
-	}
-	mixedFrom := []store.RecipientSet{{Type: "from", ParticipantIDs: []int64{owner, other},
-		EmailAddresses: []string{"", "other@example.com"}}}
-	cases := []struct {
-		name                    string
-		sender                  int64
-		recipients              []store.RecipientSet
-		member, foreign, queued bool
-	}{
-		{"from", 0, recipient("from", other, alias), false, false, true},
-		{"to", 0, recipient("to", other, alias), false, false, true},
-		{"bcc", 0, recipient("bcc", other, alias), false, false, true},
-		{"blank", 0, recipient("to", owner, ""), false, false, true},
-		{"sender", owner, nil, false, false, true},
-		{"member", 0, nil, true, false, true},
-		{"handle", matrix, nil, false, false, true},
-		{"from overrides sender", owner, recipient("from", other, ""), false, false, false},
-		{"envelope overrides participant", 0, recipient("to", owner, "other@example.com"), false, false, false},
-		{"from overrides coauthor", 0, mixedFrom, false, false, false},
-		{"member with to", 0, recipient("to", other, ""), true, false, false},
-		{"member with cc", 0, recipient("cc", other, ""), true, false, false},
-		{"member with bcc", 0, recipient("bcc", other, ""), true, false, false},
-		{"unrelated", other, nil, false, false, false},
-		{"other source", owner, recipient("to", other, alias), true, true, false},
-	}
-	ids := make([]int64, len(cases))
-	for i, tc := range cases {
-		source := f.Source.ID
-		if tc.foreign {
-			source = otherSource.ID
-		}
-		conv, err := f.Store.EnsureConversation(ctx, source, tc.name, tc.name)
-		require.NoError(t, err)
-		if tc.member {
-			require.NoError(t, f.Store.EnsureConversationParticipant(conv, owner, "member"))
-		}
-		msg := storetest.NewMessage(source, conv).Build()
-		msg.SenderID = sql.NullInt64{Int64: tc.sender, Valid: tc.sender != 0}
-		ids[i], err = f.Store.PersistMessage(&store.MessagePersistData{Message: msg, Recipients: tc.recipients})
-		require.NoError(t, err)
-	}
-	_, err = activityExec(ctx, f.Store, "UPDATE activity_projection_queue SET processed_revision = revision")
-	require.NoError(t, err)
-	_, err = f.Store.AddAccountIdentitiesBatchContext(ctx, f.Source.ID, []store.IdentityConfirmation{
-		{Identifier: "alias@example.com", Signals: []string{"manual"}},
-		{Identifier: handle, Signals: []string{"manual"}},
-	})
-	require.NoError(t, err)
-	queue, err := f.Store.ListActivityProjectionQueueContext(ctx, len(cases))
-	require.NoError(t, err)
-	queued := make(map[int64]bool)
-	for _, item := range queue {
-		queued[item.MessageID] = true
-	}
-	for i, tc := range cases {
-		assert.Equal(t, tc.queued, queued[ids[i]], tc.name)
-	}
-}
-
 func TestActivityRevisionFloorsAcrossIdentityChanges(t *testing.T) {
 	ctx := t.Context()
 	f, person := activityProjectionFixture(t)
+	other, err := f.Store.GetOrCreateSource("gmail", "other@example.com")
+	require.NoError(t, err)
 	sent := time.Date(2026, 7, 30, 12, 0, 0, 0, time.UTC)
 	first := f.NewMessage().WithSentAt(sent).Create(t, f.Store)
 	second := f.NewMessage().WithSentAt(sent).Create(t, f.Store)
@@ -3797,10 +3727,10 @@ func TestActivityRevisionFloorsAcrossIdentityChanges(t *testing.T) {
 		project(item)
 	}
 	for _, address := range []string{"one@example.com", "two@example.com"} {
-		require.NoError(t, f.Store.AddAccountIdentityContext(ctx, f.Source.ID, address, "manual"))
+		require.NoError(t, f.Store.AddAccountIdentityContext(ctx, other.ID, address, "manual"))
 	}
 	assert.Empty(t, scan(), "consecutive scoped changes preserve both stamps")
-	_, err := f.Store.LinkParticipants(
+	_, err = f.Store.LinkParticipants(
 		f.EnsureParticipant("left@example.com", "Left", "example.com"),
 		f.EnsureParticipant("right@example.com", "Right", "example.com"))
 	require.NoError(t, err)
@@ -3808,7 +3738,7 @@ func TestActivityRevisionFloorsAcrossIdentityChanges(t *testing.T) {
 	require.Len(t, stale, 2, "a participant link invalidates both stamps")
 	require.Equal(t, first, stale[0].MessageID)
 	project(stale[0])
-	require.NoError(t, f.Store.AddAccountIdentityContext(ctx, f.Source.ID, "three@example.com", "manual"))
+	require.NoError(t, f.Store.AddAccountIdentityContext(ctx, other.ID, "three@example.com", "manual"))
 	stale = scan()
 	require.Len(t, stale, 1, "a scoped change preserves unfinished reconciliation")
 	assert.Equal(t, second, stale[0].MessageID)
