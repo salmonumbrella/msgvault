@@ -1358,9 +1358,8 @@ func TestScanForActivityProjectionFindsForwardAndRevisionMismatchBelowWatermark(
 	_, err = activityExec(t.Context(), f.Store,
 		`DELETE FROM activity_projection_queue WHERE message_id = ?`, forwardID)
 	require.NoError(err)
-	require.NoError(f.Store.MergeParticipants(
-		f.EnsureParticipant("old@example.com", "Old", "example.com"),
-		f.EnsureParticipant("winner@example.com", "Winner", "example.com")))
+	require.NoError(f.Store.AddAccountIdentity(
+		f.Source.ID, "new-owner@example.com", "manual"))
 	require.NoError(f.Store.SetActivityWatermarkContext(t.Context(), forwardID+100))
 
 	candidates, err := f.Store.ScanForActivityProjectionContext(t.Context(), 0, 10)

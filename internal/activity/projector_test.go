@@ -1423,19 +1423,6 @@ func formatProjectorID(value int64) string {
 	return strconv.FormatInt(value, 10)
 }
 
-// Merge unrelated participants to invalidate every event without queueing a message.
-func mergeForRevision(ctx context.Context, st *store.Store, name string) error {
-	oldID, err := st.EnsureParticipantContext(ctx, name+"@example.com", name, "example.com")
-	if err != nil {
-		return err
-	}
-	newID, err := st.EnsureParticipantContext(ctx, "winner@example.com", "Winner", "example.com")
-	if err != nil {
-		return err
-	}
-	return st.MergeParticipantsContext(ctx, oldID, newID)
-}
-
 func TestRevisionReconciliationResumesAcrossBoundedRuns(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -1444,7 +1431,7 @@ func TestRevisionReconciliationResumesAcrossBoundedRuns(t *testing.T) {
 	require.NoError(err)
 	_, err = initial.RunOnce(t.Context())
 	require.NoError(err)
-	require.NoError(mergeForRevision(t.Context(), f.Store, "alias"))
+	require.NoError(f.Store.AddAccountIdentity(f.Source.ID, "alias@example.com", "manual"))
 	revisions, err := f.Store.ContactRevisionsContext(t.Context())
 	require.NoError(err)
 	var total int
@@ -1495,7 +1482,8 @@ func TestRevisionReconciliationResumesAcrossIdentityChanges(t *testing.T) {
 	var complete bool
 	for run := range 12 {
 		if run < 3 {
-			require.NoError(mergeForRevision(t.Context(), f.Store, fmt.Sprintf("alias-%d", run)))
+			require.NoError(f.Store.AddAccountIdentityContext(t.Context(), f.Source.ID,
+				fmt.Sprintf("alias-%d@example.com", run), "manual"))
 		}
 		observed := &recordActivityScanStore{projectorStore: f.Store, Store: f.Store}
 		p, err := NewProjector(observed, Options{Timezone: "UTC", BatchSize: 1, MaxBatches: 2})
@@ -1532,13 +1520,13 @@ func TestRevisionReconciliationFiniteIdentityChurn(t *testing.T) {
 			require.NoError(err)
 			_, err = initial.RunOnce(t.Context())
 			require.NoError(err)
-			require.NoError(mergeForRevision(t.Context(), f.Store, "start"))
+			require.NoError(f.Store.AddAccountIdentityContext(t.Context(), f.Source.ID, "start@example.com", "manual"))
 			candidates, err := f.Store.ScanForActivityProjectionContext(t.Context(), 0, 1)
 			require.NoError(err)
 			require.Len(candidates, 1)
 			tracing := &finiteRevisionChurnStore{
 				projectorStore: f.Store, Store: f.Store,
-				firstID: candidates[0].MessageID, maxChanges: changes,
+				sourceID: f.Source.ID, firstID: candidates[0].MessageID, maxChanges: changes,
 				freshnessChanges: changes == projectorPassRetries,
 			}
 			p, err := NewProjector(tracing, Options{Timezone: "UTC", BatchSize: 1})
@@ -1574,7 +1562,7 @@ func TestRevisionReconciliationFiniteIdentityChurn(t *testing.T) {
 type finiteRevisionChurnStore struct {
 	recordActivityScanStore
 
-	firstID                                      int64
+	sourceID, firstID                            int64
 	changes, maxChanges                          int
 	freshnessChanges, tailReached, startedAtZero bool
 	zeroStartRemainders                          int
@@ -1586,7 +1574,8 @@ func (s *finiteRevisionChurnStore) SetActivityProjectionCursorContext(ctx contex
 	}
 	if !s.freshnessChanges && pass == "revisions" && afterID == s.firstID && s.changes < s.maxChanges {
 		s.changes++
-		return mergeForRevision(ctx, s.Store, fmt.Sprintf("churn-%d", s.changes))
+		return s.Store.AddAccountIdentityContext(ctx, s.sourceID,
+			fmt.Sprintf("churn-%d@example.com", s.changes), "manual")
 	}
 	return nil
 }
@@ -1607,7 +1596,8 @@ func (s *finiteRevisionChurnStore) ScanForActivityProjectionContext(ctx context.
 		s.tailReached = false
 		if s.changes < s.maxChanges {
 			s.changes++
-			if err := mergeForRevision(ctx, s.Store, fmt.Sprintf("churn-%d", s.changes)); err != nil {
+			if err := s.Store.AddAccountIdentityContext(ctx, s.sourceID,
+				fmt.Sprintf("churn-%d@example.com", s.changes), "manual"); err != nil {
 				return nil, err
 			}
 		}
@@ -1657,7 +1647,7 @@ func TestProjectionYieldsAtBatchBoundary(t *testing.T) {
 	require.NoError(err)
 	_, err = initial.RunOnce(t.Context())
 	require.NoError(err)
-	require.NoError(mergeForRevision(t.Context(), f.Store, "yield-alias"))
+	require.NoError(f.Store.AddAccountIdentity(f.Source.ID, "yield-alias@example.com", "manual"))
 	ctx, preempt := jobctx.WithPreemption(t.Context())
 	st := &preemptAfterActivityBatchStore{projectorStore: f.Store, preempt: preempt}
 	p, err := NewProjector(st, Options{Timezone: "UTC", BatchSize: 1})
@@ -1709,7 +1699,7 @@ func TestTimezoneTransitionResumesAcrossIdentityChange(t *testing.T) {
 	require.NoError(err)
 	_, err = limited.RunOnce(t.Context())
 	require.ErrorIs(err, ErrWorkRemaining)
-	require.NoError(mergeForRevision(t.Context(), f.Store, "tz-alias"))
+	require.NoError(f.Store.AddAccountIdentity(f.Source.ID, "tz-alias@example.com", "manual"))
 	observed := &recordActivityScanAllStore{projectorStore: f.Store}
 	resumed, err := NewProjector(observed, Options{Timezone: "America/New_York", BatchSize: 1, MaxBatches: 2})
 	require.NoError(err)
@@ -1873,4 +1863,36 @@ func TestProjectorProcessesNewMailBeforeAccountHistory(t *testing.T) {
 	require.NoError(t, f.Store.DB().QueryRowContext(ctx, f.Store.Rebind(
 		`SELECT COUNT(*) FROM activity_events WHERE message_id = ?`), newID).Scan(&count))
 	assert.Equal(t, 1, count)
+}
+
+func TestProjectorScopesChatwootSelfAgentChanges(t *testing.T) {
+	ctx := t.Context()
+	sent := time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC)
+	f, _, _ := projectorFixture(t, sent, false)
+	source, err := f.Store.GetOrCreateSource("chatwoot", "https://chat.example.com/accounts/1/inboxes/7")
+	require.NoError(t, err)
+	const first = "https://chat.example.com/accounts/1/user/7"
+	const second = "https://chat.example.com/accounts/1/user/8"
+	require.NoError(t, f.Store.SyncChatwootSelfAgents(ctx, source.ID, []string{first}))
+	conv, err := f.Store.EnsureConversation(ctx, source.ID, "chat", "Chat")
+	require.NoError(t, err)
+	id := storetest.NewMessage(source.ID, conv).WithSentAt(sent).Create(t, f.Store)
+	p, err := NewProjector(f.Store, Options{})
+	require.NoError(t, err)
+	initial, err := p.RunOnce(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 2, initial.Processed)
+
+	for _, agents := range [][]string{{first, second}, {first}} {
+		require.NoError(t, f.Store.SyncChatwootSelfAgents(ctx, source.ID, agents))
+		items, err := f.Store.ScanForActivityProjectionContext(ctx, 0, 10)
+		require.NoError(t, err)
+		var ids []int64
+		for _, item := range items {
+			ids = append(ids, item.MessageID)
+		}
+		assert.Equal(t, []int64{id}, ids, "self agents %v", agents)
+		_, err = p.RunOnce(ctx)
+		require.NoError(t, err)
+	}
 }
