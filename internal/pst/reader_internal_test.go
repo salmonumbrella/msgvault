@@ -26,7 +26,7 @@ func TestWalkFoldersRecursive_SearchFolderRecord(t *testing.T) {
 		}
 		var got []FolderEntry
 
-		err := walkFoldersRecursive(&folder, "ROOT_FOLDER/Search Root", func(entry FolderEntry, _ *pstlib.Folder) error {
+		err := new(File).walkFoldersRecursive(&folder, "ROOT_FOLDER/Search Root", func(entry FolderEntry, _ *pstlib.Folder) error {
 			got = append(got, entry)
 			return nil
 		}, nil)
@@ -47,7 +47,7 @@ func TestWalkFoldersRecursive_SearchFolderRecord(t *testing.T) {
 		}
 		var got []FolderEntry
 
-		err := walkFoldersRecursive(&folder, "ROOT_FOLDER/Search Root", func(entry FolderEntry, _ *pstlib.Folder) error {
+		err := new(File).walkFoldersRecursive(&folder, "ROOT_FOLDER/Search Root", func(entry FolderEntry, _ *pstlib.Folder) error {
 			got = append(got, entry)
 			return nil
 		}, nil)
@@ -154,4 +154,37 @@ func TestCollectAttachments(t *testing.T) {
 	assert.Contains(t, string(files[1].Content), "No address")
 	assert.Equal(t, good, files[2].Filename)
 	assert.Equal(t, "hello", string(files[2].Content))
+}
+
+func TestANSIIterator_LoadFailure(t *testing.T) {
+	f, err := Open(filepath.Join("testdata", "32-bit.pst"))
+	require.NoError(t, err)
+	defer func() { _ = f.Close() }()
+
+	var found bool
+	err = f.WalkFolders(func(folder FolderEntry, node *pstlib.Folder) error {
+		if found || node.MessageCount == 0 {
+			return nil
+		}
+		table, err := node.GetMessageTableContext()
+		require.NoError(t, err)
+		require.NotEmpty(t, table.Properties)
+		// Insert a missing normal message before the first real row.
+		missing := pstlib.Property{Type: pstlib.PropertyTypeInteger32, Data: []byte{4, 0, 0, 0}}
+		table.Properties = [][]pstlib.Property{{missing}, table.Properties[0]}
+		it := ansiIterator{file: f, table: table}
+		require.True(t, it.Next())
+		entry, err := ExtractMessage(it.Value(), folder.Path, 0)
+		require.ErrorContains(t, err, "message node")
+		require.NotNil(t, entry)
+		assert.Equal(t, "4", entry.EntryID)
+		require.True(t, it.Next())
+		_, err = ExtractMessage(it.Value(), folder.Path, 0)
+		require.ErrorIs(t, err, ErrNotEmail)
+		assert.False(t, it.Next())
+		found = true
+		return it.Err()
+	})
+	require.NoError(t, err)
+	require.True(t, found)
 }
