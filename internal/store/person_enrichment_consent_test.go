@@ -80,6 +80,16 @@ func TestPersonEnrichmentConsentLifecycleAndDistinctAuthority(t *testing.T) {
 	assert.Equal("cli", consent.GrantedBy)
 	assert.Nil(consent.RevokedAt)
 
+	profile.Name = "people-lookup"
+	created, err = st.EnsurePersonEnrichmentProfile(t.Context(), profile)
+	require.NoError(err)
+	assert.False(created)
+	profiles, err := st.ListPersonEnrichmentProfilesContext(t.Context())
+	require.NoError(err)
+	require.Len(profiles, 1)
+	assert.Equal(profile.Name, profiles[0].Name)
+	assert.Equal(profile.Fingerprint, profiles[0].Fingerprint)
+
 	again, created, err := st.GrantPersonEnrichmentConsent(
 		t.Context(), profile.Fingerprint, "second-actor")
 	require.NoError(err)
@@ -140,7 +150,6 @@ func TestPersonEnrichmentConsentRejectsImmutableProfileCollisions(t *testing.T) 
 		name   string
 		mutate func(*personenrichment.ProviderProfile)
 	}{
-		{"provider name", func(p *personenrichment.ProviderProfile) { p.Name = "different" }},
 		{"fingerprint", func(p *personenrichment.ProviderProfile) { p.Fingerprint = "invalid" }},
 		{"provider kind", func(p *personenrichment.ProviderProfile) { p.Kind = personenrichment.ProviderSixtyfour }},
 		{"provider namespace", func(p *personenrichment.ProviderProfile) { p.ProviderNamespace = "exa:different" }},
