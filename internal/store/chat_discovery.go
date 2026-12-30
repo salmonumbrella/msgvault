@@ -8,7 +8,10 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 
 	"go.kenn.io/msgvault/internal/beeperidentity"
 	"go.kenn.io/msgvault/internal/sqliteutil"
@@ -61,7 +64,7 @@ func ValidateChatDiscoveryQuery(q ChatDiscoveryQuery) error {
 	if !utf8.ValidString(q.Query) || len(q.Query) > 256 {
 		return fmt.Errorf("query must be valid UTF-8 and at most 256 bytes: %w", ErrInvalidChatDiscoveryQuery)
 	}
-	tokens := uniqueChatTokens(q.Query)
+	tokens := uniqueChatTokens(stripChatAccents(q.Query))
 	if len(tokens) == 0 || len(tokens) > 16 {
 		return fmt.Errorf("query must contain between 1 and 16 unique name tokens: %w", ErrInvalidChatDiscoveryQuery)
 	}
@@ -96,8 +99,21 @@ type rankedChat struct {
 	names    map[string]struct{}
 }
 
+// Strip Latin accents before combining marks can split a name into tokens.
+func stripChatAccents(value string) string {
+	latin := false
+	return strings.Map(func(r rune) rune {
+		if !unicode.Is(unicode.Mn, r) {
+			latin = unicode.Is(unicode.Latin, r)
+		} else if latin {
+			return -1
+		}
+		return r
+	}, norm.NFD.String(value))
+}
+
 func (c *rankedChat) match(value string, query, exactQuery []string) {
-	tokens := directoryTokens(value)
+	tokens := directoryTokens(stripChatAccents(value))
 	matched := 0
 	for index, token := range query {
 		if slices.Contains(tokens, token) {
@@ -108,8 +124,8 @@ func (c *rankedChat) match(value string, query, exactQuery []string) {
 	if matched == 0 {
 		return
 	}
+	exact := slices.Equal(directoryTokens(value), exactQuery)
 	c.names[value] = struct{}{}
-	exact := slices.Equal(tokens, exactQuery)
 	if c.bestName == "" || (exact && c.result.MatchKind != "exact") ||
 		(exact == (c.result.MatchKind == "exact") && (matched > c.best || (matched == c.best && value < c.bestName))) {
 		c.bestName = value
@@ -198,7 +214,7 @@ func (s *Store) SearchChatsMetadataContext(ctx context.Context, q ChatDiscoveryQ
 	if q.Limit == 0 {
 		q.Limit = DefaultChatDiscoveryLimit
 	}
-	tokens := uniqueChatTokens(q.Query)
+	tokens := uniqueChatTokens(stripChatAccents(q.Query))
 	exactTokens := directoryTokens(q.Query)
 	top := make([]rankedChat, 0, q.Limit+2)
 	// The refreshed anchor is the newest instant. A write after the refresh
