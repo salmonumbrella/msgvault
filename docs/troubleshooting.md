@@ -114,7 +114,7 @@ For token-file storage:
 
 The standard OAuth flow requires a browser. With token-file storage, use the copy-token workflow:
 
-1. Authorize on a machine with a browser: `msgvault add-account you@gmail.com`.
+1. On a machine with a browser, run `msgvault add-account you@gmail.com --local` if you configured a remote server. Otherwise, run `msgvault add-account you@gmail.com`.
 2. Copy the token file to your server: `scp ~/.msgvault/tokens/you@gmail.com.json user@server:~/.msgvault/tokens/`.
 3. Register the account on the server: `msgvault add-account you@gmail.com`.
 
