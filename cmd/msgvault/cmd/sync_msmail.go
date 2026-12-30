@@ -32,10 +32,7 @@ func newGraphMailWriteManager(state *invocation, src *store.Source) (*microsoft.
 	return microsoft.NewGraphMailWriteManager(app.ClientID, app.EffectiveTenantID(), app.EffectiveRedirectURI(), dir, state.logger), nil
 }
 
-// runMSMailSync syncs one Graph mail account. The first run downloads every
-// folder; later runs fetch only the changes.
-func runMSMailSync(ctx context.Context, s *store.Store, src *store.Source, progress func(string), state *invocation) (*msmail.Summary, error) {
-	cfg := state.cfg
+func graphMailClient(ctx context.Context, state *invocation, src *store.Source) (*msmail.Client, error) {
 	mgr, err := newGraphMailManager(state, src)
 	if err != nil {
 		return nil, err
@@ -45,9 +42,20 @@ func runMSMailSync(ctx context.Context, s *store.Store, src *store.Source, progr
 	if err != nil {
 		return nil, err
 	}
-	client := msmail.NewClient(msmail.GraphBaseURL, tokenFn, msmailQPS)
+	return msmail.NewClient(msmail.GraphBaseURL, tokenFn, msmailQPS), nil
+}
+
+// runMSMailSync syncs one Graph mail account. The first run downloads every
+// folder; later runs fetch only the changes.
+func runMSMailSync(ctx context.Context, s *store.Store, src *store.Source, progress func(string), state *invocation) (*msmail.Summary, error) {
+	cfg := state.cfg
+	client, err := graphMailClient(ctx, state, src)
+	if err != nil {
+		return nil, err
+	}
 	return msmail.Import(ctx, s, client, msmail.Options{
-		Email:          email,
+		Email:          src.Identifier,
+		Source:         src,
 		AttachmentsDir: cfg.AttachmentsDir(),
 		RelayedSenders: cfg.RelayedSenders,
 		Progress:       progress,
@@ -56,13 +64,12 @@ func runMSMailSync(ctx context.Context, s *store.Store, src *store.Source, progr
 
 // runScheduledMSMailSync is the daemon path. Like runScheduledTeamsSync, it
 // seeds the "me" identity and runs pending migrations before the sync.
-func runScheduledMSMailSync(ctx context.Context, src *store.Source, s *store.Store, state *invocation) error {
+func runScheduledMSMailSync(ctx context.Context, src *store.Source, s *store.Store, state *invocation) (*msmail.Summary, error) {
 	identityops.ConfirmDefaultIdentity(ctx, io.Discard, s, src.ID, src.Identifier, src.Identifier, "account-identifier", state.logger)
 	if err := runPostSourceCreateMigrationsForInvocation(ctx, s, state); err != nil {
-		return fmt.Errorf("post-source-create migrations: %w", err)
+		return nil, fmt.Errorf("post-source-create migrations: %w", err)
 	}
-	_, err := runMSMailSync(ctx, s, src, nil, state)
-	return err
+	return runMSMailSync(ctx, s, src, nil, state)
 }
 
 func writeMSMailSyncSummary(out io.Writer, email string, sum *msmail.Summary) {

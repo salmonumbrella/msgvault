@@ -55,6 +55,7 @@ var systemFolders = map[string]string{
 
 // Options configures one sync of one mailbox.
 type Options struct {
+	Source         *store.Source // Existing mailbox for a wake. Never create it if removed.
 	Email          string
 	AttachmentsDir string
 	RelayedSenders []mime.RelayedSenderRule
@@ -78,9 +79,12 @@ type Summary struct {
 // the last sync. Known messages are refreshed when delta reports an update.
 func Import(ctx context.Context, st *store.Store, c *Client, opts Options, log *slog.Logger) (sum *Summary, err error) {
 	start := time.Now()
-	src, err := st.GetOrCreateSource(SourceType, opts.Email)
-	if err != nil {
-		return nil, err
+	src := opts.Source
+	if src == nil {
+		src, err = st.GetOrCreateSource(SourceType, opts.Email)
+		if err != nil {
+			return nil, err
+		}
 	}
 	sum = &Summary{SourceID: src.ID}
 
