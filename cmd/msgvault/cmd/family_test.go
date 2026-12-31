@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json/v2"
+	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 
@@ -49,11 +51,15 @@ func TestFamilyShowListsCopiesAndReplies(t *testing.T) {
 		stderr := &bytes.Buffer{}
 		related.SetOut(out)
 		related.SetErr(stderr)
-		related.SetArgs(append([]string{"show"}, args...))
+		related.SetArgs(args)
 		require.NoError(related.Execute())
 		return out.String(), stderr.String()
 	}
-	text, stderr := run(strconv.FormatInt(id, 10))
+	anchor := strconv.FormatInt(id, 10)
+	text, stderr := run("show", anchor)
+	shortcut, shortcutErr := run(anchor)
+	assert.Equal(text, shortcut)
+	assert.Equal(stderr, shortcutErr)
 	assert.Contains(text, "Message "+strconv.FormatInt(id, 10)+": 2 related copies")
 	assert.Contains(text, "2 related copies\n"+strconv.FormatInt(id, 10)+"\tAccount: work@example.test\treceived\t")
 	assert.Contains(text, strconv.FormatInt(copyID, 10)+"\tAccount: home@example.test\t")
@@ -64,23 +70,23 @@ func TestFamilyShowListsCopiesAndReplies(t *testing.T) {
 
 	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE messages SET email_linkage_outcome = NULL WHERE id = ?`), replyID)
 	require.NoError(err)
-	_, stderr = run(strconv.FormatInt(id, 10))
+	_, stderr = run("show", anchor)
 	assert.Equal("Awaiting indexing: 1 of 3 messages shown. Related emails may be missing. Sync or run repair-derived, then retry.\n", stderr)
 
 	otherConv, err := st.EnsureConversation(t.Context(), home.ID, "other-thread", "Other")
 	require.NoError(err)
 	otherID := persistRelatedMail(t, st, home.ID, otherConv, "m4", "other@example.test", "")
-	text, stderr = run(strconv.FormatInt(otherID, 10))
+	text, stderr = run("show", strconv.FormatInt(otherID, 10))
 	assert.Contains(text, "0 related copies")
 	assert.Equal("All messages shown are indexed. Other archived emails are awaiting indexing and may be related.\n", stderr)
 	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE messages SET email_linkage_outcome = NULL WHERE id = ?`), otherID)
 	require.NoError(err)
 	// Only the pending reply is visible, even though another email also awaits indexing.
-	_, stderr = run(strconv.FormatInt(id, 10))
+	_, stderr = run("show", anchor)
 	assert.Equal("Awaiting indexing: 1 of 3 messages shown. Related emails may be missing. Sync or run repair-derived, then retry.\n", stderr)
 	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE messages SET email_linkage_outcome = 'complete' WHERE id = ?`), replyID)
 	require.NoError(err)
-	_, stderr = run(strconv.FormatInt(id, 10))
+	_, stderr = run("show", anchor)
 	assert.Equal("All messages shown are indexed. Other archived emails are awaiting indexing and may be related.\n", stderr)
 
 	// An oversized copy keeps no header links, as derivation stores none
@@ -89,7 +95,7 @@ func TestFamilyShowListsCopiesAndReplies(t *testing.T) {
 	require.NoError(err)
 	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE messages SET email_linkage_outcome = 'size_limit' WHERE id = ?`), copyID)
 	require.NoError(err)
-	text, stderr = run(strconv.FormatInt(id, 10))
+	text, stderr = run("show", anchor)
 	assert.Contains(text, strconv.FormatInt(copyID, 10)+"\tAccount: home@example.test\t")
 	assert.Contains(text, "(headers not fully read)")
 	assert.Contains(stderr, "1 copies may have related emails this output cannot show")
@@ -108,17 +114,49 @@ func TestFamilyShowListsCopiesAndReplies(t *testing.T) {
 	// Message-ID is reported as such, not as unreadable headers.
 	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE messages SET email_linkage_outcome = 'complete', rfc822_message_id = NULL WHERE id = ?`), replyID)
 	require.NoError(err)
-	text, stderr = run(strconv.FormatInt(id, 10))
+	text, stderr = run("show", anchor)
 	assert.Contains(text, "\treply (no stored Message-ID)\tQuote")
 	assert.NotContains(text, "headers not fully read")
 	assert.Contains(stderr, "1 copies may have related emails this output cannot show")
 
 	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE messages SET email_linkage_outcome = NULL WHERE id = ?`), replyID)
 	require.NoError(err)
-	asJSON, _ := run(strconv.FormatInt(id, 10), "--json")
+	asJSON, _ := run("show", anchor, "--json")
+	shortcut, _ = run(anchor, "--json")
+	assert.JSONEq(asJSON, shortcut)
 	var family store.EmailFamily
 	require.NoError(json.Unmarshal([]byte(asJSON), &family))
 	assert.Equal(id, family.AnchorMessageID)
+}
+
+func TestFamilyWithoutIDShowsHelp(t *testing.T) {
+	cmd := newRootCommand()
+	cmd.AddCommand(newFamilyCmd())
+	ensureHelpLayout(cmd)
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"--home", t.TempDir(), "family"})
+	require.NoError(t, executeRootContext(t.Context(), cmd))
+	assert.Contains(t, out.String(), "family <id>")
+}
+
+func TestFamilyRejectsInvalidIDBeforeSetup(t *testing.T) {
+	root := newRootCommand()
+	root.AddCommand(newFamilyCmd())
+	ensureHelpLayout(root)
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "invalid.toml")
+	home := filepath.Join(dir, "untouched")
+	require.NoError(t, os.WriteFile(configPath, []byte("invalid = ["), 0o600))
+	var output bytes.Buffer
+	root.SetOut(&output)
+	root.SetErr(&output)
+	root.SetArgs([]string{"--config", configPath, "--home", home, "family", "bogus-subcmd"})
+	err := executeRootContext(t.Context(), root)
+	require.ErrorContains(t, err, "message ID must be a positive archive ID")
+	assert.Equal(t, 2, ExitCode(err))
+	_, err = os.Stat(home)
+	assert.ErrorIs(t, err, os.ErrNotExist)
 }
 
 func TestFamilyShowRejectsBadAndMissingIDs(t *testing.T) {
