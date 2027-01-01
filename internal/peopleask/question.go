@@ -22,13 +22,14 @@ type Facet struct {
 }
 
 type question struct {
-	filters     []Facet
-	plainFilter bool
-	general     string
-	name        string
-	matchName   bool
-	terms       [][]string
-	phrases     int
+	filters         []Facet
+	plainFilter     bool
+	general         string
+	name            string
+	matchName       bool
+	terms           [][]string
+	phrases         int
+	requestFallback bool
 }
 
 var generalQuestions = map[string]string{
@@ -157,35 +158,38 @@ func parse(text string, profiles []store.AskProfile) question {
 		q.matchName = true
 		q.name = strings.Join(strings.Fields(rest)[2:], " ")
 	}
+	q.parseTerms(rest)
+	return q
+}
+
+func (q *question) parseTerms(rest string) {
+	allowFallback := len(q.filters) == 0
+	drop := requestWord
 	// A quote or a topic word before the verb makes it part of the topic.
-	topic := rest
 	if m := messageRequest.FindStringSubmatchIndex(rest); m != nil && m[2] < 0 && onlyRequestWords(rest[:m[0]]) {
-		topic = rest[:m[0]] + rest[m[1]:]
+		rest = rest[m[1]:]
+		drop = lexical.IsStopWord
+		allowFallback = false
 	}
-	natural, err := lexical.Literal().PrepareNatural(topic)
+	natural, err := lexical.Literal().PrepareNatural(rest)
 	if err != nil {
-		return q
+		return
 	}
 	for _, phrase := range natural.Phrases {
 		q.terms = append(q.terms, []string{phrase})
 	}
 	q.phrases = len(q.terms)
 	for _, term := range natural.Words {
-		if !slices.ContainsFunc(term.Forms, requestWord) {
+		if !slices.ContainsFunc(term.Forms, drop) {
 			q.terms = append(q.terms, term.Forms)
 		}
 	}
-	if len(q.terms) == 0 && len(q.filters) == 0 {
+	if allowFallback && len(q.terms) == 0 && len(natural.Words) > 0 {
+		q.requestFallback = true
 		for _, term := range natural.Words {
 			q.terms = append(q.terms, term.Forms)
 		}
 	}
-	return q
-}
-
-// Adding a filter disables the fallback search for request words.
-func (q *question) usesRequestWords() bool {
-	return q.phrases == 0 && len(q.terms) > 0 && slices.ContainsFunc(q.terms[0], requestWord)
 }
 
 func onlyRequestWords(prefix string) bool {

@@ -109,11 +109,19 @@ func TestAskWordsAndNames(t *testing.T) {
 		profile(6, "Fay", field("note", "people writing about wine, marketing")),
 		profile(7, "Gus", field("note", "sailing, About.com")),
 		profile(8, "Hal", field("note", "com, email")),
+		profile(9, "Ivy", field("note", "schedules, know"), field("place", "Lisbon")),
+		profile(10, "Jay", field("note", "work schedules, love, writing software"), field("place", "Lisbon")),
 	}, []askCase{
 		{"Who loves creative writing?", []int64{1}},
 		{"Who coaches people writing novels?", []int64{3}},
 		{"Who teaches in-person writing workshops?", []int64{3}},
-		{"Who knows about people writing software?", []int64{3}},
+		{"Who knows about people writing software?", []int64{3, 10}},
+		{"Who wrote about people writing software?", []int64{3}},
+		{"Who wrote about work?", []int64{3, 4, 10}},
+		{"Who wrote about love?", []int64{10}},
+		{"Who wrote about work schedules?", []int64{10}},
+		{"Who wrote about work in Lisbon?", []int64{10, 9}},
+		{"Who do I know?", []int64{9}},
 		{"Who do I know that mentioned wine?", []int64{5, 6}},
 		{`"people writing about wine"`, []int64{6}},
 		{"Did anyone email about sailing?", []int64{7}},
@@ -346,7 +354,7 @@ func TestAskExcerpt(t *testing.T) {
 
 func TestAskMessageTerms(t *testing.T) {
 	t.Parallel()
-	people := []store.AskProfile{profile(1, "Ana Snow", field("place", "Porto")), profile(2, "Rose"), profile(3, "Example Net")}
+	people := []store.AskProfile{profile(1, "Ana Snow", field("place", "Porto")), profile(2, "Rose", field("place", "Lisbon")), profile(3, "Example Net")}
 	people[0].Emails = []string{"ana@example.org"}
 	people[0].Phones = []string{"+12025550123"}
 	people[2].Emails = []string{"team@example.net"}
@@ -361,7 +369,11 @@ func TestAskMessageTerms(t *testing.T) {
 		{"Who loves creative writing?", []string{"creative", "writing"}},
 		{"Who loves writing?", []string{"writing"}},
 		{"Who wrote about creative writing?", []string{"creative", "writing"}},
-		{"Who wrote about people writing software?", []string{"writing", "software"}},
+		{"Who wrote about work?", []string{"work"}},
+		{"Who wrote about love?", []string{"love"}},
+		{"Who wrote about work schedules?", []string{"work", "schedules"}},
+		{"Who wrote about work in Lisbon?", []string{"work"}},
+		{"Who wrote about people writing software?", []string{"people", "writing", "software"}},
 		{"Who coaches people writing novels?", []string{"coaches", "writing", "novels"}},
 		{"Who teaches in-person writing workshops?", []string{"teaches", "in-person", "writing", "workshops"}},
 		{"Who knows about people writing software?", []string{"writing", "software"}},
@@ -392,7 +404,7 @@ func TestAskMessageTerms(t *testing.T) {
 		{"Does Ana Snow climb?", []string{"ana", "snow", "climb"}},
 		{"example.org", []string{"example.org"}},
 		{"example.net", []string{"example.net"}},
-		{"wine place:Lisbon", nil},
+		{"wine place:Madrid", nil},
 		{"Ana", nil},
 	} {
 		var got []string

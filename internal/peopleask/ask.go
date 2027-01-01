@@ -68,7 +68,7 @@ func Ask(ctx context.Context, text string, profiles []store.AskProfile, now time
 	a := Answer{Question: text, Understood: q.filters, General: q.general, Results: []Result{}}
 	var matches []candidate
 	best := someWords
-	skipMessages := q.usesRequestWords()
+	skipMessages := q.requestFallback
 	for i := range profiles {
 		c, ok := q.evaluate(&profiles[i], now)
 		if !ok {
@@ -87,7 +87,7 @@ func Ask(ctx context.Context, text string, profiles []store.AskProfile, now time
 		a.MessageTerms = q.messageTerms()
 		var writers []Writer
 		writers, a.Lanes = search(ctx, a.MessageTerms)
-		q.mergeWriters(matches, writers)
+		mergeWriters(matches, writers)
 	}
 	matches = slices.DeleteFunc(matches, func(c candidate) bool {
 		return c.tier > best && c.result.Messages == nil
@@ -100,13 +100,13 @@ func Ask(ctx context.Context, text string, profiles []store.AskProfile, now time
 		c.result.Matched = distinctMatches(c.result.Matched)
 		a.Results = append(a.Results, c.result)
 	}
-	if a.Total > ResultLimit && !q.usesRequestWords() {
+	if a.Total > ResultLimit && !q.requestFallback {
 		a.Narrow = narrow(text, matches, best)
 	}
 	return a
 }
 
-func (q *question) mergeWriters(matches []candidate, writers []Writer) {
+func mergeWriters(matches []candidate, writers []Writer) {
 	byID := make(map[int64]int, len(writers))
 	for i, w := range writers {
 		byID[w.PersonID] = i
@@ -117,8 +117,8 @@ func (q *question) mergeWriters(matches []candidate, writers []Writer) {
 		if wrote {
 			c.result.Messages = &writers[j].Evidence
 		}
-		// Keep name and complete word matches first, then writers in rank order.
-		if c.count == len(q.terms) || c.tier == allWords {
+		// Keep allWords matches first, then writers in rank order.
+		if c.tier == allWords {
 			continue
 		}
 		c.order = len(writers) + 1
