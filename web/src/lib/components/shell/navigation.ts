@@ -6,6 +6,7 @@ import Paperclip from '@lucide/svelte/icons/paperclip';
 import Plug from '@lucide/svelte/icons/plug';
 import Settings from '@lucide/svelte/icons/settings';
 import Trash2 from '@lucide/svelte/icons/trash-2';
+import UserRoundSearch from '@lucide/svelte/icons/user-round-search';
 import Users from '@lucide/svelte/icons/users';
 
 import type { ExploreWorkspace } from '../../explore/models';
@@ -23,6 +24,7 @@ export const NAVIGATION_ITEMS: NavigationItem[] = [
   { id: 'everything', label: 'Messages', icon: Inbox },
   { id: 'timeline', label: 'Timeline', icon: CalendarDays },
   { id: 'relationships', label: 'People', icon: Users },
+  { id: 'ask', label: 'Ask', icon: UserRoundSearch },
   { id: 'map', label: 'Map', icon: MapIcon },
   { id: 'files', label: 'Files', icon: Paperclip },
   { id: 'sources', label: 'Sources', icon: Plug },

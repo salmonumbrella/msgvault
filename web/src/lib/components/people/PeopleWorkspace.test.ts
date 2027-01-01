@@ -42,11 +42,12 @@ it('shows Saved badges only when the Saved filter is off', async () => {
     '/api/v1/people/directory': () => Response.json({ people: [{ ...profile(7, 1, []), organizations: [], categories: [], contact_state: 'active' }] }),
   });
   const controller = new RelationshipsController(client, () => 'UTC'); const directory = new DirectoryController(client); const state = new ExploreState(null);
-  const urlState = { ...state.current, directoryContactState: 'active' };
-  const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState, target: null, filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
+  const urlState = { ...state.current, directoryContactState: 'active', identityQuery: 'Synthetic' };
+  const view = render(PeopleWorkspace, { props: { onAsk: vi.fn(), client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState, target: null, filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
   try {
     const list = within(screen.getByRole('complementary', { name: 'People' }));
     await list.findByText('Synthetic One');
+    expect(list.queryByRole('button', { name: /^Ask about/ })).toBeNull();
     expect(list.getByRole('img', { name: 'Saved' })).toBeDefined();
     expect(list.getByText('1 person')).toBeDefined();
     await view.rerender({ urlState: { ...urlState, relationshipSaved: true } });
@@ -74,16 +75,25 @@ it('marks each row whose saved profile covers another row', async () => {
 it.each([
   { relationshipFacet: 'people', identityQuery: '', relationshipCadence: '', empty: 'No people yet', count: '0 people' },
   { relationshipFacet: 'people', identityQuery: 'missing', relationshipCadence: '', empty: 'No matches', count: '0 people' },
+  { relationshipFacet: 'people', identityQuery: ' ab ', relationshipCadence: '', empty: 'No matches', count: '0 people' },
+  { relationshipFacet: 'domains', identityQuery: 'missing', relationshipCadence: '', empty: 'No matches', count: '0 domains' },
   { relationshipFacet: 'domains', identityQuery: '', relationshipCadence: '', empty: 'No domains yet', count: '0 domains' },
   { relationshipFacet: 'people', identityQuery: '', relationshipCadence: 'no_list', empty: 'No matches', count: '0 people' },
 ] as const)('hides the count alongside $empty', async ({ relationshipFacet, identityQuery, relationshipCadence, empty, count }) => {
   const client = clientFor({});
   const controller = new RelationshipsController(client, () => 'UTC'); const directory = new DirectoryController(client); const state = new ExploreState(null);
-  const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: { ...state.current, relationshipFacet, identityQuery, relationshipCadence }, target: null, filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
+  const onAsk = vi.fn();
+  const view = render(PeopleWorkspace, { props: { onAsk, client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: { ...state.current, relationshipFacet, identityQuery, relationshipCadence }, target: null, filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
   try {
     const list = within(screen.getByRole('complementary', { name: 'People' }));
     await list.findByText(empty);
     expect(list.queryByText(count)).toBeNull();
+    if (relationshipFacet === 'people' && identityQuery === 'missing') {
+      await fireEvent.click(list.getByRole('button', { name: 'Ask about “missing”' }));
+      expect(onAsk).toHaveBeenCalledOnce();
+    } else {
+      expect(list.queryByRole('button', { name: /^Ask about/ })).toBeNull();
+    }
   } finally { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
 });
 

@@ -1575,8 +1575,126 @@ describe('AppShell', () => {
       await waitFor(() => expect(document.title).toBe('Planning meeting · Messages · msgvault'));
     });
 
+    it('focuses the only search box on Ask and again after returning to Messages', async () => {
+      const state = shellState('everything');
+      render(AppShell, { client: exploreClient(), state, enabled: false });
+      const nav = within(screen.getByRole('navigation', { name: 'Primary' }));
+      for (const [page, label] of [['Ask', 'Ask about your people'], ['Messages', 'Search messages']] as const) {
+        await fireEvent.click(nav.getByRole('button', { name: new RegExp('^' + page) }));
+        const input = await screen.findByRole('searchbox', { name: label });
+        expect(screen.getAllByRole('searchbox')).toHaveLength(1);
+        await fireEvent.keyDown(window, { key: '/' });
+        expect(document.activeElement).toBe(input);
+      }
+    });
+
+    it('asks the pending People draft, opens a person and restores the answer and filter with Back', async () => {
+      const state = shellState('relationships');
+      state.commitNavigation({ identityQuery: 'dentist' });
+      const fallback = directoryPersonFetch();
+      const questions: string[] = [];
+      const client = createAPIClient(async input => {
+        const request = input as Request;
+        if (!request.url.endsWith('/people/ask')) return fallback(input);
+        const { question } = await request.json();
+        questions.push(question);
+        return Response.json({ question, total: 1, results: [{ person: directoryPerson(7, { display_name: 'Synthetic Person' }), approximate: false }] });
+      });
+      render(AppShell, { client, state, enabled: false });
+      const short = await screen.findByRole('button', { name: 'Ask about “dentist”' });
+      const filter = screen.getByRole('searchbox', { name: 'Filter people' });
+      // Words still being typed that are too short to ask stay on People.
+      await fireEvent.input(filter, { target: { value: 'de' } });
+      await fireEvent.click(short);
+      expect(state.current).toMatchObject({ workspace: 'relationships', identityQuery: 'de' });
+      expect(screen.queryByRole('main', { name: 'Ask' })).toBeNull();
+      await fireEvent.input(filter, { target: { value: 'dentist' } });
+      const ask = await screen.findByRole('button', { name: 'Ask about “dentist”' });
+      const question = 'dentist in Lisbon';
+      await fireEvent.input(screen.getByRole('searchbox', { name: 'Filter people' }), { target: { value: question } });
+      expect(state.current.identityQuery).toBe('dentist');
+      await fireEvent.click(ask);
+      const result = await screen.findByRole('button', { name: /Synthetic Person/ });
+      expect(questions).toEqual([question]);
+      await fireEvent.click(result);
+      await waitFor(() => expect(state.current).toMatchObject({ workspace: 'relationships', directoryPersonID: 7, identityQuery: '' }));
+      expect((await screen.findByRole<HTMLInputElement>('searchbox', { name: 'Filter people' })).value).toBe('');
+      window.history.back();
+      await screen.findByRole('main', { name: 'Ask' });
+      await screen.findByRole('button', { name: /Synthetic Person/ });
+      expect(questions).toEqual([question, question]);
+      expect(screen.getByDisplayValue(question)).toBe(screen.getByRole('searchbox'));
+      window.history.back();
+      expect(await screen.findByRole('searchbox', { name: 'Filter people' })).toBe(screen.getByDisplayValue(question));
+    });
+
+    function askClient(held?: Promise<void>) {
+      const fallback = directoryPersonFetch();
+      let requests = 0;
+      return createAPIClient(async input => {
+        const request = input as Request;
+        if (!request.url.endsWith('/people/ask')) return fallback(input);
+        const { question } = await request.json();
+        if (++requests > 1) await held;
+        const results = ['First', 'Second'].map((name, index) => (
+          { person: directoryPerson(index + 6, { display_name: `${name} Person` }), approximate: false }));
+        return Response.json({ question, total: 2, results });
+      });
+    }
+
+    async function openSecondResultAndGoBack(state: ExploreState) {
+      await fireEvent.click(await screen.findByRole('button', { name: /Second Person/ }));
+      await waitFor(() => expect(state.current).toMatchObject({ workspace: 'relationships', directoryPersonID: 7 }));
+      window.history.back();
+      await screen.findByRole('main', { name: 'Ask' });
+    }
+
+    it('focuses the opened Ask result after Back, and not in the next answer', async () => {
+      const state = shellState('ask');
+      state.commitNavigation({ askQuestion: 'dentist' });
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      render(AppShell, { client: askClient(held), state, enabled: false });
+      await openSecondResultAndGoBack(state);
+
+      // Focus the user puts somewhere while the answer reloads stays there.
+      const box = screen.getByRole('searchbox', { name: 'Ask about your people' });
+      box.focus();
+      release();
+      await screen.findByRole('button', { name: /Second Person/ });
+      await tick();
+      expect(document.activeElement).toBe(box);
+
+      // Forward focuses the People navigation item itself, which is not a place the user put focus.
+      window.history.forward();
+      await waitFor(() => expect(document.activeElement).toBe(
+        within(screen.getByRole('navigation', { name: 'Primary' })).getByRole('button', { name: /^People/ })));
+      window.history.back();
+      await screen.findByRole('main', { name: 'Ask' });
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /Second Person/ })));
+
+      await fireEvent.input(screen.getByRole('searchbox', { name: 'Ask about your people' }), { target: { value: 'florist' } });
+      await fireEvent.click(within(screen.getByRole('search', { name: 'Ask about your people' })).getByRole('button', { name: 'Ask' }));
+      await screen.findByRole('button', { name: /Second Person/ });
+      await tick();
+      expect(state.current.askQuestion).toBe('florist');
+      expect(document.activeElement).not.toBe(screen.getByRole('button', { name: /Second Person/ }));
+    });
+
+    it('keeps the Messages grouping when Escape is pressed on an Ask result', async () => {
+      const state = shellState('ask');
+      state.commitNavigation({ askQuestion: 'dentist' });
+      render(AppShell, { client: askClient(), state, enabled: false });
+      const result = await screen.findByRole('button', { name: /First Person/ });
+      // Switching workspaces keeps the Messages grouping.
+      state.replaceTransient({ groupingChain: ['source'] });
+      result.focus();
+      await fireEvent.keyDown(result, { key: 'Escape' });
+      expect(state.current.groupingChain).toEqual(['source']);
+    });
+
     it.each([
-      ['relationships', 'People'],
+      ['relationships', 'People'], ['ask', 'Ask'], ['map', 'Map'],
       ['everything', 'Messages'], ['files', 'Files'],
       ['sources', 'Sources'], ['deletions', 'Staged deletions']
     ])('shows one visible page title in %s', async (workspace, title) => {

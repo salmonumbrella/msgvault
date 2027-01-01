@@ -36,6 +36,13 @@ describe('Explore URL state', () => {
     expect(away.has('explore')).toBe(false);
   });
 
+  it('keeps the full trimmed question only in Ask links', () => {
+    const question = 'Lisbon & ' + 'a'.repeat(600);
+    const state = { ...defaultExploreURLState, workspace: 'ask', askQuestion: ` ${question} ` } as const;
+    expect(parseExploreURLState(serializeExploreURLState(state))).toMatchObject({ workspace: 'ask', askQuestion: question });
+    expect(serializeExploreURLState({ ...state, workspace: 'relationships' })).not.toContain('askQuestion');
+  });
+
   it('keeps oldest first in the link and sends newest first only while relevance ranks', () => {
     const oldest = {
       ...defaultExploreURLState, workspace: 'everything', sort: [{ field: 'occurred_at', direction: 'asc' }]

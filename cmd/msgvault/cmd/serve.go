@@ -1818,6 +1818,12 @@ func (a *storeAPIAdapter) ListIdentityMatchJudgmentsContext(ctx context.Context,
 	return a.store.ListIdentityMatchJudgmentsContext(ctx, candidateID, limit, beforeID...)
 }
 
+var _ directory.AskPeopleStore = (*storeAPIAdapter)(nil)
+
+func (a *storeAPIAdapter) ListAskProfilesContext(ctx context.Context, now time.Time) ([]store.AskProfile, error) {
+	return a.store.ListAskProfilesContext(ctx, now)
+}
+
 func (a *storeAPIAdapter) DirectoryPeopleForParticipantsAtContext(
 	ctx context.Context, participantIDs []int64, evaluatedAt time.Time,
 ) (map[int64]store.DirectoryPersonSummary, error) {

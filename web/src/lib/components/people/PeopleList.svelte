@@ -36,6 +36,7 @@
   import { ExploreSelectionState } from '../../explore/state.svelte';
   import { compactDate as relativeDate } from '../../util/dates';
   import type { RelationshipFacet } from '../../relationships/models';
+  import { canAsk } from '../../ask';
   import IdentityAvatar from '../common/IdentityAvatar.svelte';
   import SelectionCheckbox from '../common/SelectionCheckbox.svelte';
 
@@ -78,6 +79,7 @@
     onDelete?: () => void;
     onFacetChange: (facet: RelationshipFacet) => void;
     onSortChange: (value: string) => void;
+    onAsk?: () => void;
     onOpen: (key: string) => void;
     onLoadMore?: () => void;
     onRetry?: () => void;
@@ -113,6 +115,7 @@
     onDelete,
     onFacetChange,
     onSortChange,
+    onAsk,
     onOpen,
     onLoadMore = undefined,
     onRetry = undefined,
@@ -249,8 +252,14 @@
         <p class="list-status" role="status">Loading…</p>
       {:else if rows.length === 0}
         <EmptyState
+          class="touch-controls"
           title={query.trim() || filterCount > 0 ? 'No matches' : facet === 'domains' ? 'No domains yet' : 'No people yet'}
-        />
+        >
+          {#if facet === 'people' && onAsk && canAsk(query)}
+            {@const label = `Ask about “${query.trim()}”`}
+            <Button title={label} onclick={onAsk}>{label}</Button>
+          {/if}
+        </EmptyState>
       {:else}
         {#each rows as row, index (row.key)}
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus --
@@ -499,6 +508,11 @@
 
   .cadence { color: var(--text-muted); font-size: var(--font-size-xs); overflow-wrap: anywhere; }
   .cadence.overdue { color: var(--status-warning-ink); }
+
+  /* A long question cuts its button's label instead of widening the list. */
+  .rows :global(.kit-empty-state__actions) { min-width: 0; max-width: 100%; }
+  .rows :global(.kit-empty-state__actions:empty) { display: none; }
+  .rows :global(.kit-empty-state__actions > .kit-button) { min-width: 0; max-width: 100%; }
 
   .list-status {
     margin: 0;

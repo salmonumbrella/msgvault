@@ -209,6 +209,7 @@ export const defaultExploreURLState: ExploreURLState = {
   operationStatus: '',
   settingsAuthority: '',
   settingsCategory: 'overview',
+  askQuestion: '',
   timelineTab: 'day',
   timelineDate: '',
   timelineWith: '',
@@ -444,7 +445,7 @@ function normalize(value: unknown): ExploreURLState {
       : defaultExploreURLState.presentation;
   const legacyFacet: RelationshipFacet | undefined =
     value.workspace === 'people' || value.workspace === 'directory' ? 'people' : value.workspace === 'domains' ? 'domains' : undefined;
-  const workspace = value.workspace === 'everything' || value.workspace === 'timeline' || value.workspace === 'settings' ||
+  const workspace = value.workspace === 'everything' || value.workspace === 'ask' || value.workspace === 'timeline' || value.workspace === 'settings' ||
     value.workspace === 'files' || value.workspace === 'relationships' ||
     value.workspace === 'sources' || value.workspace === 'map' ||
     value.workspace === 'deletions'
@@ -561,6 +562,7 @@ function normalize(value: unknown): ExploreURLState {
     operationStatus,
     settingsAuthority,
     settingsCategory: settingsCategory(value.workspace === 'operations' ? 'overview' : value.settingsCategory, settingsAuthority),
+    askQuestion: typeof value.askQuestion === 'string' ? value.askQuestion.trim() : '',
     timelineTab: value.timelineTab === 'person' || value.timelineTab === 'around' ? value.timelineTab : 'day',
     timelineDate: directoryDay(value.timelineDate),
     timelineWith: timelineReference(value.timelineWith),
@@ -616,6 +618,7 @@ const WORKSPACE_FIELDS: Partial<Record<keyof ExploreURLState, ReadonlyArray<Expl
   relationshipSort: ['relationships'],
   settingsAuthority: ['settings'],
   settingsCategory: ['settings'],
+  askQuestion: ['ask'],
   timelineTab: ['timeline'],
   timelineDate: ['timeline'],
   timelineWith: ['timeline'],
