@@ -142,3 +142,31 @@ func TestServiceDisableKeepsCheckUntilKeyChanges(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "replacement", value)
 }
+
+func TestServiceReplaceKeyStoresAKeyForACustomProvider(t *testing.T) {
+	ctx := t.Context()
+	cfg := config.NewDefaultConfig()
+	cfg.HomeDir = t.TempDir()
+	cfg.Data.DataDir = cfg.HomeDir
+	require.NoError(t, cfg.Save())
+	service := NewService(cfg, testutil.NewTestStore(t), "web")
+	before, err := config.ReadConfigFile(cfg.ConfigFilePath())
+	require.NoError(t, err)
+	const endpoint = "https://models.example.com/v1"
+	provider, err := peoplesweep.CustomProviderConfig(peoplesweep.ProtocolAnthropicMessages, endpoint, "model", false)
+	require.NoError(t, err)
+	provider.RetentionPosture, provider.TrainingPosture = "zero", "none"
+	provider.AllowedSources = []peoplesweep.SourceClass{peoplesweep.SourceConversationText}
+	provider.SourceSince = "2025-01-01"
+	_, err = service.CreateProfile(before.ETag, "custom", provider)
+	require.NoError(t, err)
+	keys := peoplesweep.NewStoredCredentials(cfg.TokensDir())
+	revision, _, err := keys.Revision("custom", endpoint)
+	require.NoError(t, err)
+
+	require.NoError(t, service.ReplaceKey(ctx, "custom", revision, func() (string, error) { return "synthetic-key", nil }))
+
+	value, err := keys.Load("custom", endpoint)
+	require.NoError(t, err)
+	assert.Equal(t, "synthetic-key", value)
+}

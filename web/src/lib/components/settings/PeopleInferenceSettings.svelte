@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { Button, Checkbox, RadioGroup, SelectDropdown, TextInput } from '@kenn-io/kit-ui';
+  import { Button, Checkbox, RadioGroup, SegmentedControl, SelectDropdown, TextInput } from '@kenn-io/kit-ui';
   import type { APIClient } from '../../api/client';
-  import type { PeopleInferencePresetCreateRequest } from '../../api/generated/models';
+  import type {
+    PeopleInferenceCustomTransportProtocol, PeopleInferencePresetCreateRequestPresetId,
+  } from '../../api/generated/models';
   import { credentialStatus, PeopleInferenceController } from '../../settings/people-inference-controller.svelte';
   import TrackedFieldsList from './TrackedFieldsList.svelte';
   import { trackUnsavedForm } from '../../settings/unsaved-forms.svelte';
@@ -14,7 +16,31 @@
   const busy = $derived(controller.busy || configSaving);
   let trackedFields = $state<TrackedFieldsList>();
   export function refreshFields(saved?: { slug: string; sensitive: boolean }): void { trackedFields?.refresh(saved); }
-  let provider = $state<PeopleInferencePresetCreateRequest['preset_id']>('openai');
+  let provider = $state<PeopleInferencePresetCreateRequestPresetId>('openai');
+  const API_STYLES: { value: PeopleInferenceCustomTransportProtocol; label: string; example: string }[] = [
+    { value: 'openai_chat', label: 'OpenAI-compatible chat', example: 'http://127.0.0.1:11434/v1' },
+    { value: 'openai_responses', label: 'OpenAI Responses', example: 'https://api.openai.com/v1' },
+    { value: 'anthropic_messages', label: 'Anthropic Messages', example: 'https://api.anthropic.com/v1' },
+    { value: 'google_generate_content', label: 'Google Gemini', example: 'https://generativelanguage.googleapis.com/v1beta' },
+  ];
+  let mode = $state<'preset' | 'custom'>('preset');
+  let protocol = $state<PeopleInferenceCustomTransportProtocol>('openai_chat');
+  let endpoint = $state('');
+  let noKeyChoice = $state(false);
+  const custom = $derived(mode === 'custom');
+  const shared = $derived(!custom && provider === 'shared');
+  // Read the host as typed: URL would also accept spellings such as 127.1 that the daemon refuses.
+  const endpointHost = $derived(
+    /^https?:\/\/(\[[^\]]*\]|[^[\]/?#:@]*)(?::\d*)?(?:[/?#]|$)/i.exec(endpoint.trim())?.[1]?.toLowerCase() ?? '');
+  const onThisComputer = $derived(endpointHost === 'localhost' || endpointHost === '[::1]' ||
+    /^127(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/.test(endpointHost));
+  const withoutKey = $derived(custom && onThisComputer && noKeyChoice);
+  // A key or a No key choice belongs to the host it was made for.
+  $effect(() => {
+    void endpointHost;
+    noKeyChoice = false;
+    key = '';
+  });
   const sharedLabel = $derived(controller.status?.shared_label);
   const sharedModel = $derived(controller.status?.shared_model ?? '');
   const providerOptions = $derived([
@@ -36,10 +62,10 @@
   let trainingPosture = $state('');
   let removeConfirmationName = $state('');
   trackUnsavedForm({
-    dirty: () => Boolean(name || model || key || replacementKey || allowedSources.length || sourceSince || sourceUntil ||
-      sensitiveChoice || retentionPosture || trainingPosture),
+    dirty: () => Boolean(name || model || endpoint || key || replacementKey || allowedSources.length || sourceSince ||
+      sourceUntil || sensitiveChoice || retentionPosture || trainingPosture),
     discard: () => {
-      name = model = key = replacementKey = sourceSince = sourceUntil = '';
+      name = model = endpoint = key = replacementKey = sourceSince = sourceUntil = '';
       sensitiveChoice = retentionPosture = trainingPosture = '';
       allowedSources = [];
     },
@@ -51,23 +77,25 @@
       controller.error = 'Enter a valid profile name using letters, digits, dots, underscores, colons, or hyphens.';
       return;
     }
-    const shared = provider === 'shared';
-    if (!shared && (!model.trim() || !key) || allowedSources.length === 0 || !sourceSince ||
+    if (!shared && (!model.trim() || (!withoutKey && !key)) || (custom && !endpoint.trim()) ||
+      allowedSources.length === 0 || !sourceSince ||
       !retentionPosture.trim() || !trainingPosture.trim() || !sensitiveChoice) {
       controller.error = shared ? 'Complete the archive disclosure policy before creating a profile.'
-        : 'Complete the model, key, and archive disclosure policy before creating a profile.';
+        : `Complete the ${custom ? 'endpoint, ' : ''}model, key, and archive disclosure policy before creating a profile.`;
       return;
     }
     await controller.create(stableName, {
-      preset_id: provider, model: shared ? sharedModel : model.trim(), allowed_sources: allowedSources,
+      ...(custom ? { custom: { protocol, endpoint: endpoint.trim(), without_key: withoutKey } } : { preset_id: provider }),
+      model: shared ? sharedModel : model.trim(), allowed_sources: allowedSources,
       source_since: sourceSince, source_until: sourceUntil || undefined,
       allow_sensitive: sensitiveChoice === 'allow',
       retention_posture: retentionPosture.trim(), training_posture: trainingPosture.trim(),
-    }, shared ? '' : key);
+    }, shared || withoutKey ? '' : key);
     key = '';
     if (controller.status?.profiles.some((profile) => profile.name === stableName)) {
       name = '';
       model = '';
+      endpoint = '';
       allowedSources = [];
       sourceSince = '';
       sourceUntil = '';
@@ -113,15 +141,35 @@
 
     <form class="form" onsubmit={(event) => { event.preventDefault(); void createProfile(); }}>
       <h3>Add a profile</h3>
-      <SelectDropdown title="Provider" value={provider} disabled={busy}
-        options={providerOptions}
-        onchange={(value) => { provider = value as typeof provider; key = ''; }} />
+      <!-- The wrapper keeps the form's grid from stretching the switch past its two labels. -->
+      <div>
+        <SegmentedControl ariaLabel="Provider type" value={mode} disabled={busy}
+          options={[{ value: 'preset', label: 'Preset' }, { value: 'custom', label: 'Other provider' }]}
+          onchange={(value) => { mode = value as typeof mode; key = ''; noKeyChoice = false; }} />
+      </div>
+      {#if custom}
+        <SelectDropdown title="API style" value={protocol} disabled={busy} options={API_STYLES}
+          onchange={(value) => protocol = value as typeof protocol} />
+      {:else}
+        <SelectDropdown title="Provider" value={provider} disabled={busy}
+          options={providerOptions}
+          onchange={(value) => { provider = value as typeof provider; key = ''; }} />
+      {/if}
       <label>Profile name<TextInput bind:value={name} required autocomplete="off" disabled={busy} block /></label>
-      {#if provider === 'shared'}
+      {#if shared}
         <p class="note">Model {sharedModel}, set by {sharedLabel}</p>
       {:else}
+        {#if custom}
+          <label>Endpoint<TextInput bind:value={endpoint} inputmode="url" autocomplete="off" required block
+            placeholder={API_STYLES.find((style) => style.value === protocol)?.example} /></label>
+        {/if}
         <label>Model ID<TextInput bind:value={model} required autocomplete="off" block /></label>
-        <label>API key<TextInput type="password" bind:value={key} autocomplete="new-password" required block /></label>
+        {#if custom && onThisComputer}
+          <Checkbox bind:checked={noKeyChoice} label="No key (local server only)" />
+        {/if}
+        {#if !withoutKey}
+          <label>API key<TextInput type="password" bind:value={key} autocomplete="new-password" required block /></label>
+        {/if}
       {/if}
       <fieldset>
         <legend>Archive source classes</legend>

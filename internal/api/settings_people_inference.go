@@ -521,7 +521,7 @@ func writePeopleKeyError(w http.ResponseWriter, err error, fallback string) {
 	case errors.Is(err, personenrollment.ErrSettingsRead):
 		apiwire.WriteError(w, http.StatusInternalServerError, "settings_read_failed", "Could not read settings")
 	case errors.Is(err, personenrollment.ErrProfileMissing):
-		apiwire.WriteError(w, http.StatusNotFound, "provider_not_found", "A stored-key preset provider was not found")
+		apiwire.WriteError(w, http.StatusNotFound, "provider_not_found", "A stored-key provider was not found")
 	case errors.Is(err, personenrollment.ErrBindingChanged):
 		apiwire.WriteError(w, http.StatusConflict, "provider_binding_changed", "Provider destination changed; reload settings")
 	case errors.Is(err, personenrollment.ErrInvalidProfile):

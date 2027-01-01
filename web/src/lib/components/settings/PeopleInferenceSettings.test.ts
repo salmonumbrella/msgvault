@@ -15,6 +15,7 @@ const profile: PeopleInferenceProfileSetting = {
 };
 const status: PeopleInferenceSettingsResponse = {
   profiles: [profile], configured_enabled: false, running_enabled: false, pending_restart: false,
+  brief_enabled: true, commitments_enabled: false, commitment_consent_active: false,
 };
 const preset = {
   preset_id: 'openrouter' as const, model: 'model-one', allowed_sources: ['conversation_text'],
@@ -59,6 +60,17 @@ async function checkAndConsent(controller: PeopleInferenceController): Promise<v
   await controller.check();
   controller.disclosureConfirmed = true;
   await controller.consent();
+}
+
+// Fills the fields every profile needs besides its provider and key.
+async function fillProfile(): Promise<void> {
+  await fireEvent.input(screen.getByLabelText('Profile name'), { target: { value: 'routed' } });
+  await fireEvent.input(screen.getByLabelText('Model ID'), { target: { value: 'model-one' } });
+  await fireEvent.click(screen.getByLabelText('Conversation text'));
+  await fireEvent.input(screen.getByLabelText('Archive data since (YYYY-MM-DD)'), { target: { value: '2025-01-01' } });
+  await fireEvent.input(screen.getByLabelText('Retention statement'), { target: { value: 'No retention' } });
+  await fireEvent.input(screen.getByLabelText('Training statement'), { target: { value: 'No training' } });
+  await fireEvent.click(screen.getByLabelText('Allow sensitive content'));
 }
 
 describe('PeopleInferenceSettings', () => {
@@ -153,6 +165,67 @@ describe('PeopleInferenceSettings', () => {
     await expect(writes[0]!.json()).resolves.toEqual(preset);
     await expect(writes[1]!.json()).resolves.toEqual({ value: 'synthetic-secret' });
     expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('');
+  });
+
+  it('creates an Anthropic profile through Other provider', async () => {
+    const { client, requests } = fixture({ ...status, profiles: [] });
+    const controller = new PeopleInferenceController(client);
+    await controller.load();
+    render(PeopleInferenceSettings, { client, controller });
+    await fireEvent.input(await screen.findByLabelText('API key'), { target: { value: 'preset-secret' } });
+    await fireEvent.click(screen.getByRole('radio', { name: 'Other provider' }));
+    expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('');
+    await fireEvent.click(screen.getByRole('combobox', { name: /^API style:/ }));
+    await fireEvent.click(screen.getByRole('option', { name: 'Anthropic Messages' }));
+    expect(screen.getByLabelText('Endpoint').getAttribute('placeholder')).toBe('https://api.anthropic.com/v1');
+    await fireEvent.input(screen.getByLabelText('Endpoint'), { target: { value: ' https://models.example.com/v1 ' } });
+    await fillProfile();
+    await fireEvent.input(screen.getByLabelText('API key'), { target: { value: 'synthetic-secret' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Create profile' }));
+    await screen.findByText('Stored key');
+    const writes = requests.filter(request => request.method !== 'GET');
+    const { preset_id: _, ...policy } = preset;
+    await expect(writes[0]!.json()).resolves.toEqual({ ...policy,
+      custom: { protocol: 'anthropic_messages', endpoint: 'https://models.example.com/v1', without_key: false } });
+    await expect(writes[1]!.json()).resolves.toEqual({ value: 'synthetic-secret' });
+  });
+
+  it('offers No key only for an endpoint on this computer and drops it with the host', async () => {
+    const { client, requests } = fixture({ ...status, profiles: [] });
+    const controller = new PeopleInferenceController(client);
+    await controller.load();
+    render(PeopleInferenceSettings, { client, controller });
+    await fireEvent.click(await screen.findByRole('radio', { name: 'Other provider' }));
+    const endpoint = screen.getByLabelText('Endpoint');
+    const noKey = () => screen.queryByLabelText('No key (local server only)') as HTMLInputElement | null;
+    for (const url of ['http://localhost:11434/v1', 'http://LOCALHOST/v1', 'http://127.0.0.2/v1', 'https://[::1]:8080/v1']) {
+      await fireEvent.input(endpoint, { target: { value: url } });
+      expect(noKey(), url).not.toBeNull();
+    }
+    for (const url of ['https://models.example.com/v1', 'http://127.1/v1', 'http://localhost.example.com/v1',
+      'http://127.0.0.1@models.example.com/v1', 'localhost:11434']) {
+      await fireEvent.input(endpoint, { target: { value: url } });
+      expect(noKey(), url).toBeNull();
+    }
+
+    await fireEvent.input(endpoint, { target: { value: 'http://127.0.0.1:11434/v1' } });
+    await fireEvent.input(screen.getByLabelText('API key'), { target: { value: 'stale-secret' } });
+    await fireEvent.click(noKey()!);
+    expect(screen.queryByLabelText('API key')).toBeNull();
+    await fireEvent.input(endpoint, { target: { value: 'https://models.example.com/v1' } });
+    expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('');
+    await fireEvent.input(endpoint, { target: { value: 'http://127.0.0.1:11434/v1' } });
+    expect(noKey()!.checked).toBe(false);
+
+    await fireEvent.click(noKey()!);
+    await fillProfile();
+    await fireEvent.click(screen.getByRole('button', { name: 'Create profile' }));
+    await waitFor(() => expect(requests.some((request) => request.method === 'PUT')).toBe(true));
+    await waitFor(() => expect(controller.busy).toBe(false));
+    const writes = requests.filter(request => request.method !== 'GET');
+    expect(writes).toHaveLength(1);
+    expect((await writes[0]!.json()).custom).toEqual(
+      { protocol: 'openai_chat', endpoint: 'http://127.0.0.1:11434/v1', without_key: true });
   });
 
   it('creates a shared provider profile without a model or key', async () => {

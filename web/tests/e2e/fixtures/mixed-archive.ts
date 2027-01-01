@@ -112,7 +112,10 @@ export async function installMixedArchive(page: Page, size: ArchiveSize = 'small
   );
   await page.route('**/api/v1/settings/people-inference', (route) => route.fulfill({
     headers: { ETag: '"people-inference"' },
-    json: { profiles: [], configured_enabled: false, running_enabled: false, pending_restart: false },
+    json: {
+      profiles: [], configured_enabled: false, running_enabled: false, pending_restart: false,
+      brief_enabled: true, commitments_enabled: false, commitment_consent_active: false,
+    },
   }));
   await page.route('**/api/v1/explore', (route) => route.fulfill({ json: fixture.firstPage }));
   await page.route('**/api/v1/explore/groups', (route) =>
