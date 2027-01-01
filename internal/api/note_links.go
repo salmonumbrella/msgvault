@@ -11,6 +11,9 @@ import (
 )
 
 func (s *Server) saveNoteLinkTitles(ctx context.Context, id int64, body string) {
+	if cfg, ok := s.currentConfig(); !ok || !cfg.People.Notes.LinkPreviews {
+		return
+	}
 	st, ok := s.store.(directory.ActivityStore)
 	if !ok {
 		return
@@ -23,22 +26,17 @@ func (s *Server) saveNoteLinkTitles(ctx context.Context, id int64, body string) 
 		s.logger.Warn("Could not read saved note link titles")
 		return
 	}
-	cfg, ok := s.currentConfig()
-	enabled := ok && cfg.People.Notes.LinkPreviews
-	if !enabled && len(saved[id]) == 0 {
-		return
-	}
 	titles := make(map[string]string)
 	var missing []string
-	for _, url := range linktitles.Find(store.NoteTextWithoutMentions(body)) {
+	urls := linktitles.Find(store.NoteTextWithoutMentions(body))
+	for _, url := range urls[:min(5, len(urls))] {
 		if title, found := saved[id][url]; found {
 			titles[url] = title
-		} else if enabled {
+		} else {
 			missing = append(missing, url)
 		}
 	}
 	if len(missing) > 0 {
-		releaseOperationGate(ctx)
 		fetched := linktitles.Fetch(ctx, s.remoteImages, missing)
 		if len(fetched) < len(missing) {
 			s.logger.Debug("Some note link titles were unavailable")
@@ -47,14 +45,6 @@ func (s *Server) saveNoteLinkTitles(ctx context.Context, id int64, body string) 
 	}
 	if maps.Equal(titles, saved[id]) {
 		return
-	}
-	if len(missing) > 0 {
-		done, err := s.beginMutation("save note link titles")(ctx)
-		if err != nil {
-			s.logger.Warn("Could not acquire write gate for note link titles")
-			return
-		}
-		defer done()
 	}
 	if err := st.SetDailyNoteLinkTitlesContext(ctx, id, body, titles); err != nil {
 		s.logger.Warn("Could not save note link titles")

@@ -13,7 +13,6 @@ import (
 	"github.com/dlclark/regexp2"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
-	"golang.org/x/sync/errgroup"
 
 	"go.kenn.io/msgvault/internal/remoteimage"
 	"go.kenn.io/msgvault/internal/textutil"
@@ -55,22 +54,17 @@ func Fetch(ctx context.Context, fetcher *remoteimage.Fetcher, urls []string) map
 	f.Accept, f.UserAgent = "text/html", "msgvault"
 	titles := make(map[string]string)
 	var mu sync.Mutex
-	var group errgroup.Group
-	group.SetLimit(5)
+	var group sync.WaitGroup
 	for _, url := range urls {
-		if ctx.Err() != nil {
-			break
-		}
-		group.Go(func() error {
+		group.Go(func() {
 			if title := fetchTitle(ctx, &f, url); title != "" {
 				mu.Lock()
 				titles[url] = title
 				mu.Unlock()
 			}
-			return nil
 		})
 	}
-	_ = group.Wait()
+	group.Wait()
 	return titles
 }
 
