@@ -116,10 +116,9 @@ with the saved contact point.
 While a lookup is calling its provider, other writes, such as saving a link, can
 return 503 `operation_in_progress`; try them again when the lookup finishes.
 
-Both routes return 401 `unauthorized` without a valid API key. On a 500, check
-the daemon log and repeat the request. On a 503, wait and repeat it. The daemon
-may be running a backup or shutting down. Use the same key when you repeat a
-lookup request.
+On a 500, check the daemon log and repeat the request. On a 503, wait and repeat
+it. The daemon may be running a backup or shutting down. Use the same key when
+you repeat a lookup request.
 
 ### Person fact decisions
 

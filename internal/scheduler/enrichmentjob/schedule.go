@@ -277,9 +277,6 @@ func (r *Schedule) RunNow(run *personenrichment.DurableRun) error {
 	defer r.mu.Unlock()
 	r.pending = append(r.pending, run.ID)
 	_, err := r.scheduler.StartJob(researchJob, false)
-	if err != nil {
-		r.pending = r.pending[:len(r.pending)-1]
-	}
 	return err
 }
 
