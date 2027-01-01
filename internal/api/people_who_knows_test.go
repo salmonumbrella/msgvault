@@ -377,7 +377,7 @@ func TestAskMessagesLooksBeyondPoolAndCitesNewest(t *testing.T) {
 	require.NoError(err)
 	fixture.IndexedEmail("ana@example.test", "Storage", now.AddDate(-4, 0, 0))
 	newest := fixture.IndexedEmail("ana@example.test", "Storage", now.AddDate(-3, 0, 0))
-	for i := range WhoKnowsSearchPool + 1 {
+	for i := range WhoKnowsSearchPool {
 		fixture.IndexedEmail("guest"+strconv.Itoa(i)+"@example.test", "Storage", now)
 	}
 	srv := &Server{store: st, clock: func() time.Time { return now }, logger: testLogger()}

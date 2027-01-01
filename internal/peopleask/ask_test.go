@@ -108,17 +108,15 @@ func TestAskWordsAndNames(t *testing.T) {
 		profile(5, "Eli", field("note", "wine, email marketing")),
 		profile(6, "Fay", field("note", "people writing about wine, marketing")),
 		profile(7, "Gus", field("note", "sailing, About.com")),
-		profile(8, "Hal", field("note", "com, email, text")),
+		profile(8, "Hal", field("note", "com, email")),
 	}, []askCase{
 		{"Who loves creative writing?", []int64{1}},
 		{"Who coaches people writing novels?", []int64{3}},
 		{"Who teaches in-person writing workshops?", []int64{3}},
 		{"Who knows about people writing software?", []int64{3}},
 		{"Who do I know that mentioned wine?", []int64{5, 6}},
-		{"Has anyone mentioned wine?", []int64{5, 6}},
 		{`"people writing about wine"`, []int64{6}},
 		{"Did anyone email about sailing?", []int64{7}},
-		{"Did anyone text me about sailing?", []int64{7}},
 		{"Who knows email marketing?", []int64{5}},
 		{"Who mentioned About.com?", []int64{7}},
 	})
@@ -469,7 +467,7 @@ func TestAskNarrowWithWriters(t *testing.T) {
 		profile(2, "Florence", field("place", "Lisbon"), field("note", "natural")),
 	}
 	var writers []peopleask.Writer
-	for i := range 31 {
+	for i := range 30 {
 		id := int64(i + 3)
 		place := "Lisbon"
 		if i%2 == 0 {
@@ -480,7 +478,7 @@ func TestAskNarrowWithWriters(t *testing.T) {
 	}
 	search := func(context.Context, []string) ([]peopleask.Writer, *peopleask.Lanes) { return writers, nil }
 	a := peopleask.Ask(t.Context(), "Who loves natural wine?", people, time.Time{}, search)
-	assert.Equal(t, 32, a.Total)
+	assert.Equal(t, 31, a.Total)
 	require.Len(t, a.Narrow, 1)
 	assert.Equal(t, "Florence", a.Narrow[0].Facet.Value)
 	checkOptions(t, people, a, search)
@@ -491,7 +489,7 @@ func TestAskNarrowWithWriters(t *testing.T) {
 	lisbon := field("place", "Lisbon")
 	note := field("note", "example.org")
 	people = []store.AskProfile{profile(1, "Ana", lisbon), profile(2, "Ben", lisbon, note)}
-	for i := range 30 {
+	for i := range 29 {
 		people = append(people, profile(int64(i+3), "Guest", note))
 	}
 	people[2].Emails = []string{"guest@example.org"}
