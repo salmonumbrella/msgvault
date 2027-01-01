@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest';
+import { createAPIClient } from '../api/client';
+import { directoryFilters, facetValues, peopleListState, takeFacets, typedFacet } from './facets';
+
+const groups = [{ id: 4, name: 'Angel investors' }];
+const today = '2026-12-03';
+const signal = new AbortController().signal;
+
+describe('palette facets', () => {
+  it('extracts complete filters and preserves ordinary text and unfinished values', () => {
+    expect(takeFacets('ada company:"Example Labs" colour:red group:"angel investors" tag:inv', groups)).toEqual({
+      facets: [
+        { field: 'company', value: 'Example Labs', label: 'company:Example Labs' },
+        { field: 'group', value: '4', label: 'group:Angel investors' },
+      ],
+      rest: 'ada colour:red tag:inv',
+    });
+  });
+
+  it.each([
+    ['tag:', 'tag', ''],
+    ['company:Ex', 'company', 'Ex'],
+    ['tag:"board mem', 'tag', 'board mem'],
+    ['tag:"board group:Board ', 'tag', 'board group:Board '],
+    ['group:"Angel investors"', 'group', 'Angel investors'],
+    ['touch:soon ', 'touch', 'soon'],
+    ['group:unknown ', 'group', 'unknown'],
+    ['contacted:recent ', 'contacted', 'recent'],
+  ])('keeps %j available for suggestions', (token, field, partial) => {
+    const text = 'ada ' + token;
+    expect(takeFacets(text, groups)).toEqual({ facets: [], rest: text });
+    expect(typedFacet(text)).toEqual({ field, partial, rest: 'ada ' });
+  });
+
+  it.each(['ada', 'colour:red', 'prefix-tag:inv'])('leaves %s in people search', text => {
+    expect(typedFacet(text)).toBeNull();
+  });
+
+  it('can replace an unknown group without losing following text', () => {
+    expect(typedFacet('group:missing ada')).toEqual({ field: 'group', partial: 'missing', rest: 'ada' });
+  });
+
+  it.each([
+    ['overdue', 'overdue', 'Overdue'], ['due', 'due', 'Due'],
+    ['listed', 'listed', 'On a contact list'], ['none', 'no_list', 'No contact list'],
+  ])('maps touch:%s to Directory cadence and suppresses Show all', async (word, cadence, label) => {
+    const { facets } = takeFacets(`touch:${word} `, groups);
+    const rows = await facetValues(createAPIClient(), 'touch', word, signal);
+    expect(rows.find(row => row.label === label)?.facet).toEqual(facets[0]);
+    expect(directoryFilters(facets, today)).toEqual({ cadence });
+    expect(peopleListState(facets, 'ada', today)).toBeNull();
+  });
+
+  it.each([
+    ['<30d', today, '2026-11-04'], ['<2w', today, '2026-11-20'],
+    ['>6m', today, '2026-06-02'], ['>1m', '2024-03-31', '2024-02-28'],
+    ['>1y', '2024-02-29', '2023-02-27'],
+  ])('applies %s on %s with inclusive Directory endpoints', (range, day, boundary) => {
+    const { facets } = takeFacets(`contacted:${range} `, groups);
+    const recent = range.startsWith('<');
+    expect(directoryFilters(facets, day)).toEqual(recent
+      ? { last_contact_after: boundary + 'T00:00:00Z' }
+      : { last_contact_before: boundary + 'T23:59:59.999999999Z' });
+    expect(peopleListState(facets, '', day)).toMatchObject({
+      directoryLastContactAfter: recent ? boundary : '', directoryLastContactBefore: recent ? '' : boundary,
+    });
+  });
+
+  it('uses the last value per field and clears unrelated People filters and selection', () => {
+    const { facets } = takeFacets('company:Example tag:old group:"Angel investors" tag:investor ', groups);
+    expect(directoryFilters(facets, today)).toEqual({ organization: 'Example', category: 'investor', group: 4 });
+    expect(peopleListState(facets, ' ada ', today)).toEqual({
+      workspace: 'relationships', relationshipFacet: 'people', identityQuery: 'ada',
+      directoryOrganization: 'Example', directoryCategory: 'investor', directoryGroup: 4,
+      relationshipSaved: true, relationshipShowAll: false, relationshipCadence: '', relationshipDueWithinDays: null,
+      directoryContactState: '', directoryPrimaryChannel: '', directoryLastContactAfter: '', directoryLastContactBefore: '',
+      peopleDuplicates: false, directoryPersonID: null, relationshipTarget: null, relationshipFiles: false,
+    });
+  });
+});
+
+describe('facetValues', () => {
+  it.each([
+    ['company', 'Ex', '/api/v1/organizations', { organizations: [{ name: 'Example Labs' }] }, 'Example Labs'],
+    ['group', 'INV', '/api/v1/person-groups', { groups: [...groups, { id: 5, name: 'Board' }] }, 'Angel investors'],
+    ['tag', 'mem', '/api/v1/people/categories', { categories: [
+      { value: 'board member', person_count: 2 }, { value: 'other', person_count: 1 },
+    ] }, 'board member'],
+  ] as const)('narrows %s choices and produces the same pill as typing', async (field, partial, path, data, label) => {
+    let requested: URL | undefined;
+    const client = createAPIClient(async input => {
+      requested = new URL((input as Request).url);
+      return Response.json(data);
+    });
+    const rows = await facetValues(client, field, partial, signal);
+    expect(requested?.pathname).toBe(path);
+    if (field === 'company') expect(Object.fromEntries(requested!.searchParams)).toEqual({ q: partial, limit: '20' });
+    expect(rows.map(row => row.label)).toEqual([label]);
+    expect(rows.map(row => row.facet)).toEqual(takeFacets(`${field}:"${label}" `, groups).facets);
+    if (field === 'tag') expect(rows[0]?.description).toBe('2 people');
+  });
+
+  it.each([['touch', 'list', ['listed', 'none']], ['contacted', '>6', ['>6m']]] as const)(
+    'narrows %s presets by label or value', async (field, partial, values) => {
+      const rows = await facetValues(createAPIClient(), field, partial, signal);
+      expect(rows.map(row => row.facet.value)).toEqual(values);
+    });
+
+  it.each(['company', 'tag', 'group'] as const)('reports a failed %s request', async field => {
+    const client = createAPIClient(async () => Response.json({}, { status: 500 }));
+    await expect(facetValues(client, field, '', signal)).rejects.toThrow();
+  });
+});

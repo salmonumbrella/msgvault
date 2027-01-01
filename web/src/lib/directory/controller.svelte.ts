@@ -542,7 +542,7 @@ function sameDirectoryFilters(left: DirectoryURLState, right: DirectoryURLState)
     left.directorySort === right.directorySort
   );
 }
-function directoryDateBoundary(value: string, endOfDay: boolean): string | undefined {
+export function directoryDateBoundary(value: string, endOfDay: boolean): string | undefined {
   const trimmed = value.trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return undefined;
   return `${trimmed}T${endOfDay ? '23:59:59.999999999' : '00:00:00'}Z`;
