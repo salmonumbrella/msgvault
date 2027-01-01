@@ -1041,6 +1041,73 @@ func TestImportLimitIsSharedAcrossIncrementalAndReconcile(t *testing.T) {
 	assert.Equal(88, finalTotal, "the next run must resume the pages left by the limit")
 }
 
+func TestImportResumesLimitedRecheck(t *testing.T) {
+	t.Parallel()
+	const chatID = "!edit:example.test"
+	for _, phase := range []string{"incremental", "recheck"} {
+		t.Run(phase, func(t *testing.T) {
+			require := require.New(t)
+			now := time.Now().UTC().Truncate(time.Second)
+			f := beepertest.New(t)
+			ch := budgetTestChat(chatID, 42, now.Add(-72*time.Hour))
+			ch.Msgs[0].Text = "Meet Monday"
+			newer := ch.Msgs[1:]
+			if phase == "incremental" {
+				ch.Msgs = ch.Msgs[:1:1]
+				ch.LastActivity = ch.Msgs[0].Timestamp
+			}
+			f.AddChat(ch)
+			imp, st, done := newTestImporter(t, f)
+			defer done()
+			opts := ImportOptions{AccountID: "signal", NoMedia: true}
+			syncChat := func(limit int) {
+				t.Helper()
+				opts.Limit = limit
+				_, err := imp.Import(t.Context(), opts)
+				require.NoError(err)
+			}
+			checkText := func(want string) {
+				t.Helper()
+				var snippet string
+				require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(
+					`SELECT snippet FROM messages WHERE source_message_id = ?`), ch.Msgs[0].ID).Scan(&snippet))
+				require.Equal(want, snippet)
+			}
+			syncChat(0)
+			ch.Msgs[0].Text = "Meet Tuesday"
+			if phase == "incremental" {
+				for i, m := range newer {
+					m.Timestamp = now.Add(time.Duration(i-40) * time.Minute)
+					f.AppendMsg(chatID, m)
+				}
+			} else {
+				// Rewriting the first page spends the limit. Another chat
+				// advances the watermark, leaving this one quiet.
+				for i := range 20 {
+					ch.Msgs[41-i].Text = "edited"
+				}
+				f.AddChat(budgetTestChat("!busy:example.test", 1, now))
+			}
+			syncChat(20)
+			checkText("Meet Monday")
+			syncChat(0)
+			checkText("Meet Tuesday")
+
+			// Once caught up, the old edit is outside the normal window.
+			ch.Msgs[0].Text = "Meet Wednesday"
+			f.ResetRequests()
+			syncChat(0)
+			checkText("Meet Tuesday")
+			if phase == "recheck" {
+				for _, req := range f.Requests() {
+					path, _, _ := strings.Cut(req, "?")
+					assert.NotEqual(t, "/v1/chats/"+chatID, path)
+				}
+			}
+		})
+	}
+}
+
 // A quiet chat drops out of activity-filtered listings once another chat moves
 // the watermark past it, so a finished chat that stops at the limit must be
 // revisited for its own sake.

@@ -819,6 +819,8 @@ func TestMergedChatBackfillsUnfinishedMember(t *testing.T) {
 				syncOne(member.ID, 1)
 				require.False(t, state.Chats[member.ID].Done)
 				require.Len(t, queryStoredBeeperMessages(t, st), 2)
+				state.Chats[member.ID].RecheckFrom = "2026-01-01T00:00:00Z"
+				state.Chats[merged.ID].RecheckFrom = "2026-01-02T00:00:00Z"
 			}
 			member.MergedIntoChatID = merged.ID
 			merged.Merge.ChatIDs = append(merged.Merge.ChatIDs, member.ID)
@@ -829,7 +831,12 @@ func TestMergedChatBackfillsUnfinishedMember(t *testing.T) {
 			require.NoError(t, err)
 			base.Merge(state)
 			state = base
+			if mode == "partial" {
+				assert.Empty(t, state.Chats[member.ID].RecheckFrom)
+				assert.Equal(t, "2026-01-01T00:00:00Z", state.Chats[merged.ID].RecheckFrom)
+			}
 			syncOne(merged.ID, 0)
+			assert.Empty(t, state.Chats[merged.ID].RecheckFrom)
 			assert.Len(t, queryStoredBeeperMessages(t, st), 4)
 			assert.True(t, state.Chats[merged.ID].Done)
 		})

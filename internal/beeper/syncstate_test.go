@@ -78,14 +78,18 @@ func TestSyncStateMergeTakesCheckpointNewerPending(t *testing.T) {
 	assert := assert.New(t)
 	base := NewSyncState()
 	base.EnsureChat("!caught-up:x").NewerPending = true
+	base.EnsureChat("!caught-up:x").RecheckFrom = "2026-01-01T00:00:00Z"
 	base.EnsureChat("!limited:x")
 
 	checkpoint := NewSyncState()
 	checkpoint.EnsureChat("!caught-up:x")
 	checkpoint.EnsureChat("!limited:x").NewerPending = true
+	checkpoint.EnsureChat("!limited:x").RecheckFrom = "2026-01-02T00:00:00Z"
 
 	base.Merge(checkpoint)
 
+	assert.Empty(base.Chats["!caught-up:x"].RecheckFrom)
+	assert.Equal("2026-01-02T00:00:00Z", base.Chats["!limited:x"].RecheckFrom)
 	assert.False(base.Chats["!caught-up:x"].NewerPending, "the checkpoint already fetched the newer messages")
 	assert.True(base.Chats["!limited:x"].NewerPending, "the checkpoint still has newer messages to fetch")
 }

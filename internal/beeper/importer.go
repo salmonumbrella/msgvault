@@ -817,7 +817,7 @@ func (imp *Importer) enumerateChats(ctx context.Context, syncID, sourceID int64,
 			cs.Gone = false
 		}
 		tailOnly := tailScan && !activityCutoff.IsZero() && !ch.LastActivity.After(activityCutoff)
-		if cs := state.Chats[ch.ID]; cs != nil && (cs.walkUnfinished() || cs.NewerPending) {
+		if cs := state.Chats[ch.ID]; cs != nil && cs.needsVisit() {
 			// Unfinished chats are included independently of activity.
 			tailOnly = false
 		}
@@ -856,7 +856,7 @@ func (imp *Importer) enumerateChats(ctx context.Context, syncID, sourceID int64,
 		}
 		// Only an unfiltered listing can identify missing completed chats.
 		// Quiet chats are normally absent from activity-filtered listings.
-		if !cs.walkUnfinished() && !cs.NewerPending && !params.LastActivityAfter.IsZero() {
+		if !cs.needsVisit() && !params.LastActivityAfter.IsZero() {
 			continue
 		}
 		// A resumed scan must not spend its budget re-probing chats whose
@@ -1160,6 +1160,10 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *w
 	// Keep routing evidence for the member, but only the merge container
 	// may assign its messages to a conversation.
 	if ch.MergedIntoChatID != "" {
+		if cutoff := parseWatermark(cs.RecheckFrom); !cutoff.IsZero() {
+			state.EnsureChat(ch.MergedIntoChatID).saveRecheckFrom(cutoff)
+			cs.RecheckFrom = ""
+		}
 		// Unarchived member messages can predate the container's oldest cursor.
 		if !cs.Done {
 			merged := state.EnsureChat(ch.MergedIntoChatID)
@@ -1258,6 +1262,7 @@ func (imp *Importer) syncChat(ctx context.Context, syncID, sourceID int64, ch *w
 	// can use up a run's limit every time and would then hold the walk back.
 	resumesKeepHistory := cs.Done && cs.walkUnfinished()
 	if cs.Newest != "" {
+		reconcileCutoff = cs.saveRecheckFrom(reconcileCutoff)
 		err = imp.incrementalChat(ctx, cc, sum)
 		if err == nil && !sum.Stopped && !cc.limitReached() && !resumesKeepHistory && (cs.Done || sum.FetchErrors == fetchErrsBefore) {
 			err = imp.reconcileChat(ctx, cc, reconcileCutoff, sum)
@@ -2356,11 +2361,13 @@ func (imp *Importer) reconcileChat(ctx context.Context, cc *chatScope, cutoff ti
 			sum.Stopped = true
 			return nil
 		}
-		if cc.limitReached() || reachedCutoff || len(page.Items) == 0 || !page.HasMore || page.OldestCursor == "" {
-			return nil
+		if reachedCutoff || len(page.Items) == 0 || !page.HasMore || page.OldestCursor == "" {
+			break
 		}
 		cursor, direction = page.OldestCursor, "before"
 	}
+	// Reaching the page cap also completes this bounded check.
+	cc.cs.RecheckFrom = ""
 	return nil
 }
 
