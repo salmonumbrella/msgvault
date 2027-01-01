@@ -1026,7 +1026,7 @@ text or visual embedding endpoint to another server, Settings clears its
 refuses to move it while the daemon has that key. To use an environment key with
 the new server, edit `config.toml` on the daemon's computer.
 
-### Import a contacts file {#import-contacts}
+### Import a contacts file
 
 **Settings › Contacts** can also add people from an Apple, Google, LinkedIn or
 Facebook export, without connecting an account. You see a preview before
