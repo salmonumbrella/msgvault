@@ -38,11 +38,14 @@ type AttemptCompletion struct {
 // WorkConflictClause keeps the generation attached to the
 // trigger kind selected by triggerFromMaskAndGeneration. Each publisher writes
 // one trigger bit, so a generation replaces the stored value only when that
-// incoming kind has at least the stored kind's priority.
+// incoming kind has at least the stored kind's priority. The first fresh
+// trigger replaces the consumed one even between polls, when the active
+// attempt owns the original trigger but holds no lease.
 const WorkConflictClause = `
 	ON CONFLICT (person_id, profile_fingerprint) DO UPDATE SET
 		trigger_mask = CASE
-			WHEN person_enrichment_work.lease_owner IS NOT NULL
+			WHEN (person_enrichment_work.lease_owner IS NOT NULL
+			      OR person_enrichment_work.active_attempt_id IS NOT NULL)
 			 AND NOT person_enrichment_work.has_fresh_trigger
 			 AND (person_enrichment_work.trigger_mask <> excluded.trigger_mask
 			      OR person_enrichment_work.trigger_generation <> excluded.trigger_generation)
@@ -50,7 +53,8 @@ const WorkConflictClause = `
 			ELSE person_enrichment_work.trigger_mask | excluded.trigger_mask
 		END,
 		trigger_generation = CASE
-			WHEN person_enrichment_work.lease_owner IS NOT NULL
+			WHEN (person_enrichment_work.lease_owner IS NOT NULL
+			      OR person_enrichment_work.active_attempt_id IS NOT NULL)
 			 AND NOT person_enrichment_work.has_fresh_trigger
 			 AND (person_enrichment_work.trigger_mask <> excluded.trigger_mask
 			      OR person_enrichment_work.trigger_generation <> excluded.trigger_generation)

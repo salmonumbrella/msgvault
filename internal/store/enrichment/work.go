@@ -340,6 +340,16 @@ func (s *Store) claimWorkOnce(
 			if err != nil {
 				return err
 			}
+			// A pending job must be polled with its original request, even
+			// when the work row already describes the next lookup.
+			if active.JobID != "" {
+				trigger = active.Trigger
+			}
+		} else if trigger.Kind == personenrichment.TriggerManual {
+			trigger, err = recoverManualExpiry(ctx, tx, token, triggerMask, trigger)
+			if err != nil {
+				return err
+			}
 		}
 		lease = &personenrichment.WorkLease{
 			Token: token, ProviderName: options.ProviderName, ProfileFingerprint: fingerprint,
@@ -349,6 +359,33 @@ func (s *Store) claimWorkOnce(
 		return nil
 	})
 	return lease, err
+}
+
+// Older versions kept the manual generation and lost the claim ID when
+// expiry arrived between polls. Give that expiry a stable generation only
+// if this person's manual request has already finished.
+func recoverManualExpiry(
+	ctx context.Context, tx dbcore.BoundTx, token personenrichment.LeaseToken,
+	mask int64, manual personenrichment.Trigger,
+) (personenrichment.Trigger, error) {
+	expiry, err := ledger.TriggerMask(personenrichment.TriggerExpiry)
+	if err != nil || mask&expiry == 0 {
+		return manual, err
+	}
+	var finished bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM person_enrichment_attempts
+		WHERE person_id = ? AND profile_fingerprint = ? AND trigger_kind = ?
+		  AND trigger_generation = ? AND completed_at IS NOT NULL)`,
+		token.WorkPersonID, token.ProfileFingerprint, manual.Kind, manual.Generation).Scan(&finished); err != nil {
+		return manual, fmt.Errorf("check completed manual enrichment lookup: %w", err)
+	}
+	if !finished {
+		return manual, nil
+	}
+	trigger := personenrichment.Trigger{Kind: personenrichment.TriggerExpiry, Generation: "expiry-after:" + manual.Generation}
+	return trigger, updateEnrichmentWorkLeaseTx(ctx, tx, token,
+		`trigger_mask = ?, trigger_generation = ?`, expiry, trigger.Generation)
 }
 
 // A coalesced row carries several trigger bits but one generation. Claims

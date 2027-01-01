@@ -600,3 +600,58 @@ func TestScheduledEnrichmentCountsPersonWaitingImmediatelyAfterKeyRejection(t *t
 	require.True(state.Paused)
 	require.Equal(int64(1), state.Waiting)
 }
+
+func TestPersonEnrichmentScheduleExpiryDuringManualLookup(t *testing.T) {
+	s := newRestartSchedule(t, "ana@example.test", "ben@example.test")
+	ctx := t.Context()
+	due, err := s.repo.ListPersonEnrichmentWorkContext(ctx, enrichment.PersonEnrichmentWorkFilter{Limit: 2})
+	require.NoError(t, err)
+	require.Len(t, due, 2)
+	ana := due[0].PersonID
+	run, _, err := s.repo.StartManualPersonEnrichmentRunContext(ctx, ana, s.profile.Fingerprint, "hand", s.now)
+	require.NoError(t, err)
+
+	var accepted personenrichment.Request
+	var starts []string
+	s.provider = &enrichmenttest.Provider{
+		StartFunc: func(_ context.Context, req personenrichment.Request) (personenrichment.Attempt, error) {
+			starts = append(starts, req.Identity.Email)
+			if len(starts) == 1 {
+				accepted = req
+				return personenrichment.Attempt{
+					State: personenrichment.AttemptPending, RequestID: "accepted", JobID: "job-1",
+					PollAfter: time.Minute, StartedAt: s.now, AdapterVersion: "schedule-adapter-v1",
+					SchemaVersion: "schedule-wire-v1", ProgramFingerprint: enrichmenttest.ProgramFingerprint(t),
+				}, nil
+			}
+			result := enrichmenttest.Result(t, req, s.target, "request:"+req.RequestHash[:16], "")
+			return personenrichment.Attempt{
+				State: personenrichment.AttemptComplete, RequestID: result.RequestID,
+				AdapterVersion: result.AdapterVersion, SchemaVersion: result.SchemaVersion,
+				ProgramFingerprint: enrichmenttest.ProgramFingerprint(t), Result: &result,
+			}, nil
+		},
+		PollFunc: func(_ context.Context, a personenrichment.Attempt) (personenrichment.Result, error) {
+			return enrichmenttest.Result(t, accepted, s.target, a.RequestID, a.JobID), nil
+		},
+	}
+	processed, err := s.runner().Worker.RunOnce(ctx, run.ID)
+	require.NoError(t, err)
+	require.True(t, processed)
+	require.NoError(t, s.repo.PutPersonEnrichmentWorkContext(ctx, enrichment.PersonEnrichmentWorkInput{
+		PersonID: ana, ProfileFingerprint: s.profile.Fingerprint, DueAt: s.now.Add(-time.Hour),
+		Trigger: personenrichment.Trigger{Kind: personenrichment.TriggerExpiry, Generation: "claim:99"},
+	}))
+	s.now = s.now.Add(15 * time.Minute)
+	require.NoError(t, s.wake(ctx))
+	assert.Equal(t, []string{"ana@example.test", "ana@example.test", "ben@example.test"}, starts)
+	attempts, err := s.repo.ListPersonEnrichmentAttemptsContext(ctx, enrichment.PersonEnrichmentAttemptFilter{
+		PersonID: ana, Limit: 3,
+	})
+	require.NoError(t, err)
+	require.Len(t, attempts, 2)
+	assert.Equal(t, "claim_expiry", attempts[0].TriggerKind)
+	assert.Equal(t, "claim:99", attempts[0].TriggerGeneration)
+	assert.Equal(t, "manual:hand", attempts[1].TriggerGeneration)
+	assert.Equal(t, "succeeded", attempts[1].State)
+}

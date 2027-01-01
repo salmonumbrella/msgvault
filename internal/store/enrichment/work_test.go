@@ -1512,3 +1512,38 @@ func TestPersonEnrichmentSuccessfulCompletionComposesInsideCallerTransaction(t *
 	require.NotNil(work[0].ActiveAttemptID)
 	assert.Equal(attempt.ID, *work[0].ActiveAttemptID)
 }
+
+func TestPersonEnrichmentClaimRepairsExpiryBehindFinishedManualLookup(t *testing.T) {
+	f := newEnrichmentWorkFixture(t)
+	ctx := t.Context()
+	manual := personenrichment.Trigger{Kind: personenrichment.TriggerManual, Generation: "manual:hand"}
+	expiry := personenrichment.Trigger{Kind: personenrichment.TriggerExpiry, Generation: "claim:99"}
+	put := func(trigger personenrichment.Trigger) {
+		require.NoError(t, f.repo.PutPersonEnrichmentWorkContext(ctx, enrichment.PersonEnrichmentWorkInput{
+			PersonID: f.person.ID, ProfileFingerprint: f.profile.Fingerprint, Trigger: trigger, DueAt: f.now,
+		}))
+	}
+	run := f.startRun(t, "original")
+	put(manual)
+	put(expiry)
+	lease := f.claim(t, run.ID, "first")
+	require.Equal(t, manual, lease.Trigger, "unconsumed manual work still takes priority")
+	start := testAttemptStart(&f, run.ID, "a")
+	start.Trigger = manual
+	attempt, _, err := f.repo.BeginAttempt(ctx, lease.Token, start)
+	require.NoError(t, err)
+	require.NoError(t, f.repo.MarkTerminal(ctx, attempt.Token, personenrichment.SafeFailure{
+		Class: personenrichment.FailureInvalidOutput, Message: "invalid provider output",
+	}))
+
+	// Recreate the mixed row older versions left after the poll ended.
+	put(manual)
+	put(expiry)
+	next := f.startRun(t, "scheduled")
+	repaired := f.claim(t, next.ID, "second")
+	require.Equal(t, personenrichment.TriggerExpiry, repaired.Trigger.Kind)
+	assert.NotEqual(t, manual.Generation, repaired.Trigger.Generation)
+	f.setNow(repaired.LeaseUntil.Add(time.Second))
+	reclaimed := f.claim(t, next.ID, "third")
+	assert.Equal(t, repaired.Trigger, reclaimed.Trigger)
+}
