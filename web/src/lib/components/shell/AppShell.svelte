@@ -1457,7 +1457,7 @@
           openOperationAuthority,
           () => void shellData.jobs.refresh(true),
           operationsController,
-          () => directoryController.reloadFirstPage(),
+          () => { void shellData.refreshDuplicates(); return directoryController.reloadFirstPage(); },
           openDirectoryPerson
         )}{/if}
       {:else if exploreState.current.workspace === 'timeline'}

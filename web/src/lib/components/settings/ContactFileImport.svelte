@@ -1,7 +1,15 @@
 <script module lang="ts">
+  import { importPeopleFile, listCardDAVBooks, listPersonImports } from '../../api/generated/api/api';
+  import type { ImportSourceOption } from '../../people/contact-import';
+
+  type Saved = { saved: Awaited<ReturnType<typeof importPeopleFile>> | undefined; file: File; from: ImportSourceOption };
+
   // The save in flight, if any. It outlives the page that started it, so a page
-  // mounted before it ends can show it and reload the recent imports.
-  let saving: Promise<unknown> | undefined;
+  // mounted before it ends can show how it ended.
+  let saving: Promise<Saved> | undefined;
+
+  // Nothing was saved: msgvault restarted or the file changed since the preview.
+  const previewExpired = ({ saved }: Saved) => saved?.error?.error === 'contact_import_preview_required';
 </script>
 
 <script lang="ts">
@@ -18,7 +26,6 @@
   } from '@kenn-io/kit-ui';
   import { getContext, onDestroy, onMount, tick } from 'svelte';
   import type { APIClient } from '../../api/client';
-  import { importPeopleFile, listCardDAVBooks, listPersonImports } from '../../api/generated/api/api';
   import type { PersonImport } from '../../api/generated/models';
   import {
     IMPORT_SOURCES,
@@ -27,7 +34,6 @@
     leftOutText,
     reportLines,
     type ImportSource,
-    type ImportSourceOption,
   } from '../../people/contact-import';
   import { formatDateTime } from '../../util/format';
   import InlineNotice from '../common/InlineNotice.svelte';
@@ -77,11 +83,7 @@
   onDestroy(() => leaving.abort());
   onMount(() => {
     void loadRecent();
-    void saving?.then(() => {
-      if (leaving.signal.aborted) return;
-      stage = { step: 'idle' };
-      void loadRecent();
-    });
+    void saving?.then(settle);
   });
 
   async function loadRecent(): Promise<void> {
@@ -128,18 +130,21 @@
     stage = { step: 'importing' };
     const request = importPeopleFile(file, { format: from.format, file_name: file.name, preview_token: report.preview_token }, client)
       .catch(() => undefined)
+      .then((saved) => ({ saved, file, from }))
       .finally(() => (saving = undefined));
     saving = request;
-    const saved = await request;
-    // Nothing was saved: msgvault restarted or the file changed since the preview.
-    if (saved?.error?.error === 'contact_import_preview_required') {
-      if (!leaving.signal.aborted) await preview(file, from, true);
-      return;
-    }
+    const ended = await request;
+    if (!previewExpired(ended)) void changed?.();
+    await settle(ended);
+  }
+
+  /** Shows how a save ended, on the page that started it or one opened while it ran. */
+  async function settle(ended: Saved): Promise<void> {
+    if (leaving.signal.aborted) return;
+    const { saved, file, from } = ended;
+    if (previewExpired(ended)) return preview(file, from, true);
     if (saved?.data) stage = { step: 'done', file, report: saved.data };
     else fail("The import didn't finish. Anyone already saved stays saved. Import the same file again to finish.", saved?.error?.message, () => void preview(file, from));
-    void changed?.();
-    if (leaving.signal.aborted) return;
     void loadRecent();
     await tick();
     resultHeading?.focus();

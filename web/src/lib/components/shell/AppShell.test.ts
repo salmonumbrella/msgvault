@@ -4537,9 +4537,10 @@ it('offers cache recovery after accepting a duplicate', async () => {
   } finally { rendered.unmount(); state.destroy(); }
 });
 
-it('opens possible duplicates, reread, from a contact import result', async () => {
+it('counts the pairs a contact import queued and opens them, reread, from its result', async () => {
   window.history.replaceState(null, '', '/');
   let listReads = 0;
+  let queued = 0;
   const report = { format: 'vcard', file_name: 'Contacts.vcf', status: 'complete', created_at: '2026-01-01T12:00:00Z', left_out: [],
     counts: { created: 1, with_history: 0, matched: 0, review: 2, failed: 0, skipped: 0 }, preview_token: 'token-1' };
   const client = createAPIClient(async input => {
@@ -4547,11 +4548,15 @@ it('opens possible duplicates, reread, from a contact import result', async () =
     const url = new URL(request.url);
     const path = url.pathname;
     if (path.endsWith('/identity/match-candidates')) {
-      if (url.searchParams.get('limit') !== '500') listReads++;
-      return Response.json({ candidates: [], limit: Number(url.searchParams.get('limit')), offset: 0 });
+      // The sidebar counts with a limit of 500; the duplicates list reads with its own.
+      const counting = url.searchParams.get('limit') === '500';
+      if (!counting) listReads++;
+      return Response.json({ candidates: Array.from({ length: counting ? queued : 0 }, () => ({})), limit: Number(url.searchParams.get('limit')), offset: 0 });
     }
     if (path === '/api/v1/people/imports') {
-      return request.method === 'GET' ? Response.json({ imports: [] }) : Response.json(report, { status: url.searchParams.has('dry_run') ? 200 : 201 });
+      if (request.method === 'GET') return Response.json({ imports: [] });
+      if (!url.searchParams.has('dry_run')) queued = 2;
+      return Response.json(report, { status: url.searchParams.has('dry_run') ? 200 : 201 });
     }
     if (path === '/api/v1/carddav/books') return Response.json({ books: [] });
     if (path === '/api/v1/carddav/connections') return Response.json({ connections: [] });
@@ -4576,7 +4581,9 @@ it('opens possible duplicates, reread, from a contact import result', async () =
     await screen.findByRole('heading', { name: 'Import contacts from a file' });
     await fireEvent.change(rendered.container.querySelector('input[type="file"]')!, { target: { files: [new File(['x'], 'Contacts.vcf')] } });
     await fireEvent.click(await screen.findByRole('button', { name: 'Import' }));
-    await fireEvent.click(await screen.findByRole('button', { name: 'Review 2 possible duplicates' }));
+    const review = await screen.findByRole('button', { name: 'Review 2 possible duplicates' });
+    await screen.findByRole('button', { name: 'People 2' });
+    await fireEvent.click(review);
     await screen.findByRole('heading', { name: 'Possible duplicates' });
     await waitFor(() => expect(listReads).toBe(2));
     expect(state.current.peopleDuplicates).toBe(true);

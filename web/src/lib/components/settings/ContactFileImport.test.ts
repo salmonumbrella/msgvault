@@ -163,26 +163,33 @@ describe('ContactFileImport', () => {
     expect(daemon.uploads()).toHaveLength(0);
   });
 
-  it('aborts a preview, but not a save, when the page is left, and follows the save on return', async () => {
-    const held = () => new Promise<Response>(() => {});
-    const previewing = fakeDaemon((_url, request) => request.method === 'POST' ? held() : undefined);
-    const first = render(ContactFileImport, { client: previewing.client });
-    await choose(vcf(), first.container);
+  it('aborts a preview when the page is left', async () => {
+    const daemon = fakeDaemon((_url, request) => request.method === 'POST' ? new Promise<Response>(() => {}) : undefined);
+    const view = render(ContactFileImport, { client: daemon.client });
+    await choose(vcf(), view.container);
     await screen.findByText('Reading Contacts.vcf…');
-    await waitFor(() => expect(previewing.uploads()).toHaveLength(1));
-    first.unmount();
-    expect(previewing.uploads()[0]!.signal.aborted).toBe(true);
+    await waitFor(() => expect(daemon.uploads()).toHaveLength(1));
+    view.unmount();
+    expect(daemon.uploads()[0]!.signal.aborted).toBe(true);
+  });
 
-    let saved = false;
+  it.each([
+    ['the result', 201, report({ id: 1, status: 'complete' }), 'Imported Contacts.vcf', 2, 1],
+    ['the failure', 500, { error: 'internal_error', message: 'Synthetic detail' },
+      "The import didn't finish. Anyone already saved stays saved. Import the same file again to finish.", 2, 1],
+    ['a renewed preview', 409, { error: 'contact_import_preview_required' },
+      'The earlier preview expired. Check this one, then import.', 3, 0],
+  ])('shows %s on a page opened while a save was running', async (_case, status, body, text, uploads, refreshes) => {
+    let ended = false;
     let finish = () => {};
-    const saving = fakeDaemon((url, request) => {
+    const daemon = fakeDaemon((url, request) => {
       if (request.method === 'GET' && url.pathname.endsWith('/people/imports'))
-        return Response.json({ imports: [report({ id: 1, status: saved ? 'complete' : 'interrupted' })] });
+        return Response.json({ imports: ended && status !== 409 ? [report({ id: 1, status: 'complete' })] : [] });
       if (request.method === 'POST' && !url.searchParams.has('dry_run')) {
         return new Promise<Response>((resolve) => {
           finish = () => {
-            saved = true;
-            resolve(Response.json(report({ id: 1, status: 'complete' }), { status: 201 }));
+            ended = true;
+            resolve(Response.json(body, { status }));
           };
         });
       }
@@ -192,21 +199,24 @@ describe('ContactFileImport', () => {
       finish();
       await new Promise((done) => setTimeout(done));
     });
-    const second = render(ContactFileImport, { client: saving.client });
-    await choose(vcf(), second.container);
+    const onDirectoryChange = vi.fn();
+    const left = render(ContactFileImport, { client: daemon.client, onDirectoryChange });
+    await choose(vcf(), left.container);
     await fireEvent.click(await screen.findByRole('button', { name: 'Import' }));
-    await screen.findByText('Importing contacts…');
-    await waitFor(() => expect(saving.uploads()).toHaveLength(2));
-    second.unmount();
-    expect(saving.uploads()[1]!.signal.aborted).toBe(false);
+    await waitFor(() => expect(daemon.uploads()).toHaveLength(2));
+    left.unmount();
+    expect(daemon.uploads()[1]!.signal.aborted).toBe(false);
 
-    // Coming back before the save ends shows it running, then the finished row.
-    render(ContactFileImport, { client: saving.client });
+    render(ContactFileImport, { client: daemon.client, onDirectoryChange });
     expect(screen.getByText('Importing contacts…')).toBeDefined();
-    await screen.findByText('Not finished');
     finish();
-    await screen.findByText('Complete');
+    const shown = await screen.findByText(text);
     expect(screen.queryByText('Importing contacts…')).toBeNull();
+    // Only a finished result has a heading to take focus.
+    if (status === 201) await waitFor(() => expect(document.activeElement).toBe(shown));
+    if (status !== 409) await screen.findByRole('list', { name: 'Recent imports' });
+    expect(daemon.uploads()).toHaveLength(uploads);
+    expect(onDirectoryChange).toHaveBeenCalledTimes(refreshes);
   });
 
   it('remembers the tab, and falls back to Apple for an unknown stored one', async () => {
