@@ -15,6 +15,7 @@
   ],
   "shortcuts": [
     { "name": "People", "url": "/?workspace=relationships", "icons": [{ "src": "/icons/app-192.png", "sizes": "192x192", "type": "image/png" }] },
-    { "name": "Messages", "url": "/?workspace=everything", "icons": [{ "src": "/icons/app-192.png", "sizes": "192x192", "type": "image/png" }] }
+    { "name": "Messages", "url": "/?workspace=everything", "icons": [{ "src": "/icons/app-192.png", "sizes": "192x192", "type": "image/png" }] },
+    { "name": "Ask", "url": "/?workspace=ask", "icons": [{ "src": "/icons/app-192.png", "sizes": "192x192", "type": "image/png" }] }
   ]
 }
