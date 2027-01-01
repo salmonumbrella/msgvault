@@ -103,17 +103,7 @@ func (s *Store) CreatePersonReminderContext(ctx context.Context, input PersonRem
 			return err
 		}
 		if input.SourceEntryID != nil {
-			// Keep the source alive without blocking an edit waiting for the person.
-			lock := ""
-			if s.dialect.DriverName() == postgresDriverName {
-				lock = " FOR KEY SHARE"
-			}
-			var entryID int64
-			err = tx.QueryRowContext(ctx, `SELECT id FROM daily_note_entries WHERE id = ?`+lock, *input.SourceEntryID).Scan(&entryID)
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrDailyNoteEntryNotFound
-			}
-			if err != nil {
+			if err := s.lockDailyNoteEntryTx(ctx, tx, *input.SourceEntryID); err != nil {
 				return err
 			}
 		}

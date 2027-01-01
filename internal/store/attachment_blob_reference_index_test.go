@@ -23,6 +23,12 @@ func TestAttachmentBlobReferencedUsesIndexes(t *testing.T) {
 			for _, index := range tc.indexes {
 				assert.Contains(t, plan, "SEARCH attachments USING INDEX "+index+" ", "blob checks must seek each reference index:\n%s", plan)
 			}
+			if tc.hash != "" {
+				assert.Contains(t, plan, "idx_daily_note_entry_files_hash")
+			}
+			if tc.path != "" {
+				assert.Contains(t, plan, "idx_daily_note_entry_files_path")
+			}
 			assert.NotContains(t, plan, "SCAN attachments", "blob checks must not scan attachments per file:\n%s", plan)
 		})
 	}

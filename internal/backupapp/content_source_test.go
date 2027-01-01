@@ -847,3 +847,53 @@ func TestBackupCaptureFailsLoudlyAfterLogicalDeletion(t *testing.T) {
 	require.Error(createErr)
 	assert.Contains(createErr.Error(), hash)
 }
+
+func TestNoteFilePackedRestore(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
+			r := require.New(t)
+			ctx := t.Context()
+			f := newVaultFixture(t)
+			data := []byte("meeting")
+			hash := hashOf(data)
+			path := canonicalPath(hash)
+			opts := backup.CreateOptions{DBPath: f.dbPath, ContentDir: f.attDir, DataDir: f.dataDir}
+			if legacy {
+				f.addBlob(data, path)
+				_, err := f.store.DB().ExecContext(ctx, "DROP TABLE daily_note_entry_files")
+				r.NoError(err)
+			} else {
+				note, err := f.store.CreateDailyNoteEntryContext(ctx, store.DailyNoteEntryInput{LocalDate: "2026-10-13", Body: "Meeting"})
+				r.NoError(err)
+				f.writeLoose(path, data)
+				_, err = f.store.AddDailyNoteEntryFileContext(ctx, note.ID, hash, path, "plan.txt", "text/plain", int64(len(data)))
+				r.NoError(err)
+				r.Equal(1, f.pack().BlobsPacked)
+				opts.ContentSource = f.contentSource()
+			}
+			repo, err := backup.Init(filepath.Join(t.TempDir(), "repo"))
+			r.NoError(err)
+			app := backupapp.New("test")
+			manifest, err := backup.Create(ctx, repo, app, opts)
+			r.NoError(err)
+			if !legacy {
+				stats, err := backupapp.ParseStats(manifest.Stats)
+				r.NoError(err)
+				r.Zero(stats.AttachmentRows)
+			}
+			dir := filepath.Join(t.TempDir(), "restored")
+			result, err := backup.Restore(ctx, repo, app, backup.RestoreOptions{TargetDir: dir, PackedContent: backupapp.NewPackedRestoreTarget(packstore.DefaultLimits())})
+			r.NoError(err)
+			r.Equal(int64(1), result.PackedAttachmentBlobs)
+			st, err := store.OpenForTest(ctx, result.DBPath)
+			r.NoError(err)
+			t.Cleanup(func() { _ = st.Close() })
+			r.NoError(st.InitSchema())
+			blobs, err := attachmentstore.New(packcatalog.New(st), filepath.Join(dir, "attachments"))
+			r.NoError(err)
+			reader, _, err := blobs.Open(ctx, hash)
+			r.NoError(err)
+			r.Equal(data, readAllAndClose(t, reader))
+		})
+	}
+}

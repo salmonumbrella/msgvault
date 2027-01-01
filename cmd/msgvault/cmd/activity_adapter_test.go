@@ -1,8 +1,10 @@
 package cmd
 
 import (
+	"bytes"
 	"fmt"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,6 +13,7 @@ import (
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/api/directory"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
@@ -44,4 +47,32 @@ func TestStoreAPIAdapterServesActivityRoute(t *testing.T) {
 	srv.Router().ServeHTTP(response, request)
 
 	require.Equal(http.StatusOK, response.Code, response.Body.String())
+}
+
+func TestStoreAPIAdapterNoteFileUpload(t *testing.T) {
+	r := require.New(t)
+	st := testutil.NewTestStore(t)
+	ctx := t.Context()
+	cfg := &config.Config{Data: config.DataConfig{DataDir: t.TempDir()}}
+	srv := api.NewServer(cfg, &storeAPIAdapter{store: st, config: cfg}, nil, slog.New(slog.DiscardHandler))
+	defer func() { r.NoError(srv.Shutdown(ctx)) }()
+	note, err := st.CreateDailyNoteEntryContext(ctx, store.DailyNoteEntryInput{LocalDate: "2026-10-13", Body: "Meeting"})
+	r.NoError(err)
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("file", "plan.txt")
+	r.NoError(err)
+	_, err = part.Write([]byte("meeting"))
+	r.NoError(err)
+	r.NoError(writer.Close())
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("/api/v1/days/entries/%d/files", note.ID), &body)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	resp := httptest.NewRecorder()
+	srv.Router().ServeHTTP(resp, req)
+	r.Equal(http.StatusCreated, resp.Code, resp.Body.String())
+	entries, err := st.ListDailyNoteEntriesContext(ctx, note.LocalDate, 1, 0)
+	r.NoError(err)
+	r.Len(entries, 1)
+	r.Len(entries[0].Files, 1)
+	r.Equal("plan.txt", entries[0].Files[0].Filename)
 }

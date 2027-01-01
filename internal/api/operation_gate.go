@@ -709,7 +709,7 @@ func classifyRequestGate(r *http.Request, auth requestAuthentication) (requestGa
 	if backupReadPostPaths[r.URL.Path] {
 		return requestGateAPIRead, "", nil
 	}
-	if operationGateExemptPaths[r.URL.Path] || strings.HasPrefix(r.URL.Path, "/api/v1/cli/runs/") || strings.HasPrefix(r.URL.Path, agentTokensPath+"/") || strings.HasPrefix(r.URL.Path, "/api/v1/carddav/microsoft/authorize") {
+	if isNoteFileUpload(r) || operationGateExemptPaths[r.URL.Path] || strings.HasPrefix(r.URL.Path, "/api/v1/cli/runs/") || strings.HasPrefix(r.URL.Path, agentTokensPath+"/") || strings.HasPrefix(r.URL.Path, "/api/v1/carddav/microsoft/authorize") {
 		return requestGateNone, "", nil
 	}
 	if readOnlyPostRouteRequest(r) {

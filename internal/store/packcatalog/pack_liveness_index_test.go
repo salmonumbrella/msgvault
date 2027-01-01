@@ -20,7 +20,7 @@ func TestAttachmentPackLivenessQueriesUseExpressionIndexes(t *testing.T) {
 		indexPrefix string
 	}{
 		"resolve": {
-			plan:        dbtest.ExplainQueryPlan(t, db, resolveAttachmentBlobSQL, hash, hash, hash),
+			plan:        dbtest.ExplainQueryPlan(t, db, resolveAttachmentBlobSQL, hash, hash, hash, hash),
 			indexPrefix: "SEARCH a USING COVERING INDEX ",
 		},
 		"prune": {
@@ -39,6 +39,7 @@ func TestAttachmentPackLivenessQueriesUseExpressionIndexes(t *testing.T) {
 				"content liveness must use its expression index:\n%s", tc.plan)
 			assert.Contains(tc.plan, tc.indexPrefix+"idx_attachments_thumbnail_hash_lower",
 				"thumbnail liveness must use its expression index:\n%s", tc.plan)
+			assert.Contains(tc.plan, "idx_daily_note_entry_files_hash")
 			assert.NotContains(tc.plan, "CORRELATED", "liveness must not rescan attachments per mapping:\n%s", tc.plan)
 		})
 	}

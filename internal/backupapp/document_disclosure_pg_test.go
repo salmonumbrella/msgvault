@@ -9,6 +9,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/store/packdb"
 )
 
 func TestDocumentDisclosureTableExistsUsesPostgresCatalog(t *testing.T) {
@@ -24,8 +25,8 @@ func TestDocumentDisclosureTableExistsUsesPostgresCatalog(t *testing.T) {
 	require.NoError(err)
 	t.Cleanup(func() { _ = tx.Rollback() })
 
-	require.True(documentDisclosureUsesPostgres(t.Context(), tx))
-	exists, err := documentDisclosureTableExists(
+	require.True(packdb.UsesPostgres(t.Context(), tx))
+	exists, err := packdb.TableExists(
 		t.Context(), tx, "msgvault_document_disclosure_missing_table", true,
 	)
 	require.NoError(err)

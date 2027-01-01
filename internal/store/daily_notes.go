@@ -35,17 +35,18 @@ const (
 // DailyNoteEntry is one human-authored entry on a calendar day, together with
 // the persons it explicitly targets. It is deliberately not activity evidence.
 type DailyNoteEntry struct {
-	ID        int64     `json:"id"`
-	LocalDate string    `json:"local_date"`
-	Ordinal   int64     `json:"ordinal"`
-	Kind      string    `json:"kind" enum:"note,call,meeting,email"`
-	Body      string    `json:"body"`
-	Author    string    `json:"author"`
-	Source    string    `json:"source"`
-	SourceRef *string   `json:"source_ref,omitzero" nullable:"false"`
-	PersonIDs []int64   `json:"person_ids"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID        int64                `json:"id"`
+	LocalDate string               `json:"local_date"`
+	Ordinal   int64                `json:"ordinal"`
+	Kind      string               `json:"kind" enum:"note,call,meeting,email"`
+	Body      string               `json:"body"`
+	Author    string               `json:"author"`
+	Source    string               `json:"source"`
+	SourceRef *string              `json:"source_ref,omitzero" nullable:"false"`
+	PersonIDs []int64              `json:"person_ids"`
+	Files     []DailyNoteEntryFile `json:"files"`
+	CreatedAt time.Time            `json:"created_at"`
+	UpdatedAt time.Time            `json:"updated_at"`
 }
 
 type DailyNoteEntryInput struct {
@@ -343,7 +344,6 @@ func loadDailyNoteEntryTx(
 	if err != nil {
 		return nil, fmt.Errorf("read daily note entry: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
 	entries, err := scanDailyNoteRows(rows)
 	if err != nil {
 		return nil, err
@@ -351,7 +351,7 @@ func loadDailyNoteEntryTx(
 	if len(entries) == 0 {
 		return nil, ErrDailyNoteEntryNotFound
 	}
-	return &entries[0], nil
+	return &entries[0], loadNoteFiles(ctx, tx, entries)
 }
 
 func (s *Store) ListDailyNoteEntriesContext(
@@ -476,8 +476,11 @@ func (s *Store) listDailyNoteEntries(
 	if err != nil {
 		return nil, fmt.Errorf("list daily note entries: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-	return scanDailyNoteRows(rows)
+	entries, err := scanDailyNoteRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	return entries, loadNoteFiles(ctx, s.db, entries)
 }
 
 func queryDailyNoteRowsDB(
@@ -580,6 +583,7 @@ func appendDailyNoteRow(
 }
 
 func scanDailyNoteRows(rows rowsScanner) ([]DailyNoteEntry, error) {
+	defer func() { _ = rows.Close() }()
 	entries := make([]DailyNoteEntry, 0)
 	for rows.Next() {
 		row, err := scanDailyNoteRow(rows)
@@ -598,6 +602,7 @@ func scanDailyNoteRows(rows rowsScanner) ([]DailyNoteEntry, error) {
 }
 
 func scanDailyNotePageRows(rows rowsScanner) ([]DailyNoteEntry, int64, error) {
+	defer func() { _ = rows.Close() }()
 	entries := make([]DailyNoteEntry, 0)
 	var total int64
 	for rows.Next() {

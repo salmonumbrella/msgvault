@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/kit/backup"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/store/packdb"
 )
 
 // attachmentBlobsQuery counts the distinct content-bearing hashes reachable
@@ -23,8 +24,7 @@ import (
 const attachmentBlobsQuery = `SELECT COUNT(*) FROM (
 	SELECT content_hash AS h FROM attachments WHERE ` + store.ContentBearingAttachmentPredicate + `
 	UNION
-	SELECT thumbnail_hash AS h FROM attachments WHERE ` + store.ThumbnailBearingAttachmentPredicate + `
-)`
+	SELECT thumbnail_hash AS h FROM attachments WHERE ` + store.ThumbnailBearingAttachmentPredicate
 
 // Stats is msgvault's manifest stats payload (moved from backup.ManifestStats;
 // identical field order and json tags).
@@ -39,17 +39,19 @@ type Stats struct {
 	DateRange       [2]string `json:"date_range"`
 }
 
-// rowQuerier is the query surface computeManifestStats needs, satisfied by
-// both *sql.Tx (freeze-time capture) and *sql.DB (restore-time proof).
-type rowQuerier interface {
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}
-
 // computeManifestStats runs the manifest stats queries against q. Capture
 // and restore share this one implementation, so the restore proof compares
 // numbers derived by exactly the same queries the manifest recorded.
-func computeManifestStats(ctx context.Context, q rowQuerier) (Stats, error) {
+func computeManifestStats(ctx context.Context, q packdb.RowQuerier) (Stats, error) {
 	var st Stats
+	hasFiles, err := packdb.HasNoteFiles(ctx, q)
+	if err != nil {
+		return st, err
+	}
+	blobs := attachmentBlobsQuery
+	if hasFiles {
+		blobs += " UNION SELECT content_hash FROM daily_note_entry_files"
+	}
 	counts := []struct {
 		dst   *int64
 		query string
@@ -60,14 +62,14 @@ func computeManifestStats(ctx context.Context, q rowQuerier) (Stats, error) {
 		{&st.Accounts, "SELECT COUNT(*) FROM account_identities"},
 		{&st.Labels, "SELECT COUNT(*) FROM labels"},
 		{&st.AttachmentRows, "SELECT COUNT(*) FROM attachments"},
-		{&st.AttachmentBlobs, attachmentBlobsQuery},
+		{&st.AttachmentBlobs, blobs + ") AS blobs"},
 	}
 	for _, c := range counts {
 		if err := q.QueryRowContext(ctx, c.query).Scan(c.dst); err != nil {
 			return st, fmt.Errorf("backupapp: stats query %q: %w", c.query, err)
 		}
 	}
-	err := q.QueryRowContext(ctx,
+	err = q.QueryRowContext(ctx,
 		"SELECT COALESCE(MIN(sent_at),''), COALESCE(MAX(sent_at),'') FROM messages",
 	).Scan(&st.DateRange[0], &st.DateRange[1])
 	if err != nil {
@@ -123,9 +125,16 @@ type frozenView struct{ tx *sql.Tx }
 // capture re-derives the hash from the bytes), because importers may
 // namespace paths rather than use the plain "<aa>/<hash>" layout.
 func (v *frozenView) ContentInfo(ctx context.Context) (*backup.ContentInfo, error) {
+	hasFiles, err := packdb.HasNoteFiles(ctx, v.tx)
+	if err != nil {
+		return nil, err
+	}
+	files := "SELECT id, content_hash, size, storage_path FROM attachments WHERE " + store.ContentBearingAttachmentPredicate
+	if hasFiles {
+		files += " UNION ALL SELECT id, content_hash, size_bytes, storage_path FROM daily_note_entry_files"
+	}
 	rows, err := v.tx.QueryContext(ctx,
-		"SELECT content_hash, COALESCE(MAX(size), -1), MIN(storage_path) FROM attachments WHERE "+store.ContentBearingAttachmentPredicate+
-			" GROUP BY content_hash ORDER BY MIN(id)")
+		"SELECT content_hash, COALESCE(MAX(size), -1), MIN(storage_path) FROM ("+files+") AS files GROUP BY content_hash ORDER BY MIN(id), content_hash")
 	if err != nil {
 		return nil, fmt.Errorf("backupapp: attachment locator query: %w", err)
 	}
@@ -224,9 +233,16 @@ func (a *App) RestoredStats(ctx context.Context, db *sql.DB) (jsontext.Value, er
 // DB rows, so each is validated as local before restore writes it.
 func (a *App) RestoredContentPaths(ctx context.Context, db *sql.DB) (map[string][]string, error) {
 	// UNION deduplicates repeated (hash, path) rows across attachments.
-	rows, err := db.QueryContext(ctx,
-		"SELECT content_hash, storage_path FROM attachments WHERE "+store.ContentBearingAttachmentPredicate+
-			" UNION SELECT thumbnail_hash, thumbnail_path FROM attachments WHERE "+store.ThumbnailBearingAttachmentPredicate)
+	hasFiles, err := packdb.HasNoteFiles(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	query := "SELECT content_hash, storage_path FROM attachments WHERE " + store.ContentBearingAttachmentPredicate +
+		" UNION SELECT thumbnail_hash, thumbnail_path FROM attachments WHERE " + store.ThumbnailBearingAttachmentPredicate
+	if hasFiles {
+		query += " UNION SELECT content_hash, storage_path FROM daily_note_entry_files"
+	}
+	rows, err := db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("backupapp: attachment path query: %w", err)
 	}

@@ -509,6 +509,7 @@ const packedBlobHashesUniqueToSourceSQL = `
 	        AND EXISTS (SELECT 1 FROM messages m2
 	                    WHERE m2.id = a2.message_id AND m2.source_id != ?)
 	  )
+	  AND NOT EXISTS (SELECT 1 FROM daily_note_entry_files WHERE content_hash = sb.blob_hash)
 	ORDER BY sb.blob_hash`
 
 // sourceIdentityQuery returns the common rowsScanner shape used by *loggedTx and

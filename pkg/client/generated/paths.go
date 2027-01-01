@@ -183,6 +183,16 @@ type GetConversationPath struct {
 	ID int64 `json:"id"`
 }
 
+type DeleteDayEntryFilePath struct {
+	// ID Daily entry file ID
+	ID int64 `json:"id"`
+}
+
+type GetDayEntryFileContentPath struct {
+	// ID Daily entry file ID
+	ID int64 `json:"id"`
+}
+
 type DeleteDayEntryPath struct {
 	// ID Positive durable identifier
 	ID int64 `json:"id" validate:"gte=1"`
@@ -199,6 +209,11 @@ type UpdateDayEntryPath struct {
 
 func (u UpdateDayEntryPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(u))
+}
+
+type AddDayEntryFilePath struct {
+	// ID Daily entry ID
+	ID int64 `json:"id"`
 }
 
 type GetActivityDayPath struct {

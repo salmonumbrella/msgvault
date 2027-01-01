@@ -3766,6 +3766,94 @@ func (o *GetConversationRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
+// DeleteDayEntryFileRequestOptions is the options needed to make a request to DeleteDayEntryFile.
+type DeleteDayEntryFileRequestOptions struct {
+	PathParams *DeleteDayEntryFilePath
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *DeleteDayEntryFileRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *DeleteDayEntryFileRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *DeleteDayEntryFileRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *DeleteDayEntryFileRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *DeleteDayEntryFileRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// GetDayEntryFileContentRequestOptions is the options needed to make a request to GetDayEntryFileContent.
+type GetDayEntryFileContentRequestOptions struct {
+	PathParams *GetDayEntryFileContentPath
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *GetDayEntryFileContentRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetDayEntryFileContentRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetDayEntryFileContentRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetDayEntryFileContentRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetDayEntryFileContentRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // DeleteDayEntryRequestOptions is the options needed to make a request to DeleteDayEntry.
 type DeleteDayEntryRequestOptions struct {
 	PathParams *DeleteDayEntryPath
@@ -3860,6 +3948,59 @@ func (o *UpdateDayEntryRequestOptions) GetBody() any {
 
 // GetHeader returns the headers as a map.
 func (o *UpdateDayEntryRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// AddDayEntryFileRequestOptions is the options needed to make a request to AddDayEntryFile.
+type AddDayEntryFileRequestOptions struct {
+	PathParams *AddDayEntryFilePath
+	Body       *AddDayEntryFileBody
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *AddDayEntryFileRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+
+	if o.Body != nil {
+		if v, ok := any(o.Body).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Body", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *AddDayEntryFileRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *AddDayEntryFileRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *AddDayEntryFileRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *AddDayEntryFileRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 

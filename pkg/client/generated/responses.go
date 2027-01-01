@@ -847,6 +847,34 @@ type GetConversationResponse = ConversationResponse
 
 type GetConversationErrorResponse = ErrorResponse
 
+type DeleteDayEntryFileErrorResponse = ErrorResponse
+
+type DeleteDayEntryFileErrorResponseJSON = ErrorResponse
+
+type DeleteDayEntryFileErrorResponseJSON403 = ErrorResponse
+
+type DeleteDayEntryFileErrorResponseJSON404 = ErrorResponse
+
+type DeleteDayEntryFileErrorResponseJSON500 = ErrorResponse
+
+type DeleteDayEntryFileErrorResponseJSON503 = ErrorResponse
+
+type GetDayEntryFileContentResponse = []byte
+
+type GetDayEntryFileContentErrorResponse = ErrorResponse
+
+type GetDayEntryFileContentErrorResponseJSON = ErrorResponse
+
+type GetDayEntryFileContentErrorResponseJSON403 = ErrorResponse
+
+type GetDayEntryFileContentErrorResponseJSON404 = ErrorResponse
+
+type GetDayEntryFileContentErrorResponseJSON500 = ErrorResponse
+
+type GetDayEntryFileContentErrorResponseJSON503 = ErrorResponse
+
+type GetDayEntryFileContentErrorResponseJSONDefault = ErrorResponse
+
 type DeleteDayEntryErrorResponse = ErrorResponse
 
 type DeleteDayEntryErrorResponseJSON = ErrorResponse
@@ -876,6 +904,26 @@ type UpdateDayEntryErrorResponseJSON500 = ErrorResponse
 type UpdateDayEntryErrorResponseJSON503 = ErrorResponse
 
 type UpdateDayEntryErrorResponseJSONDefault = ErrorResponse
+
+type AddDayEntryFileResponse = DailyNoteEntryFile
+
+type AddDayEntryFileErrorResponse = ErrorResponse
+
+type AddDayEntryFileErrorResponseJSON = ErrorResponse
+
+type AddDayEntryFileErrorResponseJSON403 = ErrorResponse
+
+type AddDayEntryFileErrorResponseJSON404 = ErrorResponse
+
+type AddDayEntryFileErrorResponseJSON413 = ErrorResponse
+
+type AddDayEntryFileErrorResponseJSON415 = ErrorResponse
+
+type AddDayEntryFileErrorResponseJSON500 = ErrorResponse
+
+type AddDayEntryFileErrorResponseJSON503 = ErrorResponse
+
+type AddDayEntryFileErrorResponseJSONDefault = ErrorResponse
 
 type GetActivityDayResponse = DayPage
 
@@ -5779,6 +5827,31 @@ type RestartDaemonResp struct {
 	StatusCode   int
 }
 
+type DeleteDayEntryFileResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON400      *DeleteDayEntryFileErrorResponse
+	JSON401      *DeleteDayEntryFileErrorResponseJSON
+	JSON403      *DeleteDayEntryFileErrorResponseJSON403
+	JSON404      *DeleteDayEntryFileErrorResponseJSON404
+	JSON500      *DeleteDayEntryFileErrorResponseJSON500
+	JSON503      *DeleteDayEntryFileErrorResponseJSON503
+}
+
+type GetDayEntryFileContentResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON400      *GetDayEntryFileContentErrorResponse
+	JSON401      *GetDayEntryFileContentErrorResponseJSON
+	JSON403      *GetDayEntryFileContentErrorResponseJSON403
+	JSON404      *GetDayEntryFileContentErrorResponseJSON404
+	JSON500      *GetDayEntryFileContentErrorResponseJSON500
+	JSON503      *GetDayEntryFileContentErrorResponseJSON503
+	JSONDefault  *GetDayEntryFileContentErrorResponseJSONDefault
+}
+
 type DeleteDayEntryResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
@@ -5804,6 +5877,22 @@ type UpdateDayEntryResp struct {
 	JSON500      *UpdateDayEntryErrorResponseJSON500
 	JSON503      *UpdateDayEntryErrorResponseJSON503
 	JSONDefault  *UpdateDayEntryErrorResponseJSONDefault
+}
+
+type AddDayEntryFileResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON201      *AddDayEntryFileResponse
+	JSON400      *AddDayEntryFileErrorResponse
+	JSON401      *AddDayEntryFileErrorResponseJSON
+	JSON403      *AddDayEntryFileErrorResponseJSON403
+	JSON404      *AddDayEntryFileErrorResponseJSON404
+	JSON413      *AddDayEntryFileErrorResponseJSON413
+	JSON415      *AddDayEntryFileErrorResponseJSON415
+	JSON500      *AddDayEntryFileErrorResponseJSON500
+	JSON503      *AddDayEntryFileErrorResponseJSON503
+	JSONDefault  *AddDayEntryFileErrorResponseJSONDefault
 }
 
 type GetActivityDayResp struct {
