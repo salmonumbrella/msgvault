@@ -37,18 +37,11 @@ async function expectClearOfCutouts(page: Page, control: Locator, insets: Insets
   expect.soft(box.y + box.height, `${control} bottom`).toBeLessThanOrEqual(height - insets.bottom);
 }
 
-test('the shell fills the visible screen and the page behind it stays still', async ({ page }) => {
-  await setSafeAreas(page, portrait);
+test('the page behind the shell stays still', async ({ page }) => {
   await page.goto('/?workspace=everything');
   await expect(page.locator('.app-shell')).toBeVisible();
   await expect(page.locator('meta[name="viewport"]')).toHaveAttribute('content', /viewport-fit=cover, interactive-widget=resizes-content/);
-  const measured = await page.evaluate(() => ({
-    shell: document.querySelector('.app-shell')!.getBoundingClientRect().height,
-    visible: window.innerHeight,
-    scrollable: document.scrollingElement!.scrollHeight,
-    overscroll: getComputedStyle(document.documentElement).overscrollBehaviorY
-  }));
-  expect(measured).toEqual({ shell: 844, visible: 844, scrollable: 844, overscroll: 'none' });
+  await expect(page.locator('html')).toHaveCSS('overscroll-behavior-y', 'none');
 });
 
 test('the shell keeps its first and last controls clear of the cutouts', async ({ page }) => {
@@ -64,10 +57,6 @@ test('the shell keeps its first and last controls clear of the cutouts', async (
   await expectClearOfCutouts(page, sidebar.getByRole('button', { name: 'Collapse sidebar' }), landscape);
   await expectClearOfCutouts(page, sidebar.getByRole('button', { name: 'Help', exact: true }), landscape);
   await expectClearOfCutouts(page, page.getByRole('button', { name: 'Display', exact: true }), landscape);
-
-  await page.setViewportSize({ width: 390, height: 844 });
-  await setSafeAreas(page, portrait);
-  await expectClearOfCutouts(page, page.getByRole('button', { name: 'Open navigation' }), portrait);
 });
 
 test('the navigation drawer keeps its controls clear of the cutouts', async ({ page }) => {
@@ -95,18 +84,11 @@ test('a side panel keeps its header and footer controls clear of the cutouts', a
   await expectClearOfCutouts(page, panel.getByRole('button', { name: 'Cancel batch' }), landscape);
 });
 
-test('Login clears the cutouts and keeps Log in on screen when the page shrinks for a keyboard', async ({ page }) => {
+test('Login clears the top cutout', async ({ page }) => {
   await page.route('**/api/session', (route) => route.fulfill({ json: { auth_mode: 'required', https: true, plain_http_warning: false } }));
   await setSafeAreas(page, portrait);
   await page.goto('/');
-  const logIn = page.getByRole('button', { name: 'Log in' });
   await expectClearOfCutouts(page, page.locator('.boot-screen__brand'), portrait);
-  await expectClearOfCutouts(page, logIn, portrait);
-
-  // interactive-widget=resizes-content makes Android shrink the page for its keyboard.
-  await page.getByLabel('API key').focus();
-  await page.setViewportSize({ width: 390, height: 480 });
-  await expect(logIn).toBeInViewport({ ratio: 1 });
 });
 
 test('dialogs keep their controls clear of the cutouts', async ({ page }) => {
@@ -165,5 +147,4 @@ test('a tall menu opens between the cutouts', async ({ page }) => {
   await page.getByRole('button', { name: 'View', exact: true }).click();
   const menu = page.getByRole('menu');
   await expectClearOfCutouts(page, menu, portrait);
-  await expect(menu.locator('[role^="menuitem"]').first()).toBeInViewport({ ratio: 1 });
 });

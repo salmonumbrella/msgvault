@@ -17,7 +17,7 @@
   ariaLabel="Evidence support history"
   closeLabel="Close evidence support history"
   onclose={onClose}
-  maxWidth="min(640px, calc(100vw - 2 * max(16px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px))))"
+  maxWidth="min(640px, calc(100vw - 32px))"
 >
   <div class="history" aria-busy={controller.history.loading}>
     {#if controller.history.loading && controller.history.rows.length === 0}

@@ -100,10 +100,10 @@ h3 {
 }
 
 .boot-screen {
-  max-width: 28rem;
+  /* Centred, so it narrows for a side cutout only once it would reach one. */
+  max-width: min(28rem, 100% - 2 * max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)));
   margin: 0 auto;
-  padding: max(var(--space-8), env(safe-area-inset-top) + var(--space-5)) max(var(--page-gutter), env(safe-area-inset-right))
-    max(var(--space-8), env(safe-area-inset-bottom)) max(var(--page-gutter), env(safe-area-inset-left));
+  padding: max(var(--space-8), env(safe-area-inset-top) + var(--space-5)) var(--page-gutter) max(var(--space-8), env(safe-area-inset-bottom));
   font-size: var(--font-size-md);
 }
 

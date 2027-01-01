@@ -237,7 +237,7 @@
   closable={!busy && !completed}
   closeOnOverlayClick={!busy && !completed}
   onclose={requestClose}
-  maxWidth="min(680px, calc(100vw - 2 * max(16px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px))))"
+  maxWidth="min(680px, calc(100vw - 32px))"
 >
   <div class="conflict" aria-busy={pending}>
     <p>
