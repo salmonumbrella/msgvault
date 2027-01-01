@@ -296,6 +296,17 @@ the seven questions has no filter.
 See [Ask about people](usage/people.md#ask-about-people) for the questions you
 can ask and what they read.
 
+On unreleased `main`, the owner can also call `GET /api/v1/people/ask/starters`.
+It returns `Cache-Control: no-store` and a list such as
+`{"questions":[{"text":"Who do I know in Lisbon?","kind":"place"}]}`.
+With no saved people, `questions` is `[]`.
+
+Each of `place`, `organization` and `category` has up to ten suggestions, most
+common first. A place question uses the city saved in a postal address.
+Values are at most 40 characters. With ten or more saved people, at least two
+must match the value. The seven `general` questions appear only when they match
+at least one person and leave someone out.
+
 ## API compatibility
 
 The API publishes its generated OpenAPI contract at `/openapi.json`.

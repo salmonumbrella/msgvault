@@ -28,6 +28,12 @@ func (resolve Routes) RegisterAskPeopleRoute(api huma.API) {
 	op.Responses = apiwire.JSONResponsesFor[peopleask.Answer](api, http.StatusOK)
 	apiwire.AddErrorResponses(api, op.Responses, http.StatusBadRequest, http.StatusServiceUnavailable)
 	apiwire.RegisterRawRoute(api, op, resolve.bind((*Handler).handleAskPeople))
+
+	op = apiwire.NewOperation("listAskStarters", http.MethodGet, "/people/ask/starters", "Suggest questions about saved people")
+	op.Description = "Only the owner can list questions drawn from saved profiles."
+	op.Responses = apiwire.JSONResponsesFor[peopleask.StartersResponse](api, http.StatusOK)
+	apiwire.AddErrorResponses(api, op.Responses, http.StatusServiceUnavailable)
+	apiwire.RegisterRawRoute(api, op, resolve.bind((*Handler).handleAskStarters))
 }
 
 func (s *Handler) handleAskPeople(w http.ResponseWriter, r *http.Request) {
@@ -41,6 +47,19 @@ func (s *Handler) handleAskPeople(w http.ResponseWriter, r *http.Request) {
 		apiwire.WriteError(w, http.StatusBadRequest, "invalid_question", "Enter a question of up to 500 characters")
 		return
 	}
+	s.withAskProfiles(w, r, func(profiles []store.AskProfile, now time.Time) {
+		apiwire.WriteJSON(w, http.StatusOK, peopleask.Ask(question, profiles, now))
+	})
+}
+
+func (s *Handler) handleAskStarters(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	s.withAskProfiles(w, r, func(profiles []store.AskProfile, now time.Time) {
+		apiwire.WriteJSON(w, http.StatusOK, peopleask.StartersResponse{Questions: peopleask.Starters(profiles, now)})
+	})
+}
+
+func (s *Handler) withAskProfiles(w http.ResponseWriter, r *http.Request, send func([]store.AskProfile, time.Time)) {
 	st, ok := s.Store.(AskPeopleStore)
 	if !ok {
 		apiwire.WriteError(w, http.StatusServiceUnavailable, "persons_unavailable", "Saved people are unavailable")
@@ -52,5 +71,5 @@ func (s *Handler) handleAskPeople(w http.ResponseWriter, r *http.Request) {
 		s.WriteDirectoryPeopleError(w, err)
 		return
 	}
-	apiwire.WriteJSON(w, http.StatusOK, peopleask.Ask(question, profiles, now))
+	send(profiles, now)
 }
