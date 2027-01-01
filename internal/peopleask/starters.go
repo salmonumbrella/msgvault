@@ -2,9 +2,7 @@ package peopleask
 
 import (
 	"cmp"
-	"regexp"
 	"slices"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -69,40 +67,18 @@ func Starters(profiles []store.AskProfile, now time.Time) []Starter {
 
 type starterGroup struct {
 	Facet
-	holders
+
+	count int
 }
 
 func (index *knownValues) starterGroups() map[string][]starterGroup {
-	values := map[Facet]starterGroup{}
-	for i, p := range index.profiles {
-		for _, field := range p.Fields {
-			f := Facet{field.Field, field.Text}
-			switch field.Field {
-			case "place":
-				f.Value = starterCity(field.City)
-			case "organization", "category":
-			default:
-				continue
-			}
-			if f.Value == "" || utf8.RuneCountInString(f.Value) > 40 {
-				continue
-			}
-			key := f.key()
-			g, ok := values[key]
-			if !ok {
-				g.Facet = f
-			}
-			g.holders = g.add(i)
-			values[key] = g
-		}
-	}
 	groups := map[string][]starterGroup{}
-	for key, g := range values {
-		// A city may also match another person's region or street.
-		if index.values[key].count != g.count || len(index.profiles) >= 10 && g.count < 2 {
+	for key, h := range index.values {
+		if h.starter == "" || utf8.RuneCountInString(h.starter) > 40 || len(index.profiles) >= 10 && h.count < 2 {
 			continue
 		}
-		groups[g.Kind] = append(groups[g.Kind], g)
+		g := starterGroup{Facet{key.Kind, h.starter}, h.count}
+		groups[key.Kind] = append(groups[key.Kind], g)
 	}
 	for _, list := range groups {
 		slices.SortFunc(list, func(a, b starterGroup) int {
@@ -110,17 +86,4 @@ func (index *knownValues) starterGroups() map[string][]starterGroup {
 		})
 	}
 	return groups
-}
-
-// Skip address-like text in free-form Location and work location fields.
-var addressPart = regexp.MustCompile(`(?i)[^\pL\pM .’'-]|\b(street|road|avenue|lane|boulevard|building|tower|suite|floor|office|box|rd|ave|blvd|drive|plaza|apartment)\b`)
-
-func starterCity(city string) string {
-	city = strings.TrimSpace(city)
-	part := trimPostcode(city)
-	city = city[part.start:part.end]
-	if addressPart.MatchString(city) || strings.HasSuffix(strings.ToLower(city), " st") {
-		return ""
-	}
-	return city
 }

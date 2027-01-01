@@ -206,14 +206,9 @@ func cleanQuestion(rest string) string {
 }
 
 // A profile can hold the same value in several fields.
-type holders struct{ count, last int }
-
-func (h holders) add(i int) holders {
-	if h.count == 0 || h.last != i {
-		h.count++
-		h.last = i
-	}
-	return h
+type holders struct {
+	count, last int
+	starter     string
 }
 
 type knownValues struct {
@@ -226,10 +221,24 @@ func (index *knownValues) build() {
 	index.values = map[Facet]holders{}
 	for i, p := range index.profiles {
 		for _, f := range p.Fields {
+			city := f.City
+			if city != "" {
+				part := trimPostcode(city)
+				city = city[part.start:part.end]
+			}
 			for v := range facets(f) {
 				index.longest = max(index.longest, len(strings.Fields(v.Value)))
 				key := v.key()
-				index.values[key] = index.values[key].add(i)
+				h := index.values[key]
+				if h.count == 0 || h.last != i {
+					h.count++
+					h.last = i
+				}
+				// Every place match counts, but only a postal locality can name a starter.
+				if h.starter == "" && (v.Kind != "place" || v.Value == city) {
+					h.starter = v.Value
+				}
+				index.values[key] = h
 			}
 		}
 	}

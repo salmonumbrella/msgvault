@@ -30,6 +30,13 @@ func TestStarters(t *testing.T) {
 		{"Who works at Northwind?", []int64{1, 2}},
 		{"Who is tagged Book club?", []int64{1, 2}},
 	}
+	ten := []store.AskProfile{
+		profile(1, "A", field("place", "Lisbon, Portugal")),
+		profile(2, "B", city("1100-048 Lisbon", "Portugal")),
+	}
+	for i := 3; i <= 10; i++ {
+		ten = append(ten, profile(int64(i), "Other", field("place", "Remote")))
+	}
 	long := strings.Repeat("界", 40)
 	for _, tc := range []struct {
 		name     string
@@ -37,6 +44,7 @@ func TestStarters(t *testing.T) {
 		want     []askCase
 	}{
 		{"empty", nil, nil},
+		{"one-line address counts toward shared city", ten, []askCase{{"Who do I know in Lisbon?", []int64{1, 2}}}},
 		{"all kinds", []store.AskProfile{a, b, c}, append(shared,
 			askCase{"Who haven't I contacted in over 3 months?", []int64{2, 3}},
 			askCase{"Who am I overdue to contact?", []int64{1}},
@@ -45,10 +53,14 @@ func TestStarters(t *testing.T) {
 			askCase{"Who is missing an email address?", []int64{2, 3}},
 			askCase{"Who is missing a phone number?", []int64{2, 3}},
 			askCase{"Who is missing a location?", []int64{3}})},
-		{"ambiguous and noncity", []store.AskProfile{
-			profile(1, "A", city("Paris", "York"), city("Main Street", "France"), city("Office Tower", "US"), field("category", "Paris")),
+		{"ambiguous category and shared region", []store.AskProfile{
+			profile(1, "A", city("Paris", "York"), city("Road Town", "BVI"), field("category", "Paris")),
 			profile(2, "B", city("York", "UK")),
-		}, []askCase{{"Who is tagged Paris?", []int64{1}}}},
+		}, []askCase{
+			{"Who do I know in York?", []int64{1, 2}},
+			{"Who do I know in Road Town?", []int64{1}},
+			{"Who is tagged Paris?", []int64{1}},
+		}},
 		{"length and popularity", []store.AskProfile{
 			profile(1, "A", field("category", long), field("category", long+"a"), field("category", "Zebra")),
 			profile(2, "B", field("category", "Zebra")),
