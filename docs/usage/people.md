@@ -61,19 +61,26 @@ format that matches the export.
 | LinkedIn → Get a copy of your data → Connections | `Connections.csv` | `linkedin-csv` |
 | Facebook → Download your information → JSON → Friends and followers | `friends.json` | `facebook-json` |
 
-Preview the report, then save the contacts. Both commands upload the file
-to your configured daemon. A preview saves neither people nor a report.
+Run the command to preview the file on your configured daemon. Answer
+`yes` to upload it again and save, or `no` to leave the archive unchanged.
+The daemon checks matches again when you save.
 
 ```bash
-msgvault person import contacts.vcf --format vcard --dry-run
-msgvault person import contacts.vcf --format vcard --json
+msgvault person import contacts.vcf --format vcard
 ```
+
+For scripts, `--json` prints only the preview. Add `--yes` to save without
+a prompt and print only the final JSON report. A preview saves no people,
+participants, review pairs or report.
+
+**A newer Facebook export adds every friend again.** Facebook supplies
+names without addresses. Check **New** before saving.
 
 Each file can contain up to 5,000 named entries and weigh up to 10 MiB.
 For a large address book, export smaller selections or turn off photo export
 in the address book’s vCard settings. Photos, birthdays and contact groups
-or labels are left out. New profiles can include postal addresses, notes,
-an organization and a job title. A vCard needs a formatted name (`FN`) or
+are left out. Email addresses and phone numbers keep their types, custom
+labels and preferred marks. A vCard needs a formatted name (`FN`) or
 a structured name (`N`). An organization alone is enough for a Google CSV row.
 
 Without a country code, msgvault accepts only North American numbers with
@@ -82,26 +89,32 @@ digits must each start with 2–9. For example, `(202) 555-0100` becomes
 `+12025550100`. Include the country code with `+` or `00` for numbers from
 other countries. Numbers with extensions or dialing pauses never match.
 
-Names alone never join profiles. An exact email, phone or LinkedIn profile
-match adds missing emails and phones to the saved person and fills a blank
-name. Existing details stay intact. If several people match, or only a shared
-household address matches, msgvault saves a separate profile and puts the
-pair in **Possible duplicates**. Choose whether to merge or reject the pair.
+An email, phone or LinkedIn profile can identify a saved person. Names
+and card IDs never decide a match. The import fills a blank name, adds
+missing email, phone and postal addresses, and saves a note or current
+job (organization and title) if the person has none. Existing values stay
+intact. A private email can distinguish people who share a phone.
 
-The report names new profiles that came with past conversations. A saved
-person counts as matched even when a new address brings in more history.
-The report also counts entries to review, failed entries and skipped groups,
-unreadable cards and contacts without names. Check `unapplied` for emails,
-phone numbers and profile links that msgvault could not apply. The
-`omitted` counts include details left off matched profiles, job titles
-without an organization and employment details when several organizations
-match. The report leaves out the text of those details.
+When addresses point to different people or only a shared number matches,
+msgvault saves a separate profile and queues the matches in **Possible
+duplicates**. If a card matches two unsaved senders, their conversations
+stay separate until you link them there. The next sync or import attaches
+the linked history. Rejecting the pair keeps the senders apart.
 
-If an import stops, run the same file again. Completed batches stay saved.
-For Google rows and vCards without a UID, changing only omitted details
-such as birthdays or groups leaves the retry key unchanged. Editing a saved
-field such as a note on a contact without an email or phone creates a new
-person on reimport.
+The report names new profiles with past conversations and counts matches,
+entries to review, failures and skipped cards (groups, unreadable cards or
+missing names). The `left_out` list counts details by kind and reason.
+`unsupported` means the importer cannot save that kind yet. `value` and
+`metadata` flag unusable values and labels or marks. `kept` means an
+existing value took precedence. `ambiguous` means the person or organization
+was unclear. The report excludes the values themselves.
+
+Retry an interrupted import with the same file and format. Completed batches
+stay saved. Identical bytes let msgvault find each saved entry by its position,
+even after a merge. If an address has moved to someone else, the entry goes
+to review without creating another person. Any change to the file starts a
+fresh comparison by address. Contacts with no address or only a shared one
+can appear twice.
 
 ## Create a person
 

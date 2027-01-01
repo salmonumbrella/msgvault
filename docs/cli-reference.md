@@ -5366,7 +5366,9 @@ Pass the returned participant `id` to `person promote`. Running
 name from the first named participant, CardDAV import takes the contact's name,
 and `create` uses `--name`. Use `person import` to
 [save contacts from a file](/docs/usage/people/#import-a-contacts-file).
-Add `--dry-run` to preview the report without saving changes. The report
+The command previews the file and asks before saving. Use `--yes` to skip
+the question. With `--json`, the command prints only the preview and stops
+unless you add `--yes`, which prints only the final report. The report
 names new profiles with past conversations and counts details left out.
 Check addresses with
 `person identities <person-id>` and saved profiles with `person get`.
@@ -5374,7 +5376,7 @@ Check addresses with
 enable that lane.
 
 ```bash
-msgvault person import <file> --format vcard|google-csv|linkedin-csv|facebook-json [--dry-run] [--json]
+msgvault person import <file> --format vcard|google-csv|linkedin-csv|facebook-json [--yes] [--json]
 msgvault person create --name <name> [flags]
 msgvault person create --github <login> [--json] [--if-exists error|return]
 msgvault person promote <participant-id>
