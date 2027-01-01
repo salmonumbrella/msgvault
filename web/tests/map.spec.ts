@@ -390,6 +390,37 @@ test('marks part of a group, keeps a loop that overlaps itself and zooms to the 
   await expect.poll(() => savedZoom(page)).toBeCloseTo(14, 5);
   await page.getByRole('button', { name: 'Zoom to selection' }).click();
   await expect.poll(() => savedZoom(page)).toBeCloseTo(14, 5);
+
+  // Far apart north to south, so the zoom puts the northern pin as high as it lets anyone go, under the bar.
+  const tall = [
+    { ...people[3], display_name: 'North Example', longitude: 0, latitude: 50 },
+    { ...people[4], display_name: 'South Example', longitude: 0, latitude: 30 },
+  ];
+  await page.route('**/api/v1/map/people', (route) => route.fulfill({ json: { people: tall } }));
+  const zoomTo = page.getByRole('button', { name: 'Zoom to selection' });
+  const bar = page.locator('.map-page__selection');
+  for (const [width, height] of [[1280, 720], [390, 844]]) {
+    await page.setViewportSize({ width: width!, height: height! });
+    // A link's people are framed, whatever view was saved.
+    await openMap(page, '&mapPeople=4,5');
+    await selectAllInView(page);
+    await zoomTo.click();
+    await expect.poll(async () => {
+      const over = (await bar.boundingBox())!;
+      return (await pin(page, 'North Example, selected').boundingBox())!.y - (over.y + over.height);
+    }).toBeGreaterThanOrEqual(0);
+  }
+
+  // A map too short to leave the bar's room still frames them.
+  const mapHeight = () => page.locator('.maplibregl-canvas').evaluate((canvas) => canvas.clientHeight);
+  await page.setViewportSize({ width: 390, height: 844 - await mapHeight() + 130 });
+  await expect.poll(mapHeight).toBe(130);
+  await page.getByRole('region', { name: 'World map' }).focus();
+  await page.keyboard.press('Shift+Equal');
+  await page.keyboard.press('Shift+Equal');
+  await expect(status(page)).toHaveText('No one in view');
+  await zoomTo.click();
+  await expect(status(page)).toHaveText('2 in view, of 2 on the map');
 });
 
 test('selects across the 180th meridian and on a repeat of the world', async ({ page }) => {

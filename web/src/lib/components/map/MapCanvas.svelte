@@ -327,15 +327,18 @@
 
   /**
    * Frames these people: the densest stretch when they are spread wider than the map can show. With `closest`, the
-   * map zooms in no further than that, or than it already is.
+   * map zooms in no further than that, or than it already is. `above` is the height of what lies over the map's top,
+   * which the people stay below unless the map is too short for that.
    */
-  export function fit(shown: PlacedPerson[] = people, animate = true, closest?: number): void {
+  export function fit(shown: PlacedPerson[] = people, animate = true, closest?: number, above = 0): void {
     if (!map) return;
     // At the farthest zoom a wider box stays centred and spills into the padding, so only a pin's 32px face needs room.
     const degrees = 360 * (map.getContainer().clientWidth - 32) / (512 * 2 ** map.getMinZoom());
     const box = frame(shown, Math.max(0, Math.min(360, degrees)));
     const maxZoom = closest === undefined ? FIT_ZOOM : Math.max(closest, map.getZoom());
-    if (box) map.fitBounds([[box[0], box[1]], [box[2], box[3]]], { padding: FIT_PADDING, maxZoom, animate });
+    const top = map.getContainer().clientHeight > above + 2 * FIT_PADDING ? above + FIT_PADDING : FIT_PADDING;
+    const padding = { top, right: FIT_PADDING, bottom: FIT_PADDING, left: FIT_PADDING };
+    if (box) map.fitBounds([[box[0], box[1]], [box[2], box[3]]], { padding, maxZoom, animate });
   }
 
   // The farthest zoom, where the world is as tall as the map, so no one is cut off north or south.

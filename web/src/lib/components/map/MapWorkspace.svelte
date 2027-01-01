@@ -296,7 +296,7 @@
             <span class="map-page__count">{summary}</span>
             <!-- Wraps as one, so neither button is left on a line of its own. -->
             <div class="map-page__selection-actions">
-              <Button size="sm" surface="soft" label="Zoom to selection" onclick={() => canvas?.fit(selected, true, SELECTION_ZOOM)} />
+              <Button size="sm" surface="soft" label="Zoom to selection" onclick={() => canvas?.fit(selected, true, SELECTION_ZOOM, selectionBar?.offsetHeight)} />
               <Button size="sm" surface="soft" label="Clear selection" onclick={clearSelection} />
             </div>
           </div>
