@@ -674,7 +674,11 @@ lookup runs on your msgvault server and sends no address to an outside service.
 
 Each person appears once, at their preferred current postal address, or the first
 one on their profile if none is preferred. Include the region and country, as in
-`King City, Ontario, Canada`. If several towns still match, msgvault picks the one with the most people. The response names the town
+`King City, Ontario, Canada`. In a one-line address, put a comma after the town,
+and before it when a postcode or street comes first (`Austin, TX`;
+`1016 GV, Amsterdam`). If several towns still match, msgvault prefers those with
+more than 100,000 people whose main name matches, then picks the one with the
+most people. The response names the town
 it matched so you can spot a wrong guess, and lists the people it couldn't place.
 
 Addresses synced from an address book don't reach profiles yet, so those

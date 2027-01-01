@@ -1330,7 +1330,7 @@ add a region, a country, or both after commas. For example,
 
 Exact names come before names that only start with `q`, and larger towns come
 first within each group. No match returns an empty `places` array. A missing or
-blank `q` returns `400` / `invalid_q`.
+blank `q`, or one longer than 120 characters, returns `400` / `invalid_q`.
 
 ---
 
