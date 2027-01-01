@@ -748,8 +748,8 @@ func (imp *Importer) listMessagesPage(ctx context.Context, opts ImportOptions, c
 	return page, opts.budgetError(ctx, err)
 }
 
-// orderTailsFirst visits unfinished merged members first, so a merge container
-// they reopen is read once, after the reopening. Chats with new messages on a
+// orderTailsFirst visits merged members with pending work first, so their
+// container inherits any backfill or recheck. Chats with new messages on a
 // finished history come next, then chats still backfilling, then quiet chats
 // enumerated only for the tail probe, keeping the listing order within each
 // group. New messages never wait behind a large backfill, and a long probe scan
@@ -763,7 +763,7 @@ func orderTailsFirst(chats []chatVisit, state *SyncState) {
 func visitRank(v chatVisit, state *SyncState) int {
 	cs := state.Chats[v.ID]
 	switch {
-	case v.MergedIntoChatID != "" && (cs == nil || !cs.Done):
+	case v.MergedIntoChatID != "" && (cs == nil || cs.needsVisit()):
 		return -1
 	case v.tailOnly:
 		return 2

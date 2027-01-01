@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -67,17 +66,6 @@ func archivedSourceMessageIDs(t *testing.T, imp *Importer, ids ...string) []stri
 	archived, err := imp.store.ArchivedSourceMessageIDs(t.Context(), src.ID, ids)
 	require.NoError(t, err)
 	return slices.Sorted(maps.Keys(archived))
-}
-
-func requireChatNotVisited(t *testing.T, f *beepertest.Server, imp *Importer) {
-	t.Helper()
-	f.ResetRequests()
-	_, err := imp.Import(t.Context(), ImportOptions{AccountID: "signal", NoMedia: true})
-	require.NoError(t, err)
-	for _, req := range f.Requests() {
-		path, _, _ := strings.Cut(req, "?")
-		require.NotEqual(t, "/v1/chats/"+keptChatID, path, "a caught-up quiet chat must not be visited again")
-	}
 }
 
 func TestReanchorKeepHistoryInterruptedWalkArchivesEveryNewerMessage(t *testing.T) {
@@ -146,7 +134,7 @@ func TestReanchorKeepHistoryInterruptedWalkArchivesEveryNewerMessage(t *testing.
 				SELECT p.source_message_id FROM messages m LEFT JOIN messages p ON p.id = m.reply_to_message_id
 				WHERE m.source_message_id = 'new-3'`).Scan(&parent))
 			assert.Equal("new-0", parent.String)
-			requireChatNotVisited(t, f, imp)
+			requireChatNotVisited(t, f, imp, keptChatID)
 		})
 	}
 }
@@ -195,7 +183,7 @@ func TestReanchorKeepHistoryResumesBehindEventsAfterLimit(t *testing.T) {
 			require.NoError(err)
 			assert.ElementsMatch(append([]string{"late"}, behindEvents...),
 				archivedSourceMessageIDs(t, imp, "new-0", "new-1", "late"))
-			requireChatNotVisited(t, f, imp)
+			requireChatNotVisited(t, f, imp, keptChatID)
 		})
 	}
 }

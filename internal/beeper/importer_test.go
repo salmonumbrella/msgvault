@@ -1041,6 +1041,25 @@ func TestImportLimitIsSharedAcrossIncrementalAndReconcile(t *testing.T) {
 	assert.Equal(88, finalTotal, "the next run must resume the pages left by the limit")
 }
 
+func requireArchivedSnippet(t *testing.T, st *store.Store, messageID, want string) {
+	t.Helper()
+	var snippet string
+	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind(
+		`SELECT snippet FROM messages WHERE source_message_id = ?`), messageID).Scan(&snippet))
+	require.Equal(t, want, snippet)
+}
+
+func requireChatNotVisited(t *testing.T, f *beepertest.Server, imp *Importer, chatID string) {
+	t.Helper()
+	f.ResetRequests()
+	_, err := imp.Import(t.Context(), ImportOptions{AccountID: "signal", NoMedia: true})
+	require.NoError(t, err)
+	for _, req := range f.Requests() {
+		path, _, _ := strings.Cut(req, "?")
+		require.NotEqual(t, "/v1/chats/"+chatID, path, "a caught-up quiet chat must not be visited again")
+	}
+}
+
 func TestImportResumesLimitedRecheck(t *testing.T) {
 	t.Parallel()
 	const chatID = "!edit:example.test"
@@ -1066,13 +1085,6 @@ func TestImportResumesLimitedRecheck(t *testing.T) {
 				_, err := imp.Import(t.Context(), opts)
 				require.NoError(err)
 			}
-			checkText := func(want string) {
-				t.Helper()
-				var snippet string
-				require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(
-					`SELECT snippet FROM messages WHERE source_message_id = ?`), ch.Msgs[0].ID).Scan(&snippet))
-				require.Equal(want, snippet)
-			}
 			syncChat(0)
 			ch.Msgs[0].Text = "Meet Tuesday"
 			if phase == "incremental" {
@@ -1089,21 +1101,18 @@ func TestImportResumesLimitedRecheck(t *testing.T) {
 				f.AddChat(budgetTestChat("!busy:example.test", 1, now))
 			}
 			syncChat(20)
-			checkText("Meet Monday")
+			requireArchivedSnippet(t, st, ch.Msgs[0].ID, "Meet Monday")
 			syncChat(0)
-			checkText("Meet Tuesday")
+			requireArchivedSnippet(t, st, ch.Msgs[0].ID, "Meet Tuesday")
 
 			// Once caught up, the old edit is outside the normal window.
 			ch.Msgs[0].Text = "Meet Wednesday"
-			f.ResetRequests()
-			syncChat(0)
-			checkText("Meet Tuesday")
 			if phase == "recheck" {
-				for _, req := range f.Requests() {
-					path, _, _ := strings.Cut(req, "?")
-					assert.NotEqual(t, "/v1/chats/"+chatID, path)
-				}
+				requireChatNotVisited(t, f, imp, chatID)
+			} else {
+				syncChat(0)
 			}
+			requireArchivedSnippet(t, st, ch.Msgs[0].ID, "Meet Tuesday")
 		})
 	}
 }
@@ -1166,13 +1175,7 @@ func TestImportFinishedQuietChatResumesAfterLimit(t *testing.T) {
 				return
 			}
 
-			f.ResetRequests()
-			_, err = imp.Import(t.Context(), opts)
-			require.NoError(err)
-			for _, req := range f.Requests() {
-				path, _, _ := strings.Cut(req, "?")
-				assert.NotEqual("/v1/chats/"+quiet, path, "a caught-up quiet chat must not be visited again")
-			}
+			requireChatNotVisited(t, f, imp, quiet)
 		})
 	}
 }
