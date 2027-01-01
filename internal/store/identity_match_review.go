@@ -175,11 +175,20 @@ func populateIdentityMatchReviewDetailsContext(
 	return nil
 }
 
+func (candidate *IdentityMatchCandidate) savedPair() bool {
+	return candidate.LeftKind == IdentityMatchPerson && candidate.RightKind == IdentityMatchPerson
+}
+
 func initializeIdentityMatchReviewActionable(candidate *IdentityMatchCandidate) {
 	candidate.ApplicationPending = candidate.State == IdentityMatchStateAccepted && candidate.applicationPending
 	candidate.Actionable = candidate.State == IdentityMatchStateCandidate ||
 		candidate.State == IdentityMatchStateConflict
 	switch {
+	case candidate.savedPair():
+		if candidate.Actionable {
+			candidate.Blocker = "person_merge_required"
+		}
+		candidate.Actionable = false
 	case candidate.LeftKind == IdentityMatchParticipant && candidate.RightKind == IdentityMatchParticipant:
 	case candidate.LeftKind == IdentityMatchCardDAVResource && candidate.RightKind == IdentityMatchPerson:
 		// CardDAV resource acceptance has its own application path.
@@ -827,7 +836,7 @@ func (s *Store) DecideIdentityMatchReviewedContext(
 			return s.acceptCardDAVIdentityMatchCandidateReviewedContext(
 				ctx, candidateID, string(ProvenanceUser), notes, &token)
 		}
-		if candidate.LeftKind != IdentityMatchParticipant || candidate.RightKind != IdentityMatchParticipant {
+		if !candidate.savedPair() && (candidate.LeftKind != IdentityMatchParticipant || candidate.RightKind != IdentityMatchParticipant) {
 			return nil, 0, ErrIdentityMatchEndpointUnsupported
 		}
 	}

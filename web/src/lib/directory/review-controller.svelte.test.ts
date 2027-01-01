@@ -216,6 +216,19 @@ describe('DirectoryReviewController', () => {
     expect(controller.mergeRequired).toBeNull();
   });
 
+  it('finishes a saved pair when the merge removes it from review', async () => {
+    const controller = new DirectoryReviewController(createAPIClient(async () => page([])));
+    controller.rows = [candidate(17)];
+    try {
+      await controller.completePersonMerge(17, {
+        result: mergeResult(person(7), 'stale'), survivor: person(7), responseETag: '"person-7-r5"',
+      });
+      expect(controller.rows).toEqual([]);
+      expect(controller.status).toContain('Profiles merged into');
+      expect(controller.status).not.toContain('Review the refreshed pair');
+    } finally { controller.destroy(); }
+  });
+
   it.each(['survivor choice', 'merge refresh'])('leaves the second pair untouched during %s', async phase => {
     const reload = deferredResponse();
     const requests: Request[] = [];

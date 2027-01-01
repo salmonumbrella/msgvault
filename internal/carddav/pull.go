@@ -393,25 +393,12 @@ func parseRemoteResource(href, etag string, body []byte) (carddavrecord.RemoteRe
 	if err != nil {
 		return carddavrecord.RemoteResource{}, fmt.Errorf("parse remote CardDAV vCard: %w", err)
 	}
-	// Check the parsed properties before projecting any contact fields. A
-	// group can have a display name and even share an email with a member.
-	for _, occurrence := range envelope.PropertyTree {
-		property := occurrence.Property
-		switch strings.ToUpper(property.Name) {
-		case "KIND", "X-ADDRESSBOOKSERVER-KIND":
-			decoded, err := vcard.DecodeLegacyRawValue(property)
-			if err != nil {
-				return carddavrecord.RemoteResource{}, fmt.Errorf("decode CardDAV %s: %w", property.Name, err)
-			}
-			property.RawValue = decoded
-			value, err := vcard.PropertyValue(envelope.RenderMetadata.StoredVersion, property)
-			if err != nil {
-				return carddavrecord.RemoteResource{}, fmt.Errorf("decode CardDAV %s: %w", property.Name, err)
-			}
-			if strings.EqualFold(strings.TrimSpace(value), "group") {
-				return carddavrecord.RemoteResource{}, ErrGroupCard
-			}
-		}
+	group, err := envelope.IsGroup()
+	if err != nil {
+		return carddavrecord.RemoteResource{}, fmt.Errorf("decode CardDAV group kind: %w", err)
+	}
+	if group {
+		return carddavrecord.RemoteResource{}, ErrGroupCard
 	}
 	semanticHash, err := SemanticHash(body)
 	if err != nil {

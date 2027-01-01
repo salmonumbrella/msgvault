@@ -217,8 +217,11 @@ export class DirectoryReviewController {
     this.invalidateSummaries();
     if (this.mergeRequired?.candidateID === candidateID) this.mergeRequired = null;
     const name = success.survivor.display_name?.trim() || `Person ${success.survivor.id}`;
-    this.status = `Profiles merged into ${name}. Review the refreshed pair to finish.`;
+    this.status = `Profiles merged into ${name}.`;
     await this.loadIdentityPage(this.offset, this.identityState);
+    if (this.lastMerge?.candidateID === candidateID && this.rows.some(row => row.id === candidateID)) {
+      this.status += ' Review the refreshed pair to finish.';
+    }
   }
   get submitting(): boolean { return this.loading || this.pendingDecisions.size > 0 || this.mergeRequired !== null; }
   async queueDecision(candidate: IdentityMatchCandidate, decision: 'accept' | 'reject'): Promise<void> {

@@ -389,3 +389,28 @@ func AmbiguousContactKeys(contacts []Contact, keys func(Contact) []string) map[s
 	}
 	return ambiguous
 }
+
+// IsGroup recognizes standard and Apple address book groups.
+func (e ResourceEnvelope) IsGroup() (bool, error) {
+	// Check the parsed properties before projecting any contact fields. A
+	// group can have a display name and even share an email with a member.
+	for _, occurrence := range e.PropertyTree {
+		property := occurrence.Property
+		switch strings.ToUpper(property.Name) {
+		case "KIND", "X-ADDRESSBOOKSERVER-KIND":
+			decoded, err := DecodeLegacyRawValue(property)
+			if err != nil {
+				return false, err
+			}
+			property.RawValue = decoded
+			value, err := PropertyValue(e.RenderMetadata.StoredVersion, property)
+			if err != nil {
+				return false, err
+			}
+			if strings.EqualFold(strings.TrimSpace(value), "group") {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}

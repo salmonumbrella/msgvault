@@ -254,6 +254,7 @@ func (s *Store) CreateStandalonePersonContext(
 type standaloneValueOptions struct {
 	sourceRef        *string
 	skipAmbiguousOrg bool
+	unapplied        *[]string
 	// skipName leaves out the inferred formatted-name row, for a display
 	// name the source did not supply.
 	skipName bool
@@ -340,7 +341,7 @@ func (s *Store) addStandalonePersonDetailsTx(
 		if _, err := s.setPersonAttributeValueTx(ctx, tx, *definition, PersonAttributeValueInput{
 			PersonID: personID, DefinitionSlug: definition.Slug,
 			Value:  AttributeValue{Type: AttributeValueText, Text: &note},
-			Source: source,
+			Source: source, SourceRef: opts.sourceRef,
 		}, now, now); err != nil {
 			return err
 		}
@@ -365,6 +366,13 @@ func (s *Store) createPersonEmploymentTx(
 		return fmt.Errorf("resolve person organization: %w", err)
 	}
 	if status == OrganizationAmbiguous {
+		if opts.unapplied != nil {
+			*opts.unapplied = append(*opts.unapplied, org)
+			if title != "" {
+				*opts.unapplied = append(*opts.unapplied, title)
+			}
+			return nil
+		}
 		if opts.skipAmbiguousOrg {
 			return nil
 		}

@@ -77,6 +77,9 @@ func (s *Store) AcceptIdentityMatchCandidateContext(
 			ctx, candidateID, decidedBy, notes,
 		)
 	}
+	if candidate.savedPair() {
+		return nil, 0, newPersonBindingConflict([]int64{candidate.LeftID, candidate.RightID})
+	}
 	if candidate.LeftKind != IdentityMatchParticipant || candidate.RightKind != IdentityMatchParticipant {
 		return nil, 0, fmt.Errorf("candidate %d (%s to %s): %w",
 			candidateID, candidate.LeftKind, candidate.RightKind,

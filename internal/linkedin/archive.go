@@ -105,6 +105,11 @@ func discover(root string, summary *Summary) ([]csvFile, func() error, error) {
 	return files, closeArchive, nil
 }
 
+// ReadConnections visits rows after the optional prose preamble, with lower-case headers.
+func ReadConnections(ctx context.Context, r io.Reader, visit func(map[string]string) error) error {
+	return readRows(ctx, csvFile{kind: "connections.csv", open: func() (io.ReadCloser, error) { return io.NopCloser(r), nil }}, func(values row, _ int) error { return visit(values) })
+}
+
 func readRows(ctx context.Context, file csvFile, visit func(row, int) error) error {
 	reader, err := file.open()
 	if err != nil {

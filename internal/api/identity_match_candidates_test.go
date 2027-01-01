@@ -144,6 +144,29 @@ func TestIdentityMatchReviewHTTPReportsMergeAndUnsupportedBlockers(t *testing.T)
 	assert.Equal(http.StatusConflict, merge.Code, merge.Body.String())
 	assertPersonMergeRequiredResponse(t, merge, *left, *right)
 
+	pair, _, err := st.Store.UpsertIdentityMatchCandidateContext(t.Context(), store.IdentityMatchCandidateInput{
+		LeftKind: store.IdentityMatchPerson, LeftID: left.ID, RightKind: store.IdentityMatchPerson, RightID: right.ID,
+		Basis: store.IdentityMatchEmail, State: store.IdentityMatchStateCandidate, Source: store.ProvenanceVCardImport,
+	})
+	require.NoError(err)
+	get = personRequest(t, srv, http.MethodGet, fmt.Sprintf("/api/v1/identity/match-candidates/%d", pair.ID), nil, "")
+	require.Equal(http.StatusOK, get.Code, get.Body.String())
+	require.NoError(json.Unmarshal(get.Body.Bytes(), &review))
+	assert.False(review.Actionable)
+	assert.Equal("person_merge_required", review.Blocker)
+	stale := personRequest(t, srv, http.MethodPost, acceptPath(pair.ID), []byte(`{"review_token":"stale"}`), "")
+	assert.Equal(http.StatusConflict, stale.Code)
+	assert.Contains(stale.Body.String(), "identity_match_review_stale")
+	body := []byte(fmt.Sprintf(`{"review_token":%q}`, review.ReviewToken))
+	merge = personRequest(t, srv, http.MethodPost, acceptPath(pair.ID), body, "")
+	require.Equal(http.StatusConflict, merge.Code, merge.Body.String())
+	assertPersonMergeRequiredResponse(t, merge, *left, *right)
+	rejected := personRequest(t, srv, http.MethodPost, rejectPath(pair.ID), body, "")
+	require.Equal(http.StatusOK, rejected.Code, rejected.Body.String())
+	current, err := st.Store.GetIdentityMatchCandidateContext(t.Context(), pair.ID)
+	require.NoError(err)
+	assert.Equal(store.IdentityMatchStateRejected, current.State)
+
 	unsupported, _, err := st.Store.UpsertIdentityMatchCandidateContext(t.Context(),
 		store.IdentityMatchCandidateInput{
 			LeftKind: store.IdentityMatchParticipant, LeftID: leftID,

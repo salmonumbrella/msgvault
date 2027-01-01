@@ -101,7 +101,7 @@ func personCreateCuratedMatch(kind ContactAddressKind, value string) (string, []
 const savedPoint = `c.scope_kind IS NULL AND c.scope_value IS NULL
  AND (c.service_id IS NULL OR c.address_kind = 'phone'
  AND c.normalization IN ('` + NormalizationPhoneE164 + `', '` + NormalizationByAddressKind + `'))
- AND (c.source = 'user' OR (c.source = 'enrichment' AND c.source_ref IS NULL))`
+ AND (c.source IN ('user','vcard_import') OR (c.source = 'enrichment' AND c.source_ref IS NULL))`
 
 // observedContacts selects each participant's primary addresses, identifiers,
 // and current observations, with each value as its index stores it. Eligible
@@ -231,7 +231,7 @@ func (s *Store) formattedPhoneHeldElsewhere(ctx context.Context, q *loggedTx, ow
 }
 
 // savedContactOwner returns a single owner across the whole component.
-// Imported points can rule out a match but cannot establish one on their own.
+// Only a saved point can establish a match.
 func (s *Store) savedContactOwner(ctx context.Context, q *loggedTx, members []int64, formatted *serviceFormattedContactOwners) (int64, error) {
 	points, err := s.normalizedMemberContacts(ctx, q, members)
 	if err != nil {
