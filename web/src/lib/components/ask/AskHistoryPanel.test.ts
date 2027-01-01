@@ -16,6 +16,31 @@ async function show() {
   return { fetchFn, filter, onchoose, onclose };
 }
 
+it('dates a new question against the time the rows refresh', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    const { fetchFn } = await show();
+    vi.setSystemTime(Date.now() + 300_000);
+    const pinned = { ...row, pinned: true };
+    const latest = { ...row, id: 2, question: 'Porto', last_run_at: new Date().toISOString() };
+    fetchFn.mockResolvedValueOnce(Response.json(pinned)).mockResolvedValueOnce(Response.json({ entries: [pinned, latest] }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Pin Zürich' }));
+    await screen.findByText('Porto');
+    expect(screen.getByText('7 people · now')).toBeDefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('closes on the first Escape after deleting the last filtered question', async () => {
+  const { filter, onclose } = await show();
+  await fireEvent.input(filter, { target: { value: 'Zurich' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Delete Zürich' }));
+  await screen.findByText('No questions yet');
+  await fireEvent.keyDown(document.body, { key: 'Escape' });
+  expect(onclose).toHaveBeenCalledOnce();
+});
+
 it('filters, pins and replays a question', async () => {
   const { fetchFn, filter, onchoose, onclose } = await show();
   expect(screen.getByText('×3')).toBeDefined();

@@ -78,6 +78,23 @@ it('cancels a pending deletion on save and reloads after unpinning evicts the ro
   expect(fetchFn.mock.calls.map(([req]) => (req as Request).method)).toEqual(['GET', 'POST', 'GET', 'PATCH', 'GET']);
 });
 
+it('sends a newer delete even when an earlier save finishes during Undo', async () => {
+  const { history, fetchFn } = setup();
+  let finish!: (response: Response) => void;
+  fetchFn.mockResolvedValueOnce(Response.json({ entries: [row] }))
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce(Response.json({ entries: [row] }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  await history.load();
+  const save = history.save(row.question, 2);
+  history.remove(row);
+  finish(Response.json(row));
+  await save;
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(fetchFn).toHaveBeenLastCalledWith(expect.objectContaining({ method: 'DELETE', url: expect.stringMatching(/history\/1$/) }));
+  expect(history.entries).toEqual([]);
+});
+
 it('stops older retries and pending deletes after clear', async () => {
   const { history, fetchFn } = setup();
   let finish!: (response: Response) => void;

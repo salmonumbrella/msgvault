@@ -1517,7 +1517,10 @@
             // The button shows the last searched words; newer ones may be too short to ask.
             const askQuestion = exploreState.current.identityQuery ?? '';
             // The words move to Ask, and Back restores them on People.
-            if (canAsk(askQuestion)) exploreState.commitNavigation({ workspace: 'ask', askQuestion, identityQuery: '' });
+            if (canAsk(askQuestion)) {
+              askHistory.asked = askQuestion.trim();
+              exploreState.commitNavigation({ workspace: 'ask', askQuestion, identityQuery: '' });
+            }
           }}
           onMessagesTableChange={(table) => personMessages = table}
           onConfigureVisualSearch={openVisualAttachmentSettings}

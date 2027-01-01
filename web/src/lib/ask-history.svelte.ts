@@ -8,6 +8,8 @@ import type { AskHistoryEntry } from './api/generated/models';
 type StageUndo = (message: string, undo: () => Promise<void>, expire: () => void, duration: number) => () => void;
 
 export class AskHistory {
+  // Only a user action marks the next request for saving. Navigation also fetches answers.
+  asked?: string;
   private rows = $state.raw<AskHistoryEntry[]>();
   private pending = new SvelteMap<number, () => void>();
   private deleting = new SvelteMap<number, Promise<boolean>>();
@@ -31,13 +33,14 @@ export class AskHistory {
 
   async save(question: string, total: number) {
     const generation = this.generation;
+    const deletedBefore = new Set(this.pending.keys());
     for (let attempt = 0; attempt < 10; attempt++) {
       const result = await saveAskHistory({ question, result_count: total }, {
         ...this.client, signal: AbortSignal.timeout(20_000),
       }).catch(() => undefined);
       if (!result || generation !== this.generation) return;
       if (result.data) {
-        this.cancel(result.data.id);
+        if (deletedBefore.has(result.data.id)) this.cancel(result.data.id);
         if (this.rows || this.removedDuringLoad) await this.load();
         return;
       }

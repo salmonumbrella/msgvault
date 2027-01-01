@@ -39,6 +39,8 @@
     void attempt;
     answer = undefined;
     failure = undefined;
+    const asked = history.asked === question;
+    history.asked = undefined;
     if (!canAsk(question)) return;
 
     const abort = new AbortController();
@@ -46,7 +48,7 @@
       if (abort.signal.aborted) return;
       if (!data) throw error;
       answer = data;
-      if (!activeRow || attempt > 0) void history.save(question, data.total);
+      if (asked) void history.save(question, data.total);
       await tick();
       // Back from a person returns to their card, unless the user has put focus somewhere.
       if (abort.signal.aborted || document.activeElement !== document.body) return;
@@ -60,6 +62,7 @@
 
   function ask(text: string): void {
     const trimmed = text.trim();
+    history.asked = trimmed;
     if (trimmed === question) attempt++;
     else onAsk(trimmed);
   }

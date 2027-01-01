@@ -652,9 +652,8 @@ Lisbon" lists everyone in Lisbon, dentists first. See
 [Ask about people](usage/people.md#ask-about-people) for what you can ask and
 which details it reads.
 
-The question is part of the page's address, so a reload, bookmark, or link asks
-it again. It also stays in your browser history, even after you delete it from
-Ask's own history.
+The question is part of the page's address. It stays in your browser history
+even after you delete it from Ask's own history.
 
 If a search in **People** ends in **No matches**, select **Ask about "…"** to ask
 the same words. The button needs three or more letters and does not appear for
@@ -662,16 +661,18 @@ the same words. The button needs three or more letters and does not appear for
 
 ### Ask history
 
-On unreleased `main`, the page saves each question on your msgvault server once
-it is answered. Select **History** to see them, pinned questions first, then the
-newest. Each shows how many people it found and when you last asked it. A mark
-such as **×3** means you asked it three times. Going back to an answer from a
-person's page does not count as asking again.
+On unreleased `main`, when you ask a question, your msgvault server saves it
+after answering. Opening a link, reloading, or returning with Back or the
+sidebar shows the answer without saving the question.
+
+Select **History** to see pinned questions first, then the newest. Each shows
+how many people it found and when you last asked it. **×3** means you asked
+three times.
 
 - Select a question to ask it again.
 - Type in **Filter questions** to find one by its words.
 - Pin a question to keep it at the top.
-- Delete a question with its trash button. You can select **Undo** for 10 seconds.
+- Delete a question with its trash button. **Undo** lasts for up to 10 seconds.
 - Select **Clear**, then **Clear history**, to delete every question, including
   pinned ones. You can't undo this.
 

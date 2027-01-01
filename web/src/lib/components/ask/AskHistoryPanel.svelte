@@ -28,7 +28,7 @@
   onMount(() => { void history.load(); });
 
   function escape(event: KeyboardEvent) {
-    if (event.key !== 'Escape' || confirming || !filter || event.target === input || isComposingKey(event)) return;
+    if (event.key !== 'Escape' || confirming || !filter || !input?.isConnected || event.target === input || isComposingKey(event)) return;
     event.preventDefault();
     event.stopPropagation();
     filter = '';
@@ -72,9 +72,8 @@
       {:else if !history.entries.length}
         <EmptyState role="status" title="No questions yet" />
       {:else}
-        {@const now = new Date()}
         <SearchInput block bind:inputEl={input} bind:value={filter} ariaLabel="Filter questions" placeholder="Filter questions" />
-        {#each groupHistory(visible, now) as [label, rows] (label)}
+        {#each groupHistory(visible, new Date()) as [label, rows] (label)}
           <section>
             <h3>{label}</h3>
             <ul>
@@ -86,7 +85,7 @@
                         <span class="question">{entry.question}</span>
                         {#if entry.run_count > 1}<span class="muted">×{entry.run_count}</span>{/if}
                       </span>
-                      <span class="muted">{historyLine(entry, now)}</span>
+                      <span class="muted">{historyLine(entry, new Date())}</span>
                     </span>
                   </Card>
                   <span class="pin">

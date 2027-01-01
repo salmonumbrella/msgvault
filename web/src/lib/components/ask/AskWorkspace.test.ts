@@ -68,10 +68,12 @@ it('asks a starter and offers People when there are none on the next visit', asy
 });
 
 it('still accepts a question after starters fail and shows the answer before saving finishes', async () => {
-  const { rerender, save } = show('', vi.fn<typeof fetch>().mockRejectedValueOnce(new Error()).mockResolvedValueOnce(answer(1, 35)));
+  const { input, rerender, save } = show('', vi.fn<typeof fetch>().mockRejectedValueOnce(new Error()).mockResolvedValueOnce(answer(1, 35)));
   await act(async () => {});
   expect(screen.queryByText('Try asking')).toBeNull();
   expect(screen.getByText('Type 3 or more letters to ask')).toBeDefined();
+  await fireEvent.input(input, { target: { value: 'Lisbon' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
   await rerender({ question: 'Lisbon' });
   await screen.findByText('1 of 35 matches');
   expect(await (save.mock.calls[0]![0] as Request).json()).toEqual({ question: 'Lisbon', result_count: 35 });

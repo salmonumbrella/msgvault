@@ -680,9 +680,9 @@ like this:
 Your msgvault server works out the answer itself. It needs no AI model and
 sends neither your question nor your profiles to another service.
 
-On unreleased `main`, the Ask page saves each question to your
-[history](../web-ui.md#ask-history) once it is answered. A question a script asks
-is saved only if the script then sends it to `POST /api/v1/people/ask/history`.
+On unreleased `main`, questions you ask in the Web UI go into your
+[history](../web-ui.md#ask-history) when you get an answer. A script must
+send the question to `POST /api/v1/people/ask/history` to save it.
 Your server keeps the latest wording, result count, time and number of runs
 across your devices. It keeps the 500 most recent unpinned questions.
 Pin a question to keep it at the top. Unpinning a question removes it from

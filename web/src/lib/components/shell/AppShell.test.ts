@@ -1588,6 +1588,53 @@ describe('AppShell', () => {
       }
     });
 
+    function trackAskSaves(state: ExploreState) {
+      const saves: Request[] = [];
+      const fallback = directoryPersonFetch();
+      const client = createAPIClient(async input => {
+        const request = input as Request;
+        if (request.url.endsWith('/ask/starters')) return Response.json({ questions: [] });
+        if (request.url.endsWith('/people/ask')) return Response.json({ question: 'dentist', total: 0, results: [] });
+        if (request.url.endsWith('/ask/history') && request.method === 'POST') {
+          saves.push(request);
+          return Response.json({ id: 1 });
+        }
+        return fallback(input);
+      });
+      render(AppShell, { client, state, enabled: false });
+      return saves;
+    }
+
+    it('saves once when asking and returning through the sidebar', async () => {
+      const saves = trackAskSaves(shellState('ask'));
+      const form = within(screen.getByRole('search', { name: 'Ask about your people' }));
+      await fireEvent.input(form.getByRole('searchbox'), { target: { value: 'dentist' } });
+      await fireEvent.click(form.getByRole('button', { name: 'Ask' }));
+      await screen.findByText('No one matches');
+      expect(saves).toHaveLength(1);
+      const nav = within(screen.getByRole('navigation', { name: 'Primary' }));
+      await fireEvent.click(nav.getByRole('button', { name: /^People/ }));
+      await screen.findByRole('searchbox', { name: 'Filter people' });
+      await fireEvent.click(nav.getByRole('button', { name: /^Ask/ }));
+      await screen.findByText('No one matches');
+      expect(saves).toHaveLength(1);
+    });
+
+    it('saves the People Ask about question once even after Back and Forward', async () => {
+      const state = shellState('relationships');
+      state.commitNavigation({ identityQuery: 'dentist' });
+      const saves = trackAskSaves(state);
+      await fireEvent.click(await screen.findByRole('button', { name: 'Ask about “dentist”' }));
+      await screen.findByText('No one matches');
+      expect(saves).toHaveLength(1);
+      expect(await saves[0]!.json()).toEqual({ question: 'dentist', result_count: 0 });
+      window.history.back();
+      await screen.findByRole('searchbox', { name: 'Filter people' });
+      window.history.forward();
+      await screen.findByText('No one matches');
+      expect(saves).toHaveLength(1);
+    });
+
     it('asks the pending People draft, opens a person and restores the answer and filter with Back', async () => {
       const state = shellState('relationships');
       state.commitNavigation({ identityQuery: 'dentist' });
