@@ -482,10 +482,11 @@ func (op removeAccountOperation) remove(cmd *cobra.Command, args []string, crede
 		)
 	}
 	if packedMappingsRemoved > 0 {
-		_, _ = fmt.Fprintf(cmd.OutOrStdout(),
-			"Removed %d packed blob mapping(s); physical pack bytes will be reclaimed by repack.\n",
-			packedMappingsRemoved,
-		)
+		next := "run 'msgvault attachment repack' to erase their bytes or see what is left."
+		if cfg.Data.LooseAttachments {
+			next = "to erase their bytes, on the archive host run 'msgvault daemon stop', then 'msgvault attachment unpack'."
+		}
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Removed %d packed blob mapping(s); %s\n", packedMappingsRemoved, next)
 	}
 	return nil
 }

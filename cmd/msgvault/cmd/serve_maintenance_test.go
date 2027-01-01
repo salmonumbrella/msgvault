@@ -21,8 +21,10 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/packstore"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/cachebuild"
+	"go.kenn.io/msgvault/internal/clioutput"
 	"go.kenn.io/msgvault/internal/deletion"
 	"go.kenn.io/msgvault/internal/deletioncmd"
 	"go.kenn.io/msgvault/internal/repaircmd"
@@ -304,6 +306,76 @@ func TestMaintenancePack(t *testing.T) {
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "Packed 1 blob(s)")
 	assert.NotNil(t, f.PackedEntry(hash))
+}
+
+func packedHashes(t *testing.T, dir string) []string {
+	t.Helper()
+	var hashes []string
+	require.NoError(t, filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || filepath.Ext(path) != packstore.PackExt {
+			return err
+		}
+		r, err := packstore.OpenMaintenancePack(path, packstore.DefaultLimits())
+		require.NoError(t, err, "open pack %s", path)
+		for _, entry := range r.Entries() {
+			hashes = append(hashes, entry.ID.String())
+		}
+		return r.Close()
+	}))
+	return hashes
+}
+
+func TestRepackAfterAccountRemoval(t *testing.T) {
+	t.Run("with thumbnail", func(t *testing.T) { checkRemovalRepack(t, true) })
+	t.Run("half unused", func(t *testing.T) { checkRemovalRepack(t, false) })
+}
+
+func checkRemovalRepack(t *testing.T, withThumbnail bool) {
+	t.Helper()
+	stubLockedCache(t)
+	ctx := t.Context()
+	f := packfixture.New(t, attachmentjobs.New, true)
+	const email = "removed@example.test"
+	live := f.AddLoose([]byte("shared"))
+	dead := f.WriteLoose([]byte("removed"))
+	seedMessageWithAttachment(t, f.Store, email, "a", "a", dead[:2]+"/"+dead, dead)
+	_, err := f.Store.DB().ExecContext(ctx, f.Store.Rebind(
+		"UPDATE attachments SET size = ? WHERE content_hash = ?"), len("removed"), dead)
+	require.NoError(t, err)
+	want := []string{dead, live}
+	if withThumbnail {
+		seedMessageWithAttachment(t, f.Store, email, "b", "b", live[:2]+"/"+live, live)
+		thumb := f.WriteLoose([]byte("thumbnail"))
+		_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind(
+			"UPDATE attachments SET thumbnail_hash = ?, thumbnail_path = ? WHERE content_hash = ?"), thumb, thumb[:2]+"/"+thumb, dead)
+		require.NoError(t, err)
+		want = append(want, thumb)
+	}
+	_, err = f.Maintenance.Pack(ctx, 0)
+	require.NoError(t, err)
+	size := clioutput.FormatSize(f.PackedEntry(dead).StoredLen)
+	a := &storeAPIAdapter{store: f.Store, config: lifecycleTestConfig(t.TempDir()), attachmentMaintenance: f.Maintenance}
+	out, err := maintenanceOutput(ctx, a, "remove-account", email, "--yes")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "run 'msgvault attachment repack'")
+	require.ElementsMatch(t, want, packedHashes(t, f.Dir))
+	out, err = maintenanceOutput(ctx, a, "repack-attachments")
+	require.NoError(t, err, out)
+	if withThumbnail {
+		assert.NotContains(t, out, "remains")
+	} else {
+		assert.Contains(t, out, size+" of attachment data no longer in use remains in 1 pack(s)")
+		assert.Contains(t, out, "more than half of its files are no longer in use")
+		assert.Contains(t, out, "'msgvault daemon stop', 'msgvault attachment unpack', then 'msgvault attachment pack'")
+		_, err = f.Maintenance.Unpack(ctx)
+		require.NoError(t, err)
+		_, err = f.Maintenance.Pack(ctx, 0)
+		require.NoError(t, err)
+	}
+	assert.ElementsMatch(t, []string{live}, packedHashes(t, f.Dir))
+	got, _, err := f.Maintenance.Blob.ReadBounded(live, 100)
+	require.NoError(t, err)
+	assert.Equal(t, "shared", string(got))
 }
 
 func stubLockedCache(t *testing.T) {

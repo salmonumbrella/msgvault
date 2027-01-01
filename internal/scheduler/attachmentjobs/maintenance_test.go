@@ -411,6 +411,17 @@ func TestPostRemovalRepackFailureWarnsWithoutReplacingSuccess(t *testing.T) {
 	}
 }
 
+func TestExplicitRepackRewritesNewSparsePack(t *testing.T) {
+	f := packfixture.New(t, New, true)
+	hash, id := f.MakeSparsePack([]byte("live"), time.Now())
+	require.NoError(t, f.Maintenance.runAutomaticRepack(t.Context(), nil))
+	require.Equal(t, id, f.PackedEntry(hash).PackID)
+	stats, err := f.Maintenance.Repack(t.Context(), 0)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.PacksRewritten)
+	assert.NotEqual(t, id, f.PackedEntry(hash).PackID)
+}
+
 func TestAutomaticRepackLogsCommittedSiblingProgressBeforeAggregateWarning(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

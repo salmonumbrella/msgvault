@@ -120,11 +120,31 @@ func (m *Maintenance) Repack(ctx context.Context, maxBytes int64) (packstore.Rep
 			"attachment pack creation is disabled by [data].loose_attachments",
 		)
 	}
-	stats, err := m.maintainer.Repack(ctx, packstore.RepackOptions{MaxBytes: maxBytes})
+	opts := packstore.RepackOptions{MaxBytes: maxBytes}
+	if maxBytes == 0 {
+		// Explicit runs reclaim even small, recent deletions. Zero selects kit's automatic defaults.
+		opts.Selection = packstore.RepackSelection{MinAge: time.Nanosecond, MinDeadStored: 1}
+	}
+	stats, err := m.maintainer.Repack(ctx, opts)
 	if err != nil {
 		return stats, fmt.Errorf("repack attachments: %w", err)
 	}
 	return stats, nil
+}
+
+// UnusedPackBytes reports unreferenced stored bytes and the number of packs containing them.
+func (m *Maintenance) UnusedPackBytes(ctx context.Context) (bytes int64, packs int, err error) {
+	usage, err := m.catalog.ListPackUsage(ctx)
+	if err != nil {
+		return 0, 0, fmt.Errorf("measure unused attachment data: %w", err)
+	}
+	for _, u := range usage {
+		if unused := u.StoredBytes - u.LiveStoredBytes; unused > 0 {
+			bytes += unused
+			packs++
+		}
+	}
+	return bytes, packs, nil
 }
 
 func (m *Maintenance) Unpack(ctx context.Context) (packstore.UnpackStats, error) {

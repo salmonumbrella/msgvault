@@ -433,9 +433,9 @@ A size exactly equal to 64 MiB is eligible; 64 MiB + 1 byte is deferred.
   reconciliation adopts only referenced hashes, so later cleanup cannot
   resurrect logically deleted content.
 - Repack: rewrite a pack when its live fraction (live index rows vs.
-  `attachment_packs.entry_count`) falls below 50%, with hysteresis to avoid
-  churn — only packs older than 24 h (`attachment_packs.created_at`) and
-  with at least 8 MiB of dead stored bytes
+  `attachment_packs.entry_count`) falls below 50%. To avoid frequent rewrites,
+  automatic runs also require a pack age of at least 24 hours
+  (`attachment_packs.created_at`) and at least 8 MiB of dead stored bytes
   (`attachment_packs.stored_bytes` minus the sum of live `stored_len`).
   A live entry means an index row whose hash is still attachment-referenced;
   stale rows are repaired before selection, and accounting/enumeration/CAS use
