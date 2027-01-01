@@ -1326,6 +1326,44 @@ func TestCardDAVRemoteChangesIgnoreDeliveryPolicyOwnership(t *testing.T) {
 	assert.Equal([]string{"alice-new@example.test"}, contactPointValues(points))
 }
 
+func TestCardDAVReminderAllowsUpdatesAndPreventsDeletion(t *testing.T) {
+	ctx := t.Context()
+	st, account, book := storetest.NewCardDAVStore(t)
+	replace := func(cards ...carddavrecord.RemoteResource) {
+		t.Helper()
+		_, err := st.ApplyCardDAVSyncPlanContext(ctx, carddavrecord.SyncPlan{
+			AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
+			SyncRevision: book.SyncRevision, ReplaceAll: true, Upserts: cards,
+		})
+		require.NoError(t, err)
+		book.SyncRevision++
+	}
+	href := book.CanonicalURL + "alex.vcf"
+	replace(carddavfixture.RemoteResource(href, "remote-alex", "Alex", "alex@example.com", `"one"`))
+	resource, err := carddavrepo.New(st.Core()).GetResource(ctx, book.ID, href)
+	require.NoError(t, err)
+	require.NotNil(t, resource.PersonID)
+	id := *resource.PersonID
+	reminder, err := st.CreatePersonReminderContext(ctx, store.PersonReminderInput{
+		PersonID: id, Title: "Call", DueDate: "2027-01-05"})
+	require.NoError(t, err)
+
+	changed := carddavfixture.RemoteResource(href, "remote-alex", "Alex", "new@example.com", `"two"`)
+	changed.SemanticHash = "semantic-remote-alex-changed"
+	replace(changed)
+	points, err := st.ListPersonContactPointsContext(ctx, id, true)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"new@example.com"}, contactPointValues(points))
+
+	replace()
+	_, err = st.GetPersonContext(ctx, id)
+	require.NoError(t, err)
+	rows, err := st.ListPersonRemindersContext(ctx, store.PersonReminderFilter{PersonID: id})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, reminder.ID, rows[0].ID)
+}
+
 func TestCardDAVTombstoneDeletesOnlyUntouchedRemoteGovernedPerson(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
