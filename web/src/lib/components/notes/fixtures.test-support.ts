@@ -5,7 +5,7 @@ import type { DailyNoteEntry } from '../../api/generated/models';
 
 export function entry(id: number, fields: Partial<DailyNoteEntry> = {}): DailyNoteEntry {
   return {
-    id, local_date: '2026-10-13', ordinal: id, kind: 'note', body: `Entry ${id}`, author: 'user', source: 'api',
+    id, local_date: '2026-10-13', ordinal: id, kind: 'note', body: `Entry ${id}`, author: 'user', source: 'user',
     person_ids: [7], created_at: '2026-10-13T10:00:00Z', updated_at: '2026-10-13T10:00:00Z', ...fields,
   };
 }

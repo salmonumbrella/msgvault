@@ -265,62 +265,47 @@ func TestDailyNoteEditLocksPeopleBeforeTargets(t *testing.T) {
 	if !IsPostgresURL(os.Getenv("MSGVAULT_TEST_DB")) {
 		t.Skip("PostgreSQL DB-boundary interleaving test")
 	}
-	gate := newDailyNoteListGate()
-	st := newGatedPostgresStore(t)
-	a := inferencePerson(t, st, "survivor@example.com")
-	b := inferencePerson(t, st, "absorbed@example.com")
-	entry, err := st.CreateDailyNoteEntry(DailyNoteEntryInput{
-		LocalDate: "2026-10-13", Body: "original", PersonIDs: []int64{b.ID},
-	})
-	require.NoError(t, err)
+	for _, operation := range []string{"merge", "reminder"} {
+		t.Run(operation, func(t *testing.T) {
+			gate := newDailyNoteListGate()
+			st := newGatedPostgresStore(t)
+			person := inferencePerson(t, st, "alex@example.com")
+			entry, err := st.CreateDailyNoteEntry(DailyNoteEntryInput{
+				LocalDate: "2026-10-13", Body: "original", PersonIDs: []int64{person.ID},
+			})
+			require.NoError(t, err)
 
-	// Pause the edit at its person lookup. A merge must still be free to
-	// move the target while holding the person locks.
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	done := gate.pauseAtSecond(ctx, t, func(ctx context.Context) error {
-		_, err := st.UpdateDailyNoteEntryContext(ctx, entry.ID, DailyNoteEntryUpdate{Body: new("edited")})
-		return err
-	})
-	_, err = st.MergePersonsContext(ctx, PersonMergeRequest{
-		SurvivorID: a.ID, AbsorbedID: b.ID, ExpectedSurvivorRevision: a.Revision,
-		ExpectedAbsorbedRevision: b.Revision, IdempotencyKey: "merge-during-edit", Actor: "owner",
-	})
-	gate.releaseSecond()
-	editErr := <-done
-	require.NoError(t, err)
-	assert.ErrorIs(t, editErr, ErrPersonNotFound)
-}
-
-func TestDailyNoteEditWithReminder(t *testing.T) {
-	if !IsPostgresURL(os.Getenv("MSGVAULT_TEST_DB")) {
-		t.Skip("PostgreSQL DB-boundary interleaving test")
-	}
-	gate := newDailyNoteListGate()
-	st := newGatedPostgresStore(t)
-	person := inferencePerson(t, st, "alex@example.com")
-	entry, err := st.CreateDailyNoteEntry(DailyNoteEntryInput{
-		LocalDate: "2026-10-13", Body: "original", PersonIDs: []int64{person.ID},
-	})
-	require.NoError(t, err)
-
-	// Pause the edit at its person lookup. It holds the note lock.
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	done := gate.pauseAtSecond(ctx, t, func(ctx context.Context) error {
-		_, err := st.UpdateDailyNoteEntryContext(ctx, entry.ID, DailyNoteEntryUpdate{Body: new("edited")})
-		return err
-	})
-	// Let the reminder lock the person before either operation continues.
-	reminder := newDailyNoteListGate()
-	saved := reminder.pauseAtSecond(ctx, t, func(ctx context.Context) error {
-		_, err := st.CreatePersonReminderContext(ctx, PersonReminderInput{
-			PersonID: person.ID, Title: "Call", DueDate: "2026-10-14", SourceEntryID: &entry.ID,
+			// Pause the edit at its person lookup. It holds the note lock.
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			done := gate.pauseAtSecond(ctx, t, func(ctx context.Context) error {
+				_, err := st.UpdateDailyNoteEntryContext(ctx, entry.ID, DailyNoteEntryUpdate{Body: new("edited")})
+				return err
+			})
+			if operation == "merge" {
+				survivor := inferencePerson(t, st, "survivor@example.com")
+				_, err = st.MergePersonsContext(ctx, PersonMergeRequest{
+					SurvivorID: survivor.ID, AbsorbedID: person.ID, ExpectedSurvivorRevision: survivor.Revision,
+					ExpectedAbsorbedRevision: person.Revision, IdempotencyKey: "merge-during-edit", Actor: "owner",
+				})
+				gate.releaseSecond()
+				editErr := <-done
+				require.NoError(t, err)
+				assert.ErrorIs(t, editErr, ErrPersonNotFound)
+				return
+			}
+			// Let the reminder lock the person before either operation continues.
+			reminder := newDailyNoteListGate()
+			saved := reminder.pauseAtSecond(ctx, t, func(ctx context.Context) error {
+				_, err := st.CreatePersonReminderContext(ctx, PersonReminderInput{
+					PersonID: person.ID, Title: "Call", DueDate: "2026-10-14", SourceEntryID: &entry.ID,
+				})
+				return err
+			})
+			gate.releaseSecond()
+			reminder.releaseSecond()
+			assert.NoError(t, <-saved)
+			assert.NoError(t, <-done)
 		})
-		return err
-	})
-	gate.releaseSecond()
-	reminder.releaseSecond()
-	assert.NoError(t, <-saved)
-	assert.NoError(t, <-done)
+	}
 }

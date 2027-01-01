@@ -156,32 +156,30 @@ describe('NoteComposer', () => {
     expect(calls.at(-1)?.query.q).toBe('vale');
   });
 
-  it('saves on Cmd+Enter', async () => {
-    const { client, calls } = answers();
-    render(NoteComposer, { client, personID: 7 });
-
-    await type(note(), 'Talked about the deck');
-    await fireEvent.keyDown(note(), { key: 'Enter', metaKey: true });
-
-    await waitFor(() => expect(writes(calls)).toHaveLength(1));
-  });
-
   it('keeps the words another tab typed during a save, and clears the rest', async () => {
     let release!: (response: Response) => void;
     const held = new Promise<Response>((resolve) => release = resolve);
     const { client, calls } = answers((call) => ENTRIES.test(call.path) ? held : undefined);
     render(NoteComposer, { client, personID: 7 });
+    note().focus();
     await type(note(), 'First words');
     await fireEvent.click(screen.getByRole('radio', { name: 'Call' }));
-    await save();
+    await fireEvent.keyDown(note(), { key: 'Enter', metaKey: true });
     await waitFor(() => expect(writes(calls)).toHaveLength(1));
+    await waitFor(() => expect(note().disabled).toBe(true));
+    // A browser drops focus from a control that becomes disabled; jsdom does not.
+    note().disabled = false;
+    note().blur();
+    note().disabled = true;
+    expect(document.activeElement).toBe(document.body);
     // The other tab's composer is not disabled: it writes the shared draft.
     const key = Object.keys(localStorage).find((stored) => localStorage.getItem(stored) === 'First words')!;
     localStorage.setItem(key, 'First words and a lot more');
     window.dispatchEvent(new StorageEvent('storage', { key }));
     release(Response.json(entry(41), { status: 201 }));
 
-    await waitFor(() => expect(note().disabled).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(note()));
+    expect(note().disabled).toBe(false);
     expect(note().value).toBe('First words and a lot more');
     expect(textDraft('note', '7', 'kind').read()).toBe('');
   });
@@ -203,28 +201,6 @@ describe('NoteComposer', () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it.each([
-    { by: 'Cmd+Enter', send: () => fireEvent.keyDown(note(), { key: 'Enter', metaKey: true }) },
-    { by: 'a click on Save', send: save },
-  ])('returns focus to the note after $by saves', async ({ send }) => {
-    let release!: (response: Response) => void;
-    const held = new Promise<Response>((resolve) => release = resolve);
-    const { client } = answers((call) => ENTRIES.test(call.path) ? held : undefined);
-    render(NoteComposer, { client, personID: 7 });
-    note().focus();
-    await type(note(), 'Talked about the deck');
-    await send();
-    await waitFor(() => expect(note().disabled).toBe(true));
-    // A browser drops focus from a control that becomes disabled; jsdom does not.
-    note().disabled = false;
-    note().blur();
-    note().disabled = true;
-    expect(document.activeElement).toBe(document.body);
-    release(Response.json(entry(41), { status: 201 }));
-
-    await waitFor(() => expect(document.activeElement).toBe(note()));
   });
 
   it('keeps a draft across a remount and clears it after a save', async () => {

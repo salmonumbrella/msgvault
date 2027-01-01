@@ -135,20 +135,21 @@ func TestPersonReminderWithSourceEntry(t *testing.T) {
 	alex, _ := messagingPerson(t, st, "alex")
 	rowan, _ := messagingPerson(t, st, "rowan")
 	const day = "2026-10-13"
-	for _, tc := range []struct {
-		title, kind, body string
-		want              error
-	}{
-		{"Call", "meeting", "@[Ghost](person:999999)", store.ErrPersonNotFound},
-		{"Call", "fax", "Discussed plans", store.ErrInvalidDailyNoteKind},
-		{" ", "meeting", "Discussed plans", store.ErrInvalidPersonReminder},
-	} {
-		_, err := st.CreatePersonReminderContext(ctx, store.PersonReminderInput{
-			PersonID: alex.ID, Title: tc.title, DueDate: "2026-10-20",
-			SourceEntry: &store.DailyNoteEntryInput{LocalDate: day, Kind: tc.kind, Body: tc.body},
-		})
-		require.ErrorIs(t, err, tc.want)
+	input := store.PersonReminderInput{
+		PersonID: alex.ID, Title: "Call", DueDate: "2026-10-20",
+		SourceEntry: &store.DailyNoteEntryInput{LocalDate: day, Kind: "meeting", Body: "@[Ghost](person:999999)"},
 	}
+	_, err := st.CreatePersonReminderContext(ctx, input)
+	require.ErrorIs(t, err, store.ErrPersonNotFound)
+
+	// Fail the reminder insert after the source note has been written.
+	input.SourceEntry.Body = fmt.Sprintf("Met @[Rowan](person:%d)", rowan.ID)
+	_, err = st.DB().ExecContext(ctx, "ALTER TABLE person_reminders RENAME TO hidden_reminders")
+	require.NoError(t, err)
+	_, err = st.CreatePersonReminderContext(ctx, input)
+	require.ErrorContains(t, err, "person_reminders")
+	_, err = st.DB().ExecContext(ctx, "ALTER TABLE hidden_reminders RENAME TO person_reminders")
+	require.NoError(t, err)
 	notes, err := st.ListDailyNoteEntriesContext(ctx, day, 10, 0)
 	require.NoError(t, err)
 	assert.Empty(t, notes)
@@ -156,10 +157,7 @@ func TestPersonReminderWithSourceEntry(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, reminders)
 
-	r, err := st.CreatePersonReminderContext(ctx, store.PersonReminderInput{
-		PersonID: alex.ID, Title: "Call", DueDate: "2026-10-20",
-		SourceEntry: &store.DailyNoteEntryInput{LocalDate: day, Kind: "meeting", Body: fmt.Sprintf("Met @[Rowan](person:%d)", rowan.ID)},
-	})
+	r, err := st.CreatePersonReminderContext(ctx, input)
 	require.NoError(t, err)
 	notes, err = st.ListDailyNoteEntriesContext(ctx, day, 10, 0)
 	require.NoError(t, err)

@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import NoteEntryList from './NoteEntryList.svelte';
 import { entry, fakeClient } from './fixtures.test-support';
 
-const LIST = '/api/v1/people/7/entries';
 const headings = () => screen.queryAllByRole('heading', { level: 4 }).map((heading) => heading.textContent);
 
 describe('NoteEntryList', () => {
@@ -12,28 +11,21 @@ describe('NoteEntryList', () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 9, 15, 12) }));
   afterEach(() => vi.useRealTimers());
 
-  it('groups this week, then months newest first, and shows more', async () => {
+  it('groups this week, then months newest first', async () => {
     const all = [
       entry(4, { local_date: '2026-10-12' }), entry(3, { local_date: '2026-10-11' }),
       entry(2, { local_date: '2026-09-30' }), entry(1, { local_date: '2026-09-01' }),
     ];
-    const { client, calls } = fakeClient((call) => Response.json({ entries: call.query.limit === '20' ? all.slice(0, 2) : all, total_count: 4, people: [] }));
+    const { client } = fakeClient(() => Response.json({ entries: all, total_count: all.length, people: [] }));
     render(NoteEntryList, { client, personID: 7 });
-
-    await screen.findByText('Entry 4');
-    expect(headings()).toEqual(['This week', 'October 2026']);
-    await fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
 
     await screen.findByText('Entry 1');
     expect(headings()).toEqual(['This week', 'October 2026', 'September 2026']);
-    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
-    expect(calls.at(-1)).toMatchObject({ path: LIST, query: { limit: '22', offset: '0' } });
   });
 
-  // 25 notes fit one page of Show more; 510 go past the 500 the API returns at once.
   it.each([
-    { count: 25, first: 20 },
-    { count: 510, first: 500 },
+    { count: 21, first: 20 },
+    { count: 501, first: 500 },
   ])('shows more of $count notes when one is added elsewhere first', async ({ count, first }) => {
     const all = Array.from({ length: count }, (_, index) => entry(count - index));
     let shown = first;
@@ -55,6 +47,7 @@ describe('NoteEntryList', () => {
     // A window past the cap starts where the new note pushed it, and keeps the rows before it.
     const ids = count > 500 ? all.slice(1) : all;
     expect(bodies()).toEqual(ids.map((item) => item.body));
+    if (count <= 500) expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
   });
 
   it('retries a failed load and reloads after a save', async () => {

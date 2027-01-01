@@ -47,14 +47,16 @@ func TestDailyNoteKindEditAndNewestFirst(t *testing.T) {
 	_, err = st.ListPersonNoteEntriesNewestFirstContext(ctx, 999999, 1, 0)
 	require.ErrorIs(t, err, store.ErrPersonNotFound)
 
-	time.Sleep(time.Millisecond) //nolint:kennlint // sleeptest: SQLite timestamps have millisecond precision.
+	past := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	_, err = st.DB().ExecContext(ctx, st.Rebind("UPDATE daily_note_entries SET updated_at = ? WHERE id = ?"), past, second.ID)
+	require.NoError(t, err)
 	edited, err := st.UpdateDailyNoteEntryContext(ctx, second.ID, store.DailyNoteEntryUpdate{
 		Body: new("Met Rowan"), Kind: new(store.DailyNoteKindMeeting), PersonIDs: []int64{alex.ID}})
 	require.NoError(t, err)
 	assert.Equal(t, []int64{alex.ID}, edited.PersonIDs)
 	assert.Equal(t, store.DailyNoteKindMeeting, edited.Kind)
 	assert.Equal(t, second.CreatedAt, edited.CreatedAt)
-	assert.Greater(t, edited.UpdatedAt, second.UpdatedAt)
+	assert.Greater(t, edited.UpdatedAt, past)
 	_, err = st.UpdateDailyNoteEntryContext(ctx, second.ID, store.DailyNoteEntryUpdate{
 		Body: new("@[Ghost](person:999999)"), PersonIDs: []int64{rowan.ID}})
 	require.ErrorIs(t, err, store.ErrPersonNotFound)
@@ -68,24 +70,14 @@ func TestDailyNoteKindEditAndNewestFirst(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, []int64{rowan.ID}, linked.PersonIDs)
-}
-
-func TestDailyNoteEditAfterMerge(t *testing.T) {
-	ctx := t.Context()
-	st := storetest.New(t).Store
-	survivor, _ := messagingPerson(t, st, "alex")
-	absorbed, _ := messagingPerson(t, st, "rowan")
-	body := fmt.Sprintf("Met @[Rowan Vale](person:%d)", absorbed.ID)
-	entry, err := st.CreateDailyNoteEntryContext(ctx, store.DailyNoteEntryInput{LocalDate: "2026-10-13", Body: body})
-	require.NoError(t, err)
 	_, err = st.MergePersonsContext(ctx, store.PersonMergeRequest{
-		SurvivorID: survivor.ID, AbsorbedID: absorbed.ID,
-		ExpectedSurvivorRevision: survivor.Revision, ExpectedAbsorbedRevision: absorbed.Revision,
+		SurvivorID: alex.ID, AbsorbedID: rowan.ID,
+		ExpectedSurvivorRevision: alex.Revision, ExpectedAbsorbedRevision: rowan.Revision,
 		IdempotencyKey: "merge-note", Actor: "owner"})
 	require.NoError(t, err)
-	edited, err := st.UpdateDailyNoteEntryContext(ctx, entry.ID, store.DailyNoteEntryUpdate{Body: new(body + " today")})
+	edited, err = st.UpdateDailyNoteEntryContext(ctx, linked.ID, store.DailyNoteEntryUpdate{Body: new(linked.Body + " today")})
 	require.NoError(t, err)
-	assert.Equal(t, []int64{survivor.ID}, edited.PersonIDs)
+	assert.Equal(t, []int64{alex.ID}, edited.PersonIDs)
 }
 
 func TestLegacyDailyNoteEntriesGetNoteKind(t *testing.T) {

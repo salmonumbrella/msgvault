@@ -14,8 +14,9 @@ async function choose(item: string): Promise<void> {
 describe('NoteEntryCard', () => {
   it('names whose page a mentioning entry was written on and opens people', async () => {
     const onOpenPerson = vi.fn();
-    render(NoteEntryCard, {
-      client: fakeClient(() => undefined).client, personID: 7, people, onOpenPerson, onChanged: vi.fn(),
+    const props = { client: fakeClient(() => undefined).client, personID: 7, onOpenPerson, onChanged: vi.fn() };
+    const view = render(NoteEntryCard, {
+      ...props, people,
       // Person 9 was merged away or deleted, so that mention is no longer a target.
       entry: entry(1, { body: 'Met @[Rowan Vale](person:7) and @[Gone Person](person:9)', person_ids: [7, 8] }),
     });
@@ -25,15 +26,13 @@ describe('NoteEntryCard', () => {
     expect(onOpenPerson.mock.calls).toEqual([[8], [7]]);
     expect(screen.queryByRole('button', { name: '@Gone Person' })).toBeNull();
     expect(screen.getByText(/@Gone Person/)).toBeDefined();
-  });
 
-  it('says via for one unmentioned person only, by number without a name', () => {
-    const client = fakeClient(() => undefined).client;
+    // Only a single unmentioned target identifies the page.
     const body = 'Met @[Rowan Vale](person:7)';
-    render(NoteEntryCard, { client, personID: 7, people, onChanged: vi.fn(), entry: entry(1, { body, person_ids: [7, 8, 9] }) });
+    await view.rerender({ ...props, people, entry: entry(1, { body, person_ids: [7, 8, 9] }) });
     expect(screen.queryByRole('button', { name: /^via / })).toBeNull();
 
-    render(NoteEntryCard, { client, personID: 7, onChanged: vi.fn(), entry: entry(2, { body, person_ids: [7, 8] }) });
+    await view.rerender({ ...props, people: [], entry: entry(2, { body, person_ids: [7, 8] }) });
     expect(screen.getByRole('button', { name: 'via Person 8' })).toBeDefined();
   });
 
@@ -41,7 +40,7 @@ describe('NoteEntryCard', () => {
     // The removed mention leaves that person's page; the person written on stays.
     { body: 'Met @[Rowan Vale](person:12)', targets: [7, 12], sent: [7] },
     // Every target was mentioned, so the note stays on this page.
-    { body: '@[Alex Example](person:8)', targets: [8], sent: [7] },
+    { body: '@[Rowan Vale](person:7) and @[Alex Example](person:8)', targets: [7, 8], sent: [7] },
   ])('sends the people an edit keeps: $targets', async ({ body, targets, sent }) => {
     const { client, calls } = fakeClient(() => Response.json(entry(1)));
     const onChanged = vi.fn();
