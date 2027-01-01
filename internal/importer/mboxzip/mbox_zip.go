@@ -134,22 +134,16 @@ func zipMboxCacheKey(zipPath string) (string, error) {
 	}
 	var entries []zipEntry
 	for _, zf := range zr.File {
-		if zf.FileInfo().IsDir() {
-			continue
-		}
-
-		name, err := zipEntryBaseName(zf.Name)
+		member, err := mboxEntryPath(zf)
 		if err != nil {
-			return "", fmt.Errorf("invalid zip entry name %q: %w", zf.Name, err)
+			return "", err
 		}
-		ext := strings.ToLower(filepath.Ext(name))
-		if ext != ".mbox" && ext != ".mbx" {
+		if member == "" {
 			continue
 		}
 
-		cleanName := path.Clean(strings.ReplaceAll(zf.Name, "\\", "/"))
 		entries = append(entries, zipEntry{
-			Name: cleanName,
+			Name: member,
 			Size: zf.UncompressedSize64,
 			CRC:  zf.CRC32,
 		})
@@ -238,16 +232,11 @@ func ExtractMboxFromZipWithLimits(ctx context.Context, zipPath, destDir string, 
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if zf.FileInfo().IsDir() {
-			continue
-		}
-
-		name, err := zipEntryBaseName(zf.Name)
+		member, err := mboxEntryPath(zf)
 		if err != nil {
-			return nil, fmt.Errorf("invalid zip entry name %q: %w", zf.Name, err)
+			return nil, err
 		}
-		ext := strings.ToLower(filepath.Ext(name))
-		if ext != ".mbox" && ext != ".mbx" {
+		if member == "" {
 			continue
 		}
 
@@ -258,7 +247,7 @@ func ExtractMboxFromZipWithLimits(ctx context.Context, zipPath, destDir string, 
 			return nil, fmt.Errorf("%w: zip entry %q too large (%d bytes > %d bytes)", ErrExtractLimitExceeded, zf.Name, zf.UncompressedSize64, limits.MaxEntryBytes)
 		}
 
-		outName := export.SanitizeFilename(name)
+		outName := export.SanitizeFilename(path.Base(member))
 		outName, err = zipMboxDisambiguateName(zf.Name, outName, seenNames)
 		if err != nil {
 			return nil, err
@@ -555,16 +544,11 @@ func expectedMboxFilesFromZip(zipPath, destDir string, limits ExtractLimits) ([]
 	var total int64
 
 	for _, zf := range zr.File {
-		if zf.FileInfo().IsDir() {
-			continue
-		}
-
-		name, err := zipEntryBaseName(zf.Name)
+		member, err := mboxEntryPath(zf)
 		if err != nil {
-			return nil, fmt.Errorf("invalid zip entry name %q: %w", zf.Name, err)
+			return nil, err
 		}
-		ext := strings.ToLower(filepath.Ext(name))
-		if ext != ".mbox" && ext != ".mbx" {
+		if member == "" {
 			continue
 		}
 
@@ -584,7 +568,7 @@ func expectedMboxFilesFromZip(zipPath, destDir string, limits ExtractLimits) ([]
 			}
 		}
 
-		outName := export.SanitizeFilename(name)
+		outName := export.SanitizeFilename(path.Base(member))
 		outName, err = zipMboxDisambiguateName(zf.Name, outName, seenNames)
 		if err != nil {
 			return nil, err
@@ -598,7 +582,7 @@ func expectedMboxFilesFromZip(zipPath, destDir string, limits ExtractLimits) ([]
 		}
 		expected = append(expected, expectedMboxFile{
 			Path:      outPath,
-			Member:    path.Clean(strings.ReplaceAll(zf.Name, "\\", "/")),
+			Member:    member,
 			Size:      int64(zf.UncompressedSize64),
 			SizeKnown: zf.UncompressedSize64 != 0 || (zf.UncompressedSize64 == 0 && zf.CompressedSize64 == 0),
 			CRC32:     zf.CRC32,
@@ -643,18 +627,31 @@ func zipMboxDisambiguateName(zipEntryName string, outName string, seen map[strin
 	}
 }
 
-func zipEntryBaseName(name string) (string, error) {
+// mboxEntryPath returns the normalized mailbox path or an empty string
+// for entries skipped during extraction, caching, and member listing.
+func mboxEntryPath(zf *zip.File) (string, error) {
+	if zf.FileInfo().IsDir() {
+		return "", nil
+	}
+	name := zf.Name
 	// ZIP uses forward slashes, but some producers include backslashes.
 	cleaned := path.Clean(strings.ReplaceAll(name, "\\", "/"))
 	base := path.Base(cleaned)
 	if base == "." || base == ".." || base == "/" || base == "" {
-		return "", fmt.Errorf("invalid base name %q", base)
+		return "", fmt.Errorf("invalid zip entry name %q: invalid base name %q", name, base)
 	}
 	// Be strict: the extracted name should be a single path segment.
 	if strings.Contains(base, "/") || strings.Contains(base, "\\") {
 		return "", fmt.Errorf("base name contains path separator: %q", base)
 	}
-	return base, nil
+	if strings.HasPrefix(base, "._") || strings.Contains("/"+cleaned, "/__MACOSX/") {
+		return "", nil
+	}
+	switch strings.ToLower(path.Ext(base)) {
+	case ".mbox", ".mbx":
+		return cleaned, nil
+	}
+	return "", nil
 }
 
 func safeJoinUnderDir(dir, name string) (string, error) {
