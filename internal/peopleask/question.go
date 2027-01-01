@@ -66,7 +66,7 @@ func includes(general string, p *store.AskProfile, now time.Time) bool {
 }
 
 var tokens = regexp.MustCompile(`(?i)(place|organization|category|org|company|tag):("[^"]*"?|[^\s"]+)|"[^"]*"|[^\s"]+`)
-var messageRequest = regexp.MustCompile(`(?i)("[^"]*")|\b(?:(?:has|have|did)\s+)?(?:who(?:['’]s)?|that|i|anyone|anybody|someone|person|people|friends?|contacts?)(?:\s+(?:has|have|had|is|was|been|ever|else))*\s+(?:writ(?:es?|ten|ing)|wrote|talk(?:s|ed|ing)?|say(?:s|ing)?|said|mention(?:s|ed|ing)?|send(?:s|ing)?|sent|(?:email|text)(?:s|ed|ing)?)(?:(?:\s+(?:to|with|me|us|an?|something|anything|emails?|texts?|messages?))*\s+about(?:\s|[?!.]*$)|\s)`)
+var messageRequest = regexp.MustCompile(`(?i)("[^"]*")|\b(?:(?:has|have|did)\s+)?(?:who(?:['’]s)?|that|i|anyone|anybody|someone|person|people|friends?|contacts?)(?:\s+(?:has|have|had|is|was|been|ever|else))*\s+(?:writ(?:es?|ten|ing)|wrote|talk(?:s|ed|ing)?|say(?:s|ing)?|said|told|mention(?:s|ed|ing)?|send(?:s|ing)?|sent|(?:email|text)(?:s|ed|ing)?)(?:(?:\s+(?:to|with|me|us|an?|something|anything|emails?|texts?|messages?))*\s+about(?:\s|[?!.]*$)|\s)`)
 var localKinds = []string{"place", "organization", "category"}
 var placeOnly = []string{"place"}
 var after = map[string][]string{
