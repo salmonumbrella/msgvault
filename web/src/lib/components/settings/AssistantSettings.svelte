@@ -94,7 +94,9 @@
   <div class="setup">
     <p>{setup.steps}</p>
     {#if setup.install}<a href={setup.install.href}>{setup.install.label}</a>{/if}
-    <CodeBlock code={setup.code} language={setup.language} copyLabel="Copy setup" wrap />
+    {#key setup.code}
+      <CodeBlock code={setup.code} language={setup.language} copyLabel="Copy setup" wrap />
+    {/key}
   </div>
 
   <InlineNotice tone="info" message={note} live={false} />

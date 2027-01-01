@@ -24,7 +24,7 @@ interface AssistantSetup {
 }
 
 export function defaultPlace(hostname: string): AssistantPlace {
-  if (hostname === 'localhost' || hostname.endsWith('.localhost')) return 'local';
+  if (/(^|\.)localhost\.?$/.test(hostname)) return 'local';
   return /^127(\.\d{1,3}){3}$/.test(hostname) || hostname === '[::1]'
     ? 'local'
     : 'remote';

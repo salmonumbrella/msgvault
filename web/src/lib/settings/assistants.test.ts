@@ -5,7 +5,7 @@ const origin = 'https://archive.example.com';
 const stdio = { command: 'msgvault', args: ['mcp'] };
 
 it('defaults to local only for loopback hosts', () => {
-  for (const host of ['localhost', 'app.localhost', '127.0.0.1', '127.7.8.9', '[::1]']) {
+  for (const host of ['localhost', 'localhost.', 'app.localhost', '127.0.0.1', '127.7.8.9', '[::1]']) {
     expect(defaultPlace(host)).toBe('local');
   }
   for (const host of ['archive.example.com', '127.example.com', 'notlocalhost']) {

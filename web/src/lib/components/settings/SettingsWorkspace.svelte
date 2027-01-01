@@ -814,7 +814,7 @@
     >
       {#snippet panel(activeId)}
         <div class="notices">
-          {#if plainHTTPWarning && activeId === 'advanced'}
+          {#if plainHTTPWarning && (activeId === 'advanced' || activeId === 'assistants')}
             <InlineNotice tone="warning" message="This connection uses plain HTTP. Use HTTPS for remote access." />
           {/if}
           {#if error}<p class="notice notice--error" role="alert">{error}</p>{/if}

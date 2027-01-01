@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import AssistantSettings from './AssistantSettings.svelte';
 
 const network = { origin: 'https://archive.example.com', hostname: 'archive.example.com' };
@@ -18,9 +18,15 @@ describe('AssistantSettings', () => {
   });
 
   it('switches to the write catalog and keeps that choice for another client', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: async () => {} } });
+    onTestFinished(() => void vi.unstubAllGlobals());
     const { container } = render(AssistantSettings, network);
+    await fireEvent.click(screen.getByRole('button', { name: 'Copy setup' }));
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeDefined();
     await choose('Read and write');
     await choose('Codex');
+    expect(screen.getByRole('button', { name: 'Copy setup' })).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Copied' })).toBeNull();
     expect(container.querySelector('pre')?.textContent).toContain("--url 'https://archive.example.com/mcp/writes'");
     expect(screen.getByRole('note').textContent).toContain('msgvault serve --mcp-allow-writes');
     expect(screen.getByRole('note').textContent).toContain('tokens/server-api-key');
