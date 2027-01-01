@@ -27,7 +27,8 @@
   header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-group); min-height: var(--control-h); }
   /* A title wraps only between words, so a long summary beside it can't squeeze it apart. */
   h3 { margin: 0; overflow-wrap: normal; font-size: var(--type-heading-size); line-height: var(--type-heading-line); }
-  .summary { color: var(--text-muted); font-size: var(--font-size-sm); }
+  /* Balanced, so a narrow header wraps between the summary's parts rather than inside a hyphenated name. */
+  .summary { color: var(--text-muted); font-size: var(--font-size-sm); text-wrap: balance; }
   .section-body { display: grid; min-width: 0; margin-top: var(--space-group); }
   .subgroup { display: grid; margin-top: var(--space-section); }
   h4 { margin: 0 0 var(--space-group); color: var(--text-muted); font-size: var(--type-heading-size); font-weight: 500; line-height: var(--type-heading-line); }
