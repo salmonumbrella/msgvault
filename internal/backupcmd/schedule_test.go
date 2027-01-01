@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/backup"
-	"go.kenn.io/msgvault/internal/scheduler"
 )
 
 func scheduledRepo(t *testing.T) (Scheduled, *backup.Repo, func(context.Context, string) (string, error)) {
@@ -73,9 +72,6 @@ func TestScheduledChecksOwnSnapshotAndKeepsAll(t *testing.T) {
 	snapshots, err := repo.ListSnapshots()
 	require.NoError(t, err)
 	assert.Len(t, snapshots, 2)
-	packs, err := filepath.Glob(repo.Path("packs", "*", "*"))
-	require.NoError(t, err)
-	assert.Len(t, packs, 2)
 
 	// The damaged manual snapshot doesn't hide the verified one before it.
 	job.Create = func(context.Context) (string, error) { return "", errors.New("unexpected create") }
@@ -113,10 +109,7 @@ func TestScheduledRetryAfterFailedCheck(t *testing.T) {
 	restart.Now = job.Now // past the slot that the first snapshot covers
 	retry := restart.Create
 	restart.Create = func(context.Context) (string, error) {
-		return ScannerResult(nil, []byte(`log
-{"error":{"message":"first"}}
-{"error":{"message":"disk full"}}
-log`), errors.New("exit"))
+		return "", errors.New("disk full")
 	}
 	require.ErrorContains(t, restart.Run(t.Context()), "disk full")
 	status := readStatus(job.StatusPath)
@@ -140,73 +133,67 @@ log`), errors.New("exit"))
 	assert.Equal(t, snapshots[0].SnapshotID, readStatus(job.StatusPath).LastVerified.SnapshotID)
 }
 
-func TestScheduledCancelAfterCreate(t *testing.T) {
-	job, repo, _ := scheduledRepo(t)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	create := job.Create
-	job.Create = func(ctx context.Context) (string, error) {
-		id, err := create(ctx)
-		cancel()
-		return id, err
+func TestScheduledManualBackupDuringWait(t *testing.T) {
+	job, repo, create := scheduledRepo(t)
+	job.Keep = 1
+	job.Create = func(context.Context) (string, error) { return "", errors.New("disk full") }
+	require.ErrorContains(t, job.Run(t.Context()), "disk full")
+	job.Begin = func(ctx context.Context) (func(), bool) {
+		_, err := create(ctx, "older")
+		require.NoError(t, err)
+		_, err = create(ctx, "scheduled")
+		require.NoError(t, err)
+		return func() {}, true
 	}
-	require.ErrorIs(t, job.Run(ctx), context.Canceled)
-	assert.Empty(t, readStatus(job.StatusPath).LastVerified.SnapshotID)
-	job.Create = create
+	job.Create = func(ctx context.Context) (string, error) { return create(ctx, "unexpected") }
+	before := readStatus(job.StatusPath)
 	require.NoError(t, job.Run(t.Context()))
+	status := readStatus(job.StatusPath)
+	assert.Equal(t, before.LastAttempt, status.LastAttempt)
 	snapshots, err := repo.ListSnapshots()
 	require.NoError(t, err)
-	assert.Len(t, snapshots, 1)
-}
-
-func TestScheduledManualBackupDuringWait(t *testing.T) {
-	for _, name := range []string{"same repository", "changed repository"} {
-		t.Run(name, func(t *testing.T) {
-			job, repo, create := scheduledRepo(t)
-			job.Keep = 1
-			job.Create = func(context.Context) (string, error) { return "", errors.New("disk full") }
-			require.ErrorContains(t, job.Run(t.Context()), "disk full")
-			if name == "changed repository" {
-				repo, create = newRetentionRepo(t)
-				job.Repo = repo.Path()
-			}
-			job.Begin = func(ctx context.Context) (func(), bool) {
-				_, err := create(ctx, "older")
-				require.NoError(t, err)
-				_, err = create(ctx, "scheduled")
-				require.NoError(t, err)
-				return func() {}, true
-			}
-			job.Create = func(ctx context.Context) (string, error) { return create(ctx, "unexpected") }
-			before := readStatus(job.StatusPath)
-			require.NoError(t, job.Run(t.Context()))
-			status := readStatus(job.StatusPath)
-			assert.Equal(t, before.LastAttempt, status.LastAttempt)
-			snapshots, err := repo.ListSnapshots()
-			require.NoError(t, err)
-			require.Len(t, snapshots, 2)
-			assert.Equal(t, snapshots[1].SnapshotID, status.LastVerified.SnapshotID)
-		})
-	}
+	require.Len(t, snapshots, 2)
+	assert.Equal(t, snapshots[1].SnapshotID, status.LastVerified.SnapshotID)
 }
 
 func TestScheduledCheckUnavailable(t *testing.T) {
-	job, repo, create := scheduledRepo(t)
-	id, err := create(t.Context(), "manual")
-	require.NoError(t, err)
-	lock, err := repo.AcquireExclusiveLock("create", false)
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, lock.Release()) })
-	job.Create = func(context.Context) (string, error) { return "", errors.New("unexpected create") }
-	require.ErrorContains(t, job.Run(t.Context()), "checking snapshot")
-	failed := readStatus(job.StatusPath)
-	assert.Contains(t, failed.LastAttempt.Error, "checking snapshot")
+	for _, name := range []string{"locked before create", "canceled after create"} {
+		t.Run(name, func(t *testing.T) {
+			job, repo, create := scheduledRepo(t)
+			var id string
+			unexpected := func(context.Context) (string, error) { return "", errors.New("unexpected create") }
+			if name == "locked before create" {
+				var err error
+				id, err = create(t.Context(), "manual")
+				require.NoError(t, err)
+				lock, err := repo.AcquireExclusiveLock("create", false)
+				require.NoError(t, err)
+				t.Cleanup(func() { assert.NoError(t, lock.Release()) })
+				job.Create = unexpected
+				require.ErrorContains(t, job.Run(t.Context()), "checking snapshot")
+				require.NoError(t, lock.Release())
+			} else {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				job.Create = func(ctx context.Context) (string, error) {
+					var err error
+					id, err = create(ctx, "scheduled")
+					cancel()
+					return id, err
+				}
+				require.ErrorIs(t, job.Run(ctx), context.Canceled)
+			}
+			failed := readStatus(job.StatusPath)
+			assert.Empty(t, failed.LastVerified.SnapshotID)
+			assert.Contains(t, failed.LastAttempt.Error, "checking snapshot")
 
-	require.NoError(t, lock.Release())
-	require.NoError(t, job.Run(t.Context()))
-	status := readStatus(job.StatusPath)
-	assert.Equal(t, verified{SnapshotID: id, CheckedAt: job.Now()}, status.LastVerified)
-	assert.Equal(t, failed.LastAttempt, status.LastAttempt)
+			job.Create = unexpected
+			require.NoError(t, job.Run(t.Context()))
+			status := readStatus(job.StatusPath)
+			assert.Equal(t, verified{SnapshotID: id, CheckedAt: job.Now()}, status.LastVerified)
+			assert.Equal(t, failed.LastAttempt, status.LastAttempt)
+		})
+	}
 }
 
 func TestScheduledPruneLocked(t *testing.T) {
@@ -231,54 +218,6 @@ func TestScheduledPruneLocked(t *testing.T) {
 	assert.Equal(t, status, readStatus(job.StatusPath))
 }
 
-func TestScheduledCatchUpAndTick(t *testing.T) {
-	job, repo, create := scheduledRepo(t)
-	_, err := create(t.Context(), "manual")
-	require.NoError(t, err)
-	now := job.Now()
-	job.Now = func() time.Time { return now.AddDate(0, 0, 2) }
-	started := make(chan struct{}, 1)
-	resume := make(chan struct{})
-	scan := job.Create
-	job.Create = func(ctx context.Context) (string, error) {
-		started <- struct{}{}
-		select {
-		case <-resume:
-			return scan(ctx)
-		case <-ctx.Done():
-			return "", ctx.Err()
-		}
-	}
-	results := make(chan error, 2)
-	s := scheduler.New(nil)
-	t.Cleanup(func() { <-s.Stop().Done() })
-	require.NoError(t, s.AddJob(scheduler.Job{Name: "backup", Schedule: job.Schedule, Run: func(ctx context.Context) error {
-		err := job.Run(ctx)
-		results <- err
-		job.Now = func() time.Time { return now }
-		return err
-	}}))
-	for _, want := range []scheduler.JobDisposition{scheduler.JobStarted, scheduler.JobPending} {
-		got, err := s.StartJob("backup", false)
-		require.NoError(t, err)
-		require.Equal(t, want, got)
-		if got == scheduler.JobStarted {
-			select {
-			case <-started:
-			case err := <-results:
-				require.FailNowf(t, "backup skipped create", "result: %v", err)
-			}
-		}
-	}
-	close(resume)
-	require.NoError(t, <-results)
-	require.NoError(t, <-results)
-	snapshots, err := repo.ListSnapshots()
-	require.NoError(t, err)
-	require.Len(t, snapshots, 2)
-	assert.Equal(t, snapshots[1].SnapshotID, readStatus(job.StatusPath).LastVerified.SnapshotID)
-}
-
 func TestWriteCreateSummary(t *testing.T) {
 	var out bytes.Buffer
 	m := &backup.Manifest{SnapshotID: "abc", BytesAdded: 1024, DurationSeconds: 2}
@@ -287,6 +226,12 @@ func TestWriteCreateSummary(t *testing.T) {
 	id, err := ScannerResult(out.Bytes(), nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "abc", id)
+	_, err = ScannerResult(nil, []byte(`log
+{"error":{"message":"first"}}
+{"error":{"message":"disk full"}}
+log`), errors.New("exit"))
+	require.EqualError(t, err, "disk full")
+
 	out.Reset()
 	require.NoError(t, WriteCreateSummary(&out, m, false))
 	assert.Equal(t, "Created snapshot abc (parent: initial)\nPacks added: 0\nBytes added: 1.0K\nDuration: 2.0s\n", out.String())

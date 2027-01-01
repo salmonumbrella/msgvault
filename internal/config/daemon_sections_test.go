@@ -22,7 +22,7 @@ func TestInvalidDaemonSectionsAreRecordedForClientsAndRejectedElsewhere(t *testi
 	const scheduled = "[backup]\nrepo = '~/backups'\nschedule = '0 3 * * *'\n"
 	for _, tc := range []struct{ name, content, mention string }{
 		{"relative backup repo", "[backup]\nrepo = 'backups'\nschedule = '0 3 * * *'\n", "absolute path"},
-		{"missing backup repo", "[backup]\nschedule = '0 3 * * *'\n", "absolute path"},
+		{"missing backup repo", "[backup]\nschedule = '0 3 * * *'\n", "[backup] schedule needs [backup] repo"},
 		{"relative backup repo env", scheduled, "absolute path"},
 		{"empty backup repo env", scheduled, "absolute path"},
 		{"invalid backup schedule", "[backup]\nrepo = '~/backups'\nschedule = 'every night'\n", "invalid [backup] schedule"},
@@ -44,6 +44,7 @@ func TestInvalidDaemonSectionsAreRecordedForClientsAndRejectedElsewhere(t *testi
 			require := require.New(t)
 			switch tc.name {
 			case "relative backup repo env":
+				// A nonempty override must not be resolved against the config directory.
 				t.Setenv("MSGVAULT_BACKUP_REPO", "relative")
 			case "empty backup repo env":
 				t.Setenv("MSGVAULT_BACKUP_REPO", "")

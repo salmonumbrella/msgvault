@@ -2282,20 +2282,6 @@ func TestDeletionMarkQueuesCacheRefresh(t *testing.T) {
 	}
 }
 
-func TestRegisterServeBackup(t *testing.T) {
-	jobs := &serveSchedule{primary: scheduler.New(nil), media: scheduler.New(nil)}
-	t.Cleanup(func() { <-jobs.media.Stop().Done(); <-jobs.primary.Stop().Done() })
-	cfg := &config.Config{Backup: config.BackupConfig{Repo: t.TempDir()}}
-	in := serveInputs{State: &invocation{cfg: cfg}, Schedule: jobs}
-	require.NoError(t, registerServeBackup(in))
-	assert.False(t, jobs.media.IsJobScheduled("backup"))
-	assert.False(t, jobs.primary.IsJobScheduled("backup"))
-	cfg.Backup.Schedule = "0 3 * * *"
-	require.NoError(t, registerServeBackup(in))
-	assert.True(t, jobs.media.IsJobScheduled("backup"))
-	assert.False(t, jobs.primary.IsJobScheduled("backup"))
-}
-
 func TestBackupCreateWaitsForScheduled(t *testing.T) {
 	resolver := daemonCLIExecutableResolver
 	t.Cleanup(func() { daemonCLIExecutableResolver = resolver })
@@ -2346,14 +2332,22 @@ func TestBackupCreateWaitsForScheduled(t *testing.T) {
 
 func TestScheduledBackupWaitsForCreate(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		jobs := &serveSchedule{media: scheduler.New(nil), backups: api.NewSerialOperationGate()}
-		defer func() { <-jobs.media.Stop().Done() }()
-		cfg := &config.Config{Backup: config.BackupConfig{Repo: t.TempDir(), Schedule: "0 3 * * *"}}
+		jobs := &serveSchedule{primary: scheduler.New(nil), media: scheduler.New(nil), backups: api.NewSerialOperationGate()}
+		defer func() { <-jobs.media.Stop().Done(); <-jobs.primary.Stop().Done() }()
+		cfg := &config.Config{Backup: config.BackupConfig{Repo: t.TempDir()}}
 		cfg.Data.DataDir = t.TempDir()
 		archive := &serveArchive{upgradeReady: make(chan struct{})}
 		close(archive.upgradeReady)
 		state := &invocation{cfg: cfg, logger: slog.New(slog.DiscardHandler)}
-		require.NoError(t, registerServeBackup(serveInputs{State: state, Schedule: jobs, Archive: archive}))
+		in := serveInputs{State: state, Schedule: jobs, Archive: archive}
+		require.NoError(t, registerServeBackup(in))
+		assert.False(t, jobs.media.IsJobScheduled("backup"))
+		assert.False(t, jobs.primary.IsJobScheduled("backup"))
+
+		cfg.Backup.Schedule = "0 3 * * *"
+		require.NoError(t, registerServeBackup(in))
+		assert.True(t, jobs.media.IsJobScheduled("backup"))
+		assert.False(t, jobs.primary.IsJobScheduled("backup"))
 		release, ok := jobs.backups.BeginLabeledWorkContext(t.Context(), "backup create")
 		require.True(t, ok)
 		_, err := jobs.media.StartJob(backupJobName, false)

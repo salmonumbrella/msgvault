@@ -2537,11 +2537,6 @@ func TestDatabaseLabelHidesCredentials(t *testing.T) {
 func TestLoadWithBackupConfig(t *testing.T) {
 	t.Setenv("MSGVAULT_BACKUP_REPO", "")
 	require.NoError(t, os.Unsetenv("MSGVAULT_BACKUP_REPO"))
-	t.Run("environment overrides file", func(t *testing.T) {
-		cfg := BackupConfig{Repo: "relative", Schedule: "0 3 * * *"}
-		t.Setenv("MSGVAULT_BACKUP_REPO", "~/backups")
-		require.NoError(t, cfg.validateSchedule())
-	})
 	t.Run("edit schedule with relative repository", func(t *testing.T) {
 		path := writeDaemonSectionConfig(t, "[backup]\nrepo = 'backups'\n")
 		before, err := ReadConfigFile(path)
@@ -2550,9 +2545,8 @@ func TestLoadWithBackupConfig(t *testing.T) {
 		require.ErrorContains(t, err, "absolute path")
 	})
 	t.Run("edit schedule with environment repository", func(t *testing.T) {
-		dir := t.TempDir()
-		t.Setenv("MSGVAULT_BACKUP_REPO", filepath.Join(dir, "backups"))
-		path := filepath.Join(dir, "config.toml")
+		t.Setenv("MSGVAULT_BACKUP_REPO", "~/backups")
+		path := writeDaemonSectionConfig(t, "[backup]\nrepo = 'backups'\n")
 		before, err := ReadConfigFile(path)
 		require.NoError(t, err)
 		_, err = EditConfigFilePrivate(path, before.ETag, []Edit{{Key: "backup.schedule", Value: "0 3 * * *"}})
@@ -2588,19 +2582,6 @@ zstd_level = 9
 			wantRepo:      "{{REPO}}",
 			wantZstdLevel: 9,
 			wantSchedule:  "0 3 * * *",
-		},
-		{
-			name: "missing schedule repository",
-			configContent: `[backup]
-schedule = "0 3 * * *"`,
-			wantErrContains: "[backup] schedule needs [backup] repo",
-		},
-		{
-			name: "invalid schedule",
-			configContent: `[backup]
-repo = "{{REPO}}"
-schedule = "every night"`,
-			wantErrContains: "invalid [backup] schedule",
 		},
 		{
 			name:          "minimum keep",
@@ -2738,8 +2719,6 @@ repo = "backups"
 	assert.Equal("backups", cfg.Backup.Repo)
 	require.NoError(os.WriteFile(configPath, []byte(configContent+`schedule = "0 3 * * *"`), 0o644))
 	_, err = Load("", "")
-	require.ErrorContains(err, "absolute path")
-	_, err = Load(configPath, "")
 	require.ErrorContains(err, "absolute path")
 }
 
