@@ -37,7 +37,7 @@ type PlacedPerson struct {
 type UnplacedPerson struct {
 	MapPerson
 
-	Reason string `json:"reason" enum:"no_town,town_not_found" doc:"no_town means the address has no town or address text to read; town_not_found means no single town could be matched. A one-line address must end with its region or country"`
+	Reason string `json:"reason" enum:"no_town,town_not_found" doc:"no_town means the address has no town or address text to read; town_not_found means no single town could be matched. A one-line address needs its region or country at the end or in its own field"`
 }
 
 type MapPeopleResponse struct {

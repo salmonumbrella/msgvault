@@ -673,26 +673,27 @@ center of the town in the address, found in a town list built into msgvault. The
 lookup runs on your msgvault server and sends no address to an outside service.
 
 Each person appears once, at their preferred current postal address, or the first
-one on their profile if none is preferred. An address typed on one line must end
-with its region (such as a state or province) or country to get a pin. Separate
-the town with commas, as in `Austin, TX` or `1016 GV, Amsterdam, Netherlands`. If
-several towns match, a town's own name beats another town's alternative name,
-then the town with the most people wins. The response names the town it matched
-so you can spot a wrong guess.
+one on their profile if none is preferred. An address typed on one line needs its
+region (such as a state or province) or country at the end or in its own field.
+Separate the town with commas, as in `Austin, TX` or
+`1016 GV, Amsterdam, Netherlands`. A town's own name wins over a larger town's
+other name, so write `Newcastle, England` to get Newcastle upon Tyne. Check
+`matched_place` in the response to spot a wrong guess.
 
-The response also lists the people it couldn't place. To fix the usual causes:
+The response also lists the people it couldn't place. The usual causes are:
 
-- **No region or country at the end** (`12 Example Road, Lisbon`): add one, as in
+- **No region or country** (`12 Example Road, Lisbon`): add one, as in
   `12 Example Road, Lisbon, Portugal`.
 - **Two possible towns** (`Marbella, Málaga, Spain`): keep only the one you mean,
   as in `Marbella, Spain`.
 - **Only a town, whose name a larger city also uses** (`Roma`): add the region or
   country.
-- **A town missing from the built-in list**, such as a small village: it stays
-  unplaced unless the address has saved coordinates.
+- **A town missing from the built-in list**, such as a small village: unless the
+  address has saved coordinates, it stays unplaced or gets the pin of another
+  town named beside it.
 
-Addresses synced from an address book don't reach profiles yet, so those
-contacts don't appear. Add an address with `msgvault person create --address` or
+Addresses synced from an address book don't reach profiles yet, so the map
+doesn't use them. Add an address with `msgvault person create --address` or
 in the profile's **Details** tab in the Web UI.
 
 Town names and coordinates come from [GeoNames](https://www.geonames.org/),

@@ -7,7 +7,7 @@ export interface UnplacedPerson {
   address: string;
   display_name: string;
   id: number;
-  /** no_town means the address has no town or address text to read; town_not_found means no single town could be matched. A one-line address must end with its region or country */
+  /** no_town means the address has no town or address text to read; town_not_found means no single town could be matched. A one-line address needs its region or country at the end or in its own field */
   reason: UnplacedPersonReason;
   [key: string]: unknown;
 }

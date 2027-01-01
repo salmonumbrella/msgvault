@@ -1282,8 +1282,9 @@ attributes, and media are always excluded (`excluded: ["sensitive_attributes", "
 
 On unreleased `main`, looks up a map location for each saved person with a
 current postal address. Each person appears once, at their preferred address
-or the first one on their profile if none is preferred. The lookup uses a built-in town list and makes no outside requests. The route is
-owner-only, so restricted agent tokens cannot use it.
+or the first one on their profile if none is preferred. The lookup uses a
+built-in town list and makes no outside requests. The route is owner-only, so
+restricted agent tokens cannot use it.
 
 ```json
 {
@@ -1302,7 +1303,7 @@ owner-only, so restricted agent tokens cannot use it.
 | `pin_source` | `saved_point` | The coordinates come from the address's `geo_uri`. |
 | `pin_source` | `town_center` | The coordinates are the center of the town in `matched_place`. |
 | `reason` | `no_town` | The address has no town or address text to read, such as one with only a region. |
-| `reason` | `town_not_found` | No single town could be matched. A one-line address must end with its region or country. |
+| `reason` | `town_not_found` | No single town could be matched. A one-line address needs its region or country at the end or in its own field. |
 
 People without a current postal address appear in neither list. See
 [where saved people live](usage/people.md#see-where-saved-people-live) for which
@@ -1318,7 +1319,7 @@ On unreleased `main`, finds up to five towns in the same built-in list, without
 outside requests. The route is owner-only, so restricted agent tokens cannot use
 it. `q` is required: pass a town name or the start of one. To narrow the search,
 add a region, a country, or both after commas. For example,
-`GET /api/v1/map/places?q=king%20city%2C%20ontario` returns this town first:
+`GET /api/v1/map/places?q=king%20city%2C%20ontario` returns:
 
 ```json
 {
