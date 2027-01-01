@@ -652,20 +652,25 @@ func (d *DiscordConfig) ApplyDefaults() {
 	}
 }
 
-// Validate checks the backup schedule, retention and compression defaults.
-func (b *BackupConfig) Validate() error {
-	if b.Schedule != "" {
-		repo := b.Repo
-		if override, ok := os.LookupEnv("MSGVAULT_BACKUP_REPO"); ok {
-			repo = expandPath(override)
-		}
-		if !filepath.IsAbs(repo) {
-			return errors.New("[backup] schedule needs [backup] repo to be an absolute path or start with ~")
-		}
-		if err := cronexpr.Validate(b.Schedule); err != nil {
-			return fmt.Errorf("invalid [backup] schedule: %w", err)
-		}
+func (b *BackupConfig) validateSchedule() error {
+	if b.Schedule == "" {
+		return nil
 	}
+	repo := b.Repo
+	if override, ok := os.LookupEnv("MSGVAULT_BACKUP_REPO"); ok {
+		repo = expandPath(override)
+	}
+	if !filepath.IsAbs(repo) {
+		return errors.New("[backup] schedule needs [backup] repo to be an absolute path or start with ~")
+	}
+	if err := cronexpr.Validate(b.Schedule); err != nil {
+		return fmt.Errorf("invalid [backup] schedule: %w", err)
+	}
+	return nil
+}
+
+// Validate checks the backup retention and compression defaults.
+func (b *BackupConfig) Validate() error {
 	const maxBackupKeep = 1000
 	if b.Keep < 0 || b.Keep > maxBackupKeep {
 		return fmt.Errorf("invalid [backup] keep %d (want 0 to keep all, or 1-%d)", b.Keep, maxBackupKeep)
@@ -1438,6 +1443,7 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 		}
 	}
 	cfg.Backup.Repo = expandPath(cfg.Backup.Repo)
+	cfg.deferDaemonError(cfg.Backup.validateSchedule())
 	for i := range cfg.SynctechSMS.Sources {
 		cfg.SynctechSMS.Sources[i].Path = expandPath(cfg.SynctechSMS.Sources[i].Path)
 	}
