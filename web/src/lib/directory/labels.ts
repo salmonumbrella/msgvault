@@ -64,9 +64,13 @@ export function formatDay(day: string): string {
   return new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { ...DATE_FORMAT, timeZone: 'UTC' });
 }
 
+export function frequencyLabel(cadence: Pick<NonNullable<RelationshipRow['cadence']>, 'list' | 'frequency_days'>): string {
+  return cadence.list ? `List ${cadence.list}` : cadence.frequency_days ? `Every ${cadence.frequency_days} ${cadence.frequency_days === 1 ? 'day' : 'days'}` : 'No list';
+}
+
 /** Only the saved directory projection supplies cadence; stale dates are provisional. */
 export function cadenceLabel(cadence: NonNullable<RelationshipRow['cadence']>): string {
-  const frequency = cadence.list ? `List ${cadence.list}` : cadence.frequency_days ? `Every ${cadence.frequency_days} ${cadence.frequency_days === 1 ? 'day' : 'days'}` : 'No list';
+  const frequency = frequencyLabel(cadence);
   if (!cadence.frequency_days) return frequency;
   if (cadence.stale) return `${frequency} · Due date updating`;
   if (!cadence.due_at) return `${frequency} · Due date unknown`;

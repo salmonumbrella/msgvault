@@ -154,10 +154,12 @@ describe('DirectoryProfileController', () => {
       throw new Error(`unexpected ${request.method} ${path}`);
     });
     const initial = { ...bundle(), contactState, definitions: { definitions: [definition] }, attributes: { person_id: 7, attributes: [{ definition, current: [previous], history: [] }] } };
-    const controller = new DirectoryProfileController(client, 7, initial, { onDetailChange });
+    const invalidateRow = vi.fn();
+    const controller = new DirectoryProfileController(client, 7, initial, { onDetailChange, invalidateRow });
     try {
       if (operation === 'save') await controller.setAttribute('contact_frequency', { value: { type: 'integer', integer: 4 }, expected_value_id: 41 });
       else await controller.clearAttribute('contact_frequency', 41);
+      expect(invalidateRow).toHaveBeenCalledWith(7, undefined, true);
       expect(onDetailChange).toHaveBeenLastCalledWith(expect.objectContaining({
         contactState: expect.objectContaining({ cadence_status: operation === 'save' ? 'ok' : 'unknown' }),
         attributes: expect.objectContaining({ attributes: [expect.objectContaining({ current: operation === 'save' ? [expect.objectContaining({ value: { type: 'integer', integer: 4 } })] : [] })] }),

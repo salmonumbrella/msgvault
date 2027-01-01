@@ -354,6 +354,8 @@ describe('Explore URL state', () => {
       directoryCategory: 'friend',
       directoryOrganization: 'Example Co',
       directoryGroup: 3,
+      directoryArchived: true,
+      relationshipCadence: 'listed',
       directoryPrimaryChannel: 'email',
       directoryLastContactAfter: '2026-01-01',
       directoryLastContactBefore: '2026-08-31',
@@ -373,9 +375,11 @@ describe('Explore URL state', () => {
       directorySort: 'last_contact_desc',
       directoryPersonID: 7
     });
-    expect(restored.directoryGroup).toBe(3);
+    expect(restored).toMatchObject({ directoryGroup: 3, directoryArchived: true, relationshipCadence: 'listed' });
     // A link to another workspace leaves the People filter behind.
-    expect(parseExploreURLState(serializeExploreURLState({ ...restored, workspace: 'everything' })).directoryGroup).toBeNull();
+    expect(parseExploreURLState(serializeExploreURLState({ ...restored, workspace: 'everything' }))).toMatchObject({
+      directoryGroup: null, directoryArchived: false, relationshipCadence: ''
+    });
   });
 
   it('round-trips normalized Operations filters and an opaque selected run without a cursor', () => {

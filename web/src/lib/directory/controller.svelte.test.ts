@@ -47,7 +47,7 @@ describe('DirectoryController', () => {
 
     controller.applyURLState({
       directoryQuery: '', directoryContactState: '', directoryCategory: '',
-      directoryOrganization: '', directoryGroup: null, directoryPrimaryChannel: '', directoryLastContactAfter: '', directoryLastContactBefore: '', directorySort: 'name' as const, directoryPersonID: null
+      directoryOrganization: '', directoryGroup: null, directoryArchived: false, relationshipCadence: '', directoryPrimaryChannel: '', directoryLastContactAfter: '', directoryLastContactBefore: '', directorySort: 'name' as const, directoryPersonID: null
     });
 
     await vi.waitFor(() => expect(controller.rows).toEqual([directoryPerson(1)]));
@@ -67,7 +67,7 @@ describe('DirectoryController', () => {
     const controller = new DirectoryController(createAPIClient(fetchFn));
     controller.applyURLState({
       directoryQuery: 'alice', directoryContactState: 'active', directoryCategory: 'friend',
-      directoryOrganization: 'Example Co', directoryGroup: 3, directoryPrimaryChannel: 'email', directoryLastContactAfter: '2026-01-01', directoryLastContactBefore: '2026-08-31', directorySort: 'last_contact_desc', directoryPersonID: null
+      directoryOrganization: 'Example Co', directoryGroup: 3, directoryArchived: true, relationshipCadence: 'listed', directoryPrimaryChannel: 'email', directoryLastContactAfter: '2026-01-01', directoryLastContactBefore: '2026-08-31', directorySort: 'last_contact_desc', directoryPersonID: null
     });
     await vi.waitFor(() => expect(resolveFirst).toBeDefined());
 
@@ -80,6 +80,8 @@ describe('DirectoryController', () => {
     expect(parameters.get('category')).toBe('friend');
     expect(parameters.get('organization')).toBe('Example Co');
     expect(parameters.get('group')).toBe('3');
+    expect(parameters.get('cadence')).toBe('listed');
+    expect(parameters.get('archived')).toBe('only');
     expect(parameters.get('primary_channel')).toBe('email');
     expect(parameters.get('last_contact_after')).toBe('2026-01-01T00:00:00Z');
     expect(parameters.get('last_contact_before')).toBe('2026-08-31T23:59:59.999999999Z');
@@ -89,6 +91,49 @@ describe('DirectoryController', () => {
 
     resolveFirst?.(Response.json({ people: [directoryPerson(1)] }));
     await Promise.resolve();
+    expect(controller.rows).toEqual([directoryPerson(2)]);
+  });
+
+  it('reconciles both loaded pages with fresh cursors after the last person on page one leaves', async () => {
+    const cursors: (string | null)[] = [];
+    const onWrite = vi.fn();
+    const controller = new DirectoryController(createAPIClient(async input => {
+      const request = input instanceof Request ? input : new Request(input);
+      const cursor = new URL(request.url).searchParams.get('cursor');
+      cursors.push(cursor);
+      if (cursor) return Response.json({ people: [directoryPerson(cursor === 'old' ? 2 : 3)] });
+      const changed = onWrite.mock.calls.length > 0;
+      return Response.json({ people: [directoryPerson(changed ? 2 : 1)], next_cursor: changed ? 'new' : 'old' });
+    }), undefined, onWrite);
+    await controller.loadFirstPage();
+    await controller.loadNextPage();
+    await controller.reconcilePeople([1]);
+    expect(onWrite).toHaveBeenCalledOnce();
+    expect(cursors).toEqual([null, 'old', null, 'new']);
+    expect(controller.rows).toEqual([directoryPerson(2), directoryPerson(3)]);
+  });
+
+  it('refreshes the open profile only when the write affected it', async () => {
+    const controller = new DirectoryController(createAPIClient(async () => Response.json({ people: [] })));
+    controller.selectedPersonID = 7;
+    const refresh = vi.spyOn(controller, 'refreshSelectedPerson');
+    await controller.reconcilePeople([8]);
+    expect(refresh).not.toHaveBeenCalled();
+    await controller.reconcilePeople([8, 7]);
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it('restarts a pending first page after a write and releases the loading state', async () => {
+    const old = deferredResponse();
+    const fetchFn = vi.fn<typeof fetch>().mockReturnValueOnce(old.promise)
+      .mockResolvedValueOnce(Response.json({ people: [directoryPerson(2)] }));
+    const controller = new DirectoryController(createAPIClient(fetchFn));
+    const pending = controller.loadFirstPage();
+    await vi.waitFor(() => expect(fetchFn).toHaveBeenCalledOnce());
+    await controller.reconcilePeople([1]);
+    old.resolve(Response.json({ people: [directoryPerson(1)] }));
+    await pending;
+    expect(controller.loading).toBe(false);
     expect(controller.rows).toEqual([directoryPerson(2)]);
   });
 
@@ -1069,7 +1114,7 @@ describe('DirectoryController', () => {
     const controller = new DirectoryController(createAPIClient(fetchFn));
     const state = {
       directoryQuery: 'alice', directoryContactState: '', directoryCategory: '',
-      directoryOrganization: '', directoryGroup: null, directoryPrimaryChannel: '', directoryLastContactAfter: '', directoryLastContactBefore: '', directorySort: 'name', directoryPersonID: null
+      directoryOrganization: '', directoryGroup: null, directoryArchived: false, relationshipCadence: '', directoryPrimaryChannel: '', directoryLastContactAfter: '', directoryLastContactBefore: '', directorySort: 'name', directoryPersonID: null
     } as const;
     controller.applyURLState(state);
     await vi.waitFor(() => expect(controller.rows).toEqual([directoryPerson(1)]));
