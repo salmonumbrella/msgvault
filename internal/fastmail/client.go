@@ -224,8 +224,14 @@ func setRequestHeaders(request *http.Request, token string, hasBody bool) {
 
 func decodeJSON(reader io.Reader, target any) error {
 	limited := io.LimitReader(reader, maxResponseBytes+1)
-	decoder := jsontext.NewDecoder(limited)
-	return json.UnmarshalDecode(decoder, target)
+	data, err := io.ReadAll(limited)
+	if err != nil {
+		return err
+	}
+	if len(data) > maxResponseBytes {
+		return errors.New("JMAP response too large")
+	}
+	return json.Unmarshal(data, target)
 }
 
 func parseEndpoint(rawURL string) (*url.URL, error) {
@@ -307,9 +313,11 @@ func selectCapabilityAccount(session sessionResponse, capability string) (string
 }
 
 type methodExpectation struct {
-	method    string
-	callID    string
-	accountID string
+	method          string
+	callID          string
+	accountID       string
+	ids, properties []string
+	create          map[string]submission
 }
 
 func buildJMAPRequest(using []string, methods []methodExpectation) ([]byte, error) {
@@ -320,8 +328,11 @@ func buildJMAPRequest(using []string, methods []methodExpectation) ([]byte, erro
 			return nil, err
 		}
 		arguments, err := json.Marshal(struct {
-			AccountID string `json:"accountId"`
-		}{AccountID: method.accountID}, json.Deterministic(true))
+			AccountID  string                `json:"accountId"`
+			IDs        []string              `json:"ids,omitempty"`
+			Properties []string              `json:"properties,omitempty"`
+			Create     map[string]submission `json:"create,omitempty"`
+		}{method.accountID, method.ids, method.properties, method.create}, json.Deterministic(true))
 		if err != nil {
 			return nil, err
 		}
@@ -358,6 +369,15 @@ func methodErrorType(arguments jsontext.Value) string {
 	return payload.Type
 }
 
+func decodeMethod(raw jsontext.Value) (name string, args jsontext.Value, id string, err error) {
+	var tuple []jsontext.Value
+	if json.Unmarshal(raw, &tuple) != nil || len(tuple) != 3 ||
+		json.Unmarshal(tuple[0], &name) != nil || json.Unmarshal(tuple[2], &id) != nil || tuple[1].Kind() != '{' {
+		return "", nil, "", errors.New("invalid JMAP method response")
+	}
+	return name, tuple[1], id, nil
+}
+
 func parseMethodResponses(
 	endpoint *url.URL,
 	response jmapResponse,
@@ -371,16 +391,9 @@ func parseMethodResponses(
 	seen := make(map[string]bool, len(methods))
 	var records []Record
 	for _, rawResponse := range response.MethodResponses {
-		var tuple []jsontext.Value
-		if err := json.Unmarshal(rawResponse, &tuple); err != nil || len(tuple) != 3 {
+		methodName, args, callID, err := decodeMethod(rawResponse)
+		if err != nil {
 			return nil, fmt.Errorf("decode JMAP method response from %s", endpoint.Host)
-		}
-		var methodName, callID string
-		if err := json.Unmarshal(tuple[0], &methodName); err != nil {
-			return nil, fmt.Errorf("decode JMAP method name from %s", endpoint.Host)
-		}
-		if err := json.Unmarshal(tuple[2], &callID); err != nil {
-			return nil, fmt.Errorf("decode JMAP call ID from %s", endpoint.Host)
 		}
 		method, ok := expected[callID]
 		if !ok {
@@ -391,7 +404,7 @@ func parseMethodResponses(
 		}
 		seen[callID] = true
 		if methodName == "error" {
-			if methodErrorType(tuple[1]) == "requestTooLarge" {
+			if methodErrorType(args) == "requestTooLarge" {
 				return nil, &ObjectLimitError{Method: method.method, MaxObjectsInGet: maxObjectsInGet}
 			}
 			return nil, fmt.Errorf("%s at %s returned a JMAP method error", method.method, endpoint.Host)
@@ -403,7 +416,7 @@ func parseMethodResponses(
 		switch callID {
 		case maskedCallID:
 			var result maskedEmailGetResponse
-			if err := json.Unmarshal(tuple[1], &result); err != nil {
+			if err := json.Unmarshal(args, &result); err != nil {
 				return nil, fmt.Errorf("decode %s response from %s", method.method, endpoint.Host)
 			}
 			if result.AccountID != method.accountID {
@@ -418,7 +431,7 @@ func parseMethodResponses(
 			}
 		case identityCallID:
 			var result identityGetResponse
-			if err := json.Unmarshal(tuple[1], &result); err != nil {
+			if err := json.Unmarshal(args, &result); err != nil {
 				return nil, fmt.Errorf("decode %s response from %s", method.method, endpoint.Host)
 			}
 			if result.AccountID != method.accountID {
