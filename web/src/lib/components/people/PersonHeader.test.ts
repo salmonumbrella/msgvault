@@ -7,8 +7,9 @@ import type { DirectoryReadBundle } from '../../directory/models';
 import { DirectoryProfileController } from '../../directory/profile-controller.svelte';
 import { emptyProfile } from '../../directory/profile-fixtures.test-support';
 import PersonHeader from './PersonHeader.svelte';
+import { fakeImageCodec } from '../../people/photo-fixtures.test-support';
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 type Profile = NonNullable<DirectoryReadBundle['structuredProfile']>;
 
@@ -30,7 +31,7 @@ function tag(id: number, value: string) {
 
 /** A daemon that applies the header's patches, or answers each write with `failure`. */
 function setup(profile: Profile, failure?: { status: number; error: string }) {
-  const writes: Request[] = [];
+  const writes: Request[] = [], reads: string[] = [];
   let revision = 1, nextID = 100;
   const etag = () => ({ headers: { ETag: `"person-7-r${revision}"` } });
   const definition = { id: 2, slug: 'pronouns', universal_id: '5260f45d-7647-4929-9f06-7ebd4d0bd654', is_active: true, options: {} };
@@ -60,6 +61,8 @@ function setup(profile: Profile, failure?: { status: number; error: string }) {
       profile = { ...profile, person: { ...profile.person, display_name: patch.display_name } };
       return Response.json(profile.person, etag());
     }
+    reads.push(path);
+    if (path === '/api/v1/communication-services') return Response.json({ services: [{ slug: 'telegram', is_active: true, profile_url_template: 'https://t.me/{username}' }] });
     if (path === '/api/v1/people/7') return Response.json(profile.person, etag());
     if (path === '/api/v1/people/7/profile') return Response.json(profile, etag());
     if (path === '/api/v1/people/7/attributes') return Response.json(attributes);
@@ -71,9 +74,9 @@ function setup(profile: Profile, failure?: { status: number; error: string }) {
     etags: { person: '"person-7-r1"', structuredProfile: '"person-7-r1"' }, errors: {},
   });
   const onAnnounce = vi.fn(), onOpenDetails = vi.fn();
-  const view = render(PersonHeader, { name: 'Avery Example', email: 'avery@example.com', profile: controller, role: 'Engineer at Example Labs', onOpenDetails, onAnnounce });
+  const view = render(PersonHeader, { client, name: 'Avery Example', email: 'avery@example.com', profile: controller, role: 'Engineer at Example Labs', onOpenDetails, onAnnounce });
   const fileInput = view.container.querySelector<HTMLInputElement>('input[type="file"]')!;
-  return { view, controller, writes, onAnnounce, onOpenDetails, fileInput };
+  return { view, controller, writes, reads, onAnnounce, onOpenDetails, fileInput };
 }
 
 const choose = (input: HTMLInputElement, file: File) => fireEvent.change(input, { target: { files: [file] } });
@@ -87,7 +90,7 @@ async function type(label: string, value: string, key = 'Enter'): Promise<HTMLIn
 
 it('offers one keyboard stop to open details from the avatar and name', async () => {
   const onOpenDetails = vi.fn();
-  const view = render(PersonHeader, { name: 'Example Person', onOpenDetails });
+  const view = render(PersonHeader, { client: createAPIClient(), name: 'Example Person', onOpenDetails });
   try {
     expect(screen.getAllByRole('button').filter(button => button.tabIndex >= 0)).toHaveLength(1);
     await fireEvent.click(screen.getByRole('button', { name: 'Example Person' }));
@@ -99,7 +102,7 @@ it('offers one keyboard stop to open details from the avatar and name', async ()
 
 it('shows the email once when it is also the person heading', async () => {
   const onOpenDetails = vi.fn();
-  const view = render(PersonHeader, { props: { name: 'alice@example.com', email: 'alice@example.com', onOpenDetails } });
+  const view = render(PersonHeader, { props: { client: createAPIClient(), name: 'alice@example.com', email: 'alice@example.com', onOpenDetails } });
   expect(screen.getAllByText('alice@example.com')).toHaveLength(1);
   await fireEvent.click(screen.getByRole('button', { name: 'alice@example.com' }));
   expect(onOpenDetails).toHaveBeenCalledOnce();
@@ -114,7 +117,7 @@ it('shows the email once when it is also the person heading', async () => {
 });
 
 it('writes nothing for a person who is not saved', () => {
-  const view = render(PersonHeader, { name: 'Example Person', onOpenDetails: vi.fn() });
+  const view = render(PersonHeader, { client: createAPIClient(), name: 'Example Person', onOpenDetails: vi.fn() });
   for (const name of ['Change photo', '+ link', '+ tag']) expect(screen.queryByRole('button', { name })).toBeNull();
   expect(view.container.querySelector('input[type="file"]')).toBeNull();
   view.unmount();
@@ -139,33 +142,56 @@ it('shows a saved person with pronouns, job, place, local time, links and the st
 it('saves a chosen photo over both preferred photos with the current ETag', async () => {
   const profile = savedProfile();
   profile.media.push(photo(5), photo(6));
+  fakeImageCodec(1024, 768);
   const { view, writes, fileInput } = setup(profile);
   await choose(fileInput, png());
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(writes[0]!.headers.get('If-Match')).toBe('"person-7-r1"');
   expect(await writes[0]!.json()).toEqual({ media: {
-    add: [{ media_kind: 'photo', media_type: 'image/png', data: 'AQID', envelope: { source: 'user', pref: 1 } }],
+    add: [{ media_kind: 'photo', media_type: 'image/png', data: btoa('512x384'), envelope: { source: 'user', pref: 1 } }],
     supersede: [5, 6],
   } });
   view.unmount();
 });
 
-it.each([
-  [new File(['x'], 'a.svg', { type: 'image/svg+xml' }), 'Choose a JPEG, PNG, WebP or GIF image.'],
-  [new File([new Uint8Array(8 * 1024 * 1024 + 1)], 'large.png', { type: 'image/png' }), 'Choose an image under 8 MB.'],
-])('sends nothing for a file it cannot save', async (file, message) => {
+it('sends nothing for a file it cannot save', async () => {
   const { view, writes, fileInput } = setup(savedProfile());
-  await choose(fileInput, file);
-  expect(await screen.findByText(message)).toBeDefined();
+  await choose(fileInput, new File(['x'], 'a.svg', { type: 'image/svg+xml' }));
+  expect(await screen.findByText('Choose a JPEG, PNG, WebP or GIF image.')).toBeDefined();
   expect(writes).toHaveLength(0);
   view.unmount();
 });
 
 it('says a photo was not saved when the daemon fails', async () => {
+  fakeImageCodec(8, 8);
   const { view, fileInput } = setup(savedProfile(), { status: 500, error: 'internal_error' });
   await choose(fileInput, png());
   expect(await screen.findByText("Couldn't save the photo.")).toBeDefined();
   expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull();
+  view.unmount();
+});
+
+it('links a username on a known service, refuses the same link, and leaves an unknown one as text', async () => {
+  const profile = savedProfile();
+  const username = (id: number, value: string, service_slug?: string) => ({ ...link(id, value), address_kind: 'social', uri: undefined, service_slug });
+  profile.contact_points.push(username(3, '@avery', 'telegram'), username(4, 'avery_forum'));
+  const { view, writes, reads } = setup(profile);
+  expect((await screen.findByRole('link', { name: '@avery' })).getAttribute('href')).toBe('https://t.me/avery');
+  expect(screen.getByText('avery_forum')).toBeDefined();
+  expect(screen.queryByRole('link', { name: 'avery_forum' })).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: '+ link' }));
+  await type('Paste a link', 't.me/avery');
+  expect(await screen.findByText('This person already has that link')).toBeDefined();
+  expect(writes).toHaveLength(0);
+  expect(reads.filter(path => path === '/api/v1/communication-services')).toHaveLength(1);
+  view.unmount();
+});
+
+it('does not read the service list without a saved username', () => {
+  const profile = savedProfile();
+  profile.contact_points.push(link(3, 'https://example.com/avery'));
+  const { view, reads } = setup(profile);
+  expect(reads).toEqual([]);
   view.unmount();
 });
 

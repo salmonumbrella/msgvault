@@ -1,9 +1,12 @@
-import { expect, it } from 'vitest';
-import type { AttributeDefinition, PersonContactPoint } from '../api/generated/models';
+import { afterEach, expect, it, vi } from 'vitest';
+import type { AttributeDefinition, CommunicationService, PersonContactPoint } from '../api/generated/models';
 import { envelope, person, postalAddress } from '../directory/entity-fixtures.test-support';
 import { emptyProfile } from '../directory/profile-fixtures.test-support';
 import { contactRoutes } from './contact-links';
-import { attributeText, detailsText, linkKey, linkPoint, linkText, localTime, newTags, photoPatch, placeOf, webLink } from './person-header';
+import { attributeText, detailsText, linkKey, linkPoint, linkText, localTime, newTags, photoPatch, placeOf, profileLink, webLink } from './person-header';
+import { fakeImageCodec } from './photo-fixtures.test-support';
+
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 function point(address_kind: string, original_value: string, uri?: string): PersonContactPoint {
   return {
@@ -67,12 +70,29 @@ it.each([
   });
 });
 
+it('builds a username\'s link from its service template with the name encoded', () => {
+  const service = (slug: string, profile_url_template?: string, is_active = true) => ({ slug, profile_url_template, is_active } as CommunicationService);
+  const services = [service('telegram', 'https://t.me/{username}'), service('matrix'), service('old', 'https://example.com/{username}', false),
+    service('script', 'javascript:alert({username})')];
+  const saved = (value: string, slug?: string, kind = 'social') => ({ ...point(kind, value), service_slug: slug });
+  expect(profileLink(saved('@avery', 'telegram'), services)!.href).toBe('https://t.me/avery');
+  expect(profileLink(saved('avery/../x?y=1#z', 'telegram'), services)!.href).toBe('https://t.me/avery%2F..%2Fx%3Fy%3D1%23z');
+  expect(profileLink(saved('$&', 'telegram'), services)!.href).toBe('https://t.me/%24%26');
+  for (const plain of [saved('avery'), saved('avery', 'unknown'), saved('avery', 'matrix'), saved('avery', 'old'), saved('avery', 'script'),
+    saved('..', 'telegram'), saved('@', 'telegram'), saved('avery', 'telegram', 'username')]) {
+    expect(profileLink(plain, services)).toBeNull();
+  }
+  const own = { ...saved('avery', 'telegram'), uri: 'https://example.com/avery' };
+  expect(profileLink(own, services)!.href).toBe('https://example.com/avery');
+});
+
 it('drops blank and repeated tags while keeping the first spelling', () => {
   const saved = [{ person_id: 7, envelope: envelope(1), original_value: 'Mentor', normalized_value: 'mentor' }];
   expect(newTags(' MENTOR, ,Climbing,climbing, Music ', saved)).toEqual(['Climbing', 'Music']);
 });
 
 it('replaces only the shown photo and other preferred photos with data', async () => {
+  fakeImageCodec(3, 2);
   const profile = emptyProfile(person(7));
   const photo = (id: number, pref: number) => ({
     person_id: 7, envelope: envelope(id, { pref }), media_kind: 'photo', has_data: true, original_value: '',
@@ -80,17 +100,34 @@ it('replaces only the shown photo and other preferred photos with data', async (
   profile.media.push(photo(1, 1), photo(2, 1), photo(3, 2), { ...photo(4, 1), has_data: false }, { ...photo(5, 1), media_kind: 'logo' });
   const file = new File([new Uint8Array([1, 2, 3])], 'avatar.png', { type: 'image/png' });
   expect(await photoPatch(file, profile)).toEqual({ media: {
-    add: [{ media_kind: 'photo', media_type: 'image/png', data: 'AQID', envelope: { source: 'user', pref: 1 } }],
+    add: [{ media_kind: 'photo', media_type: 'image/png', data: btoa('3x2'), envelope: { source: 'user', pref: 1 } }],
     supersede: [1, 2],
   } });
   profile.media = [photo(3, 2), photo(6, 3)];
   expect((await photoPatch(file, profile)).media?.supersede).toEqual([3]);
 });
 
-it('rejects unsupported and oversized photos', async () => {
-  await expect(photoPatch(new File(['x'], 'a.txt', { type: 'text/plain' }), undefined)).rejects.toThrow('Choose a JPEG, PNG, WebP or GIF image.');
-  const large = new File([new Uint8Array(8 * 1024 * 1024 + 1)], 'large.png', { type: 'image/png' });
-  await expect(photoPatch(large, undefined)).rejects.toThrow('Choose an image under 8 MB.');
+it.each([
+  ['image/jpeg', 4000, 3000, 'image/jpeg', '512x384'],
+  ['image/png', 600, 2400, 'image/png', '128x512'],
+  ['image/webp', 300, 200, 'image/png', '300x200'],
+  ['image/gif', 5000, 1, 'image/png', '512x1'],
+])('sends a %s photo of %ix%i redrawn within 512', async (type, width, height, sent, size) => {
+  const { decode, drawImage } = fakeImageCodec(width, height);
+  const file = new File([new Uint8Array(9 * 1024 * 1024)], 'avatar', { type });
+  const added = (await photoPatch(file, undefined)).media!.add![0]!;
+  expect(decode).toHaveBeenCalledWith(file);
+  expect(drawImage).toHaveBeenCalledOnce();
+  expect([added.media_type, atob(added.data!)]).toEqual([sent, size]);
+});
+
+it('rejects a type it does not keep and a file the browser cannot decode', async () => {
+  const message = 'Choose a JPEG, PNG, WebP or GIF image.';
+  const { decode } = fakeImageCodec(1, 1);
+  await expect(photoPatch(new File(['x'], 'a.txt', { type: 'text/plain' }), undefined)).rejects.toThrow(message);
+  expect(decode).not.toHaveBeenCalled();
+  decode.mockRejectedValueOnce(new DOMException('The source image could not be decoded.', 'InvalidStateError'));
+  await expect(photoPatch(new File(['x'], 'a.png', { type: 'image/png' }), undefined)).rejects.toThrow(message);
 });
 
 it('copies archived email alongside a saved phone, adding job, dates and addresses only for full details', () => {

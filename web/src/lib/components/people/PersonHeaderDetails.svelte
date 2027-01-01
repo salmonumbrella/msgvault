@@ -4,12 +4,15 @@
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import X from '@lucide/svelte/icons/x';
   import { tick } from 'svelte';
-  import type { PersonContactPoint } from '../../api/generated/models';
+  import { listCommunicationServices } from '../../api/generated/api/api';
+  import type { APIClient } from '../../api/client';
+  import type { CommunicationService, PersonContactPoint } from '../../api/generated/models';
   import type { DirectoryProfileOperationBlocked } from '../../directory/models';
   import type { DirectoryProfileController } from '../../directory/profile-controller.svelte';
-  import { linkKey, linkPoint, linkText, localTime, newTags, placeOf, webLink } from '../../people/person-header';
+  import { linkKey, linkPoint, linkText, localTime, newTags, placeOf, profileLink, webLink } from '../../people/person-header';
 
-  let { profile, save, onAnnounce }: {
+  let { client, profile, save, onAnnounce }: {
+    client: APIClient;
     profile: DirectoryProfileController;
     /** Runs one header write and reports whether it was saved. */
     save: (write: () => Promise<void | DirectoryProfileOperationBlocked>) => Promise<boolean>;
@@ -26,6 +29,16 @@
   const time = $derived(localTime(structured, now));
   const links = $derived((structured?.contact_points ?? []).filter(point => point.address_kind === 'url' || point.address_kind === 'social'));
   const tags = $derived(structured?.categories ?? []);
+  // The service list is read only for a saved username; until then, or if it fails, that stays plain text.
+  const hasUsername = $derived(links.some(point => point.address_kind === 'social' && point.service_slug && !webLink(point)));
+  let services = $state.raw<CommunicationService[]>([]);
+  $effect(() => {
+    if (!hasUsername) return;
+    const abort = new AbortController();
+    void listCommunicationServices(undefined, { ...client, signal: abort.signal })
+      .then(response => { services = response.data?.services ?? []; }, () => undefined);
+    return () => abort.abort();
+  });
   const canWrite = $derived(profile.canWriteProfile);
 
   let factsRow = $state<HTMLDivElement>();
@@ -58,7 +71,7 @@
     const url = webLink(text);
     if (!url) return 'Enter a web address, such as example.com/avery.';
     const key = linkKey(url);
-    if (links.some(point => { const saved = webLink(point); return saved && linkKey(saved) === key; })) return 'This person already has that link';
+    if (links.some(point => { const saved = profileLink(point, services); return saved && linkKey(saved) === key; })) return 'This person already has that link';
     linkSaving = true;
     try {
       if (!await save(() => profile.patchProfile({ contact_points: { add: [linkPoint(url)] } }))) return false;
@@ -97,7 +110,7 @@
   {#if place}<span class="fact">{place}</span>{/if}
   {#if time}<span class="fact"><time>{time}</time></span>{/if}
   {#each links as point, index (point.envelope.id)}
-    {@const url = webLink(point)}
+    {@const url = profileLink(point, services)}
     {@const options = `Link options for ${url ? linkKey(url) : point.original_value}`}
     <span class="fact">
       {#if url}
@@ -108,7 +121,7 @@
       <Menu align="start">
         <MenuTrigger ariaLabel={options}>
           {#snippet child({ attachment })}
-            <!-- kit-ui-check-ignore: a 24 target that keeps the 18 text line; IconButton is 28 here. -->
+            <!-- kit-ui-check-ignore: a narrow target beside its link on the 18 text line; IconButton is 28 square. -->
             <button class="link-menu kit-control-states" type="button" aria-label={options} title="Link options" {@attach attachment}><ChevronDown size={14} aria-hidden="true" /></button>
           {/snippet}
         </MenuTrigger>
@@ -130,7 +143,7 @@
 <div class="tags" bind:this={tagsRow}>
   <ChipStack items={tags} maxVisible={8} size="sm" ariaLabel="Tags" key={tag => tag.envelope.id}>
     {#snippet chip(tag, index)}
-      <Chip size="sm" uppercase={false}>
+      <Chip size="sm" tone="neutral" uppercase={false}>
         {tag.original_value}
         {#snippet trailing()}
           <IconButton size="sm" ariaLabel={`Remove tag ${tag.original_value}`} ariaDisabled={!canWrite} onclick={() => void removeTag(tag.envelope.id, index)}><X size={12} aria-hidden="true" /></IconButton>
@@ -147,14 +160,14 @@
 
 <style>
   /* Place · time · links · + link, on the 18 Meta line, wrapping. The dot ends a line rather than starting one. */
-  .facts { display: flex; max-width: 100%; flex-wrap: wrap; align-items: center; margin-top: var(--space-tight); row-gap: var(--space-group); color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
+  .facts { display: flex; max-width: 100%; flex-wrap: wrap; align-items: center; margin-top: var(--space-tight); row-gap: var(--space-3); color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
   .fact { display: inline-flex; min-width: 0; max-width: 100%; align-items: center; overflow-wrap: anywhere; }
-  .fact:not(:last-child)::after { content: '·'; margin-inline: var(--space-group); color: var(--text-muted); }
+  .fact:not(:last-child)::after { content: '·'; margin-inline: var(--space-3); color: var(--text-muted); }
   time { white-space: nowrap; }
   a { display: inline-flex; min-width: 0; align-items: center; gap: var(--space-1); }
   button { border: 0; background: none; color: var(--text-muted); font: inherit; cursor: pointer; }
-  /* Both are 24 targets that leave the line 18 high. */
-  .link-menu { display: inline-flex; width: 24px; height: 24px; flex: none; align-items: center; justify-content: center; margin-block: calc(-1 * var(--space-2)); padding: 0; border-radius: var(--radius-sm); }
+  /* Both are 24-high targets that leave the line 18 high. The menu's chevron sits close to its link. */
+  .link-menu { display: inline-flex; width: 18px; height: 24px; flex: none; align-items: center; justify-content: center; margin-block: calc(-1 * var(--space-2)); padding: 0; border-radius: var(--radius-sm); }
   .add { min-height: 24px; margin-block: calc(-1 * var(--space-2)); padding: 0; white-space: nowrap; }
   button:hover:not(:disabled) { color: var(--text-primary); }
   .add:hover:not(:disabled) { text-decoration: underline; }

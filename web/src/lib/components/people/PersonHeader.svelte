@@ -3,6 +3,7 @@
   import { Avatar, IconButton, InlineRename } from '@kenn-io/kit-ui';
   import ArrowLeft from '@lucide/svelte/icons/arrow-left';
   import Pencil from '@lucide/svelte/icons/pencil';
+  import type { APIClient } from '../../api/client';
   import type { DirectoryProfileConflict, DirectoryProfileOperationBlocked } from '../../directory/models';
   import type { DirectoryProfileController } from '../../directory/profile-controller.svelte';
   import { attributeText, photoPatch } from '../../people/person-header';
@@ -10,7 +11,8 @@
   import InlineNotice from '../common/InlineNotice.svelte';
   import PersonHeaderDetails from './PersonHeaderDetails.svelte';
 
-  let { name, email = '', domain = false, profile = null, role = null, onBack, onOpenDetails, onAnnounce, actions }: {
+  let { client, name, email = '', domain = false, profile = null, role = null, onBack, onOpenDetails, onAnnounce, actions }: {
+    client: APIClient;
     name: string; email?: string; domain?: boolean;
     /** Set for a saved person only; without it the header writes nothing. */
     profile?: DirectoryProfileController | null;
@@ -101,7 +103,7 @@
     {#if role}<span class="role">{role}</span>{/if}
     {#if email && email !== name}<span class="meta">{email}</span>{/if}
     {#if profile}
-      {#key profile}<PersonHeaderDetails {profile} {onAnnounce} save={write => save(profile, write)} />{/key}
+      {#key profile}<PersonHeaderDetails {client} {profile} {onAnnounce} save={write => save(profile, write)} />{/key}
     {/if}
   </div>
   <div class="actions">{@render actions?.()}</div>

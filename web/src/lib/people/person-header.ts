@@ -1,8 +1,8 @@
 import type {
-  PersonAttributesResponse, PersonCategory, PersonContactPoint, PersonContactPointInputRequest,
+  CommunicationService, PersonAttributesResponse, PersonCategory, PersonContactPoint, PersonContactPointInputRequest,
   PersonIdentifier, PersonProfilePatchRequest, StructuredPersonProfile,
 } from '../api/generated/models';
-import { ARCHIVED_IMAGE_TYPES, bytesToDataURL } from '../components/reader/inline-images';
+import { ARCHIVED_IMAGE_TYPES } from '../components/reader/inline-images';
 import { trimAttributeText } from '../directory/attribute-text';
 import { DATE_LABELS } from '../directory/contact-labels';
 import { postalAddressText } from '../directory/postal-address';
@@ -57,6 +57,17 @@ function host(url: URL): string {
   return url.hostname.replace(/^www\./, '');
 }
 
+/** The point's own web address, or for a saved username the profile page its service declares. */
+export function profileLink(point: PersonContactPoint, services: CommunicationService[]): URL | null {
+  const own = webLink(point);
+  if (own || point.address_kind !== 'social' || !point.service_slug) return own;
+  const template = services.find(service => service.slug === point.service_slug && service.is_active)?.profile_url_template;
+  const username = point.original_value.trim().replace(/^@/, '');
+  // A dot segment would climb out of the template's path.
+  if (!template?.includes('{username}') || !username || username === '.' || username === '..') return null;
+  return webLink(template.replace('{username}', () => encodeURIComponent(username)));
+}
+
 export function linkKey(url: URL): string {
   return url.host.replace(/^www\./, '') + url.pathname.replace(/\/$/, '');
 }
@@ -95,15 +106,35 @@ export function newTags(text: string, existing: PersonCategory[]): string[] {
   return tags;
 }
 
+const unusablePhoto = 'Choose a JPEG, PNG, WebP or GIF image.';
+
+/** Redraws a photo at most 512 on a side, which leaves its location and other metadata behind. */
+async function fitPhoto(file: File): Promise<{ type: string; data: string }> {
+  // The browser applies the photo's rotation as it decodes.
+  const bitmap = await createImageBitmap(file).catch(() => { throw new Error(unusablePhoto); });
+  const scale = Math.min(1, 512 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  const context = canvas.getContext('2d');
+  if (context) {
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  }
+  bitmap.close();
+  if (!context) throw new Error(unusablePhoto);
+  const type = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+  return { type, data: canvas.toDataURL(type).split(',')[1] };
+}
+
 export async function photoPatch(file: File, profile: StructuredPersonProfile | undefined): Promise<PersonProfilePatchRequest> {
-  if (!ARCHIVED_IMAGE_TYPES.has(file.type)) throw new Error('Choose a JPEG, PNG, WebP or GIF image.');
-  if (file.size > 8 * 1024 * 1024) throw new Error('Choose an image under 8 MB.');
-  const data = bytesToDataURL(new Uint8Array(await file.arrayBuffer()), file.type).split(',')[1];
+  if (!ARCHIVED_IMAGE_TYPES.has(file.type)) throw new Error(unusablePhoto);
+  const { type, data } = await fitPhoto(file);
   // The server returns current media in preference order, then ordinal.
   const photos = profile?.media.filter(item => item.media_kind === 'photo' && item.has_data) ?? [];
   const supersede = photos.filter((item, i) => i === 0 || item.envelope.pref === 1).map(item => item.envelope.id);
   return { media: {
-    add: [{ media_kind: 'photo', media_type: file.type, data, envelope: { source: 'user', pref: 1 } }],
+    add: [{ media_kind: 'photo', media_type: type, data, envelope: { source: 'user', pref: 1 } }],
     supersede,
   } };
 }
