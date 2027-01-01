@@ -18,7 +18,7 @@ test('palette shows ordered sections, initial selection, and command icons', asy
   await expect(input).toHaveAttribute('placeholder', 'Type a command or search…');
   await expect(palette.getByRole('option').first()).toHaveAccessibleName('Messages');
   await expect(palette.getByRole('option').first()).toHaveAttribute('aria-selected', 'true');
-  expect(await palette.locator('.kit-command-palette__section').allTextContents()).toEqual(['Go to', 'Actions', 'Appearance']);
+  expect(await palette.locator('.kit-command-palette__section').allTextContents()).toEqual(['Go to', 'Actions', 'Appearance', 'Filter people']);
   expect(await palette.getByRole('option').evaluateAll(options => options.every(option => {
     const icon = option.querySelector('svg')?.getBoundingClientRect();
     return icon?.width === 16 && icon.height === 16;

@@ -1,6 +1,7 @@
 import { jsonCodec, Setting, type PaletteCommand } from '@kenn-io/kit-ui';
 import type { APIClient } from '../api/client';
 import { listDirectoryPeople, listPersonIdentities } from '../api/generated/api/api';
+import type { ListDirectoryPeopleParams } from '../api/generated/models';
 import { dialTarget } from '../people/contact-links';
 import { compactDate } from '../util/dates';
 
@@ -20,14 +21,25 @@ async function contactLabel(id: number, client: APIClient, signal: AbortSignal) 
 // `q` does not read linked senders' addresses; `address` matches them literally.
 function directorySearch(text: string) {
   const typed = text.trim();
+  if (!typed) return {};
   if (typed.includes('@')) return { address: typed };
   // Stored phone numbers have no spaces or punctuation.
   const phone = dialTarget(typed) ?? '';
   return phone.length >= 7 ? { address: phone } : { q: typed };
 }
 
-export async function findPalettePeople(client: APIClient, text: string, signal: AbortSignal): Promise<PalettePerson[]> {
-  const { data } = await listDirectoryPeople({ ...directorySearch(text), limit: 20 }, { ...client, signal });
+/** Whether the text is searched as an email address or a phone number, which the People list can't do. */
+export function searchesAddress(text: string): boolean {
+  return 'address' in directorySearch(text);
+}
+
+export async function findPalettePeople(
+  client: APIClient,
+  text: string,
+  filters: ListDirectoryPeopleParams,
+  signal: AbortSignal,
+): Promise<PalettePerson[]> {
+  const { data } = await listDirectoryPeople({ ...filters, ...directorySearch(text), limit: 20 }, { ...client, signal });
   if (!data) throw new Error("Couldn't search people");
 
   return Promise.all(data.people.map(async person => {
