@@ -3922,7 +3922,7 @@ msgvault backup restore --target ~/msgvault-restored --repo ~/Backups/msgvault
 ```
 
 Every backup subcommand needs a repository path. Pass `--repo`, or configure
-`[backup].repo` in `config.toml` so you can omit the flag. Running `backup init`
+`[backup].repo` in `config.toml` or `MSGVAULT_BACKUP_REPO` so you can omit the flag. Running `backup init`
 initializes the repository directory without modifying `config.toml`.
 `backup create` routes through the selected daemon so the daemon can freeze a
 consistent SQLite snapshot while scanning pages and attachments. Because
@@ -3951,7 +3951,7 @@ msgvault backup create [flags]
 | `--include-config` | Include `config.toml` verbatim; may contain API keys |
 | `--include-tokens` | Include OAuth token files |
 | `--allow-plaintext-secrets` | Allow config/tokens in an unencrypted repository |
-| `--tag <text>` | Optional label recorded on the snapshot manifest; `scheduled` is reserved for [scheduled backups](usage/backup.md#scheduled-backups) |
+| `--tag <text>` | Optional label recorded on the snapshot manifest; avoid `scheduled`, which [scheduled backups](usage/backup.md#scheduled-backups) use |
 | `--force-unlock` | Break a stale exclusive repository lock before creating |
 | `--jobs N` | Concurrent attachment capture workers; `0` uses one per CPU |
 | `--json` | Print only the new snapshot's ID, as `{"snapshot_id":"…"}`, and suppress progress |

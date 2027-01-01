@@ -58,12 +58,14 @@ Takes a snapshot. Flags:
 | `--include-config` | Capture `config.toml` verbatim (may contain API keys) |
 | `--include-tokens` | Capture OAuth token files |
 | `--allow-plaintext-secrets` | Permit config/tokens in an unencrypted repository |
-| `--tag STR` | Free-form label shown by `backup list`. Leave `scheduled` to [scheduled backups](#scheduled-backups); using it yourself can cause one extra backup. |
+| `--tag STR` | Free-form label shown by `backup list`. Avoid `scheduled`: after a failed [scheduled backup](#scheduled-backups), a snapshot you tag that way can cause one extra backup. |
 | `--force-unlock` | Override a fresh repository lock (see Locking) |
 | `--jobs N` | Concurrent attachment capture workers (default: one per CPU; use `1` for serial reads on spinning disks or NAS shares) |
 | `--json` | Print only the new snapshot's ID, as `{"snapshot_id":"…"}`, with no progress |
 
 `backup create` always runs through the msgvault daemon. When `[remote].url` is set and you don't pass `--local`, it uses the configured remote daemon and doesn't start a local one. Otherwise `backup create` uses the local daemon and starts it if it isn't already running. While the backup pins a consistent read of the database, the daemon briefly pauses conflicting maintenance operations, cancels any running daemon analytics cache build (restarting it after the freeze), gives in-flight API reads a short grace window before canceling slow ones, and holds new API reads until the pinned snapshot opens. If an analytics cache build or a stuck API read keeps the archive open for more than 30 seconds, the freeze releases all gates and fails with `backup_readers_busy`, naming the blocking work or request path and how long it has been running. That pause lasts only as long as checkpointing the WAL and opening a read transaction. Normal syncing and reads continue while pages are scanned. A daemon-side watchdog guarantees that a crashed backup can never leave the daemon wedged.
+
+If a long import or other work is holding the archive, `backup create` waits up to 12 hours for it to finish. Scheduled backups wait the same way.
 
 `backup create` requires a SQLite archive; PostgreSQL-backed deployments are not supported.
 
@@ -135,6 +137,8 @@ schedule = "0 3 * * *"   # every day at 03:00
 keep = 7                 # optional: remove older snapshots
 ```
 
+A relative `repo` in `config.toml` is a folder inside msgvault's home directory (`~/.msgvault` by default). You can set `MSGVAULT_BACKUP_REPO` in the daemon's environment instead of `repo`.
+
 You can also change `schedule` and `keep` in the Web UI's **Settings**, but `repo` only in `config.toml`. Apply changes with `msgvault daemon restart`.
 
 The first backup starts at that restart if the repository has no snapshots, or if a scheduled time has passed since the newest one. Snapshots you take yourself count.
@@ -143,7 +147,9 @@ Each scheduled backup:
 
 1. Takes a snapshot tagged `scheduled`. It never includes `config.toml` or OAuth tokens.
 2. Checks that everything the snapshot needs is present, like `backup verify --quick`.
-3. If the check passes and `keep` is above `0`, removes older snapshots as [`backup prune`](#backup-prune) does.
+3. If the check passes and `keep` is above `0`, removes older snapshots as [`backup prune`](#backup-prune) does. That includes snapshots you took yourself, even ones holding `config.toml` or tokens.
+
+Until a scheduled backup finishes, `backup create` fails with `repository is locked`. This can happen when your own command starts the daemon and a backup is due. Run the command again once that backup has finished, and don't use `--force-unlock`.
 
 ### If the daemon isn't running
 
@@ -155,10 +161,12 @@ A daemon that another msgvault command started stops after 20 idle minutes by de
 
 Nothing is removed when the snapshot or its check fails. The daemon tries again at the next scheduled time or the next time it starts, whichever comes first. If only the removal of older snapshots fails, the new snapshot is still good and the next backup tries the removal again.
 
+On any system, a backup process that is killed outright or a power cut can leave a lock that blocks backups for up to 30 minutes. See [Locking](#locking).
+
 Failures don't appear in the Web UI. Look in:
 
 - **The daemon's log**, which records each failure as an error.
-- **`backup-status.json`** in your data directory (`~/.msgvault` by default). `last_attempt` has the time and error of the latest backup, and `last_verified` names the last snapshot that passed its check. While a backup is running, `last_attempt` says it didn't finish.
+- **`backup-status.json`** in your data directory (`~/.msgvault` by default). `last_attempt` has the start time, snapshot ID, and error of the latest scheduled backup; an empty error means it succeeded. `last_verified` names the last scheduled snapshot that passed its check and when. While a backup is running, `last_attempt` says it didn't finish.
 
 ## Configuration
 
@@ -167,7 +175,8 @@ Failures don't appear in the Web UI. Look in:
 # Default repository for all backup commands.
 repo = "~/Backups/msgvault"
 
-# When the daemon takes a backup. Empty means never. Needs repo.
+# When the daemon takes a backup. Empty means never.
+# Needs repo or MSGVAULT_BACKUP_REPO.
 schedule = ""
 
 # zstd compression level: 0 uses the built-in default (3); 1-19 otherwise.
