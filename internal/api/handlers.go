@@ -1250,7 +1250,7 @@ func autoHybridContext(ctx context.Context, embedTimeout time.Duration) (context
 	if remaining <= 0 {
 		return ctx, func() {}
 	}
-	// Reserve half of the remaining request deadline for FTS fallback so a slow
+	// Reserve half of the remaining request deadline for local results so a slow
 	// or cold embedding endpoint cannot exhaust the entire HTTP timeout budget.
 	budget := remaining / 2
 	if embedTimeout > 0 && embedTimeout < budget {

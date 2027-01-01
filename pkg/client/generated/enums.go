@@ -47,6 +47,24 @@ func (a AppendPersonNoteRequestSource) Validate() error {
 	}
 }
 
+// AskLanesMeaning Off means semantic people search is disabled or lacks consent. Unavailable means it could not run. Both leave the local results unchanged.
+type AskLanesMeaning string
+
+const (
+	AskLanesMeaningOff         AskLanesMeaning = "off"
+	AskLanesMeaningUnavailable AskLanesMeaning = "unavailable"
+)
+
+// Validate checks if the AskLanesMeaning value is valid
+func (a AskLanesMeaning) Validate() error {
+	switch a {
+	case AskLanesMeaningOff, AskLanesMeaningUnavailable:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid AskLanesMeaning value, got: %v", a))
+	}
+}
+
 type CLIDeduplicatePlanRequestPlanProtocol string
 
 const (

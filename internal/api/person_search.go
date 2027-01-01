@@ -10,6 +10,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/msgvault/internal/api/apiwire"
 	"go.kenn.io/msgvault/internal/api/directory"
+	"go.kenn.io/msgvault/internal/peopleask"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/vector"
 	"go.kenn.io/msgvault/internal/vector/personsearch"
@@ -24,7 +25,44 @@ const (
 // route. Production installs the concrete personsearch engine with the vector
 // subsystem; tests can supply a focused service double.
 type PersonSearchEngine interface {
+	SearchAmong(ctx context.Context, query string, limit int, personIDs []int64) ([]personsearch.Result, error)
 	Search(ctx context.Context, query string, limit int, organizationID int64) ([]personsearch.Result, error)
+}
+
+func (s *Server) askMeaning(ctx context.Context, question string, ids []int64, limit int) ([]int64, peopleask.LaneState) {
+	s.refreshVectorStatus(ctx)
+	status, _ := s.textVectorStatus()
+	switch status {
+	case VectorStatusDisabled:
+		return nil, peopleask.Off
+	case VectorStatusReady:
+		engine := s.personSearchComponent()
+		if engine == nil {
+			return nil, peopleask.Off
+		}
+		_, _, cfg := s.vectorComponents()
+		meaningCtx, cancel := autoHybridContext(ctx, cfg.Embeddings.Timeout)
+		defer cancel()
+		results, err := engine.SearchAmong(meaningCtx, question, limit, ids)
+		if vector.SemanticPersonEmbeddingInactive(err) {
+			return nil, peopleask.Off
+		}
+		if err == nil {
+			ranked := make([]int64, len(results))
+			for i, r := range results {
+				ranked[i] = r.Person.ID
+			}
+			return ranked, ""
+		}
+	case VectorStatusInitializing, VectorStatusError, VectorStatusStale:
+		_, _, cfg := s.vectorComponents()
+		if !cfg.People.Enabled {
+			return nil, peopleask.Off
+		}
+	}
+	// Provider errors may echo the question.
+	s.logger.Warn("Ask could not search people by meaning", "status", status)
+	return nil, peopleask.Unavailable
 }
 
 type PersonSearchRequest struct {

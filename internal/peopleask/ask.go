@@ -11,7 +11,19 @@ import (
 
 const ResultLimit = 30
 
+type LaneState string
+
+const (
+	Off         LaneState = "off"
+	Unavailable LaneState = "unavailable"
+)
+
+type Lanes struct {
+	Meaning LaneState `json:"meaning" enum:"off,unavailable" doc:"Off means semantic people search is disabled or lacks consent. Unavailable means it could not run. Both leave the local results unchanged."`
+}
+
 type Answer struct {
+	Lanes      *Lanes   `json:"lanes,omitempty" doc:"Omitted when search by meaning succeeded or was unnecessary."`
 	Question   string   `json:"question"`
 	Understood []Facet  `json:"understood,omitempty"`
 	General    string   `json:"general,omitempty" doc:"For contact and missing-detail questions, the rule each person meets. Check cadence and last_contact_at on the person for contact history."`
@@ -21,9 +33,10 @@ type Answer struct {
 }
 
 type Result struct {
-	Person      store.DirectoryPersonSummary `json:"person"`
-	Approximate bool                         `json:"approximate" doc:"At least one word of the name is spelled slightly differently from the question."`
-	Matched     []MatchedField               `json:"matched,omitempty"`
+	SimilarMeaning bool                         `json:"similar_meaning,omitzero" doc:"Ranked by similarity to the question without a word match. Even the closest profiles may be weak matches."`
+	Person         store.DirectoryPersonSummary `json:"person"`
+	Approximate    bool                         `json:"approximate" doc:"At least one word of the name is spelled slightly differently from the question."`
+	Matched        []MatchedField               `json:"matched,omitempty"`
 }
 
 type candidate struct {
@@ -36,20 +49,36 @@ const (
 	exactName = iota
 	allWords
 	someWords
+	noWords
 )
 
 // Ask preserves the Directory's name order within equal ranks.
-func Ask(text string, profiles []store.AskProfile, now time.Time) Answer {
+func Ask(text string, profiles []store.AskProfile, now time.Time, meaning func(personIDs []int64, limit int) ([]int64, LaneState)) Answer {
 	q := parse(text, profiles)
 	a := Answer{Question: text, Understood: q.filters, General: q.general, Results: []Result{}}
-	var matches []candidate
+	var matches, others []candidate
+	loneDomain := q.isDomain() && !strings.Contains(q.name, " ")
+	tryMeaning := meaning != nil && len(q.terms) > 0 && !q.usesRequestWords() &&
+		!loneDomain && !q.unresolvedName && q.phrases == 0
 	best := someWords
 	for i := range profiles {
 		c, ok := q.evaluate(&profiles[i], now)
+		if !ok {
+			continue
+		}
+		switch c.tier {
+		case exactName, allWords:
+			tryMeaning = false
+		case noWords:
+			if tryMeaning || q.plainFilter {
+				others = append(others, c)
+			}
+			continue
+		}
 		if q.plainFilter {
 			c.tier = allWords
 		}
-		if !ok || c.tier > best {
+		if c.tier > best {
 			continue
 		}
 		if c.tier < best {
@@ -61,6 +90,31 @@ func Ask(text string, profiles []store.AskProfile, now time.Time) Answer {
 	slices.SortStableFunc(matches, func(a, b candidate) int {
 		return cmp.Or(cmp.Compare(b.count, a.count), cmp.Compare(a.rank, b.rank))
 	})
+	if tryMeaning && len(matches) < ResultLimit && len(others) > 0 {
+		ids := make([]int64, len(others))
+		byID := make(map[int64]*candidate, len(others))
+		for i := range others {
+			ids[i] = others[i].result.Person.ID
+			byID[ids[i]] = &others[i]
+		}
+		ranked, state := meaning(ids, ResultLimit-len(matches))
+		if state != "" {
+			a.Lanes = &Lanes{Meaning: state}
+		}
+		for _, id := range ranked {
+			if c := byID[id]; c != nil && !c.result.SimilarMeaning {
+				c.result.SimilarMeaning = true
+				matches = append(matches, *c)
+			}
+		}
+	}
+	if q.plainFilter {
+		for _, c := range others {
+			if !c.result.SimilarMeaning {
+				matches = append(matches, c)
+			}
+		}
+	}
 	a.Total = len(matches)
 	for _, c := range matches[:min(ResultLimit, a.Total)] {
 		c.result.Matched = distinctMatches(c.result.Matched)
@@ -183,7 +237,11 @@ func (q *question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool
 	case c.count > 0:
 		c.tier = someWords
 	default:
-		return c, q.plainFilter || len(q.terms) == 0 && len(q.filters) > 0
+		if len(q.terms) == 0 {
+			return c, len(q.filters) > 0
+		}
+		c.tier = noWords
+		return c, true
 	}
 	slices.SortStableFunc(evidence, func(a, b MatchedField) int {
 		return cmp.Compare(ranks[a.Field], ranks[b.Field])

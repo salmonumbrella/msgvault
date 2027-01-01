@@ -260,9 +260,14 @@ citation's `sender_authenticated` is true only when the source sets the sender.
 ## Ask about people
 
 On unreleased `main`, `POST /api/v1/people/ask` answers a plain question about
-saved people, without a model. The route is owner-only and returns
-`Cache-Control: no-store`. Restricted agent tokens and read-only remote client
-keys cannot use it.
+saved people. The route is owner-only and returns `Cache-Control: no-store`.
+Restricted agent tokens and read-only remote client keys cannot use it.
+
+The server matches words itself. With
+[semantic people search](configuration.md#vectorpeople) on and consented, it can
+also send the whole question to the embedding provider to
+[find people by meaning](usage/people.md#find-people-by-meaning). If that search
+is off or fails, the route still returns `200` with the word matches.
 
 Send `{"question": "Who do I know in Lisbon?"}`. `question` is the only field.
 It can include `place:`, `organization:`, and `category:` filters, and quoted
@@ -274,15 +279,18 @@ over 500 characters returns `400 invalid_question`.
 | `question` | The question you sent |
 | `understood` | Each filter as `kind` and `value`. An email address or phone number appears only if a saved person has it. |
 | `general` | Set for the seven questions about contact history or missing details: `not_contacted_3_months`, `overdue`, `keeping_in_touch`, `not_keeping_in_touch`, `missing_email`, `missing_phone`, or `missing_place` |
-| `total` | Everyone who matched, including people beyond the first 30 |
+| `total` | Everyone who matched, including people beyond the first 30, plus anyone added by meaning |
 | `results` | Up to 30 people |
-| `narrow` | When more than 30 match, up to six narrower questions, each with its `facet`, `count`, and `question` |
+| `lanes` | Set when search by meaning was needed but did not run or failed. `lanes.meaning` is `off` when search by meaning or semantic people search is turned off, even while the index is not ready. Missing consent is also `off`, but only once the index is ready: while it is starting, failed, or stale, the answer is `unavailable`. It is also `unavailable` for anything else, such as when nobody is indexed yet or the provider returns an error. |
+| `narrow` | When `total` is more than 30, up to six narrower questions, each with its `facet`, `count`, and `question`. Asking one can also find people by meaning, so its `total` can be higher than `count`. |
 
-`understood`, `general`, and `narrow` are omitted when empty.
+`understood`, `general`, `lanes`, and `narrow` are omitted when empty.
 
 Each result has a `person`, the same summary the Directory returns, including
 `cadence` and, when known, `last_contact_at`. `approximate` is true when at
 least one word of the name is spelled slightly differently from the question.
+`similar_meaning` is true when the person was found by meaning and matched none
+of the search words; otherwise it is omitted. These people can be weak matches.
 
 `matched` lists up to three matching fields, each with `field`, `label`, and
 `segments`. `field` is `name`, `email`, `phone`, `place`, `organization`,
@@ -290,8 +298,9 @@ least one word of the name is spelled slightly differently from the question.
 `label` is the name to show, such as "Related person", "Chat name", or a custom
 field's own label. Join the `segments` to read an excerpt of up to 110
 characters. `match` is true on the parts that matched.
-`matched` can include private Notes and How we met. It is omitted when one of
-the seven questions has no filter.
+`matched` can include private Notes and How we met. For a person found by
+meaning, it shows only the filters they match. It is omitted when a question
+without filters is one of the seven or finds the person by meaning.
 
 See [Ask about people](usage/people.md#ask-about-people) for the questions you
 can ask and what they read.

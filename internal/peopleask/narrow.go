@@ -12,7 +12,7 @@ const QuestionLimit = 500
 type Option struct {
 	Facet    Facet  `json:"facet"`
 	Count    int    `json:"count"`
-	Question string `json:"question" doc:"Ask this question to limit the results to this group."`
+	Question string `json:"question" doc:"Ask this question to filter by this facet. Search by meaning may find additional people marked similar_meaning."`
 }
 
 func narrow(text string, matches []candidate) []Option {

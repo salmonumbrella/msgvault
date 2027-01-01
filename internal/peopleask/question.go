@@ -22,13 +22,14 @@ type Facet struct {
 }
 
 type question struct {
-	filters     []Facet
-	plainFilter bool
-	general     string
-	name        string
-	matchName   bool
-	terms       [][]string
-	phrases     int
+	filters        []Facet
+	plainFilter    bool
+	unresolvedName bool
+	general        string
+	name           string
+	matchName      bool
+	terms          [][]string
+	phrases        int
 }
 
 var generalQuestions = map[string]string{
@@ -64,7 +65,7 @@ func includes(general string, p *store.AskProfile, now time.Time) bool {
 	return true
 }
 
-var tokens = regexp.MustCompile(`(?i)(place|organization|category|org|company|tag):("[^"]*"?|[^\s"]+)|"[^"]*"|[^\s"]+`)
+var tokens = regexp.MustCompile(`(?i)(place|organization|category|org|company|tag):("[^"]*"?|[^\s\v\x{85}\p{Z}"]+)|"[^"]*"|[^\s\v\x{85}\p{Z}"]+`)
 var localKinds = []string{"place", "organization", "category"}
 var placeOnly = []string{"place"}
 var after = map[string][]string{
@@ -269,13 +270,14 @@ func (q *question) extractKnown(words []string, index *knownValues) string {
 				start++
 			}
 		}
-		if kinds != nil {
+		if kinds != nil && start < len(words) {
 			if f, n := index.lookup(words[start:], kinds); n > 0 {
 				q.filters = append(q.filters, f)
 				q.plainFilter = true
 				i = start + n - 1
 				continue
 			}
+			q.unresolvedName = true
 		}
 		rest = append(rest, words[i])
 	}

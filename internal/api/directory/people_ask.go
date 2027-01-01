@@ -23,7 +23,7 @@ type AskPeopleRequest struct {
 
 func (resolve Routes) RegisterAskPeopleRoute(api huma.API) {
 	op := apiwire.NewOperation("askPeople", http.MethodPost, "/people/ask", "Ask about saved people")
-	op.Description = "Search saved profiles locally, including Notes and How we met. Only the owner can ask. No model is needed. Returns up to 30 people with the matching text marked, the total count and suggestions for narrowing longer lists."
+	op.Description = "Only the owner can ask. Returns up to 30 people, with word matches first. Notes and How we met are searched locally by word only. If no name or full word match answers the question, semantic people search with consent may send the entire question to the embedding provider, including filters from narrowing suggestions. Ask adds no profile text. Only recognized or explicit filters restrict similar results. Quote a phrase to require it and skip semantic search."
 	op.RequestBody = apiwire.JSONRequestBodyFor[AskPeopleRequest](api)
 	op.Responses = apiwire.JSONResponsesFor[peopleask.Answer](api, http.StatusOK)
 	apiwire.AddErrorResponses(api, op.Responses, http.StatusBadRequest, http.StatusServiceUnavailable)
@@ -52,5 +52,7 @@ func (s *Handler) handleAskPeople(w http.ResponseWriter, r *http.Request) {
 		s.WriteDirectoryPeopleError(w, err)
 		return
 	}
-	apiwire.WriteJSON(w, http.StatusOK, peopleask.Ask(question, profiles, now))
+	apiwire.WriteJSON(w, http.StatusOK, peopleask.Ask(question, profiles, now, func(ids []int64, limit int) ([]int64, peopleask.LaneState) {
+		return s.AskMeaning(r.Context(), question, ids, limit)
+	}))
 }

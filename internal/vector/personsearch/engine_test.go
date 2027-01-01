@@ -41,6 +41,17 @@ func (b *testBackend) Search(context.Context, vector.GenerationID, []float32, in
 	panic("person search must not call the message corpus")
 }
 
+func (b *testBackend) ListPersonRevisions(_ context.Context, gen vector.GenerationID) (map[int64]string, error) {
+	if gen != b.active.ID {
+		return nil, vector.ErrNoActiveGeneration
+	}
+	revisions := make(map[int64]string, len(b.personHits))
+	for _, hit := range b.personHits {
+		revisions[hit.PersonID] = hit.Revision
+	}
+	return revisions, nil
+}
+
 func (b *testBackend) SearchPeople(
 	_ context.Context, generation vector.GenerationID, queryVector []float32, limit int, personIDs []int64,
 ) ([]vector.PersonHit, error) {
@@ -264,6 +275,36 @@ func TestEngineSearchEmbedsOnceAndHydratesPersonHitsInRankOrder(t *testing.T) {
 	assert.InDelta(0.91, results[0].Score, 0.00001)
 	assert.Equal(int64(11), results[1].Person.ID)
 	assert.InDelta(0.82, results[1].Score, 0.00001)
+}
+
+func TestEngineSearchAmong(t *testing.T) {
+	backend := &testBackend{
+		active:     &vector.Generation{ID: 7, Fingerprint: "test:3:rperson-semantic-v1"},
+		personHits: []vector.PersonHit{{PersonID: 1, Revision: "r1"}, {PersonID: 2, Revision: "r2"}},
+	}
+	data := &testStore{
+		documents: map[int64]*store.PersonSemanticDocument{1: {Revision: "r1"}, 2: {Revision: "r2"}},
+		people:    map[int64]store.Person{1: {ID: 1}, 2: {ID: 2}},
+	}
+	embedder := &testEmbedder{vec: []float32{1, 0, 0}}
+	engine := newTestEngine(backend, data, embedder)
+	results, err := engine.SearchAmong(t.Context(), "gardening", 1, nil)
+	require.NoError(t, err)
+	assert.Empty(t, results)
+	assert.Empty(t, embedder.calls)
+
+	_, err = engine.SearchAmong(t.Context(), "gardening", 1, []int64{3})
+	require.ErrorIs(t, err, ErrPersonCoverageIncomplete)
+	assert.Empty(t, embedder.calls)
+
+	engine.config.PersonCoverage = func(context.Context, vector.GenerationID) (Coverage, error) {
+		return Coverage{Mismatched: 1}, nil
+	}
+	results, err = engine.SearchAmong(t.Context(), "gardening", 1, []int64{2})
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	assert.Equal(t, int64(2), results[0].Person.ID)
+	assert.Equal(t, []string{"gardening"}, embedder.calls)
 }
 
 func TestEngineSearchStopsAtLimitWithoutDuplicateResolution(t *testing.T) {

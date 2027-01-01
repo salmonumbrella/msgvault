@@ -6,7 +6,7 @@ import type { AskFacet } from "./askFacet";
 export interface AskOption {
   count: number;
   facet: AskFacet;
-  /** Ask this question to limit the results to this group. */
+  /** Ask this question to filter by this facet. Search by meaning may find additional people marked similar_meaning. */
   question: string;
   [key: string]: unknown;
 }

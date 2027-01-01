@@ -637,7 +637,7 @@ curl http://localhost:8080/api/v1/people/ask \
   -d '{"question": "Who do I know in Lisbon?"}'
 ```
 
-The answer lists each person with the text that matched. Shortened, it looks
+The answer lists each person with any text that matched. Shortened, it looks
 like this:
 
 ```json
@@ -660,8 +660,10 @@ like this:
 }
 ```
 
-Your msgvault server works out the answer itself. It needs no AI model and
-sends neither your question nor your profiles to another service.
+Your msgvault server matches words itself, without an AI model. If you turn on
+[semantic people search](#find-a-person-by-what-you-remember) and grant its
+consent, Ask can also [find people by meaning](#find-people-by-meaning), which
+sends your question to your embedding provider.
 
 ### What you can ask
 
@@ -676,6 +678,7 @@ sends neither your question nor your profiles to another service.
 | Email domain, on its own | `example.com` |
 | Phone number, on its own | `+44 20 7946 0123` |
 | Words in their profile | `Who loves natural wine?` |
+| What their profile means, with semantic people search on | `Who loves gardening?` |
 
 With a country code (starting with `+` or `00`), the whole phone number must
 match. Without one, enter the last seven or more digits. Leave out the leading
@@ -695,6 +698,41 @@ Seven questions look at contact history or missing details. Use this wording:
 - `Who is missing a phone number?` or `Who has no phone number?`
 - `Who is missing a location?`
 
+### Find people by meaning
+
+"Who loves gardening?" can find someone whose interests say "grows her own
+vegetables". This needs semantic people search turned on, its consent granted,
+and its index built.
+
+Ask does this only when words are not enough: nobody matches by name or holds
+every word, and fewer than 30 people hold some of them. Questions that only name
+a filter, such as "Who do I know in Lisbon?", never need it.
+
+Ask searches by words alone when "in", "at", "for", "from", "near", "around",
+"going to", or "tagged" comes before a name or topic it does not recognize as a
+saved place, organization, or category. To search by meaning, ask without those
+words: "Who loves gardening?" can, but "Who is interested in gardening?" cannot.
+
+People who match some words come first, then the people closest in meaning,
+marked `similar_meaning`. There is no minimum score, so even the closest people
+can be weak matches. People whose profiles are new or changed since the last
+embedding run cannot be found by meaning until the next one.
+
+- **What is sent:** your whole question goes to the embedding provider,
+  including any place, organization, or category in it. A suggested narrower
+  question includes a value from your saved profiles. Ask adds no Notes or other
+  profile text to the question.
+- **What limits the list:** only a place, organization, or category that Ask
+  recognizes or you type as a [filter](#narrow-the-answer). Any other name is
+  just another word.
+- **How to keep a question on your server:** put a word or phrase in double
+  quotes. Ask then lists only people whose profiles contain it, and does not
+  search by meaning. Quotes inside a filter, as in `place:"New York"`, do not
+  do this.
+
+If search by meaning is off or not working, you still get the word matches.
+`lanes.meaning` is then `off` or `unavailable`.
+
 ### What it reads
 
 Ask reads saved people only, not your messages or unsaved contacts. For each
@@ -708,11 +746,14 @@ person it looks at current:
   to a profile
 - searchable details such as Location and interests, and your own custom fields
   marked searchable
-- your private **Notes** and **How we met**, so their text can appear in an
-  answer
+- your private **Notes** and **How we met**, by words only, never by meaning.
+  Their text can appear in an answer
 
-It does not read birthplace, details that are not searchable, or any other
-details marked sensitive, such as Religion, Politics, and Personality.
+It does not read details that are not searchable, or any other details marked
+sensitive, such as Religion, Politics, and Personality. Words are not matched
+against birthplace, but search by meaning does read it, along with the other
+details listed in
+[Find a person by what you remember](#find-a-person-by-what-you-remember).
 
 ### Narrow the answer
 
@@ -726,9 +767,10 @@ Who loves natural wine? category:"wine club"
 
 When Ask recognizes a place, organization, or category in plain words, it lists
 everyone who matches it. Other words, except quoted phrases, only put people
-whose profiles hold them first, so "Who loves golf in Porto?" still lists people
-in Porto when no profile mentions golf. Each result shows what matched. To list
-only people whose profiles mention golf, ask "golf place:Porto".
+whose profiles hold them, or are closest in meaning, first. "Who loves golf in
+Porto?" still lists people in Porto when no profile mentions golf. Each result
+shows what matched. To list only people whose profiles mention golf, ask
+`"golf" place:Porto`.
 
 If Paris is both a place and a category, "in Paris" searches for the word Paris.
 "Who lives in Paris?" picks the place. "Who is in category Paris?" picks the
@@ -739,9 +781,11 @@ Ask treats neither "or" nor "and" as alternatives.
 first. Ask about each place separately.
 Ask does not read "not" as an exclusion. "Who is not in Lisbon?" lists people in Lisbon.
 
-An answer holds up to 30 people, and `total` counts everyone who matched. When
-more than 30 match, `narrow` can suggest up to six narrower questions, each with
-the number of people it finds.
+An answer holds up to 30 people. `total` counts everyone who matched, plus
+anyone added by meaning. When it is more than 30, `narrow` can suggest up to six
+narrower questions, each with the number of those people it keeps (`count`).
+Asking one can also find people by meaning, so its `total` can be higher than
+that `count`.
 
 ### How places match
 
@@ -749,8 +793,8 @@ In plain words, Ask uses the longest saved value. Use `place:"Paris, Texas"`
 or `organization:"Acme Labs"` to match the whole name.
 
 A place matches as you saved it, ignoring capitals and accents: `sao paulo`
-finds São Paulo. Abbreviations are not expanded, so "Ontario" does not find
-someone saved under "ON". Ask about "Toronto" to find people saved under either
+finds São Paulo. Abbreviations are not expanded, so "Ontario" does not match
+a place saved as "ON". Ask about "Toronto" to find people saved under either
 "Toronto, ON" or "Toronto, Ontario". If you saved someone in York, "Who do I
 know in York?" excludes New York. Otherwise, Ask searches for the word "York".
 

@@ -520,6 +520,7 @@ type ArchiveResult struct {
 type AskAnswer struct {
 	// General For contact and missing-detail questions, the rule each person meets. Check cadence and last_contact_at on the person for contact history.
 	General  *string     `json:"general,omitzero"`
+	Lanes    *AskLanes   `json:"lanes,omitempty"`
 	Narrow   []AskOption `json:"narrow,omitempty"`
 	Question string      `json:"question" validate:"required"`
 	Results  []AskResult `json:"results" validate:"required"`
@@ -531,6 +532,13 @@ type AskAnswer struct {
 
 func (a AskAnswer) Validate() error {
 	var errors runtime.ValidationErrors
+	if a.Lanes != nil {
+		if v, ok := any(a.Lanes).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Lanes", err)
+			}
+		}
+	}
 	for i, item := range a.Narrow {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
@@ -573,6 +581,24 @@ func (a AskFacet) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(a))
 }
 
+type AskLanes struct {
+	// Meaning Off means semantic people search is disabled or lacks consent. Unavailable means it could not run. Both leave the local results unchanged.
+	Meaning AskLanesMeaning `json:"meaning" validate:"required"`
+}
+
+func (a AskLanes) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(a.Meaning).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Meaning", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type AskMatchedField struct {
 	Field    string       `json:"field" validate:"required"`
 	Label    string       `json:"label" validate:"required"`
@@ -607,7 +633,7 @@ type AskOption struct {
 	Count int64    `json:"count"`
 	Facet AskFacet `json:"facet"`
 
-	// Question Ask this question to limit the results to this group.
+	// Question Ask this question to filter by this facet. Search by meaning may find additional people marked similar_meaning.
 	Question string `json:"question" validate:"required"`
 }
 
@@ -641,6 +667,9 @@ type AskResult struct {
 	Approximate bool                   `json:"approximate"`
 	Matched     []AskMatchedField      `json:"matched,omitempty"`
 	Person      DirectoryPersonSummary `json:"person"`
+
+	// SimilarMeaning Ranked by similarity to the question without a word match. Even the closest profiles may be weak matches.
+	SimilarMeaning *bool `json:"similar_meaning,omitempty"`
 }
 
 func (a AskResult) Validate() error {

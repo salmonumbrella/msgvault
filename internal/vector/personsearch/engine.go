@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"go.kenn.io/msgvault/internal/store"
@@ -114,6 +115,18 @@ func NewEngine(backend Backend, data Store, embedder QueryEmbedder, config Confi
 // Search embeds query once, searches only the person corpus, drops stale or
 // deleted hits, and returns durable person roots in ANN rank order.
 func (e *Engine) Search(ctx context.Context, query string, limit int, organizationID int64) ([]Result, error) {
+	return e.search(ctx, query, limit, organizationID, nil)
+}
+
+// SearchAmong ranks only the supplied people, applying the limit within that set.
+func (e *Engine) SearchAmong(ctx context.Context, query string, limit int, personIDs []int64) ([]Result, error) {
+	if len(personIDs) == 0 {
+		return nil, nil
+	}
+	return e.search(ctx, query, limit, 0, personIDs)
+}
+
+func (e *Engine) search(ctx context.Context, query string, limit int, organizationID int64, personIDs []int64) ([]Result, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
 		return nil, errors.New("empty person search query")
@@ -134,7 +147,20 @@ func (e *Engine) Search(ctx context.Context, query string, limit int, organizati
 	if err != nil {
 		return nil, err
 	}
-	if e.config.PersonCoverage != nil {
+	if personIDs != nil {
+		// SearchAmong revalidates each hit, so a partial index is usable.
+		// Only embed the query if at least one requested person is indexed.
+		revisions, err := e.backend.ListPersonRevisions(ctx, active.ID)
+		if err != nil {
+			return nil, fmt.Errorf("list person revisions: %w", err)
+		}
+		if !slices.ContainsFunc(personIDs, func(id int64) bool {
+			_, indexed := revisions[id]
+			return indexed
+		}) {
+			return nil, ErrPersonCoverageIncomplete
+		}
+	} else if e.config.PersonCoverage != nil {
 		coverage, err := e.config.PersonCoverage(ctx, active.ID)
 		if err != nil {
 			return nil, fmt.Errorf("check person corpus coverage: %w", err)
@@ -147,7 +173,6 @@ func (e *Engine) Search(ctx context.Context, query string, limit int, organizati
 			}
 		}
 	}
-	var personIDs []int64
 	if organizationID > 0 {
 		personIDs, err = e.store.CurrentOrganizationMemberIDsContext(ctx, organizationID)
 		if err != nil {
