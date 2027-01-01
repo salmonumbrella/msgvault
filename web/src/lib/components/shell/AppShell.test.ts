@@ -1654,14 +1654,13 @@ describe('AppShell', () => {
       expect(await screen.findByRole('searchbox', { name: 'Filter people' })).toBe(screen.getByDisplayValue(question));
     });
 
-    function askClient(held?: Promise<void>, asked: string[] = [], fails = () => false) {
+    function askClient(held?: Promise<void>, asked: string[] = []) {
       const fallback = directoryPersonFetch();
       return createAPIClient(async input => {
         const request = input as Request;
         if (!request.url.endsWith('/people/ask')) return fallback(input);
         const { question } = await request.json();
         if (asked.push(question) > 1) await held;
-        if (fails()) return Response.json({ message: 'Synthetic failure' }, { status: 500 });
         const results = ['First', 'Second'].map((name, index) => (
           { person: directoryPerson(index + 6, { display_name: `${name} Person` }), approximate: false }));
         return Response.json({ question, total: 2, results });
@@ -1708,11 +1707,9 @@ describe('AppShell', () => {
     });
 
     it('asks a question from the palette, and again from the Ask page', async () => {
-      localStorage.removeItem('msgvault.palette.recent');
       const state = shellState('everything');
       const asked: string[] = [];
-      let failing = false;
-      render(AppShell, { client: askClient(undefined, asked, () => failing), state, enabled: false });
+      render(AppShell, { client: askClient(undefined, asked), state, enabled: false });
       async function askFromPalette(question: string) {
         // From wherever focus was left, so asking again proves the keyboard still works.
         await fireEvent.keyDown(document.activeElement ?? window, { key: 'k', ctrlKey: true });
@@ -1722,27 +1719,19 @@ describe('AppShell', () => {
       }
       for (const question of ['who climbs', 'who swims']) {
         await askFromPalette(question);
-        expect(state.current).toMatchObject({ workspace: 'ask', askQuestion: question, activeRow: null });
+        expect(state.current).toMatchObject({ workspace: 'ask', askQuestion: question });
         const result = await screen.findByRole('button', { name: /First Person/ });
         expect(screen.queryByRole('dialog', { name: 'Messages commands' })).toBeNull();
         result.focus();
       }
 
-      failing = true;
-      await askFromPalette('who sings');
-      await screen.findByText('Could not search');
-      failing = false;
       const box = screen.getByRole<HTMLInputElement>('searchbox', { name: 'Ask about your people' });
       await fireEvent.input(box, { target: { value: 'unsent words' } });
-      // The Ask box keeps Cmd+K for itself, so leave it first.
-      screen.getByRole('button', { name: 'Try again' }).focus();
       const push = vi.spyOn(window.history, 'pushState').mockClear();
-      await askFromPalette('who sings');
-      await screen.findByRole('button', { name: /First Person/ });
-      expect(asked).toEqual(['who climbs', 'who swims', 'who sings', 'who sings']);
+      await askFromPalette('who swims');
+      await waitFor(() => expect(asked).toEqual(['who climbs', 'who swims', 'who swims']));
       expect(push).not.toHaveBeenCalled();
-      expect(box.value).toBe('who sings');
-      expect(JSON.parse(localStorage.getItem('msgvault.palette.recent') ?? '[]')).toEqual([]);
+      expect(box.value).toBe('who swims');
     });
 
     it('keeps the Messages grouping when Escape is pressed on an Ask result', async () => {

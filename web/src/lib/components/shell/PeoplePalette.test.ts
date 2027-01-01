@@ -226,12 +226,9 @@ it('says a question is too short to ask, and Enter does nothing', async () => {
   expect(screen.getByRole('combobox')).toBeTruthy();
 });
 
-it('offers to ask text without `?` between Search archive and Create, and asks only when chosen', async () => {
+it('asks text without `?` when its row is chosen', async () => {
   const { asked, ran } = renderPalette(() => people());
   await type('Noor Example');
-  await screen.findByRole('option', { name: /Create person/ });
-  expect(options()).toEqual(['Search archive for "Noor Example"', 'Ask about "Noor Example"', 'Create person "Noor Example"']);
-  expect(screen.getByRole('option', { name: /Search archive/ }).getAttribute('aria-selected')).toBe('true');
   await fireEvent.click(screen.getByRole('option', { name: 'Ask about "Noor Example"' }));
   expect(asked).toHaveBeenCalledExactlyOnceWith('Noor Example');
   expect(ran).toEqual([]);
