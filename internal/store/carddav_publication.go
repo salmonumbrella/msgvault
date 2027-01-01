@@ -569,19 +569,15 @@ func (s *Store) FenceCardDAVCreateCollisionContext(
 		}
 		resource, err := carddavrecord.FindResource(ctx, tx, current.AddressBookID, current.Href, s.dialect.SelectForUpdate())
 		if errors.Is(err, carddavrecord.ErrResourceNotFound) {
-			var personRevision, resourceID int64
-			if err := tx.QueryRowContext(ctx, `SELECT revision FROM persons WHERE id = ?`, current.PersonID).
-				Scan(&personRevision); err != nil {
-				return err
-			}
+			var resourceID int64
 			if err := tx.QueryRowContext(ctx, `INSERT INTO carddav_resources (
 				address_book_id, href, remote_uid, remote_etag, remote_body,
 				remote_semantic_hash, local_hash, mapping_status, mapping_revision,
-				governance, person_id, person_revision_at_bind
-			) VALUES (?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, 1, ?, ?, ?) RETURNING id`,
+				governance, person_id
+			) VALUES (?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, 1, ?, ?) RETURNING id`,
 				current.AddressBookID, remote.Href, remote.RemoteUID, remote.RemoteETag,
 				remote.RemoteBody, remote.SemanticHash, current.LocalHash,
-				carddavrecord.MappingMapped, carddavrecord.GovernanceLocal, current.PersonID, personRevision).
+				carddavrecord.MappingMapped, carddavrecord.GovernanceLocal, current.PersonID).
 				Scan(&resourceID); err != nil {
 				return fmt.Errorf("materialize CardDAV create collision: %w", err)
 			}
@@ -696,20 +692,16 @@ func (s *Store) CommitCardDAVPublicationContext(
 		if current.PendingOperation == carddavrecord.MutationCreate {
 			resource, err = carddavrecord.FindResourceForPerson(ctx, tx, current.AddressBookID, current.PersonID, s.dialect.SelectForUpdate())
 			if errors.Is(err, carddavrecord.ErrResourceNotFound) && current.MappingRevision == 0 {
-				var personRevision int64
-				if err := tx.QueryRowContext(ctx, `SELECT revision FROM persons WHERE id = ?`, current.PersonID).Scan(&personRevision); err != nil {
-					return err
-				}
 				var resourceID int64
 				if err := tx.QueryRowContext(ctx, `INSERT INTO carddav_resources (
 				address_book_id, href, remote_uid, remote_etag, remote_body,
 				remote_semantic_hash, local_hash, mapping_status, mapping_revision,
-				governance, locally_published, person_id, person_revision_at_bind
-			) VALUES (?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, 1, ?, TRUE, ?, ?) RETURNING id`,
+				governance, locally_published, person_id
+			) VALUES (?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, 1, ?, TRUE, ?) RETURNING id`,
 					current.AddressBookID, input.Remote.Href, input.Remote.RemoteUID,
 					input.Remote.RemoteETag, input.Remote.RemoteBody, input.Remote.SemanticHash,
 					current.LocalHash, carddavrecord.MappingMapped, carddavrecord.GovernanceLocal,
-					current.PersonID, personRevision).Scan(&resourceID); err != nil {
+					current.PersonID).Scan(&resourceID); err != nil {
 					return fmt.Errorf("commit CardDAV remote create: %w", err)
 				}
 			} else {

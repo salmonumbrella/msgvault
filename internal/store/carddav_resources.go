@@ -811,7 +811,7 @@ func (s *Store) applyCardDAVResourceTx(
 		if !created {
 			resourceID = current.ID
 		}
-		personID, ambiguous, err = s.resolveCardDAVPersonTx(ctx, tx, resourceID, input, holders)
+		personID, personRevision, ambiguous, err = s.matchCardDAVPersonTx(ctx, tx, resourceID, input, holders)
 		if err != nil {
 			return false, false, err
 		}
@@ -1141,6 +1141,28 @@ type cardDAVPersonMatch struct {
 	PersonID        int64
 	Basis           IdentityMatchBasis
 	NormalizedValue string
+}
+
+// matchCardDAVPersonTx resolves a card to a person. A new match takes the
+// oldest cleanup baseline the person's cards already hold, never the current
+// revision, so an edited or cleared baseline stays that way.
+func (s *Store) matchCardDAVPersonTx(
+	ctx context.Context, tx *loggedTx, resourceID int64, input carddavrecord.RemoteResource,
+	holders *cardDAVParticipantHolders,
+) (*int64, *int64, []cardDAVPersonMatch, error) {
+	personID, ambiguous, err := s.resolveCardDAVPersonTx(ctx, tx, resourceID, input, holders)
+	if err != nil || personID == nil {
+		return personID, nil, ambiguous, err
+	}
+	var baseline sql.Null[int64]
+	if err := tx.QueryRowContext(ctx, `SELECT MIN(person_revision_at_bind) FROM carddav_resources
+		WHERE person_id = ?`, *personID).Scan(&baseline); err != nil {
+		return nil, nil, nil, fmt.Errorf("load CardDAV cleanup baseline: %w", err)
+	}
+	if !baseline.Valid {
+		return personID, nil, ambiguous, nil
+	}
+	return personID, &baseline.V, ambiguous, nil
 }
 
 func (s *Store) resolveCardDAVPersonTx(
@@ -2180,10 +2202,10 @@ func (s *Store) removeCardDAVResourceWithModeTx(
 	); err != nil {
 		return false, err
 	}
-	if mode == cardDAVRemovalRetireProjection && personHasUserOwnedState {
-		if err := s.retireCardDAVImportedProjectionTx(
-			ctx, tx, resource,
-		); err != nil {
+	if mode == cardDAVRemovalRetireProjection && resource.PersonID != nil &&
+		(personHasUserOwnedState ||
+			resource.Governance == carddavrecord.GovernanceRemote && resource.PersonRevisionAtBind == nil) {
+		if err := s.retireCardDAVImportedProjectionTx(ctx, tx, resource); err != nil {
 			return false, err
 		}
 	}
