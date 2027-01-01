@@ -3429,9 +3429,7 @@ centers. msgvault can't recall addresses the server already received.
   [import](https://nominatim.org/release-docs/latest/admin/Import/) an
   OpenStreetMap extract covering the places your people live, and
   [deploy it](https://nominatim.org/release-docs/latest/admin/Deployment-Python/).
-  Set `geocoder_url` to its address, such as `http://192.168.1.20`. Opening
-  `/status` under that address should show `OK`. It can't find addresses outside
-  the extract.
+  Set `geocoder_url` to its address, such as `http://192.168.1.20`.
 - **A hosted provider** works if it offers the Nominatim search API, allows
   personal data, and needs no API key. msgvault has no setting for a key and
   rejects one in the URL's query.

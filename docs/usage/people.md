@@ -675,10 +675,9 @@ Unless you turn on address lookups, no address is sent to an outside service.
 To show street addresses at their own points, name a geocoder, a server that
 turns an address into a point, and agree to send it addresses. The daemon then
 sends it the address of each person without saved coordinates and keeps the
-answers in your archive. New addresses are usually looked up within about ten
-minutes; a large first batch takes longer. Until the server finds an address,
-the map uses the town center. See [`[map]`](../configuration.md#map) for what is
-sent, which servers you can use, and how to stop.
+answers in your archive. Until the server finds an address, the map uses the
+town center. See [`[map]`](../configuration.md#map) for what is sent and how
+often, which servers you can use, and how to stop.
 
 Each person appears once, at their preferred current postal address, or the first
 one on their profile if none is preferred. An address typed on one line needs its
@@ -686,8 +685,7 @@ region (such as a state or province) or country at the end or in its own field.
 Separate the town with commas, as in `Austin, TX` or
 `1016 GV, Amsterdam, Netherlands`. A town's own name wins over a larger town's
 other name, so write `Newcastle, England` to get Newcastle upon Tyne. Check
-`matched_place` in the response to spot a wrong town. Pins from a geocoder have
-`pin_source` set to `geocoder` and no `matched_place`.
+`matched_place` in the response to spot a wrong town.
 
 The response also lists the people it couldn't place. The usual causes are:
 

@@ -74,12 +74,7 @@ func NewLookup(server, agent string) *Lookup {
 	}
 	if strings.HasPrefix(server, "http:") {
 		// A proxy would receive the full address in cleartext.
-		direct := &http.Transport{}
-		if base, ok := http.DefaultTransport.(*http.Transport); ok {
-			direct = base.Clone()
-			direct.Proxy = nil
-		}
-		client.Transport = direct
+		client.Transport = &http.Transport{}
 	}
 	return &Lookup{server: server, agent: agent, limiter: rate.NewLimiter(rate.Every(time.Second), 1), client: client}
 }

@@ -34,16 +34,15 @@ func (l *Lookup) search(ctx context.Context, query string) (store.GeocodeAnswer,
 	if resp.StatusCode != http.StatusOK {
 		return a, fmt.Errorf("geocoder returned HTTP %d", resp.StatusCode)
 	}
-	const maxBody = 1 << 20
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
-	if err != nil && ctx.Err() != nil {
-		return a, ctx.Err()
-	}
 	var hits []struct {
 		Lat string `json:"lat"`
 		Lon string `json:"lon"`
 	}
-	if err != nil || len(data) > maxBody || json.Unmarshal(data, &hits) != nil || hits == nil {
+	err = json.UnmarshalRead(io.LimitReader(resp.Body, 1<<20), &hits)
+	if err != nil && ctx.Err() != nil {
+		return a, ctx.Err()
+	}
+	if err != nil || hits == nil {
 		return a, errors.New("geocoder did not return Nominatim search results")
 	}
 	if len(hits) == 0 {
