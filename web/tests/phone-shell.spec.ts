@@ -158,3 +158,12 @@ test('a flash message shows below the top cutout', async ({ page }) => {
   await page.getByRole('menuitem', { name: 'Delete' }).click();
   await expectClearOfCutouts(page, page.locator('.kit-flash-stack'), portrait);
 });
+
+test('a tall menu opens between the cutouts', async ({ page }) => {
+  await setSafeAreas(page, portrait);
+  await page.goto('/?workspace=files');
+  await page.getByRole('button', { name: 'View', exact: true }).click();
+  const menu = page.getByRole('menu');
+  await expectClearOfCutouts(page, menu, portrait);
+  await expect(menu.locator('[role^="menuitem"]').first()).toBeInViewport({ ratio: 1 });
+});
