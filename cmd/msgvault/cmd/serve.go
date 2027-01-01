@@ -3207,7 +3207,7 @@ func (a *storeAPIAdapter) SavePersonResearchLinkContext(ctx context.Context, per
 func (a *storeAPIAdapter) ListPersonResearchContext(
 	ctx context.Context, personID, beforeID int64, limit int,
 ) ([]enrichment.PersonResearchAttempt, error) {
-	return a.store.ListPersonResearchContext(ctx, personID, beforeID, limit)
+	return enrichment.New(a.store).ListPersonResearchContext(ctx, personID, beforeID, limit)
 }
 
 func (a *storeAPIAdapter) PersonFactSummaryContext(ctx context.Context, personID int64) (personfacts.FactSummary, error) {

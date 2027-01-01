@@ -213,7 +213,7 @@ func testStartPersonResearch(t *testing.T, mode string) {
 	select {
 	case <-entered:
 	case <-time.After(5 * time.Second):
-		history, err := runner.Store.ListPersonResearchContext(ctx, person.ID, 0, 10)
+		history, err := enrichment.New(f.Store).ListPersonResearchContext(ctx, person.ID, 0, 10)
 		require.NoError(t, err)
 		require.FailNow(t, "provider never called", "%+v", history)
 	}
@@ -240,7 +240,7 @@ func testStartPersonResearch(t *testing.T, mode string) {
 		case <-time.After(5 * time.Second):
 			require.FailNow(t, "queued job never started")
 		}
-		attempts, err := runner.Store.ListPersonResearchContext(ctx, second.ID, 0, 10)
+		attempts, err := enrichment.New(f.Store).ListPersonResearchContext(ctx, second.ID, 0, 10)
 		require.NoError(t, err)
 		require.Len(t, attempts, 1)
 		assert.Equal(t, queued.RunID, attempts[0].Attempt.RunID)
