@@ -333,10 +333,7 @@
     };
     const theme = new MutationObserver(() => { if (instance.getLayer('borders')) paint(); });
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-kit-theme', 'style'] });
-    instance.on('load', () => {
-      paint();
-      source = instance.getSource('people');
-    });
+    instance.on('load', () => { source = instance.getSource('people'); });
     instance.on('error', (event) => {
       console.error(event.error);
       if (!source) onFailed();
@@ -449,7 +446,7 @@
         <div class="card kit-popover-card" role="group" aria-label={cardPerson.display_name} {@attach (node) => escapeLayer(dismiss, node)}>
           <strong>{cardPerson.display_name}</strong>
           {#if cardPerson.organizations.length}<span class="muted">{cardPerson.organizations.join(', ')}</span>{/if}
-          <span class="muted">{placeName(cardPerson)}{#if cardPerson.pin_source === 'town_center'}{' · '}<span class="town">town center</span>{/if}</span>
+          <span class="muted">{placeName(cardPerson)}{#if cardPerson.pin_source === 'town_center'}{' · town center'}{/if}</span>
           <span class:overdue={cardPerson.days_overdue != null}>{urgentFact(cardPerson)}</span>
           <div class="card-action"><Button size="sm" tone="info" surface="solid" label="Open person" onclick={() => onOpenPerson(cardPerson.id)} /></div>
         </div>
@@ -628,10 +625,6 @@
 
   .muted {
     color: var(--text-secondary);
-  }
-
-  .town {
-    white-space: nowrap;
   }
 
   .overdue {

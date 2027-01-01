@@ -90,10 +90,6 @@ describe('MapWorkspace', () => {
     expect(canvas().textContent).toContain('show 1');
     expect(onOpenPerson).not.toHaveBeenCalled();
 
-    await fireEvent.keyDown(list, { key: 'Escape' });
-    expect(screen.queryByRole('complementary')).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'People in view' }));
-
     await press('Open from the map');
     expect(onOpenPerson).toHaveBeenCalledWith(1);
   });

@@ -30,6 +30,9 @@ describe('AppShell on Map', () => {
     await fireEvent.keyDown(window, { key: 'i' });
     const list = await screen.findByRole('complementary', { name: 'People in view' });
     expect(within(list).getByText('Ana Example')).toBeTruthy();
+    await fireEvent.keyDown(window, { key: 'i' });
+    expect(screen.queryByRole('complementary', { name: 'People in view' })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'People in view' }));
 
     const commands = async () => {
       await fireEvent.keyDown(window, { key: 'k', ctrlKey: true });

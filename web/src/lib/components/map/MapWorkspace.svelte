@@ -11,7 +11,6 @@
   import worldURL from '../../map/world.json?url';
   import { reportError } from '../../telemetry/actions';
   import { RowGeometry } from '../../theme/preferences.svelte';
-  import EmptyLine from '../common/EmptyLine.svelte';
   import IdentityAvatar from '../common/IdentityAvatar.svelte';
   import type MapCanvas from './MapCanvas.svelte';
 
@@ -145,13 +144,6 @@
     if (returnFocus) headerActions?.querySelector<HTMLElement>('button[aria-expanded]')?.focus();
   }
 
-  function listKey(event: KeyboardEvent): void {
-    if (event.key !== 'Escape' || !drawable) return;
-    event.preventDefault();
-    event.stopPropagation();
-    closeList(true);
-  }
-
   // A link that chooses other people while the page is open frames them.
   const chosenKey = $derived(chosen.join(','));
   let framedKey = untrack(() => chosen.join(','));
@@ -230,17 +222,12 @@
       {/if}
       {#if listShown}
         {@const title = drawable ? 'People in view' : 'People'}
-        <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Esc closes the list from any control inside it) -->
-        <aside class="map-page__list" aria-label={title} bind:this={list} onkeydown={listKey}
+        <aside class="map-page__list" aria-label={title} bind:this={list}
           onfocusin={() => (listFocused = true)} onfocusout={() => (listFocused = false)}>
           <h2>{title}</h2>
           <VirtualList items={rows} rowKey={(person) => person.id} itemHeight={rowHeight.height ?? 52} ariaLabel={title}
             bind:activeIndex={() => rows.findIndex((person) => person.id === activeID), (index) => (activeID = rows[index]?.id ?? null)}
-            onactivate={choose} row={personRow}>
-            {#snippet empty()}
-              {#if drawable}<div class="map-page__none"><EmptyLine message="No one in view" /></div>{/if}
-            {/snippet}
-          </VirtualList>
+            onactivate={choose} row={personRow} />
         </aside>
       {/if}
     {/if}
@@ -318,10 +305,6 @@
 
   .map-page__list :global(.kit-virtual-list) {
     flex: 1;
-  }
-
-  .map-page__none {
-    padding: 0 var(--space-pane);
   }
 
   .row {
