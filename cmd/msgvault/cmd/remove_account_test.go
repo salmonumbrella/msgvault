@@ -677,7 +677,7 @@ func TestRemoveAccountCmd_DeletesUniquePackedMappings(t *testing.T) {
 	defer func() { cfg = savedCfg }()
 	cfg = &config.Config{
 		HomeDir: tmpDir,
-		Data:    config.DataConfig{DataDir: tmpDir},
+		Data:    config.DataConfig{DataDir: tmpDir, LooseAttachments: true},
 	}
 	testCtx := testInvocationContext(t.Context(), cfg, invocationOptions{})
 	_ = testCtx
@@ -690,7 +690,8 @@ func TestRemoveAccountCmd_DeletesUniquePackedMappings(t *testing.T) {
 	require.NoError(root.Execute(), "packed removal succeeds without unpacking first")
 	output := getOutput()
 	assert.Contains(t, output, "Removed 2 packed blob mapping(s)")
-	assert.Contains(t, output, "repack")
+	assert.Contains(t, output, "'msgvault daemon stop', then 'msgvault attachment unpack'")
+	assert.NotContains(t, output, "attachment repack")
 
 	_, err = s.GetSourceByIdentifier(t.Context(), "alice@example.com")
 	require.ErrorIs(err, store.ErrSourceNotFound)

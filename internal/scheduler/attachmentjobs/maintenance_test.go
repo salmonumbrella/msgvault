@@ -413,7 +413,7 @@ func TestPostRemovalRepackFailureWarnsWithoutReplacingSuccess(t *testing.T) {
 
 func TestExplicitRepackRewritesNewSparsePack(t *testing.T) {
 	f := packfixture.New(t, New, true)
-	hash, id := f.MakeSparsePack([]byte("live"), time.Now())
+	hash, id := f.MakeSparsePack([]byte("live"), time.Now().Add(time.Hour))
 	require.NoError(t, f.Maintenance.runAutomaticRepack(t.Context(), nil))
 	require.Equal(t, id, f.PackedEntry(hash).PackID)
 	stats, err := f.Maintenance.Repack(t.Context(), 0)
@@ -600,6 +600,13 @@ func TestRemovingRedundantOrphanPackCountsAsProgress(t *testing.T) {
 	require.NoError(f.Maintenance.runAutomaticPack(ctx))
 	assert.NoFileExists(t, orphan)
 	assert.True(t, jobctx.HasProgress(ctx), "a removed pack is committed progress a timed-out pass can resume after")
+
+	require.NoError(os.WriteFile(orphan, data, 0o600))
+	loose := f.AddLoose([]byte("waiting to be packed"))
+	_, err = f.Maintenance.Repack(t.Context(), 0)
+	require.NoError(err)
+	assert.NoFileExists(t, orphan)
+	assert.NotNil(t, f.PackedEntry(loose))
 }
 
 // TestVerificationFollowupSkipsLooseEnumeration pins the behaviour that makes

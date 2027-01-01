@@ -42,7 +42,7 @@ func TestWriteRepackAttachmentsStats(t *testing.T) {
 		MappingsPruned: 2, PacksSelected: 3, PacksRewritten: 2,
 		PacksSealed: 1, PacksRemoved: 3, BlobsRepacked: 4,
 		BytesRepacked: 1024, PacksDeferredOversized: 5, BudgetExhausted: true,
-	}, 1024, 5)
+	}, 1024, 5, false)
 	assert.Contains(out.String(), "Repacked 4 blob(s) (1.0K) from 2 pack(s) into 1 pack(s); removed 3 old pack(s).")
 	assert.Contains(out.String(), "and skips packs holding an oversized file")
 	assert.NotContains(out.String(), "attachment unpack")
@@ -53,7 +53,7 @@ func TestWriteRepackAttachmentsStats(t *testing.T) {
 
 func TestRepackAttachmentsOmitsZeroDeferredStats(t *testing.T) {
 	var out bytes.Buffer
-	writeRepackAttachmentsStats(&out, packstore.RepackStats{}, 0, 0)
+	writeRepackAttachmentsStats(&out, packstore.RepackStats{}, 0, 0, false)
 
 	assert.Equal(t,
 		"Repacked 0 blob(s) (0B) from 0 pack(s) into 0 pack(s); removed 0 old pack(s).\n",

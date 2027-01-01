@@ -459,8 +459,9 @@ A size exactly equal to 64 MiB is eligible; 64 MiB + 1 byte is deferred.
   progress/deferral INFO summary before its existing aggregate warning, so
   successful sibling work remains observable on a failed job. This prevents a
   corrupt oldest pack from consuming every daily budget before useful work
-  starts. Explicit repack
-  remains fail-fast after the zero-live pass. For each rewrite, copy live blobs
+  starts. Explicit repack first packs loose files and reconciles orphan packs.
+  It also continues past damaged sources and reports progress before returning
+  the collected errors. For each rewrite, copy live blobs
   to new target-sized packs.
   The production read verifies CRC, decoding, and SHA-256 before append; the
   new writer independently derives the same blob ID, which repack requires to
@@ -486,7 +487,8 @@ A size exactly equal to 64 MiB is eligible; 64 MiB + 1 byte is deferred.
   hit the pack-open retry rule above and find the new mapping. Zero-live packs
   bypass the age/dead-byte thresholds. Bounded repack runs after
   `remove-account` and on the daemon maintenance schedule; explicit
-  `msgvault repack-attachments` is unbounded. Here "bounded" applies to live
+  `msgvault repack-attachments` uses the largest possible byte budget to enable
+  kit's per-source error handling. Here "bounded" applies to live
   payload bytes rewritten, not total metadata work: reference repair and usage
   accounting inspect the pack inventory, and every zero-live pack remains
   eligible because reclaiming it requires no blob rewrite.

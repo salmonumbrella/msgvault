@@ -325,6 +325,29 @@ func packedHashes(t *testing.T, dir string) []string {
 	return hashes
 }
 
+func TestRepackUnavailableCatalog(t *testing.T) {
+	m, _, s := packfixture.Failing(t, attachmentjobs.New)
+	a := &storeAPIAdapter{store: s, config: lifecycleTestConfig(t.TempDir()), attachmentMaintenance: m}
+	out, err := maintenanceOutput(t.Context(), a, "repack-attachments")
+	require.ErrorContains(t, err, "measure unused attachment data")
+	assert.Contains(t, out, "Repacked 0 blob(s)")
+}
+
+func TestRepackDamagedPack(t *testing.T) {
+	f := packfixture.New(t, attachmentjobs.New, true)
+	_, id := f.MakeSparsePack([]byte("damaged"), time.Now().Add(-time.Hour))
+	hash, healthy := f.MakeSparsePack([]byte("healthy"), time.Now())
+	require.NoError(t, os.WriteFile(filepath.Join(f.Dir, "packs", id[:2], id+packstore.PackExt), []byte("truncated"), 0o600))
+	a := &storeAPIAdapter{store: f.Store, config: lifecycleTestConfig(t.TempDir()), attachmentMaintenance: f.Maintenance}
+	out, err := maintenanceOutput(t.Context(), a, "repack-attachments")
+	require.ErrorContains(t, err, id)
+	assert.NotEqual(t, healthy, f.PackedEntry(hash).PackID)
+	assert.Contains(t, out, "Repacked 1 blob(s)")
+	assert.Contains(t, out, "remains in 1 pack(s). Repack could not finish")
+	assert.NotContains(t, out, "more than half")
+	assert.NotContains(t, out, "attachment unpack")
+}
+
 func TestRepackAfterAccountRemoval(t *testing.T) {
 	t.Run("with thumbnail", func(t *testing.T) { checkRemovalRepack(t, true) })
 	t.Run("half unused", func(t *testing.T) { checkRemovalRepack(t, false) })

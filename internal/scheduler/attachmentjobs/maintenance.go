@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"sync/atomic"
 	"time"
 
@@ -122,8 +123,16 @@ func (m *Maintenance) Repack(ctx context.Context, maxBytes int64) (packstore.Rep
 	}
 	opts := packstore.RepackOptions{MaxBytes: maxBytes}
 	if maxBytes == 0 {
-		// Explicit runs reclaim even small, recent deletions. Zero selects kit's automatic defaults.
-		opts.Selection = packstore.RepackSelection{MinAge: time.Nanosecond, MinDeadStored: 1}
+		// Reconcile packs left outside the catalog by an interrupted run.
+		if _, err := m.maintainer.Pack(ctx, packstore.PackOptions{}); err != nil {
+			return packstore.RepackStats{}, fmt.Errorf("pack attachments: %w", err)
+		}
+		// Ignore age even if the clock moved back. Zero would select kit's defaults.
+		opts.Now = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
+		opts.Selection.MinDeadStored = 1
+		// A positive budget lets kit skip damaged sources and return their
+		// errors after rewriting the healthy packs.
+		opts.MaxBytes = math.MaxInt64
 	}
 	stats, err := m.maintainer.Repack(ctx, opts)
 	if err != nil {

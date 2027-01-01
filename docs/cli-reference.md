@@ -4057,12 +4057,17 @@ Reclaim space after removing attachments and report any unused data left in pack
 msgvault attachment repack
 ```
 
-Repack deletes packs with no files in use. It rewrites a pack when more than
-half its files are no longer in use, even if the pack is new or only a few
-bytes are unused. The command reports how much unused data remains and how
-many packs contain it. Files shared with other accounts stay available.
+Repack first packs eligible loose files and checks for packs left by an
+interrupted run. It deletes packs with no files in use and rewrites packs
+where more than half the files are unused, even if the pack is new or only
+a few bytes are unused. Files shared with other accounts stay available.
 
-To clear the remaining unused data, run these commands on the archive host.
+Repack skips damaged content and continues with other packs. It reports
+the work completed and, when it can, how much unused data remains and how
+many packs contain it. If repack returns an error, address it before retrying.
+
+If a successful run leaves unused data in packs that are at least half in
+use, you can clear it with these commands on the archive host.
 You need enough free space for a loose copy of every packed file still in use.
 
 ```bash
