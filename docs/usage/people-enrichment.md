@@ -162,6 +162,14 @@ Some results have to wait for a scheduled run:
 
 ## Take back a lookup that found someone else
 
+A web lookup alone doesn't save values to a profile today. Its findings stay in
+the research history unless other evidence, such as your mail, supports the same
+value strongly enough.
+
+Take a lookup back before you merge that person into another. A merge deletes
+that person's lookups you haven't taken back. Any values saved from them move to
+the surviving person, and you have to remove them by hand.
+
 Take the lookup's `attempt.id` from `GET /api/v1/people/7/research`, then send:
 
 ```bash
@@ -169,12 +177,15 @@ curl -X POST http://localhost:8080/api/v1/people/7/research/attempts/12/take-bac
   -H "X-API-Key: $MSGVAULT_API_KEY"
 ```
 
-This removes the values the lookup saved on the profile, including jobs. An
-earlier value from another source can return in their place. These stay:
+The lookup's findings stop counting as support, and values and jobs credited to
+it leave the profile. An earlier value from another source can return in their
+place. These stay:
 
-- Values and jobs you edited.
-- Values another source supports well enough to save. Another lookup counts as
-  a source, so if two lookups found the wrong person, take back both.
+- Values and jobs you edited, and a job you made primary.
+- Values the remaining evidence supports well enough to save. Another lookup can
+  add to that support, so if two lookups found the wrong person, take back both.
+- Values credited to your mail, even if they were saved only because the lookup
+  agreed. Remove wrong ones by hand.
 - Company records, even if the job there is removed.
 - The lookup itself, in the person's history.
 
@@ -185,7 +196,8 @@ nothing. `history` then shows `Nothing saved: you said this is another person`.
 How msgvault recognizes the same person depends on the provider:
 
 - **Exa `people`** names the person it found. msgvault saves nothing when a
-  later lookup returns that same person, and can save a different one.
+  later lookup returns that same person. Findings about a different person still
+  count as support.
 - **Exa `deep`, Exa `deep-reasoning`, and Sixtyfour** name no person. msgvault
   saves nothing when a later lookup has the same provider settings, sends the
   same details, and asks for the same fields. This applies even if the provider

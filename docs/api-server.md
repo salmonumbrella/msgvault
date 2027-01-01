@@ -112,9 +112,10 @@ Use an `attempt.id` from that person's research history. The answer is HTTP 200:
 ```
 
 `removed` names the values that left the profile. `kept` names the values from
-this lookup that stay because you edited them. A value that stays because
-another source supports it is in neither list. Both lists are empty if nothing
-was removed or kept, such as after a failed lookup.
+this lookup that stay because you edited them or made the job primary. A value
+that stays because of other evidence is in neither list. Both lists are often
+empty, because
+[a web lookup alone doesn't save values](usage/people-enrichment.md#take-back-a-lookup-that-found-someone-else).
 
 Repeating the request changes nothing and returns the same answer, even if the
 profile has changed since.
