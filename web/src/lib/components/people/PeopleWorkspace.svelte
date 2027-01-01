@@ -45,8 +45,7 @@
   ] as const;
   const selection = new ExploreSelectionState();
   let root = $state<HTMLElement>();
-  // Seeded from the window so the first layout is already the right one.
-  let narrow = $state(window.innerWidth < 720);
+  let narrow = $state(false);
   let details = $state(false);
   let selectedDate = $state<string | null>(null);
   let domainYear = $state<number | null>(null);

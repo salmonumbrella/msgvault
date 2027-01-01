@@ -1072,7 +1072,7 @@
     return exploreState.current.workspace === 'relationships' && Boolean(exploreState.current.peopleDuplicates);
   }
   function decideDuplicate(decide: 'pressMerge' | 'pressSeparate'): void {
-    if (reviewingDuplicates() && !document.querySelector('.kit-popover-card, [role="menu"]')) directoryReviewController[decide]();
+    if (reviewingDuplicates()) directoryReviewController[decide]();
   }
   const commandHandlers: CommandHandlers = {
     'move-next': (event) => reviewingDuplicates() ? void directoryReviewController.move(1) : relay(event, 'j'),

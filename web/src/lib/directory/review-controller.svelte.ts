@@ -396,7 +396,6 @@ export class DirectoryReviewController {
     const key = this.lookupQueue.shift()!;
     this.lookupRunning = true;
     void this.lookup(key).finally(() => {
-      if (this.disposed) return;
       this.lookupTimer = setTimeout(() => {
         this.lookupRunning = false;
         this.pumpLookups();
