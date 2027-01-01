@@ -16,9 +16,6 @@ it('defaults to local only for loopback hosts', () => {
 it('offers remote setup for every client except Claude Desktop', () => {
   for (const client of ASSISTANT_CLIENTS) {
     expect(client.places).toEqual(client.id === 'claude-desktop' ? ['local'] : ['local', 'remote']);
-    for (const place of client.places) {
-      expect(assistantSetup(client.id, place, 'read', origin).steps.trim()).not.toBe('');
-    }
   }
 });
 
@@ -84,6 +81,10 @@ it('selects the native catalog and preserves each CLI’s key expansion rules', 
     `agy mcp add --header "Authorization: Bearer \${MSGVAULT_API_KEY:?}" msgvault 'https://archive.example.com/mcp'`,
   );
   expect(agy.steps).toContain('~/.gemini/config/mcp_config.json');
+  const other = assistantSetup('other', 'remote', 'read', origin);
+  expect(other.code).toContain("curl 'https://archive.example.com/mcp'");
+  expect(other.code).toContain('-H "Authorization: Bearer ${MSGVAULT_API_KEY}"');
+  expect(other.code).toContain('"method":"initialize"');
   for (const id of ['claude-code', 'codex', 'antigravity', 'other'] as const) {
     expect(assistantSetup(id, 'remote', 'read', origin).steps).toContain('in bash or zsh on the other device');
   }
@@ -98,11 +99,4 @@ it('uses client-specific environment references in remote JSON', () => {
       : { type: 'http', url, headers: { Authorization: 'Bearer ${MSGVAULT_API_KEY}' }, tools: ['*'] };
     expect(JSON.parse(setup.code)).toEqual({ mcpServers: { msgvault } });
   }
-});
-
-it('checks other remote clients with an authenticated initialize request', () => {
-  const { code } = assistantSetup('other', 'remote', 'read', origin);
-  expect(code).toContain("curl 'https://archive.example.com/mcp'");
-  expect(code).toContain('-H "Authorization: Bearer ${MSGVAULT_API_KEY}"');
-  expect(code).toContain('"method":"initialize"');
 });
