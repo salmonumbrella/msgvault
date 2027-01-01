@@ -65,7 +65,6 @@
     return name.formatted ?? ([name.given_name, name.family_name].filter(Boolean).join(' ') || name.original_value);
   }
 
-  // Like a phone's contact card: each group's label once above its values.
   const rows = $derived.by(() => {
     const result = new Map<string, Row[]>();
     const push = (row: Row) => result.set(row.key, [...(result.get(row.key) ?? []), row]);
@@ -96,7 +95,7 @@
 
   const addableAttributes = $derived(fields.filter((field) => field.definition.is_active && field.definition.api_mutable && field.definition.ui_creatable && supportedAttribute(field.definition) && (field.definition.cardinality === 'multi' || field.current.length === 0)));
 
-  // `items` are the group's rows, with a gap where the open editor goes. The editor is one more keyed item, so
+  // The open editor is one more keyed item (undefined) among its group's rows, so
   // a reload that replaces or removes its row moves it instead of remounting it and losing the draft.
   const grouped = $derived.by(() => {
     const result = new Map(rows);
@@ -104,14 +103,13 @@
     if (place && !result.has(place.key)) result.set(place.key, []);
     return [...result].map(([key, members]) => {
       const first = members[0];
-      // A text field's several values are chips, which a form follows rather than splits.
       const chips = first?.kind === 'attribute' && first.definition.value_type === 'text' && first.definition.cardinality === 'multi' && !first.definition.is_sensitive;
       const items: Array<Row | undefined> = [...members];
       if (place?.key === key) {
-        const at = chips ? -1 : members.findIndex((row) => row.id === place.after);
+        const at = members.findIndex((row) => row.id === place.after);
         items.splice(at < 0 ? members.length : at + 1, 0, undefined);
       }
-      return { key, members, items, chips, heading: first?.group ?? place!.heading, add: first && groupAdd(first) };
+      return { key, items, chips, heading: first?.group ?? place!.heading, add: first && groupAdd(first) };
     });
   });
 
@@ -165,7 +163,6 @@
     return !canAddAttribute(field, controller, { [field.definition.universal_id]: true });
   }
 
-  /** The add control on a group's heading line, where the group takes another value. */
   function groupAdd(row: Row): { name: string; opens?: string; disabled: boolean; run: () => void } | undefined {
     const place = { key: row.key, heading: row.group };
     if (row.kind === 'attribute') {
@@ -304,7 +301,7 @@
       <Button label="Remove" tone="danger" disabled={!canRemove(row) || sensitive(row)} onclick={() => void remove(row)} />
     </div>
   {/snippet}
-  {#each grouped as { key, heading, members, items, chips, add } (key)}
+  {#each grouped as { key, heading, items, chips, add } (key)}
     <div class="group">
       <div class="heading">
         <h3>{heading}</h3>
@@ -367,10 +364,9 @@
                 {/snippet}
               </DetailRow>
             {/if}
-            {#if !chips && confirming === row.id}{@render confirmation(row)}{/if}
+            {#if confirming === row.id}{@render confirmation(row)}{/if}
           {/if}
         {/each}
-        {#if chips}{#each members.filter((row) => row.id === confirming) as row (row.id)}{@render confirmation(row)}{/each}{/if}
       </div>
     </div>
   {/each}
@@ -412,13 +408,10 @@
    * around the list, and the headings and add links follow it. */
   .fields {
     display: flex;
-    min-width: 0;
     flex-direction: column;
   }
 
   .group {
-    display: flex;
-    flex-direction: column;
     padding-block: var(--space-box);
   }
 
@@ -432,7 +425,6 @@
     border-top: 1px solid var(--border-muted);
   }
 
-  /* The label, and at the right end of its line the group's add link. */
   .heading {
     display: flex;
     align-items: center;
@@ -462,11 +454,6 @@
     padding-block: var(--space-tight);
   }
 
-  /* Rows lay out as the group's own children; chips wrap, with a form or confirmation on a line of its own. */
-  .rows {
-    display: contents;
-  }
-
   .rows > :global(.detail-row) {
     margin-top: var(--space-tight);
   }
@@ -483,7 +470,6 @@
     font-weight: 600;
   }
 
-  /* The value, its label chip and its notes share a line and wrap together. */
   .line {
     display: flex;
     min-height: var(--type-body-line);
@@ -558,6 +544,7 @@
     line-height: var(--type-small-line);
   }
 
+  /* Chips wrap, with a form or confirmation on a line of its own. */
   .chips {
     display: flex;
     flex-wrap: wrap;
@@ -589,7 +576,6 @@
     text-box: normal;
   }
 
-  /* kit-ui-check-ignore: the chip's text, which opens its editor. */
   .chip-edit {
     padding: 0;
     border: 0;

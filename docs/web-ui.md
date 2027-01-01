@@ -483,11 +483,11 @@ saved profiles in bulk, select them from the list.
 
 When you sort **People** by **Closest**, the list also shows any keep-in-touch list or custom frequency and any due status for saved people. Open **Filter** and choose **Keep in touch** to narrow the ranked People list to people who are overdue, due within 0–3660 UTC days (including overdue), on no list, or with an unknown due date. To use the **Keep in touch** filter, sort by **Closest** and clear search, **Saved**, and profile filters; unsaved clusters have no cadence. **Due date updating** marks stale cadence without claiming a current due date.
 
-Selecting a person opens their **Timeline**. Their page has these sections:
+Selecting a person opens their **Timeline**, even if you have no history with
+them yet. Their page has these sections:
 
 - **Timeline** shows your history together: conversations, meetings, daily
-  notes, and open loops. People filters don't narrow Timeline.
-  Select a row's title to open it. Beside a past
+  notes, and open loops. People filters don't narrow it. Beside a past
   conversation or meeting, **Messages on Oct 13** shows that day in
   **Messages**. **Timeline** lists the newest 40 conversations, 20 meetings,
   and 15 notes; **Messages** has the older conversations.
@@ -541,20 +541,18 @@ and two date fields, **Last contacted after** and **Last contacted before**.
 Each active filter appears as a chip with a remove button. The **Sort** menu
 orders profiles by **Most recent**, **Name**, or **Least recently contacted**.
 
-A saved profile opens on **Timeline** even if you have no history with the
-person yet. In **Details**, each label appears once above its values. A group
-that takes another value has **Add** at the end of its label's line. Click a
-value's row to edit it.
+In **Details**, click a value's row to edit it, or select **Add** beside a label
+to add another value.
 
 - **Labels.** Select the label beside an email, phone, or postal address, or
-  **+ label** if it has none, and choose **Work**, **Home**, or **Other**.
-  Phones also offer **Mobile**.
+  **+ label** if it has none, and choose **Work**, **Home**, **Other**, or, for
+  a phone, **Mobile**.
 - **Copy and remove.** Open the menu at the end of a row for **Copy** and
   **Remove**. Selecting an email or phone also copies it. A field with several
   text values shows them as chips, each with its own remove button. Removing a
   value asks for confirmation and keeps it visible until the save succeeds.
 - **Primary values.** **Make primary** in the same menu moves a contact value or
-  address to the top of its kind. The first one has no such choice.
+  address to the top of its kind.
 - **Dates.** Dates read in words, such as "May 14, 1990". A yearly date
   such as a birthday shows **Today** or a countdown such as **in 15d** when it
   is 30 days away or less.

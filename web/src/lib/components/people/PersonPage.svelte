@@ -59,8 +59,6 @@
   const person = $derived(detail && !domain ? detail as PersonSummary : null);
   const scope = $derived(domain ? { kind: 'domain' as const, domain } : controller.target === target && controller.canonicalID !== null ? { kind: 'person' as const, id: controller.canonicalID } : undefined);
   const profileID = $derived(durablePersonID ?? person?.profile?.id ?? null);
-  // Whether there is a person or domain to show; a saved person shows before their activity loads.
-  const ready = $derived(durablePersonID !== null || Boolean(detail && !controller.detailMissing));
   const savedProfile = $derived(directory.selectedPersonID === profileID ? directory.profile : null);
   const savedEntity = $derived(profileID !== null && directory.selectedPersonID === profileID ? directory.entity : null);
   let width = $state(0);
@@ -161,7 +159,7 @@
 {/snippet}
 
 <section class="person-page" role="group" aria-label="Person page" bind:clientWidth={width} {@attach overlayScrollbars()}>
-  {#if ready}
+  {#if durablePersonID !== null || (detail && !controller.detailMissing)}
     <PersonHeader {client} {name} {email} domain={Boolean(domain)} profile={profileID === null ? null : savedProfile} {role} bind:reported={headerConflict} {onBack} {onAnnounce} onOpenDetails={openDetails}>
       {#snippet actions()}
         {#if !domain}<Button label="Merge with…" onclick={() => mergeOpen = true} />{/if}
@@ -187,9 +185,7 @@
       <div class="summary-error" role="alert"><span>{controller.timelineError}</span><Button label="Retry" onclick={() => target && controller.openTarget(target, predicate)} /></div>
     {/if}
     {#if domain && active === 'messages'}{@render calendar()}{/if}
-  {/if}
-  <div class="columns" class:wide hidden={!ready}>
-    {#if ready}
+    <div class="columns" class:wide>
       <div class="tabs">
         <SegmentedControl ariaLabel="Person tabs" value={active} options={tabs} onchange={selectTab} />
       </div>
@@ -218,23 +214,23 @@
           {/if}
         {/if}
       </div>
-    {/if}
-    <div class="details" role="region" aria-label="Details" tabindex="-1" bind:this={detailsPane} hidden={!detailsShown} data-scroll-pane {@attach overlayScrollbars({ axis: 'y' })}>
-      {#if profileID !== null}
-        {#key profileID}<PersonDetails {directory} personID={profileID} reported={headerConflict} {onAnnounce} />{/key}
-      {/if}
-      {#if detail && !controller.detailMissing}
-        {#if profileID === null || !directory.detailLoading}
-          <PersonAddresses {detail} profileParticipants={savedProfile?.person?.participant_ids} {onAnnounce} listedInDetails={savedProfile?.structuredProfile?.contact_points ?? []} onUnlinkParticipants={(a, b) => controller.unlinkParticipants(a, b).then(refreshSaved)} />
+      <div class="details" role="region" aria-label="Details" tabindex="-1" bind:this={detailsPane} hidden={!detailsShown} data-scroll-pane {@attach overlayScrollbars({ axis: 'y' })}>
+        {#if profileID !== null}
+          {#key profileID}<PersonDetails {directory} personID={profileID} reported={headerConflict} {onAnnounce} />{/key}
         {/if}
-        {#if controller.headerState === 'no-mail'}
-          <EmptyLine message={`No messages with ${savedProfile?.person?.display_name ?? person?.display_label ?? 'this person'} yet`} />
-        {:else if 'domain' in detail}
-          <p>{detail.activity_count.toLocaleString()} items{#if detail.activity_count > 0 && detail.first_at && detail.last_at} · {formatContactDate(detail.first_at)} – {formatContactDate(detail.last_at)}{/if} · {(detail as DomainSummary).person_count.toLocaleString()} people</p>
+        {#if detail && !controller.detailMissing}
+          {#if profileID === null || !directory.detailLoading}
+            <PersonAddresses {detail} profileParticipants={savedProfile?.person?.participant_ids} {onAnnounce} listedInDetails={savedProfile?.structuredProfile?.contact_points ?? []} onUnlinkParticipants={(a, b) => controller.unlinkParticipants(a, b).then(refreshSaved)} />
+          {/if}
+          {#if controller.headerState === 'no-mail'}
+            <EmptyLine message={`No messages with ${savedProfile?.person?.display_name ?? person?.display_label ?? 'this person'} yet`} />
+          {:else if 'domain' in detail}
+            <p>{detail.activity_count.toLocaleString()} items{#if detail.activity_count > 0 && detail.first_at && detail.last_at} · {formatContactDate(detail.first_at)} – {formatContactDate(detail.last_at)}{/if} · {(detail as DomainSummary).person_count.toLocaleString()} people</p>
+          {/if}
         {/if}
-      {/if}
+      </div>
     </div>
-  </div>
+  {/if}
   {#if mergeOpen}<MergePeopleDialog {client} {controller} personID={profileID} participantID={person?.id ?? null} {name} onReconcile={onReconcilePersonMerge} onOpenPerson={onOpenDirectoryPerson} onClose={() => mergeOpen = false} />{/if}
 </section>
 
@@ -244,14 +240,13 @@
   .calendar { width: 100%; max-width: 960px; margin-inline: auto; padding: var(--pane-pad-y) var(--page-gutter); box-sizing: border-box; }
   /* One grid holds the tabs, the open section and Details, so crossing the breakpoint remounts nothing.
    * Each column scrolls below the header; a header too tall to leave it 400 scrolls the whole person page. */
-  .columns:not([hidden]) { display: grid; min-width: 0; flex: 1 1 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(400px, 1fr); }
-  .columns.wide:not([hidden]) { grid-template-columns: minmax(300px, 3fr) minmax(0, 10fr); }
+  .columns { display: grid; min-width: 0; flex: 1 1 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(400px, 1fr); }
+  .columns.wide { grid-template-columns: minmax(300px, 3fr) minmax(0, 10fr); }
   /* A 28 segmented control 8 below the header, at the pane's 16 inset. It scrolls sideways when it can't fit. */
   .tabs { grid-row: 1; min-width: 0; overflow-x: auto; padding: var(--space-group) var(--space-pane); border-bottom: 1px solid var(--border-muted); }
   .tabs > :global(*) { width: max-content; }
   /* The panes scroll what they hold, so their content never stretches the grid. */
   .section:not([hidden]), .details:not([hidden]) { contain: size; }
-  /* Each section carries its own inset. */
   .section:not([hidden]) { display: flex; grid-row: 2; min-width: 0; min-height: 0; flex-direction: column; padding-inline: 0; }
   .files { display: flex; min-height: 400px; flex: 1; padding: var(--pane-pad-y) var(--page-gutter) var(--page-gutter); }
   /* The Details pane uses zero-gutter overlay scrollbars, so rows keep a 16 inset on both sides and never
@@ -259,16 +254,14 @@
   .details:not([hidden]) { display: flex; grid-row: 2; min-width: 0; min-height: 0; flex-direction: column; gap: var(--space-section); padding-block: var(--space-pane) var(--space-end); }
   .details > :global(*:not(.kit-scrollbar)) { width: 100%; max-width: 880px; box-sizing: border-box; }
   .details > :global(p) { margin: 0; color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
-  /* Wide: Details on the left, the tabs and their section on the right. */
   .wide > .tabs, .wide > .section:not([hidden]) { grid-column: 2; }
-  /* The tabs line up with the top of the Details card. */
   .wide > .tabs { padding-top: var(--space-pane); }
   /* 8 here and the section's own 16 leave 24 between the columns. */
   .wide > .details:not([hidden]) { grid-column: 1; grid-row: 1 / -1; padding-right: var(--space-group); }
   .summary-error { display: flex; align-items: center; gap: var(--space-group); padding: var(--space-group) var(--space-pane); }
   @media (max-width: 640px) {
     .tabs { padding-inline: var(--page-gutter); }
-    .columns:not([hidden]) { flex: 1 0 auto; grid-template-rows: auto 1fr; }
+    .columns { flex: 1 0 auto; grid-template-rows: auto 1fr; }
     .section:not([hidden]), .details:not([hidden]) { contain: none; overflow: visible; will-change: auto; }
     .details:not([hidden]) { padding-inline: var(--page-gutter); }
   }

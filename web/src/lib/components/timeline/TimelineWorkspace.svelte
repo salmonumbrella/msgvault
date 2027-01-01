@@ -269,7 +269,7 @@
 </script>
 
 {#if embedded}
-  <div class="embedded">{@render content()}</div>
+  <div class="content">{@render content()}</div>
 {:else}
   <main class="timeline" aria-label="Timeline">
     {@render controls()}
@@ -509,10 +509,8 @@
   .anchor, .neighbors { display: block; min-width: 0; }
   .neighbors { width: 5.5rem; }
   .busy { display: inline-flex; align-items: center; height: var(--control-h); }
-  .body { min-height: 0; flex: 1; overflow-y: auto; overflow-wrap: anywhere; }
-  /* A person page's section, inset like the ones beside it. */
-  .embedded { box-sizing: border-box; max-width: 56rem; padding: var(--space-pane) var(--page-gutter) var(--space-end); container: timeline / inline-size; overflow-wrap: anywhere; }
-  .content { box-sizing: border-box; max-width: 56rem; padding: var(--space-pane) var(--page-gutter) var(--space-section); container: timeline / inline-size; }
+  .body { min-height: 0; flex: 1; overflow-y: auto; }
+  .content { box-sizing: border-box; max-width: 56rem; padding: var(--space-pane) var(--page-gutter) var(--space-section); container: timeline / inline-size; overflow-wrap: anywhere; }
   .results { display: grid; gap: var(--space-section); min-width: 0; outline: none; transition: opacity 120ms ease-out; }
   .results[aria-busy='true'] { opacity: 0.6; }
   .result-head { display: grid; gap: var(--space-1); min-width: 0; }

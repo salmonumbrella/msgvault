@@ -88,8 +88,6 @@ it('identifies row actions and confirmations by value and service scope', async 
       else await choose(label, 'Remove');
       const confirmation = screen.getByRole('group', { name: `Confirm removing ${label}` });
       expect(confirmation.textContent).toContain(label);
-      // Among chips it follows them all, so it doesn't split the set.
-      if (label.startsWith('Note:')) expect(confirmation.nextElementSibling).toBeNull();
       await fireEvent.click(within(confirmation).getByRole('button', { name: 'Cancel' }));
     }
   } finally { view.unmount(); controller.destroy(); }

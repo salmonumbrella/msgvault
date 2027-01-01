@@ -44,7 +44,6 @@
 </div>
 
 <style>
-  /* Cards 24 apart, at most 880 wide, inset like the sections beside it. */
   .dossier { display: flex; width: 100%; max-width: calc(880px + 2 * var(--page-gutter)); min-width: 0; box-sizing: border-box; flex-direction: column; gap: var(--space-section); padding: var(--space-pane) var(--page-gutter) var(--space-end); }
   /* An empty Network renders nothing, so its card goes too. */
   .dossier > :global(.network:not(:has(section))) { display: none; }
