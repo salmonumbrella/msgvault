@@ -361,6 +361,30 @@ it.each([
   } finally { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
 });
 
+it('offers no Delete for the rows of the last group while the next one loads', async () => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let pages = 0;
+  const client = clientFor({
+    '/api/v1/people/directory': async () => {
+      if (++pages === 2) await held;
+      return Response.json({ people: [directoryPerson(7, { display_name: 'Bob Example' })] });
+    },
+  });
+  const controller = new RelationshipsController(client, () => 'UTC'); const directory = new DirectoryController(client); const state = new ExploreState(null);
+  const urlState = { ...state.current, directoryGroup: 3 };
+  const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState, target: null, filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
+  try {
+    await screen.findByRole('checkbox', { name: 'Select Bob Example' });
+    await view.rerender({ urlState: { ...urlState, directoryGroup: 4 } });
+    // The last group's row is still listed.
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Select Bob Example' }));
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+    release();
+    expect(await screen.findByRole('button', { name: 'Delete' })).toBeDefined();
+  } finally { release(); view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
+});
+
 it.each(['list', 'deep link'])('opens a saved person from %s in its person page', async entry => {
   let release!: (response: Response) => void;
   const pending = new Promise<Response>(resolve => release = resolve);
