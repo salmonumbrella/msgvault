@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"slices"
@@ -44,6 +45,134 @@ type packageReader struct {
 	titles          map[string]string
 }
 
+var transcriptNames = []string{"messages.json", "messages.csv"}
+
+func (r *packageReader) englishFolder(english, marker string) (string, error) {
+	for _, name := range []string{strings.ToLower(english), english} {
+		if _, err := r.root.Stat(path.Join(name, marker)); err == nil {
+			return name, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+	}
+	return "", nil
+}
+
+func (r *packageReader) packageFolders(ctx context.Context) (string, error) {
+	var err error
+	r.messages, err = r.englishFolder("Messages", "")
+	if err != nil {
+		return "", err
+	}
+	// With translated messages, an English account is just one possible owner.
+	if r.messages != "" {
+		account, err := r.englishFolder("Account", "user.json")
+		if err != nil || account != "" {
+			return account, err
+		}
+	}
+
+	entries, err := fs.ReadDir(r.root.FS(), ".")
+	if err != nil {
+		return "", fmt.Errorf("discord package folder could not be listed: %w", err)
+	}
+	var account string
+	r.messages = ""
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		found, err := r.hasFile(name, "user.json")
+		if err != nil {
+			return "", err
+		}
+		if found {
+			if account != "" {
+				return "", fmt.Errorf("discord package has multiple account folders: %q and %q", account, name)
+			}
+			account = name
+		}
+		channels, _, err := r.channelFolders(ctx, name)
+		if err != nil {
+			return "", err
+		}
+		for _, channel := range channels {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			found, err := r.hasFile(path.Join(name, channel), transcriptNames...)
+			if err != nil {
+				return "", err
+			}
+			if found {
+				if r.messages != "" {
+					return "", fmt.Errorf("discord package has multiple messages folders: %q and %q", r.messages, name)
+				}
+				r.messages = name
+				break
+			}
+		}
+	}
+	if r.messages == "" {
+		return "", fmt.Errorf("discord package messages folder: %w; select the extracted package root containing %s in a channel folder", os.ErrNotExist, strings.Join(transcriptNames, " or "))
+	}
+	if account == "" {
+		return "", fmt.Errorf("discord package account folder: %w; select the extracted package root containing user.json", os.ErrNotExist)
+	}
+	return account, nil
+}
+
+func (r *packageReader) hasFile(folder string, names ...string) (bool, error) {
+	for _, name := range names {
+		info, err := r.root.Stat(path.Join(folder, name))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || info.Mode().IsRegular() {
+			return err == nil, err
+		}
+	}
+	return false, nil
+}
+
+func (r *packageReader) channelFolders(ctx context.Context, folder string) (channels []string, skipped int, err error) {
+	dir, err := r.root.Open(folder)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = dir.Close() }()
+	for ctx.Err() == nil {
+		entries, readErr := dir.ReadDir(256)
+		for _, entry := range entries {
+			// Never follow a directory symlink, including one aimed outside the root.
+			if entry.Type()&os.ModeSymlink != 0 {
+				skipped++
+				continue
+			}
+			if !entry.IsDir() {
+				continue
+			}
+			if _, err := ParseSnowflake(strings.TrimPrefix(entry.Name(), "c")); err != nil {
+				skipped++
+				continue
+			}
+			channels = append(channels, entry.Name())
+		}
+		if len(channels) > 100000 {
+			return nil, 0, errors.New("discord package has too many channels")
+		}
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			return nil, 0, readErr
+		}
+	}
+	sort.Strings(channels)
+	return channels, skipped, ctx.Err()
+}
+
 func openPackage(ctx context.Context, directory string) (*packageReader, error) {
 	root, err := os.OpenRoot(directory)
 	if err != nil {
@@ -51,16 +180,11 @@ func openPackage(ctx context.Context, directory string) (*packageReader, error) 
 	}
 	r := &packageReader{root: root}
 	fail := func(err error) (*packageReader, error) { _ = root.Close(); return nil, err }
-	var account []byte
-	for _, name := range []string{"account/user.json", "Account/user.json"} {
-		account, err = r.readMetadata(ctx, name)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return fail(err)
-		}
+	accountDir, err := r.packageFolders(ctx)
+	if err != nil {
+		return fail(err)
 	}
+	account, err := r.readMetadata(ctx, path.Join(accountDir, "user.json"))
 	if err != nil {
 		return fail(fmt.Errorf("discord package account: %w", err))
 	}
@@ -77,53 +201,10 @@ func openPackage(ctx context.Context, directory string) (*packageReader, error) 
 	}
 	r.owner = user.ID
 	r.username = user.Username
-	var dir *os.File
-	for _, name := range []string{"messages", "Messages"} {
-		dir, err = root.Open(name)
-		if err == nil {
-			r.messages = name
-			break
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return fail(err)
-		}
-	}
+	r.channels, r.channelsSkipped, err = r.channelFolders(ctx, r.messages)
 	if err != nil {
 		return fail(err)
 	}
-	defer func() { _ = dir.Close() }()
-	for {
-		if err = ctx.Err(); err != nil {
-			return fail(err)
-		}
-		entries, readErr := dir.ReadDir(256)
-		for _, entry := range entries {
-			// Never follow a directory symlink, including one aimed outside the root.
-			if entry.Type()&os.ModeSymlink != 0 {
-				r.channelsSkipped++
-				continue
-			}
-			if !entry.IsDir() {
-				continue
-			}
-			name := strings.TrimPrefix(entry.Name(), "c")
-			if _, err := strconv.ParseUint(name, 10, 64); err != nil {
-				r.channelsSkipped++
-				continue
-			}
-			r.channels = append(r.channels, entry.Name())
-		}
-		if len(r.channels) > 100000 {
-			return fail(errors.New("discord package has too many channels"))
-		}
-		if errors.Is(readErr, io.EOF) {
-			break
-		}
-		if readErr != nil {
-			return fail(readErr)
-		}
-	}
-	sort.Strings(r.channels)
 	index, err := r.readMetadata(ctx, path.Join(r.messages, "index.json"))
 	if err == nil {
 		if err = json.Unmarshal(index, &r.titles); err != nil {
@@ -153,8 +234,8 @@ func (r *packageReader) readMetadata(ctx context.Context, name string) ([]byte, 
 
 func (r *packageReader) transcript(ctx context.Context, channel string, visit func(packageRecord) error) error {
 	base := path.Join(r.messages, channel)
-	for _, format := range []string{"json", "csv"} {
-		name := path.Join(base, "messages."+format)
+	for _, file := range transcriptNames {
+		name := path.Join(base, file)
 		f, err := r.root.Open(name)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -165,14 +246,14 @@ func (r *packageReader) transcript(ctx context.Context, channel string, visit fu
 		// Reset the read budget for each record. Decoder read-ahead is bounded by
 		// the same budget; no transcript is loaded into memory as a whole.
 		limited := &io.LimitedReader{R: &export.ContextReader{Context: ctx, Reader: f}, N: packageRecordLimit + 1}
-		if format == "json" {
+		if path.Ext(file) == ".json" {
 			err = readPackageJSON(limited, name, visit)
 		} else {
 			err = readPackageCSV(ctx, f, limited, name, visit)
 		}
 		return errors.Join(err, f.Close())
 	}
-	return fmt.Errorf("discord package channel %s has no messages.json or messages.csv", channel)
+	return fmt.Errorf("discord package channel %s has no %s", channel, strings.Join(transcriptNames, " or "))
 }
 
 func readPackageJSON(input *io.LimitedReader, name string, visit func(packageRecord) error) error {

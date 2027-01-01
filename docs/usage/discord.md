@@ -25,9 +25,10 @@ msgvault import-discord-package /path/to/extracted-package
 A package contains only the exporting account's **sent messages**, including
 DMs. Messages from other people are not in it.
 
-- **Directory layout.** The extracted directory must contain `account/user.json`
-  and `messages/`, or `Account` and `Messages`. ZIP files aren't supported
-  directly; extract the package first.
+- **Directory layout.** Extract the ZIP first and point msgvault at the package
+  root. You can keep translated folder names. msgvault finds the account folder
+  by `user.json` and the messages folder by `messages.json` or `messages.csv`
+  inside a channel folder such as `c123` or `123`.
 - **Daemon host.** Run the command on the daemon host; a remote client can't
   upload a package.
 - **Transcript formats.** Legacy CSV transcripts are supported. JSON
