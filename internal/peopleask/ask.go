@@ -96,6 +96,20 @@ func (q *question) isDomain() bool {
 	return len(q.terms) == 1 && strings.Contains(q.terms[0][0], ".")
 }
 
+func mentionedPlaces(text string, field store.AskField) []span {
+	var places []span
+	for v, position := range facets(field) {
+		if len(find(text, v.Value, false)) > 0 {
+			places = append(places, position)
+		}
+	}
+	return places
+}
+
+func (hit span) inside(place span) bool {
+	return place.start <= hit.start && hit.end <= place.end
+}
+
 func (q *question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool) {
 	c := candidate{tier: exactName, result: Result{Person: p.Summary}, profile: p}
 	if !includes(q.general, p, now) {
@@ -148,13 +162,22 @@ func (q *question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool
 		}
 	}
 	for _, f := range fields {
+		var places []span
+		if f.WorkedOut {
+			places = mentionedPlaces(q.name, f)
+			if len(places) == 0 {
+				continue
+			}
+		}
 		var hits []span
 		for i, forms := range q.terms {
 			for _, form := range forms {
-				ranges := find(f.Text, form, i >= q.phrases)
-				if len(ranges) > 0 {
+				for _, hit := range find(f.Text, form, i >= q.phrases) {
+					if f.WorkedOut && !slices.ContainsFunc(places, hit.inside) {
+						continue
+					}
 					found[i] = true
-					hits = append(hits, ranges...)
+					hits = append(hits, hit)
 				}
 			}
 		}

@@ -7,6 +7,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestCountry(t *testing.T) {
+	for text, want := range map[string]string{
+		"the UK": "United Kingdom", "U.S.A.": "United States", "Netherlands": "The Netherlands",
+		"us": "United States", "CA": "",
+	} {
+		assert.Equal(t, want, Country(text), text)
+	}
+}
+
 func TestLocate(t *testing.T) {
 	const toronto = "Toronto, Ontario, Canada"
 	tests := []struct {

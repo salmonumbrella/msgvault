@@ -91,6 +91,17 @@ var placeDictionary = sync.OnceValues(func() (*placeNames, error) {
 	return d, scanner.Err()
 })
 
+// Country returns the list's country name for a name or alias, or an empty
+// string for ambiguous codes.
+func Country(text string) string {
+	d, err := placeDictionary()
+	if err != nil {
+		return ""
+	}
+	name := strings.TrimPrefix(fold(text), "the ")
+	return d.countryNames[d.countries[name]]
+}
+
 type placeQualifier struct {
 	country string
 	allowed []string

@@ -13,31 +13,32 @@ import (
 	"go.kenn.io/msgvault/internal/store"
 )
 
+func createAddressPerson(t *testing.T, st *store.Store, name, text string, address *store.PersonAddressInput) int64 {
+	t.Helper()
+	ctx := t.Context()
+	p, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: name, Address: text})
+	require.NoError(t, err)
+	if address != nil {
+		address.AddressKind = store.PersonAddressPostal
+		address.Envelope.Source = store.ProvenanceUser
+		_, err = st.AddPersonAddressContext(ctx, p.ID, *address)
+		require.NoError(t, err)
+	}
+	return p.ID
+}
+
 func TestMapRoutes(t *testing.T) {
 	t.Parallel()
 	srv, st := newOrganizationTestServerWithStore(t)
-	ctx := t.Context()
-	create := func(name, text string, address *store.PersonAddressInput) int64 {
-		t.Helper()
-		p, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: name, Address: text})
-		require.NoError(t, err)
-		if address != nil {
-			address.AddressKind = store.PersonAddressPostal
-			address.Envelope.Source = store.ProvenanceUser
-			_, err = st.AddPersonAddressContext(ctx, p.ID, *address)
-			require.NoError(t, err)
-		}
-		return p.ID
-	}
-	saved := create("Saved Example", "", &store.PersonAddressInput{Locality: new("Paris"), GeoURI: new("geo:1,2;u=5")})
-	typed := create("Typed Example", "King City, ON", nil)
-	town := create("Town Example", "", &store.PersonAddressInput{Locality: new("Lisbon"), FreeText: new("Paris"), CountryCode: new("PT"), GeoURI: new("geo:1,2,garbage")})
-	freeText := create("Free Text Example", "", &store.PersonAddressInput{FreeText: new("12 Example Road, Lisbon"), CountryCode: new("PT")})
-	label := create("Label Example", "", &store.PersonAddressInput{Label: new("Home"), CountryName: new("United States")})
-	copied := create("Copied Example", "", &store.PersonAddressInput{Label: new("Home")})
-	edited := create("Edited Example", "", &store.PersonAddressInput{OriginalValue: "Lisbon, Portugal", CountryCode: new("PT")})
-	missing := create("Missing Example", "", &store.PersonAddressInput{Region: new("Ontario")})
-	unknown := create("Unknown Example", "Remote", nil)
+	saved := createAddressPerson(t, st, "Saved Example", "", &store.PersonAddressInput{Locality: new("Paris"), GeoURI: new("geo:1,2;u=5")})
+	typed := createAddressPerson(t, st, "Typed Example", "King City, ON", nil)
+	town := createAddressPerson(t, st, "Town Example", "", &store.PersonAddressInput{Locality: new("Lisbon"), FreeText: new("Paris"), CountryCode: new("PT"), GeoURI: new("geo:1,2,garbage")})
+	freeText := createAddressPerson(t, st, "Free Text Example", "", &store.PersonAddressInput{FreeText: new("12 Example Road, Lisbon"), CountryCode: new("PT")})
+	label := createAddressPerson(t, st, "Label Example", "", &store.PersonAddressInput{Label: new("Home"), CountryName: new("United States")})
+	copied := createAddressPerson(t, st, "Copied Example", "", &store.PersonAddressInput{Label: new("Home")})
+	edited := createAddressPerson(t, st, "Edited Example", "", &store.PersonAddressInput{OriginalValue: "Lisbon, Portugal", CountryCode: new("PT")})
+	missing := createAddressPerson(t, st, "Missing Example", "", &store.PersonAddressInput{Region: new("Ontario")})
+	unknown := createAddressPerson(t, st, "Unknown Example", "Remote", nil)
 	get := func(path string, body any) {
 		t.Helper()
 		response := organizationRequest(t, srv, http.MethodGet, "/api/v1/map/"+path, nil, "")
