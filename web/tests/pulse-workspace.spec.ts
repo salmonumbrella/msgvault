@@ -9,7 +9,7 @@ test('opens a person from the keyboard and returns with Back', async ({ page }) 
   await selectWorkspace(page, 'Pulse');
   const view = page.getByRole('main', { name: 'Pulse' });
   await expect(view.getByRole('heading', { name: 'Friday, January 1, 2027' })).toBeVisible();
-  await expect(view.getByText('2 overdue · 2 dates this week')).toBeVisible();
+  await expect(view.getByText('2 people to catch up with · 2 dates this week')).toBeVisible();
 
   // Keys pressed on the sidebar button stay there; a click on the page hands them to the rows.
   await view.getByRole('heading', { name: 'Up next' }).click();

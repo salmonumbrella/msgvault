@@ -45,7 +45,7 @@ describe('Pulse workspace', () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2030-06-01T12:00:00Z') });
     const { onOpenPerson } = setup();
     await screen.findByRole('heading', { name: 'Friday, January 1, 2027' });
-    expect(screen.getByText('1 overdue · 1 birthday this week')).toBeTruthy();
+    expect(screen.getByText('1 person to catch up with · 1 birthday this week')).toBeTruthy();
     expect(screen.getAllByRole('heading').slice(1).map((h) => h.textContent)).toEqual([
       'Up next', 'Birthdays and dates', 'Catch up',
     ]);
@@ -125,7 +125,7 @@ describe('Pulse workspace', () => {
     let today = firstPage.today;
     let dates: PulseResponse['dates'] = [];
     const { requests } = setup((url) => url.searchParams.has('people_cursor') ? page : Response.json({ ...firstPage, today, dates }));
-    await screen.findByText('2 overdue');
+    await screen.findByText('2 people to catch up with');
     expect(screen.queryByText('Birthdays and dates')).toBeNull();
     button('Load more').focus();
     await fireEvent.click(button('Load more'));
@@ -142,7 +142,7 @@ describe('Pulse workspace', () => {
     }));
     await screen.findByText('Cal');
     // The count stays with the first page until the next refresh.
-    expect(screen.getByText('2 overdue')).toBeTruthy();
+    expect(screen.getByText('2 people to catch up with')).toBeTruthy();
     expect(screen.getAllByRole('listitem').map((row) => row.textContent)).toMatchObject([
       expect.stringContaining('Unnamed person'), expect.stringContaining('Cal'),
     ]);
@@ -188,7 +188,7 @@ describe('Pulse workspace', () => {
     await screen.findByText('Cal');
     refreshed = true;
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(screen.getByText('1 overdue')).toBeTruthy();
+    expect(screen.getByText('1 person to catch up with')).toBeTruthy();
     expect(screen.queryByText('Unnamed person')).toBeNull();
     expect(screen.getByText('Cal')).toBeTruthy();
   });

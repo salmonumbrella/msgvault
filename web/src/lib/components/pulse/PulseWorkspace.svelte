@@ -104,7 +104,7 @@
   <div class="heading">
     <PageHeader
       title={pulse ? windowLabel(pulse.today, pulse.today) : 'Pulse'}
-      description={pulse && !welcome ? dayLine(dates, pulse.cadence_coverage, pulse.stale) : undefined}
+      description={pulse && !welcome ? dayLine(dates, pulse.cadence_coverage, pulse.stale, { overdue: 0, today: 0, loaded: true }) : undefined}
     />
   </div>
 
