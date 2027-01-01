@@ -1247,6 +1247,18 @@ type ListPersonEmploymentsQuery struct {
 	Offset *int64 `json:"offset,omitempty"`
 }
 
+type ListPersonDayEntriesQuery struct {
+	// Limit Maximum primary rows to return
+	Limit *int64 `json:"limit,omitempty" validate:"omitempty,gte=1,lte=500"`
+
+	// Offset Zero-based primary row offset
+	Offset *int64 `json:"offset,omitempty" validate:"omitempty,gte=0"`
+}
+
+func (l ListPersonDayEntriesQuery) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(l))
+}
+
 type ListPersonFactClaimsQuery struct {
 	// Target Exact target as kind:key:sha256:<64 lowercase hex characters>
 	Target *string `json:"target,omitempty"`

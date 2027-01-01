@@ -234,5 +234,10 @@ func RewriteGeneratedValidators(source []byte) ([]byte, error) {
 		return nil, errors.New("generated MailSyncUpdate.SkipFolders shape changed")
 	}
 	result = mailSyncFolders.ReplaceAll(result, []byte("${1}omitzero${2}"))
+	noteTargets := regexp.MustCompile("(?m)(^type UpdateDailyNoteEntryRequest struct \\{\\n(?:\\t[^\\n]*\\n)*?\\tPersonIds\\s+\\[\\]int64\\s+`json:\"person_ids,)(?:omitempty|omitzero)(\"`)")
+	if !noteTargets.Match(result) {
+		return nil, errors.New("generated UpdateDailyNoteEntryRequest.PersonIds shape changed")
+	}
+	result = noteTargets.ReplaceAll(result, []byte("${1}omitzero${2}"))
 	return result, nil
 }

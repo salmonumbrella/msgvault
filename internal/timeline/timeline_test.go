@@ -240,10 +240,10 @@ func TestTimelinePartialUnicodePersonName(t *testing.T) {
 }
 
 func TestTimelineAnchorDailyNotes(t *testing.T) {
-	f, src, _, msg1, msg2, _ := seedTimelineArchive(t)
+	f, src, personID, msg1, msg2, _ := seedTimelineArchive(t)
 	for _, date := range []string{"2026-10-20", "2026-10-21"} {
 		_, err := f.Store.CreateDailyNoteEntryContext(t.Context(), store.DailyNoteEntryInput{
-			LocalDate: date, Body: "Note for " + date, Author: "owner",
+			LocalDate: date, Body: fmt.Sprintf("Note for @[Rowan Vale](person:%d) on %s", personID, date), Author: "owner",
 		})
 		require.NoError(t, err)
 	}
@@ -265,7 +265,7 @@ func TestTimelineAnchorDailyNotes(t *testing.T) {
 	}
 	assert.NotEmpty(t, mailIDs)
 	assert.Subset(t, []int64{msg1, msg2}, mailIDs)
-	assert.Equal(t, []string{"Note for 2026-10-21", "Met Alice about Q4 targets"}, bodies)
+	assert.Equal(t, []string{"Note for @Rowan Vale on 2026-10-21", "Met Alice about Q4 targets"}, bodies)
 }
 
 func TestTimelineAnchorSkippedDate(t *testing.T) {

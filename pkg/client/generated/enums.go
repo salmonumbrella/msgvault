@@ -748,6 +748,44 @@ func (c CreateCommunicationServiceRequestScopePolicy) Validate() error {
 	}
 }
 
+type CreateDailyNoteEntryRequestKind string
+
+const (
+	Call                                   CreateDailyNoteEntryRequestKind = "call"
+	CreateDailyNoteEntryRequestKindMeeting CreateDailyNoteEntryRequestKind = "meeting"
+	Email                                  CreateDailyNoteEntryRequestKind = "email"
+	Note                                   CreateDailyNoteEntryRequestKind = "note"
+)
+
+// Validate checks if the CreateDailyNoteEntryRequestKind value is valid
+func (c CreateDailyNoteEntryRequestKind) Validate() error {
+	switch c {
+	case Call, CreateDailyNoteEntryRequestKindMeeting, Email, Note:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid CreateDailyNoteEntryRequestKind value, got: %v", c))
+	}
+}
+
+type DailyNoteEntryKind string
+
+const (
+	DailyNoteEntryKindCall    DailyNoteEntryKind = "call"
+	DailyNoteEntryKindEmail   DailyNoteEntryKind = "email"
+	DailyNoteEntryKindMeeting DailyNoteEntryKind = "meeting"
+	DailyNoteEntryKindNote    DailyNoteEntryKind = "note"
+)
+
+// Validate checks if the DailyNoteEntryKind value is valid
+func (d DailyNoteEntryKind) Validate() error {
+	switch d {
+	case DailyNoteEntryKindCall, DailyNoteEntryKindEmail, DailyNoteEntryKindMeeting, DailyNoteEntryKindNote:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid DailyNoteEntryKind value, got: %v", d))
+	}
+}
+
 type DecidePersonMergeCandidateRequestDecision string
 
 const (
@@ -1486,14 +1524,14 @@ func (l LoopDecisionResponseState) Validate() error {
 type LoopItemChannel string
 
 const (
-	Chat  LoopItemChannel = "chat"
-	Email LoopItemChannel = "email"
+	Chat                 LoopItemChannel = "chat"
+	LoopItemChannelEmail LoopItemChannel = "email"
 )
 
 // Validate checks if the LoopItemChannel value is valid
 func (l LoopItemChannel) Validate() error {
 	switch l {
-	case Chat, Email:
+	case Chat, LoopItemChannelEmail:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid LoopItemChannel value, got: %v", l))
@@ -3169,6 +3207,25 @@ func (r RelationshipsHTTPRequestCadence) Validate() error {
 	}
 }
 
+type ReminderSourceEntryKind string
+
+const (
+	ReminderSourceEntryKindCall    ReminderSourceEntryKind = "call"
+	ReminderSourceEntryKindEmail   ReminderSourceEntryKind = "email"
+	ReminderSourceEntryKindMeeting ReminderSourceEntryKind = "meeting"
+	ReminderSourceEntryKindNote    ReminderSourceEntryKind = "note"
+)
+
+// Validate checks if the ReminderSourceEntryKind value is valid
+func (r ReminderSourceEntryKind) Validate() error {
+	switch r {
+	case ReminderSourceEntryKindCall, ReminderSourceEntryKindEmail, ReminderSourceEntryKindMeeting, ReminderSourceEntryKindNote:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ReminderSourceEntryKind value, got: %v", r))
+	}
+}
+
 type RemoveResultCacheState string
 
 const (
@@ -3682,6 +3739,25 @@ func (t TelemetryEventResponseStatus) Validate() error {
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid TelemetryEventResponseStatus value, got: %v", t))
+	}
+}
+
+type UpdateDailyNoteEntryRequestKind string
+
+const (
+	UpdateDailyNoteEntryRequestKindCall    UpdateDailyNoteEntryRequestKind = "call"
+	UpdateDailyNoteEntryRequestKindEmail   UpdateDailyNoteEntryRequestKind = "email"
+	UpdateDailyNoteEntryRequestKindMeeting UpdateDailyNoteEntryRequestKind = "meeting"
+	UpdateDailyNoteEntryRequestKindNote    UpdateDailyNoteEntryRequestKind = "note"
+)
+
+// Validate checks if the UpdateDailyNoteEntryRequestKind value is valid
+func (u UpdateDailyNoteEntryRequestKind) Validate() error {
+	switch u {
+	case UpdateDailyNoteEntryRequestKindCall, UpdateDailyNoteEntryRequestKindEmail, UpdateDailyNoteEntryRequestKindMeeting, UpdateDailyNoteEntryRequestKindNote:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid UpdateDailyNoteEntryRequestKind value, got: %v", u))
 	}
 }
 

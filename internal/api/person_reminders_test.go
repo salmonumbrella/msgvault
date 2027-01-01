@@ -93,4 +93,57 @@ func TestPersonReminderRoutes(t *testing.T) {
 	var r store.PersonReminder
 	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &r))
 	assert.Equal(t, "2026-10-15", r.DueDate)
+
+	preview = activityRequest(t, f.server, http.MethodPost, path+"?dry_run=true",
+		[]byte(`{"text":"Call Tuesday","today":"2026-10-12"}`), true)
+	require.Equal(t, http.StatusOK, preview.Code, preview.Body.String())
+	var local store.PersonReminder
+	require.NoError(t, json.Unmarshal(preview.Body.Bytes(), &local))
+	assert.Equal(t, "2026-10-13", local.DueDate)
+	for _, body := range []string{
+		`{"text":"Call Tuesday","today":"2026-02-30"}`,
+		`{"text":"Call Tuesday","today":null}`,
+		`{"title":"Call","due_date":"2026-10-13","today":"2026-10-12"}`,
+	} {
+		resp := activityRequest(t, f.server, http.MethodPost, path, []byte(body), true)
+		assert.Equal(t, http.StatusBadRequest, resp.Code, body)
+		assert.Contains(t, resp.Body.String(), "invalid_reminder")
+	}
+}
+
+func TestPersonReminderSourceEntry(t *testing.T) {
+	f := newActivityRouteFixture(t)
+	f.server.cfg.HomeDir = t.TempDir()
+	path := fmt.Sprintf("/api/v1/people/%d/reminders", f.personID)
+	const note = `"source_entry":{"date":"2026-10-13","kind":"call","body":"Discussed plans"}`
+	const request = `{"text":"Send tomorrow","today":"2026-10-13",` + note + `}`
+	for _, tc := range []struct {
+		query, body string
+		status      int
+		code        string
+	}{
+		{"", `{"text":"Send tomorrow","source_entry":null}`, 400, "invalid_reminder"},
+		{"", `{"text":"Send tomorrow","source_entry_id":1,` + note + `}`, 400, "invalid_reminder"},
+		{"?dry_run=true", request, 400, "invalid_reminder"},
+		{"", `{"text":"Send",` + note + `}`, 422, "reminder_date_missing"},
+		{"", `{"text":"Send tomorrow","source_entry":{"date":"2026-10-13","body":"@[Ghost](person:999999)"}}`, 404, "not_found"},
+	} {
+		resp := activityRequest(t, f.server, http.MethodPost, path+tc.query, []byte(tc.body), true)
+		assert.Equal(t, tc.status, resp.Code, resp.Body.String())
+		assert.Contains(t, resp.Body.String(), tc.code)
+	}
+	notes, err := f.store.ListDailyNoteEntriesContext(t.Context(), "2026-10-13", 10, 0)
+	require.NoError(t, err)
+	assert.Empty(t, notes)
+	resp := activityRequest(t, f.server, http.MethodPost, path, []byte(request), true)
+	require.Equal(t, http.StatusCreated, resp.Code, resp.Body.String())
+	var r store.PersonReminder
+	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &r))
+	assert.Equal(t, "2026-10-14", r.DueDate)
+	notes, err = f.store.ListDailyNoteEntriesContext(t.Context(), "2026-10-13", 10, 0)
+	require.NoError(t, err)
+	require.Len(t, notes, 1)
+	assert.Equal(t, &notes[0].ID, r.SourceEntryID)
+	assert.Equal(t, "call", notes[0].Kind)
+	assert.Equal(t, "Discussed plans", notes[0].Body)
 }
