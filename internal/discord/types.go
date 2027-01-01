@@ -144,6 +144,7 @@ type MessageQuery struct {
 }
 
 type Message struct {
+	Call              *Call             `json:"call,omitzero"`
 	ID                string            `json:"id"`
 	ChannelID         string            `json:"channel_id"`
 	GuildID           string            `json:"guild_id"`
@@ -200,6 +201,11 @@ func (m *Message) UnmarshalJSON(data []byte) error {
 	}
 	m.Raw = append(jsontext.Value(nil), data...)
 	return nil
+}
+
+type Call struct {
+	Participants   []string   `json:"participants"`
+	EndedTimestamp *time.Time `json:"ended_timestamp"`
 }
 
 type ChannelMention struct {

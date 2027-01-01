@@ -203,6 +203,7 @@ var KnownMessageTypes = []string{
 	MessageTypeIMessage,
 	"teams",
 	"discord",
+	"discord_call",
 	"fbmessenger",
 	"facebook_comments", "instagram_comments", "instagram_mentions", "facebook_messages", "instagram_messages",
 	"synctech_sms_call",

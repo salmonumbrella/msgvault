@@ -7,10 +7,36 @@ description: Import personal Discord data packages or archive guild channels thr
 Archive your Discord guild history into the same local database as your email
 and other chat sources. Each guild is stored as its own `discord` source, and
 each text channel, announcement channel, thread, or forum post becomes a
-separate conversation. All Discord messages use `message_type = discord`.
+separate conversation. Guild messages use `message_type = discord`.
 
 Discord sync is read-only. It never sends or edits messages, reacts, changes
 membership, or moderates a guild.
+
+## Import calls
+
+Save a DM or group DM as JSON with DiscordChatExporter. Give msgvault
+the whole file so it can read the chat ID. Replace `111` with your own
+Discord user ID, even if someone else started the call.
+
+```bash
+msgvault import discord-calls --me 111 chat.json
+msgvault search "call" --message-type discord_call
+```
+
+You can also supply a native Discord message object or an array of messages.
+The importer reads only calls (`"Call"` in exports, type `3` in native JSON).
+It keeps each original call message under the same account and conversation
+as your Discord data package. The package alone lacks call details.
+
+Each entry shows who started the call and the end time if supplied. Only
+native `call.participants` identifies who joined. Mentions can supply names
+for those IDs. An end time doesn't tell you whether anyone answered or how
+long they talked.
+
+Re-importing a message updates its entry. If you import both formats, the
+native message wins in either order. Calls someone else started list you
+as a recipient. If a one-to-one export includes a message from the other
+person, msgvault still lists them as the recipient of calls you started.
 
 ## Import a personal data package
 
