@@ -763,6 +763,11 @@ works it out from the town, using the list built into msgvault:
   in its **Locality** field.
 - "Who do I know in the UK?" finds people saved under "United Kingdom" too.
 
+Put a region or country that Ask works out at the end of your question, as in
+"Who loves golf in Portugal?" In "Who in Portugal loves golf?", Ask may search
+for "Portugal" as an ordinary word and list people elsewhere. You can also use
+`place:Portugal`.
+
 When the match comes from a place Ask worked out, the answer labels it "Place"
 and shows the full name, such as "Lisbon, Lisbon, **Portugal**" (town, region,
 country). Check it to spot a wrong guess.
