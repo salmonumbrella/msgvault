@@ -53,6 +53,8 @@ type server struct {
 	listing string
 	// failRead fails every read of the calendar's events.
 	failRead bool
+	// A nonzero status makes multiget miss the encoded event and GET return this status.
+	getStatus int
 }
 
 func newServer(t *testing.T) (*server, *carddav.Client) {
@@ -129,10 +131,21 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) {
 		var responses strings.Builder
 		for name, raw := range s.resources {
 			if strings.Contains(string(body), "/home/cal/"+name) {
+				if s.getStatus != 0 && name == encodedEvent {
+					responses.WriteString(`<D:response><D:href>/home/cal/` + name + `</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>`)
+					continue
+				}
 				responses.WriteString(testutil.DAVPropResponse("/home/cal/"+name, `<D:getetag>"`+etag(raw)+`"</D:getetag><C:calendar-data><![CDATA[`+raw+`]]></C:calendar-data>`))
 			}
 		}
 		write(responses.String())
+	case r.Method == http.MethodGet && r.URL.EscapedPath() == "/home/cal/"+encodedEvent && s.getStatus != 0:
+		raw := s.resources[encodedEvent]
+		w.Header().Set("ETag", `"`+etag(raw)+`"`)
+		w.WriteHeader(s.getStatus)
+		if s.getStatus == http.StatusOK {
+			_, _ = io.WriteString(w, raw)
+		}
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
@@ -244,6 +257,58 @@ func TestSyncMarksDeletedEventsAndRestoresReturnedOnes(t *testing.T) {
 	f.server.set("review.ics", fmt.Sprintf(review, "Review"))
 	f.sync()
 	assertions.Contains(f.occurrences(), "01-06 15:00 Review")
+}
+
+const encodedEvent = "review%40example.org.ics"
+
+func TestSyncConfirmsMissingMultigetEvent(t *testing.T) {
+	f := newFixture(t)
+	f.edit(func(s *server) {
+		s.resources = map[string]string{
+			encodedEvent:  s.resources["review.ics"],
+			"standup.ics": standupMaster(""),
+		}
+		s.getStatus = http.StatusOK
+	})
+	for range 2 {
+		sum := f.sync()
+		assert.Equal(t, 2, sum.Events)
+		assert.Zero(t, sum.Skipped)
+		assert.Zero(t, sum.Removed)
+		assert.Contains(t, f.occurrences(), "01-06 15:00 Review")
+	}
+}
+
+func TestSyncChecksMultigetMissBeforeDeletion(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusNotFound, http.StatusGone, http.StatusForbidden, http.StatusNoContent} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			f := newFixture(t)
+			f.sync()
+			f.edit(func(s *server) {
+				s.resources[encodedEvent] = s.resources["review.ics"]
+				delete(s.resources, "review.ics")
+				s.getStatus = status
+				if status == http.StatusForbidden || status == http.StatusNoContent {
+					delete(s.resources, "standup.ics")
+				}
+			})
+			sum := f.sync()
+			switch status {
+			case http.StatusNotFound, http.StatusGone:
+				assert.Zero(t, sum.Skipped)
+				assert.Equal(t, int64(1), sum.Removed)
+				assert.Contains(t, f.occurrences(), "01-06 15:00 Review (deleted)")
+			case http.StatusOK:
+				assert.Zero(t, sum.Skipped)
+				assert.Zero(t, sum.Removed)
+				assert.Contains(t, f.occurrences(), "01-06 15:00 Review")
+			default:
+				assert.Equal(t, 1, sum.Skipped)
+				assert.Zero(t, sum.Removed)
+				assert.Contains(t, f.occurrences(), "01-05 14:00 Standup")
+			}
+		})
+	}
 }
 
 func TestSyncKeepsEventsWhileAResourceIsUnreadable(t *testing.T) {

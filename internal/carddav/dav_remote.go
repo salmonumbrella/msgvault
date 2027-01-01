@@ -265,7 +265,24 @@ func (r *davRemote) fetchMembers(
 			return nil, nil, err
 		}
 		resources = append(resources, cards...)
-		missing = append(missing, absent...)
+		if !r.calendar {
+			missing = append(missing, absent...)
+			continue
+		}
+		// Some CalDAV servers return 404 for escaped hrefs only in
+		// multiget. Confirm each miss with GET before reconciling deletions.
+		for _, href := range absent {
+			members, gone, err := r.fetchMembersIndividually(ctx, collection, []string{href}, budget)
+			if err != nil {
+				if ctx.Err() != nil || errors.Is(err, ErrOperationLimit) {
+					return nil, nil, err
+				}
+				resources = append(resources, Member{Href: href, Err: err})
+				continue
+			}
+			resources = append(resources, members...)
+			missing = append(missing, gone...)
+		}
 	}
 	return resources, missing, nil
 }
@@ -444,6 +461,10 @@ func (r *davRemote) fetchMembersIndividually(
 		}
 		if err != nil {
 			return nil, nil, err
+		}
+		if r.calendar && response.StatusCode != http.StatusOK {
+			resources = append(resources, Member{Href: href, Err: &StatusError{StatusCode: response.StatusCode}})
+			continue
 		}
 		effective := response.EffectiveURL
 		if effective == nil {
