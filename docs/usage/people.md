@@ -570,6 +570,7 @@ Use the owner-only HTTP API. For example, to archive person 12, send
 `{"archived":true}` to `PUT /api/v1/people/12/archive`. To find people you
 archived, use `GET /api/v1/people/directory?archived=only`. To bring person 12
 back, send `{"archived":false}` to the same path as before.
+After archiving someone or bringing them back, reload the list from the first page.
 
 Archiving happens only in msgvault. It leaves the published contact card
 alone, publishes nothing, and starts no paid lookup. Your address book

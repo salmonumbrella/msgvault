@@ -392,6 +392,8 @@ func TestSubsetPersonMergePacketWithAbsorbedTrackingIsComplete(t *testing.T) {
 	require.NoError(err)
 	require.NoError(source.Close())
 
+	checkDefaultSubsetArchive(t, sourcePath, archived, merged.Merge.ID)
+
 	destinationDir := filepath.Join(t.TempDir(), "subset")
 	_, err = store.CopySubsetWithOptions(t.Context(), sourcePath, destinationDir, 4, subsetcopy.Options{
 		IncludeIdentity: true, IncludeProfiles: true,
@@ -426,6 +428,30 @@ func TestSubsetPersonMergePacketWithAbsorbedTrackingIsComplete(t *testing.T) {
 	require.Len(restored, 1)
 	require.Equal(group.ID, restored[0].ID)
 	require.Equal(1, restored[0].MemberCount)
+}
+
+func checkDefaultSubsetArchive(t *testing.T, sourcePath string, archived *store.PersonArchive, mergeID int64) {
+	t.Helper()
+	require := require.New(t)
+	ctx := t.Context()
+	dir := filepath.Join(t.TempDir(), "subset")
+	_, err := store.CopySubset(ctx, sourcePath, dir, 4, false)
+	require.NoError(err)
+	dst, err := store.Open(filepath.Join(dir, "msgvault.db"))
+	require.NoError(err)
+	t.Cleanup(func() { require.NoError(dst.Close()) })
+
+	require.NoError(dst.RefreshDirectoryProjectionContext(ctx))
+	page, err := dst.DirectoryPeoplePageContext(ctx, store.DirectoryPeopleQuery{})
+	require.NoError(err)
+	assert.Empty(t, page.People)
+	_, err = dst.GetPersonMergeContext(ctx, mergeID)
+	require.ErrorIs(err, store.ErrPersonMergeNotFound)
+	page, err = dst.DirectoryPeoplePageContext(ctx, store.DirectoryPeopleQuery{Archived: "only"})
+	require.NoError(err)
+	require.Len(page.People, 1)
+	assert.Equal(t, archived.PersonID, page.People[0].ID)
+	assert.Equal(t, archived.ArchivedAt, page.People[0].ArchivedAt)
 }
 
 func TestSubsetPersonMergePacketWithAbsorbedSplitResultIsOmitted(t *testing.T) {
