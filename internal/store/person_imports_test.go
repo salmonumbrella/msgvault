@@ -22,6 +22,7 @@ func importNames(n int) PersonImportInput {
 func TestPersonImportInterrupted(t *testing.T) {
 	st := openTransactionTestStore(t)
 	in := importNames(101)
+	in.Receipt = "first-preview"
 	in.Unread = []vcard.UnreadDetail{{Property: "PHOTO", Reason: vcard.UnreadUnsupported}}
 	in.Entries[0].Details = append(in.Entries[0].Details, vcard.CardDetail{Kind: vcard.DetailNote, Value: "First note"})
 	ctx, cancel := context.WithCancel(t.Context())
@@ -38,8 +39,12 @@ func TestPersonImportInterrupted(t *testing.T) {
 	assert.Equal(t, 100, list[0].Counts.Created)
 	report, err := st.ImportPeopleContext(t.Context(), in, false)
 	require.NoError(t, err)
+	require.Equal(t, "complete", report.Status)
 	assert.Equal(t, PersonImportCounts{Matched: 100, Created: 1}, report.Counts)
 	assert.Equal(t, []PersonImportLeftOut{{"PHOTO", "unsupported", 1}}, report.LeftOut)
+	replay, err := st.ImportPeopleContext(t.Context(), in, false)
+	require.NoError(t, err)
+	assert.Equal(t, report, replay)
 }
 
 func TestPersonImportSharedPhoneIsAtomic(t *testing.T) {

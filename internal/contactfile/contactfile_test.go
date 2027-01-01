@@ -43,11 +43,74 @@ END:VCARD
 	require.Len(t, first.Details, 2)
 	assert.Equal(t, "renee@example.com", first.Details[1].Value)
 	assert.Equal(t, []string{"work"}, first.Details[1].Types)
-	assert.Equal(t, []vcard.UnreadDetail{{Property: "UID", Reason: vcard.UnreadUnsupported}}, r.Unread)
+	assert.Empty(t, r.Unread)
+	t.Run("Apple details", func(t *testing.T) {
+		got, err := contactfile.Parse(t.Context(), "vcard", strings.NewReader(`BEGIN:VCARD
+VERSION:3.0
+FN:Ada
+PRODID:Example
+UID:example
+REV:20260101T120000Z
+X-ABUID:example
+SOURCE:https://example.com
+CLIENTPIDMAP:1;urn:example
+KIND:individual
+SORT-STRING:Example
+X-ABSHOWAS:COMPANY
+X-ADDRESSBOOKSERVER-KIND:individual
+X-IMAGE-HASH:example
+X-SHARED-PHOTO-DISPLAY-PREF:ALWAYSASK
+X-PHONETIC-FIRST-NAME:Ay-da
+X-PHONETIC-MIDDLE-NAME:Bee
+X-PHONETIC-LAST-NAME:Example
+item1.X-ABADR:us
+item2.X-ABLabel:Graduation
+item2.X-ABDATE:2001-02-03
+item3.X-ABLabel:Unused
+BDAY:20000101
+ANNIVERSARY:20200101
+NICKNAME:A
+URL:https://example.com
+IMPP:xmpp:ada@example.com
+X-SOCIALPROFILE:https://example.com/ada
+PHOTO:https://example.com/photo
+CATEGORIES:Friends,Team
+X-ABRELATEDNAMES:Ben
+TITLE:Engineer
+ROLE:Developer
+ORG:Example;Engineering
+X-UNKNOWN:example
+END:VCARD
+`))
+		require.NoError(t, err)
+		var kinds []string
+		for _, d := range got.Unread {
+			kinds = append(kinds, d.Property)
+		}
+		assert.ElementsMatch(t, []string{"date", "birthday", "anniversary", "nickname", "website", "chat address", "social profile", "photo", "category", "category", "related person", "role", "department", "name", "name", "name", "other"}, kinds)
+	})
 	assert.Equal(t, "unreadable", r.Entries[1].Skip)
 	assert.Equal(t, "Ada Example", r.Entries[2].Name())
 	assert.Equal(t, "group_card", r.Entries[3].Skip)
 	assert.Equal(t, "no_name", r.Entries[4].Skip)
+	t.Run("unreadable values", func(t *testing.T) {
+		got, err := contactfile.Parse(t.Context(), "vcard", strings.NewReader(`BEGIN:VCARD
+VERSION:3.0
+FN:Ada
+EMAIL;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=FF
+TEL;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=FF
+ADR;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=FF
+NOTE;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=FF
+END:VCARD
+`))
+		require.NoError(t, err)
+		assert.Equal(t, []vcard.UnreadDetail{
+			{Property: "email", Reason: vcard.UnreadValue},
+			{Property: "phone", Reason: vcard.UnreadValue},
+			{Property: "address", Reason: vcard.UnreadValue},
+			{Property: "note", Reason: vcard.UnreadValue},
+		}, got.Unread)
+	})
 	t.Run("missing middle BEGIN", func(t *testing.T) {
 		got, err := contactfile.Parse(t.Context(), "vcard", strings.NewReader(`BEGIN:VCARD
 VERSION:3.0
@@ -70,7 +133,7 @@ END:VCARD
 }
 
 func TestParseGoogleCSV(t *testing.T) {
-	r, err := contactfile.Parse(t.Context(), "google_csv", strings.NewReader("Name,Nickname\nRen\xe9e,Rae\n,Dee\n"))
+	r, err := contactfile.Parse(t.Context(), "google_csv", strings.NewReader("Name,Nickname,Group Membership\nRen\xe9e,Rae\n,Dee\n"))
 	require.NoError(t, err)
 	require.Len(t, r.Entries, 2)
 	assert.Equal(t, "Renée", r.Entries[0].Name())
@@ -81,6 +144,40 @@ func TestParseGoogleCSV(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, vcard.ContentHash([]byte(data)), r.ContentSHA256)
 	assert.Equal(t, []vcard.CardDetail{{Kind: vcard.DetailPhone, Value: "+12025550100", Label: "Boat", Pref: new(1)}}, r.Entries[0].Details[1:])
+	t.Run("numbered details", func(t *testing.T) {
+		got, err := contactfile.Parse(t.Context(), "google_csv", strings.NewReader(`Name,Website 1 - Type,Website 1 - Value,Website 2 - Value,Relation 1 - Label,Relation 1 - Value,Date 1 - Type,Date 1 - Value,Custom Field 1 - Label,Custom Field 1 - Value,Organization Title
+Ada,Work,https://example.com,https://example.org,Friend,Ben,Graduation,2001-02-03,Favorite,Blue,Engineer
+`))
+		require.NoError(t, err)
+		var kinds []string
+		for _, d := range got.Unread {
+			kinds = append(kinds, d.Property)
+		}
+		assert.ElementsMatch(t, []string{"website", "website", "related person", "date", "custom field", "job title"}, kinds)
+	})
+	t.Run("old organization and chat columns", func(t *testing.T) {
+		got, err := contactfile.Parse(t.Context(), "google_csv", strings.NewReader(`Name,IM 1 - Type,IM 1 - Service,IM 1 - Value,Organization 1 - Type,Organization 1 - Name,Organization 1 - Title,Organization 1 - Department,Organization 1 - Location,Organization 1 - Symbol,Organization 2 - Name
+Ada,Home,Google Talk,ada@example.com,Work,Example Co,Engineer,Research,West,EX,Second Co
+`))
+		require.NoError(t, err)
+		assert.Equal(t, &vcard.Job{Organization: "Example Co", Title: "Engineer"}, got.Entries[0].Details[0].Job)
+		var kinds []string
+		for _, d := range got.Unread {
+			kinds = append(kinds, d.Property)
+		}
+		assert.ElementsMatch(t, []string{"chat address", "department", "location", "job"}, kinds)
+	})
+	t.Run("personal details", func(t *testing.T) {
+		got, err := contactfile.Parse(t.Context(), "google_csv", strings.NewReader(`Name,Labels,Gender,Language,Location,Name Prefix,Name Suffix,Phonetic First Name,Phonetic Middle Name,Phonetic Last Name,Yomi Name,Given Name Yomi,Additional Name Yomi,Family Name Yomi
+Ada,,Female,en,West,Dr,Jr,Ay-da,Bee,Example,Ada Example,Ay-da,Bee,Example
+`))
+		require.NoError(t, err)
+		var kinds []string
+		for _, d := range got.Unread {
+			kinds = append(kinds, d.Property)
+		}
+		assert.ElementsMatch(t, []string{"gender", "language", "location", "name", "name", "name", "name", "name", "name", "name", "name", "name"}, kinds)
+	})
 	t.Run("empty duplicate email column", func(t *testing.T) {
 		got, err := contactfile.Parse(t.Context(), "google_csv", strings.NewReader("Name,Email 1 - Value,Email 1 - Value\nAda,ada@example.com,\n"))
 		require.NoError(t, err)
@@ -107,6 +204,10 @@ func TestParseGoogleCSV(t *testing.T) {
 }
 
 func TestParseLinkedIn(t *testing.T) {
+	t.Run("check header before rows", func(t *testing.T) {
+		_, err := contactfile.Parse(t.Context(), "linkedin_csv", strings.NewReader("First Name,Last Name,Labels\n\"broken"))
+		require.ErrorContains(t, err, "Email Address")
+	})
 	r, err := contactfile.Parse(t.Context(), "linkedin_csv", strings.NewReader("Notes:\nExample preamble.\n\nFirst Name,Last Name,URL,Email Address,Company,Position\nDan,Example,https://www.linkedin.com/in/dan-example/,dan@example.com,Example Co,Engineer\n"))
 	require.NoError(t, err)
 	require.Len(t, r.Entries, 1)
@@ -137,9 +238,9 @@ func TestParseLimits(t *testing.T) {
 		input string
 		want  error
 	}{
-		{"Name\n", contactfile.ErrNoEntries},
+		{"Name,Labels\n", contactfile.ErrNoEntries},
 		{strings.Repeat("a", contactfile.MaxImportBytes+1), contactfile.ErrTooLarge},
-		{"Name\n" + strings.Repeat("Ada\n", contactfile.MaxImportEntries+1), contactfile.ErrTooManyEntries},
+		{"Name,Labels\n" + strings.Repeat("Ada\n", contactfile.MaxImportEntries+1), contactfile.ErrTooManyEntries},
 	} {
 		_, err := contactfile.Parse(t.Context(), "google_csv", strings.NewReader(tc.input))
 		require.ErrorIs(t, err, tc.want)

@@ -6,17 +6,20 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/api/directory"
 	"go.kenn.io/msgvault/internal/contactfile"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/sqltrace"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
+	"go.kenn.io/msgvault/internal/vcard"
 )
 
 func TestPersonImportDamagedCard(t *testing.T) {
@@ -40,7 +43,7 @@ END:VCARD
 `, false)
 	assert.Equal(t, store.PersonImportCounts{Created: 2, Skipped: 1}, got.Counts)
 	assert.ElementsMatch(t, []store.PersonImportLeftOut{
-		{Kind: "NICKNAME", Reason: "unsupported", Count: 1},
+		{Kind: "nickname", Reason: "unsupported", Count: 1},
 		{Kind: "phone", Reason: "value", Count: 1},
 	}, got.LeftOut)
 	report, err := json.Marshal(got)
@@ -62,6 +65,15 @@ END:VCARD
 			assert.Equal(t, "+12025550101", points[1].OriginalValue)
 		}
 	}
+}
+
+func personNamed(t *testing.T, st *store.Store, name string) store.Person {
+	t.Helper()
+	people, err := st.ListPersonsContext(t.Context())
+	require.NoError(t, err)
+	i := slices.IndexFunc(people, func(p store.Person) bool { return *p.DisplayName == name })
+	require.NotEqual(t, -1, i)
+	return people[i]
 }
 
 func importFile(t *testing.T, st *store.Store, format, data string, preview bool) *store.PersonImport {
@@ -120,6 +132,30 @@ END:VCARD
 			}, got.LeftOut)
 		}
 	})
+	t.Run("unknown detail kind", func(t *testing.T) {
+		in := store.PersonImportInput{Format: "vcard", FileName: "contacts.vcf", ContentSHA256: vcard.ContentHash([]byte("synthetic birthday")),
+			Entries: []store.PersonImportEntryInput{{Ordinal: 1, Details: []vcard.CardDetail{
+				{Kind: vcard.DetailFullName, Value: "Cleo"},
+				{Kind: vcard.DetailEmail, Value: "cleo@example.com"},
+				{Kind: "birthday", Value: "2000-01-01"},
+			}}}}
+		want := []store.PersonImportLeftOut{{Kind: "birthday", Reason: vcard.UnreadUnsupported, Count: 1}}
+		var saved *store.PersonImport
+		for _, preview := range []bool{true, false} {
+			saved, err = st.ImportPeopleContext(t.Context(), in, preview)
+			require.NoError(t, err)
+			assert.Equal(t, 1, saved.Counts.Created)
+			assert.Equal(t, want, saved.LeftOut)
+		}
+		before := personNamed(t, st, "Cleo")
+		again, err := st.ImportPeopleContext(t.Context(), in, false)
+		require.NoError(t, err)
+		assert.Equal(t, 1, again.Counts.Matched)
+		assert.Equal(t, want, again.LeftOut)
+		after := personNamed(t, st, "Cleo")
+		assert.Equal(t, before.Revision, after.Revision)
+		assert.Equal(t, directory.PersonETag(before), directory.PersonETag(after))
+	})
 	t.Run("metadata on saved email", func(t *testing.T) {
 		const card = `BEGIN:VCARD
 VERSION:4.0
@@ -177,7 +213,7 @@ END:VCARD
 			if existing {
 				assert.ElementsMatch(t, []int64{sender, phone}, p.ParticipantIDs)
 				assert.Equal(t, 1, r.Counts.Matched)
-				assert.Equal(t, []store.PersonImportLeftOut{{Kind: "full_name", Reason: "kept", Count: 1}}, r.LeftOut)
+				assert.Equal(t, []store.PersonImportLeftOut{{Kind: "name", Reason: "kept", Count: 1}}, r.LeftOut)
 				assert.Empty(t, r.Entries)
 				assert.Equal(t, id, p.ID)
 				assert.Equal(t, "Existing Example", *p.DisplayName)
@@ -305,7 +341,7 @@ func TestPersonImportLinkedInAndLaterChat(t *testing.T) {
 	const url = "https://www.linkedin.com/in/ada-example"
 	pid, err := st.EnsureParticipantByIdentifierContext(ctx, "linkedin", url, "Ada")
 	require.NoError(t, err)
-	r := importFile(t, st, "linkedin_csv", "First Name,Last Name,URL\nAda,Example,"+url+"\nBen,Example,https://www.linkedin.com/in/ben-example\n", false)
+	r := importFile(t, st, "linkedin_csv", "First Name,Last Name,URL,Email Address\nAda,Example,"+url+"\nBen,Example,https://www.linkedin.com/in/ben-example\n", false)
 	assert.Equal(t, 2, r.Counts.Created)
 	people, err := st.ListPersonsContext(ctx)
 	require.NoError(t, err)
@@ -335,7 +371,12 @@ func TestPersonImportReplayAfterMerge(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	ctx := t.Context()
 	const data = "BEGIN:VCARD\nVERSION:3.0\nFN:Right\nEND:VCARD\n"
-	assert.Equal(t, 1, importFile(t, st, "vcard", data, false).Counts.Created)
+	in, err := contactfile.Parse(ctx, "vcard", strings.NewReader(data))
+	require.NoError(t, err)
+	in.Receipt = "before-merge"
+	first, err := st.ImportPeopleContext(ctx, in, false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, first.Counts.Created)
 	people, err := st.ListPersonsContext(ctx)
 	require.NoError(t, err)
 	require.Len(t, people, 1)
@@ -346,7 +387,10 @@ func TestPersonImportReplayAfterMerge(t *testing.T) {
 	detail, err := st.GetPersonMergeContext(ctx, merged.Merge.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "user", detail.Merge.Actor)
-	// Replaying the same bytes follows the retired UID.
+	replay, err := st.ImportPeopleContext(ctx, in, false)
+	require.NoError(t, err)
+	assert.Equal(t, first, replay)
+	// A new preview of the same bytes follows the retired UID.
 	assert.Equal(t, 1, importFile(t, st, "vcard", data, false).Counts.Matched)
 }
 
@@ -443,7 +487,9 @@ func TestPersonImportUnsavedSenders(t *testing.T) {
 				t.Run("already rejected", func(t *testing.T) {
 					_, err := st.DecideIdentityMatchCandidateContext(ctx, old.ID, store.IdentityMatchStateRejected, "user", nil)
 					require.NoError(t, err)
-					assert.Equal(t, store.PersonImportCounts{Created: 1}, importFile(t, st, format, data, false).Counts)
+					r := importFile(t, st, format, data, false)
+					assert.Equal(t, store.PersonImportCounts{Created: 1}, r.Counts)
+					assert.Contains(t, r.LeftOut, store.PersonImportLeftOut{Kind: "social profile", Reason: "ambiguous", Count: 1})
 					pending, err := st.ListIdentityMatchReviewsContext(ctx, []store.IdentityMatchState{store.IdentityMatchStateCandidate, store.IdentityMatchStateConflict}, 10, 0)
 					require.NoError(t, err)
 					assert.Empty(t, pending)

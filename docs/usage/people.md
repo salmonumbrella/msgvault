@@ -61,6 +61,10 @@ format that matches the export.
 | LinkedIn → Get a copy of your data → Connections | `Connections.csv` | `linkedin-csv` |
 | Facebook → Download your information → JSON → Friends and followers | `friends.json` | `facebook-json` |
 
+msgvault refuses to preview or save a LinkedIn file without First Name,
+Last Name and Email Address columns. Google files need a numbered column
+such as `E-mail 1 - Value`, a Labels column or a Group Membership column.
+
 In the Web UI, open **Settings › Contacts** and find **Import contacts from a
 file**:
 
@@ -84,7 +88,10 @@ msgvault person import contacts.vcf --format vcard
 
 For scripts, `--json` prints only the preview. Add `--yes` to save without
 a prompt and print only the final JSON report. A preview saves no people,
-participants, review pairs or report.
+participants, review pairs or report. Each run gets a new preview token
+and checks for matches again when you save. If an API client retries a
+completed save with the same token, it gets the original report, even if
+you’ve since edited, merged or split a profile.
 
 Either way, the daemon checks matches again when you save. If your address book
 automatically publishes every person, it publishes imported people at the
@@ -129,7 +136,9 @@ Rejecting the pair keeps the senders apart.
 
 The report names new profiles with past conversations and counts matches,
 entries to review, failures and skipped cards (groups, unreadable cards or
-missing names). The `left_out` list counts details by kind and reason.
+missing names). The `left_out` list counts personal details by kind and reason.
+For example, two filled website columns count as two `website` values, with no
+extra counts for column labels or file metadata.
 `unsupported` means the importer cannot save that kind yet. `value` and
 `metadata` flag unusable values and labels or marks. `kept` means an
 existing value took precedence. `ambiguous` means the person or organization

@@ -33,7 +33,7 @@ func TestPersonImportCLIProductionAdapter(t *testing.T) {
 	testCtx := withStoreResolverConfig(t, &config.Config{HomeDir: home, Data: config.DataConfig{DataDir: home}, Remote: config.RemoteConfig{URL: httpServer.URL, APIKey: "test-key", AllowInsecure: true}})
 
 	path := filepath.Join(home, "contacts.vcf")
-	require.NoError(os.WriteFile(path, []byte("BEGIN:VCARD\nVERSION:3.0\nFN:Ada\nEND:VCARD\nBEGIN:VCARD\nVERSION:3.0\nFN:Ben\nEND:VCARD\n"), 0600))
+	require.NoError(os.WriteFile(path, []byte("BEGIN:VCARD\nVERSION:3.0\nFN:Ada\nPRODID:Example\nBDAY:20000101\nEND:VCARD\nBEGIN:VCARD\nVERSION:3.0\nFN:Ben\nEND:VCARD\n"), 0600))
 	for _, tc := range []struct {
 		answer  string
 		flags   []string
@@ -60,6 +60,8 @@ func TestPersonImportCLIProductionAdapter(t *testing.T) {
 		} else {
 			require.NoError(err)
 			assert.Contains(out.String(), tc.status)
+			assert.Contains(out.String(), "birthday")
+			assert.NotContains(out.String(), "PRODID")
 			if len(tc.flags) > 0 && tc.flags[len(tc.flags)-1] == "--json" {
 				var report store.PersonImport
 				require.NoError(json.Unmarshal(out.Bytes(), &report))

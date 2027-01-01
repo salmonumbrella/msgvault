@@ -74,5 +74,5 @@ export function entryReason(error: string): string {
 }
 
 export function leftOutText({ kind, count, reason }: PersonImportLeftOut): string {
-  return `${kind.replaceAll('_', ' ')} · ${count.toLocaleString()} · ${LEFT_OUT_REASONS[reason] ?? reason}`;
+  return `${kind} · ${count.toLocaleString()} · ${LEFT_OUT_REASONS[reason] ?? reason}`;
 }

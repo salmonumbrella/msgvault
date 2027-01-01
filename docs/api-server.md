@@ -1141,21 +1141,30 @@ These routes require owner access. Send the file as raw bytes with
 `POST /api/v1/people/imports?format=vcard&file_name=contacts.vcf&dry_run=true`.
 The format is `vcard`, `google_csv`, `linkedin_csv` or `facebook_json`.
 Older daemons without this route return 404 and save nothing. The preview returns
-200 with a `preview_token` and saves nothing. To save, send the same bytes
+200 with a unique `preview_token` and saves nothing. To save, send the same bytes
 and format again, replacing `dry_run=true` with `preview_token=<token>`.
-A missing or mismatched token, including after a daemon restart, returns
-409 `contact_import_preview_required`. The daemon repeats matching and
-returns 201 with the saved report.
+Supply exactly one `preview_token` parameter. Missing, duplicate, malformed
+or mismatched parameters return 409 `contact_import_preview_required`.
+Restarting the daemon invalidates all tokens.
 
-Invalid input returns 400, a file
-over 10 MiB or 5,000 named entries returns 413, and a file without a
+The first save repeats matching and returns 201 with the saved report.
+After it finishes, retrying with the same token returns 201 with that
+original report, including its entries, without saving again. To match
+against current profiles, preview again and save with the new token.
+
+Invalid input, including a CSV header that fails the
+[selected format’s checks](/docs/usage/people/#import-a-contacts-file),
+returns 400 `invalid_contact_file` before preview or save. A file over
+10 MiB or 5,000 named entries returns 413, and a file without a
 usable name returns 422. These checks happen before any writes.
 
 `GET /api/v1/people/imports` returns the newest 20 reports in `imports`
 without entry details. An unfinished import reads `interrupted` until it
 finishes. `GET /api/v1/person-imports/{id}` includes `with_history`, `skipped`,
 `failed` and `review` entries. The `left_out` array reports a `count` for
-each `kind` and `reason` without returning the value. See
+each `kind` and `reason` without returning the value. Kinds describe personal
+details such as `birthday` and `chat address`, omit file metadata and use
+`other` for unknown properties. See
 [Import a contacts file](/docs/usage/people/#import-a-contacts-file)
 for matching and retry behavior.
 

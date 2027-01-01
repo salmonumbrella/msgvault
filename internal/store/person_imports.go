@@ -23,6 +23,7 @@ import (
 type PersonImportInput struct {
 	Format, FileName string
 	ContentSHA256    string
+	Receipt          string
 	Unread           []vcard.UnreadDetail
 	Entries          []PersonImportEntryInput
 }
@@ -176,6 +177,9 @@ type personImportRun struct {
 }
 
 func (run personImportRun) drop(kind vcard.DetailKind, reason vcard.UnreadReason) {
+	if kind == vcard.DetailFullName {
+		kind = "name"
+	}
 	run.left[vcard.UnreadDetail{Property: string(kind), Reason: reason}]++
 }
 
@@ -216,7 +220,20 @@ func (s *Store) ImportPeopleContext(ctx context.Context, input PersonImportInput
 				return err
 			}
 			if run.id == 0 {
-				if err := tx.QueryRowContext(ctx, `INSERT INTO person_imports(format,file_name,content_sha256,left_out) VALUES(?,?,?,'[]') RETURNING id`, input.Format, input.FileName, run.hash).Scan(&run.id); err != nil {
+				if !preview && input.Receipt != "" {
+					var id int64
+					err := tx.QueryRowContext(ctx, `SELECT id FROM person_imports
+ WHERE receipt=? AND finished_at IS NOT NULL ORDER BY id LIMIT 1`, input.Receipt).Scan(&id)
+					if err == nil {
+						report, err = personImportTx(ctx, tx, id)
+						return err
+					}
+					if !errors.Is(err, sql.ErrNoRows) {
+						return err
+					}
+				}
+				if err := tx.QueryRowContext(ctx, `INSERT INTO person_imports(format,file_name,content_sha256,receipt,left_out)
+ VALUES(?,?,?,?,'[]') RETURNING id`, input.Format, input.FileName, run.hash, trimmedOrNil(&input.Receipt)).Scan(&run.id); err != nil {
 					return err
 				}
 				run.ref = fmt.Sprintf("person-import:%d", run.id)
@@ -278,6 +295,9 @@ func (s *Store) ImportPeopleContext(ctx context.Context, input PersonImportInput
 	for _, batch := range batches {
 		if err := write(batch, false); err != nil {
 			return nil, err
+		}
+		if report != nil {
+			return report, nil
 		}
 		if s.personImportAfterBatchHook != nil {
 			s.personImportAfterBatchHook()
@@ -437,7 +457,7 @@ func (s *Store) importContactTx(ctx context.Context, tx *loggedTx, c *importCont
 			return false, err
 		}
 		if held {
-			run.drop("linkedin", "ambiguous")
+			run.drop("social profile", "ambiguous")
 			return changed, nil
 		}
 		inserted, err := s.bindPersonParticipantsTx(ctx, tx, id, members)
@@ -509,13 +529,11 @@ func (s *Store) writeImportDetailsTx(ctx context.Context, tx *loggedTx, id int64
 		} else if name != c.result.Name {
 			run.drop(vcard.DetailFullName, "kept")
 		}
-		points := c.points
 		for _, d := range c.Details {
-			env := ValueEnvelopeInput{Source: ProvenanceVCardImport, SourceRef: &run.ref, TypeTokens: d.Types, Pref: d.Pref}
+			env := ValueEnvelopeInput{Source: ProvenanceVCardImport, SourceRef: &run.ref, TypeTokens: d.Types, TypeLabel: trimmedOrNil(&d.Label), Pref: d.Pref}
 			if strings.ContainsRune(d.Label, 0) {
 				run.drop(d.Kind, vcard.UnreadMetadata)
-			} else {
-				env.TypeLabel = trimmedOrNil(&d.Label)
+				env.TypeLabel = nil
 			}
 			switch d.Kind {
 			case vcard.DetailFullName:
@@ -524,8 +542,8 @@ func (s *Store) writeImportDetailsTx(ctx context.Context, tx *loggedTx, id int64
 				}
 				continue
 			case vcard.DetailEmail, vcard.DetailPhone:
-				p := points[0]
-				points = points[1:]
+				p := c.points[0]
+				c.points = c.points[1:]
 				added, err := s.addMissingImportPointTx(ctx, tx, id, p, env, basis, run)
 				if err != nil {
 					return err
@@ -553,15 +571,14 @@ func (s *Store) writeImportDetailsTx(ctx context.Context, tx *loggedTx, id int64
 					return err
 				}
 			case vcard.DetailJob:
-				j := d.Job
-				if invalidImportText(j.Organization, MaxPersonCreateOrgLength) || j.Title != "" && invalidImportText(j.Title, MaxPersonCreateTitleLength) {
+				if invalidImportText(d.Job.Organization, MaxPersonCreateOrgLength) || d.Job.Title != "" && invalidImportText(d.Job.Title, MaxPersonCreateTitleLength) {
 					run.drop(d.Kind, vcard.UnreadValue)
 					continue
 				}
 				var same bool
 				err := tx.QueryRowContext(ctx, `SELECT o.name=? AND COALESCE(e.title,'')=? AS same
  FROM employments e JOIN organizations o ON o.id=e.organization_id
- WHERE e.person_id=? AND e.is_current ORDER BY same DESC LIMIT 1`, j.Organization, j.Title, id).Scan(&same)
+ WHERE e.person_id=? AND e.is_current ORDER BY same DESC LIMIT 1`, d.Job.Organization, d.Job.Title, id).Scan(&same)
 				if err == nil {
 					if !same {
 						run.drop(d.Kind, "kept")
@@ -571,7 +588,7 @@ func (s *Store) writeImportDetailsTx(ctx context.Context, tx *loggedTx, id int64
 				if !errors.Is(err, sql.ErrNoRows) {
 					return err
 				}
-				saved, err := s.createPersonEmploymentTx(ctx, tx, id, j.Organization, j.Title, env.Source, standaloneValueOptions{sourceRef: &run.ref, skipAmbiguousOrg: true})
+				saved, err := s.createPersonEmploymentTx(ctx, tx, id, d.Job.Organization, d.Job.Title, env.Source, standaloneValueOptions{sourceRef: &run.ref, skipAmbiguousOrg: true})
 				if err != nil {
 					return err
 				}
@@ -602,6 +619,9 @@ func (s *Store) writeImportDetailsTx(ctx context.Context, tx *loggedTx, id int64
 				if _, err := s.setPersonAttributeValueTx(ctx, tx, *def, PersonAttributeValueInput{PersonID: id, DefinitionSlug: def.Slug, Value: AttributeValue{Type: AttributeValueText, Text: &d.Value}, Source: env.Source, SourceRef: env.SourceRef}, now, now); err != nil {
 					return err
 				}
+			default:
+				run.drop(d.Kind, vcard.UnreadUnsupported)
+				continue
 			}
 			changed = true
 		}

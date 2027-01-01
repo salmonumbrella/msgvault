@@ -26,5 +26,6 @@ describe('leftOutText', () => {
   it('says why a detail was left out', () => {
     expect(leftOutText({ kind: 'email', reason: 'metadata', count: 1 })).toBe('email · 1 · label or preferred mark not saved');
     expect(leftOutText({ kind: 'job', reason: 'ambiguous', count: 2 })).toBe('job · 2 · matches more than one person or organization');
+    expect(leftOutText({ kind: 'job title', reason: 'unsupported', count: 1 })).toBe('job title · 1 · not supported yet');
   });
 });
