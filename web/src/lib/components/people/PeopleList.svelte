@@ -12,6 +12,8 @@
     /** The saved profile also covers another row. */
     sharedProfile?: boolean;
     domain: boolean;
+    /** The saved profile behind the row. */
+    personID?: number;
   }
 </script>
 
@@ -76,6 +78,9 @@
     canMerge: boolean;
     canDelete?: boolean;
     onDelete?: () => void;
+    /** Contact cards need every selected row to be a saved person. */
+    canDownload: boolean;
+    onDownload: () => void;
     onFacetChange: (facet: RelationshipFacet) => void;
     onSortChange: (value: string) => void;
     onOpen: (key: string) => void;
@@ -111,6 +116,8 @@
     canMerge,
     canDelete = false,
     onDelete,
+    canDownload,
+    onDownload,
     onFacetChange,
     onSortChange,
     onOpen,
@@ -309,6 +316,7 @@
     <div class="selection-bar" data-toolbar><span>{selection.count} selected</span>
       <Button label="Select loaded" onclick={selectAllLoaded} /><Button label="Clear selection" onclick={() => selection.clear()} />
       <Button label="Merge" disabled={!canMerge} onclick={onMerge} />
+      <Button label="Download contact card" disabled={!canDownload} onclick={onDownload} />
       {#if canDelete}<Button label="Delete" tone="danger" onclick={onDelete} />{/if}
     </div>
   {/if}

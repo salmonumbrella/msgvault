@@ -2,6 +2,7 @@
   import { Button, Checkbox, ConfirmDialog, foldText, Modal, SearchInput, TextInput } from '@kenn-io/kit-ui';
   import { onDestroy, onMount, untrack } from 'svelte';
   import type { APIClient } from '../../api/client';
+  import { downloadContactCards } from '../../api/download';
   import type { AttributeDefinition, TargetDescriptor } from '../../api/generated/models';
   import { listPersonFactTargets, getAttributeDefinition, patchAttributeDefinition, deleteAttributeDefinition } from '../../api/generated/api/api';
   import { DirectoryEntityController } from '../../directory/entity-controller.svelte';
@@ -62,6 +63,16 @@
   onMount(() => { void reloadFields(); void entities.refreshRelationshipTypes(); });
   $effect(() => { if (fields.createdDefinition) untrack(() => { void loadTargets(); onFieldsChanged?.(); }); });
   onDestroy(() => { catalogAbort.abort(); fields.destroy(); entities.destroy(); });
+  let downloading = $state(false);
+  let downloadLine = $state('');
+  let downloadError = $state('');
+  async function downloadEverybody(): Promise<void> {
+    if (downloading) return;
+    downloading = true; downloadLine = ''; downloadError = '';
+    try { downloadLine = await downloadContactCards(client); }
+    catch (cause) { downloadError = cause instanceof Error ? cause.message : 'Could not download contact cards.'; }
+    finally { downloading = false; }
+  }
   async function edit(field: AttributeDefinition): Promise<void> {
     if (pending) return;
     pending = true; error = '';
@@ -90,6 +101,11 @@
   }
 </script>
 
+<section class="export" aria-label="Contact file">
+  <header><h3>Contact file</h3><Button label="Download all people (.vcf)" size="sm" disabled={downloading} onclick={() => void downloadEverybody()} /></header>
+  {#if downloadError}<p role="alert">{downloadError}</p>{/if}
+  {#if downloadLine}<p class="muted" role="status">{downloadLine}</p>{/if}
+</section>
 <section class="fields" aria-label="Fields">
   <header><h3>Fields</h3><Button label="Add field" size="sm" disabled={pending || fields.definitionCreationCommit !== null || fields.createdDefinition !== null} onclick={() => creating = true} /></header>
   {#if fields.definitionCreationCommit || fields.createdDefinition}<Button label="Resume field creation" onclick={() => creating = true} />{/if}
@@ -134,7 +150,7 @@
   </Modal>
 {/if}
 <style>
-  .fields, .form { display: grid; gap: var(--field-gap); }
+  .export, .fields, .form { display: grid; gap: var(--field-gap); }
   header { display: flex; align-items: center; gap: var(--control-gap); }
   header { justify-content: space-between; }
   h3, p { margin: 0; }
