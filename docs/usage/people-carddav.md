@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2027-01-01"
 title: CardDAV Contacts
 description: Bring address-book contacts into msgvault, publish profiles, and resolve competing edits.
 ---
@@ -405,6 +405,25 @@ A profile can still appear alongside the generated line if you spelled it
 differently in the remote address book or the provider rewrote it.
 Simultaneous local and remote edits can still cause a conflict.
 
+## Postal addresses
+
+When a subscribed book creates a profile, msgvault imports the card's postal
+addresses, including any address label, coordinates, and time zone. A card
+matched to someone you've already named adds no addresses on first sync.
+Publishing a profile sends its postal addresses to the write target, including
+addresses imported from other books.
+
+Remote edits update imported addresses on untouched or published profiles.
+Addresses you entered stay yours. Tracking or renaming an unpublished person
+stops later address updates, just as it does for phone numbers.
+
+When you upgrade, msgvault reads saved cards once to fill in missing addresses,
+even for contacts you tracked or renamed. It skips cards with a pending write
+or an unresolved conflict. Keeping the server's version imports its addresses
+right away. After a pending write or a decision to keep your version, published
+profiles pick up addresses when the server card next changes. An edited or
+tracked unpublished profile that keeps your version misses the import.
+
 ## Connect cards to archived identities
 
 After upgrading to a version with participant binding, the next CardDAV sync
@@ -443,7 +462,7 @@ A new card is attached to an existing person when one of its addresses
 belongs to one of that person's participants, under the same matching rules,
 instead of becoming a second profile. People already attached to a different
 card are not considered. If that person has no name, a card from a subscribed
-book also gives them its name, emails, and phone numbers, tracked to the card.
+book also gives them its name, emails, phone numbers, and postal addresses.
 Renaming the person locally takes the name back from the card. If the address
 belongs to several people, the card stays unbound and each person becomes a
 conflict in

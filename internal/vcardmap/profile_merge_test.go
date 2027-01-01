@@ -875,3 +875,39 @@ func TestProjectPersonEnvelopeRetainsEmploymentResidueOnlyInItsOwnResource(t *te
 		"an employment imported from another resource retains nothing here")
 	assert.NotContains(string(demoted.StoredBody), "TITLE:Engineer")
 }
+
+func TestImportedAddressProjection(t *testing.T) {
+	for _, version := range []string{"2.1", "3.0", "4.0"} {
+		t.Run(version, func(t *testing.T) {
+			card := parseProjectEnvelope(t, []byte("BEGIN:VCARD\r\nVERSION:"+version+"\r\nFN:Ada\r\n"+
+				`ADR;TYPE=HOME;LABEL=Home;GEO="geo:1,2";TZ=UTC;CC=PT;X-KEEP=yes:;;Lane;Lisbon;;;Portugal;Room 5;Floor 1`+"\r\nEND:VCARD\r\n"))
+			snapshot := store.PersonVCardSnapshot{Profile: store.PersonProfile{Person: store.Person{ID: 1, DisplayName: new("Ada")}}}
+			base, err := ProjectPersonEnvelope(snapshot, card)
+			require.NoError(t, err)
+			id := projectOccurrence(t, card, "ADR", 0).Identity
+			card.NativeMappings = []vcard.NativeMapping{{Identity: id, SourceRef: card.SourceRef, Table: "person_addresses", RowID: 1, Field: "value", Kind: vcard.HandlingNative}}
+			snapshot.Profile.Addresses = []store.PersonAddress{{
+				Envelope:    store.ValueEnvelope{ID: 1, Source: store.ProvenanceCardDAVImport},
+				AddressKind: store.PersonAddressPostal, StreetAddress: new("Lane"), Locality: new("Lisbon"), CountryName: new("Portugal"),
+				Label: new("Home"), GeoURI: new("geo:1,2"), Timezone: new("UTC"),
+			}}
+			projected, err := ProjectPersonEnvelope(snapshot, card)
+			require.NoError(t, err)
+			for _, target := range []vcard.Version{vcard.Version30, vcard.Version40} {
+				hash := func(e vcard.ResourceEnvelope) string {
+					t.Helper()
+					wire, err := e.PrepareWireRender(target)
+					require.NoError(t, err)
+					sum, err := wire.CardDAVSemanticHash()
+					require.NoError(t, err)
+					return sum
+				}
+				assert.Equal(t, hash(base), hash(projected))
+			}
+			snapshot.Profile.Addresses[0].Locality = new("Porto")
+			edited, err := ProjectPersonEnvelope(snapshot, card)
+			require.NoError(t, err)
+			assert.Contains(t, projectOccurrenceByIdentity(t, edited, id).Property.RawValue, ";Porto;")
+		})
+	}
+}

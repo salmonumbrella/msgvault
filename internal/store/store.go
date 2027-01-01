@@ -3108,7 +3108,7 @@ func (s *Store) initSchemaPhasesContext(ctx context.Context, deferred *[]func(co
 		if err := s.runOnceMigration(ctx, migrationCardDAVInferenceExportStateV3, 1, false, s.backfillCardDAVInferenceExportStateV3); err != nil {
 			return fmt.Errorf("backfill CardDAV inference export state for bound cards: %w", err)
 		}
-		return nil
+		return s.runOnceMigration(ctx, migrationCardDAVAddresses, 1, false, s.backfillCardDAVAddresses)
 	}); err != nil {
 		return err
 	}

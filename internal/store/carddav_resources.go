@@ -473,8 +473,10 @@ func (s *Store) cardDAVResourceNeedsConflictTx(
 		var imported bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
 			SELECT 1 FROM person_names WHERE `+carddavrecord.ImportedSourceFilter+`
-			UNION ALL SELECT 1 FROM person_contact_points WHERE `+carddavrecord.ImportedSourceFilter+`)
+			UNION ALL SELECT 1 FROM person_contact_points WHERE `+carddavrecord.ImportedSourceFilter+`
+			UNION ALL SELECT 1 FROM person_addresses WHERE `+carddavrecord.ImportedSourceFilter+`)
 			AND EXISTS (SELECT 1 FROM carddav_address_books WHERE id = ? AND is_subscribed = TRUE)`,
+			*resource.PersonID, ProvenanceCardDAVImport, fmt.Sprintf("carddav:%d", bookID), href,
 			*resource.PersonID, ProvenanceCardDAVImport, fmt.Sprintf("carddav:%d", bookID), href,
 			*resource.PersonID, ProvenanceCardDAVImport, fmt.Sprintf("carddav:%d", bookID), href, bookID).Scan(&imported); err != nil {
 			return false, nil, err
@@ -533,6 +535,8 @@ func (s *Store) CardDAVRemoteUpdateNeedsConflictContext(ctx context.Context, boo
 	return needed, err
 }
 
+var cardDAVImportedTables = []string{personNamesTableName, personmerge.PersonContactPointsTableName, personAddressesTableName}
+
 const cardDAVImportedRowFilter = carddavrecord.ImportedSourceFilter + ` AND active_until IS NULL AND superseded_at IS NULL`
 
 func (s *Store) cardDAVRebaseDisplacesOwnerTx(ctx context.Context, tx *loggedTx, bookID, personID int64, href string, incoming vcard.ResourceEnvelope, dropped []vcard.NativeMapping) (bool, error) {
@@ -551,7 +555,7 @@ func (s *Store) cardDAVRebaseDisplacesOwnerTx(ctx context.Context, tx *loggedTx,
 		if cardDAVScalarFullNameMapping(mapping, fmt.Sprintf("carddav:%d", bookID), personID) {
 			continue
 		}
-		if mapping.Table != personNamesTableName && mapping.Table != personmerge.PersonContactPointsTableName {
+		if !slices.Contains(cardDAVImportedTables, mapping.Table) {
 			return true, nil
 		}
 		var replaceable bool
@@ -572,7 +576,7 @@ func (s *Store) cardDAVRebaseDisplacesOwnerTx(ctx context.Context, tx *loggedTx,
 		}
 	}
 	for _, mapping := range incoming.NativeMappings {
-		if mapping.Table != personmerge.PersonContactPointsTableName && (mapping.Table != personNamesTableName || mapping.Field != "formatted") {
+		if !slices.Contains(cardDAVImportedTables, mapping.Table) || (mapping.Table == personNamesTableName && mapping.Field != "formatted") {
 			continue
 		}
 		var protectedInactive bool
@@ -1341,7 +1345,7 @@ func (s *Store) adoptCardDAVNameForUnnamedPersonTx(
 	if err != nil {
 		return vcard.ResourceEnvelope{}, false, err
 	}
-	if err := s.addCardDAVImportedProjectionTx(ctx, tx, bookID, personID, input, &incoming, nil); err != nil {
+	if err := s.addCardDAVImportedProjectionTx(ctx, tx, personID, &incoming, nil); err != nil {
 		return vcard.ResourceEnvelope{}, false, err
 	}
 	if err := s.bumpPersonRevisionsTx(ctx, tx, personID); err != nil {
@@ -1459,7 +1463,7 @@ func (s *Store) createCardDAVImportedPersonTx(
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if err := s.addCardDAVImportedProjectionTx(ctx, tx, bookID, personID, input, &incoming, nil); err != nil {
+	if err := s.addCardDAVImportedProjectionTx(ctx, tx, personID, &incoming, nil); err != nil {
 		return nil, nil, nil, err
 	}
 	revision := int64(1)
@@ -1467,13 +1471,8 @@ func (s *Store) createCardDAVImportedPersonTx(
 }
 
 func (s *Store) addCardDAVImportedProjectionTx(
-	ctx context.Context, tx *loggedTx, bookID, personID int64, input carddavrecord.RemoteResource, incoming *vcard.ResourceEnvelope, skipped map[string]bool,
+	ctx context.Context, tx *loggedTx, personID int64, incoming *vcard.ResourceEnvelope, skipped map[string]bool,
 ) error {
-	sourceRef := fmt.Sprintf("carddav:%d", bookID)
-	baseEnvelope := ValueEnvelopeInput{
-		Source: ProvenanceCardDAVImport, SourceRef: &sourceRef,
-		SourceResourceUID: &input.Href,
-	}
 	nameAdded := false
 	for _, occurrence := range incoming.PropertyTree {
 		property := occurrence.Property
@@ -1509,14 +1508,7 @@ func (s *Store) addCardDAVImportedProjectionTx(
 			nameAdded = nameAdded || name == "FN"
 			continue
 		}
-		envelope := baseEnvelope
-		envelope.VCard = VCardIdentity{
-			Property: name, PropID: occurrence.Identity.PropID,
-			PID: occurrence.Identity.PID, AltID: occurrence.Identity.AltID,
-		}
-		if occurrence.Identity.Group != "" {
-			envelope.VCard.Group = &occurrence.Identity.Group
-		}
+		envelope := importedCardDAVEnvelope(incoming, occurrence)
 		if name == "FN" {
 			if !nameAdded {
 				nameInput := PersonNameInput{
@@ -1528,11 +1520,7 @@ func (s *Store) addCardDAVImportedProjectionTx(
 				if err != nil {
 					return err
 				}
-				incoming.NativeMappings = slices.DeleteFunc(incoming.NativeMappings, func(mapping vcard.NativeMapping) bool { return mapping.Identity.Equal(occurrence.Identity) })
-				incoming.NativeMappings = append(incoming.NativeMappings, vcard.NativeMapping{
-					Identity: occurrence.Identity, SourceRef: incoming.SourceRef, Table: personNamesTableName,
-					RowID: added.Envelope.ID, Field: "formatted", Kind: vcard.HandlingNative,
-				})
+				mapCardDAVImport(incoming, occurrence.Identity, personNamesTableName, added.Envelope.ID, "formatted")
 				nameAdded = true
 			}
 			continue
@@ -1551,12 +1539,10 @@ func (s *Store) addCardDAVImportedProjectionTx(
 			}
 			return err
 		}
-		identity := occurrence.Identity
-		incoming.NativeMappings = slices.DeleteFunc(incoming.NativeMappings, func(mapping vcard.NativeMapping) bool { return mapping.Identity.Equal(identity) })
-		incoming.NativeMappings = append(incoming.NativeMappings, vcard.NativeMapping{
-			Identity: identity, SourceRef: incoming.SourceRef, Table: personmerge.PersonContactPointsTableName,
-			RowID: added.Envelope.ID, Field: "original_value", Kind: vcard.HandlingNative,
-		})
+		mapCardDAVImport(incoming, occurrence.Identity, personmerge.PersonContactPointsTableName, added.Envelope.ID, "original_value")
+	}
+	if _, err := s.importCardDAVAddressesTx(ctx, tx, personID, incoming, skipped); err != nil {
+		return err
 	}
 	incoming.Residue = vcard.ResidueWithMappings(incoming.PropertyTree, incoming.NativeMappings)
 	return nil
@@ -1567,13 +1553,7 @@ func (s *Store) addCardDAVImportedProjectionTx(
 // them from the card, for example LANGUAGE on FN.
 func copyCardDAVNameParameters(property vcard.Property, input *PersonNameInput) {
 	joined := func(name string) *string {
-		var values []string
-		for _, parameter := range property.ParametersNamed(name) {
-			for _, value := range parameter.Values {
-				values = append(values, value.Decoded)
-			}
-		}
-		value := strings.Join(values, ",")
+		value := property.JoinedParameter(name)
 		// vCard 4 can encode a line break in a parameter; a typed field cannot
 		// hold one. The stored card still has it.
 		if strings.TrimSpace(value) == "" || strings.ContainsAny(value, "\r\n\x00") {
@@ -1711,7 +1691,7 @@ func (s *Store) rebaseCardDAVImportedProjectionTx(
 	if err := s.releaseStaleCardDAVNamesTx(ctx, tx, personID, input.Href, incoming); err != nil {
 		return false, err
 	}
-	for _, table := range []string{personNamesTableName, personmerge.PersonContactPointsTableName} {
+	for _, table := range cardDAVImportedTables {
 		var query strings.Builder
 		query.WriteString(`UPDATE ` + table + ` SET superseded_at = ` + s.dialect.Now() + `, updated_at = ` + s.dialect.Now() + `
 			WHERE ` + cardDAVImportedRowFilter)
@@ -1737,7 +1717,7 @@ func (s *Store) rebaseCardDAVImportedProjectionTx(
 			skipped[mapping.Identity.Key()] = true
 			continue
 		}
-		if mapping.Table != personNamesTableName && mapping.Table != personmerge.PersonContactPointsTableName {
+		if !slices.Contains(cardDAVImportedTables, mapping.Table) {
 			continue
 		}
 		var active bool
@@ -1757,7 +1737,7 @@ func (s *Store) rebaseCardDAVImportedProjectionTx(
 	if legacyFullName != "" {
 		skipped[legacyFullName] = true
 	}
-	if err := s.addCardDAVImportedProjectionTx(ctx, tx, bookID, personID, input, incoming, skipped); err != nil {
+	if err := s.addCardDAVImportedProjectionTx(ctx, tx, personID, incoming, skipped); err != nil {
 		return false, err
 	}
 	displayChanged := false
@@ -1932,7 +1912,7 @@ func (s *Store) retireCardDAVImportedProjectionTx(
 		return err
 	}
 
-	for _, table := range []string{personNamesTableName, personmerge.PersonContactPointsTableName} {
+	for _, table := range cardDAVImportedTables {
 		if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET
 			superseded_at = `+s.dialect.Now()+`, updated_at = `+s.dialect.Now()+`
 			WHERE person_id = ? AND source = ? AND source_ref = ? AND source_resource_uid = ?
@@ -2428,7 +2408,9 @@ func (s *Store) personHasCardDAVImportedProjectionTx(
 		SELECT 1 FROM person_names WHERE person_id = ? AND source = ?
 		UNION ALL
 		SELECT 1 FROM person_contact_points WHERE person_id = ? AND source = ?
-	)`, personID, ProvenanceCardDAVImport, personID, ProvenanceCardDAVImport).Scan(&imported)
+		UNION ALL
+		SELECT 1 FROM person_addresses WHERE person_id = ? AND source = ?
+	)`, personID, ProvenanceCardDAVImport, personID, ProvenanceCardDAVImport, personID, ProvenanceCardDAVImport).Scan(&imported)
 	if err != nil {
 		return false, fmt.Errorf("check CardDAV imported person projection: %w", err)
 	}

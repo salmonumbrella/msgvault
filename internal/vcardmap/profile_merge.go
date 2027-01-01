@@ -345,6 +345,12 @@ func projectedEdits(
 			if binding.property.Owner.Table == ownerChatHandle.table && vcard.SameChatProfile(identified, original) {
 				continue
 			}
+			if address := binding.property.ImportedAddress; address != nil {
+				details, _ := vcard.ReadCardDetails(envelope.RenderMetadata.StoredVersion, []vcard.PropertyOccurrence{{Property: original}})
+				if len(details) == 1 && *details[0].Address == *address {
+					continue
+				}
+			}
 			property = binding.property.withCarriedParameters(identified, original)
 		}
 		edits = append(edits, vcard.PropertyEdit{

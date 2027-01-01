@@ -130,15 +130,19 @@ func (address PersonAddress) postalVCardValue() (string, *string, error) {
 	return "", nil, nil
 }
 
+func (address PersonAddress) PostalAddress() vcard.PostalAddress {
+	return vcard.PostalAddress{
+		Parts: [7]string{derefString(address.PostOfficeBox), derefString(address.ExtendedAddress), derefString(address.StreetAddress),
+			derefString(address.Locality), derefString(address.Region), derefString(address.PostalCode), derefString(address.CountryName)},
+		Label: derefString(address.Label), Geo: derefString(address.GeoURI), Timezone: derefString(address.Timezone),
+	}
+}
+
 // postalVCardComponents renders the seven typed ADR fields followed by any
 // components past them that ExtendedComponents carries.
 func (address PersonAddress) postalVCardComponents() ([]string, error) {
-	components := []string{
-		derefString(address.PostOfficeBox), derefString(address.ExtendedAddress),
-		derefString(address.StreetAddress), derefString(address.Locality),
-		derefString(address.Region), derefString(address.PostalCode),
-		derefString(address.CountryName),
-	}
+	parts := address.PostalAddress().Parts
+	components := parts[:]
 	if address.ExtendedComponents == nil || strings.TrimSpace(*address.ExtendedComponents) == "" {
 		return components, nil
 	}

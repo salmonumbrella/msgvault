@@ -583,3 +583,35 @@ func TestSnapshotPreservesCDATAAddressDataBytes(t *testing.T) {
 	require.NoError(err)
 	assert.Equal([]byte(card), envelope.StoredBody)
 }
+
+func TestSnapshotPostalAddress(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const href = "/books/personal/ada.vcf"
+	card := cardResponseRaw(href, `"one"`, "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:ada\r\nFN:Ada\r\nADR:;;1 Example St;Lisbon;;;Portugal\r\nEND:VCARD\r\n")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeDAVXML(t, w, syncResponse(card, ""))
+	}))
+	t.Cleanup(server.Close)
+	service, st, book := newPullService(t, server, false)
+	_, err := service.Sync(ctx, SyncOptions{Full: true})
+	require.NoError(t, err)
+	resource, err := carddavrepo.New(st.Core()).GetResource(ctx, book.ID, server.URL+href)
+	require.NoError(t, err)
+	require.NotNil(t, resource.PersonID)
+	id := *resource.PersonID
+	profile, err := st.GetPersonProfileContext(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, profile.Addresses, 1)
+	assert.Equal(t, new("Lisbon"), profile.Addresses[0].Locality)
+	typed, err := st.AddPersonAddressContext(ctx, id, store.PersonAddressInput{
+		AddressKind: store.PersonAddressPostal, StreetAddress: new("2 Example St"),
+		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+	})
+	require.NoError(t, err)
+	_, err = service.Sync(ctx, SyncOptions{Full: true})
+	require.NoError(t, err)
+	again, err := st.GetPersonProfileContext(ctx, id)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []store.PersonAddress{profile.Addresses[0], *typed}, again.Addresses)
+}
