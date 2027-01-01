@@ -687,7 +687,9 @@ func (s *Store) resolvePersonFactTargetWithOrganizationLocksTx(
 	}
 	policy := personfacts.DefaultPolicyV1()
 	if projectable && eligibility.FreeTextField && personfacts.EligibleForTextGrouping(descriptor) {
-		policy = personfacts.DefaultPolicyV2()
+		policy = personfacts.DefaultPolicyV4()
+	} else if projectable && descriptor.Kind == personfacts.TargetAttribute && descriptor.Cardinality == personfacts.CardinalitySingle {
+		policy = personfacts.DefaultPolicyV3()
 	}
 	resolver, err := personfacts.NewResolver(policy)
 	if err != nil {
