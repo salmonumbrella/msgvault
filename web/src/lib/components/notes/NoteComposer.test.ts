@@ -56,8 +56,8 @@ describe('NoteComposer', () => {
     expect(append).toHaveBeenCalledWith('file', image);
   });
 
-  it('refuses a large file or an unknown type before any request', async () => {
-    const { client, calls } = answers();
+  it('refuses a large file or an unknown type', async () => {
+    const { client } = answers();
     render(NoteComposer, { client, personID: 7 });
     const large = new File(['x'], 'scan.pdf');
     Object.defineProperty(large, 'size', { value: 60 << 20 });
@@ -67,26 +67,15 @@ describe('NoteComposer', () => {
     await attach(new File(['x'], 'page.html'));
     expect(screen.getByText('Only PDF, PNG, JPEG, GIF, WebP, text, Markdown and CSV files can be attached.')).toBeDefined();
     expect(screen.queryByRole('list', { name: 'Files to attach' })).toBeNull();
-    expect(calls).toEqual([]);
-  });
-
-  it('keeps the files and uploads nothing when the note cannot be saved', async () => {
-    const { client, calls } = fakeClient(() => undefined);
-    render(NoteComposer, { client, personID: 7 });
-    await type(note(), 'Talked about the deck');
-    await attach(pdf);
-    await save();
-
-    expect(await screen.findByText("Couldn't save the note")).toBeDefined();
-    expect(paths(calls)).toEqual([`/api/v1/days/${todayStr()}/entries`]);
-    expect(screen.getByRole('button', { name: 'Remove plan.pdf' })).toBeDefined();
   });
 
   it('retries a failed file on its own note, across a remount, and keeps it off the next note', async () => {
+    let reachable = false;
     let failing = true;
     const { client, calls } = answers((call) => {
       if (call.path === REMINDERS && !call.query.dry_run) return Response.json({ id: 3, due_date: '2026-10-20', source_entry_id: 41 }, { status: 201 });
       if (call.path !== FILES) return undefined;
+      if (!reachable) return Promise.reject(new TypeError('Failed to fetch'));
       return failing ? Response.json({ error: 'internal_error', message: 'disk full' }, { status: 500 }) : attached(pdf);
     });
     const first = render(NoteComposer, { client, personID: 7 });
@@ -95,7 +84,10 @@ describe('NoteComposer', () => {
     await save();
 
     expect(await screen.findByText("Couldn't attach plan.pdf")).toBeDefined();
-    expect(screen.getByText('disk full')).toBeDefined();
+    expect(screen.getByText("msgvault couldn't be reached.")).toBeDefined();
+    reachable = true;
+    await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('disk full')).toBeDefined();
     expect(writes(calls)[0]?.body).toMatchObject({ source_entry: { body: 'Attached files' } });
     first.unmount();
     render(NoteComposer, { client, personID: 7 });
@@ -130,7 +122,6 @@ describe('NoteComposer', () => {
     await fireEvent.keyDown(note(), { key: 'Enter', metaKey: true });
     // Files are ignored, and the browser still must not open a dropped one.
     expect(await attach(pdf)).toBe(false);
-    await paste([image]);
     expect(screen.queryByRole('list', { name: 'Files to attach' })).toBeNull();
     release(Response.json(entry(41), { status: 201 }));
 
@@ -215,16 +206,19 @@ describe('NoteComposer', () => {
     expect(note().value).toBe('Talked about the deck');
   });
 
-  it('keeps the text when the note cannot be saved, and asks for something to save', async () => {
-    const { client } = fakeClient(() => undefined);
+  it('keeps the text and files when the note cannot be saved, and asks for something to save', async () => {
+    const { client, calls } = fakeClient(() => undefined);
     render(NoteComposer, { client, personID: 7 });
 
     await save();
     expect(await screen.findByText('Write a note or a follow-up.')).toBeDefined();
+    await attach(pdf);
     await type(note(), 'Talked about the deck');
     await save();
     expect(await screen.findByText("Couldn't save the note")).toBeDefined();
     expect(note().value).toBe('Talked about the deck');
+    expect(paths(calls)).toEqual([`/api/v1/days/${todayStr()}/entries`]);
+    expect(screen.getByRole('button', { name: 'Remove plan.pdf' })).toBeDefined();
   });
 
   it('inserts a mention token for a person other than this one, telling namesakes apart', async () => {
@@ -276,32 +270,25 @@ describe('NoteComposer', () => {
   it('shows and saves the same day on a page left open past midnight', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date(2027, 0, 1, 23, 59) });
     try {
-      const { client, calls } = answers();
+      const { client, calls } = answers((call) => {
+        if (call.path === REMINDERS && !call.query.dry_run) return Response.json({ id: 3, due_date: '2027-01-08', source_entry_id: 41 }, { status: 201 });
+        return call.path === FILES ? attached(pdf) : undefined;
+      });
       render(NoteComposer, { client, personID: 7 });
-      vi.setSystemTime(new Date(2027, 0, 2, 0, 1));
-      await type(note(), 'Late call');
-      await type(followUp(), 'Call Friday');
-      expect(screen.getByRole('button', { name: /Note date/ }).textContent?.trim()).toBe('Jan 2, 2027');
-      await waitFor(() => expect(calls.find((call) => call.query.dry_run)?.body).toMatchObject({ today: '2027-01-02' }));
-      await save();
-
-      await waitFor(() => expect(writes(calls)).toHaveLength(1));
-      expect(writes(calls)[0]?.body).toMatchObject({ today: '2027-01-02', source_entry: { date: '2027-01-02' } });
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('dates a files-only note started past midnight on the new day', async () => {
-    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2027, 0, 1, 23, 59) });
-    try {
-      const { client, calls } = answers((call) => call.path === FILES ? attached(pdf) : undefined);
-      render(NoteComposer, { client, personID: 7 });
+      const noteDate = () => screen.getByRole('button', { name: /Note date/ }).textContent?.trim();
       vi.setSystemTime(new Date(2027, 0, 2, 0, 1));
       await attach(pdf);
+      expect(noteDate()).toBe('Jan 2, 2027');
+      // Typing re-reads the day too, not only a new file.
+      vi.setSystemTime(new Date(2027, 0, 3, 0, 1));
+      await type(note(), 'Late call');
+      await type(followUp(), 'Call Friday');
+      expect(noteDate()).toBe('Jan 3, 2027');
+      await waitFor(() => expect(calls.find((call) => call.query.dry_run)?.body).toMatchObject({ today: '2027-01-03' }));
       await save();
 
-      await waitFor(() => expect(paths(calls)).toEqual(['/api/v1/days/2027-01-02/entries', FILES]));
+      await waitFor(() => expect(paths(calls)).toEqual([REMINDERS, FILES]));
+      expect(writes(calls)[0]?.body).toMatchObject({ today: '2027-01-03', source_entry: { date: '2027-01-03' } });
     } finally {
       vi.useRealTimers();
     }

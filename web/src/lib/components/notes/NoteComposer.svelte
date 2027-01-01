@@ -142,13 +142,9 @@
   /** Sends one file to its saved note; a failure stays on the file. */
   async function attach(id: number, item: WaitingFile): Promise<void> {
     item.error = undefined;
-    try {
-      const { data, error } = await addDayEntryFile({ id: item.entryID! }, { file: item.file }, client);
-      if (!data) throw new Error(errorMessage(error, 'The request failed.'));
-      forget(id, item);
-    } catch (cause) {
-      item.error = errorMessage(cause, 'The request failed.');
-    }
+    const result = await addDayEntryFile({ id: item.entryID! }, { file: item.file }, client).catch(() => undefined);
+    if (result?.data) forget(id, item);
+    else item.error = result ? errorMessage(result.error, 'The request failed.') : "msgvault couldn't be reached.";
   }
 
   async function retry(item: WaitingFile): Promise<void> {
