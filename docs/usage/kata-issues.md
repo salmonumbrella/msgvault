@@ -214,13 +214,10 @@ Anyone who can read the Kata project can read all of this:
   stays readable.
 - **Where the quote sits.** The kind of source, such as `whatsapp`, msgvault's
   own message number and archive ID, the quote's position, and a fingerprint
-  (hash) of the full message text. A Docbank citation records the Docbank file
-  and transcript IDs and hashes instead of the message text's hash.
+  (hash) of the source text.
 - **Codes for your account and the message ID.** msgvault makes them with a
   secret key kept in your archive. Without that key, nobody can turn them back
   into your phone number, email address, or the message ID, or check a guess.
-- **The person and list,** if you file the issue on someone's agenda. The
-  person appears as an ID.
 
 A full backup or copy of the archive includes the key. If you restore a backup
 made before the key existed, msgvault creates a new one. Quotes saved with the
