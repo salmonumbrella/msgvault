@@ -74,6 +74,8 @@ it("adds a chosen group, offering only groups the person isn't in", async () => 
 it('creates the first group with the typed name on Enter and adds the person to it', async () => {
   const { writes } = setup([], []);
   const input = await openPicker('Advisors');
+  // A trailing space changes nothing that would be created, and Enter still takes it.
+  await fireEvent.input(input, { target: { value: 'Advisors ' } });
   await fireEvent.keyDown(input, { key: 'Enter' });
   await waitFor(() => expect(chip('Advisors')).not.toBeNull());
   expect(writes).toEqual([['/api/v1/person-groups', { name: 'Advisors' }], added(100)]);
@@ -99,6 +101,8 @@ it.each([
   ['Straße', 'STRAẞE', ['Straße']],
   ['Kır', 'Kir', ['Create group "Kir"']],
   ['Family', '\u0085FAMILY\u0085', ['Family']],
+  // Pasted with a byte-order mark, which the picker trims from what it would create.
+  ['Team', '\uFEFFTeam', ['Team']],
 ])('compares %s with the typed %s as the server does', async (name, typed, expected) => {
   setup([[3, name]], []);
   await openPicker(typed);

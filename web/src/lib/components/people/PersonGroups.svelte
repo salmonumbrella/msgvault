@@ -123,7 +123,7 @@
     {/snippet}
   </ChipStack>
   <Typeahead {options} value="" remote allowCustom={!named} customLabel={'Create group "{query}"'} fallbackLabel="Add to group" placeholder="Find or create a group"
-    emptyLabel="Type a name for a new group" onquery={text => query = text} onselect={value => void add(value)}>
+    emptyLabel="Type a name for a new group" onquery={text => query = text.trim()} onselect={value => void add(value)}>
     {#snippet trigger({ attachment })}
       <button class="add kit-control-states" type="button" aria-disabled={writing || !loaded} {@attach attachment}>+ group</button>
     {/snippet}

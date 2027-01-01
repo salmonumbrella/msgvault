@@ -299,7 +299,7 @@
     onRecordDeleted={(deletedID) => void peopleDeleted([deletedID])}
     onSplitCommitted={async (context) => { onDuplicatesChanged(); onReplaceNavigation({ directoryPersonID: context.sourcePersonID }); await directory.reconcilePersonSplit(context); await controller.reconcilePersonMerge(controller.personMergeContextSnapshot()); }}
     onReconcilePersonMerge={(context, participantsLinked, success) => participantsLinked ? refreshProfiles() : reconcilePersonMerge(context, success)}
-    onArchiveChange={() => { selection.clear(); return directory.reloadFirstPage(); }}
+    onArchiveChange={(id) => { selection.explicitKeys.delete(`person:${id}`); return directory.refreshLoadedPagesAfterSummaryWrite(id, {}); }}
     onIdentityChange={() => { onDuplicatesChanged(); return directory.reloadFirstPage(); }} durablePersonID={soloPerson} onBack={narrow ? close : undefined} />
   {/if}
 {/snippet}

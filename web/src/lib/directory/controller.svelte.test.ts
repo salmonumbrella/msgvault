@@ -1033,6 +1033,28 @@ describe('DirectoryController', () => {
     expect(controller.category).toBe('vip');
   });
 
+  it('leaves nothing loading or failed after a re-read that supersedes page one', async () => {
+    const held = deferredResponse();
+    let reads = 0;
+    const controller = new DirectoryController(createAPIClient(async () => {
+      reads += 1;
+      if (reads === 1) return Response.json({ message: 'unavailable' }, { status: 500 });
+      if (reads === 3) return held.promise;
+      return Response.json({ people: [directoryPerson(1)] });
+    }));
+    await controller.loadFirstPage();
+    await controller.refreshLoadedPagesAfterSummaryWrite(7, {});
+    expect(controller.error).toBeNull();
+
+    const superseded = controller.reloadFirstPage();
+    await controller.refreshLoadedPagesAfterSummaryWrite(7, {});
+    held.resolve(Response.json({ people: [] }));
+    await superseded;
+
+    expect(controller.rows).toEqual([directoryPerson(1)]);
+    expect(controller.loading).toBe(false);
+  });
+
   it('loads selected-person attributes with history', async () => {
     const requests: Request[] = [];
     const fetchFn = vi.fn<typeof fetch>(async (input) => {

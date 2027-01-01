@@ -87,11 +87,12 @@
   async function readArchive(owner: DirectoryProfileController, id: number): Promise<void> {
     archiveRead?.abort();
     const abort = archiveRead = new AbortController();
-    archiveFailure = null;
+    // Reading again answers an earlier read's failure, not a change's refusal. Another person's failure goes too.
+    if (archiveFailure?.retry || archiveFailure?.owner !== owner) archiveFailure = null;
     const response = await getPersonArchive({ id }, { ...client, signal: abort.signal }).catch(() => undefined);
     if (abort.signal.aborted) return;
     if (response?.data) archive = { owner, archived: response.data.archived };
-    else archiveFailure = { owner, message: "Couldn't check whether this person is archived.", retry: () => void readArchive(owner, id) };
+    else archiveFailure ??= { owner, message: "Couldn't check whether this person is archived.", retry: () => void readArchive(owner, id) };
   }
   $effect(() => {
     const owner = savedProfile, id = profileID, answer = answered;

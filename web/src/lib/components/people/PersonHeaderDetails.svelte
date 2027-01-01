@@ -95,7 +95,7 @@
 
   async function removeTag(id: number, index: number): Promise<void> {
     if (!await save(() => profile.patchProfile({ categories: { supersede: [id] } }))) return;
-    await focusAfterRemove(tagsRow, '[aria-label="Tags"] .kit-chip__trailing button', index, addTagButton);
+    await focusAfterRemove(tagsRow, '.kit-chip__trailing button', index, addTagButton);
   }
 </script>
 
