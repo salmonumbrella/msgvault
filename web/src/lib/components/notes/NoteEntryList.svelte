@@ -24,17 +24,11 @@
   let failure = $state<{ details: string; retry: () => void }>();
   let generation = 0;
 
-  /** Entries arrive newest first, so a heading's entries are next to each other. */
-  const groups = $derived.by(() => {
+  /** Entries arrive newest first, so a heading goes wherever the title changes. */
+  const titles = $derived.by(() => {
     const week = periodBounds('week', todayStr());
-    const result: { title: string; entries: DailyNoteEntry[] }[] = [];
-    for (const entry of entries) {
-      const title = entry.local_date >= week.from && entry.local_date <= week.to ? 'This week'
-        : `${months[Number(entry.local_date.slice(5, 7)) - 1]} ${entry.local_date.slice(0, 4)}`;
-      if (result.at(-1)?.title !== title) result.push({ title, entries: [] });
-      result.at(-1)!.entries.push(entry);
-    }
-    return result;
+    return entries.map((entry) => entry.local_date >= week.from && entry.local_date <= week.to ? 'This week'
+      : `${months[Number(entry.local_date.slice(5, 7)) - 1]} ${entry.local_date.slice(0, 4)}`);
   });
 
   /** Reads the entries shown again, and with `more` the next page too. */
@@ -74,15 +68,15 @@
   <NoteComposer {client} {personID} {onAnnounce} />
   <div class="list">
     {#if failure}<InlineNotice message="Couldn't load dated notes" details={failure.details || undefined} actionLabel="Retry" onaction={failure.retry} />{/if}
-    {#each groups as group}
+    {#if entries.length}
       <div>
-        <h4>{group.title}</h4>
-        {#each group.entries as entry (entry.id)}
+        {#each entries as entry, index (entry.id)}
+          {#if titles[index] !== titles[index - 1]}<h4>{titles[index]}</h4>{/if}
           <NoteEntryCard {client} {personID} {entry} {people} {onOpenPerson} onChanged={() => void load()}
             label={dayHeading(entry.local_date, entry.local_date.slice(0, 4)).replace(/ (?=\d)/, '\u00a0')} />
         {/each}
       </div>
-    {/each}
+    {/if}
     {#if loading && !entries.length}<p role="status">Loading…</p>
     {:else if !loading && !failure && !entries.length}<EmptyLine message="No dated notes yet" />
     {:else if entries.length < total && !failure}<div><Button label="Show more" disabled={loading} onclick={() => void load(true)} /></div>{/if}
@@ -93,5 +87,6 @@
   .list { display: flex; min-width: 0; flex-direction: column; gap: var(--space-section); margin-top: var(--space-pane); }
   /* The subgroup heading of a DetailSection. */
   h4 { margin: 0; color: var(--text-muted); font-size: var(--type-heading-size); font-weight: 500; line-height: var(--type-heading-line); }
+  h4:not(:first-child) { margin-top: var(--space-section); }
   p { margin: 0; color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
 </style>

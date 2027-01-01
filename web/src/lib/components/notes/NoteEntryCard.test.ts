@@ -60,7 +60,7 @@ describe('NoteEntryCard', () => {
 
   it.each([
     { change: 'the kind', text: undefined, kind: 'Email', sent: [{ kind: 'email' }] },
-    { change: 'the text', text: 'Rewritten', kind: undefined, sent: [{ body: 'Rewritten', person_ids: [7] }] },
+    { change: 'the text', text: 'Rewritten', kind: undefined, sent: [{ body: 'Rewritten' }] },
     { change: 'nothing', text: 'Entry 1 ', kind: undefined, sent: [] },
   ])('sends only what an edit changed: $change', async ({ text, kind, sent }) => {
     const { client, calls } = fakeClient(() => Response.json(entry(1)));

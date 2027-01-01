@@ -26,8 +26,9 @@
   }
   let { client, personID, entry, people = [], label, onOpenPerson, onChanged }: Props = $props();
 
+  const mentionedIn = (text: string) => new Set(noteSegments(text).flatMap((segment) => segment.kind === 'mention' ? [segment.personID] : []));
   const segments = $derived(noteSegments(entry.body));
-  const mentioned = $derived(new Set(segments.flatMap((segment) => segment.kind === 'mention' ? [segment.personID] : [])));
+  const mentioned = $derived(mentionedIn(entry.body));
   const kindLabel = $derived(NOTE_KINDS.find((option) => option.value === entry.kind)?.label ?? entry.kind);
   // The person whose page the entry was written on, when this page only has it through a mention.
   const via = $derived.by(() => {
@@ -73,10 +74,10 @@
     const change: UpdateDailyNoteEntryRequest = {};
     if (kind !== opened.entry.kind) change.kind = kind;
     if (body.trim() !== opened.entry.body) {
-      // People the old text mentioned follow the new text. The others stay, and a note always keeps one.
-      const kept = opened.entry.person_ids.filter((id) => !opened.mentioned.has(id));
+      // Only a removed mention takes a person off; else the server keeps the current ones. A note keeps one.
       change.body = body.trim();
-      change.person_ids = kept.length ? kept : [personID];
+      const kept = opened.entry.person_ids.filter((id) => !opened.mentioned.has(id) || mentionedIn(body).has(id));
+      if (kept.length < opened.entry.person_ids.length) change.person_ids = kept.length ? kept : [personID];
     }
     // The server refuses an edit that changes nothing.
     if (Object.keys(change).length) await run(() => updateDayEntry({ id: entry.id }, change, client));

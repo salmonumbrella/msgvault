@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import NoteEntryList from './NoteEntryList.svelte';
@@ -84,6 +84,31 @@ describe('NoteEntryList', () => {
 
     await screen.findByText('Entry 2');
     expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Note' }).value).toBe('Unsent words');
+  });
+
+  it('keeps an open edit when a save adds a heading above it', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => release = resolve);
+    let saved = false;
+    const old = entry(1, { local_date: '2026-09-01' });
+    const { client } = fakeClient((call) => {
+      if (call.method === 'POST') return held.then(() => { saved = true; return Response.json(entry(2), { status: 201 }); });
+      const entries = saved ? [entry(2), old] : [old];
+      return Response.json({ entries, total_count: entries.length, people: [] });
+    });
+    render(NoteEntryList, { client, personID: 7 });
+    await screen.findByText('Entry 1');
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Note' }), { target: { value: 'Entry 2' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save note' }));
+    await fireEvent.click(screen.getByRole('button', { name: /^Actions for note from/ }));
+    await fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+    const field = () => within(screen.getByRole('dialog', { name: 'Edit note' })).getByRole<HTMLTextAreaElement>('textbox', { name: 'Note' });
+    await fireEvent.input(field(), { target: { value: 'Unsent edit' } });
+
+    release();
+
+    await waitFor(() => expect(headings()).toEqual(['This week', 'September 2026']));
+    expect(field().value).toBe('Unsent edit');
   });
 
   it('shows the note of a save that ends after it is mounted', async () => {
