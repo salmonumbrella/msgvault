@@ -10,9 +10,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"go.kenn.io/msgvault/internal/logging"
 )
 
 // Files returns the sorted list of log files to read. The daemon's
@@ -21,13 +24,13 @@ import (
 // daemon's output. When all is false, it returns today's structured log file
 // (if present) plus serve.log; when all is true it returns every regular file
 // in the logs directory (not just the msgvault-YYYY-MM-DD.log pattern) plus
-// serve.log.
+// serve.log and its numbered copies.
 func Files(dir, serveLogPath string, all bool) ([]string, error) {
 	appendIfExists := func(files []string, path string) []string {
-		if path == "" {
+		if path == "" || slices.Contains(files, path) {
 			return files
 		}
-		if _, err := os.Stat(path); err == nil {
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
 			return append(files, path)
 		}
 		return files
@@ -39,6 +42,11 @@ func Files(dir, serveLogPath string, all bool) ([]string, error) {
 	}
 
 	files := appendIfExists(dirFiles, serveLogPath)
+	if all && serveLogPath != "" {
+		for i := 1; i <= logging.KeepRotated; i++ {
+			files = appendIfExists(files, fmt.Sprintf("%s.%d", serveLogPath, i))
+		}
+	}
 	sort.Slice(files, func(i, j int) bool {
 		return logFileSortKey(files[i]) < logFileSortKey(files[j])
 	})
@@ -97,9 +105,9 @@ func logDirFiles(dir string, all bool) ([]string, error) {
 // one left over from an earlier run doesn't hide newer logs.
 func logFileSortKey(path string) string {
 	name := filepath.Base(path)
-	if name == "serve.log" {
+	if suffix, ok := strings.CutPrefix(name, "serve.log"); ok {
 		if info, err := os.Stat(path); err == nil {
-			return logNameForDay(info.ModTime()) + ".999z"
+			name = logNameForDay(info.ModTime()) + "z.log" + suffix
 		}
 	}
 	// msgvault-2026-04-11.log   -> date=2026-04-11 suffix=999 (active, last)
@@ -262,7 +270,7 @@ func PrintTail(
 	}
 
 	scan := func(path string) error {
-		f, err := os.Open(path)
+		f, err := openFollowedLog(path)
 		if err != nil {
 			return fmt.Errorf("open %s: %w", path, err)
 		}
@@ -341,7 +349,7 @@ func Follow(
 				continue
 			}
 		}
-		if err != nil && err != io.EOF {
+		if err != nil && !errors.Is(err, io.EOF) {
 			return fmt.Errorf("read log line: %w", err)
 		}
 		if next != "" {
@@ -354,7 +362,7 @@ func Follow(
 				next = ""
 				continue
 			case errors.Is(err, os.ErrNotExist):
-				next = "" // rotated again just now; look again after the wait
+				// Rotated again just now. afterShrink clears next after the wait.
 			default:
 				return fmt.Errorf("open %s: %w", next, err)
 			}
@@ -367,7 +375,36 @@ func Follow(
 			return nil
 		case <-time.After(300 * time.Millisecond):
 		}
+		if f, next, partial, err = afterShrink(f, path, partial); err != nil {
+			return err
+		}
+		base = path
+		reader.Reset(f) // nothing is buffered after the end of a file
 	}
+}
+
+// afterShrink returns what to read after a wait. serve.log is emptied in place,
+// so inherited append handles stay valid, once its lines are in path.1. That copy
+// is read on from the old offset, keeping the partial line, with path next.
+// Without the copy, f is read again from the start.
+func afterShrink(f *os.File, path string, partial []byte) (*os.File, string, []byte, error) {
+	pos, posErr := f.Seek(0, io.SeekCurrent)
+	info, statErr := f.Stat()
+	shrunk := posErr == nil && statErr == nil && info.Size() < pos
+	if !shrunk {
+		return f, "", partial, nil
+	}
+	if copied, err := openFollowedLog(path + ".1"); err == nil {
+		if _, err := copied.Seek(pos, io.SeekStart); err == nil {
+			_ = f.Close()
+			return copied, path, partial, nil
+		}
+		_ = copied.Close()
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return f, "", partial, fmt.Errorf("rewind log: %w", err)
+	}
+	return f, "", nil, nil
 }
 
 // openFollowedLog opens a log so that the daemon can still rename it. On Windows

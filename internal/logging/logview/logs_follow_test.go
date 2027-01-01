@@ -3,6 +3,7 @@ package logview
 import (
 	"bytes"
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/logging"
 )
 
 func TestFollowLogFileContinuesInNewFile(t *testing.T) {
@@ -72,5 +74,44 @@ func TestFollowLogFileContinuesInNewFile(t *testing.T) {
 			}
 		}
 		assert.Equal(t, []string{"last-before-full", "first-after-full", "second-file", "third-file", "fourth-file", "last-of-day", "first-of-next-day"}, messages)
+	})
+}
+
+func TestFollowServeLogAfterRotation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "serve.log")
+		writeFile(t, path, "earlier\n")
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+		require.NoError(t, err)
+		defer func() { _ = file.Close() }()
+		// The daemon's writer rotates serve.log before its next record.
+		result, err := logging.BuildHandler(logging.Options{
+			ConsolePath: path, Stderr: file, FileDisabled: true, MaxFileBytes: 20, HumanConsole: true,
+		})
+		require.NoError(t, err)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var out bytes.Buffer
+		done := make(chan error, 1)
+		go func() { done <- Follow(ctx, path, Filter{}, &out) }()
+		synctest.Wait()
+		_, err = file.WriteString("unfinished line")
+		require.NoError(t, err)
+		time.Sleep(time.Second)
+		_, err = file.WriteString(" ends\nunread line\n")
+		require.NoError(t, err)
+		slog.New(result.Handler).Info("after rotation")
+		time.Sleep(time.Second)
+
+		// Emptied by hand, without a copy to read first.
+		_, err = file.WriteString("dropped half")
+		require.NoError(t, err)
+		time.Sleep(time.Second)
+		require.NoError(t, os.Remove(path+".1"))
+		writeFile(t, path, "by hand\n")
+		time.Sleep(time.Second)
+		cancel()
+		require.NoError(t, <-done)
+		assert.Equal(t, "unfinished line ends\nunread line\nafter rotation\nby hand\n", out.String())
 	})
 }

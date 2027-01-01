@@ -1059,6 +1059,13 @@ msgvault writes daily logs as newline-delimited JSON in
 `msgvault-YYYY-MM-DD.log` (UTC date). When a daily file exceeds 50 MiB, it
 rotates to `.log.1`, `.log.2`, and so on, keeping up to 5 rotated files.
 
+The background daemon's own log, `<data_dir>/serve.log`, has the same limit,
+even when file logging is off. At 50 MiB it starts again, and the five newest
+old files stay beside it as `serve.log.1` (newest) to `serve.log.5`. When the
+background daemon starts, a log of 49 MiB or more starts again right away.
+Raw output that skips the normal logging, such as a startup message or an error
+from a helper program, can be lost if it is written while the file starts again.
+
 With SQL logging enabled, slow and error entries include query arguments and
 streaming query durations, which helps you diagnose expensive reads without
 enabling full trace output.

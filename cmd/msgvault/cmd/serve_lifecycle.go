@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/msgvault/internal/cliprogress"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/daemonanalytics"
+	"go.kenn.io/msgvault/internal/logging"
 	"go.kenn.io/msgvault/internal/promo"
 	"go.kenn.io/msgvault/internal/scheduler/daemonjobs"
 	"go.kenn.io/msgvault/internal/syncalert"
@@ -1044,21 +1045,11 @@ func startServeBackgroundProcess(c *config.Config, opts backgroundServeStartOpti
 		}
 	}
 	logPath := serveLogPath(c.Data.DataDir)
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	logFile, offset, err := logging.OpenServeLog(logPath)
 	if err != nil {
-		return nil, fmt.Errorf("open serve log: %w", err)
+		return nil, err
 	}
 	defer func() { _ = logFile.Close() }()
-	if _, err := fmt.Fprintf(logFile,
-		"\n--- msgvault serve background start %s ---\n",
-		time.Now().Format(time.RFC3339),
-	); err != nil {
-		return nil, fmt.Errorf("write serve log header: %w", err)
-	}
-	logInfo, err := logFile.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("stat serve log: %w", err)
-	}
 
 	devNull, err := os.Open(os.DevNull)
 	if err != nil {
@@ -1083,7 +1074,7 @@ func startServeBackgroundProcess(c *config.Config, opts backgroundServeStartOpti
 		return nil, err
 	}
 	proc.LogPath = logPath
-	proc.LogOffset = logInfo.Size()
+	proc.LogOffset = offset
 	return proc, nil
 }
 

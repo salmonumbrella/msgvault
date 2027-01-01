@@ -44,6 +44,12 @@ import (
 	"go.kenn.io/kit/atomicfile"
 )
 
+const (
+	maxFileBytes = 50 << 20
+	// KeepRotated is the default number of old logs to keep.
+	KeepRotated = 5
+)
+
 // Options controls how BuildHandler constructs the slog handler.
 type Options struct {
 	// LogsDir is the directory in which daily log files are
@@ -82,6 +88,9 @@ type Options struct {
 	// Stderr is the writer used for interactive output. Nil
 	// defaults to os.Stderr. Tests override this to capture.
 	Stderr io.Writer
+
+	// ConsolePath names the background daemon log inherited as stderr.
+	ConsolePath string
 
 	// HumanConsole renders stderr records for people instead of
 	// logfmt: a level prefix and the message, with attributes in
@@ -242,10 +251,10 @@ func BuildHandler(opts Options) (*Result, error) {
 		now = time.Now
 	}
 	if opts.MaxFileBytes <= 0 {
-		opts.MaxFileBytes = 50 * 1024 * 1024
+		opts.MaxFileBytes = maxFileBytes
 	}
 	if opts.KeepRotated <= 0 {
-		opts.KeepRotated = 5
+		opts.KeepRotated = KeepRotated
 	}
 
 	level := parseLevel(opts.LevelString)
@@ -254,6 +263,13 @@ func BuildHandler(opts Options) (*Result, error) {
 	}
 
 	res := &Result{Level: level, RunID: newRunID()}
+
+	if opts.ConsolePath != "" {
+		stderr = &serveLogWriter{
+			stderr: stderr, path: opts.ConsolePath, keep: opts.KeepRotated,
+			maxBytes: opts.MaxFileBytes, limit: opts.MaxFileBytes,
+		}
+	}
 
 	// Always build the stderr handler: human-readable when the output
 	// reaches an interactive user, logfmt otherwise.
@@ -546,10 +562,14 @@ func openSharedLog(path string) (*os.File, error) {
 // copies. It moves copies only up to the first free number. When path itself
 // cannot be moved, number 1 stays free, so trying again drops no further copy.
 func rotate(path string, keep int) error {
+	if err := shiftCopies(path, keep); err != nil {
+		return err
+	}
+	return atomicfile.Replace(path, path+".1")
+}
+
+func shiftCopies(path string, keep int) error {
 	slot := func(i int) string {
-		if i == 0 {
-			return path
-		}
 		return fmt.Sprintf("%s.%d", path, i)
 	}
 	free := 1
@@ -560,7 +580,7 @@ func rotate(path string, keep int) error {
 			return err
 		}
 	}
-	for i := min(free, keep); i >= 1; i-- {
+	for i := min(free, keep); i > 1; i-- {
 		if err := atomicfile.Replace(slot(i-1), slot(i)); err != nil {
 			return err
 		}

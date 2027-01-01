@@ -96,7 +96,8 @@ If you have `[remote].url` configured, `--local` now selects the **local daemon*
 
 You see a few new files under `~/.msgvault/`:
 
-- `serve.log`: background daemon log, shown by `msgvault logs`.
+- `serve.log`: background daemon log, shown by `msgvault logs`. It starts again at 50 MiB.
+- `serve.log.1` to `serve.log.5`: the five newest old daemon logs, newest first. Read them with `msgvault logs --all`.
 - `daemon.lock`, `db.write.lock`, `serve.background.lock`: ownership and launch locks.
 - A daemon runtime record holding the daemon's port, version, and API schema, which CLI processes use to discover the auto-selected port. The daemon checks this record every 30 seconds and republishes it if it is missing, so a record removed out from under a running daemon heals itself without a restart.
 

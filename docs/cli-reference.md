@@ -8189,7 +8189,7 @@ msgvault logs [flags]
 | `--run-id <id>` | — | Filter to a single run (matches on prefix) |
 | `--level <level>` | — | Filter by log level: `debug`, `info`, `warn`, `error` |
 | `--grep <string>` | — | Substring filter applied to the raw JSON record |
-| `--all` | `false` | Read every log file in the logs directory, not just today's |
+| `--all` | `false` | Read every log file, not just today's, including the background daemon's old `serve.log.1` to `serve.log.5` |
 | `--path` | `false` | Print the selected daemon's log directory path and exit |
 
 Examples:
