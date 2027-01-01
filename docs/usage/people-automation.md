@@ -133,8 +133,8 @@ Settings uses only the default request format for each API style. If the check
 fails because your server doesn't accept that format, add the provider with
 `provider add`, which also tries other formats.
 
-**What uses which model**, also under **People sweep**, shows the model or
-provider for profile details from messages, briefs, promises in
+**What uses which model**, at the top of the **People** settings page, shows the
+model or provider for profile details from messages, briefs, promises in
 [open loops](open-loops.md#promises), and web lookups, or **Off**. A provider you
 chose but haven't allowed isn't shown as in use.
 
