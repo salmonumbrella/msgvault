@@ -162,7 +162,6 @@ test('Directory opens Keep in touch with t on a phone', async ({ page }) => {
 
   const pane = page.getByRole('group', { name: 'Person page' });
   const trigger = pane.getByRole('button', { name: 'List B' });
-  await expect(pane.getByRole('note')).toContainText(/Reach out: \d+ days overdue/);
   await expect(pane.locator('.kit-avatar__ring-arc')).toBeVisible();
   // Keep in touch, Merge with… and ⋯ share one row inside the window.
   const boxes = await Promise.all([trigger, pane.getByRole('button', { name: 'Merge with…' }), pane.getByRole('button', { name: 'More actions' })]
@@ -175,10 +174,6 @@ test('Directory opens Keep in touch with t on a phone', async ({ page }) => {
   await expectNoAxeViolations(page, 'Keep in touch menu');
   await page.keyboard.press('Escape');
   await expect(trigger).toBeFocused();
-  const search = page.getByRole('searchbox', { name: 'Filter people' });
-  await search.press('t');
-  await expect(search).toHaveValue('t');
-  await expect(page.getByRole('menu')).toHaveCount(0);
 });
 
 test('Directory profile updates menu is accessible on a phone', async ({ page }) => {

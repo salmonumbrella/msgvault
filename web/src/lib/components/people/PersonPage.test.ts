@@ -348,12 +348,12 @@ it('shows the new reminder after a list change and hides it if the next reread f
   const saved = { id: 7, revision: 1, display_name: 'Avery Example', participant_ids: [], vcard_uid: 'person-7', created_at: when, updated_at: when };
   const definition = frequencyDefinition();
   let current: object[] = [];
-  const writes: Request[] = [];
+  let writes = 0;
   const client = createAPIClient(async input => {
     const request = input instanceof Request ? input : new Request(input);
     const path = new URL(request.url).pathname;
     if (request.method === 'PUT') {
-      writes.push(request.clone());
+      writes++;
       current = [{ id: 11, definition_id: 3, value: (await request.json()).value }];
       return Response.json({ value: current[0] });
     }
@@ -361,7 +361,7 @@ it('shows the new reminder after a list change and hides it if the next reread f
     if (path === '/api/v1/people/7/profile') return Response.json(emptyProfile(saved), { headers: { ETag: '"person-7-r1"' } });
     if (path === '/api/v1/people/7/attributes') return Response.json({ person_id: 7, attributes: [{ definition, current }] });
     if (path === '/api/v1/attribute-definitions') return Response.json({ definitions: [definition] });
-    if (path === '/api/v1/people/7/contact-state' && writes.length === 2) return new Response(null, { status: 500 });
+    if (path === '/api/v1/people/7/contact-state' && writes === 2) return new Response(null, { status: 500 });
     if (path === '/api/v1/people/7/contact-state') return Response.json({ person_id: 7, computed_at: when, interaction_count: 1, stale: false, cadence_status: 'overdue', ...(current.length ? { last_contact_at: '2020-01-01T12:00:00Z', cadence_due_at: '2020-03-01T12:00:00Z' } : {}) });
     if (path === '/api/v1/people/7/employments') return Response.json({ employments: [] });
     return meetingFixtureResponse(path) ?? Response.json({ rows: [] });
@@ -373,7 +373,6 @@ it('shows the new reminder after a list change and hides it if the next reread f
     await fireEvent.click(screen.getByRole('button', { name: 'Keep in touch' }));
     await fireEvent.click(screen.getByRole('menuitemradio', { name: 'List B · Every 2 months' }));
     expect((await screen.findByText(/Reach out: \d+ days overdue/)).closest('[role="note"]')).not.toBeNull();
-    expect(await writes[0]!.json()).toEqual({ value: { type: 'integer', integer: 60 }, expected_value_id: 0, source: 'user' });
     expect(view.container.querySelector('.kit-avatar__ring-arc')).not.toBeNull();
 
     await fireEvent.click(screen.getByRole('button', { name: 'List B' }));

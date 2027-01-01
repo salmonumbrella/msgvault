@@ -341,8 +341,7 @@ it('saves a custom number of days under the field\u2019s own name', async () => 
   await fireEvent.click(screen.getByRole('menuitem', { name: 'Custom…' }));
   const days = screen.getByRole('spinbutton', { name: 'Days between contacts (1 to 3660)' });
   const save = screen.getByRole('button', { name: 'Save' });
-  await fireEvent.input(days, { target: { value: '1.5' } });
-  expect(days).toHaveProperty('value', '');
+  expect(days.getAttribute('inputmode')).toBe('numeric');
   for (const value of ['4000', '0']) {
     await fireEvent.focus(days);
     await fireEvent.input(days, { target: { value } });

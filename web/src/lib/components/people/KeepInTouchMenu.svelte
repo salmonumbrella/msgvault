@@ -69,7 +69,7 @@
   <Dialog title="Keep in touch" width="small" primaryLabel="Save" primaryDisabled={!valid} onprimary={saveEntered} onclose={() => entering = false}>
     <label for={id}>Days between contacts (1 to {DUE_WITHIN_MAX})</label>
     <!-- Without preventDefault, Enter would also press the button that gets focus back, and reopen the menu. -->
-    <NumberInput {id} bind:value={entered} invalid={entered !== null && !valid} block autofocus onkeydown={event => { if (event.key === 'Enter' && !isComposingKey(event)) { event.preventDefault(); saveEntered(); } }} />
+    <NumberInput {id} min={0} bind:value={entered} invalid={entered !== null && !valid} block autofocus onkeydown={event => { if (event.key === 'Enter' && !isComposingKey(event)) { event.preventDefault(); saveEntered(); } }} />
   </Dialog>
 {/if}
 
