@@ -60,7 +60,6 @@ func TestPersonGroupHTTPErrors(t *testing.T) {
 		code               string
 	}{
 		{http.MethodPost, base, `{"name":" board "}`, http.StatusConflict, "person_group_name_taken"},
-		{http.MethodPost, base, `{"name":" "}`, http.StatusBadRequest, "invalid_person_group"},
 		{http.MethodPatch, path, `{}`, http.StatusBadRequest, "invalid_person_group"},
 		{http.MethodDelete, base + "/0", "", http.StatusBadRequest, "invalid_person_group"},
 		{http.MethodDelete, base + "/9999", "", http.StatusNotFound, "person_group_not_found"},

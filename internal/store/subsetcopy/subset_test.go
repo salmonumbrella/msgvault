@@ -375,6 +375,12 @@ func TestSubsetPersonMergePacketWithAbsorbedTrackingIsComplete(t *testing.T) {
 	require.NoError(err)
 	_, err = source.SetPersonTrackingContext(ctx, absorbed.ID, true)
 	require.NoError(err)
+	group, err := source.CreatePersonGroupContext(ctx, "Board", "anchor")
+	require.NoError(err)
+	_, err = source.CreatePersonGroupContext(ctx, "Empty", "")
+	require.NoError(err)
+	_, err = source.AddPersonGroupMembersContext(ctx, group.ID, []int64{survivor.ID, absorbed.ID})
+	require.NoError(err)
 	merged, err := source.MergePersonsContext(ctx, store.PersonMergeRequest{
 		SurvivorID: survivor.ID, AbsorbedID: absorbed.ID,
 		ExpectedSurvivorRevision: survivor.Revision,
@@ -398,42 +404,7 @@ func TestSubsetPersonMergePacketWithAbsorbedTrackingIsComplete(t *testing.T) {
 	tracking, err := destination.GetPersonTrackingContext(ctx, merged.Person.ID)
 	require.NoError(err)
 	require.True(tracking.Tracked)
-}
 
-func TestSubsetPersonGroupMergeUndo(t *testing.T) {
-	require := require.New(t)
-	ctx := t.Context()
-	sourcePath := createTestSourceDB(t, t.TempDir(), 4)
-	source, err := store.Open(sourcePath)
-	require.NoError(err)
-	survivor, _, err := source.CreatePersonFromParticipant(1)
-	require.NoError(err)
-	absorbed, _, err := source.CreatePersonFromParticipant(2)
-	require.NoError(err)
-	group, err := source.CreatePersonGroupContext(ctx, "Board", "anchor")
-	require.NoError(err)
-	_, err = source.CreatePersonGroupContext(ctx, "Empty", "")
-	require.NoError(err)
-	_, err = source.AddPersonGroupMembersContext(ctx, group.ID, []int64{survivor.ID, absorbed.ID})
-	require.NoError(err)
-	merged, err := source.MergePersonsContext(ctx, store.PersonMergeRequest{
-		SurvivorID: survivor.ID, AbsorbedID: absorbed.ID,
-		ExpectedSurvivorRevision: survivor.Revision,
-		ExpectedAbsorbedRevision: absorbed.Revision,
-		IdempotencyKey:           "subset-absorbed-group", Actor: "test",
-	})
-	require.NoError(err)
-	require.NoError(source.Close())
-
-	destinationDir := filepath.Join(t.TempDir(), "subset")
-	_, err = store.CopySubsetWithOptions(t.Context(), sourcePath, destinationDir, 4, subsetcopy.Options{
-		IncludeIdentity: true, IncludeProfiles: true,
-		IncludeAttributes: true, IncludeVCardResources: true,
-	})
-	require.NoError(err)
-	destination, err := store.Open(filepath.Join(destinationDir, "msgvault.db"))
-	require.NoError(err)
-	t.Cleanup(func() { require.NoError(destination.Close()) })
 	groups, err := destination.ListPersonGroupsContext(ctx)
 	require.NoError(err)
 	require.Len(groups, 1)
