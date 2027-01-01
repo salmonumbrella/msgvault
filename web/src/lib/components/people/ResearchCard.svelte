@@ -223,7 +223,7 @@
 {#snippet olderLookups()}
   <div class="rows">
     {#each older as item (item.attempt.id)}
-      {#snippet fold()}<div class="lookup">{@render lookup(item)}</div>{/snippet}
+      {#snippet fold()}<div class="lookup older">{@render lookup(item)}</div>{/snippet}
       <DetailRow actionLabel={`lookup of ${formatShortDateTime(item.attempt.created_at)}`} menu={menu(item)}
         description={`${formatShortDateTime(item.attempt.created_at)} · ${item.provider}`}
         details={item.findings.length || item.citations.length || item.sources.length ? fold : undefined}>
@@ -309,6 +309,8 @@
 <style>
   .research, .lookup { display: grid; min-width: 0; gap: var(--space-group); }
   .rows { display: grid; min-width: 0; }
+  /* An opened older lookup ends at its own row's divider, not at a second one above it. */
+  .older > .rows:last-child > :global(.detail-row:last-child) { box-shadow: none; }
   /* Rows pad themselves; text or buttons need the same room before the older lookups. */
   .research:not(:last-child) > .lookup > :is(p, .buttons):last-child { margin-bottom: var(--row-pad-y); }
   .buttons { display: flex; flex-wrap: wrap; gap: var(--control-gap); }
