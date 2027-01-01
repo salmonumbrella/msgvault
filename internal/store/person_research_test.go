@@ -77,3 +77,70 @@ func TestListPersonResearch(t *testing.T) {
 		assert.Equal(t, finding.TargetKind == personfacts.TargetEmployment, finding.StillCurrent)
 	}
 }
+
+func TestListPersonResearchRefresh(t *testing.T) {
+	ctx := t.Context()
+	f := newEnrichmentResultFixture(t)
+	_, err := f.store.CommitEnrichmentClaims(ctx, f.commit)
+	require.NoError(t, err)
+	f.beginRefresh(t)
+	f.result.RequestID = "refresh-request"
+	f.result.JobID = "refresh-job"
+	f.result.Claims = f.result.Claims[:1]
+	f.result.Claims[0].SubmittedValue = []byte(`"email"`)
+	f.reseal(t)
+	_, err = f.store.CommitEnrichmentClaims(ctx, f.commit)
+	require.NoError(t, err)
+
+	page, err := f.repo.ListPersonResearchContext(ctx, f.person.ID, 0, 1)
+	require.NoError(t, err)
+	require.Len(t, page, 1)
+	require.Len(t, page[0].Findings, 1)
+	assert.Equal(t, "email", page[0].Findings[0].Value)
+}
+
+func TestListPersonResearchEmployment(t *testing.T) {
+	for _, change := range []string{"merge", "retitle", "end"} {
+		t.Run(change, func(t *testing.T) {
+			ctx := t.Context()
+			st, id, _ := newPersonFactProjectionStore(t)
+			f := enrichmentResultWithTarget(t, st, id, "employment", `{"organization":{"name":"Example Company","domain":"company.example"},"title":"Engineer"}`)
+			_, err := st.CommitEnrichmentClaims(ctx, f.commit)
+			require.NoError(t, err)
+			jobs, err := st.ListEmploymentsContext(ctx, EmploymentFilter{PersonID: id})
+			require.NoError(t, err)
+			require.Len(t, jobs, 1)
+			job := jobs[0]
+			switch change {
+			case "merge":
+				org, err := st.GetOrganizationContext(ctx, job.OrganizationID)
+				require.NoError(t, err)
+				root, err := st.CreateOrganizationContext(ctx, OrganizationInput{Name: "Example Group", Kind: OrganizationKindCompany})
+				require.NoError(t, err)
+				_, err = st.MergeOrganizationsContext(ctx, root.ID, root.Revision, org.ID, org.Revision)
+				require.NoError(t, err)
+			case "retitle":
+				_, err = st.UpdateEmploymentContext(ctx, job.ID, job.Revision, EmploymentInput{
+					PersonID: id, OrganizationID: job.OrganizationID, Title: new("Manager"),
+					IsCurrent: &job.IsCurrent, Source: job.Source, SourceRef: job.SourceRef,
+				})
+				require.NoError(t, err)
+			case "end":
+				end, err := ParsePartialDate("2026-12")
+				require.NoError(t, err)
+				_, err = st.EndEmploymentContext(ctx, job.ID, job.Revision, end)
+				require.NoError(t, err)
+			}
+			page, err := f.repo.ListPersonResearchContext(ctx, id, 0, 1)
+			require.NoError(t, err)
+			require.Len(t, page, 1)
+			for _, finding := range page[0].Findings {
+				if finding.TargetKind == personfacts.TargetEmployment {
+					assert.Equal(t, change == "merge", finding.StillCurrent)
+					return
+				}
+			}
+			require.Fail(t, "missing employment finding")
+		})
+	}
+}

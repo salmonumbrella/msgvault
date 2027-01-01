@@ -738,8 +738,8 @@ func (s *Handler) handlePersonResearch(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	before, _, err := apiwire.QueryInt64(r, "before_id")
-	if err != nil || before < 0 || len(r.URL.Query()["before_id"]) > 1 {
+	before, err := contactQueryInteger(r, "before_id", 0, 0)
+	if err != nil {
 		apiwire.WriteError(w, http.StatusBadRequest, "bad_request", "before_id must be a non-negative integer")
 		return
 	}
