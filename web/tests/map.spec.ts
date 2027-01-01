@@ -387,13 +387,14 @@ test('moves a pin by dragging, clicking and arrow keys, and Cancel goes back to 
   await page.mouse.up();
   await expect.poll(offBy(page, dropped)).toBeLessThan(1.5);
 
-  // A click on the map puts the pin's tip there.
+  // A click on the map puts the pin's tip there and focuses it.
   const map = (await adjusting.getByRole('region', { name: 'Map for the pin' }).boundingBox())!;
   await page.mouse.click(map.x + 100, map.y + 100);
   await expect.poll(offBy(page, { x: map.x + 100 - box.width / 2, y: map.y + 100 - box.height / 2 - 14 })).toBeLessThan(1.5);
 
+  await expect(marker(page)).toBeFocused();
+
   // Arrow keys move the pin and leave the map where it is.
-  await marker(page).focus();
   const clicked = await corner(page);
   await page.keyboard.press('ArrowRight');
   await expect.poll(offBy(page, { x: clicked.x + 1, y: clicked.y })).toBeLessThan(0.6);

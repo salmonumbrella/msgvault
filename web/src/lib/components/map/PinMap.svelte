@@ -3,8 +3,8 @@
   import { Marker, type Map as MapLibreMap } from 'maplibre-gl';
   import MapCanvas from './MapCanvas.svelte';
 
-  /** Close enough to tell neighboring towns apart. */
-  const ZOOM = 7;
+  /** Far enough out that coasts or borders, all the map draws, show around an inland town. */
+  const ZOOM = 4.5;
 
   type Point = { lng: number; lat: number };
 
@@ -54,6 +54,8 @@
     instance.on('click', (event) => {
       if (dragged || marker?.getElement().contains(event.originalEvent.target as Node)) return;
       put(event.lngLat);
+      // So the arrow keys move the pin from here, not the map.
+      marker!.getElement().focus({ preventScroll: true });
       onMove(event.lngLat);
     });
   }
