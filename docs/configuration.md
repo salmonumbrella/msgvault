@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: Configuration
 description: Configuration file reference, environment variables, and file locations.
 ---
@@ -29,7 +29,7 @@ Those daemon-only settings are `[server]`, `MSGVAULT_API_PORT`, and
 `MSGVAULT_CORS_CREDENTIALS` (excluding `daemon_auto_start`,
 `daemon_auto_restart`, and the other `MSGVAULT_*` overrides), `[web]`,
 `[integrations.*]`, `[carddav]`, `[carddav_connections]`,
-`[people.identity_scoring]`, `[people.tiers]`, `[sync]`
+`[people.identity_scoring]`, `[people.tiers]`, `[map]`, `[sync]`
 (`imap_max_commands_per_minute` and `imap_skip_folders`), the `schedule` of
 enabled `[[accounts]]` entries, the `phone` of enabled `[[whatsapp_apple]]`
 entries, `[[imap.drafts]]`, `[[gmail.drafts]]`, `[[beeper.drafts]]`, and
@@ -3373,6 +3373,68 @@ batches or two minutes.
 | `timezone` | `UTC` | IANA zone name for day bucketing. If you set it, it also applies to mail and chat dates in `msgvault search` and the terminal UI, to People dates and the Relationship calendar in the terminal UI, and to [meeting dates](usage/meetings.md#understand-meeting-time-and-coverage). These otherwise use the computer's time zone. In People, timed calendar events use the display time zone. All-day events keep their dates. Plain dates in `before:` and `after:` and the terminal UI's time groups stay in UTC; to search a local date, [add a UTC offset](usage/searching.md#quotes-dates-and-pasted-addresses). `Local` is rejected because the projection keys replay on the persisted zone name. |
 | `max_direct_counterparts` | `25` | Largest conversation still projected as direct activity between its participants. |
 | `batch_size` | `500` | Messages per projection batch. |
+
+### `[map]` {#map}
+
+On unreleased `main`, the [people map](usage/people.md#see-where-saved-people-live)
+can show people at their street address instead of the center of their town. To
+do that, it sends their addresses to a geocoder: a server that turns an address
+into a point on a map. This is off until you name a server and agree to send it
+addresses:
+
+```toml
+[map]
+geocoder_url = "https://geocoder.example.com"
+geocoder_consent = true
+```
+
+Restart the daemon after changing this section.
+
+| Key | Default | Description |
+|---|---|---|
+| `geocoder_url` | — | Base URL of a server with the [Nominatim search API](https://nominatim.org/release-docs/latest/api/Search/), without `/search`. Use `https`, or `http` only for `localhost` or a loopback or private IP address. |
+| `geocoder_consent` | `false` | Allow msgvault to send addresses to that server. If you set `geocoder_url` without it, the daemon doesn't start. |
+
+**What is sent.** msgvault sends one postal address for each saved person, the
+one the map uses, and only to the server you name. It sends the street, town,
+region, postal code, and country, or the address as you typed it on one line.
+It doesn't add the person's name or the address's label, suite, or PO box
+fields, but anything typed into the street or one-line address goes with it.
+The server also sees your IP address and msgvault version. Addresses with
+[saved coordinates](usage/people.md#see-where-saved-people-live) are never sent.
+
+**How often.** While the daemon runs, it checks for new addresses every ten
+minutes and sends at most one request a second. It sends each address once, even
+if several people share it. If the server finds nothing, msgvault asks again
+after seven days. If a request fails, it tries again at a later check. Naming a
+different server sends every address to that one.
+
+**What is kept.** The archive keeps each address sent, the server's URL, the
+point it returned or that it found nothing, and the time. While lookups are on,
+msgvault deletes answers for addresses the map no longer uses.
+
+**How to stop.** Remove `geocoder_url` and restart the daemon. Nothing more is
+sent, and the map goes back to town centers. Saved answers stay in the archive
+unused, even if you later delete the address or person. msgvault can't recall
+addresses the server already received.
+
+#### Choose a server {#map-geocoder-server}
+
+- **Your own Nominatim** keeps addresses on computers you control.
+  [Install it](https://nominatim.org/release-docs/latest/admin/Installation/),
+  [import](https://nominatim.org/release-docs/latest/admin/Import/) an
+  OpenStreetMap extract covering the places your people live, and
+  [deploy it](https://nominatim.org/release-docs/latest/admin/Deployment-Python/).
+  Set `geocoder_url` to its address, such as `http://192.168.1.20`. Opening
+  `/status` under that address should show `OK`. It can't find addresses outside
+  the extract.
+- **A hosted provider** works if it offers the Nominatim search API, allows
+  personal data, and needs no API key. msgvault has no setting for a key and
+  rejects one in the URL's query.
+- **OpenStreetMap's public server**, `nominatim.openstreetmap.org`, is refused.
+  Its [usage policy](https://operations.osmfoundation.org/policies/nominatim/)
+  asks people not to submit personal data, and a home address is personal data.
+  The policy also limits bulk and repeated lookups.
 
 ### `[mcp_events]`
 

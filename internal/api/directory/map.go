@@ -28,18 +28,18 @@ type PlacedPerson struct {
 
 	Latitude     float64 `json:"latitude"`
 	Longitude    float64 `json:"longitude"`
-	PinSource    string  `json:"pin_source" enum:"saved_point,geocoder,town_center" doc:"saved_point uses coordinates saved with the address; geocoder uses the configured server; town_center uses the center of the matched town"`
+	PinSource    string  `json:"pin_source" enum:"saved_point,geocoder,town_center" doc:"saved_point uses coordinates saved with the address; geocoder uses the point returned by the server in geocoder_host; town_center uses the center of the matched town"`
 	MatchedPlace string  `json:"matched_place,omitzero" doc:"Matched town, region, and country; present only when pin_source is town_center"`
 }
 
 type UnplacedPerson struct {
 	MapPerson
 
-	Reason string `json:"reason" enum:"no_town,town_not_found,lookup_pending,lookup_not_found" doc:"lookup_pending awaits a server answer, lookup_not_found means the server found no match. no_town means the address has no town or address text to read; town_not_found means no single town could be matched. A one-line address needs its region or country at the end or in its own field"`
+	Reason string `json:"reason" enum:"no_town,town_not_found,lookup_pending,lookup_not_found" doc:"no_town means the address has no town or address text to read; town_not_found means no single town could be matched. A one-line address needs its region or country at the end or in its own field. With address lookups on, two reasons replace town_not_found: lookup_pending means the server in geocoder_host has not answered for this address yet; lookup_not_found means it found no match"`
 }
 
 type MapPeopleResponse struct {
-	GeocoderHost string           `json:"geocoder_host,omitzero"`
+	GeocoderHost string           `json:"geocoder_host,omitzero" doc:"Server that receives saved postal addresses to look up; absent when address lookups are off"`
 	People       []PlacedPerson   `json:"people"`
 	Unplaced     []UnplacedPerson `json:"unplaced"`
 }

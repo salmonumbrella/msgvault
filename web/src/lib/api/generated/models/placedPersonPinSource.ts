@@ -3,7 +3,7 @@
  */
 
 /**
- * saved_point uses coordinates saved with the address; geocoder uses the configured server; town_center uses the center of the matched town
+ * saved_point uses coordinates saved with the address; geocoder uses the point returned by the server in geocoder_host; town_center uses the center of the matched town
  */
 export type PlacedPersonPinSource =
   (typeof PlacedPersonPinSource)[keyof typeof PlacedPersonPinSource];

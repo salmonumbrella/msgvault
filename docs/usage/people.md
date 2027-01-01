@@ -669,8 +669,16 @@ provides the same result. See the [CLI options](/docs/cli-reference/#person-who-
 On unreleased `main`, the [map API](../api-server.md#get-apiv1mappeople) looks up
 a map location for each saved person with a current postal address. msgvault uses
 coordinates saved with the address when it can read them. Otherwise it uses the
-center of the town in the address, found in a town list built into msgvault. The
-lookup runs on your msgvault server and sends no address to an outside service.
+center of the town in the address, found in a town list built into msgvault.
+Unless you turn on address lookups, no address is sent to an outside service.
+
+To show street addresses at their own points, name a geocoder, a server that
+turns an address into a point, and agree to send it addresses. The daemon then
+sends it the address of each person without saved coordinates and keeps the
+answers in your archive. New addresses are usually looked up within about ten
+minutes; a large first batch takes longer. Until the server finds an address,
+the map uses the town center. See [`[map]`](../configuration.md#map) for what is
+sent, which servers you can use, and how to stop.
 
 Each person appears once, at their preferred current postal address, or the first
 one on their profile if none is preferred. An address typed on one line needs its
@@ -678,7 +686,8 @@ region (such as a state or province) or country at the end or in its own field.
 Separate the town with commas, as in `Austin, TX` or
 `1016 GV, Amsterdam, Netherlands`. A town's own name wins over a larger town's
 other name, so write `Newcastle, England` to get Newcastle upon Tyne. Check
-`matched_place` in the response to spot a wrong guess.
+`matched_place` in the response to spot a wrong town. Pins from a geocoder have
+`pin_source` set to `geocoder` and no `matched_place`.
 
 The response also lists the people it couldn't place. The usual causes are:
 
@@ -689,8 +698,14 @@ The response also lists the people it couldn't place. The usual causes are:
 - **Only a town, whose name a larger city also uses** (`Roma`): add the region or
   country.
 - **A town missing from the built-in list**, such as a small village: unless the
-  address has saved coordinates, it stays unplaced or gets the pin of another
-  town named beside it.
+  address has saved coordinates or a geocoder finds it, it stays unplaced or
+  gets the pin of another town named beside it.
+
+With address lookups on, `lookup_pending` means the server hasn't answered yet.
+If it stays that way, check that the server is running and that the computer
+running msgvault can reach it.
+`lookup_not_found` means the server found nothing. Correct the address, or wait
+for msgvault to ask again after seven days.
 
 Addresses synced from an address book don't reach profiles yet, so the map
 doesn't use them. Add an address with `msgvault person create --address` or
@@ -698,7 +713,10 @@ in the profile's **Details** tab in the Web UI.
 
 Town names and coordinates come from [GeoNames](https://www.geonames.org/),
 licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-msgvault selects and reformats the GeoNames data.
+msgvault selects and reformats the GeoNames data. Points from a Nominatim server
+come from OpenStreetMap data, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
+licensed under the [ODbL](https://opendatacommons.org/licenses/odbl/). Show that
+credit wherever you display them.
 
 ## Find files related to a person
 

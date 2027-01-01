@@ -8714,6 +8714,7 @@ func (m Manifest) Validate() error {
 }
 
 type MapPeopleResponse struct {
+	// GeocoderHost Server that receives saved postal addresses to look up; absent when address lookups are off
 	GeocoderHost *string          `json:"geocoder_host,omitzero"`
 	People       []PlacedPerson   `json:"people" validate:"required"`
 	Unplaced     []UnplacedPerson `json:"unplaced" validate:"required"`
@@ -16378,7 +16379,7 @@ type PlacedPerson struct {
 	// MatchedPlace Matched town, region, and country; present only when pin_source is town_center
 	MatchedPlace *string `json:"matched_place,omitzero"`
 
-	// PinSource saved_point uses coordinates saved with the address; geocoder uses the configured server; town_center uses the center of the matched town
+	// PinSource saved_point uses coordinates saved with the address; geocoder uses the point returned by the server in geocoder_host; town_center uses the center of the matched town
 	PinSource PlacedPersonPinSource `json:"pin_source" validate:"required"`
 }
 
@@ -20053,7 +20054,7 @@ type UnplacedPerson struct {
 	DisplayName string `json:"display_name" validate:"required"`
 	ID          int64  `json:"id"`
 
-	// Reason lookup_pending awaits a server answer, lookup_not_found means the server found no match. no_town means the address has no town or address text to read; town_not_found means no single town could be matched. A one-line address needs its region or country at the end or in its own field
+	// Reason no_town means the address has no town or address text to read; town_not_found means no single town could be matched. A one-line address needs its region or country at the end or in its own field. With address lookups on, two reasons replace town_not_found: lookup_pending means the server in geocoder_host has not answered for this address yet; lookup_not_found means it found no match
 	Reason UnplacedPersonReason `json:"reason" validate:"required"`
 }
 
