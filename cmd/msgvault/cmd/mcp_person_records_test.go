@@ -449,6 +449,9 @@ func TestMCPFindPeopleNearPlace(t *testing.T) {
 	assert.NotNil(t, empty.Unplaced)
 	assert.False(t, call(map[string]any{"place": "Porto"}).IsError)
 	assert.Equal(t, "place_not_found", loopToolFailure(t, call(map[string]any{"place": "NoSuchTownExample"}))["error"])
+	padded := call(map[string]any{"place": " A "})
+	require.True(t, padded.IsError)
+	assert.Contains(t, mcpToolResultText(t, padded), `validating "arguments"`)
 
 	caps, err := backend.client.MCPCapabilities(t.Context())
 	require.NoError(t, err)
