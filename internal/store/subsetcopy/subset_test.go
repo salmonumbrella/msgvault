@@ -222,12 +222,18 @@ func TestSubsetPersonMergePacketCanSplitAfterNewPersonCreation(t *testing.T) {
 	require.NoError(err)
 	absorbed, _, err := source.CreatePersonFromParticipant(2)
 	require.NoError(err)
+	_, err = source.SetPersonArchiveContext(ctx, survivor.ID, true)
+	require.NoError(err)
+	absorbedArchive, err := source.SetPersonArchiveContext(ctx, absorbed.ID, true)
+	require.NoError(err)
 	merged, err := source.MergePersonsContext(ctx, store.PersonMergeRequest{
 		SurvivorID: survivor.ID, AbsorbedID: absorbed.ID,
 		ExpectedSurvivorRevision: survivor.Revision,
 		ExpectedAbsorbedRevision: absorbed.Revision,
 		IdempotencyKey:           "subset-roundtrip-merge", Actor: "test",
 	})
+	require.NoError(err)
+	unarchived, err := source.SetPersonArchiveContext(ctx, survivor.ID, false)
 	require.NoError(err)
 	historicalAbsorbedID := absorbed.ID
 	require.NoError(source.Close())
@@ -243,6 +249,12 @@ func TestSubsetPersonMergePacketCanSplitAfterNewPersonCreation(t *testing.T) {
 	destination, err := store.Open(filepath.Join(destinationDir, "msgvault.db"))
 	require.NoError(err)
 	t.Cleanup(func() { require.NoError(destination.Close()) })
+
+	_, err = destination.GetPersonMergeContext(ctx, merged.Merge.ID)
+	require.NoError(err)
+	copied, err := destination.GetPersonArchiveContext(ctx, survivor.ID)
+	require.NoError(err)
+	assert.Equal(unarchived, copied)
 
 	unrelatedParticipant, err := destination.EnsureParticipant(
 		"subset-roundtrip-unrelated@example.com", "Unrelated", "example.com")
@@ -264,6 +276,12 @@ func TestSubsetPersonMergePacketCanSplitAfterNewPersonCreation(t *testing.T) {
 	require.NoError(err)
 	assert.True(split.ExactReversal)
 	assert.Contains(split.NewPerson.ParticipantIDs, int64(2))
+	after, err := destination.GetPersonArchiveContext(ctx, survivor.ID)
+	require.NoError(err)
+	assert.Equal(unarchived, after)
+	restored, err := destination.GetPersonArchiveContext(ctx, split.NewPerson.ID)
+	require.NoError(err)
+	assert.Equal(absorbedArchive.ArchivedAt, restored.ArchivedAt)
 }
 
 func TestSubsetPersonMergePacketReservesRestorableRowIDs(t *testing.T) {
@@ -375,6 +393,8 @@ func TestSubsetPersonMergePacketWithAbsorbedTrackingIsComplete(t *testing.T) {
 	require.NoError(err)
 	_, err = source.SetPersonTrackingContext(ctx, absorbed.ID, true)
 	require.NoError(err)
+	archived, err := source.SetPersonArchiveContext(ctx, survivor.ID, true)
+	require.NoError(err)
 	group, err := source.CreatePersonGroupContext(ctx, "Board", "anchor")
 	require.NoError(err)
 	_, err = source.CreatePersonGroupContext(ctx, "Empty", "")
@@ -389,6 +409,8 @@ func TestSubsetPersonMergePacketWithAbsorbedTrackingIsComplete(t *testing.T) {
 	})
 	require.NoError(err)
 	require.NoError(source.Close())
+
+	checkDefaultSubsetArchive(t, sourcePath, archived, merged.Merge.ID)
 
 	destinationDir := filepath.Join(t.TempDir(), "subset")
 	_, err = store.CopySubsetWithOptions(t.Context(), sourcePath, destinationDir, 4, subsetcopy.Options{
@@ -409,7 +431,10 @@ func TestSubsetPersonMergePacketWithAbsorbedTrackingIsComplete(t *testing.T) {
 	require.NoError(err)
 	require.Len(groups, 1)
 	require.Equal(group.ID, groups[0].ID)
-	require.Equal(1, groups[0].MemberCount)
+	require.Zero(groups[0].MemberCount)
+	copied, err := destination.GetPersonArchiveContext(ctx, survivor.ID)
+	require.NoError(err)
+	require.Equal(archived, copied)
 	split, err := destination.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
 		SourcePersonID: survivor.ID, MergeID: merged.Merge.ID, ParticipantIDs: absorbed.ParticipantIDs,
 		ExpectedSourceRevision: merged.Person.Revision, IdempotencyKey: "subset-undo-group", Actor: "test",
@@ -420,7 +445,31 @@ func TestSubsetPersonMergePacketWithAbsorbedTrackingIsComplete(t *testing.T) {
 	require.NoError(err)
 	require.Len(restored, 1)
 	require.Equal(group.ID, restored[0].ID)
-	require.Equal(2, restored[0].MemberCount)
+	require.Equal(1, restored[0].MemberCount)
+}
+
+func checkDefaultSubsetArchive(t *testing.T, sourcePath string, archived *store.PersonArchive, mergeID int64) {
+	t.Helper()
+	require := require.New(t)
+	ctx := t.Context()
+	dir := filepath.Join(t.TempDir(), "subset")
+	_, err := store.CopySubset(ctx, sourcePath, dir, 4, false)
+	require.NoError(err)
+	dst, err := store.Open(filepath.Join(dir, "msgvault.db"))
+	require.NoError(err)
+	t.Cleanup(func() { require.NoError(dst.Close()) })
+
+	require.NoError(dst.RefreshDirectoryProjectionContext(ctx))
+	page, err := dst.DirectoryPeoplePageContext(ctx, store.DirectoryPeopleQuery{})
+	require.NoError(err)
+	assert.Empty(t, page.People)
+	_, err = dst.GetPersonMergeContext(ctx, mergeID)
+	require.ErrorIs(err, store.ErrPersonMergeNotFound)
+	page, err = dst.DirectoryPeoplePageContext(ctx, store.DirectoryPeopleQuery{Archived: "only"})
+	require.NoError(err)
+	require.Len(page.People, 1)
+	assert.Equal(t, archived.PersonID, page.People[0].ID)
+	assert.Equal(t, archived.ArchivedAt, page.People[0].ArchivedAt)
 }
 
 func TestSubsetPersonMergePacketWithAbsorbedSplitResultIsOmitted(t *testing.T) {

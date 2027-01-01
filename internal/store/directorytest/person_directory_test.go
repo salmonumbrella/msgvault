@@ -129,7 +129,7 @@ func TestDirectoryPeoplePageContextPaginatesAndRejectsForeignCursor(t *testing.T
 		Fingerprint string `json:"fingerprint"`
 	}
 	require.NoError(json.Unmarshal(decoded, &cursor))
-	// Unfiltered cursors issued before the group filter must still page.
+	// Unfiltered cursors issued before the group and archive filters must still page.
 	assert.Equal("841a383b4be791bcbfdd273605aadecf1abaaa063e7fa88a8f1b374ab93290ba", cursor.Fingerprint)
 
 	second, err := st.DirectoryPeoplePageContext(t.Context(), store.DirectoryPeopleQuery{Limit: 1, Cursor: first.NextCursor})
@@ -144,6 +144,8 @@ func TestDirectoryPeoplePageContextPaginatesAndRejectsForeignCursor(t *testing.T
 	assert.Equal(carol.ID, third.People[0].ID)
 	assert.Empty(third.NextCursor)
 
+	_, err = st.DirectoryPeoplePageContext(t.Context(), store.DirectoryPeopleQuery{Archived: "only", Cursor: first.NextCursor})
+	require.ErrorIs(err, store.ErrInvalidDirectoryCursor)
 	_, err = st.DirectoryPeoplePageContext(t.Context(), store.DirectoryPeopleQuery{Query: "alice", Limit: 1, Cursor: first.NextCursor})
 	require.ErrorIs(err, store.ErrInvalidDirectoryCursor)
 	_, err = st.DirectoryPeoplePageContext(t.Context(), store.DirectoryPeopleQuery{Cursor: "not-a-directory-cursor"})

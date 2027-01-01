@@ -9,9 +9,20 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
+
+func directoryRequester(t *testing.T, srv *api.Server) func(method, path, body string, status int) string {
+	t.Helper()
+	return func(method, path, body string, status int) string {
+		t.Helper()
+		response := organizationRequest(t, srv, method, path, []byte(body), "")
+		require.Equal(t, status, response.Code, response.Body.String())
+		return response.Body.String()
+	}
+}
 
 func TestPersonGroupHTTP(t *testing.T) {
 	t.Parallel()
@@ -19,12 +30,7 @@ func TestPersonGroupHTTP(t *testing.T) {
 	srv, st := newOrganizationTestServerWithStore(t)
 	p := storetest.MustPromotedPerson(t.Context(), t, st, "ada@example.com", "Ada")
 	const base = "/api/v1/person-groups"
-	request := func(method, path, body string, status int) string {
-		t.Helper()
-		response := organizationRequest(t, srv, method, path, []byte(body), "")
-		require.Equal(status, response.Code, response.Body.String())
-		return response.Body.String()
-	}
+	request := directoryRequester(t, srv)
 	assert.JSONEq(`{"groups":[]}`, request(http.MethodGet, base, "", http.StatusOK))
 	var group store.PersonGroup
 	require.NoError(json.Unmarshal([]byte(request(http.MethodPost, base, `{"name":"Board"}`, http.StatusCreated)), &group))

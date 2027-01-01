@@ -293,6 +293,7 @@ string when checking already-imported source items.
 | `organizations`, `employments`, `person_relationships` | Organization profiles, employment history, and dated relationships |
 | `person_fact_*` | Evidence, claims, resolutions, decisions, and pins |
 | `person_groups`, `person_group_members` | Ordered groups of saved people and their memberships |
+| `person_archive` | One row per person hidden from the Directory, with the date they were archived. A merge keeps the surviving person’s setting. Undo restores the other person’s setting. |
 | `person_tracking`, `person_sweep_*` | Enrollment and progress for profile maintenance |
 | `person_briefs`, `person_brief_evidence`, `person_brief_enrollments` | Saved conversation briefs, citations, and per-person enrollment |
 | `person_inference_*`, `person_enrichment_*` | Provider profiles, checks, consent, external lookup state, and suppression |
