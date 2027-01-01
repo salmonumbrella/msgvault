@@ -632,6 +632,11 @@ On unreleased `main`, **Ask** finds saved people from a plain question, such as
 "Who do I know in Lisbon?" Type three or more letters and press `Enter` or
 select **Ask**.
 
+Before you ask, **Try asking** suggests up to six questions that fit your saved
+people. Select one to ask it. The choice changes each time you open the empty
+page. If there is nothing to suggest, **Go to People** takes you to where you can
+save people or add a city, organization or category to their profiles.
+
 - Labels above the results show what Ask recognized, such as a place or
   category.
 - Each person shows up to three details that matched, with the matching words
@@ -647,12 +652,34 @@ Lisbon" lists everyone in Lisbon, dentists first. See
 [Ask about people](usage/people.md#ask-about-people) for what you can ask and
 which details it reads.
 
-The question is part of the page's address, so a reload, bookmark, or link asks
-it again. It also stays in your browser history.
+The question is part of the page's address. It stays in your browser history
+even after you delete it from Ask's own history.
 
 If a search in **People** ends in **No matches**, select **Ask about "…"** to ask
 the same words. The button needs three or more letters and does not appear for
 **Domains**.
+
+### Ask history
+
+On unreleased `main`, when you ask a question, your msgvault server saves it
+after answering. If the server stays busy for more than 10 seconds, the
+question is not saved. Opening a link, reloading, or returning with Back or the
+sidebar shows the answer without saving the question.
+
+Select **History** to see pinned questions first, then the newest. Each shows
+how many people it found and when you last asked it. **×3** means you asked
+three times.
+
+- Select a question to ask it again.
+- Type in **Filter questions** to find one by its words.
+- Pin a question to keep it at the top.
+- Delete a question with its trash button. **Undo** is offered for 10 seconds
+  after the last deletion and brings back every question deleted in that time.
+- Select **Clear**, then **Clear history**, to delete every question, including
+  pinned ones. You can't undo this.
+
+See [Ask about people](usage/people.md#ask-about-people) for how many questions
+the server keeps.
 
 ## Saved views
 

@@ -1593,8 +1593,13 @@ describe('AppShell', () => {
       state.commitNavigation({ identityQuery: 'dentist' });
       const fallback = directoryPersonFetch();
       const questions: string[] = [];
+      const saves: Request[] = [];
       const client = createAPIClient(async input => {
         const request = input as Request;
+        if (request.url.endsWith('/ask/history') && request.method === 'POST') {
+          saves.push(request);
+          return Response.json({ id: 1 });
+        }
         if (!request.url.endsWith('/people/ask')) return fallback(input);
         const { question } = await request.json();
         questions.push(question);
@@ -1616,6 +1621,8 @@ describe('AppShell', () => {
       await fireEvent.click(ask);
       const result = await screen.findByRole('button', { name: /Synthetic Person/ });
       expect(questions).toEqual([question]);
+      expect(saves).toHaveLength(1);
+      expect(await saves[0]!.json()).toEqual({ question, result_count: 1 });
       await fireEvent.click(result);
       await waitFor(() => expect(state.current).toMatchObject({ workspace: 'relationships', directoryPersonID: 7, identityQuery: '' }));
       expect((await screen.findByRole<HTMLInputElement>('searchbox', { name: 'Filter people' })).value).toBe('');
@@ -1623,9 +1630,60 @@ describe('AppShell', () => {
       await screen.findByRole('main', { name: 'Ask' });
       await screen.findByRole('button', { name: /Synthetic Person/ });
       expect(questions).toEqual([question, question]);
+      expect(saves).toHaveLength(1);
       expect(screen.getByDisplayValue(question)).toBe(screen.getByRole('searchbox'));
       window.history.back();
       expect(await screen.findByRole('searchbox', { name: 'Filter people' })).toBe(screen.getByDisplayValue(question));
+    });
+
+    it('focuses Undo, returns to History and settles deletes added during logout', async () => {
+      const fallback = directoryPersonFetch();
+      let finishLisbon!: () => void;
+      let finishPorto!: () => void;
+      const onLogout = vi.fn();
+      const client = createAPIClient(async input => {
+        const request = input as Request;
+        if (request.url.endsWith('/ask/history/1') && request.method === 'DELETE') {
+          return new Promise<Response>(resolve => { finishLisbon = () => resolve(new Response(null, { status: 204 })); });
+        }
+        if (request.url.endsWith('/ask/history/2') && request.method === 'DELETE') {
+          return new Promise<Response>(resolve => { finishPorto = () => resolve(new Response(null, { status: 204 })); });
+        }
+        if (request.url.endsWith('/ask/history')) return Response.json({ entries: [
+          { id: 1, question: 'Lisbon', result_count: 2, run_count: 1, pinned: false, last_run_at: '2026-12-01' },
+          { id: 2, question: 'Porto', result_count: 1, run_count: 1, pinned: false, last_run_at: '2026-12-01' },
+        ] });
+        if (request.url.endsWith('/ask/starters')) return Response.json({ questions: [] });
+        return fallback(input);
+      });
+      render(AppShell, { client, state: shellState('ask'), onLogout });
+      const opener = screen.getByRole('button', { name: 'History' });
+      opener.focus();
+      await fireEvent.click(opener);
+      for (const name of ['Delete Porto', 'Delete Lisbon']) {
+        const remove = await screen.findByRole('button', { name });
+        remove.focus();
+        await fireEvent.click(remove);
+        expect(document.activeElement).toBe(await screen.findByRole('button', { name: 'Undo' }));
+      }
+      await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Lisbon/ }));
+      await fireEvent.click(screen.getByRole('button', { name: 'Delete Lisbon' }));
+      await fireEvent.keyDown(document.activeElement!, { key: 'Tab', shiftKey: true });
+      expect(screen.getByRole('dialog', { name: 'History' }).contains(document.activeElement)).toBe(true);
+      await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      expect(document.activeElement).toBe(opener);
+      await fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
+      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+      await waitFor(() => expect(finishLisbon).toBeDefined());
+      await fireEvent.click(opener);
+      await fireEvent.click(await screen.findByRole('button', { name: 'Delete Porto' }));
+      expect(onLogout).not.toHaveBeenCalled();
+      finishLisbon();
+      await waitFor(() => expect(finishPorto).toBeDefined());
+      expect(onLogout).not.toHaveBeenCalled();
+      finishPorto();
+      await waitFor(() => expect(onLogout).toHaveBeenCalledOnce());
     });
 
     function askClient(held?: Promise<void>) {

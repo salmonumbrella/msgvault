@@ -1,18 +1,22 @@
 <script lang="ts">
   import { Button, Card, Chip, EmptyState, isComposingKey, overlayScrollbars, PageHeader, SearchInput, Spinner } from '@kenn-io/kit-ui';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import type { APIClient } from '../../api/client';
-  import { askPeople } from '../../api/generated/api/api';
+  import { askPeople, listAskStarters } from '../../api/generated/api/api';
   import type { AskAnswer } from '../../api/generated/models';
   import { errorMessage } from '../../api/session.svelte';
-  import { ASK_MIN_LENGTH, canAsk, generalLabels } from '../../ask';
+  import { ASK_MIN_LENGTH, canAsk, drawStarters, generalLabels } from '../../ask';
+  import type { AskHistory } from '../../ask-history.svelte';
   import { sentenceCase } from '../../explore/labels';
   import IdentityAvatar from '../common/IdentityAvatar.svelte';
   import InlineNotice from '../common/InlineNotice.svelte';
+  import AskHistoryPanel from './AskHistoryPanel.svelte';
   import MatchedText from './MatchedText.svelte';
 
-  let { client, question, activeRow = null, onAsk, onOpenPerson, inputEl = $bindable() }: {
+  let { client, history, question, activeRow = null, onAsk, onOpenPerson, onOpenPeople, inputEl = $bindable() }: {
     client: APIClient;
+    history: AskHistory;
+    onOpenPeople: () => void;
     question: string;
     activeRow?: string | null;
     onAsk: (question: string) => void;
@@ -27,11 +31,16 @@
   let failure = $state<string>();
   let list = $state<HTMLUListElement>();
   let content = $state<HTMLDivElement>();
+  let historyOpener = $state<HTMLElement>();
+  const showStarters = $derived(!canAsk(question));
+  const starters = $derived(showStarters ? listAskStarters(untrack(() => client)).catch(() => undefined) : undefined);
 
   $effect(() => {
     void attempt;
     answer = undefined;
     failure = undefined;
+    const asked = history.asked === question;
+    history.asked = undefined;
     if (!canAsk(question)) return;
 
     const abort = new AbortController();
@@ -39,6 +48,7 @@
       if (abort.signal.aborted) return;
       if (!data) throw error;
       answer = data;
+      if (asked) void history.save(question, data.total);
       await tick();
       // Back from a person returns to their card, unless the user has put focus somewhere.
       if (abort.signal.aborted || document.activeElement !== document.body) return;
@@ -52,6 +62,7 @@
 
   function ask(text: string): void {
     const trimmed = text.trim();
+    history.asked = trimmed;
     if (trimmed === question) attempt++;
     else onAsk(trimmed);
   }
@@ -89,7 +100,15 @@
 </script>
 
 <main aria-label="Ask" class="ask touch-controls">
-  <div class="heading"><PageHeader title="Ask" /></div>
+  <div class="heading">
+    <PageHeader title="Ask">
+      {#snippet actions()}
+        <span class="history">
+          <Button label="History" surface="soft" onclick={event => historyOpener = historyOpener ? undefined : event.currentTarget as HTMLElement} />
+        </span>
+      {/snippet}
+    </PageHeader>
+  </div>
 
   <form class="controls" role="search" aria-label="Ask about your people" onsubmit={(event) => { event.preventDefault(); ask(draft); }}>
     <div class="question">
@@ -111,8 +130,25 @@
 
   <div class="body" {@attach overlayScrollbars({ axis: 'y' })}>
     <div bind:this={content} class="content" tabindex="-1">
-      {#if !canAsk(question)}
+      {#if starters}
         <p class="state">Type {ASK_MIN_LENGTH} or more letters to ask</p>
+        {#await starters then result}
+          {#if result?.data?.questions?.length}
+            <div class="chips">
+              <h2>Try asking</h2>
+              {#each drawStarters(result.data.questions) as starter}
+                <Chip interactive tone="neutral" uppercase={false} onclick={() => askFromAnswer(starter.text)}>
+                  <span class="chip-text">{starter.text}</span>
+                </Chip>
+              {/each}
+            </div>
+          {:else if result?.data?.questions}
+            <EmptyState role="status" title="Nobody to suggest questions about yet"
+              description="Save people, or add a city, organization or category to their profiles.">
+              <Button label="Go to People" onclick={onOpenPeople} />
+            </EmptyState>
+          {/if}
+        {/await}
       {:else if failure}
         <InlineNotice message="Could not search" details={failure} actionLabel="Try again" onaction={() => askFromAnswer(question)} />
       {:else if !answer}
@@ -180,10 +216,21 @@
   </div>
 </main>
 
+{#if historyOpener}
+  <AskHistoryPanel {history} onclose={() => { historyOpener?.focus(); historyOpener = undefined; }} onchoose={(text) => {
+    historyOpener = undefined;
+    draft = text;
+    askFromAnswer(text);
+  }} />
+{/if}
+
 <style>
   /* Timeline's page: the title and the question stay put; the answer scrolls under them at a readable width. */
   .ask { display: flex; min-height: 0; height: 100%; flex-direction: column; background: var(--bg-canvas); }
   .heading { --page-header-gap: 0px; display: grid; padding: var(--space-5) var(--page-gutter) 0; }
+  /* History sits on the title's line and reaches past it, so its height doesn't push the title and question down. */
+  .heading > :global(.kit-page-header) { align-items: center; }
+  .history { display: flex; margin-block: calc(-1 * var(--space-2)); }
   .controls { display: flex; align-items: center; gap: var(--control-gap); padding: var(--space-group) var(--page-gutter); border-bottom: 1px solid var(--border-muted); }
   .question { min-width: 0; max-width: 40rem; flex: 1; }
   .body { min-height: 0; flex: 1; overflow-y: auto; overflow-wrap: anywhere; }
