@@ -88,7 +88,8 @@
   }
 
   function site(citation: Citation): string {
-    return [...new Set([citation.publisher, new URL(citation.canonical_url).host])].filter(Boolean).join(' · ');
+    // Split rather than parse: a stored port that new URL() rejects must not break the card.
+    return [...new Set([citation.publisher, citation.canonical_url.split('/')[2]])].filter(Boolean).join(' · ');
   }
 
   function takeBackSentence({ removed, kept }: PersonResearchTakeBack): string {
@@ -180,7 +181,7 @@
   {/if}
   {#if item.citations.length}
     <h4>Sources ({item.citations.length})</h4>
-    {#if !off && providers.length && item.citations.some(citation => !citation.saved)}<p class="muted">Saving a link cancels a waiting lookup and can start another paid one.</p>{/if}
+    {#if !off && providers.length && !item.attempt.taken_back_at && item.citations.some(citation => !citation.saved)}<p class="muted">Saving a link cancels a waiting lookup and can start another paid one.</p>{/if}
     <div class="rows">
       {#each item.citations as citation, index (citation.id)}
         {@const title = citation.title || citation.canonical_url}
@@ -188,7 +189,7 @@
           {index + 1}. <a class:address={/^https?:\/\//.test(title)} href={citation.canonical_url} target="_blank" rel="noreferrer">{title}</a>
           {#snippet actions()}
             {#if citation.saved}<span class="muted">Saved as a link</span>
-            {:else}<Button class="text-action" size="sm" label="Save as link" ariaLabel={`Save as link: ${title}`} busy={saving === citation.id} busyLabel="Saving the link" disabled={controller.pending} focusableWhenDisabled
+            {:else if !item.attempt.taken_back_at}<Button class="text-action" size="sm" label="Save as link" ariaLabel={`Save as link: ${title}`} busy={saving === citation.id} busyLabel="Saving the link" disabled={controller.pending} focusableWhenDisabled
               onclick={(event) => void saveLink(event, citation)} />{/if}
           {/snippet}
         </DetailRow>
@@ -224,6 +225,7 @@
       {:else}
         {#if off}<EmptyLine message="Web lookups are off." onsetup={onSetUp} setupLabel="Set up web lookups" />
         {:else if !providers.length}<EmptyLine message="No lookup provider is ready. Check the provider's setup, then restart msgvault." onsetup={onSetUp} setupLabel="Set up web lookups" />
+        {:else if !consented.length}<EmptyLine message="No lookup provider has your consent." onsetup={onSetUp} setupLabel="Set up web lookups" />
         {/if}
         {#each notices as provider (provider.fingerprint)}
           <p class="muted">{providers.length > 1 ? `${provider.name}: ` : ''}{provider.notice}</p>

@@ -100,10 +100,11 @@ it('suggests details only after a lookup that was sent', async () => {
   expect(screen.queryByRole('button', { name: /^Add (job|website)$/ })).toBeNull();
 });
 
-it('names the cited host in a browser without URL.parse', async () => {
-  vi.spyOn(URL, 'parse').mockImplementation(() => { throw new TypeError('URL.parse is not a function'); });
-  mount([page([attempt(1)])]);
+it('names the cited hosts, including one with a port no URL parser accepts', async () => {
+  const odd = { ...source, id: 10, canonical_url: 'https://example.test:99999/page', publisher: '' };
+  mount([page([attempt(1, { citations: [source, odd] })])]);
   expect(await screen.findByText('Example Directory · directory.example.test')).toBeDefined();
+  expect(screen.getByText('example.test:99999')).toBeDefined();
 });
 
 it('keeps an unfinished lookup in sight when another provider finished after it', async () => {
@@ -162,6 +163,15 @@ it('shows an already saved link', async () => {
   mount([page([attempt(1, { citations: [{ ...source, saved: true }] })])]);
   expect(await screen.findByText('Saved as a link')).toBeDefined();
   expect(screen.queryByRole('button', { name: /^Save as link/ })).toBeNull();
+});
+
+it('offers no link to save from a lookup that was taken back', async () => {
+  const other = { ...source, id: 10, saved: true, canonical_url: 'https://example.test/alex', title: 'Alex elsewhere' };
+  mount([page([attempt(1, { citations: [source, other] }, { taken_back_at: '2026-01-03T00:00:00Z' })])]);
+  expect(await screen.findByRole('link', { name: 'Alex Example' })).toBeDefined();
+  expect(screen.getAllByText('Saved as a link')).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: /^Save as link/ })).toBeNull();
+  expect(screen.queryByText(/can start another paid one/)).toBeNull();
 });
 
 it('says when a provider lists no pages', async () => {
@@ -228,20 +238,18 @@ it.each([
 });
 
 it.each([
-  ['lookups off', page([], [], false), 'Web lookups are off.', true],
-  ['no active provider', page([], []), "No lookup provider is ready. Check the provider's setup, then restart msgvault.", true],
-  ['no consent', page([], [{ ...provider, consent: false, notice: 'Needs consent.' }]), 'Needs consent.', false],
-])('says what to do with %s', async (_, answer, text, setup) => {
+  ['lookups off', page([], [], false), 'Web lookups are off.'],
+  ['no active provider', page([], []), "No lookup provider is ready. Check the provider's setup, then restart msgvault."],
+  ['no consent', page([], [{ ...provider, consent: false, notice: 'Needs consent.' }]), 'No lookup provider has your consent.', 'Needs consent.'],
+])('says what to do with %s', async (_, answer, text, notice?: string) => {
   const onSetUp = vi.fn();
   mount([answer], { onSetUp });
-  expect(await screen.findByText(text, { exact: false })).toBeDefined();
+  expect(await screen.findByText(text)).toBeDefined();
+  if (notice) expect(screen.getByText(notice)).toBeDefined();
   expect(unavailable('Look up')).toBe(true);
   expect(screen.getByText('No lookups yet')).toBeDefined();
-  expect(screen.queryByRole('button', { name: 'Set up web lookups' }) !== null).toBe(setup);
-  if (setup) {
-    await fireEvent.click(button('Set up web lookups'));
-    expect(onSetUp).toHaveBeenCalledOnce();
-  }
+  await fireEvent.click(button('Set up web lookups'));
+  expect(onSetUp).toHaveBeenCalledOnce();
 });
 
 it('offers each consented provider from a menu', async () => {
