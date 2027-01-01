@@ -257,8 +257,12 @@ func (s *Store) addPersonNameTx(
 	return getPersonNameTx(ctx, tx, personID, id)
 }
 
+func containsCROrNUL(value string) bool {
+	return strings.ContainsAny(value, "\r\x00")
+}
+
 func validatePersonNameText(field, value string) error {
-	if strings.ContainsAny(value, "\r\x00") {
+	if containsCROrNUL(value) {
 		return fmt.Errorf("%w: %s contains CR or NUL", ErrInvalidPersonNameText, field)
 	}
 	return nil

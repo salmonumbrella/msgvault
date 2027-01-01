@@ -120,6 +120,7 @@ import type {
   DeleteDayEntryPathParameters,
   DeleteEmploymentPathParameters,
   DeleteOrganizationPathParameters,
+  DeletePersonCategoryRequest,
   DeletePersonPathParameters,
   DeletePersonRelationshipPathParameters,
   DeleteRelationshipTypePathParameters,
@@ -396,6 +397,8 @@ import type {
   PersonBriefRun,
   PersonBriefVersionsResponse,
   PersonCardResult,
+  PersonCategoriesResponse,
+  PersonCategoryChangeResponse,
   PersonCreateInput,
   PersonDayPage,
   PersonDaysPage,
@@ -453,6 +456,7 @@ import type {
   RelationshipType,
   RelationshipTypesResponse,
   RemoteImageRequest,
+  RenamePersonCategoryRequest,
   ReopenLoopPathParameters,
   RepairAccountAttributionPathParameters,
   ResolveCardDAVConflictPathParameters,
@@ -3327,6 +3331,51 @@ export const getPersonByUID = (
 ) => {
   return orvalFetch<Person>(
     { url: `/api/v1/people/by-uid`, method: "GET", params },
+    options,
+  );
+};
+/**
+ * @summary List current tags and the number of people with each tag
+ */
+export const listPersonCategories = (
+  options?: SecondParameter<typeof orvalFetch<PersonCategoriesResponse>>,
+) => {
+  return orvalFetch<PersonCategoriesResponse>(
+    { url: `/api/v1/people/categories`, method: "GET" },
+    options,
+  );
+};
+/**
+ * @summary Remove a tag from everyone who has it
+ */
+export const deletePersonCategory = (
+  deletePersonCategoryRequest: DeletePersonCategoryRequest,
+  options?: SecondParameter<typeof orvalFetch<PersonCategoryChangeResponse>>,
+) => {
+  return orvalFetch<PersonCategoryChangeResponse>(
+    {
+      url: `/api/v1/people/categories/delete`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: deletePersonCategoryRequest,
+    },
+    options,
+  );
+};
+/**
+ * @summary Rename a tag for everyone, merging it with any existing target tag
+ */
+export const renamePersonCategory = (
+  renamePersonCategoryRequest: RenamePersonCategoryRequest,
+  options?: SecondParameter<typeof orvalFetch<PersonCategoryChangeResponse>>,
+) => {
+  return orvalFetch<PersonCategoryChangeResponse>(
+    {
+      url: `/api/v1/people/categories/rename`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: renamePersonCategoryRequest,
+    },
     options,
   );
 };
