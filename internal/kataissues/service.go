@@ -316,6 +316,9 @@ func issueEnvelope(current taskclient.KataTask) (Envelope, error) {
 // guard compares, so another link's entries survive it.
 func (s *Service) postPending(ctx context.Context, project string, current taskclient.KataTask) (taskclient.KataTask, error) {
 	for range maxLinkAttempts {
+		if current.Project != project {
+			return taskclient.KataTask{}, ErrOutsideProject
+		}
 		value, ok := current.Metadata[EvidenceMetadataKey]
 		if !ok {
 			return current, nil

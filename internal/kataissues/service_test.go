@@ -524,6 +524,23 @@ func TestLinkSurvivesUnrelatedEditsBetweenReadAndWrite(t *testing.T) {
 		require.Nil(entry.Pending)
 	}
 	require.Len(commentsOf(t, f.kata, created.Issue.UID), 3)
+
+	// The issue moves after the evidence is saved but before Link reads it back.
+	const other = "01HZNQ7VFPK1XGD8R5MABCD4EY"
+	_, err = f.kata.service.EnsureProject(t.Context(), kata.ProjectSpec{UID: other, Name: "other"})
+	require.NoError(err)
+	moved, err := f.service.Create(t.Context(), "key-move", kataissues.CreateInput{Title: "Review the budget", Evidence: []kataevidence.Reference{first.Reference}})
+	require.NoError(err)
+	move := func() {
+		saved, err := f.service.Kata.GetTask(t.Context(), katatest.Project, moved.Issue.UID)
+		if assert.NoError(t, err) {
+			f.kata.endpoint().MoveIssue(t, saved.UID, saved.Revision, other)
+		}
+	}
+	f.kata.afterMetadata.Store(&move)
+	_, err = f.service.Link(t.Context(), moved.Issue.QualifiedRef, []kataevidence.Reference{mine.Reference})
+	require.ErrorIs(err, kataissues.ErrOutsideProject)
+	require.Empty(commentsOf(t, f.kata, moved.Issue.UID))
 }
 
 func TestLinkCapsWhatAnIssueHolds(t *testing.T) {
