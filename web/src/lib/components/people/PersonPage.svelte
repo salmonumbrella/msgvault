@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type PersonSection = 'timeline' | 'messages' | 'details' | 'dossier';
+  export type PersonSection = 'timeline' | 'messages' | 'dossier';
 </script>
 
 <script lang="ts">
@@ -39,7 +39,7 @@
     onConfigureVisualSearch, onOpenDirectoryPerson, onAnnounce, onOpenPerson, onOpenMeeting, onOpenSettings, sweepConfigured,
     onOpenFileItem, onOpenFileConversation, onReconcilePersonMerge, onIdentityChange, personFilePresentation = 'files', personFileDirections = ['from_person'],
     onPersonFilePresentationChange, onPersonFileDirectionsChange, onFiltersChange, onMessagesTableChange,
-    section = $bindable<PersonSection>('timeline'), selectedDate = $bindable<string | null>(null), domainYear = $bindable<number | null>(null),
+    section = $bindable<PersonSection>('timeline'), detailsOpen = $bindable(false), selectedDate = $bindable<string | null>(null), domainYear = $bindable<number | null>(null),
     sort = $bindable<FileSearchSort>({ field: 'occurred_at', direction: 'desc' }), filenameQuery = $bindable(''), mimeFamilies = $bindable<FileMIMEFamily[]>([]) }:
     { client: APIClient; directory: DirectoryController; onRecordDeleted?: (personID: number) => void; onSplitCommitted?: (context: import('../../directory/person-merge-history-controller.svelte').PersonSplitCommittedContext) => void | Promise<void>; onOpenCardDAVConflict?: (id: number) => void; onOpenCardDAVSettings?: () => void; controller: RelationshipsController; target: string | null; filesOpen: boolean; predicate: ExplorePredicate; durablePersonID?: number | null;
       onReconcilePersonMerge: (context: RelationshipsMergeContext, participantsLinked?: boolean, success?: PersonMergeSuccess) => Promise<void>; onIdentityChange?: () => Promise<void>;
@@ -48,7 +48,7 @@
       sweepConfigured?: boolean; onConfigureVisualSearch?: () => void; onOpenMeeting?: (meeting: Pick<MeetingRef, 'message_id'> & Partial<Pick<MeetingRef, 'conversation_id'>>) => void; onOpenSettings?: (category?: string) => void; onOpenFileItem?: (key: string) => void;
       onOpenFileConversation?: (key: string, messageID: number, conversationID: number) => void;
       personFilePresentation?: 'media' | 'files'; personFileDirections?: PersonFileDirection[];
-      section?: PersonSection; selectedDate?: string | null; domainYear?: number | null; sort?: FileSearchSort; filenameQuery?: string; mimeFamilies?: FileMIMEFamily[];
+      section?: PersonSection; detailsOpen?: boolean; selectedDate?: string | null; domainYear?: number | null; sort?: FileSearchSort; filenameQuery?: string; mimeFamilies?: FileMIMEFamily[];
       onFiltersChange: (filters: ExploreFilter[]) => void;
       onMessagesTableChange?: (table: MessagesTable | undefined) => void;
       onPersonFilePresentationChange?: (value: 'media' | 'files') => void; onPersonFileDirectionsChange?: (value: PersonFileDirection[]) => void } = $props();
@@ -65,13 +65,9 @@
   const savedEntity = $derived(profileID !== null && directory.selectedPersonID === profileID ? directory.entity : null);
   let width = $state(0);
   const wide = $derived(!domain && width >= 768);
-  // A wide page shows Details beside the tabs, so a Details choice shows Timeline there until it narrows.
-  const active = $derived.by(() => {
-    if (section === 'details' && !wide) return 'details';
-    if (filesOpen) return 'files';
-    if (domain) return 'messages';
-    return section === 'details' ? 'timeline' : section;
-  });
+  // Details only covers the section on a narrow page; a wide one shows both.
+  const shown = $derived(filesOpen ? 'files' : domain ? 'messages' : section);
+  const active = $derived(detailsOpen && !wide ? 'details' : shown);
   const detailsShown = $derived(wide || active === 'details');
   const reference = $derived(profileID !== null ? `person:${profileID}` : scope?.kind === 'person' ? `participant:${scope.id}` : null);
   const tabs = $derived(domain ? [{ value: 'messages', label: 'Messages' }, { value: 'files', label: 'Files' }, { value: 'details', label: 'Details' }] : [
@@ -81,20 +77,21 @@
     ...(profileID === null ? [] : [{ value: 'dossier', label: 'Dossier' }]),
   ]);
   function selectTab(value: string): void {
-    if (value !== 'files') section = value as PersonSection;
-    else if (section === 'details') section = 'timeline';
+    detailsOpen = value === 'details';
     // Details covers Files without adding a history entry.
-    if (value !== 'details' && filesOpen !== (value === 'files')) onFilesToggle(value === 'files');
+    if (detailsOpen) return;
+    if (value !== 'files') section = value as PersonSection;
+    if (filesOpen !== (value === 'files')) onFilesToggle(value === 'files');
   }
   let detailsPane = $state<HTMLElement>();
   function openDetails(): void {
     if (wide) detailsPane?.focus();
-    else section = 'details';
+    else detailsOpen = true;
   }
   // Dossier reads the jobs itself, so the header and Dossier never both start the read.
   $effect(() => {
     const entity = savedEntity;
-    if (active !== 'dossier') untrack(() => void entity?.loadEmploymentProjection());
+    if (shown !== 'dossier') untrack(() => void entity?.loadEmploymentProjection());
   });
   const role = $derived.by(() => {
     const job = savedEntity?.employmentProjection;
@@ -197,25 +194,25 @@
         <SegmentedControl ariaLabel="Person tabs" value={active} options={tabs} onchange={selectTab} />
       </div>
       <div class="section" hidden={active === 'details'} data-scroll-pane {@attach overlayScrollbars({ axis: 'y' })}>
-        {#if active === 'timeline' && reference}
+        {#if shown === 'timeline' && reference}
           {#key `${reference}:${controller.activityRevision}`}
             <PersonHistory {client} {reference} {name}
-              onOpenDay={scope ? (date) => { selectedDate = date; section = 'messages'; } : undefined}
+              onOpenDay={scope ? (date) => { selectedDate = date; selectTab('messages'); } : undefined}
               onOpenMessage={onOpenFileItem && ((id) => onOpenFileItem(recordingSelection(id)))}
               onOpenConversation={onOpenFileItem && onOpenFileConversation && ((id, anchor) => anchor ? onOpenFileConversation(`conversation:${id}`, anchor, id) : onOpenFileItem(`conversation:${id}`))}
               onOpenPerson={onOpenDirectoryPerson}
               onOpenMeeting={onOpenMeeting && ((id) => onOpenMeeting({ message_id: id }))} />
           {/key}
-        {:else if active === 'dossier' && profileID !== null}
+        {:else if shown === 'dossier' && profileID !== null}
           {#key profileID}<PersonDossier {client} {directory} personID={profileID} {sweepConfigured} onOpenPerson={onOpenDirectoryPerson} {onOpenMeeting} {onOpenSettings} {onAnnounce} />{/key}
-        {:else if active === 'messages' || active === 'files'}
-          {#if active === 'messages' && !domain}{@render calendar()}{/if}
+        {:else if shown === 'messages' || shown === 'files'}
+          {#if shown === 'messages' && !domain}{@render calendar()}{/if}
           {#if scope || (filesOpen && profileID !== null)}
             {#key `${target}:${controller.activityRevision}:${detail?.cache_revision}`}
               {#if filesOpen}
                 {@render files()}
               {:else if scope}
-                <PersonMessages {client} target={target!} predicate={context} identityScope={scope} {period} {onFiltersChange} {onOpenPerson} {onOpenMeeting} {onOpenSettings} {onMessagesTableChange} onOpenFiles={() => onFilesToggle(true)} onClearPeriod={() => selectedDate = null} />
+                <PersonMessages {client} hidden={active === 'details'} target={target!} predicate={context} identityScope={scope} {period} {onFiltersChange} {onOpenPerson} {onOpenMeeting} {onOpenSettings} {onMessagesTableChange} onOpenFiles={() => onFilesToggle(true)} onClearPeriod={() => selectedDate = null} />
               {/if}
             {/key}
           {/if}

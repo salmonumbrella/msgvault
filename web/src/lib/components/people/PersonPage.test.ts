@@ -1,7 +1,9 @@
 import { collection, organizationProfile } from '../../directory/entity-fixtures.test-support';
 import { emptyProfile } from '../../directory/profile-fixtures.test-support';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import type { ComponentProps } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { MessagesTable } from '../../explore/loader.svelte';
 import { DirectoryController } from '../../directory/controller.svelte';
 import { createAPIClient } from '../../api/client';
 import { RelationshipsController, type RelationshipsMergeContext } from '../../relationships/controller.svelte';
@@ -9,10 +11,14 @@ import { emptyCalendar, personFixtureResponse } from './fixtures.test-support';
 import PersonPage from './PersonPage.svelte';
 import PersonHistory from './PersonHistory.svelte';
 import PersonMessages from './PersonMessages.svelte';
+import PersonDossier from './PersonDossier.svelte';
+import FilesWorkspace from '../files/FilesWorkspace.svelte';
 import { openTypeahead } from '../../../test/kit-ui';
 
 vi.mock('./PersonHistory.svelte', { spy: true });
 vi.mock('./PersonMessages.svelte', { spy: true });
+vi.mock('./PersonDossier.svelte', { spy: true });
+vi.mock('../files/FilesWorkspace.svelte', { spy: true });
 
 const when = '2026-07-19T10:00:00Z';
 // jsdom lays nothing out, so a test sets the page's width and reports the change itself.
@@ -31,7 +37,7 @@ async function resize(width: number): Promise<void> {
   await act(() => observed.get(target)!.forEach(report => report([{ target, contentRect: { width } } as unknown as ResizeObserverEntry], {} as ResizeObserver)));
 }
 const tabNames = () => within(screen.getByRole('radiogroup', { name: 'Person tabs' })).getAllByRole('radio').map(tab => tab.textContent?.trim());
-const checked = (name: string) => screen.getByRole('radio', { name }).getAttribute('aria-checked');
+const checked = (name: string) => within(screen.getByRole('radiogroup', { name: 'Person tabs' })).getByRole('radio', { name }).getAttribute('aria-checked');
 beforeEach(() => { paneWidth = 0; vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => paneWidth); });
 afterEach(() => { window.history.replaceState(null, '', '/'); vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 
@@ -369,7 +375,7 @@ it('reports a stale header edit in the header while Details is open', async () =
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }
 });
 
-function savedPersonPage(props: Partial<Record<'onOpenFileItem' | 'onOpenFileConversation' | 'onOpenMeeting', () => void>> = {}) {
+function savedPersonPage(props: Partial<ComponentProps<typeof PersonPage>> = {}) {
   const person = { id: 7, revision: 1, display_name: 'Avery Example', participant_ids: [1], vcard_uid: 'person-7', created_at: when, updated_at: when };
   const client = createAPIClient(async input => {
     const request = input instanceof Request ? input : new Request(input);
@@ -392,7 +398,8 @@ function savedPersonPage(props: Partial<Record<'onOpenFileItem' | 'onOpenFileCon
 
 it('shows Details beside the tabs when wide, keeping the open section and a Details draft across widths', async () => {
   paneWidth = 600;
-  const close = await savedPersonPage();
+  let table: MessagesTable | undefined;
+  const close = await savedPersonPage({ onMessagesTableChange: value => table = value });
   try {
     expect(tabNames()).toEqual(['Timeline', 'Messages', 'Details', 'Files', 'Dossier']);
     expect(screen.queryByRole('region', { name: 'Details' })).toBeNull();
@@ -421,6 +428,41 @@ it('shows Details beside the tabs when wide, keeping the open section and a Deta
     await resize(600);
     expect(checked('Messages')).toBe('true');
     expect(vi.mocked(PersonMessages).mock.calls).toHaveLength(messages);
+
+    // Under Details the list stays mounted, but neither Escape nor the shell's reader controls reach it.
+    const shown = table!;
+    await act(() => shown.openRow({ key: 'conversation:2' } as Parameters<MessagesTable['openRow']>[0]));
+    await fireEvent.click(screen.getByRole('radio', { name: 'Details' }));
+    expect(table).toBeUndefined();
+    expect(await fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(true);
+    expect(shown.state.current.selectedRow).toBe('conversation:2');
+    await resize(1024);
+    expect(checked('Messages')).toBe('true');
+    expect(table?.state).toBe(shown.state);
+    expect(vi.mocked(PersonMessages).mock.calls).toHaveLength(messages);
+    expect(await fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(false);
+    expect(shown.state.current.selectedRow).toBeNull();
+  } finally { close(); }
+});
+
+it.each([
+  { tab: 'Timeline', component: PersonHistory, props: {} },
+  { tab: 'Messages', component: PersonMessages, props: { section: 'messages' as const } },
+  { tab: 'Files', component: FilesWorkspace, props: { filesOpen: true } },
+  { tab: 'Dossier', component: PersonDossier, props: { section: 'dossier' as const } },
+])('keeps $tab mounted under Details and shows it again once wide', async ({ tab, component, props }) => {
+  paneWidth = 600;
+  const close = await savedPersonPage(props);
+  try {
+    await waitFor(() => expect(component).toHaveBeenCalled());
+    const mounts = vi.mocked(component).mock.calls.length;
+    const section = document.querySelector<HTMLElement>('[data-scroll-pane]')!;
+    await fireEvent.click(screen.getByRole('radio', { name: 'Details' }));
+    expect(section.hidden).toBe(true);
+    await resize(1024);
+    expect(section.hidden).toBe(false);
+    expect(checked(tab)).toBe('true');
+    expect(vi.mocked(component).mock.calls).toHaveLength(mounts);
   } finally { close(); }
 });
 
