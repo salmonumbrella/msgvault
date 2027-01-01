@@ -7,7 +7,7 @@ import PeopleTagsSettings from './PeopleTagsSettings.svelte';
 
 afterEach(() => dismissFlash());
 
-function renderTags(initial: [string, number][], { refuse = false, failFirstList = false } = {}) {
+function renderTags(initial: [string, number][], { refuse = false, failList = -1 } = {}) {
   let tags = initial.map(([value, person_count]) => ({ value, person_count }));
   let lists = 0;
   const writes: { path: string; body: unknown }[] = [];
@@ -15,11 +15,12 @@ function renderTags(initial: [string, number][], { refuse = false, failFirstList
     const request = input instanceof Request ? input : new Request(input);
     const path = new URL(request.url).pathname;
     if (request.method === 'GET' && path === '/api/v1/people/categories') {
-      if (failFirstList && lists++ === 0) return Response.json({ error: 'person_category_failed', message: 'Person tag operation failed' }, { status: 500 });
+      if (lists++ === failList) return Response.json({ error: 'person_category_failed', message: 'Person tag operation failed' }, { status: 500 });
       return Response.json({ categories: tags });
     }
     const body = await request.json() as { from?: string; to?: string; value?: string };
     writes.push({ path, body });
+    if (body.to === '') return Response.json({ error: 'invalid_category', message: 'person category must be non-empty' }, { status: 400 });
     if (refuse) return Response.json({ error: 'invalid_category', message: 'Tag was refused' }, { status: 400 });
     const removed = tags.find(tag => tag.value === (body.from ?? body.value))!;
     tags = tags.filter(tag => tag !== removed);
@@ -27,9 +28,9 @@ function renderTags(initial: [string, number][], { refuse = false, failFirstList
     return Response.json({ affected_people: removed.person_count });
   });
   const onOpenTag = vi.fn();
-  const onDirectoryChange = vi.fn();
-  render(PeopleTagsSettings, { client, onOpenTag, onDirectoryChange });
-  return { writes, onOpenTag, onDirectoryChange };
+  const onTagChange = vi.fn();
+  render(PeopleTagsSettings, { client, onOpenTag, onTagChange });
+  return { writes, onOpenTag, onTagChange };
 }
 
 async function typeName(tag: string, name: string) {
@@ -49,17 +50,22 @@ it('counts the people with each tag', async () => {
   expect(screen.getByText('3 people')).toBeDefined();
 });
 
-it('asks before a rename that merges two tags and sends the existing spelling', async () => {
-  const { writes, onDirectoryChange } = renderTags([['Investor', 2], ['vc', 3]]);
-  await typeName('vc', ' investor ');
-  expect(await screen.findByText('Merge vc into Investor? This changes 3 people.')).toBeDefined();
+it.each([
+  ['Investor', ' investor '],
+  ['Investor', 'investor\u0085'],
+  ['istanbul', 'İstanbul'],
+  ['ΟΔΟΣ', 'οδοσ'],
+])('asks before a rename that merges into %s and sends that spelling', async (existing, typed) => {
+  const { writes, onTagChange } = renderTags([[existing, 2], ['vc', 3]]);
+  await typeName('vc', typed);
+  expect(await screen.findByText(`Merge vc into ${existing}? This changes 3 people.`)).toBeDefined();
   expect(writes).toEqual([]);
   await fireEvent.click(screen.getByRole('button', { name: 'Merge tags' }));
-  await flashed('Merged vc into Investor (3 people updated)');
-  expect(writes).toEqual([{ path: '/api/v1/people/categories/rename', body: { from: 'vc', to: 'Investor' } }]);
+  await flashed(`Merged vc into ${existing} (3 people updated)`);
+  expect(writes).toEqual([{ path: '/api/v1/people/categories/rename', body: { from: 'vc', to: existing } }]);
   await waitFor(() => expect(screen.queryByText('vc')).toBeNull());
-  expect(onDirectoryChange).toHaveBeenCalledOnce();
-  await focused('Rename Investor');
+  expect(onTagChange).toHaveBeenCalledExactlyOnceWith('vc', existing);
+  await focused(`Rename ${existing}`);
 });
 
 it('keeps the typed name when the merge is cancelled', async () => {
@@ -97,16 +103,19 @@ it.each([
 it('keeps the typed name when a rename is refused', async () => {
   const { writes } = renderTags([['vc', 3]], { refuse: true });
   const field = await typeName('vc', '  ');
-  expect((await screen.findByRole('alert')).textContent).toBe('Enter a tag name.');
-  expect(writes).toEqual([]);
+  expect((await screen.findByRole('alert')).textContent).toBe('person category must be non-empty');
+  expect(writes).toEqual([{ path: '/api/v1/people/categories/rename', body: { from: 'vc', to: '' } }]);
   await fireEvent.input(field, { target: { value: 'angel' } });
   await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Tag was refused'));
   expect(field).toHaveProperty('value', 'angel');
+  await fireEvent.input(screen.getByRole('searchbox', { name: 'Filter tags' }), { target: { value: 'mentor' } });
+  expect(screen.getByRole('textbox', { name: 'New name for vc' })).toHaveProperty('value', 'angel');
+  expect(screen.getByRole('alert').textContent).toBe('Tag was refused');
 });
 
 it('filters tags and deletes one after confirming', async () => {
-  const { writes, onDirectoryChange } = renderTags([['investor', 2], ['mentor', 1]]);
+  const { writes, onTagChange } = renderTags([['investor', 2], ['mentor', 1]]);
   const filter = await screen.findByRole('searchbox', { name: 'Filter tags' });
   await screen.findByText('investor');
   await fireEvent.input(filter, { target: { value: 'MÉN' } });
@@ -118,7 +127,7 @@ it('filters tags and deletes one after confirming', async () => {
   await flashed('Deleted mentor');
   expect(writes).toEqual([{ path: '/api/v1/people/categories/delete', body: { value: 'mentor' } }]);
   expect(await screen.findByText('No tags match')).toBeDefined();
-  expect(onDirectoryChange).toHaveBeenCalledOnce();
+  expect(onTagChange).toHaveBeenCalledExactlyOnceWith('mentor', '');
   await waitFor(() => expect(document.activeElement).toBe(filter));
 });
 
@@ -142,11 +151,19 @@ it('says when it is loading and when there are no tags', async () => {
   expect(await screen.findByText('No tags yet')).toBeDefined();
 });
 
-it('retries a failed load', async () => {
-  renderTags([['vc', 3]], { failFirstList: true });
+it.each([
+  ['load', 0],
+  ['reload', 1],
+])('shows only a retry after a failed %s', async (_, failList) => {
+  renderTags([['investor', 2], ['vc', 3]], { failList });
+  if (failList) {
+    await fireEvent.click(await screen.findByRole('button', { name: 'Delete vc' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Delete tag' }));
+  }
   expect(await screen.findByText("Couldn't load tags.")).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Rename investor' })).toBeNull();
   expect(screen.queryByText('No tags yet')).toBeNull();
   await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-  expect(await screen.findByText('vc')).toBeDefined();
+  expect(await screen.findByText('investor')).toBeDefined();
   expect(screen.queryByText("Couldn't load tags.")).toBeNull();
 });

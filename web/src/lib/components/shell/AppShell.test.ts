@@ -2093,6 +2093,35 @@ describe('AppShell', () => {
     }
   });
 
+  it.each([
+    ['follows a renamed tag', ' VC ', 'angel', 'angel'],
+    ['drops a deleted tag', 'vc', '', ''],
+    ['keeps another tag', 'mentor', 'angel', 'mentor']
+  ])('%s in the People filter when Settings changes a tag', async (_, filtered, to, expected) => {
+    window.history.replaceState(null, '', `/?explore=${encodeURIComponent(JSON.stringify({
+      workspace: 'settings', directoryCategory: filtered
+    }))}`);
+    let changeTag: ((from: string, to: string) => void) | undefined;
+    const settings = createRawSnippet<unknown[]>((...args) => ({
+      render: () => '<main aria-label="Settings tag fixture"></main>',
+      setup: () => { changeTag = (args[12] as () => (from: string, to: string) => void)(); }
+    }));
+    const state = new ExploreState(window);
+    const rendered = render(AppShell, {
+      client: createAPIClient(vi.fn()), state, enabled: false, settings: settings as never
+    });
+    try {
+      expect(await screen.findByRole('main', { name: 'Settings tag fixture' })).toBeDefined();
+      const entries = window.history.length;
+      changeTag!('Vc', to);
+      expect(state.current.directoryCategory).toBe(expected);
+      expect(window.history.length).toBe(entries);
+    } finally {
+      rendered.unmount();
+      state.destroy();
+    }
+  });
+
   it.each(['constructor', 'toString', '__proto__'] as const)(
     'does not pass inherited Settings authority %s to the Settings workspace',
     async (settingsAuthority) => {

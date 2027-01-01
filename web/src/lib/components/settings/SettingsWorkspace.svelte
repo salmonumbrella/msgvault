@@ -97,6 +97,7 @@
     onDirectoryChange,
     onOpenPerson,
     onOpenTag,
+    onTagChange,
   }: {
     client: APIClient;
     operationsController: OperationsController;
@@ -113,6 +114,7 @@
     onDirectoryChange?: () => void | Promise<void>;
     onOpenPerson?: (personID: number) => void;
     onOpenTag?: (tag: string) => void;
+    onTagChange?: (from: string, to: string) => void;
   } = $props();
 
   let settings = $state<SettingState[]>([]);
@@ -913,7 +915,7 @@
                 </div>
               </section>
               <PeopleInferenceSettings {client} controller={inference} {configSaving} bind:this={peopleInference} />
-              <PeopleCatalogSettings bind:this={peopleCatalog} {client} {onDirectoryChange} {onOpenPerson} {onOpenTag} onFieldsChanged={saved => {
+              <PeopleCatalogSettings bind:this={peopleCatalog} {client} {onDirectoryChange} {onOpenPerson} {onOpenTag} {onTagChange} onFieldsChanged={saved => {
                 peopleInference?.refreshFields(saved);
                 void loadSettings(true);
               }} />

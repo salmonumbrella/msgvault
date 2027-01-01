@@ -7,9 +7,10 @@
   import type { APIClient } from '../../api/client';
   import { deletePersonCategory, listPersonCategories, renamePersonCategory } from '../../api/generated/api/api';
   import type { PersonCategorySummary } from '../../api/generated/models';
+  import { tagKey } from '../../directory/attribute-text';
   import InlineNotice from '../common/InlineNotice.svelte';
 
-  let { client, onOpenTag, onDirectoryChange }: { client: APIClient; onOpenTag?: (tag: string) => void; onDirectoryChange?: () => void | Promise<void> } = $props();
+  let { client, onOpenTag, onTagChange }: { client: APIClient; onOpenTag?: (tag: string) => void; onTagChange?: (from: string, to: string) => void } = $props();
 
   let tags = $state<PersonCategorySummary[]>([]);
   let loading = $state(true);
@@ -24,7 +25,8 @@
   let searchInput = $state<HTMLInputElement>();
   let focusTag = '';
   const listAbort = new AbortController();
-  const visible = $derived(tags.filter(tag => foldText(tag.value).includes(foldText(query.trim()))));
+  // The row being renamed stays, so filtering never drops what was typed.
+  const visible = $derived(tags.filter(tag => tag.value === renaming || foldText(tag.value).includes(foldText(query.trim()))));
   const people = (count: number) => `${count.toLocaleString()} ${count === 1 ? 'person' : 'people'}`;
 
   async function load(): Promise<void> {
@@ -35,14 +37,18 @@
       if (response.data) tags = response.data.categories;
       else failed = true;
     } catch { failed = true; }
-    finally { loading = false; }
+    finally {
+      loading = false;
+      // Rows from before a failed reload could let a rename merge without asking.
+      if (failed) tags = [];
+    }
   }
   onMount(() => void load());
   onDestroy(() => listAbort.abort());
 
-  async function changed(message: string): Promise<void> {
+  async function changed(message: string, from: string, to: string): Promise<void> {
     showFlash(message);
-    void onDirectoryChange?.();
+    onTagChange?.(from, to);
     await load();
   }
 
@@ -54,15 +60,13 @@
   const renameButton = () => Array.from(root?.querySelectorAll('button') ?? []).find(button => button.getAttribute('aria-label') === `Rename ${focusTag}`) ?? searchInput;
 
   async function rename(tag: PersonCategorySummary, name: string): Promise<string | false | void> {
-    if (!name) return 'Enter a tag name.';
-    // The server matches tags by lowercase, so accents still tell two tags apart.
-    const existing = tags.find(other => other.value !== tag.value && other.value.toLowerCase() === name.toLowerCase());
+    const existing = tags.find(other => other.value !== tag.value && tagKey(other.value) === tagKey(name));
     if (existing && !await new Promise<boolean>(answer => merging = { from: tag, into: existing.value, answer })) return false;
     const to = existing?.value ?? name;
     const response = await renamePersonCategory({ from: tag.value, to }, client);
     if (!response.data) return response.error?.message ?? 'Could not rename tag.';
     focusTag = to;
-    await changed(existing ? `Merged ${tag.value} into ${to} (${people(response.data.affected_people)} updated)` : `Renamed ${tag.value} to ${to}`);
+    await changed(existing ? `Merged ${tag.value} into ${to} (${people(response.data.affected_people)} updated)` : `Renamed ${tag.value} to ${to}`, tag.value, to);
     if (renaming === tag.value) renaming = undefined;
   }
 
@@ -80,7 +84,7 @@
       const response = await deletePersonCategory({ value: tag.value }, client);
       if (!response.data) throw new Error(response.error?.message ?? 'Could not delete tag.');
       deleting = undefined;
-      await changed(`Deleted ${tag.value}`);
+      await changed(`Deleted ${tag.value}`, tag.value, '');
       // The row that held focus is gone.
       await tick();
       if (document.activeElement === document.body) searchInput?.focus();
