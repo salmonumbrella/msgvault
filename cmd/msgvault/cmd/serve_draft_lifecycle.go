@@ -667,12 +667,28 @@ func (a *storeAPIAdapter) runDraftEdit(
 	}
 	var flags []string
 	if len(inspection.EditFlags()) > 0 {
-		// APPEND is already recorded. A failed read cannot undo it or justify another write.
-		saved, readErr := client.InspectDraft(ctx, draftProviderReceipt(receipt))
-		if readErr != nil {
-			saved = imaplib.DraftObservation{}
+		target := draftProviderReceipt(receipt)
+		readFlags := func() []string {
+			saved, readErr := client.InspectDraft(ctx, target)
+			if readErr != nil {
+				saved = imaplib.DraftObservation{}
+			}
+			intent.flagReport = draftFlagReport{}
+			return intent.flagReport.compare(inspection, saved)
 		}
-		flags = intent.flagReport.compare(inspection, saved)
+		flags = readFlags()
+		retried := false
+		for _, tag := range intent.flagReport.MissingFlags {
+			if strings.HasPrefix(tag, `\`) {
+				continue
+			}
+			// One refused tag must not block the others. The final read decides what stuck.
+			_, _ = client.MessageKeywords(ctx, target, &emailtags.MessageTagChange{Add: []string{tag}})
+			retried = true
+		}
+		if retried {
+			flags = readFlags()
+		}
 	}
 	evidenceCtx, cancelPublication := localDraftEvidenceContext(ctx)
 	defer cancelPublication()

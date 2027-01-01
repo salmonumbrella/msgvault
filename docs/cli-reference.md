@@ -1015,11 +1015,11 @@ options.
 - `--body` is required for edit. Pass `--body=` to set an empty plain-text body.
 - `--json` outputs one JSON result.
 
-For IMAP drafts, `draft-edit` copies the star and tags. If the server rejects
-the save with tags, msgvault retries once without them. Both `draft-edit` and
-`draft-recover` list any missing star (`\Flagged`) or tags in `missing_flags`
-when publishing a replacement. If the edit succeeds but msgvault can't check
-the saved flags, it lists them in `unverified_flags` instead.
+IMAP `draft-edit` copies the star and tags. If the server rejects the tagged
+draft, msgvault retries without tags. It adds missing tags one by one.
+When publishing a replacement, `draft-edit` and `draft-recover` list any missing
+star (`\Flagged`) or tags in `missing_flags`. If msgvault can't check the saved
+flags after an edit, it lists them in `unverified_flags`.
 
 In a draft created with `draft-forward`, `draft-edit --body` replaces your note
 and keeps the quoted text and attachments. A draft saved by a mail client with

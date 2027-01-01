@@ -469,8 +469,8 @@ See the [draft editing reference](../cli-reference.md#draft-get-draft-edit-draft
 for other limits, formatting markers, and supported MIME structures. Unsupported structures and edits that cannot be
 mapped safely are rejected. `--body=` sets an empty body. An edit keeps the From,
 Sender, To, Cc, Bcc, Reply-To, Subject, In-Reply-To, and References headers.
-It also copies the star and tags from the original draft. If the server rejects
-the draft with tags, msgvault tries once more without the tags, keeping the star.
+It copies the star and tags. If the server rejects the tagged draft, msgvault
+retries without tags. It adds missing tags one at a time.
 The result lists any star (`\Flagged`) or tag the server dropped. If msgvault
 can't check the saved flags, it lists them as unverified and finishes the edit.
 
