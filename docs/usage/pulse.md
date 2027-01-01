@@ -52,9 +52,15 @@ you doesn't count.
 ## If someone is missing from Catch up
 
 Catch up needs to know when you were last in touch. A background job works that
-out every hour by default, and after syncs and imports. Until it catches up with
-a change, such as saving a new person, anyone on a contact list can be missing.
-To update it now, run:
+out every hour by default, and after syncs and imports. Until it has, someone
+you just saved can be missing.
+
+Saving or deleting a person makes the job re-read your archive, which can take
+many passes if the archive is large. Meanwhile, Catch up uses the last dates it
+worked out, and a line on the page says that due dates are being updated. Someone
+you just contacted may still show, and **People** can show fewer overdue people
+than Pulse. The line goes away by itself when the job is done. To run the job
+now:
 
 ```bash
 msgvault activity build
