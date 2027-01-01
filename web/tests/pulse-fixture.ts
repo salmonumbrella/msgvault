@@ -29,7 +29,7 @@ export const pulse: PulseResponse = {
 };
 
 function meeting(id: number, time: string, title: string): TimelineEntry {
-  const ref = `evt:${id}@${time.slice(0, 10).replaceAll('-', '')}`;
+  const ref = `evt:${id}@${time.replace(/[-:]/g, '')}`;
   return {
     kind: 'meeting', ref, anchor_ref: ref, time,
     meeting: { all_day: false, start: time, untrusted_text: { text: title }, attendees: [{ person_id: 7, name: 'Alex Example', address: 'alex@example.test' }] },

@@ -63,6 +63,9 @@ These count, once each, however many saved people took part:
 - a message you sent to a saved person, or one they sent to you
 - a meeting with a saved person that you or they organized, once it has started
 
+A repeating meeting counts on each day it was held, and a recorded meeting
+counts once. Repeats that can't be read aren't counted.
+
 Messages and meetings you send to more people than
 [`max_direct_counterparts`](../configuration.md#activity) don't count. Neither
 do conversations whose [archive tier](../configuration.md#conversation-archive-tiers)

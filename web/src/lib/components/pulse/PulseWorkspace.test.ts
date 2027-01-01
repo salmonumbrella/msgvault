@@ -144,6 +144,38 @@ describe('Pulse workspace', () => {
     expect(screen.queryByText('Welcome to Pulse')).toBeNull();
   });
 
+  // Nothing for Welcome to hide unless a test adds it.
+  const empty: PulseResponse = {
+    ...pulse, dates: [], people: [], cadence_coverage: { total: 0, scheduled: 0, no_list: 0, overdue: 0, unknown: 0 },
+  };
+
+  it('shows activity when no saved person counts toward cadence', async () => {
+    setup(() => Response.json({ ...empty, activity: [{ date: '2026-12-30', email: 1, chat: 0, meeting: 0, other: 0 }] }));
+    const activity = within(await screen.findByRole('region', { name: 'Activity' }));
+    expect(activity.getByRole('button', { name: 'Wed, Dec 30: 1 email' })).toBeTruthy();
+    expect(screen.queryByText('Welcome to Pulse')).toBeNull();
+  });
+
+  it('shows a failed or incomplete meeting read instead of Welcome', async () => {
+    let answer!: (response: Response) => void;
+    let first = true;
+    setup(() => Response.json(empty), () => {
+      if (!first) return new Promise((resolve) => { answer = resolve; });
+      first = false;
+      return failed();
+    });
+    await screen.findByText('Could not load meetings');
+    expect(screen.queryByText('Welcome to Pulse')).toBeNull();
+    await fireEvent.click(button('Try again'));
+    // The retry says it is running, and Welcome doesn't come back meanwhile.
+    expect(screen.getByText('Loading meetings…')).toBeTruthy();
+    expect(screen.queryByText('Could not load meetings')).toBeNull();
+    expect(screen.queryByText('Welcome to Pulse')).toBeNull();
+    answer(Response.json({ ...timeline, calendar_warnings: [{ ref: 'evt:90', reason: 'unsupported' }] }));
+    await screen.findByText("Some recurring meetings couldn't be read, so meetings may be missing.");
+    expect(screen.queryByText('Welcome to Pulse')).toBeNull();
+  });
+
   it('retries the first load', async () => {
     let ready = false;
     setup(() => ready ? Response.json(pulse) : failed());

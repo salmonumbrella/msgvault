@@ -35,13 +35,15 @@
   let error = $state('');
   let timeline = $state.raw<TimelineResult>();
   let meetingsFailed = $state(false);
-  let readingMeetings = false;
+  let readingMeetings = $state(false);
   let next = $state<HTMLElement>();
   let paged = false;
   const controller = new AbortController();
   const { signal } = controller;
   const dates = $derived(pulse?.dates.filter((date) => date.days_until <= 7) ?? []);
-  const welcome = $derived(pulse?.cadence_coverage.total === 0 && !pulse.dates.length && !timeline?.upcoming?.length);
+  // Welcome gives way to anything the cards can show, and to a meeting read that failed or came back incomplete.
+  const welcome = $derived(pulse?.cadence_coverage.total === 0 && !pulse.dates.length && !pulse.activity.length
+    && !meetingsFailed && !timeline?.upcoming?.length && !timeline?.calendar_warnings?.length);
 
   // After a page, or when Load more is leaving, its focus moves to the row before it. This runs before
   // the DOM updates, so `j` carries on into the new rows.
@@ -201,7 +203,7 @@
             </div>
           </div>
           <PulseCards
-            {pulse} {timeline} {meetingsFailed} {personRow} onRetryMeetings={() => void loadMeetings()} onCatchUp={catchUp}
+            {pulse} {timeline} meetingsFailed={meetingsFailed && !readingMeetings} {personRow} onRetryMeetings={() => void loadMeetings()} onCatchUp={catchUp}
             {onOpenPeople} {onOpenPerson} {onOpenMessage} {onOpenMeeting}
           />
         {/if}
