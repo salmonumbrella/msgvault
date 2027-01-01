@@ -98,7 +98,8 @@ func (s *Handler) handleMapPeople(w http.ResponseWriter, r *http.Request) {
 	for _, row := range rows {
 		a, text := mapAddress(row.Address)
 		person := PlacedPerson{
-			MapPerson:     MapPerson{ID: row.Person.ID, Address: text},
+			ID:            row.Person.ID,
+			Address:       text,
 			Organizations: row.Person.Organizations,
 			LastContactAt: row.Person.LastContactAt,
 			DaysOverdue:   row.Person.Cadence.DaysOverdue,

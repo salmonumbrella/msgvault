@@ -187,7 +187,7 @@
         {#if mapped}
           <div class="map-page__actions" bind:this={headerActions}>
             <Button surface="outline" label="Fit all" onclick={fitAll} />
-            <Button surface={listOpen ? 'soft' : 'outline'} label="People in view" ariaExpanded={listOpen} onclick={() => (listOpen ? closeList(false) : (listOpen = true))} />
+            <Button tone={listOpen ? 'info' : 'neutral'} surface={listOpen ? 'soft' : 'outline'} label="People in view" ariaExpanded={listOpen} onclick={() => (listOpen ? closeList(false) : (listOpen = true))} />
           </div>
         {/if}
       {/snippet}
