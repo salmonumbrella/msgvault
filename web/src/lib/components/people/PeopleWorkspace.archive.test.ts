@@ -27,7 +27,7 @@ function daemon() {
         const { archived } = await request.json();
         state.writes.push([path, { archived }]);
         await state.held;
-        if (state.refuse) return Response.json({ error: 'person_profile_not_found', message: 'Person profile not found' }, { status: 404 });
+        if (state.refuse) return Response.json({ error: 'internal_error', message: 'refused' }, { status: 500 });
         if (archived) state.archived.add(id); else state.archived.delete(id);
       } else if (state.failArchiveReads > 0) {
         state.failArchiveReads -= 1;
@@ -69,7 +69,12 @@ async function open(server = daemon(), target: string | null = null) {
     await view.rerender({ urlState: explore.current });
     await screen.findByRole('heading', { name: names[id] });
   }
-  return { state, directory, select };
+  async function openTarget(next: string): Promise<void> {
+    explore.commitNavigation({ directoryPersonID: null, relationshipTarget: next });
+    await controller.openTarget(next, {});
+    await view.rerender({ urlState: explore.current, target: next });
+  }
+  return { state, directory, select, openTarget };
 }
 
 const listed = () => within(screen.getByRole('grid', { name: 'People results' })).queryByText('Synthetic One');
@@ -90,7 +95,8 @@ it('archives the open person, leaves them out of the saved list, and brings them
   const { state } = await open();
   await waitFor(() => expect(listed()).not.toBeNull());
   await fireEvent.click(screen.getByRole('checkbox', { name: 'Select Synthetic One' }));
-  expect(screen.getByText('1 selected')).toBeDefined();
+  await fireEvent.click(screen.getByRole('checkbox', { name: 'Select Synthetic Two' }));
+  expect(screen.getByText('2 selected')).toBeDefined();
   await openMenu();
   await screen.findByRole('menuitem', { name: 'Archive' });
   const items = screen.getAllByRole('menuitem').map(item => item.textContent!.trim());
@@ -98,7 +104,7 @@ it('archives the open person, leaves them out of the saved list, and brings them
   await fireEvent.click(screen.getByRole('menuitem', { name: 'Archive' }));
   await waitFor(() => expect(badge()).not.toBeNull());
   await waitFor(() => expect(listed()).toBeNull());
-  expect(screen.queryByText('1 selected')).toBeNull();
+  expect(screen.queryByText(/^\d+ selected$/)).toBeNull();
   expect(screen.getByRole('heading', { name: 'Synthetic One' })).toBeDefined();
   await choose('Unarchive');
   await waitFor(() => expect(badge()).toBeNull());
@@ -106,48 +112,36 @@ it('archives the open person, leaves them out of the saved list, and brings them
   expect(state.writes).toEqual([['/api/v1/people/7/archive', { archived: true }], ['/api/v1/people/7/archive', { archived: false }]]);
 });
 
-it("never shows the last person's groups or archive state on the next one", async () => {
-  const server = daemon();
-  server.state.archived.add(7);
-  server.state.joined.add(7);
-  const { select } = await open(server);
-  await screen.findByRole('button', { name: 'Remove from Investors' });
-  await waitFor(() => expect(badge()).not.toBeNull());
-  await select(9);
-  await waitFor(() => expect(screen.getByRole('button', { name: '+ group' }).getAttribute('aria-disabled')).toBe('false'));
-  expect(screen.queryByRole('button', { name: 'Remove from Investors' })).toBeNull();
-  expect(badge()).toBeNull();
-});
-
-it('keeps a late archive answer off the next person', async () => {
-  const { state, select } = await open();
-  let release!: () => void;
-  state.held = new Promise(resolve => { release = resolve; });
-  await choose('Archive');
-  await select(9);
-  await waitFor(() => expect(state.reads).toContain('/api/v1/people/9/archive'));
-  await act(async () => { release(); });
-  // The write still took effect, so the list reloads.
-  await waitFor(() => expect(listed()).toBeNull());
-  expect(badge()).toBeNull();
-  await openMenu();
-  expect(screen.getByRole('menuitem', { name: 'Archive' })).toBeDefined();
-});
+// Releases a held write and lets its answer land.
+const answer = (release: () => void) => act(async () => { release(); await new Promise(done => setTimeout(done)); });
 
 it.each([
-  ['answer', false, 'Archived'],
-  ['refusal', true, 'This person no longer exists'],
-])('shows an archive %s that arrives after leaving the person and coming back', async (_, refuse, shown) => {
+  ['answer', false],
+  ['refusal', true],
+])('keeps a late archive %s for the person it was for', async (_, refuse) => {
   const { state, select } = await open();
   state.refuse = refuse;
   let release!: () => void;
   state.held = new Promise(resolve => { release = resolve; });
+  const refusal = () => screen.queryByText("Couldn't archive this person.");
   await choose('Archive');
   await select(9);
+  await waitFor(() => expect(state.reads).toContain('/api/v1/people/9/archive'));
+  if (!refuse) {
+    await select(7);
+    await waitFor(() => expect(state.reads.filter(path => path === '/api/v1/people/7/archive')).toHaveLength(3));
+    await answer(release);
+    await screen.findByText('Archived');
+    await waitFor(() => expect(listed()).toBeNull());
+    return;
+  }
+  await answer(release);
+  expect(refusal()).toBeNull();
   await select(7);
-  await waitFor(() => expect(state.reads.filter(path => path === '/api/v1/people/7/archive')).toHaveLength(3));
-  await act(async () => { release(); });
-  await screen.findByText(shown);
+  await waitFor(() => expect(refusal()).not.toBeNull());
+  expect(badge()).toBeNull();
+  await openMenu();
+  expect(screen.getByRole('menuitem', { name: 'Archive' })).toBeDefined();
 });
 
 it.each([
@@ -164,13 +158,17 @@ it.each([
   await fireEvent.click(screen.getByRole('button', { name: '+ group' }));
   await fireEvent.click(screen.getByRole('option', { name: 'Investors' }));
   await select(9);
-  await select(7);
-  await waitFor(idle);
-  await act(async () => { release(); });
   if (!refuse) {
+    await select(7);
+    await waitFor(idle);
+    await answer(release);
     await screen.findByRole('button', { name: 'Remove from Investors' });
     return;
   }
+  await waitFor(idle);
+  await answer(release);
+  expect(refusal()).toBeNull();
+  await select(7);
   await waitFor(() => expect(refusal()).not.toBeNull());
   await select(9);
   expect(refusal()).toBeNull();
@@ -188,16 +186,6 @@ it('reads groups and the archive state again after the person is merged or split
   await act(() => directory.refreshSelectedPerson());
   await screen.findByRole('button', { name: 'Remove from Investors' });
   await waitFor(() => expect(badge()).not.toBeNull());
-});
-
-it('says that an archive change was refused and leaves the header', async () => {
-  const { state } = await open();
-  state.refuse = true;
-  await choose('Archive');
-  await screen.findByText('This person no longer exists');
-  expect(badge()).toBeNull();
-  await openMenu();
-  expect(screen.getByRole('menuitem', { name: 'Archive' })).toBeDefined();
 });
 
 it('says that the archive state did not load and reads it again on Retry', async () => {
@@ -220,9 +208,20 @@ it('says that the archive state did not load and reads it again on Retry', async
 });
 
 it('offers no groups or archive for somebody not saved', async () => {
-  const { state } = await open(daemon(), 'cluster:11');
-  await screen.findByRole('heading', { name: 'Synthetic Candidate' });
-  expect(screen.queryByRole('button', { name: '+ group' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'More actions' })).toBeNull();
+  const server = daemon();
+  server.state.archived.add(7);
+  const { state, select, openTarget } = await open(server, 'cluster:11');
+  const unsaved = async () => {
+    await screen.findByRole('heading', { name: 'Synthetic Candidate' });
+    expect(screen.queryByRole('button', { name: '+ group' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'More actions' })).toBeNull();
+    expect(badge()).toBeNull();
+  };
+  await unsaved();
   expect(state.reads.filter(path => /\/(archive|groups|person-groups)$/.test(path))).toEqual([]);
+  // Nor does the archived person opened before leave anything behind.
+  await select(7);
+  await waitFor(() => expect(badge()).not.toBeNull());
+  await openTarget('cluster:11');
+  await unsaved();
 });

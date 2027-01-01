@@ -73,28 +73,21 @@
   });
   onDestroy(() => { gone = true; reading?.abort(); });
 
-  /** Sends a change, or says why it was refused. True when it read the groups again, with the controls held until then. */
-  async function change(fallback: string, send: () => Promise<{ error?: { error?: string }; response: Response }>): Promise<boolean> {
+  /** Sends a change, says why it was refused, and reads the groups again, with the controls held until then. */
+  async function change(fallback: string, send: () => Promise<{ error?: { error?: string }; response: Response }>): Promise<void> {
     const personID = person.id;
     writing = true;
     refused = '';
     try {
       const result = await send();
-      if (!result.response.ok) {
-        refused = refusals[result.error?.error ?? ''] ?? fallback;
-        // The group was deleted elsewhere: reading again drops its chip and its option.
-        if (result.error?.error !== 'person_group_not_found') return false;
-      }
-      if (gone) return false;
-      await load();
-      return true;
+      if (!result.response.ok) refused = refusals[result.error?.error ?? ''] ?? fallback;
     } catch {
       refused = fallback;
-    } finally {
-      writing = false;
-      if (gone) answered = { personID, refusal: refused || undefined };
     }
-    return false;
+    // After a refusal too: the group may have just been made, or deleted elsewhere.
+    if (!gone) await load();
+    writing = false;
+    if (gone) answered = { personID, refusal: refused || undefined };
   }
 
   /** `value` is an option's name, or the name typed for a new group. */
@@ -113,13 +106,13 @@
   }
 
   async function remove(group: PersonGroup, index: number): Promise<void> {
-    if (!await change("Couldn't remove from the group.", () => removePersonGroupMembers({ groupId: group.id }, { person_ids: [person.id] }, client))) return;
+    await change("Couldn't remove from the group.", () => removePersonGroupMembers({ groupId: group.id }, { person_ids: [person.id] }, client));
     await focusAfterRemove(root, '.kit-chip__trailing button', index, addButton);
   }
 </script>
 
 <div class="groups" bind:this={root}>
-  <ChipStack items={joined} maxVisible={8} size="sm" ariaLabel="Groups" key={group => group.id}>
+  <ChipStack items={joined} maxVisible={joined.length} size="sm" ariaLabel="Groups" key={group => group.id}>
     {#snippet chip(group, index)}
       <Chip size="sm" tone="info" uppercase={false}>
         {group.name}

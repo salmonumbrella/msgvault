@@ -6,7 +6,7 @@ import { personGroup } from '../../people/person-header-fixtures.test-support';
 import PersonGroups from './PersonGroups.svelte';
 
 /** A daemon holding groups in the owner's order, and which of them person 7 is in. */
-function setup(names: [number, string][], joined: number[], options: { refuse?: string; failLoads?: number; holdCreate?: Promise<void> } = {}) {
+function setup(names: [number, string][], joined: number[], options: { refuse?: string; refuseJoin?: boolean; failLoads?: number; holdCreate?: Promise<void> } = {}) {
   const groups = names.map(([id, name]) => personGroup(id, name));
   const members = new Set(joined);
   const writes: [string, unknown][] = [];
@@ -19,7 +19,8 @@ function setup(names: [number, string][], joined: number[], options: { refuse?: 
     }
     const body = await request.json();
     writes.push([path, body]);
-    if (options.refuse) return Response.json({ error: options.refuse, message: 'refused' }, { status: 404 });
+    if (options.refuse) return Response.json({ error: options.refuse, message: 'refused' }, { status: options.refuse === 'internal_error' ? 500 : 404 });
+    if (options.refuseJoin && path.endsWith('/members')) return Response.json({ error: 'internal_error', message: 'refused' }, { status: 500 });
     if (path === '/api/v1/person-groups') {
       await options.holdCreate;
       if (groups.some(({ name }) => name.toLowerCase() === body.name.toLowerCase())) return Response.json({ error: 'person_group_name_taken', message: 'taken' }, { status: 409 });
@@ -33,7 +34,7 @@ function setup(names: [number, string][], joined: number[], options: { refuse?: 
   });
   const view = render(PersonGroups, { client, person: person(7) });
   const open = (id: number) => view.rerender({ client, person: person(id) });
-  return { groups, members, writes, open };
+  return { groups, members, writes, open, view };
 }
 
 const addButton = () => screen.getByRole('button', { name: '+ group' });
@@ -78,15 +79,19 @@ it('creates the first group with the typed name on Enter and adds the person to 
   expect(writes).toEqual([['/api/v1/person-groups', { name: 'Advisors' }], added(100)]);
 });
 
-it('takes a name in other capitals as that group', async () => {
-  const { writes } = setup([[3, 'Family friends'], [5, 'Family']], []);
+it.each([
+  ['', [] as number[], 'Family'],
+  [' the person is in, marked Added,', [5], expect.stringMatching(/^Family\s*Added$/)],
+])('takes a name in other capitals as the group%s and puts it first, so that Enter joins no other', async (_, joined, first) => {
+  const { writes } = setup([[3, 'Family friends'], [5, 'Family']], joined);
   const input = await openPicker('  fAMILY ');
-  expect(offered()).toEqual(['Family', 'Family friends']);
+  expect(offered()).toEqual([first, 'Family friends']);
   // An edit that changes only capitals.
   await fireEvent.input(input, { target: { value: '  FAMILY ' } });
   await fireEvent.keyDown(input, { key: 'Enter' });
+  await waitFor(() => expect(writes).toEqual([added(5)]));
   await waitFor(() => expect(chip('Family')).not.toBeNull());
-  expect(writes).toEqual([added(5)]);
+  expect(chip('Family friends')).toBeNull();
 });
 
 it.each([
@@ -100,22 +105,15 @@ it.each([
   expect(offered()).toEqual(expected);
 });
 
-it('keeps the typed name of a group the person is in first, marked Added, so that Enter joins no other', async () => {
-  const { writes } = setup([[3, 'Family friends'], [5, 'Family']], [5]);
-  const input = await openPicker('family');
-  expect(offered()).toEqual([expect.stringMatching(/^Family\s*Added$/), 'Family friends']);
-  await fireEvent.keyDown(input, { key: 'Enter' });
-  await waitFor(() => expect(writes).toEqual([added(5)]));
-  expect(chip('Family friends')).toBeNull();
-});
-
-it('adds the new group to the person it was created for, after another is opened', async () => {
+it('adds the new group to the person it was created for, after leaving the person', async () => {
   let release!: () => void;
-  const { writes, open } = setup([], [], { holdCreate: new Promise<void>(resolve => { release = resolve; }) });
+  const { writes, open, view } = setup([], [], { holdCreate: new Promise<void>(resolve => { release = resolve; }) });
   await openPicker('Advisors');
   await fireEvent.click(screen.getByRole('option', { name: 'Create group "Advisors"' }));
   await waitFor(() => expect(writes).toHaveLength(1));
+  // The join keeps the ID it started with, and is still sent once these groups are gone.
   await open(9);
+  view.unmount();
   release();
   await waitFor(() => expect(writes).toHaveLength(2));
   expect(writes[1]).toEqual(added(100));
@@ -141,9 +139,8 @@ it('says that the groups did not load and reads them again on Retry', async () =
 });
 
 it('says why a change was refused and leaves the chips', async () => {
-  const { groups } = setup([[3, 'Investors']], [3], { refuse: 'internal_error' });
+  setup([[3, 'Investors']], [3], { refuse: 'internal_error' });
   const remove = await screen.findByRole('button', { name: 'Remove from Investors' });
-  groups.length = 0;
   await fireEvent.click(remove);
   await screen.findByText("Couldn't remove from the group.");
   expect(chip('Investors')).not.toBeNull();
@@ -161,6 +158,20 @@ it('drops a group that was deleted elsewhere, and keeps saying why the change wa
   await waitFor(() => expect(document.activeElement).toBe(addButton()));
   await openPicker();
   expect(offered()).toEqual(['Family']);
+});
+
+it('offers a group made by a change that was then refused as an existing one', async () => {
+  setup([], [], { refuseJoin: true });
+  await fireEvent.keyDown(await openPicker('Advisors'), { key: 'Enter' });
+  await screen.findByText("Couldn't add to the group.");
+  await openPicker('Advisors');
+  expect(offered()).toEqual(['Advisors']);
+});
+
+it("shows every group's chip, however many the person is in", async () => {
+  const names = Array.from({ length: 9 }, (_, index): [number, string] => [index + 1, `Group ${index + 1}`]);
+  setup(names, names.map(([id]) => id));
+  await screen.findByRole('button', { name: 'Remove from Group 9' });
 });
 
 it('sends a change once for a double click', async () => {
