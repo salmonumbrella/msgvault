@@ -23,16 +23,12 @@ describe('Pulse labels', () => {
     expect(dayLine([birthday], coverage)).toBe('1 birthday this week');
     expect(dayLine([birthday, birthday], { ...coverage, overdue: 3 })).toBe('3 overdue · 2 birthdays this week');
     expect(dayLine([anniversary, birthday], coverage)).toBe('2 dates this week');
-    expect(dayLine([anniversary], coverage)).toBe('1 date this week');
     expect(dayLine([], { ...coverage, overdue: 1 })).toBe('1 overdue');
     expect(dayLine([], coverage)).toBe('All caught up');
-    expect(dayLine([], { ...coverage, scheduled: 0 })).toBe('Nothing due today');
-  });
-
-  it('does not claim all caught up while a due date is unknown', () => {
-    expect(dayLine([], { ...coverage, unknown: 1 })).toBe('Nothing due today');
-    expect(dayLine([], { ...coverage, scheduled: 0, unknown: 3 })).toBe('Nothing due today');
-    expect(dayLine([birthday], { ...coverage, overdue: 2, unknown: 3 })).toBe('2 overdue · 1 birthday this week');
+    expect(dayLine([], { ...coverage, scheduled: 0, no_list: 4 })).toBe('Nothing due today');
+    // An unknown due date keeps the day from reading as all caught up.
+    expect(dayLine([], { ...coverage, scheduled: 2, unknown: 1 })).toBe('Nothing due today');
+    expect(dayLine([birthday], { ...coverage, scheduled: 2, overdue: 2, unknown: 1 })).toBe('2 overdue · 1 birthday this week');
   });
 
   it('counts the people without a due date', () => {

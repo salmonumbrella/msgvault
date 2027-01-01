@@ -6,7 +6,7 @@ import { stubShell } from './kit-ui';
 const people = [
   overduePerson(7, 'Alex Example', 75),
   // A long unbroken name has to wrap on a phone.
-  overduePerson(8, 'Maximilian-Bartholomew Placeholder-Featherstonehaugh of the Harbor Survey Group', 22),
+  overduePerson(8, 'Maximilianbartholomewplaceholderfeatherstonehaughoftheharborsurveygroup', 22),
 ];
 
 export const pulse: PulseResponse = {

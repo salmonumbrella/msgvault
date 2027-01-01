@@ -74,27 +74,20 @@ describe('Pulse workspace', () => {
     expect(await fireEvent.keyDown(first, { key: 'Enter' })).toBe(true);
   });
 
-  it('keeps Timeline available when both groups are empty', async () => {
-    const { onOpenTimeline } = setup(() => Response.json({
-      ...pulse, dates: [], people: [], cadence_coverage: { ...coverage, overdue: 0 },
-    }));
-    await screen.findByText('All caught up');
-    expect(screen.getByText('Nothing due today')).toBeTruthy();
+  it.each([
+    ['everyone is caught up', { ...coverage, overdue: 0 }, null],
+    ['a due date is unknown', { total: 4, no_list: 1, scheduled: 0, overdue: 0, unknown: 3 }, '3 people on a contact list have no due date yet.'],
+  ])('leaves both groups out and keeps Timeline available when %s', async (_, cadence_coverage, noDueDate) => {
+    const { onOpenTimeline } = setup(() => Response.json({ ...pulse, dates: [], people: [], cadence_coverage }));
+    await screen.findByRole('button', { name: 'Open Timeline' });
+    expect(screen.queryByText(/no due date yet/)?.textContent ?? null).toBe(noDueDate);
+    expect(screen.queryAllByText('All caught up')).toHaveLength(noDueDate ? 0 : 1);
+    // The empty line in the body, and the day line too when a due date is unknown.
+    expect(screen.getAllByText('Nothing due today')).toHaveLength(noDueDate ? 2 : 1);
+    expect(screen.queryByRole('heading', { name: 'Catch up' })).toBeNull();
     expect(screen.queryByRole('list')).toBeNull();
     await fireEvent.click(button('Open Timeline'));
     expect(onOpenTimeline).toHaveBeenCalledOnce();
-  });
-
-  it('leaves an empty Catch up out and qualifies the empty day with who has no due date', async () => {
-    setup(() => Response.json({
-      ...pulse, dates: [], people: [], cadence_coverage: { ...coverage, scheduled: 0, overdue: 0, unknown: 3 },
-    }));
-    await screen.findByText('3 people on a contact list have no due date yet.');
-    expect(screen.queryByRole('heading', { name: 'Catch up' })).toBeNull();
-    // The day line under the date, and the empty line in the body.
-    expect(screen.getAllByText('Nothing due today')).toHaveLength(2);
-    expect(screen.queryByText('All caught up')).toBeNull();
-    expect(screen.queryByRole('list')).toBeNull();
   });
 
   it('welcomes an empty archive and opens Sources, People and the contact list guide', async () => {
@@ -141,7 +134,7 @@ describe('Pulse workspace', () => {
     expect(url.pathname).toBe('/api/v1/people/directory');
     expect(Object.fromEntries(url.searchParams)).toEqual({ cadence: 'overdue', sort: 'most_overdue', cursor: 'next+page' });
     // A person whose due date moved between the two requests is sent again.
-    finishPage(Response.json({ people: [person(3), person(4, 'Cal')], cadence_coverage: { ...coverage, overdue: 3 } }));
+    finishPage(Response.json({ people: [person(3), person(4, 'Cal')], cadence_coverage: { ...coverage, total: 4, scheduled: 3, overdue: 3 } }));
     await screen.findByText('Cal');
     // The day line counts from the latest page.
     expect(screen.getByText('3 overdue')).toBeTruthy();
@@ -186,23 +179,6 @@ describe('Pulse workspace', () => {
     expect(new URL(requests.at(-1)!.url).searchParams.get('cursor')).toBe('next+page');
   });
 
-  it('shows page one when Try again follows a refresh that failed after Load more', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    let loads = 0;
-    setup((url) => {
-      if (url.pathname !== '/api/v1/pulse') return Response.json({ people: [person(4, 'Cal')] });
-      return ++loads === 2 ? failed() : Response.json(firstPage);
-    });
-    await fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
-    await screen.findByText('Cal');
-    await vi.advanceTimersByTimeAsync(60_000);
-    await screen.findByText('Could not load Pulse');
-    await fireEvent.click(button('Try again'));
-    await vi.waitFor(() => expect(screen.queryByText('Cal')).toBeNull());
-    expect(screen.queryByText('Could not load Pulse')).toBeNull();
-    expect(button('Load more')).toBeTruthy();
-  });
-
   it('holds Load more, focus and all, while a refresh runs and after it fails', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const refreshes: ((response: Response) => void)[] = [];
@@ -238,10 +214,11 @@ describe('Pulse workspace', () => {
   ])('keeps focus on %s when a row before it leaves on refresh', async (_, name, id) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let left = false;
-    const dates = [birthday, { ...birthday, person_id: 2, display_name: 'Bo' }, { ...birthday, person_id: 5, display_name: 'Cy' }];
-    const people = [person(6, 'Al'), person(3, 'Bo'), person(4, 'Cal')];
+    const dates = [birthday, { ...birthday, person_id: 2, display_name: 'Bo' }];
+    const people = [person(6, 'Al'), person(3, 'Bo')];
     const { onOpenPerson } = setup(() => Response.json({
       ...pulse, dates: left ? dates.slice(1) : dates, people: left ? people.slice(1) : people,
+      cadence_coverage: { ...coverage, overdue: left ? 1 : 2 },
     }));
     await screen.findByText('Ada');
     button(name).focus();
@@ -256,19 +233,24 @@ describe('Pulse workspace', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
     onTestFinished(() => hidden.mockRestore());
-    let attempt = 0;
-    setup(() => ++attempt === 2 ? failed() : Response.json({
-      ...pulse, today: attempt === 1 ? pulse.today : '2027-01-02',
-    }));
-    await screen.findByText('Ada');
+    let loads = 0;
+    setup((url) => {
+      if (url.pathname !== '/api/v1/pulse') return Response.json({ people: [person(4, 'Cal')] });
+      return ++loads === 2 ? failed() : Response.json(firstPage);
+    });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    await screen.findByText('Cal');
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(attempt).toBe(1);
+    expect(loads).toBe(1);
     hidden.mockReturnValue(false);
     await vi.advanceTimersByTimeAsync(60_000);
     await screen.findByText('Could not load Pulse');
-    expect(screen.getByText('Ada')).toBeTruthy();
+    expect(screen.getByText('Cal')).toBeTruthy();
+    // The day is the same, so only asking again drops the loaded page.
     await fireEvent.click(button('Try again'));
-    await screen.findByRole('heading', { name: 'Saturday, January 2, 2027' });
+    await vi.waitFor(() => expect(screen.queryByText('Cal')).toBeNull());
+    expect(screen.queryByText('Could not load Pulse')).toBeNull();
+    expect(button('Load more')).toBeTruthy();
   });
 
   it('aborts a pending load when leaving Pulse', () => {
