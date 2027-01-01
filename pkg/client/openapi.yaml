@@ -9065,6 +9065,29 @@ components:
         - gmail_ids
         - status
       type: object
+    MapPeopleResponse:
+      properties:
+        people:
+          items:
+            $ref: "#/components/schemas/PlacedPerson"
+          type: array
+        unplaced:
+          items:
+            $ref: "#/components/schemas/UnplacedPerson"
+          type: array
+      required:
+        - people
+        - unplaced
+      type: object
+    MapPlacesResponse:
+      properties:
+        places:
+          items:
+            $ref: "#/components/schemas/Place"
+          type: array
+      required:
+        - places
+      type: object
     MatchSummary:
       properties:
         lexical_match_count:
@@ -16366,6 +16389,53 @@ components:
       required:
         - ok
       type: object
+    Place:
+      properties:
+        label:
+          type: string
+        latitude:
+          format: double
+          type: number
+        longitude:
+          format: double
+          type: number
+      required:
+        - label
+        - latitude
+        - longitude
+      type: object
+    PlacedPerson:
+      properties:
+        address:
+          type: string
+        display_name:
+          type: string
+        id:
+          format: int64
+          type: integer
+        latitude:
+          format: double
+          type: number
+        longitude:
+          format: double
+          type: number
+        matched_place:
+          description: Matched town, region, and country; present only when pin_source is town_center
+          type: string
+        pin_source:
+          description: saved_point uses coordinates saved with the address; town_center uses the center of the matched town
+          enum:
+            - saved_point
+            - town_center
+          type: string
+      required:
+        - latitude
+        - longitude
+        - pin_source
+        - id
+        - display_name
+        - address
+      type: object
     Preset:
       properties:
         days:
@@ -19830,6 +19900,27 @@ components:
       required:
         - status
         - message
+      type: object
+    UnplacedPerson:
+      properties:
+        address:
+          type: string
+        display_name:
+          type: string
+        id:
+          format: int64
+          type: integer
+        reason:
+          description: no_town means the address has no town or address text to read; town_not_found means no single town could be matched. A one-line address needs its region or country at the end or in its own field
+          enum:
+            - no_town
+            - town_not_found
+          type: string
+      required:
+        - reason
+        - id
+        - display_name
+        - address
       type: object
     UnresolvedGroup:
       properties:
@@ -28724,6 +28815,73 @@ paths:
       security:
         - apiKey: []
       summary: Sign in again to a Gmail source
+      tags:
+        - API
+  /api/v1/map/people:
+    get:
+      operationId: listMapPeople
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MapPeopleResponse"
+          description: OK
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: List map locations for saved people from their postal addresses
+      tags:
+        - API
+  /api/v1/map/places:
+    get:
+      operationId: searchMapPlaces
+      parameters:
+        - description: Town name or the start of one. Add a region, a country, or both after commas to narrow the search, as in King City, Ontario, Canada.
+          in: query
+          name: q
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MapPlacesResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Find up to five towns by name using built-in data
       tags:
         - API
   /api/v1/mcp-events/subscribe:

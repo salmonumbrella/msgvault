@@ -1891,6 +1891,7 @@ var _ api.IdentityMatchStore = (*storeAPIAdapter)(nil)
 var _ directory.PersonProfileStore = (*storeAPIAdapter)(nil)
 var _ api.PersonCompletionStore = (*storeAPIAdapter)(nil)
 var _ directory.PersonTrackingStore = (*storeAPIAdapter)(nil)
+var _ directory.MapStore = (*storeAPIAdapter)(nil)
 var _ directory.PersonNetworkStore = (*storeAPIAdapter)(nil)
 var _ directory.PersonProfileValueStore = (*storeAPIAdapter)(nil)
 var _ directory.CommunicationServiceStore = (*storeAPIAdapter)(nil)
@@ -3088,6 +3089,10 @@ func (a *storeAPIAdapter) SetPersonTrackingContext(
 	ctx context.Context, id int64, tracked bool,
 ) (*store.PersonTracking, error) {
 	return a.store.SetPersonTrackingContext(ctx, id, tracked)
+}
+
+func (a *storeAPIAdapter) MapPeopleContext(ctx context.Context) ([]store.MapPersonRow, error) {
+	return a.store.MapPeopleContext(ctx)
 }
 
 func (a *storeAPIAdapter) PreviewPersonTiersContext(

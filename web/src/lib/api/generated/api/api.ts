@@ -328,6 +328,8 @@ import type {
   MailSyncSettings,
   MailSyncUpdate,
   Manifest,
+  MapPeopleResponse,
+  MapPlacesResponse,
   MarkLoopDoneParams,
   MarkLoopDonePathParameters,
   MediaSearchResponse,
@@ -474,6 +476,7 @@ import type {
   SearchChatsParams,
   SearchFastResponse,
   SearchIntegrationTasksParams,
+  SearchMapPlacesParams,
   SearchMediaParams,
   SearchMessagesByDomainsParams,
   SearchMessagesParams,
@@ -2645,6 +2648,29 @@ export const reconnectGmailSource = (
       headers: { "Content-Type": "application/json" },
       data: gmailReconnectRequest,
     },
+    options,
+  );
+};
+/**
+ * @summary List map locations for saved people from their postal addresses
+ */
+export const listMapPeople = (
+  options?: SecondParameter<typeof orvalFetch<MapPeopleResponse>>,
+) => {
+  return orvalFetch<MapPeopleResponse>(
+    { url: `/api/v1/map/people`, method: "GET" },
+    options,
+  );
+};
+/**
+ * @summary Find up to five towns by name using built-in data
+ */
+export const searchMapPlaces = (
+  params: SearchMapPlacesParams,
+  options?: SecondParameter<typeof orvalFetch<MapPlacesResponse>>,
+) => {
+  return orvalFetch<MapPlacesResponse>(
+    { url: `/api/v1/map/places`, method: "GET", params },
     options,
   );
 };

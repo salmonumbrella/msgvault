@@ -2105,6 +2105,20 @@ type ReconnectGmailSourceResponse = []byte
 
 type ReconnectGmailSourceErrorResponse = ErrorResponse
 
+type ListMapPeopleResponse = MapPeopleResponse
+
+type ListMapPeopleErrorResponse = ErrorResponse
+
+type ListMapPeopleErrorResponseJSON = ErrorResponse
+
+type SearchMapPlacesResponse = MapPlacesResponse
+
+type SearchMapPlacesErrorResponse = ErrorResponse
+
+type SearchMapPlacesErrorResponseJSON = ErrorResponse
+
+type SearchMapPlacesErrorResponseJSONDefault = ErrorResponse
+
 type McpEventsSubscribeResponse = MCPEventsSubscribeResult
 
 type McpEventsSubscribeErrorResponse = ErrorResponse
@@ -6514,6 +6528,25 @@ type ReconnectGmailSourceResp struct {
 	Body         []byte
 	StatusCode   int
 	JSONDefault  *ReconnectGmailSourceErrorResponse
+}
+
+type ListMapPeopleResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ListMapPeopleResponse
+	JSON503      *ListMapPeopleErrorResponse
+	JSONDefault  *ListMapPeopleErrorResponseJSON
+}
+
+type SearchMapPlacesResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *SearchMapPlacesResponse
+	JSON400      *SearchMapPlacesErrorResponse
+	JSON503      *SearchMapPlacesErrorResponseJSON
+	JSONDefault  *SearchMapPlacesErrorResponseJSONDefault
 }
 
 type McpEventsSubscribeResp struct {

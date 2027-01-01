@@ -447,3 +447,22 @@ func assertSameProperties(tb testing.TB, want, got []PropertyOccurrence) {
 		assert.Equal(tb, want[index].Property, got[index].Property, "occurrence %d", index)
 	}
 }
+
+func TestParseGeoURI(t *testing.T) {
+	lat, lon, ok := ParseGeoURI("GEO:43.5,-79.2,100;crs=WGS84;u=20")
+	require.True(t, ok)
+	assert.InDelta(t, 43.5, lat, 1e-9)
+	assert.InDelta(t, -79.2, lon, 1e-9)
+	for _, value := range []string{"geo:+1,2", "geo:1,2,-3.5"} {
+		lat, lon, ok := ParseGeoURI(value)
+		assert.True(t, ok, value)
+		if ok {
+			assert.InDelta(t, 1, lat, 1e-9)
+			assert.InDelta(t, 2, lon, 1e-9)
+		}
+	}
+	for _, value := range []string{"geo:1,2,garbage", "geo:1,2,3,4", "geo:1,2;crs=other", "geo:91,0", "geo:0,-181", "geo:NaN,0"} {
+		_, _, ok := ParseGeoURI(value)
+		assert.False(t, ok, value)
+	}
+}

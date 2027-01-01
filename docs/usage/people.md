@@ -22,6 +22,7 @@ searchable.
 | See which conversations still need an answer | [Open loops](open-loops.md) |
 | Remember what they recently shared | [Person briefs](/docs/usage/people-briefs/) |
 | Review meeting time and recorded follow-ups | [Meeting activity](meetings.md#export-context-and-read-follow-ups) |
+| See where saved people live | [People map](#see-where-saved-people-live) |
 | Find files you exchanged | [Person files](#find-files-related-to-a-person) |
 | Keep profile facts current from messages | [Profile automation](/docs/usage/people-automation/) |
 | Look up public profile information | [External enrichment](/docs/usage/people-enrichment/) |
@@ -796,6 +797,42 @@ citations print `unverified sender`.
 
 The owner-only [HTTP endpoint](/docs/api-server/#find-who-knows-about-a-topic)
 provides the same result. See the [CLI options](/docs/cli-reference/#person-who-knows).
+
+## See where saved people live
+
+On unreleased `main`, the [map API](../api-server.md#get-apiv1mappeople) looks up
+a map location for each saved person with a current postal address. msgvault uses
+coordinates saved with the address when it can read them. Otherwise it uses the
+center of the town in the address, found in a town list built into msgvault. The
+lookup runs on your msgvault server and sends no address to an outside service.
+
+Each person appears once, at their preferred current postal address, or the first
+one on their profile if none is preferred. An address typed on one line needs its
+region (such as a state or province) or country at the end or in its own field.
+Separate the town with commas, as in `Austin, TX` or
+`1016 GV, Amsterdam, Netherlands`. A town's own name wins over a larger town's
+other name, so write `Newcastle, England` to get Newcastle upon Tyne. Check
+`matched_place` in the response to spot a wrong guess.
+
+The response also lists the people it couldn't place. The usual causes are:
+
+- **No region or country** (`12 Example Road, Lisbon`): add one, as in
+  `12 Example Road, Lisbon, Portugal`.
+- **Two possible towns** (`Marbella, Málaga, Spain`): keep only the one you mean,
+  as in `Marbella, Spain`.
+- **Only a town, whose name a larger city also uses** (`Roma`): add the region or
+  country.
+- **A town missing from the built-in list**, such as a small village: unless the
+  address has saved coordinates, it stays unplaced or gets the pin of another
+  town named beside it.
+
+Addresses synced from an address book don't reach profiles yet, so the map
+doesn't use them. Add an address with `msgvault person create --address` or
+in the profile's **Details** tab in the Web UI.
+
+Town names and coordinates come from [GeoNames](https://www.geonames.org/),
+licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+msgvault selects and reformats the GeoNames data.
 
 ## Find files related to a person
 
