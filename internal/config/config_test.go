@@ -2534,6 +2534,18 @@ func TestDatabaseLabelHidesCredentials(t *testing.T) {
 	}
 }
 
+func TestBackupConfigValidateKeep(t *testing.T) {
+	for keep, ok := range map[int]bool{0: true, 1: true, 1000: true, -1: false, 1001: false} {
+		cfg := BackupConfig{Keep: keep}
+		err := cfg.Validate()
+		if ok {
+			assert.NoError(t, err, "keep=%d", keep)
+		} else {
+			assert.ErrorContains(t, err, "invalid [backup] keep", "keep=%d", keep)
+		}
+	}
+}
+
 func TestLoadWithBackupConfig(t *testing.T) {
 	tests := []struct {
 		name            string

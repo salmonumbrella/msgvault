@@ -95,6 +95,47 @@ var backupVerifyCmd = &cobra.Command{
 	RunE:  runBackupVerify,
 }
 
+func newBackupPruneCmd() *cobra.Command {
+	var repo string
+	var keep int
+	var dryRun, forceUnlock bool
+	cmd := &cobra.Command{
+		Use:   "prune",
+		Short: "Forget old snapshots and reclaim unused pack data",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			state := invocationFromCommand(cmd)
+			if state == nil || state.cfg == nil {
+				return errors.New("configuration is unavailable")
+			}
+			n := keep
+			if !cmd.Flags().Changed("keep") {
+				n = state.cfg.Backup.Keep
+				if n == 0 {
+					return errors.New("backup prune: set --keep or [backup] keep")
+				}
+			}
+			if n < 1 || n > config.MaxBackupKeep {
+				return fmt.Errorf("backup prune: --keep must be between 1 and %d", config.MaxBackupKeep)
+			}
+			path, err := resolveBackupRepo(repo, state.cfg)
+			if err != nil {
+				return err
+			}
+			r, err := backup.Open(path)
+			if err != nil {
+				return fmt.Errorf("opening backup repository: %w", err)
+			}
+			return backupcmd.RunPrune(cmd.Context(), cmd.OutOrStdout(), r, Version, n, dryRun, forceUnlock)
+		},
+	}
+	cmd.Flags().StringVar(&repo, "repo", "", "Backup repository directory")
+	cmd.Flags().IntVar(&keep, "keep", 0, "Keep the newest N snapshots and their dependencies (1-1000, defaults to [backup] keep)")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show how many snapshots would be forgotten without removing anything")
+	cmd.Flags().BoolVar(&forceUnlock, "force-unlock", false, "Break a stale exclusive repository lock before pruning")
+	return cmd
+}
+
 var backupRestoreCmd = &cobra.Command{
 	Use:   "restore [SNAPSHOT]",
 	Short: "Restore a snapshot into a target directory",
@@ -623,6 +664,7 @@ func init() {
 	backupCmd.AddCommand(backupCreateCmd)
 	backupCmd.AddCommand(backupListCmd)
 	backupCmd.AddCommand(backupVerifyCmd)
+	backupCmd.AddCommand(newBackupPruneCmd())
 	backupCmd.AddCommand(backupRestoreCmd)
 	rootCmd.AddCommand(backupCmd)
 }

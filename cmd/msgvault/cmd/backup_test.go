@@ -773,3 +773,13 @@ func TestBackupRestoreRebuildsAnalyticsForReplacement(t *testing.T) {
 		assert.True(t, clitest.BuilderLockFree(t, cfg.AnalyticsDir()))
 	})
 }
+
+func TestBackupPruneRejectsInvalidKeepBeforeOpen(t *testing.T) {
+	for _, value := range []string{"-1", "0", "1001"} {
+		cfg := &config.Config{Backup: config.BackupConfig{Keep: 7, Repo: t.TempDir()}}
+		cmd := newBackupPruneCmd()
+		cmd.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
+		require.NoError(t, cmd.ParseFlags([]string{"--keep=" + value}))
+		require.ErrorContains(t, cmd.RunE(cmd, nil), "--keep must be between 1 and 1000", value)
+	}
+}
