@@ -130,7 +130,7 @@ func newBackupPruneCmd() *cobra.Command {
 func resolveBackupKeep(value string, provided bool, configured int) (int, error) {
 	if provided {
 		n, err := strconv.Atoi(value)
-		if err != nil || backupapp.ValidateRetentionKeep(n) != nil {
+		if err != nil || n < 1 {
 			return 0, errors.New("backup prune: --keep must be a whole number of at least 1")
 		}
 		return n, nil

@@ -95,7 +95,7 @@ msgvault backup prune --keep 7
 
 `--keep N` keeps the newest N snapshots and every snapshot they need to restore, back to the last full baseline (about every 30 snapshots). Keeping seven can therefore leave more than seven. You can set the default in `[backup]`. Creating a snapshot never runs pruning automatically.
 
-A dry run prints the count followed by one snapshot ID per line, oldest first. It leaves snapshots and packs in place. It cannot predict how much space removal will free.
+A dry run prints the count followed by one snapshot ID per line, oldest first. It cannot predict how much space removal will free.
 
 Before forgetting any snapshots, `backup prune` checks that the snapshots it will keep are structurally complete. A dry run performs the same check. This check does not read the backed-up contents. For a full check, run `msgvault backup verify --all` first.
 
@@ -133,15 +133,9 @@ repo = "~/Backups/msgvault"
 # zstd compression level: 0 uses the built-in default (3); 1-19 otherwise.
 zstd_level = 0
 
-# Default for backup prune. 0 keeps all and requires an explicit --keep.
+# Default for backup prune: 0 keeps all unless you pass --keep; 1-1000 otherwise.
 keep = 0
 ```
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `repo` | — | Repository directory when you omit `--repo` |
-| `zstd_level` | `0` | Built-in compression level or an override from `1` through `19` |
-| `keep` | `0` | Set to `1` through `1000` to run `backup prune` without `--keep`. An explicit `--keep 0` is invalid. |
 
 ## How incremental capture works
 

@@ -3984,15 +3984,14 @@ msgvault backup prune [--keep N] [--dry-run] [--repo <dir>] [--force-unlock]
 ```
 
 Keep the newest N snapshots and their restore dependencies. Remove older
-snapshots and reclaim unused pack data. Reported bytes count pack files
-removed before accounting for replacement packs. See [Backup](usage/backup.md#backup-prune)
-for recovery after an interrupted run.
+snapshots and reclaim unused pack data. See [Backup](usage/backup.md#backup-prune)
+for reported sizes and recovery after an interrupted run.
 
 | Flag | Description |
 |---|---|
 | `--keep N` | Keep the newest N snapshots. N must be a decimal whole number of at least 1. Required unless `[backup] keep` is positive. |
 | `--dry-run` | Show the count and snapshot IDs, oldest first, without deleting snapshots or packs |
-| `--repo <dir>` | Backup repository directory. An explicitly blank value is invalid. |
+| `--repo <dir>` | Backup repository directory. |
 | `--force-unlock` | Override repository locks once, including shared locks. A dry run only overrides an exclusive lock blocking verification. See [Locking](usage/backup.md#locking). |
 
 ### backup restore

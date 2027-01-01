@@ -9,19 +9,11 @@ import (
 	"go.kenn.io/kit/backup"
 )
 
-// ValidateRetentionKeep checks the count before opening a repository or selecting snapshots.
-func ValidateRetentionKeep(keep int) error {
-	if keep < 1 {
-		return errors.New("backup retention: keep must be at least 1")
-	}
-	return nil
-}
-
 // RetentionSelection returns the IDs to forget, oldest first.
 // It preserves the newest keep snapshots and every page map needed to restore them.
 func RetentionSelection(snapshots []*backup.Manifest, keep int) ([]string, error) {
-	if err := ValidateRetentionKeep(keep); err != nil {
-		return nil, err
+	if keep < 1 {
+		return nil, errors.New("backup retention: keep must be at least 1")
 	}
 	snapshots = slices.Clone(snapshots)
 	slices.SortFunc(snapshots, func(a, b *backup.Manifest) int {
