@@ -22,13 +22,11 @@ func (s *Server) saveNoteLinkTitles(ctx context.Context, id int64, body string) 
 		return
 	}
 	titles := make(map[string]string)
-	var missing []string
 	urls := linktitles.Find(store.NoteTextWithoutMentions(body))
-	for _, url := range urls[:min(5, len(urls))] {
+	urls = urls[:min(5, len(urls))]
+	for _, url := range urls {
 		if title, found := saved[id][url]; found {
 			titles[url] = title
-		} else {
-			missing = append(missing, url)
 		}
 	}
 	save := func() {
@@ -39,14 +37,14 @@ func (s *Server) saveNoteLinkTitles(ctx context.Context, id int64, body string) 
 	if len(titles) < len(saved[id]) {
 		save()
 	}
-	if len(missing) == 0 {
+	if len(urls) == 0 {
 		return
 	}
 	if cfg, ok := s.currentConfig(); !ok || !cfg.People.Notes.LinkPreviews {
 		return
 	}
 	releaseOperationGate(ctx)
-	fetched := linktitles.Fetch(ctx, s.remoteImages, missing)
+	fetched := linktitles.Fetch(ctx, s.remoteImages, urls)
 	if len(fetched) == 0 {
 		return
 	}

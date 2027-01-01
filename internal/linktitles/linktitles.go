@@ -2,6 +2,7 @@
 package linktitles
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -10,10 +11,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dlclark/regexp2"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
+	"golang.org/x/text/encoding"
 
 	"go.kenn.io/msgvault/internal/remoteimage"
 	"go.kenn.io/msgvault/internal/textutil"
@@ -80,9 +83,15 @@ func fetchTitle(ctx context.Context, f *remoteimage.Fetcher, url string) string 
 	if err != nil || mediaType != "text/html" || resp.StatusCode != http.StatusOK {
 		return ""
 	}
-	reader, err := charset.NewReader(io.LimitReader(resp.Body, 512<<10), contentType)
+	const limit = 512 << 10
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
 		return ""
+	}
+	enc, name, certain := charset.DetermineEncoding(body, contentType)
+	var reader io.Reader = bytes.NewReader(body)
+	if enc != encoding.Nop && (certain || name != "windows-1252" || !validUTF8(body, len(body) == limit)) {
+		reader = enc.NewDecoder().Reader(reader)
 	}
 	z := html.NewTokenizer(reader)
 	var title string
@@ -122,6 +131,18 @@ func fetchTitle(ctx context.Context, f *remoteimage.Fetcher, url string) string 
 			}
 		}
 	}
+}
+
+func validUTF8(body []byte, capped bool) bool {
+	if capped {
+		for n := 1; n < utf8.UTFMax && n <= len(body); n++ {
+			if !utf8.FullRune(body[len(body)-n:]) {
+				body = body[:len(body)-n]
+				break
+			}
+		}
+	}
+	return utf8.Valid(body)
 }
 
 func clean(s string) string {

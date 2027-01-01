@@ -47,7 +47,10 @@ func fakeFetcher() *remoteimage.Fetcher {
 
 func TestFetchNoteLinkTitles(t *testing.T) {
 	t.Parallel()
+	late := strings.Repeat(" ", 1024) + "<title>Café menu</title>"
 	pages := map[string]string{
+		"/utf8":  late,
+		"/cut":   late + strings.Repeat(" ", (512<<10)-len(late)-1) + "—",
 		"/og":    `<title>Other</title><meta content=" Garden  &amp;  plan " property="og:title">`,
 		"/blank": `<meta property="og:title" content=" "><title>One&#10;two&#x202e;</title>`,
 		"/long":  "<title>" + strings.Repeat("é", 301) + "</title>",
@@ -61,6 +64,9 @@ func TestFetchNoteLinkTitles(t *testing.T) {
 		assert.Equal(t, "msgvault", r.UserAgent())
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		switch r.URL.Path {
+		case "/utf8", "/cut":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = fmt.Fprint(w, pages[r.URL.Path])
 		case "/short":
 			w.Header().Set("Content-Length", "2048")
 			_, _ = fmt.Fprint(w, "<title>Incomplete</title>", strings.Repeat(" ", 1024))
@@ -99,6 +105,7 @@ func TestFetchNoteLinkTitles(t *testing.T) {
 	assert.Equal(t, map[string]string{
 		base + "/og": "Garden & plan", base + "/blank": "One two", base + "/long": strings.Repeat("é", 297) + "...",
 		base + "/gzip": "Compressed", base + "/legacy": "Café",
+		base + "/utf8": "Café menu", base + "/cut": "Café menu",
 	}, linktitles.Fetch(t.Context(), f, urls))
 }
 

@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,10 +31,20 @@ func TestEntryLinkTitlesOnlyWhenEnabled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	require.NoError(t, os.WriteFile(f.server.cfg.ConfigFilePath(), []byte("[people.notes]\nlink_previews = true\n"), 0600))
+	var visits atomic.Int32
 	var writes sync.WaitGroup
 	t.Cleanup(writes.Wait)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/a" {
+			switch visits.Add(1) {
+			case 2:
+				w.Header().Set("Content-Type", "text/html")
+				_, _ = fmt.Fprint(w, "<title>Updated</title>")
+				return
+			case 3:
+				http.NotFound(w, r)
+				return
+			}
 			cancel()
 			wait, stop := context.WithTimeout(r.Context(), time.Second)
 			defer stop()
@@ -81,8 +92,11 @@ func TestEntryLinkTitlesOnlyWhenEnabled(t *testing.T) {
 		require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
 	}
 	edit(`{"body":"See http://example.com/a"}`)
+	assert.Equal(t, map[string]string{"http://example.com/a": "Updated"}, list())
+	edit(`{"body":"Again http://example.com/a"}`)
+	assert.Equal(t, map[string]string{"http://example.com/a": "Updated"}, list())
 	edit(`{"kind":"call"}`)
-	assert.Equal(t, 1, seams.dialCount())
+	assert.Equal(t, 3, seams.dialCount())
 	edit(`{"body":"http://example.com/b"}`)
 	assert.Equal(t, map[string]string{"http://example.com/b": "Garden /b"}, list())
 	toggle := func(on bool) {
@@ -98,14 +112,14 @@ func TestEntryLinkTitlesOnlyWhenEnabled(t *testing.T) {
 	assert.Equal(t, map[string]string{"http://example.com/b": "Garden /b"}, list())
 	toggle(false)
 	edit(`{"body":"http://example.com/bc"}`)
-	assert.Equal(t, 2, seams.dialCount())
+	assert.Equal(t, 4, seams.dialCount())
 	saved, err := f.store.DailyNoteLinkTitlesContext(t.Context(), []int64{entry.ID})
 	require.NoError(t, err)
 	assert.Empty(t, saved[entry.ID])
 	edit(`{"body":"http://example.com/b"}`)
 	toggle(true)
 	assert.Empty(t, list())
-	assert.Equal(t, 2, seams.dialCount())
+	assert.Equal(t, 4, seams.dialCount())
 	edit(`{"body":"http://example.com/6"}`)
 	assert.Equal(t, map[string]string{"http://example.com/6": "Garden /6"}, list())
 	toggle(false)
@@ -113,9 +127,9 @@ func TestEntryLinkTitlesOnlyWhenEnabled(t *testing.T) {
 	edit(`{"body":"` + links + `"}`)
 	toggle(true)
 	assert.Empty(t, list())
-	assert.Equal(t, 3, seams.dialCount())
+	assert.Equal(t, 5, seams.dialCount())
 	edit(`{"body":"See ` + links + `"}`)
-	assert.Equal(t, 8, seams.dialCount())
+	assert.Equal(t, 10, seams.dialCount())
 	assert.Equal(t, map[string]string{
 		"http://example.com/1": "Garden /1",
 		"http://example.com/2": "Garden /2",
@@ -126,7 +140,7 @@ func TestEntryLinkTitlesOnlyWhenEnabled(t *testing.T) {
 	path := fmt.Sprintf("/api/v1/people/%d/reminders", f.personID)
 	preview := activityRequest(t, f.server, http.MethodPost, path+"?dry_run=true", []byte(`{"text":"Call tomorrow"}`), true)
 	require.Equal(t, http.StatusOK, preview.Code, preview.Body.String())
-	assert.Equal(t, 8, seams.dialCount())
+	assert.Equal(t, 10, seams.dialCount())
 	reminder := activityRequest(t, f.server, http.MethodPost, path, []byte(`{"text":"Call tomorrow","source_entry":{"date":"2026-10-14","body":" http://example.com/d "}}`), true)
 	require.Equal(t, http.StatusCreated, reminder.Code, reminder.Body.String())
 	assert.Equal(t, map[string]string{"http://example.com/d": "Garden /d"}, list())
@@ -135,6 +149,6 @@ func TestEntryLinkTitlesOnlyWhenEnabled(t *testing.T) {
 	require.NoError(t, os.WriteFile(f.server.cfg.ConfigFilePath(), []byte("[people.notes]\nlink_previews = true\n"), 0600))
 	failed := activityRequest(t, f.server, http.MethodPost, "/api/v1/days/2026-10-15/entries", fmt.Appendf(nil, `{"body":"http://example.com/missing","person_ids":[%d]}`, f.personID), true)
 	require.Equal(t, http.StatusCreated, failed.Code, failed.Body.String())
-	assert.Equal(t, 10, seams.dialCount())
+	assert.Equal(t, 12, seams.dialCount())
 	assert.Empty(t, list())
 }

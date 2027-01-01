@@ -173,7 +173,7 @@ func (s *Handler) writeReminder(w http.ResponseWriter, r *http.Request, operatio
 			status = http.StatusCreated
 		}
 		result, err = st.CreatePersonReminderContext(ctx, input)
-		if err == nil && !input.DryRun && input.SourceEntry != nil && result.SourceEntryID != nil {
+		if err == nil && input.SourceEntry != nil {
 			s.SaveNoteLinkTitles(ctx, *result.SourceEntryID, strings.TrimSpace(input.SourceEntry.Body))
 		}
 	case "completeReminder":
