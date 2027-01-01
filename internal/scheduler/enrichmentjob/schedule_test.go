@@ -608,8 +608,10 @@ func TestRunNow(t *testing.T) {
 			t.Cleanup(stop)
 			done := make(chan error, 3)
 			require.NoError(t, sched.AddJob(scheduler.Job{Name: researchJob, Run: func(ctx context.Context) error {
+				started := time.Now().UTC()
 				err := runner.runPending(ctx, func(since time.Time) (Worker, error) {
-					assert.True(t, since.Equal(now))
+					assert.WithinRange(t, since, started, time.Now().UTC())
+					assert.Same(t, time.UTC, since.Location())
 					return runner.Worker, nil
 				})
 				done <- err

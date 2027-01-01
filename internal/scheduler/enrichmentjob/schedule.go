@@ -297,7 +297,7 @@ func (r *Schedule) runPending(ctx context.Context, newWorker func(time.Time) (Wo
 		run, err := r.Store.GetPersonEnrichmentRunContext(ctx, id)
 		if err == nil && run.State == "running" {
 			var worker Worker
-			worker, err = newWorker(run.RequestedAt)
+			worker, err = newWorker(time.Now().UTC())
 			if err == nil {
 				err = r.drainRun(ctx, worker, id)
 			}

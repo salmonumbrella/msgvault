@@ -65,12 +65,14 @@ func TestGetPersonResearch(t *testing.T) {
 }
 
 func TestStartPersonResearch(t *testing.T) {
-	t.Run("manual", func(t *testing.T) { testStartPersonResearch(t, false) })
-	t.Run("during wake", func(t *testing.T) { testStartPersonResearch(t, true) })
+	for _, mode := range []string{"manual", "during wake", "queued rejection"} {
+		t.Run(mode, func(t *testing.T) { testStartPersonResearch(t, mode) })
+	}
 }
 
-func testStartPersonResearch(t *testing.T, wake bool) {
+func testStartPersonResearch(t *testing.T, mode string) {
 	t.Helper()
+	wake := mode == "during wake"
 	ctx := t.Context()
 	f := storetest.New(t)
 	person := enrichmenttest.Person(t, f, "alex@example.com")
@@ -84,12 +86,16 @@ func testStartPersonResearch(t *testing.T, wake bool) {
 	var calls atomic.Int32
 	fake := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := calls.Add(1)
-		if !wake && n == 1 {
+		if mode == "manual" && n == 1 {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		signal()
 		<-release
+		if mode == "queued rejection" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(result))
 	}))
@@ -160,6 +166,9 @@ func testStartPersonResearch(t *testing.T, wake bool) {
 	if wake {
 		_, err = sched.StartJob(enrichmentjob.Name, false)
 		require.NoError(t, err)
+	} else if mode == "queued rejection" {
+		first = post(start, data)
+		require.Equal(t, 202, first.Code, first.Body.String())
 	} else {
 		rejected := post(start, body(fingerprint, "rejected"))
 		require.Equal(t, 202, rejected.Code, rejected.Body.String())
@@ -196,7 +205,8 @@ func testStartPersonResearch(t *testing.T, wake bool) {
 	second := enrichmenttest.Person(t, f, "second@example.com")
 	_, err = f.Store.SetPersonTrackingContext(ctx, second.ID, true)
 	require.NoError(t, err)
-	accepted := post(fmt.Sprintf("/api/v1/people/%d/research/runs", second.ID), body(fingerprint, "second"))
+	secondStart := fmt.Sprintf("/api/v1/people/%d/research/runs", second.ID)
+	accepted := post(secondStart, body(fingerprint, "second"))
 	require.Equal(t, 202, accepted.Code, accepted.Body.String())
 	var queued directory.StartPersonResearchResponse
 	require.NoError(t, json.Unmarshal(accepted.Body.Bytes(), &queued))
@@ -212,6 +222,13 @@ func testStartPersonResearch(t *testing.T, wake bool) {
 	}
 	attempts, err := runner.Store.ListPersonResearchContext(ctx, second.ID, 0, 10)
 	require.NoError(t, err)
+	if mode == "queued rejection" {
+		assert.Equal(t, int32(2), calls.Load())
+		assert.Len(t, attempts, 1)
+		retry := post(secondStart, body(fingerprint, "retry"))
+		require.Equal(t, 202, retry.Code, retry.Body.String())
+		return
+	}
 	require.Len(t, attempts, 1)
 	assert.Equal(t, queued.RunID, attempts[0].Attempt.RunID)
 	if wake {
