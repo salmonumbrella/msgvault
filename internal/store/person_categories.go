@@ -235,13 +235,17 @@ func (s *Store) changePersonCategoryContext(ctx context.Context, value, replacem
 			personID, id int64
 			original     string
 			source       Provenance
+			currentCard  bool
 		}
 		members, err := queryProfileRowsTx(ctx, tx, `
-			SELECT person_id, id, original_value, source FROM person_categories
+			SELECT person_id, id, original_value, source, EXISTS (
+				SELECT 1 FROM carddav_resources r JOIN persons p ON p.id = r.person_id
+				WHERE r.person_id = c.person_id AND r.person_revision_at_bind = p.revision
+			) FROM person_categories c
 			WHERE normalized_value = ? AND active_until IS NULL AND superseded_at IS NULL
 			ORDER BY person_id`, func(row scanner) (*member, error) {
 			var m member
-			return &m, row.Scan(&m.personID, &m.id, &m.original, &m.source)
+			return &m, row.Scan(&m.personID, &m.id, &m.original, &m.source, &m.currentCard)
 		}, normalized)
 		if err != nil {
 			return err
@@ -253,9 +257,17 @@ func (s *Store) changePersonCategoryContext(ctx context.Context, value, replacem
 			if m.original == replacement {
 				continue
 			}
-			// A catalog change must not freeze an otherwise clean imported person.
-			if err := s.advanceCardDAVAutomaticBindingBaselineTx(ctx, tx, m.personID); err != nil {
-				return err
+			// Advance both baselines only for clean imports. Published cards must
+			// keep their old hash so the next push includes the tag change.
+			var cleanCards []int64
+			if m.currentCard {
+				cleanCards, err = s.cleanCardDAVResourcesTx(ctx, tx, 0, m.personID)
+				if err != nil {
+					return err
+				}
+				if err := s.advanceCardDAVAutomaticBindingBaselineTx(ctx, tx, m.personID); err != nil {
+					return err
+				}
 			}
 			if err := s.bumpPersonRevisionsTx(ctx, tx, m.personID); err != nil {
 				return err
@@ -271,6 +283,9 @@ func (s *Store) changePersonCategoryContext(ctx context.Context, value, replacem
 				if err != nil && !errors.Is(err, ErrPersonCategoryDuplicate) {
 					return err
 				}
+			}
+			if err := s.refreshCardDAVLocalHashesTx(ctx, tx, cleanCards); err != nil {
+				return err
 			}
 			affected++
 		}

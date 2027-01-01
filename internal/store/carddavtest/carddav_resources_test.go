@@ -718,6 +718,7 @@ func TestCardDAVCategoryChangesPreserveRemoteUpdates(t *testing.T) {
 	}{
 		{"unchanged", store.ProvenanceEnrichment, true},
 		{"rename", store.ProvenanceEnrichment, true},
+		{"published", store.ProvenanceEnrichment, false},
 		{"merge", store.ProvenanceExtraction, true},
 		{"delete", store.ProvenanceExtraction, true},
 		{"user rename", store.ProvenanceUser, false},
@@ -757,6 +758,28 @@ func TestCardDAVCategoryChangesPreserveRemoteUpdates(t *testing.T) {
 
 			switch tc.name {
 			case "unchanged":
+			case "published":
+				publishCardDAVResource(t, st, book, remote)
+				_, err = st.RenamePersonCategoryContext(ctx, "Friends", "Club")
+				require.NoError(err)
+				current, err := carddavrepo.New(st.Core()).GetResource(ctx, book.ID, mapping.Href)
+				require.NoError(err)
+				local, err := st.LoadCardDAVPersonSnapshotContext(ctx, id, book.ID, mapping.Href)
+				require.NoError(err)
+				assert.NotEqual(t, current.LocalHash, local.Fingerprint)
+				envelope, err := st.GetVCardResourceEnvelopeContext(ctx, fmt.Sprintf("carddav:%d", book.ID), mapping.Href)
+				require.NoError(err)
+				projected, err := vcardmap.ProjectPersonEnvelope(*local, envelope.ResourceEnvelope)
+				require.NoError(err)
+				pending, err := st.PrepareCardDAVPublicationContext(ctx, store.CardDAVPublicationPlan{
+					PersonID: id, Desired: true, AddressBookID: book.ID, Href: mapping.Href,
+					OutgoingBody: projected.StoredBody, OutgoingSemanticHash: "renamed", LocalHash: local.Fingerprint,
+				})
+				require.NoError(err)
+				assert.Equal(t, carddavrecord.MutationUpdate, pending.PendingOperation)
+				assert.Contains(t, string(pending.OutgoingBody), "CATEGORIES:Club")
+				assert.NotContains(t, string(pending.OutgoingBody), "Friends")
+				return
 			case "user by hand":
 				profile, err := st.GetPersonProfileContext(ctx, id)
 				require.NoError(err)
@@ -776,40 +799,38 @@ func TestCardDAVCategoryChangesPreserveRemoteUpdates(t *testing.T) {
 				require.NoError(err)
 			}
 
-			pull := func(card carddavrecord.RemoteResource) {
-				t.Helper()
-				book.SyncRevision++
-				_, err := st.ApplyCardDAVSyncPlanContext(ctx, carddavrecord.SyncPlan{
-					AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
-					SyncRevision: book.SyncRevision, Upserts: []carddavrecord.RemoteResource{card},
-				})
-				require.NoError(err)
-			}
-			// Let the two cards agree on the tags first. Otherwise the phone change
-			// conflicts with a changed local fingerprint before the baseline is checked.
-			if tc.name != "unchanged" {
-				current, err := st.LoadCardDAVPersonSnapshotContext(ctx, id, book.ID, mapping.Href)
-				require.NoError(err)
-				envelope, err := st.GetVCardResourceEnvelopeContext(ctx, fmt.Sprintf("carddav:%d", book.ID), mapping.Href)
-				require.NoError(err)
-				projected, err := vcardmap.ProjectPersonEnvelope(*current, envelope.ResourceEnvelope)
-				require.NoError(err)
-				remote.RemoteBody = projected.StoredBody
-				remote.RemoteETag, remote.SemanticHash = `"tags"`, "matching-tags"
-				remote.EquivalentLocalHash = current.Fingerprint
-				pull(remote)
-				remote.EquivalentLocalHash = ""
-			}
 			const phone = "+12025550123"
 			remote.RemoteETag, remote.SemanticHash = `"phone"`, "remote-with-phone"
 			remote.Phones = []string{phone}
 			remote.RemoteBody = bytes.Replace(remote.RemoteBody, []byte("END:VCARD"), []byte("TEL:"+phone+"\r\nEND:VCARD"), 1)
-			pull(remote)
+			plan := carddavrecord.SyncPlan{
+				AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
+				SyncRevision: book.SyncRevision + 1, Upserts: []carddavrecord.RemoteResource{remote},
+			}
+			needsConflict, err := st.CardDAVRemoteUpdateNeedsConflictContext(ctx, book.ID, mapping.Href, remote)
+			require.NoError(err)
+			repo := carddavrepo.New(st.Core())
+			if needsConflict {
+				current, err := repo.GetResource(ctx, book.ID, mapping.Href)
+				require.NoError(err)
+				local, err := st.LoadCardDAVPersonSnapshotContext(ctx, id, book.ID, mapping.Href)
+				require.NoError(err)
+				capture := carddavfixture.ConflictCapture(current)
+				capture.LocalHash = local.Fingerprint
+				capture.RemoteETag, capture.RemoteBody = remote.RemoteETag, remote.RemoteBody
+				plan.Conflicts = []carddavrecord.ConflictCapture{capture}
+			}
+			_, err = st.ApplyCardDAVSyncPlanContext(ctx, plan)
+			require.NoError(err)
+			conflicts, err := repo.ListConflicts(ctx, true, carddavrecord.AllAccounts)
+			require.NoError(err)
 			points, err := st.ListPersonContactPointsContext(ctx, id, true)
 			require.NoError(err)
 			if tc.wantPhone {
+				assert.Empty(t, conflicts)
 				assert.Contains(t, contactPointValues(points), phone)
 			} else {
+				assert.Len(t, conflicts, 1)
 				assert.NotContains(t, contactPointValues(points), phone)
 			}
 		})
