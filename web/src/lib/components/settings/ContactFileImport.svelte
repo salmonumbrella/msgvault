@@ -171,7 +171,7 @@
             accept={source.accept}
             hint={source.hint}
             onfile={(file) => void preview(file, source)}
-            onreject={() => fail(`Choose a ${source.accept} file.`)}
+            onreject={() => fail(`Choose a ${source.accept.replaceAll(',', ' or ')} file.`)}
             onmultiple={() => fail('Drop one file at a time.')}
           />
           {#key id}

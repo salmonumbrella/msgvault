@@ -16,7 +16,7 @@ export interface ImportSourceOption {
 
 export const IMPORT_SOURCES: readonly [ImportSourceOption, ...ImportSourceOption[]] = [
   {
-    id: 'apple', label: 'Apple', format: 'vcard', accept: '.vcf', hint: 'vCard (.vcf) files only',
+    id: 'apple', label: 'Apple', format: 'vcard', accept: '.vcf,.vcard', hint: 'vCard (.vcf or .vcard) files only',
     howTo: ['Open Apple Contacts.', 'Choose File → Export → Export vCard.'],
   },
   {
