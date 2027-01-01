@@ -626,7 +626,6 @@
   /* MapLibre's Shift-drag box, drawn as the lasso is and over the selection bar. */
   .map-canvas :global(.maplibregl-boxzoom) {
     z-index: 3;
-    box-sizing: border-box;
     border: 2px solid var(--accent-blue);
     background: color-mix(in srgb, var(--accent-blue) 15%, transparent);
     opacity: 1;
@@ -637,8 +636,7 @@
     pointer-events: none;
   }
 
-  .map-canvas--lasso :global(.maplibregl-canvas-container.maplibregl-interactive),
-  .map-canvas--lasso :global(.maplibregl-canvas-container.maplibregl-interactive:active) {
+  .map-canvas--lasso :global(.maplibregl-canvas-container.maplibregl-interactive) {
     cursor: crosshair;
   }
 
@@ -727,7 +725,6 @@
     right: -5px;
     bottom: -5px;
     display: grid;
-    box-sizing: border-box;
     width: 14px;
     height: 14px;
     place-items: center;
