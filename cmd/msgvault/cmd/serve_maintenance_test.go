@@ -343,8 +343,7 @@ func TestRepackDamagedPack(t *testing.T) {
 	require.ErrorContains(t, err, id)
 	assert.NotEqual(t, healthy, f.PackedEntry(hash).PackID)
 	assert.Contains(t, out, "Repacked 1 blob(s)")
-	assert.Contains(t, out, "remains in 1 pack(s). Repack could not finish")
-	assert.NotContains(t, out, "more than half")
+	assert.Contains(t, out, "remains in 1 pack(s). Repack rewrites a pack only when more than half of its files are no longer in use; this run also could not finish.")
 	assert.NotContains(t, out, "attachment unpack")
 }
 

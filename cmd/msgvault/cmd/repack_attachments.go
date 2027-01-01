@@ -44,10 +44,11 @@ func writeRepackAttachmentsStats(out io.Writer, stats packstore.RepackStats, unu
 		return
 	}
 	reason := "Repack rewrites a pack only when more than half of its files are no longer in use"
-	if failed {
-		reason = "Repack could not finish"
-	} else if stats.PacksDeferredOversized > 0 {
+	if stats.PacksDeferredOversized > 0 {
 		reason += " and skips packs holding an oversized file"
+	}
+	if failed {
+		reason += "; this run also could not finish"
 	}
 	_, _ = fmt.Fprintf(out, "%s of attachment data no longer in use remains in %d pack(s). %s.\n",
 		clioutput.FormatSize(unused), packs, reason)

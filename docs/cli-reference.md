@@ -4051,23 +4051,18 @@ this command refuses to run.
 
 ## repack-attachments
 
-Reclaim space after removing attachments and report any unused data left in packs.
+Reclaim space after removing attachments:
 
 ```bash
-msgvault attachment repack
+msgvault repack-attachments
 ```
 
-Repack deletes packs with no files in use and rewrites packs
-where more than half the files are unused, even if the pack is new or only
-a few bytes are unused. Files shared with other accounts stay available.
+Repack deletes packs with no files in use and rewrites packs where more than
+half the files are unused, however new or small the pack is. It skips damaged
+packs, continues with the rest, then returns an error. It also reports how much
+unused data remains in cataloged packs.
 
-Repack skips damaged content and continues with other packs. It reports
-the work completed and, when it can, how much unused data remains in
-cataloged packs and how many contain it. If repack returns an error, address
-it before retrying.
-
-If a successful run leaves unused data in packs that are at least half in
-use, you can clear it with these commands on the archive host.
+To clear what a successful run leaves, run these commands on the archive host.
 You need enough free space for a loose copy of every packed file still in use.
 
 ```bash
@@ -4076,8 +4071,8 @@ msgvault attachment unpack
 msgvault attachment pack
 ```
 
-If repack reports an oversized file, it skips that pack. Unpack also refuses
-to run if a file still in use exceeds the 64 MiB limit.
+Repack skips a pack holding a file over 64 MiB that is still in use, and unpack
+refuses to run if any pack holds one.
 
 Repack always runs through the selected daemon so it can atomically replace live
 blob mappings, retire shared readers, and remove old pack files. You can safely
@@ -8036,8 +8031,7 @@ printed commands to rebuild each enabled analytics or embedding cache. See
 Remove locally stored provider media excluded by your current media policy,
 replacing its occurrences with typed skip markers while keeping the messages
 themselves. Shared blobs stay live as long as a retained occurrence references
-them. Run [attachment repack](#repack-attachments) to reclaim space and see
-how much unused data remains in packs.
+them. Run [attachment repack](#repack-attachments) to reclaim packed space.
 
 ```bash
 msgvault purge-excluded-media --dry-run

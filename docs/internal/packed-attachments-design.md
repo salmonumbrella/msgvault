@@ -304,7 +304,7 @@ bounded pack first, then bounded repack. Packing first repairs recoverable
 metadata before repack accounts for live bytes. Ingest success is not rolled
 back when best-effort maintenance fails; the command streams or logs a warning
 and the daily job retries. The daily job itself records a failure. Explicit
-maintenance remains fail-fast. `repack-attachments` executes in the parent
+packing remains fail-fast. `repack-attachments` executes in the parent
 daemon because only that process owns the shared reader cache that must be
 retired before Windows file deletion.
 
@@ -486,8 +486,7 @@ A size exactly equal to 64 MiB is eligible; 64 MiB + 1 byte is deferred.
   hit the pack-open retry rule above and find the new mapping. Zero-live packs
   bypass the age/dead-byte thresholds. Bounded repack runs after
   `remove-account` and on the daemon maintenance schedule; explicit
-  `msgvault repack-attachments` uses the largest possible byte budget to enable
-  kit's per-source error handling. Here "bounded" applies to live
+  `msgvault repack-attachments` is unbounded. Here "bounded" applies to live
   payload bytes rewritten, not total metadata work: reference repair and usage
   accounting inspect the pack inventory, and every zero-live pack remains
   eligible because reclaiming it requires no blob rewrite.
