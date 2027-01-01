@@ -3223,7 +3223,7 @@ provider, which is OpenRouter by default. Hybrid searches can send messages from
 accounts outside `[vector.embed.scope].accounts`, because keyword matches still
 cover them.
 
-Reranking works only when [search by meaning](#vectorembeddings) is on. The
+Reranking works only when [search by meaning](#vector) is on. The
 default endpoint also needs an API key: set `OPENROUTER_API_KEY` in the daemon's
 environment or store a key with `msgvault credentials set vector.rerank --stdin`
 (see [Stored provider credentials](#stored-provider-credentials)). Restart the
@@ -3232,7 +3232,7 @@ daemon after changing these settings or the key.
 | Key | Default | Description |
 |---|---|---|
 | `enabled` | `false` | Make reranking available. Searches use it only when they ask for it, unless `default = true`. |
-| `default` | `false` | Rerank vector and hybrid searches from `msgvault search`, the TUI, `GET /api/v1/search`, and the MCP `semantic_search_messages` and `search_messages` tools without being asked. To choose for one search, pass `--rerank` or `--rerank=false` to `msgvault search`, or `rerank` to the API or `semantic_search_messages`. |
+| `default` | `false` | Rerank vector and hybrid searches from `msgvault search`, the TUI, `GET /api/v1/search`, and the MCP `semantic_search_messages` and `search_messages` tools without being asked. Web UI searches are never reranked. To choose for one search, pass `--rerank` or `--rerank=false` to `msgvault search`, or `rerank` to the API or `semantic_search_messages`. |
 | `endpoint` | `https://openrouter.ai/api/v1` | HTTP(S) base URL of a Cohere-style rerank API. msgvault appends `/rerank`. |
 | `api_key_env` | `OPENROUTER_API_KEY` for the default endpoint; otherwise unset | Name of an environment variable containing the API key. A stored key takes precedence. Omit for a custom endpoint that needs no key. |
 | `model` | `cohere/rerank-4-pro` | Model name to pass in each request. |
