@@ -3,6 +3,7 @@ package peopleask
 import (
 	"cmp"
 	"slices"
+	"strings"
 	"time"
 
 	"go.kenn.io/msgvault/internal/store"
@@ -21,7 +22,7 @@ type Answer struct {
 
 type Result struct {
 	Person      store.DirectoryPersonSummary `json:"person"`
-	Approximate bool                         `json:"approximate" doc:"The name matched with one spelling edit."`
+	Approximate bool                         `json:"approximate" doc:"At least one word of the name is spelled slightly differently from the question."`
 	Matched     []MatchedField               `json:"matched,omitempty"`
 }
 
@@ -85,7 +86,7 @@ func (q question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool)
 	}
 	var name string
 	quality := 3
-	if q.exact && q.phrases == 0 {
+	if q.matchName && q.phrases == 0 {
 		for _, n := range p.Names {
 			if k, ok := store.MatchDirectoryName(n, q.name); ok && k < quality {
 				name = n
@@ -104,6 +105,16 @@ func (q question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool)
 	found := make([]bool, len(q.terms))
 	var evidence []MatchedField
 	c.rank = len(ranks)
+	// Treat a domain as a literal address substring, while still searching
+	// the same text in websites and other profile fields.
+	if len(q.terms) == 1 && strings.Contains(q.terms[0][0], ".") {
+		domain := Facet{"email", store.DirectoryAddress(q.terms[0][0])}
+		if m, ok := domain.match(p); ok {
+			found[0] = true
+			c.rank = ranks["email"]
+			evidence = append(evidence, m)
+		}
+	}
 	for _, f := range fields {
 		if q.unresolvedPlace && f.Field == "place" {
 			continue
@@ -134,7 +145,7 @@ func (q question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool)
 	switch {
 	case c.count > 0 && c.count == len(found):
 		c.tier = allWords
-	case q.fuzzy && name != "":
+	case name != "":
 		c.tier = similarName
 		c.rank = quality
 		c.count = 0
@@ -149,4 +160,4 @@ func (q question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool)
 	return c, true
 }
 
-var ranks = map[string]int{"name": 0, "organization": 1, "title": 2, "category": 3, "place": 4, "attribute": 5, "note": 6}
+var ranks = map[string]int{"name": 0, "organization": 1, "title": 2, "category": 3, "place": 4, "related": 5, "website": 5, "chat": 5, "email": 5, "attribute": 5, "note": 6}

@@ -5,7 +5,7 @@ import type { AskMatchedField } from "./askMatchedField";
 import type { DirectoryPersonSummary } from "./directoryPersonSummary";
 
 export interface AskResult {
-  /** The name matched with one spelling edit. */
+  /** At least one word of the name is spelled slightly differently from the question. */
   approximate: boolean;
   matched?: AskMatchedField[];
   person: DirectoryPersonSummary;

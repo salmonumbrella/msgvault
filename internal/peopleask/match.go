@@ -3,6 +3,7 @@ package peopleask
 import (
 	"cmp"
 	"slices"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 
@@ -71,13 +72,23 @@ func mark(f store.AskField, hits []span) MatchedField {
 }
 
 func (f Facet) match(p *store.AskProfile) (MatchedField, bool) {
-	if f.Kind == "email" && slices.Contains(p.Emails, f.Value) {
-		return whole("email", "Email", f.Value), true
+	if f.Kind == "email" {
+		for _, email := range p.Emails {
+			if start := strings.Index(email, f.Value); start >= 0 {
+				hit := span{start, start + len(f.Value)}
+				return mark(store.AskField{Field: "email", Label: "Email", Text: email}, []span{hit}), true
+			}
+		}
 	}
 	if f.Kind == "phone" && slices.Contains(p.Phones, f.Value) {
 		return whole("phone", "Phone", f.Value), true
 	}
 	for _, field := range p.Fields {
+		if field.Field == "attribute" && (f.Kind == "email" || f.Kind == "phone") {
+			if value, ok := contact(field.Text); ok && value == f {
+				return whole(field.Field, field.Label, field.Text), true
+			}
+		}
 		if field.Field != f.Kind {
 			continue
 		}

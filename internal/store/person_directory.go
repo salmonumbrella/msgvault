@@ -145,15 +145,18 @@ func (s *Store) DirectoryPeoplePageContext(
 	return s.directoryPeoplePageContext(ctx, normalized)
 }
 
+// DirectoryAddress normalizes a literal address filter without folding accents.
+func DirectoryAddress(value string) string { return strings.ToLower(strings.TrimSpace(value)) }
+
 func normalizeDirectoryPeopleQuery(query DirectoryPeopleQuery) (normalizedDirectoryPeopleQuery, error) {
 	normalized := normalizedDirectoryPeopleQuery{
 		query:          normalizeDirectoryText(query.Query),
-		address:        strings.ToLower(strings.TrimSpace(query.Address)),
+		address:        DirectoryAddress(query.Address),
 		cadence:        normalizeDirectoryText(query.Cadence),
 		cursor:         strings.TrimSpace(query.Cursor),
 		contactState:   normalizeDirectoryText(query.ContactState),
-		category:       directoryFilterText(query.Category),
-		organization:   directoryFilterText(query.Organization),
+		category:       DirectoryFilterText(query.Category),
+		organization:   DirectoryFilterText(query.Organization),
 		organizationID: query.OrganizationID,
 		primaryChannel: normalizeDirectoryText(query.PrimaryChannel),
 		sort:           strings.TrimSpace(query.Sort),

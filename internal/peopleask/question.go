@@ -25,7 +25,7 @@ type question struct {
 	unresolvedPlace bool
 	general         string
 	name            string
-	exact, fuzzy    bool
+	matchName       bool
 	terms           [][]string
 	phrases         int
 }
@@ -35,6 +35,8 @@ var generalQuestions = map[string]string{
 	"who am i overdue to contact":             "overdue",
 	"who am i keeping in touch with":          "keeping_in_touch",
 	"who am i not keeping in touch with":      "not_keeping_in_touch",
+	"who has no email":                        "missing_email",
+	"who has no phone number":                 "missing_phone",
 	"who is missing an email address":         "missing_email",
 	"who is missing a phone number":           "missing_phone",
 	"who is missing a location":               "missing_place",
@@ -71,8 +73,7 @@ var after = map[string][]string{
 
 func contact(text string) (Facet, bool) {
 	if a, err := mail.ParseAddress(text); err == nil && a.Address == text {
-		email, _ := store.NormalizeServiceValue(nil, store.ContactAddressEmail, text)
-		return Facet{"email", email}, true
+		return Facet{"email", store.DirectoryAddress(text)}, true
 	}
 	if phone, err := store.NormalizeServiceValue(nil, store.ContactAddressPhone, text); err == nil {
 		return Facet{"phone", phone}, true
@@ -106,21 +107,21 @@ func parse(text string, profiles []store.AskProfile) question {
 		}
 		return r
 	}, textmatch.Fold(rest))
-	q.general = generalQuestions[strings.Join(strings.Fields(clean), " ")]
+	clean = strings.Join(strings.Fields(clean), " ")
+	q.general = generalQuestions[clean]
 	if rest == "" || q.general != "" {
 		return q
 	}
 	q.name = rest
-	q.fuzzy = true
+	q.matchName = true
 	for _, word := range strings.Fields(clean) {
 		switch word {
 		case "who", "what", "where", "which", "how", "when", "why", "whom":
-			q.fuzzy = false
+			q.matchName = false
 		}
 	}
-	q.exact = q.fuzzy
 	if strings.HasPrefix(clean, "who is ") {
-		q.exact = true
+		q.matchName = true
 		q.name = strings.TrimPrefix(clean, "who is ")
 	}
 	natural, err := lexical.Literal().PrepareNatural(rest)
@@ -134,7 +135,7 @@ func parse(text string, profiles []store.AskProfile) question {
 	for _, term := range natural.Words {
 		if slices.ContainsFunc(term.Forms, func(form string) bool {
 			switch form {
-			case "know", "people", "anyone", "someone", "love", "like", "enjoy", "live", "work", "based", "who":
+			case "know", "people", "anyone", "someone", "love", "like", "enjoy", "live", "work", "based", "who", "i'm", "i’m", "there":
 				return true
 			}
 			return false
@@ -187,13 +188,19 @@ func (q *question) extractKnown(words []string, profiles []store.AskProfile) str
 	var index knownValues
 	var rest []string
 	for i := 0; i < len(words); i++ {
-		if kinds := after[strings.ToLower(words[i])]; kinds != nil {
+		kinds := after[strings.ToLower(words[i])]
+		start := i + 1
+		if strings.EqualFold(words[i], "going") && start < len(words) && strings.EqualFold(words[start], "to") {
+			kinds = []string{"place"}
+			start++
+		}
+		if kinds != nil {
 			if index.values == nil {
 				index = indexValues(profiles)
 			}
-			if f, n := index.lookup(words[i+1:], kinds); n > 0 {
+			if f, n := index.lookup(words[start:], kinds); n > 0 {
 				q.filters = append(q.filters, f)
-				i += n
+				i = start + n - 1
 				continue
 			}
 			// "in York" must not fall back to a word hit in "New York".
@@ -206,7 +213,12 @@ func (q *question) extractKnown(words []string, profiles []store.AskProfile) str
 	return strings.Join(rest, " ")
 }
 
-func (f Facet) key() Facet { return Facet{f.Kind, textmatch.Fold(f.Value)} }
+func (f Facet) key() Facet {
+	if f.Kind == "place" {
+		return Facet{f.Kind, textmatch.Fold(f.Value)}
+	}
+	return Facet{f.Kind, store.DirectoryFilterText(f.Value)}
+}
 
 // Each run of whole comma-separated parts is a place. Keep its position
 // so "ON" marks the province even when the city is "Toronto".

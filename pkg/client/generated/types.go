@@ -637,7 +637,7 @@ func (a AskPeopleRequest) Validate() error {
 }
 
 type AskResult struct {
-	// Approximate The name matched with one spelling edit.
+	// Approximate At least one word of the name is spelled slightly differently from the question.
 	Approximate bool                   `json:"approximate"`
 	Matched     []AskMatchedField      `json:"matched,omitempty"`
 	Person      DirectoryPersonSummary `json:"person"`

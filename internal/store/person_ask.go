@@ -116,6 +116,9 @@ func (s *Store) loadAskFieldsTx(ctx context.Context, tx *loggedTx, byID map[int6
 		slices.Sort(p.Emails)
 		slices.Sort(p.Phones)
 	}
+	if err := s.loadAskAttributesTx(ctx, tx, byID); err != nil {
+		return err
+	}
 	current := s.dialect.BoolTrueExpr("is_current")
 	rows, err := tx.QueryContext(ctx, `
  SELECT person_id, 'name' AS kind, 'Name' AS label, COALESCE(formatted, original_value) AS value
@@ -125,15 +128,26 @@ func (s *Store) loadAskFieldsTx(ctx context.Context, tx *loggedTx, byID map[int6
  UNION ALL SELECT person_id, 'title', 'Title', title FROM employments WHERE title IS NOT NULL AND `+current+`
  UNION ALL SELECT person_id, 'title', 'Role', role FROM employments WHERE role IS NOT NULL AND `+current+`
  UNION ALL SELECT person_id, 'place', 'Work location', location FROM employments WHERE location IS NOT NULL AND `+current+`
- UNION ALL SELECT v.person_id, CASE WHEN d.universal_id=? THEN 'place'
- WHEN d.universal_id IN (?,?) THEN 'note' ELSE 'attribute' END, d.label, v.value_text
- FROM person_attribute_values v JOIN attribute_definitions d ON d.id=v.definition_id
- WHERE v.active_until IS NULL AND v.superseded_at IS NULL AND v.value_text IS NOT NULL
- AND d.object_type='person' AND `+s.dialect.BoolTrueExpr("d.is_active")+`
- AND d.universal_id<>? AND (d.universal_id IN (?,?) OR
- (`+s.dialect.BoolTrueExpr("d.is_searchable")+` AND NOT (`+s.dialect.BoolTrueExpr("d.is_sensitive")+`)))
- ORDER BY 1,2,3,4`, AttributeUniversalIDLocation, AttributeUniversalIDNotes, AttributeUniversalIDHowWeMet,
-		AttributeUniversalIDBirthplace, AttributeUniversalIDNotes, AttributeUniversalIDHowWeMet)
+ UNION ALL SELECT source_person_id, 'related', 'Related person', p.display_name
+ FROM person_relationships r JOIN persons p ON p.id=r.target_person_id
+ WHERE r.end_year IS NULL AND p.display_name IS NOT NULL
+ UNION ALL SELECT target_person_id, 'related', 'Related person', p.display_name
+ FROM person_relationships r JOIN persons p ON p.id=r.source_person_id
+ WHERE r.end_year IS NULL AND p.display_name IS NOT NULL
+ UNION ALL SELECT person_id, 'related', 'Related person', raw_related_value
+ FROM person_relationship_reviews WHERE status=? AND value_kind=? AND matched_person_id IS NULL
+ UNION ALL SELECT person_id, 'website', 'Website', original_value FROM person_contact_points
+ WHERE address_kind='url' AND active_until IS NULL AND superseded_at IS NULL
+ UNION ALL SELECT person_id, 'chat', 'Chat name', original_value FROM person_contact_points
+ WHERE address_kind IN ('username','impp','social') AND active_until IS NULL AND superseded_at IS NULL
+ UNION ALL SELECT pp.person_id, 'chat', 'Chat name', o.original_value FROM person_participants pp
+ JOIN participant_contact_observations o ON o.participant_id=pp.participant_id
+ WHERE o.address_kind IN ('username','impp','social') AND o.active_until IS NULL AND o.superseded_at IS NULL
+ AND `+FullObservationWhere("o")+`
+ UNION ALL SELECT pp.person_id, 'chat', 'Chat name', i.identifier_value FROM person_participants pp
+ JOIN participant_identifiers i ON i.participant_id=pp.participant_id
+ WHERE i.identifier_type IN ('username','impp','social') AND `+s.fullParticipantIdentifierWhere("i")+`
+ ORDER BY 1,2,3,4`, RelationshipReviewPending, RelatedValueKindText)
 	if err != nil {
 		return err
 	}
@@ -149,4 +163,58 @@ func (s *Store) loadAskFieldsTx(ctx context.Context, tx *loggedTx, byID map[int6
 		}
 	}
 	return rows.Err()
+}
+
+func (s *Store) loadAskAttributesTx(ctx context.Context, tx *loggedTx, byID map[int64]*AskProfile) error {
+	defs, err := s.listAttributeDefinitionsContext(ctx, tx, AttributeDefinitionFilter{ObjectType: AttributeObjectPerson})
+	if err != nil {
+		return err
+	}
+	byDefinition := make(map[int64]AttributeDefinition, len(defs))
+	for _, d := range defs {
+		byDefinition[d.ID] = d
+	}
+	values, err := queryProfileRowsTx(ctx, tx, `SELECT `+personAttributeValueColumns+`
+ FROM person_attribute_values v JOIN attribute_definitions d ON d.id=v.definition_id
+ WHERE v.active_until IS NULL AND v.superseded_at IS NULL
+ AND d.object_type='person' AND `+s.dialect.BoolTrueExpr("d.is_active")+`
+ AND d.universal_id<>? AND (d.universal_id IN (?,?) OR
+ (`+s.dialect.BoolTrueExpr("d.is_searchable")+` AND NOT (`+s.dialect.BoolTrueExpr("d.is_sensitive")+`)))
+ ORDER BY v.person_id,d.label,v.ordinal`, scanPersonAttributeValue,
+		AttributeUniversalIDBirthplace, AttributeUniversalIDNotes, AttributeUniversalIDHowWeMet)
+	if err != nil {
+		return err
+	}
+	for _, v := range values {
+		p := byID[v.PersonID]
+		if p == nil {
+			continue
+		}
+		d := byDefinition[v.DefinitionID]
+		kind := "attribute"
+		switch d.UniversalID {
+		case AttributeUniversalIDLocation:
+			kind = "place"
+		case AttributeUniversalIDNotes, AttributeUniversalIDHowWeMet:
+			kind = "note"
+		}
+		var text string
+		if attributeValueTypeHasCanonicalString(v.Value.Type) {
+			text, err = v.Value.CanonicalString()
+		} else {
+			text, err = renderPersonSemanticAttribute(v.Value)
+		}
+		if err != nil {
+			return err
+		}
+		p.add(kind, d.Label, text)
+		if d.Options != nil {
+			for _, choice := range d.Options.Choices {
+				if choice.Value == text && choice.Label != text {
+					p.add(kind, d.Label, choice.Label)
+				}
+			}
+		}
+	}
+	return nil
 }

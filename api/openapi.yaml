@@ -714,7 +714,7 @@ components:
       additionalProperties: true
       properties:
         approximate:
-          description: The name matched with one spelling edit.
+          description: At least one word of the name is spelled slightly differently from the question.
           type: boolean
         matched:
           items:

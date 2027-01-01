@@ -126,3 +126,27 @@ func TestAskThreeMonths(t *testing.T) {
 	a := peopleask.Ask("Who haven't I contacted in over 3 months?", people, now)
 	assert.Equal(t, []int64{2, 3}, ids(a))
 }
+
+func TestAskTravelDestination(t *testing.T) {
+	t.Parallel()
+	people := []store.AskProfile{
+		profile(1, "Alex", field("place", "Toronto, ON")),
+		profile(2, "Sam", field("note", "Going to law school")),
+		profile(3, "Pat", field("place", "Toronto, Ontario")),
+	}
+	for _, question := range []string{"I'm going to Toronto. Who do I know there?", "I’m going to Toronto. Who do I know there?"} {
+		a := peopleask.Ask(question, people, time.Time{})
+		assert.Equal(t, []int64{1, 3}, ids(a), question)
+		assert.Equal(t, []peopleask.Facet{{Kind: "place", Value: "Toronto"}}, a.Understood)
+	}
+}
+
+func TestAskApproximateName(t *testing.T) {
+	t.Parallel()
+	people := []store.AskProfile{profile(1, "Jonathan Smith"), profile(2, "Alex Smith")}
+	for _, question := range []string{"Jonathon Smith", "Who is Jonathon Smith?"} {
+		a := peopleask.Ask(question, people, time.Time{})
+		require.Equal(t, []int64{1}, ids(a), question)
+		assert.True(t, a.Results[0].Approximate)
+	}
+}

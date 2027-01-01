@@ -534,7 +534,7 @@ func (s *Store) insertDirectoryFilterValuesTx(ctx context.Context, tx *loggedTx,
 			_ = rows.Close()
 			return fmt.Errorf("scan directory %s filter: %w", kind, err)
 		}
-		keys[directoryKey(directoryFilterText(value))] = struct{}{}
+		keys[directoryKey(DirectoryFilterText(value))] = struct{}{}
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
@@ -569,8 +569,8 @@ func normalizeDirectoryText(value string) string {
 	return strings.Join(strings.Fields(foldDirectoryText(value)), " ")
 }
 
-// directoryFilterText is the compared form of a category or organization name.
-func directoryFilterText(value string) string {
+// DirectoryFilterText is the compared form of a category or organization name.
+func DirectoryFilterText(value string) string {
 	return strings.Join(strings.Fields(textmatch.Fold(value)), " ")
 }
 
