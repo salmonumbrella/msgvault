@@ -492,6 +492,20 @@ func TestProjectPersonEnvelopeRendersOrganizationUnitsAndSkipsBlankOrganizations
 	assert.Equal(1, strings.Count(string(blank.StoredBody), "ORG"))
 	assert.Equal(vcard.HandlingPreserve,
 		mappingByOwner(t, blank.NativeMappings, "employments", 502, "organization_id").Kind)
+
+	// A hand-typed organization is added unless an unowned line already
+	// names it, whatever empty units that line ends with.
+	unowned := parseProjectEnvelope(t, []byte("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Alice\r\n"+
+		"ORG:Imported Org;\r\nEND:VCARD\r\n"))
+	for name, lines := range map[string]int{"Imported Org": 1, "Other Org": 2, "Imported": 2} {
+		snapshot.Employments = []store.PersonVCardEmployment{{
+			Employment:   store.Employment{ID: 503, IsCurrent: true, IsPrimary: true},
+			Organization: store.OrganizationProfile{Organization: store.Organization{Name: name}},
+		}}
+		added, err := ProjectPersonEnvelope(snapshot, unowned)
+		require.NoError(err)
+		assert.Equal(lines, strings.Count(string(added.StoredBody), "ORG"), name)
+	}
 }
 
 func TestProjectPersonEnvelopeReprojectionOfRichCardIsByteIdentical(t *testing.T) {

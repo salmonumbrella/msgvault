@@ -3,6 +3,7 @@ package carddavtest
 import (
 	"bytes"
 	"fmt"
+	"strings"
 	"testing"
 
 	"go.kenn.io/msgvault/internal/store/carddavrecord"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/contactfile"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/carddavfixture"
@@ -24,6 +26,10 @@ func TestCardDAVApplyPersistsLosslessEnvelopeAndMaterializesSubscribedPerson(t *
 
 	st, account, book := storetest.NewCardDAVStore(t)
 	input := carddavfixture.RemoteResource(book.CanonicalURL+"alice.vcf", "remote-alice", "Alice Example", "alice@example.test", `"one"`)
+	// CardDAV pull gives these lines no rows of their own.
+	const unowned = "ORG:Acme;Sales\r\nTITLE:Engineer\r\nNOTE:Synthetic\r\n"
+	input.RemoteBody = bytes.Replace(input.RemoteBody, []byte("END:VCARD"),
+		[]byte("item1.ADR;TYPE=home:;;One Street;Example;;;\r\n"+unowned+"END:VCARD"), 1)
 
 	result, err := st.ApplyCardDAVSyncPlanContext(t.Context(), carddavrecord.SyncPlan{
 		AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
@@ -49,6 +55,24 @@ func TestCardDAVApplyPersistsLosslessEnvelopeAndMaterializesSubscribedPerson(t *
 	require.NoError(err)
 	assert.Equal("token-1", books[0].SyncToken)
 	assert.Equal(book.SyncRevision+1, books[0].SyncRevision)
+
+	// Importing the same details fills rows that must not repeat those lines.
+	file, err := contactfile.Parse(t.Context(), "vcard", strings.NewReader(
+		"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Alice Example\r\nEMAIL:alice@example.test\r\n"+
+			"ADR:;;One Street;Example;;;\r\nADR:;;Two Street;Example;;;\r\n"+unowned+"END:VCARD\r\n"))
+	require.NoError(err)
+	_, err = st.ImportPeopleContext(t.Context(), file, false)
+	require.NoError(err)
+	snapshot, err := st.LoadCardDAVPersonSnapshotContext(t.Context(), *resource.PersonID, book.ID, "")
+	require.NoError(err)
+	require.Len(snapshot.Profile.Addresses, 2)
+	require.Len(snapshot.Employments, 1)
+	projected, err := vcardmap.ProjectPersonEnvelope(*snapshot, envelope.ResourceEnvelope)
+	require.NoError(err)
+	body := string(projected.StoredBody)
+	for line, want := range map[string]int{"One Street": 1, "Two Street": 1, "ORG": 1, "TITLE": 1, "NOTE": 1} {
+		assert.Equal(want, strings.Count(body, line), "%s in %s", line, body)
+	}
 }
 
 func TestCardDAVImportAdoptsValidRemoteUIDAndKeepsInvalidUIDsLocal(t *testing.T) {
