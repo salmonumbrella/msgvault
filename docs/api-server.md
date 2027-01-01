@@ -311,7 +311,7 @@ The server keeps all pins and the 500 most recent unpinned questions.
 | `GET /api/v1/people/ask/history` | `entries`, pinned first and newest first within each group. Each has `id`, `question`, `result_count`, `pinned`, `run_count` and `last_run_at`. |
 | `PATCH /api/v1/people/ask/history/{id}` | Send `{"pinned":true}` or `{"pinned":false}` to get the updated entry. Unpinning removes the question if 500 unpinned questions are newer. |
 | `DELETE /api/v1/people/ask/history/{id}` | Removes one entry and returns `204`. An unknown ID returns `404` for both PATCH and DELETE. |
-| `DELETE /api/v1/people/ask/history` | Clears all entries, including pins, and returns `204`. |
+| `DELETE /api/v1/people/ask/history` | Clears all entries, including pins, and returns `204`. A query string or request body returns `400`. |
 
 See [Ask about people](usage/people.md#ask-about-people) for the questions you
 can ask and what they read.

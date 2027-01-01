@@ -101,6 +101,10 @@ func (s *Handler) handleAskHistory(w http.ResponseWriter, r *http.Request) {
 		result, err = history.Pin(ctx, id, *input.Pinned)
 	case http.MethodDelete:
 		if id == 0 {
+			if r.URL.RawQuery != "" || r.ContentLength != 0 {
+				apiwire.WriteError(w, http.StatusBadRequest, "invalid_clear", "To delete one question, put its ID in the path")
+				return
+			}
 			err = history.Clear(ctx)
 		} else {
 			err = history.Delete(ctx, id)

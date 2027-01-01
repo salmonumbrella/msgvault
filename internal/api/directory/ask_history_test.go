@@ -47,6 +47,8 @@ func TestAskHistory(t *testing.T) {
 	assert.True(t, pinned.Pinned)
 	assert.Equal(t, "Lisbon", pinned.Question)
 	request(http.MethodPatch, first, `{}`, http.StatusBadRequest)
+	request(http.MethodDelete, path+"?id=42", "", http.StatusBadRequest)
+	request(http.MethodDelete, path, `{"id":42}`, http.StatusBadRequest)
 	var list directory.AskHistoryResponse
 	require.NoError(t, json.Unmarshal(request(http.MethodGet, path, "", http.StatusOK), &list))
 	require.Len(t, list.Entries, 2)
