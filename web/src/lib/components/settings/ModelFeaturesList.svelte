@@ -13,8 +13,6 @@
   type Row = { feature: string; value: string; note?: string };
 
   const selected = $derived(people.configured_enabled ? people.profiles.find((profile) => profile.selected) : undefined);
-  // The daemon keeps the profile it started with until it restarts.
-  const restartDue = $derived(!people.running_enabled || people.running_fingerprint !== people.configured_fingerprint);
 
   function providerName(profile: PeopleInferenceProfileSetting): string {
     if (profile.preset_id === 'shared') return profile.supplier_label ?? 'Shared provider';
@@ -33,23 +31,14 @@
     return undefined;
   }
 
-  function inUse(feature: string, profile: PeopleInferenceProfileSetting, state = ''): Row {
-    const note = [state, restartDue ? 'Starts after a restart' : ''].filter(Boolean).join('. ');
+  function inUse(feature: string, profile: PeopleInferenceProfileSetting, note?: string): Row {
     return { feature, value: `${profile.model} · ${providerName(profile)}`, note };
-  }
-
-  // Until it restarts, the daemon can still be on another profile than the one blocked here.
-  function blocked(feature: string, ...notes: string[]): Row {
-    if (people.running_enabled && restartDue && people.running_name !== people.configured_name) {
-      notes.push(`The running daemon still uses ${people.running_name} until it restarts`);
-    }
-    return { feature, value: 'Not in use', note: notes.join('. ') };
   }
 
   function peopleRow(feature: string, on: boolean, needsConversation: boolean): Row {
     if (!on || !selected) return { feature, value: 'Off' };
     const reason = blocker(selected, needsConversation);
-    return reason ? blocked(feature, reason) : inUse(feature, selected);
+    return reason ? { feature, value: 'Not in use', note: reason } : inUse(feature, selected);
   }
 
   // Promises need their own consent on top of the profile's.
@@ -61,7 +50,7 @@
     if (!selected) return { feature, value: 'Not in use', note: `${state}. People sweep is off` };
     const reason = blocker(selected, true);
     if (!reason && allowed) return inUse(feature, selected, state);
-    return blocked(feature, state, reason ?? 'Allow it with msgvault person provider consent --commitments');
+    return { feature, value: 'Not in use', note: `${state}. ${reason ?? 'Allow it with msgvault person provider consent --commitments'}` };
   }
 
   function lookupsRow(): Row {
@@ -88,6 +77,9 @@
   ]);
 </script>
 
+{#if people.pending_restart}
+  <p>Saved settings. What runs now may differ until msgvault restarts.</p>
+{/if}
 <dl>
   {#each rows as row (row.feature)}
     <div>
@@ -98,6 +90,7 @@
 </dl>
 
 <style>
+  p { margin: 0; color: var(--text-muted); font-size: var(--font-size-xs); }
   dl { display: grid; gap: var(--space-5); min-width: 0; margin: 0; font-size: var(--font-size-sm); overflow-wrap: anywhere; }
   /* The answer sits beside its feature, and under it on a phone. */
   dl div { display: flex; flex-wrap: wrap; gap: var(--space-tight) var(--space-5); }

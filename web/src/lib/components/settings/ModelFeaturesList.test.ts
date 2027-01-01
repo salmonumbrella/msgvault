@@ -33,14 +33,25 @@ function rows(changes: Partial<PeopleInferenceSettingsResponse> = {},
 }
 
 describe('ModelFeaturesList', () => {
-  it('names the model and provider of a profile in use, and says when a restart is still due', () => {
+  it('names the model and provider of a profile in use', () => {
     expect(rows()).toEqual({
       'Profile details from messages': 'model-one · 127.0.0.1:11434',
       Briefs: 'model-one · 127.0.0.1:11434',
       'Promises in open loops': 'model-one · 127.0.0.1:11434 On, allowed',
       'Web lookups': 'primary (Exa)',
     });
-    expect(rows({ running_enabled: false }).Briefs).toBe('model-one · 127.0.0.1:11434 Starts after a restart');
+  });
+
+  it('says once, above the rows, that what runs may differ until a pending restart', async () => {
+    const note = 'Saved settings. What runs now may differ until msgvault restarts.';
+    const view = render(ModelFeaturesList, { people, lookupsEnabled: true, lookupProviders: [lookup] });
+    expect(view.queryByText(note)).toBeNull();
+    await view.rerender({ people: { ...people, pending_restart: true } });
+    expect(view.getByText(note).nextElementSibling?.tagName).toBe('DL');
+    // The rows themselves make no claim about the running daemon.
+    const differs = { pending_restart: true, running_name: 'older', running_fingerprint: 'fingerprint-older' };
+    expect(rows(differs).Briefs).toBe('model-one · 127.0.0.1:11434');
+    expect(rows(differs, { consent_active: false }).Briefs).toBe('Not in use local isn’t allowed yet');
   });
 
   it('does not show a chosen provider that is not allowed as in use', () => {
@@ -85,19 +96,6 @@ describe('ModelFeaturesList', () => {
     expect(promises({ configured_enabled: false })).toBe('Not in use On, allowed. People sweep is off');
     expect(promises({ configured_enabled: false, commitment_consent_active: false }))
       .toBe('Not in use On, not allowed. People sweep is off');
-  });
-
-  it('names the other profile the running daemon still uses on blocked rows', () => {
-    const older = { running_name: 'older', running_fingerprint: 'fingerprint-older' };
-    const still = 'The running daemon still uses older until it restarts';
-    const result = rows({ ...older, commitment_consent_active: false }, { consent_active: false });
-    expect(result['Profile details from messages']).toBe(`Not in use local isn’t allowed yet. ${still}`);
-    expect(result.Briefs).toBe(`Not in use local isn’t allowed yet. ${still}`);
-    expect(result['Promises in open loops']).toBe(`Not in use On, not allowed. local isn’t allowed yet. ${still}`);
-    // The same profile with older settings, or a stopped daemon, is not another profile in use.
-    for (const changes of [{ running_fingerprint: 'fingerprint-older' }, { ...older, running_enabled: false }]) {
-      expect(rows(changes, { consent_active: false }).Briefs).toBe('Not in use local isn’t allowed yet');
-    }
   });
 
   it('names only web lookup providers that are allowed and have a key', () => {
