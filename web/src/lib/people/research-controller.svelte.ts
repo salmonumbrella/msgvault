@@ -5,9 +5,7 @@ import {
 } from '../api/generated/api/api';
 import type { PersonResearchResponse, PersonResearchTakeBack } from '../api/generated/models';
 import type { APIResponse } from '../api/runtime';
-
-// The card shows server errors as sentences, and most arrive without a period.
-const sentence = (message: string) => /[.!?]$/.test(message) ? message : `${message}.`;
+import { sentence } from '../settings/local-embeddings';
 
 export class ResearchController {
   data = $state.raw<PersonResearchResponse>();
@@ -20,7 +18,6 @@ export class ResearchController {
   private request?: AbortController;
   private reading?: Promise<void>;
   private timer?: ReturnType<typeof setTimeout>;
-  private retry?: { fingerprint: string; key: string };
 
   constructor(private client: APIClient, private onChanged: () => void) {}
 
@@ -29,7 +26,6 @@ export class ResearchController {
       this.destroy();
       this.personID = id;
       this.data = undefined;
-      this.retry = undefined;
       this.needsTracking = undefined;
       this.error = undefined;
       this.actionError = undefined;
@@ -100,14 +96,10 @@ export class ResearchController {
         if (signal.aborted || !result.response.ok) return result;
         this.onChanged();
       }
-      if (this.retry?.fingerprint !== fingerprint) this.retry = { fingerprint, key: createBrowserRequestID() };
       const result = await startPersonResearch({ id }, {
-        profile_fingerprint: fingerprint, idempotency_key: this.retry.key,
+        profile_fingerprint: fingerprint, idempotency_key: createBrowserRequestID(),
       }, { ...this.client, signal });
-      if (!signal.aborted) {
-        if (result.response.ok) this.retry = undefined;
-        if (result.error?.error === 'research_not_tracked') this.needsTracking = fingerprint;
-      }
+      if (!signal.aborted && result.error?.error === 'research_not_tracked') this.needsTracking = fingerprint;
       return result;
     });
   }

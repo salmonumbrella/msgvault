@@ -213,7 +213,8 @@ it('offers to keep an untracked person updated, then starts the lookup', async (
 
 it.each([
   [{ removed: ['Location'], kept: ['Role'] }, 'Removed: Location. Kept, because you changed them: Role.'],
-  [{ removed: [], kept: [] }, "Nothing was removed: no saved detail came only from this lookup."],
+  [{ removed: [], kept: ['Role'] }, 'Nothing was removed. Kept, because you changed them: Role.'],
+  [{ removed: [], kept: [] }, 'Nothing was removed.'],
 ])('takes a lookup back and says what happened %o', async (labels, sentence) => {
   const taken = attempt(1, { outcome: 'Taken back: you said this is another person' }, { taken_back_at: '2026-01-03T00:00:00Z' });
   const refused = attempt(2, { outcome: 'Nothing saved: you said this is another person', findings: [], citations: [] }, { state: 'suppressed' });
@@ -221,6 +222,7 @@ it.each([
   await fireEvent.click(await screen.findByRole('button', { name: /^Actions for lookup of/ }));
   await fireEvent.click(await screen.findByRole('menuitem', { name: 'Not this person…' }));
   const dialog = within(screen.getByRole('dialog', { name: /^Take back the lookup of .*Jan/ }));
+  expect(dialog.getByText(/Values you edited and links you saved stay\./)).toBeDefined();
   expect(dialog.getByText(/cost money, but msgvault may save nothing from them\./)).toBeDefined();
   expect(dialog.getByText(/a merge deletes lookups you haven't taken back/)).toBeDefined();
   await fireEvent.click(dialog.getByRole('button', { name: 'Take back lookup' }));

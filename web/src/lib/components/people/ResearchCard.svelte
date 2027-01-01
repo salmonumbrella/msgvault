@@ -93,8 +93,8 @@
   }
 
   function takeBackSentence({ removed, kept }: PersonResearchTakeBack): string {
-    return [removed.length && `Removed: ${removed.join(', ')}.`, kept.length && `Kept, because you changed them: ${kept.join(', ')}.`]
-      .filter(Boolean).join(' ') || "Nothing was removed: no saved detail came only from this lookup.";
+    const result = removed.length ? `Removed: ${removed.join(', ')}.` : 'Nothing was removed.';
+    return kept.length ? `${result} Kept, because you changed them: ${kept.join(', ')}.` : result;
   }
 
   // A finished action can remove the control that had focus.
@@ -275,7 +275,7 @@
 <ConfirmDialog
   open={!!takingBack}
   title={takingBack ? `Take back the lookup of ${formatShortDate(takingBack.attempt.created_at)}?` : ''}
-  message="Values saved only because of this lookup are removed. Values you edited stay. Later lookups can still run and cost money, but msgvault may save nothing from them."
+  message="Values saved only because of this lookup are removed. Values you edited and links you saved stay. Later lookups can still run and cost money, but msgvault may save nothing from them."
   hint="Do this before you merge this person into someone else: a merge deletes lookups you haven't taken back."
   confirmLabel="Take back lookup"
   busyLabel="Taking back…"

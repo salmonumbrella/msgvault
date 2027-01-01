@@ -208,6 +208,7 @@ earlier value from another source can return in their place.
 
 These stay:
 
+- Links you saved from its sources.
 - Values and jobs you edited. Making a job primary doesn't count as an edit.
 - Values that other evidence was or is enough to save without this lookup. Other
   lookups count as evidence, so if two found the wrong person, take back both.
