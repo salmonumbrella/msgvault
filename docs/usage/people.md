@@ -479,7 +479,7 @@ msgvault person directory --cadence no_list
 | `overdue` | Due date has passed |
 | `due` | Due on or before the end of the UTC date `--due-within-days` days from today (0 to 3660) |
 | `no_list` | No contact list |
-| `unknown` | Has a list but no trustworthy due date: no last contact yet, or contact state is still being recomputed |
+| `unknown` | Has a list but no trustworthy due date: no last contact, stale contact state or a current date of death |
 
 Both `most_overdue` and `next_due` put the earliest due date first, with people
 without a due date last. Cadence filters combine with the other Directory

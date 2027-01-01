@@ -325,3 +325,76 @@ func TestDirectoryCadenceUnrepresentableIntervalIsAssigned(t *testing.T) {
 		assert.Equal(0, page.CadenceCoverage.NoList)
 	}
 }
+
+func TestDirectoryCadenceAndUpcomingDatesAfterDeath(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+	f, id := newActivityQueryFixture(t)
+	st := f.Store
+	now := time.Now().UTC().Truncate(time.Second)
+	last := now.AddDate(0, 0, -60)
+	seedProjectedActivity(t, f, id, []time.Time{last})
+	revisions, err := activityrepo.New(st).ContactRevisionsContext(ctx)
+	require.NoError(err)
+	activityfixture.SeedReconciledEpoch(t, st, revisions)
+	days := int64(7)
+	_, err = st.SetPersonAttributeValueContext(ctx, store.PersonAttributeValueInput{
+		PersonID: id, DefinitionSlug: store.AttributeSlugContactFrequency,
+		Value: store.AttributeValue{Type: store.AttributeValueInteger, Integer: &days}, Source: store.ProvenanceUser,
+	})
+	require.NoError(err)
+	tomorrow := now.AddDate(0, 0, 1)
+	_, err = st.AddPersonDateContext(ctx, id, store.PersonDateInput{
+		DateKind: store.PersonDateBirthday, Date: storetest.PartialDate(0, int(tomorrow.Month()), tomorrow.Day()),
+		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+	})
+	require.NoError(err)
+
+	checkOverdue := func() {
+		t.Helper()
+		dates, err := st.UpcomingPersonDatesContext(ctx, now)
+		require.NoError(err)
+		require.Len(dates, 1)
+		assert.Equal(id, dates[0].PersonID)
+		assert.Equal(1, dates[0].DaysUntil)
+		page, err := st.DirectoryPeoplePageContext(ctx, store.DirectoryPeopleQuery{Cadence: "overdue"})
+		require.NoError(err)
+		assert.Equal([]int64{id}, storetest.DirectoryPersonIDs(page.People))
+		assert.Equal(1, page.CadenceCoverage.Overdue)
+		state, err := st.ContactStateContext(ctx, id, now)
+		require.NoError(err)
+		assert.Equal(store.CadenceOverdue, state.CadenceStatus)
+		assert.Equal(new(last.AddDate(0, 0, 7)), state.CadenceDueAt)
+	}
+	checkOverdue()
+	for _, input := range []store.PersonDateInput{
+		{Date: storetest.PartialDate(2020, 0, 0)},
+		{DateText: new("date unknown")},
+	} {
+		input.DateKind = store.PersonDateDeath
+		input.Envelope.Source = store.ProvenanceUser
+		death, err := st.AddPersonDateContext(ctx, id, input)
+		require.NoError(err)
+		dates, err := st.UpcomingPersonDatesContext(ctx, now)
+		require.NoError(err)
+		assert.Empty(dates)
+		for _, filter := range []string{"due", "overdue"} {
+			page, err := st.DirectoryPeoplePageContext(ctx, store.DirectoryPeopleQuery{Cadence: filter})
+			require.NoError(err)
+			assert.Empty(page.People)
+			assert.Zero(page.CadenceCoverage.Overdue)
+		}
+		page, err := st.DirectoryPeoplePageContext(ctx, store.DirectoryPeopleQuery{Cadence: "unknown"})
+		require.NoError(err)
+		require.Len(page.People, 1)
+		assert.Equal(&days, page.People[0].Cadence.FrequencyDays)
+		assert.Nil(page.People[0].Cadence.DueAt)
+		state, err := st.ContactStateContext(ctx, id, now)
+		require.NoError(err)
+		assert.Equal(store.CadenceUnknown, state.CadenceStatus)
+		assert.Nil(state.CadenceDueAt)
+		require.NoError(st.SupersedePersonDateContext(ctx, id, death.Envelope.ID, nil))
+		checkOverdue()
+	}
+}

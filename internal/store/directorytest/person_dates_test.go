@@ -148,7 +148,7 @@ func TestUpcomingPersonDates(t *testing.T) {
 	birthday := storetest.PartialDate(2000, 2, 29)
 	add(store.PersonDateBirthday, birthday, store.ProvenanceUser, nil)
 	add(store.PersonDateBirthday, birthday, store.ProvenanceVCardImport, new("Gregorian"))
-	add(store.PersonDateDeath, birthday, store.ProvenanceUser, nil)
+	death := add(store.PersonDateDeath, birthday, store.ProvenanceUser, nil)
 	add(store.PersonDateCustom, birthday, store.ProvenanceUser, new("hebrew"))
 	add(store.PersonDateBirthday, storetest.PartialDate(0, 2, 0), store.ProvenanceUser, nil)
 	old := add(store.PersonDateAnniversary, birthday, store.ProvenanceUser, nil)
@@ -156,6 +156,12 @@ func TestUpcomingPersonDates(t *testing.T) {
 	add(store.PersonDateAnniversary, storetest.PartialDate(0, 12, 30), store.ProvenanceUser, nil)
 	add(store.PersonDateCustom, storetest.PartialDate(2030, 1, 13), store.ProvenanceUser, nil)
 	add(store.PersonDateBirthday, storetest.PartialDate(0, 1, 14), store.ProvenanceUser, nil)
+
+	got, err := st.UpcomingPersonDatesContext(ctx, time.Date(2026, 12, 30, 23, 0, 0, 0, time.UTC))
+	require.NoError(err)
+	require.Len(got, 1)
+	assert.Equal(t, store.PersonDateCustom, got[0].DateKind)
+	require.NoError(st.SupersedePersonDateContext(ctx, id, death, nil))
 
 	for _, tc := range []struct {
 		today, on string
@@ -173,7 +179,7 @@ func TestUpcomingPersonDates(t *testing.T) {
 		assert.Equal(t, tc.on, got[0].On)
 		assert.Equal(t, &tc.years, got[0].Years)
 	}
-	got, err := st.UpcomingPersonDatesContext(ctx, time.Date(2026, 12, 30, 23, 0, 0, 0, time.UTC))
+	got, err = st.UpcomingPersonDatesContext(ctx, time.Date(2026, 12, 30, 23, 0, 0, 0, time.UTC))
 	require.NoError(err)
 	require.Len(got, 2)
 	assert.Equal(t, "2026-12-30", got[0].On)

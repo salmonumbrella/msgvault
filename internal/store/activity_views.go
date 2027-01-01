@@ -787,11 +787,11 @@ func (s *Store) contactStateTxContext(
 		}
 	}
 
-	values, err := listCurrentContactFrequencyTx(ctx, tx, personID)
+	values, hasDeath, err := contactCadenceInputsTx(ctx, tx, []any{personID})
 	if err != nil {
 		return ContactState{}, err
 	}
-	deriveContactCadence(&state, values, now)
+	deriveContactCadence(&state, values[personID], hasDeath[personID], now)
 	return state, nil
 }
 
@@ -951,57 +951,44 @@ func utcNullTimePointer(value sql.NullTime) *time.Time {
 	return &result
 }
 
-func listCurrentContactFrequencyTx(
-	ctx context.Context,
-	tx *loggedTx,
-	personID int64,
-) ([]contactFrequencyValue, error) {
+func contactCadenceInputsTx(
+	ctx context.Context, tx *loggedTx, ids []any,
+) (map[int64][]contactFrequencyValue, map[int64]bool, error) {
+	args := append([]any{AttributeUniversalIDContactFrequency}, ids...)
 	rows, err := tx.QueryContext(ctx, `
-		SELECT d.value_type,
-		       v.value_text,
-		       CAST(v.value_integer AS TEXT),
-		       CAST(v.value_real AS TEXT),
-		       CAST(v.value_boolean AS TEXT),
-		       v.value_date,
-		       CAST(v.value_timestamp AS TEXT),
-		       CAST(v.value_json AS TEXT),
-		       v.value_record_type,
-		       CAST(v.value_record_id AS TEXT)
+		SELECT v.person_id, `+currentDeathExistsSQL("v.person_id")+`, d.value_type,
+		       v.value_text, CAST(v.value_integer AS TEXT), CAST(v.value_real AS TEXT),
+		       CAST(v.value_boolean AS TEXT), v.value_date, CAST(v.value_timestamp AS TEXT),
+		       CAST(v.value_json AS TEXT), v.value_record_type, CAST(v.value_record_id AS TEXT)
 		FROM person_attribute_values v
 		JOIN attribute_definitions d ON d.id = v.definition_id
-		WHERE v.person_id = ?
-		  AND d.universal_id = ?
-		  AND d.object_type = ?
-		  AND v.active_until IS NULL
-		  AND v.superseded_at IS NULL
-		ORDER BY v.ordinal, v.id
-	`,
-		personID, AttributeUniversalIDContactFrequency, string(AttributeObjectPerson))
+		WHERE d.universal_id = ? AND d.object_type = 'person'
+		  AND v.person_id IN (`+directoryPlaceholders(len(ids))+`)
+		  AND v.active_until IS NULL AND v.superseded_at IS NULL`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("read contact frequency: %w", err)
+		return nil, nil, fmt.Errorf("read contact frequency: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	values := make([]contactFrequencyValue, 0)
+	values := make(map[int64][]contactFrequencyValue, len(ids))
+	hasDeath := make(map[int64]bool)
 	for rows.Next() {
-		var (
-			valueType                                  string
-			text, integer, realValue, boolean, date    sql.NullString
-			timestamp, jsonValue, recordType, recordID sql.NullString
-		)
-		if err := rows.Scan(
-			&valueType,
-			&text, &integer, &realValue, &boolean, &date,
-			&timestamp, &jsonValue, &recordType, &recordID,
-		); err != nil {
-			return nil, fmt.Errorf("scan contact frequency: %w", err)
+		var id int64
+		var death bool
+		var kind string
+		var fields [9]sql.NullString
+		if err := rows.Scan(&id, &death, &kind, &fields[0], &fields[1], &fields[2],
+			&fields[3], &fields[4], &fields[5], &fields[6], &fields[7], &fields[8]); err != nil {
+			return nil, nil, fmt.Errorf("scan contact frequency: %w", err)
 		}
-		value := decodeContactFrequency(valueType, [9]sql.NullString{text, integer, realValue, boolean, date, timestamp, jsonValue, recordType, recordID})
-		values = append(values, value)
+		values[id] = append(values[id], decodeContactFrequency(kind, fields))
+		if death {
+			hasDeath[id] = true
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate contact frequency: %w", err)
+		return nil, nil, fmt.Errorf("iterate contact frequency: %w", err)
 	}
-	return values, nil
+	return values, hasDeath, nil
 }
 
 func decodeContactFrequency(valueType string, fields [9]sql.NullString) contactFrequencyValue {
@@ -1031,11 +1018,12 @@ type contactFrequencyValue struct {
 func deriveContactCadence(
 	state *ContactState,
 	values []contactFrequencyValue,
+	hasDeath bool,
 	now time.Time,
 ) {
 	state.CadenceStatus = CadenceUnknown
 	state.CadenceDueAt = nil
-	if state.LastContactAt == nil || len(values) != 1 {
+	if hasDeath || state.LastContactAt == nil || len(values) != 1 {
 		return
 	}
 	value := values[0]

@@ -1181,14 +1181,17 @@ Each date gives the `person_id`, `date_kind`, next occurrence `on` (YYYY-MM-DD)
 and `days_until` (0 for today). It includes `display_name` and `label` when set.
 `years` counts years since the saved date and is absent if the year is unknown
 or later than the occurrence. February 29 falls on February 28 in common years.
-Only current Gregorian dates with a month and day qualify. Dates of death
-are excluded. Results sort by days until, then name (unnamed people last),
+Only current Gregorian dates with a month and day qualify. Matching dates
+with different years appear once, with the later year. A current date of death
+leaves only custom dates in Pulse. Results sort by days until, then name (unnamed people last),
 person ID and kind. An unavailable date query returns HTTP 503.
 
 On the same branch, `GET /api/v1/people/directory` includes
 `cadence_coverage.overdue` when you filter or sort by cadence. It counts
 people past their contact interval after applying other filters and before
 applying the cadence filter. Stale contact state never contributes to the count.
+A current date of death keeps the interval but clears the due date in the
+Directory and contact state until removed.
 
 ### Curated person network {#get-apiv1peopleidnetwork}
 
