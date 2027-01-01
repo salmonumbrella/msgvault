@@ -778,6 +778,19 @@ describe('AppShell', () => {
     } finally { rendered.unmount(); state.destroy(); }
   });
 
+  it('opens the People list from the palette with its text', async () => {
+    window.history.replaceState(null, '', '/?workspace=everything');
+    const state = new ExploreState(window);
+    const rendered = render(AppShell, { client: createAPIClient(directoryPersonFetch()), state, enabled: false });
+    try {
+      await fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+      const palette = await screen.findByRole('dialog', { name: 'Messages commands' });
+      await fireEvent.input(within(palette).getByRole('combobox'), { target: { value: 'Synthetic' } });
+      await fireEvent.click(await within(palette).findByRole('option', { name: 'Show all in People' }));
+      expect(state.current).toMatchObject({ workspace: 'relationships', relationshipFacet: 'people', identityQuery: 'Synthetic' });
+    } finally { rendered.unmount(); state.destroy(); }
+  });
+
   it('keeps recent people current: gone, renamed and deleted ones', async () => {
     localStorage.setItem('msgvault.palette.recent-people', JSON.stringify([{ id: 8, label: 'Gone Example' }, { id: 7, label: 'Person 7' }]));
     const recent = () => JSON.parse(localStorage.getItem('msgvault.palette.recent-people')!);

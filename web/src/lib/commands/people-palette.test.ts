@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createAPIClient } from '../api/client';
+import type { ListDirectoryPeopleParams } from '../api/generated/models';
 import { directoryPerson } from '../directory/entity-data.test-support';
 import { canCreatePerson, findPalettePeople, personRow, RecentPeople } from './people-palette';
 
@@ -25,27 +26,32 @@ describe('findPalettePeople', () => {
       return Response.json({}, { status: 500 });
     });
 
-    const people = await findPalettePeople(client, 'ada', new AbortController().signal);
+    const people = await findPalettePeople(client, 'ada', {}, new AbortController().signal);
     expect(people.map(person => person.label)).toEqual(['Ada Rivers', email.value, phone.value, 'Person 8', 'Person 9', 'Person 10']);
     expect(paths).toHaveLength(6);
     expect(paths).not.toContain('/api/v1/people/7/identities');
   });
 
-  it.each([
-    ['sam', 'q', 'sam'],
-    [' Sam.Q@Example.com ', 'address', 'Sam.Q@Example.com'],
-    ['+1 (202) 555-0123', 'address', '+12025550123'],
-    ['555.0123', 'address', '5550123'],
-    ['555 012', 'q', '555 012'],
-    ['Room 5550123', 'q', 'Room 5550123'],
-  ])('searches %j by %s', async (text, param, value) => {
+  const filters = { category: 'investor', group: 4 };
+  const filtered = { category: 'investor', group: '4' };
+
+  it.each<[string, ListDirectoryPeopleParams, Record<string, string>]>([
+    ['sam', {}, { q: 'sam' }],
+    [' Sam.Q@Example.com ', {}, { address: 'Sam.Q@Example.com' }],
+    ['+1 (202) 555-0123', {}, { address: '+12025550123' }],
+    ['555.0123', {}, { address: '5550123' }],
+    ['555 012', {}, { q: '555 012' }],
+    ['Room 5550123', {}, { q: 'Room 5550123' }],
+    ['', filters, filtered],
+    ['sam@example.com', filters, { ...filtered, address: 'sam@example.com' }],
+  ])('searches for %j within %j', async (text, within, params) => {
     let sent: URLSearchParams | undefined;
     const client = createAPIClient(async input => {
       sent = new URL((input as Request).url).searchParams;
       return Response.json({ people: [] });
     });
-    await findPalettePeople(client, text, new AbortController().signal);
-    expect(Object.fromEntries(sent!)).toEqual({ [param]: value, limit: '20' });
+    await findPalettePeople(client, text, within, new AbortController().signal);
+    expect(Object.fromEntries(sent!)).toEqual({ ...params, limit: '20' });
   });
 
   it('shows only available details under the avatar and label', async () => {
@@ -57,7 +63,7 @@ describe('findPalettePeople', () => {
       directoryPerson(9, { last_contact_at }),
       directoryPerson(10),
     ] }));
-    const people = await findPalettePeople(client, 'ada', new AbortController().signal);
+    const people = await findPalettePeople(client, 'ada', {}, new AbortController().signal);
     const rows = people.map(person => personRow(person, 'People'));
     expect(rows[0]).toMatchObject({ id: 'person:7', label: 'Ada', section: 'People', avatar: { name: 'Ada' } });
     expect(rows.map(row => row.description)).toEqual([
@@ -72,7 +78,7 @@ it('offers creation only for a new name, preserving accents', async () => {
     directoryPerson(7, { display_name: 'Zoe\u0308' }),
     directoryPerson(8, { display_name: 'Ada  Rivers' }),
   ] }));
-  const people = await findPalettePeople(client, 'Zo\u00eb', new AbortController().signal);
+  const people = await findPalettePeople(client, 'Zo\u00eb', {}, new AbortController().signal);
   for (const text of [' ZO\u00cb ', 'ada rivers ', 'ada   rivers', 'zoe@example.com', 'from:zoe', '123 !']) {
     expect(canCreatePerson(text, people)).toBe(false);
   }

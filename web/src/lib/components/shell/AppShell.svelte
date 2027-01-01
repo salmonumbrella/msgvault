@@ -37,7 +37,7 @@
     FileViewerTarget,
     FileSearchSort,
   } from '../../explore/models';
-  import { clearedPeopleFilters, ranksByRelevance } from '../../explore/models';
+  import { openedPeopleList, ranksByRelevance } from '../../explore/models';
   import { parseAttachmentSelection } from '../../explore/attachment-authority';
   import { filtersForGroup } from '../../explore/group-context';
   import { ExploreLoader, type MessagesTable } from '../../explore/loader.svelte';
@@ -271,11 +271,7 @@
   }
   // People shows only this group, whatever its list was filtered by before.
   function openDirectoryGroup(groupID: number): void {
-    commitNavigation({
-      ...clearedPeopleFilters,
-      workspace: 'relationships', relationshipFacet: 'people', directoryGroup: groupID,
-      identityQuery: '', peopleDuplicates: false, directoryPersonID: null, relationshipTarget: null, relationshipFiles: false,
-    });
+    commitNavigation({ ...openedPeopleList, directoryGroup: groupID });
   }
   // A group deleted in Settings must not stay behind as People's filter.
   function dropDirectoryGroupFilter(groupID: number): void {
@@ -1813,7 +1809,7 @@
 {/if}
 
 
-<PeoplePalette bind:open={paletteOpen} {client} {recentPeople} onopenperson={openDirectoryPerson} oncreated={() => void directoryController.reloadFirstPage()} commands={paletteCommands} initialQuery={paletteQuery} {recentIds} {fallbacks} placeholder="Type a command or search…" class="messages-palette" ariaLabel="Messages commands" onrun={runPalette} />
+<PeoplePalette bind:open={paletteOpen} {client} {recentPeople} onopenperson={openDirectoryPerson} onshowpeople={commitNavigation} oncreated={() => void directoryController.reloadFirstPage()} commands={paletteCommands} initialQuery={paletteQuery} {recentIds} {fallbacks} placeholder="Type a command or search…" class="messages-palette" ariaLabel="Messages commands" onrun={runPalette} />
 
 {#if keyboardHelpOpen}
   <KeyboardHelp

@@ -207,6 +207,12 @@ export const clearedPeopleFilters = {
   directoryLastContactAfter: '', directoryLastContactBefore: '',
 } satisfies Partial<ExploreURLState>;
 
+/** The People list opened with nothing on it: no filter, search, or selection. */
+export const openedPeopleList = {
+  ...clearedPeopleFilters, workspace: 'relationships', relationshipFacet: 'people', identityQuery: '',
+  peopleDuplicates: false, directoryPersonID: null, relationshipTarget: null, relationshipFiles: false,
+} satisfies Partial<ExploreURLState>;
+
 export interface ExplicitExploreSelection {
   mode: 'explicit';
   rowKeys: string[];
