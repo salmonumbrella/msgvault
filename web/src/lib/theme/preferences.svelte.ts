@@ -97,7 +97,19 @@ export const appearance = {
 export function startAppearance(): () => void {
   initTheme(themeOptions);
   applyDensity();
-  return cleanupTheme;
+  const root = document.documentElement;
+  const metas = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
+  function updateThemeColor() {
+    const surface = getComputedStyle(root).getPropertyValue('--bg-surface').trim();
+    if (surface) metas.forEach(meta => { meta.content = surface; });
+  }
+  updateThemeColor();
+  const observer = new MutationObserver(updateThemeColor);
+  observer.observe(root, { attributeFilter: ['class'] });
+  return () => {
+    observer.disconnect();
+    cleanupTheme();
+  };
 }
 
 function applyDensity(): void {

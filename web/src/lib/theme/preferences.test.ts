@@ -35,6 +35,32 @@ describe('appearance preferences', () => {
     expect(document.documentElement.dataset.density).toBe('compact');
   });
 
+  it('matches both browser bar colours to the active surface', async () => {
+    const style = document.createElement('style');
+    style.textContent = `
+      :root { --bg-surface: #fafaf8 }
+      :root.dark { --bg-surface: #14151a }
+    `;
+    const metas = ['light', 'dark'].map((scheme) => {
+      const meta = document.createElement('meta');
+      meta.name = 'theme-color';
+      meta.content = scheme === 'light' ? '#fafaf8' : '#14151a';
+      meta.media = `(prefers-color-scheme: ${scheme})`;
+      return meta;
+    });
+    document.head.append(style, ...metas);
+    try {
+      const appearance = await visit();
+      expect(metas.map(meta => meta.content)).toEqual(['#fafaf8', '#fafaf8']);
+      appearance.setTheme('dark');
+      await Promise.resolve();
+      expect(metas.map(meta => meta.content)).toEqual(['#14151a', '#14151a']);
+    } finally {
+      style.remove();
+      metas.forEach(meta => meta.remove());
+    }
+  });
+
   it('keeps a pick in the browser for the next visit', async () => {
     const first = await visit();
     first.setTheme('dark');
