@@ -3,6 +3,7 @@ package directory
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -18,6 +19,8 @@ import (
 
 type MapStore interface {
 	MapPeopleContext(ctx context.Context) ([]store.MapPersonRow, error)
+	MapViewsContext(ctx context.Context) (store.MapViews, error)
+	SaveMapViewsContext(ctx context.Context, views store.MapViews) (store.MapViews, error)
 }
 
 type MapPerson struct {
@@ -64,6 +67,47 @@ func (resolve Routes) RegisterMapRoutes(api huma.API) {
 	places.Responses = apiwire.JSONResponsesFor[MapPlacesResponse](api)
 	apiwire.AddErrorResponses(api, places.Responses, http.StatusBadRequest, http.StatusServiceUnavailable)
 	apiwire.RegisterRawRoute(api, places, resolve.bind((*Handler).handleMapPlaces))
+
+	list := apiwire.NewOperation("listMapViews", http.MethodGet, "/map/views", "List saved map views in display order")
+	list.Responses = apiwire.JSONResponsesFor[store.MapViews](api)
+	apiwire.AddErrorResponses(api, list.Responses, http.StatusServiceUnavailable)
+	apiwire.RegisterRawRoute(api, list, resolve.bind((*Handler).handleMapViews))
+
+	save := apiwire.NewOperation("saveMapViews", http.MethodPut, "/map/views", "Replace saved map views at the supplied revision")
+	save.RequestBody = apiwire.JSONRequestBodyFor[store.MapViews](api)
+	save.Responses = apiwire.JSONResponsesFor[store.MapViews](api)
+	apiwire.AddErrorResponses(api, save.Responses, http.StatusBadRequest, http.StatusConflict, http.StatusServiceUnavailable)
+	apiwire.RegisterRawRoute(api, save, resolve.bind((*Handler).handleMapViews))
+}
+
+func (s *Handler) handleMapViews(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.Store.(MapStore)
+	if !ok {
+		apiwire.WriteError(w, http.StatusServiceUnavailable, "map_unavailable", "The people map is unavailable")
+		return
+	}
+	var views store.MapViews
+	var err error
+	if r.Method == http.MethodPut {
+		if !apiwire.DecodeEntityRequest(w, r, &views, "map views") {
+			return
+		}
+		views, err = st.SaveMapViewsContext(r.Context(), views)
+	} else {
+		views, err = st.MapViewsContext(r.Context())
+	}
+	invalid, badInput := errors.AsType[store.InvalidMapViewsError](err)
+	switch {
+	case badInput:
+		apiwire.WriteError(w, http.StatusBadRequest, "invalid_map_views", invalid.Error())
+	case errors.Is(err, store.ErrMapViewsChanged):
+		apiwire.WriteError(w, http.StatusConflict, "map_views_changed", "Saved views changed in another browser. Check them, then try again.")
+	case err != nil:
+		s.writePersonError(w, err)
+	default:
+		w.Header().Set("Cache-Control", "no-store")
+		apiwire.WriteJSON(w, http.StatusOK, views)
+	}
 }
 
 func (s *Handler) handleMapPlaces(w http.ResponseWriter, r *http.Request) {

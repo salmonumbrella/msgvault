@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import type { PlacedPerson } from '../api/generated/models/placedPerson';
-import { frame, inView, listOrder, placeName, urgentFact } from './view';
+import { frame, inView, listOrder, placeName, storedArea, urgentFact } from './view';
 
 const point = (longitude: number, latitude: number) => ({ longitude, latitude });
 
 describe('map bounds', () => {
+  it('stores Lisbon unchanged and both copies of Fiji as the same unwrapped area', () => {
+    expect(storedArea([-10, 38, -9, 39])).toEqual({ west: -10, south: 38, east: -9, north: 39 });
+    const fiji = { west: 170, south: -20, east: 190, north: -14 };
+    expect(storedArea([170, -20, 190, -14])).toEqual(fiji);
+    expect(storedArea([-190, -20, -170, -14])).toEqual(fiji);
+    expect(storedArea([540, -20, 550, -14]).west).toBe(-180);
+  });
+
   it('frames Europe without the Oregon outlier and chooses the tightest equal-sized group', () => {
     const europe = [point(-9, 39), point(2, 49), point(13, 52)];
     expect(frame([point(-123, 45), ...europe], 60)).toEqual([-9, 39, 13, 52]);

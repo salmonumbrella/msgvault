@@ -629,6 +629,8 @@ export * from "./mailSyncUpdate";
 export * from "./manifest";
 export * from "./mapPeopleResponse";
 export * from "./mapPlacesResponse";
+export * from "./mapView";
+export * from "./mapViews";
 export * from "./markLoopDoneParams";
 export * from "./markLoopDonePathParameters";
 export * from "./matchSummary";

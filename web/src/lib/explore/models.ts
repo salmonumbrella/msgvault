@@ -137,6 +137,7 @@ export interface ExploreURLState {
   schemaVersion: number;
   workspace: ExploreWorkspace;
   mapQuery: string;
+  mapView: number | null;
   mapPeople: number[];
   directoryQuery: string;
   directoryContactState: string;

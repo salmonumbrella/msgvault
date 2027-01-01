@@ -71,6 +71,7 @@ const TRANSIENT_HISTORY_FIELDS = [
 const RESTORATION_INVALIDATING_FIELDS = new Set<keyof ExploreURLState>([
   'workspace',
   'mapQuery',
+  'mapView',
   'mapPeople',
   'directoryQuery',
   'directoryContactState',
@@ -164,6 +165,7 @@ export const defaultExploreURLState: ExploreURLState = {
   schemaVersion: 2,
   workspace: 'everything',
   mapQuery: '',
+  mapView: null,
   mapPeople: [],
   directoryQuery: '',
   directoryContactState: '',
@@ -507,6 +509,7 @@ function normalize(value: unknown): ExploreURLState {
         : defaultExploreURLState.schemaVersion,
     workspace: normalizedWorkspace,
     mapQuery: typeof value.mapQuery === 'string' ? value.mapQuery : '',
+    mapView: directoryPersonID(value.mapView),
     mapPeople: Array.isArray(value.mapPeople)
       ? [...new Set(value.mapPeople.filter((id) => directoryPersonID(id) !== null))]
       : [],
@@ -586,6 +589,7 @@ function normalize(value: unknown): ExploreURLState {
 // workspace is shared; browser history still carries them for Back/Forward.
 const WORKSPACE_FIELDS: Partial<Record<keyof ExploreURLState, ReadonlyArray<ExploreWorkspace>>> = {
   mapQuery: ['map'],
+  mapView: ['map'],
   directoryQuery: ['relationships'],
   directoryContactState: ['relationships'],
   directoryCategory: ['relationships'],

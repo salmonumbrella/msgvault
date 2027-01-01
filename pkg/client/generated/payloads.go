@@ -168,6 +168,8 @@ type CompleteMailSignInBody = MailSignInCallbackRequest
 
 type ReconnectGmailSourceBody = GmailReconnectRequest
 
+type SaveMapViewsBody = MapViews
+
 type McpEventsSubscribeBody = MCPEventsSubscribeRequest
 
 type McpEventsUnsubscribeBody = MCPEventsUnsubscribeRequest

@@ -20,6 +20,18 @@ import { SEARCH_MODE_PREFERENCE_KEY, searchModePreference } from '../search/mode
 beforeEach(() => searchModePreference.reset());
 
 describe('Explore URL state', () => {
+  it('shares a positive view ID only in map links', () => {
+    const state = { ...defaultExploreURLState, workspace: 'map', mapView: 42 } satisfies ExploreURLState;
+    const link = serializeExploreURLState(state);
+    expect(JSON.parse(new URLSearchParams(link).get('explore')!)).toEqual({ schemaVersion: 2, mapView: 42 });
+    expect(parseExploreURLState(link).mapView).toBe(42);
+    expect(parseExploreURLState(serializeExploreURLState({ ...state, workspace: 'files' }, link)).mapView).toBeNull();
+    for (const mapView of [0, -1, 2.5, '42', Number.MAX_SAFE_INTEGER + 1]) {
+      const params = new URLSearchParams({ workspace: 'map', explore: JSON.stringify({ mapView }) });
+      expect(parseExploreURLState(params.toString()).mapView).toBeNull();
+    }
+  });
+
   it('shares chosen map people separately from the filter and drops both on other pages', () => {
     const state = parseExploreURLState('?workspace=map&mapPeople=3,0,-1,abc,2.5,1e3,3,9007199254740992,7');
     expect(state.workspace).toBe('map');

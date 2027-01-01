@@ -13,7 +13,43 @@ import (
 	"go.kenn.io/msgvault/internal/geocode"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/activityfixture"
+	"go.kenn.io/msgvault/pkg/client/generated"
 )
+
+func TestMapViewsRoutes(t *testing.T) {
+	t.Parallel()
+	srv, _ := newOrganizationTestServerWithStore(t)
+	const path = "/api/v1/map/views"
+	get := func() string {
+		t.Helper()
+		response := organizationRequest(t, srv, http.MethodGet, path, nil, "")
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		assert.Equal(t, "no-store", response.Header().Get("Cache-Control"))
+		return response.Body.String()
+	}
+	assert.JSONEq(t, `{"revision":0,"views":[]}`, get())
+	for _, tc := range []struct{ body, message string }{
+		{`{"revision":0}`, "Include the list of views."},
+		{`{"revision":0,"views":null}`, "Include the list of views."},
+		{`{"revision":0,"views":[{"name":" "}]}`, "Give the view a name."},
+	} {
+		response := organizationRequest(t, srv, http.MethodPut, path, []byte(tc.body), "")
+		require.Equal(t, http.StatusBadRequest, response.Code)
+		assert.Contains(t, response.Body.String(), "invalid_map_views")
+		assert.Contains(t, response.Body.String(), tc.message)
+	}
+	body := []byte(`{"revision":0,"views":[{"id":0,"name":" Fiji ","query":"","west":170,"east":190,"south":-20,"north":-14}]}`)
+	response := organizationRequest(t, srv, http.MethodPut, path, body, "")
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.JSONEq(t, `{"revision":1,"views":[{"id":1,"name":"Fiji","query":"","west":170,"east":190,"south":-20,"north":-14}]}`, response.Body.String())
+	assert.JSONEq(t, response.Body.String(), get())
+	var wire generated.SaveMapViewsResponse
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &wire))
+	require.NoError(t, wire.Validate(), "a saved view may have no filter")
+	conflict := organizationRequest(t, srv, http.MethodPut, path, body, "")
+	assert.Equal(t, http.StatusConflict, conflict.Code)
+	assert.Contains(t, conflict.Body.String(), "map_views_changed")
+}
 
 func TestMapRoutes(t *testing.T) {
 	t.Parallel()

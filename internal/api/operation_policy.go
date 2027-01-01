@@ -42,6 +42,8 @@ var operationPolicies = map[string]OperationPolicy{
 	"listCalendarEvents":         {AgentReadPermission: agentgrant.PermissionCalendarEventRead},
 	"listLoops":                  {},
 	"listMapPeople":              {},
+	"listMapViews":               {},
+	"saveMapViews":               {},
 	"searchMapPlaces":            {},
 	"markLoopDone":               {},
 	"mergeCLIAccounts":           {},

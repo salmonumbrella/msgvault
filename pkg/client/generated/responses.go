@@ -2119,6 +2119,22 @@ type SearchMapPlacesErrorResponseJSON = ErrorResponse
 
 type SearchMapPlacesErrorResponseJSONDefault = ErrorResponse
 
+type ListMapViewsResponse = MapViews
+
+type ListMapViewsErrorResponse = ErrorResponse
+
+type ListMapViewsErrorResponseJSON = ErrorResponse
+
+type SaveMapViewsResponse = MapViews
+
+type SaveMapViewsErrorResponse = ErrorResponse
+
+type SaveMapViewsErrorResponseJSON = ErrorResponse
+
+type SaveMapViewsErrorResponseJSON503 = ErrorResponse
+
+type SaveMapViewsErrorResponseJSONDefault = ErrorResponse
+
 type McpEventsSubscribeResponse = MCPEventsSubscribeResult
 
 type McpEventsSubscribeErrorResponse = ErrorResponse
@@ -6539,6 +6555,26 @@ type SearchMapPlacesResp struct {
 	JSON400      *SearchMapPlacesErrorResponse
 	JSON503      *SearchMapPlacesErrorResponseJSON
 	JSONDefault  *SearchMapPlacesErrorResponseJSONDefault
+}
+
+type ListMapViewsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ListMapViewsResponse
+	JSON503      *ListMapViewsErrorResponse
+	JSONDefault  *ListMapViewsErrorResponseJSON
+}
+
+type SaveMapViewsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *SaveMapViewsResponse
+	JSON400      *SaveMapViewsErrorResponse
+	JSON409      *SaveMapViewsErrorResponseJSON
+	JSON503      *SaveMapViewsErrorResponseJSON503
+	JSONDefault  *SaveMapViewsErrorResponseJSONDefault
 }
 
 type McpEventsSubscribeResp struct {
