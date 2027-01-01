@@ -277,7 +277,7 @@ it('saves two tags in one change and leaves an empty field focused', async () =>
 it('moves focus to the next tag, then the previous, then + tag after a removal', async () => {
   const profile = savedProfile();
   profile.categories.push(tag(4, 'one'), tag(5, 'two'), tag(6, 'three'));
-  // The group's chip follows the tags in the same row; removing a tag never lands on it.
+  // The group's chip follows the tags; removing a tag never lands on it.
   const { view } = setup(profile, undefined, [{ id: 3, name: 'Investors' }]);
   await screen.findByRole('button', { name: 'Remove from Investors' });
   for (const [removed, next] of [['two', 'Remove tag three'], ['three', 'Remove tag one'], ['one', '+ tag']] as const) {

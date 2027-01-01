@@ -54,8 +54,7 @@
   let tagsAccepted = false;
 
   const addLinkButton = () => factsRow?.querySelector<HTMLElement>('.add');
-  // + group is in the same row, so the tags' own controls are picked out.
-  const addTagButton = () => tagsRow?.querySelector<HTMLElement>(':scope > .add');
+  const addTagButton = () => tagsRow?.querySelector<HTMLElement>('.add');
 
   async function copyLink(text: string): Promise<void> {
     onAnnounce?.((await copyToClipboard(text)) ? 'Copied' : "Couldn't copy.");
@@ -138,23 +137,25 @@
     {/if}
   </span>
 </div>
-<div class="tags" bind:this={tagsRow}>
-  <ChipStack items={tags} maxVisible={8} size="sm" ariaLabel="Tags" key={tag => tag.envelope.id}>
-    {#snippet chip(tag, index)}
-      <Chip size="sm" tone="neutral" uppercase={false}>
-        {tag.original_value}
-        {#snippet trailing()}
-          <IconButton size="sm" ariaLabel={`Remove tag ${tag.original_value}`} ariaDisabled={!canWrite} onclick={() => void removeTag(tag.envelope.id, index)}><X size={12} aria-hidden="true" /></IconButton>
-        {/snippet}
-      </Chip>
-    {/snippet}
-  </ChipStack>
-  {#if addingTags}
-    <span class="field">{#key tagField}<InlineRename name="" ariaLabel="Add tags" disabled={!tagsSaving && !canWrite} onsave={addTags} onclose={closeTags} returnFocus={addTagButton} />{/key}</span>
-  {:else}
-    <button class="add kit-control-states" type="button" disabled={!canWrite} onclick={() => addingTags = true}>+ tag</button>
-  {/if}
-  {#if profile.person}<PersonGroups {client} person={profile.person} />{/if}
+<div class="chip-blocks">
+  <div class="tags" bind:this={tagsRow}>
+    <ChipStack items={tags} maxVisible={8} size="sm" ariaLabel="Tags" key={tag => tag.envelope.id}>
+      {#snippet chip(tag, index)}
+        <Chip size="sm" tone="neutral" uppercase={false}>
+          {tag.original_value}
+          {#snippet trailing()}
+            <IconButton size="sm" ariaLabel={`Remove tag ${tag.original_value}`} ariaDisabled={!canWrite} onclick={() => void removeTag(tag.envelope.id, index)}><X size={12} aria-hidden="true" /></IconButton>
+          {/snippet}
+        </Chip>
+      {/snippet}
+    </ChipStack>
+    {#if addingTags}
+      <span class="field">{#key tagField}<InlineRename name="" ariaLabel="Add tags" disabled={!tagsSaving && !canWrite} onsave={addTags} onclose={closeTags} returnFocus={addTagButton} />{/key}</span>
+    {:else}
+      <button class="add kit-control-states" type="button" disabled={!canWrite} onclick={() => addingTags = true}>+ tag</button>
+    {/if}
+  </div>
+  {#if profile.person}<div class="tags"><PersonGroups {client} person={profile.person} /></div>{/if}
 </div>
 
 <style>
@@ -178,8 +179,12 @@
   button:hover:not(:disabled), .tags :global(.add:hover:not([aria-disabled='true'])) { color: var(--text-primary); }
   .add:hover:not(:disabled), .tags :global(.add:hover:not([aria-disabled='true'])) { text-decoration: underline; }
   button:disabled, .tags :global(.add[aria-disabled='true']) { cursor: default; }
-  .tags { display: flex; max-width: 100%; flex-wrap: wrap; align-items: center; gap: var(--space-group); margin-top: var(--space-group); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
-  /* The tags, + tag, the groups and + group wrap as one run. */
+  /* The tags with + tag and the groups with + group are two blocks, side by side when both fit and else each on its own
+   * row. Each wraps its own chips. */
+  .chip-blocks { display: flex; max-width: 100%; flex-wrap: wrap; gap: var(--space-group) var(--space-6); margin-top: var(--space-group); }
+  .tags { display: flex; min-width: 0; max-width: 100%; flex-wrap: wrap; align-items: center; gap: var(--space-group); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
   .tags :global(.kit-chip-stack) { display: contents; }
   .field { display: flex; width: min(100%, 18rem); }
+  /* The tag block is as wide as what it holds, so a percentage width would shrink an empty block's field. */
+  .tags .field { width: 18rem; max-width: 100%; }
 </style>
