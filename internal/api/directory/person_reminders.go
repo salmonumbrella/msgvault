@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/msgvault/internal/activity"
@@ -25,6 +26,7 @@ type ReminderStore interface {
 
 type CreatePersonReminderRequest struct {
 	Text          string `json:"text,omitempty"`
+	Today         string `json:"today,omitempty"`
 	Title         string `json:"title,omitempty"`
 	DueDate       string `json:"due_date,omitempty"`
 	SourceEntryID *int64 `json:"source_entry_id,omitzero" nullable:"false"`
@@ -210,6 +212,7 @@ func (s *Handler) reminderInput(w http.ResponseWriter, r *http.Request, id int64
 	_, hasText := fields["text"]
 	if err != nil || invalidReminderQuery(r, "dry_run") ||
 		apiwire.IsJSONNull(fields["source_entry_id"]) || apiwire.IsJSONNull(fields["text"]) ||
+		fields["today"] != nil && !hasText ||
 		hasText && (fields["title"] != nil || fields["due_date"] != nil) {
 		invalidReminder(w)
 		return input, false
@@ -217,17 +220,27 @@ func (s *Handler) reminderInput(w http.ResponseWriter, r *http.Request, id int64
 	if !hasText {
 		return input, true
 	}
-	cfg, err := s.currentConfig()
-	if err != nil {
-		apiwire.WriteError(w, http.StatusServiceUnavailable, "config_invalid", "Could not load reminder settings")
-		return input, false
+	var today time.Time
+	if fields["today"] != nil {
+		today, err = time.Parse(time.DateOnly, body.Today)
+		if err != nil {
+			invalidReminder(w)
+			return input, false
+		}
+	} else {
+		cfg, err := s.currentConfig()
+		if err != nil {
+			apiwire.WriteError(w, http.StatusServiceUnavailable, "config_invalid", "Could not load reminder settings")
+			return input, false
+		}
+		zone, err := activity.LoadZone(cfg.Activity.Timezone)
+		if err != nil {
+			apiwire.WriteError(w, http.StatusServiceUnavailable, "config_invalid", "Invalid activity timezone")
+			return input, false
+		}
+		today = s.ClockNow().In(zone)
 	}
-	zone, err := activity.LoadZone(cfg.Activity.Timezone)
-	if err != nil {
-		apiwire.WriteError(w, http.StatusServiceUnavailable, "config_invalid", "Invalid activity timezone")
-		return input, false
-	}
-	match, found := notedates.Find(body.Text, s.ClockNow().In(zone))
+	match, found := notedates.Find(body.Text, today)
 	if !found {
 		apiwire.WriteError(w, http.StatusUnprocessableEntity, "reminder_date_missing", `No clear date. Write one such as "next Tuesday" or "Dec 5".`)
 		return input, false

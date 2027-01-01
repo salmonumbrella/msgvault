@@ -7,4 +7,5 @@ export interface CreatePersonReminderRequest {
   source_entry_id?: number;
   text?: string;
   title?: string;
+  today?: string;
 }

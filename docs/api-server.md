@@ -1224,6 +1224,7 @@ These owner-only operations manage [dated notes](usage/people.md#keep-dated-note
 
 These owner-only operations use calendar dates (`YYYY-MM-DD`). Relative
 dates follow the daemon's `[activity]` timezone, which defaults to UTC.
+With `text`, pass `today` (`YYYY-MM-DD`) to set the reference date instead.
 
 - `POST /api/v1/people/{id}/reminders` accepts either
   `{"text":"Send the deck next Tuesday"}` or

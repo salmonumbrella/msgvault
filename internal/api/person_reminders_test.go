@@ -94,3 +94,35 @@ func TestPersonReminderRoutes(t *testing.T) {
 	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &r))
 	assert.Equal(t, "2026-10-15", r.DueDate)
 }
+
+func TestPersonReminderToday(t *testing.T) {
+	f := newActivityRouteFixture(t)
+	f.server.cfg.HomeDir = t.TempDir()
+	f.server.cfg.Activity.Timezone = "UTC"
+	f.server.clock = func() time.Time { return time.Date(2026, 10, 13, 1, 0, 0, 0, time.UTC) }
+	path := fmt.Sprintf("/api/v1/people/%d/reminders", f.personID)
+	const local = `{"text":"Call Tuesday","today":"2026-10-12"}`
+	for _, tc := range []struct {
+		query, body, due string
+		status           int
+	}{
+		{"?dry_run=true", `{"text":"Call Tuesday"}`, "2026-10-20", http.StatusOK},
+		{"?dry_run=true", local, "2026-10-13", http.StatusOK},
+		{"", local, "2026-10-13", http.StatusCreated},
+	} {
+		resp := activityRequest(t, f.server, http.MethodPost, path+tc.query, []byte(tc.body), true)
+		require.Equal(t, tc.status, resp.Code, resp.Body.String())
+		var reminder store.PersonReminder
+		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &reminder))
+		assert.Equal(t, tc.due, reminder.DueDate)
+	}
+	for _, body := range []string{
+		`{"text":"Call Tuesday","today":"2026-02-30"}`,
+		`{"text":"Call Tuesday","today":null}`,
+		`{"title":"Call","due_date":"2026-10-13","today":"2026-10-12"}`,
+	} {
+		resp := activityRequest(t, f.server, http.MethodPost, path, []byte(body), true)
+		assert.Equal(t, http.StatusBadRequest, resp.Code, body)
+		assert.Contains(t, resp.Body.String(), "invalid_reminder")
+	}
+}

@@ -21,6 +21,7 @@ type dailyNoteListGate struct {
 	mu          sync.Mutex
 	queryCount  int
 	firstClosed chan struct{}
+	atSecond    chan struct{}
 	allowSecond chan struct{}
 	closeFirst  sync.Once
 	release     sync.Once
@@ -29,6 +30,7 @@ type dailyNoteListGate struct {
 func newDailyNoteListGate() *dailyNoteListGate {
 	return &dailyNoteListGate{
 		firstClosed: make(chan struct{}),
+		atSecond:    make(chan struct{}),
 		allowSecond: make(chan struct{}),
 	}
 }
@@ -83,6 +85,7 @@ func (c *dailyNoteGateConn) QueryContext(
 	}
 	queryNumber := gate.nextQuery()
 	if queryNumber == 2 {
+		close(gate.atSecond)
 		select {
 		case <-gate.allowSecond:
 		case <-ctx.Done():
@@ -248,4 +251,42 @@ func TestDailyNotePersonListingUsesOneSnapshot(t *testing.T) {
 	}
 	assert.Equal(1, gate.count(),
 		"listing issued %d database statements", gate.count())
+}
+
+func TestDailyNoteEditLocksPeopleBeforeTargets(t *testing.T) {
+	if !IsPostgresURL(os.Getenv("MSGVAULT_TEST_DB")) {
+		t.Skip("PostgreSQL DB-boundary interleaving test")
+	}
+	gate := newDailyNoteListGate()
+	st := newGatedPostgresStore(t, gate)
+	a := inferencePerson(t, st, "survivor@example.com")
+	b := inferencePerson(t, st, "absorbed@example.com")
+	entry, err := st.CreateDailyNoteEntry(DailyNoteEntryInput{
+		LocalDate: "2026-10-13", Body: "original", PersonIDs: []int64{b.ID},
+	})
+	require.NoError(t, err)
+
+	// Pause the edit at its person lookup. A merge must still be free to
+	// move the target while holding the person locks.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := st.UpdateDailyNoteEntryContext(context.WithValue(ctx, dailyNoteListGateKey{}, gate),
+			entry.ID, DailyNoteEntryUpdate{Body: new("edited")})
+		done <- err
+	}()
+	select {
+	case <-gate.atSecond:
+	case <-ctx.Done():
+		require.NoError(t, ctx.Err())
+	}
+	_, err = st.MergePersonsContext(ctx, PersonMergeRequest{
+		SurvivorID: a.ID, AbsorbedID: b.ID, ExpectedSurvivorRevision: a.Revision,
+		ExpectedAbsorbedRevision: b.Revision, IdempotencyKey: "merge-during-edit", Actor: "owner",
+	})
+	gate.releaseSecond()
+	editErr := <-done
+	require.NoError(t, err)
+	assert.ErrorIs(t, editErr, ErrPersonNotFound)
 }

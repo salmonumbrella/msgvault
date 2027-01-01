@@ -621,9 +621,8 @@ func listDailyNotePageTx(
 		order = "local_date DESC, ordinal DESC, id DESC"
 	}
 	if personID != nil {
-		filter += ` AND EXISTS (
-			SELECT 1 FROM daily_note_entry_persons filter_target
-			WHERE filter_target.entry_id = e.id AND filter_target.person_id = ?
+		filter += ` AND e.id IN (
+			SELECT entry_id FROM daily_note_entry_persons WHERE person_id = ?
 		)`
 		args = append(args, *personID)
 	}

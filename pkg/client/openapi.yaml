@@ -4057,6 +4057,8 @@ components:
           type: string
         title:
           type: string
+        today:
+          type: string
       type: object
     CreatePersonRequest:
       additionalProperties: false

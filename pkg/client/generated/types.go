@@ -3792,6 +3792,7 @@ type CreatePersonReminderRequest struct {
 	SourceEntryID *int64  `json:"source_entry_id,omitempty"`
 	Text          *string `json:"text,omitzero"`
 	Title         *string `json:"title,omitzero"`
+	Today         *string `json:"today,omitzero"`
 }
 
 type CreatePersonRequest struct {
@@ -20134,7 +20135,7 @@ func (u UnresolvedSummary) Validate() error {
 type UpdateDailyNoteEntryRequest struct {
 	Body      *string                          `json:"body,omitzero"`
 	Kind      *UpdateDailyNoteEntryRequestKind `json:"kind,omitempty"`
-	PersonIds []int64                          `json:"person_ids,omitempty"`
+	PersonIds []int64                          `json:"person_ids,omitzero"`
 }
 
 func (u UpdateDailyNoteEntryRequest) Validate() error {

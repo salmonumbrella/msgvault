@@ -559,7 +559,7 @@ func (s *Handler) handleUpdateDayEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, value := range fields {
-		if value.Kind() == 'n' {
+		if apiwire.IsJSONNull(value) {
 			s.writeActivityError(w, store.ErrInvalidActivityRequest)
 			return
 		}

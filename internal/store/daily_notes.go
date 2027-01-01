@@ -170,6 +170,10 @@ func (s *Store) insertDailyNoteTargetsTx(ctx context.Context, tx *loggedTx, id i
 		}
 	}
 
+	// Match the merge lock order: people before target rows.
+	if _, err := tx.ExecContext(ctx, "DELETE FROM daily_note_entry_persons WHERE entry_id = ?", id); err != nil {
+		return err
+	}
 	for _, personID := range targets {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO daily_note_entry_persons (entry_id, person_id) VALUES (?, ?)
@@ -195,7 +199,7 @@ func (s *Store) UpdateDailyNoteEntryContext(
 	var entry *DailyNoteEntry
 	err := s.withTxContext(ctx, func(tx *loggedTx) error {
 		// Lock the entry before reading the body and targets that this edit replaces.
-		if _, err := tx.ExecContext(ctx, "UPDATE daily_note_entries SET updated_at = ? WHERE id = ?", time.Now().UTC(), id); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE daily_note_entries SET updated_at = "+s.dialect.Now()+" WHERE id = ?", id); err != nil {
 			return err
 		}
 		old, err := loadDailyNoteEntryTx(ctx, tx, id)
@@ -227,9 +231,6 @@ func (s *Store) UpdateDailyNoteEntryContext(
 			_, stillTarget := slices.BinarySearch(old.PersonIDs, person)
 			return wasMentioned && !stillTarget
 		})
-		if _, err := tx.ExecContext(ctx, "DELETE FROM daily_note_entry_persons WHERE entry_id = ?", id); err != nil {
-			return err
-		}
 		if err := s.insertDailyNoteTargetsTx(ctx, tx, id, slices.Concat(targets, mentions)); err != nil {
 			return err
 		}
