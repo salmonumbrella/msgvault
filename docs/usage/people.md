@@ -702,9 +702,39 @@ Separate the town with commas, as in `Austin, TX` or
 other name, so write `Newcastle, England` to get Newcastle upon Tyne. Check the
 place on the person's card to spot a wrong guess.
 
-The page doesn't list people it couldn't place; the
-[map API](../api-server.md#get-apiv1mappeople) does, under `unplaced`. The usual
-causes are:
+### Move a pin
+
+If a pin is in the wrong place, point at it, or reach it with `Tab` and press
+`Enter`, then choose **Adjust pin**. Move the pin in any of these ways:
+
+- Drag it, or click the map where it belongs.
+- Select the pin and use the arrow keys. Hold `Shift` for bigger steps.
+- Type a town in **Find a place** and choose **Find**. The pin goes to the first
+  town that matches in the built-in list, which holds towns, not streets.
+
+**Save** keeps the point with the person's address, the one the map uses. The
+address itself doesn't change, and the old version stays in the profile's history
+as replaced. To go back to the town in the address, open **Adjust pin** again and
+choose **Use address again**. If the person changed elsewhere while the dialog was
+open, nothing is saved: close it and try again.
+
+If the person is published to a CardDAV address book, the next publication sends
+the same address with the new point (`GEO`), or without one after **Use address
+again**. A vCard 3 address book gets no point.
+
+A browser that can't draw the map doesn't offer **Adjust pin**. **Set location**,
+below, still works there with **Find a place**.
+
+### People who aren't on the map
+
+When some people have an address the map can't place, the page says how many are
+**not on the map**. Choose that to see each one's name, address and reason. **Set
+location** opens the same dialog as **Adjust pin**, with the town from their
+address filled in under **Find a place**. People without an address aren't listed.
+The [map API](../api-server.md#get-apiv1mappeople) lists the same people under
+`unplaced`.
+
+You can also fix the address itself. The usual causes are:
 
 - **No region or country** (`12 Example Road, Lisbon`): add one, as in
   `12 Example Road, Lisbon, Portugal`.

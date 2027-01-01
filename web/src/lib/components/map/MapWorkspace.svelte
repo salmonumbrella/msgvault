@@ -5,14 +5,17 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { listMapPeople } from '../../api/generated/api/api';
   import type { APIClient } from '../../api/client';
-  import type { PlacedPerson } from '../../api/generated/models';
+  import type { PlacedPerson, UnplacedPerson } from '../../api/generated/models';
   import { loadFailureFrom, type LoadFailure } from '../../explore/loader.svelte';
   import { inView, listOrder, placeName, urgentFact, type Bounds, type Camera } from '../../map/view';
   import worldURL from '../../map/world.json?url';
   import { reportError } from '../../telemetry/actions';
   import { RowGeometry } from '../../theme/preferences.svelte';
   import IdentityAvatar from '../common/IdentityAvatar.svelte';
+  import AdjustPinDialog from './AdjustPinDialog.svelte';
   import type MapCanvas from './MapCanvas.svelte';
+  import NotOnMapDialog from './NotOnMapDialog.svelte';
+  import type PinMap from './PinMap.svelte';
 
   interface Props {
     client: APIClient;
@@ -31,7 +34,12 @@
   ));
   const rowHeight = new RowGeometry('--person-list-item-h');
 
-  let loaded = $state.raw<{ people: PlacedPerson[]; world: FeatureCollection; Canvas: typeof MapCanvas }>();
+  let loaded = $state.raw<{
+    people: PlacedPerson[]; unplaced: UnplacedPerson[]; world: FeatureCollection; Canvas: typeof MapCanvas; PinMap: typeof PinMap;
+  }>();
+  let listingMissing = $state(false);
+  let adjusting = $state.raw<PlacedPerson | UnplacedPerson | null>(null);
+  let missingCount = $state<HTMLElement>();
   let failure = $state.raw<LoadFailure | null>(null);
   let canvas = $state<MapCanvas>();
   let drawable = $state(true);
@@ -53,6 +61,14 @@
   const shown = $derived.by(() => {
     const matches = matchesWords(query);
     return limited.filter((person) => matches([person.display_name, ...person.organizations, placeName(person), person.address]));
+  });
+  // The people with an address the map couldn't place, after the same link and filter.
+  const missing = $derived.by(() => {
+    const ids = new Set(chosen);
+    const matches = matchesWords(query);
+    return (loaded?.unplaced ?? [])
+      .filter((person) => (!chosen.length || ids.has(person.id)) && matches([person.display_name, person.address]))
+      .sort((a, b) => a.display_name.localeCompare(b.display_name) || a.id - b.id);
   });
   const inside = $derived(bounds ? shown.filter((person) => inView(person, bounds!)) : []);
   // Without a map there is no view, so the list holds everyone shown.
@@ -85,9 +101,10 @@
     const current = request = new AbortController();
     failure = null;
     try {
-      const [result, module, world] = await Promise.all([
+      const [result, module, pinModule, world] = await Promise.all([
         listMapPeople({ ...client, signal: current.signal }),
         import('./MapCanvas.svelte'),
+        import('./PinMap.svelte'),
         fetchWorld(current.signal),
       ]);
       if (current.signal.aborted) return;
@@ -95,11 +112,14 @@
         failure = { code: result.response.status, message: result.error?.message, unreachable: false };
         return;
       }
-      const people = result.data.people.map((person) => ({
+      const named = <T extends PlacedPerson | UnplacedPerson>(person: T): T => ({
         ...person,
         display_name: person.display_name || `Person ${person.id}`,
-      }));
-      loaded = { people, world, Canvas: module.default };
+      });
+      loaded = {
+        people: result.data.people.map(named), unplaced: result.data.unplaced.map(named),
+        world, Canvas: module.default, PinMap: pinModule.default,
+      };
     } catch (cause) {
       if (!current.signal.aborted) failure = loadFailureFrom(cause);
     }
@@ -140,7 +160,20 @@
   /** Takes focus from a control that is about to go, so it doesn't fall to the page body. */
   function keepFocus(): void {
     // Without a map the header has no buttons, and the list is there instead.
-    (headerActions?.querySelector('button') ?? list?.querySelector<HTMLElement>('.kit-virtual-list'))?.focus();
+    (headerActions?.querySelector('button') ?? list?.querySelector<HTMLElement>('.kit-virtual-list')
+      ?? missingCount?.querySelector('button'))?.focus();
+  }
+
+  /** Shows where a saved location put someone. */
+  async function saved(id: number): Promise<void> {
+    adjusting = null;
+    listingMissing = false;
+    await load();
+    await tick();
+    const onMap = shown.some((person) => person.id === id);
+    if (onMap) canvas?.show(id);
+    // Someone now hidden can still have focus on their old pin, which is about to go.
+    if (!onMap || document.activeElement === document.body) keepFocus();
   }
 
   function closeList(returnFocus: boolean): void {
@@ -201,6 +234,9 @@
     <div class="map-page__status">
       <p role="status">{status}</p>
       {#if nobodyInView}<Button size="sm" surface="soft" label="Fit all" onclick={() => { keepFocus(); fitAll(); }} />{/if}
+      {#if missing.length && !failure}
+        <span class="map-page__missing" bind:this={missingCount}><Button size="sm" surface="soft" label={`${missing.length.toLocaleString()} not on the map`} onclick={() => (listingMissing = true)} /></span>
+      {/if}
       {#if chosen.length}
         {@const label = `${chosen.length} chosen ${chosen.length === 1 ? 'person' : 'people'}`}
         <Chip size="sm" tone="neutral" uppercase={false}>
@@ -224,7 +260,7 @@
         {@const Canvas = loaded.Canvas}
         <Canvas bind:this={canvas} world={loaded.world} people={shown} framed={limited}
           camera={chosen.length ? null : savedView.value} {ringID} onMove={moved} {onOpenPerson}
-          onUnsupported={() => (drawable = false)} onFailed={fail} />
+          onUnsupported={() => (drawable = false)} onFailed={fail} onAdjustPin={(person) => (adjusting = person)} />
       {/if}
       {#if listShown}
         {@const title = drawable ? 'People in view' : 'People'}
@@ -238,6 +274,14 @@
       {/if}
     {/if}
   </div>
+
+  {#if listingMissing}
+    <NotOnMapDialog people={missing} onSetLocation={(person) => (adjusting = person)} onClose={() => (listingMissing = false)} />
+  {/if}
+  {#if adjusting && loaded}
+    <AdjustPinDialog {client} person={adjusting} world={loaded.world} PinMap={loaded.PinMap} onClose={() => (adjusting = null)}
+      onSaved={(id) => void saved(id)} onConflict={() => void load()} />
+  {/if}
 </main>
 
 <style>
@@ -272,6 +316,10 @@
     gap: var(--control-gap);
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
+  }
+
+  .map-page__missing {
+    display: flex;
   }
 
   .map-page__status p {

@@ -633,6 +633,11 @@ pin for a short card, choose a group to zoom in, or list the **People in view**.
 See [where saved people live](usage/people.md#see-where-saved-people-live) for
 how to use the page and how a person gets a pin.
 
+To [move a pin](usage/people.md#move-a-pin), choose **Adjust pin** on a person's
+card. To give a location to someone who
+[isn't on the map](usage/people.md#people-who-arent-on-the-map), choose the
+**not on the map** count above it.
+
 A link can limit the map to certain people: add their saved person IDs, as in
 `?workspace=map&mapPeople=1,2,3`. To show everyone again, select the **×** beside
 "3 chosen people".
