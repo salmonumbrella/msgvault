@@ -68,7 +68,7 @@ export function profileLink(point: PersonContactPoint, services: CommunicationSe
   const template = services.find(service => service.slug === point.service_slug && service.is_active)?.profile_url_template;
   const username = point.original_value.trim().replace(/^@/, '');
   // A dot segment would climb out of the template's path.
-  if (!template?.includes('{username}') || !username || username === '.' || username === '..') return null;
+  if (!template?.includes('{username}') || !username || username.includes(':') || username === '.' || username === '..') return null;
   return webLink(template.replace('{username}', () => encodeURIComponent(username)));
 }
 
@@ -136,11 +136,14 @@ export async function photoPatch(file: File, profile: StructuredPersonProfile | 
   if (!ARCHIVED_IMAGE_TYPES.has(file.type)) throw new Error(unusablePhoto);
   const { type, data } = await fitPhoto(file);
   // The server returns current media in preference order, then ordinal.
-  const shown = profile?.media.find(item => item.media_kind === 'photo' && item.has_data);
+  const photos = profile?.media.filter(item => item.media_kind === 'photo' && item.has_data) ?? [];
+  const shown = photos[0];
   const envelope = { source: 'user', pref: 1, ...(shown && { ordinal: shown.envelope.ordinal }) };
   return { media: {
     add: [{ media_kind: 'photo', media_type: type, data, envelope }],
-    supersede: shown ? [shown.envelope.id] : [],
+    supersede: photos
+      .filter(item => item.envelope.pref === shown.envelope.pref && item.envelope.ordinal === shown.envelope.ordinal)
+      .map(item => item.envelope.id),
   } };
 }
 

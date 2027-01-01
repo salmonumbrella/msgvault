@@ -84,7 +84,7 @@ it('builds a username\'s link from its service template with the name encoded', 
   expect(profileLink(saved('avery/../x?y=1#z', 'telegram'), services)!.href).toBe('https://t.me/avery%2F..%2Fx%3Fy%3D1%23z');
   expect(profileLink(saved('$&', 'telegram'), services)!.href).toBe('https://t.me/%24%26');
   for (const plain of [saved('avery'), saved('avery', 'unknown'), saved('avery', 'matrix'), saved('avery', 'old'), saved('avery', 'script'),
-    saved('..', 'telegram'), saved('@', 'telegram')]) {
+    saved('..', 'telegram'), saved('@', 'telegram'), saved('ftp://example.com/avery', 'telegram'), saved('mailto:avery@example.com', 'telegram')]) {
     expect(profileLink(plain, services)).toBeNull();
   }
   expect(profileLink(saved('avery', 'telegram', 'username'), services)?.href).toBe('https://t.me/avery');
@@ -102,7 +102,7 @@ it('matches the server’s single-code-point lowercase for tag repeats', () => {
   expect(newTags('ΟΣ, İ, i, fresh', saved)).toEqual(['İ', 'fresh']);
 });
 
-it('replaces only the shown photo at its ordinal', async () => {
+it('replaces the shown photo and any ties at its preference and ordinal', async () => {
   fakeImageCodec(3, 2);
   const profile = emptyProfile(person(7));
   profile.media.push(photo(1, 1), photo(2, 1), photo(3, 2), { ...photo(4, 1), has_data: false }, { ...photo(5, 1), media_kind: 'logo' });
@@ -111,6 +111,10 @@ it('replaces only the shown photo at its ordinal', async () => {
     add: [{ media_kind: 'photo', media_type: 'image/png', data: btoa('3x2'), envelope: { source: 'user', pref: 1, ordinal: 3 } }],
     supersede: [1],
   } });
+  const tied = photo(6);
+  tied.envelope.ordinal = 3;
+  profile.media.splice(1, 0, tied);
+  expect((await photoPatch(file, profile)).media?.supersede).toEqual([1, 6]);
   profile.media = [photo(3, 2), photo(6, 3)];
   expect((await photoPatch(file, profile)).media?.supersede).toEqual([3]);
 });

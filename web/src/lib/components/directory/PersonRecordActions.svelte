@@ -91,8 +91,8 @@
   </MenuTrigger>
   <MenuContent ariaLabel="More actions">
     <MenuItem disabled={!controller.canWritePerson} textValue="Rename…" onselect={beginRename}>Rename…</MenuItem>
-    <MenuItem textValue="Copy basic details" onselect={() => void copyDetails('basic')}>Copy basic details</MenuItem>
-    <MenuItem textValue="Copy full details" onselect={() => void copyDetails('full')}>Copy full details</MenuItem>
+    <MenuItem disabled={!controller.structuredProfile} textValue="Copy basic details" onselect={() => void copyDetails('basic')}>Copy basic details</MenuItem>
+    <MenuItem disabled={!controller.structuredProfile} textValue="Copy full details" onselect={() => void copyDetails('full')}>Copy full details</MenuItem>
     <PersonTrackingControl controller={tracking} {onAnnounce} onSetUp={onSetUpTracking} />
     <MenuItem textValue="Publish to address book…" onselect={async () => { await tick(); publishing = true; }}>Publish to address book…</MenuItem>
     <MenuItem textValue="History" onselect={() => void openHistory()}>History</MenuItem>
