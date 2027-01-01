@@ -24,7 +24,7 @@ function tag(id: number, value: string) {
 }
 
 /** A daemon that applies the header's patches, or answers each write with `failure`. */
-function setup(profile: Profile, failure?: { status: number; error: string }) {
+function setup(profile: Profile, failure?: { status: number; error: string }, groups: { id: number; name: string }[] = []) {
   const writes: Request[] = [], reads: string[] = [];
   let revision = 1, nextID = 100;
   const etag = () => ({ headers: { ETag: `"person-7-r${revision}"` } });
@@ -56,6 +56,7 @@ function setup(profile: Profile, failure?: { status: number; error: string }) {
       return Response.json(profile.person, etag());
     }
     reads.push(path);
+    if (path === '/api/v1/person-groups' || path === '/api/v1/people/7/groups') return Response.json({ groups });
     if (path === '/api/v1/communication-services') return Response.json({ services: [{ slug: 'telegram', is_active: true, profile_url_template: 'https://t.me/{username}' }] });
     if (path === '/api/v1/people/7') return Response.json(profile.person, etag());
     if (path === '/api/v1/people/7/profile') return Response.json(profile, etag());
@@ -276,7 +277,9 @@ it('saves two tags in one change and leaves an empty field focused', async () =>
 it('moves focus to the next tag, then the previous, then + tag after a removal', async () => {
   const profile = savedProfile();
   profile.categories.push(tag(4, 'one'), tag(5, 'two'), tag(6, 'three'));
-  const { view } = setup(profile);
+  // The group's chip follows the tags in the same row; removing a tag never lands on it.
+  const { view } = setup(profile, undefined, [{ id: 3, name: 'Investors' }]);
+  await screen.findByRole('button', { name: 'Remove from Investors' });
   for (const [removed, next] of [['two', 'Remove tag three'], ['three', 'Remove tag one'], ['one', '+ tag']] as const) {
     const button = screen.getByRole('button', { name: `Remove tag ${removed}` });
     button.focus();

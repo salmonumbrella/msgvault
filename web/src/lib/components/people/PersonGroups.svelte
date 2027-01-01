@@ -52,14 +52,19 @@
   $effect(() => { void person; untrack(() => void load()); });
   onDestroy(() => reading?.abort());
 
-  /** Sends a change, with the controls held until the groups are read again, or says why it was refused. */
+  /** Sends a change, or says why it was refused. True when it read the groups again, with the controls held until then. */
   async function change(fallback: string, send: () => Promise<{ error?: { error?: string }; response: Response }>): Promise<boolean> {
     writing = true;
     refused = '';
     try {
       const result = await send();
-      if (result.response.ok) { await load(); return true; }
-      refused = refusals[result.error?.error ?? ''] ?? fallback;
+      if (!result.response.ok) {
+        refused = refusals[result.error?.error ?? ''] ?? fallback;
+        // The group was deleted elsewhere: reading again drops its chip and its option.
+        if (result.error?.error !== 'person_group_not_found') return false;
+      }
+      await load();
+      return true;
     } catch {
       refused = fallback;
     } finally { writing = false; }
@@ -69,7 +74,7 @@
   /** `value` is an option's name, or the name typed for a new group. */
   async function add(value: string): Promise<void> {
     const join = (groupId: number) => addPersonGroupMembers({ groupId }, { person_ids: [person.id] }, client);
-    await change('Could not add to the group.', async () => {
+    await change("Couldn't add to the group.", async () => {
       if (value.startsWith('\n')) return join(Number(value.slice(1)));
       const created = await createPersonGroup({ name: value }, client);
       if (created.data) return join(created.data.id);
@@ -81,7 +86,7 @@
   }
 
   async function remove(group: PersonGroup, index: number): Promise<void> {
-    if (!await change('Could not remove from the group.', () => removePersonGroupMembers({ groupId: group.id }, { person_ids: [person.id] }, client))) return;
+    if (!await change("Couldn't remove from the group.", () => removePersonGroupMembers({ groupId: group.id }, { person_ids: [person.id] }, client))) return;
     await focusAfterRemove(root, '.kit-chip__trailing button', index, addButton);
   }
 </script>
@@ -112,4 +117,6 @@
   .groups { display: contents; }
   .notice { flex-basis: 100%; }
   .groups :global(.kit-typeahead__option-label) { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+  /* A name that wraps gets the space above and below that a one-line option has. */
+  .groups :global(.kit-typeahead__option) { padding-block: calc((var(--list-item-h) - var(--type-body-line)) / 2); }
 </style>

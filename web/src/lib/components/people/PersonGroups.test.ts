@@ -32,7 +32,7 @@ function setup(names: [number, string][], joined: number[], options: { refuse?: 
     return Response.json({});
   });
   render(PersonGroups, { client, person: person(7) });
-  return { groups, writes };
+  return { groups, members, writes };
 }
 
 const addButton = () => screen.getByRole('button', { name: '+ group' });
@@ -106,10 +106,26 @@ it('says that the groups did not load and reads them again on Retry', async () =
 });
 
 it('says why a change was refused and leaves the chips', async () => {
-  setup([[3, 'Investors']], [3], { refuse: 'person_group_not_found' });
-  await fireEvent.click(await screen.findByRole('button', { name: 'Remove from Investors' }));
-  await screen.findByText('This group no longer exists');
+  const { groups } = setup([[3, 'Investors']], [3], { refuse: 'internal_error' });
+  const remove = await screen.findByRole('button', { name: 'Remove from Investors' });
+  groups.length = 0;
+  await fireEvent.click(remove);
+  await screen.findByText("Couldn't remove from the group.");
   expect(chip('Investors')).not.toBeNull();
+});
+
+it('drops a group that was deleted elsewhere, and keeps saying why the change was refused', async () => {
+  const { groups, members } = setup([[3, 'Investors'], [5, 'Family']], [3], { refuse: 'person_group_not_found' });
+  const remove = await screen.findByRole('button', { name: 'Remove from Investors' });
+  groups.splice(0, 1);
+  members.delete(3);
+  remove.focus();
+  await fireEvent.click(remove);
+  await waitFor(() => expect(chip('Investors')).toBeNull());
+  expect(screen.getByText('This group no longer exists')).toBeDefined();
+  await waitFor(() => expect(document.activeElement).toBe(addButton()));
+  await openPicker();
+  expect(offered()).toEqual(['Family']);
 });
 
 it('sends a change once for a double click', async () => {

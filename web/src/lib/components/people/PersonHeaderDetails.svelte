@@ -54,7 +54,8 @@
   let tagsAccepted = false;
 
   const addLinkButton = () => factsRow?.querySelector<HTMLElement>('.add');
-  const addTagButton = () => tagsRow?.querySelector<HTMLElement>('.add');
+  // + group is in the same row, so the tags' own controls are picked out.
+  const addTagButton = () => tagsRow?.querySelector<HTMLElement>(':scope > .add');
 
   async function copyLink(text: string): Promise<void> {
     onAnnounce?.((await copyToClipboard(text)) ? 'Copied' : "Couldn't copy.");
@@ -95,7 +96,7 @@
 
   async function removeTag(id: number, index: number): Promise<void> {
     if (!await save(() => profile.patchProfile({ categories: { supersede: [id] } }))) return;
-    await focusAfterRemove(tagsRow, '.kit-chip__trailing button', index, addTagButton);
+    await focusAfterRemove(tagsRow, '[aria-label="Tags"] .kit-chip__trailing button', index, addTagButton);
   }
 </script>
 
@@ -153,8 +154,8 @@
   {:else}
     <button class="add kit-control-states" type="button" disabled={!canWrite} onclick={() => addingTags = true}>+ tag</button>
   {/if}
+  {#if profile.person}<PersonGroups {client} person={profile.person} />{/if}
 </div>
-{#if profile.person}<div class="tags"><PersonGroups {client} person={profile.person} /></div>{/if}
 
 <style>
   /* Place · time · links · + link, on the 18 Meta line, wrapping. Each item's dot sits in the 16 gap before it, so the
@@ -178,7 +179,7 @@
   .add:hover:not(:disabled), .tags :global(.add:hover:not([aria-disabled='true'])) { text-decoration: underline; }
   button:disabled, .tags :global(.add[aria-disabled='true']) { cursor: default; }
   .tags { display: flex; max-width: 100%; flex-wrap: wrap; align-items: center; gap: var(--space-group); margin-top: var(--space-group); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
-  /* The chips and + tag wrap as one run. */
+  /* The tags, + tag, the groups and + group wrap as one run. */
   .tags :global(.kit-chip-stack) { display: contents; }
   .field { display: flex; width: min(100%, 18rem); }
 </style>

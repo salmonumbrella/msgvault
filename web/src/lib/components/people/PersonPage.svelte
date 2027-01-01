@@ -110,6 +110,7 @@
   }
   const routes = $derived(contactRoutes(savedProfile?.structuredProfile?.contact_points, person?.identifiers));
   const name = $derived(domain ?? savedProfile?.person?.display_name ?? person?.display_label ?? 'Person');
+  let page = $state<HTMLElement>();
   let headerConflict = $state.raw<DirectoryProfileConflict>();
   let saving = $state(false);
   let mergeOpen = $state(false);
@@ -154,7 +155,7 @@
     onOpenItem={onOpenFileItem} onOpenConversation={onOpenFileConversation} /></div>
 {/snippet}
 
-<section class="person-page" role="group" aria-label="Person page" {@attach overlayScrollbars()}>
+<section bind:this={page} class="person-page" role="group" aria-label="Person page" {@attach overlayScrollbars()}>
   {#if durablePersonID !== null || (detail && !controller.detailMissing)}
     <PersonHeader {client} {name} {email} domain={Boolean(domain)} profile={profileID === null ? null : savedProfile} {role} {archived} bind:reported={headerConflict} {onBack} {onAnnounce} onOpenDetails={() => details = true}>
       {#snippet actions()}
@@ -165,7 +166,9 @@
       {/snippet}
     </PersonHeader>
     {#if archiveFailure && archiveFailure.owner === savedProfile}
-      <div class="archive-notice"><InlineNotice message={archiveFailure.message} actionLabel={archiveFailure.retry ? 'Retry' : undefined} onaction={archiveFailure.retry} /></div>
+      {@const retry = archiveFailure.retry}
+      <!-- Retry removes its own notice, so focus moves to More actions, where Archive appears. -->
+      <div class="archive-notice"><InlineNotice message={archiveFailure.message} actionLabel={retry ? 'Retry' : undefined} onaction={retry && (() => { page?.querySelector<HTMLElement>('[aria-label="More actions"]')?.focus(); retry(); })} /></div>
     {/if}
     {#if touch.current && (profileID === null || savedProfile?.structuredProfile)}<PersonQuickActions {name} {routes} />{/if}
   {/if}

@@ -156,6 +156,7 @@ it('says that the archive state did not load and reads it again on Retry', async
   await fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
   await fireEvent.click(within(notice).getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(badge()).not.toBeNull());
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More actions' }));
 });
 
 it('offers no groups or archive for somebody not saved', async () => {
