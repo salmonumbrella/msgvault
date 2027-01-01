@@ -21,7 +21,7 @@
 </script>
 
 <div class="keyboard-help">
-  <Modal title="Keyboard shortcuts" ariaLabel="Keyboard shortcuts" width="var(--keyboard-help-width)" maxWidth="calc(100vw - 32px)" maxHeight="76svh" closable {onclose}>
+  <Modal title="Keyboard shortcuts" ariaLabel="Keyboard shortcuts" width="var(--keyboard-help-width)" maxWidth="calc(100vw - 2 * max(16px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)))" maxHeight="76svh" closable {onclose}>
     <div class="keyboard-help-search">
       <SearchInput
         value={query}
@@ -80,7 +80,7 @@
   }
 
   .keyboard-help :global(.kit-modal-overlay) {
-    align-items: flex-start;
+    justify-content: flex-start;
     padding-top: 12svh;
   }
 

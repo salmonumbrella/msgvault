@@ -7,7 +7,7 @@
 
 body {
   min-width: 320px;
-  min-height: 100vh;
+  min-height: 100dvh;
   margin: 0;
   background: var(--bg-primary);
   color: var(--text-primary);
@@ -33,11 +33,27 @@ textarea {
 
 /* Kit has no CSS hook for MEDIA.touch. */
 @media (hover: none), (pointer: coarse) {
+  /* The app scrolls inside its panes, so the page behind them never bounces. */
+  html {
+    overscroll-behavior-y: none;
+  }
+
   .touch-controls button:not(.kit-popover-card *) {
     min-height: 44px;
   }
 
   .touch-controls .kit-icon-button:not(.kit-popover-card *) { min-width: 44px; }
+}
+
+/* Kit has no safe-area hook for its modal. A column lets a tall one shrink to
+ * the room between the cutouts. */
+.kit-modal-overlay {
+  flex-direction: column;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.kit-modal-overlay > .kit-modal-panel {
+  min-height: 0;
 }
 
 /* Keep unstyled section headings below the page title (h1, --font-size-xl). */
@@ -84,9 +100,10 @@ h3 {
 }
 
 .boot-screen {
-  max-width: 28rem;
+  /* Centred, so it narrows for a side cutout only once it would reach one. */
+  max-width: min(28rem, 100% - 2 * max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)));
   margin: 0 auto;
-  padding: var(--space-8) var(--page-gutter);
+  padding: max(var(--space-8), env(safe-area-inset-top) + var(--space-5)) var(--page-gutter) max(var(--space-8), env(safe-area-inset-bottom));
   font-size: var(--font-size-md);
 }
 

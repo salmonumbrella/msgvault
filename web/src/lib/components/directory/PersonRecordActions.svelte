@@ -134,6 +134,6 @@
     line-height: var(--type-meta-line);
   }
   /* The card review opens from this pop-up, so it centers over it like the pop-up, not pinned to the top like other dialogs. */
-  .publish :global(.dialog-shell .kit-modal-overlay) { align-items: center; padding-top: 0; }
+  .publish :global(.dialog-shell .kit-modal-overlay) { justify-content: center; padding-top: env(safe-area-inset-top); }
   .confirm { margin: 0; font-size: var(--type-body-size); line-height: var(--type-body-line); }
 </style>

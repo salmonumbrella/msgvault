@@ -458,6 +458,12 @@ body .kit-checkbox__label.kit-checkbox__label {
   padding: var(--space-tight);
 }
 
+/* Kit places menus against the window, so its height limit gives up the top and
+ * bottom cutouts: a tall menu then opens below its button instead of over them. */
+:root:root .kit-menu__content {
+  max-height: calc(var(--kit-menu-max-height, 80vh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+}
+
 /* Menu and SelectDropdown write an inline min-width of the trigger's width, which
  * replaces the one above, so a zero-height strut holds their content at 200 less
  * the padding and border. They still grow to a wider trigger and stop at Kit's
