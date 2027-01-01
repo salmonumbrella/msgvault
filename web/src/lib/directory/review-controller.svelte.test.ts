@@ -437,7 +437,7 @@ describe('DirectoryReviewController', () => {
       expect(accepts).toEqual([{ review_token: row.review_token }]);
       expect(result).toMatchObject({ ok: true, identityRevision: 8 });
       expect(controller.rows).toEqual([refreshed]);
-      expect(controller.status).toBe('Profiles merged into Synthetic One. Review the refreshed pair to finish.');
+      expect(controller.status).toBe('Profiles merged into Synthetic One. The pair you merged is back in the list and is not the one now open. Open it there and choose Merge again to record the sender match.');
     } finally { controller.destroy(); }
   });
 
