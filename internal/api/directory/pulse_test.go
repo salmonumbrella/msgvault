@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 	"time"
@@ -21,6 +22,8 @@ import (
 	"go.kenn.io/msgvault/internal/store/activityrepo"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
+	"go.kenn.io/msgvault/pkg/client"
+	"go.kenn.io/msgvault/pkg/client/generated"
 )
 
 func TestPulseActivityTimezone(t *testing.T) {
@@ -80,12 +83,31 @@ func TestPulseOverduePeople(t *testing.T) {
 	assert.Equal(t, ids[0], first.Dates[0].PersonID)
 	assert.Equal(t, ids[:store.DefaultDirectoryPeopleLimit], storetest.DirectoryPersonIDs(first.People))
 	require.NotEmpty(t, first.PeopleNextCursor)
+	t.Run("generated client pagination", func(t *testing.T) {
+		server := httptest.NewServer(srv.Router())
+		t.Cleanup(server.Close)
+		c, err := client.New(server.URL)
+		require.NoError(t, err)
+		page, err := c.GetPulse(t.Context(), &generated.GetPulseRequestOptions{})
+		require.NoError(t, err)
+		require.Len(t, page.People, store.DefaultDirectoryPeopleLimit)
+		require.NotNil(t, page.PeopleNextCursor)
+		next, err := c.GetPulse(t.Context(), &generated.GetPulseRequestOptions{
+			Query: &generated.GetPulseQuery{PeopleCursor: page.PeopleNextCursor},
+		})
+		require.NoError(t, err)
+		require.Len(t, next.People, 1)
+		assert.Equal(t, ids[len(ids)-1], next.People[0].ID)
+		assert.Nil(t, next.PeopleNextCursor)
+	})
+
 	peoplePath := directory.PeoplePath + "/directory?cadence=overdue&sort=most_overdue"
 	people := readDirectoryPage(t, srv, peoplePath)
 	require.NotEmpty(t, people.NextCursor)
 	for _, path := range []string{
 		peoplePath + "&cursor=" + url.QueryEscape(first.PeopleNextCursor),
-		"/api/v1/pulse?cursor=" + url.QueryEscape(people.NextCursor),
+		"/api/v1/pulse?people_cursor=" + url.QueryEscape(people.NextCursor),
+		"/api/v1/pulse?people_cursor=malformed!",
 	} {
 		response := organizationRequest(t, srv, http.MethodGet, path, nil, "")
 		require.Equal(t, http.StatusBadRequest, response.Code)
@@ -143,7 +165,7 @@ func TestPulseOverduePeople(t *testing.T) {
 
 func readPulse(t *testing.T, srv *api.Server, cursor string) directory.PulseResponse {
 	t.Helper()
-	response := organizationRequest(t, srv, http.MethodGet, "/api/v1/pulse?cursor="+url.QueryEscape(cursor), nil, "")
+	response := organizationRequest(t, srv, http.MethodGet, "/api/v1/pulse?people_cursor="+url.QueryEscape(cursor), nil, "")
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	var got directory.PulseResponse
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &got))

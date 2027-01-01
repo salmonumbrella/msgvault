@@ -1177,7 +1177,7 @@ from today through 14 days ahead, inclusive.
 The daemon uses its clock and the `[activity]` time zone (default `UTC`).
 The response includes `today` (YYYY-MM-DD), `timezone` (IANA name) and `dates`.
 `people` lists one page of overdue people, most overdue first. When
-`people_next_cursor` is present, pass it as `cursor` to `GET /api/v1/pulse` for
+`people_next_cursor` is present, pass it as `people_cursor` to `GET /api/v1/pulse` for
 the next page. Pulse and `GET /api/v1/people/directory` reject each other's
 cursors with HTTP 400.
 

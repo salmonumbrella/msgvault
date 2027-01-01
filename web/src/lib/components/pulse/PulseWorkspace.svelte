@@ -50,7 +50,7 @@
     if (!pulse) error = '';
     try {
       // A dropped request or a busy daemon keeps the rows and the cursor for another try.
-      const { data, response } = await getPulse({ cursor }, { ...client, signal });
+      const { data, response } = await getPulse({ people_cursor: cursor }, { ...client, signal });
       if (!data) {
         // A refused cursor never works again: Try again and the next refresh start at page one.
         if (cursor && !isRetryableStatus(response.status)) paged = false;

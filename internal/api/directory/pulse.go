@@ -41,7 +41,7 @@ func (s *Handler) handlePulse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, err := pulse.DirectoryPeoplePageContext(r.Context(), store.DirectoryPeopleQuery{
-		UseStaleCadence: true, Cursor: r.URL.Query().Get("cursor"),
+		UseStaleCadence: true, Cursor: r.URL.Query().Get("people_cursor"),
 		Cadence: "overdue", Sort: store.DirectoryPeopleSortMostOverdue,
 	})
 	if err != nil {

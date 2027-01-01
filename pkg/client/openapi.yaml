@@ -35999,7 +35999,7 @@ paths:
       parameters:
         - description: The people_next_cursor returned by the previous Pulse page
           in: query
-          name: cursor
+          name: people_cursor
           schema:
             type: string
       responses:

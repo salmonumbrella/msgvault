@@ -6,5 +6,5 @@ export type GetPulseParams = {
   /**
    * The people_next_cursor returned by the previous Pulse page
    */
-  cursor?: string;
+  people_cursor?: string;
 };

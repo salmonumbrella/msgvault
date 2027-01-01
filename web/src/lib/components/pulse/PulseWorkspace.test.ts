@@ -124,7 +124,7 @@ describe('Pulse workspace', () => {
     const page = new Promise<Response>((resolve) => { finishPage = resolve; });
     let today = firstPage.today;
     let dates: PulseResponse['dates'] = [];
-    const { requests } = setup((url) => url.searchParams.has('cursor') ? page : Response.json({ ...firstPage, today, dates }));
+    const { requests } = setup((url) => url.searchParams.has('people_cursor') ? page : Response.json({ ...firstPage, today, dates }));
     await screen.findByText('2 overdue');
     expect(screen.queryByText('Birthdays and dates')).toBeNull();
     button('Load more').focus();
@@ -135,7 +135,7 @@ describe('Pulse workspace', () => {
     expect(requests).toHaveLength(2);
     const url = new URL(requests[1]!.url);
     expect(url.pathname).toBe('/api/v1/pulse');
-    expect(Object.fromEntries(url.searchParams)).toEqual({ cursor: 'next+page' });
+    expect(Object.fromEntries(url.searchParams)).toEqual({ people_cursor: 'next+page' });
     // A person whose due date moved between the two requests is sent again.
     finishPage(Response.json({
       ...pulse, people: [person(3), person(4, 'Cal')], cadence_coverage: { ...coverage, total: 4, scheduled: 3, overdue: 3 },
@@ -166,7 +166,7 @@ describe('Pulse workspace', () => {
   it('refreshes the first page after Load more fails even when the count stays the same', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let people = firstPage.people;
-    setup((url) => url.searchParams.has('cursor') ? failed() : Response.json({ ...firstPage, people }));
+    setup((url) => url.searchParams.has('people_cursor') ? failed() : Response.json({ ...firstPage, people }));
     await screen.findByText('Unnamed person');
     await fireEvent.click(button('Load more'));
     await screen.findByText('Could not load more people');
@@ -180,7 +180,7 @@ describe('Pulse workspace', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let refreshed = false;
     setup((url) => {
-      if (url.searchParams.has('cursor')) return Response.json({ ...pulse, people: [person(4, 'Cal')] });
+      if (url.searchParams.has('people_cursor')) return Response.json({ ...pulse, people: [person(4, 'Cal')] });
       return Response.json(refreshed ? { ...pulse, dates: [], people: [person(4, 'Cal')] } : firstPage);
     });
     await screen.findByText('Unnamed person');
@@ -202,7 +202,7 @@ describe('Pulse workspace', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let stale = true;
     setup((url) => {
-      if (url.searchParams.has('cursor')) return Response.json({ ...pulse, dates: [], stale: pageStale, people: [person(4, 'Cal')] });
+      if (url.searchParams.has('people_cursor')) return Response.json({ ...pulse, dates: [], stale: pageStale, people: [person(4, 'Cal')] });
       return Response.json({
         ...pulse, dates: [], stale, people: overdue ? [person(3)] : [], cadence_coverage: { ...coverage, overdue },
         people_next_cursor: pageStale === undefined ? undefined : 'next',
@@ -244,8 +244,8 @@ describe('Pulse workspace', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let thirds = 0;
     const { requests } = setup((url) => {
-      if (!url.searchParams.has('cursor')) return Response.json(firstPage);
-      if (url.searchParams.get('cursor') === 'next+page') return Response.json({ ...pulse, people: [person(4, 'Cal')], people_next_cursor: 'third' });
+      if (!url.searchParams.has('people_cursor')) return Response.json(firstPage);
+      if (url.searchParams.get('people_cursor') === 'next+page') return Response.json({ ...pulse, people: [person(4, 'Cal')], people_next_cursor: 'third' });
       return thirds++ ? Response.json({ ...pulse, people: [person(5, 'Dee')] }) : fail();
     });
     (await screen.findByRole('button', { name: 'Load more' })).focus();
@@ -264,7 +264,7 @@ describe('Pulse workspace', () => {
     // Try again has already asked for the failed page; otherwise Load more is back.
     if (!kept || recovery !== 'Try again') await fireEvent.click(button('Load more'));
     await screen.findByText(kept ? 'Dee' : 'Cal');
-    expect(new URL(requests.at(-1)!.url).searchParams.get('cursor')).toBe(kept ? 'third' : 'next+page');
+    expect(new URL(requests.at(-1)!.url).searchParams.get('people_cursor')).toBe(kept ? 'third' : 'next+page');
   });
 
   it('holds Load more, focus and all, while a refresh runs and after it fails', async () => {
@@ -272,7 +272,7 @@ describe('Pulse workspace', () => {
     const refreshes: ((response: Response) => void)[] = [];
     let loads = 0;
     const { requests } = setup((url) => {
-      if (url.searchParams.has('cursor')) return Response.json({ ...pulse, people: [person(4, 'Cal')] });
+      if (url.searchParams.has('people_cursor')) return Response.json({ ...pulse, people: [person(4, 'Cal')] });
       return ++loads === 1 ? Response.json(firstPage) : new Promise((resolve) => { refreshes.push(resolve); });
     });
     const more = await screen.findByRole('button', { name: 'Load more' });
@@ -323,7 +323,7 @@ describe('Pulse workspace', () => {
     onTestFinished(() => hidden.mockRestore());
     let loads = 0;
     setup((url) => {
-      if (url.searchParams.has('cursor')) return Response.json({ ...pulse, people: [person(4, 'Cal')] });
+      if (url.searchParams.has('people_cursor')) return Response.json({ ...pulse, people: [person(4, 'Cal')] });
       return ++loads === 2 ? failed() : Response.json(firstPage);
     });
     await fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
