@@ -19,7 +19,7 @@ searchable.
 | Save someone you have never messaged | [Create a person](#create-a-person) |
 | Save an observed contact's details or notes | [Promote a profile](#promote-a-durable-person) |
 | See which conversations still need an answer | [Open loops](open-loops.md) |
-| See upcoming birthdays and who to catch up with (unreleased `main`) | [Pulse](pulse.md) |
+| See due reminders, upcoming birthdays, and who to catch up with (unreleased `main`) | [Pulse](pulse.md) |
 | Remember what they recently shared | [Person briefs](/docs/usage/people-briefs/) |
 | Review meeting time and recorded follow-ups | [Meeting activity](meetings.md#export-context-and-read-follow-ups) |
 | Find files you exchanged | [Person files](#find-files-related-to-a-person) |
@@ -726,6 +726,10 @@ people. Run it to check what needs attention. Reminders stay in your archive
 and don't send notifications. To finish a follow-up, use the reminder ID
 from the [list](../cli-reference.md#person-reminder), for example
 `msgvault person reminder done 1`.
+
+On unreleased `main`, [Pulse](pulse.md#reminders) in the Web UI also shows
+reminders that are overdue or due in the next seven days. You can finish or
+snooze them there.
 
 You write a reminder yourself. It has a date and belongs to a person. A
 [task on a person's page](#keep-a-persons-follow-ups-in-view) lives in Kata
