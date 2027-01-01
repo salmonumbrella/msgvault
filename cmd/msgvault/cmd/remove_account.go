@@ -252,10 +252,10 @@ func (op removeAccountOperation) remove(cmd *cobra.Command, args []string, crede
 	}
 
 	// Check for an unwritable index before signing out or freeing message IDs.
-	if _, err := pruneRemovedVectors(cmd.Context(), s); err != nil {
+	if _, err := pruneRemovedVectors(cmd.Context(), s, source.ID, true); err != nil {
 		hint := "Try again when nothing else is using the vector storage."
 		if !s.IsPostgreSQL() {
-			hint += fmt.Sprintf(" If %q is damaged, move it aside and retry. Run msgvault embeddings build --full-rebuild to recreate it.", sqliteVectorPath(cfg))
+			hint += fmt.Sprintf(" If %q is damaged, move it aside and retry. Run msgvault embeddings build --full-rebuild only if you want to search by meaning again.", sqliteVectorPath(cfg))
 		}
 		return fmt.Errorf("account was not removed: %w. %s", err, hint)
 	}
@@ -353,7 +353,7 @@ func (op removeAccountOperation) remove(cmd *cobra.Command, args []string, crede
 
 	// Finish before the daemon releases the mutation gate. SQLite can reuse
 	// deleted IDs on the very next import, hiding orphans from the pruner.
-	if _, err := pruneRemovedVectors(context.WithoutCancel(cmd.Context()), s); err != nil {
+	if _, err := pruneRemovedVectors(context.WithoutCancel(cmd.Context()), s, 0, true); err != nil {
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Warning: account removed, but vector cleanup failed: %v. Run msgvault embeddings prune before syncing or importing.\n", err)
 	}
 

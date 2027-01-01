@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/internal/vector"
 	"go.kenn.io/msgvault/internal/vector/sqlitevec"
 )
@@ -36,6 +37,13 @@ func TestRunEmbeddingsPruneRemovesOrphansWithoutEmbeddingCalls(t *testing.T) {
 	testCtx := withTestConfig(t, c)
 
 	mainStore := testutil.NewSQLiteTestStoreAt(t, mainPath)
+	invocationFromContext(testCtx).archive = mainStore
+
+	var output bytes.Buffer
+	command := &cobra.Command{Use: "prune"}
+	command.SetContext(testCtx)
+	command.SetOut(&output)
+	require.ErrorContains(t, runEmbeddingsPrune(command, nil), "vectors.db not found")
 	backend, err := sqlitevec.Open(testCtx, sqlitevec.Options{
 		Path: vectorPath, MainPath: mainPath, Dimension: 4, MainDB: mainStore.DB(),
 	})
@@ -46,12 +54,6 @@ func TestRunEmbeddingsPruneRemovesOrphansWithoutEmbeddingCalls(t *testing.T) {
 		{MessageID: 9001, Vector: []float32{1, 0, 0, 0}},
 	}))
 	require.NoError(t, backend.Close())
-	invocationFromContext(testCtx).archive = mainStore
-
-	var output bytes.Buffer
-	command := &cobra.Command{Use: "prune"}
-	command.SetContext(testCtx)
-	command.SetOut(&output)
 	require.NoError(t, runEmbeddingsPrune(command, nil))
 	assert.Equal(t, "Pruned 1 orphan message embedding(s).\n", output.String())
 
@@ -63,6 +65,63 @@ func TestRunEmbeddingsPruneRemovesOrphansWithoutEmbeddingCalls(t *testing.T) {
 	stats, err := reopened.Stats(testCtx, generation)
 	require.NoError(t, err)
 	assert.Zero(t, stats.EmbeddingCount)
+}
+
+func TestRemoveAccountChecksVectorDeletion(t *testing.T) {
+	cfg := sourceTestConfig(t)
+	ctx := withTestConfig(t, cfg)
+	f := storetest.NewOn(t, testutil.NewSQLiteTestStoreAt(t, cfg.DatabaseDSN()))
+	b, err := sqlitevec.Open(ctx, sqlitevec.Options{Path: sqliteVectorPath(cfg), MainDB: f.Store.DB(), Dimension: 4})
+	require.NoError(t, err)
+	gen, err := b.CreateGeneration(ctx, "test", 4, "test:4")
+	require.NoError(t, err)
+	require.NoError(t, b.Upsert(ctx, gen, []vector.Chunk{{MessageID: f.CreateMessage("live"), Vector: []float32{1, 0, 0, 0}}}))
+	_, err = b.DB().ExecContext(ctx, "DROP TABLE "+sqlitevec.VectorTableName(4))
+	require.NoError(t, err)
+	require.NoError(t, b.Close())
+	require.ErrorContains(t, executeRemoveAccount(ctx, t, f.Source.Identifier), "delete orphan vectors")
+}
+
+func TestRemoveAccountForgetsPictures(t *testing.T) {
+	cfg := sourceTestConfig(t)
+	ctx := withTestConfig(t, cfg)
+	f := storetest.NewOn(t, testutil.NewSQLiteTestStoreAt(t, cfg.DatabaseDSN()))
+	b, err := sqlitevec.Open(ctx, sqlitevec.Options{Path: sqliteVectorPath(cfg), MainDB: f.Store.DB(), PolicyStore: f.Store, Dimension: 4})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = b.Close() })
+	seedVisualCleanupPublication(t, f, b)
+	require.NoError(t, executeRemoveAccount(ctx, t, f.Source.Identifier))
+	var count int
+	require.NoError(t, b.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM visual_vectors").Scan(&count))
+	assert.Zero(t, count)
+	require.NoError(t, f.Store.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM visual_obsolete_tokens").Scan(&count))
+	assert.Zero(t, count)
+}
+
+func TestScheduledJobsRetryRemovedVectors(t *testing.T) {
+	cfg := sourceTestConfig(t)
+	ctx := withTestConfig(t, cfg)
+	st := testutil.NewSQLiteTestStoreAt(t, cfg.DatabaseDSN())
+	in := serveInputs{State: invocationFromContext(ctx), Archive: &serveArchive{store: st}, Schedule: &serveSchedule{}}
+	imap, err := st.GetOrCreateSource("imap", "imaps://user@example.com@imap.example.com:993")
+	require.NoError(t, err)
+	for _, mail := range []bool{true, false} {
+		f := storetest.NewOn(t, st)
+		f.CreateMessage("removed")
+		_, _, err := st.RemoveSourceSerialized(ctx, f.Source.ID)
+		require.NoError(t, err)
+		check := func(ctx context.Context) error {
+			_, pending, err := st.ConversationPolicyCleanupPending(ctx)
+			assert.False(t, pending, "mail=%v", mail)
+			return err
+		}
+		if mail {
+			require.ErrorContains(t, runScheduledSync(ctx, imap.Identifier, st, nil, in.State), "IMAP")
+			require.NoError(t, check(ctx))
+		} else {
+			require.NoError(t, in.scheduledSourceRun(check)(ctx))
+		}
+	}
 }
 
 func TestRunEmbeddingsOptimizeBuildsFromStoredVectorsWithoutProvider(t *testing.T) {

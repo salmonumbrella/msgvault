@@ -2053,6 +2053,7 @@ func TestRemoveTelegramAccountLogsOutPendingSessionToo(t *testing.T) {
 	require.ErrorContains(t, err, "account was not removed")
 	require.ErrorContains(t, err, path)
 	require.ErrorContains(t, err, "msgvault embeddings build --full-rebuild")
+	require.ErrorContains(t, err, "only if you want to search by meaning again")
 	require.Empty(t, calls)
 	count, err := s.CountMessagesForSourceContext(ctx, source.ID)
 	require.NoError(t, err)

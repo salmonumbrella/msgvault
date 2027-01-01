@@ -23,6 +23,7 @@ func TestBackend_PruneOrphanEmbeddingsRemovesOnlyHardDeletedMessages(t *testing.
 	_, err = mainDB.ExecContext(t.Context(), `
 		CREATE TABLE messages (
 			id INTEGER PRIMARY KEY,
+			source_id INTEGER DEFAULT 1,
 			deleted_at DATETIME,
 			deleted_from_source_at DATETIME,
 			embed_gen INTEGER
@@ -64,6 +65,8 @@ func TestBackend_PruneOrphanEmbeddingsRemovesOnlyHardDeletedMessages(t *testing.
 		DELETE FROM messages WHERE id = 3;`)
 	require.NoError(t, err)
 
+	// The rehearsal must leave all chunks and accelerators for the real prune.
+	require.NoError(t, backend.CheckSourceRemoval(t.Context(), 1))
 	pruner, ok := any(backend).(vector.OrphanEmbeddingPruner)
 	require.True(t, ok, "sqlite vector backend must support orphan pruning")
 	pruned, err := pruner.PruneOrphanEmbeddings(t.Context())

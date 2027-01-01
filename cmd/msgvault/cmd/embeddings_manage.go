@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/msgvault/internal/vector"
 	"go.kenn.io/msgvault/internal/vector/pgvector"
 	"go.kenn.io/msgvault/internal/vector/sqlitevec"
+	"go.kenn.io/msgvault/internal/vector/visual"
 )
 
 const (
@@ -248,7 +249,7 @@ func runEmbeddingsPrune(cmd *cobra.Command, _ []string) error {
 		return errors.New("configuration is unavailable")
 	}
 
-	pruned, err := pruneRemovedVectors(cmd.Context(), state.archive)
+	pruned, err := pruneRemovedVectors(cmd.Context(), state.archive, 0, false)
 	if err != nil {
 		return err
 	}
@@ -256,12 +257,24 @@ func runEmbeddingsPrune(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-func pruneRemovedVectors(ctx context.Context, st *store.Store) (int64, error) {
+func pruneRemovedVectors(ctx context.Context, st *store.Store, checkSourceID int64, allowMissing bool) (int64, error) {
 	lanes, closeLanes, err := openConversationPolicyCleanupLanes(ctx, st)
+	if lanes.nativeMissing && !allowMissing && lanes.sqlitePath != "" {
+		return 0, fmt.Errorf("vectors.db not found at %s", lanes.sqlitePath)
+	}
 	if err != nil || lanes.nativeMissing {
 		return 0, err
 	}
 	defer func() { _ = closeLanes() }()
+	if checkSourceID != 0 && !st.IsPostgreSQL() {
+		checker, ok := lanes.Embeddings.(interface {
+			CheckSourceRemoval(ctx context.Context, sourceID int64) error
+		})
+		if !ok {
+			return 0, errors.New("cannot check vector deletion")
+		}
+		return 0, checker.CheckSourceRemoval(ctx, checkSourceID)
+	}
 	pruner, ok := lanes.Embeddings.(vector.OrphanEmbeddingPruner)
 	if !ok {
 		return 0, errors.New("configured vector backend does not support orphan pruning")
@@ -270,7 +283,22 @@ func pruneRemovedVectors(ctx context.Context, st *store.Store) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("prune orphan embeddings: %w", err)
 	}
-	return pruned, nil
+	for {
+		page, err := st.ListVisualPolicyObsoleteTokens(ctx, nil, store.VisualPolicyToken{})
+		if err != nil || len(page) == 0 {
+			return pruned, err
+		}
+		tokens := make([]visual.VectorToken, len(page))
+		for i, item := range page {
+			tokens[i] = visual.VectorToken(item.Token)
+		}
+		if err := lanes.Visuals.DeleteTokens(ctx, tokens); err != nil {
+			return pruned, err
+		}
+		if err := st.FinalizeVisualPolicyTokens(ctx, nil, page); err != nil {
+			return pruned, err
+		}
+	}
 }
 
 // errRetireActiveGeneration explains the consequence of retiring the

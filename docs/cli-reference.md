@@ -6447,7 +6447,7 @@ substantial archive growth to retrain its fixed bucket count.
 msgvault embeddings prune
 ```
 
-Remove stored embeddings for permanently deleted messages.
+Remove embeddings for permanently deleted messages and clear obsolete picture vectors.
 
 ### embeddings activate
 
@@ -6484,7 +6484,7 @@ generation serving vector or hybrid search, doing so requires `--force-active`.
 msgvault embeddings prune
 ```
 
-Remove stored embeddings for permanently deleted messages.
+Remove embeddings for permanently deleted messages and clear obsolete picture vectors.
 
 `msgvault build-embeddings` stays available as a deprecated alias for
 `msgvault embeddings build` with the same `--full-rebuild` and `--yes` flags.
@@ -7521,12 +7521,15 @@ Attachment files are removed only when no other account references the same
 content hash. The daemon rebuilds the shared Parquet analytics cache
 automatically.
 
-Even with search by meaning off, msgvault checks that it can update any existing
-vector index before signing out or deleting the account. If the index is busy,
-try again when it is free. If the SQLite file is damaged, move the file named in
-the error aside, retry removal, then run `msgvault embeddings build --full-rebuild`.
-If cleanup fails after removal, run `msgvault embeddings prune` before syncing
-or importing again.
+Removing an account clears its message and picture vectors even when search is
+off. Before signing out, msgvault checks that it can update the index. If it is
+busy, try again later. If the SQLite file is damaged, move the file named in the
+error aside and retry. Run `msgvault embeddings build --full-rebuild` only if
+you turn search by meaning back on.
+
+If cleanup fails or stops after removal, the daemon retries at startup, every
+minute and before scheduled syncs. To finish cleanup before the next sync or
+import, run `msgvault embeddings prune`.
 
 A sign-in stays stored while anything else in msgvault still uses it, and the
 command says what does. For example, Gmail, Google Calendar, Google Contacts and

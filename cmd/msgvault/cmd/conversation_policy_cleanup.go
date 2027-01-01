@@ -12,13 +12,17 @@ import (
 	"go.kenn.io/msgvault/internal/vector"
 	"go.kenn.io/msgvault/internal/vector/pgvector"
 	"go.kenn.io/msgvault/internal/vector/sqlitevec"
+	"go.kenn.io/msgvault/internal/vector/visual"
 )
 
 // Handles already own their native/main binding. Pruners take W per bounded
 // batch themselves; the coordinator must not hold an outer policy fence.
 type conversationPolicyCleanupLanes struct {
-	Embeddings    vector.IneligibleEmbeddingPruner
-	Visuals       vector.IneligibleVisualPruner
+	Embeddings vector.IneligibleEmbeddingPruner
+	Visuals    interface {
+		vector.IneligibleVisualPruner
+		DeleteTokens(ctx context.Context, tokens []visual.VectorToken) error
+	}
 	nativeMissing bool
 	sqlitePath    string
 }
