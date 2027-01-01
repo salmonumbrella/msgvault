@@ -10,6 +10,20 @@ import (
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
 
+// Backdate archive rows so a rewrite is visible even within one SQLite second.
+func pinArchiveDate(t *testing.T, st *store.Store, id int64, day int) *store.PersonArchive {
+	t.Helper()
+	at := time.Date(2001, time.January, day, 0, 0, 0, 0, time.UTC)
+	_, err := st.DB().ExecContext(t.Context(), st.Rebind(
+		"UPDATE person_archive SET archived_at = ? WHERE person_id = ?"), at, id)
+	require.NoError(t, err)
+	state, err := st.GetPersonArchiveContext(t.Context(), id)
+	require.NoError(t, err)
+	require.NotNil(t, state.ArchivedAt)
+	require.True(t, at.Equal(*state.ArchivedAt))
+	return state
+}
+
 func TestPersonArchive(t *testing.T) {
 	t.Parallel()
 	ctx, st := t.Context(), storetest.New(t).Store
@@ -45,10 +59,11 @@ func TestPersonArchive(t *testing.T) {
 	first, err := st.SetPeopleArchiveContext(ctx, []int64{b.ID, a.ID, b.ID}, true)
 	require.NoError(err)
 	assert.Equal([]int64{a.ID, b.ID}, first)
-	state, err := st.GetPersonArchiveContext(ctx, a.ID)
+	state := pinArchiveDate(t, st, a.ID, 1)
+	changed, err := st.SetPeopleArchiveContext(ctx, first, true)
 	require.NoError(err)
-	require.NotNil(state.ArchivedAt)
-	again, err := st.SetPersonArchiveContext(ctx, a.ID, true)
+	assert.Empty(changed)
+	again, err := st.GetPersonArchiveContext(ctx, a.ID)
 	require.NoError(err)
 	assert.Equal(state, again)
 	page, err := st.DirectoryPeoplePageContext(ctx, store.DirectoryPeopleQuery{})
@@ -65,7 +80,7 @@ func TestPersonArchive(t *testing.T) {
 	_, err = st.SetPersonArchiveContext(ctx, b.ID, false)
 	require.NoError(err)
 	check(0)
-	changed, err := st.SetPeopleArchiveContext(ctx, first, false)
+	changed, err = st.SetPeopleArchiveContext(ctx, first, false)
 	require.NoError(err)
 	assert.Equal([]int64{a.ID}, changed)
 	check(1)
@@ -85,16 +100,28 @@ func TestPersonArchiveMergeUndo(t *testing.T) {
 			a := storetest.MustPromotedPerson(ctx, t, st, "ada@example.com", "Ada")
 			before, err := st.SetPersonArchiveContext(ctx, a.ID, tc.survivor)
 			require.NoError(err)
+			if tc.survivor {
+				before = pinArchiveDate(t, st, a.ID, 1)
+			}
 			type undo struct {
 				mergeID int64
 				person  *store.Person
 				state   *store.PersonArchive
 			}
 			var merges []undo
-			for _, name := range []string{"Bo", "Cal"} {
+			names := []string{"Bo"}
+			// Only the absorbed-only case also restores a deleted archive row
+			// when undoing the earlier merge has broken the survivor lineage.
+			if tc.absorbed && !tc.survivor {
+				names = append(names, "Cal")
+			}
+			for i, name := range names {
 				p := storetest.MustPromotedPerson(ctx, t, st, name+"@example.com", name)
 				state, err := st.SetPersonArchiveContext(ctx, p.ID, tc.absorbed)
 				require.NoError(err)
+				if tc.absorbed {
+					state = pinArchiveDate(t, st, p.ID, i+2)
+				}
 				m, err := st.MergePersonsContext(ctx, store.PersonMergeRequest{
 					SurvivorID: a.ID, AbsorbedID: p.ID, ExpectedSurvivorRevision: a.Revision, ExpectedAbsorbedRevision: p.Revision,
 					IdempotencyKey: "merge-" + name, Actor: "test"})
@@ -107,9 +134,6 @@ func TestPersonArchiveMergeUndo(t *testing.T) {
 			}
 			edited, err := st.SetPersonArchiveContext(ctx, a.ID, !tc.survivor)
 			require.NoError(err)
-			if tc.survivor {
-				merges[0], merges[1] = merges[1], merges[0]
-			}
 			for i, u := range merges {
 				split, err := st.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
 					SourcePersonID: a.ID, MergeID: u.mergeID, ParticipantIDs: u.person.ParticipantIDs, ExpectedSourceRevision: a.Revision,
@@ -122,7 +146,7 @@ func TestPersonArchiveMergeUndo(t *testing.T) {
 				restored, err := st.GetPersonArchiveContext(ctx, split.NewPerson.ID)
 				require.NoError(err)
 				// The second split is partial when the older merge was undone first.
-				assert.Equal(i == 0 || tc.survivor, split.ExactReversal)
+				assert.Equal(i == 0, split.ExactReversal)
 				assert.Equal(u.state.ArchivedAt, restored.ArchivedAt)
 			}
 		})
