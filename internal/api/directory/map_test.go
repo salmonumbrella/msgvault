@@ -34,6 +34,7 @@ func TestMapRoutes(t *testing.T) {
 	saved := create("Saved Example", "", &store.PersonAddressInput{Locality: new("Paris"), GeoURI: new("geo:1,2;u=5")})
 	typed := create("Typed Example", "King City, ON", nil)
 	town := create("Town Example", "", &store.PersonAddressInput{Locality: new("Lisbon"), FreeText: new("Paris"), CountryCode: new("PT"), GeoURI: new("geo:1,2,garbage")})
+	freeText := create("Free Text Example", "", &store.PersonAddressInput{FreeText: new("12 Example Road, Lisbon"), CountryCode: new("PT")})
 	label := create("Label Example", "", &store.PersonAddressInput{Label: new("Home"), CountryName: new("United States")})
 	copied := create("Copied Example", "", &store.PersonAddressInput{Label: new("Home")})
 	edited := create("Edited Example", "", &store.PersonAddressInput{OriginalValue: "Lisbon, Portugal", CountryCode: new("PT")})
@@ -64,6 +65,7 @@ func TestMapRoutes(t *testing.T) {
 		{ID: saved, Organizations: []string{"Example Co"}, LastContactAt: &last, DaysOverdue: new(0), DisplayName: "Saved Example", Address: "Paris", Latitude: 1, Longitude: 2, PinSource: "saved_point"},
 		{ID: typed, Organizations: []string{"Example Co"}, LastContactAt: &recentAt, DisplayName: "Typed Example", Address: "King City, ON", Latitude: 43.92856, Longitude: -79.52694, PinSource: "town_center", MatchedPlace: "King City, Ontario, Canada"},
 		{ID: town, Organizations: []string{"Example Co"}, DisplayName: "Town Example", Address: "Lisbon, PT", Latitude: 38.72509, Longitude: -9.1498, PinSource: "town_center", MatchedPlace: "Lisbon, Lisbon, Portugal"},
+		{ID: freeText, Organizations: []string{"Example Co"}, DisplayName: "Free Text Example", Address: "12 Example Road, Lisbon, PT", Latitude: 38.72509, Longitude: -9.1498, PinSource: "town_center", MatchedPlace: "Lisbon, Lisbon, Portugal"},
 	}, result.People)
 	assert.ElementsMatch(t, []directory.UnplacedPerson{
 		{ID: label, DisplayName: "Label Example", Address: "United States", Reason: "no_town"},
