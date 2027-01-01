@@ -3827,7 +3827,7 @@ full explore contract.
     "predicate": {
       "filters": [
         { "dimension": "domain", "values": ["example.com"] },
-        { "dimension": "before", "values": ["2020-01-01"] }
+        { "dimension": "before", "values": ["2020-01-01T00:00:00Z"] }
       ]
     },
     "cache_revision": "<cache_revision from the explore response>",
@@ -4192,7 +4192,7 @@ re-evaluated filter, is what gets staged:
     "predicate": {
       "filters": [
         { "dimension": "domain", "values": ["example.com"] },
-        { "dimension": "before", "values": ["2020-01-01"] }
+        { "dimension": "before", "values": ["2020-01-01T00:00:00Z"] }
       ]
     },
     "cache_revision": "<cache_revision from the explore response>",
