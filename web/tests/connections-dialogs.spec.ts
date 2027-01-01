@@ -37,7 +37,7 @@ for (const [width, height] of [[1440, 900], [390, 900], [375, 280]]) {
       relationship: savedRelationship
     }] : [] } }));
     await page.goto('/?explore=' + encodeURIComponent(JSON.stringify({ workspace: 'relationships', directoryPersonID: 7 })));
-    await page.getByRole('radio', { name: 'Details', exact: true }).click();
+    await page.getByRole('radio', { name: 'Dossier', exact: true }).click();
     const add = page.getByRole('button', { name: 'Add connection…', exact: true });
     await add.click();
     const dialog = page.getByRole('dialog', { name: 'Add connection', exact: true });
@@ -97,7 +97,7 @@ for (const width of [1440, 390]) {
       : route.fulfill({ json: { people: [directoryPerson(9)] } }));
     await page.setViewportSize({ width, height: 844 });
     await page.goto('/?explore=' + encodeURIComponent(JSON.stringify({ workspace: 'relationships', directoryPersonID: 7 })));
-    await page.getByRole('radio', { name: 'Details', exact: true }).click();
+    await page.getByRole('radio', { name: 'Dossier', exact: true }).click();
     await setKitTheme(page, 'dark');
     await page.getByRole('button', { name: 'Add connection…', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Add connection', exact: true });

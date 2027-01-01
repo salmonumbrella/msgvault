@@ -14,7 +14,7 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/v1/people/42/employments', route => route.fulfill({ json: { employments: [employment] } }));
   await page.route('**/api/v1/employments/11', route => route.fulfill({ headers: { ETag: '"employment-11-r1"' }, json: employment }));
   await page.goto(`/?explore=${encodeURIComponent(JSON.stringify({ workspace: 'directory', directoryPersonID: 42 }))}`);
-  await page.getByRole('radio', { name: 'Details', exact: true }).click();
+  await page.getByRole('radio', { name: 'Dossier', exact: true }).click();
 });
 
 test('a long delete title wraps on a phone instead of cutting off', async ({ page }) => {
@@ -22,7 +22,7 @@ test('a long delete title wraps on a phone instead of cutting off', async ({ pag
   await page.route('**/api/v1/people/42/employments', route => route.fulfill({ json: { employments: [{ ...employment, title: 'Senior landscape garden designer' }] } }));
   await page.route('**/api/v1/employments/11', route => route.fulfill({ headers: { ETag: '"employment-11-r1"' }, json: { ...employment, title: 'Senior landscape garden designer' } }));
   await page.reload();
-  await page.getByRole('radio', { name: 'Details', exact: true }).click();
+  await page.getByRole('radio', { name: 'Dossier', exact: true }).click();
   await page.getByRole('region', { name: 'Work', exact: true }).getByRole('button', { name: /^Actions for / }).click();
   await page.getByRole('menuitem', { name: 'Delete…', exact: true }).click();
   const title = page.getByRole('dialog', { name: 'Delete Senior landscape garden designer at Example Org?' }).getByRole('heading');

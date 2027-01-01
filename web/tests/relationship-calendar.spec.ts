@@ -49,6 +49,7 @@ async function openCalendar(page: Page, firstAt: string | Promise<string> = pers
   await page.goto('/');
   await selectWorkspace(page, 'People');
   await page.getByRole('grid', { name: 'People results' }).getByText(person.display_label).click();
+  await page.getByRole('radio', { name: 'Messages', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Relationship activity calendar' })).toBeVisible();
 }
 
@@ -162,9 +163,8 @@ test('calendar remains accessible in a narrow viewport with edge tooltips on scr
   await openCalendar(page);
   await page.setViewportSize({ width: 320, height: 720 });
   const calendar = page.getByRole('region', { name: 'Relationship activity calendar' });
-  const rootBox = await calendar.boundingBox();
-  expect(rootBox).not.toBeNull();
-  expect(rootBox!.width).toBeLessThanOrEqual(320);
+  // The shell switches to its phone layout a frame after the resize.
+  await expect.poll(async () => (await calendar.boundingBox())?.width ?? Infinity).toBeLessThanOrEqual(320);
 
   const graphs = calendar.locator('.calendar-graphs');
   expect(await graphs.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeGreaterThan(0);
@@ -223,6 +223,8 @@ test.describe('day selection', () => {
     await openCalendar(page);
     await page.getByRole('group', { name: 'Person page' }).getByRole('button', { name: 'Filter', exact: true }).click();
     await page.getByLabel('From', { exact: true }).fill('2026-01-01');
+    // The filter panel opens over the calendar.
+    await page.keyboard.press('Escape');
     const requests: Array<{ filters?: unknown[] }> = [];
     await page.route('**/api/v1/participants/1/timeline', async (route) => {
       const body = route.request().postDataJSON();

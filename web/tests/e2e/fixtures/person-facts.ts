@@ -66,7 +66,7 @@ export async function installPersonFacts(page: Page): Promise<void> {
 export async function openPersonFacts(page: Page) {
   await page.goto('/?explore=' + encodeURIComponent(JSON.stringify({ workspace: 'relationships', directoryPersonID: 42 })));
   await expect(page.getByRole('radio', { name: 'Messages', exact: true })).toBeVisible();
-  await page.getByRole('radio', { name: 'Details', exact: true }).click();
+  await page.getByRole('radio', { name: 'Dossier', exact: true }).click();
   const facts = page.getByRole('region', { name: 'Facts', exact: true });
   await facts.getByRole('button', { name: 'Show', exact: true }).click();
   await expect(facts.getByRole('radio', { name: 'Claims', exact: true })).toBeVisible();

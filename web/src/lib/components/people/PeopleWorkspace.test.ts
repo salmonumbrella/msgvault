@@ -9,10 +9,10 @@ import { createAPIClient } from '../../api/client';
 import { RelationshipsController } from '../../relationships/controller.svelte';
 import { DirectoryController } from '../../directory/controller.svelte';
 import { ExploreState } from '../../explore/state.svelte';
-import { meetingAction, meetingActions, meetingFixtureResponse } from '../../meetings/fixtures.test-support';
+import { meetingAction, meetingActions } from '../../meetings/fixtures.test-support';
 import PeopleWorkspace from './PeopleWorkspace.svelte';
 import { employment, organizationProfile } from '../../directory/entity-fixtures.test-support';
-import { emptyCalendar } from './fixtures.test-support';
+import { emptyCalendar, personFixtureResponse } from './fixtures.test-support';
 
 const personPageCallbacks = vi.hoisted(() => ({
   split: undefined as ((context: { sourcePersonID: number; newPersonID: number }) => void | Promise<void>) | undefined,
@@ -28,12 +28,17 @@ vi.mock('./PersonPage.svelte', async importOriginal => {
 });
 
 const when = '2026-07-19T10:00:00Z';
+
+function widePersonPage(): void {
+  const clientWidth = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1024);
+  onTestFinished(() => clientWidth.mockRestore());
+}
 function clientFor(routes: Record<string, (request: Request) => Promise<Response> | Response>) {
   return createAPIClient(async input => {
     const request = input instanceof Request ? input : new Request(input);
     const path = new URL(request.url).pathname;
     const personID = Number(path.match(/\/people\/(\d+)\//)?.[1]);
-    return routes[path]?.(request) ?? (path.endsWith('/profile') ? Response.json(emptyProfile(profile(personID, 1, []))) : undefined) ?? (path.endsWith('/attributes') ? Response.json({ person_id: personID, attributes: [] }) : undefined) ?? (path.endsWith('/attribute-definitions') ? Response.json({ definitions: [] }) : undefined) ?? (path.endsWith('/contact-state') ? Response.json({ person_id: personID, cadence_status: 'unknown', interaction_count: 0, computed_at: when, stale: false }) : undefined) ?? (path.endsWith('/network') ? Response.json({ root_person_id: personID, depth: 1, nodes: [], edges: [], truncated: false }) : undefined) ?? meetingFixtureResponse(path) ?? Response.json({ rows: [] });
+    return routes[path]?.(request) ?? (path.endsWith('/profile') ? Response.json(emptyProfile(profile(personID, 1, []))) : undefined) ?? (path.endsWith('/attributes') ? Response.json({ person_id: personID, attributes: [] }) : undefined) ?? (path.endsWith('/attribute-definitions') ? Response.json({ definitions: [] }) : undefined) ?? (path.endsWith('/contact-state') ? Response.json({ person_id: personID, cadence_status: 'unknown', interaction_count: 0, computed_at: when, stale: false }) : undefined) ?? (path.endsWith('/network') ? Response.json({ root_person_id: personID, depth: 1, nodes: [], edges: [], truncated: false }) : undefined) ?? personFixtureResponse(path) ?? Response.json({ rows: [] });
   });
 }
 
@@ -126,6 +131,25 @@ it('keeps the day across Details and the file filter across Files', async () => 
   } finally { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
 });
 
+it.each([
+  { entry: 'a new visit', history: {}, section: 'Timeline' },
+  { entry: 'a chosen day', history: { relationshipDay: { target: 'cluster:1', date: '2026-07-19' } }, section: 'Messages' },
+  { entry: 'an open message', history: { relationshipReader: { target: 'cluster:1', selection: { kind: 'entry', row: { key: 'message:1' } } } }, section: 'Messages' },
+])('opens a person from $entry on $section', async ({ history, section }) => {
+  window.history.replaceState(history, '');
+  onTestFinished(() => window.history.replaceState(null, ''));
+  const client = clientFor({
+    '/api/v1/participants/1': () => Response.json({ id: 1, display_label: 'Alice Example', identifiers: [], first_at: when, last_at: when, activity_count: 1, file_count: 0, source_counts: [] }),
+    '/api/v1/relationships/1/calendar': () => Response.json(emptyCalendar(2026)),
+  });
+  const controller = new RelationshipsController(client, () => 'UTC'); const directory = new DirectoryController(client); const state = new ExploreState(null);
+  await controller.openTarget('cluster:1', {});
+  const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: state.current, target: 'cluster:1', filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
+  try {
+    expect(screen.getByRole('radio', { name: section }).getAttribute('aria-checked')).toBe('true');
+  } finally { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
+});
+
 it('Escape from People results closes the reader before leaving the person', async () => {
   const client = clientFor({
     '/api/v1/relationships': () => Response.json({ rows: [] }),
@@ -141,6 +165,7 @@ it('Escape from People results closes the reader before leaving the person', asy
   const onNavigate = vi.fn(patch => state.commitNavigation(patch));
   const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: state.current, target: 'cluster:1', filesOpen: false, predicate: {}, onNavigate, onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
   try {
+    await fireEvent.click(screen.getByRole('radio', { name: 'Messages' }));
     const messages = await screen.findByRole('grid', { name: 'Messages results' });
     await fireEvent.click(await within(messages).findByText('Saved message'));
     await screen.findByText('Reader body');
@@ -368,7 +393,8 @@ it.each(['list', 'deep link'])('opens a saved person from %s in its person page'
   try {
     if (entry === 'list') await fireEvent.click(await within(screen.getByRole('grid', { name: 'People results' })).findByText('Saved Person'));
     else {
-      await screen.findByText('Loading details…');
+      // The hidden Details pane says so too.
+      await screen.findByText('Loading details…', { ignore: '.details[hidden] *' });
       expect(screen.getByRole('group', { name: 'Person page' })).toBeDefined();
       release(Response.json(saved, { headers: { ETag: '"person-7-r1"' } }));
     }
@@ -377,8 +403,8 @@ it.each(['list', 'deep link'])('opens a saved person from %s in its person page'
     if (entry === 'list') {
       await waitFor(() => expect(directory.detailLoading).toBe(false));
       const paths = requests.mock.calls.map(([input]) => new URL(input instanceof Request ? input.url : String(input), document.baseURI).pathname);
-      expect(paths.filter(path => /attribute-definitions|agenda|brief|\/people\/7\/relationships|relationship-types|\/organizations\//.test(path))).toEqual([]);
-      await fireEvent.click(screen.getByRole('radio', { name: 'Details' }));
+      expect(paths.filter(path => /agenda|brief|\/people\/7\/relationships|relationship-types|\/organizations\//.test(path))).toEqual([]);
+      await fireEvent.click(screen.getByRole('radio', { name: 'Dossier' }));
       expect(await screen.findByRole('button', { name: 'Synthetic Org' })).toBeDefined();
     }
   } finally { release(Response.json(saved)); view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
@@ -443,7 +469,7 @@ it("passes the saved person's durable ID to Files when the first binding is draf
     if (path === '/api/v1/participants/1/files/search') return Response.json({ files: [first], total_count: 1, cache_revision: 'cache-1', search_provenance: {} });
     if (path === '/api/v1/people/91/files/search') return Response.json({ files: [second], total_count: 1, cache_revision: 'cache-1', search_provenance: {} });
     if (path.endsWith('/network')) return Response.json({ root_person_id: 91, depth: 1, nodes: [], edges: [], truncated: false });
-    return meetingFixtureResponse(path) ?? Response.json({ rows: [] });
+    return personFixtureResponse(path) ?? Response.json({ rows: [] });
   });
   const state = new ExploreState(null);
   state.commitNavigation({ workspace: 'relationships', relationshipSaved: true, directoryPersonID: 91, relationshipTarget: 'cluster:1', relationshipFiles: true });
@@ -601,6 +627,7 @@ it.each(['link', 'merge'])('keeps Details current and its draft mounted after a 
   const sync = () => Promise.resolve().then(() => view.rerender({ urlState: state.current, target: state.current.relationshipTarget }));
   const onOpenDirectoryPerson = vi.fn((id: number) => { state.commitNavigation({ workspace: 'relationships', directoryPersonID: id, relationshipTarget: null, relationshipFiles: false }); void sync(); });
   const props = { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: state.current, target: 'cluster:1', filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: (patch: Parameters<typeof state.replaceCommittedNavigation>[0]) => { state.replaceCommittedNavigation(patch); void sync(); if (patch.relationshipTarget) void controller.openTarget(patch.relationshipTarget, {}); }, onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn(), onOpenDirectoryPerson };
+  widePersonPage();
   let view = render(PeopleWorkspace, { props });
   let sawLoadingPerson = false;
   const observer = new MutationObserver(records => {
@@ -608,7 +635,7 @@ it.each(['link', 'merge'])('keeps Details current and its draft mounted after a 
   });
   try {
     await waitFor(() => expect(directory.detailLoading).toBe(false));
-    await fireEvent.click(await screen.findByRole('radio', { name: 'Details' }));
+    await fireEvent.click(await screen.findByRole('radio', { name: 'Dossier' }));
     await waitFor(() => expect((screen.getByRole('switch', { name: 'Write briefs for this person' }) as HTMLInputElement).checked).toBe(false));
     await fireEvent.click(screen.getByRole('button', { name: 'Add phone' }));
     const draft = screen.getByRole('textbox', { name: 'Contact value' });
@@ -631,7 +658,7 @@ it.each(['link', 'merge'])('keeps Details current and its draft mounted after a 
     }
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Merge Synthetic One' })).toBeNull());
     expect(changed).toBe(true);
-    expect(screen.getByRole('radio', { name: 'Details' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('radio', { name: 'Dossier' }).getAttribute('aria-checked')).toBe('true');
     expect(screen.getByRole('textbox', { name: 'Contact value' })).toBe(draft);
     expect(draft).toHaveProperty('value', '+12025550123');
     if (operation === 'merge') await waitFor(() => expect((screen.getByRole('switch', { name: 'Write briefs for this person' }) as HTMLInputElement).checked).toBe(true));
@@ -818,6 +845,8 @@ it.each([['participant', false], ['second person', false], ['second person', tru
     expect(screen.queryByText('Loading person…')).toBeNull();
     if (failure === 'second person') expect(screen.queryByRole('heading', { name: 'Synthetic One' })).toBeNull();
     failed = false;
+    // A profile that failed to load says so in Details.
+    if (failure === 'second person') await fireEvent.click(screen.getByRole('radio', { name: 'Details' }));
     await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(screen.queryByText(/Participant unavailable|Could not load selected person/)).toBeNull());
     if (failure === 'second person') expect(await screen.findByRole('heading', { name: 'Synthetic Two' })).toBeDefined();
@@ -872,7 +901,7 @@ it.each([false, true])('refreshes duplicates and navigation after source binding
   const onDuplicatesChanged = vi.fn();
   const view = render(PeopleWorkspace, { props: { client, reviews: new DirectoryReviewController(client), onDuplicatesChanged, directory, controller, urlState: state.current, target: 'cluster:1', filesOpen: false, predicate: {}, onNavigate: vi.fn(), onOpenDirectoryPerson: id => { state.commitNavigation({ directoryPersonID: id, relationshipTarget: null }); void view.rerender({ urlState: state.current, target: null }); }, onReplaceNavigation: patch => { state.replaceCommittedNavigation(patch); void Promise.resolve().then(() => view.rerender({ urlState: state.current, target: state.current.relationshipTarget })); }, onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
   try {
-    await fireEvent.click(await screen.findByRole('radio', { name: 'Details' }));
+    await fireEvent.click(await screen.findByRole('radio', { name: 'Dossier' }));
     const enrollment = await screen.findByRole('switch', { name: 'Write briefs for this person' }) as HTMLInputElement;
     await waitFor(() => expect(enrollment.checked).toBe(true));
     await act(async () => { split = true; await personPageCallbacks.split!({ sourcePersonID: 7, newPersonID: 9 }); });
@@ -892,7 +921,7 @@ it('leaving People aborts its pending Save', async () => {
     const request = input instanceof Request ? input : new Request(input); const path = new URL(request.url).pathname;
     if (path === '/api/v1/people' && request.method === 'POST') { pending = request; return new Promise<Response>(resolve => request.signal.addEventListener('abort', () => resolve(Response.json({ id: 42, revision: 1 }, { status: 201 })), { once: true })); }
     if (path === '/api/v1/participants/11') return Response.json({ id: 11, display_label: 'Synthetic Candidate', identifiers: [], activity_count: 1, file_count: 0, source_counts: [], first_at: '2026-07-19T10:00:00Z', last_at: '2026-07-19T10:00:00Z' });
-    return meetingFixtureResponse(path) ?? Response.json({ rows: [] });
+    return personFixtureResponse(path) ?? Response.json({ rows: [] });
   });
   const state = new ExploreState(null); const controller = new RelationshipsController(client, () => 'UTC'); const directory = new DirectoryController(client);
   onTestFinished(() => { controller.destroy(); directory.destroy(); state.destroy(); });
@@ -1145,7 +1174,7 @@ it('refreshes linked identities after a pending attribute save fails and keeps i
     if (path.endsWith('/network')) return Response.json({ root_person_id: 7, depth: 1, nodes: [], edges: [], truncated: false });
     if (path.endsWith('/calendar')) return Response.json(emptyCalendar(2026));
     if (path === '/api/v1/meetings/actions') return Response.json(meetingActions({ rows: [meetingAction({ action: { ordinal: 0, locator: 'action:0', origin: 'source', title: linked ? 'Linked follow-up' : 'Original follow-up', status: 'pending' } })] }));
-    return meetingFixtureResponse(path) ?? Response.json({ rows: [], total_count: 0, cache_revision: 'cache-1', search_provenance: {} });
+    return personFixtureResponse(path) ?? Response.json({ rows: [], total_count: 0, cache_revision: 'cache-1', search_provenance: {} });
   });
   const directory = new DirectoryController(client), controller = new RelationshipsController(client, () => 'UTC');
   await directory.loadSelection(7);
@@ -1153,9 +1182,10 @@ it('refreshes linked identities after a pending attribute save fails and keeps i
   const refresh = vi.spyOn(directory, 'refreshSelectedPerson');
   const state = new ExploreState(null);
   state.commitNavigation({ workspace: 'relationships', relationshipTarget: 'cluster:1', directoryPersonID: 7 });
+  widePersonPage();
   const view = render(PeopleWorkspace, { props: { client, directory, controller, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: state.current, target: 'cluster:1', filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
   try {
-    await fireEvent.click(screen.getByRole('radio', { name: 'Details' }));
+    await fireEvent.click(screen.getByRole('radio', { name: 'Dossier' }));
     await screen.findByText('Original follow-up');
     await screen.findByText('1 interaction');
     await fireEvent.click(screen.getByRole('button', { name: 'More fields' }));

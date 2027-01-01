@@ -117,28 +117,35 @@ test('Person tabs stay on one line at phone width', async ({ page }) => {
 
   const drawer = page.getByRole('group', { name: 'Person page' });
   const tabs = drawer.getByRole('radiogroup', { name: 'Person tabs' }).getByRole('radio');
-  await expect(tabs).toHaveCount(3);
+  await expect(tabs).toHaveCount(5);
   const offsets = await tabs.evaluateAll((elements) => elements.map((element) => (element as HTMLElement).offsetTop));
   expect(new Set(offsets).size).toBe(1);
 });
 
-test('People Details scrolls independently at desktop width', async ({ page }) => {
-  await installMixedArchive(page);
-  await page.setViewportSize({ width: 1280, height: 600 });
+test('Details and the open section each scroll beside each other at desktop width', async ({ page }) => {
+  const envelope = (id: number) => ({ id, ordinal: id, sensitive: false, source: 'synthetic', vcard: {}, created_at: '2026-01-03T12:00:00Z', updated_at: '2026-01-03T12:00:00Z' });
+  await installMixedArchive(page, 'small', {
+    contact_points: Array.from({ length: 30 }, (_, index) => ({
+      person_id: 42, address_kind: 'email', original_value: `synthetic${index}@example.com`, normalized_value: `synthetic${index}@example.com`, envelope: envelope(300 + index)
+    }))
+  });
+  await page.setViewportSize({ width: 1440, height: 600 });
   await page.goto(directoryURL(42));
   const pane = page.getByRole('group', { name: 'Person page' });
   await expect(pane.getByRole('heading', { name: 'Archive Person' })).toBeVisible();
-  await pane.getByRole('radio', { name: 'Details', exact: true }).click();
-  const scrollPane = pane.locator('[data-scroll-pane]');
-  const metrics = await scrollPane.evaluate((el) => ({
-    scroll: el.scrollHeight,
-    client: el.clientHeight,
-    overflow: getComputedStyle(el).overflowY
-  }));
-  expect(metrics.scroll).toBeGreaterThan(metrics.client);
-  expect(metrics.overflow).toBe('auto');
-  await scrollPane.evaluate((el) => el.scrollTo(0, el.scrollHeight));
-  expect(await scrollPane.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await expect(pane.getByRole('radio', { name: 'Details', exact: true })).toHaveCount(0);
+  await pane.getByRole('radio', { name: 'Dossier', exact: true }).click();
+  await expect(pane.getByRole('heading', { name: 'Meetings', exact: true })).toBeAttached();
+  const details = pane.getByRole('region', { name: 'Details' });
+  const section = pane.locator('[data-scroll-pane]').first();
+  expect((await details.boundingBox())!.x).toBeLessThan((await section.boundingBox())!.x);
+  for (const column of [details, section]) {
+    const metrics = await column.evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight, overflow: getComputedStyle(el).overflowY }));
+    expect(metrics.scroll).toBeGreaterThan(metrics.client);
+    expect(metrics.overflow).toBe('auto');
+    await column.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    expect(await column.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  }
   await expect(pane.getByRole('heading', { name: 'Meetings', exact: true })).toBeInViewport();
 });
 
@@ -160,7 +167,7 @@ test('People Details stays reachable under a tall header at desktop width', asyn
   await page.mouse.wheel(0, 5000);
   await expect(pane.getByRole('button', { name: 'Show fewer' })).toBeInViewport();
   await expect(pane.getByRole('radio', { name: 'Details', exact: true })).toBeInViewport();
-  expect(await pane.locator('[data-scroll-pane]').evaluate(el => el.clientHeight)).toBeGreaterThanOrEqual(400);
+  expect(await pane.locator('.details[data-scroll-pane]').evaluate(el => el.clientHeight)).toBeGreaterThanOrEqual(400);
 
   await pane.getByRole('radio', { name: 'Files', exact: true }).click();
   await expect.poll(() => pane.locator('.files').evaluate(el => el.clientHeight)).toBeGreaterThanOrEqual(400);
@@ -175,7 +182,7 @@ test('Directory opens an accessible narrow People page and returns to its list',
   await row.click();
   const drawer = page.getByRole('group', { name: 'Person page' });
   await expect(drawer).toBeVisible();
-  await expect(drawer.getByRole('radio', { name: 'Messages', exact: true })).toBeChecked();
+  await expect(drawer.getByRole('radio', { name: 'Timeline', exact: true })).toBeChecked();
   await expectNoAxeViolations(page, 'Directory narrow drawer');
   await drawer.getByRole('button', { name: 'Back to People', exact: true }).click();
   await expect(drawer).toBeHidden();

@@ -9,14 +9,16 @@ test('Person Details aligns desktop and phone content and uses shared phone edit
   await installDirectoryReviewArchive(page);
   const profile = emptyProfile({ ...person(7, 4, [701, 702], 'Synthetic One'), created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-02T00:00:00Z' });
   profile.names = [{ person_id: 7, name_kind: 'preferred', original_value: 'Synthetic One', formatted: 'Synthetic One', is_derived: false, envelope: { id: 1, ordinal: 0, source: 'user', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-02T00:00:00Z', vcard: {} } }];
+  // Enough rows that Details is taller than a phone.
+  profile.contact_points = Array.from({ length: 20 }, (_, index) => ({ person_id: 7, identity_key: `synthetic-${index}`, address_kind: 'email' as const, original_value: `synthetic${index}@example.com`, normalized_value: `synthetic${index}@example.com`, normalization: 'email' as const, normalization_version: 1, envelope: { id: 11 + index, ordinal: index, source: 'user', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-02T00:00:00Z', vcard: {} } }));
   await page.route('**/api/v1/people/7/profile', route => route.fulfill({ headers: { ETag: '"person-7-r4"' }, json: profile }));
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/?explore=' + encodeURIComponent(JSON.stringify({ workspace: 'relationships', directoryPersonID: 7 })));
-  await page.getByRole('radio', { name: 'Details', exact: true }).click();
+  await page.getByRole('button', { name: 'Open details' }).click();
   const geometry = await page.evaluate(() => {
     const box = (element: Element | null) => element!.getBoundingClientRect();
     const person = document.querySelector('section.person-page')!;
-    const pane = person.querySelector<HTMLElement>('[data-scroll-pane]')!;
+    const pane = person.querySelector<HTMLElement>('.details[data-scroll-pane]')!;
     const style = getComputedStyle(pane);
     const content = box(pane.firstElementChild);
     return {
@@ -32,16 +34,18 @@ test('Person Details aligns desktop and phone content and uses shared phone edit
   expect(geometry.right, 'and 16 at the right').toBe(16);
 
   await page.setViewportSize({ width: 390, height: 844 });
+  // A narrow page moves Details into a tab.
+  await page.getByRole('radio', { name: 'Details', exact: true }).click();
   // The shell switches to its phone layout a frame after the resize, so wait for the pane to fit before measuring.
   await expect.poll(() => page.evaluate(() => {
-    const pane = document.querySelector('section.person-page [data-scroll-pane]')!;
+    const pane = document.querySelector('section.person-page .details[data-scroll-pane]')!;
     return pane.scrollWidth - pane.clientWidth;
   }), { message: 'nothing is wider than the pane' }).toBe(0);
   const phone = await page.evaluate(() => {
     const person = document.querySelector('section.person-page')!;
     const row = person.querySelector('.fields .detail-row:has(.actions)')!;
     const label = row.querySelector('.label')!.getBoundingClientRect(), value = row.querySelector('.value')!.getBoundingClientRect();
-    return { label: label.width, sameLine: Math.abs(label.top - value.top), right: person.getBoundingClientRect().right - row.getBoundingClientRect().right };
+    return { label: label.width, sameLine: Math.abs(label.top - value.top), right: person.getBoundingClientRect().right - person.querySelector('.details')!.firstElementChild!.getBoundingClientRect().right };
   });
   expect(phone.label, 'the label column is 120 on a phone').toBe(120);
   expect(phone.sameLine, 'the value stays beside its label').toBeLessThanOrEqual(2);
@@ -218,7 +222,7 @@ test('copy feedback keeps contact rows in place across lengths and viewports', a
     await page.unroute('**/api/v1/people/7/profile');
     await page.route('**/api/v1/people/7/profile', route => route.fulfill({ headers: { ETag: '"person-7-r4"' }, json: profile }));
     await page.goto('/?explore=' + encodeURIComponent(JSON.stringify({ workspace: 'relationships', directoryPersonID: 7 })));
-    await page.getByRole('radio', { name: 'Details', exact: true }).click();
+    await page.getByRole('button', { name: 'Open details' }).click();
     const copy = page.getByRole('button', { name: `Copy ${emails[0]}` });
     const row = page.locator('.detail-row').filter({ has: copy });
     const next = page.getByRole('button', { name: `Copy ${emails[1]}` });
