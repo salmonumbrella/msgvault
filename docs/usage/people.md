@@ -698,8 +698,8 @@ Seven questions look at contact history or missing details. Use this wording:
 ### What it reads
 
 Ask lists saved people only, not unsaved contacts. It reads their profiles and,
-for questions about a topic, the [messages they sent](#how-messages-match). In
-each profile it looks at current:
+for questions about a topic or email domain, the
+[messages they sent](#how-messages-match). In each profile it looks at current:
 
 - names, postal addresses, and websites
 - email addresses, phone numbers, and chat names, including those from linked
@@ -726,9 +726,10 @@ Ask searches the subject and text of email and chat messages. It leaves out
 messages you sent, automated senders, messages deleted at their source, and chats
 that [default search leaves out](/docs/configuration/#conversation-archive-tiers).
 
-Ask drops words such as "who", "loves", "wrote", "talked", and "emailed", and
-searches for the rest as typed. One message must contain every remaining word,
-in any order:
+Ask drops words such as "who" and "loves", and the phrase that asks the question,
+such as "who wrote about" or "who emailed me about". Elsewhere, words such as
+"writing" and "talk" are searched, as in "creative writing". One message must
+contain every remaining word as typed, in any order:
 
 - Longer words that start with yours match too: "climb" finds "climbing", but
   "climbs" does not.
@@ -736,11 +737,11 @@ in any order:
   `"natural wine"` also finds "natural winery".
 - Punctuation is ignored, so `C++` finds every word that starts with "c".
 
-People whose name matches or whose profile holds every word come first, then
-people who wrote about the topic. Those who wrote more, and more recently,
-generally come before other writers. Profiles with only some of the words come
-last. They are left out when another profile holds every word, unless Ask
-recognized a place, organization, or category in plain words.
+People whose name or email domain matches, or whose profile holds every word,
+come first, then people who wrote about the topic. Those who wrote more, and
+more recently, generally come before other writers. Profiles with only some of
+the words come last. They are left out when another profile holds every word,
+unless Ask recognized a place, organization, or category in plain words.
 
 Ask does not search messages when:
 
@@ -748,8 +749,7 @@ Ask does not search messages when:
   as in "Who do I know?"
 - the question is just a saved person's name, first name, or last name, without
   quotes, as in "Who is Ana Silva?"
-- you ask for an email address, email domain, or phone number that a saved
-  person has
+- you ask for an email address or phone number that a saved person has
 - nobody matches the filters
 
 A matching message is a lead, not proof:
