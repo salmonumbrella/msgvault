@@ -61,6 +61,10 @@ format that matches the export.
 | LinkedIn → Get a copy of your data → Connections | `Connections.csv` | `linkedin-csv` |
 | Facebook → Download your information → JSON → Friends and followers | `friends.json` | `facebook-json` |
 
+msgvault refuses to preview or save a LinkedIn file without First Name,
+Last Name and Email Address columns. Google files need a numbered column
+such as `E-mail 1 - Value`, a Labels column or a Group Membership column.
+
 Run the command to preview the file on your configured daemon. Answer
 `yes` to upload it again and save, or `no` to leave the archive unchanged.
 The daemon checks matches again when you save. If your address book
@@ -114,7 +118,9 @@ Rejecting the pair keeps the senders apart.
 
 The report names new profiles with past conversations and counts matches,
 entries to review, failures and skipped cards (groups, unreadable cards or
-missing names). The `left_out` list counts details by kind and reason.
+missing names). The `left_out` list counts personal details by kind and reason.
+For example, two filled website columns count as two `website` values, with no
+extra counts for column labels or file metadata.
 `unsupported` means the importer cannot save that kind yet. `value` and
 `metadata` flag unusable values and labels or marks. `kept` means an
 existing value took precedence. `ambiguous` means the person or organization

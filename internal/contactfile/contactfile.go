@@ -156,11 +156,46 @@ func (f *reader) card(data []byte) error {
 		return f.add(bad)
 	}
 	e := store.PersonImportEntryInput{Details: details}
-	f.Unread = append(f.Unread, unread...)
+	f.cardOmissions(unread)
 	if e.Name() == "" {
 		addName(&e, card.StructuredName())
 	}
 	return f.add(e)
+}
+
+var cardKinds = map[string]string{
+	"BDAY": "birthday", "ANNIVERSARY": "anniversary", "X-ANNIVERSARY": "anniversary",
+	"X-ABDATE": "date", "DEATHDATE": "date of death", "NICKNAME": "nickname",
+	"URL": "website", "IMPP": "chat address", "SOCIALPROFILE": "social profile",
+	"X-SOCIALPROFILE": "social profile", "PHOTO": "photo", "CATEGORIES": "category",
+	"RELATED": "related person", "X-ABRELATEDNAMES": "related person",
+	"TITLE": "job title", "ROLE": "role", "ORG": "department",
+	"EMAIL": "email", "TEL": "phone", "ADR": "address", "NOTE": "note",
+	"FN": "full_name", "X-ABLABEL": "label", "GENDER": "gender",
+	"PRONOUNS": "pronouns", "LANG": "language", "TZ": "time zone", "GEO": "location",
+}
+
+func (f *reader) cardOmissions(unread []vcard.UnreadDetail) {
+	for _, d := range unread {
+		switch d.Property {
+		case "PRODID", "UID", "REV", "X-ABUID", "SOURCE", "CLIENTPIDMAP", "KIND", "SORT-STRING", "X-ABSHOWAS", "X-ABADR", "CREATED":
+			continue
+		case "X-ABLABEL":
+			// Only a failed label on a readable point is a separate loss.
+			if d.Reason != vcard.UnreadMetadata {
+				continue
+			}
+		case "ORG":
+			if d.Reason == vcard.UnreadValue {
+				f.omit("job", d.Reason)
+				continue
+			}
+		}
+		if strings.HasPrefix(d.Property, "X-ADDRESSBOOKSERVER") || strings.HasPrefix(d.Property, "X-IMAGE") {
+			continue
+		}
+		f.omit(cmp.Or(cardKinds[d.Property], "other"), d.Reason)
+	}
 }
 
 func (f *reader) omit(kind string, reason vcard.UnreadReason) {
@@ -171,7 +206,7 @@ func (f *reader) job(e *store.PersonImportEntryInput, org, title string) {
 	if org != "" {
 		e.Details = append(e.Details, vcard.CardDetail{Kind: vcard.DetailJob, Job: &vcard.Job{Organization: org, Title: title}})
 	} else if title != "" {
-		f.omit("TITLE", vcard.UnreadUnsupported)
+		f.omit("job title", vcard.UnreadUnsupported)
 	}
 }
 
@@ -191,11 +226,11 @@ func (f *reader) connection(row map[string]string) error {
 		case "first name", "last name", "company", "position", "email address":
 		case "url":
 			if e.LinkedInURL == "" && v != "" {
-				f.omit(k, vcard.UnreadValue)
+				f.omit("social profile", vcard.UnreadValue)
 			}
 		default:
 			if v != "" {
-				f.omit(k, vcard.UnreadUnsupported)
+				f.omit(cmp.Or(csvKinds[k], "other"), vcard.UnreadUnsupported)
 			}
 		}
 	}
@@ -249,6 +284,28 @@ func googleAddresses(row map[string]string, prefix, label string) []vcard.CardDe
 	return slices.DeleteFunc(details, func(d vcard.CardDetail) bool { return d.Value == "" })
 }
 
+func googleColumn(prefix string) (kind string, numbered bool) {
+	i := strings.LastIndexByte(prefix, ' ')
+	if i > 0 && i+1 < len(prefix) && strings.Trim(prefix[i+1:], "0123456789") == "" {
+		return prefix[:i], true
+	}
+	return prefix, false
+}
+
+func googleHeader(h string) bool {
+	prefix, field, _ := strings.Cut(h, " - ")
+	_, numbered := googleColumn(prefix)
+	return h == "labels" || h == "group membership" || numbered && field != ""
+}
+
+var csvKinds = map[string]string{
+	"website": "website", "relation": "related person", "date": "date", "event": "date",
+	"custom field": "custom field", "im": "chat address", "photo": "photo",
+	"labels": "category", "group membership": "category", "nickname": "nickname",
+	"birthday": "birthday", "anniversary": "anniversary", "organization department": "department",
+	"organization": "job", "connected on": "date",
+}
+
 func (f *reader) google(data []byte) error {
 	r := csv.NewReader(bytes.NewReader(data))
 	r.FieldsPerRecord = -1
@@ -261,6 +318,9 @@ func (f *reader) google(data []byte) error {
 	}
 	for i, h := range headers {
 		headers[i] = strings.ToLower(strings.TrimSpace(h))
+	}
+	if !slices.ContainsFunc(headers, googleHeader) {
+		return errors.New("this isn't a Google Contacts CSV: choose a Google CSV export with numbered columns, Labels or Group Membership")
 	}
 	for {
 		values, err := r.Read()
@@ -296,8 +356,8 @@ func (f *reader) google(data []byte) error {
 				continue
 			}
 			prefix, field, _ := strings.Cut(h, " - ")
-			kind, _, _ := strings.Cut(prefix, " ")
-			if (kind == "e-mail" || kind == "email" || kind == "phone" || kind == "address") && (field == "type" || field == "label") {
+			kind, _ := googleColumn(prefix)
+			if field == "type" || field == "label" {
 				continue
 			}
 			label := cmp.Or(row[prefix+" - label"], row[prefix+" - type"])
@@ -317,7 +377,7 @@ func (f *reader) google(data []byte) error {
 				case kind == "phone" && field == "value":
 					d.Kind = vcard.DetailPhone
 				default:
-					f.omit(h, vcard.UnreadUnsupported)
+					f.omit(cmp.Or(csvKinds[kind], "other"), vcard.UnreadUnsupported)
 					continue
 				}
 				setGoogleLabel(&d, label)

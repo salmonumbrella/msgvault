@@ -1147,15 +1147,19 @@ A missing or mismatched token, including after a daemon restart, returns
 409 `contact_import_preview_required`. The daemon repeats matching and
 returns 201 with the saved report.
 
-Invalid input returns 400, a file
-over 10 MiB or 5,000 named entries returns 413, and a file without a
+Invalid input, including a CSV header that fails the
+[selected format’s checks](/docs/usage/people/#import-a-contacts-file),
+returns 400 `invalid_contact_file` before preview or save. A file over
+10 MiB or 5,000 named entries returns 413, and a file without a
 usable name returns 422. These checks happen before any writes.
 
 `GET /api/v1/people/imports` returns the newest 20 reports in `imports`
 without entry details. An unfinished import reads `interrupted` until it
 finishes. `GET /api/v1/person-imports/{id}` includes `with_history`, `skipped`,
 `failed` and `review` entries. The `left_out` array reports a `count` for
-each `kind` and `reason` without returning the value. See
+each `kind` and `reason` without returning the value. Kinds describe personal
+details such as `birthday` and `chat address`, omit file metadata and use
+`other` for unknown properties. See
 [Import a contacts file](/docs/usage/people/#import-a-contacts-file)
 for matching and retry behavior.
 

@@ -40,7 +40,7 @@ END:VCARD
 `, false)
 	assert.Equal(t, store.PersonImportCounts{Created: 2, Skipped: 1}, got.Counts)
 	assert.ElementsMatch(t, []store.PersonImportLeftOut{
-		{Kind: "NICKNAME", Reason: "unsupported", Count: 1},
+		{Kind: "nickname", Reason: "unsupported", Count: 1},
 		{Kind: "phone", Reason: "value", Count: 1},
 	}, got.LeftOut)
 	report, err := json.Marshal(got)
@@ -305,7 +305,7 @@ func TestPersonImportLinkedInAndLaterChat(t *testing.T) {
 	const url = "https://www.linkedin.com/in/ada-example"
 	pid, err := st.EnsureParticipantByIdentifierContext(ctx, "linkedin", url, "Ada")
 	require.NoError(t, err)
-	r := importFile(t, st, "linkedin_csv", "First Name,Last Name,URL\nAda,Example,"+url+"\nBen,Example,https://www.linkedin.com/in/ben-example\n", false)
+	r := importFile(t, st, "linkedin_csv", "First Name,Last Name,URL,Email Address\nAda,Example,"+url+"\nBen,Example,https://www.linkedin.com/in/ben-example\n", false)
 	assert.Equal(t, 2, r.Counts.Created)
 	people, err := st.ListPersonsContext(ctx)
 	require.NoError(t, err)

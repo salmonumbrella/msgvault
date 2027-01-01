@@ -25,7 +25,7 @@ func TestImportPeopleFile(t *testing.T) {
 	}
 	const list = "/api/v1/people/imports"
 	const path = list + "?format=vcard&file_name=contacts.vcf"
-	body := []byte("BEGIN:VCARD\nVERSION:3.0\nFN:Ada\nTEL:555-0100\nEND:VCARD\n")
+	body := []byte("BEGIN:VCARD\nVERSION:3.0\nFN:Ada\nPRODID:Example\nBDAY:20000101\nTEL:555-0100\nEND:VCARD\n")
 	for _, tc := range []struct {
 		url    string
 		data   []byte
@@ -40,12 +40,28 @@ func TestImportPeopleFile(t *testing.T) {
 		rec := upload(tc.url, tc.data)
 		require.Equal(t, tc.status, rec.Code, rec.Body.String())
 	}
+	for _, tc := range []struct{ format, csv, want string }{
+		{"linkedin_csv", "First Name,Last Name,E-mail 1 - Value\nAda,Example,ada@example.com", "LinkedIn Connections.csv"},
+		{"google_csv", "First Name,Last Name,Email Address\nAda,Example,ada@example.com", "Google Contacts CSV"},
+		{"google_csv", "First Name,Last Name,E-mail Address\nAda,Example,ada@example.com", "Google Contacts CSV"},
+	} {
+		for _, query := range []string{"&dry_run=true", "&preview_token=invalid"} {
+			rec := upload(list+"?file_name=contacts.csv&format="+tc.format+query, []byte(tc.csv))
+			assert.Equal(t, 400, rec.Code)
+			assert.Contains(t, rec.Body.String(), "invalid_contact_file")
+			assert.Contains(t, rec.Body.String(), tc.want)
+		}
+	}
 	preview := upload(path+"&dry_run=true", body)
 	require.Equal(t, 200, preview.Code)
 	var plan store.PersonImport
 	require.NoError(t, json.Unmarshal(preview.Body.Bytes(), &plan))
 	require.NotEmpty(t, plan.PreviewToken)
 	assert.Equal(t, "preview", plan.Status)
+	assert.ElementsMatch(t, []store.PersonImportLeftOut{
+		{Kind: "birthday", Reason: "unsupported", Count: 1},
+		{Kind: "phone", Reason: "value", Count: 1},
+	}, plan.LeftOut)
 	save := path + "&preview_token=" + plan.PreviewToken
 	malformed := upload(save+"&dry_run=%ZZ", body)
 	require.Equal(t, 400, malformed.Code, malformed.Body.String())
@@ -67,6 +83,7 @@ func TestImportPeopleFile(t *testing.T) {
 	var r store.PersonImport
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &r))
 	assert.Equal(t, 1, r.Counts.Created)
+	assert.Equal(t, plan.LeftOut, r.LeftOut)
 	assert.Equal(t, "contacts.vcf", r.FileName)
 	get = personRequest(t, srv, http.MethodGet, list, nil, "")
 	require.NoError(t, json.Unmarshal(get.Body.Bytes(), &reports))
