@@ -130,7 +130,7 @@ describe('MapWorkspace', () => {
   it('adds each shape to a selection that outlasts the filter, lists it and clears it', async () => {
     const { rerender } = setup();
     await status('3 in view, of 3 on the map');
-    expect(spoken()).toBe('');
+    expect(spoken()).toBe('0 selected');
 
     await press('Draw round Lisbon');
     await press('Draw round Ana and Suva');
@@ -148,7 +148,7 @@ describe('MapWorkspace', () => {
 
     screen.getByRole('button', { name: 'Clear selection' }).focus();
     await press('Clear selection');
-    expect(spoken()).toBe('');
+    expect(spoken()).toBe('0 selected');
     expect(screen.queryByRole('button', { name: 'Zoom to selection' })).toBeNull();
     expect(screen.getByRole('complementary', { name: 'People in view' })).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Fit all' }));
@@ -173,11 +173,12 @@ describe('MapWorkspace', () => {
 
   it('offers only All in view on a touch screen', async () => {
     const original = window.matchMedia;
-    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({ ...original(query), matches: query === MEDIA.touch }));
+    const media = vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({ ...original(query), matches: query === MEDIA.touch }));
     setup();
     await status('3 in view, of 3 on the map');
     const items = [...(await menu()).querySelectorAll('[role^="menuitem"]')];
     expect(items.map((item) => item.textContent?.trim())).toEqual(['All in view']);
+    media.mockRestore();
   });
 
   it('says how to place a person when no one is on the map', async () => {

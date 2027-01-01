@@ -43,9 +43,17 @@ describe('AppShell on Map', () => {
         .map((option) => option.textContent ?? '');
       await fireEvent.keyDown(within(palette).getByRole('combobox'), { key: 'Escape' });
       await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Messages commands' })).toBeNull());
-      return ['Open filters', 'Fit everyone on the Map', 'Show or hide People in view on the Map']
+      return [
+        'Open filters', 'Fit everyone on the Map', 'Show or hide People in view on the Map',
+        'Select people on the Map by drawing round them',
+      ]
         .filter((label) => names.some((name) => name.includes(label)));
     };
+    expect(await commands()).toEqual([
+      'Fit everyone on the Map', 'Show or hide People in view on the Map', 'Select people on the Map by drawing round them',
+    ]);
+    // A browser that cannot draw the map has nothing to draw a lasso on.
+    await fireEvent.click(screen.getByRole('button', { name: 'Lose WebGL' }));
     expect(await commands()).toEqual(['Fit everyone on the Map', 'Show or hide People in view on the Map']);
 
     const filter = screen.getByRole('searchbox', { name: 'Filter people' });

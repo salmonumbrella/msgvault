@@ -1162,7 +1162,7 @@
           // On Map, F fits everyone, so the palette names that instead of filters.
           (id === 'open-filters' && exploreState.current.workspace === 'map') ||
           (id.startsWith('map-') && exploreState.current.workspace !== 'map') ||
-          (id === 'map-lasso' && touch.current) ||
+          (id === 'map-lasso' && !mapPage?.canLasso()) ||
           (id === 'clear-selection' && (exploreState.current.workspace !== 'everything' || !selection.active)) ||
           (id === 'review-delete-selected' && reviewSelection?.mode !== 'explicit') ||
           (id === 'review-delete-matching' && reviewSelection?.mode !== 'all_matching'),

@@ -157,9 +157,14 @@
     if (held) keepFocus();
   }
 
+  /** Whether there is a map to draw a lasso on, and a mouse to draw it with. */
+  export function canLasso(): boolean {
+    return mapped && !touch.current;
+  }
+
   /** Turns Lasso select on or off from the keyboard. */
   export function toggleLasso(): void {
-    if (mapped && !touch.current) lasso = !lasso;
+    if (canLasso()) lasso = !lasso;
   }
 
   /** Takes an Esc that no card, menu or dialog used: it leaves the lasso, then clears the selection. */
@@ -277,7 +282,7 @@
       {/if}
       {#if mapped}
         <!-- Outlives the bar, so the first count is announced. -->
-        <span class="kit-sr-only" role="status" aria-label="Selection status">{selected.length ? summary : ''}</span>
+        <span class="kit-sr-only" role="status" aria-label="Selection status">{summary}</span>
       {/if}
     </div>
   </div>
