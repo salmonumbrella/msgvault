@@ -2034,22 +2034,18 @@ describe('AppShell', () => {
       await waitFor(() => expect(document.activeElement).toBe(heading));
     });
 
-    it.each([
-      { target: 'navigation opener', arrange: () => { window.innerWidth = 700; }, find: () => screen.getByRole('button', { name: 'Open navigation' }) },
-      { target: 'current tab', arrange: phoneWindow, find: () => tab('Sources') },
-    ])('focuses the $target after Back on narrow screens', async ({ arrange, find }) => {
-      arrange();
+    it('focuses the navigation opener after Back on narrow screens', async () => {
+      window.innerWidth = 480;
       const state = shellState('sources');
       render(AppShell, { client: exploreClient(), state, enabled: false });
       await fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
-      const drawer = await screen.findByRole('dialog', { name: 'Navigation' });
-      await fireEvent.click(within(drawer).getByRole('button', { name: 'Settings' }));
+      await fireEvent.click(await screen.findByRole('button', { name: 'Settings' }));
       await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Navigation' })).toBeNull());
       (document.activeElement as HTMLElement).blur();
 
       window.history.back();
       await waitFor(() => expect(state.current.workspace).toBe('sources'));
-      await waitFor(() => expect(document.activeElement).toBe(find()));
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open navigation' })));
     });
 
     it.each([
@@ -2074,19 +2070,16 @@ describe('AppShell', () => {
       expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: filter }));
     });
 
-    it.each([
-      { section: 'Sources', workspace: 'sources', open: 'nothing', selectedRow: null, entries: 0 },
-      { section: 'Messages', workspace: 'everything', open: 'a message', selectedRow: 'message:1', entries: 1 },
-    ])('on a repeat $section tap with $open open, closes only what is open', async ({ section, workspace, selectedRow, entries }) => {
+    it('keeps the open message on a repeat Messages tap', async () => {
       phoneWindow();
-      const state = shellState(workspace, { selectedRow });
+      const state = shellState('everything', { selectedRow: 'message:1' });
       render(AppShell, { client: exploreClient(), state, enabled: false });
       const push = vi.spyOn(window.history, 'pushState').mockClear();
 
-      await fireEvent.click(tab(section));
+      await fireEvent.click(tab('Messages'));
 
-      expect(state.current).toMatchObject({ workspace, selectedRow: null });
-      expect(push).toHaveBeenCalledTimes(entries);
+      expect(state.current).toMatchObject({ workspace: 'everything', selectedRow: 'message:1' });
+      expect(push).not.toHaveBeenCalled();
       push.mockRestore();
     });
   });

@@ -110,10 +110,18 @@ test('the tab bar opens a section in one tap, clear of the cutouts', async ({ pa
   await filter.blur();
   await expect(bar).toBeVisible();
 
+  // Back with the filter focused hands focus to the drawer opener, so the bar returns.
+  const opener = page.getByRole('button', { name: 'Open navigation' });
+  await filter.focus();
+  await expect(bar).toBeHidden();
+  await page.goBack();
+  await expect(opener).toBeFocused();
+  await expect(bar).toBeVisible();
+
   // On its side the phone is wider than the bar's 640px.
   await page.setViewportSize({ width: 844, height: 390 });
   await expect(bar).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Open navigation' })).toBeVisible();
+  await expect(opener).toBeVisible();
 });
 
 test('Login clears the top cutout', async ({ page }) => {

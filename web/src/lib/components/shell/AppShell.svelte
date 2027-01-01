@@ -388,16 +388,15 @@
     if (workspace === 'settings') cardDAVSettingsRequest = undefined;
     commitWorkspace(workspace);
   }
-  // A second tap on a section closes what is open there, and does nothing when nothing is.
-  // On the People list it focuses the filter.
+  // A second tap on People closes what is open there, and on the list focuses the filter.
   function selectTab(id: string): void {
-    const { workspace, selectedRow, relationshipTarget, directoryPersonID, peopleDuplicates } = exploreState.current;
+    const { workspace, relationshipTarget, directoryPersonID, peopleDuplicates } = exploreState.current;
     if (id !== workspace) openWorkspaceTab(id as ExploreWorkspace);
     else if (id === 'relationships') {
       if (relationshipTarget !== null || directoryPersonID !== null || peopleDuplicates) {
         commitNavigation({ directoryPersonID: null, relationshipTarget: null, relationshipFiles: false, peopleDuplicates: false });
       } else searchInput?.focus(); // Within the tap, so that iOS opens the keyboard.
-    } else if (selectedRow !== null) openWorkspaceTab(id);
+    }
   }
   function commitGrouping(dimension: ExploreGroupDimension): void {
     beforeCommit();
@@ -540,11 +539,10 @@
     return drawerOpenerHost?.querySelector('button') ?? null;
   }
 
-  // Below NARROW_WIDTH the sidebar is not rendered. A phone's tab bar marks the
-  // current section; in a wider window, and where no tab is current, the drawer
-  // opener stands in.
+  // Below NARROW_WIDTH the sidebar is not rendered, so the drawer opener
+  // stands in for the current navigation item.
   function navigationFocusTarget(): HTMLElement | null {
-    const navigation = document.querySelector<HTMLElement>('button[aria-current="page"]') ?? drawerOpener();
+    const navigation = document.querySelector<HTMLElement>('button[aria-current="page"]:not(.kit-bottom-nav__tab)') ?? drawerOpener();
     if (navigation) return navigation;
     const heading = shellRoot?.querySelector<HTMLElement>('.app-main h1') ?? null;
     heading?.setAttribute('tabindex', '-1');
