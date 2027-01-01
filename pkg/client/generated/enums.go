@@ -3703,7 +3703,7 @@ func (t TelemetryEventResponseStatus) Validate() error {
 	}
 }
 
-// UnplacedPersonReason no_town means the address has no town or address text to read; town_not_found means no known town matched
+// UnplacedPersonReason no_town means the address has no town or address text to read; town_not_found means no single town could be matched. A one-line address must end with its region or country
 type UnplacedPersonReason string
 
 const (

@@ -1280,7 +1280,7 @@ attributes, and media are always excluded (`excluded: ["sensitive_attributes", "
 
 **Endpoint:** `GET /api/v1/map/people`
 
-On unreleased `main`, returns a map location for each saved person with a
+On unreleased `main`, looks up a map location for each saved person with a
 current postal address. Each person appears once, at their preferred address
 or the first one on their profile if none is preferred. The lookup uses a built-in town list and makes no outside requests. The route is
 owner-only, so restricted agent tokens cannot use it.
@@ -1302,7 +1302,7 @@ owner-only, so restricted agent tokens cannot use it.
 | `pin_source` | `saved_point` | The coordinates come from the address's `geo_uri`. |
 | `pin_source` | `town_center` | The coordinates are the center of the town in `matched_place`. |
 | `reason` | `no_town` | The address has no town or address text to read, such as one with only a region. |
-| `reason` | `town_not_found` | No town in the list matched the address. |
+| `reason` | `town_not_found` | No single town could be matched. A one-line address must end with its region or country. |
 
 People without a current postal address appear in neither list. See
 [where saved people live](usage/people.md#see-where-saved-people-live) for which

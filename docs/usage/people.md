@@ -666,20 +666,30 @@ provides the same result. See the [CLI options](/docs/cli-reference/#person-who-
 
 ## See where saved people live
 
-On unreleased `main`, the [map API](../api-server.md#get-apiv1mappeople) returns
+On unreleased `main`, the [map API](../api-server.md#get-apiv1mappeople) looks up
 a map location for each saved person with a current postal address. msgvault uses
 coordinates saved with the address when it can read them. Otherwise it uses the
 center of the town in the address, found in a town list built into msgvault. The
 lookup runs on your msgvault server and sends no address to an outside service.
 
 Each person appears once, at their preferred current postal address, or the first
-one on their profile if none is preferred. Include the region and country, as in
-`King City, Ontario, Canada`. In a one-line address, put a comma after the town,
-and before it when a postcode or street comes first (`Austin, TX`;
-`1016 GV, Amsterdam`). If several towns still match, msgvault prefers those with
-more than 100,000 people whose main name matches, then picks the one with the
-most people. The response names the town
-it matched so you can spot a wrong guess, and lists the people it couldn't place.
+one on their profile if none is preferred. An address typed on one line must end
+with its region (such as a state or province) or country to get a pin. Separate
+the town with commas, as in `Austin, TX` or `1016 GV, Amsterdam, Netherlands`. If
+several towns match, a town's own name beats another town's alternative name,
+then the town with the most people wins. The response names the town it matched
+so you can spot a wrong guess.
+
+The response also lists the people it couldn't place. To fix the usual causes:
+
+- **No region or country at the end** (`12 Example Road, Lisbon`): add one, as in
+  `12 Example Road, Lisbon, Portugal`.
+- **Two possible towns** (`Marbella, Málaga, Spain`): keep only the one you mean,
+  as in `Marbella, Spain`.
+- **Only a town, whose name a larger city also uses** (`Roma`): add the region or
+  country.
+- **A town missing from the built-in list**, such as a small village: it stays
+  unplaced unless the address has saved coordinates.
 
 Addresses synced from an address book don't reach profiles yet, so those
 contacts don't appear. Add an address with `msgvault person create --address` or
