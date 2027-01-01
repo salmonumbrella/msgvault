@@ -9,7 +9,11 @@ import PeoplePalette from './PeoplePalette.svelte';
 const RECENT_KEY = 'msgvault.palette.recent-people';
 const person = (id: number, name: string) => directoryPerson(id, { display_name: name, organizations: ['Example Labs'] });
 
-function renderPalette(answer: (query: string) => Response | Promise<Response>, create = () => Response.json({ id: 9 }, { status: 201 })) {
+function renderPalette(
+  answer: (query: string) => Response | Promise<Response>,
+  create = () => Response.json({ id: 9 }, { status: 201 }),
+  commands: PaletteCommand[] = [{ id: 'go:relationships', label: 'People', section: 'Go to' }],
+) {
   const searches: string[] = [];
   const writes: unknown[] = [];
   const client = createAPIClient(async (input) => {
@@ -35,7 +39,7 @@ function renderPalette(answer: (query: string) => Response | Promise<Response>, 
     recentPeople: new RecentPeople(),
     onopenperson: opened,
     oncreated: created,
-    commands: [{ id: 'go:relationships', label: 'People', section: 'Go to' }],
+    commands,
     fallbacks: (query: string) => [{ id: 'search:archive', label: `Search archive for "${query}"`, section: 'Search' }],
     onrun: (command: PaletteCommand) => ran.push(command.id),
   });
@@ -76,9 +80,15 @@ it('lists people in the server order, and Enter opens and remembers the first', 
 });
 
 it('runs a command typed exactly ahead of a matching person', async () => {
-  const { ran, opened } = renderPalette(() => people(person(4, 'People Ops Example')));
+  const { ran, opened } = renderPalette(() => people(person(4, 'People Ops Example')), undefined, [
+    { id: 'go:relationships', label: 'People', section: 'Go to' },
+    { id: 'open-grouping', label: 'Group by…', section: 'Actions', children: [{ id: 'group:people', label: 'People' }] },
+  ]);
   await type('people');
   await screen.findByRole('option', { name: /People Ops Example/ });
+  expect(options().slice(0, 2)).toEqual(['People', 'Group by… › People']);
+  const headings = [...document.querySelectorAll('.kit-command-palette__section')];
+  expect(headings.slice(0, 2).map((heading) => heading.textContent!.trim())).toEqual(['Go to', 'Actions']);
   await enter();
   expect(ran).toEqual(['go:relationships']);
   expect(opened).not.toHaveBeenCalled();

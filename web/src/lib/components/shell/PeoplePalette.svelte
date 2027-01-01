@@ -68,9 +68,20 @@
 
   const results = $derived.by((): PaletteCommand[] => {
     if (!text) return recentPeople.people.slice(0, 3).map((person) => personRow(person, 'Recent'));
-    const exact = commands
-      .flatMap((command) => (command.disabled ? [] : [command, ...(command.children ?? [])]))
-      .filter((command) => !command.disabled && command.label.trim().toLowerCase() === text.toLowerCase());
+    const typed = (command: PaletteCommand) => !command.disabled && command.label.trim().toLowerCase() === text.toLowerCase();
+    // kit-ui prefixes and sections only the children it matches itself, so a hosted child carries both.
+    const exact = commands.flatMap((command) =>
+      command.disabled
+        ? []
+        : [
+            ...(typed(command) ? [command] : []),
+            ...(command.children ?? []).filter(typed).map((child) => ({
+              ...child,
+              label: `${command.label} › ${child.label}`,
+              section: child.section ?? command.section,
+            })),
+          ],
+    );
     if (current && !current.people) {
       return [...exact, { id: 'person:failed', label: "Couldn't search people", section: 'People', disabled: true }];
     }

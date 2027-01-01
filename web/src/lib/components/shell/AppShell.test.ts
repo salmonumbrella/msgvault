@@ -904,7 +904,7 @@ describe('AppShell', () => {
       await fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
       palette = await screen.findByRole('dialog', { name: 'Messages commands' });
       await fireEvent.input(within(palette).getByRole('combobox'), { target: { value: 'source' } });
-      await fireEvent.click(within(palette).getByRole('option', { name: 'Source' }));
+      await fireEvent.click(within(palette).getByRole('option', { name: 'Group by… › Source' }));
       expect(state.current.groupingChain).toEqual(['source']);
       await fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
       palette = await screen.findByRole('dialog', { name: 'Messages commands' });
