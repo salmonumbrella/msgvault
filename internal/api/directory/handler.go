@@ -30,6 +30,7 @@ type Handler struct {
 	Config               *config.Config
 	Logger               *slog.Logger
 	RefreshIdentityCache func(context.Context) string
+	SaveNoteLinkTitles   func(context.Context, int64, string)
 	FillSenderCeiling    func(context.Context, *store.Person)
 }
 

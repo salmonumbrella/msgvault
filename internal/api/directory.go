@@ -21,6 +21,7 @@ func (s *Server) directoryHandler() *directory.Handler {
 		Config:               s.cfg,
 		Logger:               s.logger,
 		RefreshIdentityCache: s.refreshIdentityCacheState,
+		SaveNoteLinkTitles:   s.saveNoteLinkTitles,
 		FillSenderCeiling:    s.fillPersonSenderCeiling,
 	}
 }

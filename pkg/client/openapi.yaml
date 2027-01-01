@@ -4160,6 +4160,10 @@ components:
             - meeting
             - email
           type: string
+        link_titles:
+          additionalProperties:
+            type: string
+          type: object
         local_date:
           type: string
         ordinal:

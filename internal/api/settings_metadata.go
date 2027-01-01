@@ -269,6 +269,7 @@ var settingsMetadata = map[string]settingMetadata{
 	"imessage.media_max_participants": {"Participant limit", "Skip iMessage conversations with more people than this.", "imessage"},
 	"imessage.max_media_mb":           {"Maximum size (MiB)", "Largest iMessage attachment to copy, in MiB.", "imessage"},
 
+	"people.notes.link_previews":       {"Show titles for links in notes", "When you save a note, fetch page titles for its first five links. Those sites see this server's IP address.", ""},
 	"people.enrichment.enabled":        {"Enable person enrichment", "Run enrichment. Needs at least one provider policy and a durable suppression key.", ""},
 	"people.enrichment.schedule":       {"Enrichment schedule", "When enrichment runs.", ""},
 	"people.enrichment.batch_size":     {"Enrichment batch size", "People handled per run.", ""},

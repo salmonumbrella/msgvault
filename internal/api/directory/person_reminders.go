@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -172,6 +173,9 @@ func (s *Handler) writeReminder(w http.ResponseWriter, r *http.Request, operatio
 			status = http.StatusCreated
 		}
 		result, err = st.CreatePersonReminderContext(ctx, input)
+		if err == nil && input.SourceEntry != nil {
+			s.SaveNoteLinkTitles(ctx, *result.SourceEntryID, strings.TrimSpace(input.SourceEntry.Body))
+		}
 	case "completeReminder":
 		result, err = st.CompletePersonReminderContext(ctx, id)
 	case "reopenReminder":

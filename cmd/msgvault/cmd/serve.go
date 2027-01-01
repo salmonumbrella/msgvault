@@ -2014,6 +2014,14 @@ func (a *storeAPIAdapter) UpdateDailyNoteEntryContext(
 	return a.store.UpdateDailyNoteEntryContext(ctx, id, update)
 }
 
+func (a *storeAPIAdapter) DailyNoteLinkTitlesContext(ctx context.Context, ids []int64) (map[int64]map[string]string, error) {
+	return a.store.DailyNoteLinkTitlesContext(ctx, ids)
+}
+
+func (a *storeAPIAdapter) SetDailyNoteLinkTitlesContext(ctx context.Context, id int64, body string, titles map[string]string) error {
+	return a.store.SetDailyNoteLinkTitlesContext(ctx, id, body, titles)
+}
+
 func (a *storeAPIAdapter) ListPersonNoteEntriesNewestFirstContext(
 	ctx context.Context, personID int64, limit, offset int,
 ) (*store.PersonNoteEntriesResponse, error) {

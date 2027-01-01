@@ -826,10 +826,15 @@ type DeletionConfig struct {
 // PeopleConfig keeps the existing archive sweep and external enrichment as
 // sibling, independently disabled subsystems.
 type PeopleConfig struct {
+	Notes           PeopleNotesConfig       `toml:"notes"`
 	Sweep           peoplesweep.Config      `toml:"sweep"`
 	Enrichment      personenrichment.Config `toml:"enrichment"`
 	IdentityScoring personmatch.Config      `toml:"identity_scoring"`
 	Tiers           persontiers.Config      `toml:"tiers"`
+}
+
+type PeopleNotesConfig struct {
+	LinkPreviews bool `toml:"link_previews"`
 }
 
 // DayLocation returns the display and meeting-date zone: the [activity] timezone

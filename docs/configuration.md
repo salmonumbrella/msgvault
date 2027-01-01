@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: Configuration
 description: Configuration file reference, environment variables, and file locations.
 ---
@@ -198,6 +198,21 @@ limit. If you change `[activity] timezone` or `max_direct_counterparts`, counts
 keep using the stored projection values and the commands print a warning until
 you rebuild the projection with `msgvault activity build`. See
 [choose people to maintain](usage/people-automation.md#choose-people-to-maintain).
+
+## People notes
+
+```toml
+[people.notes]
+link_previews = false
+```
+
+| Key | Default | Description |
+|---|---|---|
+| `link_previews` | `false` | Each time you save the text of a [dated note](usage/people.md#keep-dated-notes), fetch page titles for its first five links and show them in place of the addresses. Those sites see the IP address of the computer running msgvault. |
+
+You can also change this in **Settings > People**. It takes effect without a
+restart. Turning it off stops fetching and hides titles already fetched; turning
+it on shows them again, except in notes whose text changed while it was off.
 
 ## People sweep inference
 

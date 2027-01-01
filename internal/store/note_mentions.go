@@ -22,10 +22,18 @@ func ParseNoteMentions(body string) []int64 {
 
 // PlainNoteText renders mentions for readers without person links.
 func PlainNoteText(body string) string {
+	return replaceNoteMentions(body, func(label string) string { return "@" + label })
+}
+
+func NoteTextWithoutMentions(body string) string {
+	return replaceNoteMentions(body, func(string) string { return "\n" })
+}
+
+func replaceNoteMentions(body string, replace func(string) string) string {
 	return noteMention.ReplaceAllStringFunc(body, func(token string) string {
 		match := noteMention.FindStringSubmatch(token)
 		if id, err := strconv.ParseInt(match[2], 10, 64); err == nil && id > 0 {
-			return "@" + match[1]
+			return replace(match[1])
 		}
 		return token
 	})
