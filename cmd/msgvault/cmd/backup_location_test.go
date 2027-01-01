@@ -168,13 +168,23 @@ func TestBackupRepoBuiltCLI(t *testing.T) {
 	})
 	run(t.Context(), "", "backup", "init")
 	run(t.Context(), chosen, "backup", "init")
-	run(t.Context(), "", "daemon", "start")
-	run(t.Context(), chosen, "backup", "create")
-	for path, want := range map[string]int{configured: 0, chosen: 1} {
+	checkSnapshots := func(path string, want int) {
+		t.Helper()
 		repo, err := backup.Open(path)
 		require.NoError(t, err)
 		snapshots, err := repo.ListSnapshots()
 		require.NoError(t, err)
 		assert.Len(t, snapshots, want, path)
 	}
+	run(t.Context(), "", "daemon", "start")
+	run(t.Context(), chosen, "backup", "create")
+	checkSnapshots(configured, 0)
+	checkSnapshots(chosen, 1)
+
+	run(t.Context(), "", "daemon", "stop")
+	run(t.Context(), chosen, "backup", "create")
+	checkSnapshots(chosen, 2)
+	run(t.Context(), "", "backup", "create")
+	checkSnapshots(configured, 1)
+	checkSnapshots(chosen, 2)
 }

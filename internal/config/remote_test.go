@@ -89,8 +89,20 @@ credential_provider = ["example-helper"]
 	require.NoError(t, err)
 	_, err = cfg.RemoteEndpoint()
 	require.ErrorContains(t, err, "another origin")
+	assert.ErrorContains(t, err, "https://mail.example.test:8443")
 	require.NoError(t, cfg.SelectRemote("work"))
 	selected, err := cfg.RemoteEndpoint()
 	require.NoError(t, err)
 	assert.Equal(t, "work.example.test", selected.Host)
+
+	cfg.Remote.APIKeyEnv = "EXAMPLE_API_KEY"
+	_, err = cfg.RemoteEndpoint()
+	require.ErrorContains(t, err, "cannot also set")
+	assert.ErrorContains(t, err, "https://work.example.test")
+
+	cfg.Remote.APIKeyEnv = ""
+	cfg.Remote.CredentialProvider = []string{""}
+	_, err = cfg.RemoteEndpoint()
+	require.ErrorContains(t, err, "nonblank executable")
+	assert.ErrorContains(t, err, "https://work.example.test")
 }

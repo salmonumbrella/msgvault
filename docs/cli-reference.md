@@ -3931,7 +3931,8 @@ It chooses the repository this way:
 
 - **Local daemon:** `--repo` wins, then `MSGVAULT_BACKUP_REPO` from the shell
   that runs the command. If that shell doesn't set the variable, the daemon uses
-  the value from its own environment, then `[backup].repo`. A variable that is
+  the value from its own environment, then `[backup].repo`. A daemon that a
+  command starts automatically does not keep this variable. A variable that is
   set but empty is an error unless you pass `--repo`.
 - **Remote server:** the command names the server on stderr and uses the server's
   default repository. Pass `--repo` to name another directory on that server.

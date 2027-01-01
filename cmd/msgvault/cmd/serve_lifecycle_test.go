@@ -2130,6 +2130,7 @@ func testBackgroundProcessLifetimeEnvironment(t *testing.T, persistent bool) {
 	t.Setenv("GO_WANT_HELPER_PROCESS", "1")
 	t.Setenv("GO_HELPER_MODE", "block")
 	t.Setenv(servePersistentChildEnv, strconv.FormatBool(!persistent))
+	t.Setenv("MSGVAULT_BACKUP_REPO", "chosen")
 	tree := &recordingBackgroundProcessTree{terminate: func() error { return nil }}
 	oldCommand := newServeBackgroundCommandForRun
 	oldConfigure := configureServeBackgroundCommandForRun
@@ -2138,6 +2139,17 @@ func testBackgroundProcessLifetimeEnvironment(t *testing.T, persistent bool) {
 	}
 	configureServeBackgroundCommandForRun = func(cmd *exec.Cmd) (backgroundServeCommandConfig, error) {
 		assert.Contains(cmd.Environ(), servePersistentChildEnv+"="+strconv.FormatBool(persistent))
+		var repos []string
+		for _, entry := range cmd.Env {
+			if value, ok := strings.CutPrefix(entry, "MSGVAULT_BACKUP_REPO="); ok {
+				repos = append(repos, value)
+			}
+		}
+		if persistent {
+			assert.Equal([]string{"chosen"}, repos)
+		} else {
+			assert.Empty(repos)
+		}
 		return backgroundServeCommandConfig{ProcessTree: tree}, nil
 	}
 	t.Cleanup(func() {
