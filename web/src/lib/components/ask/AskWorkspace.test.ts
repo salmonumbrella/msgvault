@@ -7,9 +7,10 @@ import AskWorkspace from './AskWorkspace.svelte';
 function show(question: string, fetchFn: typeof fetch) {
   const onAsk = vi.fn();
   const onOpenPerson = vi.fn();
-  const view = render(AskWorkspace, { client: createAPIClient(fetchFn), question, onAsk, onOpenPerson });
+  const onShowOnMap = vi.fn();
+  const view = render(AskWorkspace, { client: createAPIClient(fetchFn), question, onAsk, onOpenPerson, onShowOnMap });
   const input = screen.getByRole('searchbox', { name: 'Ask about your people' });
-  return { ...view, onAsk, onOpenPerson, input };
+  return { ...view, onAsk, onOpenPerson, onShowOnMap, input };
 }
 
 // The focused area is on the page and holds what replaced the control that had focus.
@@ -126,6 +127,17 @@ it('moves focus among cards and opens the selected person', async () => {
   }
   await fireEvent.click(cards[0]!);
   expect(onOpenPerson).toHaveBeenCalledWith(1);
+});
+
+it('offers to show the listed people on the map, and only when someone is listed', async () => {
+  const fetchFn = vi.fn<typeof fetch>().mockResolvedValueOnce(answer(2, 40)).mockResolvedValueOnce(answer(0));
+  const { onShowOnMap, rerender } = show('Lisbon', fetchFn);
+  await fireEvent.click(await screen.findByRole('button', { name: 'Show on map' }));
+  expect(onShowOnMap).toHaveBeenCalledExactlyOnceWith([1, 2]);
+  expect(screen.getByRole('status').textContent).toBe('2 of 40 matches');
+  await rerender({ question: 'Porto' });
+  await screen.findByText('No one matches');
+  expect(screen.queryByRole('button', { name: 'Show on map' })).toBeNull();
 });
 
 it.each(['escape', 'empty escape'])('clears the committed answer with %s', async mode => {

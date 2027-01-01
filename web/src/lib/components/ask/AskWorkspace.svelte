@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Button, Card, Chip, EmptyState, isComposingKey, overlayScrollbars, PageHeader, SearchInput, Spinner } from '@kenn-io/kit-ui';
+  import MapPin from '@lucide/svelte/icons/map-pin';
   import { tick } from 'svelte';
   import type { APIClient } from '../../api/client';
   import { askPeople } from '../../api/generated/api/api';
@@ -11,12 +12,13 @@
   import InlineNotice from '../common/InlineNotice.svelte';
   import MatchedText from './MatchedText.svelte';
 
-  let { client, question, activeRow = null, onAsk, onOpenPerson, inputEl = $bindable() }: {
+  let { client, question, activeRow = null, onAsk, onOpenPerson, onShowOnMap, inputEl = $bindable() }: {
     client: APIClient;
     question: string;
     activeRow?: string | null;
     onAsk: (question: string) => void;
     onOpenPerson: (id: number) => void;
+    onShowOnMap: (ids: number[]) => void;
     inputEl?: HTMLInputElement;
   } = $props();
 
@@ -27,6 +29,7 @@
   let failure = $state<string>();
   let list = $state<HTMLUListElement>();
   let content = $state<HTMLDivElement>();
+  let summary = $state<HTMLDivElement>();
 
   $effect(() => {
     void attempt;
@@ -40,10 +43,10 @@
       if (!data) throw error;
       answer = data;
       await tick();
-      // Back from a person returns to their card, unless the user has put focus somewhere.
+      // Back from a person or the map returns to what opened it, unless the user has put focus somewhere.
       if (abort.signal.aborted || document.activeElement !== document.body) return;
       const index = data.results.findIndex(result => `person:${result.person.id}` === activeRow);
-      list?.querySelectorAll('button')[index]?.focus();
+      (activeRow === 'map' ? summary?.querySelector('button') : list?.querySelectorAll('button')[index])?.focus();
     }).catch(error => {
       if (!abort.signal.aborted) failure = errorMessage(error, 'The request failed.');
     });
@@ -131,7 +134,11 @@
         {#if answer.results.length === 0}
           <EmptyState role="status" title="No one matches" description="Try fewer words, or ask about a place, an organization or a category." />
         {:else}
-          <p class="count" role="status">{matchCount(answer)}</p>
+          {@const ids = answer.results.map(result => result.person.id)}
+          <div bind:this={summary} class="summary">
+            <p class="count" role="status">{matchCount(answer)}</p>
+            <Button size="sm" surface="soft" label="Show on map" onclick={() => onShowOnMap(ids)}><MapPin size={14} aria-hidden="true" /></Button>
+          </div>
           {#if answer.narrow?.length}
             <div class="chips">
               <h2>Narrow</h2>
@@ -190,6 +197,7 @@
   .content { display: flex; max-width: 56rem; flex-direction: column; gap: var(--space-group); padding: var(--space-pane) var(--page-gutter) var(--space-section); outline: none; }
   .state, .count { margin: 0; color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
   .state { display: flex; align-items: center; gap: var(--space-2); }
+  .summary { display: flex; align-items: center; gap: var(--space-group); }
   .chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-group); }
   h2 { margin: 0; color: var(--text-muted); font-size: var(--type-meta-size); font-weight: var(--font-weight-medium, 500); line-height: var(--type-meta-line); }
   ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--control-gap); margin: 0; padding: 0; list-style: none; }
