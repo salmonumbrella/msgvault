@@ -1053,10 +1053,15 @@ part of `multipart/mixed` or `multipart/related`. An alternative containing a
 `multipart/mixed` part is unsupported. HTML-only drafts, edits that cannot be
 located safely, and unsupported MIME structures return `invalid_draft` before changing the provider draft.
 If a link displays an address, you can't edit it or add text immediately
-before or after it, even as separate words. This applies to a phone number
-with or without a country code, an email address even when its link also
-sets a subject, and a web address even when it leaves out the part starting
-with `?` or `#`. Make those changes in your mail client.
+before or after it, even as separate words. If the same link also contains
+an image, `draft edit` refuses to delete the address. Make those changes
+in your mail client.
+
+For phone links, this rule covers any label with at least seven digits or
+with the same digits as the linked number before the first `;`. For example,
+you can change `24/7` on a link to a full phone number, but you can't change
+`Tel. 555-0111`. The rule also covers email addresses when the link sets a
+subject and web addresses that leave out the part starting with `?` or `#`.
 
 An edit is also rejected if a nonempty attachment lacks a retained archive
 reference or was not stored, for example because it exceeded an attachment limit.

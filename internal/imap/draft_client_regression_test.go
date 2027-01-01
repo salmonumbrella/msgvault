@@ -591,7 +591,13 @@ func TestRichDraftDeletedLinks(t *testing.T) {
 
 	const open = `<a href="https://example.test/review">`
 	const image = `<img src="cid:logo">`
+	const phone = `<a href="tel:+12025550111">`
 	for _, tc := range []struct{ markup, plain, edit, want string }{
+		{phone + "24/7</a>", "24/7", "9–5", phone + "9–5</a>"},
+		{"Thanks Alex<br>" + phone + "(202) 555-0111</a>", "Thanks Alex\n(202) 555-0111",
+			"Thanks Sam\n(202) 555-0111", "Thanks Sam<br>" + phone + "(202) 555-0111</a>"},
+		{"an " + open + "agenda and notes</a> now and then", "an agenda and notes now and then",
+			"an agenda  and then", "an " + open + "agenda</a>  and then"},
 		{"<p>" + empty + "Remove</p><p>Keep</p>", "Remove\nKeep", "Keep", "<p>Keep</p>"},
 		{"<ul><li>" + empty + "Remove</li><li>Keep</li></ul>", "Remove\nKeep", "Keep", "<ul><li>Keep</li></ul>"},
 		{"Go: " + open + "review</a>!", "Go: review!", "Go: !", "Go: !"},
@@ -619,6 +625,10 @@ func TestRichDraftDisplayedAddresses(t *testing.T) {
 
 	for _, tc := range []struct{ text, href string }{
 		{"+12025550111", "tel:+12025550111"},
+		{"+1 202 555 0111 ext. 5", "tel:+12025550111;ext=5"},
+		{"Tel. +1 202 555 0111", "tel:+12025550111"},
+		{"Tel. 112", "tel:112;ext=5"},
+		{"Call 555-0111", "tel:+12025550111"},
 		{"+1 202 555 0111", "tel:+12025550111"},
 		{"+1 (202) 555-0111", "tel:+1-202-555-0111;ext=5"},
 		{"+1 202‑555‑0111", "tel:+12025550111"},
@@ -647,7 +657,7 @@ func TestRichDraftDisplayedAddresses(t *testing.T) {
 	}
 	for _, tc := range []struct{ text, href string }{
 		{"Opening hours", "https://example.test/hours"},
-		{"Call 2 people", "tel:2"},
+		{"Call 2 people", "tel:+12025550111"},
 		{"123", "https://example.test/123"},
 	} {
 		link := `<a href="` + tc.href + `">`

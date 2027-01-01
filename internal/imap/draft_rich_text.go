@@ -362,7 +362,7 @@ func nextTagName(s string) string {
 	}
 }
 
-var draftPhoneSeparators = regexp.MustCompile(`[^\p{L}\p{N}]`)
+var draftNonDigits = regexp.MustCompile(`[^0-9]`)
 
 func draftWebAddress(raw string) string {
 	if decoded, err := url.PathUnescape(raw); err == nil {
@@ -396,9 +396,9 @@ func isDisplayedLinkAddress(href, text string) bool {
 	}
 	switch strings.ToLower(scheme) {
 	case "tel":
-		// A local number can link to its international form.
-		digits := draftPhoneSeparators.ReplaceAllString(text, "")
-		return digits != "" && strings.Trim(digits, "0123456789") == ""
+		number, _, _ := strings.Cut(address, ";")
+		digits := draftNonDigits.ReplaceAllString(text, "")
+		return len(digits) >= 7 || digits != "" && digits == draftNonDigits.ReplaceAllString(number, "")
 	case "mailto":
 		mailbox, _, _ := strings.Cut(address, "?")
 		decoded, err := url.PathUnescape(mailbox)
@@ -539,7 +539,7 @@ func editDraftHTML(original, plain, edited string) (string, error) {
 				link.remove = link.href != "" && !link.image && strings.TrimSpace(link.text.String()) != ""
 				if isDisplayedLinkAddress(link.href, link.text.String()) {
 					for i := link.first; i < len(spans); i++ {
-						spans[i].linkAddress = true
+						spans[i].linkAddress = i > link.first || !spans[i].layout
 					}
 				}
 				link = nil
@@ -858,7 +858,7 @@ func draftInlineDeletion(plain, edited string) []udiff.Edit {
 		first--
 	}
 	for i := 0; i <= len(edited); i++ {
-		if i >= first && (i == 0 || draftTextSpace(plain[i-1]) || draftTextSpace(plain[i])) {
+		if i >= first && (i == 0 || plain[i-1] == '\n' || draftTextSpace(plain[i])) {
 			return []udiff.Edit{{Start: i, End: i + size}}
 		}
 		if i == len(edited) || plain[i] != edited[i] {
