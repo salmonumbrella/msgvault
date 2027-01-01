@@ -5,6 +5,8 @@
     label: string;
     /** "42 messages", or the organization for a saved person. */
     detail: string;
+    /** A saved person's contact list, shown beside their name. */
+    badge?: string;
     cadence?: string;
     cadenceOverdue?: boolean;
     lastAt?: string;
@@ -70,6 +72,13 @@
     filterCount: number;
     onResetFilters: () => void;
     chips: FilterChip[];
+    /** The saved-people filters offered above the list, one of them pressed at most. */
+    choices?: Array<{ value: string; name: string; count?: number }>;
+    choice?: string;
+    onChoose?: (value: string) => void;
+    choicesError?: string;
+    /** Actions on selected saved people, offered wherever Delete is. */
+    bulkActions?: Snippet;
     sort: string;
     sortOptions: Array<{ value: string; label: string }>;
     /** Linking requires observed people, in addition to a selection count. */
@@ -106,6 +115,11 @@
     filterCount,
     onResetFilters,
     chips,
+    choices = [],
+    choice = '',
+    onChoose = undefined,
+    choicesError = '',
+    bulkActions = undefined,
     sort,
     sortOptions,
     canMerge,
@@ -197,6 +211,23 @@
       {/if}
       <SelectDropdown class="sort-select" title="Sort" value={sort} options={sortOptions} onchange={onSortChange} />
     </div>
+    {#if choices.length > 0}
+      <SegmentedControl
+        block
+        class="choices"
+        ariaLabel="Show"
+        value={choice}
+        options={choices.map(({ value, name, count }) => ({ value, label: count === undefined ? name : `${name} ${count.toLocaleString()}`, title: name }))}
+        onchange={(value) => onChoose?.(value)}
+      >
+        {#snippet segment(option)}
+          {@const item = choices.find((candidate) => candidate.value === option.value)}
+          <span class="choice-name">{item?.name}</span>
+          {#if item?.count !== undefined}<span class="choice-count">{item.count.toLocaleString()}</span>{/if}
+        {/snippet}
+      </SegmentedControl>
+    {/if}
+    {#if choicesError}<span class="count" role="status">{choicesError}</span>{/if}
     {#if chips.length > 0}
       <div class="chips">
         {#each chips as chip (chip.id)}
@@ -289,6 +320,7 @@
               <div class="body">
                 <div class="line">
                   <span class="name" title={row.label}>{row.label}</span>
+                  {#if row.badge}<span class="badge"><Chip size="sm" tone="neutral" uppercase={false}>{row.badge}</Chip></span>{/if}
                   {#if row.saved && !savedOnly}
                     <Tooltip text="Saved"><span class="saved" role="img" aria-label="Saved"><BookmarkCheck size={12} aria-hidden="true" /></span></Tooltip>
                   {/if}
@@ -309,7 +341,7 @@
     <div class="selection-bar" data-toolbar><span>{selection.count} selected</span>
       <Button label="Select loaded" onclick={selectAllLoaded} /><Button label="Clear selection" onclick={() => selection.clear()} />
       <Button label="Merge" disabled={!canMerge} onclick={onMerge} />
-      {#if canDelete}<Button label="Delete" tone="danger" onclick={onDelete} />{/if}
+      {#if canDelete}{@render bulkActions?.()}<Button label="Delete" tone="danger" onclick={onDelete} />{/if}
     </div>
   {/if}
 </aside>
@@ -344,6 +376,7 @@
 
   .toolbar-row :global(.sort-select) {
     min-width: 0;
+    max-width: 100%;
   }
 
   .toolbar-row > :global(*) {
@@ -354,6 +387,32 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--control-gap);
+  }
+
+  /* Choices keep their own width and wrap, so the app's one-line segmented height gives way.
+   * Very many groups scroll rather than push the people off the pane; only a name wider than it is cut. */
+  .toolbar :global(.choices.choices.kit-segmented) {
+    flex: none;
+    height: auto;
+    max-height: 30vh;
+    overflow-y: auto;
+  }
+
+  .toolbar :global(.choices .kit-segmented__btn) {
+    min-width: 0;
+    max-width: 100%;
+    flex: 0 1 auto;
+  }
+
+  .choice-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .choice-count {
+    flex: none;
+    color: var(--text-muted);
   }
 
   .count {
@@ -472,6 +531,11 @@
     font-weight: var(--font-weight-medium, 500);
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .badge {
+    display: inline-flex;
+    flex: none;
   }
 
   .saved {

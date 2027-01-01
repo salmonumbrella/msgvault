@@ -1,12 +1,16 @@
 <script lang="ts">
-  import { appShortcuts, ROOT_SCOPE, Button, ConfirmDialog, NumberInput, PageHeader, TextInput, SelectDropdown, type FilterDropdownSection } from '@kenn-io/kit-ui';
+  import { appShortcuts, ROOT_SCOPE, Button, ConfirmDialog, dismissFlash, showFlash, NumberInput, PageHeader, TextInput, SelectDropdown, type FilterDropdownSection } from '@kenn-io/kit-ui';
   import { RelationshipsHTTPRequestCadence as Cadence } from '../../api/generated/models/relationshipsHTTPRequestCadence';
   import { clearedPeopleFilters, DUE_WITHIN_MAX, validDueWithin } from '../../explore/models';
-  import { deletePerson, listPersonGroups } from '../../api/generated/api/api';
+  import { addPersonGroupMembers, deletePerson, listPersonGroups, removePersonGroupMembers, setPeopleArchive } from '../../api/generated/api/api';
+  import type { PersonGroup } from '../../api/generated/models';
+  import { errorMessage } from '../../api/session.svelte';
+  import { CONTACT_LISTS, writeContactLists } from '../../people/keep-in-touch';
+  import PeopleBulkActions from './PeopleBulkActions.svelte';
   import { onMount, tick, untrack } from 'svelte';
   import type { RelationshipsController, RelationshipsMergeContext } from '../../relationships/controller.svelte';
   import type { DirectoryController } from '../../directory/controller.svelte';
-  import { PRIMARY_CHANNELS, channelLabel, contactStateLabel, formatDay, cadenceLabel } from '../../directory/labels';
+  import { PRIMARY_CHANNELS, channelLabel, contactStateLabel, formatDay, cadenceLabel, frequencyLabel } from '../../directory/labels';
   import type { RelationshipRow } from '../../relationships/models';
   import type { DomainSummary, PersonSummary, ExploreURLState, FileSearchSort, FileMIMEFamily } from '../../explore/models';
   import { ExploreSelectionState } from '../../explore/state.svelte';
@@ -70,16 +74,19 @@
   let bulkCompleted = $state(0);
   let bulkContext = $state<ReturnType<RelationshipsController['personMergeContextSnapshot']>>();
   const profileFilters = $derived(Boolean(urlState.directoryContactState || urlState.directoryCategory || urlState.directoryOrganization || urlState.directoryGroup || urlState.directoryPrimaryChannel || urlState.directoryLastContactAfter || urlState.directoryLastContactBefore));
-  const directoryMode = $derived(facet === 'people' && (saved || profileFilters));
+  const archived = $derived(urlState.directoryArchived);
+  // Saved people can be filtered to those on a contact list; the other Keep in touch choices are for ranked people.
+  const listed = $derived(cadence === 'listed');
+  const directoryMode = $derived(facet === 'people' && (saved || listed || archived || profileFilters));
   const rankedList = $derived(facet === 'people' && !directoryMode && sort === 'closest' && query.trim() === '');
-  const cadenceBlocked = $derived(Boolean(cadence) && !rankedList);
+  const cadenceBlocked = $derived(Boolean(cadence) && !listed && !rankedList);
   const soloPerson = $derived(urlState.directoryPersonID);
   const predicateKey = $derived(JSON.stringify(page.predicate));
   // The directory outlives this view, so a new mount reloads its retained rows once.
   let appliedRestorationEpoch: number | undefined;
   $effect(() => {
     controller.facet = facet; controller.showAll = showAll; controller.query = query;
-    controller.cadence = cadence; controller.dueWithinDays = urlState.relationshipDueWithinDays;
+    controller.cadence = listed ? '' : cadence; controller.dueWithinDays = urlState.relationshipDueWithinDays;
     controller.sort = sort === 'name' ? { field: 'display_label', direction: 'asc' } : sort === 'last_contact_asc' ? { field: 'latest_at', direction: 'asc' } : sort === 'recent' ? { field: 'latest_at', direction: 'desc' } : { field: 'activity_count', direction: 'desc' };
     void predicateKey;
     if (!directoryMode && !urlState.peopleDuplicates && !cadenceBlocked && !invalidDue) untrack(() => void controller.loadList(page.predicate));
@@ -94,16 +101,17 @@
   const selectionScope = $derived(JSON.stringify([
     facet, query, sort, directoryMode, predicateKey, showAll, cadence, urlState.relationshipDueWithinDays, invalidDue,
     urlState.directoryContactState, urlState.directoryCategory, urlState.directoryOrganization, urlState.directoryGroup,
-    urlState.directoryPrimaryChannel, urlState.directoryLastContactAfter, urlState.directoryLastContactBefore,
+    urlState.directoryPrimaryChannel, urlState.directoryLastContactAfter, urlState.directoryLastContactBefore, archived,
   ]));
   $effect(() => { void selectionScope; untrack(() => selection.clear()); });
   onMount(() => {
     const observer = new ResizeObserver(([entry]) => narrow = (entry?.contentRect.width ?? 1200) < 720);
     if (root) observer.observe(root);
-    return () => { observer.disconnect(); controller.suspendList(); directory.resetForPromotion(); };
+    void loadGroups();
+    return () => { observer.disconnect(); groupsAbort?.abort(); undoFlashes.forEach(dismissFlash); controller.suspendList(); directory.resetForPromotion(); };
   });
   const rows = $derived.by((): PeopleRow[] => cadenceBlocked || invalidDue ? [] : directoryMode ? directory.rows.map((person) => ({
-    key: `person:${person.id}`, label: person.display_name || `Person ${person.id}`, detail: person.organizations.join(', '), lastAt: person.last_contact_at ?? '', saved: true, domain: false,
+    key: `person:${person.id}`, label: person.display_name || `Person ${person.id}`, detail: person.organizations.join(', '), badge: person.cadence?.frequency_days ? frequencyLabel(person.cadence) : undefined, lastAt: person.last_contact_at ?? '', saved: true, domain: false,
   })) : (controller.listRows as Array<RelationshipRow | PersonSummary | DomainSummary>).map((row) => {
     if ('canonical_id' in row) {
       const person = row as RelationshipRow;
@@ -159,33 +167,51 @@
   const filterSections = $derived<FilterDropdownSection[]>([{ items: [
     { id: 'duplicates', active: false, label: 'Possible duplicates', onSelect: () => onNavigate({ peopleDuplicates: true, identityState: 'candidate' }) },
     { id: 'saved', label: 'Saved', active: saved, closeOnSelect: false, onSelect: () => onNavigate({ relationshipSaved: !saved }) },
+    // Group counts leave archived people out, so the archived view has no group or contact-list choice.
+    ...(facet === 'people' ? [{ id: 'archived', label: 'Archived people', active: archived, onSelect: () => onNavigate(archived ? { directoryArchived: false } : { directoryArchived: true, directoryGroup: null, relationshipCadence: '', relationshipDueWithinDays: null }) }] : []),
     ...(rankedList ? [{ id: 'one-way', label: 'Include one-way senders', active: showAll, closeOnSelect: false, onSelect: () => onShowAllChange(!showAll) }] : []),
     { id: 'profile', label: 'Profile filters', active: profileFilters, onSelect: () => filterOpen = !filterOpen },
   ] }, ...(facet === 'people' ? [{ title: 'Keep in touch', items: cadenceOptions.map(option => ({
     id: `cadence-${option.value}`, label: option.label, active: cadence === option.value,
     onSelect: () => onNavigate({ relationshipCadence: cadence === option.value ? '' : option.value, relationshipDueWithinDays: null }),
   })) }] : [])]);
-  // The URL holds the group's ID; its chip says the name.
+  // Null until they load, and again when they can't: counts from before a failed reload are out of date.
+  let groups = $state<PersonGroup[] | null>(null);
+  let groupsFailed = $state(false);
+  let groupsAbort: AbortController | undefined;
+  async function loadGroups(): Promise<void> {
+    groupsAbort?.abort();
+    const abort = groupsAbort = new AbortController();
+    let next: PersonGroup[] | undefined;
+    try { next = (await listPersonGroups({ ...page.client, signal: abort.signal })).data?.groups; }
+    catch { /* The list says so. */ }
+    if (abort.signal.aborted) return;
+    groups = next ?? null;
+    groupsFailed = !next;
+  }
+  // The URL holds the group's ID; its choice or chip says the name.
   const groupID = $derived(urlState.directoryGroup);
-  let groupName = $state('Group');
-  $effect(() => {
-    const id = groupID;
-    groupName = 'Group';
-    if (!id) return;
-    const abort = new AbortController();
-    void listPersonGroups({ ...page.client, signal: abort.signal }).then(({ data }) => {
-      if (!abort.signal.aborted && data) groupName = data.groups.find(group => group.id === id)?.name ?? 'Deleted group';
-    }).catch(() => {});
-    return () => abort.abort();
-  });
+  const group = $derived(groups?.find(other => other.id === groupID));
+  const choices = $derived(facet === 'people' && !archived ? [
+    { value: 'all', name: 'All' }, { value: 'listed', name: 'On a contact list' },
+    ...(groups ?? []).map(({ id, name, member_count }) => ({ value: String(id), name, count: member_count })),
+  ] : []);
+  // Nothing is pressed over ranked people, or while a Keep in touch choice hides the list.
+  const choice = $derived(!directoryMode || archived || cadenceBlocked ? '' : listed ? 'listed' : groupID ? String(groupID) : 'all');
+  const pressedGroup = $derived(group && choice === String(group.id) ? group : undefined);
+  function choose(value: string): void {
+    onNavigate({ relationshipSaved: true, directoryGroup: value === 'all' || value === 'listed' ? null : Number(value), relationshipCadence: value === 'listed' ? 'listed' : '', relationshipDueWithinDays: null });
+  }
+  // A pressed choice already says its filter, so no removable chip repeats it.
   const chips = $derived([
-    ...(cadence ? [{ id: 'cadence', label: `Keep in touch: ${cadenceOptions.find(option => option.value === cadence)?.label}`, onremove: clearCadence }] : []),
+    ...(cadence && choice !== 'listed' ? [{ id: 'cadence', label: listed ? 'On a contact list' : `Keep in touch: ${cadenceOptions.find(option => option.value === cadence)?.label}`, onremove: clearCadence }] : []),
     ...(facet === 'people' ? [
       ...(saved ? [{ id: 'saved', label: 'Saved', onremove: () => onNavigate({ relationshipSaved: false }) }] : []),
       ...(showAll && rankedList ? [{ id: 'one-way', label: 'Including one-way senders', onremove: () => onShowAllChange(false) }] : []),
       ...(['directoryContactState', 'directoryCategory', 'directoryOrganization', 'directoryPrimaryChannel', 'directoryLastContactAfter', 'directoryLastContactBefore'] as const)
         .filter((key) => urlState[key]).map((key) => ({ id: key, label: key === 'directoryContactState' ? contactStateLabel(urlState[key]) : key === 'directoryPrimaryChannel' ? channelLabel(urlState[key]) : key === 'directoryLastContactAfter' ? `Last contacted after ${formatDay(urlState[key])}` : key === 'directoryLastContactBefore' ? `Last contacted before ${formatDay(urlState[key])}` : urlState[key], onremove: () => onNavigate({ [key]: '' }) })),
-      ...(groupID ? [{ id: 'directoryGroup', label: groupName, onremove: () => onNavigate({ directoryGroup: null }) }] : []),
+      ...(archived ? [{ id: 'archived', label: 'Archived people', onremove: () => onNavigate({ directoryArchived: false }) }] : []),
+      ...(groupID && !pressedGroup ? [{ id: 'directoryGroup', label: group?.name ?? (groups ? 'Deleted group' : 'Group'), onremove: () => onNavigate({ directoryGroup: null }) }] : []),
     ] : []),
   ]);
   function loadMore(): void { if (directoryMode) void directory.loadNextPage(); else void controller.loadMoreList(); }
@@ -208,7 +234,110 @@
   }
   async function peopleDeleted(ids: number[]): Promise<void> {
     onDuplicatesChanged();
+    void loadGroups();
     if (selectedProfileID !== null && ids.includes(selectedProfileID)) close();
+  }
+  interface BulkResult {
+    message?: string;
+    failed?: boolean;
+    /** Selected people the action is finished with. */
+    done?: number[];
+    /** People the list may now show differently. */
+    changed: number[];
+    undo?: () => Promise<BulkResult>;
+  }
+  let bulkQueue = Promise.resolve();
+  const undoFlashes: number[] = [];
+  // An Undo pressed while another write runs waits for it.
+  function runBulk(write: () => Promise<BulkResult>): void {
+    bulkQueue = bulkQueue.then(async () => {
+      bulkPending = true; bulkMessage = null;
+      try {
+        const { message, failed, done = [], changed, undo } = await write();
+        for (const id of done) selection.explicitKeys.delete(`person:${id}`);
+        await Promise.all([directory.reconcilePeople(changed), loadGroups()]);
+        // A view left before the answer has nowhere to undo from.
+        if (message && root?.isConnected) undoFlashes.push(showFlash(message, { durationMs: 10000, tone: failed ? 'danger' : 'neutral', action: undo ? { label: 'Undo', onclick: () => runBulk(undo) } : undefined }));
+      } finally { bulkPending = false; }
+      await tick();
+      if (document.activeElement === document.body) focusList();
+    });
+  }
+  const peopleCount = (count: number): string => `${count.toLocaleString()} ${count === 1 ? 'person' : 'people'}`;
+
+  function keepInTouch(days: number | null): void {
+    const chosen = selectedSaved.map(person => ({ id: person.id, days: person.cadence?.frequency_days ?? null }));
+    const changes = chosen.filter(person => person.days !== days).map(({ id }) => ({ id, days }));
+    const skipped = chosen.filter(person => person.days === days).map(person => person.id);
+    runBulk(async () => {
+      const { undo, error } = await writeContactLists(page.client, changes);
+      const who = error ? `${undo.length} of ${peopleCount(changes.length)}` : peopleCount(undo.length);
+      const did = days === null ? `Stopped for ${who}` : `${who} set to ${CONTACT_LISTS.find(list => list.days === days)!.label.toLowerCase()}`;
+      const already = skipped.length ? ` (${skipped.length} already ${skipped.length === 1 ? 'was' : 'were'})` : '';
+      return {
+        message: error ? `${did}. ${error}` : `${undo.length ? did : 'Nothing changed'}${already}`,
+        failed: Boolean(error),
+        done: [...skipped, ...undo.map(change => change.id)],
+        changed: changes.map(change => change.id),
+        undo: undo.length ? async () => {
+          const back = await writeContactLists(page.client, undo);
+          return { changed: undo.map(change => change.id), failed: Boolean(back.error), message: back.error ? `${back.undo.length} of ${peopleCount(undo.length)} changed back. ${back.error}` : undefined };
+        } : undefined,
+      };
+    });
+  }
+
+  /** One request that moves people, answering with who moved. */
+  type Move = (ids: number[]) => Promise<{ moved?: number[]; error?: unknown }>;
+  const groupMove = (groupId: number, add: boolean): Move => async ids => {
+    if (add) {
+      const { data, error } = await addPersonGroupMembers({ groupId }, { person_ids: ids }, page.client);
+      return { moved: data?.added_person_ids, error };
+    }
+    const { data, error } = await removePersonGroupMembers({ groupId }, { person_ids: ids }, page.client);
+    return { moved: data?.removed_person_ids, error };
+  };
+  const archiveMove = (to: boolean): Move => async ids => {
+    const { data, error } = await setPeopleArchive({ archived: to, person_ids: ids }, page.client);
+    return { moved: data?.changed_person_ids, error };
+  };
+  async function attempt(move: Move, ids: number[], fallback: string): Promise<{ moved?: number[]; refused?: string }> {
+    try {
+      const { moved, error } = await move(ids);
+      return moved ? { moved } : { refused: errorMessage(error, fallback) };
+    } catch (cause) { return { refused: errorMessage(cause, fallback) }; }
+  }
+  /** Moves the selected people; Undo moves back only those who moved. */
+  function moveSelected(move: Move, back: Move, fallback: string, describe: (names: string[]) => string): void {
+    const chosen = selectedSaved;
+    const ids = chosen.map(person => person.id);
+    runBulk(async () => {
+      const { moved, refused } = await attempt(move, ids, fallback);
+      if (!moved) return { message: refused, failed: true, changed: ids };
+      return {
+        message: describe(chosen.filter(person => moved.includes(person.id)).map(person => person.display_name || `Person ${person.id}`)),
+        done: ids,
+        changed: moved,
+        undo: moved.length ? async () => {
+          const undone = await attempt(back, moved, "Couldn't undo.");
+          return { changed: moved, failed: !undone.moved, message: undone.refused };
+        } : undefined,
+      };
+    });
+  }
+  function listNames(names: string[]): string {
+    const others = names.length - 2;
+    return new Intl.ListFormat('en-US').format(others > 0 ? [...names.slice(0, 2), `${others} ${others === 1 ? 'other' : 'others'}`] : names);
+  }
+  function addToGroup({ id, name }: PersonGroup): void {
+    moveSelected(groupMove(id, true), groupMove(id, false), `Couldn't add to ${name}.`, names => names.length ? `Added ${listNames(names)} to ${name}` : `Already in ${name}`);
+  }
+  function removeFromGroup({ id, name }: PersonGroup): void {
+    moveSelected(groupMove(id, false), groupMove(id, true), `Couldn't remove from ${name}.`, names => names.length ? `Removed ${listNames(names)} from ${name}` : `Nobody was in ${name}`);
+  }
+  function toggleArchived(): void {
+    const to = !archived;
+    moveSelected(archiveMove(to), archiveMove(!to), to ? "Couldn't archive." : "Couldn't unarchive.", names => names.length ? `${to ? 'Archived' : 'Unarchived'} ${peopleCount(names.length)}` : 'Nothing changed');
   }
   async function startBulk(): Promise<void> {
     const ids = [...selection.explicitKeys].map((key) => /^cluster:([1-9][0-9]*)$/.exec(key)?.[1]).filter((id): id is string => id !== undefined).map(Number);
@@ -241,6 +370,7 @@
   }
   async function refreshProfiles(): Promise<void> {
     onDuplicatesChanged();
+    void loadGroups();
     await directory.reloadFirstPage();
     if (directory.selectedPersonID === selectedProfileID) await directory.refreshSelectedPerson();
   }
@@ -274,6 +404,9 @@
     </div>
   {/if}
 {/snippet}
+{#snippet bulkActions()}
+  <PeopleBulkActions {groups} {groupsFailed} group={pressedGroup} {archived} onKeepInTouch={keepInTouch} onAddToGroup={addToGroup} onRemoveFromGroup={removeFromGroup} onArchive={toggleArchived} />
+{/snippet}
 {#snippet list()}
   <div class="list">
     {#if filterOpen && facet === 'people'}
@@ -294,7 +427,7 @@
       <PeopleList blocked={cadenceBlocked || invalidDue} {cadenceControls} pageRecovery={directoryMode ? directory.pageRecovery : controller.listError && !controller.listCursor ? 'reload' : null} {rows} {loading} loadingMore={directoryMode ? directory.loadingMore : controller.listLoadingMore} {hasMore}
         countLabel={`${(directoryMode ? rows.length : controller.listTotalCount ?? rows.length).toLocaleString()}${hasMore && directoryMode ? '+' : ''} ${facet === 'domains' ? (rows.length === 1 && !hasMore ? 'domain' : 'domains') : (rows.length === 1 && !hasMore ? 'person' : 'people')}`}
         error={cadenceBlocked || invalidDue ? null : directoryMode ? directory.error ?? directory.pageError : controller.listError} degraded={cadenceBlocked || invalidDue || directoryMode ? null : controller.degraded}
-        {facet} savedOnly={saved} {query} {activeKey} {selection} {filterSections} filterCount={chips.length} onResetFilters={reset} {chips} sort={directoryMode && sort === 'closest' ? 'name' : sort}
+        {facet} savedOnly={saved || archived} {query} {activeKey} {selection} {filterSections} filterCount={chips.length + (choice === 'listed' || pressedGroup ? 1 : 0)} onResetFilters={reset} {chips} {choices} {choice} onChoose={choose} choicesError={groupsFailed && choices.length ? "Couldn't load groups." : ''} {bulkActions} sort={directoryMode && sort === 'closest' ? 'name' : sort}
         sortOptions={[...(!directoryMode ? [{ value: 'closest', label: 'Closest' }] : []), { value: 'recent', label: 'Most recent' }, { value: 'name', label: 'Name' }, ...(directoryMode || sort === 'last_contact_asc' ? [{ value: 'last_contact_asc', label: 'Least recently contacted' }] : [])]}
         canDelete={!directory.loading && selectedSaved.length > 0 && [...selection.explicitKeys].every(key => key.startsWith('person:'))} onDelete={() => confirmDelete = true}
         canMerge={selection.count >= 2 && [...selection.explicitKeys].every((key) => key.startsWith('cluster:'))}
