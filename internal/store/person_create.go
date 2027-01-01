@@ -340,7 +340,7 @@ func (s *Store) addStandalonePersonDetailsTx(
 		if _, err := s.setPersonAttributeValueTx(ctx, tx, *definition, PersonAttributeValueInput{
 			PersonID: personID, DefinitionSlug: definition.Slug,
 			Value:  AttributeValue{Type: AttributeValueText, Text: &note},
-			Source: source, SourceRef: opts.sourceRef,
+			Source: source,
 		}, now, now); err != nil {
 			return err
 		}

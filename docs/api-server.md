@@ -262,9 +262,7 @@ citation's `sender_authenticated` is true only when the source sets the sender.
 The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
-it is separate from the binary release version. The current schema is **9.1.0**.
-
-Schema 9.1.0 requires a preview before saving a [contact file import](#contact-file-imports).
+it is separate from the binary release version. The current schema is **9.0.0**.
 
 Schema 9.0.0 moves managed drafts from `POST /api/v1/cli/run` to
 `POST /api/v1/cli/draft`. Send a `DraftRequest` with an operation and its
@@ -1142,7 +1140,7 @@ These routes require owner access. Send the file as raw bytes with
 `Content-Type: application/octet-stream` to
 `POST /api/v1/people/imports?format=vcard&file_name=contacts.vcf&dry_run=true`.
 The format is `vcard`, `google_csv`, `linkedin_csv` or `facebook_json`.
-Check for API schema 9.1.0 or later before uploading. The preview returns
+Older daemons without this route return 404 and save nothing. The preview returns
 200 with a `preview_token` and saves nothing. To save, send the same bytes
 and format again, replacing `dry_run=true` with `preview_token=<token>`.
 A missing or mismatched token, including after a daemon restart, returns

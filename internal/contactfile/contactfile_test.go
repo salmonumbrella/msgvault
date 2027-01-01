@@ -76,14 +76,20 @@ func TestParseGoogleCSV(t *testing.T) {
 	assert.Equal(t, vcard.ContentHash([]byte(data)), r.ContentSHA256)
 	assert.Equal(t, []vcard.CardDetail{{Kind: vcard.DetailPhone, Value: "+12025550100", Label: "Boat", Pref: new(1)}}, r.Entries[0].Details[1:])
 	for _, header := range []string{"First Name,Last Name,Organization Name,Email 1 - Label,Email 1 - Value", "Given Name,Family Name,Organization 1 - Name,E-mail 1 - Type,E-mail 1 - Value"} {
-		r, err := contactfile.Parse(t.Context(), "google_csv", strings.NewReader("\ufeff"+header+",Address 1 - Formatted,Address 2 - Street,Address 2 - City\nAda,Example,,Work,ada@example.com ::: home@example.com,First ::: Second,Third,Example\n,,Example Co,,,\n"))
+		r, err := contactfile.Parse(t.Context(), "google_csv", strings.NewReader("\ufeff"+header+",Address 1 - Formatted,Address 1 - Street,Address 1 - City,Address 1 - Type,Address 2 - Street,Address 2 - City,Address 2 - Label,Address 3 - Formatted\nAda,Example,,Work,ada@example.com ::: home@example.com,First ::: Second,One ::: Two,East ::: West,* Home,Third,Example,Boat,Fourth\n,,Example Co,,,\n"))
 		require.NoError(t, err)
 		require.Len(t, r.Entries, 2)
 		assert.Equal(t, "Ada Example", r.Entries[0].Name())
 		d := r.Entries[0].Details[1:]
-		require.Len(t, d, 5)
+		require.Len(t, d, 6)
 		assert.Equal(t, []vcard.CardDetail{{Kind: vcard.DetailEmail, Value: "ada@example.com", Types: []string{"work"}}, {Kind: vcard.DetailEmail, Value: "home@example.com", Types: []string{"work"}}}, d[:2])
 		assert.Equal(t, []string{"First", "Second", "Third, Example"}, []string{d[2].Value, d[3].Value, d[4].Value})
+		assert.Equal(t, &vcard.PostalAddress{2: "One", 3: "East"}, d[2].Address)
+		assert.Equal(t, &vcard.PostalAddress{2: "Two", 3: "West"}, d[3].Address)
+		assert.Equal(t, []string{"home"}, d[2].Types)
+		assert.Equal(t, new(1), d[2].Pref)
+		assert.Equal(t, "Boat", d[4].Label)
+		assert.Equal(t, &vcard.PostalAddress{2: "Fourth"}, d[5].Address)
 		assert.Equal(t, "Example Co", r.Entries[1].Name())
 	}
 }

@@ -37,7 +37,11 @@ VERSION:3.0
 broken
 BEGIN:VCARD
 VERSION:3.0
-FN:Ben Example
+FN:
+N:Example;Ben;;;
+NOTE:
+ORG:
+ADR:;;;;;;
 END:VCARD
 `, "Latiné", "Latin\xe9")))
 	require.NoError(t, err)
@@ -122,7 +126,8 @@ EMAIL:ADA@example.com
 EMAIL:ada@example.com
 item1.TEL;TYPE=cell,work;PREF=2:tel:+12025550101
 item1.X-ABLabel:Boat
-ADR:;;One Street;Example;;;
+item2.ADR;TYPE=home;PREF=1:;;One Street;Example;;;
+item2.X-ABLabel:Cabin
 ADR:;;Two Street;Example;;;
 ORG:Example Labs
 TITLE:Engineer
@@ -194,7 +199,14 @@ END:VCARD
 			profile, err := st.GetPersonProfileContext(ctx, p.ID)
 			require.NoError(t, err)
 
-			assert.Len(t, profile.Addresses, 2)
+			require.Len(t, profile.Addresses, 2)
+			for _, a := range profile.Addresses {
+				if a.OriginalValue == "One Street, Example" {
+					assert.Equal(t, []string{"home"}, a.Envelope.TypeTokens)
+					assert.Equal(t, new("Cabin"), a.Envelope.TypeLabel)
+					assert.Equal(t, new(1), a.Envelope.Pref)
+				}
+			}
 			attrs, err := st.ListPersonAttributeValuesContext(ctx, p.ID, store.PersonAttributeQuery{})
 			require.NoError(t, err)
 			require.Len(t, attrs, 1)
@@ -420,5 +432,32 @@ func TestPersonImportUnsavedSenders(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestPersonImportSharedContacts(t *testing.T) {
+	const header = "Name,Phone 1 - Value,Email 1 - Value,Email 2 - Value\n"
+	for _, tc := range []struct {
+		name, rows string
+		saved      bool
+		counts     store.PersonImportCounts
+		pairs      int
+	}{
+		{"saved owner last", "Sam,+12025550100,,\nRobin,+12025550100,robin@example.com,\n", true, store.PersonImportCounts{Created: 1, Matched: 1}, 0},
+		{"same name", "Alex,+12025550100,one@example.com,\nAlex,+12025550100,two@example.com,\n", false, store.PersonImportCounts{Created: 1, Review: 1}, 1},
+		{"two owners", "Ada,,a@example.com,\nBen,,b@example.com,\nBoth,,a@example.com,b@example.com\n", false, store.PersonImportCounts{Created: 2, Review: 1}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := testutil.NewTestStore(t)
+			if tc.saved {
+				_, err := st.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: "Robin", Emails: []store.PersonCreateContact{{Value: "robin@example.com"}}})
+				require.NoError(t, err)
+			}
+			r := importFile(t, st, "google_csv", header+tc.rows, false)
+			assert.Equal(t, tc.counts, r.Counts)
+			pairs, err := st.ListIdentityMatchCandidatesContext(t.Context(), []store.IdentityMatchState{store.IdentityMatchStateCandidate}, 10, 0)
+			require.NoError(t, err)
+			assert.Len(t, pairs, tc.pairs)
+		})
 	}
 }

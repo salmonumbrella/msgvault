@@ -19,16 +19,15 @@ import (
 	"go.kenn.io/msgvault/internal/daemonclient"
 )
 
-func remoteSchemaStub(t *testing.T, health func(w http.ResponseWriter)) (*atomic.Int32, *atomic.Int32, context.Context) {
+func remoteSchemaStub(t *testing.T, health func(w http.ResponseWriter)) (*atomic.Int32, context.Context) {
 	t.Helper()
-	var healthRequests, other atomic.Int32
+	var healthRequests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/health" {
 			healthRequests.Add(1)
 			health(w)
 			return
 		}
-		other.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"persons": []any{}}))
 	}))
@@ -38,12 +37,12 @@ func remoteSchemaStub(t *testing.T, health func(w http.ResponseWriter)) (*atomic
 	})
 	remoteAPISchemaCheckEnabled = true
 	t.Cleanup(func() { remoteAPISchemaCheckEnabled = false })
-	return &healthRequests, &other, testCtx
+	return &healthRequests, testCtx
 }
 
 func TestOpenRemoteStoreRejectsAPISchemaMajorMismatch(t *testing.T) {
 	require := require.New(t)
-	_, _, testCtx := remoteSchemaStub(t, func(w http.ResponseWriter) {
+	_, testCtx := remoteSchemaStub(t, func(w http.ResponseWriter) {
 		w.Header().Set("Content-Type", "application/json")
 		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
 			"status": "ok", "api_schema_version": "1.44.0",
@@ -73,7 +72,7 @@ func TestOpenRemoteStoreSchemaVersions(t *testing.T) {
 		{name: "previous major", version: "5.155.0", wantErr: `daemon API schema version "5.155.0" is incompatible`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			healthRequests, _, testCtx := remoteSchemaStub(t, func(w http.ResponseWriter) {
+			healthRequests, testCtx := remoteSchemaStub(t, func(w http.ResponseWriter) {
 				w.Header().Set("Content-Type", "application/json")
 				assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
 					"status": "ok", "api_schema_version": tc.version,
@@ -96,7 +95,7 @@ func TestOpenRemoteStoreSchemaVersions(t *testing.T) {
 
 func TestOpenRemoteStoreRejectsDaemonWithoutSchemaVersion(t *testing.T) {
 	require := require.New(t)
-	_, _, testCtx := remoteSchemaStub(t, func(w http.ResponseWriter) {
+	_, testCtx := remoteSchemaStub(t, func(w http.ResponseWriter) {
 		w.Header().Set("Content-Type", "application/json")
 		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"status": "ok"}))
 	})
@@ -156,7 +155,7 @@ func TestIdentityCommandsRejectIncompatibleDaemonBeforeReadingOrWriting(t *testi
 
 func TestOpenRemoteStoreSurfacesHealthProbeFailure(t *testing.T) {
 	require := require.New(t)
-	_, _, testCtx := remoteSchemaStub(t, func(w http.ResponseWriter) {
+	_, testCtx := remoteSchemaStub(t, func(w http.ResponseWriter) {
 		w.WriteHeader(http.StatusInternalServerError)
 	})
 

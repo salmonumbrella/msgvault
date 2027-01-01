@@ -94,22 +94,6 @@ func ReadCardDetails(version Version, tree []PropertyOccurrence) ([]CardDetail, 
 				drop(UnreadValue)
 				continue
 			}
-			if !d.readParameters(p) {
-				drop(UnreadMetadata)
-			}
-			if i, ok := labels[strings.ToLower(p.Group)]; ok {
-				label := tree[i].Property
-				value, e := DecodeLegacyRawValue(label)
-				text, decodeErr := UnescapeText(value)
-				if e != nil || decodeErr != nil || validatePropertyEncoding(label, version) != nil {
-					if !used[i] {
-						unread = append(unread, UnreadDetail{"X-ABLABEL", UnreadMetadata})
-					}
-				} else {
-					d.Label = strings.TrimSuffix(strings.TrimPrefix(text, "_$!<"), ">!$_")
-				}
-				used[i] = true
-			}
 		case "ADR", "ORG":
 			parts, e := SplitStructuredText(raw)
 			if e != nil {
@@ -128,7 +112,9 @@ func ReadCardDetails(version Version, tree []PropertyOccurrence) ([]CardDetail, 
 			} else {
 				d.Kind = DetailJob
 				d.Job = &Job{Organization: parts[0]}
-				jobs = append(jobs, d.Job)
+				if d.Job.Organization != "" {
+					jobs = append(jobs, d.Job)
+				}
 				parts = parts[1:]
 			}
 			for _, part := range parts {
@@ -164,6 +150,20 @@ func ReadCardDetails(version Version, tree []PropertyOccurrence) ([]CardDetail, 
 			continue
 		}
 		d.Value = strings.TrimSpace(d.Value)
+		if d.Value == "" && (d.Kind == DetailFullName || d.Kind == DetailNote || d.Kind == DetailAddress || d.Job != nil && d.Job.Organization == "") {
+			continue
+		}
+		if d.Kind == DetailAddress || d.Kind == DetailPhone || d.Kind == DetailEmail {
+			if !d.readParameters(p) {
+				drop(UnreadMetadata)
+			}
+			if i, ok := labels[strings.ToLower(p.Group)]; ok {
+				if !d.readLabel(version, tree[i].Property) && !used[i] {
+					unread = append(unread, UnreadDetail{"X-ABLABEL", UnreadMetadata})
+				}
+				used[i] = true
+			}
+		}
 		details = append(details, d)
 	}
 	for i, title := range titles {
@@ -179,6 +179,16 @@ func ReadCardDetails(version Version, tree []PropertyOccurrence) ([]CardDetail, 
 		}
 	}
 	return details, unread, nil
+}
+
+func (d *CardDetail) readLabel(version Version, label Property) bool {
+	value, e := DecodeLegacyRawValue(label)
+	text, err := UnescapeText(value)
+	if e != nil || err != nil || validatePropertyEncoding(label, version) != nil {
+		return false
+	}
+	d.Label = strings.TrimSuffix(strings.TrimPrefix(text, "_$!<"), ">!$_")
+	return true
 }
 
 func (d *CardDetail) readParameters(p Property) bool {

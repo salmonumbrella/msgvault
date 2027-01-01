@@ -143,14 +143,13 @@ func importBatches(run personImportRun, input []PersonImportEntryInput) ([][]imp
 	for i, in := range input {
 		c := prepareImportContact(in, run)
 		contacts[i] = c
-		cards[i].FullName = c.result.Name
+		byKind := map[ContactAddressKind][]string{}
 		for _, p := range c.points {
-			if p.kind == ContactAddressEmail {
-				cards[i].Emails = append(cards[i].Emails, p.normalized)
-			} else {
-				cards[i].Phones = append(cards[i].Phones, p.normalized)
-			}
+			byKind[p.kind] = append(byKind[p.kind], p.normalized)
 		}
+		keys := slices.Concat(byKind[ContactAddressEmail], byKind[ContactAddressPhone])
+		slices.Sort(keys)
+		cards[i] = vcard.Contact{FullName: c.result.Name + "\x00" + strings.Join(keys, "\x00"), Emails: byKind[ContactAddressEmail], Phones: byKind[ContactAddressPhone]}
 	}
 	shared := vcard.AmbiguousContactKeys(cards, func(c vcard.Contact) []string { return slices.Concat(c.Emails, c.Phones) })
 	var first, rest []importContact
@@ -324,13 +323,15 @@ func (s *Store) importBatchTx(ctx context.Context, tx *loggedTx, run personImpor
 	return nil
 }
 
-func previousImportOwner(ctx context.Context, tx *loggedTx, run personImportRun, ordinal int) (int64, error) {
-	var id int64
-	err := tx.QueryRowContext(ctx, `SELECT p.id FROM person_import_entries e
+const previousImportOwnerSQL = `SELECT p.id FROM person_import_entries e
  JOIN person_imports i ON i.id=e.import_id
  LEFT JOIN person_uid_aliases a ON a.retired_uid=e.person_uid
  JOIN persons p ON p.vcard_uid=e.person_uid OR p.id=a.surviving_person_id
- WHERE i.content_sha256=? AND i.format=? AND e.ordinal=? ORDER BY e.import_id DESC LIMIT 1`, run.hash, run.format, ordinal).Scan(&id)
+ WHERE i.content_sha256=? AND i.format=? AND e.ordinal=? ORDER BY i.id DESC LIMIT 1`
+
+func previousImportOwner(ctx context.Context, tx *loggedTx, run personImportRun, ordinal int) (int64, error) {
+	var id int64
+	err := tx.QueryRowContext(ctx, previousImportOwnerSQL, run.hash, run.format, ordinal).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
@@ -369,7 +370,7 @@ func (s *Store) importContactTx(ctx context.Context, tx *loggedTx, c *importCont
 			}
 		}
 	}
-	id, unique := importOwner(previous, matches, owners, shared)
+	id, unique := importOwner(previous, matches, owners, shared, run.created)
 	fresh := id == 0
 	review := len(matches.people) > 0 && id == 0
 	if previous != 0 && id == 0 {
@@ -444,7 +445,7 @@ func (s *Store) importContactTx(ctx context.Context, tx *loggedTx, c *importCont
 
 // A shared number can corroborate a private address but cannot choose
 // between its holders. A receipt can identify a repeat, never authorize edits.
-func importOwner(previous int64, m *personCreateMatches, profile []int64, shared map[string]bool) (int64, bool) {
+func importOwner(previous int64, m *personCreateMatches, profile []int64, shared map[string]bool, created map[int64]bool) (int64, bool) {
 	holders := map[string]map[int64]bool{}
 	if len(profile) > 0 {
 		holders["linkedin"] = map[int64]bool{}
@@ -453,7 +454,7 @@ func importOwner(previous int64, m *personCreateMatches, profile []int64, shared
 		}
 	}
 	for _, b := range m.basis {
-		if b.PersonID == nil {
+		if b.PersonID == nil || shared[b.Value] && created[*b.PersonID] {
 			continue
 		}
 		if holders[b.Value] == nil {
@@ -494,7 +495,12 @@ func (s *Store) writeImportDetailsTx(ctx context.Context, tx *loggedTx, id int64
 		}
 		points := c.points
 		for _, d := range c.Details {
-			env := ValueEnvelopeInput{Source: ProvenanceVCardImport, SourceRef: &run.ref}
+			env := ValueEnvelopeInput{Source: ProvenanceVCardImport, SourceRef: &run.ref, TypeTokens: d.Types, Pref: d.Pref}
+			if strings.ContainsRune(d.Label, 0) {
+				run.drop(d.Kind, vcard.UnreadMetadata)
+			} else {
+				env.TypeLabel = trimmedOrNil(&d.Label)
+			}
 			switch d.Kind {
 			case vcard.DetailFullName:
 				if d.Value != c.result.Name && d.Value != name {
@@ -509,13 +515,6 @@ func (s *Store) writeImportDetailsTx(ctx context.Context, tx *loggedTx, id int64
 				}) {
 					continue
 				}
-				env.TypeTokens = d.Types
-				if strings.ContainsRune(d.Label, 0) {
-					run.drop(d.Kind, vcard.UnreadMetadata)
-				} else {
-					env.TypeLabel = trimmedOrNil(&d.Label)
-				}
-				env.Pref = d.Pref
 				if _, err := s.addPersonContactPointTx(ctx, tx, id, PersonContactPointInput{AddressKind: p.kind, OriginalValue: p.value, Envelope: env}); err != nil {
 					return err
 				}
@@ -622,13 +621,8 @@ func (s *Store) importSenderPairsTx(ctx context.Context, tx *loggedTx, run perso
 }
 
 func (s *Store) importReviewTx(ctx context.Context, tx *loggedTx, id int64, profile string, run personImportRun, matches *personCreateMatches) error {
-	ref := run.ref
-	kept := false
+	kept := map[string]bool{}
 	for _, owner := range slices.Sorted(maps.Keys(matches.people)) {
-		if owner == id || run.created[owner] && kept {
-			continue
-		}
-		kept = kept || run.created[owner]
 		basis, value := IdentityMatchStableProviderID, profile
 		for _, m := range matches.basis {
 			if m.PersonID != nil && *m.PersonID == owner {
@@ -636,7 +630,11 @@ func (s *Store) importReviewTx(ctx context.Context, tx *loggedTx, id int64, prof
 				break
 			}
 		}
-		in := IdentityMatchCandidateInput{Basis: basis, NormalizedValue: &value, State: IdentityMatchStateCandidate, Source: ProvenanceVCardImport, SourceRef: &ref}
+		if owner == id || run.created[owner] && kept[value] {
+			continue
+		}
+		kept[value] = kept[value] || run.created[owner]
+		in := IdentityMatchCandidateInput{Basis: basis, NormalizedValue: &value, State: IdentityMatchStateCandidate, Source: ProvenanceVCardImport, SourceRef: &run.ref}
 		if _, _, err := s.upsertIdentityMatchCandidateTx(ctx, tx, in, IdentityMatchPerson, min(owner, id), IdentityMatchPerson, max(owner, id), nil, false); err != nil {
 			return err
 		}

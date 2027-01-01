@@ -63,7 +63,9 @@ format that matches the export.
 
 Run the command to preview the file on your configured daemon. Answer
 `yes` to upload it again and save, or `no` to leave the archive unchanged.
-The daemon checks matches again when you save.
+The daemon checks matches again when you save. If your address book
+automatically publishes every person, it publishes imported people at the
+next sync.
 
 ```bash
 msgvault person import contacts.vcf --format vcard
@@ -79,8 +81,8 @@ names without addresses. Check **New** before saving.
 Each file can contain up to 5,000 named entries and weigh up to 10 MiB.
 For a large address book, export smaller selections or turn off photo export
 in the address book’s vCard settings. Photos, birthdays and contact groups
-are left out. Email addresses and phone numbers keep their types, custom
-labels and preferred marks. A vCard needs a formatted name (`FN`) or
+are left out. Email addresses, phone numbers and postal addresses keep
+their types, custom labels and preferred marks. A vCard needs a formatted name (`FN`) or
 a structured name (`N`). An organization alone is enough for a Google CSV row.
 
 Without a country code, msgvault accepts only North American numbers with
@@ -98,8 +100,10 @@ intact. A private email can distinguish people who share a phone.
 When addresses point to different people or only a shared number matches,
 msgvault saves a separate profile and queues the matches in **Possible
 duplicates**. If a card matches two unsaved senders, their conversations
-stay separate until you link them there. The next sync or import attaches
-the linked history. Rejecting the pair keeps the senders apart.
+stay separate until you link them there. The pair’s reason shows one address
+from the card, which the other sender may not have. Compare both senders
+before linking. The next sync or import attaches the linked history.
+Rejecting the pair keeps the senders apart.
 
 The report names new profiles with past conversations and counts matches,
 entries to review, failures and skipped cards (groups, unreadable cards or

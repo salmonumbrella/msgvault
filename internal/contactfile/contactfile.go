@@ -194,7 +194,52 @@ func (f *reader) connection(row map[string]string) error {
 	return f.add(e)
 }
 
-var googleAddressParts = []string{"po box", "extended address", "street", "city", "region", "postal code", "country"}
+var googleAddressFields = []string{"po box", "extended address", "street", "city", "region", "postal code", "country", "formatted"}
+
+func setGoogleLabel(d *vcard.CardDetail, label string) {
+	text, preferred := strings.CutPrefix(label, "* ")
+	if preferred {
+		d.Pref = new(1)
+	}
+	switch token := strings.ToLower(text); token {
+	case "work", "home", "cell", "voice", "fax", "pager", "internet", "other":
+		d.Types = []string{token}
+	case "mobile":
+		d.Types = []string{"cell"}
+	default:
+		d.Label = text
+	}
+}
+
+// Consume all columns for this address together, preserving empty slots
+// so that the nth component always belongs to the nth formatted address.
+func googleAddresses(row map[string]string, prefix, label string) []vcard.CardDetail {
+	var details []vcard.CardDetail
+	for i, field := range googleAddressFields {
+		key := prefix + " - " + field
+		for j, part := range strings.Split(" "+row[key]+" ", " ::: ") {
+			if j == len(details) {
+				details = append(details, vcard.CardDetail{Kind: vcard.DetailAddress, Address: &vcard.PostalAddress{}})
+			}
+			if field == "formatted" {
+				details[j].Value = strings.TrimSpace(part)
+			} else {
+				details[j].Address[i] = strings.TrimSpace(part)
+			}
+		}
+		delete(row, key)
+	}
+	for i := range details {
+		d := &details[i]
+		if *d.Address == (vcard.PostalAddress{}) {
+			d.Address[2] = d.Value
+		} else if d.Value == "" {
+			d.Value = d.Address.String()
+		}
+		setGoogleLabel(d, label)
+	}
+	return slices.DeleteFunc(details, func(d vcard.CardDetail) bool { return d.Value == "" })
+}
 
 func (f *reader) google(ctx context.Context, data []byte) error {
 	r := csv.NewReader(bytes.NewReader(data))
@@ -238,7 +283,7 @@ func (f *reader) google(ctx context.Context, data []byte) error {
 		addName(&e, cmp.Or(row["name"], strings.Join(slices.DeleteFunc(names, func(s string) bool { return s == "" }), " "), row["nickname"], org))
 		for i, raw := range values {
 			h := headers[i]
-			if strings.TrimSpace(raw) == "" || (h == "nickname" && e.Name() == row[h]) {
+			if row[h] == "" || (h == "nickname" && e.Name() == row[h]) {
 				continue
 			}
 			switch h {
@@ -247,23 +292,14 @@ func (f *reader) google(ctx context.Context, data []byte) error {
 			}
 			prefix, field, _ := strings.Cut(h, " - ")
 			kind, _, _ := strings.Cut(prefix, " ")
-			if kind == "address" && slices.Contains(googleAddressParts, field) {
-				// Recent exports can contain only component columns. Prefer
-				// a formatted address when both representations are present.
-				if row[prefix+" - formatted"] == "" {
-					var parts vcard.PostalAddress
-					for j, part := range googleAddressParts {
-						parts[j] = row[prefix+" - "+part]
-					}
-					e.Details = append(e.Details, vcard.CardDetail{Kind: vcard.DetailAddress, Address: &parts, Value: parts.String()})
-					row[prefix+" - formatted"] = parts.String()
-				}
-				continue
-			}
 			if (kind == "e-mail" || kind == "email" || kind == "phone" || kind == "address") && (field == "type" || field == "label") {
 				continue
 			}
 			label := cmp.Or(row[prefix+" - label"], row[prefix+" - type"])
+			if kind == "address" && slices.Contains(googleAddressFields, field) {
+				e.Details = append(e.Details, googleAddresses(row, prefix, label)...)
+				continue
+			}
 			for val := range strings.SplitSeq(raw, " ::: ") {
 				value := strings.TrimSpace(val)
 				if value == "" {
@@ -275,27 +311,11 @@ func (f *reader) google(ctx context.Context, data []byte) error {
 					d.Kind = vcard.DetailEmail
 				case kind == "phone" && field == "value":
 					d.Kind = vcard.DetailPhone
-				case kind == "address" && field == "formatted":
-					d.Kind = vcard.DetailAddress
-					d.Address = &vcard.PostalAddress{2: value}
 				default:
 					f.omit(h, vcard.UnreadUnsupported)
 					continue
 				}
-				if d.Kind != vcard.DetailAddress {
-					text, preferred := strings.CutPrefix(label, "* ")
-					if preferred {
-						d.Pref = new(1)
-					}
-					switch token := strings.ToLower(text); token {
-					case "work", "home", "cell", "voice", "fax", "pager", "internet", "other":
-						d.Types = []string{token}
-					case "mobile":
-						d.Types = []string{"cell"}
-					default:
-						d.Label = text
-					}
-				}
+				setGoogleLabel(&d, label)
 				e.Details = append(e.Details, d)
 			}
 		}

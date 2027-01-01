@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -75,18 +76,34 @@ func TestPersonImportCLIProductionAdapter(t *testing.T) {
 }
 
 func TestPersonImportOlderDaemon(t *testing.T) {
-	health, other, ctx := remoteSchemaStub(t, func(w http.ResponseWriter) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"status":"ok","api_schema_version":"9.0.0"}`))
-	})
+	var previews, saves atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/health" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"ok","api_schema_version":"9.0.0"}`))
+			return
+		}
+		if r.URL.Query().Get("dry_run") == "true" {
+			previews.Add(1)
+		} else {
+			saves.Add(1)
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(server.Close)
+	ctx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}})
+	remoteAPISchemaCheckEnabled = true
+	t.Cleanup(func() { remoteAPISchemaCheckEnabled = false })
 	path := filepath.Join(t.TempDir(), "contacts.csv")
 	require.NoError(t, os.WriteFile(path, []byte("Name\nAda\n"), 0600))
 	command := newPersonImportCommand()
 	command.SetContext(ctx)
 	command.SetArgs([]string{path, "--format", "google-csv", "--yes"})
-	require.ErrorContains(t, command.Execute(), "9.0.0")
-	assert.Equal(t, int32(1), health.Load())
-	assert.Zero(t, other.Load())
+	err := command.Execute()
+	require.ErrorContains(t, err, "server can't import contact files yet")
+	require.ErrorContains(t, err, "Update the daemon")
+	assert.Equal(t, int32(1), previews.Load())
+	assert.Zero(t, saves.Load())
 }
 
 func TestPersonImportReport(t *testing.T) {

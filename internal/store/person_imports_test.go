@@ -90,3 +90,11 @@ func TestPersonImportAmbiguousOrganization(t *testing.T) {
 	assert.Empty(t, r.Entries)
 	assert.Equal(t, []PersonImportLeftOut{{"job", "ambiguous", 1}}, r.LeftOut)
 }
+
+func TestPersonImportRepeatSQLitePlan(t *testing.T) {
+	st := openTestStore(t)
+	t.Cleanup(func() { require.NoError(t, st.Close()) })
+	plan := explainPlan(t, st, previousImportOwnerSQL, "hash", "vcard", 1)
+	assert.Contains(t, plan, "SEARCH e ", plan)
+	assert.Contains(t, plan, "import_id=? AND ordinal=?", plan)
+}

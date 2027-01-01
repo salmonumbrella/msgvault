@@ -5370,6 +5370,8 @@ The command previews the file and asks before saving. Use `--yes` to skip
 the question. With `--json`, the command prints only the preview and stops
 unless you add `--yes`, which prints only the final report. The report
 names new profiles with past conversations and counts details left out.
+If the server lacks the import route, the command saves nothing and asks
+you to update the daemon.
 Check addresses with
 `person identities <person-id>` and saved profiles with `person get`.
 `person search` ranks semantic matches; `msgvault setup status` explains how to
