@@ -936,9 +936,13 @@ func (s *Store) restorePersonSplitRowsTx(
 	for _, participantID := range selected {
 		selectedSet[participantID] = struct{}{}
 	}
+	survivorGroups := make(map[int64]bool)
 	rowsByPath := make(map[string]personmerge.Row, len(snapshot.Rows))
 	for index, row := range snapshot.Rows {
 		rowsByPath["rows/"+strconv.Itoa(index)] = row
+		if row.TableName == "person_group_members" && row.OriginSide == personmerge.Survivor {
+			survivorGroups[personSplitSnapshotRowInteger(row, "group_id")] = true
+		}
 	}
 
 	move := make([]personSplitJournalRow, 0, len(journal))
@@ -951,6 +955,12 @@ func (s *Store) restorePersonSplitRowsTx(
 			_, eligible = selectedSet[row.participantID.Int64]
 		}
 		if eligible {
+			// Undoing a later merge rebases older journal entries as moved.
+			// A shared membership still needs a copy on both original people.
+			if row.tableName == "person_group_members" && row.action == "moved" &&
+				survivorGroups[personSplitSnapshotRowInteger(rowsByPath[row.snapshotPath], "group_id")] {
+				row.action = personMergeActionDeduplicated
+			}
 			move = append(move, row)
 			continue
 		}

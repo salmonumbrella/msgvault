@@ -4,6 +4,8 @@
 import type {
   AccountListResponse,
   AddAccountRequest,
+  AddPersonGroupMembersPathParameters,
+  AddedPersonGroupMembers,
   AgentTokenIssueRequest,
   AgentTokenIssueResponse,
   AgentTokenListResponse,
@@ -104,6 +106,7 @@ import type {
   CreateDayEntryPathParameters,
   CreateOrLinkMessageTaskPathParameters,
   CreatePersonAgendaItemPathParameters,
+  CreatePersonGroupRequest,
   CreatePersonRelationshipRequest,
   CreatePersonRequest,
   CreateRelationshipTypeRequest,
@@ -120,6 +123,7 @@ import type {
   DeleteDayEntryPathParameters,
   DeleteEmploymentPathParameters,
   DeleteOrganizationPathParameters,
+  DeletePersonGroupPathParameters,
   DeletePersonPathParameters,
   DeletePersonRelationshipPathParameters,
   DeleteRelationshipTypePathParameters,
@@ -298,6 +302,7 @@ import type {
   ListPersonFactEvidenceStatusEventsPathParameters,
   ListPersonFactPinsPathParameters,
   ListPersonFactTargetsParams,
+  ListPersonGroupsForPersonPathParameters,
   ListPersonIdentitiesPathParameters,
   ListPersonMatchJudgmentsParams,
   ListPersonMergesParams,
@@ -362,6 +367,8 @@ import type {
   PatchAttributeDefinitionRequest,
   PatchEmploymentPathParameters,
   PatchOrganizationPathParameters,
+  PatchPersonGroupPathParameters,
+  PatchPersonGroupRequest,
   PatchPersonPathParameters,
   PatchPersonRelationshipPathParameters,
   PatchPersonRelationshipRequest,
@@ -406,6 +413,9 @@ import type {
   PersonFactEvidenceStatusEventsResponse,
   PersonFactPinWrite,
   PersonFactPinsResponse,
+  PersonGroup,
+  PersonGroupMembersRequest,
+  PersonGroupsResponse,
   PersonIdentitiesResponse,
   PersonInboxResponse,
   PersonMatchConsentDecisionRequest,
@@ -453,7 +463,10 @@ import type {
   RelationshipType,
   RelationshipTypesResponse,
   RemoteImageRequest,
+  RemovePersonGroupMembersPathParameters,
+  RemovedPersonGroupMembers,
   ReopenLoopPathParameters,
+  ReorderPersonGroupsRequest,
   RepairAccountAttributionPathParameters,
   ResolveCardDAVConflictPathParameters,
   ReviewAcceptIdentityMatchCandidatePathParameters,
@@ -3932,6 +3945,21 @@ export const getPersonFactSummary = (
   );
 };
 /**
+ * @summary List a person's groups
+ */
+export const listPersonGroupsForPerson = (
+  { id }: ListPersonGroupsForPersonPathParameters,
+  options?: SecondParameter<typeof orvalFetch<PersonGroupsResponse>>,
+) => {
+  return orvalFetch<PersonGroupsResponse>(
+    {
+      url: `/api/v1/people/${encodeURIComponent(String(id))}/groups`,
+      method: "GET",
+    },
+    options,
+  );
+};
+/**
  * Lists the identities of the person's current participants. Email addresses are supported draft recipients; phone numbers and chat identifiers are not. Curated contact points and postal addresses are not listed.
  * @summary List a durable person's archived identities
  */
@@ -4198,6 +4226,120 @@ export const listPersonFactTargets = (
 ) => {
   return orvalFetch<Catalog>(
     { url: `/api/v1/person-fact-targets`, method: "GET", params },
+    options,
+  );
+};
+/**
+ * @summary List person groups
+ */
+export const listPersonGroups = (
+  options?: SecondParameter<typeof orvalFetch<PersonGroupsResponse>>,
+) => {
+  return orvalFetch<PersonGroupsResponse>(
+    { url: `/api/v1/person-groups`, method: "GET" },
+    options,
+  );
+};
+/**
+ * @summary Create a person group
+ */
+export const createPersonGroup = (
+  createPersonGroupRequest: CreatePersonGroupRequest,
+  options?: SecondParameter<typeof orvalFetch<PersonGroup>>,
+) => {
+  return orvalFetch<PersonGroup>(
+    {
+      url: `/api/v1/person-groups`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: createPersonGroupRequest,
+    },
+    options,
+  );
+};
+/**
+ * @summary Reorder all person groups
+ */
+export const reorderPersonGroups = (
+  reorderPersonGroupsRequest: ReorderPersonGroupsRequest,
+  options?: SecondParameter<typeof orvalFetch<PersonGroupsResponse>>,
+) => {
+  return orvalFetch<PersonGroupsResponse>(
+    {
+      url: `/api/v1/person-groups/order`,
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      data: reorderPersonGroupsRequest,
+    },
+    options,
+  );
+};
+/**
+ * @summary Delete a person group
+ */
+export const deletePersonGroup = (
+  { groupId }: DeletePersonGroupPathParameters,
+  options?: SecondParameter<typeof orvalFetch<void>>,
+) => {
+  return orvalFetch<void>(
+    {
+      url: `/api/v1/person-groups/${encodeURIComponent(String(groupId))}`,
+      method: "DELETE",
+    },
+    options,
+  );
+};
+/**
+ * @summary Update a person group
+ */
+export const patchPersonGroup = (
+  { groupId }: PatchPersonGroupPathParameters,
+  patchPersonGroupRequest: PatchPersonGroupRequest,
+  options?: SecondParameter<typeof orvalFetch<PersonGroup>>,
+) => {
+  return orvalFetch<PersonGroup>(
+    {
+      url: `/api/v1/person-groups/${encodeURIComponent(String(groupId))}`,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      data: patchPersonGroupRequest,
+    },
+    options,
+  );
+};
+/**
+ * @summary Add people to a group
+ */
+export const addPersonGroupMembers = (
+  { groupId }: AddPersonGroupMembersPathParameters,
+  personGroupMembersRequest: PersonGroupMembersRequest,
+  options?: SecondParameter<typeof orvalFetch<AddedPersonGroupMembers>>,
+) => {
+  return orvalFetch<AddedPersonGroupMembers>(
+    {
+      url: `/api/v1/person-groups/${encodeURIComponent(String(groupId))}/members`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: personGroupMembersRequest,
+    },
+    options,
+  );
+};
+/**
+ * @summary Remove people from a group
+ */
+export const removePersonGroupMembers = (
+  { groupId }: RemovePersonGroupMembersPathParameters,
+  personGroupMembersRequest: PersonGroupMembersRequest,
+  options?: SecondParameter<typeof orvalFetch<RemovedPersonGroupMembers>>,
+) => {
+  return orvalFetch<RemovedPersonGroupMembers>(
+    {
+      url: `/api/v1/person-groups/${encodeURIComponent(String(groupId))}/members/remove`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: personGroupMembersRequest,
+    },
     options,
   );
 };

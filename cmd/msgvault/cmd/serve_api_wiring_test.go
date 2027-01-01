@@ -441,3 +441,18 @@ func TestStoreAPIAdapterForwardsVerificationBodyLoader(t *testing.T) {
 	assertions.Contains(response.Body.String(), "[verification content masked]")
 	assertions.NotContains(response.Body.String(), "Account")
 }
+
+func TestStoreAPIAdapterServesPersonGroups(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	srv := api.NewServerWithOptions(api.ServerOptions{
+		Config: &config.Config{}, Store: &storeAPIAdapter{store: st},
+		Logger: slog.New(slog.DiscardHandler),
+	})
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/person-groups",
+		strings.NewReader(`{"name":"Investors"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	srv.Router().ServeHTTP(response, request)
+	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+	assert.Contains(t, response.Body.String(), `"name":"Investors"`)
+}

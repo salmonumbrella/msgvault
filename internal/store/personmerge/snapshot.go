@@ -380,6 +380,11 @@ var registry = map[string]TableSpec{
 		KeyColumns: []string{PersonIDColumn, "mailbox"}, Snapshot: false,
 		PersonReferences: []Reference{directPersonReference(PersonIDColumn)},
 	},
+	"person_group_members": {
+		TableName: "person_group_members", KeyColumn: "group_id",
+		KeyColumns: []string{"group_id", PersonIDColumn}, Snapshot: true,
+		PersonReferences: []Reference{directPersonReference(PersonIDColumn)},
+	},
 	"daily_note_entry_persons": {
 		TableName: "daily_note_entry_persons", KeyColumn: "entry_id",
 		KeyColumns: []string{"entry_id", "person_id"}, Snapshot: true,
@@ -900,7 +905,7 @@ func tableProvenance(table string) ProvenanceKind {
 		PersonRelationshipReviewsTableName, IdentityMatchCandidatesTableName,
 		"identity_match_candidate_redirects", IdentityMatchCandidateSourcesTableName,
 		IdentityMatchEvidenceTableName, IdentityMatchEvidenceSourcesTableName, "person_merges",
-		ReviewCandidatesTableName, "daily_note_entry_persons":
+		ReviewCandidatesTableName, "daily_note_entry_persons", "person_group_members":
 		return InboundReference
 	default:
 		return AbsorbedProfile

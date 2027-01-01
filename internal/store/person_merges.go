@@ -444,8 +444,13 @@ func (s *Store) mergePersonsOnce(
 		); err != nil {
 			return err
 		}
-		if err := s.reconcilePersonDailyNotesTx(
-			ctx, tx, mergeID, survivor.ID, absorbed.ID,
+		if err := s.reconcilePersonLinksTx(
+			ctx, tx, mergeID, survivor.ID, absorbed.ID, "daily_note_entry_persons", "entry_id",
+		); err != nil {
+			return err
+		}
+		if err := s.reconcilePersonLinksTx(
+			ctx, tx, mergeID, survivor.ID, absorbed.ID, "person_group_members", "group_id",
 		); err != nil {
 			return err
 		}
@@ -2189,48 +2194,48 @@ func (s *Store) reconcilePersonIdentityCandidatesTx(
 	return nil
 }
 
-func (s *Store) reconcilePersonDailyNotesTx(
-	ctx context.Context, tx *loggedTx, mergeID, survivorID, absorbedID int64,
+func (s *Store) reconcilePersonLinksTx(
+	ctx context.Context, tx *loggedTx, mergeID, survivorID, absorbedID int64, table, column string,
 ) error {
-	entryIDs, err := personMergeRowIDsTx(ctx, tx, `SELECT entry_id
-		FROM daily_note_entry_persons WHERE person_id = ? ORDER BY entry_id`, absorbedID)
+	linkIDs, err := personMergeRowIDsTx(ctx, tx, `SELECT `+column+`
+		FROM `+table+` WHERE person_id = ? ORDER BY `+column, absorbedID)
 	if err != nil {
-		return fmt.Errorf("load absorbed daily note targets: %w", err)
+		return fmt.Errorf("load absorbed person links: %w", err)
 	}
-	for _, entryID := range entryIDs {
+	for _, linkID := range linkIDs {
 		originalKey, err := personMergeIntegerRowKey(
-			[]string{"entry_id", "person_id"}, entryID, absorbedID,
+			[]string{column, "person_id"}, linkID, absorbedID,
 		)
 		if err != nil {
 			return err
 		}
 		currentKey, err := personMergeIntegerRowKey(
-			[]string{"entry_id", "person_id"}, entryID, survivorID,
+			[]string{column, "person_id"}, linkID, survivorID,
 		)
 		if err != nil {
 			return err
 		}
 		var duplicate bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-			SELECT 1 FROM daily_note_entry_persons
-			WHERE entry_id = ? AND person_id = ?
-		)`, entryID, survivorID).Scan(&duplicate); err != nil {
-			return fmt.Errorf("find duplicate daily note target: %w", err)
+			SELECT 1 FROM `+table+`
+			WHERE `+column+` = ? AND person_id = ?
+		)`, linkID, survivorID).Scan(&duplicate); err != nil {
+			return fmt.Errorf("find duplicate person link: %w", err)
 		}
 		action := "repointed"
 		if duplicate {
 			action = personMergeActionDeduplicated
-			if _, err := tx.ExecContext(ctx, `DELETE FROM daily_note_entry_persons
-				WHERE entry_id = ? AND person_id = ?`, entryID, absorbedID); err != nil {
-				return fmt.Errorf("delete duplicate daily note target: %w", err)
+			if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+`
+				WHERE `+column+` = ? AND person_id = ?`, linkID, absorbedID); err != nil {
+				return fmt.Errorf("delete duplicate person link: %w", err)
 			}
-		} else if _, err := tx.ExecContext(ctx, `UPDATE daily_note_entry_persons
-			SET person_id = ? WHERE entry_id = ? AND person_id = ?`,
-			survivorID, entryID, absorbedID); err != nil {
-			return fmt.Errorf("repoint daily note target: %w", err)
+		} else if _, err := tx.ExecContext(ctx, `UPDATE `+table+`
+			SET person_id = ? WHERE `+column+` = ? AND person_id = ?`,
+			survivorID, linkID, absorbedID); err != nil {
+			return fmt.Errorf("repoint person link: %w", err)
 		}
 		if err := s.setPersonMergeRowKeyDispositionTx(
-			ctx, tx, mergeID, "daily_note_entry_persons", originalKey,
+			ctx, tx, mergeID, table, originalKey,
 			action, &currentKey,
 		); err != nil {
 			return err

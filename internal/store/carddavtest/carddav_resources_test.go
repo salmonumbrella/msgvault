@@ -1326,6 +1326,54 @@ func TestCardDAVRemoteChangesIgnoreDeliveryPolicyOwnership(t *testing.T) {
 	assert.Equal([]string{"alice-new@example.test"}, contactPointValues(points))
 }
 
+func TestCardDAVPersonGroupAllowsRemoteEditsAndPreventsDeletion(t *testing.T) {
+	assert, require := assert.New(t), require.New(t)
+	st, account, book := storetest.NewCardDAVStore(t)
+	input := carddavfixture.RemoteResource(book.CanonicalURL+"alice.vcf", "remote-alice", "Alice", "alice@example.test", `"one"`)
+	_, err := st.ApplyCardDAVSyncPlanContext(t.Context(), carddavrecord.SyncPlan{
+		AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
+		SyncRevision: book.SyncRevision, ReplaceAll: true, Upserts: []carddavrecord.RemoteResource{input},
+	})
+	require.NoError(err)
+	resource, err := carddavrepo.New(st.Core()).GetResource(t.Context(), book.ID, input.Href)
+	require.NoError(err)
+	require.NotNil(resource.PersonID)
+	person, err := st.GetPersonContext(t.Context(), *resource.PersonID)
+	require.NoError(err)
+	group, err := st.CreatePersonGroupContext(t.Context(), "Board", "")
+	require.NoError(err)
+	_, err = st.AddPersonGroupMembersContext(t.Context(), group.ID, []int64{person.ID})
+	require.NoError(err)
+
+	books, err := carddavrepo.New(st.Core()).ListAddressBooks(t.Context(), carddavrecord.AllAccounts)
+	require.NoError(err)
+	changed := carddavfixture.RemoteResource(input.Href, "remote-alice", "Alice", "alice-new@example.test", `"two"`)
+	changed.SemanticHash = "semantic-remote-alice-changed"
+	_, err = st.ApplyCardDAVSyncPlanContext(t.Context(), carddavrecord.SyncPlan{
+		AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
+		SyncRevision: books[0].SyncRevision, ReplaceAll: true, Upserts: []carddavrecord.RemoteResource{changed},
+	})
+	require.NoError(err)
+	points, err := st.ListPersonContactPointsContext(t.Context(), person.ID, true)
+	require.NoError(err)
+	assert.Equal([]string{"alice-new@example.test"}, contactPointValues(points))
+
+	books, err = carddavrepo.New(st.Core()).ListAddressBooks(t.Context(), carddavrecord.AllAccounts)
+	require.NoError(err)
+	require.Len(books, 1)
+	_, err = st.ApplyCardDAVSyncPlanContext(t.Context(), carddavrecord.SyncPlan{
+		AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
+		SyncRevision: books[0].SyncRevision, RemovedHrefs: []string{input.Href},
+	})
+	require.NoError(err)
+	groups, err := st.ListPersonGroupsForPersonContext(t.Context(), person.ID)
+	require.NoError(err)
+	require.Len(groups, 1)
+	assert.Equal(group.ID, groups[0].ID)
+	_, err = carddavrepo.New(st.Core()).GetResource(t.Context(), book.ID, input.Href)
+	require.ErrorIs(err, carddavrecord.ErrResourceNotFound)
+}
+
 func TestCardDAVTombstoneDeletesOnlyUntouchedRemoteGovernedPerson(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
