@@ -3,12 +3,13 @@ package geocode
 import (
 	"cmp"
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
-	"go.kenn.io/msgvault/internal/jobctx"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/vcard"
 	"golang.org/x/time/rate"
@@ -72,11 +73,10 @@ func NewLookup(server, agent string) *Lookup {
 	}
 }
 
-// Run shares the limiter across passes, including immediate scheduler retries.
-func (l *Lookup) Run(ctx context.Context, st *store.Store) error {
+func currentQueries(ctx context.Context, st *store.Store) (map[string]bool, error) {
 	rows, err := st.MapPeopleContext(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	queries := make(map[string]bool)
 	for _, row := range rows {
@@ -84,42 +84,63 @@ func (l *Lookup) Run(ctx context.Context, st *store.Store) error {
 			queries[q] = true
 		}
 	}
+	return queries, nil
+}
+
+func (l *Lookup) Run(ctx context.Context, st *store.Store, beginWrite func(context.Context) (func(), bool)) error {
+	write := func(ctx context.Context, fn func() error) error {
+		release, ok := beginWrite(ctx)
+		if !ok {
+			return errors.New("operation gate unavailable for map geocoding")
+		}
+		defer release()
+		return fn()
+	}
+	queries, err := currentQueries(ctx, st)
+	if err != nil {
+		return err
+	}
 	answers, err := st.GeocodeAnswersContext(ctx)
 	if err != nil {
 		return err
 	}
 	for q, a := range answers {
 		if !queries[q] {
-			if err := st.DeleteGeocodeAnswerContext(ctx, q); err != nil {
+			if err := write(ctx, func() error { return st.DeleteGeocodeAnswerContext(ctx, q) }); err != nil {
 				return err
 			}
-			jobctx.RecordProgress(ctx)
 		} else if a.Server == l.server && (a.Latitude != nil || time.Since(a.LookedUpAt) < 7*24*time.Hour) {
 			delete(queries, q)
 		}
 	}
+	if l.server == "" {
+		return nil
+	}
 	for q := range queries {
-		// Wait would return a limiter error if the reservation exceeds the pass budget.
-		r := l.limiter.Reserve()
-		timer := time.NewTimer(r.Delay())
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			r.Cancel()
-			return ctx.Err()
-		case <-timer.C:
+		if err := l.limiter.Wait(ctx); err != nil {
+			return fmt.Errorf("wait for geocoder: %w", err)
 		}
-		a, err := l.search(ctx, q)
+		current, err := currentQueries(ctx, st)
+		if err != nil {
+			return err
+		}
+		if !current[q] {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Once sent, finish the request and cache its answer even if the pass is canceled.
+		finish := context.WithoutCancel(ctx)
+		a, err := l.search(finish, q)
 		if err != nil {
 			return err
 		}
 		a.Server = l.server
 		a.LookedUpAt = time.Now()
-		// Finish saving a received answer even if the pass expires so the next pass won't resend the address.
-		if err := st.SaveGeocodeAnswerContext(context.WithoutCancel(ctx), q, a); err != nil {
+		if err := write(finish, func() error { return st.SaveGeocodeAnswerContext(finish, q, a) }); err != nil {
 			return err
 		}
-		jobctx.RecordProgress(ctx)
 	}
 	return nil
 }

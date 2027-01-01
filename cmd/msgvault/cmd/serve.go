@@ -723,7 +723,7 @@ func registerServeMaintenance(ctx context.Context, in serveInputs) error {
 	if err := daemonjobs.RegisterFilenameDiscovery(sched, s); err != nil {
 		return fmt.Errorf("schedule filename discovery: %w", err)
 	}
-	if err := registerMapGeocodeJob(sched, s, cfg.Map); err != nil {
+	if err := registerMapGeocodeJob(mediaSched, operationGate, s, cfg.Map); err != nil {
 		return fmt.Errorf("schedule map geocoding: %w", err)
 	}
 	if err := registerEmailTextRepairJob(sched, s, state); err != nil {

@@ -36,6 +36,9 @@ func (l *Lookup) search(ctx context.Context, query string) (store.GeocodeAnswer,
 	}
 	const maxBody = 1 << 20
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if err != nil && ctx.Err() != nil {
+		return a, ctx.Err()
+	}
 	var hits []struct {
 		Lat string `json:"lat"`
 		Lon string `json:"lon"`

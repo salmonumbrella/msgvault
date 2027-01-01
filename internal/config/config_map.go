@@ -42,9 +42,6 @@ func (m *MapConfig) validate() error {
 }
 
 func (m *MapConfig) GeocoderHost() string {
-	if !m.GeocoderConsent {
-		return ""
-	}
 	u, err := url.Parse(m.GeocoderURL)
 	if err != nil {
 		return ""

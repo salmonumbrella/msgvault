@@ -3403,20 +3403,20 @@ fields, but anything typed into the street or one-line address goes with it.
 The server also sees your IP address and msgvault version. Addresses with
 [saved coordinates](usage/people.md#see-where-saved-people-live) are never sent.
 
-**How often.** While the daemon runs, it checks for new addresses every ten
-minutes and sends at most one request a second. It sends each address once, even
-if several people share it. If the server finds nothing, msgvault asks again
+**How often.** The daemon schedules a check every ten minutes and sends at
+most one request a second. People who share an address
+share one lookup. If the server finds nothing, msgvault asks again
 after seven days. If a request fails, it tries again at a later check. Naming a
-different server sends every address to that one.
+different server sends addresses without saved coordinates to that server.
 
 **What is kept.** The archive keeps each address sent, the server's URL, the
-point it returned or that it found nothing, and the time. While lookups are on,
-msgvault deletes answers for addresses the map no longer uses.
+point it returned or that it found nothing, and the time. At each check, the
+daemon deletes answers for addresses the map no longer uses, even when
+lookups are off.
 
 **How to stop.** Remove `geocoder_url` and restart the daemon. Nothing more is
-sent, and the map goes back to town centers. Saved answers stay in the archive
-unused, even if you later delete the address or person. msgvault can't recall
-addresses the server already received.
+sent. The map ignores cached answers and uses saved coordinates or town
+centers. msgvault can't recall addresses the server already received.
 
 #### Choose a server {#map-geocoder-server}
 

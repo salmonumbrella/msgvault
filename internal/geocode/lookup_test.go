@@ -8,12 +8,12 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
@@ -64,44 +64,90 @@ type searchTransport func(*http.Request) (*http.Response, error)
 
 func (f searchTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func TestGeocoderCanceledBody(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	l := NewLookup("https://geo.example", "test")
+	l.client.Transport = searchTransport(func(*http.Request) (*http.Response, error) {
+		cancel()
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(iotest.ErrReader(io.ErrUnexpectedEOF))}, nil
+	})
+	_, err := l.search(ctx, "Example Street")
+	require.ErrorIs(t, err, context.Canceled)
+}
+
 func TestGeocoderPass(t *testing.T) {
 	st := storetest.New(t).Store
-	for i := range 32 {
+	for i := range 2 {
 		name := fmt.Sprintf("Example %d", i)
 		_, err := st.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: name, Address: name + " Street"})
 		require.NoError(t, err)
 	}
-	require.NoError(t, st.SaveGeocodeAnswerContext(t.Context(), "obsolete", store.GeocodeAnswer{Server: "old", LookedUpAt: time.Now()}))
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
 		l := NewLookup("https://geo.example", "test")
+		beginWrite := func(ctx context.Context) (func(), bool) { return func() {}, ctx.Err() == nil }
 		var calls []time.Time
-		status := 503
-		l.client.Transport = searchTransport(func(*http.Request) (*http.Response, error) {
+		pass, cancel := context.WithCancel(ctx)
+		defer cancel()
+		var sent string
+		l.client.Transport = searchTransport(func(r *http.Request) (*http.Response, error) {
 			calls = append(calls, time.Now())
-			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("[]"))}, nil
+			if len(calls) == 1 {
+				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+			}
+			if len(calls) == 2 {
+				sent = r.URL.Query().Get("q")
+				cancel()
+				require.NoError(t, r.Context().Err())
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("[]"))}, nil
 		})
-		require.ErrorContains(t, l.Run(ctx, st), "503")
+		require.ErrorContains(t, l.Run(ctx, st, beginWrite), "503")
 		answers, err := st.GeocodeAnswersContext(ctx)
 		require.NoError(t, err)
 		require.Empty(t, answers)
-		status = 200
-		sched := scheduler.New(nil)
-		require.NoError(t, sched.AddJob(scheduler.Job{Name: "lookup", MaxRuntime: 30 * time.Second, Preemptible: true, Background: true, Run: func(ctx context.Context) error { return l.Run(ctx, st) }}))
-		sched.Start()
-		defer func() { <-sched.Stop().Done() }()
-		require.NoError(t, sched.TriggerJob("lookup"))
-		time.Sleep(time.Minute)
-		require.Len(t, calls, 33)
+
+		require.ErrorIs(t, l.Run(pass, st, beginWrite), context.Canceled)
+		require.Len(t, calls, 2)
+		answers, err = st.GeocodeAnswersContext(ctx)
+		require.NoError(t, err)
+		require.Contains(t, answers, sent)
+		require.NoError(t, l.Run(ctx, st, beginWrite))
+		require.Len(t, calls, 3)
 		for i := 1; i < len(calls); i++ {
 			assert.GreaterOrEqual(t, calls[i].Sub(calls[i-1]), time.Second)
 		}
-		assert.Empty(t, sched.JobStatus()[0].LastError)
 		time.Sleep(7*24*time.Hour - time.Since(calls[1]) - time.Second)
-		require.NoError(t, l.Run(ctx, st))
-		require.Len(t, calls, 33)
+		require.NoError(t, l.Run(ctx, st, beginWrite))
+		require.Len(t, calls, 3)
 		time.Sleep(time.Second)
-		require.NoError(t, l.Run(ctx, st))
-		assert.Len(t, calls, 34)
+		require.NoError(t, l.Run(ctx, st, beginWrite))
+		assert.Len(t, calls, 4)
+	})
+}
+
+func TestGeocoderEditDuringWait(t *testing.T) {
+	st := storetest.New(t).Store
+	person, err := st.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: "Example"})
+	require.NoError(t, err)
+	addr, err := st.AddPersonAddressContext(t.Context(), person.ID, store.PersonAddressInput{
+		AddressKind: store.PersonAddressPostal, OriginalValue: "Example Street",
+		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "Example Street", MapAddress(*addr).Query)
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		l := NewLookup("https://geo.example", "test")
+		l.client.Transport = searchTransport(func(*http.Request) (*http.Response, error) {
+			assert.Fail(t, "sent a removed address")
+			return nil, context.Canceled
+		})
+		require.NoError(t, l.limiter.Wait(ctx))
+		time.AfterFunc(time.Second/2, func() {
+			assert.NoError(t, st.SupersedePersonAddressContext(ctx, person.ID, addr.Envelope.ID, nil))
+		})
+		require.NoError(t, l.Run(ctx, st, func(context.Context) (func(), bool) { return func() {}, true }))
 	})
 }
