@@ -245,4 +245,9 @@ func TestMCPDirectoryRejectsInvalidGroup(t *testing.T) {
 		assert.Equal(t, true, result["isError"], "group %v", group)
 		assert.Zero(t, backend.query)
 	}
+
+	backend := &directoryPeopleBackend{page: &store.DirectoryPeoplePage{}}
+	result := rawCallTool(t, directoryToolOptions(backend), ToolListDirectoryPeople, map[string]any{"group": 2})
+	require.NotEqual(t, true, result["isError"], "valid group rejected")
+	assert.Equal(t, int64(2), backend.query.GroupID)
 }

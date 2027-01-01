@@ -11,6 +11,7 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/agentgrant"
 	"go.kenn.io/msgvault/internal/daemonclient"
 )
 
@@ -228,5 +229,14 @@ func TestPersonGroupCatalog(t *testing.T) {
 	opts.OperationWriteFamilies = []OperationFamily{OperationFamilyRecords}
 	assert.ElementsMatch(t, names, listed())
 	opts.DelegatedOnly = true
+	opts.GrantPermissions = []string{
+		string(agentgrant.PermissionVerificationRead),
+		string(agentgrant.PermissionSearchRead),
+		string(agentgrant.PermissionMessageRead),
+		string(agentgrant.PermissionAttachmentRead),
+		string(agentgrant.PermissionStatsRead),
+		string(agentgrant.PermissionCalendarRead),
+		string(agentgrant.PermissionCalendarEventRead),
+	}
 	assert.Empty(t, listed())
 }

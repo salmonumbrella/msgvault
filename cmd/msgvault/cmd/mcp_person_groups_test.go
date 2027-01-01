@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/api"
-	"go.kenn.io/msgvault/internal/api/apitest"
 	"go.kenn.io/msgvault/internal/apiprotocol"
 	mcpserver "go.kenn.io/msgvault/internal/mcp"
 	"go.kenn.io/msgvault/internal/store"
@@ -23,8 +22,13 @@ import (
 func TestMCPPersonGroups(t *testing.T) {
 	f := storetest.NewOn(t, lendTestArchive(t))
 	backend, ben := newPersonRecord(t, f, "ben@example.test", nil)
-	ada := apitest.MustDirectoryPerson(t, f.Store, "Ada", "ada@example.test", "friend", "Example", false)
-	_, err := f.Store.SetPersonAttributeValueContext(t.Context(), store.PersonAttributeValueInput{
+	ada, err := f.Store.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: "Ada"})
+	require.NoError(t, err)
+	_, err = f.Store.AddPersonCategoryContext(t.Context(), ada.ID, store.PersonCategoryInput{
+		OriginalValue: "friend", Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+	})
+	require.NoError(t, err)
+	_, err = f.Store.SetPersonAttributeValueContext(t.Context(), store.PersonAttributeValueInput{
 		PersonID: ben, DefinitionSlug: store.AttributeSlugContactFrequency,
 		Value: store.AttributeValue{Type: store.AttributeValueInteger, Integer: new(int64(17))}, Source: store.ProvenanceUser})
 	require.NoError(t, err)
@@ -84,14 +88,15 @@ func TestMCPPersonGroups(t *testing.T) {
 }
 
 func TestMCPPersonGroupLargeLists(t *testing.T) {
-	large := strings.Repeat("x", 1<<20)
+	// Leave room for the create request, but keep both lists over 1 MiB.
+	large := strings.Repeat("x", (1<<20)-32)
 	client := newMCPDaemonClient(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case personGroupsPath:
 			_, _ = fmt.Fprintf(w, `{"groups":[{"id":1,"name":%q},{"id":2,"name":"Hiking"}]}`, large)
 		case "/api/v1/people/categories":
-			_, _ = fmt.Fprintf(w, `{"categories":[{"value":%q},{"value":"friend","person_count":1}]}`, large)
+			_, _ = fmt.Fprintf(w, `{"categories":[{"value":%q,"person_count":1},{"value":"friend","person_count":1}]}`, large)
 		case "/api/v1/person-groups/2/members":
 			_, _ = fmt.Fprint(w, `{"added_person_ids":[3]}`)
 		default:
