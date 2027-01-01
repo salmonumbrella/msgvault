@@ -61,6 +61,47 @@ func TestPersonExport(t *testing.T) {
 	}
 }
 
+func TestPersonExportNoCards(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/vcard; charset=utf-8")
+		w.Header().Set("X-Msgvault-Cards-Written", "0")
+		w.Header().Set("X-Msgvault-Details-Omitted", "1")
+		w.Header().Set("X-Msgvault-People-Skipped", "1")
+	}))
+	t.Cleanup(srv.Close)
+	for _, target := range []string{"stdout", "new", "existing"} {
+		t.Run(target, func(t *testing.T) {
+			t.Parallel()
+			cmd := testRuntime(srv.URL).Export()
+			var stdout, stderr bytes.Buffer
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			file := filepath.Join(t.TempDir(), "people.vcf")
+			if target == "existing" {
+				require.NoError(t, os.WriteFile(file, []byte("previous export"), 0600))
+			}
+			args := []string{"--all"}
+			want := "0 cards written, 1 detail left out, 1 person skipped.\n"
+			if target != "stdout" {
+				args = append(args, "--output", file)
+				want += "No file was saved.\n"
+			}
+			cmd.SetArgs(args)
+			require.NoError(t, cmd.ExecuteContext(t.Context()))
+			assert.Empty(t, stdout.String())
+			assert.Equal(t, want, stderr.String())
+			if target == "existing" {
+				data, err := os.ReadFile(file)
+				require.NoError(t, err)
+				assert.Equal(t, "previous export", string(data))
+			} else {
+				assert.NoFileExists(t, file)
+			}
+		})
+	}
+}
+
 func TestPersonExportRequiresSelection(t *testing.T) {
 	t.Parallel()
 	for _, args := range [][]string{{}, {"--all", "--id", "1"}, {"--id", "0"}, {"--id", ""}, {"--id", "1", "--id", "1"}, {"--all=false"}} {

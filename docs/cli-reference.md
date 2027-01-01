@@ -5038,7 +5038,9 @@ stderr:
 2 cards written, 3 details left out, 0 people skipped.
 ```
 
-If everyone is skipped, the output is empty. See
+If no cards are written, stdout stays empty. With `--output`, the command
+leaves any existing file untouched, creates no file and prints
+`No file was saved.` after the count line. See
 [what the file contains](usage/people.md#export-people-as-a-contact-file).
 
 ### person search and files

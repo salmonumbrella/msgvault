@@ -23,7 +23,9 @@ func (s *Store) LoadPersonVCardExportContext(ctx context.Context, id int64) (*Pe
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(display_name_source_name_id, 0) FROM persons WHERE id = ?`, id).Scan(&source.DisplayNameSourceID); err != nil {
 			return err
 		}
-		source.InitialContacts, err = s.initialCardDAVContactsTx(ctx, tx, id, snapshot.Profile.ContactPoints)
+		// Only points kept in the file can take the place of a bound address.
+		saved := exportContactPoints(snapshot.Profile.ContactPoints, new(int))
+		source.InitialContacts, err = s.initialCardDAVContactsTx(ctx, tx, id, saved)
 		return err
 	})
 	if err != nil {
@@ -44,7 +46,7 @@ func (e PersonVCardExport) FileSnapshot() (PersonVCardSnapshot, int) {
 		}
 		return n.Envelope.Source
 	})
-	p.ContactPoints = exportRows(p.ContactPoints, &omitted, func(v PersonContactPoint) Provenance { return v.Envelope.Source })
+	p.ContactPoints = exportContactPoints(p.ContactPoints, &omitted)
 	p.Addresses = exportRows(p.Addresses, &omitted, func(v PersonAddress) Provenance { return v.Envelope.Source })
 	p.Dates = exportRows(p.Dates, &omitted, func(v PersonDate) Provenance { return v.Envelope.Source })
 	p.Categories = exportRows(p.Categories, &omitted, func(v PersonCategory) Provenance { return v.Envelope.Source })
@@ -61,6 +63,10 @@ func (e PersonVCardExport) FileSnapshot() (PersonVCardSnapshot, int) {
 		s.Attributes = append(s.Attributes, a)
 	}
 	return s, omitted
+}
+
+func exportContactPoints(points []PersonContactPoint, omitted *int) []PersonContactPoint {
+	return exportRows(points, omitted, func(v PersonContactPoint) Provenance { return v.Envelope.Source })
 }
 
 func exportRows[T any](rows []T, omitted *int, source func(T) Provenance) []T {

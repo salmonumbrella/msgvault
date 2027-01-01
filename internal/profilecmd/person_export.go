@@ -69,15 +69,17 @@ counts are printed to stderr.`,
 				}
 				counts[i] = n
 			}
-			if output == "" {
-				_, err = cmd.OutOrStdout().Write(resp.Body)
-			} else {
-				err = fileutil.SecureReplaceFile(output, resp.Body, 0600)
-			}
-			if err != nil {
-				return err
-			}
 			written, omitted, skipped := counts[0], counts[1], counts[2]
+			if written > 0 {
+				if output == "" {
+					_, err = cmd.OutOrStdout().Write(resp.Body)
+				} else {
+					err = fileutil.SecureReplaceFile(output, resp.Body, 0600)
+				}
+				if err != nil {
+					return err
+				}
+			}
 			_, err = fmt.Fprintf(cmd.ErrOrStderr(), "%d %s written, %d %s left out, %d %s skipped.\n",
 				written, clioutput.Plural(written, "card", "cards"),
 				omitted, clioutput.Plural(omitted, "detail", "details"),
@@ -85,7 +87,10 @@ counts are printed to stderr.`,
 			if err != nil {
 				return fmt.Errorf("write export counts: %w", err)
 			}
-			return nil
+			if written == 0 && output != "" {
+				_, err = fmt.Fprintln(cmd.ErrOrStderr(), "No file was saved.")
+			}
+			return err
 		},
 	}
 	cmd.Flags().StringArrayVar(&ids, "id", nil, "ID of a saved person (repeat for up to 500 people)")

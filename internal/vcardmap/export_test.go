@@ -70,6 +70,19 @@ func TestRenderPersonVCardBoundAddress(t *testing.T) {
 	assert.Contains(t, string(body), "UID:"+person.VCardUID)
 	assert.Contains(t, string(body), "EMAIL:alex@example.com")
 	assert.Contains(t, string(body), "FN;DERIVED=true:alex@example.com")
+
+	// A guess must not hide the same address on the bound participant.
+	_, err = st.AddPersonContactPointContext(ctx, person.ID, store.PersonContactPointInput{
+		AddressKind: store.ContactAddressEmail, OriginalValue: "alex@example.com",
+		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceExtraction},
+	})
+	require.NoError(t, err)
+	source, err = st.LoadPersonVCardExportContext(ctx, person.ID)
+	require.NoError(t, err)
+	body, n, err = RenderPersonVCard(*source)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	assert.Contains(t, string(body), "EMAIL:alex@example.com")
 }
 
 func TestRenderPersonVCardPreferredContact(t *testing.T) {
