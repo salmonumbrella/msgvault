@@ -487,7 +487,7 @@ list.
 To see who to contact next, sort **People** by **Due date**. The list shows
 saved people with the earliest
 [due date](usage/people.md#keep-in-touch-with-contact-lists) first. Each row
-shows the person's list or custom interval and when they are due. Saved people
+shows the person's list or custom interval and due status, if any. Saved people
 show the same details when you sort by **Closest**.
 
 **Filter → Keep in touch** narrows People to those who are overdue, due within
