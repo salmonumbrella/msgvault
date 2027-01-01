@@ -100,7 +100,9 @@
   <div class="heading">
     <PageHeader title="Ask">
       {#snippet actions()}
-        <Button label="History" surface="soft" onclick={event => historyOpener = historyOpener ? undefined : event.currentTarget as HTMLElement} />
+        <span class="history">
+          <Button label="History" surface="soft" onclick={event => historyOpener = historyOpener ? undefined : event.currentTarget as HTMLElement} />
+        </span>
       {/snippet}
     </PageHeader>
   </div>
@@ -223,6 +225,9 @@
   /* Timeline's page: the title and the question stay put; the answer scrolls under them at a readable width. */
   .ask { display: flex; min-height: 0; height: 100%; flex-direction: column; background: var(--bg-canvas); }
   .heading { --page-header-gap: 0px; display: grid; padding: var(--space-5) var(--page-gutter) 0; }
+  /* History sits on the title's line and reaches past it, so its height doesn't push the title and question down. */
+  .heading > :global(.kit-page-header) { align-items: center; }
+  .history { display: flex; margin-block: calc(-1 * var(--space-2)); }
   .controls { display: flex; align-items: center; gap: var(--control-gap); padding: var(--space-group) var(--page-gutter); border-bottom: 1px solid var(--border-muted); }
   .question { min-width: 0; max-width: 40rem; flex: 1; }
   .body { min-height: 0; flex: 1; overflow-y: auto; overflow-wrap: anywhere; }
