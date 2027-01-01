@@ -210,6 +210,8 @@ type GetParticipantTimelineBody = ExploreHTTPRequest
 
 type CreatePersonBody = CreatePersonRequest
 
+type AskPeopleBody = AskPeopleRequest
+
 type CreateStandalonePersonBody = PersonCreateInput
 
 type GetDeliveryPolicyBody = DeliveryPolicyQuery

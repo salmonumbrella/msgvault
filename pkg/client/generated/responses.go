@@ -2901,6 +2901,14 @@ type CreatePersonErrorResponseJSON = ErrorResponse
 
 type CreatePersonErrorResponseJSONDefault = ErrorResponse
 
+type AskPeopleResponse = AskAnswer
+
+type AskPeopleErrorResponse = ErrorResponse
+
+type AskPeopleErrorResponseJSON = ErrorResponse
+
+type AskPeopleErrorResponseJSONDefault = ErrorResponse
+
 type GetPersonByUIDResponse = Person
 
 type GetPersonByUIDErrorResponse = ErrorResponse
@@ -7161,6 +7169,16 @@ type CreatePersonResp struct {
 	JSON409      *CreatePersonErrorResponse
 	JSON503      *CreatePersonErrorResponseJSON
 	JSONDefault  *CreatePersonErrorResponseJSONDefault
+}
+
+type AskPeopleResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *AskPeopleResponse
+	JSON400      *AskPeopleErrorResponse
+	JSON503      *AskPeopleErrorResponseJSON
+	JSONDefault  *AskPeopleErrorResponseJSONDefault
 }
 
 type GetPersonByUIDResp struct {

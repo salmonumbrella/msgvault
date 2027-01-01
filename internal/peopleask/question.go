@@ -1,0 +1,238 @@
+// Package peopleask answers questions locally from curated profiles.
+package peopleask
+
+import (
+	"iter"
+	"net/mail"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	"go.kenn.io/kit/search/lexical"
+	"go.kenn.io/kit/search/textmatch"
+	"go.kenn.io/msgvault/internal/store"
+)
+
+type Facet struct {
+	Kind  string `json:"kind"`
+	Value string `json:"value"`
+}
+
+type question struct {
+	filters         []Facet
+	unresolvedPlace bool
+	general         string
+	name            string
+	exact, fuzzy    bool
+	terms           [][]string
+	phrases         int
+}
+
+var generalQuestions = map[string]string{
+	"who havent i contacted in over 3 months": "not_contacted_3_months",
+	"who am i overdue to contact":             "overdue",
+	"who am i keeping in touch with":          "keeping_in_touch",
+	"who am i not keeping in touch with":      "not_keeping_in_touch",
+	"who is missing an email address":         "missing_email",
+	"who is missing a phone number":           "missing_phone",
+	"who is missing a location":               "missing_place",
+}
+
+func includes(general string, p *store.AskProfile, now time.Time) bool {
+	s := p.Summary
+	switch general {
+	case "not_contacted_3_months":
+		return s.LastContactAt == nil || s.LastContactAt.Before(now.AddDate(0, -3, 0))
+	case "overdue":
+		return s.Cadence.Status == store.CadenceOverdue
+	case "keeping_in_touch":
+		return s.Cadence.FrequencyDays != nil
+	case "not_keeping_in_touch":
+		return s.Cadence.FrequencyDays == nil
+	case "missing_email":
+		return len(p.Emails) == 0
+	case "missing_phone":
+		return len(p.Phones) == 0
+	case "missing_place":
+		return !slices.ContainsFunc(p.Fields, func(f store.AskField) bool { return f.Field == "place" })
+	}
+	return true
+}
+
+var tokens = regexp.MustCompile(`(?i)(?:(place|organization|category):)?("[^"]*"|[^\s"]+)`)
+var localKinds = []string{"place", "organization", "category"}
+var after = map[string][]string{
+	"in": localKinds, "from": localKinds,
+	"near": localKinds, "around": localKinds,
+	"at": {"organization", "place"}, "for": {"organization", "place"}, "tagged": {"category"},
+}
+
+func contact(text string) (Facet, bool) {
+	if a, err := mail.ParseAddress(text); err == nil && a.Address == text {
+		email, _ := store.NormalizeServiceValue(nil, store.ContactAddressEmail, text)
+		return Facet{"email", email}, true
+	}
+	if phone, err := store.NormalizeServiceValue(nil, store.ContactAddressPhone, text); err == nil {
+		return Facet{"phone", phone}, true
+	}
+	return Facet{}, false
+}
+
+func parse(text string, profiles []store.AskProfile) question {
+	if f, ok := contact(text); ok {
+		return question{filters: []Facet{f}}
+	}
+	var q question
+	var words []string
+	for _, m := range tokens.FindAllStringSubmatch(lexical.StraightQuotes(text), -1) {
+		if m[1] != "" {
+			q.filters = append(q.filters, Facet{strings.ToLower(m[1]), strings.Trim(m[2], `"`)})
+		} else {
+			words = append(words, m[2])
+		}
+	}
+	if len(q.filters) > 0 {
+		if f, ok := contact(strings.Join(words, " ")); ok {
+			q.filters = append(q.filters, f)
+			return q
+		}
+	}
+	rest := q.extractKnown(words, profiles)
+	clean := strings.Map(func(r rune) rune {
+		if unicode.IsPunct(r) {
+			return -1
+		}
+		return r
+	}, textmatch.Fold(rest))
+	q.general = generalQuestions[strings.Join(strings.Fields(clean), " ")]
+	if rest == "" || q.general != "" {
+		return q
+	}
+	q.name = rest
+	q.fuzzy = true
+	for _, word := range strings.Fields(clean) {
+		switch word {
+		case "who", "what", "where", "which", "how", "when", "why", "whom":
+			q.fuzzy = false
+		}
+	}
+	q.exact = q.fuzzy
+	if strings.HasPrefix(clean, "who is ") {
+		q.exact = true
+		q.name = strings.TrimPrefix(clean, "who is ")
+	}
+	natural, err := lexical.Literal().PrepareNatural(rest)
+	if err != nil {
+		return q
+	}
+	for _, phrase := range natural.Phrases {
+		q.terms = append(q.terms, []string{phrase})
+	}
+	q.phrases = len(q.terms)
+	for _, term := range natural.Words {
+		if slices.ContainsFunc(term.Forms, func(form string) bool {
+			switch form {
+			case "know", "people", "anyone", "someone", "love", "like", "enjoy", "live", "work", "based", "who":
+				return true
+			}
+			return false
+		}) {
+			continue
+		}
+		// Include people who do the activity (golf, golfer, golfers).
+		if slices.Contains(term.Forms, term.Text+"ing") {
+			term.Forms = append(term.Forms, term.Text+"er", term.Text+"ers")
+		}
+		q.terms = append(q.terms, term.Forms)
+	}
+	return q
+}
+
+type knownValues struct {
+	values  map[Facet]bool
+	longest int
+}
+
+func indexValues(profiles []store.AskProfile) knownValues {
+	index := knownValues{values: map[Facet]bool{}}
+	for _, p := range profiles {
+		for _, f := range p.Fields {
+			for v := range facets(f) {
+				index.longest = max(index.longest, len(strings.Fields(v.Value)))
+				index.values[v.key()] = true
+			}
+		}
+	}
+	return index
+}
+
+// Try the longest known value first. For equal lengths the preposition
+// determines whether a place, organization or category wins.
+func (index knownValues) lookup(words, kinds []string) (Facet, int) {
+	for n := min(len(words), index.longest); n > 0; n-- {
+		value := strings.TrimRight(strings.Join(words[:n], " "), "?!.,")
+		for _, kind := range kinds {
+			facet := Facet{kind, value}
+			if index.values[facet.key()] {
+				return facet, n
+			}
+		}
+	}
+	return Facet{}, 0
+}
+
+func (q *question) extractKnown(words []string, profiles []store.AskProfile) string {
+	var index knownValues
+	var rest []string
+	for i := 0; i < len(words); i++ {
+		if kinds := after[strings.ToLower(words[i])]; kinds != nil {
+			if index.values == nil {
+				index = indexValues(profiles)
+			}
+			if f, n := index.lookup(words[i+1:], kinds); n > 0 {
+				q.filters = append(q.filters, f)
+				i += n
+				continue
+			}
+			// "in York" must not fall back to a word hit in "New York".
+			if kinds[0] == "place" {
+				q.unresolvedPlace = true
+			}
+		}
+		rest = append(rest, words[i])
+	}
+	return strings.Join(rest, " ")
+}
+
+func (f Facet) key() Facet { return Facet{f.Kind, textmatch.Fold(f.Value)} }
+
+// Each run of whole comma-separated parts is a place. Keep its position
+// so "ON" marks the province even when the city is "Toronto".
+func facets(f store.AskField) iter.Seq2[Facet, span] {
+	return func(yield func(Facet, span) bool) {
+		switch f.Field {
+		case "category", "organization":
+			yield(Facet{f.Field, f.Text}, span{0, len(f.Text)})
+		case "place":
+			var starts []int
+			offset := 0
+			for raw := range strings.SplitSeq(f.Text, ",") {
+				value := strings.TrimSpace(raw)
+				start := offset + strings.Index(raw, value)
+				offset += len(raw) + 1
+				if value == "" {
+					continue
+				}
+				starts = append(starts, start)
+				end := start + len(value)
+				for _, a := range starts {
+					if !yield(Facet{"place", f.Text[a:end]}, span{a, end}) {
+						return
+					}
+				}
+			}
+		}
+	}
+}

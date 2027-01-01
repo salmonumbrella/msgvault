@@ -592,6 +592,16 @@ func (s *Store) verifyDirectoryCandidateTokensTx(ctx context.Context, tx *logged
 	return verified, nil
 }
 
+// MatchDirectoryName ranks exact tokens (0), prefixes or CJK fragments (1),
+// and one-edit spellings (2) using the Directory's name rules.
+func MatchDirectoryName(name, text string) (int, bool) {
+	terms := directoryTokens(text)
+	if len(terms) == 0 {
+		return 0, false
+	}
+	return directoryCandidateQuality(directoryTokens(name), terms)
+}
+
 func directoryCandidateQuality(tokens, terms []string) (int, bool) {
 	quality := 0
 	for _, term := range terms {

@@ -356,6 +356,7 @@ func registerHumaRoutes(api huma.API, apiV1 huma.API) {
 		return servingServer(ctx).directoryHandler()
 	})
 	directoryRoutes.RegisterStandalonePersonRoute(apiV1)
+	directoryRoutes.RegisterAskPeopleRoute(apiV1)
 	registerSemanticPersonSearch(apiV1)
 	directoryRoutes.RegisterPersonProfileRoutes(apiV1)
 	registerWhoKnowsRoutes(apiV1)

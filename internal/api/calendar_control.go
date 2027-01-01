@@ -41,6 +41,8 @@ func prefixedSchemaName(t reflect.Type, hint string) string {
 		return "Hex" + name
 	case "go.kenn.io/msgvault/internal/muesli":
 		return "Muesli" + name
+	case "go.kenn.io/msgvault/internal/peopleask":
+		return "Ask" + name
 	case "go.kenn.io/msgvault/internal/personcard":
 		if strings.HasPrefix(name, "PersonCard") {
 			return name

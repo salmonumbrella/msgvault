@@ -1,0 +1,152 @@
+package peopleask
+
+import (
+	"cmp"
+	"slices"
+	"time"
+
+	"go.kenn.io/msgvault/internal/store"
+)
+
+const ResultLimit = 30
+
+type Answer struct {
+	Question   string   `json:"question"`
+	Understood []Facet  `json:"understood,omitempty"`
+	General    string   `json:"general,omitempty" doc:"For contact and missing-detail questions, the rule each person meets. Check cadence and last_contact_at on the person for contact history."`
+	Total      int      `json:"total" doc:"Number of people who matched, including those beyond the first 30."`
+	Results    []Result `json:"results" nullable:"false"`
+	Narrow     []Option `json:"narrow,omitempty"`
+}
+
+type Result struct {
+	Person      store.DirectoryPersonSummary `json:"person"`
+	Approximate bool                         `json:"approximate" doc:"The name matched with one spelling edit."`
+	Matched     []MatchedField               `json:"matched,omitempty"`
+}
+
+type candidate struct {
+	result            Result
+	profile           *store.AskProfile
+	tier, count, rank int
+}
+
+const (
+	exactName = iota
+	allWords
+	similarName
+	someWords
+)
+
+// Ask preserves the Directory's name order within equal ranks.
+func Ask(text string, profiles []store.AskProfile, now time.Time) Answer {
+	q := parse(text, profiles)
+	a := Answer{Question: text, Understood: q.filters, General: q.general, Results: []Result{}}
+	var matches []candidate
+	best := someWords
+	for i := range profiles {
+		c, ok := q.evaluate(&profiles[i], now)
+		if !ok || c.tier > best {
+			continue
+		}
+		if c.tier < best {
+			matches = nil
+			best = c.tier
+		}
+		matches = append(matches, c)
+	}
+	slices.SortStableFunc(matches, func(a, b candidate) int {
+		return cmp.Or(cmp.Compare(b.count, a.count), cmp.Compare(a.rank, b.rank))
+	})
+	a.Total = len(matches)
+	for _, c := range matches[:min(ResultLimit, a.Total)] {
+		a.Results = append(a.Results, c.result)
+	}
+	if a.Total > ResultLimit {
+		a.Narrow = narrow(text, matches)
+	}
+	return a
+}
+
+func (q question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool) {
+	c := candidate{tier: exactName, result: Result{Person: p.Summary}, profile: p}
+	if !includes(q.general, p, now) {
+		return c, false
+	}
+	for _, f := range q.filters {
+		m, ok := f.match(p)
+		if !ok {
+			return c, false
+		}
+		c.result.Matched = append(c.result.Matched, m)
+	}
+	if q.general != "" || q.name == "" {
+		return c, q.general != "" || len(q.filters) > 0
+	}
+	var name string
+	quality := 3
+	if q.exact && q.phrases == 0 {
+		for _, n := range p.Names {
+			if k, ok := store.MatchDirectoryName(n, q.name); ok && k < quality {
+				name = n
+				quality = k
+			}
+		}
+	}
+	if quality == 0 {
+		c.result.Matched = append(c.result.Matched, whole("name", "Name", name))
+		return c, true
+	}
+	fields := slices.Clip(p.Fields)
+	for _, n := range p.Names {
+		fields = append(fields, store.AskField{Field: "name", Label: "Name", Text: n})
+	}
+	found := make([]bool, len(q.terms))
+	var evidence []MatchedField
+	c.rank = len(ranks)
+	for _, f := range fields {
+		if q.unresolvedPlace && f.Field == "place" {
+			continue
+		}
+		var hits []span
+		for i, forms := range q.terms {
+			for _, form := range forms {
+				ranges := find(f.Text, form)
+				if len(ranges) > 0 {
+					found[i] = true
+					hits = append(hits, ranges...)
+				}
+			}
+		}
+		if len(hits) > 0 {
+			c.rank = min(c.rank, ranks[f.Field])
+			evidence = append(evidence, mark(f, hits))
+		}
+	}
+	if slices.Contains(found[:q.phrases], false) {
+		return c, false
+	}
+	for _, ok := range found {
+		if ok {
+			c.count++
+		}
+	}
+	switch {
+	case c.count > 0 && c.count == len(found):
+		c.tier = allWords
+	case q.fuzzy && name != "":
+		c.tier = similarName
+		c.rank = quality
+		c.count = 0
+		c.result.Approximate = quality == 2
+		evidence = []MatchedField{whole("name", "Name", name)}
+	case c.count > 0:
+		c.tier = someWords
+	default:
+		return c, len(q.terms) == 0 && len(q.filters) > 0
+	}
+	c.result.Matched = append(c.result.Matched, evidence...)
+	return c, true
+}
+
+var ranks = map[string]int{"name": 0, "organization": 1, "title": 2, "category": 3, "place": 4, "attribute": 5, "note": 6}
