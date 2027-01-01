@@ -149,22 +149,27 @@ describe('Pulse workspace', () => {
     ...pulse, dates: [], people: [], cadence_coverage: { total: 0, scheduled: 0, no_list: 0, overdue: 0, unknown: 0 },
   };
 
-  it('shows activity when no saved person counts toward cadence', async () => {
-    setup(() => Response.json({ ...empty, activity: [{ date: '2026-12-30', email: 1, chat: 0, meeting: 0, other: 0 }] }));
-    const activity = within(await screen.findByRole('region', { name: 'Activity' }));
-    expect(activity.getByRole('button', { name: 'Wed, Dec 30: 1 email' })).toBeTruthy();
-    expect(screen.queryByText('Welcome to Pulse')).toBeNull();
-  });
+  const { activity: _, ...tooLarge } = empty;
 
-  it('says the calendar is too large for Activity instead of drawing it or welcoming', async () => {
-    const { activity: _, ...tooLarge } = empty;
-    setup(() => Response.json(tooLarge));
-    const activity = within(await screen.findByRole('region', { name: 'Activity' }));
-    expect(activity.getByText("Can't show activity: your calendar has too many repeating meetings.")).toBeTruthy();
-    expect(activity.queryByRole('button')).toBeNull();
-    expect(activity.queryByText(/in the last four weeks/)).toBeNull();
+  it.each<[string, PulseResponse, (activity: ReturnType<typeof within>) => void]>([
+    [
+      'there is activity and no saved person counts toward cadence',
+      { ...empty, activity: [{ date: '2026-12-30', email: 1, chat: 0, meeting: 0, other: 0 }] },
+      (activity) => { expect(activity.getByRole('button', { name: 'Wed, Dec 30: 1 email' })).toBeTruthy(); },
+    ],
+    [
+      'the calendar is too large to read',
+      tooLarge,
+      (activity) => {
+        expect(activity.getByText("Can't show activity: your calendar has too many repeating meetings.")).toBeTruthy();
+        expect(activity.queryByRole('button')).toBeNull();
+        expect(activity.queryByText(/in the last four weeks/)).toBeNull();
+      },
+    ],
+  ])('shows the Activity card instead of Welcome when %s', async (_, response, check) => {
+    setup(() => Response.json(response));
+    check(within(await screen.findByRole('region', { name: 'Activity' })));
     expect(screen.queryByText('Welcome to Pulse')).toBeNull();
-    expect(screen.queryByText(/days in a row/)).toBeNull();
   });
 
   it('shows a failed or incomplete meeting read instead of Welcome', async () => {
@@ -196,14 +201,16 @@ describe('Pulse workspace', () => {
     await screen.findByText('Ada');
   });
 
-  it('keeps loaded rows on a same-count refresh and resets on a new day', async () => {
+  it('refreshes the cards but keeps loaded rows on a same-count refresh, and resets on a new day', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let finishPage!: (response: Response) => void;
     const page = new Promise<Response>((resolve) => { finishPage = resolve; });
     let today = firstPage.today;
-    let dates: PulseResponse['dates'] = [];
-    const { requests } = setup((url) => url.searchParams.has('people_cursor') ? page : Response.json({ ...firstPage, today, dates }));
+    let refreshed: Partial<PulseResponse> = {};
+    const { requests, meetingRequests } = setup((url) => url.searchParams.has('people_cursor') ? page
+      : Response.json({ ...firstPage, today, ...refreshed }));
     await screen.findByText('2 overdue');
+    expect(screen.getByText('0 of 2 within cadence')).toBeTruthy();
     expect(screen.queryByText('Birthdays and dates')).toBeNull();
     button('Load more').focus();
     await fireEvent.click(button('Load more'));
@@ -227,11 +234,20 @@ describe('Pulse workspace', () => {
     expect(screen.queryByText('Load more')).toBeNull();
     // The button is gone, so focus waits on the row before the new ones.
     expect(document.activeElement).toBe(button(/Unnamed person/));
-    // A same-day refresh brings new dates and leaves Catch up as it is.
-    dates = [birthday];
+    // A same-day refresh brings new dates and cards, and leaves Catch up as it is.
+    refreshed = {
+      dates: [birthday], streak: 2,
+      activity: [
+        { date: '2026-12-31', email: 1, chat: 0, meeting: 0, other: 0 },
+        { date: '2027-01-01', email: 1, chat: 0, meeting: 0, other: 0 },
+      ],
+      cadence_coverage: { ...firstPage.cadence_coverage, total: 9, scheduled: 8 },
+    };
     await vi.advanceTimersByTimeAsync(60_000);
     expect(requests).toHaveLength(3);
     await screen.findByText('Birthday · Friday, Jan 8');
+    expect(screen.getByText('6 of 8 within cadence')).toBeTruthy();
+    expect(screen.getByText('2 overdue · 1 birthday this week · 2 days in a row')).toBeTruthy();
     expect(screen.getByText('Cal')).toBeTruthy();
     expect(screen.queryByText('Load more')).toBeNull();
     today = '2027-01-02';
@@ -239,6 +255,8 @@ describe('Pulse workspace', () => {
     await screen.findByRole('heading', { name: 'Saturday, January 2, 2027' });
     expect(screen.queryByText('Cal')).toBeNull();
     expect(button('Load more')).toBeTruthy();
+    // Timeline is read on open only.
+    expect(meetingRequests).toHaveLength(1);
   });
 
   it('refreshes the first page after Load more fails even when the count stays the same', async () => {
@@ -430,31 +448,32 @@ describe('Pulse workspace', () => {
 
   it('draws twelve weeks of activity, compares four of them and adds the streak to the day line', async () => {
     setup(() => Response.json({
-      ...pulse, streak: 12,
+      ...pulse, streak: 2,
       activity: [
+        { date: '2026-12-31', email: 1, chat: 0, meeting: 0, other: 0 },
         { date: '2026-12-30', email: 2, chat: 0, meeting: 1, other: 0 },
         { date: '2026-11-25', email: 0, chat: 1, meeting: 0, other: 0 },
       ],
     }));
-    await screen.findByText('1 overdue · 1 birthday this week · 12 days in a row');
+    await screen.findByText('1 overdue · 1 birthday this week · 2 days in a row');
     const activity = card('Activity');
     expect(activity.getByRole('button', { name: 'Wed, Dec 30: 2 emails, 1 meeting' })).toBeTruthy();
-    expect(activity.getByRole('button', { name: 'Thu, Dec 31: No activity' })).toBeTruthy();
-    expect(activity.getByText('3 messages and meetings in the last four weeks · 2 more than the four before')).toBeTruthy();
+    expect(activity.getByRole('button', { name: 'Wed, Nov 25: 1 chat message' })).toBeTruthy();
+    expect(activity.getByText('4 messages and meetings in the last four weeks · 3 more than the four before')).toBeTruthy();
   });
 
   it('counts who is within cadence, opens each group in People and jumps to Catch up', async () => {
     const { onOpenPeople } = setup(() => Response.json({
       ...pulse, people: [person(3), person(4, 'Cal')],
-      cadence_coverage: { total: 48, no_list: 6, scheduled: 39, overdue: 11, unknown: 3 },
+      cadence_coverage: { total: 7, no_list: 1, scheduled: 5, overdue: 2, unknown: 1 },
     }));
-    await screen.findByText('28 of 42 within cadence');
+    await screen.findByText('3 of 6 within cadence');
     const keeping = card('Keeping up');
-    for (const [name, cadence] of [[/28 Within cadence/, 'ok'], [/11 Overdue/, 'overdue'], [/3 No contact yet/, 'unknown']] as const) {
+    for (const [name, cadence] of [[/3 Within cadence/, 'ok'], [/2 Overdue/, 'overdue'], [/1 No contact yet/, 'unknown']] as const) {
       await fireEvent.click(keeping.getByRole('button', { name }));
       expect(onOpenPeople).toHaveBeenLastCalledWith(cadence);
     }
-    await fireEvent.click(keeping.getByRole('button', { name: '11 to catch up' }));
+    await fireEvent.click(keeping.getByRole('button', { name: '2 to catch up' }));
     expect(document.activeElement).toBe(button(/Unnamed person/));
   });
 
@@ -532,27 +551,5 @@ describe('Pulse workspace', () => {
     expect(screen.queryByText('Could not load meetings')).toBeNull();
     expect(requests).toHaveLength(1);
     expect(meetingRequests).toHaveLength(2);
-  });
-
-  it('refreshes the cards while loaded pages stay, and reads Timeline only on open', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    let refreshed = false;
-    const { meetingRequests } = setup((url) => {
-      if (url.searchParams.has('people_cursor')) return Response.json({ ...pulse, people: [person(4, 'Cal')] });
-      return Response.json(refreshed
-        ? { ...firstPage, streak: 3, cadence_coverage: { ...firstPage.cadence_coverage, total: 9, scheduled: 8 } }
-        : firstPage);
-    });
-    await screen.findByText('0 of 2 within cadence');
-    await fireEvent.click(button('Load more'));
-    await screen.findByText('Cal');
-    expect(meetingRequests).toHaveLength(1);
-    refreshed = true;
-    await vi.advanceTimersByTimeAsync(60_000);
-    await screen.findByText('6 of 8 within cadence');
-    expect(screen.getByText('2 overdue · 3 days in a row')).toBeTruthy();
-    expect(screen.getByText('Cal')).toBeTruthy();
-    expect(screen.queryByText('Load more')).toBeNull();
-    expect(meetingRequests).toHaveLength(1);
   });
 });

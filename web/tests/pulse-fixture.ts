@@ -13,16 +13,14 @@ export const pulse: PulseResponse = {
   today: '2027-01-01',
   timezone: 'UTC',
   stale: false,
-  streak: 12,
+  streak: 2,
   activity: [
-    { date: '2026-12-01', email: 1, chat: 0, meeting: 0, other: 0 },
     { date: '2026-12-30', email: 2, chat: 3, meeting: 1, other: 0 },
     { date: '2026-12-31', email: 1, chat: 0, meeting: 0, other: 0 },
   ],
   dates: [
     { person_id: 9, display_name: 'Morgan Sample', date_kind: 'birthday', on: '2027-01-02', days_until: 1 },
     { person_id: 10, display_name: 'Jordan Sample', date_kind: 'anniversary', on: '2027-01-08', days_until: 7 },
-    { person_id: 11, display_name: 'Casey Sample', date_kind: 'birthday', on: '2027-01-11', days_until: 10 },
   ],
   people,
   cadence_coverage: { total: 6, no_list: 2, scheduled: 4, overdue: 2, unknown: 0 },

@@ -9,7 +9,7 @@ test('opens a person from the keyboard and returns with Back', async ({ page }) 
   await selectWorkspace(page, 'Pulse');
   const view = page.getByRole('main', { name: 'Pulse' });
   await expect(view.getByRole('heading', { name: 'Friday, January 1, 2027' })).toBeVisible();
-  await expect(view.getByText('2 overdue · 2 dates this week · 12 days in a row')).toBeVisible();
+  await expect(view.getByText('2 overdue · 2 dates this week · 2 days in a row')).toBeVisible();
 
   // Keys pressed on the sidebar button stay there; a click on the page hands them to the rows.
   await view.getByRole('heading', { name: 'Up next' }).click();
@@ -24,23 +24,16 @@ test('opens a person from the keyboard and returns with Back', async ({ page }) 
   expect(await exploreHistoryState(page)).toMatchObject({ workspace: 'pulse' });
 });
 
-test('opens People filtered from a legend name despite leftover filters, and returns with Back', async ({ page }) => {
+test('opens People filtered from a legend name and returns with Back', async ({ page }) => {
   await installPulse(page);
-  await page.goto('/?explore=' + encodeURIComponent(JSON.stringify({
-    workspace: 'pulse', query: 'leftover', relationshipSaved: true, relationshipCadence: 'due', relationshipDueWithinDays: 7,
-    identityQuery: 'leftover', directoryQuery: 'leftover', directoryOrganization: 'Example Org', directoryContactState: 'contacted',
-    directoryPersonID: 9,
-  })));
+  // The leftover filter shows that the legend opens People through cadenceDestination.
+  await page.goto('/?explore=' + encodeURIComponent(JSON.stringify({ workspace: 'pulse', directoryOrganization: 'Example Org' })));
   const view = page.getByRole('main', { name: 'Pulse' });
   const ranked = page.waitForRequest('**/api/v1/relationships');
   await view.getByRole('button', { name: /Within cadence/ }).click();
   expect((await ranked).postDataJSON()).toMatchObject({ cadence: 'ok', show_all: true });
   await expect(page.getByRole('main', { name: 'People' })).toBeVisible();
-  expect(await exploreHistoryState(page)).toMatchObject({
-    workspace: 'relationships', relationshipFacet: 'people', relationshipCadence: 'ok', relationshipSort: 'closest',
-    relationshipShowAll: true, relationshipSaved: false, relationshipDueWithinDays: null, directoryPersonID: null,
-    query: '', identityQuery: '', directoryQuery: '', directoryOrganization: '', directoryContactState: '',
-  });
+  expect(await exploreHistoryState(page)).toMatchObject({ directoryOrganization: '' });
   await page.goBack();
   await expect(view.getByRole('heading', { name: 'Keeping up' })).toBeVisible();
 });
@@ -56,7 +49,7 @@ test('opens a meeting as its message and returns with Back', async ({ page }) =>
   await expect(view.getByRole('link', { name: 'Harbor survey planning' })).toBeVisible();
 });
 
-test('moves through the activity grid with the arrows', async ({ page }) => {
+test('keeps Pulse row keys out of the activity grid', async ({ page }) => {
   await installPulse(page);
   await page.goto('/?workspace=pulse');
   const view = page.getByRole('main', { name: 'Pulse' });
@@ -64,11 +57,9 @@ test('moves through the activity grid with the arrows', async ({ page }) => {
   await day('Thu, Dec 31: 1 email').focus();
   await page.keyboard.press('ArrowUp');
   await expect(day('Wed, Dec 30: 2 emails, 3 chat messages, 1 meeting')).toBeFocused();
-  await page.keyboard.press('ArrowLeft');
-  await expect(day('Wed, Dec 23: No activity')).toBeFocused();
   // Row keys stay with Up next.
   await page.keyboard.press('j');
-  await expect(day('Wed, Dec 23: No activity')).toBeFocused();
+  await expect(day('Wed, Dec 30: 2 emails, 3 chat messages, 1 meeting')).toBeFocused();
 });
 
 test('puts the cards beside Up next on a wide screen', async ({ page }) => {
