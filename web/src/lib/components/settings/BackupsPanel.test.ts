@@ -26,9 +26,9 @@ const status: BackupStatusResponse = {
 };
 const saved = { repo: '/backups', schedule: '0 3 * * *', keep: 7 };
 
-/** Answers each read with the next status, repeating the last. */
+/** Answers each read with the next status, repeating the last. `down` fails that read. */
 function mount(
-  statuses: Partial<BackupStatusResponse>[],
+  statuses: (Partial<BackupStatusResponse> | 'down')[],
   start = () => Response.json({ disposition: 'started' }, { status: 202 }),
   settings = saved,
 ) {
@@ -39,7 +39,9 @@ function mount(
       const request = input as Request;
       requests.push(`${request.method} ${new URL(request.url).pathname}`);
       if (request.method === 'POST') return start();
-      return Response.json({ ...status, ...statuses[Math.min(reads++, statuses.length - 1)] });
+      const next = statuses[Math.min(reads++, statuses.length - 1)];
+      if (next === 'down') throw new TypeError('Failed to fetch');
+      return Response.json({ ...status, ...next });
     }),
   );
   return { requests, ...render(BackupsPanel, { client, saved: settings }) };
@@ -133,6 +135,36 @@ describe('BackupsPanel', () => {
     expect(await screen.findByText('Your saved backup settings apply after msgvault restarts.')).toBeDefined();
     expect(screen.queryByText(/Set a schedule/)).toBeNull();
     expect(button()).toBeNull();
+  });
+
+  it.each(['/other', ''])('says a saved folder of %o waits for a restart', async (repo) => {
+    mount([{}], undefined, { ...saved, repo });
+
+    expect(await screen.findByText('Your saved backup settings apply after msgvault restarts.')).toBeDefined();
+  });
+
+  it('calls the status unknown while msgvault does not answer, and keeps the last snapshots', async () => {
+    vi.useFakeTimers();
+    mount([{ running: true }, 'down', {}]);
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(screen.getByText("Can't reach msgvault, so the backup status is unknown.")).toBeDefined();
+    expect(screen.queryByText('Running')).toBeNull();
+    expect(screen.getByText('Checked')).toBeDefined();
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(screen.queryByText(/Can't reach msgvault/)).toBeNull();
+    expect(screen.getByText('On time')).toBeDefined();
+  });
+
+  it('drops the last status sentence when a retry cannot reach msgvault', async () => {
+    mount([{ state: 'unknown', error: 'opening backup repository: not found', snapshots: [] }, 'down']);
+    await screen.findByText("Can't read the backup folder.");
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByText("Can't reach msgvault, so the backup status is unknown.")).toBeDefined();
+    expect(screen.queryByText("Can't read the backup folder.")).toBeNull();
   });
 
   it('shows an unreadable folder instead of an empty list, and retries', async () => {

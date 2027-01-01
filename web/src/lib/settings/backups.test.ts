@@ -32,6 +32,11 @@ describe('backupSummary', () => {
       "No schedule is set, so msgvault can't tell whether a backup is due.",
     ],
     [
+      { state: 'unknown', prune_failed: true, error: 'removing snapshot: denied' },
+      { label: 'Unknown', tone: 'muted' },
+      "No schedule is set, so msgvault can't tell whether a backup is due.",
+    ],
+    [
       { state: 'unknown', error: 'opening backup repository: gone' },
       { label: 'Unknown', tone: 'warning' },
       "Can't read the backup folder.",
@@ -58,6 +63,7 @@ describe('backupSummary', () => {
     expect(summary({ state: 'unknown', error: 'listing snapshots: denied' }).unreadable).toBe(true);
     expect(summary({ state: 'unknown', error: 'reading backup status: bad' }).unreadable).toBe(false);
     expect(summary({ state: 'unknown', running: true, error: 'listing snapshots: denied' }).unreadable).toBe(true);
+    expect(summary({ state: 'unknown', prune_failed: true, error: 'removing snapshot: denied' }).unreadable).toBe(false);
   });
 });
 

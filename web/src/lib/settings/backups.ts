@@ -33,7 +33,10 @@ const RUNNING: BackupSummary = {
 };
 
 /** The daemon decides the state. A run in progress is sent separately and replaces it. */
-export function backupSummary({ state, running, error, check_failed }: BackupStatusResponse): BackupSummary {
+export function backupSummary(status: BackupStatusResponse): BackupSummary {
+  const { state, running, check_failed, prune_failed } = status;
+  // A failed removal has its own warning; the folder and the result file were both read.
+  const error = prune_failed ? undefined : status.error;
   // An unknown state with an error is the folder, unless the daemon says it was its own result file.
   const unreadable = state === 'unknown' && !!error && !error.startsWith('reading backup status');
   if (running) return { ...RUNNING, unreadable };

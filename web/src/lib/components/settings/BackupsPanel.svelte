@@ -29,7 +29,7 @@
     status !== undefined &&
       ((saved.schedule !== undefined && saved.schedule !== status.schedule) ||
         (saved.keep !== undefined && saved.keep !== status.keep) ||
-        (Boolean(saved.repo) && !status.repo)),
+        (saved.repo !== undefined && saved.repo !== status.repo)),
   );
 
   onMount(() => void load());
@@ -84,7 +84,9 @@
 {:else if summary}
   <section class="block" aria-label="Status">
     <h3>Status</h3>
-    {#if summary.chip}
+    {#if loadFailed}
+      <InlineNotice message="Can't reach msgvault, so the backup status is unknown." actionLabel="Retry" onaction={retry} />
+    {:else if summary.chip}
       <p class="summary" role="status">
         <Chip size="sm" tone={summary.chip.tone} dot uppercase={false}>{summary.chip.label}</Chip>
         {#if summary.text && !summary.notice}<span>{summary.text}</span>{/if}
@@ -93,7 +95,7 @@
     {#if startError !== undefined}
       <InlineNotice message="Couldn't start a backup. msgvault may be restarting." details={startError} />
     {/if}
-    {#if summary.notice}
+    {#if summary.notice && !loadFailed}
       <InlineNotice
         tone={summary.notice}
         message={summary.text}
