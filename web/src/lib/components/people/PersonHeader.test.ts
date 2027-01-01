@@ -7,7 +7,7 @@ import type { DirectoryReadBundle } from '../../directory/models';
 import { DirectoryProfileController } from '../../directory/profile-controller.svelte';
 import { emptyProfile } from '../../directory/profile-fixtures.test-support';
 import PersonHeader from './PersonHeader.svelte';
-import { fakeImageCodec } from '../../people/photo-fixtures.test-support';
+import { fakeImageCodec, photo, point } from '../../people/person-header-fixtures.test-support';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -16,14 +16,8 @@ type Profile = NonNullable<DirectoryReadBundle['structuredProfile']>;
 function savedProfile(): Profile {
   return emptyProfile({ ...person(7), display_name: 'Avery Example' });
 }
-function photo(id: number, pref = 1) {
-  return { person_id: 7, envelope: envelope(id, { pref }), media_kind: 'photo', has_data: true, original_value: '' };
-}
 function link(id: number, url: string) {
-  return {
-    person_id: 7, envelope: envelope(id), address_kind: 'url', original_value: url, uri: url,
-    identity_key: url, normalized_value: url, normalization: 'exact', normalization_version: 1,
-  };
+  return point('url', url, url, id);
 }
 function tag(id: number, value: string) {
   return { person_id: 7, envelope: envelope(id), original_value: value, normalized_value: value.toLowerCase() };
@@ -139,7 +133,7 @@ it('shows a saved person with pronouns, job, place, local time, links and the st
   expect(view.container.querySelector('img')!.getAttribute('src')).toBe('/api/v1/people/7/profile/media/5/content');
 });
 
-it('saves a chosen photo over both preferred photos with the current ETag', async () => {
+it('saves a chosen photo over just the shown preferred photo with the current ETag', async () => {
   const profile = savedProfile();
   profile.media.push(photo(5), photo(6));
   fakeImageCodec(1024, 768);
@@ -148,8 +142,8 @@ it('saves a chosen photo over both preferred photos with the current ETag', asyn
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(writes[0]!.headers.get('If-Match')).toBe('"person-7-r1"');
   expect(await writes[0]!.json()).toEqual({ media: {
-    add: [{ media_kind: 'photo', media_type: 'image/png', data: btoa('512x384'), envelope: { source: 'user', pref: 1 } }],
-    supersede: [5, 6],
+    add: [{ media_kind: 'photo', media_type: 'image/png', data: btoa('512x384'), envelope: { source: 'user', pref: 1, ordinal: 7 } }],
+    supersede: [5],
   } });
   view.unmount();
 });
@@ -171,9 +165,9 @@ it('says a photo was not saved when the daemon fails', async () => {
   view.unmount();
 });
 
-it('links a username on a known service, refuses the same link, and leaves an unknown one as text', async () => {
+it.each(['social', 'username'])('links a known %s handle, refuses the same link, and leaves an unknown one as text', async kind => {
   const profile = savedProfile();
-  const username = (id: number, value: string, service_slug?: string) => ({ ...link(id, value), address_kind: 'social', uri: undefined, service_slug });
+  const username = (id: number, value: string, service_slug?: string) => ({ ...point(kind, value, undefined, id), service_slug });
   profile.contact_points.push(username(3, '@avery', 'telegram'), username(4, 'avery_forum'));
   const { view, writes, reads } = setup(profile);
   expect((await screen.findByRole('link', { name: '@avery' })).getAttribute('href')).toBe('https://t.me/avery');

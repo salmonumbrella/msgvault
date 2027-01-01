@@ -1,4 +1,17 @@
 import { vi } from 'vitest';
+import type { PersonContactPoint } from '../api/generated/models';
+import { envelope } from '../directory/entity-fixtures.test-support';
+
+export function point(address_kind: string, original_value: string, uri?: string, id = 1): PersonContactPoint {
+  return {
+    person_id: 7, envelope: envelope(id), address_kind, original_value, uri,
+    identity_key: original_value, normalized_value: original_value, normalization: 'exact', normalization_version: 1,
+  };
+}
+
+export function photo(id: number, pref = 1) {
+  return { person_id: 7, envelope: envelope(id, { pref, ordinal: id + 2 }), media_kind: 'photo', has_data: true, original_value: '' };
+}
 
 /**
  * jsdom decodes and draws nothing. The fake decodes every file to the given size and "encodes" a canvas

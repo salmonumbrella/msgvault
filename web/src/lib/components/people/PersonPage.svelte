@@ -52,6 +52,7 @@
   const scope = $derived(domain ? { kind: 'domain' as const, domain } : controller.target === target && controller.canonicalID !== null ? { kind: 'person' as const, id: controller.canonicalID } : undefined);
   const profileID = $derived(durablePersonID ?? person?.profile?.id ?? null);
   const savedProfile = $derived(directory.selectedPersonID === profileID ? directory.profile : null);
+  const savedEntity = $derived(profileID !== null && directory.selectedPersonID === profileID ? directory.entity : null);
   $effect(() => {
     void savedProfile;
     // Stop following loading state once this profile's unfiltered metadata is available.
@@ -62,13 +63,9 @@
       if (target === null ? directory.detail.person?.participant_ids.length : controller.target !== target || controller.timelineLoading) return;
       details ||= !filesOpen &&
         !(controller.target === target && target !== null && controller.firstContactAt);
+      // Decide the initial tab first so Details and the header never both start the read.
+      if (!details) void savedEntity?.loadEmploymentProjection();
     });
-  });
-  const savedEntity = $derived(profileID !== null && directory.selectedPersonID === profileID ? directory.entity : null);
-  // Details reads jobs itself; the header needs them on the other tabs too.
-  $effect(() => {
-    const entity = savedEntity;
-    if (entity) untrack(() => { if (!details) void entity.loadEmployments(); });
   });
   const role = $derived.by(() => {
     const job = savedEntity?.employmentProjection;

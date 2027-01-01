@@ -6,7 +6,7 @@ import { ARCHIVED_IMAGE_TYPES } from '../components/reader/inline-images';
 import { trimAttributeText } from '../directory/attribute-text';
 import { DATE_LABELS } from '../directory/contact-labels';
 import { postalAddressText } from '../directory/postal-address';
-import { contactRoutes, type ContactRoutes } from './contact-links';
+import { contactRoutes } from './contact-links';
 
 // AttributeUniversalIDPronouns in store/attribute_seed.go. Custom fields can take the slug.
 const pronounsID = '5260f45d-7647-4929-9f06-7ebd4d0bd654';
@@ -46,9 +46,13 @@ export function webLink(input: string | PersonContactPoint): URL | null {
     // A social handle can look exactly like a hostname.
     const bare = !/^[a-z][a-z0-9+.-]*:(?!\d+(?:[/?#]|$))/i.test(text);
     if (bare && !pasted && input.address_kind !== 'url') continue;
-    const url = URL.parse(bare ? 'https://' + text : text);
-    if (url && (url.protocol === 'https:' || url.protocol === 'http:') &&
-        url.hostname.includes('.') && !url.username && !url.password) return url;
+    try {
+      const url = new URL(bare ? 'https://' + text : text);
+      if ((url.protocol === 'https:' || url.protocol === 'http:') &&
+          url.hostname.includes('.') && !url.username && !url.password) return url;
+    } catch {
+      continue;
+    }
   }
   return null;
 }
@@ -60,7 +64,7 @@ function host(url: URL): string {
 /** The point's own web address, or for a saved username the profile page its service declares. */
 export function profileLink(point: PersonContactPoint, services: CommunicationService[]): URL | null {
   const own = webLink(point);
-  if (own || point.address_kind !== 'social' || !point.service_slug) return own;
+  if (own || (point.address_kind !== 'social' && point.address_kind !== 'username') || !point.service_slug) return own;
   const template = services.find(service => service.slug === point.service_slug && service.is_active)?.profile_url_template;
   const username = point.original_value.trim().replace(/^@/, '');
   // A dot segment would climb out of the template's path.
@@ -69,13 +73,13 @@ export function profileLink(point: PersonContactPoint, services: CommunicationSe
 }
 
 export function linkKey(url: URL): string {
-  return url.host.replace(/^www\./, '') + url.pathname.replace(/\/$/, '');
+  return url.host.replace(/^www\./, '') + url.pathname.replace(/\/$/, '') + url.search + url.hash;
 }
 
 export function linkText(point: PersonContactPoint): string {
   const url = webLink(point);
   if (!url) return point.original_value;
-  if (point.address_kind === 'social') return url.pathname.split('/').filter(Boolean).at(-1) ?? host(url);
+  if (point.address_kind === 'social' && !url.search) return url.pathname.split('/').filter(Boolean).at(-1) ?? host(url);
   return host(url);
 }
 
@@ -98,7 +102,8 @@ export function newTags(text: string, existing: PersonCategory[]): string[] {
   const seen = new Set(existing.map(tag => tag.normalized_value));
   const tags: string[] = [];
   for (const tag of text.split(',').map(value => value.trim())) {
-    const key = tag.toLowerCase();
+    // Match Go's strings.ToLower, which maps each code point independently to one code point.
+    const key = Array.from(tag, c => String.fromCodePoint(c.toLowerCase().codePointAt(0)!)).join('');
     if (!tag || seen.has(key)) continue;
     seen.add(key);
     tags.push(tag);
@@ -131,27 +136,30 @@ export async function photoPatch(file: File, profile: StructuredPersonProfile | 
   if (!ARCHIVED_IMAGE_TYPES.has(file.type)) throw new Error(unusablePhoto);
   const { type, data } = await fitPhoto(file);
   // The server returns current media in preference order, then ordinal.
-  const photos = profile?.media.filter(item => item.media_kind === 'photo' && item.has_data) ?? [];
-  const supersede = photos.filter((item, i) => i === 0 || item.envelope.pref === 1).map(item => item.envelope.id);
+  const shown = profile?.media.find(item => item.media_kind === 'photo' && item.has_data);
+  const envelope = { source: 'user', pref: 1, ...(shown && { ordinal: shown.envelope.ordinal }) };
   return { media: {
-    add: [{ media_kind: 'photo', media_type: type, data, envelope: { source: 'user', pref: 1 } }],
-    supersede,
+    add: [{ media_kind: 'photo', media_type: type, data, envelope }],
+    supersede: shown ? [shown.envelope.id] : [],
   } };
 }
 
 interface Details {
   name: string;
-  routes: ContactRoutes;
   identifiers?: PersonIdentifier[];
   role?: string | null;
   profile?: StructuredPersonProfile;
 }
 
-export function detailsText({ name, routes, identifiers, role, profile }: Details, mode: 'basic' | 'full'): string {
+export function detailsText({ name, identifiers, role, profile }: Details, mode: 'basic' | 'full'): string {
   const archived = contactRoutes(undefined, identifiers);
-  const emails = routes.email.length ? routes.email : archived.email;
-  const phones = routes.call.length ? routes.call : archived.call;
-  const lines = [name, ...emails.map(route => route.label), ...phones.map(route => route.label)];
+  function values(kind: 'email' | 'phone', list: 'email' | 'call'): string[] {
+    const saved = profile?.contact_points.filter(point => point.address_kind === kind);
+    if (!saved?.length) return archived[list].map(route => route.label);
+    // A route label includes extensions stored only in the URI. Some saved values have no route.
+    return saved.map(point => contactRoutes([point])[list][0]?.label ?? point.original_value);
+  }
+  const lines = [name, ...values('email', 'email'), ...values('phone', 'call')];
   if (mode === 'full') {
     if (role) lines.push(role);
     for (const date of profile?.dates ?? []) {

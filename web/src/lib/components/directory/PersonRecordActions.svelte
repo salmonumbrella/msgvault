@@ -4,7 +4,6 @@
   import { onDestroy, tick, untrack } from 'svelte';
   import type { APIClient } from '../../api/client';
   import type { PersonIdentifier } from '../../api/generated/models';
-  import { contactRoutes } from '../../people/contact-links';
   import { detailsText } from '../../people/person-header';
   import type { DirectoryProfileController } from '../../directory/profile-controller.svelte';
   import { PersonTrackingController } from '../../directory/person-tracking-controller.svelte';
@@ -54,7 +53,7 @@
   async function copyDetails(mode: 'basic' | 'full'): Promise<void> {
     const profile = controller.structuredProfile;
     const text = detailsText({
-      name: name ?? controller.person?.display_name ?? '', routes: contactRoutes(profile?.contact_points, identifiers),
+      name: name ?? controller.person?.display_name ?? '',
       identifiers, role, profile,
     }, mode);
     onAnnounce?.((await copyToClipboard(text)) ? 'Copied' : "Couldn't copy.");

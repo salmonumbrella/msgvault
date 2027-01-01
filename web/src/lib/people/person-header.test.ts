@@ -1,19 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import type { AttributeDefinition, CommunicationService, PersonContactPoint } from '../api/generated/models';
+import type { AttributeDefinition, CommunicationService } from '../api/generated/models';
 import { envelope, person, postalAddress } from '../directory/entity-fixtures.test-support';
 import { emptyProfile } from '../directory/profile-fixtures.test-support';
-import { contactRoutes } from './contact-links';
 import { attributeText, detailsText, linkKey, linkPoint, linkText, localTime, newTags, photoPatch, placeOf, profileLink, webLink } from './person-header';
-import { fakeImageCodec } from './photo-fixtures.test-support';
+import { fakeImageCodec, photo, point } from './person-header-fixtures.test-support';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
-
-function point(address_kind: string, original_value: string, uri?: string): PersonContactPoint {
-  return {
-    person_id: 7, envelope: envelope(1), address_kind, original_value, uri,
-    identity_key: original_value, normalized_value: original_value, normalization: 'exact', normalization_version: 1,
-  };
-}
 
 it('reads current pronouns by seed ID even when the slug was taken', () => {
   const definition = { slug: 'pronouns_2', universal_id: '5260f45d-7647-4929-9f06-7ebd4d0bd654', is_active: true } as AttributeDefinition;
@@ -47,7 +39,7 @@ it('uses the first postal address for both place and local time', () => {
 it('adds HTTPS to pasted hosts and websites but leaves social handles alone', () => {
   const url = webLink(' www.Example.com/team/Avery/ ')!;
   expect(url.href).toBe('https://www.example.com/team/Avery/');
-  expect(linkKey(url)).toBe(linkKey(webLink('http://example.com/team/Avery?q=1#top')!));
+  expect(linkKey(url)).toBe(linkKey(webLink('http://example.com/team/Avery')!));
   expect(linkKey(webLink('example.com:8443/team')!)).toBe('example.com:8443/team');
   expect(linkPoint(url)).toEqual({ address_kind: 'url', original_value: url.href, uri: url.href, envelope: { source: 'user' } });
   expect(linkText(point('url', 'www.example.com/path'))).toBe('example.com');
@@ -57,6 +49,19 @@ it('adds HTTPS to pasted hosts and websites but leaves social handles alone', ()
   for (const value of ['javascript:alert(1)', 'ftp://example.com', 'https://localhost', 'not a link', 'a@example.com']) {
     expect(webLink(value)).toBeNull();
   }
+});
+
+it('keeps queries and fragments in link keys', () => {
+  expect(linkKey(webLink('www.example.com/team/?q=1#top')!)).toBe('example.com/team?q=1#top');
+});
+
+it('labels a social profile identified by query with its host', () => {
+  expect(linkText(point('social', 'https://www.facebook.com/profile.php?id=123'))).toBe('facebook.com');
+});
+
+it('tries the saved value after an invalid URI without URL.parse', () => {
+  vi.stubGlobal('URL', Object.assign(class extends URL {}, { parse: undefined }));
+  expect(webLink(point('url', 'example.com', 'https://['))?.href).toBe('https://example.com/');
 });
 
 it.each([
@@ -79,9 +84,10 @@ it('builds a username\'s link from its service template with the name encoded', 
   expect(profileLink(saved('avery/../x?y=1#z', 'telegram'), services)!.href).toBe('https://t.me/avery%2F..%2Fx%3Fy%3D1%23z');
   expect(profileLink(saved('$&', 'telegram'), services)!.href).toBe('https://t.me/%24%26');
   for (const plain of [saved('avery'), saved('avery', 'unknown'), saved('avery', 'matrix'), saved('avery', 'old'), saved('avery', 'script'),
-    saved('..', 'telegram'), saved('@', 'telegram'), saved('avery', 'telegram', 'username')]) {
+    saved('..', 'telegram'), saved('@', 'telegram')]) {
     expect(profileLink(plain, services)).toBeNull();
   }
+  expect(profileLink(saved('avery', 'telegram', 'username'), services)?.href).toBe('https://t.me/avery');
   const own = { ...saved('avery', 'telegram'), uri: 'https://example.com/avery' };
   expect(profileLink(own, services)!.href).toBe('https://example.com/avery');
 });
@@ -91,17 +97,19 @@ it('drops blank and repeated tags while keeping the first spelling', () => {
   expect(newTags(' MENTOR, ,Climbing,climbing, Music ', saved)).toEqual(['Climbing', 'Music']);
 });
 
-it('replaces only the shown photo and other preferred photos with data', async () => {
+it('matches the server’s single-code-point lowercase for tag repeats', () => {
+  const saved = [{ person_id: 7, envelope: envelope(1), original_value: 'ΟΣ', normalized_value: 'οσ' }];
+  expect(newTags('ΟΣ, İ, i, fresh', saved)).toEqual(['İ', 'fresh']);
+});
+
+it('replaces only the shown photo at its ordinal', async () => {
   fakeImageCodec(3, 2);
   const profile = emptyProfile(person(7));
-  const photo = (id: number, pref: number) => ({
-    person_id: 7, envelope: envelope(id, { pref }), media_kind: 'photo', has_data: true, original_value: '',
-  });
   profile.media.push(photo(1, 1), photo(2, 1), photo(3, 2), { ...photo(4, 1), has_data: false }, { ...photo(5, 1), media_kind: 'logo' });
   const file = new File([new Uint8Array([1, 2, 3])], 'avatar.png', { type: 'image/png' });
   expect(await photoPatch(file, profile)).toEqual({ media: {
-    add: [{ media_kind: 'photo', media_type: 'image/png', data: btoa('3x2'), envelope: { source: 'user', pref: 1 } }],
-    supersede: [1, 2],
+    add: [{ media_kind: 'photo', media_type: 'image/png', data: btoa('3x2'), envelope: { source: 'user', pref: 1, ordinal: 3 } }],
+    supersede: [1],
   } });
   profile.media = [photo(3, 2), photo(6, 3)];
   expect((await photoPatch(file, profile)).media?.supersede).toEqual([3]);
@@ -137,9 +145,18 @@ it('copies archived email alongside a saved phone, adding job, dates and address
   profile.addresses.push(postalAddress());
   const identifier = { participant_id: 1, is_primary: true, provenance: 'observed' };
   const identifiers = [{ ...identifier, type: 'email', value: 'avery@example.com' }, { ...identifier, type: 'phone', value: '+12025550124' }];
-  const details = { name: 'Avery', routes: contactRoutes(profile.contact_points, identifiers), identifiers, role: 'Engineer at Example', profile };
+  const details = { name: 'Avery', identifiers, role: 'Engineer at Example', profile };
   const basic = 'Avery\navery@example.com\n+12025550123';
   expect(detailsText(details, 'basic')).toBe(basic);
   expect(detailsText(details, 'full')).toBe(basic + '\nEngineer at Example\nBirthday: May 1\n12 Maple Ave');
-  expect(detailsText({ name: 'Avery', routes: contactRoutes(), role: ' ' }, 'full')).toBe('Avery');
+  expect(detailsText({ name: 'Avery', role: ' ' }, 'full')).toBe('Avery');
+});
+
+it('copies saved text even without a route and preserves extensions stored only in a URI', () => {
+  const profile = emptyProfile(person(7));
+  profile.contact_points.push(point('email', 'avery [at] example.com'), point('phone', '+12025550123 ext. 45'),
+    point('phone', '+12025550124', 'tel:+12025550124;ext=42'));
+  const identifiers = [{ participant_id: 1, type: 'email', value: 'old@example.com', is_primary: true, provenance: 'observed' }];
+  const details = { name: 'Avery', profile, identifiers };
+  expect(detailsText(details, 'basic')).toBe('Avery\navery [at] example.com\n+12025550123 ext. 45\n+12025550124 ext. 42');
 });

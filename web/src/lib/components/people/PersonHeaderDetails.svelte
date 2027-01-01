@@ -27,11 +27,11 @@
   const structured = $derived(profile.structuredProfile);
   const place = $derived(placeOf(structured));
   const time = $derived(localTime(structured, now));
-  const links = $derived((structured?.contact_points ?? []).filter(point => point.address_kind === 'url' || point.address_kind === 'social'));
+  const links = $derived((structured?.contact_points ?? []).filter(point => point.address_kind === 'url' || point.address_kind === 'social' || point.address_kind === 'username'));
   const texts = $derived(links.map(linkText));
   const tags = $derived(structured?.categories ?? []);
   // The service list is read only for a saved username; until then, or if it fails, that stays plain text.
-  const hasUsername = $derived(links.some(point => point.address_kind === 'social' && point.service_slug && !webLink(point)));
+  const hasUsername = $derived(links.some(point => (point.address_kind === 'social' || point.address_kind === 'username') && point.service_slug && !webLink(point)));
   let services = $state.raw<CommunicationService[]>([]);
   $effect(() => {
     if (!hasUsername) return;
