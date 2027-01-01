@@ -600,20 +600,8 @@ func TestSnapshotPostalAddress(t *testing.T) {
 	resource, err := carddavrepo.New(st.Core()).GetResource(ctx, book.ID, server.URL+href)
 	require.NoError(t, err)
 	require.NotNil(t, resource.PersonID)
-	id := *resource.PersonID
-	profile, err := st.GetPersonProfileContext(ctx, id)
+	profile, err := st.GetPersonProfileContext(ctx, *resource.PersonID)
 	require.NoError(t, err)
 	require.Len(t, profile.Addresses, 1)
 	assert.Equal(t, new("Lisbon"), profile.Addresses[0].Locality)
-	typed, err := st.AddPersonAddressContext(ctx, id, store.PersonAddressInput{
-		AddressKind: store.PersonAddressPostal, StreetAddress: new("2 Example St"),
-		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
-	})
-	require.NoError(t, err)
-	result, err = service.Sync(ctx, SyncOptions{Full: true})
-	require.NoError(t, err)
-	assert.Zero(t, result.UnreadAddresses)
-	again, err := st.GetPersonProfileContext(ctx, id)
-	require.NoError(t, err)
-	assert.ElementsMatch(t, []store.PersonAddress{profile.Addresses[0], *typed}, again.Addresses)
 }

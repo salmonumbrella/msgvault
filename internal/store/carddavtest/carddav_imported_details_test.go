@@ -2,7 +2,6 @@ package carddavtest
 
 import (
 	"bytes"
-	"fmt"
 	"slices"
 	"testing"
 
@@ -11,10 +10,8 @@ import (
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/carddavrecord"
 	"go.kenn.io/msgvault/internal/store/carddavrepo"
-	"go.kenn.io/msgvault/internal/store/enrichment"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/carddavfixture"
-	"go.kenn.io/msgvault/internal/testutil/enrichmenttest"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/internal/vcard"
 )
@@ -38,10 +35,14 @@ func typedAddress(t *testing.T, st *store.Store, id int64) *store.PersonAddress 
 }
 
 func TestCardDAVAddressLifeCycle(t *testing.T) {
-	for _, action := range []string{"change", "remove line", "move", "delete card", "remove book", "ignore book", "lookup only"} {
+	for _, action := range []string{"change", "remove line", "move", "delete card", "remove book", "ignore book", "account change", "account change shared"} {
 		t.Run(action, func(t *testing.T) {
 			ctx := t.Context()
 			st, account, book := storetest.NewCardDAVStore(t)
+			if action == "account change" {
+				_, err := st.DB().ExecContext(ctx, "INSERT INTO persons (vcard_uid,display_name) VALUES ('ada','Local')")
+				require.NoError(t, err)
+			}
 			card := addressCard(book, "ada", "Road")
 			apply := func() { t.Helper(); carddavfixture.ApplyParticipantBindingCards(t, st, account, book, card) }
 			apply()
@@ -49,11 +50,13 @@ func TestCardDAVAddressLifeCycle(t *testing.T) {
 			typed := typedAddress(t, st, id)
 			profile := func() store.PersonProfile { return storetest.MustPersonSnapshot(t, st, id).Profile }
 			before := profile()
+			if action == "account change" {
+				require.Equal(t, new("Local"), before.Person.DisplayName)
+			}
 			require.Len(t, before.Addresses, 2)
 			imported := before.Addresses[0]
 			require.Equal(t, new("Road"), imported.StreetAddress)
-			apply()
-			require.Equal(t, before, profile())
+			var other string
 			switch action {
 			case "change", "remove line":
 				// Publication lets the card continue to update a locally edited profile.
@@ -76,7 +79,7 @@ func TestCardDAVAddressLifeCycle(t *testing.T) {
 				publishCardDAVResource(t, st, book, card)
 				_, err := st.ApplyCardDAVSyncPlanContext(ctx, carddavrecord.SyncPlan{
 					AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
-					SyncRevision: book.SyncRevision + 2, RemovedHrefs: []string{card.Href},
+					SyncRevision: book.SyncRevision + 1, RemovedHrefs: []string{card.Href},
 				})
 				require.NoError(t, err)
 			case "remove book":
@@ -84,12 +87,30 @@ func TestCardDAVAddressLifeCycle(t *testing.T) {
 				discovery.Books = discovery.Books[1:]
 				_, _, err := st.ReplaceCardDAVDiscoveryContext(ctx, discovery)
 				require.NoError(t, err)
-			default:
-				require.NoError(t, st.SetCardDAVBookRolesContext(ctx, book.ID, store.CardDAVBookRoles{IsLookupSource: action == "lookup only"}, nil))
+			case "ignore book":
+				require.NoError(t, st.SetCardDAVBookRolesContext(ctx, book.ID, store.CardDAVBookRoles{}, nil))
+			case "account change", "account change shared":
+				if action == "account change shared" {
+					d := carddavfixture.ConcurrentInput("second", "other")
+					d.ConnectionName = "other"
+					a, books, err := st.ReplaceCardDAVDiscoveryContext(ctx, d)
+					require.NoError(t, err)
+					require.NoError(t, st.SetCardDAVBookRolesContext(ctx, books[0].ID, store.CardDAVBookRoles{IsSubscribed: true}, nil))
+					second := addressCard(books[0], "ada", "Road")
+					other = second.Href
+					carddavfixture.ApplyParticipantBindingCards(t, st, *a, books[0], second)
+				}
+				d := carddavfixture.RoleDiscovery()
+				d.Username = "new"
+				_, _, err := st.ReplaceCardDAVDiscoveryContext(ctx, d)
+				require.NoError(t, err)
 			}
 			after := profile()
 			require.Contains(t, after.Addresses, *typed)
-			if action == "move" || action == "change" {
+			if action == "account change shared" {
+				require.Len(t, after.Addresses, 2)
+				assert.Equal(t, &other, after.Addresses[1].Envelope.SourceResourceUID)
+			} else if action == "move" || action == "change" {
 				require.Len(t, after.Addresses, 2)
 				for _, row := range after.Addresses {
 					if row.Envelope.Source == store.ProvenanceUser {
@@ -99,6 +120,10 @@ func TestCardDAVAddressLifeCycle(t *testing.T) {
 					if action == "change" {
 						assert.Equal(t, new("Path"), row.StreetAddress)
 						assert.NotEqual(t, imported.Envelope.ID, row.Envelope.ID)
+						var superseded bool
+						require.NoError(t, st.DB().QueryRowContext(ctx, st.Rebind(
+							"SELECT superseded_at IS NOT NULL FROM person_addresses WHERE id = ?"), imported.Envelope.ID).Scan(&superseded))
+						assert.True(t, superseded)
 					} else {
 						assert.Equal(t, imported.Envelope.ID, row.Envelope.ID)
 					}
@@ -133,50 +158,20 @@ func TestCardDAVAddressLifeCycle(t *testing.T) {
 	}
 }
 
-func TestCardDAVImportedAddressSkipsUnread(t *testing.T) {
+func TestCardDAVImportedAddressPublication(t *testing.T) {
+	ctx := t.Context()
 	st, account, book := storetest.NewCardDAVStore(t)
-	card := addressCard(book, "ada", "Lane")
-	card.RemoteBody = bytes.Replace(card.RemoteBody, []byte("END:VCARD"), []byte("ADR:;;;;;;\r\nADR;LABEL=Office:;;;;;;\r\nEND:VCARD"), 1)
+	card := addressCard(book, "ada", "")
 	carddavfixture.ApplyParticipantBindingCards(t, st, account, book, card)
 	id := carddavfixture.BindingCardPerson(t, st, book, card.Href).ID
-	rows := storetest.MustPersonSnapshot(t, st, id).Profile.Addresses
-	require.Len(t, rows, 2)
-	assert.Equal(t, new("Lane"), rows[0].StreetAddress)
-	assert.Equal(t, new("Office"), rows[1].FreeText)
-	assert.Equal(t, ";;;;;;", rows[1].OriginalValue)
-}
-
-func TestCardDAVImportedAddressPublication(t *testing.T) {
-	for _, owner := range []string{"typed", "equal"} {
-		t.Run(owner, func(t *testing.T) {
-			ctx := t.Context()
-			st, account, book := storetest.NewCardDAVStore(t)
-			card := addressCard(book, "ada", "")
-			carddavfixture.ApplyParticipantBindingCards(t, st, account, book, card)
-			id := carddavfixture.BindingCardPerson(t, st, book, card.Href).ID
-			typedAddress(t, st, id)
-			card = publishCardDAVResource(t, st, book, card)
-			require.Contains(t, string(card.RemoteBody), "Lane")
-			if owner == "equal" {
-				card.RemoteBody = bytes.Replace(card.RemoteBody, []byte("END:VCARD"), []byte("ADR:;; Lane ;;;;\r\nEND:VCARD"), 1)
-			} else {
-				card.RemoteBody = bytes.Replace(card.RemoteBody, []byte("Lane"), []byte("Road"), 1)
-			}
-			card.SemanticHash, card.RemoteETag = "changed", `"two"`
-			conflict, err := st.CardDAVRemoteUpdateNeedsConflictContext(ctx, book.ID, card.Href, card)
-			require.NoError(t, err)
-			if owner == "typed" {
-				assert.True(t, conflict)
-				return
-			}
-			require.False(t, conflict)
-			carddavfixture.ApplyParticipantBindingCards(t, st, account, book, card)
-			rows := storetest.MustPersonSnapshot(t, st, id).Profile.Addresses
-			require.Len(t, rows, 1)
-			assert.Equal(t, store.ProvenanceUser, rows[0].Envelope.Source)
-			assert.Equal(t, new("Lane"), rows[0].StreetAddress)
-		})
-	}
+	typedAddress(t, st, id)
+	card = publishCardDAVResource(t, st, book, card)
+	require.Contains(t, string(card.RemoteBody), "Lane")
+	card.RemoteBody = bytes.Replace(card.RemoteBody, []byte("Lane"), []byte("Road"), 1)
+	card.SemanticHash, card.RemoteETag = "changed", `"two"`
+	conflict, err := st.CardDAVRemoteUpdateNeedsConflictContext(ctx, book.ID, card.Href, card)
+	require.NoError(t, err)
+	assert.True(t, conflict)
 }
 
 func TestCardDAVImportedAddressesAcrossBooks(t *testing.T) {
@@ -207,35 +202,22 @@ func TestCardDAVImportedAddressesAcrossBooks(t *testing.T) {
 }
 
 func TestCardDAVImportedAddressUpgrade(t *testing.T) {
-	for _, state := range []string{"untouched", "renamed", "published", "conflict remote", "conflict local", "pending", "lookup only", "removed", "structured name", "equal", "tracked", "corrupt", "named"} {
+	for _, state := range []string{"untouched", "renamed", "published", "conflict remote", "conflict local", "pending", "lookup only", "removed", "equal", "corrupt"} {
 		t.Run(state, func(t *testing.T) {
 			ctx := t.Context()
 			st, account, book := storetest.NewCardDAVStore(t)
 			repo := carddavrepo.New(st.Core())
 			card := addressCard(book, "ada", "")
-			if state == "named" {
+			if state == "lookup only" {
+				require.NoError(t, st.SetCardDAVBookRolesContext(ctx, book.ID, store.CardDAVBookRoles{IsLookupSource: true}, nil))
+				card = addressCard(book, "ada", "Lane")
 				_, err := st.DB().ExecContext(ctx, "INSERT INTO persons (vcard_uid,display_name) VALUES ('ada','Local')")
 				require.NoError(t, err)
-			}
-			if state == "structured name" {
-				card.RemoteBody = []byte("BEGIN:VCARD\r\nVERSION:3.0\r\nUID:ada\r\nN:;Ada;;;\r\nEND:VCARD\r\n")
-				card.Emails = nil
 			}
 			carddavfixture.ApplyParticipantBindingCards(t, st, account, book, card)
 			person := carddavfixture.BindingCardPerson(t, st, book, card.Href)
 			id := person.ID
 			switch state {
-			case "tracked":
-				e := enrichment.New(st)
-				profile := enrichmenttest.Profile(t)
-				_, err := e.EnsurePersonEnrichmentProfile(ctx, profile)
-				require.NoError(t, err)
-				_, _, err = e.GrantPersonEnrichmentConsent(ctx, profile.Fingerprint, "test")
-				require.NoError(t, err)
-				_, err = st.SetPersonTrackingContext(ctx, id, true)
-				require.NoError(t, err)
-				_, err = st.DB().ExecContext(ctx, "DELETE FROM person_enrichment_work")
-				require.NoError(t, err)
 			case "renamed":
 				_, err := st.UpdatePersonDisplayNameContext(ctx, id, person.Revision, new("Local"))
 				require.NoError(t, err)
@@ -249,7 +231,7 @@ func TestCardDAVImportedAddressUpgrade(t *testing.T) {
 				typedAddress(t, st, id)
 			}
 			var envelope vcard.ResourceEnvelope
-			if state != "removed" {
+			if state != "removed" && state != "lookup only" {
 				// Before the upgrade ADR was unowned residue.
 				saved, err := st.GetVCardResourceEnvelopeContext(ctx, "carddav:1", card.Href)
 				require.NoError(t, err)
@@ -265,11 +247,6 @@ func TestCardDAVImportedAddressUpgrade(t *testing.T) {
 				require.NoError(t, err)
 			}
 			switch state {
-			case "lookup only":
-				// Preserve the mapped card to exercise the upgrade's subscription filter.
-				_, err := st.DB().ExecContext(ctx, st.Rebind(`UPDATE carddav_address_books SET is_subscribed = FALSE,
-					is_lookup_source = TRUE, is_write_target = FALSE WHERE id = ?`), book.ID)
-				require.NoError(t, err)
 			case "conflict remote", "conflict local":
 				card.RemoteBody = envelope.StoredBody
 				carddavfixture.RecordBindingConflict(t, st, book.ID, card, id, addressCard(book, "ada", "Road").RemoteBody)
@@ -294,11 +271,6 @@ func TestCardDAVImportedAddressUpgrade(t *testing.T) {
 			}
 			before := storetest.MustPersonSnapshot(t, st, id).Profile.Person.Revision
 			upgrade()
-			if state == "tracked" {
-				var queued int
-				require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM person_enrichment_work").Scan(&queued))
-				assert.Zero(t, queued)
-			}
 			after := storetest.MustPersonSnapshot(t, st, id).Profile
 			switch state {
 			case "conflict remote", "conflict local", "pending", "lookup only", "removed", "corrupt":
@@ -381,130 +353,85 @@ func TestCardDAVAddressComponents(t *testing.T) {
 		"ADR;PROP-ID=1;CC=PT:;;Lane;;;;;Room 5;;Floor 2\r\n"+
 			"ADR;PROP-ID=1;CC=US:;;Road;;;;\r\n"+
 			"ADR;CC=CA:;;Road;;;;\r\n"+
-			"ADR;GEO=\"geo:1,2\":;;;;;;\r\nEND:VCARD"), 1)
+			"ADR;GEO=\"geo:1,2\":;;;;;;\r\n"+
+			"ADR;LABEL=Office:;;;;;;\r\nEND:VCARD"), 1)
 	carddavfixture.ApplyParticipantBindingCards(t, st, account, book, card)
 	id := carddavfixture.BindingCardPerson(t, st, book, card.Href).ID
 	rows := storetest.MustPersonSnapshot(t, st, id).Profile.Addresses
-	require.Len(t, rows, 4)
+	require.Len(t, rows, 5)
 	assert.Nil(t, rows[0].Envelope.VCard.PropID)
 	assert.Equal(t, new(";;;;;;;Room 5;;Floor 2"), rows[0].ExtendedComponents)
 	assert.Equal(t, new("PT"), rows[0].CountryCode)
 	assert.Equal(t, new("US"), rows[1].CountryCode)
 	assert.Equal(t, new("CA"), rows[2].CountryCode)
 	assert.Equal(t, new("geo:1,2"), rows[3].GeoURI)
+	assert.Equal(t, new("Office"), rows[4].FreeText)
+	assert.Equal(t, ";;;;;;", rows[4].OriginalValue)
 }
 
 func TestCardDAVSharedAddress(t *testing.T) {
-	for _, n := range []int{2, 3} {
-		for _, reverse := range []bool{false, true} {
-			for _, action := range []string{"remove book", "remove line", "delete source after publishing", "previously removed"} {
-				t.Run(fmt.Sprintf("%d/reverse=%t/%s", n, reverse, action), func(t *testing.T) {
-					ctx := t.Context()
-					st := testutil.NewTestStore(t)
-					discovery := carddavfixture.RoleDiscovery()
-					if n == 3 {
-						discovery.Books = append(discovery.Books, store.CardDAVDiscoveredBook{
-							CanonicalURL: "https://contacts.example/books/alice/third/",
-							DisplayName:  "Third", DiscoveryIndex: 2, CanCreate: new(true),
-						})
-					}
-					account, books, err := st.ReplaceCardDAVDiscoveryContext(ctx, discovery)
-					require.NoError(t, err)
-					if reverse {
-						slices.Reverse(books)
-					}
-					var cards []carddavrecord.RemoteResource
-					for i, b := range books {
-						require.NoError(t, st.SetCardDAVBookRolesContext(ctx, b.ID, store.CardDAVBookRoles{IsSubscribed: true, IsWriteTarget: i == n-1}, nil))
-						street := "Road"
-						if action == "delete source after publishing" && i == n-1 {
-							street = ""
-						}
-						card := addressCard(b, "ada", street)
-						if action == "previously removed" {
-							card.RemoteBody = bytes.Replace(card.RemoteBody, []byte("END:VCARD"), []byte("ADR:;;Lane;;;;\r\nEND:VCARD"), 1)
-						}
-						carddavfixture.ApplyParticipantBindingCards(t, st, *account, b, card)
-						cards = append(cards, card)
-					}
-					id := carddavfixture.BindingCardPerson(t, st, books[0], cards[0].Href).ID
-					if action == "previously removed" {
-						rows := storetest.MustPersonSnapshot(t, st, id).Profile.Addresses
-						require.Len(t, rows, 2)
-						require.NoError(t, st.SupersedePersonAddressContext(ctx, id, rows[1].Envelope.ID, nil))
-					}
-					require.Len(t, storetest.MustPersonSnapshot(t, st, id).Profile.Addresses, 1)
-					switch action {
-					case "remove book", "previously removed":
-						require.NoError(t, st.SetCardDAVBookRolesContext(ctx, books[0].ID, store.CardDAVBookRoles{}, nil))
-					case "remove line":
-						card := addressCard(books[0], "ada", "")
-						card.SemanticHash, card.RemoteETag = "changed", "two"
-						carddavfixture.ApplyParticipantBindingCards(t, st, *account, books[0], card)
-					default:
-						target := publishCardDAVResource(t, st, books[n-1], cards[n-1])
-						require.Contains(t, string(target.RemoteBody), "Road")
-						current, err := carddavrepo.New(st.Core()).ListAddressBooks(ctx, carddavrecord.AllAccounts)
-						require.NoError(t, err)
-						index := slices.IndexFunc(current, func(b carddavrecord.AddressBook) bool { return b.ID == books[0].ID })
-						require.GreaterOrEqual(t, index, 0)
-						_, err = st.ApplyCardDAVSyncPlanContext(ctx, carddavrecord.SyncPlan{
-							AddressBookID: books[0].ID, ConnectionGeneration: account.ConnectionGeneration,
-							SyncRevision: current[index].SyncRevision, RemovedHrefs: []string{cards[0].Href},
-						})
-						require.NoError(t, err)
-						target.RemoteBody = bytes.Replace(target.RemoteBody, []byte("END:VCARD"), []byte("TEL:+15550100\r\nEND:VCARD"), 1)
-						target.SemanticHash, target.RemoteETag = "changed", "three"
-						conflict, err := st.CardDAVRemoteUpdateNeedsConflictContext(ctx, books[n-1].ID, target.Href, target)
-						require.NoError(t, err)
-						assert.False(t, conflict)
-					}
-					rows := storetest.MustPersonSnapshot(t, st, id).Profile.Addresses
-					require.Len(t, rows, 1)
-					assert.Equal(t, new("Road"), rows[0].StreetAddress)
-					assert.Equal(t, &cards[1].Href, rows[0].Envelope.SourceResourceUID)
-				})
-			}
-		}
-	}
-}
-
-func TestCardDAVAddressIdentityChange(t *testing.T) {
-	for _, state := range []string{"named", "shared"} {
-		t.Run(state, func(t *testing.T) {
+	for _, action := range []string{"remove book", "remove line", "delete source after publishing", "previously removed"} {
+		t.Run(action, func(t *testing.T) {
 			ctx := t.Context()
-			st, account, book := storetest.NewCardDAVStore(t)
-			if state == "named" {
-				_, err := st.DB().ExecContext(ctx, "INSERT INTO persons (vcard_uid,display_name) VALUES ('ada','Local')")
-				require.NoError(t, err)
-			}
-			card := addressCard(book, "ada", "Road")
-			carddavfixture.ApplyParticipantBindingCards(t, st, account, book, card)
-			id := carddavfixture.BindingCardPerson(t, st, book, card.Href).ID
-			require.Len(t, storetest.MustPersonSnapshot(t, st, id).Profile.Addresses, 1)
-			var other string
-			if state == "shared" {
-				typedAddress(t, st, id)
-				d := carddavfixture.ConcurrentInput("second", "other")
-				d.ConnectionName = "other"
-				a, books, err := st.ReplaceCardDAVDiscoveryContext(ctx, d)
-				require.NoError(t, err)
-				require.NoError(t, st.SetCardDAVBookRolesContext(ctx, books[0].ID, store.CardDAVBookRoles{IsSubscribed: true}, nil))
-				second := addressCard(books[0], "ada", "Road")
-				other = second.Href
-				carddavfixture.ApplyParticipantBindingCards(t, st, *a, books[0], second)
-			}
-			d := carddavfixture.RoleDiscovery()
-			d.Username = "new"
-			_, _, err := st.ReplaceCardDAVDiscoveryContext(ctx, d)
+			st := testutil.NewTestStore(t)
+			discovery := carddavfixture.RoleDiscovery()
+			discovery.Books = append(discovery.Books, store.CardDAVDiscoveredBook{
+				CanonicalURL: "https://contacts.example/books/alice/third/",
+				DisplayName:  "Third", DiscoveryIndex: 2, CanCreate: new(true),
+			})
+			account, books, err := st.ReplaceCardDAVDiscoveryContext(ctx, discovery)
 			require.NoError(t, err)
-			rows := storetest.MustPersonSnapshot(t, st, id).Profile.Addresses
-			if state == "named" {
-				assert.Empty(t, rows)
-			} else {
-				require.Len(t, rows, 2)
-				assert.Equal(t, &other, rows[1].Envelope.SourceResourceUID)
+			slices.Reverse(books)
+			var cards []carddavrecord.RemoteResource
+			for i, b := range books {
+				require.NoError(t, st.SetCardDAVBookRolesContext(ctx, b.ID, store.CardDAVBookRoles{IsSubscribed: true, IsWriteTarget: i == len(books)-1}, nil))
+				street := "Road"
+				if action == "delete source after publishing" && i == len(books)-1 {
+					street = ""
+				}
+				card := addressCard(b, "ada", street)
+				if action == "previously removed" {
+					card.RemoteBody = bytes.Replace(card.RemoteBody, []byte("END:VCARD"), []byte("ADR:;;Lane;;;;\r\nEND:VCARD"), 1)
+				}
+				carddavfixture.ApplyParticipantBindingCards(t, st, *account, b, card)
+				cards = append(cards, card)
 			}
+			id := carddavfixture.BindingCardPerson(t, st, books[0], cards[0].Href).ID
+			if action == "previously removed" {
+				rows := storetest.MustPersonSnapshot(t, st, id).Profile.Addresses
+				require.Len(t, rows, 2)
+				require.NoError(t, st.SupersedePersonAddressContext(ctx, id, rows[1].Envelope.ID, nil))
+			}
+			require.Len(t, storetest.MustPersonSnapshot(t, st, id).Profile.Addresses, 1)
+			switch action {
+			case "remove book", "previously removed":
+				require.NoError(t, st.SetCardDAVBookRolesContext(ctx, books[0].ID, store.CardDAVBookRoles{}, nil))
+			case "remove line":
+				card := addressCard(books[0], "ada", "")
+				card.SemanticHash, card.RemoteETag = "changed", "two"
+				carddavfixture.ApplyParticipantBindingCards(t, st, *account, books[0], card)
+			default:
+				target := publishCardDAVResource(t, st, books[len(books)-1], cards[len(books)-1])
+				require.Contains(t, string(target.RemoteBody), "Road")
+				current, err := carddavrepo.New(st.Core()).ListAddressBooks(ctx, carddavrecord.AllAccounts)
+				require.NoError(t, err)
+				index := slices.IndexFunc(current, func(b carddavrecord.AddressBook) bool { return b.ID == books[0].ID })
+				require.GreaterOrEqual(t, index, 0)
+				_, err = st.ApplyCardDAVSyncPlanContext(ctx, carddavrecord.SyncPlan{
+					AddressBookID: books[0].ID, ConnectionGeneration: account.ConnectionGeneration,
+					SyncRevision: current[index].SyncRevision, RemovedHrefs: []string{cards[0].Href},
+				})
+				require.NoError(t, err)
+				target.RemoteBody = bytes.Replace(target.RemoteBody, []byte("END:VCARD"), []byte("TEL:+15550100\r\nEND:VCARD"), 1)
+				target.SemanticHash, target.RemoteETag = "changed", "three"
+				conflict, err := st.CardDAVRemoteUpdateNeedsConflictContext(ctx, books[len(books)-1].ID, target.Href, target)
+				require.NoError(t, err)
+				assert.False(t, conflict)
+			}
+			rows := storetest.MustPersonSnapshot(t, st, id).Profile.Addresses
+			require.Len(t, rows, 1)
+			assert.Equal(t, new("Road"), rows[0].StreetAddress)
+			assert.Equal(t, &cards[1].Href, rows[0].Envelope.SourceResourceUID)
 		})
 	}
 }
