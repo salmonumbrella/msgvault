@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-15"
+last_edited: "2027-01-01"
 title: People and Profiles
 description: Find people across your archive, keep their details together, and understand your contact history.
 ---
@@ -525,6 +525,31 @@ reflect live data between requests. To read a selected person's current fields,
 call `get_person_profile`, where attribute values retain their `source` and
 `active_from` provenance. Private Notes remain in the separate
 `get_person_notes` tool.
+
+## Group people
+
+Use the owner-only HTTP API to organize saved people. A person can belong to
+several groups. For example, send `{"name":"Investors","icon":"briefcase"}` to
+`POST /api/v1/person-groups`. The new group goes last. Names must be unique
+after trimming spaces and ignoring case. A blank icon defaults to `users`.
+
+- `GET /api/v1/person-groups` lists groups in order with member counts.
+  `GET /api/v1/people/{id}/groups` lists that person's groups with the same counts.
+- `PATCH /api/v1/person-groups/{group_id}` changes the name, icon, or both.
+- `PUT /api/v1/person-groups/order` takes every group ID once, in the order
+  you want, such as `{"group_ids":[3,1,2]}`.
+- `DELETE /api/v1/person-groups/{group_id}` deletes the group and keeps the people.
+
+Send `{"person_ids":[12,34]}` to `POST /api/v1/person-groups/{group_id}/members`
+to add people. Append `/remove` to that path to remove them. Each request takes
+1 to 500 IDs and returns only the IDs that changed. An unknown person blocks
+the whole addition. Removal ignores unknown IDs.
+
+Merging profiles keeps each group once, even if both people belonged to it.
+Undoing the merge restores each person’s memberships unless you removed them
+or deleted the group afterward. If a split returns only some of the absorbed
+person’s addresses, their memberships stay with the merged profile. This also
+applies if an earlier split already returned some of those addresses.
 
 ## Keep private notes
 

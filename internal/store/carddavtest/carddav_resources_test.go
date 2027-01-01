@@ -1291,39 +1291,124 @@ func TestCardDAVApplyMissingOwnerConflictCaptureRollsBackWholePlan(t *testing.T)
 }
 
 func TestCardDAVRemoteChangesIgnoreDeliveryPolicyOwnership(t *testing.T) {
+	t.Run("delivery-policy", func(t *testing.T) { testCardDAVRemoteEdit(t, false, false) })
+	t.Run("group", func(t *testing.T) { testCardDAVRemoteEdit(t, true, false) })
+	t.Run("group-with-owner-edit", func(t *testing.T) { testCardDAVRemoteEdit(t, true, true) })
+}
+
+func testCardDAVRemoteEdit(t *testing.T, grouped, edited bool) {
+	t.Helper()
 	assert, require := assert.New(t), require.New(t)
 	st, account, book := storetest.NewCardDAVStore(t)
+	ctx, repo := t.Context(), carddavrepo.New(st.Core())
 	input := carddavfixture.RemoteResource(book.CanonicalURL+"alice.vcf", "remote-alice", "Alice", "alice@example.test", `"one"`)
-	_, err := st.ApplyCardDAVSyncPlanContext(t.Context(), carddavrecord.SyncPlan{
+	var changed carddavrecord.RemoteResource
+	if grouped {
+		setPhone := func(card *carddavrecord.RemoteResource, phone string) {
+			card.Phones = []string{phone}
+			card.RemoteBody = bytes.Replace(card.RemoteBody, []byte("END:VCARD"), []byte("TEL:"+phone+"\r\nEND:VCARD"), 1)
+		}
+		changed = carddavfixture.RemoteResource(input.Href, input.RemoteUID, input.DisplayName, input.Emails[0], `"two"`)
+		setPhone(&input, "+12025550101")
+		setPhone(&changed, "+12025550102")
+	} else {
+		changed = carddavfixture.RemoteResource(input.Href, input.RemoteUID, input.DisplayName, "alice-new@example.test", `"two"`)
+	}
+	changed.SemanticHash = "semantic-remote-alice-changed"
+	_, err := st.ApplyCardDAVSyncPlanContext(ctx, carddavrecord.SyncPlan{
 		AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
 		SyncRevision: book.SyncRevision, ReplaceAll: true, Upserts: []carddavrecord.RemoteResource{input},
 	})
 	require.NoError(err)
-	resource, err := carddavrepo.New(st.Core()).GetResource(t.Context(), book.ID, input.Href)
+	resource, err := repo.GetResource(ctx, book.ID, input.Href)
 	require.NoError(err)
 	require.NotNil(resource.PersonID)
-	person, err := st.GetPersonContext(t.Context(), *resource.PersonID)
+	person, err := st.GetPersonContext(ctx, *resource.PersonID)
 	require.NoError(err)
-	state, err := st.GetDeliveryPolicyContext(t.Context(), store.DeliveryPolicyQuery{PersonUID: person.VCardUID, Endpoint: "alice@example.test"})
-	require.NoError(err)
-	_, err = st.SetDeliveryPolicyContext(t.Context(), store.DeliveryPolicyWrite{
-		PersonUID: person.VCardUID, Endpoint: "alice@example.test", ExpectedRevision: state.Revision,
-		Policy: store.DeliverySendAllowed, Actor: "owner", Reason: "approve",
-	})
-	require.NoError(err)
+	if edited {
+		_, err = st.UpdatePersonDisplayNameContext(ctx, person.ID, person.Revision, new("Local Alice"))
+		require.NoError(err)
+	}
+	var groupID int64
+	if grouped {
+		group, err := st.CreatePersonGroupContext(ctx, "Board", "")
+		require.NoError(err)
+		_, err = st.AddPersonGroupMembersContext(ctx, group.ID, []int64{person.ID})
+		require.NoError(err)
+		groupID = group.ID
+		var publications, work int
+		require.NoError(st.DB().QueryRowContext(ctx, `SELECT
+			(SELECT COUNT(*) FROM carddav_publications),
+			(SELECT COUNT(*) FROM person_enrichment_work)`).Scan(&publications, &work))
+		assert.Zero(publications)
+		assert.Zero(work)
+	} else {
+		state, err := st.GetDeliveryPolicyContext(ctx, store.DeliveryPolicyQuery{PersonUID: person.VCardUID, Endpoint: "alice@example.test"})
+		require.NoError(err)
+		_, err = st.SetDeliveryPolicyContext(ctx, store.DeliveryPolicyWrite{
+			PersonUID: person.VCardUID, Endpoint: "alice@example.test", ExpectedRevision: state.Revision,
+			Policy: store.DeliverySendAllowed, Actor: "owner", Reason: "approve",
+		})
+		require.NoError(err)
+	}
 
-	books, err := carddavrepo.New(st.Core()).ListAddressBooks(t.Context(), carddavrecord.AllAccounts)
+	books, err := repo.ListAddressBooks(ctx, carddavrecord.AllAccounts)
 	require.NoError(err)
-	changed := carddavfixture.RemoteResource(input.Href, "remote-alice", "Alice", "alice-new@example.test", `"two"`)
-	changed.SemanticHash = "semantic-remote-alice-changed"
-	_, err = st.ApplyCardDAVSyncPlanContext(t.Context(), carddavrecord.SyncPlan{
+	plan := carddavrecord.SyncPlan{
 		AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
 		SyncRevision: books[0].SyncRevision, ReplaceAll: true, Upserts: []carddavrecord.RemoteResource{changed},
+	}
+	if edited {
+		// A local fingerprint mismatch alone can cause a conflict even if joining
+		// the group incorrectly advanced the dirty card's revision baseline.
+		bound, err := repo.GetResource(ctx, book.ID, input.Href)
+		require.NoError(err)
+		require.NotNil(resource.PersonRevisionAtBind)
+		require.NotNil(bound.PersonRevisionAtBind)
+		assert.Equal(*resource.PersonRevisionAtBind, *bound.PersonRevisionAtBind)
+		local, err := st.LoadPersonVCardSnapshotContext(ctx, person.ID)
+		require.NoError(err)
+		conflict := carddavfixture.ConflictCapture(resource)
+		conflict.LocalHash = local.Fingerprint
+		conflict.LocalBody = bytes.Replace(input.RemoteBody, []byte("FN:Alice"), []byte("FN:Local Alice"), 1)
+		conflict.RemoteBody = changed.RemoteBody
+		plan.Conflicts = []carddavrecord.ConflictCapture{conflict}
+	}
+	_, err = st.ApplyCardDAVSyncPlanContext(ctx, plan)
+	require.NoError(err)
+	points, err := st.ListPersonContactPointsContext(ctx, person.ID, true)
+	require.NoError(err)
+
+	if !grouped {
+		assert.Equal([]string{"alice-new@example.test"}, contactPointValues(points))
+		return
+	}
+	if edited {
+		conflicts, err := repo.ListConflicts(ctx, true, carddavrecord.AllAccounts)
+		require.NoError(err)
+		require.Len(conflicts, 1)
+		after, err := st.GetPersonContext(ctx, person.ID)
+		require.NoError(err)
+		require.NotNil(after.DisplayName)
+		assert.Equal("Local Alice", *after.DisplayName)
+		assert.ElementsMatch([]string{input.Emails[0], input.Phones[0]}, contactPointValues(points))
+		return
+	}
+	assert.ElementsMatch([]string{input.Emails[0], changed.Phones[0]}, contactPointValues(points))
+	books, err = repo.ListAddressBooks(ctx, carddavrecord.AllAccounts)
+	require.NoError(err)
+	require.Len(books, 1)
+	_, err = st.ApplyCardDAVSyncPlanContext(ctx, carddavrecord.SyncPlan{
+		AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
+		SyncRevision: books[0].SyncRevision, RemovedHrefs: []string{input.Href},
 	})
 	require.NoError(err)
-	points, err := st.ListPersonContactPointsContext(t.Context(), person.ID, true)
+	groups, err := st.ListPersonGroupsForPersonContext(ctx, person.ID)
 	require.NoError(err)
-	assert.Equal([]string{"alice-new@example.test"}, contactPointValues(points))
+	require.Len(groups, 1)
+	assert.Equal(groupID, groups[0].ID)
+	_, err = repo.GetResource(ctx, book.ID, input.Href)
+	require.ErrorIs(err, carddavrecord.ErrResourceNotFound)
 }
 
 func TestCardDAVTombstoneDeletesOnlyUntouchedRemoteGovernedPerson(t *testing.T) {
