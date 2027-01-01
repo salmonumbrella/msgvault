@@ -85,7 +85,21 @@ type identityMatchConflictState struct {
 	preConflictState  sql.NullString
 }
 
+type PersonDuplicateSide struct {
+	Name   string `json:"name"`
+	Detail string `json:"detail"`
+}
+
+type PersonDuplicateReview struct {
+	Tier     string              `json:"tier" enum:"very_likely,likely,check_carefully"`
+	Reason   string              `json:"reason"`
+	Cautions []string            `json:"cautions"`
+	Left     PersonDuplicateSide `json:"left"`
+	Right    PersonDuplicateSide `json:"right"`
+}
+
 type IdentityMatchCandidate struct {
+	Review                     *PersonDuplicateReview       `json:"review,omitempty"`
 	ID                         int64                        `json:"id"`
 	LeftKind                   IdentityMatchEndpointKind    `json:"left_kind"`
 	LeftID                     int64                        `json:"left_id"`

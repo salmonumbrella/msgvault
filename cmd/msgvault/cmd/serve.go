@@ -3033,6 +3033,10 @@ func (a *storeAPIAdapter) ListIdentityMatchCandidatesContext(
 	return a.store.ListIdentityMatchCandidatesContext(ctx, states, limit, offset)
 }
 
+func (a *storeAPIAdapter) ScanPersonDuplicatesContext(ctx context.Context) (store.PersonDuplicateScanResult, error) {
+	return a.store.ScanPersonDuplicatesContext(ctx)
+}
+
 func (a *storeAPIAdapter) ListIdentityMatchReviewsContext(
 	ctx context.Context, states []store.IdentityMatchState, limit, offset int,
 ) ([]store.IdentityMatchCandidate, error) {

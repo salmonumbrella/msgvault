@@ -305,12 +305,16 @@ func TestPersonImportMultipleOwners(t *testing.T) {
 	require.NoError(t, err)
 	candidates, err := f.Store.ListIdentityMatchCandidatesContext(t.Context(), []store.IdentityMatchState{store.IdentityMatchStateCandidate}, 10, 0)
 	require.NoError(t, err)
-	require.Len(t, candidates, 2)
+	require.Len(t, candidates, 3)
 	var owners []int64
 	for _, c := range candidates {
 		assert.Equal(t, store.IdentityMatchPerson, c.LeftKind)
-		assert.Equal(t, person.ID, c.RightID)
 		assert.Equal(t, store.IdentityMatchEmail, c.Basis)
+		if c.Source == store.ProvenanceSystem {
+			assert.Equal(t, []int64{a, b}, []int64{c.LeftID, c.RightID})
+			continue
+		}
+		assert.Equal(t, person.ID, c.RightID)
 		owners = append(owners, c.LeftID)
 	}
 	assert.ElementsMatch(t, []int64{a, b}, owners)
@@ -563,7 +567,7 @@ Alex,Example,https://www.linkedin.com/in/alex-two,alex@example.com
 		counts     store.PersonImportCounts
 		pairs      int
 	}{
-		{"saved owner last", "Sam,+12025550100,,\nRobin,+12025550100,robin@example.com,\n", true, store.PersonImportCounts{Created: 1, Matched: 1}, 0},
+		{"saved owner last", "Sam,+12025550100,,\nRobin,+12025550100,robin@example.com,\n", true, store.PersonImportCounts{Created: 1, Matched: 1}, 1},
 		{"two owners", "Ada,,a@example.com,\nBen,,b@example.com,\nBoth,,a@example.com,b@example.com\n", false, store.PersonImportCounts{Created: 2, Review: 1}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

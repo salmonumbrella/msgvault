@@ -39,8 +39,9 @@ func (s *Store) GetIdentityMatchReviewContext(
 		if err := populateIdentityMatchReviewContext(ctx, tx, candidate); err != nil {
 			return err
 		}
-		result = candidate
-		return nil
+		page := []IdentityMatchCandidate{*candidate}
+		result = &page[0]
+		return s.annotateMatches(ctx, tx, page)
 	})
 	return result, err
 }
@@ -70,7 +71,8 @@ func (s *Store) ListIdentityMatchReviewsContext(
 		}
 		query += ` WHERE c.state IN (` + strings.Join(placeholders, ",") + `)`
 	}
-	query += ` ORDER BY c.id LIMIT ? OFFSET ?`
+	query += ` ORDER BY CASE c.basis WHEN 'stable_provider_id' THEN 1 WHEN 'email' THEN 2 WHEN 'phone' THEN 3
+ WHEN 'service_scope_username' THEN 4 WHEN 'conversation_membership' THEN 5 ELSE 6 END,c.id LIMIT ? OFFSET ?`
 	args = append(args, limit, offset)
 	result := make([]IdentityMatchCandidate, 0, limit)
 	err := s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
@@ -100,7 +102,7 @@ func (s *Store) ListIdentityMatchReviewsContext(
 		if err := populateIdentityMatchReviewTokensContext(ctx, tx, result); err != nil {
 			return err
 		}
-		return nil
+		return s.annotateMatches(ctx, tx, result)
 	})
 	return result, err
 }
