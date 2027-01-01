@@ -29,6 +29,7 @@ func TestStoreAPIAdapterServesPersonFactRoutes(t *testing.T) {
 		Logger: slog.New(slog.DiscardHandler),
 	})
 	for _, path := range []string{
+		"/api/v1/person-facts-without-evidence",
 		"/api/v1/person-fact-targets",
 		fmt.Sprintf("/api/v1/people/%d/fact-pins", person.ID),
 	} {

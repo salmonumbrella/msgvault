@@ -14394,6 +14394,36 @@ components:
         - corroboration
         - total
       type: object
+    PersonFactWithoutEvidence:
+      properties:
+        field:
+          type: string
+        name:
+          type: string
+        person_id:
+          format: int64
+          type: integer
+        row_id:
+          format: int64
+          type: integer
+        value:
+          type: string
+      required:
+        - person_id
+        - name
+        - field
+        - row_id
+        - value
+      type: object
+    PersonFactsWithoutEvidenceResponse:
+      properties:
+        facts:
+          items:
+            $ref: "#/components/schemas/PersonFactWithoutEvidence"
+          type: array
+      required:
+        - facts
+      type: object
     PersonFileProvenance:
       properties:
         directions:
@@ -35445,6 +35475,33 @@ paths:
       security:
         - apiKey: []
       summary: List eligible automatic person fact targets
+      tags:
+        - API
+  /api/v1/person-facts-without-evidence:
+    get:
+      operationId: listPersonFactsWithoutEvidence
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonFactsWithoutEvidenceResponse"
+          description: OK
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: List current automatic values with missing decisions across all people
       tags:
         - API
   /api/v1/person-merge-candidates/{candidate_id}/decision:

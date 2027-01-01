@@ -14319,6 +14319,40 @@ type PersonFactScoreBreakdown struct {
 	Total         int64 `json:"total"`
 }
 
+type PersonFactWithoutEvidence struct {
+	Field    string `json:"field" validate:"required"`
+	Name     string `json:"name" validate:"required"`
+	PersonID int64  `json:"person_id"`
+	RowID    int64  `json:"row_id"`
+	Value    string `json:"value" validate:"required"`
+}
+
+func (p PersonFactWithoutEvidence) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
+type PersonFactsWithoutEvidenceResponse struct {
+	Facts []PersonFactWithoutEvidence `json:"facts" validate:"required"`
+}
+
+func (p PersonFactsWithoutEvidenceResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.Facts, "required"); err != nil {
+		errors = errors.Append("Facts", err)
+	}
+	for i, item := range p.Facts {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Facts[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type PersonFileProvenance struct {
 	Directions     []PersonFileProvenanceDirections `json:"directions" validate:"required"`
 	ParticipantIds []int64                          `json:"participant_ids" validate:"required"`

@@ -348,6 +348,9 @@ func (s *Store) splitPersonMergeOnce(
 					personmerge.ErrSplitParticipants)
 			}
 		}
+		if err := returnPersonFactLedgerTx(ctx, tx, request.SourcePersonID, newPersonID); err != nil {
+			return err
+		}
 		var ownershipQuery strings.Builder
 		ownershipQuery.WriteString(`UPDATE carddav_resources SET owns_display_name = FALSE WHERE person_id = ?`)
 		ownershipArgs := []any{newPersonID}

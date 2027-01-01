@@ -20,6 +20,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/activity"
 	"go.kenn.io/msgvault/internal/beeperidentity"
+	"go.kenn.io/msgvault/internal/peoplesweep"
+	"go.kenn.io/msgvault/internal/personfacts"
 	"go.kenn.io/msgvault/internal/sqliteutil"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/activityrecord"
@@ -3035,4 +3037,168 @@ func TestPersonMerge_BeeperObservations(t *testing.T) {
 		}
 		assert.ElementsMatch([]string{`["slack","workspace","a","reader"]`, `["slack","workspace","b","reader"]`}, keys)
 	}
+}
+
+func newMergeFactFixture(t *testing.T, job bool) *personSweepParityFixture {
+	t.Helper()
+	f := newProductionPersonSweepParityFixture(t)
+	t.Cleanup(f.server.Close)
+	f.provider.slug, f.provider.value = store.AttributeSlugLocation, "Lisbon"
+	if job {
+		f.provider.slug = "employment"
+		f.provider.value = json.RawMessage(`{"organization":{"name":"Acme","domain":"acme.example"},"title":"Engineer"}`)
+	}
+	f.provider.calls = 1 // The parity provider returns a claim on its second call.
+	parityRunClaimedPerson(t, f, "initial")
+	return f
+}
+
+func TestMergePersonsFactEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		job, swept, before bool
+	}{
+		{name: "first sweep"},
+		{name: "job", job: true},
+		{name: "already swept", swept: true},
+		{name: "pending deletion", before: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMergeFactFixture(t, tc.job)
+			current := func() []string {
+				t.Helper()
+				if !tc.job {
+					return parityCurrentValues(t, f)
+				}
+				jobs, err := f.store.ListEmploymentsContext(t.Context(), store.EmploymentFilter{PersonID: f.personID, CurrentOnly: true})
+				require.NoError(t, err)
+				var titles []string
+				for _, job := range jobs {
+					titles = append(titles, *job.Title)
+				}
+				return titles
+			}
+			want := []string{"Lisbon"}
+			if tc.job {
+				want = []string{"Engineer"}
+			}
+			require.Equal(t, want, current())
+			survivor := newSweepSurvivor(t, f, "survivor")
+			if tc.swept {
+				absorbed := f.personID
+				f.personID = survivor
+				_, err := f.store.SetPersonTrackingContext(t.Context(), survivor, true)
+				require.NoError(t, err)
+				sweepMergedPerson(t, f)
+				f.personID = absorbed
+			}
+			if tc.before {
+				require.NoError(t, f.store.MarkMessageDeleted(f.sourceID, "parity-late-old"))
+			}
+			mergeSweepPerson(t, f, survivor)
+			require.Equal(t, want, current())
+			if tc.swept {
+				sweepMergedPerson(t, f)
+				require.Equal(t, want, current())
+				evidence, err := f.store.ListPersonFactEvidenceContext(t.Context(), f.personID, personfacts.EvidenceFilter{})
+				require.NoError(t, err)
+				require.Len(t, evidence, 1)
+				assert.True(t, evidence[0].Supported)
+			}
+			if !tc.before {
+				require.NoError(t, f.store.MarkMessageDeleted(f.sourceID, "parity-late-old"))
+			}
+			sweepMergedPerson(t, f)
+			assert.Empty(t, current())
+			events, err := f.store.ListPersonFactEvidenceStatusEventsContext(t.Context(), f.personID, personfacts.EvidenceStatusFilter{})
+			require.NoError(t, err)
+			require.Len(t, events, 1)
+			assert.Equal(t, personfacts.EvidenceStatusSourceDeleted, events[0].Reason)
+		})
+	}
+}
+
+func newSweepSurvivor(t *testing.T, f *personSweepParityFixture, name string) int64 {
+	t.Helper()
+	id, err := f.store.EnsureParticipant(name+"@example.test", name, "example.test")
+	require.NoError(t, err)
+	survivor, _, err := f.store.CreatePersonFromParticipant(id)
+	require.NoError(t, err)
+	return survivor.ID
+}
+
+func mergeSweepPerson(t *testing.T, f *personSweepParityFixture, survivorID int64) *store.PersonMergeResult {
+	t.Helper()
+	survivor, err := f.store.GetPersonContext(t.Context(), survivorID)
+	require.NoError(t, err)
+	absorbed, err := f.store.GetPersonContext(t.Context(), f.personID)
+	require.NoError(t, err)
+	result, err := f.store.MergePersonsContext(t.Context(), store.PersonMergeRequest{
+		SurvivorID: survivor.ID, AbsorbedID: absorbed.ID, ExpectedSurvivorRevision: survivor.Revision,
+		ExpectedAbsorbedRevision: absorbed.Revision, IdempotencyKey: fmt.Sprint("merge-", survivorID), Actor: "test",
+	})
+	require.NoError(t, err)
+	f.personID = survivor.ID
+	return result
+}
+
+func sweepMergedPerson(t *testing.T, f *personSweepParityFixture) {
+	t.Helper()
+	result, err := f.worker.Run(t.Context(), peoplesweep.RunRequest{Kind: peoplesweep.RunManual,
+		Mode: peoplesweep.RunIncremental, PersonID: f.personID, Limit: 1})
+	require.NoError(t, err)
+	require.Equal(t, 1, result.PeopleSucceeded)
+}
+
+func TestMergePersonsFactEvidenceErasure(t *testing.T) {
+	f := newMergeFactFixture(t, false)
+	merged := mergeSweepPerson(t, f, newSweepSurvivor(t, f, "survivor"))
+	ctx := t.Context()
+	require.NotEmpty(t, f.initialItem.Excerpt)
+	require.NoError(t, f.store.RemoveSource(f.sourceID))
+	var excerpt string
+	require.NoError(t, f.store.DB().QueryRowContext(ctx, "SELECT excerpt FROM person_fact_evidence").Scan(&excerpt))
+	assert.Empty(t, excerpt)
+	snapshot, err := f.store.GetPersonMergeSnapshotContext(ctx, merged.Merge.ID)
+	require.NoError(t, err)
+	assert.NotContains(t, string(snapshot.JSON), f.initialItem.Excerpt)
+	var count int
+	require.NoError(t, f.store.DB().QueryRowContext(ctx, f.store.Rebind(
+		"SELECT COUNT(*) FROM person_merge_rows WHERE CAST(post_merge_row_json AS TEXT) LIKE ?"),
+		"%"+f.initialItem.Excerpt+"%").Scan(&count))
+	assert.Zero(t, count)
+	sweepMergedPerson(t, f)
+	assert.Empty(t, parityCurrentValues(t, f))
+}
+
+func TestMergePersonsFactEvidenceSharedValue(t *testing.T) {
+	f := newMergeFactFixture(t, false)
+	absorbed := f.personID
+	f.personID = newSweepSurvivor(t, f, "survivor")
+	_, err := f.store.SetPersonTrackingContext(t.Context(), f.personID, true)
+	require.NoError(t, err)
+	sweepMergedPerson(t, f)
+	sender, err := f.store.EnsureParticipant("survivor@example.test", "survivor", "example.test")
+	require.NoError(t, err)
+	paritySyncMutation(t, f, func() {
+		_, err := f.store.PersistMessage(&store.MessagePersistData{
+			Message: &store.Message{SourceID: f.sourceID, SourceMessageID: "other", ConversationID: f.conversationID,
+				MessageType: "email", SenderID: sql.NullInt64{Int64: sender, Valid: true},
+				SentAt: sql.NullTime{Time: f.now.Add(-time.Hour), Valid: true}},
+			BodyText: sql.NullString{String: "I live in Lisbon.", Valid: true},
+		})
+		require.NoError(t, err)
+	})
+	f.provider.calls = 3
+	sweepMergedPerson(t, f)
+	require.Equal(t, []string{"Lisbon"}, parityCurrentValues(t, f))
+	survivor := f.personID
+	f.personID = absorbed
+	mergeSweepPerson(t, f, survivor)
+	require.NoError(t, f.store.MarkMessageDeleted(f.sourceID, "other"))
+	sweepMergedPerson(t, f)
+	assert.Equal(t, []string{"Lisbon"}, parityCurrentValues(t, f))
+	require.NoError(t, f.store.MarkMessageDeleted(f.sourceID, "parity-late-old"))
+	sweepMergedPerson(t, f)
+	assert.Empty(t, parityCurrentValues(t, f))
 }

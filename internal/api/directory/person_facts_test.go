@@ -524,3 +524,25 @@ func TestPersonFactSummaryAndFilteredDecisionsHTTP(t *testing.T) {
 	require.Len(decisions.Decisions, 1)
 	assert.Contains(response.Body.String(), `"outcome":null`)
 }
+
+func TestPersonFactsWithoutEvidenceHTTP(t *testing.T) {
+	srv, st, personID, _ := newPersonFactAPIFixture(t)
+	list := func() []store.PersonFactWithoutEvidence {
+		t.Helper()
+		response := apitest.DoRequest(t, srv.Router(), http.MethodGet, "/api/v1/person-facts-without-evidence", nil, nil)
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		assert.Equal(t, "no-store", response.Header().Get("Cache-Control"))
+		var body directory.PersonFactsWithoutEvidenceResponse
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
+		require.NotNil(t, body.Facts)
+		return body.Facts
+	}
+	assert.Empty(t, list())
+	_, err := st.DB().ExecContext(t.Context(), st.Rebind("DELETE FROM person_fact_decisions WHERE person_id = ?"), personID)
+	require.NoError(t, err)
+	facts := list()
+	require.Len(t, facts, 1)
+	assert.Equal(t, personID, facts[0].PersonID)
+	assert.Equal(t, store.AttributeSlugPrimaryChannel, facts[0].Field)
+	assert.Equal(t, "chat", facts[0].Value)
+}

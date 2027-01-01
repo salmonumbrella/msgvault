@@ -285,3 +285,19 @@ func runPersonFactsCommand(t *testing.T, url string, args ...string) (string, er
 func outputIndex(output, value string) int {
 	return strings.Index(output, value)
 }
+
+func TestPersonFactsWithoutEvidenceEmpty(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, "/api/v1/person-facts-without-evidence", r.URL.RequestURI())
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"facts":[]}`))
+	}))
+	t.Cleanup(server.Close)
+	table, err := runPersonFactsCommand(t, server.URL, "without-evidence")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"PERSON", "NAME", "FIELD", "ROW", "VALUE"}, strings.Fields(table))
+	output, err := runPersonFactsCommand(t, server.URL, "without-evidence", "--json")
+	require.NoError(t, err)
+	assert.JSONEq(t, "[]", output)
+}

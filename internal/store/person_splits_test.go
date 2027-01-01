@@ -3577,3 +3577,66 @@ func TestSplitPersonMerge_ChainedHistoryKeepsEarlierDestination(t *testing.T) {
 		assert.True(found, "the earlier merge remains in both profiles' history")
 	}
 }
+
+func TestSplitPersonMergeFactEvidence(t *testing.T) {
+	for _, name := range []string{"exact", "already deleted", "ancestor", "no generations"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			f := newMergeFactFixture(t, false)
+			if name == "no generations" {
+				// Simulate an older merge, whose snapshot contains only the value.
+				_, err := f.store.DB().ExecContext(ctx, "DELETE FROM person_fact_generations")
+				require.NoError(t, err)
+				_, err = f.store.DB().ExecContext(ctx, "DELETE FROM person_fact_evidence")
+				require.NoError(t, err)
+			}
+			merged := mergeSweepPerson(t, f, newSweepSurvivor(t, f, "first"))
+			if name == "ancestor" {
+				merged = mergeSweepPerson(t, f, newSweepSurvivor(t, f, "second"))
+			}
+			if name == "already deleted" {
+				require.NoError(t, f.store.MarkMessageDeleted(f.sourceID, "parity-late-old"))
+				sweepMergedPerson(t, f)
+			}
+			source, err := f.store.GetPersonContext(ctx, f.personID)
+			require.NoError(t, err)
+			split, err := f.store.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
+				SourcePersonID: source.ID, MergeID: merged.Merge.ID, ExpectedSourceRevision: source.Revision,
+				ParticipantIDs: []int64{f.aliceID, f.aliasID}, IdempotencyKey: "split-facts", Actor: "test",
+			})
+			require.NoError(t, err)
+			if name == "exact" || name == "no generations" {
+				assert.True(t, split.ExactReversal)
+				assert.Empty(t, split.UnrestoredRows)
+			}
+			f.personID = split.NewPerson.ID
+			if name == "no generations" {
+				missing, err := f.store.ListPersonFactsWithoutEvidenceContext(ctx)
+				require.NoError(t, err)
+				require.Len(t, missing, 1)
+				assert.Equal(t, f.personID, missing[0].PersonID)
+				return
+			}
+			evidence, err := f.store.ListPersonFactEvidenceContext(ctx, f.personID, personfacts.EvidenceFilter{})
+			require.NoError(t, err)
+			require.Len(t, evidence, 1)
+			assert.Equal(t, &f.personID, evidence[0].Input.SubjectPersonID)
+			claims, err := f.store.ListPersonFactClaimsContext(ctx, f.personID, personfacts.ClaimFilter{})
+			require.NoError(t, err)
+			require.Len(t, claims, 1)
+			decisions, err := f.store.ListPersonFactDecisionsContext(ctx, f.personID, personfacts.DecisionFilter{})
+			require.NoError(t, err)
+			assert.NotEmpty(t, decisions)
+			if name != "already deleted" {
+				require.Equal(t, []string{"Lisbon"}, parityCurrentValues(t, f))
+				require.NoError(t, f.store.MarkMessageDeleted(f.sourceID, "parity-late-old"))
+				sweepMergedPerson(t, f)
+				assert.Empty(t, parityCurrentValues(t, f))
+			}
+			events, err := f.store.ListPersonFactEvidenceStatusEventsContext(ctx, f.personID, personfacts.EvidenceStatusFilter{})
+			require.NoError(t, err)
+			require.Len(t, events, 1)
+			assert.Equal(t, personfacts.EvidenceStatusSourceDeleted, events[0].Reason)
+		})
+	}
+}

@@ -2118,3 +2118,40 @@ func TestPersonFactTextFieldTypeSelectsResolverVersion(t *testing.T) {
 		})
 	}
 }
+
+func TestPersonFactsWithoutEvidence(t *testing.T) {
+	st, id, targets := newPersonFactProjectionStore(t)
+	ctx := t.Context()
+	claims := []personfacts.ProposedClaim{
+		personFactProjectionClaim(id, projectionTargetBySlug(t, st, AttributeSlugLocation), `"Lisbon"`, "place"),
+		personFactProjectionClaim(id, projectionTargetBySlug(t, st, "employment"), `{"organization":{"name":"Acme","domain":"acme.example"},"title":"Engineer"}`, "job"),
+		personFactProjectionClaim(id, targets[AttributeSlugPrimaryChannel], `"chat"`, "supported"),
+		personFactProjectionClaim(id, targets[AttributeSlugAskMeAbout], `"gardening"`, "old"),
+	}
+	result, err := st.ApplyPersonFactGenerationContext(ctx, personFactProjectionInput(id, "list", claims, nil), nil)
+	require.NoError(t, err)
+	require.Len(t, result.Projections, len(claims))
+	rows, err := st.ListPersonFactsWithoutEvidenceContext(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, rows)
+
+	_, err = st.db.ExecContext(ctx, `UPDATE person_attribute_values SET superseded_at = CURRENT_TIMESTAMP WHERE value_text = 'gardening'`)
+	require.NoError(t, err)
+	_, err = st.SetPersonAttributeValueContext(ctx, PersonAttributeValueInput{PersonID: id,
+		DefinitionSlug: AttributeSlugNotes, Value: AttributeValue{Type: AttributeValueText, Text: new("a note")}, Source: ProvenanceUser})
+	require.NoError(t, err)
+	_, err = st.db.ExecContext(ctx, `DELETE FROM person_fact_decisions WHERE projection_kind = 'employment'
+  OR projection_row_id IN (SELECT id FROM person_attribute_values WHERE value_text <> 'chat')`)
+	require.NoError(t, err)
+	rows, err = st.ListPersonFactsWithoutEvidenceContext(ctx)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.Equal(t, "employment", rows[0].Field)
+	assert.Equal(t, "Engineer, Acme", rows[0].Value)
+	assert.Equal(t, "location", rows[1].Field)
+	assert.Equal(t, "Lisbon", rows[1].Value)
+	for _, row := range rows {
+		assert.Equal(t, id, row.PersonID)
+		assert.Positive(t, row.RowID)
+	}
+}

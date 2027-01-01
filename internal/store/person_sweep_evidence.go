@@ -925,15 +925,20 @@ func (s *Store) BuildPersonSweepEvidenceStatusChanges(ctx context.Context, perso
 			supported, reason, ok := personSweepStatusEffect(change.EvidenceEffect)
 			if ok {
 				key := evidenceVersion{stored.Key, stored.Input.SourceVersion}
-				if supported {
+				// The pre-sweep recheck may already have recorded this deletion.
+				if reason == personfacts.EvidenceStatusSourceDeleted && stored.LatestStatus != nil &&
+					stored.LatestStatus.Reason == reason {
+					delete(terminal, key)
+					continue
+				}
+				if supported || reason == personfacts.EvidenceStatusIdentityReassigned {
+					// A merge rebinds participants but their messages can still
+					// support the same evidence under its new owner.
 					alignment, alignErr := (PersonSweepEvidenceAligner{Store: s}).Align(ctx, stored.Input)
-					if errors.Is(alignErr, peoplesweep.ErrSourceTextUnavailable) {
-						continue
+					if alignErr != nil && !errors.Is(alignErr, peoplesweep.ErrSourceTextUnavailable) {
+						return nil, fmt.Errorf("verify person sweep evidence %s: %w", stored.Key, alignErr)
 					}
-					if alignErr != nil {
-						return nil, fmt.Errorf("verify reactivated person sweep evidence %s: %w", stored.Key, alignErr)
-					}
-					if !alignment.Accepted {
+					if supported != alignment.Accepted {
 						continue
 					}
 				}
