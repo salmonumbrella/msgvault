@@ -115,19 +115,21 @@ func (s *Store) backfillCardDAVAddresses(ctx context.Context) error {
 }
 
 // A retired row may have stood in for an equal line in another book.
-// Read settled cards in resource order so the first remaining copy wins.
+// Read saved cards in resource order so the first remaining copy wins.
 func (s *Store) fillCardDAVAddressesTx(ctx context.Context, tx *loggedTx, source *carddavrecord.Resource, retired []PersonAddress) error {
 	query := `SELECT r.id, r.address_book_id, r.person_id, r.href, r.local_hash
 		FROM carddav_resources r JOIN carddav_address_books b ON b.id = r.address_book_id
-		WHERE b.is_subscribed AND r.mapping_status = 'mapped' AND r.person_id IS NOT NULL
-		AND NOT EXISTS (SELECT 1 FROM carddav_conflicts c WHERE c.address_book_id = r.address_book_id
-			AND c.href = r.href AND c.status = 'unresolved')
-		AND NOT EXISTS (SELECT 1 FROM carddav_publications p WHERE p.person_id = r.person_id
-			AND p.address_book_id = r.address_book_id AND p.href = r.href AND p.pending_operation IS NOT NULL)`
+		WHERE b.is_subscribed AND r.mapping_status = 'mapped' AND r.person_id IS NOT NULL`
 	var args []any
 	if source != nil {
 		query += " AND r.person_id = ? AND r.id <> ?"
 		args = append(args, *source.PersonID, source.ID)
+	} else {
+		query += `
+		AND NOT EXISTS (SELECT 1 FROM carddav_conflicts c WHERE c.address_book_id = r.address_book_id
+			AND c.href = r.href AND c.status = 'unresolved')
+		AND NOT EXISTS (SELECT 1 FROM carddav_publications p WHERE p.person_id = r.person_id
+			AND p.address_book_id = r.address_book_id AND p.href = r.href AND p.pending_operation IS NOT NULL)`
 	}
 	var r carddavrecord.Resource
 	var personID int64

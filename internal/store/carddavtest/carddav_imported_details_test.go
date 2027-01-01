@@ -370,7 +370,7 @@ func TestCardDAVAddressComponents(t *testing.T) {
 }
 
 func TestCardDAVSharedAddress(t *testing.T) {
-	for _, action := range []string{"remove book", "remove line", "delete source after publishing", "previously removed"} {
+	for _, action := range []string{"remove book", "conflict", "remove line", "delete source after publishing", "previously removed"} {
 		t.Run(action, func(t *testing.T) {
 			ctx := t.Context()
 			st := testutil.NewTestStore(t)
@@ -382,6 +382,9 @@ func TestCardDAVSharedAddress(t *testing.T) {
 			account, books, err := st.ReplaceCardDAVDiscoveryContext(ctx, discovery)
 			require.NoError(t, err)
 			slices.Reverse(books)
+			if action == "conflict" {
+				books = books[:2]
+			}
 			var cards []carddavrecord.RemoteResource
 			for i, b := range books {
 				require.NoError(t, st.SetCardDAVBookRolesContext(ctx, b.ID, store.CardDAVBookRoles{IsSubscribed: true, IsWriteTarget: i == len(books)-1}, nil))
@@ -404,6 +407,10 @@ func TestCardDAVSharedAddress(t *testing.T) {
 			}
 			require.Len(t, storetest.MustPersonSnapshot(t, st, id).Profile.Addresses, 1)
 			switch action {
+			case "conflict":
+				remote := bytes.Replace(cards[1].RemoteBody, []byte("END:VCARD"), []byte("TEL:+12025550100\r\nEND:VCARD"), 1)
+				carddavfixture.RecordBindingConflict(t, st, books[1].ID, cards[1], id, remote)
+				fallthrough
 			case "remove book", "previously removed":
 				require.NoError(t, st.SetCardDAVBookRolesContext(ctx, books[0].ID, store.CardDAVBookRoles{}, nil))
 			case "remove line":
