@@ -43,6 +43,7 @@ type preparedEnrichmentCommit struct {
 }
 
 type enrichmentCommitDisposition struct {
+	Failure           personenrichment.FailureClass
 	Status            personenrichment.ClaimOutcomeStatus
 	OwnershipConflict bool
 	Replay            bool
@@ -313,8 +314,8 @@ func (s *Store) commitPreparedPersonEnrichmentResultTx(
 			outcome.Status = disposition.Status
 			return nil
 		case personenrichment.ClaimSuppressed:
-			if err := s.rejectPersonEnrichmentResultSuppressedTx(
-				ctx, tx, prepared.Commit, prepared.CompletionTime); err != nil {
+			if err := s.completePersonEnrichmentRejectedAttemptTx(
+				ctx, tx, prepared.Commit, "suppressed", disposition.Failure, "", prepared.CompletionTime, false); err != nil {
 				return err
 			}
 			outcome.Status = disposition.Status
@@ -522,9 +523,16 @@ func (s *Store) recheckPersonEnrichmentCommitTx(
 	allDigests = append(allDigests, digests...)
 	if err := ledger.RecheckSuppressions(ctx, s.coreTx(tx), allDigests); err != nil {
 		if errors.Is(err, personenrichment.ErrSuppressed) {
-			return enrichmentCommitDisposition{Status: personenrichment.ClaimSuppressed}, nil
+			return enrichmentCommitDisposition{Status: personenrichment.ClaimSuppressed, Failure: personenrichment.FailureSuppressed}, nil
 		}
 		return enrichmentCommitDisposition{}, err
+	}
+	refused, err := ownerRejectedResearchTx(ctx, tx, commit, result.ProviderPersonIDs)
+	if err != nil {
+		return enrichmentCommitDisposition{}, err
+	}
+	if refused {
+		return enrichmentCommitDisposition{Status: personenrichment.ClaimSuppressed, Failure: personenrichment.FailureOwnerRejected}, nil
 	}
 	providerIDs := result.ProviderPersonIDs
 	sort.Slice(providerIDs, func(i, j int) bool { return providerIDs[i].ID < providerIDs[j].ID })
@@ -637,6 +645,11 @@ func (s *Store) attachPersonEnrichmentReturnedIdentitiesTx(
 		}
 	}
 	for _, identity := range commit.Result().ProviderPersonIDs {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO person_enrichment_attempt_identities
+			(attempt_id, provider_namespace, provider_person_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`,
+			commit.AttemptID, commit.ProviderNamespace, identity.ID); err != nil {
+			return err
+		}
 		if err := s.attachPersonEnrichmentProviderIdentityTx(
 			ctx, tx, commit.PersonID, commit.ProviderNamespace, identity, verifiedAt); err != nil {
 			return err
@@ -653,7 +666,7 @@ func (s *Store) attachPersonEnrichmentProviderIdentityTx(
 		(person_id, provider_namespace, provider_person_id, confidence, verified_at)
 		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT (person_id, provider_namespace, provider_person_id) DO UPDATE SET
-		confidence = excluded.confidence, verified_at = excluded.verified_at`,
+		confidence = excluded.confidence`,
 		personID, namespace, identity.ID, identity.Confidence, verifiedAt); err != nil {
 		return fmt.Errorf("attach person enrichment provider identity: %w", err)
 	}
@@ -698,13 +711,6 @@ func (s *Store) rejectPersonEnrichmentResultPolicyTx(
 ) error {
 	return s.completePersonEnrichmentRejectedAttemptTx(
 		ctx, tx, commit, "terminal", personenrichment.FailurePolicy, "", completionTime, false)
-}
-
-func (s *Store) rejectPersonEnrichmentResultSuppressedTx(
-	ctx context.Context, tx *loggedTx, commit personenrichment.ClaimCommit, completionTime time.Time,
-) error {
-	return s.completePersonEnrichmentRejectedAttemptTx(
-		ctx, tx, commit, "suppressed", personenrichment.FailureSuppressed, "", completionTime, false)
 }
 
 func (s *Store) completePersonEnrichmentRejectedAttemptTx(

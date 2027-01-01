@@ -60,6 +60,7 @@ type personFactTouchedTarget struct {
 }
 
 type personFactTargetEligibility struct {
+	Attribute              *AttributeDefinition
 	Supported              bool
 	SensitivePolicyBlocked bool
 	FreeTextField          bool
@@ -278,7 +279,7 @@ func (s *Store) applyPreparedPersonFactGenerationDetailedTx(
 		}
 		changed, resolveErr := s.resolvePersonFactTargetWithOrganizationLocksTx(
 			ctx, tx, generation, descriptor, eligibility, input.Policy,
-			preparedFailures, organizationLocks, transactionTime, systemRetirements)
+			preparedFailures, organizationLocks, transactionTime, systemRetirements, nil)
 		if resolveErr != nil {
 			return nil, personFactApplyMetadata{}, resolveErr
 		}
@@ -626,7 +627,7 @@ func (s *Store) resolvePersonFactTargetTx(
 ) (bool, error) {
 	return s.resolvePersonFactTargetWithOrganizationLocksTx(
 		ctx, tx, generation, descriptor, eligibility, policyContext,
-		preparedFailures, nil, transactionTime, systemRetirements)
+		preparedFailures, nil, transactionTime, systemRetirements, nil)
 }
 
 func (s *Store) resolvePersonFactTargetWithOrganizationLocksTx(
@@ -635,7 +636,7 @@ func (s *Store) resolvePersonFactTargetWithOrganizationLocksTx(
 	policyContext personfacts.PolicyContext,
 	preparedFailures map[string]*personfacts.ValidationFailure,
 	organizationLocks *personFactOrganizationLockSet, transactionTime time.Time,
-	systemRetirements map[personfacts.ProjectionRef]struct{},
+	systemRetirements map[personfacts.ProjectionRef]struct{}, w *researchWithdrawal,
 ) (bool, error) {
 	resolvedClaims, chronology, err := s.loadPersonFactResolvedClaimsTx(
 		ctx, tx, generation.PersonID, descriptor, preparedFailures)
@@ -667,7 +668,44 @@ func (s *Store) resolvePersonFactTargetWithOrganizationLocksTx(
 		if err != nil {
 			return false, err
 		}
-	} else {
+	}
+
+	policy := personfacts.DefaultPolicyV1()
+	if (projectable || w != nil) && eligibility.FreeTextField && personfacts.EligibleForTextGrouping(descriptor) {
+		policy = personfacts.DefaultPolicyV2()
+	}
+	resolver, err := personfacts.NewResolver(policy)
+	if err != nil {
+		return false, err
+	}
+	resolvedAt, err := personFactTargetResolutionWatermarkTx(
+		ctx, tx, generation.PersonID, descriptor, generation.ResolvedAt)
+	if err != nil {
+		return false, err
+	}
+	var removed bool
+	if w != nil && (projectable || eligibility.Attribute != nil) {
+		withdrawalCurrent := current
+		if !projectable {
+			// Read an ineligible field for withdrawal only. Keep the write projector unset.
+			reader := personFactAttributeProjector{store: s, tx: tx, definition: *eligibility.Attribute}
+			withdrawalCurrent, err = reader.loadCurrent(ctx, generation.PersonID, descriptor)
+			if err != nil {
+				return false, err
+			}
+		}
+		removed, err = w.withdraw(ctx, s, tx, generation.PersonID, withdrawalCurrent, resolvedClaims, chronology, resolver, descriptor, eligibility.Attribute, resolvedAt, transactionTime)
+		if err != nil {
+			return false, err
+		}
+		if projectable && removed {
+			current, err = projector.loadCurrent(ctx, generation.PersonID, descriptor)
+			if err != nil {
+				return false, err
+			}
+		}
+	}
+	if !projectable {
 		for index := range resolvedClaims {
 			resolvedClaims[index].Normalized = nil
 			if resolvedClaims[index].Failure == nil {
@@ -684,19 +722,6 @@ func (s *Store) resolvePersonFactTargetWithOrganizationLocksTx(
 				}
 			}
 		}
-	}
-	policy := personfacts.DefaultPolicyV1()
-	if projectable && eligibility.FreeTextField && personfacts.EligibleForTextGrouping(descriptor) {
-		policy = personfacts.DefaultPolicyV2()
-	}
-	resolver, err := personfacts.NewResolver(policy)
-	if err != nil {
-		return false, err
-	}
-	resolvedAt, err := personFactTargetResolutionWatermarkTx(
-		ctx, tx, generation.PersonID, descriptor, generation.ResolvedAt)
-	if err != nil {
-		return false, err
 	}
 	var withdrawn []personFactRetiredProjection
 	if employment, ok := projector.(*personFactEmploymentProjector); ok && !pin.Pinned {
@@ -792,7 +817,7 @@ func (s *Store) resolvePersonFactTargetWithOrganizationLocksTx(
 		decisionIndex[resolution.Decisions[index].ClaimKey] = index
 	}
 	sortPersonFactProjectionPlans(resolution.Projections)
-	changed := len(withdrawn) > 0
+	changed := len(withdrawn) > 0 || removed
 	for _, projection := range withdrawn {
 		if index, exists := decisionIndex[projection.ClaimKey]; exists && resolution.Decisions[index].Projection == nil {
 			ref := projection.Ref
@@ -3100,6 +3125,7 @@ func (s *Store) loadPersonFactTargetDescriptor(
 		}
 		eligibleWithSensitive := personFactAttributeEligible(*definition, true)
 		return descriptor, personFactTargetEligibility{
+			Attribute:     definition,
 			Supported:     personFactAttributeEligible(*definition, allowSensitive),
 			FreeTextField: definition.FieldType == AttributeFieldText || definition.FieldType == AttributeFieldTextarea,
 			SensitivePolicyBlocked: eligibleWithSensitive && definition.IsSensitive &&

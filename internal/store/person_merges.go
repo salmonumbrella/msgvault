@@ -506,6 +506,10 @@ func (s *Store) mergePersonsOnce(
 		if err := ledger.ForceInvalidate(ctx, s.coreTx(tx), s.personEnrichmentTime, absorbed.ID); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `UPDATE person_enrichment_attempts SET person_id = ?
+			WHERE person_id = ? AND taken_back_at IS NOT NULL`, survivor.ID, absorbed.ID); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM persons WHERE id = ?`, absorbed.ID); err != nil {
 			return fmt.Errorf("delete absorbed person: %w", err)
 		}

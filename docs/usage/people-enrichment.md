@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-09-08"
+last_edited: "2027-01-01"
 title: External Person Enrichment
 description: Look up public profile information with explicit provider policies, request limits, and opt-outs.
 ---
@@ -159,6 +159,61 @@ Some results have to wait for a scheduled run:
 - **The daemon has no API key for the provider**, as `msgvault person enrichment
   status` shows. Save the key in Settings, or set it in the daemon's environment
   and restart, and a later scheduled run does the lookup.
+
+## Take back a lookup that found someone else
+
+A web lookup alone doesn't save values to a profile today. Its findings stay in
+the research history unless other evidence, such as your mail, supports the same
+value strongly enough.
+
+Take a lookup back before you merge that person into another. A merge deletes
+that person's lookups you haven't taken back. Any values saved from them move to
+the surviving person, and you have to remove them by hand.
+
+Take the lookup's `attempt.id` from `GET /api/v1/people/7/research`, then send:
+
+```bash
+curl -X POST http://localhost:8080/api/v1/people/7/research/attempts/12/take-back \
+  -H "X-API-Key: $MSGVAULT_API_KEY"
+```
+
+The lookup's findings stop counting as support. Values and jobs saved only
+because the lookup agreed are removed, even if your mail also suggested them. An
+earlier value from another source can return in their place.
+
+These stay:
+
+- Values and jobs you edited. Making a job primary doesn't count as an edit.
+- Values that other evidence was or is enough to save without this lookup. Other
+  lookups count as evidence, so if two found the wrong person, take back both.
+- Company records, even if the job there is removed.
+- The lookup itself. `history` shows
+  `Taken back: you said this is another person`.
+
+A pin alone doesn't keep a value: take-back can remove a value from a pinned
+field, and you can set it again afterwards.
+
+Later lookups for this person still run, and the provider can still charge for
+them. If one finds the same person from the same provider, msgvault saves
+nothing. `history` then shows `Nothing saved: you said this is another person`.
+
+How msgvault recognizes the same person depends on the provider:
+
+- **Exa `people`** names the person it found. msgvault saves nothing when a
+  later lookup returns that same person. Findings about a different person still
+  count as support.
+- **Exa `deep`, Exa `deep-reasoning`, and Sixtyfour** name no person. msgvault
+  saves nothing when a later lookup has the same provider settings, sends the
+  same details, and asks for the same fields. This applies even if the provider
+  now finds the right person. Correct or add a detail the provider receives
+  before you try again.
+
+You can take back Exa `people` lookups made before msgvault had this feature, but
+that blocks nothing later, because msgvault didn't record whom they found. If a
+new lookup finds the same wrong person, take that one back too.
+
+The [API reference](../api-server.md#take-back-a-person-lookup) explains the
+answer and each refusal.
 
 ## Save a cited page as a link
 

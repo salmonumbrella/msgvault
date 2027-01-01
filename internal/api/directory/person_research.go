@@ -28,11 +28,15 @@ func (resolve Routes) registerPersonResearchRoutes(api huma.API) {
 	start.Responses = apiwire.JSONResponsesFor[StartPersonResearchResponse](api, http.StatusAccepted)
 	link := apiwire.NewOperation("savePersonResearchLink", http.MethodPost, "/people/{id}/research/citations/{citation_id}/link", "Save a cited page as a person's link")
 	link.Responses = apiwire.JSONResponsesFor[store.PersonContactPoint](api, http.StatusCreated)
-	for _, op := range []*huma.Operation{&start, &link} {
+	takeBack := apiwire.NewOperation("takeBackPersonResearch", http.MethodPost, "/people/{id}/research/attempts/{attempt_id}/take-back", "Take back a lookup that found someone else")
+	takeBack.Responses = apiwire.JSONResponsesFor[store.PersonResearchTakeBack](api)
+	for _, op := range []*huma.Operation{&start, &link, &takeBack} {
 		AddPersonIDParameter(op)
 		apiwire.AddErrorResponses(api, op.Responses, http.StatusBadRequest, http.StatusUnauthorized, http.StatusNotFound,
 			http.StatusConflict, http.StatusUnprocessableEntity, http.StatusInternalServerError, http.StatusServiceUnavailable)
 	}
+	addPositiveInt64PathParameter(&takeBack, "attempt_id", "Research attempt ID")
+	apiwire.RegisterRawRoute(api, takeBack, resolve.bind((*Handler).handleTakeBackPersonResearch))
 	addPositiveInt64PathParameter(&link, "citation_id", "Research citation ID")
 	apiwire.RegisterRawRoute(api, start, resolve.bind((*Handler).handleStartPersonResearch))
 	apiwire.RegisterRawRoute(api, link, resolve.bind((*Handler).handleSavePersonResearchLink))
@@ -103,6 +107,35 @@ func (s *Handler) handleSavePersonResearchLink(w http.ResponseWriter, r *http.Re
 		apiwire.WriteError(w, http.StatusConflict, "contact_point_exists", err.Error())
 	case errors.Is(err, store.ErrUnsupportedURL):
 		apiwire.WriteError(w, http.StatusUnprocessableEntity, "unsupported_url", err.Error())
+	default:
+		s.writePersonProfileValueError(w, err)
+	}
+}
+
+func (s *Handler) handleTakeBackPersonResearch(w http.ResponseWriter, r *http.Request) {
+	id, ok := PersonProfileID(w, r)
+	if !ok {
+		return
+	}
+	attempt, ok := personMergePositivePathID(w, r, "attempt_id", "invalid_attempt_id", "Attempt ID")
+	if !ok {
+		return
+	}
+	research, ok := s.Store.(interface {
+		TakeBackPersonResearchAttemptContext(ctx context.Context, personID, attemptID int64) (*store.PersonResearchTakeBack, error)
+	})
+	if !ok {
+		apiwire.WriteError(w, http.StatusServiceUnavailable, "research_unavailable", "Person research is unavailable")
+		return
+	}
+	answer, err := research.TakeBackPersonResearchAttemptContext(r.Context(), id, attempt)
+	switch {
+	case err == nil:
+		apiwire.WriteJSON(w, http.StatusOK, answer)
+	case errors.Is(err, enrichment.ErrResearchInProgress):
+		apiwire.WriteError(w, http.StatusConflict, "research_in_progress", "Wait for this lookup to finish")
+	case errors.Is(err, store.ErrProfileValueNotFound):
+		apiwire.WriteError(w, http.StatusNotFound, "profile_value_not_found", "This person has no lookup with that ID")
 	default:
 		s.writePersonProfileValueError(w, err)
 	}

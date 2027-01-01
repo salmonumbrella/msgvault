@@ -521,6 +521,11 @@ func captureOperationReferences(
 		query string
 	}{
 		{
+			table: "person_enrichment_attempts",
+			query: `SELECT id, person_id FROM person_enrichment_attempts
+				WHERE person_id = ? AND taken_back_at IS NOT NULL ORDER BY id`,
+		},
+		{
 			table: "person_merges",
 			query: `SELECT id, current_person_id FROM person_merges
 				WHERE current_person_id = ? ORDER BY id`,

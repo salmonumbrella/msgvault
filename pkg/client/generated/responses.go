@@ -3543,6 +3543,24 @@ type GetPersonResearchErrorResponseJSON503 = ErrorResponse
 
 type GetPersonResearchErrorResponseJSONDefault = ErrorResponse
 
+type TakeBackPersonResearchResponse = PersonResearchTakeBack
+
+type TakeBackPersonResearchErrorResponse = ErrorResponse
+
+type TakeBackPersonResearchErrorResponseJSON = ErrorResponse
+
+type TakeBackPersonResearchErrorResponseJSON404 = ErrorResponse
+
+type TakeBackPersonResearchErrorResponseJSON409 = ErrorResponse
+
+type TakeBackPersonResearchErrorResponseJSON422 = ErrorResponse
+
+type TakeBackPersonResearchErrorResponseJSON500 = ErrorResponse
+
+type TakeBackPersonResearchErrorResponseJSON503 = ErrorResponse
+
+type TakeBackPersonResearchErrorResponseJSONDefault = ErrorResponse
+
 type SavePersonResearchLinkResponse = PersonContactPoint
 
 type SavePersonResearchLinkErrorResponse = ErrorResponse
@@ -7852,6 +7870,21 @@ type GetPersonResearchResp struct {
 	JSON404      *GetPersonResearchErrorResponseJSON404
 	JSON503      *GetPersonResearchErrorResponseJSON503
 	JSONDefault  *GetPersonResearchErrorResponseJSONDefault
+}
+
+type TakeBackPersonResearchResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *TakeBackPersonResearchResponse
+	JSON400      *TakeBackPersonResearchErrorResponse
+	JSON401      *TakeBackPersonResearchErrorResponseJSON
+	JSON404      *TakeBackPersonResearchErrorResponseJSON404
+	JSON409      *TakeBackPersonResearchErrorResponseJSON409
+	JSON422      *TakeBackPersonResearchErrorResponseJSON422
+	JSON500      *TakeBackPersonResearchErrorResponseJSON500
+	JSON503      *TakeBackPersonResearchErrorResponseJSON503
+	JSONDefault  *TakeBackPersonResearchErrorResponseJSONDefault
 }
 
 type SavePersonResearchLinkResp struct {

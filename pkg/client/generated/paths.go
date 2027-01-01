@@ -858,6 +858,18 @@ type GetPersonResearchPath struct {
 	ID int64 `json:"id"`
 }
 
+type TakeBackPersonResearchPath struct {
+	// ID Durable person ID
+	ID int64 `json:"id"`
+
+	// AttemptID Research attempt ID
+	AttemptID int64 `json:"attempt_id" validate:"gte=1"`
+}
+
+func (t TakeBackPersonResearchPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(t))
+}
+
 type SavePersonResearchLinkPath struct {
 	// ID Durable person ID
 	ID int64 `json:"id"`

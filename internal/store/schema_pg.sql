@@ -638,6 +638,8 @@ CREATE TABLE IF NOT EXISTS person_enrichment_attempts (
     payload_hash TEXT NOT NULL,
     request_hash TEXT NOT NULL UNIQUE,
     fact_generation_key TEXT,
+    taken_back_at TIMESTAMPTZ,
+    take_back_result TEXT,
     state TEXT NOT NULL CHECK(state IN ('queued', 'starting', 'pending', 'retry_wait', 'succeeded', 'terminal', 'suppressed', 'identity_rejected', 'uncertain_start')),
     provider_request_id TEXT,
     provider_job_id TEXT,
@@ -672,6 +674,13 @@ CREATE TABLE IF NOT EXISTS person_enrichment_attempt_identifiers (
     key_id TEXT NOT NULL,
     digest BYTEA NOT NULL,
     PRIMARY KEY(attempt_id, provider_namespace, identifier_class, normalization_version, key_id, digest)
+);
+
+CREATE TABLE IF NOT EXISTS person_enrichment_attempt_identities (
+    attempt_id BIGINT NOT NULL REFERENCES person_enrichment_attempts(id) ON DELETE CASCADE,
+    provider_namespace TEXT NOT NULL,
+    provider_person_id TEXT NOT NULL,
+    PRIMARY KEY(attempt_id, provider_namespace, provider_person_id)
 );
 
 CREATE TABLE IF NOT EXISTS person_enrichment_provider_identities (

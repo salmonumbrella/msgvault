@@ -281,3 +281,19 @@ func pragmaTextColumn(t *testing.T, db interface {
 	require.NoError(t, rows.Err())
 	return values
 }
+
+func TestInitSchemaAddsResearchTakeBack(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	for _, stmt := range []string{
+		"DROP TABLE person_enrichment_attempt_identities",
+		"ALTER TABLE person_enrichment_attempts DROP COLUMN taken_back_at",
+		"ALTER TABLE person_enrichment_attempts DROP COLUMN take_back_result",
+	} {
+		_, err := st.DB().ExecContext(t.Context(), stmt)
+		require.NoError(t, err)
+	}
+	require.NoError(t, st.InitSchema())
+	_, err := st.DB().ExecContext(t.Context(), `SELECT a.taken_back_at,a.take_back_result,i.provider_person_id
+		FROM person_enrichment_attempts a JOIN person_enrichment_attempt_identities i ON i.attempt_id=a.id WHERE 1=0`)
+	require.NoError(t, err)
+}

@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -66,6 +66,10 @@ lookup that finds the same value reports `false`, even when its action is
 `applied`. Lookups that produced no fact generation have an empty
 `findings` array.
 
+`attempt.taken_back_at` is the time you [took the lookup back](#take-back-a-person-lookup).
+It is absent otherwise. A later lookup that found the same wrong person has
+`state` `suppressed`, `failure_class` `owner_rejected`, and no findings.
+
 ### Start a person lookup
 
 Owners can call `POST /api/v1/people/{id}/research/runs` to look up one
@@ -97,6 +101,34 @@ and starts nothing, even if that lookup failed. Use a new key for a new lookup.
 See [Start a lookup over the API](usage/people-enrichment.md#start-a-lookup-over-the-api)
 for when a result has to wait.
 
+### Take back a person lookup
+
+When a lookup found someone else, owners can call
+`POST /api/v1/people/{id}/research/attempts/{attempt_id}/take-back` with no body.
+Use an `attempt.id` from that person's research history. The answer is HTTP 200:
+
+```json
+{"attempt_id": 1, "removed": ["Location"], "kept": ["Role"]}
+```
+
+Both lists hold field labels, with `Role` for a job. `removed` lists values that
+were saved only because of this lookup and have left the profile. `kept` lists
+values that stay because you edited them. A value that stays because of other
+evidence is in neither list. Both lists are often empty, because
+[a web lookup alone doesn't save values](usage/people-enrichment.md#take-back-a-lookup-that-found-someone-else).
+
+Repeating the request changes nothing and returns the same answer, even if the
+profile has changed since.
+
+| Status and error | What to do |
+|---|---|
+| 400 `invalid_person_id` or `invalid_attempt_id` | Use positive IDs. |
+| 404 `profile_value_not_found` | Use a saved person and a lookup from that person's history. |
+| 409 `research_in_progress` | Wait for this lookup to finish. |
+
+See [Take back a lookup that found someone else](usage/people-enrichment.md#take-back-a-lookup-that-found-someone-else)
+for what stays and what later lookups do.
+
 ### Save a cited page as a link
 
 Owners can call
@@ -113,8 +145,9 @@ with the saved contact point.
 | 409 `person_enrichment_dispatch_in_progress` | Try again when the provider request finishes. |
 | 422 `unsupported_url` | Choose another citation. This one has no public HTTP or HTTPS address. |
 
-While a lookup is calling its provider, other writes, such as saving a link, can
-return 503 `operation_in_progress`; try them again when the lookup finishes.
+While a lookup is calling its provider, other writes, such as saving a link or
+taking back a lookup, can return 503 `operation_in_progress`; try them again when
+the lookup finishes.
 
 On a 500, check the daemon log and repeat the request. On a 503, wait and repeat
 it. The daemon may be running a backup or shutting down. Use the same key when

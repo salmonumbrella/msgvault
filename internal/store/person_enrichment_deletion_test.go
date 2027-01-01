@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -83,13 +84,30 @@ func TestDeletePersonWithEnrichmentSuppressionsRollsBackOnSuppressionFailure(t *
 }
 
 func TestDeletePersonContextCopiesPreviouslyRecordedEnrichmentDigests(t *testing.T) {
-	f := newEnrichmentDeletionFixture(t)
-	require.NoError(t, f.store.DeletePersonContext(t.Context(), f.person.ID, f.person.Revision))
-
-	for _, digest := range append([]ledger.SuppressionInput{f.disclosed}, f.returned...) {
-		found, err := f.repo.HasPersonEnrichmentSuppressionContext(t.Context(), deletionSuppressionLookup(digest))
-		require.NoError(t, err)
-		assert.True(t, found, "%s", digest.IdentifierClass)
+	for _, takenBack := range []bool{false, true} {
+		t.Run(fmt.Sprintf("takenBack=%t", takenBack), func(t *testing.T) {
+			ctx := t.Context()
+			f := newEnrichmentDeletionFixture(t)
+			if takenBack {
+				require.NoError(t, f.repo.MarkTerminal(ctx, f.secondAttempt.Token, personenrichment.SafeFailure{
+					Class: personenrichment.FailureTerminal, Message: "synthetic failure",
+				}))
+				_, err := f.store.TakeBackPersonResearchAttemptContext(ctx, f.person.ID, f.secondAttempt.ID)
+				require.NoError(t, err)
+				_, err = f.store.TakeBackPersonResearchAttemptContext(ctx, f.person.ID, f.firstAttemptID)
+				require.NoError(t, err)
+			}
+			require.NoError(t, f.store.DeletePersonContext(ctx, f.person.ID, f.person.Revision))
+			found, err := f.repo.HasPersonEnrichmentSuppressionContext(ctx, deletionSuppressionLookup(f.disclosed))
+			require.NoError(t, err)
+			assert.True(t, found, "the second attempt disclosed this identifier")
+			require.NotEmpty(t, f.returned)
+			for _, digest := range f.returned {
+				found, err := f.repo.HasPersonEnrichmentSuppressionContext(ctx, deletionSuppressionLookup(digest))
+				require.NoError(t, err)
+				assert.True(t, found, "%s", digest.IdentifierClass)
+			}
+		})
 	}
 }
 
@@ -124,13 +142,15 @@ func TestPersonEnrichmentReimportRemainsSuppressedAfterDeletion(t *testing.T) {
 }
 
 type enrichmentDeletionFixture struct {
-	repo      *enrichment.Store
-	store     *Store
-	person    *Person
-	profile   personenrichment.ProviderProfile
-	hasher    *personenrichment.SuppressionHasher
-	disclosed ledger.SuppressionInput
-	returned  []ledger.SuppressionInput
+	firstAttemptID int64
+	secondAttempt  *personenrichment.DurableAttempt
+	repo           *enrichment.Store
+	store          *Store
+	person         *Person
+	profile        personenrichment.ProviderProfile
+	hasher         *personenrichment.SuppressionHasher
+	disclosed      ledger.SuppressionInput
+	returned       []ledger.SuppressionInput
 }
 
 func newEnrichmentDeletionFixture(t *testing.T) enrichmentDeletionFixture {
@@ -165,7 +185,7 @@ func newEnrichmentDeletionFixture(t *testing.T) enrichmentDeletionFixture {
 	})
 	require.NoError(t, err)
 	require.NotNil(t, lease)
-	_, created, err = f.repo.BeginAttempt(t.Context(), lease.Token, personenrichment.AttemptStart{
+	second, created, err := f.repo.BeginAttempt(t.Context(), lease.Token, personenrichment.AttemptStart{
 		RunID: run.ID, PersonID: person.ID, ProfileFingerprint: f.profile.Fingerprint,
 		PayloadHash: strings.Repeat("7", 64), RequestHash: strings.Repeat("8", 64),
 		PersonRevision: person.Revision, Trigger: lease.Trigger,
@@ -184,6 +204,7 @@ func newEnrichmentDeletionFixture(t *testing.T) enrichmentDeletionFixture {
 	require.NoError(t, err)
 	return enrichmentDeletionFixture{
 		store: f.store, repo: f.repo, person: person, profile: f.profile, hasher: hasher,
+		firstAttemptID: f.attempt.ID, secondAttempt: second,
 		disclosed: disclosed, returned: returned,
 	}
 }

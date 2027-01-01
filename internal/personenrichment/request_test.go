@@ -381,6 +381,8 @@ func TestPayloadHashAndRequestHashAreCanonicalAndTriggerScoped(t *testing.T) {
 		Email: "alice@example.com", PublicProfileURLs: []string{"https://example.com/b", "https://example.com/a"},
 	}, []personfacts.TargetDescriptor{targetA, targetB})
 	requirements.NoError(err)
+	// Refusals without provider IDs must still match payloads hashed by earlier releases.
+	checks.Equal("c3e14c9d1e7a5a254f467868c4701030ef17bbc5ee7d000534fdc52005b9e59b", payload)
 	checks.Equal(payload, reorderedPayload)
 
 	first, err := personenrichment.RequestHash(41, payload, personenrichment.Trigger{

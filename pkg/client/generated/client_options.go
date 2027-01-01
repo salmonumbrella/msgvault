@@ -11605,6 +11605,50 @@ func (o *GetPersonResearchRequestOptions) GetHeader() (map[string]string, error)
 	return nil, nil
 }
 
+// TakeBackPersonResearchRequestOptions is the options needed to make a request to TakeBackPersonResearch.
+type TakeBackPersonResearchRequestOptions struct {
+	PathParams *TakeBackPersonResearchPath
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *TakeBackPersonResearchRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *TakeBackPersonResearchRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *TakeBackPersonResearchRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *TakeBackPersonResearchRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *TakeBackPersonResearchRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // SavePersonResearchLinkRequestOptions is the options needed to make a request to SavePersonResearchLink.
 type SavePersonResearchLinkRequestOptions struct {
 	PathParams *SavePersonResearchLinkPath

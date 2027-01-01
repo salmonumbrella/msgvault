@@ -460,7 +460,7 @@ func (s *Store) enrichmentUsage(ctx context.Context, state *PersonEnrichmentProv
 	case personenrichment.FailurePaymentRequired:
 		state.Paused = true
 		state.Notice = "The provider account is out of credit."
-	case personenrichment.FailurePolicy, personenrichment.FailureProfileUnavailable, personenrichment.FailureSuppressed,
+	case personenrichment.FailurePolicy, personenrichment.FailureProfileUnavailable, personenrichment.FailureSuppressed, personenrichment.FailureOwnerRejected,
 		personenrichment.FailureRateLimited, personenrichment.FailureTransient, personenrichment.FailureInvalidOutput,
 		personenrichment.FailureIdentityRejected, personenrichment.FailureTerminal, personenrichment.FailureUncertainStart:
 		// These failures don't pause the provider.

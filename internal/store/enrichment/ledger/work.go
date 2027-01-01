@@ -14,6 +14,7 @@ import (
 )
 
 var (
+	ErrResearchInProgress        = errors.New("this provider already has an unfinished lookup for this person")
 	ErrStaleLease                = errors.New("person enrichment lease is stale")
 	ErrProviderCostBoundExceeded = errors.New("person enrichment provider cost exceeded guaranteed maximum")
 )

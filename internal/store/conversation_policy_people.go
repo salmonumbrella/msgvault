@@ -205,7 +205,7 @@ func (s *Store) refreshConversationPolicyPersonContext(ctx context.Context, pers
 				}
 			}
 			cursor := fmt.Sprintf("%d@%d@%x", room, revision, sha256.Sum256([]byte(fmt.Sprint(evidence))))
-			return s.resolvePolicyFactTargetsTx(ctx, tx, person, evidence, "conversation-policy", cursor)
+			return s.resolvePolicyFactTargetsTx(ctx, tx, person, evidence, "conversation-policy", cursor, nil)
 		})
 	})
 	return err
@@ -247,7 +247,7 @@ func (s *Store) refreshPersonFactsForEvidenceContext(ctx context.Context, person
 					}
 				}
 			}
-			return s.resolvePolicyFactTargetsTx(ctx, tx, person, evidence, "source-removal", cursor+"@"+strconv.FormatInt(latest, 10))
+			return s.resolvePolicyFactTargetsTx(ctx, tx, person, evidence, "source-removal", cursor+"@"+strconv.FormatInt(latest, 10), nil)
 		})
 	})
 	return err
@@ -283,7 +283,7 @@ func (s *Store) personFactEvidenceCitingRoomsTx(ctx context.Context, tx *loggedT
 // that cites the evidence, recording the run as its own generation. Each
 // target keeps the policy of its latest resolution, so a tier change cannot
 // widen what an earlier run was allowed to project.
-func (s *Store) resolvePolicyFactTargetsTx(ctx context.Context, tx *loggedTx, person int64, evidence []int64, lane, cursor string) error {
+func (s *Store) resolvePolicyFactTargetsTx(ctx context.Context, tx *loggedTx, person int64, evidence []int64, lane, cursor string, w *researchWithdrawal) error {
 	targets := make(map[string]personFactTouchedTarget)
 	for _, id := range evidence {
 		if err := s.addPersonFactEvidenceTargetsTx(ctx, tx, person, id, targets); err != nil {
@@ -311,7 +311,7 @@ func (s *Store) resolvePolicyFactTargetsTx(ctx context.Context, tx *loggedTx, pe
 		return err
 	}
 	resolvedAt := time.Now().UTC()
-	prepared, err := personfacts.PreparePersonFactGeneration(ctx, personfacts.GenerationInput{
+	input := personfacts.GenerationInput{
 		PersonID:           person,
 		SourceCursors:      []personfacts.SourceCursor{{Lane: lane, Start: cursor, End: cursor}},
 		ProgramID:          "msgvault-conversation-policy",
@@ -321,13 +321,20 @@ func (s *Store) resolvePolicyFactTargetsTx(ctx context.Context, tx *loggedTx, pe
 		Provider:           "msgvault",
 		ProviderVersion:    "conversation-policy-v1",
 		ResolvedAt:         resolvedAt,
-	}, nil)
+	}
+	if w != nil {
+		input.EvidenceStatusChanges = w.changes
+	}
+	prepared, err := personfacts.PreparePersonFactGeneration(ctx, input, nil)
 	if err != nil {
 		return fmt.Errorf("prepare policy fact resolution: %w", err)
 	}
 	generation, replay, err := s.insertPersonFactGenerationTx(ctx, tx, prepared)
 	if err != nil || replay {
 		// A replay means this policy revision already resolved the person.
+		return err
+	}
+	if err := s.insertPersonFactEvidenceStatusEventsTx(ctx, tx, generation, prepared.EvidenceStatusChanges()); err != nil {
 		return err
 	}
 	var organizationLocks *personFactOrganizationLockSet
@@ -364,7 +371,7 @@ func (s *Store) resolvePolicyFactTargetsTx(ctx context.Context, tx *loggedTx, pe
 			return err
 		}
 		targetChanged, err := s.resolvePersonFactTargetWithOrganizationLocksTx(
-			ctx, tx, generation, descriptor, eligibility, policy, nil, organizationLocks, resolvedAt, systemRetirements)
+			ctx, tx, generation, descriptor, eligibility, policy, nil, organizationLocks, resolvedAt, systemRetirements, w)
 		if err != nil {
 			return err
 		}

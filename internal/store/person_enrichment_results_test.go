@@ -59,6 +59,11 @@ func newEnrichmentResultFixtureOn(t *testing.T, st *Store, personID int64) *enri
 
 func enrichmentResultWithTarget(t *testing.T, st *Store, personID int64, slug, value string) *enrichmentResultFixture {
 	t.Helper()
+	return enrichmentResultWithTargets(t, st, personID, AttributeSlugPrimaryChannel, `"chat"`, slug, value)
+}
+
+func enrichmentResultWithTargets(t *testing.T, st *Store, personID int64, first, firstValue, slug, value string) *enrichmentResultFixture {
+	t.Helper()
 	_, err := st.AddPersonContactPointContext(t.Context(), personID, PersonContactPointInput{
 		AddressKind: ContactAddressURL, OriginalValue: "https://profiles.example.test/result-person",
 		Envelope: ValueEnvelopeInput{Source: ProvenanceUser},
@@ -67,7 +72,7 @@ func enrichmentResultWithTarget(t *testing.T, st *Store, personID int64, slug, v
 	person, err := st.GetPersonContext(t.Context(), personID)
 	require.NoError(t, err)
 	selected := []personfacts.TargetDescriptor{
-		projectionTargetBySlug(t, st, AttributeSlugPrimaryChannel),
+		projectionTargetBySlug(t, st, first),
 		projectionTargetBySlug(t, st, slug),
 	}
 	profile, err := (personenrichment.ProviderConfig{
@@ -139,7 +144,7 @@ func enrichmentResultWithTarget(t *testing.T, st *Store, personID int64, slug, v
 		},
 		Cost: personenrichment.Cost{Currency: "USD", AmountMicros: 600},
 		Claims: []personfacts.ProposedClaim{
-			enrichmentPublicClaim(selected[0], `"chat"`, 930),
+			enrichmentPublicClaim(selected[0], firstValue, 930),
 			enrichmentPublicClaim(selected[1], value, 870),
 		},
 	}
@@ -1381,6 +1386,11 @@ func TestPersonEnrichmentWaitingCountsDeferredRefresh(t *testing.T) {
 
 func (f *enrichmentResultFixture) beginRefresh(t *testing.T) time.Time {
 	t.Helper()
+	return f.beginLookup(t, "1", "3")
+}
+
+func (f *enrichmentResultFixture) beginLookup(t *testing.T, payload, request string) time.Time {
+	t.Helper()
 	requirements := require.New(t)
 	now := f.now.Add(f.profile.RefreshInterval)
 	SetPersonEnrichmentClockForTest(f.store, func() time.Time { return now })
@@ -1398,7 +1408,7 @@ func (f *enrichmentResultFixture) beginRefresh(t *testing.T) time.Time {
 	requirements.NoError(err)
 	f.attempt, _, err = f.repo.BeginAttempt(t.Context(), lease.Token, personenrichment.AttemptStart{
 		RunID: run.ID, PersonID: person.ID, ProfileFingerprint: f.profile.Fingerprint,
-		PayloadHash: strings.Repeat("1", 64), RequestHash: strings.Repeat("3", 64),
+		PayloadHash: strings.Repeat(payload, 64), RequestHash: strings.Repeat(request, 64),
 		PersonRevision: person.Revision, Trigger: lease.Trigger,
 	})
 	requirements.NoError(err)

@@ -14201,6 +14201,9 @@ components:
           type: string
         state:
           type: string
+        taken_back_at:
+          format: date-time
+          type: string
         trigger_generation:
           type: string
         trigger_kind:
@@ -16279,6 +16282,25 @@ components:
       required:
         - canonical_url
         - outcome
+      type: object
+    PersonResearchTakeBack:
+      additionalProperties: true
+      properties:
+        attempt_id:
+          format: int64
+          type: integer
+        kept:
+          items:
+            type: string
+          type: array
+        removed:
+          items:
+            type: string
+          type: array
+      required:
+        - attempt_id
+        - removed
+        - kept
       type: object
     PersonSearchRequest:
       additionalProperties: false
@@ -35693,6 +35715,85 @@ paths:
       security:
         - apiKey: []
       summary: List a person's web lookups, findings and sources
+      tags:
+        - API
+  /api/v1/people/{id}/research/attempts/{attempt_id}/take-back:
+    post:
+      operationId: takeBackPersonResearch
+      parameters:
+        - description: Durable person ID
+          in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - description: Research attempt ID
+          in: path
+          name: attempt_id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonResearchTakeBack"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Take back a lookup that found someone else
       tags:
         - API
   /api/v1/people/{id}/research/citations/{citation_id}/link:

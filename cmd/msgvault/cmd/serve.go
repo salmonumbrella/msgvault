@@ -3196,6 +3196,10 @@ func (a *storeAPIAdapter) StartPersonResearchContext(ctx context.Context, person
 	return run.ID, nil
 }
 
+func (a *storeAPIAdapter) TakeBackPersonResearchAttemptContext(ctx context.Context, personID, attemptID int64) (*store.PersonResearchTakeBack, error) {
+	return a.store.TakeBackPersonResearchAttemptContext(ctx, personID, attemptID)
+}
+
 func (a *storeAPIAdapter) SavePersonResearchLinkContext(ctx context.Context, personID, citationID int64) (*store.PersonContactPoint, error) {
 	return a.store.SavePersonResearchLinkContext(ctx, personID, citationID)
 }
