@@ -80,10 +80,6 @@ func (b Scheduled) fillStatus(out *BackupStatus, jobError string) error {
 	var latest *backup.Manifest
 	if len(snapshots) > 0 {
 		latest = snapshots[0]
-		if problem := status.FailedChecks[latest.SnapshotID]; problem != "" {
-			out.State, out.Error = "failed", problem
-			return nil
-		}
 	}
 	created, err := snapshotTime(latest)
 	if err != nil {
@@ -94,6 +90,10 @@ func (b Scheduled) fillStatus(out *BackupStatus, jobError string) error {
 			out.State, out.Error, out.AttemptedAt = "failed", last.Error, last.At
 			return nil
 		}
+	}
+	if latest != nil && out.Snapshots[0].Check == "failed" {
+		out.State, out.Error = "failed", status.FailedChecks[latest.SnapshotID]
+		return nil
 	}
 	if last.PruneFailed {
 		out.Error, out.PruneFailed = last.Error, true

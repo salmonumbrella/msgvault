@@ -67,7 +67,7 @@ func TestBackupMediaScheduler(t *testing.T) {
 		require.NoError(t, os.Rename(job.Repo, job.Repo+".offline"))
 		var offline backupapi.BackupStatusResponse
 		require.NoError(t, json.Unmarshal([]byte(request(http.MethodGet, "/backups", 200)), &offline))
-		assert.Equal(t, "unknown", offline.State)
+		assert.Equal(t, "running", offline.State)
 		assert.Contains(t, offline.Error, "opening backup repository")
 		<-jobs.Media.Stop().Done()
 		assert.Contains(t, request(http.MethodPost, "/backups/run", 503), "backup_unavailable")

@@ -31,7 +31,7 @@ func TestScheduledRapidBackups(t *testing.T) {
 	assert.Equal(t, "on_time", job.Status("disk full").State)
 }
 
-func damagedNewest(t *testing.T) (Scheduled, string, string) {
+func damagedNewest(t *testing.T) (Scheduled, string) {
 	t.Helper()
 	job, repo, create := scheduledRepo(t)
 	require.NoError(t, job.Run(t.Context()))
@@ -45,11 +45,11 @@ func damagedNewest(t *testing.T) (Scheduled, string, string) {
 	assert.Equal(t, "failed", out.State)
 	assert.Equal(t, "failed", out.Snapshots[0].Check)
 	assert.Equal(t, "checked", out.Snapshots[1].Check)
-	return job, damaged, out.Error
+	return job, damaged
 }
 
 func TestScheduledDamagedNewest(t *testing.T) {
-	job, damaged, _ := damagedNewest(t)
+	job, damaged := damagedNewest(t)
 	require.NoError(t, os.Rename(damaged+".saved", damaged))
 	require.NoError(t, job.Run(t.Context()))
 	out := job.Status("")
@@ -58,15 +58,15 @@ func TestScheduledDamagedNewest(t *testing.T) {
 }
 
 func TestScheduledFailedCheckSurvivesAttempts(t *testing.T) {
-	job, damaged, problem := damagedNewest(t)
+	job, damaged := damagedNewest(t)
 	create := job.Create
 	job.Requested.Store(true)
 	job.Create = func(context.Context, string) (string, error) { return "", errors.New("disk full") }
 	require.ErrorContains(t, job.Run(t.Context()), "disk full")
 	out := job.Status("disk full")
 	assert.Equal(t, "failed", out.State)
-	assert.Zero(t, out.AttemptedAt)
-	assert.Equal(t, problem, out.Error)
+	assert.Equal(t, savedStatus(t, job).LastAttempt.At, out.AttemptedAt)
+	assert.Equal(t, "disk full", out.Error)
 	assert.Equal(t, "failed", out.Snapshots[0].Check)
 	require.NoError(t, os.Rename(damaged+".saved", damaged))
 	job.Requested.Store(true)
@@ -207,14 +207,14 @@ func TestScheduledStatus(t *testing.T) {
 				assert.Equal(t, jobError, out.Error)
 			}
 			assert.Equal(t, tc.state, out.State)
-			assert.Equal(t, tc.name == "interrupted", !out.AttemptedAt.IsZero())
+			assert.Equal(t, tc.name == "interrupted" || tc.name == "failed check", !out.AttemptedAt.IsZero())
 			assert.Equal(t, tc.name == "prune", out.PruneFailed)
 			assert.Equal(t, tc.state == "failed" || out.PruneFailed || tc.name == "unreadable", out.Error != "")
 			require.Len(t, out.Snapshots, 2)
 			assert.Equal(t, id, out.Snapshots[0].SnapshotID)
 			assert.Equal(t, tc.check, out.Snapshots[0].Check)
 			if tc.name == "failed check" {
-				assert.Equal(t, "pack missing", out.Error)
+				assert.Equal(t, status.LastAttempt.Error, out.Error)
 			}
 			if tc.name == "another repo" {
 				assert.Equal(t, "not_checked", out.Snapshots[1].Check)

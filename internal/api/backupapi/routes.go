@@ -47,21 +47,25 @@ func (resolve Routes) Register(api huma.API) {
 	})
 }
 
-func (h Handler) status(w http.ResponseWriter) {
-	var out BackupStatusResponse
-	var current scheduler.JobStatus
+func (h Handler) currentJob() scheduler.JobStatus {
 	if h.Scheduler != nil {
 		for _, job := range h.Scheduler.JobStatus() {
 			if job.Name == backupcmd.JobName {
-				current = job
-				break
+				return job
 			}
 		}
 	}
-	out.NextRun = current.NextRun
-	out.BackupStatus = h.Job.Status(current.LastError)
-	if out.State != "none" && out.State != "unknown" && (current.Running || current.Queued || current.Pending) {
-		out.State, out.Error, out.PruneFailed, out.AttemptedAt = "running", "", false, time.Time{}
+	return scheduler.JobStatus{}
+}
+
+func (h Handler) status(w http.ResponseWriter) {
+	current := h.currentJob()
+	out := BackupStatusResponse{BackupStatus: h.Job.Status(current.LastError), NextRun: current.NextRun}
+	if out.State != "none" && (current.Running || current.Queued || current.Pending) {
+		if out.State != "unknown" {
+			out.Error = ""
+		}
+		out.State, out.PruneFailed, out.AttemptedAt = "running", false, time.Time{}
 	}
 	apiwire.WriteJSON(w, http.StatusOK, out)
 }
