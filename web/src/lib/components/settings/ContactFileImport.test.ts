@@ -16,6 +16,8 @@ const book = (name: string, publish_policy: string) => ({
 // jsdom's File is not a body Node's Request can read; Node's own is.
 const vcf = () => new NodeFile(['BEGIN:VCARD\nFN:Mira Example\nEND:VCARD\n'], 'Contacts.vcf') as unknown as File;
 
+const unconfirmed = "msgvault couldn't confirm that the import finished. Anyone already saved stays saved. Import again to finish or see the result.";
+
 type Handler = (url: URL, request: Request) => Response | undefined | Promise<Response | undefined>;
 
 /** Answers the three routes the section calls; `handle` overrides any of them. */
@@ -112,34 +114,36 @@ describe('ContactFileImport', () => {
     expect(screen.getByRole('button', { name: 'Import' })).toBeDefined();
   });
 
-  it('says how to finish a failed save and lists it as not finished', async () => {
-    let failed = false;
+  it('resends a failed save with the same preview token and lists it as not finished', async () => {
+    let saves = 0;
     const daemon = fakeDaemon((url, request) => {
       if (request.method === 'GET' && url.pathname.endsWith('/people/imports'))
-        return Response.json({ imports: failed ? [report({ id: 1, status: 'interrupted' })] : [] });
+        return Response.json({ imports: saves > 0 ? [report({ id: 1, status: 'interrupted' })] : [] });
       if (request.method === 'POST' && !url.searchParams.has('dry_run')) {
-        // First the connection drops, then the daemon answers with a failure.
-        if (failed) return Response.json({ error: 'internal_error', message: 'Synthetic detail' }, { status: 500 });
-        failed = true;
-        throw new TypeError('Failed to fetch');
+        // The connection drops, the daemon answers with a failure, then with the report.
+        saves += 1;
+        if (saves === 1) throw new TypeError('Failed to fetch');
+        if (saves === 2) return Response.json({ error: 'internal_error', message: 'Synthetic detail' }, { status: 500 });
       }
     });
     const onDirectoryChange = vi.fn();
     const view = render(ContactFileImport, { client: daemon.client, onDirectoryChange });
     await choose(vcf(), view.container);
     await fireEvent.click(await screen.findByRole('button', { name: 'Import' }));
-    await screen.findByText("The import didn't finish. Anyone already saved stays saved. Import the same file again to finish.");
+    await screen.findByText(unconfirmed);
     expect(await screen.findByText('Not finished')).toBeDefined();
     expect(onDirectoryChange).toHaveBeenCalledOnce();
-    await fireEvent.click(screen.getByRole('button', { name: 'Preview again' }));
-    await screen.findByText('Nothing is saved yet.');
-    await fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Import again' }));
     await screen.findByText('Synthetic detail');
+    await fireEvent.click(screen.getByRole('button', { name: 'Import again' }));
+    await screen.findByText('Imported Contacts.vcf');
+    expect(daemon.uploads().map((r) => new URL(r.url).searchParams.get('preview_token')))
+      .toEqual([null, 'token-1', 'token-1', 'token-1']);
   });
 
   it.each([
     [413, 'This file has more than 5,000 contacts. Split it and import each part.'],
-    [422, 'No contact in this file has a name, so there is nothing to import.'],
+    [422, 'No contact that can be imported was found. Groups, unreadable cards and entries without a name are skipped, so check the file.'],
     [400, "msgvault can't read this as an Apple export. Check that you picked the right tab."],
     [503, "Couldn't preview this file."],
   ])('explains a %s preview answer', async (status, message) => {
@@ -176,7 +180,7 @@ describe('ContactFileImport', () => {
   it.each([
     ['the result', 201, report({ id: 1, status: 'complete' }), 'Imported Contacts.vcf', 2, 1],
     ['the failure', 500, { error: 'internal_error', message: 'Synthetic detail' },
-      "The import didn't finish. Anyone already saved stays saved. Import the same file again to finish.", 2, 1],
+      unconfirmed, 2, 1],
     ['a renewed preview', 409, { error: 'contact_import_preview_required' },
       'The earlier preview expired. Check this one, then import.', 3, 0],
   ])('shows %s on a page opened while a save was running', async (_case, status, body, text, uploads, refreshes) => {

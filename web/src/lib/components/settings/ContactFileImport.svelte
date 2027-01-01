@@ -1,8 +1,11 @@
 <script module lang="ts">
   import { importPeopleFile, listCardDAVBooks, listPersonImports } from '../../api/generated/api/api';
+  import type { PersonImport } from '../../api/generated/models';
   import type { ImportSourceOption } from '../../people/contact-import';
 
-  type Saved = { saved: Awaited<ReturnType<typeof importPeopleFile>> | undefined; file: File; from: ImportSourceOption };
+  // What a save sends; a failed one sends it again with the same preview token.
+  type Sent = { file: File; from: ImportSourceOption; report: PersonImport };
+  type Saved = Sent & { saved: Awaited<ReturnType<typeof importPeopleFile>> | undefined };
 
   // The save in flight, if any. It outlives the page that started it, so a page
   // mounted before it ends can show how it ended.
@@ -26,7 +29,6 @@
   } from '@kenn-io/kit-ui';
   import { getContext, onDestroy, onMount, tick } from 'svelte';
   import type { APIClient } from '../../api/client';
-  import type { PersonImport } from '../../api/generated/models';
   import {
     IMPORT_SOURCES,
     MAX_IMPORT_BYTES,
@@ -113,7 +115,7 @@
       } else if (response.status === 413) {
         fail('This file has more than 5,000 contacts. Split it and import each part.');
       } else if (response.status === 422) {
-        fail('No contact in this file has a name, so there is nothing to import.');
+        fail('No contact that can be imported was found. Groups, unreadable cards and entries without a name are skipped, so check the file.');
       } else if (response.status === 400) {
         const article = from.id === 'apple' ? 'an' : 'a';
         fail(`msgvault can't read this as ${article} ${from.label} export. Check that you picked the right tab.`, error?.message);
@@ -125,12 +127,12 @@
     }
   }
 
-  async function save({ file, from, report }: Preview): Promise<void> {
+  async function save({ file, from, report }: Sent): Promise<void> {
     const changed = onDirectoryChange;
     stage = { step: 'importing' };
     const request = importPeopleFile(file, { format: from.format, file_name: file.name, preview_token: report.preview_token }, client)
       .catch(() => undefined)
-      .then((saved) => ({ saved, file, from }))
+      .then((saved) => ({ saved, file, from, report }))
       .finally(() => (saving = undefined));
     saving = request;
     const ended = await request;
@@ -141,10 +143,10 @@
   /** Shows how a save ended, on the page that started it or one opened while it ran. */
   async function settle(ended: Saved): Promise<void> {
     if (leaving.signal.aborted) return;
-    const { saved, file, from } = ended;
+    const { saved, file, from, report } = ended;
     if (previewExpired(ended)) return preview(file, from, true);
     if (saved?.data) stage = { step: 'done', file, report: saved.data };
-    else fail("The import didn't finish. Anyone already saved stays saved. Import the same file again to finish.", saved?.error?.message, () => void preview(file, from));
+    else fail("msgvault couldn't confirm that the import finished. Anyone already saved stays saved. Import again to finish or see the result.", saved?.error?.message, () => void save({ file, from, report }));
     void loadRecent();
     await tick();
     resultHeading?.focus();
@@ -248,7 +250,7 @@
         {/if}
       </div>
     {:else if stage.step === 'error'}
-      <InlineNotice message={stage.message} details={stage.details} actionLabel={stage.retry ? 'Preview again' : undefined} onaction={stage.retry} />
+      <InlineNotice message={stage.message} details={stage.details} actionLabel={stage.retry ? 'Import again' : undefined} onaction={stage.retry} />
     {/if}
   </fieldset>
 </SettingsSection>
