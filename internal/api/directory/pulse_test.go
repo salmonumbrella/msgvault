@@ -59,11 +59,28 @@ func TestPulseActivityTimezone(t *testing.T) {
 	srv := newPulseServer(t, st, "America/Sao_Paulo", time.Date(2018, 11, 5, 1, 0, 0, 0, time.UTC))
 	got := readPulse(t, srv, "")
 	assert.False(t, got.Stale)
+	assert.Equal(t, []store.PulseActivityDay{}, got.Activity)
+	assert.Zero(t, got.Streak)
 	assert.Equal(t, "2018-11-04", got.Today)
 	assert.Equal(t, "America/Sao_Paulo", got.Timezone)
 	assert.Equal(t, []store.UpcomingPersonDate{{
 		PersonID: id, DisplayName: new("Alice Example"), DateKind: store.PersonDateCustom, Label: new("First meeting"), On: got.Today, Years: new(8),
 	}}, got.Dates)
+}
+
+func TestPulseEveningActivity(t *testing.T) {
+	const zone = "America/Los_Angeles"
+	f, project := pulseFixture(t, zone)
+	contact := f.EnsureParticipant("contact@example.test", "Contact", "example.test")
+	listedPerson(t, f.Store, contact)
+	// 21:00 on September 16 in Los Angeles.
+	at := time.Date(2026, 9, 17, 4, 0, 0, 0, time.UTC)
+	pulseMessage(t, f, contact, at)
+	project()
+	got := readPulse(t, newPulseServer(t, f.Store, zone, at.Add(time.Hour)), "")
+	assert.Equal(t, "2026-09-16", got.Today)
+	assert.Equal(t, []store.PulseActivityDay{{Date: got.Today, Email: 1}}, got.Activity)
+	assert.Equal(t, 1, got.Streak)
 }
 
 func newPulseServer(t *testing.T, st *store.Store, zone string, now time.Time) *api.Server {
@@ -81,7 +98,7 @@ func newPulseServer(t *testing.T, st *store.Store, zone string, now time.Time) *
 
 func TestPulseOverduePeople(t *testing.T) {
 	ctx := t.Context()
-	f, project := pulseFixture(t)
+	f, project := pulseFixture(t, "UTC")
 	st := f.Store
 	now := time.Now().UTC()
 	srv := newPulseServer(t, st, "UTC", now)
@@ -205,11 +222,11 @@ func readDirectoryPage(t *testing.T, srv *api.Server, path string) directory.Dir
 	return got
 }
 
-func pulseFixture(t *testing.T) (*storetest.Fixture, func()) {
+func pulseFixture(t *testing.T, zone string) (*storetest.Fixture, func()) {
 	t.Helper()
 	f := storetest.New(t)
 	require.NoError(t, f.Store.AddAccountIdentity(f.Source.ID, "owner@example.com", "manual"))
-	projector, err := activity.NewProjector(activityrepo.New(f.Store), activity.Options{Timezone: "UTC"})
+	projector, err := activity.NewProjector(activityrepo.New(f.Store), activity.Options{Timezone: zone})
 	require.NoError(t, err)
 	return f, func() {
 		t.Helper()
@@ -239,7 +256,7 @@ func pulseMessage(t *testing.T, f *storetest.Fixture, contact int64, at time.Tim
 }
 
 func TestPulseOverdueAfterSave(t *testing.T) {
-	f, project := pulseFixture(t)
+	f, project := pulseFixture(t, "UTC")
 	now := time.Now().UTC()
 	srv := newPulseServer(t, f.Store, "UTC", now)
 	contact := f.EnsureParticipant("contact@example.com", "Contact", "example.com")
@@ -290,7 +307,7 @@ func TestPulseOverdueAfterSave(t *testing.T) {
 }
 
 func TestPulsePartialRebuildAfterSave(t *testing.T) {
-	f, project := pulseFixture(t)
+	f, project := pulseFixture(t, "UTC")
 	now := time.Now().UTC()
 	srv := newPulseServer(t, f.Store, "UTC", now)
 	existing := f.EnsureParticipant("existing@example.com", "Existing", "example.com")

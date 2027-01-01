@@ -126,3 +126,10 @@ export function timeZoneName(timezone: string, at = ''): string {
     return timezone;
   }
 }
+
+const shortDay = formatter({ weekday: 'short', month: 'short', day: 'numeric' }, 'UTC');
+
+export function shortDayHeading(dateOnly: string): string {
+  const date = civil(dateOnly);
+  return date ? shortDay.format(date) : dateOnly;
+}

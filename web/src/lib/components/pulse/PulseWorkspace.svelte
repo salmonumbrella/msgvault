@@ -3,7 +3,7 @@
   import { onMount } from 'svelte';
   import type { APIClient } from '../../api/client';
   import { getPulse } from '../../api/generated/api/api';
-  import type { PulseResponse } from '../../api/generated/models';
+  import type { PulseResponse, RelationshipsHTTPRequestCadence } from '../../api/generated/models';
   import { dateName } from '../../directory/dates';
   import { isRetryableStatus, mergeRows } from '../../directory/controller.svelte';
   import { dateWhen, dayLine, noDueDate, pastDue } from '../../pulse/words';
@@ -20,7 +20,7 @@
     client: APIClient;
     onOpenPerson: (id: number) => void;
     onOpenSources: () => void;
-    onOpenPeople: () => void;
+    onOpenPeople: (cadence?: RelationshipsHTTPRequestCadence) => void;
     onOpenTimeline: () => void;
   }
 
@@ -125,7 +125,7 @@
         {#if welcome}
           <EmptyState title="Welcome to Pulse" description="Pulse shows upcoming birthdays and who you should catch up with. To get started:">
             <Button label="Add a source" onclick={onOpenSources} />
-            <Button label="Save the people you talk to" onclick={onOpenPeople} />
+            <Button label="Save the people you talk to" onclick={() => onOpenPeople()} />
             <a class="guide" href="https://msgvault.io/docs/usage/people/#keep-in-touch-with-contact-lists" target="_blank" rel="noreferrer">Put people on a contact list</a>
           </EmptyState>
         {:else}

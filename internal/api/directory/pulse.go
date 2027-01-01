@@ -10,11 +10,14 @@ import (
 )
 
 type PulseStore interface {
+	PulseActivityContext(ctx context.Context, now time.Time) ([]store.PulseActivityDay, int, error)
 	DirectoryPeoplePageContext(ctx context.Context, query store.DirectoryPeopleQuery) (*store.DirectoryPeoplePage, error)
 	UpcomingPersonDatesContext(ctx context.Context, now time.Time) ([]store.UpcomingPersonDate, error)
 }
 
 type PulseResponse struct {
+	Activity         []store.PulseActivityDay       `json:"activity"`
+	Streak           int                            `json:"streak"`
 	Stale            bool                           `json:"stale" doc:"A stored contact date used for the overdue count or list may be out of date."`
 	Today            string                         `json:"today"`
 	Timezone         string                         `json:"timezone"`
@@ -48,7 +51,13 @@ func (s *Handler) handlePulse(w http.ResponseWriter, r *http.Request) {
 		s.WriteDirectoryPeopleError(w, err)
 		return
 	}
+	activity, streak, err := pulse.PulseActivityContext(r.Context(), now)
+	if err != nil {
+		s.WriteDirectoryPeopleError(w, err)
+		return
+	}
 	apiwire.WriteJSON(w, http.StatusOK, PulseResponse{
+		Activity: activity, Streak: streak,
 		Today: now.Format(time.DateOnly), Timezone: now.Location().String(), Dates: upcoming,
 		People: page.People, PeopleNextCursor: page.NextCursor,
 		CadenceCoverage: *page.CadenceCoverage, Stale: page.CadenceCoverage.Stale,

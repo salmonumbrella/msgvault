@@ -354,7 +354,7 @@ func TestRelationshipsJoinsDirectoryCadenceAndFiltersBeforePaging(t *testing.T) 
 		})
 		require.NoError(err)
 	}
-	for _, filter := range []string{"unknown", "no_list"} {
+	for _, filter := range []string{"ok", "unknown", "no_list"} {
 		response := postExploreJSON(t, srv, "/api/v1/relationships", fmt.Sprintf(`{"show_all":true,"cadence":%q}`, filter))
 		require.Equal(http.StatusOK, response.Code, response.Body.String())
 		var page RelationshipsHTTPResponse
@@ -421,6 +421,14 @@ func TestPeopleRowsMarkAProfileSharedAfterUnlink(t *testing.T) {
 			require.Len(filteredPage.Rows, 1)
 			assert.Equal(tc.shared, filteredPage.Rows[0].SharedProfile)
 		})
+	}
+}
+
+func TestRelationshipCadenceOK(t *testing.T) {
+	now := time.Now()
+	for _, status := range []string{store.CadenceOK, store.CadenceOverdue, store.CadenceUnknown} {
+		row := query.RelationshipRow{Cadence: &query.RelationshipCadence{Status: status}}
+		assert.Equal(t, status == store.CadenceOK, relationshipRowMatchesCadence(row, "ok", nil, now), status)
 	}
 }
 

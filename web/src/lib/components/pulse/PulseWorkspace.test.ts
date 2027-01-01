@@ -10,6 +10,7 @@ const person = (id: number, display_name?: string) => overduePerson(id, display_
 const birthday = { person_id: 1, display_name: 'Ada', date_kind: 'birthday', on: '2027-01-08', days_until: 7 };
 const coverage = { total: 3, no_list: 1, scheduled: 2, overdue: 1, unknown: 0 };
 const pulse: PulseResponse = {
+  activity: [], streak: 0,
   today: '2027-01-01', timezone: 'UTC', stale: false, cadence_coverage: coverage,
   dates: [birthday, { ...birthday, person_id: 2, display_name: 'Bo', on: '2027-01-09', days_until: 8 }],
   people: [person(3)],
@@ -105,7 +106,7 @@ describe('Pulse workspace', () => {
     await fireEvent.click(button('Add a source'));
     expect(onOpenSources).toHaveBeenCalledOnce();
     await fireEvent.click(button('Save the people you talk to'));
-    expect(onOpenPeople).toHaveBeenCalledOnce();
+    expect(onOpenPeople).toHaveBeenCalledWith();
     expect(screen.getByRole('link', { name: 'Put people on a contact list' }).getAttribute('href')).toContain('/usage/people/');
   });
 

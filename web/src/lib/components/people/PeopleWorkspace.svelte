@@ -40,6 +40,7 @@
     if (validDue(value)) onDraftNavigation({ relationshipDueWithinDays: value });
   }
   const cadenceOptions = [
+    { value: Cadence.ok, label: 'Within cadence' },
     { value: Cadence.overdue, label: 'Overdue' }, { value: Cadence.due, label: 'Due' },
     { value: Cadence.no_list, label: 'No list' }, { value: Cadence.unknown, label: 'Due date unknown' },
   ] as const;

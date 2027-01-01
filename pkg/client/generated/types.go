@@ -16400,7 +16400,20 @@ type ProviderUsage struct {
 	UsageAvailable bool    `json:"usage_available"`
 }
 
+type PulseActivityDay struct {
+	Chat    int64  `json:"chat"`
+	Date    string `json:"date" validate:"required"`
+	Email   int64  `json:"email"`
+	Meeting int64  `json:"meeting"`
+	Other   int64  `json:"other"`
+}
+
+func (p PulseActivityDay) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
 type PulseResponse struct {
+	Activity         []PulseActivityDay       `json:"activity" validate:"required"`
 	CadenceCoverage  DirectoryCadenceCoverage `json:"cadence_coverage"`
 	Dates            []UpcomingPersonDate     `json:"dates" validate:"required"`
 	People           []DirectoryPersonSummary `json:"people" validate:"required"`
@@ -16408,12 +16421,23 @@ type PulseResponse struct {
 
 	// Stale A stored contact date used for the overdue count or list may be out of date.
 	Stale    bool   `json:"stale"`
+	Streak   int64  `json:"streak"`
 	Timezone string `json:"timezone" validate:"required"`
 	Today    string `json:"today" validate:"required"`
 }
 
 func (p PulseResponse) Validate() error {
 	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.Activity, "required"); err != nil {
+		errors = errors.Append("Activity", err)
+	}
+	for i, item := range p.Activity {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Activity[%d]", i), err)
+			}
+		}
+	}
 	if v, ok := any(p.CadenceCoverage).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("CadenceCoverage", err)
