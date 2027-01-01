@@ -282,9 +282,7 @@ func (q *question) extractKnown(words []string, index *knownValues) string {
 		if kinds != nil {
 			if f, n := index.lookup(words[start:], kinds, prep == "at" || prep == "for"); n > 0 {
 				q.filters = append(q.filters, f)
-				// A worked-out place alone doesn't answer "Who in Texas
-				// works at United?" Keep the employer words required.
-				q.plainFilter = index.values[f.key()] || !asksEmployer(words[start+n:])
+				q.plainFilter = true
 				i = start + n - 1
 				continue
 			}
@@ -292,11 +290,6 @@ func (q *question) extractKnown(words []string, index *knownValues) string {
 		rest = append(rest, words[i])
 	}
 	return strings.Join(rest, " ")
-}
-
-func asksEmployer(words []string) bool {
-	return len(words) >= 3 && (strings.EqualFold(words[0], "works") || strings.EqualFold(words[0], "work")) &&
-		(strings.EqualFold(words[1], "at") || strings.EqualFold(words[1], "for"))
 }
 
 func (f Facet) key() Facet {

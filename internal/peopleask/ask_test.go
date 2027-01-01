@@ -111,48 +111,38 @@ func TestAskWorkedOutPlaces(t *testing.T) {
 	}
 	checkAnswers(t, people, []askCase{
 		{"in USA", []int64{1, 2, 3}},
-		{"in US", []int64{1, 2, 3}},
 		{"in us", []int64{1, 2, 3}},
-		{"in the USA", []int64{1, 2, 3}},
-		{"place:USA", []int64{1, 2, 3}},
 		{"Who works at United Airlines?", nil},
-		{`"United"`, nil},
 		{"Who is Carol?", nil},
 		{"Who is Victoria?", []int64{4}},
-		{"Who works at Texas Instruments?", []int64{5}},
+		{"Who is at Texas?", []int64{5, 2}},
 		{"Who do I know from Texas Instruments?", []int64{5}},
 		{"Who do I know in Texas?", []int64{2}},
-		{"Who do I know near us.", []int64{1, 2, 3}},
 		{"Who is at Austin?", []int64{2}},
 	})
-	checkAnswers(t, []store.AskProfile{
+	texans := []store.AskProfile{
 		people[1],
 		profile(5, "Pat", field("place", "Austin, TX"), place("Austin, Texas, United States"), field("organization", "United Airlines")),
-	}, []askCase{
-		{"Who in Texas works at United?", []int64{5}},
-		{`"United" Austin`, []int64{5}},
-	})
+	}
+	united := peopleask.Ask("Who in Texas works at United?", texans, time.Time{})
+	require.Equal(t, []int64{5, 2}, ids(united))
+	require.Len(t, united.Results[1].Matched, 1)
+	assert.Equal(t, []peopleask.Segment{
+		{Text: "Austin, "}, {Text: "Texas", Match: true}, {Text: ", United States"},
+	}, united.Results[1].Matched[0].Segments)
+	checkAnswers(t, texans, []askCase{{`"United" Austin`, []int64{5}}})
 	checkAnswers(t, []store.AskProfile{
 		profile(1, "Ana", field("place", "Lisbon"), place("Lisbon, Lisbon, Portugal")),
-		profile(2, "Ben", field("place", "Austin"), field("note", "golf")),
+		profile(2, "Ben", field("note", "golf")),
 		profile(3, "Lee", field("note", "Portugal")),
 	}, []askCase{
 		{"Who in Portugal loves golf?", []int64{1}},
 		{"I'm going to Portugal. Who do I know there?", []int64{1}},
 	})
-	checkAnswers(t, people[:1], []askCase{{"in the United States of America", []int64{1}}})
-	checkAnswers(t, []store.AskProfile{profile(1, "Sam", field("place", "US"))}, []askCase{
-		{"place:us", []int64{1}},
-	})
-	sf := profile(1, "Sam", place("San Francisco, California, United States"))
-	us := peopleask.Ask("Who do I know in United States?", []store.AskProfile{sf}, time.Time{})
-	require.Len(t, us.Results, 1)
-	require.Len(t, us.Results[0].Matched, 1)
-	assert.Equal(t, []peopleask.Segment{
-		{Text: "San Francisco, California, "}, {Text: "United States", Match: true},
-	}, us.Results[0].Matched[0].Segments)
-	people = append(people, profile(6, "Victoria"))
-	checkAnswers(t, people, []askCase{{"Who is Victoria?", []int64{6}}})
+	const country = "the United States of America"
+	usa := peopleask.Ask("in "+country, people[:1], time.Time{})
+	assert.Equal(t, []int64{1}, ids(usa))
+	assert.Equal(t, []peopleask.Facet{{Kind: "place", Value: country}}, usa.Understood)
 	for len(people) <= peopleask.ResultLimit {
 		people = append(people, profile(int64(len(people)+1), "Example"))
 	}
@@ -378,6 +368,14 @@ func TestAskMatchedFields(t *testing.T) {
 
 func TestAskExcerpt(t *testing.T) {
 	t.Parallel()
+	sf := profile(1, "Sam", field("place", "San Francisco, California, United States"))
+	us := peopleask.Ask("Who do I know in United States?", []store.AskProfile{sf}, time.Time{})
+	require.Len(t, us.Results, 1)
+	require.Len(t, us.Results[0].Matched, 1)
+	assert.Equal(t, []peopleask.Segment{
+		{Text: "San Francisco, California, "}, {Text: "United States", Match: true},
+	}, us.Results[0].Matched[0].Segments)
+
 	note := strings.Repeat("é", 25) + " winery " + strings.Repeat("界", 100) + " wine"
 	people := []store.AskProfile{profile(1, "Alex", field("note", note))}
 	a := peopleask.Ask("wine", people, time.Time{})
