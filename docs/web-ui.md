@@ -954,7 +954,9 @@ months. People with no recorded contact don't match `contacted:`.
 
 A second filter of the same kind replaces the first. To remove a pill, select
 its **×**, or press `Backspace` when the box is empty. Closing the palette
-removes them all. **Create person** isn't offered while a pill is set.
+removes them all. While you type a filter or a pill is set, the palette lists
+only people and filter values, without commands, **Search archive**, or
+**Create person**.
 
 Choose **Show all in People** below the results to open the full list with the
 same text and filters. It isn't offered with a `touch:` pill, or when you

@@ -5,7 +5,7 @@
   import Users from '@lucide/svelte/icons/users';
   import { untrack, type ComponentProps } from 'svelte';
   import type { APIClient } from '../../api/client';
-  import { createStandalonePerson, listPersonGroups } from '../../api/generated/api/api';
+  import { createStandalonePerson } from '../../api/generated/api/api';
   import { errorMessage } from '../../api/session.svelte';
   import {
     directoryFilters,
@@ -41,7 +41,7 @@
     description: hint,
     icon: ListFilter,
     section: 'Filter people',
-    keywords: 'filter',
+    keywords: 'filter people',
     keepOpen: true,
   }));
   const NO_VALUE: Partial<Record<FacetField, string>> = {
@@ -70,11 +70,12 @@
 
   let query = $state('');
   let facets = $state.raw<Facet[]>([]);
-  let groups = $state.raw<ReadonlyArray<{ id: number; name: string }>>([]);
   const text = $derived(query.trim());
   const typing = $derived(open ? typedFacet(query) : null);
-  // The directory drops punctuation, so text without a letter or digit would match unrelated people.
-  const searchable = $derived(open && !typing && (text ? /[\p{L}\p{N}]/u.test(text) : facets.length > 0));
+  // Filtering lists only people and values: Enter before an answer must not run a command.
+  const filtering = $derived(!!typing || facets.length > 0);
+  // The directory drops punctuation, so without pills, text with no letter or digit would match unrelated people.
+  const searchable = $derived(open && !typing && (facets.length > 0 || /[\p{L}\p{N}]/u.test(text)));
   const peopleKey = $derived(searchable ? JSON.stringify([text, facets]) : '');
   const valuesKey = $derived(typing ? JSON.stringify([typing.field, typing.partial]) : '');
   /** The last search's outcome. `people` is missing when it failed. */
@@ -96,24 +97,11 @@
       query = '';
       return;
     }
-    const taken = takeFacets(query, groups);
+    // A typed group needs its ID, which its own value list brings.
+    const taken = takeFacets(query, listed?.field === 'group' && listed.key === valuesKey ? listed.values : []);
     if (!taken.facets.length) return;
     untrack(() => addFacets(taken.facets));
     query = taken.rest;
-  });
-
-  // A typed group needs its ID. Until the groups arrive it stays in the box, and then becomes a pill.
-  const namesGroup = $derived(open && query.includes('group:'));
-  $effect(() => {
-    if (!namesGroup) return;
-    const controller = new AbortController();
-    // A failed request leaves the group in the box, where its value list says what failed.
-    void listPersonGroups({ ...client, signal: controller.signal })
-      .then(({ data }) => {
-        if (data) groups = data.groups;
-      })
-      .catch(() => {});
-    return () => controller.abort();
   });
 
   /** Asks the archive after a pause in typing. `done` gets nothing when the request fails. */
@@ -177,7 +165,7 @@
     }));
   }
 
-  const paletteCommands = $derived([...commands, ...FILTER_ROWS]);
+  const paletteCommands = $derived(filtering ? [] : [...commands, ...FILTER_ROWS]);
 
   const results = $derived.by((): PaletteCommand[] => {
     if (typing) return valueRows(typing.field);
@@ -200,7 +188,7 @@
     const people = (searchable ? answer?.people : undefined) ?? [];
     const rows = people.map((person) => ({ ...personRow(person, 'People'), disabled: !current }));
     if (!rows.length) {
-      return current && facets.length ? [...exact, notice('No person matches the filters', 'People')] : exact;
+      return current && facets.length ? [notice('No person matches the filters', 'People')] : exact;
     }
     const showAll = !searchesAddress(text) && peopleListState(facets, text, today());
     return [
@@ -212,8 +200,7 @@
 
   function rowsAfterMatches(typed: string): PaletteLeaf[] {
     const rows = fallbacks?.(typed) ?? [];
-    // A person outside the filters may already have the name.
-    if (facets.length || !current?.people || !canCreatePerson(typed, current.people)) return rows;
+    if (!current?.people || !canCreatePerson(typed, current.people)) return rows;
     return [...rows, { id: CREATE_ID, label: `Create person "${typed}"`, icon: UserPlus, section: 'Create' }];
   }
 
@@ -261,6 +248,9 @@
   loading={typing ? listed?.key !== valuesKey : searchable && !current}
   tokens={facets.map(({ field, label }) => ({ id: field, label }))}
   ontokenremove={(id) => (facets = facets.filter((facet) => facet.field !== id))}
-  fallbacks={rowsAfterMatches}
+  recentIds={filtering ? [] : palette.recentIds}
+  fallbacks={filtering ? undefined : rowsAfterMatches}
+  placeholder={facets.length ? 'Name…' : palette.placeholder}
+  emptyLabel={filtering ? 'No matches' : palette.emptyLabel}
   onrun={run}
 />

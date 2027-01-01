@@ -212,15 +212,15 @@ it('lists the values of a filter being typed, and a picked one becomes a pill', 
   const { searches, filtered, shown } = renderPalette(() => people(person(7, 'Ada Rivers')), undefined, undefined, lists);
   await type('ada tag:inv');
   await screen.findByRole('option', { name: /investor/ });
-  expect(options()).toEqual([expect.stringMatching(/investor.*2 people/), 'Search archive for "ada tag:inv"']);
-  expect(headings()).toEqual(['Tag', 'Search']);
+  expect(options()).toEqual([expect.stringMatching(/investor.*2 people/)]);
+  expect(headings()).toEqual(['Tag']);
   expect(searches).toEqual([]);
   await enter();
   expect(pills()).toEqual(['tag:investor']);
   expect(box()).toBe('ada ');
   await screen.findByRole('option', { name: /Ada Rivers/ });
   expect(filtered).toEqual([{ q: 'ada', category: 'investor', limit: '20' }]);
-  expect(options()).toEqual([expect.stringContaining('Ada Rivers'), 'Show all in People', 'Search archive for "ada"']);
+  expect(options()).toEqual([expect.stringContaining('Ada Rivers'), 'Show all in People']);
   await fireEvent.click(showAll()!);
   expect(shown).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ relationshipFacet: 'people', identityQuery: 'ada', directoryCategory: 'investor' }),
@@ -229,7 +229,7 @@ it('lists the values of a filter being typed, and a picked one becomes a pill', 
 
 it('makes pills of typed filters, one of a kind, which Backspace and × take off', async () => {
   localStorage.setItem(RECENT_KEY, JSON.stringify([{ id: 1, label: 'Recent 1' }]));
-  const { filtered, opened } = renderPalette(() => people(person(7, 'Ada Rivers')), undefined, undefined, lists);
+  const { filtered, opened, ran } = renderPalette(() => people(person(7, 'Ada Rivers')), undefined, undefined, lists);
   await type('tag:old ');
   await type('company:"Example Labs" ');
   await type('tag:investor ');
@@ -239,12 +239,20 @@ it('makes pills of typed filters, one of a kind, which Backspace and × take off
   expect(filtered.at(-1)).toEqual({ organization: 'Example Labs', category: 'investor', limit: '20' });
   // The filtered people take the place of the recent ones, and Enter opens the first.
   expect(screen.queryByRole('option', { name: /Recent 1/ })).toBeNull();
+  expect(screen.getByRole('combobox').getAttribute('placeholder')).toBe('Name…');
+  // The directory drops punctuation, so this still lists the filtered people.
+  await type('???');
+  await waitFor(() => expect(filtered.at(-1)).toMatchObject({ q: '???', category: 'investor' }));
+  await type('');
   await key('Backspace');
   expect(pills()).toEqual(['company:Example Labs']);
   await fireEvent.click(screen.getByRole('button', { name: 'Remove company:Example Labs' }));
   expect(pills()).toEqual([]);
   await screen.findByRole('option', { name: /Recent 1/ });
   await type('tag:investor ');
+  // No command takes Enter before the people arrive.
+  await enter();
+  expect(ran).toEqual([]);
   await waitFor(() => expect(screen.getByRole('option', { name: /Ada Rivers/ }).getAttribute('aria-selected')).toBe('true'));
   await enter();
   expect(opened).toHaveBeenCalledExactlyOnceWith(7);
@@ -259,18 +267,18 @@ it('drops the pills when it closes', async () => {
   expect(pills()).toEqual([]);
 });
 
-it('keeps a typed group in the box until the groups have loaded', async () => {
+it('keeps a typed group in the box until its value list arrives, and the pills in typed order', async () => {
   let finish!: (response: Response) => void;
   const loaded = new Promise<Response>((resolve) => (finish = resolve));
-  const { searches } = renderPalette(() => people(), undefined, undefined, {
-    '/api/v1/person-groups': () => loaded.then((response) => response.clone()),
-  });
-  await type('group:Board ');
-  expect(box()).toBe('group:Board ');
+  const groupList = vi.fn(() => loaded);
+  const { searches } = renderPalette(() => people(), undefined, undefined, { '/api/v1/person-groups': groupList });
+  await type('group:Board tag:investor ');
+  expect(box()).toBe('group:Board tag:investor ');
   finish(Response.json({ groups: [{ id: 4, name: 'Board' }] }));
-  await waitFor(() => expect(pills()).toEqual(['group:Board']));
+  await waitFor(() => expect(pills()).toEqual(['group:Board', 'tag:investor']));
   expect(box()).toBe('');
-  expect(searches).not.toContain('group:Board');
+  expect(groupList).toHaveBeenCalledOnce();
+  expect(searches).not.toContain('group:Board tag:investor');
 });
 
 it.each([
@@ -286,7 +294,7 @@ it.each([
   await type(typed);
   await waitFor(() => expect(options()[0]).toMatch(says));
   expect(screen.getAllByRole('option')[0]!.getAttribute('aria-disabled')).toBe('true');
-  expect(options()).toEqual([expect.stringMatching(says), `Search archive for "${typed.trim()}"`]);
+  expect(options()).toEqual([expect.stringMatching(says)]);
   expect(searches).toEqual([]);
 });
 
@@ -304,16 +312,17 @@ it('lists 20 values at most, and keeps earlier ones disabled until the new ones 
   expect(screen.getByRole('option', { name: 'Example 0' }).getAttribute('aria-disabled')).toBe('true');
   await enter();
   expect(pills()).toEqual([]);
-  expect(ran).toEqual(['search:archive']);
+  expect(ran).toEqual([]);
 });
 
 it('says nobody matches the filters, and offers no Create or Show all', async () => {
-  renderPalette(() => people(), undefined, undefined, lists);
-  await type('tag:investor Noor Example');
+  const { ran } = renderPalette(() => people(), undefined, undefined, lists);
+  await type('tag:investor People');
   const nobody = await screen.findByRole('option', { name: 'No person matches the filters' });
   expect(nobody.getAttribute('aria-disabled')).toBe('true');
-  expect(screen.queryByRole('option', { name: /Create person/ })).toBeNull();
-  expect(showAll()).toBeNull();
+  expect(options()).toEqual(['No person matches the filters']);
+  await enter();
+  expect(ran).toEqual([]);
 });
 
 it.each(['touch:overdue ', 'ada@example.com', '+1 (202) 555-0123'])(
@@ -329,7 +338,7 @@ it.each(['touch:overdue ', 'ada@example.com', '+1 (202) 555-0123'])(
 
 it("offers a row for each filter, which types its name without running an app command", async () => {
   const { ran } = renderPalette(() => people(), undefined, undefined, lists);
-  await type('filter');
+  await type('filter people');
   expect(options().slice(0, 5)).toEqual(filterRows.map((label) => expect.stringContaining(label)));
   expect(headings()[0]).toBe('Filter people');
   await fireEvent.click(screen.getByRole('option', { name: /^Tag/ }));

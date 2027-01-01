@@ -1,3 +1,4 @@
+import { foldText } from '@kenn-io/kit-ui';
 import type { APIClient } from '../api/client';
 import { listOrganizations, listPersonCategories, listPersonGroups } from '../api/generated/api/api';
 import type { ListDirectoryPeopleParams } from '../api/generated/models';
@@ -15,7 +16,7 @@ export const FACET_FIELDS: ReadonlyArray<{ field: FacetField; label: string; hin
   { field: 'tag', label: 'Tag', hint: 'People with a specific tag' },
   { field: 'group', label: 'Group', hint: 'Members of a group' },
   { field: 'touch', label: 'Keep in touch', hint: 'People by contact list or due status' },
-  { field: 'contacted', label: 'Last contact', hint: 'People last contacted recently (<30d) or longer ago (>6m)' },
+  { field: 'contacted', label: 'Last contact', hint: 'Lately (<30d) or long ago (>6m)' },
 ];
 
 const touch = [
@@ -39,19 +40,26 @@ function pill(field: FacetField, name: string, value = name): Facet {
 }
 
 // Consume open quotes through the end so a word inside a value can't become a second filter.
-const token = /(?<!\S)([a-z]+):(?:"([^"]*)(?:"|$)|([^"\s]*))(\s+|$)/g;
+// Phones type curly quotes and capitals by themselves.
+const token = /(?<!\S)([a-z]+):(?:["“”]([^"“”]*)(?:["“”]|$)|([^"“”\s]*))(\s+|$)/gi;
+const fieldNamed = (name: string) => FACET_FIELDS.find(item => item.field === name.toLowerCase())?.field;
 
-export function takeFacets(text: string, groups: ReadonlyArray<{ id: number; name: string }>) {
+export function takeFacets(text: string, groups: readonly FacetValue[] = []) {
   const facets: Facet[] = [];
+  let held = false;
   const rest = text.replace(token, (whole, name, quoted, bare, space) => {
-    const field = FACET_FIELDS.find(item => item.field === name)?.field;
-    const value = (quoted ?? bare).trim();
-    if (!space || !field || !value) return whole;
+    const field = fieldNamed(name);
+    let value = (quoted ?? bare).trim();
+    // Filters after a group that has no answer yet wait for it, so pills keep the typed order.
+    if (held || !space || !field || !value) return whole;
     if (field === 'group') {
-      const group = groups.find(item => item.name.toLowerCase() === value.toLowerCase());
+      const folded = groups.filter(item => foldText(item.label) === foldText(value));
+      const group = folded.length === 1 ? folded[0] : folded.find(item => item.label.toLowerCase() === value.toLowerCase());
+      held = !group;
       if (!group) return whole;
-      facets.push(pill(field, group.name, String(group.id)));
+      facets.push(group.facet);
     } else {
+      if (field === 'touch' || field === 'contacted') value = value.toLowerCase();
       if (field === 'touch' && !touch.some(item => item.value === value)) return whole;
       if (field === 'contacted' && !range.test(value)) return whole;
       facets.push(pill(field, value));
@@ -64,7 +72,7 @@ export function takeFacets(text: string, groups: ReadonlyArray<{ id: number; nam
 // After takeFacets, a finished token left in the text needs a correction.
 export function typedFacet(text: string) {
   for (const match of text.matchAll(token)) {
-    const field = FACET_FIELDS.find(item => item.field === match[1])?.field;
+    const field = fieldNamed(match[1]!);
     if (field) return {
       field, partial: match[2] ?? match[3]!,
       rest: text.slice(0, match.index) + text.slice(match.index + match[0].length),
@@ -75,7 +83,7 @@ export function typedFacet(text: string) {
 
 export async function facetValues(client: APIClient, field: FacetField, partial: string, signal: AbortSignal): Promise<FacetValue[]> {
   const options = { ...client, signal };
-  const matches = (text: string) => text.toLowerCase().includes(partial.toLowerCase());
+  const matches = (text: string) => foldText(text).includes(foldText(partial.trim()));
   if (field === 'company') {
     const { data } = await listOrganizations({ q: partial, limit: 20 }, options);
     if (!data) throw new Error("Couldn't load organizations");
