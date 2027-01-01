@@ -97,6 +97,11 @@ func (r *serveRuntime) startServices(ctx context.Context) error {
 	r.workers.Go("sync alerts", func() { state.syncAttempts.Monitor.Run(ctx, syncattempt.RefreshInterval) })
 	startSyncScheduler(jobs.primary, logger)
 	jobs.media.Start()
+	if jobs.media.IsJobScheduled(backupJobName) {
+		if _, err := jobs.media.StartJob(backupJobName, false); err != nil {
+			logger.Error("Start backup catch-up", "error", err)
+		}
+	}
 	r.email = r.startEmailPush()
 	r.server.StartAccountAttributionRecovery()
 	r.beeper = startBeeperEvents(ctx, cfg, jobs.primary, jobs.beeperRegistered, beeperWakeupWindow, logger)

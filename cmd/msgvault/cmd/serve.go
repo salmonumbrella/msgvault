@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"go.kenn.io/msgvault/internal/api/idletrack"
+	"go.kenn.io/msgvault/internal/backupcmd"
 	"go.kenn.io/msgvault/internal/chatsync"
 	"go.kenn.io/msgvault/internal/cliarchive"
 	"go.kenn.io/msgvault/internal/dedupcmd"
@@ -707,10 +708,51 @@ func registerServeAccounts(in serveInputs) {
 	}
 }
 
+const backupJobName = "backup"
+
+func registerServeBackup(in serveInputs) error {
+	cfg := in.State.cfg.Backup
+	if cfg.Schedule == "" {
+		return nil
+	}
+	job := backupcmd.Scheduled{
+		Repo: cfg.Repo, Keep: cfg.Keep, Schedule: cfg.Schedule, Version: Version,
+		StatusPath: filepath.Join(in.State.cfg.Data.DataDir, "backup-status.json"),
+		Now:        time.Now, Logger: in.State.logger,
+		Begin: func(ctx context.Context) (func(), bool) {
+			select {
+			case <-ctx.Done():
+				return nil, false
+			case <-in.Archive.upgradeReady:
+				return in.Idle.BeginMaintenanceWorkContext(ctx)
+			}
+		},
+		Create: func(ctx context.Context) (string, error) {
+			defer in.Archive.store.ReloadSQLitePlannerStatistics(ctx)
+			var stdout bytes.Buffer
+			stderr := &childStderr{w: io.Discard}
+			args := []string{"--repo", cfg.Repo, "--tag", backupcmd.ScheduledTag, "--json"}
+			err := runBackupScanner(ctx, args, "", func(stream, data string) error {
+				var out io.Writer = &stdout
+				if stream == cliStreamStderr {
+					out = stderr
+				}
+				_, err := io.WriteString(out, data)
+				return err
+			})
+			return backupcmd.ScannerResult(stdout.Bytes(), stderr.tail, err)
+		},
+	}
+	return in.Schedule.media.AddJob(scheduler.Job{Name: backupJobName, Schedule: cfg.Schedule, Run: invocationBoundJobRun(in.State, job.Run)})
+}
+
 func registerServeMaintenance(ctx context.Context, in serveInputs) error {
 	state, attachmentMaint, operationGate := in.State, in.Attachments, in.Gate
 	cfg, logger, s := state.cfg, state.logger, in.Archive.store
 	sched, mediaSched, blobStore := in.Schedule.primary, in.Schedule.media, attachmentMaint.Blob
+	if err := registerServeBackup(in); err != nil {
+		return fmt.Errorf("schedule backup: %w", err)
+	}
 	if err := attachmentjobs.RegisterDaily(sched, attachmentMaint); err != nil {
 		return fmt.Errorf("schedule attachment maintenance: %w", err)
 	}

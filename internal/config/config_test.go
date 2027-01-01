@@ -2542,6 +2542,7 @@ func TestLoadWithBackupConfig(t *testing.T) {
 		wantRepo        string
 		wantZstdLevel   int
 		wantKeep        int
+		wantSchedule    string
 	}{
 		{
 			name:          "valid empty",
@@ -2557,10 +2558,25 @@ func TestLoadWithBackupConfig(t *testing.T) {
 			configContent: `
 [backup]
 repo = "{{REPO}}"
+schedule = "0 3 * * *"
 zstd_level = 9
 `,
 			wantRepo:      "{{REPO}}",
 			wantZstdLevel: 9,
+			wantSchedule:  "0 3 * * *",
+		},
+		{
+			name: "missing schedule repository",
+			configContent: `[backup]
+schedule = "0 3 * * *"`,
+			wantErrContains: "[backup] schedule needs [backup] repo",
+		},
+		{
+			name: "invalid schedule",
+			configContent: `[backup]
+repo = "{{REPO}}"
+schedule = "every night"`,
+			wantErrContains: "invalid [backup] schedule",
 		},
 		{
 			name:          "minimum keep",
@@ -2614,6 +2630,7 @@ zstd_level = 20
 			assert.Equal(strings.ReplaceAll(tt.wantRepo, "{{REPO}}", absRepo), cfg.Backup.Repo)
 			assert.Equal(tt.wantZstdLevel, cfg.Backup.ZstdLevel)
 			assert.Equal(tt.wantKeep, cfg.Backup.Keep)
+			assert.Equal(tt.wantSchedule, cfg.Backup.Schedule)
 		})
 	}
 }

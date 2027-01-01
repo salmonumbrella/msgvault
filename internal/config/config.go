@@ -580,6 +580,7 @@ func (s FastmailSource) Selector() (identityops.SourceSelector, error) {
 // 10). Repo lets `--repo` be omitted on every invocation; ZstdLevel tunes
 // the pack compression level (0 keeps kit/pack's own default).
 type BackupConfig struct {
+	Schedule  string `toml:"schedule"`   // Cron schedule for daemon backups, empty disables scheduling.
 	Keep      int    `toml:"keep"`       // Default for backup prune (0 keeps all)
 	Repo      string `toml:"repo"`       // Default snapshot repository directory
 	ZstdLevel int    `toml:"zstd_level"` // 0 (default) or 1-19
@@ -651,8 +652,16 @@ func (d *DiscordConfig) ApplyDefaults() {
 	}
 }
 
-// Validate checks the backup retention and compression defaults.
+// Validate checks the backup schedule, retention and compression defaults.
 func (b *BackupConfig) Validate() error {
+	if b.Schedule != "" {
+		if strings.TrimSpace(b.Repo) == "" {
+			return errors.New("[backup] schedule needs [backup] repo")
+		}
+		if err := cronexpr.Validate(b.Schedule); err != nil {
+			return fmt.Errorf("invalid [backup] schedule: %w", err)
+		}
+	}
 	const maxBackupKeep = 1000
 	if b.Keep < 0 || b.Keep > maxBackupKeep {
 		return fmt.Errorf("invalid [backup] keep %d (want 0 to keep all, or 1-%d)", b.Keep, maxBackupKeep)

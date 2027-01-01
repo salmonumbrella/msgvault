@@ -2,6 +2,8 @@ package backupcmd
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -19,6 +21,18 @@ import (
 
 func retentionRepo(t *testing.T) (*backup.Repo, []string) {
 	t.Helper()
+	repo, create := newRetentionRepo(t)
+	var ids []string
+	for range 3 {
+		id, err := create(t.Context(), "")
+		require.NoError(t, err)
+		ids = append(ids, id)
+	}
+	return repo, ids
+}
+
+func newRetentionRepo(t *testing.T) (*backup.Repo, func(context.Context, string) (string, error)) {
+	t.Helper()
 	ctx := t.Context()
 	dir := t.TempDir()
 	opts := backup.CreateOptions{DBPath: filepath.Join(dir, "msgvault.db"), ContentDir: filepath.Join(dir, "attachments"), DataDir: dir}
@@ -31,15 +45,20 @@ func retentionRepo(t *testing.T) (*backup.Repo, []string) {
 	repo, err := backup.Init(filepath.Join(t.TempDir(), "repo"))
 	require.NoError(t, err)
 	app := backupapp.New("test")
-	var ids []string
-	for i := range 3 {
-		_, err = st.UpsertMessage(&store.Message{ConversationID: thread, SourceID: source.ID, SourceMessageID: strconv.Itoa(i), MessageType: "email"})
-		require.NoError(t, err)
+	i := 0
+	return repo, func(ctx context.Context, tag string) (string, error) {
+		_, err := st.UpsertMessage(&store.Message{ConversationID: thread, SourceID: source.ID, SourceMessageID: strconv.Itoa(i), MessageType: "email"})
+		if err != nil {
+			return "", err
+		}
+		i++
+		opts.Tag = tag
 		m, err := backup.Create(ctx, repo, app, opts)
-		require.NoError(t, err)
-		ids = append(ids, m.SnapshotID)
+		if err != nil {
+			return "", fmt.Errorf("create test snapshot: %w", err)
+		}
+		return m.SnapshotID, nil
 	}
-	return repo, ids
 }
 
 func TestRunPruneDryRun(t *testing.T) {
@@ -99,7 +118,7 @@ func TestPruneWithReader(t *testing.T) {
 	assert.ElementsMatch(t, ids[:2], result.Forgotten)
 }
 
-func damageRetentionPack(t *testing.T, repo *backup.Repo, index int) {
+func damageRetentionPack(t *testing.T, repo *backup.Repo, index int) string {
 	t.Helper()
 	snapshots, err := repo.ListSnapshots()
 	require.NoError(t, err)
@@ -107,6 +126,7 @@ func damageRetentionPack(t *testing.T, repo *backup.Repo, index int) {
 	id := snapshots[index].NewPacks[0]
 	path := repo.Path("packs", id[:2], id+backupapp.New("test").PackFileExtension())
 	require.NoError(t, os.Rename(path, path+".saved"))
+	return path
 }
 
 func TestApplyBackupRetentionDamagedPack(t *testing.T) {

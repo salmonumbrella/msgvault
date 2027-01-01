@@ -226,6 +226,7 @@ func TestGetSettingsUsesAllowlistETagAndSecretStates(t *testing.T) {
 			setting.Key == "server.api_key" ||
 			setting.Key == "server.allow_insecure" ||
 			setting.Key == "server.trusted_proxies" ||
+			setting.Key == "backup.repo" ||
 			setting.Key == "vector.backend" ||
 			setting.Key == "vector.db_path" ||
 			setting.Key == "vector.skip_extension_create" ||
@@ -272,7 +273,7 @@ func TestGetSettingsIsSelfDescribingAndIncludesSafeCatalog(t *testing.T) {
 		"analytics.builder_threads", "analytics.builder_temp_limit",
 		"server.daemon_idle_timeout", "server.daemon_auto_start", "server.daemon_auto_restart",
 		"activity.timezone", "activity.max_direct_counterparts", "activity.batch_size", "activity.schedule",
-		"backup.zstd_level",
+		"backup.repo", "backup.schedule", "backup.keep", "backup.zstd_level",
 		"beeper.accounts", "beeper.exclude_accounts", "beeper.rate_limit_qps",
 		"beeper.media", "beeper.media_scope", "beeper.media_max_participants", "beeper.max_media_mb",
 		"slack.enabled", "slack.schedule", "slack.channels", "slack.exclude_channels",

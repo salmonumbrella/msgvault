@@ -2273,3 +2273,17 @@ func TestDeletionMarkQueuesCacheRefresh(t *testing.T) {
 		}
 	}
 }
+
+func TestRegisterServeBackup(t *testing.T) {
+	jobs := &serveSchedule{primary: scheduler.New(nil), media: scheduler.New(nil)}
+	t.Cleanup(func() { <-jobs.media.Stop().Done(); <-jobs.primary.Stop().Done() })
+	cfg := &config.Config{Backup: config.BackupConfig{Repo: t.TempDir()}}
+	in := serveInputs{State: &invocation{cfg: cfg}, Schedule: jobs}
+	require.NoError(t, registerServeBackup(in))
+	assert.False(t, jobs.media.IsJobScheduled("backup"))
+	assert.False(t, jobs.primary.IsJobScheduled("backup"))
+	cfg.Backup.Schedule = "0 3 * * *"
+	require.NoError(t, registerServeBackup(in))
+	assert.True(t, jobs.media.IsJobScheduled("backup"))
+	assert.False(t, jobs.primary.IsJobScheduled("backup"))
+}

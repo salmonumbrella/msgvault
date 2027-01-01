@@ -1,0 +1,199 @@
+package backupcmd
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"strings"
+	"time"
+
+	"go.kenn.io/kit/backup"
+	"go.kenn.io/msgvault/internal/backupapp"
+	"go.kenn.io/msgvault/internal/clioutput"
+	"go.kenn.io/msgvault/internal/cronexpr"
+	"go.kenn.io/msgvault/internal/fileutil"
+)
+
+const ScheduledTag = "scheduled"
+
+type createResult struct {
+	SnapshotID string `json:"snapshot_id"`
+}
+
+func WriteCreateSummary(out io.Writer, m *backup.Manifest, asJSON bool) error {
+	if asJSON {
+		return clioutput.WriteCompactJSON(out, createResult{m.SnapshotID})
+	}
+	parent := m.ParentID
+	if parent == "" {
+		parent = "initial"
+	}
+	_, err := fmt.Fprintf(out, "Created snapshot %s (parent: %s)\nPacks added: %d\nBytes added: %s\nDuration: %.1fs\n",
+		m.SnapshotID, parent, len(m.NewPacks), clioutput.FormatSize(m.BytesAdded), m.DurationSeconds)
+	if err != nil {
+		return fmt.Errorf("write snapshot summary: %w", err)
+	}
+	return nil
+}
+
+// ScannerResult prefers the last CLI diagnostic over a generic exit error.
+// The stderr tail can also contain logs and a partial first line.
+func ScannerResult(stdout, stderr []byte, runErr error) (string, error) {
+	if runErr != nil {
+		for line := range bytes.Lines(stderr) {
+			var record struct {
+				Error struct {
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if json.Unmarshal(line, &record) == nil && record.Error.Message != "" {
+				runErr = errors.New(record.Error.Message)
+			}
+		}
+		return "", runErr
+	}
+	var result createResult
+	if err := json.Unmarshal(stdout, &result); err != nil {
+		return "", fmt.Errorf("reading backup result: %w", err)
+	}
+	return result.SnapshotID, nil
+}
+
+// Scheduled runs on both startup and cron ticks. The scheduler serializes runs.
+type Scheduled struct {
+	Repo, Schedule, StatusPath, Version string
+	Keep                                int
+	Begin                               func(context.Context) (func(), bool)
+	Create                              func(context.Context) (string, error)
+	Now                                 func() time.Time
+	Logger                              *slog.Logger
+}
+
+type attempt struct {
+	At         time.Time `json:"at"`
+	SnapshotID string    `json:"snapshot_id"`
+	Error      string    `json:"error"`
+}
+
+type verified struct {
+	SnapshotID string    `json:"snapshot_id"`
+	CheckedAt  time.Time `json:"checked_at"`
+}
+
+type backupStatus struct {
+	LastAttempt  attempt  `json:"last_attempt"`
+	LastVerified verified `json:"last_verified"`
+}
+
+func readStatus(path string) backupStatus {
+	var status backupStatus
+	data, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(data, &status) != nil {
+		return backupStatus{}
+	}
+	return status
+}
+
+func (s backupStatus) save(path string) error {
+	data, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	return fileutil.SecureReplaceFile(path, data, 0600)
+}
+
+func (b Scheduled) repositoryDue(checked string, now time.Time) (*backup.Repo, bool, error) {
+	r, err := backup.Open(b.Repo)
+	if err != nil {
+		return nil, false, fmt.Errorf("opening backup repository: %w", err)
+	}
+	latest, err := r.LatestSnapshot()
+	if err != nil {
+		return nil, false, fmt.Errorf("reading newest snapshot: %w", err)
+	}
+	due, err := b.due(latest, checked, now)
+	return r, due, err
+}
+
+func (b Scheduled) due(latest *backup.Manifest, checked string, now time.Time) (bool, error) {
+	if latest == nil || (latest.Options.Tag == ScheduledTag && latest.SnapshotID != checked) {
+		return true, nil
+	}
+	created, err := time.Parse(time.RFC3339, latest.CreatedAt)
+	if err != nil {
+		return false, fmt.Errorf("reading snapshot timestamp: %w", err)
+	}
+	schedule, err := cronexpr.Parser.Parse(b.Schedule)
+	if err != nil {
+		return false, fmt.Errorf("parsing backup schedule: %w", err)
+	}
+	next := schedule.Next(created.In(time.Local))
+	return !next.IsZero() && !next.After(now), nil
+}
+
+func (b Scheduled) Run(ctx context.Context) (err error) {
+	release, ok := b.Begin(ctx)
+	if !ok {
+		return ctx.Err()
+	}
+	defer release()
+	defer func() {
+		if err != nil {
+			b.Logger.Error("Scheduled backup failed", "error", err)
+		}
+	}()
+	status := readStatus(b.StatusPath)
+	now := b.Now().UTC()
+	r, due, err := b.repositoryDue(status.LastVerified.SnapshotID, now)
+	if err == nil && !due {
+		return nil
+	}
+
+	// Publish an interrupted attempt before the scanner can commit a manifest.
+	status.LastAttempt = attempt{At: now, Error: "backup did not finish"}
+	defer func() {
+		status.LastAttempt.Error = ""
+		if err != nil {
+			status.LastAttempt.Error = err.Error()
+		}
+		err = errors.Join(err, status.save(b.StatusPath))
+	}()
+	if err != nil {
+		return err
+	}
+	if err = status.save(b.StatusPath); err != nil {
+		return err
+	}
+	id, err := b.Create(ctx)
+	status.LastAttempt.SnapshotID = id
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(id) == "" {
+		return errors.New("backup create returned an empty snapshot ID")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	result, err := backup.Verify(ctx, r, backupapp.New(b.Version), backup.VerifyOptions{SnapshotID: id, Quick: true})
+	if err != nil {
+		return fmt.Errorf("checking snapshot %s: %w", id, err)
+	}
+	if len(result.Problems) > 0 {
+		return fmt.Errorf("checking snapshot %s: %s", id, result.Problems[0].Detail)
+	}
+	// A prune failure must not make this snapshot due again.
+	status.LastVerified = verified{SnapshotID: id, CheckedAt: b.Now().UTC()}
+	if b.Keep == 0 {
+		return nil
+	}
+	if err := status.save(b.StatusPath); err != nil {
+		return err
+	}
+	return RunPrune(ctx, io.Discard, r, b.Version, b.Keep, false, false)
+}
