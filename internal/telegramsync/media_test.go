@@ -23,7 +23,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/attachmentpolicy"
+	"go.kenn.io/msgvault/internal/contactfile"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
 
 const (
@@ -453,6 +455,25 @@ func TestLargestPhotoSize(t *testing.T) {
 	assert.Equal(t, "y", kind)
 	_, kind = largestPhotoSize([]tg.PhotoSizeClass{&tg.PhotoStrippedSize{Type: "i"}})
 	assert.Empty(t, kind)
+}
+
+func TestContactVCardPhone(t *testing.T) {
+	ctx := t.Context()
+	f := storetest.New(t)
+	_, err := f.Store.CreateStandalonePersonContext(ctx, store.PersonCreateInput{
+		Name: "Ada Example", Phones: []store.PersonCreateContact{{Value: "+447700900123"}},
+	})
+	require.NoError(t, err)
+	contact := &tg.MessageMediaContact{FirstName: "Ada", PhoneNumber: "447700900123"}
+	assert.Contains(t, string(contactVCard(contact)), "TEL:447700900123\r\n")
+	contact.UserID = 42
+	in, err := contactfile.Parse(ctx, "vcard", bytes.NewReader(contactVCard(contact)))
+	require.NoError(t, err)
+	id := f.CreateMessage("contact")
+	in.MessageID, in.FileName = &id, "contact.vcf"
+	report, err := f.Store.ImportPeopleContext(ctx, in, false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, report.Counts.Matched)
 }
 
 func TestContactVCardEscapesValues(t *testing.T) {

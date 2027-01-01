@@ -175,7 +175,8 @@ The button is for stored files except iMessage places.
 The dialog reports missing files. The file can hold up to 20 cards,
 counting groups and unreadable cards, and weigh up to 10 MiB. For more cards,
 download the file and import it in **Settings › Contacts**. Split a larger file
-and import each part there.
+and import each part there. Telegram cards synced by an earlier version stay as
+they are, so a phone number without `+` in one may not be saved.
 
 ## Create a person
 

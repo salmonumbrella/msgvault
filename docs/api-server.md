@@ -1180,9 +1180,9 @@ token, or one from an upload, another attachment or different contents, returns
 | 500 | The contents can't be read or don't match their saved hash |
 
 Reports of these imports include the `message_id` of the message that held the
-file, until that message is deleted. A single report also lists up to 20
-`created` and `matched` entries; a `matched` entry carries the saved person's
-name, which can differ from the card's.
+file, until that message is deleted. A single report lists up to 20 `created`
+and `matched` entries only while the message is in the archive; a `matched`
+entry carries the saved person's name, which can differ from the card's.
 
 `GET /api/v1/people/imports` returns the newest 20 reports in `imports`
 without entry details. An unfinished import reads `interrupted` until it

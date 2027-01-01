@@ -253,14 +253,14 @@ func contactVCard(m *tg.MessageMediaContact) []byte {
 	escape := func(s string) string { return vcard.EscapeText(strings.ReplaceAll(s, "\r", "")) }
 	first, last := escape(m.FirstName), escape(m.LastName)
 	var b strings.Builder
-	b.WriteString("BEGIN:VCARD\r\nVERSION:3.0\r\n")
-	fmt.Fprintf(&b, "N:%s;%s;;;\r\n", last, first)
-	fmt.Fprintf(&b, "FN:%s\r\n", strings.TrimSpace(first+" "+last))
-	if m.PhoneNumber != "" {
-		fmt.Fprintf(&b, "TEL:%s\r\n", escape(m.PhoneNumber))
+	fmt.Fprintf(&b, "BEGIN:VCARD\r\nVERSION:3.0\r\nN:%s;%s;;;\r\nFN:%s\r\n", last, first, strings.TrimSpace(first+" "+last))
+	if phone := m.PhoneNumber; phone != "" {
+		if m.UserID != 0 && phone[0] >= '1' && phone[0] <= '9' { // an account's number may lack +
+			phone = "+" + phone
+		}
+		fmt.Fprintf(&b, "TEL:%s\r\n", escape(phone))
 	}
-	b.WriteString("END:VCARD\r\n")
-	return []byte(b.String())
+	return []byte(b.String() + "END:VCARD\r\n")
 }
 
 // store streams a file into the attachment store, capped at the size limit.
