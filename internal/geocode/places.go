@@ -233,10 +233,33 @@ func Locate(addresses []Address) ([]Place, error) {
 		return nil, err
 	}
 	for i, a := range addresses {
-		country := cmp.Or(a.CountryCode, a.CountryName, d.countries[fold(a.Locality)])
-		results[i] = d.locate(names[i], d.canonical(a.Region, country), a.Locality != "", candidates)
+		results[i] = d.resolve(a, names[i], candidates)
 	}
 	return results, nil
+}
+
+// resolve applies an address's region and country fields to its town or typed line.
+func (d *placeNames) resolve(a Address, p []addressPart, candidates map[string][]town) Place {
+	country := cmp.Or(a.CountryCode, a.CountryName)
+	if country == "" && a.Region == "" {
+		country = d.countries[fold(a.Locality)]
+	}
+	q := d.canonical(a.Region, country)
+	place := d.locate(p, q, a.Locality != "", candidates)
+	// A typed line that finds nothing may have its country or region in a field.
+	end := fold(cmp.Or(a.CountryCode, a.CountryName, a.Region))
+	if place.Label == "" && a.Locality == "" && end != "" && len(p) > 1 {
+		place = d.locate(append(p, addressPart{name: end}), q, false, candidates)
+	}
+	return place
+}
+
+// foreignRegion reports a town followed by a region outside ids, as in
+// Toronto, Ontario, CA, where the code after them is a country.
+func (d *placeNames) foreignRegion(p []addressPart, ids []string) bool {
+	regions := d.qualifiers[p[len(p)-1].name]
+	return len(p) > 1 && !p[len(p)-2].numbered && len(regions) > 0 &&
+		!slices.ContainsFunc(regions, func(id string) bool { return slices.Contains(ids, id) })
 }
 
 func (d *placeNames) fullRegion(name string, ids []string) bool {
@@ -263,7 +286,8 @@ func (d *placeNames) locate(p []addressPart, address placeQualifier, declared bo
 				alias = t
 			}
 		}
-		if best.Label == "" {
+		// A country in the town field must not match a town's other name.
+		if best.Label == "" && (!declared || d.countries[name] == "") {
 			return alias.Place
 		}
 		if declared && address.country == "" && address.allowed == nil && best.population <= 100_000 && alias.population > best.population {
@@ -289,9 +313,8 @@ func (d *placeNames) locate(p []addressPart, address placeQualifier, declared bo
 	}
 
 	// CA can mean California or Canada. Prefer a town in the region.
-	end := p[len(p)-1].name
-	p = p[:len(p)-1]
-	if ids := d.qualifiers[end]; len(ids) != 0 {
+	end, p := p[len(p)-1].name, p[:len(p)-1]
+	if ids := d.qualifiers[end]; len(ids) != 0 && !d.foreignRegion(p, ids) {
 		if town := find(p, placeQualifier{allowed: ids}); town.Label != "" {
 			return town
 		}
