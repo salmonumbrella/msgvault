@@ -34,10 +34,10 @@ it('names the local config file and explains how to resolve the executable', () 
   for (const [id, file] of [
     ['claude-desktop', 'claude_desktop_config.json'],
     ['cursor', '~/.cursor/mcp.json'],
-    ['vscode', '~/.copilot/mcp-config.json'],
+    ['vscode', 'mcp-config.json in $COPILOT_HOME, or ~/.copilot/mcp-config.json if that is unset'],
   ] as const) {
     const setup = assistantSetup(id, 'local', 'read', origin);
-    expect(setup.steps).toContain(file);
+    expect(setup.steps).toContain(`On msgvault’s computer, add this server to ${file}`);
     expect(setup.steps).toContain('full path');
     const msgvault = id === 'vscode' ? { type: 'stdio', ...stdio, tools: ['*'] } : stdio;
     expect(setup.code).toBe(JSON.stringify({ mcpServers: { msgvault } }, null, 2));

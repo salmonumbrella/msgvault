@@ -32,7 +32,7 @@ describe('AssistantSettings', () => {
     expect(screen.getByRole('note').textContent).toContain('msgvault serve --mcp-allow-writes');
     expect(screen.getByRole('note').textContent).toContain('MCP protocol 2026-07-28 or newer');
     expect(screen.getByText(/^Before you use this setup/).textContent).toContain(
-      'The key comes from the server’s environment, or from api_key, api_key_file or api_key_env under [server] in config.toml. If none of those is set, use tokens/server-api-key in the data folder.',
+      'msgvault reads that key from its environment, or from api_key, api_key_file or api_key_env under [server] in config.toml. Otherwise, unless allow_insecure is on, it uses tokens/server-api-key in the data folder, created when it first listens on a network address. If there is no key, set api_key and restart msgvault, because this address refuses every request without one.',
     );
 
     await choose('Claude Desktop');

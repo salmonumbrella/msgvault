@@ -33,7 +33,7 @@
   const endpoint = $derived(mcpEndpoint(origin, access));
   const setup = $derived(assistantSetup(client, place, access, origin));
   const keyNote =
-    'Before you use this setup, set MSGVAULT_API_KEY on the other device to the owner API key. The key comes from the server’s environment, or from api_key, api_key_file or api_key_env under [server] in config.toml. If none of those is set, use tokens/server-api-key in the data folder.';
+    'Before you use this setup, set MSGVAULT_API_KEY on the other device to the owner API key. msgvault reads that key from its environment, or from api_key, api_key_file or api_key_env under [server] in config.toml. Otherwise, unless allow_insecure is on, it uses tokens/server-api-key in the data folder, created when it first listens on a network address. If there is no key, set api_key and restart msgvault, because this address refuses every request without one.';
   const note = $derived(
     !remote
       ? 'msgvault mcp can already make some changes. Flags such as --allow-profile-writes, added to the mcp arguments, allow more.'

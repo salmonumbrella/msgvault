@@ -937,7 +937,8 @@ then copy the setup; on msgvault's computer, Grok Build and VS Code also have an
 install link. The page never shows the owner API key: setups for another device
 use the `MSGVAULT_API_KEY` environment variable, which you set there first.
 Most assistants read it each time they connect, but Antigravity CLI saves the
-key itself in `~/.gemini/config/mcp_config.json`.
+key itself in `~/.gemini/config/mcp_config.json`. If msgvault has no key, set
+`api_key` and restart it, because `/mcp` refuses every request without one.
 
 The daemon supplies allowed values and validation, while Settings provides
 category and selected field labels, groups controls into the category rail, and

@@ -39,11 +39,12 @@ const bearer = 'Bearer ${MSGVAULT_API_KEY}';
 const header = 'Authorization: ' + bearer;
 
 function config(file: string, msgvault: object): AssistantSetup {
-  const hint = 'command' in msgvault
+  const local = 'command' in msgvault;
+  const hint = local
     ? "If the app can't find msgvault, use its full path for the command."
     : 'Set MSGVAULT_API_KEY in the app’s environment.';
   return {
-    steps: `Add this server to ${file}. ${hint}`,
+    steps: `${local ? 'On msgvault’s computer, add' : 'Add'} this server to ${file}. ${hint}`,
     language: 'json',
     code: JSON.stringify({ mcpServers: { msgvault } }, null, 2),
   };
@@ -96,7 +97,7 @@ export function assistantSetup(
       };
     }
     case 'vscode': {
-      const file = '~/.copilot/mcp-config.json';
+      const file = 'mcp-config.json in $COPILOT_HOME, or ~/.copilot/mcp-config.json if that is unset';
       if (!local) {
         return config(file, { type: 'http', url, headers: { Authorization: bearer }, tools: ['*'] });
       }
