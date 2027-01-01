@@ -871,6 +871,7 @@ func applyClientCodegenExtensions(doc *huma.OpenAPI) {
 		}
 	}
 	nullableSchemaProperty(schemas["PersonTracking"], "tracked_at")
+	nullableSchemaProperty(schemas["PersonArchive"], "archived_at")
 	// The brief's structure and input boundary are raw JSON documents the
 	// client hands back untouched; without this the generator emits struct{}.
 	if brief := schemas["PersonBrief"]; brief != nil {

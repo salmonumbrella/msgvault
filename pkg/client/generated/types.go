@@ -12551,7 +12551,7 @@ func (p PersonAgendaUpdateRequest) Validate() error {
 
 type PersonArchive struct {
 	Archived   bool       `json:"archived"`
-	ArchivedAt *time.Time `json:"archived_at" validate:"required"`
+	ArchivedAt *time.Time `json:"archived_at" validate:"omitempty"`
 	PersonID   int64      `json:"person_id"`
 }
 

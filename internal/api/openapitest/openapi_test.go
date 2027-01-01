@@ -1500,6 +1500,16 @@ func TestOpenAPIPersonAndDomainDetailsUseStructuredUnavailableUnion(t *testing.T
 	}
 }
 
+func TestGeneratedPersonArchivePreservesRequiredNullTimestamp(t *testing.T) {
+	t.Parallel()
+	state := generated.PersonArchive{PersonID: 7}
+
+	require.NoError(t, state.Validate())
+	encoded, err := json.Marshal(state)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"person_id":7,"archived":false,"archived_at":null}`, string(encoded))
+}
+
 func TestGeneratedPersonTrackingPreservesRequiredNullTimestamp(t *testing.T) {
 	t.Parallel()
 	state := generated.PersonTracking{

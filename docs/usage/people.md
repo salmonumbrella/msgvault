@@ -561,19 +561,18 @@ applies if an earlier split already returned some of those addresses.
 ## Archive a person
 
 If you no longer need someone in your Directory, you can hide them and bring
-them back later. Archiving a person hides them only from the Directory, its
-contact list counts, and group counts. You keep their messages, saved details,
-linked addresses, groups, and contact list. They can still appear in searches
-and relationship results.
+them back later. Archiving hides them from the Directory, its contact list
+counts, group counts, and the Web UI pickers that search the Directory.
+You keep their messages, saved details, linked addresses, groups, and contact
+list. They can still appear in searches and relationship results.
 
 Use the owner-only HTTP API. For example, to archive person 12, send
 `{"archived":true}` to `PUT /api/v1/people/12/archive`. To find people you
 archived, use `GET /api/v1/people/directory?archived=only`. To bring person 12
-back, send `{"archived":false}` to `PUT /api/v1/people/12/archive`. Their group
-and contact list memberships count again.
+back, send `{"archived":false}` to the same path as before.
 
-This changes only what you see in msgvault. It leaves the published contact
-card alone, publishes nothing, and starts no paid lookup. Your address book
+Archiving happens only in msgvault. It leaves the published contact card
+alone, publishes nothing, and starts no paid lookup. Your address book
 can still update the person. If the last card disappears from the address
 book, msgvault keeps the archived person.
 

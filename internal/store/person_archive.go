@@ -58,9 +58,6 @@ func (s *Store) SetPeopleArchiveContext(ctx context.Context, personIDs []int64, 
 }
 
 func (s *Store) setPeopleArchiveTx(ctx context.Context, tx *loggedTx, personIDs []int64, archived bool) ([]int64, error) {
-	if len(personIDs) == 0 {
-		return nil, ErrPersonNotFound
-	}
 	if len(personIDs) > MaxPersonBatch {
 		return nil, ErrTooManyPeople
 	}

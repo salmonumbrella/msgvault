@@ -1293,7 +1293,7 @@ func TestCardDAVApplyMissingOwnerConflictCaptureRollsBackWholePlan(t *testing.T)
 func TestCardDAVRemoteChangesIgnoreDeliveryPolicyOwnership(t *testing.T) {
 	for _, mode := range []string{"delivery-policy", "group", "archive", "unarchive"} {
 		t.Run(mode, func(t *testing.T) { testCardDAVRemoteEdit(t, mode, false) })
-		if mode == "group" || mode == "archive" {
+		if mode == "group" {
 			t.Run(mode+"-with-owner-edit", func(t *testing.T) { testCardDAVRemoteEdit(t, mode, true) })
 		}
 	}

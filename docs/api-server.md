@@ -265,8 +265,7 @@ opening an archive. OpenAPI `info.version` is the **API schema version**;
 it is separate from the binary release version. The current schema is **9.2.0**.
 
 Schema 9.2.0 adds [archiving a person](usage/people.md#archive-a-person).
-Archived people are hidden from the Directory, its contact list counts, and
-group counts. Use `GET /api/v1/people/directory?archived=only` to see them
+Use `GET /api/v1/people/directory?archived=only` to list archived people
 with their `archived_at` dates. Other filters and the requested sort still
 apply. Any other nonempty value returns 400.
 

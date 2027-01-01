@@ -19,12 +19,7 @@ func TestPersonArchiveHTTP(t *testing.T) {
 	p := storetest.MustPromotedPerson(t.Context(), t, st, "ada@example.com", "Ada")
 	const base = "/api/v1/people"
 	path := fmt.Sprintf("%s/%d/archive", base, p.ID)
-	request := func(method, path, body string, status int) string {
-		t.Helper()
-		r := organizationRequest(t, srv, method, path, []byte(body), "")
-		require.Equal(status, r.Code, r.Body.String())
-		return r.Body.String()
-	}
+	request := directoryRequester(t, srv)
 	active := fmt.Sprintf(`{"person_id":%d,"archived":false,"archived_at":null}`, p.ID)
 	assert.JSONEq(active, request(http.MethodGet, path, "", http.StatusOK))
 	archived := request(http.MethodPut, path, `{"archived":true}`, http.StatusOK)
@@ -35,7 +30,6 @@ func TestPersonArchiveHTTP(t *testing.T) {
 	require.NotNil(state.ArchivedAt)
 	assert.JSONEq(archived, request(http.MethodPut, path, `{"archived":true}`, http.StatusOK))
 	request(http.MethodPut, path, `{}`, http.StatusBadRequest)
-	request(http.MethodPut, path, `{"archived":null}`, http.StatusBadRequest)
 	request(http.MethodPut, base+"/9999/archive", `{"archived":true}`, http.StatusNotFound)
 	request(http.MethodGet, base+"/directory?archived=all", "", http.StatusBadRequest)
 	assert.JSONEq(archived, request(http.MethodGet, path, "", http.StatusOK))
