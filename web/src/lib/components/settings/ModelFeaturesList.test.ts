@@ -17,7 +17,9 @@ const people: PeopleInferenceSettingsResponse = {
   running_name: 'local', running_enabled: true, running_fingerprint: 'fingerprint-local', pending_restart: false,
   brief_enabled: true, commitments_enabled: true, commitment_consent_active: true,
 };
-const lookup = { name: 'primary', kind: 'exa', enabled: true, consent_active: true } as PersonEnrichmentProviderSetting;
+const lookup = { name: 'primary', kind: 'exa', enabled: true } as PersonEnrichmentProviderSetting;
+// What the daemon sends for a provider nobody allowed.
+const needsConsent = 'Needs consent. Restart msgvault after running: msgvault person enrichment consent fingerprint-lookup';
 
 function rows(changes: Partial<PeopleInferenceSettingsResponse> = {},
   profileChanges: Partial<PeopleInferenceProfileSetting> = {}, lookupsEnabled = true,
@@ -95,12 +97,11 @@ describe('ModelFeaturesList', () => {
     const lookups = (...providers: Partial<PersonEnrichmentProviderSetting>[]) =>
       rows({}, {}, true, providers.map((changes) => ({ ...lookup, ...changes })))['Web lookups'];
     const noKey = { configured: false } as PersonEnrichmentProviderSetting['credential'];
-    expect(lookups({ consent_active: false })).toBe('Not in use primary (Exa) isn’t allowed yet');
+    expect(lookups({ notice: needsConsent })).toBe(`Not in use primary (Exa): ${needsConsent}`);
     expect(lookups({ credential: noKey })).toBe('Not in use primary (Exa) has no API key');
-    expect(lookups({ notice: 'Rename it.' })).toBe('Not in use primary (Exa): Rename it.');
     const second = { name: 'second', kind: 'sixtyfour' as const };
-    expect(lookups({ consent_active: false }, second)).toBe('second (SixtyFour)');
-    expect(lookups({ consent_active: false }, { ...second, credential: noKey }))
-      .toBe('Not in use primary (Exa) isn’t allowed yet; second (SixtyFour) has no API key');
+    expect(lookups({ notice: needsConsent }, second)).toBe('second (SixtyFour)');
+    expect(lookups({ notice: needsConsent }, { ...second, credential: noKey }))
+      .toBe(`Not in use primary (Exa): ${needsConsent}; second (SixtyFour) has no API key`);
   });
 });

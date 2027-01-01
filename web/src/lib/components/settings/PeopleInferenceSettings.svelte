@@ -34,7 +34,7 @@
   // Read the host as typed: URL would also accept spellings such as 127.1 that the daemon refuses.
   const endpointHost = $derived(
     /^https?:\/\/(\[[^\]]*\]|[^[\]/?#:@]*)(?::\d*)?(?:[/?#]|$)/i.exec(endpoint.trim())?.[1]?.toLowerCase() ?? '');
-  const onThisComputer = $derived(endpointHost === 'localhost' || endpointHost === '[::1]' ||
+  const onThisComputer = $derived(endpointHost === 'localhost' || /^\[[0:]+:0{0,3}1\]$/.test(endpointHost) ||
     /^127(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/.test(endpointHost));
   const apiStyle = $derived(API_STYLES.find((style) => style.value === protocol));
   const offersNoKey = $derived(custom && onThisComputer && Boolean(apiStyle?.takesNoKey));

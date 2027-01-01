@@ -13724,7 +13724,6 @@ func (p PersonDaysPage) Validate() error {
 type PersonEnrichmentProviderSetting struct {
 	AllowSensitiveTargets bool                                `json:"allow_sensitive_targets"`
 	AllowedIdentifiers    []string                            `json:"allowed_identifiers" validate:"required"`
-	ConsentActive         bool                                `json:"consent_active"`
 	Credential            *SecretSettingState                 `json:"credential,omitempty"`
 	CredentialID          string                              `json:"credential_id" validate:"required"`
 	Enabled               bool                                `json:"enabled"`

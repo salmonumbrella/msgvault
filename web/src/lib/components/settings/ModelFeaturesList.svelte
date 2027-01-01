@@ -60,7 +60,6 @@
     const name = (provider: PersonEnrichmentProviderSetting) => `${provider.name} (${provider.kind === 'exa' ? 'Exa' : 'SixtyFour'})`;
     const reason = (provider: PersonEnrichmentProviderSetting) => {
       if (provider.notice) return `${name(provider)}: ${provider.notice}`;
-      if (!provider.consent_active) return `${name(provider)} isn’t allowed yet`;
       if (provider.credential?.configured === false) return `${name(provider)} has no API key`;
       return undefined;
     };

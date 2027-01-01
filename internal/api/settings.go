@@ -1,7 +1,6 @@
 package api
 
 import (
-	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -974,9 +973,8 @@ func (s *Server) buildSettingsResponse(
 			}
 			for _, state := range states {
 				for i := range providers {
-					if providers[i].Name == state.Name {
-						providers[i].ConsentActive = state.Consent
-						providers[i].Notice = cmp.Or(providers[i].Notice, state.Notice)
+					if providers[i].Name == state.Name && providers[i].Notice == "" {
+						providers[i].Notice = state.Notice
 					}
 				}
 			}

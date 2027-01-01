@@ -67,42 +67,6 @@ func requestPersonDeletion(t *testing.T, adapter *storeAPIAdapter, id, revision 
 	}
 }
 
-func TestSettingsEnrichmentConsent(t *testing.T) {
-	f := storetest.New(t)
-	provider, profile, _ := enrichmenttest.WorkerProfile(t, f, "lookup", "TEST_LOOKUP_KEY")
-	cfg := enrichmenttest.Config(t)
-	cfg.HomeDir = cfg.Data.DataDir
-	cfg.People.Enrichment.Enabled = true
-	cfg.People.Enrichment.SuppressionKeyEnv = "TEST_SUPPRESSION_KEY"
-	cfg.People.Enrichment.Providers = []personenrichment.ProviderConfig{provider}
-	require.NoError(t, cfg.Save())
-	adapter := &storeAPIAdapter{store: f.Store, lookupEnv: func(string) (string, bool) { return strings.Repeat("s", 32), true }}
-	srv := api.NewServer(cfg, adapter, nil, slog.New(slog.DiscardHandler))
-	t.Cleanup(func() { assert.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
-	check := func(want bool) {
-		t.Helper()
-		resp := httptest.NewRecorder()
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/settings", nil)
-		req.RemoteAddr = "127.0.0.1:12345"
-		srv.Router().ServeHTTP(resp, req)
-		require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
-		var settings api.SettingsResponse
-		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &settings))
-		require.Len(t, settings.PersonEnrichmentProviders, 1)
-		got := settings.PersonEnrichmentProviders[0]
-		assert.Equal(t, want, got.ConsentActive, "%s", got.Notice)
-	}
-	repo := enrichment.New(f.Store)
-	check(false)
-	_, _, err := repo.GrantPersonEnrichmentConsent(t.Context(), profile.Fingerprint, "test")
-	require.NoError(t, err)
-	check(true)
-	// A revoked grant can still appear in consent history. Check the active flag independently of the notice.
-	_, err = repo.RevokePersonEnrichmentConsent(t.Context(), profile.Fingerprint, "test")
-	require.NoError(t, err)
-	check(false)
-}
-
 func TestStoreAPIAdapterDeletePersonSuppressesCurrentIdentifiers(t *testing.T) {
 	require := require.New(t)
 	f := storetest.New(t)

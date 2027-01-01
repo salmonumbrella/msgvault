@@ -198,7 +198,8 @@ describe('PeopleInferenceSettings', () => {
     await fireEvent.click(await screen.findByRole('radio', { name: 'Other provider' }));
     const endpoint = screen.getByLabelText('Endpoint');
     const noKey = () => screen.queryByLabelText('No key (local server only)') as HTMLInputElement | null;
-    for (const url of ['http://localhost:11434/v1', 'http://LOCALHOST/v1', 'http://127.0.0.2/v1', 'https://[::1]:8080/v1']) {
+    for (const url of ['http://localhost:11434/v1', 'http://LOCALHOST/v1', 'http://127.0.0.2/v1', 'https://[::1]:8080/v1',
+      'http://[0:0:0:0:0:0:0:1]:11434/v1']) {
       await fireEvent.input(endpoint, { target: { value: url } });
       expect(noKey(), url).not.toBeNull();
     }
