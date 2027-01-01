@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -31,18 +32,21 @@ func (s *Store) UpcomingPersonDatesContext(ctx context.Context, now time.Time) (
 	// can be missing and a local day need not be 24 hours long.
 	y, m, d := now.Date()
 	today := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	// Only January can fall in next year within the 14-day window.
+	lastFebDay := time.Date(y, time.March, 0, 0, 0, 0, 0, time.UTC).Day()
+	observedDay := "CASE WHEN d.date_month = 2 AND d.date_day > 28 THEN " + strconv.Itoa(lastFebDay) + " ELSE d.date_day END"
 	// Group matching dates across profiles after a merge, keeping the year only if all known years agree.
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT p.id, p.display_name, d.date_kind, d.label,
 		       CASE WHEN MIN(d.date_year) = MAX(d.date_year) THEN MAX(d.date_year) END,
-		       d.date_month, d.date_day
+		       d.date_month, `+observedDay+`
 		FROM person_dates d JOIN persons p ON p.id = d.person_id
 		WHERE d.active_until IS NULL AND d.superseded_at IS NULL
 		 AND d.date_kind IN ('birthday', 'anniversary', 'custom')
 		 AND (d.date_kind = 'custom' OR NOT `+currentDeathExistsSQL("p.id")+`)
 		 AND d.date_month IS NOT NULL AND d.date_day IS NOT NULL
 		 AND (d.calendar_scale IS NULL OR LOWER(d.calendar_scale) = 'gregorian')
-		GROUP BY p.id, p.display_name, d.date_kind, d.label, d.date_month, d.date_day
+		GROUP BY p.id, p.display_name, d.date_kind, d.label, d.date_month, `+observedDay+`
 		ORDER BY p.id, d.date_kind, d.label NULLS LAST`)
 	if err != nil {
 		return nil, err
@@ -55,9 +59,9 @@ func (s *Store) UpcomingPersonDatesContext(ctx context.Context, now time.Time) (
 		if err := rows.Scan(&entry.PersonID, &entry.DisplayName, &entry.DateKind, &entry.Label, &date.Year, &date.Month, &date.Day); err != nil {
 			return nil, err
 		}
-		on := date.annualOccurrence(y)
+		on := time.Date(y, time.Month(*date.Month), *date.Day, 0, 0, 0, 0, time.UTC)
 		if on.Before(today) {
-			on = date.annualOccurrence(y + 1)
+			on = on.AddDate(1, 0, 0)
 		}
 		entry.DaysUntil = int(on.Sub(today) / (24 * time.Hour))
 		if entry.DaysUntil > 14 {
@@ -89,15 +93,4 @@ func (s *Store) UpcomingPersonDatesContext(ctx context.Context, now time.Time) (
 			directoryOrderKey(normalizeDirectoryText(*b.DisplayName)))
 	})
 	return dates, nil
-}
-
-// annualOccurrence requires a month and day. In common years February 29
-// normalizes to March 1, so use the preceding day.
-func (d PartialDate) annualOccurrence(year int) time.Time {
-	month := time.Month(*d.Month)
-	on := time.Date(year, month, *d.Day, 0, 0, 0, 0, time.UTC)
-	if on.Month() != month {
-		return on.AddDate(0, 0, -1)
-	}
-	return on
 }
