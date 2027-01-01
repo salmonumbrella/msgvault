@@ -136,7 +136,7 @@ even after a merge. If an address has moved to someone else, the entry goes
 to review without creating another person. Any change to the file starts a
 fresh comparison by address. Contacts with no address or only a shared one
 can appear twice. Each completed import
-[checks saved people for duplicates](#review-identity-matches).
+[checks the people in the file for duplicates](#review-identity-matches).
 
 ## Create a person
 
@@ -334,13 +334,15 @@ attendee email and a proposed phone already exists in the archive; see
 [duplicate Contacts review](/docs/usage/meetings/#review-duplicate-contacts-cards).
 Inspect the endpoints, archive evidence, and blockers before deciding.
 
-msgvault also looks for the same person saved twice. It compares everyone you
-have saved after each completed contacts file import, but not after a preview,
-a CardDAV sync or an edit. To check at any other time, run:
+msgvault also looks for the same person saved twice. Each completed contacts
+file import compares the people in that file with everyone you have saved.
+Previews, CardDAV syncs and edits don't check. To check everyone, run:
 
 ```bash
 msgvault identity matches scan
 ```
+
+If this check fails after an import, the import still succeeds and msgvault logs a warning; run `msgvault identity matches scan` to check again.
 
 Two saved people become a pair when they share a current email or phone, on
 the profile or a linked account, or when their names match:
@@ -355,22 +357,23 @@ These never make a pair:
 - a matching name that is only one word, or an email address used as a name
 - matching names where one has Jr., Sr., II, III or IV and the other doesn't, or
   has a different one, unless they share an email or phone
-- an email, phone, or first and last name found on more than 20 saved people
+- an email or phone found on more than 20 saved people, unless their names match
 - people you already chose to keep separate, or split after a merge
 
-The check never merges anyone. Each pair shows a reason, any cautions and one
-of three levels:
+The check only adds pairs and never merges anyone. Each pair shows a reason, any
+cautions and one of three levels:
 
 | Level | Meaning |
 |---|---|
 | **Very likely** | Same email, phone or account ID, with no cautions |
 | **Likely** | Two saved people with the same name, or a middle name added, with no cautions |
-| **Check carefully** | Any caution, or a weaker reason such as a similar spelling, username or shared conversation |
+| **Check carefully** | Any caution, an email or phone no longer on both saved people, or a weaker reason such as a similar spelling, username or shared conversation |
 
-Cautions point out different first names, Jr. and Sr., an address shared by
-more than two saved people, a shared inbox such as `info@example.com`, and, for
-name matches, different employers or places. If a pair found by a check stops
-matching, the next check removes it unless you already decided it.
+Cautions point out different first names, Jr. and Sr., an email or phone shared
+by more than two saved people, a shared inbox such as `info@example.com`, and,
+for name matches, different employers or places. If the email or phone behind a
+pair is no longer on both saved people, the pair stays and its reason reads
+**Email not on both people** or **Phone not on both people**.
 
 The archive-observation seeder skips email addresses seen on more than 20
 participants because they create too many low-value pairs.

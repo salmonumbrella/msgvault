@@ -18,8 +18,8 @@ import (
 func newIdentityMatchesCommand() *cobra.Command {
 	command := &cobra.Command{Use: "matches", Short: "Review suggested identity matches", Args: cobra.NoArgs}
 	scan := &cobra.Command{Use: "scan", Short: "Find possible duplicates among saved people", Args: cobra.NoArgs,
-		Long: `Compare saved people by email, phone and name, and list likely copies for review.
-Nothing is merged. A contacts import checks only pairs involving someone from the file.`}
+		Long: `Compare all saved people by email, phone and name, and add likely copies for review.
+Nothing is merged. A contacts import checks only the people in its file.`}
 	clioutput.BindResult(scan, func(cmd *cobra.Command, _ []string) (*generated.PersonDuplicateScanResult, error) {
 		client, _, err := OpenHTTPStore(cmd.Context())
 		if err != nil {

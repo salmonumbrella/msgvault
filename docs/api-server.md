@@ -870,10 +870,10 @@ PostgreSQL returns HTTP 503 with `identity_cache_unsupported` because it has
 no Parquet cache. Other build failures return HTTP 500, and a missing refresh
 capability returns HTTP 503.
 
-To find possible duplicates among saved people, call
+To find possible duplicates among all saved people, call
 `POST /api/v1/identity/match-candidates/scan` without a body. It requires owner
-access, merges nothing, and returns `people_checked`, `candidates_added` and
-`candidates_removed` when the scan finishes. Older daemons return 404.
+access, only adds pairs, and returns `people_checked` and `candidates_added`
+when the scan finishes. Older daemons return 404.
 
 To review identity suggestions, call `GET /api/v1/identity/match-candidates`
 and `GET /api/v1/identity/match-candidates/{id}`. Each response includes the
