@@ -1654,14 +1654,13 @@ describe('AppShell', () => {
       expect(await screen.findByRole('searchbox', { name: 'Filter people' })).toBe(screen.getByDisplayValue(question));
     });
 
-    function askClient(held?: Promise<void>) {
+    function askClient(held?: Promise<void>, asked: string[] = []) {
       const fallback = directoryPersonFetch();
-      let requests = 0;
       return createAPIClient(async input => {
         const request = input as Request;
         if (!request.url.endsWith('/people/ask')) return fallback(input);
         const { question } = await request.json();
-        if (++requests > 1) await held;
+        if (asked.push(question) > 1) await held;
         const results = ['First', 'Second'].map((name, index) => (
           { person: directoryPerson(index + 6, { display_name: `${name} Person` }), approximate: false }));
         return Response.json({ question, total: 2, results });
@@ -1705,6 +1704,34 @@ describe('AppShell', () => {
       await tick();
       expect(state.current.askQuestion).toBe('florist');
       expect(document.activeElement).not.toBe(screen.getByRole('button', { name: /Second Person/ }));
+    });
+
+    it('asks a question from the palette, and again from the Ask page', async () => {
+      const state = shellState('everything');
+      const asked: string[] = [];
+      render(AppShell, { client: askClient(undefined, asked), state, enabled: false });
+      async function askFromPalette(question: string) {
+        // From wherever focus was left, so asking again proves the keyboard still works.
+        await fireEvent.keyDown(document.activeElement ?? window, { key: 'k', ctrlKey: true });
+        const input = within(await screen.findByRole('dialog', { name: 'Messages commands' })).getByRole('combobox');
+        await fireEvent.input(input, { target: { value: `? ${question}` } });
+        await fireEvent.keyDown(input, { key: 'Enter' });
+      }
+      for (const question of ['who climbs', 'who swims']) {
+        await askFromPalette(question);
+        expect(state.current).toMatchObject({ workspace: 'ask', askQuestion: question });
+        const result = await screen.findByRole('button', { name: /First Person/ });
+        expect(screen.queryByRole('dialog', { name: 'Messages commands' })).toBeNull();
+        result.focus();
+      }
+
+      const box = screen.getByRole<HTMLInputElement>('searchbox', { name: 'Ask about your people' });
+      await fireEvent.input(box, { target: { value: 'unsent words' } });
+      const push = vi.spyOn(window.history, 'pushState').mockClear();
+      await askFromPalette('who swims');
+      await waitFor(() => expect(asked).toEqual(['who climbs', 'who swims', 'who swims']));
+      expect(push).not.toHaveBeenCalled();
+      expect(box.value).toBe('who swims');
     });
 
     it('keeps the Messages grouping when Escape is pressed on an Ask result', async () => {

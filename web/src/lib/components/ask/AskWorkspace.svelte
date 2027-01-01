@@ -56,6 +56,12 @@
     else onAsk(trimmed);
   }
 
+  // The command palette asks the shown page through the box's own rule, and the box shows what was asked.
+  export function askInBox(text: string): void {
+    draft = text;
+    ask(text);
+  }
+
   // Narrow and Try again remove themselves, so focus waits on the answer area, which stays.
   function askFromAnswer(text: string): void {
     content?.focus();

@@ -265,6 +265,11 @@
     beforeCommit();
     exploreState.commitWorkspace(workspace);
   }
+  // The Ask page may already show this question, which is then asked again rather than added to history.
+  function askFromPalette(askQuestion: string): void {
+    if (askPage) askPage.askInBox(askQuestion);
+    else commitNavigation({ workspace: 'ask', askQuestion, activeRow: null });
+  }
   function openDirectoryPerson(personID: number): void {
     beforeCommit();
     exploreState.commitNavigation({ workspace: 'relationships', directoryPersonID: personID, peopleDuplicates: false, relationshipTarget: null, relationshipFiles: false, activeRow: null });
@@ -637,6 +642,7 @@
     exploreState.commitSearchIn('everything', query, mode);
   }
   let paletteOpen = $state(false);
+  let askPage = $state<AskWorkspace>();
   let paletteQuery = $state('');
   let keyboardHelpOpen = $state(false);
   let keyboardHelpReturnFocus: HTMLElement | undefined;
@@ -1474,6 +1480,7 @@
         )}{/if}
       {:else if exploreState.current.workspace === 'ask'}
         <AskWorkspace
+          bind:this={askPage}
           {client}
           question={exploreState.current.askQuestion}
           activeRow={exploreState.current.activeRow}
@@ -1824,7 +1831,7 @@
 {/if}
 
 
-<PeoplePalette bind:open={paletteOpen} {client} {recentPeople} onopenperson={openDirectoryPerson} oncreated={() => void directoryController.reloadFirstPage()} commands={paletteCommands} initialQuery={paletteQuery} {recentIds} {fallbacks} placeholder="Type a command or search…" class="messages-palette" ariaLabel="Messages commands" onrun={runPalette} />
+<PeoplePalette bind:open={paletteOpen} {client} {recentPeople} onopenperson={openDirectoryPerson} oncreated={() => void directoryController.reloadFirstPage()} onask={askFromPalette} commands={paletteCommands} initialQuery={paletteQuery} {recentIds} {fallbacks} placeholder="Type a command or search…" class="messages-palette" ariaLabel="Messages commands" onrun={runPalette} />
 
 {#if keyboardHelpOpen}
   <KeyboardHelp
