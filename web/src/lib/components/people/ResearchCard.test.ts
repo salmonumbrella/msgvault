@@ -83,6 +83,28 @@ it('spins on an unfinished attempt instead of adding a waiting row', async () =>
   expect(document.querySelector('.kit-spinner')).not.toBeNull();
 });
 
+it("keeps the reason on the page when the newest lookup's own provider cannot run", async () => {
+  const notice = 'Lookups wait because there is no API key for exa-default.';
+  mount([page([attempt(1, { outcome: 'Waiting to retry', findings: [], citations: [] }, { state: 'retry_wait' })],
+    [{ ...provider, waiting: true, notice }])]);
+  expect(await screen.findByText(notice)).toBeDefined();
+});
+
+it('suggests details only after a lookup that was sent', async () => {
+  const unsent = attempt(1, { outcome: 'Not sent: needs a name and a current company', findings: [], citations: [] },
+    { state: 'suppressed', failure_class: 'missing_identity' });
+  mount([page([unsent])], { onAddJob: vi.fn(), onAddWebsite: vi.fn() });
+  expect(await screen.findByText('Not sent: needs a name and a current company')).toBeDefined();
+  expect(screen.queryByText(/helps the next lookup/)).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Add (job|website)$/ })).toBeNull();
+});
+
+it('names the cited host in a browser without URL.parse', async () => {
+  vi.spyOn(URL, 'parse').mockImplementation(() => { throw new TypeError('URL.parse is not a function'); });
+  mount([page([attempt(1)])]);
+  expect(await screen.findByText('Example Directory · directory.example.test')).toBeDefined();
+});
+
 it('keeps an unfinished lookup in sight when another provider finished after it', async () => {
   const pending = attempt(1, { outcome: 'Waiting for the provider', findings: [], citations: [] }, { state: 'pending' });
   mount([page([attempt(2, { provider: 'Second' }, { profile_fingerprint: 'def' }), pending], [{ ...provider, waiting: true }])]);

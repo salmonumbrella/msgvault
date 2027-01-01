@@ -46,11 +46,11 @@
   const off = $derived(!data?.enrichment_enabled);
   const providers = $derived(data?.providers ?? []);
   const consented = $derived(providers.filter(provider => provider.consent));
-  // Consent instructions for a second provider matter only when none can start.
-  const notices = $derived((consented.length ? consented : providers).filter(provider => provider.notice && !provider.waiting));
   // A waiting lookup keeps its own row unless the newest lookup already shows it.
   const waiting = $derived(providers.filter(provider => provider.waiting
     && !(latest && unfinished(latest) && latest.attempt.profile_fingerprint === provider.fingerprint)));
+  // Consent instructions for a second provider matter only when none can start.
+  const notices = $derived((consented.length ? consented : providers).filter(provider => provider.notice && !waiting.includes(provider)));
   const startLabel = $derived(attempts.length ? 'Look up again' : 'Look up');
   const editable = $derived(!!profile?.canWriteProfile && profile.draft === null);
 
@@ -66,7 +66,7 @@
 
   function needsMore(item: PersonResearchAttempt): boolean {
     return (item.outcome === 'Found' && !item.findings.length)
-      || ['missing_identity', 'identity_rejected'].includes(item.attempt.failure_class ?? '');
+      || item.attempt.failure_class === 'identity_rejected';
   }
 
   function menu(item: PersonResearchAttempt) {
@@ -89,7 +89,7 @@
   }
 
   function site(citation: Citation): string {
-    return [...new Set([citation.publisher, URL.parse(citation.canonical_url)?.host])].filter(Boolean).join(' · ');
+    return [...new Set([citation.publisher, new URL(citation.canonical_url).host])].filter(Boolean).join(' · ');
   }
 
   function takeBackSentence({ removed, kept }: PersonResearchTakeBack): string {
