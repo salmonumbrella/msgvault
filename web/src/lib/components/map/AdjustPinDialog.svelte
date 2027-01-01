@@ -101,7 +101,6 @@
   async function search(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     const q = find.trim();
-    if (!q) return;
     const asked = ++searches;
     const fallback = "Can't search places.";
     finding = true;

@@ -95,7 +95,7 @@
   }
 
   /** The people, the outline and the map code, which only this page loads. */
-  async function load() {
+  async function load(): Promise<void> {
     request?.abort();
     const current = request = new AbortController();
     failure = null;

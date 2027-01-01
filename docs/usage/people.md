@@ -727,8 +727,6 @@ the change. If msgvault inferred the address,
 [review it](people-carddav.md#review-inferred-changes-before-they-are-exported) first.
 Address books that use vCard 3 don't receive the point.
 
-**Adjust pin** needs a browser that can draw the map.
-
 ### People who aren't on the map
 
 If the map can't place someone's address, the page shows a count, such as
