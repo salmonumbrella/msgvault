@@ -13731,9 +13731,8 @@ func (p PersonDuplicateReview) Validate() error {
 }
 
 type PersonDuplicateScanResult struct {
-	CandidatesAdded   int64 `json:"candidates_added"`
-	CandidatesRemoved int64 `json:"candidates_removed"`
-	PeopleChecked     int64 `json:"people_checked"`
+	CandidatesAdded int64 `json:"candidates_added"`
+	PeopleChecked   int64 `json:"people_checked"`
 }
 
 type PersonDuplicateSide struct {

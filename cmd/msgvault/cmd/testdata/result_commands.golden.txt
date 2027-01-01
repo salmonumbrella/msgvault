@@ -613,9 +613,9 @@ Candidate limit reached; suggestions may be incomplete.
 $ msgvault person files 7 --fuzzy-filename --filename menu --json
 {"candidate_limit_reached":true,"index_revision":"r1","suggestions":[{"content_available":true,"content_state":"available","conversation_id":33,"filename":"menu.pdf","filename_match":"substring","id":31,"message_id":32,"mime_family":"pdf","mime_type":"application/pdf","occurred_at":"2026-08-20T12:30:00Z","person_provenance":{"directions":["from_person"],"participant_ids":[1],"roles":["from"]},"size_bytes":10,"source_id":34}]}
 $ msgvault identity matches scan
-Checked 4 saved people. Possible duplicates: 1 added, 0 removed.
+Checked 4 saved people. Possible duplicates: 1 added.
 $ msgvault identity matches scan --json
-{"candidates_added":1,"candidates_removed":0,"people_checked":4}
+{"candidates_added":1,"people_checked":4}
 $ msgvault identity matches list
 ID  STATE      ENDPOINTS                      BASIS        MATCH  REASON  EVIDENCE  REVIEW TOKEN  BLOCKER
 21  candidate  participant:1 → participant:2  exact_email                 1         token-21      shared_address

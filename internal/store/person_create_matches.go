@@ -146,7 +146,7 @@ func cardDAVIMessageCloudPhone(user string) string {
 func (s *Store) normalizedMemberContacts(ctx context.Context, q *loggedTx, members []int64) ([]personCreateContactPoint, error) {
 	var points []personCreateContactPoint
 	seen := make(map[string]bool)
-	err := s.eachMemberContact(ctx, q, members, func(_ int64, point personCreateContactPoint) {
+	err := s.eachMemberContact(ctx, q, members, "", nil, func(_ int64, point personCreateContactPoint) {
 		if key := serviceFormattedContactKey(point.kind, point.normalized); !seen[key] {
 			seen[key] = true
 			points = append(points, point)
@@ -155,7 +155,7 @@ func (s *Store) normalizedMemberContacts(ctx context.Context, q *loggedTx, membe
 	return points, err
 }
 
-func (s *Store) eachMemberContact(ctx context.Context, q *loggedTx, members []int64, visit func(int64, personCreateContactPoint)) error {
+func (s *Store) eachMemberContact(ctx context.Context, q *loggedTx, members []int64, where string, params []any, visit func(int64, personCreateContactPoint)) error {
 	if len(members) == 0 {
 		return nil
 	}
@@ -163,11 +163,11 @@ func (s *Store) eachMemberContact(ctx context.Context, q *loggedTx, members []in
 	if err != nil {
 		return err
 	}
-	rows, err := q.QueryContext(ctx, `SELECT participant_id, kind, value, CAST(NULL AS TEXT) FROM (`+s.observedContacts(true)+`) o
-		WHERE `+filter+`
-		UNION ALL SELECT pi.participant_id, 'phone', '', `+s.cardDAVIMessageCloudUserSQL()+` FROM participant_identifiers pi
-		WHERE `+filter+` AND pi.identifier_type = 'beeper'
-		AND pi.scope_kind IS NULL AND pi.scope_value IS NULL`, slices.Concat(args, args)...)
+	rows, err := q.QueryContext(ctx, `SELECT participant_id,kind,value,bridge FROM (
+ SELECT participant_id, kind, value, CAST(NULL AS TEXT) AS bridge FROM (`+s.observedContacts(true)+`) o
+ UNION ALL SELECT pi.participant_id, 'phone', '', `+s.cardDAVIMessageCloudUserSQL()+` FROM participant_identifiers pi
+ WHERE pi.identifier_type = 'beeper' AND pi.scope_kind IS NULL AND pi.scope_value IS NULL
+ ) contacts WHERE `+filter+where, append(args, params...)...)
 	if err != nil {
 		return err
 	}

@@ -16,92 +16,74 @@ import (
 func TestDuplicateScanAfterImport(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	ctx := t.Context()
-	var ids []int64
-	for i, name := range []string{"Ben Sample", "Ben Sample", "Ada Example", "A. Example"} {
-		p, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: name})
+	for _, name := range []string{"Ben Sample", "Ben Sample", "Ada Example", "Cam Example"} {
+		_, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: name})
 		require.NoError(t, err)
-		ids = append(ids, p.ID)
-		if i >= 2 {
-			_, err = st.AddPersonContactPointContext(ctx, p.ID, store.PersonContactPointInput{AddressKind: store.ContactAddressEmail, OriginalValue: "ada@example.com", Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser}})
-			require.NoError(t, err)
-		}
 	}
+	matched := storetest.MustPromotedPerson(ctx, t, st, "ada@example.com", "Ada Example")
 	for _, preview := range []bool{true, false} {
-		importFile(t, st, "google_csv", "Name,Email 1 - Value\nCam,cam@example.com\n", preview)
-		pairs, err := st.ListIdentityMatchReviewsContext(ctx, []store.IdentityMatchState{store.IdentityMatchStateCandidate}, 10, 0)
+		report := importFile(t, st, "google_csv", "Name,Email 1 - Value\nCam Example,cam@example.com\nAda Example,ada@example.com\n", preview)
+		require.Equal(t, 1, report.Counts.Matched)
+		pairs, err := st.ListIdentityMatchReviewsContext(ctx, nil, 10, 0)
 		require.NoError(t, err)
 		if preview {
 			assert.Empty(t, pairs)
 			continue
 		}
 		require.Len(t, pairs, 2)
-		assert.Equal(t, store.IdentityMatchEmail, pairs[0].Basis)
-		assert.Equal(t, store.IdentityMatchDisplayName, pairs[1].Basis)
-		got := []int64{pairs[1].LeftID, pairs[1].RightID, pairs[0].LeftID, pairs[0].RightID}
-		assert.Equal(t, ids, got)
-		for _, id := range ids {
-			p, err := st.GetPersonContext(ctx, id)
-			require.NoError(t, err)
-			assert.Equal(t, id, p.ID)
-		}
+		assert.ElementsMatch(t, []string{"Ada Example", "Cam Example"}, []string{pairs[0].Review.Left.Name, pairs[1].Review.Left.Name})
+		assert.Contains(t, []int64{pairs[0].RightID, pairs[1].RightID}, matched.ID)
 	}
+	require.Len(t, scanDuplicates(t, st, 1), 3)
 }
 
 func TestDuplicateScanNotRepeatedOnImportReplay(t *testing.T) {
 	st, ctx := testutil.NewTestStore(t), t.Context()
-	in, err := contactfile.Parse(ctx, "google_csv", strings.NewReader("Name,Email 1 - Value\nCam,cam@example.com\n"))
+	in, err := contactfile.Parse(ctx, "google_csv", strings.NewReader("Name,Email 1 - Value\nCam Example,cam@example.com\n"))
 	require.NoError(t, err)
 	in.Receipt = "one-preview"
 	first, err := st.ImportPeopleContext(ctx, in, false)
 	require.NoError(t, err)
-	for range 2 {
-		_, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Ben Sample"})
-		require.NoError(t, err)
-	}
+	_, err = st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Cam Example"})
+	require.NoError(t, err)
 	replay, err := st.ImportPeopleContext(ctx, in, false)
 	require.NoError(t, err)
 	assert.Equal(t, first, replay)
 	// The pair is still there to find, so the replay did not scan.
-	scanDuplicates(t, st, 1, 0)
+	scanDuplicates(t, st, 1)
 }
 
-func scanDuplicates(t *testing.T, st *store.Store, added, removed int) []store.IdentityMatchCandidate {
+func scanDuplicates(t *testing.T, st *store.Store, added int) []store.IdentityMatchCandidate {
 	t.Helper()
 	got, err := st.ScanPersonDuplicatesContext(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, added, got.CandidatesAdded)
-	assert.Equal(t, removed, got.CandidatesRemoved)
-	rows, err := st.ListIdentityMatchReviewsContext(t.Context(), nil, 100, 0)
+	rows, err := st.ListIdentityMatchReviewsContext(t.Context(), nil, 500, 0)
 	require.NoError(t, err)
 	return rows
 }
 
 func TestDuplicateScanCurrentContacts(t *testing.T) {
 	st, ctx := testutil.NewTestStore(t), t.Context()
-	a := storetest.MustPromotedPerson(ctx, t, st, "ada@example.com", "Ada Example")
+	storetest.MustPromotedPerson(ctx, t, st, "ada@example.com", "Ada Example")
 	b := storetest.MustPromotedPerson(ctx, t, st, "second@example.com", "Ada Example")
-	pairs := scanDuplicates(t, st, 1, 0)
-	require.Len(t, pairs, 1)
-	assert.Equal(t, "ada@example.com", pairs[0].Review.Left.Detail)
 	point, err := st.AddPersonContactPointContext(ctx, b.ID, store.PersonContactPointInput{
 		AddressKind: store.ContactAddressEmail, OriginalValue: "ADA@example.com", Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceCardDAVImport}})
 	require.NoError(t, err)
-	pairs = scanDuplicates(t, st, 1, 1)
+	pairs := scanDuplicates(t, st, 1)
 	require.Len(t, pairs, 1)
-	assert.Equal(t, "Same email address", pairs[0].Review.Reason)
-	assert.Equal(t, "ada@example.com", pairs[0].Review.Right.Detail)
-	assert.Equal(t, pairs[0].ID, scanDuplicates(t, st, 0, 0)[0].ID)
+	pair := pairs[0]
+	assert.Equal(t, "Same email address", pair.Review.Reason)
+	assert.Equal(t, "ada@example.com", pair.Review.Left.Detail)
+	assert.Equal(t, "ada@example.com", pair.Review.Right.Detail)
 	require.NoError(t, st.SupersedePersonContactPointContext(ctx, b.ID, point.Envelope.ID, nil))
-	pairs = scanDuplicates(t, st, 1, 1)
+	stale, err := st.GetIdentityMatchReviewContext(ctx, pair.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Email not on both people", stale.Review.Reason)
+	assert.Equal(t, "check_carefully", stale.Review.Tier)
+	pairs = scanDuplicates(t, st, 0)
 	require.Len(t, pairs, 1)
-	assert.Equal(t, "Same name", pairs[0].Review.Reason)
-	name := "Other Example"
-	_, err = st.UpdatePersonDisplayNameContext(ctx, a.ID, a.Revision, &name)
-	require.NoError(t, err)
-	stale, err := st.GetIdentityMatchReviewContext(ctx, pairs[0].ID)
-	require.NoError(t, err)
-	assert.Equal(t, "Similar names", stale.Review.Reason)
-	assert.Empty(t, scanDuplicates(t, st, 0, 1))
+	assert.Equal(t, pair.ID, pairs[0].ID)
 }
 
 func TestDuplicateScanRespectsDecisions(t *testing.T) {
@@ -116,16 +98,16 @@ func TestDuplicateScanRespectsDecisions(t *testing.T) {
 			}
 			row, _, err := st.UpsertIdentityMatchCandidateContext(ctx, store.IdentityMatchCandidateInput{LeftKind: kind, RightKind: kind, LeftID: left, RightID: right, Basis: store.IdentityMatchPhone, Source: store.ProvenanceVCardImport, State: store.IdentityMatchStateCandidate})
 			require.NoError(t, err)
-			pairs := scanDuplicates(t, st, 0, 0)
+			pairs := scanDuplicates(t, st, 0)
 			require.Len(t, pairs, 1)
 			assert.Equal(t, row.ID, pairs[0].ID)
 			_, err = st.DecideIdentityMatchCandidateContext(ctx, row.ID, store.IdentityMatchStateRejected, "user", nil)
 			require.NoError(t, err)
-			assert.Equal(t, store.IdentityMatchStateRejected, scanDuplicates(t, st, 0, 0)[0].State)
+			assert.Equal(t, store.IdentityMatchStateRejected, scanDuplicates(t, st, 0)[0].State)
 			c := storetest.MustPromotedPerson(ctx, t, st, "c@example.com", "Ben Sample")
 			_, err = st.MergePersonsContext(ctx, store.PersonMergeRequest{SurvivorID: c.ID, AbsorbedID: b.ID, ExpectedSurvivorRevision: c.Revision, ExpectedAbsorbedRevision: b.Revision, IdempotencyKey: "merge-ben", Actor: "user"})
 			require.NoError(t, err)
-			pairs = scanDuplicates(t, st, 0, 0)
+			pairs = scanDuplicates(t, st, 0)
 			require.Len(t, pairs, 1)
 			assert.Equal(t, store.IdentityMatchStateRejected, pairs[0].State)
 		})
@@ -136,13 +118,11 @@ func TestDuplicateScanSplit(t *testing.T) {
 	st, ctx := testutil.NewTestStore(t), t.Context()
 	a := storetest.MustPromotedPerson(ctx, t, st, "a@example.com", "Ben Sample")
 	b := storetest.MustPromotedPerson(ctx, t, st, "b@example.com", "Ben Sample")
-	require.Len(t, scanDuplicates(t, st, 1, 0), 1)
 	merged, err := st.MergePersonsContext(ctx, store.PersonMergeRequest{SurvivorID: a.ID, AbsorbedID: b.ID, ExpectedSurvivorRevision: a.Revision, ExpectedAbsorbedRevision: b.Revision, IdempotencyKey: "merge-ben", Actor: "user"})
 	require.NoError(t, err)
 	_, err = st.SplitPersonMergeContext(ctx, store.PersonSplitRequest{SourcePersonID: a.ID, ExpectedSourceRevision: merged.Person.Revision, MergeID: merged.Merge.ID, ParticipantIDs: b.ParticipantIDs, IdempotencyKey: "split-ben", Actor: "user"})
 	require.NoError(t, err)
-	assert.Empty(t, scanDuplicates(t, st, 0, 1))
-	assert.Empty(t, scanDuplicates(t, st, 0, 0))
+	assert.Empty(t, scanDuplicates(t, st, 0))
 }
 
 func TestDuplicateScanBlocks(t *testing.T) {
@@ -162,9 +142,11 @@ func TestDuplicateScanBlocks(t *testing.T) {
 			require.NoError(t, err)
 		}
 	}
-	pairs := scanDuplicates(t, st, 1, 0)
-	require.Len(t, pairs, 1)
-	assert.Equal(t, "Dana Smith", pairs[0].Review.Left.Name)
+	pairs := scanDuplicates(t, st, 211)
+	require.Len(t, pairs, 211)
+	for _, pair := range pairs {
+		assert.Equal(t, store.IdentityMatchDisplayName, pair.Basis)
+	}
 }
 
 func TestDuplicateScanPageOrder(t *testing.T) {
@@ -173,20 +155,27 @@ func TestDuplicateScanPageOrder(t *testing.T) {
 		_, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Ben Sample"})
 		require.NoError(t, err)
 	}
-	require.Len(t, scanDuplicates(t, st, 1, 0), 1)
-	for range 3 {
+	require.Len(t, scanDuplicates(t, st, 1), 1)
+	for range 2 {
 		p, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Sam"})
 		require.NoError(t, err)
 		_, err = st.AddPersonContactPointContext(ctx, p.ID, store.PersonContactPointInput{AddressKind: store.ContactAddressPhone, OriginalValue: "+12025550100", Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser}})
 		require.NoError(t, err)
 	}
-	pairs := scanDuplicates(t, st, 3, 0)
+	linked := storetest.MustPromotedPerson(ctx, t, st, "sam@example.com", "Sam")
+	_, err := st.RecordContactObservationContext(ctx, linked.ParticipantIDs[0], store.ParticipantContactObservationInput{
+		AddressKind: store.ContactAddressPhone, ServiceSlug: new("telegram"), OriginalValue: "(202) 555-0100",
+		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceArchiveObservation},
+	})
+	require.NoError(t, err)
+	pairs := scanDuplicates(t, st, 3)
 	require.Len(t, pairs, 4)
 	for i, p := range pairs {
 		page, err := st.ListIdentityMatchReviewsContext(ctx, nil, 1, i)
 		require.NoError(t, err)
 		require.Len(t, page, 1)
 		assert.Equal(t, p.ID, page[0].ID)
+		assert.Equal(t, p.Review, page[0].Review)
 		if i < 3 {
 			assert.Equal(t, []string{"3 people share this phone number"}, p.Review.Cautions)
 		} else {

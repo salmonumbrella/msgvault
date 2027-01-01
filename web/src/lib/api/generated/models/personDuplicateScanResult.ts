@@ -4,7 +4,6 @@
 
 export interface PersonDuplicateScanResult {
   candidates_added: number;
-  candidates_removed: number;
   people_checked: number;
   [key: string]: unknown;
 }

@@ -13891,16 +13891,12 @@ components:
         candidates_added:
           format: int64
           type: integer
-        candidates_removed:
-          format: int64
-          type: integer
         people_checked:
           format: int64
           type: integer
       required:
         - people_checked
         - candidates_added
-        - candidates_removed
       type: object
     PersonDuplicateSide:
       properties:

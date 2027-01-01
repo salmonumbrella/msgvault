@@ -531,7 +531,7 @@ func TestDuplicateScanHTTP(t *testing.T) {
 	assert.True(t, isLongDaemonRequest(path+"/scan"))
 	scan := personRequest(t, srv, http.MethodPost, path+"/scan", nil, "")
 	require.Equal(t, http.StatusOK, scan.Code, scan.Body.String())
-	assert.JSONEq(t, `{"people_checked":2,"candidates_added":1,"candidates_removed":0}`, scan.Body.String())
+	assert.JSONEq(t, `{"people_checked":2,"candidates_added":1}`, scan.Body.String())
 	list := personRequest(t, srv, http.MethodGet, path, nil, "")
 	var page IdentityMatchCandidatesResponse
 	require.NoError(t, json.Unmarshal(list.Body.Bytes(), &page))

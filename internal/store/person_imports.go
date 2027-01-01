@@ -306,7 +306,7 @@ func (s *Store) ImportPeopleContext(ctx context.Context, input PersonImportInput
 	}
 	err = write(nil, true)
 	if err == nil {
-		if _, scanErr := s.ScanPersonDuplicatesContext(ctx); scanErr != nil {
+		if _, scanErr := s.scanPersonDuplicates(ctx, report.ID); scanErr != nil {
 			slog.WarnContext(ctx, "Could not check saved people for duplicates", "error", scanErr)
 		}
 	}

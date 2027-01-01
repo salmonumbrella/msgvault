@@ -19,8 +19,7 @@ func newIdentityMatchesCommand() *cobra.Command {
 	command := &cobra.Command{Use: "matches", Short: "Review suggested identity matches", Args: cobra.NoArgs}
 	scan := &cobra.Command{Use: "scan", Short: "Find possible duplicates among saved people", Args: cobra.NoArgs,
 		Long: `Compare saved people by email, phone and name, and list likely copies for review.
-It also removes open pairs from earlier scans that no longer match.
-Nothing is merged. Saving a contacts file runs the same check.`}
+Nothing is merged. A contacts import checks only pairs involving someone from the file.`}
 	clioutput.BindResult(scan, func(cmd *cobra.Command, _ []string) (*generated.PersonDuplicateScanResult, error) {
 		client, _, err := OpenHTTPStore(cmd.Context())
 		if err != nil {
@@ -29,7 +28,7 @@ Nothing is merged. Saving a contacts file runs the same check.`}
 		defer func() { _ = client.Close() }()
 		return client.ScanIdentityMatches(cmd.Context())
 	}, clioutput.WriteCompactJSON, func(w io.Writer, r *generated.PersonDuplicateScanResult) error {
-		_, _ = fmt.Fprintf(w, "Checked %d saved people. Possible duplicates: %d added, %d removed.\n", r.PeopleChecked, r.CandidatesAdded, r.CandidatesRemoved)
+		_, _ = fmt.Fprintf(w, "Checked %d saved people. Possible duplicates: %d added.\n", r.PeopleChecked, r.CandidatesAdded)
 		return nil
 	})
 	command.AddCommand(scan, newIdentityMatchesListCommand())

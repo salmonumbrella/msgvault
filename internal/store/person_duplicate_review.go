@@ -9,17 +9,34 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"go.kenn.io/kit/search/textmatch"
 	"go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/namematch"
 )
 
 var generations = map[string]string{"jr": "Jr.", "sr": "Sr.", "ii": "II", "iii": "III", "iv": "IV"}
 
+func nameWords(name string) []string {
+	return strings.FieldsFunc(name, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
+	})
+}
+
+func fourLetters(word string) bool {
+	n := 0
+	for _, r := range word {
+		if unicode.IsLetter(r) {
+			n++
+		}
+	}
+	return n >= 4
+}
+
 func duplicateName(name string) ([]string, string) {
 	if strings.Contains(name, "@") || !strings.ContainsFunc(name, unicode.IsLetter) {
 		return nil, ""
 	}
-	words := directoryTokens(name)
+	words := nameWords(textmatch.Fold(name))
 	if n := len(words); n > 0 {
 		if suffix := generations[words[n-1]]; suffix != "" {
 			return words[:n-1], suffix
@@ -40,11 +57,23 @@ func duplicateNameReason(left, right string) string {
 	if a[0] == b[0] {
 		if len(a) > len(b) {
 			a, b = b, a
+			left, right = right, left
 		}
-		if len(a) < len(b) && !slices.ContainsFunc(a, func(w string) bool { return !slices.Contains(b, w) }) {
+		if len(a) == len(b) {
+			return ""
+		}
+		written := func(name string) []string {
+			words := strings.Fields(textmatch.Fold(name))
+			for i, word := range words {
+				words[i] = strings.TrimFunc(word, unicode.IsPunct)
+			}
+			return words
+		}
+		longer := written(right)
+		if !slices.ContainsFunc(written(left), func(w string) bool { return !slices.Contains(longer, w) }) {
 			return "Same name with a middle name added"
 		}
-	} else if utf8.RuneCountInString(a[0]) >= 4 && utf8.RuneCountInString(b[0]) >= 4 && namematch.AtMostOneWithoutNumberEdit(a[0], b[0]) {
+	} else if fourLetters(a[0]) && fourLetters(b[0]) && namematch.AtMostOneWithoutNumberEdit(a[0], b[0]) {
 		return "Names spelled nearly the same"
 	}
 	return ""
@@ -59,10 +88,13 @@ func sharedMailbox(email string) bool {
 			return true
 		}
 	}
-	return mime.IsNoReplyAddress(email) || slices.Contains(parts, "family") || slices.Contains(parts, "household")
+	return slices.ContainsFunc(mime.NoReplyMarkers, func(marker string) bool {
+		rest, ok := strings.CutPrefix(local, marker)
+		return ok && (rest == "" || strings.ContainsRune(".-_+", rune(rest[0])))
+	}) || slices.Contains(parts, "family") || slices.Contains(parts, "household")
 }
 
-func (c *IdentityMatchCandidate) annotate(l, r duplicateFacts, holders int) {
+func (c *IdentityMatchCandidate) annotate(l, r duplicateFacts, holders map[int64]bool) {
 	l.Detail, r.Detail = cmp.Or(l.Detail, l.employer), cmp.Or(r.Detail, r.employer)
 	v := &PersonDuplicateReview{Left: l.PersonDuplicateSide, Right: r.PersonDuplicateSide, Tier: "check_carefully", Cautions: []string{}}
 	c.Review = v
@@ -102,16 +134,21 @@ func (c *IdentityMatchCandidate) annotate(l, r duplicateFacts, holders int) {
 			warn("Different places")
 		}
 	case IdentityMatchEmail, IdentityMatchPhone, IdentityMatchStableProviderID:
+		if c.savedPair() && c.Basis != IdentityMatchStableProviderID && (!holders[c.LeftID] || !holders[c.RightID]) {
+			v.Reason = "Email not on both people"
+			if c.Basis == IdentityMatchPhone {
+				v.Reason = "Phone not on both people"
+			}
+			return
+		}
 		v.Tier = "very_likely"
 		initial := func(a, b string) bool { return utf8.RuneCountInString(a) == 1 && strings.HasPrefix(b, a) }
-		if len(a) > 0 && len(b) > 0 && !initial(a[0], b[0]) && !initial(b[0], a[0]) && !namematch.AtMostOneWithoutNumberEdit(a[0], b[0]) {
-			first := func(name string) string {
-				return strings.FieldsFunc(name, func(r rune) bool { return !unicode.IsLetter(r) })[0]
-			}
-			warn("First names differ: " + first(l.Name) + " and " + first(r.Name))
+		if len(a) > 0 && len(b) > 0 && !slices.Contains(b, a[0]) && !slices.Contains(a, b[0]) &&
+			!initial(a[0], b[0]) && !initial(b[0], a[0]) && !namematch.AtMostOneWithoutNumberEdit(a[0], b[0]) {
+			warn("First names differ: " + nameWords(l.Name)[0] + " and " + nameWords(r.Name)[0])
 		}
-		if holders > 2 {
-			warn(fmt.Sprintf("%d people share this %s", holders, strings.TrimPrefix(v.Reason, "Same ")))
+		if n := len(holders); n > 2 {
+			warn(fmt.Sprintf("%d people share this %s", n, strings.TrimPrefix(v.Reason, "Same ")))
 		}
 		if c.Basis == IdentityMatchEmail && c.NormalizedValue != nil && sharedMailbox(*c.NormalizedValue) {
 			warn("A shared inbox")
@@ -132,11 +169,11 @@ func (s *Store) annotateMatches(ctx context.Context, tx *loggedTx, page []Identi
 	}
 	for i := range page {
 		c := &page[i]
-		n := 0
+		var holders map[int64]bool
 		if c.NormalizedValue != nil {
-			n = len(d.holders[duplicateKey{c.Basis, *c.NormalizedValue}])
+			holders = d.holders[duplicateKey{c.Basis, *c.NormalizedValue}]
 		}
-		c.annotate(*d.side(c.LeftKind, c.LeftID), *d.side(c.RightKind, c.RightID), n)
+		c.annotate(*d.side(c.LeftKind, c.LeftID), *d.side(c.RightKind, c.RightID), holders)
 	}
 	return nil
 }
