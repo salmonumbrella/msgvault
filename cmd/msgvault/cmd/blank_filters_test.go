@@ -11,13 +11,14 @@ import (
 )
 
 // A script with an unset variable passes a blank filter. Run as if the filter
-// were off, the command would change or upload everything.
+// were off, the command would change, upload, or export everything.
 func TestBlankFiltersAreRefused(t *testing.T) {
 	home := t.TempDir()
 	// "_" is a blank selector argument, refused under the name in blank.
 	tests := []struct{ command, blank string }{
 		{"deduplicate", "--account,--collection,--prefer"}, {"delete-staged", "--account"}, {"delete-staged _", "batch ID"},
 		{"backup restore _ --target=out", "snapshot ID"},
+		{"export-messages --start=2026-07-20T00:00:00Z --end=2026-07-21T00:00:00Z", "--source,--message-type"},
 		{"sync", "--skip-folder"}, {"sync _", "account"}, {"sync-full _", "account"},
 		{"sync-full", "--query,--after,--before,--skip-folder"},
 		{"add-discord", "--guild"}, {"sync-discord", "--after"}, {"sync-discord _", "guild"}, {"backfill-discord-media _", "guild"},
@@ -51,8 +52,10 @@ func TestBlankFiltersAreRefused(t *testing.T) {
 				command, _, err := rootCmd.Find(args[2:])
 				require.NoError(t, err)
 				command.Flags().VisitAll(func(flag *pflag.Flag) { flag.Changed = false })
-				err = executeRootForTest(t.Context(), strings.NewReader(""), io.Discard, io.Discard, args...)
+				var stdout strings.Builder
+				err = executeRootForTest(t.Context(), strings.NewReader(""), &stdout, io.Discard, args...)
 				require.ErrorContains(t, err, "invalid "+blank+": blank value")
+				require.Empty(t, stdout.String())
 			})
 		}
 	}
