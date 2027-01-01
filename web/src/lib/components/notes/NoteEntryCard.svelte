@@ -114,7 +114,8 @@
 <style>
   .meta { color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
   .body { white-space: pre-wrap; }
-  .titled { display: inline-flex; flex-direction: column; max-width: 100%; vertical-align: top; }
+  .titled { display: inline-flex; flex-direction: column; max-width: 100%; vertical-align: top; text-decoration: none; }
+  .titled bdi { text-decoration: underline; }
   /* Words in a line of text keep the line's height on touch screens too. */
   .inline.inline.inline { min-height: 0; }
   .fields { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-group); }
