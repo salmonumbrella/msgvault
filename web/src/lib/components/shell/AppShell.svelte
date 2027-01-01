@@ -1781,7 +1781,8 @@
     onclose={closeRunHistory} onNavigate={openOperationAuthority} onAnnounce={announceOperation}
     onConfigure={openVisualAttachmentSettings} />
 {/if}
-<div bind:this={flashRoot}><FlashBanner /></div>
+<!-- Kit's default offset, below any cutout at the top. -->
+<div bind:this={flashRoot}><FlashBanner top="calc(44px + env(safe-area-inset-top, 0px))" /></div>
 {#if exploreState.current.workspace === 'relationships' && directoryReviewController.mergeRequired}
   {@const merge = directoryReviewController.mergeRequired}
   {#key merge.candidateID}<PersonBindingConflictModal {client} conflict={merge.conflict}
@@ -1837,8 +1838,8 @@
 
   .app-shell {
     display: flex;
-    height: 100vh;
-    min-height: 100vh;
+    height: 100dvh;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     overflow: hidden;
     background: var(--bg-primary);
     color: var(--text-primary);

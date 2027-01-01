@@ -1,0 +1,141 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { view } from '../src/lib/components/shell/fixtures.test-support';
+import { stubOperationStatus } from './kit-ui';
+
+type Insets = { top: number; right: number; bottom: number; left: number };
+
+const portrait: Insets = { top: 47, right: 0, bottom: 34, left: 0 };
+const landscape: Insets = { top: 24, right: 59, bottom: 21, left: 59 };
+
+test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/session', (route) => route.fulfill({ json: { auth_mode: 'loopback', https: false, plain_http_warning: false } }));
+  await page.route('**/api/v1/settings', (route) => route.fulfill({ json: { settings: [], pending_restart: false } }));
+  await page.route('**/api/v1/explore', (route) => route.fulfill({ json: { rows: [], total_count: 0, cache_revision: 'phone-shell', search_provenance: {} } }));
+  await page.route('**/api/v1/saved-views', (route) => route.fulfill({ json: { saved_views: [] } }));
+  await page.route('**/api/v1/sources/status', (route) => route.fulfill({ json: { sources: [] } }));
+  await stubOperationStatus(page);
+});
+
+/** Gives the page the cutouts of a notched phone, as env(safe-area-inset-*) reports them. */
+async function setSafeAreas(page: Page, insets: Insets): Promise<void> {
+  const session = await page.context().newCDPSession(page);
+  await session.send('Emulation.setSafeAreaInsetsOverride', { insets });
+}
+
+async function expectClearOfCutouts(page: Page, control: Locator, insets: Insets): Promise<void> {
+  await expect(control).toBeVisible();
+  // A short screen scrolls the sidebar, so bring the control to where a tap would find it.
+  await control.evaluate((element) => element.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+  const box = (await control.boundingBox())!;
+  const { width, height } = page.viewportSize()!;
+  expect.soft(box.x, `${control} left`).toBeGreaterThanOrEqual(insets.left);
+  expect.soft(box.y, `${control} top`).toBeGreaterThanOrEqual(insets.top);
+  expect.soft(box.x + box.width, `${control} right`).toBeLessThanOrEqual(width - insets.right);
+  expect.soft(box.y + box.height, `${control} bottom`).toBeLessThanOrEqual(height - insets.bottom);
+}
+
+test('the shell fills the visible screen and the page behind it stays still', async ({ page }) => {
+  await setSafeAreas(page, portrait);
+  await page.goto('/?workspace=everything');
+  await expect(page.locator('.app-shell')).toBeVisible();
+  await expect(page.locator('meta[name="viewport"]')).toHaveAttribute('content', /viewport-fit=cover, interactive-widget=resizes-content/);
+  const measured = await page.evaluate(() => ({
+    shell: document.querySelector('.app-shell')!.getBoundingClientRect().height,
+    visible: window.innerHeight,
+    scrollable: document.scrollingElement!.scrollHeight,
+    overscroll: getComputedStyle(document.documentElement).overscrollBehaviorY
+  }));
+  expect(measured).toEqual({ shell: 844, visible: 844, scrollable: 844, overscroll: 'none' });
+});
+
+test('the shell keeps its first and last controls clear of the cutouts', async ({ page }) => {
+  // Wide enough for the sidebar, which fills the shell from top to bottom.
+  await page.setViewportSize({ width: 932, height: 430 });
+  await setSafeAreas(page, landscape);
+  await page.goto('/?workspace=everything');
+  const sidebar = page.getByRole('complementary', { name: 'Sidebar' });
+  await expectClearOfCutouts(page, sidebar.getByRole('button', { name: 'Collapse sidebar' }), landscape);
+  await expectClearOfCutouts(page, sidebar.getByRole('button', { name: 'Help', exact: true }), landscape);
+  await expectClearOfCutouts(page, page.getByRole('button', { name: 'Display', exact: true }), landscape);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setSafeAreas(page, portrait);
+  await expectClearOfCutouts(page, page.getByRole('button', { name: 'Open navigation' }), portrait);
+});
+
+test('the navigation drawer keeps its controls clear of the cutouts', async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await setSafeAreas(page, landscape);
+  await page.goto('/?workspace=everything');
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Navigation' });
+  await expect(drawer.getByRole('button', { name: 'Help', exact: true })).toBeVisible();
+  for (const button of await drawer.locator('button:visible').all()) {
+    await expectClearOfCutouts(page, button, landscape);
+  }
+});
+
+test('a side panel keeps its header and footer controls clear of the cutouts', async ({ page }) => {
+  const batch = { id: 'batch-1', status: 'pending', created_at: '2026-07-19T10:00:00Z', description: 'Synthetic batch', created_by: 'web', message_count: 1, succeeded: 0, failed: 0 };
+  await page.route('**/api/v1/deletions', (route) => route.fulfill({ json: { manifests: [batch] } }));
+  await page.route('**/api/v1/deletions/batch-1', (route) => route.fulfill({ json: { ...batch, account: 'archive@example.com' } }));
+  await page.setViewportSize({ width: 844, height: 390 });
+  await setSafeAreas(page, landscape);
+  await page.goto('/?workspace=deletions');
+  await page.getByRole('table', { name: 'Staged deletions' }).getByRole('row').nth(1).click();
+  const panel = page.locator('.side-panel');
+  await expectClearOfCutouts(page, panel.getByRole('button', { name: 'Close', exact: true }), landscape);
+  await expectClearOfCutouts(page, panel.getByRole('button', { name: 'Cancel batch' }), landscape);
+});
+
+test('Login clears the cutouts and keeps Log in on screen with the key field focused', async ({ page }) => {
+  await page.route('**/api/session', (route) => route.fulfill({ json: { auth_mode: 'required', https: true, plain_http_warning: false } }));
+  await setSafeAreas(page, portrait);
+  await page.goto('/');
+  const key = page.getByLabel('API key');
+  await key.focus();
+  await expectClearOfCutouts(page, page.locator('.boot-screen__brand'), portrait);
+  await expectClearOfCutouts(page, page.getByRole('button', { name: 'Log in' }), portrait);
+});
+
+test('dialogs keep their controls clear of the cutouts', async ({ page }) => {
+  // Loaded without a blob, so the viewer shows its header and footer and reads no content.
+  const file = { id: 1, message_id: 1, conversation_id: 1, filename: 'notes.txt', mime_type: 'text/plain', size_bytes: 12, content_state: 'missing_blob', content_available: false };
+  await page.route('**/api/v1/files/1', (route) => route.fulfill({ json: file }));
+  await page.route('**/api/v1/files/search', (route) => route.fulfill({ json: {
+    files: [{ ...file, key: 'file:1', entry_key: 'message:1', occurred_at: '2026-07-18T12:00:00Z', source_id: 1, source_type: 'synthetic', source_identifier: 'archive@example.com', containing_title: 'Synthetic item', mime_family: 'text' }],
+    total_count: 1, cache_revision: 'phone-shell', search_provenance: {}
+  } }));
+  const open = (state: object) => page.goto(`/?explore=${encodeURIComponent(JSON.stringify(state))}`);
+  const viewer = page.getByRole('dialog', { name: 'View notes.txt' });
+
+  // A full-height dialog, then one pinned to the top, under the status bar.
+  await setSafeAreas(page, portrait);
+  await open({ workspace: 'files', selectedRow: 'file:1' });
+  await expectClearOfCutouts(page, viewer.getByRole('button', { name: 'Close file viewer' }), portrait);
+  await page.goto('/?workspace=sources');
+  await page.getByRole('button', { name: 'Sync history' }).click();
+  await expectClearOfCutouts(page, page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }), portrait);
+
+  // Wide dialogs, beside the cutouts of a phone on its side.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await setSafeAreas(page, landscape);
+  await open({ workspace: 'files', selectedRow: 'file:1' });
+  await expectClearOfCutouts(page, viewer.getByRole('button', { name: 'Close file viewer' }), landscape);
+  await expectClearOfCutouts(page, viewer.getByRole('button', { name: 'Download notes.txt' }), landscape);
+  await open({ workspace: 'everything', selectedRow: 'archive-meeting:5' });
+  await expectClearOfCutouts(page, page.getByRole('button', { name: 'Close archived meeting' }), landscape);
+});
+
+test('a flash message shows below the top cutout', async ({ page }) => {
+  await page.route('**/api/v1/saved-views', (route) => route.fulfill({ json: { saved_views: [view(3, 'Project notes')] } }));
+  await page.route('**/api/v1/saved-views/3', (route) => route.fulfill({ status: 500, json: { error: 'synthetic', message: 'Synthetic failure' } }));
+  await setSafeAreas(page, portrait);
+  await page.goto('/?workspace=everything');
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('button', { name: 'Project notes actions' }).click();
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await expectClearOfCutouts(page, page.locator('.kit-flash-stack'), portrait);
+});

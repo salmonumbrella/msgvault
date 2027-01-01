@@ -19,7 +19,7 @@
 
 <!-- The scrim lets clicks through so the row that opened the panel can close it. -->
 <div class="side-panel">
-  <DetailDrawer ariaLabel={title} width="min(440px, 100vw)" closeOnOverlayClick={false} {onclose} {footer}>
+  <DetailDrawer ariaLabel={title} width="min(440px + env(safe-area-inset-right, 0px), 100vw)" closeOnOverlayClick={false} {onclose} {footer}>
     {#snippet header()}
       <h2 class="side-panel__title">{title}</h2>
       <IconButton size="sm" ariaLabel="Close" title="Close (Esc)" onclick={onclose}>
@@ -38,6 +38,7 @@
   }
 
   .side-panel :global(.kit-detail-drawer) {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) 0;
     pointer-events: auto;
   }
 

@@ -388,8 +388,8 @@
   title={displayFilename}
   ariaLabel={`View ${displayFilename}`}
   closeOnOverlayClick={false}
-  width="min(1280px, calc(100vw - 32px))"
-  maxWidth="min(1280px, calc(100vw - 32px))"
+  width="min(1280px, calc(100vw - 2 * max(16px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px))))"
+  maxWidth="min(1280px, calc(100vw - 2 * max(16px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px))))"
   closeLabel="Close file viewer"
   closable
   onclose={() => {

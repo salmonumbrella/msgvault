@@ -24,7 +24,8 @@
 </script>
 
 <Modal ariaLabel="Archived meeting" closeLabel="Close archived meeting" title="Archived meeting"
-  width="min(1100px, 96vw)" maxWidth="min(1100px, 96vw)" onclose={onClose}>
+  width="min(1100px, 96vw - 2 * max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)))"
+  maxWidth="min(1100px, 96vw - 2 * max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)))" onclose={onClose}>
   <div class="archive-reader">
     {#if message}
       <ReadingPane {client} selection={{ kind: 'archive', message }} {predicate}

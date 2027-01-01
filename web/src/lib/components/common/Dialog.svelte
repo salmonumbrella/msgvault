@@ -97,7 +97,7 @@
     onclose={dismiss}
     closable={false}
     width={`var(--dialog-width-${width})`}
-    maxWidth="calc(100vw - 2 * var(--dialog-inset))"
+    maxWidth="calc(100vw - 2 * max(var(--dialog-inset), env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)))"
     maxHeight="calc(100svh - var(--dialog-top) - var(--dialog-inset))"
     footer={primaryLabel ? footer : undefined}
   >
@@ -124,8 +124,8 @@
     --dialog-top: 32px;
   }
   .dialog-shell :global(.kit-modal-overlay) {
-    align-items: flex-start;
-    padding-top: var(--dialog-top);
+    justify-content: flex-start;
+    padding-top: max(var(--dialog-top), env(safe-area-inset-top) + var(--space-group));
   }
   @media (max-width: 640px) {
     .dialog-shell { --dialog-top: var(--space-6); }

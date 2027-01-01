@@ -80,8 +80,8 @@
   }
 
   .keyboard-help :global(.kit-modal-overlay) {
-    align-items: flex-start;
-    padding-top: 12svh;
+    justify-content: flex-start;
+    padding-top: max(12svh, env(safe-area-inset-top));
   }
 
   .keyboard-help-search {

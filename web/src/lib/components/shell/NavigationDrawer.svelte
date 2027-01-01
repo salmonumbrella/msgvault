@@ -56,6 +56,8 @@
     position: absolute;
     inset: 0 auto 0 0;
     height: 100%;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
+    background: var(--bg-sidebar, var(--bg-surface));
     box-shadow: var(--shadow-lg);
   }
 </style>
