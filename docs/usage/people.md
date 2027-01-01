@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-15"
+last_edited: "2027-01-01"
 title: People and Profiles
 description: Find people across your archive, keep their details together, and understand your contact history.
 ---
@@ -698,6 +698,27 @@ both accept a date or RFC3339 timestamp.
 messages with citations. The guide covers enrollment, generation, reading in
 **People** **Details** or the TUI, refresh timing, and saved versions.
 For email-only contacts, [enable verified email](../configuration.md#peoplesweepbrief).
+
+## Follow up with someone
+
+Save a dated reminder on a person. Replace `7` with their person ID.
+
+```bash
+msgvault person reminder add 7 --text "Send the deck next Tuesday"
+msgvault person reminder list --due-within-days 0
+```
+
+Check the date in the confirmation. A weekday such as `Tuesday` means the
+next occurrence after today. `next Tuesday` means Tuesday of the following
+Monday-to-Sunday week. Relative dates use the daemon's `[activity]` timezone,
+which defaults to UTC. Set it to your local zone if your day starts at a
+different time.
+
+The list above includes overdue reminders and those due today across all
+people. Run it to check what needs attention. Reminders stay in your archive
+and don't send notifications. To finish a follow-up, use the reminder ID
+from the [list](../cli-reference.md#person-reminder), for example
+`msgvault person reminder done 1`.
 
 ## Keep a person’s follow-ups in view
 

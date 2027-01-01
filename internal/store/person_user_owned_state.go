@@ -84,6 +84,7 @@ func (s *Store) personHasUserOwnedStateScopeTx(
 				WHERE source = 'user' AND person_id = persons.id)
 			OR EXISTS (SELECT 1 FROM person_attribute_values
 				WHERE source = 'user' AND person_id = persons.id)
+			OR EXISTS (SELECT 1 FROM person_reminders WHERE person_id = persons.id)
 			OR EXISTS (SELECT 1 FROM daily_note_entry_persons
 				WHERE person_id = persons.id)`+policyClause+`
 			OR EXISTS (

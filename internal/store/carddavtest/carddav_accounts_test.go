@@ -324,6 +324,7 @@ func TestCardDAVSetBookRolesUnsubscribePreservesUserLinkedImports(t *testing.T) 
 		carddavfixture.RemoteResource(book.CanonicalURL+"remote-employment.vcf", "remote-employment", "Remote Employment", "remote-employment@example.test", `"one"`),
 		carddavfixture.RemoteResource(book.CanonicalURL+"daily-note.vcf", "daily-note", "Daily Note", "daily-note@example.test", `"one"`),
 		carddavfixture.RemoteResource(book.CanonicalURL+"user-attribute.vcf", "user-attribute", "User Attribute", "user-attribute@example.test", `"one"`),
+		carddavfixture.RemoteResource(book.CanonicalURL+"reminder.vcf", "reminder", "Reminder", "reminder@example.test", `"one"`),
 	}
 	_, err = st.ApplyCardDAVSyncPlanContext(t.Context(), carddavrecord.SyncPlan{
 		AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
@@ -332,7 +333,7 @@ func TestCardDAVSetBookRolesUnsubscribePreservesUserLinkedImports(t *testing.T) 
 	require.NoError(err)
 	mappings, err := carddavrepo.New(st.Core()).ListResources(t.Context(), book.ID)
 	require.NoError(err)
-	require.Len(mappings, 5)
+	require.Len(mappings, len(resources))
 	personByHref := make(map[string]int64, len(mappings))
 	revisionAtBind := make(map[int64]int64, len(mappings))
 	for _, mapping := range mappings {
@@ -358,6 +359,11 @@ func TestCardDAVSetBookRolesUnsubscribePreservesUserLinkedImports(t *testing.T) 
 		Title: new("Imported Role"), Source: store.ProvenanceCardDAVImport,
 	})
 	require.NoError(err)
+	reminderPersonID := personByHref[resources[5].Href]
+	_, err = st.CreatePersonReminderContext(t.Context(), store.PersonReminderInput{
+		PersonID: reminderPersonID, Title: "Call", DueDate: "2026-08-19",
+	})
+	require.NoError(err)
 	dailyNotePersonID := personByHref[resources[3].Href]
 	note, err := st.CreateDailyNoteEntryContext(t.Context(), store.DailyNoteEntryInput{
 		LocalDate: "2026-08-19", Body: "Follow up", Author: "user",
@@ -379,7 +385,7 @@ func TestCardDAVSetBookRolesUnsubscribePreservesUserLinkedImports(t *testing.T) 
 	require.NoError(err)
 
 	for _, personID := range []int64{
-		userEmploymentPersonID, remoteEmploymentPersonID, dailyNotePersonID, userAttributePersonID,
+		userEmploymentPersonID, remoteEmploymentPersonID, dailyNotePersonID, userAttributePersonID, reminderPersonID,
 	} {
 		person, getErr := st.GetPersonContext(t.Context(), personID)
 		require.NoError(getErr)
@@ -399,6 +405,8 @@ func TestCardDAVSetBookRolesUnsubscribePreservesUserLinkedImports(t *testing.T) 
 	_, err = st.GetPersonContext(t.Context(), remoteEmploymentPersonID)
 	require.ErrorIs(err, store.ErrPersonNotFound,
 		"non-user employment must not turn a remote-only person into user-owned state")
+	_, err = st.GetPersonContext(t.Context(), reminderPersonID)
+	require.NoError(err, "reminder must preserve its imported person")
 	_, err = st.GetPersonContext(t.Context(), dailyNotePersonID)
 	require.NoError(err, "daily-note target must preserve its imported person")
 	_, err = st.GetPersonContext(t.Context(), userAttributePersonID)

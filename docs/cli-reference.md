@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -5576,6 +5576,30 @@ still block sending. msgvault has no email sender.
 still require the provider grant. Clearing a rule restores inheritance.
 
 ---
+
+## person reminder
+
+Save a follow-up, list reminders by effective date, or mark one complete.
+
+```text
+msgvault person reminder add <person-id> --text "Send the deck next Tuesday" [--json]
+msgvault person reminder list [--person <id>] [--due-within-days <days>] [--all] [--json]
+msgvault person reminder done <reminder-id> [--json]
+```
+
+`add` reads the first English date phrase and prints the reminder ID, title,
+and date. Try `today`, `tomorrow`, `Fri`, `next week`, `next month`, `in 2 weeks`,
+`Dec 5`, `5 December`, or an exact date such as `2027-01-15`. Next week starts
+on Monday. Next month starts on the first. A date alone gives the title
+“Follow up”.
+
+`list` shows open reminders for everyone by default. Use `--person` to limit
+the list to one person and `--all` to include completed reminders.
+`--due-within-days` accepts 0 through 3660 and includes overdue reminders.
+Zero sets the cutoff to today in the daemon's `[activity]` timezone (UTC by
+default). A snooze moves the effective date to the snooze date.
+
+See [Follow up with someone](usage/people.md#follow-up-with-someone).
 
 ## person agenda
 

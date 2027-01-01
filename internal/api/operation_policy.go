@@ -55,6 +55,13 @@ var operationPolicies = map[string]OperationPolicy{
 	"updateMessageTags":          {},
 	"archiveMessage":             {Delegated: true},
 
+	"createPersonReminder": {},
+	"listReminders":        {},
+	"completeReminder":     {},
+	"reopenReminder":       {},
+	"snoozeReminder":       {},
+	"patchReminder":        {},
+
 	"createDayEntry":         {},
 	"deleteDayEntry":         {},
 	"getActivityDay":         {},

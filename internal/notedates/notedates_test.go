@@ -1,0 +1,71 @@
+package notedates
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestFind(t *testing.T) {
+	tuesday := time.Date(2026, 10, 13, 9, 0, 0, 0, time.UTC)
+	cases := []struct{ text, want, title string }{
+		{"Send the pilot numbers next Tuesday", "2026-10-20", "Send the pilot numbers"},
+		{"Call about the offer on Friday", "2026-10-16", "Call about the offer"},
+		{"Check in tomorrow", "2026-10-14", "Check in"},
+		{"Check in on Friday", "2026-10-16", "Check in"},
+		{"Send it to Alex on Friday at noon", "2026-10-16", "Send it to Alex at noon"},
+		{"tomorrow and Friday", "2026-10-14", "And Friday"},
+		{"next fri", "2026-10-23", "Follow up"},
+		{"tomorrow", "2026-10-14", "Follow up"},
+		{"in 2 weeks check in", "2026-10-27", "Check in"},
+		{"in a month", "2026-11-13", "Follow up"},
+		{"next week", "2026-10-19", "Follow up"},
+		{"renew the lease next month", "2026-11-01", "Renew the lease"},
+		{"Dec 5 dinner", "2026-12-05", "Dinner"},
+		{"5 December dinner", "2026-12-05", "Dinner"},
+		{"Jan 3", "2027-01-03", "Follow up"},
+		{"Oct 13", "2026-10-13", "Follow up"},
+		{"by 2026-11-02 send it", "2026-11-02", "Send it"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.text, func(t *testing.T) {
+			m, ok := Find(tc.text, tuesday)
+			require.True(t, ok)
+			assert.Equal(t, tc.want, m.Date)
+			assert.Equal(t, tc.title, ReminderTitle(tc.text, m))
+		})
+	}
+}
+
+func TestFindWeekdayIsStrictlyAfterToday(t *testing.T) {
+	friday := time.Date(2026, 10, 16, 23, 0, 0, 0, time.UTC)
+	m, ok := Find("Friday", friday)
+	require.True(t, ok)
+	assert.Equal(t, "2026-10-23", m.Date)
+}
+
+func TestFindRejects(t *testing.T) {
+	today := time.Date(2026, 10, 13, 0, 0, 0, 0, time.UTC)
+	for _, text := range []string{"no date here", "Feb 30", "in 0 days", "in 400 days", "mondays", "2026-13-01"} {
+		_, ok := Find(text, today)
+		assert.False(t, ok, text)
+	}
+}
+
+func TestFindUsesTodaysLocation(t *testing.T) {
+	zone := time.FixedZone("UTC+14", 14*3600)
+	// 2026-10-13 12:00 UTC is already 2026-10-14 in UTC+14.
+	m, ok := Find("tomorrow", time.Date(2026, 10, 13, 12, 0, 0, 0, time.UTC).In(zone))
+	require.True(t, ok)
+	assert.Equal(t, "2026-10-15", m.Date)
+}
+
+func TestFindMonthEndAndByteOffsets(t *testing.T) {
+	text := "Café in 1 month"
+	m, ok := Find(text, time.Date(2024, 1, 31, 0, 0, 0, 0, time.UTC))
+	require.True(t, ok)
+	assert.Equal(t, "2024-02-29", m.Date)
+	assert.Equal(t, "in 1 month", text[m.Start:m.End])
+}
