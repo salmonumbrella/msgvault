@@ -11,7 +11,6 @@ import (
 	"go.kenn.io/msgvault/internal/personenrichment"
 	"go.kenn.io/msgvault/internal/personfacts"
 	"go.kenn.io/msgvault/internal/store/dbcore"
-	"go.kenn.io/msgvault/internal/store/enrichment"
 	"go.kenn.io/msgvault/internal/store/enrichment/ledger"
 )
 
@@ -86,7 +85,7 @@ func (s *Store) TakeBackPersonResearchAttemptContext(ctx context.Context, person
 				return json.Unmarshal([]byte(saved.String), answer)
 			}
 			if !done {
-				return enrichment.ErrResearchInProgress
+				return ledger.ErrResearchInProgress
 			}
 			if generation.Valid {
 				if err := s.withdrawResearchFactsTx(ctx, tx, personID, generation.Int64, answer); err != nil {

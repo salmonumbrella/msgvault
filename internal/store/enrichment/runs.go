@@ -19,7 +19,7 @@ var (
 	ErrResearchDisabled             = errors.New("person research is disabled")
 	ErrInvalidProfile               = errors.New("invalid person enrichment profile")
 	ErrNotTracked                   = errors.New("person is not tracked")
-	ErrResearchInProgress           = errors.New("this provider already has an unfinished lookup for this person")
+	ErrResearchInProgress           = ledger.ErrResearchInProgress
 	ErrRunNotTerminal               = errors.New("person enrichment run still owns nonterminal work")
 	ErrManualRunIdempotencyConflict = errors.New("manual person enrichment idempotency key belongs to another target")
 )
