@@ -457,7 +457,8 @@ A person's contact list is their `contact_frequency` attribute, an interval in
 days. Lists A, B, C, and D correspond to 21, 60, 180, and 365 days, while any
 other interval stays a custom list. Set a list with `person attributes set`,
 where `--list` writes the matching interval through the same audited attribute
-writer:
+writer, or choose **Keep in touch** for a person in the
+[command palette](../web-ui.md#keyboard-controls):
 
 ```bash
 msgvault person attributes set 7 contact_frequency --list A
@@ -535,7 +536,9 @@ groups.
 
 In Settings you can make, rename, reorder, and delete groups, change their
 icons, add people, and open a group's people in the People list. **Undo** takes
-out the person you just added. To remove people later, use the API. See
+out the person you just added. You can also
+[add someone to a group from the command palette](../web-ui.md#keyboard-controls).
+To remove people later, use the API. See
 [Settings › People](/docs/web-ui/#people-catalog-settings) for the controls.
 
 With the API, send `{"name":"Investors","icon":"briefcase"}` to
@@ -617,7 +620,8 @@ to CardDAV, Notes map to the vCard `NOTE` property.
 Private notes are one running text about a person. Dated notes record what
 happened on a day: open a saved person in **People → Details** and write under
 **Dated notes**. Choose **Note**, **Call**, **Meeting**, or **Email** and a
-date up to today, then select **Save**.
+date up to today, then select **Save**. You can also
+[log a note from the command palette](../web-ui.md#keyboard-controls).
 
 Type `@` to mention another saved person; the note then shows on their page
 too. Use a note's menu to edit its text or kind, or to delete it from every

@@ -935,6 +935,30 @@ the name you typed, **Create person** saves it as a new person and opens their
 page. The palette doesn't list senders you haven't saved. Search for them in
 **People** before creating someone who has already written to you.
 
+To act on a saved person without opening their page, highlight them and press
+`→` at the end of your text, or select **»** on their row. Then press a letter:
+
+| Key | Action |
+|---|---|
+| `O` | **Open** their page, as `Enter` on their row does |
+| `N` | **Log a note** in the same form as [Dated notes](usage/people.md#keep-dated-notes) on their page. `Ctrl Enter`, or `⌘ Enter` on Mac, saves it. `Esc` goes back and keeps the unsent text |
+| `L` | **Add to group**. Type to narrow the groups, or to create one with a new name |
+| `T` | **Keep in touch**. Choose [contact list](usage/people.md#keep-in-touch-with-contact-lists) A to D, or **Stop** to take them off their list |
+
+After a group or contact list change, **Undo** appears under the search box
+until your next action. It doesn't delete a group you just created, and it
+leaves a contact list alone if it has changed since.
+
+Hold `Shift` to see the highlighted person's organizations, tags, groups,
+contact list, and last contact.
+
+To save a note by name, type `>`, the person's whole name, and the note, or
+choose **Log a note** to start the line. For example, `> Ada Rivers sent the
+deck` and `Enter` saves "sent the deck" on Ada Rivers, dated today, and leaves
+`>` ready for the next note. Until the name is complete, choose from the
+matching people. If several people share it, choose who the note is for.
+`Esc` asks once before discarding the line.
+
 To narrow saved people, type a filter name and a colon, such as `tag:`, and
 choose a value from the list. You can also type the whole filter followed by a
 space. Type `filter` to see all five:
@@ -965,7 +989,8 @@ search for an email address or phone number, because the **People** list can't
 run those searches.
 
 Before you type, **Recent** starts with the last three people you opened or
-created from the palette. This list is kept only in this browser.
+created from the palette, leaving out any who share a name; type the name to
+find them. This list is kept only in this browser.
 
 ## Settings and restart behavior
 

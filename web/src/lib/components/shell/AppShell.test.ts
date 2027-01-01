@@ -2,10 +2,11 @@ import { directoryPerson, person, mergeResult } from '../../directory/entity-fix
 import { emptyProfile } from '../../directory/profile-fixtures.test-support';
 import { lanes, visualStatus } from '../../../test/operations';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { appShortcuts, MEDIA } from '@kenn-io/kit-ui';
+import { appShortcuts, MEDIA, todayStr } from '@kenn-io/kit-ui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRawSnippet, getContext, mount, tick, unmount, type ComponentProps } from 'svelte';
 
+import { entries, golden } from '../../timeline/fixtures.test-support';
 import { meetingFixtureResponse, meetingMetrics } from '../../meetings/fixtures.test-support';
 import { createCaptureClient } from '../../telemetry/capture.test-support';
 import { LOAD_THROUGH_END_MAX_PAGES } from '../../explore/paging';
@@ -16,6 +17,7 @@ import { startTelemetryReporting, stopTelemetryReporting } from '../../telemetry
 import AppShell from './AppShell.svelte';
 import { ShellData } from './shell-data.svelte';
 import SettingsWorkspace from '../settings/SettingsWorkspace.svelte';
+import PeopleGroupsSettings from '../settings/PeopleGroupsSettings.svelte';
 import type { CardDAVSettingsRequest } from '../../carddav/navigation';
 import { IntegrationReadiness } from '../../kata/kata-ready.svelte';
 import { mediaReadinessKey } from '../../search/media-ready.svelte';
@@ -819,6 +821,111 @@ describe('AppShell', () => {
       await fireEvent.click(screen.getByRole('menuitem', { name: 'Delete…' }));
       await fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
       await waitFor(() => expect(recent()).toEqual([]));
+    } finally { rendered.unmount(); state.destroy(); }
+  });
+
+  it('reads the open person page, the Settings groups and the Timeline again after the palette changes them', async () => {
+    window.history.replaceState(null, '', '/?workspace=relationships');
+    const state = new ExploreState(window);
+    state.commitNavigation({ relationshipFacet: 'people', directoryPersonID: 7 });
+    const known = directoryPersonFetch();
+    const groups = [{ id: 4, name: 'Board', icon: 'users', member_count: 0 }];
+    const requests: string[] = [];
+    const notes = [entries[4]!];
+    const client = createAPIClient(async (input, init) => {
+      const request = input as Request;
+      const path = new URL(request.url).pathname;
+      requests.push(`${request.method} ${path}`);
+      if (path === '/api/v1/timeline') {
+        const result = golden();
+        result.days![0]!.notes = [...notes];
+        return Response.json(result);
+      }
+      if (path === `/api/v1/days/${todayStr()}/entries`) {
+        const { body } = await request.json() as { body: string };
+        notes.push({ ...entries[4]!, ref: `note:${notes.length + 17}`, note: { author: 'owner', untrusted_text: { text: body } } });
+        return Response.json({ id: notes.length + 16 }, { status: 201 });
+      }
+      if (path === '/api/v1/people/directory') {
+        const response = await known(input, init);
+        return Response.json({ ...await response.json(), cadence_presets: [{ list: 'B', days: 60 }] });
+      }
+      if (path === '/api/v1/people/7/attributes' && new URL(request.url).searchParams.has('universal_id')) {
+        return Response.json({ attributes: [{ definition: { slug: 'contact_frequency' }, current: [] }] });
+      }
+      if (path === '/api/v1/people/7/attributes/contact_frequency') return Response.json({ value: { id: 42 } });
+      if (path === '/api/v1/person-groups') {
+        if (request.method === 'GET') return Response.json({ groups });
+        groups.push({ id: 5, name: 'Boa', icon: 'users', member_count: 0 });
+        return Response.json(groups[1], { status: 201 });
+      }
+      if (path.startsWith('/api/v1/person-groups/5/members')) {
+        const removing = path.endsWith('/remove');
+        groups[1]!.member_count = removing ? 0 : 1;
+        return Response.json(removing ? { removed_person_ids: [7] } : { added_person_ids: [7] });
+      }
+      return known(input, init);
+    });
+    const settings = createRawSnippet(() => {
+      const watchGroups = getContext('msgvault:watch-person-groups');
+      return { render: () => '<div></div>', setup: element => {
+        const section = mount(PeopleGroupsSettings, { target: element, props: { client },
+          context: new Map([['msgvault:watch-person-groups', watchGroups]]) });
+        return () => { void unmount(section); };
+      } };
+    });
+    const rendered = render(AppShell, { client, state, settings, enabled: false });
+    try {
+      await screen.findByRole('button', { name: 'More actions' });
+      await fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+      const palette = await screen.findByRole('dialog', { name: 'Messages commands' });
+      const input = within(palette).getByRole('combobox');
+      await fireEvent.input(input, { target: { value: 'Synthetic' } });
+      await within(palette).findByRole('option', { name: /Synthetic Person/ });
+      await fireEvent.keyDown(input, { key: 'ArrowRight' });
+      await fireEvent.keyDown(input, { key: 't' });
+      const list = await within(palette).findByRole('option', { name: /List B/ });
+      const before = requests.length;
+      await fireEvent.click(list);
+      await waitFor(() => expect(requests.slice(before)).toContain('GET /api/v1/people/7'));
+
+      // The palette opens over Settings too, where a half-typed rename must outlast its writes.
+      state.commitNavigation({ workspace: 'settings' });
+      await fireEvent.click(await screen.findByRole('button', { name: 'Rename Board' }));
+      const rename = screen.getByRole('textbox', { name: 'New name for Board' });
+      await fireEvent.input(rename, { target: { value: 'Boards' } });
+      const section = within(screen.getByRole('region', { name: 'Groups' }));
+      await within(palette).findByRole('option', { name: /Synthetic Person/ });
+      await waitFor(() => expect((input as HTMLInputElement).value).toBe('Synthetic'));
+      await fireEvent.keyDown(input, { key: 'ArrowRight' });
+      await fireEvent.keyDown(input, { key: 'l' });
+      await within(palette).findByRole('option', { name: 'Board' });
+      await fireEvent.input(input, { target: { value: 'Boa' } });
+      await fireEvent.click(await within(palette).findByRole('option', { name: 'Create group "Boa"' }));
+      await section.findByText('1 person');
+      expect(section.getByText('Boa')).toBeDefined();
+      await fireEvent.click(await within(palette).findByRole('button', { name: 'Undo' }));
+      await waitFor(() => expect(section.queryByText('1 person')).toBeNull());
+      expect(screen.getByRole('textbox', { name: 'New name for Board' })).toBe(rename);
+      expect(rename).toHaveProperty('value', 'Boards');
+
+      // The palette opens over the Timeline too, which shows notes saved by line and by form.
+      state.commitNavigation({ workspace: 'timeline' });
+      await screen.findByText('Authored daily note');
+      await fireEvent.input(input, { target: { value: '> Synthetic Person sent the deck' } });
+      await within(palette).findByRole('option', { name: /^Log for Synthetic Person/ });
+      await fireEvent.keyDown(input, { key: 'Enter' });
+      await within(palette).findByText('Note saved for Synthetic Person');
+      await screen.findByText('sent the deck');
+      await fireEvent.input(input, { target: { value: 'Synthetic' } });
+      await within(palette).findByRole('option', { name: /Synthetic Person/ });
+      await fireEvent.keyDown(input, { key: 'ArrowRight' });
+      await fireEvent.keyDown(input, { key: 'n' });
+      const note = within(palette).getByRole('textbox', { name: 'Note' });
+      await fireEvent.input(note, { target: { value: 'booked a call' } });
+      await fireEvent.keyDown(note, { key: 'Enter', metaKey: true });
+      await waitFor(() => expect(within(palette).queryByRole('textbox', { name: 'Note' })).toBeNull());
+      await screen.findByText('booked a call');
     } finally { rendered.unmount(); state.destroy(); }
   });
 

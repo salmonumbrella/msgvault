@@ -43,8 +43,9 @@ function pill(field: FacetField, name: string, value = name): Facet {
 // Phones type curly quotes, capitals and a space after the colon by themselves.
 const token = /(?<!\S)([a-z]+):(?:\s+(?![a-z]+:))?(?:["“”]([^"“”]*)(?:["“”]|$)|((?:["“”][^"“”]*["“”])?\S*))(\s+|$)/gi;
 const fieldNamed = (name: string) => FACET_FIELDS.find(item => item.field === name.toLowerCase())?.field;
-// Exact but for case, however the accents were typed or stored: the store compares names in NFC.
-const exact = (text: string) => text.normalize('NFC').toLowerCase();
+// Exact but for case, as the store compares names: in NFC, with ß as ss and dotless ı apart from i.
+export const exact = (text: string) =>
+  text.normalize('NFC').toLowerCase().replace(/[^ı]+/gu, (s) => s.toUpperCase().toLowerCase());
 
 export function takeFacets(text: string, groups: readonly FacetValue[] = []) {
   const facets: Facet[] = [];

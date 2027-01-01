@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { dismissFlash, FlashBanner, getFlashes, type PaletteCommand } from '@kenn-io/kit-ui';
+import { dismissFlash, FlashBanner, getFlashes, todayStr, type PaletteCommand } from '@kenn-io/kit-ui';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createAPIClient } from '../../api/client';
 import { RecentPeople } from '../../commands/people-palette';
@@ -18,6 +18,8 @@ function renderPalette(
   const searches: string[] = [];
   const filtered: Record<string, string>[] = [];
   const writes: unknown[] = [];
+  /** Every write but Create person, as it was sent. */
+  const sent: [string, string, unknown][] = [];
   const client = createAPIClient(async (input) => {
     const request = requestOf(input);
     const path = pathOf(request);
@@ -33,7 +35,10 @@ function renderPalette(
       return create();
     }
     const list = lists[path];
-    if (list) return list(new URL(request.url).searchParams);
+    if (list) {
+      if (request.method !== 'GET') sent.push([request.method, path, await request.clone().json().catch(() => undefined)]);
+      return list(new URL(request.url).searchParams);
+    }
     throw new Error(`unexpected ${request.method} ${path}`);
   });
   const opened = vi.fn();
@@ -46,12 +51,12 @@ function renderPalette(
     recentPeople: new RecentPeople(),
     onopenperson: opened,
     onshowpeople: shown,
-    oncreated: created,
+    onchanged: created,
     commands,
     fallbacks: (query: string) => [{ id: 'search:archive', label: `Search archive for "${query}"`, section: 'Search' }],
     onrun: (command: PaletteCommand) => ran.push(command.id),
   });
-  return { searches, filtered, writes, opened, created, ran, shown, rerender };
+  return { searches, filtered, writes, sent, opened, created, ran, shown, rerender };
 }
 
 const people = (...rows: ReturnType<typeof person>[]) => Response.json({ people: rows });
@@ -155,11 +160,16 @@ it('never replaces a newer answer with a late one', async () => {
 });
 
 it('shows three recent people when empty and none among other matches', async () => {
-  localStorage.setItem(RECENT_KEY, JSON.stringify([1, 2, 3, 4].map((id) => ({ id, label: `Recent ${id}` }))));
+  // Nothing on a row tells two recent namesakes apart, so neither is listed.
+  localStorage.setItem(RECENT_KEY, JSON.stringify([
+    { id: 5, label: 'Ada Rivers' },
+    { id: 6, label: 'Ada Rivers' },
+    ...[1, 2, 3, 4].map((id) => ({ id, label: `Recent ${id}` })),
+  ]));
   const { opened, searches } = renderPalette(() => people());
   await screen.findByRole('option', { name: 'Recent 1' });
   expect(options()).toEqual(
-    ['Recent 1', 'Recent 2', 'Recent 3', 'People', ...filterRows].map((label) => expect.stringContaining(label)),
+    ['Recent 1', 'Recent 2', 'Recent 3', 'People', 'Log a note', ...filterRows].map((label) => expect.stringContaining(label)),
   );
   await type('?');
   expect(options()).toEqual(['Search archive for "?"']);
@@ -403,4 +413,324 @@ it("offers a row for each filter, which types its name without running an app co
   expect(box()).toBe('tag:');
   await screen.findByRole('option', { name: /mentor/ });
   expect(ran).toEqual([]);
+});
+
+const text = (pattern: RegExp) => screen.findByText(pattern);
+const option = (name: string | RegExp) => screen.findByRole('option', { name });
+const footer = () => document.querySelector('.kit-command-palette__footer')!.textContent!.replace(/\s+/g, ' ').trim();
+const noteBox = () => screen.getByRole('textbox', { name: 'Note' }) as HTMLTextAreaElement;
+const findAda = () => renderPalette(() => people(person(7, 'Ada Rivers')), undefined, undefined, writable);
+const act = async (letter: string) => {
+  await type('ada');
+  await option(/Ada Rivers/);
+  await key('ArrowRight');
+  await key(letter);
+};
+const writable = {
+  '/api/v1/person-groups': () => Response.json({ id: 5, name: '> Boa', groups: [{ id: 4, name: 'Board' }] }),
+  '/api/v1/person-groups/4/members': () => Response.json({ added_person_ids: [] }),
+  '/api/v1/person-groups/5/members': () => Response.json({ added_person_ids: [7] }),
+  '/api/v1/person-groups/5/members/remove': () => Response.json({ removed_person_ids: [7] }),
+  [`/api/v1/days/${todayStr()}/entries`]: () => Response.json({ id: 1 }, { status: 201 }),
+};
+const saveURL = `/api/v1/days/${todayStr()}/entries`;
+
+it('lists the actions of a person by → or », and names the keys that work', async () => {
+  const { opened } = findAda();
+  await type('ada');
+  await option(/Ada Rivers/);
+  expect(footer()).toMatch(/open.*actions.*details.*close/);
+  await fireEvent.click(screen.getByRole('button', { name: 'Actions for Ada Rivers' }));
+  expect(options().map((row) => row.replace(/( [ONLT])+$/, ''))).toEqual(['Open', 'Log a note', 'Add to group', 'Keep in touch']);
+  await key('o');
+  expect(opened).toHaveBeenCalledExactlyOnceWith(7);
+});
+
+it('keeps a note as her unsent draft through Escape, and saves it with Cmd+Enter', async () => {
+  const { sent } = findAda();
+  await act('n');
+  await text(/^Note about Ada Rivers$/);
+  expect(document.activeElement).toBe(noteBox());
+  expect(footer()).toMatch(/save.*back/);
+  await fireEvent.input(noteBox(), { target: { value: 'Sent the deck' } });
+  await fireEvent.keyDown(noteBox(), { key: 'Escape' });
+  expect(screen.queryByRole('textbox', { name: 'Note' })).toBeNull();
+  expect(box()).toBe('ada');
+  await key('ArrowRight');
+  await key('n');
+  expect(noteBox().value).toBe('Sent the deck');
+  await fireEvent.keyDown(noteBox(), { key: 'Enter', metaKey: true });
+  await text(/^Note saved for Ada Rivers$/);
+  expect(screen.queryByRole('textbox', { name: 'Note' })).toBeNull();
+  expect(sent).toEqual([['POST', saveURL, { kind: 'note', body: 'Sent the deck', person_ids: [7] }]]);
+
+  // A failure that arrives after its form was left is said with her name, though the form was opened again.
+  const escape = () => fireEvent.keyDown(noteBox(), { key: 'Escape' });
+  const reopen = async () => {
+    await escape();
+    await key('ArrowRight');
+    await key('n');
+  };
+  const inline = /^Couldn't save the note$/;
+  const named = /^Ada Rivers: Couldn't save the note$/;
+  type Leave = (rerender: ReturnType<typeof findAda>['rerender']) => Promise<unknown>;
+  const ways: [Leave, RegExp][] = [
+    [async () => {}, inline],
+    [escape, named],
+    [(rerender) => rerender({ open: false }), named],
+    [reopen, named],
+  ];
+  for (const [leave, said] of ways) {
+    cleanup();
+    render(FlashBanner);
+    let answer!: (response: Response) => void;
+    const failing = renderPalette(() => people(person(7, 'Ada Rivers')), undefined, undefined, {
+      [saveURL]: () => new Promise<Response>((resolve) => (answer = resolve)),
+    });
+    await act('n');
+    await fireEvent.input(noteBox(), { target: { value: 'Sent the slides' } });
+    await fireEvent.keyDown(noteBox(), { key: 'Enter', metaKey: true });
+    await waitFor(() => expect(failing.sent).toHaveLength(1));
+    await leave(failing.rerender);
+    answer(Response.json({ message: 'Synthetic refusal' }, { status: 500 }));
+    await text(said);
+    expect(screen.queryByText(said === inline ? named : inline)).toBeNull();
+  }
+});
+
+it('creates a group from the typed name, and Undo takes the person out again', async () => {
+  const { sent, created } = findAda();
+  await act('l');
+  await option('Board');
+  expect(pills()).toEqual(['Add to group: Ada Rivers']);
+  // The picker owns the typed text, so `>` starts no note here.
+  await type('> Boa');
+  await fireEvent.click(await option('Create group "> Boa"'));
+  await text(/^Added Ada Rivers to > Boa$/);
+  expect(box()).toBe('ada');
+  expect(pills()).toEqual([]);
+  const undo = screen.getByRole('button', { name: 'Undo' });
+  undo.focus();
+  await fireEvent.click(undo);
+  expect(document.activeElement).toBe(screen.getByRole('combobox'));
+  await text(/^Removed Ada Rivers from > Boa$/);
+  expect(sent).toEqual([
+    ['POST', '/api/v1/person-groups', { name: '> Boa' }],
+    ['POST', '/api/v1/person-groups/5/members', { person_ids: [7] }],
+    ['POST', '/api/v1/person-groups/5/members/remove', { person_ids: [7] }],
+  ]);
+  expect(created).toHaveBeenLastCalledWith(7);
+});
+
+it.each([['board', 'Board'], ['STRASSE', 'Straße']])(
+  'says somebody is already in the group typed as %j, without Undo or an offer to create it',
+  async (typed, name) => {
+    renderPalette(() => people(person(7, 'Ada Rivers')), undefined, undefined, {
+      ...writable,
+      '/api/v1/person-groups': () => Response.json({ groups: [{ id: 4, name }] }),
+    });
+    await act('l');
+    await type(typed);
+    await option(name);
+    expect(screen.queryByRole('option', { name: /Create group/ })).toBeNull();
+    await enter();
+    await text(new RegExp(`^Ada Rivers is already in ${name}$`));
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  },
+);
+
+it.each(['Escape', 'Backspace'])('leaves a picker on %s with the search text and filter pills back', async (pressed) => {
+  renderPalette(() => people(person(7, 'Ada Rivers')), undefined, undefined, { ...lists, ...writable });
+  await type('tag:investor ');
+  await act('l');
+  expect(pills()).toEqual(['Add to group: Ada Rivers']);
+  expect(box()).toBe('');
+  await key(pressed);
+  expect(pills()).toEqual(['tag:investor']);
+  expect(box()).toBe('ada');
+});
+
+it('types the chosen name, and saves a `>` note once, dated today', async () => {
+  const { sent } = findAda();
+  await type('log');
+  await fireEvent.click(await option(/^Log a note/));
+  expect(box()).toBe('> ');
+  await type('> ada');
+  await fireEvent.click(await option(/Ada Rivers/));
+  expect(box()).toBe('> Ada Rivers ');
+  await option('Type a note for Ada Rivers');
+  await type('> Ada Rivers sent tag:x the deck ');
+  await option(/^Log for Ada Rivers: sent tag:x the deck/);
+  expect(pills()).toEqual([]);
+  expect(footer()).toMatch(/save/);
+  await enter();
+  await enter();
+  await text(/^Note saved for Ada Rivers$/);
+  expect(box()).toBe('> ');
+  expect(sent).toEqual([['POST', saveURL, { kind: 'note', body: 'sent tag:x the deck', person_ids: [7] }]]);
+
+  // After Ada is chosen, from a search or from Recent, a longer name typed over the line wins,
+  // though Enter comes before any search for it has answered.
+  for (const start of ['> Ad', '> ']) {
+    cleanup();
+    localStorage.setItem(RECENT_KEY, JSON.stringify([{ id: 7, label: 'Ada' }]));
+    const both = renderPalette(() => people(person(7, 'Ada'), person(8, 'Ada Rivers')), undefined, undefined, writable);
+    const chooseAda = async () => fireEvent.click(await option(/^Ada(?! Rivers)/));
+    await type(start);
+    await chooseAda();
+    expect(box()).toBe('> Ada ');
+    await type('> Ada Rivers sent the deck');
+    await enter();
+    await option(/^Log for Ada Rivers: sent the deck/);
+    await enter();
+    await text(/^Note saved for Ada Rivers$/);
+    expect(both.sent).toEqual([['POST', saveURL, { kind: 'note', body: 'sent the deck', person_ids: [8] }]]);
+  }
+
+  // Ada's page is full, so Ada Rivers is found only by a search for the whole name.
+  cleanup();
+  const later = renderPalette(
+    (query) => query === 'Ada Rivers'
+      ? people(person(8, 'Ada Rivers'))
+      : Response.json({ people: [person(7, 'Ada')], next_cursor: 'next' }),
+    undefined,
+    undefined,
+    writable,
+  );
+  await type('> Ada');
+  await fireEvent.click(await option(/^Ada(?! Rivers)/));
+  expect(box()).toBe('> Ada ');
+  await type('> Ada Rivers sent the deck');
+  await enter();
+  await option(/^Log for Ada Rivers: sent the deck/);
+  await enter();
+  await text(/^Note saved for Ada Rivers$/);
+  expect(later.sent).toEqual([['POST', saveURL, { kind: 'note', body: 'sent the deck', person_ids: [8] }]]);
+});
+
+it('keeps a `>` line whose save failed, and asks once before Escape drops it', async () => {
+  renderPalette(() => people(person(7, 'Ada Rivers')), undefined, undefined, {
+    [saveURL]: () => Response.json({ message: 'Synthetic refusal' }, { status: 500 }),
+  });
+  await type('> Ada Rivers sent the deck');
+  await option(/^Log for Ada Rivers/);
+  await enter();
+  await text(/^Synthetic refusal$/);
+  expect(box()).toBe('> Ada Rivers sent the deck');
+  await key('Escape');
+  await text(/^Press Escape again to discard the note$/);
+  expect(box()).toBe('> Ada Rivers sent the deck');
+  await type('> Ada Rivers sent the deck today');
+  await key('Escape');
+  expect(box()).toBe('> Ada Rivers sent the deck today');
+  await key('Escape');
+  expect(box()).toBe('');
+});
+
+it('puts a recent person on a contact list, and Undo takes them off', async () => {
+  localStorage.setItem(RECENT_KEY, JSON.stringify([{ id: 7, label: 'Ada Rivers' }]));
+  const attributes = (...current: unknown[]) =>
+    Response.json({ attributes: [{ definition: { slug: 'contact_frequency' }, current }] });
+  const frequency = vi.fn()
+    .mockReturnValueOnce(attributes())
+    .mockReturnValue(attributes({ id: 41, value: { integer: 21 } }));
+  const presets = [{ list: 'A', days: 21 }, { list: 'B', days: 60 }, { list: 'C', days: 180 }];
+  const { sent } = renderPalette(
+    () => Response.json({ people: [], cadence_presets: presets }),
+    undefined,
+    undefined,
+    {
+      '/api/v1/people/7/attributes': frequency,
+      '/api/v1/people/7/attributes/contact_frequency': () => Response.json({ value: { id: 42 } }),
+    },
+  );
+  await option(/Ada Rivers/);
+  await key('ArrowRight');
+  await key('t');
+  await option(/List B/);
+  expect(options()).toEqual([
+    expect.stringMatching(/List A.*Every 3 weeks/),
+    expect.stringMatching(/List B.*Every 2 months/),
+    expect.stringMatching(/List C/),
+  ]);
+  await fireEvent.click(screen.getByRole('option', { name: /List B/ }));
+  await text(/^Ada Rivers is on List B, every 2 months$/);
+  await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+  await text(/^Undone: Ada Rivers's contact list is as it was$/);
+  expect(sent.map(([method]) => method)).toEqual(['PUT', 'DELETE']);
+  // Now on List A: its letter must not pick out any other list.
+  await key('ArrowRight');
+  await key('t');
+  await option(/List B/);
+  await type('c');
+  expect(options()).toEqual([expect.stringMatching(/^List C/), expect.stringMatching(/^Stop/)]);
+});
+
+it('shows a card about a recent person while Shift is held, looked up by name', async () => {
+  localStorage.setItem(RECENT_KEY, JSON.stringify([{ id: 7, label: 'Ada Rivers' }]));
+  const identities = vi.fn(() => Response.json({ identities: [] }));
+  renderPalette(
+    () => people(person(8, 'Ada Rivers'), directoryPerson(7, { display_name: 'Ada Rivers', categories: ['investor'] })),
+    undefined,
+    undefined,
+    {
+      '/api/v1/people/7/groups': () => Response.json({ groups: [{ id: 4, name: 'Board' }] }),
+      '/api/v1/people/7/identities': identities,
+      '/api/v1/people/8/identities': identities,
+    },
+  );
+  await option(/Ada Rivers/);
+  await key('Shift');
+  await text(/^Board$/);
+  await text(/^investor$/);
+  expect(screen.queryByText('Organizations')).toBeNull();
+  // The card takes its person by ID, so it has no namesakes to tell apart.
+  expect(identities).not.toHaveBeenCalled();
+});
+
+it('says a failed name search failed, without asking again by itself', async () => {
+  const { searches } = renderPalette(() => Response.json({ message: 'Synthetic failure' }, { status: 500 }));
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await type('> Ada');
+    await vi.advanceTimersByTimeAsync(400);
+    await option("Couldn't search people");
+    // A retry would be waiting out the debounce.
+    await vi.advanceTimersByTimeAsync(400);
+    expect(searches).toEqual(['Ada']);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('saves on the chosen one of two people with one name, never on a guess', async () => {
+  localStorage.setItem(RECENT_KEY, JSON.stringify(
+    ['Ada Rivers', 'Ada Rivers', 'Bo Lane'].map((label, index) => ({ id: 7 + index, label })),
+  ));
+  const { sent } = renderPalette(
+    () => people(person(7, 'Ada Rivers'), person(8, 'Ada Rivers')),
+    undefined,
+    undefined,
+    {
+      ...writable,
+      '/api/v1/people/7/identities': () => Response.json({ identities: [{ kind: 'email', value: 'ada@example.com' }] }),
+      '/api/v1/people/8/identities': () => Response.json({ identities: [] }),
+    },
+  );
+  await type('> ');
+  expect(options()).toEqual([expect.stringContaining('Bo Lane')]);
+  await type('> Ada Rivers sent the deck');
+  await waitFor(() => expect(options()).toEqual([
+    expect.stringContaining('ada@example.com · Example Labs'),
+    expect.stringContaining('Person 8 · Example Labs'),
+  ]));
+  expect(screen.queryByRole('option', { name: /Log for/ })).toBeNull();
+  await key('ArrowDown');
+  // Choosing leaves the line as it was, and the save row must still take Enter.
+  await enter();
+  expect((await option(/^Log for Ada Rivers: sent the deck/)).getAttribute('aria-selected')).toBe('true');
+  expect(sent).toEqual([]);
+  await enter();
+  await text(/^Note saved for Ada Rivers$/);
+  expect(sent).toEqual([['POST', saveURL, { kind: 'note', body: 'sent the deck', person_ids: [8] }]]);
 });
