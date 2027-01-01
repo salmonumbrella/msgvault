@@ -1,12 +1,19 @@
 ---
-last_edited: "2026-12-08"
+last_edited: "2026-12-23"
 title: Frequently asked questions
 description: Common questions about msgvault, Gmail API safety, and what the tool can and cannot do.
 ---
 
 <p class="faq-question">Can msgvault send email or prepare a reply?</p>
 
-msgvault never sends email or chat messages. Operators can opt in to managed
+msgvault never sends email. It sends chat messages only through Beeper, with
+[`msgvault message send`](cli-reference.md#message-send), which you, or any
+script or assistant using your owner access, can run. That works only in a
+direct chat with one person, after you enable `[[beeper.drafts]]` for the source
+and set that person's delivery policy to `send_allowed`. Agent tokens and MCP
+tools cannot send.
+
+Operators can opt in to managed
 drafts for IMAP (`[[imap.drafts]]`), Gmail (`[[gmail.drafts]]`), Beeper
 (`[[beeper.drafts]]`), or local chat drafts so you can review and send them in
 your usual client. Mail drafts support `draft-reply`, `draft-compose`,
