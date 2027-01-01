@@ -332,6 +332,13 @@ func TestPersonRecordRefusals(t *testing.T) {
 	}
 }
 
+func callPersonTool(t *testing.T, session *sdkmcp.ClientSession, name string, args map[string]any) *sdkmcp.CallToolResult {
+	t.Helper()
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: args})
+	require.NoError(t, err)
+	return result
+}
+
 func TestPersonRecordLargeProfileAndSmallMedia(t *testing.T) {
 	backend, id := personRecordFixture(t)
 	session := loopOperationMCPSession(t, backend, []mcpserver.OperationFamily{mcpserver.OperationFamilyCurated}, &sdkmcp.ClientOptions{ElicitationHandler: func(_ context.Context, _ *sdkmcp.ElicitRequest) (*sdkmcp.ElicitResult, error) {
@@ -358,13 +365,7 @@ func TestPersonRecordLargeProfileAndSmallMedia(t *testing.T) {
 	})
 	t.Run("profile", func(t *testing.T) {
 		assertions, requirements := assert.New(t), require.New(t)
-		call := func(name string, args map[string]any) *sdkmcp.CallToolResult {
-			t.Helper()
-			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: args})
-			require.NoError(t, err)
-			return result
-		}
-		initial := loopToolOutput[mcpserver.StructuredPersonRecord](t, call("get_person_record", map[string]any{"person_id": id}))
+		initial := loopToolOutput[mcpserver.StructuredPersonRecord](t, callPersonTool(t, session, "get_person_record", map[string]any{"person_id": id}))
 		etag := initial.ETag
 		for batch := range 2 {
 			// JSON writes this control character as six bytes, so four addresses
@@ -373,14 +374,14 @@ func TestPersonRecordLargeProfileAndSmallMedia(t *testing.T) {
 			for i := range adds {
 				adds[i] = map[string]any{"address_kind": "postal", "free_text": fmt.Sprintf("address-%d-%d-%s", batch, i, strings.Repeat("\x01", 45000)), "envelope": map[string]any{"source": "user"}}
 			}
-			result := call("patch_person_record", map[string]any{"person_id": id, "etag": etag, "patch": map[string]any{"addresses": map[string]any{"add": adds}}})
+			result := callPersonTool(t, session, "patch_person_record", map[string]any{"person_id": id, "etag": etag, "patch": map[string]any{"addresses": map[string]any{"add": adds}}})
 			record := loopToolOutput[mcpserver.StructuredPersonRecord](t, result)
 			etag = record.ETag
 		}
 		var assembled bytes.Buffer
 		args := map[string]any{"person_id": id}
 		for {
-			chunk := loopToolOutput[mcpserver.StructuredPersonRecord](t, call("get_person_record", args))
+			chunk := loopToolOutput[mcpserver.StructuredPersonRecord](t, callPersonTool(t, session, "get_person_record", args))
 			assertions.Equal(etag, chunk.ETag)
 			requirements.NotNil(chunk.DataBase64)
 			decoded, err := base64.StdEncoding.DecodeString(*chunk.DataBase64)
@@ -400,14 +401,22 @@ func TestPersonRecordLargeProfileAndSmallMedia(t *testing.T) {
 		var profile generated.StructuredPersonProfile
 		requirements.NoError(json.Unmarshal(assembled.Bytes(), &profile))
 		requirements.Len(profile.Addresses, 4)
-		history := call("get_person_record_history", map[string]any{"person_id": id})
+		history := callPersonTool(t, session, "get_person_record_history", map[string]any{"person_id": id})
 		assertions.Equal("operation_response_limit_exceeded", loopToolFailure(t, history)["error"])
 		superseded := profile.Addresses[0]
 		patch := map[string]any{"addresses": map[string]any{"supersede": []int64{superseded.Envelope.ID}}}
-		updated := loopToolOutput[mcpserver.StructuredPersonRecord](t, call("patch_person_record", map[string]any{"person_id": id, "etag": etag, "patch": patch}))
+		updated := loopToolOutput[mcpserver.StructuredPersonRecord](t, callPersonTool(t, session, "patch_person_record", map[string]any{"person_id": id, "etag": etag, "patch": patch}))
 		assertions.NotEqual(etag, updated.ETag)
 		assertions.Nil(updated.Profile)
 	})
+}
+
+func projectTestActivity(t *testing.T, st *store.Store) {
+	t.Helper()
+	projector, err := activity.NewProjector(activityrepo.New(st), activity.Options{Timezone: "UTC", BatchSize: 10, MaxDirectCounterparts: 25})
+	require.NoError(t, err)
+	_, err = projector.RunOnce(t.Context())
+	require.NoError(t, err)
 }
 
 func TestMCPPersonActivityDays(t *testing.T) {
@@ -423,24 +432,15 @@ func TestMCPPersonActivityDays(t *testing.T) {
 		f.PersistEmail(storetest.EmailSpec{Thread: subject, Subject: subject, From: "ada@example.test",
 			To: []string{storetest.OwnerAddress}, SentAt: time.Date(2024, 1, day+1, 12, 0, 0, 0, time.UTC)})
 	}
-	projector, err := activity.NewProjector(activityrepo.New(f.Store), activity.Options{Timezone: "UTC", BatchSize: 10, MaxDirectCounterparts: 25})
-	require.NoError(t, err)
-	_, err = projector.RunOnce(t.Context())
-	require.NoError(t, err)
-	_, err = f.Store.CreateDailyNoteEntryContext(t.Context(), store.DailyNoteEntryInput{LocalDate: "2024-01-03", Body: "Lunch", PersonIDs: []int64{id}})
+	projectTestActivity(t, f.Store)
+	_, err := f.Store.CreateDailyNoteEntryContext(t.Context(), store.DailyNoteEntryInput{LocalDate: "2024-01-03", Body: "Lunch", PersonIDs: []int64{id}})
 	require.NoError(t, err)
 
 	session := loopOperationMCPSession(t, backend, nil, nil)
-	call := func(tool string, args map[string]any) *sdkmcp.CallToolResult {
-		t.Helper()
-		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: tool, Arguments: args})
-		require.NoError(t, err)
-		return result
-	}
 	list := func(args map[string]any) generated.PersonDaysPage {
 		t.Helper()
 		args["person_id"] = id
-		return loopToolOutput[generated.PersonDaysPage](t, call(name, args))
+		return loopToolOutput[generated.PersonDaysPage](t, callPersonTool(t, session, name, args))
 	}
 	days := []generated.PersonDay{
 		{LocalDate: "2024-01-03", EntryCount: 1},
@@ -454,16 +454,16 @@ func TestMCPPersonActivityDays(t *testing.T) {
 	assert.Equal(t, days[:2], list(map[string]any{"from": "2024-01-02"}).Days)
 	assert.Equal(t, days[1:], list(map[string]any{"to": "2024-01-02"}).Days)
 
-	opened := call("timeline", map[string]any{"with": fmt.Sprintf("person:%d", id), "date": page.Days[1].LocalDate})
+	opened := callPersonTool(t, session, "timeline", map[string]any{"with": fmt.Sprintf("person:%d", id), "date": page.Days[1].LocalDate})
 	require.False(t, opened.IsError)
 	text := mcpToolResultText(t, opened)
 	assert.Contains(t, text, "Dinner")
 	assert.NotContains(t, text, "Breakfast")
 
-	assert.Equal(t, "not_found", loopToolFailure(t, call(name, map[string]any{"person_id": id + 1}))["error"])
-	assert.Equal(t, "bad_request", loopToolFailure(t, call(name, map[string]any{"person_id": id, "from": "2024-02-31"}))["error"])
+	assert.Equal(t, "not_found", loopToolFailure(t, callPersonTool(t, session, name, map[string]any{"person_id": id + 1}))["error"])
+	assert.Equal(t, "bad_request", loopToolFailure(t, callPersonTool(t, session, name, map[string]any{"person_id": id, "from": "2024-02-31"}))["error"])
 	for _, args := range []map[string]any{{"person_id": id, "limit": 101}, {"person_id": id, "extra": true}} {
-		result := call(name, args)
+		result := callPersonTool(t, session, name, args)
 		require.True(t, result.IsError)
 		assert.Contains(t, mcpToolResultText(t, result), `validating "arguments"`)
 	}
