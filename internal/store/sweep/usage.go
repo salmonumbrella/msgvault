@@ -47,7 +47,10 @@ type ModelUsageCall struct {
 const recentLimit = 50
 
 type usageKey struct{ day, feature, provider, model string }
-type usageTotals struct{ calls, input, output, cost, failures int64 }
+type usageTotals struct {
+	calls, input, output, cost, failures int64
+	pricedLookup                         bool
+}
 
 type usageReport struct {
 	groups    map[usageKey]*usageTotals
@@ -80,9 +83,8 @@ func (s *Store) ModelUsage(ctx context.Context, sinceDay time.Time) (ModelUsageR
 		if err := u.days(ctx, q, since); err != nil {
 			return err
 		}
-		// Include runs started before midnight, then filter on the charged day.
-		batches := batchUsageSQL + dbcore.TimeKey(pg, "b.created_at") + " DESC, b.attempt_id, b.batch_ordinal, b.call_ordinal"
-		if err := u.models(ctx, q, batches, s.owner.TimestampParam(sinceDay.AddDate(0, 0, -1)), since); err != nil {
+		batches := batchUsageSQL + dbcore.TimeKey(pg, "b.created_at") + " DESC, b.attempt_id, b.batch_ordinal DESC, b.call_ordinal DESC"
+		if err := u.models(ctx, q, batches, s.owner.TimestampParam(sinceDay), since); err != nil {
 			return err
 		}
 		promises := commitmentUsageSQL + dbcore.TimeKey(pg, "c.created_at") + " DESC, c.id DESC"
@@ -113,7 +115,10 @@ func (u *usageReport) report(since string) ModelUsageReport {
 	})
 	for _, k := range keys {
 		v := u.groups[k]
-		row := ModelUsageRow{Day: k.day, Feature: k.feature, Calls: v.calls, CostMicroUSD: recordedCost(v.cost)}
+		row := ModelUsageRow{Day: k.day, Feature: k.feature, Calls: v.calls}
+		if v.cost != 0 || v.pricedLookup {
+			row.CostMicroUSD = &v.cost
+		}
 		if k.feature != "not_recorded" {
 			row.Provider = &k.provider
 			row.Failures = &v.failures
@@ -220,7 +225,9 @@ func (u *usageReport) models(ctx context.Context, q dbcore.Querier, query string
 			call.InputTokens = &input
 			call.OutputTokens = &output
 			call.CostMicroUSD = recordedCost(cost)
-			call.LatencyMilliseconds = &latency
+			if call.Status != "failed" || latency != 0 {
+				call.LatencyMilliseconds = &latency
+			}
 			u.recent = append(u.recent, call)
 		}
 	}
@@ -250,7 +257,7 @@ func (u *usageReport) lookupDays(ctx context.Context, q dbcore.Querier, since st
 
 func (u *usageReport) lookups(ctx context.Context, q dbcore.Querier, pg bool, since time.Time) error {
 	key := dbcore.TimeKey(pg, "a.created_at")
-	rows, err := q.QueryContext(ctx, `SELECT a.created_at, p.provider_name, COALESCE(a.actual_cost_usd_micros, 0),
+	rows, err := q.QueryContext(ctx, `SELECT a.created_at, p.provider_name, a.actual_cost_usd_micros,
 		CASE WHEN `+ledger.FailedAttemptSQL+` THEN 'failed' WHEN state = 'succeeded' THEN 'succeeded'
 		WHEN state IN ('terminal', 'uncertain_start', 'suppressed', 'identity_rejected') THEN 'stopped' ELSE 'waiting' END,
 		COALESCE(a.failure_class, '')
@@ -262,19 +269,21 @@ func (u *usageReport) lookups(ctx context.Context, q dbcore.Querier, pg bool, si
 	defer func() { _ = rows.Close() }()
 	for i := 0; rows.Next(); i++ {
 		var at sqliteutil.RequiredTimestamp
-		var cost int64
 		call := ModelUsageCall{Feature: "web_lookups"}
-		if err := rows.Scan(&at, &call.Provider, &cost, &call.Status, &call.FailureClass); err != nil {
+		if err := rows.Scan(&at, &call.Provider, &call.CostMicroUSD, &call.Status, &call.FailureClass); err != nil {
 			return err
 		}
 		call.Time = at.Time.UTC()
+		v := u.group(usageKey{day: call.Time.Format(time.DateOnly), feature: call.Feature, provider: call.Provider})
+		if call.CostMicroUSD != nil {
+			v.pricedLookup = true
+		}
 		if call.Status == "failed" {
-			u.group(usageKey{day: call.Time.Format(time.DateOnly), feature: call.Feature, provider: call.Provider}).failures++
+			v.failures++
 		} else {
 			call.FailureClass = ""
 		}
 		if i < recentLimit {
-			call.CostMicroUSD = recordedCost(cost)
 			u.recent = append(u.recent, call)
 		}
 	}

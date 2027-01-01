@@ -436,6 +436,13 @@ func TestModelUsageLookupDays(t *testing.T) {
 	waiting := read()
 	assert.Equal(t, "waiting", waiting.Recent[0].Status)
 	assert.Nil(t, waiting.Rows[0].CostMicroUSD)
+	require.NoError(t, enrichment.CompletePersonEnrichmentAttemptForTest(ctx, st, second.Token, ledger.AttemptCompletion{
+		State: "succeeded", ActualCost: personenrichment.Cost{Currency: "USD"},
+	}))
+	free := read()
+	assert.Equal(t, new(int64(0)), free.Rows[0].CostMicroUSD)
+	assert.Equal(t, new(int64(0)), free.Recent[0].CostMicroUSD)
+	assert.Nil(t, free.Recent[1].CostMicroUSD)
 	store.SetPersonEnrichmentClockForTest(st, func() time.Time { return day.Add(25 * time.Hour) })
 	require.NoError(t, enrichment.CompletePersonEnrichmentAttemptForTest(ctx, st, first.Token, ledger.AttemptCompletion{
 		State: "succeeded", ActualCost: personenrichment.Cost{Currency: "USD", AmountMicros: 400, Estimated: true},

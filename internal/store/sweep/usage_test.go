@@ -32,6 +32,8 @@ func TestModelUsageChargedDay(t *testing.T) {
 		}
 		batches = append(batches, batch)
 	}
+	_, err := f.Store.DB().ExecContext(ctx, f.Store.Rebind(`UPDATE person_sweep_batches SET created_at = ? WHERE attempt_id = ?`), f.Store.TimestampParam(now), f.AttemptID)
+	require.NoError(t, err)
 	report, err := f.Work.ModelUsage(ctx, now)
 	require.NoError(t, err)
 	assert.Empty(t, report.Rows)
@@ -77,9 +79,13 @@ func TestModelUsageChargedDay(t *testing.T) {
 	assert.Equal(t, int64(2), report.Rows[2].Calls)
 	assert.Equal(t, int64(1), *report.Rows[2].Failures)
 	assert.Equal(t, "promises", report.Rows[3].Feature)
+	assert.Equal(t, "briefs", report.Recent[1].Feature)
+	assert.Equal(t, "failed", report.Recent[2].Status) // Repair precedes its primary.
+	assert.Equal(t, "succeeded", report.Recent[3].Status)
 	for _, c := range report.Recent {
 		if c.Status == "failed" {
 			assert.Equal(t, "timeout", c.FailureClass)
+			assert.Nil(t, c.LatencyMilliseconds)
 		} else {
 			assert.Empty(t, c.FailureClass)
 		}
@@ -118,6 +124,7 @@ func TestModelUsageRecovery(t *testing.T) {
 	require.Len(t, report.Rows, 1)
 	require.Len(t, report.Recent, 1)
 	assert.Equal(t, "failed", report.Recent[0].Status)
+	assert.Nil(t, report.Recent[0].LatencyMilliseconds)
 	assert.Equal(t, int64(350), *report.Rows[0].CostMicroUSD)
 	assert.Equal(t, int64(1), *report.Rows[0].Failures)
 }

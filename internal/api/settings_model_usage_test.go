@@ -39,7 +39,7 @@ func TestSettingsModelUsage(t *testing.T) {
 		srv.Router().ServeHTTP(rec, req)
 		return rec
 	}
-	for _, days := range []string{"0", "367", "text"} {
+	for _, days := range []string{"", "0", "367", "text"} {
 		rec := get("?days=" + days)
 		assert.Equal(t, http.StatusBadRequest, rec.Code)
 		assert.Contains(t, rec.Body.String(), "invalid_days")

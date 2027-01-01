@@ -29,7 +29,7 @@ func (s *Server) handleSettingsModelUsage(w http.ResponseWriter, r *http.Request
 		apiwire.RejectBadParam(w, err)
 		return
 	}
-	if !ok {
+	if !ok && !r.URL.Query().Has("days") {
 		days = 30
 	}
 	if days < 1 || days > 366 {
