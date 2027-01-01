@@ -16645,6 +16645,12 @@ components:
           items:
             $ref: "#/components/schemas/UpcomingPersonDate"
           type: array
+        people:
+          items:
+            $ref: "#/components/schemas/DirectoryPersonSummary"
+          type: array
+        people_next_cursor:
+          type: string
         timezone:
           type: string
         today:
@@ -16653,6 +16659,7 @@ components:
         - today
         - timezone
         - dates
+        - people
       type: object
     PutPersonBriefEnrollmentRequest:
       additionalProperties: false

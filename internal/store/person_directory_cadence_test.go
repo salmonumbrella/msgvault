@@ -74,6 +74,16 @@ func TestDirectoryCadenceNoListAndUnknown(t *testing.T) {
 	page, err := st.DirectoryPeoplePageContext(t.Context(), store.DirectoryPeopleQuery{Cadence: "no_list"})
 	require.NoError(err)
 	assert.Equal([]int64{p.ID}, storetest.DirectoryPersonIDs(page.People))
+	death, err := st.AddPersonDateContext(t.Context(), p.ID, store.PersonDateInput{
+		DateKind: store.PersonDateDeath, DateText: new("unknown"),
+		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+	})
+	require.NoError(err)
+	page, err = st.DirectoryPeoplePageContext(t.Context(), store.DirectoryPeopleQuery{Cadence: "no_list"})
+	require.NoError(err)
+	assert.Empty(page.People)
+	assert.Equal(&store.DirectoryCadenceCoverage{}, page.CadenceCoverage)
+	require.NoError(st.SupersedePersonDateContext(t.Context(), p.ID, death.Envelope.ID, nil))
 	for _, days := range []int64{0, 30} {
 		_, err = st.SetPersonAttributeValueContext(t.Context(), store.PersonAttributeValueInput{PersonID: p.ID, DefinitionSlug: store.AttributeSlugContactFrequency, Value: store.AttributeValue{Type: store.AttributeValueInteger, Integer: &days}, Source: store.ProvenanceUser})
 		require.NoError(err)
@@ -332,8 +342,8 @@ func TestDirectoryCadenceAndUpcomingDatesAfterDeath(t *testing.T) {
 	ctx := t.Context()
 	f, id := newActivityQueryFixture(t)
 	st := f.Store
-	now := time.Now().UTC().Truncate(time.Second)
-	last := now.AddDate(0, 0, -60)
+	now := time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC)
+	last := now.AddDate(0, 0, -8)
 	seedProjectedActivity(t, f, id, []time.Time{last})
 	revisions, err := activityrepo.New(st).ContactRevisionsContext(ctx)
 	require.NoError(err)
@@ -361,7 +371,7 @@ func TestDirectoryCadenceAndUpcomingDatesAfterDeath(t *testing.T) {
 		page, err := st.DirectoryPeoplePageContext(ctx, store.DirectoryPeopleQuery{Cadence: "overdue"})
 		require.NoError(err)
 		assert.Equal([]int64{id}, storetest.DirectoryPersonIDs(page.People))
-		assert.Equal(1, page.CadenceCoverage.Overdue)
+		assert.Equal(&store.DirectoryCadenceCoverage{Total: 1, Scheduled: 1, Overdue: 1}, page.CadenceCoverage)
 		state, err := st.ContactStateContext(ctx, id, now)
 		require.NoError(err)
 		assert.Equal(store.CadenceOverdue, state.CadenceStatus)
@@ -373,21 +383,26 @@ func TestDirectoryCadenceAndUpcomingDatesAfterDeath(t *testing.T) {
 		{DateText: new("date unknown")},
 	} {
 		input.DateKind = store.PersonDateDeath
+		input.Envelope.Source = store.ProvenanceExtraction
+		_, err := st.AddPersonDateContext(ctx, id, input)
+		require.NoError(err)
+		checkOverdue()
 		input.Envelope.Source = store.ProvenanceUser
 		death, err := st.AddPersonDateContext(ctx, id, input)
 		require.NoError(err)
 		dates, err := st.UpcomingPersonDatesContext(ctx, now)
 		require.NoError(err)
 		assert.Empty(dates)
-		for _, filter := range []string{"due", "overdue"} {
+		for _, filter := range []string{"due", "overdue", "unknown", "no_list"} {
 			page, err := st.DirectoryPeoplePageContext(ctx, store.DirectoryPeopleQuery{Cadence: filter})
 			require.NoError(err)
 			assert.Empty(page.People)
-			assert.Zero(page.CadenceCoverage.Overdue)
+			assert.Equal(&store.DirectoryCadenceCoverage{}, page.CadenceCoverage)
 		}
-		page, err := st.DirectoryPeoplePageContext(ctx, store.DirectoryPeopleQuery{Cadence: "unknown"})
+		page, err := st.DirectoryPeoplePageContext(ctx, store.DirectoryPeopleQuery{Sort: store.DirectoryPeopleSortMostOverdue})
 		require.NoError(err)
 		require.Len(page.People, 1)
+		assert.Equal(&store.DirectoryCadenceCoverage{}, page.CadenceCoverage)
 		assert.Equal(&days, page.People[0].Cadence.FrequencyDays)
 		assert.Nil(page.People[0].Cadence.DueAt)
 		state, err := st.ContactStateContext(ctx, id, now)

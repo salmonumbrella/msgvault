@@ -16401,9 +16401,11 @@ type ProviderUsage struct {
 }
 
 type PulseResponse struct {
-	Dates    []UpcomingPersonDate `json:"dates" validate:"required"`
-	Timezone string               `json:"timezone" validate:"required"`
-	Today    string               `json:"today" validate:"required"`
+	Dates            []UpcomingPersonDate     `json:"dates" validate:"required"`
+	People           []DirectoryPersonSummary `json:"people" validate:"required"`
+	PeopleNextCursor *string                  `json:"people_next_cursor,omitzero"`
+	Timezone         string                   `json:"timezone" validate:"required"`
+	Today            string                   `json:"today" validate:"required"`
 }
 
 func (p PulseResponse) Validate() error {
@@ -16415,6 +16417,16 @@ func (p PulseResponse) Validate() error {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("Dates[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(p.People, "required"); err != nil {
+		errors = errors.Append("People", err)
+	}
+	for i, item := range p.People {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("People[%d]", i), err)
 			}
 		}
 	}

@@ -956,15 +956,15 @@ func contactCadenceInputsTx(
 ) (map[int64][]contactFrequencyValue, map[int64]bool, error) {
 	args := append([]any{AttributeUniversalIDContactFrequency}, ids...)
 	rows, err := tx.QueryContext(ctx, `
-		SELECT v.person_id, `+currentDeathExistsSQL("v.person_id")+`, d.value_type,
+		SELECT p.id, `+confirmedDeathExistsSQL("p.id")+`, CASE WHEN v.person_id IS NOT NULL THEN d.value_type END,
 		       v.value_text, CAST(v.value_integer AS TEXT), CAST(v.value_real AS TEXT),
 		       CAST(v.value_boolean AS TEXT), v.value_date, CAST(v.value_timestamp AS TEXT),
 		       CAST(v.value_json AS TEXT), v.value_record_type, CAST(v.value_record_id AS TEXT)
-		FROM person_attribute_values v
-		JOIN attribute_definitions d ON d.id = v.definition_id
-		WHERE d.universal_id = ? AND d.object_type = 'person'
-		  AND v.person_id IN (`+directoryPlaceholders(len(ids))+`)
-		  AND v.active_until IS NULL AND v.superseded_at IS NULL`, args...)
+		FROM persons p
+		LEFT JOIN attribute_definitions d ON d.universal_id = ? AND d.object_type = 'person'
+		LEFT JOIN person_attribute_values v ON v.definition_id = d.id AND v.person_id = p.id
+		  AND v.active_until IS NULL AND v.superseded_at IS NULL
+		WHERE p.id IN (`+directoryPlaceholders(len(ids))+`)`, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read contact frequency: %w", err)
 	}
@@ -974,13 +974,15 @@ func contactCadenceInputsTx(
 	for rows.Next() {
 		var id int64
 		var death bool
-		var kind string
+		var kind sql.NullString
 		var fields [9]sql.NullString
 		if err := rows.Scan(&id, &death, &kind, &fields[0], &fields[1], &fields[2],
 			&fields[3], &fields[4], &fields[5], &fields[6], &fields[7], &fields[8]); err != nil {
 			return nil, nil, fmt.Errorf("scan contact frequency: %w", err)
 		}
-		values[id] = append(values[id], decodeContactFrequency(kind, fields))
+		if kind.Valid {
+			values[id] = append(values[id], decodeContactFrequency(kind.String, fields))
+		}
 		if death {
 			hasDeath[id] = true
 		}

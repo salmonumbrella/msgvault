@@ -14,6 +14,7 @@ import (
 
 // DirectoryCadence derives the current list without persisting another schedule.
 type DirectoryCadence struct {
+	Excluded      bool       `json:"-"`
 	FrequencyDays *int64     `json:"frequency_days,omitempty"`
 	List          string     `json:"list,omitempty"`
 	DueAt         *time.Time `json:"due_at,omitempty"`
@@ -46,7 +47,7 @@ func directoryCadenceSort(order string) bool {
 }
 
 func directoryCadence(state ContactState, values []contactFrequencyValue, hasDeath bool, now time.Time) DirectoryCadence {
-	result := DirectoryCadence{Status: CadenceUnknown, Stale: state.Stale}
+	result := DirectoryCadence{Excluded: hasDeath, Status: CadenceUnknown, Stale: state.Stale}
 	if len(values) != 1 || !values[0].Valid || values[0].Days <= 0 {
 		return result
 	}
@@ -148,26 +149,32 @@ func (s *Store) directoryCadencePageTx(ctx context.Context, tx *loggedTx, query 
 	if err = s.hydrateDirectoryCadenceTx(ctx, tx, candidates, now); err != nil {
 		return nil, err
 	}
-	coverage := &DirectoryCadenceCoverage{Total: len(candidates)}
+	coverage := &DirectoryCadenceCoverage{}
 	eligible := make([]directoryPersonCandidate, 0, len(candidates))
 	for _, candidate := range candidates {
 		cadence := candidate.summary.Cadence
-		switch {
-		case cadence.FrequencyDays == nil:
-			coverage.NoList++
-		case cadence.DueAt == nil:
-			coverage.Unknown++
-		default:
-			coverage.Scheduled++
-		}
-		overdue := cadence.Status == CadenceOverdue
-		if overdue {
-			coverage.Overdue++
+		if cadence.Excluded {
+			if query.cadence != "" {
+				continue
+			}
+		} else {
+			coverage.Total++
+			switch {
+			case cadence.FrequencyDays == nil:
+				coverage.NoList++
+			case cadence.DueAt == nil:
+				coverage.Unknown++
+			default:
+				coverage.Scheduled++
+			}
+			if cadence.Status == CadenceOverdue {
+				coverage.Overdue++
+			}
 		}
 		matches := query.cadence == ""
 		switch query.cadence {
 		case "overdue":
-			matches = overdue
+			matches = cadence.Status == CadenceOverdue
 		case "due":
 			matches = cadence.DueAt != nil && contactcadence.DueWithinUTCDateHorizon(*cadence.DueAt, now, query.dueWithinDays)
 		case "no_list":

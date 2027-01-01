@@ -10,17 +10,20 @@ import (
 )
 
 type PulseStore interface {
+	DirectoryPeoplePageContext(ctx context.Context, query store.DirectoryPeopleQuery) (*store.DirectoryPeoplePage, error)
 	UpcomingPersonDatesContext(ctx context.Context, now time.Time) ([]store.UpcomingPersonDate, error)
 }
 
 type PulseResponse struct {
-	Today    string                     `json:"today"`
-	Timezone string                     `json:"timezone"`
-	Dates    []store.UpcomingPersonDate `json:"dates"`
+	Today            string                         `json:"today"`
+	Timezone         string                         `json:"timezone"`
+	Dates            []store.UpcomingPersonDate     `json:"dates"`
+	People           []store.DirectoryPersonSummary `json:"people"`
+	PeopleNextCursor string                         `json:"people_next_cursor,omitempty"`
 }
 
 func (s *Handler) handlePulse(w http.ResponseWriter, r *http.Request) {
-	dates, ok := s.Store.(PulseStore)
+	pulse, ok := s.Store.(PulseStore)
 	if !ok {
 		apiwire.WriteError(w, http.StatusServiceUnavailable, "pulse_unavailable", "Pulse is unavailable")
 		return
@@ -30,10 +33,20 @@ func (s *Handler) handlePulse(w http.ResponseWriter, r *http.Request) {
 		s.writePersonError(w, err)
 		return
 	}
-	upcoming, err := dates.UpcomingPersonDatesContext(r.Context(), now)
+	upcoming, err := pulse.UpcomingPersonDatesContext(r.Context(), now)
 	if err != nil {
 		s.writePersonError(w, err)
 		return
 	}
-	apiwire.WriteJSON(w, http.StatusOK, PulseResponse{Today: now.Format(time.DateOnly), Timezone: now.Location().String(), Dates: upcoming})
+	page, err := pulse.DirectoryPeoplePageContext(r.Context(), store.DirectoryPeopleQuery{
+		Cadence: "overdue", Sort: store.DirectoryPeopleSortMostOverdue,
+	})
+	if err != nil {
+		s.WriteDirectoryPeopleError(w, err)
+		return
+	}
+	apiwire.WriteJSON(w, http.StatusOK, PulseResponse{
+		Today: now.Format(time.DateOnly), Timezone: now.Location().String(), Dates: upcoming,
+		People: page.People, PeopleNextCursor: page.NextCursor,
+	})
 }

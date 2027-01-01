@@ -19,11 +19,11 @@ type UpcomingPersonDate struct {
 	Years       *int           `json:"years,omitzero" nullable:"false"`
 }
 
-// Any current death entry counts, even without calendar components.
-func currentDeathExistsSQL(personID string) string {
+// An owner confirms a date by saving it as a user value, even if only text.
+func confirmedDeathExistsSQL(personID string) string {
 	return `EXISTS (SELECT 1 FROM person_dates death
 		WHERE death.person_id = ` + personID + ` AND death.date_kind = 'death'
-		  AND death.active_until IS NULL AND death.superseded_at IS NULL)`
+		  AND death.source = 'user' AND death.active_until IS NULL AND death.superseded_at IS NULL)`
 }
 
 // UpcomingPersonDatesContext lists dates from today through 14 days ahead.
@@ -43,7 +43,7 @@ func (s *Store) UpcomingPersonDatesContext(ctx context.Context, now time.Time) (
 		FROM person_dates d JOIN persons p ON p.id = d.person_id
 		WHERE d.active_until IS NULL AND d.superseded_at IS NULL
 		 AND d.date_kind IN ('birthday', 'anniversary', 'custom')
-		 AND (d.date_kind = 'custom' OR NOT `+currentDeathExistsSQL("p.id")+`)
+		 AND (d.date_kind = 'custom' OR NOT `+confirmedDeathExistsSQL("p.id")+`)
 		 AND d.date_month IS NOT NULL AND d.date_day IS NOT NULL
 		 AND (d.calendar_scale IS NULL OR LOWER(d.calendar_scale) = 'gregorian')
 		GROUP BY p.id, p.display_name, d.date_kind, d.label, d.date_month, `+observedDay+`
