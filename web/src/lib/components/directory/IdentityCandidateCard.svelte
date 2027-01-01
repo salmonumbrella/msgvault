@@ -37,7 +37,6 @@
       {#if candidate.scope_kind || candidate.scope_value}
         <div><dt>Scope</dt><dd>{[candidate.scope_kind, candidate.scope_value].filter(Boolean).join(' / ')}</dd></div>
       {/if}
-      {#if candidate.confidence !== undefined}<div><dt>Confidence</dt><dd>{candidate.confidence}</dd></div>{/if}
       <div><dt>Source</dt><dd>{candidate.source}</dd></div>
       {#if candidate.source_ref}<div><dt>Source reference</dt><dd>{candidate.source_ref}</dd></div>{/if}
       <div><dt>Created</dt><dd><time datetime={candidate.created_at}>{candidate.created_at}</time></dd></div>

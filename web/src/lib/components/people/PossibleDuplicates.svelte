@@ -1,11 +1,11 @@
 <script lang="ts">
   import { Disclosure, Button, EmptyState, overlayScrollbars, SegmentedControl } from '@kenn-io/kit-ui';
 
-  import { tick, untrack } from 'svelte';
+  import { untrack } from 'svelte';
   import type { IdentityMatchCandidate } from '../../api/generated/models';
   import {
     type EndpointSummary,
-    endpointKey,
+    endpointKey, savedID,
   } from '../../people/duplicates';
   import { formatRelativeTime, messageCount } from '../../util/format';
   import { identityBasisLabel } from '../../relationships/identity-chip';
@@ -50,15 +50,6 @@
   let { controller, onDecide }: Props = $props();
   $effect(() => { void controller.rows; untrack(() => controller.requestSummaries()); });
   const history = $derived(controller.identityState === 'accepted' || controller.identityState === 'rejected');
-
-  // Focus returns to a merged pair once per merge, not on each later reload of its page.
-  let focusedMerge: DirectoryReviewController['lastMerge'] = null;
-  $effect(() => {
-    const merge = controller.lastMerge, id = merge === focusedMerge ? undefined : merge?.candidateID;
-    if (!id || controller.loading || !controller.rows.some(row => row.id === id)) return;
-    focusedMerge = merge;
-    void tick().then(() => document.getElementById(`duplicate-${id}`)?.querySelector<HTMLButtonElement>('.footer button:last-child')?.focus());
-  });
 
   function summaryOf(key: string): EndpointSummary | 'failed' | undefined {
     return controller.summaries.get(key);
@@ -147,16 +138,21 @@
                 disabled={controller.submitting}
                 onclick={() => onDecide(candidate, 'reject')}
               />
+              {@const choosing = candidate.blocker === 'person_merge_required' && controller.selected?.id === candidate.id}
+              {#if choosing && controller.merge}
+                <SegmentedControl ariaLabel="Person to keep" value={String(controller.keeperID)}
+                  options={pair.map((key, i) => ({ label: nameOf(key), value: String(savedID(candidate, i ? 'right' : 'left')) }))}
+                  onchange={value => controller.chooseKeeper(Number(value))} />
+              {/if}
               <Button
                 tone="info"
                 surface="solid"
-                label="Merge"
+                label={choosing && controller.merge ? `Merge into ${controller.merge.survivor.person.display_name}` : 'Merge'}
                 disabled={blocked(candidate) || controller.submitting}
-                onclick={() => onDecide(candidate, 'accept')}
+                onclick={() => candidate.blocker === 'person_merge_required' && !(choosing && controller.merge) ? controller.openPair(candidate) : onDecide(candidate, 'accept')}
               />
             {/if}
           </div>
-          {#if !decided && controller.lastMerge?.candidateID === candidate.id}<p class="status" role="status">Profiles merged into {controller.lastMerge.survivor.display_name || `Person ${controller.lastMerge.survivor.id}`}. Choose Merge to record this pair.</p>{/if}
           <Disclosure variant="plain">{#snippet summary()}Evidence and notes{/snippet}
             <IdentityCandidateCard {candidate} pending={controller.isDecisionPending(candidate.id)} />
             {#if !decided}<label>Decision notes<textarea value={controller.getDecisionDraft(candidate.id)} oninput={(event) => controller.setDecisionDraft(candidate.id, event.currentTarget.value)}></textarea></label>{/if}
@@ -166,7 +162,7 @@
     </ul>
   {/if}
   {#if controller.decisionError}<p role="alert">{controller.decisionError}</p>{/if}
-  {#if controller.status && !controller.rows.some(row => row.id === controller.lastMerge?.candidateID)}<p role="status">{controller.status}</p>{/if}
+  {#if controller.status}<p role="status">{controller.status}</p>{/if}
   {#if controller.pageError}<p role="alert">{controller.pageError}<Button label="Retry page" disabled={controller.submitting} onclick={() => void controller.retryPage()} /></p>{/if}
   <nav aria-label="Duplicate pages"><Button label="Previous" disabled={controller.submitting || !controller.hasPreviousPage} onclick={() => void controller.loadPreviousPage()} /><span>Page {Math.ceil(controller.offset / IDENTITY_REVIEW_PAGE_LIMIT) + 1}</span><Button label="Next" disabled={controller.submitting || !controller.hasNextPage} onclick={() => void controller.loadNextPage()} /></nav>
 </div>

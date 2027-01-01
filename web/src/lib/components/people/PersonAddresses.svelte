@@ -3,7 +3,7 @@
   import { Disclosure, Button, CopyValue, IconButton, copyToClipboard } from '@kenn-io/kit-ui';
 
   import type { DomainSummary, PersonSummary } from '../../explore/models';
-  import { dialTarget } from '../../people/contact-links';
+  import { addressKey } from '../../people/contact-links';
   import type { LinkOutcome } from '../../relationships/controller.svelte';
   import { identityChipText } from '../../relationships/identity-chip';
   import DetailRow from './DetailRow.svelte';
@@ -47,11 +47,6 @@
     const known = new Set(identifiers.map((identifier) => identifier.participant_id));
     return (detail.cluster.member_ids ?? []).filter((id) => id !== detail.id && !known.has(id));
   });
-  function addressKey(type: string, value: string): string {
-    const trimmed = value.trim();
-    const normalized = type === 'email' ? trimmed.toLowerCase() : type === 'phone' ? dialTarget(trimmed) ?? trimmed : trimmed;
-    return `${type}:${normalized}`;
-  }
   /** Each address shows once: with a saved profile, this person's own emails and phones are in Details,
    * and this section keeps only what it alone offers, linked profiles' addresses with Unlink and other identifiers. */
   const identifiers = $derived.by(() => {

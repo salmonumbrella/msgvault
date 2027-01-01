@@ -1,7 +1,9 @@
-import { person } from './entity-fixtures.test-support';
+import { createAPIClient } from '../api/client';
+import { person, requestOf } from './entity-fixtures.test-support';
 import { describe, expect, it } from 'vitest';
 
 import {
+  mergeSavedPeople,
   isMatchingPersonETag,
   isMatchingPersonRevisionETag,
   isPersonMergeRevisionConflict,
@@ -66,4 +68,19 @@ describe('person merge error and ETag guards', () => {
     expect(isPersonMergeRevisionConflict({ error: 'person_carddav_published' })).toBe(false);
     expect(isPersonMergeRevisionConflict({ message: 'changed' })).toBe(false);
   });
+});
+
+it('sends the chosen survivor first and names them in the publication refusal', async () => {
+  const requests: Request[] = [];
+  const client = createAPIClient(async input => {
+    requests.push(requestOf(input));
+    return Response.json({ error: 'person_carddav_published' }, { status: 409 });
+  });
+  const [one, two] = conflict().profiles;
+  const result = await mergeSavedPeople(client, two!, one!, 'merge-test', { keepalive: true });
+  expect(requests).toHaveLength(1);
+  expect(requests[0]!.headers.get('If-Match')).toBe('"person-9-r2", "person-7-r4"');
+  expect(requests[0]!.headers.get('Idempotency-Key')).toBe('merge-test');
+  expect(requests[0]!.keepalive).toBe(true);
+  expect(result).toMatchObject({ stale: false, message: expect.stringContaining('Publish Synthetic Two afterward.') });
 });

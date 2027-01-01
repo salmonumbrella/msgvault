@@ -1,7 +1,6 @@
 <script lang="ts">
   import {
     getPersonProfile as generatedGetPersonProfile,
-    mergePersons as generatedMergePersons,
   } from '../../api/generated/api/api';
   import {
     appShortcuts,
@@ -20,7 +19,7 @@
   import type { APIClient } from '../../api/client';
   import {
     isMatchingPersonETag,
-    isPersonMergeRevisionConflict,
+    mergeSavedPeople, personName, publishHint as mergePublishHint,
     validatePersonMergeRequired,
     type PersonMergeSuccess,
     type ValidatedPersonMergeRequired,
@@ -32,13 +31,11 @@
   interface Props {
     client: APIClient;
     conflict: ValidatedPersonMergeRequired;
-    /** What tells the people apart, such as an email address, keyed by person ID. */
-    details?: Record<number, string>;
     onOpenProfile: (personID: number) => void;
     onSuccess: (success: PersonMergeSuccess) => void | Promise<void>;
     onClose: () => void;
   }
-  let { client, conflict, details = {}, onOpenProfile, onSuccess, onClose }: Props = $props();
+  let { client, conflict, onOpenProfile, onSuccess, onClose }: Props = $props();
   let profiles = $state<[Profile, Profile]>(untrack(() => [conflict.profiles[0], conflict.profiles[1]]));
   let survivorID = $state<number | null>(null);
   let confirmed = $state(false);
@@ -73,15 +70,8 @@
   onDestroy(() => {
     if (publishHint && !getFlashes().some((flash) => flash.message === publishHint)) showFlash(publishHint, { tone: 'info', durationMs: 2_147_483_647 });
   });
-  function refusalMessage(refusal: { error?: string; message?: string } | undefined, survivor: Profile): string {
-    if (refusal?.error !== 'person_carddav_published') return refusal?.message ?? 'The people could not be merged.';
-    return `Unpublish these people first (in each profile, More actions → Publish to address book…), then merge. Publish ${profileName(survivor)} afterward.`;
-  }
-  function profileName(profile: Profile): string {
-    return profile.person.display_name?.trim() || `Person ${profile.person.id}`;
-  }
   function profileLabel(profile: Profile): string {
-    return `${profileName(profile)} (Person ${profile.person.id})`;
+    return `${personName(profile.person)} (Person ${profile.person.id})`;
   }
   function selectSurvivor(value: string): void {
     const nextID = Number(value);
@@ -187,41 +177,22 @@
     abortController = new AbortController();
     const generation = ++requestGeneration;
     try {
-      const response = await generatedMergePersons(
-        { id: survivor.person.id },
-        { absorbed_person_id: absorbed.person.id },
-        {
-          ...client,
-          signal: abortController.signal,
-          headers: {
-            'If-Match': `${survivor.etag}, ${absorbed.etag}`,
-            'Idempotency-Key': idempotencyKey,
-          },
-        },
-      );
+      const response = await mergeSavedPeople(client, survivor, absorbed, idempotencyKey, { signal: abortController.signal });
       if (disposed || generation !== requestGeneration) return;
-      if (response.data) {
+      if ('result' in response) {
         completed = true;
-        const responseETag = response.response.headers.get('ETag');
-        const success: PersonMergeSuccess = {
-          result: response.data,
-          survivor: response.data.person,
-          responseETag: isMatchingPersonETag(responseETag, response.data.person.id) ? responseETag : null,
-        };
-        if (response.data.carddav_publish_opt_out) {
-          publishHint = `CardDAV sync will skip ${profileName({ person: success.survivor, etag: '' })} until you publish them: in their profile, More actions → Publish to address book…`;
-          flushSync();
-        }
-        await finish(success);
+        publishHint = mergePublishHint(response);
+        if (publishHint) flushSync();
+        await finish(response);
         return;
       }
       confirmed = false;
       idempotencyKey = null;
-      if (isPersonMergeRevisionConflict(response.error)) {
+      if (response.stale) {
         reloadRequired = true;
         await reloadProfiles(generation, abortController.signal);
       } else {
-        error = refusalMessage(response.error, survivor);
+        error = response.message;
       }
     } catch (cause) {
       if (disposed || generation !== requestGeneration || abortController.signal.aborted) return;
@@ -249,14 +220,12 @@
 
     <div class="profiles">
       {#each profiles as profile (profile.person.id)}
-        {@const detail = details[profile.person.id]}
         <article>
-          <strong>{profileName(profile)}</strong>
-          {#if detail && detail !== profileName(profile)}<span>{detail}</span>{/if}
+          <strong>{personName(profile.person)}</strong>
           <span>Person {profile.person.id}, revision {profile.person.revision}</span>
           <Button
             surface="soft"
-            label={`Open ${profileName(profile)} profile`}
+            label={`Open ${personName(profile.person)} profile`}
             disabled={pending}
             onclick={() => onOpenProfile(profile.person.id)}
           />

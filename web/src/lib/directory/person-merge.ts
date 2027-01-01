@@ -1,3 +1,5 @@
+import { mergePersons } from '../api/generated/api/api';
+import type { APIClient } from '../api/client';
 import type {
   Person as GeneratedPerson,
   PersonMergeProfile as GeneratedPersonMergeProfile,
@@ -74,4 +76,32 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isPositiveSafeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+export function personName(person: GeneratedPerson): string {
+  return person.display_name?.trim() || `Person ${person.id}`;
+}
+
+export function publishHint(success: PersonMergeSuccess): string | null {
+  return success.result.carddav_publish_opt_out
+    ? `CardDAV sync will skip ${personName(success.survivor)} until you publish them: in their profile, More actions → Publish to address book…`
+    : null;
+}
+
+export async function mergeSavedPeople(
+  client: APIClient, survivor: PersonMergeProfile, absorbed: PersonMergeProfile, key: string,
+  options: Pick<RequestInit, 'signal' | 'keepalive'>,
+): Promise<PersonMergeSuccess | { message: string; status: number; stale: boolean }> {
+  const { data, response, error } = await mergePersons(
+    { id: survivor.person.id }, { absorbed_person_id: absorbed.person.id },
+    { ...client, ...options, headers: { 'If-Match': `${survivor.etag}, ${absorbed.etag}`, 'Idempotency-Key': key } },
+  );
+  if (data) {
+    const tag = response.headers.get('ETag');
+    return { result: data, survivor: data.person, responseETag: isMatchingPersonETag(tag, data.person.id) ? tag : null };
+  }
+  const message = error?.error === 'person_carddav_published'
+    ? `Unpublish these people first (in each profile, More actions → Publish to address book…), then merge. Publish ${personName(survivor.person)} afterward.`
+    : error?.message ?? 'The people could not be merged.';
+  return { message, status: response.status, stale: isPersonMergeRevisionConflict(error) || response.status === 404 };
 }

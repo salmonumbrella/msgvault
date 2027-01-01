@@ -11,7 +11,7 @@
   } from '../../api/generated/models';
   import type { PersonProfilePatchRequest } from '../../directory/models';
   import type { DirectoryProfileController } from '../../directory/profile-controller.svelte';
-  import { CONTACT_LABELS } from '../../directory/contact-labels';
+  import { CONTACT_LABELS, nameText, dateText, dateLabel } from '../../directory/contact-labels';
   import { postalAddressText } from '../../directory/postal-address';
   import AttributeEditor from '../directory/AttributeEditor.svelte';
   import { displayAttributeValue, joinDefinitions, isAttributeRevealed, supportedAttribute, canAddAttribute, canEditAttribute, canCloseAttribute } from '../directory/attribute-value';
@@ -49,12 +49,7 @@
     if (!activeEditor || !activeEditor.definition.is_active || !activeEditor.definition.ui_editable || !activeEditor.definition.api_mutable || !supportedAttribute(activeEditor.definition) || !isAttributeRevealed(activeEditor.definition, revealed)) close();
   });
 
-  const DATE_LABELS: Record<string, string> = { birthday: 'Birthday', anniversary: 'Anniversary', death: 'Died' };
   const NAME_LABELS: Record<string, string> = { nickname: 'Nickname', phonetic: 'Pronunciation', sort: 'Sorted as' };
-
-  function nameText(name: NonNullable<typeof profile>['names'][number]): string {
-    return name.formatted ?? ([name.given_name, name.family_name].filter(Boolean).join(' ') || name.original_value);
-  }
 
   // Like a phone's contact card: one row per value. The common kinds with no value yet
   // gather into one add line after the values, so values come first.
@@ -82,8 +77,8 @@
         id: `dates:${date.envelope.id}`,
         kind: 'profile',
         section: 'dates',
-        label: date.label ?? DATE_LABELS[date.date_kind] ?? 'Date',
-        value: date.date_text ?? date.original_value,
+        label: dateLabel(date),
+        value: dateText(date),
         record: date,
       });
     }
