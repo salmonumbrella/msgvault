@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"go.kenn.io/msgvault/internal/calendarwindow"
@@ -21,48 +22,60 @@ type PulseActivityDay struct {
 // now is in the projection's time zone. Step through civil dates independently of DST.
 func (s *Store) PulseActivityContext(ctx context.Context, now time.Time) ([]PulseActivityDay, int, error) {
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	eligible := ` WHERE e.local_date <= ? AND e.occurred_at <= ?
-		AND EXISTS (SELECT 1 FROM activity_event_persons p
+	direct := `EXISTS (SELECT 1 FROM activity_event_persons p
 			WHERE p.message_id = e.message_id AND p.evidence = 'direct')
 		AND ` + FullActivityEventWhere("e")
+	eligible := ` WHERE e.local_date <= ? AND e.occurred_at <= ? AND ` + direct
 	ctx, release, err := s.BeginReadSnapshotContext(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer release()
 
-	grid := eligible + ` AND e.local_date >= ?`
-	args := []any{today.Format(time.DateOnly), now.UTC(), today.AddDate(0, 0, -83).Format(time.DateOnly)}
-	linked, err := s.pulseLinkedTranscripts(ctx, grid, args)
-	if err != nil {
-		return nil, 0, err
-	}
-	if len(linked) > 0 {
-		grid += " AND e.message_id NOT IN (" + placeholders(len(linked)) + ")"
-		args = append(args, linked...)
-	}
-	days := []PulseActivityDay{}
+	first := today.AddDate(0, 0, -83)
+	from, to := first.Format(time.DateOnly), today.Format(time.DateOnly)
+	byDate := make(map[string]PulseActivityDay)
 	streak := 0
 	reader := s.meetingSQLReader(ctx)
 	rows, err := reader.QueryContext(ctx, `SELECT e.local_date,
 			SUM(CASE WHEN e.channel = 'email' THEN 1 ELSE 0 END),
 			SUM(CASE WHEN e.channel = 'chat' THEN 1 ELSE 0 END),
-			SUM(CASE WHEN e.channel = 'meeting' THEN 1 ELSE 0 END),
 			SUM(CASE WHEN e.channel = 'other' THEN 1 ELSE 0 END)
-			FROM activity_events e`+grid+` GROUP BY e.local_date ORDER BY e.local_date`, args...)
+			FROM activity_events e`+eligible+`
+			AND e.local_date >= ? AND e.channel <> 'meeting' GROUP BY e.local_date`, to, now.UTC(), from)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var day PulseActivityDay
-		if err := rows.Scan(&day.Date, &day.Email, &day.Chat, &day.Meeting, &day.Other); err != nil {
+		if err := rows.Scan(&day.Date, &day.Email, &day.Chat, &day.Other); err != nil {
 			return nil, 0, err
 		}
-		days = append(days, day)
+		byDate[day.Date] = day
 	}
 	if err := rows.Err(); err != nil {
 		return nil, 0, err
+	}
+
+	count := func(date string) {
+		day := byDate[date]
+		day.Date = date
+		day.Meeting++
+		byDate[date] = day
+	}
+	counted, err := s.pulseCalendarMeetings(ctx, now, from, to, direct, count)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := s.pulseRecordings(ctx, now, from, to, eligible, counted, count); err != nil {
+		return nil, 0, err
+	}
+	days := make([]PulseActivityDay, 0, len(byDate))
+	for d := first; !d.After(today); d = d.AddDate(0, 0, 1) {
+		if day, ok := byDate[d.Format(time.DateOnly)]; ok {
+			days = append(days, day)
+		}
 	}
 
 	// The writing streak can outlast the grid. Stop at the first missing day.
@@ -91,44 +104,98 @@ func (s *Store) PulseActivityContext(ctx context.Context, now time.Time) ([]Puls
 	return days, streak, written.Err()
 }
 
-// Only a calendar row counted in the grid can stand in for a transcript.
-func (s *Store) pulseLinkedTranscripts(ctx context.Context, grid string, args []any) ([]any, error) {
+type pulseOccurrence struct {
+	messageID int64
+	start     time.Time
+}
+
+// Series can start before the grid and still contribute meetings to it.
+func (s *Store) pulseCalendarMeetings(ctx context.Context, now time.Time, from, to, direct string, count func(string)) (map[pulseOccurrence]bool, error) {
 	rows, err := s.meetingSQLReader(ctx).QueryContext(ctx, `
-		SELECT c.message_id, c.kind, c.start_at, c.start_date, c.all_day
-		FROM activity_events e JOIN calendar_events c ON c.message_id = e.message_id`+
-		grid+` AND e.channel = 'meeting'`, args...)
+		SELECT c.message_id FROM calendar_events c
+		JOIN activity_events e ON e.message_id = c.message_id
+		WHERE e.channel = 'meeting' AND (c.kind = 'series' OR e.local_date BETWEEN ? AND ?)
+		AND `+direct, from, to)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var events []calendarwindow.CalendarOccurrence
+	ids := make(map[int64]bool)
 	for rows.Next() {
-		var ref meetinglink.OccurrenceRef
-		var kind string
-		var start nullableTimestamp
-		var identity calrecur.Identity
-		if err := rows.Scan(&ref.MessageID, &kind, &start, &identity.Date, &identity.AllDay); err != nil {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		// A series master projects its start, not every occurrence in the grid.
-		if kind == calendarwindow.SeriesKind {
-			identity.Instant = start.Time
-			ref.Identity = identity
-		}
-		events = append(events, calendarwindow.CalendarOccurrence{Ref: meetinglink.FormatOccurrence(ref)})
+		ids[id] = true
 	}
-	if err := rows.Err(); err != nil {
+	if err := rows.Err(); err != nil || len(ids) == 0 {
 		return nil, err
 	}
-	linked, err := s.ResolveTimelineMeetingsContext(ctx, events)
+	start, end := personCalendarExpansionWindow(from, to, now.Location(), now)
+	page, err := s.ListCalendarOccurrencesContext(ctx, start, end)
 	if err != nil {
 		return nil, err
 	}
-	var ids []any
-	for _, transcripts := range linked {
-		for _, id := range transcripts {
-			ids = append(ids, id)
+	counted := make(map[pulseOccurrence]bool)
+	for _, occ := range page.Occurrences {
+		if !ids[occ.MessageID] || strings.EqualFold(occ.Status, calendarwindow.CancelledStatus) || (!occ.AllDay && occ.Start.After(now)) {
+			continue
+		}
+		date, _ := calendarOccurrenceDateBounds(occ, now.Location())
+		if date < from || date > to {
+			continue
+		}
+		count(date)
+		counted[pulseOccurrence{occ.MessageID, occ.Start.UTC()}] = true
+	}
+	return counted, nil
+}
+
+// A counted occurrence takes precedence over recordings. Otherwise the earliest
+// eligible recording supplies the day for its entire linked group.
+func (s *Store) pulseRecordings(ctx context.Context, now time.Time, from, to, eligible string, counted map[pulseOccurrence]bool, count func(string)) error {
+	rows, err := s.meetingSQLReader(ctx).QueryContext(ctx, `
+		SELECT e.message_id, e.local_date FROM activity_events e
+		JOIN messages m ON m.id = e.message_id`+eligible+`
+		AND e.local_date >= ? AND e.channel = 'meeting'
+		AND m.message_type = 'meeting_transcript' AND m.deleted_at IS NULL
+		ORDER BY e.local_date, e.message_id`, to, now.UTC(), from)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var seeds []meetinglink.Endpoint
+	dates := make(map[int64]string)
+	for rows.Next() {
+		var id int64
+		var date string
+		if err := rows.Scan(&id, &date); err != nil {
+			return err
+		}
+		seeds = append(seeds, meetinglink.Endpoint{ID: id, Kind: meetinglink.Message})
+		dates[id] = date
+	}
+	if err := rows.Err(); err != nil || len(seeds) == 0 {
+		return err
+	}
+	budget := len(seeds) * calrecur.SeriesReadBudget
+	graph, err := s.loadMeetingDecisionGraph(ctx, seeds, &budget, false)
+	if err != nil {
+		return err
+	}
+	root, _ := graph.Reduce()
+	seen := make(map[string]bool)
+	for key, node := range graph.Nodes {
+		if link := node.link; link != nil && link.Start != nil && counted[pulseOccurrence{link.MessageID, link.Start.UTC()}] {
+			seen[root(key)] = true
 		}
 	}
-	return ids, nil
+	for _, seed := range seeds {
+		key := root(seed.Reference())
+		if !seen[key] {
+			count(dates[seed.ID])
+			seen[key] = true
+		}
+	}
+	return nil
 }

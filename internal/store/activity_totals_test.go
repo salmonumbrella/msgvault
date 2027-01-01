@@ -3,6 +3,7 @@ package store_test
 import (
 	"testing"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -51,7 +52,8 @@ func TestPulseActivity(t *testing.T) {
 	project(now, "direct_chat", inbound, direct)
 	project(now, "other", inbound, direct)
 	event := project(now, "calendar_event", outbound, direct)
-	project(now.Add(time.Minute), "calendar_event", outbound, direct)
+	require.NoError(t, f.Store.UpsertMessageRawWithFormatContext(ctx, event, []byte(
+		`{"id":"single","start":{"dateTime":"2026-09-16T12:00:00Z"},"end":{"dateTime":"2026-09-16T13:00:00Z"}}`), "gcal_json"))
 	project(now.Add(time.Minute), "email", outbound, direct)
 	project(now, "email", outbound, present)
 	project(now, "email", outbound)
@@ -74,8 +76,6 @@ func TestPulseActivity(t *testing.T) {
 			meetinglink.Ref{Kind: meetinglink.Message, OccurrenceRef: meetinglink.OccurrenceRef{MessageID: note}}, "link")
 		require.NoError(t, err)
 	}
-	require.NoError(t, f.Store.UpsertMessageRawWithFormatContext(ctx, event, []byte(
-		`{"id":"single","start":{"dateTime":"2026-09-16T12:00:00Z"},"end":{"dateTime":"2026-09-16T13:00:00Z"}}`), "gcal_json"))
 	link(event, now, now)
 	// A calendar event without direct evidence cannot hide its recording.
 	indirect := project(day(-2), "calendar_event", inbound, present)
@@ -83,15 +83,23 @@ func TestPulseActivity(t *testing.T) {
 		`{"id":"indirect","start":{"dateTime":"2026-09-14T12:00:00Z"},"end":{"dateTime":"2026-09-14T13:00:00Z"}}`), "gcal_json"))
 	link(indirect, day(-2), day(-2))
 
-	// A series projects only its start. A later recording still counts on its own.
+	// Each occurrence counts on its calendar day, even with a later recording.
 	series := project(day(-8), "calendar_event", outbound, direct)
 	require.NoError(t, f.Store.UpsertMessageRawWithFormatContext(ctx, series, []byte(
 		`{"id":"series","start":{"dateTime":"2026-09-08T12:00:00Z"},"end":{"dateTime":"2026-09-08T13:00:00Z"},"recurrence":["RRULE:FREQ=WEEKLY;COUNT=2"]}`), "gcal_json"))
 	link(series, day(-8), day(-7))
-	link(series, day(-1), day(-1))
+	link(series, day(-1), now)
+	// Two recordings without a calendar event count once on the earlier day.
+	later := project(day(-4), "meeting_transcript", inbound, direct)
+	earlier := project(day(-5), "meeting_transcript", inbound, direct)
+	_, err := f.Store.DecideMeetingLinkContext(ctx,
+		meetinglink.Ref{Kind: meetinglink.Message, OccurrenceRef: meetinglink.OccurrenceRef{MessageID: later}},
+		meetinglink.Ref{Kind: meetinglink.Message, OccurrenceRef: meetinglink.OccurrenceRef{MessageID: earlier}}, "link")
+	require.NoError(t, err)
 	assert.Equal(t, []store.PulseActivityDay{
 		{Date: day(-83).Format(time.DateOnly), Email: 1},
 		{Date: "2026-09-08", Meeting: 1},
+		{Date: "2026-09-11", Meeting: 1},
 		{Date: "2026-09-14", Meeting: 1},
 		{Date: "2026-09-15", Meeting: 1},
 		{Date: "2026-09-16", Chat: 1, Meeting: 1, Other: 1},
@@ -109,7 +117,63 @@ func TestPulseActivity(t *testing.T) {
 	assert.Len(t, read(86), 84)
 
 	// A policy change hides the entire thread even before projection catches up.
-	_, err := activityfixture.Exec(ctx, f.Store, `INSERT INTO conversation_policy (conversation_id,effective_tier) VALUES (?,'cold')`, f.ConvID)
+	_, err = activityfixture.Exec(ctx, f.Store, `INSERT INTO conversation_policy (conversation_id,effective_tier) VALUES (?,'cold')`, f.ConvID)
 	require.NoError(t, err)
 	assert.Equal(t, []store.PulseActivityDay{{Date: "2026-09-16", Chat: 1, Other: 1}}, read(0))
+}
+
+func pulseCalendarEvent(t *testing.T, f *storetest.Fixture, person int64, at time.Time, raw string) {
+	t.Helper()
+	msg := f.NewMessage().WithSentAt(at).Build()
+	msg.MessageType = "calendar_event"
+	id, err := f.Store.UpsertMessage(msg)
+	require.NoError(t, err)
+	require.NoError(t, f.Store.UpsertMessageRawWithFormatContext(t.Context(), id, []byte(raw), "gcal_json"))
+	p := activityfixture.ForMessage(t, f, id, person, at)
+	p.Event.Timezone = at.Location().String()
+	_, offset := at.Zone()
+	p.Event.UTCOffsetMinutes = offset / 60
+	p.Event.LocalDate = at.Format(time.DateOnly)
+	_, err = activityrepo.New(f.Store).ProjectActivityBatchContext(t.Context(), []activityrepo.Projection{p})
+	require.NoError(t, err)
+}
+
+func TestPulseRepeatingMeetings(t *testing.T) {
+	f, person := activityfixture.New(t)
+	now := time.Date(2026, 9, 16, 12, 0, 0, 0, time.UTC)
+	pulseCalendarEvent(t, f, person, now.AddDate(0, 0, -364),
+		`{"id":"old","start":{"dateTime":"2025-09-17T12:00:00Z"},"end":{"dateTime":"2025-09-17T13:00:00Z"},"recurrence":["RRULE:FREQ=WEEKLY"]}`)
+	pulseCalendarEvent(t, f, person, now.AddDate(0, 0, -76),
+		`{"id":"new","start":{"dateTime":"2026-07-02T12:00:00Z"},"end":{"dateTime":"2026-07-02T13:00:00Z"},"recurrence":["RRULE:FREQ=WEEKLY"]}`)
+	pulseCalendarEvent(t, f, person, now.AddDate(0, 0, -70),
+		`{"id":"cancel","recurringEventId":"old","originalStartTime":{"dateTime":"2026-07-08T12:00:00Z"},"status":"cancelled"}`)
+	pulseCalendarEvent(t, f, person, now.AddDate(0, 0, -68),
+		`{"id":"move","recurringEventId":"new","originalStartTime":{"dateTime":"2026-07-09T12:00:00Z"},"start":{"dateTime":"2026-07-10T12:00:00Z"},"end":{"dateTime":"2026-07-10T13:00:00Z"}}`)
+	days, _, err := f.Store.PulseActivityContext(t.Context(), now)
+	require.NoError(t, err)
+	// Eleven Wednesdays after the cancellation and eleven Thursdays
+	// including the one moved to Friday, July 10.
+	var want []store.PulseActivityDay
+	for _, date := range []string{
+		"07-01", "07-02", "07-10", "07-15", "07-16", "07-22", "07-23", "07-29", "07-30",
+		"08-05", "08-06", "08-12", "08-13", "08-19", "08-20", "08-26", "08-27",
+		"09-02", "09-03", "09-09", "09-10", "09-16",
+	} {
+		want = append(want, store.PulseActivityDay{Date: "2026-" + date, Meeting: 1})
+	}
+	assert.Equal(t, want, days)
+}
+
+func TestPulseAllDayMeetingEastOfUTC(t *testing.T) {
+	loc, err := time.LoadLocation("Asia/Tokyo")
+	require.NoError(t, err)
+	now := time.Date(2026, 9, 16, 8, 0, 0, 0, loc)
+	f, person := activityfixture.New(t)
+	pulseCalendarEvent(t, f, person, now.Add(time.Hour),
+		`{"id":"today","start":{"date":"2026-09-16"},"end":{"date":"2026-09-17"}}`)
+	pulseCalendarEvent(t, f, person, now.Add(6*time.Hour),
+		`{"id":"later","start":{"dateTime":"2026-09-16T14:00:00+09:00"},"end":{"dateTime":"2026-09-16T15:00:00+09:00"}}`)
+	days, _, err := f.Store.PulseActivityContext(t.Context(), now)
+	require.NoError(t, err)
+	assert.Equal(t, []store.PulseActivityDay{{Date: "2026-09-16", Meeting: 1}}, days)
 }

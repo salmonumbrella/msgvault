@@ -18,10 +18,13 @@ import (
 	"go.kenn.io/msgvault/internal/activity"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/api/directory"
+	"go.kenn.io/msgvault/internal/calrecur"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/meetinglink"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/activityrepo"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/testutil/activityfixture"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/pkg/client"
 	"go.kenn.io/msgvault/pkg/client/generated"
@@ -337,4 +340,33 @@ func TestPulsePartialRebuildAfterSave(t *testing.T) {
 	after := readPulse(t, srv, "")
 	assert.Zero(t, after.CadenceCoverage.Unknown)
 	assert.Equal(t, []int64{id}, storetest.DirectoryPersonIDs(after.People))
+}
+
+func TestPulseDeletedFirstOccurrence(t *testing.T) {
+	ctx := t.Context()
+	f, person := activityfixture.New(t)
+	first := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	project := func(kind string, at time.Time) int64 {
+		t.Helper()
+		msg := f.NewMessage().WithSentAt(at).Build()
+		msg.MessageType = kind
+		id, err := f.Store.UpsertMessage(msg)
+		require.NoError(t, err)
+		p := activityfixture.ForMessage(t, f, id, person, at)
+		_, err = activityrepo.New(f.Store).ProjectActivityBatchContext(ctx, []activityrepo.Projection{p})
+		require.NoError(t, err)
+		return id
+	}
+	series := project("calendar_event", first)
+	require.NoError(t, f.Store.UpsertMessageRawWithFormatContext(ctx, series, []byte(
+		`{"id":"weekly","start":{"dateTime":"2026-09-01T12:00:00Z"},"end":{"dateTime":"2026-09-01T13:00:00Z"},"recurrence":["RRULE:FREQ=WEEKLY;COUNT=3","EXDATE:20260901T120000Z"]}`), "gcal_json"))
+	srv := newPulseServer(t, f.Store, "UTC", first.AddDate(0, 0, 16))
+	want := []store.PulseActivityDay{{Date: "2026-09-08", Meeting: 1}, {Date: "2026-09-15", Meeting: 1}}
+	assert.Equal(t, want, readPulse(t, srv, "").Activity)
+	note := project("meeting_transcript", first.AddDate(0, 0, 8))
+	_, err := f.Store.DecideMeetingLinkContext(ctx,
+		meetinglink.Ref{Kind: meetinglink.Event, OccurrenceRef: meetinglink.OccurrenceRef{MessageID: series, Identity: calrecur.Identity{Instant: first.AddDate(0, 0, 7)}}},
+		meetinglink.Ref{Kind: meetinglink.Message, OccurrenceRef: meetinglink.OccurrenceRef{MessageID: note}}, "link")
+	require.NoError(t, err)
+	assert.Equal(t, want, readPulse(t, srv, "").Activity)
 }
