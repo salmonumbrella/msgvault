@@ -32,7 +32,7 @@ export async function findPalettePeople(client: APIClient, text: string, signal:
 
   return Promise.all(data.people.map(async person => {
     const { id, last_contact_at } = person;
-    const label = person.display_name?.trim() || await contactLabel(id, client, signal) || `Person ${id}`;
+    const label = person.display_name?.trim() || await contactLabel(id, client, signal).catch(() => undefined) || `Person ${id}`;
     const description = [
       person.organizations.join(', '),
       last_contact_at && `Last contact ${compactDate(last_contact_at)}`,

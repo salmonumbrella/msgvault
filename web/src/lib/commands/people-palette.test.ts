@@ -15,18 +15,19 @@ describe('findPalettePeople', () => {
       if (url.pathname === '/api/v1/people/directory') {
         return Response.json({ people: [
           directoryPerson(7, { display_name: 'Ada Rivers' }),
-          ...[5, 3, 8, 9].map(id => directoryPerson(id, { display_name: '' })),
+          ...[5, 3, 8, 9, 10].map(id => directoryPerson(id, { display_name: '' })),
         ] });
       }
       if (url.pathname === '/api/v1/people/5/identities') return Response.json({ identities: [phone, email] });
       if (url.pathname === '/api/v1/people/3/identities') return Response.json({ identities: [phone] });
       if (url.pathname === '/api/v1/people/8/identities') return Response.json({ identities: [chat] });
+      if (url.pathname === '/api/v1/people/10/identities') throw new TypeError('Failed to fetch');
       return Response.json({}, { status: 500 });
     });
 
     const people = await findPalettePeople(client, 'ada', new AbortController().signal);
-    expect(people.map(person => person.label)).toEqual(['Ada Rivers', email.value, phone.value, 'Person 8', 'Person 9']);
-    expect(paths).toHaveLength(5);
+    expect(people.map(person => person.label)).toEqual(['Ada Rivers', email.value, phone.value, 'Person 8', 'Person 9', 'Person 10']);
+    expect(paths).toHaveLength(6);
     expect(paths).not.toContain('/api/v1/people/7/identities');
   });
 
