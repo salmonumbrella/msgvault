@@ -155,7 +155,7 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) {
 		raw := s.resources[name]
 		w.Header().Set("ETag", `"`+etag(raw)+`"`)
 		w.WriteHeader(status)
-		if status == http.StatusOK {
+		if status == http.StatusOK || status == http.StatusPartialContent || status == http.StatusMultipleChoices {
 			_, _ = io.WriteString(w, raw)
 		}
 	case r.Method == http.MethodGet && r.URL.Path == "/login":
@@ -283,6 +283,8 @@ func TestSyncChecksMultigetMissBeforeDeletion(t *testing.T) {
 		want     string
 	}{
 		{"found", http.StatusOK, "", "present"},
+		{"partial content", http.StatusPartialContent, "", "skipped"},
+		{"multiple choices", http.StatusMultipleChoices, "", "skipped"},
 		{"not found", http.StatusNotFound, "", "deleted"},
 		{"forbidden", http.StatusForbidden, "", "skipped"},
 		{"redirect to missing page", http.StatusFound, "/login", "skipped"},
@@ -296,10 +298,7 @@ func TestSyncChecksMultigetMissBeforeDeletion(t *testing.T) {
 				delete(s.resources, "review.ics")
 			})
 			f.sync()
-			f.edit(func(s *server) {
-				s.getStatus = tc.status
-				s.redirect = tc.redirect
-			})
+			f.edit(func(s *server) { s.getStatus, s.redirect = tc.status, tc.redirect })
 			sum := f.sync()
 			switch tc.want {
 			case "present":

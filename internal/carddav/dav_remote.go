@@ -134,14 +134,9 @@ func (r *davRemote) do(ctx context.Context, request Request, budget *Budget) (*R
 	var response *Response
 	err := GateRequest(ctx, func(ctx context.Context) error {
 		var err error
-		response, err = r.client.Do(ctx, request)
+		response, err = r.client.doWithBudget(ctx, request, budget)
 		return err
 	})
-	if response != nil {
-		if budgetErr := budget.consume(response); budgetErr != nil {
-			return nil, budgetErr
-		}
-	}
 	return response, err
 }
 
@@ -458,7 +453,7 @@ func (r *davRemote) fetchMembersIndividually(
 			continue
 		}
 		etag := strings.TrimSpace(response.Header.Get("ETag"))
-		if etag == "" || len(response.Body) == 0 {
+		if response.StatusCode != http.StatusOK || etag == "" || len(response.Body) == 0 {
 			return nil, nil, ErrIncompleteMultiget
 		}
 		resources = append(resources, Member{Href: href, ETag: etag, Body: response.Body})

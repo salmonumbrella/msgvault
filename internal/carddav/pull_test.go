@@ -880,7 +880,7 @@ func TestReadCalendarKeepsBatchesWhenConfirmationTimesOut(t *testing.T) {
 						}
 						for _, href := range hrefs {
 							if href == stalled || href == next {
-								responses.WriteString(`<D:response><D:href>` + href + `</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>`)
+								responses.WriteString(missingResponse(href))
 								continue
 							}
 							responses.WriteString(testutil.DAVPropResponse(href, `<D:getetag>etag</D:getetag><C:calendar-data>event</C:calendar-data>`))
@@ -925,12 +925,13 @@ func TestReadCalendarKeepsBatchesWhenConfirmationTimesOut(t *testing.T) {
 func TestReadCalendarKeepsBatchWhenConfirmationExceedsBudget(t *testing.T) {
 	t.Parallel()
 	const found = "/cal/a.ics"
-	const missed = "/cal/b.ics"
+	const missed, later = "/cal/b.ics", "/cal/c.ics"
 	listing := testutil.DAVMultiStatus(collectionResponse("/cal/")+
-		changedResponse(found, "etag")+changedResponse(missed, "etag"), calDAVNamespace)
+		changedResponse(found, "etag")+changedResponse(missed, "etag")+changedResponse(later, "etag"), calDAVNamespace)
 	batch := testutil.DAVMultiStatus(testutil.DAVPropResponse(found,
 		`<D:getetag>etag</D:getetag><C:calendar-data>event</C:calendar-data>`)+
-		`<D:response><D:href>`+missed+`</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>`, calDAVNamespace)
+		missingResponse(missed)+missingResponse(later), calDAVNamespace)
+	var gets atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case "PROPFIND":
@@ -938,6 +939,7 @@ func TestReadCalendarKeepsBatchWhenConfirmationExceedsBudget(t *testing.T) {
 		case "REPORT":
 			writeDAVXML(t, w, batch)
 		case http.MethodGet:
+			gets.Add(1)
 			assert.Equal(t, missed, r.URL.Path)
 			w.Header().Set("ETag", "etag")
 			_, _ = io.WriteString(w, "event")
@@ -949,15 +951,16 @@ func TestReadCalendarKeepsBatchWhenConfirmationExceedsBudget(t *testing.T) {
 	cal := DiscoveredBook{URL: mustParseURL(t, server.URL+"/cal/"), SupportsMultiget: true}
 	members, err := ReadCalendar(t.Context(), client, cal)
 	require.NoError(t, err)
-	require.Len(t, members, 2)
-	for _, member := range members {
-		if member.Href == server.URL+missed {
-			assert.ErrorIs(t, member.Err, ErrOperationLimit)
-		} else {
-			assert.Equal(t, server.URL+found, member.Href)
-			assert.Equal(t, "event", string(member.Body))
-		}
-	}
+	assert.Equal(t, int32(1), gets.Load())
+	assert.ElementsMatch(t, []Member{
+		{Href: server.URL + found, ETag: "etag", Body: []byte("event")},
+		{Href: server.URL + missed, Err: ErrOperationLimit},
+		{Href: server.URL + later, Err: ErrOperationLimit},
+	}, members)
+}
+
+func missingResponse(href string) string {
+	return `<D:response><D:href>` + href + `</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>`
 }
 
 func TestSyncMultigetUsesBatchesOfOneHundred(t *testing.T) {
