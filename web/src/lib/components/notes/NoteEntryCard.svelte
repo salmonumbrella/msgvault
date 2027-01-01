@@ -134,9 +134,9 @@
   .body { white-space: pre-wrap; }
   .files { display: flex; flex-direction: column; gap: var(--space-group); margin-top: var(--space-group); }
   .size { color: var(--text-muted); font-size: var(--type-meta-size); }
-  /* On a phone an image takes the row's width, under the date and the menu. */
+  /* On a phone the files take the row's width, under the date and the menu. */
   @media (max-width: 640px) {
-    .files :global(.kit-image-preview) { margin-inline: calc(-1 * (var(--detail-label-width) + var(--space-group))) calc(-1 * (var(--control-h) + var(--space-group))); }
+    .files { margin-inline: calc(-1 * (var(--detail-label-width) + var(--space-group))) calc(-1 * (var(--control-h) + var(--space-group))); }
   }
   /* Words in a line of text keep the line's height on touch screens too. */
   .inline.inline.inline { min-height: 0; }

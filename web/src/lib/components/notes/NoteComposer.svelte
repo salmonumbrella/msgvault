@@ -264,10 +264,12 @@
   .files { display: flex; flex-direction: column; gap: var(--space-tight); margin: 0; padding: 0; list-style: none; }
   .files li { display: flex; align-items: center; gap: var(--space-tight); }
   .name { min-width: 0; overflow-wrap: anywhere; }
+  .files li :global(.kit-icon-button) { margin-left: auto; }
   .notice { min-width: 0; flex: 1; }
-  /* The × stays beside the notice's sentence, inside the same padding as its Retry. */
-  .files li.failed { align-items: flex-start; }
-  .failed :global(.kit-icon-button) { margin-top: var(--space-box); }
+  /* A failed file's notice spans the fields. Its × sits inside, in the other rows' column, level with Retry. */
+  .files li.failed { position: relative; }
+  .files li.failed :global(.kit-icon-button) { position: absolute; top: calc(var(--space-box) + var(--border-width)); right: 0; }
+  .files li.failed :global(.kit-notice.kit-notice) { padding-right: calc(var(--control-h) + var(--space-group)); }
   .follow-up { display: flex; align-items: center; gap: var(--space-group); }
   .follow-up :global(.kit-text-input) { min-width: 0; flex: 1; }
   .muted { flex: none; margin: 0; color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
