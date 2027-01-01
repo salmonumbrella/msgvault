@@ -132,6 +132,7 @@ func TestListPersonResearchEmployment(t *testing.T) {
 
 type researchCommitOnRead struct {
 	*Store
+
 	commit func()
 }
 
