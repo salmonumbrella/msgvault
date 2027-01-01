@@ -460,21 +460,21 @@ days. Lists A, B, C, and D correspond to 21, 60, 180, and 365 days, while any
 other interval stays a custom list.
 
 In the Web UI, open a saved person and select **Keep in touch** in the header,
-or press `t`. Choose a list, or **Custom…** to enter 1 to 3660 days. The button
-then shows the list or the number of days, and **Stop** in its menu removes the
-interval.
+or press `t`. Choose **Every 3 weeks** (list A), **Every 2 months** (B),
+**Every 6 months** (C), or **Every year** (D), or **Custom…** to enter 1 to 3660
+days. The button then shows the list or the number of days, and the due date if
+it is known, such as **List B · Due Jul 18, 2026**. **Stop** in its menu removes
+the interval.
 
 Once the person has a last contact, the header shows how soon to reach out:
 
-- A banner appears when the date is within 7 days, is today, or has passed.
+- A banner appears when the date is at most 7 days away, is today, or has
+  passed. Before the day, it names the weekday, such as **Reach out by Tuesday**.
 - A ring around the picture fills from the last contact to the due date. It
   turns from green to amber three quarters of the way, and red when overdue.
-- Hovering over the button or the picture shows the due date.
 
-If you enter a date of death in **Details**, the header shows **Died** and the
-date in place of the menu, banner, and ring. Your interval stays saved and
-returns if you remove that date. An imported date of death doesn't change the
-header.
+If you enter a date of death in **Details**, the header adds a **Died** line with
+the date. An imported date of death doesn't add the line.
 
 From the command line, use `person attributes set`, where `--list` writes the
 matching interval:
@@ -562,7 +562,7 @@ there:
   beside each link holds **Copy link** and **Remove link**.
 - **Tags.** Select **+ tag**, type one or more tags separated by commas, and
   press `Enter`. The field stays open for more until you press `Escape`.
-- **Keep in touch.** Choose a contact list or a number of days.
+- **Keep in touch.** Choose how often to reach out, or enter a number of days.
 
 A saved username opens its profile page when msgvault knows the service's
 address, such as Telegram or Instagram. Otherwise it stays plain text.
