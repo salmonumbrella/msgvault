@@ -629,6 +629,8 @@ On unreleased `main`, you can ask a plain question about the people you have
 saved, such as "Who do I know in Lisbon?" In the Web UI, open
 [**Ask**](../web-ui.md#ask) in the sidebar, type the question, and press `Enter`.
 The words that matched are marked, and selecting a person opens their page.
+Before you ask, the page suggests questions that fit your saved people.
+**History** lists the questions you asked there.
 
 There is no Ask command yet. Scripts can send the question to the API. First set
 `MSGVAULT_API_KEY` in your shell to your server's API key:
@@ -678,8 +680,9 @@ like this:
 Your msgvault server works out the answer itself. It needs no AI model and
 sends neither your question nor your profiles to another service.
 
-On unreleased `main`, only questions you send to
-`POST /api/v1/people/ask/history` after an answer go into your history.
+On unreleased `main`, the Ask page saves each question to your
+[history](../web-ui.md#ask-history) once it is answered. A question a script asks
+is saved only if the script then sends it to `POST /api/v1/people/ask/history`.
 Your server keeps the latest wording, result count, time and number of runs
 across your devices. It keeps the 500 most recent unpinned questions.
 Pin a question to keep it at the top. Unpinning a question removes it from
