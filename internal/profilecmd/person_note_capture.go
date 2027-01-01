@@ -174,9 +174,10 @@ func writeNoteCapture(w io.Writer, c generated.NoteCapture) error {
 	if c.DroppedCount > 0 {
 		fmt.Fprintf(&out, "Suggestions left out because they didn't match the note or fit the profile: %d\n", c.DroppedCount)
 	}
-	if c.Status == "stale" {
+	switch c.Status {
+	case "stale":
 		out.WriteString("This note changed. Capture it again before accepting details.\n")
-	} else if c.Status == "failed" {
+	case "failed":
 		if class := clioutput.StringValue(c.FailureClass); class != "" {
 			fmt.Fprintf(&out, "Failure: %s\n", textutil.SanitizeTerminal(class))
 		}
