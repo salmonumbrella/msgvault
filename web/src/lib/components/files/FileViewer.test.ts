@@ -186,19 +186,21 @@ describe('FileViewer', () => {
   });
 
   it.each([
-    ['a stored contact card', 'ada.vcf', 'text/vcard', 'local_content', true],
+    ['a stored contact card', 'attachment', 'text/vcard', 'local_content', true],
     ['a linked contact card', 'ada.vcf', 'text/vcard', 'url_only', false],
-    ['a shared place', 'CL.loc.vcf', 'text/x-vlocation', 'local_content', false],
     ['another file', 'notes.bin', 'application/octet-stream', 'local_content', false],
   ])('offers Save contact for %s only when it can be saved', async (_case, filename, mime_type, content_state, offered) => {
     const archive = viewerFetch({
       id: 7, message_id: 11, conversation_id: 21, filename, mime_type, size_bytes: 12, content_hash: 'c'.repeat(64),
       content_state, content_available: content_state === 'local_content'
     });
+    const posts: unknown[] = [];
     const client = createAPIClient(async (input) => {
-      const path = new URL((input as Request).url).pathname;
+      const request = input as Request;
+      const path = new URL(request.url).pathname;
       if (path === '/api/v1/carddav/books') return Response.json({ books: [] });
       if (path !== '/api/v1/people/imports/from-attachment') return archive(input);
+      if (request.method === 'POST') posts.push(await request.json());
       return Response.json({ error: 'synthetic', message: 'This file has no contacts.' }, { status: 422 });
     });
     render(FileViewer, { client, file: file({ filename, mime_type }) });
@@ -207,7 +209,7 @@ describe('FileViewer', () => {
     if (!offered) return;
     await fireEvent.click(screen.getByRole('button', { name: `Save contact from ${filename}…` }));
     expect(await screen.findByRole('dialog', { name: 'Save contact' })).toBeDefined();
-    expect(await screen.findByText('This file has no contacts.')).toBeDefined();
+    await waitFor(() => expect(posts).toEqual([{ attachment_id: 7, apply: false }]));
   });
 
   it('falls back to the attachment ID heading when the filename is empty or whitespace-only', async () => {

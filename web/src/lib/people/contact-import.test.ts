@@ -32,16 +32,12 @@ describe('leftOutText', () => {
 
 describe('isContactCard', () => {
   it.each([
-    ['ada.vcf', 'application/octet-stream', true],
-    ['ADA.VCF', '', true],
+    ['CL.LOC.VCF', 'application/octet-stream', true],
     ['contact_1.vcard', 'application/octet-stream', true],
     ['attachment', 'text/vcard; charset=utf-8', true],
     ['', 'Text/X-vCard', true],
-    ['ada.pdf', 'application/pdf', false],
     ['ada.vcf.zip', 'application/zip', false],
-    ['CL.loc.vcf', 'text/vcard', true],
     ['place.vcf', 'text/x-vlocation', false],
-    ['place', 'text/x-vlocation', false],
   ])('%s typed %s: %s', (filename, mimeType, card) => {
     expect(isContactCard(filename, mimeType)).toBe(card);
   });

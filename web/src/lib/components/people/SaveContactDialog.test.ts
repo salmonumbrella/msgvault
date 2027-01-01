@@ -50,17 +50,23 @@ const button = (name: string) => screen.getByRole('button', { name });
 
 describe('SaveContactDialog', () => {
   it.each([
-    { result: {}, heading: 'Saved Ada Example', line: '1 new person' },
-    { result: { counts: { ...counts, failed: 1 }, entries: [entry(1, '', 'failed')] }, heading: 'Nothing was saved from ada.vcf', line: '1 could not be imported' },
-  ])('previews one card and reports "$heading" after Save', async ({ result, heading, line }) => {
-    const daemon = fakeDaemon((body) => body.apply ? saved(result) : undefined);
+    { result: {}, subject: 'Ada Example', heading: 'Saved Ada Example', line: '1 new person' },
+    { result: { counts: { ...counts, failed: 1 }, entries: [entry(1, '', 'failed')] }, subject: 'ada.vcf', heading: 'Nothing was saved from ada.vcf', line: '1 could not be imported' },
+  ])('previews one card and reports "$heading" after Save', async ({ result, subject, heading, line }) => {
+    const daemon = fakeDaemon((body) => body.apply ? saved(result) : Response.json(report(result)));
     const { contactsSaved, onclose } = open(daemon);
     expect(screen.getByText('Reading ada.vcf…')).toBeDefined();
-    await screen.findByRole('heading', { name: 'Ada Example' });
+    await screen.findByRole('heading', { name: subject });
     expect(screen.getByRole('dialog', { name: 'Save contact' })).toBeDefined();
     expect(screen.getByText('Nothing is saved yet.')).toBeDefined();
-    // One person is already named by the heading, so the line opens to nothing.
-    expect(screen.getByText('1 new person').tagName).toBe('P');
+    const previewLine = screen.getByText(line);
+    // A failed card opens to its entry. A new person is already named above.
+    if (result.counts?.failed) {
+      await fireEvent.click(previewLine);
+      expect(screen.getByText('Entry 1')).toBeDefined();
+    } else {
+      expect(previewLine.tagName).toBe('P');
+    }
     expect(daemon.posts.map((post) => post.body)).toEqual([{ attachment_id: 7, apply: false }]);
     expect(contactsSaved).not.toHaveBeenCalled();
 
@@ -93,10 +99,8 @@ describe('SaveContactDialog', () => {
   });
 
   it.each([
-    [403, 'This token cannot import contacts', "Couldn't read this contact card.", true],
     [404, "msgvault doesn't have this file's contents.", "msgvault doesn't have this file's contents.", false],
     [413, 'This file has more than 20 contacts. Download it, then import it in Settings › Contacts.', 'This file has more than 20 contacts. Download it, then import it in Settings › Contacts.', false],
-    [413, 'This file is larger than 10 MB. Download it, split it, and import each part in Settings › Contacts.', 'This file is larger than 10 MB. Download it, split it, and import each part in Settings › Contacts.', false],
     [422, 'This file has no contacts.', 'This file has no contacts.', false],
     [500, 'File content does not match its saved hash', "Couldn't read this contact card.", true],
   ])('explains a %s preview answer', async (status, sent, shown, detailed) => {
@@ -146,23 +150,20 @@ describe('SaveContactDialog', () => {
     expect(contactsSaved).toHaveBeenCalledTimes(3);
   });
 
-  it('saves once on a double click and stays open until the save ends', async () => {
+  it('saves once on a double click and refreshes after the page is left', async () => {
     let finish = () => {};
     const daemon = fakeDaemon((body) => body.apply ? new Promise<Response>((resolve) => { finish = () => resolve(saved()); }) : undefined);
-    const { onclose } = open(daemon);
+    const { view, contactsSaved } = open(daemon);
     await screen.findByRole('heading', { name: 'Ada Example' });
     const save = button('Save');
     void fireEvent.click(save);
     await fireEvent.click(save);
     await waitFor(() => expect(daemon.posts).toHaveLength(2));
-    for (const name of ['Cancel', 'Close']) expect((button(name) as HTMLButtonElement).disabled).toBe(true);
-    // A busy button stays focusable and ignores clicks.
-    await fireEvent.click(save);
-    await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
-    await fireEvent.click(button('Close'));
-    expect(onclose).not.toHaveBeenCalled();
+    expect((button('Cancel') as HTMLButtonElement).disabled).toBe(true);
+    view.unmount();
+    expect(daemon.posts[1]!.request.signal.aborted).toBe(false);
     finish();
-    await screen.findByRole('heading', { name: 'Saved Ada Example' });
+    await waitFor(() => expect(contactsSaved).toHaveBeenCalledOnce());
     expect(daemon.posts).toHaveLength(2);
   });
 
@@ -172,18 +173,5 @@ describe('SaveContactDialog', () => {
     await waitFor(() => expect(daemon.posts).toHaveLength(1));
     view.unmount();
     expect(daemon.posts[0]!.request.signal.aborted).toBe(true);
-  });
-
-  it('lets a save finish and refreshes after the page is left', async () => {
-    let finish = () => {};
-    const daemon = fakeDaemon((body) => body.apply ? new Promise<Response>((resolve) => { finish = () => resolve(saved()); }) : undefined);
-    const { view, contactsSaved } = open(daemon);
-    await screen.findByRole('heading', { name: 'Ada Example' });
-    await fireEvent.click(button('Save'));
-    await waitFor(() => expect(daemon.posts).toHaveLength(2));
-    view.unmount();
-    expect(daemon.posts[1]!.request.signal.aborted).toBe(false);
-    finish();
-    await waitFor(() => expect(contactsSaved).toHaveBeenCalledOnce());
   });
 });

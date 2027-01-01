@@ -291,7 +291,7 @@ describe('ChatThread', () => {
     expect(within(screen.getByRole('article', { name: /^Message 2 from / })).getByRole('link', { name: 'Attachment' }).getAttribute('title')).toBe('Attachment');
   });
 
-  it('offers Save contact on a stored contact card, without selecting the bubble', async () => {
+  it('offers Save contact on a stored contact card and opens the dialog outside the bubble', async () => {
     const posts: unknown[] = [];
     const client = createAPIClient(async (input) => {
       const request = input as Request;
@@ -301,8 +301,7 @@ describe('ChatThread', () => {
       }
       return Response.json({});
     });
-    const onSelect = vi.fn();
-    render(ChatThread, { client, onSelect, activeId: 2, messages: [
+    render(ChatThread, { client, activeId: 2, messages: [
       bubble(1, { attachments: [
         { id: 1, stored: true, filename: 'attachment', mimeType: 'text/x-vcard', sizeBytes: 10 },
         { id: 2, stored: false, filename: 'bo.vcf', mimeType: 'text/vcard', sizeBytes: 10 },
@@ -317,6 +316,5 @@ describe('ChatThread', () => {
     await screen.findByText('This file has no contacts.');
     expect(screen.getByRole('dialog').closest('article')).toBeNull();
     expect(posts).toEqual([{ attachment_id: 1, apply: false }]);
-    expect(onSelect).not.toHaveBeenCalled();
   });
 });

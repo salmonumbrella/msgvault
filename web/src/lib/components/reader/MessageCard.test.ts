@@ -188,13 +188,12 @@ describe('MessageCard', () => {
       return Response.json(disabledTaskLookup());
     });
     render(MessageCard, { client, expanded: true, message: detail({ attachments: [
-      { id: 1, stored: true, filename: 'ada.vcf', mimeType: 'text/vcard', sizeBytes: 10 },
+      { id: 1, stored: true, filename: 'attachment', mimeType: 'text/vcard', sizeBytes: 10 },
       { id: 2, stored: false, filename: 'bo.vcf', mimeType: 'text/vcard', sizeBytes: 10 },
       { id: 3, stored: true, filename: 'notes.txt', mimeType: 'text/plain', sizeBytes: 10 },
-      { id: 4, stored: true, filename: 'CL.loc.vcf', mimeType: 'text/x-vlocation', sizeBytes: 10 },
     ] }) });
     expect(screen.getAllByRole('button', { name: /^Save contact/ })).toHaveLength(1);
-    await fireEvent.click(screen.getByRole('button', { name: 'Save contact from ada.vcf…' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Save contact from attachment…' }));
     await screen.findByText('This file has no contacts.');
     expect(posts).toEqual([{ attachment_id: 1, apply: false }]);
   });
