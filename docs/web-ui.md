@@ -19,7 +19,7 @@ deletions, or people edits you make in one place show up in the others.
 |---|---|
 | Where is that message, conversation, or meeting? | Messages |
 | What happened on a day, or lately with one person? | Timeline |
-| Whose birthday is coming up, and who should I catch up with? | [Pulse](usage/pulse.md) (unreleased `main`) |
+| Which reminders are due, whose birthday is coming up, and who should I catch up with? | [Pulse](usage/pulse.md) (unreleased `main`) |
 | Who have I been in contact with? | People |
 | Where is an attachment, image, or video? | Files |
 | What do I know about this person? | People → Details |
@@ -896,6 +896,9 @@ Tab keeps its normal browser meaning. Outside inputs and content viewers:
 | `r` | In Messages, flip between newest and oldest first; in Files, point to the Sort menu |
 | `?` | Open the searchable Keyboard shortcuts dialog |
 | `Ctrl K`, `⌘ K` on Mac | Open the command palette |
+
+On a [reminder in Pulse](usage/pulse.md#reminders), `d` marks it done and `s`
+opens **Snooze** instead.
 
 Select **Help** in the sidebar, or press `?`, to search this list inside the
 app. Destructive keys always open a review and never execute deletion

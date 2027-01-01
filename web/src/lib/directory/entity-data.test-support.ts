@@ -1,5 +1,6 @@
 import type { RelationshipType } from './models';
 import type { DirectoryPersonSummary } from '../api/generated/models/directoryPersonSummary';
+import type { PersonReminder } from '../api/generated/models/personReminder';
 import { person } from './person-fixtures.test-support';
 export { person } from './person-fixtures.test-support';
 
@@ -24,6 +25,13 @@ export function directoryPerson(id: number, overrides: Partial<DirectoryPersonSu
 
 export function overduePerson(id: number, display_name: string | undefined, days_overdue: number): DirectoryPersonSummary {
   return directoryPerson(id, { display_name, cadence: { status: 'overdue', stale: false, days_overdue } });
+}
+
+export function personReminder(id: number, title: string, effective_date: string, overrides: Partial<PersonReminder> = {}): PersonReminder {
+  return {
+    id, person_id: 10 + id, person_name: 'Ada Example', title, due_date: effective_date, effective_date,
+    created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z', ...overrides,
+  };
 }
 
 export function relationshipType(overrides: Partial<RelationshipType> = {}): RelationshipType {

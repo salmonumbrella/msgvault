@@ -1332,6 +1332,29 @@ func TestCreatePersonAcceptsIdempotentOK(t *testing.T) {
 	assert.Equal(int64(2), got.Revision, "revision")
 }
 
+func TestCreatePersonReminderReturnsDryRunPreview(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPost, r.Method)
+		assert.Equal(t, "/api/v1/people/7/reminders", r.URL.Path)
+		assert.Equal(t, "true", r.URL.Query().Get("dry_run"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"person_id":7,"title":"Call","due_date":"2026-10-20"}`))
+	}))
+	t.Cleanup(server.Close)
+
+	c, err := New(server.URL)
+	require.NoError(t, err)
+	got, err := c.CreatePersonReminder(t.Context(), &generated.CreatePersonReminderRequestOptions{
+		PathParams: &generated.CreatePersonReminderPath{ID: 7},
+		Query:      &generated.CreatePersonReminderQuery{DryRun: new(true)},
+		Body:       &generated.CreatePersonReminderBody{Text: new("Call tomorrow")},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, "Call", got.Title)
+	assert.Equal(t, "2026-10-20", got.DueDate)
+}
+
 func TestImportMeetingAcceptsIdempotentOK(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

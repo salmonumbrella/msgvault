@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { dateWhen, dayLine, noDueDate, pastDue } from './words';
+import { personReminder } from '../directory/entity-data.test-support';
+import { dateWhen, dayLine, noDueDate, pastDue, reminderGroups, reminderWhen } from './words';
 
 const birthday = { person_id: 1, date_kind: 'birthday', days_until: 7, on: '2027-01-08' };
 const anniversary = { ...birthday, date_kind: 'anniversary' };
 const coverage = { total: 4, scheduled: 3, overdue: 0, no_list: 1, unknown: 0 };
+
+const today = '2027-01-01';
+const noReminders = { overdue: 0, today: 0, loaded: true };
+const reminder = personReminder(1, 'Send the deck', '2026-12-29');
 
 describe('Pulse labels', () => {
   it.each([
@@ -19,19 +24,44 @@ describe('Pulse labels', () => {
     expect(dateWhen(birthday)).toBe('Friday, Jan 8');
   });
 
-  it('counts only the dates shown and uses the full overdue count', () => {
-    expect(dayLine([birthday], coverage, false)).toBe('1 birthday this week');
-    expect(dayLine([birthday, birthday], { ...coverage, overdue: 3 }, false)).toBe('3 overdue · 2 birthdays this week');
-    expect(dayLine([anniversary, birthday], coverage, false)).toBe('2 dates this week');
-    expect(dayLine([], { ...coverage, overdue: 1 }, false)).toBe('1 overdue');
-    expect(dayLine([], coverage, false)).toBe('All caught up');
-    expect(dayLine([], { ...coverage, scheduled: 0, no_list: 4 }, false)).toBe('Nothing due today');
+  it.each([
+    ['2026-12-31', '1 day overdue'],
+    ['2027-01-01', 'Today'],
+    ['2027-01-02', 'Tomorrow'],
+    ['2027-01-08', 'Friday, Jan 8'],
+  ])('labels a reminder effective on %s', (effective_date, label) => {
+    expect(reminderWhen(personReminder(1, 'Send the deck', effective_date), today)).toBe(label);
+  });
+
+  it('groups by effective date, including snoozes', () => {
+    const dueToday = { ...reminder, id: 2, due_date: today, effective_date: today };
+    const snoozed = { ...reminder, id: 3, snoozed_until: '2027-01-02', effective_date: '2027-01-02' };
+    expect(reminderGroups([reminder, dueToday, snoozed], today)).toEqual({
+      overdue: [reminder], today: [dueToday], week: [snoozed],
+    });
+  });
+
+  it('counts reminders, people and the dates shown, claiming nothing it cannot know', () => {
+    expect(dayLine([birthday], { ...coverage, overdue: 3 }, false, { overdue: 2, today: 1, loaded: true }))
+      .toBe('2\u00a0reminders overdue · 1\u00a0reminder due today · 3\u00a0people to catch up with · 1\u00a0birthday this week');
+    expect(dayLine([], coverage, false, { overdue: 0, today: 2, loaded: true })).toBe('2\u00a0reminders due today');
+    // Reminders that failed to load leave the known counts and no empty summary.
+    const unavailable = { ...noReminders, loaded: false };
+    expect(dayLine([], coverage, false, unavailable)).toBeUndefined();
+    expect(dayLine([], { ...coverage, scheduled: 0 }, false, unavailable)).toBeUndefined();
+    expect(dayLine([birthday], coverage, false, unavailable)).toBe('1\u00a0birthday this week');
+    expect(dayLine([birthday], coverage, false, noReminders)).toBe('1\u00a0birthday this week');
+    expect(dayLine([birthday, birthday], { ...coverage, overdue: 3 }, false, noReminders)).toBe('3\u00a0people to catch up with · 2\u00a0birthdays this week');
+    expect(dayLine([anniversary, birthday], coverage, false, noReminders)).toBe('2\u00a0dates this week');
+    expect(dayLine([], { ...coverage, overdue: 1 }, false, noReminders)).toBe('1\u00a0person to catch up with');
+    expect(dayLine([], coverage, false, noReminders)).toBe('All caught up');
+    expect(dayLine([], { ...coverage, scheduled: 0, no_list: 4 }, false, noReminders)).toBe('Nothing due today');
     // An unknown due date keeps the day from reading as all caught up.
-    expect(dayLine([], { ...coverage, scheduled: 2, unknown: 1 }, false)).toBe('Nothing due today');
-    expect(dayLine([birthday], { ...coverage, scheduled: 2, overdue: 2, unknown: 1 }, false)).toBe('2 overdue · 1 birthday this week');
+    expect(dayLine([], { ...coverage, scheduled: 2, unknown: 1 }, false, noReminders)).toBe('Nothing due today');
+    expect(dayLine([birthday], { ...coverage, scheduled: 2, overdue: 2, unknown: 1 }, false, noReminders)).toBe('2\u00a0people to catch up with · 1\u00a0birthday this week');
     // Stale due dates still count what is there, but never claim that nothing is.
-    expect(dayLine([], { ...coverage, overdue: 1 }, true)).toBe('1 overdue');
-    expect(dayLine([], coverage, true)).toBeUndefined();
+    expect(dayLine([], { ...coverage, overdue: 1 }, true, noReminders)).toBe('1\u00a0person to catch up with');
+    expect(dayLine([], coverage, true, noReminders)).toBeUndefined();
   });
 
   it('counts the people without a due date', () => {

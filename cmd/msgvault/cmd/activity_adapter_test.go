@@ -17,6 +17,7 @@ import (
 // The daemon passes storeAPIAdapter, not *store.Store, to the API server.
 // Keep this compile-time guard next to the production adapter so the optional
 // activity interface cannot silently regress to the route's 503 fallback.
+var _ directory.ReminderStore = (*storeAPIAdapter)(nil)
 var _ directory.ActivityStore = (*storeAPIAdapter)(nil)
 
 func TestStoreAPIAdapterServesActivityRoute(t *testing.T) {

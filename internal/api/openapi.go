@@ -280,6 +280,7 @@ func hardenActivitySchemas(doc *huma.OpenAPI) {
 		"DayPage":                  {"persons", "entries"},
 		"DayPerson":                {"activity"},
 		"DailyNoteEntriesResponse": {"entries"},
+		"PersonRemindersResponse":  {"reminders"},
 	} {
 		schema := doc.Components.Schemas.Map()[schemaName]
 		if schema == nil {

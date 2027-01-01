@@ -1979,6 +1979,30 @@ func (a *storeAPIAdapter) ListDailyNoteEntriesContext(
 	return a.store.ListDailyNoteEntriesContext(ctx, localDate, limit, offset)
 }
 
+func (a *storeAPIAdapter) CreatePersonReminderContext(ctx context.Context, input store.PersonReminderInput) (*store.PersonReminder, error) {
+	return a.store.CreatePersonReminderContext(ctx, input)
+}
+
+func (a *storeAPIAdapter) ListPersonRemindersContext(ctx context.Context, filter store.PersonReminderFilter) ([]store.PersonReminder, error) {
+	return a.store.ListPersonRemindersContext(ctx, filter)
+}
+
+func (a *storeAPIAdapter) CompletePersonReminderContext(ctx context.Context, id int64) (*store.PersonReminder, error) {
+	return a.store.CompletePersonReminderContext(ctx, id)
+}
+
+func (a *storeAPIAdapter) ReopenPersonReminderContext(ctx context.Context, id int64) (*store.PersonReminder, error) {
+	return a.store.ReopenPersonReminderContext(ctx, id)
+}
+
+func (a *storeAPIAdapter) SnoozePersonReminderContext(ctx context.Context, id int64, until string) (*store.PersonReminder, error) {
+	return a.store.SnoozePersonReminderContext(ctx, id, until)
+}
+
+func (a *storeAPIAdapter) UpdatePersonReminderContext(ctx context.Context, id int64, update store.PersonReminderUpdate) (*store.PersonReminder, error) {
+	return a.store.UpdatePersonReminderContext(ctx, id, update)
+}
+
 func (a *storeAPIAdapter) CreateDailyNoteEntryContext(
 	ctx context.Context, input store.DailyNoteEntryInput,
 ) (*store.DailyNoteEntry, error) {

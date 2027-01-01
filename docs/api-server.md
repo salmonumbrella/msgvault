@@ -1249,6 +1249,37 @@ projection has no ETag because it is not a mutation resource.
 
 ---
 
+### Person reminders
+
+These owner-only operations use calendar dates (`YYYY-MM-DD`). Relative
+dates follow the daemon's `[activity]` timezone, which defaults to UTC.
+
+- `POST /api/v1/people/{id}/reminders` accepts either
+  `{"text":"Send the deck next Tuesday"}` or
+  `{"title":"Send the deck","due_date":"2027-01-12"}`. Both forms accept
+  an optional `source_entry_id` for a daily note. Deleting the note clears
+  the link and keeps the reminder. A title must contain 1 to 500 characters
+  after trimming. Mixing the forms returns 400 `invalid_reminder`. Text
+  without a date returns 422 `reminder_date_missing`. Creation returns 201.
+  Append `?dry_run=true` to preview the result with HTTP 200 and ID 0
+  without saving it.
+- `GET /api/v1/reminders` returns a `reminders` array ordered by
+  `effective_date`, then `id`. Each row includes the current `person_name`.
+  Filter by `person_id` or an inclusive `due_on_or_before` date. Set
+  `include_completed=true` to include closed reminders. Page with `limit`
+  (1 to 500, default 100) and `offset` (default 0).
+- `POST /api/v1/reminders/{id}/snooze` takes `{"until":"2027-01-15"}`.
+  This sets `snoozed_until`, which replaces `due_date` as the effective
+  date for sorting and filtering.
+- `PATCH /api/v1/reminders/{id}` changes any of `title`, `due_date`, and
+  `snoozed_until`. Omitted fields keep their values. Send
+  `{"snoozed_until":null}` to restore the original due date.
+- `POST /api/v1/reminders/{id}/complete` sets `completed_at` once.
+  `POST /api/v1/reminders/{id}/reopen` clears it.
+
+Each write returns the reminder. See the
+[CLI examples](usage/people.md#follow-up-with-someone).
+
 ### Person tier preview {#get-apiv1peopletiers}
 
 **Endpoint:** `GET /api/v1/people/tiers`

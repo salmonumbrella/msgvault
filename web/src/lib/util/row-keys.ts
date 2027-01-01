@@ -3,7 +3,14 @@ export function editableTarget(target: EventTarget | null): boolean {
     && Boolean(target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'));
 }
 
+export function focusRow(target: HTMLElement | null | undefined, rowSelector: string): void {
+  target?.focus({ preventScroll: true });
+  target?.closest(rowSelector)?.scrollIntoView({ block: 'nearest' });
+}
+
 export function handleRowKey(event: KeyboardEvent, rowSelector: string, focusSelector: string): void {
+  // A key something inside the rows already took, such as an arrow in an open menu, doesn't also move the row.
+  if (event.defaultPrevented) return;
   if (editableTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
   const container = event.currentTarget;
   if (!(container instanceof HTMLElement)) return;
@@ -19,7 +26,5 @@ export function handleRowKey(event: KeyboardEvent, rowSelector: string, focusSel
   else return;
   event.preventDefault();
   event.stopPropagation();
-  const target = targets[Math.max(0, Math.min(targets.length - 1, index))];
-  target?.focus({ preventScroll: true });
-  target?.closest(rowSelector)?.scrollIntoView({ block: 'nearest' });
+  focusRow(targets[Math.max(0, Math.min(targets.length - 1, index))], rowSelector);
 }
