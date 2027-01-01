@@ -54,7 +54,7 @@ export function urgentFact(person: PlacedPerson, now?: Date): string {
   return person.last_contact_at ? `Last contact ${formatRelativeTime(person.last_contact_at, now)}` : 'No contact yet';
 }
 
-/** The place a person's card names and the filter matches. */
+/** The place a person's card names. */
 export function placeName(person: PlacedPerson): string {
   return person.matched_place || person.address;
 }

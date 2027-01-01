@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button } from '@kenn-io/kit-ui';
+  import { Button, escapeLayer } from '@kenn-io/kit-ui';
   import type { Feature, FeatureCollection, Point } from 'geojson';
   import {
     GPUInitializationError, Map as MapLibreMap, MercatorCoordinate, Popup, setWorkerUrl, type GeoJSONSource,
@@ -30,7 +30,7 @@
     latitude: number;
   }
 
-  /** The one open card. A held card was chosen, so pointing elsewhere on its pin leaves it alone. */
+  /** The one open card. A held card was chosen, so pointing at its own pin leaves it alone. */
   type Card = { longitude: number; latitude: number; held: boolean } &
     ({ kind: 'person'; id: number } | { kind: 'preview' | 'list'; ids: number[] });
 
@@ -59,8 +59,8 @@
   let groupsSignature = '';
   /** Counts camera changes, so pin positions follow the map. */
   let moves = $state(0);
-  /** Groups that no zoom splits, so choosing them lists their people. */
-  let listed = $state<Record<string, boolean>>({});
+  /** The zoom that splits each group. Past the closest zoom none does, so choosing it lists its people. */
+  let splits = $state<Record<string, number>>({});
   let card = $state.raw<Card | null>(null);
   let focusedKey = $state<string | null>(null);
   // Set while focus returns to a pin, which must not reopen the card just closed.
@@ -77,17 +77,21 @@
     return longitude + 360 * Math.round((map!.getCenter().lng - longitude) / 360);
   }
 
+  // Sorted apart from the pins, which are placed again on every camera change.
+  const grouped = $derived(groups.flatMap((group) => {
+    const inside = members(group.ids);
+    return inside.length ? [{ ...group, members: inside }] : [];
+  }));
+
   const pins = $derived.by(() => {
     void moves;
     if (!map) return [];
     const { clientWidth, clientHeight } = map.getContainer();
-    return groups.flatMap((group) => {
-      const inside = members(group.ids);
-      if (!inside.length) return [];
+    return grouped.flatMap((group) => {
       const { x, y } = map!.project([near(group.longitude), group.latitude]);
       // A focused pin stays while the keyboard pans it past the edge.
       const visible = x >= 0 && x <= clientWidth && y >= 0 && y <= clientHeight;
-      return visible || group.key === focusedKey ? [{ ...group, members: inside, x, y }] : [];
+      return visible || group.key === focusedKey ? [{ ...group, x, y }] : [];
     });
   });
 
@@ -103,6 +107,10 @@
         geometry: { type: 'Point', coordinates: [person.longitude, person.latitude] },
       })),
     };
+  }
+
+  async function splittingZoom(group: Group): Promise<number> {
+    return splits[group.key] ??= await map!.getSource<GeoJSONSource>('people')!.getClusterExpansionZoom(group.cluster!);
   }
 
   /** Reads the groups MapLibre made. A group is keyed by its members, so its pin survives a redraw. */
@@ -123,19 +131,16 @@
     }
     // West to east, so Tab crosses the map and a redraw never reorders a focused pin.
     found.sort((a, b) => a.longitude - b.longitude || a.latitude - b.latitude || a.ids[0]! - b.ids[0]!);
-    const signature = found.map((group) => `${group.key}:${group.cluster ?? ''}`).join(';');
+    // Zooming in sharpens the coordinates, which tiles round, so they are part of what changed.
+    const signature = found.map((group) => `${group.key}:${group.cluster ?? ''}:${group.longitude},${group.latitude}`).join(';');
     if (signature === groupsSignature) return;
     groupsSignature = signature;
     const focused = document.activeElement?.closest<HTMLElement>('[data-pin]');
     if (focused && pinLayer.contains(focused) && !found.some((group) => group.key === focused.dataset.pin)) focusMap();
     groups = found;
-    const source = map.getSource<GeoJSONSource>('people')!;
     for (const group of found) {
-      if (group.cluster === undefined || listed[group.key] !== undefined) continue;
-      void source.getClusterExpansionZoom(group.cluster)
-        .then((zoom) => { listed[group.key] = zoom > CLOSEST_ZOOM; })
-        // A redraw can retire the group before the answer arrives.
-        .catch(() => undefined);
+      // A redraw can retire the group before the answer arrives.
+      if (group.cluster !== undefined) void splittingZoom(group).catch(() => undefined);
     }
   }
 
@@ -152,7 +157,8 @@
   }
 
   function point(pin: Group): void {
-    if (card?.held && pin.ids.includes(card.kind === 'person' ? card.id : card.ids[0]!)) return;
+    // A card in use keeps its person, as does a chosen one while its own pin is pointed at.
+    if (cardBody.contains(document.activeElement) || (card?.held && pin.ids.includes(card.kind === 'person' ? card.id : card.ids[0]!))) return;
     const { longitude, latitude } = pin;
     card = pin.ids.length === 1
       ? { kind: 'person', id: pin.ids[0]!, longitude, latitude, held: false }
@@ -194,9 +200,11 @@
       openPerson(pin.members[0]!);
       return;
     }
-    const zoom = await map!.getSource<GeoJSONSource>('people')!.getClusterExpansionZoom(pin.cluster);
+    const zoom = await splittingZoom(pin);
     if (zoom > CLOSEST_ZOOM) {
-      card = { kind: 'list', ids: pin.ids, longitude: pin.longitude, latitude: pin.latitude, held: true };
+      // The members share a spot, and theirs is exact where the pin's is rounded.
+      const { longitude, latitude } = pin.members[0]!;
+      card = { kind: 'list', ids: pin.ids, longitude, latitude, held: true };
       void focusCard();
       return;
     }
@@ -219,10 +227,8 @@
     card = null;
   }
 
-  function dismiss(event: KeyboardEvent): void {
-    if (event.key !== 'Escape' || !card) return;
-    event.preventDefault();
-    event.stopPropagation();
+  /** Closes the card on Esc, wherever focus is, and returns focus to its pin if the card or pin had it. */
+  function dismiss(): void {
     const anchor = cardPin();
     const focused = anchor?.contains(document.activeElement) || cardBody.contains(document.activeElement);
     card = null;
@@ -247,9 +253,9 @@
     if (box) map.fitBounds([[box[0], box[1]], [box[2], box[3]]], { padding: FIT_PADDING, maxZoom: FIT_ZOOM, animate });
   }
 
-  // The farthest zoom, where the world fills the longer side of the map.
+  // The farthest zoom, where the world is as tall as the map, so no one is cut off north or south.
   function farthestZoom(): number {
-    return Math.log2(Math.max(host.clientWidth, host.clientHeight, 1) / 512);
+    return Math.log2(Math.max(host.clientHeight, 1) / 512);
   }
 
   /** A theme token as a color MapLibre can parse, whatever form the theme writes it in. */
@@ -343,30 +349,14 @@
     });
     instance.on('move', () => moves++);
     instance.on('moveend', report);
-    instance.on('render', readGroups);
     instance.on('idle', readGroups);
     instance.on('click', (event) => {
       if (!pinLayer.contains(event.originalEvent.target as Node)) card = null;
     });
-    const view = () => ({ center: instance.getCenter(), zoom: instance.getZoom() });
-    let [width, height] = [host.clientWidth, host.clientHeight];
-    // The view last asked for, and what the map could give: it moves its own camera to keep the world filling it.
-    let wanted = view();
-    let given = '';
-    // The list takes space from the map. The zoom follows it there and back, so the people in view stay in view.
     const sized = new ResizeObserver(() => {
-      const { clientWidth, clientHeight } = host;
-      if (!clientWidth || !clientHeight || (clientWidth === width && clientHeight === height)) return;
-      const across = clientWidth / width;
-      const down = clientHeight / height;
-      const scale = Math.min(across, down) < 1 ? Math.min(across, down) : Math.max(across, down);
-      [width, height] = [clientWidth, clientHeight];
-      const from = JSON.stringify(view()) === given ? wanted : view();
-      wanted = { center: from.center, zoom: from.zoom + Math.log2(scale) };
+      if (!host.clientWidth || !host.clientHeight) return;
       instance.resize();
       instance.setMinZoom(farthestZoom());
-      instance.jumpTo(wanted);
-      given = JSON.stringify(view());
     });
     sized.observe(host);
     map = instance;
@@ -424,15 +414,14 @@
           style:transform={`translate(${Math.round(pin.x)}px, ${Math.round(pin.y)}px) translate(-50%, -50%)`}
           aria-label={pin.ids.length === 1
             ? `${person.display_name}${person.days_overdue != null ? ', overdue' : ''}`
-            : listed[pin.key] === undefined
+            : splits[pin.key] === undefined
               ? `${pin.members.length} people`
-              : listed[pin.key] ? `${pin.members.length} people here, list them` : `${pin.members.length} people, zoom in`}
+              : splits[pin.key]! > CLOSEST_ZOOM ? `${pin.members.length} people here, list them` : `${pin.members.length} people, zoom in`}
           onpointerenter={() => point(pin)}
           onpointerleave={release}
           onfocus={() => { focusedKey = pin.key; if (!returningFocus) point(pin); }}
           onblur={() => { focusedKey = null; }}
           onfocusout={release}
-          onkeydown={dismiss}
           onclick={() => void choose(pin)}
         >
           {#if pin.ids.length === 1}
@@ -447,10 +436,10 @@
       {/each}
     </div>
 
-    <!-- svelte-ignore a11y_no_static_element_interactions (Esc and leaving the card are handled for the controls inside it) -->
-    <div bind:this={cardBody} onkeydown={dismiss} onpointerleave={release} onfocusout={release}>
+    <!-- svelte-ignore a11y_no_static_element_interactions (leaving the card is handled for the controls inside it) -->
+    <div bind:this={cardBody} onpointerleave={release} onfocusout={release}>
       {#if cardPerson}
-        <div class="card kit-popover-card" role="group" aria-label={cardPerson.display_name}>
+        <div class="card kit-popover-card" role="group" aria-label={cardPerson.display_name} {@attach (node) => escapeLayer(dismiss, node)}>
           <strong>{cardPerson.display_name}</strong>
           {#if cardPerson.organizations.length}<span class="muted">{cardPerson.organizations.join(', ')}</span>{/if}
           <span class="muted">{placeName(cardPerson)}{#if cardPerson.pin_source === 'town_center'}{' · '}<span class="town">town center</span>{/if}</span>
@@ -458,7 +447,7 @@
           <div class="card-action"><Button size="sm" tone="info" surface="solid" label="Open person" onclick={() => onOpenPerson(cardPerson.id)} /></div>
         </div>
       {:else if card && card.kind !== 'person'}
-        <div class="card kit-popover-card" role="group" aria-label={`${cardMembers.length} people`}>
+        <div class="card kit-popover-card" role="group" aria-label={`${cardMembers.length} people`} {@attach (node) => escapeLayer(dismiss, node)}>
           <strong>{cardMembers.length} people</strong>
           {#if card.kind === 'preview'}
             <ul>

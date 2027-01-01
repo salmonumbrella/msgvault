@@ -1150,11 +1150,14 @@
         disabled: ((id === 'open-grouping' || id === 'reverse-sort') && !canGroup) ||
           (id === 'change-sort' && sortState?.current.groupingChain.length !== 0) ||
           (id === 'select-visible' && !canSelectVisible) ||
+          // On Map, F fits everyone, so the palette names that instead of filters.
+          (id === 'open-filters' && exploreState.current.workspace === 'map') ||
+          (id.startsWith('map-') && exploreState.current.workspace !== 'map') ||
           (id === 'clear-selection' && (exploreState.current.workspace !== 'everything' || !selection.active)) ||
           (id === 'review-delete-selected' && reviewSelection?.mode !== 'explicit') ||
           (id === 'review-delete-matching' && reviewSelection?.mode !== 'all_matching'),
         keywords: command.keywords,
-        combo: command.combos[0],
+        combo: command.keys[0],
         children: id === 'open-grouping' ? groupingCommands : undefined,
       };
     }),

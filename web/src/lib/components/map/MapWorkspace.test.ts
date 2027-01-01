@@ -2,17 +2,15 @@ import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createAPIClient } from '../../api/client';
-import type { PlacedPerson } from '../../api/generated/models';
 import MapWorkspace from './MapWorkspace.svelte';
+import { placed } from './people.test-support';
 
 vi.mock('./MapCanvas.svelte', () => import('./MapCanvas.test-support.svelte'));
 
-function placed(id: number, name: string, longitude: number, latitude: number, extra: Partial<PlacedPerson> = {}): PlacedPerson {
-  return { id, display_name: name, longitude, latitude, address: '', organizations: [], pin_source: 'town_center', ...extra };
-}
-
 const people = [
-  placed(1, 'Ana Example', -9.14, 38.72, { matched_place: 'Lisbon, Portugal', organizations: ['Harbour Labs'] }),
+  placed(1, 'Ana Example', -9.14, 38.72, {
+    address: 'Rua Example 1, Alfama, Lisboa', matched_place: 'Lisbon, Portugal', organizations: ['Harbour Labs']
+  }),
   placed(2, 'Bo Sample', -9.14, 38.72, { matched_place: 'Lisbon, Portugal', days_overdue: 12 }),
   placed(3, '', 178.44, -18.14, { address: '1 Example Road, Suva', pin_source: 'saved_point' }),
 ];
@@ -67,11 +65,17 @@ describe('MapWorkspace', () => {
     [{ query: 'harbour' }, '1 in view, of 1 on the map'],
     [{ query: 'lisbon' }, '2 in view, of 2 on the map'],
     [{ query: 'suva' }, '1 in view, of 1 on the map'],
+    [{ query: 'alfama' }, '1 in view, of 1 on the map'],
     [{ query: 'nowhere' }, 'No one matches “nowhere”'],
     [{ chosen: [99] }, 'None of the chosen people are on the map'],
   ])('says what %o leaves on the map', async (props, expected) => {
     setup(props);
     expect(await status(expected)).toBeTruthy();
+  });
+
+  it('counts someone saved nearer a pole than the map reaches', async () => {
+    setup({}, () => Response.json({ people: [placed(4, 'Pole Example', 12, 89), placed(5, 'Pole Sample', 12, -90)] }));
+    expect(await status('2 in view, of 2 on the map')).toBeTruthy();
   });
 
   it('lists people in view, overdue first, and shows the chosen one on the map', async () => {

@@ -53,7 +53,7 @@
   });
   const shown = $derived.by(() => {
     const matches = matchesWords(query);
-    return limited.filter((person) => matches([person.display_name, ...person.organizations, placeName(person)]));
+    return limited.filter((person) => matches([person.display_name, ...person.organizations, placeName(person), person.address]));
   });
   const inside = $derived(bounds ? shown.filter((person) => inView(person, bounds!)) : []);
   // Without a map there is no view, so the list holds everyone shown.
@@ -96,8 +96,12 @@
         failure = { code: result.response.status, message: result.error?.message, unreachable: false };
         return;
       }
-      const people = result.data.people.map((person) =>
-        person.display_name ? person : { ...person, display_name: `Person ${person.id}` });
+      const people = result.data.people.map((person) => ({
+        ...person,
+        display_name: person.display_name || `Person ${person.id}`,
+        // The map ends at 85.05°, so someone saved nearer a pole would never count as in view.
+        latitude: Math.max(-85.05, Math.min(85.05, person.latitude)),
+      }));
       loaded = { people, world, Canvas: module.default };
     } catch (cause) {
       if (!current.signal.aborted) failure = loadFailureFrom(cause);

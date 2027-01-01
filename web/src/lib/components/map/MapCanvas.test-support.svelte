@@ -10,7 +10,7 @@
   export function show(id: number): void { asked = `show ${id}`; }
   export function fit(shown = people): void { asked = `fit ${shown.map((person) => person.id).join(',')}`; }
 
-  onMount(() => onMove([-180, -85, 180, 85], [0, 20, 1]));
+  onMount(() => onMove([-180, -85.051129, 180, 85.051129], [0, 20, 1]));
 </script>
 
 <section aria-label="World map" data-camera={JSON.stringify(openedAt)}>

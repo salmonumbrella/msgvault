@@ -43,6 +43,8 @@ const pin = (page: Page, name: string) => map(page).getByRole('button', { name, 
 const card = (page: Page) => page.locator('.map-popup');
 const status = (page: Page) => map(page).getByRole('status').first();
 
+const savedZoom = (page: Page) => page.evaluate(() => (JSON.parse(localStorage.getItem('msgvault.map.view')!) as number[])[2]!);
+
 async function openMap(page: Page, query = ''): Promise<void> {
   await page.goto(`/?workspace=map${query}`);
   await expect(status(page)).toHaveText(/in view, of \d+ on the map|can't draw/);
@@ -77,6 +79,71 @@ test('opens a person by mouse and by keyboard', async ({ page }) => {
   await expect(pin(page, 'Eli Fictive')).toBeFocused();
 });
 
+test('keeps a chosen card on its person while the pointer crosses another pin', async ({ page }) => {
+  await openMap(page);
+  await pin(page, 'Eli Fictive').click();
+  await expect(card(page).getByRole('button', { name: 'Open person' })).toBeFocused();
+  await pin(page, '4 people, zoom in').hover();
+  await expect(card(page).getByRole('button', { name: 'Open person' })).toBeFocused();
+  await expect(card(page)).toContainText('Eli Fictive');
+});
+
+test('closes a card opened by pointing with Esc, wherever focus is', async ({ page }) => {
+  await openMap(page);
+  await page.getByRole('button', { name: 'Fit all' }).focus();
+  await pin(page, 'Eli Fictive').hover();
+  await expect(card(page)).toContainText('Eli Fictive');
+  await page.keyboard.press('Escape');
+  await expect(card(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Fit all' })).toBeFocused();
+});
+
+test('keeps a pin on its place while zooming in', async ({ page }) => {
+  // One person, so the groups stay the same all the way in.
+  await page.route('**/api/v1/map/people', (route) => route.fulfill({ json: { people: [people[4]] } }));
+  await page.addInitScript(() => localStorage.setItem('msgvault.map.view', '[-3.7038,40.4168,2]'));
+  await openMap(page);
+  // Let the map read its groups this far out before zooming in.
+  await expect(pin(page, 'Eli Fictive')).toBeVisible();
+  const canvas = page.getByRole('region', { name: 'World map' });
+  await canvas.focus();
+  for (let zoom = 4; zoom <= 16; zoom += 2) {
+    await page.keyboard.press('Shift+Equal');
+    await expect.poll(() => savedZoom(page)).toBeCloseTo(zoom, 5);
+  }
+  const middle = async (box: ReturnType<typeof canvas.boundingBox>) => {
+    const { x, y, width, height } = (await box)!;
+    return [x + width / 2, y + height / 2];
+  };
+  const [x, y] = await middle(canvas.boundingBox());
+  await expect(pin(page, 'Eli Fictive')).toBeVisible();
+  await expect.poll(async () => {
+    const [pinX, pinY] = await middle(pin(page, 'Eli Fictive').boundingBox());
+    return Math.hypot(pinX! - x!, pinY! - y!);
+  }).toBeLessThan(2);
+});
+
+test('fits people far apart north to south on a phone held sideways', async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.route('**/api/v1/map/people', (route) => route.fulfill({ json: { people: [
+    { ...people[3], longitude: -21.9, latitude: 64.1 }, { ...people[4], longitude: 151.2, latitude: -33.9 },
+  ] } }));
+  await openMap(page);
+  await page.getByRole('button', { name: 'Fit all' }).first().click();
+  await expect(status(page)).toHaveText('2 in view, of 2 on the map');
+});
+
+test('keeps the zoom when a phone turns sideways and back', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openMap(page);
+  const before = await savedZoom(page);
+  for (const [width, height] of [[844, 390], [390, 844]]) {
+    await page.setViewportSize({ width: width!, height: height! });
+    await expect.poll(() => page.locator('.maplibregl-canvas').evaluate((canvas) => canvas.clientWidth)).toBe(width);
+  }
+  await expect.poll(() => savedZoom(page)).toBeCloseTo(before, 5);
+});
+
 test('filters by organization and limits the map to a link\'s people', async ({ page }) => {
   await openMap(page, '&mapPeople=1,5');
   await expect(status(page)).toHaveText('2 in view, of 2 on the map');
@@ -93,7 +160,9 @@ test('filters by organization and limits the map to a link\'s people', async ({ 
 test('shows a person from the list and reopens on the last view', async ({ page }) => {
   await openMap(page);
   await page.getByRole('button', { name: 'People in view' }).click();
-  // Opening the list narrows the map without losing anyone from it.
+  // The list takes width from the map, which keeps its zoom, so fit the narrower map.
+  await expect(status(page)).toHaveText('No one in view');
+  await page.getByRole('button', { name: 'Fit all' }).first().click();
   await expect(status(page)).toHaveText('5 in view, of 5 on the map');
   await page.getByRole('complementary', { name: 'People in view' }).getByText('Eli Fictive').click();
   await expect(card(page)).toContainText('Eli Fictive');
@@ -108,16 +177,7 @@ test('shows a person from the list and reopens on the last view', async ({ page 
 test('stacks the list under the map on a phone and keeps the card inside', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openMap(page);
-  const zoom = () => page.evaluate(() => (JSON.parse(localStorage.getItem('msgvault.map.view')!) as number[])[2]!);
-  const before = await zoom();
-  const toggle = page.getByRole('button', { name: 'People in view' });
-  await toggle.click();
-  await expect(status(page)).toHaveText('5 in view, of 5 on the map');
-  await expect.poll(zoom).toBeLessThan(before);
-  // Closing the list gives the space back, and the map returns to where it was.
-  await toggle.click();
-  await expect.poll(zoom).toBeCloseTo(before, 5);
-  await toggle.click();
+  await page.getByRole('button', { name: 'People in view' }).click();
   const list = page.getByRole('complementary', { name: 'People in view' });
   await list.getByText('Bo Sample').click();
   await expect(card(page)).toContainText('Overdue by 12 days');
@@ -138,6 +198,7 @@ for (const theme of ['light', 'dark'] as const) {
     await openMap(page);
     await setKitTheme(page, theme);
     await page.getByRole('button', { name: 'People in view' }).click();
+    await page.getByRole('button', { name: 'Fit all' }).first().click();
     await page.getByRole('complementary', { name: 'People in view' }).getByText('Eli Fictive').click();
     await expect(card(page)).toContainText('Eli Fictive');
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);

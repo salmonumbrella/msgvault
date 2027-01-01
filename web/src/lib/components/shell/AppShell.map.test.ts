@@ -3,14 +3,12 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { createAPIClient } from '../../api/client';
 import { ExploreState } from '../../explore/state.svelte';
+import { placed } from '../map/people.test-support';
 import AppShell from './AppShell.svelte';
 
 vi.mock('../map/MapCanvas.svelte', () => import('../map/MapCanvas.test-support.svelte'));
 
-const person = {
-  id: 7, display_name: 'Ana Example', longitude: -9.14, latitude: 38.72, address: 'Lisbon',
-  organizations: [], pin_source: 'saved_point'
-};
+const person = placed(7, 'Ana Example', -9.14, 38.72, { address: 'Lisbon', pin_source: 'saved_point' });
 const client = createAPIClient(async (input) => {
   const path = new URL((input as Request).url).pathname;
   if (path === '/api/v1/map/people') return Response.json({ people: [person] });
@@ -33,6 +31,19 @@ describe('AppShell on Map', () => {
     const list = await screen.findByRole('complementary', { name: 'People in view' });
     expect(within(list).getByText('Ana Example')).toBeTruthy();
 
+    const commands = async () => {
+      await fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+      const palette = await screen.findByRole('dialog', { name: 'Messages commands' });
+      const names = within(palette).getAllByRole('option')
+        .filter((option) => option.getAttribute('aria-disabled') !== 'true')
+        .map((option) => option.textContent ?? '');
+      await fireEvent.keyDown(within(palette).getByRole('combobox'), { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Messages commands' })).toBeNull());
+      return ['Open filters', 'Fit everyone on the Map', 'Show or hide People in view on the Map']
+        .filter((label) => names.some((name) => name.includes(label)));
+    };
+    expect(await commands()).toEqual(['Fit everyone on the Map', 'Show or hide People in view on the Map']);
+
     const filter = screen.getByRole('searchbox', { name: 'Filter people' });
     await fireEvent.input(filter, { target: { value: 'ana' } });
     await fireEvent.submit(filter.closest('form')!);
@@ -42,6 +53,7 @@ describe('AppShell on Map', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Messages' }));
     await fireEvent.keyDown(window, { key: 'f' });
     expect(screen.getByRole('button', { name: 'Filter' }).getAttribute('aria-expanded')).toBe('true');
+    expect(await commands()).toEqual(['Open filters']);
     rendered.unmount();
     state.destroy();
   });

@@ -677,7 +677,7 @@ view goes to an outside service.
 - **Open a group:** a number stands for people close together. Choose it to zoom
   in. If they share one spot, you get a list of up to 50 names instead.
 - **Narrow the map:** type in **Filter people** (`/`). It matches every word
-  against names, organizations, and places.
+  against names, organizations, places, and addresses.
 - **See everyone shown:** choose **Fit all** (`f`). If people are spread too widely
   to fit, it shows the area with the most of them.
 - **List who is in view:** choose **People in view** (`i`). Overdue people come
