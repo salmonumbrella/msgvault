@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, EmptyState, PageHeader, Spinner } from '@kenn-io/kit-ui';
+  import { Button, EmptyState, overlayScrollbars, PageHeader, Spinner } from '@kenn-io/kit-ui';
   import { onMount } from 'svelte';
   import type { APIClient } from '../../api/client';
   import { getPulse, listDirectoryPeople } from '../../api/generated/api/api';
@@ -7,9 +7,12 @@
   import { dateWhat, dateWhen, dayLine, pastDue } from '../../pulse/words';
   import { windowLabel } from '../../timeline/format';
   import { handleRowKey } from '../../util/row-keys';
+  import EmptyLine from '../common/EmptyLine.svelte';
   import InlineNotice from '../common/InlineNotice.svelte';
   import DetailRow from '../people/DetailRow.svelte';
   import DetailSection from '../people/DetailSection.svelte';
+
+  const MORE_FAILED = 'Could not load more people';
 
   interface Props {
     client: APIClient;
@@ -32,7 +35,7 @@
 
   async function load(cursor?: string): Promise<void> {
     if (loading) return;
-    const failure = cursor ? 'Could not load more people' : 'Could not load Pulse';
+    const failure = cursor ? MORE_FAILED : 'Could not load Pulse';
     loading = cursor ? 'more' : 'pulse';
     error = '';
     try {
@@ -75,58 +78,89 @@
   </li>
 {/snippet}
 
-<main aria-label="Pulse">
-  <PageHeader
-    title={pulse ? windowLabel(pulse.today, pulse.today) : 'Pulse'}
-    description={pulse && !welcome ? dayLine(dates, pulse.cadence_coverage) : undefined}
-  />
-  {#if !pulse}
-    {#if error}
-      <EmptyState title={error}>
-        <Button label="Try again" onclick={() => void load()} />
-      </EmptyState>
-    {:else}
-      <p role="status"><Spinner size={14} label="" /> Loading Pulse…</p>
-    {/if}
-  {:else}
-    {#if error}
-      <InlineNotice message={error} actionLabel="Try again" onaction={() => void load()} />
-    {/if}
-    {#if welcome}
-      <EmptyState title="Welcome to Pulse">
-        <Button label="Add a source" onclick={onOpenSources} />
-        <Button label="Save the people you talk to" onclick={onOpenPeople} />
-        <a href="https://msgvault.io/docs/usage/people/#keep-in-touch-with-contact-lists" target="_blank" rel="noreferrer">Put people on a contact list</a>
-      </EmptyState>
-    {:else}
-      <h2>Up next</h2>
-      <!-- svelte-ignore a11y_no_static_element_interactions -- Row navigation moves focus to native buttons. -->
-      <div data-pulse-rows tabindex="-1" onkeydown={(event) => handleRowKey(event, 'li', 'li button')}>
-        {#if dates.length}
-          <DetailSection title="Birthdays and dates">
-            <ul>
-              {#each dates as date}
-                {@render personRow(date.person_id, date.display_name, `${dateWhat(date)} · ${dateWhen(date)}`)}
-              {/each}
-            </ul>
-          </DetailSection>
+<main class="pulse" aria-label="Pulse">
+  <div class="heading">
+    <PageHeader
+      title={pulse ? windowLabel(pulse.today, pulse.today) : 'Pulse'}
+      description={pulse && !welcome ? dayLine(dates, pulse.cadence_coverage) : undefined}
+    />
+  </div>
+
+  <div class="body" {@attach overlayScrollbars({ axis: 'y' })}>
+    <div class="content">
+      {#if !pulse}
+        {#if error}
+          <EmptyState title={error}>
+            <Button label="Try again" onclick={() => void load()} />
+          </EmptyState>
+        {:else}
+          <p class="state" role="status"><span aria-hidden="true"><Spinner size={14} label="" /></span> Loading Pulse…</p>
         {/if}
-        {#if pulse.people.length}
-          <DetailSection title="Catch up">
-            <ul>
-              {#each pulse.people as person}
-                {@render personRow(person.id, person.display_name, pastDue(person.cadence?.days_overdue ?? 0))}
-              {/each}
-            </ul>
-            {#if pulse.people_next_cursor && !error}
-              <Button label={loading === 'more' ? 'Loading…' : 'Load more'} disabled={!!loading} onclick={() => void load(pulse?.people_next_cursor)} />
-            {/if}
-          </DetailSection>
-        {:else if !dates.length}
-          <p>Nothing due today</p>
+      {:else}
+        {#if error && error !== MORE_FAILED}
+          <InlineNotice message={error} actionLabel="Try again" onaction={() => void load()} />
         {/if}
-      </div>
-      <p>Open loops, promises and meetings are in Timeline. <Button label="Open Timeline" onclick={onOpenTimeline} /></p>
-    {/if}
-  {/if}
+        {#if welcome}
+          <EmptyState title="Welcome to Pulse">
+            <Button label="Add a source" onclick={onOpenSources} />
+            <Button label="Save the people you talk to" onclick={onOpenPeople} />
+            <a class="guide" href="https://msgvault.io/docs/usage/people/#keep-in-touch-with-contact-lists" target="_blank" rel="noreferrer">Put people on a contact list</a>
+          </EmptyState>
+        {:else}
+          <div class="next">
+            <h2>Up next</h2>
+            <!-- svelte-ignore a11y_no_static_element_interactions -- Row navigation moves focus to native buttons. -->
+            <div class="groups" data-pulse-rows tabindex="-1" onkeydown={(event) => handleRowKey(event, 'li', 'li button')}>
+              {#if dates.length}
+                <DetailSection title="Birthdays and dates">
+                  <ul>
+                    {#each dates as date}
+                      {@render personRow(date.person_id, date.display_name, `${dateWhat(date)} · ${dateWhen(date)}`)}
+                    {/each}
+                  </ul>
+                </DetailSection>
+              {/if}
+              {#if pulse.people.length}
+                <DetailSection title="Catch up">
+                  <ul>
+                    {#each pulse.people as person}
+                      {@render personRow(person.id, person.display_name, pastDue(person.cadence?.days_overdue ?? 0))}
+                    {/each}
+                  </ul>
+                  {#if error === MORE_FAILED}
+                    <div class="more"><InlineNotice message={error} actionLabel="Try again" onaction={() => void load()} /></div>
+                  {:else if pulse.people_next_cursor && !error}
+                    <div class="more">
+                      <Button label={loading === 'more' ? 'Loading…' : 'Load more'} surface="soft" size="sm" disabled={!!loading} onclick={() => void load(pulse?.people_next_cursor)} />
+                    </div>
+                  {/if}
+                </DetailSection>
+              {:else if !dates.length}
+                <EmptyLine message="Nothing due today" />
+              {/if}
+            </div>
+          </div>
+          <p class="elsewhere">Open loops, promises and meetings are in Timeline. <Button label="Open Timeline" class="text-action" onclick={onOpenTimeline} /></p>
+        {/if}
+      {/if}
+    </div>
+  </div>
 </main>
+
+<style>
+  /* Follows Timeline: the date and day line stay put; the rows scroll under them at a readable width. */
+  .pulse { display: flex; min-height: 0; height: 100%; flex-direction: column; background: var(--bg-canvas); }
+  /* The rule keeps rows that scroll under the header apart from the day line, as Timeline's does. */
+  .heading { --page-header-gap: 0px; --page-header-parent-gap: 0px; display: grid; padding: var(--space-5) var(--page-gutter) 0; border-bottom: 1px solid var(--border-muted); }
+  .body { min-height: 0; flex: 1; overflow-y: auto; overflow-wrap: anywhere; }
+  .content { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-section); box-sizing: border-box; max-width: 56rem; padding: var(--space-pane) var(--page-gutter) var(--space-section); }
+  .next { display: grid; gap: var(--space-group); min-width: 0; }
+  .groups { display: grid; gap: var(--space-section); min-width: 0; outline: none; }
+  h2 { margin: 0; font-size: var(--type-title-size); line-height: var(--type-title-line); }
+  /* Rows reach past the column by their own inset: the text lines up with the headings, clear of the hover fill's edge and the focus ring. */
+  ul { --row-pad-x: var(--space-group); margin: 0 calc(-1 * var(--row-pad-x)); padding: 0; list-style: none; }
+  .more { margin-top: var(--space-group); }
+  .elsewhere { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-group); margin: 0; color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
+  .guide { align-self: center; color: var(--link-ink); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
+  .state { display: flex; align-items: center; gap: var(--space-2); margin: 0; color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
+</style>
