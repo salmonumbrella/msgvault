@@ -1,13 +1,17 @@
 <script lang="ts">
-  import { Button, EmptyState, overlayScrollbars, PageHeader, Spinner } from '@kenn-io/kit-ui';
-  import { onMount } from 'svelte';
+  import {
+    Button, EmptyState, Menu, MenuContent, MenuItem, MenuTrigger, overlayScrollbars, PageHeader, showFlash, Spinner,
+  } from '@kenn-io/kit-ui';
+  import { onMount, tick } from 'svelte';
   import type { APIClient } from '../../api/client';
-  import { getPulse } from '../../api/generated/api/api';
-  import type { PulseResponse } from '../../api/generated/models';
+  import {
+    completeReminder, getPulse, listReminders, patchReminder, reopenReminder, snoozeReminder,
+  } from '../../api/generated/api/api';
+  import type { PersonReminder, PulseResponse } from '../../api/generated/models';
   import { dateName } from '../../directory/dates';
   import { isRetryableStatus, mergeRows } from '../../directory/controller.svelte';
-  import { dateWhen, dayLine, noDueDate, pastDue } from '../../pulse/words';
-  import { windowLabel } from '../../timeline/format';
+  import { dateWhen, dayLine, noDueDate, pastDue, reminderGroups, reminderWhen } from '../../pulse/words';
+  import { addDays, dayHeading, windowLabel } from '../../timeline/format';
   import { handleRowKey } from '../../util/row-keys';
   import EmptyLine from '../common/EmptyLine.svelte';
   import InlineNotice from '../common/InlineNotice.svelte';
@@ -15,6 +19,9 @@
   import DetailSection from '../people/DetailSection.svelte';
 
   const MORE_FAILED = 'Could not load more people';
+  const REMINDER_GROUPS = [['overdue', 'Overdue'], ['today', 'Today'], ['week', 'This week']] as const;
+  const SNOOZES = [['Tomorrow', 1], ['In 3 days', 3], ['Next week', 7], ['Next month', 30]] as const;
+  const FLASH_MS = 8000;
 
   interface Props {
     client: APIClient;
@@ -29,17 +36,127 @@
   let pulse = $state.raw<PulseResponse>();
   let loading = $state<'pulse' | 'more' | null>(null);
   let error = $state('');
+  let reminders = $state.raw<PersonReminder[]>([]);
+  let remindersFailed = $state(false);
+  let reads = 0;
   let paged = false;
+  let main = $state<HTMLElement>();
   const controller = new AbortController();
   const { signal } = controller;
   const dates = $derived(pulse?.dates.filter((date) => date.days_until <= 7) ?? []);
-  const welcome = $derived(pulse?.cadence_coverage.total === 0 && !pulse.dates.length);
+  const groups = $derived(pulse ? reminderGroups(reminders, pulse.today) : { overdue: [], today: [], week: [] });
+  const welcome = $derived(pulse?.cadence_coverage.total === 0 && !pulse.dates.length && !reminders.length);
 
   // After a page, or when Load more is leaving, its focus moves to the row before it. This runs before
   // the DOM updates, so `j` carries on into the new rows.
   function keepPlace(): void {
     document.activeElement?.closest('.more')?.previousElementSibling
       ?.querySelector<HTMLElement>('li:last-child button')?.focus({ preventScroll: true });
+  }
+
+  const rowButtons = () => [...main?.querySelectorAll<HTMLElement>('[data-pulse-rows] li .row-hit') ?? []];
+
+  function focusRow(target: HTMLElement | null | undefined): void {
+    target?.focus({ preventScroll: true });
+    target?.closest('li')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  // Call before the rows change and the result after: when the focused reminder row has left or
+  // moved, focus goes to the row now in its place.
+  function holdFocus(): () => void {
+    const row = document.activeElement?.closest<HTMLElement>('li[data-reminder]');
+    if (!row) return () => {};
+    const on = row.dataset.on;
+    const index = rowButtons().findIndex((button) => row.contains(button));
+    return () => void tick().then(() => {
+      if (row.isConnected && row.dataset.on === on && row.contains(document.activeElement)) return;
+      const rows = rowButtons();
+      focusRow(rows[index] ?? rows.at(-1)
+        ?? main?.querySelector<HTMLElement>('[data-pulse-rows], .kit-empty-state button'));
+    });
+  }
+
+  // Reads the reminders. The result shows the answer, unless a newer read has started since.
+  async function readReminders(today: string): Promise<() => void> {
+    const read = ++reads;
+    let rows: PersonReminder[] | undefined;
+    try {
+      // One page: more than 500 open reminders due by next week isn't normal use.
+      const { data } = await listReminders({ due_on_or_before: addDays(today, 7), limit: 500 }, { ...client, signal });
+      rows = data?.reminders;
+    } catch {
+      // A dropped request is reported like a refused one.
+    }
+    return () => {
+      if (read !== reads || signal.aborted) return;
+      if (rows) reminders = rows;
+      remindersFailed = !rows;
+    };
+  }
+
+  async function reloadReminders(): Promise<void> {
+    const show = await readReminders(pulse!.today);
+    const settle = holdFocus();
+    show();
+    settle();
+  }
+
+  // Writes have no abort signal, so Undo still works after a row was opened. The reminders are read
+  // again whether or not the write worked, so the rows show what is stored.
+  async function send(write: () => Promise<{ data?: PersonReminder }>): Promise<boolean> {
+    let stored = false;
+    try {
+      stored = Boolean((await write()).data);
+    } catch {
+      // A dropped request is reported like a refused one.
+    }
+    await reloadReminders();
+    return stored;
+  }
+
+  function flashFailure(message: string): void {
+    showFlash(message, { tone: 'danger', durationMs: FLASH_MS });
+  }
+
+  async function revert(reminder: PersonReminder, undo: () => Promise<{ data?: PersonReminder }>): Promise<void> {
+    if (!await send(undo)) return flashFailure(`Could not undo “${reminder.title}”`);
+    await tick();
+    // The Undo button went with its message.
+    if (document.activeElement === document.body) {
+      focusRow(main?.querySelector<HTMLElement>(`li[data-reminder="${reminder.id}"] .row-hit`));
+    }
+  }
+
+  function flashUndo(message: string, reminder: PersonReminder, undo: () => Promise<{ data?: PersonReminder }>): void {
+    showFlash(message, { durationMs: FLASH_MS, action: { label: 'Undo', onclick: () => void revert(reminder, undo) } });
+  }
+
+  async function finish(reminder: PersonReminder): Promise<void> {
+    const path = { id: reminder.id };
+    if (!await send(() => completeReminder(path, client))) return flashFailure(`Could not mark “${reminder.title}” done`);
+    flashUndo(`Marked “${reminder.title}” done`, reminder, () => reopenReminder(path, client));
+  }
+
+  async function snooze(reminder: PersonReminder, days: number): Promise<void> {
+    const path = { id: reminder.id };
+    const until = addDays(pulse!.today, days);
+    const before = reminder.snoozed_until ?? null;
+    if (!await send(() => snoozeReminder(path, { until }, client))) return flashFailure(`Could not snooze “${reminder.title}”`);
+    flashUndo(`Snoozed “${reminder.title}” until ${dayHeading(until, until.slice(0, 4))}`, reminder,
+      () => patchReminder(path, { snoozed_until: before }, client));
+  }
+
+  // `d` and `s` press the focused reminder row's buttons. Preventing the default keeps the global
+  // keys out, and a held key acts once, so it can't finish the next row too.
+  function rowKey(event: KeyboardEvent): void {
+    const row = (event.target as Element).closest('li[data-reminder]');
+    if (row && (event.key === 'd' || event.key === 's')
+      && !(event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey)) {
+      event.preventDefault();
+      if (!event.repeat) row.querySelectorAll<HTMLButtonElement>('.actions button')[event.key === 'd' ? 0 : 1]?.click();
+      return;
+    }
+    handleRowKey(event, 'li', 'li .row-hit');
   }
 
   async function load(cursor?: string): Promise<void> {
@@ -56,6 +173,10 @@
         if (cursor && !isRetryableStatus(response.status)) paged = false;
         throw new Error(failure);
       }
+      // The first page waits for the reminders, so rows don't move under the pointer.
+      const showReminders = cursor ? undefined : await readReminders(data.today);
+      const settle = holdFocus();
+      showReminders?.();
       error = '';
       if (cursor && pulse) {
         paged = true;
@@ -73,6 +194,7 @@
         pulse = data;
         paged = false;
       }
+      settle();
     } catch {
       if (!signal.aborted) error = failure;
     } finally {
@@ -100,11 +222,37 @@
   </li>
 {/snippet}
 
-<main class="pulse" aria-label="Pulse">
+{#snippet reminderRow(reminder: PersonReminder, today: string)}
+  {@const label = reminder.person_name || 'Unnamed person'}
+  {@const when = reminderWhen(reminder, today)}
+  <li data-reminder={reminder.id} data-on={reminder.effective_date}>
+    <DetailRow actionLabel={`Open ${label}, ${reminder.title}, ${when}`} description={`${label} · ${when}`} onclick={() => onOpenPerson(reminder.person_id)}>
+      {reminder.title}
+      {#snippet actions()}
+        <Button label="Done" ariaLabel={`Done: ${reminder.title}`} class="text-action" size="sm" onclick={() => void finish(reminder)} />
+        <Menu align="end">
+          <MenuTrigger ariaLabel={`Snooze: ${reminder.title}`}>
+            {#snippet child({ attachment })}
+              <button type="button" class="snooze" {@attach attachment}><span>Snooze</span></button>
+            {/snippet}
+          </MenuTrigger>
+          <MenuContent ariaLabel={`Snooze: ${reminder.title}`}>
+            {#each SNOOZES as [choice, days] (days)}
+              <MenuItem onselect={() => void snooze(reminder, days)}>{choice}</MenuItem>
+            {/each}
+          </MenuContent>
+        </Menu>
+      {/snippet}
+    </DetailRow>
+  </li>
+{/snippet}
+
+<main bind:this={main} class="pulse" aria-label="Pulse">
   <div class="heading">
     <PageHeader
       title={pulse ? windowLabel(pulse.today, pulse.today) : 'Pulse'}
-      description={pulse && !welcome ? dayLine(dates, pulse.cadence_coverage, pulse.stale, { overdue: 0, today: 0, loaded: true }) : undefined}
+      description={pulse && !welcome ? dayLine(dates, pulse.cadence_coverage, pulse.stale,
+        { overdue: groups.overdue.length, today: groups.today.length, loaded: !remindersFailed }) : undefined}
     />
   </div>
 
@@ -122,6 +270,9 @@
         {#if error && error !== MORE_FAILED}
           <InlineNotice message={error} actionLabel="Try again" onaction={() => { paged = false; void load(); }} />
         {/if}
+        {#if remindersFailed}
+          <InlineNotice message="Could not load reminders" actionLabel="Try again" onaction={() => void reloadReminders()} />
+        {/if}
         {#if welcome}
           <EmptyState title="Welcome to Pulse" description="Pulse shows upcoming birthdays and who you should catch up with. To get started:">
             <Button label="Add a source" onclick={onOpenSources} />
@@ -132,7 +283,18 @@
           <div class="next">
             <h2>Up next</h2>
             <!-- svelte-ignore a11y_no_static_element_interactions -- Row navigation moves focus to native buttons. -->
-            <div class="groups" data-pulse-rows tabindex="-1" onkeydown={(event) => handleRowKey(event, 'li', 'li button')}>
+            <div class="groups" data-pulse-rows tabindex="-1" onkeydown={rowKey}>
+              {#each REMINDER_GROUPS as [group, title] (group)}
+                {#if groups[group].length}
+                  <DetailSection {title}>
+                    <ul>
+                      {#each groups[group] as reminder (reminder.id)}
+                        {@render reminderRow(reminder, pulse.today)}
+                      {/each}
+                    </ul>
+                  </DetailSection>
+                {/if}
+              {/each}
               {#if dates.length}
                 <DetailSection title="Birthdays and dates">
                   <ul>
@@ -161,7 +323,7 @@
                     </div>
                   {/if}
                 </DetailSection>
-              {:else if !dates.length}
+              {:else if !dates.length && !reminders.length && !remindersFailed}
                 <EmptyLine message="Nothing due today" />
               {/if}
               {#if pulse.cadence_coverage.unknown}
@@ -189,6 +351,12 @@
   /* Rows reach past the column by their own inset: the text lines up with the headings, clear of the hover fill's edge and the focus ring. */
   ul { --row-pad-x: var(--space-group); margin: 0 calc(-1 * var(--row-pad-x)); padding: 0; list-style: none; }
   .more { margin-top: var(--space-group); }
+  /* Snooze matches Done's text action. DetailRow would squeeze kit's own menu trigger into a square. */
+  li :global(.kit-menu) { display: flex; }
+  .snooze { display: flex; align-items: center; min-height: var(--control-h); padding: 0; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--link-ink); font-size: var(--type-meta-size); font-weight: var(--font-weight-medium, 500); line-height: var(--type-meta-line); cursor: pointer; }
+  /* Trimmed to its capitals as Done's label is, so the two words share a baseline. */
+  .snooze span { text-box: trim-both cap alphabetic; }
+  .snooze:hover { color: var(--text-primary); }
   .elsewhere { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-group); margin: 0; color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
   .guide { align-self: center; color: var(--link-ink); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
   .state { display: flex; align-items: center; gap: var(--space-2); margin: 0; color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }

@@ -1,7 +1,8 @@
+import { dismissFlash, FlashBanner } from '@kenn-io/kit-ui';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createAPIClient } from '../../api/client';
-import type { PulseResponse } from '../../api/generated/models';
+import type { PersonReminder, PulseResponse } from '../../api/generated/models';
 import { overduePerson } from '../../directory/entity-data.test-support';
 import PulseWorkspace from './PulseWorkspace.svelte';
 
@@ -19,12 +20,19 @@ const firstPage = {
   cadence_coverage: { ...coverage, overdue: 2 },
 };
 
-function setup(respond: (url: URL) => Response | Promise<Response> = () => Response.json(pulse)) {
+type Reminders = (url: URL, request: Request) => Response | Promise<Response>;
+
+function setup(
+  respond: (url: URL) => Response | Promise<Response> = () => Response.json(pulse),
+  reminders: Reminders = () => Response.json({ reminders: [] }),
+) {
   const requests: Request[] = [];
   const client = createAPIClient(async (input) => {
     const request = input as Request;
+    const url = new URL(request.url);
+    if (url.pathname.startsWith('/api/v1/reminders')) return reminders(url, request);
     requests.push(request);
-    return respond(new URL(request.url));
+    return respond(url);
   });
   const navigation = {
     onOpenPerson: vi.fn(), onOpenTimeline: vi.fn(), onOpenSources: vi.fn(), onOpenPeople: vi.fn(),
@@ -38,8 +46,192 @@ const failed = () => Response.json({ error: 'unavailable' }, { status: 503 });
 
 const UPDATING = 'Due dates are being updated, so someone you just contacted may still show.';
 
+const reminder = (id: number, title: string, effective_date: string, extra: Partial<PersonReminder> = {}): PersonReminder => ({
+  id, person_id: 10 + id, person_name: 'Ada Example', title, due_date: effective_date, effective_date,
+  created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z', ...extra,
+});
+const deck = reminder(1, 'Send the deck', '2027-01-01');
+const late = reminder(2, 'Return the book', '2026-12-29', { person_name: '' });
+const soon = reminder(3, 'Book the room', '2027-01-05');
+
+/** The reminder routes over a list in memory. `fail` names the calls that answer 503. */
+function reminderStore(...initial: PersonReminder[]) {
+  const rows = new Map(initial.map((row) => [row.id, { ...row }]));
+  const writes: [string, unknown][] = [];
+  const fail = new Set<string>();
+  const queries: string[] = [];
+  const respond: Reminders = async (url, request) => {
+    const [, , , , id, action] = url.pathname.split('/');
+    const call = id === undefined ? 'list' : action ?? 'patch';
+    const body = request.method === 'GET' ? undefined : await request.text();
+    const sent = body ? JSON.parse(body) as { until?: string; snoozed_until?: string | null } : undefined;
+    if (call === 'list') queries.push(url.search);
+    else writes.push([`${call} ${id}`, sent]);
+    if (fail.has(call)) return failed();
+    if (call === 'list') {
+      const through = url.searchParams.get('due_on_or_before')!;
+      return Response.json({ reminders: [...rows.values()]
+        .filter((row) => !row.completed_at && row.effective_date <= through)
+        .sort((a, b) => a.effective_date.localeCompare(b.effective_date)) });
+    }
+    const row = rows.get(Number(id))!;
+    if (call === 'complete') row.completed_at = '2027-01-01T09:00:00Z';
+    else if (call === 'reopen') delete row.completed_at;
+    else {
+      const until = call === 'snooze' ? sent!.until : sent!.snoozed_until;
+      if (until) row.snoozed_until = until;
+      else delete row.snoozed_until;
+      row.effective_date = until ?? row.due_date;
+    }
+    return Response.json(row);
+  };
+  return { respond, writes, fail, queries };
+}
+
+const quiet = { ...pulse, dates: [], people: [], cadence_coverage: { ...coverage, overdue: 0 } };
+const rowHit = (title: string) => button(new RegExp(`^Open .*${title},`));
+const headings = () => screen.getAllByRole('heading').slice(1).map((h) => h.textContent);
+
+function remind(store: ReturnType<typeof reminderStore>, page: PulseResponse = pulse) {
+  render(FlashBanner);
+  return setup(() => Response.json(page), store.respond);
+}
+
 describe('Pulse workspace', () => {
-  afterEach(() => { vi.useRealTimers(); });
+  afterEach(() => { vi.useRealTimers(); dismissFlash(); });
+
+  it('shows a reminder due on the daemon day under Today', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2030-06-01T12:00:00Z') });
+    const store = reminderStore(deck);
+    remind(store);
+    await screen.findByText('Send the deck');
+    expect(store.queries).toEqual(['?due_on_or_before=2027-01-08&limit=500']);
+    expect(headings()).toEqual(['Up next', 'Today', 'Birthdays and dates', 'Catch up']);
+    expect(screen.getByText('Ada Example · Today')).toBeTruthy();
+    expect(screen.getByText('1 reminder due today · 1 person to catch up with · 1 birthday this week')).toBeTruthy();
+  });
+
+  it('lists Overdue, Today and This week in order and opens the person', async () => {
+    const { onOpenPerson } = remind(reminderStore(soon, deck, late));
+    await screen.findByText('Send the deck');
+    expect(headings()).toEqual(['Up next', 'Overdue', 'Today', 'This week', 'Birthdays and dates', 'Catch up']);
+    expect(screen.getByText('Unnamed person · 3 days overdue')).toBeTruthy();
+    expect(screen.getByText('Ada Example · Tuesday, Jan 5')).toBeTruthy();
+    await fireEvent.click(button('Open Ada Example, Send the deck, Today'));
+    expect(onOpenPerson).toHaveBeenCalledWith(11);
+  });
+
+  it('takes a finished reminder away and Undo brings it back with focus', async () => {
+    const store = reminderStore(deck, soon);
+    remind(store);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Done: Send the deck' }));
+    await screen.findByText('Marked “Send the deck” done');
+    expect(screen.queryByText('Send the deck')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Today' })).toBeNull();
+    await fireEvent.click(button('Undo'));
+    await vi.waitFor(() => expect(document.activeElement).toBe(rowHit('Send the deck')));
+    expect(store.writes).toEqual([['complete 1', undefined], ['reopen 1', undefined]]);
+  });
+
+  it.each([
+    ['Tomorrow', '2027-01-02', 'Saturday, Jan 2', 'This week'],
+    ['In 3 days', '2027-01-04', 'Monday, Jan 4', 'This week'],
+    ['Next week', '2027-01-08', 'Friday, Jan 8', 'This week'],
+    ['Next month', '2027-01-31', 'Sunday, Jan 31', null],
+  ])('snoozes to %s, and Undo clears the snooze', async (choice, until, day, group) => {
+    const store = reminderStore(deck);
+    remind(store);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Snooze: Send the deck' }));
+    await fireEvent.click(await screen.findByRole('menuitem', { name: choice }));
+    await screen.findByText(`Snoozed “Send the deck” until ${day}`);
+    expect(screen.queryByRole('heading', { name: 'Today' })).toBeNull();
+    if (group) expect(screen.getByRole('heading', { name: group })).toBeTruthy();
+    else expect(screen.queryByText('Send the deck')).toBeNull();
+    await fireEvent.click(button('Undo'));
+    await screen.findByRole('heading', { name: 'Today' });
+    expect(store.writes).toEqual([['snooze 1', { until }], ['patch 1', { snoozed_until: null }]]);
+  });
+
+  it('restores an earlier snooze date on Undo', async () => {
+    const store = reminderStore(reminder(1, 'Send the deck', '2026-12-30', { due_date: '2026-12-20', snoozed_until: '2026-12-30' }));
+    remind(store);
+    await fireEvent.click(await screen.findByRole('button', { name: 'Snooze: Send the deck' }));
+    await fireEvent.click(await screen.findByRole('menuitem', { name: 'Tomorrow' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    await screen.findByText('Ada Example · 2 days overdue');
+    expect(store.writes.at(-1)).toEqual(['patch 1', { snoozed_until: '2026-12-30' }]);
+  });
+
+  it.each([
+    ['complete', 'Done', 'Could not mark “Send the deck” done'],
+    ['snooze', 'Snooze', 'Could not snooze “Send the deck”'],
+    ['reopen', 'Undo', 'Could not undo “Send the deck”'],
+  ])('says when %s fails and shows the reminder as stored', async (call, action, message) => {
+    const store = reminderStore(deck);
+    store.fail.add(call);
+    remind(store);
+    await fireEvent.click(await screen.findByRole('button', { name: `${action === 'Snooze' ? action : 'Done'}: Send the deck` }));
+    if (action === 'Snooze') await fireEvent.click(await screen.findByRole('menuitem', { name: 'Tomorrow' }));
+    if (action === 'Undo') await fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    await screen.findByText(message);
+    // A failed Undo leaves the reminder done.
+    expect(screen.queryByText('Ada Example · Today') === null).toBe(action === 'Undo');
+    expect(store.queries).toHaveLength(action === 'Undo' ? 3 : 2);
+  });
+
+  it('shows the rest when reminders cannot load, claims nothing and tries again', async () => {
+    const store = reminderStore(deck);
+    store.fail.add('list');
+    remind(store, quiet);
+    await screen.findByText('Could not load reminders');
+    expect(screen.getByRole('heading', { name: 'Up next' })).toBeTruthy();
+    expect(screen.queryByText(/All caught up|Nothing due today/)).toBeNull();
+    store.fail.clear();
+    await fireEvent.click(button('Try again'));
+    await screen.findByText('Send the deck');
+    expect(screen.queryByText('Could not load reminders')).toBeNull();
+  });
+
+  it('shows a reminder instead of the welcome page, which returns once it is done', async () => {
+    const store = reminderStore(deck);
+    remind(store, { ...quiet, cadence_coverage: { total: 0, scheduled: 0, no_list: 0, overdue: 0, unknown: 0 } });
+    await screen.findByText('Send the deck');
+    expect(screen.queryByText('Welcome to Pulse')).toBeNull();
+    expect(screen.queryByText('Nothing due today')).toBeNull();
+    button('Done: Send the deck').focus();
+    await fireEvent.click(button('Done: Send the deck'));
+    await screen.findByText('Welcome to Pulse');
+    await vi.waitFor(() => expect(document.activeElement).toBe(button('Add a source')));
+  });
+
+  it('presses Done and Snooze with d and s on a reminder row only', async () => {
+    const store = reminderStore(late, deck, soon);
+    remind(store);
+    await screen.findByText('Send the deck');
+    // Elsewhere both keys stay with the global shortcuts.
+    for (const key of ['d', 's']) expect(await fireEvent.keyDown(button(/^Open Ada, Birthday/), { key })).toBe(true);
+    // A held key is claimed without acting.
+    expect(await fireEvent.keyDown(rowHit('Send the deck'), { key: 'd', repeat: true })).toBe(false);
+
+    rowHit('Send the deck').focus();
+    expect(await fireEvent.keyDown(document.activeElement!, { key: 's' })).toBe(false);
+    const tomorrow = await screen.findByRole('menuitem', { name: 'Tomorrow' });
+    await vi.waitFor(() => expect(document.activeElement).toBe(tomorrow));
+    // In the open menu the keys belong to it: arrows stay off the rows and d finishes nothing.
+    await fireEvent.keyDown(tomorrow, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'In 3 days' }));
+    await fireEvent.keyDown(document.activeElement!, { key: 'd' });
+    await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(store.writes).toEqual([]);
+
+    // Focus goes to the row now in the finished row's place, so the next d finishes that one.
+    rowHit('Send the deck').focus();
+    expect(await fireEvent.keyDown(document.activeElement!, { key: 'd' })).toBe(false);
+    await vi.waitFor(() => expect(document.activeElement).toBe(rowHit('Book the room')));
+    await fireEvent.keyDown(document.activeElement!, { key: 'd' });
+    await vi.waitFor(() => expect(document.activeElement).toBe(button(/^Open Ada, Birthday/)));
+    expect(store.writes.map(([call]) => call)).toEqual(['complete 1', 'complete 3']);
+  });
 
   it('uses the daemon day and lists dates through day seven before overdue people', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2030-06-01T12:00:00Z') });

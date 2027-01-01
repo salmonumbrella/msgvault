@@ -4,6 +4,8 @@ export function editableTarget(target: EventTarget | null): boolean {
 }
 
 export function handleRowKey(event: KeyboardEvent, rowSelector: string, focusSelector: string): void {
+  // A key something inside the rows already took, such as an arrow in an open menu, doesn't also move the row.
+  if (event.defaultPrevented) return;
   if (editableTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
   const container = event.currentTarget;
   if (!(container instanceof HTMLElement)) return;
