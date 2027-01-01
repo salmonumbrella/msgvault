@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/personenrichment"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/enrichment"
 	"go.kenn.io/msgvault/internal/testutil/enrichmenttest"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
@@ -23,7 +24,7 @@ func TestResearchProviders(t *testing.T) {
 		{"ready", "", false, ""},
 		{"no key", "", false, "there is no API key"},
 		{"bound", personenrichment.TriggerTracked, true, ""},
-		{"daily limit deferred", personenrichment.TriggerManual, true, ""},
+		{"daily limit deferred", personenrichment.TriggerManual, true, "Today's request limit is used up"},
 		{"tracked", personenrichment.TriggerTracked, false, ""},
 		{"future refresh", personenrichment.TriggerRefresh, false, ""},
 	} {
@@ -41,6 +42,12 @@ func TestResearchProviders(t *testing.T) {
 				require.NoError(t, err)
 			}
 			now := time.Now().UTC()
+			if tc.name == "daily limit deferred" {
+				store.SetPersonEnrichmentClockForTest(f.Store, func() time.Time { return now })
+				_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind(`INSERT INTO person_enrichment_day_counters
+					(profile_fingerprint, utc_day, requests_started) VALUES (?, ?, ?)`), p.Fingerprint, now.Format(time.DateOnly), p.MaxRequestsPerDay)
+				require.NoError(t, err)
+			}
 			if tc.trigger != "" {
 				due := now
 				if tc.trigger != personenrichment.TriggerTracked {
@@ -68,6 +75,13 @@ func TestResearchProviders(t *testing.T) {
 				assert.Empty(t, got[0].Notice)
 			} else {
 				assert.Contains(t, got[0].Notice, tc.notice)
+			}
+			if tc.name == "daily limit deferred" {
+				now = now.Truncate(24 * time.Hour).Add(24 * time.Hour)
+				got, err = ResearchProviders(ctx, repo, person.ID, []string{p.Fingerprint}, nil)
+				require.NoError(t, err)
+				require.Len(t, got, 1)
+				assert.Empty(t, got[0].Notice)
 			}
 		})
 	}
