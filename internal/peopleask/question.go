@@ -70,6 +70,8 @@ var placeOnly = []string{"place"}
 var after = map[string][]string{
 	"in": localKinds, "from": localKinds,
 	"near": placeOnly, "around": placeOnly, "going to": placeOnly,
+	"visiting": placeOnly, "heading to": placeOnly, "flying to": placeOnly,
+	"travelling to": placeOnly, "traveling to": placeOnly,
 	"lives in": placeOnly, "live in": placeOnly, "living in": placeOnly, "based in": placeOnly,
 	"in category": {"category"}, "tagged": {"category"},
 	"at": {"organization", "place"}, "for": {"organization", "place"},
