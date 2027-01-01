@@ -631,7 +631,8 @@ files and meeting activity when meetings exist.
 On unreleased `main`, **Map** shows your saved people on a world map. Point at a
 pin for a short card, choose a group to zoom in, or list the **People in view**.
 See [where saved people live](usage/people.md#see-where-saved-people-live) for
-how to use the page and how a person gets a pin.
+how to use the page and how a person gets a pin. To see streets and place names,
+[add a map file you keep](configuration.md#map).
 
 A link can limit the map to certain people: add their saved person IDs, as in
 `?workspace=map&mapPeople=1,2,3`. To show everyone again, select the **×** beside

@@ -1294,7 +1294,8 @@ this route. It is owner-only, so restricted agent tokens cannot use it.
   ],
   "unplaced": [
     {"id": 3, "display_name": "Unknown Example", "address": "Remote", "reason": "town_not_found"}
-  ]
+  ],
+  "basemap": "outline"
 }
 ```
 
@@ -1307,10 +1308,28 @@ this route. It is owner-only, so restricted agent tokens cannot use it.
 | `pin_source` | `town_center` | The coordinates are the center of the town in `matched_place`. |
 | `reason` | `no_town` | The address has no town or address text to read, such as one with only a region. |
 | `reason` | `town_not_found` | No single town could be matched. A one-line address needs its region or country at the end or in its own field. |
+| `basemap` | `outline` | The Map page draws the built-in outline. |
+| `basemap` | `local` | The Map page draws the [local map files](#get-apiv1mapbasemap). |
 
 People without a current postal address appear in neither list. See
 [where saved people live](usage/people.md#see-where-saved-people-live) for which
 addresses count and the town data credit.
+
+---
+
+### Local map files {#get-apiv1mapbasemap}
+
+On unreleased `main`, these routes serve the files in
+[`[map] basemap_dir`](configuration.md#map) as `application/octet-stream`, with
+`Range` support. They are owner-only, so restricted agent tokens cannot use them.
+
+| Endpoint | File in the folder |
+| --- | --- |
+| `GET /api/v1/map/basemap.pmtiles` | `basemap.pmtiles` |
+| `GET /api/v1/map/fonts/{fontstack}/{range}` | `fonts/{fontstack}/{range}`, such as `fonts/Noto Sans Regular/0-255.pbf` |
+| `GET /api/v1/map/sprites/{name}` | `sprites/v4/{name}`, such as `sprites/v4/light.json` |
+
+A missing file, a path outside the folder, or no `basemap_dir` returns `404`.
 
 ---
 
