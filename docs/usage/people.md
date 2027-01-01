@@ -730,7 +730,9 @@ messages you sent, automated senders, messages deleted at their source, and chat
 that [default search leaves out](/docs/configuration/#conversation-archive-tiers).
 
 Ask drops words such as "who" and "loves", and an asking phrase at the start of
-the question, such as "who wrote about" or "who emailed me about". Later in the
+the question, such as "who wrote about" or "who emailed me about". After an
+asking phrase, it drops only small words such as "the": "Who wrote about work
+schedules?" looks for "work" and "schedules". Later in the
 question, words such as "writing" and "talk" are searched: "Who coaches people
 writing novels?" looks for "coaches", "writing", and "novels". One message must
 contain every remaining word as typed, in any order:
