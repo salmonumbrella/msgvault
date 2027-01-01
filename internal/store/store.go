@@ -2120,8 +2120,7 @@ func (s *Store) initSchemaPhasesContext(ctx context.Context, deferred *[]func(co
 	if err := s.runOnceMigration(ctx, migrationCardDAVContactUpdates, 1, false, func(ctx context.Context) error {
 		_, err := s.db.ExecContext(ctx, `UPDATE carddav_address_books SET needs_full_reconcile = TRUE
 			WHERE is_subscribed = TRUE AND EXISTS (SELECT 1 FROM carddav_resources r
-				WHERE r.address_book_id = carddav_address_books.id AND r.person_id IS NOT NULL
-				  AND r.governance = 'remote')`)
+				WHERE r.address_book_id = carddav_address_books.id AND r.person_id IS NOT NULL)`)
 		return err
 	}); err != nil {
 		return fmt.Errorf("schedule CardDAV contact updates: %w", err)

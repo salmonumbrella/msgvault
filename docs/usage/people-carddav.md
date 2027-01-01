@@ -444,10 +444,15 @@ belongs to one of that person's participants, under the same matching rules,
 instead of becoming a second profile. People already attached to a different
 card are not considered. If that person has no name, a card from a subscribed
 book also gives them its name, emails, and phone numbers, tracked to the card.
-Renaming the person locally takes the name back from the card. Phone numbers
-and email addresses still update after you rename or track someone, or split
-a merged profile. If you and the address book change the same number, review
-the [conflict](#resolve-competing-edits).
+Renaming the person locally takes the display name back from the card.
+
+For cards you haven't published, phone numbers and email addresses keep
+updating after you rename, track, or tag someone, or split a merged profile.
+Sync keeps details you add by hand. If you remove or replace a name, number,
+or email address imported from the card, the next change to that card needs
+[review](#resolve-competing-edits). The first sync after upgrading also
+checks subscribed books for changes earlier versions missed. It leaves
+published cards and unresolved conflicts alone during that check.
 
 If the address belongs to several people, the card stays unbound and each
 person becomes a conflict in

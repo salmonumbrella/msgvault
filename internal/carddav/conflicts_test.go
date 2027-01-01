@@ -70,6 +70,7 @@ func TestPullConflictBlocksOnlyMappingAndAdvancesBookFence(t *testing.T) {
 	require.NotNil(alice.PersonID)
 	bob, err := carddavrepo.New(st.Core()).GetResource(t.Context(), book.ID, server.URL+"/books/personal/bob.vcf")
 	require.NoError(err)
+	removeImportedFormattedName(t, st, *alice.PersonID)
 	_, err = st.AddPersonContactPointContext(t.Context(), *alice.PersonID, store.PersonContactPointInput{
 		AddressKind: store.ContactAddressEmail, OriginalValue: "alice-local@example.test",
 		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
@@ -151,11 +152,7 @@ func TestSyncKeepsGoingPastAContactThatCannotBeCompared(t *testing.T) {
 			require.NoError(err)
 			before, err := carddavrepo.New(st.Core()).GetResource(t.Context(), book.ID, server.URL+"/books/personal/alice.vcf")
 			require.NoError(err)
-			_, err = st.AddPersonContactPointContext(t.Context(), *before.PersonID, store.PersonContactPointInput{
-				AddressKind: store.ContactAddressEmail, OriginalValue: "alice-local@example.test",
-				Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
-			})
-			require.NoError(err)
+			removeImportedFormattedName(t, st, *before.PersonID)
 
 			round = 2
 			_, err = service.Sync(t.Context(), SyncOptions{Full: true})
@@ -647,15 +644,16 @@ func TestKeepRemoteRebasesBoundImportedProjectionWithoutPublicationReplay(t *tes
 	fixture.mu.Unlock()
 }
 
+func removeImportedFormattedName(t *testing.T, st *store.Store, personID int64) {
+	t.Helper()
+	names, err := st.ListPersonNamesContext(t.Context(), personID, true)
+	require.NoError(t, err)
+	require.Len(t, names, 1)
+	require.NoError(t, st.SupersedePersonNameContext(t.Context(), personID, names[0].Envelope.ID, nil))
+}
+
 func TestKeepRemoteRebasesImportedPersonCleanupBaseline(t *testing.T) {
 	t.Parallel()
-	removeFormattedName := func(t *testing.T, st *store.Store, personID int64) {
-		t.Helper()
-		names, err := st.ListPersonNamesContext(t.Context(), personID, true)
-		require.NoError(t, err)
-		require.Len(t, names, 1)
-		require.NoError(t, st.SupersedePersonNameContext(t.Context(), personID, names[0].Envelope.ID, nil))
-	}
 	renameDisplay := func(t *testing.T, st *store.Store, personID int64) {
 		t.Helper()
 		person, err := st.GetPersonContext(t.Context(), personID)
@@ -695,7 +693,7 @@ func TestKeepRemoteRebasesImportedPersonCleanupBaseline(t *testing.T) {
 			name:               "removed published formatted name is restored from unchanged remote name",
 			publish:            true,
 			remoteName:         "Alice Remote Base",
-			makeLocalChange:    removeFormattedName,
+			makeLocalChange:    removeImportedFormattedName,
 			wantPersonRetained: true,
 		},
 		{
@@ -704,7 +702,7 @@ func TestKeepRemoteRebasesImportedPersonCleanupBaseline(t *testing.T) {
 			makeLocalChange: func(t *testing.T, st *store.Store, personID int64) {
 				t.Helper()
 				renameDisplay(t, st, personID)
-				removeFormattedName(t, st, personID)
+				removeImportedFormattedName(t, st, personID)
 			},
 			wantPersonRetained: true,
 			wantDisplayName:    "Alice Local",
@@ -729,6 +727,7 @@ func TestKeepRemoteRebasesImportedPersonCleanupBaseline(t *testing.T) {
 			name: "explicit user state keeps cleanup baseline",
 			makeLocalChange: func(t *testing.T, st *store.Store, personID int64) {
 				t.Helper()
+				removeEmail(t, st, personID)
 				_, err := st.AddPersonNameContext(t.Context(), personID, store.PersonNameInput{
 					NameKind: store.PersonNameSort, SortAs: new("User Sort Key"),
 					OriginalValue: "User Sort Key",
@@ -2673,11 +2672,15 @@ func assertKeepRemoteRejected(t *testing.T, fixture *mutationFixture, service *S
 }
 
 func TestPullPreservesLocalPhoneEdits(t *testing.T) {
-	for _, action := range []string{"rename", "add", "edit", "remove"} {
+	for _, action := range []string{"rename", "twice", "structured name", "add", "edit", "remove"} {
 		t.Run(action, func(t *testing.T) {
 			ctx := t.Context()
 			card := func(phone string) []byte {
-				return bytes.Replace(conflictCard("person", "Ann"), []byte("END:VCARD"), []byte("TEL:tel:"+phone+"\r\nEND:VCARD"), 1)
+				body := conflictCard("person", "Ann")
+				if action == "structured name" {
+					body = bytes.Replace(body, []byte("FN:Ann"), []byte("N:Diaz;Ann;;;"), 1)
+				}
+				return bytes.Replace(body, []byte("END:VCARD"), []byte("TEL:tel:"+phone+"\r\nEND:VCARD"), 1)
 			}
 			fixture := &conflictMutationServer{body: card("+12025550101"), etag: `"one"`}
 			server := httptest.NewServer(fixture.handler(t))
@@ -2721,10 +2724,17 @@ func TestPullPreservesLocalPhoneEdits(t *testing.T) {
 			require.NoError(t, err)
 			conflicts, err := service.ListConflicts(ctx)
 			require.NoError(t, err)
-			if action == "rename" {
+			if action != "edit" && action != "remove" {
 				assert.Empty(t, conflicts)
-				require.Len(t, after, 1)
-				assert.Equal(t, "+12025550102", after[0].OriginalValue)
+				want := []string{"+12025550102"}
+				if action == "add" {
+					want = append(want, "+12025550103")
+				}
+				var values []string
+				for _, point := range after {
+					values = append(values, point.OriginalValue)
+				}
+				assert.ElementsMatch(t, want, values)
 			} else {
 				assert.Len(t, conflicts, 1)
 				assert.Equal(t, before, after)
@@ -2732,6 +2742,22 @@ func TestPullPreservesLocalPhoneEdits(t *testing.T) {
 			person, err = st.GetPersonContext(ctx, id)
 			require.NoError(t, err)
 			assert.Equal(t, new("Local"), person.DisplayName)
+			if action == "twice" {
+				_, err = st.UpdatePersonDisplayNameContext(ctx, id, person.Revision, new("Again"))
+				require.NoError(t, err)
+				fixture.mu.Lock()
+				fixture.body, fixture.etag = card("+12025550103"), `"three"`
+				fixture.mu.Unlock()
+				_, err = service.Sync(ctx, SyncOptions{})
+				require.NoError(t, err)
+				after, err = st.ListPersonContactPointsContext(ctx, id, true)
+				require.NoError(t, err)
+				require.Len(t, after, 1)
+				assert.Equal(t, "+12025550103", after[0].OriginalValue)
+				person, err = st.GetPersonContext(ctx, id)
+				require.NoError(t, err)
+				assert.Equal(t, new("Again"), person.DisplayName)
+			}
 		})
 	}
 }

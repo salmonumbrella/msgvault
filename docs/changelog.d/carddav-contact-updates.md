@@ -1,5 +1,7 @@
 ### Bug fixes
 
-- CardDAV sync now updates phone numbers and email addresses after you track,
-  rename, or merge and split a contact. The next sync also picks up changes
-  earlier versions missed.
+- Unpublished CardDAV contacts keep receiving new numbers and email addresses
+  after you track, tag, rename, or merge and split them. Details you add by
+  hand stay on the profile. Removing or replacing an imported detail can
+  still require review. The first sync after upgrading checks subscribed
+  books for missed updates to these contacts, skipping unresolved conflicts.
