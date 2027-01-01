@@ -264,9 +264,11 @@
     void queueBulk(async () => {
       const { message, failed, done = [], changed, undo } = await write();
       for (const id of done) selection.explicitKeys.delete(`person:${id}`);
-      await Promise.all([directory.reconcilePeople(changed), loadGroups()]);
-      // A view left before the answer has nowhere to undo from.
-      if (message && root?.isConnected) undoFlashes.push(showFlash(message, { durationMs: 10000, tone: failed ? 'danger' : 'neutral', action: undo ? { label: 'Undo', onclick: () => runBulk(undo) } : undefined }));
+      await directory.reconcilePeople(changed);
+      for (const key of selection.explicitKeys) {
+        if (key.startsWith('person:') && !directory.rows.some(person => key === `person:${person.id}`)) selection.explicitKeys.delete(key);
+      }
+      if (message) undoFlashes.push(showFlash(message, { durationMs: 10000, tone: failed ? 'danger' : 'neutral', action: undo ? { label: 'Undo', onclick: () => runBulk(undo) } : undefined }));
     }).then(async () => {
       await tick();
       if (document.activeElement === document.body) focusList();
@@ -290,10 +292,11 @@
         const changed = remaining.map(change => change.id);
         if (!back.error) return { changed };
         const completed = back.undo.length + back.already.length;
+        const [first, ...rest] = remaining.slice(completed);
         return {
           changed, failed: true,
           message: `${completed} of ${peopleCount(remaining.length)} changed back. ${back.error}`,
-          undo: () => restore(remaining.slice(completed)),
+          undo: () => restore([...rest, first!]),
         };
       }
       return {
@@ -325,6 +328,7 @@
       const { moved, error } = await move(ids);
       return moved ? { moved } : { refused: errorMessage(error, fallback) };
     } catch (cause) { return { refused: errorMessage(cause, fallback) }; }
+    finally { await loadGroups(); }
   }
   /** Moves the selected people; Undo moves back only those who moved. */
   function moveSelected(move: Move, back: Move, fallback: string, describe: (names: string[]) => string): void {

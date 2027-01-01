@@ -1432,8 +1432,9 @@ function renderCurated(routes: Parameters<typeof clientFor>[0], initial: Paramet
   const navigate = (patch: Parameters<typeof state.commitNavigation>[0]) => { state.commitNavigation(patch); void view.rerender({ urlState: state.current }); };
   const reviews = new DirectoryReviewController(client);
   const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews, onDuplicatesChanged: vi.fn(), urlState: state.current, target: null, filesOpen: false, predicate: {}, onNavigate: navigate, onReplaceNavigation: navigate, onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
-  onTestFinished(() => { view.unmount(); reviews.destroy(); controller.destroy(); directory.destroy(); state.destroy(); dismissFlash(); });
-  return { state, reviews, directory, list: within(screen.getByRole('complementary', { name: 'People' })) };
+  const panel = screen.getByRole('complementary', { name: 'People' });
+  onTestFinished(() => { if (panel.isConnected) view.unmount(); reviews.destroy(); controller.destroy(); directory.destroy(); state.destroy(); dismissFlash(); });
+  return { unmount: view.unmount, state, reviews, directory, list: within(panel) };
 }
 
 const listed = () => screen.queryAllByRole('row').map(row => row.querySelector('.name')!.textContent);
@@ -1524,10 +1525,32 @@ it('runs the next bulk action after reconciliation throws', async () => {
   expect(server.people[1]!.archived).toBe(true);
 });
 
+it('offers Undo when an archive finishes after leaving People', async () => {
+  const server = curated();
+  const path = '/api/v1/people/archive';
+  const archive = server.routes[path]!;
+  let finish!: () => void;
+  server.routes[path] = request => new Promise<Response>(resolve => {
+    finish = () => resolve(archive(request));
+  });
+  const { unmount } = renderCurated(server.routes);
+  await select('Ada Rivers');
+  await press('Archive');
+  await waitFor(() => expect(finish).toBeDefined());
+  unmount();
+  server.routes[path] = archive;
+  finish();
+  await flashed('Archived 1 person');
+  undo();
+  await waitFor(() => expect(server.people[0]!.archived).toBe(false));
+});
+
 it('sets a contact list on the people who are not on it, and undoes only them', async () => {
   const server = curated();
   renderCurated(server.routes);
   await select('Ada Rivers', 'Avi Stone');
+  await screen.findByRole('radio', { name: 'Board 1' });
+  server.routes['/api/v1/person-groups'] = () => Response.json({}, { status: 503 });
   await pick('Keep in touch…', 'Every 2 months');
   await flashed('1 person set to every 2 months (1 already was)');
   expect(server.writes).toEqual([{ id: 7, days: 60 }]);
@@ -1535,6 +1558,7 @@ it('sets a contact list on the people who are not on it, and undoes only them', 
   expect(screen.getAllByText('List B')).toHaveLength(2);
   undo();
   await waitFor(() => expect(screen.getAllByText('List B')).toHaveLength(1));
+  expect(screen.getByRole('radio', { name: 'Board 1' })).toBeDefined();
   expect(server.writes.slice(1)).toEqual([{ id: 7, days: 0 }]);
 
   await select('Ada Rivers', 'Bea Lund');
@@ -1572,8 +1596,12 @@ it('adds to and removes from a group, undoing only the people who moved', async 
   await select('Ada Rivers', 'Avi Stone');
   await pick('Add to group', 'Board');
   await flashed('Added Ada Rivers to Board');
-  expect(await list.findByRole('radio', { name: 'Board 2' })).toBeDefined();
+  await choose('Board 2');
+  await waitFor(() => expect(listed()).toEqual(['Ada Rivers', 'Avi Stone']));
+  await select('Ada Rivers');
   undo();
+  await waitFor(() => expect(listed()).toEqual(['Avi Stone']));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Clear selection' })).toBeNull());
   expect(await list.findByRole('radio', { name: 'Board 1' })).toBeDefined();
   expect(server.writes).toEqual([{ add: [7, 8] }, { remove: [7] }]);
 
@@ -1704,13 +1732,15 @@ it('counts stale matches as already set and retries only the unfinished Undo', a
   await pick('Keep in touch…', 'Every year');
   await flashed('2 people set to every year (1 already was)');
   expect(screen.queryByRole('button', { name: 'Clear selection' })).toBeNull();
-  const path = '/api/v1/people/9/attributes/contact_frequency';
+  const path = '/api/v1/people/8/attributes/contact_frequency';
   const write = server.routes[path]!;
   server.routes[path] = () => Response.json({ message: 'Conflict' }, { status: 409 });
+  undo();
+  await flashed('0 of 2 people changed back. Conflict');
   undo();
   await flashed('1 of 2 people changed back. Conflict');
   server.routes[path] = write;
   undo();
   await waitFor(() => expect(server.people.map(person => person.days)).toEqual([365, 60, 45]));
-  expect(server.writes.slice(3)).toEqual([{ id: 8, days: 60 }, { id: 9, days: 45 }]);
+  expect(server.writes.slice(3)).toEqual([{ id: 9, days: 45 }, { id: 8, days: 60 }]);
 });
