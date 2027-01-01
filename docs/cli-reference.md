@@ -1029,9 +1029,13 @@ above a list that opens the draft. Text added outside the markers of a bold word
 with no other formatting isn't bold.
 
 To delete a paragraph, list item, or other whole line, leave it out of `--body`.
-Its links go with it, and the blank line after it stays unless you leave that
-out too. If the draft has formatting, delete lines in one edit and
-change words in another, and don't renumber a list you delete from.
+Deleting a whole linked line removes the link if no text or image remains.
+This can also work in tables and on lines separated by line breaks, but some
+deletions there are refused. If a linked
+address spans two lines, you can't delete just one of them.
+The blank line after a deleted line stays unless you leave it out too.
+If the draft has formatting, delete lines in one edit and change words in
+another, and don't renumber a list you delete from.
 
 These edits are refused when the draft has formatting:
 
@@ -1049,11 +1053,21 @@ include a two-part `multipart/alternative` with plain text and HTML (including a
 part of `multipart/mixed` or `multipart/related`. An alternative containing a
 `multipart/mixed` part is unsupported. HTML-only drafts, edits that cannot be
 located safely, and unsupported MIME structures return `invalid_draft` before changing the provider draft.
-Editing a displayed link address that matches its destination is rejected, as are
-insertions immediately at its boundaries, including separate words; update those
-in the mail client instead. An edit is also rejected if a nonempty
-attachment lacks a retained archive reference or was not stored, for example
-because it exceeded an attachment limit. The provider draft remains unchanged.
+If a link displays an address, you can't edit it or add text immediately
+before or after it, even as separate words. If the same link also contains
+an image, `draft edit` refuses to delete the address. Make those changes
+in your mail client.
+
+For phone links, this rule covers any label with at least seven digits.
+It also covers shorter numbers when the digits match the entire link
+or the part before the first `;`. For example,
+you can change `24/7` on a link to a full phone number, but you can't change
+`Tel. 555-0111`. The rule also covers email addresses when the link sets a
+subject and web addresses that leave out the part starting with `?` or `#`.
+
+An edit is also rejected if a nonempty attachment lacks a retained archive
+reference or was not stored, for example because it exceeded an attachment limit.
+The provider draft remains unchanged.
 
 For an email draft, `draft-get` shows the sender, recipients, subject, and
 attachment names above the content. Text output has `from:`, `to:`, `cc:`,

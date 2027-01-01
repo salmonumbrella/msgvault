@@ -322,6 +322,44 @@ func TestRichDraftRejectsAmbiguousEdgeBreaks(t *testing.T) {
 }
 
 func TestRichDraftLinkAddressEdits(t *testing.T) {
+	t.Run("delete part of a split address", func(t *testing.T) {
+		_, err := editDraftHTML(`<a href="tel:+12025550111">+1 202<br>555 0111</a>`, "+1 202\n555 0111", "555 0111")
+		require.ErrorContains(t, err, "link address")
+	})
+
+	for _, tc := range []struct{ text, href string }{
+		{"Tel. 112", "tel:112;ext=5"},
+		{"Call 555-0111", "tel:+12025550111"},
+		{"+1 202‑555‑0111", "tel:+12025550111"},
+		{"020 7946 0958", "tel:+442079460958"},
+		{"https://example.test/café", "https://example.test/caf%C3%A9"},
+		{"https://example.test/room?invite=1", "https://example.test/room?invite=1#info"},
+		{"team@example.test", "mailto:team%40example.test?subject=Booking"},
+		{"https://example.test/room1", "https://example.test/room1?invite=2"},
+		{"example.test/room1", "https://example.test/room1#info"},
+	} {
+		t.Run(tc.href, func(t *testing.T) {
+			link := `<a href="` + tc.href + `">` + tc.text + "</a>"
+			for _, edit := range []string{"replacement", "prefix" + tc.text, tc.text + " more"} {
+				_, err := editDraftHTML("Contact: "+link+" today", "Contact: "+tc.text+" today", "Contact: "+edit+" today")
+				require.ErrorContains(t, err, "link address", edit)
+			}
+		})
+	}
+	const phone = `<a href="tel:+12025550111">`
+	const web = `<a href="https://example.test/123">`
+	for _, tc := range []struct{ markup, plain, edit, want string }{
+		{phone + "24/7</a>", "24/7", "9–5", phone + "9–5</a>"},
+		{"Thanks Alex<br>" + phone + "(202) 555-0111</a>", "Thanks Alex\n(202) 555-0111",
+			"Thanks Sam\n(202) 555-0111", "Thanks Sam<br>" + phone + "(202) 555-0111</a>"},
+		{phone + "Call 2 people</a>", "Call 2 people", "Details", phone + "Details</a>"},
+		{web + "123</a>", "123", "Details", web + "Details</a>"},
+	} {
+		got, err := editDraftHTML(tc.markup, tc.plain, tc.edit)
+		require.NoError(t, err, tc.markup)
+		assert.Equal(t, tc.want, got, tc.markup)
+	}
+
 	for _, markup := range []string{
 		`<a href="https://example.test/old">https://example.test/old</a>`,
 		`<a href="https://example.test/old"><b>https://example.test/</b><span>old</span></a>`,
@@ -332,6 +370,9 @@ func TestRichDraftLinkAddressEdits(t *testing.T) {
 		})
 	}
 	for _, tc := range []struct{ markup, plain, edit string }{
+		{`<a href="tel:112;ext=5">112 ext 5</a>`, "112 ext 5", "113 ext 5"},
+		{`<a href="mailto:team@example.test?subject=Booking">mailto:team@example.test</a>`, "mailto:team@example.test", "mailto:other@example.test"},
+		{`First<br><a href="tel:112"> 112</a><br>Next`, "First\n112\nNext", "First\nNext"},
 		{`<a href="https://example.test">https://example.test</a>`, "https://example.test", "https://example.test/path"},
 		{`<a href="https://example.test">https://example.test</a>`, "https://example.test", "prefixhttps://example.test"},
 		{`<p>See <a href="https://example.test">https://example.test</a></p>`, "See https://example.test", "See prefixhttps://example.test"},
@@ -446,6 +487,7 @@ func TestRichDraftDeleteParagraph(t *testing.T) {
 		{"<p>Hi</p><blockquote>More</blockquote>", "Hi\n\n> More", "Hi", "<p>Hi</p>"},
 		{"<div><b>Hi</b></div><p>More</p>", "*Hi*\nMore", "More", "<p>More</p>"},
 		{`<p><a href="https://example.org">https://example.org</a></p><p>More</p>`, "https://example.org\nMore", "More", "<p>More</p>"},
+		{`<ul><li><a HREF='https://example.test/empty'></a>Remove</li><li>Keep</li></ul>`, "Remove\nKeep", "Keep", "<ul><li>Keep</li></ul>"},
 		{"<ul><li>One</li><li>Two</li></ul>", "- One\n- Two", "- Two", "<ul><li>Two</li></ul>"},
 		{"<table><tr><td><p>Hi</p></td></tr></table><p>More</p>", "Hi\nMore", "More", "<table><tr><td></td></tr></table><p>More</p>"},
 		{"<div>A</div><div>B</div><div><br></div><div>C</div>", "A\nB\n\nC", "A\n\nC", "<div>A</div><div><br></div><div>C</div>"},
@@ -564,5 +606,46 @@ func TestDraftHTMLInsertions(t *testing.T) {
 		} else if assert.NoError(t, err, tc.edited) {
 			assert.Equal(t, tc.want, got, tc.edited)
 		}
+	}
+}
+
+func TestRichDraftDeletedLinks(t *testing.T) {
+	const review = "https://example.test/internal-review"
+	const agenda = "https://example.test/agenda"
+	const keep = `<a href="https://example.test/agenda">https://example.test/agenda</a>`
+	const empty = `<a HREF='https://example.test/empty'></a>`
+	for _, tc := range []struct{ name, start, sep, end string }{
+		{"div breaks", "<div>", "<br>", "</div>"},
+		{"rows", "<table><tr><td>", "</td></tr><tr><td>", "</td></tr></table>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			markup := tc.start + "Friday meeting" + empty + tc.sep + `<a href="` + review + `">` + review + "</a>" + tc.sep + keep + tc.end
+			got, err := editDraftHTML(markup, "Friday meeting\n"+review+"\n"+agenda, "Friday meeting\n"+agenda)
+			require.NoError(t, err)
+			assert.NotContains(t, got, review)
+			assert.Contains(t, got, empty)
+			assert.Contains(t, got, keep)
+		})
+	}
+
+	const open = `<a href="https://example.test/review">`
+	const image = `<img src="cid:logo">`
+	for _, tc := range []struct{ markup, plain, edit, want string }{
+		{`<a href="tel:+12025550111">+12025550111</a><br>Next`, "+12025550111\nNext", "Next", "Next"},
+		{"an " + open + "agenda and notes</a> now and then", "an agenda and notes now and then",
+			"an agenda  and then", "an " + open + "agenda</a>  and then"},
+		{"Go: " + open + "<span>review</span></a>!<br>Next", "Go: review!\nNext", "Next", "<span></span>Next"},
+		{"Go: " + open + "review" + image + "</a>!", "Go: review!", "Go: !", "Go: " + open + image + "</a>!"},
+		{"A<br>" + open + "one<br></a>two", "A\none\ntwo", "A\n\ntwo", "A<br><br>two"},
+		{"<span>Go</span>" + open + " review </a><span>now</span>", "Go review now", "Go now", "<span>Go</span> <span>now</span>"},
+		{"Room A: " + open + `join</a>, Room B: <a href="https://example.test/internal-map">join</a>`,
+			"Room A: join, Room B: join", "Room A: join", "Room A: " + open + "join</a>"},
+		{"See " + open + "agenda </a>now", "See agenda now", "See now", "See now"},
+	} {
+		t.Run(tc.markup, func(t *testing.T) {
+			got, err := editDraftHTML(tc.markup, tc.plain, tc.edit)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
 	}
 }
