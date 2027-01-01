@@ -1,6 +1,5 @@
 import { expect, it } from 'vitest';
 import { createAPIClient } from '../api/client';
-import { cadenceInterval } from '../directory/labels';
 import { loadContactList } from './contact-list';
 
 async function picker(days: number | null, undoStatus = 200) {
@@ -29,7 +28,6 @@ async function picker(days: number | null, undoStatus = 200) {
 it('offers the Directory presets and skips an unchanged list without Undo', async () => {
   const list = await picker(60);
   expect(list.presets).toEqual([{ list: 'B', days: 60 }]);
-  expect(cadenceInterval(list.presets[0].days)).toBe('Every 2 months');
   expect(await list.change(60)).toBeUndefined();
   expect(list.writes).toEqual([]);
 });

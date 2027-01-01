@@ -6,7 +6,9 @@ import { logLine, searchLogPeople } from './log-line';
 function directory(names: string[], fullThrough = 0) {
   const queries: string[] = [];
   const client = createAPIClient(async input => {
-    const params = new URL((input as Request).url).searchParams;
+    const { pathname, searchParams: params } = new URL((input as Request).url);
+    // Namesakes are told apart by their addresses.
+    if (pathname.endsWith('/identities')) return Response.json({ identities: [] });
     expect(params.get('limit')).toBe('100');
     const q = params.get('q')!;
     queries.push(q);

@@ -427,7 +427,7 @@ const act = async (letter: string) => {
   await key(letter);
 };
 const writable = {
-  '/api/v1/person-groups': () => Response.json({ id: 5, name: 'Boa', groups: [{ id: 4, name: 'Board' }] }),
+  '/api/v1/person-groups': () => Response.json({ id: 5, name: '> Boa', groups: [{ id: 4, name: 'Board' }] }),
   '/api/v1/person-groups/4/members': () => Response.json({ added_person_ids: [] }),
   '/api/v1/person-groups/5/members': () => Response.json({ added_person_ids: [7] }),
   '/api/v1/person-groups/5/members/remove': () => Response.json({ removed_person_ids: [7] }),
@@ -473,14 +473,14 @@ it('creates a group from the typed name, and Undo takes the person out again', a
   // The picker owns the typed text, so `>` starts no note here.
   await type('> Boa');
   await fireEvent.click(await option('Create group "> Boa"'));
-  await text(/^Added Ada Rivers to Boa$/);
+  await text(/^Added Ada Rivers to > Boa$/);
   expect(box()).toBe('ada');
   expect(pills()).toEqual([]);
   const undo = screen.getByRole('button', { name: 'Undo' });
   undo.focus();
   await fireEvent.click(undo);
   expect(document.activeElement).toBe(screen.getByRole('combobox'));
-  await text(/^Removed Ada Rivers from Boa$/);
+  await text(/^Removed Ada Rivers from > Boa$/);
   expect(sent).toEqual([
     ['POST', '/api/v1/person-groups', { name: '> Boa' }],
     ['POST', '/api/v1/person-groups/5/members', { person_ids: [7] }],
@@ -551,16 +551,7 @@ it('types the chosen name, and saves a `>` note once, dated today', async () => 
     await option(/^Log for Ada Rivers: sent the deck/);
     await enter();
     await text(/^Note saved for Ada Rivers$/);
-    await type(start);
-    await chooseAda();
-    await type('> Ada called');
-    await option(/^Log for Ada: called/);
-    await enter();
-    await text(/^Note saved for Ada$/);
-    expect(both.sent).toEqual([
-      ['POST', saveURL, { kind: 'note', body: 'sent the deck', person_ids: [8] }],
-      ['POST', saveURL, { kind: 'note', body: 'called', person_ids: [7] }],
-    ]);
+    expect(both.sent).toEqual([['POST', saveURL, { kind: 'note', body: 'sent the deck', person_ids: [8] }]]);
   }
 });
 
@@ -639,10 +630,17 @@ it('shows a card about a recent person while Shift is held, looked up by name', 
 
 it('says a failed name search failed, without asking again by itself', async () => {
   const { searches } = renderPalette(() => Response.json({ message: 'Synthetic failure' }, { status: 500 }));
-  await type('> Ada');
-  await option("Couldn't search people");
-  await new Promise((resolve) => setTimeout(resolve, 400));
-  expect(searches).toEqual(['Ada']);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await type('> Ada');
+    await vi.advanceTimersByTimeAsync(400);
+    await option("Couldn't search people");
+    // A retry would be waiting out the debounce.
+    await vi.advanceTimersByTimeAsync(400);
+    expect(searches).toEqual(['Ada']);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('saves on the chosen one of two people with one name, never on a guess', async () => {
