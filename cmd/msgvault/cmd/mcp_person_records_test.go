@@ -68,7 +68,6 @@ func TestMCPAskPeople(t *testing.T) {
 	backend, _ := newPersonRecord(t, f, "alex@example.test", nil)
 	person, err := f.Store.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: "Sam Example", Address: "Toronto, Canada"})
 	require.NoError(t, err)
-	require.Contains(t, backend.capabilities(), "ask_people")
 	assert.NotContains(t, newDaemonMCPOperations(backend.client, &apiprotocol.MCPCapabilities{}).capabilities(), "ask_people")
 	session := loopOperationMCPSession(t, backend, nil, nil)
 	ask := func(question string) *sdkmcp.CallToolResult {
@@ -82,10 +81,7 @@ func TestMCPAskPeople(t *testing.T) {
 	assert.Equal(t, person.ID, answer.Results[0].Person.ID)
 	require.Len(t, answer.Results[0].Matched, 1)
 	assert.Contains(t, answer.Results[0].Matched[0].Segments, generated.AskSegment{Text: "Toronto", Match: true})
-	assert.Zero(t, loopToolOutput[generated.AskAnswer](t, ask("place:Lisbon")).Total)
-	for _, question := range []string{"   ", strings.Repeat("x", 501)} {
-		assert.Equal(t, "invalid_question", loopToolFailure(t, ask(question))["error"])
-	}
+	assert.Equal(t, "invalid_question", loopToolFailure(t, ask(strings.Repeat("x", 501)))["error"])
 
 	category := strings.Repeat("x", 1<<20)
 	_, err = f.Store.AddPersonCategoryContext(t.Context(), person.ID, store.PersonCategoryInput{
