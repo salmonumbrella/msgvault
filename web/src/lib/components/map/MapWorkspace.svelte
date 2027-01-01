@@ -38,7 +38,7 @@
     (value): value is Camera | null => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite),
   ));
   const rowHeight = new RowGeometry('--person-list-item-h');
-  /** Zoom to selection goes no closer than about one town, unless the map is closer already. */
+  /** Zoom to selection goes no closer than about one town. */
   const SELECTION_ZOOM = 12;
   // Drawing takes a mouse, so a touch screen is offered All in view alone.
   const touch = new MediaQuery(MEDIA.touch);
@@ -296,13 +296,14 @@
             <span class="map-page__count">{summary}</span>
             <!-- Wraps as one, so neither button is left on a line of its own. -->
             <div class="map-page__selection-actions">
-              <Button size="sm" surface="soft" label="Zoom to selection" onclick={() => canvas?.fit(selected, true, SELECTION_ZOOM, selectionBar?.offsetHeight)} />
+              <Button size="sm" surface="soft" label="Zoom to selection" onclick={() => canvas?.fit(selected, true, SELECTION_ZOOM)} />
               <Button size="sm" surface="soft" label="Clear selection" onclick={clearSelection} />
             </div>
           </div>
         {/if}
         <Canvas bind:this={canvas} world={loaded.world} people={shown} framed={limited}
-          camera={chosen.length ? null : savedView.value} {ringID} {selected} {lasso} onSelect={select} onMove={moved} {onOpenPerson}
+          camera={chosen.length ? null : savedView.value} {ringID} {selected} {lasso} above={() => selectionBar?.offsetHeight ?? 0}
+          onSelect={select} onMove={moved} {onOpenPerson}
           onUnsupported={() => (drawable = false)} onFailed={fail} />
       {/if}
       {#if listShown}

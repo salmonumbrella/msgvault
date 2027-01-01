@@ -19,6 +19,8 @@
   const LISTED = 50;
   /** A drag narrower or shorter than this is a click, as MapLibre's click tolerance has it. */
   const DRAG = 3;
+  /** The closest two points of a lasso, which keeps its path short. */
+  const SPACING = 4;
   const COLORS = [
     ['sea', 'background-color', '--bg-inset'],
     ['land', 'fill-color', '--bg-surface'],
@@ -52,6 +54,8 @@
     selected: PlacedPerson[];
     /** Whether a drag draws a free shape instead of moving the map. */
     lasso: boolean;
+    /** The height of what lies over the map's top, which a framing keeps people below. */
+    above: () => number;
     onSelect: (ids: number[]) => void;
     onMove: (bounds: Bounds, camera: Camera) => void;
     onOpenPerson: (id: number) => void;
@@ -60,7 +64,8 @@
   }
 
   let {
-    world, people, camera, framed, ringID, selected, lasso, onSelect, onMove, onOpenPerson, onUnsupported, onFailed,
+    world, people, camera, framed, ringID, selected, lasso, above, onSelect, onMove, onOpenPerson, onUnsupported,
+    onFailed,
   }: Props = $props();
 
   let host: HTMLDivElement;
@@ -309,7 +314,10 @@
   }
 
   function extend(event: MouseEvent): void {
-    if (stroke) stroke = [...stroke, pointOnMap(event)];
+    if (!stroke) return;
+    const next = pointOnMap(event);
+    const last = stroke[stroke.length - 1]!;
+    if (Math.hypot(next.x - last.x, next.y - last.y) >= SPACING) stroke = [...stroke, next];
   }
 
   function finish(event: MouseEvent): void {
@@ -326,17 +334,16 @@
   }
 
   /**
-   * Frames these people: the densest stretch when they are spread wider than the map can show. With `closest`, the
-   * map zooms in no further than that, or than it already is. `above` is the height of what lies over the map's top,
-   * which the people stay below unless the map is too short for that.
+   * Frames these people: the densest stretch when they are spread wider than the map can show. The map zooms in no
+   * further than `maxZoom`, and they stay below what lies over its top unless it is too short for that.
    */
-  export function fit(shown: PlacedPerson[] = people, animate = true, closest?: number, above = 0): void {
+  export function fit(shown: PlacedPerson[] = people, animate = true, maxZoom = FIT_ZOOM): void {
     if (!map) return;
     // At the farthest zoom a wider box stays centred and spills into the padding, so only a pin's 32px face needs room.
     const degrees = 360 * (map.getContainer().clientWidth - 32) / (512 * 2 ** map.getMinZoom());
     const box = frame(shown, Math.max(0, Math.min(360, degrees)));
-    const maxZoom = closest === undefined ? FIT_ZOOM : Math.max(closest, map.getZoom());
-    const top = map.getContainer().clientHeight > above + 2 * FIT_PADDING ? above + FIT_PADDING : FIT_PADDING;
+    const covered = above();
+    const top = map.getContainer().clientHeight > covered + 2 * FIT_PADDING ? covered + FIT_PADDING : FIT_PADDING;
     const padding = { top, right: FIT_PADDING, bottom: FIT_PADDING, left: FIT_PADDING };
     if (box) map.fitBounds([[box[0], box[1]], [box[2], box[3]]], { padding, maxZoom, animate });
   }
@@ -427,7 +434,12 @@
       console.error(event.error);
       if (!source) onFailed();
     });
-    instance.on('move', () => moves++);
+    instance.on('move', () => {
+      moves++;
+      // A shape is in screen pixels, so one being drawn goes when the map moves under it.
+      stroke = null;
+      if (instance.boxZoom.isActive()) instance.boxZoom.reset();
+    });
     instance.on('moveend', report);
     instance.on('idle', readGroups);
     instance.on('click', (event) => {
@@ -472,9 +484,6 @@
 
   $effect(() => {
     if (!lasso) stroke = null;
-    // The shape is in map pixels, so no key may move the map under it.
-    if (stroke) map?.keyboard.disable();
-    else map?.keyboard.enable();
   });
 
   // A card goes with its person, and a group's card with its group.
