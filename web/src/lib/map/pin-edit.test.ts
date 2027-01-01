@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import type { PersonAddress } from '../api/generated/models/personAddress';
+import { envelope, postalAddress } from '../directory/entity-fixtures.test-support';
 import { geoURI, townText, withPin } from './pin-edit';
 
 it('writes latitude first with six decimal places', () => {
@@ -36,20 +36,11 @@ it('replaces only the selected address and keeps its order and vCard identity', 
     active_from: '2025-01-01T00:00:00Z',
     active_until: '2026-01-01T00:00:00Z',
   };
-  const address: PersonAddress = {
+  const address = postalAddress(fields.street_address, {
     ...fields,
-    person_id: 4,
     geo_uri: 'geo:1,2',
-    envelope: {
-      ...metadata,
-      id: 7,
-      source: 'import',
-      confidence: 0.8,
-      created_at: '2025-01-01T00:00:00Z',
-      updated_at: '2025-01-02T00:00:00Z',
-      superseded_at: '2026-01-01T00:00:00Z',
-    },
-  };
+    envelope: envelope(7, { ...metadata, source: 'carddav_import', confidence: 0.8, superseded_at: '2026-01-01T00:00:00Z' }),
+  });
   const replacement = { ...fields, envelope: { ...metadata, source: 'user' } };
   expect(withPin(address, 'geo:3,4')).toStrictEqual({
     addresses: { supersede: [7], add: [{ ...replacement, geo_uri: 'geo:3,4' }] },
@@ -58,6 +49,11 @@ it('replaces only the selected address and keeps its order and vCard identity', 
     addresses: { supersede: [7], add: [replacement] },
   });
   expect(address.geo_uri).toBe('geo:1,2');
+});
+
+it.each(['extraction', 'enrichment'])('keeps the source and confidence of an address from %s', (source) => {
+  const address = postalAddress('12 Example Road', { envelope: envelope(7, { source, confidence: 0.8 }) });
+  expect(withPin(address, 'geo:3,4').addresses?.add?.[0]?.envelope).toMatchObject({ source, confidence: 0.8 });
 });
 
 it.each([

@@ -120,16 +120,9 @@
         people: result.data.people.map(named), unplaced: result.data.unplaced.map(named),
         world, Canvas: module.default, PinMap: pinModule.default,
       };
-      return loaded;
     } catch (cause) {
       if (!current.signal.aborted) failure = loadFailureFrom(cause);
     }
-  }
-
-  async function adjustPin({ id }: PlacedPerson | UnplacedPerson): Promise<void> {
-    const fresh = await load();
-    if (!fresh) return;
-    adjusting = fresh.people.find((person) => person.id === id) ?? fresh.unplaced.find((person) => person.id === id) ?? null;
   }
 
   function fail(): void {
@@ -267,7 +260,7 @@
         {@const Canvas = loaded.Canvas}
         <Canvas bind:this={canvas} world={loaded.world} people={shown} framed={limited}
           camera={chosen.length ? null : savedView.value} {ringID} onMove={moved} {onOpenPerson}
-          onUnsupported={() => (drawable = false)} onFailed={fail} onAdjustPin={adjustPin} />
+          onUnsupported={() => (drawable = false)} onFailed={fail} onAdjustPin={(person) => (adjusting = person)} />
       {/if}
       {#if listShown}
         {@const title = drawable ? 'People in view' : 'People'}
@@ -283,11 +276,11 @@
   </div>
 
   {#if listingMissing}
-    <NotOnMapDialog people={missing} onSetLocation={adjustPin} onClose={() => (listingMissing = false)} />
+    <NotOnMapDialog people={missing} onSetLocation={(person) => (adjusting = person)} onClose={() => (listingMissing = false)} />
   {/if}
   {#if adjusting && loaded}
     <AdjustPinDialog {client} person={adjusting} world={loaded.world} PinMap={loaded.PinMap} onClose={() => (adjusting = null)}
-      onSaved={(id) => void saved(id)} onConflict={() => void load()} />
+      onSaved={(id) => void saved(id)} />
   {/if}
 </main>
 

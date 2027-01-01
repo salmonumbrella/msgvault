@@ -331,7 +331,7 @@ func personAddressOriginalValue(input PersonAddressInput) string {
 	return ""
 }
 
-const personAddressOrder = `CASE WHEN pref IS NULL THEN 1 ELSE 0 END, pref, ordinal, id DESC`
+const personAddressOrder = `CASE WHEN pref IS NULL THEN 1 ELSE 0 END, pref, ordinal, id`
 
 type MapPersonRow struct {
 	Person  DirectoryPersonSummary

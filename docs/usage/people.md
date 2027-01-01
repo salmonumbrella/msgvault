@@ -723,7 +723,9 @@ map then uses the town in the address, or takes the person off the map if it can
 find one.
 
 If you publish the person to a CardDAV address book, the next publication includes
-the change. Address books that use vCard 3 don't receive the point.
+the change. If msgvault inferred the address,
+[review it](people-carddav.md#review-inferred-changes-before-they-are-exported) first.
+Address books that use vCard 3 don't receive the point.
 
 **Adjust pin** needs a browser that can draw the map.
 

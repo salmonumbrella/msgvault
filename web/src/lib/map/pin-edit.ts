@@ -8,10 +8,11 @@ export function geoURI(point: { lng: number; lat: number }): string {
 export function withPin(address: PersonAddress, geo?: string): PersonProfilePatchRequest {
   const { person_id, envelope, geo_uri, ...fields } = address;
   const { id, created_at, updated_at, superseded_at, confidence, ...metadata } = envelope;
+  const inferred = metadata.source === 'extraction' || metadata.source === 'enrichment';
   return {
     addresses: {
       supersede: [id],
-      add: [{ ...fields, ...(geo && { geo_uri: geo }), envelope: { ...metadata, source: 'user' } }],
+      add: [{ ...fields, ...(geo && { geo_uri: geo }), envelope: inferred ? { ...metadata, confidence } : { ...metadata, source: 'user' } }],
     },
   };
 }

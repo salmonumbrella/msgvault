@@ -3,19 +3,13 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { createAPIClient } from '../../api/client';
 import type { PlacedPerson, UnplacedPerson } from '../../api/generated/models';
+import { envelope, postalAddress } from '../../directory/entity-fixtures.test-support';
 import AdjustPinDialog from './AdjustPinDialog.svelte';
 import { placed } from './people.test-support';
 import PinMap from './PinMap.test-support.svelte';
 
-const address = (extra: Record<string, unknown> = {}) => ({
-  person_id: 1,
-  address_kind: 'postal',
-  street_address: '1 Example Road',
-  locality: 'Sintra',
-  country_name: 'Portugal',
-  original_value: ';;1 Example Road;Sintra;;;Portugal',
-  envelope: { id: 40, ordinal: 0, source: 'user', created_at: 'then', updated_at: 'then', vcard: {} },
-  ...extra,
+const address = (extra: Record<string, unknown> = {}) => postalAddress('1 Example Road', {
+  person_id: 1, locality: 'Sintra', country_name: 'Portugal', envelope: envelope(40), ...extra,
 });
 const onMap = placed(1, 'Ana Example', -9.3817, 38.8029, { pin_source: 'saved_point' });
 const offMap: UnplacedPerson = { id: 1, display_name: 'Ana Example', address: '1 Example Road, Sintra, Portugal', reason: 'town_not_found' };
@@ -23,22 +17,31 @@ const offMap: UnplacedPerson = { id: 1, display_name: 'Ana Example', address: '1
 interface Fixture {
   addresses?: unknown[];
   person?: PlacedPerson | UnplacedPerson;
-  patch?: () => Response;
+  map?: () => Response;
+  patch?: (match: string | null, revision: string) => Response;
   places?: unknown[] | Promise<unknown[]>;
 }
 
-function setup({ addresses = [address()], person = onMap, patch = () => Response.json({}), places = [] }: Fixture = {}) {
-  const handlers = { onClose: vi.fn(), onSaved: vi.fn(), onConflict: vi.fn() };
+function setup({ addresses = [address()], person = onMap, map, patch = () => Response.json({}), places = [] }: Fixture = {}) {
+  const handlers = { onClose: vi.fn(), onSaved: vi.fn() };
   const writes: { match: string | null; body: any }[] = [];
   let revision = 7;
   const client = createAPIClient(async (input) => {
     const request = input as Request;
     if (request.url.includes('/map/places')) return Response.json({ places: await places });
-    if (request.method === 'PATCH') {
-      writes.push({ match: request.headers.get('If-Match'), body: await request.json() });
-      return patch();
+    if (request.url.includes('/map/people')) {
+      if (map) {
+        revision++;
+        return map();
+      }
+      return Response.json('longitude' in person ? { people: [person], unplaced: [] } : { people: [], unplaced: [person] });
     }
-    return Response.json({ addresses }, { headers: { ETag: `"${revision++}"` } });
+    if (request.method === 'PATCH') {
+      const match = request.headers.get('If-Match');
+      writes.push({ match, body: await request.json() });
+      return patch(match, `"${revision}"`);
+    }
+    return Response.json({ addresses }, { headers: { ETag: `"${revision}"` } });
   });
   render(AdjustPinDialog, { client, person, world: { type: 'FeatureCollection', features: [] }, PinMap: PinMap as never, ...handlers });
   return { ...handlers, writes };
@@ -49,6 +52,40 @@ const press = async (name: string) => fireEvent.click(await screen.findByRole('b
 const find = () => screen.getByRole<HTMLInputElement>('searchbox', { name: 'Find a place' });
 
 describe('AdjustPinDialog', () => {
+  it('shows a move between reads but cannot remove it with the earlier revision', async () => {
+    const { writes } = setup({
+      addresses: [address({ geo_uri: 'geo:38.8029,-9.3817' })],
+      map: () => Response.json({ people: [{ ...onMap, latitude: 48, longitude: 2 }], unplaced: [] }),
+      patch: (match, revision) => match === revision
+        ? Response.json({})
+        : Response.json({ error: 'person_revision_conflict', message: 'stale' }, { status: 409 }),
+    });
+    await screen.findByText('48.0000, 2.0000');
+    await press('Use address again');
+    expect(await screen.findByText('This person changed since you opened the dialog. Close it and try again.')).toBeTruthy();
+    expect(writes[0]!.match).toBe('"7"');
+  });
+
+  it('opens at the current pin for someone who was off the map', async () => {
+    setup({ person: offMap, map: () => Response.json({ people: [onMap], unplaced: [] }) });
+    await screen.findByText('38.8029, -9.3817');
+    expect(screen.getByRole('dialog', { name: 'Adjust pin' })).toBeTruthy();
+    expect(find().value).toBe('');
+  });
+
+  it('retries both reads when the map fails', async () => {
+    const map = vi.fn()
+      .mockReturnValueOnce(Response.json({ message: 'Map unavailable' }, { status: 503 }))
+      .mockReturnValueOnce(Response.json({ people: [onMap], unplaced: [] }));
+    const { writes } = setup({ map });
+    await screen.findByText('Map unavailable');
+    await press('Try again');
+    await screen.findByText('38.8029, -9.3817');
+    await press('Drag the pin');
+    await press('Save');
+    await vi.waitFor(() => expect(writes[0]?.match).toBe('"8"'));
+  });
+
   it('saves on the revision it opened on, once the pin has moved', async () => {
     const { writes, onSaved } = setup();
     expect(screen.getByRole('status').textContent).toBe('Loading address…');
@@ -112,7 +149,7 @@ describe('AdjustPinDialog', () => {
   });
 
   it('stops saving after an edit made elsewhere', async () => {
-    const { onConflict, onSaved } = setup({
+    const { onSaved } = setup({
       addresses: [address({ geo_uri: 'geo:38.8029,-9.3817' })],
       patch: () => Response.json({ error: 'person_revision_conflict', message: 'stale' }, { status: 409 }),
     });
@@ -121,12 +158,11 @@ describe('AdjustPinDialog', () => {
     expect(await screen.findByText('This person changed since you opened the dialog. Close it and try again.')).toBeTruthy();
     expect(button('Save').disabled).toBe(true);
     expect(button('Use address again').disabled).toBe(true);
-    expect(onConflict).toHaveBeenCalledOnce();
     expect(onSaved).not.toHaveBeenCalled();
   });
 
   it('keeps the pin and lets another failure be tried again', async () => {
-    const { onConflict } = setup({
+    setup({
       patch: () => Response.json({ error: 'person_enrichment_dispatch_in_progress', message: 'Try again shortly' }, { status: 409 }),
     });
     await press('Drag the pin');
@@ -134,7 +170,6 @@ describe('AdjustPinDialog', () => {
     expect(await screen.findByText('Try again shortly')).toBeTruthy();
     expect(button('Save').disabled).toBe(false);
     expect(screen.getByText('38.8000, -9.4000')).toBeTruthy();
-    expect(onConflict).not.toHaveBeenCalled();
   });
 
   it('removes a saved point at once', async () => {
@@ -145,7 +180,7 @@ describe('AdjustPinDialog', () => {
   });
 
   it.each([
-    ['an address without a point', address(), onMap],
+    ['an address without a point', address(), placed(1, 'Ana Example', -9.38, 38.8)],
     ['a point the map could not read', address({ geo_uri: 'geo:nowhere' }), placed(1, 'Ana Example', -9.38, 38.8)],
   ])('has no saved point to remove on %s', async (_, row, person) => {
     setup({ addresses: [row], person });

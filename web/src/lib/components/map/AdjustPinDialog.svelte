@@ -2,7 +2,7 @@
   import { Button, SearchInput } from '@kenn-io/kit-ui';
   import type { FeatureCollection } from 'geojson';
   import { onDestroy, onMount, tick } from 'svelte';
-  import { getPersonStructuredProfile, patchPersonStructuredProfile, searchMapPlaces } from '../../api/generated/api/api';
+  import { getPersonStructuredProfile, listMapPeople, patchPersonStructuredProfile, searchMapPlaces } from '../../api/generated/api/api';
   import type { APIClient } from '../../api/client';
   import type { PersonAddress, PlacedPerson, UnplacedPerson } from '../../api/generated/models';
   import { errorMessage } from '../../api/session.svelte';
@@ -22,14 +22,14 @@
     PinMap: typeof PinMapComponent;
     onClose: () => void;
     onSaved: (id: number) => void;
-    /** The person changed elsewhere, so what the page shows is old. */
-    onConflict: () => void;
   }
 
-  let { client, person, world, PinMap, onClose, onSaved, onConflict }: Props = $props();
+  let { client, person, world, PinMap, onClose, onSaved }: Props = $props();
 
   const findID = $props.id();
-  const placed = $derived('longitude' in person ? (person as PlacedPerson) : null);
+  let fresh = $state.raw<PlacedPerson | UnplacedPerson>();
+  const current = $derived(fresh ?? person);
+  const placed = $derived('longitude' in current ? (current as PlacedPerson) : null);
   const start = $derived(placed ? { lng: placed.longitude, lat: placed.latitude } : null);
   const request = new AbortController();
 
@@ -57,21 +57,30 @@
   const coordinates = $derived(point
     ? geoURI(point).slice('geo:'.length).split(',').map((part) => Number(part).toFixed(4)).join(', ')
     : 'No location yet');
-  const removable = $derived(Boolean(address?.geo_uri) && placed?.pin_source === 'saved_point');
+  const removable = $derived(Boolean(address) && placed?.pin_source === 'saved_point');
 
   async function load(): Promise<void> {
     loadError = '';
     const fallback = "Can't load the address.";
     try {
-      const { data, error, response } = await getPersonStructuredProfile({ id: person.id }, { ...client, signal: request.signal });
+      const options = { ...client, signal: request.signal };
+      const { data, error, response } = await getPersonStructuredProfile({ id: person.id }, options);
       if (request.signal.aborted) return;
       if (!data) {
         loadError = errorMessage(error, fallback);
         return;
       }
+      // Read the pin after the revision so any intervening edit fails If-Match.
+      const map = await listMapPeople(options);
+      if (request.signal.aborted) return;
+      if (!map.data) {
+        loadError = errorMessage(map.error, fallback);
+        return;
+      }
+      fresh = map.data.people.find((row) => row.id === person.id) ?? map.data.unplaced.find((row) => row.id === person.id);
       revision = response.headers.get('ETag') ?? '';
       // The map places a person by their first postal address.
-      address = data.addresses.find((row) => row.address_kind === 'postal') ?? null;
+      address = fresh ? data.addresses.find((row) => row.address_kind === 'postal') ?? null : null;
       if (address && !placed) {
         find = address.locality
           ? [address.locality, address.region, address.country_name || address.country_code].filter(Boolean).join(', ')
@@ -131,7 +140,6 @@
       }
       if (error?.error === 'person_revision_conflict') {
         conflict = true;
-        onConflict();
       } else saveError = errorMessage(error, fallback);
     } catch (cause) {
       saveError = errorMessage(cause, fallback);
