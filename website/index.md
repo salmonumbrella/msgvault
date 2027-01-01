@@ -101,7 +101,7 @@ its URL with someone who has access to your archive. Use Back and Forward to
 return to earlier views.
 
 Maintain profiles, review possible duplicates, publish contacts through
-CardDAV, and catch up with a saved conversation brief in **People → Details**.
+CardDAV, and catch up with a saved conversation brief in **People → Dossier**.
 Add mail accounts or import mail files from Sources, open the status dot for
 running and failed jobs, or check Past runs for history. Update provider
 credentials and restart msgvault from **Settings** when a change needs a
