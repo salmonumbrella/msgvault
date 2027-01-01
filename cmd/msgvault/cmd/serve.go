@@ -2032,6 +2032,10 @@ func (a *storeAPIAdapter) ArchiveUIDContext(ctx context.Context) (string, error)
 	return a.store.ArchiveUIDContext(ctx)
 }
 
+func (a *storeAPIAdapter) ModelUsage(ctx context.Context, since time.Time) (sweep.ModelUsageReport, error) {
+	return sweep.New(a.store).ModelUsage(ctx, since)
+}
+
 func (a *storeAPIAdapter) ActiveOperationTokenKey(ctx context.Context) (operationlog.OperationTokenKey, error) {
 	return operationlog.New(a.store).ActiveOperationTokenKey(ctx)
 }

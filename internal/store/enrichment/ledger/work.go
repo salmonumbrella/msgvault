@@ -35,6 +35,10 @@ type AttemptCompletion struct {
 	RefreshGeneration string
 }
 
+// FailedAttemptSQL counts provider failures while excluding policy stops.
+const FailedAttemptSQL = `state IN ('terminal','uncertain_start')
+	AND COALESCE(failure_class, '') NOT IN ('policy', 'profile_unavailable', 'missing_identity')`
+
 // WorkConflictClause keeps the generation attached to the
 // trigger kind selected by triggerFromMaskAndGeneration. Each publisher writes
 // one trigger bit, so a generation replaces the stored value only when that

@@ -344,6 +344,7 @@ func registerHumaRoutes(api huma.API, apiV1 huma.API) {
 	registerGmailReconnectRoutes(apiV1)
 	registerMailFileRoutes(apiV1)
 	registerLocalEmbeddingsRoutes(apiV1)
+	registerSettingsModelUsage(apiV1)
 	registerSettingsRoutes(apiV1)
 	registerCardDAVRoutes(apiV1)
 	registerSavedViewRoutes(apiV1)

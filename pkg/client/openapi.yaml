@@ -10464,6 +10464,149 @@ components:
         - months
         - scope
       type: object
+    ModelUsageCall:
+      properties:
+        cost_micro_usd:
+          format: int64
+          nullable: true
+          type: integer
+          x-go-type: "*int64"
+          x-oapi-codegen-extra-tags:
+            validate: omitempty
+          x-omitempty: false
+        failure_class:
+          type: string
+        feature:
+          type: string
+        input_tokens:
+          format: int64
+          nullable: true
+          type: integer
+          x-go-type: "*int64"
+          x-oapi-codegen-extra-tags:
+            validate: omitempty
+          x-omitempty: false
+        latency_milliseconds:
+          format: int64
+          nullable: true
+          type: integer
+          x-go-type: "*int64"
+          x-oapi-codegen-extra-tags:
+            validate: omitempty
+          x-omitempty: false
+        model:
+          nullable: true
+          type: string
+          x-oapi-codegen-extra-tags:
+            validate: omitempty
+          x-omitempty: false
+        output_tokens:
+          format: int64
+          nullable: true
+          type: integer
+          x-go-type: "*int64"
+          x-oapi-codegen-extra-tags:
+            validate: omitempty
+          x-omitempty: false
+        provider:
+          type: string
+        status:
+          type: string
+        time:
+          format: date-time
+          type: string
+      required:
+        - time
+        - feature
+        - provider
+        - model
+        - status
+        - input_tokens
+        - output_tokens
+        - cost_micro_usd
+        - latency_milliseconds
+      type: object
+    ModelUsageReport:
+      properties:
+        recent:
+          items:
+            $ref: "#/components/schemas/ModelUsageCall"
+          type: array
+        rows:
+          items:
+            $ref: "#/components/schemas/ModelUsageRow"
+          type: array
+        since:
+          type: string
+      required:
+        - since
+        - rows
+        - recent
+      type: object
+    ModelUsageRow:
+      properties:
+        calls:
+          format: int64
+          type: integer
+        cost_micro_usd:
+          format: int64
+          nullable: true
+          type: integer
+          x-go-type: "*int64"
+          x-oapi-codegen-extra-tags:
+            validate: omitempty
+          x-omitempty: false
+        day:
+          type: string
+        failures:
+          format: int64
+          nullable: true
+          type: integer
+          x-go-type: "*int64"
+          x-oapi-codegen-extra-tags:
+            validate: omitempty
+          x-omitempty: false
+        feature:
+          type: string
+        input_tokens:
+          format: int64
+          nullable: true
+          type: integer
+          x-go-type: "*int64"
+          x-oapi-codegen-extra-tags:
+            validate: omitempty
+          x-omitempty: false
+        model:
+          nullable: true
+          type: string
+          x-oapi-codegen-extra-tags:
+            validate: omitempty
+          x-omitempty: false
+        output_tokens:
+          format: int64
+          nullable: true
+          type: integer
+          x-go-type: "*int64"
+          x-oapi-codegen-extra-tags:
+            validate: omitempty
+          x-omitempty: false
+        provider:
+          nullable: true
+          type: string
+          x-oapi-codegen-extra-tags:
+            validate: omitempty
+          x-omitempty: false
+      required:
+        - day
+        - feature
+        - provider
+        - model
+        - calls
+        - input_tokens
+        - output_tokens
+        - cost_micro_usd
+        - failures
+      type: object
     MonthTotals:
       properties:
         month:
@@ -37632,6 +37775,46 @@ paths:
       security:
         - apiKey: []
       summary: Update browser-managed settings
+      tags:
+        - API
+  /api/v1/settings/model-usage:
+    get:
+      operationId: getSettingsModelUsage
+      parameters:
+        - description: UTC days including today, 1-366; default 30
+          in: query
+          name: days
+          schema:
+            format: int64
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelUsageReport"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Show daily model and lookup usage and the 50 most recent calls
       tags:
         - API
   /api/v1/settings/people-inference:

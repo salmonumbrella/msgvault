@@ -10260,6 +10260,157 @@ func (m Metrics) Validate() error {
 	return errors
 }
 
+type ModelUsageCall struct {
+	CostMicroUsd        *int64    `json:"cost_micro_usd" validate:"omitempty"`
+	FailureClass        *string   `json:"failure_class,omitzero"`
+	Feature             string    `json:"feature" validate:"required"`
+	InputTokens         *int64    `json:"input_tokens" validate:"omitempty"`
+	LatencyMilliseconds *int64    `json:"latency_milliseconds" validate:"omitempty"`
+	Model               *string   `json:"model" validate:"omitempty"`
+	OutputTokens        *int64    `json:"output_tokens" validate:"omitempty"`
+	Provider            string    `json:"provider" validate:"required"`
+	Status              string    `json:"status" validate:"required"`
+	Time                time.Time `json:"time" validate:"required"`
+}
+
+func (m ModelUsageCall) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(m.CostMicroUsd).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("CostMicroUsd", err)
+		}
+	}
+	if err := typesValidator.Var(m.Feature, "required"); err != nil {
+		errors = errors.Append("Feature", err)
+	}
+	if v, ok := any(m.InputTokens).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("InputTokens", err)
+		}
+	}
+	if v, ok := any(m.LatencyMilliseconds).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("LatencyMilliseconds", err)
+		}
+	}
+	if m.Model != nil {
+		if err := typesValidator.Var(m.Model, "required"); err != nil {
+			errors = errors.Append("Model", err)
+		}
+	}
+	if v, ok := any(m.OutputTokens).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("OutputTokens", err)
+		}
+	}
+	if err := typesValidator.Var(m.Provider, "required"); err != nil {
+		errors = errors.Append("Provider", err)
+	}
+	if err := typesValidator.Var(m.Status, "required"); err != nil {
+		errors = errors.Append("Status", err)
+	}
+	if err := typesValidator.Var(m.Time, "required"); err != nil {
+		errors = errors.Append("Time", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type ModelUsageReport struct {
+	Recent []ModelUsageCall `json:"recent" validate:"required"`
+	Rows   []ModelUsageRow  `json:"rows" validate:"required"`
+	Since  string           `json:"since" validate:"required"`
+}
+
+func (m ModelUsageReport) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(m.Recent, "required"); err != nil {
+		errors = errors.Append("Recent", err)
+	}
+	for i, item := range m.Recent {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Recent[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(m.Rows, "required"); err != nil {
+		errors = errors.Append("Rows", err)
+	}
+	for i, item := range m.Rows {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Rows[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(m.Since, "required"); err != nil {
+		errors = errors.Append("Since", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type ModelUsageRow struct {
+	Calls        int64   `json:"calls"`
+	CostMicroUsd *int64  `json:"cost_micro_usd" validate:"omitempty"`
+	Day          string  `json:"day" validate:"required"`
+	Failures     *int64  `json:"failures" validate:"omitempty"`
+	Feature      string  `json:"feature" validate:"required"`
+	InputTokens  *int64  `json:"input_tokens" validate:"omitempty"`
+	Model        *string `json:"model" validate:"omitempty"`
+	OutputTokens *int64  `json:"output_tokens" validate:"omitempty"`
+	Provider     *string `json:"provider" validate:"omitempty"`
+}
+
+func (m ModelUsageRow) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(m.CostMicroUsd).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("CostMicroUsd", err)
+		}
+	}
+	if err := typesValidator.Var(m.Day, "required"); err != nil {
+		errors = errors.Append("Day", err)
+	}
+	if v, ok := any(m.Failures).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Failures", err)
+		}
+	}
+	if err := typesValidator.Var(m.Feature, "required"); err != nil {
+		errors = errors.Append("Feature", err)
+	}
+	if v, ok := any(m.InputTokens).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("InputTokens", err)
+		}
+	}
+	if m.Model != nil {
+		if err := typesValidator.Var(m.Model, "required"); err != nil {
+			errors = errors.Append("Model", err)
+		}
+	}
+	if v, ok := any(m.OutputTokens).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("OutputTokens", err)
+		}
+	}
+	if m.Provider != nil {
+		if err := typesValidator.Var(m.Provider, "required"); err != nil {
+			errors = errors.Append("Provider", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type MonthTotals struct {
 	Month  string         `json:"month" validate:"required"`
 	Totals DurationTotals `json:"totals"`

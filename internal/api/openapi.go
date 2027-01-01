@@ -655,6 +655,19 @@ func applyClientCodegenExtensions(doc *huma.OpenAPI) {
 		return
 	}
 	schemas := doc.Components.Schemas.Map()
+	// Keep missing measurements distinct from recorded zeroes in Go.
+	for _, name := range []string{"ModelUsageRow", "ModelUsageCall"} {
+		if schema := schemas[name]; schema != nil {
+			for field, property := range schema.Properties {
+				if property.Nullable {
+					if property.Type == huma.TypeInteger {
+						setCodegenGoType(property, "*int64")
+					}
+					nullableSchemaProperty(schema, field)
+				}
+			}
+		}
+	}
 	// These response properties stay required in JSON, but allow empty strings.
 	for _, field := range []struct{ schema, property string }{
 		{"Attendee", "email"},

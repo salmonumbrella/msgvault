@@ -1716,6 +1716,11 @@ type FindSimilarMessagesQuery struct {
 	HasAttachment *bool `json:"has_attachment,omitempty"`
 }
 
+type GetSettingsModelUsageQuery struct {
+	// Days UTC days including today, 1-366; default 30
+	Days *int64 `json:"days,omitempty"`
+}
+
 type ListSourceStatusQuery struct {
 	// SourceType Restrict to one source type
 	SourceType *string `json:"source_type,omitempty"`

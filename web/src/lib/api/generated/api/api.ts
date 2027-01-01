@@ -224,6 +224,7 @@ import type {
   GetPersonTrackingPathParameters,
   GetRelationshipTypePathParameters,
   GetSavedViewPathParameters,
+  GetSettingsModelUsageParams,
   GetSettingsPeopleCodexLoginPathParameters,
   GetSettingsPeopleCodexModelsPathParameters,
   GetSourceSyncSettingsPathParameters,
@@ -343,6 +344,7 @@ import type {
   MessageRecordingsResponse,
   MessageTagChange,
   MessageTagResult,
+  ModelUsageReport,
   MuesliRemoteRequest,
   MuesliRemoteResult,
   OperationRunDetail,
@@ -4637,6 +4639,18 @@ export const patchSettings = (
       headers: { "Content-Type": "application/json" },
       data: settingsPatchRequest,
     },
+    options,
+  );
+};
+/**
+ * @summary Show daily model and lookup usage and the 50 most recent calls
+ */
+export const getSettingsModelUsage = (
+  params?: GetSettingsModelUsageParams,
+  options?: SecondParameter<typeof orvalFetch<ModelUsageReport>>,
+) => {
+  return orvalFetch<ModelUsageReport>(
+    { url: `/api/v1/settings/model-usage`, method: "GET", params },
     options,
   );
 };

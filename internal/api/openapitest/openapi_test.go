@@ -2165,3 +2165,15 @@ func TestPersonFactDecisionOutcomeOpenAPIEnum(t *testing.T) {
 		assert.True(outcome.Nullable)
 	}
 }
+
+func TestGeneratedModelUsagePreservesNulls(t *testing.T) {
+	raw := `{"since":"2026-08-22","rows":[
+ {"day":"2026-08-22","feature":"not_recorded","provider":null,"model":null,"input_tokens":1,"output_tokens":0,"calls":1,"cost_micro_usd":null,"failures":null}],
+ "recent":[{"time":"2026-08-22T00:00:00Z","feature":"web_lookups","provider":"Example","model":null,"input_tokens":null,"output_tokens":null,"cost_micro_usd":null,"latency_milliseconds":null,"status":"waiting"}]}`
+	var report generated.ModelUsageReport
+	require.NoError(t, json.Unmarshal([]byte(raw), &report))
+	require.NoError(t, report.Validate())
+	encoded, err := json.Marshal(report)
+	require.NoError(t, err)
+	assert.JSONEq(t, raw, string(encoded))
+}

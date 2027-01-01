@@ -75,7 +75,9 @@ func testCommitmentTakeover(t *testing.T, multiple bool) {
 			WorkerID: "successor", PersonID: f.PersonID, LeaseDuration: time.Minute,
 		})
 	}
-	settle := func() { settleErr = f.Store.SettleCommitmentRunBudget(ctx, call, call.Estimate) }
+	settle := func() {
+		settleErr = f.Store.SettleCommitmentRunBudget(ctx, call, peoplesweep.CommitmentCall{Usage: call.Estimate, StartedAt: brieftest.SweepBudgetNow()})
+	}
 
 	var locked string
 	if multiple {

@@ -986,6 +986,22 @@ CREATE TABLE IF NOT EXISTS person_sweep_batches (
     PRIMARY KEY (attempt_id, batch_ordinal, call_ordinal)
 );
 
+-- No run foreign key. Settling a day must never lock or require the run.
+CREATE TABLE IF NOT EXISTS person_sweep_commitment_calls (
+    id                   INTEGER PRIMARY KEY,
+    run_id               TEXT NOT NULL,
+    provider_fingerprint TEXT NOT NULL,
+    utc_day              TEXT NOT NULL,
+    input_tokens         INTEGER NOT NULL,
+    output_tokens        INTEGER NOT NULL,
+    cost_micro_usd       INTEGER NOT NULL,
+    latency_milliseconds INTEGER NOT NULL,
+    failure_class        TEXT NOT NULL DEFAULT '',
+    created_at           TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_person_sweep_commitment_calls_day
+    ON person_sweep_commitment_calls(utc_day);
+
 CREATE TABLE IF NOT EXISTS person_sweep_daily_usage (
     utc_day                     TEXT PRIMARY KEY,
     reserved_requests           INTEGER NOT NULL DEFAULT 0 CHECK (reserved_requests >= 0),

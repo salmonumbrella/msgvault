@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/enrichment"
 	"go.kenn.io/msgvault/internal/store/enrichment/ledger"
+	"go.kenn.io/msgvault/internal/store/sweep"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
 
@@ -412,4 +413,48 @@ func TestPersonEnrichmentCountersSurviveHugeProviderCharges(t *testing.T) {
 	var charged int64
 	require.NoError(st.DB().QueryRowContext(t.Context(), `SELECT cost_charged_usd_micros FROM person_enrichment_day_counters`).Scan(&charged))
 	assert.Equal(t, int64(2_000_000_000_000), charged)
+}
+
+func TestModelUsageLookupDays(t *testing.T) {
+	ctx := t.Context()
+	profile := enrichmentBudgetProfile(t, 10, 0, 0, 0)
+	st, claims := newBudgetClaims(t, profile)
+	repo := enrichment.New(st)
+	day := time.Date(2026, 8, 22, 0, 0, 0, 0, time.UTC)
+	first, _, err := repo.BeginAttempt(ctx, claims[0].token, claims[0].start)
+	require.NoError(t, err)
+	second, _, err := repo.BeginAttempt(ctx, claims[1].token, claims[1].start)
+	require.NoError(t, err)
+	read := func() sweep.ModelUsageReport {
+		t.Helper()
+		got, err := sweep.New(st).ModelUsage(ctx, day)
+		require.NoError(t, err)
+		require.Len(t, got.Rows, 1)
+		require.Len(t, got.Recent, 2)
+		return got
+	}
+	waiting := read()
+	assert.Equal(t, "waiting", waiting.Recent[0].Status)
+	assert.Nil(t, waiting.Rows[0].CostMicroUSD)
+	store.SetPersonEnrichmentClockForTest(st, func() time.Time { return day.Add(25 * time.Hour) })
+	require.NoError(t, enrichment.CompletePersonEnrichmentAttemptForTest(ctx, st, first.Token, ledger.AttemptCompletion{
+		State: "succeeded", ActualCost: personenrichment.Cost{Currency: "USD", AmountMicros: 400, Estimated: true},
+	}))
+	for _, tc := range []struct {
+		class, status string
+		failures      int64
+	}{{"policy", "stopped", 0}, {"invalid_output", "failed", 1}} {
+		_, err = st.DB().ExecContext(ctx, st.Rebind(`UPDATE person_enrichment_attempts SET state='terminal',failure_class=? WHERE id=?`), tc.class, second.ID)
+		require.NoError(t, err)
+		got := read()
+		assert.Equal(t, sweep.ModelUsageRow{Day: "2026-08-22", Feature: "web_lookups", Provider: &profile.Name, Calls: 2, Failures: &tc.failures, CostMicroUSD: new(int64(400))}, got.Rows[0])
+		assert.Equal(t, tc.status, got.Recent[0].Status)
+		assert.Nil(t, got.Recent[0].InputTokens)
+		assert.Nil(t, got.Recent[0].LatencyMilliseconds)
+		assert.Equal(t, int64(400), *got.Recent[1].CostMicroUSD)
+	}
+	next, err := sweep.New(st).ModelUsage(ctx, day.AddDate(0, 0, 1))
+	require.NoError(t, err)
+	assert.Empty(t, next.Rows)
+	assert.Empty(t, next.Recent)
 }
