@@ -53,7 +53,6 @@ type candidate struct {
 	profile           *store.AskProfile
 	tier, count, rank int
 	order             int
-	emailMatched      bool
 }
 
 const (
@@ -75,7 +74,7 @@ func Ask(ctx context.Context, text string, profiles []store.AskProfile, now time
 		if !ok {
 			continue
 		}
-		if c.emailMatched || c.tier == exactName && c.count > 0 {
+		if c.tier == exactName && c.count > 0 {
 			skipMessages = true
 		}
 		// A plain filter keeps partial profiles even alongside complete matches.
@@ -88,9 +87,7 @@ func Ask(ctx context.Context, text string, profiles []store.AskProfile, now time
 		a.MessageTerms = q.messageTerms()
 		var writers []Writer
 		writers, a.Lanes = search(ctx, a.MessageTerms)
-		if len(writers) > 0 {
-			q.mergeWriters(matches, writers)
-		}
+		q.mergeWriters(matches, writers)
 	}
 	matches = slices.DeleteFunc(matches, func(c candidate) bool {
 		return c.tier > best && c.result.Messages == nil
@@ -121,7 +118,7 @@ func (q *question) mergeWriters(matches []candidate, writers []Writer) {
 			c.result.Messages = &writers[j].Evidence
 		}
 		// Keep name and complete word matches first, then writers in rank order.
-		if c.count == len(q.terms) || c.result.Approximate {
+		if c.count == len(q.terms) || c.tier == allWords {
 			continue
 		}
 		c.order = len(writers) + 1
@@ -172,11 +169,6 @@ func (q *question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool
 	if q.general != "" || q.name == "" {
 		return c, q.general != "" || len(q.filters) > 0
 	}
-	// A dotted name may also match an email. Check before returning a name match.
-	var email MatchedField
-	if q.isDomain() {
-		email, c.emailMatched = (Facet{"email", store.DirectoryAddress(q.terms[0][0])}).match(p)
-	}
 	var name string
 	quality := 3
 	if q.matchName && q.phrases == 0 {
@@ -203,10 +195,13 @@ func (q *question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool
 	found := make([]bool, len(q.terms))
 	var evidence []MatchedField
 	c.rank = len(ranks)
-	if c.emailMatched {
-		found[0] = true
-		c.rank = ranks["email"]
-		evidence = append(evidence, email)
+	if q.isDomain() {
+		domain := Facet{"email", store.DirectoryAddress(q.terms[0][0])}
+		if m, ok := domain.match(p); ok {
+			found[0] = true
+			c.rank = ranks["email"]
+			evidence = append(evidence, m)
+		}
 	}
 	for _, f := range fields {
 		var hits []span

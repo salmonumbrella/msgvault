@@ -65,6 +65,7 @@ func includes(general string, p *store.AskProfile, now time.Time) bool {
 }
 
 var tokens = regexp.MustCompile(`(?i)(place|organization|category|org|company|tag):("[^"]*"?|[^\s"]+)|"[^"]*"|[^\s"]+`)
+var messageRequest = regexp.MustCompile(`(?i)("[^"]*")|\b(?:who(?:['’]s)?|that|i|anyone|anybody|someone|person|people|friends?|contacts?)(?:\s+(?:has|have|had|is|was|been|ever|else))*\s+(?:writ(?:es?|ten|ing)|wrote|talk(?:s|ed|ing)?|say(?:s|ing)?|said|mention(?:s|ed|ing)?|send(?:s|ing)?|sent|(?:email|text)(?:s|ed|ing))(?:(?:\s+(?:to|with|me|us|an?|something|anything|emails?|texts?|messages?))*\s+about\b|\s)`)
 var localKinds = []string{"place", "organization", "category"}
 var placeOnly = []string{"place"}
 var after = map[string][]string{
@@ -156,7 +157,15 @@ func parse(text string, profiles []store.AskProfile) question {
 		q.matchName = true
 		q.name = strings.Join(strings.Fields(rest)[2:], " ")
 	}
-	natural, err := lexical.Literal().PrepareNatural(rest)
+	// Skip quoted phrases and remove only the first request. Later verbs can be topic words.
+	topic := rest
+	for _, match := range messageRequest.FindAllStringSubmatchIndex(rest, -1) {
+		if match[2] < 0 {
+			topic = rest[:match[0]] + " " + rest[match[1]:]
+			break
+		}
+	}
+	natural, err := lexical.Literal().PrepareNatural(topic)
 	if err != nil {
 		return q
 	}
@@ -165,7 +174,7 @@ func parse(text string, profiles []store.AskProfile) question {
 	}
 	q.phrases = len(q.terms)
 	for _, term := range natural.Words {
-		if !requestTerm(term.Forms) {
+		if !slices.ContainsFunc(term.Forms, requestWord) {
 			q.terms = append(q.terms, term.Forms)
 		}
 	}
@@ -179,19 +188,14 @@ func parse(text string, profiles []store.AskProfile) question {
 
 // Adding a filter disables the fallback search for request words.
 func (q *question) usesRequestWords() bool {
-	return q.phrases == 0 && len(q.terms) > 0 && requestTerm(q.terms[0])
-}
-
-func requestTerm(forms []string) bool {
-	return slices.Contains([]string{"emails", "emailed", "emailing", "texts", "texted", "texting"}, forms[0]) ||
-		slices.ContainsFunc(forms, requestWord)
+	return q.phrases == 0 && len(q.terms) > 0 && slices.ContainsFunc(q.terms[0], requestWord)
 }
 
 func requestWord(form string) bool {
 	switch form {
 	case "know", "people", "anyone", "someone", "love", "like", "enjoy", "live", "work", "based", "who", "i'm", "i’m", "there",
 		"friends", "contacts", "person", "everyone", "everybody", "anybody", "somebody", "you", "show", "find", "list", "about", "into",
-		"write", "wrote", "written", "mention", "talk", "say", "said", "send", "sent", "been", "something":
+		"been", "something":
 		return true
 	}
 	return lexical.IsStopWord(form)

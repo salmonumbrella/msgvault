@@ -100,6 +100,11 @@ func TestAskPlaces(t *testing.T) {
 
 func TestAskWordsAndNames(t *testing.T) {
 	t.Parallel()
+	checkAnswers(t, []store.AskProfile{
+		profile(1, "Ana", field("note", "creative writing")),
+		profile(2, "Ben", field("note", "creative accounting")),
+	}, []askCase{{"Who loves creative writing?", []int64{1}}})
+
 	people := []store.AskProfile{
 		profile(1, "Rolf Example", field("note", "natural light photography"), field("category", "Friends")),
 		profile(2, "Lee Example", field("note", "Meets golfers and enjoys climbing"), field("title", "Natural"), field("category", "Wine")),
@@ -337,6 +342,13 @@ func TestAskMessageTerms(t *testing.T) {
 		{"Who climbs?", []string{"climbs"}},
 		{"Who loves cars?", []string{"cars"}},
 		{"Who loves rose wine?", []string{"rose", "wine"}},
+		{"Who loves creative writing?", []string{"creative", "writing"}},
+		{"Who loves writing?", []string{"writing"}},
+		{"Who wrote about creative writing?", []string{"creative", "writing"}},
+		{"Who wrote about people writing software?", []string{"writing", "software"}},
+		{"Who loves small talk?", []string{"small", "talk"}},
+		{"Who do I know that mentioned wine?", []string{"wine"}},
+		{`"people writing about wine"`, []string{"people writing about wine"}},
 		{"Who talked about sailing?", []string{"sailing"}},
 		{"Who emailed me about sailing?", []string{"sailing"}},
 		{"Who has been writing about sailing?", []string{"sailing"}},
@@ -355,8 +367,8 @@ func TestAskMessageTerms(t *testing.T) {
 		{"Who do I know?", nil},
 		{"Who is Ana Snow?", nil},
 		{"Does Ana Snow climb?", []string{"ana", "snow", "climb"}},
-		{"example.org", nil},
-		{"example.net", nil},
+		{"example.org", []string{"example.org"}},
+		{"example.net", []string{"example.net"}},
 		{"wine place:Lisbon", nil},
 		{"Ana", nil},
 	} {
@@ -411,6 +423,18 @@ func TestAskMessageOrderAndFilters(t *testing.T) {
 			}
 		}
 	}
+
+	people = []store.AskProfile{
+		profile(1, "Ana Smith", porto),
+		profile(2, "Ben", porto),
+		profile(3, "Jonathan Smith", porto),
+	}
+	const question = "Jonathon Smith in Porto"
+	a := peopleask.Ask(t.Context(), question, people, time.Time{}, search)
+	assert.Equal(t, []int64{3, 2, 1}, ids(a))
+	empty := func(context.Context, []string) ([]peopleask.Writer, *peopleask.Lanes) { return nil, nil }
+	a = peopleask.Ask(t.Context(), question, people, time.Time{}, empty)
+	assert.Equal(t, []int64{3, 1, 2}, ids(a))
 }
 
 func TestAskNarrowWithWriters(t *testing.T) {
@@ -438,4 +462,17 @@ func TestAskNarrowWithWriters(t *testing.T) {
 	plain := peopleask.Ask(t.Context(), "Who loves natural wine in Florence?", people, time.Time{}, search)
 	assert.Equal(t, a.Narrow[0].Count, plain.Total)
 	assert.Equal(t, []string{"natural", "wine"}, plain.MessageTerms)
+
+	lisbon := field("place", "Lisbon")
+	note := field("note", "example.org")
+	people = []store.AskProfile{profile(1, "Ana", lisbon), profile(2, "Ben", lisbon, note)}
+	for i := range 30 {
+		people = append(people, profile(int64(i+3), "Guest", note))
+	}
+	people[2].Emails = []string{"guest@example.org"}
+	writers = []peopleask.Writer{{PersonID: 1}}
+	a = peopleask.Ask(t.Context(), "example.org", people, time.Time{}, search)
+	require.Len(t, a.Narrow, 1)
+	assert.Equal(t, "Lisbon", a.Narrow[0].Facet.Value)
+	checkOptions(t, people, a, search)
 }

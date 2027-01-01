@@ -2,7 +2,6 @@ package storetest
 
 import (
 	"database/sql"
-	"strings"
 	"testing"
 	"time"
 
@@ -13,17 +12,9 @@ import (
 )
 
 // IndexedEmail saves a dated email with its subject indexed for search.
-func (f *Fixture) IndexedEmail(key, from, subject string, date time.Time) int64 {
+func (f *Fixture) IndexedEmail(from, subject string, date time.Time) int64 {
 	f.T.Helper()
-	_, domain, _ := strings.Cut(from, "@")
-	sender := f.EnsureParticipant(from, "", domain)
-	id, err := f.Store.UpsertMessage(&store.Message{
-		ConversationID: f.ConvID, SourceID: f.Source.ID, SourceMessageID: key, MessageType: "email",
-		SenderID: sql.NullInt64{Int64: sender, Valid: true},
-		Subject:  sql.NullString{String: subject, Valid: true},
-		SentAt:   sql.NullTime{Time: date, Valid: true},
-	})
-	require.NoError(f.T, err)
+	id := f.PersistEmail(EmailSpec{From: from, Subject: subject, SentAt: date})
 	require.NoError(f.T, f.Store.UpsertFTS(id, subject, "", "", "", ""))
 	return id
 }

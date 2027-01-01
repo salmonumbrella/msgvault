@@ -375,11 +375,10 @@ func TestAskMessagesLooksBeyondPoolAndCitesNewest(t *testing.T) {
 	require.NoError(err)
 	person, _, err := st.CreatePersonFromParticipantContext(ctx, pid)
 	require.NoError(err)
-	fixture.IndexedEmail("older", "ana@example.test", "Storage", now.AddDate(-4, 0, 0))
-	newest := fixture.IndexedEmail("newer", "ana@example.test", "Storage", now.AddDate(-3, 0, 0))
+	fixture.IndexedEmail("ana@example.test", "Storage", now.AddDate(-4, 0, 0))
+	newest := fixture.IndexedEmail("ana@example.test", "Storage", now.AddDate(-3, 0, 0))
 	for i := range WhoKnowsSearchPool + 1 {
-		key := strconv.Itoa(i)
-		fixture.IndexedEmail(key, "guest"+key+"@example.test", "Storage", now)
+		fixture.IndexedEmail("guest"+strconv.Itoa(i)+"@example.test", "Storage", now)
 	}
 	srv := &Server{store: st, clock: func() time.Time { return now }, logger: testLogger()}
 	writers, lanes := srv.askMessages(ctx, []string{"storage"})
