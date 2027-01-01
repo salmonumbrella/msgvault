@@ -1432,7 +1432,7 @@ func TestRecordedDaemonStillPresentTreatsToleranceSkewAsLive(t *testing.T) {
 		"timestamp jitter must not make a signaled daemon look exited")
 }
 
-func TestRunServeStartAlreadyRunningWritesOnlyStdout(t *testing.T) {
+func TestRunServeStartAlreadyRunning(t *testing.T) {
 	assert := assert.New(t)
 	require :=
 		require.New(t)
@@ -1468,6 +1468,10 @@ func TestRunServeStartAlreadyRunningWritesOnlyStdout(t *testing.T) {
 			" (pid "+strconv.Itoa(os.Getpid())+")\n",
 		stdout.String())
 	assert.Empty(stderr.String())
+
+	cmd.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{logLevel: "debug"}))
+	require.NoError(runServeStart(cmd, cfg))
+	assert.Contains(stderr.String(), "log flags reach a daemon only when a command starts it")
 }
 
 func TestRunServeStartRecognizesLegacyDaemonWithIndeterminateCreateTime(t *testing.T) {
