@@ -677,9 +677,12 @@ sends neither your question nor your profiles to another service.
 | Phone number, on its own | `+44 20 7946 0123` |
 | Words in their profile or in messages they sent | `Who loves natural wine?` |
 
-With a country code (starting with `+` or `00`), the whole phone number must
-match. Without one, enter the last seven or more digits. Leave out the leading
-0 you dial locally. Put words in double quotes to find that exact phrase.
+To find a phone number saved in a profile, enter the whole number with its
+country code (starting with `+` or `00`), or the last seven or more digits
+without one. Leave out the leading 0 you dial locally. If no profile has the
+number, Ask searches messages for it as a quoted phrase, so a longer number that
+starts with it can also match. Put words in double quotes to find that exact
+phrase.
 
 Seven questions look at contact history or missing details. Use this wording:
 
@@ -726,9 +729,10 @@ Ask searches the subject and text of email and chat messages. It leaves out
 messages you sent, automated senders, messages deleted at their source, and chats
 that [default search leaves out](/docs/configuration/#conversation-archive-tiers).
 
-Ask drops words such as "who" and "loves", and the phrase that asks the question,
-such as "who wrote about" or "who emailed me about". Elsewhere, words such as
-"writing" and "talk" are searched, as in "creative writing". One message must
+Ask drops words such as "who" and "loves", and an asking phrase at the start of
+the question, such as "who wrote about" or "who emailed me about". Later in the
+question, words such as "writing" and "talk" are searched: "Who coaches people
+writing novels?" looks for "coaches", "writing", and "novels". One message must
 contain every remaining word as typed, in any order:
 
 - Longer words that start with yours match too: "climb" finds "climbing", but
@@ -747,8 +751,8 @@ Ask does not search messages when:
 
 - you ask one of the seven questions above, use only filters, or name no topic,
   as in "Who do I know?"
-- the question is just a saved person's name, first name, or last name, without
-  quotes, as in "Who is Ana Silva?"
+- the question is just a saved person's name or any whole words from it, without
+  quotes, as in "Who is Ana Silva?", or "wine" when you saved "Example Wine Co"
 - you ask for an email address or phone number that a saved person has
 - nobody matches the filters
 
