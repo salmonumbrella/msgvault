@@ -32,6 +32,7 @@ func TestPersonCategoriesHTTP(t *testing.T) {
 		code         string
 	}{
 		{"rename", `{"from":" ","to":"Investor"}`, 400, "invalid_category"},
+		{"rename", `{"from":"vc","to":"bad\rtag"}`, 400, "invalid_category"},
 		{"rename", `{"from":"vc","to":"Investor"}`, 200, ""},
 		{"rename", `{"from":"vc","to":"Angel"}`, 404, "person_category_not_found"},
 		{"delete", `{"value":"investor"}`, 200, ""},

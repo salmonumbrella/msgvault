@@ -529,8 +529,7 @@ call `get_person_profile`, where attribute values retain their `source` and
 ## Manage tags
 
 Tags are a person's categories. They appear as `categories` in a profile, and as
-`CATEGORIES` on a contact card you publish. To list the people with a tag, use
-`msgvault person directory --category <tag>`.
+`CATEGORIES` on a contact card you publish.
 
 As the archive owner, use `GET /api/v1/people/categories` to see each current tag
 and how many people have it. Tag names ignore capitalization and surrounding spaces.
