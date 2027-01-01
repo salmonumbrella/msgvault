@@ -520,6 +520,8 @@ operations; see [People, Profiles, and Source Identities](/docs/usage/people/).
 A saved person's header stays above every tab and shows their photo, job,
 place, local time, links, and tags. To change them, see
 [Update a person from the header](/docs/usage/people/#update-a-person-from-the-header).
+**Keep in touch** sets how often you want to talk, and the header
+[tells you when to reach out](/docs/usage/people/#keep-in-touch-with-contact-lists).
 
 Choose **Filter → Saved** to view the profiles you curate across sources. You
 can search by name, email, or organization, or open **Filter → Profile
@@ -898,6 +900,7 @@ Tab keeps its normal browser meaning. Outside inputs and content viewers:
 | `g` | Open Group by |
 | `s` | Open Sort |
 | `r` | In Messages, flip between newest and oldest first; in Files, point to the Sort menu |
+| `t` | On a saved person's page, open **Keep in touch** |
 | `?` | Open the searchable Keyboard shortcuts dialog |
 | `Ctrl K`, `⌘ K` on Mac | Open the command palette |
 

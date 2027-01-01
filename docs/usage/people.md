@@ -19,6 +19,7 @@ searchable.
 | Save someone you have never messaged | [Create a person](#create-a-person) |
 | Save an observed contact's details or notes | [Promote a profile](#promote-a-durable-person) |
 | Change someone's photo, links, or tags | [Person header](#update-a-person-from-the-header) |
+| Remember to keep in touch with someone | [Contact lists](#keep-in-touch-with-contact-lists) |
 | See which conversations still need an answer | [Open loops](open-loops.md) |
 | Remember what they recently shared | [Person briefs](/docs/usage/people-briefs/) |
 | Review meeting time and recorded follow-ups | [Meeting activity](meetings.md#export-context-and-read-follow-ups) |
@@ -456,9 +457,27 @@ Use the [Web UI’s Keep in touch filter](../web-ui.md#people-and-domains) to fi
 
 A person's contact list is their `contact_frequency` attribute, an interval in
 days. Lists A, B, C, and D correspond to 21, 60, 180, and 365 days, while any
-other interval stays a custom list. Set a list with `person attributes set`,
-where `--list` writes the matching interval through the same audited attribute
-writer:
+other interval stays a custom list.
+
+In the Web UI, open a saved person and select **Keep in touch** in the header,
+or press `t`. Choose a list, or **Custom…** to enter 1 to 3660 days. The button
+then shows the list or the number of days, and **Stop** in its menu removes the
+interval.
+
+Once the person has a last contact, the header shows how soon to reach out:
+
+- A banner appears when the date is within 7 days, is today, or has passed.
+- A ring around the picture fills from the last contact to the due date. It
+  turns from green to amber three quarters of the way, and red when overdue.
+- Hovering over the button or the picture shows the due date.
+
+If you enter a date of death in **Details**, the header shows **Died** and the
+date in place of the menu, banner, and ring. Your interval stays saved and
+returns if you remove that date. An imported date of death doesn't change the
+header.
+
+From the command line, use `person attributes set`, where `--list` writes the
+matching interval:
 
 ```bash
 msgvault person attributes set 7 contact_frequency --list A
@@ -530,7 +549,9 @@ call `get_person_profile`, where attribute values retain their `source` and
 ## Update a person from the header
 
 In the Web UI, a saved person's header shows their photo or initials, name,
-pronouns, job, place, local time, links, and tags. You can change these there:
+pronouns, job, place, local time, links, and tags. It also shows
+[when to reach out](#keep-in-touch-with-contact-lists). You can change these
+there:
 
 - **Name.** Select the name, type a new one, and press `Enter`. `Escape` keeps
   the old name.
@@ -541,6 +562,7 @@ pronouns, job, place, local time, links, and tags. You can change these there:
   beside each link holds **Copy link** and **Remove link**.
 - **Tags.** Select **+ tag**, type one or more tags separated by commas, and
   press `Enter`. The field stays open for more until you press `Escape`.
+- **Keep in touch.** Choose a contact list or a number of days.
 
 A saved username opens its profile page when msgvault knows the service's
 address, such as Telegram or Instagram. Otherwise it stays plain text.
