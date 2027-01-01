@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-15"
+last_edited: "2027-01-01"
 title: People and Profiles
 description: Find people across your archive, keep their details together, and understand your contact history.
 ---
@@ -18,6 +18,7 @@ searchable.
 |---|---|
 | Save someone you have never messaged | [Create a person](#create-a-person) |
 | Save an observed contact's details or notes | [Promote a profile](#promote-a-durable-person) |
+| Ask who I know in a city or at a company | [Ask about people](#ask-about-people) |
 | See which conversations still need an answer | [Open loops](open-loops.md) |
 | Remember what they recently shared | [Person briefs](/docs/usage/people-briefs/) |
 | Review meeting time and recorded follow-ups | [Meeting activity](meetings.md#export-context-and-read-follow-ups) |
@@ -621,6 +622,139 @@ current profile document. It excludes observations, private Notes, sensitive
 attributes, historical values, and unsupported attribute types. Use the exact
 directory for membership enumeration and `get_person_profile` for current
 values and provenance.
+
+## Ask about people
+
+On unreleased `main`, you can ask a plain question about the people you have
+saved, such as "Who do I know in Lisbon?" There is no Ask page or command yet,
+so you send the question to the API. First set `MSGVAULT_API_KEY` in your shell
+to your server's API key:
+
+```bash
+curl http://localhost:8080/api/v1/people/ask \
+  -H "X-API-Key: $MSGVAULT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"question": "Who do I know in Lisbon?"}'
+```
+
+The answer lists each person with the text that matched. Shortened, it looks
+like this:
+
+```json
+{
+  "total": 1,
+  "results": [
+    {
+      "person": { "id": 1, "display_name": "Ana Example" },
+      "matched": [
+        {
+          "label": "Address",
+          "segments": [
+            { "text": "Lisbon", "match": true },
+            { "text": ", Portugal", "match": false }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+Your msgvault server works out the answer itself. It needs no AI model and
+sends neither your question nor your profiles to another service.
+
+### What you can ask
+
+| To find people by | Ask |
+|---|---|
+| Place | `Who do I know in Lisbon?` |
+| Place you are visiting | `I'm going to Toronto. Who do I know there?` |
+| Organization | `Who works at Northwind?` |
+| Category | `Who is tagged wine club?` |
+| Name, even slightly misspelled | `Who is Jonathon Smith?` |
+| Email address, on its own | `ana@example.com` |
+| Email domain, on its own | `example.com` |
+| Phone number, on its own | `+44 20 7946 0123` |
+| Words in their profile | `Who loves natural wine?` |
+
+With a country code (starting with `+` or `00`), the whole phone number must
+match. Without one, enter the last seven or more digits. Leave out the leading
+0 you dial locally. Put words in double quotes to find that exact phrase.
+
+Seven questions look at contact history or missing details. Use this wording:
+
+- `Who haven't I contacted in over 3 months?` includes people you have never
+  contacted.
+- `Who am I overdue to contact?` lists people whose
+  [contact list](#keep-in-touch-with-contact-lists) due date has passed. By
+  default, due dates refresh once an hour, so someone can be missing for a
+  while after you import messages or add people.
+- `Who am I keeping in touch with?` lists people on a contact list.
+- `Who am I not keeping in touch with?` lists people on no contact list.
+- `Who is missing an email address?` or `Who has no email?`
+- `Who is missing a phone number?` or `Who has no phone number?`
+- `Who is missing a location?`
+
+### What it reads
+
+Ask reads saved people only, not your messages or unsaved contacts. For each
+person it looks at current:
+
+- names, postal addresses, and websites
+- email addresses, phone numbers, and chat names, including those from linked
+  contacts
+- categories, organizations, job titles, roles, and work locations
+- related people, including imported names still waiting for you to match them
+  to a profile
+- searchable details such as Location and interests, and your own custom fields
+  marked searchable
+- your private **Notes** and **How we met**, so their text can appear in an
+  answer
+
+It does not read birthplace, details that are not searchable, or any other
+details marked sensitive, such as Religion, Politics, and Personality.
+
+### Narrow the answer
+
+Add `place:`, `organization:`, or `category:` to any question, with quotes
+around values of more than one word. Everyone listed matches every filter:
+
+```text
+Who is missing a phone number? place:Toronto
+Who loves natural wine? category:"wine club"
+```
+
+When Ask recognizes a place, organization, or category in plain words, it lists
+everyone who matches it. Other words, except quoted phrases, only put people
+whose profiles hold them first, so "Who loves golf in Porto?" still lists people
+in Porto when no profile mentions golf. Each result shows what matched. To list
+only people whose profiles mention golf, ask "golf place:Porto".
+
+If Paris is both a place and a category, "in Paris" searches for the word Paris.
+"Who lives in Paris?" picks the place. "Who is in category Paris?" picks the
+category. You can also use `place:Paris` or `category:Paris`.
+
+Ask treats neither "or" nor "and" as alternatives.
+"Who do I know in Lisbon or Porto?" lists people in Lisbon, with Porto mentions
+first. Ask about each place separately.
+Ask does not read "not" as an exclusion. "Who is not in Lisbon?" lists people in Lisbon.
+
+An answer holds up to 30 people, and `total` counts everyone who matched. When
+more than 30 match, `narrow` can suggest up to six narrower questions, each with
+the number of people it finds.
+
+### How places match
+
+In plain words, Ask uses the longest saved value. Use `place:"Paris, Texas"`
+or `organization:"Acme Labs"` to match the whole name.
+
+A place matches as you saved it, ignoring capitals and accents: `sao paulo`
+finds São Paulo. Abbreviations are not expanded, so "Ontario" does not find
+someone saved under "ON". Ask about "Toronto" to find people saved under either
+"Toronto, ON" or "Toronto, Ontario". If you saved someone in York, "Who do I
+know in York?" excludes New York. Otherwise, Ask searches for the word "York".
+
+See the [API reference](/docs/api-server/#ask-about-people) for every field.
 
 ## Find who knows about a topic
 

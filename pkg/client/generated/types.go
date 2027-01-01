@@ -517,6 +517,161 @@ type ArchiveResult struct {
 	Verified  bool    `json:"verified"`
 }
 
+type AskAnswer struct {
+	// General For contact and missing-detail questions, the rule each person meets. Check cadence and last_contact_at on the person for contact history.
+	General  *string     `json:"general,omitzero"`
+	Narrow   []AskOption `json:"narrow,omitempty"`
+	Question string      `json:"question" validate:"required"`
+	Results  []AskResult `json:"results" validate:"required"`
+
+	// Total Number of people who matched, including those beyond the first 30.
+	Total      int64      `json:"total"`
+	Understood []AskFacet `json:"understood,omitempty"`
+}
+
+func (a AskAnswer) Validate() error {
+	var errors runtime.ValidationErrors
+	for i, item := range a.Narrow {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Narrow[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(a.Question, "required"); err != nil {
+		errors = errors.Append("Question", err)
+	}
+	if err := typesValidator.Var(a.Results, "required"); err != nil {
+		errors = errors.Append("Results", err)
+	}
+	for i, item := range a.Results {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Results[%d]", i), err)
+			}
+		}
+	}
+	for i, item := range a.Understood {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Understood[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type AskFacet struct {
+	Kind  string `json:"kind" validate:"required"`
+	Value string `json:"value" validate:"required"`
+}
+
+func (a AskFacet) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(a))
+}
+
+type AskMatchedField struct {
+	Field    string       `json:"field" validate:"required"`
+	Label    string       `json:"label" validate:"required"`
+	Segments []AskSegment `json:"segments" validate:"required"`
+}
+
+func (a AskMatchedField) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(a.Field, "required"); err != nil {
+		errors = errors.Append("Field", err)
+	}
+	if err := typesValidator.Var(a.Label, "required"); err != nil {
+		errors = errors.Append("Label", err)
+	}
+	if err := typesValidator.Var(a.Segments, "required"); err != nil {
+		errors = errors.Append("Segments", err)
+	}
+	for i, item := range a.Segments {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Segments[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type AskOption struct {
+	Count int64    `json:"count"`
+	Facet AskFacet `json:"facet"`
+
+	// Question Ask this question to limit the results to this group.
+	Question string `json:"question" validate:"required"`
+}
+
+func (a AskOption) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(a.Facet).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Facet", err)
+		}
+	}
+	if err := typesValidator.Var(a.Question, "required"); err != nil {
+		errors = errors.Append("Question", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type AskPeopleRequest struct {
+	// Question Ask who you know in Lisbon, enter a name, email or phone number, or filter by place:, organization: or category:. Quote phrases to require them.
+	Question string `json:"question" validate:"required"`
+}
+
+func (a AskPeopleRequest) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(a))
+}
+
+type AskResult struct {
+	// Approximate At least one word of the name is spelled slightly differently from the question.
+	Approximate bool                   `json:"approximate"`
+	Matched     []AskMatchedField      `json:"matched,omitempty"`
+	Person      DirectoryPersonSummary `json:"person"`
+}
+
+func (a AskResult) Validate() error {
+	var errors runtime.ValidationErrors
+	for i, item := range a.Matched {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Matched[%d]", i), err)
+			}
+		}
+	}
+	if v, ok := any(a.Person).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Person", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type AskSegment struct {
+	Match bool   `json:"match"`
+	Text  string `json:"text" validate:"required"`
+}
+
+func (a AskSegment) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(a))
+}
+
 type AttachmentInfo struct {
 	ContentHash *string                `json:"content_hash,omitzero"`
 	Docbank     []DocbankAttachmentRef `json:"docbank,omitempty"`

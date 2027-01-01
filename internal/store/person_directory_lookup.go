@@ -71,12 +71,7 @@ func (s *Store) DirectoryPeopleForParticipantsAtContext(
 		for i, personID := range personIDs {
 			candidates[i].summary.ID = personID
 		}
-		for candidateBatch := range slices.Chunk(candidates, batchSize) {
-			if err := s.hydrateDirectoryPeopleTx(ctx, tx, candidateBatch); err != nil {
-				return err
-			}
-		}
-		if err := s.hydrateDirectoryCadenceTx(ctx, tx, candidates, evaluatedAt); err != nil {
+		if err := s.hydrateDirectorySummariesTx(ctx, tx, candidates, evaluatedAt); err != nil {
 			return err
 		}
 		byPerson := make(map[int64]DirectoryPersonSummary, len(candidates))
@@ -162,4 +157,13 @@ func uniquePositiveIDs(values []int64) []int64 {
 	}
 	slices.Sort(ids)
 	return ids
+}
+
+func (s *Store) hydrateDirectorySummariesTx(ctx context.Context, tx *loggedTx, candidates []directoryPersonCandidate, now time.Time) error {
+	for batch := range slices.Chunk(candidates, directoryParticipantLookupBatchSize) {
+		if err := s.hydrateDirectoryPeopleTx(ctx, tx, batch); err != nil {
+			return err
+		}
+	}
+	return s.hydrateDirectoryCadenceTx(ctx, tx, candidates, now)
 }

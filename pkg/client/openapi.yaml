@@ -617,6 +617,108 @@ components:
         - dry_run
         - verified
       type: object
+    AskAnswer:
+      properties:
+        general:
+          description: For contact and missing-detail questions, the rule each person meets. Check cadence and last_contact_at on the person for contact history.
+          type: string
+        narrow:
+          items:
+            $ref: "#/components/schemas/AskOption"
+          type: array
+        question:
+          type: string
+        results:
+          items:
+            $ref: "#/components/schemas/AskResult"
+          type: array
+        total:
+          description: Number of people who matched, including those beyond the first 30.
+          format: int64
+          type: integer
+        understood:
+          items:
+            $ref: "#/components/schemas/AskFacet"
+          type: array
+      required:
+        - question
+        - total
+        - results
+      type: object
+    AskFacet:
+      properties:
+        kind:
+          type: string
+        value:
+          type: string
+      required:
+        - kind
+        - value
+      type: object
+    AskMatchedField:
+      properties:
+        field:
+          type: string
+        label:
+          type: string
+        segments:
+          items:
+            $ref: "#/components/schemas/AskSegment"
+          type: array
+      required:
+        - field
+        - label
+        - segments
+      type: object
+    AskOption:
+      properties:
+        count:
+          format: int64
+          type: integer
+        facet:
+          $ref: "#/components/schemas/AskFacet"
+        question:
+          description: Ask this question to limit the results to this group.
+          type: string
+      required:
+        - facet
+        - count
+        - question
+      type: object
+    AskPeopleRequest:
+      additionalProperties: false
+      properties:
+        question:
+          description: "Ask who you know in Lisbon, enter a name, email or phone number, or filter by place:, organization: or category:. Quote phrases to require them."
+          type: string
+      required:
+        - question
+      type: object
+    AskResult:
+      properties:
+        approximate:
+          description: At least one word of the name is spelled slightly differently from the question.
+          type: boolean
+        matched:
+          items:
+            $ref: "#/components/schemas/AskMatchedField"
+          type: array
+        person:
+          $ref: "#/components/schemas/DirectoryPersonSummary"
+      required:
+        - person
+        - approximate
+      type: object
+    AskSegment:
+      properties:
+        match:
+          type: boolean
+        text:
+          type: string
+      required:
+        - text
+        - match
+      type: object
     AttachmentInfo:
       properties:
         content_hash:
@@ -31822,6 +31924,46 @@ paths:
       security:
         - apiKey: []
       summary: Promote a participant cluster to a durable person
+      tags:
+        - API
+  /api/v1/people/ask:
+    post:
+      description: Search saved profiles locally, including Notes and How we met. Only the owner can ask. No model is needed. Returns up to 30 people with the matching text marked, the total count and suggestions for narrowing longer lists.
+      operationId: askPeople
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AskPeopleRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AskAnswer"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Ask about saved people
       tags:
         - API
   /api/v1/people/by-uid:

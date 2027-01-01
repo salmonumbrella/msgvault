@@ -16,6 +16,8 @@ import type {
   ArchiveChange,
   ArchiveMessagePathParameters,
   ArchiveResult,
+  AskAnswer,
+  AskPeopleRequest,
   AttachmentInfo,
   AttributeDefinition,
   AttributeDefinitionsResponse,
@@ -3313,6 +3315,24 @@ export const createPerson = (
       method: "POST",
       headers: { "Content-Type": "application/json" },
       data: createPersonRequest,
+    },
+    options,
+  );
+};
+/**
+ * Search saved profiles locally, including Notes and How we met. Only the owner can ask. No model is needed. Returns up to 30 people with the matching text marked, the total count and suggestions for narrowing longer lists.
+ * @summary Ask about saved people
+ */
+export const askPeople = (
+  askPeopleRequest: AskPeopleRequest,
+  options?: SecondParameter<typeof orvalFetch<AskAnswer>>,
+) => {
+  return orvalFetch<AskAnswer>(
+    {
+      url: `/api/v1/people/ask`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: askPeopleRequest,
     },
     options,
   );

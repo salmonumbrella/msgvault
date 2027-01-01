@@ -145,15 +145,18 @@ func (s *Store) DirectoryPeoplePageContext(
 	return s.directoryPeoplePageContext(ctx, normalized)
 }
 
+// DirectoryAddress normalizes a literal address filter without folding accents.
+func DirectoryAddress(value string) string { return strings.ToLower(strings.TrimSpace(value)) }
+
 func normalizeDirectoryPeopleQuery(query DirectoryPeopleQuery) (normalizedDirectoryPeopleQuery, error) {
 	normalized := normalizedDirectoryPeopleQuery{
 		query:          normalizeDirectoryText(query.Query),
-		address:        strings.ToLower(strings.TrimSpace(query.Address)),
+		address:        DirectoryAddress(query.Address),
 		cadence:        normalizeDirectoryText(query.Cadence),
 		cursor:         strings.TrimSpace(query.Cursor),
 		contactState:   normalizeDirectoryText(query.ContactState),
-		category:       directoryFilterText(query.Category),
-		organization:   directoryFilterText(query.Organization),
+		category:       DirectoryFilterText(query.Category),
+		organization:   DirectoryFilterText(query.Organization),
 		organizationID: query.OrganizationID,
 		primaryChannel: normalizeDirectoryText(query.PrimaryChannel),
 		sort:           strings.TrimSpace(query.Sort),
@@ -590,6 +593,16 @@ func (s *Store) verifyDirectoryCandidateTokensTx(ctx context.Context, tx *logged
 		}
 	}
 	return verified, nil
+}
+
+// MatchDirectoryName ranks exact tokens (0), prefixes or CJK fragments (1),
+// and one-edit spellings (2) using the Directory's name rules.
+func MatchDirectoryName(name, text string) (int, bool) {
+	terms := directoryTokens(text)
+	if len(terms) == 0 {
+		return 0, false
+	}
+	return directoryCandidateQuality(directoryTokens(name), terms)
 }
 
 func directoryCandidateQuality(tokens, terms []string) (int, bool) {
