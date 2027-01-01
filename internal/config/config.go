@@ -915,8 +915,8 @@ type LogConfig struct {
 	// set dir, to opt in to durable on-disk logs.
 	Enabled bool `toml:"enabled"`
 
-	// SQLSlowMs is the threshold above which any individual SQL
-	// query is logged at WARN regardless of the main level.
+	// SQLSlowMs is the duration in ms at which a SQL query is logged
+	// as slow at INFO, or at WARN from ten times that, if Level allows.
 	// Zero means "use the built-in default" (100 ms). Set to a
 	// very large value to effectively disable slow logging.
 	SQLSlowMs int64 `toml:"sql_slow_ms"`
