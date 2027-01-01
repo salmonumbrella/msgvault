@@ -135,9 +135,13 @@ func mapAddress(a store.PersonAddress) (geocode.Address, string) {
 		CountryCode: value(a.CountryCode), CountryName: value(a.CountryName),
 		FreeText: value(a.FreeText), StreetAddress: value(a.StreetAddress),
 	}
+	street := address.StreetAddress
+	if address.Locality == "" {
+		street = address.Text()
+	}
 	var fields []string
 	for _, s := range []string{
-		value(a.PostOfficeBox), value(a.ExtendedAddress), address.StreetAddress,
+		value(a.PostOfficeBox), value(a.ExtendedAddress), street,
 		address.Locality, strings.TrimSpace(address.Region + " " + value(a.PostalCode)),
 		cmp.Or(address.CountryName, address.CountryCode),
 	} {
@@ -151,5 +155,5 @@ func mapAddress(a store.PersonAddress) (geocode.Address, string) {
 	if len(fields) == 0 && !slices.Contains([]string{label, value(a.GeoURI), value(a.PlaceURI), value(a.ExtendedComponents)}, original) {
 		address.OriginalValue = original
 	}
-	return address, cmp.Or(strings.Join(fields, ", "), address.FreeText, label, address.OriginalValue)
+	return address, cmp.Or(strings.Join(fields, ", "), label, address.OriginalValue)
 }
