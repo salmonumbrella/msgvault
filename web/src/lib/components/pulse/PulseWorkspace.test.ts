@@ -284,6 +284,30 @@ describe('Pulse workspace', () => {
     await vi.waitFor(() => expect(store.writes.at(-1)).toEqual(['patch 1', { snoozed_until: '2027-01-02' }]));
   });
 
+  it.each([
+    ['Done', 'Could not mark “Book the room” done'],
+    ['Snooze', 'Could not snooze “Book the room”'],
+  ])('dismisses the Undo of a write that was still pending when a %s starts', async (action, failure) => {
+    const store = reminderStore(deck, soon);
+    const held: (() => void)[] = [];
+    render(FlashBanner);
+    setup(undefined, async (url, request) => {
+      if (request.method !== 'GET') await new Promise<void>((release) => { held.push(release); });
+      return store.respond(url, request);
+    });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Done: Send the deck, Ada Example' }));
+    await fireEvent.click(button(`${action}: Book the room, Ada Example`));
+    if (action === 'Snooze') await fireEvent.click(await screen.findByRole('menuitem', { name: 'Tomorrow' }));
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    held[0]!();
+    await vi.waitFor(() => expect(held).toHaveLength(2));
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    store.fail.add(action === 'Done' ? 'complete' : 'snooze');
+    held[1]!();
+    await screen.findByText(failure);
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
   it('snoozes from the day and the stored snooze date at the time of the press', async () => {
     const store = reminderStore(deck);
     let today = pulse.today;

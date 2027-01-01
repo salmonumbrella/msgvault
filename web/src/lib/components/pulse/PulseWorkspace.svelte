@@ -157,6 +157,8 @@
     const path = { id: reminder.id };
     dismissUndo();
     void inTurn(async () => {
+      // A write that was still pending at the press has shown its own Undo since.
+      dismissUndo();
       if (!await send(`Could not mark “${reminder.title}” done`, () => completeReminder(path, client))) return;
       flashUndo(`Marked “${reminder.title}” done`, reminder, () => reopenReminder(path, client));
     });
@@ -167,6 +169,7 @@
     const failure = `Could not snooze “${reminder.title}”`;
     dismissUndo();
     void inTurn(async () => {
+      dismissUndo();
       // The day and the earlier snooze date may have changed since the page was read.
       const fresh = await load() && reminders.find((row) => row.id === reminder.id);
       if (!fresh) return flashFailure(failure);
