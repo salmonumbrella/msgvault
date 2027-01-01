@@ -380,6 +380,7 @@ func init() {
 	personCmd.AddCommand(enrichmentcmd.NewCommand(personEnrichmentRuntime()))
 	personCmd.AddCommand(profileRuntime.Brief())
 	personCmd.AddCommand(profileRuntime.Agenda())
+	personCmd.AddCommand(profileRuntime.Reminder())
 	personCmd.AddCommand(profileRuntime.Scoring())
 	track, untrack := profileRuntime.Tracking()
 	personCmd.AddCommand(personPromoteCmd, personGetCmd, personListCmd,

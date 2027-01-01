@@ -79,7 +79,7 @@ func (s *Handler) personTierRequest(w http.ResponseWriter) (PersonTierStore, sto
 	}
 	// A lenient load records a misspelled [people.tiers] key instead of
 	// failing; refuse it rather than answer with the default it hides.
-	cfg, err := s.currentPersonTierConfig()
+	cfg, err := s.currentConfig()
 	if err == nil {
 		err = cfg.PeopleTiersError()
 	}
@@ -94,17 +94,17 @@ func (s *Handler) personTierRequest(w http.ResponseWriter) (PersonTierStore, sto
 	}, true
 }
 
-func (s *Handler) currentPersonTierConfig() (*config.Config, error) {
+func (s *Handler) currentConfig() (*config.Config, error) {
 	snapshot, err := config.ReadConfigFile(s.Config.ConfigFilePath())
 	if err != nil {
-		return nil, fmt.Errorf("read config for person tiers: %w", err)
+		return nil, fmt.Errorf("read config: %w", err)
 	}
 	if !snapshot.Exists {
 		return s.Config, nil
 	}
 	loaded, err := config.LoadClientConfigFile(snapshot, s.Config.HomeDir)
 	if err != nil {
-		return nil, fmt.Errorf("load config for person tiers: %w", err)
+		return nil, fmt.Errorf("load config: %w", err)
 	}
 	return loaded, nil
 }

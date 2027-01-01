@@ -94,6 +94,7 @@ import type {
   CommitmentDecisionResponse,
   CommunicationService,
   CommunicationServicesResponse,
+  CompleteReminderPathParameters,
   ConsentSettingsPeopleInferenceProviderPathParameters,
   ContactCandidatePage,
   ContactState,
@@ -105,6 +106,9 @@ import type {
   CreateOrLinkMessageTaskPathParameters,
   CreatePersonAgendaItemPathParameters,
   CreatePersonRelationshipRequest,
+  CreatePersonReminderParams,
+  CreatePersonReminderPathParameters,
+  CreatePersonReminderRequest,
   CreatePersonRequest,
   CreateRelationshipTypeRequest,
   CreateSavedViewRequest,
@@ -306,6 +310,7 @@ import type {
   ListPersonRelationshipReviewsParams,
   ListPersonRelationshipsParams,
   ListPersonRelationshipsPathParameters,
+  ListRemindersParams,
   ListSourceIdentitiesPathParameters,
   ListSourceStatusParams,
   ListTextConversationMessagesParams,
@@ -366,10 +371,12 @@ import type {
   PatchPersonPathParameters,
   PatchPersonRelationshipPathParameters,
   PatchPersonRelationshipRequest,
+  PatchPersonReminderRequest,
   PatchPersonRequest,
   PatchPersonStructuredProfilePathParameters,
   PatchRelationshipTypePathParameters,
   PatchRelationshipTypeRequest,
+  PatchReminderPathParameters,
   PatchSavedViewPathParameters,
   PatchSavedViewRequest,
   PeopleCodexLoginRequest,
@@ -426,6 +433,8 @@ import type {
   PersonProfilePatchRequest,
   PersonRelationship,
   PersonRelationshipsResponse,
+  PersonReminder,
+  PersonRemindersResponse,
   PersonSearchRequest,
   PersonSearchResponse,
   PersonSplitResult,
@@ -456,6 +465,7 @@ import type {
   RelationshipTypesResponse,
   RemoteImageRequest,
   ReopenLoopPathParameters,
+  ReopenReminderPathParameters,
   RepairAccountAttributionPathParameters,
   ResolveCardDAVConflictPathParameters,
   ReviewAcceptIdentityMatchCandidatePathParameters,
@@ -497,6 +507,8 @@ import type {
   SnoozeLoopParams,
   SnoozeLoopPathParameters,
   SnoozeLoopRequest,
+  SnoozePersonReminderRequest,
+  SnoozeReminderPathParameters,
   SourceIdentitiesResponse,
   SourceStatusResponse,
   SplitPersonMergePathParameters,
@@ -4108,6 +4120,26 @@ export const listPersonRelationships = (
   );
 };
 /**
+ * @summary Create or preview a dated reminder
+ */
+export const createPersonReminder = (
+  { id }: CreatePersonReminderPathParameters,
+  createPersonReminderRequest: CreatePersonReminderRequest,
+  params?: CreatePersonReminderParams,
+  options?: SecondParameter<typeof orvalFetch<PersonReminder>>,
+) => {
+  return orvalFetch<PersonReminder>(
+    {
+      url: `/api/v1/people/${encodeURIComponent(String(id))}/reminders`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: createPersonReminderRequest,
+      params,
+    },
+    options,
+  );
+};
+/**
  * @summary Split absorbed participant lineage into a new person
  */
 export const splitPersonMerge = (
@@ -4454,6 +4486,84 @@ export const patchRelationshipType = (
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       data: patchRelationshipTypeRequest,
+    },
+    options,
+  );
+};
+/**
+ * @summary List follow-up reminders in effective date order
+ */
+export const listReminders = (
+  params?: ListRemindersParams,
+  options?: SecondParameter<typeof orvalFetch<PersonRemindersResponse>>,
+) => {
+  return orvalFetch<PersonRemindersResponse>(
+    { url: `/api/v1/reminders`, method: "GET", params },
+    options,
+  );
+};
+/**
+ * @summary Edit a reminder or clear its snooze with null
+ */
+export const patchReminder = (
+  { id }: PatchReminderPathParameters,
+  patchPersonReminderRequest: PatchPersonReminderRequest,
+  options?: SecondParameter<typeof orvalFetch<PersonReminder>>,
+) => {
+  return orvalFetch<PersonReminder>(
+    {
+      url: `/api/v1/reminders/${encodeURIComponent(String(id))}`,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      data: patchPersonReminderRequest,
+    },
+    options,
+  );
+};
+/**
+ * @summary Mark a reminder complete
+ */
+export const completeReminder = (
+  { id }: CompleteReminderPathParameters,
+  options?: SecondParameter<typeof orvalFetch<PersonReminder>>,
+) => {
+  return orvalFetch<PersonReminder>(
+    {
+      url: `/api/v1/reminders/${encodeURIComponent(String(id))}/complete`,
+      method: "POST",
+    },
+    options,
+  );
+};
+/**
+ * @summary Reopen a reminder
+ */
+export const reopenReminder = (
+  { id }: ReopenReminderPathParameters,
+  options?: SecondParameter<typeof orvalFetch<PersonReminder>>,
+) => {
+  return orvalFetch<PersonReminder>(
+    {
+      url: `/api/v1/reminders/${encodeURIComponent(String(id))}/reopen`,
+      method: "POST",
+    },
+    options,
+  );
+};
+/**
+ * @summary Snooze a reminder until a date
+ */
+export const snoozeReminder = (
+  { id }: SnoozeReminderPathParameters,
+  snoozePersonReminderRequest: SnoozePersonReminderRequest,
+  options?: SecondParameter<typeof orvalFetch<PersonReminder>>,
+) => {
+  return orvalFetch<PersonReminder>(
+    {
+      url: `/api/v1/reminders/${encodeURIComponent(String(id))}/snooze`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: snoozePersonReminderRequest,
     },
     options,
   );

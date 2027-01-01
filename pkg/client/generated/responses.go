@@ -3531,6 +3531,28 @@ type ListPersonRelationshipsErrorResponseJSON = ErrorResponse
 
 type ListPersonRelationshipsErrorResponseJSONDefault = ErrorResponse
 
+type CreatePersonReminderResponse = PersonReminder
+
+type CreatePersonReminderResponseJSON = PersonReminder
+
+type CreatePersonReminderErrorResponse = ErrorResponse
+
+type CreatePersonReminderErrorResponseJSON = ErrorResponse
+
+type CreatePersonReminderErrorResponseJSON403 = ErrorResponse
+
+type CreatePersonReminderErrorResponseJSON404 = ErrorResponse
+
+type CreatePersonReminderErrorResponseJSON415 = ErrorResponse
+
+type CreatePersonReminderErrorResponseJSON422 = ErrorResponse
+
+type CreatePersonReminderErrorResponseJSON500 = ErrorResponse
+
+type CreatePersonReminderErrorResponseJSON503 = ErrorResponse
+
+type CreatePersonReminderErrorResponseJSONDefault = ErrorResponse
+
 type SplitPersonMergeResponse = PersonSplitResult
 
 type SplitPersonMergeErrorResponse = ErrorResponse
@@ -3900,6 +3922,88 @@ func (g *GetRelationshipTimelineErrorResponseJSON503) UnmarshalJSON(data []byte)
 }
 
 type GetRelationshipTimelineErrorResponseJSONDefault = ErrorResponse
+
+type ListRemindersResponse = PersonRemindersResponse
+
+type ListRemindersErrorResponse = ErrorResponse
+
+type ListRemindersErrorResponseJSON = ErrorResponse
+
+type ListRemindersErrorResponseJSON403 = ErrorResponse
+
+type ListRemindersErrorResponseJSON500 = ErrorResponse
+
+type ListRemindersErrorResponseJSON503 = ErrorResponse
+
+type ListRemindersErrorResponseJSONDefault = ErrorResponse
+
+type PatchReminderResponse = PersonReminder
+
+type PatchReminderErrorResponse = ErrorResponse
+
+type PatchReminderErrorResponseJSON = ErrorResponse
+
+type PatchReminderErrorResponseJSON403 = ErrorResponse
+
+type PatchReminderErrorResponseJSON404 = ErrorResponse
+
+type PatchReminderErrorResponseJSON415 = ErrorResponse
+
+type PatchReminderErrorResponseJSON500 = ErrorResponse
+
+type PatchReminderErrorResponseJSON503 = ErrorResponse
+
+type PatchReminderErrorResponseJSONDefault = ErrorResponse
+
+type CompleteReminderResponse = PersonReminder
+
+type CompleteReminderErrorResponse = ErrorResponse
+
+type CompleteReminderErrorResponseJSON = ErrorResponse
+
+type CompleteReminderErrorResponseJSON403 = ErrorResponse
+
+type CompleteReminderErrorResponseJSON404 = ErrorResponse
+
+type CompleteReminderErrorResponseJSON500 = ErrorResponse
+
+type CompleteReminderErrorResponseJSON503 = ErrorResponse
+
+type CompleteReminderErrorResponseJSONDefault = ErrorResponse
+
+type ReopenReminderResponse = PersonReminder
+
+type ReopenReminderErrorResponse = ErrorResponse
+
+type ReopenReminderErrorResponseJSON = ErrorResponse
+
+type ReopenReminderErrorResponseJSON403 = ErrorResponse
+
+type ReopenReminderErrorResponseJSON404 = ErrorResponse
+
+type ReopenReminderErrorResponseJSON500 = ErrorResponse
+
+type ReopenReminderErrorResponseJSON503 = ErrorResponse
+
+type ReopenReminderErrorResponseJSONDefault = ErrorResponse
+
+type SnoozeReminderResponse = PersonReminder
+
+type SnoozeReminderErrorResponse = ErrorResponse
+
+type SnoozeReminderErrorResponseJSON = ErrorResponse
+
+type SnoozeReminderErrorResponseJSON403 = ErrorResponse
+
+type SnoozeReminderErrorResponseJSON404 = ErrorResponse
+
+type SnoozeReminderErrorResponseJSON415 = ErrorResponse
+
+type SnoozeReminderErrorResponseJSON500 = ErrorResponse
+
+type SnoozeReminderErrorResponseJSON503 = ErrorResponse
+
+type SnoozeReminderErrorResponseJSONDefault = ErrorResponse
 
 type ListSavedViewsResponse = SavedViewsResponse
 
@@ -7802,6 +7906,23 @@ type ListPersonRelationshipsResp struct {
 	JSONDefault  *ListPersonRelationshipsErrorResponseJSONDefault
 }
 
+type CreatePersonReminderResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *CreatePersonReminderResponse
+	JSON201      *CreatePersonReminderResponseJSON
+	JSON400      *CreatePersonReminderErrorResponse
+	JSON401      *CreatePersonReminderErrorResponseJSON
+	JSON403      *CreatePersonReminderErrorResponseJSON403
+	JSON404      *CreatePersonReminderErrorResponseJSON404
+	JSON415      *CreatePersonReminderErrorResponseJSON415
+	JSON422      *CreatePersonReminderErrorResponseJSON422
+	JSON500      *CreatePersonReminderErrorResponseJSON500
+	JSON503      *CreatePersonReminderErrorResponseJSON503
+	JSONDefault  *CreatePersonReminderErrorResponseJSONDefault
+}
+
 type SplitPersonMergeResp200Headers struct {
 	ETag           string `header:"ETag"`
 	XNewPersonETag string `header:"X-New-Person-ETag"`
@@ -8129,6 +8250,77 @@ type GetRelationshipTimelineResp struct {
 	JSON409      *GetRelationshipTimelineErrorResponseJSON
 	JSON503      *GetRelationshipTimelineErrorResponseJSON503
 	JSONDefault  *GetRelationshipTimelineErrorResponseJSONDefault
+}
+
+type ListRemindersResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ListRemindersResponse
+	JSON400      *ListRemindersErrorResponse
+	JSON401      *ListRemindersErrorResponseJSON
+	JSON403      *ListRemindersErrorResponseJSON403
+	JSON500      *ListRemindersErrorResponseJSON500
+	JSON503      *ListRemindersErrorResponseJSON503
+	JSONDefault  *ListRemindersErrorResponseJSONDefault
+}
+
+type PatchReminderResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *PatchReminderResponse
+	JSON400      *PatchReminderErrorResponse
+	JSON401      *PatchReminderErrorResponseJSON
+	JSON403      *PatchReminderErrorResponseJSON403
+	JSON404      *PatchReminderErrorResponseJSON404
+	JSON415      *PatchReminderErrorResponseJSON415
+	JSON500      *PatchReminderErrorResponseJSON500
+	JSON503      *PatchReminderErrorResponseJSON503
+	JSONDefault  *PatchReminderErrorResponseJSONDefault
+}
+
+type CompleteReminderResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *CompleteReminderResponse
+	JSON400      *CompleteReminderErrorResponse
+	JSON401      *CompleteReminderErrorResponseJSON
+	JSON403      *CompleteReminderErrorResponseJSON403
+	JSON404      *CompleteReminderErrorResponseJSON404
+	JSON500      *CompleteReminderErrorResponseJSON500
+	JSON503      *CompleteReminderErrorResponseJSON503
+	JSONDefault  *CompleteReminderErrorResponseJSONDefault
+}
+
+type ReopenReminderResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ReopenReminderResponse
+	JSON400      *ReopenReminderErrorResponse
+	JSON401      *ReopenReminderErrorResponseJSON
+	JSON403      *ReopenReminderErrorResponseJSON403
+	JSON404      *ReopenReminderErrorResponseJSON404
+	JSON500      *ReopenReminderErrorResponseJSON500
+	JSON503      *ReopenReminderErrorResponseJSON503
+	JSONDefault  *ReopenReminderErrorResponseJSONDefault
+}
+
+type SnoozeReminderResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *SnoozeReminderResponse
+	JSON400      *SnoozeReminderErrorResponse
+	JSON401      *SnoozeReminderErrorResponseJSON
+	JSON403      *SnoozeReminderErrorResponseJSON403
+	JSON404      *SnoozeReminderErrorResponseJSON404
+	JSON415      *SnoozeReminderErrorResponseJSON415
+	JSON500      *SnoozeReminderErrorResponseJSON500
+	JSON503      *SnoozeReminderErrorResponseJSON503
+	JSONDefault  *SnoozeReminderErrorResponseJSONDefault
 }
 
 type ListSavedViewsResp struct {

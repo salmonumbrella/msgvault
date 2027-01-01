@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -5576,6 +5576,48 @@ still block sending. msgvault has no email sender.
 still require the provider grant. Clearing a rule restores inheritance.
 
 ---
+
+## person reminder
+
+Save a follow-up, list reminders by effective date, or mark one complete.
+
+```text
+msgvault person reminder add <person-id> --text "Send the deck next Tuesday" [--json]
+msgvault person reminder list [--person <id>] [--due-within-days <days>] [--all] [--json]
+msgvault person reminder done <reminder-id> [--json]
+```
+
+`add` uses the first date in the text that isn't in the past. It prints the
+reminder ID, title, and date. It reads these English phrases:
+
+- `today`, `tomorrow`, or `the day after tomorrow`.
+- A weekday, such as `Tuesday` or `this Tuesday`. You can shorten it to `mon`,
+  `tue`, `tues`, `thu`, `thur`, `thurs`, or `fri`. Use `sat`, `sun`, and `wed`
+  only after `this`, after `next`, before `next week`, or before a written date.
+- `next Tuesday` or `Tuesday next week`. Both mean the same day.
+- `next week`, which means its Monday, or `next month`, which means the first.
+- A number of days, weeks, or months, such as `in 2 weeks`.
+- `Dec 5` or `5 December`. Add a year if you want one, as in `Dec 5, 2028`.
+  You can also use `Sept` for September and endings like `1st`, `2nd`, `3rd`, or `5th`.
+- An exact date, such as `2027-01-15`.
+
+A weekday before a written date doesn't change it. For example, “Friday,
+December 11” saves December 11 even if it falls on a Saturday.
+
+`add` skips dates followed by an apostrophe.
+When a date is part of wording msgvault can't read, such as "a week from Friday"
+or "every Friday", nothing is saved and the command asks for a clear date.
+Check the printed date.
+A date alone gives the title “Follow up”.
+
+`list` shows open reminders for everyone by default, with each person's ID
+next to their name. Use `--person` to limit the list to one person and `--all`
+to include completed reminders.
+`--due-within-days` accepts 0 through 3660 and includes overdue reminders.
+Zero sets the cutoff to today in the daemon's `[activity]` timezone (UTC by
+default). A snooze moves the effective date to the snooze date.
+
+See [Follow up with someone](usage/people.md#follow-up-with-someone).
 
 ## person agenda
 
