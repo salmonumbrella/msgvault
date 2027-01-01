@@ -10,6 +10,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/text/currency"
+
+	"go.kenn.io/msgvault/internal/grounding"
 )
 
 type fieldSpec struct{ name, paths, kind string }
@@ -160,8 +162,6 @@ func lookupPath(item graphRecord, path string) (any, bool) {
 }
 
 var decimal = regexp.MustCompile(`^-?(0|[1-9][0-9]{0,17})(\.[0-9]{1,4})?$`)
-var numberToken = regexp.MustCompile(`-?[0-9]+(?:[,.][0-9]+)*(?:[eE][+-]?[0-9]+)?(?:[kKmMbB])?`)
-var groupedDecimal = regexp.MustCompile(`^-?[0-9]{1,3}(,[0-9]{3})+(\.[0-9]+)?$`)
 
 func typedValue(raw any, kind string) (any, string, bool) {
 	trust := "untrusted_text"
@@ -222,11 +222,8 @@ type guardSource struct {
 
 func newGuardSource(source string) guardSource {
 	guard := guardSource{lower: strings.ToLower(html.UnescapeString(source)), numbers: map[string]bool{}}
-	for _, token := range numberToken.FindAllString(source, -1) {
-		if groupedDecimal.MatchString(token) {
-			token = strings.ReplaceAll(token, ",", "")
-		}
-		guard.numbers[token] = true
+	for _, token := range grounding.NumberTokens(source) {
+		guard.numbers[grounding.Ungroup(token)] = true
 	}
 	return guard
 }

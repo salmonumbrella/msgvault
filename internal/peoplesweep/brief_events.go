@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"go.kenn.io/msgvault/internal/grounding"
 )
 
 // BriefEventState describes conversation context, never an obligation or a
@@ -133,23 +135,11 @@ func normalizeBriefEvent(
 	return highlight, true
 }
 
-var briefQuoteReplacer = strings.NewReplacer(
-	"\u2018", "'",
-	"\u2019", "'",
-	"\u201c", `"`,
-	"\u201d", `"`,
-)
-
-func normalizeBriefQuote(text string) string {
-	return strings.Join(strings.Fields(briefQuoteReplacer.Replace(text)), " ")
-}
-
 func briefEventQuoteSupported(item EvidenceItem, quote string, personID int64) bool {
-	normalized := normalizeBriefQuote(quote)
-	return normalized != "" && strings.Contains(normalizeBriefQuote(item.Excerpt), normalized) &&
-		item.PersonID == personID && item.SubjectPersonID != nil &&
+	return item.PersonID == personID && item.SubjectPersonID != nil &&
 		*item.SubjectPersonID == personID && !item.Tombstone &&
-		item.SourceClass == SourceConversationText
+		item.SourceClass == SourceConversationText &&
+		grounding.Grounded(item.Excerpt, quote, grounding.Text).Status != grounding.Missing
 }
 
 // mergeBriefEvents carries supported memory even when the model omits it.
@@ -285,7 +275,7 @@ func mergeRetainedBriefEvent(
 	existing, candidate BriefHighlight, evidence map[string]EvidenceItem, personID int64, asOf time.Time,
 ) (BriefHighlight, bool) {
 	old := existing.LifeEvent
-	if normalizeBriefQuote(old.Quote) != normalizeBriefQuote(candidate.LifeEvent.Quote) {
+	if grounding.NormalizeText(old.Quote) != grounding.NormalizeText(candidate.LifeEvent.Quote) {
 		return BriefHighlight{}, false
 	}
 	if old.State == BriefEventResolved {

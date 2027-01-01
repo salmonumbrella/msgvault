@@ -95,7 +95,7 @@ func TestBriefEventRequiresExactQuotesAndLaterResolution(t *testing.T) {
 }
 
 func TestBriefEventQuoteMatchingNormalizesCurlyQuotesAndWhitespace(t *testing.T) {
-	anchor := briefWindowItem(10, SourceConversationText, 10, "I\u2019m moving to \u201cAustin\u201d\n  on August 15.")
+	anchor := briefWindowItem(10, SourceConversationText, 10, "I’m moving to “Austin”\n  on August 15. I’m moving to “Austin”\t on August 15.")
 	later := briefWindowItem(11, SourceConversationText, 12, "We\u2019ve\t\tcancelled the \u201cmove\u201d.")
 	anchorID, laterID := packetEvidenceID(anchor), packetEvidenceID(later)
 	day := "2026-08-15"
@@ -115,7 +115,7 @@ func TestBriefEventQuoteMatchingNormalizesCurlyQuotesAndWhitespace(t *testing.T)
 	asOf := time.Date(2026, 8, 20, 0, 0, 0, 0, time.UTC)
 
 	got, ok := normalizeBriefEvent(highlight, evidence, briefTestPersonID, asOf)
-	require.True(t, ok, "straight quotes and collapsed whitespace should match curly quotes and newlines")
+	require.True(t, ok, "repeated normalized quotes still support an event")
 	assert.Equal(t, BriefEventResolved, got.LifeEvent.State)
 
 	// Retained updates keep matching when the provider echoes curly vs straight quotes.
