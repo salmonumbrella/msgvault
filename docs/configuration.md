@@ -212,7 +212,7 @@ link_previews = false
 
 You can also change this in **Settings > People**. It takes effect without a
 restart. Turning it off stops fetching and hides titles already fetched; turning
-it on shows them again.
+it on shows them again, except in notes whose text changed while it was off.
 
 ## People sweep inference
 

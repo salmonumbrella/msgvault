@@ -572,10 +572,10 @@ note's text, msgvault fetches page titles for its first five `http://` or
 `https://` links. This can delay the save by up to 4 seconds. If other archive
 work then keeps msgvault busy for 10 more seconds, the new titles are dropped.
 The note shows each title with its site underneath. A page behind a sign-in may
-show the sign-in screen's title. If a link gets no new title, the note still
-saves and shows the link's last title, or its address if it has none, until you
-next edit the text. Links added while this is off show addresses until you turn
-it on and edit the note's text.
+show the sign-in screen's title. If a link gets no title, the note still saves
+and shows the link's address until you next edit the text. Notes written or
+reworded while this is off show addresses until you turn it on and edit their
+text.
 
 To add a reminder, fill in **Follow-up** with a date, such as "Send the deck
 next Tuesday". You can save it with a note or on its own. A note and its
