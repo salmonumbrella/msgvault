@@ -4674,14 +4674,15 @@ counting today, from 1 to 366 (default 30).
 }
 ```
 
-`rows` has one entry per day, feature, provider, and model. `recent` lists up to
-50 calls, newest first. Neither identifies a person.
+`rows` has one entry per day, feature, provider, and model. A model call's `day`
+is the UTC day its run started. A lookup counts once, even if sent again.
+`recent` lists up to 50 calls, newest first. Neither identifies a person.
 
 | Field | Meaning |
 |---|---|
 | `feature` | `profile_details`, `briefs`, `promises`, or `web_lookups`. Rows can also be `not_recorded`, for [usage without a known feature](usage/people-automation.md#check-model-usage-and-cost). |
-| `status` | `succeeded` or `failed`. A lookup can also be `waiting` (not finished) or `stopped` (ended without a provider failure, such as by policy). |
-| `cost_micro_usd` | Estimated cost in millionths of a US dollar, or `null` when no cost was recorded. |
+| `status` | `succeeded` or `failed`. A model call that got an answer is `succeeded` even if msgvault couldn't use it; a lookup with an unusable answer is `failed`. A lookup resent after a failure keeps only its final result. A lookup can also be `waiting` (not finished) or `stopped` (ended without a provider failure, such as by policy). |
+| `cost_micro_usd` | Estimated cost in millionths of a US dollar, or `null` when no cost was recorded. `0` is a lookup the service reported as free. |
 | `failure_class` | Why a call failed. Left out for other calls. |
 
 A `null` value was not recorded; it does not mean zero. Lookups have no model,

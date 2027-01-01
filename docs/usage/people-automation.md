@@ -376,7 +376,8 @@ The features are profile details, [briefs](people-briefs.md),
 Tokens and cost are estimates, usually on the high side. For each model call,
 msgvault counts the higher of its own estimate and the tokens the provider
 reports. A call that was sent but got no answer counts as failed, at the full
-estimate. Your provider's bill is the real cost.
+estimate. One that got an answer counts as completed, even if msgvault couldn't
+use the answer. Your provider's bill is the real cost.
 
 To see a cost for model calls, set your provider's prices in `config.toml`,
 then restart the daemon:
@@ -388,13 +389,15 @@ output_cost_microusd_per_million_tokens = 4000000 # $4 per million tokens
 ```
 
 Both default to `0`, which shows as **No cost recorded**. New prices apply only
-to later calls. Lookups use the cost the lookup service reports and have no
-token count.
+to later calls. Lookups use the cost the lookup service reports, with `$0.00`
+for a free one, and have no token count.
 
 Some calls are missing or listed differently:
 
-- Model calls in progress appear once they finish. Lookups count as soon as they
-  start.
+- Model calls in progress appear once they finish, under the UTC day their run
+  started. **Recent calls** shows your local time.
+- Lookups count as soon as they start, and only once even if sent again. A later
+  success leaves no failure. A lookup with an unusable answer counts as failed.
 - Profile detail and brief calls for people since deleted or merged, and promise
   calls made before msgvault recorded each one, stay in the totals as
   **Not recorded by feature**.
