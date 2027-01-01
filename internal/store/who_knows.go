@@ -613,20 +613,13 @@ func (s *Store) AskMeAboutValuesContext(
 	ctx context.Context, owner []int64, match func(PersonAskMeAbout) bool,
 ) ([]PersonAskMeAbout, bool, error) {
 	args := []any{AttributeUniversalIDAskMeAbout}
-	var declared []string
-	for _, p := range AllProvenances {
-		if p.IsDeclared() {
-			declared = append(declared, "?")
-			args = append(args, string(p))
-		}
-	}
 	limit := declaredValueLimit
 	query := `SELECT v.person_id, COALESCE(per.display_name, ''), v.value_text
 		FROM person_attribute_values v
 		JOIN attribute_definitions d ON d.id = v.definition_id
 		JOIN persons per ON per.id = v.person_id
 		WHERE d.universal_id = ? AND v.active_until IS NULL AND v.superseded_at IS NULL
-			AND v.source IN (` + strings.Join(declared, ", ") + `)
+			AND v.source IN (` + declaredProvenancesSQL() + `)
 			AND NOT EXISTS (
 				SELECT 1 FROM person_participants bound
 				JOIN participants bp ON bp.id = bound.participant_id

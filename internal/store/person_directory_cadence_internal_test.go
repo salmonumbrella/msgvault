@@ -16,16 +16,16 @@ func TestDirectoryCadenceBoundary(t *testing.T) {
 	last := time.Date(2026, 10, 1, 12, 0, 0, 0, time.FixedZone("source", 3600))
 	due := last.UTC().AddDate(0, 0, 21)
 	values := []contactFrequencyValue{{Days: 21, Valid: true}}
-	exact := directoryCadence(ContactState{LastContactAt: &last}, values, due)
+	exact := directoryCadence(ContactState{LastContactAt: &last}, values, false, due)
 	require.NotNil(exact.DueAt)
 	assert.Equal(due, *exact.DueAt)
 	assert.Equal(CadenceOK, exact.Status)
 	assert.Nil(exact.DaysOverdue)
-	after := directoryCadence(ContactState{LastContactAt: &last}, values, due.Add(time.Nanosecond))
+	after := directoryCadence(ContactState{LastContactAt: &last}, values, false, due.Add(time.Nanosecond))
 	assert.Equal(CadenceOverdue, after.Status)
 	require.NotNil(after.DaysOverdue)
 	assert.Zero(*after.DaysOverdue)
-	stale := directoryCadence(ContactState{LastContactAt: &last, Stale: true}, values, due.Add(48*time.Hour))
+	stale := directoryCadence(ContactState{LastContactAt: &last, Stale: true}, values, false, due.Add(48*time.Hour))
 	assert.Nil(stale.DueAt)
 	assert.Equal(CadenceUnknown, stale.Status)
 }
@@ -40,7 +40,7 @@ func FuzzDirectoryCadenceAssignment(f *testing.F) {
 		if duplicate {
 			values = append(values, values[0])
 		}
-		cadence := directoryCadence(ContactState{Stale: true}, values, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+		cadence := directoryCadence(ContactState{Stale: true}, values, false, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 		if days > 0 && !duplicate {
 			require.NotNil(t, cadence.FrequencyDays)
 			assert.Equal(t, days, *cadence.FrequencyDays)

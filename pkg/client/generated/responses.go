@@ -3693,6 +3693,12 @@ type PatchPersonRelationshipErrorResponseJSON503 = ErrorResponse
 
 type PatchPersonRelationshipErrorResponseJSONDefault = ErrorResponse
 
+type GetPulseResponse = PulseResponse
+
+type GetPulseErrorResponse = ErrorResponse
+
+type GetPulseErrorResponseJSON = ErrorResponse
+
 type RunQueryResponse = QueryResult
 
 type RunQueryResponseJSON = CacheBuildAccepted
@@ -7989,6 +7995,15 @@ type PatchPersonRelationshipResp struct {
 	JSON428      *PatchPersonRelationshipErrorResponseJSON428
 	JSON503      *PatchPersonRelationshipErrorResponseJSON503
 	JSONDefault  *PatchPersonRelationshipErrorResponseJSONDefault
+}
+
+type GetPulseResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *GetPulseResponse
+	JSON503      *GetPulseErrorResponse
+	JSONDefault  *GetPulseErrorResponseJSON
 }
 
 type RunQueryResp struct {

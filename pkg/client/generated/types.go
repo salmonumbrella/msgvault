@@ -4212,6 +4212,7 @@ func (d DirectoryCadence) Validate() error {
 
 type DirectoryCadenceCoverage struct {
 	NoList    int64 `json:"no_list"`
+	Overdue   int64 `json:"overdue"`
 	Scheduled int64 `json:"scheduled"`
 	Total     int64 `json:"total"`
 	Unknown   int64 `json:"unknown"`
@@ -16399,6 +16400,48 @@ type ProviderUsage struct {
 	UsageAvailable bool    `json:"usage_available"`
 }
 
+type PulseResponse struct {
+	Dates            []UpcomingPersonDate     `json:"dates" validate:"required"`
+	People           []DirectoryPersonSummary `json:"people" validate:"required"`
+	PeopleNextCursor *string                  `json:"people_next_cursor,omitzero"`
+	Timezone         string                   `json:"timezone" validate:"required"`
+	Today            string                   `json:"today" validate:"required"`
+}
+
+func (p PulseResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.Dates, "required"); err != nil {
+		errors = errors.Append("Dates", err)
+	}
+	for i, item := range p.Dates {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Dates[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(p.People, "required"); err != nil {
+		errors = errors.Append("People", err)
+	}
+	for i, item := range p.People {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("People[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(p.Timezone, "required"); err != nil {
+		errors = errors.Append("Timezone", err)
+	}
+	if err := typesValidator.Var(p.Today, "required"); err != nil {
+		errors = errors.Append("Today", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type PutPersonBriefEnrollmentRequest struct {
 	Enrolled bool  `json:"enrolled"`
 	Track    *bool `json:"track,omitempty"`
@@ -19986,6 +20029,20 @@ func (u UnresolvedSummary) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type UpcomingPersonDate struct {
+	DateKind    string  `json:"date_kind" validate:"required"`
+	DaysUntil   int64   `json:"days_until"`
+	DisplayName *string `json:"display_name,omitzero"`
+	Label       *string `json:"label,omitzero"`
+	On          string  `json:"on" validate:"required"`
+	PersonID    int64   `json:"person_id"`
+	Years       *int64  `json:"years,omitempty"`
+}
+
+func (u UpcomingPersonDate) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(u))
 }
 
 type UpdateRequest struct {

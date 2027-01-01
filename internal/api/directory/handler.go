@@ -28,6 +28,7 @@ type Handler struct {
 	SenderAuth           func(ctx context.Context, id, sourceID int64, messageType, from string) *senderauth.Verdict
 	ClockNow             func() time.Time
 	Config               *config.Config
+	ActivityNow          func() (time.Time, error)
 	Logger               *slog.Logger
 	RefreshIdentityCache func(context.Context) string
 	FillSenderCeiling    func(context.Context, *store.Person)

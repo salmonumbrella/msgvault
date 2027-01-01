@@ -479,14 +479,16 @@ msgvault person directory --cadence no_list
 | `overdue` | Due date has passed |
 | `due` | Due on or before the end of the UTC date `--due-within-days` days from today (0 to 3660) |
 | `no_list` | No contact list |
-| `unknown` | Has a list but no trustworthy due date: no last contact yet, or contact state is still being recomputed |
+| `unknown` | Has a list but no trustworthy due date: no last contact or stale contact state |
 
 Both `most_overdue` and `next_due` put the earliest due date first, with people
 without a due date last. Cadence filters combine with the other Directory
 filters, and each page carries the presets and a coverage count of the matching
 people before the cadence filter. A stale contact projection never produces a
 due date, so a person whose contact state is still being recomputed reads as
-`unknown` until it settles.
+`unknown` until it settles. A date of death you enter on a person's profile
+keeps the interval but removes the due date
+and excludes the person from all cadence filters and counts.
 
 MCP clients read the same queue through `list_directory_people` and set lists
 with `set_person_contact_list`. Signal tiers never assign a list automatically.

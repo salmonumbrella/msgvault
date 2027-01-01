@@ -1,6 +1,8 @@
 package api
 
 import (
+	"time"
+
 	"go.kenn.io/msgvault/internal/api/directory"
 	"go.kenn.io/msgvault/internal/loops"
 )
@@ -12,6 +14,10 @@ func (s *Server) directoryHandler() *directory.Handler {
 		MeetingActions: meetings,
 		LoopEvidence: func(st loops.Store) loops.Store {
 			return &gatedLoopEvidence{Store: st, gate: s.operationGate}
+		},
+		ActivityNow: func() (time.Time, error) {
+			now, _, err := s.activityTime(s.clockNow())
+			return now, err
 		},
 		ClockNow:             s.clockNow,
 		Store:                s.store,

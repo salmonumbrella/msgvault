@@ -1169,6 +1169,38 @@ Resolve ambiguity or promote the participant explicitly before retrying.
 Omitting `if_exists` or using `"error"` retains the original
 `person_contact_exists` conflict without `details`.
 
+### Pulse {#get-apiv1pulse}
+
+On unreleased `main`, the owner can call `GET /api/v1/pulse` to see which
+birthdays, anniversaries and custom dates saved on people's profiles fall
+from today through 14 days ahead, inclusive.
+The daemon uses its clock and the `[activity]` time zone (default `UTC`).
+The response includes `today` (YYYY-MM-DD), `timezone` (IANA name) and `dates`.
+`people` lists the first Directory page of overdue people, most overdue first.
+When present, pass `people_next_cursor` as `cursor` to
+`GET /api/v1/people/directory?cadence=overdue&sort=most_overdue`.
+
+Each date gives the `person_id`, `date_kind`, next occurrence `on` (YYYY-MM-DD)
+and `days_until` (0 for today). It includes `display_name` and `label` when set.
+`years` counts years since the saved date and is absent if the year is unknown
+or later than the occurrence. February 29 falls on February 28 in common years.
+Only current Gregorian dates with a month and day qualify. Matching dates
+with different saved years appear once, without `years`.
+A date of death leaves only custom dates in Pulse when its `envelope.source`
+is `user`, `carddav_import` or `vcard_import`. Any other source marks a guess,
+which counts only once you save the date as your own. Approving a card for
+an address book doesn't do that.
+Results sort by days until, then name (unnamed people last),
+person ID and kind. An unavailable date query returns HTTP 503.
+
+On unreleased `main`, `GET /api/v1/people/directory` includes
+`cadence_coverage.overdue` when you filter or sort by cadence. It counts
+people past their contact interval after applying other filters and before
+applying the cadence filter. Stale contact state never contributes to the count.
+A confirmed date of death excludes the person from all cadence filters and
+counts, including `total`. The interval stays visible, but the Directory and
+contact state show no due date until you remove the confirmed date.
+
 ### Curated person network {#get-apiv1peopleidnetwork}
 
 **Endpoint:** `GET /api/v1/people/{id}/network`

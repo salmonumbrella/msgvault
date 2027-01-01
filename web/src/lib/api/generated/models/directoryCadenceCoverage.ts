@@ -4,6 +4,7 @@
 
 export interface DirectoryCadenceCoverage {
   no_list: number;
+  overdue: number;
   scheduled: number;
   total: number;
   unknown: number;

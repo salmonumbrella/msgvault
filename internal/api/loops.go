@@ -14,6 +14,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/msgvault/internal/api/apiwire"
 	"go.kenn.io/msgvault/internal/api/directory"
+	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/loops"
 	"go.kenn.io/msgvault/internal/loops/freshness"
 	"go.kenn.io/msgvault/internal/store"
@@ -207,19 +208,29 @@ func (s *Server) handleListLoops(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// activityTime uses the same config snapshot for the local day and commitment window.
+func (s *Server) activityTime(now time.Time) (time.Time, *config.Config, error) {
+	cfg, ok := s.currentConfig()
+	if !ok {
+		cfg = s.cfg
+	}
+	if cfg == nil {
+		return now.UTC(), nil, nil
+	}
+	location, err := time.LoadLocation(cfg.Activity.Timezone)
+	if err != nil {
+		return time.Time{}, nil, fmt.Errorf("load activity timezone: %w", err)
+	}
+	return now.In(location), cfg, nil
+}
+
 func (s *Server) listLoops(ctx context.Context, loopStore loops.Store, opts loops.Options, now time.Time) (loops.Result, error) {
-	if s.cfg != nil {
-		cfg := s.cfg
-		if current, ok := s.currentConfig(); ok {
-			cfg = current
-		}
+	now, cfg, err := s.activityTime(now)
+	if err != nil {
+		return loops.Result{}, err
+	}
+	if cfg != nil {
 		opts.CommitmentWindow = cfg.People.Sweep.Commitments.Window
-		// A deadline is a calendar date, so overdue depends on your time zone.
-		location, err := time.LoadLocation(cfg.Activity.Timezone)
-		if err != nil {
-			return loops.Result{}, fmt.Errorf("load activity timezone: %w", err)
-		}
-		now = now.In(location)
 	}
 	return loops.List(ctx, &gatedLoopEvidence{Store: loopStore, gate: s.operationGate}, opts, now)
 }

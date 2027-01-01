@@ -344,6 +344,9 @@ func (s *Server) hydrateRelationshipRows(ctx context.Context, rows []query.Relat
 			person := people[matchedParticipantID]
 			personID := person.ID
 			rows[index].PersonID = &personID
+			if strict && person.Cadence.Excluded {
+				continue
+			}
 			rows[index].Cadence = &query.RelationshipCadence{
 				FrequencyDays: person.Cadence.FrequencyDays,
 				List:          person.Cadence.List,

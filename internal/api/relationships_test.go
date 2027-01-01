@@ -337,7 +337,7 @@ func TestRelationshipsJoinsDirectoryCadenceAndFiltersBeforePaging(t *testing.T) 
 	assert.Empty(noListPage.Rows)
 	assert.Zero(noListPage.TotalCount)
 
-	_, _, err = identityStore.Store.CreatePersonFromParticipantContext(t.Context(), relNewsletterID)
+	newsletter, _, err := identityStore.Store.CreatePersonFromParticipantContext(t.Context(), relNewsletterID)
 	require.NoError(err)
 	noListAfterPromotion := postExploreJSON(t, srv, "/api/v1/relationships", `{"show_all":true,"cadence":"no_list","limit":1}`)
 	require.Equal(http.StatusOK, noListAfterPromotion.Code, noListAfterPromotion.Body.String())
@@ -346,6 +346,22 @@ func TestRelationshipsJoinsDirectoryCadenceAndFiltersBeforePaging(t *testing.T) 
 	require.Len(noListAfterPromotionPage.Rows, 1)
 	assert.Equal(relNewsletterID, noListAfterPromotionPage.Rows[0].CanonicalID)
 	assert.Equal(int64(1), noListAfterPromotionPage.TotalCount)
+
+	for _, id := range []int64{person.ID, newsletter.ID} {
+		_, err := identityStore.Store.AddPersonDateContext(t.Context(), id, store.PersonDateInput{
+			DateKind: store.PersonDateDeath, DateText: new("unknown"),
+			Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+		})
+		require.NoError(err)
+	}
+	for _, filter := range []string{"unknown", "no_list"} {
+		response := postExploreJSON(t, srv, "/api/v1/relationships", fmt.Sprintf(`{"show_all":true,"cadence":%q}`, filter))
+		require.Equal(http.StatusOK, response.Code, response.Body.String())
+		var page RelationshipsHTTPResponse
+		require.NoError(json.Unmarshal(response.Body.Bytes(), &page))
+		assert.Empty(page.Rows)
+		assert.Zero(page.TotalCount)
+	}
 
 	invalid := postExploreJSON(t, srv, "/api/v1/relationships", `{"cadence":"overdue","due_within_days":7}`)
 	assert.Equal(http.StatusBadRequest, invalid.Code)

@@ -14,6 +14,7 @@ import (
 
 // DirectoryCadence derives the current list without persisting another schedule.
 type DirectoryCadence struct {
+	Excluded      bool       `json:"-"`
 	FrequencyDays *int64     `json:"frequency_days,omitempty"`
 	List          string     `json:"list,omitempty"`
 	DueAt         *time.Time `json:"due_at,omitempty"`
@@ -28,6 +29,7 @@ type DirectoryCadenceCoverage struct {
 	NoList    int `json:"no_list"`
 	Unknown   int `json:"unknown"`
 	Scheduled int `json:"scheduled"`
+	Overdue   int `json:"overdue"`
 }
 
 // DirectoryReachOutContext is optional, independent context for integrations.
@@ -44,8 +46,8 @@ func directoryCadenceSort(order string) bool {
 	return order == DirectoryPeopleSortMostOverdue || order == DirectoryPeopleSortNextDue
 }
 
-func directoryCadence(state ContactState, values []contactFrequencyValue, now time.Time) DirectoryCadence {
-	result := DirectoryCadence{Status: CadenceUnknown, Stale: state.Stale}
+func directoryCadence(state ContactState, values []contactFrequencyValue, hasDeath bool, now time.Time) DirectoryCadence {
+	result := DirectoryCadence{Excluded: hasDeath, Status: CadenceUnknown, Stale: state.Stale}
 	if len(values) != 1 || !values[0].Valid || values[0].Days <= 0 {
 		return result
 	}
@@ -55,7 +57,7 @@ func directoryCadence(state ContactState, values []contactFrequencyValue, now ti
 	if state.Stale {
 		return result
 	}
-	deriveContactCadence(&state, values, now)
+	deriveContactCadence(&state, values, hasDeath, now)
 	result.DueAt, result.Status = state.CadenceDueAt, state.CadenceStatus
 	if state.CadenceStatus == CadenceOverdue {
 		elapsed := now.Unix() - state.CadenceDueAt.Unix()
@@ -85,33 +87,11 @@ func (s *Store) hydrateDirectoryCadenceTx(ctx context.Context, tx *loggedTx, can
 			ids[i] = c.summary.ID
 			byID[c.summary.ID] = i
 		}
-		frequencies := make(map[int64][]contactFrequencyValue, len(chunk))
-		rows, err := tx.QueryContext(ctx, `SELECT v.person_id, d.value_type,
-   v.value_text, CAST(v.value_integer AS TEXT), CAST(v.value_real AS TEXT),
-   CAST(v.value_boolean AS TEXT), v.value_date, CAST(v.value_timestamp AS TEXT),
-   CAST(v.value_json AS TEXT), v.value_record_type, CAST(v.value_record_id AS TEXT)
-   FROM person_attribute_values v JOIN attribute_definitions d ON d.id=v.definition_id
-   WHERE v.person_id IN (`+directoryPlaceholders(len(ids))+`) AND d.universal_id=?
-   AND d.object_type='person' AND v.active_until IS NULL AND v.superseded_at IS NULL`, append(append([]any{}, ids...), AttributeUniversalIDContactFrequency)...)
+		frequencies, hasDeath, err := contactCadenceInputsTx(ctx, tx, ids)
 		if err != nil {
-			return fmt.Errorf("read directory frequencies: %w", err)
+			return err
 		}
-		for rows.Next() {
-			var id int64
-			var kind string
-			var fields [9]sql.NullString
-			if err := rows.Scan(&id, &kind, &fields[0], &fields[1], &fields[2], &fields[3], &fields[4], &fields[5], &fields[6], &fields[7], &fields[8]); err != nil {
-				_ = rows.Close()
-				return fmt.Errorf("scan directory frequency: %w", err)
-			}
-			frequencies[id] = append(frequencies[id], decodeContactFrequency(kind, fields))
-		}
-		err = rows.Err()
-		_ = rows.Close()
-		if err != nil {
-			return fmt.Errorf("iterate directory frequencies: %w", err)
-		}
-		rows, err = tx.QueryContext(ctx, `SELECT p.id, cs.person_id, cs.last_contact_at, cs.last_contact_channel,
+		rows, err := tx.QueryContext(ctx, `SELECT p.id, cs.person_id, cs.last_contact_at, cs.last_contact_channel,
    cs.identity_revision, cs.account_identity_revision, cs.dirty_at,
    CASE WHEN EXISTS (SELECT 1 FROM activity_event_persons aep WHERE aep.person_id=p.id AND aep.evidence='direct') THEN 1 ELSE 0 END
    FROM persons p LEFT JOIN person_contact_state cs ON cs.person_id=p.id
@@ -136,7 +116,7 @@ func (s *Store) hydrateDirectoryCadenceTx(ctx context.Context, tx *loggedTx, can
 				stale = stale || direct != 0
 			}
 			person := &chunk[byID[id]].summary
-			person.Cadence = directoryCadence(ContactState{LastContactAt: utcNullTimePointer(last), Stale: stale}, frequencies[id], now)
+			person.Cadence = directoryCadence(ContactState{LastContactAt: utcNullTimePointer(last), Stale: stale}, frequencies[id], hasDeath[id], now)
 			person.LastContactChannel = channel.String
 		}
 		err = rows.Err()
@@ -169,17 +149,27 @@ func (s *Store) directoryCadencePageTx(ctx context.Context, tx *loggedTx, query 
 	if err = s.hydrateDirectoryCadenceTx(ctx, tx, candidates, now); err != nil {
 		return nil, err
 	}
-	coverage := &DirectoryCadenceCoverage{Total: len(candidates)}
+	coverage := &DirectoryCadenceCoverage{}
 	eligible := make([]directoryPersonCandidate, 0, len(candidates))
 	for _, candidate := range candidates {
 		cadence := candidate.summary.Cadence
-		switch {
-		case cadence.FrequencyDays == nil:
-			coverage.NoList++
-		case cadence.DueAt == nil:
-			coverage.Unknown++
-		default:
-			coverage.Scheduled++
+		if cadence.Excluded {
+			if query.cadence != "" {
+				continue
+			}
+		} else {
+			coverage.Total++
+			switch {
+			case cadence.FrequencyDays == nil:
+				coverage.NoList++
+			case cadence.DueAt == nil:
+				coverage.Unknown++
+			default:
+				coverage.Scheduled++
+			}
+			if cadence.Status == CadenceOverdue {
+				coverage.Overdue++
+			}
 		}
 		matches := query.cadence == ""
 		switch query.cadence {

@@ -65,12 +65,17 @@ type PeopleResponse struct {
 // durable person roots.
 type DirectoryPeopleResponse struct {
 	CadencePresets  []contactcadence.Preset         `json:"cadence_presets,omitempty" nullable:"false"`
-	CadenceCoverage *store.DirectoryCadenceCoverage `json:"cadence_coverage,omitempty" doc:"People matching the other filters, counted by cadence before the cadence filter. Present only when the request uses a cadence filter or sort."`
+	CadenceCoverage *store.DirectoryCadenceCoverage `json:"cadence_coverage,omitempty" doc:"People matching the other filters, excluding those with a confirmed date of death, counted by cadence before the cadence filter. Present only when the request uses a cadence filter or sort."`
 	People          []store.DirectoryPersonSummary  `json:"people"`
 	NextCursor      string                          `json:"next_cursor,omitempty"`
 }
 
 func (resolve Routes) RegisterPersonProfileRoutes(api huma.API) {
+	pulse := apiwire.NewOperation("getPulse", http.MethodGet, "/pulse", "Get today's Pulse")
+	pulse.Responses = apiwire.JSONResponsesFor[PulseResponse](api)
+	apiwire.AddErrorResponses(api, pulse.Responses, http.StatusServiceUnavailable)
+	apiwire.RegisterRawRoute(api, pulse, resolve.bind((*Handler).handlePulse))
+
 	list := apiwire.NewOperation("listPeople", http.MethodGet, "/people", "List durable person profiles")
 	list.Description = "Durable people are curated profiles; /api/v1/participants exposes observed analytical groupings. " +
 		"The listing is deliberately unpaginated: persons exist only through explicit promotion, so the set stays small."
