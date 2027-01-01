@@ -12,7 +12,7 @@ export function keptEnvelope(current: { envelope: ValueEnvelope }): ValueEnvelop
 }
 
 function isLabel(token: string): boolean {
-  return !['internet', 'voice', 'pref'].includes(token.toLowerCase());
+  return !['internet', 'voice', 'pref', 'fax', 'pager', 'video', 'text', 'textphone'].includes(token.toLowerCase());
 }
 
 export function typeLabel(envelope: ValueEnvelope): string | null {

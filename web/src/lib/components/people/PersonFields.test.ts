@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { expect, it, vi } from 'vitest';
 import { createAPIClient } from '../../api/client';
+import { point } from '../../people/person-header-fixtures.test-support';
 import { postalAddress } from '../../directory/entity-fixtures.test-support';
 import { DirectoryProfileController } from '../../directory/profile-controller.svelte';
 import type { AttributeDefinition } from '../../api/generated/models';
@@ -335,13 +336,9 @@ it('conceals and discards a sensitive new-value draft when Hide is clicked durin
   }
 });
 
-function point(id: number, address_kind: string, original_value: string, overrides: object = {}) {
-  return { person_id: 7, identity_key: original_value, address_kind, original_value, normalized_value: original_value, normalization: 'exact', normalization_version: 1, envelope: { ...envelope, id, ...overrides } };
-}
-
 it('heads each group once, in the card order', () => {
   const initial = profile();
-  initial.contact_points = [point(1, 'url', 'https://example.com'), point(2, 'phone', '+15550100'), point(3, 'email', 'a@example.com'), point(4, 'email', 'b@example.com')];
+  initial.contact_points = [point('url', 'https://example.com'), point('phone', '+15550100', undefined, 2), point('email', 'a@example.com', undefined, 3), point('email', 'b@example.com', undefined, 4)];
   initial.addresses = [postalAddress()];
   initial.dates = [{ person_id: 7, date_kind: 'birthday', date: { month: 5, day: 14 }, original_value: '--05-14', envelope: { ...envelope, id: 5 } }];
   const { view, controller } = harness(initial);
@@ -352,7 +349,7 @@ it('heads each group once, in the card order', () => {
 
 it('sets a label from the chip', async () => {
   const initial = profile();
-  initial.contact_points = [point(1, 'phone', '+15550100', { type_tokens: ['CELL'] })];
+  initial.contact_points = [{ ...point('phone', '+15550100'), envelope: { ...envelope, id: 1, type_tokens: ['CELL'] } }];
   const { view, controller, writes } = harness(initial);
   try {
     const chip = screen.getByRole('button', { name: 'Label for Phone: +15550100: mobile' });
@@ -365,7 +362,7 @@ it('sets a label from the chip', async () => {
 
 it('makes a later value primary, and offers that on no first value', async () => {
   const initial = profile();
-  initial.contact_points = [point(1, 'email', 'first@example.com', { pref: 1 }), point(2, 'email', 'second@example.com')];
+  initial.contact_points = [{ ...point('email', 'first@example.com'), envelope: { ...envelope, id: 1, pref: 1 } }, point('email', 'second@example.com', undefined, 2)];
   const { view, controller, writes } = harness(initial);
   try {
     await fireEvent.click(screen.getByRole('button', { name: 'Actions for Email: first@example.com' }));
@@ -408,7 +405,7 @@ it('counts down to a date within 30 days, except a date of death', () => {
 
 it('shows the notice when a chip write meets a newer profile', async () => {
   const initial = profile();
-  initial.contact_points = [point(1, 'email', 'first@example.com')];
+  initial.contact_points = [point('email', 'first@example.com')];
   const { view, controller } = harness(initial, { fail: true });
   try {
     await fireEvent.click(screen.getByRole('button', { name: 'Label for Email: first@example.com' }));
@@ -420,7 +417,7 @@ it('shows the notice when a chip write meets a newer profile', async () => {
 
 it('opens each form where it was asked for', async () => {
   const initial = profile();
-  initial.contact_points = [point(1, 'email', 'a@example.com'), point(2, 'email', 'b@example.com'), point(3, 'url', 'https://example.com')];
+  initial.contact_points = [point('email', 'a@example.com'), point('email', 'b@example.com', undefined, 2), point('url', 'https://example.com', undefined, 3)];
   const { view, controller } = harness(initial);
   const form = () => screen.getByRole('form', { name: 'Edit contact points' });
   const group = (name: string) => screen.getByRole('heading', { name }).closest('.group') as HTMLElement;
@@ -441,7 +438,7 @@ it('opens each form where it was asked for', async () => {
 
 it('leaves out of More fields each kind that has its own Add', async () => {
   const initial = profile();
-  initial.contact_points = [point(1, 'url', 'https://example.com')];
+  initial.contact_points = [point('url', 'https://example.com')];
   initial.dates = [{ person_id: 7, date_kind: 'anniversary', date: { month: 5, day: 14 }, original_value: '--05-14', envelope }];
   initial.categories = [{ person_id: 7, original_value: 'Friend', normalized_value: 'friend', envelope }];
   initial.names = [{ person_id: 7, name_kind: 'nickname', original_value: 'Ex', formatted: 'Ex', is_derived: false, envelope }];

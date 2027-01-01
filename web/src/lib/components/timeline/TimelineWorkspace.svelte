@@ -83,9 +83,9 @@
   });
   // Meetings a calendar series could not produce are absent, not known to be none.
   const meetingsMissing = $derived((result?.calendar_warnings?.length ?? 0) > 0);
-  const emptyTitle = $derived(embedded && personName
-    ? `Nothing with ${personName} yet`
-    : meetingsMissing || result?.activity_uninitialized ? 'No activity to show' : 'No activity');
+  const emptyTitle = $derived(meetingsMissing || result?.activity_uninitialized
+    ? 'No activity to show'
+    : embedded && personName ? `Nothing with ${personName} yet` : 'No activity');
   const notices = $derived.by(() => {
     if (!result) return [];
     const lines: string[] = [];
@@ -149,6 +149,7 @@
   onMount(() => { void controller.applyURLState(controller.urlState()); });
   const awaitingIndex = () => controller.error === REBUILD_MESSAGE || controller.result?.activity_pending || controller.result?.activity_uninitialized;
   $effect(() => {
+    if (embedded && !awaitingIndex()) return;
     const timer = setInterval(() => { if (!document.hidden && !controller.loading && !controller.candidates.length && (controller.result || controller.error || awaitingIndex())) void controller.reload(); }, awaitingIndex() ? 10_000 : 60_000);
     return () => clearInterval(timer);
   });

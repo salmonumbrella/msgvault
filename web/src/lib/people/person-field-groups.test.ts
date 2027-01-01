@@ -28,6 +28,12 @@ describe('typeLabel', () => {
 });
 
 describe('labelPatch', () => {
+  it.each(['FAX', 'PAGER', 'VIDEO', 'TEXT', 'TEXTPHONE'])('keeps %s before the label', (capability) => {
+    const record = { ...phone, envelope: envelope(1, { type_tokens: [capability, 'WORK'] }) };
+    expect(typeLabel(record.envelope)).toBe('work');
+    expect(labelPatch('contact_points', record, 'home').contact_points?.add?.[0]?.envelope.type_tokens).toEqual([capability, 'home']);
+  });
+
   it('replaces the custom label and only the label token on a phone', () => {
     expect(labelPatch('contact_points', phone, 'mobile')).toEqual({
       contact_points: {

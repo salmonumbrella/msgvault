@@ -84,6 +84,23 @@ describe('embedded person timeline', () => {
     expect(await screen.findByText('Nothing with Avery Example yet')).toBeTruthy();
   });
 
+  it('shows a neutral empty title when meetings may be missing', async () => {
+    history({ calendar_warnings: [{ ref: 'evt:90', reason: 'recurrence rule is not supported' }] });
+    expect(await screen.findByText('No activity to show')).toBeTruthy();
+  });
+
+  it('retries while indexing and stops once the embedded history is ready', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const result = { activity_uninitialized: true };
+    const { fetchFn } = history(result);
+    await screen.findByText('No activity to show');
+    result.activity_uninitialized = false;
+    await vi.advanceTimersByTimeAsync(10_000);
+    await screen.findByText('Nothing with Avery Example yet');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
   it('omits Around on every row and limits day actions to activity conversations and meetings', async () => {
     history({ history: [entries[1]!, entries[4]!], upcoming: [entries[0]!], open_loops: [entries[3]!] });
     await screen.findByText('Authored daily note');
