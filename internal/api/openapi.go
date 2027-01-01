@@ -28,8 +28,8 @@ import (
 //
 // Replace the next line with each bump. If two branches take the same version
 // and the schema stays the same, only this line makes Git report a conflict.
-// 9.1.0 adds the Directory group filter, which older servers would ignore.
-const APISchemaVersion = "9.1.0"
+// 9.2.0 adds the Directory archived filter, which older servers would ignore.
+const APISchemaVersion = "9.2.0"
 
 // OpenAPIDocument builds the API schema from the same Huma route registration
 // used by the daemon. It binds no socket and needs no database.
@@ -871,6 +871,7 @@ func applyClientCodegenExtensions(doc *huma.OpenAPI) {
 		}
 	}
 	nullableSchemaProperty(schemas["PersonTracking"], "tracked_at")
+	nullableSchemaProperty(schemas["PersonArchive"], "archived_at")
 	// The brief's structure and input boundary are raw JSON documents the
 	// client hands back untouched; without this the generator emits struct{}.
 	if brief := schemas["PersonBrief"]; brief != nil {

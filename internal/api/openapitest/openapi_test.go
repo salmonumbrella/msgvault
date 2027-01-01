@@ -1500,18 +1500,20 @@ func TestOpenAPIPersonAndDomainDetailsUseStructuredUnavailableUnion(t *testing.T
 	}
 }
 
-func TestGeneratedPersonTrackingPreservesRequiredNullTimestamp(t *testing.T) {
+func TestGeneratedPersonPreservesRequiredNullTimestamp(t *testing.T) {
 	t.Parallel()
-	state := generated.PersonTracking{
-		PersonID:  7,
-		Tracked:   false,
-		TrackedAt: nil,
+	for _, tc := range []struct {
+		state interface{ Validate() error }
+		want  string
+	}{
+		{generated.PersonArchive{PersonID: 7}, `{"person_id":7,"archived":false,"archived_at":null}`},
+		{generated.PersonTracking{PersonID: 7}, `{"person_id":7,"tracked":false,"tracked_at":null}`},
+	} {
+		require.NoError(t, tc.state.Validate(), "%T", tc.state)
+		encoded, err := json.Marshal(tc.state)
+		require.NoError(t, err, "%T", tc.state)
+		assert.JSONEq(t, tc.want, string(encoded), "%T", tc.state)
 	}
-
-	require.NoError(t, state.Validate())
-	encoded, err := json.Marshal(state)
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"person_id":7,"tracked":false,"tracked_at":null}`, string(encoded))
 }
 
 func TestOpenAPIExplorationFiniteRequiredFieldsAreNonNull(t *testing.T) {

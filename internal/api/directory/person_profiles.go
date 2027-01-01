@@ -269,6 +269,7 @@ func directoryPeopleQuery(values url.Values) (store.DirectoryPeopleQuery, error)
 		Query:          values.Get("q"),
 		Address:        values.Get("address"),
 		Cursor:         values.Get("cursor"),
+		Archived:       values.Get("archived"),
 		ContactState:   values.Get("contact_state"),
 		Category:       values.Get("category"),
 		Organization:   values.Get("organization"),
@@ -396,6 +397,8 @@ func (s *Handler) writePersonError(w http.ResponseWriter, err error) {
 		return
 	}
 	switch {
+	case errors.Is(err, store.ErrTooManyPeople):
+		apiwire.WriteError(w, http.StatusBadRequest, "too_many_people", err.Error())
 	case errors.Is(err, store.ErrPersonNotFound):
 		apiwire.WriteError(w, http.StatusNotFound, "person_profile_not_found", "Person profile not found")
 	case errors.Is(err, store.ErrPersonUIDAmbiguous):
@@ -471,6 +474,7 @@ func addDirectoryPeopleParameters(operation *huma.Operation) {
 		apiwire.QueryStringParam("contact_state", "Current contact state: active or inactive", false),
 		apiwire.QueryStringParam("category", "Current person category", false),
 		apiwire.QueryStringParam("organization", "Current canonical organization name", false),
+		apiwire.QueryStringParam("archived", "Set to only to list archived people instead of the usual Directory", false),
 		apiwire.QueryIntegerParam("group", "Only members of this person group (positive ID)"),
 		apiwire.QueryIntegerParam("organization_id", "Exact active canonical organization ID; current employment only, zero omits scope"),
 		apiwire.QueryStringParam("primary_channel", "Primary communication channel", false),

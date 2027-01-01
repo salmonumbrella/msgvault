@@ -20,7 +20,7 @@ var (
 	ErrTooManyPeople        = errors.New("at most 500 people per request")
 )
 
-// PersonGroup includes the full membership count even on a person's group list.
+// PersonGroup includes the unarchived member count even on a person's group list.
 type PersonGroup struct {
 	ID          int64     `json:"id"`
 	Name        string    `json:"name"`
@@ -40,7 +40,8 @@ func personGroupIcon(icon string) string {
 
 func queryPersonGroups(ctx context.Context, q dbcore.Querier, where string, args ...any) ([]PersonGroup, error) {
 	rows, err := q.QueryContext(ctx, `SELECT g.id, g.name, g.icon, g.position,
-		(SELECT COUNT(DISTINCT m.person_id) FROM person_group_members m WHERE m.group_id = g.id),
+		(SELECT COUNT(DISTINCT m.person_id) FROM person_group_members m WHERE m.group_id = g.id
+		 AND NOT EXISTS (SELECT 1 FROM person_archive a WHERE a.person_id = m.person_id)),
 		g.created_at, g.updated_at FROM person_groups g `+where+` ORDER BY g.position, g.id`, args...)
 	if err != nil {
 		return nil, err
@@ -74,8 +75,8 @@ func (s *Store) ListPersonGroupsForPersonContext(ctx context.Context, personID i
 	return groups, err
 }
 
-// Serialize membership and order changes with merges without editing contact revisions.
-func (s *Store) mutatePersonGroups(ctx context.Context, fn func(*loggedTx) error) error {
+// Serialize Directory changes with merges without editing contact revisions.
+func (s *Store) mutateDirectory(ctx context.Context, fn func(*loggedTx) error) error {
 	return s.withTxContext(ctx, func(tx *loggedTx) error {
 		if err := s.lockIdentityMutationTxContext(ctx, tx); err != nil {
 			return err
@@ -90,7 +91,7 @@ func (s *Store) CreatePersonGroupContext(ctx context.Context, name, icon string)
 		return nil, ErrInvalidPersonGroup
 	}
 	var group PersonGroup
-	err := s.mutatePersonGroups(ctx, func(tx *loggedTx) error {
+	err := s.mutateDirectory(ctx, func(tx *loggedTx) error {
 		err := tx.QueryRowContext(ctx, `INSERT INTO person_groups (name, name_key, icon, position)
 			VALUES (?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM person_groups))
 			RETURNING id, name, icon, position, created_at, updated_at`, name, foldDirectoryText(name), personGroupIcon(icon)).Scan(
@@ -111,7 +112,7 @@ func (s *Store) PatchPersonGroupContext(ctx context.Context, groupID int64, name
 		return nil, ErrInvalidPersonGroup
 	}
 	var group PersonGroup
-	err := s.mutatePersonGroups(ctx, func(tx *loggedTx) error {
+	err := s.mutateDirectory(ctx, func(tx *loggedTx) error {
 		groups, err := queryPersonGroups(ctx, tx, "WHERE g.id = ?", groupID)
 		if err != nil {
 			return err
@@ -141,7 +142,7 @@ func (s *Store) PatchPersonGroupContext(ctx context.Context, groupID int64, name
 }
 
 func (s *Store) DeletePersonGroupContext(ctx context.Context, groupID int64) error {
-	return s.mutatePersonGroups(ctx, func(tx *loggedTx) error {
+	return s.mutateDirectory(ctx, func(tx *loggedTx) error {
 		res, err := tx.ExecContext(ctx, "DELETE FROM person_groups WHERE id = ?", groupID)
 		if err != nil {
 			return err
@@ -156,7 +157,7 @@ func (s *Store) DeletePersonGroupContext(ctx context.Context, groupID int64) err
 
 func (s *Store) ReorderPersonGroupsContext(ctx context.Context, groupIDs []int64) ([]PersonGroup, error) {
 	var groups []PersonGroup
-	err := s.mutatePersonGroups(ctx, func(tx *loggedTx) error {
+	err := s.mutateDirectory(ctx, func(tx *loggedTx) error {
 		ids, err := dbcore.QueryIDs(ctx, tx, nil, "SELECT id FROM person_groups ORDER BY id")
 		if err != nil {
 			return err
@@ -192,7 +193,7 @@ func (s *Store) changePersonGroupMembers(ctx context.Context, groupID int64, per
 	}
 	ids := sortedUniqueInt64s(personIDs...)
 	var changed []int64
-	err := s.mutatePersonGroups(ctx, func(tx *loggedTx) error {
+	err := s.mutateDirectory(ctx, func(tx *loggedTx) error {
 		var exists bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM person_groups WHERE id = ?)", groupID).Scan(&exists); err != nil {
 			return err

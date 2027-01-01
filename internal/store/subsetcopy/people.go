@@ -165,6 +165,14 @@ func CopyPeople(ctx context.Context, tx *sql.Tx, options Options, result *Result
 		return fmt.Errorf("copy persons: %w", err)
 	}
 
+	if exists, err := SourceTableExists(ctx, tx, "person_archive"); err != nil {
+		return err
+	} else if exists {
+		if _, err := ByName(ctx, tx, "person_archive", `person_id IN (SELECT id FROM persons)`); err != nil {
+			return fmt.Errorf("copy person archive: %w", err)
+		}
+	}
+
 	// Without the match history a copied member could never leave with its match,
 	// so it is an ordinary member there.
 	matchOwned := "FALSE"

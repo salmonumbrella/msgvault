@@ -534,7 +534,7 @@ several groups. For example, send `{"name":"Investors","icon":"briefcase"}` to
 `POST /api/v1/person-groups`. The new group goes last. Names must be unique
 after trimming spaces and ignoring case. A blank icon defaults to `users`.
 
-- `GET /api/v1/person-groups` lists groups in order with member counts.
+- `GET /api/v1/person-groups` lists groups in order. Counts exclude archived people.
   `GET /api/v1/people/{id}/groups` lists that person's groups with the same counts.
 - `PATCH /api/v1/person-groups/{group_id}` changes the name, icon, or both.
 - `PUT /api/v1/person-groups/order` takes every group ID once, in the order
@@ -557,6 +557,25 @@ Undoing the merge restores each person’s memberships unless you removed them
 or deleted the group afterward. If a split returns only some of the absorbed
 person’s addresses, their memberships stay with the merged profile. This also
 applies if an earlier split already returned some of those addresses.
+
+## Archive a person
+
+If you no longer need someone in your Directory, you can hide them and bring
+them back later. Archiving hides them from the Directory, its contact list
+counts, group counts, and the Web UI's related-person picker.
+You keep their messages, saved details, linked addresses, groups, and contact
+list. They can still appear in searches and relationship results.
+
+Use the owner-only HTTP API. For example, to archive person 12, send
+`{"archived":true}` to `PUT /api/v1/people/12/archive`. To find people you
+archived, use `GET /api/v1/people/directory?archived=only`. To bring person 12
+back, send `{"archived":false}` to the same path as before.
+After archiving someone or bringing them back, reload the list from the first page.
+
+Archiving happens only in msgvault. It leaves the published contact card
+alone, publishes nothing, and starts no paid lookup. Your address book
+can still update the person. If the last card disappears from the address
+book, msgvault keeps the archived person.
 
 ## Keep private notes
 

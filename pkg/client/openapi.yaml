@@ -4556,6 +4556,9 @@ components:
       type: object
     DirectoryPersonSummary:
       properties:
+        archived_at:
+          format: date-time
+          type: string
         cadence:
           $ref: "#/components/schemas/DirectoryCadence"
         carddav_bindings:
@@ -12299,6 +12302,32 @@ components:
           format: int64
           type: integer
       type: object
+    PeopleArchiveRequest:
+      additionalProperties: false
+      properties:
+        archived:
+          type: boolean
+        person_ids:
+          items:
+            format: int64
+            type: integer
+          maxItems: 500
+          minItems: 1
+          type: array
+      required:
+        - person_ids
+        - archived
+      type: object
+    PeopleArchiveResponse:
+      properties:
+        changed_person_ids:
+          items:
+            format: int64
+            type: integer
+          type: array
+      required:
+        - changed_person_ids
+      type: object
     PeopleCodexLoginRequest:
       additionalProperties: false
       properties:
@@ -12830,6 +12859,33 @@ components:
           type: string
       required:
         - list
+      type: object
+    PersonArchive:
+      properties:
+        archived:
+          type: boolean
+        archived_at:
+          format: date-time
+          nullable: true
+          type: string
+          x-oapi-codegen-extra-tags:
+            validate: omitempty
+          x-omitempty: false
+        person_id:
+          format: int64
+          type: integer
+      required:
+        - person_id
+        - archived
+        - archived_at
+      type: object
+    PersonArchiveRequest:
+      additionalProperties: false
+      properties:
+        archived:
+          type: boolean
+      required:
+        - archived
       type: object
     PersonAttributeConflictResponse:
       properties:
@@ -20266,7 +20322,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 9.1.0
+  version: 9.2.0
 openapi: 3.0.3
 paths:
   /api/daemon/identity:
@@ -31932,6 +31988,51 @@ paths:
       summary: Promote a participant cluster to a durable person
       tags:
         - API
+  /api/v1/people/archive:
+    post:
+      operationId: setPeopleArchive
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PeopleArchiveRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PeopleArchiveResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Archive or restore people together
+      tags:
+        - API
   /api/v1/people/by-uid:
     get:
       description: Resolves the person's current vCard UID, a retired UID that still aliases the person, or the UID of a CardDAV resource mapped to the person. Returns a conflict when one remote UID maps to different people.
@@ -32275,6 +32376,11 @@ paths:
         - description: Current canonical organization name
           in: query
           name: organization
+          schema:
+            type: string
+        - description: Set to only to list archived people instead of the usual Directory
+          in: query
+          name: archived
           schema:
             type: string
         - description: Only members of this person group (positive ID)
@@ -33130,6 +33236,105 @@ paths:
       security:
         - apiKey: []
       summary: Move a linked Kata item to another list
+      tags:
+        - API
+  /api/v1/people/{id}/archive:
+    get:
+      operationId: getPersonArchive
+      parameters:
+        - description: Durable person ID
+          in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonArchive"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Check whether a person is archived
+      tags:
+        - API
+    put:
+      operationId: setPersonArchive
+      parameters:
+        - description: Durable person ID
+          in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PersonArchiveRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonArchive"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Archive or restore a person
       tags:
         - API
   /api/v1/people/{id}/attributes:

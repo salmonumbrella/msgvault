@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -262,7 +262,22 @@ citation's `sender_authenticated` is true only when the source sets the sender.
 The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
-it is separate from the binary release version. The current schema is **9.1.0**.
+it is separate from the binary release version. The current schema is **9.2.0**.
+
+Schema 9.2.0 adds [archiving a person](usage/people.md#archive-a-person).
+Use `GET /api/v1/people/directory?archived=only` to list archived people
+with their `archived_at` dates. Other filters and the requested sort still
+apply. Any other nonempty value returns 400.
+
+- Owners can read `GET /api/v1/people/{id}/archive` or send `{"archived":true}`
+  or `{"archived":false}` with PUT to the same path. Both return `person_id`,
+  `archived`, and `archived_at` (null when visible). Repeating a request keeps
+  the original date. A missing `archived` returns 400. An unknown person returns 404.
+- For several people, owners can send `{"person_ids":[12,34],"archived":true}`
+  to `POST /api/v1/people/archive`. Send 1 to 500 IDs. Duplicates count toward
+  the limit but change a person only once. One unknown person cancels the whole
+  request. The response lists only `changed_person_ids` in ascending order.
+  To undo, send those IDs with the opposite value of `archived`.
 
 Schema 9.1.0 adds `group` to `GET /api/v1/people/directory`. Supply a positive
 person group ID to limit results to members. An unknown ID returns an empty

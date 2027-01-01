@@ -208,6 +208,7 @@ import type {
   GetParticipantPathParameters,
   GetPersonActivityDayParams,
   GetPersonActivityDayPathParameters,
+  GetPersonArchivePathParameters,
   GetPersonBriefEnrollmentPathParameters,
   GetPersonBriefPathParameters,
   GetPersonByUIDParams,
@@ -378,6 +379,8 @@ import type {
   PatchRelationshipTypeRequest,
   PatchSavedViewPathParameters,
   PatchSavedViewRequest,
+  PeopleArchiveRequest,
+  PeopleArchiveResponse,
   PeopleCodexLoginRequest,
   PeopleCodexLoginResponse,
   PeopleCodexLoginStatusResponse,
@@ -396,6 +399,8 @@ import type {
   PersonAgendaMutationResponse,
   PersonAgendaResult,
   PersonAgendaUpdateRequest,
+  PersonArchive,
+  PersonArchiveRequest,
   PersonAttributeWrite,
   PersonAttributesResponse,
   PersonBrief,
@@ -493,6 +498,7 @@ import type {
   SetCommitmentDecisionPathParameters,
   SetOrganizationAttributeBody,
   SetOrganizationAttributePathParameters,
+  SetPersonArchivePathParameters,
   SetPersonAttributeParams,
   SetPersonAttributePathParameters,
   SetPersonAttributeRequest,
@@ -3331,6 +3337,23 @@ export const createPerson = (
   );
 };
 /**
+ * @summary Archive or restore people together
+ */
+export const setPeopleArchive = (
+  peopleArchiveRequest: PeopleArchiveRequest,
+  options?: SecondParameter<typeof orvalFetch<PeopleArchiveResponse>>,
+) => {
+  return orvalFetch<PeopleArchiveResponse>(
+    {
+      url: `/api/v1/people/archive`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: peopleArchiveRequest,
+    },
+    options,
+  );
+};
+/**
  * Resolves the person's current vCard UID, a retired UID that still aliases the person, or the UID of a CardDAV resource mapped to the person. Returns a conflict when one remote UID maps to different people.
  * @summary Look up a durable person by vCard or CardDAV UID
  */
@@ -3602,6 +3625,39 @@ export const updatePersonAgendaItem = (
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       data: personAgendaUpdateRequest,
+    },
+    options,
+  );
+};
+/**
+ * @summary Check whether a person is archived
+ */
+export const getPersonArchive = (
+  { id }: GetPersonArchivePathParameters,
+  options?: SecondParameter<typeof orvalFetch<PersonArchive>>,
+) => {
+  return orvalFetch<PersonArchive>(
+    {
+      url: `/api/v1/people/${encodeURIComponent(String(id))}/archive`,
+      method: "GET",
+    },
+    options,
+  );
+};
+/**
+ * @summary Archive or restore a person
+ */
+export const setPersonArchive = (
+  { id }: SetPersonArchivePathParameters,
+  personArchiveRequest: PersonArchiveRequest,
+  options?: SecondParameter<typeof orvalFetch<PersonArchive>>,
+) => {
+  return orvalFetch<PersonArchive>(
+    {
+      url: `/api/v1/people/${encodeURIComponent(String(id))}/archive`,
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      data: personArchiveRequest,
     },
     options,
   );
