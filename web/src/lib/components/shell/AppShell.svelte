@@ -1457,7 +1457,7 @@
           openOperationAuthority,
           () => void shellData.jobs.refresh(true),
           operationsController,
-          async () => { await Promise.all([directoryController.reloadFirstPage(), identityChanged()]); },
+          () => directoryController.reloadFirstPage(),
           openDirectoryPerson
         )}{/if}
       {:else if exploreState.current.workspace === 'timeline'}

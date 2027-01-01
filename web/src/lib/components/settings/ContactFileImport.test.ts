@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { File as NodeFile } from 'node:buffer';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createAPIClient } from '../../api/client';
 import ContactFileImport from './ContactFileImport.svelte';
 
@@ -80,7 +80,7 @@ describe('ContactFileImport', () => {
     expect(screen.getByText("Contacts to review may be saved as separate people. They aren't included in the new people count.")).toBeDefined();
     await screen.findByRole('list', { name: 'Recent imports' });
     expect(onDirectoryChange).toHaveBeenCalledOnce();
-    await fireEvent.click(screen.getByRole('button', { name: 'Review possible duplicates' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Review 1 possible duplicate' }));
     expect(openDuplicates).toHaveBeenCalledOnce();
   });
 
@@ -118,6 +118,8 @@ describe('ContactFileImport', () => {
       if (request.method === 'GET' && url.pathname.endsWith('/people/imports'))
         return Response.json({ imports: failed ? [report({ id: 1, status: 'interrupted' })] : [] });
       if (request.method === 'POST' && !url.searchParams.has('dry_run')) {
+        // First the connection drops, then the daemon answers with a failure.
+        if (failed) return Response.json({ error: 'internal_error', message: 'Synthetic detail' }, { status: 500 });
         failed = true;
         throw new TypeError('Failed to fetch');
       }
@@ -131,6 +133,8 @@ describe('ContactFileImport', () => {
     expect(onDirectoryChange).toHaveBeenCalledOnce();
     await fireEvent.click(screen.getByRole('button', { name: 'Preview again' }));
     await screen.findByText('Nothing is saved yet.');
+    await fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    await screen.findByText('Synthetic detail');
   });
 
   it.each([
@@ -159,7 +163,7 @@ describe('ContactFileImport', () => {
     expect(daemon.uploads()).toHaveLength(0);
   });
 
-  it('aborts a preview, but not a save, when the page is left', async () => {
+  it('aborts a preview, but not a save, when the page is left, and follows the save on return', async () => {
     const held = () => new Promise<Response>(() => {});
     const previewing = fakeDaemon((_url, request) => request.method === 'POST' ? held() : undefined);
     const first = render(ContactFileImport, { client: previewing.client });
@@ -169,7 +173,25 @@ describe('ContactFileImport', () => {
     first.unmount();
     expect(previewing.uploads()[0]!.signal.aborted).toBe(true);
 
-    const saving = fakeDaemon((url, request) => request.method === 'POST' && !url.searchParams.has('dry_run') ? held() : undefined);
+    let saved = false;
+    let finish = () => {};
+    const saving = fakeDaemon((url, request) => {
+      if (request.method === 'GET' && url.pathname.endsWith('/people/imports'))
+        return Response.json({ imports: [report({ id: 1, status: saved ? 'complete' : 'interrupted' })] });
+      if (request.method === 'POST' && !url.searchParams.has('dry_run')) {
+        return new Promise<Response>((resolve) => {
+          finish = () => {
+            saved = true;
+            resolve(Response.json(report({ id: 1, status: 'complete' }), { status: 201 }));
+          };
+        });
+      }
+    });
+    // The section keeps a save in flight outside the instance; none may reach the next test.
+    onTestFinished(async () => {
+      finish();
+      await new Promise((done) => setTimeout(done));
+    });
     const second = render(ContactFileImport, { client: saving.client });
     await choose(vcf(), second.container);
     await fireEvent.click(await screen.findByRole('button', { name: 'Import' }));
@@ -177,6 +199,14 @@ describe('ContactFileImport', () => {
     await waitFor(() => expect(saving.uploads()).toHaveLength(2));
     second.unmount();
     expect(saving.uploads()[1]!.signal.aborted).toBe(false);
+
+    // Coming back before the save ends shows it running, then the finished row.
+    render(ContactFileImport, { client: saving.client });
+    expect(screen.getByText('Importing contacts…')).toBeDefined();
+    await screen.findByText('Not finished');
+    finish();
+    await screen.findByText('Complete');
+    expect(screen.queryByText('Importing contacts…')).toBeNull();
   });
 
   it('remembers the tab, and falls back to Apple for an unknown stored one', async () => {
@@ -184,6 +214,14 @@ describe('ContactFileImport', () => {
     const first = render(ContactFileImport, { client: fakeDaemon().client });
     expect(screen.getByRole('tab', { name: 'Apple' }).getAttribute('aria-selected')).toBe('true');
     await fireEvent.click(screen.getByRole('tab', { name: 'LinkedIn' }));
+    // Another browser tab choosing a source leaves this page where it is.
+    localStorage.setItem('msgvault.contactImportSource', 'google');
+    // The test setup's localStorage isn't jsdom's Storage, which StorageEvent's constructor demands.
+    const external = new StorageEvent('storage', { key: 'msgvault.contactImportSource' });
+    Object.defineProperty(external, 'storageArea', { value: localStorage });
+    await fireEvent(window, external);
+    expect(screen.getByRole('tab', { name: 'LinkedIn' }).getAttribute('aria-selected')).toBe('true');
+    localStorage.setItem('msgvault.contactImportSource', 'linkedin');
     first.unmount();
     render(ContactFileImport, { client: fakeDaemon().client });
     expect(screen.getByRole('tab', { name: 'LinkedIn' }).getAttribute('aria-selected')).toBe('true');

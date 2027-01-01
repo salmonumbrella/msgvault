@@ -68,7 +68,8 @@ file**:
 2. Drop the file or choose it. The preview counts new people, matches and
    entries to review, and saves nothing.
 3. Select **Import** to save, or **Cancel** to leave the archive unchanged.
-4. If entries need review, select **Review possible duplicates**.
+4. If entries need review, select **Review N possible duplicates**, where N
+   is the number of entries to review.
 
 **Recent imports** lists the 20 latest imports from the Web UI and the command
 line. **Not finished** marks an import that stopped early or is still running.

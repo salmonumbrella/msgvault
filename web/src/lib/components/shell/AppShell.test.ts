@@ -4537,19 +4537,17 @@ it('offers cache recovery after accepting a duplicate', async () => {
   } finally { rendered.unmount(); state.destroy(); }
 });
 
-it('rereads possible duplicates after a contact import and opens them from the result', async () => {
+it('opens possible duplicates, reread, from a contact import result', async () => {
   window.history.replaceState(null, '', '/');
   let listReads = 0;
-  let counts = 0;
   const report = { format: 'vcard', file_name: 'Contacts.vcf', status: 'complete', created_at: '2026-01-01T12:00:00Z', left_out: [],
-    counts: { created: 1, with_history: 0, matched: 0, review: 1, failed: 0, skipped: 0 }, preview_token: 'token-1' };
+    counts: { created: 1, with_history: 0, matched: 0, review: 2, failed: 0, skipped: 0 }, preview_token: 'token-1' };
   const client = createAPIClient(async input => {
     const request = input instanceof Request ? input : new Request(input);
     const url = new URL(request.url);
     const path = url.pathname;
     if (path.endsWith('/identity/match-candidates')) {
-      if (url.searchParams.get('limit') === '500') counts++;
-      else listReads++;
+      if (url.searchParams.get('limit') !== '500') listReads++;
       return Response.json({ candidates: [], limit: Number(url.searchParams.get('limit')), offset: 0 });
     }
     if (path === '/api/v1/people/imports') {
@@ -4576,11 +4574,9 @@ it('rereads possible duplicates after a contact import and opens them from the r
     await waitFor(() => expect(listReads).toBe(1));
     await fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     await screen.findByRole('heading', { name: 'Import contacts from a file' });
-    const countsBefore = counts;
     await fireEvent.change(rendered.container.querySelector('input[type="file"]')!, { target: { files: [new File(['x'], 'Contacts.vcf')] } });
     await fireEvent.click(await screen.findByRole('button', { name: 'Import' }));
-    await waitFor(() => expect(counts).toBe(countsBefore + 1));
-    await fireEvent.click(await screen.findByRole('button', { name: 'Review possible duplicates' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Review 2 possible duplicates' }));
     await screen.findByRole('heading', { name: 'Possible duplicates' });
     await waitFor(() => expect(listReads).toBe(2));
     expect(state.current.peopleDuplicates).toBe(true);

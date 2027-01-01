@@ -1,3 +1,9 @@
+<script module lang="ts">
+  // The save in flight, if any. It outlives the page that started it, so a page
+  // mounted before it ends can show it and reload the recent imports.
+  let saving: Promise<unknown> | undefined;
+</script>
+
 <script lang="ts">
   import {
     Button,
@@ -45,7 +51,8 @@
   };
   type Stage =
     | { step: 'idle' }
-    | { step: 'reading' | 'importing'; file: File }
+    | { step: 'reading'; file: File }
+    | { step: 'importing' }
     | Preview
     | { step: 'done'; file: File; report: PersonImport }
     | { step: 'error'; message: string; details?: string; retry?: () => void };
@@ -54,9 +61,11 @@
   const remembered = new Setting<ImportSource>('msgvault.contactImportSource', 'apple', {
     parse: (text) => IMPORT_SOURCES.find(({ id }) => id === text)?.id,
   });
-  const source = $derived(IMPORT_SOURCES.find(({ id }) => id === remembered.value) ?? IMPORT_SOURCES[0]);
+  // Read once: another browser tab choosing a source must not move this page off its preview.
+  let chosen = $state(remembered.value);
+  const source = $derived(IMPORT_SOURCES.find(({ id }) => id === chosen) ?? IMPORT_SOURCES[0]);
 
-  let stage = $state.raw<Stage>({ step: 'idle' });
+  let stage = $state.raw<Stage>(saving ? { step: 'importing' } : { step: 'idle' });
   const busy = $derived(stage.step === 'reading' || stage.step === 'importing');
   let recent = $state.raw<PersonImport[]>([]);
   let recentFailed = $state(false);
@@ -66,7 +75,14 @@
   // it would end the import between batches.
   const leaving = new AbortController();
   onDestroy(() => leaving.abort());
-  onMount(() => void loadRecent());
+  onMount(() => {
+    void loadRecent();
+    void saving?.then(() => {
+      if (leaving.signal.aborted) return;
+      stage = { step: 'idle' };
+      void loadRecent();
+    });
+  });
 
   async function loadRecent(): Promise<void> {
     const read = await listPersonImports({ ...client, signal: leaving.signal }).catch(() => undefined);
@@ -109,16 +125,19 @@
 
   async function save({ file, from, report }: Preview): Promise<void> {
     const changed = onDirectoryChange;
-    stage = { step: 'importing', file };
-    const saved = await importPeopleFile(file, { format: from.format, file_name: file.name, preview_token: report.preview_token }, client)
-      .catch(() => undefined);
+    stage = { step: 'importing' };
+    const request = importPeopleFile(file, { format: from.format, file_name: file.name, preview_token: report.preview_token }, client)
+      .catch(() => undefined)
+      .finally(() => (saving = undefined));
+    saving = request;
+    const saved = await request;
     // Nothing was saved: msgvault restarted or the file changed since the preview.
     if (saved?.error?.error === 'contact_import_preview_required') {
       if (!leaving.signal.aborted) await preview(file, from, true);
       return;
     }
     if (saved?.data) stage = { step: 'done', file, report: saved.data };
-    else fail("The import didn't finish. Anyone already saved stays saved. Import the same file again to finish.", undefined, () => void preview(file, from));
+    else fail("The import didn't finish. Anyone already saved stays saved. Import the same file again to finish.", saved?.error?.message, () => void preview(file, from));
     void changed?.();
     if (leaving.signal.aborted) return;
     void loadRecent();
@@ -161,7 +180,8 @@
       tabs={IMPORT_SOURCES.map(({ id, label }) => ({ id, label }))}
       value={source.id}
       onchange={(id) => {
-        remembered.set(id as ImportSource);
+        chosen = id as ImportSource;
+        remembered.set(chosen);
         stage = { step: 'idle' };
       }}
       ariaLabel="Export source"
@@ -218,7 +238,8 @@
         <h4 tabindex="-1" bind:this={resultHeading}>Imported {stage.file.name}</h4>
         {@render lines(stage.report)}
         {#if stage.report.counts.review > 0}
-          <div class="actions"><Button label="Review possible duplicates" onclick={() => openDuplicates?.()} /></div>
+          {@const review = stage.report.counts.review}
+          <div class="actions"><Button label={`Review ${review.toLocaleString()} possible ${review === 1 ? 'duplicate' : 'duplicates'}`} onclick={() => openDuplicates?.()} /></div>
         {/if}
       </div>
     {:else if stage.step === 'error'}
