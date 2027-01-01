@@ -205,7 +205,11 @@ func newSyncCardDAVCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "CardDAV sync: %d books, %d created, %d updated, %d removed\n", resp.JSON200.Books, resp.JSON200.Created, resp.JSON200.Updated, resp.JSON200.Removed)
+		unread := ""
+		if count := resp.JSON200.UnreadAddresses; count != nil && *count > 0 {
+			unread = fmt.Sprintf(", %d unread addresses", *count)
+		}
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "CardDAV sync: %d books, %d created, %d updated, %d removed%s\n", resp.JSON200.Books, resp.JSON200.Created, resp.JSON200.Updated, resp.JSON200.Removed, unread)
 		if resp.JSON200.BindingConflicts != nil && *resp.JSON200.BindingConflicts > 0 {
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%d CardDAV binding conflicts archive-wide at this run. Run msgvault carddav bind-participants --dry-run for details.\n", *resp.JSON200.BindingConflicts)
 		}

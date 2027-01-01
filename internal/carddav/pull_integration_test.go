@@ -588,14 +588,15 @@ func TestSnapshotPostalAddress(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	const href = "/books/personal/ada.vcf"
-	card := cardResponseRaw(href, `"one"`, "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:ada\r\nFN:Ada\r\nADR:;;1 Example St;Lisbon;;;Portugal\r\nEND:VCARD\r\n")
+	card := cardResponseRaw(href, `"one"`, "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:ada\r\nFN:Ada\r\nADR:;;1 Example St;Lisbon;;;Portugal\r\nADR:;;;;;;\r\nEND:VCARD\r\n")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeDAVXML(t, w, syncResponse(card, ""))
 	}))
 	t.Cleanup(server.Close)
 	service, st, book := newPullService(t, server, false)
-	_, err := service.Sync(ctx, SyncOptions{Full: true})
+	result, err := service.Sync(ctx, SyncOptions{Full: true})
 	require.NoError(t, err)
+	assert.Equal(t, 1, result.UnreadAddresses)
 	resource, err := carddavrepo.New(st.Core()).GetResource(ctx, book.ID, server.URL+href)
 	require.NoError(t, err)
 	require.NotNil(t, resource.PersonID)
@@ -609,8 +610,9 @@ func TestSnapshotPostalAddress(t *testing.T) {
 		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
 	})
 	require.NoError(t, err)
-	_, err = service.Sync(ctx, SyncOptions{Full: true})
+	result, err = service.Sync(ctx, SyncOptions{Full: true})
 	require.NoError(t, err)
+	assert.Zero(t, result.UnreadAddresses)
 	again, err := st.GetPersonProfileContext(ctx, id)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []store.PersonAddress{profile.Addresses[0], *typed}, again.Addresses)

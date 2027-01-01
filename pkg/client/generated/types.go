@@ -3401,16 +3401,17 @@ type ConfidenceInputs struct {
 }
 
 type ConnectionSyncOutcome struct {
-	AccountID    *int64                      `json:"account_id,omitempty"`
-	Books        int64                       `json:"books"`
-	Connection   string                      `json:"connection" validate:"required"`
-	Created      int64                       `json:"created"`
-	ErrorCode    *string                     `json:"error_code,omitzero"`
-	ErrorMessage *string                     `json:"error_message,omitzero"`
-	Removed      int64                       `json:"removed"`
-	RunID        *int64                      `json:"run_id,omitempty"`
-	Status       ConnectionSyncOutcomeStatus `json:"status" validate:"required"`
-	Updated      int64                       `json:"updated"`
+	AccountID       *int64                      `json:"account_id,omitempty"`
+	Books           int64                       `json:"books"`
+	Connection      string                      `json:"connection" validate:"required"`
+	Created         int64                       `json:"created"`
+	ErrorCode       *string                     `json:"error_code,omitzero"`
+	ErrorMessage    *string                     `json:"error_message,omitzero"`
+	Removed         int64                       `json:"removed"`
+	RunID           *int64                      `json:"run_id,omitempty"`
+	Status          ConnectionSyncOutcomeStatus `json:"status" validate:"required"`
+	UnreadAddresses *int64                      `json:"unread_addresses,omitempty"`
+	Updated         int64                       `json:"updated"`
 }
 
 func (c ConnectionSyncOutcome) Validate() error {
@@ -18677,6 +18678,7 @@ type SyncResult struct {
 	Created          int64                   `json:"created"`
 	Removed          int64                   `json:"removed"`
 	Status           *SyncResultStatus       `json:"status,omitempty"`
+	UnreadAddresses  *int64                  `json:"unread_addresses,omitempty"`
 	Updated          int64                   `json:"updated"`
 }
 

@@ -22,8 +22,9 @@ type UnreadDetail struct {
 }
 
 type PostalAddress struct {
-	Parts                [7]string // ADR order, from post office box to country
-	Label, Geo, Timezone string
+	Parts                             [7]string // ADR order, from post office box to country
+	Label, Geo, Timezone, CountryCode string
+	ExtendedComponents                string
 }
 
 func (a PostalAddress) Same(b PostalAddress) bool {
@@ -31,7 +32,13 @@ func (a PostalAddress) Same(b PostalAddress) bool {
 		a.Parts[i] = strings.TrimSpace(a.Parts[i])
 		b.Parts[i] = strings.TrimSpace(b.Parts[i])
 	}
-	return a.Parts == b.Parts && (a.Parts != [7]string{} || strings.TrimSpace(a.Label) == strings.TrimSpace(b.Label))
+	if a.Parts != b.Parts || a.ExtendedComponents != b.ExtendedComponents {
+		return false
+	}
+	if a.Parts != [7]string{} || a.ExtendedComponents != "" {
+		return true
+	}
+	return strings.TrimSpace(a.Label) == strings.TrimSpace(b.Label) && strings.TrimSpace(a.Geo) == strings.TrimSpace(b.Geo)
 }
 
 func (p Property) JoinedParameter(name string) string {
@@ -52,13 +59,44 @@ func ReadCardDetails(version Version, tree []PropertyOccurrence) (details []Card
 		}
 		raw, err := decodeLegacyRawText(version, p)
 		parts, splitErr := SplitStructuredText(raw)
-		address := PostalAddress{Label: p.JoinedParameter("LABEL"), Geo: p.JoinedParameter("GEO"), Timezone: p.JoinedParameter("TZ")}
+		address := PostalAddress{Label: p.JoinedParameter("LABEL"), Geo: p.JoinedParameter("GEO"), Timezone: p.JoinedParameter("TZ"), CountryCode: p.JoinedParameter("CC")}
 		copy(address.Parts[:], parts)
+		if len(parts) > len(address.Parts) {
+			clear(parts[:len(address.Parts)])
+			if extra := JoinStructuredText(parts); strings.Trim(extra, ";") != "" {
+				address.ExtendedComponents = extra
+			}
+		}
 		if err != nil || splitErr != nil || address.Same(PostalAddress{}) {
 			unread = append(unread, UnreadDetail{Property: "ADR", Reason: UnreadValue})
 			continue
 		}
+		if address.Label == "" && p.Group != "" {
+			address.Label = groupLabel(version, tree, p.Group)
+		}
 		details = append(details, CardDetail{Kind: DetailAddress, Occurrence: occurrence, Address: &address})
 	}
 	return details, unread, nil
+}
+
+func groupLabel(version Version, tree []PropertyOccurrence, group string) string {
+	for _, o := range tree {
+		p := o.Property
+		if !strings.EqualFold(p.Group, group) || !strings.EqualFold(p.Name, "X-ABLabel") {
+			continue
+		}
+		raw, err := decodeLegacyRawText(version, p)
+		if err != nil {
+			continue
+		}
+		label, err := UnescapeText(raw)
+		if err != nil {
+			continue
+		}
+		if strings.HasPrefix(label, "_$!<") && strings.HasSuffix(label, ">!$_") {
+			return label[4 : len(label)-4]
+		}
+		return label
+	}
+	return ""
 }

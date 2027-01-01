@@ -13,6 +13,7 @@ export interface ConnectionSyncOutcome {
   removed: number;
   run_id?: number;
   status: ConnectionSyncOutcomeStatus;
+  unread_addresses?: number;
   updated: number;
   [key: string]: unknown;
 }

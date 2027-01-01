@@ -30,16 +30,6 @@ func importedField(table string) string {
 	return ""
 }
 
-func importedRows(filter string, values ...any) (string, []any) {
-	var queries []string
-	var args []any
-	for _, rule := range importedTables {
-		queries = append(queries, "SELECT 1 FROM "+rule.table+" WHERE "+filter)
-		args = append(args, values...)
-	}
-	return "EXISTS (" + strings.Join(queries, " UNION ALL ") + ")", args
-}
-
 func importedCardDAVEnvelope(card *vcard.ResourceEnvelope, occurrence vcard.PropertyOccurrence) ValueEnvelopeInput {
 	id := occurrence.Identity
 	return ValueEnvelopeInput{
@@ -56,12 +46,14 @@ func mapCardDAVImport(card *vcard.ResourceEnvelope, id vcard.PropertyIdentity, t
 	})
 }
 
-func (s *Store) importCardDAVAddressesTx(ctx context.Context, tx *loggedTx, personID int64, card *vcard.ResourceEnvelope, skipped map[string]bool) (bool, error) {
+func (s *Store) importCardDAVAddressesTx(ctx context.Context, tx *loggedTx, personID int64, card *vcard.ResourceEnvelope, skipped map[string]bool, result *CardDAVApplyResult) (bool, error) {
 	details, unread, err := vcard.ReadCardDetails(card.RenderMetadata.StoredVersion, card.PropertyTree)
 	if err != nil {
 		return false, err
 	}
-	if len(unread) > 0 {
+	if result != nil {
+		result.UnreadAddresses += len(unread)
+	} else if len(unread) > 0 {
 		slog.Warn("unread CardDAV properties", "property", "ADR", "count", len(unread))
 	}
 	if len(details) == 0 {
@@ -85,10 +77,13 @@ func (s *Store) importCardDAVAddressesTx(ctx context.Context, tx *loggedTx, pers
 			AddressKind: PersonAddressPostal, Envelope: importedCardDAVEnvelope(card, detail.Occurrence),
 			PostOfficeBox: stringPtrOrNil(p[0]), ExtendedAddress: stringPtrOrNil(p[1]), StreetAddress: stringPtrOrNil(p[2]),
 			Locality: stringPtrOrNil(p[3]), Region: stringPtrOrNil(p[4]), PostalCode: stringPtrOrNil(p[5]), CountryName: stringPtrOrNil(p[6]),
+			ExtendedComponents: stringPtrOrNil(a.ExtendedComponents), CountryCode: stringPtrOrNil(a.CountryCode),
 			Label: stringPtrOrNil(a.Label), GeoURI: stringPtrOrNil(a.Geo), Timezone: stringPtrOrNil(a.Timezone),
 			OriginalValue: vcard.JoinStructuredText(p[:]),
 		}
-		if allVCardComponentsBlank(p[:]) {
+		// The mapping retains the line identity even when a provider reuses a PROP-ID.
+		input.Envelope.VCard.PropID = nil
+		if a.ExtendedComponents == "" && allVCardComponentsBlank(p[:]) {
 			input.FreeText, input.OriginalValue = input.Label, ";;;;;;"
 		}
 		row, err := s.addPersonAddressTx(ctx, tx, personID, input)
@@ -102,84 +97,98 @@ func (s *Store) importCardDAVAddressesTx(ctx context.Context, tx *loggedTx, pers
 	return changed, nil
 }
 
-const currentCardDAVSource = `person_id = r.person_id AND source = '` + carddavrecord.ImportedProvenance + `'
-	AND source_ref = 'carddav:' || CAST(r.address_book_id AS TEXT) AND source_resource_uid = r.href
-	AND active_until IS NULL AND superseded_at IS NULL`
-
 func (s *Store) backfillCardDAVAddresses(ctx context.Context) error {
-	imported, _ := importedRows(currentCardDAVSource)
-	var id int64
+	return s.withTxContext(ctx, func(tx *loggedTx) error {
+		return s.fillCardDAVAddressesTx(ctx, tx, nil)
+	})
+}
+
+// A retired row may have stood in for an equal line in another book.
+// Read settled cards in resource order so the first remaining copy wins.
+func (s *Store) fillCardDAVAddressesTx(ctx context.Context, tx *loggedTx, retired *carddavrecord.Resource) error {
+	query := `SELECT r.id, r.address_book_id, r.person_id, r.href, r.local_hash
+		FROM carddav_resources r JOIN carddav_address_books b ON b.id = r.address_book_id
+		WHERE b.is_subscribed AND r.mapping_status = 'mapped' AND r.person_id IS NOT NULL
+		AND NOT EXISTS (SELECT 1 FROM carddav_conflicts c WHERE c.address_book_id = r.address_book_id
+			AND c.href = r.href AND c.status = 'unresolved')
+		AND NOT EXISTS (SELECT 1 FROM carddav_publications p WHERE p.person_id = r.person_id
+			AND p.address_book_id = r.address_book_id AND p.href = r.href AND p.pending_operation IS NOT NULL)`
+	var args []any
+	if retired != nil {
+		query += " AND r.person_id = ? AND r.id <> ?"
+		args = append(args, *retired.PersonID, retired.ID)
+	}
+	var r carddavrecord.Resource
+	var personID int64
 	for {
-		done := false
-		err := s.withTxContext(ctx, func(tx *loggedTx) error {
-			var bookID, personID int64
-			var href, hash string
-			err := tx.QueryRowContext(ctx, `SELECT r.id, r.address_book_id, r.person_id, r.href, r.local_hash
-				FROM carddav_resources r JOIN carddav_address_books b ON b.id = r.address_book_id
-				WHERE r.id > ? AND b.is_subscribed AND r.mapping_status = 'mapped' AND r.person_id IS NOT NULL
-				AND NOT EXISTS (SELECT 1 FROM carddav_conflicts c WHERE c.address_book_id = r.address_book_id AND c.href = r.href AND c.status = 'unresolved')
-				AND NOT EXISTS (SELECT 1 FROM carddav_publications p WHERE p.person_id = r.person_id
-					AND p.address_book_id = r.address_book_id AND p.href = r.href AND p.pending_operation IS NOT NULL)
-				AND (r.owns_display_name OR EXISTS (SELECT 1 FROM carddav_publications p
-					WHERE p.person_id = r.person_id AND p.address_book_id = r.address_book_id AND p.href = r.href AND p.desired)
-					OR `+imported+`)
-				ORDER BY r.id LIMIT 1`, id).Scan(&id, &bookID, &personID, &href, &hash)
-			if errors.Is(err, sql.ErrNoRows) {
-				done = true
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			card, err := s.findVCardResourceEnvelopeTx(ctx, tx, fmt.Sprintf("carddav:%d", bookID), href)
-			if errors.Is(err, ErrVCardResourceNotFound) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			skipped := make(map[string]bool)
-			for _, m := range card.NativeMappings {
-				skipped[m.Identity.Key()] = true
-			}
-			if !slices.ContainsFunc(card.PropertyTree, func(o vcard.PropertyOccurrence) bool {
-				return strings.EqualFold(o.Property.Name, "ADR") && !skipped[o.Identity.Key()]
-			}) {
-				return nil
-			}
-			before, err := s.loadPersonVCardSnapshotTx(ctx, tx, personID, bookID, href)
-			if err != nil {
-				return err
-			}
-			clean, err := s.cleanCardDAVResourcesTx(ctx, tx, id, personID)
-			if err != nil {
-				return err
-			}
-			if hash == before.Fingerprint {
-				clean = append(clean, id)
-			}
-			added, err := s.importCardDAVAddressesTx(ctx, tx, personID, &card.ResourceEnvelope, skipped)
-			if err != nil || !added {
-				return err
-			}
-			card.Residue = vcard.ResidueWithMappings(card.PropertyTree, card.NativeMappings)
-			if err := s.putCardDAVPreparedEnvelopeTx(ctx, tx, bookID, personID, href, card.ResourceEnvelope); err != nil {
-				return err
-			}
-			return s.finishCardDAVAddressChangeTx(ctx, tx, personID, before.Profile.Person.Revision, clean)
-		})
-		if err != nil || done {
+		err := tx.QueryRowContext(ctx, query+" AND r.id > ? ORDER BY r.id LIMIT 1", append(args, r.ID)...).
+			Scan(&r.ID, &r.AddressBookID, &personID, &r.Href, &r.LocalHash)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := s.fillSavedCardAddressesTx(ctx, tx, personID, &r, retired); err != nil {
 			return err
 		}
 	}
 }
 
+func (s *Store) fillSavedCardAddressesTx(ctx context.Context, tx *loggedTx, personID int64, resource, retired *carddavrecord.Resource) error {
+	bookID, href := resource.AddressBookID, resource.Href
+	card, err := s.findVCardResourceEnvelopeTx(ctx, tx, fmt.Sprintf("carddav:%d", bookID), href)
+	if errors.Is(err, ErrVCardResourceNotFound) || errors.Is(err, ErrVCardResourceInvalid) {
+		slog.Warn("skipping unreadable CardDAV envelope", "resource_id", resource.ID)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	skipped := make(map[string]bool)
+	for _, m := range card.NativeMappings {
+		if retired != nil && m.Table == personAddressesTableName {
+			var released bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM person_addresses WHERE id = ? AND `+carddavrecord.ImportedSourceFilter+` AND superseded_at IS NOT NULL)`,
+				m.RowID, personID, ProvenanceCardDAVImport, fmt.Sprintf("carddav:%d", retired.AddressBookID), retired.Href).Scan(&released); err != nil {
+				return err
+			}
+			if released {
+				continue
+			}
+		}
+		skipped[m.Identity.Key()] = true
+	}
+	if !slices.ContainsFunc(card.PropertyTree, func(o vcard.PropertyOccurrence) bool {
+		return strings.EqualFold(o.Property.Name, "ADR") && !skipped[o.Identity.Key()]
+	}) {
+		return nil
+	}
+	before, err := s.loadPersonVCardSnapshotTx(ctx, tx, personID, bookID, href)
+	if err != nil {
+		return err
+	}
+	clean, err := s.cleanCardDAVResourcesTx(ctx, tx, resource.ID, personID)
+	if err != nil {
+		return err
+	}
+	if resource.LocalHash == before.Fingerprint {
+		clean = append(clean, resource.ID)
+	}
+	added, err := s.importCardDAVAddressesTx(ctx, tx, personID, &card.ResourceEnvelope, skipped, nil)
+	if err != nil || !added {
+		return err
+	}
+	card.Residue = vcard.ResidueWithMappings(card.PropertyTree, card.NativeMappings)
+	if err := s.putCardDAVPreparedEnvelopeTx(ctx, tx, bookID, personID, href, card.ResourceEnvelope); err != nil {
+		return err
+	}
+	return s.finishCardDAVAddressChangeTx(ctx, tx, personID, before.Profile.Person.Revision, clean)
+}
+
 // Keep other cards clean only if they matched the person before this change.
 func (s *Store) finishCardDAVAddressChangeTx(ctx context.Context, tx *loggedTx, personID, revision int64, clean []int64) error {
 	if err := s.bumpPersonRevisionsTx(ctx, tx, personID); err != nil {
-		return err
-	}
-	if err := s.invalidatePersonEnrichmentIdentitiesAfterRevisionTx(ctx, tx, personID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE carddav_resources SET person_revision_at_bind = person_revision_at_bind + 1

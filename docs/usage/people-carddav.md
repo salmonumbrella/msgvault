@@ -407,26 +407,19 @@ Simultaneous local and remote edits can still cause a conflict.
 
 ## Postal addresses
 
-When a subscribed book creates a profile, msgvault imports the card's postal
-addresses, including any address label, coordinates, and time zone. A card
-matched to someone you've already named adds no addresses on first sync.
-Publishing a profile sends its postal addresses to the write target, including
-addresses imported from other books.
+Cards in subscribed books add postal addresses even when you already named
+the person or confirmed the match yourself. Sync reports unreadable address
+lines. On upgrade, msgvault checks saved cards once, skipping unreadable
+cards and those with pending writes or unresolved conflicts.
 
-Remote edits update imported addresses on untouched or published profiles.
-Addresses you entered stay yours. Tracking or renaming an unpublished person
-stops later address updates, just as it does for phone numbers.
+**Unpublished profiles miss later address changes** if the card matched
+someone already named or you track, rename or edit the person. Addresses you
+enter stay yours. Deleting a card, removing a book or unsubscribing retires
+its imported addresses. Another subscribed card can supply the same address.
 
-If the server deletes a card or you stop subscribing to its book, a profile
-you keep loses the addresses imported from that card. Unpublishing the
-profile from msgvault keeps those addresses.
-
-When you upgrade, msgvault reads saved cards once to fill in missing addresses,
-even for contacts you tracked or renamed. It skips cards with a pending write
-or an unresolved conflict. Keeping the server's version imports its addresses
-right away. After a pending write or a decision to keep your version, published
-profiles pick up addresses when the server card next changes. An edited or
-tracked unpublished profile that keeps your version misses the import.
+Publishing leaves an equal, unowned address line alone. If you later change
+the address, publishing can leave both lines. Merging two people who each
+saved the same address also keeps both copies until you remove one.
 
 ## Connect cards to archived identities
 
@@ -466,7 +459,7 @@ A new card is attached to an existing person when one of its addresses
 belongs to one of that person's participants, under the same matching rules,
 instead of becoming a second profile. People already attached to a different
 card are not considered. If that person has no name, a card from a subscribed
-book also gives them its name, emails, phone numbers, and postal addresses.
+book also gives them its name, emails, and phone numbers, tracked to the card.
 Renaming the person locally takes the name back from the card. If the address
 belongs to several people, the card stays unbound and each person becomes a
 conflict in

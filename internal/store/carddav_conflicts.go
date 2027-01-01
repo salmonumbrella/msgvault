@@ -819,7 +819,7 @@ func (s *Store) ResolveCardDAVConflictRemoteContext(
 					return fmt.Errorf("retain CardDAV remote publication choice: %w", err)
 				}
 			}
-			_, changed, err := s.applyCardDAVResourceTx(ctx, tx, book, input.Remote, false, preparedEnvelope, cardDAVRebaseAcceptRemote, &cardDAVParticipantHolders{})
+			_, changed, err := s.applyCardDAVResourceTx(ctx, tx, book, input.Remote, false, preparedEnvelope, cardDAVRebaseAcceptRemote, &cardDAVParticipantHolders{}, nil)
 			if err != nil {
 				return err
 			}

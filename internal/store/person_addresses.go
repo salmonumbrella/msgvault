@@ -122,6 +122,9 @@ func (address PersonAddress) postalVCardValue() (string, *string, error) {
 	if err == nil && len(parsed) > 1 && !allVCardComponentsBlank(parsed) {
 		return vcard.JoinStructuredText(parsed), address.Label, nil
 	}
+	if address.GeoURI != nil && original == ";;;;;;" {
+		return original, address.Label, nil
+	}
 	for _, text := range []*string{address.Label, address.FreeText, &original} {
 		if vcardProjectionParameterValue(text) != nil {
 			return vcard.JoinStructuredText(components), text, nil
@@ -134,6 +137,7 @@ func (address PersonAddress) PostalAddress() vcard.PostalAddress {
 	return vcard.PostalAddress{
 		Parts: [7]string{derefString(address.PostOfficeBox), derefString(address.ExtendedAddress), derefString(address.StreetAddress),
 			derefString(address.Locality), derefString(address.Region), derefString(address.PostalCode), derefString(address.CountryName)},
+		ExtendedComponents: derefString(address.ExtendedComponents), CountryCode: derefString(address.CountryCode),
 		Label: derefString(address.Label), Geo: derefString(address.GeoURI), Timezone: derefString(address.Timezone),
 	}
 }

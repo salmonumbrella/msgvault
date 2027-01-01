@@ -12,6 +12,7 @@ export interface SyncResult {
   created: number;
   removed: number;
   status?: SyncResultStatus;
+  unread_addresses?: number;
   updated: number;
   [key: string]: unknown;
 }

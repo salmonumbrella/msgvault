@@ -535,7 +535,7 @@ func (s *Store) scanVCardResourceEnvelope(
 	}
 	metadata, err := vcard.UnmarshalResourceMetadata(raw)
 	if err != nil {
-		return nil, fmt.Errorf("decode vCard resource metadata: %w", err)
+		return nil, fmt.Errorf("%w: decode vCard resource metadata: %w", ErrVCardResourceInvalid, err)
 	}
 	record.ResourceEnvelope = metadata
 	record.CanonicalPersonUID = canonicalUID

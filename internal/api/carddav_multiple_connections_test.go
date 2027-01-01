@@ -580,3 +580,20 @@ func TestCardDAVMultipleConnectionsTransactionalRetryHeader(t *testing.T) {
 	assertions.GreaterOrEqual(seconds, int64(1))
 	assertions.LessOrEqual(seconds, int64(90), "the transaction's owning connection must supply the retry delay")
 }
+
+func TestCardDAVSyncUnreadAddresses(t *testing.T) {
+	controller, baseURL := multipleCardDAVController(t)
+	for _, name := range []string{"default", "work"} {
+		_, err := controller.Save(t.Context(), CardDAVAccountRequest{Connection: name, BaseURL: baseURL, Username: name, Password: name + "-synthetic-secret", Enabled: new(true)})
+		require.NoError(t, err)
+		selected, err := controller.Select(name, false)
+		require.NoError(t, err)
+		selected.service = cardDAVErrorFixture{syncResult: carddav.SyncResult{UnreadAddresses: 1}}
+	}
+	result, err := controller.Sync(t.Context(), CardDAVSyncRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, 2, result.UnreadAddresses)
+	for _, outcome := range result.Connections {
+		assert.Equal(t, 1, outcome.UnreadAddresses)
+	}
+}
