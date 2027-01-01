@@ -150,4 +150,17 @@ func TestApplyBackupRetentionKeepsRestorableSnapshots(t *testing.T) {
 	assert.Empty(t, verified.Problems)
 	assert.Len(t, verified.Snapshots, len(ids)-len(partial.Forgotten))
 	assert.Contains(t, verified.Snapshots, ids[len(ids)-1])
+
+	t.Run("packs without manifests", func(t *testing.T) {
+		_, err := backup.Forget(t.Context(), repo, backup.ForgetOptions{SnapshotIDs: ids[2:], AllowEmpty: true})
+		require.NoError(t, err)
+		pattern := repo.Path("packs", "*", "*"+app.PackFileExtension())
+		before, err := filepath.Glob(pattern)
+		require.NoError(t, err)
+		require.NotEmpty(t, before)
+		require.NoError(t, RunPrune(t.Context(), io.Discard, repo, "test", 1, false, false))
+		after, err := filepath.Glob(pattern)
+		require.NoError(t, err)
+		assert.Equal(t, before, after)
+	})
 }

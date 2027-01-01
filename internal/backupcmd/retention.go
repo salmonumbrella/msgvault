@@ -45,6 +45,10 @@ func applyBackupRetention(ctx context.Context, r *backup.Repo, app backup.App, k
 	if err != nil {
 		return result, fmt.Errorf("listing snapshots: %w", err)
 	}
+	// A partial copy may contain packs whose manifests haven't arrived yet.
+	if len(snapshots) == 0 {
+		return result, nil
+	}
 	ids, err := backupapp.RetentionSelection(snapshots, keep)
 	if err != nil {
 		return result, err
