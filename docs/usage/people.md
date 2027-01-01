@@ -526,6 +526,19 @@ call `get_person_profile`, where attribute values retain their `source` and
 `active_from` provenance. Private Notes remain in the separate
 `get_person_notes` tool.
 
+## Manage tags
+
+As the archive owner, use `GET /api/v1/people/categories` to see each current tag
+and how many people have it. Tag names ignore capitalization and surrounding spaces.
+
+- To rename a tag for everyone, send `{"from":"vc","to":"Investor"}` to
+  `POST /api/v1/people/categories/rename`. People who already have both tags
+  keep their spelling of Investor. You can also change just the capitalization.
+- To remove a tag from everyone, send `{"value":"Investor"}` to
+  `POST /api/v1/people/categories/delete`. People and their tag history stay intact.
+
+Both requests return the number of people changed in `affected_people`.
+
 ## Keep private notes
 
 In **People → Details**, select **More fields** to add notes, pronunciation, and

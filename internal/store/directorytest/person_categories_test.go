@@ -48,3 +48,68 @@ func TestAddPersonCategoryRejectsBlankValue(t *testing.T) {
 	})
 	require.ErrorIs(err, store.ErrPersonCategoryEmpty)
 }
+
+func TestPersonCategoryCatalog(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+	f := storetest.New(t)
+	st := f.Store
+	alice, bob := storetest.MustTwoPersonIDs(t, f)
+	add := func(id int64, value string) {
+		t.Helper()
+		_, err := st.AddPersonCategoryContext(ctx, id, store.PersonCategoryInput{
+			OriginalValue: value, Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+		})
+		require.NoError(err)
+	}
+	add(alice, " VC ")
+	add(bob, "vc")
+	add(bob, "Investor")
+	tags, err := st.ListPersonCategorySummariesContext(ctx)
+	require.NoError(err)
+	assert.Equal([]store.PersonCategorySummary{
+		{Value: "Investor", PersonCount: 1}, {Value: "VC", PersonCount: 2},
+	}, tags)
+
+	profile := func(id int64) *store.PersonProfile {
+		t.Helper()
+		p, err := st.GetPersonProfileContext(ctx, id)
+		require.NoError(err)
+		return p
+	}
+	a, b := profile(alice), profile(bob)
+	n, err := st.RenamePersonCategoryContext(ctx, " vC ", " investor ")
+	require.NoError(err)
+	assert.Equal(int64(2), n)
+	for _, before := range []*store.PersonProfile{a, b} {
+		after := profile(before.Person.ID)
+		assert.Equal(before.Person.Revision+1, after.Person.Revision)
+		require.Len(after.Categories, 1)
+		if before == a {
+			assert.Equal("investor", after.Categories[0].OriginalValue)
+		} else {
+			assert.Equal(b.Categories[0], after.Categories[0])
+		}
+	}
+
+	n, err = st.RenamePersonCategoryContext(ctx, "investor", "Investor")
+	require.NoError(err)
+	assert.Equal(int64(1), n)
+	current := profile(alice)
+	require.Len(current.Categories, 1)
+	assert.Equal("Investor", current.Categories[0].OriginalValue)
+	assert.Equal(b.Person.Revision+1, profile(bob).Person.Revision)
+
+	n, err = st.DeletePersonCategoryContext(ctx, " INVESTOR ")
+	require.NoError(err)
+	assert.Equal(int64(2), n)
+	assert.Empty(profile(alice).Categories)
+	assert.Empty(profile(bob).Categories)
+	history, err := st.ListPersonCategoriesContext(ctx, alice, false)
+	require.NoError(err)
+	require.Len(history, 3)
+	for _, tag := range history {
+		assert.NotNil(tag.Envelope.SupersededAt)
+	}
+}

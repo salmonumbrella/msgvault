@@ -9134,6 +9134,94 @@ func (o *GetPersonByUIDRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
+// DeletePersonCategoryRequestOptions is the options needed to make a request to DeletePersonCategory.
+type DeletePersonCategoryRequestOptions struct {
+	Body *DeletePersonCategoryBody
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *DeletePersonCategoryRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Body != nil {
+		if v, ok := any(o.Body).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Body", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *DeletePersonCategoryRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *DeletePersonCategoryRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *DeletePersonCategoryRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *DeletePersonCategoryRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// RenamePersonCategoryRequestOptions is the options needed to make a request to RenamePersonCategory.
+type RenamePersonCategoryRequestOptions struct {
+	Body *RenamePersonCategoryBody
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *RenamePersonCategoryRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Body != nil {
+		if v, ok := any(o.Body).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Body", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *RenamePersonCategoryRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *RenamePersonCategoryRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *RenamePersonCategoryRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *RenamePersonCategoryRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // FindContactCandidatesRequestOptions is the options needed to make a request to FindContactCandidates.
 type FindContactCandidatesRequestOptions struct {
 	Query *FindContactCandidatesQuery

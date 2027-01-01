@@ -24,6 +24,7 @@ type PersonCategoryInput struct {
 var (
 	ErrPersonCategoryDuplicate = errors.New("person already has this current category")
 	ErrPersonCategoryEmpty     = errors.New("person category must be non-empty")
+	ErrPersonCategoryNotFound  = errors.New("no person has this category")
 )
 
 func (s *Store) AddPersonCategoryContext(
@@ -170,4 +171,110 @@ func scanPersonCategory(row scanner) (*PersonCategory, error) {
 		return nil, err
 	}
 	return &category, nil
+}
+
+type PersonCategorySummary struct {
+	Value       string `json:"value"`
+	PersonCount int64  `json:"person_count"`
+}
+
+func (s *Store) ListPersonCategorySummariesContext(ctx context.Context) ([]PersonCategorySummary, error) {
+	// The current-value index allows one row per person and normalized tag.
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT c.original_value, tags.person_count
+		FROM (
+			SELECT MIN(id) AS first_id, COUNT(*) AS person_count
+			FROM person_categories
+			WHERE active_until IS NULL AND superseded_at IS NULL
+			GROUP BY normalized_value
+		) tags JOIN person_categories c ON c.id = tags.first_id
+		ORDER BY c.normalized_value`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	result := make([]PersonCategorySummary, 0)
+	for rows.Next() {
+		var tag PersonCategorySummary
+		if err := rows.Scan(&tag.Value, &tag.PersonCount); err != nil {
+			return nil, err
+		}
+		result = append(result, tag)
+	}
+	return result, rows.Err()
+}
+
+func (s *Store) RenamePersonCategoryContext(ctx context.Context, from, to string) (int64, error) {
+	to = strings.TrimSpace(to)
+	if to == "" {
+		return 0, ErrPersonCategoryEmpty
+	}
+	return s.changePersonCategoryContext(ctx, from, to)
+}
+
+func (s *Store) DeletePersonCategoryContext(ctx context.Context, value string) (int64, error) {
+	return s.changePersonCategoryContext(ctx, value, "")
+}
+
+// An empty replacement removes the category without adding another.
+func (s *Store) changePersonCategoryContext(ctx context.Context, value, replacement string) (int64, error) {
+	normalized := strings.ToLower(strings.TrimSpace(value))
+	if normalized == "" {
+		return 0, ErrPersonCategoryEmpty
+	}
+	var affected int64
+	err := s.withTxContext(ctx, func(tx *loggedTx) error {
+		if err := s.lockIdentityMutationTxContext(ctx, tx); err != nil {
+			return err
+		}
+		type member struct {
+			personID, id int64
+			original     string
+		}
+		members, err := queryProfileRowsTx(ctx, tx, `
+			SELECT person_id, id, original_value FROM person_categories
+			WHERE normalized_value = ? AND active_until IS NULL AND superseded_at IS NULL
+			ORDER BY person_id`, func(row scanner) (*member, error) {
+			var m member
+			return &m, row.Scan(&m.personID, &m.id, &m.original)
+		}, normalized)
+		if err != nil {
+			return err
+		}
+		if len(members) == 0 {
+			return ErrPersonCategoryNotFound
+		}
+		for _, m := range members {
+			if m.original == replacement {
+				continue
+			}
+			if err := s.bumpPersonRevisionsTx(ctx, tx, m.personID); err != nil {
+				return err
+			}
+			if err := s.reviewInferenceExportChangesTx(ctx, tx, m.personID, func() error {
+				if err := s.supersedePersonCategoryTx(ctx, tx, m.personID, m.id, nil); err != nil {
+					return err
+				}
+				if replacement == "" {
+					return nil
+				}
+				_, err := s.addPersonCategoryTx(ctx, tx, m.personID, PersonCategoryInput{
+					OriginalValue: replacement, Envelope: ValueEnvelopeInput{Source: ProvenanceUser},
+				})
+				// Keep an existing target's spelling and provenance.
+				if errors.Is(err, ErrPersonCategoryDuplicate) {
+					return nil
+				}
+				return err
+			}); err != nil {
+				return err
+			}
+			affected++
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return affected, nil
 }
