@@ -15,7 +15,13 @@ type AskProfile struct {
 	Fields                []AskField
 }
 
-type AskField struct{ Field, Label, Text string }
+type AskField struct{ Field, Label, Text, City string }
+
+func (p *AskProfile) addAddress(text, locality string) {
+	if text = strings.Join(strings.Fields(text), " "); text != "" {
+		p.Fields = append(p.Fields, AskField{Field: "place", Label: "Address", Text: text, City: strings.Join(strings.Fields(locality), " ")})
+	}
+}
 
 func (p *AskProfile) add(field, label, value string) {
 	value = strings.Join(strings.Fields(value), " ")
@@ -36,7 +42,12 @@ func (p *AskProfile) add(field, label, value string) {
 			p.Phones = append(p.Phones, value)
 		}
 	default:
-		p.Fields = append(p.Fields, AskField{field, label, value})
+		f := AskField{Field: field, Label: label, Text: value}
+		if field == "place" {
+			// Location details and work locations use "City, Region".
+			f.City, _, _ = strings.Cut(value, ",")
+		}
+		p.Fields = append(p.Fields, f)
 	}
 }
 
@@ -96,8 +107,8 @@ func (s *Store) loadAskFieldsTx(ctx context.Context, tx *loggedTx, byID map[int6
 			line = a.OriginalValue
 		}
 		if p := byID[a.PersonID]; p != nil {
-			p.add("place", "Address", line)
-			p.add("place", "Address", free)
+			p.addAddress(line, derefString(a.Locality))
+			p.addAddress(free, "")
 		}
 	}
 	var linked cardDAVParticipantHolders

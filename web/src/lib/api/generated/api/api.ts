@@ -18,6 +18,7 @@ import type {
   ArchiveResult,
   AskAnswer,
   AskPeopleRequest,
+  AskStartersResponse,
   AttachmentInfo,
   AttributeDefinition,
   AttributeDefinitionsResponse,
@@ -3334,6 +3335,18 @@ export const askPeople = (
       headers: { "Content-Type": "application/json" },
       data: askPeopleRequest,
     },
+    options,
+  );
+};
+/**
+ * Only the owner can list questions drawn from saved profiles.
+ * @summary Suggest questions about saved people
+ */
+export const listAskStarters = (
+  options?: SecondParameter<typeof orvalFetch<AskStartersResponse>>,
+) => {
+  return orvalFetch<AskStartersResponse>(
+    { url: `/api/v1/people/ask/starters`, method: "GET" },
     options,
   );
 };

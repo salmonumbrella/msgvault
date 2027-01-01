@@ -672,6 +672,49 @@ func (a AskSegment) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(a))
 }
 
+type AskStarter struct {
+	Kind AskStarterKind `json:"kind" validate:"required"`
+	Text string         `json:"text" validate:"required"`
+}
+
+func (a AskStarter) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(a.Kind).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Kind", err)
+		}
+	}
+	if err := typesValidator.Var(a.Text, "required"); err != nil {
+		errors = errors.Append("Text", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type AskStartersResponse struct {
+	Questions []AskStarter `json:"questions" validate:"required"`
+}
+
+func (a AskStartersResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(a.Questions, "required"); err != nil {
+		errors = errors.Append("Questions", err)
+	}
+	for i, item := range a.Questions {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Questions[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type AttachmentInfo struct {
 	ContentHash *string                `json:"content_hash,omitzero"`
 	Docbank     []DocbankAttachmentRef `json:"docbank,omitempty"`

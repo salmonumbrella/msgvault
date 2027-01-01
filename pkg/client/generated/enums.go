@@ -47,6 +47,25 @@ func (a AppendPersonNoteRequestSource) Validate() error {
 	}
 }
 
+type AskStarterKind string
+
+const (
+	AskStarterKindOrganization AskStarterKind = "organization"
+	Category                   AskStarterKind = "category"
+	General                    AskStarterKind = "general"
+	Place                      AskStarterKind = "place"
+)
+
+// Validate checks if the AskStarterKind value is valid
+func (a AskStarterKind) Validate() error {
+	switch a {
+	case AskStarterKindOrganization, Category, General, Place:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid AskStarterKind value, got: %v", a))
+	}
+}
+
 type CLIDeduplicatePlanRequestPlanProtocol string
 
 const (

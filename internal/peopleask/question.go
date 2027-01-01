@@ -107,8 +107,12 @@ func (index *knownValues) typed(kind, value string) Facet {
 }
 
 func parse(text string, profiles []store.AskProfile) question {
-	var q question
 	index := knownValues{profiles: profiles}
+	return index.parse(text)
+}
+
+func (index *knownValues) parse(text string) question {
+	var q question
 	var words []string
 	for _, m := range tokens.FindAllStringSubmatch(lexical.StraightQuotes(text), -1) {
 		if m[1] != "" {
@@ -121,8 +125,8 @@ func parse(text string, profiles []store.AskProfile) question {
 	if !strings.Contains(rest, `"`) {
 		bare := strings.TrimRight(rest, "?!.,")
 		if f, ok := contact(bare); ok {
-			for i := range profiles {
-				if _, held := f.match(&profiles[i]); held {
+			for i := range index.profiles {
+				if _, held := f.match(&index.profiles[i]); held {
 					q.filters = append(q.filters, f)
 					return q
 				}
@@ -136,7 +140,7 @@ func parse(text string, profiles []store.AskProfile) question {
 	if q.general != "" {
 		return q
 	}
-	rest = q.extractKnown(words, &index)
+	rest = q.extractKnown(words, index)
 	if q.plainFilter {
 		clean = cleanQuestion(rest)
 		q.general = generalQuestions[clean]
@@ -201,19 +205,31 @@ func cleanQuestion(rest string) string {
 	return strings.Join(strings.Fields(clean), " ")
 }
 
+// A profile can hold the same value in several fields.
+type holders struct{ count, last int }
+
+func (h holders) add(i int) holders {
+	if h.count == 0 || h.last != i {
+		h.count++
+		h.last = i
+	}
+	return h
+}
+
 type knownValues struct {
 	profiles []store.AskProfile
-	values   map[Facet]bool
+	values   map[Facet]holders
 	longest  int
 }
 
 func (index *knownValues) build() {
-	index.values = map[Facet]bool{}
-	for _, p := range index.profiles {
+	index.values = map[Facet]holders{}
+	for i, p := range index.profiles {
 		for _, f := range p.Fields {
 			for v := range facets(f) {
 				index.longest = max(index.longest, len(strings.Fields(v.Value)))
-				index.values[v.key()] = true
+				key := v.key()
+				index.values[key] = index.values[key].add(i)
 			}
 		}
 	}
@@ -232,7 +248,7 @@ func (index *knownValues) lookup(words, kinds []string) (Facet, int) {
 			var match Facet
 			for _, kind := range kinds {
 				facet := Facet{kind, value}
-				if index.values[facet.key()] {
+				if _, ok := index.values[facet.key()]; ok {
 					if match.Kind != "" {
 						return Facet{}, 0
 					}

@@ -41,7 +41,7 @@ func TestListAskProfiles(t *testing.T) {
 	assert.Equal(t, 1, peopleask.Ask(`"natural wine"`, profiles, time.Now()).Total)
 	assert.Equal(t, []string{"linked@example.com"}, profiles[0].Emails)
 	assert.ElementsMatch(t, []store.AskField{
-		{Field: "place", Label: "Location", Text: "location"},
+		{Field: "place", Label: "Location", Text: "location", City: "location"},
 		{Field: "note", Label: "How we met", Text: "how_we_met"},
 		{Field: "note", Label: "Notes", Text: "natural wine"},
 		{Field: "attribute", Label: "Test mentor", Text: "Zelda"},
@@ -147,10 +147,10 @@ func TestListAskProfilesCurrentValues(t *testing.T) {
 		{Field: "organization", Label: "Organization", Text: "Northwind"},
 		{Field: "organization", Label: "Organization", Text: "Current"},
 		{Field: "category", Label: "Category", Text: "Friends"},
-		{Field: "place", Label: "Address", Text: "Box 42, Suite 5, 123 Example Street, Toronto, ON, Canada, M5V 1A1"},
+		{Field: "place", Label: "Address", Text: "Box 42, Suite 5, 123 Example Street, Toronto, ON, Canada, M5V 1A1", City: "Toronto"},
 		{Field: "place", Label: "Address", Text: "Italy"},
 		{Field: "place", Label: "Address", Text: "Turin"},
-		{Field: "place", Label: "Work location", Text: "Lisbon"},
+		{Field: "place", Label: "Work location", Text: "Lisbon", City: "Lisbon"},
 		{Field: "title", Label: "Title", Text: "Engineer"},
 		{Field: "title", Label: "Role", Text: "Lead"},
 	}, got.Fields)

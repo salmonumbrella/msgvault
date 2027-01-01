@@ -737,6 +737,32 @@ components:
         - text
         - match
       type: object
+    AskStarter:
+      additionalProperties: true
+      properties:
+        kind:
+          enum:
+            - place
+            - organization
+            - category
+            - general
+          type: string
+        text:
+          type: string
+      required:
+        - text
+        - kind
+      type: object
+    AskStartersResponse:
+      additionalProperties: true
+      properties:
+        questions:
+          items:
+            $ref: "#/components/schemas/AskStarter"
+          type: array
+      required:
+        - questions
+      type: object
     AttachmentInfo:
       additionalProperties: true
       properties:
@@ -32281,6 +32307,34 @@ paths:
       security:
         - apiKey: []
       summary: Ask about saved people
+      tags:
+        - API
+  /api/v1/people/ask/starters:
+    get:
+      description: Only the owner can list questions drawn from saved profiles.
+      operationId: listAskStarters
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AskStartersResponse"
+          description: OK
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Suggest questions about saved people
       tags:
         - API
   /api/v1/people/by-uid:
