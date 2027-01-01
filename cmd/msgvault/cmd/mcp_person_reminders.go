@@ -36,13 +36,18 @@ func personReminderCapabilities(hasRoute mcpRouteCheck, caps *apiprotocol.MCPCap
 	if hasRoute("createPersonReminder", http.MethodPost, addReminderPath, "dry_run") && mcpRequestPropertiesPresent(caps, "createPersonReminder", "text", "title", "due_date") {
 		names = append(names, "add_person_reminder")
 	}
-	if hasRoute("completeReminder", http.MethodPost, completeReminderPath) {
+	if hasRoute("completeReminder", http.MethodPost, completeReminderPath) && canNameReminders(hasRoute) {
 		names = append(names, "complete_person_reminder")
 	}
-	if hasRoute("snoozeReminder", http.MethodPost, snoozeReminderPath) && mcpRequestPropertiesPresent(caps, "snoozeReminder", "until") {
+	if hasRoute("snoozeReminder", http.MethodPost, snoozeReminderPath) && mcpRequestPropertiesPresent(caps, "snoozeReminder", "until") && canNameReminders(hasRoute) {
 		names = append(names, "snooze_person_reminder")
 	}
 	return names
+}
+
+// canNameReminders reports whether reminderDecisionDetails can read the list.
+func canNameReminders(hasRoute mcpRouteCheck) bool {
+	return hasRoute("listReminders", http.MethodGet, remindersPath, "include_completed", "limit", "offset")
 }
 
 type personNoteArguments struct {
@@ -158,17 +163,52 @@ func (b *daemonMCPOperations) personReminderDisclosure(ctx context.Context, name
 		delete(args, "text")
 		args["title"], args["due_date"] = preview.Title, preview.DueDate
 		details = maps.Clone(args)
-		details["person_name"] = preview.PersonName
+		details["person_name"] = personLabel(&preview.PersonName)
 	case "complete_person_reminder", "snooze_person_reminder":
-		input, err := decodeMCPOperationArguments[reminderDecisionArguments](args)
-		if err != nil || name == "snooze_person_reminder" && !store.IsValidLocalDate(input.Until) {
-			return "", true, invalid
+		var err error
+		if details, err = b.reminderDecisionDetails(ctx, name, args); err != nil {
+			return "", true, err
 		}
-		details = maps.Clone(args)
 	default:
 		return "", false, nil
 	}
 	details["operation"] = name
 	data, err := json.Marshal(details, json.Deterministic(true))
 	return string(data), true, err
+}
+
+// reminderDecisionDetails names the reminder an approval changes. The daemon
+// has no single-reminder read, so this pages the list, completed ones included.
+func (b *daemonMCPOperations) reminderDecisionDetails(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
+	input, err := decodeMCPOperationArguments[reminderDecisionArguments](args)
+	if err != nil || name == "snooze_person_reminder" && !store.IsValidLocalDate(input.Until) {
+		return nil, &mcpserver.OperationRefusalError{Code: invalidArguments}
+	}
+	query := generated.ListRemindersQuery{IncludeCompleted: new(true), Limit: new(int64(store.ActivityMaxLimit))}
+	for offset := int64(0); ; offset += int64(store.ActivityMaxLimit) {
+		query.Offset = &offset
+		result, err := readMCPOperationJSON[generated.PersonRemindersResponse](ctx, b.client, http.MethodGet, remindersPath, &generated.ListRemindersRequestOptions{Query: &query}, http.StatusOK)
+		if err != nil || result.IsError {
+			return nil, operationContextRefusal(result)
+		}
+		page, ok := result.Output.(generated.PersonRemindersResponse)
+		if !ok {
+			return nil, operationContextRefusal(nil)
+		}
+		for _, reminder := range page.Reminders {
+			if reminder.ID != input.ID {
+				continue
+			}
+			details := maps.Clone(args)
+			details["person_name"] = personLabel(&reminder.PersonName)
+			details["title"], details["effective_date"] = reminder.Title, reminder.EffectiveDate
+			if reminder.CompletedAt != nil {
+				details["completed_at"] = reminder.CompletedAt
+			}
+			return details, nil
+		}
+		if len(page.Reminders) < store.ActivityMaxLimit {
+			return nil, &mcpserver.OperationRefusalError{Code: "not_found"}
+		}
+	}
 }

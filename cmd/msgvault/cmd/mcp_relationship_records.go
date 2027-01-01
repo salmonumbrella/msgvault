@@ -426,11 +426,15 @@ func (b *daemonMCPOperations) relationshipParty(ctx context.Context, personID in
 		return relationshipParty{}, operationContextRefusal(result)
 	}
 	person, _ := result.Output.(generated.Person)
-	name := "unnamed person"
-	if person.DisplayName != nil && strings.TrimSpace(*person.DisplayName) != "" {
-		name = *person.DisplayName
+	return relationshipParty{PersonID: person.ID, VCardUID: person.VcardUID, Name: personLabel(person.DisplayName), Role: role}, nil
+}
+
+// personLabel is how an approval names a person who may have no name.
+func personLabel(name *string) string {
+	if name == nil || strings.TrimSpace(*name) == "" {
+		return "unnamed person"
 	}
-	return relationshipParty{PersonID: person.ID, VCardUID: person.VcardUID, Name: name, Role: role}, nil
+	return *name
 }
 
 // relationshipReviewStatusQuery filters relationship reviews by state.

@@ -10,11 +10,13 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	mcpserver "go.kenn.io/msgvault/internal/mcp"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
@@ -105,6 +107,17 @@ func TestMCPPersonReminders(t *testing.T) {
 	assert.JSONEq(t, fmt.Sprintf(`{"title":%q,"due_date":%q}`, added.Title, added.DueDate), body)
 	assert.Equal(t, []generated.PersonReminder{added}, list(map[string]any{"person_id": ada.ID, "due_on_or_before": added.DueDate}))
 	const until = "2099-12-01"
+	decisionApproval := func(name, extra string) string {
+		return fmt.Sprintf(`{"operation":%q,"reminder_id":%d,"person_name":"Ada","title":%q%s}`, name, added.ID, added.Title, extra)
+	}
+	action = "decline"
+	assert.True(t, call("snooze_person_reminder", map[string]any{"reminder_id": added.ID, "until": until}).IsError)
+	assert.True(t, call("complete_person_reminder", map[string]any{"reminder_id": added.ID}).IsError)
+	require.Len(t, approvals, before+4)
+	assert.JSONEq(t, decisionApproval("snooze_person_reminder", fmt.Sprintf(`,"effective_date":%q,"until":%q`, added.DueDate, until)), approvals[before+2])
+	assert.JSONEq(t, decisionApproval("complete_person_reminder", fmt.Sprintf(`,"effective_date":%q`, added.DueDate)), approvals[before+3])
+	assert.Equal(t, []generated.PersonReminder{added}, list(map[string]any{"include_completed": true}))
+	action = "accept"
 	snoozed := loopToolOutput[generated.PersonReminder](t, call("snooze_person_reminder", map[string]any{"reminder_id": added.ID, "until": until}))
 	assert.Equal(t, until, snoozed.EffectiveDate)
 	assert.Empty(t, list(map[string]any{"due_on_or_before": added.DueDate}))
@@ -112,13 +125,29 @@ func TestMCPPersonReminders(t *testing.T) {
 	assert.NotNil(t, done.CompletedAt)
 	assert.Empty(t, list(map[string]any{}))
 	assert.Equal(t, []generated.PersonReminder{done}, list(map[string]any{"include_completed": true}))
-	require.Len(t, approvals, before+4)
-	assert.Contains(t, approvals[before+2], until)
-	assert.Contains(t, approvals[before+3], "complete")
+	require.Len(t, approvals, before+6)
+	action = "decline"
+	assert.True(t, call("complete_person_reminder", map[string]any{"reminder_id": added.ID}).IsError)
+	require.Len(t, approvals, before+7)
+	assert.JSONEq(t, decisionApproval("complete_person_reminder", fmt.Sprintf(`,"effective_date":%q,"completed_at":%q`, until, done.CompletedAt.Format(time.RFC3339Nano))), approvals[before+6])
 	assert.Equal(t, "not_found", loopToolFailure(t, call("complete_person_reminder", map[string]any{"reminder_id": 999999}))["error"])
 	assert.Equal(t, "not_found", loopToolFailure(t, call("snooze_person_reminder", map[string]any{"reminder_id": 999999, "until": until}))["error"])
+	assert.Len(t, approvals, before+7)
+	action = "accept"
 	explicit := loopToolOutput[generated.PersonReminder](t, call("add_person_reminder", map[string]any{"person_id": ben, "title": "Call", "due_date": date}))
 	assert.Equal(t, date, explicit.DueDate)
+	require.Len(t, approvals, before+8)
+	assert.Contains(t, approvals[before+7], `"person_name":"unnamed person"`)
+
+	// A full page of earlier reminders puts this one on the list's second page.
+	for range store.ActivityMaxLimit {
+		_, err := f.Store.CreatePersonReminderContext(t.Context(), store.PersonReminderInput{PersonID: ada.ID, Title: "Earlier", DueDate: "2000-01-01"})
+		require.NoError(t, err)
+	}
+	action = "decline"
+	assert.True(t, call("complete_person_reminder", map[string]any{"reminder_id": explicit.ID}).IsError)
+	require.Len(t, approvals, before+9)
+	assert.Contains(t, approvals[before+8], `"title":"Call"`)
 }
 
 func TestMCPPersonReminderDiscovery(t *testing.T) {
@@ -131,6 +160,9 @@ func TestMCPPersonReminderDiscovery(t *testing.T) {
 		{"listReminders", "list_person_reminders", "due_on_or_before", ""},
 		{"createPersonReminder", "add_person_reminder", "dry_run", "due_date"},
 		{"completeReminder", "complete_person_reminder", "", ""},
+		{"listReminders", "complete_person_reminder", "include_completed", ""},
+		{"listReminders", "complete_person_reminder", "limit", ""},
+		{"listReminders", "snooze_person_reminder", "offset", ""},
 		{"snoozeReminder", "snooze_person_reminder", "", "until"},
 	} {
 		require.Contains(t, backend.capabilities(), tc.name)
