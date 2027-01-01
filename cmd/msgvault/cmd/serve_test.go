@@ -100,7 +100,7 @@ func TestStoreAPIAdapterDeletePersonSuppressesCurrentIdentifiers(t *testing.T) {
 	require.NoError(err)
 	now := time.Date(2026, 8, 27, 12, 0, 0, 0, time.UTC)
 	run, _, err := repo.StartManualPersonEnrichmentRunContext(
-		t.Context(), person.ID, profile.Fingerprint, "disabled-deletion-history", now)
+		t.Context(), person.ID, profile.Fingerprint, "disabled-deletion-history", now, nil)
 	require.NoError(err)
 	lease, err := repo.ClaimWork(t.Context(), personenrichment.ClaimOptions{
 		RunID: run.ID, Owner: "disabled-deletion-worker", ProviderName: profile.Name, ProfileFingerprint: profile.Fingerprint,
@@ -290,7 +290,7 @@ func TestStoreAPIAdapterDeletePersonRejectsRecordedAttemptKeyMismatch(t *testing
 	_, _, err = repo.GrantPersonEnrichmentConsent(t.Context(), profile.Fingerprint, "test")
 	require.NoError(err)
 	run, _, err := repo.StartManualPersonEnrichmentRunContext(
-		t.Context(), person.ID, profile.Fingerprint, "attempt-key-run", now)
+		t.Context(), person.ID, profile.Fingerprint, "attempt-key-run", now, nil)
 	require.NoError(err)
 	lease, err := repo.ClaimWork(t.Context(), personenrichment.ClaimOptions{
 		RunID: run.ID, Owner: "attempt-key-worker", ProviderName: profile.Name, ProfileFingerprint: profile.Fingerprint,

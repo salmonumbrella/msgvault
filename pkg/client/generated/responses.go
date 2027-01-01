@@ -3543,6 +3543,42 @@ type GetPersonResearchErrorResponseJSON503 = ErrorResponse
 
 type GetPersonResearchErrorResponseJSONDefault = ErrorResponse
 
+type SavePersonResearchLinkResponse = PersonContactPoint
+
+type SavePersonResearchLinkErrorResponse = ErrorResponse
+
+type SavePersonResearchLinkErrorResponseJSON = ErrorResponse
+
+type SavePersonResearchLinkErrorResponseJSON404 = ErrorResponse
+
+type SavePersonResearchLinkErrorResponseJSON409 = ErrorResponse
+
+type SavePersonResearchLinkErrorResponseJSON422 = ErrorResponse
+
+type SavePersonResearchLinkErrorResponseJSON500 = ErrorResponse
+
+type SavePersonResearchLinkErrorResponseJSON503 = ErrorResponse
+
+type SavePersonResearchLinkErrorResponseJSONDefault = ErrorResponse
+
+type StartPersonResearchResponseJSON = StartPersonResearchResponse
+
+type StartPersonResearchErrorResponse = ErrorResponse
+
+type StartPersonResearchErrorResponseJSON = ErrorResponse
+
+type StartPersonResearchErrorResponseJSON404 = ErrorResponse
+
+type StartPersonResearchErrorResponseJSON409 = ErrorResponse
+
+type StartPersonResearchErrorResponseJSON422 = ErrorResponse
+
+type StartPersonResearchErrorResponseJSON500 = ErrorResponse
+
+type StartPersonResearchErrorResponseJSON503 = ErrorResponse
+
+type StartPersonResearchErrorResponseJSONDefault = ErrorResponse
+
 type SplitPersonMergeResponse = PersonSplitResult
 
 type SplitPersonMergeErrorResponse = ErrorResponse
@@ -7816,6 +7852,36 @@ type GetPersonResearchResp struct {
 	JSON404      *GetPersonResearchErrorResponseJSON404
 	JSON503      *GetPersonResearchErrorResponseJSON503
 	JSONDefault  *GetPersonResearchErrorResponseJSONDefault
+}
+
+type SavePersonResearchLinkResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON201      *SavePersonResearchLinkResponse
+	JSON400      *SavePersonResearchLinkErrorResponse
+	JSON401      *SavePersonResearchLinkErrorResponseJSON
+	JSON404      *SavePersonResearchLinkErrorResponseJSON404
+	JSON409      *SavePersonResearchLinkErrorResponseJSON409
+	JSON422      *SavePersonResearchLinkErrorResponseJSON422
+	JSON500      *SavePersonResearchLinkErrorResponseJSON500
+	JSON503      *SavePersonResearchLinkErrorResponseJSON503
+	JSONDefault  *SavePersonResearchLinkErrorResponseJSONDefault
+}
+
+type StartPersonResearchResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON202      *StartPersonResearchResponseJSON
+	JSON400      *StartPersonResearchErrorResponse
+	JSON401      *StartPersonResearchErrorResponseJSON
+	JSON404      *StartPersonResearchErrorResponseJSON404
+	JSON409      *StartPersonResearchErrorResponseJSON409
+	JSON422      *StartPersonResearchErrorResponseJSON422
+	JSON500      *StartPersonResearchErrorResponseJSON500
+	JSON503      *StartPersonResearchErrorResponseJSON503
+	JSONDefault  *StartPersonResearchErrorResponseJSONDefault
 }
 
 type SplitPersonMergeResp200Headers struct {

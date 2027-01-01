@@ -398,6 +398,7 @@ import type {
   PersonBriefRun,
   PersonBriefVersionsResponse,
   PersonCardResult,
+  PersonContactPoint,
   PersonCreateInput,
   PersonDayPage,
   PersonDaysPage,
@@ -468,6 +469,7 @@ import type {
   RunSavedViewPathParameters,
   RunSavedViewRequest,
   RunSavedViewResponse,
+  SavePersonResearchLinkPathParameters,
   SavedView,
   SavedViewsResponse,
   SchedulerStatusResponse,
@@ -504,6 +506,9 @@ import type {
   SplitPersonRequest,
   StageDeletionRequest,
   StageDeletionResponse,
+  StartPersonResearchPathParameters,
+  StartPersonResearchRequest,
+  StartPersonResearchResponse,
   StatsResponse,
   Status,
   StatusMessageResponse,
@@ -4121,6 +4126,39 @@ export const getPersonResearch = (
       url: `/api/v1/people/${encodeURIComponent(String(id))}/research`,
       method: "GET",
       params,
+    },
+    options,
+  );
+};
+/**
+ * @summary Save a cited page as a person's link
+ */
+export const savePersonResearchLink = (
+  { id, citationId }: SavePersonResearchLinkPathParameters,
+  options?: SecondParameter<typeof orvalFetch<PersonContactPoint>>,
+) => {
+  return orvalFetch<PersonContactPoint>(
+    {
+      url: `/api/v1/people/${encodeURIComponent(String(id))}/research/citations/${encodeURIComponent(String(citationId))}/link`,
+      method: "POST",
+    },
+    options,
+  );
+};
+/**
+ * @summary Start a web lookup for one person
+ */
+export const startPersonResearch = (
+  { id }: StartPersonResearchPathParameters,
+  startPersonResearchRequest: StartPersonResearchRequest,
+  options?: SecondParameter<typeof orvalFetch<StartPersonResearchResponse>>,
+) => {
+  return orvalFetch<StartPersonResearchResponse>(
+    {
+      url: `/api/v1/people/${encodeURIComponent(String(id))}/research/runs`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: startPersonResearchRequest,
     },
     options,
   );

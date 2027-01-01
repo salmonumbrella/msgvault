@@ -6,13 +6,16 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/personenrichment"
 	"go.kenn.io/msgvault/internal/scheduler"
+	"go.kenn.io/msgvault/internal/scheduler/daemonjobs"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/enrichment"
 	"go.kenn.io/msgvault/internal/testutil/enrichmenttest"
@@ -42,7 +45,7 @@ func TestPersonEnrichmentScheduleResumesRunningRunsAcrossSecondPage(t *testing.T
 	}
 	slices.Reverse(oldIDs)
 	var calls []int64
-	runner := &schedule{
+	runner := &Schedule{
 		Store:           enrichment.New(f.Store),
 		runningPageSize: 2,
 		Worker: scheduleEnrichmentWorkerFunc(func(_ context.Context, runID int64) (bool, error) {
@@ -92,7 +95,7 @@ func TestPersonEnrichmentScheduleClaimsQueuedRunsBeforeNewOccurrence(t *testing.
 			seed.key, seed.started, seed.started).Scan(seed.id))
 	}
 	calls := make([]int64, 0, 3)
-	runner := &schedule{
+	runner := &Schedule{
 		Store: enrichment.New(f.Store), CatchUpLimit: 200,
 		Worker: scheduleEnrichmentWorkerFunc(func(_ context.Context, runID int64) (bool, error) {
 			calls = append(calls, runID)
@@ -170,7 +173,7 @@ func TestPersonEnrichmentScheduleResumesRunningRunAfterCrash(t *testing.T) {
 		}
 		return true, repo.ReleaseWork(ctx, lease.Token, personenrichment.WorkRelease{Outcome: "complete"})
 	})
-	runner := &schedule{Store: repo, Worker: worker, CatchUpLimit: 200}
+	runner := &Schedule{Store: repo, Worker: worker, CatchUpLimit: 200}
 
 	now = base.Add(2 * time.Minute)
 	require.NoError(runner.Wake(t.Context(), now))
@@ -229,8 +232,10 @@ func TestPersonEnrichmentScheduleRegistersWithoutResolvingProviderCredentials(t 
 		},
 	}
 	sched := scheduler.New(nil)
-	require.NoError(Register(t.Context(), sched, f.Store, config,
-		CredentialsForConfig(enrichmenttest.Config(t))))
+	runner, err := Register(t.Context(), sched, f.Store, config,
+		CredentialsForConfig(enrichmenttest.Config(t)))
+	require.NoError(err)
+	require.NotNil(runner)
 	assert.True(sched.IsJobScheduled(Name))
 
 	var profiles int
@@ -310,7 +315,7 @@ func TestPersonEnrichmentScheduleRealWorkerPollsAndRetriesAcrossRestart(t *testi
 	}, map[string]personenrichment.ProviderConfig{config.Name: config}, func(string) (string, bool) {
 		return "restart-secret", true
 	})
-	runner := &schedule{Store: repo, Worker: restarted, CatchUpLimit: 200}
+	runner := &Schedule{Store: repo, Worker: restarted, CatchUpLimit: 200}
 	require.NoError(runner.Wake(t.Context(), now))
 	old, err := repo.GetPersonEnrichmentRunContext(t.Context(), oldRun.ID)
 	require.NoError(err)
@@ -332,7 +337,7 @@ func TestPersonEnrichmentScheduleRealWorkerPollsAndRetriesAcrossRestart(t *testi
 	}, map[string]personenrichment.ProviderConfig{config.Name: config}, func(string) (string, bool) {
 		return "restart-secret", true
 	})
-	runner = &schedule{Store: repo, Worker: restarted, CatchUpLimit: 200}
+	runner = &Schedule{Store: repo, Worker: restarted, CatchUpLimit: 200}
 	require.NoError(runner.Wake(t.Context(), now))
 	old, err = repo.GetPersonEnrichmentRunContext(t.Context(), oldRun.ID)
 	require.NoError(err)
@@ -406,7 +411,7 @@ func TestPersonEnrichmentScheduleRealWorkerIsolatesProviderCredentialsAndFailure
 		}
 		return "", false
 	})
-	runner := &schedule{Store: enrichment.New(f.Store), Worker: worker, CatchUpLimit: 200}
+	runner := &Schedule{Store: enrichment.New(f.Store), Worker: worker, CatchUpLimit: 200}
 	require.NoError(runner.Wake(t.Context(), now))
 	assert.Zero(missingFactories)
 	assert.Equal(1, failingFactories)
@@ -461,10 +466,12 @@ func TestRegisterPersonEnrichmentJobCancelsWorkForUnavailableProfiles(t *testing
 				t.Setenv("UNAVAILABLE_PROFILE_SUPPRESSION_KEY", strings.Repeat("s", 32))
 			}
 			sched := scheduler.New(nil)
-			requirements.NoError(Register(t.Context(), sched, f.Store, personenrichment.Config{
+			runner, err := Register(t.Context(), sched, f.Store, personenrichment.Config{
 				Enabled: enrichmentEnabled, Schedule: "*/15 * * * *", BatchSize: 25, LeaseDuration: time.Minute,
 				SuppressionKeyEnv: "UNAVAILABLE_PROFILE_SUPPRESSION_KEY", Providers: providers,
-			}, CredentialsForConfig(enrichmenttest.Config(t))))
+			}, CredentialsForConfig(enrichmenttest.Config(t)))
+			requirements.NoError(err)
+			checks.Equal(enrichmentEnabled, runner != nil)
 
 			stored, err := enrichment.New(f.Store).GetPersonEnrichmentAttemptContext(t.Context(), attempt.ID)
 			requirements.NoError(err)
@@ -530,7 +537,7 @@ func TestScheduledEnrichmentCountsPersonWaitingImmediatelyAfterKeyRejection(t *t
 	}, map[string]personenrichment.ProviderConfig{config.Name: config}, func(string) (string, bool) {
 		return "rejected-key", true
 	})
-	runner := &schedule{
+	runner := &Schedule{
 		Store: repo, Worker: worker, CatchUpLimit: 200,
 		ActiveProfileFingerprints: []string{profile.Fingerprint},
 	}
@@ -540,4 +547,131 @@ func TestScheduledEnrichmentCountsPersonWaitingImmediatelyAfterKeyRejection(t *t
 	require.NoError(err)
 	require.True(state.Paused)
 	require.Equal(int64(1), state.Waiting)
+}
+
+func TestRunNow(t *testing.T) {
+	for _, mode := range []string{"one", "together", "during wake", "restart"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			f := storetest.New(t)
+			now := time.Now().UTC().Add(time.Minute).Truncate(time.Second)
+			config, profile, target := enrichmenttest.WorkerProfile(t, f, "manual", "MANUAL_TEST_KEY")
+			repo := enrichment.New(f.Store)
+			_, _, err := repo.GrantPersonEnrichmentConsent(ctx, profile.Fingerprint, "test")
+			require.NoError(t, err)
+			var runs []*personenrichment.DurableRun
+			var unrelated int64
+			for i, email := range []string{"first@example.test", "second@example.test"} {
+				person := enrichmenttest.Person(t, f, email)
+				_, err = f.Store.SetPersonTrackingContext(ctx, person.ID, true)
+				require.NoError(t, err)
+				if i == 1 && mode == "one" {
+					unrelated = person.ID
+					break
+				}
+				run, created, err := repo.StartManualPersonEnrichmentRunContext(ctx, person.ID, profile.Fingerprint, email, now, nil)
+				require.NoError(t, err)
+				require.True(t, created)
+				runs = append(runs, run)
+			}
+			var starts []string
+			var pending personenrichment.Request
+			provider := &enrichmenttest.Provider{
+				StartFunc: func(_ context.Context, req personenrichment.Request) (personenrichment.Attempt, error) {
+					starts = append(starts, req.Identity.Email)
+					attempt := personenrichment.Attempt{RequestID: req.RequestHash[:16], AdapterVersion: "schedule-adapter-v1", SchemaVersion: "schedule-wire-v1", ProgramFingerprint: enrichmenttest.ProgramFingerprint(t)}
+					if mode == "restart" && len(starts) == 1 {
+						pending = req
+						attempt.State = personenrichment.AttemptPending
+						attempt.JobID = "pending-job"
+						attempt.PollAfter = time.Minute
+						attempt.StartedAt = now
+					} else {
+						attempt.State = personenrichment.AttemptComplete
+						attempt.Result = new(enrichmenttest.Result(t, req, target, attempt.RequestID, ""))
+					}
+					return attempt, nil
+				},
+				PollFunc: func(_ context.Context, a personenrichment.Attempt) (personenrichment.Result, error) {
+					return enrichmenttest.Result(t, pending, target, a.RequestID, a.JobID), nil
+				},
+			}
+			worker := func() Worker {
+				return enrichmenttest.Worker(t, f.Store, now, map[string]personenrichment.ProviderFactory{
+					config.Name: func(personenrichment.ProviderConfig, string) (personenrichment.Provider, error) { return provider, nil },
+				}, map[string]personenrichment.ProviderConfig{config.Name: config}, func(string) (string, bool) { return "local", true })
+			}
+			gate := api.NewSerialOperationGate()
+			sched := scheduler.New(nil).WithWorkTracker(daemonjobs.Label(gate, "research"))
+			runner := &Schedule{Store: repo, Worker: worker(), CatchUpLimit: 200, scheduler: sched, ActiveProfileFingerprints: []string{profile.Fingerprint}}
+			stop := sync.OnceFunc(func() { <-sched.Stop().Done() })
+			t.Cleanup(stop)
+			done := make(chan error, 3)
+			require.NoError(t, sched.AddJob(scheduler.Job{Name: researchJob, Run: func(ctx context.Context) error {
+				err := runner.runPending(ctx, func(since time.Time) (Worker, error) {
+					assert.True(t, since.Equal(now))
+					return runner.Worker, nil
+				})
+				done <- err
+				return err
+			}}))
+			if mode == "restart" {
+				require.NoError(t, runner.RunNow(runs[0]))
+				require.NoError(t, <-done)
+				stop()
+				now = now.Add(2 * time.Minute)
+				recovered, err := repo.RecoverPersonEnrichmentRunsContext(ctx, now)
+				require.NoError(t, err)
+				require.Equal(t, int64(2), recovered)
+				runner.Worker = worker()
+				require.NoError(t, runner.Wake(ctx, now))
+			} else {
+				release, ok := gate.BeginWork()
+				require.True(t, ok)
+				release = sync.OnceFunc(release)
+				t.Cleanup(release)
+				if mode == "during wake" {
+					original := runner.Worker
+					runner.Worker = scheduleEnrichmentWorkerFunc(func(ctx context.Context, id int64) (bool, error) {
+						runner.Worker = original
+						if err := runner.RunNow(runs[0]); err != nil {
+							return false, err
+						}
+						return original.RunOnce(ctx, id)
+					})
+					require.NoError(t, runner.Wake(ctx, now))
+				} else {
+					for _, run := range runs {
+						require.NoError(t, runner.RunNow(run))
+					}
+				}
+				release()
+				require.NoError(t, <-done)
+			}
+			stop()
+			if mode == "one" {
+				assert.Equal(t, []string{"first@example.test"}, starts)
+				work, err := repo.ListPersonEnrichmentWorkContext(ctx, enrichment.PersonEnrichmentWorkFilter{PersonID: unrelated, Limit: 10})
+				require.NoError(t, err)
+				require.Len(t, work, 1)
+				assert.Nil(t, work[0].RunID)
+			} else {
+				assert.ElementsMatch(t, []string{"first@example.test", "second@example.test"}, starts)
+			}
+			for i, run := range runs {
+				got, err := repo.GetPersonEnrichmentRunContext(ctx, run.ID)
+				require.NoError(t, err)
+				if mode == "restart" && i == 1 {
+					assert.Equal(t, "failed", got.State)
+				} else {
+					assert.Equal(t, "succeeded", got.State)
+				}
+			}
+			if mode == "one" || mode == "together" {
+				var n int
+				require.NoError(t, f.Store.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM person_enrichment_runs WHERE kind='scheduled'").Scan(&n))
+				assert.Zero(t, n)
+			}
+		})
+	}
 }

@@ -222,6 +222,7 @@ func (resolve Routes) RegisterPersonFactRoutes(api huma.API) {
 	research.Responses = apiwire.JSONResponsesFor[PersonResearchResponse](api)
 	apiwire.AddErrorResponses(api, research.Responses, http.StatusBadRequest, http.StatusUnauthorized, http.StatusNotFound, http.StatusServiceUnavailable)
 	apiwire.RegisterRawRoute(api, research, resolve.bind((*Handler).handlePersonResearch))
+	resolve.registerPersonResearchRoutes(api)
 
 	summary := apiwire.NewOperation("getPersonFactSummary", http.MethodGet,
 		"/people/{id}/fact-summary", "Get person fact summary")

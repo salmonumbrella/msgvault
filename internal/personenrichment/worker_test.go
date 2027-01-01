@@ -2856,7 +2856,7 @@ func TestWorkerManualRetryClearsCredentialPause(t *testing.T) {
 	}}
 	var factory personenrichment.ProviderFactory = func(personenrichment.ProviderConfig, string) (personenrichment.Provider, error) { return provider, nil }
 	lookup := func(personID int64, key string) personenrichment.FailureClass {
-		run, _, err := f.repo.StartManualPersonEnrichmentRunContext(t.Context(), personID, f.profile.Fingerprint, key, now)
+		run, _, err := f.repo.StartManualPersonEnrichmentRunContext(t.Context(), personID, f.profile.Fingerprint, key, now, nil)
 		require.NoError(t, err)
 		worker, err := personenrichment.NewWorker(f.repo, f.store, f.gate(t, func(string) (string, bool) { return "test-key", true }),
 			map[string]personenrichment.ProviderFactory{f.config.Name: factory}, opts)

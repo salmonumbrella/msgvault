@@ -595,3 +595,23 @@ func TestPersonEnrichmentCompleteRunDerivesTruthfulState(t *testing.T) {
 		checks.Equal(int64(1), got.SuppressedCount)
 	})
 }
+
+func TestManualResearchAdmission(t *testing.T) {
+	f := newEnrichmentTriggerFixture(t, 1)
+	ctx := t.Context()
+	start := func(key string) error {
+		_, _, err := f.repo.StartManualPersonEnrichmentRunContext(ctx, f.person.ID, f.profiles[0].Fingerprint, key, f.now, nil)
+		return err
+	}
+	require.ErrorIs(t, start("lookup"), enrichment.ErrNotTracked)
+	_, err := f.store.SetPersonTrackingContext(ctx, f.person.ID, true)
+	require.NoError(t, err)
+	require.ErrorIs(t, start("lookup"), personenrichment.ErrConsentRequired)
+	f.grant(t, 0)
+	require.Len(t, f.work(t, 0), 1)
+	require.NoError(t, start("lookup"))
+	require.ErrorIs(t, start("busy"), enrichment.ErrResearchInProgress)
+	var count int
+	require.NoError(t, f.store.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM person_enrichment_runs").Scan(&count))
+	assert.Equal(t, 1, count)
+}

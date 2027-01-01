@@ -244,6 +244,8 @@ type AppendPersonNoteBody = AppendPersonNoteRequest
 
 type PatchPersonStructuredProfileBody = PersonProfilePatchRequest
 
+type StartPersonResearchBody = StartPersonResearchRequest
+
 type SplitPersonMergeBody = SplitPersonRequest
 
 type SetPersonTrackingBody = PutPersonTrackingRequest
