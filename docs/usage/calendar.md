@@ -228,10 +228,12 @@ When `username` is an email address, the events belong to that account, so
 [imported `.ics` files](../cli-reference.md#import-ics), so `calendar events`
 lists them with your other calendars and repeating events expand into
 occurrences. A resource that is not valid iCalendar is skipped and counted in
-the sync summary. So is an event that the server lists but reports missing in a
-group request, if asking for it on its own fails with anything other than 404 or
-410. While any are skipped, the sync does not mark events deleted, because a
-skipped resource might hold one of them.
+the sync summary. When the server lists an event but reports it missing in a
+group request, msgvault asks for it on its own. A 404 or 410 from the event's own
+address confirms that it is gone. If the request fails in another way, or the
+calendar's time limit runs out first, the event counts as skipped. A sync that
+skips anything in a calendar marks no events deleted in that calendar, because a
+skipped resource might hold one of them. Other calendars are not affected.
 
 ## Sync events
 
