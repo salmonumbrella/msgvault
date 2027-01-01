@@ -121,6 +121,15 @@ export function newTags(text: string, existing: PersonCategory[]): string[] {
 
 const unusablePhoto = 'Choose a JPEG, PNG, WebP or GIF image.';
 
+function hasTransparency(context: CanvasRenderingContext2D): boolean {
+  const { width, height } = context.canvas;
+  const { data } = context.getImageData(0, 0, width, height);
+  for (let alpha = 3; alpha < data.length; alpha += 4) {
+    if (data[alpha] < 255) return true;
+  }
+  return false;
+}
+
 /** Redraws a photo at most 512 on a side, which leaves its location and other metadata behind. */
 async function fitPhoto(file: File): Promise<{ type: string; data: string }> {
   // The browser applies the photo's rotation as it decodes.
@@ -136,7 +145,7 @@ async function fitPhoto(file: File): Promise<{ type: string; data: string }> {
   }
   bitmap.close();
   if (!context) throw new Error(unusablePhoto);
-  const type = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+  const type = hasTransparency(context) ? 'image/png' : 'image/jpeg';
   return { type, data: canvas.toDataURL(type).split(',')[1] };
 }
 

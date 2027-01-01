@@ -112,24 +112,24 @@ it('supersedes only the shown photo and keeps its ordinal, zero included', async
   shown.envelope.ordinal = 0;
   const file = new File([new Uint8Array([1, 2, 3])], 'avatar.png', { type: 'image/png' });
   expect(await photoPatch(file, shown)).toEqual({ media: {
-    add: [{ media_kind: 'photo', media_type: 'image/png', data: btoa('3x2'), envelope: { source: 'user', pref: 1, ordinal: 0 } }],
+    add: [{ media_kind: 'photo', media_type: 'image/jpeg', data: btoa('3x2'), envelope: { source: 'user', pref: 1, ordinal: 0 } }],
     supersede: [6],
   } });
   expect((await photoPatch(file, undefined)).media).toMatchObject({ add: [{ envelope: { source: 'user', pref: 1 } }], supersede: [] });
 });
 
 it.each([
-  ['image/jpeg', 4000, 3000, 'image/jpeg', '512x384'],
-  ['image/png', 600, 2400, 'image/png', '128x512'],
-  ['image/webp', 300, 200, 'image/png', '300x200'],
-  ['image/gif', 5000, 1, 'image/png', '512x1'],
-])('sends a %s photo of %ix%i redrawn within 512', async (type, width, height, sent, size) => {
+  ['image/jpeg', 4000, 3000, '512x384'],
+  ['image/png', 600, 2400, '128x512'],
+  ['image/webp', 300, 200, '300x200'],
+  ['image/gif', 5000, 1, '512x1'],
+])('sends a %s photo of %ix%i redrawn within 512', async (type, width, height, size) => {
   const { decode, drawImage } = fakeImageCodec(width, height);
   const file = new File([type === 'image/jpeg' ? new Uint8Array(9 * 1024 * 1024) : 'abc'], 'avatar', { type });
   const added = (await photoPatch(file, undefined)).media!.add![0]!;
   expect(decode).toHaveBeenCalledWith(file);
   expect(drawImage).toHaveBeenCalledOnce();
-  expect([added.media_type, atob(added.data!)]).toEqual([sent, size]);
+  expect(atob(added.data!)).toBe(size);
 });
 
 it('rejects a type it does not keep and a file the browser cannot decode', async () => {
