@@ -33,13 +33,16 @@ import type {
   SetPersonAttributeRequest as GeneratedSetPersonAttributeRequest,
   StructuredPersonProfile as GeneratedStructuredPersonProfile,
 } from '../api/generated/models';
+import type { ExploreURLState } from '../explore/models';
 
 export interface DirectoryURLState {
+  relationshipCadence: ExploreURLState['relationshipCadence'];
   directoryQuery: string;
   directoryContactState: string;
   directoryCategory: string;
   directoryOrganization: string;
   directoryGroup: number | null;
+  directoryArchived: boolean;
   directoryPrimaryChannel: string;
   directoryLastContactAfter: string;
   directoryLastContactBefore: string;

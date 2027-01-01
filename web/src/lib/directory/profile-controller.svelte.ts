@@ -464,7 +464,7 @@ export class DirectoryProfileController {
   }
   private async completeAttributeWrite(slug: string, response: { value?: PersonAttributeValue; superseded?: PersonAttributeValue }, draftGeneration: number): Promise<void> {
     this.applyAttributeWrite(slug, response.value, response.superseded);
-    if (slug !== 'primary_channel') await this.invalidateRow();
+    if (slug !== 'primary_channel') await this.invalidateRow(undefined, slug === 'contact_frequency');
     await this.completeMutation(draftGeneration, true);
   }
   private prepareMutation(draft: DirectoryProfileDraft): number | DirectoryProfileOperationBlocked {

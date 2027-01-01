@@ -2901,6 +2901,16 @@ type CreatePersonErrorResponseJSON = ErrorResponse
 
 type CreatePersonErrorResponseJSONDefault = ErrorResponse
 
+type SetPeopleArchiveResponse = PeopleArchiveResponse
+
+type SetPeopleArchiveErrorResponse = ErrorResponse
+
+type SetPeopleArchiveErrorResponseJSON = ErrorResponse
+
+type SetPeopleArchiveErrorResponseJSON503 = ErrorResponse
+
+type SetPeopleArchiveErrorResponseJSONDefault = ErrorResponse
+
 type GetPersonByUIDResponse = Person
 
 type GetPersonByUIDErrorResponse = ErrorResponse
@@ -3124,6 +3134,26 @@ type UpdatePersonAgendaItemErrorResponseJSON422 = ErrorResponse
 type UpdatePersonAgendaItemErrorResponseJSON503 = ErrorResponse
 
 type UpdatePersonAgendaItemErrorResponseJSONDefault = ErrorResponse
+
+type GetPersonArchiveResponse = PersonArchive
+
+type GetPersonArchiveErrorResponse = ErrorResponse
+
+type GetPersonArchiveErrorResponseJSON = ErrorResponse
+
+type GetPersonArchiveErrorResponseJSON503 = ErrorResponse
+
+type GetPersonArchiveErrorResponseJSONDefault = ErrorResponse
+
+type SetPersonArchiveResponse = PersonArchive
+
+type SetPersonArchiveErrorResponse = ErrorResponse
+
+type SetPersonArchiveErrorResponseJSON = ErrorResponse
+
+type SetPersonArchiveErrorResponseJSON503 = ErrorResponse
+
+type SetPersonArchiveErrorResponseJSONDefault = ErrorResponse
 
 type ListPersonAttributesResponse = PersonAttributesResponse
 
@@ -7235,6 +7265,17 @@ type CreatePersonResp struct {
 	JSONDefault  *CreatePersonErrorResponseJSONDefault
 }
 
+type SetPeopleArchiveResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *SetPeopleArchiveResponse
+	JSON400      *SetPeopleArchiveErrorResponse
+	JSON404      *SetPeopleArchiveErrorResponseJSON
+	JSON503      *SetPeopleArchiveErrorResponseJSON503
+	JSONDefault  *SetPeopleArchiveErrorResponseJSONDefault
+}
+
 type GetPersonByUIDResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
@@ -7473,6 +7514,28 @@ type UpdatePersonAgendaItemResp struct {
 	JSON422      *UpdatePersonAgendaItemErrorResponseJSON422
 	JSON503      *UpdatePersonAgendaItemErrorResponseJSON503
 	JSONDefault  *UpdatePersonAgendaItemErrorResponseJSONDefault
+}
+
+type GetPersonArchiveResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *GetPersonArchiveResponse
+	JSON400      *GetPersonArchiveErrorResponse
+	JSON404      *GetPersonArchiveErrorResponseJSON
+	JSON503      *GetPersonArchiveErrorResponseJSON503
+	JSONDefault  *GetPersonArchiveErrorResponseJSONDefault
+}
+
+type SetPersonArchiveResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *SetPersonArchiveResponse
+	JSON400      *SetPersonArchiveErrorResponse
+	JSON404      *SetPersonArchiveErrorResponseJSON
+	JSON503      *SetPersonArchiveErrorResponseJSON503
+	JSONDefault  *SetPersonArchiveErrorResponseJSONDefault
 }
 
 type ListPersonAttributesResp struct {

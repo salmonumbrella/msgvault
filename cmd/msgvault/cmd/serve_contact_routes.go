@@ -25,6 +25,20 @@ func (a *storeAPIAdapter) ClearDeliveryPolicyContext(ctx context.Context, w stor
 	return a.store.ClearDeliveryPolicyContext(ctx, w)
 }
 
+var _ directory.PersonArchiveStore = (*storeAPIAdapter)(nil)
+
+func (a *storeAPIAdapter) GetPersonArchiveContext(ctx context.Context, personID int64) (*store.PersonArchive, error) {
+	return a.store.GetPersonArchiveContext(ctx, personID)
+}
+
+func (a *storeAPIAdapter) SetPersonArchiveContext(ctx context.Context, personID int64, archived bool) (*store.PersonArchive, error) {
+	return a.store.SetPersonArchiveContext(ctx, personID, archived)
+}
+
+func (a *storeAPIAdapter) SetPeopleArchiveContext(ctx context.Context, personIDs []int64, archived bool) ([]int64, error) {
+	return a.store.SetPeopleArchiveContext(ctx, personIDs, archived)
+}
+
 var _ directory.PersonGroupStore = (*storeAPIAdapter)(nil)
 
 func (a *storeAPIAdapter) ListPersonGroupsContext(ctx context.Context) ([]store.PersonGroup, error) {

@@ -451,7 +451,10 @@ msgvault person directory --last-contact-after 2026-06-01 --cursor "<next_cursor
 
 ### Keep in touch with contact lists
 
-Use the [Web UI’s Keep in touch filter](../web-ui.md#people-and-domains) to find people to contact.
+Use the [Web UI’s Keep in touch filter](../web-ui.md#people-and-domains) to find
+people to contact. To see everyone on a contact list, or to set or stop the list
+for several people at once, use the
+[saved people list](../web-ui.md#people-list-groups).
 
 A person's contact list is their `contact_frequency` attribute, an interval in
 days. Lists A, B, C, and D correspond to 21, 60, 180, and 365 days, while any
@@ -534,15 +537,16 @@ Groups**, or through the owner-only HTTP API. A person can belong to several
 groups.
 
 In Settings you can make, rename, reorder, and delete groups, change their
-icons, add people, and open a group's people in the People list. **Undo** takes
-out the person you just added. To remove people later, use the API. See
-[Settings › People](/docs/web-ui/#people-catalog-settings) for the controls.
+icons, add people, and open a group's people in the People list. See
+[Settings › People](/docs/web-ui/#people-catalog-settings) for the controls. To
+add or remove several people at once, use the
+[People list](../web-ui.md#people-list-groups).
 
 With the API, send `{"name":"Investors","icon":"briefcase"}` to
 `POST /api/v1/person-groups`. The new group goes last. Names must be unique
 after trimming spaces and ignoring case. A blank icon defaults to `users`.
 
-- `GET /api/v1/person-groups` lists groups in order with member counts.
+- `GET /api/v1/person-groups` lists groups in order. Counts exclude archived people.
   `GET /api/v1/people/{id}/groups` lists that person's groups with the same counts.
 - `PATCH /api/v1/person-groups/{group_id}` changes the name, icon, or both.
 - `PUT /api/v1/person-groups/order` takes every group ID once, in the order
@@ -565,6 +569,28 @@ Undoing the merge restores each person’s memberships unless you removed them
 or deleted the group afterward. If a split returns only some of the absorbed
 person’s addresses, their memberships stay with the merged profile. This also
 applies if an earlier split already returned some of those addresses.
+
+## Archive a person
+
+If you no longer need someone in your Directory, you can hide them and bring
+them back later. Archiving hides them from the Directory, its contact list
+counts, group counts, and the Web UI's related-person picker.
+You keep their messages, saved details, linked addresses, groups, and contact
+list. They can still appear in searches and relationship results.
+
+In the Web UI, [select saved people and press **Archive**](../web-ui.md#people-list-groups),
+or **Unarchive** in **Filter → Archived people**.
+
+You can also use the owner-only HTTP API. For example, to archive person 12, send
+`{"archived":true}` to `PUT /api/v1/people/12/archive`. To find people you
+archived, use `GET /api/v1/people/directory?archived=only`. To bring person 12
+back, send `{"archived":false}` to the same path as before.
+After archiving someone or bringing them back, reload the list from the first page.
+
+Archiving happens only in msgvault. It leaves the published contact card
+alone, publishes nothing, and starts no paid lookup. Your address book
+can still update the person. If the last card disappears from the address
+book, msgvault keeps the archived person.
 
 ## Keep private notes
 

@@ -168,6 +168,10 @@ var registry = map[string]TableSpec{
 		TableName: "person_participants", KeyColumn: "participant_id", Snapshot: false,
 		PersonReferences: []Reference{directPersonReference("person_id")},
 	},
+	"person_archive": {
+		TableName: "person_archive", KeyColumn: "person_id", Snapshot: true,
+		PersonReferences: []Reference{directPersonReference("person_id")},
+	},
 	"person_tracking": {
 		TableName: "person_tracking", KeyColumn: "person_id", Snapshot: true,
 		PersonReferences: []Reference{directPersonReference("person_id")},

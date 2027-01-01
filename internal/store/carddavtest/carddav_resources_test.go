@@ -1291,19 +1291,22 @@ func TestCardDAVApplyMissingOwnerConflictCaptureRollsBackWholePlan(t *testing.T)
 }
 
 func TestCardDAVRemoteChangesIgnoreDeliveryPolicyOwnership(t *testing.T) {
-	t.Run("delivery-policy", func(t *testing.T) { testCardDAVRemoteEdit(t, false, false) })
-	t.Run("group", func(t *testing.T) { testCardDAVRemoteEdit(t, true, false) })
-	t.Run("group-with-owner-edit", func(t *testing.T) { testCardDAVRemoteEdit(t, true, true) })
+	for _, mode := range []string{"delivery-policy", "group", "archive", "unarchive"} {
+		t.Run(mode, func(t *testing.T) { testCardDAVRemoteEdit(t, mode, false) })
+		if mode == "group" {
+			t.Run(mode+"-with-owner-edit", func(t *testing.T) { testCardDAVRemoteEdit(t, mode, true) })
+		}
+	}
 }
 
-func testCardDAVRemoteEdit(t *testing.T, grouped, edited bool) {
+func testCardDAVRemoteEdit(t *testing.T, mode string, edited bool) {
 	t.Helper()
 	assert, require := assert.New(t), require.New(t)
 	st, account, book := storetest.NewCardDAVStore(t)
 	ctx, repo := t.Context(), carddavrepo.New(st.Core())
 	input := carddavfixture.RemoteResource(book.CanonicalURL+"alice.vcf", "remote-alice", "Alice", "alice@example.test", `"one"`)
 	var changed carddavrecord.RemoteResource
-	if grouped {
+	if mode != "delivery-policy" {
 		setPhone := func(card *carddavrecord.RemoteResource, phone string) {
 			card.Phones = []string{phone}
 			card.RemoteBody = bytes.Replace(card.RemoteBody, []byte("END:VCARD"), []byte("TEL:"+phone+"\r\nEND:VCARD"), 1)
@@ -1330,12 +1333,21 @@ func testCardDAVRemoteEdit(t *testing.T, grouped, edited bool) {
 		require.NoError(err)
 	}
 	var groupID int64
-	if grouped {
-		group, err := st.CreatePersonGroupContext(ctx, "Board", "")
-		require.NoError(err)
-		_, err = st.AddPersonGroupMembersContext(ctx, group.ID, []int64{person.ID})
-		require.NoError(err)
-		groupID = group.ID
+	if mode != "delivery-policy" {
+		if mode == "group" {
+			group, err := st.CreatePersonGroupContext(ctx, "Board", "")
+			require.NoError(err)
+			_, err = st.AddPersonGroupMembersContext(ctx, group.ID, []int64{person.ID})
+			require.NoError(err)
+			groupID = group.ID
+		} else {
+			_, err = st.SetPersonArchiveContext(ctx, person.ID, true)
+			require.NoError(err)
+			if mode == "unarchive" {
+				_, err = st.SetPersonArchiveContext(ctx, person.ID, false)
+				require.NoError(err)
+			}
+		}
 		var publications, work int
 		require.NoError(st.DB().QueryRowContext(ctx, `SELECT
 			(SELECT COUNT(*) FROM carddav_publications),
@@ -1359,8 +1371,8 @@ func testCardDAVRemoteEdit(t *testing.T, grouped, edited bool) {
 		SyncRevision: books[0].SyncRevision, ReplaceAll: true, Upserts: []carddavrecord.RemoteResource{changed},
 	}
 	if edited {
-		// A local fingerprint mismatch alone can cause a conflict even if joining
-		// the group incorrectly advanced the dirty card's revision baseline.
+		// A local fingerprint mismatch alone can cause a conflict even if a
+		// Directory change incorrectly advanced the dirty card's revision baseline.
 		bound, err := repo.GetResource(ctx, book.ID, input.Href)
 		require.NoError(err)
 		require.NotNil(resource.PersonRevisionAtBind)
@@ -1379,7 +1391,7 @@ func testCardDAVRemoteEdit(t *testing.T, grouped, edited bool) {
 	points, err := st.ListPersonContactPointsContext(ctx, person.ID, true)
 	require.NoError(err)
 
-	if !grouped {
+	if mode == "delivery-policy" {
 		assert.Equal([]string{"alice-new@example.test"}, contactPointValues(points))
 		return
 	}
@@ -1403,10 +1415,20 @@ func testCardDAVRemoteEdit(t *testing.T, grouped, edited bool) {
 		SyncRevision: books[0].SyncRevision, RemovedHrefs: []string{input.Href},
 	})
 	require.NoError(err)
-	groups, err := st.ListPersonGroupsForPersonContext(ctx, person.ID)
-	require.NoError(err)
-	require.Len(groups, 1)
-	assert.Equal(groupID, groups[0].ID)
+	switch mode {
+	case "unarchive":
+		_, err = st.GetPersonContext(ctx, person.ID)
+		require.ErrorIs(err, store.ErrPersonNotFound)
+	case "archive":
+		state, err := st.GetPersonArchiveContext(ctx, person.ID)
+		require.NoError(err)
+		assert.True(state.Archived)
+	case "group":
+		groups, err := st.ListPersonGroupsForPersonContext(ctx, person.ID)
+		require.NoError(err)
+		require.Len(groups, 1)
+		assert.Equal(groupID, groups[0].ID)
+	}
 	_, err = repo.GetResource(ctx, book.ID, input.Href)
 	require.ErrorIs(err, carddavrecord.ErrResourceNotFound)
 }

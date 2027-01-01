@@ -141,6 +141,7 @@ export interface ExploreURLState {
   directoryOrganization: string;
   /** A person group's ID. */
   directoryGroup: number | null;
+  directoryArchived: boolean;
   directoryPrimaryChannel: string;
   directoryLastContactAfter: string;
   directoryLastContactBefore: string;
@@ -203,7 +204,7 @@ export interface ExploreURLState {
 /** The People list with no filter on it. */
 export const clearedPeopleFilters = {
   relationshipSaved: false, relationshipShowAll: false, relationshipCadence: '', relationshipDueWithinDays: null,
-  directoryContactState: '', directoryCategory: '', directoryOrganization: '', directoryGroup: null, directoryPrimaryChannel: '',
+  directoryContactState: '', directoryCategory: '', directoryOrganization: '', directoryGroup: null, directoryArchived: false, directoryPrimaryChannel: '',
   directoryLastContactAfter: '', directoryLastContactBefore: '',
 } satisfies Partial<ExploreURLState>;
 

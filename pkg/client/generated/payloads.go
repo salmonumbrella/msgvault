@@ -210,6 +210,8 @@ type GetParticipantTimelineBody = ExploreHTTPRequest
 
 type CreatePersonBody = CreatePersonRequest
 
+type SetPeopleArchiveBody = PeopleArchiveRequest
+
 type CreateStandalonePersonBody = PersonCreateInput
 
 type GetDeliveryPolicyBody = DeliveryPolicyQuery
@@ -225,6 +227,8 @@ type CreatePersonAgendaItemBody = PersonAgendaCreateRequest
 type LinkPersonAgendaItemBody = PersonAgendaLinkRequest
 
 type UpdatePersonAgendaItemBody = PersonAgendaUpdateRequest
+
+type SetPersonArchiveBody = PersonArchiveRequest
 
 type SetPersonAttributeBody = SetPersonAttributeRequest
 

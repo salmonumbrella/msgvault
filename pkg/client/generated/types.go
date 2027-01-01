@@ -4274,6 +4274,7 @@ func (d DirectoryPeopleResponse) Validate() error {
 }
 
 type DirectoryPersonSummary struct {
+	ArchivedAt         *time.Time                `json:"archived_at,omitempty"`
 	Cadence            *DirectoryCadence         `json:"cadence,omitempty"`
 	CarddavBindings    []CardDAVBinding          `json:"carddav_bindings" validate:"required"`
 	Categories         []string                  `json:"categories" validate:"required"`
@@ -11989,6 +11990,36 @@ func (p PatchSavedViewRequest) Validate() error {
 	return errors
 }
 
+type PeopleArchiveRequest struct {
+	Archived  bool    `json:"archived"`
+	PersonIds []int64 `json:"person_ids" validate:"required"`
+}
+
+func (p PeopleArchiveRequest) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.PersonIds, "required"); err != nil {
+		errors = errors.Append("PersonIds", err)
+	}
+	if p.PersonIds != nil && len(p.PersonIds) < 1 {
+		errors = errors.Add("PersonIds", fmt.Sprintf("must have at least 1 items, got %d", len(p.PersonIds)))
+	}
+	if len(p.PersonIds) > 500 {
+		errors = errors.Add("PersonIds", fmt.Sprintf("must have at most 500 items, got %d", len(p.PersonIds)))
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type PeopleArchiveResponse struct {
+	ChangedPersonIds []int64 `json:"changed_person_ids" validate:"required"`
+}
+
+func (p PeopleArchiveResponse) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
 type PeopleCodexLoginRequest struct {
 	Name string `json:"name" validate:"required,min=1"`
 }
@@ -12516,6 +12547,20 @@ type PersonAgendaUpdateRequest struct {
 
 func (p PersonAgendaUpdateRequest) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
+type PersonArchive struct {
+	Archived   bool       `json:"archived"`
+	ArchivedAt *time.Time `json:"archived_at" validate:"omitempty"`
+	PersonID   int64      `json:"person_id"`
+}
+
+func (p PersonArchive) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
+type PersonArchiveRequest struct {
+	Archived bool `json:"archived"`
 }
 
 type PersonAttributeConflictResponse struct {

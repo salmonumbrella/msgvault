@@ -52,6 +52,7 @@ type DirectoryPeopleQuery struct {
 	ContactState      string     `json:"contact_state,omitempty"`
 	Category          string     `json:"category,omitempty"`
 	Organization      string     `json:"organization,omitempty"`
+	Archived          string     `json:"archived,omitempty"`
 	GroupID           int64      `json:"group,omitzero"`
 	OrganizationID    int64      `json:"organization_id,omitzero"`
 	PrimaryChannel    string     `json:"primary_channel,omitempty"`
@@ -76,6 +77,7 @@ type DirectoryPersonSummary struct {
 	ContactState       string                    `json:"contact_state"`
 	LastContactAt      *time.Time                `json:"last_contact_at,omitempty"`
 	Categories         []string                  `json:"categories" nullable:"false"`
+	ArchivedAt         *time.Time                `json:"archived_at,omitempty"`
 	GroupIDs           []int64                   `json:"group_ids" nullable:"false"`
 	Organizations      []string                  `json:"organizations" nullable:"false"`
 }
@@ -100,6 +102,7 @@ type normalizedDirectoryPeopleQuery struct {
 	contactState      string
 	category          string
 	organization      string
+	archived          string
 	groupID           int64
 	organizationID    int64
 	primaryChannel    string
@@ -157,10 +160,14 @@ func normalizeDirectoryPeopleQuery(query DirectoryPeopleQuery) (normalizedDirect
 		contactState:   normalizeDirectoryText(query.ContactState),
 		category:       directoryFilterText(query.Category),
 		organization:   directoryFilterText(query.Organization),
+		archived:       query.Archived,
 		groupID:        query.GroupID,
 		organizationID: query.OrganizationID,
 		primaryChannel: normalizeDirectoryText(query.PrimaryChannel),
 		sort:           strings.TrimSpace(query.Sort),
+	}
+	if normalized.archived != "" && normalized.archived != "only" {
+		return normalized, fmt.Errorf("%w: archived must be only", ErrInvalidDirectoryQuery)
 	}
 	if normalized.organizationID < 0 {
 		return normalized, fmt.Errorf("%w: organization ID must not be negative", ErrInvalidDirectoryQuery)
@@ -217,6 +224,7 @@ func normalizeDirectoryPeopleQuery(query DirectoryPeopleQuery) (normalizedDirect
 		ContactState      string `json:"contact_state"`
 		Category          string `json:"category"`
 		Organization      string `json:"organization"`
+		Archived          string `json:"archived,omitempty"`
 		GroupID           int64  `json:"group,omitzero"`
 		OrganizationID    int64  `json:"organization_id,omitzero"`
 		PrimaryChannel    string `json:"primary_channel"`
@@ -225,7 +233,7 @@ func normalizeDirectoryPeopleQuery(query DirectoryPeopleQuery) (normalizedDirect
 		Sort              string `json:"sort"`
 	}{
 		Query: normalized.query, Address: normalized.address, Cadence: normalized.cadence, DueWithinDays: normalized.dueWithinDays, ContactState: normalized.contactState,
-		Category: normalized.category, Organization: normalized.organization, OrganizationID: normalized.organizationID, GroupID: normalized.groupID,
+		Category: normalized.category, Organization: normalized.organization, OrganizationID: normalized.organizationID, GroupID: normalized.groupID, Archived: normalized.archived,
 		PrimaryChannel:   normalized.primaryChannel,
 		LastContactAfter: normalized.lastContactAfter, LastContactBefore: normalized.lastContactBefore,
 		Sort: normalized.sort,
@@ -385,10 +393,11 @@ func (s *Store) directoryCandidateProjectionSQL(query normalizedDirectoryPeopleQ
 		where = append(where, `EXISTS (SELECT 1 `+s.currentOrganizationMembershipSQL()+` AND employment.person_id = dp.person_id)`)
 		filterArgs = append(filterArgs, query.organizationID)
 	}
-	filterSQL := "1 = 1"
-	if len(where) > 0 {
-		filterSQL = strings.Join(where, " AND ")
+	archive := "EXISTS (SELECT 1 FROM person_archive a WHERE a.person_id = dp.person_id)"
+	if query.archived == "" {
+		archive = "NOT " + archive
 	}
+	filterSQL := strings.Join(append(where, archive), " AND ")
 	var args []any
 	var querySQL string
 	sortExpression := "dp.order_key"
@@ -683,8 +692,9 @@ func (s *Store) hydrateDirectoryPeopleTx(ctx context.Context, tx *loggedTx, cand
 	}
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
 	rows, err := tx.QueryContext(ctx, `SELECT person.id, person.vcard_uid, person.display_name, person.revision,
-		projection.primary_channel, projection.contact_state, projection.last_contact_key
+		projection.primary_channel, projection.contact_state, projection.last_contact_key, a.archived_at
 		FROM persons person JOIN directory_people projection ON projection.person_id = person.id
+		LEFT JOIN person_archive a ON a.person_id = person.id
 		WHERE person.id IN (`+placeholders+`)`, ids...)
 	if err != nil {
 		return fmt.Errorf("hydrate directory people: %w", err)
@@ -694,12 +704,14 @@ func (s *Store) hydrateDirectoryPeopleTx(ctx context.Context, tx *loggedTx, cand
 		var vcardUID string
 		var displayName sql.NullString
 		var revision int64
+		var archivedAt *time.Time
 		var primaryChannel, contactState, lastContactKey string
-		if err := rows.Scan(&id, &vcardUID, &displayName, &revision, &primaryChannel, &contactState, &lastContactKey); err != nil {
+		if err := rows.Scan(&id, &vcardUID, &displayName, &revision, &primaryChannel, &contactState, &lastContactKey, &archivedAt); err != nil {
 			_ = rows.Close()
 			return fmt.Errorf("scan hydrated directory person: %w", err)
 		}
 		candidate := &candidates[byID[id]]
+		candidate.summary.ArchivedAt = archivedAt
 		candidate.summary.VCardUID = vcardUID
 		candidate.summary.Revision = revision
 		candidate.summary.PrimaryChannel = primaryChannel

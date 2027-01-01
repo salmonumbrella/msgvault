@@ -44,6 +44,8 @@ export class DirectoryController {
   category = $state('');
   organization = $state('');
   group = $state<number | null>(null);
+  archived = $state(false);
+  cadence = $state<DirectoryURLState['relationshipCadence']>('');
   primaryChannel = $state('');
   lastContactAfter = $state('');
   lastContactBefore = $state('');
@@ -82,16 +84,7 @@ export class DirectoryController {
    * one request because no cursor or accumulated rows belong to a URL entry.
    */
   applyURLState(state: DirectoryURLState, historyRestoration = false, loadSelection = true): void {
-    const filtersChanged =
-      this.query !== state.directoryQuery ||
-      this.contactState !== state.directoryContactState ||
-      this.category !== state.directoryCategory ||
-      this.organization !== state.directoryOrganization ||
-      this.group !== state.directoryGroup ||
-      this.primaryChannel !== state.directoryPrimaryChannel ||
-      this.lastContactAfter !== state.directoryLastContactAfter ||
-      this.lastContactBefore !== state.directoryLastContactBefore ||
-      this.sort !== state.directorySort;
+    const filtersChanged = !sameDirectoryFilters(this.urlState(), state);
     this.assignFilters(state);
     // The initial restoration can equal the controller's empty defaults; it
     // still needs page one, just like a back/forward restoration does.
@@ -103,16 +96,7 @@ export class DirectoryController {
   /** Updates URL-owned filters and discards the old cursor/request context. */
   setFilters(patch: Partial<DirectoryFilters>, history: DirectoryHistoryMode = 'push'): void {
     const next = { ...this.urlState(), ...patch };
-    const filtersChanged =
-      this.query !== next.directoryQuery ||
-      this.contactState !== next.directoryContactState ||
-      this.category !== next.directoryCategory ||
-      this.organization !== next.directoryOrganization ||
-      this.group !== next.directoryGroup ||
-      this.primaryChannel !== next.directoryPrimaryChannel ||
-      this.lastContactAfter !== next.directoryLastContactAfter ||
-      this.lastContactBefore !== next.directoryLastContactBefore ||
-      this.sort !== next.directorySort;
+    const filtersChanged = !sameDirectoryFilters(this.urlState(), next);
     if (!filtersChanged) return;
     this.assignFilters(next);
     this.commit(patch, history);
@@ -215,6 +199,13 @@ export class DirectoryController {
     for (const personID of personIDs) this.removeDeletedPerson(personID);
     await this.reloadFirstPage();
   }
+  async reconcilePeople(ids: readonly number[]): Promise<void> {
+    this.onWrite();
+    await Promise.all([
+      this.refreshLoadedPagesAfterSummaryWrite(),
+      this.selectedPersonID !== null && ids.includes(this.selectedPersonID) ? this.refreshSelectedPerson() : undefined,
+    ]);
+  }
   /** Identity changes rebind the selected profile; refresh it in place so History keeps its receipt. */
   async refreshSelectedPerson(): Promise<void> {
     await Promise.all([this.profile?.reload(false), this.entity?.load(), this.entity?.refreshNetwork()]);
@@ -297,6 +288,8 @@ export class DirectoryController {
       directoryCategory: this.category,
       directoryOrganization: this.organization,
       directoryGroup: this.group,
+      directoryArchived: this.archived,
+      relationshipCadence: this.cadence,
       directoryPrimaryChannel: this.primaryChannel,
       directoryLastContactAfter: this.lastContactAfter,
       directoryLastContactBefore: this.lastContactBefore,
@@ -310,6 +303,8 @@ export class DirectoryController {
     this.category = state.directoryCategory;
     this.organization = state.directoryOrganization;
     this.group = state.directoryGroup;
+    this.archived = state.directoryArchived;
+    this.cadence = state.relationshipCadence;
     this.primaryChannel = state.directoryPrimaryChannel;
     this.lastContactAfter = state.directoryLastContactAfter;
     this.lastContactBefore = state.directoryLastContactBefore;
@@ -328,6 +323,8 @@ export class DirectoryController {
       ...(filters.directoryContactState ? { contact_state: filters.directoryContactState } : {}),
       ...(filters.directoryCategory ? { category: filters.directoryCategory } : {}),
       ...(filters.directoryOrganization ? { organization: filters.directoryOrganization } : {}),
+      ...(filters.directoryArchived ? { archived: 'only' } : {}),
+      ...(filters.relationshipCadence ? { cadence: filters.relationshipCadence } : {}),
       ...(filters.directoryGroup ? { group: filters.directoryGroup } : {}),
       ...(filters.directoryPrimaryChannel ? { primary_channel: filters.directoryPrimaryChannel } : {}),
       ...(lastContactAfter ? { last_contact_after: lastContactAfter } : {}),
@@ -453,7 +450,8 @@ export class DirectoryController {
    * loaded page depth instead of approximating that normalization or
    * collapsing pagination to page one.
    */
-  private async refreshLoadedPagesAfterSummaryWrite(personID: number, overlay: DirectorySummaryOverlay): Promise<void> {
+  private async refreshLoadedPagesAfterSummaryWrite(personID?: number, overlay: DirectorySummaryOverlay = {}): Promise<void> {
+    if (this.loading) return this.loadFirstPage();
     const pageCount = Math.max(1, this.seenCursors.size + 1);
     const filters = this.urlState();
     const { controller, generation } = this.beginPageSequence();
@@ -536,6 +534,8 @@ function sameDirectoryFilters(left: DirectoryURLState, right: DirectoryURLState)
     left.directoryCategory === right.directoryCategory &&
     left.directoryOrganization === right.directoryOrganization &&
     left.directoryGroup === right.directoryGroup &&
+    left.directoryArchived === right.directoryArchived &&
+    left.relationshipCadence === right.relationshipCadence &&
     left.directoryPrimaryChannel === right.directoryPrimaryChannel &&
     left.directoryLastContactAfter === right.directoryLastContactAfter &&
     left.directoryLastContactBefore === right.directoryLastContactBefore &&

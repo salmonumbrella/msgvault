@@ -1058,6 +1058,9 @@ type ListDirectoryPeopleQuery struct {
 	// Organization Current canonical organization name
 	Organization *string `json:"organization,omitempty"`
 
+	// Archived Set to only to list archived people instead of the usual Directory
+	Archived *string `json:"archived,omitempty"`
+
 	// Group Only members of this person group (positive ID)
 	Group *int64 `json:"group,omitempty"`
 

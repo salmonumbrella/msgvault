@@ -34,7 +34,7 @@ func TestPeopleBrowserListDirectoryMapsQueryAndResponse(t *testing.T) {
 		writePeopleBrowserJSON(t, w, http.StatusOK, `{
             "next_cursor":"cursor-bytes-%2F%2B",
             "people":[{
-                "id":7,"vcard_uid":"person-uid-7",
+                "id":7,"archived_at":"2026-08-21T12:30:00.987654321Z","vcard_uid":"person-uid-7",
                 "carddav_bindings":[{"connection":"personal","book":"Personal",
                   "href":"https://contacts.example.test/book/person.vcf",
                   "remote_uid":"remote-uid-7","mapping_status":"mapped"}],
@@ -50,7 +50,7 @@ func TestPeopleBrowserListDirectoryMapsQueryAndResponse(t *testing.T) {
 	}))
 
 	page, err := engine.ListDirectoryPeople(t.Context(), store.DirectoryPeopleQuery{
-		Query: "Alice", GroupID: 9, Cadence: "listed",
+		Query: "Alice", Archived: "only", GroupID: 9, Cadence: "listed",
 		Address:           "ÉCOLE+%_@example.test",
 		Cursor:            "opaque/cursor+bytes",
 		Limit:             -7,
@@ -67,7 +67,7 @@ func TestPeopleBrowserListDirectoryMapsQueryAndResponse(t *testing.T) {
 	require.Len(page.People, 2)
 
 	assert.Equal(map[string]string{
-		"q": "Alice", "group": "9", "cadence": "listed",
+		"q": "Alice", "archived": "only", "group": "9", "cadence": "listed",
 		"address":             "ÉCOLE+%_@example.test",
 		"cursor":              "opaque/cursor+bytes",
 		"limit":               "-7",
@@ -81,7 +81,7 @@ func TestPeopleBrowserListDirectoryMapsQueryAndResponse(t *testing.T) {
 	}, gotQuery)
 	assert.Equal("cursor-bytes-%2F%2B", page.NextCursor)
 	assert.Equal(store.DirectoryPersonSummary{
-		ID: 7, GroupIDs: []int64{2, 9}, VCardUID: "person-uid-7",
+		ID: 7, ArchivedAt: &before, GroupIDs: []int64{2, 9}, VCardUID: "person-uid-7",
 		CardDAVBindings: []store.CardDAVBinding{{
 			Connection: "personal", Book: "Personal",
 			Href:      "https://contacts.example.test/book/person.vcf",

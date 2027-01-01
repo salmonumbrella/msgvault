@@ -33,6 +33,10 @@ export type ListDirectoryPeopleParams = {
    */
   organization?: string;
   /**
+   * Set to only to list archived people instead of the usual Directory
+   */
+  archived?: string;
+  /**
    * Only members of this person group (positive ID)
    */
   group?: number;

@@ -439,6 +439,11 @@ CREATE TABLE IF NOT EXISTS person_tracking (
     tracked_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS person_archive (
+    person_id  INTEGER PRIMARY KEY REFERENCES persons(id) ON DELETE CASCADE,
+    archived_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Immutable, commit-ordered discovery for tracked-person archive changes.
 -- The singleton clock is updated in the same transaction as every row, so a
 -- rollback restores both and message dates never become cursor state.
