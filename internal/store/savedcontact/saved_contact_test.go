@@ -2,6 +2,7 @@ package savedcontact_test
 
 import (
 	"bytes"
+	"database/sql"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -10,12 +11,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/activity"
 	"go.kenn.io/msgvault/internal/conversationpolicy"
 	"go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/store/activityrepo"
 	"go.kenn.io/msgvault/internal/store/sqltrace"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
+	"go.kenn.io/msgvault/internal/timeline"
 )
 
 // curatedContact saves value on an existing person and returns that person.
@@ -486,4 +490,36 @@ func TestSavedContactOtherPersonEdit(t *testing.T) {
 	_, err = st.DecideIdentityMatchCandidateContext(ctx, candidate.ID, store.IdentityMatchStateRejected, "user", new("different people"))
 	require.NoError(t, err)
 	assertSavedOwner(t, st, id, owner)
+}
+
+func TestSaveParticipantTimeline(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	owner := f.EnsureParticipant("owner@example.test", "Owner", "example.test")
+	sender := f.EnsureParticipant("avery@example.test", "Avery", "example.test")
+	require.NoError(t, f.Store.AddAccountIdentity(f.Source.ID, "owner@example.test", "manual"))
+	at := time.Date(2026, 10, 22, 14, 0, 0, 0, time.UTC)
+	msg := f.NewMessage().WithSentAt(at).Build()
+	msg.SenderID = sql.NullInt64{Int64: sender, Valid: true}
+	id, err := f.Store.UpsertMessage(msg)
+	require.NoError(t, err)
+	require.NoError(t, f.Store.ReplaceMessageRecipients(id, "from", []int64{sender}, nil))
+	require.NoError(t, f.Store.ReplaceMessageRecipients(id, "to", []int64{owner}, nil))
+	projector, err := activity.NewProjector(activityrepo.New(f.Store), activity.Options{Timezone: "UTC"})
+	require.NoError(t, err)
+	_, err = projector.RunOnce(ctx)
+	require.NoError(t, err)
+
+	person, created, err := f.Store.CreatePersonFromParticipant(sender)
+	require.NoError(t, err)
+	require.True(t, created)
+	result, err := timeline.Build(ctx, timeline.Sources{Store: f.Store}, timeline.Request{
+		With: fmt.Sprintf("person:%d", person.ID), Scope: timeline.Scope{Owner: true},
+	})
+	require.NoError(t, err)
+	assert.Len(t, result.History, 1)
+	state, err := f.Store.ContactStateContext(ctx, person.ID, at)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), state.InteractionCount)
+	assert.Equal(t, fmt.Sprintf("message:%d", id), state.LastInboundRef)
 }

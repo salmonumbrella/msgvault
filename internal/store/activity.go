@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/msgvault/internal/store/activityrecord"
+	"go.kenn.io/msgvault/internal/store/dbcore"
 )
 
 // ActivityProjectionPendingContext reports queued or unscanned messages that
@@ -109,6 +110,30 @@ func (s *Store) reconcilePersonActivityStateTx(
 		if err := activityrecord.RecomputeContact(
 			ctx, s.coreTx(tx), s.ActivityRules(), personID, revisions, true,
 		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// recomputePersonActivityTx refreshes materialized events and contact state
+// after participant bindings change during a save or split.
+func (s *Store) recomputePersonActivityTx(
+	ctx context.Context, tx *loggedTx, identityRevision int64, personIDs ...int64,
+) error {
+	accountRevision, err := dbcore.AccountIdentityRevision(ctx, tx)
+	if err != nil {
+		return err
+	}
+	revisions := activityrecord.Revisions{
+		IdentityRevision: identityRevision, AccountIdentityRevision: accountRevision,
+	}
+	contactIDs, err := s.reclassifyPersonActivityTx(ctx, tx, personIDs, revisions)
+	if err != nil {
+		return err
+	}
+	for _, personID := range contactIDs {
+		if err := activityrecord.RecomputeContact(ctx, s.coreTx(tx), s.ActivityRules(), personID, revisions, true); err != nil {
 			return err
 		}
 	}
