@@ -112,8 +112,6 @@
   }
 </script>
 
-<svelte:window onfocus={() => savedProfile?.refreshContactState()} />
-
 {#snippet files()}
   <div class="files"><FilesWorkspace {onConfigureVisualSearch} onOpenTaskSettings={() => onOpenSettings?.()} {client} embedded showHeader={false} predicate={context} identityScope={profileID === null ? scope : { kind: 'durable-person', id: profileID }} {sort} {filenameQuery} {mimeFamilies}
     personPresentation={personFilePresentation} personDirections={personFileDirections} onSortChange={(value) => sort = value}
