@@ -188,7 +188,7 @@ func (s *Store) PersonDaysContext(
 		if err := requirePersonTxContext(ctx, tx, request.PersonID); err != nil {
 			return err
 		}
-		series, err := s.personSeriesActivity(ctx, tx, request.PersonID, request.Now)
+		series, err := s.personSeriesActivity(ctx, tx, request.PersonID, request.Now, request.From, request.To)
 		if err != nil {
 			return err
 		}
@@ -257,9 +257,6 @@ func (s *Store) PersonDaysContext(
 			return fmt.Errorf("iterate person days: %w", err)
 		}
 		for _, ref := range series {
-			if ref.LocalDate < request.From || request.To != "" && ref.LocalDate > request.To {
-				continue
-			}
 			day := days[ref.LocalDate]
 			day.LocalDate = ref.LocalDate
 			day.EventCount++
@@ -348,15 +345,9 @@ func personActivityLinks(where string) string {
 }
 
 func (s *Store) listPersonDayActivityTx(ctx context.Context, tx *loggedTx, request PersonDayRequest, limit int) ([]ActivityRef, int64, error) {
-	series, err := s.personSeriesActivity(ctx, tx, request.PersonID, request.Now)
+	refs, err := s.personSeriesActivity(ctx, tx, request.PersonID, request.Now, request.LocalDate, request.LocalDate)
 	if err != nil {
 		return nil, 0, err
-	}
-	refs := make([]ActivityRef, 0)
-	for _, ref := range series {
-		if ref.LocalDate == request.LocalDate {
-			refs = append(refs, ref)
-		}
 	}
 	rows, err := tx.QueryContext(ctx, personActivityLinks("aep.local_date = ? AND NOT "+activitySeriesWhere)+`
 		FROM links JOIN activity_events ae ON ae.message_id = links.message_id`, request.PersonID, request.LocalDate)
@@ -388,27 +379,19 @@ func activityPage[T any](items []T, offset, limit int) []T {
 	return items[:min(limit, len(items))]
 }
 
-type personSeries struct {
-	ActivityRef
-
-	end nullableTimestamp
-}
-
 // Expand in the same order for both views so a page or date filter never
 // changes which series receive the shared calendar read budget.
-func (s *Store) personSeriesActivity(ctx context.Context, tx *loggedTx, personID int64, now time.Time) ([]ActivityRef, error) {
-	rows, err := tx.QueryContext(ctx, personActivityLinks(activitySeriesWhere)+`, ce.recurrence_end_at
+func (s *Store) personSeriesActivity(ctx context.Context, tx *loggedTx, personID int64, now time.Time, from, to string) ([]ActivityRef, error) {
+	rows, err := tx.QueryContext(ctx, personActivityLinks(activitySeriesWhere)+`
 		FROM links JOIN activity_events ae ON ae.message_id = links.message_id
-		JOIN calendar_events ce ON ce.message_id = links.message_id
 		ORDER BY links.message_id`, personID)
 	if err != nil {
 		return nil, fmt.Errorf("list person meeting series: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var series []personSeries
+	var series []ActivityRef
 	for rows.Next() {
-		var item personSeries
-		item.ActivityRef, _, err = scanActivityRefRow(rows, nil, &item.end)
+		item, _, err := scanActivityRefRow(rows, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -420,17 +403,14 @@ func (s *Store) personSeriesActivity(ctx context.Context, tx *loggedTx, personID
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	_, horizon := personCalendarExpansionWindow("", "", time.UTC, now)
+	inRange := func(date string) bool {
+		return date >= from && (to == "" || date <= to)
+	}
 	budget := calrecur.RequestReadBudget
-	var refs []ActivityRef
+	refs := make([]ActivityRef, 0)
 	for _, item := range series {
-		if budget <= 0 {
-			refs = append(refs, item.ActivityRef)
-			continue
-		}
-		occurrences, err := s.expandPersonSeries(ctx, item, horizon, &budget)
+		occurrences, err := s.expandPersonSeries(ctx, item, now, &budget, inRange)
 		if errors.Is(err, calendarwindow.ErrQueryTooBroad) || errors.Is(err, errCancellationEvidence) {
-			refs = append(refs, item.ActivityRef)
 			continue
 		}
 		if err != nil {
@@ -441,18 +421,23 @@ func (s *Store) personSeriesActivity(ctx context.Context, tx *loggedTx, personID
 	return refs, nil
 }
 
-func (s *Store) expandPersonSeries(ctx context.Context, item personSeries, to time.Time, budget *int) ([]ActivityRef, error) {
-	stored := item.ActivityRef
-	rows, err := s.meetingEventRows(ctx, "e.message_id = ?", []any{item.MessageID}, budget)
+func (s *Store) expandPersonSeries(ctx context.Context, stored ActivityRef, now time.Time, budget *int, inRange func(string) bool) ([]ActivityRef, error) {
+	rows, err := s.meetingEventRows(ctx, "e.message_id = ?", []any{stored.MessageID}, budget)
 	if err != nil {
 		return nil, err
 	}
-	if len(rows) == 0 || rows[0].EventType == calendarwindow.CalendarEventTypeWorkingLocation {
-		return []ActivityRef{stored}, nil
+	if len(rows) == 0 {
+		return nil, nil
 	}
-	if item.end.Valid {
-		to = item.end.Time.AddDate(0, 0, 1)
-	} else if first := item.OccurredAt.AddDate(0, 0, 1); first.After(to) {
+	if rows[0].EventType == calendarwindow.CalendarEventTypeWorkingLocation {
+		if inRange(stored.LocalDate) {
+			return []ActivityRef{stored}, nil
+		}
+		return nil, nil
+	}
+	// Keep a future first meeting like a one-off, but only list past repeats.
+	to := now
+	if first := stored.OccurredAt.AddDate(0, 0, 1); first.After(to) {
 		to = first
 	}
 	// RDATE can precede DTSTART. Leave room for the calendar reader's
@@ -462,26 +447,22 @@ func (s *Store) expandPersonSeries(ctx context.Context, item personSeries, to ti
 	if err != nil {
 		return nil, err
 	}
-	loc, err := time.LoadLocation(item.Timezone)
+	loc, err := time.LoadLocation(stored.Timezone)
 	if err != nil {
-		return nil, fmt.Errorf("load activity timezone %q: %w", item.Timezone, err)
+		return nil, fmt.Errorf("load activity timezone %q: %w", stored.Timezone, err)
 	}
-	refs := make([]ActivityRef, 0, len(page.Occurrences))
-	replaced := false
+	var refs []ActivityRef
 	for _, occ := range page.Occurrences {
 		// Exceptions have their own activity links and potentially different attendees.
-		if occ.MessageID != item.MessageID {
-			original := occ.Original
-			if original.Instant.Equal(item.OccurredAt) || (original.AllDay && original.Date == item.LocalDate) {
-				replaced = true
-			}
+		if occ.MessageID != stored.MessageID || !occ.Start.Before(to) {
 			continue
 		}
-		if !occ.Start.Before(to) {
+		date, _ := calendarOccurrenceDateBounds(occ, loc)
+		if !inRange(date) {
 			continue
 		}
 		ref := stored
-		ref.LocalDate, _ = calendarOccurrenceDateBounds(occ, loc)
+		ref.LocalDate = date
 		ref.OccurredAt = occ.Start.UTC()
 		if occ.AllDay {
 			ref.OccurredAt, err = time.Parse(time.DateOnly, ref.LocalDate)
@@ -492,14 +473,6 @@ func (s *Store) expandPersonSeries(ctx context.Context, item personSeries, to ti
 		_, seconds := ref.OccurredAt.In(loc).Zone()
 		ref.UTCOffsetMinutes = seconds / 60
 		refs = append(refs, ref)
-	}
-	// An expansion can also report omitted attendee detail on valid dates.
-	if len(refs) == 0 && !replaced {
-		for _, issue := range page.Unexpandable {
-			if issue.MessageID == item.MessageID {
-				return []ActivityRef{stored}, nil
-			}
-		}
 	}
 	return refs, nil
 }

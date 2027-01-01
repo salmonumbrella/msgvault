@@ -138,12 +138,13 @@ func TestPersonDaysMeetingDates(t *testing.T) {
 	}{
 		{"local across DST", event("DTSTART:20240305T010000Z\r\nDTEND:20240305T013000Z\r\nRRULE:FREQ=WEEKLY;COUNT=2\r\n"), []string{"2024-03-11", "2024-03-04"}},
 		{"all day", event("DTSTART;VALUE=DATE:20240305\r\nDTEND;VALUE=DATE:20240306\r\nRRULE:FREQ=WEEKLY;COUNT=2\r\n"), []string{"2024-03-12", "2024-03-05"}},
-		{"no end", event(start + weekly), []string{"2024-04-23", "2024-04-16", "2024-04-09", "2024-04-02", "2024-03-26", "2024-03-19", "2024-03-12", "2024-03-05"}},
+		{"no end", event(start + weekly), []string{"2024-03-19", "2024-03-12", "2024-03-05"}},
+		{"long finite", event(start + "RRULE:FREQ=WEEKLY;COUNT=520\r\n"), []string{"2024-03-19", "2024-03-12", "2024-03-05"}},
 		{"future", event(strings.ReplaceAll(start, "20240305", "20240525") + weekly), []string{"2024-05-25"}},
-		{"finite", event(strings.ReplaceAll(start, "20240305", "20240525") + "RRULE:FREQ=WEEKLY;COUNT=2\r\n"), []string{"2024-06-01", "2024-05-25"}},
-		{"unsupported", event(strings.ReplaceAll(start, "20240305", "20240306")+hourly) + other, []string{"2024-03-12", "2024-03-06", "2024-03-05"}},
+		{"finite", event(strings.ReplaceAll(start, "20240305", "20240525") + "RRULE:FREQ=WEEKLY;COUNT=2\r\n"), []string{"2024-05-25"}},
+		{"unsupported", event(strings.ReplaceAll(start, "20240305", "20240306")+hourly) + other, []string{"2024-03-12", "2024-03-05"}},
 		{"unsupported cancelled", event(start+hourly) + event(cancel), []string{}},
-		{"work limit", event(strings.ReplaceAll(start, "20240305", "18000305")+"RRULE:FREQ=DAILY\r\n") + other, []string{"2024-03-12", "2024-03-05", "1800-03-05"}},
+		{"work limit", event(strings.ReplaceAll(start, "20240305", "18000305")+"RRULE:FREQ=DAILY\r\nEXDATE:18000305T160000Z\r\n") + other, []string{"2024-03-12", "2024-03-05"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st, id := projectPersonMeetings(t, tc.ics, "America/New_York", false)
