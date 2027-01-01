@@ -146,10 +146,11 @@ msgvault person enrichment history --person 7 --limit 20
 msgvault person enrichment status
 ```
 
-To see which pages back a finding, request
+To see which pages back an Exa finding, request
 `GET /api/v1/people/7/research` as the owner. Match each finding's
-`citation_ids` to the citations in that lookup. If you edit a field, the
-lookup keeps its original finding and shows `still_current` as false.
+`citation_ids` to the citations in that lookup. Sixtyfour lookups have no
+cited pages. If you edit a field, the lookup keeps its original finding
+and shows `still_current` as false.
 You can read past lookups even when enrichment is disabled.
 
 Costs are in millionths of a US dollar, and `unknown` means the provider

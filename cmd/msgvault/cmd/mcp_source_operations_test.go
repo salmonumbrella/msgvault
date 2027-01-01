@@ -27,7 +27,6 @@ import (
 	"go.kenn.io/msgvault/internal/daemonanalytics"
 	"go.kenn.io/msgvault/internal/daemonclient"
 	mcpserver "go.kenn.io/msgvault/internal/mcp"
-	"go.kenn.io/msgvault/internal/personenrichment"
 	"go.kenn.io/msgvault/internal/providercredentials"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/query/querytest"
@@ -300,18 +299,8 @@ func TestMCPPersonNameRetainsEnrichmentDispatchRefusal(t *testing.T) {
 	person, _, err := st.CreatePersonFromParticipant(participant)
 	requirements.NoError(err)
 	profile := enrichmenttest.Profile(t)
-	_, err = enrichment.New(st).EnsurePersonEnrichmentProfile(t.Context(), profile)
-	requirements.NoError(err)
-	_, _, err = enrichment.New(st).GrantPersonEnrichmentConsent(t.Context(), profile.Fingerprint, "test")
-	requirements.NoError(err)
-	_, err = st.SetPersonTrackingContext(t.Context(), person.ID, true)
-	requirements.NoError(err)
-	now := time.Now().UTC()
-	run, _, err := enrichment.New(st).StartRun(t.Context(), personenrichment.RunStart{
-		Kind: "scheduled", RequestedBy: "mcp-dispatch-test", RequestedAt: now,
-	})
-	requirements.NoError(err)
-	attempt := enrichmenttest.Attempt(t, st, profile, run.ID, person, now, "mcp-worker", "a")
+	run := enrichmenttest.StartRun(t, st, profile, person.ID)
+	attempt := enrichmenttest.Attempt(t, st, profile, run.ID, person, time.Now().UTC(), "mcp-worker", "a")
 	requirements.NoError(enrichment.New(st).AuthorizeAttemptDispatch(t.Context(), attempt.Token))
 	backend := sourceOperationFixture(t, api.NewServerWithOptions(api.ServerOptions{
 		Config: &config.Config{}, Store: st, Logger: slog.New(slog.DiscardHandler),

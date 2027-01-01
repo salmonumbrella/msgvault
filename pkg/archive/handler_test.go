@@ -3,6 +3,7 @@ package archive_test
 import (
 	"context"
 	"encoding/json/v2"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 	"go.kenn.io/msgvault/internal/peoplesweep"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/pkg/archive"
 )
 
@@ -176,4 +178,17 @@ func TestEmbeddedServerPagesOperationHistory(t *testing.T) {
 	oldest, cursor := read(cursor)
 	require.Equal(int64(1), oldest)
 	require.Empty(cursor)
+}
+
+func TestEmbeddedServerPersonResearch(t *testing.T) {
+	ctx := t.Context()
+	st := testutil.NewTestStore(t)
+	person := storetest.MustPromotedPerson(ctx, t, st, "alex@example.com", "Alex Example")
+	srv := archive.NewServer(archive.ServerOptions{Store: st, Config: &config.Config{}})
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(ctx))) })
+	path := fmt.Sprintf("/api/v1/people/%d/research", person.ID)
+	response := httptest.NewRecorder()
+	srv.Handler(nil).ServeHTTP(response, httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil))
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.JSONEq(t, `{"attempts":[],"enrichment_enabled":false}`, response.Body.String())
 }

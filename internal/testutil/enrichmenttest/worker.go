@@ -185,6 +185,24 @@ func Profile(t *testing.T) personenrichment.ProviderProfile {
 	return profile
 }
 
+// StartRun registers the profile and schedules a tracked person with active consent.
+func StartRun(t *testing.T, st *store.Store, profile personenrichment.ProviderProfile, personID int64) *personenrichment.DurableRun {
+	t.Helper()
+	ctx := t.Context()
+	repo := enrichment.New(st)
+	_, err := repo.EnsurePersonEnrichmentProfile(ctx, profile)
+	require.NoError(t, err)
+	_, _, err = repo.GrantPersonEnrichmentConsent(ctx, profile.Fingerprint, "test")
+	require.NoError(t, err)
+	_, err = st.SetPersonTrackingContext(ctx, personID, true)
+	require.NoError(t, err)
+	run, _, err := repo.StartRun(ctx, personenrichment.RunStart{
+		Kind: "scheduled", RequestedBy: "enrichment-test", RequestedAt: time.Now().UTC(),
+	})
+	require.NoError(t, err)
+	return run
+}
+
 func Attempt(
 	t *testing.T, st *store.Store, profile personenrichment.ProviderProfile, runID int64,
 	person *store.Person, now time.Time, owner, hashByte string,

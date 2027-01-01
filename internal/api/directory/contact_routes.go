@@ -55,9 +55,6 @@ func contactQueryInteger(r *http.Request, name string, minimum, maximum int64) (
 	if len(values) != 1 {
 		return 0, store.ErrInvalidContactLookup
 	}
-	if name == "before_id" && values[0] == "" {
-		return 0, nil
-	}
 	value, err := strconv.ParseInt(values[0], 10, 64)
 	if err != nil || value < minimum || maximum > 0 && value > maximum {
 		return 0, store.ErrInvalidContactLookup

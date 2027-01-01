@@ -8,8 +8,15 @@ import (
 
 	"go.kenn.io/msgvault/internal/personfacts"
 	"go.kenn.io/msgvault/internal/store/dbcore"
+	"go.kenn.io/msgvault/internal/store/enrichment"
 	"go.kenn.io/msgvault/internal/store/enrichment/ledger"
 )
+
+func (s *Store) ListPersonResearchContext(
+	ctx context.Context, personID, beforeID int64, limit int,
+) ([]enrichment.PersonResearchAttempt, error) {
+	return enrichment.New(s).ListPersonResearchContext(ctx, personID, beforeID, limit)
+}
 
 // ListPersonResearchFindingsContext groups decisions and their supporting pages by lookup.
 func (s *Store) ListPersonResearchFindingsContext(
@@ -39,7 +46,7 @@ func (s *Store) ListPersonResearchFindingsContext(
 		JOIN person_fact_claims c ON c.id = d.claim_id AND c.generation_id = g.id
 		LEFT JOIN employments j ON r.target_kind = 'employment'
 			AND j.id = d.projection_row_id AND j.person_id = a.person_id
-			AND j.source_ref = ? || d.decision_key AND `+s.dialect.BoolTrueExpr("j.is_current")+`
+			AND j.source_ref = ? || d.decision_key AND (`+s.dialect.BoolTrueExpr("j.is_current")+` OR j.end_year IS NOT NULL)
 			AND j.organization_id = (
 				WITH RECURSIVE orgs(id, merged_into_id) AS (
 					SELECT id, merged_into_id FROM organizations WHERE id = d.resolved_organization_id

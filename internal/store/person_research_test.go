@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -8,6 +9,7 @@ import (
 	"go.kenn.io/msgvault/internal/personenrichment"
 	"go.kenn.io/msgvault/internal/personfacts"
 	"go.kenn.io/msgvault/internal/store/enrichment"
+	"go.kenn.io/msgvault/internal/store/enrichment/ledger"
 )
 
 func TestListPersonResearch(t *testing.T) {
@@ -100,11 +102,15 @@ func TestListPersonResearchRefresh(t *testing.T) {
 }
 
 func TestListPersonResearchEmployment(t *testing.T) {
-	for _, change := range []string{"merge", "retitle", "end"} {
+	for _, change := range []string{"merge", "retitle", "end", "past"} {
 		t.Run(change, func(t *testing.T) {
 			ctx := t.Context()
 			st, id, _ := newPersonFactProjectionStore(t)
-			f := enrichmentResultWithTarget(t, st, id, "employment", `{"organization":{"name":"Example Company","domain":"company.example"},"title":"Engineer"}`)
+			value := `{"organization":{"name":"Example Company","domain":"company.example"},"title":"Engineer"}`
+			if change == "past" {
+				value = `{"organization":{"name":"Example Company","domain":"company.example"},"title":"Engineer","end_date":{"year":2020}}`
+			}
+			f := enrichmentResultWithTarget(t, st, id, "employment", value)
 			_, err := st.CommitEnrichmentClaims(ctx, f.commit)
 			require.NoError(t, err)
 			jobs, err := st.ListEmploymentsContext(ctx, EmploymentFilter{PersonID: id})
@@ -136,11 +142,39 @@ func TestListPersonResearchEmployment(t *testing.T) {
 			require.Len(t, page, 1)
 			for _, finding := range page[0].Findings {
 				if finding.TargetKind == personfacts.TargetEmployment {
-					assert.Equal(t, change == "merge", finding.StillCurrent)
+					assert.Equal(t, change == "merge" || change == "past", finding.StillCurrent)
 					return
 				}
 			}
 			require.Fail(t, "missing employment finding")
 		})
 	}
+}
+
+type researchCommitOnRead struct {
+	*Store
+	commit func()
+}
+
+func (s researchCommitOnRead) ListPersonResearchFindingsContext(ctx context.Context, ids []int64) (map[int64][]ledger.PersonResearchFinding, error) {
+	s.commit()
+	return s.Store.ListPersonResearchFindingsContext(ctx, ids)
+}
+
+func TestListPersonResearchSnapshot(t *testing.T) {
+	f := newEnrichmentResultFixture(t)
+	ctx := t.Context()
+	// Finish the pending lookup between the citation and finding reads.
+	repo := enrichment.New(researchCommitOnRead{f.store, func() {
+		outcome, err := f.store.CommitEnrichmentClaims(ctx, f.commit)
+		require.NoError(t, err)
+		require.Equal(t, personenrichment.ClaimApplied, outcome.Status)
+	}})
+	page, err := repo.ListPersonResearchContext(ctx, f.person.ID, 0, 1)
+	require.NoError(t, err)
+	require.Len(t, page, 1)
+	assert.Nil(t, page[0].Attempt.FactGenerationKey)
+	assert.Empty(t, page[0].Citations)
+	assert.Empty(t, page[0].Findings)
+	assert.Empty(t, page[0].Sources)
 }
