@@ -21,7 +21,7 @@ export function noDueDate(count: number): string {
     : `${count} people on a contact list have no due date yet.`;
 }
 
-export function dayLine(dates: UpcomingPersonDate[], coverage: DirectoryCadenceCoverage): string {
+export function dayLine(dates: UpcomingPersonDate[], coverage: DirectoryCadenceCoverage, stale: boolean): string | undefined {
   const parts = [];
   if (coverage.overdue) parts.push(`${coverage.overdue} overdue`);
   if (dates.length) {
@@ -29,5 +29,7 @@ export function dayLine(dates: UpcomingPersonDate[], coverage: DirectoryCadenceC
     parts.push(`${plural(dates.length, unit)} this week`);
   }
   if (parts.length) return parts.join(' · ');
+  // While due dates are being updated, an empty count doesn't show that nothing is due.
+  if (stale) return undefined;
   return coverage.scheduled && !coverage.unknown ? 'All caught up' : 'Nothing due today';
 }

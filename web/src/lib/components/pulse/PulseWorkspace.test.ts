@@ -10,7 +10,7 @@ const person = (id: number, display_name?: string) => overduePerson(id, display_
 const birthday = { person_id: 1, display_name: 'Ada', date_kind: 'birthday', on: '2027-01-08', days_until: 7 };
 const coverage = { total: 3, no_list: 1, scheduled: 2, overdue: 1, unknown: 0 };
 const pulse: PulseResponse = {
-  today: '2027-01-01', timezone: 'UTC', cadence_coverage: coverage,
+  today: '2027-01-01', timezone: 'UTC', stale: false, cadence_coverage: coverage,
   dates: [birthday, { ...birthday, person_id: 2, display_name: 'Bo', on: '2027-01-09', days_until: 8 }],
   people: [person(3)],
 };
@@ -35,6 +35,8 @@ function setup(respond: (url: URL) => Response | Promise<Response> = () => Respo
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
 const failed = () => Response.json({ error: 'unavailable' }, { status: 503 });
+
+const UPDATING = 'Due dates are being updated, so someone you just contacted may still show.';
 
 describe('Pulse workspace', () => {
   afterEach(() => { vi.useRealTimers(); });
@@ -116,13 +118,13 @@ describe('Pulse workspace', () => {
     await screen.findByText('Ada');
   });
 
-  it('appends a directory page and keeps the loaded rows until the day changes', async () => {
+  it('appends a later page and keeps the loaded rows until the day changes', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let finishPage!: (response: Response) => void;
     const page = new Promise<Response>((resolve) => { finishPage = resolve; });
     let today = firstPage.today;
     let dates: PulseResponse['dates'] = [];
-    const { requests } = setup((url) => url.pathname === '/api/v1/pulse' ? Response.json({ ...firstPage, today, dates }) : page);
+    const { requests } = setup((url) => url.searchParams.has('cursor') ? page : Response.json({ ...firstPage, today, dates }));
     await screen.findByText('2 overdue');
     expect(screen.queryByText('Birthdays and dates')).toBeNull();
     button('Load more').focus();
@@ -132,10 +134,12 @@ describe('Pulse workspace', () => {
     await fireEvent.click(button('Loading…'));
     expect(requests).toHaveLength(2);
     const url = new URL(requests[1]!.url);
-    expect(url.pathname).toBe('/api/v1/people/directory');
-    expect(Object.fromEntries(url.searchParams)).toEqual({ cadence: 'overdue', sort: 'most_overdue', cursor: 'next+page' });
+    expect(url.pathname).toBe('/api/v1/pulse');
+    expect(Object.fromEntries(url.searchParams)).toEqual({ cursor: 'next+page' });
     // A person whose due date moved between the two requests is sent again.
-    finishPage(Response.json({ people: [person(3), person(4, 'Cal')], cadence_coverage: { ...coverage, total: 4, scheduled: 3, overdue: 3 } }));
+    finishPage(Response.json({
+      ...pulse, people: [person(3), person(4, 'Cal')], cadence_coverage: { ...coverage, total: 4, scheduled: 3, overdue: 3 },
+    }));
     await screen.findByText('Cal');
     // The day line counts from the latest page.
     expect(screen.getByText('3 overdue')).toBeTruthy();
@@ -159,6 +163,43 @@ describe('Pulse workspace', () => {
     expect(button('Load more')).toBeTruthy();
   });
 
+  it.each([
+    ['with an overdue person', 1, undefined],
+    ['with nobody overdue', 0, undefined],
+    ['after Load more', 1, true],
+    ['after the job ends between two pages', 1, false],
+  ])('says due dates are being updated %s, until a refresh has new ones', async (_, overdue, pageStale) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let stale = true;
+    setup((url) => {
+      if (url.searchParams.has('cursor')) return Response.json({ ...pulse, dates: [], stale: pageStale, people: [person(4, 'Cal')] });
+      return Response.json({
+        ...pulse, dates: [], stale, people: overdue ? [person(3)] : [], cadence_coverage: { ...coverage, overdue },
+        people_next_cursor: pageStale === undefined ? undefined : 'next',
+      });
+    });
+    const line = await screen.findByText(UPDATING);
+    expect(screen.getByRole('status').textContent?.trim()).toBe(UPDATING);
+    expect(screen.getByRole('heading', { name: 'Catch up' })).toBeTruthy();
+    expect(screen.queryAllByRole('listitem')).toHaveLength(overdue);
+    expect(screen.queryByText(/All caught up|Nothing due today/)).toBeNull();
+    if (pageStale !== undefined) {
+      await fireEvent.click(button('Load more'));
+      await screen.findByText('Cal');
+    }
+    // A refresh that is still stale keeps the line as it was, so it isn't announced again, and keeps loaded pages.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(screen.getByText(UPDATING)).toBe(line);
+    expect(screen.queryByText('Cal') !== null).toBe(pageStale !== undefined);
+    stale = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(screen.queryByText(UPDATING)).toBeNull());
+    expect(screen.queryByText('Cal')).toBeNull();
+    expect(screen.queryAllByText('All caught up')).toHaveLength(overdue ? 0 : 1);
+    expect(screen.queryAllByText('Nothing due today')).toHaveLength(overdue ? 0 : 1);
+    expect(screen.queryByRole('heading', { name: 'Catch up' }) !== null).toBe(overdue > 0);
+  });
+
   const dropped = () => { throw new TypeError('network down'); };
   const refused = () => Response.json({ error: 'invalid_cursor' }, { status: 400 });
 
@@ -173,9 +214,9 @@ describe('Pulse workspace', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let thirds = 0;
     const { requests } = setup((url) => {
-      if (url.pathname === '/api/v1/pulse') return Response.json(firstPage);
-      if (url.searchParams.get('cursor') === 'next+page') return Response.json({ people: [person(4, 'Cal')], next_cursor: 'third' });
-      return thirds++ ? Response.json({ people: [person(5, 'Dee')] }) : fail();
+      if (!url.searchParams.has('cursor')) return Response.json(firstPage);
+      if (url.searchParams.get('cursor') === 'next+page') return Response.json({ ...pulse, people: [person(4, 'Cal')], people_next_cursor: 'third' });
+      return thirds++ ? Response.json({ ...pulse, people: [person(5, 'Dee')] }) : fail();
     });
     (await screen.findByRole('button', { name: 'Load more' })).focus();
     await fireEvent.click(button('Load more'));
@@ -201,7 +242,7 @@ describe('Pulse workspace', () => {
     const refreshes: ((response: Response) => void)[] = [];
     let loads = 0;
     const { requests } = setup((url) => {
-      if (url.pathname !== '/api/v1/pulse') return Response.json({ people: [person(4, 'Cal')] });
+      if (url.searchParams.has('cursor')) return Response.json({ ...pulse, people: [person(4, 'Cal')] });
       return ++loads === 1 ? Response.json(firstPage) : new Promise((resolve) => { refreshes.push(resolve); });
     });
     const more = await screen.findByRole('button', { name: 'Load more' });
@@ -252,7 +293,7 @@ describe('Pulse workspace', () => {
     onTestFinished(() => hidden.mockRestore());
     let loads = 0;
     setup((url) => {
-      if (url.pathname !== '/api/v1/pulse') return Response.json({ people: [person(4, 'Cal')] });
+      if (url.searchParams.has('cursor')) return Response.json({ ...pulse, people: [person(4, 'Cal')] });
       return ++loads === 2 ? failed() : Response.json(firstPage);
     });
     await fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));

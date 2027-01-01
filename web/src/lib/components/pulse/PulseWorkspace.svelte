@@ -2,7 +2,7 @@
   import { Button, EmptyState, overlayScrollbars, PageHeader, Spinner } from '@kenn-io/kit-ui';
   import { onMount } from 'svelte';
   import type { APIClient } from '../../api/client';
-  import { getPulse, listDirectoryPeople } from '../../api/generated/api/api';
+  import { getPulse } from '../../api/generated/api/api';
   import type { PulseResponse } from '../../api/generated/models';
   import { dateName } from '../../directory/dates';
   import { isRetryableStatus, mergeRows } from '../../directory/controller.svelte';
@@ -49,29 +49,26 @@
     // Over a shown page a notice stays until the answer arrives, so a refresh doesn't blink it.
     if (!pulse) error = '';
     try {
+      // A dropped request or a busy daemon keeps the rows and the cursor for another try.
+      if (cursor) paged = true;
+      const { data, response } = await getPulse({ cursor }, { ...client, signal });
+      if (!data) {
+        // A refused cursor never works again: Try again and the next refresh start at page one.
+        if (cursor) paged = isRetryableStatus(response.status);
+        throw new Error(failure);
+      }
+      error = '';
       if (cursor && pulse) {
-        // A dropped request or a busy daemon keeps the rows and the cursor for another try.
-        paged = true;
-        const { data, response } = await listDirectoryPeople(
-          { cadence: 'overdue', sort: 'most_overdue', cursor }, { ...client, signal },
-        );
-        if (!data) {
-          // A refused cursor never works again: Try again and the next refresh start at page one.
-          paged = isRetryableStatus(response.status);
-          throw new Error(failure);
-        }
-        error = '';
         // A person whose due date moved between the two requests can be sent again; the rows are keyed by person.
+        // The rows stay marked stale, even if this page isn't, until a refresh replaces them.
         pulse = {
-          ...pulse, people: mergeRows(pulse.people, data.people), people_next_cursor: data.next_cursor,
-          cadence_coverage: data.cadence_coverage ?? pulse.cadence_coverage,
+          ...pulse, people: mergeRows(pulse.people, data.people), people_next_cursor: data.people_next_cursor,
+          cadence_coverage: data.cadence_coverage, stale: pulse.stale || data.stale,
         };
+      } else if (paged && data.today === pulse?.today && (data.stale || !pulse.stale)) {
+        // Loaded pages keep the reader's place until the daemon's day changes or stale due dates catch up.
+        pulse = { ...pulse, dates: data.dates, stale: data.stale };
       } else {
-        const { data } = await getPulse({ ...client, signal });
-        if (!data) throw new Error(failure);
-        error = '';
-        // Loaded pages keep the reader's place until the daemon's day changes.
-        if (paged && data.today === pulse?.today) { pulse = { ...pulse, dates: data.dates }; return; }
         pulse = data;
         paged = false;
       }
@@ -106,7 +103,7 @@
   <div class="heading">
     <PageHeader
       title={pulse ? windowLabel(pulse.today, pulse.today) : 'Pulse'}
-      description={pulse && !welcome ? dayLine(dates, pulse.cadence_coverage) : undefined}
+      description={pulse && !welcome ? dayLine(dates, pulse.cadence_coverage, pulse.stale) : undefined}
     />
   </div>
 
@@ -144,8 +141,12 @@
                   </ul>
                 </DetailSection>
               {/if}
-              {#if pulse.people.length}
+              {#if pulse.people.length || pulse.stale}
                 <DetailSection title="Catch up">
+                  <!-- A refresh that is still stale leaves this text alone, so it isn't announced again. -->
+                  <div role="status">
+                    {#if pulse.stale}<EmptyLine message="Due dates are being updated, so someone you just contacted may still show." />{/if}
+                  </div>
                   <ul>
                     {#each pulse.people as person (person.id)}
                       {@render personRow(person.id, person.display_name, pastDue(person.cadence?.days_overdue ?? 0))}

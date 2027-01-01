@@ -12,6 +12,7 @@ const people = [
 export const pulse: PulseResponse = {
   today: '2027-01-01',
   timezone: 'UTC',
+  stale: false,
   dates: [
     { person_id: 9, display_name: 'Morgan Sample', date_kind: 'birthday', on: '2027-01-02', days_until: 1 },
     { person_id: 10, display_name: 'Jordan Sample', date_kind: 'anniversary', on: '2027-01-08', days_until: 7 },
