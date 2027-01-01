@@ -63,13 +63,13 @@ func TestPersonCategoryCatalog(t *testing.T) {
 		})
 		require.NoError(err)
 	}
-	add(alice, " VC ")
-	add(bob, "vc")
+	add(alice, " angel ")
+	add(bob, "Angel")
 	add(bob, "Investor")
 	tags, err := st.ListPersonCategorySummariesContext(ctx)
 	require.NoError(err)
 	assert.Equal([]store.PersonCategorySummary{
-		{Value: "Investor", PersonCount: 1}, {Value: "VC", PersonCount: 2},
+		{Value: "angel", PersonCount: 2}, {Value: "Investor", PersonCount: 1},
 	}, tags)
 
 	profile := func(id int64) *store.PersonProfile {
@@ -79,7 +79,15 @@ func TestPersonCategoryCatalog(t *testing.T) {
 		return p
 	}
 	a, b := profile(alice), profile(bob)
-	n, err := st.RenamePersonCategoryContext(ctx, " vC ", " investor ")
+	_, err = st.RenamePersonCategoryContext(ctx, "angel", "")
+	require.ErrorIs(err, store.ErrPersonCategoryEmpty)
+	for _, to := range []string{"bad\rtag", "bad\x00tag"} {
+		_, err := st.RenamePersonCategoryContext(ctx, "angel", to)
+		require.ErrorIs(err, store.ErrInvalidPersonCategoryText)
+		assert.Equal(a, profile(alice))
+		assert.Equal(b, profile(bob))
+	}
+	n, err := st.RenamePersonCategoryContext(ctx, " aNgEl ", " investor ")
 	require.NoError(err)
 	assert.Equal(int64(2), n)
 	for _, before := range []*store.PersonProfile{a, b} {
@@ -89,7 +97,7 @@ func TestPersonCategoryCatalog(t *testing.T) {
 		if before == a {
 			assert.Equal("investor", after.Categories[0].OriginalValue)
 		} else {
-			assert.Equal(b.Categories[0], after.Categories[0])
+			assert.Equal(b.Categories[1], after.Categories[0])
 		}
 	}
 
@@ -106,6 +114,9 @@ func TestPersonCategoryCatalog(t *testing.T) {
 	assert.Equal(int64(2), n)
 	assert.Empty(profile(alice).Categories)
 	assert.Empty(profile(bob).Categories)
+	tags, err = st.ListPersonCategorySummariesContext(ctx)
+	require.NoError(err)
+	assert.Equal([]store.PersonCategorySummary{}, tags)
 	history, err := st.ListPersonCategoriesContext(ctx, alice, false)
 	require.NoError(err)
 	require.Len(history, 3)

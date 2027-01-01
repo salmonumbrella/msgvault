@@ -22,9 +22,10 @@ type PersonCategoryInput struct {
 }
 
 var (
-	ErrPersonCategoryDuplicate = errors.New("person already has this current category")
-	ErrPersonCategoryEmpty     = errors.New("person category must be non-empty")
-	ErrPersonCategoryNotFound  = errors.New("no person has this category")
+	ErrPersonCategoryDuplicate   = errors.New("person already has this current category")
+	ErrPersonCategoryEmpty       = errors.New("person category must be non-empty")
+	ErrInvalidPersonCategoryText = errors.New("person category contains CR or NUL")
+	ErrPersonCategoryNotFound    = errors.New("no person has this category")
 )
 
 func (s *Store) AddPersonCategoryContext(
@@ -85,6 +86,9 @@ func (s *Store) addPersonCategoryTx(
 	original := strings.TrimSpace(input.OriginalValue)
 	if original == "" {
 		return nil, ErrPersonCategoryEmpty
+	}
+	if containsCROrNUL(original) {
+		return nil, ErrInvalidPersonCategoryText
 	}
 	normalized := strings.ToLower(original)
 	var duplicate int

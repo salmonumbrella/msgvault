@@ -108,7 +108,7 @@ func (s *Handler) handleDeletePersonCategory(w http.ResponseWriter, r *http.Requ
 func (s *Handler) writePersonCategoryError(w http.ResponseWriter, err error) {
 	switch {
 	case apiwire.WriteIfContextError(w, err):
-	case errors.Is(err, store.ErrPersonCategoryEmpty):
+	case errors.Is(err, store.ErrPersonCategoryEmpty), errors.Is(err, store.ErrInvalidPersonCategoryText):
 		apiwire.WriteError(w, http.StatusBadRequest, "invalid_category", err.Error())
 	case errors.Is(err, store.ErrPersonCategoryNotFound):
 		apiwire.WriteError(w, http.StatusNotFound, "person_category_not_found", err.Error())
