@@ -63,8 +63,17 @@ func scanDuplicates(t *testing.T, st *store.Store, added int) []store.IdentityMa
 }
 
 func TestDuplicateScanSharedPhoneSurname(t *testing.T) {
+	checkSharedPhoneNames(t, "James White", "Peter James", "First names differ: James and Peter")
+}
+
+func TestDuplicateScanSharedPhoneMiddleName(t *testing.T) {
+	checkSharedPhoneNames(t, "Ada Example", "Ben Ada Example", "First names differ: Ada and Ben")
+}
+
+func checkSharedPhoneNames(t *testing.T, left, right, caution string) {
+	t.Helper()
 	st, ctx := testutil.NewTestStore(t), t.Context()
-	for _, name := range []string{"James White", "Peter James"} {
+	for _, name := range []string{left, right} {
 		p, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: name})
 		require.NoError(t, err)
 		_, err = st.AddPersonContactPointContext(ctx, p.ID, store.PersonContactPointInput{
@@ -78,7 +87,7 @@ func TestDuplicateScanSharedPhoneSurname(t *testing.T) {
 	require.Equal(t, store.IdentityMatchPhone, pairs[0].Basis)
 	require.NotNil(t, pairs[0].Review)
 	assert.Equal(t, "check_carefully", pairs[0].Review.Tier)
-	assert.Equal(t, []string{"First names differ: James and Peter"}, pairs[0].Review.Cautions)
+	assert.Equal(t, []string{caution}, pairs[0].Review.Cautions)
 }
 
 func TestDuplicateScanCurrentContacts(t *testing.T) {
@@ -100,33 +109,45 @@ func TestDuplicateScanCurrentContacts(t *testing.T) {
 	assert.Equal(t, "Email not on both people", stale.Review.Reason)
 }
 
-func TestDuplicateScanRespectsDecisions(t *testing.T) {
-	t.Run("merge across match bases", func(t *testing.T) {
-		st, ctx := testutil.NewTestStore(t), t.Context()
-		a := storetest.MustPromotedPerson(ctx, t, st, "a@example.com", "Ben Sample")
-		b := storetest.MustPromotedPerson(ctx, t, st, "b@example.com", "Ada Example")
-		c := storetest.MustPromotedPerson(ctx, t, st, "c@example.com", "Ben Sample")
-		_, err := st.AddPersonContactPointContext(ctx, a.ID, store.PersonContactPointInput{
-			AddressKind: store.ContactAddressEmail, OriginalValue: "b@example.com",
-			Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+func TestDuplicateScanMergeAcrossBases(t *testing.T) {
+	for _, state := range []store.IdentityMatchState{store.IdentityMatchStateCandidate, store.IdentityMatchStateRejected} {
+		t.Run(string(state), func(t *testing.T) {
+			st, ctx := testutil.NewTestStore(t), t.Context()
+			a := storetest.MustPromotedPerson(ctx, t, st, "a@example.com", "Ben Sample")
+			b := storetest.MustPromotedPerson(ctx, t, st, "b@example.com", "Ada Example")
+			c := storetest.MustPromotedPerson(ctx, t, st, "c@example.com", "Ben Sample")
+			scanDuplicates(t, st, 1) // Give the weaker name match the lower ID.
+			_, err := st.AddPersonContactPointContext(ctx, a.ID, store.PersonContactPointInput{
+				AddressKind: store.ContactAddressEmail, OriginalValue: "b@example.com",
+				Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+			})
+			require.NoError(t, err)
+			pairs := scanDuplicates(t, st, 1)
+			require.Len(t, pairs, 2)
+			require.Equal(t, store.IdentityMatchEmail, pairs[0].Basis)
+			require.Equal(t, store.IdentityMatchDisplayName, pairs[1].Basis)
+			if state == store.IdentityMatchStateRejected {
+				_, err = st.DecideIdentityMatchCandidateContext(ctx, pairs[0].ID, store.IdentityMatchStateRejected, "user", nil)
+				require.NoError(t, err)
+			}
+			_, err = st.MergePersonsContext(ctx, store.PersonMergeRequest{
+				SurvivorID: b.ID, AbsorbedID: c.ID, ExpectedSurvivorRevision: b.Revision,
+				ExpectedAbsorbedRevision: c.Revision, IdempotencyKey: "merge-third", Actor: "user",
+			})
+			require.NoError(t, err)
+			open, err := st.ListIdentityMatchReviewsContext(ctx, []store.IdentityMatchState{store.IdentityMatchStateCandidate}, 10, 0)
+			require.NoError(t, err)
+			if state == store.IdentityMatchStateRejected {
+				assert.Empty(t, open)
+			} else {
+				require.Len(t, open, 1)
+				assert.Equal(t, pairs[0].ID, open[0].ID)
+			}
 		})
-		require.NoError(t, err)
-		pairs := scanDuplicates(t, st, 2)
-		require.Len(t, pairs, 2)
-		require.Equal(t, store.IdentityMatchEmail, pairs[0].Basis)
-		require.Equal(t, store.IdentityMatchDisplayName, pairs[1].Basis)
-		_, err = st.DecideIdentityMatchCandidateContext(ctx, pairs[0].ID, store.IdentityMatchStateRejected, "user", nil)
-		require.NoError(t, err)
-		_, err = st.MergePersonsContext(ctx, store.PersonMergeRequest{
-			SurvivorID: b.ID, AbsorbedID: c.ID, ExpectedSurvivorRevision: b.Revision,
-			ExpectedAbsorbedRevision: c.Revision, IdempotencyKey: "merge-third", Actor: "user",
-		})
-		require.NoError(t, err)
-		open, err := st.ListIdentityMatchReviewsContext(ctx, []store.IdentityMatchState{store.IdentityMatchStateCandidate}, 10, 0)
-		require.NoError(t, err)
-		assert.Empty(t, open)
-	})
+	}
+}
 
+func TestDuplicateScanRespectsDecisions(t *testing.T) {
 	for _, kind := range []store.IdentityMatchEndpointKind{store.IdentityMatchPerson, store.IdentityMatchParticipant} {
 		t.Run(string(kind), func(t *testing.T) {
 			st, ctx := testutil.NewTestStore(t), t.Context()

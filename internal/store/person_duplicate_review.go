@@ -143,7 +143,7 @@ func (c *IdentityMatchCandidate) annotate(l, r duplicateFacts, holders map[int64
 		}
 		v.Tier = "very_likely"
 		initial := func(a, b string) bool { return utf8.RuneCountInString(a) == 1 && strings.HasPrefix(b, a) }
-		if len(a) > 0 && len(b) > 0 && !slices.Contains(b[:len(b)-1], a[0]) && !slices.Contains(a[:len(a)-1], b[0]) &&
+		if len(a) > 0 && len(b) > 0 &&
 			!initial(a[0], b[0]) && !initial(b[0], a[0]) && !namematch.AtMostOneWithoutNumberEdit(a[0], b[0]) {
 			warn("First names differ: " + nameWords(l.Name)[0] + " and " + nameWords(r.Name)[0])
 		}

@@ -19,7 +19,7 @@ func TestDuplicateReview(t *testing.T) {
 	}{
 		{IdentityMatchEmail, "Ada Example", "A. Example", "ada@example.com", both, "very_likely", "Same email address", []string{}},
 		{IdentityMatchPhone, "Ada Example", "Ada Example", "", map[int64]bool{1: true, 3: true}, "check_carefully", "Phone not on both people", []string{}},
-		{IdentityMatchEmail, "Dr. Ada Example", "Ada Example", "", both, "very_likely", "Same email address", []string{}},
+		{IdentityMatchEmail, "Dr. Ada Example", "Ada Example", "", both, "check_carefully", "Same email address", []string{"First names differ: Dr and Ada"}},
 		{IdentityMatchPhone, "प्रिया शर्मा", "रवि शर्मा", "", both, "check_carefully", "Same phone number", []string{"First names differ: प्रिया and रवि"}},
 		{IdentityMatchPhone, "Ada Example", "Ben Example", "", three, "check_carefully", "Same phone number", []string{"First names differ: Ada and Ben", "3 people share this phone number"}},
 		{IdentityMatchEmail, "Pat Sample Sr.", "Pat Sample Jr", "sample.family@example.com", three, "check_carefully", "Same email address", []string{"One is Jr. and the other Sr.", "3 people share this email address", "A shared inbox"}},
