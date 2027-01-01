@@ -2064,16 +2064,17 @@ describe('AppShell', () => {
     }
   });
 
-  it('opens People from a Settings tag with only that tag filtered', async () => {
-    window.history.replaceState(null, '', `/?explore=${encodeURIComponent(JSON.stringify({
-      workspace: 'settings', identityQuery: 'Synthetic', relationshipFacet: 'domains', relationshipCadence: 'overdue',
-      directoryContactState: 'inactive', directoryOrganization: 'Example Org', directoryPrimaryChannel: 'email',
-      directoryLastContactAfter: '2026-01-01', directoryLastContactBefore: '2026-02-01', peopleDuplicates: true
-    }))}`);
-    let openTag: ((tag: string) => void) | undefined;
-    const settings = createRawSnippet<unknown[]>((...args) => ({
+  // A raw snippet receives a getter for each value AppShell passes.
+  type Getters<Values> = { [Key in keyof Values]: () => Values[Key] };
+  type SettingsArgs = Getters<Parameters<NonNullable<ComponentProps<typeof AppShell>['settings']>>>;
+
+  // Opens AppShell on Settings, handing the test what AppShell passes to its settings snippet.
+  async function withSettings(current: object, run: (args: SettingsArgs, state: ExploreState) => void): Promise<void> {
+    window.history.replaceState(null, '', `/?explore=${encodeURIComponent(JSON.stringify({ workspace: 'settings', ...current }))}`);
+    let args: SettingsArgs | undefined;
+    const settings = createRawSnippet<unknown[]>((...received) => ({
       render: () => '<main aria-label="Settings tag fixture"></main>',
-      setup: () => { openTag = (args[11] as () => (tag: string) => void)(); }
+      setup: () => { args = received as unknown as SettingsArgs; }
     }));
     const state = new ExploreState(window);
     const rendered = render(AppShell, {
@@ -2081,46 +2082,36 @@ describe('AppShell', () => {
     });
     try {
       expect(await screen.findByRole('main', { name: 'Settings tag fixture' })).toBeDefined();
-      openTag!('vc');
-      expect(state.current).toMatchObject({
-        workspace: 'relationships', relationshipFacet: 'people', relationshipSaved: true, directoryCategory: 'vc',
-        identityQuery: '', relationshipCadence: '', directoryContactState: '', directoryOrganization: '',
-        directoryPrimaryChannel: '', directoryLastContactAfter: '', directoryLastContactBefore: '', peopleDuplicates: false
-      });
+      run(args!, state);
     } finally {
       rendered.unmount();
       state.destroy();
     }
-  });
+  }
+
+  it('opens People from a Settings tag with only that tag filtered', () => withSettings({
+    identityQuery: 'Synthetic', relationshipFacet: 'domains', relationshipCadence: 'overdue',
+    directoryContactState: 'inactive', directoryOrganization: 'Example Org', directoryPrimaryChannel: 'email',
+    directoryLastContactAfter: '2026-01-01', directoryLastContactBefore: '2026-02-01', peopleDuplicates: true
+  }, (args, state) => {
+    args[11]()('vc');
+    expect(state.current).toMatchObject({
+      workspace: 'relationships', relationshipFacet: 'people', relationshipSaved: true, directoryCategory: 'vc',
+      identityQuery: '', relationshipCadence: '', directoryContactState: '', directoryOrganization: '',
+      directoryPrimaryChannel: '', directoryLastContactAfter: '', directoryLastContactBefore: '', peopleDuplicates: false
+    });
+  }));
 
   it.each([
     ['follows a renamed tag', ' VC ', 'angel', 'angel'],
     ['drops a deleted tag', 'vc', '', ''],
     ['keeps another tag', 'mentor', 'angel', 'mentor']
-  ])('%s in the People filter when Settings changes a tag', async (_, filtered, to, expected) => {
-    window.history.replaceState(null, '', `/?explore=${encodeURIComponent(JSON.stringify({
-      workspace: 'settings', directoryCategory: filtered
-    }))}`);
-    let changeTag: ((from: string, to: string) => void) | undefined;
-    const settings = createRawSnippet<unknown[]>((...args) => ({
-      render: () => '<main aria-label="Settings tag fixture"></main>',
-      setup: () => { changeTag = (args[12] as () => (from: string, to: string) => void)(); }
-    }));
-    const state = new ExploreState(window);
-    const rendered = render(AppShell, {
-      client: createAPIClient(vi.fn()), state, enabled: false, settings: settings as never
-    });
-    try {
-      expect(await screen.findByRole('main', { name: 'Settings tag fixture' })).toBeDefined();
-      const entries = window.history.length;
-      changeTag!('Vc', to);
-      expect(state.current.directoryCategory).toBe(expected);
-      expect(window.history.length).toBe(entries);
-    } finally {
-      rendered.unmount();
-      state.destroy();
-    }
-  });
+  ])('%s in the People filter when Settings changes a tag', (_, filtered, to, expected) => withSettings({ directoryCategory: filtered }, (args, state) => {
+    const entries = window.history.length;
+    args[12]()('Vc', to);
+    expect(state.current.directoryCategory).toBe(expected);
+    expect(window.history.length).toBe(entries);
+  }));
 
   it.each(['constructor', 'toString', '__proto__'] as const)(
     'does not pass inherited Settings authority %s to the Settings workspace',

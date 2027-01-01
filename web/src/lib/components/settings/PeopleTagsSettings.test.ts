@@ -7,7 +7,7 @@ import PeopleTagsSettings from './PeopleTagsSettings.svelte';
 
 afterEach(() => dismissFlash());
 
-function renderTags(initial: [string, number][], { refuse = false, failList = -1 } = {}) {
+function renderTags(initial: [string, number][], { refuse = false, failList = -1, reload = Promise.resolve() } = {}) {
   let tags = initial.map(([value, person_count]) => ({ value, person_count }));
   let lists = 0;
   const writes: { path: string; body: unknown }[] = [];
@@ -15,6 +15,7 @@ function renderTags(initial: [string, number][], { refuse = false, failList = -1
     const request = input instanceof Request ? input : new Request(input);
     const path = new URL(request.url).pathname;
     if (request.method === 'GET' && path === '/api/v1/people/categories') {
+      if (lists) await reload;
       if (lists++ === failList) return Response.json({ error: 'person_category_failed', message: 'Person tag operation failed' }, { status: 500 });
       return Response.json({ categories: tags });
     }
@@ -112,6 +113,32 @@ it('keeps the typed name when a rename is refused', async () => {
   await fireEvent.input(screen.getByRole('searchbox', { name: 'Filter tags' }), { target: { value: 'mentor' } });
   expect(screen.getByRole('textbox', { name: 'New name for vc' })).toHaveProperty('value', 'angel');
   expect(screen.getByRole('alert').textContent).toBe('Tag was refused');
+});
+
+it('holds the other rows until a rename is saved and reloaded', async () => {
+  let release!: () => void;
+  const { writes } = renderTags([['mentor', 1], ['vc', 3]], { reload: new Promise<void>(resolve => release = resolve) });
+  const others = () => ['Rename mentor', 'Delete mentor'].map(name => screen.getByRole('button', { name }).hasAttribute('disabled'));
+  await typeName('vc', 'Angel');
+  expect(others()).toEqual([true, true]);
+  await flashed('Renamed vc to Angel');
+  expect(others()).toEqual([true, true]);
+  release();
+  await focused('Rename Angel');
+  expect(others()).toEqual([false, false]);
+  expect(writes).toHaveLength(1);
+});
+
+it('frees the rows when the reload drops the tag being renamed', async () => {
+  let release!: () => void;
+  renderTags([['mentor', 1], ['vc', 3]], { reload: new Promise<void>(resolve => release = resolve) });
+  await fireEvent.click(await screen.findByRole('button', { name: 'Delete vc' }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Delete tag' }));
+  await flashed('Deleted vc');
+  await fireEvent.click(screen.getByRole('button', { name: 'Rename vc' }));
+  release();
+  await waitFor(() => expect(screen.queryByRole('textbox', { name: 'New name for vc' })).toBeNull());
+  expect(screen.getByRole('button', { name: 'Rename mentor' }).hasAttribute('disabled')).toBe(false);
 });
 
 it('filters tags and deletes one after confirming', async () => {

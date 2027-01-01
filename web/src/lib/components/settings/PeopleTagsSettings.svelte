@@ -34,8 +34,11 @@
     failed = false;
     try {
       const response = await listPersonCategories({ ...client, signal: listAbort.signal });
-      if (response.data) tags = response.data.categories;
-      else failed = true;
+      if (response.data) {
+        tags = response.data.categories;
+        // A row that left the list takes its rename field with it, which would keep the other rows held.
+        if (!tags.some(tag => tag.value === renaming)) renaming = undefined;
+      } else failed = true;
     } catch { failed = true; }
     finally {
       loading = false;
@@ -113,8 +116,8 @@
             <span class="muted">{people(tag.person_count)}</span>
             <span class="actions">
               <Button size="sm" surface="soft" label="Show in People" ariaLabel={`Show ${tag.value} in People`} onclick={() => onOpenTag?.(tag.value)} />
-              <IconButton size="sm" ariaLabel={`Rename ${tag.value}`} onclick={() => startRename(tag.value)}><Pencil size={14} aria-hidden="true" /></IconButton>
-              <IconButton size="sm" tone="danger" ariaLabel={`Delete ${tag.value}`} onclick={() => { deleteError = ''; deleting = tag; }}><Trash2 size={14} aria-hidden="true" /></IconButton>
+              <IconButton size="sm" ariaLabel={`Rename ${tag.value}`} disabled={renaming !== undefined} onclick={() => startRename(tag.value)}><Pencil size={14} aria-hidden="true" /></IconButton>
+              <IconButton size="sm" tone="danger" ariaLabel={`Delete ${tag.value}`} disabled={renaming !== undefined} onclick={() => { deleteError = ''; deleting = tag; }}><Trash2 size={14} aria-hidden="true" /></IconButton>
             </span>
           {/if}
         </li>
@@ -122,7 +125,6 @@
     </ul>
   {:else if loading}<p class="muted" role="status">Loading tags…</p>
   {:else if !failed}<p class="muted">{tags.length ? 'No tags match' : 'No tags yet'}</p>{/if}
-</section>
 
 {#if merging}
   <ConfirmDialog
@@ -147,6 +149,7 @@
     oncancel={() => (deleting = undefined)}
   />
 {/if}
+</section>
 
 <style>
   .block {
@@ -185,6 +188,11 @@
     overflow-wrap: anywhere;
     color: var(--text-primary);
     font-size: var(--font-size-sm);
+  }
+  /* Tags can differ only in repeated spaces. */
+  .name,
+  .block :global(.kit-confirm-dialog__message) {
+    white-space: pre-wrap;
   }
   .actions {
     display: flex;
