@@ -1291,15 +1291,17 @@ is enabled. Restart the daemon to apply provider policy changes.
 
 Ask “Who do I know near Toronto?” With both map routes available, an owner
 session can call `find_people_near_place` with `{"place":"Toronto"}`. The default
-50 km radius includes King City, Ontario. Each result shows the saved address
-and straight-line distance in kilometres from the town centre. A pin can
-represent a saved point or the centre of the person's town.
+50 km radius includes King City, Ontario. The tool checks only each person's
+preferred postal address or, if none is preferred, their first current postal
+address. Each placed result shows the saved address and straight-line distance
+in kilometres from the town centre. A pin can represent a saved point or the
+centre of the person's town.
 
 Check `place` for the first matching town and its coordinates. If it's the wrong
 town or you get `place_not_found`, try a more specific name such as
 `Toronto, Ontario, Canada`. The `unplaced` list includes addresses that mention
-the requested town but have no pin, so their distance is unknown. Use a
-person's `id` with `get_person_profile` to open their profile.
+the requested or resolved town but have no pin, so their distance is unknown.
+Use a person's `id` with `get_person_profile` to open their profile.
 
 ## Open loops
 

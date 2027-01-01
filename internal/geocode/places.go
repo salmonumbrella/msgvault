@@ -50,6 +50,17 @@ func fold(s string) string {
 	return strings.Join(strings.Fields(strings.ReplaceAll(textmatch.Fold(s), ".", "")), " ")
 }
 
+// AddressNamesTown reports whether address contains town as a sequence of whole words.
+func AddressNamesTown(address, town string) bool {
+	words := func(s string) string {
+		return strings.Join(strings.FieldsFunc(fold(s), func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
+		}), " ")
+	}
+	name := words(town)
+	return name != "" && strings.Contains(" "+words(address)+" ", " "+name+" ")
+}
+
 type placeNames struct {
 	countries, countryNames, regions map[string]string
 	qualifiers                       map[string][]string

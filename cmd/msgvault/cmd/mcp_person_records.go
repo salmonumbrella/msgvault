@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
-	"go.kenn.io/kit/search/textmatch"
 	"go.kenn.io/msgvault/internal/api/directory"
 	"go.kenn.io/msgvault/internal/apiprotocol"
 	"go.kenn.io/msgvault/internal/geocode"
@@ -374,9 +373,9 @@ func (b *daemonMCPOperations) findPeopleNearPlace(ctx context.Context, args map[
 		out.People[i].DistanceKM = math.Round(person.DistanceKM*10) / 10
 	}
 	town, _, _ := strings.Cut(input.Place, ",")
-	town = textmatch.Fold(strings.TrimSpace(town))
+	resolved, _, _ := strings.Cut(out.Place.Label, ",")
 	for _, person := range rows.Unplaced {
-		if strings.Contains(textmatch.Fold(person.Address), town) {
+		if geocode.AddressNamesTown(person.Address, town) || geocode.AddressNamesTown(person.Address, resolved) {
 			out.Unplaced = append(out.Unplaced, person)
 		}
 	}

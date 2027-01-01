@@ -406,17 +406,17 @@ func TestMCPFindPeopleNearPlace(t *testing.T) {
 	backend, _ := newPersonRecord(t, f, "owner@example.test", nil)
 	add := func(name, address string) int64 {
 		t.Helper()
-		person, _, err := f.Store.CreatePersonFromParticipant(f.EnsureParticipant(name+"@example.test", name, "example.test"))
-		require.NoError(t, err)
-		_, err = f.Store.AddPersonAddressContext(t.Context(), person.ID, store.PersonAddressInput{
+		id := storetest.MustNamedPersonID(t, f, name+"@example.com", name)
+		_, err := f.Store.AddPersonAddressContext(t.Context(), id, store.PersonAddressInput{
 			AddressKind: store.PersonAddressPostal, OriginalValue: address,
 			Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
 		})
 		require.NoError(t, err)
-		return person.ID
+		return id
 	}
 	porto := add("Alex", "Porto, Portugal")
 	lisbon := add("Sam", "Lisbon, Portugal")
+	second := add("Jo", "Lisbon, Portugal")
 	unknown := add("Pat", "12 Example Road, LÍSBON")
 	add("Max", "12 Example Road, Porto")
 
@@ -428,19 +428,21 @@ func TestMCPFindPeopleNearPlace(t *testing.T) {
 		require.NoError(t, err)
 		return result
 	}
-	near := loopToolOutput[mcpserver.PeopleNearPlace](t, call(map[string]any{"place": "Lisbon, Portugal"}))
+	near := loopToolOutput[mcpserver.PeopleNearPlace](t, call(map[string]any{"place": "Lisboa, Portugal"}))
 	assert.Equal(t, "Lisbon, Lisbon, Portugal", near.Place.Label)
-	require.Len(t, near.People, 1)
+	require.Len(t, near.People, 2)
 	assert.Equal(t, lisbon, near.People[0].ID)
+	assert.Equal(t, second, near.People[1].ID)
 	assert.Zero(t, near.People[0].DistanceKM)
+	assert.Zero(t, near.People[1].DistanceKM)
 	require.Len(t, near.Unplaced, 1)
 	assert.Equal(t, unknown, near.Unplaced[0].ID)
 	assert.Equal(t, "town_not_found", string(near.Unplaced[0].Reason))
 	wide := loopToolOutput[mcpserver.PeopleNearPlace](t, call(map[string]any{"place": "Lisbon", "radius_km": 300}))
-	require.Len(t, wide.People, 2)
+	require.Len(t, wide.People, 3)
 	assert.Equal(t, lisbon, wide.People[0].ID)
-	assert.Equal(t, porto, wide.People[1].ID)
-	assert.InDelta(t, 273.4, wide.People[1].DistanceKM, 0.001)
+	assert.Equal(t, porto, wide.People[2].ID)
+	assert.InDelta(t, 273.4, wide.People[2].DistanceKM, 0.001)
 	assert.Equal(t, "place_not_found", loopToolFailure(t, call(map[string]any{"place": "NoSuchTownExample"}))["error"])
 
 	caps, err := backend.client.MCPCapabilities(t.Context())
