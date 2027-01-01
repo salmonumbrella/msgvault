@@ -1,12 +1,12 @@
+import { isDark } from '@kenn-io/kit-ui';
 import { layers, namedFlavor } from '@protomaps/basemaps';
 import { addProtocol, type Map as MapLibreMap } from 'maplibre-gl';
 import { Protocol } from 'pmtiles';
 
 type Scheme = 'light' | 'dark';
 
-/** The app's light or dark scheme, as marked on <html>. */
 export function colorScheme(): Scheme {
-  return document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+  return isDark() ? 'dark' : 'light';
 }
 
 /** The street and name layers. Without their background, the outline shows wherever the map file has nothing. */

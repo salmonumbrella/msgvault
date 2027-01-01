@@ -14,7 +14,8 @@
   import IdentityAvatar from '../common/IdentityAvatar.svelte';
 
   const CLOSEST_ZOOM = 16;
-  const FIT_ZOOM = 7;
+  // The recipe's world map ends at zoom 6. Fitting at 7 would show bare land outside the region.
+  const FIT_ZOOM = 6.9;
   const FIT_PADDING = 48;
   const PREVIEWED = 5;
   const LISTED = 50;

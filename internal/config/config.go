@@ -828,7 +828,8 @@ type MapConfig struct {
 	BasemapDir string `toml:"basemap_dir"`
 }
 
-func (m MapConfig) validate() error {
+// Validate checks the local map files at daemon startup and restart.
+func (m MapConfig) Validate() error {
 	if m.BasemapDir == "" {
 		return nil
 	}
@@ -838,7 +839,11 @@ func (m MapConfig) validate() error {
 		return invalid
 	}
 	_ = archive.Close()
-	fonts, err := os.Stat(filepath.Join(m.BasemapDir, "fonts"))
+	name, ok := fileutil.ResolveInDir(m.BasemapDir, "fonts")
+	if !ok {
+		return invalid
+	}
+	fonts, err := os.Stat(filepath.Join(m.BasemapDir, name))
 	if err != nil || !fonts.IsDir() {
 		return invalid
 	}
@@ -1553,7 +1558,6 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 	}
 	cfg.Web.ApplyDefaults()
 	cfg.deferDaemonError(cfg.Web.Validate())
-	cfg.deferDaemonError(cfg.Map.validate())
 	cfg.Search.ApplyDefaults()
 	if err := cfg.Search.Validate(); err != nil {
 		return nil, err

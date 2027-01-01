@@ -21,7 +21,6 @@ func TestInvalidDaemonSectionsAreRecordedForClientsAndRejectedElsewhere(t *testi
 		{"account schedule", "[[accounts]]\nemail = 'me@example.com'\nenabled = true\nschedule = '@hourly'\n", `schedule "@hourly" for account "me@example.com"`},
 		{"empty cron field", "[[accounts]]\nemail = 'me@example.com'\nenabled = true\nschedule = ', * * * *'\n", "lists no values"},
 		{"server", "[server]\napi_port = 70000\n", "api_port"},
-		{"map", "[map]\nbasemap_dir = '.'\n", "[map] basemap_dir must contain basemap.pmtiles and fonts/"},
 		{"web", "[web]\ndefault_search_mode = 'neon'\n", "[web] default_search_mode"},
 		{"kata", "[integrations.kata]\nendpoint = '://invalid'\n", "[integrations.kata]"},
 		{"docbank", "[integrations.docbank]\nattachment_folder = '../escape'\n", "docbank"},

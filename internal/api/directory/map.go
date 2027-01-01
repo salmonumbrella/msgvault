@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -72,19 +73,35 @@ func (resolve Routes) RegisterMapRoutes(api huma.API) {
 		op := apiwire.NewOperation(id, http.MethodGet, path, summary)
 		op.Parameters = params
 		op.Responses = apiwire.BinaryResponsesFor(api, "application/octet-stream", http.StatusNotFound)
+		op.Responses[apiwire.HTTPStatusKey(http.StatusPartialContent)] = &huma.Response{
+			Description: http.StatusText(http.StatusPartialContent),
+			Content:     op.Responses[apiwire.HTTPStatusKey(http.StatusOK)].Content,
+		}
 		apiwire.RegisterRawRoute(api, op, resolve.bind(func(s *Handler, w http.ResponseWriter, r *http.Request) {
 			s.serveMapFile(w, r, name(r))
 		}))
 	}
 	registerFile("getMapBasemap", "/map/basemap.pmtiles", "Read the local PMTiles archive in full or by byte range",
 		func(*http.Request) string { return "basemap.pmtiles" })
+	fontRange := regexp.MustCompile(`^[0-9]+-[0-9]+\.pbf$`)
 	registerFile("getMapFont", "/map/fonts/{fontstack}/{range}", "Read a map font glyph range",
 		func(r *http.Request) string {
-			return filepath.Join("fonts", r.PathValue("fontstack"), r.PathValue("range"))
+			name := r.PathValue("range")
+			if !fontRange.MatchString(name) {
+				return ""
+			}
+			return filepath.Join("fonts", r.PathValue("fontstack"), name)
 		},
 		apiwire.PathStringParam("fontstack", "Font stack name"), apiwire.PathStringParam("range", "Glyph range file name"))
+	sprite := regexp.MustCompile(`^(light|dark)(@2x)?\.(json|png)$`)
 	registerFile("getMapSprite", "/map/sprites/{name}", "Read a map sprite image or index",
-		func(r *http.Request) string { return filepath.Join("sprites", "v4", r.PathValue("name")) },
+		func(r *http.Request) string {
+			name := r.PathValue("name")
+			if !sprite.MatchString(name) {
+				return ""
+			}
+			return filepath.Join("sprites", "v4", name)
+		},
 		apiwire.PathStringParam("name", "Sprite file name"))
 }
 
@@ -93,7 +110,7 @@ func (s *Handler) serveMapFile(w http.ResponseWriter, r *http.Request, name stri
 		apiwire.WriteError(w, http.StatusNotFound, "map_file_not_found", "Map file not found")
 	}
 	dir := s.Config.Map.BasemapDir
-	if dir == "" {
+	if dir == "" || name == "" {
 		notFound()
 		return
 	}
@@ -104,6 +121,7 @@ func (s *Handler) serveMapFile(w http.ResponseWriter, r *http.Request, name stri
 	}
 	defer func() { _ = file.Close() }()
 	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Cache-Control", "private, no-cache")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, name, info.ModTime(), file)
 }

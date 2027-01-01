@@ -32,8 +32,8 @@ Those daemon-only settings are `[server]`, `MSGVAULT_API_PORT`, and
 `[people.identity_scoring]`, `[people.tiers]`, `[sync]`
 (`imap_max_commands_per_minute` and `imap_skip_folders`), the `schedule` of
 enabled `[[accounts]]` entries, the `phone` of enabled `[[whatsapp_apple]]`
-entries, `[[imap.drafts]]`, `[[gmail.drafts]]`, `[[beeper.drafts]]`,
-`[[fastmail]]`, and `[map]`.
+entries, `[[imap.drafts]]`, `[[gmail.drafts]]`, `[[beeper.drafts]]`, and
+`[[fastmail]]`.
 
 When a command encounters an invalid value in one of those daemon-only settings,
 it still runs and prints `Warning: invalid daemon config: ...` to stderr after
@@ -1384,8 +1384,9 @@ To set it up on the computer that runs the daemon:
     ```
 
     `--bbox` is the area that gets streets: west, south, east, north. This example
-    makes an 83 MB file with country and city names everywhere and streets around
-    Lisbon.
+    makes an 83 MB file with country and city names worldwide when zoomed out.
+    Zoom in closer and you see streets around Lisbon and only the plain outline
+    outside that area.
 
 3. Put `basemap.pmtiles` in a folder of its own. Unpack the
    [Protomaps fonts and sprites](https://github.com/protomaps/basemaps-assets/archive/refs/heads/main.zip)

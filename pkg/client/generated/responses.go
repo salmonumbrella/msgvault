@@ -2107,11 +2107,15 @@ type ReconnectGmailSourceErrorResponse = ErrorResponse
 
 type GetMapBasemapResponse = runtime.File
 
+type GetMapBasemapResponse206 = runtime.File
+
 type GetMapBasemapErrorResponse = ErrorResponse
 
 type GetMapBasemapErrorResponseJSON = ErrorResponse
 
 type GetMapFontResponse = runtime.File
+
+type GetMapFontResponse206 = runtime.File
 
 type GetMapFontErrorResponse = ErrorResponse
 
@@ -2132,6 +2136,8 @@ type SearchMapPlacesErrorResponseJSON = ErrorResponse
 type SearchMapPlacesErrorResponseJSONDefault = ErrorResponse
 
 type GetMapSpriteResponse = runtime.File
+
+type GetMapSpriteResponse206 = runtime.File
 
 type GetMapSpriteErrorResponse = ErrorResponse
 

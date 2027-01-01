@@ -17766,6 +17766,8 @@ func (c *Client) GetMapBasemapWithResponse(ctx context.Context, reqEditors ...ru
 	switch resp.StatusCode {
 	case 200:
 		return out, nil
+	case 206:
+		return out, nil
 	case 404:
 		out.JSON404 = new(GetMapBasemapErrorResponse)
 		bodyBytes := resp.Content
@@ -17828,6 +17830,8 @@ func (c *Client) GetMapFontWithResponse(ctx context.Context, options *GetMapFont
 
 	switch resp.StatusCode {
 	case 200:
+		return out, nil
+	case 206:
 		return out, nil
 	case 404:
 		out.JSON404 = new(GetMapFontErrorResponse)
@@ -18060,6 +18064,8 @@ func (c *Client) GetMapSpriteWithResponse(ctx context.Context, options *GetMapSp
 
 	switch resp.StatusCode {
 	case 200:
+		return out, nil
+	case 206:
 		return out, nil
 	case 404:
 		out.JSON404 = new(GetMapSpriteErrorResponse)

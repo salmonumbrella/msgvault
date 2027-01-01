@@ -28745,6 +28745,14 @@ paths:
                 type: string
                 x-contentMediaType: application/octet-stream
           description: OK
+        "206":
+          content:
+            application/octet-stream:
+              schema:
+                format: binary
+                type: string
+                x-contentMediaType: application/octet-stream
+          description: Partial Content
         "404":
           content:
             application/json:
@@ -28787,6 +28795,14 @@ paths:
                 type: string
                 x-contentMediaType: application/octet-stream
           description: OK
+        "206":
+          content:
+            application/octet-stream:
+              schema:
+                format: binary
+                type: string
+                x-contentMediaType: application/octet-stream
+          description: Partial Content
         "404":
           content:
             application/json:
@@ -28890,6 +28906,14 @@ paths:
                 type: string
                 x-contentMediaType: application/octet-stream
           description: OK
+        "206":
+          content:
+            application/octet-stream:
+              schema:
+                format: binary
+                type: string
+                x-contentMediaType: application/octet-stream
+          description: Partial Content
         "404":
           content:
             application/json:

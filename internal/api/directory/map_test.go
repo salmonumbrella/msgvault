@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/activityfixture"
+	"go.kenn.io/msgvault/pkg/client"
 )
 
 func TestMapRoutes(t *testing.T) {
@@ -104,6 +105,8 @@ func TestMapBasemap(t *testing.T) {
 		"basemap.pmtiles":                   "0123456789",
 		"fonts/Noto Sans Regular/0-255.pbf": "glyphs",
 		"sprites/v4/dark@2x.png":            "icons",
+		"sprites/v4/day.png":                "day",
+		"fonts/Noto Sans Regular/all.pbf":   "all",
 		"../outside/0-255.pbf":              "private",
 	} {
 		path := filepath.Join(dir, name)
@@ -115,13 +118,20 @@ func TestMapBasemap(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
 
 	const base = "/api/v1/map/"
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, base+"basemap.pmtiles", nil)
-	req.Header.Set("Range", "bytes=2-4")
-	res := httptest.NewRecorder()
-	srv.Router().ServeHTTP(res, req)
-	require.Equal(t, http.StatusPartialContent, res.Code)
-	assert.Equal(t, "bytes 2-4/10", res.Header().Get("Content-Range"))
-	assert.Equal(t, "234", res.Body.String())
+	server := httptest.NewServer(srv.Router())
+	t.Cleanup(server.Close)
+	c, err := client.New(server.URL)
+	require.NoError(t, err)
+	partial, err := c.GetMapBasemapWithResponse(t.Context(), func(_ context.Context, req *http.Request) error {
+		req.Header.Set("Range", "bytes=2-4")
+		return nil
+	})
+	require.NoError(t, err)
+	require.NotNil(t, partial)
+	require.Equal(t, http.StatusPartialContent, partial.StatusCode)
+	assert.Equal(t, "bytes 2-4/10", partial.HTTPResponse.Header.Get("Content-Range"))
+	assert.Equal(t, "private, no-cache", partial.HTTPResponse.Header.Get("Cache-Control"))
+	assert.Equal(t, "234", string(partial.Body))
 
 	for path, want := range map[string]string{
 		"fonts/Noto%20Sans%20Regular/0-255.pbf": "glyphs",
@@ -133,12 +143,12 @@ func TestMapBasemap(t *testing.T) {
 		assert.Equal(t, "nosniff", res.Header().Get("X-Content-Type-Options"))
 		assert.Equal(t, want, res.Body.String())
 	}
-	for _, path := range []string{"fonts/..%2F..%2Foutside/0-255.pbf", "sprites/evil.svg"} {
+	for _, path := range []string{"fonts/..%2F..%2Foutside/0-255.pbf", "sprites/day.png", "fonts/Noto%20Sans%20Regular/all.pbf"} {
 		res := organizationRequest(t, srv, http.MethodGet, base+path, nil, "")
 		assert.Equal(t, http.StatusNotFound, res.Code, path)
 	}
 
-	res = organizationRequest(t, srv, http.MethodGet, base+"people", nil, "")
+	res := organizationRequest(t, srv, http.MethodGet, base+"people", nil, "")
 	require.Equal(t, http.StatusOK, res.Code)
 	var result directory.MapPeopleResponse
 	require.NoError(t, json.Unmarshal(res.Body.Bytes(), &result))

@@ -40,6 +40,9 @@ func prepareServeConfig(cfg *config.Config) error {
 	if cfg == nil {
 		return errors.New("configuration is unavailable")
 	}
+	if err := cfg.Map.Validate(); err != nil {
+		return err
+	}
 	if _, err := cfg.ResolveServerBindAddress(); err != nil {
 		return err
 	}

@@ -740,11 +740,11 @@ type ClientInterface interface {
 	ReconnectGmailSourceWithResponse(ctx context.Context, options *ReconnectGmailSourceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ReconnectGmailSourceResp, error)
 
 	// GetMapBasemap Read the local PMTiles archive in full or by byte range
-	GetMapBasemap(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetMapBasemapResponse, error)
+	GetMapBasemap(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetMapBasemapResponse206, error)
 	GetMapBasemapWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetMapBasemapResp, error)
 
 	// GetMapFont Read a map font glyph range
-	GetMapFont(ctx context.Context, options *GetMapFontRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetMapFontResponse, error)
+	GetMapFont(ctx context.Context, options *GetMapFontRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetMapFontResponse206, error)
 	GetMapFontWithResponse(ctx context.Context, options *GetMapFontRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetMapFontResp, error)
 
 	// ListMapPeople List map locations for saved people from their postal addresses
@@ -756,7 +756,7 @@ type ClientInterface interface {
 	SearchMapPlacesWithResponse(ctx context.Context, options *SearchMapPlacesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SearchMapPlacesResp, error)
 
 	// GetMapSprite Read a map sprite image or index
-	GetMapSprite(ctx context.Context, options *GetMapSpriteRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetMapSpriteResponse, error)
+	GetMapSprite(ctx context.Context, options *GetMapSpriteRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetMapSpriteResponse206, error)
 	GetMapSpriteWithResponse(ctx context.Context, options *GetMapSpriteRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetMapSpriteResp, error)
 
 	// McpEventsSubscribe Subscribe to native MCP Events
@@ -12268,7 +12268,7 @@ func (c *Client) ReconnectGmailSource(ctx context.Context, options *ReconnectGma
 }
 
 // GetMapBasemap Read the local PMTiles archive in full or by byte range
-func (c *Client) GetMapBasemap(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetMapBasemapResponse, error) {
+func (c *Client) GetMapBasemap(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetMapBasemapResponse206, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/map/basemap.pmtiles",
@@ -12280,9 +12280,9 @@ func (c *Client) GetMapBasemap(ctx context.Context, reqEditors ...runtime.Reques
 		return nil, fmt.Errorf("error creating request: %w", err)
 	}
 
-	responseParser := func(ctx context.Context, resp *runtime.Response) (*GetMapBasemapResponse, error) {
+	responseParser := func(ctx context.Context, resp *runtime.Response) (*GetMapBasemapResponse206, error) {
 		bodyBytes := resp.Content
-		if resp.StatusCode != 200 {
+		if resp.StatusCode != 206 {
 			target := new(GetMapBasemapErrorResponse)
 			// Handle empty error response body gracefully - skip unmarshal if no content
 			if len(bodyBytes) > 0 {
@@ -12304,7 +12304,7 @@ func (c *Client) GetMapBasemap(ctx context.Context, reqEditors ...runtime.Reques
 			return nil, runtime.NewClientAPIError(fmt.Errorf("API error (status %d): %v", resp.StatusCode, *target),
 				runtime.WithStatusCode(resp.StatusCode))
 		}
-		target := new(GetMapBasemapResponse)
+		target := new(GetMapBasemapResponse206)
 		// Handle empty response body gracefully
 		if len(bodyBytes) == 0 {
 			return target, nil
@@ -12314,7 +12314,7 @@ func (c *Client) GetMapBasemap(ctx context.Context, reqEditors ...runtime.Reques
 				StatusCode:    resp.StatusCode,
 				ContentType:   resp.Headers.Get("Content-Type"),
 				ContentLength: len(bodyBytes),
-				TargetType:    "GetMapBasemapResponse",
+				TargetType:    "GetMapBasemapResponse206",
 				Body:          bodyBytes,
 				Err:           err,
 			}
@@ -12330,7 +12330,7 @@ func (c *Client) GetMapBasemap(ctx context.Context, reqEditors ...runtime.Reques
 }
 
 // GetMapFont Read a map font glyph range
-func (c *Client) GetMapFont(ctx context.Context, options *GetMapFontRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetMapFontResponse, error) {
+func (c *Client) GetMapFont(ctx context.Context, options *GetMapFontRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetMapFontResponse206, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/map/fonts/{fontstack}/{range}",
@@ -12343,9 +12343,9 @@ func (c *Client) GetMapFont(ctx context.Context, options *GetMapFontRequestOptio
 		return nil, fmt.Errorf("error creating request: %w", err)
 	}
 
-	responseParser := func(ctx context.Context, resp *runtime.Response) (*GetMapFontResponse, error) {
+	responseParser := func(ctx context.Context, resp *runtime.Response) (*GetMapFontResponse206, error) {
 		bodyBytes := resp.Content
-		if resp.StatusCode != 200 {
+		if resp.StatusCode != 206 {
 			target := new(GetMapFontErrorResponse)
 			// Handle empty error response body gracefully - skip unmarshal if no content
 			if len(bodyBytes) > 0 {
@@ -12367,7 +12367,7 @@ func (c *Client) GetMapFont(ctx context.Context, options *GetMapFontRequestOptio
 			return nil, runtime.NewClientAPIError(fmt.Errorf("API error (status %d): %v", resp.StatusCode, *target),
 				runtime.WithStatusCode(resp.StatusCode))
 		}
-		target := new(GetMapFontResponse)
+		target := new(GetMapFontResponse206)
 		// Handle empty response body gracefully
 		if len(bodyBytes) == 0 {
 			return target, nil
@@ -12377,7 +12377,7 @@ func (c *Client) GetMapFont(ctx context.Context, options *GetMapFontRequestOptio
 				StatusCode:    resp.StatusCode,
 				ContentType:   resp.Headers.Get("Content-Type"),
 				ContentLength: len(bodyBytes),
-				TargetType:    "GetMapFontResponse",
+				TargetType:    "GetMapFontResponse206",
 				Body:          bodyBytes,
 				Err:           err,
 			}
@@ -12518,7 +12518,7 @@ func (c *Client) SearchMapPlaces(ctx context.Context, options *SearchMapPlacesRe
 }
 
 // GetMapSprite Read a map sprite image or index
-func (c *Client) GetMapSprite(ctx context.Context, options *GetMapSpriteRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetMapSpriteResponse, error) {
+func (c *Client) GetMapSprite(ctx context.Context, options *GetMapSpriteRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetMapSpriteResponse206, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/map/sprites/{name}",
@@ -12531,9 +12531,9 @@ func (c *Client) GetMapSprite(ctx context.Context, options *GetMapSpriteRequestO
 		return nil, fmt.Errorf("error creating request: %w", err)
 	}
 
-	responseParser := func(ctx context.Context, resp *runtime.Response) (*GetMapSpriteResponse, error) {
+	responseParser := func(ctx context.Context, resp *runtime.Response) (*GetMapSpriteResponse206, error) {
 		bodyBytes := resp.Content
-		if resp.StatusCode != 200 {
+		if resp.StatusCode != 206 {
 			target := new(GetMapSpriteErrorResponse)
 			// Handle empty error response body gracefully - skip unmarshal if no content
 			if len(bodyBytes) > 0 {
@@ -12555,7 +12555,7 @@ func (c *Client) GetMapSprite(ctx context.Context, options *GetMapSpriteRequestO
 			return nil, runtime.NewClientAPIError(fmt.Errorf("API error (status %d): %v", resp.StatusCode, *target),
 				runtime.WithStatusCode(resp.StatusCode))
 		}
-		target := new(GetMapSpriteResponse)
+		target := new(GetMapSpriteResponse206)
 		// Handle empty response body gracefully
 		if len(bodyBytes) == 0 {
 			return target, nil
@@ -12565,7 +12565,7 @@ func (c *Client) GetMapSprite(ctx context.Context, options *GetMapSpriteRequestO
 				StatusCode:    resp.StatusCode,
 				ContentType:   resp.Headers.Get("Content-Type"),
 				ContentLength: len(bodyBytes),
-				TargetType:    "GetMapSpriteResponse",
+				TargetType:    "GetMapSpriteResponse206",
 				Body:          bodyBytes,
 				Err:           err,
 			}

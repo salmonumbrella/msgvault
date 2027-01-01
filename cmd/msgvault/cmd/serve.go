@@ -209,6 +209,9 @@ func runServe(cmd *cobra.Command, args []string) error {
 	// Resolve the interface before reserving a listener. Credential creation
 	// waits until this process owns the daemon lock.
 	cfg := state.cfg
+	if err := cfg.Map.Validate(); err != nil {
+		return err
+	}
 	if _, err := cfg.ResolveServerBindAddress(); err != nil {
 		return err
 	}
