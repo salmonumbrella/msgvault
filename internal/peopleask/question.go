@@ -65,7 +65,7 @@ func includes(general string, p *store.AskProfile, now time.Time) bool {
 }
 
 var tokens = regexp.MustCompile(`(?i)(place|organization|category|org|company|tag):("[^"]*"?|[^\s"]+)|"[^"]*"|[^\s"]+`)
-var messageRequest = regexp.MustCompile(`(?i)("[^"]*")|\b(?:who(?:['’]s)?|that|i|anyone|anybody|someone|person|people|friends?|contacts?)(?:\s+(?:has|have|had|is|was|been|ever|else))*\s+(?:writ(?:es?|ten|ing)|wrote|talk(?:s|ed|ing)?|say(?:s|ing)?|said|mention(?:s|ed|ing)?|send(?:s|ing)?|sent|(?:email|text)(?:s|ed|ing))(?:(?:\s+(?:to|with|me|us|an?|something|anything|emails?|texts?|messages?))*\s+about\b|\s)`)
+var messageRequest = regexp.MustCompile(`(?i)("[^"]*")|\b(?:(?:has|have|did)\s+)?(?:who(?:['’]s)?|that|i|anyone|anybody|someone|person|people|friends?|contacts?)(?:\s+(?:has|have|had|is|was|been|ever|else))*\s+(?:writ(?:es?|ten|ing)|wrote|talk(?:s|ed|ing)?|say(?:s|ing)?|said|mention(?:s|ed|ing)?|send(?:s|ing)?|sent|(?:email|text)(?:s|ed|ing)?)(?:(?:\s+(?:to|with|me|us|an?|something|anything|emails?|texts?|messages?))*\s+about(?:\s|[?!.]*$)|\s)`)
 var localKinds = []string{"place", "organization", "category"}
 var placeOnly = []string{"place"}
 var after = map[string][]string{
@@ -157,13 +157,10 @@ func parse(text string, profiles []store.AskProfile) question {
 		q.matchName = true
 		q.name = strings.Join(strings.Fields(rest)[2:], " ")
 	}
-	// Skip quoted phrases and remove only the first request. Later verbs can be topic words.
+	// A quote or a topic word before the verb makes it part of the topic.
 	topic := rest
-	for _, match := range messageRequest.FindAllStringSubmatchIndex(rest, -1) {
-		if match[2] < 0 {
-			topic = rest[:match[0]] + " " + rest[match[1]:]
-			break
-		}
+	if m := messageRequest.FindStringSubmatchIndex(rest); m != nil && m[2] < 0 && onlyRequestWords(rest[:m[0]]) {
+		topic = rest[:m[0]] + rest[m[1]:]
 	}
 	natural, err := lexical.Literal().PrepareNatural(topic)
 	if err != nil {
@@ -189,6 +186,15 @@ func parse(text string, profiles []store.AskProfile) question {
 // Adding a filter disables the fallback search for request words.
 func (q *question) usesRequestWords() bool {
 	return q.phrases == 0 && len(q.terms) > 0 && slices.ContainsFunc(q.terms[0], requestWord)
+}
+
+func onlyRequestWords(prefix string) bool {
+	for word := range strings.FieldsSeq(textmatch.Fold(prefix)) {
+		if !requestWord(word) {
+			return false
+		}
+	}
+	return true
 }
 
 func requestWord(form string) bool {
