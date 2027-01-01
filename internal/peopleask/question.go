@@ -31,17 +31,26 @@ type question struct {
 	phrases     int
 }
 
-var generalQuestions = map[string]string{
-	"who havent i contacted in over 3 months": "not_contacted_3_months",
-	"who am i overdue to contact":             "overdue",
-	"who am i keeping in touch with":          "keeping_in_touch",
-	"who am i not keeping in touch with":      "not_keeping_in_touch",
-	"who has no email":                        "missing_email",
-	"who has no phone number":                 "missing_phone",
-	"who is missing an email address":         "missing_email",
-	"who is missing a phone number":           "missing_phone",
-	"who is missing a location":               "missing_place",
+var generalStarters = []struct{ text, rule string }{
+	{"Who haven't I contacted in over 3 months?", "not_contacted_3_months"},
+	{"Who am I overdue to contact?", "overdue"},
+	{"Who am I keeping in touch with?", "keeping_in_touch"},
+	{"Who am I not keeping in touch with?", "not_keeping_in_touch"},
+	{"Who is missing an email address?", "missing_email"},
+	{"Who is missing a phone number?", "missing_phone"},
+	{"Who is missing a location?", "missing_place"},
 }
+
+var generalQuestions = func() map[string]string {
+	rules := map[string]string{
+		"who has no email":        "missing_email",
+		"who has no phone number": "missing_phone",
+	}
+	for _, q := range generalStarters {
+		rules[cleanQuestion(q.text)] = q.rule
+	}
+	return rules
+}()
 
 func includes(general string, p *store.AskProfile, now time.Time) bool {
 	s := p.Summary
@@ -206,9 +215,16 @@ func cleanQuestion(rest string) string {
 }
 
 // A profile can hold the same value in several fields.
+func addPerson(people []int, i int) []int {
+	if len(people) == 0 || people[len(people)-1] != i {
+		people = append(people, i)
+	}
+	return people
+}
+
 type holders struct {
-	count, last int
-	starter     string
+	people  []int
+	starter string
 }
 
 type knownValues struct {
@@ -221,21 +237,13 @@ func (index *knownValues) build() {
 	index.values = map[Facet]holders{}
 	for i, p := range index.profiles {
 		for _, f := range p.Fields {
-			city := f.City
-			if city != "" {
-				part := trimPostcode(city)
-				city = city[part.start:part.end]
-			}
 			for v := range facets(f) {
 				index.longest = max(index.longest, len(strings.Fields(v.Value)))
 				key := v.key()
 				h := index.values[key]
-				if h.count == 0 || h.last != i {
-					h.count++
-					h.last = i
-				}
+				h.people = addPerson(h.people, i)
 				// Every place match counts, but only a postal locality can name a starter.
-				if h.starter == "" && (v.Kind != "place" || v.Value == city) {
+				if h.starter == "" && (v.Kind != "place" || v.Value == f.City && !postcode.MatchString(f.City)) {
 					h.starter = v.Value
 				}
 				index.values[key] = h

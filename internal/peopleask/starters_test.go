@@ -32,7 +32,7 @@ func TestStarters(t *testing.T) {
 	}
 	ten := []store.AskProfile{
 		profile(1, "A", field("place", "Lisbon, Portugal")),
-		profile(2, "B", city("1100-048 Lisbon", "Portugal")),
+		profile(2, "B", city("Lisbon", "Portugal")),
 	}
 	for i := 3; i <= 10; i++ {
 		ten = append(ten, profile(int64(i), "Other", field("place", "Remote")))
@@ -44,6 +44,11 @@ func TestStarters(t *testing.T) {
 		want     []askCase
 	}{
 		{"empty", nil, nil},
+		{"localities with digits", []store.AskProfile{
+			profile(1, "A", city("100 Mile House", "Canada")),
+			profile(2, "B", city("Amsterdam 1012 AB", "Netherlands")),
+			profile(3, "C", city("1100-048 Lisbon", "Portugal")),
+		}, nil},
 		{"one-line address counts toward shared city", ten, []askCase{{"Who do I know in Lisbon?", []int64{1, 2}}}},
 		{"all kinds", []store.AskProfile{a, b, c}, append(shared,
 			askCase{"Who haven't I contacted in over 3 months?", []int64{2, 3}},

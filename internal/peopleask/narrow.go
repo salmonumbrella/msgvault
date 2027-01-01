@@ -35,9 +35,7 @@ func narrow(text string, matches []candidate) []Option {
 					g.Facet = v
 					groups[key] = g
 				}
-				if len(g.people) == 0 || g.people[len(g.people)-1] != i {
-					g.people = append(g.people, i)
-				}
+				g.people = addPerson(g.people, i)
 			}
 		}
 	}
