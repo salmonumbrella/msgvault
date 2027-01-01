@@ -22,8 +22,8 @@ const (
 )
 
 var phrase = regexp.MustCompile(`(?i)\b(?:today|tomorrow|next\s+(?:week|month|` + weekday + `)|` + weekday +
-	`|in\s+(?:an?|[0-9]{1,3})\s+(?:days?|weeks?|months?)|` + month + `\s+[0-9]{1,2}|[0-9]{1,2}\s+` + month +
-	`|[0-9]{4}-[0-9]{2}-[0-9]{2})\b`)
+	`|in\s+(?:an?|[0-9]{1,3})\s+(?:days?|weeks?|months?)|(?:` + month + `\s+[0-9]{1,2}|[0-9]{1,2}\s+` + month +
+	`)(?:,?\s+[0-9]{4})?|[0-9]{4}-[0-9]{2}-[0-9]{2})\b`)
 
 // Find returns the first valid phrase relative to today's local calendar day.
 func Find(text string, today time.Time) (Match, bool) {
@@ -45,7 +45,7 @@ func Find(text string, today time.Time) (Match, bool) {
 }
 
 func parse(value string, today time.Time) (time.Time, bool) {
-	words := strings.Fields(value)
+	words := strings.Fields(strings.Replace(value, ",", "", 1))
 	switch words[0] {
 	case "today":
 		return today, true
@@ -96,7 +96,9 @@ func parse(value string, today time.Time) (time.Time, bool) {
 	}
 	day, _ := strconv.Atoi(words[1])
 	year := today.Year()
-	if mon.Month() < today.Month() || mon.Month() == today.Month() && day < today.Day() {
+	if len(words) == 3 {
+		year, _ = strconv.Atoi(words[2])
+	} else if mon.Month() < today.Month() || mon.Month() == today.Month() && day < today.Day() {
 		year++
 	}
 	date := time.Date(year, mon.Month(), day, 0, 0, 0, 0, time.UTC)
@@ -121,7 +123,7 @@ func ReminderTitle(text string, m Match) string {
 	left, right := strings.Fields(text[:m.Start]), strings.Fields(text[m.End:])
 	connector := func(word string) bool {
 		switch strings.ToLower(word) {
-		case "on", "at", "by", "for", "with", "the", "to":
+		case "on", "at", "by", "for", "with", "the", "to", "this":
 			return true
 		}
 		return false

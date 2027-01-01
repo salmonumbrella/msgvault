@@ -13,6 +13,7 @@ func TestFind(t *testing.T) {
 	cases := []struct{ text, want, title string }{
 		{"Send the pilot numbers next Tuesday", "2026-10-20", "Send the pilot numbers"},
 		{"Call about the offer on Friday", "2026-10-16", "Call about the offer"},
+		{"Lunch this Friday", "2026-10-16", "Lunch"},
 		{"Check in tomorrow", "2026-10-14", "Check in"},
 		{"Check in on Friday", "2026-10-16", "Check in"},
 		{"Send it to Alex on Friday at noon", "2026-10-16", "Send it to Alex at noon"},
@@ -25,6 +26,10 @@ func TestFind(t *testing.T) {
 		{"renew the lease next month", "2026-11-01", "Renew the lease"},
 		{"Dec 5 dinner", "2026-12-05", "Dinner"},
 		{"5 December dinner", "2026-12-05", "Dinner"},
+		{"Meet on Jan 15, 2028", "2028-01-15", "Meet"},
+		{"15 January 2028 dinner", "2028-01-15", "Dinner"},
+		{"Meet Feb 29 2024", "2024-02-29", "Meet"},
+		{"Meet 15 Jan, 2025", "2025-01-15", "Meet"},
 		{"Jan 3", "2027-01-03", "Follow up"},
 		{"Oct 13", "2026-10-13", "Follow up"},
 		{"by 2026-11-02 send it", "2026-11-02", "Send it"},
@@ -48,7 +53,10 @@ func TestFindWeekdayIsStrictlyAfterToday(t *testing.T) {
 
 func TestFindRejects(t *testing.T) {
 	today := time.Date(2026, 10, 13, 0, 0, 0, 0, time.UTC)
-	for _, text := range []string{"no date here", "Feb 30", "in 0 days", "in 400 days", "mondays", "2026-13-01"} {
+	for _, text := range []string{
+		"no date here", "Feb 30", "Feb 30, 2028", "29 February 2027",
+		"in 0 days", "in 400 days", "mondays", "2026-13-01",
+	} {
 		_, ok := Find(text, today)
 		assert.False(t, ok, text)
 	}
