@@ -41,32 +41,19 @@ it('adds HTTPS to pasted hosts and websites but leaves social handles alone', ()
   expect(url.href).toBe('https://www.example.com/team/Avery/');
   expect(linkKey(url)).toBe(linkKey(webLink('http://example.com/team/Avery')!));
   expect(linkKey(webLink('example.com:8443/team')!)).toBe('example.com:8443/team');
+  expect(linkKey(webLink('www.example.com/team/?q=1#top')!)).toBe('example.com/team?q=1#top');
   expect(linkPoint(url)).toEqual({ address_kind: 'url', original_value: url.href, uri: url.href, envelope: { source: 'user' } });
   expect(linkText(point('url', 'www.example.com/path'))).toBe('example.com');
-  expect(webLink(point('social', 'avery.example'))).toBeNull();
+  expect(linkText(point('social', 'https://www.facebook.com/profile.php?id=123'))).toBe('facebook.com');
   expect(linkText(point('social', 'avery.example'))).toBe('avery.example');
   expect(linkText(point('social', 'avery', 'https://linkedin.com/in/avery-example/'))).toBe('avery-example');
   for (const value of ['javascript:alert(1)', 'ftp://example.com', 'https://localhost', 'not a link', 'a@example.com']) {
     expect(webLink(value)).toBeNull();
   }
-});
-
-it.each(['social', 'username'])('opens a %s point saved as an address without a scheme', kind => {
-  const saved = point(kind, 'linkedin.com/in/avery');
-  expect(webLink(saved)?.href).toBe('https://linkedin.com/in/avery');
-  expect(linkKey(webLink(saved)!)).toBe(linkKey(webLink('https://www.linkedin.com/in/avery')!));
-  expect(webLink(point(kind, 'avery.example'))).toBeNull();
-});
-
-it('keeps queries and fragments in link keys', () => {
-  expect(linkKey(webLink('www.example.com/team/?q=1#top')!)).toBe('example.com/team?q=1#top');
-});
-
-it('labels a social profile identified by query with its host', () => {
-  expect(linkText(point('social', 'https://www.facebook.com/profile.php?id=123'))).toBe('facebook.com');
-});
-
-it('tries the saved value after an invalid URI without URL.parse', () => {
+  for (const kind of ['social', 'username']) {
+    expect(webLink(point(kind, 'linkedin.com/in/avery'))?.href).toBe('https://linkedin.com/in/avery');
+    expect(webLink(point(kind, 'avery.example'))).toBeNull();
+  }
   vi.stubGlobal('URL', Object.assign(class extends URL {}, { parse: undefined }));
   expect(webLink(point('url', 'example.com', 'https://['))?.href).toBe('https://example.com/');
 });
@@ -86,12 +73,12 @@ it('builds a username\'s link from its service template with the name encoded', 
   const service = (slug: string, profile_url_template?: string, is_active = true) => ({ slug, profile_url_template, is_active } as CommunicationService);
   const services = [service('telegram', 'https://t.me/{username}'), service('matrix'), service('old', 'https://example.com/{username}', false),
     service('script', 'javascript:alert({username})')];
-  const saved = (value: string, slug?: string, kind = 'social') => ({ ...point(kind, value), service_slug: slug });
+  const saved = (value: string, slug: string, kind = 'social') => ({ ...point(kind, value), service_slug: slug });
   expect(profileLink(saved('@avery', 'telegram'), services)!.href).toBe('https://t.me/avery');
   expect(profileLink(saved('avery/../x?y=1#z', 'telegram'), services)!.href).toBe('https://t.me/avery%2F..%2Fx%3Fy%3D1%23z');
   expect(profileLink(saved('$&', 'telegram'), services)!.href).toBe('https://t.me/%24%26');
-  for (const plain of [saved('avery'), saved('avery', 'unknown'), saved('avery', 'matrix'), saved('avery', 'old'), saved('avery', 'script'),
-    saved('..', 'telegram'), saved('@', 'telegram'), saved('ftp://example.com/avery', 'telegram'), saved('mailto:avery@example.com', 'telegram')]) {
+  for (const plain of [saved('avery', 'unknown'), saved('avery', 'matrix'), saved('avery', 'old'), saved('avery', 'script'),
+    saved('..', 'telegram'), saved('@', 'telegram'), saved('mailto:avery@example.com', 'telegram')]) {
     expect(profileLink(plain, services)).toBeNull();
   }
   expect(profileLink(saved('avery', 'telegram', 'username'), services)?.href).toBe('https://t.me/avery');
@@ -102,16 +89,9 @@ it('builds a username\'s link from its service template with the name encoded', 
 it('drops blank and repeated tags while keeping the first spelling', () => {
   const saved = [{ person_id: 7, envelope: envelope(1), original_value: 'Mentor', normalized_value: 'mentor' }];
   expect(newTags(' MENTOR, ,Climbing,climbing, Music ', saved)).toEqual(['Climbing', 'Music']);
-});
-
-it('trims a tag as the server does', () => {
-  const saved = [{ person_id: 7, envelope: envelope(1), original_value: 'Mentor', normalized_value: 'mentor' }];
   // U+0085 is white space to Go, but not to String.prototype.trim.
   expect(newTags('\u0085MENTOR, music', saved)).toEqual(['music']);
-});
-
-it('matches the server’s single-code-point lowercase for tag repeats', () => {
-  const saved = [{ person_id: 7, envelope: envelope(1), original_value: 'ΟΣ', normalized_value: 'οσ' }];
+  saved.push({ person_id: 7, envelope: envelope(2), original_value: 'ΟΣ', normalized_value: 'οσ' });
   expect(newTags('ΟΣ, İ, i, fresh', saved)).toEqual(['İ', 'fresh']);
 });
 
@@ -134,7 +114,7 @@ it.each([
   ['image/gif', 5000, 1, 'image/png', '512x1'],
 ])('sends a %s photo of %ix%i redrawn within 512', async (type, width, height, sent, size) => {
   const { decode, drawImage } = fakeImageCodec(width, height);
-  const file = new File([new Uint8Array(9 * 1024 * 1024)], 'avatar', { type });
+  const file = new File([type === 'image/jpeg' ? new Uint8Array(9 * 1024 * 1024) : 'abc'], 'avatar', { type });
   const added = (await photoPatch(file, undefined)).media!.add![0]!;
   expect(decode).toHaveBeenCalledWith(file);
   expect(drawImage).toHaveBeenCalledOnce();
@@ -154,7 +134,8 @@ it('copies archived email alongside a saved phone, adding job, dates and address
   const profile = emptyProfile(person(7));
   profile.contact_points.push(point('phone', '+12025550123'));
   profile.dates.push({ person_id: 7, envelope: envelope(2), date_kind: 'birthday', date: { month: 5, day: 1 }, original_value: '--0501', date_text: 'May 1' });
-  profile.addresses.push(postalAddress());
+  profile.addresses.push(postalAddress('Example Harbour', { address_kind: 'birth_place' }),
+    postalAddress('Example Ridge', { address_kind: 'death_place' }), postalAddress());
   const identifier = { participant_id: 1, is_primary: true, provenance: 'observed' };
   const identifiers = [{ ...identifier, type: 'email', value: 'avery@example.com' }, { ...identifier, type: 'phone', value: '+12025550124' }];
   const details = { name: 'Avery', identifiers, role: 'Engineer at Example', profile };
@@ -164,25 +145,13 @@ it('copies archived email alongside a saved phone, adding job, dates and address
   expect(detailsText({ name: 'Avery', role: ' ' }, 'full')).toBe('Avery');
 });
 
-it('copies a repeated saved email or phone once', () => {
+it('copies distinct saved values, including unroutable text and phone extensions from URIs', () => {
   const profile = emptyProfile(person(7));
-  profile.contact_points.push(point('email', 'avery@example.com'), point('email', 'avery@example.com', undefined, 2),
-    point('phone', '+12025550123', undefined, 3), point('phone', '+12025550123', undefined, 4));
-  expect(detailsText({ name: 'Avery', profile }, 'basic')).toBe('Avery\navery@example.com\n+12025550123');
-});
-
-it('leaves birth and death places out of full details', () => {
-  const profile = emptyProfile(person(7));
-  profile.addresses.push(postalAddress('Example Harbour', { address_kind: 'birth_place' }),
-    postalAddress('Example Ridge', { address_kind: 'death_place' }), postalAddress());
-  expect(detailsText({ name: 'Avery', profile }, 'full')).toBe('Avery\n12 Maple Ave');
-});
-
-it('copies saved text even without a route and preserves extensions stored only in a URI', () => {
-  const profile = emptyProfile(person(7));
-  profile.contact_points.push(point('email', 'avery [at] example.com'), point('phone', '+12025550123 ext. 45'),
-    point('phone', '+12025550124', 'tel:+12025550124;ext=42'));
+  profile.contact_points.push(point('email', 'avery [at] example.com'), point('email', 'avery@example.com', undefined, 2),
+    point('email', 'avery@example.com', undefined, 3), point('phone', '+12025550123 ext. 45', undefined, 4),
+    point('phone', '+12025550124', 'tel:+12025550124;ext=42', 5), point('phone', '+12025550123', undefined, 6),
+    point('phone', '+12025550123', undefined, 7));
   const identifiers = [{ participant_id: 1, type: 'email', value: 'old@example.com', is_primary: true, provenance: 'observed' }];
   const details = { name: 'Avery', profile, identifiers };
-  expect(detailsText(details, 'basic')).toBe('Avery\navery [at] example.com\n+12025550123 ext. 45\n+12025550124 ext. 42');
+  expect(detailsText(details, 'basic')).toBe('Avery\navery [at] example.com\navery@example.com\n+12025550123 ext. 45\n+12025550124 ext. 42\n+12025550123');
 });

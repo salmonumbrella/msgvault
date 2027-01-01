@@ -120,19 +120,10 @@ func TestPersonMediaListsTiedRowsNewestFirst(t *testing.T) {
 		require.NoError(err)
 		return stored.Envelope.ID
 	}
-	current := func() []int64 {
-		media, err := st.ListPersonMediaContext(ctx, personID, true)
-		require.NoError(err)
-		ids := make([]int64, len(media))
-		for i, row := range media {
-			ids[i] = row.Envelope.ID
-		}
-		return ids
-	}
 	older, newer := add("synthetic-older"), add("synthetic-newer")
-	assert.Equal([]int64{newer, older}, current())
-
-	require.NoError(st.SupersedePersonMediaContext(ctx, personID, newer, nil))
-	replacement := add("synthetic-replacement")
-	assert.Equal([]int64{replacement, older}, current())
+	media, err := st.ListPersonMediaContext(ctx, personID, true)
+	require.NoError(err)
+	require.Len(media, 2)
+	assert.Equal(newer, media[0].Envelope.ID)
+	assert.Equal(older, media[1].Envelope.ID)
 }

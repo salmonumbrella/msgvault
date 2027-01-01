@@ -156,25 +156,28 @@ describe('PersonRecordActions', () => {
   });
 
   it.each([
-    ['Copy basic details', 'Test User\navery@example.com', true, 'Copied'],
-    ['Copy full details', 'Test User\navery@example.com\nEngineer at Example Labs', false, "Couldn't copy."],
+    ['Copy basic details', 'Avery Example\navery@example.com', true, 'Copied'],
+    ['Copy full details', 'Avery Example\navery@example.com\nEngineer at Example Labs', false, "Couldn't copy."],
   ])('%s copies one per line and announces the outcome', async (action, text, copied, message) => {
     const copy = vi.fn(async () => {
       if (!copied) throw new Error('denied');
     });
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: copy } });
     // The fallback kit tries after a refusal.
-    Object.assign(document, { execCommand: () => false });
+    const original = Object.getOwnPropertyDescriptor(document, 'execCommand');
     const onAnnounce = vi.fn();
     const client = createAPIClient(async () => Response.json({ person_id: 7, tracked: false }));
     const controller = new DirectoryProfileController(client, 7, { person: person(), structuredProfile: emptyProfile(person()), etags: { person: '"person-7-r3"' }, errors: {} });
-    const view = render(PersonRecordActions, { client, controller, personID: 7, onAnnounce, role: 'Engineer at Example Labs',
+    const view = render(PersonRecordActions, { client, controller, personID: 7, name: 'Avery Example', onAnnounce, role: 'Engineer at Example Labs',
       identifiers: [{ participant_id: 1, type: 'email', value: 'avery@example.com', is_primary: true, provenance: 'observed' }] });
     try {
+      Object.assign(document, { execCommand: () => false });
       await choose(action);
       await waitFor(() => expect(onAnnounce).toHaveBeenCalledWith(message));
       expect(copy).toHaveBeenCalledWith(text);
     } finally {
+      if (original) Object.defineProperty(document, 'execCommand', original);
+      else Reflect.deleteProperty(document, 'execCommand');
       view.unmount();
       vi.unstubAllGlobals();
     }

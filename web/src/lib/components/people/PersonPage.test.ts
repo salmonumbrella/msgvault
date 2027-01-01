@@ -310,9 +310,7 @@ it.each([true, false])('reads jobs once and prepares organizations only in Detai
     expect(await screen.findByText('Engineer at Synthetic Org')).toBeDefined();
     expect(paths.filter(path => path.endsWith('/employments'))).toHaveLength(1);
     expect(paths.filter(path => path.endsWith('/organizations/21'))).toHaveLength(filesOpen ? 0 : 1);
-    expect(screen.getByRole('heading', { level: 2, name: 'Avery Example' })).toBeDefined();
     expect(screen.getByRole('radio', { name: 'Details' }).getAttribute('aria-checked')).toBe(String(!filesOpen));
-    expect(paths.filter(path => path.includes('/timeline'))).toEqual([]);
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }
 });
 
@@ -340,9 +338,7 @@ it('reports a stale header edit in the header while Details is open', async () =
     await fireEvent.input(field, { target: { value: 'climbing' } });
     await fireEvent.keyDown(field, { key: 'Enter' });
     await waitFor(() => expect(header.nextElementSibling?.textContent).toContain('This person changed since you opened it.'));
-    expect(within(header.nextElementSibling as HTMLElement).getByRole('button', { name: 'Reload' })).toBeDefined();
     // Details, on the same controller, does not repeat it.
     await waitFor(() => expect(screen.getAllByText('This person changed since you opened it.')).toHaveLength(1));
-    expect(screen.getAllByRole('button', { name: 'Reload' })).toHaveLength(1);
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }
 });

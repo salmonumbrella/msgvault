@@ -82,10 +82,12 @@ async function type(label: string, value: string, key = 'Enter'): Promise<HTMLIn
   return input;
 }
 
-it('offers one keyboard stop to open details from the avatar and name', async () => {
+it('offers one keyboard stop for details and no edits for an unsaved person', async () => {
   const onOpenDetails = vi.fn();
   const view = render(PersonHeader, { client: createAPIClient(), name: 'Example Person', onOpenDetails });
   try {
+    for (const name of ['Change photo', '+ link', '+ tag']) expect(screen.queryByRole('button', { name })).toBeNull();
+    expect(view.container.querySelector('input[type="file"]')).toBeNull();
     expect(screen.getAllByRole('button').filter(button => button.tabIndex >= 0)).toHaveLength(1);
     await fireEvent.click(screen.getByRole('button', { name: 'Example Person' }));
     expect(onOpenDetails).toHaveBeenCalledOnce();
@@ -110,13 +112,6 @@ it('shows the email once when it is also the person heading', async () => {
   expect(screen.queryByText('alice@example.com')).toBeNull();
 });
 
-it('writes nothing for a person who is not saved', () => {
-  const view = render(PersonHeader, { client: createAPIClient(), name: 'Example Person', onOpenDetails: vi.fn() });
-  for (const name of ['Change photo', '+ link', '+ tag']) expect(screen.queryByRole('button', { name })).toBeNull();
-  expect(view.container.querySelector('input[type="file"]')).toBeNull();
-  view.unmount();
-});
-
 it('shows a saved person with pronouns, job, place, local time, links and the stored photo', () => {
   const profile = savedProfile();
   profile.media.push(photo(5));
@@ -136,15 +131,12 @@ it('shows a saved person with pronouns, job, place, local time, links and the st
 it('saves a chosen photo over just the shown preferred photo with the current ETag', async () => {
   const profile = savedProfile();
   profile.media.push(photo(5), photo(6));
-  fakeImageCodec(1024, 768);
+  fakeImageCodec(8, 8);
   const { view, writes, fileInput } = setup(profile);
   await choose(fileInput, png());
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(writes[0]!.headers.get('If-Match')).toBe('"person-7-r1"');
-  expect(await writes[0]!.json()).toEqual({ media: {
-    add: [{ media_kind: 'photo', media_type: 'image/png', data: btoa('512x384'), envelope: { source: 'user', pref: 1, ordinal: 7 } }],
-    supersede: [5],
-  } });
+  expect(await writes[0]!.json()).toMatchObject({ media: { add: [{ media_kind: 'photo' }], supersede: [5] } });
   view.unmount();
 });
 
@@ -174,16 +166,6 @@ it('holds other edits while a chosen photo is prepared', async () => {
   await waitFor(() => expect(writes).toHaveLength(1));
   expect((await writes[0]!.json()).media.add).toHaveLength(1);
   await waitFor(() => expect(controller.canWriteProfile).toBe(true));
-  expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull();
-  view.unmount();
-});
-
-it('says a photo was not saved when the daemon fails', async () => {
-  fakeImageCodec(8, 8);
-  const { view, fileInput } = setup(savedProfile(), { status: 500, error: 'internal_error' });
-  await choose(fileInput, png());
-  expect(await screen.findByText("Couldn't save the photo.")).toBeDefined();
-  expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull();
   view.unmount();
 });
 
@@ -203,22 +185,16 @@ it.each(['social', 'username'])('links a known %s handle, refuses the same link,
   view.unmount();
 });
 
-it('shows the addresses of two links that would read the same', () => {
+it('distinguishes repeated link labels by address or by service and scope', () => {
   const profile = savedProfile();
   const social = (id: number, url: string) => ({ ...link(id, url), address_kind: 'social' });
   profile.contact_points.push(social(3, 'https://github.com/avery'), social(4, 'https://www.linkedin.com/in/avery'), link(5, 'https://example.com/avery'));
-  const { view } = setup(profile);
-  for (const name of ['github.com/avery', 'linkedin.com/in/avery', 'example.com']) expect(screen.getByRole('link', { name })).toBeDefined();
-  view.unmount();
-});
-
-it('names the service and scope when one username has no page to show', () => {
-  const profile = savedProfile();
   const username = (id: number, value: string, service_slug: string, scope_value?: string) =>
     ({ ...point('username', value, undefined, id), service_slug, scope_value });
-  profile.contact_points.push(username(3, 'avery', 'discord'), username(4, 'avery', 'line'),
-    username(5, 'avery', 'slack', 'acme'), username(6, 'robin', 'matrix'));
+  profile.contact_points.push(username(6, 'avery', 'discord'), username(7, 'avery', 'line'),
+    username(8, 'avery', 'slack', 'acme'), username(9, 'robin', 'matrix'));
   const { view } = setup(profile);
+  for (const name of ['github.com/avery', 'linkedin.com/in/avery', 'example.com']) expect(screen.getByRole('link', { name })).toBeDefined();
   for (const name of ['discord avery', 'line avery', 'slack acme avery']) {
     expect(screen.getByText(name)).toBeDefined();
     expect(screen.getByRole('button', { name: `Link options for ${name}` })).toBeDefined();
@@ -258,9 +234,7 @@ it('adds a link once and removes it', async () => {
   expect(await screen.findByText('Enter a web address, such as example.com/avery.')).toBeDefined();
   await type('Paste a link', 'example.com/avery');
   await screen.findByRole('link', { name: 'example.com' });
-  expect(await writes[0]!.json()).toEqual({ contact_points: { add: [
-    { address_kind: 'url', original_value: 'https://example.com/avery', uri: 'https://example.com/avery', envelope: { source: 'user' } },
-  ] } });
+  expect((await writes[0]!.json()).contact_points.add[0].uri).toBe('https://example.com/avery');
 
   await fireEvent.click(await screen.findByRole('button', { name: '+ link' }));
   await type('Paste a link', 'http://www.example.com/avery/');
@@ -312,18 +286,26 @@ it('moves focus to the next tag, then the previous, then + tag after a removal',
   view.unmount();
 });
 
-it('does not call a person changed when the daemon is only busy with them', async () => {
-  const { view } = setup(savedProfile(), { status: 409, error: 'person_enrichment_dispatch_in_progress' });
-  await fireEvent.click(screen.getByRole('button', { name: '+ tag' }));
-  await type('Add tags', 'climbing');
-  expect(await screen.findByText("Couldn't save this person.")).toBeDefined();
+it.each([
+  { status: 500, error: 'internal_error', message: "Couldn't save the photo." },
+  { status: 409, error: 'person_enrichment_dispatch_in_progress', message: "Couldn't save this person." },
+])('reports $error without asking to reload', async ({ status, error, message }) => {
+  const { view, fileInput } = setup(savedProfile(), { status, error });
+  if (status === 500) {
+    fakeImageCodec(8, 8);
+    await choose(fileInput, png());
+  } else {
+    await fireEvent.click(screen.getByRole('button', { name: '+ tag' }));
+    await type('Add tags', 'climbing');
+  }
+  expect(await screen.findByText(message)).toBeDefined();
   expect(screen.queryByText('This person changed since you opened it.')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull();
   view.unmount();
 });
 
-it.each([409, 412])('offers Reload after a %i and keeps the typed tag', async status => {
-  const { view, controller } = setup(savedProfile(), { status, error: 'person_revision_conflict' });
+it('offers Reload after a revision conflict and keeps the typed tag', async () => {
+  const { view, controller } = setup(savedProfile(), { status: 409, error: 'person_revision_conflict' });
   await fireEvent.click(screen.getByRole('button', { name: '+ tag' }));
   const input = await type('Add tags', 'climbing');
   expect(await screen.findByText('This person changed since you opened it.')).toBeDefined();

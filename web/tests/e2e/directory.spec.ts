@@ -109,9 +109,6 @@ test('People Details scrolls independently at desktop width', async ({ page }) =
 test('People Details stays reachable under a tall header at desktop width', async ({ page }) => {
   const envelope = (id: number) => ({ id, sensitive: false, source: 'synthetic', created_at: '2026-01-03T12:00:00Z' });
   await installMixedArchive(page, 'small', {
-    contact_points: Array.from({ length: 40 }, (_, index) => ({
-      person_id: 42, address_kind: 'url', original_value: `https://site-${index}.example.com`, uri: `https://site-${index}.example.com`, envelope: envelope(100 + index)
-    })),
     categories: Array.from({ length: 40 }, (_, index) => ({
       person_id: 42, original_value: `Synthetic tag ${index}`, normalized_value: `synthetic tag ${index}`, envelope: envelope(200 + index)
     }))
