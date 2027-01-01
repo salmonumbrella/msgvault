@@ -518,8 +518,10 @@ operations; see [People, Profiles, and Source Identities](/docs/usage/people/).
 ### Saved profiles and possible duplicates
 
 A saved person's header stays above every tab and shows their photo, job,
-place, local time, links, and tags. To change them, see
+place, local time, links, tags, and groups. To change them, see
 [Update a person from the header](/docs/usage/people/#update-a-person-from-the-header).
+Each group is a chip with a remove button. Select **+ group** to choose a group
+or create one. An archived person's header also shows an **Archived** chip.
 
 Choose **Filter → Saved** to view the profiles you curate across sources. You
 can search by name, email, or organization, or open **Filter → Profile
@@ -547,7 +549,9 @@ reach the address or that the person lives there.
 
 **More actions** in the person header holds **Rename…**, **Copy basic
 details**, **Copy full details**, **Keep this profile updated**, **Publish to
-address book…**, **History**, and **Delete…**. **Keep
+address book…**, **History**, **Archive**, and **Delete…**. For an archived
+person, **Unarchive** replaces **Archive**; see
+[Archive a person](/docs/usage/people/#archive-a-person). **Keep
 this profile updated** is a switch inside the menu; the line beneath it shows
 when you turned it on, and a save started there finishes even after the menu
 closes. When People lookups are not set up, that item reads **Set up…** and
