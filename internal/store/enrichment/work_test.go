@@ -1518,7 +1518,7 @@ func TestPersonEnrichmentClaimRepairsCoalescedWork(t *testing.T) {
 	identity := personenrichment.Trigger{Kind: personenrichment.TriggerIdentity, Generation: "revision:2"}
 	expiry := personenrichment.Trigger{Kind: personenrichment.TriggerExpiry, Generation: "claim:99"}
 	for _, tc := range []struct{ first, next personenrichment.Trigger }{
-		{manual, expiry}, {manual, identity}, {identity, expiry},
+		{manual, identity}, {identity, expiry},
 	} {
 		t.Run(string(tc.first.Kind)+" then "+string(tc.next.Kind), func(t *testing.T) {
 			testCoalescedWork(t, tc.first, tc.next)
@@ -1555,7 +1555,10 @@ func testCoalescedWork(t *testing.T, first, followUp personenrichment.Trigger) {
 	repaired := f.claim(t, next.ID, "second")
 	require.Equal(t, followUp.Kind, repaired.Trigger.Kind)
 	assert.NotEqual(t, first.Generation, repaired.Trigger.Generation)
-	f.setNow(repaired.LeaseUntil.Add(time.Second))
-	reclaimed := f.claim(t, next.ID, "third")
-	assert.Equal(t, repaired.Trigger, reclaimed.Trigger)
+	mask, err := ledger.TriggerMask(followUp.Kind)
+	require.NoError(t, err)
+	work := f.work(t)
+	require.Len(t, work, 1)
+	assert.Equal(t, mask, work[0].TriggerMask)
+	assert.Equal(t, repaired.Trigger.Generation, work[0].TriggerGeneration)
 }

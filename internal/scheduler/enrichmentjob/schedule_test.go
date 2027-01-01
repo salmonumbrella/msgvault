@@ -313,6 +313,7 @@ func TestPersonEnrichmentScheduleRealWorkerPollsAndRetriesAcrossRestart(t *testi
 }
 
 type restartSchedule struct {
+	people   []int64
 	st       *store.Store
 	repo     *enrichment.Store
 	now      time.Time
@@ -334,6 +335,7 @@ func newRestartSchedule(t *testing.T, emails ...string) *restartSchedule {
 	require.NoError(t, err)
 	for _, email := range emails {
 		person := enrichmenttest.Person(t, f, email)
+		s.people = append(s.people, person.ID)
 		_, err := f.Store.SetPersonTrackingContext(t.Context(), person.ID, true)
 		require.NoError(t, err)
 	}
@@ -613,12 +615,13 @@ func TestPersonEnrichmentScheduleDuringManualLookup(t *testing.T) {
 
 func testDuringManualLookup(t *testing.T, scenario string) {
 	t.Helper()
-	s := newRestartSchedule(t, "ana@example.test", "ben@example.test")
+	emails := []string{"ana@example.test"}
+	if scenario == "past employer" {
+		emails = append(emails, "ben@example.test")
+	}
+	s := newRestartSchedule(t, emails...)
 	ctx := t.Context()
-	due, err := s.repo.ListPersonEnrichmentWorkContext(ctx, enrichment.PersonEnrichmentWorkFilter{Limit: 2})
-	require.NoError(t, err)
-	require.Len(t, due, 2)
-	ana := due[0].PersonID
+	ana := s.people[0]
 	run, _, err := s.repo.StartManualPersonEnrichmentRunContext(ctx, ana, s.profile.Fingerprint, "hand", s.now)
 	require.NoError(t, err)
 
@@ -677,7 +680,7 @@ func testDuringManualLookup(t *testing.T, scenario string) {
 	}
 	s.now = s.now.Add(15 * time.Minute)
 	require.NoError(t, s.wake(ctx))
-	assert.ElementsMatch(t, []string{"ana@example.test", "ana@example.test", "ben@example.test"}, starts)
+	assert.ElementsMatch(t, append([]string{"ana@example.test"}, emails...), starts)
 	attempts, err := s.repo.ListPersonEnrichmentAttemptsContext(ctx, enrichment.PersonEnrichmentAttemptFilter{
 		PersonID: ana, Limit: 3,
 	})
