@@ -1,3 +1,4 @@
+import { todayStr } from '@kenn-io/kit-ui';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -13,7 +14,7 @@ function reminder(): Response {
 }
 
 /** Answers notes and follow-ups; `fail` overrides an answer. */
-function answers(fail: (call: Call) => Response | undefined = () => undefined) {
+function answers(fail: (call: Call) => Response | Promise<Response> | undefined = () => undefined) {
   return fakeClient((call) => fail(call)
     ?? (ENTRIES.test(call.path) ? Response.json(entry(41), { status: 201 }) : undefined)
     ?? (call.path === REMINDERS ? reminder() : undefined));
@@ -41,8 +42,9 @@ describe('NoteComposer', () => {
     await waitFor(() => expect(onAnnounce).toHaveBeenCalledWith(expect.stringMatching(/^Follow-up set for Tuesday, Oct 20/)));
     expect(writes(calls).map((call) => call.body)).toEqual([
       { body: 'Talked about the deck', kind: 'call', person_ids: [7] },
-      { text: 'Send the deck next Tuesday', source_entry_id: 41 },
+      { text: 'Send the deck next Tuesday', today: todayStr(), source_entry_id: 41 },
     ]);
+    expect(calls.find((call) => call.query.dry_run)?.body).toEqual({ text: 'Send the deck next Tuesday', today: todayStr() });
     expect(note().value).toBe('');
     expect(followUp().value).toBe('');
     expect(onSaved).toHaveBeenCalledOnce();
@@ -57,7 +59,7 @@ describe('NoteComposer', () => {
     await save();
 
     await waitFor(() => expect(followUp().value).toBe(''));
-    expect(writes(calls).map((call) => [call.path, call.body])).toEqual([[REMINDERS, { text: 'Call Friday' }]]);
+    expect(writes(calls).map((call) => [call.path, call.body])).toEqual([[REMINDERS, { text: 'Call Friday', today: todayStr() }]]);
     expect(onSaved).not.toHaveBeenCalled();
   });
 
@@ -95,8 +97,21 @@ describe('NoteComposer', () => {
     await save();
     await waitFor(() => expect(followUp().value).toBe(''));
     expect(writes(calls).map((call) => [call.path, call.body])).toEqual([
-      [REMINDERS, { text: 'Send the deck next Tuesday', source_entry_id: 41 }],
+      [REMINDERS, { text: 'Send the deck next Tuesday', today: todayStr(), source_entry_id: 41 }],
     ]);
+  });
+
+  it('names the note too when the date check fails', async () => {
+    const { client, calls } = answers((call) => call.query.dry_run
+      ? Response.json({ error: 'internal_error', message: 'disk full' }, { status: 500 }) : undefined);
+    render(NoteComposer, { client, personID: 7 });
+
+    await type(note(), 'Talked about the deck');
+    await type(followUp(), 'Call Friday');
+    await save();
+
+    expect(await screen.findByText("Couldn't save the note or the follow-up")).toBeDefined();
+    expect(writes(calls)).toEqual([]);
   });
 
   it('keeps the text when the note cannot be saved, and asks for something to save', async () => {
@@ -136,14 +151,15 @@ describe('NoteComposer', () => {
   });
 
   it('keeps a draft across a remount and clears it after a save', async () => {
-    const { client } = answers();
+    const { client, calls } = answers();
     const first = render(NoteComposer, { client, personID: 7 });
     await type(note(), 'Unsent words');
     await type(followUp(), 'Call Friday');
     await fireEvent.click(screen.getByRole('radio', { name: 'Meeting' }));
     first.unmount();
+    textDraft('note', '7', 'date').write('2026-01-05');
 
-    render(NoteComposer, { client, personID: 7 });
+    const second = render(NoteComposer, { client, personID: 7 });
     expect(note().value).toBe('Unsent words');
     expect(followUp().value).toBe('Call Friday');
     expect(screen.getByRole('radio', { name: 'Meeting' }).getAttribute('aria-checked')).toBe('true');
@@ -153,5 +169,37 @@ describe('NoteComposer', () => {
     await waitFor(() => expect(textDraft('note', '7', 'follow-up').read()).toBe(''));
     expect(textDraft('note', '7', 'body').read()).toBe('');
     expect(textDraft('note', '7', 'kind').read()).toBe('');
+    expect(writes(calls)[0]?.path).toBe('/api/v1/days/2026-01-05/entries');
+    second.unmount();
+
+    // A date left without note text is not restored.
+    textDraft('note', '7', 'date').write('2026-01-05');
+    render(NoteComposer, { client, personID: 7 });
+    calls.length = 0;
+    await type(note(), 'Later words');
+    await save();
+    await waitFor(() => expect(writes(calls)[0]?.path).toBe(`/api/v1/days/${todayStr()}/entries`));
+  });
+
+  it('keeps a newer draft when a save started before leaving finishes', async () => {
+    let release!: (response: Response) => void;
+    const held = new Promise<Response>((resolve) => release = resolve);
+    const { client, calls } = answers((call) => ENTRIES.test(call.path) ? held : undefined);
+    const onAnnounce = vi.fn();
+    const first = render(NoteComposer, { client, personID: 7, onAnnounce });
+    await type(note(), 'Talked about the deck');
+    await type(followUp(), 'Call Friday');
+    await save();
+    await waitFor(() => expect(writes(calls)).toHaveLength(1));
+    first.unmount();
+
+    render(NoteComposer, { client, personID: 7 });
+    await type(note(), 'A newer thought');
+    await type(followUp(), 'Email Monday');
+    release(Response.json(entry(41), { status: 201 }));
+
+    await waitFor(() => expect(onAnnounce).toHaveBeenCalled());
+    expect(textDraft('note', '7', 'body').read()).toBe('A newer thought');
+    expect(textDraft('note', '7', 'follow-up').read()).toBe('Email Monday');
   });
 });

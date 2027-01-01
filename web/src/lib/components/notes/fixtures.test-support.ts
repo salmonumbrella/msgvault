@@ -13,7 +13,7 @@ export function entry(id: number, fields: Partial<DailyNoteEntry> = {}): DailyNo
 export interface Call { method: string; path: string; query: Record<string, string>; body: unknown }
 
 /** A client that records each request and answers it with `answer`. */
-export function fakeClient(answer: (call: Call) => Response | undefined) {
+export function fakeClient(answer: (call: Call) => Response | Promise<Response> | undefined) {
   const calls: Call[] = [];
   const client = createAPIClient(vi.fn<typeof fetch>(async (input, init) => {
     const request = input instanceof Request ? input : new Request(new URL(String(input), 'http://localhost'), init);

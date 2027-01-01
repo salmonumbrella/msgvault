@@ -18,6 +18,8 @@
   let body = $state(drafts.body.read());
   let followUp = $state(drafts.followUp.read());
   let kind = $state(drafts.kind.read('note') as NoteKind);
+  // A picked date belongs to its note's text, so without any it must not date a later note.
+  if (!drafts.body.read().trim()) drafts.date.clear();
   let pickedDate = $state(drafts.date.read());
   let saving = $state(false);
   let failure = $state<{ message: string; details?: string }>();
@@ -29,7 +31,7 @@
   let sourceEntryID: number | undefined;
 
   const dateLabel = (date: string) => dayHeading(date, todayStr().slice(0, 4));
-  const readFollowUp = (text: string) => createPersonReminder({ id: personID }, { text }, { dry_run: true }, client);
+  const readFollowUp = (text: string) => createPersonReminder({ id: personID }, { text, today: todayStr() }, { dry_run: true }, client);
 
   const preview = debounce(async () => {
     const text = followUp.trim();
@@ -66,7 +68,7 @@
     if (failure) return;
     saving = true;
     let undated = false;
-    let message = "Couldn't save the follow-up";
+    let message = text ? "Couldn't save the note or the follow-up" : "Couldn't save the follow-up";
     try {
       if (line) {
         // Read the date first, so an undated follow-up leaves nothing half saved.
@@ -86,14 +88,17 @@
         body = '';
         kind = 'note';
         pickedDate = '';
-        drafts.body.clear();
-        drafts.kind.clear();
-        drafts.date.clear();
+        // Leaving and coming back during a slow save can leave a newer draft here.
+        if (drafts.body.read().trim() === text) {
+          drafts.body.clear();
+          drafts.kind.clear();
+          drafts.date.clear();
+        }
         onSaved?.();
       }
       if (line) {
         message = "Couldn't save the follow-up";
-        const { data, error, response } = await createPersonReminder({ id: personID }, { text: line, source_entry_id: sourceEntryID }, undefined, client);
+        const { data, error, response } = await createPersonReminder({ id: personID }, { text: line, today: todayStr(), source_entry_id: sourceEntryID }, undefined, client);
         if (!data) {
           // The note is gone, so the next try saves the follow-up on its own.
           if (response.status === 404) sourceEntryID = undefined;
@@ -102,7 +107,7 @@
         sourceEntryID = undefined;
         followUp = '';
         due = '';
-        drafts.followUp.clear();
+        if (drafts.followUp.read().trim() === line) drafts.followUp.clear();
         saved = `Follow-up set for ${dateLabel(data.due_date)}`;
       }
       onAnnounce?.(saved || 'Note saved');

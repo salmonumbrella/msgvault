@@ -26,12 +26,11 @@
   }
   let { client, personID, entry, people = [], label, onOpenPerson, onChanged }: Props = $props();
 
-  const mentionedIn = (body: string) => new Set(noteSegments(body).flatMap((segment) => segment.kind === 'mention' ? [segment.personID] : []));
   const segments = $derived(noteSegments(entry.body));
+  const mentioned = $derived(new Set(segments.flatMap((segment) => segment.kind === 'mention' ? [segment.personID] : [])));
   const kindLabel = $derived(NOTE_KINDS.find((option) => option.value === entry.kind)?.label ?? entry.kind);
   // The person whose page the entry was written on, when this page only has it through a mention.
   const via = $derived.by(() => {
-    const mentioned = mentionedIn(entry.body);
     if (!mentioned.has(personID)) return undefined;
     const id = entry.person_ids.find((target) => !mentioned.has(target));
     return people.find((person) => person.id === id);
@@ -69,7 +68,6 @@
 
   function save(): Promise<void> {
     // People the old text mentioned follow the new text. The others stay, and a note always keeps one.
-    const mentioned = mentionedIn(entry.body);
     const kept = entry.person_ids.filter((id) => !mentioned.has(id));
     return run(() => updateDayEntry({ id: entry.id }, { body: body.trim(), kind, person_ids: kept.length ? kept : [personID] }, client));
   }
@@ -92,7 +90,7 @@
     {#snippet notice()}{#if failure}<InlineNotice message="Couldn't save the changes" details={failure} />{/if}{/snippet}
   </Dialog>
 {/if}
-<ConfirmDialog open={deleting} title="Delete this note?" message="It's removed from every page that shows it." confirmLabel="Delete note" busyLabel="Deleting…" {busy} error={failure ? `Couldn't delete the note. ${failure}` : undefined}
+<ConfirmDialog open={deleting} title="Delete this note?" message="It's removed from every page that shows it. A follow-up saved with it stays." confirmLabel="Delete note" busyLabel="Deleting…" {busy} error={failure ? `Couldn't delete the note. ${failure}` : undefined}
   onconfirm={() => void run(() => deleteDayEntry({ id: entry.id }, client))} oncancel={() => deleting = false} />
 
 <style>

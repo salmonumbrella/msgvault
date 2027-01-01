@@ -560,7 +560,9 @@ date up to today, then select **Save**.
 
 Type `@` to mention another saved person; the note then shows on their page
 too. Use a note's menu to edit its text or kind, or to delete it from every
-page. [Timeline](../web-ui.md#timeline) lists dated notes as daily notes. They
+page. After two people are merged, an old mention of the merged one shows as
+plain text, and mentioning the remaining person again in an edit restores the
+link. [Timeline](../web-ui.md#timeline) lists dated notes as daily notes. They
 don't count as contact, so last contact and keep-in-touch dates stay the same.
 
 To add a reminder, fill in **Follow-up** with a date, such as "Send the deck
