@@ -436,6 +436,7 @@ import type {
   ProviderCredentialResponse,
   ProviderCredentialWriteRequest,
   PublishCardDAVPersonPathParameters,
+  PulseResponse,
   PutOrganizationProfilePathParameters,
   PutPersonBriefEnrollmentRequest,
   PutPersonTrackingRequest,
@@ -4323,6 +4324,17 @@ export const patchPersonRelationship = (
       headers: { "Content-Type": "application/json" },
       data: patchPersonRelationshipRequest,
     },
+    options,
+  );
+};
+/**
+ * @summary Get today's Pulse
+ */
+export const getPulse = (
+  options?: SecondParameter<typeof orvalFetch<PulseResponse>>,
+) => {
+  return orvalFetch<PulseResponse>(
+    { url: `/api/v1/pulse`, method: "GET" },
     options,
   );
 };

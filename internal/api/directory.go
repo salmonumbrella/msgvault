@@ -19,6 +19,7 @@ func (s *Server) directoryHandler() *directory.Handler {
 		BriefGenerator:       s.personBriefGeneratorFunc,
 		SenderAuth:           s.senderAuth,
 		Config:               s.cfg,
+		CurrentConfig:        s.currentConfig,
 		Logger:               s.logger,
 		RefreshIdentityCache: s.refreshIdentityCacheState,
 		FillSenderCeiling:    s.fillPersonSenderCeiling,

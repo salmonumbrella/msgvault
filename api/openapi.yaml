@@ -4503,6 +4503,9 @@ components:
         no_list:
           format: int64
           type: integer
+        overdue:
+          format: int64
+          type: integer
         scheduled:
           format: int64
           type: integer
@@ -4517,6 +4520,7 @@ components:
         - no_list
         - unknown
         - scheduled
+        - overdue
       type: object
     DirectoryPeopleResponse:
       additionalProperties: true
@@ -16634,6 +16638,22 @@ components:
         - billed_units
         - usage_available
       type: object
+    PulseResponse:
+      additionalProperties: true
+      properties:
+        dates:
+          items:
+            $ref: "#/components/schemas/UpcomingPersonDate"
+          type: array
+        timezone:
+          type: string
+        today:
+          type: string
+      required:
+        - today
+        - timezone
+        - dates
+      type: object
     PutPersonBriefEnrollmentRequest:
       additionalProperties: false
       properties:
@@ -20096,6 +20116,32 @@ components:
       required:
         - total
         - groups
+      type: object
+    UpcomingPersonDate:
+      additionalProperties: true
+      properties:
+        date_kind:
+          type: string
+        days_until:
+          format: int64
+          type: integer
+        display_name:
+          type: string
+        label:
+          type: string
+        "on":
+          type: string
+        person_id:
+          format: int64
+          type: integer
+        years:
+          format: int64
+          type: integer
+      required:
+        - person_id
+        - date_kind
+        - "on"
+        - days_until
       type: object
     UpdateRequest:
       additionalProperties: false
@@ -36240,6 +36286,33 @@ paths:
       security:
         - apiKey: []
       summary: End a relationship or replace its notes
+      tags:
+        - API
+  /api/v1/pulse:
+    get:
+      operationId: getPulse
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PulseResponse"
+          description: OK
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Get today's Pulse
       tags:
         - API
   /api/v1/query:

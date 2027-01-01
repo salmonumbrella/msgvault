@@ -254,6 +254,7 @@ var operationPolicies = map[string]OperationPolicy{
 	"findPeopleWhoKnow":      {},
 	"getPersonByUID":         {},
 	"getPersonProfile":       {},
+	"getPulse":               {},
 	"listDirectoryPeople":    {},
 	"listPeople":             {},
 	"patchPerson":            {},

@@ -2,6 +2,7 @@ package directorytest
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -129,4 +130,56 @@ func TestPersonDateComponentChecksAreEnforcedBySQL(t *testing.T) {
 		_, err := st.DB().ExecContext(ctx, st.Rebind(insert+values), personID)
 		require.NoError(err, values)
 	}
+}
+
+func TestUpcomingPersonDates(t *testing.T) {
+	require := require.New(t)
+	st := storetest.New(t).Store
+	ctx := t.Context()
+	id := storetest.NewPerson(t, st)
+	add := func(kind store.PersonDateKind, date store.PartialDate, source store.Provenance, scale *string) int64 {
+		t.Helper()
+		row, err := st.AddPersonDateContext(ctx, id, store.PersonDateInput{
+			DateKind: kind, Date: date, CalendarScale: scale, Envelope: store.ValueEnvelopeInput{Source: source},
+		})
+		require.NoError(err)
+		return row.Envelope.ID
+	}
+	birthday := storetest.PartialDate(2000, 2, 29)
+	add(store.PersonDateBirthday, birthday, store.ProvenanceUser, nil)
+	add(store.PersonDateBirthday, birthday, store.ProvenanceVCardImport, new("Gregorian"))
+	add(store.PersonDateDeath, birthday, store.ProvenanceUser, nil)
+	add(store.PersonDateCustom, birthday, store.ProvenanceUser, new("hebrew"))
+	add(store.PersonDateBirthday, storetest.PartialDate(0, 2, 0), store.ProvenanceUser, nil)
+	old := add(store.PersonDateAnniversary, birthday, store.ProvenanceUser, nil)
+	require.NoError(st.SupersedePersonDateContext(ctx, id, old, nil))
+	add(store.PersonDateAnniversary, storetest.PartialDate(0, 12, 30), store.ProvenanceUser, nil)
+	add(store.PersonDateCustom, storetest.PartialDate(2030, 1, 13), store.ProvenanceUser, nil)
+	add(store.PersonDateBirthday, storetest.PartialDate(0, 1, 14), store.ProvenanceUser, nil)
+
+	for _, tc := range []struct {
+		today, on string
+		years     int
+	}{
+		{"2027-02-27", "2027-02-28", 27},
+		{"2028-02-28", "2028-02-29", 28},
+	} {
+		now, err := time.Parse(time.DateOnly, tc.today)
+		require.NoError(err)
+		got, err := st.UpcomingPersonDatesContext(ctx, now)
+		require.NoError(err)
+		require.Len(got, 1)
+		assert.Equal(t, store.PersonDateBirthday, got[0].DateKind)
+		assert.Equal(t, tc.on, got[0].On)
+		assert.Equal(t, &tc.years, got[0].Years)
+	}
+	got, err := st.UpcomingPersonDatesContext(ctx, time.Date(2026, 12, 30, 23, 0, 0, 0, time.UTC))
+	require.NoError(err)
+	require.Len(got, 2)
+	assert.Equal(t, "2026-12-30", got[0].On)
+	assert.Zero(t, got[0].DaysUntil)
+	assert.Nil(t, got[0].Years)
+	assert.Equal(t, "2027-01-13", got[1].On)
+	assert.Equal(t, 14, got[1].DaysUntil)
+	assert.Nil(t, got[1].Years)
 }

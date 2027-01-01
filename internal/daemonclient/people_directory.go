@@ -66,7 +66,10 @@ func (b *PeopleBrowser) ListDirectoryPeople(
 		page.CadencePresets = append(page.CadencePresets, contactcadence.Preset{List: preset.List, Days: preset.Days})
 	}
 	if coverage := resp.JSON200.CadenceCoverage; coverage != nil {
-		page.CadenceCoverage = &store.DirectoryCadenceCoverage{Total: int(coverage.Total), NoList: int(coverage.NoList), Unknown: int(coverage.Unknown), Scheduled: int(coverage.Scheduled)}
+		page.CadenceCoverage = &store.DirectoryCadenceCoverage{
+			Total: int(coverage.Total), NoList: int(coverage.NoList), Unknown: int(coverage.Unknown),
+			Scheduled: int(coverage.Scheduled), Overdue: int(coverage.Overdue),
+		}
 	}
 	for i, person := range resp.JSON200.People {
 		page.People[i] = store.DirectoryPersonSummary{

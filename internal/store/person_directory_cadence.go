@@ -28,6 +28,7 @@ type DirectoryCadenceCoverage struct {
 	NoList    int `json:"no_list"`
 	Unknown   int `json:"unknown"`
 	Scheduled int `json:"scheduled"`
+	Overdue   int `json:"overdue"`
 }
 
 // DirectoryReachOutContext is optional, independent context for integrations.
@@ -181,10 +182,14 @@ func (s *Store) directoryCadencePageTx(ctx context.Context, tx *loggedTx, query 
 		default:
 			coverage.Scheduled++
 		}
+		overdue := cadence.Status == CadenceOverdue
+		if overdue {
+			coverage.Overdue++
+		}
 		matches := query.cadence == ""
 		switch query.cadence {
 		case "overdue":
-			matches = cadence.Status == CadenceOverdue
+			matches = overdue
 		case "due":
 			matches = cadence.DueAt != nil && contactcadence.DueWithinUTCDateHorizon(*cadence.DueAt, now, query.dueWithinDays)
 		case "no_list":

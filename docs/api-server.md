@@ -1169,6 +1169,26 @@ Resolve ambiguity or promote the participant explicitly before retrying.
 Omitting `if_exists` or using `"error"` retains the original
 `person_contact_exists` conflict without `details`.
 
+### Pulse {#get-apiv1pulse}
+
+On unreleased `main`, the owner can call `GET /api/v1/pulse` to see birthdays,
+anniversaries and custom dates from today through 14 days ahead, inclusive.
+The daemon uses its clock and the `[activity]` time zone (default `UTC`).
+The response includes `today` (YYYY-MM-DD), `timezone` (IANA name) and `dates`.
+
+Each date gives the `person_id`, `date_kind`, next occurrence `on` (YYYY-MM-DD)
+and `days_until` (0 for today). It includes `display_name` and `label` when set.
+`years` counts years since the saved date and is absent if the year is unknown
+or later than the occurrence. February 29 falls on February 28 in common years.
+Only current Gregorian dates with a month and day qualify. Dates of death
+are excluded. Results sort by days until, then name (unnamed people last),
+person ID and kind. An unavailable date query returns HTTP 503.
+
+On the same branch, `GET /api/v1/people/directory` includes
+`cadence_coverage.overdue` when you filter or sort by cadence. It counts
+people past their contact interval after applying other filters and before
+applying the cadence filter. Stale contact state never contributes to the count.
+
 ### Curated person network {#get-apiv1peopleidnetwork}
 
 **Endpoint:** `GET /api/v1/people/{id}/network`

@@ -1882,6 +1882,7 @@ var _ api.ContextCLIDedupDeleteStore = (*storeAPIAdapter)(nil)
 var _ api.CLIDeletionPurgeStore = (*storeAPIAdapter)(nil)
 var _ api.IdentityLinkStore = (*storeAPIAdapter)(nil)
 var _ api.IdentityMatchStore = (*storeAPIAdapter)(nil)
+var _ directory.PulseStore = (*storeAPIAdapter)(nil)
 var _ directory.PersonProfileStore = (*storeAPIAdapter)(nil)
 var _ api.PersonCompletionStore = (*storeAPIAdapter)(nil)
 var _ directory.PersonTrackingStore = (*storeAPIAdapter)(nil)
@@ -3189,6 +3190,12 @@ func (a *storeAPIAdapter) SetPersonFactPinContext(
 
 func (a *storeAPIAdapter) ListPersonsContext(ctx context.Context) ([]store.Person, error) {
 	return a.store.ListPersonsContext(ctx)
+}
+
+func (a *storeAPIAdapter) UpcomingPersonDatesContext(
+	ctx context.Context, now time.Time,
+) ([]store.UpcomingPersonDate, error) {
+	return a.store.UpcomingPersonDatesContext(ctx, now)
 }
 
 func (a *storeAPIAdapter) DirectoryPeoplePageContext(

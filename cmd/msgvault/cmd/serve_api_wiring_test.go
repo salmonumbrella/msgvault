@@ -287,6 +287,7 @@ func TestStoreAPIAdapterServesProfileAndCommunicationServiceRoutes(t *testing.T)
 		path string
 	}{
 		{"communication services", "/api/v1/communication-services"},
+		{"pulse", "/api/v1/pulse"},
 		{"structured profile", fmt.Sprintf("/api/v1/people/%d/profile", person.ID)},
 		{"person network", fmt.Sprintf("/api/v1/people/%d/network", person.ID)},
 	} {

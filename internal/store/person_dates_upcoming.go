@@ -1,0 +1,78 @@
+package store
+
+import (
+	"cmp"
+	"context"
+	"slices"
+	"time"
+)
+
+// UpcomingPersonDate is the next yearly occurrence of a saved date.
+type UpcomingPersonDate struct {
+	PersonID    int64          `json:"person_id"`
+	DisplayName *string        `json:"display_name,omitzero" nullable:"false"`
+	DateKind    PersonDateKind `json:"date_kind"`
+	Label       *string        `json:"label,omitzero" nullable:"false"`
+	On          string         `json:"on"`
+	DaysUntil   int            `json:"days_until"`
+	Years       *int           `json:"years,omitzero" nullable:"false"`
+}
+
+// UpcomingPersonDatesContext lists dates from today through 14 days ahead.
+func (s *Store) UpcomingPersonDatesContext(ctx context.Context, now time.Time) ([]UpcomingPersonDate, error) {
+	// Keep the local calendar components in UTC for arithmetic. Local midnight
+	// can be missing and a local day need not be 24 hours long.
+	y, m, d := now.Date()
+	today := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	// Group identical dates from different sources, including merged profiles.
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT p.id, p.display_name, d.date_kind, d.label, d.date_year, d.date_month, d.date_day
+		FROM person_dates d JOIN persons p ON p.id = d.person_id
+		WHERE d.active_until IS NULL AND d.superseded_at IS NULL
+		 AND d.date_kind IN ('birthday', 'anniversary', 'custom')
+		 AND d.date_month IS NOT NULL AND d.date_day IS NOT NULL
+		 AND (d.calendar_scale IS NULL OR LOWER(d.calendar_scale) = 'gregorian')
+		GROUP BY p.id, p.display_name, d.date_kind, d.label, d.date_year, d.date_month, d.date_day
+		ORDER BY p.display_name NULLS LAST, p.id, d.date_kind, d.label, d.date_year`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	dates := []UpcomingPersonDate{}
+	for rows.Next() {
+		var entry UpcomingPersonDate
+		var date PartialDate
+		if err := rows.Scan(&entry.PersonID, &entry.DisplayName, &entry.DateKind, &entry.Label, &date.Year, &date.Month, &date.Day); err != nil {
+			return nil, err
+		}
+		on := date.annualOccurrence(y)
+		if on.Before(today) {
+			on = date.annualOccurrence(y + 1)
+		}
+		entry.DaysUntil = int(on.Sub(today) / (24 * time.Hour))
+		if entry.DaysUntil > 14 {
+			continue
+		}
+		entry.On = on.Format(time.DateOnly)
+		if date.Year != nil && *date.Year <= on.Year() {
+			entry.Years = new(on.Year() - *date.Year)
+		}
+		dates = append(dates, entry)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	slices.SortStableFunc(dates, func(a, b UpcomingPersonDate) int { return cmp.Compare(a.DaysUntil, b.DaysUntil) })
+	return dates, nil
+}
+
+// annualOccurrence requires a month and day. In common years February 29
+// normalizes to March 1, so use the preceding day.
+func (d PartialDate) annualOccurrence(year int) time.Time {
+	month := time.Month(*d.Month)
+	on := time.Date(year, month, *d.Day, 0, 0, 0, 0, time.UTC)
+	if on.Month() != month {
+		return on.AddDate(0, 0, -1)
+	}
+	return on
+}
