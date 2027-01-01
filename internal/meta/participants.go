@@ -58,6 +58,9 @@ func (r *importRun) messageActor(ctx context.Context, obj Object) (int64, string
 		if obj.InstagramMedia != nil && obj.InstagramMedia.Owner != nil {
 			owner := obj.InstagramMedia.Owner
 			actor, family, self = &Actor{ID: owner.ID, Name: owner.Username}, "ig_user", owner.ID == r.imp.instagram
+			if self && actor.Name == "" {
+				actor.Name = r.instagramUsername
+			}
 		} else if obj.InstagramComment != nil && obj.InstagramComment.From != nil {
 			from := obj.InstagramComment.From
 			actor, family = &Actor{ID: from.ID, Name: from.Username}, "ig_comment_from_user"

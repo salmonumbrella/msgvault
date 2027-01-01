@@ -44,12 +44,13 @@ func newAdFixture(t *testing.T) (*adFixture, *Client, *Client) {
 			}
 			_, _ = fmt.Fprint(w, `{"data":[{"id":"600","effective_instagram_media_id":"900"},{"id":"602","effective_instagram_media_id":"300"}],"paging":{"cursors":{"after":"next"},"next":"https://example.test/unused"}}`)
 		case "/v26.0/900":
+			assert.Equal(t, instagramMediaFields, r.URL.Query().Get("fields"))
 			if f.mediaStatus != 0 {
 				w.WriteHeader(f.mediaStatus)
 				_, _ = fmt.Fprint(w, f.mediaBody)
 				return
 			}
-			_, _ = fmt.Fprint(w, `{"id":"900","caption":"Ad-only media","timestamp":"2000-01-02T03:04:05+0000","owner":{"id":"200"}}`)
+			_, _ = fmt.Fprint(w, `{"id":"900","caption":"Ad-only media","timestamp":"2000-01-02T03:04:05+0000","owner":{"id":"200","username":"example_owner"}}`)
 		case "/v26.0/300":
 			_, _ = fmt.Fprint(w, `{"id":"300","caption":"Organic media","owner":{"id":"200"}}`)
 		case "/v26.0/901":
@@ -88,6 +89,7 @@ func TestInstagramAdMediaArchivesOnlyOwnedMedia(t *testing.T) {
 	require.NoError(err)
 	assert.ElementsMatch([]string{"300", "400", "900", "1000"}, slices.Collect(maps.Keys(stored)))
 	adMedia, adComment := message(t, st, src.ID, "900"), message(t, st, src.ID, "1000")
+	assertInstagramAuthor(t, st, adMedia.ID, "example_owner")
 	assert.Equal(adMedia.ID, adComment.ReplyToMessageID.Int64)
 	assert.Equal(adMedia.ConversationID, adComment.ConversationID)
 
