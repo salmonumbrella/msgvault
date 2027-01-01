@@ -13,9 +13,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/attachmentstore"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/contactfile"
+	msgexport "go.kenn.io/msgvault/internal/export"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/store/packcatalog"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/internal/vcard"
 )
@@ -30,7 +33,6 @@ func TestImportPeopleFile(t *testing.T) {
 		srv.Router().ServeHTTP(rec, req)
 		return rec
 	}
-
 	const list = "/api/v1/people/imports"
 	const path = list + "?format=vcard&file_name=contacts.vcf"
 	// The prefix is a skipped vCard segment and makes the same bytes valid Google CSV.
@@ -203,7 +205,18 @@ func TestPersonImportAttachment(t *testing.T) {
 				hash = strings.ToUpper(hash)
 			}
 			require.NoError(t, f.Store.UpsertAttachment(t.Context(), msg, "card.vcf", "text/vcard", tc.path, hash, tc.size))
+			server := srv
 			switch tc.name {
+			case "understated":
+				// Closing a partially read loose file also fails hash verification.
+				path, err := msgexport.StoragePath(cfg.AttachmentsDir(), hash)
+				require.NoError(t, err)
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+				require.NoError(t, os.WriteFile(path, data, 0o600))
+				bs, err := attachmentstore.New(packcatalog.New(f.Store), cfg.AttachmentsDir())
+				require.NoError(t, err)
+				t.Cleanup(func() { assert.NoError(t, bs.Close()) })
+				server = NewServerWithOptions(ServerOptions{Config: cfg, Store: f.Store, BlobStore: bs, Logger: testLogger()})
 			case "loose":
 				delete(blobs, hash)
 				require.NoError(t, os.WriteFile(filepath.Join(cfg.AttachmentsDir(), tc.path), data, 0o600))
@@ -215,7 +228,7 @@ func TestPersonImportAttachment(t *testing.T) {
 				blobs[hash] = data
 			}
 			body := fmt.Sprintf(`{"attachment_id":%d}`, apiSingleAttachmentID(t, f, msg))
-			rec := personRequest(t, srv, http.MethodPost, attachmentImportPath, []byte(body), "")
+			rec := personRequest(t, server, http.MethodPost, attachmentImportPath, []byte(body), "")
 			require.Equal(t, tc.status, rec.Code, rec.Body.String())
 			assert.Contains(t, rec.Body.String(), tc.want)
 		})
