@@ -18,6 +18,9 @@ describe('keyboard command registry', () => {
     expect(registry.find(({ id }) => id === 'select-visible')?.keys).toEqual(['a']);
     expect(registry.find(({ id }) => id === 'select-visible')?.combos).toEqual(['a', 'shift+a']);
     expect(registry.find(({ id }) => id === 'clear-selection')?.keys).toContain('x');
+    // The Pulse row handles its own keys, so these are listed and never bound globally.
+    expect(registry.filter(({ id }) => id.startsWith('reminder-')).map(({ keys, combos }) => [keys, combos]))
+      .toEqual([[['d'], []], [['s'], []]]);
     expect(registry.some(({ keys }) => keys.includes('tab'))).toBe(false);
     expect(registry.filter(({ destructive }) => destructive).every(({ review }) => review)).toBe(true);
   });

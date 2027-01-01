@@ -19,6 +19,9 @@ export const COMMAND_DEFINITIONS = [
   command('select-visible', 'Select all visible rows', ['a', 'shift+a'], 'Selection', false, ['root'], ['a']),
   // Listed for Keyboard Help; select-visible owns the key and hands it over in the Timeline.
   command('timeline-around', 'Show activity around the focused Timeline entry', [], 'Navigate', false, ['root'], ['a']),
+  // Listed for Keyboard Help; a Pulse reminder row handles its own keys.
+  command('reminder-done', 'Mark the focused Pulse reminder done', [], 'Navigate', false, ['root'], ['d']),
+  command('reminder-snooze', 'Snooze the focused Pulse reminder', [], 'Navigate', false, ['root'], ['s']),
   command('clear-selection', 'Clear selection', ['x'], 'Selection'),
   command('review-delete-selected', 'Review selected messages for deletion', ['d'], 'Safety', true),
   command('review-delete-matching', 'Review all matching messages for deletion', ['shift+d'], 'Safety', true),

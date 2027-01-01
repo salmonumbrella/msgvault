@@ -90,11 +90,12 @@
       const due_on_or_before = addDays(today, 7);
       let all: PersonReminder[] = [];
       // A short page is the last one. A failed page fails the read, so part of the list never shows as all of it.
-      for (let offset = 0; ; offset += REMINDER_PAGE) {
+      // Pages overlap by 50, so a row that moves up when another leaves between two reads is still read.
+      for (let offset = 0; ; offset += REMINDER_PAGE - 50) {
         const { data } = await listReminders(
           { due_on_or_before, limit: REMINDER_PAGE, offset: offset || undefined }, { ...client, signal });
         if (!data) return;
-        // A reminder written between two pages can push a row onto the next one; the rows are keyed by reminder.
+        // The overlap, and a reminder added between two pages, send rows twice; they are keyed by reminder.
         all = mergeRows(all, data.reminders);
         if (data.reminders.length < REMINDER_PAGE) return all;
       }
@@ -283,7 +284,7 @@
         <Menu align="end">
           <MenuTrigger ariaLabel={`Snooze: ${reminder.title}, ${label}`}>
             {#snippet child({ attachment })}
-              <button type="button" class="snooze" {@attach attachment}><span>Snooze</span></button>
+              <button type="button" class="kit-button kit-control-states text-action snooze" {@attach attachment}><span>Snooze</span></button>
             {/snippet}
           </MenuTrigger>
           <MenuContent ariaLabel={`Snooze: ${reminder.title}, ${label}`}>
@@ -403,10 +404,12 @@
   .more { margin-top: var(--space-group); }
   /* Snooze matches Done's text action. DetailRow would squeeze kit's own menu trigger into a square. */
   li :global(.kit-menu) { display: flex; }
-  .snooze { display: flex; align-items: center; min-height: var(--control-h); padding: 0; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--link-ink); font-size: var(--type-meta-size); font-weight: var(--font-weight-medium, 500); line-height: var(--type-meta-line); cursor: pointer; }
+  /* `.text-action` is shared; these are what kit's Button keeps to its own element. */
+  .snooze { display: flex; align-items: center; border-radius: var(--radius-md); font-weight: var(--font-weight-medium, 500); cursor: pointer; transition: background-color var(--transition-fast) var(--transition-ease, ease), color var(--transition-fast) var(--transition-ease, ease); }
   /* Trimmed to its capitals as Done's label is, so the two words share a baseline. */
   .snooze span { text-box: trim-both cap alphabetic; }
-  .snooze:hover { color: var(--text-primary); }
+  /* Outranks the resting colors of `.text-action`. */
+  :global(:root:root) .snooze:hover { background: var(--bg-surface-hover); color: var(--text-primary); }
   .elsewhere { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-group); margin: 0; color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
   .guide { align-self: center; color: var(--link-ink); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
   .state { display: flex; align-items: center; gap: var(--space-2); margin: 0; color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }

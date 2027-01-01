@@ -207,7 +207,7 @@ describe('Pulse workspace', () => {
   it('reads every page of reminders, and shows none of them when a page fails', async () => {
     const backlog = Array.from({ length: 500 }, (_, i) => reminder(100 + i, `Overdue ${i}`, '2026-12-01'));
     const store = reminderStore(...backlog, deck);
-    store.fail.add('list from 500');
+    store.fail.add('list from 450');
     remind(store);
     await screen.findByText('Could not load reminders');
     expect(screen.queryByText('Overdue 0')).toBeNull();
@@ -215,7 +215,18 @@ describe('Pulse workspace', () => {
     await fireEvent.click(screen.getByText('Try again'));
     await screen.findByText('Send the deck');
     expect(screen.getByText(/^500 reminders overdue · 1 reminder due today/)).toBeTruthy();
-    expect(store.queries.at(-1)).toBe('?due_on_or_before=2027-01-08&limit=500&offset=500');
+    expect(store.queries.at(-1)).toBe('?due_on_or_before=2027-01-08&limit=500&offset=450');
+  }, 30_000);
+
+  it('keeps a reminder that moves up a place while the pages are read', async () => {
+    const backlog = Array.from({ length: 500 }, (_, i) => reminder(100 + i, `Overdue ${i}`, '2026-12-01'));
+    const store = reminderStore(...backlog, deck);
+    setup(undefined, (url, request) => {
+      // Another client finishes a reminder from the first page before the second is read.
+      if (url.searchParams.has('offset')) store.rows.get(100)!.completed_at = '2027-01-01T09:00:00Z';
+      return store.respond(url, request);
+    });
+    await screen.findByText('Send the deck');
   }, 30_000);
 
   it('keeps only the latest Undo, across reminders and after leaving Pulse', async () => {

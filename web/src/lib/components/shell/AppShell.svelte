@@ -1086,6 +1086,8 @@
     // In the Timeline, a shows activity around the focused entry.
     'select-visible': (event) => relay(event, exploreState.current.workspace === 'timeline' ? 'a' : 'A'),
     'timeline-around': (event) => relay(event, 'a'),
+    'reminder-done': (event) => relay(event, 'd'),
+    'reminder-snooze': (event) => relay(event, 's'),
     'clear-selection': (event) => {
       if (event) relay(event, 'x');
       else {
