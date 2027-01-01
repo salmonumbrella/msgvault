@@ -1186,7 +1186,7 @@ with different saved years appear once, without `years`. A current date of death
 leaves only custom dates in Pulse. Results sort by days until, then name (unnamed people last),
 person ID and kind. An unavailable date query returns HTTP 503.
 
-On the same branch, `GET /api/v1/people/directory` includes
+On unreleased `main`, `GET /api/v1/people/directory` includes
 `cadence_coverage.overdue` when you filter or sort by cadence. It counts
 people past their contact interval after applying other filters and before
 applying the cadence filter. Stale contact state never contributes to the count.
