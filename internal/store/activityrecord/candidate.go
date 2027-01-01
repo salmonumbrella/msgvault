@@ -65,6 +65,7 @@ type Candidate struct {
 	DirectLimitTransition   DirectLimitTransition
 	IdentityRevision        int64
 	AccountIdentityRevision int64
+	PersonChanges           int64
 	Counterparts            []Counterpart
 }
 
@@ -86,7 +87,11 @@ const CandidateStateCTE = `
 	WITH activity_current_state AS (
 		SELECT
 			COALESCE(MAX(CASE WHEN key = 'identity_revision'
+				THEN CAST(value AS BIGINT) END), 0)
+			    - COALESCE(MAX(CASE WHEN key = 'activity_person_changes'
 				THEN CAST(value AS BIGINT) END), 0) AS identity_revision,
+			COALESCE(MAX(CASE WHEN key = 'activity_person_changes'
+				THEN CAST(value AS BIGINT) END), 0) AS person_changes,
 			COALESCE(MAX(CASE WHEN key = 'account_identity_revision'
 				THEN CAST(value AS BIGINT) END), 0) AS account_identity_revision,
 			COUNT(CASE WHEN key = 'activity_spine_timezone_active' THEN 1 END)
@@ -112,7 +117,7 @@ const CandidateStateCTE = `
 				THEN CAST(value AS BIGINT) END), 0) AS direct_limit_generation
 		FROM archive_metadata
 		WHERE key IN (
-			'identity_revision',
+			'identity_revision', 'activity_person_changes',
 			'account_identity_revision',
 			'activity_spine_timezone',
 			'activity_spine_timezone_active',
@@ -133,7 +138,7 @@ func CandidateColumns(rules Rules) string {
 	COALESCE(src.source_type = 'apple_messages' AND (c.source_conversation_id LIKE 'no-chat-%' OR c.source_conversation_id = '' OR m.source_is_from_me IS NULL), FALSE),
 	COALESCE(m.source_is_from_me, FALSE), ` + rules.Unsent + `, ` + calevent.EmailInviteSQL("m.message_type", "src.source_type", "EXISTS (SELECT 1 FROM source_merge_archive_only_messages a WHERE a.message_id = m.id)") + `,
 	CASE WHEN ` + rules.MessageEligible + ` THEN 1 ELSE 0 END,
-	r.identity_revision, r.account_identity_revision,
+	r.identity_revision, r.account_identity_revision, r.person_changes,
 	r.timezone_active, r.timezone_target, r.timezone_generation,
 	r.direct_limit_active, r.direct_limit_target, r.direct_limit_generation`
 }
@@ -236,6 +241,7 @@ func ScanCandidates(rows *sqltrace.Rows) ([]Candidate, error) {
 			&policyEligible,
 			&row.candidate.IdentityRevision,
 			&row.candidate.AccountIdentityRevision,
+			&row.candidate.PersonChanges,
 			&timezoneActive,
 			&row.candidate.TimezoneTransition.Target,
 			&row.candidate.TimezoneTransition.Generation,

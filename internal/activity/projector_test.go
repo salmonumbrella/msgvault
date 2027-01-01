@@ -910,9 +910,9 @@ func TestProjectorIdentityChangeMidPassRestartsAtNewEpoch(t *testing.T) {
 
 	participant := f.EnsureParticipant(
 		"epoch-bump@example.com", "Epoch Bump", "example.com")
-	_, created, err := f.Store.CreatePersonFromParticipant(participant)
+	other := f.EnsureParticipant("linked@example.com", "Linked", "example.com")
+	_, err = f.Store.LinkParticipants(participant, other)
 	require.NoError(err)
-	require.True(created)
 	racing := &identityRacingProjectorStore{projectorStore: activityrepo.New(f.Store), Store: f.Store}
 	projector, err := NewProjector(racing, Options{
 		Timezone: "UTC", BatchSize: 1,
@@ -1791,4 +1791,173 @@ func TestProjectorCompletesDespiteAnImpossibleMessageDate(t *testing.T) {
 			assert.Empty(t, queued)
 		})
 	}
+}
+
+func TestPersonSaveKeepsOverdueDates(t *testing.T) {
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	f, _, avery := projectorFixture(t, now.AddDate(0, 0, -90), false)
+	days := int64(60)
+	_, err := f.Store.SetPersonAttributeValueContext(ctx, store.PersonAttributeValueInput{
+		PersonID: avery, DefinitionSlug: store.AttributeSlugContactFrequency,
+		Value: store.AttributeValue{Type: store.AttributeValueInteger, Integer: &days}, Source: store.ProvenanceUser,
+	})
+	require.NoError(t, err)
+	sam := f.EnsureParticipant("sam@example.com", "Sam", "example.com")
+	id := f.NewMessage().WithSentAt(now).Create(t, f.Store)
+	require.NoError(t, f.Store.ReplaceMessageRecipients(id, "from", []int64{sam}, []string{"Sam"}))
+	p, err := NewProjector(activityrepo.New(f.Store), Options{})
+	require.NoError(t, err)
+	_, err = p.RunOnce(ctx)
+	require.NoError(t, err)
+	check := func(t *testing.T) {
+		t.Helper()
+		state, err := f.Store.ContactStateContext(ctx, avery, now)
+		require.NoError(t, err)
+		assert.Equal(t, store.CadenceOverdue, state.CadenceStatus)
+		assert.False(t, state.Stale)
+		page, err := f.Store.DirectoryPeoplePageContext(ctx, store.DirectoryPeopleQuery{Cadence: "overdue"})
+		require.NoError(t, err)
+		require.Len(t, page.People, 1)
+		assert.Equal(t, avery, page.People[0].ID)
+		assert.Equal(t, new(now.AddDate(0, 0, -30)), page.People[0].Cadence.DueAt)
+	}
+	t.Run("initial", check)
+	person, _, err := f.Store.CreatePersonFromParticipant(sam)
+	require.NoError(t, err)
+	t.Run("promotion", check)
+	lee, err := f.Store.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Lee", Source: store.ProvenanceUser})
+	require.NoError(t, err)
+	t.Run("standalone", check)
+	state, err := f.Store.ContactStateContext(ctx, lee.ID, now)
+	require.NoError(t, err)
+	assert.False(t, state.Stale)
+	assert.Nil(t, state.LastContactAt)
+	assert.Equal(t, store.CadenceUnknown, state.CadenceStatus)
+	require.NoError(t, f.Store.DeletePerson(person.ID, person.Revision))
+	t.Run("deletion", check)
+}
+
+func TestPersonSaveResumesMemberHistory(t *testing.T) {
+	ctx := t.Context()
+	f, _, avery := projectorFixture(t, time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC), false)
+	member := f.EnsureParticipant("sam@example.com", "Sam", "example.com")
+	room, err := f.Store.EnsureConversationWithType(f.Source.ID, "sam-chat", "direct_chat", "Chat")
+	require.NoError(t, err)
+	require.NoError(t, f.Store.EnsureConversationParticipant(room, member, "member"))
+	last := time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC)
+	for i := range 3 {
+		m := f.NewMessage().WithSourceMessageID(fmt.Sprintf("member-%d", i)).WithIsFromMe(true).WithSentAt(last.AddDate(0, 0, i-2)).Build()
+		m.ConversationID = room
+		m.MessageType = "chat"
+		_, err = f.Store.UpsertMessage(m)
+		require.NoError(t, err)
+	}
+	repo := activityrepo.New(f.Store)
+	initial, err := NewProjector(repo, Options{})
+	require.NoError(t, err)
+	_, err = initial.RunOnce(ctx)
+	require.NoError(t, err)
+	person, _, err := f.Store.CreatePersonFromParticipant(member)
+	require.NoError(t, err)
+	limited, err := NewProjector(repo, Options{BatchSize: 1, MaxBatches: 1})
+	require.NoError(t, err)
+	total := 0
+	for range 8 {
+		state, err := f.Store.ContactStateContext(ctx, person.ID, last)
+		require.NoError(t, err)
+		require.True(t, state.Stale)
+		other, err := f.Store.ContactStateContext(ctx, avery, last)
+		require.NoError(t, err)
+		assert.False(t, other.Stale)
+		result, err := limited.RunOnce(ctx)
+		total += result.Processed
+		if err == nil {
+			break
+		}
+		require.ErrorIs(t, err, ErrWorkRemaining)
+	}
+	assert.Equal(t, 3, total)
+	state, err := f.Store.ContactStateContext(ctx, person.ID, last)
+	require.NoError(t, err)
+	assert.False(t, state.Stale)
+	assert.Equal(t, &last, state.LastContactAt)
+	assert.EqualValues(t, 3, state.InteractionCount)
+}
+
+func TestPersonSaveChangesSharedAudience(t *testing.T) {
+	ctx := t.Context()
+	old := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	f, _, avery := projectorFixture(t, old, false)
+	first := f.EnsureParticipant("sam@example.com", "Sam", "example.com")
+	second := f.EnsureParticipant("alias@example.com", "Alias", "example.com")
+	_, err := f.Store.LinkParticipants(first, second)
+	require.NoError(t, err)
+	owner := f.EnsureParticipant("owner@example.com", "Owner", "example.com")
+	recipient := f.EnsureParticipant("counterpart@example.com", "Counterpart", "example.com")
+	recent := old.AddDate(0, 0, 3)
+	id := f.NewMessage().WithSentAt(recent).WithIsFromMe(true).Create(t, f.Store)
+	require.NoError(t, f.Store.ReplaceMessageRecipients(id, "from", []int64{owner}, []string{"Owner"}))
+	require.NoError(t, f.Store.ReplaceMessageRecipients(id, "to", []int64{recipient, first, second}, []string{"Avery", "Sam", "Alias"}))
+	p, err := NewProjector(activityrepo.New(f.Store), Options{MaxDirectCounterparts: 2})
+	require.NoError(t, err)
+	run := func() { t.Helper(); _, err := p.RunOnce(ctx); require.NoError(t, err) }
+	check := func(want time.Time) {
+		t.Helper()
+		state, err := f.Store.ContactStateContext(ctx, avery, recent)
+		require.NoError(t, err)
+		assert.False(t, state.Stale)
+		assert.Equal(t, &want, state.LastContactAt)
+	}
+	run()
+	check(old)
+	person, _, err := f.Store.CreatePersonFromParticipant(first)
+	require.NoError(t, err)
+	check(old)
+	run()
+	check(recent)
+	require.NoError(t, f.Store.DeletePerson(person.ID, person.Revision))
+	check(recent)
+	run()
+	check(old)
+}
+
+func TestPersonSavePreservesRevisionPass(t *testing.T) {
+	ctx := t.Context()
+	f, _ := projectorManyFixture(t, 3)
+	repo := activityrepo.New(f.Store)
+	p, err := NewProjector(repo, Options{})
+	require.NoError(t, err)
+	_, err = p.RunOnce(ctx)
+	require.NoError(t, err)
+	a := f.EnsureParticipant("first@example.com", "First", "example.com")
+	b := f.EnsureParticipant("second@example.com", "Second", "example.com")
+	_, err = f.Store.LinkParticipants(a, b)
+	require.NoError(t, err)
+	target, err := repo.ContactRevisionsContext(ctx)
+	require.NoError(t, err)
+	limited, err := NewProjector(repo, Options{BatchSize: 1, MaxBatches: 1})
+	require.NoError(t, err)
+	_, err = limited.RunOnce(ctx)
+	require.ErrorIs(t, err, ErrWorkRemaining)
+	cursor, err := repo.ActivityProjectionCursorContext(ctx, "revisions", "")
+	require.NoError(t, err)
+	require.Positive(t, cursor)
+	owner := f.EnsureParticipant("owner@example.com", "Owner", "example.com")
+	person, _, err := f.Store.CreatePersonFromParticipant(owner)
+	require.NoError(t, err)
+	current, err := repo.ContactRevisionsContext(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, target, current)
+	after, err := repo.ActivityProjectionCursorContext(ctx, "revisions", "")
+	require.NoError(t, err)
+	assert.Equal(t, cursor, after)
+	result, err := p.RunOnce(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 5, result.Processed, "two remaining and three for the saved participant")
+	_, err = f.Store.LinkParticipants(owner, a)
+	require.NoError(t, err)
+	state, err := f.Store.ContactStateContext(ctx, person.ID, time.Now())
+	require.NoError(t, err)
+	assert.True(t, state.Stale)
 }

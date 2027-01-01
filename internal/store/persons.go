@@ -190,6 +190,9 @@ func (s *Store) createPersonFromComponentTx(
 		if _, err := s.bumpIdentityRevisionContext(ctx, tx); err != nil {
 			return nil, false, err
 		}
+		if err := activityrecord.RecordPersonChange(ctx, s.coreTx(tx), personID, members); err != nil {
+			return nil, false, err
+		}
 	}
 	if bindingsChanged {
 		if err := s.coalescePersonSweepPeopleTx(ctx, tx, []int64{personID}); err != nil {
@@ -530,6 +533,10 @@ func (s *Store) deletePersonOnce(ctx context.Context, input DeletePersonEnrichme
 			return fmt.Errorf("read person %d UID before delete: %w", id, err)
 		}
 
+		person, err := s.getPersonTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
 		var deletedUID string
 		err = tx.QueryRowContext(ctx,
 			`DELETE FROM persons WHERE id = ? AND revision = ? RETURNING vcard_uid`,
@@ -543,8 +550,13 @@ func (s *Store) deletePersonOnce(ctx context.Context, input DeletePersonEnrichme
 		if err := retireDeletedPersonUIDTx(ctx, tx, deletedUID); err != nil {
 			return err
 		}
-		_, err = s.bumpIdentityRevisionContext(ctx, tx)
-		return err
+		if _, err = s.bumpIdentityRevisionContext(ctx, tx); err != nil {
+			return err
+		}
+		if len(person.ParticipantIDs) < 2 {
+			person.ParticipantIDs = nil
+		}
+		return activityrecord.RecordPersonChange(ctx, s.coreTx(tx), 0, person.ParticipantIDs)
 	})
 }
 

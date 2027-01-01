@@ -909,19 +909,9 @@ func (s *Store) contactStateFreshnessTxContext(
 	ctx context.Context,
 	tx *loggedTx,
 ) (activityrecord.Revisions, bool, error) {
-	identity, err := s.currentIdentityRevisionTxContext(ctx, tx)
+	revisions, _, err := activityrecord.CurrentRevisions(ctx, tx)
 	if err != nil {
-		return activityrecord.Revisions{}, false,
-			fmt.Errorf("read contact identity revision: %w", err)
-	}
-	account, err := dbcore.AccountIdentityRevision(ctx, tx)
-	if err != nil {
-		return activityrecord.Revisions{}, false,
-			fmt.Errorf("read contact account identity revision: %w", err)
-	}
-	revisions := activityrecord.Revisions{
-		IdentityRevision:        identity,
-		AccountIdentityRevision: account,
+		return activityrecord.Revisions{}, false, err
 	}
 	reconciled, err := activityrecord.EpochReconciled(ctx, tx, revisions)
 	if err != nil {

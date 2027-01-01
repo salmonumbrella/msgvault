@@ -10,6 +10,11 @@ import (
 	"go.kenn.io/msgvault/internal/store/dbcore"
 )
 
+const personPendingSQL = `EXISTS (
+		SELECT 1 FROM person_participants pp JOIN archive_metadata am
+		ON am.key = '` + activityrecord.ParticipantCursorPrefix + `' || CAST(pp.participant_id AS TEXT)
+		WHERE pp.person_id = p.id)`
+
 const projectionPendingQuery = `SELECT CASE WHEN ` + activityrecord.ProjectionPendingSQL + ` THEN 1 ELSE 0 END`
 
 const (
@@ -62,11 +67,7 @@ func (r *Repository) StaleContactStatePersonsContext(
 		if err := tx.LockIdentityMutation(ctx); err != nil {
 			return err
 		}
-		identityRevision, err := dbcore.IdentityRevision(ctx, tx)
-		if err != nil {
-			return err
-		}
-		accountRevision, err := dbcore.AccountIdentityRevision(ctx, tx)
+		current, _, err := activityrecord.CurrentRevisions(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -75,17 +76,17 @@ func (r *Repository) StaleContactStatePersonsContext(
 		rows, err := tx.QueryContext(ctx, `
 			SELECT p.id
 			FROM persons p LEFT JOIN person_contact_state pcs ON pcs.person_id = p.id
-			WHERE pcs.dirty_at IS NOT NULL
+			WHERE (pcs.dirty_at IS NOT NULL
 			   OR pcs.identity_revision <> ?
 			   OR pcs.account_identity_revision <> ?
 			   OR (pcs.person_id IS NULL AND EXISTS (
 					SELECT 1 FROM activity_event_persons aep
 					WHERE aep.person_id = p.id AND aep.evidence = 'direct'
 					  AND `+r.rules.EventEligible+`
-			   ))
+			   ))) AND NOT `+personPendingSQL+`
 			ORDER BY p.id
 			LIMIT ?
-		`, identityRevision, accountRevision, limit)
+		`, current.IdentityRevision, current.AccountIdentityRevision, limit)
 		if err != nil {
 			return fmt.Errorf("select stale contact state: %w", err)
 		}
@@ -134,16 +135,11 @@ func (r *Repository) RecomputeContactStateContext(
 		if err := tx.LockIdentityMutation(ctx); err != nil {
 			return err
 		}
-		identity, err := dbcore.IdentityRevision(ctx, tx)
+		current, _, err := activityrecord.CurrentRevisions(ctx, tx)
 		if err != nil {
 			return err
 		}
-		account, err := dbcore.AccountIdentityRevision(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if identity != revisions.IdentityRevision ||
-			account != revisions.AccountIdentityRevision {
+		if current != revisions {
 			return &ErrProjectionStale{Reason: "identity epoch changed"}
 		}
 		// A change may be queued after this check and before the commit. Readers
@@ -167,8 +163,12 @@ func (r *Repository) RecomputeContactStateContext(
 			return err
 		}
 		for _, personID := range personIDs {
+			var marked bool
+			if err := tx.QueryRowContext(ctx, `SELECT `+personPendingSQL+` FROM persons p WHERE p.id = ?`, personID).Scan(&marked); err != nil {
+				return err
+			}
 			if err := activityrecord.RecomputeContact(
-				ctx, tx, r.rules, personID, revisions, reconciled); err != nil {
+				ctx, tx, r.rules, personID, revisions, reconciled && !marked); err != nil {
 				return err
 			}
 		}

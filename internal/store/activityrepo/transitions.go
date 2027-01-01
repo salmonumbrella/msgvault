@@ -268,49 +268,29 @@ func (r *Repository) CompareAndSetActivityReconciledRevisionsContext(
 		if err := tx.LockIdentityMutation(ctx); err != nil {
 			return err
 		}
-		identity, err := dbcore.IdentityRevision(ctx, tx)
+		current, _, err := activityrecord.CurrentRevisions(ctx, tx)
 		if err != nil {
 			return err
 		}
-		account, err := dbcore.AccountIdentityRevision(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if identity != expected.IdentityRevision ||
-			account != expected.AccountIdentityRevision {
+		if current != expected {
 			return &ErrProjectionStale{
 				Reason: "identity epoch changed before reconciliation",
 			}
 		}
 		if err := dbcore.SetMetadataValue(ctx, tx,
 			activityrecord.ReconciledIdentityRevisionKey,
-			strconv.FormatInt(identity, 10)); err != nil {
+			strconv.FormatInt(current.IdentityRevision, 10)); err != nil {
 			return err
 		}
 		return dbcore.SetMetadataValue(ctx, tx,
 			activityrecord.ReconciledAccountRevisionKey,
-			strconv.FormatInt(account, 10))
+			strconv.FormatInt(current.AccountIdentityRevision, 10))
 	})
 }
 
 func (r *Repository) ContactRevisionsContext(
 	ctx context.Context,
 ) (activityrecord.Revisions, error) {
-	var revisions activityrecord.Revisions
-	err := r.db.QueryRowContext(ctx, `
-		SELECT
-			COALESCE(MAX(CASE WHEN key = 'identity_revision'
-				THEN CAST(value AS BIGINT) END), 0),
-			COALESCE(MAX(CASE WHEN key = 'account_identity_revision'
-				THEN CAST(value AS BIGINT) END), 0)
-		FROM archive_metadata
-		WHERE key IN ('identity_revision', 'account_identity_revision')
-	`).Scan(
-		&revisions.IdentityRevision,
-		&revisions.AccountIdentityRevision,
-	)
-	if err != nil {
-		return activityrecord.Revisions{}, fmt.Errorf("read contact revisions: %w", err)
-	}
-	return revisions, nil
+	rev, _, err := activityrecord.CurrentRevisions(ctx, r.db)
+	return rev, err
 }

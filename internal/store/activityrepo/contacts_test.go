@@ -462,9 +462,9 @@ func TestStaleContactStateSelectionIncludesRevisionMismatch(t *testing.T) {
 
 	newParticipant := f.EnsureParticipant(
 		"revision-stale-new@example.com", "Revision Stale New", "example.com")
-	_, created, err := f.Store.CreatePersonFromParticipant(newParticipant)
+	other := f.EnsureParticipant("linked@example.com", "Linked", "example.com")
+	_, err = f.Store.LinkParticipants(newParticipant, other)
 	require.NoError(err)
-	require.True(created)
 
 	stale, err := activityrepo.New(f.Store).StaleContactStatePersonsContext(t.Context(), 0)
 	require.NoError(err)

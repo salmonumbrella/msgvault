@@ -46,6 +46,7 @@ type ProjectionToken struct {
 	DirectLimitTransition   activityrecord.DirectLimitTransition
 	IdentityRevision        int64
 	AccountIdentityRevision int64
+	PersonChanges           int64
 	ConversationID          *int64
 	ConversationType        string
 	MessageType             string
@@ -284,17 +285,17 @@ func (r *Repository) projectBatchOnce(
 		if err := tx.LockIdentityMutation(ctx); err != nil {
 			return err
 		}
-		currentIdentity, err := dbcore.IdentityRevision(ctx, tx)
+		current, changes, err := activityrecord.CurrentRevisions(ctx, tx)
 		if err != nil {
 			return err
 		}
-		currentAccount, err := dbcore.AccountIdentityRevision(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if currentIdentity != revisions.IdentityRevision ||
-			currentAccount != revisions.AccountIdentityRevision {
+		if current != revisions {
 			return &ErrProjectionStale{Reason: "identity epoch changed"}
+		}
+		for _, item := range items {
+			if item.Token.PersonChanges != changes {
+				return &ErrProjectionStale{Reason: "person bindings changed"}
+			}
 		}
 		if err := r.validateTimezoneTransition(
 			ctx, tx, items[0].Token.TimezoneTransition); err != nil {
