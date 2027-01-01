@@ -68,7 +68,7 @@
     };
   });
 
-  const askRow = (asked: string): PaletteLeaf => ({ id: ASK_ID, label: `Ask about “${asked}”`, icon: UserRoundSearch, section: 'Ask' });
+  const askRow = (asked: string): PaletteLeaf => ({ id: ASK_ID, label: `Ask about "${asked}"`, icon: UserRoundSearch, section: 'Ask' });
 
   const results = $derived.by((): PaletteCommand[] => {
     if (question !== undefined) {

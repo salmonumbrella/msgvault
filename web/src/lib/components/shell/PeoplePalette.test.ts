@@ -68,7 +68,7 @@ it('lists people in the server order, and Enter opens and remembers the first', 
     expect.stringMatching(/Ada Rivers.*Example Labs/),
     expect.stringContaining('Adam Lane'),
     'Search archive for "ada"',
-    'Ask about “ada”',
+    'Ask about "ada"',
     'Create person "ada"',
   ]);
   const headings = [...document.querySelectorAll('.kit-command-palette__section')];
@@ -194,7 +194,7 @@ it('lists only the question after `?`, searches no people, and Enter asks it', a
     { id: 'view:1', label: 'Ask ? who climbs', section: 'Saved views' },
   ]);
   await type(' ?  who climbs ');
-  expect(options()).toEqual(['Ask about “who climbs”']);
+  expect(options()).toEqual(['Ask about "who climbs"']);
   // Outlast the search debounce.
   await new Promise((resolve) => setTimeout(resolve, 200));
   expect(searches).toEqual([]);
@@ -220,9 +220,9 @@ it('offers to ask text without `?` between Search archive and Create, and asks o
   const { asked, ran } = renderPalette(() => people());
   await type('Noor Example');
   await screen.findByRole('option', { name: /Create person/ });
-  expect(options()).toEqual(['Search archive for "Noor Example"', 'Ask about “Noor Example”', 'Create person "Noor Example"']);
+  expect(options()).toEqual(['Search archive for "Noor Example"', 'Ask about "Noor Example"', 'Create person "Noor Example"']);
   expect(screen.getByRole('option', { name: /Search archive/ }).getAttribute('aria-selected')).toBe('true');
-  await fireEvent.click(screen.getByRole('option', { name: 'Ask about “Noor Example”' }));
+  await fireEvent.click(screen.getByRole('option', { name: 'Ask about "Noor Example"' }));
   expect(asked).toHaveBeenCalledExactlyOnceWith('Noor Example');
   expect(ran).toEqual([]);
 });
