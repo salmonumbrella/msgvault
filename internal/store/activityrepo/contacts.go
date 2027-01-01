@@ -10,14 +10,14 @@ import (
 	"go.kenn.io/msgvault/internal/store/dbcore"
 )
 
-// A removed address no longer joins through person_participants. Its cursor
-// still names the former owner in the token "<change>:<person>".
-const personPendingSQL = `(EXISTS (
-	SELECT 1 FROM person_participants pp JOIN archive_metadata am
-	ON am.key = '` + activityrecord.ParticipantCursorPrefix + `' || CAST(pp.participant_id AS TEXT)
-	WHERE pp.person_id = p.id)
-	OR EXISTS (SELECT 1 FROM archive_metadata WHERE ` + activityrecord.ParticipantCursorSQL + `
-		AND value LIKE '%:' || CAST(p.id AS TEXT) || '",%'))`
+// The participant identifies the current owner. The person suffix keeps a
+// former owner pending even after the address moves to another person.
+const personPendingSQL = `EXISTS (
+	SELECT 1 FROM archive_metadata am WHERE ` + activityrecord.ParticipantCursorSQL + `
+	AND (am.key LIKE '%:' || CAST(p.id AS TEXT)
+		OR EXISTS (SELECT 1 FROM person_participants pp WHERE pp.person_id = p.id
+			AND substr(am.key, length('` + activityrecord.ParticipantCursorPrefix + `') + 1)
+				LIKE CAST(pp.participant_id AS TEXT) || ':%')))`
 
 const projectionPendingQuery = `SELECT CASE WHEN ` + activityrecord.ProjectionPendingSQL + ` THEN 1 ELSE 0 END`
 

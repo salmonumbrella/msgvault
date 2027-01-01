@@ -4,9 +4,6 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
-	"maps"
-	"slices"
-	"strconv"
 
 	"go.kenn.io/msgvault/internal/store/dbcore"
 )
@@ -35,13 +32,14 @@ func RecordPersonChange(ctx context.Context, tx dbcore.BoundTx, changes map[int6
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM activity_events)`).Scan(&projected); err != nil || !projected {
 		return err
 	}
-	for _, personID := range slices.Sorted(maps.Keys(changes)) {
-		value, err := json.Marshal(ProjectionProgress{Token: token + ":" + strconv.FormatInt(personID, 10)})
-		if err != nil {
-			return err
-		}
-		for _, id := range changes[personID] {
-			if err := dbcore.SetMetadataValue(ctx, tx, ParticipantCursorPrefix+strconv.FormatInt(id, 10), string(value)); err != nil {
+	value, err := json.Marshal(ProjectionProgress{Token: token})
+	if err != nil {
+		return err
+	}
+	for personID, participants := range changes {
+		for _, id := range participants {
+			key := fmt.Sprintf("%s%d:%d", ParticipantCursorPrefix, id, personID)
+			if err := dbcore.SetMetadataValue(ctx, tx, key, string(value)); err != nil {
 				return err
 			}
 		}

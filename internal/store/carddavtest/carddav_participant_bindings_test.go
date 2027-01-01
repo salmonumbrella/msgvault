@@ -4,7 +4,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"go.kenn.io/msgvault/internal/activity"
+	"go.kenn.io/msgvault/internal/store/activityrepo"
 	"go.kenn.io/msgvault/internal/store/carddavrecord"
 	"go.kenn.io/msgvault/internal/store/carddavrepo"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
@@ -865,7 +868,7 @@ func TestCardDAVParticipantBindingCreateCollision(t *testing.T) {
 }
 
 func TestCardDAVParticipantBindingMovedAddressRebinds(t *testing.T) {
-	for _, mode := range []string{"move", "shared"} {
+	for _, mode := range []string{"move", "remove then add", "shared"} {
 		t.Run(mode, func(t *testing.T) {
 			assert := Assert.New(t)
 			require := Require.New(t)
@@ -877,19 +880,27 @@ func TestCardDAVParticipantBindingMovedAddressRebinds(t *testing.T) {
 			carddavfixture.ApplyParticipantBindingCards(t, st, account, book, a, b)
 			first, second := carddavfixture.BindingCardPerson(t, st, book, a.Href), carddavfixture.BindingCardPerson(t, st, book, b.Href)
 			require.NotEqual(first.ID, second.ID)
-			if mode == "move" {
+			var checkMove func()
+			if mode != "shared" {
+				checkMove = projectBeforeAddressMove(t, st, first.ID, second.ID)
 				a = carddavfixture.RemoteResource(a.Href, "card-a", "A", "other-a@example.test", "two")
 				a.SemanticHash = "changed-a"
 			}
 			b = carddavfixture.RemoteResource(b.Href, "card-b", "B", "alex@example.test", "two")
 			b.SemanticHash = "changed-b"
-			carddavfixture.ApplyParticipantBindingCards(t, st, account, book, a, b)
+			if mode == "remove then add" {
+				carddavfixture.ApplyParticipantBindingCards(t, st, account, book, a)
+				carddavfixture.ApplyParticipantBindingCards(t, st, account, book, b)
+			} else {
+				carddavfixture.ApplyParticipantBindingCards(t, st, account, book, a, b)
+			}
 			result, err := st.ReconcileCardDAVParticipantBindingsContext(t.Context(), store.CardDAVParticipantBindingOptions{DryRun: true})
 			require.NoError(err)
-			if mode == "move" {
+			if mode != "shared" {
 				assert.Empty(carddavfixture.BindingCardPerson(t, st, book, a.Href).ParticipantIDs)
 				assert.Equal([]int64{id}, carddavfixture.BindingCardPerson(t, st, book, b.Href).ParticipantIDs)
 				assert.Zero(result.Conflicts)
+				checkMove()
 			} else {
 				bound, err := st.PersonForParticipantsContext(t.Context(), []int64{id})
 				require.NoError(err)
@@ -899,6 +910,35 @@ func TestCardDAVParticipantBindingMovedAddressRebinds(t *testing.T) {
 				assert.ElementsMatch([]int64{first.ID, second.ID}, result.ConflictDetails[0].PersonIDs)
 			}
 		})
+	}
+}
+
+func projectBeforeAddressMove(t *testing.T, st *store.Store, first, second int64) func() {
+	t.Helper()
+	require := Require.New(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	storetest.NewOn(t, st).PersistChatQuestion("imessage", now, "")
+	p, err := activity.NewProjector(activityrepo.New(st), activity.Options{})
+	require.NoError(err)
+	state := func(id int64) store.ContactState {
+		s, err := st.ContactStateContext(ctx, id, now)
+		require.NoError(err)
+		return s
+	}
+	_, err = p.RunOnce(ctx)
+	require.NoError(err)
+	require.Equal(&now, state(first).LastContactAt)
+	return func() {
+		t.Helper()
+		_, err := p.RecomputeStale(ctx)
+		require.NoError(err)
+		Assert.True(t, state(first).Stale, "former owner's contact is pending replay")
+		_, err = p.RunOnce(ctx)
+		require.NoError(err)
+		Assert.False(t, state(first).Stale)
+		Assert.Nil(t, state(first).LastContactAt)
+		Assert.Equal(t, &now, state(second).LastContactAt)
 	}
 }
 

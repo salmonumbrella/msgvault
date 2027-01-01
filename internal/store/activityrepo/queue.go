@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	"go.kenn.io/msgvault/internal/store/activityrecord"
 	"go.kenn.io/msgvault/internal/store/dbcore"
@@ -209,6 +210,18 @@ type participantCursor struct {
 	lastID     int64
 }
 
+func (c *participantCursor) decode() (int64, error) {
+	participant, _, _ := strings.Cut(c.key[len(activityrecord.ParticipantCursorPrefix):], ":")
+	id, err := strconv.ParseInt(participant, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("parse participant cursor key: %w", err)
+	}
+	if err := json.Unmarshal([]byte(c.value), &c.progress); err != nil {
+		return 0, fmt.Errorf("decode participant cursor: %w", err)
+	}
+	return id, nil
+}
+
 func (r *Repository) ParticipantPageContext(ctx context.Context, limit int) (ParticipantPage, bool, error) {
 	var page ParticipantPage
 	rows, err := r.db.QueryContext(ctx, `SELECT key, value FROM archive_metadata WHERE `+activityrecord.ParticipantCursorSQL+` ORDER BY key LIMIT ?`, limit)
@@ -228,12 +241,9 @@ func (r *Repository) ParticipantPageContext(ctx context.Context, limit int) (Par
 	}
 	for i := range page.cursors {
 		c := &page.cursors[i]
-		id, err := strconv.ParseInt(c.key[len(activityrecord.ParticipantCursorPrefix):], 10, 64)
+		id, err := c.decode()
 		if err != nil {
-			return page, false, fmt.Errorf("parse participant cursor key: %w", err)
-		}
-		if err := json.Unmarshal([]byte(c.value), &c.progress); err != nil {
-			return page, false, fmt.Errorf("decode participant cursor: %w", err)
+			return page, false, err
 		}
 		ids, err := r.participantMessages(ctx, id, c.progress.AfterID, limit+1)
 		if err != nil {
