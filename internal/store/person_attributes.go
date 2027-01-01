@@ -301,7 +301,7 @@ func (s *Store) lockPersonAttributeDefinitionTx(
 		ctx, tx, "person-fact-target", personID, personfacts.TargetAttribute, targetKey); err != nil {
 		return nil, err
 	}
-	return s.getPersonAttributeDefinitionBySlugTx(ctx, tx, definitionSlug)
+	return s.getAttributeDefinitionBySlugTx(ctx, tx, AttributeObjectPerson, definitionSlug)
 }
 
 func personFactAttributeTargetRef(definition AttributeDefinition) (personfacts.TargetRef, error) {

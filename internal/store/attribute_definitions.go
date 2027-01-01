@@ -695,21 +695,21 @@ func (s *Store) GetAttributeDefinitionBySlugContext(
 	return definition, nil
 }
 
-// getPersonAttributeDefinitionBySlugTx loads a person definition inside tx, locking its
+// getAttributeDefinitionBySlugTx loads a definition inside tx, locking its
 // row on backends with row locks so writability and option checks stay valid
 // until the transaction commits.
-func (s *Store) getPersonAttributeDefinitionBySlugTx(
-	ctx context.Context, tx *loggedTx, slug string,
+func (s *Store) getAttributeDefinitionBySlugTx(
+	ctx context.Context, tx *loggedTx, objectType AttributeObjectType, slug string,
 ) (*AttributeDefinition, error) {
 	definition, err := scanAttributeDefinition(tx.QueryRowContext(ctx, fmt.Sprintf(`
 		SELECT %s FROM attribute_definitions WHERE object_type = ? AND slug = ?%s
 	`, attributeDefinitionColumns, s.dialect.SelectForUpdate()),
-		string(AttributeObjectPerson), slug))
+		string(objectType), slug))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrAttributeDefinitionNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("get attribute definition %s/%s: %w", AttributeObjectPerson, slug, err)
+		return nil, fmt.Errorf("get attribute definition %s/%s: %w", objectType, slug, err)
 	}
 	return definition, nil
 }
