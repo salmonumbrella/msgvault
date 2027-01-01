@@ -1,14 +1,19 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"go.kenn.io/msgvault/internal/calendarwindow"
+	"go.kenn.io/msgvault/internal/calrecur"
 	"go.kenn.io/msgvault/internal/store/activityrecord"
 	"go.kenn.io/msgvault/internal/store/dbcore"
 )
@@ -42,6 +47,7 @@ type ActivityRef struct {
 }
 
 type PersonDaysRequest struct {
+	Now      time.Time
 	PersonID int64
 	From     string
 	To       string
@@ -63,6 +69,7 @@ type PersonDaysPage struct {
 }
 
 type PersonDayRequest struct {
+	Now         time.Time
 	PersonID    int64
 	LocalDate   string
 	Limit       int
@@ -171,12 +178,21 @@ func (s *Store) PersonDaysContext(
 		return nil, ErrInvalidActivityRequest
 	}
 
+	ctx, release, err := s.BeginReadSnapshotContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	page := &PersonDaysPage{PersonID: request.PersonID, Days: []PersonDay{}}
 	err = s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
 		if err := requirePersonTxContext(ctx, tx, request.PersonID); err != nil {
 			return err
 		}
-		eventWhere := []string{"aep.person_id = ?"}
+		series, err := s.personSeriesActivity(ctx, tx, request.PersonID, request.Now)
+		if err != nil {
+			return err
+		}
+		eventWhere := []string{"aep.person_id = ?", "NOT " + activitySeriesWhere}
 		eventArgs := []any{request.PersonID}
 		entryWhere := []string{"target.person_id = ?"}
 		entryArgs := []any{request.PersonID}
@@ -218,51 +234,45 @@ func (s *Store) PersonDaysContext(
 				SELECT local_date FROM event_days
 				UNION
 				SELECT local_date FROM entry_days
-			),
-			page AS (
-				SELECT d.local_date,
-				       COALESCE(ed.event_count, 0) AS event_count,
-				       COALESCE(ed.direct_count, 0) AS direct_count,
-				       COALESCE(nd.entry_count, 0) AS entry_count,
-				       COUNT(*) OVER () AS total_count
-				FROM days d
-				LEFT JOIN event_days ed ON ed.local_date = d.local_date
-				LEFT JOIN entry_days nd ON nd.local_date = d.local_date
-				ORDER BY d.local_date DESC
-				LIMIT ? OFFSET ?
 			)
-			SELECT local_date, event_count, direct_count, entry_count, total_count, 0
-			FROM page
-			UNION ALL
-			SELECT NULL, 0, 0, 0, (SELECT COUNT(*) FROM days), 1
-			WHERE NOT EXISTS (SELECT 1 FROM page)
-			ORDER BY 6, 1 DESC`
-		args := make([]any, 0, len(eventArgs)+len(entryArgs)+2)
-		args = append(args, eventArgs...)
-		args = append(args, entryArgs...)
-		args = append(args, limit, request.Offset)
-		rows, queryErr := tx.QueryContext(ctx, query, args...)
+			SELECT d.local_date, COALESCE(ed.event_count, 0),
+			       COALESCE(ed.direct_count, 0), COALESCE(nd.entry_count, 0)
+			FROM days d
+			LEFT JOIN event_days ed ON ed.local_date = d.local_date
+			LEFT JOIN entry_days nd ON nd.local_date = d.local_date`
+		rows, queryErr := tx.QueryContext(ctx, query, append(eventArgs, entryArgs...)...)
 		if queryErr != nil {
 			return fmt.Errorf("list person days: %w", queryErr)
 		}
 		defer func() { _ = rows.Close() }()
+		days := make(map[string]PersonDay)
 		for rows.Next() {
 			var day PersonDay
-			var localDate sql.NullString
-			var sentinel int
-			if scanErr := rows.Scan(
-				&localDate, &day.EventCount, &day.DirectCount, &day.EntryCount,
-				&page.TotalCount, &sentinel,
-			); scanErr != nil {
-				return fmt.Errorf("scan person day: %w", scanErr)
+			if err := rows.Scan(&day.LocalDate, &day.EventCount, &day.DirectCount, &day.EntryCount); err != nil {
+				return fmt.Errorf("scan person day: %w", err)
 			}
-			if sentinel == 0 {
-				day.LocalDate = localDate.String
-				page.Days = append(page.Days, day)
-			}
+			days[day.LocalDate] = day
 		}
-		if rowsErr := rows.Err(); rowsErr != nil {
-			return fmt.Errorf("iterate person days: %w", rowsErr)
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("iterate person days: %w", err)
+		}
+		for _, ref := range series {
+			if ref.LocalDate < request.From || request.To != "" && ref.LocalDate > request.To {
+				continue
+			}
+			day := days[ref.LocalDate]
+			day.LocalDate = ref.LocalDate
+			day.EventCount++
+			if ref.Evidence == activityrecord.EvidenceDirect {
+				day.DirectCount++
+			}
+			days[ref.LocalDate] = day
+		}
+		page.TotalCount = int64(len(days))
+		dates := slices.Sorted(maps.Keys(days))
+		slices.Reverse(dates)
+		for _, date := range activityPage(dates, request.Offset, limit) {
+			page.Days = append(page.Days, days[date])
 		}
 		return nil
 	})
@@ -287,6 +297,11 @@ func (s *Store) PersonDayContext(
 	if err := requireActivityDate(request.LocalDate); err != nil {
 		return nil, err
 	}
+	ctx, release, err := s.BeginReadSnapshotContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	page := &PersonDayPage{
 		PersonID: request.PersonID, LocalDate: request.LocalDate,
 		Activity: []ActivityRef{}, Entries: []DailyNoteEntry{},
@@ -295,10 +310,7 @@ func (s *Store) PersonDayContext(
 		if err := requirePersonTxContext(ctx, tx, request.PersonID); err != nil {
 			return err
 		}
-		activity, total, err := listPersonDayActivityTx(
-			ctx, tx, request.PersonID, request.LocalDate,
-			activityLimit, request.Offset,
-		)
+		activity, total, err := s.listPersonDayActivityTx(ctx, tx, request, activityLimit)
 		if err != nil {
 			return err
 		}
@@ -321,66 +333,175 @@ func (s *Store) PersonDayContext(
 	return page, nil
 }
 
-func listPersonDayActivityTx(
-	ctx context.Context,
-	tx *loggedTx,
-	personID int64,
-	localDate string,
-	limit int,
-	offset int,
-) ([]ActivityRef, int64, error) {
-	rows, err := tx.QueryContext(ctx, `
-		WITH links AS (
-			SELECT aep.message_id,
-			       MIN(aep.role) AS role,
+const activitySeriesWhere = "EXISTS (SELECT 1 FROM calendar_events ce WHERE ce.message_id = aep.message_id AND ce.kind = 'series')"
+
+func personActivityLinks(where string) string {
+	return `WITH links AS (
+			SELECT aep.message_id, MIN(aep.role) AS role,
 			       CASE WHEN MAX(CASE WHEN aep.evidence = 'direct' THEN 1 ELSE 0 END) = 1
 			            THEN 'direct' ELSE 'co_presence' END AS evidence
 			FROM activity_event_persons aep
-			WHERE aep.person_id = ? AND aep.local_date = ? AND `+FullActivityEventWhere("aep")+`
+			WHERE aep.person_id = ? AND ` + where + ` AND ` + FullActivityEventWhere("aep") + `
 			GROUP BY aep.message_id
-		),
-		base AS (
-			SELECT `+activityRefEventColumns+`, links.role, links.evidence
-			FROM links
-			JOIN activity_events ae ON ae.message_id = links.message_id
-		),
-		page AS (
-			SELECT base.*, COUNT(*) OVER () AS total_count
-			FROM base
-			ORDER BY occurred_at DESC, message_id DESC
-			LIMIT ? OFFSET ?
 		)
-		SELECT page.*, 0 AS sentinel FROM page
-		UNION ALL
-		SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-		       NULL, NULL, NULL, NULL, NULL, (SELECT COUNT(*) FROM base), 1
-		WHERE NOT EXISTS (SELECT 1 FROM page)
-		ORDER BY sentinel, occurred_at DESC, message_id DESC
-	`, personID, localDate, limit, offset)
+		SELECT ` + activityRefEventColumns + `, links.role, links.evidence`
+}
+
+func (s *Store) listPersonDayActivityTx(ctx context.Context, tx *loggedTx, request PersonDayRequest, limit int) ([]ActivityRef, int64, error) {
+	series, err := s.personSeriesActivity(ctx, tx, request.PersonID, request.Now)
+	if err != nil {
+		return nil, 0, err
+	}
+	refs := make([]ActivityRef, 0)
+	for _, ref := range series {
+		if ref.LocalDate == request.LocalDate {
+			refs = append(refs, ref)
+		}
+	}
+	rows, err := tx.QueryContext(ctx, personActivityLinks("aep.local_date = ? AND NOT "+activitySeriesWhere)+`
+		FROM links JOIN activity_events ae ON ae.message_id = links.message_id`, request.PersonID, request.LocalDate)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list person day activity: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	refs := make([]ActivityRef, 0)
-	var total int64
 	for rows.Next() {
-		var rowTotal int64
-		var sentinel int
-		ref, present, scanErr := scanActivityRefRow(
-			rows, nil, &rowTotal, &sentinel,
-		)
-		if scanErr != nil {
-			return nil, 0, scanErr
+		ref, _, err := scanActivityRefRow(rows, nil)
+		if err != nil {
+			return nil, 0, err
 		}
-		total = rowTotal
-		if sentinel == 0 && present {
-			refs = append(refs, ref)
-		}
+		refs = append(refs, ref)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, 0, fmt.Errorf("iterate person day activity: %w", err)
 	}
-	return refs, total, nil
+	slices.SortFunc(refs, func(a, b ActivityRef) int {
+		if c := b.OccurredAt.Compare(a.OccurredAt); c != 0 {
+			return c
+		}
+		return cmp.Compare(b.MessageID, a.MessageID)
+	})
+	return activityPage(refs, request.Offset, limit), int64(len(refs)), nil
+}
+
+func activityPage[T any](items []T, offset, limit int) []T {
+	items = items[min(offset, len(items)):]
+	return items[:min(limit, len(items))]
+}
+
+type personSeries struct {
+	ActivityRef
+
+	end nullableTimestamp
+}
+
+// Expand in the same order for both views so a page or date filter never
+// changes which series receive the shared calendar read budget.
+func (s *Store) personSeriesActivity(ctx context.Context, tx *loggedTx, personID int64, now time.Time) ([]ActivityRef, error) {
+	rows, err := tx.QueryContext(ctx, personActivityLinks(activitySeriesWhere)+`, ce.recurrence_end_at
+		FROM links JOIN activity_events ae ON ae.message_id = links.message_id
+		JOIN calendar_events ce ON ce.message_id = links.message_id
+		ORDER BY links.message_id`, personID)
+	if err != nil {
+		return nil, fmt.Errorf("list person meeting series: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var series []personSeries
+	for rows.Next() {
+		var item personSeries
+		item.ActivityRef, _, err = scanActivityRefRow(rows, nil, &item.end)
+		if err != nil {
+			return nil, err
+		}
+		series = append(series, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	_, horizon := personCalendarExpansionWindow("", "", time.UTC, now)
+	budget := calrecur.RequestReadBudget
+	var refs []ActivityRef
+	for _, item := range series {
+		if budget <= 0 {
+			refs = append(refs, item.ActivityRef)
+			continue
+		}
+		occurrences, err := s.expandPersonSeries(ctx, item, horizon, &budget)
+		if errors.Is(err, calendarwindow.ErrQueryTooBroad) || errors.Is(err, errCancellationEvidence) {
+			refs = append(refs, item.ActivityRef)
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		refs = append(refs, occurrences...)
+	}
+	return refs, nil
+}
+
+func (s *Store) expandPersonSeries(ctx context.Context, item personSeries, to time.Time, budget *int) ([]ActivityRef, error) {
+	stored := item.ActivityRef
+	rows, err := s.meetingEventRows(ctx, "e.message_id = ?", []any{item.MessageID}, budget)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 || rows[0].EventType == calendarwindow.CalendarEventTypeWorkingLocation {
+		return []ActivityRef{stored}, nil
+	}
+	if item.end.Valid {
+		to = item.end.Time.AddDate(0, 0, 1)
+	} else if first := item.OccurredAt.AddDate(0, 0, 1); first.After(to) {
+		to = first
+	}
+	// RDATE can precede DTSTART. Leave room for the calendar reader's
+	// candidate margin without crossing into year zero on PostgreSQL.
+	from := time.Date(1, time.February, 1, 0, 0, 0, 0, time.UTC)
+	page, err := s.meetingExpandWindow(ctx, rows, from, to, budget)
+	if err != nil {
+		return nil, err
+	}
+	loc, err := time.LoadLocation(item.Timezone)
+	if err != nil {
+		return nil, fmt.Errorf("load activity timezone %q: %w", item.Timezone, err)
+	}
+	refs := make([]ActivityRef, 0, len(page.Occurrences))
+	replaced := false
+	for _, occ := range page.Occurrences {
+		// Exceptions have their own activity links and potentially different attendees.
+		if occ.MessageID != item.MessageID {
+			original := occ.Original
+			if original.Instant.Equal(item.OccurredAt) || (original.AllDay && original.Date == item.LocalDate) {
+				replaced = true
+			}
+			continue
+		}
+		if !occ.Start.Before(to) {
+			continue
+		}
+		ref := stored
+		ref.LocalDate, _ = calendarOccurrenceDateBounds(occ, loc)
+		ref.OccurredAt = occ.Start.UTC()
+		if occ.AllDay {
+			ref.OccurredAt, err = time.Parse(time.DateOnly, ref.LocalDate)
+			if err != nil {
+				return nil, fmt.Errorf("parse all-day meeting date %q: %w", ref.LocalDate, err)
+			}
+		}
+		_, seconds := ref.OccurredAt.In(loc).Zone()
+		ref.UTCOffsetMinutes = seconds / 60
+		refs = append(refs, ref)
+	}
+	// An expansion can also report omitted attendee detail on valid dates.
+	if len(refs) == 0 && !replaced {
+		for _, issue := range page.Unexpandable {
+			if issue.MessageID == item.MessageID {
+				return []ActivityRef{stored}, nil
+			}
+		}
+	}
+	return refs, nil
 }
 
 type activityRefRow struct {

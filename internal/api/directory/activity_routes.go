@@ -315,6 +315,7 @@ func (s *Handler) handlePersonDays(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, err := activityStore.PersonDaysContext(r.Context(), store.PersonDaysRequest{
+		Now:      s.ClockNow(),
 		PersonID: id, From: from, To: to, Limit: limit, Offset: offset,
 	})
 	if err != nil {
@@ -345,6 +346,7 @@ func (s *Handler) handlePersonDay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, err := activityStore.PersonDayContext(r.Context(), store.PersonDayRequest{
+		Now:      s.ClockNow(),
 		PersonID: id, LocalDate: date, Limit: limit, Offset: offset,
 		EntryLimit: entryLimit, EntryOffset: entryOffset,
 	})
