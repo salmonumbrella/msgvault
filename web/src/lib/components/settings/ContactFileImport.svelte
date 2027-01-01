@@ -267,9 +267,8 @@
             {#snippet primary()}{past.file_name}{/snippet}
             {#snippet secondary()}{formatDateTime(past.created_at)}{/snippet}
             {#snippet description()}
-              <span class="counts">
-                {#each reportLines(past.counts, past.left_out) as line (line.key)}<span>{line.text}</span>{/each}
-              </span>
+              <!-- Non-breaking spaces keep each number with its word and each dot off the start of a line. -->
+              <span class="counts">{reportLines(past.counts, past.left_out).map((line) => line.text.replace(' ', '\u00a0')).join('\u00a0· ')}</span>
             {/snippet}
             {#snippet status()}{past.status === 'interrupted' ? 'Not finished' : 'Complete'}{/snippet}
           </StructuredListRow>
@@ -324,9 +323,8 @@
     gap: var(--space-3);
   }
   .counts {
-    display: flex;
-    flex-direction: column;
     white-space: normal;
+    text-wrap: pretty;
   }
   h4,
   p {
