@@ -210,6 +210,7 @@ it.each([
   await fireEvent.click(await screen.findByRole('button', { name: /^Actions for lookup of/ }));
   await fireEvent.click(await screen.findByRole('menuitem', { name: 'Not this person…' }));
   const dialog = within(screen.getByRole('dialog', { name: /^Take back the lookup of .*Jan/ }));
+  expect(dialog.getByText(/cost money, but msgvault may save nothing from them\./)).toBeDefined();
   expect(dialog.getByText(/a merge deletes lookups you haven't taken back/)).toBeDefined();
   await fireEvent.click(dialog.getByRole('button', { name: 'Take back lookup' }));
   expect(await screen.findByText(sentence)).toBeDefined();

@@ -57,7 +57,9 @@ The response includes `enrichment_enabled`, a `providers` array, and an
 `attempts` array. Each attempt entry contains the `provider` name, an `outcome`
 sentence, the stored `attempt`, and its `findings`, `citations`, and `sources`.
 Each source has a `canonical_url` and an outcome of `cited`, `visited`,
-`failed`, `blocked`, or `unsupported`.
+`failed`, `blocked`, or `unsupported`. A citation's `saved` is true while the
+person has a current link to that page, whether or not it was saved from the
+citation.
 
 `providers` lists the providers the running daemon loaded, and is empty when it
 has none. Each has a `name`, the `fingerprint` that starts a lookup, and

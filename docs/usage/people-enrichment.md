@@ -143,9 +143,9 @@ Grant a provider consent first. Then open a saved person in **People** and find
    doesn't keep this person updated yet, it asks to turn that on. That also
    allows scheduled lookups and, if set up, profile sweeps of your messages.
    Both can cost money.
-2. Wait for the result, which appears by itself. If the lookup can't run yet,
-   the page says why. Some lookups
-   [wait for a scheduled run](#start-a-lookup-over-the-api).
+2. Wait for the result. The page checks for it for five minutes; after that,
+   reload the page to check again. If the lookup can't run yet, the page says
+   why. Some lookups [wait for a scheduled run](#start-a-lookup-over-the-api).
 3. Read what the lookup found, whether each detail was saved, and the pages
    behind it. Older lookups are folded below.
 

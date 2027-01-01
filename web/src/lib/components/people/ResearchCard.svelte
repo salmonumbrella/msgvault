@@ -284,7 +284,7 @@
 <ConfirmDialog
   open={!!takingBack}
   title={takingBack ? `Take back the lookup of ${formatShortDate(takingBack.attempt.created_at)}?` : ''}
-  message="Values saved only because of this lookup are removed. Values you edited stay. Later lookups can still run and cost money."
+  message="Values saved only because of this lookup are removed. Values you edited stay. Later lookups can still run and cost money, but msgvault may save nothing from them."
   hint="Do this before you merge this person into someone else: a merge deletes lookups you haven't taken back."
   confirmLabel="Take back lookup"
   busyLabel="Taking back…"
