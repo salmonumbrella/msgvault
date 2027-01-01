@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { waitFor } from '@testing-library/svelte';
 
@@ -15,11 +16,21 @@ import {
   serializeExploreURLState
 } from './state.svelte';
 import { createAllMatchingSelection, predicateFingerprint } from './selection';
+import { workspaceLabel } from '../components/shell/navigation';
 import { SEARCH_MODE_PREFERENCE_KEY, searchModePreference } from '../search/modes';
 
 beforeEach(() => searchModePreference.reset());
 
 describe('Explore URL state', () => {
+  it('opens each home screen shortcut in the workspace it names', () => {
+    const shortcuts: { name: string; url: string }[] = JSON.parse(readFileSync('public/manifest.webmanifest', 'utf8')).shortcuts;
+    expect(shortcuts.map(({ name }) => name)).toEqual(['People', 'Messages', 'Ask']);
+    for (const { name, url } of shortcuts) {
+      const state = parseExploreURLState(new URL(url, location.href).search);
+      expect(workspaceLabel(state.workspace)).toBe(name);
+    }
+  });
+
   it('keeps the full trimmed question only in Ask links', () => {
     const question = 'Lisbon & ' + 'a'.repeat(600);
     const state = { ...defaultExploreURLState, workspace: 'ask', askQuestion: ` ${question} ` } as const;

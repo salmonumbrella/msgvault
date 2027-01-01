@@ -127,7 +127,7 @@ browser and log in with the API key.
   a shortcut opens the page in the browser.
 
 The home-screen app opens on **People**. On devices that support app shortcuts,
-press and hold the icon to choose **People** or **Messages**.
+press and hold the icon to choose **People**, **Messages**, or **Ask**.
 
 The app can keep a separate sign-in from your browser. If prompted, enter the
 API key again inside the app. See [when sessions end](#start-and-discover-the-url).
