@@ -102,7 +102,7 @@ func (s *Store) TakeBackPersonResearchAttemptContext(ctx context.Context, person
 				s.personEnrichmentTime(), string(data), attemptID); err != nil {
 				return err
 			}
-			// A binding verified before its first recorded attempt predates attribution.
+			// A binding created by a recorded lookup carries that lookup's completion time.
 			_, err = tx.ExecContext(ctx, `DELETE FROM person_enrichment_provider_identities AS binding
 				WHERE person_id = ? AND EXISTS (
 					SELECT 1 FROM person_enrichment_attempt_identities i
@@ -113,7 +113,7 @@ func (s *Store) TakeBackPersonResearchAttemptContext(ctx context.Context, person
 					JOIN person_enrichment_attempt_identities i ON i.attempt_id = a.id
 					WHERE a.person_id = binding.person_id AND i.provider_namespace = binding.provider_namespace
 						AND i.provider_person_id = binding.provider_person_id
-					HAVING MIN(a.completed_at) <= binding.verified_at AND COUNT(*) = COUNT(a.taken_back_at)
+					HAVING COUNT(CASE WHEN a.completed_at = binding.verified_at THEN 1 END) > 0 AND COUNT(*) = COUNT(a.taken_back_at)
 				)`, personID, attemptID)
 			return err
 		})
@@ -186,7 +186,7 @@ func (w *researchWithdrawal) withdraw(
 			SELECT 1 FROM person_attribute_values u WHERE u.person_id = v.person_id
 				AND u.definition_id = v.definition_id AND u.ordinal = v.ordinal
 				AND u.superseded_at IS NULL AND u.source = 'user'),
-		j.description IS NOT NULL OR j.address_id IS NOT NULL
+		j.description IS NOT NULL OR j.address_id IS NOT NULL OR COALESCE(NOT j.is_current AND j.end_year IS NULL, FALSE)
 		FROM person_fact_resolutions r
 		JOIN person_fact_decisions d ON d.resolution_id = r.id
 		JOIN person_fact_claims c ON c.id = d.claim_id

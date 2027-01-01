@@ -176,11 +176,11 @@ func (s *Store) EnqueueDuePersonEnrichmentContext(
 			 AND w.profile_fingerprint = c.fingerprint
 			LEFT JOIN person_enrichment_attempts a ON a.id=(
  SELECT MAX(attempted.id) FROM person_enrichment_attempts attempted
- WHERE attempted.person_id=pt.person_id AND attempted.profile_fingerprint=c.fingerprint AND attempted.person_revision=p.revision)
+ WHERE attempted.person_id=pt.person_id AND attempted.profile_fingerprint=c.fingerprint AND attempted.person_revision=p.revision AND attempted.taken_back_at IS NULL)
  WHERE c.fingerprint IN (`+profilePlaceholders+`)
  AND w.person_id IS NULL
  AND (a.id IS NULL OR a.failure_class IN ('credential_rejected','payment_required')
- OR (a.state IN ('terminal','uncertain_start','identity_rejected')
+ OR (a.state IN ('terminal','uncertain_start','identity_rejected','suppressed')
  AND a.failure_class NOT IN ('policy','suppressed','missing_identity')
  AND (`+strings.Join(due, " OR ")+`)))
  ORDER BY pt.person_id, c.fingerprint

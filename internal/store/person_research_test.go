@@ -220,9 +220,8 @@ func TestTakeBackPersonResearch(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, evidence, 1)
 	require.NoError(t, st.refreshPersonFactsForEvidenceContext(ctx, id, []int64{evidence[0].ID}, "other-run"))
-	f.beginRefresh(t)
-	f.result.JobID = "second"
-	f.result.RequestID = "second"
+	now := f.beginRefresh(t)
+	f.result.JobID, f.result.RequestID = "second", "second"
 	f.reseal(t)
 	out, err = st.CommitEnrichmentClaims(ctx, f.commit)
 	require.NoError(t, err)
@@ -235,6 +234,7 @@ func TestTakeBackPersonResearch(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, f.result.Cost.AmountMicros, counters.CostChargedUSDMicros)
 	assert.Equal(t, new("owner_rejected"), page[0].Attempt.FailureClass)
+	checkRefusedRefreshDue(t, f, now)
 	assert.Equal(t, f.result.Cost.AmountMicros, requireAttemptActualCost(t, &page[0].Attempt))
 	jobs, err := st.ListEmploymentsContext(ctx, EmploymentFilter{PersonID: id})
 	require.NoError(t, err)
@@ -305,6 +305,16 @@ func TestTakeBackSharedResearch(t *testing.T) {
 }
 
 func TestTakeBackKeepsOwnerEdits(t *testing.T) {
+	t.Run("retitled", func(t *testing.T) {
+		testKeepsOwnerEdits(t, func(job *Employment) { job.Title = new("Owner edit") })
+	})
+	t.Run("no longer current", func(t *testing.T) {
+		testKeepsOwnerEdits(t, func(job *Employment) { job.IsCurrent = false })
+	})
+}
+
+func testKeepsOwnerEdits(t *testing.T, edit func(*Employment)) {
+	t.Helper()
 	ctx := t.Context()
 	st, id, _ := newPersonFactProjectionStore(t)
 	f := enrichmentResultWithTarget(t, st, id, "employment", `{"organization":{"name":"Example Company","domain":"company.example"},"title":"Engineer"}`)
@@ -325,7 +335,7 @@ func TestTakeBackKeepsOwnerEdits(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, jobs, 2)
 	job := jobs[0]
-	job.Title = new("Owner edit")
+	edit(&job)
 	_, err = st.UpdateEmploymentContext(ctx, job.ID, job.Revision, EmploymentInput{
 		PersonID: id, OrganizationID: job.OrganizationID, Title: job.Title,
 		Source: job.Source, SourceRef: job.SourceRef, IsCurrent: &job.IsCurrent,
@@ -355,8 +365,9 @@ func TestTakeBackKeepsOwnerEdits(t *testing.T) {
 	jobs, err = st.ListEmploymentsContext(ctx, EmploymentFilter{PersonID: id})
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
-	assert.Equal(t, job.Title, jobs[0].Title)
 	assert.Equal(t, job.ID, jobs[0].ID)
+	assert.Equal(t, job.Title, jobs[0].Title)
+	assert.Equal(t, job.IsCurrent, jobs[0].IsCurrent)
 	require.NoError(t, st.DeleteEmploymentContext(ctx, jobs[0].ID, jobs[0].Revision))
 	replay, err := st.TakeBackPersonResearchAttemptContext(ctx, id, first)
 	require.NoError(t, err)
@@ -452,8 +463,7 @@ func TestTakeBackSharedPageAndMerge(t *testing.T) {
 	require.NoError(t, err)
 	_, err = st.TakeBackPersonResearchAttemptContext(ctx, other.ID, first)
 	require.ErrorIs(t, err, ErrProfileValueNotFound)
-	firstID := f.result.ProviderPersonIDs[0].ID
-	absorbed := f.person
+	firstID, absorbed := f.result.ProviderPersonIDs[0].ID, f.person
 	f.person = other
 	f.result.ProviderPersonIDs[0].ID = "second-person"
 	f.nextResearch(t, "1", "3")
@@ -475,6 +485,7 @@ func TestTakeBackSharedPageAndMerge(t *testing.T) {
 		Actor: "owner", IdempotencyKey: "research-merge",
 	})
 	require.NoError(t, err)
+	checkMergedResearchDue(t, f, merged.Person.Revision, absorbed.Revision)
 	replay, err := st.TakeBackPersonResearchAttemptContext(ctx, other.ID, first)
 	require.NoError(t, err)
 	assert.Equal(t, answer, replay)
@@ -517,6 +528,12 @@ func TestTakeBackIneligibleAttribute(t *testing.T) {
 }
 
 func TestTakeBackBindingWithoutRecordedID(t *testing.T) {
+	t.Run("forward", func(t *testing.T) { testBindingWithoutRecordedID(t, false) })
+	t.Run("clock rollback", func(t *testing.T) { testBindingWithoutRecordedID(t, true) })
+}
+
+func bindingWithoutRecordedID(t *testing.T) *enrichmentResultFixture {
+	t.Helper()
 	ctx := t.Context()
 	f := newEnrichmentResultFixture(t)
 	st := f.store
@@ -527,10 +544,21 @@ func TestTakeBackBindingWithoutRecordedID(t *testing.T) {
 	require.NoError(t, err)
 	_, err = st.DB().ExecContext(ctx, st.Rebind(`UPDATE person_enrichment_attempts SET generated_schema=FALSE, generated_schema_hash=NULL WHERE id=?`), f.attempt.ID)
 	require.NoError(t, err)
+	return f
+}
+
+func testBindingWithoutRecordedID(t *testing.T, rollback bool) {
+	t.Helper()
+	ctx := t.Context()
+	f := bindingWithoutRecordedID(t)
+	st := f.store
 	old := f.result.ProviderPersonIDs[0]
+	if rollback {
+		f.now = f.now.Add(-2 * f.profile.RefreshInterval)
+	}
 	f.result.ProviderPersonIDs = append(f.result.ProviderPersonIDs, personenrichment.ProviderPersonID{ID: "new-id", Confidence: 975})
 	f.nextResearch(t, "1", "3")
-	_, err = st.CommitEnrichmentClaims(ctx, f.commit)
+	_, err := st.CommitEnrichmentClaims(ctx, f.commit)
 	require.NoError(t, err)
 	require.Equal(t, int64(2), enrichmentTableCount(t, st, "person_enrichment_provider_identities"))
 	_, err = st.TakeBackPersonResearchAttemptContext(ctx, f.person.ID, f.attempt.ID)
@@ -613,5 +641,51 @@ func TestTakeBackPreservesAgedMail(t *testing.T) {
 			assert.Empty(t, answer.Kept)
 			assert.Equal(t, saved.ID, cities()[0].ID)
 		})
+	}
+}
+
+func checkMergedResearchDue(t *testing.T, f *enrichmentResultFixture, revision, absorbedRevision int64) {
+	t.Helper()
+	ctx := t.Context()
+	require.Equal(t, absorbedRevision, revision)
+	now := f.now.Add(f.profile.RefreshInterval)
+	lease, err := f.repo.ClaimWork(ctx, personenrichment.ClaimOptions{
+		RunID: f.attempt.RunID, Owner: "merge-worker", ProviderName: f.profile.Name,
+		ProfileFingerprint: f.profile.Fingerprint, Now: now, LeaseDuration: time.Minute,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, lease)
+	require.NoError(t, f.repo.ReleaseWork(ctx, lease.Token, personenrichment.WorkRelease{Outcome: "complete"}))
+	count, err := f.repo.EnqueueDuePersonEnrichmentContext(ctx, now, 10, []string{f.profile.Fingerprint})
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
+}
+
+func checkRefusedRefreshDue(t *testing.T, f *enrichmentResultFixture, now time.Time) {
+	t.Helper()
+	ctx := t.Context()
+	count, err := f.repo.EnqueueDuePersonEnrichmentContext(ctx, now, 10, []string{f.profile.Fingerprint})
+	require.NoError(t, err)
+	assert.Zero(t, count)
+	count, err = f.repo.EnqueueDuePersonEnrichmentContext(ctx, now.Add(f.profile.RefreshInterval), 10, []string{f.profile.Fingerprint})
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
+}
+
+func TestTakeBackDeletion(t *testing.T) {
+	ctx := t.Context()
+	f := newEnrichmentResultFixture(t)
+	_, err := f.store.CommitEnrichmentClaims(ctx, f.commit)
+	require.NoError(t, err)
+	_, err = f.store.TakeBackPersonResearchAttemptContext(ctx, f.person.ID, f.attempt.ID)
+	require.NoError(t, err)
+	require.NoError(t, f.store.DeletePersonContext(ctx, f.person.ID, f.person.Revision))
+	returned, err := f.commit.VerifiedReturnedIdentifierDigests()
+	require.NoError(t, err)
+	require.NotEmpty(t, returned)
+	for _, digest := range returned {
+		found, err := f.repo.HasPersonEnrichmentSuppressionContext(ctx, deletionSuppressionLookup(deletionSuppressionInput(digest)))
+		require.NoError(t, err)
+		assert.False(t, found, "%s", digest.IdentifierClass)
 	}
 }
