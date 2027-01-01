@@ -11,9 +11,10 @@ can contact, what that service receives, and how to stop it.
 ## What the archive holds
 
 Your messages, people, events, and notes live in one database: SQLite by
-default, or PostgreSQL if you choose it. Attachments are stored as files next to
-it. Search indexes and analytics caches are copies that msgvault can rebuild.
-[Data storage](../architecture/storage.md) describes each part.
+default, or PostgreSQL if you choose it. Attachments are stored as files in
+msgvault's data folder. Search indexes and analytics caches are copies that
+msgvault can rebuild. [Data storage](../architecture/storage.md) describes each
+part.
 
 **msgvault does not encrypt the archive, its caches, or its
 [backups](backup.md).** Sign-ins that msgvault saves are files in `tokens/` that
@@ -30,37 +31,39 @@ With no accounts and no settings changed, msgvault makes contact in these cases:
 
 - Opening the terminal interface (`msgvault tui`) checks GitHub for a new version.
 - If another Kenn app on your computer recorded an embedding server for
-  msgvault, the daemon uses it, and that server can be on another machine. An
-  embedding server turns text into numbers so that you can search by meaning.
+  msgvault, the daemon (msgvault's background service) uses it, and that server
+  can be on another machine. An embedding server turns text into numbers so that
+  you can search by meaning.
 - If you opted in to usage reporting in another Kenn app, msgvault reports its
   usage too.
 - On Linux, building the analytics cache can download a DuckDB extension.
 
 Everything else waits until you add an account, turn on a feature, or run a
-command. Every service you contact also sees your IP address and the time.
+command. Every service also sees the time and the IP address of the computer
+that contacts it, which can be your server if msgvault runs on one.
 
 The first rows below read data in. The rows from "Changing mail, labels, and
-drafts" to "Publishing contacts" change something at another service. The rest
-send data out to be processed, looked up, or copied.
+drafts" to "Publishing contacts" change something at another service. Most of
+the rest send data out to be processed, looked up, or copied.
 
 After you change `config.toml`, run `msgvault daemon restart`. Commands and the
-**Turn off** button work at once. Turning something off does not delete what the
-service already received.
+**Turn off** button work at once. Unless the table says otherwise, turning
+something off does not delete what the service already received.
 
 | Service | When | What it sends | How to turn it off |
 |---|---|---|---|
 | **Mail, calendars, and contacts you sync:** Gmail, Google Calendar, Google Contacts, Microsoft 365 and Outlook.com, IMAP, Fastmail, CalDAV, and CardDAV servers including iCloud | When you connect, when you sync, and on any schedule you set | Your sign-in, plus the message IDs, folders, and dates to fetch | Clear the source's `schedule` in `config.toml`. Syncs you start yourself still run |
-| **Chats, calls, and comments you sync:** Slack, Discord, Teams, Telegram, Matrix, Beeper, Inline, Chatwoot, Twilio, Bland, and Facebook and Instagram | Same as above | Your sign-in, plus the chats, calls, and dates to fetch. Attachments and recordings come from the service's file hosts. Signing in to Telegram or Matrix adds a session to your account there. Beeper is read through Beeper Desktop | Same as above |
+| **Chats, calls, and comments you sync:** Slack, Discord, Teams, Telegram, Matrix, Beeper, Inline, Chatwoot, Twilio, Bland, and Facebook and Instagram | Same as above | Your sign-in, plus the chats, calls, and dates to fetch. Attachments and recordings come from the service's file hosts. Signing in to Telegram or Matrix adds a session to your account there. `msgvault remove-account` ends that session, and keeps the account in msgvault if it can't. Beeper is read through Beeper Desktop | Same as above |
 | **Meetings, notes, and other sources you sync:** Granola, Plaud, Circleback, Pocket, Omi, Notion, Twenty, GitHub, Parcel, RSS and Atom feeds, and SMS backups in Google Drive | Same as above. `person create --github` also looks up one GitHub login | Your sign-in, plus the items and dates to fetch. Feed hosts receive the msgvault version instead of a sign-in | Same as above, or [remove the feed](../cli-reference.md#source-feeds-remove) |
 | **Instant mail and webhooks:** Google Pub/Sub, IMAP, and Meta webhooks | After you set up [email push](../configuration.md#email_push) or a [webhook receiver](meta-webhooks.md) | Gmail is asked to report new mail to your Google Cloud project, and msgvault collects those reports. For IMAP, msgvault keeps a connection open to your mail server. Meta webhooks arrive at an address you make public | For mail, empty `imap_source_ids` and remove the `[[email_push.gmail]]` entries. For Meta, remove `listen_addr` and the `[[meta_webhooks.apps]]` entries together |
-| **Changing mail, labels, and drafts** at Gmail, Microsoft, IMAP, or Beeper | When you run a staged [deletion](deletion.md), archive a message, edit labels, or save a provider draft | The message IDs and the change. A draft sends its full text, recipients, and attachments | Keep `[deletion] remote_enabled = false`, the default, and leave `MSGVAULT_ENABLE_REMOTE_DELETE` unset. Remove the account's `[[gmail.drafts]]`, `[[imap.drafts]]`, or `[[beeper.drafts]]` entry. Archiving and labels have no switch |
+| **Changing mail, labels, and drafts** at Gmail, Microsoft, IMAP, or Beeper | When you run a staged [deletion](deletion.md), archive a message, edit labels, or save a provider draft | The message IDs and the change. A draft sends its full text, recipients, and attachments | Keep `[deletion] remote_enabled = false`, the default, and leave `MSGVAULT_ENABLE_REMOTE_DELETE` unset. Remove the account's `[[gmail.drafts]]`, `[[imap.drafts]]`, or `[[beeper.drafts]]` entry. To block archiving and labels, use [read-only Gmail access](../guides/oauth-setup.md#read-only-access), or leave out `--mail-write` for Microsoft Graph. IMAP and Beeper have no switch for these |
 | **Sending a Beeper message** | When you run [`message send`](../cli-reference.md#message-send). Agent tokens and MCP tools cannot send | Your text or file, to that chat | Set the account's [delivery policy](../cli-reference.md#person-delivery-policies) to `off` |
 | **Replying to, hiding, or deleting Facebook and Instagram comments** | When you run [`comment reply`](../cli-reference.md#comment-reply) or [`comment moderate`](../cli-reference.md#comment-moderate) | The public reply, or the comment ID and the action | Leave `actions` out of the account's entry in `config.toml` |
 | **Changing Google Calendar events** | When you, or an assistant you allow, change an event | Event details and guest addresses. Google emails the guests only if you ask it to | Remove `write_calendars` and `invite_calendars` from the [calendar source](../configuration.md#google-calendar-sources) |
 | **Publishing contacts** to a CardDAV server, Google, iCloud, or Microsoft | When you publish a person, and at later syncs. With `--publish-policy all`, for everyone eligible | The full [contact card](people-carddav.md#sync-and-publish-selected-people), including Private Notes, addresses, phone numbers, and birthdays | Run `msgvault person unpublish <id>`, which also deletes the card there. To stop scheduled syncing, set the connection's `enabled = false` |
 | **Search by meaning:** the embedding server you choose, such as OpenAI or Voyage, or one shared by another Kenn app | After you turn it on or another app shares a server: for the messages already archived, then each new one, and each search | Subject and message text, and your search text. [Contextual chat indexing](vector-search.md#contextual-chat-and-meeting-embeddings) adds chat titles, names, and times. Built-in search and a server on your computer keep this local | **Turn off** in **Settings › Overview**, which also turns off reranking and ignores a shared server. In `config.toml`, set `enabled = false` under both `[vector]` and `[vector.rerank]` |
 | **People search by meaning,** on the same server | After its own consent | Names, jobs, organizations, relationships, rough locations, and profile details not marked sensitive, plus your search text. No email addresses or phone numbers | `msgvault person provider revoke --semantic-embeddings --all` |
-| **Photo and video search:** Voyage, Google Vertex AI, or a compatible server | After you pick one and run `multimodal build --yes`. The built-in photo search stays local | The images and videos, and your search text or image. Voyage also receives some text of the message they came with | `[vector.multimodal] enabled = false` |
+| **Photo and video search:** Voyage, Google Vertex AI, or a compatible server | After you pick one and run `multimodal build --yes`. For Voyage, `multimodal probe --yes` first sends test images and videos, including the ones you supply. The built-in photo search stays local | The images and videos, and your search text or image. Voyage also receives some text of the message they came with | `[vector.multimodal] enabled = false` |
 | **Search reranking:** OpenRouter unless you choose another | After you turn it on, when a search asks for it | Your search text and the text of the top matches: 50 by default, 100 at most | **Search reranking** in **Settings**, or `[vector.rerank] enabled = false` |
 | **Search quality tests:** TypeSafe | Only when you run `eval --rerank-jev` | The test searches and the matching message text | Leave out `--rerank-jev` |
 | **Profile facts, [briefs](people-briefs.md), and [promises](open-loops.md#promises):** the AI provider you choose, such as OpenAI, Anthropic, Google, OpenRouter, or Venice | After you enable it and consent. Promises need a separate consent | Excerpts of messages and meetings with their dates, and the person's current profile values. Briefs send the person's own messages. Promises also send yours | `msgvault person provider revoke --all`. For promises only, `msgvault person provider revoke <name> --commitments`. To stop one person's briefs, `msgvault person brief unenroll <id>` |
@@ -72,19 +75,17 @@ service already received.
 | **[Kata](kata-issues.md) and [other task apps](../configuration.md#integrationstasks)** | After you connect one | What you file: title, text, and quoted excerpts. Kata also gets names and person IDs. Task apps get the message's subject, sender, date, and account | `enabled = false` under `[integrations.kata]` and `[integrations.tasks]` |
 | **[Docbank](../configuration.md#mirror-stored-attachments-to-docbank)** | After you connect it. Files, audio, and meeting or video links each need their own consent | Attachments with their names, audio with transcripts, recording links, and your search text for documents | `[integrations.docbank] enabled = false` |
 | **Alerts to other programs** | After you enable [MCP events](../configuration.md#mcp_events), or set a [sync alert command](../configuration.md#sync-failure-alerts) | MCP events send only a subscription ID, an event ID, and a time. An alert command gets the account name and last error, and can send them on | `[mcp_events] enabled = false`, and remove `alert_command` |
-| **Update check:** GitHub | Each time the terminal interface opens, at most once an hour, and when you run `msgvault update` | The msgvault version | No setting. Don't open the terminal interface, or block it in your firewall |
+| **Update check:** GitHub | When the terminal interface opens, and when you run `msgvault update` | The msgvault version. If it has to use GitHub's API, also your `GH_TOKEN` or `GITHUB_TOKEN`, if set | No setting. Don't open the terminal interface, or block it in your firewall |
 | **Model downloads:** GitHub, Hugging Face, and for some graphics cards PyPI | When you turn on built-in search, run setup, or first search photos. An older local setup can download its replacement when the daemon starts | The names of the files. Nothing from your archive | Use another provider, or keep the feature off |
 | **Analytics cache on Linux:** extensions.duckdb.org | When the cache is built and the extension is not installed yet | The DuckDB version and your system type. Nothing from your archive | No setting. You can block it in your firewall; msgvault builds the cache without it |
-| **[Usage reporting](../configuration.md#usage-reporting):** PostHog | Only after you opt in for Kenn apps or set `TELEMETRY_ENABLED=1` | A random install ID, version, operating system, install age, and events such as "app opened" or "sync failed" with the source type. No message text, search text, or addresses | Set `MSGVAULT_TELEMETRY_ENABLED=0` for the background service, then restart it |
-| **Your own servers** | After you set `[data] database_url` or [`[remote]`](../configuration.md#remote), or run `export-token` | A remote PostgreSQL server holds the whole archive. A remote msgvault receives your requests. `export-token` sends it a sign-in token | Remove the setting |
-
-An archive on a server still contacts these services from that server, not from
-the computer you read on.
+| **[Usage reporting](../configuration.md#usage-reporting):** PostHog | Only after you opt in for Kenn apps or set `TELEMETRY_ENABLED=1` | A random install ID, version, operating system, install age, and events such as "app opened" or "sync failed" with the source type. No message text, search text, or addresses | Set `MSGVAULT_TELEMETRY_ENABLED=0` for the daemon, then restart it |
+| **Your own servers** | After you set `[data] database_url` or [`[remote]`](../configuration.md#remote), or run `export-token` | A remote PostgreSQL server holds the database; attachment files stay on the computer that runs the daemon. A remote msgvault receives your requests, including Hex and Muesli meetings and any audio archived with them. `export-token` sends it a sign-in token | Remove the setting |
 
 Imports from files, Apple Messages, WhatsApp on your Mac, Hex, and Muesli read
-only from your computer. If you turned on automatic saving of remote images,
-mail imports also fetch those. The [Kenn app notice](../configuration.md#kenn-app-notice)
-is built in and contacts kenn.io only if you click it.
+from your computer, not from an online service. If you turned on automatic
+saving of remote images, mail imports also fetch those. The
+[Kenn app notice](../configuration.md#kenn-app-notice) is built in and contacts
+kenn.io only if you click it.
 
 ## Agents and MCP
 
@@ -111,12 +112,12 @@ remove them.
 | Data | How long it stays |
 |---|---|
 | Messages, attachments, people, and saved briefs | Until you purge or delete them, even if they are deleted at the source. Most earlier versions of edited messages stay too |
-| Sign-ins in `tokens/` | Until you remove the last account that uses them. Keys for AI and lookup providers, and contact server sign-ins, belong to no account and stay until you delete them |
+| Sign-ins in `tokens/` | Until you remove the last account that uses them. Keys for AI and lookup providers, contact server sign-ins, and the Drive SMS-backup sign-in stay until you delete them |
 | Staged deletions | Until you run or cancel them. They never run by themselves |
 | Finished and cancelled deletion records in `deletions/` | No limit, and no command removes them. They hold message IDs, the account, and the filter you used, not message text |
 | Local chat drafts | Until you delete them |
 | Run history for syncs, contacts, and AI features | No limit. Sync history goes when you remove the account |
-| `serve.log`, the background service's own log | No limit, even with `[log]` off. It records requests and errors, which can name accounts. When a search or command fails, it can also record what you typed. To clear it, stop the daemon and delete the file |
+| `serve.log`, the daemon's own log | No limit, even with `[log]` off. It records requests and errors, which can name accounts. When a search or command fails, it can also record what you typed. To clear it, stop the daemon and delete the file |
 | Log files in `logs/` | Written only if you enable [`[log]`](../configuration.md#log). Each day keeps its current file and up to five older ones of about 50 MiB. Older days are never deleted |
 | [Backup snapshots](backup.md) | Until you delete the backup repository yourself. No command removes a single snapshot |
 | Safety copies next to the database, such as `msgvault.db.gc-backup-…` | Until you delete them. `gc`, `deletion purge`, `deduplicate`, and `delete-deduped` make one unless you pass `--no-backup` |
@@ -138,11 +139,14 @@ else uses, and quotes from them in profile facts. These stay:
 
 - The safety copy and every earlier backup. See
   [deleted and purged messages](backup.md#deleted-and-purged-messages).
-- Entries in the analytics cache and meaning indexes, until you rebuild them.
+- Entries in the analytics cache and search-by-meaning indexes, until you
+  rebuild them.
 - Text in unused space in the database file after `remove-account`, until the
-  file is vacuumed. The purge commands do that themselves.
+  file is compacted with SQLite's `VACUUM`. The purge commands do that
+  themselves.
 - The contents of attachments stored in pack files, until msgvault rewrites the
-  pack. That may never happen.
+  pack. To remove them now, stop the daemon and run
+  `msgvault unpack-attachments`.
 - People, and facts and briefs already written from those messages.
 - Anything already sent out: copies in Docbank, Kata issues, published contacts,
   and whatever an AI provider kept.
