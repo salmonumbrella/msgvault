@@ -266,17 +266,21 @@ func TestEngineSearchEmbedsOnceAndHydratesPersonHitsInRankOrder(t *testing.T) {
 	assert.InDelta(0.82, results[1].Score, 0.00001)
 }
 
-func TestEngineSearchAmong(t *testing.T) {
+func newSearchAmongEngine(firstRevision string) (*Engine, *testEmbedder) {
 	backend := &testBackend{
 		active:     &vector.Generation{ID: 7, Fingerprint: "test:3:rperson-semantic-v1"},
-		personHits: []vector.PersonHit{{PersonID: 1, Revision: "r1"}, {PersonID: 2, Revision: "r2"}},
+		personHits: []vector.PersonHit{{PersonID: 1, Revision: firstRevision}, {PersonID: 2, Revision: "r2"}},
 	}
 	data := &testStore{
 		documents: map[int64]*store.PersonSemanticDocument{1: {Revision: "r1"}, 2: {Revision: "r2"}},
 		people:    map[int64]store.Person{1: {ID: 1}, 2: {ID: 2}},
 	}
 	embedder := &testEmbedder{vec: []float32{1, 0, 0}}
-	engine := newTestEngine(backend, data, embedder)
+	return newTestEngine(backend, data, embedder), embedder
+}
+
+func TestEngineSearchAmong(t *testing.T) {
+	engine, embedder := newSearchAmongEngine("r1")
 	results, err := engine.SearchAmong(t.Context(), "gardening", 1, nil)
 	require.NoError(t, err)
 	assert.Empty(t, results)
@@ -296,15 +300,7 @@ func TestEngineSearchAmong(t *testing.T) {
 }
 
 func TestEngineSearchAmongIncompleteCoverage(t *testing.T) {
-	backend := &testBackend{
-		active:     &vector.Generation{ID: 7, Fingerprint: "test:3:rperson-semantic-v1"},
-		personHits: []vector.PersonHit{{PersonID: 1, Revision: "old"}, {PersonID: 2, Revision: "r2"}},
-	}
-	data := &testStore{
-		documents: map[int64]*store.PersonSemanticDocument{1: {Revision: "r1"}, 2: {Revision: "r2"}},
-		people:    map[int64]store.Person{1: {ID: 1}, 2: {ID: 2}},
-	}
-	engine := newTestEngine(backend, data, &testEmbedder{vec: []float32{1, 0, 0}})
+	engine, _ := newSearchAmongEngine("old")
 	engine.config.PersonCoverage = func(context.Context, vector.GenerationID) (Coverage, error) {
 		return Coverage{Mismatched: 1}, nil
 	}
