@@ -111,23 +111,29 @@ describe('NoteEntryList', () => {
     expect(field().value).toBe('Unsent edit');
   });
 
-  it('shows the note of a save that ends after it is mounted', async () => {
+  it('shows notes during an upload, and reloads when it ends', async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => release = resolve);
+    const file = { id: 5, entry_id: 2, filename: 'plan.pdf', mime_type: 'application/pdf', size_bytes: 3, created_at: '2026-10-13T10:00:00Z' };
     let saved = false;
-    const { client } = fakeClient((call) => {
-      if (call.method === 'POST') return held.then(() => { saved = true; return Response.json(entry(2), { status: 201 }); });
-      return Response.json({ entries: saved ? [entry(2)] : [], total_count: saved ? 1 : 0, people: [] });
+    let uploaded = false;
+    const { client, calls } = fakeClient((call) => {
+      if (call.path.endsWith('/files')) return held.then(() => { uploaded = true; return Response.json(file, { status: 201 }); });
+      if (call.method === 'POST') { saved = true; return Response.json(entry(2), { status: 201 }); }
+      const entries = saved ? [entry(2, { files: uploaded ? [file] : [] }), entry(1)] : [entry(1)];
+      return Response.json({ entries, total_count: entries.length, people: [] });
     });
     const first = render(NoteEntryList, { client, personID: 7 });
-    await screen.findByText('No dated notes yet');
-    await fireEvent.input(screen.getByRole('textbox', { name: 'Note' }), { target: { value: 'Entry 2' } });
+    await screen.findByText('Entry 1');
+    await fireEvent.drop(screen.getByRole('group', { name: 'New note' }), { dataTransfer: { types: ['Files'], files: [new File(['pdf'], 'plan.pdf')] } });
     await fireEvent.click(screen.getByRole('button', { name: 'Save note' }));
+    await waitFor(() => expect(calls.some((call) => call.path.endsWith('/files'))).toBe(true));
     first.unmount();
 
     render(NoteEntryList, { client, personID: 7 });
+    expect(await screen.findByText('Entry 1')).toBeDefined();
     release();
 
-    await waitFor(() => expect(headings()).toEqual(['This week']));
+    expect(await screen.findByRole('link', { name: 'plan.pdf' })).toBeDefined();
   });
 });

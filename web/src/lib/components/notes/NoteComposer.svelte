@@ -52,10 +52,11 @@
   let due = $state('');
   let followUpEl = $state<HTMLInputElement>();
   let composerEl = $state<HTMLDivElement>();
-  // Re-read as the owner types, so a page left open past midnight shows and saves the same day.
+  // Re-read as the owner types or adds files, so a page left open past midnight shows and saves the same day.
   const today = $derived.by(() => {
     void body;
     void followUp;
+    void files;
     return todayStr();
   });
 
@@ -112,7 +113,7 @@
     const pasted = [...(event.clipboardData?.files ?? [])];
     const text = event.clipboardData?.getData('text/plain');
     // A spreadsheet copies a picture of its cells beside their text. That stays a text paste.
-    if (!pasted.length || (text && !pasted.some((file) => text.includes(file.name)))) return;
+    if (saving || !pasted.length || (text && !pasted.some((file) => text.includes(file.name)))) return;
     event.preventDefault();
     addFiles(pasted);
   }
@@ -120,7 +121,7 @@
   function dragover(event: DragEvent): void {
     if (!event.dataTransfer?.types.includes('Files')) return;
     event.preventDefault();
-    dragging = true;
+    dragging = !saving;
   }
 
   function dragleave(event: DragEvent): void {
@@ -131,7 +132,7 @@
     if (!event.dataTransfer?.types.includes('Files')) return;
     event.preventDefault();
     dragging = false;
-    addFiles(event.dataTransfer.files);
+    if (!saving) addFiles(event.dataTransfer.files);
   }
 
   function forget(id: number, item: WaitingFile): void {

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { ConfirmDialog, ImagePreview, isComposingKey, SegmentedControl } from '@kenn-io/kit-ui';
+  import { ConfirmDialog, IconButton, ImagePreview, isComposingKey, SegmentedControl } from '@kenn-io/kit-ui';
+  import XIcon from '@lucide/svelte/icons/x';
   import type { APIClient } from '../../api/client';
   import { deleteDayEntry, deleteDayEntryFile, updateDayEntry } from '../../api/generated/api/api';
   import type { DailyNoteEntry, DailyNoteEntryFile, NoteTarget, UpdateDailyNoteEntryRequest } from '../../api/generated/models';
@@ -100,20 +101,27 @@
 
 <DetailRow {label} actionLabel={name} menu={[
   { label: 'Edit', onselect: edit },
-  ...entry.files.map((file) => ({ label: `Remove ${file.filename}`, danger: true, onselect: () => { failure = ''; removing = file; } })),
   { label: 'Delete', danger: true, onselect: () => { failure = ''; deleting = true; } },
 ]}>
   <div class="meta">{kindLabel}{#if via}{' · '}<button type="button" data-link class="kit-control-states inline" onclick={() => onOpenPerson?.(via.id)}>via {via.name}</button>{/if}</div>
   <div class="body">{#each segments as segment}{#if segment.kind === 'text'}{segment.text}{:else if segment.kind === 'link'}<a href={segment.url} target="_blank" rel="noopener noreferrer">{segment.url}</a>{:else if entry.person_ids.includes(segment.personID)}<button type="button" data-link class="kit-control-states inline" onclick={() => onOpenPerson?.(segment.personID)}>@{segment.label}</button>{:else}@{segment.label}{/if}{/each}</div>
   {#if entry.files.length}
     <div class="files">
-      {#each images as file (file.id)}<ImagePreview src={fileURL(file)} alt={file.filename} maxHeight="240px" />{/each}
+      {#each images as file (file.id)}
+        <div class="file image"><div><ImagePreview src={fileURL(file)} alt={file.filename} maxHeight="240px" /></div>{@render remove(file)}</div>
+      {/each}
       {#each documents as file (file.id)}
-        <div><a href={fileURL(file)} download={file.filename}>{file.filename}</a> <span class="size">{formatBytes(file.size_bytes)}</span></div>
+        <div class="file"><div><a href={fileURL(file)} download={file.filename}>{file.filename}</a> <span class="size">{formatBytes(file.size_bytes)}</span></div>{@render remove(file)}</div>
       {/each}
     </div>
   {/if}
 </DetailRow>
+
+{#snippet remove(file: DailyNoteEntryFile)}
+  <IconButton ariaLabel={`Remove ${file.filename}`} onclick={() => { failure = ''; removing = file; }}>
+    <XIcon size="14" aria-hidden="true" />
+  </IconButton>
+{/snippet}
 
 {#if editing}
   <Dialog title="Edit note" onclose={() => editing = false} primaryLabel="Save" primaryDisabled={!body.trim()} {busy} onprimary={() => void save()}>
@@ -132,11 +140,15 @@
 <style>
   .meta { color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
   .body { white-space: pre-wrap; }
-  .files { display: flex; flex-direction: column; gap: var(--space-group); margin-top: var(--space-group); }
+  /* The files reach the row's edge, so every × is in the menu's column. */
+  .files { display: flex; flex-direction: column; gap: var(--space-group); margin: var(--space-group) calc(-1 * (var(--control-h) + var(--space-group))) 0 0; }
+  .file { display: flex; align-items: center; gap: var(--space-group); }
+  .file > div { min-width: 0; flex: 1; }
+  .file.image { align-items: flex-start; }
   .size { color: var(--text-muted); font-size: var(--type-meta-size); }
-  /* On a phone the files take the row's width, under the date and the menu. */
+  /* On a phone they start under the date too. */
   @media (max-width: 640px) {
-    .files { margin-inline: calc(-1 * (var(--detail-label-width) + var(--space-group))) calc(-1 * (var(--control-h) + var(--space-group))); }
+    .files { margin-left: calc(-1 * (var(--detail-label-width) + var(--space-group))); }
   }
   /* Words in a line of text keep the line's height on touch screens too. */
   .inline.inline.inline { min-height: 0; }

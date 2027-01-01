@@ -578,9 +578,9 @@ note stays saved: select **Retry** to send that file again. Keep the tab open
 until every file is attached, because closing or reloading it drops the rest.
 You can't add a file to a note that is already saved.
 
-The note shows its images and links to its other files. Use its menu to remove
-one file; deleting the note removes them all. A note keeps its files even if
-you delete a chat that holds the same ones, and
+The note shows its images and links to its other files. Select the × beside a
+file to remove it; deleting the note removes them all. A note keeps its files
+even if you delete a chat that holds the same ones, and
 [backups](backup.md) include them.
 
 ## Record employment and relationships

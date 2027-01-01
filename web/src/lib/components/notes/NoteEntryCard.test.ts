@@ -122,7 +122,7 @@ describe('NoteEntryCard', () => {
     expect([link.getAttribute('href'), link.getAttribute('download')]).toEqual(['/api/v1/days/entries/files/6/content', 'plan.pdf']);
     expect(screen.getByText('2 KB')).toBeDefined();
 
-    await choose('Remove plan.pdf');
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove plan.pdf' }));
     expect(await screen.findByRole('dialog', { name: 'Remove this file?' })).toBeDefined();
     expect(screen.getByText(/^plan\.pdf is removed/)).toBeDefined();
     expect(calls).toEqual([]);

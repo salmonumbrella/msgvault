@@ -59,7 +59,7 @@
   // Loads at first, when `refreshKey` changes (a merge can bring notes in) and when a save ends.
   $effect(() => {
     void refreshKey;
-    if (savingNotes.has(personID)) return;
+    if (savingNotes.has(personID) && generation) return;
     untrack(() => void load());
   });
 </script>

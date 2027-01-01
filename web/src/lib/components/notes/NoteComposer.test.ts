@@ -128,6 +128,10 @@ describe('NoteComposer', () => {
     expect(note().disabled).toBe(true);
     expect(followUp().disabled).toBe(true);
     await fireEvent.keyDown(note(), { key: 'Enter', metaKey: true });
+    // Files are ignored, and the browser still must not open a dropped one.
+    expect(await attach(pdf)).toBe(false);
+    await paste([image]);
+    expect(screen.queryByRole('list', { name: 'Files to attach' })).toBeNull();
     release(Response.json(entry(41), { status: 201 }));
 
     await waitFor(() => expect(note().value).toBe(''));
@@ -283,6 +287,21 @@ describe('NoteComposer', () => {
 
       await waitFor(() => expect(writes(calls)).toHaveLength(1));
       expect(writes(calls)[0]?.body).toMatchObject({ today: '2027-01-02', source_entry: { date: '2027-01-02' } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('dates a files-only note started past midnight on the new day', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2027, 0, 1, 23, 59) });
+    try {
+      const { client, calls } = answers((call) => call.path === FILES ? attached(pdf) : undefined);
+      render(NoteComposer, { client, personID: 7 });
+      vi.setSystemTime(new Date(2027, 0, 2, 0, 1));
+      await attach(pdf);
+      await save();
+
+      await waitFor(() => expect(paths(calls)).toEqual(['/api/v1/days/2027-01-02/entries', FILES]));
     } finally {
       vi.useRealTimers();
     }
