@@ -1059,11 +1059,11 @@ msgvault writes daily logs as newline-delimited JSON in
 `msgvault-YYYY-MM-DD.log` (UTC date). When a daily file exceeds 50 MiB, it
 rotates to `.log.1`, `.log.2`, and so on, keeping up to 5 rotated files.
 
-Even with `sql_trace` off, entries for slow and failed queries include the SQL
-text, the duration, and the type of each query argument, plus the length of text
-and binary arguments. They don't list argument values, but a database error
-message can quote one. Other entries can include account addresses and file
-paths, so read a log before you share it.
+Even with `sql_trace` off, entries for slow and most failed queries include the
+SQL text, the duration, and the type of each query argument, plus the length of
+text and binary arguments. They don't list argument values, but a database error
+message can quote one. Other entries can include search text, command arguments,
+account addresses and file paths, so read a log before you share it.
 
 To view and tail logs from the selected local or remote daemon, run
 `msgvault logs`. See [CLI Reference: logs](/docs/cli-reference/#logs).
@@ -3218,11 +3218,10 @@ text is sent to the embedding provider.
 
 Optionally have a reranking model reorder the top vector or hybrid search
 results. Each reranked search sends your search text and the subject and body
-text of its top results to the configured provider, which is OpenRouter by
-default. The text is cleaned up first according to
-[`[vector.preprocess]`](#vectorpreprocess). Hybrid searches can send messages
-from accounts outside `[vector.embed.scope].accounts`, because keyword matches
-still cover them.
+text of up to `candidates` results, even ones it doesn't show, to the configured
+provider, which is OpenRouter by default. Hybrid searches can send messages from
+accounts outside `[vector.embed.scope].accounts`, because keyword matches still
+cover them.
 
 Reranking requires `[vector] enabled = true`. The default endpoint also needs an
 API key: set `OPENROUTER_API_KEY` in the daemon's environment or store a key with
@@ -3237,9 +3236,9 @@ after changing these settings or the key.
 | `endpoint` | `https://openrouter.ai/api/v1` | HTTP(S) base URL of a Cohere-style rerank API. msgvault appends `/rerank`. |
 | `api_key_env` | `OPENROUTER_API_KEY` for the default endpoint; otherwise unset | Name of an environment variable containing the API key. A stored key takes precedence. Omit for a custom endpoint that needs no key. |
 | `model` | `cohere/rerank-4-pro` | Model name to pass in each request. |
-| `candidates` | `50` | Most results sent per search. Range: 1–100. |
-| `max_candidate_chars` | `4000` | Most characters sent per result, including the subject. Range: 1–32000. |
-| `timeout` | `10s` | Longest wait for the provider; must be positive. If reranking times out or fails, the search keeps its original order. |
+| `candidates` | `50` | Most results sent per search. Range: 1–100. `0` uses the default. |
+| `max_candidate_chars` | `4000` | Most characters sent per result, including the subject. Range: 1–32000. `0` uses the default. |
+| `timeout` | `10s` | Longest wait for the provider. `0s` uses the default; negative values are invalid. If reranking times out or fails, the search keeps its original order. |
 
 #### `[vector.embed.scope]`
 
