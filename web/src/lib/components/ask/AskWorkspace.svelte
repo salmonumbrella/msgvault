@@ -180,6 +180,7 @@
   .chips > :global(*) { min-width: 0; max-width: 100%; }
   h2 { margin: 0; color: var(--text-muted); font-size: var(--type-meta-size); font-weight: var(--font-weight-medium, 500); line-height: var(--type-meta-line); }
   ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--control-gap); margin: 0; padding: 0; list-style: none; }
+  .chips + ul { margin-top: var(--space-tight); }
   li { display: grid; min-width: 0; }
   .person { display: flex; align-items: flex-start; gap: var(--space-box); }
   /* A name alone centers on the 32 avatar; more lines run down from its top. */
@@ -193,14 +194,16 @@
   .categories > :global(*) { min-width: 0; max-width: 100%; }
   /* A long saved value wraps inside its chip, as it does in the card's other lines. One line stays a pill;
    * the capped corners keep several lines from turning into an oval. */
-  .chip-text { display: block; line-height: 1.3; overflow-wrap: anywhere; white-space: normal; }
+  .chip-text { display: block; line-height: 1.3; overflow-wrap: anywhere; white-space: normal; text-align: start; }
   .chips :global(.kit-chip.kit-chip), .categories :global(.kit-chip.kit-chip) { padding-block: var(--space-1); }
-  .chips :global(.kit-chip.kit-chip) { border-radius: var(--space-section); }
+  .chips :global(.kit-chip.kit-chip) { padding-inline: var(--space-box); border-radius: var(--space-section); }
   .categories :global(.kit-chip.kit-chip) { border-radius: var(--space-box); }
 
   /* A touch screen's buttons are 44 high (app.css), so the question box is too. */
   @media (hover: none), (pointer: coarse) {
     .controls { --kit-control-height: 44px; }
+    /* kit-ui enlarges chip text on touch screens; keep it the size of the lines around it. */
+    .chips :global(.kit-chip.kit-chip), .categories :global(.kit-chip.kit-chip) { font-size: var(--type-meta-size); }
   }
 
   /* On a phone the typed question is 16, so iOS doesn't zoom on focus. */
