@@ -50,6 +50,21 @@ func TestMCPPulse(t *testing.T) {
 	remind("2024-12-31")
 	remind("2024-12-30")
 	remind("2024-12-28")
+	promise := func(thread, body string) peoplesweep.CommitmentRead {
+		t.Helper()
+		id := f.PersistEmail(storetest.EmailSpec{
+			Thread: thread, From: storetest.OwnerAddress, To: []string{"kim@example.test"},
+			Body: body, SentAt: now.AddDate(0, 0, -2),
+		})
+		return peoplesweep.CommitmentRead{
+			MessageID: id, BodySHA256: store.CommitmentBodyHash(body),
+			Promises: []peoplesweep.CommitmentPromise{{Summary: "Send", Quote: body, End: int64(len([]rune(body)))}},
+		}
+	}
+	// Only the first loops page includes commitments.
+	require.NoError(t, f.Store.SaveCommitmentReads(ctx, []peoplesweep.CommitmentRead{promise("short", "I will send it.")}))
+	assert.Empty(t, read().Replies.Commitments)
+
 	// The fixture already has one older unanswered question. Fill the first page.
 	for i := range loops.MaxLimit - 1 {
 		f.PersistEmail(storetest.EmailSpec{
@@ -113,19 +128,11 @@ func TestMCPPulse(t *testing.T) {
 	body := "I will send " + strings.Repeat("資料", 990)
 	var promises []peoplesweep.CommitmentRead
 	for i := range loops.MaxLimit {
-		id := f.PersistEmail(storetest.EmailSpec{
-			Thread: fmt.Sprintf("promise-%d", i), From: storetest.OwnerAddress, To: []string{"kim@example.test"},
-			Body: body, SentAt: now.AddDate(0, 0, -2),
-		})
-		promises = append(promises, peoplesweep.CommitmentRead{
-			MessageID: id, BodySHA256: store.CommitmentBodyHash(body),
-			Promises: []peoplesweep.CommitmentPromise{{Summary: "Send", Quote: body, End: int64(len([]rune(body)))}},
-		})
+		promises = append(promises, promise(fmt.Sprintf("promise-%d", i), body))
 	}
 	require.NoError(t, f.Store.SaveCommitmentReads(ctx, promises))
 	replies := read().Replies
 	assert.Equal(t, full.Replies.Items, replies.Items)
-	assert.Empty(t, replies.Commitments)
 
 	// A fresh message leaves coverage incomplete even though another page exists.
 	f.PersistEmail(storetest.EmailSpec{Thread: "fresh", From: storetest.OwnerAddress, To: []string{"sam@example.test"}, Body: "Ready?", SentAt: now.Add(-time.Hour)})
@@ -159,8 +166,8 @@ func TestMCPPulseDiscovery(t *testing.T) {
 func TestMCPPulseRefusal(t *testing.T) {
 	for _, tc := range []struct{ route, want string }{
 		{"pulse", "pulse_unavailable"},
-		{"loops", "operation_refused"},
-		{"reminders", "operation_refused"},
+		{"loops", "server_busy"},
+		{"reminders", "query_timeout"},
 	} {
 		t.Run(tc.route, func(t *testing.T) {
 			opts := api.ServerOptions{Config: config.NewDefaultConfig(), Logger: slog.New(slog.DiscardHandler)}
@@ -168,7 +175,7 @@ func TestMCPPulseRefusal(t *testing.T) {
 			if tc.route != "pulse" {
 				opts.Store = &storeAPIAdapter{store: lendTestArchive(t)}
 				mux.HandleFunc("/api/v1/"+tc.route, func(w http.ResponseWriter, r *http.Request) {
-					http.Error(w, `{"error":"internal_error"}`, http.StatusInternalServerError)
+					http.Error(w, fmt.Sprintf(`{"error":%q}`, tc.want), http.StatusServiceUnavailable)
 				})
 			}
 			fixture := api.NewServerWithOptions(opts)

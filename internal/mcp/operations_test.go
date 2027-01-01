@@ -160,6 +160,7 @@ func TestPulseCatalog(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, input.Validate(map[string]any{}))
 	require.Error(t, input.Validate(map[string]any{"limit": 1}))
+	// With no grants, the delegated catalog would hide even a permission-mapped tool.
 	_, delegated := agentToolPermission(tool.name)
 	assert.False(t, delegated)
 	opts.DelegatedOnly = true
