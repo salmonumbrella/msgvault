@@ -1,5 +1,6 @@
 <script lang="ts">
   import { downloadRawMessage } from '../../api/download';
+  import { canAsk } from '../../ask';
   import { relationshipDestination, tasksSettingsDestination } from './navigation';
   import { preflightExploreSelection as generatedPreflightExploreSelection } from '../../api/generated/exploration/exploration';
   import {
@@ -70,6 +71,7 @@
   import DeletionsWorkspace from '../deletions/DeletionsWorkspace.svelte';
   import FilesWorkspace from '../files/FilesWorkspace.svelte';
   import FileViewer from '../files/FileViewer.svelte';
+  import AskWorkspace from '../ask/AskWorkspace.svelte';
   import PeopleWorkspace from '../people/PeopleWorkspace.svelte';
   import TimelineWorkspace from '../timeline/TimelineWorkspace.svelte';
   import { TimelineController } from '../../timeline/controller.svelte';
@@ -265,7 +267,7 @@
   }
   function openDirectoryPerson(personID: number): void {
     beforeCommit();
-    exploreState.commitNavigation({ workspace: 'relationships', directoryPersonID: personID, peopleDuplicates: false, relationshipTarget: null, relationshipFiles: false });
+    exploreState.commitNavigation({ workspace: 'relationships', directoryPersonID: personID, peopleDuplicates: false, relationshipTarget: null, relationshipFiles: false, activeRow: null });
   }
   function announceOperation(message: string): void {
     operationAnnouncement = { key: ++operationAnnouncementKey, message };
@@ -826,6 +828,7 @@
     if (document.querySelector('[aria-modal="true"]')) return;
     focusableResultsGrid()?.focus();
   }
+  let historyFocusTarget: HTMLElement | null = null;
   async function restoreHistoryFocus(): Promise<void> {
     await tick();
     if (runHistory) {
@@ -837,9 +840,16 @@
       return;
     }
     if (exploreState.current.workspace === 'settings' && document.activeElement?.closest('.app-main')) return;
+    // Ask focuses the opened person itself, once the answer it asks again has rendered. Focus placed
+    // here on an earlier Back or Forward is not the user's, so it must not block that.
+    if (exploreState.current.workspace === 'ask' && exploreState.current.activeRow !== null) {
+      if (document.activeElement === historyFocusTarget) historyFocusTarget?.blur();
+      return;
+    }
     const grid = exploreState.current.workspace === 'files' && exploreState.current.selectedRow === null
       ? focusableResultsGrid() : null;
-    (grid ?? navigationFocusTarget())?.focus();
+    historyFocusTarget = grid ?? navigationFocusTarget();
+    historyFocusTarget?.focus();
   }
   async function focusGridAfterUpdate(): Promise<void> {
     await tick();
@@ -996,11 +1006,12 @@
   // and attachment viewers) — none of it relevant to the hub — so a bubbled
   // Esc must not fall through into clearing leftover state from a workspace
   // the user isn't even in (e.g. a groupingChain left behind by
-  // commitWorkspace, which does not reset it).
+  // commitWorkspace, which does not reset it). Ask has none of that state
+  // either; only its question box uses Esc.
   function handleEscape(event: KeyboardEvent): void {
     if (event === claimedEscape) return;
     if (editableTarget(event.target)) return;
-    if (exploreState.current.workspace === 'relationships') return;
+    if (exploreState.current.workspace === 'relationships' || exploreState.current.workspace === 'ask') return;
     if (selectedAttachmentID !== undefined) {
       void closeContextualViewer();
     } else if (exploreState.current.workspace === 'everything' && selection.active
@@ -1408,7 +1419,7 @@
           </IconButton>
         </span>
       {/if}
-      {#if exploreState.current.workspace !== 'relationships' || !exploreState.current.peopleDuplicates}
+      {#if exploreState.current.workspace !== 'ask' && (exploreState.current.workspace !== 'relationships' || !exploreState.current.peopleDuplicates)}
       <SearchBar
         workspace={exploreState.current.workspace}
         query={exploreState.current.workspace === 'relationships' ? exploreState.current.identityQuery ?? '' : exploreState.current.query}
@@ -1456,6 +1467,15 @@
           () => directoryController.reloadFirstPage(),
           openDirectoryPerson
         )}{/if}
+      {:else if exploreState.current.workspace === 'ask'}
+        <AskWorkspace
+          {client}
+          question={exploreState.current.askQuestion}
+          activeRow={exploreState.current.activeRow}
+          bind:inputEl={searchInput}
+          onAsk={(askQuestion) => commitNavigation({ askQuestion, activeRow: null })}
+          onOpenPerson={(id) => { replaceTransient({ activeRow: `person:${id}` }); openDirectoryPerson(id); }}
+        />
       {:else if exploreState.current.workspace === 'timeline'}
         <TimelineWorkspace
           controller={timelineController}
@@ -1478,6 +1498,13 @@
         <DeletionsWorkspace {client} controller={shellData.deletions} onChanged={() => void shellData.refreshDeletions()} />
       {:else if exploreState.current.workspace === 'relationships'}
         <PeopleWorkspace
+          onAsk={() => {
+            beforeCommit();
+            // The button shows the last searched words; newer ones may be too short to ask.
+            const askQuestion = exploreState.current.identityQuery ?? '';
+            // The words move to Ask, and Back restores them on People.
+            if (canAsk(askQuestion)) exploreState.commitNavigation({ workspace: 'ask', askQuestion, identityQuery: '' });
+          }}
           onMessagesTableChange={(table) => personMessages = table}
           onConfigureVisualSearch={openVisualAttachmentSettings}
           sweepConfigured={operationsController.snapshot.statusError ? undefined : operationsController.snapshot.statusLanes.flatMap(lane => lane.kinds).find(kind => kind.kind === 'person_sweep')?.configured}
