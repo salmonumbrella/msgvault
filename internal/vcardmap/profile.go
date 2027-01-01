@@ -157,6 +157,7 @@ type projectedProperty struct {
 	CarriedParameters []string
 	ImportedPhoneText string
 	ImportedAddress   *vcard.PostalAddress
+	UserAddress       string
 	// FullNameFallback marks the derived FN. It is rendered only when the card
 	// would otherwise carry no FN, which is decided where the tree is visible.
 	FullNameFallback bool
@@ -398,6 +399,9 @@ func projectContactPoint(point store.PersonContactPoint) (projectedProperty, boo
 		return projectedProperty{}, false, err
 	}
 	projected := ownedProjection(ownerContactPoint, point.Envelope, valueOwnedParameters, property)
+	if point.Envelope.Source == store.ProvenanceUser && point.ServiceSlug == nil {
+		projected.UserAddress, _ = point.NormalizedVCardAddress()
+	}
 	if point.Envelope.Source == store.ProvenanceCardDAVImport {
 		projected.CarriedParameters = []string{"TYPE", "PREF"}
 		if point.AddressKind == store.ContactAddressPhone && projection.ValueType == nil {

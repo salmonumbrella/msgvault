@@ -776,7 +776,7 @@ func (s *Store) ResolveCardDAVConflictRemoteContext(
 				if err := s.releaseRejectedCardDAVRenameTx(ctx, tx, *mapping.PersonID, &envelope); err != nil {
 					return err
 				}
-				unsafe, err := s.cardDAVRebaseDisplacesOwnerTx(ctx, tx, book.ID, *mapping.PersonID, input.Remote.Href, envelope, dropped)
+				unsafe, err := s.cardDAVRebaseDisplacesOwnerTx(ctx, tx, *mapping.PersonID, envelope, dropped, false)
 				if err != nil {
 					return err
 				}

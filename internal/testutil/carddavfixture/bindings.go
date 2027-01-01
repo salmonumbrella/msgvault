@@ -9,16 +9,22 @@ import (
 	"go.kenn.io/msgvault/internal/store/carddavrepo"
 )
 
-func ApplyParticipantBindingCards(t *testing.T, st *store.Store, account carddavrecord.Account, book carddavrecord.AddressBook, cards ...carddavrecord.RemoteResource) {
+func CurrentBook(t *testing.T, st *store.Store, book carddavrecord.AddressBook) carddavrecord.AddressBook {
 	t.Helper()
 	books, err := carddavrepo.New(st.Core()).ListAddressBooks(t.Context(), carddavrecord.AllAccounts)
 	require.NoError(t, err)
 	for _, current := range books {
 		if current.ID == book.ID {
-			book = current
+			return current
 		}
 	}
-	_, err = st.ApplyCardDAVSyncPlanContext(t.Context(), carddavrecord.SyncPlan{
+	return book
+}
+
+func ApplyParticipantBindingCards(t *testing.T, st *store.Store, account carddavrecord.Account, book carddavrecord.AddressBook, cards ...carddavrecord.RemoteResource) {
+	t.Helper()
+	book = CurrentBook(t, st, book)
+	_, err := st.ApplyCardDAVSyncPlanContext(t.Context(), carddavrecord.SyncPlan{
 		AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
 		SyncRevision: book.SyncRevision, Upserts: cards,
 	})

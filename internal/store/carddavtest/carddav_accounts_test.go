@@ -863,6 +863,10 @@ func TestCardDAVDiscoveryRetainsBookWithUnresolvedConflictIntent(t *testing.T) {
 	mapping, err := carddavrepo.New(st.Core()).GetResource(t.Context(), book.ID, initial.Href)
 	require.NoError(err)
 	require.NotNil(mapping.PersonID)
+	points, err := st.ListPersonContactPointsContext(t.Context(), *mapping.PersonID, true)
+	require.NoError(err)
+	require.Len(points, 1)
+	require.NoError(st.SupersedePersonContactPointContext(t.Context(), *mapping.PersonID, points[0].Envelope.ID, nil))
 	_, err = st.AddPersonContactPointContext(t.Context(), *mapping.PersonID, store.PersonContactPointInput{
 		AddressKind: store.ContactAddressEmail, OriginalValue: "user-edit@example.test",
 		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},

@@ -348,6 +348,9 @@ func (s *Store) splitPersonMergeOnce(
 					personmerge.ErrSplitParticipants)
 			}
 		}
+		if err := moveSplitCardDAVValuesTx(ctx, tx, request.SourcePersonID, newPersonID); err != nil {
+			return err
+		}
 		var ownershipQuery strings.Builder
 		ownershipQuery.WriteString(`UPDATE carddav_resources SET owns_display_name = FALSE WHERE person_id = ?`)
 		ownershipArgs := []any{newPersonID}
@@ -2529,6 +2532,22 @@ func (s *Store) recomputePersonSplitActivityTx(
 	for _, personID := range contactIDs {
 		if err := activityrecord.RecomputeContact(ctx, s.coreTx(tx), s.ActivityRules(), personID, revisions, true); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// The merge journal predates any values imported while the people were
+// merged. Move those rows with their card after all ancestor restores.
+func moveSplitCardDAVValuesTx(ctx context.Context, tx *loggedTx, sourceID, newID int64) error {
+	for _, rule := range importedTables {
+		table := rule.table
+		if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET person_id = ?
+			WHERE person_id = ? AND source = ? AND EXISTS (
+				SELECT 1 FROM carddav_resources r WHERE r.person_id = ?
+				  AND source_ref = 'carddav:' || CAST(r.address_book_id AS TEXT)
+				  AND source_resource_uid = r.href)`, newID, sourceID, ProvenanceCardDAVImport, newID); err != nil {
+			return fmt.Errorf("move split CardDAV %s: %w", table, err)
 		}
 	}
 	return nil

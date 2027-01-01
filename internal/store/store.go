@@ -2115,6 +2115,17 @@ func (s *Store) initSchemaPhasesContext(ctx context.Context, deferred *[]func(co
 		return fmt.Errorf("migrate CardDAV local publication origin: %w", err)
 	}
 
+	// Older pulls could advance the remote ledger without importing changed
+	// addresses. Request one complete pull even when the sync token is current.
+	if err := s.runOnceMigration(ctx, migrationCardDAVContactUpdates, 1, false, func(ctx context.Context) error {
+		_, err := s.db.ExecContext(ctx, `UPDATE carddav_address_books SET needs_full_reconcile = TRUE
+			WHERE is_subscribed = TRUE AND EXISTS (SELECT 1 FROM carddav_resources r
+				WHERE r.address_book_id = carddav_address_books.id AND r.person_id IS NOT NULL)`)
+		return err
+	}); err != nil {
+		return fmt.Errorf("schedule CardDAV contact updates: %w", err)
+	}
+
 	// Organization domains written before IDNA normalization may still contain
 	// Unicode. Canonicalize them before fact resolution compares incoming ASCII
 	// references with persisted roots and identifiers.

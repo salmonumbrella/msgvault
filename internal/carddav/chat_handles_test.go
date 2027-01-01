@@ -392,8 +392,7 @@ func TestChatHandlesRequirePublicationInTarget(t *testing.T) {
 	pid, _ := linkTelegramHandle(t, st, personID)
 	roles := BookRoles{WriteTarget: true, Subscribed: true, ChatHandles: new(true)}
 
-	// An explicit participant binding protects the local label. The remote
-	// rename must still apply before publication, whichever book is the target.
+	// Linking a handle still allows remote renames before publication in either book.
 	for _, tc := range []struct {
 		target     int64
 		name, etag string
@@ -415,7 +414,8 @@ func TestChatHandlesRequirePublicationInTarget(t *testing.T) {
 		assert.Empty(t, conflicts)
 		renamed, err := carddavrepo.New(st.Core()).GetResource(ctx, book.ID, mapping.Href)
 		require.NoError(t, err)
-		assert.Equal(t, mapping.LocalHash, renamed.LocalHash)
+		assert.NotEqual(t, mapping.LocalHash, renamed.LocalHash)
+		mapping = renamed
 		assert.Equal(t, fixture.body, renamed.RemoteBody)
 		assert.Zero(t, fixture.puts)
 	}
@@ -425,6 +425,7 @@ func TestChatHandlesRequirePublicationInTarget(t *testing.T) {
 		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceArchiveObservation},
 	})
 	require.NoError(t, err)
+	removeImportedFormattedName(t, st, personID)
 	addProjectedEmail(t, st, personID)
 	fixture.setRemote(conflictCard("alice", "Alice Changed"), `"changed"`)
 	_, err = service.Sync(ctx, SyncOptions{Full: true})

@@ -358,6 +358,10 @@ func TestCardDAVResourceMovePreservesConcurrentLocalEditConflict(t *testing.T) {
 	mapping, err := carddavrepo.New(st.Core()).GetResource(t.Context(), book.ID, oldHref)
 	require.NoError(err)
 	require.NotNil(mapping.PersonID)
+	points, err := st.ListPersonContactPointsContext(t.Context(), *mapping.PersonID, true)
+	require.NoError(err)
+	require.Len(points, 1)
+	require.NoError(st.SupersedePersonContactPointContext(t.Context(), *mapping.PersonID, points[0].Envelope.ID, nil))
 	_, err = st.AddPersonContactPointContext(t.Context(), *mapping.PersonID, store.PersonContactPointInput{
 		AddressKind: store.ContactAddressEmail, OriginalValue: "local-edit@example.test",
 		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
@@ -652,7 +656,7 @@ func TestCardDAVDisplayNameRevisionTracksRebaseAndRetirement(t *testing.T) {
 	})
 }
 
-func TestCardDAVApplyDoesNotRebaseOnETagOnlyOrUserOwnedState(t *testing.T) {
+func TestCardDAVApplyIgnoresETagChurnAndKeepsNoteLinks(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 
@@ -699,15 +703,14 @@ func TestCardDAVApplyDoesNotRebaseOnETagOnlyOrUserOwnedState(t *testing.T) {
 	afterUserState, err := st.GetPersonContext(t.Context(), personID)
 	require.NoError(err)
 	require.NotNil(afterUserState.DisplayName)
-	assert.Equal("Alice Initial", *afterUserState.DisplayName)
+	assert.Equal(remoteEdit.DisplayName, *afterUserState.DisplayName)
 	var links int
 	require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(`SELECT COUNT(*) FROM daily_note_entry_persons
 		WHERE entry_id = ? AND person_id = ?`), noteID, personID).Scan(&links))
 	assert.Equal(1, links)
 	envelope, err := st.GetVCardResourceEnvelopeContext(t.Context(), "carddav:1", href)
 	require.NoError(err)
-	assert.Equal(remoteEdit.RemoteBody, envelope.StoredBody,
-		"the lossless remote ledger still advances while user-owned state blocks projection rebasing")
+	assert.Equal(remoteEdit.RemoteBody, envelope.StoredBody)
 }
 
 func TestCardDAVETagRefreshPreservesLocallyDeletedMapping(t *testing.T) {
@@ -786,7 +789,6 @@ func TestCardDAVApplyNeverRebasesLocalGovernedProjection(t *testing.T) {
 		VALUES ('remote-alice', 'Local Name') RETURNING id`).Scan(&personID))
 	href := book.CanonicalURL + "alice.vcf"
 	initial := carddavfixture.RemoteResource(href, "remote-alice", "Remote Initial", "initial@example.test", `"one"`)
-	initial.RemoteBody = bytes.Replace(initial.RemoteBody, []byte("END:VCARD"), []byte("ADR:;;Road;;;;\r\nEND:VCARD"), 1)
 	_, err := st.ApplyCardDAVSyncPlanContext(t.Context(), carddavrecord.SyncPlan{
 		AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
 		SyncRevision: book.SyncRevision, Upserts: []carddavrecord.RemoteResource{initial},
@@ -809,9 +811,6 @@ func TestCardDAVApplyNeverRebasesLocalGovernedProjection(t *testing.T) {
 	assert.Empty(names)
 	points, err := st.ListPersonContactPointsContext(t.Context(), personID, true)
 	require.NoError(err)
-	addresses := storetest.MustPersonSnapshot(t, st, personID).Profile.Addresses
-	require.Len(addresses, 1)
-	assert.Equal(new("Road"), addresses[0].StreetAddress)
 	assert.Empty(points)
 	mapping, err := carddavrepo.New(st.Core()).GetResource(t.Context(), book.ID, href)
 	require.NoError(err)
@@ -1862,7 +1861,7 @@ func TestCardDAVMergedCardBaselines(t *testing.T) {
 				assert.Equal(t, wantConflict, conflict, card.Href)
 			}
 			check(book, work, false)
-			check(other, home, action == "local edit")
+			check(other, home, false)
 			switch action {
 			case "remote update", "chat handles":
 				work = publishCardDAVResource(t, st, book, work)
@@ -1881,7 +1880,14 @@ func TestCardDAVMergedCardBaselines(t *testing.T) {
 					home.RemoteBody = bytes.ReplaceAll(home.RemoteBody, []byte("home@example.test"), []byte("other@example.test"))
 					home.Emails, home.SemanticHash, home.RemoteETag = []string{"other@example.test"}, "changed", "two"
 					carddavfixture.ApplyParticipantBindingCards(t, st, *account, other, home)
-					check(book, work, false)
+					// The work publication still contains the retired home address.
+					// Its baseline is clean, but pulling that address back needs review.
+					mapping, err := carddavrepo.New(st.Core()).GetResource(ctx, book.ID, work.Href)
+					require.NoError(t, err)
+					snapshot, err := st.LoadCardDAVPersonSnapshotContext(ctx, left.ID, book.ID, work.Href)
+					require.NoError(t, err)
+					assert.Equal(t, mapping.LocalHash, snapshot.Fingerprint)
+					check(book, work, true)
 					person := carddavfixture.BindingCardPerson(t, st, book, work.Href)
 					_, err = st.UpdatePersonDisplayNameContext(ctx, person.ID, person.Revision, new("Local name"))
 					require.NoError(t, err)

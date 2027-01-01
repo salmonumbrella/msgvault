@@ -426,7 +426,8 @@ func TestCardDAVSharedAddress(t *testing.T) {
 				target.SemanticHash, target.RemoteETag = "changed", "three"
 				conflict, err := st.CardDAVRemoteUpdateNeedsConflictContext(ctx, books[len(books)-1].ID, target.Href, target)
 				require.NoError(t, err)
-				assert.False(t, conflict)
+				// The published line still maps to a retired row from another card.
+				assert.True(t, conflict)
 			}
 			rows := storetest.MustPersonSnapshot(t, st, id).Profile.Addresses
 			require.Len(t, rows, 1)
