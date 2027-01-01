@@ -3951,9 +3951,10 @@ msgvault backup create [flags]
 | `--include-config` | Include `config.toml` verbatim; may contain API keys |
 | `--include-tokens` | Include OAuth token files |
 | `--allow-plaintext-secrets` | Allow config/tokens in an unencrypted repository |
-| `--tag <text>` | Optional label recorded on the snapshot manifest |
+| `--tag <text>` | Optional label recorded on the snapshot manifest; `scheduled` is reserved for [scheduled backups](usage/backup.md#scheduled-backups) |
 | `--force-unlock` | Break a stale exclusive repository lock before creating |
 | `--jobs N` | Concurrent attachment capture workers; `0` uses one per CPU |
+| `--json` | Print only the new snapshot's ID, as `{"snapshot_id":"…"}`, and suppress progress |
 
 ### backup list
 

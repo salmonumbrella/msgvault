@@ -58,9 +58,10 @@ Takes a snapshot. Flags:
 | `--include-config` | Capture `config.toml` verbatim (may contain API keys) |
 | `--include-tokens` | Capture OAuth token files |
 | `--allow-plaintext-secrets` | Permit config/tokens in an unencrypted repository |
-| `--tag STR` | Free-form label shown by `backup list` |
+| `--tag STR` | Free-form label shown by `backup list`. Leave `scheduled` to [scheduled backups](#scheduled-backups); using it yourself can cause one extra backup. |
 | `--force-unlock` | Override a fresh repository lock (see Locking) |
 | `--jobs N` | Concurrent attachment capture workers (default: one per CPU; use `1` for serial reads on spinning disks or NAS shares) |
+| `--json` | Print only the new snapshot's ID, as `{"snapshot_id":"…"}`, with no progress |
 
 `backup create` always runs through the msgvault daemon. When `[remote].url` is set and you don't pass `--local`, it uses the configured remote daemon and doesn't start a local one. Otherwise `backup create` uses the local daemon and starts it if it isn't already running. While the backup pins a consistent read of the database, the daemon briefly pauses conflicting maintenance operations, cancels any running daemon analytics cache build (restarting it after the freeze), gives in-flight API reads a short grace window before canceling slow ones, and holds new API reads until the pinned snapshot opens. If an analytics cache build or a stuck API read keeps the archive open for more than 30 seconds, the freeze releases all gates and fails with `backup_readers_busy`, naming the blocking work or request path and how long it has been running. That pause lasts only as long as checkpointing the WAL and opening a read transaction. Normal syncing and reads continue while pages are scanned. A daemon-side watchdog guarantees that a crashed backup can never leave the daemon wedged.
 
@@ -93,7 +94,7 @@ msgvault backup prune --keep 7 --dry-run
 msgvault backup prune --keep 7
 ```
 
-`--keep N` keeps the newest N snapshots and every snapshot they need to restore, back to the last full baseline (about every 30 snapshots). Keeping seven can therefore leave more than seven. You can set the default in `[backup]`. Creating a snapshot never runs pruning automatically.
+`--keep N` keeps the newest N snapshots and every snapshot they need to restore, back to the last full baseline (about every 30 snapshots). Keeping seven can therefore leave more than seven. You can set the default in `[backup]`. Running `backup create` yourself never prunes; [scheduled backups](#scheduled-backups) prune when `keep` is set.
 
 A dry run prints the count followed by one snapshot ID per line, oldest first. It cannot predict how much space removal will free.
 
@@ -123,6 +124,42 @@ Restore takes a shared repository lock, so it can run alongside verifies, but ne
 
 Direct pack installation still reads and hashes the selected attachment bytes. Its performance benefit comes primarily from eliminating per-attachment file creation, directory updates, and antivirus scans rather than avoiding repository read I/O.
 
+## Scheduled backups
+
+The msgvault daemon can take backups for you. Create a repository with `backup init`, then add its path and a [cron schedule](../configuration.md#cron-schedules) to `config.toml`:
+
+```toml
+[backup]
+repo = "~/Backups/msgvault"
+schedule = "0 3 * * *"   # every day at 03:00
+keep = 7                 # optional: remove older snapshots
+```
+
+You can also change `schedule` and `keep` in the Web UI's **Settings**, but `repo` only in `config.toml`. Apply changes with `msgvault daemon restart`.
+
+The first backup starts at that restart if the repository has no snapshots, or if a scheduled time has passed since the newest one. Snapshots you take yourself count.
+
+Each scheduled backup:
+
+1. Takes a snapshot tagged `scheduled`. It never includes `config.toml` or OAuth tokens.
+2. Checks that everything the snapshot needs is present, like `backup verify --quick`.
+3. If the check passes and `keep` is above `0`, removes older snapshots as [`backup prune`](#backup-prune) does.
+
+### If the daemon isn't running
+
+Backups missed while the daemon was off are made up with a single backup when it next starts.
+
+A daemon that another msgvault command started stops after 20 idle minutes by default, even with a schedule set, though it finishes a backup in progress. For backups on time, keep the daemon running with `msgvault daemon start`, or `msgvault daemon restart` if one is already running. Backups count as activity, so a very frequent schedule can also keep it running.
+
+### If a backup fails
+
+Nothing is removed when the snapshot or its check fails. The daemon tries again at the next scheduled time or the next time it starts, whichever comes first. If only the removal of older snapshots fails, the new snapshot is still good and the next backup tries the removal again.
+
+Failures don't appear in the Web UI. Look in:
+
+- **The daemon's log**, which records each failure as an error.
+- **`backup-status.json`** in your data directory (`~/.msgvault` by default). `last_attempt` has the time and error of the latest backup, and `last_verified` names the last snapshot that passed its check. While a backup is running, `last_attempt` says it didn't finish.
+
 ## Configuration
 
 ```toml
@@ -130,10 +167,14 @@ Direct pack installation still reads and hashes the selected attachment bytes. I
 # Default repository for all backup commands.
 repo = "~/Backups/msgvault"
 
+# When the daemon takes a backup. Empty means never. Needs repo.
+schedule = ""
+
 # zstd compression level: 0 uses the built-in default (3); 1-19 otherwise.
 zstd_level = 0
 
-# Default for backup prune: 0 keeps all unless you pass --keep; 1-1000 otherwise.
+# Snapshots kept by scheduled backups and, without --keep, by backup prune:
+# 0 keeps all; 1-1000 otherwise.
 keep = 0
 ```
 
@@ -149,7 +190,7 @@ Between snapshots, msgvault keeps a per-page hash map of the database. At backup
 
 ## Operating recommendations
 
-- **Schedule it.** `backup create` is built for unattended nightly runs with cron, launchd, or systemd timers. Repeat runs with no changes are cheap and produce a small snapshot recording that nothing changed.
+- **Schedule it.** Use [scheduled backups](#scheduled-backups), or run `backup create` from cron, launchd, or a systemd timer if you don't keep the daemon running. Repeat runs with no changes are cheap and produce a small snapshot recording that nothing changed.
 - **Sync it off-site.** Wait for creation and pruning to finish before syncing with `rclone`, `rsync`, or a cloud-drive client. Pruning can replace packs and delete files. Check whether your sync tool propagates deletions.
 - **Verify on a schedule too.** `backup verify --all --quick` is fast enough to run alongside every backup. Run a full `backup verify --all` weekly or monthly to catch bit rot on the storage medium itself.
 - **Keep the cache.** msgvault stores a small per-repository page-hash cache under `~/.msgvault/backup-cache/`. Losing it is harmless because the next backup re-derives it, and keeping it makes nightly backups faster.
