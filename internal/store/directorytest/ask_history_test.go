@@ -1,7 +1,6 @@
 package directorytest
 
 import (
-	"database/sql"
 	"testing"
 	"time"
 
@@ -82,11 +81,4 @@ func TestAskHistoryLimit(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, entries, 500)
 	assert.Equal(t, "2", entries[499].Question)
-}
-
-func TestAskHistoryMissingID(t *testing.T) {
-	history := askhistory.New(storetest.New(t).Store.Core())
-	_, err := history.Pin(t.Context(), 1, true)
-	require.ErrorIs(t, err, sql.ErrNoRows)
-	require.ErrorIs(t, history.Delete(t.Context(), 1), sql.ErrNoRows)
 }

@@ -3,10 +3,9 @@ package askhistory
 
 import (
 	"context"
-	"strings"
 	"time"
 
-	"go.kenn.io/kit/search/textmatch"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/dbcore"
 )
 
@@ -48,7 +47,7 @@ func (s *Store) List(ctx context.Context) ([]AskHistoryEntry, error) {
 }
 
 func (s *Store) Save(ctx context.Context, question string, count int, now time.Time) (AskHistoryEntry, error) {
-	key := strings.Join(strings.Fields(textmatch.Fold(question)), " ")
+	key := store.DirectoryFilterText(question)
 	return s.update(ctx, `INSERT INTO ask_history (question_key, question, result_count, last_run_at)
 		VALUES (?, ?, ?, ?) ON CONFLICT (question_key) DO UPDATE SET
 		question = excluded.question, result_count = excluded.result_count,
@@ -66,9 +65,6 @@ func (s *Store) update(ctx context.Context, query string, args ...any) (AskHisto
 	err := s.db.Write(ctx, "update ask history", func(tx dbcore.Tx) error {
 		if err := entry.scan(tx.QueryRowContext(ctx, query+" RETURNING "+columns, args...)); err != nil {
 			return err
-		}
-		if entry.Pinned {
-			return nil
 		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM ask_history WHERE NOT pinned AND id NOT IN (
 			SELECT id FROM ask_history WHERE NOT pinned ORDER BY last_run_at DESC, id DESC LIMIT 500
