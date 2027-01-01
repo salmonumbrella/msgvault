@@ -213,3 +213,20 @@ func TestBriefCatalogIsOwnerOnlyAndIndependentlyGated(t *testing.T) {
 		assert.False(t, *definition.definition.annotations.OpenWorldHint)
 	}
 }
+
+func TestPersonActivityDaysCatalog(t *testing.T) {
+	const name = "list_person_activity_days"
+	opts := ServeOptions{Operations: operationalTestBackend{}, OperationCapabilities: []string{name}}
+	tool := toolsByName(t, rawListTools(t, opts, false))[name]
+	require.NotNil(t, tool)
+	assert.Equal(t, true, toolReadOnlyHint(t, tool))
+	assert.Equal(t, []string{"from", "limit", "offset", "person_id", "to"}, toolPropertyNames(t, tool))
+	assert.Equal(t, []string{"person_id"}, toolRequiredPropertyNames(t, tool))
+	schema, ok := tool["inputSchema"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, false, schema["additionalProperties"])
+
+	opts.DelegatedOnly = true
+	opts.GrantPermissions = allMCPToolOptions().GrantPermissions
+	assert.NotContains(t, toolsByName(t, rawListTools(t, opts, true)), name)
+}

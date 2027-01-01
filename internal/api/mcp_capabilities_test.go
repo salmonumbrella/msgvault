@@ -95,6 +95,7 @@ func TestMCPCapabilitiesDescribeRealOperationRoutes(t *testing.T) {
 		{"getPersonProfileMediaContent", http.MethodGet, "/api/v1/people/{id}/profile/media/{media_id}/content"},
 		{"runCLI", http.MethodPost, "/api/v1/cli/run"},
 		{"listChangedMessages", http.MethodGet, "/api/v1/messages/changes"},
+		{"listPersonActivityDays", http.MethodGet, "/api/v1/people/{id}/days"},
 		{"listLoops", http.MethodGet, "/api/v1/loops"},
 		{"listDeletions", http.MethodGet, "/api/v1/deletions"},
 		{"getDeletion", http.MethodGet, "/api/v1/deletions/{id}"},
@@ -110,6 +111,7 @@ func TestMCPCapabilitiesDescribeRealOperationRoutes(t *testing.T) {
 	assertions.ElementsMatch([]string{"names", "contact_points", "addresses", "dates", "categories", "media"}, routes["patchPersonStructuredProfile"].RequestProperties)
 	assertions.Contains(routes["listDeletions"].QueryParameters, "status")
 	assertions.Contains(routes["runCLI"].RequestProperties, "args")
+	assertions.ElementsMatch([]string{"from", "to", "limit", "offset"}, routes["listPersonActivityDays"].QueryParameters)
 	assertions.ElementsMatch([]string{"cursor", "limit", "person_id"}, routes["listLoops"].QueryParameters)
 	for _, param := range []string{"person_id", "source_id", "conversation_id", "incoming_only"} {
 		assertions.Contains(routes["listChangedMessages"].QueryParameters, param)

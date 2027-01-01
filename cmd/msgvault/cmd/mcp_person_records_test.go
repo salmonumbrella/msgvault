@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/daemonclient"
 	mcpserver "go.kenn.io/msgvault/internal/mcp"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
@@ -274,6 +275,11 @@ func TestPersonRecordCapabilities(t *testing.T) {
 	requirements := require.New(t)
 	capabilities, err := backend.client.MCPCapabilities(t.Context())
 	requirements.NoError(err)
+	t.Run("missing days route", func(t *testing.T) {
+		copyCaps := *capabilities
+		copyCaps.Routes = slices.DeleteFunc(slices.Clone(capabilities.Routes), func(route apiprotocol.MCPRouteDescriptor) bool { return route.OperationID == "listPersonActivityDays" })
+		assert.NotContains(t, newDaemonMCPOperations(backend.client, &copyCaps).capabilities(), "list_person_activity_days")
+	})
 	t.Run("missing history route", func(t *testing.T) {
 		copyCaps := *capabilities
 		copyCaps.Routes = slices.DeleteFunc(slices.Clone(capabilities.Routes), func(route apiprotocol.MCPRouteDescriptor) bool { return route.OperationID == "getPersonProfileHistory" })
@@ -398,4 +404,42 @@ func TestPersonRecordLargeProfileAndSmallMedia(t *testing.T) {
 		assertions.NotEqual(etag, updated.ETag)
 		assertions.Nil(updated.Profile)
 	})
+}
+
+func TestMCPPersonActivityDays(t *testing.T) {
+	const name = "list_person_activity_days"
+	f := storetest.NewOn(t, lendTestArchive(t))
+	var limit atomic.Value
+	backend, id := newPersonRecord(t, f, "ada@example.test", func(r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/days") {
+			limit.Store(r.URL.Query().Get("limit"))
+		}
+	})
+	for _, date := range []string{"2024-01-01", "2024-01-02", "2024-01-03", "2024-01-04"} {
+		_, err := f.Store.CreateDailyNoteEntryContext(t.Context(), store.DailyNoteEntryInput{LocalDate: date, Body: "Lunch", PersonIDs: []int64{id}})
+		require.NoError(t, err)
+	}
+	call := func(args map[string]any) *mcpserver.OperationResult {
+		t.Helper()
+		result, err := backend.ExecuteOperation(t.Context(), name, args)
+		require.NoError(t, err)
+		return result
+	}
+	result := call(map[string]any{"person_id": id})
+	page := operationOutput[generated.PersonDaysPage](t, result)
+	assert.Equal(t, "30", limit.Load())
+	assert.Equal(t, int64(4), page.TotalCount)
+	require.Len(t, page.Days, 4)
+	assert.Equal(t, "2024-01-04", page.Days[0].LocalDate)
+	result = call(map[string]any{"person_id": id, "from": "2024-01-02", "to": "2024-01-03", "limit": 1, "offset": 1})
+	assert.Equal(t, generated.PersonDaysPage{PersonID: id, TotalCount: 2, Days: []generated.PersonDay{{LocalDate: "2024-01-02", EntryCount: 1}}}, result.Output)
+	assert.Equal(t, "1", limit.Load())
+	assertLoopRefusal(t, call(map[string]any{"person_id": id + 1}), "not_found", false)
+	assertLoopRefusal(t, call(map[string]any{"person_id": id, "from": "2024-02-31"}), "bad_request", false)
+	for _, args := range []map[string]any{
+		{}, {"person_id": 0}, {"person_id": int64(1 << 53)}, {"person_id": id, "extra": true},
+		{"person_id": id, "limit": 0}, {"person_id": id, "limit": 101}, {"person_id": id, "offset": -1},
+	} {
+		assertLoopRefusal(t, call(args), invalidArguments, false)
+	}
 }
