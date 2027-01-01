@@ -71,7 +71,9 @@ it('encodes only local stdio servers in install links', () => {
 it('selects the native catalog and preserves each CLI’s key expansion rules', () => {
   expect(mcpEndpoint(origin, 'read')).toBe(origin + '/mcp');
   expect(mcpEndpoint(origin, 'write')).toBe(origin + '/mcp/writes');
-  expect(assistantSetup('claude-code', 'remote', 'read', origin).code).toBe(
+  const claude = assistantSetup('claude-code', 'remote', 'read', origin);
+  expect(claude.steps).toContain('claude mcp remove --scope user msgvault');
+  expect(claude.code).toBe(
     "claude mcp add --transport http --scope user msgvault 'https://archive.example.com/mcp' --header 'Authorization: Bearer ${MSGVAULT_API_KEY}'",
   );
   expect(assistantSetup('codex', 'remote', 'write', origin).code).toBe(
@@ -79,9 +81,12 @@ it('selects the native catalog and preserves each CLI’s key expansion rules', 
   );
   const agy = assistantSetup('antigravity', 'remote', 'read', origin);
   expect(agy.code).toBe(
-    `agy mcp add --header "Authorization: Bearer \${MSGVAULT_API_KEY}" msgvault 'https://archive.example.com/mcp'`,
+    `agy mcp add --header "Authorization: Bearer \${MSGVAULT_API_KEY:?}" msgvault 'https://archive.example.com/mcp'`,
   );
   expect(agy.steps).toContain('~/.gemini/config/mcp_config.json');
+  for (const id of ['claude-code', 'codex', 'antigravity', 'other'] as const) {
+    expect(assistantSetup(id, 'remote', 'read', origin).steps).toContain('in bash or zsh on the other device');
+  }
 });
 
 it('uses client-specific environment references in remote JSON', () => {

@@ -58,12 +58,14 @@ export function assistantSetup(
   const local = place === 'local';
   const url = mcpEndpoint(origin, access);
   const endpoint = shellQuote(url, 'posix');
-  const steps = local ? 'Run this command on msgvault’s computer.' : 'Run this command on the other device.';
+  const steps = local ? 'Run this command on msgvault’s computer.' : 'Run this command in bash or zsh on the other device.';
 
   switch (client) {
     case 'claude-code':
       return {
-        steps,
+        steps: local
+          ? steps
+          : `${steps} If msgvault is already added, run claude mcp remove --scope user msgvault first.`,
         language: 'sh',
         code: local
           ? 'msgvault agent setup --agent claude'
@@ -114,14 +116,14 @@ export function assistantSetup(
           ? steps
           : `${steps} The shell expands MSGVAULT_API_KEY and Antigravity saves the key in ~/.gemini/config/mcp_config.json.`,
         language: 'sh',
-        code: local ? 'agy mcp add msgvault msgvault mcp' : `agy mcp add --header "${header}" msgvault ${endpoint}`,
+        code: local ? 'agy mcp add msgvault msgvault mcp' : `agy mcp add --header "Authorization: Bearer \${MSGVAULT_API_KEY:?}" msgvault ${endpoint}`,
       };
     case 'other':
       if (local) {
         return { steps: 'Run msgvault mcp as a stdio MCP server.', language: 'sh', code: 'msgvault mcp' };
       }
       return {
-        steps: 'Run this command on the other device to check the connection.',
+        steps: 'Run this command in bash or zsh on the other device to check the connection.',
         language: 'sh',
         code: [
           `curl ${endpoint}`,

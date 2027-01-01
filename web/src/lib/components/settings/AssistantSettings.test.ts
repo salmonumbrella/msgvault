@@ -13,7 +13,7 @@ describe('AssistantSettings', () => {
     expect(chosen('Another device')).toBe('true');
     expect(chosen('Read only')).toBe('true');
     expect(container.querySelector('pre')?.textContent).toContain("claude mcp add --transport http --scope user msgvault 'https://archive.example.com/mcp'");
-    expect(screen.getByRole('note').textContent).toContain('The /mcp address is read-only');
+    expect(screen.getByRole('note').textContent).toContain('The /mcp address is read-only. Before you use this setup, set MSGVAULT_API_KEY');
     expect(screen.queryByText(/This address works only/)).toBeNull();
   });
 
@@ -23,6 +23,7 @@ describe('AssistantSettings', () => {
     await choose('Codex');
     expect(container.querySelector('pre')?.textContent).toContain("--url 'https://archive.example.com/mcp/writes'");
     expect(screen.getByRole('note').textContent).toContain('msgvault serve --mcp-allow-writes');
+    expect(screen.getByRole('note').textContent).toContain('tokens/server-api-key');
   });
 
   it('links to the Grok Build install on msgvault’s computer', async () => {
