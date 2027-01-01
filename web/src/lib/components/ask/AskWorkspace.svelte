@@ -101,7 +101,6 @@
         onkeydown={(event) => {
           if (event.key === 'Escape' && question && !isComposingKey(event)) {
             event.preventDefault();
-            event.stopPropagation();
             clear();
           }
         }}
@@ -192,7 +191,6 @@
   .state, .count { margin: 0; color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
   .state { display: flex; align-items: center; gap: var(--space-2); }
   .chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-group); }
-  .chips > :global(*) { min-width: 0; max-width: 100%; }
   h2 { margin: 0; color: var(--text-muted); font-size: var(--type-meta-size); font-weight: var(--font-weight-medium, 500); line-height: var(--type-meta-line); }
   ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--control-gap); margin: 0; padding: 0; list-style: none; }
   .chips + ul { margin-top: var(--space-tight); }
@@ -206,7 +204,6 @@
   .organizations { color: var(--text-muted); }
   .matched { color: var(--text-secondary); }
   .categories { display: flex; flex-wrap: wrap; gap: var(--space-tight); margin-top: var(--space-tight); }
-  .categories > :global(*) { min-width: 0; max-width: 100%; }
   /* A long saved value wraps inside its chip, as it does in the card's other lines. One line stays a pill;
    * the capped corners keep several lines from turning into an oval. */
   .chip-text { display: block; line-height: 1.3; overflow-wrap: anywhere; white-space: normal; text-align: start; }

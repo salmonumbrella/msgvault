@@ -106,7 +106,6 @@ const RESTORATION_INVALIDATING_FIELDS = new Set<keyof ExploreURLState>([
   'operationStatus',
   'settingsAuthority',
   'settingsCategory',
-  'askQuestion',
   'timelineTab',
   'timelineDate',
   'timelineWith',
