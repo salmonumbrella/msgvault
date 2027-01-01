@@ -135,6 +135,8 @@ These messages neither start nor answer a loop:
   the message they react to, such as `Liked “Can you come on Friday?”` or
   `👍 to “Can you come on Friday?”`. If the person adds their own words after
   the quote, the text counts as a normal message.
+- Beeper system notices, such as a notice that either person turned on
+  disappearing messages.
 - Automatic replies, including your own out-of-office reply, and read receipts.
   msgvault recognizes automatic replies by the email headers `Auto-Submitted`,
   `X-Autorespond`, `X-Autoreply`, and `Precedence: auto_reply`.

@@ -31,7 +31,8 @@ const rawArchiveFormat = "beeper_json"
 //	v7 — includes attachment transcripts in retained HTML.
 //	v8 — index quoted link previews and correct failed replies.
 //	v9 — keeps typed text that mentions HTML tags.
-const rederiveVersion = "v9"
+//	v10 — exclude system notices from replies and contact activity.
+const rederiveVersion = "v10"
 
 // repairBatchSize bounds how many archived messages are held in memory per
 // pass of the walk.

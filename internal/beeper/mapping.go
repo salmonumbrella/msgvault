@@ -303,7 +303,10 @@ func mapMessage(m *wire.Message, conversationID, sourceID int64) (store.Message,
 		// Attachment replacement counts the rows that survive the import.
 		PreserveAttachmentStats: true,
 	}
-	if m.IsSender {
+	// A notice records a chat setting or other system event, even on SUCCESS.
+	if m.Type == "NOTICE" {
+		msg.IsSent = sql.NullBool{Valid: true}
+	} else if m.IsSender {
 		switch m.SendStatus.Status {
 		case "SUCCESS":
 			msg.IsSent = sql.NullBool{Bool: true, Valid: true}

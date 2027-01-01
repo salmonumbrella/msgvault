@@ -776,8 +776,12 @@ func TestFailedReplyRetryAndRepair(t *testing.T) {
 	defer done()
 	check := func(want bool) {
 		var sent bool
-		require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT is_sent FROM messages WHERE source_message_id='m1'").Scan(&sent))
+		var id int64
+		require.NoError(t, st.DB().QueryRowContext(t.Context(), "SELECT id, is_sent FROM messages WHERE source_message_id='m1'").Scan(&id, &sent))
 		assert.Equal(t, want, sent)
+		marks, err := st.LoadMessageMarks(t.Context(), []int64{id})
+		require.NoError(t, err)
+		assert.Equal(t, !want, marks[id].IsDraft)
 	}
 	syncStatus := func(status string) {
 		m.SendStatus = status
