@@ -500,7 +500,7 @@ it('keeps Files on the survivor when a bulk link absorbs the open saved profile'
   const props = { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: state.current, target: 'cluster:2', filesOpen: false, predicate: {},
     onNavigate: (patch: Parameters<ExploreState['commitNavigation']>[0]) => state.commitNavigation(patch),
     onReplaceNavigation: (patch: Parameters<ExploreState['replaceCommittedNavigation']>[0]) => { state.replaceCommittedNavigation(patch); void Promise.resolve().then(() => view.rerender({ urlState: state.current })); },
-    onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() };
+    onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn(), onPeopleDeleted: vi.fn() };
   const view = render(PeopleWorkspace, { props });
   try {
     await screen.findByRole('heading', { name: 'Synthetic Two' });
@@ -511,6 +511,7 @@ it('keeps Files on the survivor when a bulk link absorbs the open saved profile'
     await fireEvent.click(screen.getByRole('checkbox', { name: /I understand this consolidates both profiles/ }));
     await fireEvent.click(screen.getByRole('button', { name: 'Merge into selected survivor' }));
     await screen.findByText('People are now treated as the same person.');
+    expect(props.onPeopleDeleted).toHaveBeenCalledExactlyOnceWith([9]);
     expect(continuingPersonIDs).toEqual([7, 7]);
     expect(state.current.directoryPersonID).toBe(7);
     await view.rerender({ urlState: state.current });
@@ -610,7 +611,7 @@ it.each(['link', 'merge'])('keeps Details current and its draft mounted after a 
   await controller.openTarget('cluster:1', {});
   const sync = () => Promise.resolve().then(() => view.rerender({ urlState: state.current, target: state.current.relationshipTarget }));
   const onOpenDirectoryPerson = vi.fn((id: number) => { state.commitNavigation({ workspace: 'relationships', directoryPersonID: id, relationshipTarget: null, relationshipFiles: false }); void sync(); });
-  const props = { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: state.current, target: 'cluster:1', filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: (patch: Parameters<typeof state.replaceCommittedNavigation>[0]) => { state.replaceCommittedNavigation(patch); void sync(); if (patch.relationshipTarget) void controller.openTarget(patch.relationshipTarget, {}); }, onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn(), onOpenDirectoryPerson };
+  const props = { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: state.current, target: 'cluster:1', filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: (patch: Parameters<typeof state.replaceCommittedNavigation>[0]) => { state.replaceCommittedNavigation(patch); void sync(); if (patch.relationshipTarget) void controller.openTarget(patch.relationshipTarget, {}); }, onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn(), onOpenDirectoryPerson, onPeopleDeleted: vi.fn() };
   let view = render(PeopleWorkspace, { props });
   let sawLoadingPerson = false;
   const observer = new MutationObserver(records => {
@@ -641,6 +642,7 @@ it.each(['link', 'merge'])('keeps Details current and its draft mounted after a 
     }
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Merge Synthetic One' })).toBeNull());
     expect(changed).toBe(true);
+    expect(props.onPeopleDeleted.mock.calls).toEqual(operation === 'merge' ? [[[9]]] : []);
     expect(screen.getByRole('radio', { name: 'Details' }).getAttribute('aria-checked')).toBe('true');
     expect(screen.getByRole('textbox', { name: 'Contact value' })).toBe(draft);
     expect(draft).toHaveProperty('value', '+12025550123');

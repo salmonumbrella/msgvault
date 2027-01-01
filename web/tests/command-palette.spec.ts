@@ -28,6 +28,7 @@ test('palette shows ordered sections, initial selection, and command icons', asy
 
 test('palette keeps fallback rows in Search with and without command matches', async ({ page }) => {
   await mockArchiveLayout(page);
+  await page.route('**/api/v1/people/directory?**', (route) => route.fulfill({ json: { people: [] } }));
   await page.goto('/');
   await expect(page.getByText('Synthetic archive subject')).toBeVisible();
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K');
@@ -37,6 +38,5 @@ test('palette keeps fallback rows in Search with and without command matches', a
     const search = palette.locator('.kit-command-palette__section', { hasText: /^Search$/ });
     await expect(search).toBeVisible();
     await expect(search.locator('xpath=following-sibling::*[1]').locator('.kit-command-palette__label')).toHaveText(`Search archive for "${query}"`);
-    await expect(search.locator('xpath=following-sibling::*[2]')).toHaveAccessibleName('Find person…');
   }
 });

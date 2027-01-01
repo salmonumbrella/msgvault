@@ -22,8 +22,8 @@
   import type { ComponentProps } from 'svelte';
 
   type PageProps = Omit<ComponentProps<typeof PersonPage>, 'directory' | 'onRecordDeleted' | 'onSplitCommitted' | 'onIdentityChange' | 'onBack' | 'onReconcilePersonMerge' | 'details' | 'selectedDate' | 'domainYear' | 'sort' | 'filenameQuery' | 'mimeFamilies'>;
-  let { onAsk, reviews, onDuplicatesChanged, directory, urlState, restorationEpoch = 0, onNavigate, onReplaceNavigation, onDraftNavigation, onShowAllChange, ...page }:
-    PageProps & { onAsk?: () => void; reviews: DirectoryReviewController; onDuplicatesChanged: () => void; directory: DirectoryController; urlState: ExploreURLState; restorationEpoch?: number; onReplaceNavigation: (patch: Partial<ExploreURLState>) => void;
+  let { onAsk, reviews, onDuplicatesChanged, onPeopleDeleted, directory, urlState, restorationEpoch = 0, onNavigate, onReplaceNavigation, onDraftNavigation, onShowAllChange, ...page }:
+    PageProps & { onAsk?: () => void; reviews: DirectoryReviewController; onDuplicatesChanged: () => void; onPeopleDeleted?: (ids: number[]) => void; directory: DirectoryController; urlState: ExploreURLState; restorationEpoch?: number; onReplaceNavigation: (patch: Partial<ExploreURLState>) => void;
       onNavigate: (patch: Partial<ExploreURLState>) => void; onDraftNavigation: (patch: Partial<ExploreURLState>) => void; onShowAllChange: (value: boolean) => void } = $props();
   const query = $derived(urlState.identityQuery ?? '');
   const controller = $derived(page.controller);
@@ -194,6 +194,7 @@
   }
   async function peopleDeleted(ids: number[]): Promise<void> {
     onDuplicatesChanged();
+    onPeopleDeleted?.(ids);
     if (selectedProfileID !== null && ids.includes(selectedProfileID)) close();
   }
   async function startBulk(): Promise<void> {
@@ -234,6 +235,7 @@
     if (success && soloPerson === success.result.merge.absorbed_person_id) {
       onReplaceNavigation({ directoryPersonID: success.survivor.id });
     }
+    if (success) onPeopleDeleted?.([success.result.merge.absorbed_person_id]);
     await Promise.all([controller.reconcilePersonMerge(context), refreshProfiles()]);
   }
   async function merged(success: PersonMergeSuccess): Promise<void> {
@@ -241,7 +243,7 @@
     bulkPending = true; bulkConflict = undefined;
     if (soloPerson === success.result.merge.absorbed_person_id) onReplaceNavigation({ directoryPersonID: success.survivor.id });
     page.onAnnounce?.(`Profiles merged into ${success.survivor.display_name}.`);
-    if (bulkContext) await reconcilePersonMerge(bulkContext);
+    if (bulkContext) await reconcilePersonMerge(bulkContext, success);
     await continueBulk();
   }
 </script>

@@ -934,9 +934,19 @@ palette while typing in Help's search.
 The command palette lists **Go to**, **Saved views**, **Actions**, and
 **Appearance**, and remembers up to five recent commands across reloads. Choose
 **Group by…** to pick an available grouping, or search for a dimension
-directly. Type a query to find commands, search the archive from any workspace,
-or choose **Find person…** to filter People. Help's **Search commands instead**
-carries your query straight into the palette.
+directly. Type a query to find commands and saved people, or to search the
+archive from any workspace. Help's **Search commands instead** carries your
+query straight into the palette.
+
+To open a saved person, type a name, email address, phone number, or
+organization and choose them under **People**. Their row also shows their
+organizations and last contact date when msgvault has them. If no result has
+the name you typed, **Create person** saves it as a new person and opens their
+page. The palette doesn't list senders you haven't saved. Search for them in
+**People** before creating someone who has already written to you.
+
+Before you type, **Recent** starts with the last three people you opened or
+created from the palette. This list is kept only in this browser.
 
 ## Settings and restart behavior
 

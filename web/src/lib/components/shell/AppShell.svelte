@@ -5,7 +5,6 @@
   import { preflightExploreSelection as generatedPreflightExploreSelection } from '../../api/generated/exploration/exploration';
   import {
     Button,
-    CommandPalette,
     FlashBanner,
     showFlash,
     dismissFlash,
@@ -59,6 +58,7 @@
   } from '../../carddav/navigation';
   import { createCommandRegistry, type CommandHandlers } from '../../commands/registry';
   import { PALETTE_ACTIONS } from '../../commands/palette';
+  import { RecentPeople } from '../../commands/people-palette';
   import { appearance } from '../../theme/preferences.svelte';
   import ContextBar from '../explore/ContextBar.svelte';
   import GroupTable from '../explore/GroupTable.svelte';
@@ -76,6 +76,7 @@
   import TimelineWorkspace from '../timeline/TimelineWorkspace.svelte';
   import { TimelineController } from '../../timeline/controller.svelte';
   import KeyboardHelp from './KeyboardHelp.svelte';
+  import PeoplePalette from './PeoplePalette.svelte';
   import ArchivedMeetingReader from '../meetings/ArchivedMeetingReader.svelte';
   import { ArchiveMeetingNavigation, archiveMeetingSelection, parseArchiveMeetingSelection } from '../../meetings/archive-navigation.svelte';
   import { ARCHIVE_MEETING_HISTORY_KEY, parseArchiveMeetingHistory } from '../../meetings/archive-selection';
@@ -94,7 +95,6 @@
   import Copy from '@lucide/svelte/icons/copy';
   import Palette from '@lucide/svelte/icons/palette';
   import Search from '@lucide/svelte/icons/search';
-  import Users from '@lucide/svelte/icons/users';
   import Group from '@lucide/svelte/icons/group';
   import { EverythingSessionState } from './EverythingSessionState.svelte';
   import { bufferedCallback } from '../../util/buffered-callback';
@@ -1184,20 +1184,25 @@
   });
   function fallbacks(query: string): PaletteCommand[] {
     return [
-      { id: 'search:archive', label: `Search archive for "${query}"`, icon: Search, section: 'Search', combo: 'enter' },
-      { id: 'search:person', label: 'Find person…', icon: Users, section: 'Search' },
+      { id: 'search:archive', label: `Search archive for "${query}"`, icon: Search, section: 'Search' },
     ];
   }
   function runPalette(command: PaletteCommand, query: string): void {
     if (command.id === 'search:archive') {
       submitGlobalSearch(query, exploreState.current.searchMode, 'everything');
-    } else if (command.id === 'search:person') {
-      commitNavigation({ workspace: 'relationships', identityQuery: query, relationshipFacet: 'people', peopleDuplicates: false, relationshipTarget: null, directoryPersonID: null, relationshipFiles: false });
     } else {
       paletteRecent = [command.id, ...paletteRecent.filter(id => id !== command.id)].slice(0, 5);
       [...commandRegistry, ...groupingCommands, ...shellCommands].find(({ id }) => id === command.id)?.run();
     }
   }
+  const recentPeople = new RecentPeople();
+  $effect(() => {
+    const id = directoryController.selectedPersonID;
+    if (id !== null && directoryController.detail?.personNotFound) untrack(() => recentPeople.forget(id));
+    const person = directoryController.detail?.person;
+    const name = person?.display_name?.trim();
+    if (person && name) untrack(() => recentPeople.relabel(person.id, name));
+  });
   // KeyboardHelp's search input takes focus before the Modal's trap records
   // where focus came from, so the shell remembers the return target itself.
   function openKeyboardHelp(): void {
@@ -1510,6 +1515,7 @@
           sweepConfigured={operationsController.snapshot.statusError ? undefined : operationsController.snapshot.statusLanes.flatMap(lane => lane.kinds).find(kind => kind.kind === 'person_sweep')?.configured}
           reviews={directoryReviewController}
           onDuplicatesChanged={() => void identityChanged()}
+          onPeopleDeleted={(ids) => ids.forEach((id) => recentPeople.forget(id))}
           directory={directoryController}
           onOpenCardDAVConflict={openCardDAVConflict}
           onOpenCardDAVSettings={openCardDAVSettings}
@@ -1813,12 +1819,12 @@
   {@const merge = directoryReviewController.mergeRequired}
   {#key merge.candidateID}<PersonBindingConflictModal {client} conflict={merge.conflict}
     onOpenProfile={(id) => { directoryReviewController.mergeRequired = null; openDirectoryPerson(id); }}
-    onSuccess={async success => { relationshipsController.recordIdentityCacheState(success.result.identity_revision, success.result.cache_state); if (exploreState.current.directoryPersonID === success.result.merge.absorbed_person_id) replaceCommittedNavigation({ directoryPersonID: success.survivor.id }); await reconcileIdentity(); await directoryReviewController.completePersonMerge(merge.candidateID, success); }}
+    onSuccess={async success => { relationshipsController.recordIdentityCacheState(success.result.identity_revision, success.result.cache_state); recentPeople.forget(success.result.merge.absorbed_person_id); if (exploreState.current.directoryPersonID === success.result.merge.absorbed_person_id) replaceCommittedNavigation({ directoryPersonID: success.survivor.id }); await reconcileIdentity(); await directoryReviewController.completePersonMerge(merge.candidateID, success); }}
     onClose={() => directoryReviewController.mergeRequired = null} />{/key}
 {/if}
 
 
-<CommandPalette bind:open={paletteOpen} commands={paletteCommands} initialQuery={paletteQuery} {recentIds} {fallbacks} placeholder="Type a command or search…" class="messages-palette" ariaLabel="Messages commands" onrun={runPalette} />
+<PeoplePalette bind:open={paletteOpen} {client} {recentPeople} onopenperson={openDirectoryPerson} oncreated={() => void directoryController.reloadFirstPage()} commands={paletteCommands} initialQuery={paletteQuery} {recentIds} {fallbacks} placeholder="Type a command or search…" class="messages-palette" ariaLabel="Messages commands" onrun={runPalette} />
 
 {#if keyboardHelpOpen}
   <KeyboardHelp
