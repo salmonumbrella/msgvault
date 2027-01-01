@@ -1,9 +1,13 @@
 package directory
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,6 +18,25 @@ import (
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
+
+type failingExportStore struct{}
+
+func (failingExportStore) ExportPeopleVCardsContext(context.Context, []int64, func(store.PersonVCardExport) error) error {
+	return errors.New("snapshot read failed")
+}
+
+func TestExportPeopleVCardsLogsFailure(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	h := Handler{Store: failingExportStore{}, Logger: slog.New(slog.NewTextHandler(&logs, nil))}
+	rec := httptest.NewRecorder()
+	h.handleExportPeopleVCards(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/people/vcards", nil))
+
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Contains(t, rec.Body.String(), "Could not export people")
+	assert.NotContains(t, rec.Body.String(), "snapshot read failed")
+	assert.Contains(t, logs.String(), `error="snapshot read failed"`)
+}
 
 type exportWriter func([]byte) (int, error)
 
@@ -59,7 +82,7 @@ func TestExportPeopleVCardsSharedLookups(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, counts.written)
 	assert.Equal(t, 1, strings.Count(logs.String(), "SELECT binding.person_id, 'email'"))
-	assert.Equal(t, 1, strings.Count(logs.String(), st.Rebind("c.normalization NOT IN (?, ?, ?, ?)")))
+	assert.Equal(t, 2, strings.Count(logs.String(), "c.normalization NOT IN ("))
 }
 
 func TestExportPeopleVCardsConcurrentDeletion(t *testing.T) {

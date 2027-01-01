@@ -74,7 +74,7 @@ func (s *Handler) handleExportPeopleVCards(w http.ResponseWriter, r *http.Reques
 	}
 	f, err := os.CreateTemp("", "msgvault-people-*.vcf")
 	if err != nil {
-		writeExportError(w, err)
+		s.writeExportError(w, err)
 		return
 	}
 	defer func() {
@@ -82,24 +82,21 @@ func (s *Handler) handleExportPeopleVCards(w http.ResponseWriter, r *http.Reques
 		_ = os.Remove(f.Name())
 	}()
 	if err := fileutil.SecureChmod(f.Name(), 0600); err != nil {
-		writeExportError(w, err)
+		s.writeExportError(w, err)
 		return
 	}
 	counts, err := writePeopleVCards(r.Context(), st, ids, f)
 	if err != nil {
-		writeExportError(w, err)
+		s.writeExportError(w, err)
 		return
 	}
 	size, err := f.Seek(0, io.SeekCurrent)
 	if err != nil {
-		writeExportError(w, err)
+		s.writeExportError(w, err)
 		return
 	}
 	if _, err = f.Seek(0, io.SeekStart); err != nil {
-		writeExportError(w, err)
-		return
-	}
-	if apiwire.WriteIfContextError(w, r.Context().Err()) {
+		s.writeExportError(w, err)
 		return
 	}
 	h := w.Header()
@@ -114,7 +111,7 @@ func (s *Handler) handleExportPeopleVCards(w http.ResponseWriter, r *http.Reques
 	}
 }
 
-func writeExportError(w http.ResponseWriter, err error) {
+func (s *Handler) writeExportError(w http.ResponseWriter, err error) {
 	if apiwire.WriteIfContextError(w, err) {
 		return
 	}
@@ -122,6 +119,7 @@ func writeExportError(w http.ResponseWriter, err error) {
 		apiwire.WriteError(w, http.StatusNotFound, "person_not_found", "Person not found")
 		return
 	}
+	s.Logger.Error("people export failed", "error", err)
 	apiwire.WriteError(w, http.StatusInternalServerError, "export_failed", "Could not export people")
 }
 

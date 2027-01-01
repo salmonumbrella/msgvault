@@ -111,7 +111,7 @@ func TestPersonExportNoCards(t *testing.T) {
 
 func TestPersonExportRequiresSelection(t *testing.T) {
 	t.Parallel()
-	for _, args := range [][]string{{}, {"--all", "--id", "1"}, {"--id", "0"}, {"--id", ""}, {"--id", "1", "--id", "1"}, {"--all=false"}} {
+	for _, args := range [][]string{{}, {"--all", "--id", "1"}, {"--id", "0"}, {"--id", ""}, {"--all=false"}} {
 		runtime := testRuntime("")
 		runtime.Open = nil
 		cmd := runtime.Export()
@@ -119,4 +119,21 @@ func TestPersonExportRequiresSelection(t *testing.T) {
 		cmd.SilenceErrors = true
 		require.Error(t, cmd.ExecuteContext(t.Context()), args)
 	}
+}
+
+func TestPersonExportServerSelectionError(t *testing.T) {
+	t.Parallel()
+	const message = "Expected one list of up to 500 distinct positive person IDs"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "1,1", r.URL.Query().Get("ids"))
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, err := w.Write([]byte(`{"error":"invalid_ids","message":"` + message + `"}`))
+		assert.NoError(t, err)
+	}))
+	t.Cleanup(srv.Close)
+	cmd := testRuntime(srv.URL).Export()
+	cmd.SetArgs([]string{"--id", "1", "--id", "1"})
+	cmd.SilenceErrors = true
+	require.ErrorContains(t, cmd.ExecuteContext(t.Context()), message)
 }

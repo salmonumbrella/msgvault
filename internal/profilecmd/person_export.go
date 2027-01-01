@@ -35,16 +35,11 @@ counts are printed to stderr.`,
 			}
 			options := &generated.ExportPeopleVCardsRequestOptions{}
 			if !all {
-				seen := map[int64]bool{}
 				for i, raw := range ids {
 					id, err := r.PositiveID(cmd, raw, personValue)
 					if err != nil {
 						return err
 					}
-					if seen[id] || len(ids) > 500 {
-						return r.UsageError(cmd, errors.New("provide up to 500 distinct person IDs"))
-					}
-					seen[id] = true
 					ids[i] = strconv.FormatInt(id, 10)
 				}
 				options.Query = &generated.ExportPeopleVCardsQuery{Ids: new(strings.Join(ids, ","))}
