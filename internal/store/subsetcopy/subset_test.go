@@ -222,12 +222,18 @@ func TestSubsetPersonMergePacketCanSplitAfterNewPersonCreation(t *testing.T) {
 	require.NoError(err)
 	absorbed, _, err := source.CreatePersonFromParticipant(2)
 	require.NoError(err)
+	_, err = source.SetPersonArchiveContext(ctx, survivor.ID, true)
+	require.NoError(err)
+	absorbedArchive, err := source.SetPersonArchiveContext(ctx, absorbed.ID, true)
+	require.NoError(err)
 	merged, err := source.MergePersonsContext(ctx, store.PersonMergeRequest{
 		SurvivorID: survivor.ID, AbsorbedID: absorbed.ID,
 		ExpectedSurvivorRevision: survivor.Revision,
 		ExpectedAbsorbedRevision: absorbed.Revision,
 		IdempotencyKey:           "subset-roundtrip-merge", Actor: "test",
 	})
+	require.NoError(err)
+	unarchived, err := source.SetPersonArchiveContext(ctx, survivor.ID, false)
 	require.NoError(err)
 	historicalAbsorbedID := absorbed.ID
 	require.NoError(source.Close())
@@ -243,6 +249,12 @@ func TestSubsetPersonMergePacketCanSplitAfterNewPersonCreation(t *testing.T) {
 	destination, err := store.Open(filepath.Join(destinationDir, "msgvault.db"))
 	require.NoError(err)
 	t.Cleanup(func() { require.NoError(destination.Close()) })
+
+	_, err = destination.GetPersonMergeContext(ctx, merged.Merge.ID)
+	require.NoError(err)
+	copied, err := destination.GetPersonArchiveContext(ctx, survivor.ID)
+	require.NoError(err)
+	assert.Equal(unarchived, copied)
 
 	unrelatedParticipant, err := destination.EnsureParticipant(
 		"subset-roundtrip-unrelated@example.com", "Unrelated", "example.com")
@@ -264,6 +276,12 @@ func TestSubsetPersonMergePacketCanSplitAfterNewPersonCreation(t *testing.T) {
 	require.NoError(err)
 	assert.True(split.ExactReversal)
 	assert.Contains(split.NewPerson.ParticipantIDs, int64(2))
+	after, err := destination.GetPersonArchiveContext(ctx, survivor.ID)
+	require.NoError(err)
+	assert.Equal(unarchived, after)
+	restored, err := destination.GetPersonArchiveContext(ctx, split.NewPerson.ID)
+	require.NoError(err)
+	assert.Equal(absorbedArchive.ArchivedAt, restored.ArchivedAt)
 }
 
 func TestSubsetPersonMergePacketReservesRestorableRowIDs(t *testing.T) {
