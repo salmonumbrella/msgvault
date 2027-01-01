@@ -311,6 +311,9 @@ func TestTaskOperationsPreserveConflictResponses(t *testing.T) {
 		t.Run(http.StatusText(statusCode), func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(statusCode)
+				if statusCode == http.StatusPreconditionFailed {
+					_, _ = w.Write([]byte(`{"error":{"code":"revision_conflict"}}`))
+				}
 			}))
 			t.Cleanup(server.Close)
 			client := newLoopbackClient(t, server.URL, "conflict-test-key", nil)
@@ -318,6 +321,9 @@ func TestTaskOperationsPreserveConflictResponses(t *testing.T) {
 			_, err := client.MutateMetadata(t.Context(), "test-project", "task-test", `"r1"`, map[string]any{})
 
 			require.ErrorIs(t, err, ErrConflict)
+			if statusCode == http.StatusPreconditionFailed {
+				assert.Equal(t, "revision_conflict", ErrorCode(err))
+			}
 		})
 	}
 }

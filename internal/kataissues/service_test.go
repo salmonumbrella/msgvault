@@ -241,6 +241,17 @@ func (state resolvedAs) ResolveAround(context.Context, kataevidence.Reference, i
 	return kataevidence.Resolution{State: kataevidence.State(state)}, nil
 }
 
+type movingEvidence struct {
+	kataissues.Evidence
+
+	move func()
+}
+
+func (e movingEvidence) ResolveAround(ctx context.Context, ref kataevidence.Reference, around int) (kataevidence.Resolution, error) {
+	e.move()
+	return e.Evidence.ResolveAround(ctx, ref, around)
+}
+
 // A retry under the same key answers with the issue the key filed, however it
 // changed since, and names it when the request itself changed.
 func TestCreateRetryUnderTheSameKey(t *testing.T) {
@@ -296,13 +307,21 @@ func TestCreateRetryUnderTheSameKey(t *testing.T) {
 		created, err := f.service.Create(t.Context(), "key-moved", input)
 		require.NoError(err)
 		require.NotContains(created.Issue.Metadata, personagenda.ListMetadataKey, "an issue for no one belongs on no agenda")
-		f.kata.endpoint().MoveIssue(t, created.Issue.UID, created.Issue.Revision, "01HZNQ7VFPK1XGD8R5MABCD4EY")
+		linker := *f.service
+		linker.Evidence = movingEvidence{linker.Evidence, func() {
+			f.kata.endpoint().MoveIssue(t, created.Issue.UID, created.Issue.Revision, "01HZNQ7VFPK1XGD8R5MABCD4EY")
+		}}
+		next := f.evidence(t, f.evidence(t, 0).NextRune)
+		_, err = linker.Link(t.Context(), created.Issue.QualifiedRef, []kataevidence.Reference{next.Reference})
+		require.ErrorIs(err, kataissues.ErrOutsideProject)
 
 		again, err := f.service.Create(t.Context(), "key-moved", input)
 		require.NoError(err)
 		require.True(again.Replayed)
 		require.Equal(created.Issue.UID, again.Issue.UID)
 		require.Equal("other", again.Issue.Project)
+		require.Equal(created.Issue.Metadata, again.Issue.Metadata)
+		require.Empty(commentsOf(t, f.kata, created.Issue.UID))
 
 		for _, ref := range []string{created.Issue.QualifiedRef, created.Issue.Ref, created.Issue.UID, again.Issue.QualifiedRef} {
 			page, err := f.service.Context(t.Context(), ref, 0)
@@ -329,7 +348,7 @@ func TestCreateRetryUnderTheSameKey(t *testing.T) {
 			{"missing#abcd", kataissues.ErrOutsideProject},
 			{"#abcd", taskclient.ErrInvalidRef},
 		} {
-			_, err = f.service.Link(t.Context(), tc.ref, []kataevidence.Reference{f.evidence(t, f.evidence(t, 0).NextRune).Reference})
+			_, err = f.service.Link(t.Context(), tc.ref, []kataevidence.Reference{next.Reference})
 			require.ErrorIs(err, tc.err, tc.ref)
 		}
 		still, err := f.service.Create(t.Context(), "key-moved", input)
