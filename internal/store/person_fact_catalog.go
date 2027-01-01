@@ -17,13 +17,21 @@ func (s *Store) BuildPersonFactCatalogContext(
 func (s *Store) buildPersonFactCatalogContext(
 	ctx context.Context, queryer contextRowsQuerier, includeSensitive bool,
 ) (personfacts.Catalog, error) {
-	definitions, err := s.listAttributeDefinitionsContext(ctx, queryer, AttributeDefinitionFilter{
-		ObjectType:    AttributeObjectPerson,
-		IncludeHidden: true,
-	})
+	definitions, err := s.personFactDefinitions(ctx, queryer)
 	if err != nil {
 		return personfacts.Catalog{}, err
 	}
+	return personFactCatalog(definitions, includeSensitive)
+}
+
+func (s *Store) personFactDefinitions(ctx context.Context, q contextRowsQuerier) ([]AttributeDefinition, error) {
+	return s.listAttributeDefinitionsContext(ctx, q, AttributeDefinitionFilter{
+		ObjectType:    AttributeObjectPerson,
+		IncludeHidden: true,
+	})
+}
+
+func personFactCatalog(definitions []AttributeDefinition, includeSensitive bool) (personfacts.Catalog, error) {
 	mapped := make([]personfacts.Definition, 0, len(definitions))
 	for _, definition := range definitions {
 		mapped = append(mapped, personfacts.Definition{

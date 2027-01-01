@@ -1821,6 +1821,12 @@ func (s *Store) initSchemaPhasesContext(ctx context.Context, deferred *[]func(co
 		return fmt.Errorf("migrate person sweep call journal purposes: %w", err)
 	}
 	if err := s.runOnceMigration(
+		ctx, "person_sweep_batch_purpose_v3", 1, false,
+		s.migratePersonSweepBatchPurposeV2,
+	); err != nil {
+		return fmt.Errorf("migrate note capture purposes: %w", err)
+	}
+	if err := s.runOnceMigration(
 		ctx, migrationPersonFactClaimOriginBrief, 1, false,
 		s.migratePersonFactClaimOriginBrief,
 	); err != nil {

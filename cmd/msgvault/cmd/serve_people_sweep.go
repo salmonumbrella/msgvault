@@ -54,6 +54,20 @@ func newPeopleSweepScheduledRun(
 	}
 }
 
+func newNoteCaptureManualRun(cfg *config.Config, st *store.Store) directory.NoteCaptureRunner {
+	return func(ctx context.Context, personID, entryID int64) (*store.NoteCapture, error) {
+		worker, err := newProductionPersonSweepWorker(cfg, st, os.LookupEnv)
+		if err != nil {
+			return nil, peoplesweep.ErrNoteCaptureNotConfigured
+		}
+		id, err := worker.CaptureNote(ctx, st, personID, entryID)
+		if err != nil {
+			return nil, err
+		}
+		return st.GetNoteCaptureContext(ctx, id)
+	}
+}
+
 // newPersonBriefManualRun is the daemon's manual brief runner: one forced,
 // single-person sweep attempt through the same production worker the schedule
 // uses. It still requires enrollment, consent, and budget; it bypasses only the

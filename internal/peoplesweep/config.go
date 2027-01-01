@@ -49,6 +49,7 @@ const (
 	reasoningModeProviderDefault = "provider_default"
 
 	SourceConversationText  SourceClass = "conversation_text"
+	SourceAuthoredNote      SourceClass = "authored_note"
 	SourceMeetingText       SourceClass = "meeting_text"
 	SourceDocumentText      SourceClass = "document_text"
 	SourceAttachmentCaption SourceClass = "attachment_caption"
@@ -1017,7 +1018,7 @@ func validateSources(sources []SourceClass) error {
 	seen := make(map[SourceClass]struct{}, len(sources))
 	for _, source := range sources {
 		switch source {
-		case SourceConversationText, SourceMeetingText, SourceDocumentText:
+		case SourceConversationText, SourceMeetingText, SourceDocumentText, SourceAuthoredNote:
 			// Stored policies retain document_text; ApplyDefaults removes it from active config.
 		case SourceAttachmentCaption, SourceAttachmentOCR:
 			return fmt.Errorf("[people.sweep.provider] allowed_sources %q is not yet supported", source)

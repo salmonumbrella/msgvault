@@ -73,6 +73,12 @@ func (s *Store) RecoverPersonSweepRunsContext(ctx context.Context) (int64, error
 				return fmt.Errorf("release recovered person sweep lease: %w", err)
 			}
 		}
+		if err := s.finalizeAbandonedAttempts(ctx, tx, "lease_fence = 0 AND cursor_envelope_json = '[]'"); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE person_note_captures SET status='failed', failure_class='lease_lost' WHERE status='running'"); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, fmt.Sprintf(`UPDATE person_sweep_runs SET
 			status = CASE WHEN success_count > 0 THEN 'partial' ELSE 'failed' END,
 			completed_at = %s

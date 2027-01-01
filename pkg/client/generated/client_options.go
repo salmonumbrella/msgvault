@@ -3863,6 +3863,59 @@ func (o *UpdateDayEntryRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
+// CaptureDayEntryRequestOptions is the options needed to make a request to CaptureDayEntry.
+type CaptureDayEntryRequestOptions struct {
+	PathParams *CaptureDayEntryPath
+	Body       *CaptureDayEntryBody
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *CaptureDayEntryRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+
+	if o.Body != nil {
+		if v, ok := any(o.Body).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Body", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *CaptureDayEntryRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *CaptureDayEntryRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *CaptureDayEntryRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *CaptureDayEntryRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // GetActivityDayRequestOptions is the options needed to make a request to GetActivityDay.
 type GetActivityDayRequestOptions struct {
 	PathParams *GetActivityDayPath
@@ -7996,6 +8049,59 @@ func (o *RetryVisualAttachmentOwnerRequestOptions) GetHeader() (map[string]strin
 	return nil, nil
 }
 
+// DecideNoteCaptureRequestOptions is the options needed to make a request to DecideNoteCapture.
+type DecideNoteCaptureRequestOptions struct {
+	PathParams *DecideNoteCapturePath
+	Body       *DecideNoteCaptureBody
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *DecideNoteCaptureRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+
+	if o.Body != nil {
+		if v, ok := any(o.Body).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Body", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *DecideNoteCaptureRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *DecideNoteCaptureRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *DecideNoteCaptureRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *DecideNoteCaptureRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // ListOperationRunsRequestOptions is the options needed to make a request to ListOperationRuns.
 type ListOperationRunsRequestOptions struct {
 	Query *ListOperationRunsQuery
@@ -11346,6 +11452,59 @@ func (o *GetPersonNetworkRequestOptions) GetBody() any {
 
 // GetHeader returns the headers as a map.
 func (o *GetPersonNetworkRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// ListPersonNoteCapturesRequestOptions is the options needed to make a request to ListPersonNoteCaptures.
+type ListPersonNoteCapturesRequestOptions struct {
+	PathParams *ListPersonNoteCapturesPath
+	Query      *ListPersonNoteCapturesQuery
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *ListPersonNoteCapturesRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+
+	if o.Query != nil {
+		if v, ok := any(o.Query).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Query", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *ListPersonNoteCapturesRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *ListPersonNoteCapturesRequestOptions) GetQuery() (map[string]any, error) {
+	return runtime.AsMap[any](o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *ListPersonNoteCapturesRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *ListPersonNoteCapturesRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 

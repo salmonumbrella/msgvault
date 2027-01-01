@@ -6,11 +6,7 @@ import (
 	"strings"
 )
 
-// migratePersonSweepBatchPurposeV2 widens the provider call journal's purpose
-// vocabulary from the extraction pair (primary, repair) to the four purposes a
-// sweep attempt can now spend: an extraction primary and its repair, plus a
-// person brief and its repair. Only the coupling constraint changes; every
-// column, key, and row is preserved.
+// Both upgrade markers rebuild directly to the current purpose vocabulary.
 func (s *Store) migratePersonSweepBatchPurposeV2(ctx context.Context) error {
 	return s.runMaintenance(ctx, func(ctx context.Context, tx *loggedTx) error {
 		if s.IsPostgreSQL() {
@@ -23,8 +19,8 @@ func (s *Store) migratePersonSweepBatchPurposeV2(ctx context.Context) error {
 // personSweepBatchPurposeCheck is the widened coupling constraint, written once
 // so the migration and the rebuilt table cannot drift from each other.
 const personSweepBatchPurposeCheck = `CHECK (
-				(call_ordinal = 0 AND purpose IN ('primary', 'brief')) OR
-				(call_ordinal = 1 AND purpose IN ('repair', 'brief_repair'))
+				(call_ordinal = 0 AND purpose IN ('primary', 'brief', 'note_capture')) OR
+				(call_ordinal = 1 AND purpose IN ('repair', 'brief_repair', 'note_capture_repair'))
 			)`
 
 func migratePersonSweepBatchPurposeV2SQLite(ctx context.Context, tx *loggedTx) error {
@@ -36,7 +32,7 @@ func migratePersonSweepBatchPurposeV2SQLite(ctx context.Context, tx *loggedTx) e
 	if err := validatePersonSweepBatchPurposeRows(ctx, tx); err != nil {
 		return err
 	}
-	if strings.Contains(definition, "'brief_repair'") {
+	if strings.Contains(definition, "'note_capture_repair'") {
 		return nil
 	}
 	statements := []string{
@@ -118,8 +114,8 @@ func migratePersonSweepBatchPurposeV2PostgreSQL(ctx context.Context, tx *loggedT
 func validatePersonSweepBatchPurposeRows(ctx context.Context, tx *loggedTx) error {
 	var invalid int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM person_sweep_batches
-		WHERE NOT ((call_ordinal = 0 AND purpose IN ('primary', 'brief')) OR
-		           (call_ordinal = 1 AND purpose IN ('repair', 'brief_repair')))`,
+		WHERE NOT ((call_ordinal = 0 AND purpose IN ('primary', 'brief', 'note_capture')) OR
+		           (call_ordinal = 1 AND purpose IN ('repair', 'brief_repair', 'note_capture_repair')))`,
 	).Scan(&invalid); err != nil {
 		return fmt.Errorf("validate person sweep call journal purposes: %w", err)
 	}

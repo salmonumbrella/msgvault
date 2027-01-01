@@ -135,52 +135,56 @@ func (s *Store) SetPersonAttributeValueContext(
 	}
 	write, err := s.runAttributeWrite(ctx, "set person attribute value", input.DryRun,
 		func(tx *loggedTx, now time.Time) (*attributeValueWrite, error) {
-			activeFrom, err := attributeActiveFrom(input.ActiveFrom, input.ActiveUntil, now)
-			if err != nil {
-				return nil, err
-			}
-			if err := s.lockPersonFactAttributeTx(
-				ctx, tx, input.PersonID, input.DefinitionSlug); err != nil {
-				return nil, err
-			}
-			definition, err := s.getAttributeDefinitionBySlugTx(
-				ctx, tx, AttributeObjectPerson, input.DefinitionSlug)
-			if err != nil {
-				return nil, err
-			}
-			if err := s.lockEmploymentPeopleTx(ctx, tx, input.PersonID); err != nil {
-				return nil, err
-			}
-			inferenceProjectionBefore, err := s.captureInferenceExportPeopleTx(ctx, tx, input.PersonID)
-			if err != nil {
-				return nil, fmt.Errorf("load inference export projection before attribute write: %w", err)
-			}
-			write, err := s.setAttributeValueTx(ctx, tx, personAttributeOwner,
-				*definition, personAttributeInput(input), activeFrom, now)
-			if err != nil {
-				return nil, err
-			}
-			if input.Source.IsDeclared() {
-				if err := s.appendManualPersonFactAttributePinTx(
-					ctx, tx, *definition, input.PersonID, personAttributeActor(input.Actor, input.Source)); err != nil {
-					return nil, err
-				}
-			}
-			if err := s.bumpPersonVCardProjectionsTx(ctx, tx, input.PersonID); err != nil {
-				return nil, err
-			}
-			if provenanceIsInferred(input.Source) {
-				if err := s.invalidateInferenceExportChangesTx(ctx, tx, inferenceProjectionBefore); err != nil {
-					return nil, err
-				}
-			} else if err := s.invalidateInferenceFullNameExposureChangesTx(
-				ctx, tx, inferenceProjectionBefore,
-			); err != nil {
-				return nil, err
-			}
-			return write, nil
+			return s.writePersonAttributeTx(ctx, tx, input, now)
 		})
 	return write.person(), err
+}
+
+func (s *Store) writePersonAttributeTx(ctx context.Context, tx *loggedTx, input PersonAttributeValueInput, now time.Time) (*attributeValueWrite, error) {
+	activeFrom, err := attributeActiveFrom(input.ActiveFrom, input.ActiveUntil, now)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.lockPersonFactAttributeTx(
+		ctx, tx, input.PersonID, input.DefinitionSlug); err != nil {
+		return nil, err
+	}
+	definition, err := s.getAttributeDefinitionBySlugTx(
+		ctx, tx, AttributeObjectPerson, input.DefinitionSlug)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.lockEmploymentPeopleTx(ctx, tx, input.PersonID); err != nil {
+		return nil, err
+	}
+	inferenceProjectionBefore, err := s.captureInferenceExportPeopleTx(ctx, tx, input.PersonID)
+	if err != nil {
+		return nil, fmt.Errorf("load inference export projection before attribute write: %w", err)
+	}
+	write, err := s.setAttributeValueTx(ctx, tx, personAttributeOwner,
+		*definition, personAttributeInput(input), activeFrom, now)
+	if err != nil {
+		return nil, err
+	}
+	if input.Source.IsDeclared() {
+		if err := s.appendManualPersonFactAttributePinTx(
+			ctx, tx, *definition, input.PersonID, personAttributeActor(input.Actor, input.Source)); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.bumpPersonVCardProjectionsTx(ctx, tx, input.PersonID); err != nil {
+		return nil, err
+	}
+	if provenanceIsInferred(input.Source) {
+		if err := s.invalidateInferenceExportChangesTx(ctx, tx, inferenceProjectionBefore); err != nil {
+			return nil, err
+		}
+	} else if err := s.invalidateInferenceFullNameExposureChangesTx(
+		ctx, tx, inferenceProjectionBefore,
+	); err != nil {
+		return nil, err
+	}
+	return write, nil
 }
 
 func (s *Store) setPersonAttributeValueTx(

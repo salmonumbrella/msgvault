@@ -489,15 +489,6 @@ func (w *Worker) runBriefCall(
 	if err != nil {
 		return nil, briefFailureClass(err), lease, call.plan.fatalError(ctx, err)
 	}
-	estimate, err := EstimateWireTokenReservation(
-		prepared.WireRequest(), window.Batch.Request.MaxOutputTokens)
-	if err != nil {
-		return nil, briefFailureClass(err), lease, call.plan.fatalError(ctx, err)
-	}
-	estimatedCost, err := EstimateCostMicroUSD(estimate, w.Config.Budgets)
-	if err != nil {
-		return nil, briefFailureClass(err), lease, call.plan.fatalError(ctx, err)
-	}
 	execution, err := w.Runner.BeginStructuredExecution(ctx, prepared)
 	if err != nil {
 		return nil, briefFailureClass(err), lease, call.plan.fatalError(ctx, err)
@@ -507,27 +498,12 @@ func (w *Worker) runBriefCall(
 		return nil, briefFailureClass(err), lease, call.plan.fatalError(ctx, err)
 	}
 
-	reservation, err := w.Store.ReservePersonSweepBudget(ctx, BudgetReservationRequest{
-		RunID: call.runID, AttemptID: call.attemptID, BatchOrdinal: call.batchOrdinal,
-		CallOrdinal: 0, Purpose: ProviderCallPurposeBrief, PersonID: lease.PersonID,
-		ProviderFingerprint: call.profile.Fingerprint,
-		UTCDate:             call.resolvedAt.UTC().Format(time.DateOnly),
-		InputHash:           prepared.WireSHA256(),
-		ItemCount:           len(window.Batch.Packet.Seeds) + len(window.Batch.Packet.Context),
-		EstimatedRequests:   1, EstimatedInputTokens: estimate.InputTokens,
-		EstimatedOutputTokens: estimate.OutputTokens, EstimatedCostMicroUSD: estimatedCost,
-		Budget: w.Config.Budgets,
-	})
+	items := len(window.Batch.Packet.Seeds) + len(window.Batch.Packet.Context)
+	current, err := w.reserveStructuredCall(ctx, call, window.Batch, prepared, items, 0, ProviderCallPurposeBrief)
 	if err != nil {
-		// Budget exhaustion defers the brief to the next run; the reservation
-		// rolled back, so there is nothing to reconcile.
 		return nil, briefFailureClass(err), lease, call.plan.fatalError(ctx, err)
 	}
-	*reservations = append(*reservations, reservation)
-
-	current := sweepProviderCall{batch: window.Batch, prepared: prepared, estimate: estimate,
-		estimatedCost: estimatedCost, reservation: reservation, callOrdinal: 0,
-		purpose: ProviderCallPurposeBrief}
+	*reservations = append(*reservations, current.reservation)
 	for {
 		renewed, renewErr := w.Store.RenewPersonSweep(ctx, lease, w.Config.LeaseDuration)
 		if renewErr != nil {
@@ -604,33 +580,11 @@ func (w *Worker) runBriefCall(
 		if repairErr != nil {
 			return nil, briefFailureClass(repairErr), lease, call.plan.fatalError(ctx, repairErr)
 		}
-		repairEstimate, estimateErr := EstimateWireTokenReservation(
-			repair.WireRequest(), window.Batch.Request.MaxOutputTokens)
-		if estimateErr != nil {
-			return nil, briefFailureClass(estimateErr), lease, call.plan.fatalError(ctx, estimateErr)
+		current, err = w.reserveStructuredCall(ctx, call, window.Batch, repair, items, 1, ProviderCallPurposeBriefRepair)
+		if err != nil {
+			return nil, briefFailureClass(err), lease, call.plan.fatalError(ctx, err)
 		}
-		repairCost, estimateErr := EstimateCostMicroUSD(repairEstimate, w.Config.Budgets)
-		if estimateErr != nil {
-			return nil, briefFailureClass(estimateErr), lease, call.plan.fatalError(ctx, estimateErr)
-		}
-		repairReservation, reserveErr := w.Store.ReservePersonSweepBudget(ctx, BudgetReservationRequest{
-			RunID: call.runID, AttemptID: call.attemptID, BatchOrdinal: call.batchOrdinal,
-			CallOrdinal: 1, Purpose: ProviderCallPurposeBriefRepair, PersonID: lease.PersonID,
-			ProviderFingerprint: call.profile.Fingerprint,
-			UTCDate:             call.resolvedAt.UTC().Format(time.DateOnly),
-			InputHash:           repair.WireSHA256(),
-			ItemCount:           len(window.Batch.Packet.Seeds) + len(window.Batch.Packet.Context),
-			EstimatedRequests:   1, EstimatedInputTokens: repairEstimate.InputTokens,
-			EstimatedOutputTokens: repairEstimate.OutputTokens,
-			EstimatedCostMicroUSD: repairCost, Budget: w.Config.Budgets,
-		})
-		if reserveErr != nil {
-			return nil, briefFailureClass(reserveErr), lease, call.plan.fatalError(ctx, reserveErr)
-		}
-		*reservations = append(*reservations, repairReservation)
-		current = sweepProviderCall{batch: window.Batch, prepared: repair, estimate: repairEstimate,
-			estimatedCost: repairCost, reservation: repairReservation, callOrdinal: 1,
-			purpose: ProviderCallPurposeBriefRepair}
+		*reservations = append(*reservations, current.reservation)
 		preparedCall = repairCall
 	}
 }
@@ -695,4 +649,25 @@ func (w *Worker) refuseForcedBrief(
 		return fmt.Errorf("person %d: %w", personID, ErrPersonBriefNotEnrolled)
 	}
 	return nil
+}
+
+func (w *Worker) reserveStructuredCall(ctx context.Context, call briefCall, batch PacketBatch, prepared PreparedStructuredRequest, items, ordinal int, purpose string) (sweepProviderCall, error) {
+	estimate, err := EstimateWireTokenReservation(prepared.WireRequest(), batch.Request.MaxOutputTokens)
+	if err != nil {
+		return sweepProviderCall{}, err
+	}
+	cost, err := EstimateCostMicroUSD(estimate, w.Config.Budgets)
+	if err != nil {
+		return sweepProviderCall{}, err
+	}
+	reservation, err := w.Store.ReservePersonSweepBudget(ctx, BudgetReservationRequest{
+		RunID: call.runID, AttemptID: call.attemptID, BatchOrdinal: batch.Ordinal, CallOrdinal: ordinal, Purpose: purpose, PersonID: call.lease.PersonID,
+		ProviderFingerprint: call.profile.Fingerprint, UTCDate: call.resolvedAt.UTC().Format(time.DateOnly),
+		InputHash: prepared.WireSHA256(), ItemCount: items, EstimatedRequests: 1, EstimatedInputTokens: estimate.InputTokens,
+		EstimatedOutputTokens: estimate.OutputTokens, EstimatedCostMicroUSD: cost, Budget: w.Config.Budgets,
+	})
+	if err != nil {
+		return sweepProviderCall{}, err
+	}
+	return sweepProviderCall{batch: batch, prepared: prepared, estimate: estimate, estimatedCost: cost, reservation: reservation, callOrdinal: ordinal, purpose: purpose}, nil
 }

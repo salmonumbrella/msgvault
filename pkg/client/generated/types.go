@@ -1632,6 +1632,14 @@ func (c Candidate) Validate() error {
 	return errors
 }
 
+type CaptureDayEntryRequest struct {
+	PersonID int64 `json:"person_id" validate:"gte=1"`
+}
+
+func (c CaptureDayEntryRequest) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(c))
+}
+
 type CardDAVAccountRequest struct {
 	BaseURL    string                         `json:"base_url" validate:"required"`
 	Connection *string                        `json:"connection,omitzero"`
@@ -4014,6 +4022,31 @@ type DecideIdentityMatchReviewedRequest struct {
 
 func (d DecideIdentityMatchReviewedRequest) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+}
+
+type DecideNoteCaptureRequest struct {
+	Decisions []NoteCaptureDecision `json:"decisions" validate:"required"`
+}
+
+func (d DecideNoteCaptureRequest) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(d.Decisions, "required"); err != nil {
+		errors = errors.Append("Decisions", err)
+	}
+	if d.Decisions != nil && len(d.Decisions) < 1 {
+		errors = errors.Add("Decisions", fmt.Sprintf("must have at least 1 items, got %d", len(d.Decisions)))
+	}
+	for i, item := range d.Decisions {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Decisions[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type DecidePersonMergeCandidateRequest struct {
@@ -10579,6 +10612,133 @@ func (n NetworkNode) Validate() error {
 	}
 	if err := typesValidator.Var(n.Label, "required"); err != nil {
 		errors = errors.Append("Label", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type NoteCapture struct {
+	CreatedAt    time.Time         `json:"created_at" validate:"required"`
+	DroppedCount int64             `json:"dropped_count"`
+	EntryID      int64             `json:"entry_id"`
+	FailureClass *string           `json:"failure_class,omitzero"`
+	ID           int64             `json:"id"`
+	Items        []NoteCaptureItem `json:"items" validate:"required"`
+	PersonID     int64             `json:"person_id"`
+	ReviewedAt   *time.Time        `json:"reviewed_at,omitempty"`
+	Status       string            `json:"status" validate:"required"`
+}
+
+func (n NoteCapture) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(n.CreatedAt, "required"); err != nil {
+		errors = errors.Append("CreatedAt", err)
+	}
+	if err := typesValidator.Var(n.Items, "required"); err != nil {
+		errors = errors.Append("Items", err)
+	}
+	for i, item := range n.Items {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Items[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(n.Status, "required"); err != nil {
+		errors = errors.Append("Status", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type NoteCaptureDecision struct {
+	Accept   bool                 `json:"accept"`
+	ItemID   int64                `json:"item_id"`
+	PersonID *int64               `json:"person_id,omitempty"`
+	Proposal *NoteCaptureProposal `json:"proposal,omitempty"`
+}
+
+func (n NoteCaptureDecision) Validate() error {
+	var errors runtime.ValidationErrors
+	if n.Proposal != nil {
+		if v, ok := any(n.Proposal).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Proposal", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type NoteCaptureItem struct {
+	AppliedRef   *string             `json:"applied_ref,omitzero"`
+	CurrentValue *string             `json:"current_value,omitzero"`
+	Decision     string              `json:"decision" validate:"required"`
+	ID           int64               `json:"id"`
+	Outcome      *string             `json:"outcome,omitzero"`
+	Proposal     NoteCaptureProposal `json:"proposal"`
+}
+
+func (n NoteCaptureItem) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(n.Decision, "required"); err != nil {
+		errors = errors.Append("Decision", err)
+	}
+	if v, ok := any(n.Proposal).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Proposal", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type NoteCaptureProposal struct {
+	DateKind   *string `json:"date_kind,omitzero"`
+	DateLabel  *string `json:"date_label,omitzero"`
+	Day        *int64  `json:"day,omitempty"`
+	Days       *int64  `json:"days,omitempty"`
+	DueDate    *string `json:"due_date,omitzero"`
+	Kind       string  `json:"kind" validate:"required"`
+	Month      *int64  `json:"month,omitempty"`
+	Quote      string  `json:"quote" validate:"required"`
+	QuoteEnd   int64   `json:"quote_end"`
+	QuoteStart int64   `json:"quote_start"`
+	Slug       *string `json:"slug,omitzero"`
+	TargetKey  *string `json:"target_key,omitzero"`
+	Title      *string `json:"title,omitzero"`
+	Value      *string `json:"value,omitzero"`
+	Year       *int64  `json:"year,omitempty"`
+}
+
+func (n NoteCaptureProposal) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(n))
+}
+
+type NoteCapturesResponse struct {
+	Captures []NoteCapture `json:"captures" validate:"required"`
+}
+
+func (n NoteCapturesResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(n.Captures, "required"); err != nil {
+		errors = errors.Append("Captures", err)
+	}
+	for i, item := range n.Captures {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Captures[%d]", i), err)
+			}
+		}
 	}
 	if len(errors) == 0 {
 		return nil

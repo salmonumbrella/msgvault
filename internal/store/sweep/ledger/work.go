@@ -97,6 +97,9 @@ func (a Attempt) LockUsageAndCheckLease(
 				return false, errors.New("person sweep lock plan batch is missing")
 			}
 		case lockWork:
+			if a.NoteCapture {
+				return true, nil
+			}
 			if !tx.Postgres {
 				return LockWork(ctx, tx, lease)
 			}

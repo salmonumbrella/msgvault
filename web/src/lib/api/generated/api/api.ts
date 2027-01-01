@@ -46,6 +46,8 @@ import type {
   CancelDeletionResponse,
   CancelMicrosoftCardDAVAuthorizationPathParameters,
   CancelSettingsPeopleCodexLoginPathParameters,
+  CaptureDayEntryPathParameters,
+  CaptureDayEntryRequest,
   CardDAVAccountRequest,
   CardDAVAccountResponse,
   CardDAVBookResponse,
@@ -116,6 +118,8 @@ import type {
   DailyNoteEntry,
   DayPage,
   DecideIdentityMatchReviewedRequest,
+  DecideNoteCapturePathParameters,
+  DecideNoteCaptureRequest,
   DecidePersonMergeCandidatePathParameters,
   DecidePersonMergeCandidateRequest,
   DeepSearchParams,
@@ -308,6 +312,8 @@ import type {
   ListPersonMatchJudgmentsParams,
   ListPersonMergesParams,
   ListPersonMergesPathParameters,
+  ListPersonNoteCapturesParams,
+  ListPersonNoteCapturesPathParameters,
   ListPersonRelationshipReviewsParams,
   ListPersonRelationshipsParams,
   ListPersonRelationshipsPathParameters,
@@ -352,6 +358,8 @@ import type {
   MessageTagResult,
   MuesliRemoteRequest,
   MuesliRemoteResult,
+  NoteCapture,
+  NoteCapturesResponse,
   OperationRunDetail,
   OperationRunsResponse,
   OperationStatusResponse,
@@ -1724,6 +1732,24 @@ export const updateDayEntry = (
   );
 };
 /**
+ * @summary Propose profile details from one authored note
+ */
+export const captureDayEntry = (
+  { id }: CaptureDayEntryPathParameters,
+  captureDayEntryRequest: CaptureDayEntryRequest,
+  options?: SecondParameter<typeof orvalFetch<NoteCapture>>,
+) => {
+  return orvalFetch<NoteCapture>(
+    {
+      url: `/api/v1/days/entries/${encodeURIComponent(String(id))}/capture`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: captureDayEntryRequest,
+    },
+    options,
+  );
+};
+/**
  * @summary Get people, activity, and notes for a day
  */
 export const getActivityDay = (
@@ -3018,6 +3044,24 @@ export const getVisualAttachmentStatus = (
   );
 };
 /**
+ * @summary Accept or reject numbered proposals from a note
+ */
+export const decideNoteCapture = (
+  { id }: DecideNoteCapturePathParameters,
+  decideNoteCaptureRequest: DecideNoteCaptureRequest,
+  options?: SecondParameter<typeof orvalFetch<NoteCapture>>,
+) => {
+  return orvalFetch<NoteCapture>(
+    {
+      url: `/api/v1/note-captures/${encodeURIComponent(String(id))}/decisions`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: decideNoteCaptureRequest,
+    },
+    options,
+  );
+};
+/**
  * @summary List normalized operation history
  */
 export const listOperationRuns = (
@@ -4046,6 +4090,23 @@ export const getPersonNetwork = (
   return orvalFetch<PersonNetwork>(
     {
       url: `/api/v1/people/${encodeURIComponent(String(id))}/network`,
+      method: "GET",
+      params,
+    },
+    options,
+  );
+};
+/**
+ * @summary List a person's latest note captures
+ */
+export const listPersonNoteCaptures = (
+  { id }: ListPersonNoteCapturesPathParameters,
+  params?: ListPersonNoteCapturesParams,
+  options?: SecondParameter<typeof orvalFetch<NoteCapturesResponse>>,
+) => {
+  return orvalFetch<NoteCapturesResponse>(
+    {
+      url: `/api/v1/people/${encodeURIComponent(String(id))}/note-captures`,
       method: "GET",
       params,
     },

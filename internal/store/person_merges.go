@@ -455,6 +455,11 @@ func (s *Store) mergePersonsOnce(
 			return fmt.Errorf("rebind absorbed person reminders: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx,
+			`UPDATE person_note_captures SET person_id = ? WHERE person_id = ?`,
+			survivor.ID, absorbed.ID); err != nil {
+			return fmt.Errorf("rebind absorbed note captures: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx,
 			`UPDATE person_participants SET person_id = ? WHERE person_id = ?`,
 			survivor.ID, absorbed.ID); err != nil {
 			return fmt.Errorf("rebind absorbed person participants: %w", err)
@@ -2203,6 +2208,9 @@ func (s *Store) reconcilePersonDailyNotesTx(
 		return fmt.Errorf("load absorbed daily note targets: %w", err)
 	}
 	for _, entryID := range entryIDs {
+		if _, err := tx.ExecContext(ctx, "UPDATE daily_note_entries SET revision=revision+1 WHERE id=?", entryID); err != nil {
+			return err
+		}
 		originalKey, err := personMergeIntegerRowKey(
 			[]string{"entry_id", "person_id"}, entryID, absorbedID,
 		)

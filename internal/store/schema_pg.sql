@@ -948,8 +948,8 @@ CREATE TABLE IF NOT EXISTS person_sweep_batches (
     created_at                  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     completed_at                TIMESTAMPTZ,
     CONSTRAINT person_sweep_batches_call_coordinate_check CHECK (
-        (call_ordinal = 0 AND purpose IN ('primary', 'brief')) OR
-        (call_ordinal = 1 AND purpose IN ('repair', 'brief_repair'))
+        (call_ordinal = 0 AND purpose IN ('primary', 'brief', 'note_capture')) OR
+        (call_ordinal = 1 AND purpose IN ('repair', 'brief_repair', 'note_capture_repair'))
     ),
     PRIMARY KEY (attempt_id, batch_ordinal, call_ordinal)
 );
@@ -3571,6 +3571,7 @@ CREATE TABLE IF NOT EXISTS daily_note_day_sequences (
 );
 
 CREATE TABLE IF NOT EXISTS daily_note_entries (
+    revision   INTEGER NOT NULL DEFAULT 1,
     id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     local_date TEXT NOT NULL CHECK (
         LENGTH(local_date) = 10
@@ -3598,6 +3599,33 @@ CREATE TABLE IF NOT EXISTS daily_note_entries (
 
 CREATE INDEX IF NOT EXISTS idx_daily_note_entries_date
     ON daily_note_entries(local_date, ordinal, id);
+
+CREATE TABLE IF NOT EXISTS person_note_captures (
+    id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    person_id     BIGINT NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+    entry_id      BIGINT NOT NULL REFERENCES daily_note_entries(id) ON DELETE CASCADE,
+    sweep_run_id  TEXT NOT NULL UNIQUE,
+    revision      INTEGER NOT NULL,
+    people_json   TEXT NOT NULL,
+    snapshot_json TEXT NOT NULL,
+    status        TEXT NOT NULL,   -- running | proposed | reviewed | stale | failed (validated in Go)
+    failure_class TEXT NOT NULL DEFAULT '',
+    dropped_count INTEGER NOT NULL DEFAULT 0,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    reviewed_at   TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_person_note_captures_person ON person_note_captures(person_id, id);
+CREATE INDEX IF NOT EXISTS idx_person_note_captures_entry ON person_note_captures(entry_id);
+CREATE TABLE IF NOT EXISTS person_note_capture_items (
+    capture_id     BIGINT NOT NULL REFERENCES person_note_captures(id) ON DELETE CASCADE,
+    ordinal        INTEGER NOT NULL,
+    proposal_json  TEXT NOT NULL,
+    decision       TEXT NOT NULL DEFAULT 'pending', -- pending | accepted | rejected | failed
+    outcome        TEXT NOT NULL DEFAULT '',        -- saved | already_present | changed_since_capture | invalid
+    applied_ref    TEXT NOT NULL DEFAULT '',        -- e.g. person_attribute_value:12, person_reminder:3
+    decided_at     TIMESTAMPTZ,
+    PRIMARY KEY(capture_id, ordinal)
+);
 
 CREATE TABLE IF NOT EXISTS person_reminders (
     id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

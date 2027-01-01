@@ -155,9 +155,9 @@ func (usage Usage) Add(right Usage) (Usage, error) {
 
 func ValidCallCoordinate(callOrdinal int, purpose string) bool {
 	switch purpose {
-	case ProviderCallPurposePrimary, ProviderCallPurposeBrief:
+	case ProviderCallPurposePrimary, ProviderCallPurposeBrief, ProviderCallPurposeNoteCapture:
 		return callOrdinal == 0
-	case ProviderCallPurposeRepair, ProviderCallPurposeBriefRepair:
+	case ProviderCallPurposeRepair, ProviderCallPurposeBriefRepair, ProviderCallPurposeNoteCaptureRepair:
 		return callOrdinal == 1
 	default:
 		return false

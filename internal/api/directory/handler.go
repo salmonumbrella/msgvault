@@ -24,6 +24,7 @@ type Handler struct {
 		ListMeetingActionsContext(ctx context.Context, query store.MeetingActionsQuery) (*meetingcontent.ActionsPage, error)
 	}
 	Agenda               PersonAgendaOperations
+	CaptureRunner        func() NoteCaptureRunner
 	BriefGenerator       func() PersonBriefGenerator
 	SenderAuth           func(ctx context.Context, id, sourceID int64, messageType, from string) *senderauth.Verdict
 	ClockNow             func() time.Time

@@ -102,13 +102,15 @@ func (s *Store) ClaimPersonSweep(
 func (s *Store) finalizeReclaimedPersonSweepAttempts(
 	ctx context.Context, tx dbcore.BoundTx, personID, currentFence int64,
 ) error {
-	query := `SELECT id, run_id FROM person_sweep_attempts
-		WHERE person_id = ? AND status = 'running' AND lease_fence < ?
-		ORDER BY id`
+	return s.finalizeAbandonedAttempts(ctx, tx, "person_id = ? AND lease_fence < ? AND NOT (lease_fence = 0 AND cursor_envelope_json = '[]')", personID, currentFence)
+}
+
+func (s *Store) finalizeAbandonedAttempts(ctx context.Context, tx dbcore.BoundTx, condition string, args ...any) error {
+	query := "SELECT id, run_id FROM person_sweep_attempts WHERE status = 'running' AND " + condition + " ORDER BY id"
 	if tx.Postgres {
 		query += " FOR NO KEY UPDATE"
 	}
-	rows, err := tx.QueryContext(ctx, query, personID, currentFence)
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("list abandoned person sweep attempts: %w", err)
 	}

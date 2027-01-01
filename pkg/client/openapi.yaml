@@ -1847,6 +1847,16 @@ components:
         - first_seen_at
         - last_seen_at
       type: object
+    CaptureDayEntryRequest:
+      additionalProperties: false
+      properties:
+        person_id:
+          format: int64
+          minimum: 1
+          type: integer
+      required:
+        - person_id
+      type: object
     CardDAVAccountRequest:
       additionalProperties: false
       properties:
@@ -4256,6 +4266,17 @@ components:
           type: string
       required:
         - review_token
+      type: object
+    DecideNoteCaptureRequest:
+      additionalProperties: false
+      properties:
+        decisions:
+          items:
+            $ref: "#/components/schemas/NoteCaptureDecision"
+          minItems: 1
+          type: array
+      required:
+        - decisions
       type: object
     DecidePersonMergeCandidateRequest:
       additionalProperties: false
@@ -10731,6 +10752,134 @@ components:
         - entity_id
         - label
         - hop
+      type: object
+    NoteCapture:
+      properties:
+        created_at:
+          format: date-time
+          type: string
+        dropped_count:
+          format: int64
+          type: integer
+        entry_id:
+          format: int64
+          type: integer
+        failure_class:
+          type: string
+        id:
+          format: int64
+          type: integer
+        items:
+          items:
+            $ref: "#/components/schemas/NoteCaptureItem"
+          type: array
+        person_id:
+          format: int64
+          type: integer
+        reviewed_at:
+          format: date-time
+          type: string
+        status:
+          type: string
+      required:
+        - id
+        - person_id
+        - entry_id
+        - status
+        - dropped_count
+        - items
+        - created_at
+      type: object
+    NoteCaptureDecision:
+      additionalProperties: false
+      properties:
+        accept:
+          type: boolean
+        item_id:
+          format: int64
+          type: integer
+        person_id:
+          format: int64
+          type: integer
+        proposal:
+          $ref: "#/components/schemas/NoteCaptureProposal"
+      required:
+        - item_id
+        - accept
+      type: object
+    NoteCaptureItem:
+      properties:
+        applied_ref:
+          type: string
+        current_value:
+          type: string
+        decision:
+          type: string
+        id:
+          format: int64
+          type: integer
+        outcome:
+          type: string
+        proposal:
+          $ref: "#/components/schemas/NoteCaptureProposal"
+      required:
+        - id
+        - proposal
+        - decision
+      type: object
+    NoteCaptureProposal:
+      additionalProperties: false
+      properties:
+        date_kind:
+          type: string
+        date_label:
+          type: string
+        day:
+          format: int64
+          type: integer
+        days:
+          format: int64
+          type: integer
+        due_date:
+          type: string
+        kind:
+          type: string
+        month:
+          format: int64
+          type: integer
+        quote:
+          type: string
+        quote_end:
+          format: int64
+          type: integer
+        quote_start:
+          format: int64
+          type: integer
+        slug:
+          type: string
+        target_key:
+          type: string
+        title:
+          type: string
+        value:
+          type: string
+        year:
+          format: int64
+          type: integer
+      required:
+        - kind
+        - quote
+        - quote_start
+        - quote_end
+      type: object
+    NoteCapturesResponse:
+      properties:
+        captures:
+          items:
+            $ref: "#/components/schemas/NoteCapture"
+          type: array
+      required:
+        - captures
       type: object
     NoteTarget:
       properties:
@@ -25189,6 +25338,102 @@ paths:
       summary: Edit an authored daily entry
       tags:
         - API
+  /api/v1/days/entries/{id}/capture:
+    post:
+      operationId: captureDayEntry
+      parameters:
+        - description: Positive durable identifier
+          in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CaptureDayEntryRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NoteCapture"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "415":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Propose profile details from one authored note
+      tags:
+        - API
   /api/v1/days/{date}:
     get:
       operationId: getActivityDay
@@ -30624,6 +30869,84 @@ paths:
       summary: Get visual attachment embedding status
       tags:
         - API
+  /api/v1/note-captures/{id}/decisions:
+    post:
+      operationId: decideNoteCapture
+      parameters:
+        - description: Positive durable identifier
+          in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DecideNoteCaptureRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NoteCapture"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "415":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Accept or reject numbered proposals from a note
+      tags:
+        - API
   /api/v1/operations/runs:
     get:
       operationId: listOperationRuns
@@ -35041,6 +35364,70 @@ paths:
       security:
         - apiKey: []
       summary: Get a bounded curated person network
+      tags:
+        - API
+  /api/v1/people/{id}/note-captures:
+    get:
+      operationId: listPersonNoteCaptures
+      parameters:
+        - description: Durable person ID
+          in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - description: Filter by capture status
+          in: query
+          name: status
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NoteCapturesResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: List a person's latest note captures
       tags:
         - API
   /api/v1/people/{id}/notes/append:

@@ -877,6 +877,30 @@ type UpdateDayEntryErrorResponseJSON503 = ErrorResponse
 
 type UpdateDayEntryErrorResponseJSONDefault = ErrorResponse
 
+type CaptureDayEntryResponse = NoteCapture
+
+type CaptureDayEntryErrorResponse = ErrorResponse
+
+type CaptureDayEntryErrorResponseJSON = ErrorResponse
+
+type CaptureDayEntryErrorResponseJSON403 = ErrorResponse
+
+type CaptureDayEntryErrorResponseJSON404 = ErrorResponse
+
+type CaptureDayEntryErrorResponseJSON409 = ErrorResponse
+
+type CaptureDayEntryErrorResponseJSON415 = ErrorResponse
+
+type CaptureDayEntryErrorResponseJSON422 = ErrorResponse
+
+type CaptureDayEntryErrorResponseJSON429 = ErrorResponse
+
+type CaptureDayEntryErrorResponseJSON500 = ErrorResponse
+
+type CaptureDayEntryErrorResponseJSON502 = ErrorResponse
+
+type CaptureDayEntryErrorResponseJSONDefault = ErrorResponse
+
 type GetActivityDayResponse = DayPage
 
 type GetActivityDayErrorResponse = ErrorResponse
@@ -2433,6 +2457,24 @@ type GetVisualAttachmentStatusResponse = Status
 
 type GetVisualAttachmentStatusErrorResponse = ErrorResponse
 
+type DecideNoteCaptureResponse = NoteCapture
+
+type DecideNoteCaptureErrorResponse = ErrorResponse
+
+type DecideNoteCaptureErrorResponseJSON = ErrorResponse
+
+type DecideNoteCaptureErrorResponseJSON403 = ErrorResponse
+
+type DecideNoteCaptureErrorResponseJSON404 = ErrorResponse
+
+type DecideNoteCaptureErrorResponseJSON415 = ErrorResponse
+
+type DecideNoteCaptureErrorResponseJSON500 = ErrorResponse
+
+type DecideNoteCaptureErrorResponseJSON503 = ErrorResponse
+
+type DecideNoteCaptureErrorResponseJSONDefault = ErrorResponse
+
 type ListOperationRunsResponse = OperationRunsResponse
 
 type ListOperationRunsErrorResponse = OperationErrorResponse
@@ -3494,6 +3536,20 @@ type GetPersonNetworkErrorResponseJSON = ErrorResponse
 type GetPersonNetworkErrorResponseJSON503 = ErrorResponse
 
 type GetPersonNetworkErrorResponseJSONDefault = ErrorResponse
+
+type ListPersonNoteCapturesResponse = NoteCapturesResponse
+
+type ListPersonNoteCapturesErrorResponse = ErrorResponse
+
+type ListPersonNoteCapturesErrorResponseJSON = ErrorResponse
+
+type ListPersonNoteCapturesErrorResponseJSON403 = ErrorResponse
+
+type ListPersonNoteCapturesErrorResponseJSON500 = ErrorResponse
+
+type ListPersonNoteCapturesErrorResponseJSON503 = ErrorResponse
+
+type ListPersonNoteCapturesErrorResponseJSONDefault = ErrorResponse
 
 type AppendPersonNoteResponse = PersonAttributeWrite
 
@@ -5806,6 +5862,24 @@ type UpdateDayEntryResp struct {
 	JSONDefault  *UpdateDayEntryErrorResponseJSONDefault
 }
 
+type CaptureDayEntryResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *CaptureDayEntryResponse
+	JSON400      *CaptureDayEntryErrorResponse
+	JSON401      *CaptureDayEntryErrorResponseJSON
+	JSON403      *CaptureDayEntryErrorResponseJSON403
+	JSON404      *CaptureDayEntryErrorResponseJSON404
+	JSON409      *CaptureDayEntryErrorResponseJSON409
+	JSON415      *CaptureDayEntryErrorResponseJSON415
+	JSON422      *CaptureDayEntryErrorResponseJSON422
+	JSON429      *CaptureDayEntryErrorResponseJSON429
+	JSON500      *CaptureDayEntryErrorResponseJSON500
+	JSON502      *CaptureDayEntryErrorResponseJSON502
+	JSONDefault  *CaptureDayEntryErrorResponseJSONDefault
+}
+
 type GetActivityDayResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
@@ -6995,6 +7069,21 @@ type GetVisualAttachmentStatusResp struct {
 	JSONDefault  *GetVisualAttachmentStatusErrorResponse
 }
 
+type DecideNoteCaptureResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *DecideNoteCaptureResponse
+	JSON400      *DecideNoteCaptureErrorResponse
+	JSON401      *DecideNoteCaptureErrorResponseJSON
+	JSON403      *DecideNoteCaptureErrorResponseJSON403
+	JSON404      *DecideNoteCaptureErrorResponseJSON404
+	JSON415      *DecideNoteCaptureErrorResponseJSON415
+	JSON500      *DecideNoteCaptureErrorResponseJSON500
+	JSON503      *DecideNoteCaptureErrorResponseJSON503
+	JSONDefault  *DecideNoteCaptureErrorResponseJSONDefault
+}
+
 type ListOperationRunsResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
@@ -7879,6 +7968,19 @@ type GetPersonNetworkResp struct {
 	JSON404      *GetPersonNetworkErrorResponseJSON
 	JSON503      *GetPersonNetworkErrorResponseJSON503
 	JSONDefault  *GetPersonNetworkErrorResponseJSONDefault
+}
+
+type ListPersonNoteCapturesResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ListPersonNoteCapturesResponse
+	JSON400      *ListPersonNoteCapturesErrorResponse
+	JSON401      *ListPersonNoteCapturesErrorResponseJSON
+	JSON403      *ListPersonNoteCapturesErrorResponseJSON403
+	JSON500      *ListPersonNoteCapturesErrorResponseJSON500
+	JSON503      *ListPersonNoteCapturesErrorResponseJSON503
+	JSONDefault  *ListPersonNoteCapturesErrorResponseJSONDefault
 }
 
 type AppendPersonNoteResp struct {
