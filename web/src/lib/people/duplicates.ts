@@ -114,7 +114,8 @@ export function mergeOutcomeLines(keep: SavedSide, other: SavedSide): string[] {
   return [
     `${name}'s name stays.`,
     ...(additions.length ? [`Adds ${new Intl.ListFormat('en').format(additions)}.`] : []),
-    `If a field that holds one value differs, such as Pronouns, ${name}'s stays and the other is listed in History.`,
-    "Not carried over: the other person's pinned fields, and notes or dates on a relationship or job both have.",
+    `Where only one value fits, such as Pronouns, ${name}'s stays and the other is listed in History.`,
+    `If both have the same current job or connection, ${name}'s notes and dates on it stay and the other's are not kept.`,
+    "The other person's pins are not kept, so automatic updates may change those fields.",
   ];
 }

@@ -393,9 +393,43 @@ participant link in the same guarded operation. A link into one saved profile
 extends its participant bindings, while a candidate spanning two different saved
 profiles requires a separate [person merge](#merge-duplicate-profiles-and-reverse-a-merge).
 
-In the Web UI, open **People → Filter → Possible duplicates**. A stale decision
-refreshes the pair. Review the changed evidence before choosing **Merge** or
-**Keep separate** again; your draft notes remain available.
+### Compare a pair in the Web UI
+
+1. Open **People → Filter → Possible duplicates** and select a pair. Both
+   people's details appear side by side, differences first. Details that match
+   fold into one **Same** line. On a phone, **Back to list** returns to the pairs.
+2. For two saved people, check **Person to keep**. msgvault preselects the one
+   with more details.
+3. Read **After the merge**, then choose **Merge into** that person or
+   **Keep separate**.
+
+The person you keep also gets the other's emails, phones, addresses, dates,
+categories and linked contacts. Some details work differently:
+
+- The kept person's name stays. Where only one value fits, such as Pronouns,
+  theirs stays and the other is listed in their **History**.
+- If both have the same current job or connection, the kept person's notes and
+  dates on it stay. The other's are not kept.
+- The other person's [pins](/docs/usage/people-automation/) are not kept, so
+  automatic updates may change those fields.
+
+**Undo** works for up to 8 seconds. Deciding another pair, changing pages or
+leaving the view saves the decision sooner. After that, you may be able to
+[split the two people](/docs/web-ui/#saved-profiles-and-possible-duplicates)
+from the kept person's **History**, but not always. That's also where to find a
+merge of two saved people; **History** in Possible duplicates doesn't list it.
+
+| Key | Action |
+|---|---|
+| `J` / `K`, `↓` / `↑` | Open the next or previous pair |
+| `L` | Merge; on **Check carefully**, press it twice |
+| `H` | Keep separate |
+| `Z` | Undo, while **Undo** is showing |
+
+If a pair changed since you opened it, msgvault asks you to compare it again
+instead of saving your decision. Some pairs, such as one with an address-book
+card, may only offer **Keep separate**. Under **Evidence and notes** you can add
+a note. For two saved people, it's saved only with **Keep separate**.
 
 Review notes are private profile data. Avoid putting unnecessary personal
 details in them. For the matching CLI and token-guarded API, see the

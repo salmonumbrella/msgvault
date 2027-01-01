@@ -53,7 +53,7 @@
   /** Why a pair can't merge as it stands. */
   function blockerLine(blocker: string | undefined): string {
     if (!blocker || blocker === 'person_merge_required') return '';
-    return blocker.replaceAll('_', ' ').replace(/^./, letter => letter.toUpperCase()) + '.';
+    return "These two can't be merged here. You can still keep them separate.";
   }
 
   function decided(): string {
@@ -151,7 +151,7 @@
         <section class="outcome" aria-labelledby={`outcome-${candidate.id}`}>
           <h3 id={`outcome-${candidate.id}`}>After the merge</h3>
           <ul>{#each mergeOutcomeLines(merge.survivor, merge.absorbed) as line (line)}<li>{line}</li>{/each}</ul>
-          <p class="muted">You can undo for 8 seconds. After that, you may be able to split them from {personName(merge.survivor.person)}'s History, but not always.</p>
+          <p class="muted">You can undo for up to 8 seconds, until you decide another pair or leave this page. After that, you may be able to split them from {personName(merge.survivor.person)}'s History, but not always.</p>
         </section>
       {/if}
 

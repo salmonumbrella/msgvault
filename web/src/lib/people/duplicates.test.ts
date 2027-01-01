@@ -21,6 +21,6 @@ it('folds matching saved and linked addresses and prefers more shown values, the
   expect(suggestKeeper(a, b)).toBe(9);
   const lines = mergeOutcomeLines(b, a);
   expect(lines.slice(0, 2)).toEqual(["Synthetic One's name stays.", 'Adds 1 address and 1 linked contact.']);
-  expect(lines.join(' ')).toContain('pinned fields');
+  expect(lines.join(' ')).toContain('pins are not kept');
   expect(lines.join(' ')).not.toMatch(/split|undo/i);
 });

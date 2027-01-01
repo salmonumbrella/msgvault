@@ -480,7 +480,7 @@ it.each([
     expect(controller.rows).toEqual(reconciliation === 'failed' ? [accepted] : [candidate(2)]);
     expect(controller.getDecisionDraft(1)).toBe('');
     expect(controller.summaries.has('participant:999')).toBe(decision === 'reject');
-    if (reconciliation === 'pending') expect(controller.status).toContain('accepted');
+    if (reconciliation === 'pending') expect(controller.status).toBe('Merged.');
     if (reconciliation === 'failed') {
       expect(controller.pageError).toBe('Reload failed');
       expect(controller.decisionError).toBeNull();

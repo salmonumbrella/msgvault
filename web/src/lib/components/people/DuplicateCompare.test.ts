@@ -70,7 +70,7 @@ it('shows an unsaved sender beside an address-book card and says why it cannot m
   const { requests } = await open(row);
   await screen.findByText(/^3 messages, last .+, across all linked contacts$/);
   expect(screen.getByText('Address-book contact', { selector: 'span.name' })).toBeDefined();
-  expect(screen.getByText('Endpoint unsupported.')).toBeDefined();
+  expect(screen.getByText("These two can't be merged here. You can still keep them separate.")).toBeDefined();
   expect(button('Merge').disabled).toBe(true);
   expect(button('Keep separate').disabled).toBe(false);
   expect(screen.queryByRole('radio')).toBeNull();
