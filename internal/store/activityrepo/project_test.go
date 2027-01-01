@@ -214,6 +214,7 @@ func TestProjectActivityBatchRetractsAndMovesDirectEvidenceAuthoritatively(t *te
 			Queue:                   candidate.Queue,
 			TimezoneTransition:      candidate.TimezoneTransition,
 			DirectLimitTransition:   candidate.DirectLimitTransition,
+			PersonChanges:           candidate.PersonChanges,
 			IdentityRevision:        candidate.IdentityRevision,
 			AccountIdentityRevision: candidate.AccountIdentityRevision,
 			ConversationID:          candidate.ConversationID,
@@ -970,4 +971,82 @@ func TestProjectActivityBatchClearsOnlyTransactionLocalDirtyAtReconciledEpoch(t 
 		`SELECT dirty_at FROM person_contact_state WHERE person_id = ?`, personID,
 	).Scan(&dirty))
 	assert.False(dirty.Valid)
+}
+
+func TestPersonChangeRejectsOldBatch(t *testing.T) {
+	ctx := t.Context()
+	f, personID := activityfixture.New(t)
+	repo := activityrepo.New(f.Store)
+	sam := f.EnsureParticipant("sam@example.com", "Sam", "example.com")
+	now := time.Date(2026, 7, 30, 12, 0, 0, 0, time.UTC)
+	var person *store.Person
+	for _, action := range []string{"save", "delete"} {
+		id := f.NewMessage().WithSourceMessageID(action).WithSentAt(now).Create(t, f.Store)
+		load := func() []activityrepo.Projection {
+			return []activityrepo.Projection{activityfixture.ForMessage(t, f, id, personID, now)}
+		}
+		old := load()
+		var err error
+		if action == "save" {
+			person, _, err = f.Store.CreatePersonFromParticipant(sam)
+		} else {
+			err = f.Store.DeletePerson(person.ID, person.Revision)
+		}
+		require.NoError(t, err)
+		_, err = repo.ProjectActivityBatchContext(ctx, old)
+		var stale *activityrepo.ErrProjectionStale
+		require.ErrorAs(t, err, &stale)
+		_, err = repo.ProjectActivityBatchContext(ctx, load())
+		require.NoError(t, err)
+	}
+	_, found, err := repo.ParticipantPageContext(ctx, 1)
+	require.NoError(t, err)
+	assert.False(t, found, "single-participant deletion needs no replay")
+}
+
+func TestPersonChangeDuringRecompute(t *testing.T) {
+	ctx := t.Context()
+	f, first := activityfixture.New(t)
+	repo := activityrepo.New(f.Store)
+	sam, err := f.Store.CreateStandalonePersonContext(ctx, store.PersonCreateInput{
+		Name: "Sam", Emails: []store.PersonCreateContact{{Value: "sam@example.com"}},
+	})
+	require.NoError(t, err)
+	participant := f.EnsureParticipant("sam@example.com", "Sam", "example.com")
+	now := time.Date(2026, 7, 30, 12, 0, 0, 0, time.UTC)
+	sender := f.EnsureParticipant("activity-contact@example.com", "Activity Contact", "example.com")
+	message := f.NewMessage().WithSentAt(now).Build()
+	message.SenderID = sql.NullInt64{Int64: sender, Valid: true}
+	id, err := f.Store.UpsertMessage(message)
+	require.NoError(t, err)
+	require.NoError(t, f.Store.ReplaceMessageRecipients(id, "to", []int64{participant}, []string{"Sam"}))
+	_, err = repo.ProjectActivityBatchContext(ctx, []activityrepo.Projection{activityfixture.ForMessage(t, f, id, first, now)})
+	require.NoError(t, err)
+	rev := activityfixture.CleanContactStates(t, f.Store, first, sam.ID)
+	require.NoError(t, repo.MarkContactStateDirtyContext(ctx, sam.ID))
+	selected, err := repo.StaleContactStatePersonsContext(ctx, 10)
+	require.NoError(t, err)
+	require.Equal(t, []int64{sam.ID}, selected)
+	saved, _, err := f.Store.CreatePersonFromParticipant(participant)
+	require.NoError(t, err)
+	require.Equal(t, sam.ID, saved.ID)
+	require.NoError(t, repo.MarkContactStateDirtyContext(ctx, first))
+	ready, err := repo.StaleContactStatePersonsContext(ctx, 10)
+	require.NoError(t, err)
+	require.Equal(t, []int64{first}, ready)
+	require.NoError(t, repo.RecomputeContactStateContext(ctx, append(selected, first), rev))
+	assert.False(t, activityfixture.ContactDirtyAt(t, f.Store, first).Valid)
+	assert.True(t, activityfixture.ContactDirtyAt(t, f.Store, sam.ID).Valid)
+	page, found, err := repo.ParticipantPageContext(ctx, 2)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, []int64{id}, page.MessageIDs)
+	require.NoError(t, f.Store.DeletePerson(saved.ID, saved.Revision))
+	_, _, err = f.Store.CreatePersonFromParticipant(participant)
+	require.NoError(t, err)
+	require.NoError(t, repo.AdvanceParticipantPageContext(ctx, page))
+	next, found, err := repo.ParticipantPageContext(ctx, 2)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, page.MessageIDs, next.MessageIDs, "old completion cannot remove a newer mark")
 }

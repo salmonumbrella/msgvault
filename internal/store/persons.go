@@ -190,6 +190,9 @@ func (s *Store) createPersonFromComponentTx(
 		if _, err := s.bumpIdentityRevisionContext(ctx, tx); err != nil {
 			return nil, false, err
 		}
+		if err := activityrecord.RecordPersonChange(ctx, s.coreTx(tx), map[int64][]int64{personID: members}); err != nil {
+			return nil, false, err
+		}
 	}
 	if bindingsChanged {
 		if err := s.coalescePersonSweepPeopleTx(ctx, tx, []int64{personID}); err != nil {
@@ -365,6 +368,11 @@ func (s *Store) DeletePersonWithEnrichmentSuppressionsContext(
 	})
 }
 
+func personParticipantIDsTx(ctx context.Context, tx *loggedTx, id int64) ([]int64, error) {
+	return personMergeRowIDsTx(ctx, tx,
+		`SELECT participant_id FROM person_participants WHERE person_id = ? ORDER BY participant_id`, id)
+}
+
 func (s *Store) deletePersonOnce(ctx context.Context, input DeletePersonEnrichmentInput) error {
 	id, expectedRevision := input.PersonID, input.ExpectedRevision
 	return s.withTxContext(ctx, func(tx *loggedTx) error {
@@ -530,6 +538,10 @@ func (s *Store) deletePersonOnce(ctx context.Context, input DeletePersonEnrichme
 			return fmt.Errorf("read person %d UID before delete: %w", id, err)
 		}
 
+		participants, err := personParticipantIDsTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
 		var deletedUID string
 		err = tx.QueryRowContext(ctx,
 			`DELETE FROM persons WHERE id = ? AND revision = ? RETURNING vcard_uid`,
@@ -543,8 +555,13 @@ func (s *Store) deletePersonOnce(ctx context.Context, input DeletePersonEnrichme
 		if err := retireDeletedPersonUIDTx(ctx, tx, deletedUID); err != nil {
 			return err
 		}
-		_, err = s.bumpIdentityRevisionContext(ctx, tx)
-		return err
+		if _, err = s.bumpIdentityRevisionContext(ctx, tx); err != nil {
+			return err
+		}
+		if len(participants) < 2 {
+			participants = nil
+		}
+		return activityrecord.RecordPersonChange(ctx, s.coreTx(tx), map[int64][]int64{0: participants})
 	})
 }
 

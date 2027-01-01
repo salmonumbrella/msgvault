@@ -36,6 +36,8 @@ var (
 )
 
 type projectorStore interface {
+	ParticipantPageContext(ctx context.Context, limit int) (activityrepo.ParticipantPage, bool, error)
+	AdvanceParticipantPageContext(ctx context.Context, page activityrepo.ParticipantPage) error
 	ActivityProjectionCursorContext(ctx context.Context, pass, target string) (int64, error)
 	SetActivityProjectionCursorContext(ctx context.Context, pass, target string, afterID int64) error
 	ExpandActivityConversationQueueContext(ctx context.Context, checkpoint func() error) (bool, error)
@@ -238,7 +240,7 @@ func (p *Projector) RunOnce(ctx context.Context) (RunResult, error) {
 		p.location, p.maxDirectCounterparts, &result); err != nil {
 		return result, err
 	}
-	return result, nil
+	return p.finishPersonChanges(ctx, transition, directTransition, result, false)
 }
 
 func (p *Projector) RunBackstop(ctx context.Context) (RunResult, error) {
@@ -275,6 +277,43 @@ func (p *Projector) RunBackstop(ctx context.Context) (RunResult, error) {
 	if err := p.drainQueue(ctx, nil, &transition, &directTransition,
 		p.location, p.maxDirectCounterparts, &result); err != nil {
 		return result, err
+	}
+	return p.finishPersonChanges(ctx, transition, directTransition, result, true)
+}
+
+// Replay existing events last so long histories do not delay new mail.
+func (p *Projector) finishPersonChanges(
+	ctx context.Context, timezone activityrecord.TimezoneTransition,
+	direct activityrecord.DirectLimitTransition, result RunResult, recompute bool,
+) (RunResult, error) {
+	for {
+		page, found, err := p.store.ParticipantPageContext(ctx, p.batchSize)
+		if err != nil {
+			return result, err
+		}
+		if !found {
+			if !recompute {
+				return result, nil
+			}
+			break
+		}
+		if err := projectionCheckpoint(ctx); err != nil {
+			return result, err
+		}
+		candidates, err := p.store.LoadActivityCandidatesByIDContext(ctx, page.MessageIDs)
+		if err != nil {
+			return result, err
+		}
+		if err := p.projectCandidates(ctx, candidates, nil, &timezone, &direct, p.location, p.maxDirectCounterparts, &result); err != nil {
+			return result, err
+		}
+		if err := p.store.AdvanceParticipantPageContext(ctx, page); err != nil {
+			return result, err
+		}
+		recompute = true
+		if len(candidates) == 0 {
+			useProjectionBatch(ctx)
+		}
 	}
 	recomputed, err := p.RecomputeStale(ctx)
 	result.merge(recomputed)
@@ -916,6 +955,7 @@ func (p *Projector) projections(
 			Queue:                   candidate.Queue,
 			TimezoneTransition:      candidate.TimezoneTransition,
 			DirectLimitTransition:   candidate.DirectLimitTransition,
+			PersonChanges:           candidate.PersonChanges,
 			IdentityRevision:        candidate.IdentityRevision,
 			AccountIdentityRevision: candidate.AccountIdentityRevision,
 			ConversationID:          candidate.ConversationID,

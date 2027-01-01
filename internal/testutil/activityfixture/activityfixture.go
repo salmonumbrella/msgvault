@@ -108,6 +108,7 @@ func FromCandidate(
 			Queue:                   candidate.Queue,
 			TimezoneTransition:      candidate.TimezoneTransition,
 			DirectLimitTransition:   candidate.DirectLimitTransition,
+			PersonChanges:           candidate.PersonChanges,
 			IdentityRevision:        candidate.IdentityRevision,
 			AccountIdentityRevision: candidate.AccountIdentityRevision,
 			ConversationID:          candidate.ConversationID,

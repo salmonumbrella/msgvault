@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"go.kenn.io/msgvault/internal/personfacts"
+	"go.kenn.io/msgvault/internal/store/activityrecord"
 	"go.kenn.io/msgvault/internal/textutil"
 )
 
@@ -234,6 +235,9 @@ func (s *Store) CreateStandalonePersonContext(
 			return err
 		}
 		if _, err := s.bumpIdentityRevisionContext(ctx, tx); err != nil {
+			return err
+		}
+		if err := activityrecord.RecordPersonChange(ctx, s.coreTx(tx), nil); err != nil {
 			return err
 		}
 		person, err = s.getPersonTx(ctx, tx, id)

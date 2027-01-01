@@ -37,6 +37,12 @@ func (s *Store) personTierReadiness(ctx context.Context, tx *loggedTx) (PersonTi
 	if err != nil {
 		return result, err
 	}
+	if !stale {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM archive_metadata
+		WHERE `+activityrecord.ParticipantCursorSQL+`)`).Scan(&stale); err != nil {
+			return result, err
+		}
+	}
 	if stale {
 		result.Reasons = append(result.Reasons, "projection_pending")
 	}

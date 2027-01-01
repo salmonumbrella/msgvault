@@ -205,6 +205,10 @@ func TestPersonTierReadiness(t *testing.T) {
 	ready = tierReadiness(t, f)
 	assert.True(ready.Ready)
 	assert.Empty(ready.Reasons)
+	participant := f.EnsureParticipant("sam@example.com", "Sam", "example.com")
+	_, _, err = f.Store.CreatePersonFromParticipant(participant)
+	require.NoError(err)
+	assert.Contains(tierReadiness(t, f).Reasons, "projection_pending")
 }
 
 func TestPersonTierSignalsOwnerBoundThroughSecondParticipant(t *testing.T) {

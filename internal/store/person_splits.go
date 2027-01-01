@@ -16,7 +16,6 @@ import (
 	"strings"
 
 	"go.kenn.io/msgvault/internal/store/activityrecord"
-	"go.kenn.io/msgvault/internal/store/dbcore"
 	"go.kenn.io/msgvault/internal/store/dbschema"
 	"go.kenn.io/msgvault/internal/store/personmerge"
 )
@@ -429,14 +428,12 @@ func (s *Store) splitPersonMergeOnce(
 		if err != nil {
 			return err
 		}
-		accountRevision, err := dbcore.AccountIdentityRevision(ctx, tx)
+		revisions, _, err := activityrecord.CurrentRevisions(ctx, tx)
 		if err != nil {
 			return err
 		}
 		if err := s.recomputePersonSplitActivityTx(
-			ctx, tx, request.SourcePersonID, newPersonID, activityrecord.Revisions{
-				IdentityRevision: identityRevision, AccountIdentityRevision: accountRevision,
-			},
+			ctx, tx, request.SourcePersonID, newPersonID, revisions,
 		); err != nil {
 			return err
 		}
@@ -892,8 +889,7 @@ func loadPersonMergeJoinsTx(
 func (s *Store) personSplitNeighborsTx(
 	ctx context.Context, tx *loggedTx, sourceID int64, selected []int64,
 ) ([][]int64, error) {
-	kept, err := personMergeRowIDsTx(ctx, tx,
-		`SELECT participant_id FROM person_participants WHERE person_id = ? ORDER BY participant_id`, sourceID)
+	kept, err := personParticipantIDsTx(ctx, tx, sourceID)
 	if err != nil {
 		return nil, fmt.Errorf("load split source participants: %w", err)
 	}

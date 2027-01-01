@@ -660,7 +660,8 @@ func TestLoadActivityCandidateResolvesSourceOwnersWithoutDuplicateCounterparts(t
 	require.NoError(err)
 	accountIdentityRevision, err := f.Store.AccountIdentityRevision()
 	require.NoError(err)
-	assert.Equal(identityRevision, got.IdentityRevision)
+	assert.Equal(int64(1), got.PersonChanges)
+	assert.Equal(identityRevision, got.IdentityRevision+got.PersonChanges)
 	assert.Equal(accountIdentityRevision, got.AccountIdentityRevision)
 }
 

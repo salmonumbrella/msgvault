@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"go.kenn.io/msgvault/internal/store/activityrecord"
-	"go.kenn.io/msgvault/internal/store/dbcore"
 	"go.kenn.io/msgvault/internal/store/dbschema"
 	"go.kenn.io/msgvault/internal/store/enrichment/ledger"
 	"go.kenn.io/msgvault/internal/store/personmerge"
@@ -466,15 +465,12 @@ func (s *Store) mergePersonsOnce(
 		if err != nil {
 			return err
 		}
-		accountRevision, err := dbcore.AccountIdentityRevision(ctx, tx)
+		revisions, _, err := activityrecord.CurrentRevisions(ctx, tx)
 		if err != nil {
 			return err
 		}
 		if err := s.reconcilePersonActivityStateTx(
-			ctx, tx, survivor.ID, absorbed.ID, activityrecord.Revisions{
-				IdentityRevision:        identityRevision,
-				AccountIdentityRevision: accountRevision,
-			},
+			ctx, tx, survivor.ID, absorbed.ID, revisions,
 		); err != nil {
 			return err
 		}
