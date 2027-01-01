@@ -15,8 +15,7 @@
     candidate: IdentityMatchCandidate;
     narrow: boolean;
     onOpenPerson: (personID: number) => void;
-    /** Given where the pair has replaced the list. */
-    onBack?: () => void;
+    onBack: () => void;
   }
 
   let { controller, candidate, narrow, onOpenPerson, onBack }: Props = $props();
@@ -90,7 +89,7 @@
 <article class="compare" aria-label={`${sides[0]!.name} and ${sides[1]!.name}`} id={`duplicate-${candidate.id}`}>
   <div class="scroll" {@attach overlayScrollbars()}>
     <div class="content">
-      {#if onBack}<div><Button label="Back to list" surface="soft" size="sm" onclick={onBack} /></div>{/if}
+      {#if narrow}<div><Button label="Back to list" surface="soft" size="sm" onclick={onBack} /></div>{/if}
       <!-- Outside the header so the names stay in view down to the decision. -->
       <h2 class="columns" tabindex="-1" data-pair-heading>
         {#each sides as side (side.which)}

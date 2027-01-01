@@ -12,12 +12,10 @@
   interface Props {
     controller: DirectoryReviewController;
     narrow: boolean;
-    /** The open pair replaces the list. */
-    stacked: boolean;
     onOpenPerson: (personID: number) => void;
   }
 
-  let { controller, narrow, stacked, onOpenPerson }: Props = $props();
+  let { controller, narrow, onOpenPerson }: Props = $props();
   let root = $state<HTMLElement>();
   const history = $derived(controller.history);
   const shown = $derived(controller.shown);
@@ -26,7 +24,7 @@
 
   $effect(() => { void controller.rows; untrack(() => controller.requestSummaries()); });
   $effect(() => {
-    const wide = !stacked;
+    const wide = !narrow;
     untrack(() => controller.setWide(wide));
     return () => controller.setWide(false);
   });
@@ -51,7 +49,7 @@
 
   async function open(candidate: IdentityMatchCandidate): Promise<void> {
     if (candidate.id !== controller.selected?.id) void controller.openPair(candidate);
-    if (stacked) controller.focus = { on: 'heading' };
+    if (narrow) controller.focus = { on: 'heading' };
   }
 
   async function back(): Promise<void> {
@@ -116,7 +114,7 @@
 {#snippet pane()}
   {#if controller.selected}
     {#key controller.selected.id}
-      <DuplicateCompare {controller} candidate={controller.selected} {narrow} {onOpenPerson} onBack={stacked ? () => void back() : undefined} />
+      <DuplicateCompare {controller} candidate={controller.selected} {narrow} {onOpenPerson} onBack={() => void back()} />
     {/key}
   {/if}
 {/snippet}
@@ -130,7 +128,7 @@
     </div>
   {/if}
   <div class="body">
-    {#if stacked}
+    {#if narrow}
       {#if controller.selected}{@render pane()}{:else}{@render list()}{/if}
     {:else}
       <SplitPane ariaLabel="Resize possible duplicates list" storageKey="msgvault.people.duplicates-pane.size" initialSize={380} minPrimary={300} maxPrimary={480}>

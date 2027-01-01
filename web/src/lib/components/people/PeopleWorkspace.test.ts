@@ -191,7 +191,7 @@ it.each([{ width: 1200, covers: false }, { width: 600, covers: true }])('Escape 
   } finally { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
 });
 
-it.each([{ width: 959, stacked: true }, { width: 960, stacked: false }])('gives the duplicates list way to the open pair below 960px: $width px', async ({ width, stacked }) => {
+it.each([{ width: 719, narrow: true }, { width: 720, narrow: false }])('gives the duplicates list way to the open pair below 720px: $width px', async ({ width, narrow }) => {
   const observers = new Map<Element, ResizeObserverCallback>();
   vi.stubGlobal('ResizeObserver', class {
     constructor(private callback: ResizeObserverCallback) {}
@@ -210,10 +210,9 @@ it.each([{ width: 959, stacked: true }, { width: 960, stacked: false }])('gives 
     const root = screen.getByRole('main', { name: 'People' });
     await act(() => observers.get(root)?.([{ target: root, contentRect: { width } } as unknown as ResizeObserverEntry], {} as ResizeObserver));
     const separate = await screen.findByRole('button', { name: 'Keep separate' });
-    expect(screen.queryByRole('button', { name: 'Back to list' }) !== null).toBe(stacked);
-    expect(document.querySelector('[data-row]') === null).toBe(stacked);
-    // A window this wide still has a keyboard.
-    expect(separate.textContent).toContain('H');
+    expect(screen.queryByRole('button', { name: 'Back to list' }) !== null).toBe(narrow);
+    expect(document.querySelector('[data-row]') === null).toBe(narrow);
+    expect(separate.textContent?.includes('H')).toBe(!narrow);
   } finally { view.unmount(); reviews.destroy(); controller.destroy(); directory.destroy(); state.destroy(); }
 });
 

@@ -15,7 +15,7 @@ async function open(row: IdentityMatchCandidate, extra: Omit<Archive, 'rows'> = 
   controller.requestSummaries();
   void controller.openPair(controller.rows[0]);
   const onOpenPerson = vi.fn();
-  render(DuplicateCompare, { controller, candidate: controller.rows[0]!, narrow: false, onOpenPerson });
+  render(DuplicateCompare, { controller, candidate: controller.rows[0]!, narrow: false, onOpenPerson, onBack: vi.fn() });
   return { ...archive, onOpenPerson };
 }
 
