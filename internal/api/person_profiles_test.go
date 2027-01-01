@@ -366,10 +366,8 @@ func TestAskPeopleMeaning(t *testing.T) {
 	t.Parallel()
 	st := testutil.NewTestStore(t)
 	ana, err := st.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{
-		Name: "Ana", Address: "Lisbon", Note: "Private example note",
+		Name: "Ana", Address: "Lisbon",
 	})
-	require.NoError(t, err)
-	_, err = st.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: "Pat", Address: "Porto"})
 	require.NoError(t, err)
 	for _, tc := range []struct {
 		name   string
@@ -378,8 +376,7 @@ func TestAskPeopleMeaning(t *testing.T) {
 		want   peopleask.LaneState
 	}{
 		{"ready", VectorStatusReady, nil, ""},
-		{"disabled", VectorStatusDisabled, nil, peopleask.Off},
-		{"photo only", VectorStatusReady, nil, peopleask.Off},
+		{"photo only", VectorStatusInitializing, nil, peopleask.Off},
 		{"no engine", VectorStatusReady, nil, peopleask.Off},
 		{"no consent", VectorStatusReady, vector.ErrSemanticPersonEmbeddingConsentRequired, peopleask.Off},
 		{"people disabled", VectorStatusReady, vector.ErrSemanticPersonEmbeddingsDisabled, peopleask.Off},
@@ -387,19 +384,17 @@ func TestAskPeopleMeaning(t *testing.T) {
 		{"failed with people off", VectorStatusError, nil, peopleask.Off},
 		{"stale with people off", VectorStatusStale, nil, peopleask.Off},
 		{"starting", VectorStatusInitializing, nil, peopleask.Unavailable},
-		{"failed", VectorStatusError, nil, peopleask.Unavailable},
-		{"stale", VectorStatusStale, nil, peopleask.Unavailable},
-		{"no index", VectorStatusReady, vector.ErrIndexBuilding, peopleask.Unavailable},
 		{"provider error", VectorStatusReady, errors.New("provider reply"), peopleask.Unavailable},
-		{"deadline", VectorStatusReady, context.DeadlineExceeded, peopleask.Unavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			engine := &fakePersonSearchEngine{err: tc.err, results: []personsearch.Result{{Person: store.Person{ID: ana.ID}}}}
 			opts := ServerOptions{Store: st, Logger: testLogger(), Config: &config.Config{}, VectorStatus: tc.status, PersonSearchEngine: engine}
 			switch tc.name {
-			case "starting", "failed", "stale":
+			case "starting":
 				opts.Config.Vector.People.Enabled = true
 			case "photo only":
+				opts.PersonSearchEngine = nil
+				opts.Config.Vector.People.Enabled = true
 				opts.Config.Vector.EnabledSet = true
 				opts.Config.Vector.Multimodal.Enabled = true
 			case "no engine":

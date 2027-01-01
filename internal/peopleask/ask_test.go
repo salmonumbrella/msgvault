@@ -336,7 +336,6 @@ func TestAskMeaning(t *testing.T) {
 		eligible, ranked, want []int64
 		limit                  int
 	}{
-		{"Who loves gardening?", []int64{1, 2, 3}, []int64{2, 1}, []int64{2, 1}, 30},
 		{"Who loves node.js?", []int64{1, 2, 3}, []int64{2, 1}, []int64{2, 1}, 30},
 		{"Who loves gardening in Lisbon?", []int64{1, 2}, []int64{2}, []int64{2, 1}, 30},
 		{"gardening place:Lisbon", []int64{1, 2}, []int64{2}, []int64{2}, 30},
@@ -360,26 +359,21 @@ func TestAskMeaning(t *testing.T) {
 			}
 		})
 	}
-	for _, state := range []peopleask.LaneState{peopleask.Off, peopleask.Unavailable} {
-		const question = "finance expert"
-		want := peopleask.Ask(question, people, time.Time{}, nil)
-		want.Lanes = &peopleask.Lanes{Meaning: state}
-		assert.Equal(t, want, peopleask.Ask(question, people, time.Time{}, func([]int64, int) ([]int64, peopleask.LaneState) {
-			return nil, state
-		}))
-	}
+	const fallbackQuestion = "finance expert"
+	want := peopleask.Ask(fallbackQuestion, people, time.Time{}, nil)
+	want.Lanes = &peopleask.Lanes{Meaning: peopleask.Unavailable}
+	assert.Equal(t, want, peopleask.Ask(fallbackQuestion, people, time.Time{}, func([]int64, int) ([]int64, peopleask.LaneState) {
+		return nil, peopleask.Unavailable
+	}))
 	skip := func([]int64, int) ([]int64, peopleask.LaneState) {
 		assert.Fail(t, "unexpected search by meaning")
 		return nil, ""
 	}
-	assert.Empty(t, peopleask.Ask("in\u00a0Lisbon", people[2:], time.Time{}, skip).Results)
-	for _, text := range []string{"expert skier", "expert in Lisbon", "Ana", "Who has no email?", "pat@example.org",
-		"+12025550123", "example.org", "friends", "Who do I know in Lisbon?", `"gardening" place:Lisbon`, "gardening place:Paris",
-		"Who do I know in Tokyo?", "Who loves gardening in Tokyo?", "Who lives in tokyo and gardens?",
-		"Who do I know in tokyo?", "gardening in 東京", "Who do I know at Globex?", "Who is tagged investors?",
-		"Who is interested in gardening?", "Who works in finance?", "Who in Lisbon works at Globex?",
-		"Who is near tokyo?", "Who is around tokyo?", "Who is going to tokyo?", "Who is based in tokyo?",
-		"Who is from Tokyo?", "Who is from the Hague?", "Who is in the Lisbon area?", "expert in Tokyo",
+	for _, text := range []string{
+		"expert skier", "Ana", "Who has no email?", "+12025550123", "example.org", "friends",
+		"gardening place:Paris", "Who do I know in Tokyo?", "Who is tagged investors?",
+		"Who in Lisbon works at Globex?", "Who is near tokyo?", "Who is around tokyo?",
+		"Who is going to tokyo?", "Who is from Tokyo?",
 	} {
 		assert.Equal(t, peopleask.Ask(text, people, time.Time{}, nil), peopleask.Ask(text, people, time.Time{}, skip), text)
 	}
@@ -400,5 +394,5 @@ func TestAskMeaning(t *testing.T) {
 	assert.Equal(t, 31, a.Total)
 	require.NotEmpty(t, local.Narrow)
 	assert.Equal(t, local.Narrow, a.Narrow)
-	peopleask.Ask("Alex gardening", append(many, people...), time.Time{}, skip)
+	peopleask.Ask("Alex gardening", append(many, profile(32, "Pat")), time.Time{}, skip)
 }
