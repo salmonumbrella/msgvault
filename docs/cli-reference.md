@@ -5014,6 +5014,27 @@ Pass inline text, `@path`, or `-` (stdin) to `--text`. Every subcommand accepts
 [private notes](/docs/usage/people/#keep-private-notes) for how Notes work with
 search, MCP, and CardDAV.
 
+### person note
+
+On unreleased `main`, ask your people provider to suggest profile details from
+one dated note, then choose which to save:
+
+| Command | Purpose |
+|---|---|
+| `person note capture <entry-id> --person <person-id>` | Send the note to the provider and print numbered suggestions |
+| `person note decide <capture-id> [--accept <items>] [--reject <items>]` | Save or reject suggestions |
+
+The note must be linked to `--person`. `--accept` and `--reject` take item
+numbers separated by commas, and you must pass at least one of them. To accept
+a mention, add a person ID: `4=17` links mention 4 to person 17. Items you leave
+out stay pending.
+
+An accepted item that can't be saved shows `failed` with the reason, and the
+command still exits successfully. Check each item's result. Both commands accept
+`--json`. See
+[Capture details from a note](usage/people-automation.md#capture-details-from-a-note)
+for setup, how to find a note's ID, and what the provider receives.
+
 ### person search and files
 
 | Command | Purpose |
@@ -5816,7 +5837,7 @@ differs.
 | `--model` | prompt | Codex model ID available to the signed-in account |
 | `--reasoning-effort` | prompt | Supported effort for the chosen model |
 | `--retention-posture`, `--training-posture` | required | Explicit operator assertions |
-| `--source` | required | Repeatable: `conversation_text` or `meeting_text` |
+| `--source` | required | Repeatable: `conversation_text`, `meeting_text`, or `authored_note` |
 | `--source-since` | required | Earliest disclosed date, `YYYY-MM-DD` |
 | `--source-until` | absent | Latest disclosed date, on or after `--source-since` |
 | `--allow-sensitive` | explicit decision required | `true` permits archive evidence; `false` permits only synthetic checks |
@@ -5925,7 +5946,7 @@ host or pass `--local`.
 | `--model` | unchanged | Provider model identifier |
 | `--retention-posture` | unchanged | Provider retention assertion |
 | `--training-posture` | unchanged | Provider training assertion |
-| `--source` | unchanged | Allowed source class; repeatable, replaces the existing list |
+| `--source` | unchanged | Allowed source class: `conversation_text`, `meeting_text`, or `authored_note`; repeatable, replaces the existing list |
 | `--source-since` | unchanged | Earliest disclosed source date |
 | `--source-until` | unchanged | Latest disclosed source date |
 | `--allow-sensitive` | unchanged | Allow sensitive text in provider packets |

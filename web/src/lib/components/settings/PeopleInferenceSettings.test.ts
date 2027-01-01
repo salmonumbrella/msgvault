@@ -142,6 +142,7 @@ describe('PeopleInferenceSettings', () => {
     await fireEvent.input(screen.getByLabelText('Profile name'), { target: { value: 'routed' } });
     await fireEvent.input(screen.getByLabelText('Model ID'), { target: { value: 'model-one' } });
     await fireEvent.input(screen.getByLabelText('API key'), { target: { value: 'synthetic-secret' } });
+    expect((screen.getByLabelText('Your notes') as HTMLInputElement).checked).toBe(false);
     await fireEvent.click(screen.getByLabelText('Conversation text'));
     await fireEvent.input(screen.getByLabelText('Archive data since (YYYY-MM-DD)'), { target: { value: '2025-01-01' } });
     await fireEvent.input(screen.getByLabelText('Retention statement'), { target: { value: 'No retention' } });
@@ -168,6 +169,8 @@ describe('PeopleInferenceSettings', () => {
     expect(screen.getByText('Model shared-model, set by Partner')).toBeDefined();
     await fireEvent.input(screen.getByLabelText('Profile name'), { target: { value: 'routed' } });
     await fireEvent.click(screen.getByLabelText('Conversation text'));
+    expect((screen.getByLabelText('Your notes') as HTMLInputElement).checked).toBe(false);
+    await fireEvent.click(screen.getByLabelText('Your notes'));
     await fireEvent.input(screen.getByLabelText('Archive data since (YYYY-MM-DD)'), { target: { value: '2025-01-01' } });
     await fireEvent.input(screen.getByLabelText('Retention statement'), { target: { value: 'No retention' } });
     await fireEvent.input(screen.getByLabelText('Training statement'), { target: { value: 'No training' } });
@@ -177,7 +180,8 @@ describe('PeopleInferenceSettings', () => {
     await waitFor(() => expect(sharedController.busy).toBe(false));
     const writes = shared.requests.filter((request) => request.method !== 'GET');
     expect(writes).toHaveLength(1);
-    await expect(writes[0]!.json()).resolves.toEqual({ ...preset, preset_id: 'shared', model: 'shared-model' });
+    await expect(writes[0]!.json()).resolves.toEqual({ ...preset, preset_id: 'shared', model: 'shared-model',
+      allowed_sources: ['conversation_text', 'authored_note'] });
   });
 
   it('resets a selected shared provider when reloading after the offer is withdrawn', async () => {

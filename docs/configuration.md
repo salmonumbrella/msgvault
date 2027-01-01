@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: Configuration
 description: Configuration file reference, environment variables, and file locations.
 ---
@@ -237,6 +237,16 @@ seed or context evidence is marked sensitive. A profile with
 synthetic capability check, which sends no archive text. Setting
 `allow_sensitive = true` permits sending verbatim archive text to your selected
 provider.
+
+`allowed_sources` lists what the provider may read:
+
+| Value | Allows |
+|---|---|
+| `conversation_text` | Text from messages and email |
+| `meeting_text` | Text from meetings |
+| `authored_note` | One of your dated notes, only when you [capture details from it](usage/people-automation.md#capture-details-from-a-note). Sweeps and briefs never read it. |
+
+Changing this list requires a new check and consent, then a daemon restart.
 
 You can use four protocols today: `openai_chat`, `openai_responses`,
 `anthropic_messages`, and `google_generate_content`. A fifth protocol,
