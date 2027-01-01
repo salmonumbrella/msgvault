@@ -24,6 +24,7 @@ func TestAppleQuotedStanza(t *testing.T) {
 	}{
 		{name: "other wire fields", metadata: "\x08\x96\x01\x11abcdefgh\x1a\x03abc\x25abcd\x2a\x03abc", want: "abc"},
 		{name: "field 5 varint", metadata: "\x28\x01"},
+		{name: "quote followed by varint", metadata: "\x2a\x03abc\x28\x01", want: "abc"},
 		{name: "empty stanza", metadata: "\x2a\x00"},
 		{name: "invalid stanza", metadata: "\x2a\x02a\x00"},
 		{name: "truncated tag", metadata: "\x80"},

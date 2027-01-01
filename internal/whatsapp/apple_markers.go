@@ -15,7 +15,7 @@ import (
 // appleChatMarkerVersion names the marker layout and the message derivation
 // it vouches for. Bump it when either changes so the next import compares
 // every chat again.
-const appleChatMarkerVersion = 3
+const appleChatMarkerVersion = 4
 
 // appleChatMarkerState is the Apple import's source sync cursor: one change
 // marker per chat, valid only after the sync run that wrote it and under the
@@ -50,6 +50,8 @@ type appleChatAggregate struct {
 	Members      int64
 	MemberRowSum int64
 	MemberOptSum int64
+	// Edits can arrive in a receipt without changing the message row.
+	Edits [sha256.Size]byte
 	// Ambiguous marks a chat with rows lacking Z_OPT; it is always read.
 	Ambiguous bool
 }
@@ -159,11 +161,11 @@ func appleChatMarker(
 	}
 	// Stored as a short digest: the cursor is read with every source and
 	// shouldn't carry contact names.
-	sum := sha256.Sum256(fmt.Appendf(nil, "%d %q %q %d %d %v %d %d %d %d %d %d %d",
+	sum := sha256.Sum256(fmt.Appendf(nil, "%d %q %q %d %d %v %d %d %d %d %d %d %d %x",
 		conversationID, chat.RawJID, chat.Name, aggregate.Messages, aggregate.MaxRowID,
 		aggregate.LatestDate,
 		aggregate.OptSum, aggregate.OptMix, aggregate.RowSum, aggregate.RowMix,
-		aggregate.Members, aggregate.MemberRowSum, aggregate.MemberOptSum,
+		aggregate.Members, aggregate.MemberRowSum, aggregate.MemberOptSum, aggregate.Edits,
 	))
 	return hex.EncodeToString(sum[:8])
 }
