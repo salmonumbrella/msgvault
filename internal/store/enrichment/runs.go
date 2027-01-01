@@ -402,7 +402,10 @@ func (s *Store) RecoverPersonEnrichmentRunsContext(ctx context.Context, recovere
 	var recovered int64
 	err := s.owner.WriteOnce(ctx, func(tx dbcore.BoundTx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT id FROM person_enrichment_runs
-			WHERE state = 'running' ORDER BY id`)
+			WHERE state = 'running' OR id IN (
+				SELECT run_id FROM person_enrichment_attempts
+				WHERE state = 'uncertain_start' AND completed_at IS NULL)
+			ORDER BY id`)
 		if err != nil {
 			return fmt.Errorf("list person enrichment runs for recovery: %w", err)
 		}

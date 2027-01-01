@@ -352,44 +352,68 @@ func TestPersonEnrichmentRecoveryDropsOnlySettledTrigger(t *testing.T) {
 }
 
 func TestPersonEnrichmentRecoverySettlesReclaimedStart(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	profile := enrichmentBudgetProfile(t, 10, 1200, 1200, 1200)
-	st, claims := newBudgetClaims(t, profile)
-	repo := enrichment.New(st)
-	start := claims[0].start
-	start.HardCostCap = true
-	start.GuaranteedMaxCost = personenrichment.Cost{Currency: "USD", AmountMicros: 600}
-	attempt, _, err := repo.BeginAttempt(t.Context(), claims[0].token, start)
-	require.NoError(err)
+	for _, state := range []string{"running", "closed"} {
+		t.Run(state, func(t *testing.T) {
+			require := require.New(t)
+			assert := assert.New(t)
+			profile := enrichmentBudgetProfile(t, 10, 1200, 1200, 1200)
+			st, claims := newBudgetClaims(t, profile)
+			repo := enrichment.New(st)
+			start := claims[0].start
+			start.HardCostCap = true
+			start.GuaranteedMaxCost = personenrichment.Cost{Currency: "USD", AmountMicros: 600}
+			attempt, _, err := repo.BeginAttempt(t.Context(), claims[0].token, start)
+			require.NoError(err)
 
-	now := time.Date(2026, 8, 22, 12, 5, 0, 0, time.UTC)
-	store.SetPersonEnrichmentClockForTest(st, func() time.Time { return now })
-	lease, err := repo.ClaimWork(t.Context(), personenrichment.ClaimOptions{
-		RunID: start.RunID, Owner: "worker-reclaim", ProviderName: profile.Name,
-		ProfileFingerprint: profile.Fingerprint, Now: now, LeaseDuration: time.Minute,
-	})
-	require.NoError(err)
-	require.NotNil(lease)
-	require.NotNil(lease.ActiveAttempt)
-	require.Equal(attempt.ID, lease.ActiveAttempt.ID)
-	require.Equal("uncertain_start", lease.ActiveAttempt.State)
+			now := time.Date(2026, 8, 22, 12, 5, 0, 0, time.UTC)
+			store.SetPersonEnrichmentClockForTest(st, func() time.Time { return now })
+			lease, err := repo.ClaimWork(t.Context(), personenrichment.ClaimOptions{
+				RunID: start.RunID, Owner: "worker-reclaim", ProviderName: profile.Name,
+				ProfileFingerprint: profile.Fingerprint, Now: now, LeaseDuration: time.Minute,
+			})
+			require.NoError(err)
+			require.NotNil(lease)
+			require.NotNil(lease.ActiveAttempt)
+			require.Equal(attempt.ID, lease.ActiveAttempt.ID)
+			require.Equal("uncertain_start", lease.ActiveAttempt.State)
 
-	// The daemon stops before MarkUncertainStart can settle the reservation.
-	_, err = repo.RecoverPersonEnrichmentRunsContext(t.Context(), now)
-	require.NoError(err)
-	stored, err := repo.GetPersonEnrichmentAttemptContext(t.Context(), attempt.ID)
-	require.NoError(err)
-	assert.NotNil(stored.CompletedAt)
-	counters, err := repo.GetPersonEnrichmentRunCountersContext(t.Context(), start.RunID)
-	require.NoError(err)
-	assert.Zero(counters.CostReservedUSDMicros)
-	assert.Equal(int64(600), counters.CostChargedUSDMicros)
-	work, err := repo.ListPersonEnrichmentWorkContext(t.Context(), enrichment.PersonEnrichmentWorkFilter{
-		PersonID: start.PersonID, Limit: 1,
-	})
-	require.NoError(err)
-	assert.Empty(work)
+			// The daemon stops before MarkUncertainStart can settle the reservation.
+			var closed *enrichment.PersonEnrichmentRun
+			if state == "closed" {
+				// Older recovery released the work and closed the run without settling the attempt.
+				_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE person_enrichment_work
+					SET run_id = NULL, active_attempt_id = NULL, lease_owner = NULL, lease_until = NULL
+					WHERE run_id = ?`), start.RunID)
+				require.NoError(err)
+				require.NoError(repo.CompleteRun(t.Context(), start.RunID, personenrichment.RunCompletion{CompletedAt: now}))
+				closed, err = repo.GetPersonEnrichmentRunContext(t.Context(), start.RunID)
+				require.NoError(err)
+			}
+
+			_, err = repo.RecoverPersonEnrichmentRunsContext(t.Context(), now.Add(time.Minute))
+			require.NoError(err)
+			stored, err := repo.GetPersonEnrichmentAttemptContext(t.Context(), attempt.ID)
+			require.NoError(err)
+			assert.NotNil(stored.CompletedAt)
+			if assert.NotNil(stored.FailureClass) {
+				assert.Equal("uncertain_start", *stored.FailureClass)
+			}
+			counters, err := repo.GetPersonEnrichmentRunCountersContext(t.Context(), start.RunID)
+			require.NoError(err)
+			assert.Zero(counters.CostReservedUSDMicros)
+			assert.Equal(int64(600), counters.CostChargedUSDMicros)
+			work, err := repo.ListPersonEnrichmentWorkContext(t.Context(), enrichment.PersonEnrichmentWorkFilter{
+				PersonID: start.PersonID, Limit: 1,
+			})
+			require.NoError(err)
+			assert.Empty(work)
+			if closed != nil {
+				after, err := repo.GetPersonEnrichmentRunContext(t.Context(), start.RunID)
+				require.NoError(err)
+				assert.Equal(closed, after)
+			}
+		})
+	}
 }
 
 func TestPersonEnrichmentRecoveryReconcilesUncertainStartCostOnce(t *testing.T) {
