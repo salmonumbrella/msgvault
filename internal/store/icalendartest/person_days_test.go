@@ -2,6 +2,7 @@ package icalendartest
 
 import (
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -42,7 +43,7 @@ func TestPersonDaysRepeatingMeeting(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
-			st, id := projectPersonMeetings(t, tc.ics, "UTC", false)
+			st, id := projectPersonMeetings(t, tc.ics, "UTC")
 			cfg := config.NewDefaultConfig()
 			cfg.Data.DataDir = t.TempDir()
 			src, err := timeline.NewStoreSources(st, cfg)
@@ -77,7 +78,7 @@ func TestPersonDaysRepeatingMeeting(t *testing.T) {
 	}
 }
 
-func projectPersonMeetings(t *testing.T, ics, zone string, email bool) (*store.Store, int64) {
+func projectPersonMeetings(t *testing.T, ics, zone string, hours ...int) (*store.Store, int64) {
 	t.Helper()
 	ctx := t.Context()
 	st := testutil.NewTestStore(t)
@@ -89,12 +90,14 @@ func projectPersonMeetings(t *testing.T, ics, zone string, email bool) (*store.S
 	require.NoError(t, st.DB().QueryRowContext(ctx, `SELECT id FROM participants WHERE email_address = 'ada@example.test'`).Scan(&participant))
 	person, _, err := st.CreatePersonFromParticipant(participant)
 	require.NoError(t, err)
-	if email {
+	if len(hours) > 0 {
 		f := storetest.NewOn(t, st)
 		owner := f.EnsureParticipant("owner@example.test", "Owner", "example.test")
-		id := f.NewMessage().WithSentAt(time.Date(2024, 3, 12, 12, 0, 0, 0, time.UTC)).Create(t, st)
-		require.NoError(t, st.ReplaceMessageRecipients(id, "from", []int64{participant}, []string{"Ada"}))
-		require.NoError(t, st.ReplaceMessageRecipients(id, "to", []int64{owner}, []string{"Owner"}))
+		for _, h := range hours {
+			id := f.NewMessage().WithSourceMessageID(strconv.Itoa(h)).WithSentAt(time.Date(2024, 3, 12, h, 0, 0, 0, time.UTC)).Create(t, st)
+			require.NoError(t, st.ReplaceMessageRecipients(id, "from", []int64{participant}, []string{"Ada"}))
+			require.NoError(t, st.ReplaceMessageRecipients(id, "to", []int64{owner}, []string{"Owner"}))
+		}
 	}
 	projector, err := activity.NewProjector(activityrepo.New(st), activity.Options{Timezone: zone})
 	require.NoError(t, err)
@@ -105,7 +108,7 @@ func projectPersonMeetings(t *testing.T, ics, zone string, email bool) (*store.S
 }
 
 func TestPersonDaysMeetingPages(t *testing.T) {
-	st, id := projectPersonMeetings(t, event("DTSTART:20240305T160000Z\r\nDTEND:20240305T163000Z\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\n"), "UTC", true)
+	st, id := projectPersonMeetings(t, event("DTSTART:20240305T160000Z\r\nDTEND:20240305T163000Z\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\n"), "UTC", 12)
 	req := store.PersonDaysRequest{PersonID: id, From: "2024-03-12", To: "2024-03-19", Limit: 1, Offset: 1}
 	page, err := st.PersonDaysContext(t.Context(), req)
 	require.NoError(t, err)
@@ -123,6 +126,29 @@ func TestPersonDaysMeetingPages(t *testing.T) {
 	assert.Equal(t, int64(2), day.ActivityTotalCount)
 	require.Len(t, day.Activity, 1)
 	assert.Equal(t, 16, day.Activity[0].OccurredAt.Hour())
+
+	a := event("DTSTART:20240305T160000Z\r\nDTEND:20240305T163000Z\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\n")
+	b := strings.NewReplacer("weekly@", "two@", "T16", "T10").Replace(a)
+	st, id = projectPersonMeetings(t, a+b, "UTC", 8, 9, 12, 14, 18, 20)
+	get := func(limit, offset int) *store.PersonDayPage {
+		d, err := st.PersonDayContext(t.Context(), store.PersonDayRequest{PersonID: id, LocalDate: "2024-03-12", Limit: limit, Offset: offset})
+		require.NoError(t, err)
+		require.Equal(t, int64(8), d.ActivityTotalCount)
+		return d
+	}
+	var hours []int
+	all := get(100, 0).Activity
+	for _, r := range all {
+		hours = append(hours, r.OccurredAt.Hour())
+	}
+	require.Equal(t, []int{20, 18, 16, 14, 12, 10, 9, 8}, hours)
+	for limit := 1; limit <= 9; limit++ {
+		for offset := range 11 {
+			lo := min(offset, 8)
+			require.Equal(t, all[lo:min(lo+limit, 8)], get(limit, offset).Activity, "limit %d offset %d", limit, offset)
+		}
+	}
+	require.Empty(t, get(5, math.MaxInt).Activity)
 }
 
 func TestPersonDaysMeetingDates(t *testing.T) {
@@ -138,26 +164,54 @@ func TestPersonDaysMeetingDates(t *testing.T) {
 	}{
 		{"local across DST", event("DTSTART:20240305T010000Z\r\nDTEND:20240305T013000Z\r\nRRULE:FREQ=WEEKLY;COUNT=2\r\n"), []string{"2024-03-11", "2024-03-04"}},
 		{"all day", event("DTSTART;VALUE=DATE:20240305\r\nDTEND;VALUE=DATE:20240306\r\nRRULE:FREQ=WEEKLY;COUNT=2\r\n"), []string{"2024-03-12", "2024-03-05"}},
-		{"no end", event(start + weekly), []string{"2024-03-19", "2024-03-12", "2024-03-05"}},
-		{"long finite", event(start + "RRULE:FREQ=WEEKLY;COUNT=520\r\n"), []string{"2024-03-19", "2024-03-12", "2024-03-05"}},
+		{"no end", event(start + weekly), []string{"2024-03-26", "2024-03-19", "2024-03-12", "2024-03-05"}},
+		{"long finite", event(start + "RRULE:FREQ=WEEKLY;COUNT=520\r\n"), []string{"2024-03-26", "2024-03-19", "2024-03-12", "2024-03-05"}},
 		{"future", event(strings.ReplaceAll(start, "20240305", "20240525") + weekly), []string{"2024-05-25"}},
 		{"finite", event(strings.ReplaceAll(start, "20240305", "20240525") + "RRULE:FREQ=WEEKLY;COUNT=2\r\n"), []string{"2024-05-25"}},
+		{"edited into the future", event(start+"RRULE:FREQ=WEEKLY;COUNT=3\r\n") + event("RECURRENCE-ID:20240312T160000Z\r\nDTSTART:20240409T160000Z\r\nDTEND:20240409T163000Z\r\n"), []string{"2024-03-19", "2024-03-05"}},
+		{"future all day in Berlin", "BEGIN:VTIMEZONE\r\nTZID:Europe/Berlin\r\nBEGIN:STANDARD\r\nDTSTART:19701025T030000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nX-WR-TIMEZONE:Europe/Berlin\r\n" + event("DTSTART;VALUE=DATE:20240501\r\nDTEND;VALUE=DATE:20240502\r\nRRULE:FREQ=DAILY\r\n"), []string{"2024-05-01"}},
+		{"future across DST", event("DTSTART;TZID=America/New_York:20250308T090000\r\nDTEND;TZID=America/New_York:20250308T093000\r\nRRULE:FREQ=DAILY\r\n"), []string{"2025-03-08"}},
+		{"future extra date", event(strings.ReplaceAll(start, "20240305", "20240525") + "RRULE:FREQ=WEEKLY\r\nRDATE:20240525T180000Z\r\n"), []string{"2024-05-25"}},
+		{"future first cancelled", event(strings.ReplaceAll(start, "20240305", "20240525")+weekly) + event("RECURRENCE-ID:20240525T160000Z\r\n"+strings.ReplaceAll(start, "20240305", "20240525")+"STATUS:CANCELLED\r\n"), []string{}},
 		{"unsupported", event(strings.ReplaceAll(start, "20240305", "20240306")+hourly) + other, []string{"2024-03-12", "2024-03-05"}},
 		{"unsupported cancelled", event(start+hourly) + event(cancel), []string{}},
 		{"work limit", event(strings.ReplaceAll(start, "20240305", "18000305")+"RRULE:FREQ=DAILY\r\nEXDATE:18000305T160000Z\r\n") + other, []string{"2024-03-12", "2024-03-05"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st, id := projectPersonMeetings(t, tc.ics, "America/New_York", false)
+			st, id := projectPersonMeetings(t, tc.ics, "America/New_York")
 			for _, to := range []string{"", "2025-12-31"} {
 				page, err := st.PersonDaysContext(t.Context(), store.PersonDaysRequest{PersonID: id, Now: now, To: to})
 				require.NoError(t, err)
 				dates := []string{}
 				for _, d := range page.Days {
 					dates = append(dates, d.LocalDate)
+					assert.Equal(t, int64(1), d.EventCount)
 				}
 				assert.Equal(t, tc.want, dates)
 				assert.Equal(t, int64(len(tc.want)), page.TotalCount)
 			}
 		})
 	}
+}
+
+func TestPersonDaysMissingCancellation(t *testing.T) {
+	const start = "DTSTART:20240305T160000Z\r\nDTEND:20240305T163000Z\r\n"
+	series := event(start + "RRULE:FREQ=WEEKLY;COUNT=2\r\n")
+	cancel := event("RECURRENCE-ID:20240305T160000Z\r\n" + start + "STATUS:CANCELLED\r\n")
+	other := strings.NewReplacer("weekly@", "other@", "20240305", "20240306").Replace(series)
+	st, id := projectPersonMeetings(t, series+cancel+other, "UTC")
+	ctx := t.Context()
+	result, err := st.DB().ExecContext(ctx, "DELETE FROM message_raw WHERE message_id IN (SELECT message_id FROM calendar_events WHERE status = 'cancelled')")
+	require.NoError(t, err)
+	n, err := result.RowsAffected()
+	require.NoError(t, err)
+	require.Equal(t, int64(1), n)
+	page, err := st.PersonDaysContext(ctx, store.PersonDaysRequest{PersonID: id})
+	require.NoError(t, err)
+	require.Len(t, page.Days, 2)
+	assert.Equal(t, "2024-03-13", page.Days[0].LocalDate)
+	assert.Equal(t, "2024-03-06", page.Days[1].LocalDate)
+	day, err := st.PersonDayContext(ctx, store.PersonDayRequest{PersonID: id, LocalDate: "2024-03-12"})
+	require.NoError(t, err)
+	assert.Empty(t, day.Activity)
 }

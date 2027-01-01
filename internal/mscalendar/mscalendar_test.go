@@ -16,7 +16,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/msgvault/internal/activity"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/store/activityrepo"
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
@@ -67,6 +69,7 @@ type graphState struct {
 	pageEdits    bool // Graph pages the expanded edits
 	dropSeries   bool // the series was deleted in Outlook
 	cancelEdit   bool // the moved occurrence was cancelled
+	offPattern   bool
 	customSeries bool
 	customEdit   bool // the moved occurrence has a custom Outlook zone
 	broken       bool
@@ -143,6 +146,10 @@ func fakeGraph(t *testing.T, state *graphState) *httptest.Server {
 	})
 	mux.HandleFunc("/me/events/series-1", func(w http.ResponseWriter, r *http.Request) {
 		body, exception := seriesBody, exception
+		if state.offPattern {
+			body = strings.ReplaceAll(body, "2027-01-05", "2027-01-03")
+			body += `,"attendees":[{"type":"required","status":{"response":"accepted"},"emailAddress":{"name":"Pat","address":"pat@example.com"}}]`
+		}
 		if state.customSeries {
 			body = strings.ReplaceAll(body, "Eastern Standard Time", "tzone://Microsoft/Custom")
 		}
@@ -679,4 +686,25 @@ func TestSyncPastBrokenSeries(t *testing.T) {
 	assert.Len(t, ts.on(6), 1)
 	require.ErrorContains(t, err, "Missing class")
 	require.ErrorContains(t, err, "missing")
+}
+
+func TestPersonDaysOffPatternSeries(t *testing.T) {
+	ts := newTestSync(t)
+	ts.state.offPattern, ts.state.dropSingle, ts.state.undoEdit = true, true, true
+	_, err := ts.run("me@example.com")
+	require.NoError(t, err)
+	ctx := t.Context()
+	var participant int64
+	require.NoError(t, ts.st.DB().QueryRowContext(ctx, "SELECT id FROM participants WHERE email_address = 'pat@example.com'").Scan(&participant))
+	person, _, err := ts.st.CreatePersonFromParticipant(participant)
+	require.NoError(t, err)
+	projector, err := activity.NewProjector(activityrepo.New(ts.st), activity.Options{Timezone: "UTC"})
+	require.NoError(t, err)
+	_, err = projector.RunOnce(ctx)
+	require.NoError(t, err)
+	// The series starts on Sunday, but the first meeting is Tuesday.
+	page, err := ts.st.PersonDaysContext(ctx, store.PersonDaysRequest{PersonID: person.ID, Now: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)})
+	require.NoError(t, err)
+	require.Len(t, page.Days, 1)
+	assert.Equal(t, "2027-01-05", page.Days[0].LocalDate)
 }
