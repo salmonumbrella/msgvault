@@ -8,6 +8,7 @@ import { createRawSnippet, getContext, mount, tick, unmount, type ComponentProps
 
 import { meetingFixtureResponse, meetingMetrics } from '../../meetings/fixtures.test-support';
 import { personFixtureResponse } from '../people/fixtures.test-support';
+import { entries as timelineEntries } from '../../timeline/fixtures.test-support';
 import { createCaptureClient } from '../../telemetry/capture.test-support';
 import { LOAD_THROUGH_END_MAX_PAGES } from '../../explore/paging';
 import { sourceGroup } from '../../explore/fixtures.test-support';
@@ -615,6 +616,32 @@ describe('AppShell', () => {
       rendered.unmount();
       state.destroy();
       vi.unstubAllGlobals();
+    }
+  });
+
+  it('opens a Timeline message in the reader its link names', async () => {
+    window.history.replaceState(null, '', `/?explore=${encodeURIComponent(JSON.stringify({
+      workspace: 'timeline', timelineTab: 'person', timelineWith: 'person:7'
+    }))}`);
+    const client = createAPIClient(async input => {
+      const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
+      if (path === '/api/v1/timeline') return Response.json({
+        mode: 'relationship', timezone: 'UTC', now: '2026-10-23T10:00:00Z', window: { from: '2026-10-22', to: '2026-10-22' },
+        history: [timelineEntries[2]]
+      });
+      return Response.json(exploreResponse());
+    });
+    const state = new ExploreState(window);
+    const rendered = render(AppShell, { client, state });
+    try {
+      const title = await screen.findByRole('link', { name: '<img src=x onerror=alert(1)>' });
+      expect(title.getAttribute('href')).toBe('/messages/14');
+      await fireEvent.click(title);
+      // The same selection a /messages/14 link opens: a Messages row key would name no row.
+      expect(state.current).toMatchObject({ workspace: 'everything', selectedRow: 'recording:14' });
+    } finally {
+      rendered.unmount();
+      state.destroy();
     }
   });
 

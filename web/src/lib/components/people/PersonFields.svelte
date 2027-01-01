@@ -503,6 +503,11 @@
     margin: var(--space-group) 0;
   }
 
+  /* The quiet menu button has its own inset, so an address sits closer to it and fits a 300 column. */
+  .fields :global(.detail-row:has(.contact-value)) {
+    gap: var(--space-tight);
+  }
+
   /* A long address wraps inside its copy control at narrow widths, so all of it stays readable. */
   .contact-value {
     position: relative;

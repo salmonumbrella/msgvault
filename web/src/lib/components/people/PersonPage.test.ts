@@ -433,7 +433,7 @@ it('opens timeline items through the page handlers and a timeline day in Message
     history.onOpenConversation!(3);
     history.onOpenConversation!(3, 42);
     history.onOpenMeeting!(43);
-    expect(onOpenFileItem.mock.calls).toEqual([['message:41'], ['conversation:3']]);
+    expect(onOpenFileItem.mock.calls).toEqual([['recording:41'], ['conversation:3']]);
     expect(onOpenFileConversation).toHaveBeenCalledWith('conversation:3', 42, 3);
     expect(onOpenMeeting).toHaveBeenCalledWith({ message_id: 43 });
     await act(() => history.onOpenDay!('2026-07-18'));

@@ -540,25 +540,26 @@ Each active filter appears as a chip with a remove button. The **Sort** menu
 orders profiles by **Most recent**, **Name**, or **Least recently contacted**.
 
 A saved profile opens on **Timeline** even if you have no history with the
-person yet. In **Details**, each label appears once above its values, with
-**Add** below them when the field takes another. Click a value's row to edit it.
+person yet. In **Details**, each label appears once above its values. A group
+that takes another value has **Add** at the end of its label's line. Click a
+value's row to edit it.
 
 - **Labels.** Select the label beside an email, phone, or postal address, or
   **+ label** if it has none, and choose **Work**, **Home**, or **Other**.
   Phones also offer **Mobile**.
 - **Copy and remove.** Open the menu at the end of a row for **Copy** and
-  **Remove**. Selecting an email or phone also copies it.
+  **Remove**. Selecting an email or phone also copies it. A field with several
+  text values shows them as chips, each with its own remove button. Removing a
+  value asks for confirmation and keeps it visible until the save succeeds.
 - **Primary values.** **Make primary** in the same menu moves a contact value or
   address to the top of its kind. The first one has no such choice.
 - **Dates.** Dates read in words, such as "May 14, 1990". A yearly date
   such as a birthday shows **Today** or a countdown such as **in 15d** when it
   is 30 days away or less.
 
-Below the existing values, the add line offers **Add phone**, **Add email**,
-**Add address**, **Add birthday**, and **More fields**. Once a phone, email, or address kind is
-filled, it moves into **More fields**. After you fill in a birthday, open
-**Date** in **More fields** to edit dates. Removing a value asks for
-confirmation and keeps the row visible until the save succeeds.
+Under the groups, **Add phone**, **Add email**, **Add address**, and **Add
+birthday** appear for whichever of those the person lacks. **More fields** lists
+the other fields that have no group yet.
 
 When you add or edit a postal address, msgvault checks that profile locally
 and shows a possible match and its source. It recognizes Ave, St, Rd, Blvd,

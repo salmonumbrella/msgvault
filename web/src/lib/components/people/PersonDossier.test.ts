@@ -123,7 +123,8 @@ it.each(['save', 'clear'] as const)('refreshes open fact pins after an attribute
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('Example City');
   } else {
-    await fireEvent.click(await screen.findByRole('button', { name: 'Remove Location: Example City' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Actions for Location: Example City' }));
+    await fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove' }));
     await fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
   }
   expect(await screen.findByText('attribute · Pinned')).toBeDefined();

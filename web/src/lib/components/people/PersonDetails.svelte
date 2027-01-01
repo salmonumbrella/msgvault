@@ -6,8 +6,8 @@
   import { formatContactDate } from '../../directory/labels';
   import PersonFields from './PersonFields.svelte';
   import DetailRow from './DetailRow.svelte';
-  let { directory, personID, reported }:
-    { directory: DirectoryController; personID: number; reported?: import('../../directory/models').DirectoryProfileConflict } = $props();
+  let { directory, personID, reported, onAnnounce }:
+    { directory: DirectoryController; personID: number; reported?: import('../../directory/models').DirectoryProfileConflict; onAnnounce?: (message: string) => void } = $props();
   const profile = $derived(directory.selectedPersonID === personID ? directory.profile : null);
   const bundle = $derived(directory.selectedPersonID === personID ? directory.detail : null);
   $effect(() => { const owner = profile; if (owner) untrack(() => void owner.reloadDefinitions()); });
@@ -23,7 +23,7 @@
   {#if profile}
     {@const contact = bundle?.contactState}
     <Card level="raised">
-      <PersonFields controller={profile} {reported} overdue={contact?.cadence_status === 'overdue'}>
+      <PersonFields controller={profile} {reported} {onAnnounce} overdue={contact?.cadence_status === 'overdue'}>
         {#snippet summary()}
           {#if contact && (contact.interaction_count > 0 || contact.last_contact_at)}
             <DetailRow label="Last contact">

@@ -509,7 +509,8 @@
   .neighbors { width: 5.5rem; }
   .busy { display: inline-flex; align-items: center; height: var(--control-h); }
   .body { min-height: 0; flex: 1; overflow-y: auto; overflow-wrap: anywhere; }
-  .embedded { container: timeline / inline-size; overflow-wrap: anywhere; }
+  /* A person page's section, inset like the ones beside it. */
+  .embedded { box-sizing: border-box; max-width: 56rem; padding: var(--space-pane) var(--page-gutter) var(--space-end); container: timeline / inline-size; overflow-wrap: anywhere; }
   .content { box-sizing: border-box; max-width: 56rem; padding: var(--space-pane) var(--page-gutter) var(--space-section); container: timeline / inline-size; }
   .results { display: grid; gap: var(--space-section); min-width: 0; outline: none; transition: opacity 120ms ease-out; }
   .results[aria-busy='true'] { opacity: 0.6; }

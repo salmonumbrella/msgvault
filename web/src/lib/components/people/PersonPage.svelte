@@ -5,6 +5,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
+  import { recordingSelection } from '../../archive/recording-selection';
   import { contactRoutes } from '../../people/contact-links';
   import PersonQuickActions from './PersonQuickActions.svelte';
   import { Button, EmptyState, MEDIA, overlayScrollbars, SegmentedControl } from '@kenn-io/kit-ui';
@@ -200,7 +201,7 @@
           {#key `${reference}:${controller.activityRevision}`}
             <PersonHistory {client} {reference} {name}
               onOpenDay={scope ? (date) => { selectedDate = date; section = 'messages'; } : undefined}
-              onOpenMessage={onOpenFileItem && ((id) => onOpenFileItem(`message:${id}`))}
+              onOpenMessage={onOpenFileItem && ((id) => onOpenFileItem(recordingSelection(id)))}
               onOpenConversation={onOpenFileItem && onOpenFileConversation && ((id, anchor) => anchor ? onOpenFileConversation(`conversation:${id}`, anchor, id) : onOpenFileItem(`conversation:${id}`))}
               onOpenPerson={onOpenDirectoryPerson}
               onOpenMeeting={onOpenMeeting && ((id) => onOpenMeeting({ message_id: id }))} />
@@ -223,7 +224,7 @@
     {/if}
     <div class="details" role="region" aria-label="Details" tabindex="-1" bind:this={detailsPane} hidden={!detailsShown} data-scroll-pane {@attach overlayScrollbars({ axis: 'y' })}>
       {#if profileID !== null}
-        {#key profileID}<PersonDetails {directory} personID={profileID} reported={headerConflict} />{/key}
+        {#key profileID}<PersonDetails {directory} personID={profileID} reported={headerConflict} {onAnnounce} />{/key}
       {/if}
       {#if detail && !controller.detailMissing}
         {#if profileID === null || !directory.detailLoading}
@@ -247,7 +248,7 @@
   /* One grid holds the tabs, the open section and Details, so crossing the breakpoint remounts nothing.
    * Each column scrolls below the header; a header too tall to leave it 400 scrolls the whole person page. */
   .columns:not([hidden]) { display: grid; min-width: 0; flex: 1 1 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(400px, 1fr); }
-  .columns.wide:not([hidden]) { grid-template-columns: minmax(300px, 2fr) minmax(0, 5fr); }
+  .columns.wide:not([hidden]) { grid-template-columns: minmax(300px, 3fr) minmax(0, 10fr); }
   /* A 28 segmented control 8 below the header, at the pane's 16 inset. It scrolls sideways when it can't fit. */
   .tabs { grid-row: 1; min-width: 0; overflow-x: auto; padding: var(--space-group) var(--space-pane); border-bottom: 1px solid var(--border-muted); }
   .tabs > :global(*) { width: max-content; }
@@ -263,9 +264,10 @@
   .details > :global(p) { margin: 0; color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
   /* Wide: Details on the left, the tabs and their section on the right. */
   .wide > .tabs, .wide > .section:not([hidden]) { grid-column: 2; }
-  /* Details keeps its 16 inset, so the tabs add the rest of the gap between the columns. */
-  .wide > .tabs { padding-left: calc(var(--space-section) - var(--space-pane)); }
-  .wide > .details:not([hidden]) { grid-column: 1; grid-row: 1 / -1; }
+  /* The tabs line up with the top of the Details card. */
+  .wide > .tabs { padding-top: var(--space-pane); }
+  /* 8 here and the section's own 16 leave 24 between the columns. */
+  .wide > .details:not([hidden]) { grid-column: 1; grid-row: 1 / -1; padding-right: var(--space-group); }
   .summary-error { display: flex; align-items: center; gap: var(--space-group); padding: var(--space-group) var(--space-pane); }
   @media (max-width: 640px) {
     .tabs { padding-inline: var(--page-gutter); }

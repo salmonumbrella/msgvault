@@ -31,7 +31,7 @@ test('Person Details aligns desktop and phone content and uses shared phone edit
   expect(geometry.gutter, 'the Details pane takes no scrollbar gutter').toBe(0);
   expect(geometry.padding, 'Details has 16 above its sections and 32 after them').toEqual(['16px', '32px']);
   expect(geometry.left, 'content is inset 16 at the left').toBe(16);
-  expect(geometry.right, 'and 16 at the right').toBe(16);
+  expect(geometry.right, 'and 8 at the right, where the tabs column adds its own 16').toBe(8);
 
   await page.setViewportSize({ width: 390, height: 844 });
   // A narrow page moves Details into a tab.
@@ -44,11 +44,11 @@ test('Person Details aligns desktop and phone content and uses shared phone edit
   const phone = await page.evaluate(() => {
     const person = document.querySelector('section.person-page')!;
     const row = person.querySelector('.fields .detail-row:has(.actions)')!;
-    const label = row.querySelector('.label')!.getBoundingClientRect(), value = row.querySelector('.value')!.getBoundingClientRect();
-    return { label: label.width, sameLine: Math.abs(label.top - value.top), right: person.getBoundingClientRect().right - person.querySelector('.details')!.firstElementChild!.getBoundingClientRect().right };
+    const heading = row.closest('.group')!.querySelector('h3')!.getBoundingClientRect(), value = row.querySelector('.value')!.getBoundingClientRect();
+    return { below: value.top - heading.bottom, indent: Math.abs(heading.left - value.left), right: person.getBoundingClientRect().right - person.querySelector('.details')!.firstElementChild!.getBoundingClientRect().right };
   });
-  expect(phone.label, 'the label column is 120 on a phone').toBe(120);
-  expect(phone.sameLine, 'the value stays beside its label').toBeLessThanOrEqual(2);
+  expect(phone.below, 'the group label sits above its values').toBeGreaterThanOrEqual(0);
+  expect(phone.indent, 'and on their left edge').toBeLessThanOrEqual(1);
   expect(phone.right, 'the phone keeps its 8px right gutter while the whole person pane scrolls').toBe(8);
 
   await page.getByRole('button', { name: 'Add phone', exact: true }).click();
@@ -254,12 +254,13 @@ test('copy feedback keeps contact rows in place across lengths and viewports', a
       expect(chip.x + chip.width).toBeLessThanOrEqual(width);
       const cue = (await row.getByText('Edit', { exact: true }).boundingBox())!;
       expect(cue.y, 'Edit wraps below the long address').toBeGreaterThanOrEqual(chip.y + chip.height);
-      expect(Math.abs(cue.x - (await row.locator('.kit-copy-value__value').boundingBox())!.x), 'a wrapped Edit lines up with the value').toBeLessThanOrEqual(2);
+      const label = (await row.getByRole('button', { name: /^Label for / }).boundingBox())!;
+      expect(Math.abs(label.x - (await row.locator('.kit-copy-value__value').boundingBox())!.x), 'the wrapped label and Edit line up with the value').toBeLessThanOrEqual(2);
     }
     if (length === 'long' && width === 1440) {
       const cue = (await row.getByText('Edit', { exact: true }).boundingBox())!;
       const chip = (await copy.boundingBox())!;
-      expect(cue.x - (chip.x + chip.width), 'Edit sits apart from the copy control').toBeGreaterThanOrEqual(4);
+      expect(Math.max(cue.x - (chip.x + chip.width), cue.y - (chip.y + chip.height)), 'Edit sits apart from the copy control, beside or below it').toBeGreaterThanOrEqual(4);
       await page.mouse.click(cue.x + cue.width / 2, cue.y + cue.height / 2);
       await expect(page.getByRole('button', { name: 'Save contact point' })).toBeVisible();
     }

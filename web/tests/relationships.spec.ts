@@ -159,8 +159,7 @@ test('Display controls the active person Messages columns and reader position', 
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await prepare(page);
-  // The right-hand reading pane needs 960 for Messages, which sit beside Details.
-  await page.setViewportSize({ width: 2200, height: 1080 });
+  await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto('/?workspace=relationships');
   await page.getByRole('grid', { name: 'People results' }).getByText('Alice Example').click();
   await page.getByRole('radio', { name: 'Messages', exact: true }).click();
