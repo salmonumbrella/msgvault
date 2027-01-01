@@ -134,6 +134,8 @@ func (s *Handler) handleTakeBackPersonResearch(w http.ResponseWriter, r *http.Re
 		apiwire.WriteJSON(w, http.StatusOK, answer)
 	case errors.Is(err, enrichment.ErrResearchInProgress):
 		apiwire.WriteError(w, http.StatusConflict, "research_in_progress", "Wait for this lookup to finish")
+	case errors.Is(err, store.ErrProfileValueNotFound):
+		apiwire.WriteError(w, http.StatusNotFound, "profile_value_not_found", "This person has no lookup with that ID")
 	default:
 		s.writePersonProfileValueError(w, err)
 	}
