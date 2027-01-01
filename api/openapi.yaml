@@ -20494,7 +20494,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 9.0.0
+  version: 9.1.0
 openapi: 3.1.0
 paths:
   /api/ping:
@@ -22376,7 +22376,7 @@ paths:
             format: int64
             minimum: 1
             type: integer
-        - description: Require the current write target and any existing publication to match this book or return carddav_publication_changed. For an unpublished person, record an exclusion from automatic publication.
+        - description: Require the current write target and any existing publication to match this book or return carddav_publication_changed. On DELETE for an unpublished person, record an exclusion from automatic publication.
           in: query
           name: expected_address_book_id
           schema:
@@ -22509,6 +22509,13 @@ paths:
         - in: path
           name: person_id
           required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+        - description: Require the current write target and any existing publication to match this book or return carddav_publication_changed. On DELETE for an unpublished person, record an exclusion from automatic publication.
+          in: query
+          name: expected_address_book_id
           schema:
             format: int64
             minimum: 1

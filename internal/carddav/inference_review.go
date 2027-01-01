@@ -195,6 +195,7 @@ func (s *Service) publishCurrentFromSourceUnlocked(ctx context.Context, mutation
 		return err
 	}
 	plan.ExplicitPublish = mutation.explicitPublish
+	plan.ExpectedAddressBookID = mutation.ExpectedAddressBookID
 	if autoPublishBookID := mutation.autoPublishBookID; autoPublishBookID != 0 {
 		if plan.AddressBookID != autoPublishBookID {
 			return carddavrecord.ErrPublicationChanged
@@ -237,6 +238,7 @@ func (s *Service) publishCurrentFromSourceUnlocked(ctx context.Context, mutation
 		}
 		return nil
 	}
+	prepared.ExpectedAddressBookID = mutation.ExpectedAddressBookID
 	return s.executeMutation(ctx, prepared)
 }
 

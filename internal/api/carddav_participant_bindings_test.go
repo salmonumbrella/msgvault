@@ -66,12 +66,12 @@ func (f *cardDAVMutationFixture) ListBooks(context.Context) ([]carddavrecord.Add
 	return []carddavrecord.AddressBook{{ID: 7}}, nil
 }
 
-func (f *cardDAVMutationFixture) PublishPerson(context.Context, int64) error {
+func (f *cardDAVMutationFixture) PublishPersonToBook(context.Context, int64, int64) error {
 	return errors.New("publication conflict")
 }
 
 func (f *cardDAVMutationFixture) ResolveConflictAtRevision(ctx context.Context, _ int64, _ carddav.ResolutionChoice, _ *int64) error {
-	return f.PublishPerson(ctx, 0)
+	return f.PublishPersonToBook(ctx, 0, 0)
 }
 
 func TestCardDAVMutationRefreshesIdentityCache(t *testing.T) {

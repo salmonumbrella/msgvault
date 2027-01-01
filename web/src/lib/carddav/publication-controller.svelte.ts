@@ -162,17 +162,9 @@ export class CardDAVPublicationController {
                 signal: controller.signal,
               },
             )
-          : action === 'publish'
-          ? await generatedPublishCardDAVPerson(
+          : await (action === 'publish' ? generatedPublishCardDAVPerson : generatedUnpublishCardDAVPerson)(
               { personId: personID },
-              {
-                ...this.client,
-                signal: controller.signal,
-              },
-            )
-          : await generatedUnpublishCardDAVPerson(
-              { personId: personID },
-              undefined,
+              { expected_address_book_id: this.publication!.address_book!.id },
               {
                 ...this.client,
                 signal: controller.signal,
@@ -206,7 +198,8 @@ export class CardDAVPublicationController {
             : 'Unable to publish this person to CardDAV.';
         return { kind: 'error', action };
       }
-      return await this.reconcileMutation(personID, action, context, mutation);
+      const changed = result.response.status === 409 && result.error?.error === 'carddav_publication_changed';
+      return await this.reconcileMutation(personID, action, context, mutation, changed);
     } catch {
       if (!this.currentMutation(context, mutation, personID, controller.signal)) return { kind: 'ignored' };
       this.review = undefined;
@@ -265,11 +258,12 @@ export class CardDAVPublicationController {
     action: CardDAVPublicationAction,
     context: number,
     mutation: number,
+    changed = false,
   ): Promise<CardDAVPublicationOutcome> {
     const reconciled = await this.readState(personID);
     if (!this.currentMutation(context, mutation, personID)) return { kind: 'ignored' };
     if (reconciled) {
-      this.error = null;
+      this.error = changed ? 'The publication address book changed. Review the current book and choose again.' : null;
       this.announcement = 'CardDAV publication state refreshed.';
       return { kind: 'reconciled', action };
     }
@@ -328,7 +322,7 @@ export class CardDAVPublicationController {
     if (!publication || publication.person_id !== this.personID) return false;
     if (action === 'approve') return this.review !== undefined;
     if (action === 'publish') return publication.state === 'unpublished' && publication.address_book !== undefined;
-    return publication.state === 'published';
+    return publication.state === 'published' && publication.address_book !== undefined;
   }
   private applyConfirmed(publication: CardDAVPublication, action: CardDAVPublicationAction): void {
     this.publication = publication;

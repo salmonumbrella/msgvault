@@ -21,13 +21,18 @@ type Mutation struct {
 	PersonID          int64
 	Desired           bool
 	// A nonzero ExpectedAddressBookID must match the write target and any
-	// existing publication. For an unpublished person, record an exclusion
-	// from automatic publication.
+	// existing publication. Unpublishing without a publication records
+	// an exclusion from automatic publication.
 	ExpectedAddressBookID int64
 }
 
 func (s *Service) PublishPerson(ctx context.Context, personID int64) error {
-	return s.mutate(ctx, Mutation{PersonID: personID, Desired: true, explicitPublish: true})
+	return s.PublishPersonToBook(ctx, personID, 0)
+}
+
+// PublishPersonToBook requires the expected write target when nonzero.
+func (s *Service) PublishPersonToBook(ctx context.Context, personID, expectedBookID int64) error {
+	return s.mutate(ctx, Mutation{PersonID: personID, Desired: true, explicitPublish: true, ExpectedAddressBookID: expectedBookID})
 }
 
 func (s *Service) UnpublishPerson(ctx context.Context, personID int64) error {
@@ -198,12 +203,7 @@ func (s *Service) mutateUnlocked(ctx context.Context, mutation Mutation) error {
 	if err := s.checkRetry(operationCtx); err != nil {
 		return err
 	}
-	if expected := mutation.ExpectedAddressBookID; expected != 0 &&
-		(mutation.Desired || !errors.Is(publicationErr, carddavrecord.ErrPublicationNotFound)) &&
-		(publicationErr != nil || existing.AddressBookID != expected) {
-		if publicationErr != nil && !errors.Is(publicationErr, carddavrecord.ErrPublicationNotFound) {
-			return publicationErr
-		}
+	if expected := mutation.ExpectedAddressBookID; expected != 0 && publicationErr == nil && existing.AddressBookID != expected {
 		return carddavrecord.ErrPublicationChanged
 	}
 	if publicationErr == nil && existing.PendingOperation != "" {

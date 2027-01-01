@@ -18,7 +18,7 @@ import type {
 type CardDAVStatus = GeneratedCardDAVStatusResponse;
 type CardDAVRun = GeneratedCardDAVRunResponse;
 type GeneratedBook = GeneratedCardDAVBookResponse;
-export type CardDAVBookRoles = GeneratedCardDAVBookRolesRequest;
+export type CardDAVBookRoles = Pick<GeneratedCardDAVBookRolesRequest, 'subscribed' | 'lookup_source' | 'write_target'>;
 export type CardDAVBook = Pick<
   GeneratedBook,
   'id' | 'name' | 'connection' | 'account_id' | 'subscribed' | 'lookup_source' | 'write_target' | 'needs_full_reconcile'
@@ -60,7 +60,8 @@ export class CardDAVController {
   bookError = $state<string | null>(null);
   bookStatus = $state<string | null>(null);
   booksUnknown = $state(false);
-  private readonly drafts = new SvelteMap<number, CardDAVBookRoles>();
+  private writeTargetBookID = 0;
+  private readonly drafts = new SvelteMap<number, GeneratedCardDAVBookRolesRequest>();
   private readonly client: APIClient;
   private readonly visibilityDocument?: VisibilityDocument;
   private disposed = false;
@@ -183,21 +184,29 @@ export class CardDAVController {
     await this.loadRunsPage(this.nextBeforeID);
   }
   setBookDraft(id: number, roles: CardDAVBookRoles): void {
-    this.drafts.set(id, normalizedRoles(roles));
+    const book = this.books.find((candidate) => candidate.id === id);
+    if (!book) return;
+    const expected = this.drafts.get(id)?.expected ?? {
+      subscribed: book.subscribed,
+      lookup_source: book.lookup_source,
+      write_target_book_id: this.writeTargetBookID,
+    };
+    this.drafts.set(id, { ...normalizedRoles(roles), expected });
     this.bookError = null;
     this.bookStatus = null;
   }
   bookDraft(id: number): CardDAVBookRoles | undefined {
     const draft = this.drafts.get(id);
-    return draft ? { ...draft } : undefined;
+    return draft ? normalizedRoles(draft) : undefined;
   }
   rolesFor(book: CardDAVBook): CardDAVBookRoles {
     return this.bookDraft(book.id) ?? rolesFromBook(book);
   }
   async setBookRoles(id: number, roles: CardDAVBookRoles): Promise<void> {
-    const intended = normalizedRoles(roles);
-    this.drafts.set(id, intended);
     if (!this.canSetBookRoles) return;
+    this.setBookDraft(id, roles);
+    const intended = this.drafts.get(id);
+    if (!intended) return;
     const context = this.generation;
     this.bookMutationAbort?.abort();
     const requestController = new AbortController();
@@ -220,6 +229,10 @@ export class CardDAVController {
         this.bookStatus = 'Address-book roles saved. All books were refreshed.';
       } else if (isCardDAVPausedForUpgrade(response.status, error?.error)) {
         this.bookError = CARDDAV_PAUSED_FOR_UPGRADE_MESSAGE;
+      } else if (response.status === 409 && error?.error === 'carddav_roles_changed') {
+        reconcile = true;
+        this.drafts.delete(id);
+        this.bookError = 'Address-book roles changed. Review the current roles and choose again.';
       } else if (response.status === 409 || response.status >= 500) {
         reconcile = true;
         this.bookError = 'Address-book roles may have changed. Current books were refreshed; review and apply again.';
@@ -431,8 +444,9 @@ export class CardDAVController {
     this.booksLoading = this.books.length === 0;
     this.booksError = null;
     try {
+      // The write target is global. Read it in the same snapshot as the visible roles.
       const { data } = await generatedListCardDAVBooks(
-        this.connection ? { connection: this.connection } : undefined,
+        undefined,
         {
           ...this.client,
           signal: requestController.signal,
@@ -444,7 +458,9 @@ export class CardDAVController {
         this.booksUnknown = true;
         return false;
       }
-      this.books = (data.books ?? []).map(safeBook);
+      const books = data.books ?? [];
+      this.writeTargetBookID = books.find((book) => book.write_target)?.id ?? 0;
+      this.books = books.filter((book) => !this.connection || book.connection === this.connection).map(safeBook);
       const liveIDs = new Set(this.books.map(({ id }) => id));
       for (const id of this.drafts.keys()) if (!liveIDs.has(id)) this.drafts.delete(id);
       this.booksUnknown = false;

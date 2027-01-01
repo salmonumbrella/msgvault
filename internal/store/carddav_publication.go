@@ -26,8 +26,8 @@ type CardDAVPublicationPlan struct {
 	OutgoingBody             []byte
 	OutgoingSemanticHash     string
 	LocalHash                string
-	// ExpectedAddressBookID, when nonzero, refuses the plan unless both the
-	// person's publication and the plan's write-target book are that book.
+	// ExpectedAddressBookID pins the write target and any existing publication.
+	// Only a publish can start without a publication row.
 	ExpectedAddressBookID int64
 }
 
@@ -187,8 +187,8 @@ func (s *Store) prepareCardDAVPublicationTx(ctx context.Context, tx *loggedTx, p
 		if err != nil && !errors.Is(err, carddavrecord.ErrPublicationNotFound) {
 			return err
 		}
-		if plan.ExpectedAddressBookID != 0 && (err != nil ||
-			current.AddressBookID != plan.ExpectedAddressBookID || plan.AddressBookID != plan.ExpectedAddressBookID) {
+		if expected := plan.ExpectedAddressBookID; expected != 0 && (plan.AddressBookID != expected ||
+			(err == nil && current.AddressBookID != expected) || (err != nil && !plan.Desired)) {
 			return carddavrecord.ErrPublicationChanged
 		}
 		if err == nil && current.PendingOperation != "" {

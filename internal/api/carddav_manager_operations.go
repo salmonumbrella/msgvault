@@ -64,12 +64,12 @@ func (m *cardDAVManagerOperations) forPerson(ctx context.Context, id int64) (Car
 	return m.forBook(ctx, bookID)
 }
 
-func (m *cardDAVManagerOperations) PublishPerson(ctx context.Context, id int64) error {
+func (m *cardDAVManagerOperations) PublishPersonToBook(ctx context.Context, id, expectedBookID int64) error {
 	service, err := m.forPerson(ctx, id)
 	if err != nil {
 		return err
 	}
-	return service.PublishPerson(ctx, id)
+	return service.PublishPersonToBook(ctx, id, expectedBookID)
 }
 
 func (m *cardDAVManagerOperations) PreviewPublication(ctx context.Context, id int64) (*carddav.PublicationPreview, error) {

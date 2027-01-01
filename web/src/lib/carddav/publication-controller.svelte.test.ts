@@ -64,6 +64,26 @@ describe('CardDAVPublicationController', () => {
     controller.destroy();
   });
 
+  it.each(['publish', 'unpublish'] as const)('checks the displayed book and refreshes after a stale %s', async (action) => {
+    const writes: string[] = [];
+    const fetchFn = vi.fn<typeof fetch>(async (input) => {
+      const request = requestOf(input);
+      if (request.method !== 'GET') {
+        writes.push(new URL(request.url).search);
+        return Response.json({ error: 'carddav_publication_changed' }, { status: 409 });
+      }
+      return Response.json(publication(7, action === 'publish' ? 'unpublished' : 'published',
+        writes.length ? { address_book: { id: 6, name: 'Work' } } : {}));
+    });
+    const controller = new CardDAVPublicationController(createAPIClient(fetchFn));
+    await controller.setPerson(7);
+    expect(await controller[action]()).toEqual({ kind: 'reconciled', action });
+    expect(writes).toEqual(['?expected_address_book_id=5']);
+    expect(controller.publication?.address_book?.id).toBe(6);
+    expect(controller.error).toMatch(/changed.*choose again/i);
+    controller.destroy();
+  });
+
   it('suppresses duplicate mutation and reconciles an ambiguous result with one GET and no replay', async () => {
     const mutation = deferredResponse();
     let gets = 0;

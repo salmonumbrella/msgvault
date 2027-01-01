@@ -1185,6 +1185,19 @@ func addProjectedEmail(t *testing.T, st *store.Store, personID int64) {
 	require.NoError(t, err)
 }
 
+func TestPublishToExpectedBook(t *testing.T) {
+	t.Parallel()
+	fixture := &mutationFixture{}
+	server := httptest.NewServer(fixture.handler(t))
+	t.Cleanup(server.Close)
+	service, st, personID, book := seededMutationServiceForServer(t, server)
+	require.ErrorIs(t, service.PublishPersonToBook(t.Context(), personID, book.ID+1), carddavrecord.ErrPublicationChanged)
+	_, err := carddavrepo.New(st.Core()).GetPublication(t.Context(), personID)
+	require.ErrorIs(t, err, carddavrecord.ErrPublicationNotFound)
+	require.NoError(t, service.PublishPersonToBook(t.Context(), personID, book.ID))
+	require.ErrorIs(t, service.PublishPersonToBook(t.Context(), personID, book.ID+1), carddavrecord.ErrPublicationChanged)
+}
+
 func TestUnpublishFromApprovedBookRefusesRepublishedPerson(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)

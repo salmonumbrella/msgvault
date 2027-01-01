@@ -669,7 +669,10 @@ describe('CardDAVController', () => {
 
     const patch = requests.find((request) => request.method === 'PATCH')!;
     expect(new URL(patch.url).pathname).toBe('/api/v1/carddav/books/1');
-    await expect(patch.clone().json()).resolves.toEqual({ subscribed: true, lookup_source: true, write_target: true });
+    await expect(patch.clone().json()).resolves.toEqual({
+      subscribed: true, lookup_source: true, write_target: true,
+      expected: { subscribed: false, lookup_source: false, write_target_book_id: 0 }
+    });
     expect(booksRead).toBe(2);
     expect(controller.books.find((candidate) => candidate.id === 1)?.write_target).toBe(true);
     expect(controller.bookDraft(1)).toBeUndefined();
@@ -703,6 +706,37 @@ describe('CardDAVController', () => {
     expect(controller.canSetBookRoles).toBe(true);
     await controller.setBookRoles(1, { subscribed: true, lookup_source: false, write_target: false });
     expect(patches).toBe(1);
+    controller.destroy();
+  });
+
+  it('keeps the original roles across refresh and discards the stale draft on a roles conflict', async () => {
+    const patches: unknown[] = [];
+    let reads = 0;
+    const fetchFn = vi.fn<typeof fetch>(async (input) => {
+      const request = requestOf(input);
+      const path = new URL(request.url).pathname;
+      if (path.endsWith('/status')) return Response.json(idleStatus);
+      if (path.endsWith('/runs')) return Response.json({ runs: [] });
+      if (request.method === 'PATCH') {
+        patches.push(await request.json());
+        return Response.json({ error: 'carddav_roles_changed' }, { status: 409 });
+      }
+      reads++;
+      return Response.json({ books: [
+        book(1, { subscribed: true, lookup_source: reads === 1, write_target: reads === 1 }),
+        book(2, { subscribed: true, write_target: reads > 1 })
+      ] });
+    });
+    const controller = new CardDAVController(createAPIClient(fetchFn));
+    await controller.load();
+    const intended = { subscribed: true, lookup_source: false, write_target: true };
+    controller.setBookDraft(1, intended);
+    await controller.retryBooks();
+    await controller.setBookRoles(1, controller.rolesFor(controller.books[0]));
+    expect(patches).toEqual([{ ...intended, expected: { subscribed: true, lookup_source: true, write_target_book_id: 1 } }]);
+    expect(reads).toBe(3);
+    expect(controller.rolesFor(controller.books[0]).write_target).toBe(false);
+    expect(controller.bookError).toMatch(/changed.*choose again/i);
     controller.destroy();
   });
 
@@ -852,19 +886,27 @@ it('scopes manual sync to the selected connection and resets binding conflicts',
   controller.destroy();
 });
 
-it('scopes selected status, books, history and sync requests to their connection', async () => {
+it('shows only selected books but checks the write target across connections', async () => {
   const requests: Request[] = [];
   const client = createAPIClient(async (input) => {
     const request = requestOf(input);
     requests.push(request);
     const url = new URL(request.url);
+    if (request.method === 'PATCH') return Response.json(book(1));
     if (request.method === 'POST') return Response.json({ books: 0, created: 0, updated: 0, removed: 0 });
     if (url.pathname.endsWith('/status')) return Response.json(idleStatus);
-    if (url.pathname.endsWith('/books')) return Response.json({ books: [] });
+    if (url.pathname.endsWith('/books')) return Response.json({ books: [
+      book(1, { connection: 'work' }),
+      book(2, { connection: 'home', subscribed: true, write_target: true })
+    ] });
     return Response.json({ runs: [] });
   });
   const controller = new CardDAVController(client, undefined, 'work');
   await controller.load();
+  expect(controller.books.map(({ id }) => id)).toEqual([1]);
+  await controller.setBookRoles(1, { subscribed: true, lookup_source: true, write_target: false });
+  const patch = requests.find((r) => r.method === 'PATCH')!;
+  expect((await patch.json()).expected.write_target_book_id).toBe(2);
   await controller.sync();
   expect(
     await requests
@@ -874,7 +916,7 @@ it('scopes selected status, books, history and sync requests to their connection
   ).toEqual({ full: false, connection: 'work' });
   expect(
     requests
-      .filter((r) => r.method === 'GET')
+      .filter((r) => r.method === 'GET' && !new URL(r.url).pathname.endsWith('/books'))
       .every((r) => new URL(r.url).searchParams.get('connection') === 'work')
   ).toBe(true);
   controller.destroy();

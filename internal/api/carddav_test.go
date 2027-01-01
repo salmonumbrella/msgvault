@@ -1189,7 +1189,7 @@ func (f cardDAVListFixture) SetBookRoles(context.Context, int64, carddav.BookRol
 func (f cardDAVListFixture) PublicationView(context.Context, int64) (*carddav.PublicationView, error) {
 	return &carddav.PublicationView{PersonID: 7, State: carddav.PublicationUnpublished}, nil
 }
-func (f cardDAVListFixture) PublishPerson(context.Context, int64) error { return nil }
+func (f cardDAVListFixture) PublishPersonToBook(context.Context, int64, int64) error { return nil }
 func (f cardDAVListFixture) PreviewPublication(context.Context, int64) (*carddav.PublicationPreview, error) {
 	return &carddav.PublicationPreview{PersonID: 7, Kind: carddav.PublicationReviewCurrent}, nil
 }
@@ -1437,6 +1437,7 @@ type cardDAVErrorFixture struct {
 	preview     *carddav.PublicationPreview
 	previewErr  error
 	approved    *string
+	publishBook *int64
 	conflictErr error
 	resolveErr  error
 	syncResult  carddav.SyncResult
@@ -1456,7 +1457,12 @@ func (f cardDAVErrorFixture) SetBookRoles(context.Context, int64, carddav.BookRo
 func (f cardDAVErrorFixture) PublicationView(context.Context, int64) (*carddav.PublicationView, error) {
 	return f.publication, f.pubErr
 }
-func (f cardDAVErrorFixture) PublishPerson(context.Context, int64) error { return f.mutateErr }
+func (f cardDAVErrorFixture) PublishPersonToBook(_ context.Context, _, bookID int64) error {
+	if f.publishBook != nil {
+		*f.publishBook = bookID
+	}
+	return f.mutateErr
+}
 func (f cardDAVErrorFixture) PreviewPublication(context.Context, int64) (*carddav.PublicationPreview, error) {
 	return f.preview, f.previewErr
 }
@@ -1718,6 +1724,23 @@ func TestCardDAVPublicationStateRouteRequiresAuthAndReturnsState(t *testing.T) {
 	require.Equal(t, http.StatusOK, authorized.Code, authorized.Body.String())
 	assert.JSONEq(`{"person_id":11,"state":"pending","desired":true,"pending_operation":"create","address_book":{"id":2,"name":"Personal"}}`, authorized.Body.String())
 	assert.NotContains(authorized.Body.String(), "href")
+}
+
+func TestCardDAVPublishExpectedBook(t *testing.T) {
+	t.Parallel()
+	var bookID int64
+	service := cardDAVErrorFixture{publishBook: &bookID, mutateErr: carddavrecord.ErrPublicationChanged}
+	const path = "/api/v1/carddav/publications/7?expected_address_book_id="
+	resp := cardDAVRouteResponse(t, service, http.MethodPost, path+"3", "")
+	assert.Equal(t, int64(3), bookID)
+	assert.Equal(t, http.StatusConflict, resp.Code)
+	assert.Contains(t, resp.Body.String(), "carddav_publication_changed")
+	service.mutateErr = carddavrecord.ErrNoWriteTarget
+	resp = cardDAVRouteResponse(t, service, http.MethodPost, path+"3", "")
+	assert.Equal(t, http.StatusConflict, resp.Code)
+	assert.Contains(t, resp.Body.String(), "carddav_publication_changed")
+	resp = cardDAVRouteResponse(t, service, http.MethodPost, path+"0", "")
+	assert.Equal(t, http.StatusBadRequest, resp.Code)
 }
 
 func TestCardDAVUnpublishReturnsDesiredFalseWhenPublicationIsGone(t *testing.T) {

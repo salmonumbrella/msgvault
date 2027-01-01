@@ -354,7 +354,7 @@ func runCardDAVResolve(cmd *cobra.Command, args []string) error {
 	if cmd.Flags().Changed("expected-review-revision") {
 		revision, err := cmd.Flags().GetInt64("expected-review-revision")
 		if err != nil {
-			return err
+			return usageErr(cmd, err)
 		}
 		if revision < 0 {
 			return usageErr(cmd, errors.New("--expected-review-revision must be 0 or more"))
