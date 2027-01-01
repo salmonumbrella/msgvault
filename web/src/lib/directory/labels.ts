@@ -2,6 +2,7 @@ import type { RelationshipRow } from '../api/generated/models';
 import type { ChipTone } from '@kenn-io/kit-ui';
 import { OrganizationCreateBodyKind } from '../api/generated/models/organizationCreateBodyKind';
 import { sentenceCase } from '../explore/labels';
+import { plural } from '../operations/labels';
 import { sourcePhrase, type ProvenanceLine } from '../components/directory/history-format';
 import { formatDateTime, formatShortDate } from '../util/format';
 import { readablePartialDate } from './dates';
@@ -64,12 +65,19 @@ export function formatDay(day: string): string {
   return new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { ...DATE_FORMAT, timeZone: 'UTC' });
 }
 
+function pastDue(days: number): string {
+  if (days === 0) return 'Less than a day past due';
+  if (days <= 14) return `${plural(days, 'day')} past due`;
+  if (days <= 60) return `${plural(Math.floor(days / 7), 'week')} past due`;
+  return `${plural(Math.floor(days / 30), 'month')} past due`;
+}
+
 /** Only the saved directory projection supplies cadence; stale dates are provisional. */
 export function cadenceLabel(cadence: NonNullable<RelationshipRow['cadence']>): string {
-  const frequency = cadence.list ? `List ${cadence.list}` : cadence.frequency_days ? `Every ${cadence.frequency_days} ${cadence.frequency_days === 1 ? 'day' : 'days'}` : 'No list';
+  const frequency = cadence.list ? `List ${cadence.list}` : cadence.frequency_days ? `Every ${plural(cadence.frequency_days, 'day')}` : 'No list';
   if (!cadence.frequency_days) return frequency;
   if (cadence.stale) return `${frequency} · Due date updating`;
   if (!cadence.due_at) return `${frequency} · Due date unknown`;
-  const date = formatDay(cadence.due_at.slice(0, 10));
-  return `${frequency} · ${cadence.status === 'overdue' ? `Overdue · ${date}` : `Due ${date}`}`;
+  if (cadence.days_overdue != null) return `${frequency} · ${pastDue(cadence.days_overdue)}`;
+  return `${frequency} · Due ${formatDay(cadence.due_at.slice(0, 10))}`;
 }

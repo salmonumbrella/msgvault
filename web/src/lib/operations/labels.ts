@@ -109,7 +109,7 @@ export function counterValue(counter: OperationPublicCounter): string {
   return `${counter.value.toLocaleString()} ${unitWord(counter.unit, counter.value)}`;
 }
 
-function plural(value: number, unit: string): string {
+export function plural(value: number, unit: string): string {
   return `${value} ${value === 1 ? unit : `${unit}s`}`;
 }
 
