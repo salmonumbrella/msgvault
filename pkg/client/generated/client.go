@@ -991,6 +991,10 @@ type ClientInterface interface {
 	ImportPeopleFile(ctx context.Context, options *ImportPeopleFileRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ImportPeopleFileResponseJSON, error)
 	ImportPeopleFileWithResponse(ctx context.Context, options *ImportPeopleFileRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ImportPeopleFileResp, error)
 
+	// ImportPeopleAttachment Preview or save contacts from a stored vCard
+	ImportPeopleAttachment(ctx context.Context, options *ImportPeopleAttachmentRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ImportPeopleAttachmentResponseJSON, error)
+	ImportPeopleAttachmentWithResponse(ctx context.Context, options *ImportPeopleAttachmentRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ImportPeopleAttachmentResp, error)
+
 	// GetPersonMessagingRoutes Read one person's archived messaging routes and contact evidence by stable UID
 	GetPersonMessagingRoutes(ctx context.Context, options *GetPersonMessagingRoutesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetPersonMessagingRoutesResponse, error)
 	GetPersonMessagingRoutesWithResponse(ctx context.Context, options *GetPersonMessagingRoutesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetPersonMessagingRoutesResp, error)
@@ -16179,6 +16183,70 @@ func (c *Client) ImportPeopleFile(ctx context.Context, options *ImportPeopleFile
 	}
 
 	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/people/imports")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+	return responseParser(ctx, resp)
+}
+
+// ImportPeopleAttachment Preview or save contacts from a stored vCard
+func (c *Client) ImportPeopleAttachment(ctx context.Context, options *ImportPeopleAttachmentRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ImportPeopleAttachmentResponseJSON, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/api/v1/people/imports/from-attachment",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	responseParser := func(ctx context.Context, resp *runtime.Response) (*ImportPeopleAttachmentResponseJSON, error) {
+		bodyBytes := resp.Content
+		if resp.StatusCode != 201 {
+			target := new(ImportPeopleAttachmentErrorResponse)
+			// Handle empty error response body gracefully - skip unmarshal if no content
+			if len(bodyBytes) > 0 {
+				if err = json.Unmarshal(bodyBytes, target); err != nil {
+					return nil, &runtime.ResponseDecodeError{
+						StatusCode:    resp.StatusCode,
+						ContentType:   resp.Headers.Get("Content-Type"),
+						ContentLength: len(bodyBytes),
+						TargetType:    "ImportPeopleAttachmentErrorResponse",
+						Body:          bodyBytes,
+						Err:           err,
+					}
+				}
+			}
+			// Return error with (possibly empty) target
+			if errTarget, ok := any(*target).(error); ok {
+				return nil, runtime.NewClientAPIError(errTarget, runtime.WithStatusCode(resp.StatusCode))
+			}
+			return nil, runtime.NewClientAPIError(fmt.Errorf("API error (status %d): %v", resp.StatusCode, *target),
+				runtime.WithStatusCode(resp.StatusCode))
+		}
+		target := new(ImportPeopleAttachmentResponseJSON)
+		// Handle empty response body gracefully
+		if len(bodyBytes) == 0 {
+			return target, nil
+		}
+		if err = json.Unmarshal(bodyBytes, target); err != nil {
+			return nil, &runtime.ResponseDecodeError{
+				StatusCode:    resp.StatusCode,
+				ContentType:   resp.Headers.Get("Content-Type"),
+				ContentLength: len(bodyBytes),
+				TargetType:    "ImportPeopleAttachmentResponseJSON",
+				Body:          bodyBytes,
+				Err:           err,
+			}
+		}
+		return target, nil
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/people/imports/from-attachment")
 	if err != nil {
 		return nil, fmt.Errorf("error executing request: %w", err)
 	}

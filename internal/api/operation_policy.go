@@ -250,6 +250,7 @@ var operationPolicies = map[string]OperationPolicy{
 
 	"createPerson":           {},
 	"createStandalonePerson": {},
+	"importPeopleAttachment": {},
 	"importPeopleFile":       {},
 	"listPersonImports":      {},
 	"getPersonImport":        {},

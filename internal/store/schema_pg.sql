@@ -1180,27 +1180,6 @@ CREATE INDEX IF NOT EXISTS idx_vcard_resource_envelopes_person
 CREATE INDEX IF NOT EXISTS idx_vcard_resource_envelopes_canonical_uid
     ON vcard_resource_envelopes(canonical_person_uid);
 
-CREATE TABLE IF NOT EXISTS person_imports (
-    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    format TEXT NOT NULL,
-    file_name TEXT NOT NULL,
-    content_sha256 TEXT NOT NULL,
-    receipt TEXT,
-    left_out TEXT NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    finished_at TIMESTAMPTZ
-);
-
-CREATE TABLE IF NOT EXISTS person_import_entries (
-    import_id BIGINT NOT NULL REFERENCES person_imports(id) ON DELETE CASCADE,
-    ordinal INTEGER NOT NULL,
-    name TEXT NOT NULL,
-    outcome TEXT NOT NULL,
-    person_uid TEXT,
-    error TEXT NOT NULL,
-    PRIMARY KEY (import_id, ordinal)
-);
-
 -- Retired canonical UIDs are a separate namespace from source-resource UIDs.
 CREATE TABLE IF NOT EXISTS person_uid_aliases (
     retired_uid          TEXT PRIMARY KEY,
@@ -1434,6 +1413,28 @@ CREATE TABLE IF NOT EXISTS messages (
     content_changed_at TIMESTAMPTZ,
 
     UNIQUE(source_id, source_message_id)
+);
+
+CREATE TABLE IF NOT EXISTS person_imports (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    message_id BIGINT REFERENCES messages(id) ON DELETE SET NULL,
+    format TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    content_sha256 TEXT NOT NULL,
+    receipt TEXT,
+    left_out TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    finished_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS person_import_entries (
+    import_id BIGINT NOT NULL REFERENCES person_imports(id) ON DELETE CASCADE,
+    ordinal INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    person_uid TEXT,
+    error TEXT NOT NULL,
+    PRIMARY KEY (import_id, ordinal)
 );
 
 CREATE TABLE IF NOT EXISTS message_recipients (

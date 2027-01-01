@@ -1,6 +1,8 @@
 package directory
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -8,8 +10,10 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -19,6 +23,7 @@ import (
 	"go.kenn.io/msgvault/internal/api/apiwire"
 	"go.kenn.io/msgvault/internal/contactfile"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/vcard"
 )
 
 type PersonImportStore interface {
@@ -29,6 +34,12 @@ type PersonImportStore interface {
 
 type PersonImportsResponse struct {
 	Imports []store.PersonImport `json:"imports"`
+}
+
+type PersonImportAttachmentRequest struct {
+	AttachmentID int64  `json:"attachment_id" minimum:"1"`
+	Apply        bool   `json:"apply,omitzero"`
+	PreviewToken string `json:"preview_token,omitzero"`
 }
 
 func (resolve Routes) RegisterPersonImportRoutes(api huma.API) {
@@ -45,6 +56,12 @@ func (resolve Routes) RegisterPersonImportRoutes(api huma.API) {
 	op.Responses = apiwire.JSONResponsesFor[store.PersonImport](api, http.StatusCreated, http.StatusOK)
 	apiwire.AddErrorResponses(api, op.Responses, 400, 409, 413, 422, 500, 503)
 	apiwire.RegisterRawRoute(api, op, resolve.bind((*Handler).handlePersonImports))
+
+	attachment := apiwire.NewOperation("importPeopleAttachment", http.MethodPost, "/people/imports/from-attachment", "Preview or save contacts from a stored vCard")
+	attachment.RequestBody = apiwire.JSONRequestBodyFor[PersonImportAttachmentRequest](api)
+	attachment.Responses = apiwire.JSONResponsesFor[store.PersonImport](api, http.StatusOK, http.StatusCreated)
+	apiwire.AddErrorResponses(api, attachment.Responses, 400, 403, 404, 409, 413, 422, 500, 503)
+	apiwire.RegisterRawRoute(api, attachment, resolve.bind((*Handler).importPeopleAttachment))
 
 	list := apiwire.NewOperation("listPersonImports", http.MethodGet, "/people/imports", "List the 20 newest contact file imports")
 	list.Responses = apiwire.JSONResponsesFor[PersonImportsResponse](api, http.StatusOK)
@@ -120,22 +137,103 @@ func (s *Handler) importPeopleFile(w http.ResponseWriter, r *http.Request, st Pe
 		apiwire.WriteError(w, 400, "invalid_contact_file", err.Error())
 		return
 	}
-	nonce, _, _ := strings.Cut(q.Get("preview_token"), ".")
+	input.FileName = filepath.Base(name)
+	var token string
+	if len(q["preview_token"]) == 1 {
+		token = q.Get("preview_token")
+	}
+	s.finishPersonImport(w, r, st, input, 0, preview, token)
+}
+
+func (s *Handler) importPeopleAttachment(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	st, ok := s.Store.(interface {
+		PersonImportStore
+		GetFileMetadata(ctx context.Context, id int64) (*store.FileMetadata, error)
+	})
+	if !ok || s.OpenFileContent == nil {
+		apiwire.WriteError(w, 503, "person_imports_unavailable", "Person imports are unavailable")
+		return
+	}
+	var req PersonImportAttachmentRequest
+	if !apiwire.DecodeEntityRequest(w, r, &req, "contact attachment") {
+		return
+	}
+	if req.AttachmentID <= 0 {
+		apiwire.WriteError(w, 400, "invalid_attachment_id", "Provide a positive attachment ID")
+		return
+	}
+	missing := func() {
+		apiwire.WriteError(w, 404, "file_content_unavailable", "msgvault doesn't have this file's contents.")
+	}
+	tooLarge := func() {
+		apiwire.WriteError(w, 413, "contact_file_too_large", "This file is larger than 10 MB. Download it, split it, and import each part in Settings › Contacts.")
+	}
+	file, err := st.GetFileMetadata(r.Context(), req.AttachmentID)
+	switch {
+	case err != nil:
+		s.writePersonError(w, err)
+		return
+	case file == nil || file.URL != "" || file.ContentHash == "":
+		missing()
+		return
+	case file.Size > contactfile.MaxImportBytes:
+		tooLarge()
+		return
+	}
+	content, _, err := s.OpenFileContent(r.Context(), *file)
+	if errors.Is(err, os.ErrNotExist) {
+		missing()
+		return
+	}
+	if err != nil {
+		apiwire.WriteError(w, 500, "internal_error", "Failed to open file content")
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(content, contactfile.MaxImportBytes+1))
+	closeErr := content.Close()
+	switch {
+	case err != nil || closeErr != nil:
+		apiwire.WriteError(w, 500, "internal_error", "Failed to read file content")
+		return
+	case len(data) > contactfile.MaxImportBytes:
+		tooLarge()
+		return
+	case vcard.ContentHash(data) != file.ContentHash:
+		apiwire.WriteError(w, 500, "internal_error", "File content does not match its saved hash")
+		return
+	}
+	input, err := contactfile.Parse(r.Context(), "vcard", bytes.NewReader(data))
+	switch {
+	case errors.Is(err, contactfile.ErrNoEntries), errors.Is(err, contactfile.ErrNoCards):
+		apiwire.WriteError(w, 422, "contact_file_empty", "This file has no contacts.")
+	case errors.Is(err, contactfile.ErrTooManyEntries), len(input.Entries) > 20:
+		apiwire.WriteError(w, 413, "too_many_contacts", "This file has more than 20 contacts. Download it, then import it in Settings › Contacts.")
+	case err != nil:
+		s.writePersonError(w, err)
+	default:
+		input.MessageID = &file.MessageID
+		input.FileName = filepath.Base(cmp.Or(strings.TrimSpace(file.Filename), "contact.vcf"))
+		s.finishPersonImport(w, r, st, input, req.AttachmentID, !req.Apply, req.PreviewToken)
+	}
+}
+
+func (s *Handler) finishPersonImport(w http.ResponseWriter, r *http.Request, st PersonImportStore, input store.PersonImportInput, attachmentID int64, preview bool, supplied string) {
+	nonce, _, _ := strings.Cut(supplied, ".")
 	if preview {
 		nonce = rand.Text()
 	}
 	mac := hmac.New(sha256.New, importPreviewKey())
-	mac.Write([]byte(nonce + "\x00" + input.Format + "\x00" + input.ContentSHA256))
+	mac.Write([]byte(nonce + "\x00" + input.Format + "\x00" + input.ContentSHA256 + "\x00" + strconv.FormatInt(attachmentID, 10)))
 	signature := hex.EncodeToString(mac.Sum(nil))
 	token := nonce + "." + signature
-	if !preview && (len(q["preview_token"]) != 1 || !hmac.Equal([]byte(q.Get("preview_token")), []byte(token))) {
+	if !preview && !hmac.Equal([]byte(supplied), []byte(token)) {
 		apiwire.WriteError(w, http.StatusConflict, "contact_import_preview_required", "Preview this file again before saving")
 		return
 	}
 	if !preview {
 		input.Receipt = signature
 	}
-	input.FileName = filepath.Base(name)
 	report, err := st.ImportPeopleContext(r.Context(), input, preview)
 	if !preview { // a failed save may still have committed earlier batches
 		s.RefreshIdentityCache(r.Context())

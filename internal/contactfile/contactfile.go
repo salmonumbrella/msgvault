@@ -30,6 +30,7 @@ const (
 var (
 	ErrTooLarge       = errors.New("contact file exceeds 10 MiB")
 	ErrTooManyEntries = errors.New("contact file exceeds 5,000 named entries")
+	ErrNoCards        = errors.New("missing BEGIN:VCARD")
 	ErrNoEntries      = errors.New("no named contacts in file")
 )
 
@@ -119,7 +120,7 @@ func splitCards(data []byte) (segments [][]byte, begun bool) {
 func (f *reader) cards(data []byte) error {
 	segments, begun := splitCards(data)
 	if !begun {
-		return errors.New("missing BEGIN:VCARD")
+		return ErrNoCards
 	}
 	for _, segment := range segments {
 		if err := f.card(segment); err != nil {

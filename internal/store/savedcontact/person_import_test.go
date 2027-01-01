@@ -275,6 +275,37 @@ Example"
 	}
 }
 
+func TestPersonImportMessageLink(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	id := f.CreateMessage("contact-card")
+	const card = "BEGIN:VCARD\nVERSION:3.0\nFN:Ada Example\nEND:VCARD\n"
+	in, err := contactfile.Parse(ctx, "vcard", strings.NewReader(card))
+	require.NoError(t, err)
+	in.FileName, in.MessageID = "ada.vcf", &id
+	attach := func() {
+		require.NoError(t, f.Store.UpsertAttachment(ctx, id, in.FileName, "text/vcard", "", in.ContentSHA256, len(card)))
+	}
+	attach()
+	saved, err := f.Store.ImportPeopleContext(ctx, in, false)
+	require.NoError(t, err)
+	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind("DELETE FROM attachments WHERE message_id=?"), id)
+	require.NoError(t, err)
+	attach()
+	reports, err := f.Store.ListPersonImportsContext(ctx)
+	require.NoError(t, err)
+	require.Len(t, reports, 1)
+	assert.Equal(t, &id, reports[0].MessageID)
+	assert.Empty(t, reports[0].Entries)
+	_, err = f.Store.DB().ExecContext(ctx, f.Store.Rebind("DELETE FROM messages WHERE id=?"), id)
+	require.NoError(t, err)
+	report, err := f.Store.GetPersonImportContext(ctx, saved.ID)
+	require.NoError(t, err)
+	assert.Nil(t, report.MessageID)
+	assert.Equal(t, in.FileName, report.FileName)
+	assert.Equal(t, 1, report.Counts.Created)
+}
+
 func TestPersonImportMultipleOwners(t *testing.T) {
 	f := storetest.New(t)
 	const shared = "family@example.com"

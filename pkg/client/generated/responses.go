@@ -3001,6 +3001,28 @@ type ImportPeopleFileErrorResponseJSON503 = ErrorResponse
 
 type ImportPeopleFileErrorResponseJSONDefault = ErrorResponse
 
+type ImportPeopleAttachmentResponse = PersonImport
+
+type ImportPeopleAttachmentResponseJSON = PersonImport
+
+type ImportPeopleAttachmentErrorResponse = ErrorResponse
+
+type ImportPeopleAttachmentErrorResponseJSON = ErrorResponse
+
+type ImportPeopleAttachmentErrorResponseJSON404 = ErrorResponse
+
+type ImportPeopleAttachmentErrorResponseJSON409 = ErrorResponse
+
+type ImportPeopleAttachmentErrorResponseJSON413 = ErrorResponse
+
+type ImportPeopleAttachmentErrorResponseJSON422 = ErrorResponse
+
+type ImportPeopleAttachmentErrorResponseJSON500 = ErrorResponse
+
+type ImportPeopleAttachmentErrorResponseJSON503 = ErrorResponse
+
+type ImportPeopleAttachmentErrorResponseJSONDefault = ErrorResponse
+
 type GetPersonMessagingRoutesResponse = PersonMessagingRoutesPage
 
 type GetPersonMessagingRoutesErrorResponse = ErrorResponse
@@ -7307,6 +7329,23 @@ type ImportPeopleFileResp struct {
 	JSON500      *ImportPeopleFileErrorResponseJSON500
 	JSON503      *ImportPeopleFileErrorResponseJSON503
 	JSONDefault  *ImportPeopleFileErrorResponseJSONDefault
+}
+
+type ImportPeopleAttachmentResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ImportPeopleAttachmentResponse
+	JSON201      *ImportPeopleAttachmentResponseJSON
+	JSON400      *ImportPeopleAttachmentErrorResponse
+	JSON403      *ImportPeopleAttachmentErrorResponseJSON
+	JSON404      *ImportPeopleAttachmentErrorResponseJSON404
+	JSON409      *ImportPeopleAttachmentErrorResponseJSON409
+	JSON413      *ImportPeopleAttachmentErrorResponseJSON413
+	JSON422      *ImportPeopleAttachmentErrorResponseJSON422
+	JSON500      *ImportPeopleAttachmentErrorResponseJSON500
+	JSON503      *ImportPeopleAttachmentErrorResponseJSON503
+	JSONDefault  *ImportPeopleAttachmentErrorResponseJSONDefault
 }
 
 type GetPersonMessagingRoutesResp struct {

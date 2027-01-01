@@ -410,6 +410,7 @@ import type {
   PersonFactPinsResponse,
   PersonIdentitiesResponse,
   PersonImport,
+  PersonImportAttachmentRequest,
   PersonImportsResponse,
   PersonInboxResponse,
   PersonMatchConsentDecisionRequest,
@@ -3439,6 +3440,23 @@ export const importPeopleFile = (
       headers: { "Content-Type": "application/octet-stream" },
       data: importPeopleFileBody,
       params,
+    },
+    options,
+  );
+};
+/**
+ * @summary Preview or save contacts from a stored vCard
+ */
+export const importPeopleAttachment = (
+  personImportAttachmentRequest: PersonImportAttachmentRequest,
+  options?: SecondParameter<typeof orvalFetch<PersonImport>>,
+) => {
+  return orvalFetch<PersonImport>(
+    {
+      url: `/api/v1/people/imports/from-attachment`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: personImportAttachmentRequest,
     },
     options,
   );
