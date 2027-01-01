@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json/v2"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -30,14 +32,58 @@ func TestPersonImportCLIProductionAdapter(t *testing.T) {
 
 	path := filepath.Join(home, "contacts.vcf")
 	require.NoError(os.WriteFile(path, []byte("BEGIN:VCARD\nVERSION:3.0\nFN:Ada\nEND:VCARD\nBEGIN:VCARD\nVERSION:3.0\nFN:Ben\nEND:VCARD\n"), 0600))
-	var out bytes.Buffer
+	for _, tc := range []struct {
+		answer  string
+		flags   []string
+		status  string
+		imports int
+	}{
+		{"no\n", nil, "Nothing saved", 0},
+		{"", nil, "closed", 0},
+		{"", []string{"--json"}, "preview", 0},
+		{"Yes\n", nil, "complete", 1},
+		{"", []string{"--yes"}, "complete", 2},
+		{"", []string{"--yes", "--json"}, "complete", 3},
+	} {
+		var out bytes.Buffer
+		command := newPersonImportCommand()
+		command.SetContext(testCtx)
+		command.SetOut(&out)
+		command.SetErr(&out)
+		command.SetIn(strings.NewReader(tc.answer))
+		command.SetArgs(append([]string{path, "--format", "vcard"}, tc.flags...))
+		err := command.Execute()
+		if tc.status == "closed" {
+			require.ErrorContains(err, "--yes")
+		} else {
+			require.NoError(err)
+			assert.Contains(out.String(), tc.status)
+			if len(tc.flags) > 0 && tc.flags[len(tc.flags)-1] == "--json" {
+				var report store.PersonImport
+				require.NoError(json.Unmarshal(out.Bytes(), &report))
+				assert.Equal(tc.status, report.Status)
+				assert.Equal("contacts.vcf", report.FileName)
+			} else {
+				assert.Contains(out.String(), "Preview (nothing saved)")
+			}
+		}
+		list, err := st.ListPersonImportsContext(t.Context())
+		require.NoError(err)
+		assert.Len(list, tc.imports)
+	}
+}
+
+func TestPersonImportOlderDaemon(t *testing.T) {
+	health, other, ctx := remoteSchemaStub(t, func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ok","api_schema_version":"9.0.0"}`))
+	})
+	path := filepath.Join(t.TempDir(), "contacts.csv")
+	require.NoError(t, os.WriteFile(path, []byte("Name\nAda\n"), 0600))
 	command := newPersonImportCommand()
-	command.SetContext(testCtx)
-	command.SetOut(&out)
-	command.SetArgs([]string{path, "--format", "vcard", "--json"})
-	require.NoError(command.Execute())
-	var report store.PersonImport
-	require.NoError(json.Unmarshal(out.Bytes(), &report))
-	assert.Equal(2, report.Counts.Created)
-	assert.Equal("contacts.vcf", report.FileName)
+	command.SetContext(ctx)
+	command.SetArgs([]string{path, "--format", "google-csv", "--yes"})
+	require.ErrorContains(t, command.Execute(), "9.0.0")
+	assert.Equal(t, int32(1), health.Load())
+	assert.Zero(t, other.Load())
 }

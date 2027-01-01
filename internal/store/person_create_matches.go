@@ -361,6 +361,13 @@ func (s *Store) matchSavedContactsTx(ctx context.Context, tx *loggedTx, apply bo
 		if owner == 0 {
 			continue
 		}
+		held, err := importPairOutsideTx(ctx, tx, members)
+		if err != nil {
+			return false, err
+		}
+		if held {
+			continue
+		}
 		if !apply {
 			return true, nil
 		}
@@ -373,6 +380,19 @@ func (s *Store) matchSavedContactsTx(ctx context.Context, tx *loggedTx, apply bo
 		}
 	}
 	return len(changed) != 0, s.finishAutomaticMemberChangesTx(ctx, tx, changed)
+}
+
+// A rejection still separates senders. Only linking the whole group
+// removes the boundary, even if the candidate predates the import.
+func importPairOutsideTx(ctx context.Context, tx *loggedTx, members []int64) (bool, error) {
+	placeholders, args := sortedIDPlaceholders(members)
+	var held bool
+	err := tx.QueryRowContext(ctx, `WITH members AS (SELECT id FROM participants WHERE id IN (`+placeholders+`))
+ SELECT EXISTS(SELECT 1 FROM identity_match_candidates c
+ WHERE c.left_kind='participant' AND c.right_kind='participant'
+ AND (c.left_id IN (SELECT id FROM members)) <> (c.right_id IN (SELECT id FROM members))
+ AND EXISTS(SELECT 1 FROM identity_match_evidence e WHERE e.candidate_id=c.id AND e.evidence_ref LIKE 'person-import:%'))`, args...).Scan(&held)
+	return held, err
 }
 
 type personCreateMatches struct {

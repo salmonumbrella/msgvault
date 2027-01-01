@@ -18,10 +18,13 @@ import (
 
 func TestPersonImportDamagedCardAndRetry(t *testing.T) {
 	st := testutil.NewTestStore(t)
-	input, err := contactfile.Parse(t.Context(), "vcard", strings.NewReader(`BEGIN:VCARD
+	input, err := contactfile.Parse(t.Context(), "vcard", strings.NewReader(strings.ReplaceAll(`BEGIN:VCARD
 VERSION:3.0
 FN:Ada Example
 EMAIL:ada@example.com
+TEL:555-0100
+TEL:+12025550101
+NOTE:Latiné
 NICKNAME:Ace
 URL:https://example.com/ada
 IMPP:xmpp:chat@example.com
@@ -36,18 +39,19 @@ BEGIN:VCARD
 VERSION:3.0
 FN:Ben Example
 END:VCARD
-`))
+`, "Latiné", "Latin\xe9")))
 	require.NoError(t, err)
 	for _, want := range []store.PersonImportCounts{{Created: 2, Skipped: 1}, {Matched: 2, Skipped: 1}} {
 		got, err := st.ImportPeopleContext(t.Context(), input, false)
 		require.NoError(t, err)
 		assert.Equal(t, want, got.Counts)
-		assert.Equal(t, map[string]int{
-			"NICKNAME": 1, "URL": 1, "IMPP": 1, "CATEGORIES": 2, "X-ABDATE": 1, "X-ABLABEL": 1,
-		}, got.Omitted)
+		assert.ElementsMatch(t, []store.PersonImportLeftOut{
+			{Kind: "NICKNAME", Reason: "unsupported", Count: 1}, {Kind: "URL", Reason: "unsupported", Count: 1}, {Kind: "IMPP", Reason: "unsupported", Count: 1}, {Kind: "CATEGORIES", Reason: "unsupported", Count: 2}, {Kind: "X-ABDATE", Reason: "unsupported", Count: 1}, {Kind: "X-ABLABEL", Reason: "unsupported", Count: 1},
+			{Kind: "phone", Reason: "value", Count: 1}, {Kind: "NOTE", Reason: "value", Count: 1},
+		}, got.LeftOut)
 		report, err := json.Marshal(got)
 		require.NoError(t, err)
-		for _, value := range []string{"Ace", "example.com/ada", "chat@example.com", "Friends", "Team", "2001-02-03", "Graduation", "broken"} {
+		for _, value := range []string{"555-0100", "Latin", "Ace", "example.com/ada", "chat@example.com", "Friends", "Team", "2001-02-03", "Graduation", "broken"} {
 			assert.NotContains(t, string(report), value)
 		}
 		require.Len(t, got.Entries, 1)
@@ -56,7 +60,15 @@ END:VCARD
 	}
 	people, err := st.ListPersonsContext(t.Context())
 	require.NoError(t, err)
-	assert.Len(t, people, 2)
+	require.Len(t, people, 2)
+	for _, person := range people {
+		if *person.DisplayName == "Ada Example" {
+			points, err := st.ListPersonContactPointsContext(t.Context(), person.ID, true)
+			require.NoError(t, err)
+			require.Len(t, points, 2)
+			assert.Equal(t, "+12025550101", points[1].OriginalValue)
+		}
+	}
 }
 
 func importFile(t *testing.T, st *store.Store, format, data string, preview bool) *store.PersonImport {
@@ -70,12 +82,12 @@ func importFile(t *testing.T, st *store.Store, format, data string, preview bool
 
 func TestPersonImportPreviewAndDetails(t *testing.T) {
 	st := testutil.NewTestStore(t)
-	data := "Name,Phone 1 - Value,Organization Title,Labels\nAda,555-0100,Engineer,Friends\n,,,\n" + strings.Repeat("a", 257) + ",,,\nBen,,,\n"
+	data := "Name,Phone 1 - Value,Organization Title,Labels,Email 1 - Value\nAda,555-0100,Engineer,Friends,ada@example.com\n,,,\n" + strings.Repeat("a", 257) + ",,,\nBen,,,\n"
 	preview := importFile(t, st, "google_csv", data, true)
 	assert.Zero(t, preview.ID)
 	assert.Equal(t, "preview", preview.Status)
 	assert.Equal(t, store.PersonImportCounts{Created: 2, Skipped: 1, Failed: 1}, preview.Counts)
-	require.Len(t, preview.Entries, 3)
+	require.Len(t, preview.Entries, 2)
 	assert.Empty(t, preview.Entries[0].PersonUID)
 	people, err := st.ListPersonsContext(t.Context())
 	require.NoError(t, err)
@@ -83,19 +95,19 @@ func TestPersonImportPreviewAndDetails(t *testing.T) {
 	list, err := st.ListPersonImportsContext(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, list)
+	_, err = st.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: "Ada", Emails: []store.PersonCreateContact{{Value: "ada@example.com"}}})
+	require.NoError(t, err)
 	r := importFile(t, st, "google_csv", data, false)
-	assert.Equal(t, preview.Counts, r.Counts)
+	assert.Equal(t, store.PersonImportCounts{Matched: 1, Created: 1, Failed: 1, Skipped: 1}, r.Counts)
 	assert.Equal(t, "complete", r.Status)
 	require.NotNil(t, r.FinishedAt)
-	assert.Equal(t, 1, r.Omitted["labels"])
 	detail, err := st.GetPersonImportContext(t.Context(), r.ID)
 	require.NoError(t, err)
-	require.Len(t, detail.Entries, 3)
-	assert.Equal(t, []string{"555-0100"}, detail.Entries[0].Unapplied)
-	assert.Equal(t, 1, detail.Omitted["TITLE"])
-	assert.Equal(t, preview.Omitted, detail.Omitted)
-	assert.Equal(t, "no_name", detail.Entries[1].Error)
-	assert.Contains(t, detail.Entries[2].Error, "name")
+	require.Len(t, detail.Entries, 2)
+	assert.Equal(t, preview.LeftOut, detail.LeftOut)
+	assert.Len(t, detail.LeftOut, 3)
+	assert.Equal(t, "no_name", detail.Entries[0].Error)
+	assert.Contains(t, detail.Entries[1].Error, "name")
 	list, err = st.ListPersonImportsContext(t.Context())
 	require.NoError(t, err)
 	require.Len(t, list, 1)
@@ -108,7 +120,8 @@ VERSION:4.0
 FN:Ada Example
 EMAIL:ADA@example.com
 EMAIL:ada@example.com
-TEL:tel:+12025550101
+item1.TEL;TYPE=cell,work;PREF=2:tel:+12025550101
+item1.X-ABLabel:Boat
 ADR:;;One Street;Example;;;
 ADR:;;Two Street;Example;;;
 ORG:Example Labs
@@ -127,14 +140,10 @@ END:VCARD
 			msg.SenderID = sql.NullInt64{Int64: sender, Valid: true}
 			_, err := st.UpsertMessageContext(ctx, msg)
 			require.NoError(t, err)
-			phone, err := st.EnsureParticipantByPhone(ctx, "+12025550101", "Ada", "imessage")
-			require.NoError(t, err)
+			var phone int64
 			if existing {
-				preview := importFile(t, st, "vcard", data, true)
-				assert.Equal(t, store.PersonImportCounts{WithHistory: 1}, preview.Counts)
-				require.Len(t, preview.Entries, 1)
-				assert.Equal(t, "Ada Example", preview.Entries[0].Name)
-				assert.Empty(t, preview.Entries[0].PersonUID)
+				phone, err = st.EnsureParticipantByPhone(ctx, "+12025550101", "Ada", "imessage")
+				require.NoError(t, err)
 				id = curatedContact(f, store.ContactAddressEmail, email, nil)
 			}
 			r := importFile(t, st, "vcard", data, false)
@@ -142,10 +151,10 @@ END:VCARD
 			require.NoError(t, err)
 			require.Len(t, people, 1)
 			p := people[0]
-			assert.ElementsMatch(t, []int64{sender, phone}, p.ParticipantIDs)
 			if existing {
+				assert.ElementsMatch(t, []int64{sender, phone}, p.ParticipantIDs)
 				assert.Equal(t, 1, r.Counts.Matched)
-				assert.Equal(t, map[string]int{"ORG": 1, "TITLE": 1, "ADR": 2, "NOTE": 1}, r.Omitted)
+				assert.Equal(t, []store.PersonImportLeftOut{{Kind: "full_name", Reason: "kept", Count: 1}}, r.LeftOut)
 				assert.Empty(t, r.Entries)
 				assert.Equal(t, id, p.ID)
 				assert.Equal(t, "Existing Example", *p.DisplayName)
@@ -162,22 +171,35 @@ END:VCARD
 			for _, point := range points {
 				if point.AddressKind == store.ContactAddressPhone {
 					assert.Equal(t, store.ProvenanceVCardImport, point.Envelope.Source)
+					assert.Equal(t, []string{"cell", "work"}, point.Envelope.TypeTokens)
+					assert.Equal(t, new("Boat"), point.Envelope.TypeLabel)
+					assert.Equal(t, new(2), point.Envelope.Pref)
 					require.NotNil(t, point.Envelope.SourceRef)
 					assert.Equal(t, fmt.Sprintf("person-import:%d", r.ID), *point.Envelope.SourceRef)
 				}
 			}
+			again := importFile(t, st, "vcard", data, false)
+			assert.Equal(t, 1, again.Counts.Matched)
+			assert.Equal(t, r.LeftOut, again.LeftOut)
+			updated, err := st.GetPersonContext(ctx, p.ID)
+			require.NoError(t, err)
+			assert.Equal(t, p.Revision, updated.Revision)
+			changed := strings.NewReplacer("Example Labs", "Other Co", "Synthetic", "Different").Replace(data)
+			kept := importFile(t, st, "vcard", changed, false)
+			assert.Contains(t, kept.LeftOut, store.PersonImportLeftOut{Kind: "job", Reason: "kept", Count: 1})
+			assert.Contains(t, kept.LeftOut, store.PersonImportLeftOut{Kind: "note", Reason: "kept", Count: 1})
+			jobs, err := st.ListEmploymentsContext(ctx, store.EmploymentFilter{PersonID: p.ID})
+			require.NoError(t, err)
+			require.Len(t, jobs, 1)
 			profile, err := st.GetPersonProfileContext(ctx, p.ID)
 			require.NoError(t, err)
-			if existing {
-				assert.Empty(t, profile.Addresses)
-			} else {
-				assert.Len(t, profile.Addresses, 2)
-				attrs, err := st.ListPersonAttributeValuesContext(ctx, p.ID, store.PersonAttributeQuery{})
-				require.NoError(t, err)
-				require.Len(t, attrs, 1)
-				require.NotNil(t, attrs[0].SourceRef)
-				assert.Equal(t, fmt.Sprintf("person-import:%d", r.ID), *attrs[0].SourceRef)
-			}
+
+			assert.Len(t, profile.Addresses, 2)
+			attrs, err := st.ListPersonAttributeValuesContext(ctx, p.ID, store.PersonAttributeQuery{})
+			require.NoError(t, err)
+			require.Len(t, attrs, 1)
+			require.NotNil(t, attrs[0].SourceRef)
+			assert.Equal(t, fmt.Sprintf("person-import:%d", r.ID), *attrs[0].SourceRef)
 		})
 	}
 }
@@ -197,12 +219,15 @@ func TestPersonImportMultipleOwners(t *testing.T) {
 	pending, err := f.Store.ListIdentityMatchCandidatesContext(t.Context(), []store.IdentityMatchState{store.IdentityMatchStateCandidate}, 10, 0)
 	require.NoError(t, err)
 	assert.Empty(t, pending)
+	pid, _, err := f.Store.ParticipantByIdentifierContext(t.Context(), "linkedin", profile)
+	require.NoError(t, err)
+	assert.Zero(t, pid)
 	imports, err := f.Store.ListPersonImportsContext(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, imports)
 	r := importFile(t, f.Store, "linkedin_csv", data, false)
 	require.Len(t, r.Entries, 1)
-	assert.Equal(t, []string{profile}, r.Entries[0].Unapplied)
+
 	person, err := f.Store.GetPersonByUIDContext(t.Context(), r.Entries[0].PersonUID)
 	require.NoError(t, err)
 	candidates, err := f.Store.ListIdentityMatchCandidatesContext(t.Context(), []store.IdentityMatchState{store.IdentityMatchStateCandidate}, 10, 0)
@@ -281,8 +306,7 @@ func TestPersonImportMergeAndSplit(t *testing.T) {
 	detail, err := st.GetPersonMergeContext(ctx, merged.Merge.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "user", detail.Merge.Actor)
-	// Only the external key can resolve the retired UID now.
-	data = strings.ReplaceAll(data, "EMAIL:right@example.com\n", "")
+	// Replaying the same bytes follows the retired UID.
 	assert.Equal(t, 1, importFile(t, st, "vcard", data, false).Counts.Matched)
 	_, err = st.SplitPersonMergeContext(ctx, store.PersonSplitRequest{SourcePersonID: left.ID, MergeID: merged.Merge.ID, ParticipantIDs: right.ParticipantIDs, ExpectedSourceRevision: merged.Person.Revision, IdempotencyKey: "import-pair-split", Actor: "user"})
 	require.NoError(t, err)
@@ -299,21 +323,102 @@ func TestPersonImportPhoneNumbers(t *testing.T) {
 	for _, number := range []string{"555-0100", "612 345 678", "06 12 34 56 78", "0412 345 678", "+12025550100,99", "+12025550100x99", "tel:+12025550100;ext=99"} {
 		r := importFile(t, f.Store, "vcard", "BEGIN:VCARD\nVERSION:4.0\nFN:Ada\nTEL:"+number+"\nEND:VCARD\n", true)
 		assert.Equal(t, 1, r.Counts.Created, number)
-		require.Len(t, r.Entries, 1, number)
-		assert.Equal(t, []string{number}, r.Entries[0].Unapplied)
+		assert.Empty(t, r.Entries)
+		assert.Equal(t, []store.PersonImportLeftOut{{Kind: "phone", Reason: "value", Count: 1}}, r.LeftOut)
 	}
 }
 
 func TestPersonImportReexport(t *testing.T) {
-	for _, tc := range []struct{ format, data string }{
-		{"google_csv", "Name,Notes,Labels\nAda,One,Friends\nAda,Two,Friends\n"},
-		{"vcard", "BEGIN:VCARD\nVERSION:3.0\nFN:Ada\nADR:;;One;;;;\nCATEGORIES:Friends\nEND:VCARD\nBEGIN:VCARD\nVERSION:3.0\nFN:Ada\nADR:;;Two;;;;\nCATEGORIES:Friends\nEND:VCARD\n"},
-	} {
-		t.Run(tc.format, func(t *testing.T) {
-			st := testutil.NewTestStore(t)
-			assert.Equal(t, 2, importFile(t, st, tc.format, tc.data, false).Counts.Created)
-			again := strings.ReplaceAll(tc.data, "Friends", "Team")
-			assert.Equal(t, 2, importFile(t, st, tc.format, again, false).Counts.Matched)
-		})
+	st := testutil.NewTestStore(t)
+	const data = `{"friends":[{"name":"Ada"},{"name":"Ben"}]}`
+	assert.Equal(t, 2, importFile(t, st, "facebook_json", data, false).Counts.Created)
+	assert.Equal(t, 2, importFile(t, st, "facebook_json", data, false).Counts.Matched)
+	assert.Equal(t, 3, importFile(t, st, "facebook_json", strings.Replace(data, "]", `,{"name":"Cam"}]`, 1), false).Counts.Created)
+	const couple = "Name,Phone 1 - Value,Email 1 - Value\nRobin,+12025550100,robin@example.com\nTaylor,+12025550100,taylor@example.com\n"
+	assert.Equal(t, store.PersonImportCounts{Created: 1, Review: 1}, importFile(t, st, "google_csv", couple, false).Counts)
+	assert.Equal(t, 2, importFile(t, st, "google_csv", couple+"\n", false).Counts.Matched)
+}
+
+func TestPersonImportIgnoresUIDAndName(t *testing.T) {
+	for _, data := range []string{"BEGIN:VCARD\nVERSION:3.0\nUID:same\nFN:First\nEMAIL:one@example.com\nEND:VCARD\n", "BEGIN:VCARD\nVERSION:3.0\nFN:Same\nEMAIL:one@example.com\nEND:VCARD\n"} {
+		st := testutil.NewTestStore(t)
+		assert.Equal(t, 1, importFile(t, st, "vcard", data, false).Counts.Created)
+		other := strings.NewReplacer("one@", "two@", "First", "Second").Replace(data)
+		assert.Equal(t, 1, importFile(t, st, "vcard", other, false).Counts.Created)
+	}
+}
+
+func TestPersonImportMovedAddress(t *testing.T) {
+	f := storetest.New(t)
+	st, ctx := f.Store, t.Context()
+	const email = "moved@example.com"
+	const data = "Name,Email 1 - Value\nAda," + email + "\n"
+	id := curatedContact(f, store.ContactAddressEmail, email, nil)
+	assert.Equal(t, 1, importFile(t, st, "google_csv", data, false).Counts.Matched)
+	points, err := st.ListPersonContactPointsContext(ctx, id, true)
+	require.NoError(t, err)
+	require.Len(t, points, 1)
+	require.NoError(t, st.SupersedePersonContactPointContext(ctx, id, points[0].Envelope.ID, nil))
+	curatedContact(f, store.ContactAddressEmail, email, nil)
+	assert.Equal(t, 1, importFile(t, st, "google_csv", data, false).Counts.Review)
+	people, err := st.ListPersonsContext(ctx)
+	require.NoError(t, err)
+	assert.Len(t, people, 2)
+	points, err = st.ListPersonContactPointsContext(ctx, id, true)
+	require.NoError(t, err)
+	assert.Empty(t, points)
+}
+
+func TestPersonImportUnsavedSenders(t *testing.T) {
+	for _, linkedin := range []bool{true, false} {
+		for _, decision := range []store.IdentityMatchState{store.IdentityMatchStateAccepted, store.IdentityMatchStateRejected} {
+			t.Run(fmt.Sprint(linkedin, "/", decision), func(t *testing.T) {
+				f := storetest.New(t)
+				st, ctx := f.Store, t.Context()
+				const email = "pair@example.com"
+				first := f.EnsureParticipant(email, "Ada", "example.com")
+				var second int64
+				var err error
+				format, data := "google_csv", "Name,Email 1 - Value,Phone 1 - Value\nAda,"+email+",+12025550100\n"
+				if linkedin {
+					const url = "https://www.linkedin.com/in/pair-example"
+					second, err = st.EnsureParticipantByIdentifierContext(ctx, "linkedin", url, "Ada")
+					format, data = "linkedin_csv", "First Name,Last Name,URL,Email Address\nAda,Example,"+url+","+email+"\n"
+				} else {
+					second, err = st.EnsureParticipantByPhone(ctx, "+12025550100", "Ada", "imessage")
+				}
+				require.NoError(t, err)
+				var old *store.IdentityMatchCandidate
+				if linkedin {
+					old, _, err = st.UpsertIdentityMatchCandidateContext(ctx, store.IdentityMatchCandidateInput{LeftKind: store.IdentityMatchParticipant, LeftID: first, RightKind: store.IdentityMatchParticipant, RightID: second, Basis: store.IdentityMatchEmail, NormalizedValue: new(email), State: store.IdentityMatchStateCandidate, Source: store.ProvenanceArchiveObservation})
+					require.NoError(t, err)
+				}
+				r := importFile(t, st, format, data, false)
+				assert.Equal(t, 1, r.Counts.Review)
+				members := func() []int64 {
+					st.AttachSavedContacts(ctx)
+					people, err := st.ListPersonsContext(ctx)
+					require.NoError(t, err)
+					require.Len(t, people, 1)
+					return people[0].ParticipantIDs
+				}
+				assert.Empty(t, members())
+				pairs, err := st.ListIdentityMatchReviewsContext(ctx, []store.IdentityMatchState{store.IdentityMatchStateCandidate}, 10, 0)
+				require.NoError(t, err)
+				require.Len(t, pairs, 1)
+				if old != nil {
+					assert.Equal(t, old.ID, pairs[0].ID)
+				}
+				assert.Equal(t, store.IdentityMatchParticipant, pairs[0].LeftKind)
+				assert.Equal(t, store.IdentityMatchParticipant, pairs[0].RightKind)
+				_, _, err = st.DecideIdentityMatchReviewedContext(ctx, pairs[0].ID, pairs[0].ReviewToken, decision, nil)
+				require.NoError(t, err)
+				if decision == store.IdentityMatchStateAccepted {
+					assert.ElementsMatch(t, []int64{first, second}, members())
+				} else {
+					assert.Empty(t, members())
+				}
+			})
+		}
 	}
 }

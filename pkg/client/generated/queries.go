@@ -1096,9 +1096,10 @@ func (l ListDirectoryPeopleQuery) Validate() error {
 }
 
 type ImportPeopleFileQuery struct {
-	Format   ImportPeopleFileQueryFormat `json:"format" validate:"required"`
-	FileName string                      `json:"file_name" validate:"required"`
-	DryRun   *bool                       `json:"dry_run,omitempty"`
+	Format       ImportPeopleFileQueryFormat `json:"format" validate:"required"`
+	FileName     string                      `json:"file_name" validate:"required"`
+	PreviewToken *string                     `json:"preview_token,omitempty"`
+	DryRun       *bool                       `json:"dry_run,omitempty"`
 }
 
 func (i ImportPeopleFileQuery) Validate() error {

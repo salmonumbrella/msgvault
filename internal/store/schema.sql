@@ -1216,7 +1216,8 @@ CREATE TABLE IF NOT EXISTS person_imports (
     id INTEGER PRIMARY KEY,
     format TEXT NOT NULL,
     file_name TEXT NOT NULL,
-    omitted TEXT NOT NULL,
+    content_sha256 TEXT NOT NULL,
+    left_out TEXT NOT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     finished_at DATETIME
 );
@@ -1224,15 +1225,12 @@ CREATE TABLE IF NOT EXISTS person_imports (
 CREATE TABLE IF NOT EXISTS person_import_entries (
     import_id INTEGER NOT NULL REFERENCES person_imports(id) ON DELETE CASCADE,
     ordinal INTEGER NOT NULL,
-    external_key TEXT NOT NULL,
     name TEXT NOT NULL,
     outcome TEXT NOT NULL,
     person_uid TEXT,
-    unapplied TEXT NOT NULL,
     error TEXT NOT NULL,
     PRIMARY KEY (import_id, ordinal)
 );
-CREATE INDEX IF NOT EXISTS idx_person_import_entries_key ON person_import_entries(external_key);
 
 -- Retired canonical UIDs are a separate namespace from source-resource UIDs.
 CREATE TABLE IF NOT EXISTS person_uid_aliases (

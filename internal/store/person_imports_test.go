@@ -5,14 +5,16 @@ import (
 	"fmt"
 	"testing"
 
+	"go.kenn.io/msgvault/internal/vcard"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func importNames(n int) PersonImportInput {
-	in := PersonImportInput{Format: "google_csv", FileName: "contacts.csv"}
+	in := PersonImportInput{Format: "google_csv", FileName: "contacts.csv", ContentSHA256: vcard.ContentHash([]byte("synthetic contacts"))}
 	for i := 1; i <= n; i++ {
-		in.Entries = append(in.Entries, PersonImportEntryInput{Ordinal: i, ExternalKey: fmt.Sprintf("key-%d", i), Person: PersonCreateInput{Name: fmt.Sprintf("Example %d", i)}})
+		in.Entries = append(in.Entries, PersonImportEntryInput{Ordinal: i, Details: []vcard.CardDetail{{Kind: vcard.DetailFullName, Value: fmt.Sprintf("Example %d", i)}}})
 	}
 	return in
 }
@@ -20,8 +22,8 @@ func importNames(n int) PersonImportInput {
 func TestPersonImportInterrupted(t *testing.T) {
 	st := openTransactionTestStore(t)
 	in := importNames(250)
-	in.Omitted = map[string]int{"PHOTO": 1}
-	in.Entries[0].Person.Note = "First note"
+	in.Unread = []vcard.UnreadDetail{{Property: "PHOTO", Reason: vcard.UnreadUnsupported}}
+	in.Entries[0].Details = append(in.Entries[0].Details, vcard.CardDetail{Kind: vcard.DetailNote, Value: "First note"})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	st.personImportAfterBatchHook = cancel
@@ -37,8 +39,8 @@ func TestPersonImportInterrupted(t *testing.T) {
 	report, err := st.ImportPeopleContext(t.Context(), in, false)
 	require.NoError(t, err)
 	assert.Equal(t, PersonImportCounts{Matched: 100, Created: 150}, report.Counts)
-	assert.Equal(t, map[string]int{"PHOTO": 1, "NOTE": 1}, report.Omitted)
-	assert.Equal(t, map[string]int{"PHOTO": 1}, in.Omitted)
+	assert.Equal(t, []PersonImportLeftOut{{"PHOTO", "unsupported", 1}}, report.LeftOut)
+	assert.Len(t, in.Unread, 1)
 }
 
 func TestPersonImportSharedPhoneIsAtomic(t *testing.T) {
@@ -49,7 +51,7 @@ func TestPersonImportSharedPhoneIsAtomic(t *testing.T) {
 	require.NoError(t, err)
 	in := importNames(104)
 	for _, i := range []int{0, 101, 102, 103} {
-		in.Entries[i].Person.Phones = []PersonCreateContact{{Value: phone}}
+		in.Entries[i].Details = append(in.Entries[i].Details, vcard.CardDetail{Kind: vcard.DetailPhone, Value: phone})
 	}
 	calls := 0
 	st.personImportAfterBatchHook = func() {
@@ -81,11 +83,10 @@ func TestPersonImportAmbiguousOrganization(t *testing.T) {
 	createPersonFactOrganization(t, st, "Shared Company", "first.example.com")
 	createPersonFactOrganization(t, st, "Shared Company", "second.example.com")
 	in := importNames(1)
-	in.Entries[0].Person.Org = "Shared Company"
-	in.Entries[0].Person.Title = "Engineer"
+	in.Entries[0].Details = append(in.Entries[0].Details, vcard.CardDetail{Kind: vcard.DetailJob, Job: &vcard.Job{Organization: "Shared Company", Title: "Engineer"}})
 	r, err := st.ImportPeopleContext(t.Context(), in, false)
 	require.NoError(t, err)
 	assert.Equal(t, 1, r.Counts.Created)
 	assert.Empty(t, r.Entries)
-	assert.Equal(t, map[string]int{"ORG": 1, "TITLE": 1}, r.Omitted)
+	assert.Equal(t, []PersonImportLeftOut{{"job", "ambiguous", 1}}, r.LeftOut)
 }

@@ -24872,8 +24872,24 @@ func (c *Client) ImportPeopleFileWithResponse(ctx context.Context, options *Impo
 			}
 		}
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 409:
+		out.JSON409 = new(ImportPeopleFileErrorResponseJSON)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON409); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "ImportPeopleFileErrorResponseJSON",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	case 413:
-		out.JSON413 = new(ImportPeopleFileErrorResponseJSON)
+		out.JSON413 = new(ImportPeopleFileErrorResponseJSON413)
 		bodyBytes := resp.Content
 		if len(bodyBytes) > 0 {
 			if err := json.Unmarshal(bodyBytes, out.JSON413); err != nil {
@@ -24881,7 +24897,7 @@ func (c *Client) ImportPeopleFileWithResponse(ctx context.Context, options *Impo
 					StatusCode:    resp.StatusCode,
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
-					TargetType:    "ImportPeopleFileErrorResponseJSON",
+					TargetType:    "ImportPeopleFileErrorResponseJSON413",
 					Body:          bodyBytes,
 					Err:           err,
 				}

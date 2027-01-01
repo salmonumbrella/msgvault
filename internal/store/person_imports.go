@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json/v2"
@@ -13,7 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"go.kenn.io/msgvault/internal/store/dbcore"
+	"go.kenn.io/msgvault/internal/personfacts"
 	"go.kenn.io/msgvault/internal/textimport"
 	"go.kenn.io/msgvault/internal/vcard"
 )
@@ -21,27 +22,43 @@ import (
 // PersonImportInput is a fully parsed file. No source bytes are retained.
 type PersonImportInput struct {
 	Format, FileName string
-	Omitted          map[string]int
+	ContentSHA256    string
+	Unread           []vcard.UnreadDetail
 	Entries          []PersonImportEntryInput
 }
 
 type PersonImportEntryInput struct {
-	Ordinal                        int
-	ExternalKey, LinkedInURL, Skip string
-	Person                         PersonCreateInput
-	Addresses                      []string
+	Ordinal           int
+	LinkedInURL, Skip string
+	Details           []vcard.CardDetail
+}
+
+func (e PersonImportEntryInput) Name() string {
+	for _, d := range e.Details {
+		if d.Kind == vcard.DetailFullName && d.Value != "" {
+			return d.Value
+		}
+	}
+	return ""
+}
+
+type PersonImportLeftOut struct {
+	Kind   string             `json:"kind"`
+	Reason vcard.UnreadReason `json:"reason"`
+	Count  int                `json:"count"`
 }
 
 type PersonImport struct {
-	ID         int64               `json:"id,omitzero"`
-	Format     string              `json:"format"`
-	FileName   string              `json:"file_name"`
-	Status     string              `json:"status" enum:"complete,interrupted,preview"`
-	CreatedAt  time.Time           `json:"created_at"`
-	FinishedAt *time.Time          `json:"finished_at,omitzero"`
-	Counts     PersonImportCounts  `json:"counts"`
-	Omitted    map[string]int      `json:"omitted"`
-	Entries    []PersonImportEntry `json:"entries,omitempty"`
+	PreviewToken string                `json:"preview_token,omitzero"`
+	ID           int64                 `json:"id,omitzero"`
+	Format       string                `json:"format"`
+	FileName     string                `json:"file_name"`
+	Status       string                `json:"status" enum:"complete,interrupted,preview"`
+	CreatedAt    time.Time             `json:"created_at"`
+	FinishedAt   *time.Time            `json:"finished_at,omitzero"`
+	Counts       PersonImportCounts    `json:"counts"`
+	LeftOut      []PersonImportLeftOut `json:"left_out"`
+	Entries      []PersonImportEntry   `json:"entries,omitempty"`
 }
 
 type PersonImportCounts struct {
@@ -54,12 +71,11 @@ type PersonImportCounts struct {
 }
 
 type PersonImportEntry struct {
-	Ordinal   int      `json:"ordinal"`
-	Name      string   `json:"name"`
-	Outcome   string   `json:"outcome"`
-	PersonUID string   `json:"person_uid,omitzero"`
-	Unapplied []string `json:"unapplied,omitempty"`
-	Error     string   `json:"error,omitzero"`
+	Ordinal   int    `json:"ordinal"`
+	Name      string `json:"name"`
+	Outcome   string `json:"outcome"`
+	PersonUID string `json:"person_uid,omitzero"`
+	Error     string `json:"error,omitzero"`
 }
 
 type importContact struct {
@@ -72,64 +88,62 @@ type importContact struct {
 // A bare number is accepted only when it has the North American shape.
 var nanpPhone = regexp.MustCompile(`^\+1[2-9][0-9]{2}[2-9][0-9]{6}$`)
 
-func prepareImportContact(in PersonImportEntryInput) importContact {
-	c := importContact{PersonImportEntryInput: in, result: PersonImportEntry{Ordinal: in.Ordinal, Name: in.Person.Name}}
+func prepareImportContact(in PersonImportEntryInput, run personImportRun) importContact {
+	c := importContact{PersonImportEntryInput: in, result: PersonImportEntry{Ordinal: in.Ordinal, Name: in.Name()}}
 	if in.Skip != "" {
 		c.result.Outcome = "skipped"
 		c.result.Error = in.Skip
 		return c
 	}
-	clean := func(kind ContactAddressKind, values []PersonCreateContact) []PersonCreateContact {
-		var out []PersonCreateContact
-		seen := map[string]bool{}
-		for _, v := range values {
-			if !personCreateContactTypePattern.MatchString(v.Type) {
-				v.Type = ""
-			}
-			p, err := newPersonCreateContactPoint(kind, v)
-			raw := strings.TrimSpace(v.Value)
-			local := kind == ContactAddressPhone && !strings.HasPrefix(raw, "+") &&
-				!strings.HasPrefix(raw, "00") && !nanpPhone.MatchString(p.normalized)
-			// Pauses, waits and dialing codes are not part of the subscriber number.
-			invalidPhone := kind == ContactAddressPhone && (strings.ContainsAny(raw, ",;#*") || !textimport.IsE164(p.normalized))
-			if err != nil || local || invalidPhone {
-				c.result.Unapplied = append(c.result.Unapplied, v.Value)
+	if invalidImportText(c.result.Name, MaxPersonCreateNameLength) || validatePersonNameText("formatted", c.result.Name) != nil {
+		c.result.Outcome = "failed"
+		c.result.Error = "invalid name"
+		c.result.Name = ""
+		return c
+	}
+	c.Details = nil
+	seen := map[string]bool{}
+	counts := map[ContactAddressKind]int{}
+	for _, d := range in.Details {
+		if d.Kind == vcard.DetailEmail || d.Kind == vcard.DetailPhone {
+			kind := ContactAddressKind(d.Kind)
+			p, err := newPersonCreateContactPoint(kind, PersonCreateContact{Value: d.Value})
+			raw := d.Value
+			local := !strings.HasPrefix(raw, "+") && !strings.HasPrefix(raw, "00") && !nanpPhone.MatchString(p.normalized)
+			invalidPhone := kind == ContactAddressPhone && (local || strings.ContainsAny(raw, ",;#*") || !textimport.IsE164(p.normalized) || len(vcard.TelephoneParameters(d.URI)) != 0)
+			if err != nil || invalidPhone || strings.ContainsRune(raw, 0) {
+				run.drop(d.Kind, vcard.UnreadValue)
 				continue
 			}
-			if !seen[p.normalized] {
-				out = append(out, v)
-				seen[p.normalized] = true
+			if seen[p.normalized] {
+				continue
 			}
+			seen[p.normalized] = true
+			counts[kind]++
+			if counts[kind] > MaxPersonCreateContacts {
+				run.drop(d.Kind, vcard.UnreadValue)
+				continue
+			}
+			c.points = append(c.points, p)
 		}
-		return out
-	}
-	p := &c.Person
-	p.Emails = clean(ContactAddressEmail, p.Emails)
-	p.Phones = clean(ContactAddressPhone, p.Phones)
-	var err error
-	c.points, err = validatePersonCreateInput(*p)
-	for _, addr := range c.Addresses {
-		if utf8.RuneCountInString(addr) > MaxPersonCreateAddressLength {
-			err = fmt.Errorf("%w: address exceeds %d characters", ErrPersonCreateInvalid, MaxPersonCreateAddressLength)
-		}
-	}
-	if err != nil {
-		c.result.Outcome = "failed"
-		c.result.Error = err.Error()
-		c.points = nil
+		c.Details = append(c.Details, d)
 	}
 	return c
 }
 
+func invalidImportText(value string, limit int) bool {
+	return strings.TrimSpace(value) == "" || strings.ContainsRune(value, 0) || utf8.RuneCountInString(value) > limit
+}
+
 // Group all holders of a shared address in the first transaction. A concurrent
 // sync must never see just one spouse as the sole owner of a household phone.
-func importBatches(input []PersonImportEntryInput) ([][]importContact, map[string]bool) {
+func importBatches(run personImportRun, input []PersonImportEntryInput) ([][]importContact, map[string]bool) {
 	contacts := make([]importContact, len(input))
 	cards := make([]vcard.Contact, len(input))
 	for i, in := range input {
-		c := prepareImportContact(in)
+		c := prepareImportContact(in, run)
 		contacts[i] = c
-		cards[i].FullName = c.Person.Name
+		cards[i].FullName = c.result.Name
 		for _, p := range c.points {
 			if p.kind == ContactAddressEmail {
 				cards[i].Emails = append(cards[i].Emails, p.normalized)
@@ -157,15 +171,34 @@ func importBatches(input []PersonImportEntryInput) ([][]importContact, map[strin
 type personImportRun struct {
 	id          int64
 	format, ref string
-	omitted     map[string]int
+	hash        string
+	created     map[int64]bool
+	left        map[vcard.UnreadDetail]int
+}
+
+func (run personImportRun) drop(kind vcard.DetailKind, reason vcard.UnreadReason) {
+	run.left[vcard.UnreadDetail{Property: string(kind), Reason: reason}]++
+}
+
+func (run personImportRun) counts() []PersonImportLeftOut {
+	var out []PersonImportLeftOut
+	for k, n := range run.left {
+		out = append(out, PersonImportLeftOut{k.Property, k.Reason, n})
+	}
+	slices.SortFunc(out, func(a, b PersonImportLeftOut) int {
+		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Reason, b.Reason))
+	})
+	return out
 }
 
 var errImportPreview = errors.New("roll back person import preview")
 
 func (s *Store) ImportPeopleContext(ctx context.Context, input PersonImportInput, preview bool) (*PersonImport, error) {
-	batches, shared := importBatches(input.Entries)
-	run := personImportRun{format: input.Format, omitted: map[string]int{}}
-	maps.Copy(run.omitted, input.Omitted)
+	run := personImportRun{format: input.Format, hash: input.ContentSHA256, created: map[int64]bool{}, left: map[vcard.UnreadDetail]int{}}
+	for _, u := range input.Unread {
+		run.left[u]++
+	}
+	batches, shared := importBatches(run, input.Entries)
 	var err error
 	var report *PersonImport
 	write := func(batch []importContact, finish bool) error {
@@ -174,7 +207,7 @@ func (s *Store) ImportPeopleContext(ctx context.Context, input PersonImportInput
 				return err
 			}
 			if run.id == 0 {
-				if err := tx.QueryRowContext(ctx, `INSERT INTO person_imports(format,file_name,omitted) VALUES(?,?,'{}') RETURNING id`, input.Format, input.FileName).Scan(&run.id); err != nil {
+				if err := tx.QueryRowContext(ctx, `INSERT INTO person_imports(format,file_name,content_sha256,left_out) VALUES(?,?,?,'[]') RETURNING id`, input.Format, input.FileName, run.hash).Scan(&run.id); err != nil {
 					return err
 				}
 				run.ref = fmt.Sprintf("person-import:%d", run.id)
@@ -184,11 +217,11 @@ func (s *Store) ImportPeopleContext(ctx context.Context, input PersonImportInput
 				if err := s.importBatchTx(ctx, tx, run, batch, shared); err != nil {
 					return err
 				}
-				omitted, err := json.Marshal(run.omitted)
+				leftOut, err := json.Marshal(run.counts())
 				if err != nil {
 					return err
 				}
-				if _, err := tx.ExecContext(ctx, `UPDATE person_imports SET omitted=? WHERE id=?`, string(omitted), id); err != nil {
+				if _, err := tx.ExecContext(ctx, `UPDATE person_imports SET left_out=? WHERE id=?`, string(leftOut), id); err != nil {
 					return err
 				}
 			}
@@ -246,7 +279,22 @@ func (s *Store) ImportPeopleContext(ctx context.Context, input PersonImportInput
 }
 
 func (s *Store) importBatchTx(ctx context.Context, tx *loggedTx, run personImportRun, batch []importContact, shared map[string]bool) error {
-	id := run.id
+	var refs []personfacts.OrganizationReference
+	for _, c := range batch {
+		for _, d := range c.Details {
+			if d.Job != nil {
+				refs = append(refs, personfacts.OrganizationReference{Name: d.Job.Organization})
+			}
+		}
+	}
+	if len(refs) > 0 {
+		if err := s.lockAttributeDefinitionCatalogTx(ctx, tx, false); err != nil {
+			return err
+		}
+		if err := s.lockPersonFactOrganizationTableForReferencesTx(ctx, tx, refs); err != nil {
+			return err
+		}
+	}
 	var formatted serviceFormattedContactOwners
 	changed := false
 	for _, c := range batch {
@@ -261,12 +309,8 @@ func (s *Store) importBatchTx(ctx context.Context, tx *loggedTx, run personImpor
 			changed = changed || updated
 		}
 		r := c.result
-		unapplied, err := json.Marshal(r.Unapplied)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO person_import_entries(import_id,ordinal,external_key,name,outcome,person_uid,unapplied,error)
- VALUES(?,?,?,?,?,?,?,?)`, id, c.Ordinal, c.ExternalKey, r.Name, r.Outcome, trimmedOrNil(&r.PersonUID), string(unapplied), r.Error); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO person_import_entries(import_id,ordinal,name,outcome,person_uid,error)
+ VALUES(?,?,?,?,?,?)`, run.id, c.Ordinal, r.Name, r.Outcome, trimmedOrNil(&r.PersonUID), r.Error); err != nil {
 			return err
 		}
 	}
@@ -280,13 +324,13 @@ func (s *Store) importBatchTx(ctx context.Context, tx *loggedTx, run personImpor
 	return nil
 }
 
-func previousImportOwner(ctx context.Context, tx *loggedTx, format, key string) (int64, error) {
+func previousImportOwner(ctx context.Context, tx *loggedTx, run personImportRun, ordinal int) (int64, error) {
 	var id int64
 	err := tx.QueryRowContext(ctx, `SELECT p.id FROM person_import_entries e
  JOIN person_imports i ON i.id=e.import_id
  LEFT JOIN person_uid_aliases a ON a.retired_uid=e.person_uid
  JOIN persons p ON p.vcard_uid=e.person_uid OR p.id=a.surviving_person_id
- WHERE e.external_key=? AND i.format=? ORDER BY e.import_id DESC,e.ordinal DESC LIMIT 1`, key, format).Scan(&id)
+ WHERE i.content_sha256=? AND i.format=? AND e.ordinal=? ORDER BY e.import_id DESC LIMIT 1`, run.hash, run.format, ordinal).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
@@ -294,8 +338,7 @@ func previousImportOwner(ctx context.Context, tx *loggedTx, format, key string) 
 }
 
 func (s *Store) importContactTx(ctx context.Context, tx *loggedTx, c *importContact, run personImportRun, shared map[string]bool, formatted serviceFormattedContactOwners) (bool, error) {
-	ref := run.ref
-	id, err := previousImportOwner(ctx, tx, run.format, c.ExternalKey)
+	previous, err := previousImportOwner(ctx, tx, run, c.Ordinal)
 	if err != nil {
 		return false, err
 	}
@@ -318,62 +361,75 @@ func (s *Store) importContactTx(ctx context.Context, tx *loggedTx, c *importCont
 			if err != nil {
 				return false, err
 			}
+			if len(owners) == 0 {
+				matches.participants[members[0]] = true
+			}
 			for _, owner := range owners {
 				matches.people[owner] = true
 			}
 		}
 	}
-	if id == 0 && len(matches.people) == 1 {
-		if len(owners) == 1 {
-			id = owners[0]
+	id, unique := importOwner(previous, matches, owners, shared)
+	fresh := id == 0
+	review := len(matches.people) > 0 && id == 0
+	if previous != 0 && id == 0 {
+		id = previous
+		fresh = false
+	}
+	var name string
+	if fresh {
+		c.result.Outcome = "created"
+		c.result.PersonUID, err = newVCardUID()
+		if err != nil {
+			return false, err
 		}
-		for _, m := range matches.basis {
-			if m.PersonID != nil && !shared[m.Value] {
-				id = *m.PersonID
-			}
+		name = c.result.Name
+		if err := tx.QueryRowContext(ctx, `INSERT INTO persons(vcard_uid,display_name) VALUES(?,?) RETURNING id`, c.result.PersonUID, name).Scan(&id); err != nil {
+			return false, err
+		}
+		run.created[id] = true
+	} else {
+		c.result.Outcome = "matched"
+		if err := tx.QueryRowContext(ctx, `SELECT vcard_uid,COALESCE(display_name,'') FROM persons WHERE id=?`, id).Scan(&c.result.PersonUID, &name); err != nil {
+			return false, err
 		}
 	}
-	c.Person.Source = ProvenanceVCardImport
-	changed := true
-	if id != 0 {
-		c.result.Outcome = "matched"
-		if c.Person.Org != "" {
-			run.omitted["ORG"]++
-		}
-		if c.Person.Title != "" {
-			run.omitted["TITLE"]++
-		}
-		if c.Person.Note != "" {
-			run.omitted["NOTE"]++
-		}
-		if len(c.Addresses) > 0 {
-			run.omitted["ADR"] += len(c.Addresses)
-		}
-		changed, err = s.extendImportedPersonTx(ctx, tx, id, c, ref, matches.basis)
-		if err != nil {
+	if review {
+		c.result.Outcome = "review"
+		if err := s.importReviewTx(ctx, tx, id, c.LinkedInURL, run, matches); err != nil {
 			return false, err
 		}
-	} else {
-		c.result.Outcome = "created"
-		id, err = s.createImportedPersonTx(ctx, tx, c, run)
-		if err != nil {
+		if !fresh {
+			return false, nil
+		}
+	} else if len(matches.people) == 0 && len(matches.participants) > 1 {
+		c.result.Outcome = "review"
+		if err := s.importSenderPairsTx(ctx, tx, run, matches); err != nil {
 			return false, err
 		}
-		if len(matches.people) > 0 {
-			c.result.Outcome = "review"
-			if c.LinkedInURL != "" {
-				c.result.Unapplied = append(c.result.Unapplied, c.LinkedInURL)
-			}
-			return true, s.importReviewTx(ctx, tx, id, c.LinkedInURL, run, matches)
-		}
+	}
+	if !fresh && !unique {
+		return false, nil
+	}
+	changed, err := s.writeImportDetailsTx(ctx, tx, id, name, c, run, matches.basis, fresh)
+	if err != nil {
+		return false, err
 	}
 	if c.LinkedInURL != "" && len(owners) == 0 {
 		if len(members) == 0 {
-			pid, err := s.ensureParticipantByIdentifierTx(ctx, tx, "linkedin", c.LinkedInURL, c.Person.Name)
+			pid, err := s.ensureParticipantByIdentifierTx(ctx, tx, "linkedin", c.LinkedInURL, c.result.Name)
 			if err != nil {
 				return false, err
 			}
 			members = []int64{pid}
+		}
+		held, err := importPairOutsideTx(ctx, tx, members)
+		if err != nil {
+			return false, err
+		}
+		if held {
+			run.drop("linkedin", "ambiguous")
+			return changed, nil
 		}
 		inserted, err := s.bindPersonParticipantsTx(ctx, tx, id, members)
 		if err != nil {
@@ -386,96 +442,193 @@ func (s *Store) importContactTx(ctx context.Context, tx *loggedTx, c *importCont
 	return changed, nil
 }
 
-func (s *Store) createImportedPersonTx(ctx context.Context, tx *loggedTx, c *importContact, run personImportRun) (int64, error) {
-	ref := run.ref
-	uid, err := newVCardUID()
-	if err != nil {
-		return 0, err
-	}
-	c.result.PersonUID = uid
-	var id int64
-	if err := tx.QueryRowContext(ctx, `INSERT INTO persons(vcard_uid,display_name) VALUES(?,?) RETURNING id`, uid, c.Person.Name).Scan(&id); err != nil {
-		return 0, err
-	}
-	opts := standaloneValueOptions{sourceRef: &ref, omitted: run.omitted}
-	if err := s.addStandalonePersonValuesTx(ctx, tx, id, c.Person, c.points, opts); err != nil {
-		return 0, err
-	}
-	for _, addr := range c.Addresses {
-		if _, err := s.addPersonAddressTx(ctx, tx, id, PersonAddressInput{AddressKind: PersonAddressPostal, StreetAddress: &addr, OriginalValue: addr, Envelope: ValueEnvelopeInput{Source: ProvenanceVCardImport, SourceRef: &ref}}); err != nil {
-			return 0, err
+// A shared number can corroborate a private address but cannot choose
+// between its holders. A receipt can identify a repeat, never authorize edits.
+func importOwner(previous int64, m *personCreateMatches, profile []int64, shared map[string]bool) (int64, bool) {
+	holders := map[string]map[int64]bool{}
+	if len(profile) > 0 {
+		holders["linkedin"] = map[int64]bool{}
+		for _, id := range profile {
+			holders["linkedin"][id] = true
 		}
 	}
-	return id, nil
+	for _, b := range m.basis {
+		if b.PersonID == nil {
+			continue
+		}
+		if holders[b.Value] == nil {
+			holders[b.Value] = map[int64]bool{}
+		}
+		holders[b.Value][*b.PersonID] = true
+	}
+	id := previous
+	unique := false
+	for value, ids := range holders {
+		if len(ids) == 1 && !shared[value] {
+			unique = true
+			if id == 0 {
+				for owner := range ids {
+					id = owner
+				}
+			}
+		}
+	}
+	for _, ids := range holders {
+		if !ids[id] {
+			return 0, false
+		}
+	}
+	return id, unique
 }
 
-func (s *Store) extendImportedPersonTx(ctx context.Context, tx *loggedTx, id int64, c *importContact, ref string, basis []PersonMatchBasis) (bool, error) {
-	var name string
-	if err := tx.QueryRowContext(ctx, `SELECT vcard_uid,COALESCE(display_name,'') FROM persons WHERE id=?`, id).Scan(&c.result.PersonUID, &name); err != nil {
-		return false, err
-	}
-	var add []personCreateContactPoint
-	for _, p := range c.points {
-		held, other := false, false
-		for _, m := range basis {
-			if m.PersonID == nil || m.Kind != p.kind || m.Value != p.normalized {
-				continue
-			}
-			if *m.PersonID != id {
-				other = true
-			} else if m.Matched == "contact_point" {
-				held = true
-			}
-		}
-		if !held && other {
-			c.result.Unapplied = append(c.result.Unapplied, p.value)
-		}
-		if !held && !other {
-			add = append(add, p)
-		}
-	}
-	if len(add) == 0 && strings.TrimSpace(name) != "" {
-		return false, nil
-	}
-	if err := s.bumpPersonRevisionsTx(ctx, tx, id); err != nil {
-		return false, err
-	}
-	err := s.reviewInferenceExportChangesTx(ctx, tx, id, func() error {
+func (s *Store) writeImportDetailsTx(ctx context.Context, tx *loggedTx, id int64, name string, c *importContact, run personImportRun, basis []PersonMatchBasis, fresh bool) (bool, error) {
+	changed := fresh
+	write := func() error {
 		if strings.TrimSpace(name) == "" {
-			if _, err := tx.ExecContext(ctx, `UPDATE persons SET display_name=?,display_name_source_name_id=NULL WHERE id=?`, c.Person.Name, id); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE persons SET display_name=?,display_name_source_name_id=NULL WHERE id=?`, c.result.Name, id); err != nil {
 				return err
 			}
+			changed = true
+		} else if name != c.result.Name {
+			run.drop(vcard.DetailFullName, "kept")
 		}
-		return s.addStandalonePersonValuesTx(ctx, tx, id, PersonCreateInput{Source: ProvenanceVCardImport}, add, standaloneValueOptions{sourceRef: &ref, skipName: true})
-	})
-	if err != nil {
+		points := c.points
+		for _, d := range c.Details {
+			env := ValueEnvelopeInput{Source: ProvenanceVCardImport, SourceRef: &run.ref}
+			switch d.Kind {
+			case vcard.DetailFullName:
+				if d.Value != c.result.Name && d.Value != name {
+					run.drop(d.Kind, "kept")
+				}
+				continue
+			case vcard.DetailEmail, vcard.DetailPhone:
+				p := points[0]
+				points = points[1:]
+				if !fresh && slices.ContainsFunc(basis, func(m PersonMatchBasis) bool {
+					return m.PersonID != nil && *m.PersonID == id && m.Matched == "contact_point" && m.Value == p.normalized
+				}) {
+					continue
+				}
+				env.TypeTokens = d.Types
+				if strings.ContainsRune(d.Label, 0) {
+					run.drop(d.Kind, vcard.UnreadMetadata)
+				} else {
+					env.TypeLabel = trimmedOrNil(&d.Label)
+				}
+				env.Pref = d.Pref
+				if _, err := s.addPersonContactPointTx(ctx, tx, id, PersonContactPointInput{AddressKind: p.kind, OriginalValue: p.value, Envelope: env}); err != nil {
+					return err
+				}
+			case vcard.DetailAddress:
+				if invalidImportText(d.Value, MaxPersonCreateAddressLength) {
+					run.drop(d.Kind, vcard.UnreadValue)
+					continue
+				}
+				var exists bool
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM person_addresses WHERE person_id=? AND original_value=? AND active_until IS NULL AND superseded_at IS NULL)`, id, d.Value).Scan(&exists); err != nil {
+					return err
+				}
+				if exists {
+					continue
+				}
+				a := d.Address
+				if _, err := s.addPersonAddressTx(ctx, tx, id, PersonAddressInput{AddressKind: PersonAddressPostal, OriginalValue: d.Value, Envelope: env,
+					PostOfficeBox: trimmedOrNil(&a[0]), ExtendedAddress: trimmedOrNil(&a[1]),
+					StreetAddress: trimmedOrNil(&a[2]), Locality: trimmedOrNil(&a[3]),
+					Region: trimmedOrNil(&a[4]), PostalCode: trimmedOrNil(&a[5]), CountryName: trimmedOrNil(&a[6])}); err != nil {
+					return err
+				}
+			case vcard.DetailJob:
+				j := d.Job
+				if invalidImportText(j.Organization, MaxPersonCreateOrgLength) || j.Title != "" && invalidImportText(j.Title, MaxPersonCreateTitleLength) {
+					run.drop(d.Kind, vcard.UnreadValue)
+					continue
+				}
+				var same bool
+				err := tx.QueryRowContext(ctx, `SELECT o.name=? AND COALESCE(e.title,'')=? AS same
+ FROM employments e JOIN organizations o ON o.id=e.organization_id
+ WHERE e.person_id=? AND e.is_current ORDER BY same DESC LIMIT 1`, j.Organization, j.Title, id).Scan(&same)
+				if err == nil {
+					if !same {
+						run.drop(d.Kind, "kept")
+					}
+					continue
+				}
+				if !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				saved, err := s.createPersonEmploymentTx(ctx, tx, id, j.Organization, j.Title, env.Source, standaloneValueOptions{sourceRef: &run.ref, skipAmbiguousOrg: true})
+				if err != nil {
+					return err
+				}
+				if !saved {
+					run.drop(d.Kind, "ambiguous")
+					continue
+				}
+			case vcard.DetailNote:
+				if invalidImportText(d.Value, MaxPersonCreateNoteLength) {
+					run.drop(d.Kind, vcard.UnreadValue)
+					continue
+				}
+				def, err := s.getAttributeDefinitionByUniversalIDTx(ctx, tx, AttributeUniversalIDNotes)
+				if err != nil {
+					return err
+				}
+				current, found, err := s.currentPersonAttributeValueTx(ctx, tx, id, def.ID, 0)
+				if err != nil {
+					return err
+				}
+				if found {
+					if stringValue(current.Value.Text) != d.Value {
+						run.drop(d.Kind, "kept")
+					}
+					continue
+				}
+				now := time.Now().UTC()
+				if _, err := s.setPersonAttributeValueTx(ctx, tx, *def, PersonAttributeValueInput{PersonID: id, DefinitionSlug: def.Slug, Value: AttributeValue{Type: AttributeValueText, Text: &d.Value}, Source: env.Source, SourceRef: env.SourceRef}, now, now); err != nil {
+					return err
+				}
+			}
+			changed = true
+		}
+		return nil
+	}
+	if fresh {
+		return true, write()
+	}
+	if err := s.reviewInferenceExportChangesTx(ctx, tx, id, write); err != nil || !changed {
+		return false, err
+	}
+	if err := s.bumpPersonRevisionsTx(ctx, tx, id); err != nil {
 		return false, err
 	}
 	return true, s.invalidatePersonEnrichmentIdentitiesAfterRevisionTx(ctx, tx, id)
 }
 
-func (s *Store) importReviewTx(ctx context.Context, tx *loggedTx, id int64, profile string, run personImportRun, matches *personCreateMatches) error {
-	ref := run.ref
-	// Keep every pre-existing owner, but only the first new holder of a shared number or email.
-	if len(matches.people) > 1 {
-		created, err := dbcore.QueryIDs(ctx, tx, nil, `SELECT p.id FROM person_import_entries e
- JOIN persons p ON p.vcard_uid=e.person_uid
- WHERE e.import_id=? AND e.outcome IN ('created','review') ORDER BY p.id`, run.id)
+func (s *Store) importSenderPairsTx(ctx context.Context, tx *loggedTx, run personImportRun, m *personCreateMatches) error {
+	ids := slices.Sorted(maps.Keys(m.participants))
+	point := m.basis[0]
+	in := IdentityMatchCandidateInput{Basis: IdentityMatchBasis(point.Kind), NormalizedValue: &point.Value, State: IdentityMatchStateCandidate, Source: ProvenanceVCardImport, SourceRef: &run.ref}
+	for _, other := range ids[1:] {
+		pair, _, err := s.upsertIdentityMatchCandidateTx(ctx, tx, in, IdentityMatchParticipant, ids[0], IdentityMatchParticipant, other, nil, false)
 		if err != nil {
 			return err
 		}
-		kept := false
-		for _, owner := range created {
-			if !matches.people[owner] {
-				continue
-			}
-			if kept {
-				delete(matches.people, owner)
-			}
-			kept = true
+		if _, err := tx.ExecContext(ctx, `INSERT INTO identity_match_evidence(candidate_id,evidence_kind,evidence_ref,source) VALUES(?,'person_import',?,?)`, pair.ID, run.ref, in.Source); err != nil {
+			return err
 		}
 	}
-	for owner := range matches.people {
+	return nil
+}
+
+func (s *Store) importReviewTx(ctx context.Context, tx *loggedTx, id int64, profile string, run personImportRun, matches *personCreateMatches) error {
+	ref := run.ref
+	kept := false
+	for _, owner := range slices.Sorted(maps.Keys(matches.people)) {
+		if owner == id || run.created[owner] && kept {
+			continue
+		}
+		kept = kept || run.created[owner]
 		basis, value := IdentityMatchStableProviderID, profile
 		for _, m := range matches.basis {
 			if m.PersonID != nil && *m.PersonID == owner {
@@ -521,7 +674,7 @@ func personImportReportsTx(ctx context.Context, tx *loggedTx, id int64) ([]Perso
 	rows, err := tx.QueryContext(ctx, `WITH recent AS (SELECT * FROM person_imports `+where+`),
  counts AS (SELECT import_id,outcome,COUNT(*) AS total FROM person_import_entries
  WHERE import_id IN (SELECT id FROM recent) GROUP BY import_id,outcome)
- SELECT i.id,i.format,i.file_name,i.created_at,i.finished_at,i.omitted,c.outcome,c.total
+ SELECT i.id,i.format,i.file_name,i.created_at,i.finished_at,i.left_out,c.outcome,c.total
  FROM recent i JOIN counts c ON c.import_id=i.id ORDER BY i.id DESC`, args...)
 	if err != nil {
 		return nil, err
@@ -530,9 +683,9 @@ func personImportReportsTx(ctx context.Context, tx *loggedTx, id int64) ([]Perso
 	var reports []PersonImport
 	for rows.Next() {
 		var r PersonImport
-		var omitted, outcome string
+		var leftOut, outcome string
 		var n int
-		if err := rows.Scan(&r.ID, &r.Format, &r.FileName, &r.CreatedAt, &r.FinishedAt, &omitted, &outcome, &n); err != nil {
+		if err := rows.Scan(&r.ID, &r.Format, &r.FileName, &r.CreatedAt, &r.FinishedAt, &leftOut, &outcome, &n); err != nil {
 			return nil, err
 		}
 		if len(reports) == 0 || reports[len(reports)-1].ID != r.ID {
@@ -540,7 +693,7 @@ func personImportReportsTx(ctx context.Context, tx *loggedTx, id int64) ([]Perso
 			if r.FinishedAt == nil {
 				r.Status = "interrupted"
 			}
-			if err := json.Unmarshal([]byte(omitted), &r.Omitted); err != nil {
+			if err := json.Unmarshal([]byte(leftOut), &r.LeftOut); err != nil {
 				return nil, err
 			}
 			reports = append(reports, r)
@@ -573,19 +726,16 @@ func personImportTx(ctx context.Context, tx *loggedTx, id int64) (*PersonImport,
 		return nil, sql.ErrNoRows
 	}
 	r := &reports[0]
-	rows, err := tx.QueryContext(ctx, `SELECT ordinal,name,outcome,COALESCE(person_uid,''),unapplied,error
- FROM person_import_entries WHERE import_id=? AND (outcome IN ('with_history','review','failed','skipped') OR unapplied<>'[]') ORDER BY ordinal`, id)
+	rows, err := tx.QueryContext(ctx, `SELECT ordinal,name,outcome,COALESCE(person_uid,''),error
+ FROM person_import_entries WHERE import_id=? AND outcome IN ('with_history','review','failed','skipped') ORDER BY ordinal`, id)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var e PersonImportEntry
-		var unapplied string
-		if err := rows.Scan(&e.Ordinal, &e.Name, &e.Outcome, &e.PersonUID, &unapplied, &e.Error); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal([]byte(unapplied), &e.Unapplied); err != nil {
+
+		if err := rows.Scan(&e.Ordinal, &e.Name, &e.Outcome, &e.PersonUID, &e.Error); err != nil {
 			return nil, err
 		}
 		r.Entries = append(r.Entries, e)

@@ -2991,6 +2991,8 @@ type ImportPeopleFileErrorResponse = ErrorResponse
 
 type ImportPeopleFileErrorResponseJSON = ErrorResponse
 
+type ImportPeopleFileErrorResponseJSON413 = ErrorResponse
+
 type ImportPeopleFileErrorResponseJSON422 = ErrorResponse
 
 type ImportPeopleFileErrorResponseJSON500 = ErrorResponse
@@ -7299,7 +7301,8 @@ type ImportPeopleFileResp struct {
 	JSON200      *ImportPeopleFileResponse
 	JSON201      *ImportPeopleFileResponseJSON
 	JSON400      *ImportPeopleFileErrorResponse
-	JSON413      *ImportPeopleFileErrorResponseJSON
+	JSON409      *ImportPeopleFileErrorResponseJSON
+	JSON413      *ImportPeopleFileErrorResponseJSON413
 	JSON422      *ImportPeopleFileErrorResponseJSON422
 	JSON500      *ImportPeopleFileErrorResponseJSON500
 	JSON503      *ImportPeopleFileErrorResponseJSON503

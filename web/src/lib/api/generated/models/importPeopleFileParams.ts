@@ -6,5 +6,6 @@ import type { ImportPeopleFileFormat } from "./importPeopleFileFormat";
 export type ImportPeopleFileParams = {
   format: ImportPeopleFileFormat;
   file_name: string;
+  preview_token?: string;
   dry_run?: boolean;
 };

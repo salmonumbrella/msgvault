@@ -15066,11 +15066,12 @@ components:
         id:
           format: int64
           type: integer
-        omitted:
-          additionalProperties:
-            format: int64
-            type: integer
-          type: object
+        left_out:
+          items:
+            $ref: "#/components/schemas/PersonImportLeftOut"
+          type: array
+        preview_token:
+          type: string
         status:
           enum:
             - complete
@@ -15083,7 +15084,7 @@ components:
         - status
         - created_at
         - counts
-        - omitted
+        - left_out
       type: object
     PersonImportCounts:
       additionalProperties: true
@@ -15128,14 +15129,25 @@ components:
           type: string
         person_uid:
           type: string
-        unapplied:
-          items:
-            type: string
-          type: array
       required:
         - ordinal
         - name
         - outcome
+      type: object
+    PersonImportLeftOut:
+      additionalProperties: true
+      properties:
+        count:
+          format: int64
+          type: integer
+        kind:
+          type: string
+        reason:
+          type: string
+      required:
+        - kind
+        - reason
+        - count
       type: object
     PersonImportsResponse:
       additionalProperties: true
@@ -20599,7 +20611,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 9.0.0
+  version: 9.1.0
 openapi: 3.1.0
 paths:
   /api/ping:
@@ -32712,6 +32724,10 @@ paths:
           schema:
             type: string
         - in: query
+          name: preview_token
+          schema:
+            type: string
+        - in: query
           name: dry_run
           schema:
             type: boolean
@@ -32737,6 +32753,12 @@ paths:
                 $ref: "#/components/schemas/PersonImport"
           description: Created
         "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "409":
           content:
             application/json:
               schema:

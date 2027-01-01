@@ -8,6 +8,5 @@ export interface PersonImportEntry {
   ordinal: number;
   outcome: string;
   person_uid?: string;
-  unapplied?: string[];
   [key: string]: unknown;
 }

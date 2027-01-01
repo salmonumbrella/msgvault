@@ -10,8 +10,8 @@ import (
 	"go.kenn.io/msgvault/internal/store"
 )
 
-func (c *Client) ImportPeopleFile(ctx context.Context, format, name string, preview bool, file io.ReaderAt, size int64) (*store.PersonImport, error) {
-	opts := recorderUploadOptions{query: map[string]any{"format": format, "file_name": name, "dry_run": preview}, mediaType: "application/octet-stream"}
+func (c *Client) ImportPeopleFile(ctx context.Context, format, name string, preview bool, token string, file io.ReaderAt, size int64) (*store.PersonImport, error) {
+	opts := recorderUploadOptions{query: map[string]any{"format": format, "file_name": name, "dry_run": preview, "preview_token": token}, mediaType: "application/octet-stream"}
 	return uploadFile(ctx, c, "/api/v1/people/imports", opts, file, size, func(resp *http.Response) (*store.PersonImport, error) {
 		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
 			return nil, HandleErrorResponse(resp)

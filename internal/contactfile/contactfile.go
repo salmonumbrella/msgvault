@@ -5,16 +5,13 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"encoding/csv"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
-	"fmt"
 	"io"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -54,13 +51,13 @@ func Parse(ctx context.Context, format string, r io.Reader) (store.PersonImportI
 	if len(data) > MaxImportBytes {
 		return empty, ErrTooLarge
 	}
+	var f reader
+	f.Format = format
+	f.ContentSHA256 = vcard.ContentHash(data)
 	data = bytes.TrimPrefix(data, []byte("\ufeff"))
 	if (format == "google_csv" || format == "linkedin_csv") && !utf8.Valid(data) {
 		data = []byte(textutil.EnsureUTF8(string(data)))
 	}
-	var f reader
-	f.Format = format
-	f.Omitted = map[string]int{}
 	switch format {
 	case "vcard":
 		err = f.cards(ctx, data)
@@ -82,23 +79,17 @@ func Parse(ctx context.Context, format string, r io.Reader) (store.PersonImportI
 	return f.PersonImportInput, nil
 }
 
+func addName(e *store.PersonImportEntryInput, value string) {
+	e.Details = append(e.Details, vcard.CardDetail{Kind: vcard.DetailFullName, Value: strings.TrimSpace(value)})
+}
+
 func (f *reader) add(e store.PersonImportEntryInput) error {
 	e.Ordinal = len(f.Entries) + 1
-	e.Person.Name = strings.TrimSpace(e.Person.Name)
-	if e.Skip == "" && e.Person.Name == "" {
+
+	if e.Skip == "" && e.Name() == "" {
 		e.Skip = "no_name"
 	}
 	if e.Skip == "" {
-		p := &e.Person
-		if strings.TrimSpace(p.Org) == "" && p.Title != "" {
-			f.Omitted["TITLE"]++
-			p.Title = ""
-		}
-		if e.ExternalKey == "" {
-			prefix, _, _ := strings.Cut(f.Format, "_")
-			e.ExternalKey = key(prefix, p.Name, p.Org, p.Title, p.Note,
-				fmt.Sprintf("%q", e.Addresses), fmt.Sprintf("%q", p.Emails), fmt.Sprintf("%q", p.Phones))
-		}
 		f.named++
 		if f.named > MaxImportEntries {
 			return ErrTooManyEntries
@@ -106,10 +97,6 @@ func (f *reader) add(e store.PersonImportEntryInput) error {
 	}
 	f.Entries = append(f.Entries, e)
 	return nil
-}
-
-func key(prefix string, fields ...string) string {
-	return fmt.Sprintf("%s-sha256:%x", prefix, sha256.Sum256(fmt.Appendf(nil, "%q", fields)))
 }
 
 func (f *reader) cards(ctx context.Context, data []byte) error {
@@ -138,57 +125,73 @@ func (f *reader) cards(ctx context.Context, data []byte) error {
 }
 
 func (f *reader) card(data []byte) error {
-	c, err := vcard.ParseFileContact(data)
-	for kind, n := range c.Omitted {
-		f.Omitted[kind] += n
+	doc, err := vcard.Decode(bytes.NewReader(data))
+	bad := store.PersonImportEntryInput{Skip: "unreadable"}
+	if err != nil || len(doc.Cards) != 1 {
+		return f.add(bad)
 	}
+	card := doc.Cards[0]
+	version, err := card.Version()
 	if err != nil {
-		return f.add(store.PersonImportEntryInput{Skip: "unreadable"})
+		return f.add(bad)
 	}
-	if c.Group {
+	envelope := vcard.ResourceEnvelope{PropertyTree: card.PropertyTree(), RenderMetadata: vcard.RenderMetadata{StoredVersion: version}}
+	group, err := envelope.IsGroup()
+	if err != nil {
+		return f.add(bad)
+	}
+	if group {
 		return f.add(store.PersonImportEntryInput{Skip: "group_card"})
 	}
-	p := store.PersonCreateInput{Name: c.Name, Org: c.Org, Title: c.Title, Note: c.Note}
-	for _, point := range c.Emails {
-		p.Emails = append(p.Emails, store.PersonCreateContact(point))
+	details, unread, err := vcard.ReadCardDetails(version, envelope.PropertyTree)
+	if err != nil {
+		return f.add(bad)
 	}
-	for _, point := range c.Phones {
-		p.Phones = append(p.Phones, store.PersonCreateContact(point))
+	e := store.PersonImportEntryInput{Details: details}
+	f.Unread = append(f.Unread, unread...)
+	if e.Name() == "" {
+		addName(&e, card.StructuredName())
 	}
-	entry := store.PersonImportEntryInput{Person: p, Addresses: c.Addresses}
-	if c.UID != "" {
-		entry.ExternalKey = "vcard-uid:" + c.UID
+	return f.add(e)
+}
+
+func (f *reader) omit(kind string, reason vcard.UnreadReason) {
+	f.Unread = append(f.Unread, vcard.UnreadDetail{Property: kind, Reason: reason})
+}
+
+func (f *reader) job(e *store.PersonImportEntryInput, org, title string) {
+	if org != "" {
+		e.Details = append(e.Details, vcard.CardDetail{Kind: vcard.DetailJob, Job: &vcard.Job{Organization: org, Title: title}})
+	} else if title != "" {
+		f.omit("TITLE", vcard.UnreadUnsupported)
 	}
-	return f.add(entry)
 }
 
 func (f *reader) connection(row map[string]string) error {
-	first, last := row["first name"], row["last name"]
-	p := store.PersonCreateInput{Name: first + " " + last, Org: row["company"], Title: row["position"]}
+	var e store.PersonImportEntryInput
+	addName(&e, row["first name"]+" "+row["last name"])
+	f.job(&e, row["company"], row["position"])
 	if email := row["email address"]; email != "" {
-		p.Emails = []store.PersonCreateContact{{Value: email}}
+		e.Details = append(e.Details, vcard.CardDetail{Kind: vcard.DetailEmail, Value: email})
 	}
 	profile, err := linkedin.ProfileURL(row["url"])
-	external := key("linkedin", first, last, p.Org, row["email address"], row["connected on"])
-	if err == nil && profile != "" {
-		external = "linkedin:" + profile
-	} else {
-		profile = ""
+	if err == nil {
+		e.LinkedInURL = profile
 	}
 	for k, v := range row {
 		switch k {
 		case "first name", "last name", "company", "position", "email address":
 		case "url":
-			if profile == "" && v != "" {
-				f.Omitted[k]++
+			if e.LinkedInURL == "" && v != "" {
+				f.omit(k, vcard.UnreadValue)
 			}
 		default:
 			if v != "" {
-				f.Omitted[k]++
+				f.omit(k, vcard.UnreadUnsupported)
 			}
 		}
 	}
-	return f.add(store.PersonImportEntryInput{Person: p, ExternalKey: external, LinkedInURL: profile})
+	return f.add(e)
 }
 
 var googleAddressParts = []string{"po box", "extended address", "street", "city", "region", "postal code", "country"}
@@ -225,15 +228,17 @@ func (f *reader) google(ctx context.Context, data []byte) error {
 			row[headers[i]] = strings.TrimSpace(v)
 		}
 		var e store.PersonImportEntryInput
-		p := &e.Person
-		p.Org = cmp.Or(row["organization name"], row["organization 1 - name"])
-		p.Title = cmp.Or(row["organization title"], row["organization 1 - title"])
-		p.Note = row["notes"]
+		org := cmp.Or(row["organization name"], row["organization 1 - name"])
+		title := cmp.Or(row["organization title"], row["organization 1 - title"])
+		f.job(&e, org, title)
+		if note := row["notes"]; note != "" {
+			e.Details = append(e.Details, vcard.CardDetail{Kind: vcard.DetailNote, Value: note})
+		}
 		names := []string{cmp.Or(row["first name"], row["given name"]), cmp.Or(row["middle name"], row["additional name"]), cmp.Or(row["last name"], row["family name"])}
-		p.Name = cmp.Or(row["name"], strings.Join(slices.DeleteFunc(names, func(s string) bool { return s == "" }), " "), row["nickname"], p.Org)
+		addName(&e, cmp.Or(row["name"], strings.Join(slices.DeleteFunc(names, func(s string) bool { return s == "" }), " "), row["nickname"], org))
 		for i, raw := range values {
 			h := headers[i]
-			if strings.TrimSpace(raw) == "" || (h == "nickname" && p.Name == row[h]) {
+			if strings.TrimSpace(raw) == "" || (h == "nickname" && e.Name() == row[h]) {
 				continue
 			}
 			switch h {
@@ -246,44 +251,52 @@ func (f *reader) google(ctx context.Context, data []byte) error {
 				// Recent exports can contain only component columns. Prefer
 				// a formatted address when both representations are present.
 				if row[prefix+" - formatted"] == "" {
-					var parts []string
-					for _, part := range googleAddressParts {
-						if v := row[prefix+" - "+part]; v != "" {
-							parts = append(parts, v)
-						}
+					var parts vcard.PostalAddress
+					for j, part := range googleAddressParts {
+						parts[j] = row[prefix+" - "+part]
 					}
-					value := strings.Join(parts, ", ")
-					if !slices.Contains(e.Addresses, value) {
-						e.Addresses = append(e.Addresses, value)
-					}
+					e.Details = append(e.Details, vcard.CardDetail{Kind: vcard.DetailAddress, Address: &parts, Value: parts.String()})
+					row[prefix+" - formatted"] = parts.String()
 				}
 				continue
 			}
 			if (kind == "e-mail" || kind == "email" || kind == "phone" || kind == "address") && (field == "type" || field == "label") {
 				continue
 			}
-			label := strings.ToLower(cmp.Or(row[prefix+" - label"], row[prefix+" - type"]))
-			if strings.HasPrefix(label, "* ") {
-				label = ""
-			}
+			label := cmp.Or(row[prefix+" - label"], row[prefix+" - type"])
 			for val := range strings.SplitSeq(raw, " ::: ") {
 				value := strings.TrimSpace(val)
 				if value == "" {
 					continue
 				}
-				c := store.PersonCreateContact{Value: value, Type: label}
+				d := vcard.CardDetail{Value: value}
 				switch {
 				case (kind == "e-mail" || kind == "email") && field == "value":
-					p.Emails = append(p.Emails, c)
+					d.Kind = vcard.DetailEmail
 				case kind == "phone" && field == "value":
-					p.Phones = append(p.Phones, c)
+					d.Kind = vcard.DetailPhone
 				case kind == "address" && field == "formatted":
-					if !slices.Contains(e.Addresses, value) {
-						e.Addresses = append(e.Addresses, value)
-					}
+					d.Kind = vcard.DetailAddress
+					d.Address = &vcard.PostalAddress{2: value}
 				default:
-					f.Omitted[h]++
+					f.omit(h, vcard.UnreadUnsupported)
+					continue
 				}
+				if d.Kind != vcard.DetailAddress {
+					text, preferred := strings.CutPrefix(label, "* ")
+					if preferred {
+						d.Pref = new(1)
+					}
+					switch token := strings.ToLower(text); token {
+					case "work", "home", "cell", "voice", "fax", "pager", "internet", "other":
+						d.Types = []string{token}
+					case "mobile":
+						d.Types = []string{"cell"}
+					default:
+						d.Label = text
+					}
+				}
+				e.Details = append(e.Details, d)
 			}
 		}
 		if err := f.add(e); err != nil {
@@ -299,8 +312,7 @@ func (f *reader) facebook(ctx context.Context, data []byte) error {
 	}
 	for _, k := range append([]string{"friends_v2", "friends"}, slices.Sorted(maps.Keys(root))...) {
 		type friend struct {
-			Name      *string `json:"name"`
-			Timestamp int64   `json:"timestamp"`
+			Name *string `json:"name"`
 		}
 		var friends []friend
 		if json.Unmarshal(root[k], &friends) != nil || !slices.ContainsFunc(friends, func(v friend) bool { return v.Name != nil }) {
@@ -314,7 +326,9 @@ func (f *reader) facebook(ctx context.Context, data []byte) error {
 			if friend.Name != nil {
 				name = fbmessenger.DecodeMojibake(*friend.Name)
 			}
-			if err := f.add(store.PersonImportEntryInput{Person: store.PersonCreateInput{Name: name}, ExternalKey: key("facebook", name, strconv.FormatInt(friend.Timestamp, 10))}); err != nil {
+			var e store.PersonImportEntryInput
+			addName(&e, name)
+			if err := f.add(e); err != nil {
 				return err
 			}
 		}

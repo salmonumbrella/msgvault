@@ -254,7 +254,6 @@ func (s *Store) CreateStandalonePersonContext(
 type standaloneValueOptions struct {
 	sourceRef        *string
 	skipAmbiguousOrg bool
-	omitted          map[string]int
 	// skipName leaves out the inferred formatted-name row, for a display
 	// name the source did not supply.
 	skipName bool
@@ -328,7 +327,7 @@ func (s *Store) addStandalonePersonDetailsTx(
 		if err := s.lockAttributeDefinitionCatalogTx(ctx, tx, false); err != nil {
 			return err
 		}
-		if err := s.createPersonEmploymentTx(ctx, tx, personID, org, input.Title, source, opts); err != nil {
+		if _, err := s.createPersonEmploymentTx(ctx, tx, personID, org, input.Title, source, opts); err != nil {
 			return err
 		}
 	}
@@ -355,28 +354,21 @@ func (s *Store) addStandalonePersonDetailsTx(
 func (s *Store) createPersonEmploymentTx(
 	ctx context.Context, tx *loggedTx, personID int64, org, title string, source Provenance,
 	opts standaloneValueOptions,
-) error {
+) (bool, error) {
 	ref := personfacts.OrganizationReference{Name: org}
 	prepared, err := s.preparePersonFactOrganizationTx(ctx, tx, ref)
 	if err != nil {
-		return fmt.Errorf("resolve person organization: %w", err)
+		return false, fmt.Errorf("resolve person organization: %w", err)
 	}
 	organization, status, err := s.materializePersonFactOrganizationTx(ctx, tx, ref, prepared)
 	if err != nil {
-		return fmt.Errorf("resolve person organization: %w", err)
+		return false, fmt.Errorf("resolve person organization: %w", err)
 	}
 	if status == OrganizationAmbiguous {
-		if opts.omitted != nil {
-			opts.omitted["ORG"]++
-			if title != "" {
-				opts.omitted["TITLE"]++
-			}
-			return nil
-		}
 		if opts.skipAmbiguousOrg {
-			return nil
+			return false, nil
 		}
-		return fmt.Errorf("%w: org %q matches several organizations; create the person "+
+		return false, fmt.Errorf("%w: org %q matches several organizations; create the person "+
 			"without org, then run msgvault employment add --person <id> --organization <id>",
 			ErrPersonCreateInvalid, org)
 	}
@@ -385,12 +377,12 @@ func (s *Store) createPersonEmploymentTx(
 		IsCurrent: new(true), IsPrimary: new(true), Source: source, SourceRef: opts.sourceRef,
 	}
 	if _, err := s.addEmploymentTx(ctx, tx, input); err != nil {
-		return err
+		return false, err
 	}
 	if !source.IsDeclared() {
-		return nil
+		return true, nil
 	}
-	return s.appendManualPersonFactEmploymentPinTx(ctx, tx, personID, string(source))
+	return true, s.appendManualPersonFactEmploymentPinTx(ctx, tx, personID, string(source))
 }
 
 func (s *Store) refusePersonContactDuplicateTx(

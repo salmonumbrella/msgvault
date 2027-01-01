@@ -14723,15 +14723,16 @@ func (p PersonIdentity) Validate() error {
 }
 
 type PersonImport struct {
-	Counts     PersonImportCounts  `json:"counts"`
-	CreatedAt  time.Time           `json:"created_at" validate:"required"`
-	Entries    []PersonImportEntry `json:"entries,omitempty"`
-	FileName   string              `json:"file_name" validate:"required"`
-	FinishedAt *time.Time          `json:"finished_at,omitempty"`
-	Format     string              `json:"format" validate:"required"`
-	ID         *int64              `json:"id,omitempty"`
-	Omitted    map[string]int64    `json:"omitted"`
-	Status     PersonImportStatus  `json:"status" validate:"required"`
+	Counts       PersonImportCounts    `json:"counts"`
+	CreatedAt    time.Time             `json:"created_at" validate:"required"`
+	Entries      []PersonImportEntry   `json:"entries,omitempty"`
+	FileName     string                `json:"file_name" validate:"required"`
+	FinishedAt   *time.Time            `json:"finished_at,omitempty"`
+	Format       string                `json:"format" validate:"required"`
+	ID           *int64                `json:"id,omitempty"`
+	LeftOut      []PersonImportLeftOut `json:"left_out" validate:"required"`
+	PreviewToken *string               `json:"preview_token,omitzero"`
+	Status       PersonImportStatus    `json:"status" validate:"required"`
 }
 
 func (p PersonImport) Validate() error {
@@ -14757,6 +14758,16 @@ func (p PersonImport) Validate() error {
 	if err := typesValidator.Var(p.Format, "required"); err != nil {
 		errors = errors.Append("Format", err)
 	}
+	if err := typesValidator.Var(p.LeftOut, "required"); err != nil {
+		errors = errors.Append("LeftOut", err)
+	}
+	for i, item := range p.LeftOut {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("LeftOut[%d]", i), err)
+			}
+		}
+	}
 	if v, ok := any(p.Status).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Status", err)
@@ -14778,15 +14789,24 @@ type PersonImportCounts struct {
 }
 
 type PersonImportEntry struct {
-	ErrorData *string  `json:"error,omitzero"`
-	Name      string   `json:"name" validate:"required"`
-	Ordinal   int64    `json:"ordinal"`
-	Outcome   string   `json:"outcome" validate:"required"`
-	PersonUID *string  `json:"person_uid,omitzero"`
-	Unapplied []string `json:"unapplied,omitempty"`
+	ErrorData *string `json:"error,omitzero"`
+	Name      string  `json:"name" validate:"required"`
+	Ordinal   int64   `json:"ordinal"`
+	Outcome   string  `json:"outcome" validate:"required"`
+	PersonUID *string `json:"person_uid,omitzero"`
 }
 
 func (p PersonImportEntry) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
+type PersonImportLeftOut struct {
+	Count  int64  `json:"count"`
+	Kind   string `json:"kind" validate:"required"`
+	Reason string `json:"reason" validate:"required"`
+}
+
+func (p PersonImportLeftOut) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(p))
 }
 

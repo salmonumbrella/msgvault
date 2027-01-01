@@ -921,7 +921,7 @@ export * from "./personIdentity";
 export * from "./personImport";
 export * from "./personImportCounts";
 export * from "./personImportEntry";
-export * from "./personImportOmitted";
+export * from "./personImportLeftOut";
 export * from "./personImportsResponse";
 export * from "./personImportStatus";
 export * from "./personInboxResponse";

@@ -3,7 +3,7 @@
  */
 import type { PersonImportCounts } from "./personImportCounts";
 import type { PersonImportEntry } from "./personImportEntry";
-import type { PersonImportOmitted } from "./personImportOmitted";
+import type { PersonImportLeftOut } from "./personImportLeftOut";
 import type { PersonImportStatus } from "./personImportStatus";
 
 export interface PersonImport {
@@ -15,7 +15,8 @@ export interface PersonImport {
   finished_at?: string | null;
   format: string;
   id?: number;
-  omitted: PersonImportOmitted;
+  left_out: PersonImportLeftOut[];
+  preview_token?: string;
   status: PersonImportStatus;
   [key: string]: unknown;
 }

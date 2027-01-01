@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/contactfile"
-	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/vcard"
 )
 
 func TestParseVCard(t *testing.T) {
@@ -49,15 +49,15 @@ END:VCARD
 	require.NoError(t, err)
 	require.Len(t, r.Entries, 5)
 	first := r.Entries[0]
-	assert.Equal(t, "vcard-uid:example-1", first.ExternalKey)
-	assert.Equal(t, "Renée", first.Person.Name)
-	assert.Equal(t, "Example Labs", first.Person.Org)
-	assert.Equal(t, "Engineer", first.Person.Title)
-	assert.Equal(t, "Hello", first.Person.Note)
-	assert.Equal(t, []string{"First Street, Example", "Second Street, Example"}, first.Addresses)
-	assert.Equal(t, []store.PersonCreateContact{{Value: "renee@example.com", Type: "work"}}, first.Person.Emails)
-	assert.Equal(t, map[string]int{"ORG": 2, "NOTE": 1, "TITLE": 1, "BDAY": 1}, r.Omitted)
-	assert.Equal(t, "Ada Example", r.Entries[1].Person.Name)
+	assert.Equal(t, "Renée", first.Name())
+	assert.Equal(t, &vcard.Job{Organization: "Example Labs", Title: "Engineer"}, first.Details[1].Job)
+	assert.Equal(t, "renee@example.com", first.Details[2].Value)
+	assert.Equal(t, []string{"work"}, first.Details[2].Types)
+	assert.Equal(t, "Hello", first.Details[3].Value)
+	assert.Equal(t, "First Street, Example", first.Details[6].Value)
+	assert.Equal(t, "Second Street, Example", first.Details[7].Value)
+	assert.Equal(t, []vcard.UnreadDetail{{Property: "UID", Reason: "unsupported"}, {Property: "ORG", Reason: "unsupported"}, {Property: "BDAY", Reason: "unsupported"}}, r.Unread)
+	assert.Equal(t, "Ada Example", r.Entries[1].Name())
 	assert.Equal(t, "group_card", r.Entries[2].Skip)
 	assert.Equal(t, "group_card", r.Entries[3].Skip)
 	assert.Equal(t, "no_name", r.Entries[4].Skip)
@@ -67,23 +67,24 @@ func TestParseGoogleCSV(t *testing.T) {
 	r, err := contactfile.Parse(t.Context(), "google_csv", strings.NewReader("Name,Nickname\nRen\xe9e,Rae\n,Dee\n"))
 	require.NoError(t, err)
 	require.Len(t, r.Entries, 2)
-	assert.Equal(t, "Renée", r.Entries[0].Person.Name)
-	assert.Equal(t, "Dee", r.Entries[1].Person.Name)
-	assert.Equal(t, 1, r.Omitted["nickname"])
-
-	r, err = contactfile.Parse(t.Context(), "google_csv", strings.NewReader("Name,Organization Name\nA|B,C\nA,B|C\n"))
+	assert.Equal(t, "Renée", r.Entries[0].Name())
+	assert.Equal(t, "Dee", r.Entries[1].Name())
+	assert.Equal(t, []vcard.UnreadDetail{{Property: "nickname", Reason: "unsupported"}}, r.Unread)
+	data := "\ufeffName,Phone 1 - Label,Phone 1 - Value\nAda,* Boat,+12025550100\n"
+	r, err = contactfile.Parse(t.Context(), "google_csv", strings.NewReader(data))
 	require.NoError(t, err)
-	require.Len(t, r.Entries, 2)
-	assert.NotEqual(t, r.Entries[0].ExternalKey, r.Entries[1].ExternalKey)
-
+	assert.Equal(t, vcard.ContentHash([]byte(data)), r.ContentSHA256)
+	assert.Equal(t, []vcard.CardDetail{{Kind: vcard.DetailPhone, Value: "+12025550100", Label: "Boat", Pref: new(1)}}, r.Entries[0].Details[1:])
 	for _, header := range []string{"First Name,Last Name,Organization Name,Email 1 - Label,Email 1 - Value", "Given Name,Family Name,Organization 1 - Name,E-mail 1 - Type,E-mail 1 - Value"} {
 		r, err := contactfile.Parse(t.Context(), "google_csv", strings.NewReader("\ufeff"+header+",Address 1 - Formatted,Address 2 - Street,Address 2 - City\nAda,Example,,Work,ada@example.com ::: home@example.com,First ::: Second,Third,Example\n,,Example Co,,,\n"))
 		require.NoError(t, err)
 		require.Len(t, r.Entries, 2)
-		assert.Equal(t, "Ada Example", r.Entries[0].Person.Name)
-		assert.Equal(t, []store.PersonCreateContact{{Value: "ada@example.com", Type: "work"}, {Value: "home@example.com", Type: "work"}}, r.Entries[0].Person.Emails)
-		assert.Equal(t, []string{"First", "Second", "Third, Example"}, r.Entries[0].Addresses)
-		assert.Equal(t, "Example Co", r.Entries[1].Person.Name)
+		assert.Equal(t, "Ada Example", r.Entries[0].Name())
+		d := r.Entries[0].Details[1:]
+		require.Len(t, d, 5)
+		assert.Equal(t, []vcard.CardDetail{{Kind: vcard.DetailEmail, Value: "ada@example.com", Types: []string{"work"}}, {Kind: vcard.DetailEmail, Value: "home@example.com", Types: []string{"work"}}}, d[:2])
+		assert.Equal(t, []string{"First", "Second", "Third, Example"}, []string{d[2].Value, d[3].Value, d[4].Value})
+		assert.Equal(t, "Example Co", r.Entries[1].Name())
 	}
 }
 
@@ -92,11 +93,9 @@ func TestParseLinkedIn(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, r.Entries, 1)
 	e := r.Entries[0]
-	assert.Equal(t, "Dan Example", e.Person.Name)
+	assert.Equal(t, "Dan Example", e.Name())
 	assert.Equal(t, "https://www.linkedin.com/in/dan-example", e.LinkedInURL)
-	assert.Equal(t, "linkedin:"+e.LinkedInURL, e.ExternalKey)
-	assert.Equal(t, "Example Co", e.Person.Org)
-	assert.Equal(t, "Engineer", e.Person.Title)
+	assert.Equal(t, &vcard.Job{Organization: "Example Co", Title: "Engineer"}, e.Details[1].Job)
 }
 
 func TestParseFacebook(t *testing.T) {
@@ -104,7 +103,7 @@ func TestParseFacebook(t *testing.T) {
 		r, err := contactfile.Parse(t.Context(), "facebook_json", strings.NewReader(`{"`+k+`":[{"name":"Ren\u00c3\u00a9e","timestamp":100},{"name":""}]}`))
 		require.NoError(t, err)
 		require.Len(t, r.Entries, 2)
-		assert.Equal(t, "Renée", r.Entries[0].Person.Name)
+		assert.Equal(t, "Renée", r.Entries[0].Name())
 		assert.Equal(t, "no_name", r.Entries[1].Skip)
 	}
 }

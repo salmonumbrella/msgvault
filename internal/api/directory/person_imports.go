@@ -2,12 +2,17 @@ package directory
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/msgvault/internal/api/apiwire"
@@ -30,13 +35,14 @@ func (resolve Routes) RegisterPersonImportRoutes(api huma.API) {
 	op.Parameters = []*huma.Param{
 		{Name: "format", In: "query", Required: true, Schema: &huma.Schema{Type: huma.TypeString, Enum: []any{"vcard", "google_csv", "linkedin_csv", "facebook_json"}}},
 		{Name: "file_name", In: "query", Required: true, Schema: &huma.Schema{Type: huma.TypeString}},
+		{Name: "preview_token", In: "query", Schema: &huma.Schema{Type: huma.TypeString}},
 		{Name: "dry_run", In: "query", Schema: &huma.Schema{Type: huma.TypeBoolean}},
 	}
 	op.RequestBody = &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{
 		"application/octet-stream": {Schema: &huma.Schema{Type: huma.TypeString, Format: "binary"}},
 	}}
 	op.Responses = apiwire.JSONResponsesFor[store.PersonImport](api, http.StatusCreated, http.StatusOK)
-	apiwire.AddErrorResponses(api, op.Responses, 400, 413, 422, 500, 503)
+	apiwire.AddErrorResponses(api, op.Responses, 400, 409, 413, 422, 500, 503)
 	apiwire.RegisterRawRoute(api, op, resolve.bind((*Handler).handlePersonImports))
 
 	list := apiwire.NewOperation("listPersonImports", http.MethodGet, "/people/imports", "List the 20 newest contact file imports")
@@ -87,6 +93,8 @@ func (s *Handler) handlePersonImports(w http.ResponseWriter, r *http.Request) {
 	apiwire.WriteJSON(w, 200, report)
 }
 
+var importPreviewKey = sync.OnceValue(func() []byte { return []byte(rand.Text()) })
+
 func (s *Handler) importPeopleFile(w http.ResponseWriter, r *http.Request, st PersonImportStore) {
 	q := r.URL.Query()
 	name := strings.TrimSpace(q.Get("file_name"))
@@ -115,6 +123,13 @@ func (s *Handler) importPeopleFile(w http.ResponseWriter, r *http.Request, st Pe
 		apiwire.WriteError(w, 400, "invalid_contact_file", err.Error())
 		return
 	}
+	mac := hmac.New(sha256.New, importPreviewKey())
+	mac.Write([]byte(input.Format + "\x00" + input.ContentSHA256))
+	token := hex.EncodeToString(mac.Sum(nil))
+	if !preview && (len(q["preview_token"]) != 1 || !hmac.Equal([]byte(q.Get("preview_token")), []byte(token))) {
+		apiwire.WriteError(w, http.StatusConflict, "contact_import_preview_required", "Preview this file again before saving")
+		return
+	}
 	input.FileName = filepath.Base(name)
 	report, err := st.ImportPeopleContext(r.Context(), input, preview)
 	if err != nil {
@@ -123,6 +138,7 @@ func (s *Handler) importPeopleFile(w http.ResponseWriter, r *http.Request, st Pe
 	}
 	status := http.StatusCreated
 	if preview {
+		report.PreviewToken = token
 		status = http.StatusOK
 	}
 	apiwire.WriteJSON(w, status, report)

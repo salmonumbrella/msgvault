@@ -35,14 +35,21 @@ func TestImportPeopleFile(t *testing.T) {
 		{path + "&dry_run=maybe", body, 400},
 		{path, make([]byte, contactfile.MaxImportBytes+1), 413},
 		{path, []byte("BEGIN:VCARD\nVERSION:3.0\nEND:VCARD\n"), 422},
-		{path + "&dry_run=true", body, 200},
+		{path, body, 409},
 	} {
 		rec := upload(tc.url, tc.data)
 		require.Equal(t, tc.status, rec.Code, rec.Body.String())
-		if tc.status == 200 {
-			assert.Contains(t, rec.Body.String(), `"status":"preview"`)
-		}
 	}
+	preview := upload(path+"&dry_run=true", body)
+	require.Equal(t, 200, preview.Code)
+	var plan store.PersonImport
+	require.NoError(t, json.Unmarshal(preview.Body.Bytes(), &plan))
+	require.NotEmpty(t, plan.PreviewToken)
+	assert.Equal(t, "preview", plan.Status)
+	save := path + "&preview_token=" + plan.PreviewToken
+	wrong := upload(save, bytes.ReplaceAll(body, []byte("Ada"), []byte("Ben")))
+	assert.Equal(t, 409, wrong.Code)
+	assert.Contains(t, wrong.Body.String(), "contact_import_preview_required")
 	get := personRequest(t, srv, http.MethodGet, list, nil, "")
 	require.Equal(t, 200, get.Code, get.Body.String())
 	var reports struct {
@@ -50,7 +57,7 @@ func TestImportPeopleFile(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(get.Body.Bytes(), &reports))
 	assert.Empty(t, reports.Imports)
-	rec := upload(path, body)
+	rec := upload(save, body)
 	require.Equal(t, 201, rec.Code, rec.Body.String())
 	var r store.PersonImport
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &r))
@@ -63,7 +70,8 @@ func TestImportPeopleFile(t *testing.T) {
 	detail := personRequest(t, srv, http.MethodGet, fmt.Sprintf("/api/v1/person-imports/%d", r.ID), nil, "")
 	require.Equal(t, 200, detail.Code, detail.Body.String())
 	assert.JSONEq(t, rec.Body.String(), detail.Body.String())
-	assert.Contains(t, detail.Body.String(), "555-0100")
+	assert.NotContains(t, detail.Body.String(), "555-0100")
+	assert.Empty(t, r.PreviewToken)
 	assert.Equal(t, 404, personRequest(t, srv, http.MethodGet, "/api/v1/person-imports/999", nil, "").Code)
 }
 
