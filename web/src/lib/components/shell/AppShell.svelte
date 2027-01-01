@@ -388,13 +388,16 @@
     if (workspace === 'settings') cardDAVSettingsRequest = undefined;
     commitWorkspace(workspace);
   }
-  // A second tap on People returns to its list, and on the list focuses the filter.
+  // A second tap on a section closes what is open there, and does nothing when nothing is.
+  // On the People list it focuses the filter.
   function selectTab(id: string): void {
-    const { workspace, relationshipTarget, directoryPersonID, peopleDuplicates } = exploreState.current;
-    if (id !== 'relationships' || workspace !== 'relationships') openWorkspaceTab(id as ExploreWorkspace);
-    else if (relationshipTarget !== null || directoryPersonID !== null || peopleDuplicates) {
-      commitNavigation({ directoryPersonID: null, relationshipTarget: null, relationshipFiles: false, peopleDuplicates: false });
-    } else searchInput?.focus(); // Within the tap, so that iOS opens the keyboard.
+    const { workspace, selectedRow, relationshipTarget, directoryPersonID, peopleDuplicates } = exploreState.current;
+    if (id !== workspace) openWorkspaceTab(id as ExploreWorkspace);
+    else if (id === 'relationships') {
+      if (relationshipTarget !== null || directoryPersonID !== null || peopleDuplicates) {
+        commitNavigation({ directoryPersonID: null, relationshipTarget: null, relationshipFiles: false, peopleDuplicates: false });
+      } else searchInput?.focus(); // Within the tap, so that iOS opens the keyboard.
+    } else if (selectedRow !== null) openWorkspaceTab(id);
   }
   function commitGrouping(dimension: ExploreGroupDimension): void {
     beforeCommit();
@@ -1861,11 +1864,9 @@
     color: var(--text-primary);
   }
 
-  /* MEDIA.compact: the tab bar pads the bottom inset itself. */
-  @media (max-width: 640px) {
-    .app-shell {
-      padding-bottom: 0;
-    }
+  /* The tab bar pads the bottom inset itself, in place of the shell's padding. */
+  .app-shell :global(.kit-bottom-nav) {
+    margin-bottom: calc(-1 * env(safe-area-inset-bottom));
   }
 
   .app-column {

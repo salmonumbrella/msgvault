@@ -104,6 +104,9 @@ test('the tab bar opens a section in one tap, clear of the cutouts', async ({ pa
   const filter = page.getByRole('searchbox', { name: 'Filter people' });
   await expect(filter).toBeFocused();
   await expect(bar).toBeHidden();
+  // With the bar out of the way, the shell keeps the home indicator clear.
+  const column = (await page.locator('.app-column').boundingBox())!;
+  expect(column.y + column.height).toBe(844 - portrait.bottom);
   await filter.blur();
   await expect(bar).toBeVisible();
 

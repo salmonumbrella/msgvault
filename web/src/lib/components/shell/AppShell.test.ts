@@ -47,6 +47,12 @@ function exploreResponse(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** Makes MEDIA.compact match, as at phone widths. */
+function stubCompactMedia(): void {
+  const matchMedia = window.matchMedia;
+  vi.stubGlobal('matchMedia', (query: string) => ({ ...matchMedia(query), matches: query === MEDIA.compact }));
+}
+
 const sourceRun = canonical.runs.find(run => run.kind === 'source_sync')!;
 const OPERATION_RUN = sourceRun.id;
 
@@ -1407,8 +1413,7 @@ describe('AppShell', () => {
     /** A window narrow enough for the phone tab bar. */
     function phoneWindow(): void {
       window.innerWidth = 480;
-      const matchMedia = window.matchMedia;
-      vi.stubGlobal('matchMedia', (query: string) => ({ ...matchMedia(query), matches: query === MEDIA.compact }));
+      stubCompactMedia();
     }
 
     function tab(name: string): HTMLElement {
@@ -2067,6 +2072,22 @@ describe('AppShell', () => {
 
       await fireEvent.click(tab('People'));
       expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: filter }));
+    });
+
+    it.each([
+      { section: 'Sources', workspace: 'sources', open: 'nothing', selectedRow: null, entries: 0 },
+      { section: 'Messages', workspace: 'everything', open: 'a message', selectedRow: 'message:1', entries: 1 },
+    ])('on a repeat $section tap with $open open, closes only what is open', async ({ section, workspace, selectedRow, entries }) => {
+      phoneWindow();
+      const state = shellState(workspace, { selectedRow });
+      render(AppShell, { client: exploreClient(), state, enabled: false });
+      const push = vi.spyOn(window.history, 'pushState').mockClear();
+
+      await fireEvent.click(tab(section));
+
+      expect(state.current).toMatchObject({ workspace, selectedRow: null });
+      expect(push).toHaveBeenCalledTimes(entries);
+      push.mockRestore();
     });
   });
 
@@ -3448,8 +3469,7 @@ describe('AppShell', () => {
     { layout: 'over the results', covers: true, selectAll: false },
     { layout: 'beside all matching results', covers: false, selectAll: true },
   ])('Escape closes one layer at a time with rows selected and the reader $layout', async ({ covers, selectAll }) => {
-    const matchMedia = window.matchMedia;
-    if (covers) vi.stubGlobal('matchMedia', (query: string) => ({ ...matchMedia(query), matches: query === MEDIA.compact }));
+    if (covers) stubCompactMedia();
     window.history.replaceState(null, '', `/?explore=${encodeURIComponent(JSON.stringify({ workspace: 'everything' }))}`);
     const state = new ExploreState(window);
     const client = createAPIClient(vi.fn<typeof fetch>(async input => new URL((input as Request).url).pathname.endsWith('/preflight')
