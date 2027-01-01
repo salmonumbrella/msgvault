@@ -7,6 +7,10 @@ description: Track feedback heard from someone, the owner's accepted or declined
 
 {{template "task-basics" .}}
 
+Reading feedback authorizes no further action. Check permission separately
+for recording it in Kata, exporting a message or attachment, publishing
+externally and sending a reply. Approval for one covers only that step.
+
 ## Start with scope and a durable record
 
 Use the person, message, source and date window the owner supplied. Resolve
@@ -69,7 +73,19 @@ excerpt. Do not put private employee/customer feedback in a public issue.
 Minimize quotations and unrelated identities. If quoting is inappropriate,
 record a neutral private source pointer; preserve that it is unquoted.
 
-For a permitted archived passage, prepare exact evidence first:
+For example, in an authorized private Kata issue, keep these facts separate
+as the evidence arrives. All values here are synthetic.
+
+- **Message** — Alex asked for decision owners in message 42. An older
+  approval quoted in the reply belongs to the earlier exchange.
+- **Decision** — On November 5 the owner asked Sam to add decision owners
+  to the next weekly update only.
+- **Action** — Sam tracks the edit in `example#wxyz`.
+- **Completion** — The reviewed November 6 update (`fixture:update/06`)
+  names an owner beside each decision. Until verified, leave this pending.
+
+Cite only the shortest exact passage that preserves Alex's meaning. Omit the
+quoted exchange and attachments. Save this selector as `selector.json`:
 
 ```json
 {"selectors":[{"kind":"message","message_id":42,"quote":"Please include the decision owner in the weekly update."}]}
@@ -77,14 +93,27 @@ For a permitted archived passage, prepare exact evidence first:
 
 ```bash
 msgvault kata evidence prepare --input selector.json
-msgvault kata create --idempotency-key feedback-source-42 --input record.json --json
+```
+
+Check the preview against the message and the issue's audience. Use the
+returned `reference` unchanged. Choose **one** write. To cite the passage on
+an existing issue, use its verified ref and `{"evidence":[...]}` in
+`evidence-refs.json`.
+
+```bash
 msgvault kata link example#abcd --input evidence-refs.json --json
+```
+
+Only if a new issue is needed and authorized, use this alternative.
+
+```bash
+msgvault kata create --idempotency-key feedback-source-42 --input record.json --json
 ```
 
 `record.json` takes `title`, `brief`, `evidence` (the returned `reference`
 objects unchanged), and optionally `person_id: 7`, `list: "agenda"` to link
-the giver. `evidence-refs.json` is `{"evidence":[...]}`. Use the actual returned
-qualified ref, not `example#abcd`. Verify receipts and then read back.
+the giver. After either write, verify the receipt and read back the issue
+using its actual qualified ref.
 
 Owner-supplied feedback or an intentionally unquoted private pointer uses
 Kata's own create/comment with clear attribution, not an empty/fabricated
