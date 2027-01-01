@@ -98,6 +98,28 @@ func TestPersonImportPreviewAndDetails(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 	assert.Empty(t, list[0].Entries)
+	t.Run("metadata on repeated points", func(t *testing.T) {
+		const card = `BEGIN:VCARD
+VERSION:4.0
+FN:Bea
+EMAIL;TYPE=home:bea@example.com
+EMAIL;TYPE=home:bea@example.com
+EMAIL;TYPE=work:BEA@example.com
+item1.EMAIL:bea@example.com
+item1.X-ABLabel:Boat
+TEL:tel:+12025550102
+TEL;PREF=1:tel:+12025550102
+END:VCARD
+`
+		for _, preview := range []bool{true, false} {
+			got := importFile(t, st, "vcard", card, preview)
+			assert.Equal(t, 1, got.Counts.Created)
+			assert.ElementsMatch(t, []store.PersonImportLeftOut{
+				{Kind: "email", Reason: "metadata", Count: 2},
+				{Kind: "phone", Reason: "metadata", Count: 1},
+			}, got.LeftOut)
+		}
+	})
 	t.Run("metadata on saved email", func(t *testing.T) {
 		const card = `BEGIN:VCARD
 VERSION:4.0
@@ -257,6 +279,24 @@ func TestPersonImportMultipleOwners(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []int64{a, b}, owners)
 	assert.Equal(t, 1, importFile(t, f.Store, "linkedin_csv", data, false).Counts.Matched)
+	t.Run("rejected pairs on retry", func(t *testing.T) {
+		ctx, st := t.Context(), f.Store
+		for _, c := range candidates {
+			_, err := st.DecideIdentityMatchCandidateContext(ctx, c.ID, store.IdentityMatchStateRejected, "user", nil)
+			require.NoError(t, err)
+		}
+		points, err := st.ListPersonContactPointsContext(ctx, person.ID, true)
+		require.NoError(t, err)
+		require.Len(t, points, 1)
+		require.NoError(t, st.SupersedePersonContactPointContext(ctx, person.ID, points[0].Envelope.ID, nil))
+		assert.Equal(t, store.PersonImportCounts{Matched: 1}, importFile(t, st, "linkedin_csv", data, false).Counts)
+		pending, err := st.ListIdentityMatchCandidatesContext(ctx, []store.IdentityMatchState{store.IdentityMatchStateCandidate, store.IdentityMatchStateConflict}, 10, 0)
+		require.NoError(t, err)
+		assert.Empty(t, pending)
+		points, err = st.ListPersonContactPointsContext(ctx, person.ID, true)
+		require.NoError(t, err)
+		assert.Empty(t, points)
+	})
 }
 
 func TestPersonImportLinkedInAndLaterChat(t *testing.T) {
@@ -375,6 +415,7 @@ func TestPersonImportUnsavedSenders(t *testing.T) {
 		decision store.IdentityMatchState
 	}{
 		{"linkedin", store.IdentityMatchStateRejected},
+		{"linkedin-pre-rejected", store.IdentityMatchStateRejected},
 		{"phone", store.IdentityMatchStateAccepted},
 	} {
 		t.Run(tc.sender+"/"+string(tc.decision), func(t *testing.T) {
@@ -385,7 +426,7 @@ func TestPersonImportUnsavedSenders(t *testing.T) {
 			var second int64
 			var err error
 			format, data := "google_csv", "Name,Email 1 - Value,Phone 1 - Value\nAda,"+email+",+12025550100\n"
-			if tc.sender == "linkedin" {
+			if tc.sender != "phone" {
 				const url = "https://www.linkedin.com/in/pair-example"
 				second, err = st.EnsureParticipantByIdentifierContext(ctx, "linkedin", url, "Ada")
 				format, data = "linkedin_csv", "First Name,Last Name,URL,Email Address\nAda,Example,"+url+","+email+"\n"
@@ -394,9 +435,25 @@ func TestPersonImportUnsavedSenders(t *testing.T) {
 			}
 			require.NoError(t, err)
 			var old *store.IdentityMatchCandidate
-			if tc.sender == "linkedin" {
+			if tc.sender != "phone" {
 				old, _, err = st.UpsertIdentityMatchCandidateContext(ctx, store.IdentityMatchCandidateInput{LeftKind: store.IdentityMatchParticipant, LeftID: first, RightKind: store.IdentityMatchParticipant, RightID: second, Basis: store.IdentityMatchEmail, NormalizedValue: new(email), State: store.IdentityMatchStateCandidate, Source: store.ProvenanceArchiveObservation})
 				require.NoError(t, err)
+			}
+			if tc.sender == "linkedin-pre-rejected" {
+				t.Run("already rejected", func(t *testing.T) {
+					_, err := st.DecideIdentityMatchCandidateContext(ctx, old.ID, store.IdentityMatchStateRejected, "user", nil)
+					require.NoError(t, err)
+					assert.Equal(t, store.PersonImportCounts{Created: 1}, importFile(t, st, format, data, false).Counts)
+					pending, err := st.ListIdentityMatchReviewsContext(ctx, []store.IdentityMatchState{store.IdentityMatchStateCandidate, store.IdentityMatchStateConflict}, 10, 0)
+					require.NoError(t, err)
+					assert.Empty(t, pending)
+					st.AttachSavedContacts(ctx)
+					people, err := st.ListPersonsContext(ctx)
+					require.NoError(t, err)
+					require.Len(t, people, 1)
+					assert.Empty(t, people[0].ParticipantIDs)
+				})
+				return
 			}
 			r := importFile(t, st, format, data, false)
 			assert.Equal(t, 1, r.Counts.Review)

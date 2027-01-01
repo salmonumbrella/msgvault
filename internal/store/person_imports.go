@@ -102,25 +102,25 @@ func prepareImportContact(in PersonImportEntryInput, run personImportRun) import
 		return c
 	}
 	c.Details = nil
-	seen := map[string]bool{}
+	seen := map[string]vcard.CardDetail{}
 	counts := map[ContactAddressKind]int{}
 	for _, d := range in.Details {
 		if d.Kind == vcard.DetailEmail || d.Kind == vcard.DetailPhone {
-			kind := ContactAddressKind(d.Kind)
-			p, err := newPersonCreateContactPoint(kind, PersonCreateContact{Value: d.Value})
+			p, err := newPersonCreateContactPoint(ContactAddressKind(d.Kind), PersonCreateContact{Value: d.Value})
 			raw := d.Value
 			local := !strings.HasPrefix(raw, "+") && !strings.HasPrefix(raw, "00") && !nanpPhone.MatchString(p.normalized)
-			invalidPhone := kind == ContactAddressPhone && (local || strings.ContainsAny(raw, ",;#*") || !textimport.IsE164(p.normalized) || len(vcard.TelephoneParameters(d.URI)) != 0)
+			invalidPhone := d.Kind == vcard.DetailPhone && (local || strings.ContainsAny(raw, ",;#*") || !textimport.IsE164(p.normalized) || len(vcard.TelephoneParameters(d.URI)) != 0)
 			if err != nil || invalidPhone || strings.ContainsRune(raw, 0) {
 				run.drop(d.Kind, vcard.UnreadValue)
 				continue
 			}
-			if seen[p.normalized] {
+			if first, repeated := seen[p.normalized]; repeated {
+				run.dropRepeat(p, first, d)
 				continue
 			}
-			seen[p.normalized] = true
-			counts[kind]++
-			if counts[kind] > MaxPersonCreateContacts {
+			seen[p.normalized] = d
+			counts[p.kind]++
+			if counts[p.kind] > MaxPersonCreateContacts {
 				run.drop(d.Kind, vcard.UnreadValue)
 				continue
 			}
@@ -177,6 +177,16 @@ type personImportRun struct {
 
 func (run personImportRun) drop(kind vcard.DetailKind, reason vcard.UnreadReason) {
 	run.left[vcard.UnreadDetail{Property: string(kind), Reason: reason}]++
+}
+
+// dropRepeat counts what a repeated email or phone on one card carries that
+// the first one, the copy that is kept, lacks.
+func (run personImportRun) dropRepeat(p personCreateContactPoint, first, repeat vcard.CardDetail) {
+	kept := PersonContactPoint{AddressKind: p.kind, NormalizedValue: p.normalized,
+		Envelope: ValueEnvelope{TypeTokens: first.Types, TypeLabel: trimmedOrNil(&first.Label), Pref: first.Pref}}
+	if !holdsImportMetadata(kept, p, ValueEnvelopeInput{TypeTokens: repeat.Types, TypeLabel: trimmedOrNil(&repeat.Label), Pref: repeat.Pref}) {
+		run.drop(repeat.Kind, vcard.UnreadMetadata)
+	}
 }
 
 func (run personImportRun) counts() []PersonImportLeftOut {
@@ -396,16 +406,14 @@ func (s *Store) importContactTx(ctx context.Context, tx *loggedTx, c *importCont
 		}
 	}
 	if review {
-		c.result.Outcome = "review"
-		if err := s.importReviewTx(ctx, tx, id, c.LinkedInURL, run, matches); err != nil {
+		if err := s.importReviewTx(ctx, tx, &c.result, id, c.LinkedInURL, run, matches); err != nil {
 			return false, err
 		}
 		if !fresh {
 			return false, nil
 		}
 	} else if len(matches.people) == 0 && len(matches.participants) > 1 {
-		c.result.Outcome = "review"
-		if err := s.importSenderPairsTx(ctx, tx, run, matches); err != nil {
+		if err := s.importSenderPairsTx(ctx, tx, &c.result, run, matches); err != nil {
 			return false, err
 		}
 	}
@@ -649,23 +657,36 @@ func holdsImportMetadata(v PersonContactPoint, p personCreateContactPoint, env V
 	})
 }
 
-func (s *Store) importSenderPairsTx(ctx context.Context, tx *loggedTx, run personImportRun, m *personCreateMatches) error {
+// proposeImportPairTx records a possible match. A pair the user already decided
+// comes back unchanged, so only an open one holds the entry for review.
+func (s *Store) proposeImportPairTx(ctx context.Context, tx *loggedTx, result *PersonImportEntry, in IdentityMatchCandidateInput, kind IdentityMatchEndpointKind, left, right int64) (int64, error) {
+	pair, _, err := s.upsertIdentityMatchCandidateTx(ctx, tx, in, kind, left, kind, right, nil, false)
+	if err != nil {
+		return 0, err
+	}
+	if pair.State == IdentityMatchStateCandidate || pair.State == IdentityMatchStateConflict {
+		result.Outcome = "review"
+	}
+	return pair.ID, nil
+}
+
+func (s *Store) importSenderPairsTx(ctx context.Context, tx *loggedTx, result *PersonImportEntry, run personImportRun, m *personCreateMatches) error {
 	ids := slices.Sorted(maps.Keys(m.participants))
 	point := m.basis[0]
 	in := IdentityMatchCandidateInput{Basis: IdentityMatchBasis(point.Kind), NormalizedValue: &point.Value, State: IdentityMatchStateCandidate, Source: ProvenanceVCardImport, SourceRef: &run.ref}
 	for _, other := range ids[1:] {
-		pair, _, err := s.upsertIdentityMatchCandidateTx(ctx, tx, in, IdentityMatchParticipant, ids[0], IdentityMatchParticipant, other, nil, false)
+		pairID, err := s.proposeImportPairTx(ctx, tx, result, in, IdentityMatchParticipant, ids[0], other)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO identity_match_evidence(candidate_id,evidence_kind,evidence_ref,source) VALUES(?,'person_import',?,?)`, pair.ID, run.ref, in.Source); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO identity_match_evidence(candidate_id,evidence_kind,evidence_ref,source) VALUES(?,'person_import',?,?)`, pairID, run.ref, in.Source); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Store) importReviewTx(ctx context.Context, tx *loggedTx, id int64, profile string, run personImportRun, matches *personCreateMatches) error {
+func (s *Store) importReviewTx(ctx context.Context, tx *loggedTx, result *PersonImportEntry, id int64, profile string, run personImportRun, matches *personCreateMatches) error {
 	kept := map[string]bool{}
 	for _, owner := range slices.Sorted(maps.Keys(matches.people)) {
 		basis, value := IdentityMatchStableProviderID, profile
@@ -680,7 +701,7 @@ func (s *Store) importReviewTx(ctx context.Context, tx *loggedTx, id int64, prof
 		}
 		kept[value] = kept[value] || run.created[owner]
 		in := IdentityMatchCandidateInput{Basis: basis, NormalizedValue: &value, State: IdentityMatchStateCandidate, Source: ProvenanceVCardImport, SourceRef: &run.ref}
-		if _, _, err := s.upsertIdentityMatchCandidateTx(ctx, tx, in, IdentityMatchPerson, min(owner, id), IdentityMatchPerson, max(owner, id), nil, false); err != nil {
+		if _, err := s.proposeImportPairTx(ctx, tx, result, in, IdentityMatchPerson, min(owner, id), max(owner, id)); err != nil {
 			return err
 		}
 	}
