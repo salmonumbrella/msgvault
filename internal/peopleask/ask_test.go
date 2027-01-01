@@ -111,6 +111,7 @@ func TestAskWordsAndNames(t *testing.T) {
 		profile(8, "Hal", field("note", "com, email")),
 		profile(9, "Ivy", field("note", "schedules, know"), field("place", "Lisbon")),
 		profile(10, "Jay", field("note", "work schedules, love, writing software"), field("place", "Lisbon")),
+		profile(11, "Kim", field("note", "introduced me")),
 	}, []askCase{
 		{"Who loves creative writing?", []int64{1}},
 		{"Who coaches people writing novels?", []int64{3}},
@@ -125,6 +126,7 @@ func TestAskWordsAndNames(t *testing.T) {
 		{"Who do I know that mentioned wine?", []int64{5, 6}},
 		{`"people writing about wine"`, []int64{6}},
 		{"Did anyone email about sailing?", []int64{7}},
+		{"Who emailed me?", nil},
 		{"Who knows email marketing?", []int64{5}},
 		{"Who mentioned About.com?", []int64{7}},
 	})
@@ -367,6 +369,7 @@ func TestAskMessageTerms(t *testing.T) {
 		{"Who loves cars?", []string{"cars"}},
 		{"Who loves rose wine?", []string{"rose", "wine"}},
 		{"Who loves creative writing?", []string{"creative", "writing"}},
+		{"Who loves fortune telling?", []string{"fortune", "telling"}},
 		{"Who loves writing?", []string{"writing"}},
 		{"Who wrote about creative writing?", []string{"creative", "writing"}},
 		{"Who wrote about work?", []string{"work"}},
@@ -383,6 +386,8 @@ func TestAskMessageTerms(t *testing.T) {
 		{"Who mentioned About.com?", []string{"about.com"}},
 		{`"people writing about wine"`, []string{"people writing about wine"}},
 		{"Who talked about sailing?", []string{"sailing"}},
+		{"Which friends wrote about sailing?", []string{"sailing"}},
+		{"Tell me who emailed about sailing?", []string{"sailing"}},
 		{"Who emailed me about sailing?", []string{"sailing"}},
 		{"Did anyone email about sailing?", []string{"sailing"}},
 		{"Did anyone text me about sailing?", []string{"sailing"}},

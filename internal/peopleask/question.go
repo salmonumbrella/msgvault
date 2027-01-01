@@ -194,7 +194,7 @@ func (q *question) parseTerms(rest string) {
 
 func onlyRequestWords(prefix string) bool {
 	for word := range strings.FieldsSeq(textmatch.Fold(prefix)) {
-		if !requestWord(word) {
+		if !requestWord(word) && word != "which" && word != "what" && word != "tell" && word != "any" {
 			return false
 		}
 	}
