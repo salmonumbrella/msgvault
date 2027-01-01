@@ -1204,6 +1204,22 @@ projection has no ETag because it is not a mutation resource.
 
 ---
 
+### Dated notes
+
+These owner-only operations manage [dated notes](usage/people.md#keep-dated-notes).
+`kind` is `note`, `call`, `meeting`, or `email`.
+
+- `GET /api/v1/people/{id}/entries` returns a person's `entries`, newest
+  first, with `total_count` and the names of linked `people`. Page with
+  `limit` (1 to 500, default 100) and `offset` (default 0).
+- `POST /api/v1/days/{date}/entries` takes `body` and optional `kind`
+  (default `note`), `author`, and `person_ids`. A mention in `body`, written
+  `@[Example Person](person:42)`, also links that person. An unknown person
+  returns 404 and saves nothing.
+- `PATCH /api/v1/days/entries/{id}` changes any of `body`, `kind`, and
+  `person_ids`. Omitted fields keep their values, and people newly mentioned
+  in `body` are added.
+
 ### Person reminders
 
 These owner-only operations use calendar dates (`YYYY-MM-DD`). Relative
