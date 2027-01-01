@@ -18,19 +18,14 @@ const status: BackupStatusResponse = {
   schedule: '0 3 * * *',
   keep: 7,
   state: 'on_time',
-  running: false,
   next_run: '2026-01-03T03:00:00Z',
-  check_failed: false,
-  prune_failed: false,
   snapshots: [snapshot],
 };
-const saved = { repo: '/backups', schedule: '0 3 * * *', keep: 7 };
 
 /** Answers each read with the next status, repeating the last. `down` fails that read. */
 function mount(
   statuses: (Partial<BackupStatusResponse> | 'down')[],
   start = () => Response.json({ disposition: 'started' }, { status: 202 }),
-  settings = saved,
 ) {
   const requests: string[] = [];
   let reads = 0;
@@ -44,7 +39,7 @@ function mount(
       return Response.json({ ...status, ...next });
     }),
   );
-  return { requests, ...render(BackupsPanel, { client, saved: settings }) };
+  return { requests, ...render(BackupsPanel, { client }) };
 }
 
 const button = () => screen.queryByRole('button', { name: 'Back up now' }) as HTMLButtonElement | null;
@@ -66,7 +61,7 @@ describe('BackupsPanel', () => {
 
   it('starts a backup and asks again only while it runs', async () => {
     vi.useFakeTimers();
-    const { requests } = mount([{}, { running: true }, { running: true }, {}]);
+    const { requests } = mount([{}, { state: 'running' }, { state: 'running' }, {}]);
     await vi.advanceTimersByTimeAsync(20_000);
     expect(reads(requests)).toBe(1);
 
@@ -85,7 +80,7 @@ describe('BackupsPanel', () => {
 
   it('stops asking when it leaves the page', async () => {
     vi.useFakeTimers();
-    const { requests, unmount } = mount([{ running: true }]);
+    const { requests, unmount } = mount([{ state: 'running' }]);
     await vi.advanceTimersByTimeAsync(5_000);
     expect(reads(requests)).toBe(2);
 
@@ -105,82 +100,73 @@ describe('BackupsPanel', () => {
   });
 
   it('explains how to start when no folder is in use', async () => {
-    mount([{ state: 'none', repo: '', schedule: '', keep: 7, snapshots: [] }], undefined, {
-      repo: '',
-      schedule: '',
-      keep: 7,
-    });
+    mount([{ state: 'none', repo: '', schedule: '', snapshots: [] }]);
 
     expect(await screen.findByText(/No backup folder is set/)).toBeDefined();
     expect(button()).toBeNull();
     expect(screen.queryByRole('table')).toBeNull();
   });
 
-  it('offers a command to run instead of the button without a schedule', async () => {
-    mount([{ state: 'unknown', schedule: '', next_run: undefined, snapshots: [] }], undefined, {
-      ...saved,
-      schedule: '',
-    });
+  it('says what Back up now needs instead of offering it without a schedule', async () => {
+    mount([{ state: 'unknown', schedule: '', next_run: undefined }]);
 
-    expect(await screen.findByText('Set a schedule to use Back up now. You can run this any time:')).toBeDefined();
-    expect(screen.getByRole('button', { name: /msgvault backup create/ })).toBeDefined();
+    expect(await screen.findByText(/Back up now needs a schedule\. Set one, then restart msgvault\./)).toBeDefined();
+    expect(screen.getByText('msgvault backup create')).toBeDefined();
+    expect(screen.getByText('Unknown')).toBeDefined();
     expect(screen.getByText('Not scheduled')).toBeDefined();
-    expect(screen.getByText('No snapshots yet.')).toBeDefined();
     expect(button()).toBeNull();
   });
 
-  it('says saved settings wait for a restart', async () => {
-    mount([{ state: 'unknown', schedule: '' }]);
+  it('says when msgvault takes the first snapshot', async () => {
+    mount([{ state: 'never_run', snapshots: [] }]);
 
-    expect(await screen.findByText('Your saved backup settings apply after msgvault restarts.')).toBeDefined();
-    expect(screen.queryByText(/Set a schedule/)).toBeNull();
-    expect(button()).toBeNull();
+    expect(await screen.findByText('No snapshots yet. The schedule above sets when msgvault takes them.')).toBeDefined();
+    expect(screen.getByText('Never run')).toBeDefined();
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(button()).not.toBeNull();
   });
 
-  it.each(['/other', ''])('says a saved folder of %o waits for a restart', async (repo) => {
-    mount([{}], undefined, { ...saved, repo });
-
-    expect(await screen.findByText('Your saved backup settings apply after msgvault restarts.')).toBeDefined();
-  });
-
-  it('calls the status unknown while msgvault does not answer, and keeps the last snapshots', async () => {
+  it('keeps asking while msgvault does not answer, and keeps the last snapshots', async () => {
     vi.useFakeTimers();
-    mount([{ running: true }, 'down', {}]);
+    const { requests } = mount([{ state: 'running' }, 'down', 'down', {}]);
     await vi.advanceTimersByTimeAsync(5_000);
 
-    expect(screen.getByText("Can't reach msgvault, so the backup status is unknown.")).toBeDefined();
+    expect(screen.getByText("Can't reach msgvault. Trying again…")).toBeDefined();
     expect(screen.queryByText('Running')).toBeNull();
     expect(screen.getByText('Checked')).toBeDefined();
+    expect(button()!.getAttribute('aria-disabled') ?? String(button()!.disabled)).toBe('true');
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(reads(requests)).toBe(4);
+    expect(screen.queryByText(/Can't reach msgvault/)).toBeNull();
+    expect(screen.getByText('On time')).toBeDefined();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(reads(requests)).toBe(4);
+  });
+
+  it('loads once msgvault answers, when it did not at first', async () => {
+    vi.useFakeTimers();
+    mount(['down', {}]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(screen.getByText("Can't reach msgvault. Trying again…")).toBeDefined();
 
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(screen.queryByText(/Can't reach msgvault/)).toBeNull();
     expect(screen.getByText('On time')).toBeDefined();
   });
 
-  it('drops the last status sentence when a retry cannot reach msgvault', async () => {
-    mount([{ state: 'unknown', error: 'opening backup repository: not found', snapshots: [] }, 'down']);
-    await screen.findByText("Can't read the backup folder.");
+  it('says it cannot read the status instead of showing an empty list', async () => {
+    mount([{ state: 'unknown', error: 'opening backup repository: not found', snapshots: [] }]);
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-
-    expect(await screen.findByText("Can't reach msgvault, so the backup status is unknown.")).toBeDefined();
-    expect(screen.queryByText("Can't read the backup folder.")).toBeNull();
+    expect(await screen.findByText("Can't read the backup status.")).toBeDefined();
+    expect(screen.getByText('opening backup repository: not found')).toBeDefined();
+    expect(screen.queryByText(/No snapshots yet/)).toBeNull();
   });
 
-  it('shows an unreadable folder instead of an empty list, and retries', async () => {
-    const { requests } = mount([
-      { state: 'unknown', error: 'opening backup repository: not found', snapshots: [] },
-      {},
-    ]);
+  it('lists the snapshots when only the last result cannot be read', async () => {
+    mount([{ state: 'unknown', error: 'reading backup status: bad' }]);
 
-    expect(await screen.findByText("Can't read the backup folder.")).toBeDefined();
-    expect(screen.getByText('opening backup repository: not found')).toBeDefined();
-    expect(screen.queryByText('No snapshots yet.')).toBeNull();
-
-    await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-
-    expect(await screen.findByText('Checked')).toBeDefined();
-    expect(reads(requests)).toBe(2);
+    expect(await screen.findByText("Can't read the backup status.")).toBeDefined();
+    expect(screen.getByRole('table')).toBeDefined();
   });
 
   it('warns about old snapshots left behind without calling the backup failed', async () => {

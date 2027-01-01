@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Chip, CopyCommand, EmptyState, Table, TableHeaderCell } from '@kenn-io/kit-ui';
+  import { Button, Chip, Table, TableHeaderCell } from '@kenn-io/kit-ui';
   import { onDestroy, onMount } from 'svelte';
   import { getBackupStatus, startBackup } from '../../api/generated/api/api';
   import type { APIClient } from '../../api/client';
@@ -8,29 +8,18 @@
   import { formatBytes, formatShortDateTime } from '../../util/format';
   import InlineNotice from '../common/InlineNotice.svelte';
 
-  let {
-    client,
-    saved,
-  }: {
-    client: APIClient;
-    /** The backup settings in config.toml, which the daemon may not be using yet. */
-    saved: { repo?: unknown; schedule?: unknown; keep?: unknown };
-  } = $props();
+  let { client }: { client: APIClient } = $props();
 
   let status = $state<BackupStatusResponse>();
-  let loadFailed = $state(false);
+  let unreachable = $state(false);
   let starting = $state(false);
   let startError = $state<string>();
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const summary = $derived(status && backupSummary(status));
-  const stale = $derived(
-    status !== undefined &&
-      ((saved.schedule !== undefined && saved.schedule !== status.schedule) ||
-        (saved.keep !== undefined && saved.keep !== status.keep) ||
-        (saved.repo !== undefined && saved.repo !== status.repo)),
-  );
+  const unreadable = $derived(summary?.notice === 'warning');
+  const running = $derived(status?.state === 'running');
 
   onMount(() => void load());
   onDestroy(() => {
@@ -38,24 +27,19 @@
     clearTimeout(timer);
   });
 
-  // While a backup runs, ask again 5 s after each answer, so requests never overlap.
+  // While a backup runs or msgvault doesn't answer, ask again 5 s after each answer, so requests never overlap.
   async function load(): Promise<void> {
     clearTimeout(timer);
     try {
       const { data, response } = await getBackupStatus({ ...client, signal: controller.signal });
       if (controller.signal.aborted) return;
-      loadFailed = !response.ok || !data;
+      unreachable = !response.ok || !data;
       if (response.ok && data) status = data;
     } catch {
       if (controller.signal.aborted) return;
-      loadFailed = true;
+      unreachable = true;
     }
-    if (status?.running) timer = setTimeout(() => void load(), 5000);
-  }
-
-  function retry(): void {
-    loadFailed = false;
-    void load();
+    if (unreachable || running) timer = setTimeout(() => void load(), 5000);
   }
 
   async function backUpNow(): Promise<void> {
@@ -65,7 +49,7 @@
     try {
       const { response, error } = await startBackup({ ...client, signal: controller.signal });
       if (!response.ok) throw new Error(error?.message);
-      status = { ...status, running: true };
+      status = { ...status, state: 'running', error: undefined, prune_failed: false };
       await load();
     } catch (cause) {
       if (!controller.signal.aborted) startError = cause instanceof Error ? cause.message : '';
@@ -76,54 +60,40 @@
 </script>
 
 {#if !status}
-  {#if loadFailed}
-    <EmptyState title="Can't load backups"><Button label="Retry" onclick={retry} /></EmptyState>
+  {#if unreachable}
+    <InlineNotice message="Can't reach msgvault. Trying again…" />
   {:else}
     <p class="muted" role="status">Loading…</p>
   {/if}
 {:else if summary}
   <section class="block" aria-label="Status">
     <h3>Status</h3>
-    {#if loadFailed}
-      <InlineNotice message="Can't reach msgvault, so the backup status is unknown." actionLabel="Retry" onaction={retry} />
-    {:else if summary.chip}
+    {#if !unreachable && summary.chip}
       <p class="summary" role="status">
         <Chip size="sm" tone={summary.chip.tone} dot uppercase={false}>{summary.chip.label}</Chip>
-        {#if summary.text && !summary.notice}<span>{summary.text}</span>{/if}
+        {#if summary.text && (!summary.notice || startError !== undefined)}<span>{summary.text}</span>{/if}
       </p>
     {/if}
-    {#if startError !== undefined}
+    {#if unreachable}
+      <InlineNotice message="Can't reach msgvault. Trying again…" />
+    {:else if startError !== undefined}
       <InlineNotice message="Couldn't start a backup. msgvault may be restarting." details={startError} />
-    {/if}
-    {#if summary.notice && !loadFailed}
-      <InlineNotice
-        tone={summary.notice}
-        message={summary.text}
-        details={status.error}
-        actionLabel={summary.unreadable ? 'Retry' : undefined}
-        onaction={summary.unreadable ? retry : undefined}
-      />
-    {/if}
-    {#if status.prune_failed && !status.running}
+    {:else if summary.notice}
+      <InlineNotice tone={summary.notice} message={summary.text} details={status.error} />
+    {:else if status.prune_failed}
       <InlineNotice tone="warning" message="The backup passed its check, but older snapshots couldn't be removed." details={status.error} />
     {/if}
 
     {#if status.state === 'none'}
-      {#if stale}
-        <p class="text">Your saved backup settings apply after msgvault restarts.</p>
-      {:else}
-        <p class="text">
-          No backup folder is set. Run <code>msgvault backup init --repo &lt;folder&gt;</code>, set <code>repo</code>
-          under <code>[backup]</code> in config.toml, then restart msgvault.
-        </p>
-      {/if}
+      <p class="text">
+        No backup folder is set. Run <code>msgvault backup init --repo &lt;folder&gt;</code>, set <code>repo</code>
+        under <code>[backup]</code> in config.toml, then restart msgvault.
+      </p>
     {:else}
       <dl class="facts">
         <div>
           <dt>Newest snapshot</dt>
-          <dd>
-            {status.snapshots[0] ? formatShortDateTime(status.snapshots[0].created_at) : summary.unreadable ? 'Unknown' : 'None'}
-          </dd>
+          <dd>{status.snapshots[0] ? formatShortDateTime(status.snapshots[0].created_at) : unreadable ? 'Unknown' : 'None'}</dd>
         </div>
         <div>
           <dt>Next backup</dt>
@@ -134,21 +104,17 @@
           <dd data-mono>{status.repo}</dd>
         </div>
       </dl>
-      {#if stale}
-        <p class="muted">Your saved backup settings apply after msgvault restarts.</p>
-      {:else if !status.schedule}
-        <div class="command">
-          <p class="muted">Set a schedule to use Back up now. You can run this any time:</p>
-          <CopyCommand command="msgvault backup create" />
-        </div>
-      {/if}
-      {#if status.schedule}
+      {#if !status.schedule}
+        <p class="text">
+          Back up now needs a schedule. Set one, then restart msgvault. <code>msgvault backup create</code> works any time.
+        </p>
+      {:else}
         <div class="action">
           <Button
             label="Back up now"
             tone="info"
             surface="solid"
-            disabled={starting || status.running}
+            disabled={starting || running || unreachable}
             focusableWhenDisabled
             onclick={() => void backUpNow()}
           />
@@ -160,11 +126,11 @@
     {/if}
   </section>
 
-  {#if status.state !== 'none' && !summary.unreadable}
+  {#if status.state !== 'none' && (status.snapshots.length > 0 || !unreadable)}
     <section class="block" aria-label="Snapshots">
       <h3>Snapshots</h3>
       {#if status.snapshots.length === 0}
-        <p class="muted">No snapshots yet.</p>
+        <p class="muted">No snapshots yet. The schedule above sets when msgvault takes them.</p>
       {:else}
         <Table aria-label="Snapshots" zebra={false} class="snapshot-table" unsorted>
           {#snippet header()}
@@ -249,12 +215,6 @@
     font-size: var(--type-body-size);
     line-height: var(--type-body-line);
     overflow-wrap: anywhere;
-  }
-  .command {
-    display: grid;
-    justify-items: start;
-    gap: var(--control-gap);
-    min-width: 0;
   }
   .action {
     display: flex;

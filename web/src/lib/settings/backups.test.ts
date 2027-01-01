@@ -1,69 +1,68 @@
 import { describe, expect, it } from 'vitest';
 
 import { backupCheckChip, backupSummary } from './backups';
-import type { BackupStatusResponse } from '../api/generated/models';
+import type { BackupSnapshot, BackupStatusResponse } from '../api/generated/models';
+import { formatShortDateTime } from '../util/format';
 
 const base: BackupStatusResponse = {
   repo: '/backups',
   schedule: '0 3 * * *',
   keep: 7,
   state: 'on_time',
-  running: false,
-  check_failed: false,
-  prune_failed: false,
   snapshots: [],
 };
+const damaged: BackupSnapshot = {
+  snapshot_id: 'S1',
+  created_at: '2026-01-02T03:00:00Z',
+  messages: 10,
+  bytes_added: 2048,
+  check: 'failed',
+};
+const attempted = '2026-01-03T03:00:00Z';
 const summary = (extra: Partial<BackupStatusResponse>) => backupSummary({ ...base, ...extra });
 
 describe('backupSummary', () => {
   it.each([
-    [{ state: 'on_time' }, { label: 'On time', tone: 'success' }, ''],
-    [{ state: 'never_run' }, { label: 'Never run', tone: 'muted' }, ''],
-    [{ state: 'overdue' }, { label: 'Overdue', tone: 'warning' }, 'A scheduled time has passed since the last backup.'],
-    [{ state: 'failed' }, { label: 'Failed', tone: 'danger' }, 'The last backup failed.'],
+    [{ state: 'on_time' }, 'On time', 'success', '', undefined],
+    [{ state: 'never_run' }, 'Never run', 'muted', '', undefined],
+    [{ state: 'overdue' }, 'Overdue', 'warning', 'A scheduled time has passed since the last backup.', undefined],
     [
-      { state: 'failed', check_failed: true },
-      { label: 'Failed', tone: 'danger' },
-      "The last backup didn't pass its check.",
+      { state: 'running' },
+      'Running',
+      'info',
+      'msgvault is taking or checking a backup, or waiting for other work to finish.',
+      undefined,
     ],
     [
-      { state: 'unknown' },
-      { label: 'Unknown', tone: 'muted' },
-      "No schedule is set, so msgvault can't tell whether a backup is due.",
+      { state: 'failed', error: 'pack missing', snapshots: [damaged] },
+      'Failed',
+      'danger',
+      "The newest snapshot didn't pass its check.",
+      'error',
     ],
     [
-      { state: 'unknown', prune_failed: true, error: 'removing snapshot: denied' },
-      { label: 'Unknown', tone: 'muted' },
-      "No schedule is set, so msgvault can't tell whether a backup is due.",
+      { state: 'failed', error: 'disk full', attempted_at: attempted },
+      'Failed',
+      'danger',
+      `The backup on ${formatShortDateTime(attempted)} failed.`,
+      'error',
     ],
+    [{ state: 'failed', error: 'disk full' }, 'Failed', 'danger', 'The last backup failed.', 'error'],
+    [{ state: 'unknown' }, 'Unknown', 'muted', '', undefined],
+    [{ state: 'unknown', prune_failed: true, error: 'removing snapshot: denied' }, 'Unknown', 'muted', '', undefined],
     [
       { state: 'unknown', error: 'opening backup repository: gone' },
-      { label: 'Unknown', tone: 'warning' },
-      "Can't read the backup folder.",
+      'Unknown',
+      'warning',
+      "Can't read the backup status.",
+      'warning',
     ],
-    [
-      { state: 'unknown', error: 'reading backup status: bad' },
-      { label: 'Unknown', tone: 'warning' },
-      "Can't read the result of the last backup.",
-    ],
-    [
-      { state: 'failed', running: true },
-      { label: 'Running', tone: 'info' },
-      'msgvault is taking or checking a backup, or waiting for other work to finish.',
-    ],
-  ] as const)('puts %o into words', (extra, chip, text) => {
-    expect(summary(extra)).toMatchObject({ chip, text });
+  ] as const)('puts %o into words', (extra, label, tone, text, notice) => {
+    expect(summary(extra as Partial<BackupStatusResponse>)).toEqual({ chip: { label, tone }, text, notice });
   });
 
   it('has no chip without a folder', () => {
     expect(summary({ state: 'none' }).chip).toBeUndefined();
-  });
-
-  it('marks only an unreadable folder as one whose snapshots are unknown', () => {
-    expect(summary({ state: 'unknown', error: 'listing snapshots: denied' }).unreadable).toBe(true);
-    expect(summary({ state: 'unknown', error: 'reading backup status: bad' }).unreadable).toBe(false);
-    expect(summary({ state: 'unknown', running: true, error: 'listing snapshots: denied' }).unreadable).toBe(true);
-    expect(summary({ state: 'unknown', prune_failed: true, error: 'removing snapshot: denied' }).unreadable).toBe(false);
   });
 });
 

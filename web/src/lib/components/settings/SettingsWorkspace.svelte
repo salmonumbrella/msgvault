@@ -459,10 +459,6 @@
   function find(key: string): SettingState | undefined {
     return settings.find((candidate) => candidate.key === key);
   }
-  function savedValue(key: string): unknown {
-    const setting = find(key);
-    return setting && persistedValue(setting);
-  }
   function currentValue(setting: SettingState): unknown {
     return Object.hasOwn(drafts, setting.key) ? drafts[setting.key] : persistedValue(setting);
   }
@@ -871,7 +867,7 @@
 
             <!-- Removed while restarting, so it loads again from the restarted daemon. -->
             {#if activeId === 'backups' && !restarting}
-              <BackupsPanel {client} saved={{ repo: savedValue('backup.repo'), schedule: savedValue('backup.schedule'), keep: savedValue('backup.keep') }} />
+              <BackupsPanel {client} />
             {/if}
 
             {#if activeId === 'people_catalog'}
