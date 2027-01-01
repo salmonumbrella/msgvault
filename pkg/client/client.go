@@ -420,6 +420,28 @@ func (c *Client) CreatePerson(
 	return nil, fmt.Errorf("create person: %w", err)
 }
 
+// CreatePersonReminder returns the saved reminder (201) or dry-run preview (200).
+func (c *Client) CreatePersonReminder(
+	ctx context.Context,
+	options *generated.CreatePersonReminderRequestOptions,
+	reqEditors ...runtime.RequestEditorFn,
+) (*generated.CreatePersonReminderResponseJSON, error) {
+	resp, err := c.CreatePersonReminderWithResponse(ctx, options, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	if resp.JSON201 != nil {
+		return resp.JSON201, nil
+	}
+	if resp.JSON200 != nil {
+		return resp.JSON200, nil
+	}
+	err = runtime.NewClientAPIError(
+		fmt.Errorf("unexpected status code: %d", resp.StatusCode),
+		runtime.WithStatusCode(resp.StatusCode))
+	return nil, fmt.Errorf("create person reminder: %w", err)
+}
+
 // CreateStandalonePerson accepts both documented creation successes: 201 for
 // a new person and 200 for an unchanged match with if_exists=return.
 func (c *Client) CreateStandalonePerson(
