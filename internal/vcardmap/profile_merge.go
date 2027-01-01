@@ -319,8 +319,8 @@ func hasUnclaimedAddress(point projectedProperty, tree []vcard.PropertyOccurrenc
 		if _, used := taken[o.Identity.Key()]; used || !strings.EqualFold(point.Property.Name, o.Property.Name) {
 			return false
 		}
-		kind, value, _, err := store.CardDAVContactValue(vcard.Version40, o.Property)
-		if err != nil {
+		kind, value, uri, err := store.CardDAVContactValue(vcard.Version40, o.Property)
+		if err != nil || kind == store.ContactAddressPhone && !slices.Equal(vcard.TelephoneParameters(uri), vcard.TelephoneParameters(point.Property.RawValue)) {
 			return false
 		}
 		normalized, err := store.NormalizeServiceValue(nil, kind, value)

@@ -457,7 +457,7 @@ func (s *Store) cardDAVResourceNeedsConflictTx(
 		return false, nil, err
 	}
 	localChanged := snapshot.Fingerprint != resource.LocalHash
-	if localChanged && equivalentLocalHash == snapshot.Fingerprint {
+	if equivalentLocalHash == snapshot.Fingerprint {
 		return false, nil, nil
 	}
 	if len(remoteBody) == 0 {
@@ -1351,7 +1351,7 @@ func (s *Store) adoptCardDAVNameForUnnamedPersonTx(
 	if err != nil {
 		return vcard.ResourceEnvelope{}, false, err
 	}
-	if err := s.addCardDAVImportedProjectionTx(ctx, tx, bookID, personID, input, &incoming, nil); err != nil {
+	if err := s.addCardDAVImportedProjectionTx(ctx, tx, bookID, personID, input, &incoming, nil, cardDAVRebaseSync); err != nil {
 		return vcard.ResourceEnvelope{}, false, err
 	}
 	if err := s.bumpPersonRevisionsTx(ctx, tx, personID); err != nil {
@@ -1469,7 +1469,7 @@ func (s *Store) createCardDAVImportedPersonTx(
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if err := s.addCardDAVImportedProjectionTx(ctx, tx, bookID, personID, input, &incoming, nil); err != nil {
+	if err := s.addCardDAVImportedProjectionTx(ctx, tx, bookID, personID, input, &incoming, nil, cardDAVRebaseSync); err != nil {
 		return nil, nil, nil, err
 	}
 	revision := int64(1)
@@ -1477,7 +1477,7 @@ func (s *Store) createCardDAVImportedPersonTx(
 }
 
 func (s *Store) addCardDAVImportedProjectionTx(
-	ctx context.Context, tx *loggedTx, bookID, personID int64, input carddavrecord.RemoteResource, incoming *vcard.ResourceEnvelope, skipped map[string]bool,
+	ctx context.Context, tx *loggedTx, bookID, personID int64, input carddavrecord.RemoteResource, incoming *vcard.ResourceEnvelope, skipped map[string]bool, mode cardDAVRebaseMode,
 ) error {
 	sourceRef := fmt.Sprintf("carddav:%d", bookID)
 	baseEnvelope := ValueEnvelopeInput{
@@ -1539,7 +1539,7 @@ func (s *Store) addCardDAVImportedProjectionTx(
 		if uri != "" {
 			point.URI = &uri
 		}
-		skip, err := skipCardDAVPointTx(ctx, tx, personID, point)
+		skip, err := skipCardDAVPointTx(ctx, tx, personID, point, mode)
 		if err != nil {
 			return err
 		}
@@ -1563,7 +1563,7 @@ func (s *Store) addCardDAVImportedProjectionTx(
 
 // Leave an equivalent hand-added address under user ownership. The card
 // occurrence stays unmapped so later pulls cannot replace the user's row.
-func skipCardDAVPointTx(ctx context.Context, tx *loggedTx, personID int64, point PersonContactPointInput) (bool, error) {
+func skipCardDAVPointTx(ctx context.Context, tx *loggedTx, personID int64, point PersonContactPointInput, mode cardDAVRebaseMode) (bool, error) {
 	normalized, err := NormalizeServiceValue(nil, point.AddressKind, point.OriginalValue)
 	if err != nil {
 		if point.AddressKind == ContactAddressPhone && errors.Is(err, ErrNormalizationRejected) {
@@ -1571,12 +1571,30 @@ func skipCardDAVPointTx(ctx context.Context, tx *loggedTx, personID int64, point
 		}
 		return false, err
 	}
-	var held bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM person_contact_points
+	return userHoldsCardDAVPointTx(ctx, tx, personID, point, normalized, mode)
+}
+
+// A pull respects removed hand-added addresses too. An explicit remote
+// choice can restore them, but must still avoid duplicating active ones.
+func userHoldsCardDAVPointTx(ctx context.Context, tx *loggedTx, personID int64, point PersonContactPointInput, normalized string, mode cardDAVRebaseMode) (bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT uri FROM person_contact_points
 		WHERE person_id = ? AND address_kind = ? AND service_id IS NULL AND normalized_value = ?
-		  AND source = ? AND active_until IS NULL AND superseded_at IS NULL)`,
-		personID, point.AddressKind, normalized, ProvenanceUser).Scan(&held)
-	return held, err
+		  AND source = ? AND (? OR (active_until IS NULL AND superseded_at IS NULL))`,
+		personID, point.AddressKind, normalized, ProvenanceUser, mode == cardDAVRebaseSync)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var uri sql.NullString
+		if err := rows.Scan(&uri); err != nil {
+			return false, err
+		}
+		if point.AddressKind != ContactAddressPhone || slices.Equal(vcard.TelephoneParameters(derefString(point.URI)), vcard.TelephoneParameters(uri.String)) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // CardDAVContactValue decodes a TEL or EMAIL, retaining its kind on failure
@@ -1796,7 +1814,7 @@ func (s *Store) rebaseCardDAVImportedProjectionTx(
 	if legacyFullName != "" {
 		skipped[legacyFullName] = true
 	}
-	if err := s.addCardDAVImportedProjectionTx(ctx, tx, bookID, personID, input, incoming, skipped); err != nil {
+	if err := s.addCardDAVImportedProjectionTx(ctx, tx, bookID, personID, input, incoming, skipped, mode); err != nil {
 		return false, err
 	}
 	displayChanged := false

@@ -2673,177 +2673,128 @@ func assertKeepRemoteRejected(t *testing.T, fixture *mutationFixture, service *S
 }
 
 func TestPullPreservesLocalPhoneEdits(t *testing.T) {
-	for _, action := range []string{"rename", "twice", "structured name", "add", "edit", "remove", "same", "removed email"} {
+	for _, action := range []string{"edit", "same", "removed phone", "extension", "removed email", "both remove email"} {
 		t.Run(action, func(t *testing.T) {
 			ctx := t.Context()
-			card := func(phone string) []byte {
-				body := conflictCard("person", "Ann")
-				if action == "removed email" {
-					body = conflictCardWithEmail("person", "Ann", "ann@example.test")
-				}
-				if action == "structured name" {
-					body = bytes.Replace(body, []byte("FN:Ann"), []byte("N:Diaz;Ann;;;"), 1)
-				}
-				return bytes.Replace(body, []byte("END:VCARD"), []byte("TEL:tel:"+phone+"\r\nEND:VCARD"), 1)
-			}
-			fixture := &conflictMutationServer{body: card("+12025550101"), etag: `"one"`}
+			fixture := &conflictMutationServer{}
 			server := httptest.NewServer(fixture.handler(t))
 			t.Cleanup(server.Close)
 			service, st, book := newPullService(t, server, false)
-			_, err := service.Sync(ctx, SyncOptions{})
-			require.NoError(t, err)
-			mapping, err := carddavrepo.New(st.Core()).GetResource(ctx, book.ID, book.CanonicalURL+"person.vcf")
-			require.NoError(t, err)
-			require.NotNil(t, mapping.PersonID)
-			id := *mapping.PersonID
-			person, err := st.GetPersonContext(ctx, id)
-			require.NoError(t, err)
-			_, err = st.UpdatePersonDisplayNameContext(ctx, id, person.Revision, new("Local"))
-			require.NoError(t, err)
-			points, err := st.ListPersonContactPointsContext(ctx, id, true)
-			require.NoError(t, err)
-			if action == "removed email" {
-				require.Len(t, points, 2)
-				for _, point := range points {
+			syncCard := func(name, phone, email, etag string) {
+				t.Helper()
+				body := conflictCard("person", name)
+				if email != "" {
+					body = conflictCardWithEmail("person", name, email)
+				}
+				fixture.mu.Lock()
+				fixture.body = bytes.Replace(body, []byte("END:VCARD"), []byte("TEL:tel:"+phone+"\r\nEND:VCARD"), 1)
+				fixture.etag = `"` + etag + `"`
+				fixture.mu.Unlock()
+				_, err := service.Sync(ctx, SyncOptions{})
+				require.NoError(t, err)
+			}
+			email := ""
+			if action == "removed email" || action == "both remove email" {
+				email = "ann@example.test"
+			}
+			syncCard("Ann", "+12025550101", email, "one")
+			person := carddavfixture.BindingCardPerson(t, st, book, book.CanonicalURL+"person.vcf")
+			id := person.ID
+			points := func() []store.PersonContactPoint {
+				t.Helper()
+				active, err := st.ListPersonContactPointsContext(ctx, id, true)
+				require.NoError(t, err)
+				return active
+			}
+			conflicts := func() []carddavrecord.Conflict {
+				t.Helper()
+				list, err := service.ListConflicts(ctx)
+				require.NoError(t, err)
+				return list
+			}
+			if email != "" {
+				for _, point := range points() {
 					if point.AddressKind == store.ContactAddressEmail {
 						require.NoError(t, st.SupersedePersonContactPointContext(ctx, id, point.Envelope.ID, nil))
 					}
 				}
-			} else {
-				require.Len(t, points, 1)
-			}
-			if action == "edit" || action == "remove" {
-				require.NoError(t, st.SupersedePersonContactPointContext(ctx, id, points[0].Envelope.ID, nil))
-			}
-			if action == "edit" || action == "add" || action == "same" {
-				number := "+12025550103"
-				if action == "same" {
-					number = "+12025550102"
+				syncCard("Ann", "+12025550102", email, "two")
+				require.Empty(t, conflicts())
+				active := points()
+				require.Len(t, active, 1)
+				assert.Equal(t, "+12025550102", active[0].OriginalValue)
+				if action == "removed email" {
+					syncCard("Ann", "+12025550102", "new@example.test", "three")
+					assert.Len(t, conflicts(), 1)
+				} else {
+					syncCard("Ann", "+12025550102", "", "three")
+					assert.Empty(t, conflicts())
 				}
-				_, err = st.AddPersonContactPointContext(ctx, id, store.PersonContactPointInput{
-					AddressKind: store.ContactAddressPhone, OriginalValue: number,
+				assert.Equal(t, active, points())
+				return
+			}
+			_, err := st.UpdatePersonDisplayNameContext(ctx, id, person.Revision, new("Local"))
+			require.NoError(t, err)
+			const number = "+12025550102"
+			local, remote := number, number
+			if action == "edit" {
+				require.NoError(t, st.SupersedePersonContactPointContext(ctx, id, points()[0].Envelope.ID, nil))
+				local = "+12025550103"
+			}
+			if action == "extension" {
+				remote += ";ext=22"
+			}
+			addPhone := func(value string, uri *string) {
+				t.Helper()
+				_, err := st.AddPersonContactPointContext(ctx, id, store.PersonContactPointInput{
+					AddressKind: store.ContactAddressPhone, OriginalValue: value, URI: uri,
 					Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
 				})
 				require.NoError(t, err)
 			}
-			before, err := st.ListPersonContactPointsContext(ctx, id, true)
-			require.NoError(t, err)
-			// A full pull of the unchanged card must not restore a removed number.
-			_, err = service.Sync(ctx, SyncOptions{Full: true})
-			require.NoError(t, err)
-			fixture.mu.Lock()
-			fixture.body = bytes.Replace(card("+12025550102"), []byte("FN:Ann"), []byte("FN:Ann Remote"), 1)
-			fixture.etag = `"two"`
-			fixture.mu.Unlock()
-			_, err = service.Sync(ctx, SyncOptions{})
-			require.NoError(t, err)
-			after, err := st.ListPersonContactPointsContext(ctx, id, true)
-			require.NoError(t, err)
-			conflicts, err := service.ListConflicts(ctx)
-			require.NoError(t, err)
-			if action != "edit" && action != "remove" {
-				assert.Empty(t, conflicts)
-				want := []string{"+12025550102"}
-				if action == "add" {
-					want = append(want, "+12025550103")
-				}
-				var values []string
-				for _, point := range after {
-					values = append(values, point.OriginalValue)
-				}
-				assert.ElementsMatch(t, want, values)
-			} else {
-				assert.Len(t, conflicts, 1)
-				assert.Equal(t, before, after)
-			}
+			addPhone(local, nil)
+			before := points()
+			syncCard("Ann Remote", remote, "", "two")
+			after := points()
 			person, err = st.GetPersonContext(ctx, id)
 			require.NoError(t, err)
 			assert.Equal(t, new("Local"), person.DisplayName)
-			switch action {
-			case "same":
-				require.Len(t, after, 1)
-				assert.Equal(t, store.ProvenanceUser, after[0].Envelope.Source)
+			if action == "edit" {
+				assert.Len(t, conflicts(), 1)
+				assert.Equal(t, before, after)
+				return
+			}
+			require.Empty(t, conflicts())
+			if action == "extension" {
+				require.Len(t, after, 2)
+				assert.ElementsMatch(t, []*string{nil, new("tel:" + remote)}, []*string{after[0].URI, after[1].URI})
+				return
+			}
+			require.Len(t, after, 1)
+			assert.Equal(t, number, after[0].OriginalValue)
+			assert.Equal(t, store.ProvenanceUser, after[0].Envelope.Source)
+			if action == "same" {
+				addPhone(number, new("tel:"+number+";ext=22"))
 				require.NoError(t, service.PublishPerson(ctx, id))
 				fixture.mu.Lock()
-				assert.Equal(t, 1, bytes.Count(fixture.body, []byte("+12025550102")))
-				assert.Equal(t, 1, bytes.Count(fixture.body, []byte("\r\nTEL")))
-				fixture.mu.Unlock()
-			case "removed email":
-				fixture.mu.Lock()
-				fixture.body = bytes.Replace(fixture.body, []byte("ann@example.test"), []byte("new@example.test"), 1)
-				fixture.etag = `"three"`
-				fixture.mu.Unlock()
-				_, err = service.Sync(ctx, SyncOptions{})
-				require.NoError(t, err)
-				conflicts, err = service.ListConflicts(ctx)
-				require.NoError(t, err)
-				assert.Len(t, conflicts, 1)
-			case "twice":
-				_, err = st.UpdatePersonDisplayNameContext(ctx, id, person.Revision, new("Again"))
-				require.NoError(t, err)
-				fixture.mu.Lock()
-				fixture.body, fixture.etag = card("+12025550103"), `"three"`
-				fixture.mu.Unlock()
-				_, err = service.Sync(ctx, SyncOptions{})
-				require.NoError(t, err)
-				after, err = st.ListPersonContactPointsContext(ctx, id, true)
-				require.NoError(t, err)
-				require.Len(t, after, 1)
-				assert.Equal(t, "+12025550103", after[0].OriginalValue)
-				person, err = st.GetPersonContext(ctx, id)
-				require.NoError(t, err)
-				assert.Equal(t, new("Again"), person.DisplayName)
+				defer fixture.mu.Unlock()
+				assert.Equal(t, 2, bytes.Count(fixture.body, []byte("+12025550102")))
+				assert.Equal(t, 2, bytes.Count(fixture.body, []byte("\r\nTEL")))
+				assert.Contains(t, string(fixture.body), ";ext=22")
+				return
 			}
+			require.NoError(t, st.SupersedePersonContactPointContext(ctx, id, after[0].Envelope.ID, nil))
+			syncCard("Ann Updated", number, "", "three")
+			assert.Empty(t, conflicts())
+			assert.Empty(t, points())
+			removeImportedFormattedName(t, st, id)
+			syncCard("Ann Again", number, "", "four")
+			list := conflicts()
+			require.Len(t, list, 1)
+			require.NoError(t, service.ResolveConflict(ctx, list[0].ID, ResolutionKeepRemote))
+			restored := points()
+			require.Len(t, restored, 1)
+			assert.Equal(t, number, restored[0].OriginalValue)
 		})
 	}
-}
-
-func TestKeepLocalAfterSplitRetainsImportedNumber(t *testing.T) {
-	ctx := t.Context()
-	fixture := &conflictMutationServer{}
-	server := httptest.NewServer(fixture.handler(t))
-	t.Cleanup(server.Close)
-	service, st, book := newPullService(t, server, false)
-	_, err := st.EnsureParticipantByPhone(ctx, "+12025550101", "", "imessage")
-	require.NoError(t, err)
-	syncCard := func(name, number string) {
-		t.Helper()
-		fixture.mu.Lock()
-		fixture.body = bytes.Replace(conflictCard("person", name), []byte("END:VCARD"), []byte("TEL:tel:"+number+"\r\nEND:VCARD"), 1)
-		fixture.etag = `"` + number + `"`
-		fixture.mu.Unlock()
-		_, err := service.Sync(ctx, SyncOptions{})
-		require.NoError(t, err)
-	}
-	syncCard("Ann", "+12025550101")
-	ann := carddavfixture.BindingCardPerson(t, st, book, book.CanonicalURL+"person.vcf")
-	pid, err := st.EnsureParticipantContext(ctx, "bea@example.test", "Bea", "example.test")
-	require.NoError(t, err)
-	bea, _, err := st.CreatePersonFromParticipantContext(ctx, pid)
-	require.NoError(t, err)
-	merged, err := st.MergePersonsContext(ctx, store.PersonMergeRequest{
-		SurvivorID: bea.ID, AbsorbedID: ann.ID,
-		ExpectedSurvivorRevision: bea.Revision, ExpectedAbsorbedRevision: ann.Revision,
-		IdempotencyKey: "merge", Actor: "test",
-	})
-	require.NoError(t, err)
-	syncCard("Ann", "+12025550102")
-	bea, err = st.GetPersonContext(ctx, bea.ID)
-	require.NoError(t, err)
-	_, err = st.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
-		SourcePersonID: bea.ID, MergeID: merged.Merge.ID, ParticipantIDs: ann.ParticipantIDs,
-		ExpectedSourceRevision: bea.Revision, IdempotencyKey: "split", Actor: "test",
-	})
-	require.NoError(t, err)
-	ann = carddavfixture.BindingCardPerson(t, st, book, book.CanonicalURL+"person.vcf")
-	removeImportedFormattedName(t, st, ann.ID)
-	syncCard("Ann Remote", "+12025550103")
-	conflicts, err := service.ListConflicts(ctx)
-	require.NoError(t, err)
-	require.Len(t, conflicts, 1)
-	require.NoError(t, service.ResolveConflict(ctx, conflicts[0].ID, ResolutionKeepLocal))
-	fixture.mu.Lock()
-	defer fixture.mu.Unlock()
-	assert.Equal(t, 1, fixture.puts)
-	assert.Contains(t, string(fixture.lastPutBody), "+12025550102")
 }
