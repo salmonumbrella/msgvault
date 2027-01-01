@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"net/url"
 	"regexp"
 	"slices"
 	"sort"
@@ -361,27 +362,45 @@ func nextTagName(s string) string {
 	}
 }
 
+var draftPhoneSeparators = regexp.MustCompile(`[+().\s\p{Zs}-]`)
+
 func isDisplayedLinkAddress(href, text string) bool {
 	href = strings.TrimSpace(href)
 	text = strings.TrimSpace(text)
 	if href == "" || text == "" {
 		return false
 	}
-	if strings.EqualFold(text, href) {
+	if strings.EqualFold(strings.TrimSuffix(text, "/"), strings.TrimSuffix(href, "/")) {
 		return true
 	}
-	if len(href) > len("mailto:") && strings.EqualFold(href[:len("mailto:")], "mailto:") && strings.EqualFold(text, href[len("mailto:"):]) {
-		return true
+	scheme, address, ok := strings.Cut(href, ":")
+	if !ok {
+		return false
 	}
-	trimmedHref := strings.TrimSuffix(href, "/")
-	trimmedText := strings.TrimSuffix(text, "/")
-	if strings.EqualFold(trimmedText, trimmedHref) {
-		return true
-	}
-	for _, prefix := range []string{"https://", "http://"} {
-		if len(trimmedHref) > len(prefix) && strings.EqualFold(trimmedHref[:len(prefix)], prefix) && strings.EqualFold(trimmedText, trimmedHref[len(prefix):]) {
+	switch strings.ToLower(scheme) {
+	case "tel":
+		number, _, _ := strings.Cut(address, ";")
+		digits := draftPhoneSeparators.ReplaceAllString(number, "")
+		return digits != "" && strings.Trim(digits, "0123456789") == "" &&
+			digits == draftPhoneSeparators.ReplaceAllString(text, "")
+	case "mailto":
+		mailbox, _, _ := strings.Cut(address, "?")
+		decoded, err := url.PathUnescape(mailbox)
+		return strings.EqualFold(text, address) || strings.EqualFold(text, mailbox) ||
+			(err == nil && strings.EqualFold(text, decoded))
+	case "http", "https":
+		if !strings.HasPrefix(address, "//") {
+			return false
+		}
+		text = strings.TrimSuffix(text, "/")
+		matches := func(raw string) bool {
+			base := strings.TrimSuffix(raw, "/")
+			return strings.EqualFold(text, base) || strings.EqualFold(text, strings.TrimPrefix(base, scheme+"://"))
+		}
+		if i := strings.IndexAny(href, "?#"); i >= 0 && matches(href[:i]) {
 			return true
 		}
+		return matches(href)
 	}
 	return false
 }
@@ -724,7 +743,7 @@ func editDraftHTML(original, plain, edited string) (string, error) {
 		}
 		value, err := udiff.Apply(plain[span.start:span.end], span.edits)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("edit rich draft link: %w", err)
 		}
 		if strings.TrimSpace(value) != "" {
 			span.link.remove = false

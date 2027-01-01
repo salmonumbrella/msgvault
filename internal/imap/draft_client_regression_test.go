@@ -612,3 +612,38 @@ func TestRichDraftDeletedLinks(t *testing.T) {
 		})
 	}
 }
+
+func TestRichDraftDisplayedAddresses(t *testing.T) {
+	for _, tc := range []struct{ text, href string }{
+		{"+12025550111", "tel:+12025550111"},
+		{"+1 202 555 0111", "tel:+12025550111"},
+		{"+1 (202) 555-0111", "tel:+1-202-555-0111;ext=5"},
+		{"team@example.test", "mailto:team@example.test?subject=Booking"},
+		{"team@example.test", "mailto:team%40example.test?subject=Booking"},
+		{"team@example.test", "mailto:team@example.test"},
+		{"https://example.test/room1", "https://example.test/room1?invite=2"},
+		{"https://example.test/room1", "https://example.test/room1"},
+		{"example.test/room1", "https://example.test/room1#info"},
+	} {
+		t.Run(tc.href, func(t *testing.T) {
+			link := `<a href="` + tc.href + `">` + tc.text + "</a>"
+			for _, edit := range []string{"replacement", "prefix" + tc.text, tc.text + " more"} {
+				_, err := editDraftHTML("Contact: "+link+" today", "Contact: "+tc.text+" today", "Contact: "+edit+" today")
+				require.ErrorContains(t, err, "link address", edit)
+			}
+			got, err := editDraftHTML(link+"<br>Next", tc.text+"\nNext", "Next")
+			require.NoError(t, err)
+			assert.Equal(t, "Next", got)
+		})
+	}
+	for _, tc := range []struct{ text, href string }{
+		{"Opening hours", "https://example.test/hours"},
+		{"Call 2 people", "tel:2"},
+		{"123", "https://example.test/123"},
+	} {
+		link := `<a href="` + tc.href + `">`
+		got, err := editDraftHTML(link+tc.text+"</a>", tc.text, "Details")
+		require.NoError(t, err)
+		assert.Equal(t, link+"Details</a>", got)
+	}
+}

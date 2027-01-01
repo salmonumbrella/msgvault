@@ -1051,9 +1051,11 @@ include a two-part `multipart/alternative` with plain text and HTML (including a
 part of `multipart/mixed` or `multipart/related`. An alternative containing a
 `multipart/mixed` part is unsupported. HTML-only drafts, edits that cannot be
 located safely, and unsupported MIME structures return `invalid_draft` before changing the provider draft.
-Editing a displayed link address that matches its destination is rejected, as are
-insertions immediately at its boundaries, including separate words; update those
-in the mail client instead. An edit is also rejected if a nonempty
+If a link shows its destination, you can't edit the address or add text
+immediately before or after it, even as separate words. This includes phone
+numbers with spaces or punctuation, email addresses without a preset subject,
+and web addresses that omit the part starting with `?` or `#`. Make those
+changes in your mail client. An edit is also rejected if a nonempty
 attachment lacks a retained archive reference or was not stored, for example
 because it exceeded an attachment limit. The provider draft remains unchanged.
 
