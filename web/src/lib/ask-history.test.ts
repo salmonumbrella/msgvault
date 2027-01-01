@@ -24,14 +24,11 @@ function setup() {
 
 afterEach(() => dismissFlash());
 
-it('retries only busy saves and stops at ten attempts', async () => {
+it('sends one request when the server is busy', async () => {
   const { history, fetchFn } = setup();
-  fetchFn.mockResolvedValueOnce(busy()).mockResolvedValueOnce(new Response(null, { status: 503 }));
-  await history.save('Lisbon', 2);
-  expect(fetchFn).toHaveBeenCalledTimes(2);
-  fetchFn.mockClear().mockImplementation(async () => busy());
+  fetchFn.mockResolvedValueOnce(busy());
   await history.save('Porto', 0);
-  expect(fetchFn).toHaveBeenCalledTimes(10);
+  expect(fetchFn).toHaveBeenCalledOnce();
 });
 
 it('offers one Undo for both questions and restores only the refused delete on expiry', async () => {
@@ -93,23 +90,20 @@ it('keeps a re-asked question without extending Undo or cancelling a newer delet
     const save = history.save(row.question, 2);
     if (timing === 'before POST') history.remove(row);
     await vi.waitFor(() => expect(fetchFn).toHaveBeenCalledTimes(2));
-    const retry = timing === 'Undo and delete again';
-    if (retry) {
+    if (timing === 'Undo and delete again') {
       await latest().undo();
       history.remove(row);
       latest().expire();
-      fetchFn.mockResolvedValueOnce(Response.json(saved));
     }
     const expires = timing === 'expire during POST';
     if (expires) latest().expire();
     fetchFn.mockImplementation(async input => (input as Request).method === 'GET'
       ? Response.json({ entries: [saved] }) : new Response(null, { status: 204 }));
-    post.resolve(retry ? busy() : Response.json(saved));
+    post.resolve(Response.json(saved));
     await save;
     await history.settle();
     const methods = fetchFn.mock.calls.map(([req]) => (req as Request).method);
-    const writes = retry ? ['POST', 'POST'] : ['POST'];
-    if (!expires) writes.push('DELETE');
+    const writes = expires ? ['POST'] : ['POST', 'DELETE'];
     expect(methods.filter(method => method !== 'GET'), timing).toEqual(writes);
     expect(history.entries, timing).toEqual(expires ? [saved] : []);
   }
@@ -127,11 +121,10 @@ it('reloads the history after unpinning a question', async () => {
   expect(history.entries).toEqual([other, unpinned]);
 });
 
-it('finishes busy retries and the next queued save in order before clearing', async () => {
+it('finishes the next queued save after a busy response before clearing', async () => {
   const { history, fetchFn, latest } = setup();
   const post = heldResponse();
   fetchFn.mockReturnValueOnce(post.promise)
-    .mockResolvedValueOnce(Response.json(other))
     .mockResolvedValueOnce(Response.json({ ...row, id: 3, question: 'Madrid' }))
     .mockResolvedValueOnce(new Response(null, { status: 204 }));
   history.remove(row);
@@ -146,9 +139,9 @@ it('finishes busy retries and the next queued save in order before clearing', as
   expect(latest().cancel).toHaveBeenCalledOnce();
   await history.settle();
   const requests = fetchFn.mock.calls.map(([req]) => req as Request);
-  expect(requests.map(req => req.method)).toEqual(['POST', 'POST', 'POST', 'DELETE']);
-  expect(await Promise.all(requests.slice(0, 3).map(async req => (await req.json()).question)))
-    .toEqual([other.question, other.question, 'Madrid']);
+  expect(requests.map(req => req.method)).toEqual(['POST', 'POST', 'DELETE']);
+  expect(await Promise.all(requests.slice(0, 2).map(async req => (await req.json()).question)))
+    .toEqual([other.question, 'Madrid']);
   expect(history.entries).toEqual([]);
 });
 

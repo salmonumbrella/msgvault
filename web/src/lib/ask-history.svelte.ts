@@ -46,20 +46,15 @@ export class AskHistory {
   async save(question: string, total: number) {
     const hidden = new Map(this.hidden);
     const saved = await this.enqueue(async () => {
-      for (let attempt = 0; attempt < 10; attempt++) {
-        const result = await saveAskHistory({ question, result_count: total }, this.writeClient()).catch(() => undefined);
-        if (result?.data) {
-          const { id } = result.data;
-          if (hidden.has(id) && hidden.get(id) === this.hidden.get(id)) {
-            this.hidden.delete(id);
-            this.staged = this.staged.filter(entry => entry !== id);
-            if (!this.staged.length) this.takeStaged();
-          }
-          return true;
-        }
-        if (result?.response.status !== 503 || result.error?.error !== 'operation_in_progress') break;
+      const result = await saveAskHistory({ question, result_count: total }, this.writeClient()).catch(() => undefined);
+      if (!result?.data) return false;
+      const { id } = result.data;
+      if (hidden.has(id) && hidden.get(id) === this.hidden.get(id)) {
+        this.hidden.delete(id);
+        this.staged = this.staged.filter(entry => entry !== id);
+        if (!this.staged.length) this.takeStaged();
       }
-      return false;
+      return true;
     });
     if (saved && this.view) await this.load();
   }

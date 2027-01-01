@@ -662,7 +662,8 @@ the same words. The button needs three or more letters and does not appear for
 ### Ask history
 
 On unreleased `main`, when you ask a question, your msgvault server saves it
-after answering. Opening a link, reloading, or returning with Back or the
+after answering. If the server stays busy for more than 10 seconds, the
+question is not saved. Opening a link, reloading, or returning with Back or the
 sidebar shows the answer without saving the question.
 
 Select **History** to see pinned questions first, then the newest. Each shows
