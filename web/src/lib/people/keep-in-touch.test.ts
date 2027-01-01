@@ -18,11 +18,10 @@ it.each([
   ['2026-10-12T09:00:00', 'Reach out: 1 day overdue', 'error', 'danger', 'Overdue · Oct 12'],
   ['2026-10-13T09:00:00', 'Reach out today', 'warning', 'warning', 'Due Oct 13'],
   ['2026-10-15T23:30:00', 'Reach out by Thursday', 'info', 'warning', 'Due Oct 15'],
-  ['2026-10-20T23:30:00', 'Reach out by next Tuesday', 'info', 'success', 'Due Oct 20'],
+  ['2026-10-20T23:30:00', 'Reach out by Tuesday', 'info', 'success', 'Due Oct 20'],
   ['2026-10-21T00:00:00', undefined, undefined, 'success', 'Due Oct 21'],
 ] as const)('counts local days until %s', (due, text, tone, ringTone, date) => {
   const result = keepInTouch({ ...state, cadence_due_at: new Date(due).toISOString() }, 21, now);
-  expect(result.trigger).toBe('List A');
   expect(result.banner).toEqual(text ? { text, tone } : undefined);
   expect(result.label).toBe(`List A · ${date}, 2026`);
   expect(result.ring).toMatchObject({ label: result.label, tone: ringTone });
@@ -30,7 +29,7 @@ it.each([
 
 it('counts seven days across the autumn clock change', () => {
   const result = keepInTouch({ ...state, cadence_due_at: '2026-11-04T12:00:00' }, 45, new Date('2026-10-28T12:00:00'));
-  expect(result.banner?.text).toBe('Reach out by next Wednesday');
+  expect(result.banner?.text).toBe('Reach out by Wednesday');
 });
 
 it('measures progress between contact and due instants', () => {
@@ -38,10 +37,10 @@ it('measures progress between contact and due instants', () => {
 });
 
 it('omits provisional and unknown dates and ignores dates after stopping', () => {
-  expect(keepInTouch({ ...state, stale: true }, 60, now)).toEqual({ trigger: 'List B', label: 'List B · Due date updating' });
+  expect(keepInTouch({ ...state, stale: true }, 60, now)).toEqual({ label: 'List B · Due date updating' });
   expect(keepInTouch({ ...state, last_contact_at: undefined, cadence_due_at: undefined }, 45, now))
-    .toEqual({ trigger: 'Every 45 days', label: 'Every 45 days · Due date unknown' });
-  expect(keepInTouch(state, null, now)).toEqual({ trigger: 'Keep in touch', label: 'Keep in touch' });
+    .toEqual({ label: 'Every 45 days · Due date unknown' });
+  expect(keepInTouch(state, null, now)).toEqual({ label: 'Keep in touch' });
 });
 
 it('finds the frequency group by seed ID even before a value is set', () => {

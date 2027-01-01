@@ -2,7 +2,7 @@ import { localDateStr, type AvatarRing } from '@kenn-io/kit-ui';
 import type { ContactState, PersonAttributeGroup, PersonAttributesResponse, StructuredPersonProfile } from '../api/generated/models';
 import { DATE_LABELS } from '../directory/contact-labels';
 import { readablePartialDate } from '../directory/dates';
-import { cadenceLabel, cadenceList } from '../directory/labels';
+import { cadenceLabel } from '../directory/labels';
 
 // contactcadence.Presets is sent with Directory pages only.
 export const CONTACT_LISTS = [
@@ -30,18 +30,16 @@ export function deathText(profile: StructuredPersonProfile | undefined): string 
 }
 
 interface KeepInTouch {
-  trigger: string;
   label: string;
   banner?: { text: string; tone: 'error' | 'warning' | 'info' };
   ring?: AvatarRing;
 }
 
 export function keepInTouch(state: ContactState | undefined, days: number | null | undefined, now: Date): KeepInTouch {
-  if (!days) return { trigger: 'Keep in touch', label: 'Keep in touch' };
+  if (!days) return { label: 'Keep in touch' };
   const frequency = { frequency_days: days, list: CONTACT_LISTS.find(item => item.days === days)?.list };
-  const trigger = cadenceList(frequency);
   if (state?.stale || !state?.cadence_due_at) {
-    return { trigger, label: cadenceLabel({ ...frequency, stale: !!state?.stale, status: 'unknown' }) };
+    return { label: cadenceLabel({ ...frequency, stale: !!state?.stale, status: 'unknown' }) };
   }
 
   const due = new Date(state.cadence_due_at);
@@ -52,14 +50,13 @@ export function keepInTouch(state: ContactState | undefined, days: number | null
     ...frequency, stale: false, due_at: day,
     ...(remaining < 0 ? { status: 'overdue', days_overdue: -remaining } : { status: 'ok' }),
   });
-  const result: KeepInTouch = { trigger, label };
+  const result: KeepInTouch = { label };
   if (remaining < 0) {
     result.banner = { text: `Reach out: ${-remaining} ${remaining === -1 ? 'day' : 'days'} overdue`, tone: 'error' };
   } else if (remaining === 0) {
     result.banner = { text: 'Reach out today', tone: 'warning' };
   } else if (remaining <= 7) {
-    // A week away is today's weekday, so "by Friday" on a Friday would read as today.
-    result.banner = { text: `Reach out by ${remaining === 7 ? 'next ' : ''}${due.toLocaleDateString('en-US', { weekday: 'long' })}`, tone: 'info' };
+    result.banner = { text: `Reach out by ${due.toLocaleDateString('en-US', { weekday: 'long' })}`, tone: 'info' };
   }
   const last = Date.parse(state.last_contact_at ?? '');
   if (last < due.getTime()) {

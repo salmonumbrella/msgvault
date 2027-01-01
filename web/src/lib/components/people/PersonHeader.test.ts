@@ -330,7 +330,7 @@ it('offers Reload after a revision conflict and keeps the typed tag', async () =
   view.unmount();
 });
 
-async function openMenu(trigger: string): Promise<void> {
+async function openMenu(trigger: string | RegExp): Promise<void> {
   await fireEvent.click(screen.getByRole('button', { name: trigger }));
 }
 
@@ -356,7 +356,7 @@ it('saves a custom number of days under the field\u2019s own name', async () => 
   expect(writes).toHaveLength(0);
   expect(screen.getByRole('spinbutton')).toBe(days);
   await fireEvent.keyDown(days, { key: 'Enter' });
-  expect(await screen.findByRole('button', { name: 'Every 45 days' })).toBeDefined();
+  expect(await screen.findByRole('button', { name: /^Every 45 days/ })).toBeDefined();
   expect(new URL(writes[0]!.url).pathname).toBe('/api/v1/people/7/attributes/frequency_2');
   expect(await writes[0]!.json()).toEqual({ value: { type: 'integer', integer: 45 }, expected_value_id: 0, source: 'user' });
   view.unmount();
@@ -364,8 +364,8 @@ it('saves a custom number of days under the field\u2019s own name', async () => 
 
 it('writes nothing for the checked list and still allows Stop after deactivation', async () => {
   const { view, writes, controller } = setup(savedProfile(), undefined, 60);
-  await openMenu('List B');
-  const checked = screen.getByRole('menuitemradio', { name: 'List B · Every 2 months' });
+  await openMenu(/^List B/);
+  const checked = screen.getByRole('menuitemradio', { name: 'Every 2 months' });
   expect(checked.getAttribute('aria-checked')).toBe('true');
   await fireEvent.click(checked);
   expect(writes).toHaveLength(0);
@@ -376,7 +376,7 @@ it('writes nothing for the checked list and still allows Stop after deactivation
     last_contact_at: '2020-01-01T12:00:00Z', cadence_due_at: '2020-03-01T12:00:00Z',
   } });
   expect(screen.getByRole('note').textContent).toMatch(/Reach out: \d+ days overdue/);
-  await openMenu('List B');
+  await openMenu(/^List B/);
   const lists = screen.getAllByRole('menuitemradio');
   expect(lists).toHaveLength(4);
   for (const list of lists) expect(list.getAttribute('aria-disabled')).toBe('true');
@@ -391,27 +391,19 @@ it('writes nothing for the checked list and still allows Stop after deactivation
 it('offers Reload when the interval changed elsewhere', async () => {
   const { view } = setup(savedProfile(), { status: 409, error: 'attribute_value_conflict' });
   await openMenu('Keep in touch');
-  await fireEvent.click(screen.getByRole('menuitemradio', { name: 'List A · Every 3 weeks' }));
+  await fireEvent.click(screen.getByRole('menuitemradio', { name: 'Every 3 weeks' }));
   await fireEvent.click(await screen.findByRole('button', { name: 'Reload' }));
   await waitFor(() => expect(screen.queryByText('This person changed since you opened it.')).toBeNull());
   view.unmount();
 });
 
-it('shows a date of death in place of reminders until it is removed', async () => {
+it('shows a date of death and no reminder for a contact state without a due date', async () => {
   const profile = savedProfile();
   profile.dates.push({ person_id: 7, date_kind: 'death', date: { year: 2020 }, original_value: '2020', envelope: envelope(8, { source: 'user' }) });
-  const { view, controller } = setup(profile, undefined, 45);
-  const state = { person_id: 7, computed_at: '', interaction_count: 1, stale: false, cadence_status: 'overdue', last_contact_at: '2020-01-01T12:00:00Z', cadence_due_at: '2020-02-15T12:00:00Z' };
-  await view.rerender({ contactState: state });
+  const { view } = setup(profile, undefined, 45);
+  await view.rerender({ contactState: { person_id: 7, computed_at: '', interaction_count: 1, stale: false, cadence_status: 'unknown', last_contact_at: '2020-01-01T12:00:00Z' } });
   expect(screen.getByText('Died 2020')).toBeDefined();
-  expect(screen.queryByRole('button', { name: 'Every 45 days' })).toBeNull();
   expect(screen.queryByRole('note')).toBeNull();
   expect(view.container.querySelector('.kit-avatar__ring-arc')).toBeNull();
-
-  await controller.patchProfile({ dates: { supersede: [8] } });
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Every 45 days' })).toBeDefined());
-  expect(screen.queryByText('Died 2020')).toBeNull();
-  expect(screen.getByRole('note').textContent).toMatch(/Reach out: \d+ days overdue/);
-  expect(view.container.querySelector('.kit-avatar__ring-arc')).not.toBeNull();
   view.unmount();
 });

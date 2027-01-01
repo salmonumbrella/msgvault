@@ -371,14 +371,14 @@ it('shows the new reminder after a list change and hides it if the next reread f
   const view = render(PersonPage, { props: { client, directory, controller, target: null, durablePersonID: 7, filesOpen: false, predicate: {}, onFilesToggle: vi.fn(), onFiltersChange: vi.fn(), onReconcilePersonMerge: context => controller.reconcilePersonMerge(context) } });
   try {
     await fireEvent.click(screen.getByRole('button', { name: 'Keep in touch' }));
-    await fireEvent.click(screen.getByRole('menuitemradio', { name: 'List B · Every 2 months' }));
+    await fireEvent.click(screen.getByRole('menuitemradio', { name: 'Every 2 months' }));
     expect((await screen.findByText(/Reach out: \d+ days overdue/)).closest('[role="note"]')).not.toBeNull();
     expect(view.container.querySelector('.kit-avatar__ring-arc')).not.toBeNull();
 
-    await fireEvent.click(screen.getByRole('button', { name: 'List B' }));
-    await fireEvent.click(screen.getByRole('menuitemradio', { name: 'List A · Every 3 weeks' }));
+    await fireEvent.click(screen.getByRole('button', { name: /^List B · Overdue/ }));
+    await fireEvent.click(screen.getByRole('menuitemradio', { name: 'Every 3 weeks' }));
     await waitFor(() => expect(directory.detail?.errors.contactState).toBeTruthy());
-    expect(screen.getByRole('button', { name: 'List A' }).title).toContain('Due date unknown');
+    expect(screen.getByRole('button', { name: 'List A · Due date unknown' })).toBeDefined();
     expect(screen.queryByText(/Reach out/)).toBeNull();
     expect(view.container.querySelector('.kit-avatar__ring-arc')).toBeNull();
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }

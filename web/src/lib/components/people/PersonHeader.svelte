@@ -39,8 +39,7 @@
     return () => clearInterval(timer);
   });
   const death = $derived(profile ? deathText(profile.structuredProfile) : null);
-  // The profile holds the date of death, so nothing is offered until it has loaded.
-  const frequency = $derived(profile?.structuredProfile && !death ? contactFrequency(profile.attributes) : null);
+  const frequency = $derived(profile ? contactFrequency(profile.attributes) : null);
   const reminder = $derived(frequency ? keepInTouch(contactState, frequency.current[0]?.value.integer, now) : null);
 
   let fileInput = $state<HTMLInputElement>();
@@ -132,7 +131,7 @@
   </div>
   <div class="actions">
     {#if profile && frequency && reminder}
-      {#key profile}<KeepInTouchMenu {profile} group={frequency} trigger={reminder.trigger} label={reminder.label} save={write => save(profile, write)} />{/key}
+      {#key profile}<KeepInTouchMenu {profile} group={frequency} label={reminder.label} save={write => save(profile, write)} />{/key}
     {/if}
     {@render actions?.()}
   </div>
@@ -169,12 +168,12 @@
   .meta, .role { max-width: 100%; font-size: var(--type-meta-size); line-height: var(--type-meta-line); overflow-wrap: anywhere; }
   .meta { color: var(--text-muted); }
   .header-notice { flex: none; padding: var(--space-group) var(--space-pane) 0; }
-  /* On a phone the name keeps the row, and the actions wrap together as one group under it, 8 below, at the
-   * header's left inset. */
+  /* On a phone the name keeps the row, and the actions go under it, 8 below, at the header's left inset,
+   * wrapping 8 apart when they don't fit one row. */
   @media (max-width: 640px) {
     header { padding-inline: var(--page-gutter); }
     .identity { flex-basis: 0; }
-    .actions { flex-basis: 100%; flex-wrap: nowrap; }
+    .actions { flex-basis: 100%; }
     .header-notice { padding-inline: var(--page-gutter); }
   }
 </style>

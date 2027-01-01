@@ -9,11 +9,10 @@
   import Dialog from '../common/Dialog.svelte';
   import { canAddAttribute, canCloseAttribute, canEditAttribute } from '../directory/attribute-value';
 
-  let { profile, group, trigger, label, save }: {
+  let { profile, group, label, save }: {
     profile: DirectoryProfileController;
     group: PersonAttributeGroup;
-    trigger: string;
-    /** The interval and its due date in words. */
+    /** The trigger's text: the interval and its due date, or "Keep in touch". */
     label: string;
     save: (write: () => Promise<void | DirectoryProfileOperationBlocked>) => Promise<boolean>;
   } = $props();
@@ -47,14 +46,14 @@
 
 <div class="keep-in-touch" data-keep-in-touch>
   <Menu align="start" bind:open>
-    <MenuTrigger title={days ? label : undefined}>
-      {trigger}
+    <MenuTrigger>
+      {label}
       <ChevronDown size={12} aria-hidden="true" />
     </MenuTrigger>
     <MenuContent ariaLabel="Keep in touch">
       <MenuRadioGroup ariaLabel="Contact list" value={String(days)} onchange={value => set(Number(value))}>
         {#each CONTACT_LISTS as item (item.list)}
-          <MenuRadioItem value={String(item.days)} disabled={!canSet} closeOnSelect>List {item.list} · {item.label}</MenuRadioItem>
+          <MenuRadioItem value={String(item.days)} disabled={!canSet} closeOnSelect>{item.label}</MenuRadioItem>
         {/each}
       </MenuRadioGroup>
       <MenuSeparator />
@@ -74,7 +73,7 @@
 {/if}
 
 <style>
-  /* One width for "Keep in touch", a list and a number of days, in the weight of the buttons beside it. */
-  .keep-in-touch :global(.kit-menu__trigger) { min-width: 8.5rem; font-weight: 500; white-space: nowrap; }
+  /* The weight of the buttons beside it. */
+  .keep-in-touch :global(.kit-menu__trigger) { font-weight: 500; }
   label { display: block; margin-bottom: var(--space-2); }
 </style>

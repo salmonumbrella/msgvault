@@ -158,22 +158,30 @@ test('Directory opens Keep in touch with t on a phone', async ({ page }) => {
     last_contact_at: '2026-01-03T12:00:00Z', cadence_due_at: '2026-03-04T12:00:00Z'
   } }));
   await page.setViewportSize({ width: 360, height: 780 });
+  const writes: string[] = [];
+  page.on('request', request => { if (request.method() !== 'GET' && request.url().includes('/api/v1/people/')) writes.push(request.url()); });
   await page.goto(directoryURL(42));
 
   const pane = page.getByRole('group', { name: 'Person page' });
-  const trigger = pane.getByRole('button', { name: 'List B' });
+  const trigger = pane.getByRole('button', { name: 'List B · Overdue · Mar 4, 2026' });
   await expect(pane.locator('.kit-avatar__ring-arc')).toBeVisible();
-  // Keep in touch, Merge with… and ⋯ share one row inside the window.
+  // Keep in touch, Merge with… and ⋯ stay inside the window; a wrapped row starts at the same left edge.
   const boxes = await Promise.all([trigger, pane.getByRole('button', { name: 'Merge with…' }), pane.getByRole('button', { name: 'More actions' })]
     .map(async button => (await button.boundingBox())!));
-  expect(new Set(boxes.map(box => Math.round(box.y + box.height / 2))).size).toBe(1);
-  expect(boxes[2]!.x + boxes[2]!.width).toBeLessThanOrEqual(360);
+  for (const box of boxes) expect(box.x + box.width).toBeLessThanOrEqual(360);
+  const rowStarts = new Map<number, number>();
+  for (const box of boxes) {
+    const row = Math.round(box.y + box.height / 2);
+    rowStarts.set(row, Math.min(box.x, rowStarts.get(row) ?? box.x));
+  }
+  expect(new Set(rowStarts.values()).size).toBe(1);
 
   await page.keyboard.press('t');
-  await expect(page.getByRole('menuitemradio', { name: 'List B · Every 2 months' })).toBeChecked();
+  await expect(page.getByRole('menuitemradio', { name: 'Every 2 months' })).toBeChecked();
   await expectNoAxeViolations(page, 'Keep in touch menu');
   await page.keyboard.press('Escape');
   await expect(trigger).toBeFocused();
+  expect(writes).toEqual([]);
 });
 
 test('Directory profile updates menu is accessible on a phone', async ({ page }) => {
