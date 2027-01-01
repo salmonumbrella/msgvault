@@ -8,15 +8,8 @@ import (
 
 	"go.kenn.io/msgvault/internal/personfacts"
 	"go.kenn.io/msgvault/internal/store/dbcore"
-	"go.kenn.io/msgvault/internal/store/enrichment"
 	"go.kenn.io/msgvault/internal/store/enrichment/ledger"
 )
-
-func (s *Store) ListPersonResearchContext(
-	ctx context.Context, personID, beforeID int64, limit int,
-) ([]enrichment.PersonResearchAttempt, error) {
-	return enrichment.New(s).ListPersonResearchContext(ctx, personID, beforeID, limit)
-}
 
 // ListPersonResearchFindingsContext groups decisions and their supporting pages by lookup.
 func (s *Store) ListPersonResearchFindingsContext(
