@@ -5,7 +5,7 @@
     GPUInitializationError, Map as MapLibreMap, MercatorCoordinate, Popup, setWorkerUrl, type GeoJSONSource,
   } from 'maplibre-gl';
   import workerURL from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
-  import { onMount, tick, untrack } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import '../../map/maplibre.css';
   import type { PlacedPerson } from '../../api/generated/models/placedPerson';
   import { frame, listOrder, placeName, urgentFact, type Bounds, type Camera } from '../../map/view';
@@ -54,6 +54,8 @@
   let pinLayer: HTMLDivElement;
   let cardBody: HTMLDivElement;
   let map = $state.raw<MapLibreMap>();
+  /** Set once the style is up, so people who change while it loads are still drawn. */
+  let source = $state.raw<GeoJSONSource>();
   let popup: Popup | undefined;
   let groups = $state.raw<Group[]>([]);
   let groupsSignature = '';
@@ -206,6 +208,7 @@
       const { longitude, latitude } = pin.members[0]!;
       card = { kind: 'list', ids: pin.ids, longitude, latitude, held: true };
       void focusCard();
+      void makeRoom(pin.members[0]!, false);
       return;
     }
     card = null;
@@ -258,23 +261,17 @@
     return Math.log2(Math.max(host.clientHeight, 1) / 512);
   }
 
-  /** A theme token as a color MapLibre can parse, whatever form the theme writes it in. */
-  function themeColor(context: CanvasRenderingContext2D, token: string): string {
+  /** A theme token's computed color, which MapLibre parses as the shipped themes write them. */
+  function themeColor(token: string): string {
     host.style.color = `var(${token})`;
-    context.fillStyle = getComputedStyle(host).color;
+    const color = getComputedStyle(host).color;
     host.style.color = '';
-    context.clearRect(0, 0, 1, 1);
-    context.fillRect(0, 0, 1, 1);
-    const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
-    return `rgba(${red}, ${green}, ${blue}, ${alpha! / 255})`;
+    return color;
   }
 
   onMount(() => {
     setWorkerUrl(workerURL);
-    const swatch = document.createElement('canvas');
-    swatch.width = swatch.height = 1;
-    const context = swatch.getContext('2d', { willReadFrequently: true })!;
-    const colors = () => COLORS.map(([layer, property, token]) => [layer, property, themeColor(context, token)] as const);
+    const colors = () => COLORS.map(([layer, property, token]) => [layer, property, themeColor(token)] as const);
     const [sea, land, borders] = colors().map(([, , color]) => color);
     let instance: MapLibreMap;
     try {
@@ -286,7 +283,7 @@
             world: { type: 'geojson', data: world },
             people: {
               type: 'geojson',
-              data: collection(people),
+              data: collection([]),
               cluster: true,
               clusterRadius: 48,
               clusterMaxZoom: CLOSEST_ZOOM,
@@ -336,16 +333,13 @@
     };
     const theme = new MutationObserver(() => { if (instance.getLayer('borders')) paint(); });
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-kit-theme', 'style'] });
-    let loaded = false;
     instance.on('load', () => {
-      loaded = true;
       paint();
-      // The people can change while the style is still loading.
-      instance.getSource<GeoJSONSource>('people')!.setData(collection(people));
+      source = instance.getSource('people');
     });
     instance.on('error', (event) => {
       console.error(event.error);
-      if (!loaded) onFailed();
+      if (!source) onFailed();
     });
     instance.on('move', () => moves++);
     instance.on('moveend', report);
@@ -364,7 +358,9 @@
       const scale = across === 1 ? down : down === 1 ? across : 1;
       [width, height] = [clientWidth, clientHeight];
       // Read before the resize, which can move the map to keep the world filling it.
-      const view = { center: instance.getCenter(), zoom: instance.getZoom() + Math.log2(scale) };
+      // The farthest zoom may have stopped an earlier zoom out, so a map there zooms no closer.
+      const by = instance.getZoom() > instance.getMinZoom() ? scale : Math.min(1, scale);
+      const view = { center: instance.getCenter(), zoom: instance.getZoom() + Math.log2(by) };
       instance.resize();
       instance.setMinZoom(farthestZoom());
       // The map goes no farther out than its farthest zoom.
@@ -384,8 +380,7 @@
   });
 
   $effect(() => {
-    const data = collection(people);
-    untrack(() => map?.getSource<GeoJSONSource>('people')?.setData(data));
+    source?.setData(collection(people));
   });
 
   // A card goes with its person, and a group's card with its group.

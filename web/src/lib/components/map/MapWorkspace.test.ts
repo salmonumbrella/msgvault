@@ -73,9 +73,9 @@ describe('MapWorkspace', () => {
     expect(await status(expected)).toBeTruthy();
   });
 
-  it('counts someone saved nearer a pole than the map reaches', async () => {
-    setup({}, () => Response.json({ people: [placed(4, 'Pole Example', 12, 89), placed(5, 'Pole Sample', 12, -90)] }));
-    expect(await status('2 in view, of 2 on the map')).toBeTruthy();
+  it('names someone saved nearer a pole than the map reaches by their own coordinates', async () => {
+    setup({ query: '89, 12' }, () => Response.json({ people: [placed(4, 'Pole Example', 12, 89)] }));
+    expect(await status('No one in view')).toBeTruthy();
   });
 
   it('lists people in view, overdue first, and shows the chosen one on the map', async () => {

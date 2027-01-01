@@ -99,8 +99,6 @@
       const people = result.data.people.map((person) => ({
         ...person,
         display_name: person.display_name || `Person ${person.id}`,
-        // The map ends at 85.05°, so someone saved nearer a pole would never count as in view.
-        latitude: Math.max(-85.05, Math.min(85.05, person.latitude)),
       }));
       loaded = { people, world, Canvas: module.default };
     } catch (cause) {

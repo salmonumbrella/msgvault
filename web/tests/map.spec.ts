@@ -50,9 +50,31 @@ async function openMap(page: Page, query = ''): Promise<void> {
   await expect(status(page)).toHaveText(/in view, of \d+ on the map|can't draw/);
 }
 
+async function expectCardInside(page: Page): Promise<void> {
+  const bounds = (await page.getByRole('region', { name: 'World map' }).boundingBox())!;
+  await expect.poll(async () => {
+    const shown = (await card(page).boundingBox())!;
+    return shown.x >= bounds.x && shown.y >= bounds.y
+      && shown.x + shown.width <= bounds.x + bounds.width && shown.y + shown.height <= bounds.y + bounds.height;
+  }).toBe(true);
+}
+
 test('zooms into a group and lists people who share a place', async ({ page }) => {
+  // Counts the times the map's worker is handed people.
+  await page.addInitScript(() => {
+    const post = Worker.prototype.postMessage as (this: Worker, ...args: unknown[]) => void;
+    Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]) {
+      const { type, data } = args[0] as { type?: string; data?: { source?: string; data?: { features?: unknown[] } } };
+      if (type === 'LD' && data?.source === 'people' && data.data?.features?.length) {
+        document.documentElement.dataset.submitted = `${Number(document.documentElement.dataset.submitted ?? 0) + 1}`;
+      }
+      post.apply(this, args);
+    } as typeof Worker.prototype.postMessage;
+  });
   await openMap(page);
   await expect(status(page)).toHaveText('5 in view, of 5 on the map');
+  await expect(pin(page, '4 people, zoom in')).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-submitted', '1');
 
   await pin(page, '4 people, zoom in').click();
   await expect(pin(page, 'Dee Madeup')).toBeVisible();
@@ -179,6 +201,31 @@ test('shows a person from the list and reopens on the last view', async ({ page 
   await expect(status(page)).toHaveText('5 in view, of 5 on the map');
 });
 
+test('keeps the list card inside a phone held sideways', async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  const crowd = Array.from({ length: 60 }, (_, index) => ({ ...people[2], id: index + 1, display_name: `Crowd ${index}` }));
+  await page.route('**/api/v1/map/people', (route) => route.fulfill({ json: { people: crowd } }));
+  await openMap(page);
+  await pin(page, '60 people here, list them').click();
+  await expect(card(page)).toContainText('and 10 more');
+  await expectCardInside(page);
+});
+
+test('stays zoomed all the way out through the list', async ({ page }) => {
+  // Farther out than the map goes, so it opens at its farthest zoom.
+  await page.addInitScript(() => localStorage.setItem('msgvault.map.view', '[0,0,-2]'));
+  await openMap(page);
+  const before = await savedZoom(page);
+  const width = () => page.locator('.maplibregl-canvas').evaluate((canvas) => canvas.clientWidth);
+  const wide = await width();
+  const toggle = page.getByRole('button', { name: 'People in view' });
+  await toggle.click();
+  await expect.poll(width).toBeLessThan(wide);
+  await toggle.click();
+  await expect.poll(width).toBe(wide);
+  expect(await savedZoom(page)).toBeCloseTo(before, 5);
+});
+
 test('stacks the list under the map on a phone and keeps the card inside', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openMap(page);
@@ -196,14 +243,9 @@ test('stacks the list under the map on a phone and keeps the card inside', async
   await list.getByText('Bo Sample').click();
   await expect(card(page)).toContainText('Overdue by 12 days');
 
-  const canvas = page.getByRole('region', { name: 'World map' });
-  const bounds = (await canvas.boundingBox())!;
+  const bounds = (await page.getByRole('region', { name: 'World map' }).boundingBox())!;
   expect((await list.boundingBox())!.y).toBeGreaterThanOrEqual(bounds.y + bounds.height - 1);
-  await expect.poll(async () => {
-    const shown = (await card(page).boundingBox())!;
-    return shown.x >= bounds.x && shown.y >= bounds.y
-      && shown.x + shown.width <= bounds.x + bounds.width && shown.y + shown.height <= bounds.y + bounds.height;
-  }).toBe(true);
+  await expectCardInside(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
