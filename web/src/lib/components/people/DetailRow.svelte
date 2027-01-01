@@ -7,6 +7,8 @@
     label?: string;
     /** The row's actions, in a ⋯ menu named for the row. */
     menu?: { label: string; onselect: () => void; danger?: boolean; disabled?: boolean }[];
+    /** What the menu is named for, when that isn't what the row does. */
+    menuLabel?: string;
     exception?: string;
     meta?: Snippet;
     details?: Snippet;
@@ -20,7 +22,7 @@
     actionLabel?: string;
   }
 
-  let { label = undefined, description = undefined, children, actions = undefined, onclick = undefined, actionLabel = 'Open', menu = [], exception = undefined, meta, details }: Props = $props();
+  let { label = undefined, description = undefined, children, actions = undefined, onclick = undefined, actionLabel = 'Open', menu = [], menuLabel = actionLabel, exception = undefined, meta, details }: Props = $props();
   let detailsOpen = $state(false);
   const line = $derived(typeof description === 'string' ? { text: description, title: undefined } : description);
 </script>
@@ -33,7 +35,7 @@
   {#if meta}<div class="meta">{@render meta()}</div>{/if}
   {#if actions || menu.length || details}<div class="actions">{@render actions?.()}
     {#if details}<Button label={detailsOpen ? 'Hide details' : 'Details'} class="text-action" size="sm" ariaExpanded={detailsOpen} onclick={() => detailsOpen = !detailsOpen} />{/if}
-    {#if menu.length}<Menu align="end"><MenuTrigger ariaLabel={`Actions for ${actionLabel}`}>⋯</MenuTrigger><MenuContent ariaLabel={`Actions for ${actionLabel}`}>
+    {#if menu.length}<Menu align="end"><MenuTrigger ariaLabel={`Actions for ${menuLabel}`}>⋯</MenuTrigger><MenuContent ariaLabel={`Actions for ${menuLabel}`}>
       {#each menu as item}<MenuItem onselect={item.onselect} disabled={item.disabled} tone={item.danger ? 'danger' : 'neutral'}>{item.label}</MenuItem>{/each}
     </MenuContent></Menu>{/if}
   </div>{/if}

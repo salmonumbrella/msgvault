@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, CopyValue, IconButton, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@kenn-io/kit-ui';
+  import { Button, Chip, CopyValue, IconButton, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, copyToClipboard } from '@kenn-io/kit-ui';
   import Eye from '@lucide/svelte/icons/eye';
   import EyeOff from '@lucide/svelte/icons/eye-off';
   import Plus from '@lucide/svelte/icons/plus';
@@ -8,13 +8,16 @@
   import type {
     AttributeDefinition,
     PersonAttributeValue,
+    PersonContactPoint,
   } from '../../api/generated/models';
   import type { DirectoryProfileConflict, PersonProfilePatchRequest } from '../../directory/models';
   import type { DirectoryProfileController } from '../../directory/profile-controller.svelte';
   import { CONTACT_LABELS, DATE_LABELS } from '../../directory/contact-labels';
+  import { readablePartialDate } from '../../directory/dates';
+  import { daysUntilNext, labelPatch, primaryPatch, typeLabel } from '../../people/person-field-groups';
   import { postalAddressText } from '../../directory/postal-address';
   import AttributeEditor from '../directory/AttributeEditor.svelte';
-  import { displayAttributeValue, joinDefinitions, isAttributeRevealed, supportedAttribute, canAddAttribute, canEditAttribute, canCloseAttribute } from '../directory/attribute-value';
+  import { displayAttributeValue, joinDefinitions, isAttributeRevealed, supportedAttribute, canAddAttribute, canEditAttribute, canCloseAttribute, type JoinedAttribute } from '../directory/attribute-value';
   import DetailRow from './DetailRow.svelte';
   import InlineNotice from '../common/InlineNotice.svelte';
   import StructuredProfileEditor, { type StructuredProfileRecord as FieldRecord, type StructuredProfileSectionName as FieldSection } from '../directory/StructuredProfileEditor.svelte';
@@ -27,19 +30,21 @@
     summary?: import('svelte').Snippet;
     /** A conflict the person header already shows. */
     reported?: DirectoryProfileConflict;
+    onAnnounce?: (message: string) => void;
   }
 
-  let { controller, overdue = false, summary = undefined, reported = undefined }: Props = $props();
+  let { controller, overdue = false, summary = undefined, reported = undefined, onAnnounce }: Props = $props();
 
   type Editing =
     | { kind: 'profile'; section: FieldSection; current?: FieldRecord; contactKind?: string; nameKind?: string }
     | { kind: 'attribute'; universalID: string; current?: PersonAttributeValue };
 
-  type Row =
-    | { id: string; kind: 'profile'; section: FieldSection; label: string; value: string; record: FieldRecord }
-    | { id: string; kind: 'attribute'; label: string; value: string; definition: AttributeDefinition; current: PersonAttributeValue };
+  // `group` is the heading a row sits under; `label` names the row itself.
+  type Row = { id: string; group: string; label: string; value: string } & (
+    | { kind: 'profile'; section: FieldSection; record: FieldRecord; soon?: string }
+    | { kind: 'attribute'; definition: AttributeDefinition; current: PersonAttributeValue });
 
-  let confirming = $state<Row & { kind: 'profile' | 'attribute' }>();
+  let confirming = $state<Row>();
   let editing = $state<Editing>();
   let revealed = $state<Record<string, boolean>>({});
 
@@ -57,46 +62,32 @@
     return name.formatted ?? ([name.given_name, name.family_name].filter(Boolean).join(' ') || name.original_value);
   }
 
-  // Like a phone's contact card: one row per value. The common kinds with no value yet
-  // gather into one add line after the values, so values come first.
+  // Like a phone's contact card: each group's label once above its values. The common kinds with no value
+  // yet gather into one add line after the groups, so values come first.
   const rows = $derived.by((): Row[] => {
     const result: Row[] = [];
-    for (const name of profile?.names ?? []) {
-      result.push({ id: `names:${name.envelope.id}`, kind: 'profile', section: 'names', label: NAME_LABELS[name.name_kind] ?? 'Name', value: nameText(name), record: name });
-    }
-    const points = profile?.contact_points ?? [];
-    const pointRow = (point: (typeof points)[number]): Row => ({
-      id: `contact_points:${point.envelope.id}`,
-      kind: 'profile',
-      section: 'contact_points',
-      label: CONTACT_LABELS[point.address_kind] ?? 'Contact',
-      value: point.original_value,
-      record: point,
-    });
-    for (const kind of ['phone', 'email']) for (const point of points) if (point.address_kind === kind) result.push(pointRow(point));
-    for (const point of points) if (point.address_kind !== 'phone' && point.address_kind !== 'email') result.push(pointRow(point));
-    for (const address of profile?.addresses ?? []) {
-      result.push({ id: `addresses:${address.envelope.id}`, kind: 'profile', section: 'addresses', label: 'Address', value: postalAddressText(address), record: address });
-    }
+    const add = (section: FieldSection, record: FieldRecord, group: string, value: string, label = group, soon?: string) =>
+      result.push({ id: `${section}:${record.envelope.id}`, kind: 'profile', section, record, group, label, value, soon });
+    const kinds = Object.keys(CONTACT_LABELS);
+    const points = [...(profile?.contact_points ?? [])].sort((a, b) => kinds.indexOf(a.address_kind) - kinds.indexOf(b.address_kind));
+    const addPoint = (point: PersonContactPoint) => add('contact_points', point, CONTACT_LABELS[point.address_kind] ?? 'Contact', point.original_value);
+    for (const address of profile?.addresses ?? []) add('addresses', address, 'Location', postalAddressText(address), 'Address');
+    points.filter((point) => point.address_kind === 'email' || point.address_kind === 'phone').forEach(addPoint);
     for (const date of profile?.dates ?? []) {
-      result.push({
-        id: `dates:${date.envelope.id}`,
-        kind: 'profile',
-        section: 'dates',
-        label: date.label ?? DATE_LABELS[date.date_kind] ?? 'Date',
-        value: date.date_text ?? date.original_value,
-        record: date,
-      });
+      const days = date.date_kind === 'death' ? null : daysUntilNext(date.date, new Date());
+      add('dates', date, 'Dates', readablePartialDate(date.date) || (date.date_text ?? date.original_value),
+        date.label ?? DATE_LABELS[date.date_kind] ?? 'Date', days === null || days > 30 ? undefined : days ? `in ${days}d` : 'Today');
     }
-    for (const category of profile?.categories ?? []) {
-      result.push({ id: `categories:${category.envelope.id}`, kind: 'profile', section: 'categories', label: 'Category', value: category.original_value, record: category });
-    }
-    for (const media of profile?.media ?? []) result.push({ id: `media:${media.envelope.id}`, kind: 'profile', section: 'media', label: media.media_kind.charAt(0).toUpperCase() + media.media_kind.slice(1), value: media.original_value || media.uri || 'Inline media', record: media });
+    points.filter((point) => point.address_kind !== 'email' && point.address_kind !== 'phone').forEach(addPoint);
+    for (const name of profile?.names ?? []) add('names', name, NAME_LABELS[name.name_kind] ?? 'Name', nameText(name));
+    for (const category of profile?.categories ?? []) add('categories', category, 'Category', category.original_value);
+    for (const media of profile?.media ?? []) add('media', media, media.media_kind.charAt(0).toUpperCase() + media.media_kind.slice(1), media.original_value || media.uri || 'Inline media');
     for (const group of groups) {
       for (const value of group.current ?? []) {
         result.push({
           id: `attribute:${group.definition.universal_id}:${value.id}`,
           kind: 'attribute',
+          group: group.definition.label,
           label: group.definition.label,
           value: displayAttributeValue(group.definition, value.value),
           definition: group.definition,
@@ -105,6 +96,15 @@
       }
     }
     return result;
+  });
+
+  const grouped = $derived.by(() => {
+    const result = new Map<string, Row[]>();
+    for (const row of rows) {
+      const key = row.kind === 'profile' ? `${row.section}:${row.group}` : row.definition.universal_id;
+      result.set(key, [...(result.get(key) ?? []), row]);
+    }
+    return [...result];
   });
 
   // A common kind with a value moves to More fields, where another one can still be added.
@@ -146,13 +146,82 @@
     editing = target;
   }
 
+  // Choosing a hidden field reveals it, then opens its form.
+  function addAttribute(field: JoinedAttribute): void {
+    const definition = field.definition;
+    if (!isAttributeRevealed(definition, revealed)) toggleReveal(definition);
+    if (canAddAttribute(field, controller, revealed)) startAdd({ kind: 'attribute', universalID: definition.universal_id });
+  }
+
+  function addBlocked(field: JoinedAttribute): boolean {
+    return !controller.attributes || !!controller.attributesError || (isAttributeRevealed(field.definition, revealed) && !canAddAttribute(field, controller, revealed));
+  }
+
+  /** The one add control under a group, where the group takes another value. */
+  function groupAdd(row: Row): { name: string; disabled: boolean; run: () => void } | undefined {
+    if (row.kind === 'attribute') {
+      const field = addableAttributes.find((field) => field.definition.universal_id === row.definition.universal_id);
+      return field && { name: row.group, disabled: addBlocked(field), run: () => addAttribute(field) };
+    }
+    const name = row.section === 'names' ? (row.record as { name_kind: string }).name_kind : undefined;
+    if (name === 'phonetic') return;
+    const contactKind = row.section === 'contact_points' ? (row.record as PersonContactPoint).address_kind : undefined;
+    const target: Editing = { kind: 'profile', section: row.section, contactKind, nameKind: name && NAME_LABELS[name] ? name : undefined };
+    const noun = row.section === 'addresses' ? 'address' : row.section === 'dates' ? 'date' : row.group.toLowerCase();
+    return { name: noun, disabled: !controller.canWriteProfile, run: () => startAdd(target) };
+  }
+
+  // A label or primary change is one write, made like a removal: any open form closes first.
+  function write(patch: PersonProfilePatchRequest): void {
+    confirming = undefined;
+    close();
+    void controller.patchProfile(patch);
+  }
+
+  async function copy(text: string): Promise<void> {
+    // Copy first: an optional call would skip its argument when nothing listens.
+    const copied = await copyToClipboard(text);
+    onAnnounce?.(copied ? 'Copied' : "Couldn't copy.");
+  }
+
+  function startRemove(row: Row): void {
+    close();
+    confirming = row;
+  }
+
+  function rowMenu(row: Row) {
+    const items: Array<{ label: string; onselect: () => void; danger?: boolean; disabled?: boolean }> = [];
+    if (!sensitive(row)) items.push({ label: 'Copy', onselect: () => void copy(row.value) });
+    if (row.kind === 'profile' && (row.section === 'contact_points' || row.section === 'addresses')) {
+      const section = row.section;
+      const record = row.record as PersonContactPoint;
+      const sameKind = ((profile?.[section] ?? []) as PersonContactPoint[]).filter((other) => other.address_kind === record.address_kind);
+      if (sameKind[0]?.envelope.id !== record.envelope.id) {
+        items.push({ label: 'Make primary', disabled: !controller.canWriteProfile, onselect: () => write(primaryPatch(section, record, sameKind)) });
+      }
+    }
+    items.push({ label: 'Remove', danger: true, disabled: !canRemove(row) || sensitive(row), onselect: () => startRemove(row) });
+    return items;
+  }
+
+  function valueLabelOf(row: Row): string {
+    const scope = scopeOf(row);
+    return `${row.label}: ${sensitive(row) && row.kind === 'attribute' ? `value ${row.current.ordinal + 1}` : row.value}${scope ? ` · ${scope}` : ''}`;
+  }
+
+  function scopeOf(row: Row): string {
+    if (row.kind !== 'profile' || row.section !== 'contact_points') return '';
+    const point = row.record as PersonContactPoint;
+    return [point.service_slug, point.scope_kind, point.scope_value].filter(Boolean).join(' · ');
+  }
+
   function editorKey(target: Editing | undefined): string {
     if (!target) return '';
     if (target.kind === 'profile') return `${target.section}:${target.current?.envelope.id ?? 'new'}:${target.contactKind ?? ''}:${target.nameKind ?? ''}`;
     return `${target.universalID}:${target.current?.id ?? 'new'}`;
   }
 
-  function startEdit(row: Row & { kind: 'profile' | 'attribute' }): void {
+  function startEdit(row: Row): void {
     confirming = undefined;
     editing =
       row.kind === 'profile'
@@ -193,12 +262,12 @@
     if (result.ok && controller.draft === null) confirming = undefined;
   }
 
-  function canEdit(row: Row & { kind: 'profile' | 'attribute' }): boolean {
+  function canEdit(row: Row): boolean {
     if (row.kind === 'profile') return controller.canWriteProfile && !(row.section === 'media' && 'has_data' in row.record && row.record.has_data);
     return canEditAttribute(row.definition, controller);
   }
 
-  function canRemove(row: Row & { kind: 'profile' | 'attribute' }): boolean {
+  function canRemove(row: Row): boolean {
     return row.kind === 'profile' ? controller.canWriteProfile : canCloseAttribute(row.definition, controller);
   }
 
@@ -227,40 +296,92 @@
       {/if}
     {/key}
   {/snippet}
-  {#each rows as row, index (row.id)}
-      {@const point = row.kind === 'profile' && row.section === 'contact_points' ? row.record as import('../../api/generated/models').PersonContactPoint : undefined}
-      {@const scope = point ? [point.service_slug, point.scope_kind, point.scope_value].filter(Boolean).join(' · ') : ''}
-      {@const valueLabel = `${row.label}: ${sensitive(row) && row.kind === 'attribute' ? `value ${row.current.ordinal + 1}` : row.value}${scope ? ` · ${scope}` : ''}`}
-      <!-- Like a contact card, a run of the same kind shows its label once. -->
-      <!-- The row is the edit control; a separate pencil would be a second path to the same editor. -->
-      <!-- Clicking a copyable value copies it, so its row says Edit; that cue sits in the value, which passes clicks to the row. -->
-      <DetailRow label={rows[index - 1]?.label === row.label ? '' : row.label}
-        actionLabel={`Edit ${valueLabel}`} onclick={canEdit(row) && !sensitive(row) ? () => startEdit(row) : undefined}>
-        {#if sensitive(row)}<span class="hidden-value">Hidden</span>{:else if point && (point.address_kind === 'email' || point.address_kind === 'phone')}<span class="contact-value"><CopyValue value={point.original_value} label={row.label} ariaLabel={`Copy ${point.original_value}`} wrap /></span>{#if canEdit(row)}<span class="edit-hint" aria-hidden="true">Edit</span>{/if}{:else}{row.value}{/if}
-        {#if scope}<small>{scope}</small>{/if}
-        {#if overdue && row.kind === 'attribute' && row.definition.slug === 'contact_frequency'}<span class="overdue">Overdue</span>{/if}
-        {#snippet actions()}
-          {#if row.kind === 'attribute' && row.definition.is_sensitive}
-            <IconButton
-              size="sm"
-              ariaLabel={isAttributeRevealed(row.definition, revealed) ? `Hide ${valueLabel}` : `Show ${valueLabel}`}
-              onclick={() => toggleReveal(row.definition)}
-            >
-              {#if isAttributeRevealed(row.definition, revealed)}<EyeOff size={14} aria-hidden="true" />{:else}<Eye size={14} aria-hidden="true" />{/if}
-            </IconButton>
-          {/if}
-          <IconButton size="sm" ariaLabel={`Remove ${valueLabel}`} disabled={!canRemove(row) || sensitive(row)} onclick={() => { close(); confirming = row; }}>
-            <X size={14} aria-hidden="true" />
-          </IconButton>
-        {/snippet}
-      </DetailRow>
-      {#if confirming?.id === row.id}
-        <div class="notice" role="group" aria-label={`Confirm removing ${valueLabel}`}>
-          <span>Remove {valueLabel} and keep it in History?</span>
-          <Button label="Cancel" disabled={controller.mutationPending} onclick={() => confirming = undefined} />
-          <Button label="Remove" tone="danger" disabled={!canRemove(row) || sensitive(row)} onclick={() => void closeCurrent()} />
+  {#snippet confirmation(row: Row)}
+    {@const valueLabel = valueLabelOf(row)}
+    <div class="notice" role="group" aria-label={`Confirm removing ${valueLabel}`}>
+      <span>Remove {valueLabel} and keep it in History?</span>
+      <Button label="Cancel" disabled={controller.mutationPending} onclick={() => confirming = undefined} />
+      <Button label="Remove" tone="danger" disabled={!canRemove(row) || sensitive(row)} onclick={() => void closeCurrent()} />
+    </div>
+  {/snippet}
+  {#each grouped as [key, members] (key)}
+    {@const first = members[0]!}
+    {@const adding = groupAdd(first)}
+    <div class="group">
+      <h3>{first.group}</h3>
+      {#if first.kind === 'attribute' && first.definition.value_type === 'text' && first.definition.cardinality === 'multi' && !first.definition.is_sensitive}
+        <div class="chips">
+          {#each members as row (row.id)}
+            {@const valueLabel = valueLabelOf(row)}
+            <Chip tone="neutral" uppercase={false} class="value-chip">
+              {#if canEdit(row)}
+                <!-- kit-ui-check-ignore: the chip's own text opens its editor; a Button would draw a second box inside the chip. -->
+                <button type="button" class="chip-edit kit-control-states" aria-label={`Edit ${valueLabel}`} onclick={() => startEdit(row)}>{row.value}</button>
+              {:else}{row.value}{/if}
+              {#snippet trailing()}
+                <IconButton size="sm" ariaLabel={`Remove ${valueLabel}`} disabled={!canRemove(row)} onclick={() => startRemove(row)}><X size={12} aria-hidden="true" /></IconButton>
+              {/snippet}
+            </Chip>
+          {/each}
         </div>
+        {#each members as row (row.id)}{#if confirming?.id === row.id}{@render confirmation(row)}{/if}{/each}
+      {:else}
+        {#each members as row (row.id)}
+          {@const point = row.kind === 'profile' && row.section === 'contact_points' ? row.record as PersonContactPoint : undefined}
+          {@const copyable = point?.address_kind === 'email' || point?.address_kind === 'phone'}
+          {@const labelled = row.kind === 'profile' && (copyable || (row.section === 'addresses' && (row.record as PersonContactPoint).address_kind === 'postal'))}
+          {@const scope = scopeOf(row)}
+          {@const valueLabel = valueLabelOf(row)}
+          <!-- The row is the edit control; a separate pencil would be a second path to the same editor. -->
+          <!-- Clicking a copyable value copies it, so its row says Edit; that cue sits in the value, which passes clicks to the row. -->
+          <DetailRow actionLabel={`Edit ${valueLabel}`} menuLabel={valueLabel} menu={rowMenu(row)} description={row.kind === 'profile' && row.section === 'dates' ? row.label : undefined}
+            onclick={canEdit(row) && !sensitive(row) ? () => startEdit(row) : undefined}>
+            <span class="line">
+              {#if sensitive(row)}<span class="hidden-value">Hidden</span>{:else if copyable}<span class="contact-value"><CopyValue value={row.value} label={row.label} ariaLabel={`Copy ${row.value}`} wrap /></span>{:else}<span class="text-value">{row.value}</span>{/if}
+              {#if row.kind === 'profile' && row.soon}<Chip size="xs" tone="info" uppercase={false}>{row.soon}</Chip>{/if}
+              {#if labelled && row.kind === 'profile'}
+                {@const section = row.section as 'contact_points' | 'addresses'}
+                {@const record = row.record as PersonContactPoint}
+                {@const current = typeLabel(record.envelope)}
+                <span class="extras">
+                  <Menu>
+                    <MenuTrigger class="label-trigger" ariaLabel={`Label for ${valueLabel}${current ? `: ${current}` : ''}`} disabled={!controller.canWriteProfile}>
+                      <Chip size="xs" tone={current ? 'neutral' : 'muted'} uppercase={false}>{current ?? '+ label'}</Chip>
+                    </MenuTrigger>
+                    <MenuContent ariaLabel={`Label for ${valueLabel}`}>
+                      {#each ['Work', 'Home', 'Other', ...(point?.address_kind === 'phone' ? ['Mobile'] : [])] as label (label)}
+                        <MenuItem onselect={() => write(labelPatch(section, record, label.toLowerCase()))}>{label}</MenuItem>
+                      {/each}
+                    </MenuContent>
+                  </Menu>
+                  {#if copyable && canEdit(row)}<span class="edit-hint" aria-hidden="true">Edit</span>{/if}
+                </span>
+              {/if}
+              {#if scope}<small>{scope}</small>{/if}
+              {#if overdue && row.kind === 'attribute' && row.definition.slug === 'contact_frequency'}<span class="overdue">Overdue</span>{/if}
+            </span>
+            {#snippet actions()}
+              {#if row.kind === 'attribute' && row.definition.is_sensitive}
+                <IconButton
+                  size="sm"
+                  ariaLabel={isAttributeRevealed(row.definition, revealed) ? `Hide ${valueLabel}` : `Show ${valueLabel}`}
+                  onclick={() => toggleReveal(row.definition)}
+                >
+                  {#if isAttributeRevealed(row.definition, revealed)}<EyeOff size={14} aria-hidden="true" />{:else}<Eye size={14} aria-hidden="true" />{/if}
+                </IconButton>
+              {/if}
+            {/snippet}
+          </DetailRow>
+          {#if confirming?.id === row.id}{@render confirmation(row)}{/if}
+        {/each}
       {/if}
+      {#if adding}
+        <!-- kit-ui-check-ignore: add links in the field list, styled like a contact card's add rows. -->
+        <button type="button" class="add-link group-add" aria-label={`Add ${adding.name}`} disabled={adding.disabled} onclick={adding.run}>
+          <Plus size={14} aria-hidden="true" />Add
+        </button>
+      {/if}
+    </div>
   {/each}
 
   {#if editing}{@render editor()}{/if}
@@ -281,9 +402,7 @@
         {#if addableAttributes.length > 0}
           {#each addableAttributes as field (field.definition.universal_id)}
             {@const definition = field.definition}
-            <!-- Choosing a hidden field reveals it, then opens its form. -->
-            <MenuItem textValue={definition.label} disabled={!controller.attributes || !!controller.attributesError || (isAttributeRevealed(definition, revealed) && !canAddAttribute(field, controller, revealed))}
-              onselect={() => { if (!isAttributeRevealed(definition, revealed)) toggleReveal(definition); if (canAddAttribute(field, controller, revealed)) startAdd({ kind: 'attribute', universalID: definition.universal_id }); }}>{definition.label}</MenuItem>
+            <MenuItem textValue={definition.label} disabled={addBlocked(field)} onselect={() => addAttribute(field)}>{definition.label}</MenuItem>
           {/each}
           <MenuSeparator />
         {/if}
@@ -308,10 +427,79 @@
 </div>
 
 <style>
-  /* L3 label | value rows, 36 for one line, with 28 icon buttons for × and the eye. */
+  /* Groups of values, each under its label, with a rule between groups. Rows take their inset from the box
+   * around the list, and the headings and add links follow it. */
   .fields {
     display: flex;
+    min-width: 0;
     flex-direction: column;
+  }
+
+  .group {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    padding-block: var(--space-box);
+  }
+
+  .group:first-child {
+    padding-top: 0;
+  }
+
+  .group + .group,
+  .fields > :global(.detail-row),
+  .group ~ .add {
+    border-top: 1px solid var(--border-muted);
+  }
+
+  h3 {
+    margin: 0;
+    padding-inline: var(--row-pad-x);
+    color: var(--text-muted);
+    font-size: var(--type-meta-size);
+    font-weight: 600;
+    line-height: var(--type-meta-line);
+  }
+
+  /* The group's rule divides it from the next, so its rows draw none and sit closer together. */
+  .fields :global(.detail-row) {
+    box-shadow: none;
+    padding-block: var(--space-tight);
+  }
+
+  .group > :global(.detail-row) {
+    margin-top: var(--space-tight);
+  }
+
+  /* A labelled row after the groups reads like one more of them: its label above. */
+  .fields > :global(.detail-row) {
+    flex-wrap: wrap;
+    row-gap: var(--space-tight);
+    padding-block: var(--space-box);
+  }
+
+  .fields > :global(.detail-row > .label) {
+    width: 100%;
+    font-weight: 600;
+  }
+
+  /* The value, its label chip and its notes share a line and wrap together. */
+  .line {
+    display: flex;
+    min-height: var(--type-body-line);
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-tight) var(--space-group);
+  }
+
+  .extras {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-group);
+  }
+
+  .text-value {
+    min-width: 0;
   }
 
   /* An inline editor sits 8 below the row it opens from, and 8 above what follows. */
@@ -326,8 +514,25 @@
     max-width: 100%;
     min-width: 0;
     margin-left: calc(-1 * (var(--space-2) + 1px));
-    margin-right: var(--space-group);
     pointer-events: auto;
+  }
+
+  /* The chip is its own menu button, on a 24 target that leaves the line 20 high. */
+  .fields :global(.kit-menu__trigger.label-trigger) {
+    min-height: 24px;
+    margin-block: calc(-1 * var(--space-1));
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: none;
+    box-shadow: none;
+  }
+
+  /* A row's menu stays quiet until it is pointed at, focused or open. */
+  .fields :global(.detail-row > .actions .kit-menu__trigger:not(:hover, :focus-visible, [aria-expanded="true"])) {
+    border-color: transparent;
+    background: none;
+    box-shadow: none;
   }
 
   .edit-hint {
@@ -341,7 +546,6 @@
   }
 
   small {
-    margin-left: var(--space-group);
     color: var(--text-muted);
     font-size: var(--type-meta-size);
     line-height: var(--type-meta-line);
@@ -357,15 +561,54 @@
     line-height: var(--type-small-line);
   }
 
-  /* One add line after the values, starting at the value column: the empty common kinds, then More fields,
-   * 12 apart on a 28 line. */
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-group);
+    margin-top: var(--space-group);
+    padding-inline: var(--row-pad-x);
+  }
+
+  /* A long value wraps inside its chip (tokens.css), so all of it stays readable. */
+  .chips :global(.value-chip) {
+    max-width: 100%;
+    min-height: var(--control-h);
+    border-radius: var(--radius-md);
+    font-size: var(--type-meta-size);
+    font-weight: 400;
+  }
+
+  /* kit-ui-check-ignore: the label holds the edit button, which the cap-height trim on chip text would collapse. */
+  .fields .chips :global(.value-chip > .kit-chip__label) {
+    margin: 0;
+    padding-block: var(--space-tight);
+    line-height: var(--type-meta-line);
+    text-box: normal;
+  }
+
+  /* kit-ui-check-ignore: the chip's text, which opens its editor. */
+  .chip-edit {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+
+  .chip-edit:hover {
+    text-decoration: underline;
+  }
+
+  /* One add line after the groups: the empty common kinds, then More fields, 12 apart on a 28 line. */
   .add {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     column-gap: var(--space-box);
-    padding-top: var(--space-tight);
-    padding-left: calc(var(--detail-label-width) + var(--space-group));
+    padding: var(--space-group) var(--row-pad-x) 0;
   }
 
   /* kit-ui-check-ignore: add links read as links in the field list, not buttons. */
@@ -394,6 +637,12 @@
   .add-link:disabled {
     color: var(--text-muted);
     cursor: default;
+  }
+
+  .group-add {
+    align-self: flex-start;
+    margin-top: var(--space-tight);
+    padding-inline: var(--row-pad-x);
   }
 
   /* The remove confirmation: a box padded 12 under its row, its sentence (Meta) then the two buttons 8 apart. */

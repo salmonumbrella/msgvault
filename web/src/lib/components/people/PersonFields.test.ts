@@ -6,12 +6,17 @@ import { DirectoryProfileController } from '../../directory/profile-controller.s
 import type { AttributeDefinition } from '../../api/generated/models';
 import type { DirectoryReadBundle } from '../../directory/models';
 import PersonFields from './PersonFields.svelte';
+import { labelPatch, primaryPatch } from '../../people/person-field-groups';
 import { emptyProfile } from '../../directory/profile-fixtures.test-support';
 
 const when = '2026-08-01T00:00:00Z';
 const person = { id: 7, revision: 1, display_name: 'Example Person', participant_ids: [], vcard_uid: 'example-7', created_at: when, updated_at: when };
 const envelope = { id: 11, ordinal: 2, source: 'user', created_at: when, updated_at: when, vcard: {} };
 function profile() { return emptyProfile(person); }
+async function choose(value: string, action: string) {
+  await fireEvent.click(screen.getByRole('button', { name: `Actions for ${value}` }));
+  await fireEvent.click(screen.getByRole('menuitem', { name: action }));
+}
 function harness(initial = profile(), options: { fail?: boolean; wait?: Promise<void>; bundle?: Partial<DirectoryReadBundle> } = {}) {
   let stored = initial;
   const writes: Request[] = [];
@@ -75,10 +80,11 @@ it('identifies row actions and confirmations by value and service scope', async 
   const values = (definition: AttributeDefinition, texts: string[]) => texts.map((text, ordinal) => ({ id: definition.id * 10 + ordinal, person_id: 7, definition_id: definition.id, definition_slug: definition.slug, ordinal, value: { type: 'text' as const, text }, active_from: when, created_at: when, source: 'user' }));
   const { controller, view } = harness(initial, { bundle: { definitions: { definitions: [note] }, attributes: { person_id: 7, attributes: [{ definition: note, current: values(note, ['First note', 'Second note']), history: [] }] } } });
   try {
-    expect(screen.getAllByText('Email', { selector: '.label' })).toHaveLength(1);
     for (const label of ['Email: first@example.com', 'Email: second@example.com', 'Username: example · slack · workspace · T-WORK', 'Username: example · slack · workspace · T-PERSONAL', 'Phone: +12025550123', 'Phone: +12025550124', 'Note: First note', 'Note: Second note']) {
       expect(screen.getByRole('button', { name: `Edit ${label}` })).toBeDefined();
-      await fireEvent.click(screen.getByRole('button', { name: `Remove ${label}` }));
+      // A text field's several values are chips with their own remove button.
+      if (label.startsWith('Note:')) await fireEvent.click(screen.getByRole('button', { name: `Remove ${label}` }));
+      else await choose(label, 'Remove');
       const confirmation = screen.getByRole('group', { name: `Confirm removing ${label}` });
       expect(confirmation.textContent).toContain(label);
       await fireEvent.click(within(confirmation).getByRole('button', { name: 'Cancel' }));
@@ -139,7 +145,7 @@ it.each([false, true])('keeps removal state until its outcome settles (failure=%
   let finish!: () => void;
   const { controller, view, writes } = harness(initial, { fail, wait: new Promise<void>(resolve => { finish = resolve; }) });
   try {
-    await fireEvent.click(screen.getByRole('button', { name: 'Remove Email: old@example.com' }));
+    await choose('Email: old@example.com', 'Remove');
     expect(writes).toHaveLength(0);
     await fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     if (!fail) {
@@ -158,7 +164,7 @@ it.each([false, true])('keeps removal state until its outcome settles (failure=%
   } finally { view.unmount(); controller.destroy(); }
 });
 
-it('gates media actions on available data', () => {
+it('gates media actions on available data', async () => {
   const initial = profile();
   initial.media = [{ person_id: 7, media_kind: 'photo', original_value: 'Portrait', uri: 'https://example.com/photo.png', has_data: false, envelope }, { person_id: 7, media_kind: 'logo', original_value: 'Stored logo', has_data: true, content_hash: 'a'.repeat(64), envelope: { ...envelope, id: 12 } }];
   const { view, controller } = harness(initial);
@@ -167,7 +173,8 @@ it('gates media actions on available data', () => {
     expect(screen.getByText('Stored logo')).toBeDefined();
     expect(screen.getByRole('button', { name: 'Edit Photo: Portrait' })).toBeDefined();
     expect(screen.queryByRole('button', { name: 'Edit Logo: Stored logo' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Remove Logo: Stored logo' })).toHaveProperty('disabled', false);
+    await fireEvent.click(screen.getByRole('button', { name: 'Actions for Logo: Stored logo' }));
+    expect(screen.getByRole('menuitem', { name: 'Remove' }).getAttribute('aria-disabled')).toBeNull();
   } finally { view.unmount(); controller.destroy(); }
 });
 
@@ -221,8 +228,8 @@ async function refreshOpenField(refreshed: Partial<AttributeDefinition>, cardina
 
 it.each([
   { name: 'rename keeps the draft', refreshed: { label: 'Renamed note' }, cardinality: 'single' as const, extraValues: [], drafts: 1, draftKind: 'setAttribute', editable: ['Edit Renamed note: Private example'], uneditable: [], removals: [], hidden: [], showButtons: [], reveals: [] },
-  { name: 'inactive field closes the draft', refreshed: { label: 'Private note', is_active: false }, cardinality: 'single' as const, extraValues: [], drafts: 0, draftKind: undefined, editable: [], uneditable: ['Edit Private note: Private example'], removals: [{ name: 'Remove Private note: Private example', disabled: false }], hidden: [], showButtons: [], reveals: [] },
-  { name: 'sensitive field closes the draft and conceals values until revealed', refreshed: { label: 'Private note', is_sensitive: true }, cardinality: 'multi' as const, extraValues: ['Second private example'], drafts: 0, draftKind: undefined, editable: [], uneditable: ['Edit Private note: value 1'], removals: [{ name: 'Remove Private note: value 1', disabled: true }, { name: 'Remove Private note: value 2', disabled: true }], hidden: ['Private example', 'Second private example'], showButtons: ['Show Private note: value 1', 'Show Private note: value 2'], reveals: [{ name: 'Show Private note: value 1', value: 'Private example' }] },
+  { name: 'inactive field closes the draft', refreshed: { label: 'Private note', is_active: false }, cardinality: 'single' as const, extraValues: [], drafts: 0, draftKind: undefined, editable: [], uneditable: ['Edit Private note: Private example'], removals: [{ name: 'Private note: Private example', disabled: false }], hidden: [], showButtons: [], reveals: [] },
+  { name: 'sensitive field closes the draft and conceals values until revealed', refreshed: { label: 'Private note', is_sensitive: true }, cardinality: 'multi' as const, extraValues: ['Second private example'], drafts: 0, draftKind: undefined, editable: [], uneditable: ['Edit Private note: value 1'], removals: [{ name: 'Private note: value 1', disabled: true }, { name: 'Private note: value 2', disabled: true }], hidden: ['Private example', 'Second private example'], showButtons: ['Show Private note: value 1', 'Show Private note: value 2'], reveals: [{ name: 'Show Private note: value 1', value: 'Private example' }] },
 ])('joins refreshed field settings into an open draft: $name', async ({ refreshed, cardinality, extraValues, drafts, draftKind, editable, uneditable, removals, hidden, showButtons, reveals }) => {
   const { controller, view } = await refreshOpenField(refreshed, cardinality, extraValues);
   try {
@@ -230,7 +237,13 @@ it.each([
     expect(controller.draft?.kind).toBe(draftKind);
     for (const name of editable) expect(screen.getByRole('button', { name })).toHaveProperty('disabled', false);
     for (const name of uneditable) expect(screen.queryByRole('button', { name })).toBeNull();
-    for (const { name, disabled } of removals) expect(screen.getByRole('button', { name })).toHaveProperty('disabled', disabled);
+    for (const { name, disabled } of removals) {
+      await fireEvent.click(screen.getByRole('button', { name: `Actions for ${name}` }));
+      expect(screen.getByRole('menuitem', { name: 'Remove' }).getAttribute('aria-disabled')).toBe(disabled ? 'true' : null);
+      // A hidden value offers no Copy.
+      expect(screen.queryByRole('menuitem', { name: 'Copy' }) === null).toBe(disabled);
+      await fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    }
     for (const text of hidden) expect(screen.queryByText(text)).toBeNull();
     for (const name of showButtons) expect(screen.getByRole('button', { name })).toBeDefined();
     for (const { name, value } of reveals) {
@@ -278,12 +291,13 @@ it('orders available additions after values, moves populated kinds to More field
     const add = fields.querySelector('.add')!;
     expect([...add.querySelectorAll('button')].map(button => button.textContent?.trim())).toEqual(['Add phone', 'Add address', 'Add birthday', 'More fields']);
     expect(fields.lastElementChild).toBe(add);
-    expect(screen.queryByRole('button', { name: 'Add email' })).toBeNull();
+    // A filled group takes another value from its own add control.
+    expect(screen.getByRole('button', { name: 'Add email' }).closest('.group')).not.toBeNull();
     await fireEvent.click(screen.getByRole('button', { name: 'More fields' }));
     expect(await screen.findByRole('menuitem', { name: 'Email' })).toBeDefined();
     await fireEvent.keyDown(screen.getByRole('menu', { name: 'More fields' }), { key: 'Escape' });
     await act(async () => { await controller.reload(); });
-    expect(screen.getByText('1990-05-06')).toBeDefined();
+    expect(screen.getByText('May 6, 1990')).toBeDefined();
     expect(screen.queryByRole('button', { name: 'Add birthday' })).toBeNull();
   } finally { view.unmount(); controller.destroy(); }
 });
@@ -318,4 +332,87 @@ it('conceals and discards a sensitive new-value draft when Hide is clicked durin
     await waitFor(() => expect(controller.mutationPending).toBe(false));
     view.unmount(); controller.destroy();
   }
+});
+
+function point(id: number, address_kind: string, original_value: string, overrides: object = {}) {
+  return { person_id: 7, identity_key: original_value, address_kind, original_value, normalized_value: original_value, normalization: 'exact', normalization_version: 1, envelope: { ...envelope, id, ...overrides } };
+}
+
+it('heads each group once, in the card order', () => {
+  const initial = profile();
+  initial.contact_points = [point(1, 'url', 'https://example.com'), point(2, 'phone', '+15550100'), point(3, 'email', 'a@example.com'), point(4, 'email', 'b@example.com')];
+  initial.addresses = [postalAddress()];
+  initial.dates = [{ person_id: 7, date_kind: 'birthday', date: { month: 5, day: 14 }, original_value: '--05-14', envelope: { ...envelope, id: 5 } }];
+  const { view, controller } = harness(initial);
+  try {
+    expect(screen.getAllByRole('heading').map(heading => heading.textContent)).toEqual(['Location', 'Email', 'Phone', 'Dates', 'Website']);
+  } finally { view.unmount(); controller.destroy(); }
+});
+
+it('sets a label from the chip', async () => {
+  const initial = profile();
+  initial.contact_points = [point(1, 'phone', '+15550100', { type_tokens: ['CELL'] })];
+  const { view, controller, writes } = harness(initial);
+  try {
+    const chip = screen.getByRole('button', { name: 'Label for Phone: +15550100: mobile' });
+    await fireEvent.click(chip);
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Work' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await expect(writes[0]!.json()).resolves.toEqual(labelPatch('contact_points', initial.contact_points[0]!, 'work'));
+  } finally { view.unmount(); controller.destroy(); }
+});
+
+it('makes a later value primary, and offers that on no first value', async () => {
+  const initial = profile();
+  initial.contact_points = [point(1, 'email', 'first@example.com', { pref: 1 }), point(2, 'email', 'second@example.com')];
+  const { view, controller, writes } = harness(initial);
+  try {
+    await fireEvent.click(screen.getByRole('button', { name: 'Actions for Email: first@example.com' }));
+    expect(screen.queryByRole('menuitem', { name: 'Make primary' })).toBeNull();
+    await fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    await choose('Email: second@example.com', 'Make primary');
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await expect(writes[0]!.json()).resolves.toEqual(primaryPatch('contact_points', initial.contact_points[1]!, initial.contact_points));
+  } finally { view.unmount(); controller.destroy(); }
+});
+
+it('copies a value without its label', async () => {
+  const initial = profile();
+  initial.dates = [{ person_id: 7, date_kind: 'birthday', date: { year: 1990, month: 5, day: 14 }, original_value: '1990-05-14', envelope }];
+  const writeText = vi.fn(async () => undefined);
+  const originalClipboard = navigator.clipboard;
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  const { controller, view } = harness(initial);
+  try {
+    await choose('Birthday: May 14, 1990', 'Copy');
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('May 14, 1990'));
+  } finally { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: originalClipboard }); view.unmount(); controller.destroy(); }
+});
+
+it('counts down to a date within 30 days, except a date of death', () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 9, 13, 12) });
+  const initial = profile();
+  initial.dates = [
+    { person_id: 7, date_kind: 'birthday', date: { month: 10, day: 28 }, original_value: '--10-28', envelope },
+    { person_id: 7, date_kind: 'death', date: { year: 2020, month: 10, day: 14 }, original_value: '2020-10-14', envelope: { ...envelope, id: 12 } },
+    { person_id: 7, date_kind: 'anniversary', date: {}, date_text: 'early spring', original_value: 'early spring', envelope: { ...envelope, id: 13 } },
+  ];
+  const { view, controller } = harness(initial);
+  try {
+    expect(screen.getByText('in 15d')).toBeDefined();
+    expect(screen.queryByText('in 1d')).toBeNull();
+    expect(screen.getByText('early spring')).toBeDefined();
+  } finally { view.unmount(); controller.destroy(); vi.useRealTimers(); }
+});
+
+it('shows the notice when a chip write meets a newer profile', async () => {
+  const initial = profile();
+  initial.contact_points = [point(1, 'email', 'first@example.com')];
+  const { view, controller } = harness(initial, { fail: true });
+  try {
+    await fireEvent.click(screen.getByRole('button', { name: 'Label for Email: first@example.com' }));
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Home' }));
+    expect(await screen.findByText('This person changed since you opened it.')).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeDefined();
+  } finally { view.unmount(); controller.destroy(); }
 });
