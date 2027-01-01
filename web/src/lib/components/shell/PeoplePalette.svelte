@@ -73,7 +73,7 @@
   const results = $derived.by((): PaletteCommand[] => {
     if (question !== undefined) {
       if (canAsk(question)) return [askRow(question)];
-      return [{ id: ASK_ID, label: `Type ${ASK_MIN_LENGTH} or more letters to ask`, section: 'Ask', disabled: true }];
+      return [{ id: ASK_ID, label: `Type ${ASK_MIN_LENGTH} or more letters to ask`, icon: UserRoundSearch, section: 'Ask', disabled: true }];
     }
     if (!text) return recentPeople.people.slice(0, 3).map((person) => personRow(person, 'Recent'));
     const typed = (command: PaletteCommand) => !command.disabled && command.label.trim().toLowerCase() === text.toLowerCase();
