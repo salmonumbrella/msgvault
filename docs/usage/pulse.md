@@ -6,10 +6,7 @@ description: See whose birthday is coming up and who you have been out of touch 
 
 Pulse is a page in the Web UI for the start of your day. It shows the birthdays
 and other dates coming up in the next week, and the people you meant to keep in
-touch with but haven't. It works from your archive alone, and no model is
-called.
-
-Pulse is on unreleased `main` and is not in the latest release yet.
+touch with but haven't. Pulse is on unreleased `main`, not in the latest release.
 
 ## Open Pulse
 
@@ -25,8 +22,7 @@ Select a row to open that person. You can also move between rows with `j` and
 
 ## Up next
 
-**Up next** has two groups. An empty group is left out. If both are empty, the
-page says "Nothing due today".
+**Up next** has two groups. A group with nothing in it is left out.
 
 ### Birthdays and dates
 
@@ -45,8 +41,7 @@ contact list allows, most overdue first. List A, for example, means every 21
 days. [Put people on a contact list](people.md#keep-in-touch-with-contact-lists)
 to see them here.
 
-Each row says how far past due the person is, in days, then weeks, then months.
-Part of a week or month is not counted, so 75 days reads "2 months past due".
+Each row says how far past due the person is, such as "2 months past due".
 Select **Load more** to see more people when the list is long.
 
 There is nothing to log. Last contact comes from the messages, chats, and
@@ -56,19 +51,9 @@ you doesn't count.
 
 ## If someone is missing from Catch up
 
-Saved people only appear when msgvault knows when you were last in touch. It
-works that out in a background job that runs every hour by default, and after
-syncs and imports.
-
-Until that job catches up with a change, **Catch up** can be missing people.
-Saving a new person is one such change, and it affects everyone on a contact
-list, not only the person you saved.
-
-A person on a contact list also has no due date while your archive holds no
-message, chat, or meeting with them. In both cases a line below the groups says
-how many people this affects, for example "3 people on a contact list have no due
-date yet." It can appear together with "Nothing due today".
-
+Catch up needs to know when you were last in touch. A background job works that
+out every hour by default, and after syncs and imports. Until it catches up with
+a change, such as saving a new person, anyone on a contact list can be missing.
 To update it now, run:
 
 ```bash
@@ -76,7 +61,8 @@ msgvault activity build
 ```
 
 If the person is still missing, check that they are on a contact list and that
-your archive has a message, chat, or meeting with them.
+your archive has a message, chat, or meeting with them. A line below the groups
+says how many people on a contact list have no due date yet.
 
 ## Which day is today
 
@@ -85,9 +71,8 @@ Pulse uses the daemon's clock and the time zone set by `timezone` under
 UTC, so the date can change before or after your own midnight until you set it.
 
 The page updates every minute while it is visible. After you select **Load
-more**, it stays as it is until the day changes, so you keep your place.
+more**, these updates keep the list as it is until the day changes. If you open
+a person and come back, Catch up starts again at its first page.
 
-## Open loops, promises, and meetings
-
-Pulse doesn't repeat these. Select **Open Timeline** at the bottom of the page to
-see them in [Timeline](../web-ui.md#timeline).
+Pulse doesn't repeat open loops, promises, or meetings. Select **Open Timeline**
+at the bottom of the page to see them in [Timeline](../web-ui.md#timeline).
