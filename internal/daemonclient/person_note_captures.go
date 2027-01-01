@@ -37,3 +37,19 @@ func (c *Client) DecideNoteCapture(ctx context.Context, id int64, decisions []ge
 	}
 	return *resp.JSON200, nil
 }
+
+func (c *Client) ListPersonNoteCaptures(ctx context.Context, person int64, status string) (generated.NoteCapturesResponse, error) {
+	resp, err := APIResponse(c, func(api *apiclient.Client) (*generated.ListPersonNoteCapturesResp, error) {
+		return api.ListPersonNoteCapturesWithResponse(ctx, &generated.ListPersonNoteCapturesRequestOptions{
+			PathParams: &generated.ListPersonNoteCapturesPath{ID: person},
+			Query:      &generated.ListPersonNoteCapturesQuery{Status: optionalString(status)},
+		})
+	})
+	if err != nil {
+		return generated.NoteCapturesResponse{}, err
+	}
+	if resp.JSON200 == nil {
+		return generated.NoteCapturesResponse{}, errors.New("empty note captures response")
+	}
+	return *resp.JSON200, nil
+}

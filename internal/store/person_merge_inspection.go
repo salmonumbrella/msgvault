@@ -542,8 +542,7 @@ func (s *Store) acceptPersonMergeCandidateValueTx(
 	if absorbed.PersonID != candidate.PersonID || absorbed.DefinitionID != candidate.DefinitionID {
 		return 0, ErrPersonMergeCandidateState
 	}
-	definition, err := s.getAttributeDefinitionBySlugTx(
-		ctx, tx, AttributeObjectPerson, absorbed.DefinitionSlug)
+	definition, err := s.getPersonAttributeDefinitionBySlugTx(ctx, tx, absorbed.DefinitionSlug)
 	if err != nil {
 		return 0, err
 	}

@@ -283,10 +283,6 @@ func (s *Store) ReservePersonSweepBudget(
 		if err != nil {
 			return err
 		}
-		capture := input.Purpose == peoplesweep.ProviderCallPurposeNoteCapture || input.Purpose == peoplesweep.ProviderCallPurposeNoteCaptureRepair
-		if capture != attempt.NoteCapture || (capture && input.BatchOrdinal != 0) {
-			return errors.New("call purpose does not match sweep attempt")
-		}
 		if attempt.RunID != input.RunID || attempt.PersonID != input.PersonID ||
 			attempt.ProviderFingerprint != input.ProviderFingerprint ||
 			attempt.Status != peoplesweep.AttemptRunning {

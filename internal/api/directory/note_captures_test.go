@@ -74,6 +74,9 @@ func TestNoteCaptureErrors(t *testing.T) {
 		resp := apitest.DoRequest(t, router, http.MethodPost, "/api/v1/days/entries/42/capture", []byte(`{"person_id":7}`), nil)
 		assert.Equal(t, test.status, resp.Code, resp.Body.String())
 		assert.Contains(t, resp.Body.String(), "note_capture_"+test.code)
+		if test.code == "source_not_allowed" {
+			assert.Contains(t, resp.Body.String(), "consent <name> --yes")
+		}
 	}
 }
 
@@ -83,7 +86,7 @@ func TestNoteCaptureDecide(t *testing.T) {
 	other := apitest.MustParticipant(t, st, "other@example.test", "Other", "example.test")
 	linked, _, err := st.CreatePersonFromParticipant(other)
 	require.NoError(t, err)
-	note, err := st.CreateDailyNoteEntryContext(t.Context(), store.DailyNoteEntryInput{LocalDate: "2026-10-13", PersonIDs: []int64{person}, Body: "Friend Rowan"})
+	note, err := st.CreateDailyNoteEntryContext(t.Context(), store.DailyNoteEntryInput{LocalDate: "2026-10-13", PersonIDs: []int64{person}, Body: "Birthday May 14. Friend Rowan"})
 	require.NoError(t, err)
 	snap, err := st.ReadNoteSnapshot(t.Context(), person, note.ID)
 	require.NoError(t, err)
@@ -91,7 +94,7 @@ func TestNoteCaptureDecide(t *testing.T) {
 	require.NoError(t, err)
 	_, err = st.DB().ExecContext(t.Context(), st.Rebind("UPDATE person_note_captures SET status='proposed' WHERE id=?"), id)
 	require.NoError(t, err)
-	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`INSERT INTO person_note_capture_items(capture_id,ordinal,proposal_json) VALUES(?,1,?), (?,2,?)`), id, `{"kind":"category","quote":"Friend","value":"Friend"}`, id, `{"kind":"mention","quote":"Rowan","value":"Rowan"}`)
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`INSERT INTO person_note_capture_items(capture_id,ordinal,proposal_json) VALUES(?,1,?), (?,2,?)`), id, `{"kind":"date","quote":"Birthday May 14","date_kind":"birthday","month":5,"day":14}`, id, `{"kind":"mention","quote":"Rowan","value":"Rowan"}`)
 	require.NoError(t, err)
 	srv.SetNoteCaptureRunner(func(ctx context.Context, _, _ int64) (*store.NoteCapture, error) {
 		return st.GetNoteCaptureContext(ctx, id)
@@ -100,6 +103,8 @@ func TestNoteCaptureDecide(t *testing.T) {
 	resp := apitest.DoRequest(t, router, http.MethodPost, fmt.Sprintf("/api/v1/days/entries/%d/capture", note.ID), []byte(fmt.Sprintf(`{"person_id":%d}`, person)), nil)
 	require.Equal(t, 200, resp.Code, resp.Body.String())
 	path := fmt.Sprintf("/api/v1/note-captures/%d/decisions", id)
+	resp = apitest.DoRequest(t, router, http.MethodPost, path, []byte(`{"decisions":[{"item_id":2,"accept":false},{"item_id":1,"accept":true,"proposal":{"kind":"date","quote":"Birthday May 14","date_kind":"birthday","month":5,"day":32}}]}`), nil)
+	assert.Equal(t, 400, resp.Code)
 	for _, last := range []string{`{"item_id":2,"accept":true}`, `{"item_id":3,"accept":false}`, `{"item_id":2}`, `{"item_id":2,"accept":null}`} {
 		resp = apitest.DoRequest(t, router, http.MethodPost, path, []byte(fmt.Sprintf(`{"decisions":[{"item_id":1,"accept":true},%s]}`, last)), nil)
 		assert.Equal(t, 400, resp.Code)

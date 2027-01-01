@@ -5022,6 +5022,7 @@ one dated note, then choose which to save:
 | Command | Purpose |
 |---|---|
 | `person note capture <entry-id> --person <person-id>` | Send the note to the provider and print numbered suggestions |
+| `person note list <person-id> [--status <status>]` | Show recent captures without calling the provider again |
 | `person note decide <capture-id> [--accept <items>] [--reject <items>]` | Save or reject suggestions |
 
 The note must be linked to `--person`. `--accept` and `--reject` take item
@@ -5029,8 +5030,11 @@ numbers separated by commas, and you must pass at least one of them. To accept
 a mention, add a person ID: `4=17` links mention 4 to person 17. Items you leave
 out stay pending.
 
+Use `list --status proposed` to find captures with pending suggestions. You
+can also filter by `running`, `reviewed`, `stale`, or `failed`.
+
 An accepted item that can't be saved shows `failed` with the reason, and the
-command still exits successfully. Check each item's result. Both commands accept
+command still exits successfully. Check each item's result. All three commands accept
 `--json`. See
 [Capture details from a note](usage/people-automation.md#capture-details-from-a-note)
 for setup, how to find a note's ID, and what the provider receives.

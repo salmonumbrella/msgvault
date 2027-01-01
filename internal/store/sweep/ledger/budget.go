@@ -13,9 +13,10 @@ import (
 )
 
 const (
-	BatchRunning   = "running"
-	BatchFailed    = "failed"
-	BatchCancelled = "cancelled"
+	NoteCaptureAttemptSQL = "lease_fence = 0 AND cursor_envelope_json = '[]'"
+	BatchRunning          = "running"
+	BatchFailed           = "failed"
+	BatchCancelled        = "cancelled"
 )
 
 type Attempt struct {
@@ -38,7 +39,7 @@ func LockAttempt(
 			return Attempt{}, fmt.Errorf("lock person sweep attempt: %w", err)
 		}
 	}
-	query := `SELECT run_id, person_id, lease_fence, provider_fingerprint, status, failure_class, lease_fence = 0 AND cursor_envelope_json = '[]'
+	query := `SELECT run_id, person_id, lease_fence, provider_fingerprint, status, failure_class, ` + NoteCaptureAttemptSQL + `
 	          FROM person_sweep_attempts WHERE id = ?`
 	if tx.Postgres {
 		query += " FOR UPDATE"
@@ -293,15 +294,12 @@ func ListCoordinates(
 // optionally closed by one brief batch with at most one brief_repair. The brief
 // ordinal is therefore greater than every extraction ordinal in the attempt.
 func ValidateCoordinates(coordinates []Coordinate) error {
-	if len(coordinates) > 0 && coordinates[0].Purpose == peoplesweep.ProviderCallPurposeNoteCapture && coordinates[len(coordinates)-1].Ordinal != 0 {
-		return errors.New("capture requires a single batch")
-	}
 	expectedBatch := 0
 	briefSeen := false
 	for index := 0; index < len(coordinates); {
 		lead := coordinates[index]
 		repairPurpose, known := RepairPurpose(lead.Purpose)
-		if (lead.Purpose == peoplesweep.ProviderCallPurposeNoteCapture && index != 0) || lead.Ordinal != expectedBatch || lead.CallOrdinal != 0 || !known ||
+		if lead.Ordinal != expectedBatch || lead.CallOrdinal != 0 || !known ||
 			(briefSeen && lead.Purpose != peoplesweep.ProviderCallPurposeBrief) {
 			return errors.New("provider calls contain a gap or missing primary")
 		}

@@ -331,8 +331,11 @@ that there is nothing to sweep.
    msgvault person note decide 9 --accept 1,3,4=17 --reject 2
    ```
 
-Items you leave out stay pending, so you can decide them later. Each saved
-field, date, category, and reminder records which note it came from.
+Items you leave out stay pending. Run `msgvault person note list 7 --status proposed`
+to read those suggestions again without calling the provider. Omit `--status proposed`
+to see all recent captures for person 7. Add `--json` for JSON output.
+
+Each saved field, date, category, and reminder records which note it came from.
 
 `now` shows the value the profile had when you captured the note. Accepting
 replaces a birthday or a field that holds one value, and the old value stays in

@@ -67,6 +67,14 @@ func TestNoteCaptureRequestIsSensitiveAuthoredNoteOnly(t *testing.T) {
 	assert.True(t, req.ContainsSensitive)
 	assert.Equal(t, []SourceDescriptor{{Class: SourceAuthoredNote, ObservedOn: "2026-10-13"}}, req.Sources)
 	assert.NotContains(t, req.InputText, `"notes"`)
+	in := noteCaptureFixture()
+	in.NoteText = strings.Repeat("é", 10000)
+	_, err = NoteCaptureRequest(in, 2000)
+	require.NoError(t, err)
+	in.NoteText += "!"
+	_, err = NoteCaptureRequest(in, 2000)
+	require.ErrorIs(t, err, ErrNoteCapturePolicyRefused)
+	require.ErrorContains(t, err, "shorten the note")
 }
 func TestNoteCaptureExactQuote(t *testing.T) {
 	in := noteCaptureFixture()

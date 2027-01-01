@@ -233,10 +233,13 @@ func TestNoteCaptureChangedValue(t *testing.T) {
 	require.NoError(t, err)
 	edited := c.Items[2].Proposal
 	edited.Days = 4000
-	done := f.decide(t, c.ID, store.NoteCaptureDecision{ItemID: 1, Accept: true}, store.NoteCaptureDecision{ItemID: 2, Accept: true}, store.NoteCaptureDecision{ItemID: 3, Accept: true, Proposal: &edited})
+	decisions := []store.NoteCaptureDecision{{ItemID: 1, Accept: true}, {ItemID: 2, Accept: true}, {ItemID: 3, Accept: true, Proposal: &edited}}
+	_, err = f.st.DecideNoteCaptureContext(ctx, c.ID, decisions)
+	require.ErrorIs(t, err, store.ErrNoteCaptureDecision)
+	done := f.decide(t, c.ID, decisions[:2]...)
 	assert.Equal(t, "changed_since_capture", done.Items[0].Outcome)
 	assert.Equal(t, "changed_since_capture", done.Items[1].Outcome)
-	assert.Equal(t, "invalid", done.Items[2].Outcome)
+	assert.Equal(t, "pending", done.Items[2].Decision)
 }
 
 func TestNoteCaptureConcurrentAcceptAndRollback(t *testing.T) {
@@ -375,4 +378,66 @@ func TestNoteCaptureEmptyAndEditedProposal(t *testing.T) {
 	require.Len(t, categories, 1)
 	assert.Equal(t, edited.Value, categories[0].OriginalValue)
 	assert.Equal(t, new(fmt.Sprintf("daily_note_entry:%d", f.entry)), categories[0].Envelope.SourceRef)
+}
+
+func TestNoteCaptureYearless(t *testing.T) {
+	f := newNoteFixture(t, func(int) string {
+		return noteAnswer(birthday, `{"kind":"date","quote":"May 14","date_kind":"anniversary","month":5,"day":14}`)
+	})
+	for _, kind := range []store.PersonDateKind{store.PersonDateBirthday, store.PersonDateAnniversary} {
+		_, err := f.st.AddPersonDateContext(t.Context(), f.person, store.PersonDateInput{DateKind: kind, Date: storetest.PartialDate(2000, 5, 14), OriginalValue: "May 14, 2000", Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser}})
+		require.NoError(t, err)
+	}
+	done := f.decide(t, f.capture(t).ID, store.NoteCaptureDecision{ItemID: 1, Accept: true}, store.NoteCaptureDecision{ItemID: 2, Accept: true})
+	for _, item := range done.Items {
+		assert.Equal(t, "already_present", item.Outcome, item.Proposal.DateKind)
+	}
+	profile, err := f.st.GetPersonProfileContext(t.Context(), f.person)
+	require.NoError(t, err)
+	require.Len(t, profile.Dates, 2)
+	for _, date := range profile.Dates {
+		assert.Equal(t, new(2000), date.Date.Year)
+	}
+}
+
+func TestNoteCaptureRetryMention(t *testing.T) {
+	ctx := t.Context()
+	f := newNoteFixture(t, func(int) string { return noteAnswer(mention) })
+	d := store.NoteCaptureDecision{ItemID: 1, Accept: true, PersonID: &f.other}
+	done := f.decide(t, f.capture(t).ID, d)
+	survivor, err := f.st.GetPersonContext(ctx, f.person)
+	require.NoError(t, err)
+	absorbed, err := f.st.GetPersonContext(ctx, f.other)
+	require.NoError(t, err)
+	_, err = f.st.MergePersonsContext(ctx, store.PersonMergeRequest{SurvivorID: f.person, AbsorbedID: f.other,
+		ExpectedSurvivorRevision: survivor.Revision, ExpectedAbsorbedRevision: absorbed.Revision, IdempotencyKey: "merge-mention", Actor: "owner"})
+	require.NoError(t, err)
+	assert.Equal(t, done.Items, f.decide(t, done.ID, d).Items)
+}
+
+func TestNoteCaptureOpenReminder(t *testing.T) {
+	f := newNoteFixture(t, func(int) string { return noteAnswer(reminder) })
+	d := store.NoteCaptureDecision{ItemID: 1, Accept: true}
+	first := f.decide(t, f.capture(t).ID, d)
+	note, err := f.st.CreateDailyNoteEntryContext(t.Context(), store.DailyNoteEntryInput{LocalDate: "2026-10-13", Body: "Call next Tuesday", PersonIDs: []int64{f.person}})
+	require.NoError(t, err)
+	f.entry = note.ID
+	second := f.decide(t, f.capture(t).ID, d)
+	assert.Equal(t, "already_present", second.Items[0].Outcome)
+	assert.Equal(t, first.Items[0].AppliedRef, second.Items[0].AppliedRef)
+}
+
+func TestNoteCaptureKeepsValidSiblings(t *testing.T) {
+	items := []string{friend,
+		`{"kind":"contact_frequency","quote":"Every 90 days","days":0}`,
+		`{"kind":"contact_frequency","quote":"Every 90 days","days":3661}`,
+	}
+	for len(items) <= peoplesweep.NoteCaptureMaxItems {
+		items = append(items, friend)
+	}
+	f := newNoteFixture(t, func(int) string { return noteAnswer(items...) })
+	c := f.capture(t)
+	assert.Equal(t, 3, c.DroppedCount)
+	assert.Len(t, c.Items, peoplesweep.NoteCaptureMaxItems-2)
+	assert.Equal(t, int32(1), f.calls.Load())
 }

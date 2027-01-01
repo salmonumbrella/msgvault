@@ -149,8 +149,7 @@ func (s *Store) writePersonAttributeTx(ctx context.Context, tx *loggedTx, input 
 		ctx, tx, input.PersonID, input.DefinitionSlug); err != nil {
 		return nil, err
 	}
-	definition, err := s.getAttributeDefinitionBySlugTx(
-		ctx, tx, AttributeObjectPerson, input.DefinitionSlug)
+	definition, err := s.getPersonAttributeDefinitionBySlugTx(ctx, tx, input.DefinitionSlug)
 	if err != nil {
 		return nil, err
 	}
@@ -254,8 +253,7 @@ func (s *Store) SupersedePersonAttributeValueContext(
 				ctx, tx, input.PersonID, input.DefinitionSlug); err != nil {
 				return nil, err
 			}
-			definition, err := s.getAttributeDefinitionBySlugTx(
-				ctx, tx, AttributeObjectPerson, input.DefinitionSlug)
+			definition, err := s.getPersonAttributeDefinitionBySlugTx(ctx, tx, input.DefinitionSlug)
 			if err != nil {
 				return nil, err
 			}

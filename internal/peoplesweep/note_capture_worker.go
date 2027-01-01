@@ -45,7 +45,7 @@ func (w *Worker) CaptureNote(ctx context.Context, store NoteCaptureStore, person
 		return 0, ErrNoteCaptureSourceNotAllowed
 	}
 	if !profile.AllowSensitive {
-		return 0, fmt.Errorf("%w: run msgvault person provider set <name> --allow-sensitive --yes, then msgvault person provider consent <name> and msgvault daemon restart", ErrNoteCapturePolicyRefused)
+		return 0, fmt.Errorf("%w: run msgvault person provider set <name> --allow-sensitive --yes, then review the consent text before running msgvault person provider consent <name> --yes and msgvault daemon restart", ErrNoteCapturePolicyRefused)
 	}
 	snapshot, err := store.ReadNoteSnapshot(ctx, personID, entryID)
 	if err != nil {
@@ -61,9 +61,6 @@ func (w *Worker) CaptureNote(ctx context.Context, store NoteCaptureStore, person
 	req, err := NoteCaptureRequest(in, int64(w.Config.ExtractionMaxOutputTokens))
 	if err != nil {
 		return 0, err
-	}
-	if len(req.InputText) > maxStructuredInputBytes {
-		return 0, fmt.Errorf("%w: shorten the note to fit the provider input limit", ErrNoteCapturePolicyRefused)
 	}
 	prepared, err := w.Runner.PrepareStructured(ctx, req)
 	if err != nil {

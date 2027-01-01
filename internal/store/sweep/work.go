@@ -102,7 +102,7 @@ func (s *Store) ClaimPersonSweep(
 func (s *Store) finalizeReclaimedPersonSweepAttempts(
 	ctx context.Context, tx dbcore.BoundTx, personID, currentFence int64,
 ) error {
-	return s.finalizeAbandonedAttempts(ctx, tx, "person_id = ? AND lease_fence < ? AND NOT (lease_fence = 0 AND cursor_envelope_json = '[]')", personID, currentFence)
+	return s.finalizeAbandonedAttempts(ctx, tx, "person_id = ? AND lease_fence < ? AND NOT ("+ledger.NoteCaptureAttemptSQL+")", personID, currentFence)
 }
 
 func (s *Store) finalizeAbandonedAttempts(ctx context.Context, tx dbcore.BoundTx, condition string, args ...any) error {

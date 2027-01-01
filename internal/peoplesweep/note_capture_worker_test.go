@@ -108,6 +108,9 @@ func TestNoteCaptureProviderGates(t *testing.T) {
 			fixture := &captureFixture{input: noteCaptureFixture()}
 			_, err = worker.CaptureNote(t.Context(), fixture, 7, 42)
 			require.ErrorIs(t, err, test.want)
+			if test.name == "sensitive" {
+				require.ErrorContains(t, err, "consent <name> --yes")
+			}
 			assert.Equal(t, test.calls, driver.calls)
 			switch test.name {
 			case "source", "sensitive", "range", "unchecked", "old consent", "withdrawn", "changed":

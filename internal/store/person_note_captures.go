@@ -351,9 +351,7 @@ func (s *Store) DecideNoteCaptureContext(ctx context.Context, id int64, decision
 	if len(decisions) == 0 {
 		return nil, fmt.Errorf("%w: choose at least one item to accept or reject", ErrNoteCaptureDecision)
 	}
-	if len(capture.Items) == 0 {
-		return nil, fmt.Errorf("%w: capture %d has nothing to accept or reject", ErrNoteCaptureDecision, id)
-	}
+	var input *peoplesweep.NoteCaptureInput
 	seen := make(map[int64]bool)
 	for _, d := range decisions {
 		if d.ItemID < 1 || d.ItemID > int64(len(capture.Items)) || capture.Items[d.ItemID-1].ID != d.ItemID {
@@ -363,7 +361,11 @@ func (s *Store) DecideNoteCaptureContext(ctx context.Context, id int64, decision
 			return nil, fmt.Errorf("%w: item %d is listed twice", ErrNoteCaptureDecision, d.ItemID)
 		}
 		seen[d.ItemID] = true
-		p := capture.Items[d.ItemID-1].Proposal
+		item := capture.Items[d.ItemID-1]
+		if item.Decision != "pending" {
+			continue
+		}
+		p := item.Proposal
 		if d.PersonID != nil && (!d.Accept || p.Kind != peoplesweep.NoteCaptureMention) {
 			return nil, fmt.Errorf("%w: item %d can't take a person; only an accepted mention can", ErrNoteCaptureDecision, d.ItemID)
 		}
@@ -377,6 +379,19 @@ func (s *Store) DecideNoteCaptureContext(ctx context.Context, id int64, decision
 		}
 		if d.Proposal != nil && (p.Kind != d.Proposal.Kind || p.Quote != d.Proposal.Quote || p.TargetKey != d.Proposal.TargetKey || p.DateKind != d.Proposal.DateKind) {
 			return nil, fmt.Errorf("%w: keep the kind, quote, target_key and date_kind of item %d unchanged", ErrNoteCaptureDecision, d.ItemID)
+		}
+		if d.Proposal != nil && capture.Status != "stale" {
+			if input == nil {
+				snap, err := s.ReadNoteSnapshot(ctx, capture.PersonID, capture.EntryID)
+				if err != nil {
+					return nil, err
+				}
+				input = &snap.Input
+			}
+			edited := *d.Proposal
+			if _, ok := edited.Validate(*input); !ok {
+				return nil, fmt.Errorf("%w: invalid proposal for item %d", ErrNoteCaptureDecision, d.ItemID)
+			}
 		}
 	}
 	for _, d := range decisions {
@@ -482,7 +497,7 @@ func (s *Store) applyNoteProposalTx(ctx context.Context, tx *loggedTx, c *captur
 			return captureInvalid, "", nil
 		}
 		var id int64
-		err := tx.QueryRowContext(ctx, `SELECT id FROM person_reminders WHERE person_id=? AND source_entry_id=? AND title=? AND due_date=? ORDER BY id LIMIT 1`, c.PersonID, c.EntryID, p.Title, p.DueDate).Scan(&id)
+		err := tx.QueryRowContext(ctx, `SELECT id FROM person_reminders WHERE person_id=? AND completed_at IS NULL AND title=? AND due_date=? ORDER BY id LIMIT 1`, c.PersonID, p.Title, p.DueDate).Scan(&id)
 		if err == nil {
 			return capturePresent, fmt.Sprintf("person_reminder:%d", id), nil
 		}
@@ -521,7 +536,7 @@ func (s *Store) applyNoteAttributeTx(ctx context.Context, tx *loggedTx, c *captu
 	if err := s.lockPersonFactAttributeTx(ctx, tx, c.PersonID, slug); err != nil {
 		return "", "", err
 	}
-	def, err := s.getAttributeDefinitionBySlugTx(ctx, tx, AttributeObjectPerson, slug)
+	def, err := s.getPersonAttributeDefinitionBySlugTx(ctx, tx, slug)
 	if err != nil {
 		return "", "", err
 	}
@@ -586,6 +601,9 @@ func (s *Store) applyNoteDateTx(ctx context.Context, tx *loggedTx, c *captureSta
 		input.Label = &p.DateLabel
 	}
 	for _, date := range dates {
+		if p.Year == nil {
+			date.Date.Year = nil
+		}
 		if date.DateKind == input.DateKind && date.Date.String() == input.Date.String() && ((!birthday && personFactStringValue(date.Label) == p.DateLabel) || (birthday && len(current) == 1)) {
 			return capturePresent, fmt.Sprintf("person_date:%d", date.Envelope.ID), nil
 		}

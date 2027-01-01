@@ -121,7 +121,7 @@ func (s *Handler) decideNoteCapture(w http.ResponseWriter, r *http.Request) {
 	var choices []struct {
 		Accept *bool `json:"accept"`
 	}
-	if err := json.Unmarshal(fields["decisions"], &choices); err != nil || len(choices) == 0 {
+	if err := json.Unmarshal(fields["decisions"], &choices); err != nil {
 		apiwire.WriteError(w, 400, "bad_request", "Choose at least one item to accept or reject.")
 		return
 	}
@@ -148,7 +148,7 @@ func writeCaptureError(w http.ResponseWriter, err error) {
 	case errors.Is(err, peoplesweep.ErrNoteCaptureNotConfigured), errors.Is(err, peoplesweep.ErrPersonSweepConsentRevoked):
 		apiwire.WriteError(w, 409, "note_capture_not_configured", "In Settings, People, check a people provider, grant consent, and select it. If you changed the provider, run msgvault daemon restart.")
 	case errors.Is(err, peoplesweep.ErrNoteCaptureSourceNotAllowed):
-		apiwire.WriteError(w, 409, "note_capture_source_not_allowed", "The selected people provider may not read your notes yet. Run msgvault person provider set <name> --source ... --source authored_note --yes, listing every source to keep because the list replaces the old one. Then run msgvault person provider consent <name> and msgvault daemon restart.")
+		apiwire.WriteError(w, 409, "note_capture_source_not_allowed", "The selected people provider may not read your notes yet. Run msgvault person provider set <name> --source ... --source authored_note --yes, listing every source to keep because the list replaces the old one. Review the consent text before running msgvault person provider consent <name> --yes and msgvault daemon restart.")
 	case errors.Is(err, peoplesweep.ErrNoteCapturePolicyRefused):
 		apiwire.WriteError(w, 409, "note_capture_policy_refused", err.Error())
 	case errors.Is(err, peoplesweep.ErrNoteCaptureEntryMismatch):
