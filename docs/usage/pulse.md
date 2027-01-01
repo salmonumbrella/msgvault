@@ -86,6 +86,8 @@ with often enough, such as "28 of 42 within cadence". The bar has three parts:
 
 Select a name under the bar to open **People** with that filter. That list can
 be shorter than the count, because it holds only people with archived messages.
+While due dates are being updated, **Within cadence** and **Overdue** in People
+can be shorter still, or empty, and **No contact yet** longer.
 
 If nobody is on a contact list, select **Choose people** to pick some.
 
@@ -127,10 +129,12 @@ set by `timezone` under [`[activity]`](../configuration.md#activity), not your
 browser's. The default is UTC, so the date can change before or after your own
 midnight until you set it.
 
-The page updates every minute while it is visible. After you select **Load
-more**, Catch up starts again at its first page when the day changes, the number
-overdue changes, or due dates finish updating. Opening a person and coming back
-also returns you to the first page.
+The page updates every minute while it is visible. Meetings are the exception:
+they are read when you open Pulse and don't change on that refresh.
+
+After you select **Load more**, Catch up starts again at its first page when the
+day changes, the number overdue changes, or due dates finish updating. Opening a
+person and coming back also returns you to the first page.
 
 Open loops and the rest of your meetings are in
 [Timeline](../web-ui.md#timeline). Select **Open Timeline** at the bottom of the

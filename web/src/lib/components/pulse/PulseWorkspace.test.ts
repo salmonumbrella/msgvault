@@ -122,9 +122,10 @@ describe('Pulse workspace', () => {
   });
 
   it('welcomes an empty archive and opens Sources, People and the contact list guide', async () => {
+    let answer!: (response: Response) => void;
     const { onOpenSources, onOpenPeople, onOpenTimeline } = setup(() => Response.json({
       ...pulse, dates: [], people: [], cadence_coverage: { total: 0, scheduled: 0, no_list: 0, overdue: 0, unknown: 0 },
-    }));
+    }), () => new Promise((resolve) => { answer = resolve; }));
     await screen.findByText('Welcome to Pulse');
     expect(screen.getByText(/upcoming birthdays and who you should catch up with/)).toBeTruthy();
     expect(screen.queryByText('Nothing due today')).toBeNull();
@@ -137,6 +138,10 @@ describe('Pulse workspace', () => {
     await fireEvent.click(button('Save the people you talk to'));
     expect(onOpenPeople).toHaveBeenCalledWith();
     expect(screen.getByRole('link', { name: 'Put people on a contact list' }).getAttribute('href')).toContain('/usage/people/');
+    // A meeting Timeline knows of is something to show, so the cards take the welcome's place.
+    answer(Response.json({ ...timeline, upcoming: [meeting] }));
+    await screen.findByRole('link', { name: 'Planning meeting' });
+    expect(screen.queryByText('Welcome to Pulse')).toBeNull();
   });
 
   it('retries the first load', async () => {
@@ -486,18 +491,7 @@ describe('Pulse workspace', () => {
     expect(meetingRequests).toHaveLength(2);
   });
 
-  it('keeps loaded meetings under the failure of a later read', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    let broken = false;
-    setup(undefined, () => broken ? failed() : Response.json({ ...timeline, upcoming: [meeting] }));
-    await screen.findByRole('link', { name: 'Planning meeting' });
-    broken = true;
-    await vi.advanceTimersByTimeAsync(60_000);
-    await screen.findByText('Could not load meetings');
-    expect(screen.getByRole('link', { name: 'Planning meeting' })).toBeTruthy();
-  });
-
-  it('refreshes the cards while loaded pages stay, and never reads Timeline on Load more', async () => {
+  it('refreshes the cards while loaded pages stay, and reads Timeline only on open', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let refreshed = false;
     const { meetingRequests } = setup((url) => {
@@ -516,6 +510,6 @@ describe('Pulse workspace', () => {
     expect(screen.getByText('2 overdue · 3 days in a row')).toBeTruthy();
     expect(screen.getByText('Cal')).toBeTruthy();
     expect(screen.queryByText('Load more')).toBeNull();
-    expect(meetingRequests).toHaveLength(2);
+    expect(meetingRequests).toHaveLength(1);
   });
 });

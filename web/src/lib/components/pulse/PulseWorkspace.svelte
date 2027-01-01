@@ -41,7 +41,7 @@
   const controller = new AbortController();
   const { signal } = controller;
   const dates = $derived(pulse?.dates.filter((date) => date.days_until <= 7) ?? []);
-  const welcome = $derived(pulse?.cadence_coverage.total === 0 && !pulse.dates.length);
+  const welcome = $derived(pulse?.cadence_coverage.total === 0 && !pulse.dates.length && !timeline?.upcoming?.length);
 
   // After a page, or when Load more is leaving, its focus moves to the row before it. This runs before
   // the DOM updates, so `j` carries on into the new rows.
@@ -89,7 +89,8 @@
     }
   }
 
-  // Timeline has the meetings of the next 48 hours. It is read beside Pulse, so neither waits for the other.
+  // Timeline has the meetings of the next 48 hours. It is read beside Pulse, so neither waits for the other,
+  // on open and on Try again only: the read costs too much for the minute refresh.
   // Asking for the days that end today skips Timeline's search for older history.
   async function loadMeetings(): Promise<void> {
     if (readingMeetings) return;
@@ -115,7 +116,6 @@
     const timer = setInterval(() => {
       if (document.hidden) return;
       void load();
-      void loadMeetings();
     }, 60_000);
     return () => {
       clearInterval(timer);

@@ -44,7 +44,7 @@
   // Meetings a calendar series could not produce are absent, not known to be none.
   const meetingsMissing = $derived(Boolean(timeline?.calendar_warnings?.length));
   // Up next has the dates through day seven.
-  const dates = $derived(pulse.dates.filter((date) => date.days_until > 7 && date.days_until <= 14));
+  const dates = $derived(pulse.dates.filter((date) => date.days_until > 7));
   const nothing = $derived(Boolean(timeline) && !meetingsFailed && !meetingsMissing && !meetings.length && !dates.length);
   const note = $derived(timeline ? zoneNote(timeline) : '');
 </script>
