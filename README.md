@@ -148,6 +148,7 @@ first sync, and running on your own server.
 | Configure optional AI features | [Recommended configuration](docs/usage/recommended-configuration.md) |
 | Run msgvault on a server | [Remote deployment](docs/guides/remote-deployment.md) |
 | Back up or free mailbox space | [Backup](docs/usage/backup.md) and [deleting email](docs/usage/deletion.md) |
+| See what leaves your computer and how to turn it off | [Privacy](docs/usage/privacy.md) |
 | Look up a command or setting | [CLI reference](docs/cli-reference.md) and [configuration](docs/configuration.md) |
 | Build or contribute | [Development](docs/development.md) and [agent guide](AGENTS.md) |
 

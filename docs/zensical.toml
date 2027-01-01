@@ -68,6 +68,7 @@ nav = [
   ]},
   {"Maintain and Operate" = [
     {"Backup and Restore" = "usage/backup.md"},
+    {"Privacy" = "usage/privacy.md"},
     {"Verify Integrity" = "guides/verification.md"},
     {"Deduplication" = "usage/deduplication.md"},
     {"Deleting Email" = "usage/deletion.md"},
