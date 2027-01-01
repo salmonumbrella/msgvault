@@ -159,12 +159,23 @@ describe('Pulse workspace', () => {
     expect(button('Load more')).toBeTruthy();
   });
 
-  it.each(['Try again', 'the next refresh'])('keeps the rows when a later page fails, then starts at page one on %s', async (recovery) => {
+  const dropped = () => { throw new TypeError('network down'); };
+  const refused = () => Response.json({ error: 'invalid_cursor' }, { status: 400 });
+
+  it.each([
+    ['a dropped request', 'Try again', true, dropped],
+    ['a dropped request', 'the next refresh', true, dropped],
+    ['a 503', 'Try again', true, failed],
+    ['a 503', 'the next refresh', true, failed],
+    ['a refused cursor', 'Try again', false, refused],
+    ['a refused cursor', 'the next refresh', false, refused],
+  ])('after %s on a later page, %s keeps the loaded rows: %s', async (_, recovery, kept, fail) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    let pages = 0;
+    let thirds = 0;
     const { requests } = setup((url) => {
       if (url.pathname === '/api/v1/pulse') return Response.json(firstPage);
-      return ++pages === 2 ? failed() : Response.json({ people: [person(4, 'Cal')], next_cursor: 'third' });
+      if (url.searchParams.get('cursor') === 'next+page') return Response.json({ people: [person(4, 'Cal')], next_cursor: 'third' });
+      return thirds++ ? Response.json({ people: [person(5, 'Dee')] }) : fail();
     });
     (await screen.findByRole('button', { name: 'Load more' })).focus();
     await fireEvent.click(button('Load more'));
@@ -177,11 +188,12 @@ describe('Pulse workspace', () => {
     expect(document.activeElement).toBe(button(/Cal/));
     if (recovery === 'Try again') await fireEvent.click(button(recovery));
     else await vi.advanceTimersByTimeAsync(60_000);
-    await vi.waitFor(() => expect(screen.queryByText('Cal')).toBeNull());
-    expect(screen.queryByText('Could not load more people')).toBeNull();
-    await fireEvent.click(button('Load more'));
-    await screen.findByText('Cal');
-    expect(new URL(requests.at(-1)!.url).searchParams.get('cursor')).toBe('next+page');
+    await vi.waitFor(() => expect(screen.queryByText('Could not load more people')).toBeNull());
+    expect(screen.queryByText('Cal') !== null).toBe(kept);
+    // Try again has already asked for the failed page; otherwise Load more is back.
+    if (!kept || recovery !== 'Try again') await fireEvent.click(button('Load more'));
+    await screen.findByText(kept ? 'Dee' : 'Cal');
+    expect(new URL(requests.at(-1)!.url).searchParams.get('cursor')).toBe(kept ? 'third' : 'next+page');
   });
 
   it('holds Load more, focus and all, while a refresh runs and after it fails', async () => {

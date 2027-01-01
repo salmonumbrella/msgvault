@@ -5,7 +5,7 @@
   import { getPulse, listDirectoryPeople } from '../../api/generated/api/api';
   import type { PulseResponse } from '../../api/generated/models';
   import { dateName } from '../../directory/dates';
-  import { mergeRows } from '../../directory/controller.svelte';
+  import { isRetryableStatus, mergeRows } from '../../directory/controller.svelte';
   import { dateWhen, dayLine, noDueDate, pastDue } from '../../pulse/words';
   import { windowLabel } from '../../timeline/format';
   import { handleRowKey } from '../../util/row-keys';
@@ -50,19 +50,22 @@
     if (!pulse) error = '';
     try {
       if (cursor && pulse) {
-        // A page that fails leaves a cursor that may never work: the next refresh starts again at page one.
-        paged = false;
-        const { data } = await listDirectoryPeople(
+        // A dropped request or a busy daemon keeps the rows and the cursor for another try.
+        paged = true;
+        const { data, response } = await listDirectoryPeople(
           { cadence: 'overdue', sort: 'most_overdue', cursor }, { ...client, signal },
         );
-        if (!data) throw new Error(failure);
+        if (!data) {
+          // A refused cursor never works again: Try again and the next refresh start at page one.
+          paged = isRetryableStatus(response.status);
+          throw new Error(failure);
+        }
         error = '';
         // A person whose due date moved between the two requests can be sent again; the rows are keyed by person.
         pulse = {
           ...pulse, people: mergeRows(pulse.people, data.people), people_next_cursor: data.next_cursor,
           cadence_coverage: data.cadence_coverage ?? pulse.cadence_coverage,
         };
-        paged = true;
       } else {
         const { data } = await getPulse({ ...client, signal });
         if (!data) throw new Error(failure);
@@ -149,7 +152,7 @@
                     {/each}
                   </ul>
                   {#if error === MORE_FAILED}
-                    <div class="more"><InlineNotice message={error} actionLabel="Try again" onaction={() => void load()} /></div>
+                    <div class="more"><InlineNotice message={error} actionLabel="Try again" onaction={() => void load(paged ? pulse?.people_next_cursor : undefined)} /></div>
                   {:else if pulse.people_next_cursor}
                     <div class="more">
                       <Button label={loading === 'more' ? 'Loading…' : 'Load more'} surface="soft" size="sm" disabled={loading !== null} focusableWhenDisabled onclick={() => void load(pulse?.people_next_cursor)} />
