@@ -65,7 +65,7 @@ func (c *Client) AppendDraft(ctx context.Context, mailbox string, raw []byte) (D
 func (o DraftObservation) EditFlags() []imaplib.Flag {
 	var flags []imaplib.Flag
 	for _, flag := range o.Flags {
-		if !strings.HasPrefix(string(flag), "\\") || strings.EqualFold(string(flag), string(imaplib.FlagFlagged)) {
+		if isKeyword(flag) || strings.EqualFold(string(flag), string(imaplib.FlagFlagged)) {
 			flags = append(flags, flag)
 		}
 	}
@@ -79,7 +79,7 @@ func (c *Client) AppendDraftReplacement(ctx context.Context, original DraftObser
 	flags := append(original.EditFlags(), imaplib.FlagDraft)
 	result, err := c.appendDraft(ctx, original.Mailbox, raw, flags)
 	if result.Code == "append_rejected" {
-		system := slices.DeleteFunc(flags, func(flag imaplib.Flag) bool { return !strings.HasPrefix(string(flag), "\\") })
+		system := slices.DeleteFunc(flags, isKeyword[imaplib.Flag])
 		if len(system) < len(flags) {
 			return c.appendDraft(ctx, original.Mailbox, raw, system)
 		}
@@ -130,8 +130,9 @@ func (c *Client) appendDraft(ctx context.Context, mailbox string, raw []byte, fl
 			if appendErr == nil && written != int64(len(raw)) {
 				appendErr = io.ErrShortWrite
 			}
-			if appendErr == nil {
-				appendErr = command.Close()
+			// Close releases the encoder even if APPEND was refused before the literal.
+			if closeErr := command.Close(); appendErr == nil {
+				appendErr = closeErr
 			}
 			if appendErr == nil {
 				data, appendErr = command.Wait()
@@ -154,6 +155,7 @@ func (c *Client) appendDraft(ctx context.Context, mailbox string, raw []byte, fl
 			var statusErr *imaplib.Error
 			if errors.As(appendErr, &statusErr) &&
 				(statusErr.Type == imaplib.StatusResponseTypeNo || statusErr.Type == imaplib.StatusResponseTypeBad) {
+				c.invalidateConnLocked(conn)
 				result = DraftAppendResult{State: DraftStateRejected, Code: "append_rejected"}
 				return &DraftAppendError{State: result.State, Code: result.Code, Err: errors.New(result.Code)}
 			}

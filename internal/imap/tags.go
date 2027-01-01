@@ -12,10 +12,14 @@ import (
 	"go.kenn.io/msgvault/internal/emailtags"
 )
 
+func isKeyword[T ~string](flag T) bool {
+	return !strings.HasPrefix(string(flag), "\\")
+}
+
 func keywordTags(flags []string) []string {
 	tags := make([]string, 0, len(flags))
 	for _, flag := range flags {
-		if !strings.HasPrefix(flag, "\\") {
+		if isKeyword(flag) {
 			tags = append(tags, flag)
 		}
 	}

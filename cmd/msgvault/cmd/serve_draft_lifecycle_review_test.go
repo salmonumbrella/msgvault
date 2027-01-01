@@ -556,6 +556,67 @@ func assertArchivedDraftFlags(t *testing.T, fixture reviewManagedLifecycleFixtur
 	assert.ElementsMatch(t, want, rows[receipt.UID].Flags)
 }
 
+func TestDraftAppendEarlyRejection(t *testing.T) {
+	body := strings.Repeat("candidate text\r\n", 320)
+	runBounded := func(t *testing.T, operation string, run func() error) error {
+		t.Helper()
+		done := make(chan error, 1)
+		go func() { done <- run() }()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, operation+" blocked after early APPEND rejection")
+			return nil
+		}
+	}
+	t.Run("edit", func(t *testing.T) {
+		barrier := &reviewCmdStoreBarrier{flagMode: "early"}
+		barrier.onFetch = func(n int32) {
+			if n == 1 {
+				barrier.rejectNext.Store(true)
+			}
+		}
+		addr, user := startReviewCmdStoreBarrierServer(t, barrier)
+		fixture := newReviewManagedLifecycleFixtureOnServer(t, addr, func() {
+			testutil.AppendIMAPRawMessage(t, user, "Drafts", []byte("From: alice@example.com\r\nTo: bob@example.com\r\nSubject: Original\r\n\r\noriginal\r\n"))
+		})
+		reviewStoreFlagsForLifecycle(t, addr, 1, emersionimap.StoreFlagsAdd, "reviewtag")
+		req := testDraftRequest(t, []string{api.DraftEdit, fixture.draft.DraftID, "--revision", "1", "--body", body, "--json"})
+		var events []api.CLIRunEvent
+		err := runBounded(t, "draft edit", func() error {
+			var err error
+			events, err = runReviewDraft(t.Context(), fixture.adapter, req)
+			return err
+		})
+		require.NoError(t, err)
+		require.Len(t, events, 1)
+		var output draftLifecycleOutput
+		require.NoError(t, json.Unmarshal([]byte(events[0].Data), &output))
+		assert.Equal(t, "edited", output.Status)
+		assert.Equal(t, []string{"reviewtag"}, output.MissingFlags)
+		assert.Equal(t, int32(1), barrier.appendCalls.Load())
+	})
+	t.Run("plain", func(t *testing.T) {
+		barrier := &reviewCmdStoreBarrier{flagMode: "early"}
+		addr, _ := startReviewCmdStoreBarrierServer(t, barrier)
+		client := imaplib.NewClient(reviewIMAPConfig(t, addr), testutil.IMAPTestPassword)
+		_, err := client.ListMailboxes(t.Context())
+		require.NoError(t, err)
+		barrier.rejectNext.Store(true)
+		var result imaplib.DraftAppendResult
+		err = runBounded(t, "plain append", func() error {
+			var appendErr error
+			result, appendErr = client.AppendDraft(t.Context(), "Drafts", []byte(body))
+			return appendErr
+		})
+		require.Error(t, err)
+		assert.Equal(t, "append_rejected", result.Code)
+		assert.Zero(t, barrier.appendCalls.Load())
+		require.NoError(t, runBounded(t, "client close", client.Close))
+	})
+}
+
 func TestDraftLifecycleEditFlagWarnings(t *testing.T) {
 	for _, mode := range []string{"reject", "drop", "unverified"} {
 		t.Run(mode, func(t *testing.T) {
@@ -1594,6 +1655,7 @@ type reviewCmdStoreBarrier struct {
 	storeCalls   atomic.Int32
 	expungeCalls atomic.Int32
 	flagMode     string
+	rejectNext   atomic.Bool
 	appendErr    error
 	onAppend     func()
 	onFetch      func(int32)
@@ -1681,6 +1743,19 @@ func (s *reviewCmdStoreBarrierSession) Expunge(
 	return nil
 }
 
+type reviewEarlyRejectSession struct {
+	*reviewCmdStoreBarrierSession
+}
+
+// Lower the advertised limit once so the server refuses the synchronizing
+// literal before sending a continuation or calling the session's Append.
+func (s *reviewEarlyRejectSession) AppendLimit() uint32 {
+	if s.barrier.rejectNext.Swap(false) {
+		return 4096
+	}
+	return 1 << 20
+}
+
 func startReviewCmdStoreBarrierServer(t *testing.T, barrier *reviewCmdStoreBarrier) (string, *imapmemserver.User) {
 	t.Helper()
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
@@ -1693,7 +1768,11 @@ func startReviewCmdStoreBarrierServer(t *testing.T, barrier *reviewCmdStoreBarri
 		Caps:         emersionimap.CapSet{emersionimap.CapIMAP4rev1: {}, emersionimap.CapUIDPlus: {}},
 		InsecureAuth: true,
 		NewSession: func(conn *imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
-			return &reviewCmdStoreBarrierSession{Session: memServer.NewSession(), barrier: barrier}, nil, nil
+			session := &reviewCmdStoreBarrierSession{Session: memServer.NewSession(), barrier: barrier}
+			if barrier.flagMode == "early" {
+				return &reviewEarlyRejectSession{session}, nil, nil
+			}
+			return session, nil, nil
 		},
 	})
 	go func() { _ = server.Serve(ln) }()
