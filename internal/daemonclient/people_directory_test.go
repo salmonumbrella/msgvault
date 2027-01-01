@@ -42,6 +42,9 @@ func TestPeopleBrowserListDirectoryMapsQueryAndResponse(t *testing.T) {
                 "primary_channel":"chat","contact_state":"active",
                 "last_contact_at":"2026-08-20T12:30:00.123456789Z",
                 "group_ids":[2,9],"categories":null,"organizations":null
+            },{
+                "id":8,"vcard_uid":"person-uid-8","revision":1,
+                "group_ids":[],"categories":[],"organizations":[]
             }]
         }`)
 	}))
@@ -61,7 +64,7 @@ func TestPeopleBrowserListDirectoryMapsQueryAndResponse(t *testing.T) {
 	})
 	require.NoError(err)
 	require.NotNil(page)
-	require.Len(page.People, 1)
+	require.Len(page.People, 2)
 
 	assert.Equal(map[string]string{
 		"q": "Alice", "group": "9", "cadence": "listed",
@@ -89,6 +92,7 @@ func TestPeopleBrowserListDirectoryMapsQueryAndResponse(t *testing.T) {
 		LastContactAt: new(time.Date(2026, 8, 20, 12, 30, 0, 123456789, time.UTC)),
 		Categories:    []string{}, Organizations: []string{},
 	}, page.People[0])
+	assert.Equal([]int64{}, page.People[1].GroupIDs)
 	var _ peoplebrowser.DirectoryLister = engine
 }
 
@@ -126,7 +130,6 @@ func TestPeopleBrowserDirectoryCadenceRoundTrip(t *testing.T) {
 	require.NotNil(page.CadenceCoverage)
 	assert.Equal(4, page.CadenceCoverage.Total)
 	p := page.People[0]
-	assert.Equal([]int64{}, p.GroupIDs)
 	assert.Equal("email", p.LastContactChannel)
 	assert.Equal("A", p.Cadence.List)
 	require.NotNil(p.Cadence.FrequencyDays)
