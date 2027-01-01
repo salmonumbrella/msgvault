@@ -231,22 +231,9 @@ func (s *Store) changePersonCategoryContext(ctx context.Context, value, replacem
 		if err := s.lockIdentityMutationTxContext(ctx, tx); err != nil {
 			return err
 		}
-		type member struct {
-			personID, id int64
-			original     string
-			source       Provenance
-			currentCard  bool
-		}
-		members, err := queryProfileRowsTx(ctx, tx, `
-			SELECT person_id, id, original_value, source, EXISTS (
-				SELECT 1 FROM carddav_resources r JOIN persons p ON p.id = r.person_id
-				WHERE r.person_id = c.person_id AND r.person_revision_at_bind = p.revision
-			) FROM person_categories c
+		members, err := queryProfileRowsTx(ctx, tx, personCategorySelect+`
 			WHERE normalized_value = ? AND active_until IS NULL AND superseded_at IS NULL
-			ORDER BY person_id`, func(row scanner) (*member, error) {
-			var m member
-			return &m, row.Scan(&m.personID, &m.id, &m.original, &m.source, &m.currentCard)
-		}, normalized)
+			ORDER BY person_id`, scanPersonCategory, normalized)
 		if err != nil {
 			return err
 		}
@@ -254,30 +241,33 @@ func (s *Store) changePersonCategoryContext(ctx context.Context, value, replacem
 			return ErrPersonCategoryNotFound
 		}
 		for _, m := range members {
-			if m.original == replacement {
+			if m.OriginalValue == replacement {
 				continue
 			}
-			// Advance both baselines only for clean imports. Published cards must
-			// keep their old hash so the next push includes the tag change.
-			var cleanCards []int64
-			if m.currentCard {
-				cleanCards, err = s.cleanCardDAVResourcesTx(ctx, tx, 0, m.personID)
-				if err != nil {
-					return err
-				}
-				if err := s.advanceCardDAVAutomaticBindingBaselineTx(ctx, tx, m.personID); err != nil {
-					return err
-				}
-			}
-			if err := s.bumpPersonRevisionsTx(ctx, tx, m.personID); err != nil {
+			// A clean card can still have a stale binding revision after a user edit.
+			cleanCards, err := s.cleanCardDAVResourcesTx(ctx, tx, 0, m.PersonID)
+			if err != nil {
 				return err
 			}
-			if err := s.supersedePersonCategoryTx(ctx, tx, m.personID, m.id, nil); err != nil {
+			if err := s.advanceCardDAVAutomaticBindingBaselineTx(ctx, tx, m.PersonID); err != nil {
+				return err
+			}
+			if err := s.bumpPersonRevisionsTx(ctx, tx, m.PersonID); err != nil {
+				return err
+			}
+			if err := s.supersedePersonCategoryTx(ctx, tx, m.PersonID, m.Envelope.ID, nil); err != nil {
 				return err
 			}
 			if replacement != "" {
-				_, err := s.addPersonCategoryTx(ctx, tx, m.personID, PersonCategoryInput{
-					OriginalValue: replacement, Envelope: ValueEnvelopeInput{Source: m.source},
+				env := m.Envelope
+				_, err := s.addPersonCategoryTx(ctx, tx, m.PersonID, PersonCategoryInput{
+					OriginalValue: replacement,
+					Envelope: ValueEnvelopeInput{
+						Pref: env.Pref, Ordinal: &env.Ordinal, TypeLabel: env.TypeLabel,
+						TypeTokens: env.TypeTokens, VCard: env.VCard, Source: env.Source,
+						SourceRef: env.SourceRef, SourceResourceUID: env.SourceResourceUID,
+						Confidence: env.Confidence, ActiveFrom: env.ActiveFrom, ActiveUntil: env.ActiveUntil,
+					},
 				})
 				// Keep an existing target's spelling and provenance.
 				if err != nil && !errors.Is(err, ErrPersonCategoryDuplicate) {

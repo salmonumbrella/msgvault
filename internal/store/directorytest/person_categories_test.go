@@ -59,7 +59,11 @@ func TestPersonCategoryCatalog(t *testing.T) {
 	add := func(id int64, value string) {
 		t.Helper()
 		_, err := st.AddPersonCategoryContext(ctx, id, store.PersonCategoryInput{
-			OriginalValue: value, Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+			OriginalValue: value,
+			Envelope: store.ValueEnvelopeInput{
+				Source: store.ProvenanceUser, SourceRef: new("card-1"),
+				Pref: new(2), TypeTokens: []string{"work"},
+			},
 		})
 		require.NoError(err)
 	}
@@ -107,6 +111,10 @@ func TestPersonCategoryCatalog(t *testing.T) {
 	current := profile(alice)
 	require.Len(current.Categories, 1)
 	assert.Equal("Investor", current.Categories[0].OriginalValue)
+	env := current.Categories[0].Envelope
+	assert.Equal(new(2), env.Pref)
+	assert.Equal([]string{"work"}, env.TypeTokens)
+	assert.Equal(new("card-1"), env.SourceRef)
 	assert.Equal(b.Person.Revision+1, profile(bob).Person.Revision)
 
 	n, err = st.DeletePersonCategoryContext(ctx, " INVESTOR ")

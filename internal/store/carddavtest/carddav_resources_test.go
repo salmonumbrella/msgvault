@@ -712,17 +712,18 @@ func TestCardDAVApplyDoesNotRebaseOnETagOnlyOrUserOwnedState(t *testing.T) {
 
 func TestCardDAVCategoryChangesPreserveRemoteUpdates(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		source    store.Provenance
-		wantPhone bool
+		name          string
+		source        store.Provenance
+		wantPhone     bool
+		wantConflicts int
 	}{
-		{"unchanged", store.ProvenanceEnrichment, true},
-		{"rename", store.ProvenanceEnrichment, true},
-		{"published", store.ProvenanceEnrichment, false},
-		{"merge", store.ProvenanceExtraction, true},
-		{"delete", store.ProvenanceExtraction, true},
-		{"user rename", store.ProvenanceUser, false},
-		{"user by hand", store.ProvenanceUser, false},
+		{"unchanged", store.ProvenanceEnrichment, true, 0},
+		{"rename", store.ProvenanceEnrichment, true, 0},
+		{"published", store.ProvenanceEnrichment, false, 0},
+		{"merge", store.ProvenanceExtraction, true, 0},
+		{"delete", store.ProvenanceExtraction, true, 0},
+		{"user rename", store.ProvenanceUser, false, 0},
+		{"user by hand", store.ProvenanceUser, false, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require := require.New(t)
@@ -826,11 +827,10 @@ func TestCardDAVCategoryChangesPreserveRemoteUpdates(t *testing.T) {
 			require.NoError(err)
 			points, err := st.ListPersonContactPointsContext(ctx, id, true)
 			require.NoError(err)
+			assert.Len(t, conflicts, tc.wantConflicts)
 			if tc.wantPhone {
-				assert.Empty(t, conflicts)
 				assert.Contains(t, contactPointValues(points), phone)
 			} else {
-				assert.Len(t, conflicts, 1)
 				assert.NotContains(t, contactPointValues(points), phone)
 			}
 		})
