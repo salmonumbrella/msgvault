@@ -2,7 +2,7 @@
   import { ConfirmDialog, isComposingKey, SegmentedControl } from '@kenn-io/kit-ui';
   import type { APIClient } from '../../api/client';
   import { deleteDayEntry, updateDayEntry } from '../../api/generated/api/api';
-  import type { DailyNoteEntry, NoteTarget } from '../../api/generated/models';
+  import type { DailyNoteEntry, NoteTarget, UpdateDailyNoteEntryRequest } from '../../api/generated/models';
   import { errorMessage } from '../../api/session.svelte';
   import { noteSegments } from '../../notes/body';
   import { civilDateLabel } from '../../timeline/format';
@@ -43,8 +43,11 @@
   let kind = $state<NoteKind>('note');
   let busy = $state(false);
   let failure = $state('');
+  // The entry as the dialog opened on it. Only what differs from it is sent, so other edits stay.
+  let opened: { entry: DailyNoteEntry; mentioned: Set<number> };
 
   function edit(): void {
+    opened = { entry, mentioned };
     body = entry.body;
     kind = entry.kind;
     failure = '';
@@ -66,10 +69,18 @@
     }
   }
 
-  function save(): Promise<void> {
-    // People the old text mentioned follow the new text. The others stay, and a note always keeps one.
-    const kept = entry.person_ids.filter((id) => !mentioned.has(id));
-    return run(() => updateDayEntry({ id: entry.id }, { body: body.trim(), kind, person_ids: kept.length ? kept : [personID] }, client));
+  async function save(): Promise<void> {
+    const change: UpdateDailyNoteEntryRequest = {};
+    if (kind !== opened.entry.kind) change.kind = kind;
+    if (body.trim() !== opened.entry.body) {
+      // People the old text mentioned follow the new text. The others stay, and a note always keeps one.
+      const kept = opened.entry.person_ids.filter((id) => !opened.mentioned.has(id));
+      change.body = body.trim();
+      change.person_ids = kept.length ? kept : [personID];
+    }
+    // The server refuses an edit that changes nothing.
+    if (Object.keys(change).length) await run(() => updateDayEntry({ id: entry.id }, change, client));
+    else editing = false;
   }
 
   function keydown(event: KeyboardEvent): void {

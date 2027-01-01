@@ -59,6 +59,27 @@ describe('NoteEntryCard', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it.each([
+    { change: 'the kind', text: undefined, kind: 'Email', sent: [{ kind: 'email' }] },
+    { change: 'the text', text: 'Rewritten', kind: undefined, sent: [{ body: 'Rewritten', person_ids: [7] }] },
+    { change: 'nothing', text: 'Entry 1 ', kind: undefined, sent: [] },
+  ])('sends only what an edit changed: $change', async ({ text, kind, sent }) => {
+    const { client, calls } = fakeClient(() => Response.json(entry(1)));
+    const props = { client, personID: 7, onChanged: vi.fn(), entry: entry(1) };
+    const view = render(NoteEntryCard, props);
+
+    await choose('Edit');
+    const field = await screen.findByRole('textbox', { name: 'Note' });
+    // Another edit of the note arrives while the dialog is open.
+    await view.rerender({ ...props, entry: entry(1, { body: 'Met @[Alex Example](person:8)', kind: 'call', person_ids: [7, 8] }) });
+    if (text) await fireEvent.input(field, { target: { value: text } });
+    if (kind) await fireEvent.click(screen.getByRole('radio', { name: kind }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(calls.map((call) => call.body)).toEqual(sent);
+  });
+
   it.each(['metaKey', 'ctrlKey'])('saves an edit on %s+Enter, unless the note is empty', async (modifier) => {
     const { client, calls } = fakeClient(() => Response.json(entry(1)));
     const onChanged = vi.fn();
@@ -80,7 +101,8 @@ describe('NoteEntryCard', () => {
     render(NoteEntryCard, { client: fakeClient(() => undefined).client, personID: 7, onChanged, entry: entry(1) });
 
     await choose('Edit');
-    await fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    await fireEvent.input(await screen.findByRole('textbox', { name: 'Note' }), { target: { value: 'Rewritten' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     expect(await screen.findByText("Couldn't save the changes")).toBeDefined();
     expect(screen.getByRole('dialog')).toBeDefined();
