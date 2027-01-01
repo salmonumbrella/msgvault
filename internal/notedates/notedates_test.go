@@ -110,6 +110,8 @@ func TestFindRejects(t *testing.T) {
 	today := time.Date(2026, 10, 13, 0, 0, 0, 0, time.UTC)
 	for _, text := range []string{
 		"Call a week from Friday", "Call two weeks after Friday", "Call before Friday",
+		"Call a week on Friday", "Call two weeks on Friday", "Call Friday week",
+		"Call Friday fortnight", "Call a fortnight on Friday", "Send the weekly Friday update",
 		"Call every Friday", "Not Friday, call Tuesday", "We met last Friday",
 		"Do not call Friday, call Tuesday", "Don't call Alex Friday", "Don’t call Alex Friday", "Never call Friday",
 		"Upgrade to 1.5 may break, check tomorrow",
