@@ -529,8 +529,16 @@ call `get_person_profile`, where attribute values retain their `source` and
 
 ## Group people
 
-Use the owner-only HTTP API to organize saved people. A person can belong to
-several groups. For example, send `{"name":"Investors","icon":"briefcase"}` to
+Organize saved people into groups in the Web UI under **Settings → People →
+Groups**, or through the owner-only HTTP API. A person can belong to several
+groups.
+
+In Settings you can make, rename, reorder, and delete groups, change their
+icons, add people, and open a group's people in the People list. **Undo** takes
+out the person you just added. To remove people later, use the API. See
+[Settings › People](/docs/web-ui/#background-jobs-and-past-runs) for the controls.
+
+With the API, send `{"name":"Investors","icon":"briefcase"}` to
 `POST /api/v1/person-groups`. The new group goes last. Names must be unique
 after trimming spaces and ignoring case. A blank icon defaults to `users`.
 

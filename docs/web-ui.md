@@ -523,6 +523,9 @@ and two date fields, **Last contacted after** and **Last contacted before**.
 Each active filter appears as a chip with a remove button. The **Sort** menu
 orders profiles by **Most recent**, **Name**, or **Least recently contacted**.
 
+A group is also a filter on this list, but the **Filter** menu doesn't offer
+it. Open it from **Settings → People → Groups** with **Show in People**.
+
 When you select a saved profile, msgvault opens **Messages** and the calendar
 if the person has archived activity, or **Details** if they do not. Each field
 value has its own row that you can click to edit. Below the existing values,
@@ -579,8 +582,8 @@ rejection, sentence sources, and earlier versions. Generating a brief requires
 a consented provider and uses its budget; see
 [person briefs](/docs/usage/people-briefs/).
 
-You can manage organizations, connection types, and field definitions under
-**Settings → People**, where catalog edits save immediately.
+You can manage organizations, connection types, field definitions, and groups
+under **Settings → People**, where catalog edits save immediately.
 
 To review potential merges, choose **Filter → Possible duplicates** and compare
 names, addresses, activity, and evidence. The People badge counts waiting pairs
@@ -836,6 +839,18 @@ history through **View CardDAV operations**.
 sensitivity, and active state. Use **Search fields** to filter the displayed
 names, descriptions, and metadata. Custom fields offer **Edit**.
 
+**Groups**, in the same place, lists your groups of saved people with their
+icons and how many people each holds. **New group** asks for a name and an icon
+and puts the group last. Two groups can't share a name. On each row:
+
+- **Show in People** replaces the People list's filters and search with this
+  group. Remove the group's chip there to clear it.
+- The add button searches saved people. Choosing one adds them and shows a
+  message with **Undo** for a few seconds.
+- The arrows move the group up or down.
+- The pencil renames the group, and selecting its icon changes the icon.
+- The delete button asks first. Deleting a group keeps its people.
+
 **Settings Overview** shows current feature status, and **Details** opens live
 counts for configured Visual search, including features with no past run.
 
@@ -924,7 +939,7 @@ shared local embedding server recorded for msgvault when no dedicated provider
 is configured. **People** holds **People lookups**, named enrichment providers,
 People sweep profiles, **Fields kept updated** (the fields **Keep this profile
 updated** may change, with sensitive fields folded until you open them), plus
-**Fields**, **Organizations**, and connection types. **Connections** holds the
+**Fields**, **Organizations**, connection types, and **Groups**. **Connections** holds the
 Tasks and Kata integrations. **Contacts** manages CardDAV accounts and lets you
 sign in to Microsoft contacts with a device-code link and copyable code.
 **Sources** includes source settings, attachment rules, and **Download remote
