@@ -1,9 +1,9 @@
 import { todayStr } from '@kenn-io/kit-ui';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { textDraft } from '../../drafts';
-import NoteComposer from './NoteComposer.svelte';
+import NoteComposer, { waitingFiles } from './NoteComposer.svelte';
 import { entry, fakeClient, type Call } from './fixtures.test-support';
 
 const ENTRIES = /^\/api\/v1\/days\/[\d-]+\/entries$/;
@@ -25,8 +25,93 @@ const followUp = () => screen.getByRole<HTMLInputElement>('textbox', { name: 'Fo
 const type = (field: HTMLElement, value: string) => fireEvent.input(field, { target: { value } });
 const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save note' }));
 const writes = (calls: Call[]) => calls.filter((call) => call.method === 'POST' && !call.query.dry_run);
+const paths = (calls: Call[]) => writes(calls).map((call) => call.path);
+const FILES = '/api/v1/days/entries/41/files';
+const image = new File(['png'], 'whiteboard.png', { type: 'image/png' });
+const pdf = new File(['pdf'], 'plan.pdf', { type: 'application/pdf' });
+const attach = (...files: File[]) => fireEvent.drop(screen.getByRole('group', { name: 'New note' }), { dataTransfer: { types: ['Files'], files } });
+const paste = (files: File[], text = '') => fireEvent.paste(note(), { clipboardData: { files, getData: () => text } });
+const attached = (file: File) => Response.json({ id: 5, entry_id: 41, filename: file.name }, { status: 201 });
 
 describe('NoteComposer', () => {
+  // Waiting files live as long as the module.
+  afterEach(() => { for (const id of Object.keys(waitingFiles)) delete waitingFiles[Number(id)]; });
+
+  it('uploads a pasted image after saving a note for it', async () => {
+    const append = vi.spyOn(FormData.prototype, 'append');
+    const { client, calls } = answers((call) => call.path === FILES ? attached(image) : undefined);
+    render(NoteComposer, { client, personID: 7 });
+
+    // A spreadsheet copies a picture of its cells too, which must not be attached.
+    await paste([new File(['png'], 'image.png')], 'Q1\t40');
+    expect(screen.queryByRole('list', { name: 'Files to attach' })).toBeNull();
+    await paste([image]);
+    expect(screen.getByRole('list', { name: 'Files to attach' }).textContent).toContain('whiteboard.png');
+    expect(calls).toEqual([]);
+    await save();
+
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Files to attach' })).toBeNull());
+    expect(paths(calls)).toEqual([`/api/v1/days/${todayStr()}/entries`, FILES]);
+    expect(calls[0]?.body).toMatchObject({ body: 'Attached files' });
+    expect(append).toHaveBeenCalledWith('file', image);
+  });
+
+  it('refuses a large file or an unknown type before any request', async () => {
+    const { client, calls } = answers();
+    render(NoteComposer, { client, personID: 7 });
+    const large = new File(['x'], 'scan.pdf');
+    Object.defineProperty(large, 'size', { value: 60 << 20 });
+
+    await attach(large);
+    expect(screen.getByText('Files must be 50 MB or smaller.')).toBeDefined();
+    await attach(new File(['x'], 'page.html'));
+    expect(screen.getByText('Only PDF, PNG, JPEG, GIF, WebP, text, Markdown and CSV files can be attached.')).toBeDefined();
+    expect(screen.queryByRole('list', { name: 'Files to attach' })).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it('keeps the files and uploads nothing when the note cannot be saved', async () => {
+    const { client, calls } = fakeClient(() => undefined);
+    render(NoteComposer, { client, personID: 7 });
+    await type(note(), 'Talked about the deck');
+    await attach(pdf);
+    await save();
+
+    expect(await screen.findByText("Couldn't save the note")).toBeDefined();
+    expect(paths(calls)).toEqual([`/api/v1/days/${todayStr()}/entries`]);
+    expect(screen.getByRole('button', { name: 'Remove plan.pdf' })).toBeDefined();
+  });
+
+  it('retries a failed file on its own note, across a remount, and keeps it off the next note', async () => {
+    let failing = true;
+    const { client, calls } = answers((call) => {
+      if (call.path === REMINDERS && !call.query.dry_run) return Response.json({ id: 3, due_date: '2026-10-20', source_entry_id: 41 }, { status: 201 });
+      if (call.path !== FILES) return undefined;
+      return failing ? Response.json({ error: 'internal_error', message: 'disk full' }, { status: 500 }) : attached(pdf);
+    });
+    const first = render(NoteComposer, { client, personID: 7 });
+    await attach(pdf);
+    await type(followUp(), 'Call Friday');
+    await save();
+
+    expect(await screen.findByText("Couldn't attach plan.pdf")).toBeDefined();
+    expect(screen.getByText('disk full')).toBeDefined();
+    expect(writes(calls)[0]?.body).toMatchObject({ source_entry: { body: 'Attached files' } });
+    first.unmount();
+    render(NoteComposer, { client, personID: 7 });
+    calls.length = 0;
+    await type(note(), 'Later words');
+    await save();
+    await waitFor(() => expect(note().value).toBe(''));
+    expect(paths(calls)).toEqual([`/api/v1/days/${todayStr()}/entries`]);
+
+    failing = false;
+    calls.length = 0;
+    await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Files to attach' })).toBeNull());
+    expect(paths(calls)).toEqual([FILES]);
+  });
+
   it('disables a composer mounted during a save, then empties it', async () => {
     let release!: (response: Response) => void;
     const held = new Promise<Response>((resolve) => release = resolve);

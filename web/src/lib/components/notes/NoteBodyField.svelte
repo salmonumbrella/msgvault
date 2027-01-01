@@ -4,8 +4,8 @@
   import { listDirectoryPeople } from '../../api/generated/api/api';
   import { mentionToken } from '../../notes/body';
 
-  let { client, personID, value = $bindable(''), placeholder = '', disabled = false }:
-    { client: APIClient; personID: number; value?: string; placeholder?: string; disabled?: boolean } = $props();
+  let { client, personID, value = $bindable(''), placeholder = '', disabled = false, onpaste }:
+    { client: APIClient; personID: number; value?: string; placeholder?: string; disabled?: boolean; onpaste?: (event: ClipboardEvent) => void } = $props();
 
   async function search(query: string): Promise<MentionOption[]> {
     // One more than the menu shows, because this page's person is left out.
@@ -17,7 +17,7 @@
   }
 </script>
 
-<MentionTextarea bind:value {search} trigger="@" rows={3} {placeholder} ariaLabel="Note" class="note-body" {disabled}>
+<MentionTextarea bind:value {search} trigger="@" rows={3} {placeholder} ariaLabel="Note" class="note-body" {disabled} {onpaste}>
   {#snippet option(item)}<span class="name">{item.label}</span>{#if item.meta}<span class="meta">{item.meta}</span>{/if}{/snippet}
 </MentionTextarea>
 

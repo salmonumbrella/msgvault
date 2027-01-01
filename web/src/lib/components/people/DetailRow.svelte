@@ -127,6 +127,8 @@
 
   .actions :global(.kit-menu__trigger) { width: var(--control-h); height: var(--control-h); min-height: var(--control-h); padding: 0; }
   .meta + .actions { align-self: baseline; }
+  /* A long name, such as a file's, wraps inside the menu instead of leaving it. */
+  .actions :global(.kit-menu__item) { overflow-wrap: anywhere; white-space: normal; }
 
   /* Keep labeled values beside their labels on phones; rows without labels let actions wrap below. */
   @media (max-width: 640px) {

@@ -108,6 +108,29 @@ describe('NoteEntryCard', () => {
     expect(onChanged).not.toHaveBeenCalled();
   });
 
+  it('shows an image and a document link, and removes a file after asking', async () => {
+    const { client, calls } = fakeClient(() => new Response(null, { status: 204 }));
+    const onChanged = vi.fn();
+    const file = (id: number, filename: string, mime_type: string) => ({ id, entry_id: 1, filename, mime_type, size_bytes: 2048, created_at: '2026-10-13T10:00:00Z' });
+    render(NoteEntryCard, {
+      client, personID: 7, onChanged,
+      entry: entry(1, { files: [file(5, 'whiteboard.png', 'image/png'), file(6, 'plan.pdf', 'application/pdf')] }),
+    });
+
+    expect(screen.getByRole('img', { name: 'whiteboard.png' }).getAttribute('src')).toBe('/api/v1/days/entries/files/5/content');
+    const link = screen.getByRole('link', { name: 'plan.pdf' });
+    expect([link.getAttribute('href'), link.getAttribute('download')]).toEqual(['/api/v1/days/entries/files/6/content', 'plan.pdf']);
+    expect(screen.getByText('2 KB')).toBeDefined();
+
+    await choose('Remove plan.pdf');
+    expect(await screen.findByRole('dialog', { name: 'Remove this file?' })).toBeDefined();
+    expect(screen.getByText(/^plan\.pdf is removed/)).toBeDefined();
+    expect(calls).toEqual([]);
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove file' }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledOnce());
+    expect(calls).toMatchObject([{ method: 'DELETE', path: '/api/v1/days/entries/files/6' }]);
+  });
+
   it('deletes after confirmation, and reports a failure', async () => {
     let failing = true;
     const { client, calls } = fakeClient(() => failing ? undefined : new Response(null, { status: 204 }));
