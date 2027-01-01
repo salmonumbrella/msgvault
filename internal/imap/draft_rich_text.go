@@ -18,7 +18,15 @@ import (
 	xhtml "golang.org/x/net/html"
 )
 
+type draftLink struct {
+	href              string
+	text              strings.Builder
+	first, start, end int
+	image, remove     bool
+}
+
 type draftTextSpan struct {
+	link               *draftLink
 	start, end         int // byte offsets in the plain-text alternative
 	htmlStart, htmlEnd int // byte offsets in the original HTML
 	value              string
@@ -404,11 +412,7 @@ func editDraftHTML(original, plain, edited string) (string, error) {
 		}
 		return blockStack[len(blockStack)-1].raw
 	}
-	var link *struct {
-		href  string
-		first int
-		text  strings.Builder
-	}
+	var link *draftLink
 	for {
 		kind := tok.Next()
 		if kind == xhtml.ErrorToken {
@@ -442,15 +446,14 @@ func editDraftHTML(original, plain, edited string) (string, error) {
 			if tag == "body" {
 				afterBodyClose = false
 			}
+			if hidden == "" && tag == "img" && link != nil {
+				link.image = true
+			}
 			if hidden == "" && tag == "a" && kind == xhtml.StartTagToken {
 				if link != nil {
 					return "", errors.New("nested draft links are ambiguous")
 				}
-				link = &struct {
-					href  string
-					first int
-					text  strings.Builder
-				}{first: len(spans)}
+				link = &draftLink{first: len(spans), start: start}
 				for hasAttr {
 					key, value, more := tok.TagAttr()
 					if string(key) == "href" {
@@ -504,6 +507,8 @@ func editDraftHTML(original, plain, edited string) (string, error) {
 				}
 			}
 			if tag == "a" && link != nil {
+				link.end = htmlAt
+				link.remove = link.href != "" && !link.image && strings.TrimSpace(link.text.String()) != ""
 				if isDisplayedLinkAddress(link.href, link.text.String()) {
 					for i := link.first; i < len(spans); i++ {
 						spans[i].linkAddress = true
@@ -560,7 +565,7 @@ func editDraftHTML(original, plain, edited string) (string, error) {
 			boldGap, listGap = false, false
 			block := currentBlock()
 			spans = appendDraftBreak(spans, original[:start], plain[:at], plainAt, block)
-			span := draftTextSpan{start: at, end: at + len(positions) - 1, positions: positions, htmlStart: start, htmlEnd: htmlAt, value: decoded, block: block, inList: listDepth > 0}
+			span := draftTextSpan{link: link, start: at, end: at + len(positions) - 1, positions: positions, htmlStart: start, htmlEnd: htmlAt, value: decoded, block: block, inList: listDepth > 0}
 			if decoded != value {
 				for offset, r := range decoded {
 					if r == '\u00a0' {
@@ -712,10 +717,37 @@ func editDraftHTML(original, plain, edited string) (string, error) {
 			i++
 		}
 	}
+	// Keep the entire link if any of its text survives, even across inline tags.
+	for _, span := range spans {
+		if span.link == nil || !span.link.remove {
+			continue
+		}
+		value, err := udiff.Apply(plain[span.start:span.end], span.edits)
+		if err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(value) != "" {
+			span.link.remove = false
+		}
+	}
 	var result strings.Builder
 	marks := make(map[int]bool)
 	last := 0
 	for _, span := range spans {
+		if span.htmlStart < last {
+			continue // Already removed with its enclosing link.
+		}
+		if link := span.link; link != nil && link.remove {
+			if last > link.start {
+				return "", formatting
+			}
+			result.WriteString(original[last:link.start])
+			if deletingLines {
+				marks[result.Len()] = draftDeletesBlankAfter(plain, span.end, edits)
+			}
+			last = link.end
+			continue
+		}
 		if len(span.edits) == 0 {
 			continue
 		}
@@ -951,6 +983,11 @@ func (s *draftBlocks) tag(tok *xhtml.Tokenizer, kind xhtml.TokenType, raw, rest 
 			return true
 		}
 		return false
+	case "a":
+		// A remaining link may have been empty before the edit.
+		if kind == xhtml.StartTagToken && draftAttrs(tok)["href"] != "" {
+			top.content = true
+		}
 	case "img":
 		s.content()
 		return false

@@ -566,3 +566,49 @@ func TestDraftHTMLInsertions(t *testing.T) {
 		}
 	}
 }
+
+func TestRichDraftDeletedLinks(t *testing.T) {
+	const review = "https://example.test/internal-review"
+	const agenda = "https://example.test/agenda"
+	const keep = `<a href="https://example.test/agenda">https://example.test/agenda</a>`
+	const empty = `<a HREF='https://example.test/empty'></a>`
+	for _, tc := range []struct{ name, start, sep, end string }{
+		{"paragraphs", "<p>", "</p><p>", "</p>"},
+		{"divs", "<div>", "</div><div>", "</div>"},
+		{"breaks", "", "<br>", ""},
+		{"div breaks", "<div>", "<br>", "</div>"},
+		{"rows", "<table><tr><td>", "</td></tr><tr><td>", "</td></tr></table>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			markup := tc.start + "Friday meeting" + empty + tc.sep + `<a href="` + review + `">` + review + "</a>" + tc.sep + keep + tc.end
+			got, err := editDraftHTML(markup, "Friday meeting\n"+review+"\n"+agenda, "Friday meeting\n"+agenda)
+			require.NoError(t, err)
+			assert.NotContains(t, got, review)
+			assert.Contains(t, got, empty)
+			assert.Contains(t, got, keep)
+		})
+	}
+
+	got, err := editDraftHTML("<p>"+empty+"Remove</p><p>Keep</p>", "Remove\nKeep", "Keep")
+	require.NoError(t, err)
+	assert.Contains(t, got, empty)
+
+	const open = `<a href="https://example.test/review">`
+	const image = `<img src="cid:logo">`
+	for _, tc := range []struct{ inner, plain, edit, want string }{
+		{"review", "Go: review!", "Go: !", "Go: !"},
+		{"<span>review</span>", "Go: review!\nNext", "Next", "Next"},
+		{"review" + image, "Go: review!", "Go: !", "Go: " + open + image + "</a>!"},
+		{"review notes", "Go: review notes!", "Go: review!", "Go: " + open + "review</a>!"},
+	} {
+		t.Run(tc.inner, func(t *testing.T) {
+			markup := "Go: " + open + tc.inner + "</a>!"
+			if strings.Contains(tc.plain, "\n") {
+				markup += "<br>Next"
+			}
+			got, err := editDraftHTML(markup, tc.plain, tc.edit)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}

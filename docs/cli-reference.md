@@ -1029,8 +1029,10 @@ above a list that opens the draft. Text added outside the markers of a bold word
 with no other formatting isn't bold.
 
 To delete a paragraph, list item, or other whole line, leave it out of `--body`.
-Its links go with it, and the blank line after it stays unless you leave that
-out too. If the draft has formatting, delete lines in one edit and
+Its links go with it, even in a table or when lines are separated by line
+breaks. Deleting all the text in a link also removes the link unless it
+still contains an image. The blank line after a deleted line stays unless
+you leave it out too. If the draft has formatting, delete lines in one edit and
 change words in another, and don't renumber a list you delete from.
 
 These edits are refused when the draft has formatting:
