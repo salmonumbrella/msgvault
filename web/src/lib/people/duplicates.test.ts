@@ -8,6 +8,16 @@ function side(id: number): SavedSide {
   return { ...profile, etag: `"person-${id}-r${profile.person.revision}"`, identities: [] };
 }
 
+it('keeps case-sensitive URL paths distinct in the comparison and preview', () => {
+  const a = side(7), b = side(9);
+  for (const [profile, value] of [[a, 'https://example.com/Ada'], [b, 'https://example.com/ada']] as const) {
+    profile.contact_points.push({ address_kind: 'url', original_value: value, normalized_value: value, identity_key: value,
+      normalization: 'none', normalization_version: 1, person_id: profile.person.id, envelope: envelope(profile.person.id) });
+  }
+  expect(comparisonRows(a, b).find(row => row.key === 'other')?.same).toBe(false);
+  expect(mergeOutcomeLines(a, b)[1]).toContain('1 other contact');
+});
+
 it('counts linked contacts toward the suggested keeper', () => {
   expect(suggestKeeper(side(9), side(7))).toBe(9);
 });

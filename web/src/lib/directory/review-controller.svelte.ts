@@ -255,19 +255,19 @@ export class DirectoryReviewController {
     if (!row || this.disposed) return;
     this.prioritizeSenders(row);
     this.comparisonAbort = new AbortController();
-    const { signal } = this.comparisonAbort;
-    const options = { ...this.client, signal };
+    const options = { ...this.client, signal: this.comparisonAbort.signal };
     await Promise.all((['left', 'right'] as const).map(async side => {
       const id = savedID(row, side);
-      if (!id) return;
+      if (!id || (side === 'right' && id === savedID(row, 'left'))) return;
       const [profile, links] = await Promise.all([
         getPersonStructuredProfile({ id }, options).catch(() => undefined),
         listPersonIdentities({ id }, options).catch(() => undefined),
       ]);
-      if (signal.aborted) return;
+      if (options.signal.aborted) return;
       const data = profile?.data, etag = profile?.response.headers.get('ETag');
       this.profiles[side] = links?.data && data?.person?.id === id && isMatchingPersonRevisionETag(etag, data.person)
         ? { ...data, etag, identities: links.data.identities ?? [] } : 'failed';
+      if (side === 'left' && id === savedID(row, 'right')) this.profiles.right = this.profiles.left;
     }));
   }
   chooseKeeper(id: number): void {
@@ -371,10 +371,9 @@ export class DirectoryReviewController {
       for (const side of ['left', 'right'] as const) {
         const key = endpointKey(candidate, side);
         const kind = candidate[`${side}_kind`], id = candidate[`${side}_id`];
-        const saved = savedID(candidate, side);
-        if (saved) {
+        if (kind === 'person') {
           const label = candidate.review?.[side];
-          this.summaries.set(key, { id, name: label?.name || `Person ${saved}`, address: label?.detail || 'Saved person', lastAt: null });
+          this.summaries.set(key, { id, name: label?.name || `Person ${id}`, address: label?.detail || 'Saved person', lastAt: null });
         } else if (kind !== 'participant') {
           this.summaries.set(key, { id, name: ENDPOINT_NAMES[kind] ?? 'Unknown', address: candidate.normalized_value ?? '', lastAt: null });
         } else if (!this.summaries.has(key) && !this.lookupQueue.includes(key)) this.lookupQueue.push(key);
@@ -462,11 +461,11 @@ export class DirectoryReviewController {
     let result: IdentityDecisionResult | undefined;
     try {
       if (!review_token) return result = { ok: false, kind: 'error', status: 0, message: 'Refresh the review before deciding.' };
-      const body = notes.trim() ? { review_token, notes: notes.trim() } : { review_token };
       const decide = decision === 'accept' ? generatedAcceptIdentityMatchCandidate : generatedRejectIdentityMatchCandidate;
-      const response = merge
+      const check = await decide({ id }, { review_token, notes: notes.trim() || undefined }, { ...this.client, ...options });
+      const response = merge && check.error?.error === 'person_merge_required'
         ? await mergeSavedPeople(this.client, merge.survivor, merge.absorbed, merge.key, options)
-        : await decide({ id }, body, { ...this.client, ...options });
+        : check;
       if (!this.ownsDecision(id, abort)) return { ok: false, kind: 'error', status: 0, message: 'Decision was superseded.' };
       if ('message' in response || ('response' in response && !response.data)) {
         const saved = 'message' in response;
@@ -482,8 +481,7 @@ export class DirectoryReviewController {
       }
       if (decision === 'accept') this.invalidateSummaries();
       const success = 'result' in response ? response : undefined;
-      const senderPair = candidate.left_kind === 'participant' && candidate.right_kind === 'participant';
-      const recorded = success && senderPair
+      const recorded = success && candidate.left_kind === 'participant' && candidate.right_kind === 'participant'
         ? await this.recordSenderPair(id, success.survivor.id, abort.signal).catch(() => undefined) : undefined;
       const data = 'result' in response ? recorded ?? response.result : response.data!;
       const decided = 'result' in response ? recorded?.candidate ?? candidate : response.data!.candidate;
@@ -497,6 +495,7 @@ export class DirectoryReviewController {
       result = { ok: true, candidate: decided, cacheState: data.cache_state, identityRevision: data.identity_revision, merge: success };
       await Promise.resolve().then(() => this.onSettled(result!)).catch(() => undefined);
       const refreshed = await this.loadIdentityPage();
+      if (refreshed && success && this.isReviewContextCurrent(context) && this.rows.some(row => row.id === id)) this.status += ' Review the refreshed pair to finish.';
       if (!refreshed && success && this.pageError && this.isReviewContextCurrent(context)) {
         const affected = new Set<number | undefined>([success.survivor.id, success.result.merge.absorbed_person_id]);
         this.rows = this.rows.filter(row => !affected.has(savedID(row, 'left')) && !affected.has(savedID(row, 'right')));

@@ -69,7 +69,7 @@ function values(side: ComparisonSide) {
   function add(field: Field, value: string, key = value) {
     if (!value.trim()) return;
     if (!result.has(field)) result.set(field, new Map());
-    result.get(field)!.set(key.trim().toLowerCase(), value.trim());
+    result.get(field)!.set(key.trim(), value.trim());
   }
   function contact(kind: string, value: string, point?: PersonContactPoint) {
     const field = kind === 'email' || kind === 'phone' ? kind : 'other';

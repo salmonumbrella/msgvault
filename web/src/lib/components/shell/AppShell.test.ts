@@ -4088,6 +4088,7 @@ it('opens the survivor and refreshes the duplicate pair after merging saved peop
     if (path.endsWith('/identity/cache-refresh')) { refreshes++; return Response.json({ identity_revision: 8, cache_state: 'ready' }); }
     if (path.endsWith('/people/directory')) return Response.json({ people: merged ? [directoryPerson(7)] : [directoryPerson(7), directoryPerson(9)] });
     if (path.endsWith('/identity/match-candidates')) return Response.json({ candidates: merged ? [] : [{ ...pair, left_kind: 'person', left_id: 7, right_kind: 'person', right_id: 9, actionable: false, blocker: 'person_merge_required' }], limit: 11, offset: 0 });
+    if (path.endsWith('/review/accept')) return Response.json({ error: 'person_merge_required' }, { status: 409 });
     if (path.endsWith('/people/7/merge')) { merged = true; return Response.json({ ...mergeResult({ ...profile(7), revision: 5, participant_ids: [1, 2] }, 'stale'), carddav_publish_opt_out: true }, { headers: { ETag: '"person-7-r5"' } }); }
     if (/\/people\/(7|9)\/profile$/.test(path)) { const id = Number(path.split('/').at(-2)); if (merged && id === 9) return Response.json({ message: 'Person no longer exists' }, { status: 404 }); return Response.json({ person: profile(id), names: [], contact_points: [], addresses: [], dates: [], categories: [], media: [] }, { headers: { ETag: id === 7 ? '"person-7-r4"' : '"person-9-r2"' } }); }
     if (/\/people\/(7|9)$/.test(path)) { const id = Number(path.split('/').at(-1)); if (merged && id === 9) return Response.json({ message: 'Person no longer exists' }, { status: 404 }); return Response.json(profile(id), { headers: { ETag: id === 7 ? '"person-7-r4"' : '"person-9-r2"' } }); }
@@ -4135,6 +4136,7 @@ it('decides duplicate pairs from the keyboard, once per press', async () => {
     const path = new URL(request.url).pathname;
     if (request.method === 'POST' && /\/(merge|accept|reject)$/.test(path)) {
       posts.push(path);
+      if (path.endsWith('/accept')) return Response.json({ error: 'person_merge_required' }, { status: 409 });
       if (path.endsWith('/merge')) return Response.json(mergeResult(person(7, 3, [700, 900])), { headers: { ETag: '"person-7-r3"' } });
     }
     const id = Number(path.match(/\/people\/(\d+)/)?.[1]);
@@ -4204,7 +4206,7 @@ it('decides duplicate pairs from the keyboard, once per press', async () => {
     await press('l', { repeat: true });
     expect(posts).toEqual([]);
     await fireEvent(window, new Event('pagehide'));
-    await waitFor(() => expect(posts).toEqual(['/api/v1/people/7/merge']));
+    await waitFor(() => expect(posts).toEqual(['/api/v1/identity/match-candidates/17/review/accept', '/api/v1/people/7/merge']));
     state.commitNavigation({ workspace: 'relationships', peopleDuplicates: false });
     await tick();
     for (const key of ['ArrowLeft', 'ArrowRight']) expect(await press(key, {}, document.body)).toBe(true);

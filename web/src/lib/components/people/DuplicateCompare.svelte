@@ -116,12 +116,13 @@
       <header>
         <div class="columns notes">
           {#each sides as side (side.which)}
+            {@const summary = controller.summaries.get(side.key)}
             <div>
               {#if side.data === 'failed'}
                 <p class="warning">{history ? 'These details are unavailable.' : "These details couldn't load."}</p>
                 {#if !history}<Button label="Retry" size="sm" onclick={() => side.id ? controller.openPair(candidate) : controller.retrySummary(side.key)} />{/if}
-              {:else if side.data && !('person' in side.data) && side.data.count !== undefined}
-                <p>{messageCount(side.data.count)}{side.data.lastAt ? `, last ${formatRelativeTime(side.data.lastAt)}` : ''}, across all linked contacts</p>
+              {:else if summary && summary !== 'failed' && summary.count !== undefined}
+                <p>{messageCount(summary.count)}{summary.lastAt ? `, last ${formatRelativeTime(summary.lastAt)}` : ''}, across all linked contacts</p>
               {/if}
             </div>
           {/each}
@@ -159,7 +160,7 @@
         <section class="outcome" aria-labelledby={`outcome-${candidate.id}`}>
           <h3 id={`outcome-${candidate.id}`}>After the merge</h3>
           <ul>{#each mergeOutcomeLines(merge.survivor, merge.absorbed) as line (line)}<li>{line}</li>{/each}</ul>
-          <p class="muted">You can undo for up to 8 seconds, until you decide another pair or leave this page. After that, you may be able to split them from {personName(merge.survivor.person)}'s History, but not always.</p>
+          <p class="muted">You can undo for up to 8 seconds, until you decide another pair or leave this page. Closing this tab during Undo can interrupt the merge. You may be able to split them later from {personName(merge.survivor.person)}'s History, but not always.</p>
         </section>
       {/if}
 

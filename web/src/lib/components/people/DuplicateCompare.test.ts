@@ -73,11 +73,17 @@ it.each([
   expect(screen.queryByText('Notes are saved only with Keep separate.') !== null).toBe(dropped);
 });
 
+it('shows activity for both saved senders', async () => {
+  await open(senders(7, 9));
+  await waitFor(() => expect(screen.queryAllByText(/^3 messages, last .+, across all linked contacts$/)).toHaveLength(2));
+});
+
 it('says an open pair is already one person, and what each choice then does', async () => {
-  await open({ ...senders(7, 7), actionable: true, blocker: undefined });
+  const { requests } = await open({ ...senders(7, 7), actionable: true, blocker: undefined });
   expect(await screen.findByText(
     'Both already belong to Person 7. Merge only records the pair, linking the two senders. Keep separate adds no link; both stay with Person 7.',
   )).toBeDefined();
+  expect(requests.filter(r => r.url.includes('/people/7/'))).toHaveLength(2);
 });
 
 it.each(['failProfiles', 'failIdentities'])('keeps Keep separate available and retries %s', async failure => {

@@ -419,7 +419,10 @@ categories and linked contacts. Some details work differently:
   automatic updates may change those fields.
 
 **Undo** works for up to 8 seconds. Deciding another pair, changing pages or
-leaving the view saves the decision sooner. After that, you may be able to
+leaving the view starts saving the decision sooner. When merging saved people,
+keep the tab open until the merge finishes. If you close it during **Undo**,
+check Possible duplicates again to see whether the pair still needs review.
+After a merge, you may be able to
 [split the two people](/docs/web-ui/#saved-profiles-and-possible-duplicates)
 from the kept person's **History**, but not always. That's also where to find a
 merge of two saved people; **History** in Possible duplicates doesn't list it.
