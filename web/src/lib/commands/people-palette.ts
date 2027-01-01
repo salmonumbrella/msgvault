@@ -1,7 +1,8 @@
 import { jsonCodec, Setting, type PaletteCommand } from '@kenn-io/kit-ui';
 import type { APIClient } from '../api/client';
 import { listDirectoryPeople, listPersonIdentities } from '../api/generated/api/api';
-import type { ListDirectoryPeopleParams } from '../api/generated/models';
+import type { DirectoryPersonSummary, ListDirectoryPeopleParams } from '../api/generated/models';
+import { errorMessage } from '../api/session.svelte';
 import { dialTarget } from '../people/contact-links';
 import { compactDate } from '../util/dates';
 
@@ -9,6 +10,7 @@ export interface PalettePerson {
   id: number;
   label: string;
   description?: string;
+  summary?: DirectoryPersonSummary;
 }
 
 async function contactLabel(id: number, client: APIClient, signal: AbortSignal) {
@@ -39,18 +41,25 @@ export async function findPalettePeople(
   filters: ListDirectoryPeopleParams,
   signal: AbortSignal,
 ): Promise<PalettePerson[]> {
-  const { data } = await listDirectoryPeople({ ...filters, ...directorySearch(text), limit: 20 }, { ...client, signal });
-  if (!data) throw new Error("Couldn't search people");
+  return (await palettePeoplePage(client, text, { ...filters, limit: 20 }, signal)).people;
+}
 
-  return Promise.all(data.people.map(async person => {
+export async function palettePeoplePage(
+  client: APIClient, text: string, params: ListDirectoryPeopleParams, signal: AbortSignal,
+) {
+  const { data, error } = await listDirectoryPeople({ ...params, ...directorySearch(text) }, { ...client, signal });
+  if (!data) throw new Error(errorMessage(error, "Couldn't search people"));
+
+  const people = await Promise.all(data.people.map(async person => {
     const { id, last_contact_at } = person;
     const label = person.display_name?.trim() || await contactLabel(id, client, signal).catch(() => undefined) || `Person ${id}`;
     const description = [
       person.organizations.join(', '),
       last_contact_at && `Last contact ${compactDate(last_contact_at)}`,
     ].filter(Boolean).join(' · ') || undefined;
-    return { id, label, description };
+    return { id, label, description, summary: person };
   }));
+  return { people, more: !!data.next_cursor };
 }
 
 export function personRow({ id, label, description }: PalettePerson, section: 'People' | 'Recent'): PaletteCommand {
