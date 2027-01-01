@@ -107,7 +107,7 @@ func (s backupStatus) save(path string) error {
 	return fileutil.SecureReplaceFile(path, data, 0600)
 }
 
-func (b Scheduled) repositoryDue(checked string, now time.Time) (*backup.Repo, bool, error) {
+func (b Scheduled) repositoryDue(status backupStatus, now time.Time) (*backup.Repo, bool, error) {
 	r, err := backup.Open(b.Repo)
 	if err != nil {
 		return nil, false, fmt.Errorf("opening backup repository: %w", err)
@@ -116,12 +116,13 @@ func (b Scheduled) repositoryDue(checked string, now time.Time) (*backup.Repo, b
 	if err != nil {
 		return nil, false, fmt.Errorf("reading newest snapshot: %w", err)
 	}
-	due, err := b.due(latest, checked, now)
+	due, err := b.due(latest, status, now)
 	return r, due, err
 }
 
-func (b Scheduled) due(latest *backup.Manifest, checked string, now time.Time) (bool, error) {
-	if latest == nil || (latest.Options.Tag == ScheduledTag && latest.SnapshotID != checked) {
+func (b Scheduled) due(latest *backup.Manifest, status backupStatus, now time.Time) (bool, error) {
+	if latest == nil || (latest.Options.Tag == ScheduledTag && status.LastAttempt.Error != "" &&
+		latest.SnapshotID != status.LastVerified.SnapshotID) {
 		return true, nil
 	}
 	created, err := time.Parse(time.RFC3339, latest.CreatedAt)
@@ -149,7 +150,7 @@ func (b Scheduled) Run(ctx context.Context) (err error) {
 	}()
 	status := readStatus(b.StatusPath)
 	now := b.Now().UTC()
-	r, due, err := b.repositoryDue(status.LastVerified.SnapshotID, now)
+	r, due, err := b.repositoryDue(status, now)
 	if err == nil && !due {
 		return nil
 	}
@@ -177,10 +178,8 @@ func (b Scheduled) Run(ctx context.Context) (err error) {
 	if strings.TrimSpace(id) == "" {
 		return errors.New("backup create returned an empty snapshot ID")
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	result, err := backup.Verify(ctx, r, backupapp.New(b.Version), backup.VerifyOptions{SnapshotID: id, Quick: true})
+	app := backupapp.New(b.Version)
+	result, err := backup.Verify(ctx, r, app, backup.VerifyOptions{SnapshotID: id, Quick: true})
 	if err != nil {
 		return fmt.Errorf("checking snapshot %s: %w", id, err)
 	}
@@ -192,8 +191,6 @@ func (b Scheduled) Run(ctx context.Context) (err error) {
 	if b.Keep == 0 {
 		return nil
 	}
-	if err := status.save(b.StatusPath); err != nil {
-		return err
-	}
-	return RunPrune(ctx, io.Discard, r, b.Version, b.Keep, false, false)
+	_, err = applyBackupRetention(ctx, r, app, b.Keep, false, false)
+	return err
 }

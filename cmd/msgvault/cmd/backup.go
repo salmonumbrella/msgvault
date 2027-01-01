@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/backup"
@@ -601,6 +602,7 @@ func newBackupFreezer(ctx context.Context, cfg *config.Config) (backup.FreezeCoo
 	// cleanup request that releases an already-open freeze window.
 	client, err := newDaemonCLIClient(context.WithoutCancel(ctx), daemonclient.Config{
 		URL:              urlFromDaemonRuntime(rt),
+		BusyWaitLimit:    12 * time.Hour,
 		APIKey:           cfg.Server.AuthenticationKey(),
 		LocalDaemonToken: rt.Record.Metadata[runtimeShutdownToken],
 		AllowInsecure:    true,

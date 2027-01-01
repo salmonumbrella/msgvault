@@ -2535,6 +2535,21 @@ func TestDatabaseLabelHidesCredentials(t *testing.T) {
 }
 
 func TestLoadWithBackupConfig(t *testing.T) {
+	t.Run("whitespace is a literal repository name", func(t *testing.T) {
+		t.Setenv("MSGVAULT_BACKUP_REPO", "")
+		cfg := BackupConfig{Repo: "   ", Schedule: "0 3 * * *"}
+		require.NoError(t, cfg.Validate())
+	})
+	t.Run("edit schedule with environment repository", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("MSGVAULT_BACKUP_REPO", filepath.Join(dir, "backups"))
+		path := filepath.Join(dir, "config.toml")
+		before, err := ReadConfigFile(path)
+		require.NoError(t, err)
+		_, err = EditConfigFilePrivate(path, before.ETag, []Edit{{Key: "backup.schedule", Value: "0 3 * * *"}})
+		require.NoError(t, err)
+	})
+
 	tests := []struct {
 		name            string
 		configContent   string
@@ -2701,6 +2716,11 @@ repo = "backups"
 	require.NoError(err, "Load")
 
 	expected := filepath.Join(tmpDir, "backups")
+	assert.Equal(expected, cfg.Backup.Repo)
+
+	t.Setenv("MSGVAULT_HOME", tmpDir)
+	cfg, err = Load("", "")
+	require.NoError(err)
 	assert.Equal(expected, cfg.Backup.Repo)
 }
 

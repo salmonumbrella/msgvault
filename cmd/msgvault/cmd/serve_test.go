@@ -362,6 +362,9 @@ func TestRunServeStartsReadOnlyWithoutOAuthConfig(t *testing.T) {
 	dataDir := t.TempDir()
 	cfg = lifecycleTestConfig(dataDir)
 	cfg.Server.APIPort = 0
+	cfg.Analytics.Engine = config.AnalyticsEngineSQL
+	// February 31 never ticks. Only startup can record the missing repository.
+	cfg.Backup = config.BackupConfig{Schedule: "0 3 31 2 *", Repo: filepath.Join(dataDir, "missing")}
 	t.Cleanup(func() { cfg = oldCfg })
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -374,6 +377,10 @@ func TestRunServeStartsReadOnlyWithoutOAuthConfig(t *testing.T) {
 	}()
 
 	waitForServeHealth(t, cfg.Data.DataDir, errCh)
+	assert.Eventually(t, func() bool {
+		data, _ := os.ReadFile(filepath.Join(dataDir, "backup-status.json"))
+		return strings.Contains(string(data), "opening backup repository")
+	}, 10*time.Second, 20*time.Millisecond)
 	cancel()
 
 	select {

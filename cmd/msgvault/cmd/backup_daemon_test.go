@@ -7,12 +7,14 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/daemon"
 	"go.kenn.io/msgvault/internal/apiprotocol"
+	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
 
@@ -72,6 +74,7 @@ func TestNewBackupFreezerUsesCommandContextAndCLIMode(t *testing.T) {
 func TestNewBackupFreezerEndsFreezeAfterCommandCancellation(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
+	var begins atomic.Int32
 	var beginMarker atomic.Value
 	var endMarker atomic.Value
 
@@ -82,8 +85,14 @@ func TestNewBackupFreezerEndsFreezeAfterCommandCancellation(t *testing.T) {
 	}))
 	mux.HandleFunc("/api/v1/backup/freeze/begin", func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(http.MethodPost, r.Method)
-		beginMarker.Store(r.Header.Get(apiprotocol.ClientClassHeader))
+		w.Header().Set("Connection", "close")
 		w.Header().Set("Content-Type", "application/json")
+		if begins.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"operation_in_progress","message":"import running"}`))
+			return
+		}
+		beginMarker.Store(r.Header.Get(apiprotocol.ClientClassHeader))
 		assert.NoError(json.NewEncoder(w).Encode(generated.BackupFreezeBeginResponse{
 			Token: "freeze-token",
 		}))
@@ -112,7 +121,10 @@ func TestNewBackupFreezerEndsFreezeAfterCommandCancellation(t *testing.T) {
 	require.NoError(err, "newBackupFreezer")
 	t.Cleanup(closeFreezer)
 
-	require.NoError(freezer.Begin(commandCtx), "begin freeze")
+	// A long import can keep the gate busy past the default one-minute limit.
+	t.Cleanup(daemonclient.SetOperationBusyRetryDelayForTest(2 * time.Minute))
+	synctest.Test(t, func(*testing.T) { err = freezer.Begin(commandCtx) })
+	require.NoError(err, "begin freeze after import")
 	cancelCommand()
 
 	cleanupCtx, cancelCleanup := context.WithTimeout(testCtx, 2*time.Second)

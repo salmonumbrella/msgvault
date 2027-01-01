@@ -33,6 +33,9 @@ func TestScheduledDue(t *testing.T) {
 	time.Local = time.FixedZone("test", 2*60*60)
 	t.Cleanup(func() { time.Local = local })
 	latest := &backup.Manifest{SnapshotID: "manual", CreatedAt: "2026-01-01T00:00:00Z"}
+	status := backupStatus{LastVerified: verified{SnapshotID: "previous"}}
+	tagged := *latest
+	tagged.Options.Tag = ScheduledTag
 	now := time.Date(2026, 1, 1, 1, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name, schedule string
@@ -41,11 +44,12 @@ func TestScheduledDue(t *testing.T) {
 	}{
 		{"first", "0 4 * * *", nil, true},
 		{"manual covers slot", "0 2 * * *", latest, false},
+		{"manual scheduled tag after clean run", "0 2 * * *", &tagged, false},
 		{"changed schedule at local slot", "0 3 * * *", latest, true},
 		{"no matching date", "0 3 31 2 *", latest, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			due, err := (Scheduled{Schedule: tc.schedule}).due(tc.latest, "", now)
+			due, err := (Scheduled{Schedule: tc.schedule}).due(tc.latest, status, now)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, due)
 		})

@@ -655,7 +655,7 @@ func (d *DiscordConfig) ApplyDefaults() {
 // Validate checks the backup schedule, retention and compression defaults.
 func (b *BackupConfig) Validate() error {
 	if b.Schedule != "" {
-		if strings.TrimSpace(b.Repo) == "" {
+		if b.Repo == "" && os.Getenv("MSGVAULT_BACKUP_REPO") == "" {
 			return errors.New("[backup] schedule needs [backup] repo")
 		}
 		if err := cronexpr.Validate(b.Schedule); err != nil {
@@ -1465,6 +1465,7 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 		configDir = absDir
 	}
 	cfg.Data.DatabaseURL = resolveDatabaseURL(cfg.Data.DatabaseURL, configDir)
+	cfg.Backup.Repo = resolveRelative(cfg.Backup.Repo, cfg.HomeDir)
 
 	// When --config is used, resolve relative paths against the config file's
 	// directory so behavior doesn't depend on the working directory.
@@ -1481,7 +1482,6 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 		for i := range cfg.WhatsAppApple {
 			cfg.WhatsAppApple[i].Path = resolveRelative(cfg.WhatsAppApple[i].Path, cfg.HomeDir)
 		}
-		cfg.Backup.Repo = resolveRelative(cfg.Backup.Repo, cfg.HomeDir)
 		for i := range cfg.Muesli {
 			cfg.Muesli[i].DBPath = resolveRelative(cfg.Muesli[i].DBPath, cfg.HomeDir)
 			cfg.Muesli[i].ContactsPath = resolveRelative(cfg.Muesli[i].ContactsPath, cfg.HomeDir)
