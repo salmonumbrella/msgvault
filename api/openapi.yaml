@@ -14130,6 +14130,8 @@ components:
           items:
             type: string
           type: array
+        consent_active:
+          type: boolean
         credential:
           $ref: "#/components/schemas/SecretSettingState"
         credential_id:
@@ -14182,6 +14184,7 @@ components:
         training_posture:
           type: string
       required:
+        - consent_active
         - name
         - kind
         - enabled

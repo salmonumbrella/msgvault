@@ -26,6 +26,7 @@ const settingsPersonEnrichmentProviderRoute = "/settings/person-enrichment/provi
 // PersonEnrichmentProviderSetting is the browser/TUI-safe provider policy.
 // APIKeyEnv and hard monetary caps deliberately remain host-only.
 type PersonEnrichmentProviderSetting struct {
+	ConsentActive         bool                `json:"consent_active"`
 	Notice                string              `json:"notice,omitempty"`
 	Name                  string              `json:"name"`
 	Kind                  string              `json:"kind" enum:"exa,sixtyfour"`

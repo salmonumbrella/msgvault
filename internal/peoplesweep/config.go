@@ -358,7 +358,7 @@ func defaultProviderConfig() ProviderConfig {
 func CustomProviderConfig(protocol Protocol, endpoint, model string, withoutKey bool) (ProviderConfig, error) {
 	capability, ok := ProtocolCapabilityFor(protocol)
 	if !ok {
-		return ProviderConfig{}, errors.New("choose a supported HTTP inference protocol")
+		return ProviderConfig{}, errors.New("choose a supported API style")
 	}
 	if strings.TrimSpace(model) == "" {
 		return ProviderConfig{}, errors.New("enter a model name")
@@ -372,7 +372,13 @@ func CustomProviderConfig(protocol Protocol, endpoint, model string, withoutKey 
 		provider.Auth, provider.Credential = AuthNone, CredentialNone
 	}
 	if err := (Config{}).validateHTTPProvider(provider, capability); err != nil {
-		return ProviderConfig{}, err
+		if withoutKey {
+			if !slices.Contains(capability.AuthSchemes, AuthNone) {
+				return ProviderConfig{}, errors.New("this API style requires an API key")
+			}
+			return ProviderConfig{}, errors.New("enter a local server endpoint to use No key")
+		}
+		return ProviderConfig{}, errors.New(strings.Replace(err.Error(), "[people.sweep.provider] ", "", 1))
 	}
 	return provider, nil
 }

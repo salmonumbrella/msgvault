@@ -7,6 +7,7 @@ import type { SecretSettingState } from "./secretSettingState";
 export interface PersonEnrichmentProviderSetting {
   allow_sensitive_targets: boolean;
   allowed_identifiers: string[];
+  consent_active: boolean;
   credential?: SecretSettingState;
   credential_id: string;
   enabled: boolean;
