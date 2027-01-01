@@ -65,11 +65,22 @@ msgvault refuses to preview or save a LinkedIn file without First Name,
 Last Name and Email Address columns. Google files need a numbered column
 such as `E-mail 1 - Value`, a Labels column or a Group Membership column.
 
-Run the command to preview the file on your configured daemon. Answer
-`yes` to upload it again and save, or `no` to leave the archive unchanged.
-The daemon checks matches again when you save. If your address book
-automatically publishes every person, it publishes imported people at the
-next sync.
+In the Web UI, open **Settings › Contacts** and find **Import contacts from a
+file**:
+
+1. Select the tab for your export: Apple, Google, LinkedIn or Facebook.
+2. Drop the file or choose it. The preview counts new people, matches and
+   entries to review, and saves nothing.
+3. Select **Import** to save, or **Cancel** to leave the archive unchanged.
+4. If entries need review, select **Review N possible duplicates**, where N
+   is the number of entries to review.
+
+**Recent imports** lists the 20 latest imports from the Web UI and the command
+line. **Not finished** marks an import that stopped early or is still running.
+
+From the command line, run `msgvault person import` to preview the file on
+your configured daemon. Answer `yes` to upload it again and save, or `no` to
+leave the archive unchanged.
 
 ```bash
 msgvault person import contacts.vcf --format vcard
@@ -82,8 +93,12 @@ and checks for matches again when you save. If an API client retries a
 completed save with the same token, it gets the original report, even if
 you’ve since edited, merged or split a profile.
 
+Either way, the daemon checks matches again when you save. If your address book
+automatically publishes every person, it publishes imported people at the
+next sync.
+
 **A newer Facebook export adds every friend again.** Facebook supplies
-names without addresses. Check **New** before saving.
+names without addresses. Check the number of new people before saving.
 
 Each file can contain up to 5,000 named entries and weigh up to 10 MiB.
 For a large address book, export smaller selections or turn off photo export

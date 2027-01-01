@@ -122,6 +122,7 @@ function fixture(doc: ReturnType<typeof settingsDoc> = settingsDoc(), extra?: (r
     if (path === '/api/v1/operations/status') return Response.json({ lanes: lanes() });
     if (path === '/api/v1/relationship-types') return Response.json({ relationship_types: [] });
     if (path === '/api/v1/attribute-definitions') return Response.json({ definitions: [] });
+    if (path === '/api/v1/people/imports') return Response.json({ imports: [] });
     if (path.startsWith('/api/v1/carddav')) {
       if (path.endsWith('/connections')) return Response.json({ connections: [] });
       if (path.endsWith('/status')) {

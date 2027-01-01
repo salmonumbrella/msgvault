@@ -86,6 +86,7 @@ export async function installCardDAV(page: Page, options: CardDAVFixtureOptions 
   let releaseHeldResolution: (() => void) | undefined;
 
   await page.route('**/api/v1/saved-views', route => route.fulfill({ json: { saved_views: [] } }));
+  await page.route('**/api/v1/people/imports', route => route.fulfill({ json: { imports: [] } }));
   await page.route('**/api/session', (route) =>
     route.fulfill({
       json: { auth_mode: 'loopback', https: false, plain_http_warning: false },

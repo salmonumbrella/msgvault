@@ -376,6 +376,10 @@
   }
 
   setContext('msgvault:open-carddav-operations', () => openOperations('carddav_sync'));
+  setContext('msgvault:open-duplicates', openDuplicates);
+  function openDuplicates(): void {
+    commitNavigation({ workspace: 'relationships', peopleDuplicates: true, identityState: 'candidate' });
+  }
   setContext('msgvault:hold-settings-leave', (hold: ExploreState['holdLeave'], cancel: ExploreState['cancelHeldLeave']) => {
     exploreState.holdLeave = hold;
     exploreState.cancelHeldLeave = cancel;
@@ -1124,7 +1128,7 @@
   const commandRegistry = createCommandRegistry(commandHandlers);
   const shellCommands = $derived([
     ...[...NAVIGATION_ITEMS, SETTINGS_ITEM, DELETIONS_ITEM].map(({ id, label, icon }) => ({ id: `go:${id}`, label, icon, section: 'Go to', run: () => openWorkspaceTab(id) })),
-    { id: 'go:duplicates', label: 'Possible duplicates', icon: Copy, section: 'Go to', run: () => commitNavigation({ workspace: 'relationships', peopleDuplicates: true, identityState: 'candidate' }) },
+    { id: 'go:duplicates', label: 'Possible duplicates', icon: Copy, section: 'Go to', run: openDuplicates },
     ...shellData.views.filter(view => !viewIncompatibility(view)).map(view => ({ id: `view:${view.id}`, label: view.name, icon: Bookmark, section: 'Saved views', run: () => void openSavedView(viewState(view)) })),
     { id: 'display', label: 'Display', icon: Palette, section: 'Appearance', run: () => { displayOpen = true; } }
   ]);
@@ -1453,7 +1457,7 @@
           openOperationAuthority,
           () => void shellData.jobs.refresh(true),
           operationsController,
-          () => directoryController.reloadFirstPage(),
+          () => { void shellData.refreshDuplicates(); return directoryController.reloadFirstPage(); },
           openDirectoryPerson
         )}{/if}
       {:else if exploreState.current.workspace === 'timeline'}

@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-28"
+last_edited: "2027-01-01"
 title: Web UI
 description: Browse messages and files, maintain people, and monitor archive work from your browser.
 ---
@@ -925,8 +925,9 @@ is configured. **People** holds **People lookups**, named enrichment providers,
 People sweep profiles, **Fields kept updated** (the fields **Keep this profile
 updated** may change, with sensitive fields folded until you open them), plus
 **Fields**, **Organizations**, and connection types. **Connections** holds the
-Tasks and Kata integrations. **Contacts** manages CardDAV accounts and lets you
-sign in to Microsoft contacts with a device-code link and copyable code.
+Tasks and Kata integrations. **Contacts** imports contact
+files, manages CardDAV accounts and lets you sign in to Microsoft contacts with
+a device-code link and copyable code.
 **Sources** includes source settings, attachment rules, and **Download remote
 images in email**, and **Advanced** includes **Server**, **Logs**, **Archive**,
 and **Deletion** (including **Allow deletion from the source server**).
@@ -1024,6 +1025,14 @@ text or visual embedding endpoint to another server, Settings clears its
 `api_key_env`. A person-enrichment provider always names a variable, so Settings
 refuses to move it while the daemon has that key. To use an environment key with
 the new server, edit `config.toml` on the daemon's computer.
+
+### Import a contacts file
+
+**Settings › Contacts** can also add people from an Apple, Google, LinkedIn or
+Facebook export, without connecting an account. You see a preview before
+anything is saved. See
+[Import a contacts file](/docs/usage/people/#import-a-contacts-file) for the
+steps, file limits and matching rules.
 
 ### CardDAV contacts
 

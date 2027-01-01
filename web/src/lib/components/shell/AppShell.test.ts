@@ -4536,3 +4536,55 @@ it('offers cache recovery after accepting a duplicate', async () => {
     await screen.findByText('Changes saved, but related views may be out of date.');
   } finally { rendered.unmount(); state.destroy(); }
 });
+
+it('counts the pairs a contact import queued and opens them, reread, from its result', async () => {
+  window.history.replaceState(null, '', '/');
+  let listReads = 0;
+  let queued = 0;
+  const report = { format: 'vcard', file_name: 'Contacts.vcf', status: 'complete', created_at: '2026-01-01T12:00:00Z', left_out: [],
+    counts: { created: 1, with_history: 0, matched: 0, review: 2, failed: 0, skipped: 0 }, preview_token: 'token-1' };
+  const client = createAPIClient(async input => {
+    const request = input instanceof Request ? input : new Request(input);
+    const url = new URL(request.url);
+    const path = url.pathname;
+    if (path.endsWith('/identity/match-candidates')) {
+      // The sidebar counts with a limit of 500; the duplicates list reads with its own.
+      const counting = url.searchParams.get('limit') === '500';
+      if (!counting) listReads++;
+      return Response.json({ candidates: Array.from({ length: counting ? queued : 0 }, () => ({})), limit: Number(url.searchParams.get('limit')), offset: 0 });
+    }
+    if (path === '/api/v1/people/imports') {
+      if (request.method === 'GET') return Response.json({ imports: [] });
+      if (!url.searchParams.has('dry_run')) queued = 2;
+      return Response.json(report, { status: url.searchParams.has('dry_run') ? 200 : 201 });
+    }
+    if (path === '/api/v1/carddav/books') return Response.json({ books: [] });
+    if (path === '/api/v1/carddav/connections') return Response.json({ connections: [] });
+    if (path === '/api/v1/carddav/conflicts') return Response.json({ conflicts: [] });
+    if (path === '/api/v1/settings') return Response.json({ settings: [], groups: [], pending_restart: false });
+    return meetingFixtureResponse(path) ?? Response.json(exploreResponse());
+  });
+  const settings = createRawSnippet<Parameters<NonNullable<ComponentProps<typeof AppShell>['settings']>>>((...args) => {
+    const openDuplicates = getContext('msgvault:open-duplicates');
+    return { render: () => '<div></div>', setup: element => {
+      const component = mount(SettingsWorkspace, { target: element, context: new Map([['msgvault:open-duplicates', openDuplicates]]),
+        props: { client, operationsController: args[8](), category: 'carddav', onDirectoryChange: args[9]() } });
+      return () => { void unmount(component); };
+    } };
+  });
+  const state = new ExploreState(null);
+  state.commitNavigation({ workspace: 'relationships', peopleDuplicates: true, identityState: 'candidate' });
+  const rendered = render(AppShell, { client, state, settings });
+  try {
+    await waitFor(() => expect(listReads).toBe(1));
+    await fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    await screen.findByRole('heading', { name: 'Import contacts from a file' });
+    await fireEvent.change(rendered.container.querySelector('input[type="file"]')!, { target: { files: [new File(['x'], 'Contacts.vcf')] } });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Import' }));
+    const review = await screen.findByRole('button', { name: 'Review 2 possible duplicates' });
+    await screen.findByRole('button', { name: 'People 2' });
+    await fireEvent.click(review);
+    await screen.findByRole('heading', { name: 'Possible duplicates' });
+    await waitFor(() => expect(listReads).toBe(2));
+  } finally { rendered.unmount(); state.destroy(); }
+});
