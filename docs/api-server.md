@@ -1226,8 +1226,10 @@ These owner-only operations manage [dated notes](usage/people.md#keep-dated-note
 
 While `link_previews` is on, msgvault fetches titles for the first five links in
 a saved `body`, including a reminder's `source_entry`. This can make the save
-take up to 5 seconds longer. A failed title doesn't fail the save. The reply
-doesn't include `link_titles`; read them from `GET /api/v1/people/{id}/entries`.
+take up to 4 seconds longer, plus up to 10 seconds if other archive work is
+running when the titles are ready to store. A failed title doesn't fail the
+save. The reply doesn't include `link_titles`; read them from
+`GET /api/v1/people/{id}/entries`.
 
 ### Person reminders
 
