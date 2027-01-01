@@ -2,6 +2,7 @@ import { emptyProfile } from '../../directory/profile-fixtures.test-support';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DirectoryController } from '../../directory/controller.svelte';
+import { parseExploreURLState } from '../../explore/state.svelte';
 import { createAPIClient } from '../../api/client';
 import { RelationshipsController, type RelationshipsMergeContext } from '../../relationships/controller.svelte';
 import { emptyCalendar } from './fixtures.test-support';
@@ -304,9 +305,16 @@ it('offers nothing but the notice for a missing person, even with the list targe
   try {
     expect(view.container.textContent).toContain('This person was merged into Ada Example.');
     expect(screen.queryByText("This person isn't in your archive anymore.")).toBeNull();
-    expect(screen.getAllByRole('button').map(button => button.textContent?.trim())).toEqual(['Ada Example']);
+    expect(screen.queryByRole('button')).toBeNull();
     expect(screen.queryByRole('radio')).toBeNull();
-    await fireEvent.click(screen.getByRole('button', { name: 'Ada Example' }));
+    const link = screen.getByRole('link', { name: 'Ada Example' });
+    const address = new URL(link.getAttribute('href')!, 'http://localhost');
+    expect(address.pathname).toBe('/');
+    expect(parseExploreURLState(address.search)).toMatchObject({ workspace: 'relationships', directoryPersonID: 9 });
+    // A modified click is the browser's, to open the address in a new tab.
+    expect(await fireEvent.click(link, { metaKey: true })).toBe(true);
+    expect(onOpenDirectoryPerson).not.toHaveBeenCalled();
+    expect(await fireEvent.click(link)).toBe(false);
     expect(onOpenDirectoryPerson).toHaveBeenCalledWith(9);
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }
 });

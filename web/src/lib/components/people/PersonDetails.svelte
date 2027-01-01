@@ -4,6 +4,7 @@
   import type { APIClient } from '../../api/client';
   import type { DirectoryController } from '../../directory/controller.svelte';
   import { formatContactDate } from '../../directory/labels';
+  import { followLink, personHref } from '../../explore/links';
   import PersonFields from './PersonFields.svelte';
   import DetailRow from './DetailRow.svelte';
   import DetailSection from './DetailSection.svelte';
@@ -31,7 +32,7 @@
   {#if directory.detailLoading}<p role="status">Loading details…</p>{/if}
   {#if bundle}
     {@const errors = Object.entries(bundle.errors).filter(([section]) => section !== 'attributes' || !profile).map(([, message]) => message)}
-    {#if bundle.mergedInto}{@const survivor = bundle.mergedInto}<p>This person was merged into <button class="link" type="button" onclick={() => onOpenPerson(survivor.id)}>{survivor.name}</button>.</p>
+    {#if bundle.mergedInto}{@const survivor = bundle.mergedInto}<p>This person was merged into <a class="link" href={personHref(survivor.id)} onclick={(event) => followLink(event, () => onOpenPerson(survivor.id))}>{survivor.name}</a>.</p>
     {:else if bundle.personNotFound}<InlineNotice message="This person isn't in your archive anymore." />
     {:else if errors.length}<InlineNotice message="Couldn't load these details." details={errors.join('\n')} actionLabel="Retry" onaction={() => void (profile ? profile.reload() : directory.loadSelection(personID))} />{/if}
   {/if}
@@ -65,7 +66,6 @@
   /* L2: sections 24 apart; the pane around them fills to 880 and ends 32 below the last one. */
   .details { display: flex; min-width: 0; flex-direction: column; gap: var(--space-section); }
   .details > p { margin: 0; color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
-  .link { padding: 0; border: 0; background: none; color: var(--link-ink); font: inherit; cursor: pointer; }
-  .link:hover { text-decoration: underline; }
+  .link { color: var(--link-ink); }
   .link:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-ring-offset, 2px); }
 </style>
