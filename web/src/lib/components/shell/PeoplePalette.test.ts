@@ -53,19 +53,15 @@ const options = () => screen.queryAllByRole('option').map((option) => option.tex
 
 beforeEach(() => localStorage.clear());
 afterEach(() => {
-  vi.useRealTimers();
   cleanup();
   for (const flash of [...getFlashes()]) dismissFlash(flash.id);
 });
 
 it('lists people in the server order, and Enter opens and remembers the first', async () => {
   const { opened, searches } = renderPalette(() => people(person(7, 'Ada Rivers'), person(8, 'Adam Lane')));
-  vi.useFakeTimers();
   await type('ada');
-  await vi.advanceTimersByTimeAsync(120);
-  vi.useRealTimers();
-  expect(searches).toEqual(['ada']);
   await screen.findByRole('option', { name: /Ada Rivers/ });
+  expect(searches).toEqual(['ada']);
   expect(options()).toEqual([
     expect.stringMatching(/Ada Rivers.*Example Labs/),
     expect.stringContaining('Adam Lane'),
@@ -92,6 +88,17 @@ it('runs a command typed exactly ahead of a matching person', async () => {
   await enter();
   expect(ran).toEqual(['go:relationships']);
   expect(opened).not.toHaveBeenCalled();
+
+  // A disabled parent hosts no child, so Enter opens the person.
+  cleanup();
+  const disabled = renderPalette(() => people(person(4, 'Source Example')), undefined, [
+    { id: 'open-grouping', label: 'Group by…', disabled: true, children: [{ id: 'group:source', label: 'Source' }] },
+  ]);
+  await type('source');
+  await screen.findByRole('option', { name: /Source Example/ });
+  await enter();
+  expect(disabled.opened).toHaveBeenCalledExactlyOnceWith(4);
+  expect(disabled.ran).toEqual([]);
 });
 
 it('keeps rows for earlier text listed but disabled, and drops them with the text', async () => {
@@ -134,10 +141,12 @@ it('shows three recent people when empty and none among other matches', async ()
   expect(options()).toEqual(['Recent 1', 'Recent 2', 'Recent 3', 'People'].map((label) => expect.stringContaining(label)));
   await type('?');
   expect(options()).toEqual(['Search archive for "?"']);
+  // Outlast the search debounce, which the next input would otherwise cancel.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(searches).toEqual([]);
   await type('peo');
   await waitFor(() => expect(options()).toContain('Create person "peo"'));
   expect(screen.queryByRole('option', { name: /Recent/ })).toBeNull();
-  // Punctuation was never searched.
   expect(searches).toEqual(['peo']);
   await type('');
   await enter();

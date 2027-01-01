@@ -933,25 +933,6 @@ describe('AppShell', () => {
     } finally { rendered.unmount(); state.destroy(); }
   });
 
-  // Grouping is disabled on Relationships, and so are its children.
-  it.each([
-    { workspace: 'everything', chain: ['source'] },
-    { workspace: 'relationships', chain: [] },
-  ])('puts a grouping typed exactly ahead of people in $workspace only where grouping applies', async ({ workspace, chain }) => {
-    window.history.replaceState(null, '', `/?workspace=${workspace}`);
-    const state = new ExploreState(window);
-    const rendered = render(AppShell, { client: createAPIClient(directoryPersonFetch()), state, enabled: false });
-    try {
-      await fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
-      const palette = await screen.findByRole('dialog', { name: 'Messages commands' });
-      const input = within(palette).getByRole('combobox');
-      await fireEvent.input(input, { target: { value: 'Source' } });
-      await within(palette).findByRole('option', { name: 'Synthetic Person' });
-      await fireEvent.keyDown(input, { key: 'Enter' });
-      expect(state.current.groupingChain).toEqual(chain);
-    } finally { rendered.unmount(); state.destroy(); }
-  });
-
   it('carries the Help search into the command palette and filters its commands', async () => {
     window.history.replaceState(null, '', '/?workspace=everything');
     const state = new ExploreState(window);
