@@ -60,9 +60,11 @@ entry contains the stored `attempt`, its `findings`, `citations`, and
 
 A finding includes the decision key and action, the target kind and key,
 a label, the display value, and `citation_ids` pointing to that entry's
-citations. The `still_current` flag is true while the profile retains the
-value set by that decision, including an unchanged past job. Lookups that
-produced no fact generation have an empty `findings` array.
+citations. The `still_current` flag is true only for the lookup that set the
+value the profile still holds, including an unchanged past job. A later
+lookup that finds the same value reports `false`, even when its action is
+`applied`. Lookups that produced no fact generation have an empty
+`findings` array.
 
 ### Person fact decisions
 
