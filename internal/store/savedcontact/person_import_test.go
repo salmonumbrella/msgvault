@@ -91,7 +91,9 @@ func TestPersonImportPreviewAndDetails(t *testing.T) {
 	detail, err := st.GetPersonImportContext(t.Context(), r.ID)
 	require.NoError(t, err)
 	require.Len(t, detail.Entries, 3)
-	assert.Equal(t, []string{"555-0100", "Engineer"}, detail.Entries[0].Unapplied)
+	assert.Equal(t, []string{"555-0100"}, detail.Entries[0].Unapplied)
+	assert.Equal(t, 1, detail.Omitted["TITLE"])
+	assert.Equal(t, preview.Omitted, detail.Omitted)
 	assert.Equal(t, "no_name", detail.Entries[1].Error)
 	assert.Contains(t, detail.Entries[2].Error, "name")
 	list, err = st.ListPersonImportsContext(t.Context())
@@ -109,6 +111,8 @@ EMAIL:ada@example.com
 TEL:tel:+12025550101
 ADR:;;One Street;Example;;;
 ADR:;;Two Street;Example;;;
+ORG:Example Labs
+TITLE:Engineer
 NOTE:Synthetic
 END:VCARD
 `
@@ -128,6 +132,9 @@ END:VCARD
 			if existing {
 				preview := importFile(t, st, "vcard", data, true)
 				assert.Equal(t, store.PersonImportCounts{WithHistory: 1}, preview.Counts)
+				require.Len(t, preview.Entries, 1)
+				assert.Equal(t, "Ada Example", preview.Entries[0].Name)
+				assert.Empty(t, preview.Entries[0].PersonUID)
 				id = curatedContact(f, store.ContactAddressEmail, email, nil)
 			}
 			r := importFile(t, st, "vcard", data, false)
@@ -138,10 +145,16 @@ END:VCARD
 			assert.ElementsMatch(t, []int64{sender, phone}, p.ParticipantIDs)
 			if existing {
 				assert.Equal(t, 1, r.Counts.Matched)
+				assert.Equal(t, map[string]int{"ORG": 1, "TITLE": 1, "ADR": 2, "NOTE": 1}, r.Omitted)
+				assert.Empty(t, r.Entries)
 				assert.Equal(t, id, p.ID)
 				assert.Equal(t, "Existing Example", *p.DisplayName)
 			} else {
 				assert.Equal(t, 1, r.Counts.WithHistory)
+				require.Len(t, r.Entries, 1)
+				assert.Equal(t, "with_history", r.Entries[0].Outcome)
+				assert.Equal(t, "Ada Example", r.Entries[0].Name)
+				assert.NotEmpty(t, r.Entries[0].PersonUID)
 			}
 			points, err := st.ListPersonContactPointsContext(ctx, p.ID, true)
 			require.NoError(t, err)
@@ -174,8 +187,9 @@ func TestPersonImportMultipleOwners(t *testing.T) {
 	const shared = "family@example.com"
 	a := curatedContact(f, store.ContactAddressEmail, shared, nil)
 	b := curatedContact(f, store.ContactAddressEmail, shared, nil)
-	data := "Name,E-mail 1 - Value\nFamily," + shared + "\n"
-	preview := importFile(t, f.Store, "google_csv", data, true)
+	const profile = "https://www.linkedin.com/in/family-example"
+	data := "First Name,Last Name,URL,Email Address\nFamily,Example," + profile + "," + shared + "\n"
+	preview := importFile(t, f.Store, "linkedin_csv", data, true)
 	assert.Equal(t, 1, preview.Counts.Review)
 	people, err := f.Store.ListPersonsContext(t.Context())
 	require.NoError(t, err)
@@ -186,8 +200,9 @@ func TestPersonImportMultipleOwners(t *testing.T) {
 	imports, err := f.Store.ListPersonImportsContext(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, imports)
-	r := importFile(t, f.Store, "google_csv", data, false)
+	r := importFile(t, f.Store, "linkedin_csv", data, false)
 	require.Len(t, r.Entries, 1)
+	assert.Equal(t, []string{profile}, r.Entries[0].Unapplied)
 	person, err := f.Store.GetPersonByUIDContext(t.Context(), r.Entries[0].PersonUID)
 	require.NoError(t, err)
 	candidates, err := f.Store.ListIdentityMatchCandidatesContext(t.Context(), []store.IdentityMatchState{store.IdentityMatchStateCandidate}, 10, 0)
@@ -203,7 +218,7 @@ func TestPersonImportMultipleOwners(t *testing.T) {
 		require.ErrorIs(t, err, store.ErrPersonBindingConflict)
 	}
 	assert.ElementsMatch(t, []int64{a, b}, owners)
-	assert.Equal(t, 1, importFile(t, f.Store, "google_csv", data, false).Counts.Matched)
+	assert.Equal(t, 1, importFile(t, f.Store, "linkedin_csv", data, false).Counts.Matched)
 }
 
 func TestPersonImportLinkedInAndLaterChat(t *testing.T) {
@@ -236,6 +251,10 @@ func TestPersonImportLinkedInAndLaterChat(t *testing.T) {
 		members = append(members, p.ParticipantIDs...)
 	}
 	assert.Contains(t, members, chat)
+
+	const fallback = "First Name,Last Name,URL,Email Address,Connected On\nDan,Example,,one@example.com,01 Jan 2020\nDan,Example,,two@example.com,01 Jan 2020\nDan,Example,,,02 Jan 2020\nDan,Example,,,03 Jan 2020\n"
+	assert.Equal(t, 4, importFile(t, st, "linkedin_csv", fallback, false).Counts.Created)
+	assert.Equal(t, 4, importFile(t, st, "linkedin_csv", fallback, false).Counts.Matched)
 }
 
 func TestPersonImportMergeAndSplit(t *testing.T) {
@@ -259,11 +278,42 @@ func TestPersonImportMergeAndSplit(t *testing.T) {
 	candidates, err := st.ListIdentityMatchCandidatesContext(ctx, []store.IdentityMatchState{store.IdentityMatchStateCandidate}, 10, 0)
 	require.NoError(t, err)
 	assert.Empty(t, candidates)
-	_, err = st.GetPersonMergeContext(ctx, merged.Merge.ID)
+	detail, err := st.GetPersonMergeContext(ctx, merged.Merge.ID)
 	require.NoError(t, err)
+	assert.Equal(t, "user", detail.Merge.Actor)
 	// Only the external key can resolve the retired UID now.
 	data = strings.ReplaceAll(data, "EMAIL:right@example.com\n", "")
 	assert.Equal(t, 1, importFile(t, st, "vcard", data, false).Counts.Matched)
 	_, err = st.SplitPersonMergeContext(ctx, store.PersonSplitRequest{SourcePersonID: left.ID, MergeID: merged.Merge.ID, ParticipantIDs: right.ParticipantIDs, ExpectedSourceRevision: merged.Person.Revision, IdempotencyKey: "import-pair-split", Actor: "user"})
 	require.NoError(t, err)
+}
+
+func TestPersonImportPhoneNumbers(t *testing.T) {
+	f := storetest.New(t)
+	curatedContact(f, store.ContactAddressPhone, "+12025550100", nil)
+	for _, number := range []string{"(202) 555-0100", "1 202 555 0100"} {
+		r := importFile(t, f.Store, "google_csv", "Name,Phone 1 - Value\nAda,"+number+"\n", true)
+		assert.Equal(t, 1, r.Counts.Matched, number)
+		assert.Empty(t, r.Entries)
+	}
+	for _, number := range []string{"555-0100", "612 345 678", "06 12 34 56 78", "0412 345 678", "+12025550100,99", "+12025550100x99", "tel:+12025550100;ext=99"} {
+		r := importFile(t, f.Store, "vcard", "BEGIN:VCARD\nVERSION:4.0\nFN:Ada\nTEL:"+number+"\nEND:VCARD\n", true)
+		assert.Equal(t, 1, r.Counts.Created, number)
+		require.Len(t, r.Entries, 1, number)
+		assert.Equal(t, []string{number}, r.Entries[0].Unapplied)
+	}
+}
+
+func TestPersonImportReexport(t *testing.T) {
+	for _, tc := range []struct{ format, data string }{
+		{"google_csv", "Name,Notes,Labels\nAda,One,Friends\nAda,Two,Friends\n"},
+		{"vcard", "BEGIN:VCARD\nVERSION:3.0\nFN:Ada\nADR:;;One;;;;\nCATEGORIES:Friends\nEND:VCARD\nBEGIN:VCARD\nVERSION:3.0\nFN:Ada\nADR:;;Two;;;;\nCATEGORIES:Friends\nEND:VCARD\n"},
+	} {
+		t.Run(tc.format, func(t *testing.T) {
+			st := testutil.NewTestStore(t)
+			assert.Equal(t, 2, importFile(t, st, tc.format, tc.data, false).Counts.Created)
+			again := strings.ReplaceAll(tc.data, "Friends", "Team")
+			assert.Equal(t, 2, importFile(t, st, tc.format, again, false).Counts.Matched)
+		})
+	}
 }

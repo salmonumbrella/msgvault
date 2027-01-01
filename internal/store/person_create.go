@@ -254,7 +254,7 @@ func (s *Store) CreateStandalonePersonContext(
 type standaloneValueOptions struct {
 	sourceRef        *string
 	skipAmbiguousOrg bool
-	unapplied        *[]string
+	omitted          map[string]int
 	// skipName leaves out the inferred formatted-name row, for a display
 	// name the source did not supply.
 	skipName bool
@@ -366,10 +366,10 @@ func (s *Store) createPersonEmploymentTx(
 		return fmt.Errorf("resolve person organization: %w", err)
 	}
 	if status == OrganizationAmbiguous {
-		if opts.unapplied != nil {
-			*opts.unapplied = append(*opts.unapplied, org)
+		if opts.omitted != nil {
+			opts.omitted["ORG"]++
 			if title != "" {
-				*opts.unapplied = append(*opts.unapplied, title)
+				opts.omitted["TITLE"]++
 			}
 			return nil
 		}

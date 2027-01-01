@@ -16,10 +16,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"go.kenn.io/msgvault/internal/fbmessenger"
 	"go.kenn.io/msgvault/internal/linkedin"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/textutil"
 	"go.kenn.io/msgvault/internal/vcard"
 )
 
@@ -53,6 +55,9 @@ func Parse(ctx context.Context, format string, r io.Reader) (store.PersonImportI
 		return empty, ErrTooLarge
 	}
 	data = bytes.TrimPrefix(data, []byte("\ufeff"))
+	if (format == "google_csv" || format == "linkedin_csv") && !utf8.Valid(data) {
+		data = []byte(textutil.EnsureUTF8(string(data)))
+	}
 	var f reader
 	f.Format = format
 	f.Omitted = map[string]int{}
@@ -84,6 +89,16 @@ func (f *reader) add(e store.PersonImportEntryInput) error {
 		e.Skip = "no_name"
 	}
 	if e.Skip == "" {
+		p := &e.Person
+		if strings.TrimSpace(p.Org) == "" && p.Title != "" {
+			f.Omitted["TITLE"]++
+			p.Title = ""
+		}
+		if e.ExternalKey == "" {
+			prefix, _, _ := strings.Cut(f.Format, "_")
+			e.ExternalKey = key(prefix, p.Name, p.Org, p.Title, p.Note,
+				fmt.Sprintf("%q", e.Addresses), fmt.Sprintf("%q", p.Emails), fmt.Sprintf("%q", p.Phones))
+		}
 		f.named++
 		if f.named > MaxImportEntries {
 			return ErrTooManyEntries
@@ -94,7 +109,7 @@ func (f *reader) add(e store.PersonImportEntryInput) error {
 }
 
 func key(prefix string, fields ...string) string {
-	return fmt.Sprintf("%s-sha256:%x", prefix, sha256.Sum256([]byte(strings.Join(fields, "|"))))
+	return fmt.Sprintf("%s-sha256:%x", prefix, sha256.Sum256(fmt.Appendf(nil, "%q", fields)))
 }
 
 func (f *reader) cards(ctx context.Context, data []byte) error {
@@ -123,118 +138,28 @@ func (f *reader) cards(ctx context.Context, data []byte) error {
 }
 
 func (f *reader) card(data []byte) error {
-	e, err := vcard.ParseResourceEnvelope(data)
+	c, err := vcard.ParseFileContact(data)
+	for kind, n := range c.Omitted {
+		f.Omitted[kind] += n
+	}
 	if err != nil {
 		return f.add(store.PersonImportEntryInput{Skip: "unreadable"})
 	}
-	group, err := e.IsGroup()
-	if err != nil {
-		return f.add(store.PersonImportEntryInput{Skip: "unreadable"})
-	}
-	if group {
+	if c.Group {
 		return f.add(store.PersonImportEntryInput{Skip: "group_card"})
 	}
-	var entry store.PersonImportEntryInput
-	var card vcard.Card
-	for _, o := range e.PropertyTree {
-		p := o.Property
-		card.Properties = append(card.Properties, p)
-		if err := f.property(&entry, e.RenderMetadata.StoredVersion, p); err != nil {
-			return f.add(store.PersonImportEntryInput{Skip: "unreadable"})
-		}
+	p := store.PersonCreateInput{Name: c.Name, Org: c.Org, Title: c.Title, Note: c.Note}
+	for _, point := range c.Emails {
+		p.Emails = append(p.Emails, store.PersonCreateContact(point))
 	}
-	if entry.Person.Name == "" {
-		entry.Person.Name = e.FallbackFullName()
+	for _, point := range c.Phones {
+		p.Phones = append(p.Phones, store.PersonCreateContact(point))
 	}
-	if entry.ExternalKey == "" {
-		var buf bytes.Buffer
-		if err := vcard.Encode(&buf, vcard.Document{Cards: []vcard.Card{card}}); err != nil {
-			return f.add(store.PersonImportEntryInput{Skip: "unreadable"})
-		}
-		entry.ExternalKey = key("vcard", buf.String())
+	entry := store.PersonImportEntryInput{Person: p, Addresses: c.Addresses}
+	if c.UID != "" {
+		entry.ExternalKey = "vcard-uid:" + c.UID
 	}
 	return f.add(entry)
-}
-
-func (f *reader) property(e *store.PersonImportEntryInput, v vcard.Version, p vcard.Property) error {
-	name := strings.ToUpper(p.Name)
-	person := &e.Person
-	switch name {
-	case "VERSION", "N":
-		return nil
-	case "FN":
-		value, err := vcard.FullNameValue(v, p)
-		person.Name = cmp.Or(person.Name, strings.TrimSpace(value))
-		return err
-	case "EMAIL", "TEL", "ORG", "ADR", "TITLE", "NOTE", "UID", "CATEGORIES", "NICKNAME":
-	default:
-		f.Omitted[name]++
-		return nil
-	}
-	raw, err := vcard.DecodeLegacyRawValue(p)
-	if err != nil {
-		return err
-	}
-	p.RawValue = raw
-	switch name {
-	case "CATEGORIES", "NICKNAME":
-		values, err := vcard.SplitTextList(raw)
-		if err != nil {
-			return err
-		}
-		for _, value := range values {
-			if strings.TrimSpace(value) != "" {
-				f.Omitted[name]++
-			}
-		}
-	case "EMAIL", "TEL":
-		value, _, err := vcard.ContactPointValue(v, p)
-		if err != nil {
-			return err
-		}
-		c := store.PersonCreateContact{Value: value}
-		for _, param := range p.ParametersNamed("TYPE") {
-			if len(param.Values) > 0 {
-				c.Type = strings.ToLower(param.Values[0].Decoded)
-				break
-			}
-		}
-		if name == "EMAIL" {
-			person.Emails = append(person.Emails, c)
-		} else {
-			person.Phones = append(person.Phones, c)
-		}
-	case "ORG", "ADR":
-		parts, err := vcard.SplitStructuredText(raw)
-		if err != nil {
-			return err
-		}
-		if name == "ORG" {
-			person.Org = cmp.Or(person.Org, strings.TrimSpace(parts[0]))
-		} else {
-			address := strings.Join(slices.DeleteFunc(parts, func(s string) bool { return strings.TrimSpace(s) == "" }), ", ")
-			if address != "" && !slices.Contains(e.Addresses, address) {
-				e.Addresses = append(e.Addresses, address)
-			}
-		}
-	default:
-		value, err := vcard.UnescapeText(raw)
-		if err != nil {
-			return err
-		}
-		value = strings.TrimSpace(value)
-		switch name {
-		case "TITLE":
-			person.Title = cmp.Or(person.Title, value)
-		case "NOTE":
-			person.Note = cmp.Or(person.Note, value)
-		case "UID":
-			if value != "" {
-				e.ExternalKey = "vcard-uid:" + value
-			}
-		}
-	}
-	return nil
 }
 
 func (f *reader) connection(row map[string]string) error {
@@ -244,7 +169,7 @@ func (f *reader) connection(row map[string]string) error {
 		p.Emails = []store.PersonCreateContact{{Value: email}}
 	}
 	profile, err := linkedin.ProfileURL(row["url"])
-	external := key("linkedin", first, last, p.Org)
+	external := key("linkedin", first, last, p.Org, row["email address"], row["connected on"])
 	if err == nil && profile != "" {
 		external = "linkedin:" + profile
 	} else {
@@ -299,7 +224,7 @@ func (f *reader) google(ctx context.Context, data []byte) error {
 		for i, v := range values {
 			row[headers[i]] = strings.TrimSpace(v)
 		}
-		e := store.PersonImportEntryInput{ExternalKey: key("google", values...)}
+		var e store.PersonImportEntryInput
 		p := &e.Person
 		p.Org = cmp.Or(row["organization name"], row["organization 1 - name"])
 		p.Title = cmp.Or(row["organization title"], row["organization 1 - title"])
@@ -308,11 +233,11 @@ func (f *reader) google(ctx context.Context, data []byte) error {
 		p.Name = cmp.Or(row["name"], strings.Join(slices.DeleteFunc(names, func(s string) bool { return s == "" }), " "), row["nickname"], p.Org)
 		for i, raw := range values {
 			h := headers[i]
-			if strings.TrimSpace(raw) == "" {
+			if strings.TrimSpace(raw) == "" || (h == "nickname" && p.Name == row[h]) {
 				continue
 			}
 			switch h {
-			case "name", "first name", "given name", "middle name", "additional name", "last name", "family name", "nickname", "organization name", "organization 1 - name", "organization title", "organization 1 - title", "notes":
+			case "name", "first name", "given name", "middle name", "additional name", "last name", "family name", "organization name", "organization 1 - name", "organization title", "organization 1 - title", "notes":
 				continue
 			}
 			prefix, field, _ := strings.Cut(h, " - ")

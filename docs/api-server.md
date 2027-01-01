@@ -1147,8 +1147,9 @@ usable name returns 422. These checks happen before any writes.
 
 `GET /api/v1/people/imports` returns the newest 20 reports in `imports`
 without entry details. An unfinished import reads `interrupted` until it
-finishes. `GET /api/v1/person-imports/{id}` includes skipped, failed and
-review entries and any entries with unapplied values. See
+finishes. `GET /api/v1/person-imports/{id}` includes `with_history`, `skipped`,
+`failed` and `review` entries, plus entries with `unapplied` emails, phone
+numbers or profile links. The `omitted` map counts other details by kind. See
 [Import a contacts file](/docs/usage/people/#import-a-contacts-file)
 for matching and retry behavior.
 

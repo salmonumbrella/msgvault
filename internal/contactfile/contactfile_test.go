@@ -19,6 +19,9 @@ ORG:Example Labs;Research
 TITLE:Engineer
 EMAIL;TYPE=WORK:renee@example.com
 NOTE:Hello
+NOTE:Other
+TITLE:Director
+ORG:Other Co
 ADR:;;First Street;Example;;;
 ADR:;;Second Street;Example;;;
 BDAY:20000101
@@ -39,6 +42,7 @@ FN:Family
 END:VCARD
 BEGIN:VCARD
 VERSION:4.0
+ORG:Nameless Co
 EMAIL:none@example.com
 END:VCARD
 `))
@@ -52,7 +56,7 @@ END:VCARD
 	assert.Equal(t, "Hello", first.Person.Note)
 	assert.Equal(t, []string{"First Street, Example", "Second Street, Example"}, first.Addresses)
 	assert.Equal(t, []store.PersonCreateContact{{Value: "renee@example.com", Type: "work"}}, first.Person.Emails)
-	assert.Equal(t, 1, r.Omitted["BDAY"])
+	assert.Equal(t, map[string]int{"ORG": 2, "NOTE": 1, "TITLE": 1, "BDAY": 1}, r.Omitted)
 	assert.Equal(t, "Ada Example", r.Entries[1].Person.Name)
 	assert.Equal(t, "group_card", r.Entries[2].Skip)
 	assert.Equal(t, "group_card", r.Entries[3].Skip)
@@ -60,6 +64,18 @@ END:VCARD
 }
 
 func TestParseGoogleCSV(t *testing.T) {
+	r, err := contactfile.Parse(t.Context(), "google_csv", strings.NewReader("Name,Nickname\nRen\xe9e,Rae\n,Dee\n"))
+	require.NoError(t, err)
+	require.Len(t, r.Entries, 2)
+	assert.Equal(t, "Renée", r.Entries[0].Person.Name)
+	assert.Equal(t, "Dee", r.Entries[1].Person.Name)
+	assert.Equal(t, 1, r.Omitted["nickname"])
+
+	r, err = contactfile.Parse(t.Context(), "google_csv", strings.NewReader("Name,Organization Name\nA|B,C\nA,B|C\n"))
+	require.NoError(t, err)
+	require.Len(t, r.Entries, 2)
+	assert.NotEqual(t, r.Entries[0].ExternalKey, r.Entries[1].ExternalKey)
+
 	for _, header := range []string{"First Name,Last Name,Organization Name,Email 1 - Label,Email 1 - Value", "Given Name,Family Name,Organization 1 - Name,E-mail 1 - Type,E-mail 1 - Value"} {
 		r, err := contactfile.Parse(t.Context(), "google_csv", strings.NewReader("\ufeff"+header+",Address 1 - Formatted,Address 2 - Street,Address 2 - City\nAda,Example,,Work,ada@example.com ::: home@example.com,First ::: Second,Third,Example\n,,Example Co,,,\n"))
 		require.NoError(t, err)

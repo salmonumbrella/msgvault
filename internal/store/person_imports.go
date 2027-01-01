@@ -6,11 +6,14 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"go.kenn.io/msgvault/internal/store/dbcore"
 	"go.kenn.io/msgvault/internal/textimport"
 	"go.kenn.io/msgvault/internal/vcard"
 )
@@ -66,6 +69,9 @@ type importContact struct {
 	points []personCreateContactPoint
 }
 
+// A bare number is accepted only when it has the North American shape.
+var nanpPhone = regexp.MustCompile(`^\+1[2-9][0-9]{2}[2-9][0-9]{6}$`)
+
 func prepareImportContact(in PersonImportEntryInput) importContact {
 	c := importContact{PersonImportEntryInput: in, result: PersonImportEntry{Ordinal: in.Ordinal, Name: in.Person.Name}}
 	if in.Skip != "" {
@@ -81,11 +87,12 @@ func prepareImportContact(in PersonImportEntryInput) importContact {
 				v.Type = ""
 			}
 			p, err := newPersonCreateContactPoint(kind, v)
-			// The general normalizer assumes even a local seven-digit number
-			// is country-coded. A contact export supplies no region to confirm it.
 			raw := strings.TrimSpace(v.Value)
-			local := kind == ContactAddressPhone && len(p.normalized) == 8 && !strings.HasPrefix(raw, "+") && !strings.HasPrefix(raw, "00")
-			if err != nil || local || (kind == ContactAddressPhone && !textimport.IsE164(p.normalized)) {
+			local := kind == ContactAddressPhone && !strings.HasPrefix(raw, "+") &&
+				!strings.HasPrefix(raw, "00") && !nanpPhone.MatchString(p.normalized)
+			// Pauses, waits and dialing codes are not part of the subscriber number.
+			invalidPhone := kind == ContactAddressPhone && (strings.ContainsAny(raw, ",;#*") || !textimport.IsE164(p.normalized))
+			if err != nil || local || invalidPhone {
 				c.result.Unapplied = append(c.result.Unapplied, v.Value)
 				continue
 			}
@@ -99,10 +106,6 @@ func prepareImportContact(in PersonImportEntryInput) importContact {
 	p := &c.Person
 	p.Emails = clean(ContactAddressEmail, p.Emails)
 	p.Phones = clean(ContactAddressPhone, p.Phones)
-	if strings.TrimSpace(p.Org) == "" && p.Title != "" {
-		c.result.Unapplied = append(c.result.Unapplied, p.Title)
-		p.Title = ""
-	}
 	var err error
 	c.points, err = validatePersonCreateInput(*p)
 	for _, addr := range c.Addresses {
@@ -151,28 +154,43 @@ func importBatches(input []PersonImportEntryInput) ([][]importContact, map[strin
 	return slices.AppendSeq(batches, slices.Chunk(rest, 100)), shared
 }
 
+type personImportRun struct {
+	id          int64
+	format, ref string
+	omitted     map[string]int
+}
+
 var errImportPreview = errors.New("roll back person import preview")
 
 func (s *Store) ImportPeopleContext(ctx context.Context, input PersonImportInput, preview bool) (*PersonImport, error) {
 	batches, shared := importBatches(input.Entries)
-	omitted, err := json.Marshal(input.Omitted)
-	if err != nil {
-		return nil, err
-	}
-	var id int64
+	run := personImportRun{format: input.Format, omitted: map[string]int{}}
+	maps.Copy(run.omitted, input.Omitted)
+	var err error
 	var report *PersonImport
 	write := func(batch []importContact, finish bool) error {
 		return s.withPolicyAttributionTxContext(ctx, func(tx *loggedTx) error {
 			if err := s.lockParticipantDirectoryMutationTxContext(ctx, tx); err != nil {
 				return err
 			}
-			if id == 0 {
-				if err := tx.QueryRowContext(ctx, `INSERT INTO person_imports(format,file_name,omitted) VALUES(?,?,?) RETURNING id`, input.Format, input.FileName, string(omitted)).Scan(&id); err != nil {
+			if run.id == 0 {
+				if err := tx.QueryRowContext(ctx, `INSERT INTO person_imports(format,file_name,omitted) VALUES(?,?,'{}') RETURNING id`, input.Format, input.FileName).Scan(&run.id); err != nil {
 					return err
 				}
+				run.ref = fmt.Sprintf("person-import:%d", run.id)
 			}
-			if err := s.importBatchTx(ctx, tx, id, input.Format, batch, shared); err != nil {
-				return err
+			id := run.id
+			if len(batch) > 0 {
+				if err := s.importBatchTx(ctx, tx, run, batch, shared); err != nil {
+					return err
+				}
+				omitted, err := json.Marshal(run.omitted)
+				if err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE person_imports SET omitted=? WHERE id=?`, string(omitted), id); err != nil {
+					return err
+				}
 			}
 			if !finish {
 				return nil
@@ -227,8 +245,8 @@ func (s *Store) ImportPeopleContext(ctx context.Context, input PersonImportInput
 	return report, err
 }
 
-func (s *Store) importBatchTx(ctx context.Context, tx *loggedTx, id int64, format string, batch []importContact, shared map[string]bool) error {
-	ref := fmt.Sprintf("person-import:%d", id)
+func (s *Store) importBatchTx(ctx context.Context, tx *loggedTx, run personImportRun, batch []importContact, shared map[string]bool) error {
+	id := run.id
 	var formatted serviceFormattedContactOwners
 	changed := false
 	for _, c := range batch {
@@ -236,7 +254,7 @@ func (s *Store) importBatchTx(ctx context.Context, tx *loggedTx, id int64, forma
 			if err := s.loadSaved(ctx, tx, &formatted, c.points); err != nil {
 				return err
 			}
-			updated, err := s.importContactTx(ctx, tx, &c, format, ref, shared, formatted)
+			updated, err := s.importContactTx(ctx, tx, &c, run, shared, formatted)
 			if err != nil {
 				return fmt.Errorf("import contact %d: %w", c.Ordinal, err)
 			}
@@ -275,8 +293,9 @@ func previousImportOwner(ctx context.Context, tx *loggedTx, format, key string) 
 	return id, err
 }
 
-func (s *Store) importContactTx(ctx context.Context, tx *loggedTx, c *importContact, format, ref string, shared map[string]bool, formatted serviceFormattedContactOwners) (bool, error) {
-	id, err := previousImportOwner(ctx, tx, format, c.ExternalKey)
+func (s *Store) importContactTx(ctx context.Context, tx *loggedTx, c *importContact, run personImportRun, shared map[string]bool, formatted serviceFormattedContactOwners) (bool, error) {
+	ref := run.ref
+	id, err := previousImportOwner(ctx, tx, run.format, c.ExternalKey)
 	if err != nil {
 		return false, err
 	}
@@ -318,19 +337,34 @@ func (s *Store) importContactTx(ctx context.Context, tx *loggedTx, c *importCont
 	changed := true
 	if id != 0 {
 		c.result.Outcome = "matched"
+		if c.Person.Org != "" {
+			run.omitted["ORG"]++
+		}
+		if c.Person.Title != "" {
+			run.omitted["TITLE"]++
+		}
+		if c.Person.Note != "" {
+			run.omitted["NOTE"]++
+		}
+		if len(c.Addresses) > 0 {
+			run.omitted["ADR"] += len(c.Addresses)
+		}
 		changed, err = s.extendImportedPersonTx(ctx, tx, id, c, ref, matches.basis)
 		if err != nil {
 			return false, err
 		}
 	} else {
 		c.result.Outcome = "created"
-		id, err = s.createImportedPersonTx(ctx, tx, c, ref)
+		id, err = s.createImportedPersonTx(ctx, tx, c, run)
 		if err != nil {
 			return false, err
 		}
 		if len(matches.people) > 0 {
 			c.result.Outcome = "review"
-			return true, s.importReviewTx(ctx, tx, id, c.LinkedInURL, ref, matches)
+			if c.LinkedInURL != "" {
+				c.result.Unapplied = append(c.result.Unapplied, c.LinkedInURL)
+			}
+			return true, s.importReviewTx(ctx, tx, id, c.LinkedInURL, run, matches)
 		}
 	}
 	if c.LinkedInURL != "" && len(owners) == 0 {
@@ -352,7 +386,8 @@ func (s *Store) importContactTx(ctx context.Context, tx *loggedTx, c *importCont
 	return changed, nil
 }
 
-func (s *Store) createImportedPersonTx(ctx context.Context, tx *loggedTx, c *importContact, ref string) (int64, error) {
+func (s *Store) createImportedPersonTx(ctx context.Context, tx *loggedTx, c *importContact, run personImportRun) (int64, error) {
+	ref := run.ref
 	uid, err := newVCardUID()
 	if err != nil {
 		return 0, err
@@ -362,7 +397,7 @@ func (s *Store) createImportedPersonTx(ctx context.Context, tx *loggedTx, c *imp
 	if err := tx.QueryRowContext(ctx, `INSERT INTO persons(vcard_uid,display_name) VALUES(?,?) RETURNING id`, uid, c.Person.Name).Scan(&id); err != nil {
 		return 0, err
 	}
-	opts := standaloneValueOptions{sourceRef: &ref, unapplied: &c.result.Unapplied}
+	opts := standaloneValueOptions{sourceRef: &ref, omitted: run.omitted}
 	if err := s.addStandalonePersonValuesTx(ctx, tx, id, c.Person, c.points, opts); err != nil {
 		return 0, err
 	}
@@ -419,7 +454,27 @@ func (s *Store) extendImportedPersonTx(ctx context.Context, tx *loggedTx, id int
 	return true, s.invalidatePersonEnrichmentIdentitiesAfterRevisionTx(ctx, tx, id)
 }
 
-func (s *Store) importReviewTx(ctx context.Context, tx *loggedTx, id int64, profile, ref string, matches *personCreateMatches) error {
+func (s *Store) importReviewTx(ctx context.Context, tx *loggedTx, id int64, profile string, run personImportRun, matches *personCreateMatches) error {
+	ref := run.ref
+	// Keep every pre-existing owner, but only the first new holder of a shared number or email.
+	if len(matches.people) > 1 {
+		created, err := dbcore.QueryIDs(ctx, tx, nil, `SELECT p.id FROM person_import_entries e
+ JOIN persons p ON p.vcard_uid=e.person_uid
+ WHERE e.import_id=? AND e.outcome IN ('created','review') ORDER BY p.id`, run.id)
+		if err != nil {
+			return err
+		}
+		kept := false
+		for _, owner := range created {
+			if !matches.people[owner] {
+				continue
+			}
+			if kept {
+				delete(matches.people, owner)
+			}
+			kept = true
+		}
+	}
 	for owner := range matches.people {
 		basis, value := IdentityMatchStableProviderID, profile
 		for _, m := range matches.basis {
@@ -519,7 +574,7 @@ func personImportTx(ctx context.Context, tx *loggedTx, id int64) (*PersonImport,
 	}
 	r := &reports[0]
 	rows, err := tx.QueryContext(ctx, `SELECT ordinal,name,outcome,COALESCE(person_uid,''),unapplied,error
- FROM person_import_entries WHERE import_id=? AND (outcome IN ('review','failed','skipped') OR unapplied<>'[]') ORDER BY ordinal`, id)
+ FROM person_import_entries WHERE import_id=? AND (outcome IN ('with_history','review','failed','skipped') OR unapplied<>'[]') ORDER BY ordinal`, id)
 	if err != nil {
 		return nil, err
 	}

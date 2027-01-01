@@ -5366,7 +5366,9 @@ Pass the returned participant `id` to `person promote`. Running
 name from the first named participant, CardDAV import takes the contact's name,
 and `create` uses `--name`. Use `person import` to
 [save contacts from a file](/docs/usage/people/#import-a-contacts-file).
-Add `--dry-run` to preview matches and skipped entries without saving changes. Check addresses with
+Add `--dry-run` to preview the report without saving changes. The report
+names new profiles with past conversations and counts details left out.
+Check addresses with
 `person identities <person-id>` and saved profiles with `person get`.
 `person search` ranks semantic matches; `msgvault setup status` explains how to
 enable that lane.

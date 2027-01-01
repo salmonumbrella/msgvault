@@ -73,7 +73,14 @@ Each file can contain up to 5,000 named entries and weigh up to 10 MiB.
 For a large address book, export smaller selections or turn off photo export
 in the address book’s vCard settings. Photos, birthdays and contact groups
 or labels are left out. New profiles can include postal addresses, notes,
-an organization and a job title.
+an organization and a job title. A vCard needs a formatted name (`FN`) or
+a structured name (`N`). An organization alone is enough for a Google CSV row.
+
+Without a country code, msgvault accepts only North American numbers with
+ten digits and an optional leading 1. The area code and the next three
+digits must each start with 2–9. For example, `(202) 555-0100` becomes
+`+12025550100`. Include the country code with `+` or `00` for numbers from
+other countries. Numbers with extensions or dialing pauses never match.
 
 Names alone never join profiles. An exact email, phone or LinkedIn profile
 match adds missing emails and phones to the saved person and fills a blank
@@ -81,12 +88,20 @@ name. Existing details stay intact. If several people match, or only a shared
 household address matches, msgvault saves a separate profile and puts the
 pair in **Possible duplicates**. Choose whether to merge or reject the pair.
 
-The report separates new profiles with past conversations from other new
-profiles. It also counts matches, entries to review, invalid entries that
-failed, and skipped groups, unreadable cards and contacts without names.
-Check `unapplied` for values such as a local phone number or a title without
-an organization. If the upload or import stops, run the same file again.
-Completed batches stay saved and repeat entries match their previous profiles.
+The report names new profiles that came with past conversations. A saved
+person counts as matched even when a new address brings in more history.
+The report also counts entries to review, failed entries and skipped groups,
+unreadable cards and contacts without names. Check `unapplied` for emails,
+phone numbers and profile links that msgvault could not apply. The
+`omitted` counts include details left off matched profiles, job titles
+without an organization and employment details when several organizations
+match. The report leaves out the text of those details.
+
+If an import stops, run the same file again. Completed batches stay saved.
+For Google rows and vCards without a UID, changing only omitted details
+such as birthdays or groups leaves the retry key unchanged. Editing a saved
+field such as a note on a contact without an email or phone creates a new
+person on reimport.
 
 ## Create a person
 

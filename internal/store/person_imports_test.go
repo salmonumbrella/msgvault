@@ -20,6 +20,8 @@ func importNames(n int) PersonImportInput {
 func TestPersonImportInterrupted(t *testing.T) {
 	st := openTransactionTestStore(t)
 	in := importNames(250)
+	in.Omitted = map[string]int{"PHOTO": 1}
+	in.Entries[0].Person.Note = "First note"
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	st.personImportAfterBatchHook = cancel
@@ -35,6 +37,8 @@ func TestPersonImportInterrupted(t *testing.T) {
 	report, err := st.ImportPeopleContext(t.Context(), in, false)
 	require.NoError(t, err)
 	assert.Equal(t, PersonImportCounts{Matched: 100, Created: 150}, report.Counts)
+	assert.Equal(t, map[string]int{"PHOTO": 1, "NOTE": 1}, report.Omitted)
+	assert.Equal(t, map[string]int{"PHOTO": 1}, in.Omitted)
 }
 
 func TestPersonImportSharedPhoneIsAtomic(t *testing.T) {
@@ -43,8 +47,8 @@ func TestPersonImportSharedPhoneIsAtomic(t *testing.T) {
 	phone := "+12025550100"
 	pid, err := st.EnsureParticipantByPhone(ctx, phone, "Family", "imessage")
 	require.NoError(t, err)
-	in := importNames(102)
-	for _, i := range []int{0, 101} {
+	in := importNames(104)
+	for _, i := range []int{0, 101, 102, 103} {
 		in.Entries[i].Person.Phones = []PersonCreateContact{{Value: phone}}
 	}
 	calls := 0
@@ -54,7 +58,7 @@ func TestPersonImportSharedPhoneIsAtomic(t *testing.T) {
 		people, err := st.ListPersonsContext(ctx)
 		require.NoError(t, err)
 		if calls == 1 {
-			assert.Len(t, people, 2)
+			assert.Len(t, people, 4)
 		}
 		for _, p := range people {
 			assert.NotContains(t, p.ParticipantIDs, pid)
@@ -63,7 +67,13 @@ func TestPersonImportSharedPhoneIsAtomic(t *testing.T) {
 	r, err := st.ImportPeopleContext(ctx, in, false)
 	require.NoError(t, err)
 	assert.Equal(t, 2, calls)
-	assert.Equal(t, PersonImportCounts{Created: 101, Review: 1}, r.Counts)
+	assert.Equal(t, PersonImportCounts{Created: 101, Review: 3}, r.Counts)
+	pairs, err := st.ListIdentityMatchCandidatesContext(ctx, []IdentityMatchState{IdentityMatchStateCandidate}, 10, 0)
+	require.NoError(t, err)
+	require.Len(t, pairs, 3)
+	for _, pair := range pairs {
+		assert.Equal(t, pairs[0].LeftID, pair.LeftID)
+	}
 }
 
 func TestPersonImportAmbiguousOrganization(t *testing.T) {
@@ -76,6 +86,6 @@ func TestPersonImportAmbiguousOrganization(t *testing.T) {
 	r, err := st.ImportPeopleContext(t.Context(), in, false)
 	require.NoError(t, err)
 	assert.Equal(t, 1, r.Counts.Created)
-	require.Len(t, r.Entries, 1)
-	assert.Equal(t, []string{"Shared Company", "Engineer"}, r.Entries[0].Unapplied)
+	assert.Empty(t, r.Entries)
+	assert.Equal(t, map[string]int{"ORG": 1, "TITLE": 1}, r.Omitted)
 }
