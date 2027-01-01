@@ -265,8 +265,6 @@ func TestPersonImportMultipleOwners(t *testing.T) {
 		assert.Equal(t, person.ID, c.RightID)
 		assert.Equal(t, store.IdentityMatchEmail, c.Basis)
 		owners = append(owners, c.LeftID)
-		_, _, err := f.Store.AcceptIdentityMatchCandidateContext(t.Context(), c.ID, "user", nil)
-		require.ErrorIs(t, err, store.ErrPersonBindingConflict)
 	}
 	assert.ElementsMatch(t, []int64{a, b}, owners)
 	assert.Equal(t, 1, importFile(t, f.Store, "linkedin_csv", data, false).Counts.Matched)

@@ -88,8 +88,7 @@ A vCard needs a formatted name (`FN`) or
 a structured name (`N`). An organization alone is enough for a Google CSV row.
 
 Without a country code, msgvault accepts only North American numbers with
-ten digits and an optional leading 1. The area code and the next three
-digits must each start with 2–9. For example, `(202) 555-0100` becomes
+ten digits and an optional leading 1. For example, `(202) 555-0100` becomes
 `+12025550100`. Include the country code with `+` or `00` for numbers from
 other countries. Numbers with extensions or dialing pauses never match.
 

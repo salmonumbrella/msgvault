@@ -45,9 +45,6 @@ func Parse(ctx context.Context, format string, r io.Reader) (store.PersonImportI
 	if err != nil {
 		return empty, err
 	}
-	if err := ctx.Err(); err != nil {
-		return empty, err
-	}
 	if len(data) > MaxImportBytes {
 		return empty, ErrTooLarge
 	}
@@ -60,13 +57,13 @@ func Parse(ctx context.Context, format string, r io.Reader) (store.PersonImportI
 	}
 	switch format {
 	case "vcard":
-		err = f.cards(ctx, data)
+		err = f.cards(data)
 	case "linkedin_csv":
 		err = linkedin.ReadConnections(ctx, bytes.NewReader(data), f.connection)
 	case "google_csv":
-		err = f.google(ctx, data)
+		err = f.google(data)
 	case "facebook_json":
-		err = f.facebook(ctx, data)
+		err = f.facebook(data)
 	default:
 		return empty, errors.New("unknown contact file format")
 	}
@@ -85,7 +82,6 @@ func addName(e *store.PersonImportEntryInput, value string) {
 
 func (f *reader) add(e store.PersonImportEntryInput) error {
 	e.Ordinal = len(f.Entries) + 1
-
 	if e.Skip == "" && e.Name() == "" {
 		e.Skip = "no_name"
 	}
@@ -120,15 +116,12 @@ func splitCards(data []byte) (segments [][]byte, begun bool) {
 	return append(segments, data[start:]), begun
 }
 
-func (f *reader) cards(ctx context.Context, data []byte) error {
+func (f *reader) cards(data []byte) error {
 	segments, begun := splitCards(data)
 	if !begun {
 		return errors.New("missing BEGIN:VCARD")
 	}
 	for _, segment := range segments {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
 		if err := f.card(segment); err != nil {
 			return err
 		}
@@ -256,7 +249,7 @@ func googleAddresses(row map[string]string, prefix, label string) []vcard.CardDe
 	return slices.DeleteFunc(details, func(d vcard.CardDetail) bool { return d.Value == "" })
 }
 
-func (f *reader) google(ctx context.Context, data []byte) error {
+func (f *reader) google(data []byte) error {
 	r := csv.NewReader(bytes.NewReader(data))
 	r.FieldsPerRecord = -1
 	headers, err := r.Read()
@@ -270,9 +263,6 @@ func (f *reader) google(ctx context.Context, data []byte) error {
 		headers[i] = strings.ToLower(strings.TrimSpace(h))
 	}
 	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
 		values, err := r.Read()
 		if errors.Is(err, io.EOF) {
 			return nil
@@ -364,7 +354,7 @@ func facebookFriends(data jsontext.Value) (entries []store.PersonImportEntryInpu
 	return entries, ok
 }
 
-func (f *reader) facebook(ctx context.Context, data []byte) error {
+func (f *reader) facebook(data []byte) error {
 	var root map[string]jsontext.Value
 	if err := json.Unmarshal(data, &root); err != nil {
 		return errors.New("invalid Facebook JSON")
@@ -375,9 +365,6 @@ func (f *reader) facebook(ctx context.Context, data []byte) error {
 			continue
 		}
 		for _, e := range friends {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
 			if err := f.add(e); err != nil {
 				return err
 			}

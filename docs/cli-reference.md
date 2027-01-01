@@ -5366,13 +5366,8 @@ Pass the returned participant `id` to `person promote`. Running
 name from the first named participant, CardDAV import takes the contact's name,
 and `create` uses `--name`. Use `person import` to
 [save contacts from a file](/docs/usage/people/#import-a-contacts-file).
-The command previews the file and asks before saving. Use `--yes` to skip
-the question. With `--json`, the command prints only the preview and stops
-unless you add `--yes`, which prints only the final report. The report
-names new profiles with past conversations and counts details left out.
-If the server lacks the import route, the command saves nothing and asks
-you to update the daemon.
-Check addresses with
+The command previews the file and asks before saving, unless you add `--yes`.
+With `--json` alone, it prints the preview and stops. Check addresses with
 `person identities <person-id>` and saved profiles with `person get`.
 `person search` ranks semantic matches; `msgvault setup status` explains how to
 enable that lane.

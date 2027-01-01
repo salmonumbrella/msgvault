@@ -143,15 +143,15 @@ func importBatches(run personImportRun, input []PersonImportEntryInput) ([][]imp
 	for i, in := range input {
 		c := prepareImportContact(in, run)
 		contacts[i] = c
-		byKind := map[ContactAddressKind][]string{}
+		var keys []string
 		for _, p := range c.points {
-			byKind[p.kind] = append(byKind[p.kind], p.normalized)
+			keys = append(keys, p.normalized)
 		}
-		keys := slices.Concat(byKind[ContactAddressEmail], byKind[ContactAddressPhone])
 		slices.Sort(keys)
-		cards[i] = vcard.Contact{FullName: c.result.Name + "\x00" + c.LinkedInURL + "\x00" + strings.Join(keys, "\x00"), Emails: byKind[ContactAddressEmail], Phones: byKind[ContactAddressPhone]}
+		// Emails holds both kinds: a normalized phone never equals an email.
+		cards[i] = vcard.Contact{FullName: c.result.Name + "\x00" + c.LinkedInURL + "\x00" + strings.Join(keys, "\x00"), Emails: keys}
 	}
-	shared := vcard.AmbiguousContactKeys(cards, func(c vcard.Contact) []string { return slices.Concat(c.Emails, c.Phones) })
+	shared := vcard.AmbiguousContactKeys(cards, func(c vcard.Contact) []string { return c.Emails })
 	var first, rest []importContact
 	for _, c := range contacts {
 		if slices.ContainsFunc(c.points, func(p personCreateContactPoint) bool { return shared[p.normalized] }) {
@@ -447,20 +447,20 @@ func (s *Store) importContactTx(ctx context.Context, tx *loggedTx, c *importCont
 // between its holders. A receipt can identify a repeat, never authorize edits.
 func importOwner(previous int64, m *personCreateMatches, profile []int64, shared map[string]bool, created map[int64]bool) (int64, bool) {
 	holders := map[string]map[int64]bool{}
-	if len(profile) > 0 {
-		holders["linkedin"] = map[int64]bool{}
-		for _, id := range profile {
-			holders["linkedin"][id] = true
+	hold := func(value string, id int64) {
+		if holders[value] == nil {
+			holders[value] = map[int64]bool{}
 		}
+		holders[value][id] = true
+	}
+	for _, id := range profile {
+		hold("linkedin", id)
 	}
 	for _, b := range m.basis {
 		if b.PersonID == nil || shared[b.Value] && created[*b.PersonID] {
 			continue
 		}
-		if holders[b.Value] == nil {
-			holders[b.Value] = map[int64]bool{}
-		}
-		holders[b.Value][*b.PersonID] = true
+		hold(b.Value, *b.PersonID)
 	}
 	id := previous
 	unique := false
@@ -769,7 +769,6 @@ func personImportTx(ctx context.Context, tx *loggedTx, id int64) (*PersonImport,
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var e PersonImportEntry
-
 		if err := rows.Scan(&e.Ordinal, &e.Name, &e.Outcome, &e.PersonUID, &e.Error); err != nil {
 			return nil, err
 		}
