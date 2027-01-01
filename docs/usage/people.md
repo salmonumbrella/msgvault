@@ -100,9 +100,13 @@ intact. A private email can distinguish people who share a phone.
 If two LinkedIn rows share a name and email but have different profile
 links, msgvault flags the pair for review.
 
-When addresses point to different people or only a shared number matches,
-msgvault saves a separate profile and queues the matches in **Possible
-duplicates**. If a card matches two unsaved senders, their conversations
+When addresses point to different people, msgvault saves a separate profile
+and queues the matches in **Possible duplicates**. An email or number listed
+under different names in the file can’t identify a saved person on its own,
+so each entry, even the saved person’s own, may be saved as a copy and
+queued in **Possible duplicates**.
+
+If a card matches two unsaved senders, their conversations
 stay separate until you link them there. The pair’s reason shows one address
 from the card, which the other sender may not have. Compare both senders
 before linking. The next sync or import attaches the linked history.
