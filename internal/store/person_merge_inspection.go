@@ -29,10 +29,7 @@ func (s *Store) ListPersonMergesPageContext(
 }
 
 func (s *Store) ListRecentPersonMergesContext(ctx context.Context, limit, offset int) ([]PersonMergeSummary, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-	return s.listPersonMergesPage(ctx, 0, min(limit, 100), offset)
+	return s.listPersonMergesPage(ctx, 0, limit, offset)
 }
 
 func (s *Store) listPersonMergesPage(ctx context.Context, personID int64, limit, offset int) ([]PersonMergeSummary, error) {
@@ -789,10 +786,13 @@ func (s *Store) GetPersonSuccessorContext(ctx context.Context, id int64) (*Perso
 	err := s.db.QueryRowContext(ctx, s.Rebind(`WITH RECURSIVE retired AS (
 		SELECT m.id, m.absorbed_person_id, a.surviving_person_id, m.current_person_id
 		FROM person_merges m LEFT JOIN person_uid_aliases a ON a.retired_uid = m.absorbed_uid
-		WHERE m.absorbed_person_id = ? AND NOT EXISTS (SELECT 1 FROM persons WHERE id = m.absorbed_person_id)
+		WHERE m.absorbed_person_id = ?
 	), absorbed AS (
 		SELECT l.participant_id FROM person_merge_participants l
-		JOIN retired r ON r.id = l.merge_id WHERE l.origin_side = 'absorbed'
+		JOIN retired r ON r.id = l.merge_id
+		LEFT JOIN person_splits s ON s.id = l.split_id
+		-- An earlier merge's split returns its own participants.
+		WHERE l.origin_side = 'absorbed' AND (s.id IS NULL OR s.merge_id >= r.id)
 	), holders AS (
 		SELECT COALESCE(surviving_person_id, current_person_id) AS person_id FROM retired
 		UNION

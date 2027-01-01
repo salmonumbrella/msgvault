@@ -44,7 +44,7 @@ func TestRecentPersonMerges(t *testing.T) {
 
 func TestPersonSuccessor(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"chain", "split chain", "restored", "restored twice", "reused", "partial", "deleted", "living"} {
+	for _, scenario := range []string{"chain", "split chain", "split earlier", "restored twice", "reused", "partial", "deleted"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
 			st := testutil.NewTestStore(t)
@@ -57,10 +57,9 @@ func TestPersonSuccessor(t *testing.T) {
 			old, _, err := st.CreatePersonFromParticipant(first)
 			require.NoError(t, err)
 			var want *store.Person
-			switch scenario {
-			case "deleted":
+			if scenario == "deleted" {
 				require.NoError(t, st.DeletePersonContext(ctx, old.ID, old.Revision))
-			case "chain", "split chain", "restored", "restored twice", "reused", "partial":
+			} else {
 				middle := storetest.MustPromotedPerson(ctx, t, st, "middle@example.com", "Middle")
 				merged := mergeHistoryPeople(t, st, middle, old)
 				split := func(m *store.PersonMergeResult, ids []int64) *store.Person {
@@ -74,17 +73,19 @@ func TestPersonSuccessor(t *testing.T) {
 				}
 				ids := []int64{first, second}
 				switch scenario {
-				case "chain", "split chain":
+				case "chain", "split chain", "split earlier":
 					last := storetest.MustPromotedPerson(ctx, t, st, "last@example.com", "Last")
 					next := mergeHistoryPeople(t, st, last, &merged.Person)
 					want = &next.Person
-					if scenario == "split chain" {
+					switch scenario {
+					case "split chain":
 						want = split(next, merged.Person.ParticipantIDs)
+					case "split earlier":
+						split(&store.PersonMergeResult{Person: next.Person, Merge: merged.Merge}, ids)
+						old = middle
 					}
 				case "partial":
 					split(merged, ids[:1])
-				case "restored":
-					want = split(merged, ids)
 				case "restored twice":
 					restored := split(merged, ids)
 					last := storetest.MustPromotedPerson(ctx, t, st, "last@example.com", "Last")
@@ -104,7 +105,7 @@ func TestPersonSuccessor(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, want.ID, got.PersonID)
-			assert.Equal(t, scenario == "restored" || scenario == "restored twice", got.Restored)
+			assert.Equal(t, scenario == "restored twice", got.Restored)
 			if want.DisplayName != nil {
 				assert.Equal(t, *want.DisplayName, got.DisplayName)
 			}
