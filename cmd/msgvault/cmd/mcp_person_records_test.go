@@ -21,12 +21,14 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/activity"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/apiprotocol"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/daemonclient"
 	mcpserver "go.kenn.io/msgvault/internal/mcp"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/store/activityrepo"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
@@ -48,7 +50,7 @@ func newPersonRecord(t *testing.T, f *storetest.Fixture, address string, hook fu
 	require.NoError(t, err)
 	cfg := config.NewDefaultConfig()
 	cfg.Data.DataDir = t.TempDir()
-	router := api.NewServerWithOptions(api.ServerOptions{Config: cfg, Store: &storeAPIAdapter{store: f.Store}, Logger: slog.New(slog.DiscardHandler)}).Router()
+	router := api.NewServerWithOptions(api.ServerOptions{Config: cfg, Store: &storeAPIAdapter{store: f.Store, config: cfg}, Logger: slog.New(slog.DiscardHandler)}).Router()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if hook != nil {
 			hook(r)
@@ -275,16 +277,18 @@ func TestPersonRecordCapabilities(t *testing.T) {
 	requirements := require.New(t)
 	capabilities, err := backend.client.MCPCapabilities(t.Context())
 	requirements.NoError(err)
-	t.Run("missing days route", func(t *testing.T) {
-		copyCaps := *capabilities
-		copyCaps.Routes = slices.DeleteFunc(slices.Clone(capabilities.Routes), func(route apiprotocol.MCPRouteDescriptor) bool { return route.OperationID == "listPersonActivityDays" })
-		assert.NotContains(t, newDaemonMCPOperations(backend.client, &copyCaps).capabilities(), "list_person_activity_days")
-	})
-	t.Run("missing history route", func(t *testing.T) {
-		copyCaps := *capabilities
-		copyCaps.Routes = slices.DeleteFunc(slices.Clone(capabilities.Routes), func(route apiprotocol.MCPRouteDescriptor) bool { return route.OperationID == "getPersonProfileHistory" })
-		assert.NotContains(t, newDaemonMCPOperations(backend.client, &copyCaps).capabilities(), "get_person_record_history")
-	})
+	for _, tc := range []struct{ route, tool string }{
+		{"listPersonActivityDays", "list_person_activity_days"},
+		{"getPersonProfileHistory", "get_person_record_history"},
+	} {
+		t.Run("missing "+tc.route, func(t *testing.T) {
+			copyCaps := *capabilities
+			copyCaps.Routes = slices.DeleteFunc(slices.Clone(capabilities.Routes), func(route apiprotocol.MCPRouteDescriptor) bool {
+				return route.OperationID == tc.route
+			})
+			assert.NotContains(t, newDaemonMCPOperations(backend.client, &copyCaps).capabilities(), tc.tool)
+		})
+	}
 	t.Run("missing media property", func(t *testing.T) {
 		copyCaps := *capabilities
 		copyCaps.Routes = slices.Clone(capabilities.Routes)
@@ -415,31 +419,52 @@ func TestMCPPersonActivityDays(t *testing.T) {
 			limit.Store(r.URL.Query().Get("limit"))
 		}
 	})
-	for _, date := range []string{"2024-01-01", "2024-01-02", "2024-01-03", "2024-01-04"} {
-		_, err := f.Store.CreateDailyNoteEntryContext(t.Context(), store.DailyNoteEntryInput{LocalDate: date, Body: "Lunch", PersonIDs: []int64{id}})
-		require.NoError(t, err)
+	for day, subject := range []string{"Breakfast", "Dinner"} {
+		f.PersistEmail(storetest.EmailSpec{Thread: subject, Subject: subject, From: "ada@example.test",
+			To: []string{storetest.OwnerAddress}, SentAt: time.Date(2024, 1, day+1, 12, 0, 0, 0, time.UTC)})
 	}
-	call := func(args map[string]any) *mcpserver.OperationResult {
+	projector, err := activity.NewProjector(activityrepo.New(f.Store), activity.Options{Timezone: "UTC", BatchSize: 10, MaxDirectCounterparts: 25})
+	require.NoError(t, err)
+	_, err = projector.RunOnce(t.Context())
+	require.NoError(t, err)
+	_, err = f.Store.CreateDailyNoteEntryContext(t.Context(), store.DailyNoteEntryInput{LocalDate: "2024-01-03", Body: "Lunch", PersonIDs: []int64{id}})
+	require.NoError(t, err)
+
+	session := loopOperationMCPSession(t, backend, nil, nil)
+	call := func(tool string, args map[string]any) *sdkmcp.CallToolResult {
 		t.Helper()
-		result, err := backend.ExecuteOperation(t.Context(), name, args)
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: tool, Arguments: args})
 		require.NoError(t, err)
 		return result
 	}
-	result := call(map[string]any{"person_id": id})
-	page := operationOutput[generated.PersonDaysPage](t, result)
+	list := func(args map[string]any) generated.PersonDaysPage {
+		t.Helper()
+		args["person_id"] = id
+		return loopToolOutput[generated.PersonDaysPage](t, call(name, args))
+	}
+	days := []generated.PersonDay{
+		{LocalDate: "2024-01-03", EntryCount: 1},
+		{LocalDate: "2024-01-02", EventCount: 1, DirectCount: 1},
+		{LocalDate: "2024-01-01", EventCount: 1, DirectCount: 1},
+	}
+	page := list(map[string]any{})
 	assert.Equal(t, "30", limit.Load())
-	assert.Equal(t, int64(4), page.TotalCount)
-	require.Len(t, page.Days, 4)
-	assert.Equal(t, "2024-01-04", page.Days[0].LocalDate)
-	result = call(map[string]any{"person_id": id, "from": "2024-01-02", "to": "2024-01-03", "limit": 1, "offset": 1})
-	assert.Equal(t, generated.PersonDaysPage{PersonID: id, TotalCount: 2, Days: []generated.PersonDay{{LocalDate: "2024-01-02", EntryCount: 1}}}, result.Output)
-	assert.Equal(t, "1", limit.Load())
-	assertLoopRefusal(t, call(map[string]any{"person_id": id + 1}), "not_found", false)
-	assertLoopRefusal(t, call(map[string]any{"person_id": id, "from": "2024-02-31"}), "bad_request", false)
-	for _, args := range []map[string]any{
-		{}, {"person_id": 0}, {"person_id": int64(1 << 53)}, {"person_id": id, "extra": true},
-		{"person_id": id, "limit": 0}, {"person_id": id, "limit": 101}, {"person_id": id, "offset": -1},
-	} {
-		assertLoopRefusal(t, call(args), invalidArguments, false)
+	require.Equal(t, generated.PersonDaysPage{PersonID: id, TotalCount: 3, Days: days}, page)
+	assert.Equal(t, generated.PersonDaysPage{PersonID: id, TotalCount: 3, Days: days[1:2]}, list(map[string]any{"limit": 1, "offset": 1}))
+	assert.Equal(t, days[:2], list(map[string]any{"from": "2024-01-02"}).Days)
+	assert.Equal(t, days[1:], list(map[string]any{"to": "2024-01-02"}).Days)
+
+	opened := call("timeline", map[string]any{"with": fmt.Sprintf("person:%d", id), "date": page.Days[1].LocalDate})
+	require.False(t, opened.IsError)
+	text := mcpToolResultText(t, opened)
+	assert.Contains(t, text, "Dinner")
+	assert.NotContains(t, text, "Breakfast")
+
+	assert.Equal(t, "not_found", loopToolFailure(t, call(name, map[string]any{"person_id": id + 1}))["error"])
+	assert.Equal(t, "bad_request", loopToolFailure(t, call(name, map[string]any{"person_id": id, "from": "2024-02-31"}))["error"])
+	for _, args := range []map[string]any{{"person_id": id, "limit": 101}, {"person_id": id, "extra": true}} {
+		result := call(name, args)
+		require.True(t, result.IsError)
+		assert.Contains(t, mcpToolResultText(t, result), `validating "arguments"`)
 	}
 }

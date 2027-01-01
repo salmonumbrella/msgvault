@@ -68,11 +68,8 @@ func (b *daemonMCPOperations) executePersonRecord(ctx context.Context, name stri
 
 			PersonID int64 `json:"person_id"`
 		}](args)
-		if err != nil || !validLoopID(input.PersonID) || input.Limit != nil && (*input.Limit < 1 || *input.Limit > 100) || input.Offset != nil && *input.Offset < 0 {
+		if err != nil {
 			return invalid()
-		}
-		if input.Limit == nil {
-			input.Limit = new(int64(30))
 		}
 		result, err := readMCPOperationJSON[generated.PersonDaysPage](ctx, b.client, http.MethodGet, "/api/v1/people/{id}/days", &generated.ListPersonActivityDaysRequestOptions{
 			PathParams: &generated.ListPersonActivityDaysPath{ID: input.PersonID},
