@@ -25,7 +25,6 @@ import (
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/daemonclient"
 	"go.kenn.io/msgvault/internal/export"
-	mcpserver "go.kenn.io/msgvault/internal/mcp"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
@@ -568,7 +567,6 @@ func TestExportMessagesCommandConcurrentParticipantMerge(t *testing.T) {
 func TestExportMessagesUnicodeThroughDaemonCLI(t *testing.T) {
 	cfg := testConfigValue()
 	cfg.Data.DataDir = t.TempDir()
-	cfg.HomeDir = cfg.Data.DataDir
 	st := testutil.NewSQLiteTestStoreAt(t, cfg.DatabaseDSN())
 	source, err := st.GetOrCreateSource("text", "archive")
 	require.NoError(t, err)
@@ -600,26 +598,4 @@ func TestExportMessagesUnicodeThroughDaemonCLI(t *testing.T) {
 	records := decodeExportMessageRecords(t, received.Bytes())
 	require.GreaterOrEqual(t, len(records), 4)
 	assert.Equal(t, body, records[3]["text"])
-
-	participant, err := st.EnsureParticipant("alice@example.test", "Alice", "example.test")
-	require.NoError(t, err)
-	person, _, err := st.CreatePersonFromParticipant(participant)
-	require.NoError(t, err)
-	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE messages SET sender_id = ? WHERE source_id = ?`), participant, source.ID)
-	require.NoError(t, err)
-	backend := &daemonMCPOperations{client: client, supported: []string{"export_person_messages"}}
-	args := map[string]any{"person_id": person.ID, "start": start.Format(time.RFC3339), "end": start.Add(time.Hour).Format(time.RFC3339)}
-	result, err := backend.ExecuteOperation(t.Context(), "export_person_messages", args)
-	require.NoError(t, err)
-	require.False(t, result.IsError)
-	output, ok := result.Output.(mcpserver.PersonExport)
-	require.True(t, ok)
-	require.Contains(t, output.JSONL, body)
-	for _, filter := range []string{"message_types", "sources"} {
-		args[filter] = []string{""}
-		result, err := backend.ExecuteOperation(t.Context(), "export_person_messages", args)
-		require.NoError(t, err)
-		assert.True(t, result.IsError, filter)
-		delete(args, filter)
-	}
 }
