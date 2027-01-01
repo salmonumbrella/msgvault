@@ -95,4 +95,8 @@ func TestNoteCaptureReviewOutput(t *testing.T) {
 	assert.Contains(t, out.String(), "Wedding 5. Friend (now At  work)")
 	assert.NotContains(t, out.String(), "msgvault person note decide")
 	assert.Contains(t, out.String(), "Capture it again")
+	out.Reset()
+	c = generated.NoteCapture{ID: 9, PersonID: 7, Status: "failed", FailureClass: new("lease_lost")}
+	require.NoError(t, writeNoteCapture(&out, c))
+	assert.Equal(t, "Capture 9 for person 7 (failed)\nFailure: lease_lost\nCapture the note again.\n", out.String())
 }

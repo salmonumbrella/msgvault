@@ -176,6 +176,11 @@ func writeNoteCapture(w io.Writer, c generated.NoteCapture) error {
 	}
 	if c.Status == "stale" {
 		out.WriteString("This note changed. Capture it again before accepting details.\n")
+	} else if c.Status == "failed" {
+		if class := clioutput.StringValue(c.FailureClass); class != "" {
+			fmt.Fprintf(&out, "Failure: %s\n", textutil.SanitizeTerminal(class))
+		}
+		out.WriteString("Capture the note again.\n")
 	}
 	_, err := io.WriteString(w, out.String())
 	return err
