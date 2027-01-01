@@ -375,6 +375,8 @@ func TestSubsetPersonMergePacketWithAbsorbedTrackingIsComplete(t *testing.T) {
 	require.NoError(err)
 	_, err = source.SetPersonTrackingContext(ctx, absorbed.ID, true)
 	require.NoError(err)
+	archived, err := source.SetPersonArchiveContext(ctx, survivor.ID, true)
+	require.NoError(err)
 	group, err := source.CreatePersonGroupContext(ctx, "Board", "anchor")
 	require.NoError(err)
 	_, err = source.CreatePersonGroupContext(ctx, "Empty", "")
@@ -409,7 +411,10 @@ func TestSubsetPersonMergePacketWithAbsorbedTrackingIsComplete(t *testing.T) {
 	require.NoError(err)
 	require.Len(groups, 1)
 	require.Equal(group.ID, groups[0].ID)
-	require.Equal(1, groups[0].MemberCount)
+	require.Zero(groups[0].MemberCount)
+	copied, err := destination.GetPersonArchiveContext(ctx, survivor.ID)
+	require.NoError(err)
+	require.Equal(archived, copied)
 	split, err := destination.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
 		SourcePersonID: survivor.ID, MergeID: merged.Merge.ID, ParticipantIDs: absorbed.ParticipantIDs,
 		ExpectedSourceRevision: merged.Person.Revision, IdempotencyKey: "subset-undo-group", Actor: "test",
@@ -420,7 +425,7 @@ func TestSubsetPersonMergePacketWithAbsorbedTrackingIsComplete(t *testing.T) {
 	require.NoError(err)
 	require.Len(restored, 1)
 	require.Equal(group.ID, restored[0].ID)
-	require.Equal(2, restored[0].MemberCount)
+	require.Equal(1, restored[0].MemberCount)
 }
 
 func TestSubsetPersonMergePacketWithAbsorbedSplitResultIsOmitted(t *testing.T) {

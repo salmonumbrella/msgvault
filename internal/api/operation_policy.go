@@ -271,6 +271,9 @@ var operationPolicies = map[string]OperationPolicy{
 	"patchPersonRelationship":       {},
 	"patchRelationshipType":         {},
 
+	"getPersonArchive":          {},
+	"setPersonArchive":          {},
+	"setPeopleArchive":          {},
 	"listPersonGroups":          {},
 	"createPersonGroup":         {},
 	"reorderPersonGroups":       {},

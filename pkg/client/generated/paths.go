@@ -626,6 +626,16 @@ func (u UpdatePersonAgendaItemPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(u))
 }
 
+type GetPersonArchivePath struct {
+	// ID Durable person ID
+	ID int64 `json:"id"`
+}
+
+type SetPersonArchivePath struct {
+	// ID Durable person ID
+	ID int64 `json:"id"`
+}
+
 type ListPersonAttributesPath struct {
 	// ID Durable person ID
 	ID int64 `json:"id"`

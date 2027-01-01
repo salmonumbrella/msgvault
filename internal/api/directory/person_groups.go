@@ -121,8 +121,6 @@ func (s *Handler) writePersonGroupError(w http.ResponseWriter, err error) {
 		apiwire.WriteError(w, http.StatusConflict, "person_group_name_taken", err.Error())
 	case errors.Is(err, store.ErrInvalidPersonGroup):
 		apiwire.WriteError(w, http.StatusBadRequest, "invalid_person_group", err.Error())
-	case errors.Is(err, store.ErrTooManyPeople):
-		apiwire.WriteError(w, http.StatusBadRequest, "too_many_people", err.Error())
 	default:
 		s.writePersonError(w, err)
 	}

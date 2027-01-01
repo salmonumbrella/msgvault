@@ -418,6 +418,11 @@ CREATE TABLE IF NOT EXISTS person_tracking (
     tracked_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS person_archive (
+    person_id  BIGINT PRIMARY KEY REFERENCES persons(id) ON DELETE CASCADE,
+    archived_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Immutable, commit-ordered discovery for tracked-person archive changes.
 -- The locked singleton row makes allocation order equal transaction commit
 -- order and rolls allocation back with an aborted source mutation.

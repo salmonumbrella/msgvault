@@ -198,6 +198,13 @@ func CopyPeople(ctx context.Context, tx *sql.Tx, options Options, result *Result
 		if err := copyPersonGroups(ctx, tx); err != nil {
 			return err
 		}
+		if exists, err := SourceTableExists(ctx, tx, "person_archive"); err != nil {
+			return err
+		} else if exists {
+			if _, err := ByName(ctx, tx, "person_archive", `person_id IN (SELECT id FROM persons)`); err != nil {
+				return fmt.Errorf("copy person archive: %w", err)
+			}
+		}
 		if _, err := ByName(ctx, tx, "person_tracking",
 			`person_id IN (SELECT id FROM persons)`); err != nil {
 			return fmt.Errorf("copy person tracking: %w", err)
