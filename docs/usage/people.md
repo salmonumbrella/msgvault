@@ -562,7 +562,7 @@ applies if an earlier split already returned some of those addresses.
 
 If you no longer need someone in your Directory, you can hide them and bring
 them back later. Archiving hides them from the Directory, its contact list
-counts, group counts, and the Web UI pickers that search the Directory.
+counts, group counts, and the Web UI's related-person picker.
 You keep their messages, saved details, linked addresses, groups, and contact
 list. They can still appear in searches and relationship results.
 
