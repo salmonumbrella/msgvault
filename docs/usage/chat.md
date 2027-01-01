@@ -1294,8 +1294,11 @@ session can call `find_people_near_place` with `{"place":"Toronto"}`. The defaul
 50 km radius includes King City, Ontario. The tool checks only each person's
 preferred postal address or, if none is preferred, their first current postal
 address. Each placed result shows the saved address and straight-line distance
-in kilometres from the town centre. A pin can represent a saved point or the
-centre of the person's town.
+in kilometers from the town center. A pin can represent a saved point or the
+center of the person's town.
+
+The tool finds people near a town. It can't answer for a region or country,
+whose name may match an unrelated town: `Portugal` matches Portugalete in Spain.
 
 Check `place` for the first matching town and its coordinates. If it's the wrong
 town, add a region or country after a comma, as in `Toronto, Ontario, Canada`.
