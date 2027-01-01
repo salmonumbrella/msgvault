@@ -101,7 +101,7 @@
           <InlineNotice message={error} actionLabel="Try again" onaction={() => void load()} />
         {/if}
         {#if welcome}
-          <EmptyState title="Welcome to Pulse">
+          <EmptyState title="Welcome to Pulse" description="Pulse shows upcoming birthdays and who you should catch up with. To get started:">
             <Button label="Add a source" onclick={onOpenSources} />
             <Button label="Save the people you talk to" onclick={onOpenPeople} />
             <a class="guide" href="https://msgvault.io/docs/usage/people/#keep-in-touch-with-contact-lists" target="_blank" rel="noreferrer">Put people on a contact list</a>

@@ -95,6 +95,7 @@ describe('Pulse workspace', () => {
       ...pulse, dates: [], people: [], cadence_coverage: { total: 0, scheduled: 0, no_list: 0, overdue: 0, unknown: 0 },
     }));
     await screen.findByText('Welcome to Pulse');
+    expect(screen.getByText(/upcoming birthdays and who you should catch up with/)).toBeTruthy();
     expect(screen.queryByText('Nothing due today')).toBeNull();
     expect(screen.queryByText('Up next')).toBeNull();
     expect(screen.queryByText('Open Timeline')).toBeNull();

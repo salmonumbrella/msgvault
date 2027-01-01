@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -1179,6 +1179,9 @@ The response includes `today` (YYYY-MM-DD), `timezone` (IANA name) and `dates`.
 `people` lists the first Directory page of overdue people, most overdue first.
 When present, pass `people_next_cursor` as `cursor` to
 `GET /api/v1/people/directory?cadence=overdue&sort=most_overdue`.
+`cadence_coverage` counts all saved people, not only that page: `total`, `no_list`
+(no contact list), `scheduled` (due date known), `unknown` (on a list, but no due
+date known) and `overdue`, which is part of `scheduled`.
 
 Each date gives the `person_id`, `date_kind`, next occurrence `on` (YYYY-MM-DD)
 and `days_until` (0 for today). It includes `display_name` and `label` when set.

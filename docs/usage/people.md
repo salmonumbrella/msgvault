@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-15"
+last_edited: "2027-01-01"
 title: People and Profiles
 description: Find people across your archive, keep their details together, and understand your contact history.
 ---
@@ -19,6 +19,7 @@ searchable.
 | Save someone you have never messaged | [Create a person](#create-a-person) |
 | Save an observed contact's details or notes | [Promote a profile](#promote-a-durable-person) |
 | See which conversations still need an answer | [Open loops](open-loops.md) |
+| See upcoming birthdays and who to catch up with (unreleased `main`) | [Pulse](pulse.md) |
 | Remember what they recently shared | [Person briefs](/docs/usage/people-briefs/) |
 | Review meeting time and recorded follow-ups | [Meeting activity](meetings.md#export-context-and-read-follow-ups) |
 | Find files you exchanged | [Person files](#find-files-related-to-a-person) |
@@ -452,6 +453,7 @@ msgvault person directory --last-contact-after 2026-06-01 --cursor "<next_cursor
 ### Keep in touch with contact lists
 
 Use the [Web UI’s Keep in touch filter](../web-ui.md#people-and-domains) to find people to contact.
+On unreleased `main`, the [Pulse page](pulse.md) lists the people who are overdue.
 
 A person's contact list is their `contact_frequency` attribute, an interval in
 days. Lists A, B, C, and D correspond to 21, 60, 180, and 365 days, while any
