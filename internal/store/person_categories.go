@@ -251,23 +251,17 @@ func (s *Store) changePersonCategoryContext(ctx context.Context, value, replacem
 			if err := s.bumpPersonRevisionsTx(ctx, tx, m.personID); err != nil {
 				return err
 			}
-			if err := s.reviewInferenceExportChangesTx(ctx, tx, m.personID, func() error {
-				if err := s.supersedePersonCategoryTx(ctx, tx, m.personID, m.id, nil); err != nil {
-					return err
-				}
-				if replacement == "" {
-					return nil
-				}
+			if err := s.supersedePersonCategoryTx(ctx, tx, m.personID, m.id, nil); err != nil {
+				return err
+			}
+			if replacement != "" {
 				_, err := s.addPersonCategoryTx(ctx, tx, m.personID, PersonCategoryInput{
 					OriginalValue: replacement, Envelope: ValueEnvelopeInput{Source: ProvenanceUser},
 				})
 				// Keep an existing target's spelling and provenance.
-				if errors.Is(err, ErrPersonCategoryDuplicate) {
-					return nil
+				if err != nil && !errors.Is(err, ErrPersonCategoryDuplicate) {
+					return err
 				}
-				return err
-			}); err != nil {
-				return err
 			}
 			affected++
 		}
