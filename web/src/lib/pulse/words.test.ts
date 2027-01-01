@@ -58,13 +58,13 @@ describe('Pulse activity', () => {
   it('compares adjacent 28-day periods including today', () => {
     const days = activityDays('2027-01-01', []);
     days[27].count = 10;
-    expect(compareFourWeeks(days)).toBe('0 messages and meetings in the last four weeks · same as the four before');
+    expect(compareFourWeeks(days)).toBe('0 messages and meetings in the last four weeks\u00a0· same as the four before');
     days[28].count = 2;
     days[55].count = 1;
     expect(compareFourWeeks(days)).toContain('3 fewer than the four before');
     days[56].count = 4;
     days[83].count = 5;
-    expect(compareFourWeeks(days)).toBe('9 messages and meetings in the last four weeks · 6 more than the four before');
+    expect(compareFourWeeks(days)).toBe('9 messages and meetings in the last four weeks\u00a0· 6 more than the four before');
   });
 
   it('adds a streak from two days, even while due dates are updating', () => {

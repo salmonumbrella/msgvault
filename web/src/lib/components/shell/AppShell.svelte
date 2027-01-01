@@ -1465,6 +1465,8 @@
           onOpenSources={() => commitWorkspace('sources')}
           onOpenPeople={(cadence) => cadence ? commitNavigation(cadenceDestination(cadence)) : commitWorkspace('relationships')}
           onOpenTimeline={() => commitNavigation({ workspace: 'timeline', timelineTab: 'day', timelineDate: '' })}
+          onOpenMessage={(id) => openFileItem(recordingSelection(id))}
+          onOpenMeeting={(id) => void openArchivedMeeting({ message_id: id })}
         />
       {:else if exploreState.current.workspace === 'timeline'}
         <TimelineWorkspace

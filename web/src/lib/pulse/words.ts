@@ -54,5 +54,6 @@ export function compareFourWeeks(days: ActivityGridDay[]): string {
   const change = recent - total(days.slice(-56, -28));
   const comparison = change === 0 ? 'same as' : `${Math.abs(change)} ${change > 0 ? 'more' : 'fewer'} than`;
   const unit = recent === 1 ? 'message or meeting' : 'messages and meetings';
-  return `${recent} ${unit} in the last four weeks · ${comparison} the four before`;
+  // The space before the dot doesn't break, so a wrapped line never starts with it.
+  return `${recent} ${unit} in the last four weeks\u00a0· ${comparison} the four before`;
 }

@@ -9,7 +9,7 @@
   import { defaultExploreURLState, serializeExploreURLState } from '../../explore/state.svelte';
   import { NEIGHBOR_MAX, type TimelineController, type TimelineTab } from '../../timeline/controller.svelte';
   import { REBUILD_MESSAGE } from '../../timeline/api';
-  import { browserTimeZone, civilDateLabel, dateLabel, dateTimeLabel, dayHeading, localDate, timeZoneName, windowLabel } from '../../timeline/format';
+  import { civilDateLabel, dateLabel, dateTimeLabel, dayHeading, localDate, windowLabel, zoneNote as timesNote } from '../../timeline/format';
   import { bufferedCallback } from '../../util/buffered-callback';
   import { editableTarget, handleRowKey } from '../../util/row-keys';
   import EmptyLine from '../common/EmptyLine.svelte';
@@ -121,15 +121,7 @@
       cadence,
     ].filter(Boolean).join(' · ');
   });
-  // Times read in the archive's zone. Where that is not the browser's zone, the page says so,
-  // because an unlabeled time reads as local.
-  const zoneNote = $derived.by(() => {
-    if (!result || result.timezone === browserTimeZone()) return '';
-    const name = timeZoneName(result.timezone, result.now);
-    return result.timezone_is_default
-      ? `Times are in ${name}, the default. Set [activity].timezone to change it.`
-      : `Times are in ${name}.`;
-  });
+  const zoneNote = $derived(result ? timesNote(result) : '');
   const aroundHeading = $derived.by(() => {
     if (result?.mode !== 'anchor' || !result.anchor) return 'Around';
     const centered = result.history?.find((entry) => entry.anchor)?.meeting;
