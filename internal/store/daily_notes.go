@@ -224,7 +224,9 @@ func (s *Store) UpdateDailyNoteEntryContext(
 		if update.Kind != nil {
 			kind = *update.Kind
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE daily_note_entries SET body = ?, kind = ? WHERE id = ?", body, kind, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE daily_note_entries SET body = ?, kind = ?,
+			link_titles = CASE WHEN body = ? THEN link_titles ELSE '{}' END
+			WHERE id = ?`, body, kind, body, id); err != nil {
 			return err
 		}
 		targets := update.PersonIDs

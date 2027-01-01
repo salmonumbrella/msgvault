@@ -91,12 +91,17 @@ func TestDailyNoteLinkTitles(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
 	assert.Equal(t, entry.UpdatedAt, entries[0].UpdatedAt)
-	_, err = st.UpdateDailyNoteEntryContext(ctx, entry.ID, store.DailyNoteEntryUpdate{Body: new("Edited")})
+	_, err = st.UpdateDailyNoteEntryContext(ctx, entry.ID, store.DailyNoteEntryUpdate{Body: &entry.Body})
 	require.NoError(t, err)
-	require.NoError(t, st.SetDailyNoteLinkTitlesContext(ctx, entry.ID, entry.Body, map[string]string{}))
 	got, err := st.DailyNoteLinkTitlesContext(ctx, []int64{entry.ID})
 	require.NoError(t, err)
 	assert.Equal(t, titles, got[entry.ID])
+	_, err = st.UpdateDailyNoteEntryContext(ctx, entry.ID, store.DailyNoteEntryUpdate{Body: new("Edited")})
+	require.NoError(t, err)
+	require.NoError(t, st.SetDailyNoteLinkTitlesContext(ctx, entry.ID, entry.Body, titles))
+	got, err = st.DailyNoteLinkTitlesContext(ctx, []int64{entry.ID})
+	require.NoError(t, err)
+	assert.Empty(t, got[entry.ID])
 }
 
 func TestLegacyDailyNoteEntriesGetNoteKind(t *testing.T) {

@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"maps"
 
 	"go.kenn.io/msgvault/internal/api/directory"
 	"go.kenn.io/msgvault/internal/linktitles"
@@ -14,37 +13,17 @@ func (s *Server) saveNoteLinkTitles(ctx context.Context, id int64, body string) 
 	if !ok {
 		return
 	}
-	// The note has committed. Closing the tab shouldn't lose titles until the next edit.
-	ctx = context.WithoutCancel(ctx)
-	saved, err := st.DailyNoteLinkTitlesContext(ctx, []int64{id})
-	if err != nil {
-		s.logger.Warn("Could not read saved note link titles")
-		return
-	}
-	titles := make(map[string]string)
-	urls := linktitles.Find(store.NoteTextWithoutMentions(body))
-	urls = urls[:min(5, len(urls))]
-	for _, url := range urls {
-		if title, found := saved[id][url]; found {
-			titles[url] = title
-		}
-	}
-	save := func() {
-		if err := st.SetDailyNoteLinkTitlesContext(ctx, id, body, titles); err != nil {
-			s.logger.Warn("Could not save note link titles")
-		}
-	}
-	if len(titles) < len(saved[id]) {
-		save()
-	}
-	if len(urls) == 0 {
-		return
-	}
 	if cfg, ok := s.currentConfig(); !ok || !cfg.People.Notes.LinkPreviews {
 		return
 	}
 	releaseOperationGate(ctx)
-	fetched := linktitles.Fetch(ctx, s.remoteImages, urls)
+	urls := linktitles.Find(store.NoteTextWithoutMentions(body))
+	if len(urls) == 0 {
+		return
+	}
+	// The note has committed. Closing the tab shouldn't lose titles until the next edit.
+	ctx = context.WithoutCancel(ctx)
+	fetched := linktitles.Fetch(ctx, s.remoteImages, urls[:min(5, len(urls))])
 	if len(fetched) == 0 {
 		return
 	}
@@ -54,6 +33,7 @@ func (s *Server) saveNoteLinkTitles(ctx context.Context, id int64, body string) 
 		return
 	}
 	defer release()
-	maps.Copy(titles, fetched)
-	save()
+	if err := st.SetDailyNoteLinkTitlesContext(ctx, id, body, fetched); err != nil {
+		s.logger.Warn("Could not save note link titles")
+	}
 }

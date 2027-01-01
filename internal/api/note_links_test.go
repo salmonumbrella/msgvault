@@ -90,10 +90,10 @@ func TestEntryLinkTitlesOnlyWhenEnabled(t *testing.T) {
 	edit(`{"body":"See http://example.com/a"}`)
 	assert.Equal(t, map[string]string{"http://example.com/a": "Updated"}, list())
 	edit(`{"body":"Again http://example.com/a"}`)
-	assert.Equal(t, map[string]string{"http://example.com/a": "Updated"}, list())
-	edit(`{"kind":"call"}`)
-	assert.Equal(t, 3, seams.dialCount())
+	assert.Empty(t, list())
 	edit(`{"body":"http://example.com/b"}`)
+	edit(`{"kind":"call"}`)
+	assert.Equal(t, 4, seams.dialCount())
 	assert.Equal(t, map[string]string{"http://example.com/b": "Garden /b"}, list())
 	toggle := func(on bool) {
 		get := performSettingsRequest(t, f.server, http.MethodGet, settingsPath, nil, "", activityTestAPIKey)
@@ -107,22 +107,13 @@ func TestEntryLinkTitlesOnlyWhenEnabled(t *testing.T) {
 	toggle(true)
 	assert.Equal(t, map[string]string{"http://example.com/b": "Garden /b"}, list())
 	toggle(false)
-	edit(`{"body":"http://example.com/bc"}`)
+	edit(`{"body":"See http://example.com/b"}`)
 	assert.Equal(t, 4, seams.dialCount())
-	saved, err := f.store.DailyNoteLinkTitlesContext(t.Context(), []int64{entry.ID})
-	require.NoError(t, err)
-	assert.Empty(t, saved[entry.ID])
-	toggle(true)
-	edit(`{"body":"http://example.com/6"}`)
-	assert.Equal(t, map[string]string{"http://example.com/6": "Garden /6"}, list())
-	toggle(false)
-	const links = "http://example.com/1 http://example.com/2 http://example.com/3 http://example.com/4 http://example.com/5 http://example.com/6"
-	edit(`{"body":"` + links + `"}`)
 	toggle(true)
 	assert.Empty(t, list())
-	assert.Equal(t, 5, seams.dialCount())
-	edit(`{"body":"See ` + links + `"}`)
-	assert.Equal(t, 10, seams.dialCount())
+	const links = "http://example.com/1 http://example.com/2 http://example.com/3 http://example.com/4 http://example.com/5 http://example.com/6"
+	edit(`{"body":"` + links + `"}`)
+	assert.Equal(t, 9, seams.dialCount())
 	assert.Equal(t, map[string]string{
 		"http://example.com/1": "Garden /1",
 		"http://example.com/2": "Garden /2",
