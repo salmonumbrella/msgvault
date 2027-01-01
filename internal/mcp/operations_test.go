@@ -195,18 +195,33 @@ func TestLoopCatalogGatesSchemasAndAnnotations(t *testing.T) {
 	assertions.Empty(operationalCatalog(opts, true))
 }
 
-func TestPersonRecordCatalogRequiresCuratedWriteOptIn(t *testing.T) {
+func TestPersonRecordCatalog(t *testing.T) {
 	opts := ServeOptions{Operations: operationalTestBackend{}, OperationCapabilities: []string{"get_person_record", "get_person_record_history", "get_person_record_media", "patch_person_record"}}
-	names := func(opts ServeOptions, allowWrites bool) []string {
+	names := func(opts ServeOptions) []string {
 		var result []string
-		for _, definition := range operationalCatalog(opts, allowWrites) {
+		for _, definition := range operationalCatalog(opts, true) {
 			result = append(result, definition.definition.name)
 		}
 		return result
 	}
-	assert.ElementsMatch(t, []string{"get_person_record", "get_person_record_history", "get_person_record_media"}, names(opts, true))
-	opts.OperationWriteFamilies = []OperationFamily{OperationFamilyCurated}
-	assert.Contains(t, names(opts, true), "patch_person_record")
+	assert.ElementsMatch(t, []string{"get_person_record", "get_person_record_history", "get_person_record_media"}, names(opts))
+	writable := opts
+	writable.OperationWriteFamilies = []OperationFamily{OperationFamilyCurated}
+	assert.Contains(t, names(writable), "patch_person_record")
+
+	const name = "list_person_activity_days"
+	opts.OperationCapabilities = []string{name}
+	tool := toolsByName(t, rawListTools(t, opts, false))[name]
+	require.NotNil(t, tool)
+	assert.Equal(t, []string{"from", "limit", "offset", "person_id", "to"}, toolPropertyNames(t, tool))
+	assert.Equal(t, []string{"person_id"}, toolRequiredPropertyNames(t, tool))
+	schema, ok := tool["inputSchema"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, false, schema["additionalProperties"])
+
+	opts.DelegatedOnly = true
+	opts.GrantPermissions = allMCPToolOptions().GrantPermissions
+	assert.NotContains(t, toolsByName(t, rawListTools(t, opts, true)), name)
 }
 
 func TestBriefCatalogIsOwnerOnlyAndIndependentlyGated(t *testing.T) {

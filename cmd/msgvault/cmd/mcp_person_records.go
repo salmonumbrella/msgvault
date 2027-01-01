@@ -31,6 +31,9 @@ func personRecordCapabilities(hasRoute mcpRouteCheck, caps *apiprotocol.MCPCapab
 			names = append(names, route.name)
 		}
 	}
+	if hasRoute("listPersonActivityDays", http.MethodGet, "/api/v1/people/{id}/days", "from", "to", "limit", "offset") {
+		names = append(names, "list_person_activity_days")
+	}
 	if slices.Contains(names, "get_person_record") && hasRoute("patchPersonStructuredProfile", http.MethodPatch, "/api/v1/people/{id}/profile") && mcpRequestPropertiesPresent(caps, "patchPersonStructuredProfile", "names", "contact_points", "addresses", "dates", "categories", "media") {
 		names = append(names, "patch_person_record")
 	}
@@ -59,6 +62,20 @@ func (b *daemonMCPOperations) executePersonRecord(ctx context.Context, name stri
 		return operationFailure(invalidArguments, false), true, nil
 	}
 	switch name {
+	case "list_person_activity_days":
+		input, err := decodeMCPOperationArguments[struct {
+			generated.ListPersonActivityDaysQuery
+
+			PersonID int64 `json:"person_id"`
+		}](args)
+		if err != nil {
+			return invalid()
+		}
+		result, err := readMCPOperationJSON[generated.PersonDaysPage](ctx, b.client, http.MethodGet, "/api/v1/people/{id}/days", &generated.ListPersonActivityDaysRequestOptions{
+			PathParams: &generated.ListPersonActivityDaysPath{ID: input.PersonID},
+			Query:      &input.ListPersonActivityDaysQuery,
+		}, http.StatusOK)
+		return result, true, err
 	case "get_person_record", "get_person_record_history":
 		input, err := decodeMCPOperationArguments[personEditArguments](args)
 		if err != nil || !validLoopID(input.PersonID) {

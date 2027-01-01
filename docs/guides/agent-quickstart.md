@@ -365,6 +365,7 @@ backend checks for action permissions, source scope, and sender identity, and
 | `list_operation_runs` | read | — | owner-only |
 | `list_organizations` | read | — | owner-only |
 | `list_people_sweep_history` | read | — | owner-only |
+| `list_person_activity_days` | read | — | owner-only |
 | `list_person_attributes` | read | — | owner-only |
 | `list_person_brief_versions` | read | — | owner-only |
 | `list_person_fact_claims` | read | — | owner-only |
