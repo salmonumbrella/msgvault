@@ -234,13 +234,14 @@ func (s *Store) changePersonCategoryContext(ctx context.Context, value, replacem
 		type member struct {
 			personID, id int64
 			original     string
+			source       Provenance
 		}
 		members, err := queryProfileRowsTx(ctx, tx, `
-			SELECT person_id, id, original_value FROM person_categories
+			SELECT person_id, id, original_value, source FROM person_categories
 			WHERE normalized_value = ? AND active_until IS NULL AND superseded_at IS NULL
 			ORDER BY person_id`, func(row scanner) (*member, error) {
 			var m member
-			return &m, row.Scan(&m.personID, &m.id, &m.original)
+			return &m, row.Scan(&m.personID, &m.id, &m.original, &m.source)
 		}, normalized)
 		if err != nil {
 			return err
@@ -252,6 +253,10 @@ func (s *Store) changePersonCategoryContext(ctx context.Context, value, replacem
 			if m.original == replacement {
 				continue
 			}
+			// A catalog change must not freeze an otherwise clean imported person.
+			if err := s.advanceCardDAVAutomaticBindingBaselineTx(ctx, tx, m.personID); err != nil {
+				return err
+			}
 			if err := s.bumpPersonRevisionsTx(ctx, tx, m.personID); err != nil {
 				return err
 			}
@@ -260,7 +265,7 @@ func (s *Store) changePersonCategoryContext(ctx context.Context, value, replacem
 			}
 			if replacement != "" {
 				_, err := s.addPersonCategoryTx(ctx, tx, m.personID, PersonCategoryInput{
-					OriginalValue: replacement, Envelope: ValueEnvelopeInput{Source: ProvenanceUser},
+					OriginalValue: replacement, Envelope: ValueEnvelopeInput{Source: m.source},
 				})
 				// Keep an existing target's spelling and provenance.
 				if err != nil && !errors.Is(err, ErrPersonCategoryDuplicate) {
