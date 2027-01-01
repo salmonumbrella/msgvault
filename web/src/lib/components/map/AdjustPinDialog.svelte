@@ -6,7 +6,6 @@
   import type { APIClient } from '../../api/client';
   import type { PersonAddress, PlacedPerson, UnplacedPerson } from '../../api/generated/models';
   import { errorMessage } from '../../api/session.svelte';
-  import { postalAddressText } from '../../directory/postal-address';
   import { geoURI, townText, withPin } from '../../map/pin-edit';
   import Dialog from '../common/Dialog.svelte';
   import InlineNotice from '../common/InlineNotice.svelte';
@@ -84,7 +83,7 @@
       if (address && !placed) {
         find = address.locality
           ? [address.locality, address.region, address.country_name || address.country_code].filter(Boolean).join(', ')
-          : townText(postalAddressText(address));
+          : townText(current.address);
       }
     } catch (cause) {
       if (!request.signal.aborted) loadError = errorMessage(cause, fallback);
@@ -172,8 +171,8 @@
   primaryDisabled={!address || !changed || finding || conflict || working !== null}
   busy={working === 'save'} cancelDisabled={working !== null}
   footerStart={removable ? useAddress : undefined} notice={problem}>
-  <div class="adjust-pin" bind:this={content}>
-    <p class="who">{person.display_name}{address ? ` · ${postalAddressText(address)}` : ''}</p>
+  <div class="adjust-pin" inert={working !== null} bind:this={content}>
+    <p class="who">{person.display_name}{address ? ` · ${current.address}` : ''}</p>
     {#if address === undefined}
       {#if !loadError}<p role="status">Loading address…</p>{/if}
     {:else if address === null}

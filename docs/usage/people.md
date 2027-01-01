@@ -733,7 +733,7 @@ Address books that use vCard 3 don't receive the point.
 
 If the map can't place someone's address, the page shows a count, such as
 **3 not on the map**. Choose it to see each person's name, address, and the reason.
-The count follows **Filter people** and leaves out people without an address.
+The count leaves out people without an address. **Filter people** doesn’t change the count or the list.
 
 **Set location** opens the same dialog as **Adjust pin**. **Find a place** starts
 with a guess at the town from the address. You can change it. Choose **Find** or

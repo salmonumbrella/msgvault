@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { exploreHistoryState } from './explore-state';
 import { setKitTheme, stubOperationStatus } from './kit-ui';
 
@@ -342,6 +342,22 @@ async function adjustEli(page: Page): Promise<void> {
   await expect(marker(page)).toBeVisible();
 }
 
+async function dragDuringSearch(page: Page, box: { x: number; y: number; width: number }) {
+  const adjusting = dialog(page, 'Adjust pin');
+  await page.route('**/api/v1/map/places?*', async (route) => {
+    await page.mouse.move(box.x + box.width / 2, box.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 60, box.y + 42, { steps: 6 });
+    await route.fallback();
+  });
+  await adjusting.getByRole('searchbox', { name: 'Find a place' }).fill('Toledo');
+  const result = page.waitForResponse('**/api/v1/map/places?*');
+  await adjusting.getByRole('button', { name: 'Find', exact: true }).click();
+  await result;
+  await expect(adjusting.getByRole('button', { name: 'Find', exact: true })).toBeEnabled();
+  await expect(adjusting).not.toContainText('Toledo, Castile-La Mancha, Spain');
+}
+
 test('moves a pin by dragging, clicking and arrow keys, and Cancel goes back to its card', async ({ page }) => {
   await editable(page);
   await openMap(page);
@@ -369,9 +385,7 @@ test('moves a pin by dragging, clicking and arrow keys, and Cancel goes back to 
 
   // A drag moves it by as far as the pointer went, so the release isn't also a map click.
   const box = (await marker(page).boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + 12);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width / 2 + 60, box.y + 42, { steps: 6 });
+  await dragDuringSearch(page, box);
   await page.mouse.up();
   await expect.poll(offBy(page, { x: start.x + 60, y: start.y + 30 })).toBeLessThan(1.5);
   await expect(save).toBeEnabled();
@@ -443,11 +457,19 @@ test('keeps the zoom after a save and shows the person at the new spot', async (
   await expect.poll(() => page.evaluate(() => (JSON.parse(localStorage.getItem('msgvault.map.view')!) as number[])[0]!)).toBeCloseTo(-4.0273, 3);
 });
 
+async function conflictDuringSave(page: Page, route: Route) {
+  if (route.request().method() !== 'PATCH') return route.fallback();
+  const focused = await dialog(page, 'Adjust pin').getByLabel('Find a place').evaluate((field) => {
+    field.focus();
+    return document.activeElement === field;
+  });
+  await route.fulfill({ status: 409, json: { error: 'person_revision_conflict', message: 'stale' } });
+  expect(focused).toBe(false);
+}
+
 test('keeps focus in the dialog when the person changed elsewhere', async ({ page }) => {
   await editable(page);
-  await page.route('**/api/v1/people/*/profile', (route) => (route.request().method() === 'PATCH'
-    ? route.fulfill({ status: 409, json: { error: 'person_revision_conflict', message: 'stale' } })
-    : route.fallback()));
+  await page.route('**/api/v1/people/*/profile', (route) => conflictDuringSave(page, route));
   await openMap(page);
   await adjustEli(page);
   const adjusting = dialog(page, 'Adjust pin');

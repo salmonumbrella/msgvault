@@ -62,12 +62,11 @@
     const matches = matchesWords(query);
     return limited.filter((person) => matches([person.display_name, ...person.organizations, placeName(person), person.address]));
   });
-  // The people with an address the map couldn't place, after the same link and filter.
+  // Only the link limits who appears in the list of people the map couldn't place.
   const missing = $derived.by(() => {
     const ids = new Set(chosen);
-    const matches = matchesWords(query);
     return (loaded?.unplaced ?? [])
-      .filter((person) => (!chosen.length || ids.has(person.id)) && matches([person.display_name, person.address]))
+      .filter((person) => !chosen.length || ids.has(person.id))
       .sort((a, b) => a.display_name.localeCompare(b.display_name) || a.id - b.id);
   });
   const inside = $derived(bounds ? shown.filter((person) => inView(person, bounds!)) : []);

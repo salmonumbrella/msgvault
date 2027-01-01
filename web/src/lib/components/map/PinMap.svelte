@@ -33,13 +33,12 @@
     // MapLibre's own pin takes focus and moves with the arrow keys. A custom element would not.
     marker = new Marker({ draggable: true, color: 'var(--accent-blue)' }).setLngLat(point);
     marker.getElement().setAttribute('aria-label', label);
-    marker.on('drag', () => { dragged = true; });
+    marker.on('drag', () => { dragged = true; onMove(marker!.getLngLat().wrap()); });
     marker.on('dragend', () => {
       const moved = marker!.getLngLat();
       const pin = marker!.getElement().getBoundingClientRect();
       const view = map!.getContainer().getBoundingClientRect();
       if (pin.left < view.left || pin.right > view.right || pin.top < view.top || pin.bottom > view.bottom) map!.panTo(moved);
-      onMove(moved.wrap());
     });
     marker.addTo(map!);
   }

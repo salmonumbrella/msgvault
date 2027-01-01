@@ -11,8 +11,8 @@ import PinMap from './PinMap.test-support.svelte';
 const address = (extra: Record<string, unknown> = {}) => postalAddress('1 Example Road', {
   person_id: 1, locality: 'Sintra', country_name: 'Portugal', envelope: envelope(40), ...extra,
 });
-const onMap = placed(1, 'Ana Example', -9.3817, 38.8029, { pin_source: 'saved_point' });
 const offMap: UnplacedPerson = { id: 1, display_name: 'Ana Example', address: '1 Example Road, Sintra, Portugal', reason: 'town_not_found' };
+const onMap = placed(1, 'Ana Example', -9.3817, 38.8029, { address: offMap.address, pin_source: 'saved_point' });
 
 interface Fixture {
   addresses?: unknown[];
@@ -129,6 +129,13 @@ describe('AdjustPinDialog', () => {
     await press('Find');
     expect(await screen.findByText('Nothing found for that place')).toBeTruthy();
     expect(screen.getByText('38.8000, -9.4000')).toBeTruthy();
+  });
+
+  it('keeps the town in free text when only the country is structured', async () => {
+    setup({ person: offMap, addresses: [address({ street_address: '', locality: '', free_text: '1 Example Road, Sintra' })] });
+    await screen.findByText('No location yet');
+    expect(find().value).toBe('Sintra, Portugal');
+    expect(screen.getByText('Ana Example · 1 Example Road, Sintra, Portugal')).toBeTruthy();
   });
 
   it('uses the structured town and waits for Find before saving a moved pin', async () => {

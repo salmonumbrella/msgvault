@@ -153,7 +153,7 @@ describe('MapWorkspace', () => {
 
   it.each([
     [{}, '2 not on the map'],
-    [{ query: 'nowhere' }, '1 not on the map'],
+    [{ query: 'nowhere' }, '2 not on the map'],
     [{ chosen: [1, 8] }, '1 not on the map'],
   ])('counts the people %o leaves off the map', async (props, expected) => {
     setup(props, () => Response.json({ people, unplaced }));
