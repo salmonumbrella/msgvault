@@ -75,7 +75,7 @@ Run `msgvault agent setup` to connect Claude Code and Codex.
 
 - [People and Profiles](https://msgvault.io/docs/usage/people.md): the people layer
 - [Conversation Briefs](https://msgvault.io/docs/usage/people-briefs.md): saved summaries, citations, and input limits
-- [Pulse](https://msgvault.io/docs/usage/pulse.md): upcoming birthdays and people to catch up with, on unreleased `main`
+- [Pulse](https://msgvault.io/docs/usage/pulse.md): upcoming birthdays and meetings, people to catch up with, and your recent activity, on unreleased `main`
 - [Open Loops](https://msgvault.io/docs/usage/open-loops.md): conversations waiting on your reply, and replies you are waiting on
 - [Profile Automation](https://msgvault.io/docs/usage/people-automation.md): tracking, fact resolution, and provider consent
 - [External Enrichment](https://msgvault.io/docs/usage/people-enrichment.md): provider policies and suppression
