@@ -2909,6 +2909,42 @@ type AskPeopleErrorResponseJSON = ErrorResponse
 
 type AskPeopleErrorResponseJSONDefault = ErrorResponse
 
+type ClearAskHistoryErrorResponse = ErrorResponse
+
+type ClearAskHistoryErrorResponseJSON = ErrorResponse
+
+type ListAskHistoryResponse = AskHistoryResponse
+
+type ListAskHistoryErrorResponse = ErrorResponse
+
+type ListAskHistoryErrorResponseJSON = ErrorResponse
+
+type ListAskHistoryErrorResponseJSONDefault = ErrorResponse
+
+type SaveAskHistoryResponse = AskHistoryEntry
+
+type SaveAskHistoryErrorResponse = ErrorResponse
+
+type SaveAskHistoryErrorResponseJSON = ErrorResponse
+
+type SaveAskHistoryErrorResponseJSONDefault = ErrorResponse
+
+type DeleteAskHistoryErrorResponse = ErrorResponse
+
+type DeleteAskHistoryErrorResponseJSON = ErrorResponse
+
+type DeleteAskHistoryErrorResponseJSON503 = ErrorResponse
+
+type PinAskHistoryResponse = AskHistoryEntry
+
+type PinAskHistoryErrorResponse = ErrorResponse
+
+type PinAskHistoryErrorResponseJSON = ErrorResponse
+
+type PinAskHistoryErrorResponseJSON503 = ErrorResponse
+
+type PinAskHistoryErrorResponseJSONDefault = ErrorResponse
+
 type ListAskStartersResponse = AskStartersResponse
 
 type ListAskStartersErrorResponse = ErrorResponse
@@ -7185,6 +7221,54 @@ type AskPeopleResp struct {
 	JSON400      *AskPeopleErrorResponse
 	JSON503      *AskPeopleErrorResponseJSON
 	JSONDefault  *AskPeopleErrorResponseJSONDefault
+}
+
+type ClearAskHistoryResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON400      *ClearAskHistoryErrorResponse
+	JSON503      *ClearAskHistoryErrorResponseJSON
+}
+
+type ListAskHistoryResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ListAskHistoryResponse
+	JSON400      *ListAskHistoryErrorResponse
+	JSON503      *ListAskHistoryErrorResponseJSON
+	JSONDefault  *ListAskHistoryErrorResponseJSONDefault
+}
+
+type SaveAskHistoryResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *SaveAskHistoryResponse
+	JSON400      *SaveAskHistoryErrorResponse
+	JSON503      *SaveAskHistoryErrorResponseJSON
+	JSONDefault  *SaveAskHistoryErrorResponseJSONDefault
+}
+
+type DeleteAskHistoryResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON400      *DeleteAskHistoryErrorResponse
+	JSON404      *DeleteAskHistoryErrorResponseJSON
+	JSON503      *DeleteAskHistoryErrorResponseJSON503
+}
+
+type PinAskHistoryResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *PinAskHistoryResponse
+	JSON400      *PinAskHistoryErrorResponse
+	JSON404      *PinAskHistoryErrorResponseJSON
+	JSON503      *PinAskHistoryErrorResponseJSON503
+	JSONDefault  *PinAskHistoryErrorResponseJSONDefault
 }
 
 type ListAskStartersResp struct {

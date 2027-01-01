@@ -573,6 +573,41 @@ func (a AskFacet) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(a))
 }
 
+type AskHistoryEntry struct {
+	ID          int64     `json:"id"`
+	LastRunAt   time.Time `json:"last_run_at" validate:"required"`
+	Pinned      bool      `json:"pinned"`
+	Question    string    `json:"question" validate:"required"`
+	ResultCount int64     `json:"result_count"`
+	RunCount    int64     `json:"run_count"`
+}
+
+func (a AskHistoryEntry) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(a))
+}
+
+type AskHistoryResponse struct {
+	Entries []AskHistoryEntry `json:"entries" validate:"required"`
+}
+
+func (a AskHistoryResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(a.Entries, "required"); err != nil {
+		errors = errors.Append("Entries", err)
+	}
+	for i, item := range a.Entries {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Entries[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type AskMatchedField struct {
 	Field    string       `json:"field" validate:"required"`
 	Label    string       `json:"label" validate:"required"`
@@ -16473,6 +16508,10 @@ func (p PersonUnappliedContact) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(p))
 }
 
+type PinAskHistoryRequest struct {
+	Pinned bool `json:"pinned"`
+}
+
 type PinState struct {
 	Actor   *string   `json:"actor,omitzero"`
 	EventID *int64    `json:"event_id,omitempty"`
@@ -17301,6 +17340,15 @@ func (r RunSavedViewResponse) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type SaveAskHistoryRequest struct {
+	Question    string `json:"question" validate:"required"`
+	ResultCount int64  `json:"result_count" validate:"gte=0"`
+}
+
+func (s SaveAskHistoryRequest) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(s))
 }
 
 type SavedView struct {

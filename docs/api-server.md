@@ -293,6 +293,26 @@ characters. `match` is true on the parts that matched.
 `matched` can include private Notes and How we met. It is omitted when one of
 the seven questions has no filter.
 
+On unreleased `main`, only questions sent to `POST /api/v1/people/ask/history`
+are saved. After an answer, send `{"question":"Who do I know in Lisbon?","result_count":3}`
+using the answer's `total`. The same question rules apply and the count must
+be non-negative. The server returns the saved entry. Saving again ignores
+case, accents and extra spaces, updates the wording, count and time, and
+increments `run_count`.
+
+If a backup or another long job blocks saving, pinning, deleting or clearing
+for 10 seconds, the server returns `503` with `operation_in_progress`. Retry later.
+
+All history routes are owner-only and return `Cache-Control: no-store`.
+The server keeps all pins and the 500 most recent unpinned questions.
+
+| Method and path | Result |
+|---|---|
+| `GET /api/v1/people/ask/history` | `entries`, pinned first and newest first within each group. Each has `id`, `question`, `result_count`, `pinned`, `run_count` and `last_run_at`. |
+| `PATCH /api/v1/people/ask/history/{id}` | Send `{"pinned":true}` or `{"pinned":false}` to get the updated entry. Unpinning removes the question if 500 unpinned questions are newer. |
+| `DELETE /api/v1/people/ask/history/{id}` | Removes one entry and returns `204`. An unknown ID returns `404` for both PATCH and DELETE. |
+| `DELETE /api/v1/people/ask/history` | Clears all entries, including pins, and returns `204`. A query string or request body returns `400`. |
+
 See [Ask about people](usage/people.md#ask-about-people) for the questions you
 can ask and what they read.
 

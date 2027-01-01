@@ -212,6 +212,10 @@ type CreatePersonBody = CreatePersonRequest
 
 type AskPeopleBody = AskPeopleRequest
 
+type SaveAskHistoryBody = SaveAskHistoryRequest
+
+type PinAskHistoryBody = PinAskHistoryRequest
+
 type CreateStandalonePersonBody = PersonCreateInput
 
 type GetDeliveryPolicyBody = DeliveryPolicyQuery
