@@ -1158,6 +1158,32 @@ returns 400 `invalid_contact_file` before preview or save. A file over
 10 MiB or 5,000 named entries returns 413, and a file without a
 usable name returns 422. These checks happen before any writes.
 
+To import a contact card already in the archive, send JSON to
+`POST /api/v1/people/imports/from-attachment`:
+
+```json
+{"attachment_id": 123, "apply": false}
+```
+
+This returns 200 with a preview and its `preview_token`. To save, send the same
+`attachment_id` with `"apply": true` and that `preview_token`; the response is
+201 with the saved report. Retries work as they do for an upload. A missing
+token, or one from an upload, another attachment or different contents, returns
+409 `contact_import_preview_required`.
+
+| Status | Cause |
+|---|---|
+| 404 | The attachment ID is unknown, or the daemon has no stored contents for it, as with a link |
+| 413 `too_many_contacts` | The file has more than 20 cards, counting groups and unreadable cards |
+| 413 `contact_file_too_large` | The file is over 10 MiB |
+| 422 `contact_file_empty` | The file has no cards, or it has up to 20 cards and none has a name |
+| 500 | The contents can't be read or don't match their saved hash |
+
+Reports of these imports include the `message_id` of the message that held the
+file, until that message is deleted. A single report lists up to 20 `created`
+and `matched` entries only while the message is in the archive; a `matched`
+entry carries the saved person's name, which can differ from the card's.
+
 `GET /api/v1/people/imports` returns the newest 20 reports in `imports`
 without entry details. An unfinished import reads `interrupted` until it
 finishes. `GET /api/v1/person-imports/{id}` includes `with_history`, `skipped`,

@@ -14731,6 +14731,7 @@ type PersonImport struct {
 	Format       string                `json:"format" validate:"required"`
 	ID           *int64                `json:"id,omitempty"`
 	LeftOut      []PersonImportLeftOut `json:"left_out" validate:"required"`
+	MessageID    *int64                `json:"message_id,omitempty"`
 	PreviewToken *string               `json:"preview_token,omitzero"`
 	Status       PersonImportStatus    `json:"status" validate:"required"`
 }
@@ -14777,6 +14778,16 @@ func (p PersonImport) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type PersonImportAttachmentRequest struct {
+	Apply        *bool   `json:"apply,omitempty"`
+	AttachmentID int64   `json:"attachment_id" validate:"gte=1"`
+	PreviewToken *string `json:"preview_token,omitzero"`
+}
+
+func (p PersonImportAttachmentRequest) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
 }
 
 type PersonImportCounts struct {

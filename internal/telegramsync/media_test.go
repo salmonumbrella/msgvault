@@ -455,6 +455,13 @@ func TestLargestPhotoSize(t *testing.T) {
 	assert.Empty(t, kind)
 }
 
+func TestContactVCardPhone(t *testing.T) {
+	contact := &tg.MessageMediaContact{FirstName: "Ada", PhoneNumber: "447700900123"}
+	assert.Contains(t, string(contactVCard(contact)), "TEL:447700900123\r\n")
+	contact.UserID = 42
+	assert.Contains(t, string(contactVCard(contact)), "TEL:+447700900123\r\n")
+}
+
 func TestContactVCardEscapesValues(t *testing.T) {
 	got := string(contactVCard(&tg.MessageMediaContact{FirstName: "A;B", LastName: "C,D"}))
 	assert.Contains(t, got, `N:C\,D;A\;B;;;`)

@@ -6,12 +6,21 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/attachmentstore"
+	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/contactfile"
+	msgexport "go.kenn.io/msgvault/internal/export"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/store/packcatalog"
+	"go.kenn.io/msgvault/internal/testutil/storetest"
+	"go.kenn.io/msgvault/internal/vcard"
 )
 
 func TestImportPeopleFile(t *testing.T) {
@@ -121,4 +130,110 @@ func TestImportPeopleFile(t *testing.T) {
 	assert.JSONEq(t, rec.Body.String(), detail.Body.String())
 	assert.Empty(t, r.PreviewToken)
 	assert.Equal(t, 404, personRequest(t, srv, http.MethodGet, "/api/v1/person-imports/999", nil, "").Code)
+}
+
+const attachmentImportPath = "/api/v1/people/imports/from-attachment"
+
+func TestPersonImportAttachment(t *testing.T) {
+	f := storetest.New(t)
+	cfg := &config.Config{Data: config.DataConfig{DataDir: t.TempDir()}}
+	blobs := map[string][]byte{}
+	srv := NewServerWithOptions(ServerOptions{Config: cfg, Store: f.Store, BlobStore: packedFileBlobStore{blobs: blobs}, Logger: testLogger()})
+	srv.rateLimiter.burst = 50
+	post := func(id int64, apply bool, token string, status int) store.PersonImport {
+		t.Helper()
+		body := fmt.Sprintf(`{"attachment_id":%d,"apply":%t,"preview_token":%q}`, id, apply, token)
+		rec := personRequest(t, srv, http.MethodPost, attachmentImportPath, []byte(body), "")
+		require.Equal(t, status, rec.Code, rec.Body.String())
+		var report store.PersonImport
+		if status == 409 {
+			assert.Contains(t, rec.Body.String(), "contact_import_preview_required")
+		} else {
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &report))
+		}
+		return report
+	}
+	const card = "BEGIN:VCARD\nVERSION:3.0\nFN:Ada Example\nEMAIL:ada@example.com\nEND:VCARD\n"
+	hash := vcard.ContentHash([]byte(card))
+	blobs[hash] = []byte(card)
+	attach := func(msg int64) int64 {
+		require.NoError(t, f.Store.UpsertAttachmentRecord(t.Context(), msg, store.AttachmentWrite{
+			SourcePartKey: "part-1", ContentHash: hash, Size: int64(len(card)), MIMEType: "text/vcard",
+		}))
+		return apiSingleAttachmentID(t, f, msg)
+	}
+	msg := f.CreateMessage("ada")
+	id := attach(msg)
+	other := attach(f.CreateMessage("forward"))
+	preview := post(id, false, "", 200)
+	require.NotEmpty(t, preview.PreviewToken)
+	assert.Equal(t, 1, preview.Counts.Created)
+	require.Len(t, preview.Entries, 1)
+	assert.Equal(t, "Ada Example", preview.Entries[0].Name)
+	post(other, true, preview.PreviewToken, 409)
+	saved := post(id, true, preview.PreviewToken, 201)
+	assert.Equal(t, &msg, saved.MessageID)
+	assert.Equal(t, "contact.vcf", saved.FileName)
+	assert.Equal(t, 1, saved.Counts.Created)
+
+	require.NoError(t, os.MkdirAll(cfg.AttachmentsDir(), 0o755))
+	const unnamed = "BEGIN:VCARD\nVERSION:3.0\nEND:VCARD\n"
+	const large = contactfile.MaxImportBytes + 1
+	for _, tc := range []struct {
+		name, data, path string
+		size, status     int
+		want             string
+	}{
+		{"missing", card, "", 0, 404, "file_content_unavailable"},
+		{"link", card, "https://example.com/contact.vcf", 0, 404, "file_content_unavailable"},
+		{"loose", card, "local.vcf", len(card), 200, "Ada Example"},
+		{"pdf", "%PDF-1.7", "", 0, 422, "This file has no contacts."},
+		{"unnamed", unnamed, "", 0, 422, "contact_file_empty"},
+		{"unnamed over limit", strings.Repeat(unnamed, 21), "", 0, 413, "too_many_contacts"},
+		{"overstated", card, "", large, 413, "contact_file_too_large"},
+		{"understated", strings.Repeat("x", large+1), "", 1, 413, "contact_file_too_large"},
+		{"uppercase", card, "", len(card), 200, "Ada Example"},
+		{"twenty", strings.Repeat(card, 20), "", 0, 200, "Ada Example"},
+		{"twenty-one", strings.Repeat(card, 20) + unnamed, "", 0, 413, "too_many_contacts"},
+		{"corrupt", card, "", 0, 500, "saved hash"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msg := f.CreateMessage(tc.name)
+			data := []byte(tc.data)
+			hash := vcard.ContentHash(data)
+			if tc.name == "uppercase" {
+				hash = strings.ToUpper(hash)
+			}
+			require.NoError(t, f.Store.UpsertAttachment(t.Context(), msg, "card.vcf", "text/vcard", tc.path, hash, tc.size))
+			server := srv
+			switch tc.name {
+			case "understated":
+				// Closing a partially read loose file also fails hash verification.
+				path, err := msgexport.StoragePath(cfg.AttachmentsDir(), hash)
+				require.NoError(t, err)
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+				require.NoError(t, os.WriteFile(path, data, 0o600))
+				bs, err := attachmentstore.New(packcatalog.New(f.Store), cfg.AttachmentsDir())
+				require.NoError(t, err)
+				t.Cleanup(func() { assert.NoError(t, bs.Close()) })
+				server = NewServerWithOptions(ServerOptions{Config: cfg, Store: f.Store, BlobStore: bs, Logger: testLogger()})
+			case "loose":
+				delete(blobs, hash)
+				require.NoError(t, os.WriteFile(filepath.Join(cfg.AttachmentsDir(), tc.path), data, 0o600))
+			case "missing", "overstated":
+				delete(blobs, hash)
+			case "corrupt":
+				blobs[hash] = []byte("not a card")
+			default:
+				blobs[hash] = data
+			}
+			body := fmt.Sprintf(`{"attachment_id":%d}`, apiSingleAttachmentID(t, f, msg))
+			rec := personRequest(t, server, http.MethodPost, attachmentImportPath, []byte(body), "")
+			require.Equal(t, tc.status, rec.Code, rec.Body.String())
+			assert.Contains(t, rec.Body.String(), tc.want)
+		})
+	}
+	for body, status := range map[string]int{`{"attachment_id":99999}`: 404, `{"attachment_id":0}`: 400} {
+		assert.Equal(t, status, personRequest(t, srv, http.MethodPost, attachmentImportPath, []byte(body), "").Code)
+	}
 }

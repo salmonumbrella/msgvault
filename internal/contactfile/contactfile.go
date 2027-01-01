@@ -30,6 +30,7 @@ const (
 var (
 	ErrTooLarge       = errors.New("contact file exceeds 10 MiB")
 	ErrTooManyEntries = errors.New("contact file exceeds 5,000 named entries")
+	ErrNoCards        = errors.New("missing BEGIN:VCARD")
 	ErrNoEntries      = errors.New("no named contacts in file")
 )
 
@@ -65,15 +66,12 @@ func Parse(ctx context.Context, format string, r io.Reader) (store.PersonImportI
 	case "facebook_json":
 		err = f.facebook(data)
 	default:
-		return empty, errors.New("unknown contact file format")
+		err = errors.New("unknown contact file format")
 	}
-	if err != nil {
-		return empty, err
+	if err == nil && f.named == 0 {
+		err = ErrNoEntries
 	}
-	if f.named == 0 {
-		return empty, ErrNoEntries
-	}
-	return f.PersonImportInput, nil
+	return f.PersonImportInput, err
 }
 
 func addName(e *store.PersonImportEntryInput, value string) {
@@ -119,7 +117,7 @@ func splitCards(data []byte) (segments [][]byte, begun bool) {
 func (f *reader) cards(data []byte) error {
 	segments, begun := splitCards(data)
 	if !begun {
-		return errors.New("missing BEGIN:VCARD")
+		return ErrNoCards
 	}
 	for _, segment := range segments {
 		if err := f.card(segment); err != nil {

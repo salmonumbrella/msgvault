@@ -3,6 +3,7 @@ package directory
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"net/http"
 	"time"
@@ -29,6 +30,7 @@ type Handler struct {
 	ClockNow             func() time.Time
 	Config               *config.Config
 	Logger               *slog.Logger
+	OpenFileContent      func(context.Context, store.FileMetadata) (io.ReadCloser, int64, error)
 	RefreshIdentityCache func(context.Context) string
 	FillSenderCeiling    func(context.Context, *store.Person)
 }

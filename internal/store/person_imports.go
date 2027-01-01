@@ -21,6 +21,7 @@ import (
 
 // PersonImportInput is a fully parsed file. No source bytes are retained.
 type PersonImportInput struct {
+	MessageID        *int64
 	Format, FileName string
 	ContentSHA256    string
 	Receipt          string
@@ -50,6 +51,7 @@ type PersonImportLeftOut struct {
 }
 
 type PersonImport struct {
+	MessageID    *int64                `json:"message_id,omitzero"`
 	PreviewToken string                `json:"preview_token,omitzero"`
 	ID           int64                 `json:"id,omitzero"`
 	Format       string                `json:"format"`
@@ -232,8 +234,8 @@ func (s *Store) ImportPeopleContext(ctx context.Context, input PersonImportInput
 						return err
 					}
 				}
-				if err := tx.QueryRowContext(ctx, `INSERT INTO person_imports(format,file_name,content_sha256,receipt,left_out)
- VALUES(?,?,?,?,'[]') RETURNING id`, input.Format, input.FileName, run.hash, trimmedOrNil(&input.Receipt)).Scan(&run.id); err != nil {
+				if err := tx.QueryRowContext(ctx, `INSERT INTO person_imports(message_id,format,file_name,content_sha256,receipt,left_out)
+ VALUES(?,?,?,?,?,'[]') RETURNING id`, input.MessageID, input.Format, input.FileName, run.hash, trimmedOrNil(&input.Receipt)).Scan(&run.id); err != nil {
 					return err
 				}
 				run.ref = fmt.Sprintf("person-import:%d", run.id)
@@ -265,6 +267,14 @@ func (s *Store) ImportPeopleContext(ctx context.Context, input PersonImportInput
  EXISTS (SELECT 1 FROM message_recipients WHERE participant_id=pp.participant_id) OR
  EXISTS (SELECT 1 FROM conversation_participants WHERE participant_id=pp.participant_id)))`, id); err != nil {
 				return err
+			}
+			// Keep the matched name as it was at save time, even if the person is renamed.
+			if input.MessageID != nil {
+				if _, err := tx.ExecContext(ctx, `UPDATE person_import_entries SET name=COALESCE(
+ (SELECT NULLIF(p.display_name,'') FROM persons p WHERE p.vcard_uid=person_import_entries.person_uid), name)
+ WHERE import_id=? AND outcome='matched'`, id); err != nil {
+					return err
+				}
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE person_imports SET finished_at=`+s.dialect.Now()+` WHERE id=?`, id); err != nil {
 				return err
@@ -758,7 +768,8 @@ func personImportReportsTx(ctx context.Context, tx *loggedTx, id int64) ([]Perso
 	rows, err := tx.QueryContext(ctx, `WITH recent AS (SELECT * FROM person_imports `+where+`),
  counts AS (SELECT import_id,outcome,COUNT(*) AS total FROM person_import_entries
  WHERE import_id IN (SELECT id FROM recent) GROUP BY import_id,outcome)
- SELECT i.id,i.format,i.file_name,i.created_at,i.finished_at,i.left_out,c.outcome,c.total
+ SELECT i.id,(SELECT m.id FROM messages m WHERE m.id=i.message_id AND `+LiveMessagesWhere("m", false)+`),
+ i.format,i.file_name,i.created_at,i.finished_at,i.left_out,c.outcome,c.total
  FROM recent i JOIN counts c ON c.import_id=i.id ORDER BY i.id DESC`, args...)
 	if err != nil {
 		return nil, err
@@ -769,7 +780,7 @@ func personImportReportsTx(ctx context.Context, tx *loggedTx, id int64) ([]Perso
 		var r PersonImport
 		var leftOut, outcome string
 		var n int
-		if err := rows.Scan(&r.ID, &r.Format, &r.FileName, &r.CreatedAt, &r.FinishedAt, &leftOut, &outcome, &n); err != nil {
+		if err := rows.Scan(&r.ID, &r.MessageID, &r.Format, &r.FileName, &r.CreatedAt, &r.FinishedAt, &leftOut, &outcome, &n); err != nil {
 			return nil, err
 		}
 		if len(reports) == 0 || reports[len(reports)-1].ID != r.ID {
@@ -811,7 +822,8 @@ func personImportTx(ctx context.Context, tx *loggedTx, id int64) (*PersonImport,
 	}
 	r := &reports[0]
 	rows, err := tx.QueryContext(ctx, `SELECT ordinal,name,outcome,COALESCE(person_uid,''),error
- FROM person_import_entries WHERE import_id=? AND outcome IN ('with_history','review','failed','skipped') ORDER BY ordinal`, id)
+ FROM person_import_entries e JOIN person_imports i ON i.id=e.import_id
+ WHERE e.import_id=? AND (i.message_id IS NOT NULL OR outcome IN ('with_history','review','failed','skipped')) ORDER BY ordinal`, id)
 	if err != nil {
 		return nil, err
 	}

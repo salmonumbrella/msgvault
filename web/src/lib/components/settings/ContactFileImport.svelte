@@ -1,5 +1,5 @@
 <script module lang="ts">
-  import { importPeopleFile, listCardDAVBooks, listPersonImports } from '../../api/generated/api/api';
+  import { importPeopleFile, listPersonImports } from '../../api/generated/api/api';
   import type { PersonImport } from '../../api/generated/models';
   import type { ImportSourceOption } from '../../people/contact-import';
 
@@ -32,13 +32,13 @@
   import {
     IMPORT_SOURCES,
     MAX_IMPORT_BYTES,
-    entryReason,
-    leftOutText,
+    publishingBooks,
     reportLines,
     type ImportSource,
   } from '../../people/contact-import';
   import { formatDateTime } from '../../util/format';
   import InlineNotice from '../common/InlineNotice.svelte';
+  import ContactImportReport from '../people/ContactImportReport.svelte';
 
   let {
     client,
@@ -53,8 +53,8 @@
     file: File;
     from: ImportSourceOption;
     report: PersonImport;
-    /** Books that publish everyone saved; undefined when they couldn't be read. */
-    publishers: string[] | undefined;
+    /** Books that publish everyone saved; null when they couldn't be read. */
+    publishers: string[] | null;
     expired: boolean;
   };
   type Stage =
@@ -104,13 +104,12 @@
     stage = { step: 'reading', file };
     const options = { ...client, signal: leaving.signal };
     try {
-      const [{ data, error, response }, books] = await Promise.all([
+      const [{ data, error, response }, publishers] = await Promise.all([
         importPeopleFile(file, { format: from.format, file_name: file.name, dry_run: true }, options),
-        listCardDAVBooks(undefined, options).then((read) => read.data?.books, () => undefined),
+        publishingBooks(options),
       ]);
       if (leaving.signal.aborted) return;
       if (data) {
-        const publishers = books?.filter((book) => book.publish_policy === 'all').map((book) => book.name);
         stage = { step: 'preview', file, from, report: data, publishers, expired };
       } else if (response.status === 413) {
         fail('This file has more than 5,000 contacts. Split it and import each part.');
@@ -154,34 +153,6 @@
   }
 </script>
 
-{#snippet lines(report: PersonImport)}
-  <div class="lines">
-    {#each reportLines(report.counts, report.left_out) as line (line.key)}
-      {@const entries = report.entries?.filter((entry) => entry.outcome === line.key) ?? []}
-      {#if line.key === 'left_out'}
-        <Disclosure variant="plain" title={line.text}>
-          <ul>
-            {#each report.left_out as item (`${item.kind} ${item.reason}`)}<li>{leftOutText(item)}</li>{/each}
-          </ul>
-        </Disclosure>
-      {:else if entries.length > 0}
-        <Disclosure variant="plain" title={line.text}>
-          <ul>
-            {#each entries as entry (entry.ordinal)}
-              <li>{entry.name || `Entry ${entry.ordinal}`}{entry.error ? `: ${entryReason(entry.error)}` : ''}</li>
-            {/each}
-          </ul>
-        </Disclosure>
-      {:else}
-        <p>{line.text}</p>
-      {/if}
-    {/each}
-  </div>
-  {#if report.counts.review > 0}
-    <p class="note">Contacts to review may be saved as separate people. They aren't included in the new people count.</p>
-  {/if}
-{/snippet}
-
 <SettingsSection title="Import contacts from a file">
   <fieldset class="import" disabled={busy}>
     <Tabs
@@ -200,7 +171,7 @@
             accept={source.accept}
             hint={source.hint}
             onfile={(file) => void preview(file, source)}
-            onreject={() => fail(`Choose a ${source.accept} file.`)}
+            onreject={() => fail(`Choose a ${source.accept.replaceAll(',', ' or ')} file.`)}
             onmultiple={() => fail('Drop one file at a time.')}
           />
           {#key id}
@@ -227,15 +198,9 @@
           <h4>Preview of {held.file.name}</h4>
           <p>Nothing is saved yet.</p>
         </div>
-        {@render lines(held.report)}
-        {#if held.from.id === 'facebook'}<p class="note">If you've imported Facebook friends before, a newer export adds them all again.</p>{/if}
-        {#if held.publishers === undefined}
-          <InlineNotice tone="warning" message="Couldn't check your address books. If one is set to publish everyone, new people from this file may be published too." />
-        {:else}
-          {#each held.publishers as name, index (index)}
-            <InlineNotice tone="warning" message={`${name} is set to publish everyone you save. New people from this file can be published there when it syncs.`} />
-          {/each}
-        {/if}
+        <ContactImportReport report={held.report} publishers={held.publishers}>
+          {#if held.from.id === 'facebook'}<p class="note">If you've imported Facebook friends before, a newer export adds them all again.</p>{/if}
+        </ContactImportReport>
         <div class="actions">
           <Button label="Import" tone="info" surface="solid" onclick={() => void save(held)} />
           <Button label="Cancel" onclick={() => (stage = { step: 'idle' })} />
@@ -244,7 +209,7 @@
     {:else if stage.step === 'done'}
       <div class="report">
         <h4 tabindex="-1" bind:this={resultHeading}>Imported {stage.file.name}</h4>
-        {@render lines(stage.report)}
+        <ContactImportReport report={stage.report} />
         {#if stage.report.counts.review > 0}
           {@const review = stage.report.counts.review}
           <div class="actions"><Button label={`Review ${review.toLocaleString()} possible ${review === 1 ? 'duplicate' : 'duplicates'}`} onclick={() => openDuplicates?.()} /></div>
@@ -265,7 +230,7 @@
       <StructuredList ariaLabel="Recent imports" primaryLabel="File" secondaryLabel="Imported" descriptionLabel="Result" statusLabel="Status">
         {#each recent as past (past.id)}
           <StructuredListRow>
-            {#snippet primary()}{past.file_name}{/snippet}
+            {#snippet primary()}{#if past.message_id}<a href={`/messages/${past.message_id}`}>{past.file_name}</a>{:else}{past.file_name}{/if}{/snippet}
             {#snippet secondary()}{formatDateTime(past.created_at)}{/snippet}
             {#snippet description()}
               <!-- Non-breaking spaces keep each number with its word and each dot off the start of a line. -->
@@ -301,18 +266,6 @@
     flex-direction: column;
     gap: var(--space-2);
   }
-  .lines {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-    min-width: 0;
-  }
-  /* A line with nothing to open sits where the others' titles do, in their type. */
-  .lines > p {
-    padding: var(--space-2) 0 var(--space-2) calc(14px + var(--space-3));
-    font-size: var(--font-size-sm);
-    font-weight: var(--font-weight-medium);
-  }
   .actions {
     display: flex;
     flex-wrap: wrap;
@@ -336,7 +289,6 @@
   h4 {
     font-size: var(--font-size-md);
   }
-  ul,
   ol {
     margin: 0;
     padding-left: var(--space-6);

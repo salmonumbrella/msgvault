@@ -14,7 +14,7 @@ const book = (name: string, publish_policy: string) => ({
   subscribed: true, lookup_source: true, write_target: publish_policy === 'all', needs_full_reconcile: false,
 });
 // jsdom's File is not a body Node's Request can read; Node's own is.
-const vcf = () => new NodeFile(['BEGIN:VCARD\nFN:Mira Example\nEND:VCARD\n'], 'Contacts.vcf') as unknown as File;
+const vcf = (name = 'Contacts.vcf') => new NodeFile(['BEGIN:VCARD\nFN:Mira Example\nEND:VCARD\n'], name) as unknown as File;
 
 const unconfirmed = "msgvault couldn't confirm that the import finished. Anyone already saved stays saved. Import again to finish or see the result.";
 
@@ -43,7 +43,7 @@ async function choose(file: File, container: HTMLElement): Promise<void> {
 }
 
 describe('ContactFileImport', () => {
-  it('previews a chosen file and saves it only on Import', async () => {
+  it.each(['Contacts.vcf', 'Contacts.vcard'])('previews %s and saves it only on Import', async (name) => {
     let saved = false;
     const daemon = fakeDaemon((url, request) => {
       if (request.method === 'GET' && url.pathname.endsWith('/people/imports'))
@@ -62,19 +62,19 @@ describe('ContactFileImport', () => {
       props: { client: daemon.client, onDirectoryChange },
       context: new Map([['msgvault:open-duplicates', openDuplicates]]),
     });
-    await choose(vcf(), view.container);
+    await choose(vcf(name), view.container);
     await screen.findByText('Nothing is saved yet.');
     expect(daemon.uploads()).toHaveLength(1);
     const preview = daemon.uploads()[0]!;
     expect(Object.fromEntries(new URL(preview.url).searchParams))
-      .toEqual({ format: 'vcard', file_name: 'Contacts.vcf', dry_run: 'true' });
+      .toEqual({ format: 'vcard', file_name: name, dry_run: 'true' });
     expect(onDirectoryChange).not.toHaveBeenCalled();
 
     await fireEvent.click(screen.getByRole('button', { name: 'Import' }));
-    await waitFor(() => expect(document.activeElement?.textContent).toBe('Imported Contacts.vcf'));
+    await waitFor(() => expect(document.activeElement?.textContent).toBe(`Imported ${name}`));
     const save = daemon.uploads()[1]!;
     expect(Object.fromEntries(new URL(save.url).searchParams))
-      .toEqual({ format: 'vcard', file_name: 'Contacts.vcf', preview_token: 'token-1' });
+      .toEqual({ format: 'vcard', file_name: name, preview_token: 'token-1' });
     const sent = await preview.text();
     expect(sent).toContain('FN:Mira Example');
     expect(await save.text()).toBe(sent);
@@ -158,7 +158,7 @@ describe('ContactFileImport', () => {
 
   it.each([
     ['a file over 10 MiB', new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'Contacts.vcf'), 'This file is larger than 10 MB. Split it and import each part.'],
-    ['a file of another kind', new File(['x'], 'notes.txt'), 'Choose a .vcf file.'],
+    ['a file of another kind', new File(['x'], 'notes.txt'), 'Choose a .vcf or .vcard file.'],
   ])('sends nothing for %s', async (_case, file, message) => {
     const daemon = fakeDaemon();
     const view = render(ContactFileImport, { client: daemon.client });
@@ -232,6 +232,19 @@ describe('ContactFileImport', () => {
       expect(daemon.uploads()).toHaveLength(uploads);
       expect(onDirectoryChange).toHaveBeenCalledTimes(refreshes);
     });
+  });
+
+  it('links a recent import saved from a message back to it', async () => {
+    const daemon = fakeDaemon((url, request) => request.method === 'GET' && url.pathname.endsWith('/people/imports')
+      ? Response.json({ imports: [
+        report({ id: 2, file_name: 'ada.vcf', status: 'complete', message_id: 11 }),
+        report({ id: 1, status: 'complete' }),
+      ] })
+      : undefined);
+    render(ContactFileImport, { client: daemon.client });
+    expect((await screen.findByRole('link', { name: 'ada.vcf' })).getAttribute('href')).toBe('/messages/11');
+    expect(screen.queryByRole('link', { name: 'Contacts.vcf' })).toBeNull();
+    expect(screen.getByText('Contacts.vcf')).toBeDefined();
   });
 
   it('remembers the tab, and falls back to Apple for an unknown stored one', async () => {

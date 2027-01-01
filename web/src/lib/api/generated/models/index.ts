@@ -919,6 +919,7 @@ export * from "./personIdentifier";
 export * from "./personIdentitiesResponse";
 export * from "./personIdentity";
 export * from "./personImport";
+export * from "./personImportAttachmentRequest";
 export * from "./personImportCounts";
 export * from "./personImportEntry";
 export * from "./personImportLeftOut";

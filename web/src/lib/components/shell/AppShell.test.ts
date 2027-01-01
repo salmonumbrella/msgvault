@@ -4588,3 +4588,53 @@ it('counts the pairs a contact import queued and opens them, reread, from its re
     await waitFor(() => expect(listReads).toBe(2));
   } finally { rendered.unmount(); state.destroy(); }
 });
+
+it('refreshes People and duplicates after a card is saved, and closes the viewer for the review', async () => {
+  window.history.replaceState(null, '', `/?workspace=everything&explore=${encodeURIComponent(JSON.stringify({
+    presentation: 'files', selectedRow: 'attachment:5'
+  }))}`);
+  const reads = { duplicates: 0, people: 0 };
+  const report = { format: 'vcard', file_name: 'ada.vcf', created_at: '2026-01-01T12:00:00Z', message_id: 1, left_out: [],
+    counts: { created: 0, with_history: 0, matched: 0, review: 1, failed: 0, skipped: 0 }, entries: [{ ordinal: 1, name: 'Ada Example', outcome: 'review' }] };
+  const client = createAPIClient(async input => {
+    const request = input instanceof Request ? input : new Request(input);
+    const url = new URL(request.url);
+    const path = url.pathname;
+    if (path === '/api/v1/files/5') return Response.json({
+      id: 5, message_id: 1, conversation_id: 11, filename: 'ada.vcf', mime_type: 'text/vcard', size_bytes: 64,
+      content_state: 'local_content', content_available: true
+    });
+    if (path === '/api/v1/people/imports/from-attachment') {
+      const { apply } = await request.json() as { apply: boolean };
+      return Response.json({ ...report, status: apply ? 'complete' : 'preview', preview_token: apply ? undefined : 'token-1' }, { status: apply ? 201 : 200 });
+    }
+    if (path.endsWith('/identity/match-candidates')) {
+      // Only the sidebar's count asks for 500.
+      if (url.searchParams.get('limit') === '500') reads.duplicates++;
+      return Response.json({ candidates: [], limit: Number(url.searchParams.get('limit')), offset: 0 });
+    }
+    if (path === '/api/v1/people/directory') {
+      reads.people++;
+      return Response.json({ people: [] });
+    }
+    if (path === '/api/v1/carddav/books') return Response.json({ books: [] });
+    return meetingFixtureResponse(path) ?? Response.json(exploreResponse());
+  });
+  const state = new ExploreState(window);
+  const rendered = render(AppShell, { client, state });
+  try {
+    await fireEvent.click(await screen.findByRole('button', { name: 'Save contact from ada.vcf…' }));
+    await screen.findByRole('heading', { name: 'Ada Example' });
+    await waitFor(() => expect(reads.duplicates).toBeGreaterThan(0));
+    const before = { ...reads };
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByRole('heading', { name: 'Saved Ada Example' });
+    await waitFor(() => expect(reads.duplicates).toBeGreaterThan(before.duplicates));
+    await waitFor(() => expect(reads.people).toBeGreaterThan(before.people));
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Review possible duplicates' }));
+    await screen.findByRole('heading', { name: 'Possible duplicates' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'View ada.vcf' })).toBeNull());
+    expect(screen.queryByRole('dialog', { name: 'Save contact' })).toBeNull();
+  } finally { rendered.unmount(); state.destroy(); }
+});

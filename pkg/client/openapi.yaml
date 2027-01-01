@@ -14842,6 +14842,10 @@ components:
           items:
             $ref: "#/components/schemas/PersonImportLeftOut"
           type: array
+        message_id:
+          format: int64
+          nullable: true
+          type: integer
         preview_token:
           type: string
         status:
@@ -14857,6 +14861,20 @@ components:
         - created_at
         - counts
         - left_out
+      type: object
+    PersonImportAttachmentRequest:
+      additionalProperties: false
+      properties:
+        apply:
+          type: boolean
+        attachment_id:
+          format: int64
+          minimum: 1
+          type: integer
+        preview_token:
+          type: string
+      required:
+        - attachment_id
       type: object
     PersonImportCounts:
       properties:
@@ -32480,6 +32498,87 @@ paths:
       security:
         - apiKey: []
       summary: Import or preview a local contacts file
+      tags:
+        - API
+  /api/v1/people/imports/from-attachment:
+    post:
+      operationId: importPeopleAttachment
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PersonImportAttachmentRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonImport"
+          description: OK
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonImport"
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Preview or save contacts from a stored vCard
       tags:
         - API
   /api/v1/people/messaging-routes:

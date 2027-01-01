@@ -281,9 +281,11 @@ above the message, or select **Use app colors** to return to dark reading. That
 override applies only to the open message. Light mode preserves designed email
 colors.
 
-Below the message body, each expanded message lists its files and recordings
-and groups linked Tasks and Kata issues under **Tasks**. Select a linked sender
-or recipient to open that exact person, then use Back to return to the message.
+Below the message body, each expanded message lists its files and recordings,
+offers [**Save contact…**](/docs/usage/people/#save-a-contact-card-from-a-message)
+on a stored contact card, and groups linked Tasks and Kata issues under
+**Tasks**. Select a linked sender or recipient to open that exact person, then
+use Back to return to the message.
 The **⋯** menu offers **Add to task…**, **Download original** for email,
 **Export meeting…** for a meeting transcript, and plain text or HTML when
 available. Inside **Add to task…**, you can create a task, search existing
@@ -404,7 +406,8 @@ bytes can still fail. The viewer distinguishes missing files, open errors,
 metadata-only files, unsupported files, and previewable content. From any file,
 you can jump to its containing item and from there into its email or chat
 conversation, or choose **⋯ → Add to task…** to file the message to Tasks or
-Kata.
+Kata. A stored contact card also has
+[**Save contact…**](/docs/usage/people/#save-a-contact-card-from-a-message).
 
 Files shares the Messages toolbar with **Show as** set to Files. Choose Table
 or Timeline there to switch back to Messages. **Sort** offers Newest first,

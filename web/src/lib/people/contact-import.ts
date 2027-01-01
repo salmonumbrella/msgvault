@@ -1,4 +1,7 @@
+import { listCardDAVBooks } from '../api/generated/api/api';
 import type { ImportPeopleFileFormat, PersonImportCounts, PersonImportLeftOut } from '../api/generated/models';
+import type { APIClient } from '../api/client';
+import { normalizeMime } from '../explore/labels';
 
 export type ImportSource = 'apple' | 'google' | 'linkedin' | 'facebook';
 
@@ -13,7 +16,7 @@ export interface ImportSourceOption {
 
 export const IMPORT_SOURCES: readonly [ImportSourceOption, ...ImportSourceOption[]] = [
   {
-    id: 'apple', label: 'Apple', format: 'vcard', accept: '.vcf', hint: 'vCard (.vcf) files only',
+    id: 'apple', label: 'Apple', format: 'vcard', accept: '.vcf,.vcard', hint: 'vCard (.vcf or .vcard) files only',
     howTo: ['Open Apple Contacts.', 'Choose File → Export → Export vCard.'],
   },
   {
@@ -32,6 +35,22 @@ export const IMPORT_SOURCES: readonly [ImportSourceOption, ...ImportSourceOption
 
 /** The daemon stops reading at this size, so a larger file never gets a clear answer. */
 export const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
+
+/** Whether a file looks like a contact card. The daemon decides by its content. */
+export function isContactCard(filename: string, mimeType: string): boolean {
+  const name = filename.trim().toLowerCase();
+  const mime = normalizeMime(mimeType);
+  // iMessage shares places as vCards of this type.
+  if (mime === 'text/x-vlocation') return false;
+  // Telegram Desktop exports shared contacts as .vcard, which not every host types as one.
+  return name.endsWith('.vcf') || name.endsWith('.vcard') || ['text/vcard', 'text/x-vcard'].includes(mime);
+}
+
+/** Books that publish everyone saved; null when they couldn't be read. */
+export async function publishingBooks(options: APIClient & { signal?: AbortSignal }): Promise<string[] | null> {
+  const read = await listCardDAVBooks(undefined, options).catch(() => undefined);
+  return read?.data?.books?.filter((book) => book.publish_policy === 'all').map((book) => book.name) ?? null;
+}
 
 export interface ReportLine {
   key: 'created' | 'with_history' | 'matched' | 'review' | 'failed' | 'skipped' | 'left_out';

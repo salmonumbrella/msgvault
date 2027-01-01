@@ -16,6 +16,8 @@ export interface PersonImport {
   format: string;
   id?: number;
   left_out: PersonImportLeftOut[];
+  /** @nullable */
+  message_id?: number | null;
   preview_token?: string;
   status: PersonImportStatus;
   [key: string]: unknown;

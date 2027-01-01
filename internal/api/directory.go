@@ -20,6 +20,7 @@ func (s *Server) directoryHandler() *directory.Handler {
 		SenderAuth:           s.senderAuth,
 		Config:               s.cfg,
 		Logger:               s.logger,
+		OpenFileContent:      s.openFileContent,
 		RefreshIdentityCache: s.refreshIdentityCacheState,
 		FillSenderCeiling:    s.fillPersonSenderCeiling,
 	}

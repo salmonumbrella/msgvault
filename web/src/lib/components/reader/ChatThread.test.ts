@@ -290,4 +290,31 @@ describe('ChatThread', () => {
     expect(within(article).getByText('Not archived')).toBeTruthy();
     expect(within(screen.getByRole('article', { name: /^Message 2 from / })).getByRole('link', { name: 'Attachment' }).getAttribute('title')).toBe('Attachment');
   });
+
+  it('offers Save contact on a stored contact card and opens the dialog outside the bubble', async () => {
+    const posts: unknown[] = [];
+    const client = createAPIClient(async (input) => {
+      const request = input as Request;
+      if (request.url.endsWith('/people/imports/from-attachment')) {
+        posts.push(await request.json());
+        return Response.json({ error: 'synthetic', message: 'This file has no contacts.' }, { status: 422 });
+      }
+      return Response.json({});
+    });
+    render(ChatThread, { client, activeId: 2, messages: [
+      bubble(1, { attachments: [
+        { id: 1, stored: true, filename: 'attachment', mimeType: 'text/x-vcard', sizeBytes: 10 },
+        { id: 2, stored: false, filename: 'bo.vcf', mimeType: 'text/vcard', sizeBytes: 10 },
+        { id: 3, stored: true, filename: 'notes.txt', mimeType: 'text/plain', sizeBytes: 10 },
+      ] }),
+      bubble(2),
+    ] });
+    expect(screen.getAllByRole('button', { name: /^Save contact/ })).toHaveLength(1);
+    const button = screen.getByRole('button', { name: 'Save contact from attachment…' });
+    expect(button.closest('a')).toBeNull();
+    await fireEvent.click(button);
+    await screen.findByText('This file has no contacts.');
+    expect(screen.getByRole('dialog').closest('article')).toBeNull();
+    expect(posts).toEqual([{ attachment_id: 1, apply: false }]);
+  });
 });
