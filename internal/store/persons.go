@@ -135,7 +135,9 @@ func (s *Store) PromotePersonWithSourceContext(
 		}
 		person, created, err = s.createPersonFromComponentTx(ctx, tx, members, personIDs, displayName)
 		if err == nil && created && displayName != nil && person.DisplayName != nil && provenanceIsInferred(source) {
-			return s.advancePersonInferenceExportRevisionTx(ctx, tx, person.ID)
+			return s.reviewInferenceExportChangesTx(ctx, tx, person.ID, func() error {
+				return s.addInferredDisplayNameTx(ctx, tx, person.ID, *person.DisplayName, ValueEnvelopeInput{Source: source})
+			})
 		}
 		return err
 	})
@@ -774,6 +776,7 @@ func (s *Store) updatePersonDisplayNameOnce(
 		if nameChanged {
 			releaseOwner = "display_name_source_name_id = NULL,"
 		}
+		inferredChange := nameChanged && provenanceIsInferred(source)
 		var updatedID int64
 		rename := func() error {
 			err := tx.QueryRowContext(ctx, fmt.Sprintf(`
@@ -796,13 +799,18 @@ func (s *Store) updatePersonDisplayNameOnce(
 					return fmt.Errorf("supersede formatted name for person %d: %w", id, err)
 				}
 			}
+			if inferredChange && displayName != nil {
+				if err := s.addInferredDisplayNameTx(ctx, tx, id, *displayName, ValueEnvelopeInput{Source: source}); err != nil {
+					return err
+				}
+			}
 			if _, err := tx.ExecContext(ctx, `UPDATE carddav_resources SET owns_display_name = FALSE WHERE person_id = ?`, updatedID); err != nil {
 				return fmt.Errorf("retain local display-name ownership: %w", err)
 			}
 			return nil
 		}
-		// An inferred scalar name has no profile row for the projection comparison.
-		if nameChanged && provenanceIsInferred(source) {
+		// Clearing an unowned name changes no inferred row for review to detect.
+		if inferredChange && displayName == nil && !ownerID.Valid {
 			if err := rename(); err != nil {
 				return err
 			}

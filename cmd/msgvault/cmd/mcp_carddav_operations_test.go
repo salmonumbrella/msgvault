@@ -37,8 +37,12 @@ type optOutSyncRemote struct {
 func (*optOutSyncRemote) Discover(context.Context, string) (carddav.Discovery, error) {
 	return carddav.Discovery{}, nil
 }
-func (*optOutSyncRemote) Pull(context.Context, carddavrecord.AddressBook, string, *carddav.Budget) (carddavrecord.SyncPlan, error) {
-	return carddavrecord.SyncPlan{ReplaceAll: true}, nil
+func (r *optOutSyncRemote) Pull(context.Context, carddavrecord.AddressBook, string, *carddav.Budget) (carddavrecord.SyncPlan, error) {
+	plan := carddavrecord.SyncPlan{ReplaceAll: true}
+	if r.card.Href != "" {
+		plan.Upserts = []carddavrecord.RemoteResource{r.card}
+	}
+	return plan, nil
 }
 func (r *optOutSyncRemote) Get(_ context.Context, href string) (carddavrecord.RemoteResource, bool, error) {
 	if r.card.Href == href {
@@ -641,12 +645,12 @@ func TestCardDAVResolveKeepLocalContactTooLargeReturnsPublicGuidance(t *testing.
 
 func TestCardDAVMCPDisplayNameReview(t *testing.T) {
 	for _, tc := range []struct {
-		label, name                      string
-		promote, existing, owner, review bool
+		label, name                                 string
+		promote, existing, owner, review, published bool
 	}{
 		{label: "unchanged", name: " Owner Example "},
 		{label: "owner HTTP", name: "Owner Update", owner: true},
-		{label: "agent rename", name: "Agent Example", review: true},
+		{label: "agent rename", name: "Agent Example", review: true, published: true},
 		{label: "agent clear", review: true},
 		{label: "named promotion", name: "Promoted Example", promote: true, review: true},
 		{label: "existing profile", name: "Ignored Example", promote: true, existing: true},
@@ -664,7 +668,6 @@ func TestCardDAVMCPDisplayNameReview(t *testing.T) {
 				t.Helper()
 				result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: tool, Arguments: args})
 				require.NoError(t, err)
-				require.False(t, result.IsError, "%v", result.Content)
 				return result
 			}
 			var id int64
@@ -680,13 +683,14 @@ func TestCardDAVMCPDisplayNameReview(t *testing.T) {
 					require.NotNil(t, response.JSON200)
 					return
 				}
-				call("set_person_display_name", map[string]any{"person_id": id, "etag": edit.ETag, "display_name": name})
+				result := call("set_person_display_name", map[string]any{"person_id": id, "etag": edit.ETag, "display_name": name})
+				loopToolOutput[mcpserver.PersonEditContext](t, result)
 			}
 			if tc.promote {
 				participant, err := st.EnsureParticipant("promotion@example.com", "Observed Example", "example.com")
 				require.NoError(t, err)
 				if tc.existing {
-					call(mcpserver.ToolPromotePerson, map[string]any{"participant_id": participant})
+					loopToolOutput[generated.Person](t, call(mcpserver.ToolPromotePerson, map[string]any{"participant_id": participant}))
 				}
 				result := call(mcpserver.ToolPromotePerson, map[string]any{"participant_id": participant, "display_name": tc.name})
 				id = loopToolOutput[generated.Person](t, result).ID
@@ -695,6 +699,10 @@ func TestCardDAVMCPDisplayNameReview(t *testing.T) {
 				require.NoError(t, err)
 				id = person.ID
 				remote.card.RemoteUID = person.VCardUID
+				if tc.published {
+					require.NoError(t, svc.PublishPerson(ctx, id))
+					require.Contains(t, string(remote.card.RemoteBody), "FN:Owner Example")
+				}
 				rename(tc.name)
 			}
 			checkReview := func(want bool) {
@@ -713,13 +721,26 @@ func TestCardDAVMCPDisplayNameReview(t *testing.T) {
 				}
 			}
 			checkReview(tc.review)
-			if tc.review && !tc.promote && tc.name != "" {
+			if tc.published {
+				published := bytes.Clone(remote.card.RemoteBody)
+				_, err := svc.Sync(ctx, carddav.SyncOptions{})
+				require.NoError(t, err)
+				assert.Equal(t, 1, remote.puts)
+				assert.Equal(t, published, remote.card.RemoteBody)
+
 				preview, err := svc.PreviewPublication(ctx, id)
 				require.NoError(t, err)
 				require.NoError(t, svc.PublishReviewedPerson(ctx, id, preview.ApprovalToken))
+				assert.Equal(t, 2, remote.puts)
+				assert.Contains(t, string(remote.card.RemoteBody), "FN:"+tc.name)
 				checkReview(false)
 				rename("Second Example")
 				checkReview(true)
+				names, err := st.ListPersonNamesContext(ctx, id, true)
+				require.NoError(t, err)
+				require.Len(t, names, 1)
+				assert.Equal(t, new("Second Example"), names[0].Formatted)
+				assert.Equal(t, store.ProvenanceEnrichment, names[0].Envelope.Source)
 			}
 		})
 	}
