@@ -35,6 +35,14 @@
   const dates = $derived(pulse?.dates.filter((date) => date.days_until <= 7) ?? []);
   const welcome = $derived(pulse?.cadence_coverage.total === 0 && !pulse.dates.length);
 
+  // Load more leaves with a failed or last page. Before the DOM updates, its focus moves to the row
+  // before it, so `j` carries on from there.
+  function keepPlace(): void {
+    if (error !== MORE_FAILED && pulse?.people_next_cursor) return;
+    document.activeElement?.closest('.more')?.previousElementSibling
+      ?.querySelector<HTMLElement>('li:last-child button')?.focus({ preventScroll: true });
+  }
+
   async function load(cursor?: string): Promise<void> {
     if (loading) return;
     const failure = cursor ? MORE_FAILED : 'Could not load Pulse';
@@ -65,6 +73,7 @@
     } catch {
       if (!signal.aborted) error = failure;
     } finally {
+      keepPlace();
       loading = null;
     }
   }

@@ -9,7 +9,7 @@ const people = [
   overduePerson(8, 'Maximilian-Bartholomew Placeholder-Featherstonehaugh of the Harbor Survey Group', 22),
 ];
 
-const pulse: PulseResponse = {
+export const pulse: PulseResponse = {
   today: '2027-01-01',
   timezone: 'UTC',
   dates: [

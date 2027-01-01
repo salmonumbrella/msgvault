@@ -131,6 +131,7 @@ describe('Pulse workspace', () => {
     const { requests } = setup((url) => url.pathname === '/api/v1/pulse' ? Response.json({ ...firstPage, today }) : page);
     await screen.findByText('2 overdue');
     expect(screen.queryByText('Birthdays and dates')).toBeNull();
+    button('Load more').focus();
     await fireEvent.click(button('Load more'));
     // Natively disabling it would drop keyboard focus, and a second press requests nothing.
     expect(button('Loading…').getAttribute('aria-disabled')).toBe('true');
@@ -146,6 +147,8 @@ describe('Pulse workspace', () => {
       expect.stringContaining('Unnamed person'), expect.stringContaining('Cal'),
     ]);
     expect(screen.queryByText('Load more')).toBeNull();
+    // The button is gone, so focus waits on the row before the new ones.
+    expect(document.activeElement).toBe(button(/Unnamed person/));
     await vi.advanceTimersByTimeAsync(60_000);
     expect(requests).toHaveLength(3);
     expect(screen.getByText('Cal')).toBeTruthy();
@@ -165,9 +168,10 @@ describe('Pulse workspace', () => {
     });
     await fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
     await screen.findByText('Cal');
+    button('Load more').focus();
     await fireEvent.click(button('Load more'));
     await screen.findByText('Could not load more people');
-    expect(screen.getByText('Cal')).toBeTruthy();
+    expect(document.activeElement).toBe(button(/Cal/));
     if (recovery === 'Try again') await fireEvent.click(button(recovery));
     else await vi.advanceTimersByTimeAsync(60_000);
     await vi.waitFor(() => expect(screen.queryByText('Cal')).toBeNull());
