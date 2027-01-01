@@ -11,6 +11,7 @@
   import { REBUILD_MESSAGE } from '../../timeline/api';
   import { browserTimeZone, civilDateLabel, dateLabel, dateTimeLabel, dayHeading, localDate, timeZoneName, windowLabel } from '../../timeline/format';
   import { bufferedCallback } from '../../util/buffered-callback';
+  import { editableTarget, handleRowKey } from '../../util/row-keys';
   import EmptyLine from '../common/EmptyLine.svelte';
   import InlineNotice from '../common/InlineNotice.svelte';
   import DetailSection from '../people/DetailSection.svelte';
@@ -226,34 +227,17 @@
     if (valid(before) && valid(after)) controller.setNeighbors(before, after);
   }
 
-  function editableTarget(target: EventTarget | null): boolean {
-    return target instanceof Element
-      && Boolean(target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'));
-  }
-
-  function rowTargets(): HTMLElement[] {
-    return Array.from(results?.querySelectorAll<HTMLElement>('[data-row-focus]') ?? []);
-  }
-
-  function focusRow(targets: HTMLElement[], index: number): void {
-    const target = targets[Math.max(0, Math.min(targets.length - 1, index))];
-    target?.focus({ preventScroll: true });
-    target?.closest('[data-timeline-row]')?.scrollIntoView({ block: 'nearest' });
-  }
-
-  // j and k move between rows, Enter opens the focused row, and a shows activity around it.
   function handleKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'a' && event.key !== 'Enter') {
+      handleRowKey(event, '[data-timeline-row]', '[data-row-focus]');
+      return;
+    }
     if (editableTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
-    const targets = rowTargets();
-    if (targets.length === 0) return;
-    const active = document.activeElement?.closest('[data-timeline-row]');
-    const current = active ? targets.findIndex((target) => active.contains(target)) : -1;
-    if (event.key === 'j' || event.key === 'ArrowDown') focusRow(targets, current + 1);
-    else if (event.key === 'k' || event.key === 'ArrowUp') focusRow(targets, current < 0 ? 0 : current - 1);
-    else if (event.key === 'Home') focusRow(targets, 0);
-    else if (event.key === 'End') focusRow(targets, targets.length - 1);
-    else if (event.key === 'a' && !event.shiftKey && current >= 0) active?.querySelector<HTMLElement>('[data-around] button')?.click();
-    else if (event.key === 'Enter' && current >= 0 && !(event.target instanceof Element && event.target.closest('a, button'))) targets[current]!.click();
+    const row = document.activeElement?.closest('[data-timeline-row]');
+    const target = row?.querySelector<HTMLElement>('[data-row-focus]');
+    if (!target) return;
+    if (event.key === 'a' && !event.shiftKey) row?.querySelector<HTMLElement>('[data-around] button')?.click();
+    else if (event.key === 'Enter' && !(event.target instanceof Element && event.target.closest('a, button'))) target.click();
     else return;
     event.preventDefault();
     event.stopPropagation();

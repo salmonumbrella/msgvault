@@ -102,6 +102,7 @@ func TestPulseOverduePeople(t *testing.T) {
 		return got
 	}
 	first := pulse()
+	assert.Equal(t, len(ids), first.CadenceCoverage.Overdue)
 	require.Len(t, first.Dates, 1)
 	assert.Equal(t, ids[0], first.Dates[0].PersonID)
 	assert.Equal(t, ids[:store.DefaultDirectoryPeopleLimit], storetest.DirectoryPersonIDs(first.People))

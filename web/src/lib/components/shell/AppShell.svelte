@@ -71,6 +71,7 @@
   import FilesWorkspace from '../files/FilesWorkspace.svelte';
   import FileViewer from '../files/FileViewer.svelte';
   import PeopleWorkspace from '../people/PeopleWorkspace.svelte';
+  import PulseWorkspace from '../pulse/PulseWorkspace.svelte';
   import TimelineWorkspace from '../timeline/TimelineWorkspace.svelte';
   import { TimelineController } from '../../timeline/controller.svelte';
   import KeyboardHelp from './KeyboardHelp.svelte';
@@ -855,6 +856,7 @@
       '[role="grid"][aria-label="Messages results"]',
       '[role="grid"][aria-label^="Messages grouped by"]',
       '[role="grid"][aria-label^="Files grouped by"]',
+      '[data-pulse-rows]',
       '[data-timeline-rows]',
     ].join(', '));
   }
@@ -1456,6 +1458,14 @@
           () => directoryController.reloadFirstPage(),
           openDirectoryPerson
         )}{/if}
+      {:else if exploreState.current.workspace === 'pulse'}
+        <PulseWorkspace
+          {client}
+          onOpenPerson={openDirectoryPerson}
+          onOpenSources={() => commitWorkspace('sources')}
+          onOpenPeople={() => commitWorkspace('relationships')}
+          onOpenTimeline={() => commitNavigation({ workspace: 'timeline', timelineTab: 'day', timelineDate: '' })}
+        />
       {:else if exploreState.current.workspace === 'timeline'}
         <TimelineWorkspace
           controller={timelineController}

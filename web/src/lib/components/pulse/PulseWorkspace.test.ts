@@ -1,0 +1,175 @@
+import { fireEvent, render, screen } from '@testing-library/svelte';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { createAPIClient } from '../../api/client';
+import type { DirectoryPersonSummary, PulseResponse } from '../../api/generated/models';
+import PulseWorkspace from './PulseWorkspace.svelte';
+
+function person(id: number, display_name?: string): DirectoryPersonSummary {
+  return {
+    id, display_name, revision: 1, vcard_uid: `example-${id}`, contact_state: 'active',
+    categories: [], carddav_bindings: [], organizations: [],
+    cadence: { status: 'overdue', stale: false, days_overdue: 22 },
+  };
+}
+
+const birthday = { person_id: 1, display_name: 'Ada', date_kind: 'birthday', on: '2027-01-08', days_until: 7 };
+const coverage = { total: 3, no_list: 1, scheduled: 2, overdue: 1, unknown: 0 };
+const pulse: PulseResponse = {
+  today: '2027-01-01', timezone: 'UTC', cadence_coverage: coverage,
+  dates: [birthday, { ...birthday, person_id: 2, display_name: 'Bo', on: '2027-01-09', days_until: 8 }],
+  people: [person(3)],
+};
+const firstPage = {
+  ...pulse, dates: [], people_next_cursor: 'next+page',
+  cadence_coverage: { ...coverage, overdue: 2 },
+};
+
+function setup(respond: (url: URL) => Response | Promise<Response> = () => Response.json(pulse)) {
+  const requests: Request[] = [];
+  const client = createAPIClient(async (input) => {
+    const request = input as Request;
+    requests.push(request);
+    return respond(new URL(request.url));
+  });
+  const navigation = {
+    onOpenPerson: vi.fn(), onOpenTimeline: vi.fn(), onOpenSources: vi.fn(), onOpenPeople: vi.fn(),
+  };
+  const view = render(PulseWorkspace, { client, ...navigation });
+  return { ...view, ...navigation, requests };
+}
+
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+const failed = () => Response.json({ error: 'unavailable' }, { status: 503 });
+
+describe('Pulse workspace', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('uses the daemon day and lists dates through day seven before overdue people', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2030-06-01T12:00:00Z') });
+    const { onOpenPerson } = setup();
+    await screen.findByRole('heading', { name: 'Friday, January 1, 2027' });
+    expect(screen.getByText('1 overdue · 1 birthday this week')).toBeTruthy();
+    expect(screen.getAllByRole('heading').slice(1).map((h) => h.textContent)).toEqual([
+      'Up next', 'Birthdays and dates', 'Catch up',
+    ]);
+    expect(screen.getByText('Birthday · Friday, Jan 8')).toBeTruthy();
+    expect(screen.queryByText('Bo')).toBeNull();
+    expect(screen.getByText('Unnamed person')).toBeTruthy();
+    expect(screen.getByText('3 weeks past due')).toBeTruthy();
+    await fireEvent.click(button(/Ada/));
+    expect(onOpenPerson).toHaveBeenCalledWith(1);
+    await fireEvent.click(button(/Unnamed person/));
+    expect(onOpenPerson).toHaveBeenLastCalledWith(3);
+  });
+
+  it('moves focus across groups and leaves Enter to the button', async () => {
+    setup();
+    await screen.findByText('Ada');
+    const rows = document.querySelector<HTMLElement>('[data-pulse-rows]')!;
+    rows.focus();
+    const first = button(/Ada/);
+    const last = button(/Unnamed person/);
+    for (const [key, target] of [
+      ['j', first], ['j', last], ['k', first], ['ArrowDown', last], ['ArrowUp', first],
+      ['End', last], ['Home', first],
+    ] as const) {
+      await fireEvent.keyDown(document.activeElement!, { key });
+      expect(document.activeElement).toBe(target);
+    }
+    expect(await fireEvent.keyDown(first, { key: 'Enter' })).toBe(true);
+  });
+
+  it('keeps Timeline available when both groups are empty', async () => {
+    const { onOpenTimeline } = setup(() => Response.json({
+      ...pulse, dates: [], people: [], cadence_coverage: { ...coverage, overdue: 0 },
+    }));
+    await screen.findByText('All caught up');
+    expect(screen.getByText('Nothing due today')).toBeTruthy();
+    expect(screen.queryByRole('list')).toBeNull();
+    await fireEvent.click(button('Open Timeline'));
+    expect(onOpenTimeline).toHaveBeenCalledOnce();
+  });
+
+  it('welcomes an empty archive and opens Sources, People and the contact list guide', async () => {
+    const { onOpenSources, onOpenPeople } = setup(() => Response.json({
+      ...pulse, dates: [], people: [], cadence_coverage: { total: 0, scheduled: 0, no_list: 0, overdue: 0, unknown: 0 },
+    }));
+    await screen.findByText('Welcome to Pulse');
+    expect(screen.queryByText('Nothing due today')).toBeNull();
+    expect(screen.queryByText('Up next')).toBeNull();
+    expect(screen.queryByText('Open Timeline')).toBeNull();
+    await fireEvent.click(button('Add a source'));
+    expect(onOpenSources).toHaveBeenCalledOnce();
+    await fireEvent.click(button('Save the people you talk to'));
+    expect(onOpenPeople).toHaveBeenCalledOnce();
+    expect(screen.getByRole('link', { name: 'Put people on a contact list' }).getAttribute('href')).toContain('/usage/people/');
+  });
+
+  it('retries the first load', async () => {
+    let ready = false;
+    setup(() => ready ? Response.json(pulse) : failed());
+    await screen.findByText('Could not load Pulse');
+    ready = true;
+    await fireEvent.click(button('Try again'));
+    await screen.findByText('Ada');
+  });
+
+  it('appends a directory page and stops refreshing to preserve the reader’s place', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let finishPage!: (response: Response) => void;
+    const page = new Promise<Response>((resolve) => { finishPage = resolve; });
+    const { requests } = setup((url) => url.pathname === '/api/v1/pulse' ? Response.json(firstPage) : page);
+    await screen.findByText('2 overdue');
+    expect(screen.queryByText('Birthdays and dates')).toBeNull();
+    await fireEvent.click(button('Load more'));
+    expect(button('Loading…').hasAttribute('disabled')).toBe(true);
+    const url = new URL(requests[1]!.url);
+    expect(url.pathname).toBe('/api/v1/people/directory');
+    expect(Object.fromEntries(url.searchParams)).toEqual({ cadence: 'overdue', sort: 'most_overdue', cursor: 'next+page' });
+    finishPage(Response.json({ people: [person(4, 'Cal')] }));
+    await screen.findByText('Cal');
+    expect(screen.getAllByRole('listitem').map((row) => row.textContent)).toMatchObject([
+      expect.stringContaining('Unnamed person'), expect.stringContaining('Cal'),
+    ]);
+    expect(screen.queryByText('Load more')).toBeNull();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(requests).toHaveLength(2);
+  });
+
+  it('retains rows on a stale cursor and retries from page one', async () => {
+    let retried = false;
+    setup((url) => url.pathname === '/api/v1/pulse' ? Response.json(retried ? pulse : firstPage) : failed());
+    await fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    await screen.findByText('Could not load more people');
+    expect(screen.getByText('Unnamed person')).toBeTruthy();
+    retried = true;
+    await fireEvent.click(button('Try again'));
+    await screen.findByText('Ada');
+  });
+
+  it('refreshes while visible and retains the previous day on failure until retry', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    onTestFinished(() => hidden.mockRestore());
+    let attempt = 0;
+    setup(() => ++attempt === 2 ? failed() : Response.json({
+      ...pulse, today: attempt === 1 ? pulse.today : '2027-01-02',
+    }));
+    await screen.findByText('Ada');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(attempt).toBe(1);
+    hidden.mockReturnValue(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await screen.findByText('Could not load Pulse');
+    expect(screen.getByText('Ada')).toBeTruthy();
+    await fireEvent.click(button('Try again'));
+    await screen.findByRole('heading', { name: 'Saturday, January 2, 2027' });
+  });
+
+  it('aborts a pending load when leaving Pulse', () => {
+    const { requests, unmount } = setup(() => new Promise(() => {}));
+    expect(screen.getByText('Loading Pulse…')).toBeTruthy();
+    unmount();
+    expect(requests[0]!.signal.aborted).toBe(true);
+  });
+});

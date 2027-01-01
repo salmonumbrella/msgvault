@@ -20,6 +20,13 @@ import { SEARCH_MODE_PREFERENCE_KEY, searchModePreference } from '../search/mode
 beforeEach(() => searchModePreference.reset());
 
 describe('Explore URL state', () => {
+  it('round-trips Pulse while keeping Messages as the default', () => {
+    expect(parseExploreURLState('').workspace).toBe('everything');
+    const state = parseExploreURLState('?workspace=pulse');
+    expect(state.workspace).toBe('pulse');
+    expect(parseExploreURLState(serializeExploreURLState(state)).workspace).toBe('pulse');
+  });
+
   it('keeps oldest first in the link and sends newest first only while relevance ranks', () => {
     const oldest = {
       ...defaultExploreURLState, workspace: 'everything', sort: [{ field: 'occurred_at', direction: 'asc' }]

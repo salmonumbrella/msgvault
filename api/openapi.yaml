@@ -16641,6 +16641,8 @@ components:
     PulseResponse:
       additionalProperties: true
       properties:
+        cadence_coverage:
+          $ref: "#/components/schemas/DirectoryCadenceCoverage"
         dates:
           items:
             $ref: "#/components/schemas/UpcomingPersonDate"
@@ -16660,6 +16662,7 @@ components:
         - timezone
         - dates
         - people
+        - cadence_coverage
       type: object
     PutPersonBriefEnrollmentRequest:
       additionalProperties: false

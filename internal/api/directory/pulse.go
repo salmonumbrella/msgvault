@@ -20,6 +20,7 @@ type PulseResponse struct {
 	Dates            []store.UpcomingPersonDate     `json:"dates"`
 	People           []store.DirectoryPersonSummary `json:"people"`
 	PeopleNextCursor string                         `json:"people_next_cursor,omitempty"`
+	CadenceCoverage  store.DirectoryCadenceCoverage `json:"cadence_coverage"`
 }
 
 func (s *Handler) handlePulse(w http.ResponseWriter, r *http.Request) {
@@ -48,5 +49,6 @@ func (s *Handler) handlePulse(w http.ResponseWriter, r *http.Request) {
 	apiwire.WriteJSON(w, http.StatusOK, PulseResponse{
 		Today: now.Format(time.DateOnly), Timezone: now.Location().String(), Dates: upcoming,
 		People: page.People, PeopleNextCursor: page.NextCursor,
+		CadenceCoverage: *page.CadenceCoverage,
 	})
 }
