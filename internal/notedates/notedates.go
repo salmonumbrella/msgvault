@@ -37,8 +37,9 @@ var phrase = regexp.MustCompile(`(?i)\b(?:` + written + `|today|(?:(?:the\s+)?da
 	weekday + `\s+next\s+week|this\s+` + weekday + `|` + bareWeekday +
 	`|in\s+(?:an?|[0-9]{1,3})\s+(?:days?|weeks?|months?))\b`)
 
-var unclearBefore = regexp.MustCompile(`(?i)\b(?:from|after|before|since|until|till|every|each|other|not|last|first|second|third|fourth)\s+(?:the\s+)?$`)
-var unclearAfter = regexp.MustCompile(`(?i)^(?:\s*[-–—]\s*` + dayNumber + `\b|[\s,.:(–—-]*(?:` +
+var unclearBefore = regexp.MustCompile(`(?i)(?:\b(?:from|after|before|since|until|till|every|each|other|last|first|second|third|fourth)\s+(?:the\s+)?|` +
+	`\b(?:not|don['’]t|never)\s+(?:\p{L}+\s+){0,2}|\d\.)$`)
+var unclearAfter = regexp.MustCompile(`(?i)^(?:\s+(?:hrs?|hours)\b|\s*[-–—]\s*` + dayNumber + `\b|[\s,.:(–—-]*(?:` +
 	`(?:(?:from|after|before)\s+)?` + phrase.String() + `|of\b|the\s+\d|\d{1,2}(?:[/.\-]\d{1,2}|st|nd|rd|th)\b))`)
 
 func unclearDate(before, after string) bool {

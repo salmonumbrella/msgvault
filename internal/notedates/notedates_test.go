@@ -15,6 +15,8 @@ func TestFind(t *testing.T) {
 	checkDates(t, tuesday, []dateCase{
 		{"Send the pilot numbers next Tuesday", "2026-10-20", "Send the pilot numbers"},
 		{"Call about the offer on Friday", "2026-10-16", "Call about the offer"},
+		{"Did not reply, call Friday", "2026-10-16", "Did not reply, call"},
+		{"Not free this week, call Tuesday", "2026-10-20", "Not free this week, call"},
 		{"Call Alex, tomorrow, about rent", "2026-10-14", "Call Alex, about rent"},
 		{"Call Alex Friday 3pm", "2026-10-16", "Call Alex 3pm"},
 		{"Call Friday 10:30", "2026-10-16", "Call 10:30"},
@@ -109,6 +111,9 @@ func TestFindRejects(t *testing.T) {
 	for _, text := range []string{
 		"Call a week from Friday", "Call two weeks after Friday", "Call before Friday",
 		"Call every Friday", "Not Friday, call Tuesday", "We met last Friday",
+		"Do not call Friday, call Tuesday", "Don't call Alex Friday", "Don’t call Alex Friday", "Never call Friday",
+		"Upgrade to 1.5 may break, check tomorrow",
+		"Meet Jan 15 2030 hr", "Meet Jan 15 2030 hrs", "Meet Jan 15 2030 hours",
 		"Call Tuesday of next week", "Call next week Tuesday", "Call after the first Friday",
 		"Call tomorrow before Friday", "Call until the next Tuesday",
 		"Dinner Friday 12/11", "Dinner Friday 12.11", "Dinner Friday 12-11", "Dinner Friday 11th",
