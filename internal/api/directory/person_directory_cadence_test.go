@@ -28,12 +28,17 @@ func TestDirectoryPeopleHTTPCadenceContract(t *testing.T) {
 		require.NotNil(page.CadenceCoverage)
 		assert.Equal(1, page.CadenceCoverage.NoList)
 	}
+	group := organizationRequest(t, srv, http.MethodGet, directory.PeoplePath+"/directory?group=123", nil, "")
+	require.Equal(http.StatusOK, group.Code)
+	var empty directory.DirectoryPeopleResponse
+	require.NoError(json.Unmarshal(group.Body.Bytes(), &empty))
+	assert.Empty(empty.People)
 	due := organizationRequest(t, srv, http.MethodGet, directory.PeoplePath+"/directory?cadence=due&due_within_days=7", nil, "")
 	require.Equal(http.StatusOK, due.Code)
 	var page directory.DirectoryPeopleResponse
 	require.NoError(json.Unmarshal(due.Body.Bytes(), &page))
 	assert.Empty(page.People)
-	for _, suffix := range []string{"?cadence=bad", "?cadence=due&due_within_days=-1", "?cadence=due&due_within_days=3661", "?due_within_days=0", "?cadence=due&due_within_days=nope", "?cadence=due&due_within_days="} {
+	for _, suffix := range []string{"?group=abc", "?group=0", "?group=-1", "?group=", "?cadence=bad", "?cadence=due&due_within_days=-1", "?cadence=due&due_within_days=3661", "?due_within_days=0", "?cadence=due&due_within_days=nope", "?cadence=due&due_within_days="} {
 		response := organizationRequest(t, srv, http.MethodGet, directory.PeoplePath+"/directory"+suffix, nil, "")
 		assert.Equal(http.StatusBadRequest, response.Code, suffix)
 	}

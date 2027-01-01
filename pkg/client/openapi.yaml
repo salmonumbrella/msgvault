@@ -4570,6 +4570,11 @@ components:
           type: string
         display_name:
           type: string
+        group_ids:
+          items:
+            format: int64
+            type: integer
+          type: array
         id:
           format: int64
           type: integer
@@ -4598,6 +4603,7 @@ components:
         - revision
         - contact_state
         - categories
+        - group_ids
         - organizations
       type: object
     DirectoryReachOutContext:
@@ -16947,6 +16953,7 @@ components:
           enum:
             - overdue
             - due
+            - listed
             - no_list
             - unknown
           type: string
@@ -20259,7 +20266,7 @@ components:
       type: apiKey
 info:
   title: msgvault API
-  version: 9.0.0
+  version: 9.1.0
 openapi: 3.0.3
 paths:
   /api/daemon/identity:
@@ -32270,6 +32277,12 @@ paths:
           name: organization
           schema:
             type: string
+        - description: Only members of this person group (positive ID)
+          in: query
+          name: group
+          schema:
+            format: int64
+            type: integer
         - description: Exact active canonical organization ID; current employment only, zero omits scope
           in: query
           name: organization_id
@@ -32293,7 +32306,7 @@ paths:
           schema:
             format: date-time
             type: string
-        - description: "Cadence filter: overdue, due (includes overdue), no_list, or unknown"
+        - description: "Cadence filter: overdue, due (includes overdue), listed, no_list, or unknown"
           in: query
           name: cadence
           schema:

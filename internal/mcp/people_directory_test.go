@@ -232,4 +232,7 @@ func TestMCPDirectoryCadence(t *testing.T) {
 	assert.Equal("due", backend.query.Cadence)
 	require.NotNil(backend.query.DueWithinDays)
 	assert.Equal(7, *backend.query.DueWithinDays)
+	result = rawCallTool(t, directoryToolOptions(backend), ToolListDirectoryPeople, map[string]any{"cadence": "listed"})
+	require.NotEqual(true, result["isError"], "result: %#v", result)
+	assert.Equal("listed", backend.query.Cadence)
 }

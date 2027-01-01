@@ -322,13 +322,15 @@ func TestRelationshipsJoinsDirectoryCadenceAndFiltersBeforePaging(t *testing.T) 
 	assert.Equal("A", alice.Cadence.List)
 	assert.Equal(store.CadenceUnknown, alice.Cadence.Status)
 
-	unknown := postExploreJSON(t, srv, "/api/v1/relationships", `{"show_all":true,"cadence":"unknown"}`)
-	require.Equal(http.StatusOK, unknown.Code, unknown.Body.String())
-	var unknownPage RelationshipsHTTPResponse
-	require.NoError(json.Unmarshal(unknown.Body.Bytes(), &unknownPage))
-	require.Len(unknownPage.Rows, 1)
-	assert.Equal(relAliceID, unknownPage.Rows[0].CanonicalID)
-	assert.Equal(int64(1), unknownPage.TotalCount)
+	for _, cadence := range []string{"unknown", "listed"} {
+		filtered := postExploreJSON(t, srv, "/api/v1/relationships", `{"show_all":true,"cadence":"`+cadence+`"}`)
+		require.Equal(http.StatusOK, filtered.Code, filtered.Body.String())
+		var page RelationshipsHTTPResponse
+		require.NoError(json.Unmarshal(filtered.Body.Bytes(), &page))
+		require.Len(page.Rows, 1, cadence)
+		assert.Equal(relAliceID, page.Rows[0].CanonicalID)
+		assert.Equal(int64(1), page.TotalCount)
+	}
 
 	noList := postExploreJSON(t, srv, "/api/v1/relationships", `{"show_all":true,"cadence":"no_list"}`)
 	require.Equal(http.StatusOK, noList.Code, noList.Body.String())

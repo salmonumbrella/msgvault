@@ -4279,6 +4279,7 @@ type DirectoryPersonSummary struct {
 	Categories         []string                  `json:"categories" validate:"required"`
 	ContactState       string                    `json:"contact_state" validate:"required"`
 	DisplayName        *string                   `json:"display_name,omitzero"`
+	GroupIds           []int64                   `json:"group_ids" validate:"required"`
 	ID                 int64                     `json:"id"`
 	LastContactAt      *time.Time                `json:"last_contact_at,omitempty"`
 	LastContactChannel *string                   `json:"last_contact_channel,omitzero"`
@@ -4313,6 +4314,9 @@ func (d DirectoryPersonSummary) Validate() error {
 	}
 	if err := typesValidator.Var(d.ContactState, "required"); err != nil {
 		errors = errors.Append("ContactState", err)
+	}
+	if err := typesValidator.Var(d.GroupIds, "required"); err != nil {
+		errors = errors.Append("GroupIds", err)
 	}
 	if err := typesValidator.Var(d.Organizations, "required"); err != nil {
 		errors = errors.Append("Organizations", err)

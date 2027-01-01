@@ -83,6 +83,7 @@ func TestPersonDirectoryCommandMapsDirectoryQueryParameters(t *testing.T) {
 		want url.Values
 	}{
 		{name: "default recent ordering", want: url.Values{"sort": {"last_contact_desc"}}},
+		{name: "on a contact list", args: []string{"--cadence", "listed"}, want: url.Values{"cadence": {"listed"}, "sort": {"last_contact_desc"}}},
 		{name: "organization scope and page size", args: []string{"--organization-id", "13", "--organization", "Example Cooperative", "--category", "colleague", "--contact-state", "active", "--limit", "2"}, want: url.Values{"organization_id": {"13"}, "organization": {"Example Cooperative"}, "category": {"colleague"}, "contact_state": {"active"}, "limit": {"2"}, "sort": {"last_contact_desc"}}},
 		{
 			name: "saved name and literal address",

@@ -41,9 +41,9 @@ Filters combine to narrow the existing Directory page.`,
 			return nil, err
 		}
 		switch cadence {
-		case "", store.CadenceOverdue, "due", "no_list", store.CadenceUnknown:
+		case "", store.CadenceOverdue, "due", "listed", "no_list", store.CadenceUnknown:
 		default:
-			return nil, usageErr(cmd, errors.New("--cadence: must be overdue, due, no_list, or unknown"))
+			return nil, usageErr(cmd, errors.New("--cadence: must be overdue, due, listed, no_list, or unknown"))
 		}
 		if cmd.Flags().Changed("due-within-days") {
 			if cadence != "due" || dueWithinDays < 0 || dueWithinDays > 3660 {
@@ -91,7 +91,7 @@ Filters combine to narrow the existing Directory page.`,
 	command.Flags().StringVar(&contactState, "contact-state", "", "Archived contact state: active or inactive")
 	command.Flags().StringVar(&queryText, "query", "", "Lexical query over current curated names, contact points, and organizations")
 	command.Flags().StringVar(&address, "address", "", "Literal case-insensitive address or identifier substring (saved people only)")
-	command.Flags().StringVar(&cadence, "cadence", "", "Filter: overdue, due, no_list, or unknown")
+	command.Flags().StringVar(&cadence, "cadence", "", "Filter: overdue, due, listed, no_list, or unknown")
 	command.Flags().Int64Var(&dueWithinDays, "due-within-days", 0, "UTC days ahead for --cadence due (0..3660)")
 	command.Flags().StringVar(&after, "last-contact-after", "", "Contacted at or after this inclusive date (YYYY-MM-DD or RFC3339)")
 	command.Flags().StringVar(&before, "last-contact-before", "", "Contacted at or before this inclusive date (YYYY-MM-DD or RFC3339)")

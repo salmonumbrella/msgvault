@@ -41,13 +41,13 @@ func TestPeopleBrowserListDirectoryMapsQueryAndResponse(t *testing.T) {
                 "display_name":"Alice Example","revision":9,
                 "primary_channel":"chat","contact_state":"active",
                 "last_contact_at":"2026-08-20T12:30:00.123456789Z",
-                "categories":null,"organizations":null
+                "group_ids":[2,9],"categories":null,"organizations":null
             }]
         }`)
 	}))
 
 	page, err := engine.ListDirectoryPeople(t.Context(), store.DirectoryPeopleQuery{
-		Query:             "Alice",
+		Query: "Alice", GroupID: 9, Cadence: "listed",
 		Address:           "ÉCOLE+%_@example.test",
 		Cursor:            "opaque/cursor+bytes",
 		Limit:             -7,
@@ -64,7 +64,7 @@ func TestPeopleBrowserListDirectoryMapsQueryAndResponse(t *testing.T) {
 	require.Len(page.People, 1)
 
 	assert.Equal(map[string]string{
-		"q":                   "Alice",
+		"q": "Alice", "group": "9", "cadence": "listed",
 		"address":             "ÉCOLE+%_@example.test",
 		"cursor":              "opaque/cursor+bytes",
 		"limit":               "-7",
@@ -78,7 +78,7 @@ func TestPeopleBrowserListDirectoryMapsQueryAndResponse(t *testing.T) {
 	}, gotQuery)
 	assert.Equal("cursor-bytes-%2F%2B", page.NextCursor)
 	assert.Equal(store.DirectoryPersonSummary{
-		ID: 7, VCardUID: "person-uid-7",
+		ID: 7, GroupIDs: []int64{2, 9}, VCardUID: "person-uid-7",
 		CardDAVBindings: []store.CardDAVBinding{{
 			Connection: "personal", Book: "Personal",
 			Href:      "https://contacts.example.test/book/person.vcf",

@@ -32,7 +32,7 @@ func listDirectoryPeopleDefinition(_ *handlers) toolDefinition {
 			contract.ArgCursor:    stringSchema("Opaque cursor from the previous list_directory_people response"),
 			contract.ArgLimit:     nonNegativeIntegerSchema("Maximum rows to return (default 50, max 100)", store.DefaultDirectoryPeopleLimit),
 			"sort":                sort,
-			"cadence":             stringSchema("Cadence filter", "overdue", "due", "no_list", "unknown"),
+			"cadence":             stringSchema("Cadence filter", "overdue", "due", "listed", "no_list", "unknown"),
 			"due_within_days":     &jsonschema.Schema{Type: "integer", Minimum: new(float64(0)), Maximum: new(float64(3660)), Description: "UTC days ahead, only with cadence=due (default 0)"},
 			"last_contact_after":  stringSchema("Inclusive lower bound for last contact: RFC3339 timestamp or YYYY-MM-DD (midnight UTC)"),
 			"last_contact_before": stringSchema("Inclusive upper bound for last contact: RFC3339 timestamp or YYYY-MM-DD (midnight UTC)"),
