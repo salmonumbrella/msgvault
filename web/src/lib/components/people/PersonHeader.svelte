@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { Avatar, IconButton, InlineRename } from '@kenn-io/kit-ui';
+  import { Avatar, Chip, IconButton, InlineRename } from '@kenn-io/kit-ui';
   import ArrowLeft from '@lucide/svelte/icons/arrow-left';
   import Pencil from '@lucide/svelte/icons/pencil';
   import type { APIClient } from '../../api/client';
@@ -11,12 +11,13 @@
   import InlineNotice from '../common/InlineNotice.svelte';
   import PersonHeaderDetails from './PersonHeaderDetails.svelte';
 
-  let { client, name, email = '', domain = false, profile = null, role = null, reported = $bindable(), onBack, onOpenDetails, onAnnounce, actions }: {
+  let { client, name, email = '', domain = false, profile = null, role = null, archived = false, reported = $bindable(), onBack, onOpenDetails, onAnnounce, actions }: {
     client: APIClient;
     name: string; email?: string; domain?: boolean;
     /** Set for a saved person only; without it the header writes nothing. */
     profile?: DirectoryProfileController | null;
     role?: string | null;
+    archived?: boolean;
     /** The conflict the header's notice shows, so that Details doesn't repeat it. */
     reported?: DirectoryProfileConflict;
     onBack?: () => void; onOpenDetails: () => void; onAnnounce?: (message: string) => void; actions?: Snippet;
@@ -97,6 +98,7 @@
       {:else}
         <h2><button bind:this={nameButton} type="button" title={profile ? 'Rename' : undefined} disabled={profile ? !profile.canWritePerson : false} onclick={() => { if (profile) renaming = profile; else onOpenDetails(); }}>{name}</button></h2>
         {#if pronouns}<span class="meta">{pronouns}</span>{/if}
+        {#if archived}<Chip size="sm" tone="neutral" uppercase={false}>Archived</Chip>{/if}
       {/if}
     </div>
     {#if role}<span class="role">{role}</span>{/if}

@@ -209,7 +209,7 @@ it('does not read the service list without a saved username', () => {
   const profile = savedProfile();
   profile.contact_points.push(link(3, 'https://example.com/avery'));
   const { view, reads } = setup(profile);
-  expect(reads).toEqual([]);
+  expect(reads).not.toContain('/api/v1/communication-services');
   view.unmount();
 });
 

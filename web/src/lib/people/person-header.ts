@@ -2,6 +2,7 @@ import type {
   CommunicationService, PersonAttributesResponse, PersonCategory, PersonContactPoint, PersonContactPointInputRequest,
   PersonIdentifier, PersonMedia, PersonProfilePatchRequest, StructuredPersonProfile,
 } from '../api/generated/models';
+import { tick } from 'svelte';
 import { ARCHIVED_IMAGE_TYPES } from '../components/reader/inline-images';
 import { trimAttributeText } from '../directory/attribute-text';
 import { DATE_LABELS } from '../directory/contact-labels';
@@ -186,4 +187,12 @@ export function detailsText({ name, identifiers, role, profile }: Details, mode:
     }
   }
   return lines.map(line => line.trim()).filter(Boolean).join('\n');
+}
+
+/** A removed control drops focus to the page; move it to the nearest one left. */
+export async function focusAfterRemove(row: HTMLElement | undefined, selector: string, index: number, add: () => HTMLElement | null | undefined): Promise<void> {
+  await tick();
+  if (document.activeElement !== document.body) return;
+  const left = row?.querySelectorAll<HTMLElement>(selector) ?? [];
+  (left[Math.min(index, left.length - 1)] ?? add())?.focus();
 }
