@@ -133,7 +133,7 @@ func TestModelUsageRecentAndHistoricalProfiles(t *testing.T) {
 	ctx := t.Context()
 	f := brieftest.NewSweepBudget(t, "usage-limit")
 	for _, profile := range []struct{ fingerprint, endpoint, policy string }{
-		{"first", "https://first.example.test/private", "{}"},
+		{"first", "https://first.example.test:8080/private", "{}"},
 		{"second", "https://second.example.test/private", `{"supplier_label":"Local supplier"}`},
 		{"third", "", "{}"},
 	} {
@@ -155,7 +155,7 @@ func TestModelUsageRecentAndHistoricalProfiles(t *testing.T) {
 	require.Len(t, report.Recent, 50)
 	for i, c := range report.Recent {
 		assert.Equal(t, int64(50-i), *c.InputTokens)
-		assert.Equal(t, []string{"first.example.test", "Local supplier", "protocol"}[(50-i)%3], c.Provider)
+		assert.Equal(t, []string{"first.example.test:8080", "Local supplier", "protocol"}[(50-i)%3], c.Provider)
 		assert.Equal(t, "example", *c.Model)
 		assert.Nil(t, c.CostMicroUSD)
 	}

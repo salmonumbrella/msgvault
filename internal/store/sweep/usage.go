@@ -49,7 +49,6 @@ const recentLimit = 50
 type usageKey struct{ day, feature, provider, model string }
 type usageTotals struct {
 	calls, input, output, cost, failures int64
-	pricedLookup                         bool
 }
 
 type usageReport struct {
@@ -116,7 +115,7 @@ func (u *usageReport) report(since string) ModelUsageReport {
 	for _, k := range keys {
 		v := u.groups[k]
 		row := ModelUsageRow{Day: k.day, Feature: k.feature, Calls: v.calls}
-		if v.cost != 0 || v.pricedLookup {
+		if v.cost != 0 {
 			row.CostMicroUSD = &v.cost
 		}
 		if k.feature != "not_recorded" {
@@ -178,8 +177,8 @@ func providerName(label, endpoint, protocol string) string {
 	if label != "" {
 		return label
 	}
-	if parsed, err := url.Parse(endpoint); err == nil && parsed.Hostname() != "" {
-		return parsed.Hostname()
+	if parsed, err := url.Parse(endpoint); err == nil && parsed.Host != "" {
+		return parsed.Host
 	}
 	return cmp.Or(protocol, "Unknown provider")
 }
@@ -257,7 +256,7 @@ func (u *usageReport) lookupDays(ctx context.Context, q dbcore.Querier, since st
 
 func (u *usageReport) lookups(ctx context.Context, q dbcore.Querier, pg bool, since time.Time) error {
 	key := dbcore.TimeKey(pg, "a.created_at")
-	rows, err := q.QueryContext(ctx, `SELECT a.created_at, p.provider_name, a.actual_cost_usd_micros,
+	rows, err := q.QueryContext(ctx, `SELECT a.created_at, p.provider_name, NULLIF(a.actual_cost_usd_micros, 0),
 		CASE WHEN `+ledger.FailedAttemptSQL+` THEN 'failed' WHEN state = 'succeeded' THEN 'succeeded'
 		WHEN state IN ('terminal', 'uncertain_start', 'suppressed', 'identity_rejected') THEN 'stopped' ELSE 'waiting' END,
 		COALESCE(a.failure_class, '')
@@ -275,9 +274,6 @@ func (u *usageReport) lookups(ctx context.Context, q dbcore.Querier, pg bool, si
 		}
 		call.Time = at.Time.UTC()
 		v := u.group(usageKey{day: call.Time.Format(time.DateOnly), feature: call.Feature, provider: call.Provider})
-		if call.CostMicroUSD != nil {
-			v.pricedLookup = true
-		}
 		if call.Status == "failed" {
 			v.failures++
 		} else {
