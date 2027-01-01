@@ -355,7 +355,7 @@
   .body { display: flex; min-height: 0; flex: 1; }
   .list { display: flex; min-height: 0; height: 100%; width: 100%; flex-direction: column; }
   .list-content { display: flex; min-height: 0; flex: 1; }
-  .bulk-message { margin: 0; padding: var(--space-3); }
+  .bulk-message { margin: 0; padding: var(--space-3); background: var(--bg-primary); }
   .filters { display: flex; flex-wrap: wrap; gap: var(--control-gap); padding: var(--space-3); }
   .cadence-controls { display: flex; flex-direction: column; gap: var(--space-2); color: var(--text-muted); font-size: var(--font-size-xs); }
   .cadence-controls label { display: flex; align-items: center; gap: var(--space-3); }
