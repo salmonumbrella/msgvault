@@ -64,21 +64,11 @@ async function renderDetails(participantIDs: number[], options: { meetingRequest
   return { person, directory };
 }
 
-const lookup = (findings: unknown[]) => ({
-  attempt: { id: 1, state: 'succeeded', created_at: '2026-08-01T00:00:00Z' }, provider: 'exa-default', outcome: 'Found', findings, sources: [],
-  citations: findings.length ? [{ id: 9, canonical_url: 'https://directory.example.test/alex', title: 'Alex Example', publisher: 'Example Directory' }] : [],
-});
-
-it('shows what a stored lookup found, that it was not saved, and its source', async () => {
-  await renderDetails([], { research: [lookup([{ decision_key: 'd1', target_kind: 'employment', target_key: 'system:employment', label: 'Role', value: 'Engineer at Example', action: 'retained', citation_ids: [9] }])] });
-  const research = within(screen.getByRole('region', { name: 'Research' }));
-  expect(await research.findByText('Engineer at Example')).toBeDefined();
-  expect(research.getByText(/Nothing was saved from this lookup/)).toBeDefined();
-  expect(research.getByRole('link', { name: 'Alex Example' }).getAttribute('href')).toBe('https://directory.example.test/alex');
-});
-
 it.each(['Add job', 'Add website'])('opens the editor from an empty lookup: %s', async name => {
-  await renderDetails([], { research: [lookup([])] });
+  await renderDetails([], { research: [{
+    attempt: { id: 1, state: 'succeeded', created_at: '2026-08-01T00:00:00Z' },
+    provider: 'exa-default', outcome: 'Found', findings: [], sources: [], citations: [],
+  }] });
   const add = await screen.findByRole<HTMLButtonElement>('button', { name });
   await waitFor(() => expect(add.disabled).toBe(false));
   await fireEvent.click(add);

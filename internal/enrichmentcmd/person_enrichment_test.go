@@ -757,6 +757,7 @@ func TestPersonEnrichmentLookupOutcome(t *testing.T) {
 	assert.Contains(t, enrichment.Outcome(enrichment.PersonEnrichmentAttempt{State: "suppressed", AttemptCount: 1}, personenrichment.ProviderProfile{}), "Nothing saved")
 	for _, tc := range []struct{ state, class, want string }{
 		{"retry_wait", "transient", "Waiting to retry"}, {"pending", "", "Waiting for the provider"}, {"succeeded", "", "Found"}, {"identity_rejected", "identity_rejected", "Not saved"},
+		{"terminal", "profile_unavailable", "Stopped: the provider's settings or consent changed"},
 		{"terminal", "policy", "Stopped: this person's details, or the provider's settings or consent, changed"},
 		{"terminal", "missing_identity", "profile link, or a name and a current company"},
 		{"suppressed", "owner_rejected", "Nothing saved: you said this is another person"},
@@ -769,6 +770,9 @@ func TestPersonEnrichmentLookupOutcome(t *testing.T) {
 				attempt.FailureClass = &tc.class
 			}
 			row := enrichmentRow(attempt, personenrichment.ProviderProfile{Kind: personenrichment.ProviderExa, Mode: "people", AllowedIdentifiers: []personenrichment.IdentifierClass{personenrichment.IdentifierName, personenrichment.IdentifierCurrentCompany, personenrichment.IdentifierPublicProfileURL}})
+			if tc.class == "profile_unavailable" {
+				assert.Equal(t, tc.want, row.Outcome)
+			}
 			var out bytes.Buffer
 			require.NoError(t, row.write(&out))
 			assert.Contains(t, out.String(), tc.want)
@@ -1053,12 +1057,6 @@ func TestEnrichmentDuplicatePolicy(t *testing.T) {
 	_, _, err := enrichmentjob.Prepare(t.Context(), f.Store, cfg, func(string) (string, bool) { return strings.Repeat("s", 32), true })
 	require.ErrorContains(t, err, "exa-default")
 	assert.ErrorContains(t, err, "copy")
-}
-
-func TestEnrichmentUnavailableHistory(t *testing.T) {
-	class := string(personenrichment.FailureProfileUnavailable)
-	a := enrichment.PersonEnrichmentAttempt{State: "terminal", FailureClass: &class}
-	assert.Equal(t, "Stopped: the provider's settings or consent changed", enrichment.Outcome(a, personenrichment.ProviderProfile{}))
 }
 
 func TestPersonEnrichmentManualRetryAfterInterveningKeyRejection(t *testing.T) {

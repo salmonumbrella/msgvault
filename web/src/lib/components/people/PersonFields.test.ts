@@ -319,11 +319,3 @@ it('conceals and discards a sensitive new-value draft when Hide is clicked durin
     view.unmount(); controller.destroy();
   }
 });
-
-it('opens the website editor from research', async () => {
-  const { view, controller } = harness();
-  try {
-    await act(() => view.component.addWebsite());
-    expect(screen.getByRole('combobox', { name: 'Contact kind' })).toHaveProperty('value', 'url');
-  } finally { view.unmount(); controller.destroy(); }
-});

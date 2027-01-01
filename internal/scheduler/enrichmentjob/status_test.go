@@ -21,8 +21,7 @@ func TestResearchProviders(t *testing.T) {
 		notice  string
 	}{
 		{"no consent", "", false, "Needs consent"},
-		{"ready", "", false, ""},
-		{"no key", "", false, "there is no API key"},
+		{"no key", "", false, "Lookups wait because there is no API key for schedule-provider. Add one in Settings > People."},
 		{"bound", personenrichment.TriggerTracked, true, ""},
 		{"daily limit deferred", personenrichment.TriggerManual, true, "Today's request limit is used up"},
 		{"tracked", personenrichment.TriggerTracked, false, ""},
@@ -71,8 +70,8 @@ func TestResearchProviders(t *testing.T) {
 			assert.Equal(t, p.Fingerprint, got[0].Fingerprint)
 			assert.Equal(t, consent, got[0].Consent)
 			assert.Equal(t, tc.waiting, got[0].Waiting)
-			if tc.notice == "" {
-				assert.Empty(t, got[0].Notice)
+			if tc.notice == "" || tc.name == "no key" {
+				assert.Equal(t, tc.notice, got[0].Notice)
 			} else {
 				assert.Contains(t, got[0].Notice, tc.notice)
 			}

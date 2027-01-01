@@ -228,13 +228,3 @@ describe('OrganizationEmploymentTab', () => {
     } finally { view.unmount(); controller.destroy(); }
   });
 });
-
-it('opens the job editor from research', async () => {
-  const { controller } = controllerWith(vi.fn<typeof fetch>());
-  controller.organizations = [organization()];
-  const view = render(OrganizationEmploymentTab, { controller, personID: 7 });
-  try {
-    await view.component.addEmployment();
-    expect(await screen.findByRole('button', { name: /^Organization(:|$)/ })).toBeDefined();
-  } finally { view.unmount(); controller.destroy(); }
-});

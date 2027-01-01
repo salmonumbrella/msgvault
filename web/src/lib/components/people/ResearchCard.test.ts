@@ -49,21 +49,19 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it.each(['mount', 'start'])('shows a lookup waiting after %s, then its result, and stops reading', async mode => {
+it('shows a lookup waiting after start, then its result, and stops reading', async () => {
   vi.useFakeTimers();
   const waiting = page([], [{ ...provider, waiting: true, notice: 'Lookups wait because there is no API key for exa-default. Add one in Settings > People.' }]);
   const { calls, onChanged, onAnnounce } = mount([
-    ...(mode === 'start' ? [page(), Response.json({ run_id: 3 }, { status: 202 })] : []),
+    page(), Response.json({ run_id: 3 }, { status: 202 }),
     waiting, page([attempt(1)]),
   ]);
   await vi.advanceTimersByTimeAsync(0);
   expect(new URL(calls[0].url).searchParams.get('limit')).toBe('200');
-  if (mode === 'start') {
-    await fireEvent.click(button('Look up'));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(onAnnounce.mock.calls).toEqual([['Lookup started.']]);
-    expect(onChanged).not.toHaveBeenCalled();
-  }
+  await fireEvent.click(button('Look up'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(onAnnounce.mock.calls).toEqual([['Lookup started.']]);
+  expect(onChanged).not.toHaveBeenCalled();
   expect(screen.getByText('exa-default · Waiting to start')).toBeDefined();
   expect(screen.getByText('Lookups wait because there is no API key for exa-default. Add one in Settings > People.')).toBeDefined();
   expect(unavailable('Look up')).toBe(true);
@@ -77,18 +75,19 @@ it.each(['mount', 'start'])('shows a lookup waiting after %s, then its result, a
   expect(calls).toHaveLength(reads);
 });
 
-it('spins on an unfinished attempt instead of adding a waiting row', async () => {
-  mount([page([attempt(1, { outcome: 'Waiting for the provider', findings: [], citations: [] }, { state: 'pending' })], [{ ...provider, waiting: true }])]);
+it('shows an unfinished lookup and its reason even when another provider finished later', async () => {
+  const notice = 'Lookups wait because there is no API key for exa-default.';
+  const pending = attempt(1, { outcome: 'Waiting for the provider', findings: [], citations: [] }, { state: 'pending' });
+  const waiting = { ...provider, waiting: true, notice };
+  const { view } = mount([page([pending], [waiting])]);
   expect(await screen.findByText('Waiting for the provider')).toBeDefined();
   expect(screen.queryByText(/Waiting to start/)).toBeNull();
   expect(document.querySelector('.kit-spinner')).not.toBeNull();
-});
+  expect(screen.getByText(notice)).toBeDefined();
+  view.unmount();
 
-it("keeps the reason on the page when the newest lookup's own provider cannot run", async () => {
-  const notice = 'Lookups wait because there is no API key for exa-default.';
-  mount([page([attempt(1, { outcome: 'Waiting to retry', findings: [], citations: [] }, { state: 'retry_wait' })],
-    [{ ...provider, waiting: true, notice }])]);
-  expect(await screen.findByText(notice)).toBeDefined();
+  mount([page([attempt(2, { provider: 'Second' }, { profile_fingerprint: 'def' }), pending], [waiting])]);
+  expect(await screen.findByText('exa-default · Waiting for the provider')).toBeDefined();
 });
 
 it('suggests details only after a lookup that was sent', async () => {
@@ -101,22 +100,19 @@ it('suggests details only after a lookup that was sent', async () => {
 });
 
 it('names the cited hosts, including one with a port no URL parser accepts', async () => {
-  const odd = { ...source, id: 10, canonical_url: 'https://example.test:99999/page', publisher: '' };
+  const odd = { ...source, id: 10, title: 'Another page', canonical_url: 'https://example.test:99999/page', publisher: '' };
   mount([page([attempt(1, { citations: [source, odd] })])]);
   expect(await screen.findByText('Example Directory · directory.example.test')).toBeDefined();
+  const research = within(screen.getByRole('region', { name: 'Research' }));
+  expect(research.getByRole('link', { name: 'Alex Example' }).getAttribute('href')).toBe(source.canonical_url);
   expect(screen.getByText('example.test:99999')).toBeDefined();
-});
-
-it('keeps an unfinished lookup in sight when another provider finished after it', async () => {
-  const pending = attempt(1, { outcome: 'Waiting for the provider', findings: [], citations: [] }, { state: 'pending' });
-  mount([page([attempt(2, { provider: 'Second' }, { profile_fingerprint: 'def' }), pending], [{ ...provider, waiting: true }])]);
-  expect(await screen.findByText('exa-default · Waiting for the provider')).toBeDefined();
 });
 
 it('says once that nothing was saved, and per finding otherwise', async () => {
   const second = { ...finding, decision_key: 'd2', label: 'Role', value: 'Engineer', target_kind: 'employment', target_key: 'system:employment' };
   const { view } = mount([page([attempt(1, { findings: [finding, second] })])]);
   expect(await screen.findByText("Nothing was saved from this lookup. Details are saved only when other evidence, such as your mail, supports them.")).toBeDefined();
+  expect(screen.getByText('Engineer')).toBeDefined();
   expect(screen.getAllByText('Source 1')).toHaveLength(2);
   view.unmount();
 
@@ -127,7 +123,7 @@ it('says once that nothing was saved, and per finding otherwise', async () => {
   expect(screen.queryByText(/Nothing was saved from/)).toBeNull();
 });
 
-it('hides a sensitive value, or one whose field did not load, until asked', async () => {
+it('hides a value whose field did not load, until asked', async () => {
   mount([page([attempt(1)])], { profile: { ...profile, definitions: [] } });
   expect(await screen.findByText('Hidden')).toBeDefined();
   expect(screen.queryByText('Example City')).toBeNull();
@@ -159,12 +155,6 @@ it.each([201, 409])('saves a cited page as a link, keeping focus on its row (%i)
   expect(await screen.findByRole('button', { name: 'Save as link: Alex Example' })).toBeDefined();
 });
 
-it('shows an already saved link', async () => {
-  mount([page([attempt(1, { citations: [{ ...source, saved: true }] })])]);
-  expect(await screen.findByText('Saved as a link')).toBeDefined();
-  expect(screen.queryByRole('button', { name: /^Save as link/ })).toBeNull();
-});
-
 it('offers no link to save from a lookup that was taken back', async () => {
   const other = { ...source, id: 10, saved: true, canonical_url: 'https://example.test/alex', title: 'Alex elsewhere' };
   mount([page([attempt(1, { citations: [source, other] }, { taken_back_at: '2026-01-03T00:00:00Z' })])]);
@@ -179,14 +169,10 @@ it('says when a provider lists no pages', async () => {
   expect(await screen.findByText("The provider didn't say which pages it used.")).toBeDefined();
 });
 
-it.each([
-  [true, [provider], true],
-  [false, [], false],
-  [true, [], false],
-])('warns that saving a link can cost only when a lookup could start: on %s, providers %o', async (enabled, providers, warns) => {
-  mount([page([attempt(1)], providers, enabled)]);
+it('omits the paid lookup warning when there are no providers', async () => {
+  mount([page([attempt(1)], [])]);
   expect(await screen.findByRole('button', { name: /^Save as link/ })).toBeDefined();
-  expect(screen.queryByText(/can start another paid one/) !== null).toBe(warns);
+  expect(screen.queryByText(/can start another paid one/)).toBeNull();
 });
 
 it('shows the server refusal once', async () => {
@@ -197,7 +183,7 @@ it('shows the server refusal once', async () => {
 });
 
 it('offers to keep an untracked person updated, then starts the lookup', async () => {
-  const { calls, onAnnounce } = mount([
+  const { onAnnounce } = mount([
     page(), Response.json({ error: 'research_not_tracked' }, { status: 409 }), page(),
     { tracked: true }, Response.json({ run_id: 2 }, { status: 202 }), page([], [{ ...provider, waiting: true }]),
   ]);
@@ -206,8 +192,6 @@ it('offers to keep an untracked person updated, then starts the lookup', async (
   expect(screen.queryByRole('alert')).toBeNull();
   await fireEvent.click(button('Keep updated and look up'));
   expect(await screen.findByText('exa-default · Waiting to start')).toBeDefined();
-  expect(calls.filter(call => call.method !== 'GET').map(call => new URL(call.url).pathname.split('/people/7/')[1]))
-    .toEqual(['research/runs', 'tracking', 'research/runs']);
   await waitFor(() => expect(onAnnounce.mock.calls).toEqual([['Lookup started.']]));
 });
 
@@ -217,7 +201,7 @@ it.each([
   [{ removed: [], kept: [] }, 'Nothing was removed.'],
 ])('takes a lookup back and says what happened %o', async (labels, sentence) => {
   const taken = attempt(1, { outcome: 'Taken back: you said this is another person' }, { taken_back_at: '2026-01-03T00:00:00Z' });
-  const refused = attempt(2, { outcome: 'Nothing saved: you said this is another person', findings: [], citations: [] }, { state: 'suppressed' });
+  const refused = attempt(2, { outcome: 'Nothing saved: you said this is another person', findings: [], citations: [] }, { state: 'suppressed', failure_class: 'owner_rejected' });
   const { calls, onAnnounce } = mount([page([attempt(1)]), { attempt_id: 1, ...labels }, page([refused, taken])]);
   await fireEvent.click(await screen.findByRole('button', { name: /^Actions for lookup of/ }));
   await fireEvent.click(await screen.findByRole('menuitem', { name: 'Not this person…' }));

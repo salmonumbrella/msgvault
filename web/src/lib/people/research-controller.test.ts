@@ -52,18 +52,8 @@ it('refreshes the person once when a lookup succeeds before the first read after
   expect(changed).toHaveBeenCalledTimes(1);
 });
 
-it('starts without crypto.randomUUID on plain HTTP', async () => {
-  vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
-  const { controller, calls } = harness(Response.json(page), Response.json({ run_id: 3 }, { status: 202 }));
-  await controller.setPerson(7);
-  await controller.start('abc');
-  expect(calls[1].method).toBe('POST');
-  expect((await calls[1].json()).idempotency_key).toBeTruthy();
-});
-
-it('stops polling in a hidden tab after five minutes and restarts the window on retry', async () => {
+it('stops polling after five minutes and restarts the window on retry', async () => {
   vi.useFakeTimers();
-  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
   const { controller, calls } = harness(...Array.from({ length: 130 }, () => Response.json(waiting)));
   await controller.setPerson(7);
   await vi.advanceTimersByTimeAsync(310000);
@@ -91,7 +81,8 @@ it('uses a new key after a lost response when history shows the finished lookup'
   expect(next.idempotency_key).not.toBe(first.idempotency_key);
 });
 
-it('tracks before starting another lookup with the same provider', async () => {
+it('tracks before starting another lookup with the same provider without crypto.randomUUID', async () => {
+  vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
   const { controller, calls, changed } = harness(Response.json(page),
     Response.json({ error: 'research_not_tracked' }, { status: 409 }), Response.json(page),
     Response.json({ tracked: true }), Response.json({ run_id: 2 }, { status: 202 }));
@@ -104,7 +95,9 @@ it('tracks before starting another lookup with the same provider', async () => {
   expect(writes.map(call => new URL(call.url).pathname)).toEqual(
     ['research/runs', 'tracking', 'research/runs'].map(path => '/api/v1/people/7/' + path));
   expect(await writes[1].json()).toEqual({ tracked: true });
+  expect(writes[0].method).toBe('POST');
   const first = await writes[0].json();
+  expect(first.idempotency_key).toBeTruthy();
   expect(first).toEqual({ profile_fingerprint: 'abc', idempotency_key: expect.any(String) });
   const tracked = await writes[2].json();
   expect(tracked.profile_fingerprint).toBe('abc');

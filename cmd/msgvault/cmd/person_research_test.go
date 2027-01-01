@@ -198,10 +198,9 @@ func testStartPersonResearch(t *testing.T, mode string) {
 		var result directory.PersonResearchResponse
 		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &result))
 		assert.Empty(t, result.Attempts)
-		assert.Equal(t, []enrichment.PersonResearchProvider{{
-			Name: provider.Name, Fingerprint: fingerprint, Consent: true,
-			Waiting: true, Notice: "Lookups wait because there is no API key for " + provider.Name + ". Add one in Settings > People.",
-		}}, result.Providers)
+		require.Len(t, result.Providers, 1)
+		assert.True(t, result.Providers[0].Waiting)
+		assert.Contains(t, result.Providers[0].Notice, "no API key")
 		return
 	}
 	var first *httptest.ResponseRecorder
