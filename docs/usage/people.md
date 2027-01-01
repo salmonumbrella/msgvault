@@ -663,6 +663,13 @@ like this:
 Your msgvault server works out the answer itself. It needs no AI model and
 sends neither your question nor your profiles to another service.
 
+On unreleased `main`, only questions you send to
+`POST /api/v1/people/ask/history` after an answer go into your history.
+Your server keeps the latest wording, result count, time and number of runs
+across your devices. It keeps the 500 most recent unpinned questions.
+Pin a question to keep it at the top. Clearing history removes pins too.
+See [the history routes](../api-server.md#ask-about-people).
+
 ### What you can ask
 
 | To find people by | Ask |
