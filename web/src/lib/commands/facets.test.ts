@@ -46,6 +46,8 @@ describe('palette facets', () => {
     ['equipe', ['Équipe'], 'Équipe'],
     ['équipe', ['Equipe', 'Équipe'], 'Équipe'],
     ['èquipe', ['Equipe', 'Équipe'], undefined],
+    ['équipe'.normalize('NFD'), ['Equipe', 'Équipe'], 'Équipe'],
+    ['équipe', ['Equipe', 'Équipe'.normalize('NFD')], 'Équipe'.normalize('NFD')],
   ])('matches group:%s among %j', (typed, names, label) => {
     const { facets } = takeFacets(`group:${typed} `, names.map((name, id) => group(id, name)));
     expect(facets.map(facet => facet.label)).toEqual(label ? [`group:${label}`] : []);
@@ -127,6 +129,8 @@ describe('facetValues', () => {
     ['company', 'example', { organizations: [{ name: 'Example Labs' }, { name: 'Example' }] }, ['Example', 'Example Labs']],
     ['group', 'Équipe', { groups: [{ id: 1, name: 'Equipe nord' }, { id: 2, name: 'Equipe' }, { id: 3, name: 'Équipe' }] },
       ['Équipe', 'Equipe', 'Equipe nord']],
+    ['group', 'Équipe'.normalize('NFD'), { groups: [{ id: 2, name: 'Equipe' }, { id: 3, name: 'Équipe' }] },
+      ['Équipe', 'Equipe']],
   ] as const)('lists the exact %s value first', async (field, partial, data, labels) => {
     const client = createAPIClient(async () => Response.json(data));
     const rows = await facetValues(client, field, partial, signal);

@@ -267,18 +267,31 @@ it('drops the pills when it closes', async () => {
   expect(pills()).toEqual([]);
 });
 
-it('keeps a typed group in the box until its value list arrives, and the pills in typed order', async () => {
+it.each([
+  ['group:Board tag:investor ', ['group:Board', 'tag:investor'], ''],
+  ['tag: group:Board ', ['group:Board'], 'tag: '],
+])('keeps %j in the box until the group list arrives, then makes pills in typed order', async (typed, made, left) => {
   let finish!: (response: Response) => void;
   const loaded = new Promise<Response>((resolve) => (finish = resolve));
   const groupList = vi.fn(() => loaded);
-  const { searches } = renderPalette(() => people(), undefined, undefined, { '/api/v1/person-groups': groupList });
-  await type('group:Board tag:investor ');
-  expect(box()).toBe('group:Board tag:investor ');
+  const { searches } = renderPalette(() => people(), undefined, undefined, { ...lists, '/api/v1/person-groups': groupList });
+  await type(typed);
+  expect(box()).toBe(typed);
   finish(Response.json({ groups: [{ id: 4, name: 'Board' }] }));
-  await waitFor(() => expect(pills()).toEqual(['group:Board', 'tag:investor']));
-  expect(box()).toBe('');
+  await waitFor(() => expect(pills()).toEqual(made));
+  expect(box()).toBe(left);
   expect(groupList).toHaveBeenCalledOnce();
-  expect(searches).not.toContain('group:Board tag:investor');
+  expect(searches).not.toContain(typed.trim());
+});
+
+it('stays in an open command list while a filter is typed there', async () => {
+  renderPalette(() => people(), undefined, [
+    { id: 'open-grouping', label: 'Group by…', children: [{ id: 'group:source', label: 'Source' }] },
+  ], lists);
+  await fireEvent.click(screen.getByRole('option', { name: /^Group by/ }));
+  await type('tag:');
+  expect(box()).toBe('tag:');
+  expect(options()).toEqual([]);
 });
 
 it.each([

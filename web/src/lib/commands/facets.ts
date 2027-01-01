@@ -43,6 +43,8 @@ function pill(field: FacetField, name: string, value = name): Facet {
 // Phones type curly quotes, capitals and a space after the colon by themselves.
 const token = /(?<!\S)([a-z]+):(?:\s+(?![a-z]+:))?(?:["“”]([^"“”]*)(?:["“”]|$)|((?:["“”][^"“”]*["“”])?\S*))(\s+|$)/gi;
 const fieldNamed = (name: string) => FACET_FIELDS.find(item => item.field === name.toLowerCase())?.field;
+// Exact but for case, however the accents were typed or stored: the store compares names in NFC.
+const exact = (text: string) => text.normalize('NFC').toLowerCase();
 
 export function takeFacets(text: string, groups: readonly FacetValue[] = []) {
   const facets: Facet[] = [];
@@ -54,7 +56,7 @@ export function takeFacets(text: string, groups: readonly FacetValue[] = []) {
     if (held || !space || !field || !value) return whole;
     if (field === 'group') {
       const folded = groups.filter(item => foldText(item.label) === foldText(value));
-      const group = folded.length === 1 ? folded[0] : folded.find(item => item.label.toLowerCase() === value.toLowerCase());
+      const group = folded.length === 1 ? folded[0] : folded.find(item => exact(item.label) === exact(value));
       held = !group;
       if (!group) return whole;
       facets.push(group.facet);
@@ -74,7 +76,8 @@ export function typedFacet(text: string) {
   for (const match of text.matchAll(token)) {
     const field = fieldNamed(match[1]!);
     const partial = match[2] ?? match[3]!;
-    if (field) return {
+    // An empty filter with more typed after it was left behind.
+    if (field && (partial || !match[4])) return {
       field, partial, finished: !!match[4] && !!partial.trim(),
       rest: text.slice(0, match.index) + text.slice(match.index + match[0].length),
     };
@@ -85,7 +88,7 @@ export function typedFacet(text: string) {
 export async function facetValues(client: APIClient, field: FacetField, partial: string, signal: AbortSignal): Promise<FacetValue[]> {
   const values = await matchingValues(client, field, partial, signal);
   // Enter picks the first row: an exact value or label goes first, then one that is exact but for accents.
-  const misses = ({ facet, label }: FacetValue) => [(text: string) => text.toLowerCase(), foldText].filter(fold =>
+  const misses = ({ facet, label }: FacetValue) => [exact, foldText].filter(fold =>
     ![label, facet.label.slice(field.length + 1)].some(text => fold(text) === fold(partial.trim()))).length;
   return values.sort((a, b) => misses(a) - misses(b));
 }

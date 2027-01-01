@@ -72,6 +72,7 @@
   const text = $derived(query.trim());
   const typing = $derived(open ? typedFacet(query) : null);
   // Filtering lists only people and values: Enter before an answer must not run a command.
+  // A filter being typed keeps the commands, or an open list such as Group by would close; none match `name:`.
   const filtering = $derived(!!typing || facets.length > 0);
   // The directory drops punctuation, so without pills, text with no letter or digit would match unrelated people.
   const searchable = $derived(open && !typing && (facets.length > 0 || /[\p{L}\p{N}]/u.test(text)));
@@ -168,7 +169,7 @@
     return typing!.finished && !stale ? [none, ...rows] : rows;
   }
 
-  const paletteCommands = $derived(filtering ? [] : [...commands, ...FILTER_ROWS]);
+  const paletteCommands = $derived(facets.length ? [] : [...commands, ...FILTER_ROWS]);
 
   const results = $derived.by((): PaletteCommand[] => {
     if (typing) return valueRows(typing.field);
