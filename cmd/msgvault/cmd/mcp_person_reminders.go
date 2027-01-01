@@ -202,6 +202,7 @@ func (b *daemonMCPOperations) reminderDecisionDetails(ctx context.Context, name 
 				continue
 			}
 			details := maps.Clone(args)
+			details["person_id"] = reminder.PersonID
 			details["person_name"] = personLabel(&reminder.PersonName)
 			details["title"], details["effective_date"] = reminder.Title, reminder.EffectiveDate
 			if reminder.CompletedAt != nil {

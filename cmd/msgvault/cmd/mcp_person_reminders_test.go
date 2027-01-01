@@ -112,7 +112,7 @@ func TestMCPPersonReminders(t *testing.T) {
 	assert.Empty(t, list(map[string]any{"person_id": ben}))
 	const until = "2099-12-01"
 	decisionApproval := func(name, extra string) string {
-		return fmt.Sprintf(`{"operation":%q,"reminder_id":%d,"person_name":"Ada","title":%q%s}`, name, added.ID, added.Title, extra)
+		return fmt.Sprintf(`{"operation":%q,"reminder_id":%d,"person_id":%d,"person_name":"Ada","title":%q%s}`, name, added.ID, ada.ID, added.Title, extra)
 	}
 	action = "decline"
 	assert.True(t, call("snooze_person_reminder", map[string]any{"reminder_id": added.ID, "until": until}).IsError)

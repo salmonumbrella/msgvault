@@ -1467,10 +1467,11 @@ Dated notes and follow-ups are owner-only, and each write needs approval. If you
 log a call with Ada and mention `@[Ben](person:42)` in the text, the approval
 shows each person's name and ID, the date, the kind, and the text.
 
-Approvals for adding, completing, or snoozing a follow-up show the person,
-title, and date; a snooze also shows the new date. If msgvault finds no clear
-date in text such as “Send the deck next Tuesday”, it returns
-`reminder_date_missing` and saves nothing; the assistant should ask you for one.
+Approvals for adding, completing, or snoozing a follow-up show the person's
+name and ID, the title, and the date. A snooze also shows the new date.
+If msgvault finds no clear date in text such as “Send the deck next Tuesday”,
+it returns `reminder_date_missing` and saves nothing; the assistant should
+ask you for one.
 To reopen a follow-up completed by mistake, call [`POST /api/v1/reminders/{id}/reopen`](../api-server.md#person-reminders).
 The CLI, web UI, and MCP tools can't reopen one.
 

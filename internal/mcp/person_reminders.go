@@ -38,7 +38,7 @@ func personReminderDefinitions() []operationalDefinition {
 		newOperationalDefinition("complete_person_reminder", "Mark a reminder complete."+decision, OperationFamilyRecords, closedObject(map[string]*jsonschema.Schema{
 			"reminder_id": safeIDSchema("Reminder ID"),
 		}, "reminder_id"), outputSchemaFor[generated.PersonReminder](), true),
-		newOperationalDefinition("snooze_person_reminder", "Move a reminder to a new date. This replaces any earlier snooze and keeps the original due date."+decision, OperationFamilyRecords, closedObject(map[string]*jsonschema.Schema{
+		newOperationalDefinition("snooze_person_reminder", "Move a reminder to a new date. This replaces any earlier snooze and keeps the original due date. It doesn't reopen completed reminders."+decision, OperationFamilyRecords, closedObject(map[string]*jsonschema.Schema{
 			"reminder_id": safeIDSchema("Reminder ID"), "until": stringSchema("New date (YYYY-MM-DD)"),
 		}, "reminder_id", "until"), outputSchemaFor[generated.PersonReminder](), true),
 	}
