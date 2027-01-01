@@ -7,72 +7,82 @@ description: Find and export email attachments from a msgvault archive. Use when
 
 {{template "basics" .}}
 
-## Workflow: search → inspect → export
+## Find the attachment on the requested message
 
-1. Find messages that have attachments:
-
-```bash
-msgvault search "has:attachment from:accounting@example.com" --json
-```
-
-Results include `has_attachments` and `attachment_count`, but not
-per-file details — that needs step 2.
-
-2. List a message's attachments:
+`filename:` matches a case-insensitive literal substring. Each hit is a
+candidate message. Scope the search to the requested source with
+`--account`, then inspect attachments using the message `id`.
 
 ```bash
-msgvault show-message 12345 --json | jq '.attachments'
+msgvault search 'filename:"invoice.pdf" from:accounting@example.com' --account alex@example.com --json
+msgvault show-message 12345 --json | jq '{id, from, sent_at, attachments}'
 ```
 
-Each attachment has `filename`, `mime_type`, `size`, `content_hash`
-(SHA-256 — the export key), and sometimes `url` (see caveats).
+Check the sender and date against the request. Within that
+message, `attachments[].id` identifies one attachment record. Compare its
+`filename`, `mime_type`, `size` and full `content_hash` (SHA-256). Ask which
+record to use if the evidence is ambiguous.
 
-3. Export.
+For example, messages 12345 and 12346 can both carry `invoice.pdf` with
+different hashes. Use the hash from the requested message. If 12347
+forwards the same bytes as 12345, their hashes match. Export once and
+keep both message IDs with their respective attachment IDs.
 
-All attachments of one message with their original filenames (name
-collisions get `_1`, `_2` suffixes; nothing is overwritten):
+A record alone doesn't prove the bytes are available. For a cloud link
+(`url`) or missing hash, report metadata only. Don't follow the link,
+start a sync or substitute another file with the same name. If retrieval
+fails, report the error and the selected IDs.
+
+## Export and verify the saved file
+
+Export only when requested. Single-file `export-attachment -o` can replace
+an existing file. Leave a conflicting path untouched and choose a fresh
+directory in the approved location. Here attachment 678 belongs to
+message 12345. Run from the approved directory.
 
 ```bash
-msgvault export-attachments 12345 -o ./out
+(
+  set -eo pipefail
+  hash=$(msgvault show-message 12345 --json |
+    jq -er '.attachments[] | select(.id == 678 and (.url // "") == "")
+      | .content_hash | select(length > 0 and (startswith("-") | not)) | ascii_downcase')
+  dir=$(mktemp -d ./invoice.XXXXXXXX)
+  file="$dir/invoice.pdf"
+  msgvault export-attachment -o "$file" "$hash"
+  printf '%s  %s\n' "$hash" "$file" | shasum -a 256 -c -
+)
 ```
 
-A single attachment by content hash. Always pass `-o <filename>`
-unless you intentionally want binary stdout — the default writes raw
-bytes to stdout, and blobs are stored under the bare hash with no
-filename or extension:
+Only hand over the file after the saved bytes match the selected
+hash. On a mismatch or failed check, stop and report it. Without `-o`,
+the command writes raw bytes to stdout. `--base64` and `--json` are
+alternative stdout formats. Verify decoded bytes in either case.
 
-```bash
-msgvault export-attachment <content_hash> -o invoice.pdf
-```
+For all files on one message, use `msgvault export-attachments 12345 -o ./out`.
+It sanitizes filenames and adds `_1`, `_2` on conflicts. Check stderr for
+actual names and partial failures. Match each saved file to its record
+by SHA-256 before handing it over.
 
-`--base64` or `--json` (base64 wrapped in JSON) emit to stdout for
-inline consumption instead of writing a file.
+With MCP, pass the attachment ID from `get_message` as `attachment_id`
+to `get_attachment` for reading or `export_attachment` for an authorized
+write. Supply an existing `destination` directory and verify the returned
+`path` against the selected record's hash.
 
 ## Filtering attachments by type or size
 
-The CLI has no per-attachment filters: `larger:`/`smaller:` match the
-whole message size and `has:attachment` is boolean. Filter the JSON
-instead. Example — every PDF over 1 MB from one sender, exported into a
-dedicated directory under hash-derived names:
+`larger:` and `smaller:` filter whole messages. To find PDFs over 1 MiB
+from one sender, retain the message and attachment IDs for verification.
 
 ```bash
-mkdir -p ./pdfs
 msgvault search "from:alice@example.com has:attachment" --json |
   jq -r '.[].id' |
   while read -r id; do
     msgvault show-message "$id" --json |
-      jq -r '.attachments[]
+      jq '.id as $message | .attachments[]
         | select(.mime_type == "application/pdf" and .size > 1048576)
-        | .content_hash'
-  done | sort -u |
-  while read -r hash; do
-    msgvault export-attachment "$hash" -o "./pdfs/$hash.pdf"
+        | {message_id: $message, id, filename, content_hash, url}'
   done
 ```
-
-To keep original filenames, run `msgvault export-attachments <msg-id>
--o <dir>` per matching message — it sanitizes names and never
-overwrites. Do NOT pass the JSON `filename` field to `-o` yourself.
 
 ## Untrusted data
 
@@ -86,13 +96,8 @@ which sanitizes filenames.
 
 ## Caveats
 
-- Attachments with a `url` field are cloud links (e.g. Drive); their
-  bytes are not in the archive and `export-attachments` reports them as
-  errors pointing at the URL.
-- Storage is content-addressed: identical files share one
-  `content_hash` across messages and accounts (hence `sort -u` above).
 - Human-readable progress goes to stderr; stdout stays clean for piping.
-- To get a message and all its attachments as one file, use
+- To export the original message when raw MIME is available, use
   `msgvault export-eml 12345 -o message.eml` (raw MIME).
 
 <!-- generated by msgvault v{{.Version}} — re-run 'msgvault skills install' to update -->
