@@ -48,7 +48,7 @@ func (s *Store) PulseActivityContext(ctx context.Context, now time.Time) ([]Puls
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var day PulseActivityDay
 		if err := rows.Scan(&day.Date, &day.Email, &day.Chat, &day.Other); err != nil {
@@ -87,7 +87,7 @@ func (s *Store) PulseActivityContext(ctx context.Context, now time.Time) ([]Puls
 	if err != nil {
 		return nil, 0, err
 	}
-	defer written.Close()
+	defer func() { _ = written.Close() }()
 	want := today
 	for written.Next() {
 		var date string
@@ -121,9 +121,12 @@ func (s *Store) pulseCalendarMeetings(ctx context.Context, now time.Time, from, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	ids, err := scanInt64Rows(rows)
-	if err := cmp.Or(err, rows.Err()); err != nil || len(ids) == 0 {
+	if err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil || len(ids) == 0 {
 		return nil, err
 	}
 	start, end := personCalendarExpansionWindow(from, to, now.Location(), now)
@@ -165,7 +168,7 @@ func (s *Store) pulseRecordings(ctx context.Context, now time.Time, from, to, el
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var seeds []meetinglink.Endpoint
 	dates := make(map[int64]string)
 	for rows.Next() {

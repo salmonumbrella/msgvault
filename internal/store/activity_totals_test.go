@@ -89,8 +89,8 @@ func TestPulseActivity(t *testing.T) {
 	later := project(day(-4), "meeting_transcript", inbound, direct)
 	earlier := project(day(-5), "meeting_transcript", inbound, direct)
 	_, err := f.Store.DecideMeetingLinkContext(ctx,
-		meetinglink.Ref{Kind: meetinglink.Message, OccurrenceRef: meetinglink.OccurrenceRef{MessageID: later}},
-		meetinglink.Ref{Kind: meetinglink.Message, OccurrenceRef: meetinglink.OccurrenceRef{MessageID: earlier}}, "link")
+		meetinglink.Ref{Kind: meetinglink.Message, MessageID: later},
+		meetinglink.Ref{Kind: meetinglink.Message, MessageID: earlier}, "link")
 	require.NoError(t, err)
 	assert.Equal(t, []store.PulseActivityDay{
 		{Date: day(-83).Format(time.DateOnly), Email: 1},
@@ -214,25 +214,33 @@ func TestPulseRepeatingMeetings(t *testing.T) {
 	now := time.Date(2026, 9, 16, 12, 0, 0, 0, time.UTC)
 	pulseCalendarEvent(t, f, person, now.AddDate(0, 0, -364),
 		`{"id":"old","start":{"dateTime":"2025-09-17T12:00:00Z"},"end":{"dateTime":"2025-09-17T13:00:00Z"},"recurrence":["RRULE:FREQ=WEEKLY"]}`)
-	pulseCalendarEvent(t, f, person, now.AddDate(0, 0, -76),
-		`{"id":"new","start":{"dateTime":"2026-07-02T12:00:00Z"},"end":{"dateTime":"2026-07-02T13:00:00Z"},"recurrence":["RRULE:FREQ=WEEKLY"]}`)
+	first := time.Date(2026, 7, 2, 12, 0, 0, 0, time.UTC)
+	series := pulseCalendarEvent(t, f, person, first,
+		`{"id":"new","start":{"dateTime":"2026-07-02T12:00:00Z"},"end":{"dateTime":"2026-07-02T13:00:00Z"},"recurrence":["RRULE:FREQ=WEEKLY;COUNT=11","EXDATE:20260702T120000Z"]}`)
 	pulseCalendarEvent(t, f, person, now.AddDate(0, 0, -70),
 		`{"id":"cancel","recurringEventId":"old","originalStartTime":{"dateTime":"2026-07-08T12:00:00Z"},"status":"cancelled"}`)
 	pulseCalendarEvent(t, f, person, now.AddDate(0, 0, -68),
 		`{"id":"move","recurringEventId":"new","originalStartTime":{"dateTime":"2026-07-09T12:00:00Z"},"start":{"dateTime":"2026-07-10T12:00:00Z"},"end":{"dateTime":"2026-07-10T13:00:00Z"}}`)
-	days, _, err := f.Store.PulseActivityContext(t.Context(), now)
-	require.NoError(t, err)
-	// Eleven Wednesdays after the cancellation and eleven Thursdays
-	// including the one moved to Friday, July 10.
+	// Eleven Wednesdays after the cancellation and ten meetings in the
+	// new series after excluding July 2 and moving July 9 to July 10.
 	var want []store.PulseActivityDay
 	for _, date := range []string{
-		"07-01", "07-02", "07-10", "07-15", "07-16", "07-22", "07-23", "07-29", "07-30",
+		"07-01", "07-10", "07-15", "07-16", "07-22", "07-23", "07-29", "07-30",
 		"08-05", "08-06", "08-12", "08-13", "08-19", "08-20", "08-26", "08-27",
 		"09-02", "09-03", "09-09", "09-10", "09-16",
 	} {
 		want = append(want, store.PulseActivityDay{Date: "2026-" + date, Meeting: 1})
 	}
-	assert.Equal(t, want, days)
+	check := func() {
+		t.Helper()
+		days, _, err := f.Store.PulseActivityContext(t.Context(), now)
+		require.NoError(t, err)
+		assert.Equal(t, want, days)
+	}
+	check()
+	held := first.AddDate(0, 0, 14)
+	linkPulseRecording(t, f, person, series, held, held.AddDate(0, 0, 1))
+	check()
 }
 
 func TestPulseAllDayMeetingEastOfUTC(t *testing.T) {

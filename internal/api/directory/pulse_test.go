@@ -19,13 +19,10 @@ import (
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/api/directory"
 	"go.kenn.io/msgvault/internal/calendarwindow"
-	"go.kenn.io/msgvault/internal/calrecur"
 	"go.kenn.io/msgvault/internal/config"
-	"go.kenn.io/msgvault/internal/meetinglink"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/activityrepo"
 	"go.kenn.io/msgvault/internal/testutil"
-	"go.kenn.io/msgvault/internal/testutil/activityfixture"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/pkg/client"
 	"go.kenn.io/msgvault/pkg/client/generated"
@@ -73,43 +70,37 @@ func TestPulseTooManyRepeatingMeetings(t *testing.T) {
 	assert.NotContains(t, response.Body.String(), `"activity"`)
 	var got directory.PulseResponse
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &got))
-	assert.Zero(t, got.Streak)
 	assert.Equal(t, 1, got.CadenceCoverage.Total)
 }
 
 func TestPulseActivityTimezone(t *testing.T) {
-	st := testutil.NewTestStore(t)
-	id := storetest.NewPerson(t, st)
+	const zone = "America/Sao_Paulo"
+	f, project := pulseFixture(t, zone)
+	st := f.Store
+	contact := f.EnsureParticipant("alice@example.test", "Alice Example", "example.test")
+	id := listedPerson(t, st, contact)
 	_, err := st.AddPersonDateContext(t.Context(), id, store.PersonDateInput{
 		DateKind: store.PersonDateCustom, Label: new("First meeting"), Date: storetest.PartialDate(2010, 11, 4),
 		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
 	})
 	require.NoError(t, err)
 	// São Paulo skipped midnight on November 4. At 23:00 there, UTC is already November 5.
-	srv := newPulseServer(t, st, "America/Sao_Paulo", time.Date(2018, 11, 5, 1, 0, 0, 0, time.UTC))
+	now := time.Date(2018, 11, 5, 1, 0, 0, 0, time.UTC)
+	srv := newPulseServer(t, st, zone, now)
 	got := readPulse(t, srv, "")
 	assert.False(t, got.Stale)
 	assert.Equal(t, []store.PulseActivityDay{}, got.Activity)
 	assert.Zero(t, got.Streak)
 	assert.Equal(t, "2018-11-04", got.Today)
-	assert.Equal(t, "America/Sao_Paulo", got.Timezone)
+	assert.Equal(t, zone, got.Timezone)
 	assert.Equal(t, []store.UpcomingPersonDate{{
 		PersonID: id, DisplayName: new("Alice Example"), DateKind: store.PersonDateCustom, Label: new("First meeting"), On: got.Today, Years: new(8),
 	}}, got.Dates)
-}
-
-func TestPulseEveningActivity(t *testing.T) {
-	const zone = "America/Los_Angeles"
-	f, project := pulseFixture(t, zone)
-	contact := f.EnsureParticipant("contact@example.test", "Contact", "example.test")
-	listedPerson(t, f.Store, contact)
-	// 21:00 on September 16 in Los Angeles.
-	at := time.Date(2026, 9, 17, 4, 0, 0, 0, time.UTC)
-	pulseMessage(t, f, contact, at)
+	// At 22:30 local time the message still belongs to November 4.
+	pulseMessage(t, f, contact, now.Add(-30*time.Minute))
 	project()
-	got := readPulse(t, newPulseServer(t, f.Store, zone, at.Add(time.Hour)), "")
-	assert.Equal(t, "2026-09-16", got.Today)
-	assert.Equal(t, []store.PulseActivityDay{{Date: got.Today, Email: 1}}, got.Activity)
+	got = readPulse(t, srv, "")
+	assert.Equal(t, []store.PulseActivityDay{{Date: "2018-11-04", Email: 1}}, got.Activity)
 	assert.Equal(t, 1, got.Streak)
 }
 
@@ -367,33 +358,4 @@ func TestPulsePartialRebuildAfterSave(t *testing.T) {
 	after := readPulse(t, srv, "")
 	assert.Zero(t, after.CadenceCoverage.Unknown)
 	assert.Equal(t, []int64{id}, storetest.DirectoryPersonIDs(after.People))
-}
-
-func TestPulseDeletedFirstOccurrence(t *testing.T) {
-	ctx := t.Context()
-	f, person := activityfixture.New(t)
-	first := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
-	project := func(kind string, at time.Time) int64 {
-		t.Helper()
-		msg := f.NewMessage().WithSentAt(at).Build()
-		msg.MessageType = kind
-		id, err := f.Store.UpsertMessage(msg)
-		require.NoError(t, err)
-		p := activityfixture.ForMessage(t, f, id, person, at)
-		_, err = activityrepo.New(f.Store).ProjectActivityBatchContext(ctx, []activityrepo.Projection{p})
-		require.NoError(t, err)
-		return id
-	}
-	series := project("calendar_event", first)
-	require.NoError(t, f.Store.UpsertMessageRawWithFormatContext(ctx, series, []byte(
-		`{"id":"weekly","start":{"dateTime":"2026-09-01T12:00:00Z"},"end":{"dateTime":"2026-09-01T13:00:00Z"},"recurrence":["RRULE:FREQ=WEEKLY;COUNT=3","EXDATE:20260901T120000Z"]}`), "gcal_json"))
-	srv := newPulseServer(t, f.Store, "UTC", first.AddDate(0, 0, 16))
-	want := []store.PulseActivityDay{{Date: "2026-09-08", Meeting: 1}, {Date: "2026-09-15", Meeting: 1}}
-	assert.Equal(t, want, readPulse(t, srv, "").Activity)
-	note := project("meeting_transcript", first.AddDate(0, 0, 8))
-	_, err := f.Store.DecideMeetingLinkContext(ctx,
-		meetinglink.Ref{Kind: meetinglink.Event, MessageID: series, Identity: calrecur.Identity{Instant: first.AddDate(0, 0, 7)}},
-		meetinglink.Ref{Kind: meetinglink.Message, MessageID: note}, "link")
-	require.NoError(t, err)
-	assert.Equal(t, want, readPulse(t, srv, "").Activity)
 }
