@@ -414,12 +414,18 @@ profiles requires a separate [person merge](#merge-duplicate-profiles-and-revers
 The person you keep also gets the other's emails, phones, addresses, dates,
 categories and linked contacts. Some details work differently:
 
-- The kept person's name stays. Where only one value fits, such as Pronouns,
-  theirs stays and the other is listed in their **History**.
+- The kept person's name stays. The other person's saved names and photos carry
+  over.
+- Where only one value fits, such as Pronouns, the kept person's stays and the
+  other is listed in their **History**.
 - If both have the same current job or connection, the kept person's notes and
   dates on it stay. The other's are not kept.
 - The other person's [pins](/docs/usage/people-automation/) are not kept, so
   automatic updates may change those fields.
+- If either person is tracked or enrolled in briefs, the kept person will be too.
+- [Approvals to send](../cli-reference.md#person-delivery-policies) to the other
+  person end, and so does the kept person's all-routes approval. Draft-only
+  limits stay.
 
 **Undo** works for up to 8 seconds. Deciding another pair, changing pages or
 leaving the view starts saving the decision sooner. When merging saved people,

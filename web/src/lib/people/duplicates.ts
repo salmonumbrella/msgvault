@@ -141,10 +141,12 @@ export function mergeOutcomeLines(keep: SavedSide, other: SavedSide): string[] {
   count(other.person.participant_ids?.length ?? 0, 'linked contact');
   const name = personName(keep.person);
   return [
-    `${name}'s name stays.`,
+    `${name}'s name stays. The other person's saved names and photos carry over.`,
     ...(additions.length ? [`Adds ${new Intl.ListFormat('en').format(additions)}.`] : []),
     `Where only one value fits, such as Pronouns, ${name}'s stays and the other is listed in History.`,
     `If both have the same current job or connection, ${name}'s notes and dates on it stay and the other's are not kept.`,
     "The other person's pins are not kept, so automatic updates may change those fields.",
+    `If either person is tracked or enrolled in briefs, ${name} will be too.`,
+    `Approvals to send to the other person end, and so does ${name}'s all-routes approval. Draft-only limits stay.`,
   ];
 }

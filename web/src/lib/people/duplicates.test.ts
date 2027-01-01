@@ -71,7 +71,14 @@ it('folds matching saved and linked addresses and weights saved contact points a
   a.addresses.push(postalAddress());
   expect(suggestKeeper(a, b)).toBe(7);
   const lines = mergeOutcomeLines(b, a);
-  expect(lines.slice(0, 2)).toEqual(["Synthetic One's name stays.", 'Adds 1 address and 1 linked contact.']);
+  expect(lines.slice(0, 2)).toEqual([
+    "Synthetic One's name stays. The other person's saved names and photos carry over.",
+    'Adds 1 address and 1 linked contact.',
+  ]);
+  expect(lines.slice(-2)).toEqual([
+    'If either person is tracked or enrolled in briefs, Synthetic One will be too.',
+    "Approvals to send to the other person end, and so does Synthetic One's all-routes approval. Draft-only limits stay.",
+  ]);
   expect(lines.join(' ')).toContain('pins are not kept');
   expect(lines.join(' ')).not.toMatch(/split|undo/i);
 });
