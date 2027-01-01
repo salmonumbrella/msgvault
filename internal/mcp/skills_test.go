@@ -35,6 +35,9 @@ func TestSkillsToolServesEveryBundledGuide(t *testing.T) {
 			session := task5ConnectClient(t, opts, false)
 			instructions := session.InitializeResult().Instructions
 			assertions.Contains(instructions, "msgvault_skills {}")
+			if name == "without lookup" {
+				assertions.NotContains(toolsByName(t, rawListTools(t, opts, false)), ToolFindContactCandidates)
+			}
 			if opts.DelegatedOnly {
 				assertions.NotContains(instructions, "people-review")
 			} else {
@@ -91,8 +94,10 @@ func TestPeopleGuideTools(t *testing.T) {
 		if !argument {
 			switch key {
 			case "query", "person_id", "ambiguous", "to", "items", "reply_owed", "awaiting_reply",
-				"commitments", "owed_by", "owed_to", "today", "replies.truncated", "due_on_or_before",
-				"next_cursor", "effective_date", "cadence_coverage.scheduled", "stale", "coverage_incomplete", "behind_sources", "id":
+				"commitments", "owed_by", "owed_to", "today", "truncated", "commitments_truncated", "due_on_or_before",
+				"after_id", "next_after_id", "has_more", "cursor", "next_cursor", "offset", "display_name", "address", "+12025550123",
+				"effective_date", "overdue", "due_on", "cadence_coverage", "scheduled", "unknown",
+				"stale", "coverage_incomplete", "behind_sources", "id":
 				continue
 			}
 			require.Contains(t, tools, key)
