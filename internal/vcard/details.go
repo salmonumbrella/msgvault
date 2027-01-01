@@ -28,6 +28,10 @@ type PostalAddress struct {
 }
 
 func (a PostalAddress) Same(b PostalAddress) bool {
+	left, right := strings.TrimSpace(a.CountryCode), strings.TrimSpace(b.CountryCode)
+	if left != "" && right != "" && !strings.EqualFold(left, right) {
+		return false
+	}
 	for i := range a.Parts {
 		a.Parts[i] = strings.TrimSpace(a.Parts[i])
 		b.Parts[i] = strings.TrimSpace(b.Parts[i])

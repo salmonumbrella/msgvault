@@ -377,15 +377,21 @@ func TestCardDAVImportedAddressUpgrade(t *testing.T) {
 func TestCardDAVAddressComponents(t *testing.T) {
 	st, account, book := storetest.NewCardDAVStore(t)
 	card := addressCard(book, "ada", "")
-	card.RemoteBody = bytes.Replace(card.RemoteBody, []byte("END:VCARD"), []byte("ADR;PROP-ID=1;CC=PT:;;Lane;;;;;Room 5;;Floor 2\r\nADR;PROP-ID=1:;;Road;;;;\r\nADR;GEO=\"geo:1,2\":;;;;;;\r\nEND:VCARD"), 1)
+	card.RemoteBody = bytes.Replace(card.RemoteBody, []byte("END:VCARD"), []byte(
+		"ADR;PROP-ID=1;CC=PT:;;Lane;;;;;Room 5;;Floor 2\r\n"+
+			"ADR;PROP-ID=1;CC=US:;;Road;;;;\r\n"+
+			"ADR;CC=CA:;;Road;;;;\r\n"+
+			"ADR;GEO=\"geo:1,2\":;;;;;;\r\nEND:VCARD"), 1)
 	carddavfixture.ApplyParticipantBindingCards(t, st, account, book, card)
 	id := carddavfixture.BindingCardPerson(t, st, book, card.Href).ID
 	rows := storetest.MustPersonSnapshot(t, st, id).Profile.Addresses
-	require.Len(t, rows, 3)
+	require.Len(t, rows, 4)
 	assert.Nil(t, rows[0].Envelope.VCard.PropID)
 	assert.Equal(t, new(";;;;;;;Room 5;;Floor 2"), rows[0].ExtendedComponents)
 	assert.Equal(t, new("PT"), rows[0].CountryCode)
-	assert.Equal(t, new("geo:1,2"), rows[2].GeoURI)
+	assert.Equal(t, new("US"), rows[1].CountryCode)
+	assert.Equal(t, new("CA"), rows[2].CountryCode)
+	assert.Equal(t, new("geo:1,2"), rows[3].GeoURI)
 }
 
 func TestCardDAVSharedAddress(t *testing.T) {
