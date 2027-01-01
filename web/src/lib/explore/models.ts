@@ -105,6 +105,7 @@ export type TimelineTab = 'day' | 'person' | 'around';
 export type ExploreWorkspace =
   | 'everything'
   | 'timeline'
+  | 'ask'
   | 'files'
   | 'relationships'
   | 'sources'
@@ -157,6 +158,7 @@ export interface ExploreURLState {
   personFilePresentation: 'media' | 'files';
   personFileDirections: PersonFileDirection[];
   identityQuery?: string;
+  askQuestion: string;
   identitySort?: IdentitySearchSort;
   analysisTarget?: string | null;
   selectedIdentifier?: string | null;

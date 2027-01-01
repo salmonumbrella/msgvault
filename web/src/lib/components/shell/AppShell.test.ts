@@ -1575,8 +1575,52 @@ describe('AppShell', () => {
       await waitFor(() => expect(document.title).toBe('Planning meeting · Messages · msgvault'));
     });
 
+    it('focuses the only search box on Ask and again after returning to Messages', async () => {
+      const state = shellState('everything');
+      render(AppShell, { client: exploreClient(), state, enabled: false });
+      const nav = within(screen.getByRole('navigation', { name: 'Primary' }));
+      for (const [page, label] of [['Ask', 'Ask about your people'], ['Messages', 'Search messages']] as const) {
+        await fireEvent.click(nav.getByRole('button', { name: new RegExp('^' + page) }));
+        const input = await screen.findByRole('searchbox', { name: label });
+        expect(screen.getAllByRole('searchbox')).toHaveLength(1);
+        await fireEvent.keyDown(window, { key: '/' });
+        expect(document.activeElement).toBe(input);
+      }
+    });
+
+    it('asks the pending People draft, opens a person and restores the answer and filter with Back', async () => {
+      const state = shellState('relationships');
+      state.commitNavigation({ identityQuery: 'dentist' });
+      const fallback = directoryPersonFetch();
+      const questions: string[] = [];
+      const client = createAPIClient(async input => {
+        const request = input as Request;
+        if (!request.url.endsWith('/people/ask')) return fallback(input);
+        const { question } = await request.json();
+        questions.push(question);
+        return Response.json({ question, total: 1, results: [{ person: directoryPerson(7, { display_name: 'Synthetic Person' }), approximate: false }] });
+      });
+      render(AppShell, { client, state, enabled: false });
+      const ask = await screen.findByRole('button', { name: 'Ask about “dentist”' });
+      const question = 'dentist in Lisbon';
+      await fireEvent.input(screen.getByRole('searchbox', { name: 'Filter people' }), { target: { value: question } });
+      expect(state.current.identityQuery).toBe('dentist');
+      await fireEvent.click(ask);
+      const result = await screen.findByRole('button', { name: /Synthetic Person/ });
+      expect(questions).toEqual([question]);
+      await fireEvent.click(result);
+      await waitFor(() => expect(state.current).toMatchObject({ workspace: 'relationships', directoryPersonID: 7 }));
+      window.history.back();
+      await screen.findByRole('main', { name: 'Ask' });
+      await screen.findByRole('button', { name: /Synthetic Person/ });
+      expect(questions).toEqual([question, question]);
+      expect(screen.getByDisplayValue(question)).toBe(screen.getByRole('searchbox'));
+      window.history.back();
+      expect(await screen.findByRole('searchbox', { name: 'Filter people' })).toBe(screen.getByDisplayValue(question));
+    });
+
     it.each([
-      ['relationships', 'People'],
+      ['relationships', 'People'], ['ask', 'Ask'],
       ['everything', 'Messages'], ['files', 'Files'],
       ['sources', 'Sources'], ['deletions', 'Staged deletions']
     ])('shows one visible page title in %s', async (workspace, title) => {

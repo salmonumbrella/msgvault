@@ -49,7 +49,7 @@ describe('AppSidebar', () => {
       primary()
         .getAllByRole('button')
         .map((b) => b.getAttribute('aria-label')),
-    ).toEqual(['Messages', 'Timeline', 'People', 'Files', 'Sources']);
+    ).toEqual(['Messages', 'Timeline', 'People', 'Ask', 'Files', 'Sources']);
     expect(primary().getByRole('button', { name: 'Messages' }).getAttribute('aria-current')).toBe('page');
     expect(primary().getByRole('button', { name: 'Files' }).hasAttribute('aria-current')).toBe(false);
   });

@@ -70,6 +70,7 @@
   import DeletionsWorkspace from '../deletions/DeletionsWorkspace.svelte';
   import FilesWorkspace from '../files/FilesWorkspace.svelte';
   import FileViewer from '../files/FileViewer.svelte';
+  import AskWorkspace from '../ask/AskWorkspace.svelte';
   import PeopleWorkspace from '../people/PeopleWorkspace.svelte';
   import TimelineWorkspace from '../timeline/TimelineWorkspace.svelte';
   import { TimelineController } from '../../timeline/controller.svelte';
@@ -1408,7 +1409,7 @@
           </IconButton>
         </span>
       {/if}
-      {#if exploreState.current.workspace !== 'relationships' || !exploreState.current.peopleDuplicates}
+      {#if exploreState.current.workspace !== 'ask' && (exploreState.current.workspace !== 'relationships' || !exploreState.current.peopleDuplicates)}
       <SearchBar
         workspace={exploreState.current.workspace}
         query={exploreState.current.workspace === 'relationships' ? exploreState.current.identityQuery ?? '' : exploreState.current.query}
@@ -1456,6 +1457,14 @@
           () => directoryController.reloadFirstPage(),
           openDirectoryPerson
         )}{/if}
+      {:else if exploreState.current.workspace === 'ask'}
+        <AskWorkspace
+          {client}
+          question={exploreState.current.askQuestion}
+          bind:inputEl={searchInput}
+          onAsk={(askQuestion) => commitNavigation({ askQuestion })}
+          onOpenPerson={openDirectoryPerson}
+        />
       {:else if exploreState.current.workspace === 'timeline'}
         <TimelineWorkspace
           controller={timelineController}
@@ -1478,6 +1487,10 @@
         <DeletionsWorkspace {client} controller={shellData.deletions} onChanged={() => void shellData.refreshDeletions()} />
       {:else if exploreState.current.workspace === 'relationships'}
         <PeopleWorkspace
+          onAsk={() => {
+            beforeCommit();
+            exploreState.commitNavigation({ workspace: 'ask', askQuestion: exploreState.current.identityQuery });
+          }}
           onMessagesTableChange={(table) => personMessages = table}
           onConfigureVisualSearch={openVisualAttachmentSettings}
           sweepConfigured={operationsController.snapshot.statusError ? undefined : operationsController.snapshot.statusLanes.flatMap(lane => lane.kinds).find(kind => kind.kind === 'person_sweep')?.configured}
