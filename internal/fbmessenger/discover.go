@@ -103,14 +103,14 @@ func Discover(root string) ([]ThreadDir, error) {
 		// messages root (no section subdirectories).
 		if !scannedE2EE[candidate] {
 			scannedE2EE[candidate] = true
-			out = append(out, discoverE2EEFlat(absRoot, candidate)...)
+			out = append(out, discoverE2EEFlat(candidate)...)
 		}
 	}
 
 	// Also check if absRoot itself is an E2EE flat export directory
 	// (user passed the messages dir directly).
 	if !scannedE2EE[absRoot] {
-		out = append(out, discoverE2EEFlat(absRoot, absRoot)...)
+		out = append(out, discoverE2EEFlat(absRoot)...)
 	}
 
 	sort.Slice(out, func(i, j int) bool {
@@ -126,7 +126,7 @@ func Discover(root string) ([]ThreadDir, error) {
 // files like "Name_N.json" sitting directly in the directory (not inside
 // section subdirectories). Each file becomes one ThreadDir with Format
 // "e2ee_json".
-func discoverE2EEFlat(root, dir string) []ThreadDir {
+func discoverE2EEFlat(dir string) []ThreadDir {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
@@ -158,7 +158,7 @@ func discoverE2EEFlat(root, dir string) []ThreadDir {
 		// and include the file so ParseE2EEJSONFile can classify it
 		// (corrupt files still raise ErrCorruptJSON instead of being
 		// silently dropped at discovery).
-		if shape := probeE2EEShape(root, full); shape == e2eeShapeNotThread {
+		if shape := probeE2EEShape(full); shape == e2eeShapeNotThread {
 			continue
 		}
 		threadName := strings.TrimSuffix(name, ".json")
@@ -194,8 +194,8 @@ const (
 // flat-export JSON file without decoding the entire body. It streams
 // tokens with json.Decoder and stops as soon as both "participants"
 // and "messages" keys have been seen.
-func probeE2EEShape(root, filePath string) e2eeShape {
-	f, err := openExportFile(root, filePath)
+func probeE2EEShape(filePath string) e2eeShape {
+	f, err := os.Open(filePath)
 	if err != nil {
 		return e2eeShapeUnknown
 	}
