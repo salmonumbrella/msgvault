@@ -17,7 +17,7 @@
     type PaletteCommand,
   } from '@kenn-io/kit-ui';
   import { onDestroy, onMount, setContext, tick, type Snippet, untrack } from 'svelte';
-  import { MediaQuery } from 'svelte/reactivity';
+  import { MediaQuery, SvelteSet } from 'svelte/reactivity';
   import type { APIClient } from '../../api/client';
   import { mediaReadiness } from '../../search/media-ready.svelte';
   import { visualReadiness } from '../../search/visual-ready.svelte';
@@ -291,6 +291,8 @@
   let sourcesPage = $state<{ refresh: () => void }>();
   let filesPage = $state<{ reloadListing: () => void }>();
   let mapPage = $state<MapWorkspace>();
+  // Held here so that opening a person or another page keeps the Map's selection.
+  const mapPicked = new SvelteSet<number>();
 
   // Registration saves the account before setup shows its first sync or its
   // registration error, so hold setup from registration start until Done or
@@ -1499,7 +1501,7 @@
         <DeletionsWorkspace {client} controller={shellData.deletions} onChanged={() => void shellData.refreshDeletions()} />
       {:else if exploreState.current.workspace === 'map'}
         <MapWorkspace bind:this={mapPage} {client} query={exploreState.current.mapQuery} chosen={exploreState.current.mapPeople}
-          onOpenPerson={openDirectoryPerson} onShowEveryone={() => commitNavigation({ mapPeople: [] })} />
+          picked={mapPicked} onOpenPerson={openDirectoryPerson} onShowEveryone={() => commitNavigation({ mapPeople: [] })} />
       {:else if exploreState.current.workspace === 'relationships'}
         <PeopleWorkspace
           onMessagesTableChange={(table) => personMessages = table}
@@ -1819,7 +1821,7 @@
 
 {#if keyboardHelpOpen}
   <KeyboardHelp
-    commands={commandRegistry}
+    commands={touch.current ? commandRegistry.filter(({ id }) => id !== 'map-lasso') : commandRegistry}
     onclose={() => void closeKeyboardHelp()}
     onOpenCommands={(query) => {
       void openCommandsFromHelp(query);

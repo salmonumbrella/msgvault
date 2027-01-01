@@ -1,3 +1,4 @@
+import { MEDIA } from '@kenn-io/kit-ui';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -67,7 +68,7 @@ describe('AppShell on Map', () => {
     window.history.replaceState(null, '', '/?workspace=map');
     const state = new ExploreState(window);
     const rendered = render(AppShell, { client, state, enabled: false });
-    const map = await screen.findByRole('region', { name: 'World map' });
+    let map = await screen.findByRole('region', { name: 'World map' });
 
     await fireEvent.keyDown(window, { key: 'l' });
     expect(map.dataset.lasso).toBe('true');
@@ -76,6 +77,14 @@ describe('AppShell on Map', () => {
     await fireEvent.keyDown(window, { key: 'Escape' });
     expect(map.dataset.lasso).toBe('false');
     expect(map.dataset.selected).toBe('7');
+
+    // The selection is still there after another page, but the lasso is not.
+    await fireEvent.keyDown(window, { key: 'l' });
+    await fireEvent.click(screen.getByRole('button', { name: 'Messages' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Map' }));
+    map = await screen.findByRole('region', { name: 'World map' });
+    await waitFor(() => expect(map.dataset.selected).toBe('7'));
+    expect(map.dataset.lasso).toBe('false');
     await fireEvent.keyDown(window, { key: 'Escape' });
     expect(map.dataset.selected).toBe('');
 
@@ -87,6 +96,23 @@ describe('AppShell on Map', () => {
     await fireEvent.keyDown(window, { key: '?', shiftKey: true });
     const help = await screen.findByRole('dialog', { name: 'Keyboard shortcuts' });
     expect(within(help).getByText(label)).toBeTruthy();
+    rendered.unmount();
+    state.destroy();
+  });
+
+  it('leaves the lasso out of Keyboard Help on a touch screen', async () => {
+    const original = window.matchMedia;
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({ ...original(query), matches: query === MEDIA.touch }));
+    vi.stubGlobal('fetch', async () => Response.json({ type: 'FeatureCollection', features: [] }));
+    window.history.replaceState(null, '', '/?workspace=map');
+    const state = new ExploreState(window);
+    const rendered = render(AppShell, { client, state, enabled: false });
+    await screen.findByRole('region', { name: 'World map' });
+
+    await fireEvent.keyDown(window, { key: '?', shiftKey: true });
+    const help = await screen.findByRole('dialog', { name: 'Keyboard shortcuts' });
+    expect(within(help).getByText('Show or hide People in view on the Map')).toBeTruthy();
+    expect(within(help).queryByText('Select people on the Map by drawing round them')).toBeNull();
     rendered.unmount();
     state.destroy();
   });

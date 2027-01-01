@@ -43,7 +43,8 @@ const pin = (page: Page, name: string) => map(page).getByRole('button', { name, 
 const card = (page: Page) => page.locator('.map-popup');
 const status = (page: Page) => map(page).getByRole('status').first();
 
-const savedZoom = (page: Page) => page.evaluate(() => (JSON.parse(localStorage.getItem('msgvault.map.view')!) as number[])[2]!);
+const savedView = (page: Page) => page.evaluate(() => localStorage.getItem('msgvault.map.view'));
+const savedZoom = async (page: Page) => (JSON.parse((await savedView(page))!) as number[])[2]!;
 
 async function openMap(page: Page, query = ''): Promise<void> {
   await page.goto(`/?workspace=map${query}`);
@@ -293,14 +294,14 @@ for (const theme of ['light', 'dark'] as const) {
 }
 
 const selection = (page: Page) => map(page).getByRole('status', { name: 'Selection status' });
-const savedView = (page: Page) => page.evaluate(() => localStorage.getItem('msgvault.map.view'));
 const cursor = (page: Page) => page.locator('.maplibregl-canvas-container');
 
-/** Presses at the first point, passes through the rest and lets go. */
-async function drag(page: Page, points: [number, number][]): Promise<void> {
+/** Presses at the first point, passes through the rest and lets go, once `meanwhile` is done. */
+async function drag(page: Page, points: [number, number][], meanwhile?: () => Promise<unknown>): Promise<void> {
   await page.mouse.move(...points[0]!);
   await page.mouse.down();
   for (const point of points.slice(1)) await page.mouse.move(...point, { steps: 4 });
+  await meanwhile?.();
   await page.mouse.up();
 }
 
@@ -332,7 +333,12 @@ test('adds the people a lasso and a box are drawn round, without moving the map'
 
   await page.keyboard.press('l');
   await expect(cursor(page)).toHaveCSS('cursor', 'crosshair');
-  await drag(page, await loop(pin(page, '3 people here, list them')));
+  // A key that moved the map under the shape would leave these people outside it.
+  await drag(page, await loop(pin(page, '3 people here, list them')), async () => {
+    await page.keyboard.press('ArrowRight');
+    // Nothing should happen, so there is nothing to wait for but the time a move would take.
+    await page.waitForTimeout(500);
+  });
   await expect(selection(page)).toHaveText('3 selected');
   await expect(pin(page, '3 people here, 3 selected, list them')).toBeVisible();
   await expect(pin(page, 'Dee Madeup')).toBeVisible();
@@ -352,6 +358,13 @@ test('adds the people a lasso and a box are drawn round, without moving the map'
   await page.getByRole('button', { name: 'Clear selection' }).click();
   await expect(selection(page)).toHaveText('');
   await expect(page.getByRole('button', { name: 'Fit all' }).first()).toBeFocused();
+
+  // Leaving the window drops the shape, so letting go selects no one.
+  await drag(page, await loop(pin(page, 'Eli Fictive')), async () => {
+    await page.evaluate(() => { window.dispatchEvent(new Event('blur')); });
+    await expect(page.locator('svg.lasso')).toHaveCount(0);
+  });
+  await expect(selection(page)).toHaveText('');
 });
 
 test('marks part of a group, keeps a loop that overlaps itself and zooms to the selection', async ({ page }) => {
@@ -454,12 +467,16 @@ test('draws no shape from a pin or from too small a drag, and takes Esc one step
 test('keeps a filtered-out person in the selection, and fits a phone', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openMap(page);
+  const area = () => page.locator('.maplibregl-map').boundingBox();
+  const before = await area();
   await selectAllInView(page);
   await expect(selection(page)).toHaveText('5 selected');
   const filter = page.getByRole('searchbox', { name: 'Filter people' });
   await filter.fill('harbour');
   await filter.press('Enter');
   await expect(selection(page)).toHaveText('5 selected (4 hidden by filter)');
+  // The bar lies over the map, which keeps its size, so the pins keep their places.
+  expect(await area()).toEqual(before);
 
   // Their row still opens their card, which stays.
   await page.getByRole('button', { name: 'Selected people' }).click();

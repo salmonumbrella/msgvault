@@ -8,7 +8,7 @@
   import X from '@lucide/svelte/icons/x';
   import type { FeatureCollection } from 'geojson';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
-  import { MediaQuery } from 'svelte/reactivity';
+  import { MediaQuery, SvelteSet } from 'svelte/reactivity';
   import { listMapPeople } from '../../api/generated/api/api';
   import type { APIClient } from '../../api/client';
   import type { PlacedPerson } from '../../api/generated/models';
@@ -26,11 +26,13 @@
     query: string;
     /** People a link limits the map to; empty shows everyone. */
     chosen: number[];
+    /** The IDs of the selected people, changed in place, so a caller that holds them keeps them past this page. */
+    picked?: SvelteSet<number>;
     onOpenPerson: (id: number) => void;
     onShowEveryone: () => void;
   }
 
-  let { client, query, chosen, onOpenPerson, onShowEveryone }: Props = $props();
+  let { client, query, chosen, picked = new SvelteSet(), onOpenPerson, onShowEveryone }: Props = $props();
 
   const savedView = new Setting<Camera | null>('msgvault.map.view', null, jsonCodec(
     (value): value is Camera | null => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite),
@@ -52,8 +54,6 @@
   let activeID = $state<number | null>(null);
   let list = $state<HTMLElement>();
   let headerActions = $state<HTMLElement>();
-  /** The IDs of the selected people, replaced on each change. */
-  let picked = $state.raw<ReadonlySet<number>>(new Set());
   let lasso = $state(false);
   let selectOpen = $state(false);
   let selectionBar = $state<HTMLElement>();
@@ -148,12 +148,12 @@
 
   /** Adds people to the selection. */
   function select(ids: number[]): void {
-    picked = new Set([...picked, ...ids]);
+    for (const id of ids) picked.add(id);
   }
 
   function clearSelection(): void {
     const held = selectionBar?.contains(document.activeElement);
-    picked = new Set();
+    picked.clear();
     if (held) keepFocus();
   }
 
@@ -278,16 +278,6 @@
       {#if mapped}
         <!-- Outlives the bar, so the first count is announced. -->
         <span class="kit-sr-only" role="status" aria-label="Selection status">{selected.length ? summary : ''}</span>
-        {#if selected.length}
-          <div class="map-page__selection" bind:this={selectionBar}>
-            <span class="map-page__count">{summary}</span>
-            <!-- Wraps as one, so neither button is left on a line of its own. -->
-            <div class="map-page__selection-actions">
-              <Button size="sm" surface="soft" label="Zoom to selection" onclick={() => canvas?.fit(selected, true, SELECTION_ZOOM)} />
-              <Button size="sm" surface="soft" label="Clear selection" onclick={clearSelection} />
-            </div>
-          </div>
-        {/if}
       {/if}
     </div>
   </div>
@@ -301,6 +291,16 @@
     {:else if loaded}
       {#if drawable}
         {@const Canvas = loaded.Canvas}
+        {#if selected.length}
+          <div class="map-page__selection kit-popover-card" bind:this={selectionBar}>
+            <span class="map-page__count">{summary}</span>
+            <!-- Wraps as one, so neither button is left on a line of its own. -->
+            <div class="map-page__selection-actions">
+              <Button size="sm" surface="soft" label="Zoom to selection" onclick={() => canvas?.fit(selected, true, SELECTION_ZOOM)} />
+              <Button size="sm" surface="soft" label="Clear selection" onclick={clearSelection} />
+            </div>
+          </div>
+        {/if}
         <Canvas bind:this={canvas} world={loaded.world} people={shown} framed={limited}
           camera={chosen.length ? null : savedView.value} {ringID} {selected} {lasso} onSelect={select} onMove={moved} {onOpenPerson}
           onUnsupported={() => (drawable = false)} onFailed={fail} />
@@ -371,11 +371,6 @@
     color: var(--accent-blue);
   }
 
-  /* Sets the count apart from the sentence before it. */
-  .map-page__status p:has(~ .map-page__selection) {
-    margin-inline-end: var(--field-gap);
-  }
-
   .map-page__selection,
   .map-page__selection-actions {
     display: flex;
@@ -384,12 +379,28 @@
     gap: var(--control-gap);
   }
 
+  /* Centred over the top of the map column, above the pins and below the cards, so it never resizes the map. */
+  .map-page__selection {
+    position: absolute;
+    z-index: 2;
+    top: var(--space-3);
+    right: var(--space-3);
+    left: var(--space-3);
+    width: fit-content;
+    justify-content: center;
+    margin-inline: auto;
+    padding: var(--space-2) var(--space-3);
+    grid-area: 1 / 1 / 2 / 2;
+    font-size: var(--font-size-sm);
+  }
+
   .map-page__count {
     color: var(--text-primary);
     font-weight: var(--font-weight-semibold, 600);
   }
 
   .map-page__body {
+    position: relative;
     display: grid;
     min-height: 0;
     flex: 1;

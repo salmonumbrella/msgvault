@@ -300,7 +300,7 @@
       }
       return false;
     });
-    if (inside.length) onSelect(inside.map((person) => person.id));
+    onSelect(inside.map((person) => person.id));
   }
 
   function pointOnMap({ clientX, clientY }: MouseEvent): Pixel {
@@ -469,6 +469,9 @@
 
   $effect(() => {
     if (!lasso) stroke = null;
+    // The shape is in map pixels, so no key may move the map under it.
+    if (stroke) map?.keyboard.disable();
+    else map?.keyboard.enable();
   });
 
   // A card goes with its person, and a group's card with its group.
@@ -493,7 +496,7 @@
   });
 </script>
 
-<svelte:window onmousemove={extend} onmouseup={finish} />
+<svelte:window onmousemove={extend} onmouseup={finish} onblur={() => (stroke = null)} />
 
 <div class="map-canvas" class:map-canvas--lasso={lasso}>
   <div class="host" bind:this={host}></div>
@@ -608,8 +611,9 @@
     stroke-width: 2px;
   }
 
-  /* MapLibre's Shift-drag box, drawn as the lasso is. */
+  /* MapLibre's Shift-drag box, drawn as the lasso is and over the selection bar. */
   .map-canvas :global(.maplibregl-boxzoom) {
+    z-index: 3;
     box-sizing: border-box;
     border: 2px solid var(--accent-blue);
     background: color-mix(in srgb, var(--accent-blue) 15%, transparent);

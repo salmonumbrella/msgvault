@@ -698,13 +698,13 @@ To list everyone you know in an area, open **Select**:
   press `L` or `Esc`.
 
 Each box, loop, or **All in view** adds to the selection, which stays while you
-move the map or change the filter. Selected pins get a check mark, and a group
-shows how many of its people are selected, as in `3/12`.
+move the map, change the filter, or open someone's profile or another page.
+Reloading the page ends it. Selected pins get a check mark, and a group shows how
+many of its people are selected, as in `3/12`.
 
-Above the map, you see how many people are selected and how many of them the
-filter hides. Choose **Selected people** (`i`) to list them all, **Zoom to
-selection** to see them together, or **Clear selection** to start over. Opening
-someone's profile also ends the selection.
+A bar over the top of the map says how many people are selected and how many of
+them the filter hides. Choose **Selected people** (`i`) to list them all, **Zoom
+to selection** to see them together, or **Clear selection** to start over.
 
 ### How a person gets a pin
 
