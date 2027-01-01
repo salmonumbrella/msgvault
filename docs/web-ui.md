@@ -841,7 +841,8 @@ names, descriptions, and metadata. Custom fields offer **Edit**.
 
 - **Show in People** opens the People list with the saved people who have that
   tag, replacing any filters set there. The People filter calls a tag a
-  **Category**.
+  **Category**. It ignores accents and repeated spaces, so the list can include
+  people whose tag differs only in those, such as "cafe" and "café".
 - To rename a tag for everyone, select its pencil button, type the new name, and
   press `Enter`. `Escape` leaves the tag as it was.
 - If another tag already has the new name, ignoring capitals and surrounding
