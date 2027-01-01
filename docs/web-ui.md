@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-28"
+last_edited: "2027-01-01"
 title: Web UI
 description: Browse messages and files, maintain people, and monitor archive work from your browser.
 ---
@@ -478,8 +478,9 @@ list with the global **Search people** field, **Filter**, and sort. The one-way
 sender filter applies to Closest, while saved profiles sort by **Most recent**,
 **Name**, or **Least recently contacted**. **Saved** and profile filters show
 saved profiles, including people with no archived messages. To link observed
-identities, check multiple observed people and select **Merge**. To delete
-saved profiles in bulk, select them from the list.
+identities, check multiple observed people and select **Merge**. To change or
+delete several saved profiles at once, see
+[Groups, contact lists, and the archive](#people-list-groups).
 
 When you sort **People** by **Closest**, the list also shows any keep-in-touch list or custom frequency and any due status for saved people. Open **Filter** and choose **Keep in touch** to narrow the ranked People list to people who are overdue, due within 0–3660 UTC days (including overdue), on no list, or with an unknown due date. To use the **Keep in touch** filter, sort by **Closest** and clear search, **Saved**, and profile filters; unsaved clusters have no cadence. **Due date updating** marks stale cadence without claiming a current due date.
 
@@ -520,11 +521,9 @@ Choose **Filter → Saved** to view the profiles you curate across sources. You
 can search by name, email, or organization, or open **Filter → Profile
 filters** to filter by Contact state, Category, Organization, Primary channel,
 and two date fields, **Last contacted after** and **Last contacted before**.
-Each active filter appears as a chip with a remove button. The **Sort** menu
-orders profiles by **Most recent**, **Name**, or **Least recently contacted**.
-
-A group is also a filter on this list, but the **Filter** menu doesn't offer
-it. Open it from **Settings → People → Groups** with **Show in People**.
+Each active filter appears as a chip with a remove button, except the choice
+pressed in the row above the list. The **Sort** menu orders profiles by **Most
+recent**, **Name**, or **Least recently contacted**.
 
 When you select a saved profile, msgvault opens **Messages** and the calendar
 if the person has archived activity, or **Details** if they do not. Each field
@@ -626,6 +625,46 @@ fact rather than an inferred organization identity. Selecting any group in
 Messages opens its inspector with the item count, date range, activity, and the
 people who appear with it most. Person and domain inspectors also show related
 files and meeting activity when meetings exist.
+
+### Groups, contact lists, and the archive {#people-list-groups}
+
+These controls work on saved people only. Choose **Filter → Saved** or any
+profile filter to see them.
+
+Press a choice in the row above the list:
+
+- **All** shows all your saved people.
+- **On a contact list** shows everyone you plan to keep in touch with.
+- A group's name shows the people in it. The number beside the name is how many
+  it holds.
+
+Only one choice is pressed at a time. Your search and profile filters stay on
+and narrow it further. Someone on a contact list has it beside their name, such
+as "List B", or "Every 45 days" if the interval isn't one of the lists.
+
+To see who you archived, choose **Filter → Archived people**. The row of choices
+is hidden there. Archived people are left out of the other saved-people views
+and the group counts, but they can still appear in search and in ranked results
+such as **Closest**.
+
+To change several people at once, select them and use the bar at the bottom:
+
+| Press | What happens | What **Undo** does |
+|---|---|---|
+| **Keep in touch…** | Puts them on the list you pick: every 3 weeks (A), 2 months (B), 6 months (C), or year (D). **Stop** takes them off their list. | Puts back the list or interval each person had, or none |
+| **Add to group** | Adds them to the group you pick | Takes out the people it added |
+| **Remove from** a group | Takes them out of the group pressed above the list | Puts them back in |
+| **Archive** | Hides them from your saved people | Brings them back |
+| **Unarchive**, in **Archived people** | Brings them back | Archives them again |
+
+**Delete** is in the same bar. It is permanent and has no **Undo**.
+
+A message says what changed and offers **Undo** for a few seconds. Undo leaves
+alone anyone who was already on that list or in that group. It also won't
+overwrite a contact list that was changed again in the meantime.
+
+If a **Keep in touch…** change fails partway, the message says how many people
+were set. The rest stay selected so you can try again.
 
 ## Saved views
 
@@ -853,7 +892,7 @@ icons and how many people each holds. **New group** asks for a name and an icon
 and puts the group last. Two groups can't share a name. On each row:
 
 - **Show in People** replaces the People list's filters and search with this
-  group. Remove the group's chip there to clear it.
+  group. Press **All** there to see everyone you saved.
 - The add button searches saved people. Choosing one adds them and shows a
   message with **Undo** for a few seconds.
 - The arrows move the group up or down.

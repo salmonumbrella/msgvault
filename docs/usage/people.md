@@ -451,11 +451,14 @@ msgvault person directory --last-contact-after 2026-06-01 --cursor "<next_cursor
 
 ### Keep in touch with contact lists
 
-Use the [Web UI’s Keep in touch filter](../web-ui.md#people-and-domains) to find people to contact.
+Use the [Web UI’s Keep in touch filter](../web-ui.md#people-and-domains) to find
+people to contact. To see everyone on a contact list, or to set or stop the list
+for several people at once, use the
+[saved people list](../web-ui.md#people-list-groups).
 
 A person's contact list is their `contact_frequency` attribute, an interval in
 days. Lists A, B, C, and D correspond to 21, 60, 180, and 365 days, while any
-other interval stays a custom list. Set a list with `person attributes set`,
+other interval stays a custom list. In the CLI, use `person attributes set`,
 where `--list` writes the matching interval through the same audited attribute
 writer:
 
@@ -534,9 +537,10 @@ Groups**, or through the owner-only HTTP API. A person can belong to several
 groups.
 
 In Settings you can make, rename, reorder, and delete groups, change their
-icons, add people, and open a group's people in the People list. **Undo** takes
-out the person you just added. To remove people later, use the API. See
-[Settings › People](/docs/web-ui/#people-catalog-settings) for the controls.
+icons, add people, and open a group's people in the People list. See
+[Settings › People](/docs/web-ui/#people-catalog-settings) for the controls. To
+add or remove several people at once, use the
+[People list](../web-ui.md#people-list-groups).
 
 With the API, send `{"name":"Investors","icon":"briefcase"}` to
 `POST /api/v1/person-groups`. The new group goes last. Names must be unique
@@ -574,11 +578,16 @@ counts, group counts, and the Web UI's related-person picker.
 You keep their messages, saved details, linked addresses, groups, and contact
 list. They can still appear in searches and relationship results.
 
-Use the owner-only HTTP API. For example, to archive person 12, send
+In the Web UI, [select saved people and press **Archive**](../web-ui.md#people-list-groups).
+To bring them back, open **Filter → Archived people**, select them, and press
+**Unarchive**.
+
+You can also use the owner-only HTTP API. For example, to archive person 12, send
 `{"archived":true}` to `PUT /api/v1/people/12/archive`. To find people you
 archived, use `GET /api/v1/people/directory?archived=only`. To bring person 12
 back, send `{"archived":false}` to the same path as before.
-After archiving someone or bringing them back, reload the list from the first page.
+If you page through the Directory with the API, start again from the first page
+after archiving someone or bringing them back.
 
 Archiving happens only in msgvault. It leaves the published contact card
 alone, publishes nothing, and starts no paid lookup. Your address book
