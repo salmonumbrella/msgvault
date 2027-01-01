@@ -925,13 +925,16 @@ func TestCardDAVAmbiguousContactMatchCreatesReviewCandidateWithoutMerging(t *tes
 	assert.Nil(resource.PersonID)
 	assert.Equal(carddavrecord.MappingAmbiguous, resource.MappingStatus)
 
-	candidates, err := st.ListIdentityMatchCandidatesContext(t.Context(), []store.IdentityMatchState{store.IdentityMatchStateConflict}, 10, 0)
+	candidates, err := st.ListIdentityMatchReviewsContext(t.Context(), []store.IdentityMatchState{store.IdentityMatchStateConflict}, 10, 0)
 	require.NoError(err)
 	require.Len(candidates, 2)
 	for _, candidate := range candidates {
 		assert.Equal(store.IdentityMatchCardDAVResource, candidate.LeftKind)
 		assert.Equal(resource.ID, candidate.LeftID)
 		assert.Equal(store.IdentityMatchPerson, candidate.RightKind)
+		require.NotNil(candidate.Review)
+		assert.Equal("Same email address", candidate.Review.Reason)
+		assert.Equal("check_carefully", candidate.Review.Tier)
 	}
 }
 

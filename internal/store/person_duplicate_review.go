@@ -154,7 +154,7 @@ func (c *IdentityMatchCandidate) annotate(l, r duplicateFacts, holders map[int64
 			warn("A shared inbox")
 		}
 	}
-	if len(v.Cautions) > 0 {
+	if len(v.Cautions) > 0 || c.LeftKind == IdentityMatchCardDAVResource { // a card has no facts to compare
 		v.Tier = "check_carefully"
 	}
 }
