@@ -49,6 +49,8 @@ func PreparePersonPatch(patch *generated.PersonProfilePatchRequest) int {
 	if p := patch.ContactPoints; p != nil {
 		for i := range p.Add {
 			p.Add[i].Envelope.Source = source
+			// Like create_person, keep the point eligible for saved-contact matching.
+			p.Add[i].Envelope.SourceRef = nil
 		}
 		count += len(p.Add) + len(p.Supersede)
 	}
@@ -79,19 +81,6 @@ func PreparePersonPatch(patch *generated.PersonProfilePatchRequest) int {
 	return count
 }
 
-func discardPatchSources(args map[string]any) {
-	patch, _ := args["patch"].(map[string]any)
-	for _, raw := range patch {
-		section, _ := raw.(map[string]any)
-		adds, _ := section["add"].([]any)
-		for _, value := range adds {
-			item, _ := value.(map[string]any)
-			envelope, _ := item["envelope"].(map[string]any)
-			delete(envelope, "source")
-		}
-	}
-}
-
 func omitInputField(schema *jsonschema.Schema, field string) {
 	delete(schema.Properties, field)
 	schema.Required = slices.DeleteFunc(schema.Required, func(name string) bool { return name == field })
@@ -105,9 +94,9 @@ func personRecordDefinitions() []operationalDefinition {
 		item := section.Properties["add"].Items
 		envelope := item.Properties["envelope"]
 		omitInputField(envelope, "source")
-		if len(envelope.Required) == 0 {
-			item.Required = slices.DeleteFunc(item.Required, func(name string) bool { return name == "envelope" })
-		}
+		// Accept source from cached schemas. PreparePersonPatch overwrites it.
+		envelope.AdditionalProperties = nil
+		item.Required = slices.DeleteFunc(item.Required, func(name string) bool { return name == "envelope" })
 	}
 	input := closedObject(map[string]*jsonschema.Schema{"person_id": person(), "etag": stringSchema("Exact opaque ETag"), "patch": patch}, "person_id", "etag", "patch")
 	input.Defs, patch.Defs = patch.Defs, nil

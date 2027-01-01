@@ -234,28 +234,27 @@ func TestPersonRecordPatchAllKinds(t *testing.T) {
 	assertions := assert.New(t)
 	requirements := require.New(t)
 	backend, id := personRecordFixture(t)
-	current, err := backend.ExecuteOperation(t.Context(), "get_person_record", map[string]any{"person_id": id})
-	requirements.NoError(err)
+	current := attributeOperation(t, backend, "get_person_record", map[string]any{"person_id": id})
 	requirements.NotEmpty(current.ETag)
 	patch := map[string]any{
 		"names":          map[string]any{"add": []any{map[string]any{"name_kind": "formatted", "formatted": "Example Person", "envelope": map[string]any{"source": "user"}}}},
-		"contact_points": map[string]any{"add": []any{map[string]any{"address_kind": "email", "original_value": "person@example.test", "envelope": map[string]any{"source": "user"}}}},
+		"contact_points": map[string]any{"add": []any{map[string]any{"address_kind": "email", "original_value": "person@example.test", "envelope": map[string]any{"source": "user", "source_ref": "message-42"}}}},
 		"addresses":      map[string]any{"add": []any{map[string]any{"address_kind": "postal", "free_text": "Exampleville", "envelope": map[string]any{"source": "user"}}}},
 		"dates":          map[string]any{"add": []any{map[string]any{"date_kind": "custom", "date_text": "Spring 2020", "envelope": map[string]any{"source": "user"}}}},
 		"categories":     map[string]any{"add": []any{map[string]any{"original_value": "Friends", "envelope": map[string]any{"source": "user"}}}},
 		"media":          map[string]any{"add": []any{map[string]any{"media_kind": "photo", "media_type": "image/png", "data": base64.StdEncoding.EncodeToString([]byte("synthetic")), "envelope": map[string]any{"source": "user"}}}},
 	}
 	args := map[string]any{"person_id": id, "etag": current.ETag, "patch": patch}
-	result, err := backend.ExecuteOperation(t.Context(), "patch_person_record", args)
-	requirements.NoError(err)
+	result := attributeOperation(t, backend, "patch_person_record", args)
 	updated := operationOutput[mcpserver.StructuredPersonRecord](t, result)
 	assertions.NotEqual(current.ETag, updated.ETag)
 	for _, values := range []any{updated.Profile.Names, updated.Profile.ContactPoints, updated.Profile.Addresses, updated.Profile.Dates, updated.Profile.Categories, updated.Profile.Media} {
-		assertions.Len(values, 1)
+		requirements.Len(values, 1)
 		data, err := json.Marshal(values)
 		requirements.NoError(err)
 		assertions.Contains(string(data), `"source":"enrichment"`)
 	}
+	assertions.Nil(updated.Profile.ContactPoints[0].Envelope.SourceRef)
 }
 
 func TestPersonRecordCapabilities(t *testing.T) {

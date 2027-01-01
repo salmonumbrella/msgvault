@@ -1359,7 +1359,9 @@ passing the same person ID and, for media, the same media ID on every chunk.
 When curated writes are enabled, `patch_person_record` applies adds and
 supersedes atomically using the exact ETag and leaves unknown fields stored.
 MCP saves all added values as `enrichment` and ignores any `source` the assistant
-sends. You can omit `envelope` if you have no other metadata to add.
+sends. For new contact points, MCP also drops `source_ref` so msgvault can
+match imported messages to the saved email address or phone number.
+You can omit `envelope` if you have no other metadata to add.
 [Review the card](people-carddav.md#review-inferred-changes-before-they-are-exported)
 before publishing new names, contact points, or addresses to your address book.
 Dates, categories, and media alone don't trigger this review.

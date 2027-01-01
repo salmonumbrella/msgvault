@@ -113,14 +113,13 @@ func TestPersonWriteSourceSchemas(t *testing.T) {
 
 func TestAttributeToolRejectsArgumentsOutsideSchema(t *testing.T) {
 	spy := &attributeValidationSpy{}
-	opts := ServeOptions{Operations: spy, OperationCapabilities: []string{"create_attribute_definition", "list_person_attributes", "clear_person_attribute", "set_person_attribute", "patch_person_record"}, OperationWriteFamilies: []OperationFamily{OperationFamilyAttributes, OperationFamilyCurated}}
+	opts := ServeOptions{Operations: spy, OperationCapabilities: []string{"create_attribute_definition", "list_person_attributes", "clear_person_attribute", "set_person_attribute"}, OperationWriteFamilies: []OperationFamily{OperationFamilyAttributes}}
 	for _, tc := range []struct {
 		name string
 		args map[string]any
 	}{
 		{"create_attribute_definition", map[string]any{"definition": map[string]any{"object_type": "organization", "slug": "test", "label": "Test", "value_type": "text", "field_type": "text", "cardinality": "single"}}},
 		{"set_person_attribute", map[string]any{"person_id": 1, "slug": "example", "value": map[string]any{"type": "text", "text": "Example"}, "source": "user", "unexpected": true}},
-		{"patch_person_record", map[string]any{"person_id": 1, "etag": "revision", "patch": map[string]any{"categories": map[string]any{"add": []any{map[string]any{"original_value": "Example", "envelope": map[string]any{"source": "user", "unexpected": true}}}}}}},
 		{"list_person_attributes", map[string]any{"person_id": "1"}},
 		{"list_person_attributes", map[string]any{"person_id": 1, "unexpected": true}},
 		{"list_person_attributes", map[string]any{"person_id": json.Number("1.0000000000000001")}},

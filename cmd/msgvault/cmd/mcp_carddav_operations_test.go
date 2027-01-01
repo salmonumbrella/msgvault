@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"io"
@@ -105,14 +106,14 @@ func TestMCPPublicationReview(t *testing.T) {
 			b, st, generation := publicationFixture(t)
 			person, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Synthetic Person", Source: store.ProvenanceUser})
 			require.NoError(t, err)
-			id := person.ID
 			session := operationMCPSession(t, b, []mcpserver.OperationFamily{mcpserver.OperationFamilyCurated, mcpserver.OperationFamilyAttributes}, &sdkmcp.ClientOptions{ElicitationHandler: func(_ context.Context, req *sdkmcp.ElicitRequest) (*sdkmcp.ElicitResult, error) {
 				assert.Contains(t, req.Params.Message, `"source":"enrichment"`)
 				return attributeAccept(), nil
 			}})
-			args := map[string]any{"person_id": id}
+			args := map[string]any{"person_id": person.ID}
 			if name == "patch_person_record" {
 				current := attributeOperation(t, b, "get_person_record", args)
+				args["person_id"] = jsontext.Value(fmt.Sprintf("%d.0", person.ID))
 				point := map[string]any{"address_kind": "email", "original_value": "agent@example.test", "envelope": map[string]any{"source": "user"}}
 				args["etag"], args["patch"] = current.ETag, map[string]any{"contact_points": map[string]any{"add": []any{point}}}
 			} else {
@@ -124,28 +125,28 @@ func TestMCPPublicationReview(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, result.IsError, "%v", result.Content)
 			if name == "patch_person_record" {
-				profile, err := st.GetPersonProfileContext(ctx, id)
+				profile, err := st.GetPersonProfileContext(ctx, person.ID)
 				require.NoError(t, err)
 				require.Len(t, profile.ContactPoints, 1)
 				assert.Equal(t, store.ProvenanceEnrichment, profile.ContactPoints[0].Envelope.Source)
 			} else {
-				values := attributeValues(t, st, id, "organization")
+				values := attributeValues(t, st, person.ID, "organization")
 				require.Len(t, values, 1)
 				assert.Equal(t, store.ProvenanceEnrichment, values[0].Source)
 			}
 			remote := &optOutSyncRemote{}
 			svc := carddav.NewRemoteService(st, remote).ForConnection("default", generation)
-			preview, err := svc.PreviewPublication(ctx, id)
+			preview, err := svc.PreviewPublication(ctx, person.ID)
 			require.NoError(t, err)
 			require.True(t, preview.ReviewRequired)
 			client, err := b.client.GeneratedClient()
 			require.NoError(t, err)
-			resp, err := client.PublishCardDAVPersonWithResponse(ctx, &generated.PublishCardDAVPersonRequestOptions{PathParams: &generated.PublishCardDAVPersonPath{PersonID: id}})
+			resp, err := client.PublishCardDAVPersonWithResponse(ctx, &generated.PublishCardDAVPersonRequestOptions{PathParams: &generated.PublishCardDAVPersonPath{PersonID: person.ID}})
 			require.Error(t, err)
 			require.NotNil(t, resp)
 			require.Equal(t, http.StatusConflict, resp.StatusCode)
 			require.Contains(t, string(resp.Body), "carddav_inference_review_required")
-			require.NoError(t, svc.PublishReviewedPerson(ctx, id, preview.ApprovalToken))
+			require.NoError(t, svc.PublishReviewedPerson(ctx, person.ID, preview.ApprovalToken))
 			assert.Equal(t, 1, remote.puts)
 		})
 	}
