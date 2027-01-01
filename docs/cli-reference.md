@@ -4952,7 +4952,7 @@ using a token from the current review snapshot:
 | Command | Purpose |
 |---|---|
 | `identity matches scan [--json]` | Compare all saved people and report how many were checked and how many pairs were added; merges nothing |
-| `identity matches list [--state candidate] [--limit 100] [--offset 0] [--json]` | List candidate, accepted, rejected, conflict, or all match records, with each pair's level and reason; strongest kind of match first |
+| `identity matches list [--state candidate] [--limit 100] [--offset 0] [--json]` | List candidate, accepted, rejected, conflict, or all match records, with each pair's level and reason; strongest kind of match first. Two saved people show only their strongest open match, and no open match once kept separate |
 | `identity matches show <id> [--json]` | Inspect both names, the level, reason, cautions, evidence, blockers, and the current review token |
 | `identity matches accept <id> --review-token <token> [--notes-file <path> | --notes-stdin] [--json]` | Accept the reviewed suggestion and apply its participant link |
 | `identity matches reject <id> --review-token <token> [--notes-file <path> | --notes-stdin] [--json]` | Reject the reviewed suggestion while retaining its record |
