@@ -727,7 +727,7 @@ func registerServeBackup(in serveInputs) error {
 			if !ok {
 				return nil, false
 			}
-			release, ok := in.Schedule.backups.BeginLabeledWorkContext(ctx, "scheduled backup")
+			release, ok := in.Schedule.backups.BeginLabeledWorkContext(ctx, "another backup")
 			if !ok {
 				endIdle()
 				return nil, false

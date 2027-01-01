@@ -16,10 +16,11 @@ export interface BackupSummary {
   unreadable?: boolean;
 }
 
+// The daemon keeps only its latest check result, so an older snapshot may have passed one.
 const CHECKS: Readonly<Record<BackupSnapshotCheck, BackupChip>> = {
   checked: { label: 'Checked', tone: 'success' },
   failed: { label: 'Problem', tone: 'danger' },
-  not_checked: { label: 'Not checked', tone: 'muted' },
+  not_checked: { label: 'No result', tone: 'muted' },
 };
 
 export function backupCheckChip(check: BackupSnapshotCheck): BackupChip {
@@ -28,7 +29,7 @@ export function backupCheckChip(check: BackupSnapshotCheck): BackupChip {
 
 const RUNNING: BackupSummary = {
   chip: { label: 'Running', tone: 'info' },
-  text: 'It may be waiting for another backup or a sync to finish.',
+  text: 'msgvault is taking or checking a backup, or waiting for other work to finish.',
 };
 
 /** The daemon decides the state. A run in progress is sent separately and replaces it. */

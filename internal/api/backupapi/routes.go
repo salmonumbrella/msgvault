@@ -65,7 +65,7 @@ func (h Handler) status(w http.ResponseWriter) {
 
 func (h Handler) start(w http.ResponseWriter) {
 	if h.Scheduler == nil || !h.Scheduler.IsJobScheduled(backupcmd.JobName) || h.Job.Requested == nil {
-		apiwire.WriteError(w, http.StatusConflict, "backup_not_scheduled", "No backup schedule is configured")
+		apiwire.WriteError(w, http.StatusConflict, "backup_not_scheduled", "No backup schedule is in use. Set one, then restart msgvault.")
 		return
 	}
 	h.Job.Requested.Store(true)

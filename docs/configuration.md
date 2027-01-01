@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: Configuration
 description: Configuration file reference, environment variables, and file locations.
 ---
@@ -1618,7 +1618,7 @@ verify, and restore workflow, see [Backup](/docs/usage/backup/).
 |---|---|---|
 | `repo` | — | Default backup repository directory used when a backup subcommand omits `--repo`. `~` expands. A relative path resolves against the directory you run the command in, or against the config directory when `--config` is used. |
 | `schedule` | — | [Cron schedule](#cron-schedules) for backups taken by the daemon; empty disables them. Needs an absolute path, or one starting with `~`, in `repo` or `MSGVAULT_BACKUP_REPO`. See [Scheduled backups](usage/backup.md#scheduled-backups). |
-| `keep` | `0` | Set `1` through `1000` to keep that many newest snapshots plus their restore dependencies. Each scheduled backup removes the rest, including snapshots you took yourself, and `backup prune` uses it when you omit `--keep`. `0` keeps all snapshots. |
+| `keep` | `0` | Set `1` through `1000` to keep that many newest snapshots plus their restore dependencies. Each scheduled backup, and **Back up now** in the Web UI, removes the rest, including snapshots you took yourself, and `backup prune` uses it when you omit `--keep`. `0` keeps all snapshots. |
 | `zstd_level` | `0` | Compression level for backup pack files. `0` uses msgvault's built-in default; otherwise use `1` through `19` |
 
 ### `[remote]`
@@ -3521,7 +3521,7 @@ below live under `[data].data_dir` (which defaults to the home directory), and
 | `tokens/server-api-key` | Persisted daemon API key, reused on later loopback and non-loopback starts |
 | `logs/` | Structured log files (when [file logging](/docs/configuration/#log) is enabled) |
 | `analytics/` | Parquet cache files for Web UI and TUI analytical views |
-| `backup-status.json` | Result of the latest [scheduled backup](usage/backup.md#if-a-backup-fails) and the last snapshot that passed its check |
+| `backup-status.json` | Result of the daemon's latest [backup](usage/backup.md#if-a-backup-fails) and the last snapshot that passed its check |
 | `omi/` | Omi request pacing and provider cooldowns per backend and API key, shared by scheduled and manual syncs |
 
 ## Example configuration

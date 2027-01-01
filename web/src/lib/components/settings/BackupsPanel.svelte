@@ -103,7 +103,7 @@
       />
     {/if}
     {#if status.prune_failed && !status.running}
-      <InlineNotice tone="warning" message="The snapshot is good, but older ones couldn't be removed." details={status.error} />
+      <InlineNotice tone="warning" message="The backup passed its check, but older snapshots couldn't be removed." details={status.error} />
     {/if}
 
     {#if status.state === 'none'}
@@ -118,9 +118,9 @@
     {:else}
       <dl class="facts">
         <div>
-          <dt>Last backup</dt>
+          <dt>Newest snapshot</dt>
           <dd>
-            {status.snapshots[0] ? formatShortDateTime(status.snapshots[0].created_at) : summary.unreadable ? 'Unknown' : 'Never'}
+            {status.snapshots[0] ? formatShortDateTime(status.snapshots[0].created_at) : summary.unreadable ? 'Unknown' : 'None'}
           </dd>
         </div>
         <div>
@@ -151,7 +151,7 @@
             onclick={() => void backUpNow()}
           />
           {#if status.keep > 0}
-            <p class="muted">Also removes older snapshots beyond the newest {status.keep}, including ones you took yourself.</p>
+            <p class="muted">Keeps the newest {status.keep} snapshots and any they need to restore. Removes the rest, including ones you took yourself.</p>
           {/if}
         </div>
       {/if}
@@ -184,7 +184,7 @@
           {/each}
         </Table>
       {/if}
-      <p class="muted">A backup on this computer's disk is not off-site. Sync the folder with rclone or a cloud drive.</p>
+      <p class="muted">Keep a copy off-site too. When no backup is running, sync the folder with rclone or a cloud drive.</p>
     </section>
   {/if}
 {/if}

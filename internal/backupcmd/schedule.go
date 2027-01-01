@@ -64,7 +64,7 @@ func ScannerResult(stdout, stderr []byte, runErr error) (string, error) {
 
 const JobName = "backup"
 
-// Scheduled runs on both startup and cron ticks. The scheduler serializes runs.
+// Scheduled runs at startup, on cron ticks, and when the owner asks for a backup. The scheduler serializes runs.
 type Scheduled struct {
 	Repo, Schedule, StatusPath, Version string
 	Keep                                int
@@ -180,7 +180,7 @@ func (b Scheduled) Run(ctx context.Context) (err error) {
 	defer release()
 	defer func() {
 		if err != nil {
-			b.Logger.Error("Scheduled backup failed", "error", err)
+			b.Logger.Error("Backup failed", "error", err)
 		}
 	}()
 	requested := b.Requested.Swap(false)

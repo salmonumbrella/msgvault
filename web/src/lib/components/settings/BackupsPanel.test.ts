@@ -58,7 +58,7 @@ describe('BackupsPanel', () => {
     expect(screen.getByText('On time')).toBeDefined();
     expect(screen.getByText('2 KB')).toBeDefined();
     expect(
-      screen.getByText('Also removes older snapshots beyond the newest 7, including ones you took yourself.'),
+      screen.getByText('Keeps the newest 7 snapshots and any they need to restore. Removes the rest, including ones you took yourself.'),
     ).toBeDefined();
   });
 
@@ -154,7 +154,7 @@ describe('BackupsPanel', () => {
   it('warns about old snapshots left behind without calling the backup failed', async () => {
     mount([{ prune_failed: true, error: 'removing snapshot: denied' }]);
 
-    expect(await screen.findByText("The snapshot is good, but older ones couldn't be removed.")).toBeDefined();
+    expect(await screen.findByText("The backup passed its check, but older snapshots couldn't be removed.")).toBeDefined();
     expect(screen.getByText('On time')).toBeDefined();
   });
 });

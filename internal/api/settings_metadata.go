@@ -141,7 +141,7 @@ var settingsMetadata = map[string]settingMetadata{
 	"activity.schedule":                {"Schedule", "When the activity projection runs.", "activity"},
 	"backup.repo":                      {"Backup folder", "Folder that holds your backups. Change it in config.toml.", "backups"},
 	"backup.schedule":                  {"Backup schedule", "When the daemon takes a backup. Needs a backup folder with an absolute path. Empty turns scheduled backups off.", "backups"},
-	"backup.keep":                      {"Snapshots to keep", "How many of the newest snapshots to keep. Each scheduled backup removes older ones that these don't need.", "backups"},
+	"backup.keep":                      {"Snapshots to keep", "How many of the newest snapshots to keep. Scheduled backups and Back up now remove older ones that these don't need.", "backups"},
 	"backup.zstd_level":                {"Compression level", "Zstandard level for portable backups.", "backups"},
 
 	"vector.enabled":               {"Semantic search", "Index message text with an embedding provider so semantic and hybrid search work.", "semantic"},

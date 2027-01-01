@@ -44,7 +44,7 @@ describe('backupSummary', () => {
     [
       { state: 'failed', running: true },
       { label: 'Running', tone: 'info' },
-      'It may be waiting for another backup or a sync to finish.',
+      'msgvault is taking or checking a backup, or waiting for other work to finish.',
     ],
   ] as const)('puts %o into words', (extra, chip, text) => {
     expect(summary(extra)).toMatchObject({ chip, text });
@@ -62,9 +62,9 @@ describe('backupSummary', () => {
 });
 
 describe('backupCheckChip', () => {
-  it('shows a snapshot nobody checked as Not checked, not as a failure', () => {
+  it('shows a snapshot without a check result as No result, not as a failure', () => {
     expect(backupCheckChip('checked')).toEqual({ label: 'Checked', tone: 'success' });
     expect(backupCheckChip('failed')).toEqual({ label: 'Problem', tone: 'danger' });
-    expect(backupCheckChip('not_checked')).toEqual({ label: 'Not checked', tone: 'muted' });
+    expect(backupCheckChip('not_checked')).toEqual({ label: 'No result', tone: 'muted' });
   });
 });
