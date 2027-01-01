@@ -73,7 +73,7 @@ func (resolve Routes) RegisterMapRoutes(api huma.API) {
 	apiwire.AddErrorResponses(api, list.Responses, http.StatusServiceUnavailable)
 	apiwire.RegisterRawRoute(api, list, resolve.bind((*Handler).handleMapViews))
 
-	save := apiwire.NewOperation("saveMapViews", http.MethodPut, "/map/views", "Replace saved map views at the supplied revision")
+	save := apiwire.NewOperation("saveMapViews", http.MethodPut, "/map/views", "Replace the whole list of saved map views")
 	save.RequestBody = apiwire.JSONRequestBodyFor[store.MapViews](api)
 	save.Responses = apiwire.JSONResponsesFor[store.MapViews](api)
 	apiwire.AddErrorResponses(api, save.Responses, http.StatusBadRequest, http.StatusConflict, http.StatusServiceUnavailable)
@@ -101,7 +101,7 @@ func (s *Handler) handleMapViews(w http.ResponseWriter, r *http.Request) {
 	case badInput:
 		apiwire.WriteError(w, http.StatusBadRequest, "invalid_map_views", invalid.Error())
 	case errors.Is(err, store.ErrMapViewsChanged):
-		apiwire.WriteError(w, http.StatusConflict, "map_views_changed", "Saved views changed in another browser. Check them, then try again.")
+		apiwire.WriteError(w, http.StatusConflict, "map_views_changed", "The saved map views have changed since you read them. Read them again, then retry.")
 	case err != nil:
 		s.writePersonError(w, err)
 	default:

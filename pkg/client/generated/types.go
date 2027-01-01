@@ -8769,10 +8769,10 @@ func (m MapPlacesResponse) Validate() error {
 }
 
 type MapView struct {
-	// East Unwrapped longitude, which may exceed 180 across the date line.
+	// East Greater than west. It passes 180 when the area crosses the 180° meridian, such as 190 for 170° west.
 	East float64 `json:"east"`
 
-	// ID Use zero for one new view. Keep existing IDs when editing or undoing a deletion.
+	// ID Use 0 for a new view, at most one per save. Send existing views, and a deleted view you put back, with their own ID.
 	ID    int64   `json:"id"`
 	Name  string  `json:"name" validate:"required"`
 	North float64 `json:"north"`
@@ -8786,6 +8786,7 @@ func (m MapView) Validate() error {
 }
 
 type MapViews struct {
+	// Revision Send the revision you last read. Each save adds 1.
 	Revision int64     `json:"revision"`
 	Views    []MapView `json:"views" validate:"required"`
 }

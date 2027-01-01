@@ -34,8 +34,8 @@ it('reapplies a rename to the latest list without losing another edit', async ()
 
 it('refuses a rename or delete when the view changed', async () => {
   const { views, writes } = await setup(conflict(), list(3, changed, fiji));
-  expect(await views.rename(lisbon, 'City')).toContain('Check it, then try again.');
-  expect(await views.remove(lisbon)).toContain('changed in another browser');
+  expect(await views.rename(lisbon, 'City')).toContain('Check your views, then try again.');
+  expect(await views.remove(lisbon)).toContain('changed or deleted in another browser');
   expect(await writes()).toHaveLength(1);
 });
 
@@ -61,7 +61,7 @@ it('keeps the chosen copy through reload and rename so a stale update is refused
   expect(views.last).toEqual(lisbon);
   expect(await views.rename(changed, ' City ')).toBeNull();
   expect(views.last).toEqual({ ...lisbon, name: 'City' });
-  expect(await views.update(views.last!, fiji)).toContain('Choose it again');
+  expect(await views.update(views.last!, fiji)).toContain('choose it to see the new version');
   expect(await writes()).toHaveLength(1);
 });
 

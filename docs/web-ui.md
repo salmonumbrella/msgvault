@@ -25,6 +25,7 @@ deletions, or people edits you make in one place show up in the others.
 | What do I know about this person? | People → Details |
 | Which identity matches or profile facts need my decision? | People: Possible duplicates or Facts |
 | Can I return to this search later? | Saved views in the sidebar |
+| Can I return to this place on the map? | **Views** on Map (on unreleased `main`) |
 | Did sync, enrichment, or indexing finish? | Status dot, Past runs, and Sources |
 | What is staged for deletion? | Staged deletions |
 | How do I change the daemon's configuration? | Settings |
@@ -630,6 +631,8 @@ files and meeting activity when meetings exist.
 
 On unreleased `main`, **Map** shows your saved people on a world map. Point at a
 pin for a short card, choose a group to zoom in, or list the **People in view**.
+**Views** [saves places](usage/people.md#save-places-on-the-map) to go back to.
+They are separate from the [saved views](#saved-views) in the sidebar.
 See [where saved people live](usage/people.md#see-where-saved-people-live) for
 how to use the page and how a person gets a pin.
 
@@ -903,6 +906,7 @@ Tab keeps its normal browser meaning. Outside inputs and content viewers:
 | `D` / `⇧ D` | Review the selected or all matching items for deletion |
 | `f` | Open Filters; on Map, fit everyone shown |
 | `i` | On Map, show or hide **People in view** |
+| `Alt ↑` / `Alt ↓` | In Map's **Views** panel, move the focused view up or down |
 | `g` | Open Group by |
 | `s` | Open Sort |
 | `r` | In Messages, flip between newest and oldest first; in Files, point to the Sort menu |

@@ -21,17 +21,17 @@ type InvalidMapViewsError string
 func (e InvalidMapViewsError) Error() string { return string(e) }
 
 type MapView struct {
-	ID    int64   `json:"id" doc:"Use zero for one new view. Keep existing IDs when editing or undoing a deletion."`
+	ID    int64   `json:"id" doc:"Use 0 for a new view, at most one per save. Send existing views, and a deleted view you put back, with their own ID."`
 	Name  string  `json:"name"`
 	Query string  `json:"query"`
 	West  float64 `json:"west"`
 	South float64 `json:"south"`
-	East  float64 `json:"east" doc:"Unwrapped longitude, which may exceed 180 across the date line."`
+	East  float64 `json:"east" doc:"Greater than west. It passes 180 when the area crosses the 180° meridian, such as 190 for 170° west."`
 	North float64 `json:"north"`
 }
 
 type MapViews struct {
-	Revision int64     `json:"revision"`
+	Revision int64     `json:"revision" doc:"Send the revision you last read. Each save adds 1."`
 	Views    []MapView `json:"views" nullable:"false"`
 }
 

@@ -3,9 +3,9 @@
  */
 
 export interface MapView {
-  /** Unwrapped longitude, which may exceed 180 across the date line. */
+  /** Greater than west. It passes 180 when the area crosses the 180° meridian, such as 190 for 170° west. */
   east: number;
-  /** Use zero for one new view. Keep existing IDs when editing or undoing a deletion. */
+  /** Use 0 for a new view, at most one per save. Send existing views, and a deleted view you put back, with their own ID. */
   id: number;
   name: string;
   north: number;

@@ -9019,11 +9019,11 @@ components:
       additionalProperties: false
       properties:
         east:
-          description: Unwrapped longitude, which may exceed 180 across the date line.
+          description: Greater than west. It passes 180 when the area crosses the 180° meridian, such as 190 for 170° west.
           format: double
           type: number
         id:
-          description: Use zero for one new view. Keep existing IDs when editing or undoing a deletion.
+          description: Use 0 for a new view, at most one per save. Send existing views, and a deleted view you put back, with their own ID.
           format: int64
           type: integer
         name:
@@ -9052,6 +9052,7 @@ components:
       additionalProperties: false
       properties:
         revision:
+          description: Send the revision you last read. Each save adds 1.
           format: int64
           type: integer
         views:
@@ -29225,7 +29226,7 @@ paths:
           description: Error
       security:
         - apiKey: []
-      summary: Replace saved map views at the supplied revision
+      summary: Replace the whole list of saved map views
       tags:
         - API
   /api/v1/mcp-events/subscribe:

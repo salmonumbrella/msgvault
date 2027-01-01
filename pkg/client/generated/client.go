@@ -751,7 +751,7 @@ type ClientInterface interface {
 	ListMapViews(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListMapViewsResponse, error)
 	ListMapViewsWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListMapViewsResp, error)
 
-	// SaveMapViews Replace saved map views at the supplied revision
+	// SaveMapViews Replace the whole list of saved map views
 	SaveMapViews(ctx context.Context, options *SaveMapViewsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SaveMapViewsResponse, error)
 	SaveMapViewsWithResponse(ctx context.Context, options *SaveMapViewsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SaveMapViewsResp, error)
 
@@ -12450,7 +12450,7 @@ func (c *Client) ListMapViews(ctx context.Context, reqEditors ...runtime.Request
 	return responseParser(ctx, resp)
 }
 
-// SaveMapViews Replace saved map views at the supplied revision
+// SaveMapViews Replace the whole list of saved map views
 func (c *Client) SaveMapViews(ctx context.Context, options *SaveMapViewsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SaveMapViewsResponse, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{

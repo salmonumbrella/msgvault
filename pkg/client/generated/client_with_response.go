@@ -17984,7 +17984,7 @@ func (c *Client) ListMapViewsWithResponse(ctx context.Context, reqEditors ...run
 	}
 }
 
-// SaveMapViews Replace saved map views at the supplied revision
+// SaveMapViews Replace the whole list of saved map views
 func (c *Client) SaveMapViewsWithResponse(ctx context.Context, options *SaveMapViewsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SaveMapViewsResp, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{

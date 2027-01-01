@@ -84,8 +84,10 @@ export class MapViews {
     return this.change(views => {
       const index = views.findIndex(item => matches(item, view));
       if (index < 0) {
-        const action = updating ? 'Choose it again, then update it.' : 'Check it, then try again.';
-        return `“${view.name}” changed in another browser. ${action}`;
+        const action = updating
+          ? "If it's still listed, choose it to see the new version before you update it."
+          : 'Check your views, then try again.';
+        return `“${view.name}” was changed or deleted in another browser. ${action}`;
       }
       if (replacement) views[index] = replacement;
       else views.splice(index, 1);

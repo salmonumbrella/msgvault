@@ -4,6 +4,7 @@
 import type { MapView } from "./mapView";
 
 export interface MapViews {
+  /** Send the revision you last read. Each save adds 1. */
   revision: number;
   views: MapView[];
 }

@@ -2685,7 +2685,7 @@ export const listMapViews = (
   );
 };
 /**
- * @summary Replace saved map views at the supplied revision
+ * @summary Replace the whole list of saved map views
  */
 export const saveMapViews = (
   mapViews: MapViews,
