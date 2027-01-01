@@ -589,24 +589,22 @@ func TestRichDraftDeletedLinks(t *testing.T) {
 		})
 	}
 
-	got, err := editDraftHTML("<p>"+empty+"Remove</p><p>Keep</p>", "Remove\nKeep", "Keep")
-	require.NoError(t, err)
-	assert.Contains(t, got, empty)
-
 	const open = `<a href="https://example.test/review">`
 	const image = `<img src="cid:logo">`
-	for _, tc := range []struct{ inner, plain, edit, want string }{
-		{"review", "Go: review!", "Go: !", "Go: !"},
-		{"<span>review</span>", "Go: review!\nNext", "Next", "Next"},
-		{"review" + image, "Go: review!", "Go: !", "Go: " + open + image + "</a>!"},
-		{"review notes", "Go: review notes!", "Go: review!", "Go: " + open + "review</a>!"},
+	for _, tc := range []struct{ markup, plain, edit, want string }{
+		{"<p>" + empty + "Remove</p><p>Keep</p>", "Remove\nKeep", "Keep", "<p>Keep</p>"},
+		{"<ul><li>" + empty + "Remove</li><li>Keep</li></ul>", "Remove\nKeep", "Keep", "<ul><li>Keep</li></ul>"},
+		{"Go: " + open + "review</a>!", "Go: review!", "Go: !", "Go: !"},
+		{"Go: " + open + "<span>review</span></a>!<br>Next", "Go: review!\nNext", "Next", "<span></span>Next"},
+		{"Go: " + open + "review" + image + "</a>!", "Go: review!", "Go: !", "Go: " + open + image + "</a>!"},
+		{"Go: " + open + "review notes</a>!", "Go: review notes!", "Go: review!", "Go: " + open + "review</a>!"},
+		{"A<br>" + open + "one<br></a>two", "A\none\ntwo", "A\n\ntwo", "A<br><br>two"},
+		{"Go" + open + " review </a>now", "Go review now", "Go now", "Go now"},
+		{"<span>Go</span>" + open + " review </a><span>now</span>", "Go review now", "Go now", "<span>Go</span> <span>now</span>"},
+		{"See " + open + "agenda </a>now", "See agenda now", "See now", "See now"},
 	} {
-		t.Run(tc.inner, func(t *testing.T) {
-			markup := "Go: " + open + tc.inner + "</a>!"
-			if strings.Contains(tc.plain, "\n") {
-				markup += "<br>Next"
-			}
-			got, err := editDraftHTML(markup, tc.plain, tc.edit)
+		t.Run(tc.markup, func(t *testing.T) {
+			got, err := editDraftHTML(tc.markup, tc.plain, tc.edit)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
 		})
@@ -614,10 +612,21 @@ func TestRichDraftDeletedLinks(t *testing.T) {
 }
 
 func TestRichDraftDisplayedAddresses(t *testing.T) {
+	t.Run("delete part of a split address", func(t *testing.T) {
+		_, err := editDraftHTML(`<a href="tel:+12025550111">+1 202<br>555 0111</a>`, "+1 202\n555 0111", "555 0111")
+		require.ErrorContains(t, err, "link address")
+	})
+
 	for _, tc := range []struct{ text, href string }{
 		{"+12025550111", "tel:+12025550111"},
 		{"+1 202 555 0111", "tel:+12025550111"},
 		{"+1 (202) 555-0111", "tel:+1-202-555-0111;ext=5"},
+		{"+1 202‑555‑0111", "tel:+12025550111"},
+		{"(202) 555-0111", "tel:(202)%20555-0111"},
+		{"(202) 555-0111", "tel:+12025550111"},
+		{"020 7946 0958", "tel:+442079460958"},
+		{"https://example.test/café", "https://example.test/caf%C3%A9"},
+		{"https://example.test/room?invite=1", "https://example.test/room?invite=1#info"},
 		{"team@example.test", "mailto:team@example.test?subject=Booking"},
 		{"team@example.test", "mailto:team%40example.test?subject=Booking"},
 		{"team@example.test", "mailto:team@example.test"},

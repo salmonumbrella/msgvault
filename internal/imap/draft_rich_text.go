@@ -20,10 +20,10 @@ import (
 )
 
 type draftLink struct {
-	href              string
-	text              strings.Builder
-	first, start, end int
-	image, remove     bool
+	href          string
+	text          strings.Builder
+	first         int
+	image, remove bool
 }
 
 type draftTextSpan struct {
@@ -362,7 +362,14 @@ func nextTagName(s string) string {
 	}
 }
 
-var draftPhoneSeparators = regexp.MustCompile(`[+().\s\p{Zs}-]`)
+var draftPhoneSeparators = regexp.MustCompile(`[^\p{L}\p{N}]`)
+
+func draftWebAddress(raw string) string {
+	if decoded, err := url.PathUnescape(raw); err == nil {
+		raw = decoded
+	}
+	return strings.TrimSuffix(raw, "/")
+}
 
 func isDisplayedLinkAddress(href, text string) bool {
 	href = strings.TrimSpace(href)
@@ -370,37 +377,33 @@ func isDisplayedLinkAddress(href, text string) bool {
 	if href == "" || text == "" {
 		return false
 	}
+	scheme, address, hasScheme := strings.Cut(href, ":")
+	if (strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")) && strings.HasPrefix(address, "//") {
+		text = draftWebAddress(text)
+		matches := func(raw string) bool {
+			base := draftWebAddress(raw)
+			return strings.EqualFold(text, base) || strings.EqualFold(text, strings.TrimPrefix(base, scheme+"://"))
+		}
+		base, _, fragment := strings.Cut(href, "#")
+		path, _, query := strings.Cut(base, "?")
+		return matches(href) || fragment && matches(base) || query && matches(path)
+	}
 	if strings.EqualFold(strings.TrimSuffix(text, "/"), strings.TrimSuffix(href, "/")) {
 		return true
 	}
-	scheme, address, ok := strings.Cut(href, ":")
-	if !ok {
+	if !hasScheme {
 		return false
 	}
 	switch strings.ToLower(scheme) {
 	case "tel":
-		number, _, _ := strings.Cut(address, ";")
-		digits := draftPhoneSeparators.ReplaceAllString(number, "")
-		return digits != "" && strings.Trim(digits, "0123456789") == "" &&
-			digits == draftPhoneSeparators.ReplaceAllString(text, "")
+		// A local number can link to its international form.
+		digits := draftPhoneSeparators.ReplaceAllString(text, "")
+		return digits != "" && strings.Trim(digits, "0123456789") == ""
 	case "mailto":
 		mailbox, _, _ := strings.Cut(address, "?")
 		decoded, err := url.PathUnescape(mailbox)
 		return strings.EqualFold(text, address) || strings.EqualFold(text, mailbox) ||
 			(err == nil && strings.EqualFold(text, decoded))
-	case "http", "https":
-		if !strings.HasPrefix(address, "//") {
-			return false
-		}
-		text = strings.TrimSuffix(text, "/")
-		matches := func(raw string) bool {
-			base := strings.TrimSuffix(raw, "/")
-			return strings.EqualFold(text, base) || strings.EqualFold(text, strings.TrimPrefix(base, scheme+"://"))
-		}
-		if i := strings.IndexAny(href, "?#"); i >= 0 && matches(href[:i]) {
-			return true
-		}
-		return matches(href)
 	}
 	return false
 }
@@ -431,6 +434,11 @@ func editDraftHTML(original, plain, edited string) (string, error) {
 		}
 		return blockStack[len(blockStack)-1].raw
 	}
+	type linkTag struct {
+		link       *draftLink
+		start, end int
+	}
+	var tags []linkTag
 	var link *draftLink
 	for {
 		kind := tok.Next()
@@ -472,7 +480,8 @@ func editDraftHTML(original, plain, edited string) (string, error) {
 				if link != nil {
 					return "", errors.New("nested draft links are ambiguous")
 				}
-				link = &draftLink{first: len(spans), start: start}
+				link = &draftLink{first: len(spans)}
+				tags = append(tags, linkTag{link, start, htmlAt})
 				for hasAttr {
 					key, value, more := tok.TagAttr()
 					if string(key) == "href" {
@@ -526,7 +535,7 @@ func editDraftHTML(original, plain, edited string) (string, error) {
 				}
 			}
 			if tag == "a" && link != nil {
-				link.end = htmlAt
+				tags = append(tags, linkTag{link, start, htmlAt})
 				link.remove = link.href != "" && !link.image && strings.TrimSpace(link.text.String()) != ""
 				if isDisplayedLinkAddress(link.href, link.text.String()) {
 					for i := link.first; i < len(spans); i++ {
@@ -752,25 +761,26 @@ func editDraftHTML(original, plain, edited string) (string, error) {
 	var result strings.Builder
 	marks := make(map[int]bool)
 	last := 0
+	// Unwrap emptied links without discarding surviving spaces or breaks.
+	writeUntil := func(end int) {
+		for len(tags) > 0 && tags[0].end <= end {
+			tag := tags[0]
+			tags = tags[1:]
+			if tag.link.remove && tag.start >= last {
+				result.WriteString(original[last:tag.start])
+				last = tag.end
+			}
+		}
+		result.WriteString(original[last:end])
+	}
 	for _, span := range spans {
-		if span.htmlStart < last {
-			continue // Already removed with its enclosing link.
-		}
-		if link := span.link; link != nil && link.remove {
-			if last > link.start {
-				return "", formatting
-			}
-			result.WriteString(original[last:link.start])
-			if deletingLines {
-				marks[result.Len()] = draftDeletesBlankAfter(plain, span.end, edits)
-			}
-			last = link.end
-			continue
-		}
 		if len(span.edits) == 0 {
 			continue
 		}
-		result.WriteString(original[last:span.htmlStart])
+		if span.link != nil && span.linkAddress && !span.link.remove {
+			return "", errors.New("edit changes a link address")
+		}
+		writeUntil(span.htmlStart)
 		if span.layout {
 			value, err := udiff.Apply(span.value, span.edits)
 			if err != nil {
@@ -806,7 +816,7 @@ func editDraftHTML(original, plain, edited string) (string, error) {
 		result.WriteString(html.EscapeString(span.value[pos:]))
 		last = span.htmlEnd
 	}
-	result.WriteString(original[last:])
+	writeUntil(len(original))
 	cleaned := result.String()
 	if len(marks) > 0 {
 		cleaned = cleanDeletedBlocks(cleaned, marks)
@@ -826,7 +836,7 @@ func draftEdits(plain, edited string) ([]udiff.Edit, bool) {
 			past := max(e.End-len(plain), 0) // A deleted last line takes the break before it.
 			e.Start, e.End = max(e.Start-past, 0), e.End-past
 			if e.New != "" || e.Start >= e.End || strings.TrimSpace(plain[e.Start:e.End]) == "" {
-				return udiff.Strings(plain, edited), false
+				return draftInlineDeletion(plain, edited), false
 			}
 			// Keep the preceding blank line when the following one is identical.
 			for e.End < len(plain) && plain[e.Start] == '\n' && plain[e.End] == '\n' {
@@ -836,6 +846,26 @@ func draftEdits(plain, edited string) ([]udiff.Edit, bool) {
 		return lines, true
 	}
 	return udiff.Strings(plain, edited), false
+}
+
+// Prefer one deletion at a word boundary so a character diff cannot borrow
+// a letter from a deleted word and leave its formatting on a neighbor.
+func draftInlineDeletion(plain, edited string) []udiff.Edit {
+	size := len(plain) - len(edited)
+	// The common suffix gives the earliest possible start.
+	first := len(edited)
+	for first > 0 && plain[first-1+size] == edited[first-1] {
+		first--
+	}
+	for i := 0; i <= len(edited); i++ {
+		if i >= first && (i == 0 || draftTextSpace(plain[i-1]) || draftTextSpace(plain[i])) {
+			return []udiff.Edit{{Start: i, End: i + size}}
+		}
+		if i == len(edited) || plain[i] != edited[i] {
+			break
+		}
+	}
+	return udiff.Strings(plain, edited)
 }
 
 // draftBlock is a block element that cleanDeletedBlocks has not closed yet.
@@ -1002,11 +1032,6 @@ func (s *draftBlocks) tag(tok *xhtml.Tokenizer, kind xhtml.TokenType, raw, rest 
 			return true
 		}
 		return false
-	case "a":
-		// A remaining link may have been empty before the edit.
-		if kind == xhtml.StartTagToken && draftAttrs(tok)["href"] != "" {
-			top.content = true
-		}
 	case "img":
 		s.content()
 		return false

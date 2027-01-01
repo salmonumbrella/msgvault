@@ -1029,11 +1029,12 @@ above a list that opens the draft. Text added outside the markers of a bold word
 with no other formatting isn't bold.
 
 To delete a paragraph, list item, or other whole line, leave it out of `--body`.
-Its links go with it, even in a table or when lines are separated by line
-breaks. Deleting all the text in a link also removes the link unless it
-still contains an image. The blank line after a deleted line stays unless
-you leave it out too. If the draft has formatting, delete lines in one edit and
-change words in another, and don't renumber a list you delete from.
+Deleting a linked word or line removes the link if no text or image remains.
+This also works in tables and on lines separated by line breaks. If a linked
+address spans two lines, you can't delete just one of them.
+The blank line after a deleted line stays unless you leave it out too.
+If the draft has formatting, delete lines in one edit and change words in
+another, and don't renumber a list you delete from.
 
 These edits are refused when the draft has formatting:
 
@@ -1051,13 +1052,15 @@ include a two-part `multipart/alternative` with plain text and HTML (including a
 part of `multipart/mixed` or `multipart/related`. An alternative containing a
 `multipart/mixed` part is unsupported. HTML-only drafts, edits that cannot be
 located safely, and unsupported MIME structures return `invalid_draft` before changing the provider draft.
-If a link shows its destination, you can't edit the address or add text
-immediately before or after it, even as separate words. This includes phone
-numbers with spaces or punctuation, email addresses without a preset subject,
-and web addresses that omit the part starting with `?` or `#`. Make those
-changes in your mail client. An edit is also rejected if a nonempty
-attachment lacks a retained archive reference or was not stored, for example
-because it exceeded an attachment limit. The provider draft remains unchanged.
+If a link displays an address, you can't edit it or add text immediately
+before or after it, even as separate words. This applies to a phone number
+with or without a country code, an email address even when its link also
+sets a subject, and a web address even when it leaves out the part starting
+with `?` or `#`. Make those changes in your mail client.
+
+An edit is also rejected if a nonempty attachment lacks a retained archive
+reference or was not stored, for example because it exceeded an attachment limit.
+The provider draft remains unchanged.
 
 For an email draft, `draft-get` shows the sender, recipients, subject, and
 attachment names above the content. Text output has `from:`, `to:`, `cc:`,
