@@ -243,7 +243,7 @@ func (index *knownValues) build() {
 				h := index.values[key]
 				h.people = addPerson(h.people, i)
 				// Every place match counts, but only a postal locality can name a starter.
-				if h.starter == "" && (v.Kind != "place" || v.Value == f.City && !postcode.MatchString(f.City)) {
+				if h.starter == "" && (v.Kind != "place" || v.Value == f.City && strings.IndexFunc(f.City, unicode.IsDigit) == -1) {
 					h.starter = v.Value
 				}
 				index.values[key] = h

@@ -40,6 +40,8 @@ func TestStarters(t *testing.T) {
 		{"localities with digits", []store.AskProfile{
 			profile(1, "A", city("Amsterdam 1012 AB", "Netherlands")),
 			profile(2, "B", city("1100-048 Lisbon", "Portugal")),
+			profile(3, "C", city("12", "Portugal")),
+			profile(4, "D", city("District ９", "Netherlands")),
 		}, nil},
 		{"all kinds", []store.AskProfile{a, b, c}, append(shared,
 			askCase{"Who haven't I contacted in over 3 months?", []int64{2, 3}},
