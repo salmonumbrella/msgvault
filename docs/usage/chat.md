@@ -701,6 +701,7 @@ The MCP server exposes these tools to connected AI clients:
 | `explain_person_tier` | Show every count behind one saved person's tier against its threshold, including tier 3 and any exclusion. Read-only. | `person_id` (int, required) |
 | `search_person_files` | Find archived attachment occurrences related to a saved person. | `person_id` (int, required), `directions` (array: `from_person`/`to_person`/`group`), `filename` (substring), `mime_families` (array), `after`, `before`, `limit` (1–100, default 100), `cursor` |
 | `get_person_record` | Read the structured person profile and ETag. | `person_id` (required), `offset`, `length`, `sha256` |
+| `get_pulse` | Get today's contact briefing, including upcoming dates, overdue people, replies you owe and open reminders due by today. Owner only. | None |
 | `get_person_record_history` | Read current and superseded profile values. | `person_id` (required) |
 | `get_person_record_media` | Read stored profile media in chunks. | `person_id`, `media_id` (required), `offset`, `length`, `sha256` |
 | `patch_person_record` | Atomically add and supersede profile values with approval. | `person_id`, `etag`, `patch` (required) |
@@ -776,6 +777,17 @@ entries. Use the participant ID for observed-contact tools. Pass the returned
 cursor with the same query and limit, and restart the lookup if profiles
 changed while you were paging. For semantic search over curated profile facts,
 use `search_semantic_people` (or [`msgvault person search`](/docs/usage/people/#find-a-person-by-what-you-remember) on the CLI).
+
+Ask “Who should I reach out to today, and what's due?” With `get_pulse`, your
+assistant can check birthdays, anniversaries and custom dates from today
+through 14 days ahead. It also sees the ten most overdue people and the total
+in `cadence_coverage.overdue`. If `stale` is true, contact dates are refreshing.
+
+The briefing includes up to ten replies you owe and 20 open reminders, oldest
+first. Compare each reminder's `effective_date` with `today` in the returned
+time zone. Earlier dates are overdue. If `reminders_truncated` is true, more
+reminders are due. If `replies.truncated` is true, more replies may be waiting.
+Check the [open loop warnings](#open-loops) before concluding nobody is waiting.
 
 People profile, Notes, relationship, and lookup tools require a successful
 capability check against a daemon with API schema `2.10.0` or newer. If these

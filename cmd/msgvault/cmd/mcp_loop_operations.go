@@ -187,5 +187,7 @@ func loopRefusal(code string) bool {
 }
 
 func readMCPLoopJSON[T any](ctx context.Context, client *daemonclient.Client, method, path string, options runtime.RequestOptions) (*mcpserver.OperationResult, error) {
-	return readMCPOperationJSONWithClassifier[T](ctx, client, method, path, options, loopRefusal, http.StatusOK)
+	return readMCPOperationJSONWithClassifier[T](ctx, client, method, path, options, func(code string) bool {
+		return loopRefusal(code) || method == http.MethodGet && code == "internal_error"
+	}, http.StatusOK)
 }

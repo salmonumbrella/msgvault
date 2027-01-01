@@ -73,6 +73,11 @@ func newDaemonMCPOperations(client *daemonclient.Client, capabilities *apiprotoc
 	}
 	backend.supported = append(backend.supported, personBriefMCPCapabilities(hasRoute, capabilities)...)
 	backend.supported = append(backend.supported, loopMCPCapabilities(hasRoute, capabilities)...)
+	if hasRoute("getPulse", http.MethodGet, "/api/v1/pulse") &&
+		hasRoute("listLoops", http.MethodGet, "/api/v1/loops", "limit") &&
+		hasRoute("listReminders", http.MethodGet, "/api/v1/reminders", "due_on_or_before", "limit") {
+		backend.supported = append(backend.supported, "get_pulse")
+	}
 	backend.supported = append(backend.supported, sourceMCPCapabilities(hasRoute, capabilities)...)
 	backend.supported = append(backend.supported, enrichmentMCPCapabilities(hasRoute, capabilities)...)
 	backend.supported = append(backend.supported, personRecordCapabilities(hasRoute, capabilities)...)
@@ -111,6 +116,8 @@ func (b *daemonMCPOperations) ExecuteOperation(ctx context.Context, name string,
 		return operationFailure("operation_not_supported", false), nil
 	}
 	switch name {
+	case "get_pulse":
+		return b.getPulse(ctx)
 	case "export_person_messages":
 		return b.exportPersonMessages(ctx, args)
 	case "get_source_scheduler_status":

@@ -150,6 +150,22 @@ func TestOperationalWriteConfirmsCurrentDisclosureBeforeExecution(t *testing.T) 
 	assertions.Equal(int32(1), backend.calls.Load())
 }
 
+func TestPulseCatalog(t *testing.T) {
+	opts := ServeOptions{Operations: operationalTestBackend{}, OperationCapabilities: []string{"get_pulse"}}
+	entries := operationalCatalog(opts, false)
+	require.Len(t, entries, 1)
+	tool := entries[0].definition
+	assert.True(t, tool.annotations.ReadOnlyHint)
+	input, err := tool.inputSchema.Resolve(nil)
+	require.NoError(t, err)
+	require.NoError(t, input.Validate(map[string]any{}))
+	require.Error(t, input.Validate(map[string]any{"limit": 1}))
+	_, delegated := agentToolPermission(tool.name)
+	assert.False(t, delegated)
+	opts.DelegatedOnly = true
+	assert.Empty(t, operationalCatalog(opts, true))
+}
+
 func TestLoopCatalogGatesSchemasAndAnnotations(t *testing.T) {
 	requirements := require.New(t)
 	assertions := assert.New(t)

@@ -1,0 +1,129 @@
+package cmd
+
+import (
+	"fmt"
+	"log/slog"
+	"slices"
+	"testing"
+	"time"
+
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/msgvault/internal/activity"
+	"go.kenn.io/msgvault/internal/api"
+	"go.kenn.io/msgvault/internal/config"
+	mcpserver "go.kenn.io/msgvault/internal/mcp"
+	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/store/activityrepo"
+	"go.kenn.io/msgvault/internal/testutil/storetest"
+)
+
+func TestMCPPulse(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2024, 12, 30, 12, 0, 0, 0, time.UTC)
+	f, backend, anchor := loopOperationFixtureWithClock(t, func() time.Time { return now })
+	session := loopOperationMCPSession(t, backend, nil, nil)
+	read := func() mcpserver.PulseBriefing {
+		t.Helper()
+		result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "get_pulse", Arguments: map[string]any{}})
+		require.NoError(t, err)
+		return loopToolOutput[mcpserver.PulseBriefing](t, result)
+	}
+	alex, _, err := f.Store.CreatePersonFromParticipantContext(ctx, f.EnsureParticipant("alex@example.test", "", "example.test"))
+	require.NoError(t, err)
+	_, err = f.Store.AddPersonDateContext(ctx, alex.ID, store.PersonDateInput{
+		DateKind: store.PersonDateBirthday, Date: storetest.PartialDate(0, 1, 2),
+		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+	})
+	require.NoError(t, err)
+	remind := func(date string) {
+		t.Helper()
+		_, err := f.Store.CreatePersonReminderContext(ctx, store.PersonReminderInput{PersonID: alex.ID, Title: "Call", DueDate: date})
+		require.NoError(t, err)
+	}
+	remind("2024-12-31")
+	remind("2024-12-30")
+	remind("2024-12-28")
+	first := read()
+	assert.Equal(t, "2024-12-30", first.Today)
+	assert.Equal(t, "UTC", first.Timezone)
+	require.Len(t, first.Dates, 1)
+	assert.Equal(t, "birthday", first.Dates[0].DateKind)
+	assert.Equal(t, int64(3), first.Dates[0].DaysUntil)
+	require.Len(t, first.Replies.Items, 1)
+	assert.Equal(t, anchor, first.Replies.Items[0].AnchorMessageID)
+	assert.Len(t, first.Replies.BehindSources, 1)
+	assert.False(t, first.Replies.Truncated)
+	require.Len(t, first.Reminders, 2)
+	assert.Empty(t, first.Reminders[0].PersonName)
+	assert.Equal(t, "2024-12-28", first.Reminders[0].EffectiveDate)
+	assert.Equal(t, first.Today, first.Reminders[1].EffectiveDate)
+	assert.False(t, first.RemindersTruncated)
+
+	var people []int64
+	for i := range 11 {
+		address := fmt.Sprintf("friend%d@example.test", i)
+		person := storetest.MustNamedPersonID(t, f, address, "Friend")
+		people = append(people, person)
+		_, err := f.Store.SetPersonAttributeValueContext(ctx, store.PersonAttributeValueInput{
+			PersonID: person, DefinitionSlug: store.AttributeSlugContactFrequency, Source: store.ProvenanceUser,
+			Value: store.AttributeValue{Type: store.AttributeValueInteger, Integer: new(int64(1))},
+		})
+		require.NoError(t, err)
+		f.PersistEmail(storetest.EmailSpec{Thread: address, From: storetest.OwnerAddress, To: []string{address}, Body: "Hello", SentAt: now.AddDate(0, 0, -18)})
+		f.PersistEmail(storetest.EmailSpec{Thread: address, From: address, To: []string{storetest.OwnerAddress}, Body: "Can you call?", SentAt: now.AddDate(0, 0, i-14)})
+	}
+	projector, err := activity.NewProjector(activityrepo.New(f.Store), activity.Options{Timezone: "UTC"})
+	require.NoError(t, err)
+	_, err = projector.RunOnce(ctx)
+	require.NoError(t, err)
+	for range 19 {
+		remind("2024-12-29")
+	}
+	full := read()
+	require.Len(t, full.People, 10)
+	for i, person := range full.People {
+		assert.Equal(t, people[i], person.ID)
+	}
+	assert.Equal(t, int64(11), full.CadenceCoverage.Overdue)
+	require.Len(t, full.Replies.Items, 10)
+	assert.True(t, full.Replies.Items[0].OwedSinceAt.Equal(now.AddDate(0, 0, -14)))
+	for _, reply := range full.Replies.Items {
+		assert.Equal(t, "reply_owed", string(reply.Kind))
+	}
+	assert.True(t, full.Replies.Truncated)
+	require.Len(t, full.Reminders, 20)
+	assert.Equal(t, "2024-12-29", full.Reminders[19].EffectiveDate)
+	assert.True(t, full.RemindersTruncated)
+}
+
+func TestMCPPulseDiscovery(t *testing.T) {
+	for _, missing := range []struct{ route, param string }{
+		{"getPulse", ""}, {"listLoops", "limit"}, {"listReminders", "limit"}, {"listReminders", "due_on_or_before"},
+	} {
+		caps := api.MCPCapabilities(api.OpenAPIDocument(), false)
+		for i := range caps.Routes {
+			route := &caps.Routes[i]
+			if route.OperationID == missing.route {
+				if missing.param == "" {
+					route.OperationID = ""
+				} else {
+					route.QueryParameters = slices.DeleteFunc(route.QueryParameters, func(p string) bool { return p == missing.param })
+				}
+			}
+		}
+		assert.NotContains(t, newDaemonMCPOperations(nil, &caps).capabilities(), "get_pulse", missing)
+	}
+}
+
+func TestMCPPulseRefusal(t *testing.T) {
+	backend := sourceOperationFixture(t, api.NewServerWithOptions(api.ServerOptions{
+		Config: config.NewDefaultConfig(), Logger: slog.New(slog.DiscardHandler),
+	}))
+	session := loopOperationMCPSession(t, backend, nil, nil)
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "get_pulse", Arguments: map[string]any{}})
+	require.NoError(t, err)
+	assert.Equal(t, "pulse_unavailable", loopToolFailure(t, result)["error"])
+}
