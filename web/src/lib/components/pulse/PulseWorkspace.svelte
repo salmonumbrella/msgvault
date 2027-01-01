@@ -284,7 +284,7 @@
         <Menu align="end">
           <MenuTrigger ariaLabel={`Snooze: ${reminder.title}, ${label}`}>
             {#snippet child({ attachment })}
-              <button type="button" class="kit-button kit-control-states text-action snooze" {@attach attachment}><span>Snooze</span></button>
+              <button type="button" class="kit-button text-action snooze" {@attach attachment}><span>Snooze</span></button>
             {/snippet}
           </MenuTrigger>
           <MenuContent ariaLabel={`Snooze: ${reminder.title}, ${label}`}>

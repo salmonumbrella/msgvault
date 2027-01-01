@@ -1,6 +1,6 @@
 import type { DirectoryCadenceCoverage, PersonReminder, UpcomingPersonDate } from '../api/generated/models';
 import { plural } from '../operations/labels';
-import { addDays, dayHeading } from '../timeline/format';
+import { dayHeading } from '../timeline/format';
 
 export function pastDue(days: number): string {
   if (days === 0) return 'Less than a day past due';
@@ -19,12 +19,11 @@ export function reminderGroups(reminders: PersonReminder[], today: string) {
   const overdue: PersonReminder[] = [];
   const dueToday: PersonReminder[] = [];
   const week: PersonReminder[] = [];
-  const through = addDays(today, 7);
   for (const reminder of reminders) {
     const on = reminder.effective_date;
     if (on < today) overdue.push(reminder);
     else if (on === today) dueToday.push(reminder);
-    else if (on <= through) week.push(reminder);
+    else week.push(reminder);
   }
   return { overdue, today: dueToday, week };
 }

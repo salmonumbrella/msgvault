@@ -34,13 +34,11 @@ describe('Pulse labels', () => {
     expect(reminderWhen({ ...reminder, effective_date }, today)).toBe(label);
   });
 
-  it('groups by effective date through the seventh day, including snoozes', () => {
+  it('groups by effective date, including snoozes', () => {
     const dueToday = { ...reminder, id: 2, due_date: today, effective_date: today };
     const snoozed = { ...reminder, id: 3, snoozed_until: '2027-01-02', effective_date: '2027-01-02' };
-    const last = { ...reminder, id: 4, due_date: '2027-01-08', effective_date: '2027-01-08' };
-    const later = { ...reminder, id: 5, due_date: '2027-01-09', effective_date: '2027-01-09' };
-    expect(reminderGroups([reminder, dueToday, snoozed, last, later], today)).toEqual({
-      overdue: [reminder], today: [dueToday], week: [snoozed, last],
+    expect(reminderGroups([reminder, dueToday, snoozed], today)).toEqual({
+      overdue: [reminder], today: [dueToday], week: [snoozed],
     });
   });
 

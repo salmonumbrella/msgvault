@@ -4,9 +4,10 @@ title: Pulse
 description: See which reminders are due, whose birthday is coming up, and who you have been out of touch with for too long.
 ---
 
-Pulse is a page in the Web UI for the start of your day. It shows your reminders,
-birthdays, and other dates for the next week, and the people you meant to keep in
-touch with but haven't. Pulse is on unreleased `main`, not in the latest release.
+Pulse is a page in the Web UI for the start of your day. It shows
+reminders, birthdays, and other dates coming up in the next week, overdue
+reminders, and the people you meant to keep in touch with but haven't. Pulse is on
+unreleased `main`, not in the latest release.
 
 ## Open Pulse
 
@@ -16,7 +17,6 @@ Web UI address and bookmark it. msgvault still opens on **Messages**.
 The heading is today's date. The line under it sums up the page, such as
 "2 reminders overdue · 1 reminder due today · 3 people to catch up with ·
 2 birthdays this week". Here, "this week" means today and the next seven days.
-Reminders due after today aren't in this line.
 
 Select a row to open that person. You can also move between rows with `j` and
 `k`, the arrow keys, or `Home` and `End`, and press `Enter` to open one.
@@ -37,22 +37,20 @@ Open reminders show in three groups:
 Each row shows the reminder, the person it is about, and when it is due. A
 snoozed reminder is grouped by the day you snoozed it to.
 
-Write reminders with the
-[CLI](people.md#follow-up-with-someone) or the
+Add reminders with the [CLI](people.md#follow-up-with-someone) or the
 [API](../api-server.md#person-reminders). You can't add or edit them in Pulse.
 
 Each reminder has two buttons:
 
 - **Done** marks it complete and takes it off the page.
 - **Snooze** moves it to **Tomorrow**, **In 3 days**, **Next week** (7 days), or
-  **Next month** (30 days). The days count from today, not from the due date. A
-  reminder snoozed past the next seven days leaves the page until it is closer.
+  **Next month** (30 days), counted from today. A reminder snoozed past the next
+  seven days leaves the page until it is closer.
 
 To reverse either one, select **Undo** in the message that appears. The message
 closes after a few seconds, or when you use **Done** or **Snooze** again.
 
-On a reminder's row, you can also press `d` for **Done** or `s` to open
-**Snooze**.
+With a reminder's row focused, press `d` for **Done** or `s` to open **Snooze**.
 
 ### Birthdays and dates
 
@@ -108,8 +106,8 @@ UTC, so the date can change before or after your own midnight until you set it.
 
 The page updates every minute while it is visible. After you select **Load
 more**, Catch up starts again at its first page when the day changes, the number
-overdue changes, or due dates finish updating. Opening a person and coming back
-also returns you to the first page.
+of overdue people changes, or due dates finish updating. Opening a person and
+coming back also returns you to the first page.
 
 Pulse doesn't repeat open loops or meetings. Select **Open Timeline** at the
 bottom of the page to see them in [Timeline](../web-ui.md#timeline).
