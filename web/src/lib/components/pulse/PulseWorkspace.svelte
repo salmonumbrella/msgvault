@@ -35,10 +35,9 @@
   const dates = $derived(pulse?.dates.filter((date) => date.days_until <= 7) ?? []);
   const welcome = $derived(pulse?.cadence_coverage.total === 0 && !pulse.dates.length);
 
-  // Load more leaves with a failed or last page. Before the DOM updates, its focus moves to the row
-  // before it, so `j` carries on from there.
+  // After a page, or when Load more is leaving, its focus moves to the row before it. This runs before
+  // the DOM updates, so `j` carries on into the new rows.
   function keepPlace(): void {
-    if (error !== MORE_FAILED && pulse?.people_next_cursor) return;
     document.activeElement?.closest('.more')?.previousElementSibling
       ?.querySelector<HTMLElement>('li:last-child button')?.focus({ preventScroll: true });
   }
@@ -59,7 +58,10 @@
         if (!data) throw new Error(failure);
         error = '';
         // A person whose due date moved between the two requests can be sent again; the rows are keyed by person.
-        pulse = { ...pulse, people: mergeRows(pulse.people, data.people), people_next_cursor: data.next_cursor };
+        pulse = {
+          ...pulse, people: mergeRows(pulse.people, data.people), people_next_cursor: data.next_cursor,
+          cadence_coverage: data.cadence_coverage ?? pulse.cadence_coverage,
+        };
         paged = true;
       } else {
         const { data } = await getPulse({ ...client, signal });
@@ -73,7 +75,7 @@
     } catch {
       if (!signal.aborted) error = failure;
     } finally {
-      keepPlace();
+      if (cursor || !pulse?.people_next_cursor) keepPlace();
       loading = null;
     }
   }

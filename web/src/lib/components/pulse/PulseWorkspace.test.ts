@@ -141,8 +141,10 @@ describe('Pulse workspace', () => {
     expect(url.pathname).toBe('/api/v1/people/directory');
     expect(Object.fromEntries(url.searchParams)).toEqual({ cadence: 'overdue', sort: 'most_overdue', cursor: 'next+page' });
     // A person whose due date moved between the two requests is sent again.
-    finishPage(Response.json({ people: [person(3), person(4, 'Cal')] }));
+    finishPage(Response.json({ people: [person(3), person(4, 'Cal')], cadence_coverage: { ...coverage, overdue: 3 } }));
     await screen.findByText('Cal');
+    // The day line counts from the latest page.
+    expect(screen.getByText('3 overdue')).toBeTruthy();
     expect(screen.getAllByRole('listitem').map((row) => row.textContent)).toMatchObject([
       expect.stringContaining('Unnamed person'), expect.stringContaining('Cal'),
     ]);
@@ -166,8 +168,11 @@ describe('Pulse workspace', () => {
       if (url.pathname === '/api/v1/pulse') return Response.json(firstPage);
       return ++pages === 2 ? failed() : Response.json({ people: [person(4, 'Cal')], next_cursor: 'third' });
     });
-    await fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    (await screen.findByRole('button', { name: 'Load more' })).focus();
+    await fireEvent.click(button('Load more'));
     await screen.findByText('Cal');
+    // The button stays, and focus still waits on the row before the new ones.
+    expect(document.activeElement).toBe(button(/Unnamed person/));
     button('Load more').focus();
     await fireEvent.click(button('Load more'));
     await screen.findByText('Could not load more people');
