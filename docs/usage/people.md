@@ -750,6 +750,13 @@ msgvault person merge-candidate 18 \
   --person-id 7 --revision 5 --decision accepted
 ```
 
+The evidence and decisions behind the second person's automatic facts move too.
+If you later delete a message, the next sweep removes the automatic values that
+only that message supported. When both people have automatic values for the same
+field, later sweeps weigh the evidence from both. Values left without evidence
+by older merges need a
+[manual check](people-automation.md#find-automatic-values-without-evidence).
+
 A split creates a new person and a new vCard UID. Select absorbed participant
 lineage with repeated `--participant` flags, and omit `--participant` only when
 the absorbed profile had no participants:
@@ -763,9 +770,10 @@ msgvault person split 7 \
 ```
 
 An exact reversal restores the two pre-merge profiles when their lineage and
-dependencies are still intact. A partial split moves participant-attributable
-data instead of guessing; pass `--json` to inspect ambiguous or unrestored rows.
-An active merge prevents deletion of its current person; complete the split
+dependencies are still intact, and returns the evidence and decisions behind
+the second person's automatic facts to the new person. A partial split moves
+participant-attributable data instead of guessing; pass `--json` to inspect
+ambiguous or unrestored rows. An active merge prevents deletion of its current person; complete the split
 first.
 
 Profiles with an active CardDAV publication cannot be merged. This keeps a local

@@ -429,3 +429,35 @@ evidence as **Excerpt unavailable**, and the next sweep of that person marks
 the evidence unsupported.
 Make corrections directly in the current profile field; the history explains
 how it reached that state.
+
+### Find automatic values without evidence
+
+Merging two people used to delete the evidence and decisions behind the second
+person's automatic facts. The values stayed, but deleting their source messages
+no longer removes them. On unreleased `main`, merges keep this history, and you
+can list the values that lack it across all people:
+
+```bash
+msgvault person facts without-evidence
+```
+
+```text
+PERSON  NAME       FIELD       ROW  VALUE
+7       Ben Adler  employment  12   Engineer, Acme
+7       Ben Adler  location    81   Lisbon
+```
+
+The list covers current attributes and jobs. It can also include a value that a
+sweep saved between a merge and its split. In an archive made with
+`create-subset`, it includes every automatic value, because subsets don't copy
+fact history. A value whose evidence is recorded but no longer supported isn't
+listed; use `evidence-status` for that.
+
+The command changes nothing, and the lost evidence can't be restored. Keep the
+values that are right. To remove a wrong one, pass its person ID and field to
+`attributes clear`, or its row ID to `employment delete`:
+
+```bash
+msgvault person attributes clear 7 location
+msgvault employment delete 12
+```

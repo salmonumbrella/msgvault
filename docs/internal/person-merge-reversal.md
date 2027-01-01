@@ -31,6 +31,31 @@ the pre-merge profiles to be restored. Partial splits move only attributable
 rows and report ambiguous or unrestored rows. The implementation must not call
 a split exact when any required row was skipped.
 
+## Automatic fact history
+
+A merge moves the absorbed person's fact generations, claims, resolutions, and
+decisions to the survivor, along with the evidence those claims cite and its
+status events. Later sweeps can then retire a moved value when its source
+message is deleted. Evidence that only a brief cites isn't moved; it is deleted
+with the absorbed person.
+
+The snapshot and undo journal record only the generations. The other rows are
+left out because an immutable snapshot could keep message text after the
+message is deleted. A split restores the generations first, then follows them
+to return the remaining rows, including status events and decisions that sweeps
+added after the merge. If a partial split doesn't restore the absorbed profile,
+this history stays with the source person and the generations are reported as
+ambiguous.
+
+Some automatic values have no decision in their current person's history:
+
+- Merges made before this history was moved deleted it. Their snapshots have
+  no generations, so a split can't restore it.
+- After a merge, a sweep can save a value on the survivor from a claim that a
+  later split returns. The value stays, but its decision goes with the claim.
+
+`person facts without-evidence` lists these values.
+
 ## Lifecycle boundaries
 
 - Active merge lineage prevents deletion of the current person. A completed
@@ -41,7 +66,8 @@ a split exact when any required row was skipped.
 - Snapshots retain merge-time profile values after later live edits or
   redaction. Complete subset packets therefore require attributes, profiles,
   and native vCard resources together, and the subset command warns that the
-  packet contains historical personal data.
+  packet contains historical personal data. Subsets omit automatic fact history,
+  including the generations that the merge packet names.
 - There is no separate purge operation. Removing durable history would also
   remove the evidence needed to inspect or reverse the merge.
 
