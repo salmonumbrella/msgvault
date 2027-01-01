@@ -440,6 +440,26 @@ func TestMCPFindPeopleNearPlace(t *testing.T) {
 	assert.Equal(t, lisbon, wide.People[0].ID)
 	assert.Equal(t, porto, wide.People[2].ID)
 	assert.InDelta(t, 273.4, wide.People[2].DistanceKM, 0.001)
+	var people, unplaced []int64
+	for offset := int64(0); ; {
+		page := loopToolOutput[mcpserver.PeopleNearPlace](t, call(map[string]any{"place": "Lisboa", "radius_km": 300, "limit": 1, "offset": offset}))
+		for _, person := range page.People {
+			people = append(people, person.ID)
+		}
+		for _, person := range page.Unplaced {
+			unplaced = append(unplaced, person.ID)
+		}
+		if page.NextOffset == nil {
+			break
+		}
+		require.Equal(t, offset+1, *page.NextOffset)
+		offset = *page.NextOffset
+	}
+	assert.Equal(t, []int64{lisbon, setubal, porto}, people)
+	assert.Equal(t, []int64{unknown}, unplaced)
+	past := loopToolOutput[mcpserver.PeopleNearPlace](t, call(map[string]any{"place": "Lisbon", "offset": int64(1)<<53 - 1}))
+	assert.Empty(t, past.People)
+	assert.Nil(t, past.NextOffset)
 	empty := loopToolOutput[mcpserver.PeopleNearPlace](t, call(map[string]any{"place": "Tokyo"}))
 	assert.NotNil(t, empty.People)
 	assert.NotNil(t, empty.Unplaced)

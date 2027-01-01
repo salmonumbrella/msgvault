@@ -228,6 +228,13 @@ func TestFindPeopleNearPlaceCatalog(t *testing.T) {
 	assert.Equal(t, new(float64(1)), radius.Minimum)
 	assert.Equal(t, new(float64(500)), radius.Maximum)
 	assert.Equal(t, "50", string(radius.Default))
+	limit, offset := tool.inputSchema.Properties["limit"], tool.inputSchema.Properties["offset"]
+	require.NotNil(t, limit)
+	require.NotNil(t, offset)
+	assert.Equal(t, new(float64(1)), limit.Minimum)
+	assert.Equal(t, new(float64(100)), limit.Maximum)
+	assert.Equal(t, "50", string(limit.Default))
+	assert.Equal(t, new(float64(0)), offset.Minimum)
 	opts.DelegatedOnly = true
 	opts.GrantPermissions = allMCPToolOptions().GrantPermissions
 	assert.Empty(t, operationalCatalog(opts, false))

@@ -335,6 +335,8 @@ func (b *daemonMCPOperations) findPeopleNearPlace(ctx context.Context, args map[
 	input, err := decodeMCPOperationArguments[struct {
 		Place    string  `json:"place"`
 		RadiusKM float64 `json:"radius_km"`
+		Limit    int64   `json:"limit"`
+		Offset   int64   `json:"offset"`
 	}](args)
 	if err != nil {
 		return operationFailure(invalidArguments, false), err
@@ -359,9 +361,8 @@ func (b *daemonMCPOperations) findPeopleNearPlace(ctx context.Context, args map[
 		return invalidOperationResponse(false), nil
 	}
 	out := mcpserver.PeopleNearPlace{Place: matches.Places[0]}
-	center := geocode.Place(out.Place)
 	for _, person := range rows.People {
-		distance := center.DistanceKM(person.Latitude, person.Longitude)
+		distance := geocode.Place(out.Place).DistanceKM(person.Latitude, person.Longitude)
 		if distance <= input.RadiusKM {
 			out.People = append(out.People, mcpserver.NearbyPerson{PlacedPerson: person, DistanceKM: distance})
 		}
@@ -374,10 +375,20 @@ func (b *daemonMCPOperations) findPeopleNearPlace(ctx context.Context, args map[
 	}
 	town, _, _ := strings.Cut(input.Place, ",")
 	resolved, _, _ := strings.Cut(out.Place.Label, ",")
-	for _, person := range rows.Unplaced {
-		if geocode.AddressNamesTown(person.Address, town) || geocode.AddressNamesTown(person.Address, resolved) {
-			out.Unplaced = append(out.Unplaced, person)
-		}
-	}
+	out.Unplaced = slices.DeleteFunc(rows.Unplaced, func(person generated.UnplacedPerson) bool {
+		return !geocode.AddressNamesTown(person.Address, town) && !geocode.AddressNamesTown(person.Address, resolved)
+	})
+	pageNearby(&out, input.Offset, input.Limit)
 	return &mcpserver.OperationResult{Output: out}, nil
+}
+
+// pageNearby cuts both lists to the same page and points at the next one while either has more.
+func pageNearby(out *mcpserver.PeopleNearPlace, offset, limit int64) {
+	end := offset + limit
+	people, unplaced := int64(len(out.People)), int64(len(out.Unplaced))
+	if end < max(people, unplaced) {
+		out.NextOffset = &end
+	}
+	out.People = out.People[min(offset, people):min(end, people)]
+	out.Unplaced = out.Unplaced[min(offset, unplaced):min(end, unplaced)]
 }
