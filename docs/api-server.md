@@ -1179,9 +1179,10 @@ The response includes `today` (YYYY-MM-DD), `timezone` (IANA name) and `dates`.
 `people` lists the first Directory page of overdue people, most overdue first.
 When present, pass `people_next_cursor` as `cursor` to
 `GET /api/v1/people/directory?cadence=overdue&sort=most_overdue`.
-`cadence_coverage` counts all saved people, not only that page: `total`, `no_list`
-(no contact list), `scheduled` (due date known), `unknown` (on a list, but no due
-date known) and `overdue`, which is part of `scheduled`.
+`cadence_coverage` counts all saved people, not only that page, but leaves out
+anyone with a date of death you entered. It has `total`, `no_list` (no contact
+list), `scheduled` (due date known), `unknown` (on a list, but no due date known)
+and `overdue`, which is part of `scheduled`.
 
 Each date gives the `person_id`, `date_kind`, next occurrence `on` (YYYY-MM-DD)
 and `days_until` (0 for today). It includes `display_name` and `label` when set.

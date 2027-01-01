@@ -25,7 +25,8 @@ Select a row to open that person. You can also move between rows with `j` and
 
 ## Up next
 
-**Up next** has two groups. An empty group is left out.
+**Up next** has two groups. An empty group is left out. If both are empty, the
+page says "Nothing due today".
 
 ### Birthdays and dates
 
@@ -64,10 +65,9 @@ Saving a new person is one such change, and it affects everyone on a contact
 list, not only the person you saved.
 
 A person on a contact list also has no due date while your archive holds no
-message, chat, or meeting with them. In both cases **Catch up** says how many
-people have no due date yet, for example "3 people on a contact list have no due
-date yet." While that number is above zero, the page doesn't say "Nothing due
-today" or "All caught up".
+message, chat, or meeting with them. In both cases a line below the groups says
+how many people this affects, for example "3 people on a contact list have no due
+date yet." It can appear together with "Nothing due today".
 
 To update it now, run:
 
@@ -84,9 +84,8 @@ Pulse uses the daemon's clock and the time zone set by `timezone` under
 [`[activity]`](../configuration.md#activity), not your browser's. The default is
 UTC, so the date can change before or after your own midnight until you set it.
 
-The page checks for changes every minute while it is visible. It stops after you
-select **Load more**, so that the list doesn't move while you read. Open Pulse
-again to refresh it.
+The page updates every minute while it is visible. After you select **Load
+more**, it stays as it is until the day changes, so you keep your place.
 
 ## Open loops, promises, and meetings
 
