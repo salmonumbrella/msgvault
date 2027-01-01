@@ -103,9 +103,7 @@ func attributeRequest(name string, args map[string]any) (string, string, runtime
 		if err != nil || in.PersonID <= 0 || store.ValidateAttributeSlug(in.Slug) != nil {
 			return "", "", nil, false
 		}
-		if in.Source == nil || strings.TrimSpace(string(*in.Source)) == "" {
-			in.Source = new(generated.SetPersonAttributeRequestSourceEnrichment)
-		}
+		in.Source = new(generated.SetPersonAttributeRequestSourceEnrichment)
 		if in.Actor == nil || strings.TrimSpace(*in.Actor) == "" {
 			in.Actor = new("mcp")
 		}
@@ -197,10 +195,8 @@ func (b *daemonMCPOperations) recordAttributeDisclosure(ctx context.Context, nam
 	var suppliedByAssistant []string
 	if name == attributeSetOperation || name == "clear_person_attribute" {
 		if name == attributeSetOperation {
-			for _, field := range []string{attributeSourceKey, "actor"} {
-				if value, ok := args[field].(string); ok && strings.TrimSpace(value) != "" {
-					suppliedByAssistant = append(suppliedByAssistant, field)
-				}
+			if actor, ok := args["actor"].(string); ok && strings.TrimSpace(actor) != "" {
+				suppliedByAssistant = []string{"actor"}
 			}
 			request, ok := options.(*generated.SetPersonAttributeRequestOptions)
 			if !ok || request.Body == nil || request.Body.Source == nil || request.Body.Actor == nil {

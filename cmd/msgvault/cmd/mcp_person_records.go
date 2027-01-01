@@ -47,6 +47,14 @@ type personPatchArgs struct {
 	Patch    *generated.PersonProfilePatchRequest `json:"patch"`
 }
 
+func decodePersonPatch(args map[string]any) (personPatchArgs, int, bool) {
+	input, err := decodeMCPOperationArguments[personPatchArgs](args)
+	if err != nil || !validLoopID(input.PersonID) || input.ETag == "" || input.Patch == nil {
+		return input, 0, false
+	}
+	return input, mcpserver.PreparePersonPatch(input.Patch), true
+}
+
 func personRecordRefusal(code string) bool {
 	switch code {
 	case "profile_values_unavailable", "profile_media_not_found", "profile_media_content_unavailable", "profile_value_not_found", "invalid_profile_value", "profile_patch_too_large", "person_category_duplicate", "service_alias_conflict", "invalid_if_match", "server_busy":
@@ -77,8 +85,8 @@ func (b *daemonMCPOperations) executePersonRecord(ctx context.Context, name stri
 		result, err := readMCPOperationJSONWithClassifier[generated.PersonProfileHistory](ctx, b.client, http.MethodGet, "/api/v1/people/{id}/profile/history", &generated.GetPersonProfileHistoryRequestOptions{PathParams: &generated.GetPersonProfileHistoryPath{ID: input.PersonID}}, personRecordRefusal, http.StatusOK)
 		return result, true, err
 	case "patch_person_record":
-		input, err := decodeMCPOperationArguments[personPatchArgs](args)
-		if err != nil || !validLoopID(input.PersonID) || input.ETag == "" || input.Patch == nil {
+		input, _, ok := decodePersonPatch(args)
+		if !ok {
 			return invalid()
 		}
 		data, headers, failure, err := readMCPOperationBytes(ctx, b.client, http.MethodPatch, "/api/v1/people/{id}/profile", &generated.PatchPersonStructuredProfileRequestOptions{PathParams: &generated.PatchPersonStructuredProfilePath{ID: input.PersonID}, Header: &generated.PatchPersonStructuredProfileHeaders{IfMatch: input.ETag}, Body: input.Patch}, personRecordRefusal, http.StatusOK)
@@ -115,28 +123,9 @@ func (b *daemonMCPOperations) personRecordDisclosure(ctx context.Context, name s
 	if name != "patch_person_record" {
 		return "", false, nil
 	}
-	input, err := decodeMCPOperationArguments[personPatchArgs](args)
-	if err != nil || !validLoopID(input.PersonID) || input.ETag == "" || input.Patch == nil {
+	input, count, ok := decodePersonPatch(args)
+	if !ok {
 		return "", true, &mcpserver.OperationRefusalError{Code: invalidArguments}
-	}
-	count := 0
-	if p := input.Patch.Names; p != nil {
-		count += len(p.Add) + len(p.Supersede)
-	}
-	if p := input.Patch.ContactPoints; p != nil {
-		count += len(p.Add) + len(p.Supersede)
-	}
-	if p := input.Patch.Addresses; p != nil {
-		count += len(p.Add) + len(p.Supersede)
-	}
-	if p := input.Patch.Dates; p != nil {
-		count += len(p.Add) + len(p.Supersede)
-	}
-	if p := input.Patch.Categories; p != nil {
-		count += len(p.Add) + len(p.Supersede)
-	}
-	if p := input.Patch.Media; p != nil {
-		count += len(p.Add) + len(p.Supersede)
 	}
 	if count == 0 {
 		return "", true, &mcpserver.OperationRefusalError{Code: "invalid_profile_value"}

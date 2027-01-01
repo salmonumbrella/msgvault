@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,7 +23,6 @@ import (
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/apiprotocol"
 	"go.kenn.io/msgvault/internal/config"
-	"go.kenn.io/msgvault/internal/daemonclient"
 	mcpserver "go.kenn.io/msgvault/internal/mcp"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/pkg/client/generated"
@@ -32,12 +30,7 @@ import (
 
 func personRecordFixture(t *testing.T) (*daemonMCPOperations, int64) {
 	t.Helper()
-	return personRecordFixtureWithHook(t, nil)
-}
-
-func personRecordFixtureWithHook(t *testing.T, hook func(*http.Request)) (*daemonMCPOperations, int64) {
-	t.Helper()
-	return newPersonRecord(t, storetest.NewOn(t, lendTestArchive(t)), "synthetic@example.test", hook)
+	return newPersonRecord(t, storetest.NewOn(t, lendTestArchive(t)), "synthetic@example.test", nil)
 }
 
 // newPersonRecord adds one person to f and serves its archive.
@@ -46,20 +39,16 @@ func newPersonRecord(t *testing.T, f *storetest.Fixture, address string, hook fu
 	person, _, err := f.Store.CreatePersonFromParticipant(f.EnsureParticipant(address, "", "example.test"))
 	require.NoError(t, err)
 	cfg := config.NewDefaultConfig()
-	cfg.Data.DataDir = t.TempDir()
-	router := api.NewServerWithOptions(api.ServerOptions{Config: cfg, Store: &storeAPIAdapter{store: f.Store}, Logger: slog.New(slog.DiscardHandler)}).Router()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	cfg.HomeDir, cfg.Data.DataDir = t.TempDir(), t.TempDir()
+	fixture := api.NewServerWithOptions(api.ServerOptions{Config: cfg, Store: &storeAPIAdapter{store: f.Store}, Logger: slog.New(slog.DiscardHandler)})
+	router := fixture.Router()
+	backend := sourceOperationHandlerFixture(t, fixture, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if hook != nil {
 			hook(r)
 		}
 		router.ServeHTTP(w, r)
 	}))
-	t.Cleanup(server.Close)
-	client, err := daemonclient.New(daemonclient.Config{URL: server.URL, AllowInsecure: true})
-	require.NoError(t, err)
-	caps, err := client.MCPCapabilities(t.Context())
-	require.NoError(t, err)
-	return newDaemonMCPOperations(client, caps), person.ID
+	return backend, person.ID
 }
 
 func TestPersonRecordDisclosure(t *testing.T) {
@@ -261,12 +250,12 @@ func TestPersonRecordPatchAllKinds(t *testing.T) {
 	requirements.NoError(err)
 	updated := operationOutput[mcpserver.StructuredPersonRecord](t, result)
 	assertions.NotEqual(current.ETag, updated.ETag)
-	assertions.Len(updated.Profile.Names, 1)
-	assertions.Len(updated.Profile.ContactPoints, 1)
-	assertions.Len(updated.Profile.Addresses, 1)
-	assertions.Len(updated.Profile.Dates, 1)
-	assertions.Len(updated.Profile.Categories, 1)
-	assertions.Len(updated.Profile.Media, 1)
+	for _, values := range []any{updated.Profile.Names, updated.Profile.ContactPoints, updated.Profile.Addresses, updated.Profile.Dates, updated.Profile.Categories, updated.Profile.Media} {
+		assertions.Len(values, 1)
+		data, err := json.Marshal(values)
+		requirements.NoError(err)
+		assertions.Contains(string(data), `"source":"enrichment"`)
+	}
 }
 
 func TestPersonRecordCapabilities(t *testing.T) {
@@ -314,7 +303,7 @@ func TestPersonRecordRefusals(t *testing.T) {
 		{"get_person_record_media", map[string]any{"person_id": id, "media_id": 99999999}, "profile_media_not_found"},
 		{"get_person_record_media", map[string]any{"person_id": id, "media_id": updated.Profile.Media[0].Envelope.ID}, "profile_media_content_unavailable"},
 		{"patch_person_record", map[string]any{"person_id": id, "etag": "*", "patch": patch}, "invalid_if_match"},
-		{"patch_person_record", map[string]any{"person_id": id, "etag": updated.ETag, "patch": map[string]any{"categories": map[string]any{"add": []any{map[string]any{"original_value": "Friends", "envelope": map[string]any{"source": "invalid"}}}}}}, "invalid_profile_value"},
+		{"patch_person_record", map[string]any{"person_id": id, "etag": updated.ETag, "patch": map[string]any{"categories": map[string]any{"add": []any{map[string]any{"original_value": " "}}}}}, "invalid_profile_value"},
 	} {
 		result, err := backend.ExecuteOperation(t.Context(), tc.name, tc.args)
 		requirements.NoError(err)
@@ -361,7 +350,7 @@ func TestPersonRecordLargeProfileAndSmallMedia(t *testing.T) {
 			// exceed the 1 MiB inline response limit.
 			adds := make([]any, 2)
 			for i := range adds {
-				adds[i] = map[string]any{"address_kind": "postal", "free_text": fmt.Sprintf("address-%d-%d-%s", batch, i, strings.Repeat("\x01", 45000)), "envelope": map[string]any{"source": "user"}}
+				adds[i] = map[string]any{"address_kind": "postal", "free_text": fmt.Sprintf("address-%d-%d-%s", batch, i, strings.Repeat("\x01", 45000))}
 			}
 			result := call("patch_person_record", map[string]any{"person_id": id, "etag": etag, "patch": map[string]any{"addresses": map[string]any{"add": adds}}})
 			record := loopToolOutput[mcpserver.StructuredPersonRecord](t, result)

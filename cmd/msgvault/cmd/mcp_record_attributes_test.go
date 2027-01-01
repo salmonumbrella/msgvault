@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -19,7 +18,6 @@ import (
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/apiprotocol"
 	"go.kenn.io/msgvault/internal/config"
-	"go.kenn.io/msgvault/internal/daemonclient"
 	mcpserver "go.kenn.io/msgvault/internal/mcp"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/pkg/client/generated"
@@ -174,19 +172,12 @@ func TestMCPAttributeProvenance(t *testing.T) {
 		approvals = append(approvals, request.Params.Message)
 		return attributeAccept(), nil
 	}}, "2025-06-18")
-	call := func(name string, args map[string]any) *sdkmcp.CallToolResult {
-		t.Helper()
-		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: args})
-		require.NoError(err)
-		return result
-	}
-	// MCP fills blank provenance.
-	for _, tc := range []struct{ source, actor, wantSource, wantActor, supplied string }{
-		{"", "", "enrichment", "mcp", ""},
-		{" ", "  \t ", "enrichment", "mcp", ""},
-		{"user", "", "user", "mcp", `"supplied_by_assistant":["source"]`},
-		{"", "owner", "enrichment", "owner", `"supplied_by_assistant":["actor"]`},
-		{"user", "owner", "user", "owner", `"supplied_by_assistant":["source","actor"]`},
+	for _, tc := range []struct{ source, actor, wantActor string }{
+		{"", "", "mcp"},
+		{" ", "  \t ", "mcp"},
+		{"user", "", "mcp"},
+		{"", "owner", "owner"},
+		{"user", "owner", "owner"},
 	} {
 		args := map[string]any{"person_id": person, "slug": store.AttributeSlugPrimaryChannel, "value": map[string]any{"type": "text", "text": "email"}}
 		if tc.source != "" {
@@ -195,17 +186,19 @@ func TestMCPAttributeProvenance(t *testing.T) {
 		if tc.actor != "" {
 			args["actor"] = tc.actor
 		}
-		require.False(call("set_person_attribute", args).IsError)
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "set_person_attribute", Arguments: args})
+		require.NoError(err)
+		require.False(result.IsError)
 		assert.Contains(approvals[len(approvals)-1], fmt.Sprintf(`"actor":%q`, tc.wantActor))
-		assert.Contains(approvals[len(approvals)-1], fmt.Sprintf(`"source":%q`, tc.wantSource))
-		if tc.supplied == "" {
+		assert.Contains(approvals[len(approvals)-1], `"source":"enrichment"`)
+		if strings.TrimSpace(tc.actor) == "" {
 			assert.NotContains(approvals[len(approvals)-1], `"supplied_by_assistant"`)
 		} else {
-			assert.Contains(approvals[len(approvals)-1], tc.supplied)
+			assert.Contains(approvals[len(approvals)-1], `"supplied_by_assistant":["actor"]`)
 		}
 		values := attributeValues(t, st, person, store.AttributeSlugPrimaryChannel)
 		require.Len(values, 1)
-		assert.Equal(store.Provenance(tc.wantSource), values[0].Source)
+		assert.Equal(store.ProvenanceEnrichment, values[0].Source)
 		assert.Equal(tc.wantActor, *values[0].Actor)
 	}
 }
@@ -253,15 +246,9 @@ func TestMCPAttributeDefinitionMissingETagAfterWrite(t *testing.T) {
 	require := require.New(t)
 	st := lendTestArchive(t)
 	fixture := api.NewServerWithOptions(api.ServerOptions{Config: &config.Config{Data: config.DataConfig{DataDir: t.TempDir()}}, Store: st, Logger: slog.New(slog.DiscardHandler)})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	b := sourceOperationHandlerFixture(t, fixture, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fixture.Router().ServeHTTP(missingETagResponseWriter{w}, r)
 	}))
-	t.Cleanup(server.Close)
-	client, err := daemonclient.New(daemonclient.Config{URL: server.URL, AllowInsecure: true})
-	require.NoError(err)
-	capabilities, err := client.MCPCapabilities(t.Context())
-	require.NoError(err)
-	b := newDaemonMCPOperations(client, capabilities)
 
 	result := attributeOperation(t, b, "create_attribute_definition", map[string]any{"definition": map[string]any{"slug": "favorite_tea", "label": "Favorite tea", "value_type": "text", "field_type": "text"}})
 	require.True(result.IsError)

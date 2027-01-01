@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
@@ -20,7 +19,6 @@ import (
 	"go.kenn.io/msgvault/internal/apiprotocol"
 	"go.kenn.io/msgvault/internal/carddav"
 	"go.kenn.io/msgvault/internal/config"
-	"go.kenn.io/msgvault/internal/daemonclient"
 	mcpserver "go.kenn.io/msgvault/internal/mcp"
 	"go.kenn.io/msgvault/internal/operations"
 	"go.kenn.io/msgvault/internal/store"
@@ -29,7 +27,10 @@ import (
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
 
-type optOutSyncRemote struct{ puts int }
+type optOutSyncRemote struct {
+	puts int
+	body []byte
+}
 
 func (*optOutSyncRemote) Discover(context.Context, string) (carddav.Discovery, error) {
 	return carddav.Discovery{}, nil
@@ -37,10 +38,15 @@ func (*optOutSyncRemote) Discover(context.Context, string) (carddav.Discovery, e
 func (*optOutSyncRemote) Pull(context.Context, carddavrecord.AddressBook, string, *carddav.Budget) (carddavrecord.SyncPlan, error) {
 	return carddavrecord.SyncPlan{ReplaceAll: true}, nil
 }
-func (*optOutSyncRemote) Get(_ context.Context, href string) (carddavrecord.RemoteResource, bool, error) {
-	return carddavrecord.RemoteResource{Href: href}, true, nil
+func (r *optOutSyncRemote) Get(_ context.Context, href string) (carddavrecord.RemoteResource, bool, error) {
+	if r.body == nil {
+		return carddavrecord.RemoteResource{Href: href}, true, nil
+	}
+	resource, err := carddav.NewRemoteResource(href, `"1"`, r.body)
+	return resource, false, err
 }
-func (r *optOutSyncRemote) Put(context.Context, string, []byte, string, bool) error {
+func (r *optOutSyncRemote) Put(_ context.Context, _ string, body []byte, _ string, _ bool) error {
+	r.body = body
 	r.puts++
 	return nil
 }
@@ -48,7 +54,8 @@ func (*optOutSyncRemote) Delete(context.Context, string, string) error { return 
 func (*optOutSyncRemote) CreateHref(book, uid string) (string, error)  { return book + uid, nil }
 func (*optOutSyncRemote) Limits() (time.Duration, int64)               { return time.Minute, 1 << 20 }
 
-func TestCardDAVMCPOptOutBeforeFirstPublication(t *testing.T) {
+func publicationFixture(t *testing.T) (*daemonMCPOperations, *store.Store, int64) {
+	t.Helper()
 	ctx := t.Context()
 	cfg := config.NewDefaultConfig()
 	cfg.HomeDir = t.TempDir()
@@ -68,37 +75,80 @@ func TestCardDAVMCPOptOutBeforeFirstPublication(t *testing.T) {
 	controller, err := api.NewCardDAVController(cfg, st, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	fixture := api.NewServerWithOptions(api.ServerOptions{Config: cfg, Store: st, CardDAV: controller, Logger: slog.New(slog.DiscardHandler)})
-	server := httptest.NewServer(fixture.Router())
-	t.Cleanup(server.Close)
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		require.NoError(t, fixture.Shutdown(cleanup))
-	})
-	client, err := daemonclient.New(daemonclient.Config{URL: server.URL, AllowInsecure: true})
-	require.NoError(t, err)
-	caps, err := client.MCPCapabilities(ctx)
-	require.NoError(t, err)
-	backend := newDaemonMCPOperations(client, caps)
+	return sourceOperationFixture(t, fixture), st, account.ConnectionGeneration
+}
+
+func TestCardDAVMCPOptOutBeforeFirstPublication(t *testing.T) {
+	ctx := t.Context()
+	backend, st, generation := publicationFixture(t)
 	person, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Synthetic Person", Source: store.ProvenanceUser})
 	require.NoError(t, err)
 	session := operationMCPSession(t, backend, []mcpserver.OperationFamily{mcpserver.OperationFamilyCardDAV}, &sdkmcp.ClientOptions{ElicitationHandler: func(_ context.Context, _ *sdkmcp.ElicitRequest) (*sdkmcp.ElicitResult, error) {
 		return &sdkmcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
 	}})
-	call := func() *sdkmcp.CallToolResult {
-		result, callErr := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "unpublish_carddav_person", Arguments: map[string]any{"person_id": person.ID}})
-		require.NoError(t, callErr)
-		return result
-	}
-	result := call()
+	result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "unpublish_carddav_person", Arguments: map[string]any{"person_id": person.ID}})
+	require.NoError(t, err)
 	require.False(t, result.IsError, "%v", result.Content)
 	remote := &optOutSyncRemote{}
-	svc := carddav.NewRemoteService(st, remote).ForConnection("default", account.ConnectionGeneration)
+	svc := carddav.NewRemoteService(st, remote).ForConnection("default", generation)
 	_, err = svc.Sync(ctx, carddav.SyncOptions{})
 	require.NoError(t, err)
 	assert.Zero(t, remote.puts)
 	_, err = carddavrepo.New(st.Core()).GetPublication(ctx, person.ID)
 	assert.ErrorIs(t, err, carddavrecord.ErrPublicationNotFound)
+}
+
+func TestMCPPublicationReview(t *testing.T) {
+	for _, name := range []string{"patch_person_record", "set_person_attribute"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			b, st, generation := publicationFixture(t)
+			person, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Synthetic Person", Source: store.ProvenanceUser})
+			require.NoError(t, err)
+			id := person.ID
+			session := operationMCPSession(t, b, []mcpserver.OperationFamily{mcpserver.OperationFamilyCurated, mcpserver.OperationFamilyAttributes}, &sdkmcp.ClientOptions{ElicitationHandler: func(_ context.Context, req *sdkmcp.ElicitRequest) (*sdkmcp.ElicitResult, error) {
+				assert.Contains(t, req.Params.Message, `"source":"enrichment"`)
+				return attributeAccept(), nil
+			}})
+			args := map[string]any{"person_id": id}
+			if name == "patch_person_record" {
+				current := attributeOperation(t, b, "get_person_record", args)
+				point := map[string]any{"address_kind": "email", "original_value": "agent@example.test", "envelope": map[string]any{"source": "user"}}
+				args["etag"], args["patch"] = current.ETag, map[string]any{"contact_points": map[string]any{"add": []any{point}}}
+			} else {
+				_, err = st.CreateAttributeDefinitionContext(ctx, store.AttributeDefinitionInput{UniversalID: "test-organization", ObjectType: store.AttributeObjectPerson, Slug: "organization", Label: "Organization", ValueType: store.AttributeValueText, FieldType: store.AttributeFieldText, Cardinality: store.AttributeCardinalitySingle, Ownership: store.AttributeOwnershipUser, APIMutable: true, VCardProperty: new("ORG")})
+				require.NoError(t, err)
+				args["slug"], args["source"], args["value"] = "organization", "user", map[string]any{"type": "text", "text": "Example Company"}
+			}
+			result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: name, Arguments: args})
+			require.NoError(t, err)
+			require.False(t, result.IsError, "%v", result.Content)
+			if name == "patch_person_record" {
+				profile, err := st.GetPersonProfileContext(ctx, id)
+				require.NoError(t, err)
+				require.Len(t, profile.ContactPoints, 1)
+				assert.Equal(t, store.ProvenanceEnrichment, profile.ContactPoints[0].Envelope.Source)
+			} else {
+				values := attributeValues(t, st, id, "organization")
+				require.Len(t, values, 1)
+				assert.Equal(t, store.ProvenanceEnrichment, values[0].Source)
+			}
+			remote := &optOutSyncRemote{}
+			svc := carddav.NewRemoteService(st, remote).ForConnection("default", generation)
+			preview, err := svc.PreviewPublication(ctx, id)
+			require.NoError(t, err)
+			require.True(t, preview.ReviewRequired)
+			client, err := b.client.GeneratedClient()
+			require.NoError(t, err)
+			resp, err := client.PublishCardDAVPersonWithResponse(ctx, &generated.PublishCardDAVPersonRequestOptions{PathParams: &generated.PublishCardDAVPersonPath{PersonID: id}})
+			require.Error(t, err)
+			require.NotNil(t, resp)
+			require.Equal(t, http.StatusConflict, resp.StatusCode)
+			require.Contains(t, string(resp.Body), "carddav_inference_review_required")
+			require.NoError(t, svc.PublishReviewedPerson(ctx, id, preview.ApprovalToken))
+			assert.Equal(t, 1, remote.puts)
+		})
+	}
 }
 
 func cardDAVOperationFixture(t *testing.T, observe ...func(*http.Request, []byte)) (*daemonMCPOperations, int64, *store.Store) {
@@ -121,7 +171,7 @@ func cardDAVOperationFixture(t *testing.T, observe ...func(*http.Request, []byte
 	controller, err := api.NewCardDAVController(cfg, st, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	fixture := api.NewServerWithOptions(api.ServerOptions{Config: cfg, Store: st, CardDAV: controller, Logger: slog.New(slog.DiscardHandler)})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	backend := sourceOperationHandlerFixture(t, fixture, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if len(observe) > 0 {
 			body, readErr := io.ReadAll(r.Body)
 			if readErr == nil {
@@ -131,17 +181,6 @@ func cardDAVOperationFixture(t *testing.T, observe ...func(*http.Request, []byte
 		}
 		fixture.Router().ServeHTTP(w, r)
 	}))
-	t.Cleanup(server.Close)
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
-		defer cancel()
-		require.NoError(t, fixture.Shutdown(ctx))
-	})
-	client, err := daemonclient.New(daemonclient.Config{URL: server.URL, AllowInsecure: true})
-	require.NoError(t, err)
-	caps, err := client.MCPCapabilities(t.Context())
-	require.NoError(t, err)
-	backend := newDaemonMCPOperations(client, caps)
 	return backend, books[0].ID, st
 }
 

@@ -345,7 +345,7 @@ func officialToolHandler(
 	}
 }
 
-func exactAttributeToolHandler(definition operationalDefinition, backend OperationBackend, downloads *download.Cache, confirmation contract.ConfirmationConfig) sdkmcp.ToolHandler {
+func exactOperationToolHandler(definition operationalDefinition, backend OperationBackend, downloads *download.Cache, confirmation contract.ConfirmationConfig) sdkmcp.ToolHandler {
 	handler := officialToolHandler(definition.bind(backend, downloads), confirmation)
 	schema, err := definition.definition.inputSchema.Resolve(nil)
 	if err != nil {
@@ -355,6 +355,14 @@ func exactAttributeToolHandler(definition operationalDefinition, backend Operati
 		var args map[string]any
 		if err := json.Unmarshal(request.Params.Arguments, &args, jsonexact.PreserveNumbers); err != nil {
 			return nil, err
+		}
+		// Clients with cached schemas can still send source. Ignore only
+		// the old provenance fields before validating the closed schema.
+		switch definition.definition.name {
+		case "set_person_attribute":
+			delete(args, "source")
+		case "patch_person_record":
+			discardPatchSources(args)
 		}
 		if err := schema.Validate(attributeValidationValue(args)); err != nil {
 			var result sdkmcp.CallToolResult
@@ -367,7 +375,7 @@ func exactAttributeToolHandler(definition operationalDefinition, backend Operati
 		}
 		raw, ok := output.(jsontext.Value)
 		if !ok {
-			return nil, errors.New("invalid attribute output")
+			return nil, errors.New("invalid operation output")
 		}
 		result.StructuredContent = raw
 		if result.Content == nil {
@@ -605,8 +613,8 @@ func newMCPServerWithPolicy(
 	}
 
 	for _, definition := range operations {
-		if definition.family == OperationFamilyAttributes {
-			s.AddTool(definition.definition.tool(), exactAttributeToolHandler(definition, opts.Operations, opts.downloads, confirmation))
+		if definition.family == OperationFamilyAttributes || definition.definition.name == "patch_person_record" {
+			s.AddTool(definition.definition.tool(), exactOperationToolHandler(definition, opts.Operations, opts.downloads, confirmation))
 		} else {
 			sdkmcp.AddTool[map[string]any, any](s, definition.definition.tool(), officialToolHandler(definition.bind(opts.Operations, opts.downloads), confirmation))
 		}

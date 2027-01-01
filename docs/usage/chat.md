@@ -1358,6 +1358,12 @@ passing the same person ID and, for media, the same media ID on every chunk.
 
 When curated writes are enabled, `patch_person_record` applies adds and
 supersedes atomically using the exact ETag and leaves unknown fields stored.
+MCP saves all added values as `enrichment` and ignores any `source` the assistant
+sends. You can omit `envelope` if you have no other metadata to add.
+[Review the card](people-carddav.md#review-inferred-changes-before-they-are-exported)
+before publishing new names, contact points, or addresses to your address book.
+Dates, categories, and media alone don't trigger this review.
+
 Each call requires explicit client confirmation, and the client is responsible
 for getting your approval. The disclosure sends media byte size and SHA-256
 instead of base64 data. Disclosures cap at 13 MiB, and larger disclosures are
@@ -1402,7 +1408,11 @@ with `list_person_attributes`, `list_attribute_definitions`, and
 approved changes with `set_person_attribute`, `clear_person_attribute`,
 `create_attribute_definition`, `patch_attribute_definition`, and
 `delete_attribute_definition`. Notes edits go
-through `update_person_notes`; attribute writes default to enrichment by `mcp`. Set and clear show
+through `update_person_notes`. `set_person_attribute` always saves values as
+`enrichment` and ignores any `source` the assistant sends. The actor defaults
+to `mcp`. If the value appears on your address book card, you need to
+[review the card](people-carddav.md#review-inferred-changes-before-they-are-exported)
+before publishing it. Set and clear show
 the value being replaced, and the write fails if it changes or an empty slot is filled. JSON numbers
 keep their spelling, except values SQLite or PostgreSQL stored before this change; HTTP protocol `2026-07-28`
 and newer rejects numbers outside the float64 range, such as `1e400`. Listings and previews over
