@@ -184,7 +184,7 @@ func (q *question) usesRequestWords() bool {
 
 func requestWord(form string) bool {
 	switch form {
-	case "know", "people", "anyone", "someone", "love", "like", "enjoy", "live", "work", "based", "who", "i'm", "i’m", "there",
+	case "know", "people", "anyone", "someone", "love", "like", "enjoy", "live", "work", "based", "who", "i'm", "i’m", "going", "there",
 		"friends", "contacts", "person", "everyone", "everybody", "anybody", "somebody", "you", "show", "find", "list", "about", "into":
 		return true
 	}
