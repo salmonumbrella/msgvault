@@ -41,6 +41,17 @@ func (b *testBackend) Search(context.Context, vector.GenerationID, []float32, in
 	panic("person search must not call the message corpus")
 }
 
+func (b *testBackend) ListPersonRevisions(_ context.Context, gen vector.GenerationID) (map[int64]string, error) {
+	if gen != b.active.ID {
+		return nil, vector.ErrNoActiveGeneration
+	}
+	revisions := make(map[int64]string, len(b.personHits))
+	for _, hit := range b.personHits {
+		revisions[hit.PersonID] = hit.Revision
+	}
+	return revisions, nil
+}
+
 func (b *testBackend) SearchPeople(
 	_ context.Context, generation vector.GenerationID, queryVector []float32, limit int, personIDs []int64,
 ) ([]vector.PersonHit, error) {
@@ -300,6 +311,15 @@ func TestEngineSearchAmong(t *testing.T) {
 }
 
 func TestEngineSearchAmongIncompleteCoverage(t *testing.T) {
+	backend := &testBackend{
+		active: &vector.Generation{ID: 7, Fingerprint: "test:3:rperson-semantic-v1"},
+	}
+	embedder := &testEmbedder{}
+	empty := newTestEngine(backend, &testStore{}, embedder)
+	_, emptyErr := empty.SearchAmong(t.Context(), "gardening", 2, []int64{1, 2})
+	require.ErrorIs(t, emptyErr, ErrPersonCoverageIncomplete)
+	assert.Empty(t, embedder.calls)
+
 	engine, _ := newSearchAmongEngine("old")
 	engine.config.PersonCoverage = func(context.Context, vector.GenerationID) (Coverage, error) {
 		return Coverage{Mismatched: 1}, nil
