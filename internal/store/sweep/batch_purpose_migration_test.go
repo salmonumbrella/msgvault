@@ -18,9 +18,9 @@ const legacyPersonSweepBatchPurposeCheck = `CHECK (
 	(call_ordinal = 1 AND purpose = 'repair'))`
 
 // installLegacyPersonSweepBatchPurpose puts the call journal back into its
-// previous shape, rows included, so the migration runs against an archive that
+// pre-brief shape, rows included, so the migration runs against an archive that
 // already spent extraction calls.
-func installLegacyPersonSweepBatchPurpose(t *testing.T, st *store.Store, check string) {
+func installLegacyPersonSweepBatchPurpose(t *testing.T, st *store.Store) {
 	t.Helper()
 	requirements := require.New(t)
 	if st.IsPostgreSQL() {
@@ -29,7 +29,7 @@ func installLegacyPersonSweepBatchPurpose(t *testing.T, st *store.Store, check s
 				DROP CONSTRAINT IF EXISTS person_sweep_batches_call_coordinate_check;
 			ALTER TABLE person_sweep_batches
 				ADD CONSTRAINT person_sweep_batches_call_coordinate_check `+
-			check)
+			legacyPersonSweepBatchPurposeCheck)
 		requirements.NoError(err)
 		return
 	}
@@ -62,7 +62,7 @@ func installLegacyPersonSweepBatchPurpose(t *testing.T, st *store.Store, check s
 			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			completed_at TEXT,
 			CONSTRAINT person_sweep_batches_call_coordinate_check `+
-		check+`,
+		legacyPersonSweepBatchPurposeCheck+`,
 			PRIMARY KEY (attempt_id, batch_ordinal, call_ordinal)
 		);
 		INSERT INTO person_sweep_batches_legacy SELECT * FROM person_sweep_batches;
@@ -115,22 +115,30 @@ func TestPersonSweepBatchPurposeMigrationPreservesExtractionRowsAndAdmitsBriefCa
 		checks.Equal(want, got)
 	}
 
-	installLegacyPersonSweepBatchPurpose(t, st, legacyPersonSweepBatchPurposeCheck)
+	// A fresh archive already accepts both note capture coordinates.
+	requirements.NoError(insert(2, 0, "note_capture"))
+	requirements.NoError(insert(2, 1, "note_capture_repair"))
+	_, err = st.DB().ExecContext(ctx, st.Rebind(
+		"DELETE FROM person_sweep_batches WHERE attempt_id = ? AND batch_ordinal = 2"), f.AttemptID)
+	requirements.NoError(err)
+
+	installLegacyPersonSweepBatchPurpose(t, st)
 	requirements.Error(insert(1, 0, "brief"))
 	upgrade("person_sweep_batch_purpose_v2")
 	checkRows("primary", "repair")
 	requirements.NoError(insert(1, 0, "brief"))
-	requirements.Error(insert(2, 0, "brief_repair"))
-	upgrade("person_sweep_batch_purpose_v2")
-	checkRows("primary", "repair", "brief")
-
-	installLegacyPersonSweepBatchPurpose(t, st, `CHECK ((call_ordinal=0 AND purpose IN ('primary','brief')) OR (call_ordinal=1 AND purpose IN ('repair','brief_repair')))`)
 	requirements.NoError(insert(1, 1, "brief_repair"))
+	requirements.Error(insert(2, 0, "brief_repair"))
 	requirements.Error(insert(2, 0, "note_capture"))
+	requirements.Error(insert(2, 1, "note_capture_repair"))
+	upgrade("person_sweep_batch_purpose_v2")
+	checkRows("primary", "repair", "brief", "brief_repair")
+
 	upgrade("person_sweep_batch_purpose_v3")
 	requirements.NoError(insert(2, 0, "note_capture"))
 	requirements.NoError(insert(2, 1, "note_capture_repair"))
 	requirements.Error(insert(3, 1, "note_capture"))
+	requirements.Error(insert(3, 0, "note_capture_repair"))
 	checkRows("primary", "repair", "brief", "brief_repair", "note_capture", "note_capture_repair")
 }
 

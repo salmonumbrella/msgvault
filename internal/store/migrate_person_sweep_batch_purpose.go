@@ -6,33 +6,43 @@ import (
 	"strings"
 )
 
-// Both upgrade markers rebuild directly to the current purpose vocabulary.
 func (s *Store) migratePersonSweepBatchPurposeV2(ctx context.Context) error {
-	return s.runMaintenance(ctx, func(ctx context.Context, tx *loggedTx) error {
-		if s.IsPostgreSQL() {
-			return migratePersonSweepBatchPurposeV2PostgreSQL(ctx, tx)
-		}
-		return migratePersonSweepBatchPurposeV2SQLite(ctx, tx)
-	})
+	const condition = `(
+				(call_ordinal = 0 AND purpose IN ('primary', 'brief')) OR
+				(call_ordinal = 1 AND purpose IN ('repair', 'brief_repair'))
+			)`
+	return s.migratePersonSweepBatchPurpose(ctx, condition, "'brief_repair'")
 }
 
-// personSweepBatchPurposeCheck is the widened coupling constraint, written once
-// so the migration and the rebuilt table cannot drift from each other.
-const personSweepBatchPurposeCheck = `CHECK (
+func (s *Store) migratePersonSweepBatchPurposeV3(ctx context.Context) error {
+	const condition = `(
 				(call_ordinal = 0 AND purpose IN ('primary', 'brief', 'note_capture')) OR
 				(call_ordinal = 1 AND purpose IN ('repair', 'brief_repair', 'note_capture_repair'))
 			)`
+	return s.migratePersonSweepBatchPurpose(ctx, condition, "'note_capture_repair'")
+}
 
-func migratePersonSweepBatchPurposeV2SQLite(ctx context.Context, tx *loggedTx) error {
+// Use the same condition to validate existing rows and constrain new calls.
+func (s *Store) migratePersonSweepBatchPurpose(ctx context.Context, condition, addedPurpose string) error {
+	return s.runMaintenance(ctx, func(ctx context.Context, tx *loggedTx) error {
+		if err := validatePersonSweepBatchPurposeRows(ctx, tx, condition); err != nil {
+			return err
+		}
+		check := "CHECK " + condition
+		if s.IsPostgreSQL() {
+			return migratePersonSweepBatchPurposePostgreSQL(ctx, tx, check)
+		}
+		return migratePersonSweepBatchPurposeSQLite(ctx, tx, check, addedPurpose)
+	})
+}
+
+func migratePersonSweepBatchPurposeSQLite(ctx context.Context, tx *loggedTx, check, addedPurpose string) error {
 	var definition string
 	if err := tx.QueryRowContext(ctx, `SELECT sql FROM sqlite_master
 		WHERE type = 'table' AND name = 'person_sweep_batches'`).Scan(&definition); err != nil {
 		return fmt.Errorf("inspect person sweep call journal purposes: %w", err)
 	}
-	if err := validatePersonSweepBatchPurposeRows(ctx, tx); err != nil {
-		return err
-	}
-	if strings.Contains(definition, "'note_capture_repair'") {
+	if strings.Contains(definition, addedPurpose) {
 		return nil
 	}
 	statements := []string{
@@ -64,7 +74,7 @@ func migratePersonSweepBatchPurposeV2SQLite(ctx context.Context, tx *loggedTx) e
 			)),
 			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			completed_at TEXT,
-			CONSTRAINT person_sweep_batches_call_coordinate_check ` + personSweepBatchPurposeCheck + `,
+			CONSTRAINT person_sweep_batches_call_coordinate_check ` + check + `,
 			PRIMARY KEY (attempt_id, batch_ordinal, call_ordinal)
 		)`,
 		`INSERT INTO person_sweep_batches_purpose_v2 (
@@ -92,17 +102,14 @@ func migratePersonSweepBatchPurposeV2SQLite(ctx context.Context, tx *loggedTx) e
 	return nil
 }
 
-func migratePersonSweepBatchPurposeV2PostgreSQL(ctx context.Context, tx *loggedTx) error {
-	if err := validatePersonSweepBatchPurposeRows(ctx, tx); err != nil {
-		return err
-	}
+func migratePersonSweepBatchPurposePostgreSQL(ctx context.Context, tx *loggedTx, check string) error {
 	if _, err := tx.ExecContext(ctx, `ALTER TABLE person_sweep_batches
 		DROP CONSTRAINT IF EXISTS person_sweep_batches_call_coordinate_check`); err != nil {
 		return fmt.Errorf("drop person sweep call journal purpose constraint: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `ALTER TABLE person_sweep_batches
 		ADD CONSTRAINT person_sweep_batches_call_coordinate_check `+
-		personSweepBatchPurposeCheck); err != nil {
+		check); err != nil {
 		return fmt.Errorf("create person sweep call journal purpose constraint: %w", err)
 	}
 	return nil
@@ -111,12 +118,10 @@ func migratePersonSweepBatchPurposeV2PostgreSQL(ctx context.Context, tx *loggedT
 // validatePersonSweepBatchPurposeRows refuses to widen the constraint over rows
 // the widened vocabulary would still reject, so a corrupt journal fails the
 // upgrade loudly instead of at the next insert.
-func validatePersonSweepBatchPurposeRows(ctx context.Context, tx *loggedTx) error {
+func validatePersonSweepBatchPurposeRows(ctx context.Context, tx *loggedTx, condition string) error {
 	var invalid int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM person_sweep_batches
-		WHERE NOT ((call_ordinal = 0 AND purpose IN ('primary', 'brief', 'note_capture')) OR
-		           (call_ordinal = 1 AND purpose IN ('repair', 'brief_repair', 'note_capture_repair')))`,
-	).Scan(&invalid); err != nil {
+		WHERE NOT `+condition).Scan(&invalid); err != nil {
 		return fmt.Errorf("validate person sweep call journal purposes: %w", err)
 	}
 	if invalid != 0 {
