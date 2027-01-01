@@ -13,7 +13,8 @@ describe('AssistantSettings', () => {
     expect(chosen('Another device')).toBe('true');
     expect(chosen('Read only')).toBe('true');
     expect(container.querySelector('pre')?.textContent).toContain("claude mcp add --transport http --scope user msgvault 'https://archive.example.com/mcp'");
-    expect(screen.getByRole('note').textContent).toContain('The /mcp address is read-only. Before you use this setup, set MSGVAULT_API_KEY');
+    expect(screen.getByRole('note').textContent).toContain('The /mcp address is read-only.');
+    expect(screen.getByText(/^Before you use this setup, set MSGVAULT_API_KEY/).nextElementSibling?.textContent).toContain('in bash or zsh');
     expect(screen.queryByText(/This address works only/)).toBeNull();
   });
 
@@ -30,7 +31,7 @@ describe('AssistantSettings', () => {
     expect(container.querySelector('pre')?.textContent).toContain("--url 'https://archive.example.com/mcp/writes'");
     expect(screen.getByRole('note').textContent).toContain('msgvault serve --mcp-allow-writes');
     expect(screen.getByRole('note').textContent).toContain('MCP protocol 2026-07-28 or newer');
-    expect(screen.getByRole('note').textContent).toContain(
+    expect(screen.getByText(/^Before you use this setup/).textContent).toContain(
       'The key comes from the server’s environment, or from api_key, api_key_file or api_key_env under [server] in config.toml. If none of those is set, use tokens/server-api-key in the data folder.',
     );
   });

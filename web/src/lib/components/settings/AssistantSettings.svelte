@@ -38,8 +38,8 @@
     !remote
       ? 'msgvault mcp can already make some changes. Flags such as --allow-profile-writes, added to the mcp arguments, allow more.'
       : access === 'read'
-        ? `The /mcp address is read-only. ${keyNote}`
-        : `/mcp/writes needs msgvault serve --mcp-allow-writes. Some write tools also need their own --mcp-allow-* flag. Some also need a client that uses MCP protocol 2026-07-28 or newer; older clients don’t get them or can’t run them. ${keyNote}`,
+        ? 'The /mcp address is read-only.'
+        : '/mcp/writes needs msgvault serve --mcp-allow-writes. Some write tools also need their own --mcp-allow-* flag. Some also need a client that uses MCP protocol 2026-07-28 or newer; older clients don’t get them or can’t run them.',
   );
 </script>
 
@@ -92,6 +92,7 @@
   {/if}
 
   <div class="setup">
+    {#if remote}<p>{keyNote}</p>{/if}
     <p>{setup.steps}</p>
     {#if setup.install}<a href={setup.install.href}>{setup.install.label}</a>{/if}
     {#key setup.code}
