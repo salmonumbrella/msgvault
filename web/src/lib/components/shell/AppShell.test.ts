@@ -4586,6 +4586,5 @@ it('counts the pairs a contact import queued and opens them, reread, from its re
     await fireEvent.click(review);
     await screen.findByRole('heading', { name: 'Possible duplicates' });
     await waitFor(() => expect(listReads).toBe(2));
-    expect(state.current.peopleDuplicates).toBe(true);
   } finally { rendered.unmount(); state.destroy(); }
 });

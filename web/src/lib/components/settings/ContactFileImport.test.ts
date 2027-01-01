@@ -228,6 +228,10 @@ describe('ContactFileImport', () => {
     const first = render(ContactFileImport, { client: fakeDaemon().client });
     expect(screen.getByRole('tab', { name: 'Apple' }).getAttribute('aria-selected')).toBe('true');
     await fireEvent.click(screen.getByRole('tab', { name: 'LinkedIn' }));
+    first.unmount();
+    render(ContactFileImport, { client: fakeDaemon().client });
+    expect(screen.getByRole('tab', { name: 'LinkedIn' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByText('Connections.csv only')).toBeDefined();
     // Another browser tab choosing a source leaves this page where it is.
     localStorage.setItem('msgvault.contactImportSource', 'google');
     // The test setup's localStorage isn't jsdom's Storage, which StorageEvent's constructor demands.
@@ -235,18 +239,13 @@ describe('ContactFileImport', () => {
     Object.defineProperty(external, 'storageArea', { value: localStorage });
     await fireEvent(window, external);
     expect(screen.getByRole('tab', { name: 'LinkedIn' }).getAttribute('aria-selected')).toBe('true');
-    localStorage.setItem('msgvault.contactImportSource', 'linkedin');
-    first.unmount();
-    render(ContactFileImport, { client: fakeDaemon().client });
-    expect(screen.getByRole('tab', { name: 'LinkedIn' }).getAttribute('aria-selected')).toBe('true');
-    expect(screen.getByText('Connections.csv only')).toBeDefined();
   });
 
   it('warns that an earlier Facebook import is not recognised in a newer export', async () => {
     localStorage.setItem('msgvault.contactImportSource', 'facebook');
     const daemon = fakeDaemon();
     const view = render(ContactFileImport, { client: daemon.client });
-    await choose(new NodeFile(['{"friends_v2":[]}'], 'friends.json') as unknown as File, view.container);
+    await choose(new NodeFile(['{"friends_v2":[{"name":"Mira Example"}]}'], 'friends.json') as unknown as File, view.container);
     await screen.findByText("If you've imported Facebook friends before, a newer export adds them all again.");
   });
 });
