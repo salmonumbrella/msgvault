@@ -20308,7 +20308,7 @@ components:
         - date_kind
         - "on"
         - days_until
-        type: object
+      type: object
     UpdateDailyNoteEntryRequest:
       additionalProperties: false
       properties:
