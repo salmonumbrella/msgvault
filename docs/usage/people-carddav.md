@@ -449,7 +449,7 @@ Renaming the person locally takes the display name back from the card.
 For cards you haven't published, phone numbers and email addresses keep
 updating after you rename, track, or tag someone, or split a merged profile.
 Sync keeps details you add by hand. If you remove or replace a name, number,
-or email address imported from the card, the next change to that card needs
+or email address imported from the card, a remote change to that detail needs
 [review](#resolve-competing-edits). The first sync after upgrading also
 checks subscribed books for changes earlier versions missed. It leaves
 published cards and unresolved conflicts alone during that check.

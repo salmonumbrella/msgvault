@@ -439,17 +439,12 @@ func parseRemoteResource(href, etag string, body []byte) (carddavrecord.RemoteRe
 		case "EMAIL", "TEL":
 			// Matching sees the same decoded address participant binding does;
 			// an undecodable legacy value cannot support a match.
-			decoded, err := vcard.DecodeLegacyRawValue(property)
-			if err != nil {
-				continue
-			}
-			property.RawValue = decoded
-			value, uri, err := vcard.ContactPointValue(envelope.RenderMetadata.StoredVersion, property)
+			kind, value, uri, err := store.CardDAVContactValue(envelope.RenderMetadata.StoredVersion, property)
 			if err != nil {
 				continue
 			}
 			if value != "" {
-				if strings.EqualFold(property.Name, "EMAIL") {
+				if kind == store.ContactAddressEmail {
 					resource.Emails = append(resource.Emails, value)
 				} else {
 					if uri != "" {

@@ -670,7 +670,7 @@ func TestImportConnectionIdentityChangeReviewsExposedInferredFullName(t *testing
 	}
 }
 
-func TestKeepRemoteFullNameRemovalReviewsInferredNameInAnotherBook(t *testing.T) {
+func TestPullFullNameRemovalReviewsInferredNameInAnotherBook(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
 		source         store.Provenance
@@ -737,9 +737,7 @@ func TestKeepRemoteFullNameRemovalReviewsInferredNameInAnotherBook(t *testing.T)
 			require.NoError(err)
 			conflicts, err := service.ListConflicts(t.Context())
 			require.NoError(err)
-			require.Len(conflicts, 1)
-			require.Equal(mapping.Href, conflicts[0].Href)
-			require.NoError(service.ResolveConflict(t.Context(), conflicts[0].ID, ResolutionKeepRemote))
+			require.Empty(conflicts)
 
 			preview, err = service.PreviewPublication(t.Context(), personID)
 			require.NoError(err)

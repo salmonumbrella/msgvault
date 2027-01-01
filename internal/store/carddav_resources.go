@@ -502,8 +502,8 @@ func (s *Store) cardDAVResourceNeedsConflictTx(
 			return exposed, nil, err
 		}
 	}
-	// For unpublished imports only a retired mapping signals a competing
-	// local edit. Repair keeps retired occurrences without restoring them.
+	// For unpublished imports, a change to a retired occurrence competes
+	// with a local edit. Unchanged retired occurrences stay retired.
 	unsafe, err := s.cardDAVRebaseDisplacesOwnerTx(ctx, tx, *resource.PersonID, envelope, dropped, !published && !repair)
 	if err != nil || unsafe {
 		return unsafe && !repair, nil, err
@@ -539,7 +539,7 @@ func cardDAVContactGap(snapshot *PersonVCardSnapshot, envelope vcard.ResourceEnv
 		}
 	}
 	return slices.ContainsFunc(envelope.Residue, func(o vcard.PropertyOccurrence) bool {
-		kind, value, _ := cardDAVContactValue(envelope.RenderMetadata.StoredVersion, o.Property)
+		kind, value, _, _ := CardDAVContactValue(envelope.RenderMetadata.StoredVersion, o.Property)
 		if value == "" {
 			return false
 		}
@@ -608,8 +608,8 @@ func (s *Store) cardDAVRebaseDisplacesOwnerTx(
 		var protected bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+mapping.Table+` WHERE id = ?
 			AND (person_id <> ? OR ((active_until IS NOT NULL OR superseded_at IS NOT NULL)
-			AND (? OR NOT (source = ? AND COALESCE(source_ref, '') = ? AND COALESCE(source_resource_uid, '') = ?)))))`,
-			mapping.RowID, personID, protectRetired, ProvenanceCardDAVImport, incoming.SourceRef, incoming.Href).Scan(&protected); err != nil {
+			AND NOT (source = ? AND COALESCE(source_ref, '') = ? AND COALESCE(source_resource_uid, '') = ?))))`,
+			mapping.RowID, personID, ProvenanceCardDAVImport, incoming.SourceRef, incoming.Href).Scan(&protected); err != nil {
 			return false, err
 		}
 		if protected {
@@ -1498,7 +1498,7 @@ func (s *Store) addCardDAVImportedProjectionTx(
 			}
 			value = strings.TrimSpace(value)
 		} else {
-			kind, value, uri = cardDAVContactValue(incoming.RenderMetadata.StoredVersion, property)
+			kind, value, uri, _ = CardDAVContactValue(incoming.RenderMetadata.StoredVersion, property)
 		}
 		if value == "" {
 			continue
@@ -1539,11 +1539,15 @@ func (s *Store) addCardDAVImportedProjectionTx(
 		if uri != "" {
 			point.URI = &uri
 		}
+		skip, err := skipCardDAVPointTx(ctx, tx, personID, point)
+		if err != nil {
+			return err
+		}
+		if skip {
+			continue
+		}
 		added, err := s.addPersonContactPointTx(ctx, tx, personID, point)
 		if err != nil {
-			if point.AddressKind == ContactAddressPhone && errors.Is(err, ErrNormalizationRejected) {
-				continue
-			}
 			return err
 		}
 		identity := occurrence.Identity
@@ -1557,8 +1561,27 @@ func (s *Store) addCardDAVImportedProjectionTx(
 	return nil
 }
 
-// Ignore undecodable addresses on both import and catch-up.
-func cardDAVContactValue(version vcard.Version, property vcard.Property) (ContactAddressKind, string, string) {
+// Leave an equivalent hand-added address under user ownership. The card
+// occurrence stays unmapped so later pulls cannot replace the user's row.
+func skipCardDAVPointTx(ctx context.Context, tx *loggedTx, personID int64, point PersonContactPointInput) (bool, error) {
+	normalized, err := NormalizeServiceValue(nil, point.AddressKind, point.OriginalValue)
+	if err != nil {
+		if point.AddressKind == ContactAddressPhone && errors.Is(err, ErrNormalizationRejected) {
+			return true, nil
+		}
+		return false, err
+	}
+	var held bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM person_contact_points
+		WHERE person_id = ? AND address_kind = ? AND service_id IS NULL AND normalized_value = ?
+		  AND source = ? AND active_until IS NULL AND superseded_at IS NULL)`,
+		personID, point.AddressKind, normalized, ProvenanceUser).Scan(&held)
+	return held, err
+}
+
+// CardDAVContactValue decodes a TEL or EMAIL, retaining its kind on failure
+// so participant matching can mark that kind uncertain.
+func CardDAVContactValue(version vcard.Version, property vcard.Property) (ContactAddressKind, string, string, error) {
 	var kind ContactAddressKind
 	switch strings.ToUpper(property.Name) {
 	case "TEL":
@@ -1566,18 +1589,15 @@ func cardDAVContactValue(version vcard.Version, property vcard.Property) (Contac
 	case "EMAIL":
 		kind = ContactAddressEmail
 	default:
-		return "", "", ""
+		return "", "", "", nil
 	}
 	decoded, err := vcard.DecodeLegacyRawValue(property)
 	if err != nil {
-		return "", "", ""
+		return kind, "", "", err
 	}
 	property.RawValue = decoded
 	value, uri, err := vcard.ContactPointValue(version, property)
-	if err != nil {
-		return "", "", ""
-	}
-	return kind, strings.TrimSpace(value), uri
+	return kind, value, uri, err
 }
 
 // copyCardDAVNameParameters keeps the parameters that name projection renders
