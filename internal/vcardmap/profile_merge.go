@@ -346,7 +346,10 @@ func projectedEdits(
 				continue
 			}
 			if address := binding.property.ImportedAddress; address != nil {
-				details, _ := vcard.ReadCardDetails(envelope.RenderMetadata.StoredVersion, []vcard.PropertyOccurrence{{Property: original}})
+				details, _, err := vcard.ReadCardDetails(envelope.RenderMetadata.StoredVersion, []vcard.PropertyOccurrence{{Property: original}})
+				if err != nil {
+					return nil, err
+				}
 				if len(details) == 1 && *details[0].Address == *address {
 					continue
 				}

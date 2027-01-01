@@ -417,6 +417,10 @@ Remote edits update imported addresses on untouched or published profiles.
 Addresses you entered stay yours. Tracking or renaming an unpublished person
 stops later address updates, just as it does for phone numbers.
 
+If the server deletes a card or you stop subscribing to its book, a profile
+you keep loses the addresses imported from that card. Unpublishing the
+profile from msgvault keeps those addresses.
+
 When you upgrade, msgvault reads saved cards once to fill in missing addresses,
 even for contacts you tracked or renamed. It skips cards with a pending write
 or an unresolved conflict. Keeping the server's version imports its addresses

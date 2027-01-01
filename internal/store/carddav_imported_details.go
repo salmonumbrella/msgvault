@@ -10,8 +10,35 @@ import (
 	"strings"
 
 	"go.kenn.io/msgvault/internal/store/carddavrecord"
+	"go.kenn.io/msgvault/internal/store/personmerge"
 	"go.kenn.io/msgvault/internal/vcard"
 )
+
+// Keep the table order stable for updates and prepared queries.
+var importedTables = []struct{ table, field string }{
+	{personNamesTableName, "formatted"},
+	{personmerge.PersonContactPointsTableName, "original_value"},
+	{personAddressesTableName, "value"},
+}
+
+func importedField(table string) string {
+	for _, rule := range importedTables {
+		if rule.table == table {
+			return rule.field
+		}
+	}
+	return ""
+}
+
+func importedRows(filter string, values ...any) (string, []any) {
+	var queries []string
+	var args []any
+	for _, rule := range importedTables {
+		queries = append(queries, "SELECT 1 FROM "+rule.table+" WHERE "+filter)
+		args = append(args, values...)
+	}
+	return "EXISTS (" + strings.Join(queries, " UNION ALL ") + ")", args
+}
 
 func importedCardDAVEnvelope(card *vcard.ResourceEnvelope, occurrence vcard.PropertyOccurrence) ValueEnvelopeInput {
 	id := occurrence.Identity
@@ -22,15 +49,18 @@ func importedCardDAVEnvelope(card *vcard.ResourceEnvelope, occurrence vcard.Prop
 	}
 }
 
-func mapCardDAVImport(card *vcard.ResourceEnvelope, id vcard.PropertyIdentity, table string, rowID int64, field string) {
+func mapCardDAVImport(card *vcard.ResourceEnvelope, id vcard.PropertyIdentity, table string, rowID int64) {
 	card.NativeMappings = slices.DeleteFunc(card.NativeMappings, func(m vcard.NativeMapping) bool { return m.Identity.Equal(id) })
 	card.NativeMappings = append(card.NativeMappings, vcard.NativeMapping{
-		Identity: id, SourceRef: card.SourceRef, Table: table, RowID: rowID, Field: field, Kind: vcard.HandlingNative,
+		Identity: id, SourceRef: card.SourceRef, Table: table, RowID: rowID, Field: importedField(table), Kind: vcard.HandlingNative,
 	})
 }
 
 func (s *Store) importCardDAVAddressesTx(ctx context.Context, tx *loggedTx, personID int64, card *vcard.ResourceEnvelope, skipped map[string]bool) (bool, error) {
-	details, unread := vcard.ReadCardDetails(card.RenderMetadata.StoredVersion, card.PropertyTree)
+	details, unread, err := vcard.ReadCardDetails(card.RenderMetadata.StoredVersion, card.PropertyTree)
+	if err != nil {
+		return false, err
+	}
 	if len(unread) > 0 {
 		slog.Warn("unread CardDAV properties", "property", "ADR", "count", len(unread))
 	}
@@ -66,7 +96,7 @@ func (s *Store) importCardDAVAddressesTx(ctx context.Context, tx *loggedTx, pers
 			return false, err
 		}
 		current = append(current, *row)
-		mapCardDAVImport(card, id, personAddressesTableName, row.Envelope.ID, "value")
+		mapCardDAVImport(card, id, personAddressesTableName, row.Envelope.ID)
 		changed = true
 	}
 	return changed, nil
@@ -77,6 +107,7 @@ const currentCardDAVSource = `person_id = r.person_id AND source = '` + carddavr
 	AND active_until IS NULL AND superseded_at IS NULL`
 
 func (s *Store) backfillCardDAVAddresses(ctx context.Context) error {
+	imported, _ := importedRows(currentCardDAVSource)
 	var id int64
 	for {
 		done := false
@@ -91,9 +122,7 @@ func (s *Store) backfillCardDAVAddresses(ctx context.Context) error {
 					AND p.address_book_id = r.address_book_id AND p.href = r.href AND p.pending_operation IS NOT NULL)
 				AND (r.owns_display_name OR EXISTS (SELECT 1 FROM carddav_publications p
 					WHERE p.person_id = r.person_id AND p.address_book_id = r.address_book_id AND p.href = r.href AND p.desired)
-					OR EXISTS (SELECT 1 FROM person_names WHERE `+currentCardDAVSource+`)
-					OR EXISTS (SELECT 1 FROM person_contact_points WHERE `+currentCardDAVSource+`)
-					OR EXISTS (SELECT 1 FROM person_addresses WHERE `+currentCardDAVSource+`))
+					OR `+imported+`)
 				ORDER BY r.id LIMIT 1`, id).Scan(&id, &bookID, &personID, &href, &hash)
 			if errors.Is(err, sql.ErrNoRows) {
 				done = true
@@ -137,20 +166,25 @@ func (s *Store) backfillCardDAVAddresses(ctx context.Context) error {
 			if err := s.putCardDAVPreparedEnvelopeTx(ctx, tx, bookID, personID, href, card.ResourceEnvelope); err != nil {
 				return err
 			}
-			if err := s.bumpPersonRevisionsTx(ctx, tx, personID); err != nil {
-				return err
-			}
-			if err := s.invalidatePersonEnrichmentIdentitiesAfterRevisionTx(ctx, tx, personID); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE carddav_resources SET person_revision_at_bind = person_revision_at_bind + 1
-				WHERE person_id = ? AND person_revision_at_bind = ?`, personID, before.Profile.Person.Revision); err != nil {
-				return err
-			}
-			return s.refreshCardDAVLocalHashesTx(ctx, tx, clean)
+			return s.finishCardDAVAddressChangeTx(ctx, tx, personID, before.Profile.Person.Revision, clean)
 		})
 		if err != nil || done {
 			return err
 		}
 	}
+}
+
+// Keep other cards clean only if they matched the person before this change.
+func (s *Store) finishCardDAVAddressChangeTx(ctx context.Context, tx *loggedTx, personID, revision int64, clean []int64) error {
+	if err := s.bumpPersonRevisionsTx(ctx, tx, personID); err != nil {
+		return err
+	}
+	if err := s.invalidatePersonEnrichmentIdentitiesAfterRevisionTx(ctx, tx, personID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE carddav_resources SET person_revision_at_bind = person_revision_at_bind + 1
+		WHERE person_id = ? AND person_revision_at_bind = ?`, personID, revision); err != nil {
+		return err
+	}
+	return s.refreshCardDAVLocalHashesTx(ctx, tx, clean)
 }

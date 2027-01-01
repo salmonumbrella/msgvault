@@ -12,8 +12,9 @@ func TestReadCardDetailsAddresses(t *testing.T) {
 		`item1.ADR;LABEL="Office^nAnnex";GEO="geo:1,2";TZ=UTC:Box;Suite;Lane\, East;City;State;12345;Land;Room 5` + "\r\n" +
 		"ADR:;;;;;;\r\nADR;LABEL=Home:;;;;;;\r\nEND:VCARD\r\n"))
 	require.NoError(t, err)
-	details, unread := ReadCardDetails(Version40, card.PropertyTree)
-	assert.Equal(t, []UnreadDetail{{Property: "ADR"}}, unread)
+	details, unread, err := ReadCardDetails(Version40, card.PropertyTree)
+	require.NoError(t, err)
+	assert.Equal(t, []UnreadDetail{{Property: "ADR", Reason: UnreadValue}}, unread)
 	require.Len(t, details, 2)
 	assert.Equal(t, DetailAddress, details[0].Kind)
 	assert.Equal(t, "item1", details[0].Occurrence.Identity.Group)
@@ -27,8 +28,9 @@ func TestReadCardDetailsLegacyAddresses(t *testing.T) {
 		"ADR;CHARSET=ISO-8859-1;ENCODING=QUOTED-PRINTABLE:;;Caf=E9;;;;\r\n" +
 		"ADR;CHARSET=unknown;ENCODING=QUOTED-PRINTABLE:;;Caf=E9;;;;\r\nEND:VCARD\r\n"))
 	require.NoError(t, err)
-	details, unread := ReadCardDetails(Version21, card.PropertyTree)
+	details, unread, err := ReadCardDetails(Version21, card.PropertyTree)
+	require.NoError(t, err)
 	require.Len(t, details, 1)
 	assert.Equal(t, "Café", details[0].Address.Parts[2])
-	assert.Equal(t, []UnreadDetail{{Property: "ADR"}}, unread)
+	assert.Equal(t, []UnreadDetail{{Property: "ADR", Reason: UnreadValue}}, unread)
 }

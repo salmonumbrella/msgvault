@@ -12,8 +12,13 @@ type CardDetail struct {
 	Address    *PostalAddress
 }
 
+type UnreadReason string
+
+const UnreadValue UnreadReason = "value"
+
 type UnreadDetail struct {
 	Property string
+	Reason   UnreadReason
 }
 
 type PostalAddress struct {
@@ -39,7 +44,7 @@ func (p Property) JoinedParameter(name string) string {
 	return strings.Join(values, ",")
 }
 
-func ReadCardDetails(version Version, tree []PropertyOccurrence) (details []CardDetail, unread []UnreadDetail) {
+func ReadCardDetails(version Version, tree []PropertyOccurrence) (details []CardDetail, unread []UnreadDetail, err error) {
 	for _, occurrence := range tree {
 		p := occurrence.Property
 		if !strings.EqualFold(p.Name, "ADR") {
@@ -50,10 +55,10 @@ func ReadCardDetails(version Version, tree []PropertyOccurrence) (details []Card
 		address := PostalAddress{Label: p.JoinedParameter("LABEL"), Geo: p.JoinedParameter("GEO"), Timezone: p.JoinedParameter("TZ")}
 		copy(address.Parts[:], parts)
 		if err != nil || splitErr != nil || address.Same(PostalAddress{}) {
-			unread = append(unread, UnreadDetail{Property: "ADR"})
+			unread = append(unread, UnreadDetail{Property: "ADR", Reason: UnreadValue})
 			continue
 		}
 		details = append(details, CardDetail{Kind: DetailAddress, Occurrence: occurrence, Address: &address})
 	}
-	return details, unread
+	return details, unread, nil
 }

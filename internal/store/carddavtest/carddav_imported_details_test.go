@@ -16,7 +16,7 @@ import (
 )
 
 func addressCard(book carddavrecord.AddressBook, uid, street string) carddavrecord.RemoteResource {
-	card := carddavfixture.RemoteResource(book.CanonicalURL+uid+".vcf", uid, "Ada", uid+"@example.test", `"one"`)
+	card := carddavfixture.RemoteResource(book.CanonicalURL+uid+".vcf", uid, "Ada", uid+"@example.com", `"one"`)
 	if street != "" {
 		card.RemoteBody = bytes.Replace(card.RemoteBody, []byte("END:VCARD"), []byte("ADR:;;"+street+";;;;\r\nEND:VCARD"), 1)
 	}
@@ -33,52 +33,115 @@ func typedAddress(t *testing.T, st *store.Store, id int64) *store.PersonAddress 
 	return row
 }
 
-func TestCardDAVImportedAddress(t *testing.T) {
-	ctx := t.Context()
+func TestImportedDetailLifeCycle(t *testing.T) {
+	fixtures := map[string]func(*testing.T){
+		"person_addresses": addressLifeCycle,
+	}
+	for table, exercise := range fixtures {
+		t.Run(table, exercise)
+	}
+}
+
+func addressLifeCycle(t *testing.T) {
+	t.Helper()
+	for _, action := range []string{"change", "remove line", "move", "delete card", "remove book", "ignore book", "lookup only"} {
+		t.Run(action, func(t *testing.T) {
+			ctx := t.Context()
+			st, account, book := storetest.NewCardDAVStore(t)
+			card := addressCard(book, "ada", "Road")
+			apply := func() { t.Helper(); carddavfixture.ApplyParticipantBindingCards(t, st, account, book, card) }
+			apply()
+			id := carddavfixture.BindingCardPerson(t, st, book, card.Href).ID
+			typed := typedAddress(t, st, id)
+			profile := func() store.PersonProfile { return storetest.MustPersonSnapshot(t, st, id).Profile }
+			before := profile()
+			require.Len(t, before.Addresses, 2)
+			imported := before.Addresses[0]
+			require.Equal(t, new("Road"), imported.StreetAddress)
+			apply()
+			require.Equal(t, before, profile())
+			switch action {
+			case "change", "remove line":
+				// Publication lets the card continue to update a locally edited profile.
+				card = publishCardDAVResource(t, st, book, card)
+				require.Equal(t, 2, bytes.Count(card.RemoteBody, []byte("ADR:")))
+				replacement := "ADR:;;Path;;;;\r\n"
+				if action == "remove line" {
+					replacement = ""
+				}
+				card.RemoteBody = bytes.Replace(card.RemoteBody, []byte("ADR:;;Road;;;;\r\n"), []byte(replacement), 1)
+				card.SemanticHash, card.RemoteETag = "changed", `"two"`
+				conflict, err := st.CardDAVRemoteUpdateNeedsConflictContext(ctx, book.ID, card.Href, card)
+				require.NoError(t, err)
+				require.False(t, conflict)
+				apply()
+			case "move":
+				card.PreviousHref, card.Href = card.Href, book.CanonicalURL+"new.vcf"
+				apply()
+			case "delete card":
+				publishCardDAVResource(t, st, book, card)
+				_, err := st.ApplyCardDAVSyncPlanContext(ctx, carddavrecord.SyncPlan{
+					AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
+					SyncRevision: book.SyncRevision + 2, RemovedHrefs: []string{card.Href},
+				})
+				require.NoError(t, err)
+			case "remove book":
+				discovery := carddavfixture.RoleDiscovery()
+				discovery.Books = discovery.Books[1:]
+				_, _, err := st.ReplaceCardDAVDiscoveryContext(ctx, discovery)
+				require.NoError(t, err)
+			default:
+				require.NoError(t, st.SetCardDAVBookRolesContext(ctx, book.ID, store.CardDAVBookRoles{IsLookupSource: action == "lookup only"}, nil))
+			}
+			after := profile()
+			require.Contains(t, after.Addresses, *typed)
+			if action == "move" || action == "change" {
+				require.Len(t, after.Addresses, 2)
+				for _, row := range after.Addresses {
+					if row.Envelope.Source == store.ProvenanceUser {
+						continue
+					}
+					assert.Equal(t, &card.Href, row.Envelope.SourceResourceUID)
+					if action == "change" {
+						assert.Equal(t, new("Path"), row.StreetAddress)
+						assert.NotEqual(t, imported.Envelope.ID, row.Envelope.ID)
+					} else {
+						assert.Equal(t, imported.Envelope.ID, row.Envelope.ID)
+					}
+				}
+			} else {
+				assert.Len(t, after.Addresses, 1)
+				assert.Greater(t, after.Person.Revision, before.Person.Revision)
+				assert.Equal(t, before.ContactPoints, after.ContactPoints)
+				assert.Equal(t, before.Names, after.Names)
+				assert.Equal(t, before.Person.DisplayName, after.Person.DisplayName)
+			}
+		})
+	}
+}
+
+func TestCardDAVImportedAddressSkipsUnread(t *testing.T) {
 	st, account, book := storetest.NewCardDAVStore(t)
 	card := addressCard(book, "ada", "Lane")
-	card.RemoteBody = bytes.Replace(card.RemoteBody, []byte("END:VCARD"), []byte("ADR;LABEL=Office:;;;;;;\r\nEND:VCARD"), 1)
+	card.RemoteBody = bytes.Replace(card.RemoteBody, []byte("END:VCARD"), []byte("ADR:;;;;;;\r\nADR;LABEL=Office:;;;;;;\r\nEND:VCARD"), 1)
 	carddavfixture.ApplyParticipantBindingCards(t, st, account, book, card)
 	id := carddavfixture.BindingCardPerson(t, st, book, card.Href).ID
 	rows := storetest.MustPersonSnapshot(t, st, id).Profile.Addresses
 	require.Len(t, rows, 2)
+	assert.Equal(t, new("Lane"), rows[0].StreetAddress)
 	assert.Equal(t, new("Office"), rows[1].FreeText)
 	assert.Equal(t, ";;;;;;", rows[1].OriginalValue)
-	for _, street := range []string{"Road", ""} {
-		card = addressCard(book, "ada", street)
-		card.SemanticHash, card.RemoteETag = "changed-"+street, "etag-"+street
-		carddavfixture.ApplyParticipantBindingCards(t, st, account, book, card)
-		rows = storetest.MustPersonSnapshot(t, st, id).Profile.Addresses
-		if street == "" {
-			assert.Empty(t, rows)
-		} else {
-			require.Len(t, rows, 1)
-			assert.Equal(t, new(street), rows[0].StreetAddress)
-		}
-	}
-	_, err := st.ApplyCardDAVSyncPlanContext(ctx, carddavrecord.SyncPlan{
-		AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
-		SyncRevision: book.SyncRevision + 3, RemovedHrefs: []string{card.Href},
-	})
-	require.NoError(t, err)
-	_, err = st.GetPersonContext(ctx, id)
-	assert.ErrorIs(t, err, store.ErrPersonNotFound)
 }
 
 func TestCardDAVImportedAddressPublication(t *testing.T) {
-	for _, owner := range []string{"imported", "typed", "equal"} {
+	for _, owner := range []string{"typed", "equal"} {
 		t.Run(owner, func(t *testing.T) {
 			ctx := t.Context()
 			st, account, book := storetest.NewCardDAVStore(t)
 			card := addressCard(book, "ada", "")
-			if owner == "imported" {
-				card = addressCard(book, "ada", "Lane")
-			}
 			carddavfixture.ApplyParticipantBindingCards(t, st, account, book, card)
 			id := carddavfixture.BindingCardPerson(t, st, book, card.Href).ID
-			if owner != "imported" {
-				typedAddress(t, st, id)
-			}
+			typedAddress(t, st, id)
 			card = publishCardDAVResource(t, st, book, card)
 			require.Contains(t, string(card.RemoteBody), "Lane")
 			if owner == "equal" {
@@ -97,12 +160,8 @@ func TestCardDAVImportedAddressPublication(t *testing.T) {
 			carddavfixture.ApplyParticipantBindingCards(t, st, account, book, card)
 			rows := storetest.MustPersonSnapshot(t, st, id).Profile.Addresses
 			require.Len(t, rows, 1)
-			if owner == "equal" {
-				assert.Equal(t, store.ProvenanceUser, rows[0].Envelope.Source)
-				assert.Equal(t, new("Lane"), rows[0].StreetAddress)
-			} else {
-				assert.Equal(t, new("Road"), rows[0].StreetAddress)
-			}
+			assert.Equal(t, store.ProvenanceUser, rows[0].Envelope.Source)
+			assert.Equal(t, new("Lane"), rows[0].StreetAddress)
 		})
 	}
 }
