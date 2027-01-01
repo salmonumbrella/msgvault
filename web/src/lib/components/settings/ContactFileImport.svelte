@@ -7,8 +7,8 @@
   type Sent = { file: File; from: ImportSourceOption; report: PersonImport };
   type Saved = Sent & { saved: Awaited<ReturnType<typeof importPeopleFile>> | undefined };
 
-  // The save in flight, if any. It outlives the page that started it, so a page
-  // mounted before it ends can show how it ended.
+  // The latest save, kept until a page has shown how it ended. It outlives the
+  // page that started it, so a page mounted during or after it can show that.
   let saving: Promise<Saved> | undefined;
 
   // Nothing was saved: msgvault restarted or the file changed since the preview.
@@ -132,17 +132,18 @@
     stage = { step: 'importing' };
     const request = importPeopleFile(file, { format: from.format, file_name: file.name, preview_token: report.preview_token }, client)
       .catch(() => undefined)
-      .then((saved) => ({ saved, file, from, report }))
-      .finally(() => (saving = undefined));
+      .then((saved) => ({ saved, file, from, report }));
     saving = request;
     const ended = await request;
     if (!previewExpired(ended)) void changed?.();
     await settle(ended);
   }
 
-  /** Shows how a save ended, on the page that started it or one opened while it ran. */
+  /** Shows how a save ended, on the page that started it or one opened later. */
   async function settle(ended: Saved): Promise<void> {
     if (leaving.signal.aborted) return;
+    // No newer save can be in flight: the controls stay disabled until here.
+    saving = undefined;
     const { saved, file, from, report } = ended;
     if (previewExpired(ended)) return preview(file, from, true);
     if (saved?.data) stage = { step: 'done', file, report: saved.data };
