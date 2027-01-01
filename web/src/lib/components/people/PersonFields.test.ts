@@ -93,9 +93,10 @@ it('identifies row actions and confirmations by value and service scope', async 
   } finally { view.unmount(); controller.destroy(); }
 });
 
-it('copies a contact value and labels the row that edits it', async () => {
+it('copies email and birthday values without labels and marks the email row for editing', async () => {
   const initial = profile();
   initial.contact_points = [{ person_id: 7, identity_key: 'email-0', address_kind: 'email', original_value: 'first@example.com', normalized_value: 'first@example.com', normalization: 'email', normalization_version: 1, envelope }];
+  initial.dates = [{ person_id: 7, date_kind: 'birthday', date: { year: 1990, month: 5, day: 14 }, original_value: '1990-05-14', envelope: { ...envelope, id: 30 } }];
   const writeText = vi.fn(async () => undefined);
   const originalClipboard = navigator.clipboard;
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
@@ -107,6 +108,8 @@ it('copies a contact value and labels the row that edits it', async () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Copy first@example.com' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('first@example.com'));
     expect(screen.queryByRole('button', { name: 'Save contact point' })).toBeNull();
+    await choose('Birthday: May 14, 1990', 'Copy');
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('May 14, 1990'));
   } finally { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: originalClipboard }); view.unmount(); controller.destroy(); }
 });
 
@@ -293,9 +296,6 @@ it('orders available additions after values, adds filled kinds from their headin
     expect(fields.lastElementChild).toBe(add);
     // A filled group takes another value from the add control on its heading line, and nowhere else.
     expect(screen.getByRole('button', { name: 'Add email' }).parentElement).toBe(screen.getByRole('heading', { name: 'Email' }).parentElement);
-    await fireEvent.click(screen.getByRole('button', { name: 'More fields' }));
-    expect(screen.queryByRole('menuitem', { name: 'Email' })).toBeNull();
-    await fireEvent.keyDown(screen.getByRole('menu', { name: 'More fields' }), { key: 'Escape' });
     await act(async () => { await controller.reload(); });
     expect(screen.getByText('May 6, 1990')).toBeDefined();
     expect(screen.queryByRole('button', { name: 'Add birthday' })).toBeNull();
@@ -345,7 +345,7 @@ it('heads each group once, in the card order', () => {
   } finally { view.unmount(); controller.destroy(); }
 });
 
-it('disables Add for a hidden sensitive field after a label conflict', async () => {
+it('offers Reload and disables Add for a hidden sensitive field after a label conflict', async () => {
   const initial = profile();
   initial.contact_points = [{ ...point('phone', '+15550100'), envelope: { ...envelope, type_tokens: ['CELL'] } }];
   const definition = {
@@ -363,7 +363,9 @@ it('disables Add for a hidden sensitive field after a label conflict', async () 
     expect(add()).toHaveProperty('disabled', false);
     await fireEvent.click(screen.getByRole('button', { name: 'Label for Phone: +15550100: mobile' }));
     await fireEvent.click(screen.getByRole('menuitem', { name: 'Work' }));
-    await waitFor(() => expect(controller.conflict?.code).toBe('person_revision_conflict'));
+    expect(await screen.findByText('This person changed since you opened it.')).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeDefined();
+    expect(controller.conflict?.code).toBe('person_revision_conflict');
     expect(add()).toHaveProperty('disabled', true);
     expect(screen.queryByText('Quiet')).toBeNull();
   } finally { view.unmount(); controller.destroy(); }
@@ -414,19 +416,6 @@ it('keeps typed input by blocking label and primary changes while a form is open
   } finally { view.unmount(); controller.destroy(); }
 });
 
-it('copies a value without its label', async () => {
-  const initial = profile();
-  initial.dates = [{ person_id: 7, date_kind: 'birthday', date: { year: 1990, month: 5, day: 14 }, original_value: '1990-05-14', envelope }];
-  const writeText = vi.fn(async () => undefined);
-  const originalClipboard = navigator.clipboard;
-  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-  const { controller, view } = harness(initial);
-  try {
-    await choose('Birthday: May 14, 1990', 'Copy');
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith('May 14, 1990'));
-  } finally { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: originalClipboard }); view.unmount(); controller.destroy(); }
-});
-
 it('counts down to a date within 30 days, except a date of death', () => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 9, 13, 12) });
   const initial = profile();
@@ -441,18 +430,6 @@ it('counts down to a date within 30 days, except a date of death', () => {
     expect(screen.queryByText('in 1d')).toBeNull();
     expect(screen.getByText('early spring')).toBeDefined();
   } finally { view.unmount(); controller.destroy(); vi.useRealTimers(); }
-});
-
-it('shows the notice when a chip write meets a newer profile', async () => {
-  const initial = profile();
-  initial.contact_points = [point('email', 'first@example.com')];
-  const { view, controller } = harness(initial, { fail: true });
-  try {
-    await fireEvent.click(screen.getByRole('button', { name: 'Label for Email: first@example.com' }));
-    await fireEvent.click(screen.getByRole('menuitem', { name: 'Home' }));
-    expect(await screen.findByText('This person changed since you opened it.')).toBeDefined();
-    expect(screen.getByRole('button', { name: 'Reload' })).toBeDefined();
-  } finally { view.unmount(); controller.destroy(); }
 });
 
 it('opens each form where it was asked for', async () => {

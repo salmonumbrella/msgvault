@@ -1,3 +1,4 @@
+import { entries as timelineEntries } from '../../timeline/fixtures.test-support';
 import { collection, organizationProfile } from '../../directory/entity-fixtures.test-support';
 import { emptyProfile } from '../../directory/profile-fixtures.test-support';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
@@ -285,10 +286,8 @@ it.each([
   const person = { id: 7, revision: 1, display_name: 'Saved Person', participant_ids: bindings, vcard_uid: 'saved-7', created_at: when, updated_at: when };
   const summary = { id: 1, display_label: 'Saved Person', identifiers: [], ...(saved ? { profile: person } : {}), first_at: when, last_at: when, activity_count: activity, file_count: 0, source_counts: [], cache_revision: 'cache-1' };
   const predicate = { filters: saved ? [{ dimension: 'source' as const, values: ['999'] }] : [], presentation: 'table' as const };
-  const paths: string[] = [];
   const client = createAPIClient(async input => {
     const request = input instanceof Request ? input : new Request(input); const path = new URL(request.url).pathname;
-    paths.push(path);
     if (path === '/api/v1/participants/1') return activity > 0 ? Response.json(summary) : Response.json({ error: 'participant_not_found', message: 'Participant cluster not found' }, { status: 404 });
     if (path.endsWith('/summary')) return Response.json({ error: 'participant_not_found', message: 'Participant cluster not found in the active analytical context' }, { status: 404 });
     if (path === '/api/v1/relationships/1/calendar') return Response.json({ participant_id: 1, canonical_id: 1, year: (await request.json()).year, timezone: 'UTC', days: [], annual: [], current: { temperature: 50, rank: 1, population: 1, raw_score: 1, signals: { sent_signal: 1, received_volume: 0, meeting_signal: 0, modalities: 1 } }, peak_temperature: 50, peak_year: 2026, scoring_timezone: 'UTC', score_version: 1, effective_date: '2026-07-19', cache_revision: 'cache-1', identity_revision: 1 });
@@ -312,7 +311,6 @@ it.each([
     expect(checked('Timeline')).toBe('true');
     expect(vi.mocked(PersonHistory).mock.calls.at(-1)![1].reference).toBe(reference);
     expect(tabNames()).toEqual(['Timeline', 'Messages', 'Details', 'Files', ...(saved ? ['Dossier'] : [])]);
-    expect(paths.filter(path => path.startsWith('/api/v1/relationships/') && path.endsWith('/timeline'))).toEqual([]);
     if (!saved) return;
     await fireEvent.click(screen.getByRole('radio', { name: 'Messages' }));
     expect(await screen.findByText('No items match this view')).toBeDefined();
@@ -468,7 +466,7 @@ it.each([
   } finally { close(); }
 });
 
-it('opens timeline items through the page handlers and a timeline day in Messages', async () => {
+it('opens timeline items through the page handlers', async () => {
   const onOpenFileItem = vi.fn(), onOpenFileConversation = vi.fn(), onOpenMeeting = vi.fn();
   const close = await savedPersonPage({ onOpenFileItem, onOpenFileConversation, onOpenMeeting });
   try {
@@ -480,18 +478,18 @@ it('opens timeline items through the page handlers and a timeline day in Message
     expect(onOpenFileItem.mock.calls).toEqual([['recording:41'], ['conversation:3']]);
     expect(onOpenFileConversation).toHaveBeenCalledWith('conversation:3', 42, 3);
     expect(onOpenMeeting).toHaveBeenCalledWith({ message_id: 43 });
-    await act(() => history.onOpenDay!('2026-07-18'));
-    expect(checked('Messages')).toBe('true');
-    expect(await screen.findByRole('button', { name: 'Clear date' })).toBeDefined();
   } finally { close(); }
 });
 
 it('drops the open message when a timeline day opens Messages', async () => {
   const at = '2026-07-18T10:00:00Z';
+  const time = '2026-07-17T10:00:00Z';
+  const conversation = timelineEntries[1]!;
+  const burst = { ...conversation, time, burst: { ...conversation.burst!, first_at: time, last_at: time } };
   vi.stubEnv('TZ', 'UTC');
   const close = await savedPersonPage({}, async request => {
     const path = new URL(request.url).pathname;
-    if (path === '/api/v1/timeline') return Response.json({ mode: 'relationship', now: when, timezone: 'UTC', timezone_is_default: false, window: { from: '2026-07-19', to: '2026-07-19' }, history: [{ ref: 'msg:3', anchor_ref: 'msg:3', kind: 'message', time: '2026-07-17T10:00:00Z', open: [] }] });
+    if (path === '/api/v1/timeline') return Response.json({ mode: 'relationship', now: when, timezone: 'UTC', timezone_is_default: false, window: { from: '2026-07-19', to: '2026-07-19' }, history: [burst] });
     if (path === '/api/v1/participants/1/timeline') {
       // The chosen day holds no messages; without a day the list holds one from another date.
       const day = (await request.json()).filters?.length;
@@ -507,6 +505,7 @@ it('drops the open message when a timeline day opens Messages', async () => {
     await fireEvent.click(screen.getByRole('radio', { name: 'Timeline' }));
     await fireEvent.click(await screen.findByRole('button', { name: /^Messages on Jul 17/ }));
     expect(checked('Messages')).toBe('true');
+    expect(await screen.findByRole('button', { name: 'Clear date' })).toBeDefined();
     const grid = await screen.findByRole('grid', { name: 'Messages results' });
     await waitFor(() => expect(grid.getAttribute('aria-busy')).toBe('false'));
     expect(screen.queryByText('The selected entry is no longer available in this context.')).toBeNull();

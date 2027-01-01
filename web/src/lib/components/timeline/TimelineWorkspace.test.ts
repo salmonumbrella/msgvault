@@ -108,19 +108,16 @@ describe('embedded person timeline', () => {
     expect(screen.getAllByRole('button', { name: /^Messages on/ })).toHaveLength(1);
   });
 
-  it('opens the browser day even when the archive shows a different day', async () => {
-    const time = new Date(2026, 9, 13, 0, 5).toISOString();
-    const timezone = time >= '2026-10-13T10:00:00Z' ? 'Pacific/Kiritimati' : 'Pacific/Honolulu';
-    const { onOpenDay } = history({ timezone, history: [{ ...entries[1]!, time }] });
-    await fireEvent.click(await screen.findByRole('button', { name: 'Messages on Oct 13' }));
-    expect(onOpenDay).toHaveBeenCalledWith('2026-10-13');
-  });
-
-  it('opens an all-day meeting on its own calendar date', async () => {
-    const meeting = { ...entries[0]!.meeting!, all_day: true, start_date: '2026-10-23' };
-    const { onOpenDay } = history({ history: [{ ...entries[0]!, meeting }] });
-    await fireEvent.click(await screen.findByRole('button', { name: 'Messages on Oct 23' }));
-    expect(onOpenDay).toHaveBeenCalledWith('2026-10-23');
+  const time = new Date(2026, 9, 13, 0, 5).toISOString();
+  const timezone = time >= '2026-10-13T10:00:00Z' ? 'Pacific/Kiritimati' : 'Pacific/Honolulu';
+  const meeting = { ...entries[0]!.meeting!, all_day: true, start_date: '2026-10-23' };
+  it.each([
+    { day: 'browser day across time zones', entry: { ...entries[1]!, time }, label: 'Oct 13', date: '2026-10-13' },
+    { day: 'calendar date of an all-day meeting', entry: { ...entries[0]!, meeting }, label: 'Oct 23', date: '2026-10-23' },
+  ])('opens Messages on the $day', async ({ entry, label, date }) => {
+    const { onOpenDay } = history({ timezone, history: [entry] });
+    await fireEvent.click(await screen.findByRole('button', { name: `Messages on ${label}` }));
+    expect(onOpenDay).toHaveBeenCalledWith(date);
   });
 });
 

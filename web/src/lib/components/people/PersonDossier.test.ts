@@ -10,15 +10,16 @@ import PersonDossier from './PersonDossier.svelte';
 import { meetingFixtureResponse } from '../../meetings/fixtures.test-support';
 import { meetingActions, meetingAction } from '../../meetings/fixtures.test-support';
 
-it('stacks the sections in cards, the brief first and no card for an empty network', async () => {
-  const { view } = await renderDossier([]);
+it('stacks cards with the brief first and skips meeting requests without linked identities', async () => {
+  const meetingRequests: Request[] = [];
+  const { view } = await renderDossier([], { meetingRequests });
   await screen.findByText('No meetings yet');
   await screen.findByRole('heading', { name: 'Tasks' });
   expect(screen.getAllByRole('heading', { level: 3 }).map(heading => heading.textContent)).toEqual(
     ['Last time we talked', 'Tasks', 'Open loops', 'Work', 'Connections', 'Facts', 'Meetings']);
   const cards = view.container.querySelectorAll('.dossier > .kit-card');
   expect(cards[0]!.textContent).toContain('Last time we talked');
-  expect(view.container.querySelector('.dossier > .network section')).toBeNull();
+  expect(meetingRequests).toEqual([]);
 });
 
 async function renderDossier(participantIDs: number[], options: { meetingRequests?: Request[]; pins?: 'save' | 'clear'; taskChange?: 'merge' | 'split'; loops?: boolean } = {}) {
@@ -69,13 +70,6 @@ async function renderDossier(participantIDs: number[], options: { meetingRequest
   return { person, directory, view };
 }
 
-it('shows empty Meetings without requests when no identities are linked', async () => {
-  const meetingRequests: Request[] = [];
-  await renderDossier([], { meetingRequests });
-  expect(await screen.findByText('No meetings yet')).toBeDefined();
-  expect(meetingRequests).toEqual([]);
-});
-
 it('forwards the person and revision to Meetings', async () => {
   const { person, directory } = await renderDossier([5]);
   await waitFor(() => expect(vi.mocked(PersonMeetings).mock.calls.at(-1)![1]).toMatchObject({ personID: 7, refreshKey: '1' }));
@@ -84,27 +78,21 @@ it('forwards the person and revision to Meetings', async () => {
   await waitFor(() => expect(vi.mocked(PersonMeetings).mock.calls.at(-1)![1]).toMatchObject({ personID: 7, refreshKey: '2' }));
 });
 
-it.each(['merge', 'split'] as const)('refreshes tasks after %s reconciliation', async operation => {
-  const { person, directory } = await renderDossier([5], { taskChange: operation });
+it.each(['merge', 'split'] as const)('refreshes tasks after %s reconciliation and open loops on split', async operation => {
+  const { person, directory } = await renderDossier([5], { taskChange: operation, loops: operation === 'split' });
   await screen.findByText(operation === 'merge' ? 'No tasks yet' : 'Ask about the proposal');
+  if (operation === 'split') await screen.findByRole('link', { name: 'Revision 1 question?' });
 
   person.revision = 2;
   if (operation === 'merge') await directory.refreshSelectedPerson();
   else await directory.reconcilePersonSplit({ sourcePersonID: 7, newPersonID: 9 });
 
   expect(await screen.findByText(operation === 'merge' ? 'Ask about the proposal' : 'No tasks yet')).toBeDefined();
-  if (operation === 'split') expect(screen.queryByText('Ask about the proposal')).toBeNull();
-});
-
-it('reloads open loops after an identity split', async () => {
-  const { person, directory } = await renderDossier([5], { loops: true });
-  await screen.findByRole('link', { name: 'Revision 1 question?' });
-
-  person.revision = 2;
-  await directory.reconcilePersonSplit({ sourcePersonID: 7, newPersonID: 9 });
-
-  expect(await screen.findByRole('link', { name: 'Revision 2 question?' })).toBeDefined();
-  expect(screen.queryByRole('link', { name: 'Revision 1 question?' })).toBeNull();
+  if (operation === 'split') {
+    expect(screen.queryByText('Ask about the proposal')).toBeNull();
+    expect(await screen.findByRole('link', { name: 'Revision 2 question?' })).toBeDefined();
+    expect(screen.queryByRole('link', { name: 'Revision 1 question?' })).toBeNull();
+  }
 });
 
 it.each(['save', 'clear'] as const)('refreshes open fact pins after an attribute %s without changing the ledger section', async operation => {

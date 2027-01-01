@@ -619,15 +619,16 @@ describe('AppShell', () => {
     }
   });
 
-  it('opens a Timeline message in the reader its link names', async () => {
+  it('opens an Around message in the reader its link names', async () => {
     window.history.replaceState(null, '', `/?explore=${encodeURIComponent(JSON.stringify({
-      workspace: 'timeline', timelineTab: 'person', timelineWith: 'person:7'
+      workspace: 'timeline', timelineTab: 'around', timelineAround: 'msg:14'
     }))}`);
     const client = createAPIClient(async input => {
-      const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
-      if (path === '/api/v1/timeline') return Response.json({
-        mode: 'relationship', timezone: 'UTC', now: '2026-10-23T10:00:00Z', window: { from: '2026-10-22', to: '2026-10-22' },
-        history: [timelineEntries[2]]
+      const { pathname, searchParams } = new URL(input instanceof Request ? input.url : String(input));
+      if (pathname === '/api/v1/timeline' && searchParams.get('mode') === 'anchor' && searchParams.get('around') === 'msg:14') return Response.json({
+        mode: 'anchor', timezone: 'UTC', now: '2026-10-23T10:00:00Z', window: { from: '2026-10-22', to: '2026-10-22' },
+        anchor: { ref: 'msg:14', kind: 'message', time: timelineEntries[2]!.time },
+        history: [{ ...timelineEntries[2]!, anchor: true }]
       });
       return Response.json(exploreResponse());
     });
