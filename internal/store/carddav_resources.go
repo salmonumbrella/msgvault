@@ -74,8 +74,9 @@ func (s *Store) ApplyCardDAVSyncPlanContext(
 		}
 
 		type preparedUpsert struct {
-			input    carddavrecord.RemoteResource
-			envelope *vcard.ResourceEnvelope
+			cardDAVRebase
+
+			input carddavrecord.RemoteResource
 		}
 		var prepared []preparedUpsert
 		seen := make(map[string]bool, len(plan.Upserts))
@@ -117,7 +118,7 @@ func (s *Store) ApplyCardDAVSyncPlanContext(
 					capture.LocalHash = moveHashes.currentAfter
 				}
 			}
-			needsConflict, rebasedEnvelope, err := s.cardDAVResourceNeedsConflictTx(ctx, tx, book.ID, input.Href,
+			needsConflict, rebase, err := s.cardDAVResourceNeedsConflictTx(ctx, tx, book.ID, input.Href,
 				input.SemanticHash, input.EquivalentLocalHash, input.RemoteBody, plan.CompletesFullReconcile && book.IsSubscribed && book.NeedsFullReconcile)
 			if err != nil {
 				return err
@@ -132,7 +133,11 @@ func (s *Store) ApplyCardDAVSyncPlanContext(
 				}
 				conflicts[input.Href] = capture
 			}
-			prepared = append(prepared, preparedUpsert{input: input, envelope: rebasedEnvelope})
+			item := preparedUpsert{input: input}
+			if rebase != nil {
+				item.cardDAVRebase = *rebase
+			}
+			prepared = append(prepared, item)
 		}
 
 		removed := make(map[string]bool, len(plan.RemovedHrefs))
@@ -206,7 +211,7 @@ func (s *Store) ApplyCardDAVSyncPlanContext(
 			if _, supplied := conflicts[item.input.Href]; supplied {
 				continue
 			}
-			created, changed, err := s.applyCardDAVResourceTx(ctx, tx, book, item.input, plan.CompletesFullReconcile, item.envelope, cardDAVRebaseSync, holders, result)
+			created, changed, err := s.applyCardDAVResourceTx(ctx, tx, book, item.input, plan.CompletesFullReconcile, item.envelope, item.mode, holders, result)
 			if err != nil {
 				return err
 			}
@@ -420,9 +425,14 @@ func (s *Store) moveCardDAVResourceHrefTx(
 	return hashes, s.refreshCardDAVLocalHashesTx(ctx, tx, siblings)
 }
 
+type cardDAVRebase struct {
+	envelope *vcard.ResourceEnvelope
+	mode     cardDAVRebaseMode
+}
+
 func (s *Store) cardDAVResourceNeedsConflictTx(
 	ctx context.Context, tx *loggedTx, bookID int64, href, remoteHash, equivalentLocalHash string, remoteBody []byte, reconcile bool,
-) (bool, *vcard.ResourceEnvelope, error) {
+) (bool, *cardDAVRebase, error) {
 	resource, err := carddavrecord.FindResource(ctx, tx, bookID, href, s.dialect.SelectForUpdate())
 	if errors.Is(err, carddavrecord.ErrResourceNotFound) {
 		return false, nil, nil
@@ -472,17 +482,23 @@ func (s *Store) cardDAVResourceNeedsConflictTx(
 	if published && localChanged {
 		return true, nil, nil
 	}
+	mode := cardDAVRebaseSync
 	if !published && !resource.OwnsDisplayName && resource.Governance != carddavrecord.GovernanceRemote {
-		var imported bool
+		var contacts, addresses, subscribed bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
 			SELECT 1 FROM person_names WHERE `+carddavrecord.ImportedSourceFilter+`
-			UNION ALL SELECT 1 FROM person_addresses WHERE `+carddavrecord.ImportedSourceFilter+`
-			UNION ALL SELECT 1 FROM person_contact_points WHERE `+carddavrecord.ImportedSourceFilter+`)
-			AND EXISTS (SELECT 1 FROM carddav_address_books WHERE id = ? AND is_subscribed = TRUE)`,
+			UNION ALL SELECT 1 FROM person_contact_points WHERE `+carddavrecord.ImportedSourceFilter+`),
+			EXISTS (SELECT 1 FROM person_addresses WHERE `+carddavrecord.ImportedSourceFilter+`),
+			EXISTS (SELECT 1 FROM carddav_address_books WHERE id = ? AND is_subscribed = TRUE)`,
 			*resource.PersonID, ProvenanceCardDAVImport, sourceRef, href,
 			*resource.PersonID, ProvenanceCardDAVImport, sourceRef, href,
-			*resource.PersonID, ProvenanceCardDAVImport, sourceRef, href, bookID).Scan(&imported); err != nil || !imported {
+			*resource.PersonID, ProvenanceCardDAVImport, sourceRef, href, bookID).Scan(&contacts, &addresses, &subscribed); err != nil || !subscribed || (!contacts && !addresses) {
 			return localChanged && remoteChanged, nil, err
+		}
+		// A matched card can inherit a shared address without ever supplying
+		// the person's name or contact points.
+		if !contacts {
+			mode = cardDAVRebaseAddressesOnly
 		}
 	}
 	envelope, dropped, err := s.prepareCardDAVEnvelopeTx(ctx, tx, bookID, *resource.PersonID, carddavrecord.RemoteResource{Href: href, RemoteBody: remoteBody})
@@ -511,7 +527,7 @@ func (s *Store) cardDAVResourceNeedsConflictTx(
 	if err != nil || unsafe {
 		return unsafe && !repair, nil, err
 	}
-	return false, &envelope, nil
+	return false, &cardDAVRebase{envelope: &envelope, mode: mode}, nil
 }
 
 func cardDAVOwnsValue(value ValueEnvelope, sourceRef, href string) bool {
@@ -1641,6 +1657,7 @@ type cardDAVRebaseMode int
 
 const (
 	cardDAVRebaseSync cardDAVRebaseMode = iota
+	cardDAVRebaseAddressesOnly
 	cardDAVRebaseAcceptRemote
 )
 
@@ -1782,7 +1799,7 @@ func (s *Store) rebaseCardDAVImportedProjectionTx(
 		var retained bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+mapping.Table+`
 			WHERE id = ? AND person_id = ? AND (? OR (active_until IS NULL AND superseded_at IS NULL)))`,
-			mapping.RowID, personID, mode == cardDAVRebaseSync).Scan(&retained); err != nil {
+			mapping.RowID, personID, mode != cardDAVRebaseAcceptRemote).Scan(&retained); err != nil {
 			return false, fmt.Errorf("load CardDAV occurrence owner: %w", err)
 		}
 		if retained {
@@ -1796,7 +1813,13 @@ func (s *Store) rebaseCardDAVImportedProjectionTx(
 	if legacyFullName != "" {
 		skipped[legacyFullName] = true
 	}
-	if err := s.addCardDAVImportedProjectionTx(ctx, tx, personID, incoming, skipped, result); err != nil {
+	if mode == cardDAVRebaseAddressesOnly {
+		_, err = s.importCardDAVAddressesTx(ctx, tx, personID, incoming, skipped, nil, result)
+		incoming.Residue = vcard.ResidueWithMappings(incoming.PropertyTree, incoming.NativeMappings)
+	} else {
+		err = s.addCardDAVImportedProjectionTx(ctx, tx, personID, incoming, skipped, result)
+	}
+	if err != nil {
 		return false, err
 	}
 	if len(retired) > 0 {
@@ -2070,7 +2093,7 @@ func (s *Store) refreshCardDAVImportedPersonBindBaselineTx(
 	}
 	// An automatic rebase adds one revision. Never absorb an earlier local
 	// edit into the deletion baseline, even if it left no user-owned rows.
-	if mode == cardDAVRebaseSync && (resource.PersonRevisionAtBind == nil || revision != *resource.PersonRevisionAtBind+1) {
+	if mode != cardDAVRebaseAcceptRemote && (resource.PersonRevisionAtBind == nil || revision != *resource.PersonRevisionAtBind+1) {
 		return nil
 	}
 	hasUserOwnedState, err := s.personHasUserEditedStateTx(ctx, tx, personID, revision)

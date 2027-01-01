@@ -381,7 +381,7 @@ func TestCardDAVAddressComponents(t *testing.T) {
 }
 
 func TestCardDAVSharedAddress(t *testing.T) {
-	for _, action := range []string{"remove book", "conflict", "remove line", "delete source after publishing", "previously removed"} {
+	for _, action := range []string{"remove book", "conflict", "remove line", "remove both", "delete source after publishing", "previously removed"} {
 		t.Run(action, func(t *testing.T) {
 			ctx := t.Context()
 			st := testutil.NewTestStore(t)
@@ -393,7 +393,7 @@ func TestCardDAVSharedAddress(t *testing.T) {
 			account, books, err := st.ReplaceCardDAVDiscoveryContext(ctx, discovery)
 			require.NoError(t, err)
 			slices.Reverse(books)
-			if action == "conflict" {
+			if action == "conflict" || action == "remove both" {
 				books = books[:2]
 			}
 			var cards []carddavrecord.RemoteResource
@@ -424,7 +424,7 @@ func TestCardDAVSharedAddress(t *testing.T) {
 				fallthrough
 			case "remove book", "previously removed":
 				require.NoError(t, st.SetCardDAVBookRolesContext(ctx, books[0].ID, store.CardDAVBookRoles{}, nil))
-			case "remove line":
+			case "remove line", "remove both":
 				card := addressCard(books[0], "ada", "")
 				card.SemanticHash, card.RemoteETag = "changed", "two"
 				carddavfixture.ApplyParticipantBindingCards(t, st, *account, books[0], card)
@@ -451,6 +451,15 @@ func TestCardDAVSharedAddress(t *testing.T) {
 			require.Len(t, rows, 1)
 			assert.Equal(t, new("Road"), rows[0].StreetAddress)
 			assert.Equal(t, &cards[1].Href, rows[0].Envelope.SourceResourceUID)
+			if action == "remove both" {
+				card := addressCard(books[1], "ada", "")
+				card.SemanticHash, card.RemoteETag = "changed", "two"
+				carddavfixture.ApplyParticipantBindingCards(t, st, *account, books[1], card)
+				after := storetest.MustPersonSnapshot(t, st, id).Profile
+				assert.Empty(t, after.Addresses)
+				assert.Len(t, after.Names, 1)
+				assert.Len(t, after.ContactPoints, 1)
+			}
 		})
 	}
 }

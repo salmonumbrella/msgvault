@@ -59,7 +59,12 @@ func TestCardDAVContactUpdates(t *testing.T) {
 				require.NoError(t, err)
 			}
 			var typed *store.PersonAddress
+			var named store.PersonProfile
 			switch action {
+			case "named":
+				// The match supplied only an address, even when its phone and email change.
+				named = storetest.MustPersonSnapshot(t, st, person.ID).Profile
+				want = contactPointValues(named.ContactPoints)
 			case "edited":
 				typed = typedAddress(t, st, person.ID)
 			case "behind published":
@@ -143,7 +148,11 @@ func TestCardDAVContactUpdates(t *testing.T) {
 				assert.Equal(t, new(next.DisplayName), names[0].Formatted)
 			}
 			if !behind {
-				addresses := storetest.MustPersonSnapshot(t, st, after.ID).Profile.Addresses
+				profile := storetest.MustPersonSnapshot(t, st, after.ID).Profile
+				if action == "named" {
+					assert.Equal(t, named.Names, profile.Names)
+				}
+				addresses := profile.Addresses
 				if typed != nil {
 					require.Contains(t, addresses, *typed)
 					addresses = slices.DeleteFunc(addresses, func(a store.PersonAddress) bool { return a.Envelope.ID == typed.Envelope.ID })
