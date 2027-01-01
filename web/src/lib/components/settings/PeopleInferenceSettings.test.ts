@@ -217,6 +217,21 @@ describe('PeopleInferenceSettings', () => {
     await fireEvent.input(endpoint, { target: { value: 'http://127.0.0.1:11434/v1' } });
     expect(noKey()!.checked).toBe(false);
 
+    const chooseStyle = async (name: string) => {
+      await fireEvent.click(screen.getByRole('combobox', { name: /^API style:/ }));
+      await fireEvent.click(screen.getByRole('option', { name }));
+    };
+    for (const style of ['Anthropic Messages', 'Google Gemini']) {
+      await chooseStyle('OpenAI-compatible chat');
+      await fireEvent.click(noKey()!);
+      await chooseStyle(style);
+      expect(noKey(), style).toBeNull();
+      expect(screen.queryByLabelText('API key'), style).not.toBeNull();
+      await chooseStyle('OpenAI Responses');
+      expect(noKey()!.checked, style).toBe(false);
+    }
+    await chooseStyle('OpenAI-compatible chat');
+
     await fireEvent.click(noKey()!);
     await fillProfile();
     await fireEvent.click(screen.getByRole('button', { name: 'Create profile' }));

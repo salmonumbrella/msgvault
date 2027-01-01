@@ -17,9 +17,9 @@
   let trackedFields = $state<TrackedFieldsList>();
   export function refreshFields(saved?: { slug: string; sensitive: boolean }): void { trackedFields?.refresh(saved); }
   let provider = $state<PeopleInferencePresetCreateRequestPresetId>('openai');
-  const API_STYLES: { value: PeopleInferenceCustomTransportProtocol; label: string; example: string }[] = [
-    { value: 'openai_chat', label: 'OpenAI-compatible chat', example: 'http://127.0.0.1:11434/v1' },
-    { value: 'openai_responses', label: 'OpenAI Responses', example: 'https://api.openai.com/v1' },
+  const API_STYLES: { value: PeopleInferenceCustomTransportProtocol; label: string; example: string; takesNoKey?: boolean }[] = [
+    { value: 'openai_chat', label: 'OpenAI-compatible chat', example: 'http://127.0.0.1:11434/v1', takesNoKey: true },
+    { value: 'openai_responses', label: 'OpenAI Responses', example: 'https://api.openai.com/v1', takesNoKey: true },
     { value: 'anthropic_messages', label: 'Anthropic Messages', example: 'https://api.anthropic.com/v1' },
     { value: 'google_generate_content', label: 'Google Gemini', example: 'https://generativelanguage.googleapis.com/v1beta' },
   ];
@@ -34,7 +34,9 @@
     /^https?:\/\/(\[[^\]]*\]|[^[\]/?#:@]*)(?::\d*)?(?:[/?#]|$)/i.exec(endpoint.trim())?.[1]?.toLowerCase() ?? '');
   const onThisComputer = $derived(endpointHost === 'localhost' || endpointHost === '[::1]' ||
     /^127(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/.test(endpointHost));
-  const withoutKey = $derived(custom && onThisComputer && noKeyChoice);
+  const apiStyle = $derived(API_STYLES.find((style) => style.value === protocol));
+  const offersNoKey = $derived(custom && onThisComputer && Boolean(apiStyle?.takesNoKey));
+  const withoutKey = $derived(offersNoKey && noKeyChoice);
   // A key or a No key choice belongs to the host it was made for.
   $effect(() => {
     void endpointHost;
@@ -149,7 +151,10 @@
       </div>
       {#if custom}
         <SelectDropdown title="API style" value={protocol} disabled={busy} options={API_STYLES}
-          onchange={(value) => protocol = value as typeof protocol} />
+          onchange={(value) => {
+            protocol = value as typeof protocol;
+            if (!API_STYLES.find((style) => style.value === protocol)?.takesNoKey) noKeyChoice = false;
+          }} />
       {:else}
         <SelectDropdown title="Provider" value={provider} disabled={busy}
           options={providerOptions}
@@ -161,10 +166,10 @@
       {:else}
         {#if custom}
           <label>Endpoint<TextInput bind:value={endpoint} inputmode="url" autocomplete="off" required block
-            placeholder={API_STYLES.find((style) => style.value === protocol)?.example} /></label>
+            placeholder={apiStyle?.example} /></label>
         {/if}
         <label>Model ID<TextInput bind:value={model} required autocomplete="off" block /></label>
-        {#if custom && onThisComputer}
+        {#if offersNoKey}
           <Checkbox bind:checked={noKeyChoice} label="No key (local server only)" />
         {/if}
         {#if !withoutKey}
