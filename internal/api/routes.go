@@ -382,6 +382,7 @@ func registerHumaRoutes(api huma.API, apiV1 huma.API) {
 	directoryRoutes.RegisterEmploymentRoutes(apiV1)
 	directoryRoutes.RegisterActivityRoutes(apiV1)
 	registerLoopRoutes(apiV1)
+	directoryRoutes.RegisterPersonCategoryRoutes(apiV1)
 	directoryRoutes.RegisterPersonProfileValueRoutes(apiV1)
 	directoryRoutes.RegisterCommunicationServiceRoutes(apiV1)
 	directoryRoutes.RegisterAttributeDefinitionRoutes(apiV1)

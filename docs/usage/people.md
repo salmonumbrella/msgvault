@@ -558,6 +558,27 @@ or deleted the group afterward. If a split returns only some of the absorbed
 person’s addresses, their memberships stay with the merged profile. This also
 applies if an earlier split already returned some of those addresses.
 
+## Manage tags
+
+Tags are a person's categories. They appear as `categories` in a profile, and as
+`CATEGORIES` on a contact card you publish.
+
+As the archive owner, use `GET /api/v1/people/categories` to see each current tag
+and how many people have it. Tag names ignore capitalization and surrounding spaces.
+
+- To rename a tag for everyone, send `{"from":"vc","to":"Investor"}` to
+  `POST /api/v1/people/categories/rename`. If some people already have the
+  Investor tag, the two tags merge.
+- To remove a tag from everyone, send `{"value":"Investor"}` to
+  `POST /api/v1/people/categories/delete`. People and their tag history stay intact.
+
+After a merge, people who already had the Investor tag keep their own
+capitalization, such as `investor`, even if they also had `vc`. To make it match
+for everyone, rename the tag to the capitalization you want:
+`{"from":"investor","to":"Investor"}`.
+
+Both requests return the number of people changed in `affected_people`.
+
 ## Keep private notes
 
 In **People → Details**, select **More fields** to add notes, pronunciation, and

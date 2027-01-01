@@ -37,6 +37,7 @@ func listDirectoryPeopleDefinition(_ *handlers) toolDefinition {
 			"last_contact_after":  stringSchema("Inclusive lower bound for last contact: RFC3339 timestamp or YYYY-MM-DD (midnight UTC)"),
 			"last_contact_before": stringSchema("Inclusive upper bound for last contact: RFC3339 timestamp or YYYY-MM-DD (midnight UTC)"),
 			"contact_state":       stringSchema("Current contact state", "active", "inactive"),
+			"group":               safeIDSchema("Group ID from list_person_groups"),
 			"category":            stringSchema("Current person category"),
 			"organization":        stringSchema("Current canonical organization name"),
 			"organization_id":     boundedIntegerSchema("Exact active canonical organization ID; current employment only", 0, contract.MaxJSONSafeInteger),
@@ -73,7 +74,12 @@ func (h *handlers) listDirectoryPeople(ctx context.Context, req contract.Request
 	if err != nil {
 		return contract.ErrorResult(err.Error()), nil
 	}
+	groupID, err := contract.PositiveInt64Arg(args, "group")
+	if err != nil {
+		return contract.ErrorResult(err.Error()), nil
+	}
 	query := store.DirectoryPeopleQuery{
+		GroupID:           groupID,
 		OrganizationID:    organizationID,
 		Query:             contract.StringArgument(args, contract.ArgQuery),
 		Address:           contract.StringArgument(args, "address"),

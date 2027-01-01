@@ -1886,6 +1886,7 @@ var _ directory.PersonProfileStore = (*storeAPIAdapter)(nil)
 var _ api.PersonCompletionStore = (*storeAPIAdapter)(nil)
 var _ directory.PersonTrackingStore = (*storeAPIAdapter)(nil)
 var _ directory.PersonNetworkStore = (*storeAPIAdapter)(nil)
+var _ directory.PersonCategoryStore = (*storeAPIAdapter)(nil)
 var _ directory.PersonProfileValueStore = (*storeAPIAdapter)(nil)
 var _ directory.CommunicationServiceStore = (*storeAPIAdapter)(nil)
 var _ directory.AttributeDefinitionStore = (*storeAPIAdapter)(nil)
@@ -3293,6 +3294,18 @@ func (a *storeAPIAdapter) GetPersonProfileContext(
 	ctx context.Context, personID int64,
 ) (*store.PersonProfile, error) {
 	return a.store.GetPersonProfileContext(ctx, personID)
+}
+
+func (a *storeAPIAdapter) ListPersonCategorySummariesContext(ctx context.Context) ([]store.PersonCategorySummary, error) {
+	return a.store.ListPersonCategorySummariesContext(ctx)
+}
+
+func (a *storeAPIAdapter) RenamePersonCategoryContext(ctx context.Context, from, to string) (int64, error) {
+	return a.store.RenamePersonCategoryContext(ctx, from, to)
+}
+
+func (a *storeAPIAdapter) DeletePersonCategoryContext(ctx context.Context, value string) (int64, error) {
+	return a.store.DeletePersonCategoryContext(ctx, value)
 }
 
 func (a *storeAPIAdapter) ApplyPersonProfilePatchContext(

@@ -2913,6 +2913,32 @@ type GetPersonByUIDErrorResponseJSON503 = ErrorResponse
 
 type GetPersonByUIDErrorResponseJSONDefault = ErrorResponse
 
+type ListPersonCategoriesResponse = PersonCategoriesResponse
+
+type ListPersonCategoriesErrorResponse = ErrorResponse
+
+type ListPersonCategoriesErrorResponseJSON = ErrorResponse
+
+type DeletePersonCategoryResponse = PersonCategoryChangeResponse
+
+type DeletePersonCategoryErrorResponse = ErrorResponse
+
+type DeletePersonCategoryErrorResponseJSON = ErrorResponse
+
+type DeletePersonCategoryErrorResponseJSON503 = ErrorResponse
+
+type DeletePersonCategoryErrorResponseJSONDefault = ErrorResponse
+
+type RenamePersonCategoryResponse = PersonCategoryChangeResponse
+
+type RenamePersonCategoryErrorResponse = ErrorResponse
+
+type RenamePersonCategoryErrorResponseJSON = ErrorResponse
+
+type RenamePersonCategoryErrorResponseJSON503 = ErrorResponse
+
+type RenamePersonCategoryErrorResponseJSONDefault = ErrorResponse
+
 type FindContactCandidatesResponse = ContactCandidatePage
 
 type FindContactCandidatesErrorResponse = ErrorResponse
@@ -7245,6 +7271,37 @@ type GetPersonByUIDResp struct {
 	JSON409      *GetPersonByUIDErrorResponseJSON409
 	JSON503      *GetPersonByUIDErrorResponseJSON503
 	JSONDefault  *GetPersonByUIDErrorResponseJSONDefault
+}
+
+type ListPersonCategoriesResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ListPersonCategoriesResponse
+	JSON503      *ListPersonCategoriesErrorResponse
+	JSONDefault  *ListPersonCategoriesErrorResponseJSON
+}
+
+type DeletePersonCategoryResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *DeletePersonCategoryResponse
+	JSON400      *DeletePersonCategoryErrorResponse
+	JSON404      *DeletePersonCategoryErrorResponseJSON
+	JSON503      *DeletePersonCategoryErrorResponseJSON503
+	JSONDefault  *DeletePersonCategoryErrorResponseJSONDefault
+}
+
+type RenamePersonCategoryResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *RenamePersonCategoryResponse
+	JSON400      *RenamePersonCategoryErrorResponse
+	JSON404      *RenamePersonCategoryErrorResponseJSON
+	JSON503      *RenamePersonCategoryErrorResponseJSON503
+	JSONDefault  *RenamePersonCategoryErrorResponseJSONDefault
 }
 
 type FindContactCandidatesResp struct {

@@ -11,6 +11,7 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/agentgrant"
 	"go.kenn.io/msgvault/internal/daemonclient"
 )
 
@@ -212,4 +213,30 @@ func TestBriefCatalogIsOwnerOnlyAndIndependentlyGated(t *testing.T) {
 		require.NotNil(t, definition.definition.annotations.OpenWorldHint)
 		assert.False(t, *definition.definition.annotations.OpenWorldHint)
 	}
+}
+
+func TestPersonGroupCatalog(t *testing.T) {
+	names := []string{"list_person_groups", "list_person_categories", "create_person_group", "add_to_person_group", "remove_from_person_group"}
+	opts := ServeOptions{Operations: operationalTestBackend{}, OperationCapabilities: names}
+	listed := func() []string {
+		var tools []string
+		for _, d := range operationalCatalog(opts, true) {
+			tools = append(tools, d.definition.name)
+		}
+		return tools
+	}
+	assert.ElementsMatch(t, names[:2], listed())
+	opts.OperationWriteFamilies = []OperationFamily{OperationFamilyRecords}
+	assert.ElementsMatch(t, names, listed())
+	opts.DelegatedOnly = true
+	opts.GrantPermissions = []string{
+		string(agentgrant.PermissionVerificationRead),
+		string(agentgrant.PermissionSearchRead),
+		string(agentgrant.PermissionMessageRead),
+		string(agentgrant.PermissionAttachmentRead),
+		string(agentgrant.PermissionStatsRead),
+		string(agentgrant.PermissionCalendarRead),
+		string(agentgrant.PermissionCalendarEventRead),
+	}
+	assert.Empty(t, listed())
 }
