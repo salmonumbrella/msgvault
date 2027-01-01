@@ -40,7 +40,10 @@ func (s *Server) askMeaning(ctx context.Context, question string, ids []int64, l
 		if engine == nil {
 			return nil, peopleask.Off
 		}
-		results, err := engine.SearchAmong(ctx, question, limit, ids)
+		_, _, cfg := s.vectorComponents()
+		meaningCtx, cancel := autoHybridContext(ctx, cfg.Embeddings.Timeout)
+		defer cancel()
+		results, err := engine.SearchAmong(meaningCtx, question, limit, ids)
 		if vector.SemanticPersonEmbeddingInactive(err) {
 			return nil, peopleask.Off
 		}

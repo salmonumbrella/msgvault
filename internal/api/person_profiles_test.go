@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
@@ -28,6 +29,7 @@ import (
 )
 
 type fakePersonSearchEngine struct {
+	stall           func(context.Context) error
 	results         []personsearch.Result
 	err             error
 	queries         []string
@@ -359,6 +361,9 @@ func TestPersonPatchSchemaRequiresNullableDisplayName(t *testing.T) {
 
 func (e *fakePersonSearchEngine) SearchAmong(ctx context.Context, query string, limit int, ids []int64) ([]personsearch.Result, error) {
 	e.personIDs = ids
+	if e.stall != nil {
+		e.err = e.stall(ctx)
+	}
 	return e.Search(ctx, query, limit, 0)
 }
 
@@ -384,12 +389,23 @@ func TestAskPeopleMeaning(t *testing.T) {
 		{"failed with people off", VectorStatusError, nil, peopleask.Off},
 		{"stale with people off", VectorStatusStale, nil, peopleask.Off},
 		{"starting", VectorStatusInitializing, nil, peopleask.Unavailable},
+		{"stalled provider", VectorStatusReady, nil, peopleask.Unavailable},
 		{"provider error", VectorStatusReady, errors.New("provider reply"), peopleask.Unavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			engine := &fakePersonSearchEngine{err: tc.err, results: []personsearch.Result{{Person: store.Person{ID: ana.ID}}}}
 			opts := ServerOptions{Store: st, Logger: testLogger(), Config: &config.Config{}, VectorStatus: tc.status, PersonSearchEngine: engine}
+			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+			defer cancel()
 			switch tc.name {
+			case "stalled provider":
+				opts.Config.Vector.Embeddings.Timeout = time.Second
+				engine.stall = func(searchCtx context.Context) error {
+					<-searchCtx.Done()
+					require.ErrorIs(t, searchCtx.Err(), context.DeadlineExceeded)
+					require.NoError(t, ctx.Err())
+					return searchCtx.Err()
+				}
 			case "starting":
 				opts.Config.Vector.People.Enabled = true
 			case "photo only":
@@ -403,7 +419,12 @@ func TestAskPeopleMeaning(t *testing.T) {
 			srv := NewServerWithOptions(opts)
 			// Cleanup runs after the test context is canceled.
 			t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
-			w := personRequest(t, srv, http.MethodPost, directory.PeoplePath+"/ask", []byte(`{"question":"  Who loves gardening in Lisbon?  "}`), "")
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, directory.PeoplePath+"/ask",
+				bytes.NewBufferString(`{"question":"  Who loves gardening in Lisbon?  "}`))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			srv.Router().ServeHTTP(w, req)
+			require.NoError(t, req.Context().Err())
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			var answer peopleask.Answer
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &answer))
@@ -416,7 +437,7 @@ func TestAskPeopleMeaning(t *testing.T) {
 				assert.Equal(t, &peopleask.Lanes{Meaning: tc.want}, answer.Lanes)
 				assert.NotContains(t, w.Body.String(), `"similar_meaning"`)
 			}
-			if tc.want == "" || tc.err != nil {
+			if tc.want == "" || tc.err != nil || engine.stall != nil {
 				assert.Equal(t, []string{"Who loves gardening in Lisbon?"}, engine.queries)
 				assert.Equal(t, []int64{ana.ID}, engine.personIDs)
 			} else {
