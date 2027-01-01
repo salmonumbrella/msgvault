@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ConfirmDialog, SegmentedControl } from '@kenn-io/kit-ui';
+  import { ConfirmDialog, isComposingKey, SegmentedControl } from '@kenn-io/kit-ui';
   import type { APIClient } from '../../api/client';
   import { deleteDayEntry, updateDayEntry } from '../../api/generated/api/api';
   import type { DailyNoteEntry, NoteTarget } from '../../api/generated/models';
@@ -71,6 +71,12 @@
     const kept = entry.person_ids.filter((id) => !mentioned.has(id));
     return run(() => updateDayEntry({ id: entry.id }, { body: body.trim(), kind, person_ids: kept.length ? kept : [personID] }, client));
   }
+
+  function keydown(event: KeyboardEvent): void {
+    if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || isComposingKey(event)) return;
+    event.preventDefault();
+    if (!busy && body.trim()) void save();
+  }
 </script>
 
 <DetailRow {label} actionLabel={name} menu={[
@@ -83,7 +89,7 @@
 
 {#if editing}
   <Dialog title="Edit note" onclose={() => editing = false} primaryLabel="Save" primaryDisabled={!body.trim()} {busy} onprimary={() => void save()}>
-    <div class="fields">
+    <div class="fields" role="presentation" onkeydown={keydown}>
       <NoteBodyField {client} {personID} bind:value={body} disabled={busy} />
       <SegmentedControl ariaLabel="Note kind" options={NOTE_KINDS} value={kind} disabled={busy} onchange={(value) => kind = value as NoteKind} />
     </div>

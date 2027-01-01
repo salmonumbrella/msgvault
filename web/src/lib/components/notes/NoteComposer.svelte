@@ -35,19 +35,27 @@
   /** The date the follow-up line reads as. */
   let due = $state('');
   let followUpEl = $state<HTMLInputElement>();
+  let composerEl = $state<HTMLDivElement>();
+  // Re-read as the owner types, so a page left open past midnight shows and saves the same day.
+  const today = $derived.by(() => {
+    void body;
+    void followUp;
+    return todayStr();
+  });
 
-  const dateLabel = (date: string) => dayHeading(date, todayStr().slice(0, 4));
+  const dateLabel = (date: string) => dayHeading(date, today.slice(0, 4));
 
   const preview = debounce(async () => {
     const text = followUp.trim();
     if (!text) return;
     // The preview is optional: Save reads the line again and reports what is wrong.
-    const result = await createPersonReminder({ id: personID }, { text, today: todayStr() }, { dry_run: true }, client).catch(() => undefined);
+    const result = await createPersonReminder({ id: personID }, { text, today }, { dry_run: true }, client).catch(() => undefined);
     // The composer may be gone by now, so this reads the draft, not the derived copy.
     if (text === drafts.followUp.read().trim()) due = result?.data?.due_date ?? '';
   }, 300);
   $effect(() => {
     void followUp;
+    void today;
     due = '';
     preview();
   });
@@ -70,16 +78,17 @@
     const text = body.trim();
     const line = followUp.trim();
     const note = { kind, body: text };
-    const date = pickedDate || todayStr();
+    const date = pickedDate || today;
     saved = '';
     failure = text || line ? undefined : { message: 'Write a note or a follow-up.' };
     if (failure) return;
+    const sent = Object.values(drafts).map((stored) => ({ stored, value: stored.read() }));
     savingNotes.add(id);
     let undated = false;
     try {
       if (line) {
         // One request stores the reminder and its note, or neither.
-        const { data, error } = await createPersonReminder({ id }, { text: line, today: todayStr(), source_entry: text ? { date, ...note } : undefined }, undefined, client);
+        const { data, error } = await createPersonReminder({ id }, { text: line, today, source_entry: text ? { date, ...note } : undefined }, undefined, client);
         undated = error?.error === 'reminder_date_missing';
         if (!data) throw new Error(errorMessage(error, ''));
         saved = `Follow-up set for ${dateLabel(data.due_date)}`;
@@ -87,7 +96,8 @@
         const { data, error } = await createDayEntry({ date }, { ...note, person_ids: [id] }, client);
         if (!data) throw new Error(errorMessage(error, ''));
       }
-      for (const stored of Object.values(drafts)) stored.clear();
+      // Another tab may have typed during the request, so only what was sent goes.
+      for (const { stored, value } of sent) if (stored.read() === value) stored.clear();
       onAnnounce?.(saved || 'Note saved');
     } catch (cause) {
       failure = undated ? { message: 'Add a date to the follow-up, such as "Friday".' } : {
@@ -96,10 +106,10 @@
       };
     } finally {
       savingNotes.delete(id);
-      if (undated) {
-        await tick();
-        followUpEl?.focus();
-      }
+      await tick();
+      // Disabling the fields and the button for the request dropped focus to the page.
+      if (undated) followUpEl?.focus();
+      else if (document.activeElement === document.body) composerEl?.querySelector('textarea')?.focus();
     }
   }
 
@@ -111,7 +121,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -- Mod+Enter saves from any field in the group. -->
-<div class="composer" data-form role="group" aria-label="New note" onkeydown={keydown}>
+<div bind:this={composerEl} class="composer" data-form role="group" aria-label="New note" onkeydown={keydown}>
   <NoteBodyField {client} {personID} bind:value={() => body, setBody} placeholder="Write a note…" disabled={saving} />
   <div class="follow-up">
     <TextInput bind:inputEl={followUpEl} bind:value={() => followUp, setFollowUp} ariaLabel="Follow-up" block disabled={saving}
@@ -121,7 +131,7 @@
   <div class="footer">
     <SegmentedControl ariaLabel="Note kind" options={NOTE_KINDS} value={kind} disabled={saving}
       onchange={(value) => drafts.kind.write(value)} />
-    <DatePicker ariaLabel="Note date" value={pickedDate || todayStr()} maxDate={todayStr()} disabled={saving}
+    <DatePicker ariaLabel="Note date" value={pickedDate || today} maxDate={today} disabled={saving}
       onchange={(value) => { if (!saving) drafts.date.write(value); }} />
     <div class="save">
       <KbdBadge keys={formatShortcutKeys('mod+enter')} />

@@ -37,21 +37,23 @@
     return result;
   });
 
-  /** Reads the first `limit` entries, or with `more` the page after the ones shown. */
+  /** Reads the entries shown again, and with `more` the next page too. */
   async function load(more = false): Promise<void> {
     const current = ++generation;
-    const params = more ? { limit: PAGE, offset: entries.length } : { limit: Math.min(Math.max(entries.length, PAGE), 500) };
+    // Reads the whole window, because a note added elsewhere moves every offset. The API returns 500 at most.
+    const wanted = more ? entries.length + PAGE : Math.min(Math.max(entries.length, PAGE), 500);
+    const offset = Math.max(0, wanted - 500);
     loading = true;
     failure = undefined;
     try {
-      const { data, error } = await listPersonDayEntries({ id: personID }, params, client);
+      const { data, error } = await listPersonDayEntries({ id: personID }, { limit: wanted - offset, offset }, client);
       if (current !== generation) return;
       if (!data) throw new Error(errorMessage(error, ''));
       const page = data.entries ?? [];
       const names = data.people ?? [];
-      const known = new Set(entries.map((entry) => entry.id));
-      entries = more ? [...entries, ...page.filter((entry) => !known.has(entry.id))] : page;
-      people = more ? [...people, ...names] : names;
+      const read = new Set(page.map((entry) => entry.id));
+      entries = [...entries.slice(0, offset).filter((entry) => !read.has(entry.id)), ...page];
+      people = offset ? [...people, ...names] : names;
       total = data.total_count;
     } catch (cause) {
       if (current === generation) failure = { details: errorMessage(cause, ''), retry: () => void load(more) };

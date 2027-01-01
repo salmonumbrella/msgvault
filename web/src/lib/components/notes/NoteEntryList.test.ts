@@ -13,11 +13,11 @@ describe('NoteEntryList', () => {
   afterEach(() => vi.useRealTimers());
 
   it('groups this week, then months newest first, and shows more', async () => {
-    const pages = [
-      [entry(4, { local_date: '2026-10-12' }), entry(3, { local_date: '2026-10-11' })],
-      [entry(2, { local_date: '2026-09-30' }), entry(1, { local_date: '2026-09-01' })],
+    const all = [
+      entry(4, { local_date: '2026-10-12' }), entry(3, { local_date: '2026-10-11' }),
+      entry(2, { local_date: '2026-09-30' }), entry(1, { local_date: '2026-09-01' }),
     ];
-    const { client, calls } = fakeClient((call) => Response.json({ entries: pages[call.query.offset ? 1 : 0], total_count: 4, people: [] }));
+    const { client, calls } = fakeClient((call) => Response.json({ entries: call.query.limit === '20' ? all.slice(0, 2) : all, total_count: 4, people: [] }));
     render(NoteEntryList, { client, personID: 7 });
 
     await screen.findByText('Entry 4');
@@ -27,7 +27,34 @@ describe('NoteEntryList', () => {
     await screen.findByText('Entry 1');
     expect(headings()).toEqual(['This week', 'October 2026', 'September 2026']);
     expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
-    expect(calls.at(-1)).toMatchObject({ path: LIST, query: { offset: '2' } });
+    expect(calls.at(-1)).toMatchObject({ path: LIST, query: { limit: '22', offset: '0' } });
+  });
+
+  // 25 notes fit one page of Show more; 510 go past the 500 the API returns at once.
+  it.each([
+    { count: 25, first: 20 },
+    { count: 510, first: 500 },
+  ])('shows more of $count notes when one is added elsewhere first', async ({ count, first }) => {
+    const all = Array.from({ length: count }, (_, index) => entry(count - index));
+    let shown = first;
+    const { client } = fakeClient(({ query }) => {
+      const offset = Number(query.offset ?? 0);
+      // The first answer is long, so that one Show more reaches past the cap.
+      const limit = shown || Number(query.limit);
+      shown = 0;
+      return Response.json({ entries: all.slice(offset, offset + limit), total_count: all.length, people: [] });
+    });
+    const { container } = render(NoteEntryList, { client, personID: 7 });
+    await screen.findByRole('button', { name: 'Show more' });
+
+    all.unshift(entry(count + 1));
+    await fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+
+    const bodies = () => [...container.querySelectorAll('.body')].map((body) => body.textContent);
+    await waitFor(() => expect(bodies()).toContain('Entry 1'));
+    // A window past the cap starts where the new note pushed it, and keeps the rows before it.
+    const ids = count > 500 ? all.slice(1) : all;
+    expect(bodies()).toEqual(ids.map((item) => item.body));
   });
 
   it('retries a failed load and reloads after a save', async () => {

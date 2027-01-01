@@ -59,6 +59,22 @@ describe('NoteEntryCard', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it.each(['metaKey', 'ctrlKey'])('saves an edit on %s+Enter, unless the note is empty', async (modifier) => {
+    const { client, calls } = fakeClient(() => Response.json(entry(1)));
+    const onChanged = vi.fn();
+    render(NoteEntryCard, { client, personID: 7, onChanged, entry: entry(1) });
+
+    await choose('Edit');
+    const field = await screen.findByRole('textbox', { name: 'Note' });
+    await fireEvent.input(field, { target: { value: ' ' } });
+    await fireEvent.keyDown(field, { key: 'Enter', [modifier]: true });
+    await fireEvent.input(field, { target: { value: 'Rewritten' } });
+    await fireEvent.keyDown(field, { key: 'Enter', [modifier]: true });
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalledOnce());
+    expect(calls).toEqual([expect.objectContaining({ method: 'PATCH', body: expect.objectContaining({ body: 'Rewritten' }) })]);
+  });
+
   it('keeps the dialog open when an edit fails', async () => {
     const onChanged = vi.fn();
     render(NoteEntryCard, { client: fakeClient(() => undefined).client, personID: 7, onChanged, entry: entry(1) });
