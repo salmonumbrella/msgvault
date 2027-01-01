@@ -701,7 +701,9 @@ Seven questions look at contact history or missing details. Use this wording:
 Ask reads saved people only, not your messages or unsaved contacts. For each
 person it looks at current:
 
-- names, postal addresses, and websites
+- names and websites
+- postal addresses, and the town, region, and country msgvault works out from
+  them
 - email addresses, phone numbers, and chat names, including those from linked
   contacts
 - categories, organizations, job titles, roles, and work locations
@@ -746,14 +748,36 @@ the number of people it finds.
 
 ### How places match
 
-In plain words, Ask uses the longest saved value. Use `place:"Paris, Texas"`
+In plain words, Ask uses the longest name it recognizes. Use `place:"Paris, Texas"`
 or `organization:"Acme Labs"` to match the whole name.
 
 A place matches as you saved it, ignoring capitals and accents: `sao paulo`
-finds São Paulo. Abbreviations are not expanded, so "Ontario" does not find
-someone saved under "ON". Ask about "Toronto" to find people saved under either
-"Toronto, ON" or "Toronto, Ontario". If you saved someone in York, "Who do I
-know in York?" excludes New York. Otherwise, Ask searches for the word "York".
+finds São Paulo. If you saved someone in York, "Who do I know in York?" excludes
+New York. Otherwise, Ask searches for the word "York".
+
+You can also ask about a region or country that a postal address leaves out. Ask
+works it out from the town, using the list built into msgvault:
+
+- "Who do I know in Ontario?" finds someone saved under "Toronto, ON".
+- "Who do I know in Portugal?" finds someone whose address has only "Lisbon"
+  in its **Locality** field.
+- "Who do I know in the UK?" finds people saved under "United Kingdom" too.
+
+When the match comes from a place Ask worked out, the answer labels it "Place"
+and shows the full name, such as "Lisbon, Lisbon, **Portugal**" (town, region,
+country). Check it to spot a wrong guess.
+
+Some places still match only as you saved them:
+
+- An address typed on one line without a region or country, such as "Lisbon".
+- A work location or the Location detail.
+- A town missing from the built-in list.
+
+See [the map section](#see-where-saved-people-live) for how to write a one-line
+address and where the town list comes from.
+
+Spell out regions in your question: "in ON" doesn't find someone saved under
+"Toronto, Ontario".
 
 See the [API reference](/docs/api-server/#ask-about-people) for every field.
 
