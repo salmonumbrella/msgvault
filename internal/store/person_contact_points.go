@@ -147,7 +147,7 @@ type PersonContactPointInput struct {
 
 var (
 	ErrContactPointExists            = errors.New("person already has this link")
-	ErrUnsupportedURL                = errors.New("citation must have a public HTTP or HTTPS URL")
+	ErrUnsupportedURL                = errors.New("the cited page does not have a public HTTP or HTTPS address")
 	ErrInvalidContactAddressKind     = errors.New("invalid contact address kind")
 	ErrContactPointValueMissing      = errors.New("contact point requires a non-empty value")
 	ErrProviderIdentityNotExportable = errors.New(

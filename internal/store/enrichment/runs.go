@@ -19,7 +19,7 @@ var (
 	ErrResearchDisabled             = errors.New("person research is disabled")
 	ErrInvalidProfile               = errors.New("invalid person enrichment profile")
 	ErrNotTracked                   = errors.New("person is not tracked")
-	ErrResearchInProgress           = errors.New("person enrichment work belongs to another run")
+	ErrResearchInProgress           = errors.New("this provider already has an unfinished lookup for this person")
 	ErrRunNotTerminal               = errors.New("person enrichment run still owns nonterminal work")
 	ErrManualRunIdempotencyConflict = errors.New("manual person enrichment idempotency key belongs to another target")
 )
@@ -170,7 +170,7 @@ func (s *Store) StartManualPersonEnrichmentRunContext(
 			return ErrNotTracked
 		}
 		if !consented {
-			return fmt.Errorf("manual person enrichment run requires active exact consent: %w", personenrichment.ErrConsentRequired)
+			return fmt.Errorf("grant consent for this provider's current policy before starting a lookup: %w", personenrichment.ErrConsentRequired)
 		}
 		run, created, err = s.startPersonEnrichmentRunTx(ctx, tx, personenrichment.RunStart{
 			Kind: "manual", RequestedBy: idempotencyKey, RequestedAt: requestedAt,

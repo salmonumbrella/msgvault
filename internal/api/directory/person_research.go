@@ -63,17 +63,17 @@ func (s *Handler) handleStartPersonResearch(w http.ResponseWriter, r *http.Reque
 	case err == nil:
 		apiwire.WriteJSON(w, http.StatusAccepted, StartPersonResearchResponse{RunID: runID})
 	case errors.Is(err, enrichment.ErrResearchDisabled):
-		apiwire.WriteError(w, http.StatusConflict, "research_disabled", "Enable person enrichment or fix its setup and restart msgvault")
+		apiwire.WriteError(w, http.StatusConflict, "research_disabled", "Person enrichment is off. Turn it on or fix its setup, then restart msgvault")
 	case errors.Is(err, enrichment.ErrInvalidProfile):
-		apiwire.WriteError(w, http.StatusUnprocessableEntity, "invalid_profile", "Choose an active enrichment profile")
+		apiwire.WriteError(w, http.StatusUnprocessableEntity, "invalid_profile", "No enabled provider has this profile_fingerprint. Copy it from msgvault person enrichment status")
 	case errors.Is(err, enrichment.ErrNotTracked):
 		apiwire.WriteError(w, http.StatusConflict, "research_not_tracked", "Track this person before starting a lookup")
 	case errors.Is(err, personenrichment.ErrConsentRequired):
-		apiwire.WriteError(w, http.StatusConflict, "research_not_consented", "Grant consent for this exact enrichment profile")
+		apiwire.WriteError(w, http.StatusConflict, "research_not_consented", "Grant consent for this provider's current policy with msgvault person enrichment consent")
 	case errors.Is(err, enrichment.ErrResearchInProgress):
-		apiwire.WriteError(w, http.StatusConflict, "research_in_progress", "Wait for the current lookup to finish")
+		apiwire.WriteError(w, http.StatusConflict, "research_in_progress", "This provider already has an unfinished lookup for this person. Wait for it to finish")
 	case errors.Is(err, enrichment.ErrManualRunIdempotencyConflict):
-		apiwire.WriteError(w, http.StatusConflict, "idempotency_conflict", "Use a new idempotency key for a different person or profile")
+		apiwire.WriteError(w, http.StatusConflict, "idempotency_conflict", "This idempotency key was used for another person or provider policy. Use a new key")
 	default:
 		s.writePersonProfileValueError(w, err)
 	}
