@@ -210,6 +210,10 @@ type GetParticipantTimelineBody = ExploreHTTPRequest
 
 type CreatePersonBody = CreatePersonRequest
 
+type DeletePersonCategoryBody = DeletePersonCategoryRequest
+
+type RenamePersonCategoryBody = RenamePersonCategoryRequest
+
 type CreateStandalonePersonBody = PersonCreateInput
 
 type GetDeliveryPolicyBody = DeliveryPolicyQuery
