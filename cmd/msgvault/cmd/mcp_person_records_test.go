@@ -86,6 +86,15 @@ func TestMCPAskPeople(t *testing.T) {
 	for _, question := range []string{"   ", strings.Repeat("x", 501)} {
 		assert.Equal(t, "invalid_question", loopToolFailure(t, ask(question))["error"])
 	}
+
+	category := strings.Repeat("x", 1<<20)
+	_, err = f.Store.AddPersonCategoryContext(t.Context(), person.ID, store.PersonCategoryInput{
+		OriginalValue: category, Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+	})
+	require.NoError(t, err)
+	answer = loopToolOutput[generated.AskAnswer](t, ask("place:Toronto"))
+	require.Len(t, answer.Results, 1)
+	assert.Equal(t, []string{category}, answer.Results[0].Person.Categories)
 }
 
 func TestPersonRecordDisclosure(t *testing.T) {

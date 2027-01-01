@@ -631,8 +631,8 @@ connected over [MCP](chat.md) can pass your question to `ask_people`. The
 assistant sees the matching text, which can include your private **Notes**
 and **How we met**.
 
-To ask the API directly, first set `MSGVAULT_API_KEY` in your shell to your
-server's API key.
+To ask the API directly, set `MSGVAULT_API_KEY` in your shell to your server's
+API key, then run:
 
 ```bash
 curl http://localhost:8080/api/v1/people/ask \
@@ -664,8 +664,9 @@ like this:
 }
 ```
 
-Your msgvault server works out the answer itself. It needs no AI model and
-sends neither your question nor your profiles to another service.
+Your msgvault server works out the answer itself, without an AI model or another
+service. If you ask through an assistant, its AI provider sees your question and
+the results.
 
 ### What you can ask
 

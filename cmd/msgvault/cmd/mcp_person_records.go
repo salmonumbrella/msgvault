@@ -65,7 +65,9 @@ func (b *daemonMCPOperations) executePersonRecord(ctx context.Context, name stri
 		if err != nil {
 			return invalid()
 		}
-		result, err := readMCPQueryJSON[generated.AskAnswer](ctx, b.client, "/api/v1/people/ask", &generated.AskPeopleRequestOptions{Body: &input}, personRecordRefusal)
+		// A single person's categories can take a successful answer over 1 MiB.
+		result, err := readMCPOperationResponse[generated.AskAnswer](ctx, b.client, http.MethodPost, "/api/v1/people/ask",
+			&generated.AskPeopleRequestOptions{Body: &input}, personRecordRefusal, nil, true, false, true, http.StatusOK)
 		return result, true, err
 	case "get_person_record", "get_person_record_history":
 		input, err := decodeMCPOperationArguments[personEditArguments](args)
