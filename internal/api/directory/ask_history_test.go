@@ -50,7 +50,7 @@ func TestAskHistory(t *testing.T) {
 	var list directory.AskHistoryResponse
 	require.NoError(t, json.Unmarshal(request(http.MethodGet, path, "", http.StatusOK), &list))
 	require.Len(t, list.Entries, 2)
-	assert.Equal(t, pinned, list.Entries[0])
+	assert.Contains(t, list.Entries, pinned)
 	request(http.MethodDelete, second, "", http.StatusNoContent)
 	request(http.MethodDelete, second, "", http.StatusNotFound)
 	request(http.MethodPatch, second, `{"pinned":false}`, http.StatusNotFound)

@@ -38,9 +38,10 @@ func TestAskHistoryOrder(t *testing.T) {
 	ctx := t.Context()
 	history := askhistory.New(storetest.New(t).Store.Core())
 	now := time.Now()
+	offsets := []time.Duration{time.Second, 0, 3 * time.Second, 2 * time.Second}
 	var saved []askhistory.AskHistoryEntry
 	for i, q := range []string{"Lisbon", "Tokyo", "Lima", "Oslo"} {
-		entry, err := history.Save(ctx, q, 0, now.Add(time.Duration(i)*time.Second))
+		entry, err := history.Save(ctx, q, 0, now.Add(offsets[i]))
 		require.NoError(t, err)
 		if i < 2 {
 			entry, err = history.Pin(ctx, entry.ID, true)
@@ -50,7 +51,7 @@ func TestAskHistoryOrder(t *testing.T) {
 	}
 	entries, err := history.List(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, []askhistory.AskHistoryEntry{saved[1], saved[0], saved[3], saved[2]}, entries)
+	assert.Equal(t, saved, entries)
 }
 
 func TestAskHistoryLimit(t *testing.T) {
@@ -67,6 +68,8 @@ func TestAskHistoryLimit(t *testing.T) {
  ) INSERT INTO ask_history (question_key,question,result_count,last_run_at)
  SELECT CAST(n AS TEXT),CAST(n AS TEXT),0,? FROM seed ORDER BY seed.n`, now.Add(time.Second))
 	require.NoError(t, err)
+	_, err = history.Save(ctx, "1", 0, now.Add(30*time.Second))
+	require.NoError(t, err)
 	_, err = history.Save(ctx, "Tokyo", 0, now.Add(time.Minute))
 	require.NoError(t, err)
 	entries, err := history.List(ctx)
@@ -74,11 +77,12 @@ func TestAskHistoryLimit(t *testing.T) {
 	require.Len(t, entries, 501)
 	assert.Equal(t, oldest.ID, entries[0].ID)
 	assert.Equal(t, "Tokyo", entries[1].Question)
-	assert.Equal(t, "2", entries[500].Question)
+	assert.Equal(t, "1", entries[2].Question)
+	assert.Equal(t, "3", entries[500].Question)
 	_, err = history.Pin(ctx, oldest.ID, false)
 	require.NoError(t, err)
 	entries, err = history.List(ctx)
 	require.NoError(t, err)
 	require.Len(t, entries, 500)
-	assert.Equal(t, "2", entries[499].Question)
+	assert.Equal(t, "3", entries[499].Question)
 }
