@@ -28,7 +28,7 @@ func TestListPersonResearch(t *testing.T) {
 	require.NoError(t, f.repo.MarkTerminal(ctx, f.attempt.Token, personenrichment.SafeFailure{
 		Class: personenrichment.FailureInvalidOutput, Message: "invalid provider output",
 	}))
-	page, err := f.repo.ListPersonResearchContext(ctx, id, 0, 1)
+	page, err := f.repo.ListPersonResearchContext(ctx, id, 1<<31, 1)
 	require.NoError(t, err)
 	require.Len(t, page, 1)
 	assert.Equal(t, f.attempt.ID, page[0].Attempt.ID)
@@ -78,27 +78,6 @@ func TestListPersonResearch(t *testing.T) {
 	for _, finding := range page[1].Findings {
 		assert.Equal(t, finding.TargetKind == personfacts.TargetEmployment, finding.StillCurrent)
 	}
-}
-
-func TestListPersonResearchRefresh(t *testing.T) {
-	ctx := t.Context()
-	f := newEnrichmentResultFixture(t)
-	_, err := f.store.CommitEnrichmentClaims(ctx, f.commit)
-	require.NoError(t, err)
-	f.beginRefresh(t)
-	f.result.RequestID = "refresh-request"
-	f.result.JobID = "refresh-job"
-	f.result.Claims = f.result.Claims[:1]
-	f.result.Claims[0].SubmittedValue = []byte(`"email"`)
-	f.reseal(t)
-	_, err = f.store.CommitEnrichmentClaims(ctx, f.commit)
-	require.NoError(t, err)
-
-	page, err := f.repo.ListPersonResearchContext(ctx, f.person.ID, 0, 1)
-	require.NoError(t, err)
-	require.Len(t, page, 1)
-	require.Len(t, page[0].Findings, 1)
-	assert.Equal(t, "email", page[0].Findings[0].Value)
 }
 
 func TestListPersonResearchEmployment(t *testing.T) {
@@ -177,4 +156,19 @@ func TestListPersonResearchSnapshot(t *testing.T) {
 	assert.Empty(t, page[0].Citations)
 	assert.Empty(t, page[0].Findings)
 	assert.Empty(t, page[0].Sources)
+
+	f.beginRefresh(t)
+	f.result.RequestID = "refresh-request"
+	f.result.JobID = "refresh-job"
+	f.result.Claims = f.result.Claims[:1]
+	f.result.Claims[0].SubmittedValue = []byte(`"email"`)
+	f.reseal(t)
+	_, err = f.store.CommitEnrichmentClaims(ctx, f.commit)
+	require.NoError(t, err)
+
+	page, err = f.repo.ListPersonResearchContext(ctx, f.person.ID, 0, 1)
+	require.NoError(t, err)
+	require.Len(t, page, 1)
+	require.Len(t, page[0].Findings, 1)
+	assert.Equal(t, "email", page[0].Findings[0].Value)
 }

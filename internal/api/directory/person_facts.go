@@ -738,14 +738,10 @@ func (s *Handler) handlePersonResearch(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	before, err := contactQueryInteger(r, "before_id", 0, 0)
-	if err != nil {
-		apiwire.WriteError(w, http.StatusBadRequest, "bad_request", "before_id must be a non-negative integer")
-		return
-	}
-	limit, err := contactQueryInteger(r, apiwire.LimitParam, 1, 200)
-	if err != nil {
-		apiwire.WriteError(w, http.StatusBadRequest, "bad_request", "limit must be between 1 and 200")
+	before, beforeErr := contactQueryInteger(r, "before_id", 0, 0)
+	limit, limitErr := contactQueryInteger(r, apiwire.LimitParam, 1, 200)
+	if beforeErr != nil || limitErr != nil {
+		apiwire.WriteError(w, http.StatusBadRequest, "bad_request", "Invalid query. Use a non-negative integer for before_id and a limit between 1 and 200.")
 		return
 	}
 	if limit == 0 {

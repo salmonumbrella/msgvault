@@ -1309,7 +1309,7 @@ func (s *Store) ListPersonEnrichmentAttemptsContext(
 		return nil, errors.New("person enrichment attempt filter is invalid")
 	}
 	query := personEnrichmentAttemptSelect + ` WHERE (? = '' OR profile_fingerprint = ?) AND (? = '' OR state = ?)
-		AND (? = 0 OR run_id = ?) AND (? = 0 OR id < ?)`
+		AND (? = 0 OR run_id = ?) AND (CAST(? AS BIGINT) = 0 OR id < ?)`
 	args := []any{filter.ProfileFingerprint, filter.ProfileFingerprint, filter.State, filter.State,
 		filter.RunID, filter.RunID, filter.BeforeID, filter.BeforeID}
 	if filter.PersonID != 0 {
