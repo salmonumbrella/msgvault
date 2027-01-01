@@ -1058,6 +1058,12 @@ type ListDirectoryPeopleQuery struct {
 	// Organization Current canonical organization name
 	Organization *string `json:"organization,omitempty"`
 
+	// Archived Set to only to list archived people instead of the usual Directory
+	Archived *string `json:"archived,omitempty"`
+
+	// Group Only members of this person group (positive ID)
+	Group *int64 `json:"group,omitempty"`
+
 	// OrganizationID Exact active canonical organization ID; current employment only, zero omits scope
 	OrganizationID *int64 `json:"organization_id,omitempty"`
 
@@ -1070,7 +1076,7 @@ type ListDirectoryPeopleQuery struct {
 	// LastContactBefore Return people contacted at or before this RFC3339 timestamp
 	LastContactBefore *time.Time `json:"last_contact_before,omitempty"`
 
-	// Cadence Cadence filter: overdue, due (includes overdue), no_list, or unknown
+	// Cadence Cadence filter: overdue, due (includes overdue), listed, no_list, or unknown
 	Cadence *string `json:"cadence,omitempty"`
 
 	// DueWithinDays UTC days ahead for cadence=due, 0..3660 (default 0)

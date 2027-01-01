@@ -33,6 +33,14 @@ export type ListDirectoryPeopleParams = {
    */
   organization?: string;
   /**
+   * Set to only to list archived people instead of the usual Directory
+   */
+  archived?: string;
+  /**
+   * Only members of this person group (positive ID)
+   */
+  group?: number;
+  /**
    * Exact active canonical organization ID; current employment only, zero omits scope
    */
   organization_id?: number;
@@ -49,7 +57,7 @@ export type ListDirectoryPeopleParams = {
    */
   last_contact_before?: string;
   /**
-   * Cadence filter: overdue, due (includes overdue), no_list, or unknown
+   * Cadence filter: overdue, due (includes overdue), listed, no_list, or unknown
    */
   cadence?: string;
   /**

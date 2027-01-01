@@ -240,7 +240,12 @@ func (s *Handler) handleListPeople(w http.ResponseWriter, r *http.Request) {
 
 func (s *Handler) handleDirectoryPeople(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	query, err := directoryPeopleQuery(r.URL.Query())
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		apiwire.RejectBadParam(w, fmt.Errorf("%w: query string is malformed", store.ErrInvalidDirectoryQuery))
+		return
+	}
+	query, err := directoryPeopleQuery(values)
 	if err != nil {
 		apiwire.RejectBadParam(w, err)
 		return
@@ -264,6 +269,7 @@ func directoryPeopleQuery(values url.Values) (store.DirectoryPeopleQuery, error)
 		Query:          values.Get("q"),
 		Address:        values.Get("address"),
 		Cursor:         values.Get("cursor"),
+		Archived:       values.Get("archived"),
 		ContactState:   values.Get("contact_state"),
 		Category:       values.Get("category"),
 		Organization:   values.Get("organization"),
@@ -277,6 +283,13 @@ func directoryPeopleQuery(values url.Values) (store.DirectoryPeopleQuery, error)
 			return store.DirectoryPeopleQuery{}, fmt.Errorf("%w: due_within_days must be an integer", store.ErrInvalidDirectoryQuery)
 		}
 		query.DueWithinDays = &days
+	}
+	if values.Has("group") {
+		id, err := strconv.ParseInt(strings.TrimSpace(values.Get("group")), 10, 64)
+		if err != nil || id <= 0 {
+			return store.DirectoryPeopleQuery{}, fmt.Errorf("%w: group must be a positive integer", store.ErrInvalidDirectoryQuery)
+		}
+		query.GroupID = id
 	}
 	if value := strings.TrimSpace(values.Get("organization_id")); value != "" {
 		id, err := strconv.ParseInt(value, 10, 64)
@@ -384,6 +397,8 @@ func (s *Handler) writePersonError(w http.ResponseWriter, err error) {
 		return
 	}
 	switch {
+	case errors.Is(err, store.ErrTooManyPeople):
+		apiwire.WriteError(w, http.StatusBadRequest, "too_many_people", err.Error())
 	case errors.Is(err, store.ErrPersonNotFound):
 		apiwire.WriteError(w, http.StatusNotFound, "person_profile_not_found", "Person profile not found")
 	case errors.Is(err, store.ErrPersonUIDAmbiguous):
@@ -459,11 +474,13 @@ func addDirectoryPeopleParameters(operation *huma.Operation) {
 		apiwire.QueryStringParam("contact_state", "Current contact state: active or inactive", false),
 		apiwire.QueryStringParam("category", "Current person category", false),
 		apiwire.QueryStringParam("organization", "Current canonical organization name", false),
+		apiwire.QueryStringParam("archived", "Set to only to list archived people instead of the usual Directory", false),
+		apiwire.QueryIntegerParam("group", "Only members of this person group (positive ID)"),
 		apiwire.QueryIntegerParam("organization_id", "Exact active canonical organization ID; current employment only, zero omits scope"),
 		apiwire.QueryStringParam("primary_channel", "Primary communication channel", false),
 		lastContactAfter,
 		lastContactBefore,
-		apiwire.QueryStringParam("cadence", "Cadence filter: overdue, due (includes overdue), no_list, or unknown", false),
+		apiwire.QueryStringParam("cadence", "Cadence filter: overdue, due (includes overdue), listed, no_list, or unknown", false),
 		apiwire.QueryIntegerParam("due_within_days", "UTC days ahead for cadence=due, 0..3660 (default 0)"),
 		sortParam,
 	)

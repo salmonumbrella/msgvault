@@ -797,12 +797,18 @@ func recordPersonMergeSnapshotRowsTx(
 		case personmerge.Derived:
 			action = "recomputed"
 		}
+		currentID, currentKey := rowID, any(row.RowKey)
+		// The absorbed archive row cascades on deletion. The split
+		// restores it, independently of later survivor edits.
+		if row.TableName == "person_archive" && row.OriginSide == personmerge.Absorbed {
+			action, currentID, currentKey = "deleted_snapshot", nil, nil
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO person_merge_rows (
 			merge_id, table_name, original_row_id, original_row_key,
 			current_row_id, current_row_key, origin_side, provenance_kind,
 			participant_id, action, snapshot_path
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			mergeID, row.TableName, rowID, row.RowKey, rowID, row.RowKey,
+			mergeID, row.TableName, rowID, row.RowKey, currentID, currentKey,
 			row.OriginSide, row.ProvenanceKind, row.ParticipantID, action,
 			fmt.Sprintf("rows/%d", index)); err != nil {
 			return fmt.Errorf("record person merge %d row table %s: %w", mergeID, row.TableName, err)
@@ -1026,6 +1032,10 @@ func (s *Store) moveCorePersonProfileTx(
 		    updated_at = `+s.dialect.Now()+`
 		WHERE person_id = ?`, survivorID, survivorUID, absorbedID); err != nil {
 		return fmt.Errorf("move absorbed vCard resources: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE person_group_members SET person_id = ?
+		WHERE person_id = ?`, survivorID, absorbedID); err != nil {
+		return fmt.Errorf("move absorbed group memberships: %w", err)
 	}
 	return nil
 }

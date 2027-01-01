@@ -168,6 +168,10 @@ var registry = map[string]TableSpec{
 		TableName: "person_participants", KeyColumn: "participant_id", Snapshot: false,
 		PersonReferences: []Reference{directPersonReference("person_id")},
 	},
+	"person_archive": {
+		TableName: "person_archive", KeyColumn: "person_id", Snapshot: true,
+		PersonReferences: []Reference{directPersonReference("person_id")},
+	},
 	"person_tracking": {
 		TableName: "person_tracking", KeyColumn: "person_id", Snapshot: true,
 		PersonReferences: []Reference{directPersonReference("person_id")},
@@ -378,6 +382,10 @@ var registry = map[string]TableSpec{
 	"delivery_policies": {
 		TableName: "delivery_policies", KeyColumn: PersonIDColumn,
 		KeyColumns: []string{PersonIDColumn, "mailbox"}, Snapshot: false,
+		PersonReferences: []Reference{directPersonReference(PersonIDColumn)},
+	},
+	"person_group_members": {
+		TableName: "person_group_members", KeyColumn: "id", Snapshot: true,
 		PersonReferences: []Reference{directPersonReference(PersonIDColumn)},
 	},
 	"daily_note_entry_persons": {

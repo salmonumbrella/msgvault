@@ -545,7 +545,7 @@ func personMergeSnapshotRowPresent(
 	ctx context.Context,
 	tx *sql.Tx, row personmerge.Row, journal personMergePacketRow, hasJournal bool,
 ) (bool, error) {
-	if hasJournal && journal.action == "deleted_snapshot" {
+	if (hasJournal && journal.action == "deleted_snapshot") || (!hasJournal && row.TableName == "person_archive") {
 		return true, nil
 	}
 	keys := []string{row.RowKey}

@@ -187,6 +187,8 @@ func (s *Store) directoryCadencePageTx(ctx context.Context, tx *loggedTx, query 
 			matches = cadence.Status == CadenceOverdue
 		case "due":
 			matches = cadence.DueAt != nil && contactcadence.DueWithinUTCDateHorizon(*cadence.DueAt, now, query.dueWithinDays)
+		case "listed":
+			matches = cadence.FrequencyDays != nil
 		case "no_list":
 			matches = cadence.FrequencyDays == nil
 		case "unknown":

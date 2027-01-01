@@ -27,6 +27,7 @@ func (b *PeopleBrowser) ListDirectoryPeople(
 			Cadence:           optionalString(query.Cadence),
 			Cursor:            optionalString(query.Cursor),
 			Limit:             int64FromInt(query.Limit),
+			Archived:          optionalString(query.Archived),
 			ContactState:      optionalString(query.ContactState),
 			Category:          optionalString(query.Category),
 			Organization:      optionalString(query.Organization),
@@ -38,6 +39,9 @@ func (b *PeopleBrowser) ListDirectoryPeople(
 	if query.DueWithinDays != nil {
 		days := int64(*query.DueWithinDays)
 		options.Query.DueWithinDays = &days
+	}
+	if query.GroupID != 0 {
+		options.Query.Group = &query.GroupID
 	}
 	if query.OrganizationID > 0 {
 		options.Query.OrganizationID = &query.OrganizationID
@@ -77,8 +81,10 @@ func (b *PeopleBrowser) ListDirectoryPeople(
 			Revision:           person.Revision,
 			PrimaryChannel:     stringValue(person.PrimaryChannel),
 			ContactState:       person.ContactState,
+			ArchivedAt:         copyTime(person.ArchivedAt),
 			LastContactAt:      copyTime(person.LastContactAt),
 			LastContactChannel: stringValue(person.LastContactChannel),
+			GroupIDs:           append([]int64{}, person.GroupIds...),
 			Categories:         append([]string{}, person.Categories...),
 			Organizations:      append([]string{}, person.Organizations...),
 		}

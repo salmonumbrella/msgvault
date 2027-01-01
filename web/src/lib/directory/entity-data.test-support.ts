@@ -19,7 +19,7 @@ export function employment(id = 11, revision = 1, overrides: Record<string, unkn
 
 export function directoryPerson(id: number, overrides: Partial<DirectoryPersonSummary> = {}): DirectoryPersonSummary {
   const detail = person(id);
-  return { id, revision: detail.revision, display_name: detail.display_name, categories: [], organizations: [], carddav_bindings: [], contact_state: 'active', vcard_uid: detail.vcard_uid, ...overrides };
+  return { id, revision: detail.revision, display_name: detail.display_name, categories: [], group_ids: [], organizations: [], carddav_bindings: [], contact_state: 'active', vcard_uid: detail.vcard_uid, ...overrides };
 }
 
 export function relationshipType(overrides: Partial<RelationshipType> = {}): RelationshipType {

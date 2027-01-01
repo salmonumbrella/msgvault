@@ -626,6 +626,16 @@ func (u UpdatePersonAgendaItemPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(u))
 }
 
+type GetPersonArchivePath struct {
+	// ID Durable person ID
+	ID int64 `json:"id"`
+}
+
+type SetPersonArchivePath struct {
+	// ID Durable person ID
+	ID int64 `json:"id"`
+}
+
 type ListPersonAttributesPath struct {
 	// ID Durable person ID
 	ID int64 `json:"id"`
@@ -800,6 +810,11 @@ type SuggestPersonFilesPath struct {
 	ID int64 `json:"id"`
 }
 
+type ListPersonGroupsForPersonPath struct {
+	// ID Durable person ID
+	ID int64 `json:"id"`
+}
+
 type ListPersonIdentitiesPath struct {
 	// ID Durable person ID
 	ID int64 `json:"id"`
@@ -880,6 +895,42 @@ type GetPersonCardPath struct {
 
 func (g GetPersonCardPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(g))
+}
+
+type DeletePersonGroupPath struct {
+	// GroupID Person group ID
+	GroupID int64 `json:"group_id" validate:"gte=1"`
+}
+
+func (d DeletePersonGroupPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+}
+
+type PatchPersonGroupPath struct {
+	// GroupID Person group ID
+	GroupID int64 `json:"group_id" validate:"gte=1"`
+}
+
+func (p PatchPersonGroupPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
+type AddPersonGroupMembersPath struct {
+	// GroupID Person group ID
+	GroupID int64 `json:"group_id" validate:"gte=1"`
+}
+
+func (a AddPersonGroupMembersPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(a))
+}
+
+type RemovePersonGroupMembersPath struct {
+	// GroupID Person group ID
+	GroupID int64 `json:"group_id" validate:"gte=1"`
+}
+
+func (r RemovePersonGroupMembersPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
 }
 
 type DecidePersonMergeCandidatePath struct {

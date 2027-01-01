@@ -6,11 +6,13 @@ import type { DirectoryCadence } from "./directoryCadence";
 import type { DirectoryReachOutContext } from "./directoryReachOutContext";
 
 export interface DirectoryPersonSummary {
+  archived_at?: string;
   cadence?: DirectoryCadence;
   carddav_bindings: CardDAVBinding[];
   categories: string[];
   contact_state: string;
   display_name?: string;
+  group_ids: number[];
   id: number;
   last_contact_at?: string;
   last_contact_channel?: string;
