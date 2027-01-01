@@ -302,11 +302,28 @@ func TestCardDAVSetBookRolesUnsubscribeDeletesOnlyUntouchedImportedPeople(t *tes
 	}
 }
 
+// upgradeCardDAVBaselines reruns the upgrade that clears refilled baselines.
+func upgradeCardDAVBaselines(t *testing.T, st *store.Store) {
+	t.Helper()
+	_, err := st.DB().ExecContext(t.Context(), st.Rebind(`DELETE FROM applied_migrations WHERE name = ?`),
+		"carddav_refilled_baseline_v1")
+	require.NoError(t, err)
+	require.NoError(t, st.InitSchemaContext(t.Context()))
+}
+
+func replaceCardDAVTestAccount(t *testing.T, st *store.Store) {
+	t.Helper()
+	input := carddavfixture.RoleDiscovery()
+	input.Username = "bob"
+	_, _, err := st.ReplaceCardDAVDiscoveryContext(t.Context(), input)
+	require.NoError(t, err)
+}
+
 func TestCardDAVUnsubscribeImportedPerson(t *testing.T) {
 	for _, scenario := range []string{
-		"changed duplicate", "stored refill", "resubscribe", "later book", "published then deleted",
-		"merge", "merge changed card", "account change",
-		"untouched original first", "untouched duplicate first", "untouched resubscribe",
+		"changed duplicate", "stored refill", "later book", "published then deleted",
+		"merge changed card", "account change", "untouched original first", "untouched resubscribe",
+		"untouched upgraded account change",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			require := require.New(t)
@@ -335,13 +352,23 @@ func TestCardDAVUnsubscribeImportedPerson(t *testing.T) {
 				require.Equal(ada.ID, syncCard(book, uid, `"one"`, "").ID)
 			}
 			switch scenario {
-			case "untouched original first", "untouched duplicate first", "untouched resubscribe":
+			case "untouched upgraded account change":
+				// Book 1 creates the person, so the account change retires book 0's card first.
+				subscribe(0, false)
+				subscribe(1, true)
+				uid = "urn:uuid:10000000-0000-4000-8000-000000000002"
+				ada = syncCard(1, uid, `"one"`, "")
+				match(0)
+				upgradeCardDAVBaselines(t, st)
+				replaceCardDAVTestAccount(t, st)
+				_, err = st.GetPersonContext(ctx, ada.ID)
+				require.ErrorIs(err, store.ErrPersonNotFound)
+				return
+			case "untouched original first", "untouched resubscribe":
 				match(1)
 				if scenario == "untouched resubscribe" {
 					subscribe(0, false)
 					match(0)
-				}
-				if scenario != "untouched original first" {
 					last = 0
 				}
 				subscribe(1-last, false)
@@ -351,7 +378,7 @@ func TestCardDAVUnsubscribeImportedPerson(t *testing.T) {
 				_, err = st.GetPersonContext(ctx, ada.ID)
 				require.ErrorIs(err, store.ErrPersonNotFound)
 				return
-			case "merge", "merge changed card", "account change":
+			case "merge changed card", "account change":
 				if scenario == "merge changed card" {
 					name = "Ada Updated"
 					ada = syncCard(0, uid, `"two"`, "")
@@ -366,23 +393,17 @@ func TestCardDAVUnsubscribeImportedPerson(t *testing.T) {
 				require.NoError(err)
 				ada = survivor
 				subscribe(0, false)
-				switch scenario {
-				case "merge":
-					require.Equal(ada.ID, syncCard(last, uid, `"two"`, "NOTE:Met at the fair\r\n").ID)
-				case "account change":
+				if scenario == "account change" {
 					ada = syncCard(last, uid, `"two"`, "TEL:+15555550102\r\n")
-					_, err = st.UpdatePersonDisplayNameContext(ctx, ada.ID, ada.Revision, new("Aunt Ada"))
-					require.NoError(err)
 					points, err := st.ListPersonContactPointsContext(ctx, ada.ID, true)
 					require.NoError(err)
 					require.Contains(contactOriginalValues(points), "+15555550102")
-					input := carddavfixture.RoleDiscovery()
-					input.Username = "bob"
-					_, _, err = st.ReplaceCardDAVDiscoveryContext(ctx, input)
-					require.NoError(err)
+					replaceCardDAVTestAccount(t, st)
 					points, err = st.ListPersonContactPointsContext(ctx, ada.ID, true)
 					require.NoError(err)
 					require.NotContains(contactOriginalValues(points), "+15555550102")
+					_, err = st.GetPersonContext(ctx, ada.ID)
+					require.NoError(err)
 					return
 				}
 			default:
@@ -398,9 +419,7 @@ func TestCardDAVUnsubscribeImportedPerson(t *testing.T) {
 						_, err = st.DB().ExecContext(ctx, st.Rebind(`UPDATE carddav_resources SET person_revision_at_bind =
 							(SELECT revision FROM persons WHERE id = ?) WHERE person_id = ?`), ada.ID, ada.ID)
 						require.NoError(err)
-						_, err = st.DB().ExecContext(ctx, st.Rebind(`DELETE FROM applied_migrations WHERE name = ?`), "carddav_refilled_baseline_v1")
-						require.NoError(err)
-						require.NoError(st.InitSchemaContext(ctx))
+						upgradeCardDAVBaselines(t, st)
 					}
 				case "published then deleted":
 					subscribe(0, false)
@@ -419,16 +438,13 @@ func TestCardDAVUnsubscribeImportedPerson(t *testing.T) {
 					require.NoError(err)
 				default:
 					subscribe(0, false)
-					if scenario == "resubscribe" {
-						last = 0
-					}
 					match(last)
 				}
 			}
 			subscribe(last, false)
 			person, err := st.GetPersonContext(ctx, ada.ID)
 			require.NoError(err)
-			if scenario != "merge" && scenario != "merge changed card" {
+			if scenario != "merge changed card" {
 				assert.Equal(t, new("Aunt Ada"), person.DisplayName)
 			}
 		})

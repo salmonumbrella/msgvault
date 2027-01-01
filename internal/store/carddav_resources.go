@@ -1942,22 +1942,17 @@ func bareCardDAVFullName(occurrence vcard.PropertyOccurrence) bool {
 func (s *Store) retireCardDAVImportedProjectionTx(
 	ctx context.Context, tx *loggedTx, resource *carddavrecord.Resource,
 ) error {
-	bookID, personID, href := resource.AddressBookID, *resource.PersonID, resource.Href
-	sourceRef := fmt.Sprintf("carddav:%d", bookID)
+	personID := *resource.PersonID
 	remoteOwnsDisplay := resource.OwnsDisplayName
 	inferenceBefore, err := s.captureInferenceExportPeopleTx(ctx, tx, personID)
 	if err != nil {
 		return err
 	}
 
-	for _, table := range []string{personNamesTableName, personmerge.PersonContactPointsTableName} {
-		if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET
-			superseded_at = `+s.dialect.Now()+`, updated_at = `+s.dialect.Now()+`
-			WHERE person_id = ? AND source = ? AND source_ref = ? AND source_resource_uid = ?
-			  AND active_until IS NULL AND superseded_at IS NULL`,
-			personID, ProvenanceCardDAVImport, sourceRef, href); err != nil {
-			return fmt.Errorf("retire %s CardDAV projection: %w", table, err)
-		}
+	superseded, err := s.supersedeCardDAVResourceRowsTx(ctx, tx, resource)
+	// A card that supplied nothing must leave the person's revision alone.
+	if err != nil || superseded == 0 && !remoteOwnsDisplay {
+		return err
 	}
 	if remoteOwnsDisplay {
 		result, err := tx.ExecContext(ctx, `UPDATE persons SET display_name = NULL,
@@ -1988,6 +1983,29 @@ func (s *Store) retireCardDAVImportedProjectionTx(
 		}
 	}
 	return s.invalidateInferenceFullNameExposureChangesTx(ctx, tx, inferenceBefore)
+}
+
+func (s *Store) supersedeCardDAVResourceRowsTx(
+	ctx context.Context, tx *loggedTx, resource *carddavrecord.Resource,
+) (int64, error) {
+	sourceRef := fmt.Sprintf("carddav:%d", resource.AddressBookID)
+	var superseded int64
+	for _, table := range []string{personNamesTableName, personmerge.PersonContactPointsTableName} {
+		result, err := tx.ExecContext(ctx, `UPDATE `+table+` SET
+			superseded_at = `+s.dialect.Now()+`, updated_at = `+s.dialect.Now()+`
+			WHERE person_id = ? AND source = ? AND source_ref = ? AND source_resource_uid = ?
+			  AND active_until IS NULL AND superseded_at IS NULL`,
+			*resource.PersonID, ProvenanceCardDAVImport, sourceRef, resource.Href)
+		if err != nil {
+			return 0, fmt.Errorf("retire %s CardDAV projection: %w", table, err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return 0, fmt.Errorf("count retired %s CardDAV projection: %w", table, err)
+		}
+		superseded += affected
+	}
+	return superseded, nil
 }
 
 // refreshCardDAVImportedPersonBindBaselineTx records the revision produced by
@@ -2203,8 +2221,7 @@ func (s *Store) removeCardDAVResourceWithModeTx(
 		return false, err
 	}
 	if mode == cardDAVRemovalRetireProjection && resource.PersonID != nil &&
-		(personHasUserOwnedState ||
-			resource.Governance == carddavrecord.GovernanceRemote && resource.PersonRevisionAtBind == nil) {
+		(personHasUserOwnedState || resource.PersonRevisionAtBind == nil) {
 		if err := s.retireCardDAVImportedProjectionTx(ctx, tx, resource); err != nil {
 			return false, err
 		}
