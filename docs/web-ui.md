@@ -1007,7 +1007,7 @@ your snapshots. Set the backup folder in `config.toml` first.
 | **On time** | No scheduled time has passed since the newest snapshot. |
 | **Overdue** | A scheduled time has passed since the newest snapshot. |
 | **Running** | The daemon is taking or checking a backup, or waiting for other work to finish. |
-| **Failed** | The daemon's last backup failed or didn't pass its check, and you haven't taken a newer snapshot. |
+| **Failed** | The daemon's last backup failed or didn't pass its check, you haven't taken a newer snapshot, and its own snapshot hasn't passed a later check. Also shown if the daemon couldn't save its last result. |
 | **Never run** | The backup folder has no snapshots. |
 | **Unknown** | No schedule is set, or the daemon can't read the backup folder or its last result. |
 

@@ -167,7 +167,7 @@ To see what went wrong, look in:
 
 - **Settings → Backups** in the Web UI, which shows [one status](../web-ui.md#backups) and the error.
 - **The daemon's log**, which records each failure as an error.
-- **`backup-status.json`** in your data directory (`~/.msgvault` by default). `last_attempt` has the start time, snapshot ID, and error of the daemon's latest backup, scheduled or started with **Back up now**; an empty error means it succeeded. `check_failed` is true if the snapshot didn't pass its check, and `prune_failed` if only the removal of older snapshots failed. `last_verified` names the last snapshot that passed the daemon's check, including one you took yourself, and when. While a backup is running, `last_attempt` says it didn't finish. `repo` is the repository these results are for; the daemon ignores them if you switch to another.
+- **`backup-status.json`** in your data directory (`~/.msgvault` by default). `last_attempt` has the start time, snapshot ID, and error of the daemon's latest backup, scheduled or started with **Back up now**; an empty error means it succeeded. `check_failed` is true if the snapshot didn't pass its check, and `prune_failed` if only the removal of older snapshots failed. `last_verified` names the last snapshot that passed the daemon's check, including one you took yourself, and when. While a backup is running, `last_attempt` says it didn't finish. `repo` is the configured folder path. The daemon ignores these results when that path changes, so a new repository in the same folder can show the old result until the next backup.
 
 ## Configuration
 

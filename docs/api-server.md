@@ -3791,7 +3791,7 @@ differ from `config.toml` until it restarts. `state` is one of:
 |---|---|
 | `none` | No repository is set. |
 | `unknown` | No schedule is set, or the daemon couldn't read the repository or its last result. `error` is set if a read failed. |
-| `failed` | The daemon's last backup failed and no later snapshot replaces it. `check_failed` is true if its snapshot didn't pass the check. |
+| `failed` | The daemon's last backup failed, no later snapshot replaces it, and its own snapshot hasn't passed a later check. Also used if the daemon couldn't save its last result. `check_failed` is true if the saved result says the snapshot didn't pass the check. |
 | `never_run` | The repository has no snapshots. |
 | `overdue` | A scheduled time has passed since the newest snapshot. |
 | `on_time` | No scheduled time has passed since the newest snapshot. |
