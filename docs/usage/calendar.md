@@ -230,9 +230,9 @@ lists them with your other calendars and repeating events expand into
 occurrences. A resource that is not valid iCalendar is skipped and counted in
 the sync summary. When the server lists an event but reports it missing in a
 group request, msgvault asks for it on its own. A 404 or 410 from the event's own
-address confirms that it is gone. If the request fails in another way, or the
-calendar's time limit runs out first, the event counts as skipped. A sync that
-skips anything in a calendar marks no events deleted in that calendar, because a
+address confirms that it is gone. If the request fails in another way, or is
+redirected to another event, the event counts as skipped. A sync that skips
+anything in a calendar marks no events deleted in that calendar, because a
 skipped resource might hold one of them. Other calendars are not affected.
 
 ## Sync events
