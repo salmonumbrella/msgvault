@@ -399,10 +399,12 @@ profiles requires a separate [person merge](#merge-duplicate-profiles-and-revers
    another to switch. Both people's details appear side by side, differences
    first. Details that match fold into one **Same** line. When the People area is
    narrower than 720 pixels, as on a phone, the open pair replaces the list, and
-   **Back to list** returns to the pairs.
-2. For two saved people, check **Person to keep**. msgvault preselects the one
-   with more details, counting each linked contact once. On a tie, it prefers
-   a display name beyond initials, then the lower person ID.
+   **Back to list** returns to the pairs. If details fail to load, choose
+   **Retry** before merging. You can still choose **Keep separate**.
+2. For two saved people, check **Person to keep**. msgvault suggests the
+   profile with the most points. Each contact point earns 3 points. A name
+   beyond initials, a postal address or a linked contact earns 2 points each.
+   Each date or category earns 1 point. The lower person ID wins a tie.
 3. Read **After the merge**, then choose **Merge into** that person or
    **Keep separate**.
 
@@ -424,7 +426,7 @@ merge of two saved people; **History** in Possible duplicates doesn't list it.
 
 | Key | Action |
 |---|---|
-| `J` / `K`, `↓` / `↑` | Open the next or previous pair |
+| `J` / `K`, `↓` / `↑` | Open the next or previous pair on this page |
 | `L` / `→` | Merge the open pair. On **Check carefully**, press twice |
 | `H` / `←` | Keep the open pair separate |
 | `Z` | Undo, while **Undo** is showing |

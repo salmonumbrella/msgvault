@@ -4154,6 +4154,10 @@ it('decides duplicate pairs from the keyboard, once per press', async () => {
     await ready();
     await press('j');
     await waitFor(() => expect(open()).toBe('duplicate-18'));
+    await press('K', { shiftKey: true });
+    expect.soft(open()).toBe('duplicate-17');
+    await press('J', { shiftKey: true });
+    expect.soft(open()).toBe('duplicate-18');
     await press('k');
     await ready();
 
@@ -4182,7 +4186,7 @@ it('decides duplicate pairs from the keyboard, once per press', async () => {
     await press('l');
     await screen.findByRole('button', { name: 'Undo' });
     expect(open()).toBe('duplicate-18');
-    await press('z');
+    await press('Z', { shiftKey: true });
     await waitFor(() => expect(undo()).toBeNull());
     expect(open()).toBe('duplicate-17');
 

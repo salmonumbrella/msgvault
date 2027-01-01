@@ -2,6 +2,7 @@ import type { IdentityMatchCandidate, PersonContactPoint, PersonIdentifier, Pers
 import { nameText, dateLabel, dateText } from '../directory/contact-labels';
 import { personName } from '../directory/person-merge';
 import { postalAddressText } from '../directory/postal-address';
+import { identityBasisLabel } from '../relationships/identity-chip';
 import { formatRelativeTime } from '../util/format';
 import { addressKey } from './contact-links';
 
@@ -26,7 +27,7 @@ export interface EndpointSummary {
   identifiers?: PersonIdentifier[];
 }
 
-export type SavedSide = StructuredPersonProfile & { etag: string; identities: PersonIdentity[] | null };
+export type SavedSide = StructuredPersonProfile & { etag: string; identities: PersonIdentity[] };
 export type ComparisonSide = SavedSide | EndpointSummary | 'failed' | undefined;
 
 export function savedID(row: IdentityMatchCandidate, side: 'left' | 'right'): number | undefined {
@@ -38,6 +39,10 @@ type Tier = keyof typeof TIER_LABEL;
 
 export function tierOf(row: IdentityMatchCandidate): Tier {
   return row.review?.tier ?? 'check_carefully';
+}
+
+export function reasonLabel(row: IdentityMatchCandidate): string {
+  return row.review?.reason ?? identityBasisLabel(row.basis).replace(/^./, letter => letter.toUpperCase());
 }
 
 export function decidedLabel(row: IdentityMatchCandidate): string {
@@ -78,7 +83,7 @@ function values(side: ComparisonSide) {
     if ('person' in side) {
       add('name', side.person.display_name ?? '');
       for (const name of side.names ?? []) add('name', nameText(name));
-      for (const link of side.identities ?? []) contact(link.kind, link.value);
+      for (const link of side.identities) contact(link.kind, link.value);
       for (const point of side.contact_points ?? []) contact(point.address_kind, point.original_value, point);
       for (const address of side.addresses ?? []) add('address', postalAddressText(address));
       for (const date of side.dates ?? []) add('dates', `${dateLabel(date)}: ${dateText(date)}`);
@@ -102,12 +107,14 @@ export function comparisonRows(left: ComparisonSide, right: ComparisonSide) {
 }
 
 export function suggestKeeper(left: SavedSide, right: SavedSide): number {
-  const score = (side: SavedSide) => [...values(side).values()].reduce((sum, row) => sum + row.size, side.person.participant_ids?.length ?? 0);
   const hasName = (side: SavedSide) => {
     const name = side.person.display_name?.trim();
     return name && !/^(?:\p{L}[.\s]+)*\p{L}\.?$|^\p{Lu}{2,3}$/u.test(name) ? 1 : 0;
   };
-  const diff = score(left) - score(right) || hasName(left) - hasName(right);
+  const score = (side: SavedSide) => 2 * hasName(side) + 3 * (side.contact_points?.length ?? 0)
+    + 2 * (side.addresses?.length ?? 0) + (side.dates?.length ?? 0) + (side.categories?.length ?? 0)
+    + 2 * (side.person.participant_ids?.length ?? 0);
+  const diff = score(left) - score(right);
   return diff === 0 ? Math.min(left.person.id, right.person.id) : diff > 0 ? left.person.id : right.person.id;
 }
 

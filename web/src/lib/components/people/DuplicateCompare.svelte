@@ -4,8 +4,7 @@
   import type { IdentityMatchCandidate } from '../../api/generated/models';
   import type { DirectoryReviewController } from '../../directory/review-controller.svelte';
   import { personName } from '../../directory/person-merge';
-  import { comparisonRows, decidedLabel, endpointKey, mergeOutcomeLines, savedID, summaryName, TIER_LABEL, tierOf } from '../../people/duplicates';
-  import { identityBasisLabel } from '../../relationships/identity-chip';
+  import { comparisonRows, decidedLabel, endpointKey, reasonLabel, mergeOutcomeLines, savedID, summaryName, TIER_LABEL, tierOf } from '../../people/duplicates';
   import { formatRelativeTime, messageCount } from '../../util/format';
   import IdentityAvatar from '../common/IdentityAvatar.svelte';
   import IdentityCandidateCard from '../directory/IdentityCandidateCard.svelte';
@@ -45,11 +44,6 @@
     const side = sides[index]!;
     const tell = [side.id && `Person ${side.id}`, candidate.review?.[side.which].detail].filter(Boolean).join(', ');
     return side.name === sides[1 - index]!.name && tell ? `${side.name} (${tell})` : side.name;
-  }
-
-  function reason(): string {
-    const basis = candidate.review?.reason ?? identityBasisLabel(candidate.basis).replace(/^./, letter => letter.toUpperCase());
-    return candidate.normalized_value ? `${basis}: ${candidate.normalized_value}` : basis;
   }
 
   /** Why a pair can't merge as it stands. */
@@ -107,11 +101,9 @@
           {#each sides as side (side.which)}
             <div>
               {#if side.data === 'failed'}
-                <p class="warning">{history ? 'This person is unavailable.' : "These details couldn't load."}</p>
+                <p class="warning">{history ? 'These details are unavailable.' : "These details couldn't load."}</p>
                 {#if !history}<Button label="Retry" size="sm" onclick={() => side.id ? controller.openPair(candidate) : controller.retrySummary(side.key)} />{/if}
-              {:else if side.data && 'person' in side.data}
-                {#if side.data.identities === null}<p class="warning">Linked addresses couldn't load.</p>{/if}
-              {:else if side.data?.count !== undefined}
+              {:else if side.data && !('person' in side.data) && side.data.count !== undefined}
                 <p>{messageCount(side.data.count)}{side.data.lastAt ? `, last ${formatRelativeTime(side.data.lastAt)}` : ''}, across all linked contacts</p>
               {/if}
             </div>
@@ -123,7 +115,7 @@
           {:else if candidate.review}
             <Chip size="sm" tone={TONES[tier]} uppercase={false}>{TIER_LABEL[tier]}</Chip>
           {/if}
-          <span>{reason()}</span>
+          <span>{reasonLabel(candidate)}{candidate.normalized_value ? `: ${candidate.normalized_value}` : ''}</span>
         </div>
         {#if candidate.review?.cautions.length}<p class="warning">{candidate.review.cautions.join(' · ')}</p>{/if}
         {#if onePerson}<p class="warning">Both already belong to {onePerson}. Merge only records the pair, linking the two senders. Keep separate adds no link; both stay with {onePerson}.</p>{/if}

@@ -12,10 +12,13 @@ it('counts linked contacts toward the suggested keeper', () => {
   expect(suggestKeeper(side(9), side(7))).toBe(9);
 });
 
-it.each(['A. B.', 'AB', 'A B'])('prefers a name over initials %s on a tie', initials => {
+it.each(['A. B.', 'AB', 'A B'])('ties a name with initials %s and one linked contact', initials => {
   const a = side(7), b = side(9);
   a.person.display_name = initials;
+  a.person.participant_ids = [1];
   b.person.participant_ids = [];
+  expect(suggestKeeper(a, b)).toBe(7);
+  a.person.participant_ids = [];
   expect(suggestKeeper(a, b)).toBe(9);
 });
 
@@ -30,7 +33,7 @@ it.each(['service_slug', 'scope_kind', 'scope_value'])('distinguishes handles by
   });
 });
 
-it('folds matching saved and linked addresses and prefers more shown values, then lower ID', () => {
+it('folds matching saved and linked addresses and weights saved contact points above linked addresses', () => {
   const a = side(9), b = side(7);
   b.person.participant_ids = [1];
   a.identities = [{ kind: 'email', value: 'Ada@example.com', supported: true }, { kind: 'phone', value: '+1 (202) 555-0100', supported: false }];
@@ -41,9 +44,21 @@ it('folds matching saved and linked addresses and prefers more shown values, the
   expect(comparisonRows(a, b).map(row => [row.key, row.same])).toEqual([['name', false], ['email', true], ['phone', true]]);
   expect(suggestKeeper(a, b)).toBe(7);
   a.addresses.push(postalAddress());
-  expect(suggestKeeper(a, b)).toBe(9);
+  expect(suggestKeeper(a, b)).toBe(7);
   const lines = mergeOutcomeLines(b, a);
   expect(lines.slice(0, 2)).toEqual(["Synthetic One's name stays.", 'Adds 1 address and 1 linked contact.']);
   expect(lines.join(' ')).toContain('pins are not kept');
   expect(lines.join(' ')).not.toMatch(/split|undo/i);
+});
+
+it('ties one contact point with an address and date, then counts the category', () => {
+  const a = side(7), b = side(9);
+  b.person.participant_ids = [];
+  a.contact_points.push({ address_kind: 'email', original_value: 'a@example.com', normalized_value: 'a@example.com',
+    identity_key: 'a@example.com', normalization: 'by_address_kind', normalization_version: 1, person_id: 7, envelope: envelope(1) });
+  b.addresses.push(postalAddress());
+  b.dates.push({ date: { year: 2000 }, date_kind: 'birthday', original_value: '2000', person_id: 9, envelope: envelope(2) });
+  expect(suggestKeeper(a, b)).toBe(7);
+  b.categories.push({ original_value: 'Work', normalized_value: 'work', person_id: 9, envelope: envelope(3) });
+  expect(suggestKeeper(a, b)).toBe(9);
 });

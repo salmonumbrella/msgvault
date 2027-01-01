@@ -3,6 +3,15 @@ import { appShortcuts, dismissFlash, getFlashes } from '@kenn-io/kit-ui';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+  it('shows the server message without Retry when a merge returns 404', async () => {
+    renderModal(vi.fn<typeof fetch>(async () =>
+      Response.json({ error: 'not_found', message: 'Person profile not found' }, { status: 404 })));
+    await selectSurvivor();
+    await fireEvent.click(screen.getByRole('button', { name: 'Merge into selected survivor' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Person profile not found');
+    expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull();
+  });
+
 import * as requestID from '../../api/request-id';
 import { createAPIClient } from '../../api/client';
 import type { PersonMergeSuccess, ValidatedPersonMergeRequired } from '../../directory/person-merge';

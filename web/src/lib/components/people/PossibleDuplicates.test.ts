@@ -42,9 +42,9 @@ it('groups pairs by level with their reasons and opens the first beside the list
   expect(screen.queryByRole('navigation', { name: 'Duplicate pages' })).toBeNull();
 });
 
-it('moves in the order shown and turns the page past either end', async () => {
+it('moves in the order shown and stops at either end until Next', async () => {
   const rows = [...Array.from({ length: 10 }, (_, index) => savedPair(index + 1, index * 2 + 1, index * 2 + 2, index === 9 ? 'very_likely' : 'check_carefully')), savedPair(11, 91, 92)];
-  await show(rows);
+  const { requests } = await show(rows);
   expect(screen.getByRole('heading', { name: 'Check carefully (9 on this page)' })).toBeDefined();
   expect(open()).toBe(10);
   await controller.move(1);
@@ -52,23 +52,26 @@ it('moves in the order shown and turns the page past either end', async () => {
   await controller.move(-1);
   await controller.move(-1);
   expect(open(), 'the real start').toBe(10);
-  for (let step = 0; step < 10; step++) await controller.move(1);
-  expect(open(), 'the first of the next page').toBe(11);
-  await controller.move(1);
-  expect(open(), 'the real end').toBe(11);
-  await controller.move(-1);
-  expect(open(), 'the last of the previous page').toBe(9);
+  controller.pressSeparate();
+  for (let step = 0; step < 9; step++) await controller.move(1);
+  expect(open()).toBe(9);
+  expect(posts(requests)).toHaveLength(0);
+  await fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  await waitFor(() => expect(open()).toBe(11));
+  expect(posts(requests)).toHaveLength(1);
 });
 
-it('sends a waiting decision when moving to the next page, and says when a page is used up', async () => {
+it('stops at the previous page boundary and preserves Undo until Previous', async () => {
   const rows = Array.from({ length: 11 }, (_, index) => savedPair(index + 1, index * 2 + 1, index * 2 + 2));
   const { requests } = await show(rows, { offset: 10 });
+  await controller.move(-1);
+  expect(open()).toBe(11);
   controller.pressSeparate();
   expect(await screen.findByText('No more pairs on this page')).toBeDefined();
   expect(posts(requests)).toHaveLength(0);
-  await controller.move(-1);
+  await fireEvent.click(screen.getByRole('button', { name: 'Previous' }));
+  await waitFor(() => expect(open()).toBe(1));
   expect(posts(requests).map(request => new URL(request.url).pathname)).toEqual(['/api/v1/identity/match-candidates/11/review/reject']);
-  expect(open()).toBe(10);
 });
 
 it('arms the merge on Check carefully, and another pair or keeper disarms it', async () => {
@@ -142,7 +145,7 @@ it('keeps History read-only, without levels, keeper or preview', async () => {
   const rows = mixed().map(row => ({ ...row, state: 'rejected', blocker: undefined }));
   await show(rows, { failProfiles: new Set([12]) });
   void controller.setIdentityState('accepted');
-  await screen.findByText('This person is unavailable.');
+  await screen.findByText('These details are unavailable.');
   expect(screen.queryByRole('heading', { name: /\(\d/ })).toBeNull();
   expect(screen.getAllByText(/^Kept separate ·/).length).toBeGreaterThan(0);
   for (const name of [/Keep separate/, /^Merge/, 'Retry']) expect(screen.queryByRole('button', { name })).toBeNull();

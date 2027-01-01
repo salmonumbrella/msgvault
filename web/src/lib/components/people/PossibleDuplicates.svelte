@@ -4,8 +4,7 @@
   import { tick, untrack } from 'svelte';
   import type { IdentityMatchCandidate } from '../../api/generated/models';
   import { IDENTITY_REVIEW_PAGE_LIMIT, type DirectoryReviewController } from '../../directory/review-controller.svelte';
-  import { decidedLabel, endpointKey, summaryName, TIER_LABEL } from '../../people/duplicates';
-  import { identityBasisLabel } from '../../relationships/identity-chip';
+  import { decidedLabel, endpointKey, reasonLabel, summaryName, TIER_LABEL } from '../../people/duplicates';
   import SplitPane from '../layout/SplitPane.svelte';
   import DuplicateCompare from './DuplicateCompare.svelte';
 
@@ -91,7 +90,7 @@
                 <button type="button" class="row" data-row={row.id} aria-current={controller.selected?.id === row.id || undefined} onclick={() => void open(row)}>
                   <span class="name">{summaryName(controller.summaries.get(endpointKey(row, 'left')))}</span>
                   <span class="name">{summaryName(controller.summaries.get(endpointKey(row, 'right')))}</span>
-                  <span class="detail">{row.review?.reason ?? identityBasisLabel(row.basis).replace(/^./, letter => letter.toUpperCase())}</span>
+                  <span class="detail">{reasonLabel(row)}</span>
                   {#if history}<span class="detail">{decidedLabel(row)}</span>
                   {:else if row.review?.cautions.length}<span class="cautions">{row.review.cautions.join(' · ')}</span>{/if}
                 </button>

@@ -80,22 +80,16 @@ it('says an open pair is already one person, and what each choice then does', as
   )).toBeDefined();
 });
 
-it('keeps the other side and Keep separate when one profile fails, and retries', async () => {
-  const failProfiles = new Set([9]);
-  await open(savedPair(17, 7, 9), { failProfiles });
+it.each(['failProfiles', 'failIdentities'])('keeps Keep separate available and retries %s', async failure => {
+  const failures = new Set([9]);
+  await open(savedPair(17, 7, 9), { [failure]: failures });
   await screen.findByText("These details couldn't load.");
   expect(screen.getByText('p7@example.com', { selector: '.cell span' })).toBeDefined();
   expect(button('Merge').disabled).toBe(true);
   expect(button('Keep separate').disabled).toBe(false);
 
-  failProfiles.clear();
+  failures.clear();
   await fireEvent.click(button('Retry'));
-  await waitFor(() => expect(button('Merge into Person 7').disabled).toBe(false));
-});
-
-it('still merges when only the linked addresses fail', async () => {
-  await open(savedPair(17, 7, 9), { failIdentities: new Set([9]) });
-  await screen.findByText("Linked addresses couldn't load.");
   await waitFor(() => expect(button('Merge into Person 7').disabled).toBe(false));
 });
 

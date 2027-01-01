@@ -103,5 +103,5 @@ export async function mergeSavedPeople(
   const message = error?.error === 'person_carddav_published'
     ? `Unpublish these people first (in each profile, More actions → Publish to address book…), then merge. Publish ${personName(survivor.person)} afterward.`
     : error?.message ?? 'The people could not be merged.';
-  return { message, status: response.status, stale: isPersonMergeRevisionConflict(error) || response.status === 404 };
+  return { message, status: response.status, stale: isPersonMergeRevisionConflict(error) };
 }
