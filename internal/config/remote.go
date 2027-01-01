@@ -23,17 +23,17 @@ func (c *Config) RemoteEndpoint() (*url.URL, error) {
 		return nil, errors.New("remote url must be an HTTP or HTTPS base URL with a host and no user information, query, or fragment")
 	}
 	if _, err := netguard.TargetPort(u); err != nil {
-		return nil, fmt.Errorf("remote url: %w", err)
+		return nil, fmt.Errorf("remote url: %w (server %s)", err, u)
 	}
 	if u.Scheme == "http" && (!r.AllowInsecure || r.Certificate != "") {
-		return nil, errors.New("HTTPS required for remote connections (allow_insecure permits HTTP only without a certificate)")
+		return nil, fmt.Errorf("HTTPS required for remote connections to %s (allow_insecure permits HTTP only without a certificate)", u)
 	}
 	if r.CredentialProvider != nil {
 		if err := validateSecretCommand(r.CredentialProvider); err != nil {
-			return nil, fmt.Errorf("remote credential_provider: %w", err)
+			return nil, fmt.Errorf("remote credential_provider: %w (server %s)", err, u)
 		}
 		if r.APIKey != "" || r.APIKeyFile != "" || r.APIKeyEnv != "" {
-			return nil, errors.New("a remote with credential_provider cannot also set api_key, api_key_file, or api_key_env")
+			return nil, fmt.Errorf("a remote with credential_provider cannot also set api_key, api_key_file, or api_key_env (server %s)", u)
 		}
 	}
 	// An environment override must not move a pin or a token helper to a
@@ -43,7 +43,7 @@ func (c *Config) RemoteEndpoint() (*url.URL, error) {
 		(r.Certificate != "" || r.CredentialProvider != nil && r.Delegation == nil) {
 		saved, err := url.Parse(state.remoteURL.original)
 		if err != nil || !netguard.SameOrigin(saved, u) {
-			return nil, errors.New("MSGVAULT_REMOTE_URL cannot move a remote certificate or credential provider to another origin")
+			return nil, fmt.Errorf("MSGVAULT_REMOTE_URL cannot move a remote certificate or credential provider to another origin (server %s)", u)
 		}
 	}
 	return u, nil

@@ -205,10 +205,12 @@ func (e proxiedChildError) reported(err error) bool {
 	return bytes.Contains(e.stderr.tail, []byte(setting))
 }
 
+var errRemoteLocalFiles = errors.New("this command uses local files and cannot run through a configured remote daemon; run it on the daemon host with --local")
+
 func daemonCLIRunCwd(info HTTPStoreInfo, requiresLocalFiles bool) (string, error) {
 	if info.Kind != HTTPStoreLocalDaemon {
 		if requiresLocalFiles {
-			return "", errors.New("this command uses local files and cannot run through a configured remote daemon; run it on the daemon host with --local")
+			return "", errRemoteLocalFiles
 		}
 		return "", nil
 	}

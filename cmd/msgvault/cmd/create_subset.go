@@ -78,6 +78,9 @@ The database can be used directly:
 		}
 		cfg := state.cfg
 		if sourceRequestFrom(cmd) == nil {
+			if IsRemoteMode(state) {
+				return errRemoteLocalFiles
+			}
 			return runDaemonCLICommandHTTPFromCobra(cmd, args)
 		}
 

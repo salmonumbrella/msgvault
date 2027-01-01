@@ -1619,6 +1619,12 @@ workflow, see [Backup](/docs/usage/backup/).
 | `repo` | — | Default backup repository directory used when a backup subcommand omits `--repo` |
 | `zstd_level` | `0` | Compression level for backup pack files. `0` uses msgvault's built-in default; otherwise use `1` through `19` |
 
+`MSGVAULT_BACKUP_REPO` overrides `[backup].repo` and `--repo` overrides both.
+If the variable is set but empty, backup commands that need a repository fail
+unless you pass `--repo`. Local `backup create` reads the variable from the shell
+that runs it, then from the daemon's environment. A daemon that a command starts
+automatically does not keep this variable.
+
 ### `[remote]`
 
 When you set `[remote].url`, archive-access CLI commands talk to that remote

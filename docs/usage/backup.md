@@ -12,6 +12,10 @@ Because the repository is append-only and holds only write-once files, it works 
 
 ## Quick start
 
+With a remote server configured, only `backup create` runs on the server. The
+other backup commands always run on this machine, so run them on the server to
+work with its repository.
+
 ```bash
 # One-time: create an empty repository
 msgvault backup init --repo ~/Backups/msgvault
@@ -56,7 +60,7 @@ Takes a snapshot. Flags:
 
 | Flag | Effect |
 |------|--------|
-| `--repo DIR` | Repository path (overrides `[backup] repo`) |
+| `--repo DIR` | Repository path; a directory on the server when the backup runs there. See [how the default is chosen](../cli-reference.md#backup). |
 | `--include-config` | Capture `config.toml` verbatim (may contain API keys) |
 | `--include-tokens` | Capture OAuth token files |
 | `--allow-plaintext-secrets` | Permit config/tokens in an unencrypted repository |

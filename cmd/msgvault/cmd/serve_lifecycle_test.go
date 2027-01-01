@@ -2117,19 +2117,27 @@ func (t *recordingBackgroundProcessTree) Close() error {
 }
 
 func TestStartServeBackgroundProcessSetsLifetimeAndTransfersOwnership(t *testing.T) {
-	for _, persistent := range []bool{false, true} {
-		t.Run(strconv.FormatBool(persistent), func(t *testing.T) { testBackgroundProcessLifetimeEnvironment(t, persistent) })
-	}
+	t.Run("automatic", func(t *testing.T) {
+		testBackgroundProcessLifetimeEnvironment(t, backgroundServeStartOptions{}, nil)
+	})
+	t.Run("automatic persistent replacement", func(t *testing.T) {
+		testBackgroundProcessLifetimeEnvironment(t, backgroundServeStartOptions{Persistent: true}, nil)
+	})
+	t.Run("explicit", func(t *testing.T) {
+		testBackgroundProcessLifetimeEnvironment(t, backgroundServeStartOptions{Persistent: true, Explicit: true}, []string{"chosen"})
+	})
 }
 
-func testBackgroundProcessLifetimeEnvironment(t *testing.T, persistent bool) {
+func testBackgroundProcessLifetimeEnvironment(t *testing.T, opts backgroundServeStartOptions, wantRepos []string) {
 	t.Helper()
+	persistent := opts.Persistent
 	assert := assert.New(t)
 	require := require.New(t)
 
 	t.Setenv("GO_WANT_HELPER_PROCESS", "1")
 	t.Setenv("GO_HELPER_MODE", "block")
 	t.Setenv(servePersistentChildEnv, strconv.FormatBool(!persistent))
+	t.Setenv("MSGVAULT_BACKUP_REPO", "chosen")
 	tree := &recordingBackgroundProcessTree{terminate: func() error { return nil }}
 	oldCommand := newServeBackgroundCommandForRun
 	oldConfigure := configureServeBackgroundCommandForRun
@@ -2138,6 +2146,13 @@ func testBackgroundProcessLifetimeEnvironment(t *testing.T, persistent bool) {
 	}
 	configureServeBackgroundCommandForRun = func(cmd *exec.Cmd) (backgroundServeCommandConfig, error) {
 		assert.Contains(cmd.Environ(), servePersistentChildEnv+"="+strconv.FormatBool(persistent))
+		var repos []string
+		for _, entry := range cmd.Env {
+			if value, ok := strings.CutPrefix(entry, "MSGVAULT_BACKUP_REPO="); ok {
+				repos = append(repos, value)
+			}
+		}
+		assert.Equal(wantRepos, repos)
 		return backgroundServeCommandConfig{ProcessTree: tree}, nil
 	}
 	t.Cleanup(func() {
@@ -2145,10 +2160,8 @@ func testBackgroundProcessLifetimeEnvironment(t *testing.T, persistent bool) {
 		configureServeBackgroundCommandForRun = oldConfigure
 	})
 
-	proc, err := startServeBackgroundProcess(
-		lifecycleTestConfig(t.TempDir()),
-		backgroundServeStartOptions{ExecutablePath: os.Args[0], Persistent: persistent},
-	)
+	opts.ExecutablePath = os.Args[0]
+	proc, err := startServeBackgroundProcess(lifecycleTestConfig(t.TempDir()), opts)
 	require.NoError(err)
 	t.Cleanup(func() {
 		_ = proc.Process.Kill()

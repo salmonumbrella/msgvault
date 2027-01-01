@@ -629,3 +629,14 @@ func TestLocalFileImportsRejectConfiguredRemote(t *testing.T) {
 	}
 	assert.Zero(t, requests.Load())
 }
+
+func TestCreateSubsetRejectsOfflineRemote(t *testing.T) {
+	server, _ := newDaemonCLIRunnerTestServer(t, nil)
+	server.Close()
+	previous := remoteAPISchemaCheckEnabled
+	remoteAPISchemaCheckEnabled = true
+	t.Cleanup(func() { remoteAPISchemaCheckEnabled = previous })
+	cmd := newCreateSubsetCmd()
+	cmd.SetContext(configureRemoteDaemonForTest(t, server.URL))
+	require.ErrorContains(t, cmd.RunE(cmd, nil), "run it on the daemon host with --local")
+}
