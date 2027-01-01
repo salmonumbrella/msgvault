@@ -1298,8 +1298,9 @@ in kilometres from the town centre. A pin can represent a saved point or the
 centre of the person's town.
 
 Check `place` for the first matching town and its coordinates. If it's the wrong
-town or you get `place_not_found`, try a more specific name such as
-`Toronto, Ontario, Canada`. The `unplaced` list includes addresses that mention
+town, add a region or country after a comma, as in `Toronto, Ontario, Canada`.
+If you get `place_not_found`, check the spelling, try the town name alone, or
+try a larger town nearby. The `unplaced` list includes addresses that mention
 the requested or resolved town but have no pin, so their distance is unknown.
 Use a person's `id` with `get_person_profile` to open their profile.
 

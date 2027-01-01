@@ -379,12 +379,5 @@ func (b *daemonMCPOperations) findPeopleNearPlace(ctx context.Context, args map[
 			out.Unplaced = append(out.Unplaced, person)
 		}
 	}
-	data, err := json.Marshal(out)
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > 1<<20 {
-		return operationFailure("operation_response_limit_exceeded", false), nil
-	}
-	return &mcpserver.OperationResult{Output: jsontext.Value(data)}, nil
+	return &mcpserver.OperationResult{Output: out}, nil
 }

@@ -53,7 +53,7 @@ func fold(s string) string {
 // AddressNamesTown reports whether address contains town as a sequence of whole words.
 func AddressNamesTown(address, town string) bool {
 	words := func(s string) string {
-		return strings.Join(strings.FieldsFunc(fold(s), func(r rune) bool {
+		return strings.Join(strings.FieldsFunc(textmatch.Fold(s), func(r rune) bool {
 			return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
 		}), " ")
 	}

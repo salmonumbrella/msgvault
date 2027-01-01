@@ -224,6 +224,7 @@ func TestFindPeopleNearPlaceCatalog(t *testing.T) {
 	assert.Equal(t, []string{"place"}, tool.inputSchema.Required)
 	assert.Equal(t, new(2), tool.inputSchema.Properties["place"].MinLength)
 	assert.Equal(t, new(120), tool.inputSchema.Properties["place"].MaxLength)
+	assert.Contains(t, tool.description, "spelling")
 	radius := tool.inputSchema.Properties["radius_km"]
 	assert.Equal(t, new(float64(1)), radius.Minimum)
 	assert.Equal(t, new(float64(500)), radius.Maximum)
