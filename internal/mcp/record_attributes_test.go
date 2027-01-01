@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"slices"
 	"sync/atomic"
@@ -71,7 +72,7 @@ func TestAttributeToolContract(t *testing.T) {
 		properties := toolPropertyNames(t, tool)
 		native := tc.extra
 		for name := range doc.Components.Schemas[tc.component].Properties {
-			if name != "object_type" {
+			if name != "object_type" && name != "source" {
 				native = append(native, name)
 			}
 		}
@@ -98,12 +99,13 @@ func TestAttributeToolContract(t *testing.T) {
 
 func TestAttributeToolRejectsArgumentsOutsideSchema(t *testing.T) {
 	spy := &attributeValidationSpy{}
-	opts := ServeOptions{Operations: spy, OperationCapabilities: []string{"create_attribute_definition", "list_person_attributes", "clear_person_attribute"}, OperationWriteFamilies: []OperationFamily{OperationFamilyAttributes}}
+	opts := ServeOptions{Operations: spy, OperationCapabilities: []string{"create_attribute_definition", "list_person_attributes", "clear_person_attribute", "set_person_attribute"}, OperationWriteFamilies: []OperationFamily{OperationFamilyAttributes}}
 	for _, tc := range []struct {
 		name string
 		args map[string]any
 	}{
 		{"create_attribute_definition", map[string]any{"definition": map[string]any{"object_type": "organization", "slug": "test", "label": "Test", "value_type": "text", "field_type": "text", "cardinality": "single"}}},
+		{"set_person_attribute", map[string]any{"person_id": 1, "slug": "example", "value": map[string]any{"type": "text", "text": "Example"}, "unexpected": true}},
 		{"list_person_attributes", map[string]any{"person_id": "1"}},
 		{"list_person_attributes", map[string]any{"person_id": 1, "unexpected": true}},
 		{"list_person_attributes", map[string]any{"person_id": json.Number("1.0000000000000001")}},
@@ -115,6 +117,15 @@ func TestAttributeToolRejectsArgumentsOutsideSchema(t *testing.T) {
 		result := rawCallTool(t, opts, tc.name, tc.args)
 		assert.Equal(t, true, result["isError"], tc.name)
 	}
+	opts.OperationCapabilities = []string{"patch_person_record"}
+	opts.OperationWriteFamilies = []OperationFamily{OperationFamilyCurated}
+	name := map[string]any{"name_kind": "formatted", "formatted": "Example", "envelope": map[string]any{"type_lable": "home"}}
+	result := rawCallTool(t, opts, "patch_person_record", map[string]any{
+		"person_id": 1, "etag": "example",
+		"patch": map[string]any{"names": map[string]any{"add": []any{name}}},
+	})
+	assert.Equal(t, true, result["isError"])
+	assert.Contains(t, fmt.Sprint(result["content"]), "type_lable")
 	assert.Zero(t, spy.disclosures.Load())
 	assert.Zero(t, spy.operations.Load())
 }

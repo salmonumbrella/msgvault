@@ -356,6 +356,10 @@ func exactAttributeToolHandler(definition operationalDefinition, backend Operati
 		if err := json.Unmarshal(request.Params.Arguments, &args, jsonexact.PreserveNumbers); err != nil {
 			return nil, err
 		}
+		// Ignore source from cached schemas before validating the closed schema.
+		if definition.definition.name == "set_person_attribute" {
+			delete(args, "source")
+		}
 		if err := schema.Validate(attributeValidationValue(args)); err != nil {
 			var result sdkmcp.CallToolResult
 			result.SetError(fmt.Errorf("invalid_arguments: %w", err))
