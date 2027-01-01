@@ -1,6 +1,14 @@
 -- msgvault unified schema
 -- Supports: Gmail, Apple Messages, Google Messages, WhatsApp
 
+CREATE TABLE IF NOT EXISTS geocode_answers (
+    query TEXT PRIMARY KEY NOT NULL,
+    server TEXT NOT NULL,
+    latitude REAL,
+    longitude REAL,
+    looked_up_at DATETIME NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS archive_metadata (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL

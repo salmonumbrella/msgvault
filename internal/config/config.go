@@ -737,6 +737,7 @@ type Config struct {
 	Backup             BackupConfig              `toml:"backup"`
 	Discord            DiscordConfig             `toml:"discord"`
 	Activity           ActivityConfig            `toml:"activity"`
+	Map                MapConfig                 `toml:"map"`
 	People             PeopleConfig              `toml:"people"`
 	Teams              TeamsConfig               `toml:"teams"`
 	IMessage           IMessageConfig            `toml:"imessage"`
@@ -1530,6 +1531,7 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 	}
 	cfg.Web.ApplyDefaults()
 	cfg.deferDaemonError(cfg.Web.Validate())
+	cfg.deferDaemonError(cfg.Map.validate())
 	cfg.Search.ApplyDefaults()
 	if err := cfg.Search.Validate(); err != nil {
 		return nil, err

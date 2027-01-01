@@ -3074,10 +3074,11 @@ func (p PersonSummarySenderClassCeilingBasis) Validate() error {
 	}
 }
 
-// PlacedPersonPinSource saved_point uses coordinates saved with the address; town_center uses the center of the matched town
+// PlacedPersonPinSource saved_point uses coordinates saved with the address; geocoder uses the configured server; town_center uses the center of the matched town
 type PlacedPersonPinSource string
 
 const (
+	Geocoder   PlacedPersonPinSource = "geocoder"
 	SavedPoint PlacedPersonPinSource = "saved_point"
 	TownCenter PlacedPersonPinSource = "town_center"
 )
@@ -3085,7 +3086,7 @@ const (
 // Validate checks if the PlacedPersonPinSource value is valid
 func (p PlacedPersonPinSource) Validate() error {
 	switch p {
-	case SavedPoint, TownCenter:
+	case Geocoder, SavedPoint, TownCenter:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid PlacedPersonPinSource value, got: %v", p))
@@ -3703,18 +3704,20 @@ func (t TelemetryEventResponseStatus) Validate() error {
 	}
 }
 
-// UnplacedPersonReason no_town means the address has no town or address text to read; town_not_found means no single town could be matched. A one-line address needs its region or country at the end or in its own field
+// UnplacedPersonReason lookup_pending awaits a server answer, lookup_not_found means the server found no match. no_town means the address has no town or address text to read; town_not_found means no single town could be matched. A one-line address needs its region or country at the end or in its own field
 type UnplacedPersonReason string
 
 const (
-	NoTown       UnplacedPersonReason = "no_town"
-	TownNotFound UnplacedPersonReason = "town_not_found"
+	LookupNotFound UnplacedPersonReason = "lookup_not_found"
+	LookupPending  UnplacedPersonReason = "lookup_pending"
+	NoTown         UnplacedPersonReason = "no_town"
+	TownNotFound   UnplacedPersonReason = "town_not_found"
 )
 
 // Validate checks if the UnplacedPersonReason value is valid
 func (u UnplacedPersonReason) Validate() error {
 	switch u {
-	case NoTown, TownNotFound:
+	case LookupNotFound, LookupPending, NoTown, TownNotFound:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid UnplacedPersonReason value, got: %v", u))

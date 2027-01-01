@@ -5,6 +5,7 @@ import type { PlacedPerson } from "./placedPerson";
 import type { UnplacedPerson } from "./unplacedPerson";
 
 export interface MapPeopleResponse {
+  geocoder_host?: string;
   people: PlacedPerson[];
   unplaced: UnplacedPerson[];
   [key: string]: unknown;

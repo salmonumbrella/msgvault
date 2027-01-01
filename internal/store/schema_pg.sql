@@ -1,6 +1,14 @@
 -- msgvault PostgreSQL schema
 -- Native PostgreSQL types and identity columns, parallel to schema.sql.
 
+CREATE TABLE IF NOT EXISTS geocode_answers (
+    query TEXT PRIMARY KEY NOT NULL,
+    server TEXT NOT NULL,
+    latitude DOUBLE PRECISION,
+    longitude DOUBLE PRECISION,
+    looked_up_at TIMESTAMPTZ NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS archive_metadata (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL

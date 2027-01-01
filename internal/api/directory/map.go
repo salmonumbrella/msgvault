@@ -1,10 +1,8 @@
 package directory
 
 import (
-	"cmp"
 	"context"
 	"net/http"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -12,10 +10,10 @@ import (
 	"go.kenn.io/msgvault/internal/api/apiwire"
 	"go.kenn.io/msgvault/internal/geocode"
 	"go.kenn.io/msgvault/internal/store"
-	"go.kenn.io/msgvault/internal/vcard"
 )
 
 type MapStore interface {
+	GeocodeAnswersContext(ctx context.Context) (map[string]store.GeocodeAnswer, error)
 	MapPeopleContext(ctx context.Context) ([]store.MapPersonRow, error)
 }
 
@@ -30,19 +28,20 @@ type PlacedPerson struct {
 
 	Latitude     float64 `json:"latitude"`
 	Longitude    float64 `json:"longitude"`
-	PinSource    string  `json:"pin_source" enum:"saved_point,town_center" doc:"saved_point uses coordinates saved with the address; town_center uses the center of the matched town"`
+	PinSource    string  `json:"pin_source" enum:"saved_point,geocoder,town_center" doc:"saved_point uses coordinates saved with the address; geocoder uses the configured server; town_center uses the center of the matched town"`
 	MatchedPlace string  `json:"matched_place,omitzero" doc:"Matched town, region, and country; present only when pin_source is town_center"`
 }
 
 type UnplacedPerson struct {
 	MapPerson
 
-	Reason string `json:"reason" enum:"no_town,town_not_found" doc:"no_town means the address has no town or address text to read; town_not_found means no single town could be matched. A one-line address needs its region or country at the end or in its own field"`
+	Reason string `json:"reason" enum:"no_town,town_not_found,lookup_pending,lookup_not_found" doc:"lookup_pending awaits a server answer, lookup_not_found means the server found no match. no_town means the address has no town or address text to read; town_not_found means no single town could be matched. A one-line address needs its region or country at the end or in its own field"`
 }
 
 type MapPeopleResponse struct {
-	People   []PlacedPerson   `json:"people"`
-	Unplaced []UnplacedPerson `json:"unplaced"`
+	GeocoderHost string           `json:"geocoder_host,omitzero"`
+	People       []PlacedPerson   `json:"people"`
+	Unplaced     []UnplacedPerson `json:"unplaced"`
 }
 
 type MapPlacesResponse struct {
@@ -89,23 +88,43 @@ func (s *Handler) handleMapPeople(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result := MapPeopleResponse{People: []PlacedPerson{}, Unplaced: []UnplacedPerson{}}
-	var pending []MapPerson
+	var answers map[string]store.GeocodeAnswer
+	if s.Config != nil {
+		result.GeocoderHost = s.Config.Map.GeocoderHost()
+	}
+	if result.GeocoderHost != "" {
+		answers, err = st.GeocodeAnswersContext(r.Context())
+		if err != nil {
+			s.writePersonError(w, err)
+			return
+		}
+	}
+	var pending []UnplacedPerson
 	var addresses []geocode.Address
 	for _, row := range rows {
-		a, text := mapAddress(row.Address)
-		person := MapPerson{ID: row.Address.PersonID, DisplayName: row.DisplayName, Address: text}
-		if uri := row.Address.GeoURI; uri != nil {
-			if lat, lon, valid := vcard.ParseGeoURI(*uri); valid {
-				result.People = append(result.People, PlacedPerson{MapPerson: person, Latitude: lat, Longitude: lon, PinSource: "saved_point"})
-				continue
-			}
+		a := geocode.MapAddress(row.Address)
+		person := MapPerson{ID: row.Address.PersonID, DisplayName: row.DisplayName, Address: a.Display}
+		if a.Saved {
+			result.People = append(result.People, PlacedPerson{MapPerson: person, Latitude: a.Latitude, Longitude: a.Longitude, PinSource: "saved_point"})
+			continue
 		}
-		if a.Locality == "" && a.Text() == "" {
+		if a.Query == "" {
 			result.Unplaced = append(result.Unplaced, UnplacedPerson{person, "no_town"})
 			continue
 		}
-		pending = append(pending, person)
-		addresses = append(addresses, a)
+		reason := "town_not_found"
+		if result.GeocoderHost != "" {
+			reason = "lookup_pending"
+			if answer, ok := answers[a.Query]; ok && answer.Server == s.Config.Map.GeocoderURL {
+				if answer.Latitude != nil && answer.Longitude != nil {
+					result.People = append(result.People, PlacedPerson{MapPerson: person, Latitude: *answer.Latitude, Longitude: *answer.Longitude, PinSource: "geocoder"})
+					continue
+				}
+				reason = "lookup_not_found"
+			}
+		}
+		pending = append(pending, UnplacedPerson{person, reason})
+		addresses = append(addresses, a.Address)
 	}
 	places, err := geocode.Locate(addresses)
 	if err != nil {
@@ -114,46 +133,11 @@ func (s *Handler) handleMapPeople(w http.ResponseWriter, r *http.Request) {
 	}
 	for i, p := range places {
 		if p.Label == "" {
-			result.Unplaced = append(result.Unplaced, UnplacedPerson{pending[i], "town_not_found"})
+			result.Unplaced = append(result.Unplaced, pending[i])
 			continue
 		}
-		result.People = append(result.People, PlacedPerson{pending[i], p.Latitude, p.Longitude, "town_center", p.Label})
+		result.People = append(result.People, PlacedPerson{pending[i].MapPerson, p.Latitude, p.Longitude, "town_center", p.Label})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	apiwire.WriteJSON(w, http.StatusOK, result)
-}
-
-func mapAddress(a store.PersonAddress) (geocode.Address, string) {
-	value := func(s *string) string {
-		if s == nil {
-			return ""
-		}
-		return strings.TrimSpace(*s)
-	}
-	address := geocode.Address{
-		Locality: value(a.Locality), Region: value(a.Region),
-		CountryCode: value(a.CountryCode), CountryName: value(a.CountryName),
-		FreeText: value(a.FreeText), StreetAddress: value(a.StreetAddress),
-	}
-	street := address.StreetAddress
-	if address.Locality == "" {
-		street = address.Text()
-	}
-	var fields []string
-	for _, s := range []string{
-		value(a.PostOfficeBox), value(a.ExtendedAddress), street,
-		address.Locality, strings.TrimSpace(address.Region + " " + value(a.PostalCode)),
-		cmp.Or(address.CountryName, address.CountryCode),
-	} {
-		if s != "" {
-			fields = append(fields, s)
-		}
-	}
-	// The store can synthesize original_value from structured fields or metadata.
-	original := strings.TrimSpace(a.OriginalValue)
-	label := value(a.Label)
-	if len(fields) == 0 && !slices.Contains([]string{label, value(a.GeoURI), value(a.PlaceURI), value(a.ExtendedComponents)}, original) {
-		address.OriginalValue = original
-	}
-	return address, cmp.Or(strings.Join(fields, ", "), label, address.OriginalValue)
 }

@@ -18,7 +18,11 @@ import (
 )
 
 func newFeedFetcher() *feeds.Fetcher {
-	return feeds.NewFetcher("msgvault/" + Version + " (+https://msgvault.io)")
+	return feeds.NewFetcher(msgvaultUserAgent())
+}
+
+func msgvaultUserAgent() string {
+	return "msgvault/" + Version + " (+https://msgvault.io)"
 }
 
 func newAddFeedCmd() *cobra.Command {
