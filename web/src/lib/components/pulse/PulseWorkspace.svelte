@@ -1,6 +1,6 @@
 <script module lang="ts">
-  // The Undo message showing for each reminder. An Undo outlives the page that showed it.
-  const undoFlashes = new Map<number, number>();
+  // The one Undo message. It outlives the page that showed it.
+  let undoFlash: number | undefined;
 </script>
 
 <script lang="ts">
@@ -45,7 +45,7 @@
   let error = $state('');
   let reminders = $state.raw<PersonReminder[]>([]);
   let remindersFailed = $state(false);
-  let reads = 0;
+  let turn: Promise<unknown> = Promise.resolve();
   let paged = false;
   let main = $state<HTMLElement>();
   const controller = new AbortController();
@@ -78,10 +78,14 @@
     });
   }
 
-  // Reads the reminders. The result shows the answer, unless a newer read has started since.
-  async function readReminders(today: string): Promise<() => void> {
-    const read = ++reads;
-    let rows: PersonReminder[] | undefined;
+  // Page loads and writes run one at a time, so none reads or writes around another.
+  function inTurn<T>(job: () => Promise<T>): Promise<T> {
+    const result = turn.then(job);
+    turn = result.catch(() => {});
+    return result;
+  }
+
+  async function readReminders(today: string): Promise<PersonReminder[] | undefined> {
     try {
       const due_on_or_before = addDays(today, 7);
       let all: PersonReminder[] = [];
@@ -89,48 +93,37 @@
       for (let offset = 0; ; offset += REMINDER_PAGE) {
         const { data } = await listReminders(
           { due_on_or_before, limit: REMINDER_PAGE, offset: offset || undefined }, { ...client, signal });
-        if (!data) break;
+        if (!data) return;
         // A reminder written between two pages can push a row onto the next one; the rows are keyed by reminder.
         all = mergeRows(all, data.reminders);
-        if (data.reminders.length < REMINDER_PAGE) {
-          rows = all;
-          break;
-        }
+        if (data.reminders.length < REMINDER_PAGE) return all;
       }
     } catch {
       // A dropped request is reported like a refused one.
     }
-    return () => {
-      if (read !== reads || signal.aborted) return;
-      if (rows) reminders = rows;
-      remindersFailed = !rows;
-    };
-  }
-
-  async function reloadReminders(): Promise<void> {
-    const show = await readReminders(pulse!.today);
-    const settle = holdFocus();
-    show();
-    settle();
   }
 
   // Writes have no abort signal, so Undo still works after a row was opened. A stored write shows at
-  // once, even if the reminders can't be read. They are read again whether or not the write worked,
-  // so the rows show what is stored.
-  async function send(write: () => Promise<{ data?: PersonReminder }>): Promise<PersonReminder | undefined> {
+  // once. A failed one is said, and the page is read again so the rows show what is stored.
+  async function send(
+    failure: string, write: () => Promise<{ data?: PersonReminder }>,
+  ): Promise<PersonReminder | undefined> {
     let stored: PersonReminder | undefined;
     try {
       stored = (await write()).data;
     } catch {
       // A dropped request is reported like a refused one.
     }
-    if (stored) {
-      const settle = holdFocus();
-      const others = reminders.filter((reminder) => reminder.id !== stored.id);
-      reminders = stored.completed_at ? others : [...others, stored];
-      settle();
+    if (!stored) {
+      flashFailure(failure);
+      await load();
+      return;
     }
-    await reloadReminders();
+    const settle = holdFocus();
+    const others = reminders.filter((reminder) => reminder.id !== stored.id);
+    reminders = stored.completed_at || stored.effective_date > addDays(pulse!.today, 7) ? others
+      : [...others, stored].sort((a, b) => a.effective_date.localeCompare(b.effective_date) || a.id - b.id);
+    settle();
     return stored;
   }
 
@@ -139,7 +132,7 @@
   }
 
   async function revert(reminder: PersonReminder, undo: () => Promise<{ data?: PersonReminder }>): Promise<void> {
-    if (!await send(undo)) return flashFailure(`Could not undo “${reminder.title}”`);
+    if (!await inTurn(() => send(`Could not undo “${reminder.title}”`, undo))) return;
     await tick();
     // The Undo button went with its message.
     if (document.activeElement === document.body) {
@@ -147,33 +140,44 @@
     }
   }
 
+  function dismissUndo(): void {
+    // Without an id, dismissFlash would dismiss every message.
+    if (undoFlash !== undefined) dismissFlash(undoFlash);
+  }
+
   function flashUndo(message: string, reminder: PersonReminder, undo: () => Promise<{ data?: PersonReminder }>): void {
-    // An older Undo would overwrite this change. Without an id, dismissFlash would dismiss every message.
-    const older = undoFlashes.get(reminder.id);
-    if (older !== undefined) dismissFlash(older);
-    undoFlashes.set(reminder.id, showFlash(message, {
+    // An older Undo would overwrite this change.
+    dismissUndo();
+    undoFlash = showFlash(message, {
       durationMs: FLASH_MS, action: { label: 'Undo', onclick: () => void revert(reminder, undo) },
-    }));
-  }
-
-  async function finish(reminder: PersonReminder): Promise<void> {
-    const path = { id: reminder.id };
-    if (!await send(() => completeReminder(path, client))) return flashFailure(`Could not mark “${reminder.title}” done`);
-    flashUndo(`Marked “${reminder.title}” done`, reminder, () => reopenReminder(path, client));
-  }
-
-  async function snooze(reminder: PersonReminder, days: number): Promise<void> {
-    const path = { id: reminder.id };
-    const before = reminder.snoozed_until ?? null;
-    const stored = await send(async () => {
-      // The day may have changed since the page was loaded, so the daemon is asked for it again.
-      const { data } = await getPulse(undefined, client);
-      return data ? snoozeReminder(path, { until: addDays(data.today, days) }, client) : {};
     });
-    if (!stored) return flashFailure(`Could not snooze “${reminder.title}”`);
-    const until = stored.effective_date;
-    flashUndo(`Snoozed “${reminder.title}” until ${dayHeading(until, until.slice(0, 4))}`, reminder,
-      () => patchReminder(path, { snoozed_until: before }, client));
+  }
+
+  function finish(reminder: PersonReminder): void {
+    const path = { id: reminder.id };
+    dismissUndo();
+    void inTurn(async () => {
+      if (!await send(`Could not mark “${reminder.title}” done`, () => completeReminder(path, client))) return;
+      flashUndo(`Marked “${reminder.title}” done`, reminder, () => reopenReminder(path, client));
+    });
+  }
+
+  function snooze(reminder: PersonReminder, days: number): void {
+    const path = { id: reminder.id };
+    const failure = `Could not snooze “${reminder.title}”`;
+    dismissUndo();
+    void inTurn(async () => {
+      // The day and the earlier snooze date may have changed since the page was read.
+      const fresh = await load() && reminders.find((row) => row.id === reminder.id);
+      if (!fresh) return flashFailure(failure);
+      const before = fresh.snoozed_until ?? null;
+      const until = addDays(pulse!.today, days);
+      const stored = await send(failure, () => snoozeReminder(path, { until }, client));
+      if (!stored) return;
+      const on = stored.effective_date;
+      flashUndo(`Snoozed “${reminder.title}” until ${dayHeading(on, on.slice(0, 4))}`, reminder,
+        () => patchReminder(path, { snoozed_until: before }, client));
+    });
   }
 
   // `d` and `s` press the focused reminder row's buttons. Preventing the default keeps the global
@@ -189,10 +193,9 @@
     handleRowKey(event, 'li', 'li .row-hit');
   }
 
-  async function load(cursor?: string): Promise<void> {
-    if (loading) return;
+  // Reads the page, reminders included for the first page. True when both reads worked.
+  async function load(cursor?: string, asked = false): Promise<boolean> {
     const failure = cursor ? MORE_FAILED : 'Could not load Pulse';
-    loading = cursor ? 'more' : 'pulse';
     // Over a shown page a notice stays until the answer arrives, so a refresh doesn't blink it.
     if (!pulse) error = '';
     try {
@@ -204,9 +207,12 @@
         throw new Error(failure);
       }
       // The first page waits for the reminders, so rows don't move under the pointer.
-      const showReminders = cursor ? undefined : await readReminders(data.today);
+      const rows = cursor ? undefined : await readReminders(data.today);
       const settle = holdFocus();
-      showReminders?.();
+      if (!cursor) {
+        if (rows) reminders = rows;
+        remindersFailed = !rows;
+      }
       error = '';
       if (cursor && pulse) {
         paged = true;
@@ -225,18 +231,29 @@
         paged = false;
       }
       settle();
+      return !!rows;
     } catch {
       if (!signal.aborted) error = failure;
+      return false;
     } finally {
       if (cursor || !pulse?.people_next_cursor) keepPlace();
-      loading = null;
+      // Only the load that was asked for frees the next one; Snooze's own read leaves it waiting.
+      if (asked) loading = null;
     }
   }
 
+  // A load the page or the reader asks for. While one waits or runs, another is not queued.
+  // `cursor` is read when the turn starts, as the load before it may have replaced the pages.
+  function ask(cursor?: () => string | undefined): void {
+    if (loading) return;
+    loading = cursor ? 'more' : 'pulse';
+    void inTurn(() => load(cursor?.(), true));
+  }
+
   onMount(() => {
-    void load();
+    ask();
     const timer = setInterval(() => {
-      if (!document.hidden) void load();
+      if (!document.hidden) ask();
     }, 60_000);
     return () => {
       clearInterval(timer);
@@ -259,7 +276,7 @@
     <DetailRow actionLabel={`Open ${label}, ${reminder.title}, ${when}`} description={`${label} · ${when}`} onclick={() => onOpenPerson(reminder.person_id)}>
       {reminder.title}
       {#snippet actions()}
-        <Button label="Done" ariaLabel={`Done: ${reminder.title}, ${label}`} class="text-action" size="sm" onclick={() => void finish(reminder)} />
+        <Button label="Done" ariaLabel={`Done: ${reminder.title}, ${label}`} class="text-action" size="sm" onclick={() => finish(reminder)} />
         <Menu align="end">
           <MenuTrigger ariaLabel={`Snooze: ${reminder.title}, ${label}`}>
             {#snippet child({ attachment })}
@@ -268,7 +285,7 @@
           </MenuTrigger>
           <MenuContent ariaLabel={`Snooze: ${reminder.title}, ${label}`}>
             {#each SNOOZES as [choice, days] (days)}
-              <MenuItem onselect={() => void snooze(reminder, days)}>{choice}</MenuItem>
+              <MenuItem onselect={() => snooze(reminder, days)}>{choice}</MenuItem>
             {/each}
           </MenuContent>
         </Menu>
@@ -291,17 +308,17 @@
       {#if !pulse}
         {#if error}
           <EmptyState title={error}>
-            <Button label="Try again" onclick={() => void load()} />
+            <Button label="Try again" onclick={() => ask()} />
           </EmptyState>
         {:else}
           <p class="state" role="status"><span aria-hidden="true"><Spinner size={14} label="" /></span> Loading Pulse…</p>
         {/if}
       {:else}
         {#if error && error !== MORE_FAILED}
-          <InlineNotice message={error} actionLabel="Try again" onaction={() => { paged = false; void load(); }} />
+          <InlineNotice message={error} actionLabel="Try again" onaction={() => { paged = false; ask(); }} />
         {/if}
         {#if remindersFailed}
-          <InlineNotice message="Could not load reminders" actionLabel="Try again" onaction={() => void reloadReminders()} />
+          <InlineNotice message="Could not load reminders" actionLabel="Try again" onaction={() => ask()} />
         {/if}
         {#if welcome}
           <EmptyState title="Welcome to Pulse" description="Pulse shows upcoming birthdays and who you should catch up with. To get started:">
@@ -346,10 +363,10 @@
                     {/each}
                   </ul>
                   {#if error === MORE_FAILED}
-                    <div class="more"><InlineNotice message={error} actionLabel="Try again" onaction={() => void load(paged ? pulse?.people_next_cursor : undefined)} /></div>
+                    <div class="more"><InlineNotice message={error} actionLabel="Try again" onaction={() => ask(() => paged ? pulse?.people_next_cursor : undefined)} /></div>
                   {:else if pulse.people_next_cursor}
                     <div class="more">
-                      <Button label={loading === 'more' ? 'Loading…' : 'Load more'} surface="soft" size="sm" disabled={loading !== null} focusableWhenDisabled onclick={() => void load(pulse?.people_next_cursor)} />
+                      <Button label={loading === 'more' ? 'Loading…' : 'Load more'} surface="soft" size="sm" disabled={loading !== null} focusableWhenDisabled onclick={() => ask(() => pulse?.people_next_cursor)} />
                     </div>
                   {/if}
                 </DetailSection>

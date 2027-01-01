@@ -49,8 +49,7 @@ Each reminder has two buttons:
   reminder snoozed past the next seven days leaves the page until it is closer.
 
 To reverse either one, select **Undo** in the message that appears. The message
-closes after a few seconds, or when you use **Done** or **Snooze** on the same
-reminder again.
+closes after a few seconds, or when you use **Done** or **Snooze** again.
 
 On a reminder's row, you can also press `d` for **Done** or `s` to open
 **Snooze**.
