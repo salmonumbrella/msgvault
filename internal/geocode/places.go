@@ -35,7 +35,9 @@ func (a Address) Text() string {
 	return cmp.Or(a.StreetAddress, a.FreeText, a.OriginalValue)
 }
 
-func fold(s string) string { return strings.Join(strings.Fields(strings.ReplaceAll(textmatch.Fold(s), ".", "")), " ") }
+func fold(s string) string {
+	return strings.Join(strings.Fields(strings.ReplaceAll(textmatch.Fold(s), ".", "")), " ")
+}
 
 type placeNames struct {
 	countries, countryNames, regions map[string]string
