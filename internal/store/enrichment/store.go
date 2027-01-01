@@ -16,6 +16,7 @@ type Database interface {
 	RetryContended(ctx context.Context, operation string, attempt func() error) error
 	IsBusyError(err error) bool
 	EnrichmentRuntime() ledger.Runtime
+	ListPersonResearchFindingsContext(ctx context.Context, ids []int64) (map[int64][]ledger.PersonResearchFinding, error)
 }
 
 type Store struct {

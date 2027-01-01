@@ -3021,6 +3021,26 @@ func (p PersonMergeResultCacheState) Validate() error {
 	}
 }
 
+type PersonResearchSourceOutcome string
+
+const (
+	Blocked                           PersonResearchSourceOutcome = "blocked"
+	Cited                             PersonResearchSourceOutcome = "cited"
+	PersonResearchSourceOutcomeFailed PersonResearchSourceOutcome = "failed"
+	Unsupported                       PersonResearchSourceOutcome = "unsupported"
+	Visited                           PersonResearchSourceOutcome = "visited"
+)
+
+// Validate checks if the PersonResearchSourceOutcome value is valid
+func (p PersonResearchSourceOutcome) Validate() error {
+	switch p {
+	case Blocked, Cited, PersonResearchSourceOutcomeFailed, Unsupported, Visited:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid PersonResearchSourceOutcome value, got: %v", p))
+	}
+}
+
 type PersonSplitResultCacheState string
 
 const (

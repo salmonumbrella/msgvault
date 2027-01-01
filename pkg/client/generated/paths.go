@@ -853,6 +853,11 @@ type ListPersonRelationshipsPath struct {
 	ID int64 `json:"id"`
 }
 
+type GetPersonResearchPath struct {
+	// ID Durable person ID
+	ID int64 `json:"id"`
+}
+
 type SplitPersonMergePath struct {
 	// ID Durable person ID
 	ID int64 `json:"id"`

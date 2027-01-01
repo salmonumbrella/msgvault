@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"go.kenn.io/msgvault/internal/personenrichment"
+	"go.kenn.io/msgvault/internal/store/dbcore"
 	"go.kenn.io/msgvault/internal/store/enrichment/ledger"
 )
 
@@ -15,23 +16,33 @@ func (s *Store) ListPersonEnrichmentAttemptCitationsContext(
 	if attemptID <= 0 {
 		return nil, errors.New("person enrichment attempt ID must be positive")
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT c.id, c.person_id, c.citation_key,
+	result, err := s.attemptCitations(ctx, []int64{attemptID})
+	return result[attemptID], err
+}
+
+func (s *Store) attemptCitations(ctx context.Context, ids []int64) (map[int64][]ledger.Citation, error) {
+	where, args := dbcore.InClause("ac.attempt_id", ids)
+	rows, err := s.db.QueryContext(ctx, `SELECT ac.attempt_id, c.id, c.person_id, c.citation_key,
 		c.canonical_url, c.title, c.publisher, c.excerpt, c.published_at,
 		c.retrieved_at, c.created_at
 		FROM person_enrichment_attempt_citations ac
 		JOIN person_enrichment_citations c ON c.id = ac.citation_id
-		WHERE ac.attempt_id = ? ORDER BY c.citation_key, c.id`, attemptID)
+		WHERE `+where+` ORDER BY c.citation_key, c.id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list person enrichment attempt citations: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	result := make([]ledger.Citation, 0)
+	result := make(map[int64][]ledger.Citation, len(ids))
+	for _, id := range ids {
+		result[id] = []ledger.Citation{}
+	}
 	for rows.Next() {
-		citation, scanErr := ledger.ScanCitation(rows)
+		var id int64
+		citation, scanErr := ledger.ScanCitation(rows, &id)
 		if scanErr != nil {
 			return nil, fmt.Errorf("scan person enrichment attempt citation: %w", scanErr)
 		}
-		result = append(result, citation)
+		result[id] = append(result[id], citation)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate person enrichment attempt citations: %w", err)

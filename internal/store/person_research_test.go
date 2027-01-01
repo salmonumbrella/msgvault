@@ -1,0 +1,79 @@
+package store
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/personenrichment"
+	"go.kenn.io/msgvault/internal/personfacts"
+	"go.kenn.io/msgvault/internal/store/enrichment"
+)
+
+func TestListPersonResearch(t *testing.T) {
+	ctx := t.Context()
+	st, id, _ := newPersonFactProjectionStore(t)
+	f := enrichmentResultWithTarget(t, st, id, "employment", `{"organization":{"name":"Example Company","domain":"company.example"},"title":"Engineer"}`)
+	role := personenrichment.Citation{Key: "citation-role", URL: "https://company.example/team", RetrievedAt: f.now}
+	f.result.Citations = append(f.result.Citations, role)
+	f.result.Claims[1].Evidence[0].SourceRef = role.Key
+	f.result.SourceAttempts = append(f.result.SourceAttempts, personenrichment.SourceAttempt{URL: role.URL, Outcome: "cited", ObservedAt: f.now})
+	f.reseal(t)
+	_, err := st.CommitEnrichmentClaims(ctx, f.commit)
+	require.NoError(t, err)
+	first := f.attempt.ID
+	f.beginRefresh(t)
+	require.NoError(t, f.repo.MarkTerminal(ctx, f.attempt.Token, personenrichment.SafeFailure{
+		Class: personenrichment.FailureInvalidOutput, Message: "invalid provider output",
+	}))
+	page, err := f.repo.ListPersonResearchContext(ctx, id, 0, 1)
+	require.NoError(t, err)
+	require.Len(t, page, 1)
+	assert.Equal(t, f.attempt.ID, page[0].Attempt.ID)
+	assert.Empty(t, page[0].Findings)
+
+	history, err := f.repo.ListPersonResearchContext(ctx, id, page[0].Attempt.ID, 20)
+	require.NoError(t, err)
+	require.Len(t, history, 1)
+	got := history[0]
+	assert.Equal(t, first, got.Attempt.ID)
+	require.Len(t, got.Citations, 2)
+	assert.Equal(t, f.result.Citations[0].URL, got.Citations[0].CanonicalURL)
+	assert.Equal(t, role.URL, got.Citations[1].CanonicalURL)
+	assert.ElementsMatch(t, []enrichment.PersonResearchSource{
+		{CanonicalURL: role.URL, Outcome: "cited"},
+		{CanonicalURL: f.result.SourceAttempts[0].URL, Outcome: "cited"},
+		{CanonicalURL: f.result.SourceAttempts[1].URL, Outcome: "visited"},
+	}, got.Sources)
+	require.Len(t, got.Findings, 2)
+	for _, finding := range got.Findings {
+		assert.NotEmpty(t, finding.DecisionKey)
+		assert.Equal(t, personfacts.DecisionApplied, finding.Action)
+		assert.True(t, finding.StillCurrent)
+		if finding.TargetKind == personfacts.TargetEmployment {
+			assert.Equal(t, []int64{got.Citations[1].ID}, finding.CitationIDs)
+			assert.Equal(t, "Role", finding.Label)
+			assert.Equal(t, "Engineer at Example Company", finding.Value)
+		} else {
+			assert.Equal(t, []int64{got.Citations[0].ID}, finding.CitationIDs)
+			assert.Equal(t, AttributeUniversalIDPrimaryChannel, finding.TargetKey)
+			assert.Equal(t, "Primary channel", finding.Label)
+			assert.Equal(t, "chat", finding.Value)
+		}
+	}
+	current, err := st.ListPersonAttributeValuesContext(ctx, id, PersonAttributeQuery{DefinitionSlug: AttributeSlugPrimaryChannel})
+	require.NoError(t, err)
+	require.Len(t, current, 1)
+	_, err = st.SetPersonAttributeValueContext(ctx, PersonAttributeValueInput{
+		PersonID: id, DefinitionSlug: AttributeSlugPrimaryChannel, Source: ProvenanceUser, Actor: new("owner"),
+		Value: AttributeValue{Type: AttributeValueText, Text: new("email")}, ExpectedValueID: &current[0].ID,
+	})
+	require.NoError(t, err)
+	page, err = f.repo.ListPersonResearchContext(ctx, id, 0, 20)
+	require.NoError(t, err)
+	require.Len(t, page, 2)
+	require.Len(t, page[1].Findings, 2)
+	for _, finding := range page[1].Findings {
+		assert.Equal(t, finding.TargetKind == personfacts.TargetEmployment, finding.StillCurrent)
+	}
+}

@@ -23,12 +23,12 @@ type Citation struct {
 	CreatedAt    time.Time  `json:"created_at"`
 }
 
-func ScanCitation(row dbcore.Scanner) (Citation, error) {
+func ScanCitation(row dbcore.Scanner, prefix ...any) (Citation, error) {
 	var citation Citation
 	var published, retrieved, created sqliteutil.NullableTimestamp
-	if err := row.Scan(&citation.ID, &citation.PersonID, &citation.CitationKey,
+	if err := row.Scan(append(prefix, &citation.ID, &citation.PersonID, &citation.CitationKey,
 		&citation.CanonicalURL, &citation.Title, &citation.Publisher, &citation.Excerpt,
-		&published, &retrieved, &created); err != nil {
+		&published, &retrieved, &created)...); err != nil {
 		return citation, err
 	}
 	if !retrieved.Valid || !created.Valid {

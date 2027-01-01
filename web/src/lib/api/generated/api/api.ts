@@ -220,6 +220,8 @@ import type {
   GetPersonProfileMediaContentPathParameters,
   GetPersonProfilePathParameters,
   GetPersonRelationshipPathParameters,
+  GetPersonResearchParams,
+  GetPersonResearchPathParameters,
   GetPersonStructuredProfilePathParameters,
   GetPersonTrackingPathParameters,
   GetRelationshipTypePathParameters,
@@ -425,6 +427,7 @@ import type {
   PersonProfilePatchRequest,
   PersonRelationship,
   PersonRelationshipsResponse,
+  PersonResearchResponse,
   PersonSearchRequest,
   PersonSearchResponse,
   PersonSplitResult,
@@ -4099,6 +4102,23 @@ export const listPersonRelationships = (
   return orvalFetch<PersonRelationshipsResponse>(
     {
       url: `/api/v1/people/${encodeURIComponent(String(id))}/relationships`,
+      method: "GET",
+      params,
+    },
+    options,
+  );
+};
+/**
+ * @summary List a person's web lookups, findings and sources
+ */
+export const getPersonResearch = (
+  { id }: GetPersonResearchPathParameters,
+  params?: GetPersonResearchParams,
+  options?: SecondParameter<typeof orvalFetch<PersonResearchResponse>>,
+) => {
+  return orvalFetch<PersonResearchResponse>(
+    {
+      url: `/api/v1/people/${encodeURIComponent(String(id))}/research`,
       method: "GET",
       params,
     },

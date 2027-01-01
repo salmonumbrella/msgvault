@@ -3170,6 +3170,12 @@ func (a *storeAPIAdapter) ListPersonFactDecisionsContext(
 	return a.store.ListPersonFactDecisionsContext(ctx, personID, filter)
 }
 
+func (a *storeAPIAdapter) ListPersonResearchContext(
+	ctx context.Context, personID, beforeID int64, limit int,
+) ([]enrichment.PersonResearchAttempt, error) {
+	return enrichment.New(a.store).ListPersonResearchContext(ctx, personID, beforeID, limit)
+}
+
 func (a *storeAPIAdapter) PersonFactSummaryContext(ctx context.Context, personID int64) (personfacts.FactSummary, error) {
 	return a.store.PersonFactSummaryContext(ctx, personID)
 }

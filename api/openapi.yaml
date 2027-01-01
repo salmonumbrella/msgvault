@@ -2807,6 +2807,45 @@ components:
         - value
         - label
       type: object
+    Citation:
+      additionalProperties: true
+      properties:
+        canonical_url:
+          type: string
+        citation_key:
+          type: string
+        created_at:
+          format: date-time
+          type: string
+        excerpt:
+          type: string
+        id:
+          format: int64
+          type: integer
+        person_id:
+          format: int64
+          type: integer
+        published_at:
+          format: date-time
+          type: string
+        publisher:
+          type: string
+        retrieved_at:
+          format: date-time
+          type: string
+        title:
+          type: string
+      required:
+        - id
+        - person_id
+        - citation_key
+        - canonical_url
+        - title
+        - publisher
+        - excerpt
+        - retrieved_at
+        - created_at
+      type: object
     CliAccountResponse:
       additionalProperties: true
       properties:
@@ -14090,6 +14129,100 @@ components:
         - days
         - total_count
       type: object
+    PersonEnrichmentAttempt:
+      additionalProperties: true
+      properties:
+        actual_cost_usd_micros:
+          format: int64
+          type: integer
+        adapter_version:
+          type: string
+        attempt_count:
+          format: int64
+          type: integer
+        completed_at:
+          format: date-time
+          type: string
+        created_at:
+          format: date-time
+          type: string
+        fact_generation_key:
+          type: string
+        failure_class:
+          type: string
+        generated_schema:
+          type: boolean
+        generated_schema_hash:
+          type: string
+        hard_cost_cap_enforced:
+          type: boolean
+        id:
+          format: int64
+          type: integer
+        lease_fence:
+          format: int64
+          type: integer
+        lease_owner:
+          type: string
+        lease_until:
+          format: date-time
+          type: string
+        next_action_at:
+          format: date-time
+          type: string
+        payload_hash:
+          type: string
+        person_id:
+          format: int64
+          type: integer
+        person_revision:
+          format: int64
+          type: integer
+        profile_fingerprint:
+          type: string
+        program_fingerprint:
+          type: string
+        provider_job_id:
+          type: string
+        provider_request_id:
+          type: string
+        provider_started_at:
+          format: date-time
+          type: string
+        request_hash:
+          type: string
+        reserved_cost_usd_micros:
+          format: int64
+          type: integer
+        run_id:
+          format: int64
+          type: integer
+        schema_version:
+          type: string
+        state:
+          type: string
+        trigger_generation:
+          type: string
+        trigger_kind:
+          type: string
+      required:
+        - id
+        - run_id
+        - person_id
+        - profile_fingerprint
+        - trigger_kind
+        - trigger_generation
+        - person_revision
+        - payload_hash
+        - request_hash
+        - state
+        - generated_schema
+        - lease_fence
+        - attempt_count
+        - hard_cost_cap_enforced
+        - reserved_cost_usd_micros
+        - created_at
+      type: object
     PersonEnrichmentProviderSetting:
       additionalProperties: true
       properties:
@@ -16060,6 +16193,92 @@ components:
           type: array
       required:
         - relationships
+      type: object
+    PersonResearchAttempt:
+      additionalProperties: true
+      properties:
+        attempt:
+          $ref: "#/components/schemas/PersonEnrichmentAttempt"
+        citations:
+          items:
+            $ref: "#/components/schemas/Citation"
+          type: array
+        findings:
+          items:
+            $ref: "#/components/schemas/PersonResearchFinding"
+          type: array
+        sources:
+          items:
+            $ref: "#/components/schemas/PersonResearchSource"
+          type: array
+      required:
+        - attempt
+        - findings
+        - citations
+        - sources
+      type: object
+    PersonResearchFinding:
+      additionalProperties: true
+      properties:
+        action:
+          type: string
+        citation_ids:
+          items:
+            format: int64
+            type: integer
+          type: array
+        decision_key:
+          type: string
+        label:
+          type: string
+        still_current:
+          type: boolean
+        target_key:
+          type: string
+        target_kind:
+          description: attribute or employment
+          type: string
+        value:
+          type: string
+      required:
+        - decision_key
+        - target_kind
+        - target_key
+        - label
+        - value
+        - action
+        - still_current
+        - citation_ids
+      type: object
+    PersonResearchResponse:
+      additionalProperties: true
+      properties:
+        attempts:
+          items:
+            $ref: "#/components/schemas/PersonResearchAttempt"
+          type: array
+        enrichment_enabled:
+          type: boolean
+      required:
+        - attempts
+        - enrichment_enabled
+      type: object
+    PersonResearchSource:
+      additionalProperties: true
+      properties:
+        canonical_url:
+          type: string
+        outcome:
+          enum:
+            - cited
+            - visited
+            - failed
+            - blocked
+            - unsupported
+          type: string
+      required:
+        - canonical_url
+        - outcome
       type: object
     PersonSearchRequest:
       additionalProperties: false
@@ -35387,6 +35606,73 @@ paths:
       security:
         - apiKey: []
       summary: List one person's relationships
+      tags:
+        - API
+  /api/v1/people/{id}/research:
+    get:
+      operationId: getPersonResearch
+      parameters:
+        - description: Durable person ID
+          in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - in: query
+          name: before_id
+          schema:
+            format: int64
+            minimum: 0
+            type: integer
+        - in: query
+          name: limit
+          schema:
+            default: 20
+            format: int64
+            maximum: 200
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonResearchResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: List a person's web lookups, findings and sources
       tags:
         - API
   /api/v1/people/{id}/split:
