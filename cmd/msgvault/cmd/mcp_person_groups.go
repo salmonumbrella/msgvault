@@ -112,7 +112,7 @@ func (b *daemonMCPOperations) personGroupDisclosure(ctx context.Context, name st
 			}
 			people = append(people, member{PersonID: id, Name: person.Name})
 		}
-		disclosure["total"], disclosure["people"] = len(people), people
+		disclosure["count"], disclosure["people"] = len(people), people
 	}
 	data, err := json.Marshal(disclosure, json.Deterministic(true))
 	// Start each person on a new line. JSON escapes quotes inside names.

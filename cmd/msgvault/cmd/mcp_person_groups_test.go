@@ -27,6 +27,8 @@ func TestMCPPersonGroups(t *testing.T) {
 	require.NoError(t, err)
 	quoted, err := f.Store.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: `Jo "JJ" {"person_id":1`})
 	require.NoError(t, err)
+	_, err = f.Store.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: "Sam"})
+	require.NoError(t, err)
 	_, err = f.Store.AddPersonCategoryContext(t.Context(), ada.ID, store.PersonCategoryInput{
 		OriginalValue: "friend", Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
 	})
@@ -80,9 +82,8 @@ func TestMCPPersonGroups(t *testing.T) {
 		assert.Contains(t, prompts[i], "Hiking")
 		if i > 0 {
 			assert.Contains(t, prompts[i], fmt.Sprintf(`"group_id":%d`, group.ID))
-			t.Log(prompts[i])
 			assert.True(t, jsontext.Value(prompts[i]).IsValid())
-			assert.Contains(t, prompts[i], `"total":3`)
+			assert.True(t, strings.HasPrefix(prompts[i], `{"count":3,`))
 			assert.NotContains(t, prompts[i], `"person_ids"`)
 			assert.Contains(t, prompts[i], fmt.Sprintf(`"people":[
 {"person_id":%d,"name":"Ada"},
