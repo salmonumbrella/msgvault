@@ -465,7 +465,10 @@
   type ExplorePreflight = GeneratedExplorePreflightResponse;
   const NARROW_WIDTH = 900;
   let viewportWidth = $state(typeof window === 'undefined' ? 1280 : window.innerWidth);
-  const narrow = $derived(viewportWidth < NARROW_WIDTH);
+  // The shell's content width excludes the side safe-area insets, which innerWidth
+  // includes. innerWidth stands in until the shell is measured.
+  let shellRect = $state<DOMRectReadOnly>();
+  const narrow = $derived((shellRect?.width ?? viewportWidth) < NARROW_WIDTH);
   const hostTab = inHostTab();
   let drawerOpen = $state(false);
   let drawerOpenerHost = $state<HTMLElement>();
@@ -1371,7 +1374,7 @@
   {/if}
 {/snippet}
 
-<div class="app-shell" class:app-shell--narrow={narrow} bind:this={shellRoot}>
+<div class="app-shell" class:app-shell--narrow={narrow} bind:this={shellRoot} bind:contentRect={shellRect}>
   <span class="kit-sr-only" role="status" aria-label="Operation status" aria-live="polite">
     {#key operationAnnouncement.key}<span>{operationAnnouncement.message}</span>{/key}
   </span>

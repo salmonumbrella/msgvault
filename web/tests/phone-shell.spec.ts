@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { view } from '../src/lib/components/shell/fixtures.test-support';
+import { batch } from '../src/lib/deletions/fixtures.test-support';
 import { stubOperationStatus } from './kit-ui';
 
 type Insets = { top: number; right: number; bottom: number; left: number };
@@ -51,10 +52,14 @@ test('the shell fills the visible screen and the page behind it stays still', as
 });
 
 test('the shell keeps its first and last controls clear of the cutouts', async ({ page }) => {
-  // Wide enough for the sidebar, which fills the shell from top to bottom.
+  // A large phone on its side: 932px wide, but only 814px between the cutouts, so it gets the drawer.
   await page.setViewportSize({ width: 932, height: 430 });
   await setSafeAreas(page, landscape);
   await page.goto('/?workspace=everything');
+  await expectClearOfCutouts(page, page.getByRole('button', { name: 'Open navigation' }), landscape);
+
+  // Wide enough between the cutouts for the sidebar, which fills the shell from top to bottom.
+  await page.setViewportSize({ width: 1024, height: 430 });
   const sidebar = page.getByRole('complementary', { name: 'Sidebar' });
   await expectClearOfCutouts(page, sidebar.getByRole('button', { name: 'Collapse sidebar' }), landscape);
   await expectClearOfCutouts(page, sidebar.getByRole('button', { name: 'Help', exact: true }), landscape);
@@ -78,9 +83,9 @@ test('the navigation drawer keeps its controls clear of the cutouts', async ({ p
 });
 
 test('a side panel keeps its header and footer controls clear of the cutouts', async ({ page }) => {
-  const batch = { id: 'batch-1', status: 'pending', created_at: '2026-07-19T10:00:00Z', description: 'Synthetic batch', created_by: 'web', message_count: 1, succeeded: 0, failed: 0 };
-  await page.route('**/api/v1/deletions', (route) => route.fulfill({ json: { manifests: [batch] } }));
-  await page.route('**/api/v1/deletions/batch-1', (route) => route.fulfill({ json: { ...batch, account: 'archive@example.com' } }));
+  const staged = batch('batch-1', 'pending', 1);
+  await page.route('**/api/v1/deletions', (route) => route.fulfill({ json: { manifests: [staged] } }));
+  await page.route('**/api/v1/deletions/batch-1', (route) => route.fulfill({ json: { ...staged, account: 'archive@example.com' } }));
   await page.setViewportSize({ width: 844, height: 390 });
   await setSafeAreas(page, landscape);
   await page.goto('/?workspace=deletions');
@@ -90,14 +95,18 @@ test('a side panel keeps its header and footer controls clear of the cutouts', a
   await expectClearOfCutouts(page, panel.getByRole('button', { name: 'Cancel batch' }), landscape);
 });
 
-test('Login clears the cutouts and keeps Log in on screen with the key field focused', async ({ page }) => {
+test('Login clears the cutouts and keeps Log in on screen when the page shrinks for a keyboard', async ({ page }) => {
   await page.route('**/api/session', (route) => route.fulfill({ json: { auth_mode: 'required', https: true, plain_http_warning: false } }));
   await setSafeAreas(page, portrait);
   await page.goto('/');
-  const key = page.getByLabel('API key');
-  await key.focus();
+  const logIn = page.getByRole('button', { name: 'Log in' });
   await expectClearOfCutouts(page, page.locator('.boot-screen__brand'), portrait);
-  await expectClearOfCutouts(page, page.getByRole('button', { name: 'Log in' }), portrait);
+  await expectClearOfCutouts(page, logIn, portrait);
+
+  // interactive-widget=resizes-content makes Android shrink the page for its keyboard.
+  await page.getByLabel('API key').focus();
+  await page.setViewportSize({ width: 390, height: 480 });
+  await expect(logIn).toBeInViewport({ ratio: 1 });
 });
 
 test('dialogs keep their controls clear of the cutouts', async ({ page }) => {
@@ -127,6 +136,16 @@ test('dialogs keep their controls clear of the cutouts', async ({ page }) => {
   await expectClearOfCutouts(page, viewer.getByRole('button', { name: 'Download notes.txt' }), landscape);
   await open({ workspace: 'everything', selectedRow: 'archive-meeting:5' });
   await expectClearOfCutouts(page, page.getByRole('button', { name: 'Close archived meeting' }), landscape);
+
+  // A narrower phone on its side, where the cutouts leave less room than keyboard help asks for.
+  const narrow = { ...landscape, left: 48, right: 48 };
+  await page.setViewportSize({ width: 740, height: 360 });
+  await setSafeAreas(page, narrow);
+  await page.goto('/?workspace=everything');
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('button', { name: 'Help', exact: true }).click();
+  const help = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+  await expectClearOfCutouts(page, help.getByRole('button', { name: 'Close', exact: true }), narrow);
 });
 
 test('a flash message shows below the top cutout', async ({ page }) => {
