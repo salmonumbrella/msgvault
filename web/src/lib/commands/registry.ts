@@ -20,6 +20,10 @@ export const COMMAND_DEFINITIONS = [
   // Listed for Keyboard Help; select-visible owns the key and hands it over in the Timeline.
   command('timeline-around', 'Show activity around the focused Timeline entry', [], 'Navigate', false, ['root'], ['a']),
   command('clear-selection', 'Clear selection', ['x'], 'Selection'),
+  command('undo-decision', 'Undo the waiting duplicate decision', ['z'], 'Review'),
+  // Help only: the reader keys above decide pairs while Possible duplicates is open.
+  command('duplicate-merge', 'Merge the open possible duplicate', [], 'Review', false, ['root'], ['l']),
+  command('duplicate-separate', 'Keep the open possible duplicate separate', [], 'Review', false, ['root'], ['h']),
   command('review-delete-selected', 'Review selected messages for deletion', ['d'], 'Safety', true),
   command('review-delete-matching', 'Review all matching messages for deletion', ['shift+d'], 'Safety', true),
   command('open-filters', 'Open filters', ['f'], 'Analyze'),

@@ -32,6 +32,23 @@ export function savedID(row: IdentityMatchCandidate, side: 'left' | 'right'): nu
   return row[`${side}_kind`] === 'person' ? row[`${side}_id`] : row[`${side}_person`]?.person_id;
 }
 
+export const TIER_LABEL = { very_likely: 'Very likely', likely: 'Likely', check_carefully: 'Check carefully' } as const;
+type Tier = keyof typeof TIER_LABEL;
+
+export function tierOf(row: IdentityMatchCandidate): Tier {
+  return row.review?.tier ?? 'check_carefully';
+}
+
+export function groupByTier(rows: IdentityMatchCandidate[]) {
+  return (Object.keys(TIER_LABEL) as Tier[])
+    .map(tier => ({ tier, rows: rows.filter(row => tierOf(row) === tier) }))
+    .filter(group => group.rows.length > 0);
+}
+
+export function summaryName(summary: EndpointSummary | 'failed' | undefined): string {
+  return summary === 'failed' ? 'Person details unavailable' : summary?.name ?? 'Loading person';
+}
+
 const labels = { name: 'Name', email: 'Email', phone: 'Phone', other: 'Other contact', address: 'Address', dates: 'Dates', categories: 'Categories' };
 type Field = keyof typeof labels;
 const fields = Object.keys(labels) as Field[];

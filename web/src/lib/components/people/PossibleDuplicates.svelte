@@ -1,278 +1,166 @@
 <script lang="ts">
-  import { Disclosure, Button, EmptyState, overlayScrollbars, SegmentedControl } from '@kenn-io/kit-ui';
+  import { Button, EmptyState, overlayScrollbars, SegmentedControl } from '@kenn-io/kit-ui';
 
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import type { IdentityMatchCandidate } from '../../api/generated/models';
-  import {
-    type EndpointSummary,
-    endpointKey, savedID,
-  } from '../../people/duplicates';
-  import { formatRelativeTime, messageCount } from '../../util/format';
-  import { identityBasisLabel } from '../../relationships/identity-chip';
-  import IdentityAvatar from '../common/IdentityAvatar.svelte';
   import { IDENTITY_REVIEW_PAGE_LIMIT, type DirectoryReviewController } from '../../directory/review-controller.svelte';
-  import IdentityCandidateCard from '../directory/IdentityCandidateCard.svelte';
-
-  /** The names and values that identify a match, joined for one quiet line. */
-  function joinParts(parts: Array<string | null | undefined | false>): string {
-    return parts.filter(Boolean).join(' · ');
-  }
-
-  const tierLabel = { very_likely: 'Very likely', likely: 'Likely', check_carefully: 'Check carefully' };
-
-  /** The reason and matched value on a pair card. */
-  function basisLine(candidate: IdentityMatchCandidate): string {
-    const basis = identityBasisLabel(candidate.basis);
-    const { review } = candidate;
-    const label = review ? `${tierLabel[review.tier]} · ${review.reason}` : basis.replace(/^./, letter => letter.toUpperCase());
-    return candidate.normalized_value ? `${label}: ${candidate.normalized_value}` : label;
-  }
-
-  /** A readable reason a conflict can't apply as it stands. */
-  function blockerLine(blocker: string | undefined): string {
-    switch (blocker) {
-      case 'person_merge_required':
-        return 'Both are saved as different people, so merging needs a choice of which to keep.';
-      case undefined:
-      case '':
-        return '';
-      default:
-        return blocker.replaceAll('_', ' ').replace(/^./, (letter) => letter.toUpperCase()) + '.';
-    }
-  }
+  import { endpointKey, groupByTier, summaryName, TIER_LABEL } from '../../people/duplicates';
+  import { identityBasisLabel } from '../../relationships/identity-chip';
+  import { formatRelativeTime } from '../../util/format';
+  import SplitPane from '../layout/SplitPane.svelte';
+  import DuplicateCompare from './DuplicateCompare.svelte';
 
   interface Props {
     controller: DirectoryReviewController;
-    /** Hides the card for the Undo window, then makes the decision. */
-    onDecide: (candidate: IdentityMatchCandidate, decision: 'accept' | 'reject') => void;
+    narrow: boolean;
+    onOpenPerson: (personID: number) => void;
   }
 
-  let { controller, onDecide }: Props = $props();
+  let { controller, narrow, onOpenPerson }: Props = $props();
+  let root = $state<HTMLElement>();
+  const history = $derived(controller.history);
+  const shown = $derived(controller.shown);
+  const paged = $derived(controller.hasPreviousPage || controller.hasNextPage);
+  const groups = $derived(history ? [{ tier: undefined, rows: shown }] : groupByTier(shown));
+
   $effect(() => { void controller.rows; untrack(() => controller.requestSummaries()); });
-  const history = $derived(controller.identityState === 'accepted' || controller.identityState === 'rejected');
+  $effect(() => {
+    const wide = !narrow;
+    untrack(() => controller.setWide(wide));
+    return () => controller.setWide(false);
+  });
+  $effect(() => {
+    const focus = controller.focus;
+    // A request made before this view was mounted is spent.
+    if (!focus || focus === spent) return;
+    spent = focus;
+    const target = focus.on === 'merge' ? '.compare .merge button' : '[data-pair-heading]';
+    void tick().then(() => root?.querySelector<HTMLElement>(target)?.focus());
+  });
+  // J and K keep the open row in view, and take the list's focus with them.
+  $effect(() => {
+    const id = controller.selected?.id;
+    void tick().then(() => {
+      const row = root?.querySelector<HTMLElement>(`[data-row="${id}"]`);
+      row?.scrollIntoView?.({ block: 'nearest' });
+      if (row && document.activeElement?.closest('[data-row]')) row.focus();
+    });
+  });
+  let spent = untrack(() => controller.focus);
 
-  function summaryOf(key: string): EndpointSummary | 'failed' | undefined {
-    return controller.summaries.get(key);
+  async function open(candidate: IdentityMatchCandidate): Promise<void> {
+    if (candidate.id !== controller.selected?.id) void controller.openPair(candidate);
+    if (narrow) controller.focus = { on: 'heading' };
   }
 
-  function nameOf(key: string): string {
-    const summary = summaryOf(key);
-    return summary && summary !== 'failed' ? summary.name : summary === 'failed' ? 'Person details unavailable' : 'Loading person';
+  async function back(): Promise<void> {
+    const id = controller.selected?.id;
+    void controller.openPair();
+    await tick();
+    root?.querySelector<HTMLElement>(`[data-row="${id}"]`)?.focus();
   }
 
-  // A match between two saved people still merges: the server asks which one to keep.
-  function blocked(candidate: IdentityMatchCandidate): boolean {
-    return !candidate.actionable && candidate.blocker !== 'person_merge_required';
-  }
-
-  function conflicted(candidate: IdentityMatchCandidate): boolean {
-    return candidate.state === 'conflict' || Boolean(candidate.blocker);
-  }
-
-  const decidedLabel: Record<string, string> = { accepted: 'Merged', rejected: 'Kept separate' };
+  const decidedLabel = (row: IdentityMatchCandidate) =>
+    `${row.application_pending ? 'Merge pending' : row.state === 'rejected' ? 'Kept separate' : 'Merged'} · ${formatRelativeTime(row.decided_at ?? row.updated_at)}`;
 </script>
 
-<div class="duplicates" {@attach overlayScrollbars()}>
-  <div class="toolbar">
-    <SegmentedControl
-      ariaLabel="Show"
-      value={history ? 'history' : 'waiting'}
-      disabled={controller.submitting}
-      options={[
-        { value: 'waiting', label: 'To review' },
-        { value: 'history', label: 'History' },
-      ]}
-      onchange={(value) => controller.setIdentityState(value === 'history' ? 'accepted' : 'candidate')}
-    />
-  </div>
-
-  {#if controller.error}
-    <EmptyState title={controller.error} /><Button label="Retry" disabled={controller.submitting} onclick={() => void controller.retryPage()} />
-  {:else if controller.loading && controller.rows.length === 0}
-    <p class="status" role="status">Loading…</p>
-  {:else if controller.rows.filter(row => !controller.hidden.has(row.id)).length === 0}
-    <EmptyState title={history ? 'Nothing decided yet' : 'No possible duplicates'} />
-  {:else}
-    <ul class="cards">
-      {#each controller.rows.filter(row => !controller.hidden.has(row.id)) as candidate (candidate.id)}
-        {@const pair = [endpointKey(candidate, 'left'), endpointKey(candidate, 'right')] as const}
-        {@const decided = history || candidate.state in decidedLabel}
-        <li id={`duplicate-${candidate.id}`} class="card" tabindex="-1" aria-label={`${nameOf(pair[0])} and ${nameOf(pair[1])}`}>
-          <div class="people">
-            {#each pair as id, index (id)}
-              {@const summary = summaryOf(id)}
-              <div class="person">
-                {#if summary && summary !== 'failed'}<IdentityAvatar label={summary.name} seed={id} size={32} />{:else}<span class="avatar-placeholder" aria-hidden="true"></span>{/if}
-                <div class="text">
-                  {#if summary && summary !== 'failed'}
-                    {@const saved = id.startsWith('person:') ? candidate.review?.[index === 0 ? 'left' : 'right'].detail : ''}
-                    {@const detail = saved || summary.address}
-                    <span class="name">{summary.name}</span>
-                    {#if detail !== summary.name}<span class="detail">{detail}</span>{/if}
-                    <span class="detail" data-mono>{joinParts([summary.lastAt ? formatRelativeTime(summary.lastAt) : '', summary.count === undefined ? '' : messageCount(summary.count)])}</span>
-                  {:else}
-                    <span class="name placeholder" aria-hidden="true">&nbsp;</span>
-                    {#if !summary}<span class="detail">Loading…</span>{:else}<Button label="Retry person" size="sm" onclick={() => controller.retrySummary(id)} />{/if}
-                    <span class="detail" aria-hidden="true">&nbsp;</span>
-                  {/if}
-                </div>
-              </div>
+{#snippet list()}
+  <div class="list">
+    <div class="toolbar">
+      <SegmentedControl
+        ariaLabel="Show"
+        value={history ? 'history' : 'waiting'}
+        disabled={controller.submitting}
+        options={[
+          { value: 'waiting', label: 'To review' },
+          { value: 'history', label: 'History' },
+        ]}
+        onchange={(value) => controller.setIdentityState(value === 'history' ? 'accepted' : 'candidate')}
+      />
+    </div>
+    <div class="rows" {@attach overlayScrollbars()}>
+      {#if controller.error}
+        <EmptyState title={controller.error}><Button label="Retry" disabled={controller.submitting} onclick={() => void controller.retryPage()} /></EmptyState>
+      {:else if controller.loading && controller.rows.length === 0}
+        <p class="status" role="status">Loading…</p>
+      {:else if shown.length === 0}
+        <EmptyState title={history ? 'Nothing decided yet' : paged ? 'No more pairs on this page' : 'No possible duplicates'} />
+      {:else}
+        {#each groups as group (group.tier)}
+          {#if group.tier}<h2>{TIER_LABEL[group.tier]} ({group.rows.length}{paged ? ' on this page' : ''})</h2>{/if}
+          <ul>
+            {#each group.rows as row (row.id)}
+              <li>
+                <!-- kit-ui-check-ignore: a multi-line list row, which the kit Button's single line cannot hold. -->
+                <button type="button" class="row" data-row={row.id} aria-current={controller.selected?.id === row.id || undefined} onclick={() => void open(row)}>
+                  <span class="name">{summaryName(controller.summaries.get(endpointKey(row, 'left')))}</span>
+                  <span class="name">{summaryName(controller.summaries.get(endpointKey(row, 'right')))}</span>
+                  <span class="detail">{row.review?.reason ?? identityBasisLabel(row.basis).replace(/^./, letter => letter.toUpperCase())}</span>
+                  {#if history}<span class="detail">{decidedLabel(row)}</span>
+                  {:else if row.review?.cautions.length}<span class="cautions">{row.review.cautions.join(' · ')}</span>{/if}
+                </button>
+              </li>
             {/each}
-          </div>
-          <div class="footer">
-            <span class="basis">
-              {#if decided}
-                {candidate.application_pending ? 'Merge pending' : decidedLabel[candidate.state] ?? candidate.state} · {formatRelativeTime(candidate.decided_at ?? candidate.updated_at)}
-              {:else if candidate.review}
-                {@const blocker = conflicted(candidate) ? blockerLine(candidate.blocker) : ''}
-                <span class="reason">{basisLine(candidate)}</span>
-                {#if candidate.review.cautions.length}<span class="cautions">{candidate.review.cautions.join(' · ')}</span>{/if}
-                {#if blocker}<span class="blocker">{blocker}</span>{/if}
-              {:else}
-                {basisLine(candidate)}{conflicted(candidate) ? `. ${blockerLine(candidate.blocker)}` : ''}
-              {/if}
-            </span>
-            {#if !decided}
-              <Button
-                label="Keep separate"
-                disabled={controller.submitting}
-                onclick={() => onDecide(candidate, 'reject')}
-              />
-              {@const choosing = candidate.blocker === 'person_merge_required' && controller.selected?.id === candidate.id}
-              {#if choosing && controller.merge}
-                <SegmentedControl ariaLabel="Person to keep" value={String(controller.keeperID)}
-                  options={pair.map((key, i) => ({ label: nameOf(key), value: String(savedID(candidate, i ? 'right' : 'left')) }))}
-                  onchange={value => controller.chooseKeeper(Number(value))} />
-              {/if}
-              <Button
-                tone="info"
-                surface="solid"
-                label={choosing && controller.merge ? `Merge into ${controller.merge.survivor.person.display_name}` : 'Merge'}
-                disabled={blocked(candidate) || controller.submitting}
-                onclick={() => candidate.blocker === 'person_merge_required' && !(choosing && controller.merge) ? controller.openPair(candidate) : onDecide(candidate, 'accept')}
-              />
-            {/if}
-          </div>
-          <Disclosure variant="plain">{#snippet summary()}Evidence and notes{/snippet}
-            <IdentityCandidateCard {candidate} pending={controller.isDecisionPending(candidate.id)} />
-            {#if !decided}<label>Decision notes<textarea value={controller.getDecisionDraft(candidate.id)} oninput={(event) => controller.setDecisionDraft(candidate.id, event.currentTarget.value)}></textarea></label>{/if}
-          </Disclosure>
-        </li>
-      {/each}
-    </ul>
+          </ul>
+        {/each}
+      {/if}
+    </div>
+    {#if paged}
+      <nav aria-label="Duplicate pages">
+        <Button label="Previous" size="sm" disabled={controller.submitting || !controller.hasPreviousPage} onclick={() => void controller.loadPreviousPage()} />
+        <span>Page {Math.ceil(controller.offset / IDENTITY_REVIEW_PAGE_LIMIT) + 1}</span>
+        <Button label="Next" size="sm" disabled={controller.submitting || !controller.hasNextPage} onclick={() => void controller.loadNextPage()} />
+      </nav>
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet pane()}
+  {#if controller.selected}
+    {#key controller.selected.id}
+      <DuplicateCompare {controller} candidate={controller.selected} {narrow} {onOpenPerson} onBack={() => void back()} />
+    {/key}
   {/if}
-  {#if controller.decisionError}<p role="alert">{controller.decisionError}</p>{/if}
-  {#if controller.status}<p role="status">{controller.status}</p>{/if}
-  {#if controller.pageError}<p role="alert">{controller.pageError}<Button label="Retry page" disabled={controller.submitting} onclick={() => void controller.retryPage()} /></p>{/if}
-  <nav aria-label="Duplicate pages"><Button label="Previous" disabled={controller.submitting || !controller.hasPreviousPage} onclick={() => void controller.loadPreviousPage()} /><span>Page {Math.ceil(controller.offset / IDENTITY_REVIEW_PAGE_LIMIT) + 1}</span><Button label="Next" disabled={controller.submitting || !controller.hasNextPage} onclick={() => void controller.loadNextPage()} /></nav>
+{/snippet}
+
+<div class="duplicates" bind:this={root}>
+  {#if controller.decisionError || controller.status || controller.pageError}
+    <div class="messages">
+      {#if controller.decisionError}<p role="alert">{controller.decisionError}</p>{/if}
+      {#if controller.status}<p role="status">{controller.status}</p>{/if}
+      {#if controller.pageError}<p role="alert">{controller.pageError} <Button label="Retry page" size="sm" disabled={controller.submitting} onclick={() => void controller.retryPage()} /></p>{/if}
+    </div>
+  {/if}
+  <div class="body">
+    {#if narrow}
+      {#if controller.selected}{@render pane()}{:else}{@render list()}{/if}
+    {:else}
+      <SplitPane ariaLabel="Resize possible duplicates list" storageKey="msgvault.people.duplicates-pane.size" initialSize={380} minPrimary={300} maxPrimary={480}>
+        {#snippet primary()}{@render list()}{/snippet}{#snippet secondary()}{@render pane()}{/snippet}
+      </SplitPane>
+    {/if}
+  </div>
 </div>
 
 <style>
-  nav { display: flex; align-items: center; gap: var(--control-gap); }
-  .duplicates :global(.kit-disclosure), label { display: grid; gap: var(--control-gap); }
-  .duplicates {
-    display: flex;
-    min-height: 0;
-    flex: 1;
-    flex-direction: column;
-    gap: var(--field-gap);
-    overflow: auto;
-    padding: var(--section-gap) var(--page-gutter);
-  }
-
-  .toolbar {
-    display: flex;
-  }
-
-  .cards {
-    display: grid;
-    max-width: 880px;
-    margin: 0;
-    padding: 0;
-    gap: var(--field-gap);
-    list-style: none;
-  }
-
-  .card {
-    display: grid;
-    gap: var(--field-gap);
-    padding: var(--pane-pad-x);
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-md);
-    background: var(--bg-surface);
-  }
-
-  .people {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--section-gap);
-  }
-
-  .avatar-placeholder { width: 32px; height: 32px; flex-shrink: 0; border-radius: var(--radius-md); background: var(--bg-inset); }
-  .placeholder { background: var(--bg-inset); width: 60%; }
-  .name, .detail { min-height: 1lh; }
-
-  .person {
-    display: flex;
-    min-width: 0;
-    align-items: flex-start;
-    gap: var(--control-gap);
-  }
-
-  .text {
-    display: flex;
-    min-width: 0;
-    flex-direction: column;
-    gap: var(--space-1);
-  }
-
-  .name {
-    overflow: hidden;
-    color: var(--text-primary);
-    font-size: var(--font-size-md);
-    font-weight: var(--font-weight-medium, 500);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .detail {
-    overflow: hidden;
-    color: var(--text-muted);
-    font-size: var(--font-size-sm);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .footer {
-    display: flex;
-    align-items: center;
-    gap: var(--control-gap);
-    padding-top: var(--control-gap);
-    border-top: 1px solid var(--border-muted);
-  }
-
-  .basis {
-    min-width: 0;
-    flex: 1;
-    color: var(--text-secondary);
-    font-size: var(--font-size-sm);
-  }
-
-  .reason, .cautions, .blocker { display: block; }
-  .reason { color: var(--text-primary); }
-  .blocker { color: var(--text-muted); }
-
-  .status {
-    margin: 0;
-    color: var(--text-muted);
-    font-size: var(--font-size-sm);
-  }
-
-  @media (max-width: 640px) {
-    .footer { flex-wrap: wrap; justify-content: flex-end; }
-    .basis { flex-basis: 100%; }
-    .people {
-      grid-template-columns: 1fr;
-    }
-  }
+  .duplicates, .list { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; }
+  .list { height: 100%; }
+  .body { display: flex; min-height: 0; flex: 1; border-top: 1px solid var(--border-muted); }
+  .body > :global(*) { min-width: 0; flex: 1; }
+  .messages { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--page-gutter) var(--field-gap); color: var(--text-secondary); font-size: var(--font-size-sm); }
+  .messages p { margin: 0; }
+  .toolbar { display: flex; padding: var(--pane-pad-y) var(--pane-pad-x); border-bottom: 1px solid var(--border-muted); }
+  .rows { min-height: 0; flex: 1; overflow: auto; }
+  h2 { margin: 0; padding: var(--field-gap) var(--pane-pad-x) var(--space-2); color: var(--text-muted); font-size: var(--font-size-xs); font-weight: var(--font-weight-medium, 500); }
+  ul { margin: 0; padding: 0; list-style: none; }
+  li { border-bottom: 1px solid var(--border-muted); }
+  .row { display: flex; width: 100%; flex-direction: column; padding: var(--control-gap) var(--pane-pad-x); border: 0; border-radius: 0; background: none; box-shadow: inset 2px 0 0 transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .row:hover { background: var(--bg-surface-hover); }
+  .row[aria-current] { border-start-start-radius: 0; border-end-start-radius: 0; background: var(--selected-list-bg); box-shadow: inset 2px 0 0 var(--accent-blue); }
+  .row:focus-visible { outline-offset: -2px; }
+  .name { overflow: hidden; color: var(--text-primary); font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--font-weight-medium, 500); text-overflow: ellipsis; white-space: nowrap; }
+  .detail { color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
+  .cautions { color: var(--status-warning-ink); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
+  .status { margin: 0; padding: var(--pane-pad-y) var(--pane-pad-x); color: var(--text-muted); font-size: var(--font-size-sm); }
+  nav { display: flex; align-items: center; justify-content: space-between; gap: var(--control-gap); padding: var(--space-3) var(--pane-pad-x); border-top: 1px solid var(--border-muted); color: var(--text-muted); font-size: var(--font-size-xs); }
 </style>

@@ -45,7 +45,8 @@
   ] as const;
   const selection = new ExploreSelectionState();
   let root = $state<HTMLElement>();
-  let narrow = $state(false);
+  // Seeded from the window so a phone never opens a pair over the duplicates list.
+  let narrow = $state(window.innerWidth < 720);
   let details = $state(false);
   let selectedDate = $state<string | null>(null);
   let domainYear = $state<number | null>(null);
@@ -306,7 +307,7 @@
 <main class="people" aria-label="People" bind:this={root} onkeydown={escape}>
   <div class="heading"><PageHeader title={urlState.peopleDuplicates ? 'Possible duplicates' : 'People'}>{#snippet actions()}{#if urlState.peopleDuplicates}<Button label="Back to People" onclick={() => onNavigate({ peopleDuplicates: false })} />{/if}{/snippet}</PageHeader></div>
   {#if urlState.peopleDuplicates}
-    <PossibleDuplicates controller={reviews} onDecide={(candidate, decision) => reviews.queueDecision(candidate, decision)} />
+    <PossibleDuplicates controller={reviews} {narrow} onOpenPerson={(id) => page.onOpenDirectoryPerson?.(id)} />
   {:else}
   <div class="body">
     {#if narrow}{#if hasPerson}<div class="solo-page" tabindex="-1">{@render person()}</div>{:else}{@render list()}{/if}

@@ -582,7 +582,11 @@ function reviewCandidate(id: number, overrides: Partial<IdentityMatchCandidate> 
  */
 export async function installDirectoryReviewArchive(page: Page) {
   const archive = await installMixedArchive(page);
-  const candidates = [reviewCandidate(17), reviewCandidate(18), reviewCandidate(19, { left_id: 701, right_id: 901, actionable: false, blocker: 'person_merge_required' })];
+  const candidates = [reviewCandidate(17), reviewCandidate(18), reviewCandidate(19, {
+    left_id: 701, right_id: 901, actionable: false, blocker: 'person_merge_required',
+    left_person: { person_id: 7 }, right_person: { person_id: 9 },
+    review: { tier: 'check_carefully', reason: 'Same account ID', cautions: [], left: { name: 'Synthetic One', detail: '' }, right: { name: 'Synthetic Two', detail: '' } },
+  })];
   const people = new Map([
     [7, reviewPerson(7, 4, 'Synthetic One')],
     [9, reviewPerson(9, 2, 'Synthetic Two')],
@@ -1040,6 +1044,7 @@ export async function installDirectoryReviewArchive(page: Page) {
         },
       });
     }
+    if (suffix === '/identities') return route.fulfill({ json: { identities: [] } });
     if (suffix === '/attributes') return route.fulfill({ json: { person_id: person.id, attributes: [] } });
     if (suffix === '/contact-state')
       return route.fulfill({

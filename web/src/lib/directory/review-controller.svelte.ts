@@ -1,4 +1,4 @@
-import { ENDPOINT_NAMES, endpointKey, savedID, suggestKeeper, type ComparisonSide, type SavedSide, type EndpointSummary } from '../people/duplicates';
+import { ENDPOINT_NAMES, endpointKey, groupByTier, savedID, suggestKeeper, tierOf, type ComparisonSide, type SavedSide, type EndpointSummary } from '../people/duplicates';
 import {
   getParticipant as generatedGetParticipant,
   getPersonStructuredProfile, listPersonIdentities, getIdentityMatchCandidate,
@@ -68,6 +68,9 @@ export class DirectoryReviewController {
   private comparisonAbort?: AbortController;
   keeperID = $state<number>();
   armed = $state(false);
+  /** Asks the view to move focus; a new object each time. */
+  focus = $state<{ on: 'heading' | 'merge' }>();
+  private wide = false;
   readonly summaries = new SvelteMap<string, EndpointSummary | 'failed'>();
   readonly hidden = new SvelteSet<number>();
   private lookupQueue: string[] = [];
@@ -99,6 +102,27 @@ export class DirectoryReviewController {
   }
   get hasNextPage(): boolean {
     return this.moreRows;
+  }
+  get history(): boolean {
+    return this.identityState === 'accepted' || this.identityState === 'rejected';
+  }
+  /** Rows in the order the list shows them. */
+  get shown(): IdentityMatchCandidate[] {
+    const rows = this.rows.filter(row => !this.hidden.has(row.id));
+    return this.history ? rows : groupByTier(rows).flatMap(group => group.rows);
+  }
+  /** Beside the list a pair is always open; on a phone only a chosen one. */
+  setWide(wide: boolean): void {
+    this.wide = wide;
+    if (wide && !this.selected) void this.openPair(this.shown[0]);
+  }
+  async move(delta: 1 | -1): Promise<void> {
+    const rows = this.shown;
+    const at = rows.findIndex(row => row.id === this.selected?.id);
+    const next = at < 0 ? (delta > 0 ? rows[0] : rows.at(-1)) : rows[at + delta];
+    if (next) void this.openPair(next);
+    else if (delta > 0) await this.loadNextPage('first');
+    else await this.loadPreviousPage('last');
   }
   isDecisionPending(candidateID: number): boolean {
     return this.pendingDecisions.has(candidateID);
@@ -147,6 +171,7 @@ export class DirectoryReviewController {
   async loadIdentityPage(
     targetOffset = this.offset,
     state: IdentityReviewState = this.identityState,
+    land?: 'first' | 'last' | number,
   ): Promise<boolean> {
     if (this.disposed) return false;
     const contextChanged = this.identityState !== state;
@@ -174,15 +199,15 @@ export class DirectoryReviewController {
       );
       if (!this.ownsPage(abort, generation)) return false;
       if (response.data) {
-        if (targetOffset > 0 && !response.data.candidates?.length) return await this.loadIdentityPage(0, state);
+        if (targetOffset > 0 && !response.data.candidates?.length) return await this.loadIdentityPage(0, state, land);
         this.moreRows = (response.data.candidates?.length ?? 0) > IDENTITY_REVIEW_PAGE_LIMIT;
         this.rows = (response.data.candidates ?? []).slice(0, IDENTITY_REVIEW_PAGE_LIMIT);
         this.offset = response.data.offset;
         this.armed = false;
-        if (this.selected) {
-          const row = this.rows.find(r => r.id === this.selected?.id);
-          if (!row || row.review_token !== this.selected.review_token) void this.openPair(row);
-        }
+        const wanted = typeof land === 'number' ? land : land ? undefined : this.selected?.id;
+        const row = this.rows.find(r => r.id === wanted) ??
+          (land === 'last' ? this.shown.at(-1) : land || this.wide ? this.shown[0] : undefined);
+        if (row?.id !== this.selected?.id || row?.review_token !== this.selected?.review_token) void this.openPair(row);
         return true;
       }
       this.retainPageFailure(targetOffset, failureMessage(response.error, response.response.status));
@@ -195,22 +220,24 @@ export class DirectoryReviewController {
       if (generation === this.pageGeneration) this.loading = false;
     }
   }
-  async loadNextPage(): Promise<void> {
+  async loadNextPage(land?: 'first'): Promise<void> {
     if (this.loading || !this.hasNextPage) return;
-    await this.loadPageAfterSettlement(this.offset + this.rows.length, this.rows.filter(row => this.hidden.has(row.id)).length);
+    await this.loadPageAfterSettlement(this.offset + this.rows.length, this.rows.filter(row => this.hidden.has(row.id)).length, land);
   }
-  async loadPreviousPage(): Promise<void> {
+  async loadPreviousPage(land?: 'last'): Promise<void> {
     if (this.loading || !this.hasPreviousPage) return;
-    await this.loadPageAfterSettlement(Math.max(0, this.offset - IDENTITY_REVIEW_PAGE_LIMIT));
+    await this.loadPageAfterSettlement(Math.max(0, this.offset - IDENTITY_REVIEW_PAGE_LIMIT), 0, land);
   }
   async retryPage(targetOffset = this.retryOffset ?? this.offset): Promise<void> {
     await this.loadPageAfterSettlement(targetOffset, targetOffset > this.offset ? this.rows.filter(row => this.hidden.has(row.id)).length : 0);
   }
   /** A page move made before a decision settles yields to any newer review context. */
-  private async loadPageAfterSettlement(targetOffset: number, hiddenRows = 0): Promise<void> {
+  private async loadPageAfterSettlement(targetOffset: number, hiddenRows = 0, land?: 'first' | 'last'): Promise<void> {
     const context = this.reviewContextSnapshot();
     const result = await this.settleDecision();
-    if (this.isReviewContextCurrent(context)) await this.loadIdentityPage(targetOffset - (result?.ok ? hiddenRows : 0));
+    // Settling the last pair of a page already turns back to the first; J and K still go where they aimed.
+    const current = land ? context.generation === this.reviewContextGeneration : this.isReviewContextCurrent(context);
+    if (current) await this.loadIdentityPage(targetOffset - (result?.ok ? hiddenRows : 0), context.identityState, land);
   }
   side(which: 'left' | 'right'): ComparisonSide {
     if (!this.selected) return;
@@ -252,13 +279,29 @@ export class DirectoryReviewController {
     if (left.person.id === this.keeperID) return { survivor: left, absorbed: right };
     if (right.person.id === this.keeperID) return { survivor: right, absorbed: left };
   }
+  get canSeparate(): boolean {
+    const row = this.selected;
+    return !!row?.review_token && !this.submitting && !this.hidden.has(row.id) && ['candidate', 'conflict'].includes(row.state);
+  }
   get canMerge(): boolean {
     const row = this.selected;
-    if (!row || !row.review_token || this.submitting || this.hidden.has(row.id) || !['candidate', 'conflict'].includes(row.state)) return false;
+    if (!row || !this.canSeparate) return false;
     if (row.blocker === 'person_merge_required') return !!this.merge;
     return row.actionable && [this.side('left'), this.side('right')].every(side => side && side !== 'failed');
   }
   get submitting(): boolean { return this.loading || this.pendingDecisions.size > 0; }
+  /** The merge key. On Check carefully the first press only arms it. */
+  pressMerge(): void {
+    const row = this.selected;
+    if (!row || !this.canMerge) return;
+    if (tierOf(row) === 'check_carefully' && !this.armed) {
+      this.armed = true;
+      this.focus = { on: 'merge' };
+    } else void this.queueDecision(row, 'accept');
+  }
+  pressSeparate(): void {
+    if (this.selected && this.canSeparate) void this.queueDecision(this.selected, 'reject');
+  }
   async queueDecision(candidate: IdentityMatchCandidate, decision: 'accept' | 'reject', merge?: Merge): Promise<void> {
     const context = this.reviewContextSnapshot();
     const queued: Pending = { candidate: { ...candidate }, decision, context, notes: this.getDecisionDraft(candidate.id) };
@@ -277,8 +320,14 @@ export class DirectoryReviewController {
       return;
     }
     this.armed = false;
+    const order = this.shown;
+    const at = order.findIndex(row => row.id === candidate.id);
     this.hidden.add(candidate.id);
     this.pending = queued;
+    if (this.selected?.id === candidate.id) {
+      void this.openPair(order[at + 1] ?? order[at - 1]);
+      this.focus = { on: 'heading' };
+    }
   }
   undoDecision(): void {
     if (!this.pending) return;
@@ -286,6 +335,7 @@ export class DirectoryReviewController {
     this.hidden.delete(candidate.id);
     this.pending = undefined;
     void this.openPair(this.rows.find(row => row.id === candidate.id));
+    this.focus = { on: 'heading' };
   }
   settleDecision(): Promise<IdentityDecisionResult | undefined> {
     if (this.settlement) return this.settlement;
@@ -413,8 +463,8 @@ export class DirectoryReviewController {
         if (!stale) return result = { ok: false, kind: 'error', status, message: saved ? response.message : failureMessage(response.error, status) };
         this.invalidateSummaries();
         if (this.isReviewContextCurrent(context)) void this.openPair();
-        await this.loadIdentityPage();
-        if (this.isReviewContextCurrent(context)) void this.openPair(this.rows.find(row => row.id === id));
+        await this.loadIdentityPage(this.offset, this.identityState, id);
+        if (this.selected?.id === id) this.focus = { on: 'heading' };
         const message = saved ? 'One of these people changed. Compare them again.' : changedPair;
         return result = { ok: false, kind: 'stale', status, message };
       }
