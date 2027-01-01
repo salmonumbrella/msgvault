@@ -37,7 +37,7 @@ func (s *Store) UpcomingPersonDatesContext(ctx context.Context, now time.Time) (
 	observedDay := "CASE WHEN d.date_month = 2 AND d.date_day > 28 THEN " + strconv.Itoa(lastFebDay) + " ELSE d.date_day END"
 	// Group matching dates across profiles after a merge, keeping the year only if all known years agree.
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT p.id, p.display_name, d.date_kind, d.label,
+		SELECT p.id, p.display_name, d.date_kind, NULLIF(d.label, ''),
 		       CASE WHEN MIN(d.date_year) = MAX(d.date_year) THEN MAX(d.date_year) END,
 		       d.date_month, `+observedDay+`
 		FROM person_dates d JOIN persons p ON p.id = d.person_id
@@ -46,8 +46,8 @@ func (s *Store) UpcomingPersonDatesContext(ctx context.Context, now time.Time) (
 		 AND (d.date_kind = 'custom' OR NOT `+confirmedDeathExistsSQL("p.id")+`)
 		 AND d.date_month IS NOT NULL AND d.date_day IS NOT NULL
 		 AND (d.calendar_scale IS NULL OR LOWER(d.calendar_scale) = 'gregorian')
-		GROUP BY p.id, p.display_name, d.date_kind, d.label, d.date_month, `+observedDay+`
-		ORDER BY p.id, d.date_kind, d.label NULLS LAST`)
+		GROUP BY p.id, p.display_name, d.date_kind, NULLIF(d.label, ''), d.date_month, `+observedDay+`
+		ORDER BY p.id, d.date_kind, NULLIF(d.label, '') NULLS LAST`)
 	if err != nil {
 		return nil, err
 	}

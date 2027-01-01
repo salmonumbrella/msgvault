@@ -221,10 +221,15 @@ func TestUpcomingPersonDatesSameDay(t *testing.T) {
 	}
 	unnamed := birthday("unnamed@example.com", "", 0)
 	zed := birthday("zed@example.com", "Zed", 0)
+	_, err := st.AddPersonDateContext(ctx, zed.ID, store.PersonDateInput{
+		DateKind: store.PersonDateBirthday, Date: storetest.PartialDate(0, 3, 5), Label: new(""),
+		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+	})
+	require.NoError(t, err)
 	elise := birthday("elise@example.com", "Élise", 0)
 	bob := birthday("bob@example.com", "bob", 0)
 	other := birthday("other@example.com", "bob", 1990)
-	_, err := st.MergePersonsContext(ctx, store.PersonMergeRequest{
+	_, err = st.MergePersonsContext(ctx, store.PersonMergeRequest{
 		SurvivorID: bob.ID, AbsorbedID: other.ID,
 		ExpectedSurvivorRevision: bob.Revision, ExpectedAbsorbedRevision: other.Revision,
 		IdempotencyKey: "merge-birthdays", Actor: "test",
@@ -237,5 +242,6 @@ func TestUpcomingPersonDatesSameDay(t *testing.T) {
 	assert.Equal(t, []int64{bob.ID, elise.ID, zed.ID, unnamed.ID},
 		[]int64{got[0].PersonID, got[1].PersonID, got[2].PersonID, got[3].PersonID})
 	assert.Equal(t, new(37), got[0].Years)
+	assert.Nil(t, got[2].Label)
 	assert.Nil(t, got[3].DisplayName)
 }

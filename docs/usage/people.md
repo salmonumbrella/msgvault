@@ -486,7 +486,7 @@ without a due date last. Cadence filters combine with the other Directory
 filters, and each page carries the presets and a coverage count of the matching
 people before the cadence filter. A stale contact projection never produces a
 due date, so a person whose contact state is still being recomputed reads as
-`unknown` until it settles. Entering or accepting a date of death keeps the
+`unknown` until it settles. Entering a date of death keeps the
 interval but removes the due date and excludes the person from all cadence
 filters and counts.
 
