@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"io"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
 
 type exportWriter func([]byte) (int, error)
@@ -40,4 +43,43 @@ func TestExportPeopleVCardsInterrupted(t *testing.T) {
 		require.ErrorIs(t, err, want)
 		assert.Equal(t, 1, counts.written)
 	}
+}
+
+func TestExportPeopleVCardsSharedLookups(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	ctx := t.Context()
+	for _, email := range []string{"alex@example.com", "bea@example.com"} {
+		id, err := st.EnsureParticipantContext(ctx, email, "", "example.com")
+		require.NoError(t, err)
+		_, _, err = st.CreatePersonFromParticipantContext(ctx, id)
+		require.NoError(t, err)
+	}
+	logs := storetest.CaptureQueryLogs(t)
+	counts, err := writePeopleVCards(ctx, st, nil, io.Discard)
+	require.NoError(t, err)
+	assert.Equal(t, 2, counts.written)
+	assert.Equal(t, 1, strings.Count(logs.String(), "SELECT binding.person_id, 'email'"))
+	assert.Equal(t, 1, strings.Count(logs.String(), st.Rebind("c.normalization NOT IN (?, ?, ?, ?)")))
+}
+
+func TestExportPeopleVCardsConcurrentDeletion(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "people.db")
+	st := testutil.NewSQLiteTestStoreAt(t, path)
+	writer, err := store.OpenForTest(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, writer.Close()) })
+	_, err = st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Alex Example"})
+	require.NoError(t, err)
+	b, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Bea Example"})
+	require.NoError(t, err)
+	counts, err := writePeopleVCards(ctx, st, nil, exportWriter(func(body []byte) (int, error) {
+		if strings.Contains(string(body), "Alex Example") {
+			require.NoError(t, writer.DeletePersonContext(ctx, b.ID, b.Revision))
+		}
+		return len(body), nil
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, 2, counts.written)
 }

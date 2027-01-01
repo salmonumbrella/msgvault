@@ -21,6 +21,7 @@ func TestPersonExport(t *testing.T) {
 	}{
 		{"stdout", "8,7", []string{"--id", "8", "--id", "7"}},
 		{"file", "", []string{"--all"}},
+		{"empty output", "", []string{"--all", "--output", ""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -47,6 +48,12 @@ func TestPersonExport(t *testing.T) {
 				args = append(args, "--output", file)
 			}
 			cmd.SetArgs(args)
+			if tc.name == "empty output" {
+				cmd.SilenceUsage = true
+				require.Error(t, cmd.ExecuteContext(t.Context()))
+				assert.Empty(t, stdout.String())
+				return
+			}
 			require.NoError(t, cmd.ExecuteContext(t.Context()))
 			assert.Equal(t, "1 card written, 2 details left out, 1 person skipped.\n", stderr.String())
 			if tc.name == "file" {

@@ -1256,7 +1256,7 @@ On unreleased `main`, returns saved people as one vCard 4.0 file. The route is
 owner-only: agent tokens and remote clients get `403`.
 
 `ids` is a comma-separated list of up to 500 different person IDs, and cards
-follow its order. Omit `ids` to export everyone. An empty, repeated, or
+follow its order. Send no query parameters to export everyone. An empty, repeated, or
 malformed `ids` returns `400` / `invalid_ids`. One unknown ID returns `404` /
 `person_not_found` and no cards.
 

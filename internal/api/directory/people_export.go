@@ -20,9 +20,7 @@ import (
 )
 
 type peopleVCardStore interface {
-	ListPersonsContext(ctx context.Context) ([]store.Person, error)
-	GetPersonContext(ctx context.Context, id int64) (*store.Person, error)
-	LoadPersonVCardExportContext(ctx context.Context, id int64) (*store.PersonVCardExport, error)
+	ExportPeopleVCardsContext(ctx context.Context, ids []int64, visit func(store.PersonVCardExport) error) error
 }
 
 func (resolve Routes) registerPeopleVCards(api huma.API) {
@@ -44,7 +42,7 @@ func exportPersonIDs(raw string) ([]int64, bool) {
 		return nil, false
 	}
 	if !q.Has("ids") {
-		return nil, true
+		return nil, len(q) == 0
 	}
 	if len(q["ids"]) != 1 {
 		return nil, false
@@ -131,42 +129,21 @@ type exportCounts struct{ written, omitted, skipped int }
 
 func writePeopleVCards(ctx context.Context, st peopleVCardStore, ids []int64, w io.Writer) (exportCounts, error) {
 	var counts exportCounts
-	if ids == nil {
-		people, err := st.ListPersonsContext(ctx)
+	err := st.ExportPeopleVCardsContext(ctx, ids, func(source store.PersonVCardExport) error {
+		body, omitted, err := vcardmap.RenderPersonVCard(source)
 		if err != nil {
-			return counts, err
-		}
-		for _, person := range people {
-			ids = append(ids, person.ID)
-		}
-	} else {
-		for _, id := range ids {
-			if _, err := st.GetPersonContext(ctx, id); err != nil {
-				return counts, err
-			}
-		}
-	}
-	for _, id := range ids {
-		if err := ctx.Err(); err != nil {
-			return counts, err
-		}
-		source, err := st.LoadPersonVCardExportContext(ctx, id)
-		if err != nil {
-			return counts, err
-		}
-		body, omitted, err := vcardmap.RenderPersonVCard(*source)
-		if err != nil {
-			return counts, err
+			return err
 		}
 		counts.omitted += omitted
 		if len(body) == 0 {
 			counts.skipped++
-			continue
+			return nil
 		}
 		if _, err := w.Write(body); err != nil {
-			return counts, err
+			return err
 		}
 		counts.written++
-	}
-	return counts, ctx.Err()
+		return nil
+	})
+	return counts, err
 }

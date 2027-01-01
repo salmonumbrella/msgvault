@@ -71,7 +71,7 @@ counts are printed to stderr.`,
 			}
 			written, omitted, skipped := counts[0], counts[1], counts[2]
 			if written > 0 {
-				if output == "" {
+				if !cmd.Flags().Changed("output") {
 					_, err = cmd.OutOrStdout().Write(resp.Body)
 				} else {
 					err = fileutil.SecureReplaceFile(output, resp.Body, 0600)

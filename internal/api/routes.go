@@ -188,11 +188,11 @@ func (s *Server) humaAuthMiddleware(ctx huma.Context, next func(huma.Context)) {
 	case AuthModeDelegated:
 		op := ctx.Operation()
 		if op == nil || !delegatedOperationAllowed(op.OperationID) {
+			s.logUnauthorizedAPIRequest(req)
 			if op != nil && op.OperationID == "exportPeopleVCards" {
 				writeHumaError(ctx, http.StatusForbidden, "forbidden", "Only the owner can export people")
 				return
 			}
-			s.logUnauthorizedAPIRequest(req)
 			writeHumaError(ctx, http.StatusUnauthorized, "unauthorized", "Invalid or missing API key")
 			return
 		}

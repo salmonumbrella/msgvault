@@ -22,7 +22,7 @@ type PersonVCardMediaData struct {
 	Data      []byte `json:"data"`
 }
 
-// PersonVCardAttribute pairs one portable vCard-mapped definition with all of
+// PersonVCardAttribute pairs one attribute definition with all of
 // its current values. Definitions with no value are retained so a concurrent
 // insertion changes the projection fingerprint.
 type PersonVCardAttribute struct {
@@ -128,6 +128,25 @@ func (s *Store) LoadCardDAVPersonSnapshotContext(
 func (s *Store) loadPersonVCardSnapshotTx(
 	ctx context.Context, tx *loggedTx, personID, bookID int64, href string,
 ) (*PersonVCardSnapshot, error) {
+	snapshot, err := s.loadPersonVCardInputsTx(ctx, tx, personID, bookID, href)
+	if err != nil {
+		return nil, err
+	}
+	if snapshot.Attributes, err = s.loadPersonVCardAttributesTx(
+		ctx, tx, personID,
+	); err != nil {
+		return nil, err
+	}
+	snapshot.Fingerprint, err = personVCardSnapshotFingerprint(snapshot)
+	if err != nil {
+		return nil, err
+	}
+	return snapshot, nil
+}
+
+func (s *Store) loadPersonVCardInputsTx(
+	ctx context.Context, tx *loggedTx, personID, bookID int64, href string,
+) (*PersonVCardSnapshot, error) {
 	profile, err := s.getPersonProfileTx(ctx, tx, personID, true)
 	if err != nil {
 		return nil, err
@@ -148,11 +167,6 @@ func (s *Store) loadPersonVCardSnapshotTx(
 	}
 	if snapshot.MediaData, err = loadPersonVCardMediaDataTx(
 		ctx, tx, profile.Media,
-	); err != nil {
-		return nil, err
-	}
-	if snapshot.Attributes, err = s.loadPersonVCardAttributesTx(
-		ctx, tx, personID,
 	); err != nil {
 		return nil, err
 	}
@@ -203,10 +217,6 @@ func (s *Store) loadPersonVCardSnapshotTx(
 	if snapshot.AcceptedRelationshipReviews, err = s.loadVCardAcceptedReviewsTx(
 		ctx, tx, personID,
 	); err != nil {
-		return nil, err
-	}
-	snapshot.Fingerprint, err = personVCardSnapshotFingerprint(snapshot)
-	if err != nil {
 		return nil, err
 	}
 	return snapshot, nil
@@ -277,6 +287,14 @@ func loadPersonVCardMediaDataTx(
 func (s *Store) loadPersonVCardAttributesTx(
 	ctx context.Context, tx *loggedTx, personID int64,
 ) ([]PersonVCardAttribute, error) {
+	attributes, err := s.loadCurrentPersonAttributesTx(ctx, tx, personID)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(attributes, func(a PersonVCardAttribute) bool { return a.Definition.VCardProperty == nil }), nil
+}
+
+func (s *Store) loadCurrentPersonAttributesTx(ctx context.Context, tx *loggedTx, personID int64) ([]PersonVCardAttribute, error) {
 	definitions, err := s.listAttributeDefinitionsContext(
 		ctx, tx, AttributeDefinitionFilter{ObjectType: AttributeObjectPerson},
 	)
@@ -297,9 +315,6 @@ func (s *Store) loadPersonVCardAttributesTx(
 	}
 	attributes := make([]PersonVCardAttribute, 0)
 	for _, definition := range definitions {
-		if definition.VCardProperty == nil {
-			continue
-		}
 		attributes = append(attributes, PersonVCardAttribute{
 			Definition: definition,
 			Values: append(

@@ -578,6 +578,10 @@ The file leaves out:
   through MCP. They stay out even if you approved them for an address book.
 - **Sensitive fields.** These include Notes, Religion, Politics, Personality,
   and any custom field marked sensitive.
+- **Fields with no vCard property.** This covers built-in fields such as
+  Pronouns, Born in and Pets, and custom fields without one. The number of
+  details left out does not include them unless they were also guessed or
+  sensitive.
 
 Each card also includes the main email address and international phone number of
 the archived contacts you saved the person from or linked to them, under the same

@@ -28,6 +28,18 @@ func TestExportPeopleVCards(t *testing.T) {
 		return p
 	}
 	a, b := create("Alex Example"), create("Bea Example")
+	for _, job := range []struct {
+		title  string
+		source store.Provenance
+	}{{"Guessed job", store.ProvenanceEnrichment}, {"Typed job", store.ProvenanceUser}} {
+		org, err := st.CreateOrganizationContext(ctx, store.OrganizationInput{Name: job.title + " employer"})
+		require.NoError(t, err)
+		employment, err := st.AddEmploymentContext(ctx, store.EmploymentInput{
+			PersonID: a.ID, OrganizationID: org.ID, Title: &job.title, Source: job.source,
+		})
+		require.NoError(t, err)
+		require.Equal(t, job.source == store.ProvenanceEnrichment, employment.IsPrimary)
+	}
 	for _, tc := range []struct {
 		query  string
 		people []*store.Person
@@ -42,10 +54,11 @@ func TestExportPeopleVCards(t *testing.T) {
 		assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
 		assert.Regexp(t, `^attachment; filename="msgvault-people-\d{4}-\d{2}-\d{2}\.vcf"$`, rec.Header().Get("Content-Disposition"))
 		assert.Equal(t, strconv.Itoa(len(tc.people)), rec.Header().Get("X-Msgvault-Cards-Written"))
-		assert.Equal(t, strconv.Itoa(len(tc.people)), rec.Header().Get("X-Msgvault-Details-Omitted"))
+		assert.Equal(t, strconv.Itoa(len(tc.people)+1), rec.Header().Get("X-Msgvault-Details-Omitted"))
 		assert.Equal(t, "0", rec.Header().Get("X-Msgvault-People-Skipped"))
 		assert.NotContains(t, rec.Body.String(), "private text")
 		assert.NotContains(t, rec.Body.String(), "NOTE")
+		assert.NotContains(t, rec.Body.String(), "Guessed job")
 		doc, err := vcard.Decode(bytes.NewReader(rec.Body.Bytes()))
 		require.NoError(t, err)
 		require.Len(t, doc.Cards, len(tc.people))
@@ -54,6 +67,9 @@ func TestExportPeopleVCards(t *testing.T) {
 			require.NoError(t, err)
 			assert.Contains(t, string(body), "UID:"+p.VCardUID)
 			assert.Contains(t, string(body), *p.DisplayName)
+			if p.ID == a.ID {
+				assert.Contains(t, string(body), "TITLE:Typed job")
+			}
 		}
 	}
 	snapshot, err := st.LoadPersonVCardSnapshotContext(ctx, a.ID)
@@ -63,6 +79,7 @@ func TestExportPeopleVCards(t *testing.T) {
 	card, err := vcardmap.ProjectPersonEnvelope(*snapshot, base)
 	require.NoError(t, err)
 	assert.Contains(t, string(card.StoredBody), "NOTE:private text")
+	assert.Contains(t, string(card.StoredBody), "TITLE:Guessed job")
 }
 
 func TestExportPeopleVCardsDisplayNameOwner(t *testing.T) {
@@ -97,6 +114,11 @@ func TestExportPeopleVCardsInvalidSelection(t *testing.T) {
 	srv, st := newOrganizationTestServerWithStore(t)
 	p, err := st.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: "Alex Example"})
 	require.NoError(t, err)
+	for _, query := range []string{"?id=7", "?ids[]=7", "?IDs=7"} {
+		rec := organizationRequest(t, srv, http.MethodGet, exportPath+query, nil, "")
+		assert.Equal(t, http.StatusBadRequest, rec.Code, query)
+		assert.Contains(t, rec.Body.String(), "invalid_ids")
+	}
 	var ids []string
 	for i := 1; i <= 501; i++ {
 		ids = append(ids, strconv.Itoa(i))
@@ -111,4 +133,35 @@ func TestExportPeopleVCardsInvalidSelection(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "person_not_found")
 	assert.NotContains(t, rec.Body.String(), "BEGIN:VCARD")
 	assert.Empty(t, rec.Header().Get("Content-Disposition"))
+}
+
+func TestExportPeopleVCardsUnmappedFields(t *testing.T) {
+	t.Parallel()
+	srv, st := newOrganizationTestServerWithStore(t)
+	ctx := t.Context()
+	p, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Alex Example"})
+	require.NoError(t, err)
+	before, err := st.LoadPersonVCardSnapshotContext(ctx, p.ID)
+	require.NoError(t, err)
+	for _, field := range []struct {
+		slug   string
+		source store.Provenance
+	}{
+		{store.AttributeSlugReligion, store.ProvenanceUser},
+		{store.AttributeSlugLocation, store.ProvenanceEnrichment},
+		{store.AttributeSlugPronouns, store.ProvenanceUser},
+	} {
+		_, err := st.SetPersonAttributeValueContext(ctx, store.PersonAttributeValueInput{
+			PersonID: p.ID, DefinitionSlug: field.slug, Source: field.source,
+			Value: store.AttributeValue{Type: store.AttributeValueText, Text: new("unmapped text")},
+		})
+		require.NoError(t, err)
+	}
+	rec := organizationRequest(t, srv, http.MethodGet, exportPath, nil, "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "2", rec.Header().Get("X-Msgvault-Details-Omitted"))
+	assert.NotContains(t, rec.Body.String(), "unmapped text")
+	after, err := st.LoadPersonVCardSnapshotContext(ctx, p.ID)
+	require.NoError(t, err)
+	assert.Equal(t, before.Fingerprint, after.Fingerprint)
 }

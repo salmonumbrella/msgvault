@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -92,6 +94,8 @@ func TestExportPeopleVCardsOwnerOnly(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, OperationPolicy{}, policy)
 	srv, reg := newAgentTokenTestServer(t)
+	var logs bytes.Buffer
+	srv.logger = slog.New(slog.NewTextHandler(&logs, nil))
 	t.Cleanup(reg.Close)
 	src := agentgrant.SourceRef{ID: 1, Type: "imap", Identifier: "alice@example.com"}
 	_, secret, _, err := reg.Issue("reader", []agentgrant.Permission{agentgrant.PermissionSearchRead}, []agentgrant.SourceRef{src}, time.Time{})
@@ -101,4 +105,5 @@ func TestExportPeopleVCardsOwnerOnly(t *testing.T) {
 	rec := httptest.NewRecorder()
 	srv.Router().ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+	assert.Contains(t, logs.String(), "unauthorized API request")
 }

@@ -31,7 +31,7 @@ func TestRenderPersonVCardFiltersCopy(t *testing.T) {
 		},
 		Employments: []store.PersonVCardEmployment{
 			{Employment: store.Employment{ID: 1, IsCurrent: true, IsPrimary: true, Title: new("Guessed job"), Source: store.ProvenanceEnrichment}},
-			{Employment: store.Employment{ID: 2, IsCurrent: true, IsPrimary: true, Title: new("Typed job"), Source: store.ProvenanceUser}, Organization: store.OrganizationProfile{Organization: store.Organization{Name: "Example Org"}}},
+			{Employment: store.Employment{ID: 2, IsCurrent: true, Title: new("Typed job"), Source: store.ProvenanceUser}, Organization: store.OrganizationProfile{Organization: store.Organization{Name: "Example Org"}}},
 		},
 		Relationships: []store.PersonRelationshipView{{Relationship: store.PersonRelationship{Source: store.ProvenanceExtraction}}},
 	}}
@@ -44,9 +44,22 @@ func TestRenderPersonVCardFiltersCopy(t *testing.T) {
 	assert.NotContains(t, string(body), "guess@example.com")
 	assert.NotContains(t, string(body), "private text")
 	assert.Equal(t, "Guess", *source.Snapshot.Profile.Person.DisplayName)
+	assert.False(t, source.Snapshot.Employments[1].Employment.IsPrimary)
 	assert.Equal(t, "Guessed job", *source.Snapshot.Employments[0].Employment.Title)
 	assert.Equal(t, "private text", *source.Snapshot.Attributes[0].Values[0].Value.Text)
 	assert.Equal(t, store.ProvenanceEnrichment, source.Snapshot.Attributes[1].Values[0].Source)
+}
+
+func loadExport(t *testing.T, st *store.Store, id int64) store.PersonVCardExport {
+	t.Helper()
+	var source *store.PersonVCardExport
+	err := st.ExportPeopleVCardsContext(t.Context(), []int64{id}, func(e store.PersonVCardExport) error {
+		source = &e
+		return nil
+	})
+	require.NoError(t, err)
+	require.NotNil(t, source)
+	return *source
 }
 
 func TestRenderPersonVCardBoundAddress(t *testing.T) {
@@ -57,10 +70,9 @@ func TestRenderPersonVCardBoundAddress(t *testing.T) {
 	require.NoError(t, err)
 	person, _, err := st.CreatePersonFromParticipantContext(ctx, id)
 	require.NoError(t, err)
-	source, err := st.LoadPersonVCardExportContext(ctx, person.ID)
-	require.NoError(t, err)
+	source := loadExport(t, st, person.ID)
 	source.Snapshot.Profile.Person.DisplayName = nil
-	body, n, err := RenderPersonVCard(*source)
+	body, n, err := RenderPersonVCard(source)
 	require.NoError(t, err)
 	assert.Zero(t, n)
 	doc, err := vcard.Decode(bytes.NewReader(body))
@@ -77,9 +89,8 @@ func TestRenderPersonVCardBoundAddress(t *testing.T) {
 		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceExtraction},
 	})
 	require.NoError(t, err)
-	source, err = st.LoadPersonVCardExportContext(ctx, person.ID)
-	require.NoError(t, err)
-	body, n, err = RenderPersonVCard(*source)
+	source = loadExport(t, st, person.ID)
+	body, n, err = RenderPersonVCard(source)
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
 	assert.Contains(t, string(body), "EMAIL:alex@example.com")
@@ -104,9 +115,8 @@ func TestRenderPersonVCardPreferredContact(t *testing.T) {
 			AddressKind: tc.kind, OriginalValue: tc.value, Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser, Pref: &tc.pref},
 		})
 		require.NoError(t, err)
-		source, err := st.LoadPersonVCardExportContext(ctx, person.ID)
-		require.NoError(t, err)
-		body, n, err := RenderPersonVCard(*source)
+		source := loadExport(t, st, person.ID)
+		body, n, err := RenderPersonVCard(source)
 		require.NoError(t, err)
 		assert.Equal(t, 1, n)
 		assert.Contains(t, string(body), "FN;DERIVED=true:"+tc.value)
