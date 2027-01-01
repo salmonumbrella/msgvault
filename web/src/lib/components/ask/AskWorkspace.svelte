@@ -20,15 +20,16 @@
     inputEl?: HTMLInputElement;
   } = $props();
 
-  let draft = $state('');
+  // The box follows the address; Try again leaves the words typed since.
+  let draft = $derived(question);
   let attempt = $state(0);
   let answer = $state.raw<AskAnswer>();
   let failure = $state<string>();
   let list = $state<HTMLUListElement>();
+  let content = $state<HTMLDivElement>();
 
   $effect(() => {
     void attempt;
-    draft = question;
     answer = undefined;
     failure = undefined;
     if (!canAsk(question)) return;
@@ -53,6 +54,12 @@
     const trimmed = text.trim();
     if (trimmed === question) attempt++;
     else onAsk(trimmed);
+  }
+
+  // Narrow and Try again remove themselves, so focus waits on the answer area, which stays.
+  function askFromAnswer(text: string): void {
+    content?.focus();
+    ask(text);
   }
 
   function clear(): void {
@@ -104,11 +111,11 @@
   </form>
 
   <div class="body" {@attach overlayScrollbars({ axis: 'y' })}>
-    <div class="content">
+    <div bind:this={content} class="content" tabindex="-1">
       {#if !canAsk(question)}
         <p class="state">Type {ASK_MIN_LENGTH} or more letters to ask</p>
       {:else if failure}
-        <InlineNotice message="Could not search" details={failure} actionLabel="Try again" onaction={() => ask(question)} />
+        <InlineNotice message="Could not search" details={failure} actionLabel="Try again" onaction={() => askFromAnswer(question)} />
       {:else if !answer}
         <p class="state" role="status"><span aria-hidden="true"><Spinner size={14} label="" /></span> Searching your people…</p>
       {:else}
@@ -130,7 +137,7 @@
             <div class="chips">
               <h2>Narrow</h2>
               {#each answer.narrow as option}
-                <Chip interactive tone="neutral" uppercase={false} onclick={() => ask(option.question)}>
+                <Chip interactive tone="neutral" uppercase={false} onclick={() => askFromAnswer(option.question)}>
                   <span class="chip-text">{sentenceCase(option.facet.kind)}: {option.facet.value} {option.count.toLocaleString('en-US')}</span>
                 </Chip>
               {/each}
@@ -181,7 +188,7 @@
   .controls { display: flex; align-items: center; gap: var(--control-gap); padding: var(--space-group) var(--page-gutter); border-bottom: 1px solid var(--border-muted); }
   .question { min-width: 0; max-width: 40rem; flex: 1; }
   .body { min-height: 0; flex: 1; overflow-y: auto; overflow-wrap: anywhere; }
-  .content { display: flex; max-width: 56rem; flex-direction: column; gap: var(--space-group); padding: var(--space-pane) var(--page-gutter) var(--space-section); }
+  .content { display: flex; max-width: 56rem; flex-direction: column; gap: var(--space-group); padding: var(--space-pane) var(--page-gutter) var(--space-section); outline: none; }
   .state, .count { margin: 0; color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
   .state { display: flex; align-items: center; gap: var(--space-2); }
   .chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-group); }
