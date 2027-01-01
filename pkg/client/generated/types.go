@@ -4046,6 +4046,14 @@ func (d DeepSearchResponse) Validate() error {
 	return errors
 }
 
+type DeletePersonCategoryRequest struct {
+	Value string `json:"value" validate:"required"`
+}
+
+func (d DeletePersonCategoryRequest) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+}
+
 type DeletionManifestDetail struct {
 	Account      *string          `json:"account,omitzero"`
 	CreatedAt    time.Time        `json:"created_at" validate:"required"`
@@ -13191,6 +13199,28 @@ func (p PersonCardResult) Validate() error {
 	return errors
 }
 
+type PersonCategoriesResponse struct {
+	Categories []PersonCategorySummary `json:"categories" validate:"required"`
+}
+
+func (p PersonCategoriesResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.Categories, "required"); err != nil {
+		errors = errors.Append("Categories", err)
+	}
+	for i, item := range p.Categories {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Categories[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type PersonCategory struct {
 	Envelope        ValueEnvelope `json:"envelope"`
 	NormalizedValue string        `json:"normalized_value" validate:"required"`
@@ -13215,6 +13245,10 @@ func (p PersonCategory) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type PersonCategoryChangeResponse struct {
+	AffectedPeople int64 `json:"affected_people"`
 }
 
 type PersonCategoryInputRequest struct {
@@ -13256,6 +13290,15 @@ func (p PersonCategoryPatchRequest) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type PersonCategorySummary struct {
+	PersonCount int64  `json:"person_count"`
+	Value       string `json:"value" validate:"required"`
+}
+
+func (p PersonCategorySummary) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
 }
 
 type PersonCluster struct {
@@ -17085,6 +17128,15 @@ type RemovedPersonGroupMembers struct {
 }
 
 func (r RemovedPersonGroupMembers) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
+}
+
+type RenamePersonCategoryRequest struct {
+	From string `json:"from" validate:"required"`
+	To   string `json:"to" validate:"required"`
+}
+
+func (r RenamePersonCategoryRequest) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(r))
 }
 

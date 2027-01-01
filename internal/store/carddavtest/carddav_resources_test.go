@@ -710,6 +710,133 @@ func TestCardDAVApplyDoesNotRebaseOnETagOnlyOrUserOwnedState(t *testing.T) {
 		"the lossless remote ledger still advances while user-owned state blocks projection rebasing")
 }
 
+func TestCardDAVCategoryChangesPreserveRemoteUpdates(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		source        store.Provenance
+		wantPhone     bool
+		wantConflicts int
+	}{
+		{"unchanged", store.ProvenanceEnrichment, true, 0},
+		{"rename", store.ProvenanceEnrichment, true, 0},
+		{"published", store.ProvenanceEnrichment, false, 0},
+		{"merge", store.ProvenanceExtraction, true, 0},
+		{"delete", store.ProvenanceExtraction, true, 0},
+		{"user rename", store.ProvenanceUser, false, 0},
+		{"user by hand", store.ProvenanceUser, false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require := require.New(t)
+			ctx := t.Context()
+			st, account, book, mapping := carddavfixture.SeededConflictMapping(t)
+			id := *mapping.PersonID
+			person, err := st.GetPersonContext(ctx, id)
+			require.NoError(err)
+			tag := func(value string) store.PersonCategoryInput {
+				return store.PersonCategoryInput{OriginalValue: value, Envelope: store.ValueEnvelopeInput{Source: tc.source}}
+			}
+			add := []store.PersonCategoryInput{tag("Friends")}
+			if tc.name == "merge" {
+				add = append(add, tag("Club"))
+			}
+			_, err = st.ApplyPersonProfilePatchContext(ctx, id, person.Revision, store.PersonProfilePatch{
+				Categories: &store.PersonCategoryPatch{Add: add},
+			})
+			require.NoError(err)
+
+			// Keep remote refreshes the imported revision only in the absence of user edits.
+			snapshot, err := st.LoadPersonVCardSnapshotContext(ctx, id)
+			require.NoError(err)
+			capture := carddavfixture.ConflictCapture(mapping)
+			capture.LocalHash = snapshot.Fingerprint
+			conflict, err := st.RecordCardDAVConflictContext(ctx, capture)
+			require.NoError(err)
+			remote := carddavfixture.RetainedRemote(mapping.Href, capture.RemoteETag, capture.RemoteBody)
+			_, err = st.ResolveCardDAVConflictRemoteContext(ctx, store.CardDAVConflictRemoteResolution{
+				ConflictID: conflict.ID, ExpectedMappingRevision: conflict.MappingRevision, Remote: remote,
+			})
+			require.NoError(err)
+
+			switch tc.name {
+			case "unchanged":
+			case "published":
+				publishCardDAVResource(t, st, book, remote)
+				_, err = st.RenamePersonCategoryContext(ctx, "Friends", "Club")
+				require.NoError(err)
+				current, err := carddavrepo.New(st.Core()).GetResource(ctx, book.ID, mapping.Href)
+				require.NoError(err)
+				local, err := st.LoadCardDAVPersonSnapshotContext(ctx, id, book.ID, mapping.Href)
+				require.NoError(err)
+				assert.NotEqual(t, current.LocalHash, local.Fingerprint)
+				envelope, err := st.GetVCardResourceEnvelopeContext(ctx, fmt.Sprintf("carddav:%d", book.ID), mapping.Href)
+				require.NoError(err)
+				projected, err := vcardmap.ProjectPersonEnvelope(*local, envelope.ResourceEnvelope)
+				require.NoError(err)
+				pending, err := st.PrepareCardDAVPublicationContext(ctx, store.CardDAVPublicationPlan{
+					PersonID: id, Desired: true, AddressBookID: book.ID, Href: mapping.Href,
+					OutgoingBody: projected.StoredBody, OutgoingSemanticHash: "renamed", LocalHash: local.Fingerprint,
+				})
+				require.NoError(err)
+				assert.Equal(t, carddavrecord.MutationUpdate, pending.PendingOperation)
+				assert.Contains(t, string(pending.OutgoingBody), "CATEGORIES:Club")
+				assert.NotContains(t, string(pending.OutgoingBody), "Friends")
+				return
+			case "user by hand":
+				profile, err := st.GetPersonProfileContext(ctx, id)
+				require.NoError(err)
+				require.Len(profile.Categories, 1)
+				_, err = st.ApplyPersonProfilePatchContext(ctx, id, profile.Person.Revision, store.PersonProfilePatch{
+					Categories: &store.PersonCategoryPatch{
+						Supersede: []int64{profile.Categories[0].Envelope.ID},
+						Add:       []store.PersonCategoryInput{tag("Club")},
+					},
+				})
+				require.NoError(err)
+			case "delete":
+				_, err = st.DeletePersonCategoryContext(ctx, "Friends")
+				require.NoError(err)
+			default:
+				_, err = st.RenamePersonCategoryContext(ctx, "Friends", "Club")
+				require.NoError(err)
+			}
+
+			const phone = "+12025550123"
+			remote.RemoteETag, remote.SemanticHash = `"phone"`, "remote-with-phone"
+			remote.Phones = []string{phone}
+			remote.RemoteBody = bytes.Replace(remote.RemoteBody, []byte("END:VCARD"), []byte("TEL:"+phone+"\r\nEND:VCARD"), 1)
+			plan := carddavrecord.SyncPlan{
+				AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
+				SyncRevision: book.SyncRevision + 1, Upserts: []carddavrecord.RemoteResource{remote},
+			}
+			needsConflict, err := st.CardDAVRemoteUpdateNeedsConflictContext(ctx, book.ID, mapping.Href, remote)
+			require.NoError(err)
+			repo := carddavrepo.New(st.Core())
+			if needsConflict {
+				current, err := repo.GetResource(ctx, book.ID, mapping.Href)
+				require.NoError(err)
+				local, err := st.LoadCardDAVPersonSnapshotContext(ctx, id, book.ID, mapping.Href)
+				require.NoError(err)
+				capture := carddavfixture.ConflictCapture(current)
+				capture.LocalHash = local.Fingerprint
+				capture.RemoteETag, capture.RemoteBody = remote.RemoteETag, remote.RemoteBody
+				plan.Conflicts = []carddavrecord.ConflictCapture{capture}
+			}
+			_, err = st.ApplyCardDAVSyncPlanContext(ctx, plan)
+			require.NoError(err)
+			conflicts, err := repo.ListConflicts(ctx, true, carddavrecord.AllAccounts)
+			require.NoError(err)
+			points, err := st.ListPersonContactPointsContext(ctx, id, true)
+			require.NoError(err)
+			assert.Len(t, conflicts, tc.wantConflicts)
+			if tc.wantPhone {
+				assert.Contains(t, contactPointValues(points), phone)
+			} else {
+				assert.NotContains(t, contactPointValues(points), phone)
+			}
+		})
+	}
+}
+
 func TestCardDAVETagRefreshPreservesLocallyDeletedMapping(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

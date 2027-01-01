@@ -4304,6 +4304,14 @@ components:
         - offset
         - limit
       type: object
+    DeletePersonCategoryRequest:
+      additionalProperties: false
+      properties:
+        value:
+          type: string
+      required:
+        - value
+      type: object
     DeletionManifestDetail:
       additionalProperties: true
       properties:
@@ -13746,6 +13754,16 @@ components:
         - participant_id
         - candidates
       type: object
+    PersonCategoriesResponse:
+      additionalProperties: true
+      properties:
+        categories:
+          items:
+            $ref: "#/components/schemas/PersonCategorySummary"
+          type: array
+      required:
+        - categories
+      type: object
     PersonCategory:
       additionalProperties: true
       properties:
@@ -13763,6 +13781,15 @@ components:
         - person_id
         - original_value
         - normalized_value
+      type: object
+    PersonCategoryChangeResponse:
+      additionalProperties: true
+      properties:
+        affected_people:
+          format: int64
+          type: integer
+      required:
+        - affected_people
       type: object
     PersonCategoryInputRequest:
       additionalProperties: false
@@ -13787,6 +13814,18 @@ components:
             format: int64
             type: integer
           type: array
+      type: object
+    PersonCategorySummary:
+      additionalProperties: true
+      properties:
+        person_count:
+          format: int64
+          type: integer
+        value:
+          type: string
+      required:
+        - value
+        - person_count
       type: object
     PersonCluster:
       additionalProperties: true
@@ -17332,6 +17371,17 @@ components:
           type: array
       required:
         - removed_person_ids
+      type: object
+    RenamePersonCategoryRequest:
+      additionalProperties: false
+      properties:
+        from:
+          type: string
+        to:
+          type: string
+      required:
+        - from
+        - to
       type: object
     RenameRequest:
       additionalProperties: false
@@ -32299,6 +32349,123 @@ paths:
       security:
         - apiKey: []
       summary: Look up a durable person by vCard or CardDAV UID
+      tags:
+        - API
+  /api/v1/people/categories:
+    get:
+      operationId: listPersonCategories
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonCategoriesResponse"
+          description: OK
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: List current tags and the number of people with each tag
+      tags:
+        - API
+  /api/v1/people/categories/delete:
+    post:
+      operationId: deletePersonCategory
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeletePersonCategoryRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonCategoryChangeResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Remove a tag from everyone who has it
+      tags:
+        - API
+  /api/v1/people/categories/rename:
+    post:
+      operationId: renamePersonCategory
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RenamePersonCategoryRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonCategoryChangeResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Rename a tag for everyone, merging it with any existing target tag
       tags:
         - API
   /api/v1/people/contact-candidates:

@@ -243,6 +243,9 @@ var operationPolicies = map[string]OperationPolicy{
 
 	"getPersonNetwork": {},
 
+	"listPersonCategories":         {},
+	"renamePersonCategory":         {},
+	"deletePersonCategory":         {},
 	"getPersonProfileHistory":      {},
 	"getPersonProfileMediaContent": {},
 	"getPersonStructuredProfile":   {},
