@@ -576,7 +576,8 @@ CSV files of up to 50 MB each. They upload after the note is saved; files saved
 without any text get a note that reads "Attached files". If a file fails, the
 note stays saved: select **Retry** to send that file again. Keep the tab open
 until every file is attached, because closing or reloading it drops the rest.
-You can't add a file to a note that is already saved.
+On a person's page, you can't add a file to a note that is already saved; only
+the API can.
 
 The note shows its images and links to its other files. Select the × beside a
 file to remove it; deleting the note removes them all. A note keeps its files
