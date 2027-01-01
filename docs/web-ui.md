@@ -641,9 +641,9 @@ select **Ask**.
 - When more people match than the page shows, **Narrow** can offer more specific
   questions. Select one to ask it.
 
-A place, organization, or category named in plain words limits the list. Other
-words, except quoted phrases, only change its order: "dentist in Lisbon" lists
-everyone in Lisbon, dentists first. See
+A place, organization, or category named in plain words limits the list. When
+one does, other words, except quoted phrases, only change its order: "dentist in
+Lisbon" lists everyone in Lisbon, dentists first. See
 [Ask about people](usage/people.md#ask-about-people) for what you can ask and
 which details it reads.
 
