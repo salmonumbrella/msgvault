@@ -2,6 +2,7 @@ package peopleask_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -36,7 +37,7 @@ type askCase struct {
 func checkAnswers(t *testing.T, people []store.AskProfile, cases []askCase) {
 	t.Helper()
 	for _, tc := range cases {
-		assert.Equal(t, tc.want, ids(peopleask.Ask(tc.question, people, time.Time{})), tc.question)
+		assert.Equal(t, tc.want, ids(peopleask.Ask(tc.question, people, time.Time{}, nil)), tc.question)
 	}
 }
 
@@ -70,11 +71,11 @@ func TestAskPlaces(t *testing.T) {
 		{"from Texas", []int64{6}},
 		{"in Ontario", []int64{2}},
 	})
-	assert.Equal(t, []int64{3}, ids(peopleask.Ask("Who do I know in York?", profiles[:3], time.Time{})))
-	on := peopleask.Ask("place:ON", profiles, time.Time{})
+	assert.Equal(t, []int64{3}, ids(peopleask.Ask("Who do I know in York?", profiles[:3], time.Time{}, nil)))
+	on := peopleask.Ask("place:ON", profiles, time.Time{}, nil)
 	require.Len(t, on.Results, 1)
 	assert.Equal(t, []peopleask.Segment{{Text: "Toronto, "}, {Text: "ON", Match: true}}, on.Results[0].Matched[0].Segments)
-	a := peopleask.Ask("Who is based in sao paulo?", profiles, time.Time{})
+	a := peopleask.Ask("Who is based in sao paulo?", profiles, time.Time{}, nil)
 	require.Len(t, a.Results, 2)
 	for i, spelling := range []string{"São Paulo", "São Paulo"} {
 		require.Len(t, a.Results[i].Matched, 1)
@@ -86,12 +87,12 @@ func TestAskPlaces(t *testing.T) {
 		"I'm going to Toronto next week. Who do I know there?",
 		"Can you show me everyone in Toronto?",
 	} {
-		a := peopleask.Ask(question, profiles, time.Time{})
+		a := peopleask.Ask(question, profiles, time.Time{}, nil)
 		assert.Equal(t, []int64{1, 2}, ids(a), question)
 		assert.Equal(t, []peopleask.Facet{{Kind: "place", Value: "Toronto"}}, a.Understood)
 	}
 	// The full postcode must still match even when it can be trimmed from a place.
-	postal := peopleask.Ask("in M5V 1A1", []store.AskProfile{profile(15, "Sam", field("place", "Toronto, ON, Canada, M5V 1A1"))}, time.Time{})
+	postal := peopleask.Ask("in M5V 1A1", []store.AskProfile{profile(15, "Sam", field("place", "Toronto, ON, Canada, M5V 1A1"))}, time.Time{}, nil)
 	require.Len(t, postal.Results, 1)
 	require.Len(t, postal.Results[0].Matched, 1)
 	assert.Contains(t, postal.Results[0].Matched[0].Segments, peopleask.Segment{Text: "M5V 1A1", Match: true})
@@ -129,7 +130,7 @@ func TestAskWordsAndNames(t *testing.T) {
 		{"photograph", []int64{1}},
 	})
 	for _, question := range []string{"Jonathon Smith", "Who is Jonathon Smith?"} {
-		a := peopleask.Ask(question, people, time.Time{})
+		a := peopleask.Ask(question, people, time.Time{}, nil)
 		require.Equal(t, []int64{5}, ids(a), question)
 		assert.True(t, a.Results[0].Approximate)
 		assert.Equal(t, []peopleask.MatchedField{{Field: "name", Label: "Name", Segments: []peopleask.Segment{{Text: "Jonathan Smith", Match: true}}}}, a.Results[0].Matched)
@@ -147,7 +148,7 @@ func TestAskNarrow(t *testing.T) {
 			field("note", `Friends climbing a 12" wall`))
 	}
 	for _, question := range []string{"Who climbs?", "Who is missing an email address?", `Who climbs "`, `12" wall`} {
-		a := peopleask.Ask(question, people, time.Time{})
+		a := peopleask.Ask(question, people, time.Time{}, nil)
 		assert.Equal(t, 31, a.Total)
 		assert.Len(t, a.Results, 30)
 		require.Len(t, a.Narrow, 6)
@@ -155,7 +156,7 @@ func TestAskNarrow(t *testing.T) {
 		checkOptions(t, people, a)
 	}
 	for _, question := range []string{"friends", strings.Repeat("a ", 246) + "climb"} {
-		a := peopleask.Ask(question, people, time.Time{})
+		a := peopleask.Ask(question, people, time.Time{}, nil)
 		assert.Equal(t, 31, a.Total)
 		assert.Empty(t, a.Narrow)
 	}
@@ -165,7 +166,7 @@ func checkOptions(t *testing.T, people []store.AskProfile, a peopleask.Answer) {
 	t.Helper()
 	var groups [][]int64
 	for _, o := range a.Narrow {
-		b := peopleask.Ask(o.Question, people, time.Time{})
+		b := peopleask.Ask(o.Question, people, time.Time{}, nil)
 		assert.Equal(t, o.Count, b.Total, o.Question)
 		assert.NotContains(t, groups, ids(b))
 		groups = append(groups, ids(b))
@@ -199,7 +200,7 @@ func TestAskGeneralQuestions(t *testing.T) {
 		{"Who has no phone number?", "missing_phone", []int64{1, 3}},
 		{"Who is missing a location?", "missing_place", []int64{1, 2}},
 	} {
-		a := peopleask.Ask(tc.question, people, now)
+		a := peopleask.Ask(tc.question, people, now, nil)
 		assert.Equal(t, tc.general, a.General, tc.question)
 		assert.Empty(t, a.Understood, tc.question)
 		assert.Equal(t, tc.want, ids(a), tc.question)
@@ -253,7 +254,7 @@ func TestAskPhone(t *testing.T) {
 		{"78701-1234", []int64{4}},
 		{`"555-0123"`, []int64{4}},
 	})
-	a := peopleask.Ask("(202) 555-0123", people, time.Time{})
+	a := peopleask.Ask("(202) 555-0123", people, time.Time{}, nil)
 	require.Equal(t, []int64{1}, ids(a))
 	assert.Equal(t, []peopleask.MatchedField{{Field: "phone", Label: "Phone", Segments: []peopleask.Segment{{Text: "+12025550123", Match: true}}}}, a.Results[0].Matched)
 }
@@ -273,7 +274,7 @@ func TestAskEmail(t *testing.T) {
 		{"ana@example.org", []int64{1}}, {"ana@example.org?", []int64{1}},
 		{"example.org", []int64{1, 2}},
 	})
-	assert.Equal(t, []int64{3, 1, 2}, ids(peopleask.Ask("example.org", append(emailProfiles(), profile(3, "Example Org")), time.Time{})))
+	assert.Equal(t, []int64{3, 1, 2}, ids(peopleask.Ask("example.org", append(emailProfiles(), profile(3, "Example Org")), time.Time{}, nil)))
 	writer := profile(3, "Writer")
 	writer.Emails = []string{"writer@example.org"}
 	jon := profile(4, "Jon")
@@ -286,7 +287,7 @@ func TestAskEmail(t *testing.T) {
 		{"EXAMPLE.ORG", "example.org", 3},
 		{"JON@example.com", "jon@example.com", 4},
 	} {
-		a := peopleask.Ask(tc.question, []store.AskProfile{writer, jon}, time.Time{})
+		a := peopleask.Ask(tc.question, []store.AskProfile{writer, jon}, time.Time{}, nil)
 		require.Equal(t, []int64{tc.id}, ids(a), tc.question)
 		require.Len(t, a.Results[0].Matched, 1)
 		m := a.Results[0].Matched[0]
@@ -301,7 +302,7 @@ func TestAskMatchedFields(t *testing.T) {
 	people := []store.AskProfile{profile(1, "Alex",
 		field("note", "Wine"), field("category", "Wine"), field("title", "Wine"),
 		field("organization", "Wine"), field("organization", "Wine"), field("place", "Lisbon"))}
-	a := peopleask.Ask("wine place:Lisbon", people, time.Time{})
+	a := peopleask.Ask("wine place:Lisbon", people, time.Time{}, nil)
 	require.Len(t, a.Results, 1)
 	fields := a.Results[0].Matched
 	require.Len(t, fields, 3)
@@ -312,7 +313,7 @@ func TestAskExcerpt(t *testing.T) {
 	t.Parallel()
 	note := strings.Repeat("é", 25) + " winery " + strings.Repeat("界", 100) + " wine"
 	people := []store.AskProfile{profile(1, "Alex", field("note", note))}
-	a := peopleask.Ask("wine", people, time.Time{})
+	a := peopleask.Ask("wine", people, time.Time{}, nil)
 	require.Len(t, a.Results, 1)
 	require.Len(t, a.Results[0].Matched, 1)
 	assert.Equal(t, []peopleask.Segment{
@@ -320,4 +321,75 @@ func TestAskExcerpt(t *testing.T) {
 		{Text: "winery", Match: true},
 		{Text: " " + strings.Repeat("界", 83)}, {Text: "…"},
 	}, a.Results[0].Matched[0].Segments)
+}
+
+func TestAskMeaning(t *testing.T) {
+	t.Parallel()
+	people := []store.AskProfile{
+		profile(1, "Bo", field("place", "Lisbon"), field("note", "Expert skier")),
+		profile(2, "Ana", field("place", "Lisbon"), field("attribute", "Grows her own vegetables")),
+		profile(3, "Pat", field("place", "Porto")),
+	}
+	for _, tc := range []struct {
+		question               string
+		eligible, ranked, want []int64
+		limit                  int
+	}{
+		{"Who loves gardening?", []int64{1, 2, 3}, []int64{2, 1}, []int64{2, 1}, 30},
+		{"Who loves gardening in Lisbon?", []int64{1, 2}, []int64{2}, []int64{2, 1}, 30},
+		{"gardening place:Lisbon", []int64{1, 2}, []int64{2}, []int64{2}, 30},
+		{"Who is a finance expert?", []int64{2, 3}, []int64{3, 2}, []int64{1, 3, 2}, 29},
+	} {
+		t.Run(tc.question, func(t *testing.T) {
+			a := peopleask.Ask(tc.question, people, time.Time{}, func(ids []int64, limit int) ([]int64, peopleask.LaneState) {
+				assert.Equal(t, tc.eligible, ids)
+				assert.Equal(t, tc.limit, limit)
+				return tc.ranked, ""
+			})
+			assert.Nil(t, a.Lanes)
+			require.Equal(t, tc.want, ids(a))
+			assert.Equal(t, len(tc.want), a.Total)
+			for _, r := range a.Results {
+				assert.Equal(t, slices.Contains(tc.ranked, r.Person.ID), r.SimilarMeaning)
+				if strings.Contains(tc.question, "Lisbon") {
+					require.Len(t, r.Matched, 1)
+					assert.Equal(t, "place", r.Matched[0].Field)
+				}
+			}
+		})
+	}
+	for _, state := range []peopleask.LaneState{peopleask.Off, peopleask.Unavailable} {
+		const question = "finance expert"
+		want := peopleask.Ask(question, people, time.Time{}, nil)
+		want.Lanes = &peopleask.Lanes{Meaning: state}
+		assert.Equal(t, want, peopleask.Ask(question, people, time.Time{}, func([]int64, int) ([]int64, peopleask.LaneState) {
+			return nil, state
+		}))
+	}
+	skip := func([]int64, int) ([]int64, peopleask.LaneState) {
+		assert.Fail(t, "unexpected search by meaning")
+		return nil, ""
+	}
+	for _, text := range []string{"expert skier", "expert in Lisbon", "Ana", "Who has no email?", "pat@example.org",
+		"+12025550123", "example.org", "friends", "Who do I know in Lisbon?", `"gardening" place:Lisbon`, "gardening place:Paris"} {
+		assert.Equal(t, peopleask.Ask(text, people, time.Time{}, nil), peopleask.Ask(text, people, time.Time{}, skip), text)
+	}
+
+	var many []store.AskProfile
+	for i := range 31 {
+		many = append(many, profile(int64(i+1), "Alex", field("place", "Lisbon"), field("category", fmt.Sprintf("Group %d", i%2))))
+	}
+	const question = "gardening in Lisbon"
+	local := peopleask.Ask(question, many, time.Time{}, nil)
+	a := peopleask.Ask(question, many, time.Time{}, func(ids []int64, limit int) ([]int64, peopleask.LaneState) {
+		assert.Len(t, ids, 31)
+		assert.Equal(t, 30, limit)
+		return []int64{31}, ""
+	})
+	require.Len(t, a.Results, 30)
+	assert.Equal(t, int64(31), a.Results[0].Person.ID)
+	assert.Equal(t, 31, a.Total)
+	require.NotEmpty(t, local.Narrow)
+	assert.Equal(t, local.Narrow, a.Narrow)
+	peopleask.Ask("Alex gardening", append(many, people...), time.Time{}, skip)
 }

@@ -13,6 +13,7 @@ func (s *Server) directoryHandler() *directory.Handler {
 		LoopEvidence: func(st loops.Store) loops.Store {
 			return &gatedLoopEvidence{Store: st, gate: s.operationGate}
 		},
+		AskMeaning:           s.askMeaning,
 		ClockNow:             s.clockNow,
 		Store:                s.store,
 		Agenda:               s.personAgendaOperations,

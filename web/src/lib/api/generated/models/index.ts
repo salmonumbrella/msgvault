@@ -39,6 +39,8 @@ export * from "./archiveMessagePathParameters";
 export * from "./archiveResult";
 export * from "./askAnswer";
 export * from "./askFacet";
+export * from "./askLanes";
+export * from "./askLanesMeaning";
 export * from "./askMatchedField";
 export * from "./askOption";
 export * from "./askPeopleRequest";

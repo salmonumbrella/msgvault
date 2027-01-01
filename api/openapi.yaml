@@ -635,6 +635,9 @@ components:
         general:
           description: For contact and missing-detail questions, the rule each person meets. Check cadence and last_contact_at on the person for contact history.
           type: string
+        lanes:
+          $ref: "#/components/schemas/AskLanes"
+          description: Omitted when search by meaning succeeded or was unnecessary.
         narrow:
           items:
             $ref: "#/components/schemas/AskOption"
@@ -668,6 +671,18 @@ components:
       required:
         - kind
         - value
+      type: object
+    AskLanes:
+      additionalProperties: true
+      properties:
+        meaning:
+          description: Off means semantic people search is disabled or lacks consent. Unavailable means it could not run. Both leave the local results unchanged.
+          enum:
+            - "off"
+            - unavailable
+          type: string
+      required:
+        - meaning
       type: object
     AskMatchedField:
       additionalProperties: true
@@ -722,6 +737,9 @@ components:
           type: array
         person:
           $ref: "#/components/schemas/DirectoryPersonSummary"
+        similar_meaning:
+          description: Ranked by similarity to the question without a word match. Even the closest profiles may be weak matches.
+          type: boolean
       required:
         - person
         - approximate
@@ -32245,7 +32263,7 @@ paths:
         - API
   /api/v1/people/ask:
     post:
-      description: Search saved profiles locally, including Notes and How we met. Only the owner can ask. No model is needed. Returns up to 30 people with the matching text marked, the total count and suggestions for narrowing longer lists.
+      description: Only the owner can ask. Returns up to 30 people, with word matches first. Notes and How we met are searched locally by word only. If no name or full word match answers the question, semantic people search with consent may send the entire question to the embedding provider, including filters from narrowing suggestions. Ask adds no profile text. Only recognized or explicit filters restrict similar results. Quote a phrase to require it and skip semantic search.
       operationId: askPeople
       requestBody:
         content:

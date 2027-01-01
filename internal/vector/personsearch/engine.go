@@ -114,6 +114,18 @@ func NewEngine(backend Backend, data Store, embedder QueryEmbedder, config Confi
 // Search embeds query once, searches only the person corpus, drops stale or
 // deleted hits, and returns durable person roots in ANN rank order.
 func (e *Engine) Search(ctx context.Context, query string, limit int, organizationID int64) ([]Result, error) {
+	return e.search(ctx, query, limit, organizationID, nil)
+}
+
+// SearchAmong ranks only the supplied people, applying the limit within that set.
+func (e *Engine) SearchAmong(ctx context.Context, query string, limit int, personIDs []int64) ([]Result, error) {
+	if len(personIDs) == 0 {
+		return nil, nil
+	}
+	return e.search(ctx, query, limit, 0, personIDs)
+}
+
+func (e *Engine) search(ctx context.Context, query string, limit int, organizationID int64, personIDs []int64) ([]Result, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
 		return nil, errors.New("empty person search query")
@@ -147,7 +159,6 @@ func (e *Engine) Search(ctx context.Context, query string, limit int, organizati
 			}
 		}
 	}
-	var personIDs []int64
 	if organizationID > 0 {
 		personIDs, err = e.store.CurrentOrganizationMemberIDsContext(ctx, organizationID)
 		if err != nil {

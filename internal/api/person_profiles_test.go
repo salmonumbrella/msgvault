@@ -19,8 +19,10 @@ import (
 	"go.kenn.io/msgvault/internal/api/apiwire"
 	"go.kenn.io/msgvault/internal/api/directory"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/peopleask"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/carddavrecord"
+	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/vector"
 	"go.kenn.io/msgvault/internal/vector/personsearch"
 )
@@ -31,6 +33,7 @@ type fakePersonSearchEngine struct {
 	queries         []string
 	limits          []int
 	organizationIDs []int64
+	personIDs       []int64
 }
 
 func TestPatchPersonRejectsInvalidDisplayName(t *testing.T) {
@@ -351,6 +354,75 @@ func TestPersonPatchSchemaRequiresNullableDisplayName(t *testing.T) {
 		assert.Contains(schema.Required, "display_name")
 		require.Contains(schema.Properties, "display_name")
 		assert.True(schema.Properties["display_name"].Nullable)
+	}
+}
+
+func (e *fakePersonSearchEngine) SearchAmong(ctx context.Context, query string, limit int, ids []int64) ([]personsearch.Result, error) {
+	e.personIDs = ids
+	return e.Search(ctx, query, limit, 0)
+}
+
+func TestAskPeopleMeaning(t *testing.T) {
+	t.Parallel()
+	st := testutil.NewTestStore(t)
+	ana, err := st.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{
+		Name: "Ana", Address: "Lisbon", Note: "Private example note",
+	})
+	require.NoError(t, err)
+	_, err = st.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: "Pat", Address: "Porto"})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name   string
+		status VectorStatus
+		err    error
+		want   peopleask.LaneState
+	}{
+		{"ready", VectorStatusReady, nil, ""},
+		{"disabled", VectorStatusDisabled, nil, peopleask.Off},
+		{"photo only", VectorStatusReady, nil, peopleask.Off},
+		{"no engine", VectorStatusReady, nil, peopleask.Off},
+		{"no consent", VectorStatusReady, vector.ErrSemanticPersonEmbeddingConsentRequired, peopleask.Off},
+		{"people disabled", VectorStatusReady, vector.ErrSemanticPersonEmbeddingsDisabled, peopleask.Off},
+		{"starting", VectorStatusInitializing, nil, peopleask.Unavailable},
+		{"failed", VectorStatusError, nil, peopleask.Unavailable},
+		{"stale", VectorStatusStale, nil, peopleask.Unavailable},
+		{"no index", VectorStatusReady, vector.ErrIndexBuilding, peopleask.Unavailable},
+		{"provider error", VectorStatusReady, errors.New("provider reply"), peopleask.Unavailable},
+		{"deadline", VectorStatusReady, context.DeadlineExceeded, peopleask.Unavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			engine := &fakePersonSearchEngine{err: tc.err, results: []personsearch.Result{{Person: store.Person{ID: ana.ID}}}}
+			opts := ServerOptions{Store: st, Logger: testLogger(), Config: &config.Config{}, VectorStatus: tc.status, PersonSearchEngine: engine}
+			switch tc.name {
+			case "photo only":
+				opts.Config.Vector.EnabledSet = true
+				opts.Config.Vector.Multimodal.Enabled = true
+			case "no engine":
+				opts.PersonSearchEngine = nil
+			}
+			srv := NewServerWithOptions(opts)
+			// Cleanup runs after the test context is canceled.
+			t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
+			w := personRequest(t, srv, http.MethodPost, directory.PeoplePath+"/ask", []byte(`{"question":"  Who loves gardening in Lisbon?  "}`), "")
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			var answer peopleask.Answer
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &answer))
+			require.Len(t, answer.Results, 1)
+			assert.Equal(t, ana.ID, answer.Results[0].Person.ID)
+			assert.Equal(t, tc.want == "", answer.Results[0].SimilarMeaning)
+			if tc.want == "" {
+				assert.NotContains(t, w.Body.String(), `"lanes"`)
+			} else {
+				assert.Equal(t, &peopleask.Lanes{Meaning: tc.want}, answer.Lanes)
+				assert.NotContains(t, w.Body.String(), `"similar_meaning"`)
+			}
+			if tc.want == "" || tc.err != nil {
+				assert.Equal(t, []string{"Who loves gardening in Lisbon?"}, engine.queries)
+				assert.Equal(t, []int64{ana.ID}, engine.personIDs)
+			} else {
+				assert.Empty(t, engine.queries)
+			}
+		})
 	}
 }
 

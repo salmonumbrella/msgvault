@@ -1041,6 +1041,7 @@ func applyClientCodegenExtensions(doc *huma.OpenAPI) {
 		}
 	}
 	for schemaName, properties := range map[string]map[string][]any{
+		"AskLanes": {"meaning": {"AskLanesMeaningOff", "AskLanesMeaningUnavailable"}},
 		"CreateAttributeDefinitionRequest": {
 			"cardinality": {"Single", "Multi"},
 		},

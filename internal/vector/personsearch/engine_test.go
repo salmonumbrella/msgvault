@@ -266,6 +266,35 @@ func TestEngineSearchEmbedsOnceAndHydratesPersonHitsInRankOrder(t *testing.T) {
 	assert.InDelta(0.82, results[1].Score, 0.00001)
 }
 
+func TestEngineSearchAmong(t *testing.T) {
+	backend := &testBackend{
+		active:     &vector.Generation{ID: 7, Fingerprint: "test:3:rperson-semantic-v1"},
+		personHits: []vector.PersonHit{{PersonID: 1, Revision: "r1"}, {PersonID: 2, Revision: "r2"}},
+	}
+	data := &testStore{
+		documents: map[int64]*store.PersonSemanticDocument{1: {Revision: "r1"}, 2: {Revision: "r2"}},
+		people:    map[int64]store.Person{1: {ID: 1}, 2: {ID: 2}},
+	}
+	embedder := &testEmbedder{vec: []float32{1, 0, 0}}
+	engine := newTestEngine(backend, data, embedder)
+	results, err := engine.SearchAmong(t.Context(), "gardening", 1, nil)
+	require.NoError(t, err)
+	assert.Empty(t, results)
+	assert.Empty(t, embedder.calls)
+
+	results, err = engine.SearchAmong(t.Context(), "gardening", 1, []int64{2})
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	assert.Equal(t, int64(2), results[0].Person.ID)
+
+	engine.config.Gate = vector.SemanticPersonEmbeddingGateFunc(func(context.Context) error {
+		return vector.ErrSemanticPersonEmbeddingConsentRequired
+	})
+	_, err = engine.SearchAmong(t.Context(), "private", 1, []int64{2})
+	require.ErrorIs(t, err, vector.ErrSemanticPersonEmbeddingConsentRequired)
+	assert.Equal(t, []string{"gardening"}, embedder.calls)
+}
+
 func TestEngineSearchStopsAtLimitWithoutDuplicateResolution(t *testing.T) {
 	check := assert.New(t)
 	must := require.New(t)

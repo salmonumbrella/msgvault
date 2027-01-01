@@ -9,5 +9,7 @@ export interface AskResult {
   approximate: boolean;
   matched?: AskMatchedField[];
   person: DirectoryPersonSummary;
+  /** Ranked by similarity to the question without a word match. Even the closest profiles may be weak matches. */
+  similar_meaning?: boolean;
   [key: string]: unknown;
 }
