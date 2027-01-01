@@ -70,6 +70,36 @@ func TestGetPersonResearch(t *testing.T) {
 	}
 }
 
+func researchProvider(t *testing.T, f *storetest.Fixture, reply func(http.ResponseWriter, string)) (personenrichment.ProviderConfig, *http.Client) {
+	t.Helper()
+	provider, _, _ := enrichmenttest.WorkerProfile(t, f, "local", "TEST_RESEARCH_KEY")
+	fixture, err := os.ReadFile("../../../internal/personenrichment/testdata/exa_people_success.json")
+	require.NoError(t, err)
+	result := string(fixture)
+	fake := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		reply(w, result)
+	}))
+	t.Cleanup(fake.Close)
+	provider.Endpoint = fake.URL + "/search"
+	return provider, fake.Client()
+}
+
+func researchServer(t *testing.T, f *storetest.Fixture, gate api.OperationGate, provider personenrichment.ProviderConfig) (*storeAPIAdapter, http.Handler, map[string]string) {
+	t.Helper()
+	cfg := enrichmenttest.Config(t)
+	cfg.HomeDir = cfg.Data.DataDir
+	cfg.Server = config.ServerConfig{APIPort: 8080, APIKey: "research-test-key"}
+	cfg.People.Enrichment = personenrichment.Config{Enabled: true, SuppressionKeyEnv: "TEST_RESEARCH_SUPPRESSION", Providers: []personenrichment.ProviderConfig{provider}}
+	cfg.People.Enrichment.ApplyDefaults()
+	t.Setenv(cfg.People.Enrichment.SuppressionKeyEnv, strings.Repeat("s", 32))
+	t.Setenv(provider.APIKeyEnv, "local-test")
+	adapter := &storeAPIAdapter{store: f.Store, config: cfg}
+	srv := api.NewServerWithOptions(api.ServerOptions{Config: cfg, Store: adapter, Logger: slog.Default(), OperationGate: gate})
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
+	return adapter, srv.Router(), map[string]string{"X-Api-Key": cfg.Server.APIKey}
+}
+
 func TestStartPersonResearch(t *testing.T) {
 	for _, mode := range []string{"manual", "queued rejection"} {
 		t.Run(mode, func(t *testing.T) { testStartPersonResearch(t, mode) })
@@ -81,15 +111,11 @@ func testStartPersonResearch(t *testing.T, mode string) {
 	ctx := t.Context()
 	f := storetest.New(t)
 	person := enrichmenttest.Person(t, f, "alex@example.com")
-	provider, _, _ := enrichmenttest.WorkerProfile(t, f, "local", "TEST_RESEARCH_KEY")
-	fixture, err := os.ReadFile("../../../internal/personenrichment/testdata/exa_people_success.json")
-	require.NoError(t, err)
-	result := strings.NewReplacer("Test User", "Schedule Person", "Example Labs", "Synthetic Schedule Company").Replace(string(fixture))
 	entered, release := make(chan struct{}), make(chan struct{})
 	signal := sync.OnceFunc(func() { close(entered) })
 	unblock := sync.OnceFunc(func() { close(release) })
 	var calls atomic.Int32
-	fake := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	provider, client := researchProvider(t, f, func(w http.ResponseWriter, result string) {
 		n := calls.Add(1)
 		if mode == "manual" && n == 1 {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -101,22 +127,15 @@ func testStartPersonResearch(t *testing.T, mode string) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
+		result = strings.NewReplacer("Test User", "Schedule Person", "Example Labs", "Synthetic Schedule Company").Replace(result)
 		_, _ = w.Write([]byte(result))
-	}))
-	t.Cleanup(fake.Close)
+	})
 	original := http.DefaultTransport
-	http.DefaultTransport = fake.Client().Transport
+	http.DefaultTransport = client.Transport
 	t.Cleanup(func() { http.DefaultTransport = original })
-	provider.Endpoint = fake.URL + "/search"
-	cfg := enrichmenttest.Config(t)
-	cfg.HomeDir = cfg.Data.DataDir
-	cfg.Server = config.ServerConfig{APIPort: 8080, APIKey: "research-test-key"}
-	cfg.People.Enrichment = personenrichment.Config{Enabled: true, SuppressionKeyEnv: "TEST_RESEARCH_SUPPRESSION", Providers: []personenrichment.ProviderConfig{provider}}
-	cfg.People.Enrichment.ApplyDefaults()
-	t.Setenv(cfg.People.Enrichment.SuppressionKeyEnv, strings.Repeat("s", 32))
-	t.Setenv(provider.APIKeyEnv, "local-test")
 	gate := api.NewSerialOperationGate()
+	adapter, router, owner := researchServer(t, f, gate, provider)
+	cfg := adapter.config
 	sched := scheduler.New(nil).WithWorkTracker(daemonjobs.Label(gate, "research")).WithYieldPollInterval(time.Millisecond)
 	started := make(chan context.Context, 4)
 	sched.WithRunWrapper(func(run func(context.Context) error) func(context.Context) error {
@@ -127,11 +146,6 @@ func testStartPersonResearch(t *testing.T, mode string) {
 	runner, err := enrichmentjob.Register(ctx, sched, f.Store, cfg.People.Enrichment, enrichmentjob.CredentialsForConfig(cfg))
 	require.NoError(t, err)
 	fingerprint := runner.ActiveProfileFingerprints[0]
-	adapter := &storeAPIAdapter{store: f.Store, config: cfg}
-	srv := api.NewServerWithOptions(api.ServerOptions{Config: cfg, Store: adapter, Logger: slog.Default(), OperationGate: gate})
-	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(ctx))) })
-	router := srv.Router()
-	owner := map[string]string{"X-Api-Key": cfg.Server.APIKey}
 	path := fmt.Sprintf("/api/v1/people/%d", person.ID)
 	start := path + "/research/runs"
 	body := func(fp, key string) string {
@@ -269,24 +283,17 @@ func TestTakeBackPersonResearchHTTP(t *testing.T) {
 	require.NoError(t, err)
 	_, err = f.Store.SetPersonTrackingContext(ctx, person.ID, true)
 	require.NoError(t, err)
-	fixture, err := os.ReadFile("../../../internal/personenrichment/testdata/exa_people_success.json")
-	require.NoError(t, err)
 	var calls atomic.Int32
-	fake := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		reply := string(fixture)
+	provider, client := researchProvider(t, f, func(w http.ResponseWriter, reply string) {
 		if calls.Add(1) == 3 {
 			reply = strings.NewReplacer("person_test_42", "person_test_43", "Test City", "Other City").Replace(reply)
 		}
-		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(reply))
-	}))
-	t.Cleanup(fake.Close)
-	provider, _, _ := enrichmenttest.WorkerProfile(t, f, "local", "TEST_RESEARCH_KEY")
-	provider.Endpoint = fake.URL + "/search"
+	})
 	provider.AllowedIdentifiers = []personenrichment.IdentifierClass{personenrichment.IdentifierPublicProfileURL}
 	provider.TargetKeys = append(provider.TargetKeys, "system:employment")
 	factory := func(config personenrichment.ProviderConfig, key string) (personenrichment.Provider, error) {
-		exa, err := personenrichment.NewExaProvider(config, key, fake.Client())
+		exa, err := personenrichment.NewExaProvider(config, key, client)
 		if err != nil {
 			return nil, err
 		}
@@ -311,14 +318,7 @@ func TestTakeBackPersonResearchHTTP(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = repo.GrantPersonEnrichmentConsent(ctx, profile.Fingerprint, "test")
 	require.NoError(t, err)
-	cfg := enrichmenttest.Config(t)
-	cfg.HomeDir = cfg.Data.DataDir
-	cfg.Server = config.ServerConfig{APIPort: 8080, APIKey: "research-test-key"}
-	cfg.People.Enrichment.Enabled = true
-	srv := api.NewServer(cfg, &storeAPIAdapter{store: f.Store, config: cfg}, nil, slog.Default())
-	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(ctx))) })
-	router := srv.Router()
-	owner := map[string]string{"X-Api-Key": cfg.Server.APIKey}
+	_, router, owner := researchServer(t, f, nil, provider)
 	path := fmt.Sprintf("/api/v1/people/%d", person.ID)
 	post := func(url string) *httptest.ResponseRecorder {
 		return apitest.DoRequest(t, router, http.MethodPost, url, nil, owner)

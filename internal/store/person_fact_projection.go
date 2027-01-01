@@ -60,6 +60,7 @@ type personFactTouchedTarget struct {
 }
 
 type personFactTargetEligibility struct {
+	Attribute              *AttributeDefinition
 	Supported              bool
 	SensitivePolicyBlocked bool
 	FreeTextField          bool
@@ -667,24 +668,8 @@ func (s *Store) resolvePersonFactTargetWithOrganizationLocksTx(
 		if err != nil {
 			return false, err
 		}
-	} else {
-		for index := range resolvedClaims {
-			resolvedClaims[index].Normalized = nil
-			if resolvedClaims[index].Failure == nil {
-				if eligibility.SensitivePolicyBlocked && supportedKind {
-					resolvedClaims[index].Failure = &personfacts.ValidationFailure{
-						Action: personfacts.DecisionPolicyRejected, Reason: personfacts.ReasonSensitivePolicy,
-						Detail: "sensitive target is disabled by policy",
-					}
-				} else {
-					resolvedClaims[index].Failure = &personfacts.ValidationFailure{
-						Action: personfacts.DecisionInvalid, Reason: personfacts.ReasonUnsupportedTarget,
-						Detail: "target is unavailable or ineligible for automatic projection",
-					}
-				}
-			}
-		}
 	}
+
 	policy := personfacts.DefaultPolicyV1()
 	if projectable && eligibility.FreeTextField && personfacts.EligibleForTextGrouping(descriptor) {
 		policy = personfacts.DefaultPolicyV2()
@@ -699,15 +684,42 @@ func (s *Store) resolvePersonFactTargetWithOrganizationLocksTx(
 		return false, err
 	}
 	var removed []personfacts.CurrentProjection
-	if w != nil && projectable {
-		removed, err = w.withdraw(ctx, s, tx, generation.PersonID, current, resolvedClaims, resolver, descriptor, pin.Pinned, transactionTime)
+	if w != nil && (projectable || eligibility.Attribute != nil) {
+		withdrawalCurrent := current
+		if !projectable {
+			// Read an ineligible field for withdrawal only. Keep the write projector unset.
+			reader := personFactAttributeProjector{store: s, tx: tx, definition: *eligibility.Attribute}
+			withdrawalCurrent, err = reader.loadCurrent(ctx, generation.PersonID, descriptor)
+			if err != nil {
+				return false, err
+			}
+		}
+		removed, err = w.withdraw(ctx, s, tx, generation.PersonID, withdrawalCurrent, resolvedClaims, resolver, descriptor, resolvedAt, transactionTime)
 		if err != nil {
 			return false, err
 		}
-		if len(removed) > 0 {
+		if projectable && len(removed) > 0 {
 			current, err = projector.loadCurrent(ctx, generation.PersonID, descriptor)
 			if err != nil {
 				return false, err
+			}
+		}
+	}
+	if !projectable {
+		for index := range resolvedClaims {
+			resolvedClaims[index].Normalized = nil
+			if resolvedClaims[index].Failure == nil {
+				if eligibility.SensitivePolicyBlocked && supportedKind {
+					resolvedClaims[index].Failure = &personfacts.ValidationFailure{
+						Action: personfacts.DecisionPolicyRejected, Reason: personfacts.ReasonSensitivePolicy,
+						Detail: "sensitive target is disabled by policy",
+					}
+				} else {
+					resolvedClaims[index].Failure = &personfacts.ValidationFailure{
+						Action: personfacts.DecisionInvalid, Reason: personfacts.ReasonUnsupportedTarget,
+						Detail: "target is unavailable or ineligible for automatic projection",
+					}
+				}
 			}
 		}
 	}
@@ -3118,6 +3130,7 @@ func (s *Store) loadPersonFactTargetDescriptor(
 		}
 		eligibleWithSensitive := personFactAttributeEligible(*definition, true)
 		return descriptor, personFactTargetEligibility{
+			Attribute:     definition,
 			Supported:     personFactAttributeEligible(*definition, allowSensitive),
 			FreeTextField: definition.FieldType == AttributeFieldText || definition.FieldType == AttributeFieldTextarea,
 			SensitivePolicyBlocked: eligibleWithSensitive && definition.IsSensitive &&

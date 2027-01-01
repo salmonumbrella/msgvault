@@ -111,9 +111,10 @@ func (s *Store) TakeBackPersonResearchAttemptContext(ctx context.Context, person
 					SELECT 1 FROM person_enrichment_attempts a
 					JOIN person_enrichment_profiles p ON p.fingerprint = a.profile_fingerprint
 					LEFT JOIN person_enrichment_attempt_identities i ON i.attempt_id = a.id
-					WHERE a.person_id = binding.person_id AND a.state = 'succeeded' AND a.taken_back_at IS NULL
+					WHERE a.person_id = binding.person_id AND a.state = 'succeeded'
 						AND p.provider_namespace = binding.provider_namespace
-						AND (i.attempt_id IS NULL OR i.provider_person_id = binding.provider_person_id)
+						AND ((i.attempt_id IS NULL AND a.generated_schema = FALSE)
+							OR (a.taken_back_at IS NULL AND i.provider_person_id = binding.provider_person_id))
 				)`, personID, attemptID)
 			return err
 		})
@@ -170,14 +171,34 @@ func (s *Store) withdrawResearchFactsTx(ctx context.Context, tx *loggedTx, perso
 func (w *researchWithdrawal) withdraw(
 	ctx context.Context, s *Store, tx *loggedTx, personID int64, current []personfacts.CurrentProjection,
 	claims []personfacts.ResolvedClaim, resolver personfacts.Resolver, target personfacts.TargetDescriptor,
-	pinned bool, now time.Time,
+	resolvedAt, now time.Time,
 ) ([]personfacts.CurrentProjection, error) {
+	// Resolve once without pins or current values to find values the remaining claims would save.
+	resolverClaims, _ := personFactResolverClaims(claims)
+	resolution, err := resolver.Resolve(personfacts.ResolutionInput{
+		PersonID: personID, Target: target, ResolvedAt: resolvedAt, Policy: w.policy, Claims: resolverClaims,
+	})
+	if err != nil {
+		return nil, err
+	}
+	applied := make(map[string]bool)
+	for _, decision := range resolution.Decisions {
+		if decision.Action == personfacts.DecisionApplied {
+			applied[decision.ClaimKey] = true
+		}
+	}
+	supported := make(map[string]bool)
+	for _, claim := range claims {
+		if applied[claim.ClaimKey] && claim.Claim.Relation == personfacts.RelationSupport && claim.Normalized != nil {
+			supported[personfacts.DirectionKey(resolver.Policy.Version, target, *claim.Normalized)] = true
+		}
+	}
 	var removed []personfacts.CurrentProjection
 	for _, item := range current {
 		if _, ok := w.rows[item.Ref]; !ok {
 			continue
 		}
-		if pinned && supportedResearchValue(personID, claims, resolver, target, item.Normalized) {
+		if supported[personfacts.DirectionKey(resolver.Policy.Version, target, item.Normalized)] {
 			continue
 		}
 		if item.Ref.Kind == personFactProjectionKindEmployment {
@@ -200,21 +221,4 @@ func (w *researchWithdrawal) withdraw(
 		removed = append(removed, item)
 	}
 	return removed, nil
-}
-
-func supportedResearchValue(
-	personID int64, claims []personfacts.ResolvedClaim, resolver personfacts.Resolver,
-	target personfacts.TargetDescriptor, value personfacts.NormalizedValue,
-) bool {
-	key := personfacts.DirectionKey(resolver.Policy.Version, target, value)
-	for _, c := range claims {
-		if c.Normalized == nil || c.Claim.Relation != personfacts.RelationSupport ||
-			personfacts.DirectionKey(resolver.Policy.Version, target, *c.Normalized) != key {
-			continue
-		}
-		if supported, valid := resolver.ClaimEvidenceSupport(personID, c); supported && valid {
-			return true
-		}
-	}
-	return false
 }

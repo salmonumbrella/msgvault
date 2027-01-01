@@ -279,13 +279,23 @@ func TestTakeBackSharedResearch(t *testing.T) {
 	f.nextResearch(t, "1", "3")
 	_, err = st.CommitEnrichmentClaims(ctx, f.commit)
 	require.NoError(t, err)
+	jobs, err := st.ListEmploymentsContext(ctx, EmploymentFilter{PersonID: id})
+	require.NoError(t, err)
+	require.Len(t, jobs, 1)
+	values := policyFactValues(t, st, id)
+	require.Len(t, values, 1)
 	answer, err := st.TakeBackPersonResearchAttemptContext(ctx, id, first)
 	require.NoError(t, err)
 	assert.Empty(t, answer.Removed)
 	assert.Empty(t, answer.Kept)
 	assert.Equal(t, int64(1), enrichmentTableCount(t, st, "person_enrichment_provider_identities"))
-	assert.Len(t, policyFactValues(t, st, id), 1)
-	assert.Equal(t, int64(1), enrichmentTableCount(t, st, "employments"))
+	remaining := policyFactValues(t, st, id)
+	require.Len(t, remaining, 1)
+	assert.Equal(t, values[0].ID, remaining[0].ID)
+	after, err := st.ListEmploymentsContext(ctx, EmploymentFilter{PersonID: id})
+	require.NoError(t, err)
+	require.Len(t, after, 1)
+	assert.Equal(t, jobs[0].ID, after[0].ID)
 	answer, err = st.TakeBackPersonResearchAttemptContext(ctx, id, f.attempt.ID)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"Primary channel", "Role"}, answer.Removed)
@@ -295,6 +305,13 @@ func TestTakeBackSharedResearch(t *testing.T) {
 }
 
 func TestTakeBackKeepsOwnerEdits(t *testing.T) {
+	for _, edit := range []string{"retitle", "set primary", "update primary"} {
+		t.Run(edit, func(t *testing.T) { testTakeBackOwnerEdit(t, edit) })
+	}
+}
+
+func testTakeBackOwnerEdit(t *testing.T, edit string) {
+	t.Helper()
 	ctx := t.Context()
 	st, id, _ := newPersonFactProjectionStore(t)
 	f := enrichmentResultWithTarget(t, st, id, "employment", `{"organization":{"name":"Example Company","domain":"company.example"},"title":"Engineer"}`)
@@ -302,14 +319,46 @@ func TestTakeBackKeepsOwnerEdits(t *testing.T) {
 	f.reseal(t)
 	_, err := st.CommitEnrichmentClaims(ctx, f.commit)
 	require.NoError(t, err)
+	first := f.attempt.ID
+	if edit == "retitle" {
+		// A weak repeat lookup cannot independently justify keeping the other job.
+		f.nextResearch(t, "1", "3")
+		for i := range f.result.Claims {
+			f.result.Claims[i].Evidence[0].Authority = personfacts.AuthorityAggregator
+		}
+		f.reseal(t)
+		_, err = st.CommitEnrichmentClaims(ctx, f.commit)
+		require.NoError(t, err)
+	}
 	jobs, err := st.ListEmploymentsContext(ctx, EmploymentFilter{PersonID: id})
 	require.NoError(t, err)
 	require.Len(t, jobs, 2)
 	job := jobs[0]
-	_, err = st.UpdateEmploymentContext(ctx, job.ID, job.Revision, EmploymentInput{
-		PersonID: id, OrganizationID: job.OrganizationID, Title: new("Owner edit"),
-		Source: job.Source, SourceRef: job.SourceRef, IsCurrent: &job.IsCurrent,
-	})
+	if job.IsPrimary {
+		job = jobs[1]
+	}
+	switch edit {
+	case "set primary":
+		_, err = st.SetPrimaryEmploymentContext(ctx, job.ID, job.Revision)
+	case "update primary":
+		for _, other := range jobs {
+			if other.IsPrimary {
+				_, err = st.UpdateEmploymentContext(ctx, other.ID, other.Revision, EmploymentInput{
+					PersonID: id, OrganizationID: other.OrganizationID, Title: other.Title, IsCurrent: &other.IsCurrent,
+					IsPrimary: new(false), Source: other.Source, SourceRef: other.SourceRef})
+				require.NoError(t, err)
+			}
+		}
+		_, err = st.UpdateEmploymentContext(ctx, job.ID, job.Revision, EmploymentInput{
+			PersonID: id, OrganizationID: job.OrganizationID, Title: job.Title, IsCurrent: &job.IsCurrent,
+			IsPrimary: new(true), Source: job.Source, SourceRef: job.SourceRef, Confidence: job.Confidence})
+	case "retitle":
+		job.Title = new("Owner edit")
+		_, err = st.UpdateEmploymentContext(ctx, job.ID, job.Revision, EmploymentInput{
+			PersonID: id, OrganizationID: job.OrganizationID, Title: job.Title,
+			Source: job.Source, SourceRef: job.SourceRef, IsCurrent: &job.IsCurrent,
+		})
+	}
 	require.NoError(t, err)
 	values := policyFactValues(t, st, id)
 	require.Len(t, values, 1)
@@ -322,7 +371,7 @@ func TestTakeBackKeepsOwnerEdits(t *testing.T) {
 	require.NoError(t, err)
 	work, err := f.repo.ListPersonEnrichmentWorkContext(ctx, enrichment.PersonEnrichmentWorkFilter{PersonID: id, Limit: 10})
 	require.NoError(t, err)
-	answer, err := st.TakeBackPersonResearchAttemptContext(ctx, id, f.attempt.ID)
+	answer, err := st.TakeBackPersonResearchAttemptContext(ctx, id, first)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"Primary channel", "Role"}, answer.Kept)
 	assert.Equal(t, []string{"Role"}, answer.Removed)
@@ -335,9 +384,16 @@ func TestTakeBackKeepsOwnerEdits(t *testing.T) {
 	jobs, err = st.ListEmploymentsContext(ctx, EmploymentFilter{PersonID: id})
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
-	assert.Equal(t, new("Owner edit"), jobs[0].Title)
+	assert.Equal(t, job.Title, jobs[0].Title)
+	assert.Equal(t, job.ID, jobs[0].ID)
+	if edit != "retitle" {
+		assert.True(t, jobs[0].IsPrimary)
+		assert.Equal(t, ProvenanceUser, jobs[0].Source)
+		assert.Nil(t, jobs[0].SourceRef)
+		assert.Nil(t, jobs[0].Confidence)
+	}
 	require.NoError(t, st.DeleteEmploymentContext(ctx, jobs[0].ID, jobs[0].Revision))
-	replay, err := st.TakeBackPersonResearchAttemptContext(ctx, id, f.attempt.ID)
+	replay, err := st.TakeBackPersonResearchAttemptContext(ctx, id, first)
 	require.NoError(t, err)
 	assert.Equal(t, answer, replay)
 }
@@ -411,7 +467,7 @@ func TestTakeBackSharedPageAndMerge(t *testing.T) {
 	require.Equal(t, personenrichment.ClaimApplied, out.Status)
 	survivor, err := st.GetPersonContext(ctx, other.ID)
 	require.NoError(t, err)
-	_, err = st.MergePersonsContext(ctx, PersonMergeRequest{
+	merged, err := st.MergePersonsContext(ctx, PersonMergeRequest{
 		SurvivorID: other.ID, AbsorbedID: absorbed.ID,
 		ExpectedSurvivorRevision: survivor.Revision, ExpectedAbsorbedRevision: absorbed.Revision,
 		Actor: "owner", IdempotencyKey: "research-merge",
@@ -425,6 +481,71 @@ func TestTakeBackSharedPageAndMerge(t *testing.T) {
 	out, err = st.CommitEnrichmentClaims(ctx, f.commit)
 	require.NoError(t, err)
 	assert.Equal(t, personenrichment.ClaimSuppressed, out.Status)
+	split, err := st.SplitPersonMergeContext(ctx, PersonSplitRequest{
+		SourcePersonID: other.ID, MergeID: merged.Merge.ID, ParticipantIDs: absorbed.ParticipantIDs,
+		ExpectedSourceRevision: merged.Person.Revision, Actor: "owner", IdempotencyKey: "research-split",
+	})
+	require.NoError(t, err)
+	f.person = &split.NewPerson
+	f.nextResearch(t, "1", "6")
+	out, err = st.CommitEnrichmentClaims(ctx, f.commit)
+	require.NoError(t, err)
+	assert.Equal(t, personenrichment.ClaimSuppressed, out.Status)
+	f.person = other
+	f.nextResearch(t, "1", "7")
+	out, err = st.CommitEnrichmentClaims(ctx, f.commit)
+	require.NoError(t, err)
+	assert.Equal(t, personenrichment.ClaimApplied, out.Status)
+}
+
+func TestTakeBackIneligibleAttribute(t *testing.T) {
+	ctx := t.Context()
+	f := newEnrichmentResultFixture(t)
+	st := f.store
+	_, err := st.CommitEnrichmentClaims(ctx, f.commit)
+	require.NoError(t, err)
+	def, err := st.GetAttributeDefinitionBySlugContext(ctx, AttributeObjectPerson, AttributeSlugPrimaryChannel)
+	require.NoError(t, err)
+	_, err = st.UpdateAttributeDefinitionContext(ctx, def.ID, def.Revision, AttributeDefinitionUpdate{IsActive: new(false)})
+	require.NoError(t, err)
+	answer, err := st.TakeBackPersonResearchAttemptContext(ctx, f.person.ID, f.attempt.ID)
+	require.NoError(t, err)
+	assert.Contains(t, answer.Removed, "Primary channel")
+	assert.Empty(t, policyFactValues(t, st, f.person.ID))
+}
+
+func TestTakeBackBindingWithoutRecordedID(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
+			ctx := t.Context()
+			f := newEnrichmentResultFixture(t)
+			st := f.store
+			ids := f.result.ProviderPersonIDs
+			f.result.ProviderPersonIDs = nil
+			f.reseal(t)
+			_, err := st.CommitEnrichmentClaims(ctx, f.commit)
+			require.NoError(t, err)
+			if legacy {
+				_, err = st.DB().ExecContext(ctx, st.Rebind(`UPDATE person_enrichment_attempts SET generated_schema=FALSE, generated_schema_hash=NULL WHERE id=?`), f.attempt.ID)
+				require.NoError(t, err)
+				_, err = st.TakeBackPersonResearchAttemptContext(ctx, f.person.ID, f.attempt.ID)
+				require.NoError(t, err)
+			}
+			f.result.ProviderPersonIDs = ids
+			f.nextResearch(t, "1", "3")
+			out, err := st.CommitEnrichmentClaims(ctx, f.commit)
+			require.NoError(t, err)
+			require.Equal(t, personenrichment.ClaimApplied, out.Status)
+			_, err = st.TakeBackPersonResearchAttemptContext(ctx, f.person.ID, f.attempt.ID)
+			require.NoError(t, err)
+			bindings := enrichmentTableCount(t, st, "person_enrichment_provider_identities")
+			if legacy {
+				assert.Equal(t, int64(1), bindings)
+			} else {
+				assert.Zero(t, bindings)
+			}
+		})
+	}
 }
 
 func TestTakeBackRestoresEarlierFact(t *testing.T) {

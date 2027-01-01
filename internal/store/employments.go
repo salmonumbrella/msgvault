@@ -156,6 +156,9 @@ func (s *Store) UpdateEmploymentContext(ctx context.Context, id, expectedRevisio
 			if err != nil {
 				return err
 			}
+			if input.IsPrimary != nil && *input.IsPrimary && !snapshot.IsPrimary {
+				input.Source, input.SourceRef, input.Confidence = ProvenanceUser, nil, nil
+			}
 			employment, err = s.reviseEmploymentTx(ctx, tx, id, expectedRevision, input)
 			if err != nil {
 				return err
@@ -262,7 +265,10 @@ func (s *Store) setPrimaryEmploymentOnce(ctx context.Context, id, expectedRevisi
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`UPDATE employments SET is_primary = ?, revision = revision + 1, updated_at = %s WHERE person_id = ? AND id <> ? AND %s`, s.dialect.Now(), s.dialect.BoolTrueExpr("is_primary")), false, current.PersonID, id); err != nil {
 			return fmt.Errorf("demote primary employment: %w", err)
 		}
-		employment, err = scanEmployment(tx.QueryRowContext(ctx, fmt.Sprintf(`UPDATE employments SET is_primary = ?, revision = revision + 1, updated_at = %s WHERE id = ? AND revision = ? RETURNING %s`, s.dialect.Now(), employmentColumns), true, id, expectedRevision))
+		employment, err = scanEmployment(tx.QueryRowContext(ctx, fmt.Sprintf(`UPDATE employments
+			SET is_primary = ?, source = 'user', source_ref = NULL, confidence = NULL,
+				revision = revision + 1, updated_at = %s
+			WHERE id = ? AND revision = ? RETURNING %s`, s.dialect.Now(), employmentColumns), true, id, expectedRevision))
 		if errors.Is(err, sql.ErrNoRows) {
 			return s.employmentCASMissTx(ctx, tx, id)
 		}
