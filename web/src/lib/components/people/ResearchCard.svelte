@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, ConfirmDialog, Disclosure, Menu, MenuContent, MenuItem, MenuTrigger, Spinner } from '@kenn-io/kit-ui';
+  import { Button, ConfirmDialog, Menu, MenuContent, MenuItem, MenuTrigger, Spinner } from '@kenn-io/kit-ui';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import { onDestroy, tick, untrack } from 'svelte';
   import type { APIClient } from '../../api/client';
@@ -93,12 +93,6 @@
     return [...new Set([citation.publisher, URL.parse(citation.canonical_url)?.host])].filter(Boolean).join(' · ');
   }
 
-  function otherPages(item: PersonResearchAttempt): string[] {
-    const cited = new Set(item.citations.map(citation => citation.canonical_url));
-    return [...new Set(item.sources.filter(source => source.outcome !== 'cited' && !cited.has(source.canonical_url))
-      .map(source => source.canonical_url))];
-  }
-
   function takeBackSentence({ removed, kept }: PersonResearchTakeBack): string {
     return [removed.length && `Removed: ${removed.join(', ')}.`, kept.length && `Kept, because you changed them: ${kept.join(', ')}.`]
       .filter(Boolean).join(' ') || "Nothing was removed: no saved detail came only from this lookup.";
@@ -177,8 +171,7 @@
 
 {#snippet lookup(item: PersonResearchAttempt)}
   {@const noneSaved = item.findings.length > 0 && item.findings.every(finding => finding.action !== 'applied')}
-  {@const pages = otherPages(item)}
-  {#if noneSaved}<p class="muted">Nothing was saved from this lookup. Details are saved only when other evidence, such as your mail, supports them.</p>{/if}
+  {#if noneSaved && !item.attempt.taken_back_at}<p class="muted">Nothing was saved from this lookup. Details are saved only when other evidence, such as your mail, supports them.</p>{/if}
   {#if item.findings.length}
     <div class="rows">
       {#each item.findings as finding (finding.decision_key)}
@@ -196,7 +189,7 @@
   {/if}
   {#if item.citations.length}
     <h4>Sources ({item.citations.length})</h4>
-    {#if !off && item.citations.some(citation => !controller.isSaved(citation, points))}<p class="muted">Saving a link cancels a waiting lookup and can start another paid one.</p>{/if}
+    {#if !off && providers.length && item.citations.some(citation => !controller.isSaved(citation, points))}<p class="muted">Saving a link cancels a waiting lookup and can start another paid one.</p>{/if}
     <div class="rows">
       {#each item.citations as citation, index (citation.id)}
         {@const title = citation.title || citation.canonical_url}
@@ -210,13 +203,8 @@
         </DetailRow>
       {/each}
     </div>
-  {:else if item.outcome === 'Found' && item.findings.length && !item.sources.length}
+  {:else if item.outcome === 'Found' && item.findings.length}
     <p class="muted">The provider didn't say which pages it used.</p>
-  {/if}
-  {#if pages.length}
-    <Disclosure variant="plain" class="fold" title={`Other pages checked (${pages.length})`}>
-      <ul>{#each pages as url (url)}<li><a href={url} target="_blank" rel="noreferrer">{url}</a></li>{/each}</ul>
-    </Disclosure>
   {/if}
 {/snippet}
 
@@ -226,7 +214,7 @@
       {#snippet fold()}<div class="lookup older">{@render lookup(item)}</div>{/snippet}
       <DetailRow actionLabel={`lookup of ${formatShortDateTime(item.attempt.created_at)}`} menu={menu(item)}
         description={`${formatShortDateTime(item.attempt.created_at)} · ${item.provider}`}
-        details={item.findings.length || item.citations.length || item.sources.length ? fold : undefined}>
+        details={item.findings.length || item.citations.length ? fold : undefined}>
         {@render outcome(item)}
       </DetailRow>
     {/each}
@@ -238,7 +226,7 @@
 
 <div bind:this={root}>
   <DetailSection title="Research" {control}
-    summary={latest ? `${formatShortDateTime(latest.attempt.created_at)} · ${latest.provider}` : undefined}
+    summary={latest ? `${formatShortDateTime(latest.attempt.created_at)}\u00a0· ${latest.provider}` : undefined}
     history={older.length ? olderLookups : undefined}
     historyLabel={`${older.length}${controller.hasMore ? '+' : ''} older ${older.length === 1 ? 'lookup' : 'lookups'}`}>
     <div class="research" tabindex="-1">
@@ -317,10 +305,11 @@
   .spinner { display: inline-flex; margin-right: var(--space-group); vertical-align: middle; }
   .pending { display: flex; align-items: flex-start; }
   .pending .spinner { align-items: center; height: var(--type-body-line); }
-  h4, p, ul { margin: 0; }
+  h4, p { margin: 0; }
+  /* Sources start their own group, apart from the buttons above. */
+  .lookup > h4 { margin-top: var(--row-pad-y); }
   h4 { color: var(--text-muted); font-size: var(--type-heading-size); font-weight: 500; line-height: var(--type-heading-line); }
   .muted { color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); overflow-wrap: anywhere; }
-  ul { padding: 0; list-style: none; font-size: var(--type-meta-size); line-height: var(--type-meta-line); overflow-wrap: anywhere; }
   a { color: var(--link-ink); }
   /* A title that is an address starts beside its number instead of wrapping whole to the next line. */
   .address { word-break: break-all; }

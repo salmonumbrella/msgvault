@@ -131,15 +131,12 @@ it.each([201, 409])('saves a cited page as a link, keeping focus on its row (%i)
   expect(onChanged).toHaveBeenCalledTimes(1);
 });
 
-it('shows an already saved link, and folds pages that were only checked', async () => {
-  const other = 'https://other.example.test/page';
-  mount([page([attempt(1, { sources: [{ canonical_url: source.canonical_url, outcome: 'cited' }, { canonical_url: other, outcome: 'failed' }] })])], {
+it('shows an already saved link', async () => {
+  mount([page([attempt(1)])], {
     profile: { ...profile, structuredProfile: { contact_points: [{ address_kind: 'url', normalized_value: source.canonical_url }] } },
   });
   expect(await screen.findByText('Saved as a link')).toBeDefined();
   expect(screen.queryByRole('button', { name: /^Save as link/ })).toBeNull();
-  await fireEvent.click(screen.getByText('Other pages checked (1)'));
-  expect(screen.getByRole('link', { name: other }).getAttribute('target')).toBe('_blank');
 });
 
 it('says when a provider lists no pages', async () => {
@@ -147,14 +144,18 @@ it('says when a provider lists no pages', async () => {
   expect(await screen.findByText("The provider didn't say which pages it used.")).toBeDefined();
 });
 
-it.each([true, false])('warns that saving a link can cost only while lookups are on: %s', async enabled => {
-  mount([page([attempt(1)], enabled ? [provider] : [], enabled)]);
+it.each([
+  [true, [provider], true],
+  [false, [], false],
+  [true, [], false],
+])('warns that saving a link can cost only when a lookup could start: on %s, providers %o', async (enabled, providers, warns) => {
+  mount([page([attempt(1)], providers, enabled)]);
   expect(await screen.findByRole('button', { name: /^Save as link/ })).toBeDefined();
-  expect(screen.queryByText(/can start another paid one/) !== null).toBe(enabled);
+  expect(screen.queryByText(/can start another paid one/) !== null).toBe(warns);
 });
 
 it('shows the server refusal once', async () => {
-  mount([page(), Response.json({ message: 'A provider call is running.' }, { status: 409 }), page()]);
+  mount([page(), Response.json({ message: 'A provider call is running' }, { status: 409 }), page()]);
   await fireEvent.click(await screen.findByRole('button', { name: 'Look up' }));
   expect((await screen.findByRole('alert')).textContent).toContain('A provider call is running.');
   expect(screen.getAllByRole('alert')).toHaveLength(1);
@@ -197,6 +198,7 @@ it.each([
   expect(screen.queryByRole('button', { name: /^Actions for/ })).toBeNull();
   await fireEvent.click(button('Details'));
   expect(screen.getByText('Example City')).toBeDefined();
+  expect(screen.queryByText(/Details are saved only when/)).toBeNull();
 });
 
 it('asks for older lookups from the folded history', async () => {

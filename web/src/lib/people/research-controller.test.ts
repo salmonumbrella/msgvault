@@ -57,7 +57,7 @@ it('reuses an uncertain start key, then tracks before starting the same lookup',
     Response.json({ tracked: true }), Response.json({ run_id: 2 }, { status: 202 }));
   await controller.setPerson(7);
   await controller.start('abc');
-  expect(controller.actionError).toBe('Busy');
+  expect(controller.actionError).toBe('Busy.');
   await controller.start('abc');
   expect(controller.needsTracking).toBe('abc');
   await controller.trackAndStart();

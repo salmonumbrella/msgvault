@@ -38,7 +38,7 @@ func State(ctx context.Context, st *enrichment.Store, profile personenrichment.P
 	state, err := st.PersonEnrichmentProviderStateContext(ctx, profile)
 	if err == nil && state.Notice == "" && credentials != nil {
 		if _, ok, keyErr := credentials(profile); keyErr != nil {
-			state.Notice = "Can't read the API key for " + profile.Name
+			state.Notice = "Can't read the API key for " + profile.Name + "."
 		} else if !ok {
 			state.Notice = "Lookups wait because there is no API key for " + profile.Name + ". Add one in Settings > People."
 		}

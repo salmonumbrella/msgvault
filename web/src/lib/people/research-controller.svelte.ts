@@ -8,6 +8,9 @@ import type { APIResponse } from '../api/runtime';
 
 type Link = Pick<Citation, 'id' | 'canonical_url'>;
 
+// The card shows server errors as sentences, and most arrive without a period.
+const sentence = (message: string) => /[.!?]$/.test(message) ? message : `${message}.`;
+
 export class ResearchController {
   data = $state.raw<PersonResearchResponse>();
   loading = $state(false);
@@ -76,7 +79,7 @@ export class ResearchController {
       const { data, error } = await getPersonResearch({ id: personID }, { limit: this.limit }, { ...this.client, signal });
       if (signal.aborted) return;
       if (!data?.providers) {
-        this.error = error?.message || 'Unable to load lookups.';
+        this.error = sentence(error?.message || 'Unable to load lookups');
         return;
       }
       const finished = this.data?.providers.some(p => p.waiting && !data.providers.some(next => next.fingerprint === p.fingerprint && next.waiting));
@@ -169,7 +172,7 @@ export class ResearchController {
       const { response, error } = await send(this.personID, signal);
       if (signal.aborted) return;
       if (response.ok || error?.error === 'contact_point_exists') this.onChanged();
-      else if (!this.needsTracking) this.actionError = error?.message || 'Unable to update lookups.';
+      else if (!this.needsTracking) this.actionError = sentence(error?.message || 'Unable to update lookups');
     } catch {
       if (!signal.aborted) this.actionError = 'Unable to update lookups.';
     } finally {
