@@ -29,7 +29,10 @@ func (s *Store) ListPersonMergesPageContext(
 }
 
 func (s *Store) ListRecentPersonMergesContext(ctx context.Context, limit, offset int) ([]PersonMergeSummary, error) {
-	return s.listPersonMergesPage(ctx, 0, limit, offset)
+	if limit <= 0 {
+		limit = 50
+	}
+	return s.listPersonMergesPage(ctx, 0, min(limit, 100), offset)
 }
 
 func (s *Store) listPersonMergesPage(ctx context.Context, personID int64, limit, offset int) ([]PersonMergeSummary, error) {
@@ -779,41 +782,47 @@ type PersonSuccessor struct {
 	Restored    bool   `json:"restored"`
 }
 
-// GetPersonSuccessorContext resolves retired links only. A partial split leaves
-// the alias on the source, so also count live holders of absorbed participants.
+// GetPersonSuccessorContext resolves retired links only. A partial split can
+// leave the alias on the source even after all the original addresses moved.
 func (s *Store) GetPersonSuccessorContext(ctx context.Context, id int64) (*PersonSuccessor, error) {
 	var result PersonSuccessor
 	err := s.db.QueryRowContext(ctx, s.Rebind(`WITH RECURSIVE retired AS (
-		SELECT m.id, m.absorbed_person_id, a.surviving_person_id, m.current_person_id
+		SELECT m.id, m.absorbed_person_id, COALESCE(a.surviving_person_id, m.current_person_id) AS successor
 		FROM person_merges m LEFT JOIN person_uid_aliases a ON a.retired_uid = m.absorbed_uid
-		WHERE m.absorbed_person_id = ?
-	), absorbed AS (
+		WHERE m.absorbed_person_id = ? AND COALESCE(a.surviving_person_id, m.current_person_id) IS NOT NULL
+	), own AS (
 		SELECT l.participant_id FROM person_merge_participants l
 		JOIN retired r ON r.id = l.merge_id
-		LEFT JOIN person_splits s ON s.id = l.split_id
-		-- An earlier merge's split returns its own participants.
-		WHERE l.origin_side = 'absorbed' AND (s.id IS NULL OR s.merge_id >= r.id)
-	), holders AS (
-		SELECT COALESCE(surviving_person_id, current_person_id) AS person_id FROM retired
-		UNION
-		SELECT b.person_id FROM person_participants b JOIN absorbed a ON a.participant_id = b.participant_id
+		WHERE l.origin_side = 'absorbed'
+		-- Exclude addresses this person acquired by absorbing others.
+		EXCEPT
+		SELECT e.participant_id FROM retired r
+		JOIN person_merges m ON m.survivor_person_id_at_merge = r.absorbed_person_id
+		JOIN person_merge_participants e ON e.merge_id = m.id
+		WHERE e.origin_side = 'absorbed'
+	), holder AS (
+		SELECT b.person_id FROM own o
+		JOIN person_participants b ON b.participant_id = o.participant_id
+		GROUP BY b.person_id HAVING COUNT(*) = (SELECT COUNT(*) FROM own)
+		UNION ALL
+		SELECT successor FROM retired WHERE NOT EXISTS (SELECT 1 FROM own)
 	), restored(person_id) AS (
 		SELECT absorbed_person_id FROM retired
 		UNION
+		-- Only a single split of the whole absorbed side restores its identity.
 		SELECT sp.new_person_id FROM restored r
 		JOIN person_merges m ON m.absorbed_person_id = r.person_id
-		JOIN person_splits sp ON sp.merge_id = m.id OR sp.id IN (
-			SELECT split_id FROM person_merge_participants
-			WHERE merge_id = m.id AND origin_side = 'absorbed'
+		JOIN person_splits sp ON sp.merge_id = m.id
+		WHERE NOT EXISTS (
+			SELECT 1 FROM person_merge_participants x
+			WHERE x.merge_id = m.id AND x.origin_side = 'absorbed'
+			  AND (x.split_id IS NULL OR x.split_id <> sp.id)
 		)
 	)
 	SELECT p.id, COALESCE(p.display_name, ''), EXISTS (
 		SELECT 1 FROM restored WHERE person_id = p.id
-		AND p.id IN (SELECT surviving_person_id FROM retired)
 	)
-	FROM persons p
-	WHERE p.id IN (SELECT COALESCE(surviving_person_id, current_person_id) FROM retired)
-	  AND (SELECT COUNT(person_id) FROM holders) = 1`), id).
+	FROM persons p JOIN holder h ON h.person_id = p.id`), id).
 		Scan(&result.PersonID, &result.DisplayName, &result.Restored)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrPersonNotFound

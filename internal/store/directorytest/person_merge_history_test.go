@@ -44,7 +44,10 @@ func TestRecentPersonMerges(t *testing.T) {
 
 func TestPersonSuccessor(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"chain", "split chain", "split earlier", "restored twice", "reused", "partial", "deleted"} {
+	for _, scenario := range []string{
+		"chain", "split chain", "split earlier", "undo both", "undo both then merge",
+		"split remaining", "merge into earlier", "partial then merge", "restored twice", "reused", "partial", "deleted",
+	} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
 			st := testutil.NewTestStore(t)
@@ -62,36 +65,55 @@ func TestPersonSuccessor(t *testing.T) {
 			} else {
 				middle := storetest.MustPromotedPerson(ctx, t, st, "middle@example.com", "Middle")
 				merged := mergeHistoryPeople(t, st, middle, old)
-				split := func(m *store.PersonMergeResult, ids []int64) *store.Person {
+				split := func(m *store.PersonMergeResult, ids []int64) *store.PersonSplitResult {
 					t.Helper()
 					result, err := st.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
 						SourcePersonID: m.Person.ID, MergeID: m.Merge.ID, ParticipantIDs: ids,
-						ExpectedSourceRevision: m.Person.Revision, IdempotencyKey: "split-" + m.Person.VCardUID, Actor: "test",
+						ExpectedSourceRevision: m.Person.Revision, IdempotencyKey: "split-" + m.Merge.AbsorbedVCardUID, Actor: "test",
 					})
 					require.NoError(t, err)
-					return &result.NewPerson
+					return result
 				}
 				ids := []int64{first, second}
 				switch scenario {
-				case "chain", "split chain", "split earlier":
+				case "chain", "split chain", "split earlier", "undo both", "undo both then merge",
+					"split remaining", "merge into earlier":
 					last := storetest.MustPromotedPerson(ctx, t, st, "last@example.com", "Last")
 					next := mergeHistoryPeople(t, st, last, &merged.Person)
 					want = &next.Person
 					switch scenario {
 					case "split chain":
-						want = split(next, merged.Person.ParticipantIDs)
-					case "split earlier":
-						split(&store.PersonMergeResult{Person: next.Person, Merge: merged.Merge}, ids)
+						want = &split(next, merged.Person.ParticipantIDs).NewPerson
+					case "undo both", "undo both then merge":
+						restored := split(next, merged.Person.ParticipantIDs)
+						earlier := split(&store.PersonMergeResult{Person: restored.NewPerson, Merge: merged.Merge}, ids)
+						want = &earlier.SourcePerson
+						if scenario == "undo both then merge" {
+							want = &mergeHistoryPeople(t, st, &restored.SourcePerson, want).Person
+						}
+						old = middle
+					case "split earlier", "split remaining", "merge into earlier":
+						earlier := split(&store.PersonMergeResult{Person: next.Person, Merge: merged.Merge}, ids)
+						switch scenario {
+						case "split remaining":
+							next.Person = earlier.SourcePerson
+							want = &split(next, middle.ParticipantIDs).NewPerson
+						case "merge into earlier":
+							want = &mergeHistoryPeople(t, st, &earlier.NewPerson, &earlier.SourcePerson).Person
+						}
 						old = middle
 					}
+				case "partial then merge":
+					part := split(merged, ids[:1])
+					want = &mergeHistoryPeople(t, st, &part.NewPerson, &part.SourcePerson).Person
 				case "partial":
 					split(merged, ids[:1])
 				case "restored twice":
-					restored := split(merged, ids)
+					restored := &split(merged, ids).NewPerson
 					last := storetest.MustPromotedPerson(ctx, t, st, "last@example.com", "Last")
-					want = split(mergeHistoryPeople(t, st, last, restored), ids)
+					want = &split(mergeHistoryPeople(t, st, last, restored), ids).NewPerson
 				case "reused":
-					restored := split(merged, ids)
+					restored := &split(merged, ids).NewPerson
 					require.NoError(t, st.DeletePersonContext(ctx, restored.ID, restored.Revision))
 					_, created, err := st.CreatePersonFromParticipant(first)
 					require.NoError(t, err)
@@ -105,7 +127,7 @@ func TestPersonSuccessor(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, want.ID, got.PersonID)
-			assert.Equal(t, scenario == "restored twice", got.Restored)
+			assert.Equal(t, scenario == "restored twice" || scenario == "undo both", got.Restored)
 			if want.DisplayName != nil {
 				assert.Equal(t, *want.DisplayName, got.DisplayName)
 			}
