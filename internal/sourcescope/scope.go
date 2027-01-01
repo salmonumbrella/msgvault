@@ -11,6 +11,17 @@ import (
 
 type contextKey struct{}
 type incomingKey struct{}
+type excludedTypeKey struct{}
+
+// WithoutMessageType excludes a message type from a scoped read.
+func WithoutMessageType(ctx context.Context, messageType string) context.Context {
+	return context.WithValue(ctx, excludedTypeKey{}, messageType)
+}
+
+// MessageRestricted reports whether source-wide counts or queries would include hidden messages.
+func MessageRestricted(ctx context.Context) bool {
+	return ctx.Value(excludedTypeKey{}) != nil || IncomingRestricted(ctx)
+}
 
 // IncomingRestricted reports whether an incoming sender scope was installed.
 func IncomingRestricted(ctx context.Context) bool {
@@ -48,8 +59,19 @@ func ConversationTitle(ctx context.Context, sourceID int64, title string) string
 	return title
 }
 
-// IncomingPredicate restricts messages to their source's literal From snapshots.
+// IncomingPredicate applies message type and sender restrictions. message is
+// the qualified ID column of the messages table.
 func IncomingPredicate(ctx context.Context, message, source string, lower func(string) string) (string, []any) {
+	predicate, args := senderPredicate(ctx, message, source, lower)
+	if excluded, ok := ctx.Value(excludedTypeKey{}).(string); ok {
+		alias := strings.TrimSuffix(message, ".id")
+		predicate += " AND COALESCE(" + alias + ".message_type, '') <> ?"
+		args = append(args, excluded)
+	}
+	return predicate, args
+}
+
+func senderPredicate(ctx context.Context, message, source string, lower func(string) string) (string, []any) {
 	senders, ok := ctx.Value(incomingKey{}).(map[int64][]string)
 	if !ok {
 		return "1=1", nil

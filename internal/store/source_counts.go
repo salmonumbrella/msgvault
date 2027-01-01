@@ -20,9 +20,9 @@ type SourceMessageCounts struct {
 // SourceMessageCountsContext returns the stored SourceMessageCounts of every
 // source. Sources without a row have no counted messages (their counts are
 // zero). Triggers on messages keep the rows current in the writing
-// transaction, so the read never scans messages.
+// transaction. Reads with message restrictions count only visible rows instead.
 func (s *Store) SourceMessageCountsContext(ctx context.Context) (map[int64]SourceMessageCounts, error) {
-	if sourcescope.IncomingRestricted(ctx) {
+	if sourcescope.MessageRestricted(ctx) {
 		return s.incomingScopedSourceMessageCountsContext(ctx)
 	}
 	rows, err := s.db.QueryContext(ctx, `

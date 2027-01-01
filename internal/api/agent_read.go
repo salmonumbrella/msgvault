@@ -165,6 +165,14 @@ func (s *Server) beginAgentRead(req *http.Request, operation string, grant *agen
 	if grant != nil && !grant.HasPermission(agentgrant.PermissionVerificationRead) {
 		readContext = sourcescope.WithoutCodes(readContext)
 	}
+	if grant != nil && !grant.HasPermission(agentgrant.PermissionCalendarEventRead) {
+		switch operation {
+		case "getMessage", "getCLIMessage", "getCLIMessageThread":
+			// Let refuseCalendarEvent return 403 for an otherwise accessible event.
+		default:
+			readContext = sourcescope.WithoutMessageType(readContext, gcal.MessageTypeCalendarEvent)
+		}
+	}
 	*req = *req.WithContext(readContext)
 	if apiErr := s.authorizeAgentRead(req, operation, grant, permission, indexGeneration, indexComplete); apiErr != nil {
 		release()

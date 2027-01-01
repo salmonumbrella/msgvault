@@ -1528,6 +1528,64 @@ func TestCleanSenderUsesPhoneWithoutEmail(t *testing.T) {
 	assert.Equal(t, []string{"", "sam@example.net", ""}, []string{name, email, phone})
 }
 
+func TestAgentCalendarEventDiscovery(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	src, _, err := testutil.CreateIndexedSourceMessage(t.Context(), st, "reader@example.test", "mail", "Board mail", "")
+	require.NoError(t, err)
+	eventID, err := st.PersistMessageContext(t.Context(), &store.MessagePersistData{
+		Message: &store.Message{SourceID: src.ID, SourceMessageID: "event", MessageType: gcal.MessageTypeCalendarEvent,
+			Subject: sql.NullString{String: "Board meeting", Valid: true}},
+		Conversation: &store.ConversationPersistData{SourceConversationID: "event", ConversationType: "calendar"},
+	})
+	require.NoError(t, err)
+	require.NoError(t, st.UpsertFTSContext(t.Context(), eventID, "Board meeting", "", "", "", ""))
+	require.NoError(t, testutil.CheckMessageCodes(t.Context(), st))
+	cfg := &config.Config{HomeDir: t.TempDir(), Data: config.DataConfig{DataDir: t.TempDir()}, Server: config.ServerConfig{APIKey: "owner", AgentAccess: true}}
+	srv := NewServerWithOptions(ServerOptions{Config: cfg, Store: st, Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), Logger: testLogger()})
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
+	for _, allowed := range []bool{false, true} {
+		permissions := []agentgrant.Permission{agentgrant.PermissionSearchRead, agentgrant.PermissionStatsRead}
+		count := 1
+		if allowed {
+			permissions = append(permissions, agentgrant.PermissionCalendarEventRead)
+			count++
+		}
+		_, token, _, err := srv.agentGrants.Issue("reader", permissions, []agentgrant.SourceRef{{ID: src.ID, Type: src.SourceType, Identifier: src.Identifier}}, time.Time{})
+		require.NoError(t, err)
+		for path, field := range map[string]string{
+			"messages": "", "messages/changes": "", "search?q=Board": "", "messages/filter": "",
+			"cli/search?q=Board": "", "search/fast?q=Board": "", "search/deep?q=Board": "",
+			"stats": "total_messages", "cli/stats": "total_messages", "stats/total?search_scope=true": "message_count",
+			"cli/accounts": "message_count", "cli/collections": "message_count",
+		} {
+			t.Run(fmt.Sprintf("%s/calendar=%t", path, allowed), func(t *testing.T) {
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/"+path, nil)
+				r.Header.Set(apiprotocol.AgentTokenHeader, token)
+				w := httptest.NewRecorder()
+				srv.Router().ServeHTTP(w, r)
+				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+				if field != "" {
+					assert.Contains(t, w.Body.String(), fmt.Sprintf(`"%s":%d`, field, count))
+					return
+				}
+				assert.Contains(t, w.Body.String(), "Board mail")
+				if path == "messages" {
+					assert.Contains(t, w.Body.String(), fmt.Sprintf(`"total":%d`, count))
+				}
+				assert.Equal(t, allowed, strings.Contains(w.Body.String(), "Board meeting"))
+			})
+		}
+	}
+	for _, ctx := range []context.Context{t.Context(), sourcescope.WithSourceIDs(t.Context(), []int64{src.ID})} {
+		r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/cli/stats", nil)
+		r.Header.Set("X-Api-Key", "owner")
+		w := httptest.NewRecorder()
+		srv.Router().ServeHTTP(w, r)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Contains(t, w.Body.String(), `"total_messages":2`)
+	}
+}
+
 func TestAgentCalendarEventReadsNeedTheirOwnPermission(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	calendar, err := st.GetOrCreateSource("gcal", "owner@example.com/team@example.com")

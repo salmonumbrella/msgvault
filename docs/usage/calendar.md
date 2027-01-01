@@ -457,7 +457,8 @@ Each event is stored as a searchable record with `message_type = calendar_event`
 
 ## Find events
 
-You can search calendar events like any other message. Pass
+You can search calendar events like any other message. Agent tokens need
+both `search.read` and `calendar.event.read` to find them. Pass
 `--message-type calendar_event` to restrict results to events:
 
 ```bash

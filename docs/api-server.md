@@ -262,7 +262,10 @@ citation's `sender_authenticated` is true only when the source sets the sender.
 The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
-it is separate from the binary release version. The current schema is **9.0.0**.
+it is separate from the binary release version. The current schema is **9.1.0**.
+
+Schema 9.1.0 excludes calendar events from agent searches, message lists,
+counts and the change feed unless the token has `calendar.event.read`.
 
 Schema 9.0.0 moves managed drafts from `POST /api/v1/cli/run` to
 `POST /api/v1/cli/draft`. Send a `DraftRequest` with an operation and its
@@ -4493,7 +4496,9 @@ identity. Unscoped reads return only granted sources, and explicit accounts,
 collections, and source ID sets must fit entirely inside the grant. The
 message change feed requires `search.read` and applies the same source scope;
 `GET /api/v1/calendar/events` requires `calendar.event.read`, and message and
-thread reads of a calendar event require it in addition to `message.read`. A missing
+thread reads of a calendar event require it in addition to `message.read`.
+Without `calendar.event.read`, searches, lists, counts and the change feed
+omit calendar events even when the same source also contains mail. A missing
 permission or an account selector outside the grant returns
 `403 permission_denied` naming the permission, while a message, thread, or
 attachment outside the grant returns the same `404` as a missing one. At most
