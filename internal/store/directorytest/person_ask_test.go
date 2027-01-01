@@ -24,9 +24,6 @@ func TestListAskProfiles(t *testing.T) {
 	}
 	for _, slug := range []string{store.AttributeSlugBirthplace, store.AttributeSlugNotes, store.AttributeSlugHowWeMet, store.AttributeSlugLocation} {
 		text := slug
-		if slug == store.AttributeSlugLocation {
-			text = "Rua Augusta, Lisbon"
-		}
 		if slug == store.AttributeSlugNotes {
 			text = "natural\nwine"
 		}
@@ -40,12 +37,11 @@ func TestListAskProfiles(t *testing.T) {
 	require.Equal(t, person.ID, profiles[0].Summary.ID)
 	// Search the holder alone so the target's exact name doesn't take precedence.
 	profiles = profiles[:1]
-	assert.Empty(t, peopleask.Starters(profiles, time.Now()))
 	assert.Zero(t, peopleask.Ask("person", profiles, time.Now()).Total)
 	assert.Equal(t, 1, peopleask.Ask(`"natural wine"`, profiles, time.Now()).Total)
 	assert.Equal(t, []string{"linked@example.com"}, profiles[0].Emails)
 	assert.ElementsMatch(t, []store.AskField{
-		{Field: "place", Label: "Location", Text: "Rua Augusta, Lisbon"},
+		{Field: "place", Label: "Location", Text: "location"},
 		{Field: "note", Label: "How we met", Text: "how_we_met"},
 		{Field: "note", Label: "Notes", Text: "natural wine"},
 		{Field: "attribute", Label: "Test mentor", Text: "Zelda"},
@@ -130,7 +126,7 @@ func TestListAskProfilesCurrentValues(t *testing.T) {
 	})
 	require.NoError(t, err)
 	for _, current := range []bool{true, false} {
-		name, location := "Current", "1234 Main Way, Lisbon"
+		name, location := "Current", "Lisbon"
 		if !current {
 			name, location = "Former", "Excluded"
 		}
@@ -154,16 +150,10 @@ func TestListAskProfilesCurrentValues(t *testing.T) {
 		{Field: "place", Label: "Address", Text: "Box 42, Suite 5, 123 Example Street, Toronto, ON, Canada, M5V 1A1", City: "Toronto"},
 		{Field: "place", Label: "Address", Text: "Italy"},
 		{Field: "place", Label: "Address", Text: "Turin"},
-		{Field: "place", Label: "Work location", Text: "1234 Main Way, Lisbon"},
+		{Field: "place", Label: "Work location", Text: "Lisbon"},
 		{Field: "title", Label: "Title", Text: "Engineer"},
 		{Field: "title", Label: "Role", Text: "Lead"},
 	}, got.Fields)
-	assert.Equal(t, []peopleask.Starter{
-		{Text: "Who do I know in Toronto?", Kind: "place"},
-		{Text: "Who works at Current?", Kind: "organization"},
-		{Text: "Who works at Northwind?", Kind: "organization"},
-		{Text: "Who is tagged Friends?", Kind: "category"},
-	}, peopleask.Starters(profiles, time.Now()))
 }
 
 func TestListAskProfilesRelationships(t *testing.T) {

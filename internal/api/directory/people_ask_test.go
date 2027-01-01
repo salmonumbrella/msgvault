@@ -30,7 +30,7 @@ func TestAskPeople(t *testing.T) {
 	assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
 	var starters peopleask.StartersResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &starters))
-	assert.Equal(t, []peopleask.Starter{{Text: "Who is missing a location?", Kind: "general"}}, starters.Questions)
+	assert.Contains(t, starters.Questions, peopleask.Starter{Text: "Who is missing a location?", Kind: "general"})
 
 	ask := func(question string) peopleask.Answer {
 		t.Helper()

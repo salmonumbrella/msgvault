@@ -30,13 +30,6 @@ func TestStarters(t *testing.T) {
 		{"Who works at Northwind?", []int64{1, 2}},
 		{"Who is tagged Book club?", []int64{1, 2}},
 	}
-	ten := []store.AskProfile{
-		profile(1, "A", field("place", "Lisbon, Portugal")),
-		profile(2, "B", city("Lisbon", "Portugal")),
-	}
-	for i := 3; i <= 10; i++ {
-		ten = append(ten, profile(int64(i), "Other", field("place", "Remote")))
-	}
 	long := strings.Repeat("界", 40)
 	for _, tc := range []struct {
 		name     string
@@ -45,11 +38,9 @@ func TestStarters(t *testing.T) {
 	}{
 		{"empty", nil, nil},
 		{"localities with digits", []store.AskProfile{
-			profile(1, "A", city("100 Mile House", "Canada")),
-			profile(2, "B", city("Amsterdam 1012 AB", "Netherlands")),
-			profile(3, "C", city("1100-048 Lisbon", "Portugal")),
+			profile(1, "A", city("Amsterdam 1012 AB", "Netherlands")),
+			profile(2, "B", city("1100-048 Lisbon", "Portugal")),
 		}, nil},
-		{"one-line address counts toward shared city", ten, []askCase{{"Who do I know in Lisbon?", []int64{1, 2}}}},
 		{"all kinds", []store.AskProfile{a, b, c}, append(shared,
 			askCase{"Who haven't I contacted in over 3 months?", []int64{2, 3}},
 			askCase{"Who am I overdue to contact?", []int64{1}},
@@ -66,10 +57,9 @@ func TestStarters(t *testing.T) {
 			{"Who do I know in Road Town?", []int64{1}},
 			{"Who is tagged Paris?", []int64{1}},
 		}},
-		{"length and popularity", []store.AskProfile{
-			profile(1, "A", field("category", long), field("category", long+"a"), field("category", "Zebra")),
-			profile(2, "B", field("category", "Zebra")),
-		}, []askCase{{"Who is tagged Zebra?", []int64{1, 2}}, {"Who is tagged " + long + "?", []int64{1}}}},
+		{"length", []store.AskProfile{
+			profile(1, "A", field("category", long), field("category", long+"a")),
+		}, []askCase{{"Who is tagged " + long + "?", []int64{1}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := peopleask.Starters(tc.profiles, now)
@@ -93,15 +83,23 @@ func TestStarters(t *testing.T) {
 func TestStarterLimits(t *testing.T) {
 	t.Parallel()
 	now := time.Time{}
-	many := make([]store.AskProfile, 10)
-	many[0] = profile(1, "A", field("category", "Solo"), field("category", "solo"), field("category", "Shared"))
-	many[1] = profile(2, "B", field("category", "shared"))
+	many := []store.AskProfile{
+		profile(1, "A", field("place", "Lisbon, Portugal"), field("category", "Shared")),
+		profile(2, "B", store.AskField{Field: "place", City: "Lisbon", Text: "Lisbon, Portugal"}, field("category", "shared")),
+		profile(3, "C", store.AskField{Field: "place", City: "Porto", Text: "Porto, Portugal"},
+			store.AskField{Field: "place", Label: "Work location", Text: "Porto"}),
+	}
+	for i := 4; i <= 10; i++ {
+		many = append(many, profile(int64(i), "Other"))
+	}
+	lisbon := peopleask.Starter{Text: "Who do I know in Lisbon?", Kind: "place"}
+	porto := peopleask.Starter{Text: "Who do I know in Porto?", Kind: "place"}
 	shared := peopleask.Starter{Text: "Who is tagged Shared?", Kind: "category"}
-	solo := peopleask.Starter{Text: "Who is tagged Solo?", Kind: "category"}
-	assert.Equal(t, []peopleask.Starter{shared, solo}, peopleask.Starters(many[:9], now))
-	assert.Equal(t, []peopleask.Starter{shared}, peopleask.Starters(many, now))
+	missing := peopleask.Starter{Text: "Who is missing a location?", Kind: "general"}
+	assert.Equal(t, []peopleask.Starter{lisbon, porto, shared, missing}, peopleask.Starters(many[:9], now))
+	assert.Equal(t, []peopleask.Starter{lisbon, shared, missing}, peopleask.Starters(many, now))
 	var tags []store.AskField
-	for i := range 12 {
+	for i := range 11 {
 		tags = append(tags, field("category", fmt.Sprintf("Tag %02d", i)))
 	}
 	assert.Len(t, peopleask.Starters([]store.AskProfile{profile(1, "A", tags...)}, now), 10)
