@@ -158,16 +158,15 @@
   {/snippet}
   {#snippet children({ close })}
     <div class="views" bind:this={body}>
-      {#if list === null}
-        {#if views.failed}
-          <p class="views__note" role="alert">Couldn't load your views.</p>
-          <div class="views__retry"><Button size="sm" surface="soft" label="Retry" onclick={retry} /></div>
-        {:else}
-          <p class="views__note" role="status">Loading views…</p>
-        {/if}
+      {#if views.failed}
+        <p class="views__note" role="alert">Couldn't load your views.</p>
+        <div class="views__retry"><Button size="sm" surface="soft" label="Retry" onclick={retry} /></div>
+      {:else if list === null}
+        <p class="views__note" role="status">Loading views…</p>
       {:else if !list.length}
         <p class="views__note">No saved views yet.</p>
-      {:else}
+      {/if}
+      {#if list?.length}
         <ul class="views__list" ondragleave={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) dropAt = null;
         }}>

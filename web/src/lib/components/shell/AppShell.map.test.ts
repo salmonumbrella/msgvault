@@ -1,21 +1,29 @@
+import { dismissFlash, getFlashes } from '@kenn-io/kit-ui';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createAPIClient } from '../../api/client';
+import type { MapView } from '../../api/generated/models';
 import { ExploreState } from '../../explore/state.svelte';
-import { placed } from '../map/people.test-support';
+import { fiji, lisbon as savedLisbon, placed } from '../map/people.test-support';
 import AppShell from './AppShell.svelte';
 
 vi.mock('../map/MapCanvas.svelte', () => import('../map/MapCanvas.test-support.svelte'));
 
 const person = placed(7, 'Ana Example', -9.14, 38.72, { address: 'Lisbon', pin_source: 'saved_point' });
-const lisbon = { id: 1, name: 'Lisbon', west: -10, south: 38, east: -9, north: 39, query: 'ana' };
+const lisbon = { ...savedLisbon, query: 'ana' };
 let saved = { revision: 1, views: [lisbon] };
+/** The kind of views request that answers 503. */
+let failing: 'GET' | 'PUT' | null = null;
+/** Keeps views requests waiting until it resolves. */
+let held: Promise<void> | undefined;
 const client = createAPIClient(async (input) => {
   const request = input as Request;
   const path = new URL(request.url).pathname;
   if (path === '/api/v1/map/people') return Response.json({ people: [person] });
   if (path === '/api/v1/map/views') {
+    await held;
+    if (request.method === failing) return new Response(null, { status: 503 });
     if (request.method === 'PUT') {
       const next = await request.json();
       saved = { ...next, revision: next.revision + 1 };
@@ -30,6 +38,12 @@ const client = createAPIClient(async (input) => {
 });
 
 describe('AppShell on Map', () => {
+  afterEach(() => {
+    failing = null;
+    held = undefined;
+    for (const flash of getFlashes()) dismissFlash(flash.id);
+  });
+
   it('filters in place and gives F and I to the map, leaving F to filters elsewhere', async () => {
     vi.stubGlobal('fetch', async () => Response.json({ type: 'FeatureCollection', features: [] }));
     window.history.replaceState(null, '', '/?workspace=map');
@@ -74,8 +88,8 @@ describe('AppShell on Map', () => {
     state.destroy();
   });
 
-  async function openLisbon() {
-    saved = { revision: 1, views: [lisbon] };
+  async function openLisbon(...more: MapView[]) {
+    saved = { revision: 1, views: [lisbon, ...more] };
     vi.stubGlobal('fetch', async () => Response.json({ type: 'FeatureCollection', features: [] }));
     window.history.replaceState(null, '', '/?workspace=map');
     const state = new ExploreState(window);
@@ -87,6 +101,19 @@ describe('AppShell on Map', () => {
     expect(state.current).toMatchObject({ mapView: 1, mapQuery: 'ana' });
     return { state, done: () => { rendered.unmount(); state.destroy(); } };
   }
+
+  async function openPanel() {
+    if (!screen.queryByRole('dialog', { name: 'Saved views' })) await fireEvent.click(document.querySelector('.map-views-button')!);
+    return screen.findByRole('dialog', { name: 'Saved views' });
+  }
+
+  async function deleteView(name: string) {
+    await fireEvent.click(await within(await openPanel()).findByRole('button', { name: `${name} actions` }));
+    await fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+  }
+
+  const names = () => saved.views.map((view) => view.name);
+  const saveFailed = "Couldn't save your views. Try again.";
 
   const map = () => screen.getByRole('region', { name: 'World map' });
   const filter = () => screen.getByRole('searchbox', { name: 'Filter people' });
@@ -129,11 +156,83 @@ describe('AppShell on Map', () => {
     expect(screen.getByText('Deleted “Lisbon”')).toBeTruthy();
     expect(state.current).toMatchObject({ mapView: null, mapQuery: 'ana' });
     expect(saved.views).toEqual([]);
+    expect(screen.queryByText('That view was deleted.')).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(undo));
 
     await fireEvent.click(undo);
     await waitFor(() => expect(saved.views).toEqual([lisbon]));
     await waitFor(() => expect(document.activeElement).toBe(within(panel).getByRole('button', { name: 'Lisbon' })));
+    done();
+  });
+
+  it('keeps the address when the chosen view cannot be deleted', async () => {
+    const { state, done } = await openLisbon();
+    failing = 'PUT';
+    await deleteView('Lisbon');
+    expect(await screen.findByText(saveFailed)).toBeTruthy();
+    expect(state.current.mapView).toBe(1);
+    done();
+  });
+
+  it('offers Undo again when putting a view back fails', async () => {
+    const { done } = await openLisbon();
+    await deleteView('Lisbon');
+    const undo = await screen.findByRole('button', { name: 'Undo' });
+    failing = 'PUT';
+    await fireEvent.click(undo);
+    expect(await screen.findByText(saveFailed)).toBeTruthy();
+
+    failing = null;
+    await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(saved.views).toEqual([lisbon]));
+    done();
+  });
+
+  it('puts two deleted views back in their order, the first deleted first', async () => {
+    const porto = { ...lisbon, id: 3, name: 'Porto' };
+    const { done } = await openLisbon(porto, fiji);
+    await deleteView('Lisbon');
+    await waitFor(() => expect(names()).toEqual(['Porto', 'Fiji']));
+    await deleteView('Porto');
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(2));
+
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Undo' })[0]!);
+    await waitFor(() => expect(names()).toEqual(['Lisbon', 'Fiji']));
+    await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(names()).toEqual(['Lisbon', 'Porto', 'Fiji']));
+    done();
+  });
+
+  it('still puts a deleted view back after the list cannot be refreshed', async () => {
+    const { done } = await openLisbon();
+    await deleteView('Lisbon');
+    await screen.findByRole('button', { name: 'Undo' });
+    failing = 'GET';
+    // Closing the panel and opening it again reads the list.
+    await fireEvent.click(document.querySelector('.map-views-button')!);
+    await openPanel();
+    expect(await screen.findByText("Couldn't load your views.")).toBeTruthy();
+
+    failing = null;
+    await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(saved.views).toEqual([lisbon]));
+    done();
+  });
+
+  it('leaves a view chosen while an update was being saved', async () => {
+    const { state, done } = await openLisbon({ ...fiji, query: 'ana' });
+    let release!: () => void;
+    await openPanel();
+    held = new Promise((resolve) => (release = resolve));
+    await fireEvent.click(screen.getByRole('button', { name: 'Update “Lisbon” to this map' }));
+    await fireEvent.click(await within(await openPanel()).findByRole('button', { name: 'Fiji' }));
+    expect(state.current.mapView).toBe(2);
+
+    release();
+    await waitFor(() => expect(saved.revision).toBe(2));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(state.current.mapView).toBe(2);
+    expect(within(await openPanel()).getByRole('button', { name: 'Update “Fiji” to this map' })).toBeTruthy();
     done();
   });
 });

@@ -32,7 +32,7 @@
     if (!name.trim() || saving) return;
     saving = true;
     error = '';
-    const refusal = await onSave(name.trim());
+    const refusal = await onSave(name);
     saving = false;
     if (refusal) error = refusal;
     else onclose();

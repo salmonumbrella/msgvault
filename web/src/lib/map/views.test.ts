@@ -1,10 +1,9 @@
 import { expect, it, vi } from 'vitest';
 import { createAPIClient } from '../api/client';
 import type { MapView } from '../api/generated/models';
+import { fiji, lisbon } from '../components/map/people.test-support';
 import { MapViews } from './views.svelte';
 
-const lisbon = { id: 1, name: 'Lisbon', west: -10, east: -9, south: 38, north: 39, query: 'friends' };
-const fiji = { id: 2, name: 'Fiji', west: 170, east: 190, south: -20, north: -14, query: '' };
 const changed = { ...lisbon, query: 'family' };
 const list = (revision: number, ...views: MapView[]) => Response.json({ revision, views });
 const conflict = () => Response.json({ error: 'map_views_changed' }, { status: 409 });
@@ -68,7 +67,7 @@ it('keeps the chosen copy through reload and rename so a stale update is refused
 it('serializes delete and Undo with the same ID and position', async () => {
   const { views, writes } = await setup(list(3, fiji), list(4, lisbon, fiji));
   views.choose(lisbon);
-  expect(await Promise.all([views.remove(lisbon), views.restore(lisbon, 0)])).toEqual([null, null]);
+  expect(await Promise.all([views.remove(lisbon), views.restore(lisbon, [fiji.id])])).toEqual([null, null]);
   expect(await writes()).toEqual([{ revision: 2, views: [fiji] }, { revision: 3, views: [lisbon, fiji] }]);
   expect(views.last).toBeNull();
 });
@@ -96,7 +95,7 @@ it('reports validation and network failures and recovers on Retry', async () => 
   expect(await views.remove(fiji)).toBe("Couldn't save your views. Try again.");
   await views.load();
   expect(views.failed).toBe(true);
-  expect(views.list).toBeNull();
+  expect(views.list).toEqual([lisbon, fiji]);
   await views.load();
   expect(views.failed).toBe(false);
   expect(views.list).toEqual([changed]);

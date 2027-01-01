@@ -368,6 +368,23 @@ test('saves a view, goes back to it at once under reduced motion, and reopens it
   await expect(filter).toHaveValue('lisbon');
 });
 
+test('keeps the chosen view when the page is left on the way there', async ({ page }) => {
+  // With motion, the map takes a while to get there.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  saved = { revision: 1, views: [{ id: 1, name: 'Toronto', query: '', west: -80, south: 43, east: -79, north: 44 }] };
+  await openMap(page);
+  await chooseView(page, 'Toronto');
+  await page.getByRole('button', { name: 'Messages', exact: true }).click();
+  await expect(map(page)).toBeHidden();
+
+  await page.goBack();
+  await expect(page.locator('.map-views-button')).toHaveText('Toronto');
+  await expect(status(page)).toHaveText(/in view/);
+  const [longitude, latitude] = await camera(page);
+  expect(longitude).toBeCloseTo(-79.5, 1);
+  expect(latitude).toBeCloseTo(43.5, 1);
+});
+
 test('keeps a view across the date line', async ({ page }) => {
   await openMap(page);
   await page.evaluate(() => localStorage.setItem('msgvault.map.view', '[179,-17,4]'));

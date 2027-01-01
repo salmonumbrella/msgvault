@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAPIClient } from '../../api/client';
 import { MapViews } from '../../map/views.svelte';
 import MapWorkspace from './MapWorkspace.svelte';
-import { placed } from './people.test-support';
+import { fiji, lisbon as savedLisbon, placed } from './people.test-support';
 
 vi.mock('./MapCanvas.svelte', () => import('./MapCanvas.test-support.svelte'));
 
@@ -17,8 +17,7 @@ const people = [
   placed(3, '', 178.44, -18.14, { address: '1 Example Road, Suva', pin_source: 'saved_point' }),
 ];
 
-const lisbon = { id: 1, name: 'Lisbon', west: -10, south: 38, east: -9, north: 39, query: 'harbour' };
-const fiji = { id: 2, name: 'Fiji', west: 170, south: -20, east: 190, north: -14, query: '' };
+const lisbon = { ...savedLisbon, query: 'harbour' };
 
 type Props = { query?: string; chosen?: number[]; view?: number | null };
 
@@ -180,6 +179,40 @@ describe('MapWorkspace', () => {
     failing = false;
     await press('Retry');
     await waitFor(() => expect(canvas().textContent).toContain('area 170,-20,190,-14 at once'));
+  });
+
+  it('keeps the rows and offers Retry when the views cannot be refreshed', async () => {
+    let failing = false;
+    setup({}, undefined,
+      () => (failing ? Response.json({ message: 'No archive' }, { status: 500 }) : Response.json({ revision: 2, views: [fiji] })));
+    await status('3 in view, of 3 on the map');
+    await press('Views');
+    await row('Fiji');
+    await press('Views');
+
+    failing = true;
+    await press('Views');
+    expect(await screen.findByText("Couldn't load your views.")).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(await row('Fiji')).toBeTruthy();
+
+    failing = false;
+    await press('Retry');
+    await waitFor(() => expect(screen.queryByText("Couldn't load your views.")).toBeNull());
+    expect(await row('Fiji')).toBeTruthy();
+  });
+
+  it('does not call a view deleted from a list that could not be refreshed', async () => {
+    let failing = false;
+    const { onViewChange, views, rerender } = setup({}, undefined,
+      () => (failing ? Response.json({ message: 'No archive' }, { status: 500 }) : Response.json({ revision: 2, views: [fiji] })));
+    await status('3 in view, of 3 on the map');
+    await waitFor(() => expect(views.list).not.toBeNull());
+
+    failing = true;
+    await views.load();
+    await rerender({ view: 9 });
+    expect(onViewChange).not.toHaveBeenCalled();
   });
 
   it('moves a view with Alt+Down, keeps focus on it and says where it went', async () => {

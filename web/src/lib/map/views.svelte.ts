@@ -45,7 +45,6 @@ export class MapViews {
       if (data) { this.#apply(data); return; }
     } catch { /* Show Retry and leave a bookmarked view in the address. */ }
     this.failed = true;
-    this.list = null;
   }
 
   /** Return a user-facing refusal, or null after saving. */
@@ -97,7 +96,8 @@ export class MapViews {
 
   update(view: MapView, location: ViewLocation) {
     return this.#replace(view, { ...location, id: view.id, name: view.name }, views => {
-      this.choose(views.find(item => item.id === view.id)!);
+      // Another view may have been chosen while this one was being saved.
+      if (this.last?.id === view.id) this.choose(views.find(item => item.id === view.id)!);
     }, true);
   }
 
@@ -107,15 +107,19 @@ export class MapViews {
     });
   }
 
-  remove(view: MapView) {
+  /** `removed` runs in the same tick as the list changes. */
+  remove(view: MapView, removed?: () => void) {
     return this.#replace(view, null, () => {
       if (this.last?.id === view.id) this.last = null;
+      removed?.();
     });
   }
 
-  restore(view: MapView, index: number) {
+  /** Puts a view back before the first of `following` still listed, else at the end. */
+  restore(view: MapView, following: number[]) {
     return this.change(views => {
-      views.splice(index, 0, view);
+      const next = following.map(id => views.findIndex(item => item.id === id)).find(index => index >= 0);
+      views.splice(next ?? views.length, 0, view);
       return views;
     });
   }

@@ -30,8 +30,8 @@
     /** Commits words still being typed, before the filter is read. */
     beforeRead: () => void;
     onViewChange: (patch: { mapView: number | null; mapQuery?: string }, history: 'push' | 'replace') => void;
-    /** A view was deleted; `index` is where Undo puts it back. */
-    onViewDeleted: (view: MapView, index: number) => void;
+    /** A view was deleted; `following` are the IDs after it, which Undo puts it back before. */
+    onViewDeleted: (view: MapView, following: number[]) => void;
   }
 
   let { client, query, chosen, onOpenPerson, onShowEveryone, views, view, beforeRead, onViewChange, onViewDeleted }: Props = $props();
@@ -154,7 +154,9 @@
     beforeRead();
     views.choose(next);
     opened = next.id;
-    canvas?.showArea(area(next));
+    const target = canvas?.showArea(area(next));
+    // Kept from the start: leaving the page during the flight reports no arrival.
+    if (target) savedView.set(target);
     if (next.id !== view || next.query !== query.trim()) onViewChange({ mapView: next.id, mapQuery: next.query }, 'push');
   }
 
@@ -177,13 +179,15 @@
   }
 
   async function deleteView(target: MapView): Promise<void> {
-    const index = views.list?.findIndex((item) => item.id === target.id) ?? -1;
+    const ids = views.list?.map((item) => item.id) ?? [];
+    const following = ids.slice(ids.indexOf(target.id) + 1);
     beforeRead();
-    // Off the address first, which would otherwise say the view was deleted elsewhere.
-    if (view === target.id) onViewChange({ mapView: null }, 'replace');
-    const refusal = await views.remove(target);
+    // Off the address as the list changes, before it can say the view was deleted elsewhere.
+    const refusal = await views.remove(target, () => {
+      if (view === target.id) onViewChange({ mapView: null }, 'replace');
+    });
     if (refusal) showFlash(refusal, { tone: 'danger', durationMs: 8000 });
-    else onViewDeleted(target, index);
+    else onViewDeleted(target, following);
   }
 
   $effect(() => {
@@ -192,7 +196,8 @@
       opened = null;
       return;
     }
-    if (!viewsRead || !views.list) return;
+    // A list that couldn't be refreshed can't tell that a view was deleted.
+    if (!viewsRead || views.failed || !views.list) return;
     const found = views.list.find((item) => item.id === id);
     if (!found) {
       untrack(() => {

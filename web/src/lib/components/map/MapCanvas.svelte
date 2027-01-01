@@ -2,7 +2,7 @@
   import { Button, escapeLayer } from '@kenn-io/kit-ui';
   import type { Feature, FeatureCollection, Point } from 'geojson';
   import {
-    GPUInitializationError, Map as MapLibreMap, MercatorCoordinate, Popup, setWorkerUrl, type GeoJSONSource,
+    GPUInitializationError, LngLat, Map as MapLibreMap, MercatorCoordinate, Popup, setWorkerUrl, type GeoJSONSource,
   } from 'maplibre-gl';
   import workerURL from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
   import { onMount, tick } from 'svelte';
@@ -257,10 +257,16 @@
     if (box) map.fitBounds([[box[0], box[1]], [box[2], box[3]]], { padding: FIT_PADDING, maxZoom: FIT_ZOOM, animate });
   }
 
-  /** Shows the area a saved view names. */
-  export function showArea([west, south, east, north]: Bounds, animate = true): void {
+  /** Shows the area a saved view names, and returns where that takes the map. */
+  export function showArea([west, south, east, north]: Bounds, animate = true): Camera | undefined {
     card = null;
-    map?.fitBounds([[west, south], [east, north]], { padding: 0, animate });
+    if (!map) return;
+    const box: [[number, number], [number, number]] = [[west, south], [east, north]];
+    const target = map.cameraForBounds(box, { padding: 0 });
+    map.fitBounds(box, { padding: 0, animate });
+    if (!target) return;
+    const { lng, lat } = LngLat.convert(target.center!).wrap();
+    return [lng, lat, target.zoom!];
   }
 
   /** The area on screen now, which `onMove` reports only once the map stops. */

@@ -6,8 +6,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"math"
-	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -64,7 +62,6 @@ func (s *Store) SaveMapViewsContext(ctx context.Context, next MapViews) (MapView
 	if current.Revision != next.Revision {
 		return MapViews{}, ErrMapViewsChanged
 	}
-	next.Views = slices.Clone(next.Views)
 	if err := next.prepare(); err != nil {
 		return MapViews{}, err
 	}
@@ -119,7 +116,7 @@ func (m MapViews) prepare() error {
 			return InvalidMapViewsError("You already have a view named “" + v.Name + "”.")
 		case utf8.RuneCountInString(v.Query) > 200:
 			return InvalidMapViewsError("A filter can have at most 200 characters.")
-		case !(-180 <= v.West && v.West <= 180 && v.West < v.East && !math.IsInf(v.East, 1)):
+		case !(-180 <= v.West && v.West <= 180 && v.West < v.East):
 			return InvalidMapViewsError("West must be between −180 and 180 and less than east.")
 		case !(-90 <= v.South && v.South < v.North && v.North <= 90):
 			return InvalidMapViewsError("South and north must be between −90 and 90, with south less than north.")
