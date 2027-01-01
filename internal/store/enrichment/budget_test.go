@@ -65,6 +65,8 @@ func newBudgetClaims(t *testing.T, profile personenrichment.ProviderProfile) (*s
 		participantID := fixture.EnsureParticipant(email, "Budget Person", "example.com")
 		person, _, createErr := fixture.Store.CreatePersonFromParticipantContext(t.Context(), participantID)
 		require.NoError(t, createErr)
+		_, err = fixture.Store.SetPersonTrackingContext(t.Context(), person.ID, true)
+		require.NoError(t, err)
 		generation := "budget:" + string(rune('a'+i))
 		require.NoError(t, repo.PutPersonEnrichmentWorkContext(t.Context(), enrichment.PersonEnrichmentWorkInput{
 			PersonID: person.ID, ProfileFingerprint: profile.Fingerprint,

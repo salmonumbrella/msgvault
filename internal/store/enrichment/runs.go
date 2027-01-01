@@ -385,9 +385,15 @@ func (s *Store) ClaimQueuedPersonEnrichmentRunContext(
 	return run, claimed, err
 }
 
-// RecoverPersonEnrichmentRunsContext queues only runs whose resumable attempt
-// and work pointers agree. Any ambiguous request ownership is terminalized
-// conservatively from durable outcomes.
+const resumablePersonEnrichmentAttemptSQL = `(a.state IN ('pending','retry_wait')
+	AND EXISTS (SELECT 1 FROM person_enrichment_work w
+		WHERE w.run_id = a.run_id AND w.active_attempt_id = a.id
+		  AND w.person_id = a.person_id
+		  AND w.profile_fingerprint = a.profile_fingerprint))`
+
+// RecoverPersonEnrichmentRunsContext queues runs that still have a resumable
+// attempt and finishes the rest. Interrupted starts are closed as uncertain
+// and never sent again.
 func (s *Store) RecoverPersonEnrichmentRunsContext(ctx context.Context, recoveredAt time.Time) (int64, error) {
 	if recoveredAt.IsZero() {
 		return 0, errors.New("person enrichment recovery time is required")
@@ -396,7 +402,10 @@ func (s *Store) RecoverPersonEnrichmentRunsContext(ctx context.Context, recovere
 	var recovered int64
 	err := s.owner.WriteOnce(ctx, func(tx dbcore.BoundTx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT id FROM person_enrichment_runs
-			WHERE state = 'running' ORDER BY id`)
+			WHERE state = 'running' OR id IN (
+				SELECT run_id FROM person_enrichment_attempts
+				WHERE state = 'uncertain_start' AND completed_at IS NULL)
+			ORDER BY id`)
 		if err != nil {
 			return fmt.Errorf("list person enrichment runs for recovery: %w", err)
 		}
@@ -417,24 +426,9 @@ func (s *Store) RecoverPersonEnrichmentRunsContext(ctx context.Context, recovere
 			return fmt.Errorf("close person enrichment runs for recovery: %w", err)
 		}
 		for _, runID := range ids {
-			var resumable, invalid int64
-			err := tx.QueryRowContext(ctx, `SELECT
-				COALESCE(SUM(CASE WHEN a.state IN ('pending','retry_wait')
-					AND EXISTS (SELECT 1 FROM person_enrichment_work w
-						WHERE w.run_id = a.run_id AND w.active_attempt_id = a.id
-						  AND w.person_id = a.person_id
-						  AND w.profile_fingerprint = a.profile_fingerprint)
-					THEN 1 ELSE 0 END), 0),
-				COALESCE(SUM(CASE WHEN a.state IN ('queued','starting','pending','retry_wait')
-					AND NOT (a.state IN ('pending','retry_wait')
-					AND EXISTS (SELECT 1 FROM person_enrichment_work w
-						WHERE w.run_id = a.run_id AND w.active_attempt_id = a.id
-						  AND w.person_id = a.person_id
-						  AND w.profile_fingerprint = a.profile_fingerprint))
-					THEN 1 ELSE 0 END), 0)
-			FROM person_enrichment_attempts a WHERE a.run_id = ?`, runID).
-				Scan(&resumable, &invalid)
-			if err != nil {
+			var resumable int64
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM person_enrichment_attempts a
+				WHERE a.run_id = ? AND `+resumablePersonEnrichmentAttemptSQL, runID).Scan(&resumable); err != nil {
 				return fmt.Errorf("validate person enrichment run recovery: %w", err)
 			}
 			// ClaimWork binds the run before BeginAttempt creates its attempt.
@@ -449,26 +443,14 @@ func (s *Store) RecoverPersonEnrichmentRunsContext(ctx context.Context, recovere
 					  AND a.profile_fingerprint = w.profile_fingerprint)`, runID).Scan(&unaccountedWork); err != nil {
 				return fmt.Errorf("validate person enrichment work recovery: %w", err)
 			}
-			invalid += unaccountedWork
-			if resumable > 0 && invalid == 0 {
-				if _, err := tx.ExecContext(ctx, `UPDATE person_enrichment_work
-					SET lease_owner = NULL, lease_until = NULL WHERE run_id = ?`, runID); err != nil {
-					return fmt.Errorf("release resumable person enrichment work: %w", err)
-				}
-				if _, err := tx.ExecContext(ctx, `UPDATE person_enrichment_attempts
-					SET lease_owner = NULL, lease_until = NULL WHERE run_id = ?
-					  AND state IN ('pending','retry_wait')`, runID); err != nil {
-					return fmt.Errorf("release resumable person enrichment attempts: %w", err)
-				}
-				if _, err := tx.ExecContext(ctx, `UPDATE person_enrichment_runs
-					SET state = 'queued' WHERE id = ? AND state = 'running'`, runID); err != nil {
-					return fmt.Errorf("queue resumable person enrichment run: %w", err)
-				}
-				recovered++
-				continue
-			}
-			attemptRows, err := tx.QueryContext(ctx, `SELECT id FROM person_enrichment_attempts
-				WHERE run_id = ? AND state IN ('queued','starting','pending','retry_wait') ORDER BY id`, runID)
+			// ClaimWork can mark a reclaimed start uncertain before MarkUncertainStart
+			// settles its reservation and records completion.
+			attemptRows, err := tx.QueryContext(ctx, `SELECT a.id FROM person_enrichment_attempts a
+				WHERE a.run_id = ? AND (
+					(a.state IN ('queued','starting','pending','retry_wait')
+					 AND NOT `+resumablePersonEnrichmentAttemptSQL+`)
+					OR (a.state = 'uncertain_start' AND a.completed_at IS NULL))
+				ORDER BY a.id`, runID)
 			if err != nil {
 				return fmt.Errorf("list invalid person enrichment attempt costs: %w", err)
 			}
@@ -493,18 +475,39 @@ func (s *Store) RecoverPersonEnrichmentRunsContext(ctx context.Context, recovere
 					personenrichment.Cost{}, true, recoveredAt); err != nil {
 					return fmt.Errorf("reconcile invalid person enrichment attempt cost: %w", err)
 				}
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE person_enrichment_attempts
-				SET state = 'uncertain_start', failure_class = 'uncertain_start',
-					completed_at = ?, lease_owner = NULL, lease_until = NULL
-				WHERE run_id = ? AND state IN ('queued','starting','pending','retry_wait')`,
-				recoveredAt, runID); err != nil {
-				return fmt.Errorf("terminalize invalid person enrichment attempts: %w", err)
+				if _, err := tx.ExecContext(ctx, `UPDATE person_enrichment_attempts
+					SET state = 'uncertain_start', failure_class = 'uncertain_start',
+						completed_at = ?, lease_owner = NULL, lease_until = NULL
+					WHERE id = ?`, recoveredAt, attemptID); err != nil {
+					return fmt.Errorf("terminalize invalid person enrichment attempt: %w", err)
+				}
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE person_enrichment_work
-				SET run_id = NULL, active_attempt_id = NULL, lease_owner = NULL, lease_until = NULL
-				WHERE run_id = ?`, runID); err != nil {
+				SET run_id = NULL, active_attempt_id = NULL, lease_owner = NULL, lease_until = NULL,
+					has_fresh_trigger = FALSE
+				WHERE run_id = ? AND NOT EXISTS (
+					SELECT 1 FROM person_enrichment_attempts a
+					WHERE a.id = person_enrichment_work.active_attempt_id
+					  AND a.run_id = person_enrichment_work.run_id
+					  AND a.state IN ('pending','retry_wait'))`, runID); err != nil {
 				return fmt.Errorf("release invalid person enrichment work: %w", err)
+			}
+			if resumable > 0 {
+				if _, err := tx.ExecContext(ctx, `UPDATE person_enrichment_work
+					SET lease_owner = NULL, lease_until = NULL WHERE run_id = ?`, runID); err != nil {
+					return fmt.Errorf("release resumable person enrichment work: %w", err)
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE person_enrichment_attempts
+					SET lease_owner = NULL, lease_until = NULL WHERE run_id = ?
+					  AND state IN ('pending','retry_wait')`, runID); err != nil {
+					return fmt.Errorf("release resumable person enrichment attempts: %w", err)
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE person_enrichment_runs
+					SET state = 'queued' WHERE id = ? AND state = 'running'`, runID); err != nil {
+					return fmt.Errorf("queue resumable person enrichment run: %w", err)
+				}
+				recovered++
+				continue
 			}
 			outcome, err := derivePersonEnrichmentRunOutcomeTx(ctx, tx, runID)
 			if err != nil {
@@ -529,6 +532,22 @@ func (s *Store) RecoverPersonEnrichmentRunsContext(ctx context.Context, recovere
 				return fmt.Errorf("finish invalid person enrichment run: %w", err)
 			}
 			recovered++
+		}
+		// Work whose request already ended as an uncertain start can never begin
+		// again. This also clears rows left behind by earlier versions.
+		var cases strings.Builder
+		for _, trigger := range triggerPriority {
+			fmt.Fprintf(&cases, " WHEN (person_enrichment_work.trigger_mask & %d) <> 0 THEN '%s'", trigger.mask, trigger.kind)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM person_enrichment_work
+			WHERE active_attempt_id IS NULL AND EXISTS (
+				SELECT 1 FROM person_enrichment_attempts a
+				WHERE a.person_id = person_enrichment_work.person_id
+				  AND a.profile_fingerprint = person_enrichment_work.profile_fingerprint
+				  AND a.state = 'uncertain_start'
+				  AND a.trigger_generation = person_enrichment_work.trigger_generation
+				  AND a.trigger_kind = CASE`+cases.String()+` END)`); err != nil {
+			return fmt.Errorf("delete work for uncertain person enrichment starts: %w", err)
 		}
 		return nil
 	})
