@@ -154,6 +154,8 @@ Some results have to wait for a scheduled run:
 - **msgvault has to retry**, such as after a rate limit.
 - **The daily request limit is used up.** The lookup waits until after 00:00 UTC
   and then appears under a different `run_id`.
+- **The daemon restarts before the lookup starts.** A later scheduled run does
+  the lookup, and the result appears under a different `run_id`.
 
 ## Save a cited page as a link
 

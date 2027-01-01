@@ -84,7 +84,7 @@ and starts nothing, even if that lookup failed. Use a new key for a new lookup.
 
 | Status and error | What to do |
 |---|---|
-| 400 `bad_request` | Send one JSON object with only these fields and a nonempty key. |
+| 400 `bad_request` | Send one JSON object with only these fields. The key must be 1 to 128 bytes, not counting spaces around it. |
 | 400 `invalid_person_id` | Use a positive person ID. |
 | 404 `person_profile_not_found` | Use the ID of a saved person. |
 | 409 `research_disabled` | Turn on enrichment or fix its setup, then restart the daemon. |
@@ -113,8 +113,13 @@ with the saved contact point.
 | 409 `person_enrichment_dispatch_in_progress` | Try again when the provider request finishes. |
 | 422 `unsupported_url` | Choose another citation. This one has no public HTTP or HTTPS address. |
 
-Both routes return 401 `unauthorized` without a valid API key. On a 500 or 503,
-check the daemon log and repeat the request, with the same key for a lookup.
+While a lookup is calling its provider, other writes, such as saving a link, can
+return 503 `operation_in_progress`; try them again when the lookup finishes.
+
+Both routes return 401 `unauthorized` without a valid API key. On a 500, check
+the daemon log and repeat the request. On a 503, wait and repeat it. The daemon
+may be running a backup or shutting down. Use the same key when you repeat a
+lookup request.
 
 ### Person fact decisions
 
