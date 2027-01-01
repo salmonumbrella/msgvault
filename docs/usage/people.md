@@ -473,8 +473,9 @@ Once the person has a last contact, the header shows how soon to reach out:
 - A ring around the picture fills from the last contact to the due date. It
   turns from green to amber three quarters of the way, and red when overdue.
 
-If you enter a date of death in **Details**, the header adds a **Died** line with
-the date. An imported date of death doesn't add the line.
+If you enter a date of death in **Details**, or one comes from an address book or
+contact file, the header adds a **Died** line with the date. A date that msgvault
+only guessed doesn't add the line.
 
 From the command line, use `person attributes set`, where `--list` writes the
 matching interval:

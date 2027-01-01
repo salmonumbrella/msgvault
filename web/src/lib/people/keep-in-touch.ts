@@ -20,9 +20,13 @@ export function contactFrequency(attributes: PersonAttributesResponse | undefine
   return group ?? null;
 }
 
+// Mirrors Provenance.IsDeclared in internal/store/provenance.go.
+const DECLARED_SOURCES = ['user', 'carddav_import', 'vcard_import'];
+
 export function deathText(profile: StructuredPersonProfile | undefined): string | null {
-  const death = profile?.dates?.find(({ date_kind, envelope }) =>
-    date_kind === 'death' && envelope.source === 'user');
+  const deaths = profile?.dates?.filter(({ date_kind, envelope }) =>
+    date_kind === 'death' && DECLARED_SOURCES.includes(envelope.source));
+  const death = deaths?.find(({ envelope }) => envelope.source === 'user') ?? deaths?.[0];
   if (!death) return null;
   // The formatter needs a year. Keep the saved text for yearless dates and free text.
   const when = death.date?.year ? readablePartialDate(death.date) : death.date_text || death.original_value;
