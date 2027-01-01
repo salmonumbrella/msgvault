@@ -30,6 +30,9 @@ func TestGeocodeAnswers(t *testing.T) {
 		assert.Equal(t, a, got)
 		a = store.GeocodeAnswer{Server: "https://two.example", LookedUpAt: a.LookedUpAt.Add(time.Hour)}
 	}
+	var count int
+	require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM geocode_answers").Scan(&count))
+	assert.Equal(t, 1, count)
 	require.NoError(t, st.DeleteGeocodeAnswerContext(ctx, query))
 	answers, err := st.GeocodeAnswersContext(ctx)
 	require.NoError(t, err)

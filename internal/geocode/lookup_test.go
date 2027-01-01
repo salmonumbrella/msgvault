@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"testing/iotest"
 	"testing/synctest"
 	"time"
 
@@ -51,38 +50,52 @@ func TestGeocoderSearch(t *testing.T) {
 			assert.NotContains(t, err.Error(), "Example")
 		})
 	}
-}
-
-func TestGeocoderTransportError(t *testing.T) {
-	srv := httptest.NewServer(http.NotFoundHandler())
-	srv.Close()
-	_, err := NewLookup(srv.URL, "test").search(t.Context(), "Private Street")
-	require.Error(t, err)
-	assert.NotContains(t, err.Error(), "Private")
-	assert.NotContains(t, err.Error(), srv.URL)
+	t.Run("transport error", func(t *testing.T) {
+		srv := httptest.NewServer(http.NotFoundHandler())
+		srv.Close()
+		_, err := NewLookup(srv.URL, "test").search(t.Context(), a.Query)
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "Example")
+		assert.NotContains(t, err.Error(), srv.URL)
+	})
 }
 
 type searchTransport func(*http.Request) (*http.Response, error)
 
 func (f searchTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func TestGeocoderCanceledBody(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	l := NewLookup("https://geo.example", "test")
-	l.client.Transport = searchTransport(func(*http.Request) (*http.Response, error) {
-		cancel()
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(iotest.ErrReader(io.ErrUnexpectedEOF))}, nil
-	})
-	_, err := l.search(ctx, "Example Street")
-	require.ErrorIs(t, err, context.Canceled)
+type cancelReader struct{ cancel context.CancelFunc }
+
+func (r cancelReader) Read([]byte) (int, error) {
+	r.cancel()
+	return 0, io.ErrUnexpectedEOF
+}
+
+func TestGeocoderSearchCancellation(t *testing.T) {
+	for _, phase := range []string{"transport", "body"} {
+		t.Run(phase, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			l := NewLookup("https://geo.example", "test")
+			l.client.Transport = searchTransport(func(r *http.Request) (*http.Response, error) {
+				if phase == "transport" {
+					cancel()
+					assert.ErrorIs(t, r.Context().Err(), context.Canceled)
+					return nil, io.ErrUnexpectedEOF
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(cancelReader{cancel})}, nil
+			})
+			_, err := l.search(ctx, "Example Street")
+			require.ErrorIs(t, err, context.Canceled)
+		})
+	}
 }
 
 func TestGeocoderPass(t *testing.T) {
 	st := storetest.New(t).Store
-	for i := range 2 {
+	for i, street := range []string{"First Street", "First Street", "Second Street"} {
 		name := fmt.Sprintf("Example %d", i)
-		_, err := st.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: name, Address: name + " Street"})
+		_, err := st.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: name, Address: street})
 		require.NoError(t, err)
 	}
 	synctest.Test(t, func(t *testing.T) {
@@ -91,13 +104,14 @@ func TestGeocoderPass(t *testing.T) {
 		beginWrite := func(ctx context.Context) (func(), bool) { return func() {}, ctx.Err() == nil }
 		var calls []time.Time
 		var failed string
+		body := "[]"
 		l.client.Transport = searchTransport(func(r *http.Request) (*http.Response, error) {
 			calls = append(calls, time.Now())
 			if len(calls) == 1 {
 				failed = r.URL.Query().Get("q")
 				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
 			}
-			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("[]"))}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 		})
 		require.ErrorContains(t, l.Run(ctx, st, beginWrite), "503")
 		require.Len(t, calls, 2)
@@ -115,52 +129,45 @@ func TestGeocoderPass(t *testing.T) {
 		require.Len(t, calls, 3)
 		time.Sleep(time.Second)
 		require.NoError(t, l.Run(ctx, st, beginWrite))
-		assert.Len(t, calls, 4)
-	})
-}
+		require.Len(t, calls, 4)
 
-func TestGeocoderCancelPass(t *testing.T) {
-	st := storetest.New(t).Store
-	_, err := st.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: "Example", Address: "Example Street"})
-	require.NoError(t, err)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	l := NewLookup("https://geo.example", "test")
-	l.client.Transport = searchTransport(func(r *http.Request) (*http.Response, error) {
-		cancel()
-		assert.ErrorIs(t, r.Context().Err(), context.Canceled)
-		return nil, context.Canceled
-	})
-	require.ErrorIs(t, l.Run(ctx, st, func(context.Context) (func(), bool) { return func() {}, true }), context.Canceled)
-}
+		// A new server gets one request per distinct address, then reuses its matches.
+		l.server = "https://other.example"
+		body = `[{"lat":"38.1","lon":"-9.2"}]`
+		require.NoError(t, l.Run(ctx, st, beginWrite))
+		require.Len(t, calls, 6)
+		require.NoError(t, l.Run(ctx, st, beginWrite))
+		require.Len(t, calls, 6)
 
-func TestGeocoderEditDuringPass(t *testing.T) {
-	st := storetest.New(t).Store
-	for _, name := range []string{"First", "Second"} {
-		_, err := st.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: name, Address: name + " Street"})
+		// Switch back and remove the other address while the first request is in flight.
+		rows, err := st.MapPeopleContext(ctx)
 		require.NoError(t, err)
-	}
-	rows, err := st.MapPeopleContext(t.Context())
-	require.NoError(t, err)
-	require.Len(t, rows, 2)
-	synctest.Test(t, func(t *testing.T) {
-		// There is time for the first request, but not another limiter wait.
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second/2)
-		defer cancel()
-		l := NewLookup("https://geo.example", "test")
-		calls := 0
+		require.Len(t, rows, 3)
+		l.server = "https://geo.example"
+		editCalls := 0
+		var removed string
 		l.client.Transport = searchTransport(func(r *http.Request) (*http.Response, error) {
-			calls++
-			for _, row := range rows {
-				a := row.Address
-				if MapAddress(a).Query != r.URL.Query().Get("q") {
-					require.NoError(t, st.SupersedePersonAddressContext(ctx, a.PersonID, a.Envelope.ID, nil))
+			editCalls++
+			if editCalls == 1 {
+				for _, row := range rows {
+					a := row.Address
+					if q := MapAddress(a).Query; q != r.URL.Query().Get("q") {
+						removed = q
+						require.NoError(t, st.SupersedePersonAddressContext(ctx, a.PersonID, a.Envelope.ID, nil))
+					}
 				}
 			}
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("[]"))}, nil
 		})
-		require.NoError(t, l.Run(ctx, st, func(context.Context) (func(), bool) { return func() {}, true }))
-		assert.Equal(t, 1, calls)
+		require.NoError(t, l.Run(ctx, st, beginWrite))
+		require.Equal(t, 1, editCalls)
+
+		// With lookups off, discard the answer for the removed address.
+		l.server = ""
+		require.NoError(t, l.Run(ctx, st, beginWrite))
+		answers, err = st.GeocodeAnswersContext(ctx)
+		require.NoError(t, err)
+		assert.NotContains(t, answers, removed)
 	})
 }
 
