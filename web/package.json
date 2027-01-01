@@ -23,6 +23,7 @@
     "@videojs/html": "10.1.0",
     "dompurify": "3.5.1",
     "linkify-it": "5.0.2",
+    "maplibre-gl": "6.23.1",
     "marked": "18.0.7",
     "papaparse": "5.7.1",
     "pdfjs-dist": "5.4.296",

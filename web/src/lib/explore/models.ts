@@ -107,6 +107,7 @@ export type ExploreWorkspace =
   | 'timeline'
   | 'files'
   | 'relationships'
+  | 'map'
   | 'sources'
   | 'deletions'
   | 'settings';
@@ -135,6 +136,8 @@ export function validDueWithin(value: number): boolean {
 export interface ExploreURLState {
   schemaVersion: number;
   workspace: ExploreWorkspace;
+  mapQuery: string;
+  mapPeople: number[];
   directoryQuery: string;
   directoryContactState: string;
   directoryCategory: string;

@@ -20,6 +20,22 @@ import { SEARCH_MODE_PREFERENCE_KEY, searchModePreference } from '../search/mode
 beforeEach(() => searchModePreference.reset());
 
 describe('Explore URL state', () => {
+  it('shares chosen map people separately from the filter and drops both on other pages', () => {
+    const state = parseExploreURLState('?workspace=map&mapPeople=3,0,-1,abc,2.5,1e3,3,9007199254740992,7');
+    expect(state.workspace).toBe('map');
+    expect(state.mapPeople).toEqual([3, 7]);
+    state.mapQuery = 'São Paulo';
+    const link = serializeExploreURLState(state);
+    const params = new URLSearchParams(link);
+    expect(params.get('mapPeople')).toBe('3,7');
+    expect(JSON.parse(params.get('explore')!)).toEqual({ schemaVersion: 2, mapQuery: 'São Paulo' });
+    expect(parseExploreURLState(link)).toEqual(state);
+    expect(new URLSearchParams(serializeExploreURLState({ ...state, mapPeople: [] }, link)).has('mapPeople')).toBe(false);
+    const away = new URLSearchParams(serializeExploreURLState({ ...state, workspace: 'files' }, link));
+    expect(away.has('mapPeople')).toBe(false);
+    expect(away.has('explore')).toBe(false);
+  });
+
   it('keeps oldest first in the link and sends newest first only while relevance ranks', () => {
     const oldest = {
       ...defaultExploreURLState, workspace: 'everything', sort: [{ field: 'occurred_at', direction: 'asc' }]

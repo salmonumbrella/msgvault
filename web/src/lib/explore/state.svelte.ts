@@ -70,6 +70,8 @@ const TRANSIENT_HISTORY_FIELDS = [
 ] as const satisfies ReadonlyArray<keyof ExploreURLState>;
 const RESTORATION_INVALIDATING_FIELDS = new Set<keyof ExploreURLState>([
   'workspace',
+  'mapQuery',
+  'mapPeople',
   'directoryQuery',
   'directoryContactState',
   'directoryCategory',
@@ -161,6 +163,8 @@ export function navigationFingerprint(state: ExploreURLState): string {
 export const defaultExploreURLState: ExploreURLState = {
   schemaVersion: 2,
   workspace: 'everything',
+  mapQuery: '',
+  mapPeople: [],
   directoryQuery: '',
   directoryContactState: '',
   directoryCategory: '',
@@ -237,6 +241,7 @@ function freshDefaults(): ExploreURLState {
       ...filter,
       values: [...filter.values]
     })),
+    mapPeople: [...defaultExploreURLState.mapPeople],
     groupingChain: [...defaultExploreURLState.groupingChain],
     sort: defaultExploreURLState.sort.map((sort) => ({ ...sort })),
     fileSort: defaultExploreURLState.fileSort ? { ...defaultExploreURLState.fileSort } : undefined,
@@ -441,7 +446,7 @@ function normalize(value: unknown): ExploreURLState {
     value.workspace === 'people' || value.workspace === 'directory' ? 'people' : value.workspace === 'domains' ? 'domains' : undefined;
   const workspace = value.workspace === 'everything' || value.workspace === 'timeline' || value.workspace === 'settings' ||
     value.workspace === 'files' || value.workspace === 'relationships' ||
-    value.workspace === 'sources' ||
+    value.workspace === 'sources' || value.workspace === 'map' ||
     value.workspace === 'deletions'
     ? value.workspace
     : legacyFacet || value.workspace === 'directory' || value.workspace === 'directory_review' ? 'relationships' : value.workspace === 'operations' ? 'settings' : 'everything';
@@ -501,6 +506,10 @@ function normalize(value: unknown): ExploreURLState {
         ? value.schemaVersion
         : defaultExploreURLState.schemaVersion,
     workspace: normalizedWorkspace,
+    mapQuery: typeof value.mapQuery === 'string' ? value.mapQuery : '',
+    mapPeople: Array.isArray(value.mapPeople)
+      ? [...new Set(value.mapPeople.filter((id) => directoryPersonID(id) !== null))]
+      : [],
     directoryQuery: typeof value.directoryQuery === 'string' ? value.directoryQuery : '',
     directoryContactState: typeof value.directoryContactState === 'string' ? value.directoryContactState : '',
     directoryCategory: typeof value.directoryCategory === 'string' ? value.directoryCategory : '',
@@ -576,6 +585,7 @@ function normalize(value: unknown): ExploreURLState {
 // Fields that only describe one workspace stay out of the link when another
 // workspace is shared; browser history still carries them for Back/Forward.
 const WORKSPACE_FIELDS: Partial<Record<keyof ExploreURLState, ReadonlyArray<ExploreWorkspace>>> = {
+  mapQuery: ['map'],
   directoryQuery: ['relationships'],
   directoryContactState: ['relationships'],
   directoryCategory: ['relationships'],
@@ -617,7 +627,7 @@ const SESSION_ONLY_FIELDS = new Set<keyof ExploreURLState>(['activeRow', 'scroll
 function sharedDetails(state: ExploreURLState): Record<string, unknown> {
   return Object.fromEntries(Object.entries(state).filter(([key, value]) => {
     const field = key as keyof ExploreURLState;
-    if (field === 'schemaVersion' || field === 'workspace' || field === 'searchMode') return false;
+    if (field === 'schemaVersion' || field === 'workspace' || field === 'mapPeople' || field === 'searchMode') return false;
     if (SESSION_ONLY_FIELDS.has(field)) return false;
     // The Files workspace implies its presentation, so a Files link need not repeat it.
     if (field === 'presentation' && state.workspace === 'files') return false;
@@ -631,6 +641,8 @@ export function serializeExploreURLState(state: ExploreURLState, baseSearch = ''
   const parameters = new URLSearchParams(baseSearch.startsWith('?') ? baseSearch.slice(1) : baseSearch);
   const normalized = normalize(state);
   parameters.set('workspace', normalized.workspace);
+  if (normalized.workspace === 'map' && normalized.mapPeople.length) parameters.set('mapPeople', normalized.mapPeople.join(','));
+  else parameters.delete('mapPeople');
   // An explicit mode keeps a shared link independent of browser preferences.
   parameters.set('mode', normalized.searchMode);
   const details = sharedDetails(normalized);
@@ -655,6 +667,9 @@ export function parseExploreURLState(search: string): ExploreURLState {
   }
   return normalize({
     ...(isRecord(details) ? details : {}),
+    mapPeople: parameters.get('workspace') === 'map'
+      ? parameters.get('mapPeople')?.split(',').filter((id) => /^\d+$/.test(id)).map(Number)
+      : [],
     ...(parameters.has('workspace') ? { workspace: parameters.get('workspace') } : {}),
     ...(parameters.has('mode') ? { searchMode: parameters.get('mode') } : {}),
   });
