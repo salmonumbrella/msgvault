@@ -147,6 +147,12 @@ it('says when a provider lists no pages', async () => {
   expect(await screen.findByText("The provider didn't say which pages it used.")).toBeDefined();
 });
 
+it.each([true, false])('warns that saving a link can cost only while lookups are on: %s', async enabled => {
+  mount([page([attempt(1)], enabled ? [provider] : [], enabled)]);
+  expect(await screen.findByRole('button', { name: /^Save as link/ })).toBeDefined();
+  expect(screen.queryByText(/can start another paid one/) !== null).toBe(enabled);
+});
+
 it('shows the server refusal once', async () => {
   mount([page(), Response.json({ message: 'A provider call is running.' }, { status: 409 }), page()]);
   await fireEvent.click(await screen.findByRole('button', { name: 'Look up' }));

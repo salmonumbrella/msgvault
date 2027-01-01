@@ -196,12 +196,12 @@
   {/if}
   {#if item.citations.length}
     <h4>Sources ({item.citations.length})</h4>
-    {#if item.citations.some(citation => !controller.isSaved(citation, points))}<p class="muted">Saving a link cancels a waiting lookup and can start another paid one.</p>{/if}
+    {#if !off && item.citations.some(citation => !controller.isSaved(citation, points))}<p class="muted">Saving a link cancels a waiting lookup and can start another paid one.</p>{/if}
     <div class="rows">
       {#each item.citations as citation, index (citation.id)}
         {@const title = citation.title || citation.canonical_url}
         <DetailRow description={site(citation)}>
-          {index + 1}. <a href={citation.canonical_url} target="_blank" rel="noreferrer">{title}</a>
+          {index + 1}. <a class:address={/^https?:\/\//.test(title)} href={citation.canonical_url} target="_blank" rel="noreferrer">{title}</a>
           {#snippet actions()}
             {#if controller.isSaved(citation, points)}<span class="muted">Saved as a link</span>
             {:else}<Button class="text-action" size="sm" label="Save as link" ariaLabel={`Save as link: ${title}`} busy={saving === citation.id} busyLabel="Saving the link" disabled={controller.pending} focusableWhenDisabled
@@ -262,8 +262,12 @@
         {#if waiting.length}
           <div class="rows">
             {#each waiting as provider (provider.fingerprint)}
-              <DetailRow description={provider.notice}>
-                <span class="spinner" aria-hidden="true"><Spinner size={14} /></span>{provider.name} · {attempts.find(item => unfinished(item) && item.attempt.profile_fingerprint === provider.fingerprint)?.outcome ?? 'Waiting to start'}
+              <DetailRow>
+                <!-- The notice sits in the text column, not under the spinner. -->
+                <div class="pending"><span class="spinner" aria-hidden="true"><Spinner size={14} /></span><div>
+                  {provider.name} · {attempts.find(item => unfinished(item) && item.attempt.profile_fingerprint === provider.fingerprint)?.outcome ?? 'Waiting to start'}
+                  {#if provider.notice}<p class="muted">{provider.notice}</p>{/if}
+                </div></div>
               </DetailRow>
             {/each}
           </div>
@@ -305,11 +309,17 @@
 <style>
   .research, .lookup { display: grid; min-width: 0; gap: var(--space-group); }
   .rows { display: grid; min-width: 0; }
+  /* Rows pad themselves; text or buttons need the same room before the older lookups. */
+  .research:not(:last-child) > .lookup > :is(p, .buttons):last-child { margin-bottom: var(--row-pad-y); }
   .buttons { display: flex; flex-wrap: wrap; gap: var(--control-gap); }
   .spinner { display: inline-flex; margin-right: var(--space-group); vertical-align: middle; }
+  .pending { display: flex; align-items: flex-start; }
+  .pending .spinner { align-items: center; height: var(--type-body-line); }
   h4, p, ul { margin: 0; }
   h4 { color: var(--text-muted); font-size: var(--type-heading-size); font-weight: 500; line-height: var(--type-heading-line); }
   .muted { color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); overflow-wrap: anywhere; }
   ul { padding: 0; list-style: none; font-size: var(--type-meta-size); line-height: var(--type-meta-line); overflow-wrap: anywhere; }
   a { color: var(--link-ink); }
+  /* A title that is an address starts beside its number instead of wrapping whole to the next line. */
+  .address { word-break: break-all; }
 </style>
