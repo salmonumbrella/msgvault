@@ -11,21 +11,21 @@ const base: BackupStatusResponse = {
   state: 'on_time',
   snapshots: [],
 };
-const damaged: BackupSnapshot = {
+const checked: BackupSnapshot = {
   snapshot_id: 'S1',
   created_at: '2026-01-02T03:00:00Z',
   messages: 10,
   bytes_added: 2048,
-  check: 'failed',
+  check: 'checked',
 };
 const attempted = '2026-01-03T03:00:00Z';
 const summary = (extra: Partial<BackupStatusResponse>) => backupSummary({ ...base, ...extra });
 
 describe('backupSummary', () => {
   it.each([
-    [{ state: 'on_time' }, 'On time', 'success', '', undefined],
+    [{ state: 'on_time', snapshots: [checked] }, 'On time', 'success', '', undefined],
     [{ state: 'never_run' }, 'Never run', 'muted', '', undefined],
-    [{ state: 'overdue' }, 'Overdue', 'warning', 'A scheduled time has passed since the newest snapshot.', undefined],
+    [{ state: 'overdue', snapshots: [checked] }, 'Overdue', 'warning', 'A scheduled time has passed since the newest snapshot.', undefined],
     [
       { state: 'running' },
       'Running',
@@ -34,7 +34,7 @@ describe('backupSummary', () => {
       undefined,
     ],
     [
-      { state: 'failed', error: 'pack missing', snapshots: [damaged] },
+      { state: 'failed', error: 'pack missing', snapshots: [{ ...checked, check: 'failed' }] },
       'Failed',
       'danger',
       "The newest snapshot didn't pass its check.",

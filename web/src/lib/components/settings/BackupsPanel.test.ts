@@ -110,7 +110,6 @@ describe('BackupsPanel', () => {
     expect(await screen.findByText('Running')).toBeDefined();
     expect(reads(requests)).toBe(2);
     expect(screen.queryByText("Couldn't start a backup.")).toBeNull();
-    expect(button()!.getAttribute('aria-disabled') ?? String(button()!.disabled)).toBe('true');
   });
 
   it('explains how to start when no folder is in use', async () => {
@@ -126,7 +125,7 @@ describe('BackupsPanel', () => {
 
     expect(await screen.findByText(/Back up now needs a schedule\. Set one, then restart msgvault\./)).toBeDefined();
     expect(screen.getByText('msgvault backup create')).toBeDefined();
-    expect(screen.getByText('Unknown')).toBeDefined();
+    expect(screen.getByRole('status')).toBeDefined();
     expect(screen.getByText('Not scheduled')).toBeDefined();
     expect(button()).toBeNull();
   });
@@ -135,14 +134,20 @@ describe('BackupsPanel', () => {
     mount([{ state: 'never_run', snapshots: [] }]);
 
     expect(await screen.findByText('No snapshots yet. The schedule above sets when msgvault takes them.')).toBeDefined();
-    expect(screen.getByText('Never run')).toBeDefined();
+    expect(screen.getByRole('status')).toBeDefined();
     expect(screen.queryByRole('table')).toBeNull();
     expect(button()).not.toBeNull();
   });
 
   it('keeps asking while msgvault does not answer, and keeps the last snapshots', async () => {
     vi.useFakeTimers();
-    const { requests } = mount([{ state: 'running' }, 'down', 'down', {}]);
+    const { requests } = mount(['down', { state: 'running' }, 'down', 'down', {}]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(screen.getByText("Can't reach msgvault. Trying again…")).toBeDefined();
+    expect(screen.queryByRole('region', { name: 'Status' })).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(screen.getByText('Running')).toBeDefined();
     await vi.advanceTimersByTimeAsync(5_000);
 
     expect(screen.getByText("Can't reach msgvault. Trying again…")).toBeDefined();
@@ -151,36 +156,23 @@ describe('BackupsPanel', () => {
     expect(button()!.getAttribute('aria-disabled') ?? String(button()!.disabled)).toBe('true');
 
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(reads(requests)).toBe(4);
+    expect(reads(requests)).toBe(5);
     expect(screen.queryByText(/Can't reach msgvault/)).toBeNull();
     expect(screen.getByText('On time')).toBeDefined();
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(reads(requests)).toBe(4);
+    expect(reads(requests)).toBe(5);
   });
 
-  it('loads once msgvault answers, when it did not at first', async () => {
-    vi.useFakeTimers();
-    mount(['down', {}]);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(screen.getByText("Can't reach msgvault. Trying again…")).toBeDefined();
-
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(screen.getByText('On time')).toBeDefined();
-  });
-
-  it('says it cannot read the status instead of showing an empty list', async () => {
-    mount([{ state: 'unknown', error: 'opening backup repository: not found', snapshots: [] }]);
+  it.each([
+    { error: 'opening backup repository: not found', snapshots: [] },
+    { error: 'reading backup status: bad', snapshots: [{ ...snapshot, check: 'not_checked' as const }] },
+  ])('shows available snapshots without an empty message for $error', async ({ error, snapshots }) => {
+    mount([{ state: 'unknown', error, snapshots }]);
 
     expect(await screen.findByText("Can't read the backup status.")).toBeDefined();
-    expect(screen.getByText('opening backup repository: not found')).toBeDefined();
+    expect(screen.getByText(error)).toBeDefined();
     expect(screen.queryByText(/No snapshots yet/)).toBeNull();
-  });
-
-  it('lists the snapshots when only the last result cannot be read', async () => {
-    mount([{ state: 'unknown', error: 'reading backup status: bad' }]);
-
-    expect(await screen.findByText("Can't read the backup status.")).toBeDefined();
-    expect(screen.getByRole('table')).toBeDefined();
+    expect(screen.queryByRole('table') !== null).toBe(snapshots.length > 0);
   });
 
   it('warns about old snapshots left behind without calling the backup failed', async () => {

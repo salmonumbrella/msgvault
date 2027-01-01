@@ -2343,7 +2343,7 @@ func TestScheduledBackupWaitsForCreate(t *testing.T) {
 		in := serveInputs{State: state, Schedule: jobs, Archive: archive}
 		require.NoError(t, registerServeBackup(in))
 		assert.Equal(t, cfg.Backup.Repo, jobs.backup.Repo)
-		assert.Empty(t, jobs.backup.Schedule)
+		assert.Equal(t, cfg.Backup.Schedule, jobs.backup.Schedule)
 		assert.False(t, jobs.media.IsJobScheduled("backup"))
 		assert.False(t, jobs.primary.IsJobScheduled("backup"))
 

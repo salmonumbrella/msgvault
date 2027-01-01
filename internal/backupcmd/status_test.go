@@ -25,12 +25,14 @@ func TestScheduledRapidBackups(t *testing.T) {
 	out := job.Status("disk full")
 	assert.Equal(t, "failed", out.State)
 	assert.Equal(t, savedStatus(t, job).LastAttempt.At, out.AttemptedAt)
+	// The next snapshot can still be ahead of the daemon's clock.
 	_, err := create(t.Context(), "later")
 	require.NoError(t, err)
 	assert.Equal(t, "on_time", job.Status("disk full").State)
 }
 
-func TestScheduledDamagedNewest(t *testing.T) {
+func damagedNewest(t *testing.T) (Scheduled, string, string) {
+	t.Helper()
 	job, repo, create := scheduledRepo(t)
 	require.NoError(t, job.Run(t.Context()))
 	_, err := create(t.Context(), "manual")
@@ -38,29 +40,32 @@ func TestScheduledDamagedNewest(t *testing.T) {
 	damaged := damageRetentionPack(t, repo, 1)
 	require.NoError(t, job.Run(t.Context()))
 	out := job.Status("")
+	require.Len(t, out.Snapshots, 2)
+	require.NotEmpty(t, out.Error)
 	assert.Equal(t, "failed", out.State)
 	assert.Equal(t, "failed", out.Snapshots[0].Check)
 	assert.Equal(t, "checked", out.Snapshots[1].Check)
+	return job, damaged, out.Error
+}
+
+func TestScheduledDamagedNewest(t *testing.T) {
+	job, damaged, _ := damagedNewest(t)
 	require.NoError(t, os.Rename(damaged+".saved", damaged))
 	require.NoError(t, job.Run(t.Context()))
-	out = job.Status("")
+	out := job.Status("")
 	assert.Equal(t, "on_time", out.State)
 	assert.Equal(t, "checked", out.Snapshots[0].Check)
 }
 
 func TestScheduledFailedCheckSurvivesAttempts(t *testing.T) {
-	job, repo, create := scheduledRepo(t)
-	require.NoError(t, job.Run(t.Context()))
-	_, err := create(t.Context(), "manual")
-	require.NoError(t, err)
-	damaged := damageRetentionPack(t, repo, 1)
-	require.NoError(t, job.Run(t.Context()))
-	problem := job.Status("").Error
-	require.NotEmpty(t, problem)
+	job, damaged, problem := damagedNewest(t)
+	create := job.Create
 	job.Requested.Store(true)
 	job.Create = func(context.Context, string) (string, error) { return "", errors.New("disk full") }
 	require.ErrorContains(t, job.Run(t.Context()), "disk full")
 	out := job.Status("disk full")
+	assert.Equal(t, "failed", out.State)
+	assert.Zero(t, out.AttemptedAt)
 	assert.Equal(t, problem, out.Error)
 	assert.Equal(t, "failed", out.Snapshots[0].Check)
 	require.NoError(t, os.Rename(damaged+".saved", damaged))
@@ -182,6 +187,7 @@ func TestScheduledStatus(t *testing.T) {
 					status.LastAttempt.At = now.Add(-2 * time.Minute)
 					jobError = status.LastAttempt.Error
 				case "prune":
+					status.LastAttempt.SnapshotID = id
 					status.LastVerified.SnapshotID = id
 					status.LastAttempt.PruneFailed = true
 					jobError = status.LastAttempt.Error
@@ -208,7 +214,7 @@ func TestScheduledStatus(t *testing.T) {
 			assert.Equal(t, id, out.Snapshots[0].SnapshotID)
 			assert.Equal(t, tc.check, out.Snapshots[0].Check)
 			if tc.name == "failed check" {
-				assert.Equal(t, "checked", out.Snapshots[1].Check)
+				assert.Equal(t, "pack missing", out.Error)
 			}
 			if tc.name == "another repo" {
 				assert.Equal(t, "not_checked", out.Snapshots[1].Check)

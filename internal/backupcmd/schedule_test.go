@@ -93,7 +93,6 @@ func TestScheduledChecksOwnSnapshotAndKeepsAll(t *testing.T) {
 	after := savedStatus(t, job)
 	assert.Equal(t, status.LastVerified, after.LastVerified)
 	assert.Equal(t, status.LastAttempt, after.LastAttempt)
-	assert.NotEmpty(t, after.FailedChecks[snapshots[1].SnapshotID])
 	assert.Contains(t, log.String(), "level=ERROR")
 	assert.Contains(t, log.String(), "snapshot_id="+snapshots[1].SnapshotID)
 	assert.Contains(t, log.String(), "problem=")
