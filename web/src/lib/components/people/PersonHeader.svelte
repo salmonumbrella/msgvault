@@ -28,7 +28,7 @@
 
   let fileInput = $state<HTMLInputElement>();
   let nameButton = $state<HTMLButtonElement>();
-  // Both name their person, so neither carries over to the next one opened.
+  // Each records whose header it belongs to, so it never shows on the next person opened.
   let renaming = $state.raw<DirectoryProfileController | null>(null);
   let failure = $state.raw<{ owner: DirectoryProfileController; message: string; conflict?: DirectoryProfileConflict } | null>(null);
   let renameSaving = $state(false);

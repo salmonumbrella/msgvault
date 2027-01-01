@@ -45,7 +45,7 @@
   let tagsRow = $state<HTMLDivElement>();
   let addingLink = $state(false);
   let addingTags = $state(false);
-  // Its own save disables nothing, so the open field keeps focus.
+  // A field stays enabled during its own save, so it keeps focus.
   let linkSaving = $state(false);
   let tagsSaving = $state(false);
   // InlineRename closes after a save; a new key puts an empty field back.
@@ -71,7 +71,7 @@
     const url = webLink(text);
     if (!url) return 'Enter a web address, such as example.com/avery.';
     const key = linkKey(url);
-    if (links.some(point => { const saved = profileLink(point, services); return saved && linkKey(saved) === key; })) return 'This person already has that link';
+    if (links.some(point => { const saved = profileLink(point, services); return saved && linkKey(saved) === key; })) return 'This person already has that link.';
     linkSaving = true;
     try {
       if (!await save(() => profile.patchProfile({ contact_points: { add: [linkPoint(url)] } }))) return false;

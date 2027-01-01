@@ -181,7 +181,7 @@ it('links a username on a known service, refuses the same link, and leaves an un
   expect(screen.queryByRole('link', { name: 'avery_forum' })).toBeNull();
   await fireEvent.click(screen.getByRole('button', { name: '+ link' }));
   await type('Paste a link', 't.me/avery');
-  expect(await screen.findByText('This person already has that link')).toBeDefined();
+  expect(await screen.findByText('This person already has that link.')).toBeDefined();
   expect(writes).toHaveLength(0);
   expect(reads.filter(path => path === '/api/v1/communication-services')).toHaveLength(1);
   view.unmount();
@@ -222,7 +222,7 @@ it('adds a link once and removes it', async () => {
 
   await fireEvent.click(await screen.findByRole('button', { name: '+ link' }));
   await type('Paste a link', 'http://www.example.com/avery/');
-  expect(await screen.findByText('This person already has that link')).toBeDefined();
+  expect(await screen.findByText('This person already has that link.')).toBeDefined();
   expect(writes).toHaveLength(1);
 
   await fireEvent.click(screen.getByRole('button', { name: 'Link options for example.com/avery' }));
