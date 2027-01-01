@@ -1530,16 +1530,7 @@ func TestCleanSenderUsesPhoneWithoutEmail(t *testing.T) {
 
 func TestAgentCalendarEventDiscovery(t *testing.T) {
 	st := testutil.NewTestStore(t)
-	src, _, err := testutil.CreateIndexedSourceMessage(t.Context(), st, "reader@example.test", "mail", "Board mail", "")
-	require.NoError(t, err)
-	eventID, err := st.PersistMessageContext(t.Context(), &store.MessagePersistData{
-		Message: &store.Message{SourceID: src.ID, SourceMessageID: "event", MessageType: gcal.MessageTypeCalendarEvent,
-			Subject: sql.NullString{String: "Board meeting", Valid: true}},
-		Conversation: &store.ConversationPersistData{SourceConversationID: "event", ConversationType: "calendar"},
-	})
-	require.NoError(t, err)
-	require.NoError(t, st.UpsertFTSContext(t.Context(), eventID, "Board meeting", "", "", "", ""))
-	require.NoError(t, testutil.CheckMessageCodes(t.Context(), st))
+	src := testutil.CreateIndexedMailAndEvent(t, st)
 	cfg := &config.Config{HomeDir: t.TempDir(), Data: config.DataConfig{DataDir: t.TempDir()}, Server: config.ServerConfig{APIKey: "owner", AgentAccess: true}}
 	srv := NewServerWithOptions(ServerOptions{Config: cfg, Store: st, Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), Logger: testLogger()})
 	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
@@ -1556,7 +1547,7 @@ func TestAgentCalendarEventDiscovery(t *testing.T) {
 			"messages": "", "messages/changes": "", "search?q=Board": "", "messages/filter": "",
 			"cli/search?q=Board": "", "search/fast?q=Board": "", "search/deep?q=Board": "",
 			"stats": "total_messages", "cli/stats": "total_messages", "stats/total?search_scope=true": "message_count",
-			"cli/accounts": "message_count", "cli/collections": "message_count",
+			"cli/accounts": "", "cli/collections": "message_count",
 		} {
 			t.Run(fmt.Sprintf("%s/calendar=%t", path, allowed), func(t *testing.T) {
 				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/"+path, nil)
@@ -1564,6 +1555,18 @@ func TestAgentCalendarEventDiscovery(t *testing.T) {
 				w := httptest.NewRecorder()
 				srv.Router().ServeHTTP(w, r)
 				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+				if path == "cli/accounts" {
+					var result cliAccountsResponse
+					require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+					require.Len(t, result.Accounts, 1)
+					account := result.Accounts[0]
+					assert.Equal(t, int64(count), account.MessageCount)
+					assert.Zero(t, account.SourceDeletedCount)
+					require.Len(t, account.VirtualAccounts, 1)
+					assert.Equal(t, int64(count), account.VirtualAccounts[0].MessageCount)
+					assert.Zero(t, account.VirtualAccounts[0].SourceDeletedCount)
+					return
+				}
 				if field != "" {
 					assert.Contains(t, w.Body.String(), fmt.Sprintf(`"%s":%d`, field, count))
 					return

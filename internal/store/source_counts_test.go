@@ -6,9 +6,21 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/msgvault/internal/sourcescope"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
+
+func TestAgentCalendarEventSourceCounts(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	src := testutil.CreateIndexedMailAndEvent(t, st)
+	_, _, err := testutil.CreateIndexedSourceMessage(t.Context(), st, "other@example.test", "other", "Other mail", "")
+	require.NoError(t, err)
+	ctx := sourcescope.WithSourceIDs(t.Context(), []int64{src.ID})
+	counts, err := st.SourceMessageCountsContext(sourcescope.WithoutMessageType(ctx, "calendar_event"))
+	require.NoError(t, err)
+	assert.Equal(t, map[int64]store.SourceMessageCounts{src.ID: {Live: 1}}, counts)
+}
 
 // requireStoredCountsMatch checks the stored counts of every source against
 // a fresh COUNT over messages. A source without a stored row must count zero.

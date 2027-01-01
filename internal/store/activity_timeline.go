@@ -99,6 +99,16 @@ type TimelinePersonCandidate struct {
 
 const maxTimelineBurstLimit = 200
 
+// Check the current message in the existing policy lookup. The projection
+// can still describe a message whose type has changed since indexing.
+func (s *Store) timelineMessageWhere(ctx context.Context) (string, []any) {
+	if !sourcescope.MessageRestricted(ctx) {
+		return FullActivityEventWhere("ae"), nil
+	}
+	scope, args := s.incomingScopeClause(ctx, "policy_activity_message.id", "policy_activity_message.source_id")
+	return fullActivityEventWhere("ae", scope), args
+}
+
 // LatestTimelineActivityDateContext finds the latest visible message activity on or before a date.
 func (s *Store) LatestTimelineActivityDateContext(ctx context.Context, before string) (string, error) {
 	if !IsValidLocalDate(before) {
@@ -106,10 +116,12 @@ func (s *Store) LatestTimelineActivityDateContext(ctx context.Context, before st
 	}
 	var date string
 	err := s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
-		scope, args := sourceScopeClause(ctx, "ae.source_id")
+		visible, args := s.timelineMessageWhere(ctx)
+		scope, scopeArgs := sourceScopeClause(ctx, "ae.source_id")
 		args = append([]any{before}, args...)
+		args = append(args, scopeArgs...)
 		err := tx.QueryRowContext(ctx, `SELECT ae.local_date FROM activity_events ae
-			WHERE ae.local_date <= ? AND ae.ref_kind = 'message' AND `+FullActivityEventWhere("ae")+scope+`
+			WHERE ae.local_date <= ? AND ae.ref_kind = 'message' AND `+visible+scope+`
 			ORDER BY ae.local_date DESC LIMIT 1`, args...).Scan(&date)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -164,11 +176,8 @@ func (s *Store) ListTimelineBurstsContext(ctx context.Context, q TimelineBurstQu
 	}
 
 	err := s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
-		where := []string{
-			"ae.ref_kind = 'message'",
-			FullActivityEventWhere("ae"),
-		}
-		args := make([]any, 0, 8)
+		visible, args := s.timelineMessageWhere(ctx)
+		where := []string{"ae.ref_kind = 'message'", visible}
 		if q.FromDate != "" && q.ToDate != "" {
 			where = append(where, "ae.local_date BETWEEN ? AND ?")
 			args = append(args, q.FromDate, q.ToDate)
@@ -589,9 +598,9 @@ func (s *Store) GetTimelineMessageContext(ctx context.Context, messageID int64) 
 	}
 	var out TimelineMessage
 	err := s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
+		visible, args := s.timelineMessageWhere(ctx)
 		scope, scopeArgs := sourceScopeClause(ctx, "ae.source_id")
-		args := make([]any, 0, 1+len(scopeArgs))
-		args = append(args, messageID)
+		args = append([]any{messageID}, args...)
 		args = append(args, scopeArgs...)
 		var channel, direction string
 		var occurred nullableTimestamp
@@ -603,7 +612,7 @@ func (s *Store) GetTimelineMessageContext(ctx context.Context, messageID int64) 
 			FROM activity_events ae
 			JOIN messages m ON m.id = ae.message_id
 			LEFT JOIN conversations c ON c.id = m.conversation_id
-			WHERE ae.message_id = ? AND `+FullActivityEventWhere("ae")+scope, args...).Scan(
+			WHERE ae.message_id = ? AND `+visible+scope, args...).Scan(
 			&out.ID, &out.SourceID, &out.ConversationID,
 			&channel, &direction, &occurred, &out.LocalDate,
 			&out.Subject, &out.Snippet, &out.HiddenText,
@@ -637,14 +646,14 @@ func (s *Store) LatestTimelineMessageInConversationContext(ctx context.Context, 
 	}
 	var id int64
 	err := s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
+		visible, args := s.timelineMessageWhere(ctx)
 		scope, scopeArgs := sourceScopeClause(ctx, "ae.source_id")
-		args := make([]any, 0, 1+len(scopeArgs))
-		args = append(args, conversationID)
+		args = append([]any{conversationID}, args...)
 		args = append(args, scopeArgs...)
 		err := tx.QueryRowContext(ctx, `
 			SELECT ae.message_id
 			FROM activity_events ae
-			WHERE ae.conversation_id = ? AND `+FullActivityEventWhere("ae")+scope+`
+			WHERE ae.conversation_id = ? AND `+visible+scope+`
 			ORDER BY ae.occurred_at DESC, ae.message_id DESC
 			LIMIT 1`, args...).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {

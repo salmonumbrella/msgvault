@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -227,6 +228,71 @@ func TestTimelineSharesDetectionWithOpenLoops(t *testing.T) {
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	}
 	assert.Zero(t, st.scans, "Open Loops should reuse the day view's detection")
+}
+
+func TestAgentCalendarEventTimeline(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	ctx := t.Context()
+	src, err := st.GetOrCreateSource("gmail", "reader@example.test")
+	require.NoError(t, err)
+	conv, err := st.EnsureConversation(ctx, src.ID, "mixed", "Board")
+	require.NoError(t, err)
+	start := time.Date(2026, 10, 22, 14, 0, 0, 0, time.UTC)
+	insert := func(key, kind, subject string, at time.Time) int64 {
+		id, err := st.UpsertMessageContext(ctx, &store.Message{
+			SourceID: src.ID, ConversationID: conv, SourceMessageID: key, MessageType: kind,
+			Subject: sql.NullString{String: subject, Valid: true}, SentAt: sql.NullTime{Time: at, Valid: true},
+		})
+		require.NoError(t, err)
+		return id
+	}
+	mail := insert("mail", "email", "Board mail", start)
+	insert("updated", "email", "Original", start.Add(24*time.Hour))
+	event := insert("event", "calendar_event", "Private meeting", start.Add(25*time.Hour))
+	projector, err := activity.NewProjector(activityrepo.New(st), activity.Options{Timezone: "UTC"})
+	require.NoError(t, err)
+	_, err = projector.RunOnce(ctx)
+	require.NoError(t, err)
+	// A message burst can still point to an event until the next projection.
+	insert("updated", "calendar_event", "Private update", start.Add(24*time.Hour))
+	cfg := &config.Config{HomeDir: t.TempDir(), Data: config.DataConfig{DataDir: t.TempDir()}, Server: config.ServerConfig{APIKey: "owner", AgentAccess: true}}
+	srv := NewServerWithOptions(ServerOptions{Config: cfg, Store: st, Logger: testLogger()})
+	t.Cleanup(func() { shutdownLoopServer(t, srv) })
+	srv.clock = func() time.Time { return start.AddDate(0, 1, 0) }
+	for _, allowed := range []bool{false, true} {
+		perms := []agentgrant.Permission{agentgrant.PermissionMessageRead}
+		if allowed {
+			perms = append(perms, agentgrant.PermissionCalendarEventRead)
+		}
+		_, token, _, err := srv.agentGrants.Issue("reader", perms, []agentgrant.SourceRef{{ID: src.ID, Type: src.SourceType, Identifier: src.Identifier}}, time.Time{})
+		require.NoError(t, err)
+		eventQuery := fmt.Sprintf("around=msg:%d", event)
+		for _, query := range []string{"", "date=2026-10-23", eventQuery, fmt.Sprintf("around=msg:%d", mail), fmt.Sprintf("around=conv:%d", conv)} {
+			t.Run(fmt.Sprintf("%s/calendar=%t", query, allowed), func(t *testing.T) {
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/timeline?"+query, nil)
+				r.Header.Set(apiprotocol.AgentTokenHeader, token)
+				w := httptest.NewRecorder()
+				srv.Router().ServeHTTP(w, r)
+				body := w.Body.String()
+				if !allowed {
+					assert.NotContains(t, body, "Private")
+				}
+				if query == eventQuery && !allowed {
+					assert.Equal(t, http.StatusBadRequest, w.Code, body)
+					return
+				}
+				require.Equal(t, http.StatusOK, w.Code, body)
+				switch {
+				case query == "date=2026-10-23" || query == "" && allowed:
+					assert.Equal(t, allowed, strings.Contains(body, "Private update"), body)
+				case allowed && (query == eventQuery || strings.HasPrefix(query, "around=conv:")):
+					assert.Contains(t, body, "Private meeting")
+				default:
+					assert.Contains(t, body, "Board mail")
+				}
+			})
+		}
+	}
 }
 
 func TestTimelineHTTPEndpoint(t *testing.T) {

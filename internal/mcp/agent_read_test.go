@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
@@ -24,56 +23,11 @@ import (
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/daemonclient"
 	msgexport "go.kenn.io/msgvault/internal/export"
-	"go.kenn.io/msgvault/internal/gcal"
 	"go.kenn.io/msgvault/internal/mcp/messages"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 )
-
-func TestAgentCalendarEventDiscovery(t *testing.T) {
-	st := testutil.NewTestStore(t)
-	src, _, err := testutil.CreateIndexedSourceMessage(t.Context(), st, "reader@example.test", "mail", "Board mail", "")
-	require.NoError(t, err)
-	eventID, err := st.PersistMessageContext(t.Context(), &store.MessagePersistData{
-		Message: &store.Message{SourceID: src.ID, SourceMessageID: "event", MessageType: gcal.MessageTypeCalendarEvent,
-			Subject: sql.NullString{String: "Board meeting", Valid: true}},
-		Conversation: &store.ConversationPersistData{SourceConversationID: "event", ConversationType: "calendar"},
-	})
-	require.NoError(t, err)
-	require.NoError(t, st.UpsertFTSContext(t.Context(), eventID, "Board meeting", "", "", "", ""))
-	require.NoError(t, testutil.CheckMessageCodes(t.Context(), st))
-	cfg := &config.Config{HomeDir: t.TempDir(), Data: config.DataConfig{DataDir: t.TempDir()}, Server: config.ServerConfig{APIKey: "owner", AgentAccess: true}}
-	srv := api.NewServerWithOptions(api.ServerOptions{Config: cfg, Store: st, Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), Logger: slog.New(slog.DiscardHandler)})
-	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
-	server := httptest.NewServer(srv.Router())
-	t.Cleanup(server.Close)
-	owner, err := daemonclient.New(daemonclient.Config{URL: server.URL, APIKey: "owner", AllowInsecure: true})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close() })
-	for _, allowed := range []bool{false, true} {
-		permissions := []string{"search.read"}
-		if allowed {
-			permissions = append(permissions, "calendar.event.read")
-		}
-		grant, err := owner.IssueAgentToken(t.Context(), "reader", permissions, []int64{src.ID}, nil, nil, time.Time{})
-		require.NoError(t, err)
-		agent, err := daemonclient.New(daemonclient.Config{URL: server.URL, AgentToken: grant.Secret, AllowInsecure: true})
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = agent.Close() })
-		session := task5ConnectClient(t, agentServeOptions(t, agent), true)
-		for tool, args := range map[string]map[string]any{
-			messages.ToolListMessages: {}, messages.ToolSearchMetadata: {"query": "Board"},
-		} {
-			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: tool, Arguments: args})
-			require.NoError(t, err)
-			body := task5SDKResultText(result)
-			require.False(t, result.IsError, body)
-			assert.Contains(t, body, "Board mail")
-			assert.Equal(t, allowed, strings.Contains(body, "Board meeting"), tool)
-		}
-	}
-}
 
 func TestAgentReadsThroughMCPSDK(t *testing.T) {
 	assertions := assert.New(t)

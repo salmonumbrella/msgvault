@@ -1168,7 +1168,7 @@ func (s *Store) newestMessageSearchPlan(ctx context.Context, q *search.Query, ft
 	// The three conditions are visibility, the FTS predicate, and lexical
 	// policy. OR branches can hide other filters inside their one condition.
 	unrestricted := plan.fts && len(q.TextTerms) > 0 && !q.HasOR() && len(plan.conditions) == 3 &&
-		!sourcescope.Restricted(ctx) && !sourcescope.MessageRestricted(ctx) && q.DeletionScope != search.DeletionScopeDeleted
+		!sourcescope.Restricted(ctx) && !sourcescope.IncomingRestricted(ctx) && q.DeletionScope != search.DeletionScopeDeleted
 	if candidates {
 		plan.orderBy = "m.sent_at DESC NULLS LAST, m.source_id ASC, COALESCE(NULLIF(m.source_message_id, ''), CAST(m.id AS TEXT)) ASC"
 		if !s.IsPostgreSQL() && unrestricted {

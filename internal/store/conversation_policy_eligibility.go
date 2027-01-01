@@ -21,7 +21,11 @@ func FullMessageWhere(alias string) string {
 // conversation becomes ineligible. Queue processing will then retract the
 // stored event and refresh contact state; this predicate closes that interval.
 func FullActivityEventWhere(alias string) string {
-	return `EXISTS (SELECT 1 FROM messages policy_activity_message WHERE policy_activity_message.id=` + alias + `.message_id AND ` + FullMessageWhere("policy_activity_message") + `)`
+	return fullActivityEventWhere(alias, "")
+}
+
+func fullActivityEventWhere(alias, messageScope string) string {
+	return `EXISTS (SELECT 1 FROM messages policy_activity_message WHERE policy_activity_message.id=` + alias + `.message_id AND ` + FullMessageWhere("policy_activity_message") + messageScope + `)`
 }
 
 // LexicalMessageWhere admits only full conversations, plus retained history when explicitly requested.

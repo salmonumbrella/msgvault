@@ -47,7 +47,10 @@ func (s *Store) SourceMessageCountsContext(ctx context.Context) (map[int64]Sourc
 }
 
 func (s *Store) incomingScopedSourceMessageCountsContext(ctx context.Context) (map[int64]SourceMessageCounts, error) {
-	scope, scopeArgs := s.incomingScopeClause(ctx, "m.id", "m.source_id")
+	scope, scopeArgs := sourceScopeClause(ctx, "m.source_id")
+	incoming, incomingArgs := s.incomingScopeClause(ctx, "m.id", "m.source_id")
+	scope += incoming
+	scopeArgs = append(scopeArgs, incomingArgs...)
 	stmt := fmt.Sprintf(`
 		SELECT m.source_id,
 			COALESCE(SUM(CASE WHEN %s THEN 1 ELSE 0 END), 0),
