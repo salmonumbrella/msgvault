@@ -80,7 +80,7 @@
       allowedSources.length === 0 || !sourceSince ||
       !retentionPosture.trim() || !trainingPosture.trim() || !sensitiveChoice) {
       controller.error = shared ? 'Complete the archive disclosure policy before creating a profile.'
-        : `Complete the ${custom ? 'endpoint, ' : ''}model, key, and archive disclosure policy before creating a profile.`;
+        : `Complete the ${custom ? 'endpoint, ' : ''}model, ${withoutKey ? '' : 'key, '}and archive disclosure policy before creating a profile.`;
       return;
     }
     await controller.create(stableName, {

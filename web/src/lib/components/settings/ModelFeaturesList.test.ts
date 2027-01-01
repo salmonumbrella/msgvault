@@ -54,26 +54,15 @@ describe('ModelFeaturesList', () => {
     expect(rows(differs, { consent_active: false }).Briefs).toBe('Not in use local isn’t allowed yet');
   });
 
-  it('does not show a chosen provider that is not allowed as in use', () => {
-    const result = rows({ commitment_consent_active: false }, { consent_active: false });
-    expect(result['Profile details from messages']).toBe('Not in use local isn’t allowed yet');
-    expect(result.Briefs).toBe('Not in use local isn’t allowed yet');
-    expect(result['Promises in open loops']).toBe('Not in use On, not allowed. local isn’t allowed yet');
-  });
+  it('does not show a provider that a gate blocks as in use, and gives the reason', () => {
+    const notAllowed = rows({ commitment_consent_active: false }, { consent_active: false });
+    expect(notAllowed['Profile details from messages']).toBe('Not in use local isn’t allowed yet');
+    expect(notAllowed.Briefs).toBe('Not in use local isn’t allowed yet');
+    expect(notAllowed['Promises in open loops']).toBe('Not in use On, not allowed. local isn’t allowed yet');
 
-  it('does not show a withdrawn shared offer as in use', () => {
-    const result = rows({}, { preset_id: 'shared', supplier_label: 'Partner', shared_offer_withdrawn: true });
-    expect(result.Briefs).toBe('Not in use Partner no longer offers this provider');
-  });
+    const withdrawn = rows({}, { preset_id: 'shared', supplier_label: 'Partner', shared_offer_withdrawn: true });
+    expect(withdrawn.Briefs).toBe('Not in use Partner no longer offers this provider');
 
-  it('says promises are on but not allowed', () => {
-    const result = rows({ commitment_consent_active: false });
-    expect(result.Briefs).toBe('model-one · 127.0.0.1:11434');
-    expect(result['Promises in open loops']).toBe(
-      'Not in use On, not allowed. Allow it with msgvault person provider consent --commitments');
-  });
-
-  it('gives the reason archive policy keeps a feature from using the model', () => {
     expect(rows({}, { allow_sensitive: false })['Profile details from messages'])
       .toBe('Not in use Sensitive content is excluded');
     const meetingsOnly = rows({}, { allowed_sources: ['meeting_text'] });
@@ -89,7 +78,11 @@ describe('ModelFeaturesList', () => {
     expect(rows({ configured_enabled: false })['Profile details from messages']).toBe('Off');
   });
 
-  it('says whether promises are allowed when they or people sweep are off', () => {
+  it('says whether promises are on and allowed', () => {
+    const onNotAllowed = rows({ commitment_consent_active: false });
+    expect(onNotAllowed.Briefs).toBe('model-one · 127.0.0.1:11434');
+    expect(onNotAllowed['Promises in open loops']).toBe(
+      'Not in use On, not allowed. Allow it with msgvault person provider consent --commitments');
     const promises = (changes: Partial<PeopleInferenceSettingsResponse>) => rows(changes)['Promises in open loops'];
     expect(promises({ commitments_enabled: false })).toBe('Off Allowed');
     expect(promises({ commitments_enabled: false, commitment_consent_active: false })).toBe('Off Not allowed');
