@@ -111,6 +111,8 @@ func TestAskWorkedOutPlaces(t *testing.T) {
 	}
 	checkAnswers(t, people, []askCase{
 		{"in USA", []int64{1, 2, 3}},
+		{"in US", []int64{1, 2, 3}},
+		{"in us", []int64{1, 2, 3}},
 		{"in the USA", []int64{1, 2, 3}},
 		{"place:USA", []int64{1, 2, 3}},
 		{"Who works at United Airlines?", nil},
@@ -119,7 +121,7 @@ func TestAskWorkedOutPlaces(t *testing.T) {
 		{"Who works at Texas Instruments?", []int64{5}},
 		{"Who do I know from Texas Instruments?", []int64{5}},
 		{"Who do I know in Texas?", []int64{2}},
-		{"Who do I know near us.", nil},
+		{"Who do I know near us.", []int64{1, 2, 3}},
 		{"Who is at Austin?", []int64{2}},
 	})
 	checkAnswers(t, people[:1], []askCase{{"in the United States of America", []int64{1}}})
@@ -261,6 +263,8 @@ func TestAskKnownFilters(t *testing.T) {
 		profile(3, "Lee", field("organization", "Acme"), field("category", "Book club")),
 		profile(4, "Sam", field("organization", "Café North")),
 		profile(5, "Jon", field("organization", "Northwind"), field("category", "Wine club")),
+		profile(6, "Kim", field("category", "US Clients")),
+		profile(7, "Jo", field("note", "Clients")),
 	}
 	checkAnswers(t, people, []askCase{
 		{"Who loves golf in Lisbon?", []int64{1, 2}},
@@ -278,6 +282,7 @@ func TestAskKnownFilters(t *testing.T) {
 		{"Who works at cafe north?", []int64{4}},
 		{"Who currently works at Northwind?", []int64{5}},
 		{"Who is in Wine club?", []int64{5}},
+		{"Who is tagged us clients?", []int64{6}},
 	})
 }
 

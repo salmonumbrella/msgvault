@@ -274,7 +274,7 @@ func (q *question) extractKnown(words []string, index *knownValues) string {
 				start++
 			}
 		}
-		if kinds != nil && start < len(words) && strings.Trim(words[start], "?!.,") != "us" {
+		if kinds != nil {
 			if f, n := index.lookup(words[start:], kinds, prep == "at" || prep == "for"); n > 0 {
 				q.filters = append(q.filters, f)
 				q.plainFilter = true
