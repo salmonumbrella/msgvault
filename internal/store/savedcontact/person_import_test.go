@@ -189,6 +189,11 @@ END:VCARD
 			jobs, err := st.ListEmploymentsContext(ctx, store.EmploymentFilter{PersonID: p.ID})
 			require.NoError(t, err)
 			require.Len(t, jobs, 1)
+			const csv = `Name,Email 1 - Value,Address 1 - Street,Address 1 - City,Address 1 - Formatted
+Ada Example,ada@example.com,One Street,Example,"One Street
+Example"
+`
+			assert.Equal(t, 1, importFile(t, st, "google_csv", csv, false).Counts.Matched)
 			profile, err := st.GetPersonProfileContext(ctx, p.ID)
 			require.NoError(t, err)
 

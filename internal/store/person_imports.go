@@ -482,6 +482,14 @@ func importOwner(previous int64, m *personCreateMatches, profile []int64, shared
 	return id, unique
 }
 
+const importAddressExistsSQL = `SELECT EXISTS(
+ SELECT 1 FROM person_addresses
+ WHERE person_id=? AND active_until IS NULL AND superseded_at IS NULL
+ AND (original_value=? OR (
+  COALESCE(post_office_box,'')=? AND COALESCE(extended_address,'')=?
+  AND COALESCE(street_address,'')=? AND COALESCE(locality,'')=?
+  AND COALESCE(region,'')=? AND COALESCE(postal_code,'')=? AND COALESCE(country_name,'')=?)))`
+
 func (s *Store) writeImportDetailsTx(ctx context.Context, tx *loggedTx, id int64, name string, c *importContact, run personImportRun, basis []PersonMatchBasis, fresh bool) (bool, error) {
 	changed := fresh
 	write := func() error {
@@ -522,14 +530,14 @@ func (s *Store) writeImportDetailsTx(ctx context.Context, tx *loggedTx, id int64
 					run.drop(d.Kind, vcard.UnreadValue)
 					continue
 				}
+				a := d.Address
 				var exists bool
-				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM person_addresses WHERE person_id=? AND original_value=? AND active_until IS NULL AND superseded_at IS NULL)`, id, d.Value).Scan(&exists); err != nil {
+				if err := tx.QueryRowContext(ctx, importAddressExistsSQL, id, d.Value, a[0], a[1], a[2], a[3], a[4], a[5], a[6]).Scan(&exists); err != nil {
 					return err
 				}
 				if exists {
 					continue
 				}
-				a := d.Address
 				if _, err := s.addPersonAddressTx(ctx, tx, id, PersonAddressInput{AddressKind: PersonAddressPostal, OriginalValue: d.Value, Envelope: env,
 					PostOfficeBox: trimmedOrNil(&a[0]), ExtendedAddress: trimmedOrNil(&a[1]),
 					StreetAddress: trimmedOrNil(&a[2]), Locality: trimmedOrNil(&a[3]),
