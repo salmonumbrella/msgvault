@@ -95,7 +95,7 @@
   { label: 'Delete', danger: true, onselect: () => { failure = ''; deleting = true; } },
 ]}>
   <div class="meta">{kindLabel}{#if via}{' · '}<button type="button" data-link class="kit-control-states inline" onclick={() => onOpenPerson?.(via.id)}>via {via.name}</button>{/if}</div>
-  <div class="body">{#each segments as segment}{#if segment.kind === 'text'}{segment.text}{:else if segment.kind === 'link'}<a href={segment.url} target="_blank" rel="noopener noreferrer">{segment.url}</a>{:else if entry.person_ids.includes(segment.personID)}<button type="button" data-link class="kit-control-states inline mention" onclick={() => onOpenPerson?.(segment.personID)}>@{segment.label}</button>{:else}@{segment.label}{/if}{/each}</div>
+  <div class="body">{#each segments as segment}{#if segment.kind === 'text'}{segment.text}{:else if segment.kind === 'link'}<a href={segment.url} target="_blank" rel="noopener noreferrer">{segment.url}</a>{:else if entry.person_ids.includes(segment.personID)}<button type="button" data-link class="kit-control-states inline" onclick={() => onOpenPerson?.(segment.personID)}>@{segment.label}</button>{:else}@{segment.label}{/if}{/each}</div>
 </DetailRow>
 
 {#if editing}
@@ -115,7 +115,5 @@
   .body { white-space: pre-wrap; }
   /* Words in a line of text keep the line's height on touch screens too. */
   .inline.inline.inline { min-height: 0; }
-  .mention { color: var(--link-ink); }
-  .meta button { color: var(--link-ink); }
   .fields { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-group); }
 </style>
