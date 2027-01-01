@@ -2566,6 +2566,16 @@ CREATE TABLE IF NOT EXISTS saved_views (
     updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS ask_history (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    question_key TEXT NOT NULL UNIQUE,
+    question     TEXT NOT NULL,
+    result_count INTEGER NOT NULL,
+    pinned       BOOLEAN NOT NULL DEFAULT FALSE,
+    run_count    INTEGER NOT NULL DEFAULT 1,
+    last_run_at  DATETIME NOT NULL
+);
+
 -- ============================================================================
 -- ACCOUNT IDENTITIES
 -- ============================================================================

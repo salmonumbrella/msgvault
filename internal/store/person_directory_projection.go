@@ -569,7 +569,7 @@ func normalizeDirectoryText(value string) string {
 	return strings.Join(strings.Fields(foldDirectoryText(value)), " ")
 }
 
-// DirectoryFilterText is the compared form of a category or organization name.
+// DirectoryFilterText normalizes category names, organization names and saved Ask questions for comparison.
 func DirectoryFilterText(value string) string {
 	return strings.Join(strings.Fields(textmatch.Fold(value)), " ")
 }

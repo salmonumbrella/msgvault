@@ -28,6 +28,7 @@ func (resolve Routes) RegisterAskPeopleRoute(api huma.API) {
 	op.Responses = apiwire.JSONResponsesFor[peopleask.Answer](api, http.StatusOK)
 	apiwire.AddErrorResponses(api, op.Responses, http.StatusBadRequest, http.StatusServiceUnavailable)
 	apiwire.RegisterRawRoute(api, op, resolve.bind((*Handler).handleAskPeople))
+	resolve.registerAskHistory(api)
 }
 
 func (s *Handler) handleAskPeople(w http.ResponseWriter, r *http.Request) {
@@ -36,9 +37,8 @@ func (s *Handler) handleAskPeople(w http.ResponseWriter, r *http.Request) {
 	if !DecodePersonRequest(w, r, &input) {
 		return
 	}
-	question := strings.TrimSpace(input.Question)
-	if question == "" || utf8.RuneCountInString(question) > peopleask.QuestionLimit {
-		apiwire.WriteError(w, http.StatusBadRequest, "invalid_question", "Enter a question of up to 500 characters")
+	question, ok := askQuestion(w, input.Question)
+	if !ok {
 		return
 	}
 	st, ok := s.Store.(AskPeopleStore)
@@ -53,4 +53,13 @@ func (s *Handler) handleAskPeople(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	apiwire.WriteJSON(w, http.StatusOK, peopleask.Ask(question, profiles, now))
+}
+
+func askQuestion(w http.ResponseWriter, raw string) (string, bool) {
+	question := strings.TrimSpace(raw)
+	if question == "" || utf8.RuneCountInString(question) > peopleask.QuestionLimit {
+		apiwire.WriteError(w, http.StatusBadRequest, "invalid_question", "Enter a question of up to 500 characters")
+		return "", false
+	}
+	return question, true
 }

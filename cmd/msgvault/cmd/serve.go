@@ -85,6 +85,7 @@ import (
 	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/carddavrepo"
+	"go.kenn.io/msgvault/internal/store/dbcore"
 	"go.kenn.io/msgvault/internal/store/enrichment"
 	"go.kenn.io/msgvault/internal/store/enrichment/ledger"
 	"go.kenn.io/msgvault/internal/store/operationlog"
@@ -1819,6 +1820,9 @@ func (a *storeAPIAdapter) ListIdentityMatchJudgmentsContext(ctx context.Context,
 }
 
 var _ directory.AskPeopleStore = (*storeAPIAdapter)(nil)
+var _ directory.AskHistoryStore = (*storeAPIAdapter)(nil)
+
+func (a *storeAPIAdapter) Core() dbcore.Core { return a.store.Core() }
 
 func (a *storeAPIAdapter) ListAskProfilesContext(ctx context.Context, now time.Time) ([]store.AskProfile, error) {
 	return a.store.ListAskProfilesContext(ctx, now)

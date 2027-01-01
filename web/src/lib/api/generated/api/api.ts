@@ -17,6 +17,8 @@ import type {
   ArchiveMessagePathParameters,
   ArchiveResult,
   AskAnswer,
+  AskHistoryEntry,
+  AskHistoryResponse,
   AskPeopleRequest,
   AttachmentInfo,
   AttributeDefinition,
@@ -118,6 +120,7 @@ import type {
   DecidePersonMergeCandidateRequest,
   DeepSearchParams,
   DeepSearchResponse,
+  DeleteAskHistoryPathParameters,
   DeleteAttributeDefinitionPathParameters,
   DeleteDayEntryPathParameters,
   DeleteEmploymentPathParameters,
@@ -434,6 +437,8 @@ import type {
   PersonTierExplanation,
   PersonTierPreview,
   PersonTracking,
+  PinAskHistoryPathParameters,
+  PinAskHistoryRequest,
   PreviewCardDAVPublicationPathParameters,
   ProviderCredentialResponse,
   ProviderCredentialWriteRequest,
@@ -467,6 +472,7 @@ import type {
   RunSavedViewPathParameters,
   RunSavedViewRequest,
   RunSavedViewResponse,
+  SaveAskHistoryRequest,
   SavedView,
   SavedViewsResponse,
   SchedulerStatusResponse,
@@ -3333,6 +3339,78 @@ export const askPeople = (
       method: "POST",
       headers: { "Content-Type": "application/json" },
       data: askPeopleRequest,
+    },
+    options,
+  );
+};
+/**
+ * @summary Clear all saved questions, including pins
+ */
+export const clearAskHistory = (
+  options?: SecondParameter<typeof orvalFetch<void>>,
+) => {
+  return orvalFetch<void>(
+    { url: `/api/v1/people/ask/history`, method: "DELETE" },
+    options,
+  );
+};
+/**
+ * @summary List saved questions, pinned first
+ */
+export const listAskHistory = (
+  options?: SecondParameter<typeof orvalFetch<AskHistoryResponse>>,
+) => {
+  return orvalFetch<AskHistoryResponse>(
+    { url: `/api/v1/people/ask/history`, method: "GET" },
+    options,
+  );
+};
+/**
+ * @summary Save a question after an answer
+ */
+export const saveAskHistory = (
+  saveAskHistoryRequest: SaveAskHistoryRequest,
+  options?: SecondParameter<typeof orvalFetch<AskHistoryEntry>>,
+) => {
+  return orvalFetch<AskHistoryEntry>(
+    {
+      url: `/api/v1/people/ask/history`,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      data: saveAskHistoryRequest,
+    },
+    options,
+  );
+};
+/**
+ * @summary Delete a saved question
+ */
+export const deleteAskHistory = (
+  { id }: DeleteAskHistoryPathParameters,
+  options?: SecondParameter<typeof orvalFetch<void>>,
+) => {
+  return orvalFetch<void>(
+    {
+      url: `/api/v1/people/ask/history/${encodeURIComponent(String(id))}`,
+      method: "DELETE",
+    },
+    options,
+  );
+};
+/**
+ * @summary Pin or unpin a saved question
+ */
+export const pinAskHistory = (
+  { id }: PinAskHistoryPathParameters,
+  pinAskHistoryRequest: PinAskHistoryRequest,
+  options?: SecondParameter<typeof orvalFetch<AskHistoryEntry>>,
+) => {
+  return orvalFetch<AskHistoryEntry>(
+    {
+      url: `/api/v1/people/ask/history/${encodeURIComponent(String(id))}`,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      data: pinAskHistoryRequest,
     },
     options,
   );

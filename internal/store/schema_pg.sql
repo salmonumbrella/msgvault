@@ -2380,6 +2380,16 @@ CREATE TABLE IF NOT EXISTS saved_views (
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS ask_history (
+    id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    question_key TEXT NOT NULL UNIQUE,
+    question     TEXT NOT NULL,
+    result_count BIGINT NOT NULL,
+    pinned       BOOLEAN NOT NULL DEFAULT FALSE,
+    run_count    BIGINT NOT NULL DEFAULT 1,
+    last_run_at  TIMESTAMPTZ NOT NULL
+);
+
 -- Confirmed per-account "me" identities used by sent-message detection
 -- in dedup. Identity is account-scoped: an address confirmed for one
 -- source does not imply it is "me" in any other source.

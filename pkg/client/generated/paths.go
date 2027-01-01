@@ -572,6 +572,24 @@ type GetParticipantTimelinePath struct {
 	ID int64 `json:"id"`
 }
 
+type DeleteAskHistoryPath struct {
+	// ID Saved question ID
+	ID int64 `json:"id" validate:"gte=1"`
+}
+
+func (d DeleteAskHistoryPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+}
+
+type PinAskHistoryPath struct {
+	// ID Saved question ID
+	ID int64 `json:"id" validate:"gte=1"`
+}
+
+func (p PinAskHistoryPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
 type DeletePersonPath struct {
 	// ID Durable person ID
 	ID int64 `json:"id"`
