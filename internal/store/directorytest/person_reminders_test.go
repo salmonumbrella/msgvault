@@ -1,6 +1,7 @@
 package directorytest
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -126,4 +127,43 @@ func TestPersonReminderFollowsMergeAndSurvivesEntryDelete(t *testing.T) {
 	check(split.NewPerson.ID, &note.ID)
 	require.NoError(t, st.DeleteDailyNoteEntryContext(ctx, note.ID))
 	check(split.NewPerson.ID, nil)
+}
+
+func TestPersonReminderWithSourceEntry(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.New(t).Store
+	alex, _ := messagingPerson(t, st, "alex")
+	rowan, _ := messagingPerson(t, st, "rowan")
+	const day = "2026-10-13"
+	for _, tc := range []struct {
+		title, kind, body string
+		want              error
+	}{
+		{"Call", "meeting", "@[Ghost](person:999999)", store.ErrPersonNotFound},
+		{"Call", "fax", "Discussed plans", store.ErrInvalidDailyNoteKind},
+		{" ", "meeting", "Discussed plans", store.ErrInvalidPersonReminder},
+	} {
+		_, err := st.CreatePersonReminderContext(ctx, store.PersonReminderInput{
+			PersonID: alex.ID, Title: tc.title, DueDate: "2026-10-20",
+			SourceEntry: &store.DailyNoteEntryInput{LocalDate: day, Kind: tc.kind, Body: tc.body},
+		})
+		require.ErrorIs(t, err, tc.want)
+	}
+	notes, err := st.ListDailyNoteEntriesContext(ctx, day, 10, 0)
+	require.NoError(t, err)
+	assert.Empty(t, notes)
+	reminders, err := st.ListPersonRemindersContext(ctx, store.PersonReminderFilter{})
+	require.NoError(t, err)
+	assert.Empty(t, reminders)
+
+	r, err := st.CreatePersonReminderContext(ctx, store.PersonReminderInput{
+		PersonID: alex.ID, Title: "Call", DueDate: "2026-10-20",
+		SourceEntry: &store.DailyNoteEntryInput{LocalDate: day, Kind: "meeting", Body: fmt.Sprintf("Met @[Rowan](person:%d)", rowan.ID)},
+	})
+	require.NoError(t, err)
+	notes, err = st.ListDailyNoteEntriesContext(ctx, day, 10, 0)
+	require.NoError(t, err)
+	require.Len(t, notes, 1)
+	assert.Equal(t, &notes[0].ID, r.SourceEntryID)
+	assert.Equal(t, []int64{alex.ID, rowan.ID}, notes[0].PersonIDs)
 }

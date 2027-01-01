@@ -3207,6 +3207,25 @@ func (r RelationshipsHTTPRequestCadence) Validate() error {
 	}
 }
 
+type ReminderSourceEntryKind string
+
+const (
+	ReminderSourceEntryKindCall    ReminderSourceEntryKind = "call"
+	ReminderSourceEntryKindEmail   ReminderSourceEntryKind = "email"
+	ReminderSourceEntryKindMeeting ReminderSourceEntryKind = "meeting"
+	ReminderSourceEntryKindNote    ReminderSourceEntryKind = "note"
+)
+
+// Validate checks if the ReminderSourceEntryKind value is valid
+func (r ReminderSourceEntryKind) Validate() error {
+	switch r {
+	case ReminderSourceEntryKindCall, ReminderSourceEntryKindEmail, ReminderSourceEntryKindMeeting, ReminderSourceEntryKindNote:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ReminderSourceEntryKind value, got: %v", r))
+	}
+}
+
 type RemoveResultCacheState string
 
 const (

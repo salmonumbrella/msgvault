@@ -1229,7 +1229,10 @@ With `text`, pass `today` (`YYYY-MM-DD`) to set the reference date instead.
 - `POST /api/v1/people/{id}/reminders` accepts either
   `{"text":"Send the deck next Tuesday"}` or
   `{"title":"Send the deck","due_date":"2027-01-12"}`. Both forms accept
-  an optional `source_entry_id` for a daily note. Deleting the note clears
+  an optional `source_entry_id` for a daily note. To save a new note and
+  reminder together, use `"source_entry":{"date":"2027-01-05","kind":"call","body":"Discussed the deck"}`
+  instead. A null `source_entry` or combining it with `source_entry_id` or
+  `dry_run=true` returns 400 `invalid_reminder`. Deleting the note clears
   the link and keeps the reminder. A title must contain 1 to 500 characters
   after trimming. Mixing the forms returns 400 `invalid_reminder`. Text
   without a date returns 422 `reminder_date_missing`. Creation returns 201.

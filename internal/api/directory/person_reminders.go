@@ -24,12 +24,19 @@ type ReminderStore interface {
 	UpdatePersonReminderContext(ctx context.Context, id int64, update store.PersonReminderUpdate) (*store.PersonReminder, error)
 }
 
+type ReminderSourceEntry struct {
+	Date string `json:"date"`
+	Kind string `json:"kind,omitempty" enum:"note,call,meeting,email"`
+	Body string `json:"body"`
+}
+
 type CreatePersonReminderRequest struct {
-	Text          string `json:"text,omitempty"`
-	Today         string `json:"today,omitempty"`
-	Title         string `json:"title,omitempty"`
-	DueDate       string `json:"due_date,omitempty"`
-	SourceEntryID *int64 `json:"source_entry_id,omitzero" nullable:"false"`
+	SourceEntry   *ReminderSourceEntry `json:"source_entry,omitzero" nullable:"false"`
+	Text          string               `json:"text,omitempty"`
+	Today         string               `json:"today,omitempty"`
+	Title         string               `json:"title,omitempty"`
+	DueDate       string               `json:"due_date,omitempty"`
+	SourceEntryID *int64               `json:"source_entry_id,omitzero" nullable:"false"`
 }
 
 type PersonRemindersResponse struct {
@@ -211,11 +218,15 @@ func (s *Handler) reminderInput(w http.ResponseWriter, r *http.Request, id int64
 	input := store.PersonReminderInput{PersonID: id, DryRun: dry, Title: body.Title, DueDate: body.DueDate, SourceEntryID: body.SourceEntryID}
 	_, hasText := fields["text"]
 	if err != nil || invalidReminderQuery(r, "dry_run") ||
+		apiwire.IsJSONNull(fields["source_entry"]) || body.SourceEntry != nil && (dry || body.SourceEntryID != nil) ||
 		apiwire.IsJSONNull(fields["source_entry_id"]) || apiwire.IsJSONNull(fields["text"]) ||
 		fields["today"] != nil && !hasText ||
 		hasText && (fields["title"] != nil || fields["due_date"] != nil) {
 		invalidReminder(w)
 		return input, false
+	}
+	if entry := body.SourceEntry; entry != nil {
+		input.SourceEntry = &store.DailyNoteEntryInput{LocalDate: entry.Date, Kind: entry.Kind, Body: entry.Body}
 	}
 	if !hasText {
 		return input, true

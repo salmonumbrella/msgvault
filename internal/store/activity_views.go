@@ -304,16 +304,11 @@ func (s *Store) PersonDayContext(
 		}
 		page.Activity = activity
 		page.ActivityTotalCount = total
-		notes, err := listDailyNotePageTx(
+		page.Entries, page.EntryTotalCount, err = listDailyNotePageTx(
 			ctx, tx, request.LocalDate, &request.PersonID,
 			entryLimit, request.EntryOffset,
 		)
-		if err != nil {
-			return err
-		}
-		page.Entries = notes.Entries
-		page.EntryTotalCount = notes.TotalCount
-		return nil
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -472,15 +467,10 @@ func (s *Store) DayContext(
 		}
 		page.Persons = persons
 		page.PersonTotalCount = total
-		notes, err := listDailyNotePageTx(
+		page.Entries, page.EntryTotalCount, err = listDailyNotePageTx(
 			ctx, tx, request.LocalDate, nil, entryLimit, request.EntryOffset,
 		)
-		if err != nil {
-			return err
-		}
-		page.Entries = notes.Entries
-		page.EntryTotalCount = notes.TotalCount
-		return nil
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -611,7 +601,7 @@ func listDailyNotePageTx(
 	personID *int64,
 	limit int,
 	offset int,
-) (*PersonNoteEntriesResponse, error) {
+) ([]DailyNoteEntry, int64, error) {
 	filter := "e.local_date = ?"
 	args := []any{localDate}
 	order := "ordinal, id"
@@ -642,18 +632,17 @@ func listDailyNotePageTx(
 		)
 		SELECT page.id AS id, page.local_date, page.ordinal, page.body, page.kind, page.author,
 		       page.source, page.source_ref, page.created_at, page.updated_at,
-		       target.person_id, p.display_name, page.total_count, 0 AS sentinel
+		       target.person_id, page.total_count, 0 AS sentinel
 		FROM page
 		LEFT JOIN daily_note_entry_persons target ON target.entry_id = page.id
-		LEFT JOIN persons p ON p.id = target.person_id
 		UNION ALL
-		SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+		SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
 		       (SELECT COUNT(*) FROM base), 1
 		WHERE NOT EXISTS (SELECT 1 FROM page)
 		ORDER BY sentinel, `+order+`, person_id
 	`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("list daily note page: %w", err)
+		return nil, 0, fmt.Errorf("list daily note page: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	return scanDailyNotePageRows(rows)

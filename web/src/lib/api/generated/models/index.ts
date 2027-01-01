@@ -1037,6 +1037,8 @@ export * from "./relationshipTimelineHTTPRequest";
 export * from "./relationshipTimelineHTTPResponse";
 export * from "./relationshipType";
 export * from "./relationshipTypesResponse";
+export * from "./reminderSourceEntry";
+export * from "./reminderSourceEntryKind";
 export * from "./remoteImageRequest";
 export * from "./removeCLICollectionSourcesPathParameters";
 export * from "./removeRequest";

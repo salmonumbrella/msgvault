@@ -3788,11 +3788,27 @@ func (c CreatePersonRelationshipRequest) Validate() error {
 }
 
 type CreatePersonReminderRequest struct {
-	DueDate       *string `json:"due_date,omitzero"`
-	SourceEntryID *int64  `json:"source_entry_id,omitempty"`
-	Text          *string `json:"text,omitzero"`
-	Title         *string `json:"title,omitzero"`
-	Today         *string `json:"today,omitzero"`
+	DueDate       *string              `json:"due_date,omitzero"`
+	SourceEntry   *ReminderSourceEntry `json:"source_entry,omitempty"`
+	SourceEntryID *int64               `json:"source_entry_id,omitempty"`
+	Text          *string              `json:"text,omitzero"`
+	Title         *string              `json:"title,omitzero"`
+	Today         *string              `json:"today,omitzero"`
+}
+
+func (c CreatePersonReminderRequest) Validate() error {
+	var errors runtime.ValidationErrors
+	if c.SourceEntry != nil {
+		if v, ok := any(c.SourceEntry).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("SourceEntry", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type CreatePersonRequest struct {
@@ -17076,6 +17092,33 @@ func (r RelationshipsHTTPResponse) Validate() error {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("Rows[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type ReminderSourceEntry struct {
+	Body string                   `json:"body" validate:"required"`
+	Date string                   `json:"date" validate:"required"`
+	Kind *ReminderSourceEntryKind `json:"kind,omitempty"`
+}
+
+func (r ReminderSourceEntry) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(r.Body, "required"); err != nil {
+		errors = errors.Append("Body", err)
+	}
+	if err := typesValidator.Var(r.Date, "required"); err != nil {
+		errors = errors.Append("Date", err)
+	}
+	if r.Kind != nil {
+		if v, ok := any(r.Kind).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Kind", err)
 			}
 		}
 	}

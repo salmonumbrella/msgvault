@@ -54,8 +54,6 @@ func (g *dailyNoteListGate) releaseSecond() {
 
 type dailyNoteGateConnector struct {
 	driver.Connector
-
-	gate *dailyNoteListGate
 }
 
 func (c *dailyNoteGateConnector) Connect(ctx context.Context) (driver.Conn, error) {
@@ -63,13 +61,11 @@ func (c *dailyNoteGateConnector) Connect(ctx context.Context) (driver.Conn, erro
 	if err != nil {
 		return nil, err
 	}
-	return &dailyNoteGateConn{Conn: conn, gate: c.gate}, nil
+	return &dailyNoteGateConn{Conn: conn}, nil
 }
 
 type dailyNoteGateConn struct {
 	driver.Conn
-
-	gate *dailyNoteListGate
 }
 
 func (c *dailyNoteGateConn) QueryContext(
@@ -80,7 +76,7 @@ func (c *dailyNoteGateConn) QueryContext(
 		return nil, driver.ErrSkip
 	}
 	gate, armed := ctx.Value(dailyNoteListGateKey{}).(*dailyNoteListGate)
-	if !armed || gate != c.gate {
+	if !armed {
 		return queryer.QueryContext(ctx, query, args)
 	}
 	queryNumber := gate.nextQuery()
@@ -166,15 +162,13 @@ func (r *dailyNoteGateRows) Close() error {
 	return err
 }
 
-func newGatedPostgresStore(
-	t *testing.T, gate *dailyNoteListGate,
-) *Store {
+func newGatedPostgresStore(t *testing.T) *Store {
 	t.Helper()
 	base := newPGStoreInternal(t)
 	config, err := postgresConnConfig(base.dbPath, false)
 	require.NoError(t, err)
 	baseConnector := stdlib.GetConnector(*config)
-	db := sql.OpenDB(&dailyNoteGateConnector{Connector: baseConnector, gate: gate})
+	db := sql.OpenDB(&dailyNoteGateConnector{Connector: baseConnector})
 	db.SetMaxOpenConns(8)
 
 	replaceTestStoreDB(t, base, db)
@@ -194,7 +188,7 @@ func TestDailyNotePersonListingUsesOneSnapshot(t *testing.T) {
 	require := require.New(t)
 	gate := newDailyNoteListGate()
 	defer gate.releaseSecond()
-	st := newGatedPostgresStore(t, gate)
+	st := newGatedPostgresStore(t)
 
 	firstParticipant, err := st.EnsureParticipant(
 		"snapshot-first@example.invalid", "Test First", "example.invalid",
@@ -253,12 +247,26 @@ func TestDailyNotePersonListingUsesOneSnapshot(t *testing.T) {
 		"listing issued %d database statements", gate.count())
 }
 
+func (g *dailyNoteListGate) pauseAtSecond(ctx context.Context, t *testing.T, run func(context.Context) error) <-chan error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- run(context.WithValue(ctx, dailyNoteListGateKey{}, g)) }()
+	select {
+	case <-g.atSecond:
+	case err := <-done:
+		require.FailNowf(t, "operation ended before second query", "error: %v", err)
+	case <-ctx.Done():
+		require.NoError(t, ctx.Err())
+	}
+	return done
+}
+
 func TestDailyNoteEditLocksPeopleBeforeTargets(t *testing.T) {
 	if !IsPostgresURL(os.Getenv("MSGVAULT_TEST_DB")) {
 		t.Skip("PostgreSQL DB-boundary interleaving test")
 	}
 	gate := newDailyNoteListGate()
-	st := newGatedPostgresStore(t, gate)
+	st := newGatedPostgresStore(t)
 	a := inferencePerson(t, st, "survivor@example.com")
 	b := inferencePerson(t, st, "absorbed@example.com")
 	entry, err := st.CreateDailyNoteEntry(DailyNoteEntryInput{
@@ -270,17 +278,10 @@ func TestDailyNoteEditLocksPeopleBeforeTargets(t *testing.T) {
 	// move the target while holding the person locks.
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		_, err := st.UpdateDailyNoteEntryContext(context.WithValue(ctx, dailyNoteListGateKey{}, gate),
-			entry.ID, DailyNoteEntryUpdate{Body: new("edited")})
-		done <- err
-	}()
-	select {
-	case <-gate.atSecond:
-	case <-ctx.Done():
-		require.NoError(t, ctx.Err())
-	}
+	done := gate.pauseAtSecond(ctx, t, func(ctx context.Context) error {
+		_, err := st.UpdateDailyNoteEntryContext(ctx, entry.ID, DailyNoteEntryUpdate{Body: new("edited")})
+		return err
+	})
 	_, err = st.MergePersonsContext(ctx, PersonMergeRequest{
 		SurvivorID: a.ID, AbsorbedID: b.ID, ExpectedSurvivorRevision: a.Revision,
 		ExpectedAbsorbedRevision: b.Revision, IdempotencyKey: "merge-during-edit", Actor: "owner",
@@ -289,4 +290,37 @@ func TestDailyNoteEditLocksPeopleBeforeTargets(t *testing.T) {
 	editErr := <-done
 	require.NoError(t, err)
 	assert.ErrorIs(t, editErr, ErrPersonNotFound)
+}
+
+func TestDailyNoteEditWithReminder(t *testing.T) {
+	if !IsPostgresURL(os.Getenv("MSGVAULT_TEST_DB")) {
+		t.Skip("PostgreSQL DB-boundary interleaving test")
+	}
+	gate := newDailyNoteListGate()
+	st := newGatedPostgresStore(t)
+	person := inferencePerson(t, st, "alex@example.com")
+	entry, err := st.CreateDailyNoteEntry(DailyNoteEntryInput{
+		LocalDate: "2026-10-13", Body: "original", PersonIDs: []int64{person.ID},
+	})
+	require.NoError(t, err)
+
+	// Pause the edit at its person lookup. It holds the note lock.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := gate.pauseAtSecond(ctx, t, func(ctx context.Context) error {
+		_, err := st.UpdateDailyNoteEntryContext(ctx, entry.ID, DailyNoteEntryUpdate{Body: new("edited")})
+		return err
+	})
+	// Let the reminder lock the person before either operation continues.
+	reminder := newDailyNoteListGate()
+	saved := reminder.pauseAtSecond(ctx, t, func(ctx context.Context) error {
+		_, err := st.CreatePersonReminderContext(ctx, PersonReminderInput{
+			PersonID: person.ID, Title: "Call", DueDate: "2026-10-14", SourceEntryID: &entry.ID,
+		})
+		return err
+	})
+	gate.releaseSecond()
+	reminder.releaseSecond()
+	assert.NoError(t, <-saved)
+	assert.NoError(t, <-done)
 }

@@ -4050,6 +4050,8 @@ components:
       properties:
         due_date:
           type: string
+        source_entry:
+          $ref: "#/components/schemas/ReminderSourceEntry"
         source_entry_id:
           format: int64
           type: integer
@@ -17029,6 +17031,24 @@ components:
         - total_count
         - cache_revision
         - identity_revision
+      type: object
+    ReminderSourceEntry:
+      additionalProperties: false
+      properties:
+        body:
+          type: string
+        date:
+          type: string
+        kind:
+          enum:
+            - note
+            - call
+            - meeting
+            - email
+          type: string
+      required:
+        - date
+        - body
       type: object
     RemoteImageRequest:
       additionalProperties: false

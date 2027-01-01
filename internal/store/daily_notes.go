@@ -87,6 +87,24 @@ func (s *Store) CreateDailyNoteEntry(input DailyNoteEntryInput) (*DailyNoteEntry
 func (s *Store) CreateDailyNoteEntryContext(
 	ctx context.Context, input DailyNoteEntryInput,
 ) (*DailyNoteEntry, error) {
+	for attempt := 1; attempt <= dailyNoteMaxTransactionAttempts; attempt++ {
+		var entry *DailyNoteEntry
+		err := s.withTxContext(ctx, func(tx *loggedTx) error {
+			var err error
+			entry, err = s.createDailyNoteEntryTx(ctx, tx, input)
+			return err
+		})
+		if err == nil {
+			return entry, nil
+		}
+		if attempt == dailyNoteMaxTransactionAttempts || !dailyNoteRetryable(ctx, s, err) {
+			return nil, err
+		}
+	}
+	return nil, errors.New("daily note transaction attempts exhausted")
+}
+
+func (s *Store) createDailyNoteEntryTx(ctx context.Context, tx *loggedTx, input DailyNoteEntryInput) (*DailyNoteEntry, error) {
 	if !IsValidLocalDate(input.LocalDate) {
 		return nil, ErrDailyNoteDateRequired
 	}
@@ -101,46 +119,35 @@ func (s *Store) CreateDailyNoteEntryContext(
 		return nil, ErrInvalidDailyNoteKind
 	}
 
-	for attempt := 1; attempt <= dailyNoteMaxTransactionAttempts; attempt++ {
-		var entry *DailyNoteEntry
-		err := s.withTxContext(ctx, func(tx *loggedTx) error {
-			var ordinal int64
-			if err := tx.QueryRowContext(ctx, `
-				INSERT INTO daily_note_day_sequences (local_date, last_ordinal)
-				VALUES (?, 1)
-				ON CONFLICT(local_date) DO UPDATE
-				SET last_ordinal = daily_note_day_sequences.last_ordinal + 1
-				RETURNING last_ordinal
-			`, input.LocalDate).Scan(&ordinal); err != nil {
-				return fmt.Errorf("allocate daily note ordinal: %w", err)
-			}
-
-			var id int64
-			if err := tx.QueryRowContext(ctx, fmt.Sprintf(`
-				INSERT INTO daily_note_entries (
-					local_date, ordinal, body, kind, author, source, source_ref, created_at, updated_at
-				) VALUES (?, ?, ?, ?, ?, 'user', NULL, %s, %s)
-				RETURNING id
-			`, s.dialect.Now(), s.dialect.Now()),
-				input.LocalDate, ordinal, body, input.Kind, input.Author).Scan(&id); err != nil {
-				return fmt.Errorf("insert daily note entry: %w", err)
-			}
-			targets := slices.Concat(input.PersonIDs, ParseNoteMentions(body))
-			if err := s.insertDailyNoteTargetsTx(ctx, tx, id, targets); err != nil {
-				return err
-			}
-			var err error
-			entry, err = loadDailyNoteEntryTx(ctx, tx, id)
-			return err
-		})
-		if err == nil {
-			return entry, nil
-		}
-		if attempt == dailyNoteMaxTransactionAttempts || !dailyNoteRetryable(ctx, s, err) {
-			return nil, err
-		}
+	var ordinal int64
+	if err := tx.QueryRowContext(ctx, `
+		INSERT INTO daily_note_day_sequences (local_date, last_ordinal)
+		VALUES (?, 1)
+		ON CONFLICT(local_date) DO UPDATE
+		SET last_ordinal = daily_note_day_sequences.last_ordinal + 1
+		RETURNING last_ordinal
+	`, input.LocalDate).Scan(&ordinal); err != nil {
+		return nil, fmt.Errorf("allocate daily note ordinal: %w", err)
 	}
-	return nil, errors.New("daily note transaction attempts exhausted")
+
+	var id int64
+	if err := tx.QueryRowContext(ctx, fmt.Sprintf(`
+		INSERT INTO daily_note_entries (
+			local_date, ordinal, body, kind, author, source, source_ref, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, 'user', NULL, %s, %s)
+		RETURNING id
+	`, s.dialect.Now(), s.dialect.Now()),
+		input.LocalDate, ordinal, body, input.Kind, input.Author).Scan(&id); err != nil {
+		return nil, fmt.Errorf("insert daily note entry: %w", err)
+	}
+	targets, err := s.lockDailyNoteTargetsTx(ctx, tx, slices.Concat(input.PersonIDs, ParseNoteMentions(body)))
+	if err != nil {
+		return nil, err
+	}
+	if err := insertDailyNoteTargetsTx(ctx, tx, id, targets); err != nil {
+		return nil, err
+	}
+	return loadDailyNoteEntryTx(ctx, tx, id)
 }
 
 func validDailyNoteKind(kind string) bool {
@@ -151,29 +158,29 @@ func validDailyNoteKind(kind string) bool {
 	return false
 }
 
-func (s *Store) insertDailyNoteTargetsTx(ctx context.Context, tx *loggedTx, id int64, targets []int64) error {
+func (s *Store) lockDailyNoteTargetsTx(ctx context.Context, tx *loggedTx, targets []int64) ([]int64, error) {
 	slices.Sort(targets)
 	targets = slices.Compact(targets)
 	for _, personID := range targets {
 		if personID <= 0 {
-			return ErrPersonNotFound
+			return nil, ErrPersonNotFound
 		}
 		var lockedID int64
 		err := tx.QueryRowContext(ctx,
 			`SELECT id FROM persons WHERE id = ?`+s.dialect.SelectForUpdate(),
 			personID).Scan(&lockedID)
 		if errors.Is(err, sql.ErrNoRows) {
-			return ErrPersonNotFound
+			return nil, ErrPersonNotFound
 		}
 		if err != nil {
-			return fmt.Errorf("verify daily note target: %w", err)
+			return nil, fmt.Errorf("verify daily note target: %w", err)
 		}
 	}
 
-	// Match the merge lock order: people before target rows.
-	if _, err := tx.ExecContext(ctx, "DELETE FROM daily_note_entry_persons WHERE entry_id = ?", id); err != nil {
-		return err
-	}
+	return targets, nil
+}
+
+func insertDailyNoteTargetsTx(ctx context.Context, tx *loggedTx, id int64, targets []int64) error {
 	for _, personID := range targets {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO daily_note_entry_persons (entry_id, person_id) VALUES (?, ?)
@@ -231,7 +238,15 @@ func (s *Store) UpdateDailyNoteEntryContext(
 			_, stillTarget := slices.BinarySearch(old.PersonIDs, person)
 			return wasMentioned && !stillTarget
 		})
-		if err := s.insertDailyNoteTargetsTx(ctx, tx, id, slices.Concat(targets, mentions)); err != nil {
+		targets, err = s.lockDailyNoteTargetsTx(ctx, tx, slices.Concat(targets, mentions))
+		if err != nil {
+			return err
+		}
+		// Match the merge lock order: people before target rows.
+		if _, err := tx.ExecContext(ctx, "DELETE FROM daily_note_entry_persons WHERE entry_id = ?", id); err != nil {
+			return err
+		}
+		if err := insertDailyNoteTargetsTx(ctx, tx, id, targets); err != nil {
 			return err
 		}
 		entry, err = loadDailyNoteEntryTx(ctx, tx, id)
@@ -261,16 +276,39 @@ func (s *Store) ListPersonNoteEntriesNewestFirstContext(
 	if err != nil {
 		return nil, err
 	}
-	var page *PersonNoteEntriesResponse
+	page := &PersonNoteEntriesResponse{People: []NoteTarget{}}
 	err = s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
 		if err := requirePersonTxContext(ctx, tx, personID); err != nil {
 			return err
 		}
 		var err error
-		page, err = listDailyNotePageTx(ctx, tx, "", &personID, limit, offset)
-		return err
+		page.Entries, page.TotalCount, err = listDailyNotePageTx(ctx, tx, "", &personID, limit, offset)
+		if err != nil || len(page.Entries) == 0 {
+			return err
+		}
+		var ids []int64
+		for _, entry := range page.Entries {
+			ids = append(ids, entry.PersonIDs...)
+		}
+		marks, args := sortedIDPlaceholders(ids)
+		rows, err := tx.QueryContext(ctx, `SELECT id, COALESCE(display_name, '') FROM persons WHERE id IN (`+marks+`) ORDER BY id`, args...)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var target NoteTarget
+			if err := rows.Scan(&target.ID, &target.DisplayName); err != nil {
+				return err
+			}
+			page.People = append(page.People, target)
+		}
+		return rows.Err()
 	})
-	return page, err
+	if err != nil {
+		return nil, err
+	}
+	return page, nil
 }
 
 type sqlStateError interface {
@@ -559,33 +597,26 @@ func scanDailyNoteRows(rows rowsScanner) ([]DailyNoteEntry, error) {
 	return entries, nil
 }
 
-func scanDailyNotePageRows(rows rowsScanner) (*PersonNoteEntriesResponse, error) {
+func scanDailyNotePageRows(rows rowsScanner) ([]DailyNoteEntry, int64, error) {
 	entries := make([]DailyNoteEntry, 0)
-	people := []NoteTarget{}
-	seen := map[int64]bool{}
 	var total int64
 	for rows.Next() {
-		var name sql.NullString
 		var sentinel int
-		row, err := scanDailyNoteRow(rows, &name, &total, &sentinel)
+		row, err := scanDailyNoteRow(rows, &total, &sentinel)
 		if err != nil {
-			return nil, err
-		}
-		if row.personID.Valid && !seen[row.personID.Int64] {
-			seen[row.personID.Int64] = true
-			people = append(people, NoteTarget{ID: row.personID.Int64, DisplayName: name.String})
+			return nil, 0, err
 		}
 		if sentinel == 0 {
 			entries, err = appendDailyNoteRow(entries, row)
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate daily note page: %w", err)
+		return nil, 0, fmt.Errorf("iterate daily note page: %w", err)
 	}
-	return &PersonNoteEntriesResponse{Entries: entries, TotalCount: total, People: people}, nil
+	return entries, total, nil
 }
 
 func (s *Store) DeleteDailyNoteEntryContext(ctx context.Context, id int64) error {
