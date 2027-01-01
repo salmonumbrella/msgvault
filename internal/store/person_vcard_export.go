@@ -26,10 +26,7 @@ func (s *Store) ExportPeopleVCardsContext(ctx context.Context, ids []int64, visi
 			}
 		}
 		var holders cardDAVParticipantHolders
-		formatted := serviceFormattedContactOwners{persons: map[string][]contactOwner{}}
-		if err := formatted.load(ctx, tx, []personCreateContactPoint{{kind: ContactAddressEmail}, {kind: ContactAddressPhone}}); err != nil {
-			return err
-		}
+		var formatted serviceFormattedContactOwners
 		for _, id := range ids {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -48,7 +45,7 @@ func (s *Store) ExportPeopleVCardsContext(ctx context.Context, ids []int64, visi
 			}
 			// Only points kept in the file can take the place of a bound address.
 			saved := exportContactPoints(snapshot.Profile.ContactPoints, new(int))
-			source.InitialContacts, err = s.initialCardDAVContactsTx(ctx, tx, id, saved, &holders, formatted)
+			source.InitialContacts, err = s.initialCardDAVContactsTx(ctx, tx, id, saved, &holders, &formatted)
 			if err != nil {
 				return err
 			}

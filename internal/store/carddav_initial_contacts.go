@@ -16,7 +16,7 @@ type CardDAVParticipantContact struct {
 
 func (s *Store) initialCardDAVContactsTx(
 	ctx context.Context, tx *loggedTx, personID int64, saved []PersonContactPoint,
-	holders *cardDAVParticipantHolders, formatted serviceFormattedContactOwners,
+	holders *cardDAVParticipantHolders, formatted *serviceFormattedContactOwners,
 ) ([]CardDAVParticipantContact, error) {
 	var members []ParticipantIdentityMember
 	const manual = `SELECT participant_id FROM person_participants WHERE person_id = ? AND NOT carddav_owned`
@@ -63,10 +63,9 @@ func (s *Store) initialCardDAVContactsTx(
 			return nil, err
 		}
 	}
-	// A single publication needs only the address kinds on this card.
 	if formatted.persons == nil {
 		formatted.persons = map[string][]contactOwner{}
-		if err := formatted.load(ctx, tx, points); err != nil {
+		if err := formatted.load(ctx, tx, []personCreateContactPoint{{kind: ContactAddressEmail}, {kind: ContactAddressPhone}}); err != nil {
 			return nil, err
 		}
 	}

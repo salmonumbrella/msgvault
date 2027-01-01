@@ -1162,7 +1162,7 @@ func (s *Store) loadCardDAVPublicationReviewSourceTx(
 	}
 	source.Resource = resource
 	if resource == nil && publication == nil && len(source.Person.ParticipantIDs) > 0 {
-		source.InitialContacts, err = s.initialCardDAVContactsTx(ctx, tx, personID, snapshot.Profile.ContactPoints, &cardDAVParticipantHolders{}, serviceFormattedContactOwners{})
+		source.InitialContacts, err = s.initialCardDAVContactsTx(ctx, tx, personID, snapshot.Profile.ContactPoints, &cardDAVParticipantHolders{}, &serviceFormattedContactOwners{})
 		if err != nil {
 			return nil, err
 		}

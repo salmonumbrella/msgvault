@@ -583,6 +583,9 @@ The file leaves out:
   details left out does not include them unless they were also guessed or
   sensitive.
 
+The file also omits properties from synced cards that msgvault has no field
+for and chat handles you can opt to publish to a CardDAV address book.
+
 Each card also includes the main email address and international phone number of
 the archived contacts you saved the person from or linked to them, under the same
 [rules as a first CardDAV publish](people-carddav.md#sync-and-publish-selected-people).

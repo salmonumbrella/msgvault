@@ -82,10 +82,19 @@ func TestExportPeopleVCardsSharedLookups(t *testing.T) {
 		_, _, err = st.CreatePersonFromParticipantContext(ctx, id)
 		require.NoError(t, err)
 	}
-	logs := storetest.CaptureQueryLogs(t)
-	counts, err := writePeopleVCards(ctx, st, nil, io.Discard)
+	standalone, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Casey Example"})
 	require.NoError(t, err)
-	assert.Equal(t, 2, counts.written)
+	logs := storetest.CaptureQueryLogs(t)
+	counts, err := writePeopleVCards(ctx, st, []int64{standalone.ID}, io.Discard)
+	require.NoError(t, err)
+	assert.Equal(t, 1, counts.written)
+	assert.Zero(t, strings.Count(logs.String(), "SELECT binding.person_id, 'email'"))
+	assert.Zero(t, strings.Count(logs.String(), "c.normalization NOT IN ("))
+
+	logs.Reset()
+	counts, err = writePeopleVCards(ctx, st, nil, io.Discard)
+	require.NoError(t, err)
+	assert.Equal(t, 3, counts.written)
 	assert.Equal(t, 1, strings.Count(logs.String(), "SELECT binding.person_id, 'email'"))
 	assert.Equal(t, 2, strings.Count(logs.String(), "c.normalization NOT IN ("))
 }
