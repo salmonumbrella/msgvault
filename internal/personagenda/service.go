@@ -159,7 +159,14 @@ func (s Service) Link(ctx context.Context, personID int64, taskID, listName stri
 	if err != nil {
 		return Item{}, err
 	}
-	task, err := s.Tasks.GetTask(ctx, s.Project, taskID)
+	project, taskID, err := taskclient.SplitRef(s.Project, taskID)
+	if err != nil {
+		return Item{}, err
+	}
+	if project != s.Project {
+		return Item{}, taskclient.ErrOutsideProject
+	}
+	task, err := s.Tasks.GetTask(ctx, project, taskID)
 	if err != nil {
 		return Item{}, err
 	}
@@ -181,15 +188,14 @@ func (s Service) Link(ctx context.Context, personID int64, taskID, listName stri
 	if linked != "" && (!listSpecified || item.List == list) {
 		return item, nil
 	}
-	if !listSpecified {
-		task, err = s.Tasks.MutateMetadataKey(ctx, s.Project, task.UID, PersonMetadataKey, nil, uids[0])
-	} else {
-		patch := map[string]any{ListMetadataKey: list}
-		if linked == "" {
-			patch[PersonMetadataKey] = uids[0]
-		}
-		task, err = s.Tasks.MutateMetadata(ctx, s.Project, task.UID, task.Revision, patch)
+	patch := map[string]any{}
+	if linked == "" {
+		patch[PersonMetadataKey] = uids[0]
 	}
+	if listSpecified {
+		patch[ListMetadataKey] = list
+	}
+	task, err = s.Tasks.MutateMetadata(ctx, s.Project, task.UID, task.Revision, patch)
 	if err != nil {
 		return Item{}, err
 	}

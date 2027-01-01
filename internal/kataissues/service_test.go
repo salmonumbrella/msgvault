@@ -314,7 +314,7 @@ func TestCreateRetryUnderTheSameKey(t *testing.T) {
 		require.True(ok)
 		agenda := personagenda.Service{Tasks: client, People: f.service.People, Project: f.service.Project}
 		_, err = agenda.Link(t.Context(), 7, created.Issue.Ref, "")
-		assert.ErrorIs(t, err, kataissues.ErrOutsideProject)
+		require.ErrorIs(err, kataissues.ErrOutsideProject)
 
 		// Link writes only to the configured project, so the moved issue and
 		// any other project are out of reach, and Kata sees no write.
@@ -335,6 +335,11 @@ func TestCreateRetryUnderTheSameKey(t *testing.T) {
 		still, err := f.service.Create(t.Context(), "key-moved", input)
 		require.NoError(err)
 		require.Equal(again.Issue.Revision, still.Issue.Revision)
+
+		_, err = f.service.Kata.MutateMetadataKey(t.Context(), "other", still.Issue.UID, kataissues.EvidenceMetadataKey, still.Issue.Metadata[kataissues.EvidenceMetadataKey], kataissues.Envelope{Version: 2})
+		require.NoError(err)
+		_, err = f.service.Link(t.Context(), created.Issue.Ref, input.Evidence)
+		require.ErrorIs(err, kataissues.ErrOutsideProject)
 	})
 	t.Run("issue deleted in Kata", func(t *testing.T) {
 		require := require.New(t)

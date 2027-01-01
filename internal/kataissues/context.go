@@ -36,7 +36,7 @@ type ContextPassage struct {
 // their accumulated read time is below kataevidence.DocbankTimeout.
 // It never writes to Kata or starts archive processing.
 func (s *Service) Context(ctx context.Context, issueRef string, offset int) (Context, error) {
-	project, issueRef, err := s.splitRef(issueRef)
+	project, issueRef, err := taskclient.SplitRef(s.Project, issueRef)
 	if err != nil {
 		return Context{}, err
 	}

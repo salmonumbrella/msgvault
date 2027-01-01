@@ -170,7 +170,7 @@ func (s *Service) Link(ctx context.Context, issueRef string, evidence []kataevid
 	// Writes stay in the configured project, the scope --allow-kata-writes
 	// grants, even when the credential reaches others. An issue moved to
 	// another project takes new evidence there through Kata itself.
-	project, issueRef, err := s.splitRef(issueRef)
+	project, issueRef, err := taskclient.SplitRef(s.Project, issueRef)
 	if err != nil {
 		return taskclient.KataTask{}, err
 	}
@@ -180,11 +180,11 @@ func (s *Service) Link(ctx context.Context, issueRef string, evidence []kataevid
 	resolved := map[string]quotation{}
 	for range maxLinkAttempts {
 		current, envelope, err := s.issueEvidence(ctx, project, issueRef)
+		if current.Project != project && (err == nil || current.Project != "") {
+			return taskclient.KataTask{}, ErrOutsideProject
+		}
 		if err != nil {
 			return taskclient.KataTask{}, err
-		}
-		if current.Project != project {
-			return taskclient.KataTask{}, ErrOutsideProject
 		}
 		// passageOf holds every recorded evidence ID's passage; recorded marks
 		// every passage the issue already quotes.
@@ -285,19 +285,6 @@ func (s *Service) Citing(ctx context.Context, keys []string, limit int) ([]taskc
 	return issues, incomplete, nil
 }
 
-// splitRef returns the project and issue a ref names. A qualified ref names
-// its project, such as an issue moved after filing; Kata decides whether the
-// caller may reach it.
-func (s *Service) splitRef(issueRef string) (string, string, error) {
-	if named, short, qualified := strings.Cut(strings.TrimSpace(issueRef), "#"); qualified {
-		if named == "" {
-			return "", "", taskclient.ErrInvalidRef
-		}
-		return named, short, nil
-	}
-	return s.Project, issueRef, nil
-}
-
 // issueEvidence reads an issue and the evidence it records.
 func (s *Service) issueEvidence(ctx context.Context, project, issueRef string) (taskclient.KataTask, Envelope, error) {
 	current, err := s.Kata.GetTask(ctx, project, issueRef)
@@ -310,7 +297,7 @@ func (s *Service) issueEvidence(ctx context.Context, project, issueRef string) (
 	envelope := Envelope{Version: 1}
 	if value, ok := current.Metadata[EvidenceMetadataKey]; ok {
 		if envelope, err = parseEnvelope(value); err != nil {
-			return taskclient.KataTask{}, Envelope{}, err
+			return current, Envelope{}, err
 		}
 	}
 	return current, envelope, nil
@@ -322,9 +309,6 @@ func (s *Service) issueEvidence(ctx context.Context, project, issueRef string) (
 // guard compares, so another link's entries survive it.
 func (s *Service) postPending(ctx context.Context, project string, current taskclient.KataTask) (taskclient.KataTask, error) {
 	for range maxLinkAttempts {
-		if current.Project != project {
-			return taskclient.KataTask{}, ErrOutsideProject
-		}
 		value, ok := current.Metadata[EvidenceMetadataKey]
 		if !ok {
 			return current, nil

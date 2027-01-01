@@ -138,9 +138,9 @@ func TestGetTaskChecksProjectOnlyAfterMove(t *testing.T) {
 			writeTestJSON(t, w, map[string]any{"issue": map[string]any{"project_id": 1}})
 		case "/api/v1/projects/1/issues/away":
 			writeTestJSON(t, w, map[string]any{"issue": map[string]any{"project_id": 2}})
-		case "/api/v1/projects":
+		case "/api/v1/projects/2":
 			lookups.Add(1)
-			writeTestJSON(t, w, map[string]any{"projects": []any{}})
+			http.NotFound(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -153,7 +153,7 @@ func TestGetTaskChecksProjectOnlyAfterMove(t *testing.T) {
 	assert.Zero(t, lookups.Load())
 
 	_, err = client.GetTask(t.Context(), "example", "away")
-	require.ErrorIs(t, err, ErrWrongProject)
+	require.ErrorIs(t, err, ErrNotFound)
 	assert.EqualValues(t, 1, lookups.Load())
 }
 

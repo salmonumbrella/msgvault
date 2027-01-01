@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	kata "go.kenn.io/kata"
 	"go.kenn.io/msgvault/internal/taskclient"
 	"go.kenn.io/msgvault/internal/testutil/katatest"
 )
@@ -17,6 +18,16 @@ type integrationPeople map[int64][]string
 
 func (p integrationPeople) ListPersonUIDsContext(_ context.Context, id int64) ([]string, error) {
 	return append([]string(nil), p[id]...), nil
+}
+
+type staleRead struct {
+	TaskClient
+
+	task taskclient.KataTask
+}
+
+func (s staleRead) GetTask(context.Context, string, string) (taskclient.KataTask, error) {
+	return s.task, nil
 }
 
 func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
@@ -88,8 +99,27 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 		assert.NotContains(direct.Metadata, PersonMetadataKey)
 		assert.Equal("kept", direct.Metadata["external.key"])
 		assert.Equal("gift ideas", direct.Metadata[ListMetadataKey])
-		_, err = agenda.Link(t.Context(), 2, created.UID, "")
+		linked, err := agenda.Link(t.Context(), 2, "msgvault#"+created.Ref, "")
 		require.NoError(err)
+		assert.Equal("gift ideas", linked.List)
+	})
+
+	t.Run("ref names another project", func(t *testing.T) {
+		_, err := agenda.Link(t.Context(), 1, "other#abcd", "")
+		require.ErrorIs(t, err, taskclient.ErrOutsideProject)
+	})
+
+	t.Run("move after reading a task without a list", func(t *testing.T) {
+		const other = "01HZNQ7VFPK1XGD8R5MABCD4EY"
+		_, err := native.Service.EnsureProject(t.Context(), kata.ProjectSpec{UID: other, Name: "other"})
+		require.NoError(t, err)
+		task, err := client.CreateTask(t.Context(), "msgvault", "move", taskclient.KataCreate{Title: "Review proposal"})
+		require.NoError(t, err)
+		native.Endpoint(server).MoveIssue(t, task.UID, task.Revision, other)
+		stale := agenda
+		stale.Tasks = staleRead{client, task}
+		_, err = stale.Link(t.Context(), 1, task.UID, "")
+		require.ErrorIs(t, err, taskclient.ErrConflict)
 	})
 
 	t.Run("aliases and server filtering", func(t *testing.T) {
