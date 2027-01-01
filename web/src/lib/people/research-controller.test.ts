@@ -20,6 +20,7 @@ function harness(...answers: (Response | Promise<Response>)[]) {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -34,8 +35,7 @@ it.each(['mount', 'start'])('polls visible waiting work after %s until the resul
   await controller.setPerson(7);
   if (mode === 'start') {
     await controller.start('abc');
-    expect(changed).toHaveBeenCalledTimes(1);
-    changed.mockClear();
+    expect(changed).not.toHaveBeenCalled();
   }
   expect(controller.data).toEqual(waiting);
   const before = calls.length;
@@ -50,8 +50,29 @@ it.each(['mount', 'start'])('polls visible waiting work after %s until the resul
   controller.destroy();
 });
 
+it('starts without crypto.randomUUID on plain HTTP', async () => {
+  vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
+  const { controller, calls } = harness(Response.json(page), Response.json({ run_id: 3 }, { status: 202 }));
+  await controller.setPerson(7);
+  await controller.start('abc');
+  expect(calls[1].method).toBe('POST');
+  expect((await calls[1].json()).idempotency_key).toBeTruthy();
+});
+
+it('stops polling after five minutes and restarts the window on retry', async () => {
+  vi.useFakeTimers();
+  const { controller, calls } = harness(...Array.from({ length: 130 }, () => Response.json(waiting)));
+  await controller.setPerson(7);
+  await vi.advanceTimersByTimeAsync(310000);
+  expect(calls).toHaveLength(61);
+  await controller.refresh();
+  await vi.advanceTimersByTimeAsync(310000);
+  expect(calls).toHaveLength(122);
+  controller.destroy();
+});
+
 it('reuses an uncertain start key, then tracks before starting the same lookup', async () => {
-  const { controller, calls } = harness(Response.json(page),
+  const { controller, calls, changed } = harness(Response.json(page),
     Response.json({ message: 'Busy' }, { status: 503 }), Response.json(page),
     Response.json({ error: 'research_not_tracked' }, { status: 409 }), Response.json(page),
     Response.json({ tracked: true }), Response.json({ run_id: 2 }, { status: 202 }));
@@ -61,6 +82,7 @@ it('reuses an uncertain start key, then tracks before starting the same lookup',
   await controller.start('abc');
   expect(controller.needsTracking).toBe('abc');
   await controller.trackAndStart();
+  expect(changed).toHaveBeenCalledTimes(1);
   const writes = calls.filter(call => call.method !== 'GET');
   expect(writes.map(call => new URL(call.url).pathname)).toEqual(
     ['research/runs', 'research/runs', 'tracking', 'research/runs'].map(path => '/api/v1/people/7/' + path));
@@ -72,18 +94,16 @@ it('reuses an uncertain start key, then tracks before starting the same lookup',
   expect(controller.needsTracking).toBeUndefined();
 });
 
-it.each([201, 409])('recognizes profile URLs and a saved link (%i)', async status => {
-  const { controller, calls } = harness(Response.json(page),
-    Response.json(status === 409 ? { error: 'contact_point_exists' } : {}, { status }));
+it.each([201, 409])('refreshes the profile and research after saving a link (%i)', async status => {
+  const history = { ...page, attempts: [{ citations: [{ ...citation, saved: true }] }] };
+  const { controller, calls, changed } = harness(Response.json(page),
+    Response.json(status === 409 ? { error: 'contact_point_exists' } : {}, { status }), Response.json(history));
   await controller.setPerson(7);
-  expect(controller.isSaved(citation, [{ address_kind: 'url', normalized_value: 'https://EXAMPLE.test' }])).toBe(true);
-  expect(controller.isSaved(citation, [])).toBe(false);
-  await controller.saveLink(citation);
+  await controller.saveLink(citation.id);
   expect(calls[1].url).toContain('/research/citations/9/link');
-  expect(controller.isSaved(citation, [])).toBe(true);
+  expect(controller.data).toEqual(history);
+  expect(changed).toHaveBeenCalledTimes(1);
   expect(controller.actionError).toBeUndefined();
-  await controller.setPerson(8);
-  expect(controller.isSaved(citation, [])).toBe(false);
 });
 
 it.each([{ removed: ['Location'], kept: ['Role'] }, { removed: [], kept: [] }])('returns take-back labels and refreshes history %o', async labels => {

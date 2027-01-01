@@ -6,7 +6,7 @@ import type { DirectoryProfileController } from '../../directory/profile-control
 import ResearchCard from './ResearchCard.svelte';
 
 const provider = { name: 'exa-default', fingerprint: 'abc', consent: true, waiting: false };
-const source = { id: 9, canonical_url: 'https://directory.example.test/alex', title: 'Alex Example', publisher: 'Example Directory' };
+const source = { id: 9, saved: false, canonical_url: 'https://directory.example.test/alex', title: 'Alex Example', publisher: 'Example Directory' };
 const finding = { decision_key: 'd1', target_kind: 'attribute', target_key: 'location', label: 'Location', value: 'Example City', action: 'retained', still_current: false, citation_ids: [9] };
 
 function attempt(id: number, overrides: Record<string, unknown> = {}, state: Record<string, unknown> = {}) {
@@ -23,7 +23,6 @@ function page(attempts: unknown[] = [], providers: unknown[] = [provider], enabl
 const profile = {
   canWriteProfile: true, draft: null,
   definitions: [{ universal_id: 'location', is_sensitive: false }],
-  structuredProfile: { contact_points: [] as unknown[] },
 };
 
 function mount(answers: (Response | object)[], props: Record<string, unknown> = {}) {
@@ -62,7 +61,7 @@ it.each(['mount', 'start'])('shows a lookup waiting after %s, then its result, a
     await fireEvent.click(button('Look up'));
     await vi.advanceTimersByTimeAsync(0);
     expect(onAnnounce.mock.calls).toEqual([['Lookup started.']]);
-    onChanged.mockClear();
+    expect(onChanged).not.toHaveBeenCalled();
   }
   expect(screen.getByText('exa-default · Waiting to start')).toBeDefined();
   expect(screen.getByText('Lookups wait because there is no API key for exa-default. Add one in Settings > People.')).toBeDefined();
@@ -115,8 +114,9 @@ it('hides a sensitive value, or one whose field did not load, until asked', asyn
 });
 
 it.each([201, 409])('saves a cited page as a link, keeping focus on its row (%i)', async status => {
-  const { calls, onAnnounce, onChanged } = mount([
-    page([attempt(1)]), Response.json(status === 409 ? { error: 'contact_point_exists' } : {}, { status }), page([attempt(1)]),
+  const { view, calls, onAnnounce, onChanged } = mount([
+    page([attempt(1)]), Response.json(status === 409 ? { error: 'contact_point_exists' } : {}, { status }),
+    page([attempt(1, { citations: [{ ...source, saved: true }] })]), page([attempt(1)]),
   ]);
   const save = await screen.findByRole('button', { name: 'Save as link: Alex Example' });
   expect(screen.getByText('Example Directory · directory.example.test')).toBeDefined();
@@ -129,12 +129,14 @@ it.each([201, 409])('saves a cited page as a link, keeping focus on its row (%i)
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Alex Example' })));
   expect(onAnnounce.mock.calls).toEqual([['Saved as a link.']]);
   expect(onChanged).toHaveBeenCalledTimes(1);
+
+  // Deleting the website reloads the same person's profile.
+  await view.rerender({ refreshKey: {} });
+  expect(await screen.findByRole('button', { name: 'Save as link: Alex Example' })).toBeDefined();
 });
 
 it('shows an already saved link', async () => {
-  mount([page([attempt(1)])], {
-    profile: { ...profile, structuredProfile: { contact_points: [{ address_kind: 'url', normalized_value: source.canonical_url }] } },
-  });
+  mount([page([attempt(1, { citations: [{ ...source, saved: true }] })])]);
   expect(await screen.findByText('Saved as a link')).toBeDefined();
   expect(screen.queryByRole('button', { name: /^Save as link/ })).toBeNull();
 });

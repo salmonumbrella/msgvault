@@ -12,6 +12,7 @@ export interface Citation {
   published_at?: string;
   publisher: string;
   retrieved_at: string;
+  saved: boolean;
   title: string;
   [key: string]: unknown;
 }

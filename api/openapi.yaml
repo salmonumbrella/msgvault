@@ -2833,9 +2833,12 @@ components:
         retrieved_at:
           format: date-time
           type: string
+        saved:
+          type: boolean
         title:
           type: string
       required:
+        - saved
         - id
         - person_id
         - citation_key

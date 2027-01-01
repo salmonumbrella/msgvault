@@ -53,7 +53,6 @@
     && !(latest && unfinished(latest) && latest.attempt.profile_fingerprint === provider.fingerprint)));
   const startLabel = $derived(attempts.length ? 'Look up again' : 'Look up');
   const editable = $derived(!!profile?.canWriteProfile && profile.draft === null);
-  const points = $derived(profile?.structuredProfile?.contact_points);
 
   function unfinished(item: PersonResearchAttempt): boolean {
     return ['queued', 'starting', 'pending', 'retry_wait'].includes(item.attempt.state);
@@ -119,9 +118,9 @@
   async function saveLink(event: MouseEvent, citation: Citation): Promise<void> {
     const link = (event.currentTarget as HTMLElement).closest('.detail-row')?.querySelector('a');
     saving = citation.id;
-    await controller.saveLink(citation);
+    await controller.saveLink(citation.id);
     saving = undefined;
-    if (!controller.actionError && controller.isSaved(citation)) onAnnounce('Saved as a link.');
+    if (!controller.actionError) onAnnounce('Saved as a link.');
     await keepFocus(link);
   }
 
@@ -189,14 +188,14 @@
   {/if}
   {#if item.citations.length}
     <h4>Sources ({item.citations.length})</h4>
-    {#if !off && providers.length && item.citations.some(citation => !controller.isSaved(citation, points))}<p class="muted">Saving a link cancels a waiting lookup and can start another paid one.</p>{/if}
+    {#if !off && providers.length && item.citations.some(citation => !citation.saved)}<p class="muted">Saving a link cancels a waiting lookup and can start another paid one.</p>{/if}
     <div class="rows">
       {#each item.citations as citation, index (citation.id)}
         {@const title = citation.title || citation.canonical_url}
         <DetailRow description={site(citation)}>
           {index + 1}. <a class:address={/^https?:\/\//.test(title)} href={citation.canonical_url} target="_blank" rel="noreferrer">{title}</a>
           {#snippet actions()}
-            {#if controller.isSaved(citation, points)}<span class="muted">Saved as a link</span>
+            {#if citation.saved}<span class="muted">Saved as a link</span>
             {:else}<Button class="text-action" size="sm" label="Save as link" ariaLabel={`Save as link: ${title}`} busy={saving === citation.id} busyLabel="Saving the link" disabled={controller.pending} focusableWhenDisabled
               onclick={(event) => void saveLink(event, citation)} />{/if}
           {/snippet}

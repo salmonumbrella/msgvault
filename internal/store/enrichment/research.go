@@ -23,12 +23,19 @@ type PersonResearchProvider struct {
 	Waiting     bool   `json:"waiting"`
 }
 
+// Citation adds the current profile link status to a stored citation.
+type Citation struct {
+	ledger.Citation
+
+	Saved bool `json:"saved"`
+}
+
 type PersonResearchAttempt struct {
 	Provider  string                         `json:"provider"`
 	Outcome   string                         `json:"outcome"`
 	Attempt   PersonEnrichmentAttempt        `json:"attempt"`
 	Findings  []ledger.PersonResearchFinding `json:"findings"`
-	Citations []ledger.Citation              `json:"citations"`
+	Citations []Citation                     `json:"citations"`
 	Sources   []PersonResearchSource         `json:"sources"`
 }
 
@@ -60,6 +67,10 @@ func (s *Store) ListPersonResearchContext(ctx context.Context, personID, beforeI
 	if err != nil {
 		return nil, err
 	}
+	links, err := s.owner.PersonResearchLinksContext(ctx, personID)
+	if err != nil {
+		return nil, err
+	}
 	findings, err := s.owner.ListPersonResearchFindingsContext(ctx, ids)
 	if err != nil {
 		return nil, err
@@ -75,9 +86,13 @@ func (s *Store) ListPersonResearchContext(ctx context.Context, personID, beforeI
 			}
 			profiles[a.ProfileFingerprint] = p
 		}
+		cited := make([]Citation, len(citations[a.ID]))
+		for j, c := range citations[a.ID] {
+			cited[j] = Citation{Citation: c, Saved: links[c.CanonicalURL]}
+		}
 		page[i] = PersonResearchAttempt{
 			Provider: p.Name, Outcome: Outcome(a, p),
-			Attempt: a, Citations: citations[a.ID],
+			Attempt: a, Citations: cited,
 			Sources: []PersonResearchSource{}, Findings: findings[a.ID],
 		}
 		byID[a.ID] = &page[i]

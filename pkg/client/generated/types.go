@@ -2610,6 +2610,7 @@ type Citation struct {
 	PublishedAt  *time.Time `json:"published_at,omitempty"`
 	Publisher    string     `json:"publisher" validate:"required"`
 	RetrievedAt  time.Time  `json:"retrieved_at" validate:"required"`
+	Saved        bool       `json:"saved"`
 	Title        string     `json:"title" validate:"required"`
 }
 
