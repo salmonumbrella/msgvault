@@ -528,7 +528,18 @@ func TestCardDAVSetBookRolesUnsubscribePreservesReviewedIdentityMatches(t *testi
 		assert.True(created)
 		return candidate
 	}
-	accepted := personCandidate("accepted", store.ProvenanceArchiveObservation, false)
+	// Two saved people can only merge, so accept a pair with a contact point.
+	points, err := st.ListPersonContactPointsContext(t.Context(), *mappings["accepted"].PersonID, true)
+	require.NoError(err)
+	require.NotEmpty(points)
+	accepted, _, err := st.UpsertIdentityMatchCandidateContext(
+		t.Context(), store.IdentityMatchCandidateInput{
+			LeftKind: store.IdentityMatchPerson, LeftID: counterpart.ID,
+			RightKind: store.IdentityMatchContactPoint, RightID: points[0].Envelope.ID,
+			Basis: store.IdentityMatchEmail, NormalizedValue: new("accepted@example.test"),
+			State: store.IdentityMatchStateCandidate, Source: store.ProvenanceArchiveObservation,
+		})
+	require.NoError(err)
 	accepted, err = st.DecideIdentityMatchCandidateContext(
 		t.Context(), accepted.ID, store.IdentityMatchStateAccepted, "user", new("confirmed"),
 	)
@@ -540,7 +551,7 @@ func TestCardDAVSetBookRolesUnsubscribePreservesReviewedIdentityMatches(t *testi
 	require.NoError(err)
 	userSource := personCandidate("user-source", store.ProvenanceUser, false)
 
-	points, err := st.ListPersonContactPointsContext(
+	points, err = st.ListPersonContactPointsContext(
 		t.Context(), *mappings["user-evidence"].PersonID, true,
 	)
 	require.NoError(err)
