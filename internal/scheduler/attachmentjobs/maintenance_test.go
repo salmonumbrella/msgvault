@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/msgvault/internal/jobctx"
 	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/store/packcatalog"
+	"go.kenn.io/msgvault/internal/testutil/dbtest"
 	"go.kenn.io/msgvault/internal/testutil/packfixture"
 )
 
@@ -411,6 +412,21 @@ func TestPostRemovalRepackFailureWarnsWithoutReplacingSuccess(t *testing.T) {
 	}
 }
 
+func TestExplicitRepackDeletesUnusedPackWhenPackingFails(t *testing.T) {
+	dbtest.SkipIfPostgres(t, "SQLite trigger simulates a failed pack write")
+	f := packfixture.New(t, New, true)
+	id := f.MakeZeroLivePack([]byte("removed"))
+	f.AddLoose([]byte("waiting to be packed"))
+	_, err := f.Store.DB().ExecContext(t.Context(), `
+		CREATE TRIGGER reject_pack BEFORE INSERT ON attachment_packs
+		BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
+	require.NoError(t, err)
+	stats, err := f.Maintenance.Repack(t.Context(), 0)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.PacksRemoved)
+	assert.NoFileExists(t, filepath.Join(f.Dir, "packs", id[:2], id+packstore.PackExt))
+}
+
 func TestExplicitRepackRewritesNewSparsePack(t *testing.T) {
 	f := packfixture.New(t, New, true)
 	hash, id := f.MakeSparsePack([]byte("live"), time.Now().Add(time.Hour))
@@ -600,13 +616,6 @@ func TestRemovingRedundantOrphanPackCountsAsProgress(t *testing.T) {
 	require.NoError(f.Maintenance.runAutomaticPack(ctx))
 	assert.NoFileExists(t, orphan)
 	assert.True(t, jobctx.HasProgress(ctx), "a removed pack is committed progress a timed-out pass can resume after")
-
-	require.NoError(os.WriteFile(orphan, data, 0o600))
-	loose := f.AddLoose([]byte("waiting to be packed"))
-	_, err = f.Maintenance.Repack(t.Context(), 0)
-	require.NoError(err)
-	assert.NoFileExists(t, orphan)
-	assert.NotNil(t, f.PackedEntry(loose))
 }
 
 // TestVerificationFollowupSkipsLooseEnumeration pins the behaviour that makes

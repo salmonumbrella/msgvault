@@ -13,9 +13,9 @@ import (
 var repackAttachmentsCmd = &cobra.Command{
 	Use:   "repack-attachments",
 	Short: "Reclaim space and report unused data left in attachment packs",
-	Long: `Pack eligible loose files first, then delete unused packs and rewrite
-packs when more than half their files are no longer in use. Continue past
-damaged content and report progress and any remaining unused data.
+	Long: `Delete unused packs and rewrite packs when more than half their files
+are no longer in use. Continue past damaged content and report progress and
+any unused data left in cataloged packs.
 
 This command always runs in the msgvault daemon so it can atomically swap live
 blob mappings and retire the daemon's shared pack readers before deleting old

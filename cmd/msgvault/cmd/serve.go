@@ -2507,7 +2507,7 @@ func (a *storeAPIAdapter) RunCLICommand(
 			return errors.New("attachment maintenance is unavailable")
 		}
 		stats, err := a.attachmentMaintenance.Repack(ctx, 0)
-		if emit == nil {
+		if emit == nil || errors.Is(err, attachmentjobs.ErrPackCreationDisabled) {
 			return err
 		}
 		unused, packs, usageErr := a.attachmentMaintenance.UnusedPackBytes(ctx)

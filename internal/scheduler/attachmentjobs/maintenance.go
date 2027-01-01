@@ -99,12 +99,12 @@ func (m *Maintenance) Close() error {
 	return nil
 }
 
+var ErrPackCreationDisabled = errors.New("attachment pack creation is disabled by [data].loose_attachments")
+
 // Pack performs one packer pass with the requested soft raw-byte budget.
 func (m *Maintenance) Pack(ctx context.Context, maxBytes int64) (packstore.PackStats, error) {
 	if !m.packCreationEnabled {
-		return packstore.PackStats{}, errors.New(
-			"attachment pack creation is disabled by [data].loose_attachments",
-		)
+		return packstore.PackStats{}, ErrPackCreationDisabled
 	}
 	stats, err := m.maintainer.Pack(ctx, packstore.PackOptions{MaxBytes: maxBytes})
 	if err != nil {
@@ -117,16 +117,10 @@ func (m *Maintenance) Pack(ctx context.Context, maxBytes int64) (packstore.PackS
 // cache with the requested soft live-raw-byte budget.
 func (m *Maintenance) Repack(ctx context.Context, maxBytes int64) (packstore.RepackStats, error) {
 	if !m.packCreationEnabled {
-		return packstore.RepackStats{}, errors.New(
-			"attachment pack creation is disabled by [data].loose_attachments",
-		)
+		return packstore.RepackStats{}, ErrPackCreationDisabled
 	}
 	opts := packstore.RepackOptions{MaxBytes: maxBytes}
 	if maxBytes == 0 {
-		// Reconcile packs left outside the catalog by an interrupted run.
-		if _, err := m.maintainer.Pack(ctx, packstore.PackOptions{}); err != nil {
-			return packstore.RepackStats{}, fmt.Errorf("pack attachments: %w", err)
-		}
 		// Ignore age even if the clock moved back. Zero would select kit's defaults.
 		opts.Now = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
 		opts.Selection.MinDeadStored = 1

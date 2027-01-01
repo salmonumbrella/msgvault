@@ -459,9 +459,8 @@ A size exactly equal to 64 MiB is eligible; 64 MiB + 1 byte is deferred.
   progress/deferral INFO summary before its existing aggregate warning, so
   successful sibling work remains observable on a failed job. This prevents a
   corrupt oldest pack from consuming every daily budget before useful work
-  starts. Explicit repack first packs loose files and reconciles orphan packs.
-  It also continues past damaged sources and reports progress before returning
-  the collected errors. For each rewrite, copy live blobs
+  starts. Explicit repack continues past damaged sources and reports progress
+  before returning the collected errors. For each rewrite, copy live blobs
   to new target-sized packs.
   The production read verifies CRC, decoding, and SHA-256 before append; the
   new writer independently derives the same blob ID, which repack requires to

@@ -66,8 +66,8 @@ across accounts.
 
 Attachment files on disk that are not shared with another account are deleted.
 Shared attachments (same content hash across multiple accounts) are kept.
-Unique packed attachments become unreachable immediately; their immutable pack
-bytes are reclaimed by attachment maintenance.
+Unique packed attachments become unreachable immediately. Repack can reclaim
+their space only when more than half the files in a pack are unused.
 
 Examples:
   msgvault remove-account you@gmail.com
