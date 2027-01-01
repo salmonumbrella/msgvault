@@ -279,10 +279,14 @@ backend checks for action permissions, source scope, and sender identity, and
 | `decide_person_merge_candidate` | person_merge | `--allow-person-merges` | owner-only |
 | `merge_person` | person_merge | `--allow-person-merges` | owner-only |
 | `split_person_merge` | person_merge | `--allow-person-merges` | owner-only |
+| `add_person_reminder` | profile_write | `--allow-profile-writes` | owner-only |
+| `complete_person_reminder` | profile_write | `--allow-profile-writes` | owner-only |
 | `create_person` | profile_write | `--allow-profile-writes` | owner-only |
+| `log_person_note` | profile_write | `--allow-profile-writes` | owner-only |
 | `promote_person` | profile_write | `--allow-profile-writes` | owner-only |
 | `set_person_contact_list` | profile_write | `--allow-profile-writes` | owner-only |
 | `set_person_display_name` | profile_write | `--allow-profile-writes` | owner-only |
+| `snooze_person_reminder` | profile_write | `--allow-profile-writes` | owner-only |
 | `update_person_notes` | profile_write | `--allow-profile-writes` | owner-only |
 | `aggregate` | read | — | search.read |
 | `calendar_conflicts` | read | — | backend-dependent |
@@ -367,6 +371,7 @@ backend checks for action permissions, source scope, and sender identity, and
 | `list_person_merges` | read | — | owner-only |
 | `list_person_relationship_reviews` | read | — | owner-only |
 | `list_person_relationships` | read | — | owner-only |
+| `list_person_reminders` | read | — | owner-only |
 | `list_relationship_types` | read | — | owner-only |
 | `list_relationships` | read | — | owner-only |
 | `list_saved_views` | read | — | owner-only |

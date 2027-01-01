@@ -1,0 +1,160 @@
+package cmd
+
+import (
+	"context"
+	"encoding/json/v2"
+	"maps"
+	"net/http"
+	"slices"
+	"strings"
+
+	"go.kenn.io/msgvault/internal/apiprotocol"
+	mcpserver "go.kenn.io/msgvault/internal/mcp"
+	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/pkg/client/generated"
+)
+
+const (
+	dayEntryPath         = "/api/v1/days/{date}/entries"
+	remindersPath        = "/api/v1/reminders"
+	addReminderPath      = "/api/v1/people/{id}/reminders"
+	completeReminderPath = "/api/v1/reminders/{id}/complete"
+	snoozeReminderPath   = "/api/v1/reminders/{id}/snooze"
+)
+
+func personReminderCapabilities(hasRoute mcpRouteCheck, caps *apiprotocol.MCPCapabilities) []string {
+	var names []string
+	if hasRoute("createDayEntry", http.MethodPost, dayEntryPath) && mcpRequestPropertiesPresent(caps, "createDayEntry", "author", "person_ids", "kind", "body") {
+		names = append(names, "log_person_note")
+	}
+	if hasRoute("listReminders", http.MethodGet, remindersPath, "person_id", "due_on_or_before", "include_completed", "limit", "offset") {
+		names = append(names, "list_person_reminders")
+	}
+	if hasRoute("createPersonReminder", http.MethodPost, addReminderPath, "dry_run") && mcpRequestPropertiesPresent(caps, "createPersonReminder", "text", "title", "due_date") {
+		names = append(names, "add_person_reminder")
+	}
+	if hasRoute("completeReminder", http.MethodPost, completeReminderPath) {
+		names = append(names, "complete_person_reminder")
+	}
+	if hasRoute("snoozeReminder", http.MethodPost, snoozeReminderPath) && mcpRequestPropertiesPresent(caps, "snoozeReminder", "until") {
+		names = append(names, "snooze_person_reminder")
+	}
+	return names
+}
+
+type personNoteArguments struct {
+	PersonIDs []int64                                   `json:"person_ids"`
+	Date      string                                    `json:"date"`
+	Text      string                                    `json:"text"`
+	Kind      generated.CreateDailyNoteEntryRequestKind `json:"kind"`
+}
+
+type addReminderArguments struct {
+	generated.CreatePersonReminderBody
+
+	PersonID int64 `json:"person_id"`
+}
+
+type reminderDecisionArguments struct {
+	ID    int64  `json:"reminder_id"`
+	Until string `json:"until"`
+}
+
+func reminderRefusal(code string) bool {
+	return code == "invalid_reminder" || code == "reminder_date_missing"
+}
+
+// Reminder receipts use store.PersonReminder because a saved person can have
+// no display name. The generated validator rejects an empty person_name.
+func (b *daemonMCPOperations) executePersonReminder(ctx context.Context, name string, args map[string]any) (*mcpserver.OperationResult, bool, error) {
+	invalid := func() (*mcpserver.OperationResult, bool, error) {
+		return operationFailure(invalidArguments, false), true, nil
+	}
+	var result *mcpserver.OperationResult
+	var err error
+	switch name {
+	case "log_person_note":
+		input, e := decodeMCPOperationArguments[personNoteArguments](args)
+		if e != nil || !validLoopQuestions(input.PersonIDs) {
+			return invalid()
+		}
+		result, err = readMCPOperationJSON[generated.DailyNoteEntry](ctx, b.client, http.MethodPost, dayEntryPath, &generated.CreateDayEntryRequestOptions{
+			PathParams: &generated.CreateDayEntryPath{Date: input.Date},
+			Body:       &generated.CreateDayEntryBody{Author: new("mcp"), Body: input.Text, Kind: &input.Kind, PersonIds: input.PersonIDs},
+		}, http.StatusCreated)
+	case "list_person_reminders":
+		query, e := decodeMCPOperationArguments[generated.ListRemindersQuery](args)
+		if e != nil || query.PersonID != nil && !validLoopID(*query.PersonID) {
+			return invalid()
+		}
+		result, err = readMCPOperationJSON[generated.PersonRemindersResponse](ctx, b.client, http.MethodGet, remindersPath, &generated.ListRemindersRequestOptions{Query: &query}, http.StatusOK)
+	case "add_person_reminder":
+		input, e := decodeMCPOperationArguments[addReminderArguments](args)
+		if e != nil || !validLoopID(input.PersonID) {
+			return invalid()
+		}
+		result, err = readMCPOperationJSONWithClassifier[store.PersonReminder](ctx, b.client, http.MethodPost, addReminderPath, &generated.CreatePersonReminderRequestOptions{PathParams: &generated.CreatePersonReminderPath{ID: input.PersonID}, Body: &input.CreatePersonReminderBody}, reminderRefusal, http.StatusCreated)
+	case "complete_person_reminder", "snooze_person_reminder":
+		input, e := decodeMCPOperationArguments[reminderDecisionArguments](args)
+		if e != nil || !validLoopID(input.ID) {
+			return invalid()
+		}
+		if name == "complete_person_reminder" {
+			result, err = readMCPOperationJSON[store.PersonReminder](ctx, b.client, http.MethodPost, completeReminderPath, &generated.CompleteReminderRequestOptions{PathParams: &generated.CompleteReminderPath{ID: input.ID}}, http.StatusOK)
+		} else {
+			result, err = readMCPOperationJSONWithClassifier[store.PersonReminder](ctx, b.client, http.MethodPost, snoozeReminderPath, &generated.SnoozeReminderRequestOptions{PathParams: &generated.SnoozeReminderPath{ID: input.ID}, Body: &generated.SnoozeReminderBody{Until: input.Until}}, reminderRefusal, http.StatusOK)
+		}
+	default:
+		return nil, false, nil
+	}
+	return result, true, err
+}
+
+func (b *daemonMCPOperations) personReminderDisclosure(ctx context.Context, name string, args map[string]any) (string, bool, error) {
+	invalid := &mcpserver.OperationRefusalError{Code: invalidArguments}
+	var details map[string]any
+	switch name {
+	case "log_person_note":
+		input, err := decodeMCPOperationArguments[personNoteArguments](args)
+		if err != nil || !validLoopQuestions(input.PersonIDs) || !store.IsValidLocalDate(input.Date) || strings.TrimSpace(input.Text) == "" {
+			return "", true, invalid
+		}
+		ids := slices.Concat(input.PersonIDs, store.ParseNoteMentions(input.Text))
+		slices.Sort(ids)
+		details = maps.Clone(args)
+		details["person_ids"] = slices.Compact(ids)
+	case "add_person_reminder":
+		input, err := decodeMCPOperationArguments[addReminderArguments](args)
+		if err != nil || !validLoopID(input.PersonID) {
+			return "", true, invalid
+		}
+		result, err := readMCPQueryJSON[store.PersonReminder](ctx, b.client, addReminderPath, &generated.CreatePersonReminderRequestOptions{
+			PathParams: &generated.CreatePersonReminderPath{ID: input.PersonID},
+			Query:      &generated.CreatePersonReminderQuery{DryRun: new(true)},
+			Body:       &input.CreatePersonReminderBody,
+		}, reminderRefusal)
+		if err != nil || result.IsError {
+			return "", true, operationContextRefusal(result)
+		}
+		preview, ok := result.Output.(store.PersonReminder)
+		if !ok || preview.PersonID != input.PersonID || preview.Title == "" || !store.IsValidLocalDate(preview.DueDate) {
+			return "", true, operationContextRefusal(nil)
+		}
+		// Save the approved date even if a relative date changes during confirmation.
+		delete(args, "text")
+		args["title"], args["due_date"] = preview.Title, preview.DueDate
+		details = maps.Clone(args)
+		details["person_name"] = preview.PersonName
+	case "complete_person_reminder", "snooze_person_reminder":
+		input, err := decodeMCPOperationArguments[reminderDecisionArguments](args)
+		if err != nil || !validLoopID(input.ID) || name == "snooze_person_reminder" && !store.IsValidLocalDate(input.Until) {
+			return "", true, invalid
+		}
+		details = maps.Clone(args)
+	default:
+		return "", false, nil
+	}
+	details["operation"] = name
+	data, err := json.Marshal(details, json.Deterministic(true))
+	return string(data), true, err
+}

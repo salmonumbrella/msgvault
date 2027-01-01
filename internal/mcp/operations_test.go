@@ -213,3 +213,20 @@ func TestBriefCatalogIsOwnerOnlyAndIndependentlyGated(t *testing.T) {
 		assert.False(t, *definition.definition.annotations.OpenWorldHint)
 	}
 }
+
+func TestPersonReminderCatalog(t *testing.T) {
+	names := []string{"list_person_reminders", "log_person_note", "add_person_reminder", "complete_person_reminder", "snooze_person_reminder"}
+	opts := ServeOptions{Operations: operationalTestBackend{}, OperationCapabilities: names}
+	reads := operationalCatalog(opts, true)
+	require.Len(t, reads, 1)
+	assert.Equal(t, names[0], reads[0].definition.name)
+	opts.OperationWriteFamilies = []OperationFamily{OperationFamilyRecords}
+	var got []string
+	for _, op := range operationalCatalog(opts, true) {
+		got = append(got, op.definition.name)
+		assert.Equal(t, op.definition.name == names[0], op.definition.annotations.ReadOnlyHint)
+	}
+	assert.ElementsMatch(t, names, got)
+	opts.DelegatedOnly = true
+	assert.Empty(t, operationalCatalog(opts, true))
+}
