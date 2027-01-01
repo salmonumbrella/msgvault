@@ -677,9 +677,9 @@ sends neither your question nor your profiles to another service.
 | Phone number, on its own | `+44 20 7946 0123` |
 | Words in their profile | `Who loves natural wine?` |
 
-You can search by the last seven digits of a phone number. Ten digits without
-a country code count as a US number. Put words in double quotes to find
-that exact phrase.
+With a country code (starting with `+` or `00`), the whole phone number must
+match. Without one, enter the last seven or more digits. Leave out the leading
+0 you dial locally. Put words in double quotes to find that exact phrase.
 
 Seven questions look at contact history or missing details. Use this wording:
 
@@ -700,9 +700,9 @@ Seven questions look at contact history or missing details. Use this wording:
 Ask reads saved people only, not your messages or unsaved contacts. For each
 person it looks at current:
 
-- names, email addresses, phone numbers, and chat names, including those from
-  linked contacts
-- postal addresses and websites
+- names, postal addresses, and websites
+- email addresses, phone numbers, and chat names, including those from linked
+  contacts
 - categories, organizations, job titles, roles, and work locations
 - related people, including imported names still waiting for you to match them
   to a profile
@@ -725,7 +725,10 @@ Who loves natural wine? category:"wine club"
 ```
 
 When Ask recognizes a place, organization, or category in plain words, other
-words rank the matches. Ask treats neither "or" nor "and" as alternatives.
+words rank the matches. If Paris is both a place and a category, Ask searches
+for the word Paris. Use `place:Paris` or `category:Paris` to choose one.
+
+Ask treats neither "or" nor "and" as alternatives.
 "Who do I know in Lisbon or Porto?" lists people in Lisbon, with Porto mentions
 first. Ask about each place separately.
 

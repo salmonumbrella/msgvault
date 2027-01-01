@@ -97,7 +97,11 @@ func (q *question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool
 			}
 		}
 	}
-	if quality == 0 {
+	if quality == 0 || quality == 1 && !q.plainFilter {
+		if quality == 1 {
+			c.tier = allWords
+			c.rank = -1
+		}
 		c.count = len(q.terms)
 		c.result.Matched = append(c.result.Matched, whole("name", "Name", name))
 		return c, true

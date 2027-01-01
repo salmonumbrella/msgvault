@@ -99,6 +99,7 @@ func (s *Store) loadAskFieldsTx(ctx context.Context, tx *loggedTx, byID map[int6
 		}
 		if p := byID[a.PersonID]; p != nil {
 			p.add("place", "Address", line)
+			p.add("place", "Country code", derefString(a.CountryCode))
 		}
 	}
 	var linked cardDAVParticipantHolders
@@ -121,8 +122,11 @@ func (s *Store) loadAskFieldsTx(ctx context.Context, tx *loggedTx, byID map[int6
 	}
 	current := s.dialect.BoolTrueExpr("is_current")
 	rows, err := tx.QueryContext(ctx, `
- SELECT person_id, 'name' AS kind, 'Name' AS label, COALESCE(formatted, original_value) AS value
- FROM person_names WHERE active_until IS NULL AND superseded_at IS NULL
+ WITH names AS (SELECT person_id, formatted, original_value, given_name, additional_names, family_name
+ FROM person_names WHERE active_until IS NULL AND superseded_at IS NULL)
+ SELECT person_id, 'name' AS kind, 'Name' AS label, original_value AS value FROM names
+ UNION ALL SELECT person_id, 'name', 'Name', formatted FROM names WHERE formatted IS NOT NULL
+ UNION ALL SELECT person_id, 'name', 'Name', concat_ws(' ', given_name, additional_names, family_name) FROM names
  UNION ALL SELECT person_id, address_kind, '', normalized_value FROM person_contact_points
  WHERE address_kind IN ('email','phone') AND active_until IS NULL AND superseded_at IS NULL
  UNION ALL SELECT person_id, 'title', 'Title', title FROM employments WHERE title IS NOT NULL AND `+current+`
@@ -146,7 +150,7 @@ func (s *Store) loadAskFieldsTx(ctx context.Context, tx *loggedTx, byID map[int6
  AND `+FullObservationWhere("o")+`
  UNION ALL SELECT pp.person_id, 'chat', 'Chat name', i.identifier_value FROM person_participants pp
  JOIN participant_identifiers i ON i.participant_id=pp.participant_id
- WHERE i.identifier_type IN ('username','impp','social') AND `+s.fullParticipantIdentifierWhere("i")+`
+ WHERE i.identifier_type IN ('reddit','github','matrix','weechat','imessage') AND `+s.fullParticipantIdentifierWhere("i")+`
  ORDER BY 1,2,3,4`, RelationshipReviewPending, RelatedValueKindText)
 	if err != nil {
 		return err

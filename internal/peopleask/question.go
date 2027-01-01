@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kit/search/lexical"
 	"go.kenn.io/kit/search/textmatch"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/textimport"
 )
 
 type Facet struct {
@@ -63,7 +64,7 @@ func includes(general string, p *store.AskProfile, now time.Time) bool {
 	return true
 }
 
-var tokens = regexp.MustCompile(`(?i)(?:(place|organization|category|org|company|tag):)?("[^"]*"|[^\s"]+)`)
+var tokens = regexp.MustCompile(`(?i)(place|organization|category|org|company|tag):("[^"]*"?|[^\s"]+)|"[^"]*"|[^\s"]+`)
 var localKinds = []string{"place", "organization", "category"}
 var after = map[string][]string{
 	"in": localKinds, "from": localKinds,
@@ -75,19 +76,18 @@ func contact(text string) (Facet, bool) {
 	if a, err := mail.ParseAddress(text); err == nil && a.Address == text {
 		return Facet{"email", store.DirectoryAddress(text)}, true
 	}
-	if _, err := time.Parse(time.DateOnly, text); err == nil {
-		return Facet{}, false
+	if strings.HasPrefix(text, "+") || strings.HasPrefix(text, "00") {
+		if phone, err := textimport.NormalizePhone(text); err == nil && textimport.IsE164(phone) {
+			return Facet{"phone", phone}, true
+		}
 	}
-	if phone, err := store.NormalizeServiceValue(nil, store.ContactAddressPhone, text); err == nil {
-		return Facet{"phone", phone}, true
+	if phone, err := textimport.NormalizePhone("+" + text); err == nil {
+		return Facet{"phone", phone[1:]}, true
 	}
 	return Facet{}, false
 }
 
 func parse(text string, profiles []store.AskProfile) question {
-	if f, ok := contact(text); ok {
-		return question{filters: []Facet{f}}
-	}
 	var q question
 	var words []string
 	for _, m := range tokens.FindAllStringSubmatch(lexical.StraightQuotes(text), -1) {
@@ -101,14 +101,20 @@ func parse(text string, profiles []store.AskProfile) question {
 			}
 			q.filters = append(q.filters, Facet{kind, strings.Trim(m[2], `"`)})
 		} else {
-			words = append(words, m[2])
+			words = append(words, m[0])
 		}
 	}
 	rest := strings.Join(words, " ")
-	if len(q.filters) > 0 {
+	if !strings.Contains(rest, `"`) {
 		if f, ok := contact(rest); ok {
-			q.filters = append(q.filters, f)
-			return q
+			for i := range profiles {
+				if _, held := f.match(&profiles[i]); held {
+					q.filters = append(q.filters, f)
+					return q
+				}
+			}
+			rest = `"` + rest + `"`
+			words = []string{rest}
 		}
 	}
 	clean := cleanQuestion(rest)
@@ -154,10 +160,6 @@ func parse(text string, profiles []store.AskProfile) question {
 		}) {
 			continue
 		}
-		// Include people who do the activity (golf, golfer, golfers).
-		if slices.Contains(term.Forms, term.Text+"ing") {
-			term.Forms = append(term.Forms, term.Text+"er", term.Text+"ers")
-		}
 		q.terms = append(q.terms, term.Forms)
 	}
 	return q
@@ -165,7 +167,7 @@ func parse(text string, profiles []store.AskProfile) question {
 
 func cleanQuestion(rest string) string {
 	clean := strings.Map(func(r rune) rune {
-		if unicode.IsPunct(r) {
+		if r != '"' && unicode.IsPunct(r) {
 			return -1
 		}
 		return r
@@ -191,18 +193,31 @@ func indexValues(profiles []store.AskProfile) knownValues {
 	return index
 }
 
-// Try the longest known value first. For equal lengths the preposition
-// determines whether a place, organization or category wins.
+// Leave ambiguous values and phrases like "Lisbon office" as words.
+// A shorter filter would hide people who match the whole phrase.
 func (index knownValues) lookup(words, kinds []string) (Facet, int) {
 	for n := min(len(words), index.longest); n > 0; n-- {
 		run := strings.Join(words[:n], " ")
 		for _, cutset := range []string{"?!,", "?!.,"} {
 			value := strings.TrimRight(run, cutset)
+			var match Facet
 			for _, kind := range kinds {
 				facet := Facet{kind, value}
 				if index.values[facet.key()] {
-					return facet, n
+					if match.Kind != "" {
+						return Facet{}, 0
+					}
+					match = facet
 				}
+			}
+			if match.Kind != "" {
+				if n < len(words) {
+					switch strings.TrimRight(strings.ToLower(words[n]), "?!.,") {
+					case "office", "team", "branch", "area", "studio", "campus", "street", "road":
+						return Facet{}, 0
+					}
+				}
+				return match, n
 			}
 		}
 	}
@@ -242,6 +257,24 @@ func (f Facet) key() Facet {
 	return Facet{f.Kind, store.DirectoryFilterText(f.Value)}
 }
 
+// A postcode word has at least three digits or mixes letters and digits.
+// Keep short numbers in names such as "District 9".
+var postcode = regexp.MustCompile(`\d.*\d.*\d|\d.*\pL|\pL.*\d`)
+
+func trimPostcode(text string) span {
+	run := text
+	words := strings.Fields(run)
+	for len(words) > 0 && postcode.MatchString(words[0]) {
+		run = strings.TrimSpace(run[len(words[0]):])
+		words = words[1:]
+	}
+	start := len(text) - len(run)
+	for i := len(words) - 1; i >= 0 && postcode.MatchString(words[i]); i-- {
+		run = strings.TrimSpace(run[:len(run)-len(words[i])])
+	}
+	return span{start, start + len(strings.TrimSuffix(run, ","))}
+}
+
 // Each run of whole comma-separated parts is a place. Keep its position
 // so "ON" marks the province even when the city is "Toronto".
 func facets(f store.AskField) iter.Seq2[Facet, span] {
@@ -262,8 +295,15 @@ func facets(f store.AskField) iter.Seq2[Facet, span] {
 				starts = append(starts, start)
 				end := start + len(value)
 				for _, a := range starts {
-					if !yield(Facet{"place", f.Text[a:end]}, span{a, end}) {
+					run := f.Text[a:end]
+					if !yield(Facet{f.Field, run}, span{a, end}) {
 						return
+					}
+					short := trimPostcode(run)
+					if short.start < short.end && short.end-short.start < len(run) {
+						if !yield(Facet{f.Field, run[short.start:short.end]}, span{a + short.start, a + short.end}) {
+							return
+						}
 					}
 				}
 			}

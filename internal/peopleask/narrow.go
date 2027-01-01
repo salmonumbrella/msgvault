@@ -4,7 +4,10 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
+
+const QuestionLimit = 500
 
 type Option struct {
 	Facet    Facet  `json:"facet"`
@@ -42,8 +45,10 @@ func narrow(text string, matches []candidate) []Option {
 	for _, o := range groups {
 		o.Count = len(o.people)
 		if o.Count < len(matches) {
-			o.Question = text + " " + o.Facet.Kind + `:"` + o.Facet.Value + `"`
-			options = append(options, o)
+			o.Question = o.Facet.Kind + `:"` + o.Facet.Value + `" ` + text
+			if utf8.RuneCountInString(o.Question) <= QuestionLimit {
+				options = append(options, o)
+			}
 		}
 	}
 	slices.SortFunc(options, func(a, b *group) int {

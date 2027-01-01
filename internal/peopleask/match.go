@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/kit/search/textmatch"
 	"go.kenn.io/kit/textcut"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/textimport"
 	"go.kenn.io/msgvault/internal/textutil"
 )
 
@@ -101,15 +102,22 @@ func (f Facet) match(p *store.AskProfile) (MatchedField, bool) {
 	}
 	if f.Kind == "phone" {
 		for _, phone := range p.Phones {
-			if strings.HasSuffix(phone, strings.TrimPrefix(f.Value, "+")) {
+			if strings.HasSuffix(phone, f.Value) {
 				return whole("phone", "Phone", phone), true
 			}
 		}
 	}
 	for _, field := range p.Fields {
-		if field.Field == "attribute" && (f.Kind == "email" || f.Kind == "phone") {
-			if value, ok := contact(field.Text); ok && value == f {
-				return whole(field.Field, field.Label, field.Text), true
+		if field.Field == "attribute" {
+			switch f.Kind {
+			case "email":
+				if strings.Contains(f.Value, "@") && store.DirectoryAddress(field.Text) == f.Value {
+					return whole(field.Field, field.Label, field.Text), true
+				}
+			case "phone":
+				if phone, err := textimport.NormalizePhone(field.Text); err == nil && strings.HasSuffix(phone, f.Value) {
+					return whole(field.Field, field.Label, field.Text), true
+				}
 			}
 		}
 		if field.Field != f.Kind {

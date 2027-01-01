@@ -272,7 +272,7 @@ over 500 characters returns `400 invalid_question`.
 | Response field | Meaning |
 |---|---|
 | `question` | The question you sent |
-| `understood` | Each place, organization, category, full email address, or phone number used as a filter, as `kind` and `value` |
+| `understood` | Each filter as `kind` and `value`. An email address or phone number appears only if a saved person has it. |
 | `general` | Set for the seven questions about contact history or missing details: `not_contacted_3_months`, `overdue`, `keeping_in_touch`, `not_keeping_in_touch`, `missing_email`, `missing_phone`, or `missing_place` |
 | `total` | Everyone who matched, including people beyond the first 30 |
 | `results` | Up to 30 people |

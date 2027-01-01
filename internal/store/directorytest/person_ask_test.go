@@ -44,6 +44,14 @@ func TestListAskProfilesCurrentValues(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, st.SupersedePersonNameContext(ctx, p.ID, former.Envelope.ID, nil))
+	_, err = st.AddPersonNameContext(ctx, p.ID, store.PersonNameInput{
+		NameKind: store.PersonNameStructured, GivenName: new("Sam"), FamilyName: new("Sample"), Envelope: env,
+	})
+	require.NoError(t, err)
+	_, err = st.AddPersonAddressContext(ctx, p.ID, store.PersonAddressInput{
+		AddressKind: store.PersonAddressPostal, Locality: new("Porto"), CountryCode: new("PT"), Envelope: env,
+	})
+	require.NoError(t, err)
 	phone, err := st.AddPersonContactPointContext(ctx, p.ID, store.PersonContactPointInput{
 		AddressKind: store.ContactAddressPhone, OriginalValue: "+12025550123", Envelope: env,
 	})
@@ -70,7 +78,7 @@ func TestListAskProfilesCurrentValues(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, profiles, 1)
 	got := profiles[0]
-	assert.Equal(t, []string{"Alex Example"}, got.Names)
+	assert.ElementsMatch(t, []string{"Alex Example", "Sample", "Sam Sample"}, got.Names)
 	assert.Equal(t, []string{"alex@example.com"}, got.Emails)
 	assert.Empty(t, got.Phones)
 	assert.ElementsMatch(t, []store.AskField{
@@ -78,6 +86,8 @@ func TestListAskProfilesCurrentValues(t *testing.T) {
 		{Field: "organization", Label: "Organization", Text: "Current"},
 		{Field: "category", Label: "Category", Text: "Friends"},
 		{Field: "place", Label: "Address", Text: "Box 42, Suite 5, 123 Example Street, Toronto, ON, Canada, M5V 1A1"},
+		{Field: "place", Label: "Address", Text: "Porto"},
+		{Field: "place", Label: "Country code", Text: "PT"},
 		{Field: "place", Label: "Work location", Text: "Lisbon"},
 		{Field: "title", Label: "Title", Text: "Engineer"},
 		{Field: "title", Label: "Role", Text: "Lead"},
@@ -126,7 +136,11 @@ func TestListAskProfilesRelationships(t *testing.T) {
 func TestListAskProfilesWebAndChat(t *testing.T) {
 	st := storetest.New(t).Store
 	ctx := t.Context()
-	id, err := st.EnsureParticipantByIdentifier("username", "linkedhandle", "Alex")
+	id, err := st.EnsureParticipantByIdentifier("reddit", "linkedhandle", "Alex")
+	require.NoError(t, err)
+	hash, err := st.EnsureParticipantByIdentifier("whatsapp_txt", "opaquehash", "Alex")
+	require.NoError(t, err)
+	_, err = st.LinkParticipants(id, hash)
 	require.NoError(t, err)
 	p, _, err := st.CreatePersonFromParticipantContext(ctx, id)
 	require.NoError(t, err)
@@ -149,6 +163,7 @@ func TestListAskProfilesWebAndChat(t *testing.T) {
 	profiles, err := st.ListAskProfilesContext(ctx, time.Now())
 	require.NoError(t, err)
 	require.Len(t, profiles, 1)
+	assert.Zero(t, peopleask.Ask("opaquehash", profiles, time.Now()).Total)
 	assert.Len(t, profiles[0].Fields, 6)
 	for _, term := range []string{"gallery", "chatter", "Hiker", "Climber", "Observed", "linkedhandle"} {
 		a := peopleask.Ask(term, profiles, time.Now())

@@ -37,7 +37,7 @@ func (s *Handler) handleAskPeople(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	question := strings.TrimSpace(input.Question)
-	if question == "" || utf8.RuneCountInString(question) > 500 {
+	if question == "" || utf8.RuneCountInString(question) > peopleask.QuestionLimit {
 		apiwire.WriteError(w, http.StatusBadRequest, "invalid_question", "Enter a question of up to 500 characters")
 		return
 	}
