@@ -12,6 +12,7 @@
   import type { PersonProfilePatchRequest } from '../../directory/models';
   import type { DirectoryProfileController } from '../../directory/profile-controller.svelte';
   import { CONTACT_LABELS } from '../../directory/contact-labels';
+  import { DATE_LABELS } from '../../directory/dates';
   import { postalAddressText } from '../../directory/postal-address';
   import AttributeEditor from '../directory/AttributeEditor.svelte';
   import { displayAttributeValue, joinDefinitions, isAttributeRevealed, supportedAttribute, canAddAttribute, canEditAttribute, canCloseAttribute } from '../directory/attribute-value';
@@ -49,7 +50,6 @@
     if (!activeEditor || !activeEditor.definition.is_active || !activeEditor.definition.ui_editable || !activeEditor.definition.api_mutable || !supportedAttribute(activeEditor.definition) || !isAttributeRevealed(activeEditor.definition, revealed)) close();
   });
 
-  const DATE_LABELS: Record<string, string> = { birthday: 'Birthday', anniversary: 'Anniversary', death: 'Died' };
   const NAME_LABELS: Record<string, string> = { nickname: 'Nickname', phonetic: 'Pronunciation', sort: 'Sorted as' };
 
   function nameText(name: NonNullable<typeof profile>['names'][number]): string {

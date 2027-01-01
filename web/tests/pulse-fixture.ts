@@ -1,13 +1,10 @@
 import type { Page } from '@playwright/test';
 import type { PulseResponse } from '../src/lib/api/generated/models';
+import { directoryPerson } from '../src/lib/directory/entity-data.test-support';
 import { stubOperationStatus } from './kit-ui';
 
 function person(id: number, display_name: string, days_overdue: number) {
-  return {
-    id, display_name, revision: 1, vcard_uid: `example-${id}`, contact_state: 'active',
-    categories: [], carddav_bindings: [], organizations: [],
-    cadence: { status: 'overdue' as const, stale: false, days_overdue },
-  };
+  return directoryPerson(id, { display_name, cadence: { status: 'overdue', stale: false, days_overdue } });
 }
 
 const people = [

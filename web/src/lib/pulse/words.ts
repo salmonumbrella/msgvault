@@ -1,4 +1,5 @@
 import type { DirectoryCadenceCoverage, UpcomingPersonDate } from '../api/generated/models';
+import { DATE_LABELS } from '../directory/dates';
 import { plural } from '../operations/labels';
 import { dayHeading } from '../timeline/format';
 
@@ -16,9 +17,7 @@ export function dateWhen(date: UpcomingPersonDate): string {
 }
 
 export function dateWhat(date: UpcomingPersonDate): string {
-  if (date.date_kind === 'birthday') return 'Birthday';
-  if (date.date_kind === 'anniversary') return 'Anniversary';
-  return date.label || 'Date';
+  return DATE_LABELS[date.date_kind] ?? (date.label || 'Date');
 }
 
 export function noDueDate(count: number): string {
@@ -35,7 +34,7 @@ export function dayLine(dates: UpcomingPersonDate[], coverage: DirectoryCadenceC
     parts.push(`${plural(dates.length, unit)} this week`);
   }
   if (parts.length) return parts.join(' · ');
-  // With a due date still unknown, neither empty line is known to be true.
+  // With a due date still unknown, neither day line is known to be true.
   if (coverage.unknown) return '';
   return coverage.scheduled ? 'All caught up' : 'Nothing due today';
 }

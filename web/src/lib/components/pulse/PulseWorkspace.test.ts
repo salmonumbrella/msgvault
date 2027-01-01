@@ -2,14 +2,11 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createAPIClient } from '../../api/client';
 import type { DirectoryPersonSummary, PulseResponse } from '../../api/generated/models';
+import { directoryPerson } from '../../directory/entity-data.test-support';
 import PulseWorkspace from './PulseWorkspace.svelte';
 
 function person(id: number, display_name?: string): DirectoryPersonSummary {
-  return {
-    id, display_name, revision: 1, vcard_uid: `example-${id}`, contact_state: 'active',
-    categories: [], carddav_bindings: [], organizations: [],
-    cadence: { status: 'overdue', stale: false, days_overdue: 22 },
-  };
+  return directoryPerson(id, { display_name, cadence: { status: 'overdue', stale: false, days_overdue: 22 } });
 }
 
 const birthday = { person_id: 1, display_name: 'Ada', date_kind: 'birthday', on: '2027-01-08', days_until: 7 };
@@ -90,26 +87,27 @@ describe('Pulse workspace', () => {
     expect(onOpenTimeline).toHaveBeenCalledOnce();
   });
 
-  it('says who has no due date instead of reporting an empty day', async () => {
+  it('leaves an empty Catch up out and qualifies the empty day with who has no due date', async () => {
     setup(() => Response.json({
       ...pulse, dates: [], people: [], cadence_coverage: { ...coverage, scheduled: 0, overdue: 0, unknown: 3 },
     }));
     await screen.findByText('3 people on a contact list have no due date yet.');
-    expect(screen.getByRole('heading', { name: 'Catch up' })).toBeTruthy();
-    expect(screen.queryByText('Nothing due today')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Catch up' })).toBeNull();
+    expect(screen.getByText('Nothing due today')).toBeTruthy();
     expect(screen.queryByText('All caught up')).toBeNull();
     expect(screen.queryByRole('list')).toBeNull();
   });
 
   it('welcomes an empty archive and opens Sources, People and the contact list guide', async () => {
-    const { onOpenSources, onOpenPeople } = setup(() => Response.json({
+    const { onOpenSources, onOpenPeople, onOpenTimeline } = setup(() => Response.json({
       ...pulse, dates: [], people: [], cadence_coverage: { total: 0, scheduled: 0, no_list: 0, overdue: 0, unknown: 0 },
     }));
     await screen.findByText('Welcome to Pulse');
     expect(screen.getByText(/upcoming birthdays and who you should catch up with/)).toBeTruthy();
     expect(screen.queryByText('Nothing due today')).toBeNull();
     expect(screen.queryByText('Up next')).toBeNull();
-    expect(screen.queryByText('Open Timeline')).toBeNull();
+    await fireEvent.click(button('Open Timeline'));
+    expect(onOpenTimeline).toHaveBeenCalledOnce();
     await fireEvent.click(button('Add a source'));
     expect(onOpenSources).toHaveBeenCalledOnce();
     await fireEvent.click(button('Save the people you talk to'));
@@ -126,15 +124,19 @@ describe('Pulse workspace', () => {
     await screen.findByText('Ada');
   });
 
-  it('appends a directory page and stops refreshing to preserve the reader’s place', async () => {
+  it('appends a directory page and keeps the loaded rows until the day changes', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let finishPage!: (response: Response) => void;
     const page = new Promise<Response>((resolve) => { finishPage = resolve; });
-    const { requests } = setup((url) => url.pathname === '/api/v1/pulse' ? Response.json(firstPage) : page);
+    let today = firstPage.today;
+    const { requests } = setup((url) => url.pathname === '/api/v1/pulse' ? Response.json({ ...firstPage, today }) : page);
     await screen.findByText('2 overdue');
     expect(screen.queryByText('Birthdays and dates')).toBeNull();
     await fireEvent.click(button('Load more'));
-    expect(button('Loading…').hasAttribute('disabled')).toBe(true);
+    // Disabling it would drop keyboard focus, so it stays enabled and a second press requests nothing.
+    expect(button('Loading…').hasAttribute('disabled')).toBe(false);
+    await fireEvent.click(button('Loading…'));
+    expect(requests).toHaveLength(2);
     const url = new URL(requests[1]!.url);
     expect(url.pathname).toBe('/api/v1/people/directory');
     expect(Object.fromEntries(url.searchParams)).toEqual({ cadence: 'overdue', sort: 'most_overdue', cursor: 'next+page' });
@@ -145,7 +147,55 @@ describe('Pulse workspace', () => {
     ]);
     expect(screen.queryByText('Load more')).toBeNull();
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(requests).toHaveLength(2);
+    expect(requests).toHaveLength(3);
+    expect(screen.getByText('Cal')).toBeTruthy();
+    today = '2027-01-02';
+    await vi.advanceTimersByTimeAsync(60_000);
+    await screen.findByRole('heading', { name: 'Saturday, January 2, 2027' });
+    expect(screen.queryByText('Cal')).toBeNull();
+    expect(button('Load more')).toBeTruthy();
+  });
+
+  it('retries from page one after a later page fails on the same day', async () => {
+    let pages = 0;
+    setup((url) => {
+      if (url.pathname === '/api/v1/pulse') return Response.json(firstPage);
+      return ++pages === 1 ? Response.json({ people: [person(4, 'Cal')], next_cursor: 'third' }) : failed();
+    });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    await screen.findByText('Cal');
+    await fireEvent.click(button('Load more'));
+    await screen.findByText('Could not load more people');
+    await fireEvent.click(button('Try again'));
+    await vi.waitFor(() => expect(screen.queryByText('Cal')).toBeNull());
+    expect(button('Load more')).toBeTruthy();
+  });
+
+  it('shows a person once when the next page sends them again', async () => {
+    setup((url) => Response.json(url.pathname === '/api/v1/pulse' ? firstPage : { people: [person(3), person(4, 'Cal')] }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    await screen.findByText('Cal');
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+  });
+
+  it.each([
+    ['a person', /Open Bo, 3 weeks/, 3],
+    ['a date', /Open Bo, Birthday/, 2],
+  ])('keeps focus on %s when a row before it leaves on refresh', async (_, name, id) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let left = false;
+    const dates = [birthday, { ...birthday, person_id: 2, display_name: 'Bo' }, { ...birthday, person_id: 5, display_name: 'Cy' }];
+    const people = [person(6, 'Al'), person(3, 'Bo'), person(4, 'Cal')];
+    const { onOpenPerson } = setup(() => Response.json({
+      ...pulse, dates: left ? dates.slice(1) : dates, people: left ? people.slice(1) : people,
+    }));
+    await screen.findByText('Ada');
+    button(name).focus();
+    left = true;
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(screen.queryByText('Ada')).toBeNull());
+    await fireEvent.click(document.activeElement!);
+    expect(onOpenPerson).toHaveBeenCalledWith(id);
   });
 
   it('retains rows on a stale cursor and retries from page one', async () => {

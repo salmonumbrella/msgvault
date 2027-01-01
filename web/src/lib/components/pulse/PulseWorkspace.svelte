@@ -30,7 +30,7 @@
   let paged = false;
   const controller = new AbortController();
   const { signal } = controller;
-  const dates = $derived(pulse?.dates.filter((date) => date.days_until >= 0 && date.days_until <= 7) ?? []);
+  const dates = $derived(pulse?.dates.filter((date) => date.days_until <= 7) ?? []);
   const welcome = $derived(pulse?.cadence_coverage.total === 0 && !pulse.dates.length);
 
   async function load(cursor?: string): Promise<void> {
@@ -44,11 +44,16 @@
           { cadence: 'overdue', sort: 'most_overdue', cursor }, { ...client, signal },
         );
         if (!data) throw new Error(failure);
-        pulse = { ...pulse, people: [...pulse.people, ...data.people], people_next_cursor: data.next_cursor };
+        // A person whose due date moved between the two requests can be sent again; the rows are keyed by person.
+        const shown = pulse.people;
+        const added = data.people.filter((person) => !shown.some((other) => other.id === person.id));
+        pulse = { ...pulse, people: [...shown, ...added], people_next_cursor: data.next_cursor };
         paged = true;
       } else {
         const { data } = await getPulse({ ...client, signal });
         if (!data) throw new Error(failure);
+        // Loaded pages keep the reader's place until the daemon's day changes.
+        if (paged && data.today === pulse?.today) return;
         pulse = data;
         paged = false;
       }
@@ -62,7 +67,7 @@
   onMount(() => {
     void load();
     const timer = setInterval(() => {
-      if (!document.hidden && !paged) void load();
+      if (!document.hidden) void load();
     }, 60_000);
     return () => {
       clearInterval(timer);
@@ -114,39 +119,37 @@
               {#if dates.length}
                 <DetailSection title="Birthdays and dates">
                   <ul>
-                    {#each dates as date}
+                    {#each dates as date (`${date.person_id}:${date.date_kind}:${date.on}:${date.label ?? ''}`)}
                       {@render personRow(date.person_id, date.display_name, `${dateWhat(date)} · ${dateWhen(date)}`)}
                     {/each}
                   </ul>
                 </DetailSection>
               {/if}
-              {#if pulse.people.length || pulse.cadence_coverage.unknown}
+              {#if pulse.people.length}
                 <DetailSection title="Catch up">
-                  {#if pulse.cadence_coverage.unknown}
-                    <EmptyLine message={noDueDate(pulse.cadence_coverage.unknown)} />
-                  {/if}
-                  {#if pulse.people.length}
-                    <ul>
-                      {#each pulse.people as person}
-                        {@render personRow(person.id, person.display_name, pastDue(person.cadence?.days_overdue ?? 0))}
-                      {/each}
-                    </ul>
-                  {/if}
+                  <ul>
+                    {#each pulse.people as person (person.id)}
+                      {@render personRow(person.id, person.display_name, pastDue(person.cadence?.days_overdue ?? 0))}
+                    {/each}
+                  </ul>
                   {#if error === MORE_FAILED}
-                    <div class="more"><InlineNotice message={error} actionLabel="Try again" onaction={() => void load()} /></div>
+                    <div class="more"><InlineNotice message={error} actionLabel="Try again" onaction={() => { paged = false; void load(); }} /></div>
                   {:else if pulse.people_next_cursor && !error}
                     <div class="more">
-                      <Button label={loading === 'more' ? 'Loading…' : 'Load more'} surface="soft" size="sm" disabled={!!loading} onclick={() => void load(pulse?.people_next_cursor)} />
+                      <Button label={loading === 'more' ? 'Loading…' : 'Load more'} surface="soft" size="sm" onclick={() => void load(pulse?.people_next_cursor)} />
                     </div>
                   {/if}
                 </DetailSection>
               {:else if !dates.length}
                 <EmptyLine message="Nothing due today" />
               {/if}
+              {#if pulse.cadence_coverage.unknown}
+                <EmptyLine message={noDueDate(pulse.cadence_coverage.unknown)} />
+              {/if}
             </div>
           </div>
-          <p class="elsewhere">Open loops, promises and meetings are in Timeline. <Button label="Open Timeline" class="text-action" onclick={onOpenTimeline} /></p>
         {/if}
+        <p class="elsewhere">Open loops, promises and meetings are in Timeline. <Button label="Open Timeline" class="text-action" onclick={onOpenTimeline} /></p>
       {/if}
     </div>
   </div>
