@@ -51,4 +51,38 @@ describe('NoteEntryList', () => {
     await waitFor(() => expect(headings()).toEqual(['This week']));
     expect(screen.queryByText('No dated notes yet')).toBeNull();
   });
+
+  it('reloads for a new refreshKey and keeps the composer text', async () => {
+    let newest = 1;
+    const { client } = fakeClient(() => Response.json({ entries: [entry(newest)], total_count: 1, people: [] }));
+    const view = render(NoteEntryList, { client, personID: 7, refreshKey: '1' });
+    await screen.findByText('Entry 1');
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Note' }), { target: { value: 'Unsent words' } });
+
+    newest = 2;
+    await view.rerender({ client, personID: 7, refreshKey: '2' });
+
+    await screen.findByText('Entry 2');
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Note' }).value).toBe('Unsent words');
+  });
+
+  it('shows the note of a save that ends after it is mounted', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => release = resolve);
+    let saved = false;
+    const { client } = fakeClient((call) => {
+      if (call.method === 'POST') return held.then(() => { saved = true; return Response.json(entry(2), { status: 201 }); });
+      return Response.json({ entries: saved ? [entry(2)] : [], total_count: saved ? 1 : 0, people: [] });
+    });
+    const first = render(NoteEntryList, { client, personID: 7 });
+    await screen.findByText('No dated notes yet');
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Note' }), { target: { value: 'Entry 2' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save note' }));
+    first.unmount();
+
+    render(NoteEntryList, { client, personID: 7 });
+    release();
+
+    await waitFor(() => expect(headings()).toEqual(['This week']));
+  });
 });

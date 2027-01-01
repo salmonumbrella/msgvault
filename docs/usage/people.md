@@ -566,8 +566,9 @@ link. [Timeline](../web-ui.md#timeline) lists dated notes as daily notes. They
 don't count as contact, so last contact and keep-in-touch dates stay the same.
 
 To add a reminder, fill in **Follow-up** with a date, such as "Send the deck
-next Tuesday". You can save it with a note or on its own. See
-[Follow up with someone](#follow-up-with-someone).
+next Tuesday". You can save it with a note or on its own. A note and its
+follow-up are saved together: if one can't be saved, neither is, and your text
+stays in the boxes. See [Follow up with someone](#follow-up-with-someone).
 
 ## Record employment and relationships
 
@@ -734,8 +735,9 @@ Tuesday of the following Monday-to-Sunday week. msgvault reads only
 [these date phrases](../cli-reference.md#person-reminder).
 When a date is part of wording msgvault can't read, such as "a week from Friday"
 or "every Friday", nothing is saved and msgvault asks for a date.
-Relative dates use the daemon's `[activity]` timezone, which defaults to UTC.
-Set it to your local zone if your day starts at a different time.
+The page reads relative dates from your browser's day. The CLI uses the
+daemon's `[activity]` timezone, which defaults to UTC. Set it to your local zone
+if your day starts at a different time.
 
 The list above includes overdue reminders and those due today across all
 people. Run it to check what needs attention; a person's page doesn't list

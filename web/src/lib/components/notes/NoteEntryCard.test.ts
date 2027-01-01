@@ -27,6 +27,16 @@ describe('NoteEntryCard', () => {
     expect(screen.getByText(/@Gone Person/)).toBeDefined();
   });
 
+  it('says via for one unmentioned person only, by number without a name', () => {
+    const client = fakeClient(() => undefined).client;
+    const body = 'Met @[Rowan Vale](person:7)';
+    render(NoteEntryCard, { client, personID: 7, people, onChanged: vi.fn(), entry: entry(1, { body, person_ids: [7, 8, 9] }) });
+    expect(screen.queryByRole('button', { name: /^via / })).toBeNull();
+
+    render(NoteEntryCard, { client, personID: 7, onChanged: vi.fn(), entry: entry(2, { body, person_ids: [7, 8] }) });
+    expect(screen.getByRole('button', { name: 'via Person 8' })).toBeDefined();
+  });
+
   it.each([
     // The removed mention leaves that person's page; the person written on stays.
     { body: 'Met @[Rowan Vale](person:12)', targets: [7, 12], sent: [7] },

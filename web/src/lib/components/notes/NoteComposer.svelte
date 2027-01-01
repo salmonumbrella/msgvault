@@ -1,3 +1,10 @@
+<script module lang="ts">
+  import { SvelteSet } from 'svelte/reactivity';
+
+  /** People a save is under way for, shared by every mounted composer. */
+  export const savingNotes = new SvelteSet<number>();
+</script>
+
 <script lang="ts">
   import { Button, DatePicker, debounce, formatShortcutKeys, isComposingKey, KbdBadge, SegmentedControl, TextInput, todayStr } from '@kenn-io/kit-ui';
   import { onDestroy, tick, untrack } from 'svelte';
@@ -10,111 +17,85 @@
   import NoteBodyField from './NoteBodyField.svelte';
   import { NOTE_KINDS, type NoteKind } from './kinds';
 
-  let { client, personID, onSaved, onAnnounce }:
-    { client: APIClient; personID: number; onSaved?: () => void; onAnnounce?: (message: string) => void } = $props();
+  let { client, personID, onAnnounce }:
+    { client: APIClient; personID: number; onAnnounce?: (message: string) => void } = $props();
 
   const draft = (field: string) => textDraft('note', String(untrack(() => personID)), field);
   const drafts = { body: draft('body'), followUp: draft('follow-up'), kind: draft('kind'), date: draft('date') };
-  let body = $state(drafts.body.read());
-  let followUp = $state(drafts.followUp.read());
-  let kind = $state(drafts.kind.read('note') as NoteKind);
   // A picked date belongs to its note's text, so without any it must not date a later note.
   if (!drafts.body.read().trim()) drafts.date.clear();
-  let pickedDate = $state(drafts.date.read());
-  let saving = $state(false);
+  // The stored draft is the only copy of the text, so every mounted composer shows the same.
+  const body = $derived(drafts.body.read());
+  const followUp = $derived(drafts.followUp.read());
+  const kind = $derived(drafts.kind.read('note') as NoteKind);
+  const pickedDate = $derived(drafts.date.read());
+  const saving = $derived(savingNotes.has(personID));
   let failure = $state<{ message: string; details?: string }>();
   let saved = $state('');
   /** The date the follow-up line reads as. */
   let due = $state('');
   let followUpEl = $state<HTMLInputElement>();
-  /** The note a follow-up that failed to save belongs to. */
-  let sourceEntryID: number | undefined;
 
   const dateLabel = (date: string) => dayHeading(date, todayStr().slice(0, 4));
-  const readFollowUp = (text: string) => createPersonReminder({ id: personID }, { text, today: todayStr() }, { dry_run: true }, client);
 
   const preview = debounce(async () => {
     const text = followUp.trim();
     if (!text) return;
     // The preview is optional: Save reads the line again and reports what is wrong.
-    const result = await readFollowUp(text).catch(() => undefined);
-    if (text === followUp.trim()) due = result?.data?.due_date ?? '';
+    const result = await createPersonReminder({ id: personID }, { text, today: todayStr() }, { dry_run: true }, client).catch(() => undefined);
+    // The composer may be gone by now, so this reads the draft, not the derived copy.
+    if (text === drafts.followUp.read().trim()) due = result?.data?.due_date ?? '';
   }, 300);
-  preview();
+  $effect(() => {
+    void followUp;
+    due = '';
+    preview();
+  });
   onDestroy(preview.cancel);
 
   function setBody(value: string): void {
     if (value === body) return;
-    body = value;
-    sourceEntryID = undefined;
     saved = '';
     drafts.body.write(value);
   }
 
   function setFollowUp(value: string): void {
-    followUp = value;
     saved = '';
-    if (!value.trim()) due = '';
     drafts.followUp.write(value);
-    preview();
   }
 
   async function save(): Promise<void> {
     if (saving) return;
+    const id = personID;
     const text = body.trim();
     const line = followUp.trim();
+    const note = { kind, body: text };
+    const date = pickedDate || todayStr();
     saved = '';
     failure = text || line ? undefined : { message: 'Write a note or a follow-up.' };
     if (failure) return;
-    saving = true;
+    savingNotes.add(id);
     let undated = false;
-    let message = text ? "Couldn't save the note or the follow-up" : "Couldn't save the follow-up";
     try {
       if (line) {
-        // Read the date first, so an undated follow-up leaves nothing half saved.
-        const check = await readFollowUp(line);
-        undated = check.error?.error === 'reminder_date_missing';
-        if (undated) {
-          failure = { message: 'Add a date to the follow-up, such as "Friday".' };
-          return;
-        }
-        if (!check.data) throw new Error(errorMessage(check.error, ''));
-      }
-      if (text) {
-        message = "Couldn't save the note";
-        const { data, error } = await createDayEntry({ date: pickedDate || todayStr() }, { body: text, kind, person_ids: [personID] }, client);
+        // One request stores the reminder and its note, or neither.
+        const { data, error } = await createPersonReminder({ id }, { text: line, today: todayStr(), source_entry: text ? { date, ...note } : undefined }, undefined, client);
+        undated = error?.error === 'reminder_date_missing';
         if (!data) throw new Error(errorMessage(error, ''));
-        sourceEntryID = line ? data.id : undefined;
-        body = '';
-        kind = 'note';
-        pickedDate = '';
-        // Leaving and coming back during a slow save can leave a newer draft here.
-        if (drafts.body.read().trim() === text) {
-          drafts.body.clear();
-          drafts.kind.clear();
-          drafts.date.clear();
-        }
-        onSaved?.();
-      }
-      if (line) {
-        message = "Couldn't save the follow-up";
-        const { data, error, response } = await createPersonReminder({ id: personID }, { text: line, today: todayStr(), source_entry_id: sourceEntryID }, undefined, client);
-        if (!data) {
-          // The note is gone, so the next try saves the follow-up on its own.
-          if (response.status === 404) sourceEntryID = undefined;
-          throw new Error(errorMessage(error, ''));
-        }
-        sourceEntryID = undefined;
-        followUp = '';
-        due = '';
-        if (drafts.followUp.read().trim() === line) drafts.followUp.clear();
         saved = `Follow-up set for ${dateLabel(data.due_date)}`;
+      } else {
+        const { data, error } = await createDayEntry({ date }, { ...note, person_ids: [id] }, client);
+        if (!data) throw new Error(errorMessage(error, ''));
       }
+      for (const stored of Object.values(drafts)) stored.clear();
       onAnnounce?.(saved || 'Note saved');
     } catch (cause) {
-      failure = { message, details: cause instanceof Error ? cause.message : undefined };
+      failure = undated ? { message: 'Add a date to the follow-up, such as "Friday".' } : {
+        message: `Couldn't save the ${!line ? 'note' : text ? 'note or the follow-up' : 'follow-up'}`,
+        details: cause instanceof Error ? cause.message : undefined,
+      };
     } finally {
-      saving = false;
+      savingNotes.delete(id);
       if (undated) {
         await tick();
         followUpEl?.focus();
@@ -135,13 +116,13 @@
   <div class="follow-up">
     <TextInput bind:inputEl={followUpEl} bind:value={() => followUp, setFollowUp} ariaLabel="Follow-up" block disabled={saving}
       placeholder={'Follow-up, such as "Send the deck next Tuesday"'} />
-    {#if due}<span class="muted">{dateLabel(due)}</span>{/if}
+    {#if due && followUp.trim()}<span class="muted">{dateLabel(due)}</span>{/if}
   </div>
   <div class="footer">
     <SegmentedControl ariaLabel="Note kind" options={NOTE_KINDS} value={kind} disabled={saving}
-      onchange={(value) => { kind = value as NoteKind; drafts.kind.write(value); }} />
+      onchange={(value) => drafts.kind.write(value)} />
     <DatePicker ariaLabel="Note date" value={pickedDate || todayStr()} maxDate={todayStr()} disabled={saving}
-      onchange={(value) => { pickedDate = value; drafts.date.write(value); }} />
+      onchange={(value) => { if (!saving) drafts.date.write(value); }} />
     <div class="save">
       <KbdBadge keys={formatShortcutKeys('mod+enter')} />
       <Button label="Save" ariaLabel="Save note" surface="solid" tone="info" disabled={saving} onclick={() => void save()} />

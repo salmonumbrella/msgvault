@@ -31,9 +31,9 @@
   const kindLabel = $derived(NOTE_KINDS.find((option) => option.value === entry.kind)?.label ?? entry.kind);
   // The person whose page the entry was written on, when this page only has it through a mention.
   const via = $derived.by(() => {
-    if (!mentioned.has(personID)) return undefined;
-    const id = entry.person_ids.find((target) => !mentioned.has(target));
-    return people.find((person) => person.id === id);
+    const [id, ...others] = entry.person_ids.filter((target) => !mentioned.has(target));
+    if (!mentioned.has(personID) || id === undefined || others.length) return undefined;
+    return { id, name: people.find((person) => person.id === id)?.display_name || `Person ${id}` };
   });
   const name = $derived(`${kindLabel.toLowerCase()} from ${civilDateLabel(entry.local_date)}`);
 
@@ -77,7 +77,7 @@
   { label: 'Edit', onselect: edit },
   { label: 'Delete', danger: true, onselect: () => { failure = ''; deleting = true; } },
 ]}>
-  <div class="meta">{kindLabel}{#if via}{' · '}<button type="button" data-link class="kit-control-states inline" onclick={() => onOpenPerson?.(via.id)}>via {via.display_name}</button>{/if}</div>
+  <div class="meta">{kindLabel}{#if via}{' · '}<button type="button" data-link class="kit-control-states inline" onclick={() => onOpenPerson?.(via.id)}>via {via.name}</button>{/if}</div>
   <div class="body">{#each segments as segment}{#if segment.kind === 'text'}{segment.text}{:else if segment.kind === 'link'}<a href={segment.url} target="_blank" rel="noopener noreferrer">{segment.url}</a>{:else if entry.person_ids.includes(segment.personID)}<button type="button" data-link class="kit-control-states inline mention" onclick={() => onOpenPerson?.(segment.personID)}>@{segment.label}</button>{:else}@{segment.label}{/if}{/each}</div>
 </DetailRow>
 

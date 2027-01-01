@@ -27,43 +27,91 @@ const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save note
 const writes = (calls: Call[]) => calls.filter((call) => call.method === 'POST' && !call.query.dry_run);
 
 describe('NoteComposer', () => {
-  it('saves a note with a follow-up', async () => {
+  it('disables a composer mounted during a save, then empties it', async () => {
+    let release!: (response: Response) => void;
+    const held = new Promise<Response>((resolve) => release = resolve);
+    const { client, calls } = answers((call) => ENTRIES.test(call.path) ? held : undefined);
+    const first = render(NoteComposer, { client, personID: 7 });
+    await type(note(), 'Talked about the deck');
+    await save();
+    await waitFor(() => expect(writes(calls)).toHaveLength(1));
+    // A reload now would still find the words.
+    expect(textDraft('note', '7', 'body').read()).toBe('Talked about the deck');
+    first.unmount();
+
+    render(NoteComposer, { client, personID: 7 });
+    expect(note().disabled).toBe(true);
+    expect(followUp().disabled).toBe(true);
+    await fireEvent.keyDown(note(), { key: 'Enter', metaKey: true });
+    release(Response.json(entry(41), { status: 201 }));
+
+    await waitFor(() => expect(note().value).toBe(''));
+    expect(note().disabled).toBe(false);
+    expect(writes(calls)).toHaveLength(1);
+  });
+
+  it('keeps both lines when a save fails, and sends them again in one request', async () => {
+    let failing = true;
+    const { client, calls } = answers((call) => failing && call.path === REMINDERS && !call.query.dry_run
+      ? Response.json({ error: 'internal_error', message: 'disk full' }, { status: 500 }) : undefined);
+    render(NoteComposer, { client, personID: 7 });
+
+    await type(note(), 'Talked about the deck');
+    await type(followUp(), 'Send the deck next Tuesday');
+    await save();
+
+    expect(await screen.findByText("Couldn't save the note or the follow-up")).toBeDefined();
+    expect(note().value).toBe('Talked about the deck');
+    expect(followUp().value).toBe('Send the deck next Tuesday');
+    expect(textDraft('note', '7', 'body').read()).toBe('Talked about the deck');
+    expect(textDraft('note', '7', 'follow-up').read()).toBe('Send the deck next Tuesday');
+
+    failing = false;
+    calls.length = 0;
+    await save();
+    await waitFor(() => expect(followUp().value).toBe(''));
+    expect(writes(calls).map((call) => [call.path, call.body])).toEqual([[REMINDERS, {
+      text: 'Send the deck next Tuesday', today: todayStr(),
+      source_entry: { date: todayStr(), kind: 'note', body: 'Talked about the deck' },
+    }]]);
+  });
+
+  it('saves a note with a follow-up in one write', async () => {
     const { client, calls } = answers();
-    const onSaved = vi.fn();
     const onAnnounce = vi.fn();
-    render(NoteComposer, { client, personID: 7, onSaved, onAnnounce });
+    render(NoteComposer, { client, personID: 7, onAnnounce });
 
     await type(note(), 'Talked about the deck');
     await fireEvent.click(screen.getByRole('radio', { name: 'Call' }));
     await type(followUp(), 'Send the deck next Tuesday');
     expect(await screen.findByText(/Tuesday, Oct 20/)).toBeDefined();
+    // The old date goes as soon as the line changes.
+    await type(followUp(), 'Send the deck next Tuesday morning');
+    expect(screen.queryByText(/Tuesday, Oct 20/)).toBeNull();
     await save();
 
     await waitFor(() => expect(onAnnounce).toHaveBeenCalledWith(expect.stringMatching(/^Follow-up set for Tuesday, Oct 20/)));
-    expect(writes(calls).map((call) => call.body)).toEqual([
-      { body: 'Talked about the deck', kind: 'call', person_ids: [7] },
-      { text: 'Send the deck next Tuesday', today: todayStr(), source_entry_id: 41 },
-    ]);
+    expect(writes(calls).map((call) => [call.path, call.body])).toEqual([[REMINDERS, {
+      text: 'Send the deck next Tuesday morning', today: todayStr(),
+      source_entry: { date: todayStr(), kind: 'call', body: 'Talked about the deck' },
+    }]]);
     expect(calls.find((call) => call.query.dry_run)?.body).toEqual({ text: 'Send the deck next Tuesday', today: todayStr() });
     expect(note().value).toBe('');
     expect(followUp().value).toBe('');
-    expect(onSaved).toHaveBeenCalledOnce();
   });
 
   it('saves a follow-up alone without creating an entry', async () => {
     const { client, calls } = answers();
-    const onSaved = vi.fn();
-    render(NoteComposer, { client, personID: 7, onSaved });
+    render(NoteComposer, { client, personID: 7 });
 
     await type(followUp(), 'Call Friday');
     await save();
 
     await waitFor(() => expect(followUp().value).toBe(''));
     expect(writes(calls).map((call) => [call.path, call.body])).toEqual([[REMINDERS, { text: 'Call Friday', today: todayStr() }]]);
-    expect(onSaved).not.toHaveBeenCalled();
   });
 
-  it('writes nothing for an undated follow-up and focuses it', async () => {
+  it('keeps an undated follow-up and its note, and focuses the line', async () => {
     const { client, calls } = answers((call) => call.path === REMINDERS
       ? Response.json({ error: 'reminder_date_missing', message: 'No clear date.' }, { status: 422 }) : undefined);
     render(NoteComposer, { client, personID: 7 });
@@ -74,44 +122,8 @@ describe('NoteComposer', () => {
 
     expect(await screen.findByText('Add a date to the follow-up, such as "Friday".')).toBeDefined();
     await waitFor(() => expect(document.activeElement).toBe(followUp()));
-    expect(writes(calls)).toEqual([]);
+    expect(writes(calls).map((call) => call.path)).toEqual([REMINDERS]);
     expect(note().value).toBe('Talked about the deck');
-  });
-
-  it('keeps the follow-up line when the reminder request fails, then sends only the reminder', async () => {
-    let failing = true;
-    const { client, calls } = answers((call) => failing && call.path === REMINDERS && !call.query.dry_run
-      ? Response.json({ error: 'internal_error', message: 'disk full' }, { status: 500 }) : undefined);
-    render(NoteComposer, { client, personID: 7 });
-
-    await type(note(), 'Talked about the deck');
-    await type(followUp(), 'Send the deck next Tuesday');
-    await save();
-
-    expect(await screen.findByText("Couldn't save the follow-up")).toBeDefined();
-    expect(note().value).toBe('');
-    expect(followUp().value).toBe('Send the deck next Tuesday');
-
-    failing = false;
-    calls.length = 0;
-    await save();
-    await waitFor(() => expect(followUp().value).toBe(''));
-    expect(writes(calls).map((call) => [call.path, call.body])).toEqual([
-      [REMINDERS, { text: 'Send the deck next Tuesday', today: todayStr(), source_entry_id: 41 }],
-    ]);
-  });
-
-  it('names the note too when the date check fails', async () => {
-    const { client, calls } = answers((call) => call.query.dry_run
-      ? Response.json({ error: 'internal_error', message: 'disk full' }, { status: 500 }) : undefined);
-    render(NoteComposer, { client, personID: 7 });
-
-    await type(note(), 'Talked about the deck');
-    await type(followUp(), 'Call Friday');
-    await save();
-
-    expect(await screen.findByText("Couldn't save the note or the follow-up")).toBeDefined();
-    expect(writes(calls)).toEqual([]);
   });
 
   it('keeps the text when the note cannot be saved, and asks for something to save', async () => {
@@ -126,17 +138,21 @@ describe('NoteComposer', () => {
     expect(note().value).toBe('Talked about the deck');
   });
 
-  it('inserts a mention token for a person other than this one', async () => {
+  it('inserts a mention token for a person other than this one, telling namesakes apart', async () => {
     const { client, calls } = fakeClient((call) => call.path === '/api/v1/people/directory'
-      ? Response.json({ people: [{ id: 7, display_name: 'Alex Vale' }, { id: 12, display_name: 'Rowan Vale' }] }) : undefined);
+      ? Response.json({ people: [
+        { id: 7, display_name: 'Alex Vale', organizations: [] },
+        { id: 12, display_name: 'Rowan Vale', organizations: ['Example Labs'] },
+        { id: 13, display_name: 'Rowan Vale', organizations: ['Sample Studio'] },
+      ] }) : undefined);
     render(NoteComposer, { client, personID: 7 });
 
     await type(note(), '@vale');
-    const option = await screen.findByRole('option', { name: 'Rowan Vale' });
-    expect(screen.getAllByRole('option')).toHaveLength(1);
-    await fireEvent.mouseDown(option);
+    const options = await screen.findAllByRole('option');
+    expect(options.map((option) => option.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['Rowan ValeExample Labs', 'Rowan ValeSample Studio']);
+    await fireEvent.mouseDown(options[1]!);
 
-    await waitFor(() => expect(note().value).toBe('@[Rowan Vale](person:12) '));
+    await waitFor(() => expect(note().value).toBe('@[Rowan Vale](person:13) '));
     expect(calls.at(-1)?.query.q).toBe('vale');
   });
 
@@ -169,7 +185,7 @@ describe('NoteComposer', () => {
     await waitFor(() => expect(textDraft('note', '7', 'follow-up').read()).toBe(''));
     expect(textDraft('note', '7', 'body').read()).toBe('');
     expect(textDraft('note', '7', 'kind').read()).toBe('');
-    expect(writes(calls)[0]?.path).toBe('/api/v1/days/2026-01-05/entries');
+    expect(writes(calls)).toMatchObject([{ path: REMINDERS, body: { source_entry: { date: '2026-01-05', kind: 'meeting' } } }]);
     second.unmount();
 
     // A date left without note text is not restored.
@@ -179,27 +195,5 @@ describe('NoteComposer', () => {
     await type(note(), 'Later words');
     await save();
     await waitFor(() => expect(writes(calls)[0]?.path).toBe(`/api/v1/days/${todayStr()}/entries`));
-  });
-
-  it('keeps a newer draft when a save started before leaving finishes', async () => {
-    let release!: (response: Response) => void;
-    const held = new Promise<Response>((resolve) => release = resolve);
-    const { client, calls } = answers((call) => ENTRIES.test(call.path) ? held : undefined);
-    const onAnnounce = vi.fn();
-    const first = render(NoteComposer, { client, personID: 7, onAnnounce });
-    await type(note(), 'Talked about the deck');
-    await type(followUp(), 'Call Friday');
-    await save();
-    await waitFor(() => expect(writes(calls)).toHaveLength(1));
-    first.unmount();
-
-    render(NoteComposer, { client, personID: 7 });
-    await type(note(), 'A newer thought');
-    await type(followUp(), 'Email Monday');
-    release(Response.json(entry(41), { status: 201 }));
-
-    await waitFor(() => expect(onAnnounce).toHaveBeenCalled());
-    expect(textDraft('note', '7', 'body').read()).toBe('A newer thought');
-    expect(textDraft('note', '7', 'follow-up').read()).toBe('Email Monday');
   });
 });

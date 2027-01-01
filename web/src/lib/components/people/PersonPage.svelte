@@ -166,7 +166,7 @@
   {/if}
   <div class="details" hidden={!details} data-scroll-pane {@attach overlayScrollbars({ axis: 'y' })}>
     {#if profileID !== null && details}
-      {#key profileID}{#if savedProfile}<NoteEntryList {client} personID={profileID} onOpenPerson={onOpenDirectoryPerson} {onAnnounce} />{/if}
+      {#key profileID}{#if savedProfile}<NoteEntryList {client} personID={profileID} refreshKey={String(savedProfile.person?.revision)} onOpenPerson={onOpenDirectoryPerson} {onAnnounce} />{/if}
         <PersonDetails {onOpenMeeting} {sweepConfigured} {client} {directory} personID={profileID} onOpenPerson={onOpenDirectoryPerson} {onAnnounce} {onOpenSettings} />{/key}
     {/if}
     {#if detail && !controller.detailMissing}

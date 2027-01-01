@@ -12,15 +12,18 @@
     const { data } = await listDirectoryPeople({ q: query || undefined, limit: 9 }, client);
     return (data?.people ?? []).filter((person) => person.id !== personID).map((person) => {
       const name = person.display_name || `Person ${person.id}`;
-      return { id: String(person.id), label: name, insert: mentionToken(name, person.id) };
+      return { id: String(person.id), label: name, meta: person.organizations.join(', '), insert: mentionToken(name, person.id) };
     });
   }
 </script>
 
 <MentionTextarea bind:value {search} trigger="@" rows={3} {placeholder} ariaLabel="Note" {disabled}>
-  {#snippet option(item)}<span class="name">{item.label}</span>{/snippet}
+  {#snippet option(item)}<span class="name">{item.label}</span>{#if item.meta}<span class="meta">{item.meta}</span>{/if}{/snippet}
 </MentionTextarea>
 
 <style>
-  .name { overflow: hidden; font-size: var(--type-body-size); line-height: calc(var(--list-item-h) - 2 * var(--space-2)); text-overflow: ellipsis; white-space: nowrap; }
+  .name, .meta { overflow: hidden; font-size: var(--type-body-size); line-height: calc(var(--list-item-h) - 2 * var(--space-2)); text-overflow: ellipsis; white-space: nowrap; }
+  /* The organizations give way before the name does. */
+  .name { flex: none; max-width: 100%; }
+  .meta { min-width: 0; color: var(--text-muted); font-size: var(--type-meta-size); }
 </style>

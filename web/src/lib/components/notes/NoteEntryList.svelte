@@ -1,19 +1,19 @@
 <script lang="ts">
-  import { Button, monthLabels, todayStr } from '@kenn-io/kit-ui';
-  import { onMount } from 'svelte';
+  import { Button, monthLabels, periodBounds, todayStr } from '@kenn-io/kit-ui';
+  import { untrack } from 'svelte';
   import type { APIClient } from '../../api/client';
   import { listPersonDayEntries } from '../../api/generated/api/api';
   import type { DailyNoteEntry, NoteTarget } from '../../api/generated/models';
   import { errorMessage } from '../../api/session.svelte';
-  import { addDays, dayHeading } from '../../timeline/format';
+  import { dayHeading } from '../../timeline/format';
   import EmptyLine from '../common/EmptyLine.svelte';
   import InlineNotice from '../common/InlineNotice.svelte';
   import DetailSection from '../people/DetailSection.svelte';
-  import NoteComposer from './NoteComposer.svelte';
+  import NoteComposer, { savingNotes } from './NoteComposer.svelte';
   import NoteEntryCard from './NoteEntryCard.svelte';
 
-  let { client, personID, onOpenPerson, onAnnounce }:
-    { client: APIClient; personID: number; onOpenPerson?: (id: number) => void; onAnnounce?: (message: string) => void } = $props();
+  let { client, personID, refreshKey = '', onOpenPerson, onAnnounce }:
+    { client: APIClient; personID: number; refreshKey?: string; onOpenPerson?: (id: number) => void; onAnnounce?: (message: string) => void } = $props();
 
   const PAGE = 20;
   const months = monthLabels('long');
@@ -26,12 +26,10 @@
 
   /** Entries arrive newest first, so a heading's entries are next to each other. */
   const groups = $derived.by(() => {
-    const today = todayStr();
-    const monday = addDays(today, -((new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7));
-    const sunday = addDays(monday, 6);
+    const week = periodBounds('week', todayStr());
     const result: { title: string; entries: DailyNoteEntry[] }[] = [];
     for (const entry of entries) {
-      const title = entry.local_date >= monday && entry.local_date <= sunday ? 'This week'
+      const title = entry.local_date >= week.from && entry.local_date <= week.to ? 'This week'
         : `${months[Number(entry.local_date.slice(5, 7)) - 1]} ${entry.local_date.slice(0, 4)}`;
       if (result.at(-1)?.title !== title) result.push({ title, entries: [] });
       result.at(-1)!.entries.push(entry);
@@ -62,11 +60,16 @@
     }
   }
 
-  onMount(() => void load());
+  // Loads at first, when `refreshKey` changes (a merge can bring notes in) and when a save ends.
+  $effect(() => {
+    void refreshKey;
+    if (savingNotes.has(personID)) return;
+    untrack(() => void load());
+  });
 </script>
 
 <DetailSection title="Dated notes">
-  <NoteComposer {client} {personID} onSaved={() => void load()} {onAnnounce} />
+  <NoteComposer {client} {personID} {onAnnounce} />
   <div class="list">
     {#if failure}<InlineNotice message="Couldn't load dated notes" details={failure.details || undefined} actionLabel="Retry" onaction={failure.retry} />{/if}
     {#each groups as group}
