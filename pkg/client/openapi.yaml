@@ -8965,6 +8965,11 @@ components:
       type: object
     MapPeopleResponse:
       properties:
+        basemap:
+          enum:
+            - outline
+            - local
+          type: string
         people:
           items:
             $ref: "#/components/schemas/PlacedPerson"
@@ -8974,6 +8979,7 @@ components:
             $ref: "#/components/schemas/UnplacedPerson"
           type: array
       required:
+        - basemap
         - people
         - unplaced
       type: object
@@ -28727,6 +28733,77 @@ paths:
       summary: Sign in again to a Gmail source
       tags:
         - API
+  /api/v1/map/basemap.pmtiles:
+    get:
+      operationId: getMapBasemap
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                format: binary
+                type: string
+                x-contentMediaType: application/octet-stream
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Read the local PMTiles archive in full or by byte range
+      tags:
+        - API
+  /api/v1/map/fonts/{fontstack}/{range}:
+    get:
+      operationId: getMapFont
+      parameters:
+        - description: Font stack name
+          in: path
+          name: fontstack
+          required: true
+          schema:
+            type: string
+        - description: Glyph range file name
+          in: path
+          name: range
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                format: binary
+                type: string
+                x-contentMediaType: application/octet-stream
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Read a map font glyph range
+      tags:
+        - API
   /api/v1/map/people:
     get:
       operationId: listMapPeople
@@ -28792,6 +28869,42 @@ paths:
       security:
         - apiKey: []
       summary: Find up to five towns by name using built-in data
+      tags:
+        - API
+  /api/v1/map/sprites/{name}:
+    get:
+      operationId: getMapSprite
+      parameters:
+        - description: Sprite file name
+          in: path
+          name: name
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                format: binary
+                type: string
+                x-contentMediaType: application/octet-stream
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Read a map sprite image or index
       tags:
         - API
   /api/v1/mcp-events/subscribe:

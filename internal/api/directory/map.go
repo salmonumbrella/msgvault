@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/msgvault/internal/api/apiwire"
+	"go.kenn.io/msgvault/internal/fileutil"
 	"go.kenn.io/msgvault/internal/geocode"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/vcard"
@@ -45,6 +47,7 @@ type UnplacedPerson struct {
 }
 
 type MapPeopleResponse struct {
+	Basemap  string           `json:"basemap" enum:"outline,local"`
 	People   []PlacedPerson   `json:"people"`
 	Unplaced []UnplacedPerson `json:"unplaced"`
 }
@@ -64,6 +67,45 @@ func (resolve Routes) RegisterMapRoutes(api huma.API) {
 	places.Responses = apiwire.JSONResponsesFor[MapPlacesResponse](api)
 	apiwire.AddErrorResponses(api, places.Responses, http.StatusBadRequest, http.StatusServiceUnavailable)
 	apiwire.RegisterRawRoute(api, places, resolve.bind((*Handler).handleMapPlaces))
+
+	registerFile := func(id, path, summary string, name func(*http.Request) string, params ...*huma.Param) {
+		op := apiwire.NewOperation(id, http.MethodGet, path, summary)
+		op.Parameters = params
+		op.Responses = apiwire.BinaryResponsesFor(api, "application/octet-stream", http.StatusNotFound)
+		apiwire.RegisterRawRoute(api, op, resolve.bind(func(s *Handler, w http.ResponseWriter, r *http.Request) {
+			s.serveMapFile(w, r, name(r))
+		}))
+	}
+	registerFile("getMapBasemap", "/map/basemap.pmtiles", "Read the local PMTiles archive in full or by byte range",
+		func(*http.Request) string { return "basemap.pmtiles" })
+	registerFile("getMapFont", "/map/fonts/{fontstack}/{range}", "Read a map font glyph range",
+		func(r *http.Request) string {
+			return filepath.Join("fonts", r.PathValue("fontstack"), r.PathValue("range"))
+		},
+		apiwire.PathStringParam("fontstack", "Font stack name"), apiwire.PathStringParam("range", "Glyph range file name"))
+	registerFile("getMapSprite", "/map/sprites/{name}", "Read a map sprite image or index",
+		func(r *http.Request) string { return filepath.Join("sprites", "v4", r.PathValue("name")) },
+		apiwire.PathStringParam("name", "Sprite file name"))
+}
+
+func (s *Handler) serveMapFile(w http.ResponseWriter, r *http.Request, name string) {
+	notFound := func() {
+		apiwire.WriteError(w, http.StatusNotFound, "map_file_not_found", "Map file not found")
+	}
+	dir := s.Config.Map.BasemapDir
+	if dir == "" {
+		notFound()
+		return
+	}
+	file, info, err := fileutil.OpenRegularInDir(dir, name)
+	if err != nil {
+		notFound()
+		return
+	}
+	defer func() { _ = file.Close() }()
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeContent(w, r, name, info.ModTime(), file)
 }
 
 func (s *Handler) handleMapPlaces(w http.ResponseWriter, r *http.Request) {
@@ -92,7 +134,10 @@ func (s *Handler) handleMapPeople(w http.ResponseWriter, r *http.Request) {
 		s.writePersonError(w, err)
 		return
 	}
-	result := MapPeopleResponse{People: []PlacedPerson{}, Unplaced: []UnplacedPerson{}}
+	result := MapPeopleResponse{Basemap: "outline", People: []PlacedPerson{}, Unplaced: []UnplacedPerson{}}
+	if s.Config.Map.BasemapDir != "" {
+		result.Basemap = "local"
+	}
 	var pending []PlacedPerson
 	var addresses []geocode.Address
 	for _, row := range rows {

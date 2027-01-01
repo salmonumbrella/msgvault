@@ -8714,12 +8714,18 @@ func (m Manifest) Validate() error {
 }
 
 type MapPeopleResponse struct {
-	People   []PlacedPerson   `json:"people" validate:"required"`
-	Unplaced []UnplacedPerson `json:"unplaced" validate:"required"`
+	Basemap  MapPeopleResponseBasemap `json:"basemap" validate:"required"`
+	People   []PlacedPerson           `json:"people" validate:"required"`
+	Unplaced []UnplacedPerson         `json:"unplaced" validate:"required"`
 }
 
 func (m MapPeopleResponse) Validate() error {
 	var errors runtime.ValidationErrors
+	if v, ok := any(m.Basemap).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Basemap", err)
+		}
+	}
 	if err := typesValidator.Var(m.People, "required"); err != nil {
 		errors = errors.Append("People", err)
 	}

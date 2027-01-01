@@ -737,6 +737,7 @@ type Config struct {
 	Backup             BackupConfig              `toml:"backup"`
 	Discord            DiscordConfig             `toml:"discord"`
 	Activity           ActivityConfig            `toml:"activity"`
+	Map                MapConfig                 `toml:"map"`
 	People             PeopleConfig              `toml:"people"`
 	Teams              TeamsConfig               `toml:"teams"`
 	IMessage           IMessageConfig            `toml:"imessage"`
@@ -821,6 +822,27 @@ type GmailDraftSource struct {
 // DeletionConfig records durable operator consent for remote deletion.
 type DeletionConfig struct {
 	RemoteEnabled bool `toml:"remote_enabled"`
+}
+
+type MapConfig struct {
+	BasemapDir string `toml:"basemap_dir"`
+}
+
+func (m MapConfig) validate() error {
+	if m.BasemapDir == "" {
+		return nil
+	}
+	invalid := errors.New("[map] basemap_dir must contain basemap.pmtiles and fonts/")
+	archive, _, err := fileutil.OpenRegularInDir(m.BasemapDir, "basemap.pmtiles")
+	if err != nil {
+		return invalid
+	}
+	_ = archive.Close()
+	fonts, err := os.Stat(filepath.Join(m.BasemapDir, "fonts"))
+	if err != nil || !fonts.IsDir() {
+		return invalid
+	}
+	return nil
 }
 
 // PeopleConfig keeps the existing archive sweep and external enrichment as
@@ -1453,6 +1475,7 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 		configDir = absDir
 	}
 	cfg.Data.DatabaseURL = resolveDatabaseURL(cfg.Data.DatabaseURL, configDir)
+	cfg.Map.BasemapDir = resolveRelative(expandPath(cfg.Map.BasemapDir), configDir)
 
 	// When --config is used, resolve relative paths against the config file's
 	// directory so behavior doesn't depend on the working directory.
@@ -1530,6 +1553,7 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 	}
 	cfg.Web.ApplyDefaults()
 	cfg.deferDaemonError(cfg.Web.Validate())
+	cfg.deferDaemonError(cfg.Map.validate())
 	cfg.Search.ApplyDefaults()
 	if err := cfg.Search.Validate(); err != nil {
 		return nil, err

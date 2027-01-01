@@ -21,6 +21,7 @@ func TestInvalidDaemonSectionsAreRecordedForClientsAndRejectedElsewhere(t *testi
 		{"account schedule", "[[accounts]]\nemail = 'me@example.com'\nenabled = true\nschedule = '@hourly'\n", `schedule "@hourly" for account "me@example.com"`},
 		{"empty cron field", "[[accounts]]\nemail = 'me@example.com'\nenabled = true\nschedule = ', * * * *'\n", "lists no values"},
 		{"server", "[server]\napi_port = 70000\n", "api_port"},
+		{"map", "[map]\nbasemap_dir = '.'\n", "[map] basemap_dir must contain basemap.pmtiles and fonts/"},
 		{"web", "[web]\ndefault_search_mode = 'neon'\n", "[web] default_search_mode"},
 		{"kata", "[integrations.kata]\nendpoint = '://invalid'\n", "[integrations.kata]"},
 		{"docbank", "[integrations.docbank]\nattachment_folder = '../escape'\n", "docbank"},
@@ -63,6 +64,18 @@ func TestInvalidDaemonSectionsAreRecordedForClientsAndRejectedElsewhere(t *testi
 	require.ErrorContains(lenient.DaemonConfigError(), "[integrations.kata]")
 	_, err = lenient.ReloadConfigFile(snapshot)
 	require.ErrorContains(err, "[integrations.kata]")
+}
+
+func TestMapBasemapDirRelativeToConfig(t *testing.T) {
+	t.Parallel()
+	path := writeDaemonSectionConfig(t, "[map]\nbasemap_dir = 'tiles'\n")
+	dir := filepath.Join(filepath.Dir(path), "tiles")
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "fonts"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "basemap.pmtiles"), []byte("tiles"), 0o600))
+
+	cfg, err := Load(path, "")
+	require.NoError(t, err)
+	require.Equal(t, dir, cfg.Map.BasemapDir)
 }
 
 func TestLoadSkipsInactiveAccountSchedules(t *testing.T) {

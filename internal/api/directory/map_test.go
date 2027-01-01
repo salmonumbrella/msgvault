@@ -1,17 +1,25 @@
 package directory_test
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/api/directory"
+	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/geocode"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/activityfixture"
 )
 
@@ -58,6 +66,11 @@ func TestMapRoutes(t *testing.T) {
 	}
 	var result directory.MapPeopleResponse
 	get("people", &result)
+	assert.Equal(t, "outline", result.Basemap)
+	for _, path := range []string{"basemap.pmtiles", "fonts/Example/0-255.pbf", "sprites/light.png"} {
+		response := organizationRequest(t, srv, http.MethodGet, "/api/v1/map/"+path, nil, "")
+		assert.Equal(t, http.StatusNotFound, response.Code, path)
+	}
 	assert.ElementsMatch(t, []directory.PlacedPerson{
 		{ID: saved, Organizations: []string{"Example Co"}, LastContactAt: &last, DaysOverdue: new(0), DisplayName: "Saved Example", Address: "Paris", Latitude: 1, Longitude: 2, PinSource: "saved_point"},
 		{ID: typed, Organizations: []string{"Example Co"}, DisplayName: "Typed Example", Address: "King City, ON", Latitude: 43.92856, Longitude: -79.52694, PinSource: "town_center", MatchedPlace: "King City, Ontario, Canada"},
@@ -82,4 +95,52 @@ func TestMapRoutes(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, response.Code)
 		assert.Contains(t, response.Body.String(), "invalid_q")
 	}
+}
+
+func TestMapBasemap(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "map")
+	for name, data := range map[string]string{
+		"basemap.pmtiles":                   "0123456789",
+		"fonts/Noto Sans Regular/0-255.pbf": "glyphs",
+		"sprites/v4/dark@2x.png":            "icons",
+		"../outside/0-255.pbf":              "private",
+	} {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+	}
+	cfg := &config.Config{Map: config.MapConfig{BasemapDir: dir}}
+	srv := api.NewServer(cfg, testutil.NewTestStore(t), nil, slog.New(slog.DiscardHandler))
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
+
+	const base = "/api/v1/map/"
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, base+"basemap.pmtiles", nil)
+	req.Header.Set("Range", "bytes=2-4")
+	res := httptest.NewRecorder()
+	srv.Router().ServeHTTP(res, req)
+	require.Equal(t, http.StatusPartialContent, res.Code)
+	assert.Equal(t, "bytes 2-4/10", res.Header().Get("Content-Range"))
+	assert.Equal(t, "234", res.Body.String())
+
+	for path, want := range map[string]string{
+		"fonts/Noto%20Sans%20Regular/0-255.pbf": "glyphs",
+		"sprites/dark@2x.png":                   "icons",
+	} {
+		res := organizationRequest(t, srv, http.MethodGet, base+path, nil, "")
+		require.Equal(t, http.StatusOK, res.Code, path)
+		assert.Equal(t, "application/octet-stream", res.Header().Get("Content-Type"))
+		assert.Equal(t, "nosniff", res.Header().Get("X-Content-Type-Options"))
+		assert.Equal(t, want, res.Body.String())
+	}
+	for _, path := range []string{"fonts/..%2F..%2Foutside/0-255.pbf", "sprites/evil.svg"} {
+		res := organizationRequest(t, srv, http.MethodGet, base+path, nil, "")
+		assert.Equal(t, http.StatusNotFound, res.Code, path)
+	}
+
+	res = organizationRequest(t, srv, http.MethodGet, base+"people", nil, "")
+	require.Equal(t, http.StatusOK, res.Code)
+	var result directory.MapPeopleResponse
+	require.NoError(t, json.Unmarshal(res.Body.Bytes(), &result))
+	assert.Equal(t, "local", result.Basemap)
 }
