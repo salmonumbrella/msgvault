@@ -2672,27 +2672,49 @@ func assertKeepRemoteRejected(t *testing.T, fixture *mutationFixture, service *S
 	return rejection
 }
 
+func phoneCardSync(t *testing.T, fixture *conflictMutationServer, service *Service, version string) func(string, string, string, string) {
+	t.Helper()
+	return func(name, phone, email, etag string) {
+		t.Helper()
+		body := "BEGIN:VCARD\r\nVERSION:" + version + "\r\nUID:person\r\nFN:" + name + "\r\n"
+		if email != "" {
+			body += "EMAIL:" + email + "\r\n"
+		}
+		if version == "4.0" {
+			phone = "tel:" + phone
+		}
+		fixture.mu.Lock()
+		fixture.body = []byte(body + "TEL:" + phone + "\r\nEND:VCARD\r\n")
+		fixture.etag = `"` + etag + `"`
+		fixture.mu.Unlock()
+		_, err := service.Sync(t.Context(), SyncOptions{})
+		require.NoError(t, err)
+	}
+}
+
+func addLocalPhone(t *testing.T, st *store.Store, id int64, value string, uri *string) int64 {
+	t.Helper()
+	point, err := st.AddPersonContactPointContext(t.Context(), id, store.PersonContactPointInput{
+		AddressKind: store.ContactAddressPhone, OriginalValue: value, URI: uri,
+		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+	})
+	require.NoError(t, err)
+	return point.Envelope.ID
+}
+
 func TestPullPreservesLocalPhoneEdits(t *testing.T) {
-	for _, action := range []string{"edit", "same", "removed phone", "extension", "removed email", "both remove email"} {
-		t.Run(action, func(t *testing.T) {
+	for _, tc := range []struct{ action, version string }{
+		{"edit", "4.0"}, {"same", "4.0"}, {"same", "3.0"}, {"removed phone", "4.0"}, {"removed before switch", "4.0"},
+		{"extension", "4.0"}, {"removed email", "4.0"}, {"both remove email", "3.0"}, {"both remove email", "4.0"},
+	} {
+		action := tc.action
+		t.Run(action+"/"+tc.version, func(t *testing.T) {
 			ctx := t.Context()
 			fixture := &conflictMutationServer{}
 			server := httptest.NewServer(fixture.handler(t))
 			t.Cleanup(server.Close)
 			service, st, book := newPullService(t, server, false)
-			syncCard := func(name, phone, email, etag string) {
-				t.Helper()
-				body := conflictCard("person", name)
-				if email != "" {
-					body = conflictCardWithEmail("person", name, email)
-				}
-				fixture.mu.Lock()
-				fixture.body = bytes.Replace(body, []byte("END:VCARD"), []byte("TEL:tel:"+phone+"\r\nEND:VCARD"), 1)
-				fixture.etag = `"` + etag + `"`
-				fixture.mu.Unlock()
-				_, err := service.Sync(ctx, SyncOptions{})
-				require.NoError(t, err)
-			}
+			syncCard := phoneCardSync(t, fixture, service, tc.version)
 			email := ""
 			if action == "removed email" || action == "both remove email" {
 				email = "ann@example.test"
@@ -2726,11 +2748,14 @@ func TestPullPreservesLocalPhoneEdits(t *testing.T) {
 				if action == "removed email" {
 					syncCard("Ann", "+12025550102", "new@example.test", "three")
 					assert.Len(t, conflicts(), 1)
+					assert.Equal(t, active, points())
 				} else {
-					syncCard("Ann", "+12025550102", "", "three")
+					syncCard("Ann", "+12025550103", "", "three")
 					assert.Empty(t, conflicts())
+					active = points()
+					require.Len(t, active, 1)
+					assert.Equal(t, "+12025550103", active[0].OriginalValue)
 				}
-				assert.Equal(t, active, points())
 				return
 			}
 			_, err := st.UpdatePersonDisplayNameContext(ctx, id, person.Revision, new("Local"))
@@ -2744,15 +2769,15 @@ func TestPullPreservesLocalPhoneEdits(t *testing.T) {
 			if action == "extension" {
 				remote += ";ext=22"
 			}
-			addPhone := func(value string, uri *string) {
-				t.Helper()
-				_, err := st.AddPersonContactPointContext(ctx, id, store.PersonContactPointInput{
-					AddressKind: store.ContactAddressPhone, OriginalValue: value, URI: uri,
-					Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
-				})
-				require.NoError(t, err)
+			var uri *string
+			if action == "same" && tc.version == "3.0" {
+				remote += ";ext=5"
+				uri = new("tel:" + remote)
 			}
-			addPhone(local, nil)
+			added := addLocalPhone(t, st, id, local, uri)
+			if action == "removed before switch" {
+				require.NoError(t, st.SupersedePersonContactPointContext(ctx, id, added, nil))
+			}
 			before := points()
 			syncCard("Ann Remote", remote, "", "two")
 			after := points()
@@ -2772,29 +2797,39 @@ func TestPullPreservesLocalPhoneEdits(t *testing.T) {
 			}
 			require.Len(t, after, 1)
 			assert.Equal(t, number, after[0].OriginalValue)
+			if action == "removed before switch" {
+				assert.Equal(t, store.ProvenanceCardDAVImport, after[0].Envelope.Source)
+				return
+			}
 			assert.Equal(t, store.ProvenanceUser, after[0].Envelope.Source)
 			if action == "same" {
-				addPhone(number, new("tel:"+number+";ext=22"))
-				require.NoError(t, service.PublishPerson(ctx, id))
-				fixture.mu.Lock()
-				defer fixture.mu.Unlock()
-				assert.Equal(t, 2, bytes.Count(fixture.body, []byte("+12025550102")))
-				assert.Equal(t, 2, bytes.Count(fixture.body, []byte("\r\nTEL")))
-				assert.Contains(t, string(fixture.body), ";ext=22")
+				addLocalPhone(t, st, id, number, new("tel:"+number+";ext=22"))
+				assertPublishedPhones(t, service, fixture, id, uri != nil)
 				return
 			}
 			require.NoError(t, st.SupersedePersonContactPointContext(ctx, id, after[0].Envelope.ID, nil))
 			syncCard("Ann Updated", number, "", "three")
 			assert.Empty(t, conflicts())
-			assert.Empty(t, points())
-			removeImportedFormattedName(t, st, id)
-			syncCard("Ann Again", number, "", "four")
-			list := conflicts()
-			require.Len(t, list, 1)
-			require.NoError(t, service.ResolveConflict(ctx, list[0].ID, ResolutionKeepRemote))
 			restored := points()
 			require.Len(t, restored, 1)
 			assert.Equal(t, number, restored[0].OriginalValue)
+			require.NoError(t, st.SupersedePersonContactPointContext(ctx, id, restored[0].Envelope.ID, nil))
+			syncCard("Ann Again", number, "", "four")
+			assert.Empty(t, conflicts())
+			assert.Empty(t, points())
 		})
+	}
+}
+
+func assertPublishedPhones(t *testing.T, service *Service, fixture *conflictMutationServer, id int64, legacyExtension bool) {
+	t.Helper()
+	require.NoError(t, service.PublishPerson(t.Context(), id))
+	fixture.mu.Lock()
+	defer fixture.mu.Unlock()
+	assert.Equal(t, 2, bytes.Count(fixture.body, []byte("+12025550102")))
+	assert.Equal(t, 2, bytes.Count(fixture.body, []byte("\r\nTEL")))
+	assert.Contains(t, string(fixture.body), ";ext=22")
+	if legacyExtension {
+		assert.Equal(t, 1, bytes.Count(fixture.body, []byte(";ext=5")))
 	}
 }

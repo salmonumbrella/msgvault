@@ -502,7 +502,7 @@ func (s *Store) cardDAVResourceNeedsConflictTx(
 			return exposed, nil, err
 		}
 	}
-	// For unpublished imports, a change to a retired occurrence competes
+	// For unpublished imports, a replacement for a retired occurrence competes
 	// with a local edit. Unchanged retired occurrences stay retired.
 	unsafe, err := s.cardDAVRebaseDisplacesOwnerTx(ctx, tx, *resource.PersonID, envelope, dropped, !published && !repair)
 	if err != nil || unsafe {
@@ -571,13 +571,8 @@ func (s *Store) cardDAVRebaseDisplacesOwnerTx(
 	dropped []vcard.NativeMapping, protectRetired bool,
 ) (bool, error) {
 	for _, mapping := range dropped {
-		// Removing a published observation does not overwrite the underlying
-		// participant or a curated profile field.
-		if mapping.Table == "participants" {
-			continue
-		}
-		// A remote-only deletion does not displace local chat evidence.
-		if mapping.Table == "participant_contact_observations" {
+		// Dropping an observation leaves the underlying evidence intact.
+		if mapping.Table == "participants" || mapping.Table == "participant_contact_observations" {
 			continue
 		}
 		// A generated scalar FN can be accepted from the address book. Typed
@@ -588,12 +583,16 @@ func (s *Store) cardDAVRebaseDisplacesOwnerTx(
 		if mapping.Table != personNamesTableName && mapping.Table != personmerge.PersonContactPointsTableName {
 			return true, nil
 		}
+		// Both sides can drop the same detail without competing.
+		competing := protectRetired && slices.ContainsFunc(incoming.Residue, func(o vcard.PropertyOccurrence) bool {
+			return strings.EqualFold(o.Property.Name, mapping.Identity.OriginalName)
+		})
 		var replaceable bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+mapping.Table+`
 			WHERE id = ? AND ((`+cardDAVImportedRowFilter+`)
 				OR (? AND person_id = ? AND (active_until IS NOT NULL OR superseded_at IS NOT NULL))))`,
 			mapping.RowID, personID, ProvenanceCardDAVImport, incoming.SourceRef, incoming.Href,
-			!protectRetired, personID).Scan(&replaceable); err != nil {
+			!competing, personID).Scan(&replaceable); err != nil {
 			return false, err
 		}
 		if !replaceable {
@@ -1351,7 +1350,7 @@ func (s *Store) adoptCardDAVNameForUnnamedPersonTx(
 	if err != nil {
 		return vcard.ResourceEnvelope{}, false, err
 	}
-	if err := s.addCardDAVImportedProjectionTx(ctx, tx, bookID, personID, input, &incoming, nil, cardDAVRebaseSync); err != nil {
+	if err := s.addCardDAVImportedProjectionTx(ctx, tx, bookID, personID, input, &incoming, nil); err != nil {
 		return vcard.ResourceEnvelope{}, false, err
 	}
 	if err := s.bumpPersonRevisionsTx(ctx, tx, personID); err != nil {
@@ -1469,7 +1468,7 @@ func (s *Store) createCardDAVImportedPersonTx(
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if err := s.addCardDAVImportedProjectionTx(ctx, tx, bookID, personID, input, &incoming, nil, cardDAVRebaseSync); err != nil {
+	if err := s.addCardDAVImportedProjectionTx(ctx, tx, bookID, personID, input, &incoming, nil); err != nil {
 		return nil, nil, nil, err
 	}
 	revision := int64(1)
@@ -1477,7 +1476,7 @@ func (s *Store) createCardDAVImportedPersonTx(
 }
 
 func (s *Store) addCardDAVImportedProjectionTx(
-	ctx context.Context, tx *loggedTx, bookID, personID int64, input carddavrecord.RemoteResource, incoming *vcard.ResourceEnvelope, skipped map[string]bool, mode cardDAVRebaseMode,
+	ctx context.Context, tx *loggedTx, bookID, personID int64, input carddavrecord.RemoteResource, incoming *vcard.ResourceEnvelope, skipped map[string]bool,
 ) error {
 	sourceRef := fmt.Sprintf("carddav:%d", bookID)
 	baseEnvelope := ValueEnvelopeInput{
@@ -1539,7 +1538,7 @@ func (s *Store) addCardDAVImportedProjectionTx(
 		if uri != "" {
 			point.URI = &uri
 		}
-		skip, err := skipCardDAVPointTx(ctx, tx, personID, point, mode)
+		skip, err := skipCardDAVPointTx(ctx, tx, personID, point)
 		if err != nil {
 			return err
 		}
@@ -1563,7 +1562,7 @@ func (s *Store) addCardDAVImportedProjectionTx(
 
 // Leave an equivalent hand-added address under user ownership. The card
 // occurrence stays unmapped so later pulls cannot replace the user's row.
-func skipCardDAVPointTx(ctx context.Context, tx *loggedTx, personID int64, point PersonContactPointInput, mode cardDAVRebaseMode) (bool, error) {
+func skipCardDAVPointTx(ctx context.Context, tx *loggedTx, personID int64, point PersonContactPointInput) (bool, error) {
 	normalized, err := NormalizeServiceValue(nil, point.AddressKind, point.OriginalValue)
 	if err != nil {
 		if point.AddressKind == ContactAddressPhone && errors.Is(err, ErrNormalizationRejected) {
@@ -1571,16 +1570,14 @@ func skipCardDAVPointTx(ctx context.Context, tx *loggedTx, personID int64, point
 		}
 		return false, err
 	}
-	return userHoldsCardDAVPointTx(ctx, tx, personID, point, normalized, mode)
+	return userHoldsCardDAVPointTx(ctx, tx, personID, point, normalized)
 }
 
-// A pull respects removed hand-added addresses too. An explicit remote
-// choice can restore them, but must still avoid duplicating active ones.
-func userHoldsCardDAVPointTx(ctx context.Context, tx *loggedTx, personID int64, point PersonContactPointInput, normalized string, mode cardDAVRebaseMode) (bool, error) {
+func userHoldsCardDAVPointTx(ctx context.Context, tx *loggedTx, personID int64, point PersonContactPointInput, normalized string) (bool, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT uri FROM person_contact_points
 		WHERE person_id = ? AND address_kind = ? AND service_id IS NULL AND normalized_value = ?
-		  AND source = ? AND (? OR (active_until IS NULL AND superseded_at IS NULL))`,
-		personID, point.AddressKind, normalized, ProvenanceUser, mode == cardDAVRebaseSync)
+		  AND source = ? AND active_until IS NULL AND superseded_at IS NULL`,
+		personID, point.AddressKind, normalized, ProvenanceUser)
 	if err != nil {
 		return false, err
 	}
@@ -1814,7 +1811,7 @@ func (s *Store) rebaseCardDAVImportedProjectionTx(
 	if legacyFullName != "" {
 		skipped[legacyFullName] = true
 	}
-	if err := s.addCardDAVImportedProjectionTx(ctx, tx, bookID, personID, input, incoming, skipped, mode); err != nil {
+	if err := s.addCardDAVImportedProjectionTx(ctx, tx, bookID, personID, input, incoming, skipped); err != nil {
 		return false, err
 	}
 	displayChanged := false

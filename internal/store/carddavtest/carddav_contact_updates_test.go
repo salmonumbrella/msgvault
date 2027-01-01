@@ -100,16 +100,10 @@ func TestCardDAVContactUpdates(t *testing.T) {
 				next.SemanticHash = first.SemanticHash
 				apply(next)
 			}
-			currentBook := func() carddavrecord.AddressBook {
-				t.Helper()
-				books, err := carddavrepo.New(st.Core()).ListAddressBooks(ctx, account.ID)
-				require.NoError(t, err)
-				return books[0]
-			}
 			full := func(c carddavrecord.RemoteResource) int {
 				t.Helper()
 				result, err := st.ApplyCardDAVSyncPlanContext(ctx, carddavrecord.SyncPlan{
-					AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration, SyncRevision: currentBook().SyncRevision,
+					AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration, SyncRevision: carddavfixture.CurrentBook(t, st, book).SyncRevision,
 					ReplaceAll: true, CompletesFullReconcile: true, Upserts: []carddavrecord.RemoteResource{c},
 				})
 				require.NoError(t, err)
@@ -119,7 +113,7 @@ func TestCardDAVContactUpdates(t *testing.T) {
 				_, err := st.DB().ExecContext(ctx, `DELETE FROM applied_migrations WHERE name = 'carddav_contact_updates_v1'`)
 				require.NoError(t, err)
 				require.NoError(t, st.InitSchema())
-				require.True(t, currentBook().NeedsFullReconcile)
+				require.True(t, carddavfixture.CurrentBook(t, st, book).NeedsFullReconcile)
 				if !behind {
 					assert.Zero(t, full(first))
 					assert.Equal(t, person.Revision, carddavfixture.BindingCardPerson(t, st, book, first.Href).Revision)
@@ -132,7 +126,7 @@ func TestCardDAVContactUpdates(t *testing.T) {
 			after := carddavfixture.BindingCardPerson(t, st, book, next.Href)
 			if behind {
 				require.NoError(t, st.InitSchema())
-				assert.False(t, currentBook().NeedsFullReconcile)
+				assert.False(t, carddavfixture.CurrentBook(t, st, book).NeedsFullReconcile)
 			}
 			if action == "behind name" {
 				assert.Equal(t, new(next.DisplayName), after.DisplayName)
@@ -161,7 +155,7 @@ func TestCardDAVContactUpdates(t *testing.T) {
 				checkTags()
 				_, err = st.ApplyCardDAVSyncPlanContext(ctx, carddavrecord.SyncPlan{
 					AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
-					SyncRevision: currentBook().SyncRevision, RemovedHrefs: []string{first.Href},
+					SyncRevision: carddavfixture.CurrentBook(t, st, book).SyncRevision, RemovedHrefs: []string{first.Href},
 				})
 				require.NoError(t, err)
 				_, err = st.GetPersonContext(ctx, person.ID)
