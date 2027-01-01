@@ -33,7 +33,7 @@ func TestCardDAVCLIProductionRoutes(t *testing.T) {
 	assertions := assert.New(t)
 	require := require.New(t)
 
-	var patches []map[string]any
+	var patches, choices []map[string]any
 	requests := make([]string, 0, 8)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests = append(requests, r.Method+" "+r.URL.Path)
@@ -67,9 +67,9 @@ func TestCardDAVCLIProductionRoutes(t *testing.T) {
 		case "GET /api/v1/carddav/conflicts/7":
 			_, _ = w.Write([]byte(`{"id":7,"address_book":{"id":9,"name":"Personal"},"status":"unresolved","base":{"state":"unavailable","emails":[],"phones":[]},"local":{"state":"present","display_name":"Local Alice","emails":["local@example.test"],"phones":[]},"remote":{"state":"present","display_name":"Remote Alice","emails":[],"phones":["+12025550123"]},"allowed_resolutions":["keep_local","keep_remote"],"created_at":"2026-08-28T09:10:11Z","updated_at":"2026-08-28T10:11:12Z"}`))
 		case "POST /api/v1/carddav/conflicts/7/resolve":
-			var body map[string]string
+			var body map[string]any
 			assertions.NoError(json.NewDecoder(r.Body).Decode(&body))
-			assertions.Equal("keep_remote", body["choice"])
+			choices = append(choices, body)
 			_, _ = w.Write([]byte(`{"id":7,"status":"resolved","resolution":"keep_remote"}`))
 		case "POST /api/v1/carddav/publications/11":
 			_, _ = w.Write([]byte(`{"person_id":11,"state":"published","desired":true,"address_book":{"id":9,"name":"Personal"}}`))
@@ -117,6 +117,7 @@ func TestCardDAVCLIProductionRoutes(t *testing.T) {
 		{cmd: newCardDAVCmd(), args: []string{"conflicts", "list"}},
 		{cmd: newCardDAVCmd(), args: []string{"conflicts", "show", "7"}},
 		{cmd: newCardDAVCmd(), args: []string{"conflicts", "resolve", "7", "keep_remote"}},
+		{cmd: newCardDAVCmd(), args: []string{"conflicts", "resolve", "7", "keep_remote", "--expected-review-revision", "0"}},
 		{cmd: newPersonCardDAVCommand("publish", true), args: []string{"11"}},
 		{cmd: newPersonCardDAVCommand("publish", true), args: []string{"11", "--preview"}},
 		{cmd: newPersonCardDAVCommand("publish", true), args: []string{"11", "--approve", "synthetic-token"}},
@@ -139,6 +140,10 @@ func TestCardDAVCLIProductionRoutes(t *testing.T) {
 	}
 
 	assertions.Equal([]map[string]any{
+		{"choice": "keep_remote"},
+		{"choice": "keep_remote", "expected_review_revision": float64(0)},
+	}, choices)
+	assertions.Equal([]map[string]any{
 		{"write_target": true, "subscribed": true, "lookup_source": true},
 		{"write_target": true, "subscribed": true, "lookup_source": true, "publish_policy": "all"},
 		{"write_target": true, "subscribed": true, "lookup_source": false, "chat_handles": true},
@@ -153,6 +158,7 @@ func TestCardDAVCLIProductionRoutes(t *testing.T) {
 		"PATCH /api/v1/carddav/books/9",
 		"GET /api/v1/carddav/conflicts",
 		"GET /api/v1/carddav/conflicts/7",
+		"POST /api/v1/carddav/conflicts/7/resolve",
 		"POST /api/v1/carddav/conflicts/7/resolve",
 		"POST /api/v1/carddav/publications/11",
 		"GET /api/v1/carddav/publications/11/preview",

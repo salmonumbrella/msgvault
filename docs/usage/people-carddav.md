@@ -760,7 +760,12 @@ unresolved, and an unresolved conflict prevents conflicting publication work
 from proceeding.
 
 The conflict detail includes `review_revision`, which advances whenever a sync
-or retry replaces what the conflict compares. An API client can send it as
+or retry replaces what the conflict compares. The web app checks this number
+when you confirm a choice. If the comparison changed, review the new versions
+and choose again. In a script, pass the number from `carddav conflicts show`
+to `carddav conflicts resolve` with `--expected-review-revision`.
+
+An API client can send it as
 `expected_review_revision` with
 `POST /api/v1/carddav/conflicts/{id}/resolve`. If the conflict changed since
 the client read it, the daemon makes no change and returns

@@ -27,7 +27,7 @@ export type CardDAVConflictListItem = Pick<
 };
 export type CardDAVConflictDetail = Pick<
   GeneratedDetail,
-  'id' | 'status' | 'allowed_resolutions' | 'created_at' | 'updated_at'
+  'id' | 'review_revision' | 'status' | 'allowed_resolutions' | 'created_at' | 'updated_at'
 > &
   Partial<Pick<GeneratedDetail, 'resolution' | 'resolved_at'>> & {
     address_book: CardDAVConflictAddressBook;
@@ -166,7 +166,7 @@ export class CardDAVConflictsController {
     try {
       const result = await generatedResolveCardDAVConflict(
         { id: id },
-        { choice },
+        { choice, expected_review_revision: this.selectedDetail?.review_revision },
         {
           ...this.client,
           signal: controller.signal,
@@ -465,6 +465,7 @@ function safeSummary(summary: GeneratedSummary): CardDAVConflictSummary {
 function safeDetail(detail: GeneratedDetail): CardDAVConflictDetail {
   return {
     id: detail.id,
+    review_revision: detail.review_revision,
     address_book: safeAddressBook(detail.address_book),
     status: detail.status,
     base: safeSummary(detail.base),

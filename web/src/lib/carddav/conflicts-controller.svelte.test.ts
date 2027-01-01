@@ -47,6 +47,7 @@ function detail(id: number, overrides: Record<string, unknown> = {}) {
     id,
     address_book: { id: 7, name: 'Synthetic contacts', ...forbiddenMarkers },
     status: 'unresolved',
+    review_revision: 3,
     base: summary('present', { display_name: 'Synthetic Base', emails: ['base@example.test'] }),
     local: summary('present', { display_name: 'Synthetic Local', phones: ['+1 555 0100'] }),
     remote: summary('deleted'),
@@ -95,6 +96,7 @@ describe('CardDAVConflictsController', () => {
     }]);
     expect(controller.selectedDetail).toEqual({
       id: 41,
+      review_revision: 3,
       address_book: { id: 7, name: 'Synthetic contacts' },
       status: 'unresolved',
       base: { state: 'present', display_name: 'Synthetic Base', emails: ['base@example.test'], phones: [] },
@@ -288,7 +290,7 @@ describe('CardDAVConflictsController', () => {
       const path = new URL(request.url).pathname;
       if (request.method === 'POST') {
         const body = await request.clone().json();
-        requestFacts.push({ method: request.method, path, choice: String(body.choice) });
+        requestFacts.push({ method: request.method, path, ...body });
         return post.promise;
       }
       requestFacts.push({ method: request.method, path });
@@ -307,7 +309,7 @@ describe('CardDAVConflictsController', () => {
     expect(await first).toEqual({ kind: 'resolved' });
 
     expect(requestFacts.filter(({ method }) => method === 'POST')).toEqual([{
-      method: 'POST', path: '/api/v1/carddav/conflicts/41/resolve', choice: 'keep_local'
+      method: 'POST', path: '/api/v1/carddav/conflicts/41/resolve', choice: 'keep_local', expected_review_revision: 3
     }]);
     expect(controller.conflicts.map(({ id }) => id)).toEqual([42]);
     expect(controller.selectedDetail?.status).toBe('resolved');
@@ -355,7 +357,7 @@ describe('CardDAVConflictsController', () => {
     expect(controller.selectedDetail?.updated_at).toBe('2026-08-28T12:00:00Z');
     expect(controller.selectedDetail?.allowed_resolutions).toEqual(['keep_remote']);
     expect(controller.resolutionUnknown).toBe(false);
-    expect(controller.resolutionError).toContain('Your choice could not be confirmed');
+    expect(controller.resolutionError).toContain('choose again');
     expect(JSON.stringify(controller)).not.toMatch(/forbidden-(?:href|etag|header)/i);
     controller.destroy();
   });
