@@ -377,7 +377,7 @@ it.each(['list', 'deep link'])('opens a saved person from %s in its person page'
     if (entry === 'list') {
       await waitFor(() => expect(directory.detailLoading).toBe(false));
       const paths = requests.mock.calls.map(([input]) => new URL(input instanceof Request ? input.url : String(input), document.baseURI).pathname);
-      expect(paths.filter(path => /attribute-definitions|agenda|brief|\/people\/7\/relationships|relationship-types/.test(path))).toEqual([]);
+      expect(paths.filter(path => /attribute-definitions|agenda|brief|\/people\/7\/relationships|relationship-types|\/organizations\//.test(path))).toEqual([]);
       await fireEvent.click(screen.getByRole('radio', { name: 'Details' }));
       expect(await screen.findByRole('button', { name: 'Synthetic Org' })).toBeDefined();
     }

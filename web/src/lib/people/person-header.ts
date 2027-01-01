@@ -1,6 +1,6 @@
 import type {
   CommunicationService, PersonAttributesResponse, PersonCategory, PersonContactPoint, PersonContactPointInputRequest,
-  PersonIdentifier, PersonProfilePatchRequest, StructuredPersonProfile,
+  PersonIdentifier, PersonMedia, PersonProfilePatchRequest, StructuredPersonProfile,
 } from '../api/generated/models';
 import { ARCHIVED_IMAGE_TYPES } from '../components/reader/inline-images';
 import { trimAttributeText } from '../directory/attribute-text';
@@ -43,9 +43,9 @@ export function webLink(input: string | PersonContactPoint): URL | null {
   for (const candidate of candidates) {
     const text = candidate?.trim();
     if (!text) continue;
-    // A social handle can look exactly like a hostname.
     const bare = !/^[a-z][a-z0-9+.-]*:(?!\d+(?:[/?#]|$))/i.test(text);
-    if (bare && !pasted && input.address_kind !== 'url') continue;
+    // A social handle can look exactly like a hostname, but not like an address with a path.
+    if (bare && !pasted && input.address_kind !== 'url' && !text.includes('/')) continue;
     try {
       const url = new URL(bare ? 'https://' + text : text);
       if ((url.protocol === 'https:' || url.protocol === 'http:') &&
@@ -101,7 +101,7 @@ export function linkPoint(url: URL): PersonContactPointInputRequest {
 export function newTags(text: string, existing: PersonCategory[]): string[] {
   const seen = new Set(existing.map(tag => tag.normalized_value));
   const tags: string[] = [];
-  for (const tag of text.split(',').map(value => value.trim())) {
+  for (const tag of text.split(',').map(trimAttributeText)) {
     // Match Go's strings.ToLower, which maps each code point independently to one code point.
     const key = Array.from(tag, c => String.fromCodePoint(c.toLowerCase().codePointAt(0)!)).join('');
     if (!tag || seen.has(key)) continue;
@@ -132,18 +132,13 @@ async function fitPhoto(file: File): Promise<{ type: string; data: string }> {
   return { type, data: canvas.toDataURL(type).split(',')[1] };
 }
 
-export async function photoPatch(file: File, profile: StructuredPersonProfile | undefined): Promise<PersonProfilePatchRequest> {
+export async function photoPatch(file: File, shown?: PersonMedia): Promise<PersonProfilePatchRequest> {
   if (!ARCHIVED_IMAGE_TYPES.has(file.type)) throw new Error(unusablePhoto);
   const { type, data } = await fitPhoto(file);
-  // The server returns current media in preference order, then ordinal.
-  const photos = profile?.media.filter(item => item.media_kind === 'photo' && item.has_data) ?? [];
-  const shown = photos[0];
   const envelope = { source: 'user', pref: 1, ...(shown && { ordinal: shown.envelope.ordinal }) };
   return { media: {
     add: [{ media_kind: 'photo', media_type: type, data, envelope }],
-    supersede: photos
-      .filter(item => item.envelope.pref === shown.envelope.pref && item.envelope.ordinal === shown.envelope.ordinal)
-      .map(item => item.envelope.id),
+    supersede: shown ? [shown.envelope.id] : [],
   } };
 }
 
@@ -169,7 +164,9 @@ export function detailsText({ name, identifiers, role, profile }: Details, mode:
       const value = date.date_text?.trim() || date.original_value.trim();
       if (value) lines.push((date.label || DATE_LABELS[date.date_kind] || 'Date') + ': ' + value);
     }
-    for (const address of profile?.addresses ?? []) lines.push(postalAddressText(address));
+    for (const address of profile?.addresses ?? []) {
+      if (address.address_kind === 'postal') lines.push(postalAddressText(address));
+    }
   }
   return lines.map(line => line.trim()).filter(Boolean).join('\n');
 }

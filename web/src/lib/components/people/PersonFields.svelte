@@ -298,8 +298,7 @@
     </Menu>
   </div>
 
-  <!-- An open attribute editor reports only its own write, so a header rename or patch is reported here. -->
-  {#if controller.conflict && (!editing || (editing.kind === 'attribute' && (controller.draft?.kind === 'rename' || controller.draft?.kind === 'profile')))}
+  {#if controller.conflict && !editing}
     {@const changed = controller.conflict.code === 'person_revision_conflict'}
     <InlineNotice tone={changed ? 'warning' : 'error'} message={changed ? 'This person changed since you opened it.' : "Couldn't save this person."}
       details={changed ? undefined : controller.conflict.message} actionLabel={controller.canReload ? 'Reload' : undefined} onaction={() => void reload()} />

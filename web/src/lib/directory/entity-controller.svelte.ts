@@ -388,7 +388,8 @@ export class DirectoryEntityController {
       },
       prepared,
     );
-    return this.afterDirectoryMutation(result);
+    // The job projection carries the employer's name.
+    return this.afterDirectoryMutation(result, this.employmentProjection?.organization_id === id);
   }
   async putOrganizationProfile(
     id: number,

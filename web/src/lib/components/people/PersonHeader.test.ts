@@ -190,6 +190,23 @@ it('shows the addresses of two links that would read the same', () => {
   view.unmount();
 });
 
+it('names the service and scope when one username has no page to show', () => {
+  const profile = savedProfile();
+  const username = (id: number, value: string, service_slug: string, scope_value?: string) =>
+    ({ ...point('username', value, undefined, id), service_slug, scope_value });
+  profile.contact_points.push(username(3, 'avery', 'discord'), username(4, 'avery', 'line'),
+    username(5, 'avery', 'slack', 'acme'), username(6, 'robin', 'matrix'));
+  const { view } = setup(profile);
+  for (const name of ['discord avery', 'line avery', 'slack acme avery']) {
+    expect(screen.getByText(name)).toBeDefined();
+    expect(screen.getByRole('button', { name: `Link options for ${name}` })).toBeDefined();
+  }
+  // A name that is already unique keeps its saved text; only the menu names the service.
+  expect(screen.getByText('robin')).toBeDefined();
+  expect(screen.getByRole('button', { name: 'Link options for matrix robin' })).toBeDefined();
+  view.unmount();
+});
+
 it('does not read the service list without a saved username', () => {
   const profile = savedProfile();
   profile.contact_points.push(link(3, 'https://example.com/avery'));
@@ -284,17 +301,5 @@ it.each([409, 412])('offers Reload after a %i and keeps the typed tag', async st
   await waitFor(() => expect(screen.queryByText('This person changed since you opened it.')).toBeNull());
   expect(controller.canWriteProfile).toBe(true);
   expect((screen.getByRole('textbox', { name: 'Add tags' }) as HTMLInputElement).value).toBe('climbing');
-  view.unmount();
-});
-
-it('leaves a stale write to Details while it is open', async () => {
-  const { view, controller } = setup(savedProfile(), { status: 409, error: 'person_revision_conflict' });
-  await view.rerender({ detailsOpen: true });
-  await fireEvent.click(screen.getByRole('button', { name: '+ tag' }));
-  await type('Add tags', 'climbing');
-  await waitFor(() => expect(controller.conflict).not.toBeNull());
-  await waitFor(() => expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull());
-  await view.rerender({ detailsOpen: false });
-  expect(screen.getByRole('button', { name: 'Reload' })).toBeDefined();
   view.unmount();
 });

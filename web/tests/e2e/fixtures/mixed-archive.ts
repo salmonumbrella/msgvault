@@ -94,7 +94,11 @@ export function loadMixedArchive(size: ArchiveSize = 'small'): Promise<MixedArch
   return fixtures[size];
 }
 
-export async function installMixedArchive(page: Page, size: ArchiveSize = 'small'): Promise<MixedArchiveFixture> {
+export async function installMixedArchive(
+  page: Page,
+  size: ArchiveSize = 'small',
+  profileFields: Record<string, unknown> = {},
+): Promise<MixedArchiveFixture> {
   const fixture = await loadMixedArchive(size);
   let tracked = false;
   let trackedAt: string | null = null;
@@ -316,6 +320,7 @@ export async function installMixedArchive(page: Page, size: ArchiveSize = 'small
         dates: [],
         categories: [],
         media: [],
+        ...profileFields,
       },
     }),
   );

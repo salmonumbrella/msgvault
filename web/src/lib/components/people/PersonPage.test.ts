@@ -315,3 +315,31 @@ it.each([true, false])('reads jobs once and prepares organizations only in Detai
     expect(paths.filter(path => path.includes('/timeline'))).toEqual([]);
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }
 });
+
+it('reports a stale header edit in the header while Details is open', async () => {
+  const saved = { id: 7, revision: 1, display_name: 'Avery Example', participant_ids: [], vcard_uid: 'person-7', created_at: when, updated_at: when };
+  const client = createAPIClient(async input => {
+    const request = input instanceof Request ? input : new Request(input);
+    const path = new URL(request.url).pathname;
+    if (request.method === 'PATCH') return Response.json({ error: 'person_revision_conflict', message: 'stale revision' }, { status: 409 });
+    if (path === '/api/v1/people/7') return Response.json(saved, { headers: { ETag: '"person-7-r1"' } });
+    if (path === '/api/v1/people/7/profile') return Response.json(emptyProfile(saved), { headers: { ETag: '"person-7-r1"' } });
+    if (path === '/api/v1/people/7/attributes') return Response.json({ person_id: 7, attributes: [] });
+    if (path === '/api/v1/attribute-definitions') return Response.json({ definitions: [] });
+    if (path === '/api/v1/people/7/employments') return Response.json({ employments: [] });
+    return meetingFixtureResponse(path) ?? Response.json({ rows: [] });
+  });
+  const controller = new RelationshipsController(client, () => 'UTC'), directory = new DirectoryController(client);
+  await directory.loadSelection(7);
+  const view = render(PersonPage, { props: { client, directory, controller, target: null, durablePersonID: 7, filesOpen: false, predicate: {}, onFilesToggle: vi.fn(), onFiltersChange: vi.fn(), onReconcilePersonMerge: context => controller.reconcilePersonMerge(context) } });
+  try {
+    expect(screen.getByRole('radio', { name: 'Details' }).getAttribute('aria-checked')).toBe('true');
+    const header = screen.getByRole('heading', { level: 2, name: 'Avery Example' }).closest('header')!;
+    await fireEvent.click(within(header).getByRole('button', { name: '+ tag' }));
+    const field = within(header).getByRole('textbox', { name: 'Add tags' });
+    await fireEvent.input(field, { target: { value: 'climbing' } });
+    await fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => expect(header.nextElementSibling?.textContent).toContain('This person changed since you opened it.'));
+    expect(within(header.nextElementSibling as HTMLElement).getByRole('button', { name: 'Reload' })).toBeDefined();
+  } finally { view.unmount(); controller.destroy(); directory.destroy(); }
+});

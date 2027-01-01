@@ -550,9 +550,9 @@ appears only when that address has a time zone: edit the address in **Details**
 and choose a **Time zone**.
 
 Under **More actions**, **Copy basic details** copies the name, emails, and phone
-numbers. **Copy full details** adds the job, dates, and addresses. If the profile
-has no saved email, the copy uses the addresses found in your archive, and the
-same goes for phone numbers.
+numbers. **Copy full details** adds the job, dates, and postal addresses. If the
+profile has no saved email, the copy uses the addresses found in your archive,
+and the same goes for phone numbers.
 
 If the person changed elsewhere, your edit isn't saved and the header offers
 **Reload**.

@@ -187,7 +187,7 @@ func (s *Store) listPersonMediaTx(
 		query += ` AND active_until IS NULL AND superseded_at IS NULL`
 	}
 	query += ` ORDER BY media_kind,
-		CASE WHEN pref IS NULL THEN 1 ELSE 0 END, pref, ordinal, id`
+		CASE WHEN pref IS NULL THEN 1 ELSE 0 END, pref, ordinal, id DESC`
 	return queryProfileRowsTx(ctx, tx, query, scanPersonMedia, personID)
 }
 

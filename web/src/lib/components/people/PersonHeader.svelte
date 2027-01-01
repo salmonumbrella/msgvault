@@ -11,14 +11,12 @@
   import InlineNotice from '../common/InlineNotice.svelte';
   import PersonHeaderDetails from './PersonHeaderDetails.svelte';
 
-  let { client, name, email = '', domain = false, profile = null, role = null, detailsOpen = false, onBack, onOpenDetails, onAnnounce, actions }: {
+  let { client, name, email = '', domain = false, profile = null, role = null, onBack, onOpenDetails, onAnnounce, actions }: {
     client: APIClient;
     name: string; email?: string; domain?: boolean;
     /** Set for a saved person only; without it the header writes nothing. */
     profile?: DirectoryProfileController | null;
     role?: string | null;
-    /** Details reports a failed write itself. */
-    detailsOpen?: boolean;
     onBack?: () => void; onOpenDetails: () => void; onAnnounce?: (message: string) => void; actions?: Snippet;
   } = $props();
 
@@ -38,7 +36,7 @@
     if (!failure || failure.owner !== profile) return null;
     if (!failure.conflict) return { message: failure.message };
     const conflict = failure.owner.conflict;
-    if (detailsOpen || conflict !== failure.conflict) return null;
+    if (conflict !== failure.conflict) return null;
     const changed = conflict.status === 409 || conflict.status === 412 || conflict.status === 428;
     return { message: changed ? 'This person changed since you opened it.' : failure.message, details: conflict.message, reload: changed };
   });
@@ -68,7 +66,7 @@
     failure = null;
     let body: Awaited<ReturnType<typeof photoPatch>>;
     try {
-      body = await photoPatch(file, owner.structuredProfile);
+      body = await photoPatch(file, photo);
     } catch (cause) {
       failure = { owner, message: cause instanceof Error ? cause.message : "Couldn't save the photo." };
       return;

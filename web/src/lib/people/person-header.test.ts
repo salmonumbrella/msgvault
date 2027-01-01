@@ -51,6 +51,13 @@ it('adds HTTPS to pasted hosts and websites but leaves social handles alone', ()
   }
 });
 
+it.each(['social', 'username'])('opens a %s point saved as an address without a scheme', kind => {
+  const saved = point(kind, 'linkedin.com/in/avery');
+  expect(webLink(saved)?.href).toBe('https://linkedin.com/in/avery');
+  expect(linkKey(webLink(saved)!)).toBe(linkKey(webLink('https://www.linkedin.com/in/avery')!));
+  expect(webLink(point(kind, 'avery.example'))).toBeNull();
+});
+
 it('keeps queries and fragments in link keys', () => {
   expect(linkKey(webLink('www.example.com/team/?q=1#top')!)).toBe('example.com/team?q=1#top');
 });
@@ -97,26 +104,27 @@ it('drops blank and repeated tags while keeping the first spelling', () => {
   expect(newTags(' MENTOR, ,Climbing,climbing, Music ', saved)).toEqual(['Climbing', 'Music']);
 });
 
+it('trims a tag as the server does', () => {
+  const saved = [{ person_id: 7, envelope: envelope(1), original_value: 'Mentor', normalized_value: 'mentor' }];
+  // U+0085 is white space to Go, but not to String.prototype.trim.
+  expect(newTags('\u0085MENTOR, music', saved)).toEqual(['music']);
+});
+
 it('matches the server’s single-code-point lowercase for tag repeats', () => {
   const saved = [{ person_id: 7, envelope: envelope(1), original_value: 'ΟΣ', normalized_value: 'οσ' }];
   expect(newTags('ΟΣ, İ, i, fresh', saved)).toEqual(['İ', 'fresh']);
 });
 
-it('replaces the shown photo and any ties at its preference and ordinal', async () => {
+it('supersedes only the shown photo and keeps its ordinal, zero included', async () => {
   fakeImageCodec(3, 2);
-  const profile = emptyProfile(person(7));
-  profile.media.push(photo(1, 1), photo(2, 1), photo(3, 2), { ...photo(4, 1), has_data: false }, { ...photo(5, 1), media_kind: 'logo' });
+  const shown = photo(6);
+  shown.envelope.ordinal = 0;
   const file = new File([new Uint8Array([1, 2, 3])], 'avatar.png', { type: 'image/png' });
-  expect(await photoPatch(file, profile)).toEqual({ media: {
-    add: [{ media_kind: 'photo', media_type: 'image/png', data: btoa('3x2'), envelope: { source: 'user', pref: 1, ordinal: 3 } }],
-    supersede: [1],
+  expect(await photoPatch(file, shown)).toEqual({ media: {
+    add: [{ media_kind: 'photo', media_type: 'image/png', data: btoa('3x2'), envelope: { source: 'user', pref: 1, ordinal: 0 } }],
+    supersede: [6],
   } });
-  const tied = photo(6);
-  tied.envelope.ordinal = 3;
-  profile.media.splice(1, 0, tied);
-  expect((await photoPatch(file, profile)).media?.supersede).toEqual([1, 6]);
-  profile.media = [photo(3, 2), photo(6, 3)];
-  expect((await photoPatch(file, profile)).media?.supersede).toEqual([3]);
+  expect((await photoPatch(file, undefined)).media).toMatchObject({ add: [{ envelope: { source: 'user', pref: 1 } }], supersede: [] });
 });
 
 it.each([
@@ -154,6 +162,13 @@ it('copies archived email alongside a saved phone, adding job, dates and address
   expect(detailsText(details, 'basic')).toBe(basic);
   expect(detailsText(details, 'full')).toBe(basic + '\nEngineer at Example\nBirthday: May 1\n12 Maple Ave');
   expect(detailsText({ name: 'Avery', role: ' ' }, 'full')).toBe('Avery');
+});
+
+it('leaves birth and death places out of full details', () => {
+  const profile = emptyProfile(person(7));
+  profile.addresses.push(postalAddress('Example Harbour', { address_kind: 'birth_place' }),
+    postalAddress('Example Ridge', { address_kind: 'death_place' }), postalAddress());
+  expect(detailsText({ name: 'Avery', profile }, 'full')).toBe('Avery\n12 Maple Ave');
 });
 
 it('copies saved text even without a route and preserves extensions stored only in a URI', () => {

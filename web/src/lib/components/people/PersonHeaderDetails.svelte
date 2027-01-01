@@ -112,9 +112,11 @@
   {#if time}<span class="fact"><time>{time}</time></span>{/if}
   {#each links as point, index (point.envelope.id)}
     {@const url = profileLink(point, services)}
-    {@const options = `Link options for ${url ? linkKey(url) : point.original_value}`}
+    <!-- A username with no page is told apart by its service and scope. -->
+    {@const address = url ? linkKey(url) : [point.service_slug, point.scope_value, point.original_value].filter(Boolean).join(' ')}
+    {@const options = `Link options for ${address}`}
     <!-- Two links that would read the same, such as one username on two sites, show their addresses instead. -->
-    {@const text = url && texts.indexOf(texts[index]) !== texts.lastIndexOf(texts[index]) ? linkKey(url) : texts[index]}
+    {@const text = texts.indexOf(texts[index]) !== texts.lastIndexOf(texts[index]) ? address : texts[index]}
     <span class="fact">
       {#if url}
         <a href={url.href} target="_blank" rel="noopener noreferrer" title={url.href}>{text}<ArrowUpRight size={12} aria-hidden="true" /></a>
