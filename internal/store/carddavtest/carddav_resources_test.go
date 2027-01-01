@@ -935,7 +935,7 @@ func TestCardDAVCandidateAcceptanceBindsPersonAndPreservesReviewedDecisions(t *t
 	personIDs := make([]int64, 2)
 	for index := range personIDs {
 		require.NoError(st.DB().QueryRowContext(t.Context(), st.Rebind(
-			`INSERT INTO persons (vcard_uid) VALUES (?) RETURNING id`),
+			`INSERT INTO persons (vcard_uid,display_name) VALUES (?, 'Local') RETURNING id`),
 			"local-uid-"+string(rune('a'+index))).Scan(&personIDs[index]))
 		_, err := st.AddPersonContactPointContext(t.Context(), personIDs[index], store.PersonContactPointInput{
 			AddressKind: store.ContactAddressEmail, OriginalValue: "shared@example.test",
@@ -944,6 +944,7 @@ func TestCardDAVCandidateAcceptanceBindsPersonAndPreservesReviewedDecisions(t *t
 		require.NoError(err)
 	}
 	input := carddavfixture.RemoteResource(book.CanonicalURL+"shared.vcf", "remote-shared", "Shared", "shared@example.test", `"one"`)
+	input.RemoteBody = bytes.Replace(input.RemoteBody, []byte("END:VCARD"), []byte("ADR:;;Road;;;;\r\nEND:VCARD"), 1)
 	_, err = st.ApplyCardDAVSyncPlanContext(t.Context(), carddavrecord.SyncPlan{
 		AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
 		SyncRevision: book.SyncRevision, Upserts: []carddavrecord.RemoteResource{input},
@@ -968,6 +969,9 @@ func TestCardDAVCandidateAcceptanceBindsPersonAndPreservesReviewedDecisions(t *t
 	assert.Equal(carddavrecord.GovernanceLocal, resource.Governance)
 	envelope, err := st.GetVCardResourceEnvelopeContext(t.Context(), "carddav:1", input.Href)
 	require.NoError(err)
+	addresses := storetest.MustPersonSnapshot(t, st, envelope.PersonID).Profile.Addresses
+	require.Len(addresses, 1)
+	assert.Equal(new("Road"), addresses[0].StreetAddress)
 	assert.Equal(candidates[0].RightID, envelope.PersonID)
 
 	refreshed := input

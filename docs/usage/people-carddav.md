@@ -405,6 +405,29 @@ A profile can still appear alongside the generated line if you spelled it
 differently in the remote address book or the provider rewrote it.
 Simultaneous local and remote edits can still cause a conflict.
 
+## Postal addresses
+
+Cards in subscribed books add postal addresses even when you already named
+the person or confirmed the match yourself. Later changes follow
+[the same rules as phone numbers and email addresses](#connect-cards-to-archived-identities).
+If a card matched someone already named and added no address, later syncs
+don't import addresses added to it. Sync reports address lines it can't read.
+
+Upgrading fills in addresses from saved cards in subscribed books once.
+Subscribing to a book does the same for its saved cards. Both skip a card with
+a pending write or an open conflict. Keeping the remote version in a conflict
+imports its addresses. Otherwise, they stay missing at least until a later
+change to that card syncs.
+
+Deleting a card, removing its book, or unsubscribing removes the addresses it
+added, unless another subscribed card has the same address. Unpublishing
+someone keeps them, even though it deletes the remote card.
+
+Publishing leaves a matching address line alone if msgvault didn't add it or
+track it as imported. If you later change the address, the card can show both.
+Merging two people who each have the same address also keeps both copies until
+you remove one.
+
 ## Connect cards to archived identities
 
 After upgrading to a version with participant binding, the next CardDAV sync
@@ -446,10 +469,10 @@ card are not considered. If that person has no name, a card from a subscribed
 book also gives them its name, emails, and phone numbers, tracked to the card.
 Renaming the person locally takes the display name back from the card.
 
-For cards you haven't published, phone numbers and email addresses keep
-updating after you rename, track, or tag someone, or split a merged profile.
-Sync keeps details you add by hand. If you remove a hand-added number or
-email address that the card also contains, sync can import it again. Remove
+For cards you haven't published, phone numbers, email addresses, and postal
+addresses keep updating after you rename, track, or tag someone, or split a
+merged profile. Sync keeps details you add by hand. If you remove a hand-added
+number or address that the card also contains, sync can import it again. Remove
 the imported copy to keep it off your profile.
 
 If you remove or replace an imported detail and the address book changes

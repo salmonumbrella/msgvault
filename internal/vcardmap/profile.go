@@ -156,6 +156,7 @@ type projectedProperty struct {
 	// survives a re-render instead of being dropped.
 	CarriedParameters []string
 	ImportedPhoneText string
+	ImportedAddress   *vcard.PostalAddress
 	UserAddress       string
 	// FullNameFallback marks the derived FN. It is rendered only when the card
 	// would otherwise carry no FN, which is decided where the tree is visible.
@@ -466,7 +467,11 @@ func projectAddress(address store.PersonAddress) (projectedProperty, bool, error
 	if projection.Property == "ADR" {
 		ownedParameters = addressOwnedParameters
 	}
-	return ownedProjection(ownerAddress, address.Envelope, ownedParameters, property), true, nil
+	projected := ownedProjection(ownerAddress, address.Envelope, ownedParameters, property)
+	if projection.Property == "ADR" && address.Envelope.Source == store.ProvenanceCardDAVImport {
+		projected.ImportedAddress = new(address.PostalAddress())
+	}
+	return projected, true, nil
 }
 
 func projectDates(

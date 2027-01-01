@@ -629,6 +629,11 @@ func (s *Store) SetCardDAVBookRolesContext(
 		} else if affected != 1 {
 			return ErrCardDAVAddressBookNotFound
 		}
+		if !current.IsSubscribed && roles.IsSubscribed {
+			if err := s.fillCardDAVAddressesTx(ctx, tx, bookID, nil, nil); err != nil {
+				return err
+			}
+		}
 		return s.cleanupCardDAVParticipantBindingsTx(ctx, tx)
 	})
 }

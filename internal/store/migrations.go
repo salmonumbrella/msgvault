@@ -132,6 +132,7 @@ const (
 	migrationCardDAVInferenceExportStateV2 = "carddav_inference_export_state_v2"
 	// V2 missed resolved keep-local cards without a desired publication.
 	migrationCardDAVInferenceExportStateV3 = "carddav_inference_export_state_v3"
+	migrationCardDAVAddresses              = "carddav_addresses"
 	migrationAttachmentBytesHash           = "attachment_bytes_hash_v1"
 	migrationConversationPolicyBootstrap   = "conversation_policy_bootstrap_v1"
 	// Hard deletes erase the message text person fact evidence quoted; this

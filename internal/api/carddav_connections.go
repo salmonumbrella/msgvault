@@ -345,6 +345,8 @@ func (c *CardDAVController) Sync(ctx context.Context, req CardDAVSyncRequest) (c
 			}
 		}
 		outcome.Books, outcome.Created, outcome.Updated, outcome.Removed = result.Books, result.Created, result.Updated, result.Removed
+		outcome.UnreadAddresses = result.UnreadAddresses
+		total.UnreadAddresses += result.UnreadAddresses
 		total.Books += result.Books
 		total.Created += result.Created
 		total.Updated += result.Updated

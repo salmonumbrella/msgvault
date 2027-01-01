@@ -2540,7 +2540,8 @@ func (s *Store) recomputePersonSplitActivityTx(
 // The merge journal predates any values imported while the people were
 // merged. Move those rows with their card after all ancestor restores.
 func moveSplitCardDAVValuesTx(ctx context.Context, tx *loggedTx, sourceID, newID int64) error {
-	for _, table := range []string{personNamesTableName, personmerge.PersonContactPointsTableName} {
+	for _, rule := range importedTables {
+		table := rule.table
 		if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET person_id = ?
 			WHERE person_id = ? AND source = ? AND EXISTS (
 				SELECT 1 FROM carddav_resources r WHERE r.person_id = ?

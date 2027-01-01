@@ -65,10 +65,11 @@ type PersonAddressVCardProjection struct {
 func (address PersonAddress) VCardProjection() (PersonAddressVCardProjection, bool, error) {
 	switch address.AddressKind {
 	case PersonAddressPostal:
-		value, label, err := address.postalVCardValue()
+		components, label, err := address.postalVCardValue()
 		if err != nil {
 			return PersonAddressVCardProjection{}, false, err
 		}
+		value := vcard.JoinStructuredText(components)
 		if strings.TrimSpace(value) == "" {
 			return PersonAddressVCardProjection{}, false, nil
 		}
@@ -109,36 +110,44 @@ func (address PersonAddress) VCardProjection() (PersonAddressVCardProjection, bo
 // LABEL over empty components (RFC 6350 section 6.3.1). An empty value means
 // the row has nothing to render and its existing occurrence, if any, is left
 // as residue.
-func (address PersonAddress) postalVCardValue() (string, *string, error) {
+func (address PersonAddress) postalVCardValue() ([]string, *string, error) {
 	components, err := address.postalVCardComponents()
 	if err != nil {
-		return "", nil, err
+		return nil, nil, err
 	}
 	if !allVCardComponentsBlank(components) {
-		return vcard.JoinStructuredText(components), address.Label, nil
+		return components, address.Label, nil
 	}
 	original := strings.TrimSpace(address.OriginalValue)
 	parsed, err := vcard.SplitStructuredText(original)
 	if err == nil && len(parsed) > 1 && !allVCardComponentsBlank(parsed) {
-		return vcard.JoinStructuredText(parsed), address.Label, nil
+		return parsed, address.Label, nil
+	}
+	if address.GeoURI != nil && original == ";;;;;;" {
+		return parsed, address.Label, nil
 	}
 	for _, text := range []*string{address.Label, address.FreeText, &original} {
 		if vcardProjectionParameterValue(text) != nil {
-			return vcard.JoinStructuredText(components), text, nil
+			return components, text, nil
 		}
 	}
-	return "", nil, nil
+	return nil, nil, nil
+}
+
+func (address PersonAddress) PostalAddress() vcard.PostalAddress {
+	return vcard.PostalAddress{
+		Parts: [7]string{derefString(address.PostOfficeBox), derefString(address.ExtendedAddress), derefString(address.StreetAddress),
+			derefString(address.Locality), derefString(address.Region), derefString(address.PostalCode), derefString(address.CountryName)},
+		ExtendedComponents: derefString(address.ExtendedComponents), CountryCode: derefString(address.CountryCode),
+		Label: derefString(address.Label), Geo: derefString(address.GeoURI), Timezone: derefString(address.Timezone),
+	}
 }
 
 // postalVCardComponents renders the seven typed ADR fields followed by any
 // components past them that ExtendedComponents carries.
 func (address PersonAddress) postalVCardComponents() ([]string, error) {
-	components := []string{
-		derefString(address.PostOfficeBox), derefString(address.ExtendedAddress),
-		derefString(address.StreetAddress), derefString(address.Locality),
-		derefString(address.Region), derefString(address.PostalCode),
-		derefString(address.CountryName),
-	}
+	parts := address.PostalAddress().Parts
+	components := parts[:]
 	if address.ExtendedComponents == nil || strings.TrimSpace(*address.ExtendedComponents) == "" {
 		return components, nil
 	}

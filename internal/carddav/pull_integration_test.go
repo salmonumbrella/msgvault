@@ -582,3 +582,25 @@ func TestSnapshotPreservesCDATAAddressDataBytes(t *testing.T) {
 	require.NoError(err)
 	assert.Equal([]byte(card), envelope.StoredBody)
 }
+
+func TestSnapshotPostalAddress(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const href = "/books/personal/ada.vcf"
+	card := cardResponseRaw(href, `"one"`, "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:ada\r\nFN:Ada\r\nADR:;;1 Example St;Lisbon;;;Portugal\r\nADR:;;;;;;\r\nEND:VCARD\r\n")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeDAVXML(t, w, syncResponse(card, ""))
+	}))
+	t.Cleanup(server.Close)
+	service, st, book := newPullService(t, server, false)
+	result, err := service.Sync(ctx, SyncOptions{Full: true})
+	require.NoError(t, err)
+	assert.Equal(t, 1, result.UnreadAddresses)
+	resource, err := carddavrepo.New(st.Core()).GetResource(ctx, book.ID, server.URL+href)
+	require.NoError(t, err)
+	require.NotNil(t, resource.PersonID)
+	profile, err := st.GetPersonProfileContext(ctx, *resource.PersonID)
+	require.NoError(t, err)
+	require.Len(t, profile.Addresses, 1)
+	assert.Equal(t, new("Lisbon"), profile.Addresses[0].Locality)
+}

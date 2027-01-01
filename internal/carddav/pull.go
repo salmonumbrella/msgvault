@@ -55,6 +55,7 @@ type SyncOptions struct {
 }
 
 type SyncResult struct {
+	UnreadAddresses  int                     `json:"unread_addresses,omitzero"`
 	Books            int                     `json:"books"`
 	Created          int                     `json:"created"`
 	Updated          int                     `json:"updated"`
@@ -65,16 +66,17 @@ type SyncResult struct {
 }
 
 type ConnectionSyncOutcome struct {
-	Connection   string `json:"connection"`
-	AccountID    int64  `json:"account_id,omitzero"`
-	RunID        *int64 `json:"run_id,omitempty"`
-	Status       string `json:"status" enum:"succeeded,partial,failed"`
-	Books        int    `json:"books"`
-	Created      int    `json:"created"`
-	Updated      int    `json:"updated"`
-	Removed      int    `json:"removed"`
-	ErrorCode    string `json:"error_code,omitempty"`
-	ErrorMessage string `json:"error_message,omitempty"`
+	UnreadAddresses int    `json:"unread_addresses,omitzero"`
+	Connection      string `json:"connection"`
+	AccountID       int64  `json:"account_id,omitzero"`
+	RunID           *int64 `json:"run_id,omitempty"`
+	Status          string `json:"status" enum:"succeeded,partial,failed"`
+	Books           int    `json:"books"`
+	Created         int    `json:"created"`
+	Updated         int    `json:"updated"`
+	Removed         int    `json:"removed"`
+	ErrorCode       string `json:"error_code,omitempty"`
+	ErrorMessage    string `json:"error_message,omitempty"`
 }
 
 // Sync fetches complete network plans before entering the store's fenced
@@ -174,6 +176,7 @@ func (s *Service) sync(ctx context.Context, options SyncOptions) (SyncResult, er
 		total.Books++
 		total.Created += applied.Created
 		total.Updated += applied.Updated
+		total.UnreadAddresses += applied.UnreadAddresses
 		total.Removed += applied.Removed
 	}
 	if err := s.reconcilePublications(operationCtx, recovered); err != nil {

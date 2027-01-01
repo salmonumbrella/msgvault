@@ -3656,6 +3656,9 @@ components:
             - partial
             - failed
           type: string
+        unread_addresses:
+          format: int64
+          type: integer
         updated:
           format: int64
           type: integer
@@ -18847,6 +18850,9 @@ components:
             - partial
             - failed
           type: string
+        unread_addresses:
+          format: int64
+          type: integer
         updated:
           format: int64
           type: integer

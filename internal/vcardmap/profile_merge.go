@@ -123,8 +123,12 @@ func mergeProjectedProperties(
 		return vcard.ResourceEnvelope{}, err
 	}
 	stale := staleMappedOccurrences(envelope, bindings, retainedOwners)
-	bindings = dropRedundantAppends(envelope, bindings, stale)
-	edits, err := projectedEdits(envelope, bindings)
+	details, _, err := vcard.ReadCardDetails(envelope.RenderMetadata.StoredVersion, envelope.PropertyTree)
+	if err != nil {
+		return vcard.ResourceEnvelope{}, err
+	}
+	bindings = dropRedundantAppends(envelope, bindings, stale, details)
+	edits, err := projectedEdits(envelope, bindings, details)
 	if err != nil {
 		return vcard.ResourceEnvelope{}, err
 	}
@@ -275,12 +279,12 @@ func staleMappedOccurrences(
 	return stale
 }
 
-// dropRedundantAppends leaves an existing FN, address or chat profile
+// dropRedundantAppends leaves a matching FN, address or chat profile
 // unowned when it can stand in for a derived property. Stale occurrences
 // cannot stand in because the merge will delete them.
 func dropRedundantAppends(
 	envelope vcard.ResourceEnvelope, bindings []projectedBinding,
-	stale []vcard.PropertyIdentity,
+	stale []vcard.PropertyIdentity, details []vcard.CardDetail,
 ) []projectedBinding {
 	taken := claimedKeys(bindings)
 	for _, identity := range stale {
@@ -288,7 +292,7 @@ func dropRedundantAppends(
 	}
 	kept := make([]projectedBinding, 0, len(bindings))
 	for _, binding := range bindings {
-		if binding.appended() && redundantAppend(binding, envelope, taken) {
+		if binding.appended() && redundantAppend(binding, envelope, taken, details) {
 			continue
 		}
 		kept = append(kept, binding)
@@ -296,7 +300,17 @@ func dropRedundantAppends(
 	return kept
 }
 
-func redundantAppend(binding projectedBinding, envelope vcard.ResourceEnvelope, taken map[string]struct{}) bool {
+func redundantAppend(binding projectedBinding, envelope vcard.ResourceEnvelope, taken map[string]struct{}, details []vcard.CardDetail) bool {
+	if binding.property.Property.Name == "ADR" {
+		projected, _, err := vcard.ReadCardDetails(vcard.Version40, []vcard.PropertyOccurrence{{Property: binding.property.Property}})
+		if err != nil || len(projected) != 1 {
+			return false
+		}
+		return slices.ContainsFunc(details, func(d vcard.CardDetail) bool {
+			_, used := taken[d.Occurrence.Identity.Key()]
+			return !used && d.Address.Same(*projected[0].Address)
+		})
+	}
 	if binding.property.FullNameFallback {
 		return hasUnclaimedFullName(envelope.PropertyTree, taken)
 	}
@@ -346,7 +360,7 @@ func hasUnclaimedFullName(tree []vcard.PropertyOccurrence, taken map[string]stru
 // has no field for; an appended one drops a PROP-ID the card already uses on
 // the same property, since PROP-ID must be unique per property name.
 func projectedEdits(
-	envelope vcard.ResourceEnvelope, bindings []projectedBinding,
+	envelope vcard.ResourceEnvelope, bindings []projectedBinding, details []vcard.CardDetail,
 ) ([]vcard.PropertyEdit, error) {
 	occurrences := occurrencesByKey(envelope.PropertyTree)
 	usedPropIDs := propIDsInUse(envelope.PropertyTree)
@@ -363,6 +377,13 @@ func projectedEdits(
 			original := occurrences[binding.identity.Key()].Property
 			if binding.property.Owner.Table == ownerChatHandle.table && vcard.SameChatProfile(identified, original) {
 				continue
+			}
+			if address := binding.property.ImportedAddress; address != nil {
+				if slices.ContainsFunc(details, func(d vcard.CardDetail) bool {
+					return d.Occurrence.Identity.Equal(binding.identity) && *d.Address == *address
+				}) {
+					continue
+				}
 			}
 			property = binding.property.withCarriedParameters(identified, original)
 		}

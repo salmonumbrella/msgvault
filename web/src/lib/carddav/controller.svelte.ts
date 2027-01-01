@@ -291,7 +291,7 @@ export class CardDAVController {
           this.syncError = `CardDAV sync ${data.status}. Connections needing attention: ${names.join(', ')}.`;
         }
         if (succeeded) {
-          this.syncStatus = 'CardDAV sync completed.';
+          this.syncStatus = 'CardDAV sync completed.' + (data.unread_addresses ? ` Unread addresses: ${data.unread_addresses}.` : '');
         }
       } else if (isCardDAVPausedForUpgrade(response.status, error?.error)) {
         this.syncError = CARDDAV_PAUSED_FOR_UPGRADE_MESSAGE;

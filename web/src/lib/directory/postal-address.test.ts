@@ -115,4 +115,12 @@ it('displays free text then the original value when no components are available'
   const row = { ...postal(), street_address: '' };
   expect(postalAddressText({ ...row, free_text: 'Maple Avenue' })).toBe('Maple Avenue');
   expect(postalAddressText(row)).toBe('12 Maple Ave');
+  expect(postalAddressText({ ...row, original_value: ';;;;;;', geo_uri: 'geo:1,2' })).toBe('geo:1,2');
+});
+
+it('displays nonempty extended components without positional separators', () => {
+  expect(postalAddressText(postal('Lane', { extended_components: ';;;;;;;Lab 3;;Floor 2' })))
+    .toBe('Lane, Lab 3, Floor 2');
+  expect(postalAddressText(postal('Lane', { extended_components: 'Lab 3' }))).toBe('Lane, Lab 3');
+  expect(postalAddressText(postal('Lane', { extended_components: ';;;;;;;Room A\\;B' }))).toBe('Lane, Room A;B');
 });
