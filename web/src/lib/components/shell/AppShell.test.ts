@@ -2064,6 +2064,35 @@ describe('AppShell', () => {
     }
   });
 
+  it('opens People from a Settings tag with only that tag filtered', async () => {
+    window.history.replaceState(null, '', `/?explore=${encodeURIComponent(JSON.stringify({
+      workspace: 'settings', identityQuery: 'Synthetic', relationshipFacet: 'domains', relationshipCadence: 'overdue',
+      directoryContactState: 'inactive', directoryOrganization: 'Example Org', directoryPrimaryChannel: 'email',
+      directoryLastContactAfter: '2026-01-01', directoryLastContactBefore: '2026-02-01', peopleDuplicates: true
+    }))}`);
+    let openTag: ((tag: string) => void) | undefined;
+    const settings = createRawSnippet<unknown[]>((...args) => ({
+      render: () => '<main aria-label="Settings tag fixture"></main>',
+      setup: () => { openTag = (args[11] as () => (tag: string) => void)(); }
+    }));
+    const state = new ExploreState(window);
+    const rendered = render(AppShell, {
+      client: createAPIClient(vi.fn()), state, enabled: false, settings: settings as never
+    });
+    try {
+      expect(await screen.findByRole('main', { name: 'Settings tag fixture' })).toBeDefined();
+      openTag!('vc');
+      expect(state.current).toMatchObject({
+        workspace: 'relationships', relationshipFacet: 'people', relationshipSaved: true, directoryCategory: 'vc',
+        identityQuery: '', relationshipCadence: '', directoryContactState: '', directoryOrganization: '',
+        directoryPrimaryChannel: '', directoryLastContactAfter: '', directoryLastContactBefore: '', peopleDuplicates: false
+      });
+    } finally {
+      rendered.unmount();
+      state.destroy();
+    }
+  });
+
   it.each(['constructor', 'toString', '__proto__'] as const)(
     'does not pass inherited Settings authority %s to the Settings workspace',
     async (settingsAuthority) => {

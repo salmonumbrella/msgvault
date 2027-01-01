@@ -122,7 +122,8 @@
       () => void,
       OperationsController,
       () => Promise<void>,
-      (personID: number) => void
+      (personID: number) => void,
+      (tag: string) => void
     ]>;
     searchModeDefault?: ExploreSearchMode;
     onLogout?: () => void;
@@ -266,6 +267,16 @@
   function openDirectoryPerson(personID: number): void {
     beforeCommit();
     exploreState.commitNavigation({ workspace: 'relationships', directoryPersonID: personID, peopleDuplicates: false, relationshipTarget: null, relationshipFiles: false });
+  }
+  // People shows only this tag, whatever its list was filtered by before.
+  function openDirectoryTag(tag: string): void {
+    commitNavigation({
+      workspace: 'relationships', relationshipFacet: 'people', relationshipSaved: true, directoryCategory: tag,
+      identityQuery: '', relationshipShowAll: false, relationshipCadence: '', relationshipDueWithinDays: null,
+      directoryContactState: '', directoryOrganization: '', directoryPrimaryChannel: '',
+      directoryLastContactAfter: '', directoryLastContactBefore: '',
+      peopleDuplicates: false, directoryPersonID: null, relationshipTarget: null, relationshipFiles: false,
+    });
   }
   function announceOperation(message: string): void {
     operationAnnouncement = { key: ++operationAnnouncementKey, message };
@@ -1454,7 +1465,8 @@
           () => void shellData.jobs.refresh(true),
           operationsController,
           () => directoryController.reloadFirstPage(),
-          openDirectoryPerson
+          openDirectoryPerson,
+          openDirectoryTag
         )}{/if}
       {:else if exploreState.current.workspace === 'timeline'}
         <TimelineWorkspace
