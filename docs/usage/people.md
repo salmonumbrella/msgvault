@@ -61,11 +61,21 @@ format that matches the export.
 | LinkedIn → Get a copy of your data → Connections | `Connections.csv` | `linkedin-csv` |
 | Facebook → Download your information → JSON → Friends and followers | `friends.json` | `facebook-json` |
 
-Run the command to preview the file on your configured daemon. Answer
-`yes` to upload it again and save, or `no` to leave the archive unchanged.
-The daemon checks matches again when you save. If your address book
-automatically publishes every person, it publishes imported people at the
-next sync.
+In the Web UI, open **Settings › Contacts** and find **Import contacts from a
+file**:
+
+1. Select the tab for your export: Apple, Google, LinkedIn or Facebook.
+2. Drop the file or choose it. The preview counts new people, matches and
+   entries to review, and saves nothing.
+3. Select **Import** to save, or **Cancel** to leave the archive unchanged.
+4. If entries need review, select **Review possible duplicates**.
+
+**Recent imports** lists the 20 latest imports from the Web UI and the command
+line. **Not finished** marks an import that stopped early or is still running.
+
+From the command line, run `msgvault person import` to preview the file on
+your configured daemon. Answer `yes` to upload it again and save, or `no` to
+leave the archive unchanged.
 
 ```bash
 msgvault person import contacts.vcf --format vcard
@@ -75,8 +85,12 @@ For scripts, `--json` prints only the preview. Add `--yes` to save without
 a prompt and print only the final JSON report. A preview saves no people,
 participants, review pairs or report.
 
+Either way, the daemon checks matches again when you save. If your address book
+automatically publishes every person, it publishes imported people at the
+next sync.
+
 **A newer Facebook export adds every friend again.** Facebook supplies
-names without addresses. Check **New** before saving.
+names without addresses. Check the number of new people before saving.
 
 Each file can contain up to 5,000 named entries and weigh up to 10 MiB.
 For a large address book, export smaller selections or turn off photo export
