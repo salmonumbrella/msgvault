@@ -726,11 +726,12 @@ Ask searches the subject and text of email and chat messages. It leaves out
 messages you sent, automated senders, messages deleted at their source, and chats
 that [default search leaves out](/docs/configuration/#conversation-archive-tiers).
 
-Ask drops words such as "who" and "loves" and searches for the rest. One message
-must contain every remaining word, in any order:
+Ask drops words such as "who", "loves", "wrote", "talked", and "emailed", and
+searches for the rest as typed. One message must contain every remaining word,
+in any order:
 
-- Longer words that start the same way match too. "Who climbs?" finds
-  "climbing", but "hiking" does not find "hike".
+- Longer words that start with yours match too: "climb" finds "climbing", but
+  "climbs" does not.
 - A quoted phrase must appear as written, though its last word can be longer:
   `"natural wine"` also finds "natural winery".
 - Punctuation is ignored, so `C++` finds every word that starts with "c".
@@ -745,9 +746,10 @@ Ask does not search messages when:
 
 - you ask one of the seven questions above, use only filters, or name no topic,
   as in "Who do I know?"
-- the question contains a saved person's whole name
-- you ask for an email address or phone number that a saved person has, or an
-  email domain found in someone's profile
+- the question is just a saved person's name, first name, or last name, without
+  quotes, as in "Who is Ana Silva?"
+- you ask for an email address, email domain, or phone number that a saved
+  person has
 - nobody matches the filters
 
 A matching message is a lead, not proof:

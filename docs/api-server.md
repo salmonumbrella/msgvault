@@ -276,7 +276,7 @@ over 500 characters returns `400 invalid_question`.
 | `general` | Set for the seven questions about contact history or missing details: `not_contacted_3_months`, `overdue`, `keeping_in_touch`, `not_keeping_in_touch`, `missing_email`, `missing_phone`, or `missing_place` |
 | `total` | Everyone who matched, including people beyond the first 30 |
 | `results` | Up to 30 people |
-| `message_terms` | The words and phrases searched for in messages. One message must contain them all. A word can be shortened, such as `climb` for "climbs". |
+| `message_terms` | The words and phrases searched for in messages. One message must contain them all. |
 | `lanes` | Set when message search was incomplete. `messages` is `partial` when more than 2,000 messages matched or the search fell back to subjects and snippets, so people or counts may be missing. It is `unavailable` when message search failed; the profile matches still return with status `200`. |
 | `narrow` | When more than 30 match, up to six narrower questions, each with its `facet`, `count`, and `question` |
 
