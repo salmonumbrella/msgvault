@@ -74,7 +74,7 @@
 </script>
 
 {#snippet cost(total: Pick<UsageTotal, 'cost' | 'unpriced'>)}
-  {moneyText(total.cost)}{#if total.unpriced},{' '}<span class="sub">some calls have no cost recorded</span>{/if}
+  {moneyText(total.cost)}{#if total.unpriced}{' '}<span class="sub">some calls have no cost recorded</span>{/if}
 {/snippet}
 
 {#snippet provider(name: string | null, model: string | null)}
@@ -117,10 +117,10 @@
           {#snippet header()}
             <TableHeaderCell label="Feature" />
             <TableHeaderCell label="Provider and model" />
-              <TableHeaderCell label="Calls" numeric />
-              <TableHeaderCell label={TOKENS} numeric />
-              <TableHeaderCell label="Cost" numeric />
-              <TableHeaderCell label="Failed" numeric />
+            <TableHeaderCell label="Calls" numeric />
+            <TableHeaderCell label={TOKENS} numeric />
+            <TableHeaderCell label="Cost" numeric />
+            <TableHeaderCell label="Failed" numeric />
           {/snippet}
           {#each byFeature as group (group.key)}
             <tr>
@@ -142,10 +142,10 @@
         <Table aria-label="Usage by day" class="usage-table" zebra={false} unsorted>
           {#snippet header()}
             <TableHeaderCell label="Day (UTC)" />
-              <TableHeaderCell label="Calls" numeric />
-              <TableHeaderCell label={TOKENS} numeric />
-              <TableHeaderCell label="Cost" numeric />
-              <TableHeaderCell label="Failed" numeric />
+            <TableHeaderCell label="Calls" numeric />
+            <TableHeaderCell label={TOKENS} numeric />
+            <TableHeaderCell label="Cost" numeric />
+            <TableHeaderCell label="Failed" numeric />
           {/snippet}
           {#each byDay as group (group.key)}
             <tr>
@@ -269,6 +269,10 @@
   .model-usage :global(.by-day[open] > .kit-disclosure__summary) {
     margin-bottom: var(--field-gap);
   }
+  /* The table keeps the same left edge as the others. */
+  .model-usage :global(.by-day > .kit-disclosure__content) {
+    padding-left: 0;
+  }
   /* Each table scrolls sideways in its own box, so the page never does. */
   .model-usage :global(.kit-scrollbox.usage-scroll) {
     min-width: 0;
@@ -315,7 +319,11 @@
   }
   @media (max-width: 640px) {
     .model-usage :global(.usage-table .kit-table) {
-      min-width: 48rem;
+      min-width: 50rem;
+    }
+    /* A cost note scrolled out of view must not make its row taller. */
+    td .sub {
+      white-space: nowrap;
     }
     .model-usage :global(.usage-table th) {
       white-space: nowrap;
