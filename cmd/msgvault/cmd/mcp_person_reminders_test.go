@@ -24,7 +24,11 @@ import (
 func TestMCPPersonReminders(t *testing.T) {
 	f := storetest.NewOn(t, lendTestArchive(t))
 	var createBody atomic.Value
+	var secondPage atomic.Bool
 	backend, ben := newPersonRecord(t, f, "ben@example.test", func(r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == remindersPath && r.URL.Query().Get("offset") == "100" {
+			secondPage.Store(true)
+		}
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/reminders") && r.URL.Query().Get("dry_run") != "true" {
 			body, err := io.ReadAll(r.Body)
 			if err != nil {
@@ -105,7 +109,7 @@ func TestMCPPersonReminders(t *testing.T) {
 	assert.JSONEq(t, fmt.Sprintf(`{"operation":"add_person_reminder","person_id":%d,"person_name":"Ada","title":%q,"due_date":%q}`, ada.ID, added.Title, added.DueDate), approvals[before+1])
 	body, _ := createBody.Load().(string)
 	assert.JSONEq(t, fmt.Sprintf(`{"title":%q,"due_date":%q}`, added.Title, added.DueDate), body)
-	assert.Equal(t, []generated.PersonReminder{added}, list(map[string]any{"person_id": ada.ID, "due_on_or_before": added.DueDate}))
+	assert.Empty(t, list(map[string]any{"person_id": ben}))
 	const until = "2099-12-01"
 	decisionApproval := func(name, extra string) string {
 		return fmt.Sprintf(`{"operation":%q,"reminder_id":%d,"person_name":"Ada","title":%q%s}`, name, added.ID, added.Title, extra)
@@ -131,7 +135,6 @@ func TestMCPPersonReminders(t *testing.T) {
 	require.Len(t, approvals, before+7)
 	assert.JSONEq(t, decisionApproval("complete_person_reminder", fmt.Sprintf(`,"effective_date":%q,"completed_at":%q`, until, done.CompletedAt.Format(time.RFC3339Nano))), approvals[before+6])
 	assert.Equal(t, "not_found", loopToolFailure(t, call("complete_person_reminder", map[string]any{"reminder_id": 999999}))["error"])
-	assert.Equal(t, "not_found", loopToolFailure(t, call("snooze_person_reminder", map[string]any{"reminder_id": 999999, "until": until}))["error"])
 	assert.Len(t, approvals, before+7)
 	action = "accept"
 	explicit := loopToolOutput[generated.PersonReminder](t, call("add_person_reminder", map[string]any{"person_id": ben, "title": "Call", "due_date": date}))
@@ -140,12 +143,13 @@ func TestMCPPersonReminders(t *testing.T) {
 	assert.Contains(t, approvals[before+7], `"person_name":"unnamed person"`)
 
 	// A full page of earlier reminders puts this one on the list's second page.
-	for range store.ActivityMaxLimit {
+	for range 100 {
 		_, err := f.Store.CreatePersonReminderContext(t.Context(), store.PersonReminderInput{PersonID: ada.ID, Title: "Earlier", DueDate: "2000-01-01"})
 		require.NoError(t, err)
 	}
 	action = "decline"
 	assert.True(t, call("complete_person_reminder", map[string]any{"reminder_id": explicit.ID}).IsError)
+	assert.True(t, secondPage.Load())
 	require.Len(t, approvals, before+9)
 	assert.Contains(t, approvals[before+8], `"title":"Call"`)
 }

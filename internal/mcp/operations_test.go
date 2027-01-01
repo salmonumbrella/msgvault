@@ -228,5 +228,6 @@ func TestPersonReminderCatalog(t *testing.T) {
 	}
 	assert.ElementsMatch(t, names, got)
 	opts.DelegatedOnly = true
+	opts.GrantPermissions = []string{"search.read", "message.read", "attachment.read", "stats.read", "calendar.event.read", "calendar.read", "verification.read"}
 	assert.Empty(t, operationalCatalog(opts, true))
 }

@@ -184,8 +184,10 @@ func (b *daemonMCPOperations) reminderDecisionDetails(ctx context.Context, name 
 	if err != nil || name == "snooze_person_reminder" && !store.IsValidLocalDate(input.Until) {
 		return nil, &mcpserver.OperationRefusalError{Code: invalidArguments}
 	}
-	query := generated.ListRemindersQuery{IncludeCompleted: new(true), Limit: new(int64(store.ActivityMaxLimit))}
-	for offset := int64(0); ; offset += int64(store.ActivityMaxLimit) {
+	// Leave room under the 1 MiB response cap for maximum-length titles.
+	const pageSize = 100
+	query := generated.ListRemindersQuery{IncludeCompleted: new(true), Limit: new(int64(pageSize))}
+	for offset := int64(0); ; offset += pageSize {
 		query.Offset = &offset
 		result, err := readMCPOperationJSON[generated.PersonRemindersResponse](ctx, b.client, http.MethodGet, remindersPath, &generated.ListRemindersRequestOptions{Query: &query}, http.StatusOK)
 		if err != nil || result.IsError {
@@ -207,7 +209,7 @@ func (b *daemonMCPOperations) reminderDecisionDetails(ctx context.Context, name 
 			}
 			return details, nil
 		}
-		if len(page.Reminders) < store.ActivityMaxLimit {
+		if len(page.Reminders) < pageSize {
 			return nil, &mcpserver.OperationRefusalError{Code: "not_found"}
 		}
 	}
