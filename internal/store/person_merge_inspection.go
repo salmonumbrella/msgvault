@@ -786,25 +786,34 @@ type PersonSuccessor struct {
 // the alias on the source, so also count live holders of absorbed participants.
 func (s *Store) GetPersonSuccessorContext(ctx context.Context, id int64) (*PersonSuccessor, error) {
 	var result PersonSuccessor
-	err := s.db.QueryRowContext(ctx, s.Rebind(`WITH retired AS (
-		SELECT m.id, a.surviving_person_id, m.current_person_id
+	err := s.db.QueryRowContext(ctx, s.Rebind(`WITH RECURSIVE retired AS (
+		SELECT m.id, m.absorbed_person_id, a.surviving_person_id, m.current_person_id
 		FROM person_merges m LEFT JOIN person_uid_aliases a ON a.retired_uid = m.absorbed_uid
 		WHERE m.absorbed_person_id = ? AND NOT EXISTS (SELECT 1 FROM persons WHERE id = m.absorbed_person_id)
 	), absorbed AS (
-		SELECT l.participant_id, l.split_id FROM person_merge_participants l
+		SELECT l.participant_id FROM person_merge_participants l
 		JOIN retired r ON r.id = l.merge_id WHERE l.origin_side = 'absorbed'
 	), holders AS (
 		SELECT COALESCE(surviving_person_id, current_person_id) AS person_id FROM retired
 		UNION
 		SELECT b.person_id FROM person_participants b JOIN absorbed a ON a.participant_id = b.participant_id
+	), restored(person_id) AS (
+		SELECT absorbed_person_id FROM retired
+		UNION
+		SELECT sp.new_person_id FROM restored r
+		JOIN person_merges m ON m.absorbed_person_id = r.person_id
+		JOIN person_splits sp ON sp.merge_id = m.id OR sp.id IN (
+			SELECT split_id FROM person_merge_participants
+			WHERE merge_id = m.id AND origin_side = 'absorbed'
+		)
 	)
 	SELECT p.id, COALESCE(p.display_name, ''), EXISTS (
-		SELECT 1 FROM person_splits sp WHERE sp.new_person_id = p.id
+		SELECT 1 FROM restored WHERE person_id = p.id
 		AND p.id IN (SELECT surviving_person_id FROM retired)
-		AND (sp.merge_id IN (SELECT id FROM retired) OR sp.id IN (SELECT split_id FROM absorbed))
 	)
-	FROM persons p JOIN holders h ON h.person_id = p.id
-	WHERE (SELECT COUNT(person_id) FROM holders) = 1`), id).
+	FROM persons p
+	WHERE p.id IN (SELECT COALESCE(surviving_person_id, current_person_id) FROM retired)
+	  AND (SELECT COUNT(person_id) FROM holders) = 1`), id).
 		Scan(&result.PersonID, &result.DisplayName, &result.Restored)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrPersonNotFound

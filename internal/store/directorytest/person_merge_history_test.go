@@ -44,7 +44,7 @@ func TestRecentPersonMerges(t *testing.T) {
 
 func TestPersonSuccessor(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"chain", "restored", "partial", "deleted", "living"} {
+	for _, scenario := range []string{"chain", "split chain", "restored", "restored twice", "reused", "partial", "deleted", "living"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
 			st := testutil.NewTestStore(t)
@@ -60,25 +60,41 @@ func TestPersonSuccessor(t *testing.T) {
 			switch scenario {
 			case "deleted":
 				require.NoError(t, st.DeletePersonContext(ctx, old.ID, old.Revision))
-			case "chain", "restored", "partial":
+			case "chain", "split chain", "restored", "restored twice", "reused", "partial":
 				middle := storetest.MustPromotedPerson(ctx, t, st, "middle@example.com", "Middle")
 				merged := mergeHistoryPeople(t, st, middle, old)
-				if scenario == "chain" {
-					last := storetest.MustPromotedPerson(ctx, t, st, "last@example.com", "Last")
-					want = &mergeHistoryPeople(t, st, last, &merged.Person).Person
-					break
+				split := func(m *store.PersonMergeResult, ids []int64) *store.Person {
+					t.Helper()
+					result, err := st.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
+						SourcePersonID: m.Person.ID, MergeID: m.Merge.ID, ParticipantIDs: ids,
+						ExpectedSourceRevision: m.Person.Revision, IdempotencyKey: "split-" + m.Person.VCardUID, Actor: "test",
+					})
+					require.NoError(t, err)
+					return &result.NewPerson
 				}
 				ids := []int64{first, second}
-				if scenario == "partial" {
-					ids = ids[:1]
-				}
-				split, err := st.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
-					SourcePersonID: middle.ID, MergeID: merged.Merge.ID, ParticipantIDs: ids,
-					ExpectedSourceRevision: merged.Person.Revision, IdempotencyKey: "split", Actor: "test",
-				})
-				require.NoError(t, err)
-				if scenario == "restored" {
-					want = &split.NewPerson
+				switch scenario {
+				case "chain", "split chain":
+					last := storetest.MustPromotedPerson(ctx, t, st, "last@example.com", "Last")
+					next := mergeHistoryPeople(t, st, last, &merged.Person)
+					want = &next.Person
+					if scenario == "split chain" {
+						want = split(next, merged.Person.ParticipantIDs)
+					}
+				case "partial":
+					split(merged, ids[:1])
+				case "restored":
+					want = split(merged, ids)
+				case "restored twice":
+					restored := split(merged, ids)
+					last := storetest.MustPromotedPerson(ctx, t, st, "last@example.com", "Last")
+					want = split(mergeHistoryPeople(t, st, last, restored), ids)
+				case "reused":
+					restored := split(merged, ids)
+					require.NoError(t, st.DeletePersonContext(ctx, restored.ID, restored.Revision))
+					_, created, err := st.CreatePersonFromParticipant(first)
+					require.NoError(t, err)
+					require.True(t, created)
 				}
 			}
 			got, err := st.GetPersonSuccessorContext(ctx, old.ID)
@@ -88,7 +104,7 @@ func TestPersonSuccessor(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, want.ID, got.PersonID)
-			assert.Equal(t, scenario == "restored", got.Restored)
+			assert.Equal(t, scenario == "restored" || scenario == "restored twice", got.Restored)
 			if want.DisplayName != nil {
 				assert.Equal(t, *want.DisplayName, got.DisplayName)
 			}
