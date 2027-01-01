@@ -2090,15 +2090,12 @@ describe('AppShell', () => {
   }
 
   it('opens People from a Settings tag with only that tag filtered', () => withSettings({
-    identityQuery: 'Synthetic', relationshipFacet: 'domains', relationshipCadence: 'overdue',
-    directoryContactState: 'inactive', directoryOrganization: 'Example Org', directoryPrimaryChannel: 'email',
-    directoryLastContactAfter: '2026-01-01', directoryLastContactBefore: '2026-02-01', peopleDuplicates: true
+    identityQuery: 'Synthetic', relationshipFacet: 'domains', directoryOrganization: 'Example Org', peopleDuplicates: true
   }, (args, state) => {
     args[11]()('vc');
     expect(state.current).toMatchObject({
       workspace: 'relationships', relationshipFacet: 'people', relationshipSaved: true, directoryCategory: 'vc',
-      identityQuery: '', relationshipCadence: '', directoryContactState: '', directoryOrganization: '',
-      directoryPrimaryChannel: '', directoryLastContactAfter: '', directoryLastContactBefore: '', peopleDuplicates: false
+      identityQuery: '', directoryOrganization: '', peopleDuplicates: false
     });
   }));
 

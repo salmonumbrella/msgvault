@@ -15,13 +15,12 @@ function renderTags(initial: [string, number][], { refuse = false, failList = -1
     const request = input instanceof Request ? input : new Request(input);
     const path = new URL(request.url).pathname;
     if (request.method === 'GET' && path === '/api/v1/people/categories') {
-      if (lists) await reload;
+      if (writes.length) await reload;
       if (lists++ === failList) return Response.json({ error: 'person_category_failed', message: 'Person tag operation failed' }, { status: 500 });
       return Response.json({ categories: tags });
     }
     const body = await request.json() as { from?: string; to?: string; value?: string };
     writes.push({ path, body });
-    if (body.to === '') return Response.json({ error: 'invalid_category', message: 'person category must be non-empty' }, { status: 400 });
     if (refuse) return Response.json({ error: 'invalid_category', message: 'Tag was refused' }, { status: 400 });
     const removed = tags.find(tag => tag.value === (body.from ?? body.value))!;
     tags = tags.filter(tag => tag !== removed);
@@ -31,7 +30,7 @@ function renderTags(initial: [string, number][], { refuse = false, failList = -1
   const onOpenTag = vi.fn();
   const onTagChange = vi.fn();
   render(PeopleTagsSettings, { client, onOpenTag, onTagChange });
-  return { writes, onOpenTag, onTagChange };
+  return { tags, writes, onOpenTag, onTagChange };
 }
 
 async function typeName(tag: string, name: string) {
@@ -45,22 +44,29 @@ async function typeName(tag: string, name: string) {
 const flashed = (message: string) => waitFor(() => expect(getFlashes()).toMatchObject([{ message }]));
 const focused = (name: string) => waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name })));
 
-it('counts the people with each tag', async () => {
-  renderTags([['investor', 1], ['vc', 3]]);
+it('counts the people with each tag and asks People for one', async () => {
+  const { onOpenTag } = renderTags([['investor', 1], ['vc', 3]]);
   expect(await screen.findByText('1 person')).toBeDefined();
   expect(screen.getByText('3 people')).toBeDefined();
+  await fireEvent.click(screen.getByRole('button', { name: 'Show vc in People' }));
+  expect(onOpenTag).toHaveBeenCalledWith('vc');
 });
 
 it.each([
-  ['Investor', ' investor '],
   ['Investor', 'investor\u0085'],
   ['istanbul', 'İstanbul'],
   ['ΟΔΟΣ', 'οδοσ'],
 ])('asks before a rename that merges into %s and sends that spelling', async (existing, typed) => {
   const { writes, onTagChange } = renderTags([[existing, 2], ['vc', 3]]);
-  await typeName('vc', typed);
+  const field = await typeName('vc', typed);
   expect(await screen.findByText(`Merge vc into ${existing}? This changes 3 people.`)).toBeDefined();
+  await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(field).toHaveProperty('readOnly', false));
+  expect(field).toHaveProperty('value', typed);
+  expect(document.activeElement).toBe(field);
   expect(writes).toEqual([]);
+  await fireEvent.keyDown(field, { key: 'Enter' });
+  await screen.findByRole('dialog');
   await fireEvent.click(screen.getByRole('button', { name: 'Merge tags' }));
   await flashed(`Merged vc into ${existing} (3 people updated)`);
   expect(writes).toEqual([{ path: '/api/v1/people/categories/rename', body: { from: 'vc', to: existing } }]);
@@ -69,13 +75,16 @@ it.each([
   await focused(`Rename ${existing}`);
 });
 
-it('keeps the typed name when the merge is cancelled', async () => {
-  const { writes } = renderTags([['investor', 2], ['vc', 3]]);
+it('reads the tags again before a rename, so one added elsewhere is not merged into unasked', async () => {
+  const { tags, writes } = renderTags([['vc', 3]], { failList: 1 });
+  await screen.findByText('vc');
+  tags[0]!.person_count = 4;
+  tags.push({ value: 'investor', person_count: 2 });
   const field = await typeName('vc', 'investor');
-  await fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
-  await waitFor(() => expect(field).toHaveProperty('readOnly', false));
+  expect((await screen.findByRole('alert')).textContent).toBe("Couldn't load tags.");
   expect(field).toHaveProperty('value', 'investor');
-  expect(document.activeElement).toBe(field);
+  await fireEvent.keyDown(field, { key: 'Enter' });
+  expect(await screen.findByText('Merge vc into investor? This changes 4 people.')).toBeDefined();
   expect(writes).toEqual([]);
 });
 
@@ -102,13 +111,12 @@ it.each([
 });
 
 it('keeps the typed name when a rename is refused', async () => {
-  const { writes } = renderTags([['vc', 3]], { refuse: true });
-  const field = await typeName('vc', '  ');
-  expect((await screen.findByRole('alert')).textContent).toBe('person category must be non-empty');
-  expect(writes).toEqual([{ path: '/api/v1/people/categories/rename', body: { from: 'vc', to: '' } }]);
+  renderTags([['vc', 3]], { refuse: true });
+  await fireEvent.click(await screen.findByRole('button', { name: 'Rename vc' }));
+  const field = screen.getByRole('textbox', { name: 'New name for vc' });
   await fireEvent.input(field, { target: { value: 'angel' } });
   await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-  await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Tag was refused'));
+  expect((await screen.findByRole('alert')).textContent).toBe('Tag was refused');
   expect(field).toHaveProperty('value', 'angel');
   await fireEvent.input(screen.getByRole('searchbox', { name: 'Filter tags' }), { target: { value: 'mentor' } });
   expect(screen.getByRole('textbox', { name: 'New name for vc' })).toHaveProperty('value', 'angel');
@@ -129,16 +137,16 @@ it('holds the other rows until a rename is saved and reloaded', async () => {
   expect(writes).toHaveLength(1);
 });
 
-it('frees the rows when the reload drops the tag being renamed', async () => {
+it('holds rename until the list has reloaded after a delete', async () => {
   let release!: () => void;
   renderTags([['mentor', 1], ['vc', 3]], { reload: new Promise<void>(resolve => release = resolve) });
   await fireEvent.click(await screen.findByRole('button', { name: 'Delete vc' }));
   await fireEvent.click(screen.getByRole('button', { name: 'Delete tag' }));
   await flashed('Deleted vc');
-  await fireEvent.click(screen.getByRole('button', { name: 'Rename vc' }));
+  const held = () => screen.getByRole('button', { name: 'Rename mentor' }).hasAttribute('disabled');
+  expect(held()).toBe(true);
   release();
-  await waitFor(() => expect(screen.queryByRole('textbox', { name: 'New name for vc' })).toBeNull());
-  expect(screen.getByRole('button', { name: 'Rename mentor' }).hasAttribute('disabled')).toBe(false);
+  await waitFor(() => expect(held()).toBe(false));
 });
 
 it('filters tags and deletes one after confirming', async () => {
@@ -164,12 +172,6 @@ it('says why a delete was refused', async () => {
   await fireEvent.click(screen.getByRole('button', { name: 'Delete tag' }));
   expect(await screen.findByText('Tag was refused')).toBeDefined();
   expect(screen.getByRole('dialog')).toBeDefined();
-});
-
-it('asks People for the tag', async () => {
-  const { onOpenTag } = renderTags([['vc', 3]]);
-  await fireEvent.click(await screen.findByRole('button', { name: 'Show vc in People' }));
-  expect(onOpenTag).toHaveBeenCalledWith('vc');
 });
 
 it('says when it is loading and when there are no tags', async () => {

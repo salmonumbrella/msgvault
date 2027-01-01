@@ -42,7 +42,7 @@
     } catch { failed = true; }
     finally {
       loading = false;
-      // Rows from before a failed reload could let a rename merge without asking.
+      // Rows from before a failed reload are out of date.
       if (failed) tags = [];
     }
   }
@@ -63,8 +63,12 @@
   const renameButton = () => Array.from(root?.querySelectorAll('button') ?? []).find(button => button.getAttribute('aria-label') === `Rename ${focusTag}`) ?? searchInput;
 
   async function rename(tag: PersonCategorySummary, name: string): Promise<string | false | void> {
-    const existing = tags.find(other => other.value !== tag.value && tagKey(other.value) === tagKey(name));
-    if (existing && !await new Promise<boolean>(answer => merging = { from: tag, into: existing.value, answer })) return false;
+    // Tags and their counts may have changed elsewhere since the page loaded.
+    const list = (await listPersonCategories(client)).data?.categories;
+    if (!list) return "Couldn't load tags.";
+    const existing = list.find(other => other.value !== tag.value && tagKey(other.value) === tagKey(name));
+    const from = list.find(other => other.value === tag.value) ?? tag;
+    if (existing && !await new Promise<boolean>(answer => merging = { from, into: existing.value, answer })) return false;
     const to = existing?.value ?? name;
     const response = await renamePersonCategory({ from: tag.value, to }, client);
     if (!response.data) return response.error?.message ?? 'Could not rename tag.';
@@ -116,7 +120,7 @@
             <span class="muted">{people(tag.person_count)}</span>
             <span class="actions">
               <Button size="sm" surface="soft" label="Show in People" ariaLabel={`Show ${tag.value} in People`} onclick={() => onOpenTag?.(tag.value)} />
-              <IconButton size="sm" ariaLabel={`Rename ${tag.value}`} disabled={renaming !== undefined} onclick={() => startRename(tag.value)}><Pencil size={14} aria-hidden="true" /></IconButton>
+              <IconButton size="sm" ariaLabel={`Rename ${tag.value}`} disabled={loading || renaming !== undefined} onclick={() => startRename(tag.value)}><Pencil size={14} aria-hidden="true" /></IconButton>
               <IconButton size="sm" tone="danger" ariaLabel={`Delete ${tag.value}`} disabled={renaming !== undefined} onclick={() => { deleteError = ''; deleting = tag; }}><Trash2 size={14} aria-hidden="true" /></IconButton>
             </span>
           {/if}
