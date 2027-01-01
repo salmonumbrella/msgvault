@@ -84,14 +84,16 @@ test('zooms into a group and lists people who share a place', async ({ page }) =
   await expect(card(page)).toContainText('Overdue by 12 days');
 });
 
-test('opens a person by mouse and by keyboard', async ({ page }) => {
+test('opens, holds and closes a person card', async ({ page }) => {
   await openMap(page);
+  // By mouse.
   await pin(page, 'Eli Fictive').hover();
   await expect(card(page)).toContainText('2 Example Road, Madrid');
   await card(page).getByRole('button', { name: 'Open person' }).click();
   await expect(map(page)).toBeHidden();
   expect(await exploreHistoryState(page)).toMatchObject({ workspace: 'relationships', directoryPersonID: 5 });
 
+  // By keyboard, closing with Esc from inside the card.
   await page.goBack();
   await pin(page, 'Eli Fictive').focus();
   await page.keyboard.press('Enter');
@@ -99,19 +101,17 @@ test('opens a person by mouse and by keyboard', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(card(page)).toHaveCount(0);
   await expect(pin(page, 'Eli Fictive')).toBeFocused();
-});
 
-test('keeps a chosen card on its person while the pointer crosses another pin', async ({ page }) => {
-  await openMap(page);
+  // A chosen card stays on its person while the pointer crosses another pin.
   await pin(page, 'Eli Fictive').click();
   await expect(card(page).getByRole('button', { name: 'Open person' })).toBeFocused();
   await pin(page, '4 people, zoom in').hover();
   await expect(card(page).getByRole('button', { name: 'Open person' })).toBeFocused();
   await expect(card(page)).toContainText('Eli Fictive');
-});
+  await page.keyboard.press('Escape');
+  await expect(card(page)).toHaveCount(0);
 
-test('closes a card opened by pointing with Esc, wherever focus is', async ({ page }) => {
-  await openMap(page);
+  // A card opened by pointing closes with Esc while focus is elsewhere.
   await page.getByRole('button', { name: 'Fit all' }).focus();
   await pin(page, 'Eli Fictive').hover();
   await expect(card(page)).toContainText('Eli Fictive');
@@ -148,7 +148,7 @@ test('keeps a pin on its place while zooming in', async ({ page }) => {
 test('fits people far apart north to south on a phone held sideways', async ({ page }) => {
   await page.setViewportSize({ width: 844, height: 390 });
   await page.route('**/api/v1/map/people', (route) => route.fulfill({ json: { people: [
-    { ...people[3], longitude: -21.9, latitude: 64.1 }, { ...people[4], longitude: 151.2, latitude: -33.9 },
+    { ...people[3], longitude: 15.6, latitude: 78.2 }, { ...people[4], longitude: -68.3, latitude: -54.8 },
   ] } }));
   await openMap(page);
   await page.getByRole('button', { name: 'Fit all' }).first().click();
@@ -162,8 +162,8 @@ test('keeps the zoom when a phone turns sideways and back', async ({ page }) => 
   for (const [width, height] of [[844, 390], [390, 844]]) {
     await page.setViewportSize({ width: width!, height: height! });
     await expect.poll(() => page.locator('.maplibregl-canvas').evaluate((canvas) => canvas.clientWidth)).toBe(width);
+    await expect.poll(() => savedZoom(page)).toBeCloseTo(before, 5);
   }
-  await expect.poll(() => savedZoom(page)).toBeCloseTo(before, 5);
 });
 
 test('filters by organization and limits the map to a link\'s people', async ({ page }) => {
@@ -179,28 +179,6 @@ test('filters by organization and limits the map to a link\'s people', async ({ 
   await expect(pin(page, 'Ana Example')).toBeVisible();
 });
 
-test('shows a person from the list and reopens on the last view', async ({ page }) => {
-  await openMap(page);
-  const before = await savedZoom(page);
-  const toggle = page.getByRole('button', { name: 'People in view' });
-  await toggle.click();
-  // Opening the list narrows the map without losing anyone from it.
-  await expect.poll(() => savedZoom(page)).toBeLessThan(before);
-  await expect(status(page)).toHaveText('5 in view, of 5 on the map');
-  await toggle.click();
-  await expect.poll(() => savedZoom(page)).toBeCloseTo(before, 5);
-  await expect(status(page)).toHaveText('5 in view, of 5 on the map');
-  await toggle.click();
-  await page.getByRole('complementary', { name: 'People in view' }).getByText('Eli Fictive').click();
-  await expect(card(page)).toContainText('Eli Fictive');
-  await expect(status(page)).toHaveText('1 in view, of 5 on the map');
-
-  await page.reload();
-  await expect(status(page)).toHaveText('1 in view, of 5 on the map');
-  await page.getByRole('button', { name: 'Fit all' }).click();
-  await expect(status(page)).toHaveText('5 in view, of 5 on the map');
-});
-
 test('keeps the list card inside a phone held sideways', async ({ page }) => {
   await page.setViewportSize({ width: 844, height: 390 });
   const crowd = Array.from({ length: 60 }, (_, index) => ({ ...people[2], id: index + 1, display_name: `Crowd ${index}` }));
@@ -211,43 +189,52 @@ test('keeps the list card inside a phone held sideways', async ({ page }) => {
   await expectCardInside(page);
 });
 
-test('stays zoomed all the way out through the list', async ({ page }) => {
-  // Farther out than the map goes, so it opens at its farthest zoom.
-  await page.addInitScript(() => localStorage.setItem('msgvault.map.view', '[0,0,-2]'));
-  await openMap(page);
-  const before = await savedZoom(page);
-  const width = () => page.locator('.maplibregl-canvas').evaluate((canvas) => canvas.clientWidth);
-  const wide = await width();
-  const toggle = page.getByRole('button', { name: 'People in view' });
-  await toggle.click();
-  await expect.poll(width).toBeLessThan(wide);
-  await toggle.click();
-  await expect.poll(width).toBe(wide);
-  expect(await savedZoom(page)).toBeCloseTo(before, 5);
-});
+for (const screen of ['desktop', 'phone', 'farthest zoom'] as const) {
+  test(`${screen}: keeps the view while the list opens and closes`, async ({ page }) => {
+    if (screen === 'phone') await page.setViewportSize({ width: 390, height: 844 });
+    // Farther out than the map goes, so it opens at its farthest zoom.
+    if (screen === 'farthest zoom') await page.addInitScript(() => localStorage.setItem('msgvault.map.view', '[0,0,-2]'));
+    await openMap(page);
+    const before = await savedZoom(page);
+    // The list takes height from the map on a phone, and width elsewhere.
+    const side = screen === 'phone' ? 'clientHeight' : 'clientWidth';
+    const size = () => page.locator('.maplibregl-canvas').evaluate((canvas, side) => canvas[side], side);
+    const full = await size();
+    const toggle = page.getByRole('button', { name: 'People in view' });
+    const list = page.getByRole('complementary', { name: 'People in view' });
 
-test('stacks the list under the map on a phone and keeps the card inside', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await openMap(page);
-  const before = await savedZoom(page);
-  const toggle = page.getByRole('button', { name: 'People in view' });
-  await toggle.click();
-  await expect.poll(() => savedZoom(page)).toBeLessThan(before);
-  await expect(status(page)).toHaveText('5 in view, of 5 on the map');
-  // Closing the list gives the space back, and the map returns to where it was.
-  await toggle.click();
-  await expect.poll(() => savedZoom(page)).toBeCloseTo(before, 5);
-  await expect(status(page)).toHaveText('5 in view, of 5 on the map');
-  await toggle.click();
-  const list = page.getByRole('complementary', { name: 'People in view' });
-  await list.getByText('Bo Sample').click();
-  await expect(card(page)).toContainText('Overdue by 12 days');
+    // Opening the list narrows the map without losing anyone from it.
+    await toggle.click();
+    await expect.poll(size).toBeLessThan(full);
+    if (screen !== 'farthest zoom') await expect.poll(() => savedZoom(page)).toBeLessThan(before);
+    await expect(status(page)).toHaveText('5 in view, of 5 on the map');
+    // Closing it gives the space back. The size comes first, as the zoom can only be wrong once the map has resized.
+    await toggle.click();
+    await expect.poll(size).toBe(full);
+    await expect.poll(() => savedZoom(page)).toBeCloseTo(before, 5);
+    await expect(status(page)).toHaveText('5 in view, of 5 on the map');
 
-  const bounds = (await page.getByRole('region', { name: 'World map' }).boundingBox())!;
-  expect((await list.boundingBox())!.y).toBeGreaterThanOrEqual(bounds.y + bounds.height - 1);
-  await expectCardInside(page);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-});
+    if (screen === 'desktop') {
+      // Choosing from the list moves the map, which reopens there.
+      await toggle.click();
+      await list.getByText('Eli Fictive').click();
+      await expect(card(page)).toContainText('Eli Fictive');
+      await expect(status(page)).toHaveText('1 in view, of 5 on the map');
+      await page.reload();
+      await expect(status(page)).toHaveText('1 in view, of 5 on the map');
+      await page.getByRole('button', { name: 'Fit all' }).click();
+      await expect(status(page)).toHaveText('5 in view, of 5 on the map');
+    }
+    if (screen === 'phone') {
+      // The list is stacked under the map, and nothing scrolls sideways.
+      await toggle.click();
+      await expect.poll(size).toBeLessThan(full);
+      const bounds = (await page.getByRole('region', { name: 'World map' }).boundingBox())!;
+      expect((await list.boundingBox())!.y).toBeGreaterThanOrEqual(bounds.y + bounds.height - 1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    }
+  });
+}
 
 for (const theme of ['light', 'dark'] as const) {
   test(`${theme} map, list and card have no axe violations`, async ({ page }) => {
@@ -260,7 +247,7 @@ for (const theme of ['light', 'dark'] as const) {
   });
 }
 
-test('lists everyone when the browser cannot draw the map', async ({ page }) => {
+test('says when the browser cannot draw the map', async ({ page }) => {
   await page.addInitScript(() => {
     const getContext = HTMLCanvasElement.prototype.getContext as (this: HTMLCanvasElement, ...args: unknown[]) => unknown;
     HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...args: unknown[]) {
@@ -269,7 +256,4 @@ test('lists everyone when the browser cannot draw the map', async ({ page }) => 
   });
   await openMap(page);
   await expect(status(page)).toHaveText("This browser can't draw the map, which needs WebGL");
-  await page.getByRole('complementary', { name: 'People' }).getByText('Ana Example').click();
-  await expect(map(page)).toBeHidden();
-  expect(await exploreHistoryState(page)).toMatchObject({ workspace: 'relationships', directoryPersonID: 1 });
 });

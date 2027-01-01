@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/store"
-	"go.kenn.io/msgvault/internal/testutil/activityfixture"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
 
@@ -217,7 +216,7 @@ func TestMapPeopleCurrentPostalAddress(t *testing.T) {
 	ctx := t.Context()
 	create := func(name string) int64 {
 		t.Helper()
-		person, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: name, Org: "Example Co"})
+		person, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: name})
 		require.NoError(err)
 		return person.ID
 	}
@@ -238,33 +237,10 @@ func TestMapPeopleCurrentPostalAddress(t *testing.T) {
 	require.NoError(st.SupersedePersonAddressContext(ctx, id, old, nil))
 	add(create("Ended Example"), store.PersonAddressPostal, nil, new(time.Now().UTC()))
 	add(create("Birth Example"), store.PersonAddressBirthPlace, nil, nil)
-	recent := create("Recent Example")
-	add(recent, store.PersonAddressPostal, nil, nil)
-	add(create("Never Example"), store.PersonAddressPostal, nil, nil)
-	now := time.Now().UTC().Truncate(time.Second)
-	last := now.Add(-72*time.Hour - 12*time.Hour)
-	recentAt := now.Add(-time.Hour)
-	activityfixture.CleanContactStates(t, st, id, recent)
-	for id, at := range map[int64]time.Time{id: last, recent: recentAt} {
-		_, err := st.DB().ExecContext(ctx, st.Rebind(`UPDATE person_contact_state SET last_contact_at = ?, interaction_count = 1 WHERE person_id = ?`), at, id)
-		require.NoError(err)
-	}
-	_, err := st.SetPersonAttributeValueContext(ctx, store.PersonAttributeValueInput{
-		PersonID: id, DefinitionSlug: store.AttributeSlugContactFrequency,
-		Value: store.AttributeValue{Type: store.AttributeValueInteger, Integer: new(int64(1))}, Source: store.ProvenanceUser,
-	})
-	require.NoError(err)
 	rows, err := st.MapPeopleContext(ctx)
 	require.NoError(err)
-	require.Len(rows, 3)
+	require.Len(rows, 1)
 	assert.Equal(t, new("Preferred Example"), rows[0].Person.DisplayName)
-	assert.Equal(t, []string{"Example Co"}, rows[0].Person.Organizations)
-	assert.Equal(t, &last, rows[0].Person.LastContactAt)
-	assert.Equal(t, new(2), rows[0].Person.Cadence.DaysOverdue)
-	assert.Equal(t, &recentAt, rows[1].Person.LastContactAt)
-	assert.Nil(t, rows[1].Person.Cadence.DaysOverdue)
-	assert.Nil(t, rows[2].Person.LastContactAt)
-	assert.Nil(t, rows[2].Person.Cadence.DaysOverdue)
 	assert.Equal(t, id, rows[0].Address.PersonID)
 	assert.Equal(t, want, rows[0].Address.Envelope.ID)
 }

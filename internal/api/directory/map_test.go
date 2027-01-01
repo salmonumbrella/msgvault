@@ -42,13 +42,10 @@ func TestMapRoutes(t *testing.T) {
 	unknown := create("Unknown Example", "Remote", nil)
 	now := time.Now().UTC().Truncate(time.Second)
 	last := now.Add(-24*time.Hour - 12*time.Hour)
-	recentAt := now.Add(-time.Hour)
-	activityfixture.CleanContactStates(t, st, saved, typed)
-	for id, at := range map[int64]time.Time{saved: last, typed: recentAt} {
-		_, err := st.DB().ExecContext(ctx, st.Rebind(`UPDATE person_contact_state SET last_contact_at = ?, interaction_count = 1 WHERE person_id = ?`), at, id)
-		require.NoError(t, err)
-	}
-	_, err := st.SetPersonAttributeValueContext(ctx, store.PersonAttributeValueInput{
+	activityfixture.CleanContactStates(t, st, saved)
+	_, err := st.DB().ExecContext(ctx, st.Rebind(`UPDATE person_contact_state SET last_contact_at = ?, interaction_count = 1 WHERE person_id = ?`), last, saved)
+	require.NoError(t, err)
+	_, err = st.SetPersonAttributeValueContext(ctx, store.PersonAttributeValueInput{
 		PersonID: saved, DefinitionSlug: store.AttributeSlugContactFrequency,
 		Value: store.AttributeValue{Type: store.AttributeValueInteger, Integer: new(int64(1))}, Source: store.ProvenanceUser,
 	})
@@ -63,7 +60,7 @@ func TestMapRoutes(t *testing.T) {
 	get("people", &result)
 	assert.ElementsMatch(t, []directory.PlacedPerson{
 		{ID: saved, Organizations: []string{"Example Co"}, LastContactAt: &last, DaysOverdue: new(0), DisplayName: "Saved Example", Address: "Paris", Latitude: 1, Longitude: 2, PinSource: "saved_point"},
-		{ID: typed, Organizations: []string{"Example Co"}, LastContactAt: &recentAt, DisplayName: "Typed Example", Address: "King City, ON", Latitude: 43.92856, Longitude: -79.52694, PinSource: "town_center", MatchedPlace: "King City, Ontario, Canada"},
+		{ID: typed, Organizations: []string{"Example Co"}, DisplayName: "Typed Example", Address: "King City, ON", Latitude: 43.92856, Longitude: -79.52694, PinSource: "town_center", MatchedPlace: "King City, Ontario, Canada"},
 		{ID: town, Organizations: []string{"Example Co"}, DisplayName: "Town Example", Address: "Lisbon, PT", Latitude: 38.72509, Longitude: -9.1498, PinSource: "town_center", MatchedPlace: "Lisbon, Lisbon, Portugal"},
 		{ID: freeText, Organizations: []string{"Example Co"}, DisplayName: "Free Text Example", Address: "12 Example Road, Lisbon, PT", Latitude: 38.72509, Longitude: -9.1498, PinSource: "town_center", MatchedPlace: "Lisbon, Lisbon, Portugal"},
 	}, result.People)

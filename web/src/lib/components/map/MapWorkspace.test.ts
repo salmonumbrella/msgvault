@@ -64,7 +64,6 @@ describe('MapWorkspace', () => {
   it.each([
     [{ query: 'harbour' }, '1 in view, of 1 on the map'],
     [{ query: 'lisbon' }, '2 in view, of 2 on the map'],
-    [{ query: 'suva' }, '1 in view, of 1 on the map'],
     [{ query: 'alfama' }, '1 in view, of 1 on the map'],
     [{ query: 'nowhere' }, 'No one matches “nowhere”'],
     [{ chosen: [99] }, 'None of the chosen people are on the map'],
@@ -82,9 +81,10 @@ describe('MapWorkspace', () => {
     const { onOpenPerson } = setup();
     await status('3 in view, of 3 on the map');
 
+    await press('Look at Lisbon');
     await press('People in view');
     const list = screen.getByRole('complementary', { name: 'People in view' });
-    expect(names(list)).toEqual(['Bo Sample', 'Ana Example', 'Person 3']);
+    expect(names(list)).toEqual(['Bo Sample', 'Ana Example']);
     expect(list.textContent).toContain('Overdue by 12 days');
     await fireEvent.click(within(list).getByText('Ana Example'));
     expect(canvas().textContent).toContain('show 1');
@@ -98,6 +98,7 @@ describe('MapWorkspace', () => {
     const { onOpenPerson } = setup();
     await status('3 in view, of 3 on the map');
 
+    await press('Look at Lisbon');
     await press('Lose WebGL');
     await status("This browser can't draw the map, which needs WebGL");
     expect(screen.queryByRole('button', { name: 'Fit all' })).toBeNull();

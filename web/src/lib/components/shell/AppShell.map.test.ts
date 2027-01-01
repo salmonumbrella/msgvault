@@ -49,6 +49,7 @@ describe('AppShell on Map', () => {
 
     const filter = screen.getByRole('searchbox', { name: 'Filter people' });
     await fireEvent.input(filter, { target: { value: 'ana' } });
+    await waitFor(() => expect(state.current.mapQuery).toBe('ana'));
     await fireEvent.submit(filter.closest('form')!);
     await waitFor(() => expect(state.current.mapQuery).toBe('ana'));
     expect(state.current.workspace).toBe('map');
