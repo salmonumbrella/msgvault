@@ -80,6 +80,9 @@ func TestPersonReminderFollowsMergeAndSurvivesEntryDelete(t *testing.T) {
 	r, err := st.CreatePersonReminderContext(ctx, input)
 	require.NoError(t, err)
 	assert.Equal(t, "Call", r.Title)
+	second, err := st.CreatePersonReminderContext(ctx, store.PersonReminderInput{
+		PersonID: absorbed.ID, Title: "Send deck", DueDate: "2026-10-21"})
+	require.NoError(t, err)
 	merged, err := st.MergePersonsContext(ctx, store.PersonMergeRequest{
 		SurvivorID: survivor.ID, AbsorbedID: absorbed.ID,
 		ExpectedSurvivorRevision: survivor.Revision, ExpectedAbsorbedRevision: absorbed.Revision,
@@ -89,7 +92,8 @@ func TestPersonReminderFollowsMergeAndSurvivesEntryDelete(t *testing.T) {
 		t.Helper()
 		rows, err := st.ListPersonRemindersContext(ctx, store.PersonReminderFilter{PersonID: person})
 		require.NoError(t, err)
-		require.Len(t, rows, 1)
+		require.Len(t, rows, 2)
+		assert.Equal(t, second.ID, rows[1].ID)
 		assert.Equal(t, r.ID, rows[0].ID)
 		assert.Equal(t, source, rows[0].SourceEntryID)
 	}

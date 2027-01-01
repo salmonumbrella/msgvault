@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 	"time"
 
@@ -152,17 +151,15 @@ func reminderZone(ctx context.Context, client *daemonclient.Client) (*time.Locat
 
 func writeReminders(w io.Writer, result generated.PersonRemindersResponse) error {
 	table := textutil.NewTableWriter(w)
-	_, _ = fmt.Fprintln(table, "ID\tDUE\tPERSON\tSTATUS\tTITLE")
+	_, _ = fmt.Fprintln(table, "ID\tDUE\tPERSON\tNAME\tSTATUS\tTITLE")
 	for _, item := range result.Reminders {
-		person := textutil.SanitizeTerminal(item.PersonName)
-		if strings.TrimSpace(person) == "" {
-			person = strconv.FormatInt(item.PersonID, 10)
-		}
 		state := "open"
 		if item.CompletedAt != nil {
 			state = "done"
 		}
-		_, _ = fmt.Fprintf(table, "%d\t%s\t%s\t%s\t%s\n", item.ID, textutil.SanitizeTerminal(item.EffectiveDate), person, state, textutil.SanitizeTerminal(item.Title))
+		_, _ = fmt.Fprintf(table, "%d\t%s\t%d\t%s\t%s\t%s\n", item.ID,
+			textutil.SanitizeTerminal(item.EffectiveDate), item.PersonID,
+			textutil.SanitizeTerminal(item.PersonName), state, textutil.SanitizeTerminal(item.Title))
 	}
 	return table.Flush()
 }

@@ -40,7 +40,8 @@ func TestFind(t *testing.T) {
 		{"Per the 2026-10-01 call, send the deck Friday", "2026-10-16", "Per the 2026-10-01 call, send the deck"},
 		{"Send the deck next Tuesday.", "2026-10-20", "Send the deck"},
 		{"Tomorrow, call Alex", "2026-10-14", "Call Alex"},
-		{"in 2 weeks' time", "2026-10-27", "' time"},
+		{"Send May 5 2027-01-01", "2027-05-05", "Send 2027-01-01"},
+		{"Dinner Dec 5th", "2026-12-05", "Dinner"},
 		{"Jan 3", "2027-01-03", "Follow up"},
 		{"Oct 13", "2026-10-13", "Follow up"},
 		{"by 2026-11-02 send it", "2026-11-02", "Send it"},
@@ -48,6 +49,34 @@ func TestFind(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.text, func(t *testing.T) {
 			m, ok := Find(tc.text, tuesday)
+			require.True(t, ok)
+			assert.Equal(t, tc.want, m.Date)
+			assert.Equal(t, tc.title, ReminderTitle(tc.text, m))
+		})
+	}
+}
+
+func TestFindWrittenDatesAndAbbreviations(t *testing.T) {
+	friday := time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC)
+	cases := []struct{ text, want, title string }{
+		{"Dinner Friday, December 11", "2027-12-11", "Dinner"},
+		{"Dinner on Friday 11 December", "2027-12-11", "Dinner"},
+		{"Dinner next Friday, Dec 11", "2027-12-11", "Dinner"},
+		{"Dinner Friday, December 11th", "2027-12-11", "Dinner"},
+		{"Lunch Friday, Sept 10", "2027-09-10", "Lunch"},
+		{"Lunch Sat, Dec 11", "2027-12-11", "Lunch"},
+		{"Send it Tue 2027-01-26", "2027-01-26", "Send it"},
+		{"Call Tues next week", "2027-01-05", "Call"},
+		{"Call Thurs", "2027-01-07", "Call"},
+		{"Lunch Dec 5th, then call Friday", "2027-12-05", "Lunch, then call Friday"},
+		{"Send May 5, 2027-01-01 then Friday", "2027-05-05", "Send, 2027-01-01 then Friday"},
+		{"Send Feb 30, 2027-02-03", "2027-02-03", "Send Feb 30"},
+		{"Call Thur", "2027-01-07", "Call"},
+		{"Lunch this Wed, 3rd Feb", "2027-02-03", "Lunch"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.text, func(t *testing.T) {
+			m, ok := Find(tc.text, friday)
 			require.True(t, ok)
 			assert.Equal(t, tc.want, m.Date)
 			assert.Equal(t, tc.title, ReminderTitle(tc.text, m))
@@ -65,7 +94,8 @@ func TestFindWeekdayIsStrictlyAfterToday(t *testing.T) {
 func TestFindRejects(t *testing.T) {
 	today := time.Date(2026, 10, 13, 0, 0, 0, 0, time.UTC)
 	for _, text := range []string{
-		"Send May 5 2027-01-01", "Dinner Dec 5th", "Meet Feb 29 2024", "Meet 15 Jan, 2025",
+		"in 2 weeks' time", "Friday, Feb 30", "Meet Friday, May 5 2023", "Call 'Friday'",
+		"Meet Feb 29 2024", "Meet 15 Jan, 2025",
 		"today’s call", "sat", "sun", "wed",
 		"no date here", "Feb 30", "Feb 30, 2028", "29 February 2027",
 		"in 0 days", "in 400 days", "mondays", "2026-13-01",

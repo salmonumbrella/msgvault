@@ -5592,17 +5592,21 @@ reminder ID, title, and date. It reads these English phrases:
 
 - `today`, `tomorrow`, or `the day after tomorrow`.
 - A weekday, such as `Tuesday` or `this Tuesday`. You can shorten it to `mon`,
-  `tue`, `thu`, or `fri`. `sat`, `sun`, and `wed` work only after `next` or
-  before `next week`.
+  `tue`, `tues`, `thu`, `thur`, `thurs`, or `fri`. Use `sat`, `sun`, and `wed`
+  only after `next`, before `next week`, or before a written date.
 - `next Tuesday` or `Tuesday next week`. Both mean the same day.
 - `next week`, which means its Monday, or `next month`, which means the first.
 - A number of days, weeks, or months, such as `in 2 weeks`.
 - `Dec 5` or `5 December`. Add a year if you want one, as in `Dec 5, 2028`.
+  You can also use `Sept` for September and endings like `1st`, `2nd`, `3rd`, or `5th`.
 - An exact date, such as `2027-01-15`.
 
-Words outside these phrases don't change the date. For example, "a week from
-Friday" saves Friday, so check the printed date. A date alone gives the title
-“Follow up”.
+A weekday before a written date doesn't change it. For example, “Friday,
+December 11” saves December 11 even if it falls on a Saturday.
+
+`add` skips dates followed by an apostrophe and dates in other formats.
+For example, “Friday 12/11” saves the coming Friday. Check the printed date.
+A date alone gives the title “Follow up”.
 
 `list` shows open reminders for everyone by default, with each person's ID
 next to their name. Use `--person` to limit the list to one person and `--all`

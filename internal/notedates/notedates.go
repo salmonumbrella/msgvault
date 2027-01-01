@@ -17,39 +17,54 @@ type Match struct {
 }
 
 const (
-	bareWeekday = `(?:mon(?:day)?|tue(?:sday)?|wednesday|thu(?:rsday)?|fri(?:day)?|saturday|sunday)`
+	bareWeekday = `(?:mon(?:day)?|tue(?:sday|s)?|wednesday|thu(?:rsday|rs|r)?|fri(?:day)?|saturday|sunday)`
 	weekday     = `(?:` + bareWeekday + `|wed|sat|sun)`
-	month       = `(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`
+	month       = `(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember|t)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`
+	dayNumber   = `[0-9]{1,2}(?:st|nd|rd|th)?`
+	separator   = `(?:,\s*|\s+)`
+	monthDay    = `(?:` + month + `\s+` + dayNumber + `|` + dayNumber + `\s+` + month + `)`
+	isoTail     = `-[0-9]{2}-[0-9]{2}`
+
+	// Capture the date without its weekday, the month and day alone,
+	// and any ISO suffix after what looked like a year.
+	written = `(?:(?:(?:this|next)\s+)?` + weekday + separator + `)?` +
+		`([0-9]{4}` + isoTail + `|(` + monthDay + `)(?:` + separator + `[0-9]{4}(` + isoTail + `)?)?)`
 )
 
-var phrase = regexp.MustCompile(`(?i)\b(?:today|(?:day\s+after\s+)?tomorrow|next\s+(?:week|month|` + weekday + `)|` +
+var phrase = regexp.MustCompile(`(?i)\b(?:` + written + `|today|(?:day\s+after\s+)?tomorrow|next\s+(?:week|month|` + weekday + `)|` +
 	weekday + `\s+next\s+week|(?:this\s+)?` + bareWeekday +
-	`|in\s+(?:an?|[0-9]{1,3})\s+(?:days?|weeks?|months?)|(?:` + month + `\s+[0-9]{1,2}|[0-9]{1,2}\s+` + month +
-	`)(?:(?:,\s*|\s+)[0-9]{4}(?:-[0-9]{2}-[0-9]{2})?)?|[0-9]{4}-[0-9]{2}-[0-9]{2})\b`)
+	`|in\s+(?:an?|[0-9]{1,3})\s+(?:days?|weeks?|months?))\b`)
 
 // Find returns the first valid phrase relative to today's local calendar day.
 func Find(text string, today time.Time) (Match, bool) {
 	y, m, d := today.Date()
 	day := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-	for _, span := range phrase.FindAllStringIndex(text, -1) {
-		start, end := span[0], span[1]
+	for pos := 0; ; {
+		span := phrase.FindStringSubmatchIndex(text[pos:])
+		if span == nil {
+			return Match{}, false
+		}
+		start, end := pos+span[0], pos+span[1]
+		from := start
+		if span[2] >= 0 {
+			from = pos + span[2]
+		}
+		// Leave a separate ISO date for the next pass if this date fails.
+		if span[6] >= 0 {
+			end = pos + span[5]
+		}
+		pos = end
 		before, _ := utf8.DecodeLastRuneInString(text[:start])
-		after, size := utf8.DecodeRuneInString(text[end:])
-		if unicode.IsLetter(before) || unicode.IsLetter(after) || unicode.IsNumber(before) || unicode.IsNumber(after) {
+		after, _ := utf8.DecodeRuneInString(text[end:])
+		if unicode.IsLetter(before) || unicode.IsNumber(before) ||
+			unicode.IsLetter(after) || unicode.IsNumber(after) || after == '\'' || after == '’' {
 			continue
 		}
-		if after == '\'' || after == '’' {
-			suffix := text[end+size:]
-			if strings.HasPrefix(suffix, "s") || strings.HasPrefix(suffix, "S") {
-				continue
-			}
-		}
-		date, ok := parse(strings.ToLower(text[start:end]), day)
+		date, ok := parse(strings.ToLower(text[from:end]), day)
 		if ok && !date.Before(day) {
 			return Match{date.Format(time.DateOnly), start, end}, true
 		}
 	}
-	return Match{}, false
 }
 
 func parse(value string, today time.Time) (time.Time, bool) {
@@ -102,14 +117,14 @@ func parse(value string, today time.Time) (time.Time, bool) {
 		}
 		return today.AddDate(0, 0, delta), true
 	}
-	if len(words[0]) < 3 {
+	if '0' <= words[0][0] && words[0][0] <= '9' {
 		words[0], words[1] = words[1], words[0]
 	}
 	mon, err := time.Parse("Jan", words[0][:3])
 	if err != nil {
 		return time.Time{}, false
 	}
-	day, _ := strconv.Atoi(words[1])
+	day, _ := strconv.Atoi(strings.TrimRight(words[1], "stndrh"))
 	year := today.Year()
 	if len(words) == 3 {
 		year, err = strconv.Atoi(words[2])

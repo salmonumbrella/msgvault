@@ -29,7 +29,11 @@ func TestPersonReminderAddPrintsDate(t *testing.T) {
 		case "GET /api/v1/reminders":
 			q := r.URL.Query()
 			if !q.Has("person_id") {
-				_, _ = w.Write([]byte(`{"reminders":[{"id":1,"person_id":7,"effective_date":"2026-10-20","title":"Call"}]}`))
+				_, _ = w.Write([]byte(`{"reminders":[
+					{"id":1,"person_id":7,"effective_date":"2026-10-20","title":"Call"},
+					{"id":2,"person_id":77,"person_name":"Alex Example","effective_date":"2026-10-20","title":"Lunch"},
+					{"id":3,"person_id":88,"person_name":"Alex Example","effective_date":"2026-10-20","title":"Dinner"}
+				]}`))
 				return
 			}
 			assert.Equal(t, "2026-10-15", q.Get("due_on_or_before"))
@@ -56,7 +60,10 @@ func TestPersonReminderAddPrintsDate(t *testing.T) {
 		return out.String()
 	}
 	assert.Equal(t, "Reminder 1: Send the deck, due Tue 2026-10-20\n", run("add", "7", "--text", "Send the deck next Tuesday"))
-	assert.Regexp(t, `2026-10-20\s+7\s+open\s+Call`, run("list"))
+	list := run("list")
+	assert.Regexp(t, `2026-10-20\s+7\s+open\s+Call`, list)
+	assert.Regexp(t, `2026-10-20\s+77\s+Alex Example\s+open\s+Lunch`, list)
+	assert.Regexp(t, `2026-10-20\s+88\s+Alex Example\s+open\s+Dinner`, list)
 	assert.JSONEq(t, `{"reminders":[]}`, run("list", "--person", "7", "--due-within-days", "0", "--all", "--json"))
 	assert.Equal(t, "Completed reminder 1: Send the deck\n", run("done", "1"))
 }
