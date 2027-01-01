@@ -153,7 +153,7 @@ Each scheduled backup:
 
 ### Keep the daemon running
 
-A daemon that another msgvault command started stops after 20 idle minutes by default, even with a schedule set, though it finishes a backup in progress. For backups on time, keep the daemon running with `msgvault daemon start`, or `msgvault daemon restart` if one is already running.
+A daemon that another msgvault command started stops after 20 idle minutes by default, even with a schedule set, though it finishes a backup in progress. A schedule more frequent than `daemon_idle_timeout` (20 minutes by default) keeps it running. For backups on time, keep the daemon running with `msgvault daemon start`, or `msgvault daemon restart` if one is already running.
 
 ### If a backup fails
 

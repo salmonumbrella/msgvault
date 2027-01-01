@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -18,9 +19,11 @@ import (
 func scheduledRepo(t *testing.T) (Scheduled, *backup.Repo, func(context.Context, string) (string, error)) {
 	t.Helper()
 	repo, create := newRetentionRepo(t)
-	now := time.Now().UTC().Truncate(time.Second)
+	// Ahead of the snapshots the test makes: a future one covers nothing.
+	now := time.Now().UTC().Truncate(time.Second).Add(time.Minute)
+	schedule := fmt.Sprintf("0 %d * * *", (now.Local().Hour()+12)%24)
 	return Scheduled{
-		Repo: repo.Path(), Schedule: "0 3 * * *", StatusPath: filepath.Join(t.TempDir(), "backup-status.json"), Version: "test",
+		Repo: repo.Path(), Schedule: schedule, StatusPath: filepath.Join(t.TempDir(), "backup-status.json"), Version: "test",
 		Now: func() time.Time { return now }, Logger: slog.New(slog.DiscardHandler),
 		Begin:  func(context.Context) (func(), bool) { return func() {}, true },
 		Create: func(ctx context.Context) (string, error) { return create(ctx, "scheduled") },
@@ -42,6 +45,7 @@ func TestScheduledDue(t *testing.T) {
 		{"manual covers slot", "0 2 * * *", latest, false},
 		{"changed schedule at local slot", "0 3 * * *", latest, true},
 		{"no matching date", "0 3 31 2 *", latest, false},
+		{"future snapshot", "0 2 * * *", &backup.Manifest{CreatedAt: "2026-02-01T00:00:00Z"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			due, err := (Scheduled{Schedule: tc.schedule}).due(tc.latest, now)
@@ -75,8 +79,13 @@ func TestScheduledChecksOwnSnapshotAndKeepsAll(t *testing.T) {
 
 	// The damaged manual snapshot doesn't hide the verified one before it.
 	job.Create = func(context.Context) (string, error) { return "", errors.New("unexpected create") }
+	var log bytes.Buffer
+	job.Logger = slog.New(slog.NewTextHandler(&log, nil))
 	require.NoError(t, job.Run(t.Context()))
 	assert.Equal(t, status, readStatus(job.StatusPath))
+	assert.Contains(t, log.String(), "level=ERROR")
+	assert.Contains(t, log.String(), "snapshot_id="+snapshots[1].SnapshotID)
+	assert.Contains(t, log.String(), "problem=")
 
 	// An unreadable parent covers nothing, so back up instead of failing on it.
 	require.NoError(t, os.WriteFile(repo.Path("snapshots", id+".mvmanifest"), []byte("{"), 0600))
@@ -154,6 +163,28 @@ func TestScheduledManualBackupDuringWait(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, snapshots, 2)
 	assert.Equal(t, snapshots[1].SnapshotID, status.LastVerified.SnapshotID)
+}
+
+func TestScheduledTwoMissedSlotsGiveOneBackup(t *testing.T) {
+	job, repo, create := scheduledRepo(t)
+	job.Now = time.Now
+	id, err := create(t.Context(), "manual")
+	require.NoError(t, err)
+	// Kit stamps snapshots with the wall clock, so republish this one as old.
+	old, err := repo.LoadManifest(id)
+	require.NoError(t, err)
+	old.CreatedAt = time.Now().UTC().AddDate(0, 0, -3).Format(time.RFC3339)
+	_, err = repo.WriteManifest(old)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(repo.Path("snapshots", id+".mvmanifest")))
+
+	for range 2 {
+		require.NoError(t, job.Run(t.Context()))
+		snapshots, err := repo.ListSnapshots()
+		require.NoError(t, err)
+		require.Len(t, snapshots, 2)
+		assert.Equal(t, snapshots[1].SnapshotID, readStatus(job.StatusPath).LastVerified.SnapshotID)
+	}
 }
 
 func TestScheduledCheckUnavailable(t *testing.T) {

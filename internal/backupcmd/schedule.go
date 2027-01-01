@@ -133,6 +133,7 @@ func (b Scheduled) uncovered(ctx context.Context, r *backup.Repo, m *backup.Mani
 			status.LastVerified = verified{SnapshotID: m.SnapshotID, CheckedAt: b.Now().UTC()}
 			return false, status.save(b.StatusPath)
 		}
+		b.Logger.Error("Backup snapshot failed its check", "snapshot_id", m.SnapshotID, "problem", problems[0].Detail)
 		// No parent, or an unreadable one, loads as nil: nothing covers the slot.
 		m, _ = r.LoadManifest(m.ParentID)
 	}
@@ -151,7 +152,7 @@ func (b Scheduled) due(latest *backup.Manifest, now time.Time) (bool, error) {
 		return false, fmt.Errorf("parsing backup schedule: %w", err)
 	}
 	next := schedule.Next(created.In(time.Local))
-	return !next.IsZero() && !next.After(now), nil
+	return created.After(now) || (!next.IsZero() && !next.After(now)), nil
 }
 
 func (b Scheduled) Run(ctx context.Context) (err error) {
