@@ -33,6 +33,7 @@ import type {
   SetPersonAttributeRequest as GeneratedSetPersonAttributeRequest,
   StructuredPersonProfile as GeneratedStructuredPersonProfile,
 } from '../api/generated/models';
+import type { ExploreURLState } from '../explore/models';
 
 export interface DirectoryURLState {
   directoryQuery: string;
@@ -42,7 +43,9 @@ export interface DirectoryURLState {
   directoryPrimaryChannel: string;
   directoryLastContactAfter: string;
   directoryLastContactBefore: string;
-  directorySort: 'name' | 'last_contact_desc' | 'last_contact_asc';
+  directorySort: 'name' | 'last_contact_desc' | 'last_contact_asc' | 'next_due';
+  relationshipCadence: ExploreURLState['relationshipCadence'];
+  relationshipDueWithinDays: number | null;
   directoryPersonID: number | null;
 }
 

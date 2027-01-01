@@ -100,6 +100,10 @@
   }
 </script>
 
+{#snippet quickActions()}
+  {#if profileID === null || savedProfile?.structuredProfile}<PersonQuickActions {name} {routes} touch={touch.current} />{/if}
+{/snippet}
+
 {#snippet files()}
   <div class="files"><FilesWorkspace {onConfigureVisualSearch} onOpenTaskSettings={() => onOpenSettings?.()} {client} embedded showHeader={false} predicate={context} identityScope={profileID === null ? scope : { kind: 'durable-person', id: profileID }} {sort} {filenameQuery} {mimeFamilies}
     personPresentation={personFilePresentation} personDirections={personFileDirections} onSortChange={(value) => sort = value}
@@ -112,13 +116,14 @@
   {#if durablePersonID !== null || (detail && !controller.detailMissing)}
     <PersonHeader {name} {email} domain={Boolean(domain)} {onBack} onOpenDetails={() => details = true}>
       {#snippet actions()}
+        {#if !touch.current}{@render quickActions()}{/if}
         {#if !domain}<Button label="Merge with…" onclick={() => mergeOpen = true} />{/if}
         {#if profileID !== null && savedProfile}{#key savedProfile}<PersonRecordActions {client} controller={savedProfile} personID={profileID} onOpenPerson={onOpenDirectoryPerson} {onAnnounce} onDeleted={onRecordDeleted} {onSplitCommitted} {onOpenCardDAVConflict} {onOpenCardDAVSettings} onSetUpTracking={sweepConfigured === false ? () => onOpenSettings?.('people_catalog') : undefined} />{/key}
         {:else if person && profileID === null}<Button label={saving ? 'Saving…' : 'Save'} disabled={saving} onclick={() => void savePerson()} />
         {:else if directory.detailLoading && durablePersonID !== null && !details}<span class="header-status" role="status">Loading details…</span>{/if}
       {/snippet}
     </PersonHeader>
-    {#if touch.current && (profileID === null || savedProfile?.structuredProfile)}<PersonQuickActions {name} {routes} />{/if}
+    {#if touch.current}{@render quickActions()}{/if}
   {/if}
   {#if controller.timelineLoading && !detail && durablePersonID === null}
     <p role="status">Loading…</p>{#if onBack}<Button label="Back to People" onclick={onBack} />{/if}

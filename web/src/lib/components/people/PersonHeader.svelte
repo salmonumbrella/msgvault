@@ -18,8 +18,10 @@
 <style>
   /* Padded 12/16. The 40 avatar, then 12, then the name (Title) over the email (Meta), centered as a block on
    * the avatar; Merge with… and ⋯ are 28, 8 apart, centered on it too. */
-  header { display: flex; flex: none; gap: var(--space-box); align-items: center; padding: var(--space-box) var(--space-pane); border-bottom: 1px solid var(--border-muted); }
+  header { display: flex; flex: none; flex-wrap: wrap; gap: var(--space-box); row-gap: var(--space-group); align-items: center; padding: var(--space-box) var(--space-pane); border-bottom: 1px solid var(--border-muted); }
   header > div { display: flex; min-width: 0; flex-direction: column; gap: 0; }
+  /* The actions drop to their own row, together, before the name gets narrower than this. */
+  header > div:not(:where(.actions)) { flex: 1 1 14rem; }
   h2 { margin: 0; font-size: var(--type-title-size); font-weight: 600; line-height: var(--type-title-line); }
   button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
   h2 button:hover { text-decoration: underline; }
@@ -30,7 +32,7 @@
   /* On a phone the name keeps the row, and Merge with… and ⋯ wrap together as one group under it, 8 below, at
    * the header's left inset. */
   @media (max-width: 640px) {
-    header { flex-wrap: wrap; row-gap: var(--space-group); padding-inline: var(--page-gutter); }
+    header { padding-inline: var(--page-gutter); }
     header > div { flex: 1 1 0; }
     .actions { flex-basis: 100%; flex-wrap: nowrap; margin-left: 0; }
   }
