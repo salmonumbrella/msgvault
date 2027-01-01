@@ -995,7 +995,7 @@ func (capability ProtocolCapability) validateReasoning(provider ProviderConfig) 
 
 func validateEndpoint(raw string) (*url.URL, bool, error) {
 	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+	if err != nil || parsed.Scheme == "" || parsed.Hostname() == "" {
 		return nil, false, errors.New("invalid [people.sweep.provider] endpoint: enter a full URL with scheme and host")
 	}
 	if parsed.User != nil {

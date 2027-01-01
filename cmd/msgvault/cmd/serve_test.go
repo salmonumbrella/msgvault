@@ -97,6 +97,7 @@ func TestSettingsEnrichmentConsent(t *testing.T) {
 	_, _, err := repo.GrantPersonEnrichmentConsent(t.Context(), profile.Fingerprint, "test")
 	require.NoError(t, err)
 	check(true)
+	// A revoked grant can still appear in consent history. Check the active flag independently of the notice.
 	_, err = repo.RevokePersonEnrichmentConsent(t.Context(), profile.Fingerprint, "test")
 	require.NoError(t, err)
 	check(false)

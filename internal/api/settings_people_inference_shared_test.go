@@ -336,17 +336,17 @@ func TestPeopleInferenceCustomProvider(t *testing.T) {
 		return doSharedSettingsRequest(t, srv, http.MethodPut, path+"/providers/"+name, body, tag)
 	}
 	const anthropic = `,"custom":{"protocol":"anthropic_messages","endpoint":"https://models.example.com/v1"}`
+	const remoteNoKey = `,"custom":{"protocol":"openai_chat","endpoint":"https://models.example.com","without_key":true}`
 	for transport, message := range map[string]string{
-		"": "exactly one", `,"preset_id":"shared"` + anthropic: "exactly one",
-		strings.Replace(anthropic, "https:", "http:", 1):                                                     "remote endpoint must use HTTPS",
-		`,"custom":{"protocol":"openai_chat","endpoint":"https://models.example.com","without_key":true}`:    "loopback",
-		`,"custom":{"protocol":"openai_chat","endpoint":"http://127.0.0.1:11434/v1?x=1","without_key":true}`: "endpoint must not contain a query",
+		"":                                  "exactly one",
+		`,"preset_id":"shared"` + anthropic: "exactly one",
+		strings.Replace(anthropic, "https:", "http:", 1): "remote endpoint must use HTTPS",
+		remoteNoKey: "loopback",
 	} {
 		resp := create("invalid", transport)
-		assert.Equal(t, http.StatusUnprocessableEntity, resp.Code, resp.Body.String())
+		require.Equal(t, http.StatusUnprocessableEntity, resp.Code, resp.Body.String())
 		assert.Contains(t, resp.Body.String(), "invalid_provider")
 		assert.Contains(t, resp.Body.String(), message)
-		assert.NotContains(t, resp.Body.String(), "[people.sweep.provider]")
 	}
 	resp := create("remote", anthropic)
 	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())

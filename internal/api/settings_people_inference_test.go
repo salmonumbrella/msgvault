@@ -658,14 +658,26 @@ request_timeout = "45s"
 	return strings.ReplaceAll(content, "MODEL", model)
 }
 
-func TestPeopleInferenceCredentialNoneForNonSharedProvider(t *testing.T) {
-	srv, _ := newSettingsTestServer(t, peopleInferenceSettingsConfig("model", true))
-	provider := srv.cfg.People.Sweep.Providers["primary"]
-	provider.Credential = peoplesweep.CredentialNone
-	srv.cfg.People.Sweep.Providers["primary"] = provider
+func TestPeopleInferenceInvalidNoKeyProfileIsNotConfigured(t *testing.T) {
+	// An unselected profile can load even when it cannot be activated.
+	srv, _ := newSettingsTestServer(t, `[people.sweep.providers.remote]
+protocol = "openai_chat"
+endpoint = "https://models.example.test/v1"
+model = "model"
+auth = "none"
+credential = "none"
+output_mode = "native_json_schema"
+token_limit_parameter = "max_completion_tokens"
+retention_posture = "zero_retention"
+training_posture = "no_training"
+allowed_sources = ["conversation_text"]
+source_since = "2025-01-01"
+`)
 	response, err := srv.buildPeopleInferenceSettingsResponse(t.Context(), srv.cfg)
 	require.NoError(t, err)
 	require.Len(t, response.Profiles, 1)
+	require.Equal(t, "none", response.Profiles[0].CredentialSource)
+	assert.Empty(t, response.Profiles[0].Fingerprint)
 	assert.False(t, response.Profiles[0].CredentialConfigured)
 }
 
