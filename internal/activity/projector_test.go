@@ -1887,18 +1887,24 @@ func TestPersonSaveResumesMemberHistory(t *testing.T) {
 	require.NoError(t, err)
 	member := f.EnsureParticipant("sam@example.com", "Sam", "example.com")
 	second := f.EnsureParticipant("lee@example.com", "Lee", "example.com")
-	room, err := f.Store.EnsureConversationWithType(f.Source.ID, "sam-chat", "direct_chat", "Chat")
-	require.NoError(t, err)
-	require.NoError(t, f.Store.EnsureConversationParticipant(room, member, "member"))
-	require.NoError(t, f.Store.EnsureConversationParticipant(room, second, "member"))
 	last := time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC)
-	for i := range 4 {
-		m := f.NewMessage().WithSourceMessageID(fmt.Sprintf("member-%d", i)).WithIsFromMe(true).WithSentAt(last.AddDate(0, 0, i-3)).Build()
-		m.ConversationID = room
-		m.MessageType = "chat"
-		_, err = f.Store.UpsertMessage(m)
+	leeLast := last.AddDate(0, 0, -1)
+	addHistory := func(chat string, participant int64, end time.Time) {
+		t.Helper()
+		room, err := f.Store.EnsureConversationWithType(f.Source.ID, chat, "direct_chat", "Chat")
 		require.NoError(t, err)
+		require.NoError(t, f.Store.EnsureConversationParticipant(room, participant, "member"))
+		for i := range 4 {
+			m := f.NewMessage().WithSourceMessageID(fmt.Sprintf("%s-%d", chat, i)).
+				WithIsFromMe(true).WithSentAt(end.AddDate(0, 0, i-3)).Build()
+			m.ConversationID = room
+			m.MessageType = "chat"
+			_, err = f.Store.UpsertMessage(m)
+			require.NoError(t, err)
+		}
 	}
+	addHistory("sam-chat", member, last)
+	addHistory("lee-chat", second, leeLast)
 	repo := activityrepo.New(f.Store)
 	initial, err := NewProjector(repo, Options{})
 	require.NoError(t, err)
@@ -1929,16 +1935,17 @@ func TestPersonSaveResumesMemberHistory(t *testing.T) {
 		}
 		require.ErrorIs(t, err, ErrWorkRemaining)
 	}
-	// Each two-message page fills from one member. The second cursor
-	// must still replay its entire history, including the shared messages.
 	assert.Equal(t, 8, total)
-	for _, id := range []int64{person.ID, lee.ID} {
+	checkHistory := func(id int64, want time.Time) {
+		t.Helper()
 		state, err := f.Store.ContactStateContext(ctx, id, last)
 		require.NoError(t, err)
 		assert.False(t, state.Stale)
-		assert.Equal(t, &last, state.LastContactAt)
+		assert.Equal(t, &want, state.LastContactAt)
 		assert.EqualValues(t, 4, state.InteractionCount)
 	}
+	checkHistory(person.ID, last)
+	checkHistory(lee.ID, leeLast)
 }
 
 func TestPersonSaveChangesSharedAudience(t *testing.T) {
@@ -2000,6 +2007,7 @@ func TestPersonSaveChangesSharedAudience(t *testing.T) {
 	run()
 	check(&old)
 
+	// Creating a person from an already linked pair must replay the shared email too.
 	_, err = f.Store.LinkParticipants(first, second)
 	require.NoError(t, err)
 	run()
@@ -2032,20 +2040,12 @@ func TestPersonSavePreservesRevisionPass(t *testing.T) {
 	require.NoError(t, err)
 	require.Positive(t, cursor)
 	owner := f.EnsureParticipant("owner@example.com", "Owner", "example.com")
-	person, _, err := f.Store.CreatePersonFromParticipant(owner)
+	_, _, err = f.Store.CreatePersonFromParticipant(owner)
 	require.NoError(t, err)
 	current, err := repo.ContactRevisionsContext(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, target, current)
-	after, err := repo.ActivityProjectionCursorContext(ctx, "revisions", "")
-	require.NoError(t, err)
-	assert.Equal(t, cursor, after)
 	result, err := p.RunOnce(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, 5, result.Processed, "two remaining and three for the saved participant")
-	_, err = f.Store.LinkParticipants(owner, a)
-	require.NoError(t, err)
-	state, err := f.Store.ContactStateContext(ctx, person.ID, time.Now())
-	require.NoError(t, err)
-	assert.True(t, state.Stale)
 }

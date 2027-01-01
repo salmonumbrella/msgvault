@@ -1014,10 +1014,12 @@ func TestPersonChangeDuringRecompute(t *testing.T) {
 	require.NoError(t, err)
 	participant := f.EnsureParticipant("sam@example.com", "Sam", "example.com")
 	now := time.Date(2026, 7, 30, 12, 0, 0, 0, time.UTC)
+	sender := f.EnsureParticipant("activity-contact@example.com", "Activity Contact", "example.com")
 	message := f.NewMessage().WithSentAt(now).Build()
-	message.SenderID = sql.NullInt64{Int64: participant, Valid: true}
+	message.SenderID = sql.NullInt64{Int64: sender, Valid: true}
 	id, err := f.Store.UpsertMessage(message)
 	require.NoError(t, err)
+	require.NoError(t, f.Store.ReplaceMessageRecipients(id, "to", []int64{participant}, []string{"Sam"}))
 	_, err = repo.ProjectActivityBatchContext(ctx, []activityrepo.Projection{activityfixture.ForMessage(t, f, id, first, now)})
 	require.NoError(t, err)
 	rev := activityfixture.CleanContactStates(t, f.Store, first, sam.ID)
