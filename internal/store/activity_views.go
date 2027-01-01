@@ -398,15 +398,17 @@ func listPersonDayActivityTx(
 	return refs, total, nil
 }
 
-// Expand series separately. Only edits to the first meeting can appear before they start.
+// Expand series separately. Keep standalone invites. For a known series, hide
+// edits if the series is cancelled or the edit is a future repeat after the first.
 const activityStoredWhere = `NOT EXISTS (SELECT 1 FROM calendar_events ce WHERE ce.message_id = aep.message_id
-	AND (ce.kind = 'series' OR (ce.kind = 'exception' AND ce.start_at > ? AND NOT EXISTS (
+	AND (ce.kind = 'series' OR (ce.kind = 'exception' AND EXISTS (
 		SELECT 1 FROM calendar_events series
 		JOIN messages sm ON sm.id = series.message_id
 		JOIN messages em ON em.id = ce.message_id AND em.source_id = sm.source_id
 		WHERE series.kind = 'series' AND series.provider_event_id = ce.series_provider_id
-		  AND (series.start_at = ce.original_start_at
-		       OR (ce.original_start_date <> '' AND series.start_date = ce.original_start_date))
+		  AND (series.status = 'cancelled' OR (ce.start_at > ? AND NOT COALESCE(
+		      series.start_at = ce.original_start_at
+		      OR (ce.original_start_date <> '' AND series.start_date = ce.original_start_date), FALSE)))
 	))))`
 
 func activityNow(now time.Time) time.Time {

@@ -151,6 +151,8 @@ func TestPersonDaysMeetingDates(t *testing.T) {
 		{"future all day in Berlin", "BEGIN:VTIMEZONE\r\nTZID:Europe/Berlin\r\nBEGIN:STANDARD\r\nDTSTART:19701025T030000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nX-WR-TIMEZONE:Europe/Berlin\r\n" + event("DTSTART;VALUE=DATE:20240501\r\nDTEND;VALUE=DATE:20240502\r\nRRULE:FREQ=DAILY\r\n"), []string{"2024-05-01"}},
 		{"future across DST", event("DTSTART;TZID=America/New_York:20250308T090000\r\nDTEND;TZID=America/New_York:20250308T093000\r\nRRULE:FREQ=DAILY\r\n"), []string{"2025-03-08"}},
 		{"future extra date", event(future + "RRULE:FREQ=WEEKLY\r\nRDATE:20240525T180000Z\r\n"), []string{"2024-05-25"}},
+		{"future invite without series", event(first + future), []string{"2024-05-25"}},
+		{"cancelled series with past move", event(start+weekly+"STATUS:CANCELLED\r\n") + event("RECURRENCE-ID:20240305T160000Z\r\n"+strings.ReplaceAll(start, "20240305", "20240307")), []string{}},
 		{"future first moved an hour", event(future+weekly) + event(first+strings.ReplaceAll(future, "T16", "T17")), []string{"2024-05-25"}},
 		{"future first re-saved", event(future+weekly) + event(first+future), []string{"2024-05-25"}},
 		{"future first all day moved", event("DTSTART;VALUE=DATE:20240525\r\nDTEND;VALUE=DATE:20240526\r\n"+weekly) + event("RECURRENCE-ID;VALUE=DATE:20240525\r\nDTSTART;VALUE=DATE:20240526\r\nDTEND;VALUE=DATE:20240527\r\n"), []string{"2024-05-26"}},
