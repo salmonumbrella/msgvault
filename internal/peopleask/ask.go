@@ -57,7 +57,9 @@ func Ask(text string, profiles []store.AskProfile, now time.Time, meaning func(p
 	q := parse(text, profiles)
 	a := Answer{Question: text, Understood: q.filters, General: q.general, Results: []Result{}}
 	var matches, others []candidate
-	tryMeaning := meaning != nil && len(q.terms) > 0 && !q.usesRequestWords() && !q.isDomain() && q.phrases == 0
+	loneDomain := q.isDomain() && !strings.Contains(q.name, " ")
+	tryMeaning := meaning != nil && len(q.terms) > 0 && !q.usesRequestWords() &&
+		!loneDomain && !q.unresolvedPlace && q.phrases == 0
 	best := someWords
 	for i := range profiles {
 		c, ok := q.evaluate(&profiles[i], now)

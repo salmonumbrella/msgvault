@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"go.kenn.io/kit/search/lexical"
 	"go.kenn.io/kit/search/textmatch"
@@ -22,13 +23,14 @@ type Facet struct {
 }
 
 type question struct {
-	filters     []Facet
-	plainFilter bool
-	general     string
-	name        string
-	matchName   bool
-	terms       [][]string
-	phrases     int
+	filters         []Facet
+	plainFilter     bool
+	unresolvedPlace bool
+	general         string
+	name            string
+	matchName       bool
+	terms           [][]string
+	phrases         int
 }
 
 var generalQuestions = map[string]string{
@@ -258,6 +260,24 @@ func placeQualifier(word string) bool {
 	return false
 }
 
+// After "in" or "from", distinguish likely place names from topics like "in finance".
+func looksLikePlace(kinds, words []string) bool {
+	if len(words) == 0 {
+		return false
+	}
+	if slices.Equal(kinds, placeOnly) {
+		return true
+	}
+	if !slices.Equal(kinds, localKinds) {
+		return false
+	}
+	if len(words) > 1 && strings.EqualFold(words[0], "the") {
+		words = words[1:]
+	}
+	first, _ := utf8.DecodeRuneInString(words[0])
+	return unicode.IsUpper(first)
+}
+
 func (q *question) extractKnown(words []string, index *knownValues) string {
 	var rest []string
 	for i := 0; i < len(words); i++ {
@@ -275,6 +295,9 @@ func (q *question) extractKnown(words []string, index *knownValues) string {
 				q.plainFilter = true
 				i = start + n - 1
 				continue
+			}
+			if looksLikePlace(kinds, words[start:]) {
+				q.unresolvedPlace = true
 			}
 		}
 		rest = append(rest, words[i])

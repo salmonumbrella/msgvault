@@ -295,6 +295,28 @@ func TestEngineSearchAmong(t *testing.T) {
 	assert.Equal(t, []string{"gardening"}, embedder.calls)
 }
 
+func TestEngineSearchAmongIncompleteCoverage(t *testing.T) {
+	backend := &testBackend{
+		active:     &vector.Generation{ID: 7, Fingerprint: "test:3:rperson-semantic-v1"},
+		personHits: []vector.PersonHit{{PersonID: 1, Revision: "old"}, {PersonID: 2, Revision: "r2"}},
+	}
+	data := &testStore{
+		documents: map[int64]*store.PersonSemanticDocument{1: {Revision: "r1"}, 2: {Revision: "r2"}},
+		people:    map[int64]store.Person{1: {ID: 1}, 2: {ID: 2}},
+	}
+	engine := newTestEngine(backend, data, &testEmbedder{vec: []float32{1, 0, 0}})
+	engine.config.PersonCoverage = func(context.Context, vector.GenerationID) (Coverage, error) {
+		return Coverage{Mismatched: 1}, nil
+	}
+	_, err := engine.Search(t.Context(), "gardening", 2, 0)
+	require.ErrorIs(t, err, ErrPersonCoverageIncomplete)
+
+	results, err := engine.SearchAmong(t.Context(), "gardening", 2, []int64{1, 2})
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	assert.Equal(t, int64(2), results[0].Person.ID)
+}
+
 func TestEngineSearchStopsAtLimitWithoutDuplicateResolution(t *testing.T) {
 	check := assert.New(t)
 	must := require.New(t)

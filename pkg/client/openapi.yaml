@@ -695,7 +695,7 @@ components:
         facet:
           $ref: "#/components/schemas/AskFacet"
         question:
-          description: Ask this question to limit the results to this group.
+          description: Ask this question to filter by this facet. Search by meaning may find additional people marked similar_meaning.
           type: string
       required:
         - facet

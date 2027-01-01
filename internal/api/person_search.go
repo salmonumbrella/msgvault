@@ -52,7 +52,10 @@ func (s *Server) askMeaning(ctx context.Context, question string, ids []int64, l
 			return ranked, ""
 		}
 	case VectorStatusInitializing, VectorStatusError, VectorStatusStale:
-		// Keep the local answer while the index is unavailable.
+		_, _, cfg := s.vectorComponents()
+		if !cfg.People.Enabled {
+			return nil, peopleask.Off
+		}
 	}
 	// Provider errors may echo the question.
 	s.logger.Warn("Ask could not search people by meaning", "status", status)

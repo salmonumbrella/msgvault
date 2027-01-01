@@ -383,6 +383,9 @@ func TestAskPeopleMeaning(t *testing.T) {
 		{"no engine", VectorStatusReady, nil, peopleask.Off},
 		{"no consent", VectorStatusReady, vector.ErrSemanticPersonEmbeddingConsentRequired, peopleask.Off},
 		{"people disabled", VectorStatusReady, vector.ErrSemanticPersonEmbeddingsDisabled, peopleask.Off},
+		{"starting with people off", VectorStatusInitializing, nil, peopleask.Off},
+		{"failed with people off", VectorStatusError, nil, peopleask.Off},
+		{"stale with people off", VectorStatusStale, nil, peopleask.Off},
 		{"starting", VectorStatusInitializing, nil, peopleask.Unavailable},
 		{"failed", VectorStatusError, nil, peopleask.Unavailable},
 		{"stale", VectorStatusStale, nil, peopleask.Unavailable},
@@ -394,6 +397,8 @@ func TestAskPeopleMeaning(t *testing.T) {
 			engine := &fakePersonSearchEngine{err: tc.err, results: []personsearch.Result{{Person: store.Person{ID: ana.ID}}}}
 			opts := ServerOptions{Store: st, Logger: testLogger(), Config: &config.Config{}, VectorStatus: tc.status, PersonSearchEngine: engine}
 			switch tc.name {
+			case "starting", "failed", "stale":
+				opts.Config.Vector.People.Enabled = true
 			case "photo only":
 				opts.Config.Vector.EnabledSet = true
 				opts.Config.Vector.Multimodal.Enabled = true

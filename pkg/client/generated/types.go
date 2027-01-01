@@ -633,7 +633,7 @@ type AskOption struct {
 	Count int64    `json:"count"`
 	Facet AskFacet `json:"facet"`
 
-	// Question Ask this question to limit the results to this group.
+	// Question Ask this question to filter by this facet. Search by meaning may find additional people marked similar_meaning.
 	Question string `json:"question" validate:"required"`
 }
 

@@ -336,6 +336,9 @@ func TestAskMeaning(t *testing.T) {
 		limit                  int
 	}{
 		{"Who loves gardening?", []int64{1, 2, 3}, []int64{2, 1}, []int64{2, 1}, 30},
+		{"Who loves node.js?", []int64{1, 2, 3}, []int64{2, 1}, []int64{2, 1}, 30},
+		{"Who is interested in gardening?", []int64{1, 2, 3}, []int64{2, 1}, []int64{2, 1}, 30},
+		{"Who works in finance?", []int64{1, 2, 3}, []int64{2, 1}, []int64{2, 1}, 30},
 		{"Who loves gardening in Lisbon?", []int64{1, 2}, []int64{2}, []int64{2, 1}, 30},
 		{"gardening place:Lisbon", []int64{1, 2}, []int64{2}, []int64{2}, 30},
 		{"Who is a finance expert?", []int64{2, 3}, []int64{3, 2}, []int64{1, 3, 2}, 29},
@@ -371,7 +374,11 @@ func TestAskMeaning(t *testing.T) {
 		return nil, ""
 	}
 	for _, text := range []string{"expert skier", "expert in Lisbon", "Ana", "Who has no email?", "pat@example.org",
-		"+12025550123", "example.org", "friends", "Who do I know in Lisbon?", `"gardening" place:Lisbon`, "gardening place:Paris"} {
+		"+12025550123", "example.org", "friends", "Who do I know in Lisbon?", `"gardening" place:Lisbon`, "gardening place:Paris",
+		"Who do I know in Tokyo?", "Who loves gardening in Tokyo?", "Who lives in tokyo and gardens?",
+		"Who is near tokyo?", "Who is around tokyo?", "Who is going to tokyo?", "Who is based in tokyo?",
+		"Who is from Tokyo?", "Who is from the Hague?", "Who is in the Lisbon area?", "expert in Tokyo",
+	} {
 		assert.Equal(t, peopleask.Ask(text, people, time.Time{}, nil), peopleask.Ask(text, people, time.Time{}, skip), text)
 	}
 

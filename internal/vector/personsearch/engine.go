@@ -146,7 +146,8 @@ func (e *Engine) search(ctx context.Context, query string, limit int, organizati
 	if err != nil {
 		return nil, err
 	}
-	if e.config.PersonCoverage != nil {
+	// SearchAmong can use a partial index because each hit is checked against its current revision below.
+	if personIDs == nil && e.config.PersonCoverage != nil {
 		coverage, err := e.config.PersonCoverage(ctx, active.ID)
 		if err != nil {
 			return nil, fmt.Errorf("check person corpus coverage: %w", err)
