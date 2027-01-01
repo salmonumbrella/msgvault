@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -1211,6 +1211,58 @@ Invalid depths return `400`; an unknown durable person returns `404`. The
 projection has no ETag because it is not a mutation resource.
 
 ---
+
+### Dated notes
+
+These owner-only operations manage [dated notes](usage/people.md#keep-dated-notes).
+`kind` is `note`, `call`, `meeting`, or `email`.
+
+- `GET /api/v1/people/{id}/entries` returns a person's `entries`, newest
+  first, with `total_count` and the names of linked `people`. Page with
+  `limit` (1 to 500, default 100) and `offset` (default 0).
+- `POST /api/v1/days/{date}/entries` takes `body` and optional `kind`
+  (default `note`), `author`, and `person_ids`. A mention in `body`, written
+  `@[Example Person](person:42)`, also links that person. An unknown person
+  returns 404 and saves nothing.
+- `PATCH /api/v1/days/entries/{id}` changes any of `body`, `kind`, and
+  `person_ids`. Omitted fields keep their values. Supplying `person_ids` replaces
+  the targets. Everyone mentioned in the resulting `body` stays linked, even
+  if omitted from `person_ids`.
+
+### Person reminders
+
+These owner-only operations use calendar dates (`YYYY-MM-DD`). Relative
+dates follow the daemon's `[activity]` timezone, which defaults to UTC.
+With `text`, pass `today` (`YYYY-MM-DD`) to set the reference date instead.
+
+- `POST /api/v1/people/{id}/reminders` accepts either
+  `{"text":"Send the deck next Tuesday"}` or
+  `{"title":"Send the deck","due_date":"2027-01-12"}`. Both forms accept
+  an optional `source_entry_id` for a daily note. To save a new note and
+  reminder together, use `"source_entry":{"date":"2027-01-05","kind":"call","body":"Discussed the deck"}`
+  instead. A null `source_entry` or combining it with `source_entry_id` or
+  `dry_run=true` returns 400 `invalid_reminder`. Deleting the note clears
+  the link and keeps the reminder. A title must contain 1 to 500 characters
+  after trimming. Mixing the forms returns 400 `invalid_reminder`. Text
+  without a date returns 422 `reminder_date_missing`. Creation returns 201.
+  Append `?dry_run=true` to preview the result with HTTP 200 and ID 0
+  without saving it.
+- `GET /api/v1/reminders` returns a `reminders` array ordered by
+  `effective_date`, then `id`. Each row includes the current `person_name`.
+  Filter by `person_id` or an inclusive `due_on_or_before` date. Set
+  `include_completed=true` to include closed reminders. Page with `limit`
+  (1 to 500, default 100) and `offset` (default 0).
+- `POST /api/v1/reminders/{id}/snooze` takes `{"until":"2027-01-15"}`.
+  This sets `snoozed_until`, which replaces `due_date` as the effective
+  date for sorting and filtering.
+- `PATCH /api/v1/reminders/{id}` changes any of `title`, `due_date`, and
+  `snoozed_until`. Omitted fields keep their values. Send
+  `{"snoozed_until":null}` to restore the original due date.
+- `POST /api/v1/reminders/{id}/complete` sets `completed_at` once.
+  `POST /api/v1/reminders/{id}/reopen` clears it.
+
+Each write returns the reminder. See the
+[CLI examples](usage/people.md#follow-up-with-someone).
 
 ### Person tier preview {#get-apiv1peopletiers}
 

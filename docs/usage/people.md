@@ -612,6 +612,25 @@ semantic person search and MCP's general `get_person_profile` response, though
 the separate MCP `get_person_notes` tool can read them. If you publish a profile
 to CardDAV, Notes map to the vCard `NOTE` property.
 
+## Keep dated notes
+
+Private notes are one running text about a person. Dated notes record what
+happened on a day: open a saved person in **People → Details** and write under
+**Dated notes**. Choose **Note**, **Call**, **Meeting**, or **Email** and a
+date up to today, then select **Save**.
+
+Type `@` to mention another saved person; the note then shows on their page
+too. Use a note's menu to edit its text or kind, or to delete it from every
+page. After two people are merged, an old mention of the merged one shows as
+plain text, and mentioning the remaining person again in an edit restores the
+link. [Timeline](../web-ui.md#timeline) lists dated notes as daily notes. They
+don't count as contact, so last contact and keep-in-touch dates stay the same.
+
+To add a reminder, fill in **Follow-up** with a date, such as "Send the deck
+next Tuesday". You can save it with a note or on its own. A note and its
+follow-up are saved together: if one can't be saved, neither is, and your text
+stays in the boxes. See [Follow up with someone](#follow-up-with-someone).
+
 ## Record employment and relationships
 
 Organizations have their own profiles. Employment connects a person to an
@@ -759,6 +778,39 @@ both accept a date or RFC3339 timestamp.
 messages with citations. The guide covers enrollment, generation, reading in
 **People** **Details** or the TUI, refresh timing, and saved versions.
 For email-only contacts, [enable verified email](../configuration.md#peoplesweepbrief).
+
+## Follow up with someone
+
+Save a dated reminder on a person, either in **Follow-up** under their
+[dated notes](#keep-dated-notes) or from the CLI. Replace `7` with their
+person ID.
+
+```bash
+msgvault person reminder add 7 --text "Send the deck next Tuesday"
+msgvault person reminder list --due-within-days 0
+```
+
+Check the date in the confirmation or beside the **Follow-up** field. A weekday such as `Tuesday` means the
+next occurrence after today. `next Tuesday` and `Tuesday next week` both mean
+Tuesday of the following Monday-to-Sunday week. msgvault reads only
+[these date phrases](../cli-reference.md#person-reminder).
+When a date is part of wording msgvault can't read, such as "a week from Friday"
+or "every Friday", nothing is saved and msgvault asks for a date.
+The page reads relative dates from your browser's day. The CLI uses the
+daemon's `[activity]` timezone, which defaults to UTC. Set it to your local zone
+if your day starts at a different time.
+
+The list above includes overdue reminders and those due today across all
+people. Run it to check what needs attention; a person's page doesn't list
+saved reminders. Reminders stay in your archive and don't send notifications.
+To finish a follow-up, use the reminder ID
+from the [list](../cli-reference.md#person-reminder), for example
+`msgvault person reminder done 1`.
+
+You write a reminder yourself. It has a date and belongs to a person. A
+[task on a person's page](#keep-a-persons-follow-ups-in-view) lives in Kata
+and has no due date. A [promise in open loops](open-loops.md#promises) is found
+in a message and belongs to that message. None of these is copied into another.
 
 ## Keep a person’s follow-ups in view
 

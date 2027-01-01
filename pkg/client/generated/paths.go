@@ -192,6 +192,15 @@ func (d DeleteDayEntryPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
+type UpdateDayEntryPath struct {
+	// ID Positive durable identifier
+	ID int64 `json:"id" validate:"gte=1"`
+}
+
+func (u UpdateDayEntryPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(u))
+}
+
 type GetActivityDayPath struct {
 	// Date Exact local calendar date
 	Date string `json:"date" validate:"required"`
@@ -733,6 +742,15 @@ type ListPersonEmploymentsPath struct {
 	ID int64 `json:"id"`
 }
 
+type ListPersonDayEntriesPath struct {
+	// ID Positive durable identifier
+	ID int64 `json:"id" validate:"gte=1"`
+}
+
+func (l ListPersonDayEntriesPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(l))
+}
+
 type ListPersonFactClaimsPath struct {
 	// ID Durable person ID
 	ID int64 `json:"id"`
@@ -856,6 +874,15 @@ type GetPersonProfileMediaContentPath struct {
 type ListPersonRelationshipsPath struct {
 	// ID Durable person ID
 	ID int64 `json:"id"`
+}
+
+type CreatePersonReminderPath struct {
+	// ID Positive durable identifier
+	ID int64 `json:"id" validate:"gte=1"`
+}
+
+func (c CreatePersonReminderPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(c))
 }
 
 type SplitPersonMergePath struct {
@@ -988,6 +1015,42 @@ type GetRelationshipCalendarPath struct {
 type GetRelationshipTimelinePath struct {
 	// ID Any member participant ID of the counterpart's identity cluster
 	ID int64 `json:"id"`
+}
+
+type PatchReminderPath struct {
+	// ID Positive durable identifier
+	ID int64 `json:"id" validate:"gte=1"`
+}
+
+func (p PatchReminderPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
+type CompleteReminderPath struct {
+	// ID Positive durable identifier
+	ID int64 `json:"id" validate:"gte=1"`
+}
+
+func (c CompleteReminderPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(c))
+}
+
+type ReopenReminderPath struct {
+	// ID Positive durable identifier
+	ID int64 `json:"id" validate:"gte=1"`
+}
+
+func (r ReopenReminderPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
+}
+
+type SnoozeReminderPath struct {
+	// ID Positive durable identifier
+	ID int64 `json:"id" validate:"gte=1"`
+}
+
+func (s SnoozeReminderPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(s))
 }
 
 type DeleteSavedViewPath struct {

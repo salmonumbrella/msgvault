@@ -92,6 +92,8 @@ type CreateCommunicationServiceBody = CreateCommunicationServiceRequest
 
 type GetRemoteImageBody = RemoteImageRequest
 
+type UpdateDayEntryBody = UpdateDailyNoteEntryRequest
+
 type CreateDayEntryBody = CreateDailyNoteEntryRequest
 
 type StageDeletionBody = StageDeletionRequest
@@ -248,6 +250,8 @@ type AppendPersonNoteBody = AppendPersonNoteRequest
 
 type PatchPersonStructuredProfileBody = PersonProfilePatchRequest
 
+type CreatePersonReminderBody = CreatePersonReminderRequest
+
 type SplitPersonMergeBody = SplitPersonRequest
 
 type SetPersonTrackingBody = PutPersonTrackingRequest
@@ -281,6 +285,10 @@ type ListRelationshipsBody = RelationshipsHTTPRequest
 type GetRelationshipCalendarBody = RelationshipCalendarHTTPRequest
 
 type GetRelationshipTimelineBody = RelationshipTimelineHTTPRequest
+
+type PatchReminderBody = PatchPersonReminderRequest
+
+type SnoozeReminderBody = SnoozePersonReminderRequest
 
 type CreateSavedViewBody = CreateSavedViewRequest
 

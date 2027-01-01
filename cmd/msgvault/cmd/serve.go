@@ -1979,10 +1979,46 @@ func (a *storeAPIAdapter) ListDailyNoteEntriesContext(
 	return a.store.ListDailyNoteEntriesContext(ctx, localDate, limit, offset)
 }
 
+func (a *storeAPIAdapter) CreatePersonReminderContext(ctx context.Context, input store.PersonReminderInput) (*store.PersonReminder, error) {
+	return a.store.CreatePersonReminderContext(ctx, input)
+}
+
+func (a *storeAPIAdapter) ListPersonRemindersContext(ctx context.Context, filter store.PersonReminderFilter) ([]store.PersonReminder, error) {
+	return a.store.ListPersonRemindersContext(ctx, filter)
+}
+
+func (a *storeAPIAdapter) CompletePersonReminderContext(ctx context.Context, id int64) (*store.PersonReminder, error) {
+	return a.store.CompletePersonReminderContext(ctx, id)
+}
+
+func (a *storeAPIAdapter) ReopenPersonReminderContext(ctx context.Context, id int64) (*store.PersonReminder, error) {
+	return a.store.ReopenPersonReminderContext(ctx, id)
+}
+
+func (a *storeAPIAdapter) SnoozePersonReminderContext(ctx context.Context, id int64, until string) (*store.PersonReminder, error) {
+	return a.store.SnoozePersonReminderContext(ctx, id, until)
+}
+
+func (a *storeAPIAdapter) UpdatePersonReminderContext(ctx context.Context, id int64, update store.PersonReminderUpdate) (*store.PersonReminder, error) {
+	return a.store.UpdatePersonReminderContext(ctx, id, update)
+}
+
 func (a *storeAPIAdapter) CreateDailyNoteEntryContext(
 	ctx context.Context, input store.DailyNoteEntryInput,
 ) (*store.DailyNoteEntry, error) {
 	return a.store.CreateDailyNoteEntryContext(ctx, input)
+}
+
+func (a *storeAPIAdapter) UpdateDailyNoteEntryContext(
+	ctx context.Context, id int64, update store.DailyNoteEntryUpdate,
+) (*store.DailyNoteEntry, error) {
+	return a.store.UpdateDailyNoteEntryContext(ctx, id, update)
+}
+
+func (a *storeAPIAdapter) ListPersonNoteEntriesNewestFirstContext(
+	ctx context.Context, personID int64, limit, offset int,
+) (*store.PersonNoteEntriesResponse, error) {
+	return a.store.ListPersonNoteEntriesNewestFirstContext(ctx, personID, limit, offset)
 }
 
 func (a *storeAPIAdapter) DeleteDailyNoteEntryContext(ctx context.Context, id int64) error {

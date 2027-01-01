@@ -450,6 +450,11 @@ func (s *Store) mergePersonsOnce(
 			return err
 		}
 		if _, err := tx.ExecContext(ctx,
+			`UPDATE person_reminders SET person_id = ? WHERE person_id = ?`,
+			survivor.ID, absorbed.ID); err != nil {
+			return fmt.Errorf("rebind absorbed person reminders: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx,
 			`UPDATE person_participants SET person_id = ? WHERE person_id = ?`,
 			survivor.ID, absorbed.ID); err != nil {
 			return fmt.Errorf("rebind absorbed person participants: %w", err)

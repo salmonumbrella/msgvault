@@ -275,11 +275,13 @@ func hardenActivitySchemas(doc *huma.OpenAPI) {
 		return
 	}
 	for schemaName, arrayFields := range map[string][]string{
-		"PersonDaysPage":           {"days"},
-		"PersonDayPage":            {"activity", "entries"},
-		"DayPage":                  {"persons", "entries"},
-		"DayPerson":                {"activity"},
-		"DailyNoteEntriesResponse": {"entries"},
+		"PersonDaysPage":            {"days"},
+		"PersonDayPage":             {"activity", "entries"},
+		"DayPage":                   {"persons", "entries"},
+		"DayPerson":                 {"activity"},
+		"PersonNoteEntriesResponse": {"entries", "people"},
+		"DailyNoteEntriesResponse":  {"entries"},
+		"PersonRemindersResponse":   {"reminders"},
 	} {
 		schema := doc.Components.Schemas.Map()[schemaName]
 		if schema == nil {
@@ -291,7 +293,11 @@ func hardenActivitySchemas(doc *huma.OpenAPI) {
 			}
 		}
 	}
-	if request := doc.Components.Schemas.Map()["CreateDailyNoteEntryRequest"]; request != nil {
+	for _, name := range []string{"CreateDailyNoteEntryRequest", "UpdateDailyNoteEntryRequest"} {
+		request := doc.Components.Schemas.Map()[name]
+		if request == nil {
+			continue
+		}
 		if personIDs := request.Properties["person_ids"]; personIDs != nil &&
 			personIDs.Items != nil {
 			minimum := float64(1)

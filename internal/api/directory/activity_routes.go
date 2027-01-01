@@ -42,6 +42,12 @@ type ActivityStore interface {
 	CreateDailyNoteEntryContext(
 		ctx context.Context, input store.DailyNoteEntryInput,
 	) (*store.DailyNoteEntry, error)
+	UpdateDailyNoteEntryContext(
+		ctx context.Context, id int64, update store.DailyNoteEntryUpdate,
+	) (*store.DailyNoteEntry, error)
+	ListPersonNoteEntriesNewestFirstContext(
+		ctx context.Context, personID int64, limit, offset int,
+	) (*store.PersonNoteEntriesResponse, error)
 	DeleteDailyNoteEntryContext(ctx context.Context, id int64) error
 }
 
@@ -49,7 +55,14 @@ type DailyNoteEntriesResponse struct {
 	Entries []store.DailyNoteEntry `json:"entries"`
 }
 
+type UpdateDailyNoteEntryRequest struct {
+	Body      *string `json:"body,omitzero" nullable:"false"`
+	Kind      *string `json:"kind,omitzero" nullable:"false" enum:"note,call,meeting,email"`
+	PersonIDs []int64 `json:"person_ids,omitzero" nullable:"false"`
+}
+
 type CreateDailyNoteEntryRequest struct {
+	Kind      string  `json:"kind,omitempty" enum:"note,call,meeting,email"`
 	Body      string  `json:"body"`
 	Author    string  `json:"author,omitempty"`
 	PersonIDs []int64 `json:"person_ids,omitempty"`
@@ -95,6 +108,14 @@ func (resolve Routes) RegisterActivityRoutes(api huma.API) {
 			[]int{400, 401, 403, 500, 503},
 		},
 		{
+			"listPersonDayEntries", http.MethodGet, "/people/{id}/entries",
+			"List authored entries for a person, newest first", resolve.bind((*Handler).handlePersonDayEntries),
+			func(api huma.API) map[string]*huma.Response {
+				return apiwire.JSONResponsesFor[store.PersonNoteEntriesResponse](api)
+			},
+			[]int{400, 401, 403, 404, 500, 503},
+		},
+		{
 			"listDayEntries", http.MethodGet, "/days/{date}/entries",
 			"List authored entries for a day", resolve.bind((*Handler).handleDayEntries),
 			func(api huma.API) map[string]*huma.Response {
@@ -121,6 +142,14 @@ func (resolve Routes) RegisterActivityRoutes(api huma.API) {
 	apiwire.AddErrorResponses(api, create.Responses, create.Errors...)
 	create.Parameters = activityRouteParameters(create.OperationID)
 	apiwire.RegisterRawRoute(api, create, resolve.bind((*Handler).handleCreateDayEntry))
+
+	update := apiwire.NewOperation("updateDayEntry", http.MethodPatch, "/days/entries/{id}", "Edit an authored daily entry")
+	update.Errors = []int{400, 401, 403, 404, 415, 500, 503}
+	update.RequestBody = apiwire.JSONRequestBodyFor[UpdateDailyNoteEntryRequest](api)
+	update.Responses = apiwire.JSONResponsesFor[store.DailyNoteEntry](api)
+	apiwire.AddErrorResponses(api, update.Responses, update.Errors...)
+	update.Parameters = activityRouteParameters(update.OperationID)
+	apiwire.RegisterRawRoute(api, update, resolve.bind((*Handler).handleUpdateDayEntry))
 
 	remove := apiwire.NewOperation(
 		"deleteDayEntry", http.MethodDelete, "/days/entries/{id}",
@@ -164,7 +193,9 @@ func activityRouteParameters(operationID string) []*huma.Param {
 		return []*huma.Param{date, limit, offset}
 	case "createDayEntry":
 		return []*huma.Param{date}
-	case "deleteDayEntry":
+	case "listPersonDayEntries":
+		return []*huma.Param{id, limit, offset}
+	case "deleteDayEntry", "updateDayEntry":
 		return []*huma.Param{id}
 	default:
 		return nil
@@ -409,6 +440,15 @@ func (s *Handler) handleDay(w http.ResponseWriter, r *http.Request) {
 	apiwire.WriteJSON(w, http.StatusOK, page)
 }
 
+func dailyNotePageQuery(r *http.Request) (int, int, error) {
+	limit, err := BoundedActivityQuery(r, "limit", store.ActivityDefaultLimit, 1, store.ActivityMaxLimit)
+	if err != nil {
+		return 0, 0, err
+	}
+	offset, err := BoundedActivityQuery(r, "offset", 0, 0, int(^uint(0)>>1))
+	return limit, offset, err
+}
+
 func (s *Handler) handleDayEntries(w http.ResponseWriter, r *http.Request) {
 	activityStore, ok := s.activityStore(w)
 	if !ok {
@@ -419,13 +459,7 @@ func (s *Handler) handleDayEntries(w http.ResponseWriter, r *http.Request) {
 		s.writeActivityError(w, err)
 		return
 	}
-	limit, err := BoundedActivityQuery(
-		r, "limit", store.ActivityDefaultLimit, 1, store.ActivityMaxLimit)
-	if err != nil {
-		s.writeActivityError(w, err)
-		return
-	}
-	offset, err := BoundedActivityQuery(r, "offset", 0, 0, int(^uint(0)>>1))
+	limit, offset, err := dailyNotePageQuery(r)
 	if err != nil {
 		s.writeActivityError(w, err)
 		return
@@ -483,16 +517,12 @@ func (s *Handler) handleCreateDayEntry(w http.ResponseWriter, r *http.Request) {
 			"daily entry request must contain one JSON object")
 		return
 	}
-	for _, personID := range request.PersonIDs {
-		if personID <= 0 {
-			apiwire.WriteError(w, http.StatusBadRequest, "bad_request",
-				"person_ids must contain only positive IDs")
-			return
-		}
+	if !validNoteTargets(w, request.PersonIDs) {
+		return
 	}
 	entry, err := activityStore.CreateDailyNoteEntryContext(
 		r.Context(), store.DailyNoteEntryInput{
-			LocalDate: date, Body: request.Body, Author: request.Author,
+			LocalDate: date, Body: request.Body, Kind: request.Kind, Author: request.Author,
 			PersonIDs: request.PersonIDs,
 		})
 	if err != nil {
@@ -500,6 +530,73 @@ func (s *Handler) handleCreateDayEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	apiwire.WriteJSON(w, http.StatusCreated, entry)
+}
+
+func validNoteTargets(w http.ResponseWriter, ids []int64) bool {
+	for _, personID := range ids {
+		if personID <= 0 {
+			apiwire.WriteError(w, http.StatusBadRequest, "bad_request",
+				"person_ids must contain only positive IDs")
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Handler) handleUpdateDayEntry(w http.ResponseWriter, r *http.Request) {
+	activityStore, ok := s.activityStore(w)
+	if !ok {
+		return
+	}
+	id, err := positivePathID(r)
+	if err != nil {
+		s.writeActivityError(w, err)
+		return
+	}
+	var request UpdateDailyNoteEntryRequest
+	fields, ok := apiwire.DecodeEntityRequestFields(w, r, &request, "daily entry")
+	if !ok || !validNoteTargets(w, request.PersonIDs) {
+		return
+	}
+	for _, value := range fields {
+		if apiwire.IsJSONNull(value) {
+			s.writeActivityError(w, store.ErrInvalidActivityRequest)
+			return
+		}
+	}
+	if len(fields) == 0 {
+		s.writeActivityError(w, store.ErrInvalidActivityRequest)
+		return
+	}
+	entry, err := activityStore.UpdateDailyNoteEntryContext(r.Context(), id, store.DailyNoteEntryUpdate(request))
+	if err != nil {
+		s.writeActivityError(w, err)
+		return
+	}
+	apiwire.WriteJSON(w, http.StatusOK, entry)
+}
+
+func (s *Handler) handlePersonDayEntries(w http.ResponseWriter, r *http.Request) {
+	activityStore, ok := s.activityStore(w)
+	if !ok {
+		return
+	}
+	id, err := positivePathID(r)
+	if err != nil {
+		s.writeActivityError(w, err)
+		return
+	}
+	limit, offset, err := dailyNotePageQuery(r)
+	if err != nil {
+		s.writeActivityError(w, err)
+		return
+	}
+	page, err := activityStore.ListPersonNoteEntriesNewestFirstContext(r.Context(), id, limit, offset)
+	if err != nil {
+		s.writeActivityError(w, err)
+		return
+	}
+	apiwire.WriteJSON(w, http.StatusOK, page)
 }
 
 func (s *Handler) handleDeleteDayEntry(w http.ResponseWriter, r *http.Request) {
@@ -529,6 +626,7 @@ func (s *Handler) writeActivityError(w http.ResponseWriter, err error) {
 		apiwire.WriteError(w, http.StatusNotFound, "not_found", "resource not found")
 	case errors.Is(err, store.ErrInvalidActivityRequest),
 		errors.Is(err, store.ErrDailyNoteDateRequired),
+		errors.Is(err, store.ErrInvalidDailyNoteKind),
 		errors.Is(err, store.ErrDailyNoteBodyRequired):
 		apiwire.WriteError(w, http.StatusBadRequest, "bad_request", "invalid activity request")
 	default:

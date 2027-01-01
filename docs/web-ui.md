@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-28"
+last_edited: "2027-01-01"
 title: Web UI
 description: Browse messages and files, maintain people, and monitor archive work from your browser.
 ---
@@ -487,7 +487,8 @@ Selecting a person or domain opens three tabs: **Messages**, **Files**, and
 **Details**. **Messages** uses the same table and reader as the Messages
 workspace. A person's events and meetings appear when an account owner
 attended, while email and chat keep their participant scope. **Details** holds
-contact fields, custom attributes, Work, Connections, Network, Open loops,
+[dated notes](usage/people.md#keep-dated-notes), contact fields, custom
+attributes, Work, Connections, Network, Open loops,
 Tasks, Facts, Last time we talked, Meetings, and Linked addresses, with the
 header and tabs staying visible as you scroll. To save an observed person,
 select **Save** in the header. Selecting the name or avatar also opens
