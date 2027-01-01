@@ -53,8 +53,25 @@ func TestOpenServeLog(t *testing.T) {
 	assert.Regexp(t, `^warning: could not rotate serve\.log: .+\n\n--- msgvault serve background start `, string(data[maxFileBytes:]))
 }
 
+func TestReadOnlyServeLogKeepsCopies(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "serve.log")
+	require.NoError(t, os.WriteFile(path, []byte("current"), 0o400))
+	if f, err := os.OpenFile(path, os.O_WRONLY, 0); err == nil {
+		require.NoError(t, f.Close())
+		t.Skip("process can write to read-only files")
+	}
+	require.NoError(t, os.WriteFile(path+".1", []byte("previous"), 0o600))
+	require.NoError(t, os.WriteFile(path+".2", []byte("oldest"), 0o600))
+	require.Error(t, rotateServeLog(path, 2))
+	for suffix, want := range map[string]string{".1": "previous", ".2": "oldest"} {
+		data, err := os.ReadFile(path + suffix)
+		require.NoError(t, err)
+		assert.Equal(t, want, string(data), suffix)
+	}
+}
+
 func TestServeLogCopyFailure(t *testing.T) {
-	// Reading a directory as a file fails after staging the replacement.
+	// A directory cannot be opened for writing.
 	path := filepath.Join(t.TempDir(), "serve.log")
 	require.NoError(t, os.Mkdir(path, 0o700))
 	require.NoError(t, os.WriteFile(path+".1", []byte("previous"), 0o600))

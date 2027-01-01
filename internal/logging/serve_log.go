@@ -59,7 +59,7 @@ func warnRotation(w io.Writer, err error) {
 // Keep stdout, stderr and subprocesses on the same file. A direct write
 // between the end of the copy and the truncate can be lost.
 func rotateServeLog(path string, keep int) error {
-	src, err := os.Open(path)
+	src, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		return err
 	}
