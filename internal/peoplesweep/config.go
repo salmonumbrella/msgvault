@@ -372,12 +372,6 @@ func CustomProviderConfig(protocol Protocol, endpoint, model string, withoutKey 
 		provider.Auth, provider.Credential = AuthNone, CredentialNone
 	}
 	if err := (Config{}).validateHTTPProvider(provider, capability); err != nil {
-		if withoutKey {
-			if !slices.Contains(capability.AuthSchemes, AuthNone) {
-				return ProviderConfig{}, errors.New("this API style requires an API key")
-			}
-			return ProviderConfig{}, errors.New("enter a local server endpoint to use No key")
-		}
 		return ProviderConfig{}, errors.New(strings.Replace(err.Error(), "[people.sweep.provider] ", "", 1))
 	}
 	return provider, nil

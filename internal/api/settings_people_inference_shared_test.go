@@ -338,8 +338,9 @@ func TestPeopleInferenceCustomProvider(t *testing.T) {
 	const anthropic = `,"custom":{"protocol":"anthropic_messages","endpoint":"https://models.example.com/v1"}`
 	for transport, message := range map[string]string{
 		"": "exactly one", `,"preset_id":"shared"` + anthropic: "exactly one",
-		strings.Replace(anthropic, "https:", "http:", 1):                                                  "remote endpoint must use HTTPS",
-		`,"custom":{"protocol":"openai_chat","endpoint":"https://models.example.com","without_key":true}`: "local server",
+		strings.Replace(anthropic, "https:", "http:", 1):                                                     "remote endpoint must use HTTPS",
+		`,"custom":{"protocol":"openai_chat","endpoint":"https://models.example.com","without_key":true}`:    "loopback",
+		`,"custom":{"protocol":"openai_chat","endpoint":"http://127.0.0.1:11434/v1?x=1","without_key":true}`: "endpoint must not contain a query",
 	} {
 		resp := create("invalid", transport)
 		assert.Equal(t, http.StatusUnprocessableEntity, resp.Code, resp.Body.String())
