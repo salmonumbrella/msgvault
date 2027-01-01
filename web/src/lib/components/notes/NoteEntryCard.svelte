@@ -1,0 +1,106 @@
+<script lang="ts">
+  import { ConfirmDialog, SegmentedControl } from '@kenn-io/kit-ui';
+  import type { APIClient } from '../../api/client';
+  import { deleteDayEntry, updateDayEntry } from '../../api/generated/api/api';
+  import type { DailyNoteEntry, NoteTarget } from '../../api/generated/models';
+  import { errorMessage } from '../../api/session.svelte';
+  import { noteSegments } from '../../notes/body';
+  import { civilDateLabel } from '../../timeline/format';
+  import Dialog from '../common/Dialog.svelte';
+  import InlineNotice from '../common/InlineNotice.svelte';
+  import DetailRow from '../people/DetailRow.svelte';
+  import NoteBodyField from './NoteBodyField.svelte';
+  import { NOTE_KINDS, type NoteKind } from './kinds';
+
+  interface Props {
+    client: APIClient;
+    personID: number;
+    entry: DailyNoteEntry;
+    /** Names for the people entries are about. */
+    people?: NoteTarget[];
+    /** The row's label column, such as the entry's date. */
+    label?: string;
+    onOpenPerson?: (id: number) => void;
+    /** After an edit or a delete. */
+    onChanged: () => void;
+  }
+  let { client, personID, entry, people = [], label, onOpenPerson, onChanged }: Props = $props();
+
+  const mentionedIn = (body: string) => new Set(noteSegments(body).flatMap((segment) => segment.kind === 'mention' ? [segment.personID] : []));
+  const segments = $derived(noteSegments(entry.body));
+  const kindLabel = $derived(NOTE_KINDS.find((option) => option.value === entry.kind)?.label ?? entry.kind);
+  // The person whose page the entry was written on, when this page only has it through a mention.
+  const via = $derived.by(() => {
+    const mentioned = mentionedIn(entry.body);
+    if (!mentioned.has(personID)) return undefined;
+    const id = entry.person_ids.find((target) => !mentioned.has(target));
+    return people.find((person) => person.id === id);
+  });
+  const name = $derived(`${kindLabel.toLowerCase()} from ${civilDateLabel(entry.local_date)}`);
+
+  let editing = $state(false);
+  let deleting = $state(false);
+  let body = $state('');
+  let kind = $state<NoteKind>('note');
+  let busy = $state(false);
+  let failure = $state('');
+
+  function edit(): void {
+    body = entry.body;
+    kind = entry.kind;
+    failure = '';
+    editing = true;
+  }
+
+  async function run(request: () => Promise<{ error?: unknown; response: Response }>): Promise<void> {
+    busy = true;
+    failure = '';
+    try {
+      const { error, response } = await request();
+      if (!response.ok) throw new Error(errorMessage(error, `The request failed (${response.status}).`));
+      editing = deleting = false;
+      onChanged();
+    } catch (cause) {
+      failure = errorMessage(cause, 'The request failed.');
+    } finally {
+      busy = false;
+    }
+  }
+
+  function save(): Promise<void> {
+    // People the old text mentioned follow the new text. The others stay, and a note always keeps one.
+    const mentioned = mentionedIn(entry.body);
+    const kept = entry.person_ids.filter((id) => !mentioned.has(id));
+    return run(() => updateDayEntry({ id: entry.id }, { body: body.trim(), kind, person_ids: kept.length ? kept : [personID] }, client));
+  }
+</script>
+
+<DetailRow {label} actionLabel={name} menu={[
+  { label: 'Edit', onselect: edit },
+  { label: 'Delete', danger: true, onselect: () => { failure = ''; deleting = true; } },
+]}>
+  <div class="meta">{kindLabel}{#if via}{' · '}<button type="button" data-link class="kit-control-states inline" onclick={() => onOpenPerson?.(via.id)}>via {via.display_name}</button>{/if}</div>
+  <div class="body">{#each segments as segment}{#if segment.kind === 'text'}{segment.text}{:else if segment.kind === 'link'}<a href={segment.url} target="_blank" rel="noopener noreferrer">{segment.url}</a>{:else if entry.person_ids.includes(segment.personID)}<button type="button" data-link class="kit-control-states inline mention" onclick={() => onOpenPerson?.(segment.personID)}>@{segment.label}</button>{:else}@{segment.label}{/if}{/each}</div>
+</DetailRow>
+
+{#if editing}
+  <Dialog title="Edit note" onclose={() => editing = false} primaryLabel="Save" primaryDisabled={!body.trim()} {busy} onprimary={() => void save()}>
+    <div class="fields">
+      <NoteBodyField {client} {personID} bind:value={body} disabled={busy} />
+      <SegmentedControl ariaLabel="Note kind" options={NOTE_KINDS} value={kind} disabled={busy} onchange={(value) => kind = value as NoteKind} />
+    </div>
+    {#snippet notice()}{#if failure}<InlineNotice message="Couldn't save the changes" details={failure} />{/if}{/snippet}
+  </Dialog>
+{/if}
+<ConfirmDialog open={deleting} title="Delete this note?" message="It's removed from every page that shows it." confirmLabel="Delete note" busyLabel="Deleting…" {busy} error={failure ? `Couldn't delete the note. ${failure}` : undefined}
+  onconfirm={() => void run(() => deleteDayEntry({ id: entry.id }, client))} oncancel={() => deleting = false} />
+
+<style>
+  .meta { color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
+  .body { white-space: pre-wrap; }
+  /* Words in a line of text keep the line's height on touch screens too. */
+  .inline.inline.inline { min-height: 0; }
+  .mention { color: var(--link-ink); }
+  .meta button { color: var(--link-ink); }
+  .fields { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-group); }
+</style>
