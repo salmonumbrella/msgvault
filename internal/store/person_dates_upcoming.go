@@ -31,9 +31,11 @@ func (s *Store) UpcomingPersonDatesContext(ctx context.Context, now time.Time) (
 	// can be missing and a local day need not be 24 hours long.
 	y, m, d := now.Date()
 	today := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-	// Group matching dates across profiles after a merge, keeping a known year.
+	// Group matching dates across profiles after a merge, keeping the year only if all known years agree.
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT p.id, p.display_name, d.date_kind, d.label, MAX(d.date_year), d.date_month, d.date_day
+		SELECT p.id, p.display_name, d.date_kind, d.label,
+		       CASE WHEN MIN(d.date_year) = MAX(d.date_year) THEN MAX(d.date_year) END,
+		       d.date_month, d.date_day
 		FROM person_dates d JOIN persons p ON p.id = d.person_id
 		WHERE d.active_until IS NULL AND d.superseded_at IS NULL
 		 AND d.date_kind IN ('birthday', 'anniversary', 'custom')

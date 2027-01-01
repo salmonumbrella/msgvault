@@ -179,6 +179,12 @@ func TestUpcomingPersonDates(t *testing.T) {
 		assert.Equal(t, tc.on, got[0].On)
 		assert.Equal(t, &tc.years, got[0].Years)
 	}
+	add(store.PersonDateBirthday, storetest.PartialDate(2004, 2, 29), store.ProvenanceUser, nil)
+	got, err = st.UpcomingPersonDatesContext(ctx, time.Date(2028, 2, 28, 0, 0, 0, 0, time.UTC))
+	require.NoError(err)
+	require.Len(got, 1)
+	assert.Nil(t, got[0].Years)
+
 	got, err = st.UpcomingPersonDatesContext(ctx, time.Date(2026, 12, 30, 23, 0, 0, 0, time.UTC))
 	require.NoError(err)
 	require.Len(got, 2)
