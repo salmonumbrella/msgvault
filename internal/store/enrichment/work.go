@@ -1308,14 +1308,15 @@ func (s *Store) ListPersonEnrichmentAttemptsContext(
 		(filter.State != "" && !validPersonEnrichmentAttemptState(filter.State)) {
 		return nil, errors.New("person enrichment attempt filter is invalid")
 	}
-	query := personEnrichmentAttemptSelect + ` WHERE (? = 0 OR person_id = ?)
-		AND (? = '' OR profile_fingerprint = ?) AND (? = '' OR state = ?)
-		AND (? = 0 OR run_id = ?) AND (? = 0 OR id < ?)
-		ORDER BY id DESC LIMIT ?`
-	rows, err := s.db.QueryContext(ctx, query,
-		filter.PersonID, filter.PersonID, filter.ProfileFingerprint, filter.ProfileFingerprint,
-		filter.State, filter.State, filter.RunID, filter.RunID, filter.BeforeID, filter.BeforeID,
-		filter.Limit)
+	query := personEnrichmentAttemptSelect + ` WHERE (? = '' OR profile_fingerprint = ?) AND (? = '' OR state = ?)
+		AND (? = 0 OR run_id = ?) AND (CAST(? AS BIGINT) = 0 OR id < ?)`
+	args := []any{filter.ProfileFingerprint, filter.ProfileFingerprint, filter.State, filter.State,
+		filter.RunID, filter.RunID, filter.BeforeID, filter.BeforeID}
+	if filter.PersonID != 0 {
+		query += " AND person_id = ?"
+		args = append(args, filter.PersonID)
+	}
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY id DESC LIMIT ?", append(args, filter.Limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("list person enrichment attempts: %w", err)
 	}

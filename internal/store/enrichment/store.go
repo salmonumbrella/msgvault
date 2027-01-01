@@ -12,10 +12,12 @@ import (
 // retries used by claims and revocations.
 type Database interface {
 	Core() dbcore.Core
+	BeginReadSnapshotContext(ctx context.Context) (context.Context, func(), error)
 	WriteOnce(ctx context.Context, fn func(dbcore.BoundTx) error) error
 	RetryContended(ctx context.Context, operation string, attempt func() error) error
 	IsBusyError(err error) bool
 	EnrichmentRuntime() ledger.Runtime
+	ListPersonResearchFindingsContext(ctx context.Context, ids []int64) (map[int64][]ledger.PersonResearchFinding, error)
 }
 
 type Store struct {

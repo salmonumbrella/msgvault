@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/msgvault/internal/api/apiwire"
 	"go.kenn.io/msgvault/internal/personfacts"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/store/enrichment"
 )
 
 // PersonFactStore is the bounded diagnostic and direct-pin capability used by
@@ -213,6 +214,14 @@ func (resolve Routes) RegisterPersonFactRoutes(api huma.API) {
 	apiwire.AddErrorResponses(api, decisions.Responses, http.StatusBadRequest, http.StatusNotFound,
 		http.StatusServiceUnavailable)
 	apiwire.RegisterRawRoute(api, decisions, resolve.bind((*Handler).handleListPersonFactDecisions))
+
+	research := apiwire.NewOperation("getPersonResearch", http.MethodGet,
+		"/people/{id}/research", "List a person's web lookups, findings and sources")
+	AddPersonIDParameter(&research)
+	research.Parameters = append(research.Parameters, ContactIntegerParam("before_id", 0, 0), ContactIntegerParam(apiwire.LimitParam, 1, 200))
+	research.Responses = apiwire.JSONResponsesFor[PersonResearchResponse](api)
+	apiwire.AddErrorResponses(api, research.Responses, http.StatusBadRequest, http.StatusUnauthorized, http.StatusNotFound, http.StatusServiceUnavailable)
+	apiwire.RegisterRawRoute(api, research, resolve.bind((*Handler).handlePersonResearch))
 
 	summary := apiwire.NewOperation("getPersonFactSummary", http.MethodGet,
 		"/people/{id}/fact-summary", "Get person fact summary")
@@ -716,4 +725,41 @@ func personFactPinWriteDTO(write *personfacts.PinWrite) PersonFactPinWrite {
 		response.Resolutions[index] = item
 	}
 	return response
+}
+
+type PersonResearchResponse struct {
+	Attempts          []enrichment.PersonResearchAttempt `json:"attempts"`
+	EnrichmentEnabled bool                               `json:"enrichment_enabled"`
+}
+
+func (s *Handler) handlePersonResearch(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	facts, id, ok := s.personFactRequestStore(w, r)
+	if !ok {
+		return
+	}
+	before, beforeErr := contactQueryInteger(r, "before_id", 0, 0)
+	limit, limitErr := contactQueryInteger(r, apiwire.LimitParam, 1, 200)
+	if beforeErr != nil || limitErr != nil {
+		apiwire.WriteError(w, http.StatusBadRequest, "bad_request", "Invalid query. Use a non-negative integer for before_id and a limit between 1 and 200.")
+		return
+	}
+	if limit == 0 {
+		limit = 20
+	}
+	research, ok := facts.(interface {
+		ListPersonResearchContext(ctx context.Context, personID, beforeID int64, limit int) ([]enrichment.PersonResearchAttempt, error)
+	})
+	if native, isNative := facts.(*store.Store); isNative {
+		research = enrichment.New(native)
+	} else if !ok {
+		apiwire.WriteError(w, http.StatusServiceUnavailable, "research_unavailable", "Person research is unavailable")
+		return
+	}
+	attempts, err := research.ListPersonResearchContext(r.Context(), id, before, int(limit))
+	if err != nil {
+		s.writePersonFactError(w, err)
+		return
+	}
+	writePersonFactDiagnostic(w, PersonResearchResponse{Attempts: attempts, EnrichmentEnabled: s.Config != nil && s.Config.People.Enrichment.Enabled})
 }

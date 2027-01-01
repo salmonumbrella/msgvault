@@ -3531,6 +3531,18 @@ type ListPersonRelationshipsErrorResponseJSON = ErrorResponse
 
 type ListPersonRelationshipsErrorResponseJSONDefault = ErrorResponse
 
+type GetPersonResearchResponse = PersonResearchResponse
+
+type GetPersonResearchErrorResponse = ErrorResponse
+
+type GetPersonResearchErrorResponseJSON = ErrorResponse
+
+type GetPersonResearchErrorResponseJSON404 = ErrorResponse
+
+type GetPersonResearchErrorResponseJSON503 = ErrorResponse
+
+type GetPersonResearchErrorResponseJSONDefault = ErrorResponse
+
 type SplitPersonMergeResponse = PersonSplitResult
 
 type SplitPersonMergeErrorResponse = ErrorResponse
@@ -7792,6 +7804,18 @@ type ListPersonRelationshipsResp struct {
 	JSON400      *ListPersonRelationshipsErrorResponse
 	JSON503      *ListPersonRelationshipsErrorResponseJSON
 	JSONDefault  *ListPersonRelationshipsErrorResponseJSONDefault
+}
+
+type GetPersonResearchResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *GetPersonResearchResponse
+	JSON400      *GetPersonResearchErrorResponse
+	JSON401      *GetPersonResearchErrorResponseJSON
+	JSON404      *GetPersonResearchErrorResponseJSON404
+	JSON503      *GetPersonResearchErrorResponseJSON503
+	JSONDefault  *GetPersonResearchErrorResponseJSONDefault
 }
 
 type SplitPersonMergeResp200Headers struct {

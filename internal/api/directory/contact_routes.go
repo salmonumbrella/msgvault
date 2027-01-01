@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -48,7 +49,11 @@ func ContactIntegerParam(name string, minimum, maximum float64) *huma.Param {
 
 // Reject malformed and repeated query values instead of silently defaulting.
 func contactQueryInteger(r *http.Request, name string, minimum, maximum int64) (int64, error) {
-	values, present := r.URL.Query()[name]
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return 0, store.ErrInvalidContactLookup
+	}
+	values, present := query[name]
 	if !present {
 		return 0, nil
 	}

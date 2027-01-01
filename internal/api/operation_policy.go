@@ -217,6 +217,7 @@ var operationPolicies = map[string]OperationPolicy{
 	"rejectPersonBrief":        {},
 	"setPersonBriefEnrollment": {},
 
+	"getPersonResearch":                  {},
 	"getPersonFactSummary":               {},
 	"listPersonFactClaims":               {},
 	"listPersonFactDecisions":            {},

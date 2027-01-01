@@ -47,6 +47,25 @@ linked transcripts, open loops, briefs, and daily notes.
   `get_meeting_record` open targets unless the grant also holds
   `calendar.event.read`.
 
+### Person research history
+
+Owners can call `GET /api/v1/people/{id}/research?limit=20` to read stored
+lookups, newest first. Pass the last `attempt.id` as `before_id` for the
+next page. The default limit is 20. Values outside 1–200 return HTTP 400.
+
+The response includes `enrichment_enabled` and an `attempts` array. Each
+entry contains the stored `attempt`, its `findings`, `citations`, and
+`sources`. Each source has a `canonical_url` and an outcome of `cited`,
+`visited`, `failed`, `blocked`, or `unsupported`.
+
+A finding includes the decision key and action, the target kind and key,
+a label, the display value, and `citation_ids` pointing to that entry's
+citations. The `still_current` flag is true only for the lookup that set the
+value the profile still holds, including an unchanged past job. A later
+lookup that finds the same value reports `false`, even when its action is
+`applied`. Lookups that produced no fact generation have an empty
+`findings` array.
+
 ### Person fact decisions
 
 Call `GET /api/v1/people/{id}/fact-decisions` to list decisions in newest-first order. Pass `claim_key` to narrow the list to one claim before applying `limit` and `offset`. Each decision includes its target, resolver version, score, and the score maxima for that version, though an unknown resolver version omits score maxima. The outcome is `saved`, `value-retired`, `current-value-kept`, `pinned-value-kept`, `too-close-to-choose`, or `not-used`, and `reason` explains the decision. Older decisions return a `null` outcome when their history cannot establish the result.

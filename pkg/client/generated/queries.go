@@ -1337,6 +1337,15 @@ type ListPersonRelationshipsQuery struct {
 	IncludeEnded *bool `json:"include_ended,omitempty"`
 }
 
+type GetPersonResearchQuery struct {
+	BeforeID *int64 `json:"before_id,omitempty" validate:"omitempty,gte=0"`
+	Limit    *int64 `json:"limit,omitempty" validate:"omitempty,gte=1,lte=200"`
+}
+
+func (g GetPersonResearchQuery) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(g))
+}
+
 type GetPersonCardQuery struct {
 	// AsOf RFC3339 evaluation time; defaults to collection time
 	AsOf *string `json:"as_of,omitempty"`
