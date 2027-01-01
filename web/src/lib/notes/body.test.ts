@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import { mentionToken, noteSegments } from './body';
+import corpus from './link-corpus.json';
 
 describe('noteSegments', () => {
+  it.each(corpus)('finds the same links as the daemon in $text', ({ text, urls }) => {
+    const links = noteSegments(text).flatMap((part) => (part.kind === 'link' ? [part.url] : []));
+    expect([...new Set(links)]).toEqual(urls);
+  });
+
   it('splits mentions and links', () => {
     expect(noteSegments('Met @[Rowan Vale](person:12) at https://example.com/a.')).toEqual([
       { kind: 'text', text: 'Met ' },

@@ -1,0 +1,131 @@
+// Package linktitles finds web links in notes and reads their page titles.
+package linktitles
+
+import (
+	"context"
+	"io"
+	"mime"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dlclark/regexp2"
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/charset"
+	"golang.org/x/sync/errgroup"
+
+	"go.kenn.io/msgvault/internal/remoteimage"
+	"go.kenn.io/msgvault/internal/textutil"
+)
+
+// Adapted from linkify-it 5.0.2 (MIT, Vitaly Puzrin), lib/re.mjs and index.mjs.
+const (
+	letter  = `[^<>｜\p{Z}\p{P}\p{Cc}]`
+	label   = `(?:xn--[a-z0-9-]{1,59}|` + letter + `(?:(?:-|` + letter + `){0,61}` + letter + `)?)`
+	port    = `(?::(?:6(?:[0-4][0-9]{3}|5(?:[0-4][0-9]{2}|5(?:[0-2][0-9]|3[0-5])))|[1-5]?[0-9]{1,4}))?`
+	endHost = `(?=$|[<>｜\p{Z}\p{P}\p{Cc}])(?![-_]|:[0-9]|\.-|\.(?!$|[\p{Z}\p{P}\p{Cc}]))`
+	path    = `(?:[/?#](?:[^\p{Z}\p{Cc}<>｜()\[\]{}.,"'?!;-]|` +
+		`\[[^\p{Z}\p{Cc}\]]*\]|\([^\p{Z}\p{Cc})]*\)|\{[^\p{Z}\p{Cc}}]*\}|` +
+		`"[^\p{Z}\p{Cc}"]+"|'[^\p{Z}\p{Cc}']+'|'(?=` + letter + `|-)|` +
+		`\.{2,}[a-z0-9%/&]|\.(?![\p{Z}\p{Cc}.]|$)|-+|[,;](?![\p{Z}\p{Cc}]|$)|` +
+		`!+(?![\p{Z}\p{Cc}!]|$)|\?(?![\p{Z}\p{Cc}?]|$))+|/)?`
+)
+
+var webLink = regexp2.MustCompile(`(?:^|(?<=[<>｜\p{Z}\p{P}\p{Cc}])(?<!_))https?://`+
+	`(?:[^\p{Z}\p{Cc}@/\[\]()]{1,50}@)?`+label+`(?:\.`+label+`)*`+port+endHost+path, regexp2.IgnoreCase)
+
+func Find(text string) []string {
+	urls := []string{}
+	seen := make(map[string]bool)
+	for m, err := webLink.FindStringMatch(text); err == nil && m != nil; m, err = webLink.FindNextMatch(m) {
+		url := m.String()
+		if !seen[url] {
+			urls = append(urls, url)
+			seen[url] = true
+		}
+	}
+	return urls
+}
+
+func Fetch(ctx context.Context, fetcher *remoteimage.Fetcher, urls []string) map[string]string {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	f := *fetcher
+	f.Accept, f.UserAgent = "text/html", "msgvault"
+	titles := make(map[string]string)
+	var mu sync.Mutex
+	var group errgroup.Group
+	group.SetLimit(5)
+	for _, url := range urls {
+		if ctx.Err() != nil {
+			break
+		}
+		group.Go(func() error {
+			if title := fetchTitle(ctx, &f, url); title != "" {
+				mu.Lock()
+				titles[url] = title
+				mu.Unlock()
+			}
+			return nil
+		})
+	}
+	_ = group.Wait()
+	return titles
+}
+
+func fetchTitle(ctx context.Context, f *remoteimage.Fetcher, url string) string {
+	resp, ferr := f.Open(ctx, url)
+	if ferr != nil {
+		return ""
+	}
+	defer func() { _ = resp.Body.Close() }()
+	contentType := resp.Header.Get("Content-Type")
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil || mediaType != "text/html" || resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	reader, err := charset.NewReader(io.LimitReader(resp.Body, 512<<10), contentType)
+	if err != nil {
+		return ""
+	}
+	z := html.NewTokenizer(reader)
+	var title string
+	for {
+		switch z.Next() {
+		case html.TextToken, html.EndTagToken, html.CommentToken, html.DoctypeToken:
+			continue
+		case html.ErrorToken:
+			return title
+		case html.StartTagToken, html.SelfClosingTagToken:
+			token := z.Token()
+			switch token.Data {
+			case "body":
+				return title
+			case "title":
+				if title == "" && z.Next() == html.TextToken {
+					title = clean(string(z.Text()))
+				}
+			case "meta":
+				var property, content string
+				for _, a := range token.Attr {
+					switch a.Key {
+					case "property":
+						property = a.Val
+					case "content":
+						content = a.Val
+					}
+				}
+				if strings.EqualFold(property, "og:title") {
+					if value := clean(content); value != "" {
+						return value
+					}
+				}
+			}
+		}
+	}
+}
+
+func clean(s string) string {
+	return textutil.TruncateRunes(strings.Join(strings.Fields(textutil.SanitizeTerminal(s)), " "), 300)
+}

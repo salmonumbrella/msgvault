@@ -3886,17 +3886,18 @@ func (d DailyNoteEntriesResponse) Validate() error {
 }
 
 type DailyNoteEntry struct {
-	Author    string             `json:"author" validate:"required"`
-	Body      string             `json:"body" validate:"required"`
-	CreatedAt time.Time          `json:"created_at" validate:"required"`
-	ID        int64              `json:"id"`
-	Kind      DailyNoteEntryKind `json:"kind" validate:"required"`
-	LocalDate string             `json:"local_date" validate:"required"`
-	Ordinal   int64              `json:"ordinal"`
-	PersonIds []int64            `json:"person_ids" validate:"required"`
-	Source    string             `json:"source" validate:"required"`
-	SourceRef *string            `json:"source_ref,omitzero"`
-	UpdatedAt time.Time          `json:"updated_at" validate:"required"`
+	Author     string             `json:"author" validate:"required"`
+	Body       string             `json:"body" validate:"required"`
+	CreatedAt  time.Time          `json:"created_at" validate:"required"`
+	ID         int64              `json:"id"`
+	Kind       DailyNoteEntryKind `json:"kind" validate:"required"`
+	LinkTitles map[string]string  `json:"link_titles,omitempty"`
+	LocalDate  string             `json:"local_date" validate:"required"`
+	Ordinal    int64              `json:"ordinal"`
+	PersonIds  []int64            `json:"person_ids" validate:"required"`
+	Source     string             `json:"source" validate:"required"`
+	SourceRef  *string            `json:"source_ref,omitzero"`
+	UpdatedAt  time.Time          `json:"updated_at" validate:"required"`
 }
 
 func (d DailyNoteEntry) Validate() error {

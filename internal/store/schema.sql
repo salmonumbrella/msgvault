@@ -4085,6 +4085,7 @@ CREATE TABLE IF NOT EXISTS daily_note_entries (
     ordinal    INTEGER NOT NULL CHECK (ordinal > 0),
     body       TEXT NOT NULL,
     kind       TEXT NOT NULL DEFAULT 'note',
+    link_titles TEXT NOT NULL DEFAULT '{}',
     author     TEXT NOT NULL DEFAULT '',
     source     TEXT NOT NULL DEFAULT 'user' CHECK (source = 'user'),
     source_ref TEXT,

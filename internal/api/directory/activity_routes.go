@@ -24,6 +24,8 @@ const (
 // ActivityStore is the optional dated-activity capability used by the person
 // and calendar route families.
 type ActivityStore interface {
+	DailyNoteLinkTitlesContext(ctx context.Context, ids []int64) (map[int64]map[string]string, error)
+	SetDailyNoteLinkTitlesContext(ctx context.Context, id int64, body string, titles map[string]string) error
 	ContactStateContext(
 		ctx context.Context, personID int64, now time.Time,
 	) (store.ContactState, error)
@@ -529,6 +531,7 @@ func (s *Handler) handleCreateDayEntry(w http.ResponseWriter, r *http.Request) {
 		s.writeActivityError(w, err)
 		return
 	}
+	s.SaveNoteLinkTitles(r.Context(), entry.ID, entry.Body)
 	apiwire.WriteJSON(w, http.StatusCreated, entry)
 }
 
@@ -573,6 +576,9 @@ func (s *Handler) handleUpdateDayEntry(w http.ResponseWriter, r *http.Request) {
 		s.writeActivityError(w, err)
 		return
 	}
+	if request.Body != nil {
+		s.SaveNoteLinkTitles(r.Context(), entry.ID, entry.Body)
+	}
 	apiwire.WriteJSON(w, http.StatusOK, entry)
 }
 
@@ -595,6 +601,19 @@ func (s *Handler) handlePersonDayEntries(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		s.writeActivityError(w, err)
 		return
+	}
+	if cfg, err := s.currentConfig(); err == nil && cfg.People.Notes.LinkPreviews {
+		ids := make([]int64, len(page.Entries))
+		for i, entry := range page.Entries {
+			ids[i] = entry.ID
+		}
+		titles, err := activityStore.DailyNoteLinkTitlesContext(r.Context(), ids)
+		if err != nil {
+			s.Logger.Warn("Could not load note link titles")
+		}
+		for i := range page.Entries {
+			page.Entries[i].LinkTitles = titles[page.Entries[i].ID]
+		}
 	}
 	apiwire.WriteJSON(w, http.StatusOK, page)
 }

@@ -241,6 +241,7 @@ export * from "./createSavedViewRequest";
 export * from "./dailyNoteEntriesResponse";
 export * from "./dailyNoteEntry";
 export * from "./dailyNoteEntryKind";
+export * from "./dailyNoteEntryLinkTitles";
 export * from "./dayPage";
 export * from "./dayPerson";
 export * from "./decideIdentityMatchReviewedRequest";

@@ -373,6 +373,7 @@ var settingsCatalog = []settingDefinition{
 	intSetting("activity.batch_size", "archive", func(c *config.Config) int { return c.Activity.BatchSize }),
 	stringSetting("activity.schedule", "archive", nil, func(c *config.Config) string { return c.Activity.Schedule }),
 	intSetting("backup.zstd_level", "archive", func(c *config.Config) int { return c.Backup.ZstdLevel }),
+	liveBoolSetting("people.notes.link_previews", settingsGroupEnrichment, func(c *config.Config) bool { return c.People.Notes.LinkPreviews }),
 	boolSetting("people.enrichment.enabled", settingsGroupEnrichment, func(c *config.Config) bool { return c.People.Enrichment.Enabled }),
 	stringSetting("people.enrichment.schedule", settingsGroupEnrichment, nil, func(c *config.Config) string { return c.People.Enrichment.Schedule }),
 	intSetting("people.enrichment.batch_size", settingsGroupEnrichment, func(c *config.Config) int { return c.People.Enrichment.BatchSize }),

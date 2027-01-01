@@ -219,7 +219,7 @@ func TestGetSettingsUsesAllowlistETagAndSecretStates(t *testing.T) {
 	assertions.NotContains(byKey, "unsupported.private_value")
 	for _, setting := range body.Settings {
 		wantRestartRequired := !strings.HasPrefix(setting.Key, "web.") && setting.Key != "carddav.password" &&
-			setting.Key != "deletion.remote_enabled"
+			setting.Key != "deletion.remote_enabled" && setting.Key != "people.notes.link_previews"
 		assertions.Equal(wantRestartRequired, setting.RestartRequired, setting.Key)
 		wantReadOnly := strings.HasPrefix(setting.Key, "server.bind_addr") ||
 			setting.Key == "server.api_port" ||
@@ -292,6 +292,7 @@ func TestGetSettingsIsSelfDescribingAndIncludesSafeCatalog(t *testing.T) {
 		"vector.embed.backstop_interval",
 		"vector.embeddings.api_key", "vector.multimodal.api_key", "vector.rerank.api_key",
 		"vector.rerank.enabled", "vector.rerank.endpoint", "vector.rerank.model", "vector.rerank.default",
+		"people.notes.link_previews",
 		"people.enrichment.enabled", "people.enrichment.schedule", "people.enrichment.batch_size",
 		"people.enrichment.lease_duration",
 	} {

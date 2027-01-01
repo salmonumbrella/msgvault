@@ -35,17 +35,18 @@ const (
 // DailyNoteEntry is one human-authored entry on a calendar day, together with
 // the persons it explicitly targets. It is deliberately not activity evidence.
 type DailyNoteEntry struct {
-	ID        int64     `json:"id"`
-	LocalDate string    `json:"local_date"`
-	Ordinal   int64     `json:"ordinal"`
-	Kind      string    `json:"kind" enum:"note,call,meeting,email"`
-	Body      string    `json:"body"`
-	Author    string    `json:"author"`
-	Source    string    `json:"source"`
-	SourceRef *string   `json:"source_ref,omitzero" nullable:"false"`
-	PersonIDs []int64   `json:"person_ids"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID         int64             `json:"id"`
+	LocalDate  string            `json:"local_date"`
+	Ordinal    int64             `json:"ordinal"`
+	Kind       string            `json:"kind" enum:"note,call,meeting,email"`
+	Body       string            `json:"body"`
+	LinkTitles map[string]string `json:"link_titles,omitempty"`
+	Author     string            `json:"author"`
+	Source     string            `json:"source"`
+	SourceRef  *string           `json:"source_ref,omitzero" nullable:"false"`
+	PersonIDs  []int64           `json:"person_ids"`
+	CreatedAt  time.Time         `json:"created_at"`
+	UpdatedAt  time.Time         `json:"updated_at"`
 }
 
 type DailyNoteEntryInput struct {

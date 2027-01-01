@@ -80,6 +80,25 @@ func TestDailyNoteKindEditAndNewestFirst(t *testing.T) {
 	assert.Equal(t, []int64{alex.ID}, edited.PersonIDs)
 }
 
+func TestDailyNoteLinkTitles(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.New(t).Store
+	entry, err := st.CreateDailyNoteEntryContext(ctx, store.DailyNoteEntryInput{LocalDate: "2026-10-13", Body: "https://example.com"})
+	require.NoError(t, err)
+	titles := map[string]string{entry.Body: "Garden"}
+	require.NoError(t, st.SetDailyNoteLinkTitlesContext(ctx, entry.ID, entry.Body, titles))
+	entries, err := st.ListDailyNoteEntriesContext(ctx, entry.LocalDate, 1, 0)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, entry.UpdatedAt, entries[0].UpdatedAt)
+	_, err = st.UpdateDailyNoteEntryContext(ctx, entry.ID, store.DailyNoteEntryUpdate{Body: new("Edited")})
+	require.NoError(t, err)
+	require.NoError(t, st.SetDailyNoteLinkTitlesContext(ctx, entry.ID, entry.Body, map[string]string{}))
+	got, err := st.DailyNoteLinkTitlesContext(ctx, []int64{entry.ID})
+	require.NoError(t, err)
+	assert.Equal(t, titles, got[entry.ID])
+}
+
 func TestLegacyDailyNoteEntriesGetNoteKind(t *testing.T) {
 	ctx := t.Context()
 	st := storetest.New(t).Store
@@ -88,9 +107,14 @@ func TestLegacyDailyNoteEntriesGetNoteKind(t *testing.T) {
 	require.NoError(t, err)
 	_, err = st.DB().ExecContext(ctx, "ALTER TABLE daily_note_entries DROP COLUMN kind")
 	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, "ALTER TABLE daily_note_entries DROP COLUMN link_titles")
+	require.NoError(t, err)
 	require.NoError(t, st.InitSchemaContext(ctx))
 	entries, err := st.ListDailyNoteEntriesContext(ctx, date, 1, 0)
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
 	assert.Equal(t, store.DailyNoteKindNote, entries[0].Kind)
+	got, err := st.DailyNoteLinkTitlesContext(ctx, []int64{entries[0].ID})
+	require.NoError(t, err)
+	assert.Empty(t, got[entries[0].ID])
 }
