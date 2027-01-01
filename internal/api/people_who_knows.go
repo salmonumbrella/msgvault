@@ -300,7 +300,9 @@ func (s *Server) askMessages(ctx context.Context, terms []string) ([]peopleask.W
 	}
 	found, err := searchWhoKnows(ctx, reader, whoKnowsParams{terms: terms}, whoKnowsSearchScan)
 	if err != nil {
-		s.logger.Error(found.logMessage, "error", err)
+		if ctx.Err() == nil {
+			s.logger.Error("ask message search failed", "error", err)
+		}
 		return nil, &peopleask.Lanes{Messages: "unavailable"}
 	}
 	var lanes *peopleask.Lanes

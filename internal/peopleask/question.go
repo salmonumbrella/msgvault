@@ -165,7 +165,7 @@ func parse(text string, profiles []store.AskProfile) question {
 	}
 	q.phrases = len(q.terms)
 	for _, term := range natural.Words {
-		if !slices.ContainsFunc(term.Forms, requestWord) {
+		if !requestTerm(term.Forms) {
 			q.terms = append(q.terms, term.Forms)
 		}
 	}
@@ -179,13 +179,19 @@ func parse(text string, profiles []store.AskProfile) question {
 
 // Adding a filter disables the fallback search for request words.
 func (q *question) usesRequestWords() bool {
-	return q.phrases == 0 && len(q.terms) > 0 && slices.ContainsFunc(q.terms[0], requestWord)
+	return q.phrases == 0 && len(q.terms) > 0 && requestTerm(q.terms[0])
+}
+
+func requestTerm(forms []string) bool {
+	return slices.Contains([]string{"emails", "emailed", "emailing", "texts", "texted", "texting"}, forms[0]) ||
+		slices.ContainsFunc(forms, requestWord)
 }
 
 func requestWord(form string) bool {
 	switch form {
 	case "know", "people", "anyone", "someone", "love", "like", "enjoy", "live", "work", "based", "who", "i'm", "i’m", "there",
-		"friends", "contacts", "person", "everyone", "everybody", "anybody", "somebody", "you", "show", "find", "list", "about", "into":
+		"friends", "contacts", "person", "everyone", "everybody", "anybody", "somebody", "you", "show", "find", "list", "about", "into",
+		"write", "wrote", "written", "mention", "talk", "say", "said", "send", "sent", "been", "something":
 		return true
 	}
 	return lexical.IsStopWord(form)
@@ -340,31 +346,10 @@ func facets(f store.AskField) iter.Seq2[Facet, span] {
 	}
 }
 
-func (q *question) messageTerms(text string, profiles []store.AskProfile) []string {
-	if len(q.terms) == 0 || q.usesRequestWords() {
-		return nil
-	}
-	for _, p := range profiles {
-		for _, name := range p.Names {
-			if name != "" && len(find(text, name, false)) > 0 {
-				return nil
-			}
-		}
-	}
-	var terms []string
+func (q *question) messageTerms() []string {
+	terms := make([]string, len(q.terms))
 	for i, forms := range q.terms {
-		term := forms[0]
-		if i >= q.phrases {
-			if slices.ContainsFunc(forms, func(s string) bool { return s == "write" || s == "wrote" || s == "mention" }) {
-				continue
-			}
-			for _, form := range forms[1:] {
-				if len(form) < len(term) && strings.HasPrefix(forms[0], form) {
-					term = form
-				}
-			}
-		}
-		terms = append(terms, term)
+		terms[i] = forms[0]
 	}
 	return terms
 }

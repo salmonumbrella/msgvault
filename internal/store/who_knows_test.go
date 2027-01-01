@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -790,4 +791,24 @@ func TestTopicAuthorsFallsBackToReceivedAndInternalDate(t *testing.T) {
 	assert.True(authors[withInternalID].SentAt.Equal(tInternal), "want %v, got %v", tInternal, *authors[withInternalID].SentAt)
 
 	assert.Nil(authors[undatedID].SentAt, "citation must stay undated when all three timestamps are absent")
+}
+
+func TestTopicContactsPlan(t *testing.T) {
+	st := openTestStore(t)
+	if st.IsPostgreSQL() {
+		t.Skip("SQLite query plan")
+	}
+	query, args := st.topicContactsQuery([]int64{1}, []int64{2})
+	plan := explainPlan(t, st, query, args...)
+	for alias, key := range map[string]string{"mr": "participant_id", "m": "rowid"} {
+		assert.NotRegexp(t, "(?m)^SCAN "+alias+"\\b", plan)
+		reads := 0
+		for line := range strings.Lines(plan) {
+			if strings.HasPrefix(line, "SEARCH "+alias+" ") {
+				assert.Contains(t, line, "("+key+"=?)")
+				reads++
+			}
+		}
+		assert.GreaterOrEqual(t, reads, 2)
+	}
 }

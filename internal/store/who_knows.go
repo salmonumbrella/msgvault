@@ -531,16 +531,14 @@ func topicFamilyCTEs(prefix, seed string) string {
 		)`
 }
 
-func (s *Store) topicContactsContext(ctx context.Context, bySender map[int64]int64, owner []int64) (map[int64]TopicContact, error) {
-	out := map[int64]TopicContact{}
-	senders := slices.Compact(slices.Sorted(maps.Values(bySender)))
-	if len(senders) == 0 {
-		return out, nil
-	}
-	received := `JOIN message_recipients mr ON mr.participant_id = f.id
-		JOIN messages m ON m.id = mr.message_id
+func (s *Store) topicContactsQuery(senders, owner []int64) (string, []any) {
+	// CROSS JOIN pins SQLite's loop order so each family member probes
+	// recipients by participant, then messages by ID. PostgreSQL treats
+	// CROSS JOIN plus WHERE as an ordinary inner join.
+	received := `CROSS JOIN message_recipients mr CROSS JOIN messages m
 		LEFT JOIN sources src ON src.id = m.source_id
-		WHERE LOWER(mr.recipient_type) IN ('to', 'cc', 'bcc')
+		WHERE mr.participant_id = f.id AND m.id = mr.message_id
+			AND LOWER(mr.recipient_type) IN ('to', 'cc', 'bcc')
 			AND m.deleted_at IS NULL AND m.deleted_from_source_at IS NULL
 			AND ` + FullMessageWhere("m") + `
 			AND NOT ` + s.activityUnsentSQL()
@@ -582,6 +580,16 @@ func (s *Store) topicContactsContext(ctx context.Context, bySender map[int64]int
 		LEFT JOIN seed_person sp ON sp.seed = k.seed
 		LEFT JOIN persons per ON per.id = sp.person_id`
 	args := appendInt64Args(appendInt64Args(appendInt64Args(appendInt64Args(nil, senders), owner), owner), owner)
+	return query, args
+}
+
+func (s *Store) topicContactsContext(ctx context.Context, bySender map[int64]int64, owner []int64) (map[int64]TopicContact, error) {
+	out := map[int64]TopicContact{}
+	senders := slices.Compact(slices.Sorted(maps.Values(bySender)))
+	if len(senders) == 0 {
+		return out, nil
+	}
+	query, args := s.topicContactsQuery(senders, owner)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read topic contacts: %w", err)

@@ -2,7 +2,6 @@ package directory_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -18,6 +17,7 @@ import (
 	"go.kenn.io/msgvault/internal/store/activityrepo"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/activityfixture"
+	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
 
 func TestAskPeople(t *testing.T) {
@@ -84,37 +84,21 @@ func TestAskPeopleByMessages(t *testing.T) {
 	t.Parallel()
 	srv, st := newOrganizationTestServerWithStore(t)
 	ctx := t.Context()
-	src, err := st.GetOrCreateSource("gmail", "owner@example.test")
-	require.NoError(t, err)
-	require.NoError(t, st.AddAccountIdentity(src.ID, "owner@example.test", "manual"))
-	conv, err := st.EnsureConversation(ctx, src.ID, "dinner", "Dinner")
-	require.NoError(t, err)
+	fixture := storetest.NewOn(t, st)
+	require.NoError(t, st.AddAccountIdentity(fixture.Source.ID, storetest.OwnerAddress, "manual"))
 	newest := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
-	add := func(key, from string, date time.Time) int64 {
-		sender, err := st.EnsureParticipant(from, "", "example.test")
-		require.NoError(t, err)
-		id, err := st.UpsertMessage(&store.Message{
-			ConversationID: conv, SourceID: src.ID, SourceMessageID: key, MessageType: "email",
-			SenderID: sql.NullInt64{Int64: sender, Valid: true},
-			Subject:  sql.NullString{String: "Natural wine", Valid: true},
-			SentAt:   sql.NullTime{Time: date, Valid: true},
-		})
-		require.NoError(t, err)
-		require.NoError(t, st.UpsertFTS(id, "Natural wine", "", "", "", ""))
-		return id
-	}
 	ana, err := st.EnsureParticipant("ana@example.test", "Ana", "example.test")
 	require.NoError(t, err)
 	person, _, err := st.CreatePersonFromParticipantContext(ctx, ana)
 	require.NoError(t, err)
-	add("a", "ana@example.test", newest.Add(-time.Hour))
-	id := add("b", "ana@example.test", newest)
-	owner, err := st.EnsureParticipant("owner@example.test", "Owner", "example.test")
+	fixture.IndexedEmail("a", "ana@example.test", "Natural wine", newest.Add(-time.Hour))
+	id := fixture.IndexedEmail("b", "ana@example.test", "Natural wine", newest)
+	owner, err := st.EnsureParticipant(storetest.OwnerAddress, "Owner", "example.com")
 	require.NoError(t, err)
 	_, _, err = st.CreatePersonFromParticipantContext(ctx, owner)
 	require.NoError(t, err)
-	add("c", "owner@example.test", newest)
-	add("d", "guest@example.test", newest)
+	fixture.IndexedEmail("c", storetest.OwnerAddress, "Natural wine", newest)
+	fixture.IndexedEmail("d", "guest@example.test", "Natural wine", newest)
 	w := organizationRequest(t, srv, http.MethodPost, directory.PeoplePath+"/ask", []byte(`{"question":"Who loves natural wine?"}`), "")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var answer peopleask.Answer

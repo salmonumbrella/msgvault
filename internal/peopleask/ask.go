@@ -53,6 +53,7 @@ type candidate struct {
 	profile           *store.AskProfile
 	tier, count, rank int
 	order             int
+	emailMatched      bool
 }
 
 const (
@@ -68,14 +69,14 @@ func Ask(ctx context.Context, text string, profiles []store.AskProfile, now time
 	a := Answer{Question: text, Understood: q.filters, General: q.general, Results: []Result{}}
 	var matches []candidate
 	best := someWords
-	domainMatched := false
+	skipMessages := q.usesRequestWords()
 	for i := range profiles {
 		c, ok := q.evaluate(&profiles[i], now)
 		if !ok {
 			continue
 		}
-		if q.isDomain() && c.tier <= allWords && c.count > 0 {
-			domainMatched = true
+		if c.emailMatched || c.tier == exactName && c.count > 0 {
+			skipMessages = true
 		}
 		// A plain filter keeps partial profiles even alongside complete matches.
 		if !q.plainFilter {
@@ -83,14 +84,12 @@ func Ask(ctx context.Context, text string, profiles []store.AskProfile, now time
 		}
 		matches = append(matches, c)
 	}
-	if search != nil && len(matches) > 0 && !domainMatched {
-		a.MessageTerms = q.messageTerms(text, profiles)
-		if len(a.MessageTerms) > 0 {
-			var writers []Writer
-			writers, a.Lanes = search(ctx, a.MessageTerms)
-			if len(writers) > 0 {
-				q.mergeWriters(matches, writers)
-			}
+	if search != nil && len(matches) > 0 && len(q.terms) > 0 && !skipMessages {
+		a.MessageTerms = q.messageTerms()
+		var writers []Writer
+		writers, a.Lanes = search(ctx, a.MessageTerms)
+		if len(writers) > 0 {
+			q.mergeWriters(matches, writers)
 		}
 	}
 	matches = slices.DeleteFunc(matches, func(c candidate) bool {
@@ -173,6 +172,11 @@ func (q *question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool
 	if q.general != "" || q.name == "" {
 		return c, q.general != "" || len(q.filters) > 0
 	}
+	// A dotted name may also match an email. Check before returning a name match.
+	var email MatchedField
+	if q.isDomain() {
+		email, c.emailMatched = (Facet{"email", store.DirectoryAddress(q.terms[0][0])}).match(p)
+	}
 	var name string
 	quality := 3
 	if q.matchName && q.phrases == 0 {
@@ -199,15 +203,10 @@ func (q *question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool
 	found := make([]bool, len(q.terms))
 	var evidence []MatchedField
 	c.rank = len(ranks)
-	// Treat a domain as a literal address substring, while still searching
-	// the same text in websites and other profile fields.
-	if q.isDomain() {
-		domain := Facet{"email", store.DirectoryAddress(q.terms[0][0])}
-		if m, ok := domain.match(p); ok {
-			found[0] = true
-			c.rank = ranks["email"]
-			evidence = append(evidence, m)
-		}
+	if c.emailMatched {
+		found[0] = true
+		c.rank = ranks["email"]
+		evidence = append(evidence, email)
 	}
 	for _, f := range fields {
 		var hits []span

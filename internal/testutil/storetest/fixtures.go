@@ -2,6 +2,7 @@ package storetest
 
 import (
 	"database/sql"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +11,22 @@ import (
 	"go.kenn.io/msgvault/internal/store/carddavrecord"
 	"go.kenn.io/msgvault/internal/testutil"
 )
+
+// IndexedEmail saves a dated email with its subject indexed for search.
+func (f *Fixture) IndexedEmail(key, from, subject string, date time.Time) int64 {
+	f.T.Helper()
+	_, domain, _ := strings.Cut(from, "@")
+	sender := f.EnsureParticipant(from, "", domain)
+	id, err := f.Store.UpsertMessage(&store.Message{
+		ConversationID: f.ConvID, SourceID: f.Source.ID, SourceMessageID: key, MessageType: "email",
+		SenderID: sql.NullInt64{Int64: sender, Valid: true},
+		Subject:  sql.NullString{String: subject, Valid: true},
+		SentAt:   sql.NullTime{Time: date, Valid: true},
+	})
+	require.NoError(f.T, err)
+	require.NoError(f.T, f.Store.UpsertFTS(id, subject, "", "", "", ""))
+	return id
+}
 
 // EmailMergeMessage archives the email that source-merge tests match on.
 func EmailMergeMessage(
