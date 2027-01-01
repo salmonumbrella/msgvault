@@ -83,3 +83,66 @@ func TestMapRoutes(t *testing.T) {
 		assert.Contains(t, response.Body.String(), "invalid_q")
 	}
 }
+
+func TestMapAdjustPin(t *testing.T) {
+	t.Parallel()
+	srv, st := newOrganizationTestServerWithStore(t)
+	id := seedAPIPerson(t, st)
+	path := personProfilePath(id)
+	for i, town := range []string{"Paris", "Lisbon"} {
+		_, err := st.AddPersonAddressContext(t.Context(), id, store.PersonAddressInput{
+			AddressKind: store.PersonAddressPostal, Locality: &town,
+			Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser, Pref: new(2 - i), Ordinal: new(i)},
+		})
+		require.NoError(t, err)
+	}
+
+	var second store.PersonAddress
+	for _, geo := range []*string{new("geo:1.250000,-2.500000"), nil} {
+		read := organizationRequest(t, srv, http.MethodGet, path, nil, "")
+		require.Equal(t, http.StatusOK, read.Code, read.Body.String())
+		var profile store.PersonProfile
+		require.NoError(t, json.Unmarshal(read.Body.Bytes(), &profile))
+		require.Len(t, profile.Addresses, 2)
+		if geo != nil {
+			second = profile.Addresses[1]
+		}
+
+		// Decode the same response into the writable fields for the replacement.
+		var inputs struct {
+			Addresses []store.PersonAddressInput `json:"addresses"`
+		}
+		require.NoError(t, json.Unmarshal(read.Body.Bytes(), &inputs))
+		first := inputs.Addresses[0]
+		first.GeoURI = geo
+		body, err := json.Marshal(store.PersonProfilePatch{Addresses: &store.PersonAddressPatch{
+			Supersede: []int64{profile.Addresses[0].Envelope.ID},
+			Add:       []store.PersonAddressInput{first},
+		}})
+		require.NoError(t, err)
+		write := organizationRequest(t, srv, http.MethodPatch, path, body, read.Header().Get("ETag"))
+		require.Equal(t, http.StatusOK, write.Code, write.Body.String())
+		var updated store.PersonProfile
+		require.NoError(t, json.Unmarshal(write.Body.Bytes(), &updated))
+		require.Len(t, updated.Addresses, 2)
+		assert.Equal(t, second, updated.Addresses[1])
+		assert.Equal(t, geo, updated.Addresses[0].GeoURI)
+
+		response := organizationRequest(t, srv, http.MethodGet, "/api/v1/map/people", nil, "")
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		var result directory.MapPeopleResponse
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &result))
+		require.Len(t, result.People, 1)
+		pin := result.People[0]
+		assert.Equal(t, id, pin.ID)
+		assert.Equal(t, "Lisbon", pin.Address)
+		if geo != nil {
+			assert.Equal(t, "saved_point", pin.PinSource)
+			assert.InDelta(t, 1.25, pin.Latitude, 1e-7)
+			assert.InDelta(t, -2.5, pin.Longitude, 1e-7)
+		} else {
+			assert.Equal(t, "town_center", pin.PinSource)
+			assert.Equal(t, "Lisbon, Lisbon, Portugal", pin.MatchedPlace)
+		}
+	}
+}
