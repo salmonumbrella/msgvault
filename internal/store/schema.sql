@@ -424,9 +424,10 @@ CREATE TABLE IF NOT EXISTS person_groups (
 );
 
 CREATE TABLE IF NOT EXISTS person_group_members (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     group_id INTEGER NOT NULL REFERENCES person_groups(id) ON DELETE CASCADE,
     person_id INTEGER NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
-    PRIMARY KEY (group_id, person_id)
+    UNIQUE (group_id, person_id)
 );
 CREATE INDEX IF NOT EXISTS idx_person_group_members_person ON person_group_members(person_id);
 

@@ -93,7 +93,7 @@ func (s *Store) CreatePersonGroupContext(ctx context.Context, name, icon string)
 	err := s.mutatePersonGroups(ctx, func(tx *loggedTx) error {
 		err := tx.QueryRowContext(ctx, `INSERT INTO person_groups (name, name_key, icon, position)
 			VALUES (?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM person_groups))
-			RETURNING id, name, icon, position, created_at, updated_at`, name, strings.ToLower(name), personGroupIcon(icon)).Scan(
+			RETURNING id, name, icon, position, created_at, updated_at`, name, foldDirectoryText(name), personGroupIcon(icon)).Scan(
 			&group.ID, &group.Name, &group.Icon, &group.Position, &group.CreatedAt, &group.UpdatedAt)
 		if err != nil && s.dialect.IsConflictError(err) {
 			return ErrPersonGroupNameTaken
@@ -128,7 +128,7 @@ func (s *Store) PatchPersonGroupContext(ctx context.Context, groupID int64, name
 		}
 		err = tx.QueryRowContext(ctx, `UPDATE person_groups
 			SET name = ?, name_key = ?, icon = ?, updated_at = CURRENT_TIMESTAMP
-			WHERE id = ? RETURNING updated_at`, group.Name, strings.ToLower(group.Name), group.Icon, groupID).Scan(&group.UpdatedAt)
+			WHERE id = ? RETURNING updated_at`, group.Name, foldDirectoryText(group.Name), group.Icon, groupID).Scan(&group.UpdatedAt)
 		if err != nil && s.dialect.IsConflictError(err) {
 			return ErrPersonGroupNameTaken
 		}

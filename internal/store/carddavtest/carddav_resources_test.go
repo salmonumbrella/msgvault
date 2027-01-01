@@ -1291,42 +1291,15 @@ func TestCardDAVApplyMissingOwnerConflictCaptureRollsBackWholePlan(t *testing.T)
 }
 
 func TestCardDAVRemoteChangesIgnoreDeliveryPolicyOwnership(t *testing.T) {
-	assert, require := assert.New(t), require.New(t)
-	st, account, book := storetest.NewCardDAVStore(t)
-	input := carddavfixture.RemoteResource(book.CanonicalURL+"alice.vcf", "remote-alice", "Alice", "alice@example.test", `"one"`)
-	_, err := st.ApplyCardDAVSyncPlanContext(t.Context(), carddavrecord.SyncPlan{
-		AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
-		SyncRevision: book.SyncRevision, ReplaceAll: true, Upserts: []carddavrecord.RemoteResource{input},
-	})
-	require.NoError(err)
-	resource, err := carddavrepo.New(st.Core()).GetResource(t.Context(), book.ID, input.Href)
-	require.NoError(err)
-	require.NotNil(resource.PersonID)
-	person, err := st.GetPersonContext(t.Context(), *resource.PersonID)
-	require.NoError(err)
-	state, err := st.GetDeliveryPolicyContext(t.Context(), store.DeliveryPolicyQuery{PersonUID: person.VCardUID, Endpoint: "alice@example.test"})
-	require.NoError(err)
-	_, err = st.SetDeliveryPolicyContext(t.Context(), store.DeliveryPolicyWrite{
-		PersonUID: person.VCardUID, Endpoint: "alice@example.test", ExpectedRevision: state.Revision,
-		Policy: store.DeliverySendAllowed, Actor: "owner", Reason: "approve",
-	})
-	require.NoError(err)
-
-	books, err := carddavrepo.New(st.Core()).ListAddressBooks(t.Context(), carddavrecord.AllAccounts)
-	require.NoError(err)
-	changed := carddavfixture.RemoteResource(input.Href, "remote-alice", "Alice", "alice-new@example.test", `"two"`)
-	changed.SemanticHash = "semantic-remote-alice-changed"
-	_, err = st.ApplyCardDAVSyncPlanContext(t.Context(), carddavrecord.SyncPlan{
-		AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
-		SyncRevision: books[0].SyncRevision, ReplaceAll: true, Upserts: []carddavrecord.RemoteResource{changed},
-	})
-	require.NoError(err)
-	points, err := st.ListPersonContactPointsContext(t.Context(), person.ID, true)
-	require.NoError(err)
-	assert.Equal([]string{"alice-new@example.test"}, contactPointValues(points))
+	testCardDAVRemoteEdit(t, false)
 }
 
 func TestCardDAVPersonGroupAllowsRemoteEditsAndPreventsDeletion(t *testing.T) {
+	testCardDAVRemoteEdit(t, true)
+}
+
+func testCardDAVRemoteEdit(t *testing.T, grouped bool) {
+	t.Helper()
 	assert, require := assert.New(t), require.New(t)
 	st, account, book := storetest.NewCardDAVStore(t)
 	input := carddavfixture.RemoteResource(book.CanonicalURL+"alice.vcf", "remote-alice", "Alice", "alice@example.test", `"one"`)
@@ -1340,10 +1313,22 @@ func TestCardDAVPersonGroupAllowsRemoteEditsAndPreventsDeletion(t *testing.T) {
 	require.NotNil(resource.PersonID)
 	person, err := st.GetPersonContext(t.Context(), *resource.PersonID)
 	require.NoError(err)
-	group, err := st.CreatePersonGroupContext(t.Context(), "Board", "")
-	require.NoError(err)
-	_, err = st.AddPersonGroupMembersContext(t.Context(), group.ID, []int64{person.ID})
-	require.NoError(err)
+	var groupID int64
+	if grouped {
+		group, err := st.CreatePersonGroupContext(t.Context(), "Board", "")
+		require.NoError(err)
+		_, err = st.AddPersonGroupMembersContext(t.Context(), group.ID, []int64{person.ID})
+		require.NoError(err)
+		groupID = group.ID
+	} else {
+		state, err := st.GetDeliveryPolicyContext(t.Context(), store.DeliveryPolicyQuery{PersonUID: person.VCardUID, Endpoint: "alice@example.test"})
+		require.NoError(err)
+		_, err = st.SetDeliveryPolicyContext(t.Context(), store.DeliveryPolicyWrite{
+			PersonUID: person.VCardUID, Endpoint: "alice@example.test", ExpectedRevision: state.Revision,
+			Policy: store.DeliverySendAllowed, Actor: "owner", Reason: "approve",
+		})
+		require.NoError(err)
+	}
 
 	books, err := carddavrepo.New(st.Core()).ListAddressBooks(t.Context(), carddavrecord.AllAccounts)
 	require.NoError(err)
@@ -1358,6 +1343,9 @@ func TestCardDAVPersonGroupAllowsRemoteEditsAndPreventsDeletion(t *testing.T) {
 	require.NoError(err)
 	assert.Equal([]string{"alice-new@example.test"}, contactPointValues(points))
 
+	if !grouped {
+		return
+	}
 	books, err = carddavrepo.New(st.Core()).ListAddressBooks(t.Context(), carddavrecord.AllAccounts)
 	require.NoError(err)
 	require.Len(books, 1)
@@ -1369,7 +1357,7 @@ func TestCardDAVPersonGroupAllowsRemoteEditsAndPreventsDeletion(t *testing.T) {
 	groups, err := st.ListPersonGroupsForPersonContext(t.Context(), person.ID)
 	require.NoError(err)
 	require.Len(groups, 1)
-	assert.Equal(group.ID, groups[0].ID)
+	assert.Equal(groupID, groups[0].ID)
 	_, err = carddavrepo.New(st.Core()).GetResource(t.Context(), book.ID, input.Href)
 	require.ErrorIs(err, carddavrecord.ErrResourceNotFound)
 }

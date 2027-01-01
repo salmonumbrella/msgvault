@@ -936,13 +936,9 @@ func (s *Store) restorePersonSplitRowsTx(
 	for _, participantID := range selected {
 		selectedSet[participantID] = struct{}{}
 	}
-	survivorGroups := make(map[int64]bool)
 	rowsByPath := make(map[string]personmerge.Row, len(snapshot.Rows))
 	for index, row := range snapshot.Rows {
 		rowsByPath["rows/"+strconv.Itoa(index)] = row
-		if row.TableName == "person_group_members" && row.OriginSide == personmerge.Survivor {
-			survivorGroups[personSplitSnapshotRowInteger(row, "group_id")] = true
-		}
 	}
 
 	move := make([]personSplitJournalRow, 0, len(journal))
@@ -955,12 +951,6 @@ func (s *Store) restorePersonSplitRowsTx(
 			_, eligible = selectedSet[row.participantID.Int64]
 		}
 		if eligible {
-			// Undoing a later merge rebases older journal entries as moved.
-			// A shared membership still needs a copy on both original people.
-			if row.tableName == "person_group_members" && row.action == "moved" &&
-				survivorGroups[personSplitSnapshotRowInteger(rowsByPath[row.snapshotPath], "group_id")] {
-				row.action = personMergeActionDeduplicated
-			}
 			move = append(move, row)
 			continue
 		}
@@ -1125,6 +1115,18 @@ func (s *Store) restorePersonSplitRowsTx(
 				return nil, err
 			}
 			continue
+		}
+		if row.tableName == "person_group_members" {
+			shared, err := splitSharedGroupMemberTx(ctx, tx, mergeID, row.currentRowID.Int64, sourceID, newPersonID)
+			if err != nil {
+				return nil, err
+			}
+			if shared {
+				if err := markPersonSplitJournalRowTx(ctx, tx, mergeID, splitID, row); err != nil {
+					return nil, err
+				}
+				continue
+			}
 		}
 		replaced, err := s.personSplitPresenceRowReplacedTx(ctx, tx, row)
 		if err != nil {
@@ -1686,6 +1688,30 @@ func personSplitRestorePriority(table string) int {
 	}
 }
 
+// When undoing merges out of order, the next contributor inherits the live
+// membership. Its undo must move that row, not recreate another copy.
+func splitSharedGroupMemberTx(ctx context.Context, tx *loggedTx, mergeID, memberID, sourceID, newPersonID int64) (bool, error) {
+	var next int64
+	err := tx.QueryRowContext(ctx, `UPDATE person_merge_rows SET action = 'moved'
+		WHERE table_name = 'person_group_members' AND current_row_id = ? AND split_id IS NULL
+		  AND merge_id = (SELECT MIN(merge_id) FROM person_merge_rows
+			WHERE table_name = 'person_group_members' AND current_row_id = ?
+			  AND merge_id > ? AND split_id IS NULL AND action = 'deduplicated')
+		RETURNING merge_id`, memberID, memberID, mergeID).Scan(&next)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("transfer group membership to later merge: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO person_group_members (group_id, person_id)
+		SELECT group_id, ? FROM person_group_members WHERE id = ? AND person_id = ?`,
+		newPersonID, memberID, sourceID); err != nil {
+		return false, fmt.Errorf("copy group membership shared with merge %d: %w", next, err)
+	}
+	return true, nil
+}
+
 func (s *Store) restoreExistingPersonSplitRowTx(
 	ctx context.Context,
 	tx *loggedTx,
@@ -2094,6 +2120,11 @@ func (s *Store) rebasePriorPersonMergeRowsAfterSplitTx(
 	if err != nil {
 		return err
 	}
+	// A missing membership was removed by the owner or cascaded from a
+	// deleted group. Never turn it into a snapshot to recreate on an older undo.
+	if !exists && journal.tableName == "person_group_members" {
+		return nil
+	}
 	var rebasedCurrent *personmerge.Row
 	if exists {
 		where, args, err := personmerge.CurrentRowWhere(spec, newRowID, newRowKey)
@@ -2157,6 +2188,10 @@ func (s *Store) rebasePriorPersonMergeRowsAfterSplitTx(
 		var currentRowID, currentRowKey any
 		if exists {
 			action = "moved"
+			// A different membership ID means the earlier merge collapsed two members.
+			if journal.tableName == "person_group_members" && item.originalRowID != newRowID {
+				action = personMergeActionDeduplicated
+			}
 			if newRowID.Valid {
 				currentRowID = newRowID.Int64
 			}
