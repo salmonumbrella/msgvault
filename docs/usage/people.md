@@ -367,7 +367,7 @@ cautions and one of three levels:
 |---|---|
 | **Very likely** | Same email, phone or account ID, with no cautions |
 | **Likely** | Two saved people with the same name, or a middle name added, with no cautions |
-| **Check carefully** | Any caution, an email or phone no longer on both saved people, or a weaker reason such as a similar spelling, username or shared conversation |
+| **Check carefully** | Any caution, an address-book card that fits several saved people, an email or phone no longer on both saved people, or a weaker reason such as a similar spelling, username or shared conversation |
 
 Cautions point out different first names, Jr. and Sr., an email or phone shared
 by more than two saved people, a shared inbox such as `info@example.com`, and,

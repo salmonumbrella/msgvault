@@ -585,7 +585,7 @@ You can manage organizations, connection types, and field definitions under
 To review potential merges, choose **Filter → Possible duplicates** and compare
 names, addresses, activity, and evidence. Each pair reads **Very likely**,
 **Likely** or **Check carefully**, with the reason and any cautions. Saved people
-show an email, phone or employer so you can tell two identical names apart. See
+show an email or phone, or else their employer; both may show the same one. See
 [what makes a pair and what each level means](/docs/usage/people/#review-identity-matches).
 The People badge counts waiting pairs
 and displays **500+** once it reaches 500. Both **Merge** and **Keep separate**
