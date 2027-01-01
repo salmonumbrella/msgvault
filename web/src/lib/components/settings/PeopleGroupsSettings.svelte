@@ -15,7 +15,7 @@
   import Trash2 from '@lucide/svelte/icons/trash-2';
   import UserPlus from '@lucide/svelte/icons/user-plus';
   import Users from '@lucide/svelte/icons/users';
-  import { onDestroy, onMount, tick } from 'svelte';
+  import { getContext, onDestroy, onMount, tick } from 'svelte';
 
   import type { APIClient } from '../../api/client';
   import { addPersonGroupMembers, createPersonGroup, deletePersonGroup, listDirectoryPeople, listPersonGroups, patchPersonGroup, removePersonGroupMembers, reorderPersonGroups } from '../../api/generated/api/api';
@@ -95,8 +95,13 @@
     // A row that left the list takes its rename field with it, which would keep the other rows held.
     if (!groups.some(group => group.id === renaming)) renaming = undefined;
   }
-  onMount(() => void load());
+  const watchGroups = getContext<((reload?: () => void) => void) | undefined>('msgvault:watch-person-groups');
+  onMount(() => {
+    watchGroups?.(() => void load());
+    void load();
+  });
   onDestroy(() => {
+    watchGroups?.();
     listAbort?.abort();
     searchSoon.cancel();
     searchAbort?.abort();

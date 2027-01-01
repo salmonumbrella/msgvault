@@ -76,6 +76,8 @@
     onshowpeople: (state: Partial<ExploreURLState>) => void;
     /** The palette wrote something about people; `personID` names whom, when it was someone known. */
     onchanged: (personID?: number) => void;
+    /** A group write from the palette ended. One that failed part way may still have made the group. */
+    ongroupschanged?: () => void;
   };
   /** A list that takes the search's place. `query` is the search text set aside meanwhile. */
   interface Picker { person: PalettePerson; kind: 'group' | 'list'; query: string }
@@ -87,6 +89,7 @@
     onopenperson,
     onshowpeople,
     onchanged,
+    ongroupschanged,
     commands,
     fallbacks,
     onrun,
@@ -286,17 +289,19 @@
   }
 
   /** Says how a write went. `personID` is whose lists and page it changed. */
-  async function write(work: Promise<Outcome | undefined>, failed: string, personID?: number): Promise<void> {
+  async function write(work: Promise<Outcome | undefined>, failed: string, personID?: number, groups = false): Promise<void> {
     try {
       const outcome = await work;
       if (!outcome) return;
       const { undo } = outcome;
-      say({ text: outcome.message, undo: undo && (() => void write(undo(), "Couldn't undo", personID)) });
+      say({ text: outcome.message, undo: undo && (() => void write(undo(), "Couldn't undo", personID, groups)) });
       if (personID === undefined) return;
       version++;
       onchanged(personID);
     } catch (cause: unknown) {
       say({ text: errorMessage(cause, failed), tone: 'error' });
+    } finally {
+      if (groups) ongroupschanged?.();
     }
   }
 
@@ -337,7 +342,7 @@
     const asked = picker!;
     writing = asked;
     const failed = asked.kind === 'group' ? "Couldn't add to the group" : "Couldn't change the contact list";
-    void write((row as PickerCommand).pick(), failed, asked.person.id).then(() => {
+    void write((row as PickerCommand).pick(), failed, asked.person.id, asked.kind === 'group').then(() => {
       if (picker === asked) leavePicker();
     });
   }

@@ -390,6 +390,9 @@
     exploreState.holdLeave = hold;
     exploreState.cancelHeldLeave = cancel;
   });
+  // The palette opens over Settings, so the Groups section there lends its reload while mounted.
+  let reloadGroups: (() => void) | undefined;
+  setContext('msgvault:watch-person-groups', (reload?: () => void) => { reloadGroups = reload; });
   function consumeCardDAVSettingsRequest(key: number): void {
     if (cardDAVSettingsRequest?.key === key) cardDAVSettingsRequest = undefined;
   }
@@ -1814,7 +1817,7 @@
 {/if}
 
 
-<PeoplePalette bind:open={paletteOpen} {client} {recentPeople} onopenperson={openDirectoryPerson} onshowpeople={commitNavigation} onchanged={reloadPeople} commands={paletteCommands} initialQuery={paletteQuery} {recentIds} {fallbacks} placeholder="Type a command or search…" class="messages-palette" ariaLabel="Messages commands" onrun={runPalette} />
+<PeoplePalette bind:open={paletteOpen} {client} {recentPeople} onopenperson={openDirectoryPerson} onshowpeople={commitNavigation} onchanged={reloadPeople} ongroupschanged={() => reloadGroups?.()} commands={paletteCommands} initialQuery={paletteQuery} {recentIds} {fallbacks} placeholder="Type a command or search…" class="messages-palette" ariaLabel="Messages commands" onrun={runPalette} />
 
 {#if keyboardHelpOpen}
   <KeyboardHelp

@@ -16,6 +16,7 @@ import { startTelemetryReporting, stopTelemetryReporting } from '../../telemetry
 import AppShell from './AppShell.svelte';
 import { ShellData } from './shell-data.svelte';
 import SettingsWorkspace from '../settings/SettingsWorkspace.svelte';
+import PeopleGroupsSettings from '../settings/PeopleGroupsSettings.svelte';
 import type { CardDAVSettingsRequest } from '../../carddav/navigation';
 import { IntegrationReadiness } from '../../kata/kata-ready.svelte';
 import { mediaReadinessKey } from '../../search/media-ready.svelte';
@@ -822,11 +823,12 @@ describe('AppShell', () => {
     } finally { rendered.unmount(); state.destroy(); }
   });
 
-  it('reads the open person page again after the palette changes their contact list', async () => {
+  it('reads the open person page and the Settings groups again after the palette changes them', async () => {
     window.history.replaceState(null, '', '/?workspace=relationships');
     const state = new ExploreState(window);
     state.commitNavigation({ relationshipFacet: 'people', directoryPersonID: 7 });
     const known = directoryPersonFetch();
+    const groups = [{ id: 4, name: 'Board', icon: 'users', member_count: 0 }];
     const requests: string[] = [];
     const client = createAPIClient(async (input, init) => {
       const request = input as Request;
@@ -840,9 +842,27 @@ describe('AppShell', () => {
         return Response.json({ attributes: [{ definition: { slug: 'contact_frequency' }, current: [] }] });
       }
       if (path === '/api/v1/people/7/attributes/contact_frequency') return Response.json({ value: { id: 42 } });
+      if (path === '/api/v1/person-groups') {
+        if (request.method === 'GET') return Response.json({ groups });
+        groups.push({ id: 5, name: 'Boa', icon: 'users', member_count: 0 });
+        return Response.json(groups[1], { status: 201 });
+      }
+      if (path.startsWith('/api/v1/person-groups/5/members')) {
+        const removing = path.endsWith('/remove');
+        groups[1]!.member_count = removing ? 0 : 1;
+        return Response.json(removing ? { removed_person_ids: [7] } : { added_person_ids: [7] });
+      }
       return known(input, init);
     });
-    const rendered = render(AppShell, { client, state, enabled: false });
+    const settings = createRawSnippet(() => {
+      const watchGroups = getContext('msgvault:watch-person-groups');
+      return { render: () => '<div></div>', setup: element => {
+        const section = mount(PeopleGroupsSettings, { target: element, props: { client },
+          context: new Map([['msgvault:watch-person-groups', watchGroups]]) });
+        return () => { void unmount(section); };
+      } };
+    });
+    const rendered = render(AppShell, { client, state, settings, enabled: false });
     try {
       await screen.findByRole('button', { name: 'More actions' });
       await fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
@@ -856,6 +876,26 @@ describe('AppShell', () => {
       const before = requests.length;
       await fireEvent.click(list);
       await waitFor(() => expect(requests.slice(before)).toContain('GET /api/v1/people/7'));
+
+      // The palette opens over Settings too, where a half-typed rename must outlast its writes.
+      state.commitNavigation({ workspace: 'settings' });
+      await fireEvent.click(await screen.findByRole('button', { name: 'Rename Board' }));
+      const rename = screen.getByRole('textbox', { name: 'New name for Board' });
+      await fireEvent.input(rename, { target: { value: 'Boards' } });
+      const section = within(screen.getByRole('region', { name: 'Groups' }));
+      await within(palette).findByRole('option', { name: /Synthetic Person/ });
+      await waitFor(() => expect((input as HTMLInputElement).value).toBe('Synthetic'));
+      await fireEvent.keyDown(input, { key: 'ArrowRight' });
+      await fireEvent.keyDown(input, { key: 'l' });
+      await within(palette).findByRole('option', { name: 'Board' });
+      await fireEvent.input(input, { target: { value: 'Boa' } });
+      await fireEvent.click(await within(palette).findByRole('option', { name: 'Create group "Boa"' }));
+      await section.findByText('1 person');
+      expect(section.getByText('Boa')).toBeDefined();
+      await fireEvent.click(await within(palette).findByRole('button', { name: 'Undo' }));
+      await waitFor(() => expect(section.queryByText('1 person')).toBeNull());
+      expect(screen.getByRole('textbox', { name: 'New name for Board' })).toBe(rename);
+      expect(rename).toHaveProperty('value', 'Boards');
     } finally { rendered.unmount(); state.destroy(); }
   });
 
