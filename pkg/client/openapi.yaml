@@ -915,6 +915,87 @@ components:
       type: object
     BackupFreezeEndResponse:
       type: object
+    BackupSnapshot:
+      properties:
+        bytes_added:
+          format: int64
+          type: integer
+        check:
+          enum:
+            - checked
+            - failed
+            - not_checked
+          type: string
+          x-enum-names:
+            - BackupSnapshotCheckChecked
+            - BackupSnapshotCheckFailed
+            - BackupSnapshotCheckNotChecked
+        created_at:
+          type: string
+        messages:
+          format: int64
+          type: integer
+        snapshot_id:
+          type: string
+        tag:
+          type: string
+      required:
+        - snapshot_id
+        - created_at
+        - messages
+        - bytes_added
+        - check
+      type: object
+    BackupStatusResponse:
+      properties:
+        check_failed:
+          type: boolean
+        error:
+          type: string
+        keep:
+          format: int64
+          type: integer
+        next_run:
+          format: date-time
+          type: string
+        prune_failed:
+          type: boolean
+        repo:
+          type: string
+        running:
+          type: boolean
+        schedule:
+          type: string
+        snapshots:
+          items:
+            $ref: "#/components/schemas/BackupSnapshot"
+          type: array
+        state:
+          enum:
+            - none
+            - unknown
+            - failed
+            - never_run
+            - overdue
+            - on_time
+          type: string
+          x-enum-names:
+            - BackupStatusResponseStateNone
+            - BackupStatusResponseStateUnknown
+            - BackupStatusResponseStateFailed
+            - BackupStatusResponseStateNeverRun
+            - BackupStatusResponseStateOverdue
+            - BackupStatusResponseStateOnTime
+      required:
+        - running
+        - repo
+        - schedule
+        - keep
+        - state
+        - check_failed
+        - prune_failed
+        - snapshots
+      type: object
     BasisTotals:
       properties:
         basis:
@@ -18306,6 +18387,13 @@ components:
         - dry_run
         - message_count
       type: object
+    StartBackupResponse:
+      properties:
+        disposition:
+          type: string
+      required:
+        - disposition
+      type: object
     StatsResponse:
       properties:
         active_messages:
@@ -21097,6 +21185,60 @@ paths:
       security:
         - apiKey: []
       summary: End a backup freeze window
+      tags:
+        - API
+  /api/v1/backups:
+    get:
+      operationId: getBackupStatus
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupStatusResponse"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Get backup status and snapshots
+      tags:
+        - API
+  /api/v1/backups/run:
+    post:
+      operationId: startBackup
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StartBackupResponse"
+          description: Accepted
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Start a backup now
       tags:
         - API
   /api/v1/cache-builds/{job_id}:

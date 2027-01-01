@@ -1137,6 +1137,12 @@ func applyClientCodegenExtensions(doc *huma.OpenAPI) {
 	}
 
 	for schemaName, properties := range map[string]map[string][]any{
+		"BackupSnapshot": {
+			"check": qualifiedEnumNames("BackupSnapshotCheck", []string{"checked", "failed", "not_checked"}),
+		},
+		"BackupStatusResponse": {
+			"state": qualifiedEnumNames("BackupStatusResponseState", []string{"none", "unknown", "failed", "never_run", "overdue", "on_time"}),
+		},
 		"AppendPersonNoteRequest": {
 			exploreFilterSource: {
 				"AppendPersonNoteRequestSourceUser",

@@ -47,6 +47,45 @@ func (a AppendPersonNoteRequestSource) Validate() error {
 	}
 }
 
+type BackupSnapshotCheck string
+
+const (
+	BackupSnapshotCheckChecked    BackupSnapshotCheck = "checked"
+	BackupSnapshotCheckFailed     BackupSnapshotCheck = "failed"
+	BackupSnapshotCheckNotChecked BackupSnapshotCheck = "not_checked"
+)
+
+// Validate checks if the BackupSnapshotCheck value is valid
+func (b BackupSnapshotCheck) Validate() error {
+	switch b {
+	case BackupSnapshotCheckChecked, BackupSnapshotCheckFailed, BackupSnapshotCheckNotChecked:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid BackupSnapshotCheck value, got: %v", b))
+	}
+}
+
+type BackupStatusResponseState string
+
+const (
+	BackupStatusResponseStateFailed   BackupStatusResponseState = "failed"
+	BackupStatusResponseStateNeverRun BackupStatusResponseState = "never_run"
+	BackupStatusResponseStateNone     BackupStatusResponseState = "none"
+	BackupStatusResponseStateOnTime   BackupStatusResponseState = "on_time"
+	BackupStatusResponseStateOverdue  BackupStatusResponseState = "overdue"
+	BackupStatusResponseStateUnknown  BackupStatusResponseState = "unknown"
+)
+
+// Validate checks if the BackupStatusResponseState value is valid
+func (b BackupStatusResponseState) Validate() error {
+	switch b {
+	case BackupStatusResponseStateFailed, BackupStatusResponseStateNeverRun, BackupStatusResponseStateNone, BackupStatusResponseStateOnTime, BackupStatusResponseStateOverdue, BackupStatusResponseStateUnknown:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid BackupStatusResponseState value, got: %v", b))
+	}
+}
+
 type CLIDeduplicatePlanRequestPlanProtocol string
 
 const (

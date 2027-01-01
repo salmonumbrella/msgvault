@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/api/apiwire"
 	"go.kenn.io/msgvault/internal/api/queryapi"
+	"go.kenn.io/msgvault/internal/backupcmd"
 	"go.kenn.io/msgvault/internal/cachebuild"
 	"go.kenn.io/msgvault/internal/chatsync"
 	"go.kenn.io/msgvault/internal/cliarchive"
@@ -2350,7 +2351,7 @@ func TestScheduledBackupWaitsForCreate(t *testing.T) {
 		assert.False(t, jobs.primary.IsJobScheduled("backup"))
 		release, ok := jobs.backups.BeginLabeledWorkContext(t.Context(), "backup create")
 		require.True(t, ok)
-		_, err := jobs.media.StartJob(backupJobName, false)
+		_, err := jobs.media.StartJob(backupcmd.JobName, false)
 		require.NoError(t, err)
 		synctest.Wait()
 		path := filepath.Join(cfg.Data.DataDir, "backup-status.json")

@@ -22,6 +22,7 @@ import type {
   BackupFreezeBeginResponse,
   BackupFreezeEndRequest,
   BackupFreezeEndResponse,
+  BackupStatusResponse,
   BuildCLICacheParams,
   CLIAddCalendarPlanRequest,
   CLIAddCalendarPlanResponse,
@@ -501,6 +502,7 @@ import type {
   SplitPersonRequest,
   StageDeletionRequest,
   StageDeletionResponse,
+  StartBackupResponse,
   StatsResponse,
   Status,
   StatusMessageResponse,
@@ -802,6 +804,28 @@ export const endBackupFreeze = (
       headers: { "Content-Type": "application/json" },
       data: backupFreezeEndRequest,
     },
+    options,
+  );
+};
+/**
+ * @summary Get backup status and snapshots
+ */
+export const getBackupStatus = (
+  options?: SecondParameter<typeof orvalFetch<BackupStatusResponse>>,
+) => {
+  return orvalFetch<BackupStatusResponse>(
+    { url: `/api/v1/backups`, method: "GET" },
+    options,
+  );
+};
+/**
+ * @summary Start a backup now
+ */
+export const startBackup = (
+  options?: SecondParameter<typeof orvalFetch<StartBackupResponse>>,
+) => {
+  return orvalFetch<StartBackupResponse>(
+    { url: `/api/v1/backups/run`, method: "POST" },
     options,
   );
 };

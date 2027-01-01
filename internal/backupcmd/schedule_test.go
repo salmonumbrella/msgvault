@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,8 +27,15 @@ func scheduledRepo(t *testing.T) (Scheduled, *backup.Repo, func(context.Context,
 		Repo: repo.Path(), Schedule: schedule, StatusPath: filepath.Join(t.TempDir(), "backup-status.json"), Version: "test",
 		Now: func() time.Time { return now }, Logger: slog.New(slog.DiscardHandler),
 		Begin:  func(context.Context) (func(), bool) { return func() {}, true },
-		Create: func(ctx context.Context) (string, error) { return create(ctx, "scheduled") },
+		Create: create, Requested: new(atomic.Bool),
 	}, repo, create
+}
+
+func savedStatus(t *testing.T, job Scheduled) backupStatus {
+	t.Helper()
+	status, err := job.readStatus()
+	require.NoError(t, err)
+	return status
 }
 
 func TestScheduledDue(t *testing.T) {
@@ -58,10 +66,10 @@ func TestScheduledDue(t *testing.T) {
 func TestScheduledChecksOwnSnapshotAndKeepsAll(t *testing.T) {
 	job, repo, create := scheduledRepo(t)
 	var id string
-	job.Create = func(ctx context.Context) (string, error) {
-		assert.Contains(t, readStatus(job.StatusPath).LastAttempt.Error, "did not finish")
+	job.Create = func(ctx context.Context, tag string) (string, error) {
+		assert.Contains(t, savedStatus(t, job).LastAttempt.Error, "did not finish")
 		var err error
-		id, err = create(ctx, "scheduled")
+		id, err = create(ctx, tag)
 		require.NoError(t, err)
 		_, err = create(ctx, "manual")
 		require.NoError(t, err)
@@ -69,7 +77,7 @@ func TestScheduledChecksOwnSnapshotAndKeepsAll(t *testing.T) {
 		return id, nil
 	}
 	require.NoError(t, job.Run(t.Context()))
-	status := readStatus(job.StatusPath)
+	status := savedStatus(t, job)
 	assert.Equal(t, id, status.LastVerified.SnapshotID)
 	assert.Equal(t, job.Now(), status.LastVerified.CheckedAt)
 	assert.Empty(t, status.LastAttempt.Error)
@@ -78,11 +86,11 @@ func TestScheduledChecksOwnSnapshotAndKeepsAll(t *testing.T) {
 	assert.Len(t, snapshots, 2)
 
 	// The damaged manual snapshot doesn't hide the verified one before it.
-	job.Create = func(context.Context) (string, error) { return "", errors.New("unexpected create") }
+	job.Create = func(context.Context, string) (string, error) { return "", errors.New("unexpected create") }
 	var log bytes.Buffer
 	job.Logger = slog.New(slog.NewTextHandler(&log, nil))
 	require.NoError(t, job.Run(t.Context()))
-	assert.Equal(t, status, readStatus(job.StatusPath))
+	assert.Equal(t, status, savedStatus(t, job))
 	assert.Contains(t, log.String(), "level=ERROR")
 	assert.Contains(t, log.String(), "snapshot_id="+snapshots[1].SnapshotID)
 	assert.Contains(t, log.String(), "problem=")
@@ -95,21 +103,22 @@ func TestScheduledChecksOwnSnapshotAndKeepsAll(t *testing.T) {
 func TestScheduledRetryAfterFailedCheck(t *testing.T) {
 	job, repo, _ := scheduledRepo(t)
 	require.NoError(t, job.Run(t.Context()))
-	good := readStatus(job.StatusPath).LastVerified
+	good := savedStatus(t, job).LastVerified
 	require.NotEmpty(t, good.SnapshotID)
 	restart := job
 	job.Keep = 1
 	tomorrow := job.Now().AddDate(0, 0, 1)
 	job.Now = func() time.Time { return tomorrow }
 	var damaged string
-	job.Create = func(ctx context.Context) (string, error) {
-		id, err := restart.Create(ctx)
+	job.Create = func(ctx context.Context, tag string) (string, error) {
+		id, err := restart.Create(ctx, tag)
 		require.NoError(t, err)
 		damaged = damageRetentionPack(t, repo, 1)
 		return id, nil
 	}
 	require.ErrorContains(t, job.Run(t.Context()), "checking snapshot")
-	failed := readStatus(job.StatusPath)
+	failed := savedStatus(t, job)
+	assert.True(t, failed.LastAttempt.CheckFailed)
 	assert.Equal(t, good, failed.LastVerified)
 	require.NotEmpty(t, failed.LastAttempt.SnapshotID)
 	assert.Contains(t, failed.LastAttempt.Error, failed.LastAttempt.SnapshotID)
@@ -117,11 +126,11 @@ func TestScheduledRetryAfterFailedCheck(t *testing.T) {
 	today := restart.Now
 	restart.Now = job.Now // past the slot that the first snapshot covers
 	retry := restart.Create
-	restart.Create = func(context.Context) (string, error) {
+	restart.Create = func(context.Context, string) (string, error) {
 		return "", errors.New("disk full")
 	}
 	require.ErrorContains(t, restart.Run(t.Context()), "disk full")
-	status := readStatus(job.StatusPath)
+	status := savedStatus(t, job)
 	assert.Equal(t, "disk full", status.LastAttempt.Error)
 	assert.Equal(t, good, status.LastVerified)
 	snapshots, err := repo.ListSnapshots()
@@ -131,7 +140,7 @@ func TestScheduledRetryAfterFailedCheck(t *testing.T) {
 	require.NoError(t, os.Rename(damaged+".saved", damaged))
 	restart.Now = today
 	require.NoError(t, restart.Run(t.Context()))
-	assert.Equal(t, failed.LastAttempt.SnapshotID, readStatus(job.StatusPath).LastVerified.SnapshotID)
+	assert.Equal(t, failed.LastAttempt.SnapshotID, savedStatus(t, job).LastVerified.SnapshotID)
 	restart.Now = job.Now
 	restart.Create = retry
 	require.NoError(t, restart.Run(t.Context()))
@@ -139,13 +148,13 @@ func TestScheduledRetryAfterFailedCheck(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, snapshots, 1)
 	assert.NotEqual(t, failed.LastAttempt.SnapshotID, snapshots[0].SnapshotID)
-	assert.Equal(t, snapshots[0].SnapshotID, readStatus(job.StatusPath).LastVerified.SnapshotID)
+	assert.Equal(t, snapshots[0].SnapshotID, savedStatus(t, job).LastVerified.SnapshotID)
 }
 
 func TestScheduledManualBackupDuringWait(t *testing.T) {
 	job, repo, create := scheduledRepo(t)
 	job.Keep = 1
-	job.Create = func(context.Context) (string, error) { return "", errors.New("disk full") }
+	job.Create = func(context.Context, string) (string, error) { return "", errors.New("disk full") }
 	require.ErrorContains(t, job.Run(t.Context()), "disk full")
 	job.Begin = func(ctx context.Context) (func(), bool) {
 		_, err := create(ctx, "older")
@@ -154,10 +163,10 @@ func TestScheduledManualBackupDuringWait(t *testing.T) {
 		require.NoError(t, err)
 		return func() {}, true
 	}
-	job.Create = func(ctx context.Context) (string, error) { return create(ctx, "unexpected") }
-	before := readStatus(job.StatusPath)
+	job.Create = func(ctx context.Context, _ string) (string, error) { return create(ctx, "unexpected") }
+	before := savedStatus(t, job)
 	require.NoError(t, job.Run(t.Context()))
-	status := readStatus(job.StatusPath)
+	status := savedStatus(t, job)
 	assert.Equal(t, before.LastAttempt, status.LastAttempt)
 	snapshots, err := repo.ListSnapshots()
 	require.NoError(t, err)
@@ -183,7 +192,7 @@ func TestScheduledTwoMissedSlotsGiveOneBackup(t *testing.T) {
 		snapshots, err := repo.ListSnapshots()
 		require.NoError(t, err)
 		require.Len(t, snapshots, 2)
-		assert.Equal(t, snapshots[1].SnapshotID, readStatus(job.StatusPath).LastVerified.SnapshotID)
+		assert.Equal(t, snapshots[1].SnapshotID, savedStatus(t, job).LastVerified.SnapshotID)
 	}
 }
 
@@ -192,7 +201,7 @@ func TestScheduledCheckUnavailable(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			job, repo, create := scheduledRepo(t)
 			var id string
-			unexpected := func(context.Context) (string, error) { return "", errors.New("unexpected create") }
+			unexpected := func(context.Context, string) (string, error) { return "", errors.New("unexpected create") }
 			if name == "locked before create" {
 				var err error
 				id, err = create(t.Context(), "manual")
@@ -206,21 +215,22 @@ func TestScheduledCheckUnavailable(t *testing.T) {
 			} else {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				job.Create = func(ctx context.Context) (string, error) {
+				job.Create = func(ctx context.Context, tag string) (string, error) {
 					var err error
-					id, err = create(ctx, "scheduled")
+					id, err = create(ctx, tag)
 					cancel()
 					return id, err
 				}
 				require.ErrorIs(t, job.Run(ctx), context.Canceled)
 			}
-			failed := readStatus(job.StatusPath)
+			failed := savedStatus(t, job)
+			assert.False(t, failed.LastAttempt.CheckFailed)
 			assert.Empty(t, failed.LastVerified.SnapshotID)
 			assert.Contains(t, failed.LastAttempt.Error, "checking snapshot")
 
 			job.Create = unexpected
 			require.NoError(t, job.Run(t.Context()))
-			status := readStatus(job.StatusPath)
+			status := savedStatus(t, job)
 			assert.Equal(t, verified{SnapshotID: id, CheckedAt: job.Now()}, status.LastVerified)
 			assert.Equal(t, failed.LastAttempt, status.LastAttempt)
 		})
@@ -242,11 +252,12 @@ func TestScheduledPruneLocked(t *testing.T) {
 		return now()
 	}
 	require.ErrorContains(t, job.Run(t.Context()), "pruning packs")
-	status := readStatus(job.StatusPath)
+	status := savedStatus(t, job)
 	require.NotEmpty(t, status.LastVerified.SnapshotID)
+	assert.True(t, status.LastAttempt.PruneFailed)
 	assert.Contains(t, status.LastAttempt.Error, "pruning packs")
 	require.NoError(t, job.Run(t.Context()))
-	assert.Equal(t, status, readStatus(job.StatusPath))
+	assert.Equal(t, status, savedStatus(t, job))
 }
 
 func TestWriteCreateSummary(t *testing.T) {

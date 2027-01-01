@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kit/lifecycle"
 	"go.kenn.io/kit/telemetry/posthog"
 	"go.kenn.io/msgvault/internal/api"
+	"go.kenn.io/msgvault/internal/backupcmd"
 	"go.kenn.io/msgvault/internal/daemonanalytics"
 	"go.kenn.io/msgvault/internal/mcpevents"
 	"go.kenn.io/msgvault/internal/promo"
@@ -97,8 +98,8 @@ func (r *serveRuntime) startServices(ctx context.Context) error {
 	r.workers.Go("sync alerts", func() { state.syncAttempts.Monitor.Run(ctx, syncattempt.RefreshInterval) })
 	startSyncScheduler(jobs.primary, logger)
 	jobs.media.Start()
-	if jobs.media.IsJobScheduled(backupJobName) {
-		if _, err := jobs.media.StartJob(backupJobName, false); err != nil {
+	if jobs.media.IsJobScheduled(backupcmd.JobName) {
+		if _, err := jobs.media.StartJob(backupcmd.JobName, false); err != nil {
 			logger.Error("Start backup catch-up", "error", err)
 		}
 	}

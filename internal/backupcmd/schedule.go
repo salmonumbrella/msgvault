@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"go.kenn.io/kit/backup"
@@ -61,20 +62,25 @@ func ScannerResult(stdout, stderr []byte, runErr error) (string, error) {
 	return result.SnapshotID, nil
 }
 
+const JobName = "backup"
+
 // Scheduled runs on both startup and cron ticks. The scheduler serializes runs.
 type Scheduled struct {
 	Repo, Schedule, StatusPath, Version string
 	Keep                                int
 	Begin                               func(context.Context) (func(), bool)
-	Create                              func(context.Context) (string, error)
+	Create                              func(context.Context, string) (string, error)
+	Requested                           *atomic.Bool
 	Now                                 func() time.Time
 	Logger                              *slog.Logger
 }
 
 type attempt struct {
-	At         time.Time `json:"at"`
-	SnapshotID string    `json:"snapshot_id"`
-	Error      string    `json:"error"`
+	CheckFailed bool      `json:"check_failed"`
+	PruneFailed bool      `json:"prune_failed"`
+	At          time.Time `json:"at"`
+	SnapshotID  string    `json:"snapshot_id"`
+	Error       string    `json:"error"`
 }
 
 type verified struct {
@@ -83,17 +89,25 @@ type verified struct {
 }
 
 type backupStatus struct {
+	Repo         string   `json:"repo"`
 	LastAttempt  attempt  `json:"last_attempt"`
 	LastVerified verified `json:"last_verified"`
 }
 
-func readStatus(path string) backupStatus {
-	var status backupStatus
-	data, err := os.ReadFile(path)
-	if err != nil || json.Unmarshal(data, &status) != nil {
-		return backupStatus{}
+func (b Scheduled) readStatus() (backupStatus, error) {
+	empty := backupStatus{Repo: b.Repo}
+	data, err := os.ReadFile(b.StatusPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return empty, nil
 	}
-	return status
+	var status backupStatus
+	if err == nil {
+		err = json.Unmarshal(data, &status)
+	}
+	if err != nil || status.Repo != b.Repo {
+		return empty, err
+	}
+	return status, nil
 }
 
 func (s backupStatus) save(path string) error {
@@ -104,10 +118,13 @@ func (s backupStatus) save(path string) error {
 	return fileutil.SecureReplaceFile(path, data, 0600)
 }
 
-func (b Scheduled) repositoryDue(ctx context.Context, status backupStatus, now time.Time) (*backup.Repo, bool, error) {
+func (b Scheduled) repositoryDue(ctx context.Context, status backupStatus, now time.Time, requested bool) (*backup.Repo, bool, error) {
 	r, err := backup.Open(b.Repo)
 	if err != nil {
 		return nil, false, fmt.Errorf("opening backup repository: %w", err)
+	}
+	if requested {
+		return r, true, nil
 	}
 	latest, err := r.LatestSnapshot()
 	if err != nil {
@@ -166,9 +183,10 @@ func (b Scheduled) Run(ctx context.Context) (err error) {
 			b.Logger.Error("Scheduled backup failed", "error", err)
 		}
 	}()
-	status := readStatus(b.StatusPath)
+	requested := b.Requested.Swap(false)
+	status, _ := b.readStatus()
 	now := b.Now().UTC()
-	r, due, err := b.repositoryDue(ctx, status, now)
+	r, due, err := b.repositoryDue(ctx, status, now, requested)
 	if err == nil && !due {
 		return nil
 	}
@@ -188,7 +206,11 @@ func (b Scheduled) Run(ctx context.Context) (err error) {
 	if err = status.save(b.StatusPath); err != nil {
 		return err
 	}
-	id, err := b.Create(ctx)
+	tag := "scheduled"
+	if requested {
+		tag = "manual"
+	}
+	id, err := b.Create(ctx, tag)
 	status.LastAttempt.SnapshotID = id
 	if err != nil {
 		return err
@@ -198,14 +220,18 @@ func (b Scheduled) Run(ctx context.Context) (err error) {
 		return err
 	}
 	if len(problems) > 0 {
+		status.LastAttempt.CheckFailed = true
 		return fmt.Errorf("checking snapshot %s: %s", id, problems[0].Detail)
 	}
+	// A successful backup also covers requests received during this run.
+	defer b.Requested.Store(false)
 	// Record the check before pruning, which can fail.
 	status.LastVerified = verified{SnapshotID: id, CheckedAt: b.Now().UTC()}
 	if b.Keep == 0 {
 		return nil
 	}
 	_, err = applyBackupRetention(ctx, r, backupapp.New(b.Version), b.Keep, false, false)
+	status.LastAttempt.PruneFailed = err != nil
 	return err
 }
 
