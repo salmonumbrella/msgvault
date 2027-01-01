@@ -106,12 +106,16 @@ export class DirectoryReviewController {
   get history(): boolean {
     return this.identityState === 'accepted' || this.identityState === 'rejected';
   }
+  /** The list's sections; History is one section without a level. */
+  get groups() {
+    const rows = this.rows.filter(row => !this.hidden.has(row.id));
+    return this.history ? [{ tier: undefined, rows }] : groupByTier(rows);
+  }
   /** Rows in the order the list shows them. */
   get shown(): IdentityMatchCandidate[] {
-    const rows = this.rows.filter(row => !this.hidden.has(row.id));
-    return this.history ? rows : groupByTier(rows).flatMap(group => group.rows);
+    return this.groups.flatMap(group => group.rows);
   }
-  /** Beside the list a pair is always open; on a phone only a chosen one. */
+  /** Beside the list a pair is always open; in one column, after Back, only a chosen one. */
   setWide(wide: boolean): void {
     this.wide = wide;
     if (wide && !this.selected) void this.openPair(this.shown[0]);
@@ -156,7 +160,8 @@ export class DirectoryReviewController {
     this.initialized = true;
     if (historyRestoration) this.invalidateSummaries();
     this.resetIdentityContext(state.identityState);
-    void this.loadIdentityPage(0, state.identityState);
+    // Arriving opens the first pair, even where it covers the list.
+    void this.loadIdentityPage(0, state.identityState, 'first');
   }
   async setIdentityState(identityState: IdentityReviewState): Promise<void> {
     if (this.identityState === identityState && this.initialized) return;

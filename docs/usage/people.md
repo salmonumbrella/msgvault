@@ -395,9 +395,11 @@ profiles requires a separate [person merge](#merge-duplicate-profiles-and-revers
 
 ### Compare a pair in the Web UI
 
-1. Open **People → Filter → Possible duplicates** and select a pair. Both
-   people's details appear side by side, differences first. Details that match
-   fold into one **Same** line. On a phone, **Back to list** returns to the pairs.
+1. Open **People → Filter → Possible duplicates**. The first pair opens; select
+   another to switch. Both people's details appear side by side, differences
+   first. Details that match fold into one **Same** line. When the People area is
+   narrower than 960 pixels, as in a 1,024-pixel window with the sidebar open,
+   the open pair replaces the list, and **Back to list** returns to the pairs.
 2. For two saved people, check **Person to keep**. msgvault preselects the one
    with more details, counting each linked contact once. On a tie, it prefers
    a display name beyond initials, then the lower person ID.

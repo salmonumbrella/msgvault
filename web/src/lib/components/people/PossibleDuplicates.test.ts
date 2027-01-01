@@ -17,7 +17,7 @@ async function show(rows: IdentityMatchCandidate[], options: Omit<Archive, 'rows
   const archive = duplicateArchive({ rows, ...extra });
   controller = archive.controller;
   await controller.loadIdentityPage(offset);
-  render(PossibleDuplicates, { controller, narrow, onOpenPerson: vi.fn() });
+  render(PossibleDuplicates, { controller, narrow, stacked: narrow, onOpenPerson: vi.fn() });
   return archive;
 }
 
@@ -118,9 +118,15 @@ it('opens the next pair after a decision, else the previous, and focuses its hea
   expect(open()).toBe(3);
 });
 
-it('shows the list first on a phone and decides nothing until a pair is open', async () => {
-  const { requests } = await show(mixed(), { narrow: true });
-  await tick();
+it('opens the first pair on a phone, and Back to list stays there through a reload', async () => {
+  const archive = duplicateArchive({ rows: mixed() });
+  controller = archive.controller;
+  controller.applyURLState({ identityState: 'candidate' });
+  render(PossibleDuplicates, { controller, narrow: true, stacked: true, onOpenPerson: vi.fn() });
+
+  await fireEvent.click(await screen.findByRole('button', { name: 'Back to list' }));
+  await waitFor(() => expect(document.activeElement).toBe(document.querySelector('[data-row="3"]')));
+  await controller.loadIdentityPage();
   expect(open()).toBeUndefined();
   controller.pressMerge();
   controller.pressSeparate();
@@ -129,9 +135,7 @@ it('shows the list first on a phone and decides nothing until a pair is open', a
   await fireEvent.click(document.querySelector<HTMLElement>('[data-row="1"]')!);
   await waitFor(() => expect(document.activeElement).toBe(heading()));
   expect(screen.queryByRole('radiogroup', { name: 'Show' })).toBeNull();
-  await fireEvent.click(screen.getByRole('button', { name: 'Back to list' }));
-  await waitFor(() => expect(document.activeElement).toBe(document.querySelector('[data-row="1"]')));
-  expect(posts(requests)).toHaveLength(0);
+  expect(posts(archive.requests)).toHaveLength(0);
 });
 
 it('keeps History read-only, without levels, keeper or preview', async () => {

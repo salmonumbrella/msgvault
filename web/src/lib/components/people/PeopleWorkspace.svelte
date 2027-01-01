@@ -45,8 +45,9 @@
   ] as const;
   const selection = new ExploreSelectionState();
   let root = $state<HTMLElement>();
-  // Seeded from the window so a phone never opens a pair over the duplicates list.
-  let narrow = $state(window.innerWidth < 720);
+  // Seeded from the window so the first layout is already the right one.
+  let width = $state(window.innerWidth);
+  const narrow = $derived(width < 720);
   let details = $state(false);
   let selectedDate = $state<string | null>(null);
   let domainYear = $state<number | null>(null);
@@ -99,7 +100,7 @@
   ]));
   $effect(() => { void selectionScope; untrack(() => selection.clear()); });
   onMount(() => {
-    const observer = new ResizeObserver(([entry]) => narrow = (entry?.contentRect.width ?? 1200) < 720);
+    const observer = new ResizeObserver(([entry]) => width = entry?.contentRect.width ?? 1200);
     if (root) observer.observe(root);
     return () => { observer.disconnect(); controller.suspendList(); directory.resetForPromotion(); };
   });
@@ -307,7 +308,7 @@
 <main class="people" aria-label="People" bind:this={root} onkeydown={escape}>
   <div class="heading"><PageHeader title={urlState.peopleDuplicates ? 'Possible duplicates' : 'People'}>{#snippet actions()}{#if urlState.peopleDuplicates}<Button label="Back to People" onclick={() => onNavigate({ peopleDuplicates: false })} />{/if}{/snippet}</PageHeader></div>
   {#if urlState.peopleDuplicates}
-    <PossibleDuplicates controller={reviews} {narrow} onOpenPerson={(id) => page.onOpenDirectoryPerson?.(id)} />
+    <PossibleDuplicates controller={reviews} {narrow} stacked={width < 960} onOpenPerson={(id) => page.onOpenDirectoryPerson?.(id)} />
   {:else}
   <div class="body">
     {#if narrow}{#if hasPerson}<div class="solo-page" tabindex="-1">{@render person()}</div>{:else}{@render list()}{/if}

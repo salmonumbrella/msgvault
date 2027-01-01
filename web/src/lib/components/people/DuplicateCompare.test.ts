@@ -15,7 +15,7 @@ async function open(row: IdentityMatchCandidate, extra: Omit<Archive, 'rows'> = 
   controller.requestSummaries();
   void controller.openPair(controller.rows[0]);
   const onOpenPerson = vi.fn();
-  render(DuplicateCompare, { controller, candidate: controller.rows[0]!, narrow: false, onOpenPerson, onBack: vi.fn() });
+  render(DuplicateCompare, { controller, candidate: controller.rows[0]!, narrow: false, onOpenPerson });
   return { ...archive, onOpenPerson };
 }
 
@@ -27,21 +27,50 @@ it('folds equal rows and lets the choice of keeper change the preview', async ()
   });
   expect(screen.getByText('Loading both people…')).toBeDefined();
   expect(button('Merge').disabled).toBe(true);
-  await waitFor(() => expect(button('Merge into Ada Example (p7@example.com)').disabled).toBe(false));
+  await waitFor(() => expect(button('Merge into Ada Example (Person 7, p7@example.com)').disabled).toBe(false));
 
   expect(screen.getByText('Same: name')).toBeDefined();
-  expect(screen.getByRole('group', { name: 'Email, Ada Example (p7@example.com)' }).textContent).toContain('ada@work.example.com');
-  const keep = screen.getByRole<HTMLInputElement>('radio', { name: 'Ada Example (p7@example.com)' });
+  expect(screen.getByRole('group', { name: 'Email, Ada Example (Person 7, p7@example.com)' }).textContent).toContain('ada@work.example.com');
+  const keep = screen.getByRole<HTMLInputElement>('radio', { name: 'Ada Example (Person 7, p7@example.com)' });
   expect(keep.checked).toBe(true);
   expect(screen.getByText('Adds 1 linked contact.')).toBeDefined();
 
-  await fireEvent.click(screen.getByRole('radio', { name: 'Ada Example (p9@example.com)' }));
+  await fireEvent.click(screen.getByRole('radio', { name: 'Ada Example (Person 9, p9@example.com)' }));
   expect(screen.getByText('Adds 1 email and 1 linked contact.')).toBeDefined();
   expect(controller.keeperID).toBe(9);
-  expect(button('Merge into Ada Example (p9@example.com)').textContent).toContain('p9@example.com');
+  expect(button('Merge into Ada Example (Person 9, p9@example.com)').textContent).toContain('Person 9');
 
   await fireEvent.click(screen.getAllByRole('button', { name: 'Ada Example' })[1]!);
   expect(onOpenPerson).toHaveBeenCalledWith(9);
+});
+
+it.each([
+  { shared: 'ada@example.com', tell: (id: number) => `Person ${id}, ada@example.com` },
+  { shared: '', tell: (id: number) => `Person ${id}` },
+])('tells apart two people who share a name and the detail "$shared"', async ({ shared, tell }) => {
+  const row = savedPair(17, 7, 9);
+  row.review!.left = { name: 'Ada Example', detail: shared };
+  row.review!.right = { name: 'Ada Example', detail: shared };
+  await open(row, { names: { 7: 'Ada Example', 9: 'Ada Example' }, emails: { 7: ['ada@example.com'], 9: ['ada@example.com'] } });
+
+  await waitFor(() => expect(button(`Merge into Ada Example (${tell(7)})`).disabled).toBe(false));
+  await fireEvent.click(screen.getByRole('radio', { name: `Ada Example (${tell(9)})` }));
+  expect(button(`Merge into Ada Example (${tell(9)})`).disabled).toBe(false);
+});
+
+const senders = (left: number, right: number): IdentityMatchCandidate => ({
+  ...savedPair(17, 7, 9), left_kind: 'participant', left_id: 5, right_kind: 'participant', right_id: 6,
+  left_person: { person_id: left, revision: 2 }, right_person: { person_id: right, revision: 2 },
+});
+
+it.each([
+  { pair: 'two saved people', row: savedPair(17, 7, 9), dropped: true },
+  { pair: 'senders on two saved people', row: senders(7, 9), dropped: true },
+  { pair: 'senders on one saved person', row: { ...senders(7, 7), actionable: true, blocker: undefined }, dropped: false },
+])('warns that notes need Keep separate only where Merge drops them: $pair', async ({ row, dropped }) => {
+  await open(row);
+  await waitFor(() => expect(button(/^Merge/).disabled).toBe(false));
+  expect(screen.queryByText('Notes are saved only with Keep separate.') !== null).toBe(dropped);
 });
 
 it('keeps the other side and Keep separate when one profile fails, and retries', async () => {

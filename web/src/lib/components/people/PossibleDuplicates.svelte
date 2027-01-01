@@ -4,28 +4,29 @@
   import { tick, untrack } from 'svelte';
   import type { IdentityMatchCandidate } from '../../api/generated/models';
   import { IDENTITY_REVIEW_PAGE_LIMIT, type DirectoryReviewController } from '../../directory/review-controller.svelte';
-  import { endpointKey, groupByTier, summaryName, TIER_LABEL } from '../../people/duplicates';
+  import { decidedLabel, endpointKey, summaryName, TIER_LABEL } from '../../people/duplicates';
   import { identityBasisLabel } from '../../relationships/identity-chip';
-  import { formatRelativeTime } from '../../util/format';
   import SplitPane from '../layout/SplitPane.svelte';
   import DuplicateCompare from './DuplicateCompare.svelte';
 
   interface Props {
     controller: DirectoryReviewController;
     narrow: boolean;
+    /** The open pair replaces the list. */
+    stacked: boolean;
     onOpenPerson: (personID: number) => void;
   }
 
-  let { controller, narrow, onOpenPerson }: Props = $props();
+  let { controller, narrow, stacked, onOpenPerson }: Props = $props();
   let root = $state<HTMLElement>();
   const history = $derived(controller.history);
   const shown = $derived(controller.shown);
   const paged = $derived(controller.hasPreviousPage || controller.hasNextPage);
-  const groups = $derived(history ? [{ tier: undefined, rows: shown }] : groupByTier(shown));
+  const groups = $derived(controller.groups);
 
   $effect(() => { void controller.rows; untrack(() => controller.requestSummaries()); });
   $effect(() => {
-    const wide = !narrow;
+    const wide = !stacked;
     untrack(() => controller.setWide(wide));
     return () => controller.setWide(false);
   });
@@ -50,7 +51,7 @@
 
   async function open(candidate: IdentityMatchCandidate): Promise<void> {
     if (candidate.id !== controller.selected?.id) void controller.openPair(candidate);
-    if (narrow) controller.focus = { on: 'heading' };
+    if (stacked) controller.focus = { on: 'heading' };
   }
 
   async function back(): Promise<void> {
@@ -59,9 +60,6 @@
     await tick();
     root?.querySelector<HTMLElement>(`[data-row="${id}"]`)?.focus();
   }
-
-  const decidedLabel = (row: IdentityMatchCandidate) =>
-    `${row.application_pending ? 'Merge pending' : row.state === 'rejected' ? 'Kept separate' : 'Merged'} · ${formatRelativeTime(row.decided_at ?? row.updated_at)}`;
 </script>
 
 {#snippet list()}
@@ -118,7 +116,7 @@
 {#snippet pane()}
   {#if controller.selected}
     {#key controller.selected.id}
-      <DuplicateCompare {controller} candidate={controller.selected} {narrow} {onOpenPerson} onBack={() => void back()} />
+      <DuplicateCompare {controller} candidate={controller.selected} {narrow} {onOpenPerson} onBack={stacked ? () => void back() : undefined} />
     {/key}
   {/if}
 {/snippet}
@@ -132,7 +130,7 @@
     </div>
   {/if}
   <div class="body">
-    {#if narrow}
+    {#if stacked}
       {#if controller.selected}{@render pane()}{:else}{@render list()}{/if}
     {:else}
       <SplitPane ariaLabel="Resize possible duplicates list" storageKey="msgvault.people.duplicates-pane.size" initialSize={380} minPrimary={300} maxPrimary={480}>

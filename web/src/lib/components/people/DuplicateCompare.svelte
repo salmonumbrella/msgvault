@@ -4,7 +4,7 @@
   import type { IdentityMatchCandidate } from '../../api/generated/models';
   import type { DirectoryReviewController } from '../../directory/review-controller.svelte';
   import { personName } from '../../directory/person-merge';
-  import { comparisonRows, endpointKey, mergeOutcomeLines, savedID, summaryName, TIER_LABEL, tierOf } from '../../people/duplicates';
+  import { comparisonRows, decidedLabel, endpointKey, mergeOutcomeLines, savedID, summaryName, TIER_LABEL, tierOf } from '../../people/duplicates';
   import { identityBasisLabel } from '../../relationships/identity-chip';
   import { formatRelativeTime, messageCount } from '../../util/format';
   import IdentityAvatar from '../common/IdentityAvatar.svelte';
@@ -15,7 +15,8 @@
     candidate: IdentityMatchCandidate;
     narrow: boolean;
     onOpenPerson: (personID: number) => void;
-    onBack: () => void;
+    /** Given where the pair has replaced the list. */
+    onBack?: () => void;
   }
 
   let { controller, candidate, narrow, onOpenPerson, onBack }: Props = $props();
@@ -36,14 +37,13 @@
   const different = $derived(rows.filter(row => !row.same));
   const same = $derived(rows.filter(row => row.same));
   const merge = $derived(!history && candidate.blocker === 'person_merge_required' ? controller.merge : undefined);
-  const saved = $derived(sides.every(side => side.id));
   const mergeLabel = $derived(merge ? `Merge into ${choice(sides.findIndex(side => side.id === merge.survivor.person.id))}` : 'Merge');
 
-  /** Two people with one name need their detail to tell the choices apart. */
+  /** Two people with one name need more to tell the choices apart; the ID goes first so a clipped button keeps it. */
   function choice(index: number): string {
     const side = sides[index]!;
-    const detail = candidate.review?.[side.which].detail;
-    return side.name === sides[1 - index]!.name && detail ? `${side.name} (${detail})` : side.name;
+    const tell = [side.id && `Person ${side.id}`, candidate.review?.[side.which].detail].filter(Boolean).join(', ');
+    return side.name === sides[1 - index]!.name && tell ? `${side.name} (${tell})` : side.name;
   }
 
   function reason(): string {
@@ -55,11 +55,6 @@
   function blockerLine(blocker: string | undefined): string {
     if (!blocker || blocker === 'person_merge_required') return '';
     return "These two can't be merged here. You can still keep them separate.";
-  }
-
-  function decided(): string {
-    const label = candidate.application_pending ? 'Merge pending' : candidate.state === 'rejected' ? 'Kept separate' : 'Merged';
-    return `${label} · ${formatRelativeTime(candidate.decided_at ?? candidate.updated_at)}`;
   }
 
   function holdEnter(event: KeyboardEvent): void {
@@ -93,7 +88,7 @@
 <article class="compare" aria-label={`${sides[0]!.name} and ${sides[1]!.name}`} id={`duplicate-${candidate.id}`}>
   <div class="scroll" {@attach overlayScrollbars()}>
     <div class="content">
-      {#if narrow}<div><Button label="Back to list" surface="soft" size="sm" onclick={onBack} /></div>{/if}
+      {#if onBack}<div><Button label="Back to list" surface="soft" size="sm" onclick={onBack} /></div>{/if}
       <!-- Outside the header so the names stay in view down to the decision. -->
       <h2 class="columns" tabindex="-1" data-pair-heading>
         {#each sides as side (side.which)}
@@ -123,7 +118,7 @@
         </div>
         <div class="verdict">
           {#if history}
-            <Chip size="sm" tone="neutral" uppercase={false}>{decided()}</Chip>
+            <Chip size="sm" tone="neutral" uppercase={false}>{decidedLabel(candidate)}</Chip>
           {:else if candidate.review}
             <Chip size="sm" tone={TONES[tier]} uppercase={false}>{TIER_LABEL[tier]}</Chip>
           {/if}
@@ -163,7 +158,7 @@
           {#if !history}
             <label>Decision notes
               <textarea rows="3" value={controller.getDecisionDraft(candidate.id)} oninput={(event) => controller.setDecisionDraft(candidate.id, event.currentTarget.value)}></textarea>
-              {#if saved}<span class="muted">Notes are saved only with Keep separate.</span>{/if}
+              {#if candidate.blocker === 'person_merge_required'}<span class="muted">Notes are saved only with Keep separate.</span>{/if}
             </label>
           {/if}
         </div>

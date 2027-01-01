@@ -2,6 +2,7 @@ import type { IdentityMatchCandidate, PersonContactPoint, PersonIdentifier, Pers
 import { nameText, dateLabel, dateText } from '../directory/contact-labels';
 import { personName } from '../directory/person-merge';
 import { postalAddressText } from '../directory/postal-address';
+import { formatRelativeTime } from '../util/format';
 import { addressKey } from './contact-links';
 
 /** A match joins two endpoints of different kinds, so ids are only unique with their kind: "participant:12". */
@@ -37,6 +38,11 @@ type Tier = keyof typeof TIER_LABEL;
 
 export function tierOf(row: IdentityMatchCandidate): Tier {
   return row.review?.tier ?? 'check_carefully';
+}
+
+export function decidedLabel(row: IdentityMatchCandidate): string {
+  const label = row.application_pending ? 'Merge pending' : row.state === 'rejected' ? 'Kept separate' : 'Merged';
+  return `${label} · ${formatRelativeTime(row.decided_at ?? row.updated_at)}`;
 }
 
 export function groupByTier(rows: IdentityMatchCandidate[]) {
