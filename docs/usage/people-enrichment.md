@@ -156,6 +156,9 @@ Some results have to wait for a scheduled run:
   and then appears under a different `run_id`.
 - **The daemon restarts before the lookup starts.** A later scheduled run does
   the lookup, and the result appears under a different `run_id`.
+- **The daemon has no API key for the provider**, as `msgvault person enrichment
+  status` shows. Save the key in Settings, or set it in the daemon's environment
+  and restart, and a later scheduled run does the lookup.
 
 ## Save a cited page as a link
 
