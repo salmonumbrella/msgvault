@@ -9,6 +9,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/msgvault/internal/api/apiwire"
+	"go.kenn.io/msgvault/internal/geocode"
 	"go.kenn.io/msgvault/internal/peopleask"
 	"go.kenn.io/msgvault/internal/store"
 )
@@ -51,6 +52,26 @@ func (s *Handler) handleAskPeople(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.WriteDirectoryPeopleError(w, err)
 		return
+	}
+	var addresses []geocode.Address
+	var owners []*store.AskProfile
+	for i := range profiles {
+		for _, address := range profiles[i].Addresses {
+			a, _ := mapAddress(address)
+			addresses = append(addresses, a)
+			owners = append(owners, &profiles[i])
+		}
+	}
+	places, err := geocode.Locate(addresses)
+	if err != nil {
+		s.writePersonError(w, err)
+		return
+	}
+	for i, place := range places {
+		if place.Label != "" {
+			p := owners[i]
+			p.Fields = append(p.Fields, store.AskField{Field: "place", Label: "Place", Text: place.Label, WorkedOut: true})
+		}
 	}
 	apiwire.WriteJSON(w, http.StatusOK, peopleask.Ask(question, profiles, now))
 }

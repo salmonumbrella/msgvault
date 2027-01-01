@@ -97,6 +97,40 @@ func TestAskPlaces(t *testing.T) {
 	assert.Contains(t, postal.Results[0].Matched[0].Segments, peopleask.Segment{Text: "M5V 1A1", Match: true})
 }
 
+func TestAskWorkedOutPlaces(t *testing.T) {
+	t.Parallel()
+	place := func(text string) store.AskField {
+		return store.AskField{Field: "place", Label: "Place", Text: text, WorkedOut: true}
+	}
+	people := []store.AskProfile{
+		profile(1, "Sam", field("place", "Main Street, USA")),
+		profile(2, "Alex", field("place", "Austin, TX"), place("Austin, Texas, United States")),
+		profile(3, "Lee", place("Raleigh, North Carolina, United States")),
+		profile(4, "Mel", place("Melbourne, Victoria, Australia")),
+		profile(5, "Pat", field("organization", "Texas Instruments Inc."), field("note", "Austin")),
+	}
+	checkAnswers(t, people, []askCase{
+		{"in USA", []int64{1, 2, 3}},
+		{"in the USA", []int64{1, 2, 3}},
+		{"place:USA", []int64{1, 2, 3}},
+		{"Who works at United Airlines?", nil},
+		{"Who is Carol?", nil},
+		{"Who is Victoria?", []int64{4}},
+		{"Who works at Texas Instruments?", []int64{5}},
+		{"Who is at Austin?", []int64{2}},
+	})
+	checkAnswers(t, people[:1], []askCase{{"in the United States of America", []int64{1}}})
+	people = append(people, profile(6, "Victoria"))
+	checkAnswers(t, people, []askCase{{"Who is Victoria?", []int64{6}}})
+	for len(people) <= peopleask.ResultLimit {
+		people = append(people, profile(int64(len(people)+1), "Example"))
+	}
+	a := peopleask.Ask("Who is missing an email address?", people, time.Time{})
+	require.NotEmpty(t, a.Narrow)
+	assert.Equal(t, 3, a.Narrow[0].Count)
+	checkOptions(t, people, a)
+}
+
 func TestAskWordsAndNames(t *testing.T) {
 	t.Parallel()
 	people := []store.AskProfile{

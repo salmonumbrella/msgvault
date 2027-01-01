@@ -13,9 +13,13 @@ type AskProfile struct {
 	Summary               DirectoryPersonSummary
 	Names, Emails, Phones []string
 	Fields                []AskField
+	Addresses             []PersonAddress
 }
 
-type AskField struct{ Field, Label, Text string }
+type AskField struct {
+	Field, Label, Text string
+	WorkedOut          bool
+}
 
 func (p *AskProfile) add(field, label, value string) {
 	value = strings.Join(strings.Fields(value), " ")
@@ -36,7 +40,7 @@ func (p *AskProfile) add(field, label, value string) {
 			p.Phones = append(p.Phones, value)
 		}
 	default:
-		p.Fields = append(p.Fields, AskField{field, label, value})
+		p.Fields = append(p.Fields, AskField{Field: field, Label: label, Text: value})
 	}
 }
 
@@ -96,6 +100,7 @@ func (s *Store) loadAskFieldsTx(ctx context.Context, tx *loggedTx, byID map[int6
 			line = a.OriginalValue
 		}
 		if p := byID[a.PersonID]; p != nil {
+			p.Addresses = append(p.Addresses, a)
 			p.add("place", "Address", line)
 			p.add("place", "Address", free)
 		}

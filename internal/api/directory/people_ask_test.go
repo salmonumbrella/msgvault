@@ -16,6 +16,41 @@ import (
 	"go.kenn.io/msgvault/internal/testutil/activityfixture"
 )
 
+func TestAskPostalPlaces(t *testing.T) {
+	t.Parallel()
+	srv, st := newOrganizationTestServerWithStore(t)
+	ana := createAddressPerson(t, st, "Ana", "", &store.PersonAddressInput{Locality: new("Lisbon")})
+	ben := createAddressPerson(t, st, "Ben", "Porto, PT", &store.PersonAddressInput{FreeText: new("Toronto, ON")})
+	lon := createAddressPerson(t, st, "Lon", "", &store.PersonAddressInput{Locality: new("London")})
+	rem := createAddressPerson(t, st, "Rem", "Remote", nil)
+	for _, tc := range []struct {
+		place, label, marked string
+		ids                  []int64
+	}{
+		{"Portugal", "Place", "Portugal", []int64{ana, ben}},
+		{"Ontario", "Place", "Ontario", []int64{ben}},
+		{"the UK", "Place", "United Kingdom", []int64{lon}},
+		{"Lisbon", "Address", "Lisbon", []int64{ana}},
+		{"Remote", "Address", "Remote", []int64{rem}},
+	} {
+		body, err := json.Marshal(directory.AskPeopleRequest{Question: "Who do I know in " + tc.place + "?"})
+		require.NoError(t, err)
+		w := organizationRequest(t, srv, http.MethodPost, directory.PeoplePath+"/ask", body, "")
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var answer peopleask.Answer
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &answer))
+		assert.Equal(t, []peopleask.Facet{{Kind: "place", Value: tc.place}}, answer.Understood)
+		var got []int64
+		for _, r := range answer.Results {
+			got = append(got, r.Person.ID)
+			require.Len(t, r.Matched, 1)
+			assert.Equal(t, tc.label, r.Matched[0].Label)
+			assert.Contains(t, r.Matched[0].Segments, peopleask.Segment{Text: tc.marked, Match: true})
+		}
+		assert.Equal(t, tc.ids, got, tc.place)
+	}
+}
+
 func TestAskPeople(t *testing.T) {
 	t.Parallel()
 	srv, st := newOrganizationTestServerWithStore(t)

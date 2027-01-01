@@ -96,6 +96,15 @@ func (q *question) isDomain() bool {
 	return len(q.terms) == 1 && strings.Contains(q.terms[0][0], ".")
 }
 
+func mentionsPlace(text string, field store.AskField) bool {
+	for v := range facets(field) {
+		if len(find(text, v.Value, false)) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (q *question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool) {
 	c := candidate{tier: exactName, result: Result{Person: p.Summary}, profile: p}
 	if !includes(q.general, p, now) {
@@ -148,6 +157,9 @@ func (q *question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool
 		}
 	}
 	for _, f := range fields {
+		if f.WorkedOut && !mentionsPlace(q.name, f) {
+			continue
+		}
 		var hits []span
 		for i, forms := range q.terms {
 			for _, form := range forms {

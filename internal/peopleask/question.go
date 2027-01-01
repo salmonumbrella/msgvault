@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/kit/search/lexical"
 	"go.kenn.io/kit/search/textmatch"
+	"go.kenn.io/msgvault/internal/geocode"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/textimport"
 )
@@ -99,7 +100,7 @@ func (index *knownValues) typed(kind, value string) Facet {
 		kind = "category"
 	}
 	if !strings.HasPrefix(value, `"`) {
-		if f, n := index.lookup([]string{value}, []string{kind}); n > 0 {
+		if f, n := index.lookup([]string{value}, []string{kind}, false); n > 0 {
 			return f
 		}
 	}
@@ -203,7 +204,7 @@ func cleanQuestion(rest string) string {
 
 type knownValues struct {
 	profiles []store.AskProfile
-	values   map[Facet]bool
+	values   map[Facet]bool // true if also present in saved text
 	longest  int
 }
 
@@ -213,7 +214,8 @@ func (index *knownValues) build() {
 		for _, f := range p.Fields {
 			for v := range facets(f) {
 				index.longest = max(index.longest, len(strings.Fields(v.Value)))
-				index.values[v.key()] = true
+				key := v.key()
+				index.values[key] = !f.WorkedOut || index.values[key]
 			}
 		}
 	}
@@ -221,18 +223,19 @@ func (index *knownValues) build() {
 
 // Leave ambiguous values and phrases like "Lisbon office" as words.
 // A shorter filter would hide people who match the whole phrase.
-func (index *knownValues) lookup(words, kinds []string) (Facet, int) {
+func (index *knownValues) lookup(words, kinds []string, savedOnly bool) (Facet, int) {
 	if index.values == nil {
 		index.build()
 	}
-	for n := min(len(words), index.longest); n > 0; n-- {
+	// Even a saved "USA" can be asked as "the United States of America".
+	for n := min(len(words), max(index.longest, 5)); n > 0; n-- {
 		run := strings.Join(words[:n], " ")
 		for _, cutset := range []string{"?!,", "?!.,"} {
 			value := strings.TrimRight(run, cutset)
 			var match Facet
 			for _, kind := range kinds {
 				facet := Facet{kind, value}
-				if index.values[facet.key()] {
+				if saved, ok := index.values[facet.key()]; ok && (saved || !savedOnly) {
 					if match.Kind != "" {
 						return Facet{}, 0
 					}
@@ -261,7 +264,8 @@ func placeQualifier(word string) bool {
 func (q *question) extractKnown(words []string, index *knownValues) string {
 	var rest []string
 	for i := 0; i < len(words); i++ {
-		kinds := after[strings.ToLower(words[i])]
+		prep := strings.ToLower(words[i])
+		kinds := after[prep]
 		start := i + 1
 		if start < len(words) {
 			if pair := after[strings.ToLower(words[i]+" "+words[start])]; pair != nil {
@@ -270,7 +274,7 @@ func (q *question) extractKnown(words []string, index *knownValues) string {
 			}
 		}
 		if kinds != nil {
-			if f, n := index.lookup(words[start:], kinds); n > 0 {
+			if f, n := index.lookup(words[start:], kinds, prep == "at" || prep == "for"); n > 0 {
 				q.filters = append(q.filters, f)
 				q.plainFilter = true
 				i = start + n - 1
@@ -283,6 +287,11 @@ func (q *question) extractKnown(words []string, index *knownValues) string {
 }
 
 func (f Facet) key() Facet {
+	if f.Kind == "place" {
+		if country := geocode.Country(f.Value); country != "" {
+			f.Value = country
+		}
+	}
 	return Facet{f.Kind, store.DirectoryFilterText(f.Value)}
 }
 
