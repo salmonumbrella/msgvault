@@ -1186,7 +1186,10 @@ and `days_until` (0 for today). It includes `display_name` and `label` when set.
 or later than the occurrence. February 29 falls on February 28 in common years.
 Only current Gregorian dates with a month and day qualify. Matching dates
 with different saved years appear once, without `years`. A date of death
-you enter leaves only custom dates in Pulse. Results sort by days until, then name (unnamed people last),
+you enter or import from an address book or contact file leaves only custom
+dates in Pulse. A guess counts only when you save it as your own, and
+approving a card for an address book doesn't do that.
+Results sort by days until, then name (unnamed people last),
 person ID and kind. An unavailable date query returns HTTP 503.
 
 On unreleased `main`, `GET /api/v1/people/directory` includes

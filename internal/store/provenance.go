@@ -80,3 +80,14 @@ func ProvenanceCheckValues() string {
 	}
 	return strings.Join(quoted, ", ")
 }
+
+// declaredProvenancesSQL renders the declared subset of the fixed source vocabulary.
+func declaredProvenancesSQL() string {
+	var declared []string
+	for _, p := range AllProvenances {
+		if p.IsDeclared() {
+			declared = append(declared, "'"+string(p)+"'")
+		}
+	}
+	return strings.Join(declared, ", ")
+}

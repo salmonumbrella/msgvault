@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/msgvault/internal/store/activityrepo"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/activityfixture"
+	"go.kenn.io/msgvault/internal/testutil/carddavfixture"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
 
@@ -377,19 +378,8 @@ func TestDirectoryCadenceAndUpcomingDatesAfterDeath(t *testing.T) {
 		assert.Equal(store.CadenceOverdue, state.CadenceStatus)
 		assert.Equal(new(last.AddDate(0, 0, 7)), state.CadenceDueAt)
 	}
-	checkOverdue()
-	for _, input := range []store.PersonDateInput{
-		{Date: storetest.PartialDate(2020, 0, 0)},
-		{DateText: new("date unknown")},
-	} {
-		input.DateKind = store.PersonDateDeath
-		input.Envelope.Source = store.ProvenanceExtraction
-		_, err := st.AddPersonDateContext(ctx, id, input)
-		require.NoError(err)
-		checkOverdue()
-		input.Envelope.Source = store.ProvenanceUser
-		death, err := st.AddPersonDateContext(ctx, id, input)
-		require.NoError(err)
+	checkConfirmed := func() {
+		t.Helper()
 		dates, err := st.UpcomingPersonDatesContext(ctx, now)
 		require.NoError(err)
 		assert.Empty(dates)
@@ -409,6 +399,46 @@ func TestDirectoryCadenceAndUpcomingDatesAfterDeath(t *testing.T) {
 		require.NoError(err)
 		assert.Equal(store.CadenceUnknown, state.CadenceStatus)
 		assert.Nil(state.CadenceDueAt)
+	}
+	checkOverdue()
+	input := store.PersonDateInput{DateKind: store.PersonDateDeath, Date: storetest.PartialDate(2020, 0, 0)}
+	for _, source := range store.AllProvenances {
+		t.Logf("death source %s", source)
+		input.Envelope.Source = source
+		death, err := st.AddPersonDateContext(ctx, id, input)
+		require.NoError(err)
+		if source.IsDeclared() {
+			checkConfirmed()
+		} else {
+			checkOverdue()
+		}
+		require.NoError(st.SupersedePersonDateContext(ctx, id, death.Envelope.ID, nil))
+		checkOverdue()
+	}
+
+	_, _, err = st.ReplaceCardDAVDiscoveryContext(ctx, carddavfixture.RoleDiscovery())
+	require.NoError(err)
+	for _, input := range []store.PersonDateInput{
+		{Date: storetest.PartialDate(2020, 0, 0)},
+		{DateText: new("date unknown")},
+	} {
+		input.DateKind = store.PersonDateDeath
+		input.Envelope.Source = store.ProvenanceExtraction
+		guess, err := st.AddPersonDateContext(ctx, id, input)
+		require.NoError(err)
+		checkOverdue()
+		if input.DateText == nil {
+			plan := carddavfixture.ReviewedCurrentPlan(t, st, id)
+			pending, err := st.PrepareReviewedCardDAVPublicationContext(ctx, plan)
+			require.NoError(err)
+			require.True(pending.HasExactBodyApproval())
+			checkOverdue()
+		}
+		input.Envelope.Source = store.ProvenanceUser
+		death, err := st.AddPersonDateContext(ctx, id, input)
+		require.NoError(err)
+		require.NoError(st.SupersedePersonDateContext(ctx, id, guess.Envelope.ID, nil))
+		checkConfirmed()
 		require.NoError(st.SupersedePersonDateContext(ctx, id, death.Envelope.ID, nil))
 		checkOverdue()
 	}

@@ -19,11 +19,12 @@ type UpcomingPersonDate struct {
 	Years       *int           `json:"years,omitzero" nullable:"false"`
 }
 
-// An owner confirms a date by saving it as a user value, even if only text.
+// A current date of death from a declared source counts even if it is text only.
 func confirmedDeathExistsSQL(personID string) string {
 	return `EXISTS (SELECT 1 FROM person_dates death
 		WHERE death.person_id = ` + personID + ` AND death.date_kind = 'death'
-		  AND death.source = 'user' AND death.active_until IS NULL AND death.superseded_at IS NULL)`
+		  AND death.source IN (` + declaredProvenancesSQL() + `)
+		  AND death.active_until IS NULL AND death.superseded_at IS NULL)`
 }
 
 // UpcomingPersonDatesContext lists dates from today through 14 days ahead.
