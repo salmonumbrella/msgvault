@@ -3,6 +3,7 @@ package directory_test
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -30,7 +31,10 @@ func TestMapRoutes(t *testing.T) {
 	}
 	saved := create("Saved Example", "", &store.PersonAddressInput{Locality: new("Paris"), GeoURI: new("geo:1,2;u=5")})
 	typed := create("Typed Example", "King City, ON", nil)
-	town := create("Town Example", "", &store.PersonAddressInput{Locality: new("Lisbon"), CountryCode: new("PT"), GeoURI: new("geo:91,0")})
+	town := create("Town Example", "", &store.PersonAddressInput{Locality: new("Lisbon"), FreeText: new("Paris"), CountryCode: new("PT"), GeoURI: new("geo:91,0")})
+	label := create("Label Example", "", &store.PersonAddressInput{Label: new("Home"), CountryName: new("United States")})
+	copied := create("Copied Example", "", &store.PersonAddressInput{Label: new("Home")})
+	edited := create("Edited Example", "", &store.PersonAddressInput{OriginalValue: "Lisbon, Portugal", CountryCode: new("PT")})
 	missing := create("Missing Example", "", &store.PersonAddressInput{Region: new("Ontario")})
 	unknown := create("Unknown Example", "Remote", nil)
 	get := func(path string, body any) {
@@ -47,6 +51,9 @@ func TestMapRoutes(t *testing.T) {
 		{ID: town, DisplayName: "Town Example", Address: "Lisbon, PT", Latitude: 38.72509, Longitude: -9.1498, PinSource: "town_center", MatchedPlace: "Lisbon, Lisbon, Portugal"},
 	}, result.People)
 	assert.ElementsMatch(t, []directory.UnplacedPerson{
+		{ID: label, DisplayName: "Label Example", Address: "United States", Reason: "no_town"},
+		{ID: copied, DisplayName: "Copied Example", Address: "Home", Reason: "no_town"},
+		{ID: edited, DisplayName: "Edited Example", Address: "PT", Reason: "no_town"},
 		{ID: missing, DisplayName: "Missing Example", Address: "Ontario", Reason: "no_town"},
 		{ID: unknown, DisplayName: "Unknown Example", Address: "Remote", Reason: "town_not_found"},
 	}, result.Unplaced)
@@ -54,6 +61,11 @@ func TestMapRoutes(t *testing.T) {
 	get("places?q=lisb", &places)
 	require.NotEmpty(t, places.Places)
 	assert.Equal(t, geocode.Place{Label: "Lisbon, Lisbon, Portugal", Latitude: 38.72509, Longitude: -9.1498}, places.Places[0])
-	response := organizationRequest(t, srv, http.MethodGet, "/api/v1/map/places?q=%20", nil, "")
-	assert.Equal(t, http.StatusBadRequest, response.Code)
+	get("places?q=l", &places)
+	get("places?q="+strings.Repeat("é", 120), &places)
+	for _, q := range []string{"%20", strings.Repeat("é", 121)} {
+		response := organizationRequest(t, srv, http.MethodGet, "/api/v1/map/places?q="+q, nil, "")
+		assert.Equal(t, http.StatusBadRequest, response.Code)
+		assert.Contains(t, response.Body.String(), "invalid_q")
+	}
 }

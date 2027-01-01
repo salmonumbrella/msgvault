@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"net/http"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/msgvault/internal/api/apiwire"
@@ -62,8 +64,8 @@ func (resolve Routes) RegisterMapRoutes(api huma.API) {
 
 func (s *Handler) handleMapPlaces(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	if q == "" {
-		apiwire.RejectBadParam(w, apiwire.NewParamError("q", "q is required"))
+	if q == "" || utf8.RuneCountInString(q) > 120 {
+		apiwire.RejectBadParam(w, apiwire.NewParamError("q", "q must contain 1 to 120 characters"))
 		return
 	}
 	places, err := geocode.Search(q)
@@ -132,7 +134,6 @@ func mapAddress(a store.PersonAddress) (geocode.Address, string) {
 		Locality: value(a.Locality), Region: value(a.Region),
 		CountryCode: value(a.CountryCode), CountryName: value(a.CountryName),
 		FreeText: value(a.FreeText), StreetAddress: value(a.StreetAddress),
-		Label: value(a.Label), OriginalValue: a.OriginalAddressText(),
 	}
 	var fields []string
 	for _, s := range []string{
@@ -144,5 +145,11 @@ func mapAddress(a store.PersonAddress) (geocode.Address, string) {
 			fields = append(fields, s)
 		}
 	}
-	return address, cmp.Or(address.FreeText, strings.Join(fields, ", "), address.Label, address.OriginalValue)
+	// The store can synthesize original_value from structured fields or metadata.
+	original := strings.TrimSpace(a.OriginalValue)
+	label := value(a.Label)
+	if len(fields) == 0 && !slices.Contains([]string{label, value(a.GeoURI), value(a.PlaceURI), value(a.ExtendedComponents)}, original) {
+		address.OriginalValue = original
+	}
+	return address, cmp.Or(strings.Join(fields, ", "), address.FreeText, label, address.OriginalValue)
 }

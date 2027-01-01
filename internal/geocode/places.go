@@ -27,12 +27,12 @@ type Place struct {
 }
 
 type Address struct {
-	Locality, Region, CountryCode, CountryName    string
-	FreeText, StreetAddress, Label, OriginalValue string
+	Locality, Region, CountryCode, CountryName string
+	FreeText, StreetAddress, OriginalValue     string
 }
 
 func (a Address) Text() string {
-	return cmp.Or(a.FreeText, a.StreetAddress, a.Label, a.OriginalValue)
+	return cmp.Or(a.StreetAddress, a.FreeText, a.OriginalValue)
 }
 
 func fold(s string) string { return strings.Join(strings.Fields(textmatch.Fold(s)), " ") }
@@ -50,7 +50,11 @@ var placeDictionary = sync.OnceValues(func() (*placeNames, error) {
 	}
 	defer func() { _ = reader.Close() }()
 	d := &placeNames{
-		countries:    map[string]string{"united states of america": "US", "netherlands": "NL"},
+		countries: map[string]string{
+			"united states of america": "US", "u.s.": "US", "u.s.a.": "US",
+			"netherlands": "NL", "czech republic": "CZ",
+			"great britain": "GB", "england": "GB", "scotland": "GB", "wales": "GB",
+		},
 		countryNames: map[string]string{},
 		regions:      map[string]string{},
 		qualifiers:   map[string][]string{},
@@ -115,8 +119,9 @@ var canadianProvinces = map[string]string{
 type town struct {
 	Place
 
-	regionID   string
-	population int
+	regionID      string
+	population    int
+	largeMainName bool
 }
 
 func (q placeQualifier) matches(t town) bool {
@@ -161,7 +166,7 @@ func (d *placeNames) scan(want func(string) bool, visit func(string, town)) erro
 			labels = slices.DeleteFunc(labels, func(s string) bool { return s == "" })
 			visit(key, town{
 				Label: strings.Join(labels, ", "), Latitude: lat, Longitude: lon,
-				regionID: f[1], population: pop,
+				regionID: f[1], population: pop, largeMainName: i == 0 && pop > 100_000,
 			})
 		}
 	}
@@ -211,19 +216,24 @@ func Locate(addresses []Address) ([]Place, error) {
 		return nil, err
 	}
 	for i, a := range addresses {
-		results[i] = d.locate(names[i], d.canonical(a.Region, cmp.Or(a.CountryCode, a.CountryName)), candidates)
+		country := cmp.Or(a.CountryCode, a.CountryName, d.countries[fold(a.Locality)])
+		results[i] = d.locate(names[i], d.canonical(a.Region, country), a.Locality != "", candidates)
 	}
 	return results, nil
 }
 
-func (d *placeNames) locate(p []string, address placeQualifier, candidates map[string][]town) Place {
+func (d *placeNames) locate(p []string, address placeQualifier, declared bool, candidates map[string][]town) Place {
 	choose := func(name string, q placeQualifier) Place {
-		if address.country == "" && q.country == "" && d.countryNames[d.canonical("", name).country] != "" {
+		if !declared && address.country == "" && q.country == "" && d.countryNames[d.canonical("", name).country] != "" {
 			return Place{}
 		}
 		var best town
 		for _, t := range candidates[name] {
-			if address.matches(t) && q.matches(t) && (best.Label == "" || t.population > best.population) {
+			if !address.matches(t) || !q.matches(t) {
+				continue
+			}
+			if best.Label == "" || t.largeMainName && !best.largeMainName ||
+				t.largeMainName == best.largeMainName && t.population > best.population {
 				best = t
 			}
 		}
@@ -249,6 +259,10 @@ func (d *placeNames) locate(p []string, address placeQualifier, candidates map[s
 		}
 		if place := choose(p[n-2], d.canonical(region, p[n-1])); place.Label != "" {
 			return place
+		}
+		// An unknown suffix after a town may be a region, not another town.
+		if q.allowed == nil && len(candidates[p[n-2]]) != 0 {
+			return Place{}
 		}
 	}
 	if n == 0 {

@@ -330,20 +330,6 @@ func personAddressOriginalValue(input PersonAddressInput) string {
 	return ""
 }
 
-// OriginalAddressText excludes values synthesized from non-town fields.
-// A profile with only a region, for example, stores ";;;;Ontario;;".
-func (address PersonAddress) OriginalAddressText() string {
-	if address.OriginalValue == personAddressOriginalValue(PersonAddressInput{
-		PostOfficeBox: address.PostOfficeBox, ExtendedAddress: address.ExtendedAddress,
-		Region: address.Region, PostalCode: address.PostalCode, CountryName: address.CountryName,
-		GeoURI: address.GeoURI, PlaceURI: address.PlaceURI, ExtendedComponents: address.ExtendedComponents,
-		CountryCode: address.CountryCode,
-	}) {
-		return ""
-	}
-	return strings.TrimSpace(address.OriginalValue)
-}
-
 const personAddressOrder = `CASE WHEN pref IS NULL THEN 1 ELSE 0 END, pref, ordinal, id`
 
 type MapPersonRow struct {
