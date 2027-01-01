@@ -192,8 +192,7 @@ func (s *Store) fillSavedCardAddressesTx(ctx context.Context, tx *loggedTx, pers
 
 // Keep other cards clean only if they matched the person before this change.
 func (s *Store) finishCardDAVAddressChangeTx(ctx context.Context, tx *loggedTx, personID int64, clean []int64) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE carddav_resources SET person_revision_at_bind = person_revision_at_bind + 1
-		WHERE person_id = ? AND person_revision_at_bind = (SELECT revision FROM persons WHERE id = ?)`, personID, personID); err != nil {
+	if err := s.advanceCardDAVAutomaticBindingBaselineTx(ctx, tx, personID); err != nil {
 		return err
 	}
 	if err := s.bumpPersonRevisionsTx(ctx, tx, personID); err != nil {
