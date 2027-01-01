@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 )
 
@@ -64,10 +65,12 @@ func (w *Worker) CaptureNote(ctx context.Context, store NoteCaptureStore, person
 	}
 	prepared, err := w.Runner.PrepareStructured(ctx, req)
 	if err != nil {
+		slog.WarnContext(ctx, "could not prepare note capture", "error", err)
 		return 0, errors.Join(ErrNoteCaptureNotConfigured, err)
 	}
 	execution, err := w.Runner.BeginStructuredExecution(ctx, prepared)
 	if err != nil {
+		slog.WarnContext(ctx, "could not start note capture", "error", err)
 		return 0, errors.Join(ErrNoteCaptureNotConfigured, err)
 	}
 	send, err := execution.PrimaryCall(prepared)

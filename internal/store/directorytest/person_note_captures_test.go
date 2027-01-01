@@ -444,6 +444,24 @@ func TestNoteCaptureKeepsValidSiblings(t *testing.T) {
 	assert.Equal(t, int32(1), f.calls.Load())
 }
 
+func TestNoteCaptureInactiveFrequency(t *testing.T) {
+	ctx := t.Context()
+	f := newNoteFixture(t, func(int) string { return noteAnswer(frequency, friend) })
+	first := f.capture(t)
+	require.Len(t, first.Items, 2)
+	def, err := f.st.GetAttributeDefinitionBySlugContext(ctx, store.AttributeObjectPerson, store.AttributeSlugContactFrequency)
+	require.NoError(t, err)
+	_, err = f.st.UpdateAttributeDefinitionContext(ctx, def.ID, def.Revision, store.AttributeDefinitionUpdate{IsActive: new(false)})
+	require.NoError(t, err)
+
+	next := f.capture(t)
+	assert.Equal(t, 1, next.DroppedCount)
+	assert.Len(t, next.Items, 1)
+	result := f.decide(t, first.ID, store.NoteCaptureDecision{ItemID: 1, Accept: true}, store.NoteCaptureDecision{ItemID: 2, Accept: true})
+	assert.Equal(t, "invalid", result.Items[0].Outcome)
+	assert.Equal(t, "saved", result.Items[1].Outcome)
+}
+
 func TestNoteCaptureReminderEdits(t *testing.T) {
 	ctx := t.Context()
 	f := newNoteFixture(t, func(int) string { return noteAnswer(reminder) })

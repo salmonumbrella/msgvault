@@ -389,7 +389,7 @@ func (s *Store) DecideNoteCaptureContext(ctx context.Context, id int64, decision
 				input = &snap.Input
 			}
 			edited := *d.Proposal
-			if _, ok := edited.Validate(*input); !ok || (edited.Kind == peoplesweep.NoteCaptureReminder && !validReminderTitle(edited.Title)) {
+			if _, ok := edited.Validate(*input); !ok {
 				return nil, fmt.Errorf("%w: invalid proposal for item %d", ErrNoteCaptureDecision, d.ItemID)
 			}
 		}
@@ -462,7 +462,7 @@ func (s *Store) decideCaptureTx(ctx context.Context, tx *loggedTx, id int64, d N
 
 func (s *Store) applyNoteProposalTx(ctx context.Context, tx *loggedTx, c *captureState, p *peoplesweep.NoteCaptureProposal, person *int64) (string, string, error) {
 	in := peoplesweep.NoteCaptureInput{NoteText: PlainNoteText(c.note.Body), NoteDate: c.note.LocalDate}
-	if p.Kind == peoplesweep.NoteCaptureAttribute {
+	if p.Kind == peoplesweep.NoteCaptureAttribute || p.Kind == peoplesweep.NoteCaptureContactFrequency {
 		catalog, err := s.buildPersonFactCatalogContext(ctx, tx, true)
 		if err != nil {
 			return "", "", err
@@ -493,9 +493,6 @@ func (s *Store) applyNoteProposalTx(ctx context.Context, tx *loggedTx, c *captur
 		}
 		return captureSaved, fmt.Sprintf("person_category:%d", category.Envelope.ID), s.bumpPersonRevisionsTx(ctx, tx, c.PersonID)
 	case peoplesweep.NoteCaptureReminder:
-		if !validReminderTitle(p.Title) {
-			return captureInvalid, "", nil
-		}
 		var id int64
 		err := tx.QueryRowContext(ctx, `SELECT id FROM person_reminders WHERE person_id=? AND completed_at IS NULL AND title=? AND due_date=? ORDER BY id LIMIT 1`, c.PersonID, p.Title, p.DueDate).Scan(&id)
 		if err == nil {

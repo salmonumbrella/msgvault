@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"go.kenn.io/msgvault/internal/notedates"
 )
 
 // PersonReminder includes the current display name and the date after any snooze.
@@ -73,7 +75,7 @@ func scanReminder(row scanner) (*PersonReminder, error) {
 }
 
 func validReminderTitle(title string) bool {
-	return title != "" && utf8.RuneCountInString(title) <= 500
+	return title != "" && utf8.RuneCountInString(title) <= notedates.MaxReminderTitleRunes
 }
 
 func (s *Store) CreatePersonReminderContext(ctx context.Context, input PersonReminderInput) (*PersonReminder, error) {

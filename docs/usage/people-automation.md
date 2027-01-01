@@ -298,7 +298,10 @@ msgvault daemon restart
 command shows what you are agreeing to, including what a capture sends, and the
 second grants it. Sweeps and briefs never read your dated notes, even when notes
 are allowed. If `authored_note` is the only source, `person sweep run` reports
-that there is nothing to sweep.
+that there is nothing to sweep. With only notes allowed, msgvault won't refresh
+or withdraw existing briefs or details from messages until you allow conversation
+or meeting text again, but you can drop a brief with
+`msgvault person brief reject <person-id>`.
 
 ### Capture and review
 

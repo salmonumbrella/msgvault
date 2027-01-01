@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/msgvault/internal/notedates"
 	"go.kenn.io/msgvault/internal/personfacts"
@@ -173,7 +174,9 @@ func (p *NoteCaptureProposal) Validate(in NoteCaptureInput) (*personfacts.Normal
 		return nil, p.Value != ""
 	case NoteCaptureContactFrequency:
 		p.Days = raw.Days
-		return nil, p.Days >= 1 && p.Days <= 3660
+		return nil, p.Days >= 1 && p.Days <= 3660 && slices.ContainsFunc(in.Catalog.Targets, func(t personfacts.TargetDescriptor) bool {
+			return t.Kind == personfacts.TargetAttribute && t.Slug == "contact_frequency"
+		})
 	case NoteCaptureDate:
 		switch raw.DateKind {
 		case "birthday", "anniversary", "custom":
@@ -193,7 +196,7 @@ func (p *NoteCaptureProposal) Validate(in NoteCaptureInput) (*personfacts.Normal
 	case NoteCaptureReminder:
 		p.DueDate, p.Title = raw.DueDate, strings.TrimSpace(raw.Title)
 		_, err := time.Parse(time.DateOnly, p.DueDate)
-		return nil, err == nil && p.Title != ""
+		return nil, err == nil && p.Title != "" && utf8.RuneCountInString(p.Title) <= notedates.MaxReminderTitleRunes
 	}
 	return nil, false
 }

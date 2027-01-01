@@ -18,6 +18,7 @@ func noteCaptureFixture() NoteCaptureInput {
 		Catalog: personfacts.Catalog{Targets: []personfacts.TargetDescriptor{
 			{Kind: personfacts.TargetAttribute, Key: "k-how", Slug: "how_we_met", ValueType: personfacts.ValueText, Cardinality: personfacts.CardinalitySingle},
 			{Kind: personfacts.TargetAttribute, Key: "k-food", Slug: "favorites_food", ValueType: personfacts.ValueText, Cardinality: personfacts.CardinalityMulti},
+			{Kind: personfacts.TargetAttribute, Key: "excluded-frequency", Slug: "contact_frequency", ValueType: personfacts.ValueInteger},
 		}},
 	}
 }
@@ -55,6 +56,18 @@ func TestParseNoteCapture(t *testing.T) {
 	assert.Equal(t, got[0].Quote, in.NoteText[got[0].QuoteStart:got[0].QuoteEnd])
 }
 
+func TestNoteCaptureReminderTitleLimit(t *testing.T) {
+	in := noteCaptureFixture()
+	title := strings.Repeat("é", 500)
+	in.NoteText = title + " next Tuesday. " + title + "x next Tuesday."
+	out := jsontext.Value(`{"items":[{"kind":"reminder","quote":"` + title + ` next Tuesday"},{"kind":"reminder","quote":"` + title + `x next Tuesday"}]}`)
+	got, dropped, err := ParseNoteCapture(out, in)
+	require.NoError(t, err)
+	assert.Equal(t, 1, dropped)
+	require.Len(t, got, 1)
+	assert.Equal(t, title, got[0].Title)
+}
+
 func TestNoteCaptureRequestIsSensitiveAuthoredNoteOnly(t *testing.T) {
 	req, err := NoteCaptureRequest(noteCaptureFixture(), 2000)
 	require.NoError(t, err)
@@ -74,7 +87,6 @@ func TestNoteCaptureBoundedCatalog(t *testing.T) {
 	in := noteCaptureFixture()
 	in.Catalog.Targets = append(in.Catalog.Targets,
 		personfacts.TargetDescriptor{Kind: personfacts.TargetAttribute, Key: "excluded-notes", Slug: "notes", ValueType: personfacts.ValueText},
-		personfacts.TargetDescriptor{Kind: personfacts.TargetAttribute, Key: "excluded-frequency", Slug: "contact_frequency", ValueType: personfacts.ValueInteger},
 		personfacts.TargetDescriptor{Kind: personfacts.TargetEmployment, Key: "excluded-work"},
 	)
 	in.Labels = map[string]string{"how_we_met": "First meeting"}
