@@ -12,7 +12,7 @@ import { contactRoutes, type ContactRoutes } from './contact-links';
 const pronounsID = '5260f45d-7647-4929-9f06-7ebd4d0bd654';
 
 export function attributeText(attributes: PersonAttributesResponse | undefined): string | null {
-  const group = attributes?.attributes.find(({ definition }) => definition.universal_id === pronounsID);
+  const group = attributes?.attributes?.find(({ definition }) => definition.universal_id === pronounsID);
   if (!group?.definition.is_active || group.definition.is_sensitive) return null;
   return trimAttributeText(group.current[0]?.value.text ?? '') || null;
 }

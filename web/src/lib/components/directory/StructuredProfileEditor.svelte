@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, TextInput } from '@kenn-io/kit-ui';
+  import { Button, TextInput, Typeahead } from '@kenn-io/kit-ui';
   import { onMount, tick, untrack } from 'svelte';
 
   import type {
@@ -17,6 +17,7 @@
   import type { PersonProfilePatchRequest } from '../../directory/models';
   import { findSavedPostalDuplicate, isGeneratedPostalOriginal, postalAddressText } from '../../directory/postal-address';
   import type { DirectoryProfileController } from '../../directory/profile-controller.svelte';
+  import { zoneOptions } from '../settings/CronField.svelte';
   import { sourceWho } from './history-format';
 
   export type StructuredProfileSectionName =
@@ -82,6 +83,14 @@
   let region = $state(currentAddress?.region ?? '');
   let postalCode = $state(currentAddress?.postal_code ?? '');
   let countryName = $state(currentAddress?.country_name ?? '');
+  let timeZone = $state(currentAddress?.timezone ?? '');
+  // A stored zone the browser doesn't list is still offered, so it stays.
+  const storedZone = currentAddress?.timezone;
+  const timeZones = $derived.by(() => {
+    if (section !== 'addresses') return [];
+    const zones = zoneOptions();
+    return !storedZone || zones.some(zone => zone.name === storedZone) ? zones : [{ name: storedZone, label: storedZone }, ...zones];
+  });
   let dateKind = $state(currentDate?.date_kind ?? (untrack(() => controller.structuredProfile?.dates.some(date => date.date_kind === 'birthday')) ? 'anniversary' : 'birthday'));
   let dateValue = $state(
     formatDate(currentDate?.date) ??
@@ -281,7 +290,6 @@
                   'free_text',
                   'label',
                   'geo_uri',
-                  'timezone',
                   'country_code',
                   'place_uri',
                 ]),
@@ -295,6 +303,7 @@
                 ...(region.trim() ? { region: region.trim() } : {}),
                 ...(postalCode.trim() ? { postal_code: postalCode.trim() } : {}),
                 ...(countryName.trim() ? { country_name: countryName.trim() } : {}),
+                ...(timeZone ? { timezone: timeZone } : {}),
                 envelope: envelope(),
               },
             ],
@@ -472,6 +481,7 @@
       <label>Postal code<TextInput bind:value={postalCode} ariaLabel="Postal code" block disabled={submitting} /></label
       >
       <label>Country<TextInput bind:value={countryName} ariaLabel="Country" block disabled={submitting} /></label>
+      <div class="zone"><span>Time zone</span><Typeahead options={timeZones} value={timeZone} fallbackLabel="Not set" placeholder="Time zone" title="Time zone" emptyLabel="No matching time zone" allowClear clearLabel="Not set" disabled={submitting} onselect={zone => { timeZone = zone; }} /></div>
       <p id="{uid}-duplicate" class={['field-hint', 'duplicate-hint', !duplicateHint && 'kit-sr-only']} role="status">{duplicateHint ?? ''}</p>
     {:else if section === 'dates'}
       <label
@@ -578,7 +588,7 @@
     border-radius: var(--radius-sm);
     background: var(--bg-inset);
   }
-  label {
+  label, .zone {
     flex: 1 1 180px;
     min-width: 0;
     display: grid;

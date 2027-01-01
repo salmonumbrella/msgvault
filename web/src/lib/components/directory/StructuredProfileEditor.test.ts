@@ -7,6 +7,7 @@ import { envelope, postalAddress, requestOf } from '../../directory/entity-fixtu
 import type { DirectoryReadBundle } from '../../directory/models';
 import { DirectoryProfileController } from '../../directory/profile-controller.svelte';
 import StructuredProfileEditor from './StructuredProfileEditor.svelte';
+import { openTypeahead } from '../../../test/kit-ui';
 import { emptyProfile } from '../../directory/profile-fixtures.test-support';
 
 type PersonContactPoint = GeneratedPersonContactPoint;
@@ -302,6 +303,22 @@ describe('StructuredProfileEditor', () => {
       expect(screen.getByRole('status').textContent).toBe('');
       expect(street.hasAttribute('aria-describedby')).toBe(false);
     } finally { release(); view.unmount(); controller.destroy(); }
+  });
+
+  it('saves a chosen time zone with an address', async () => {
+    // jsdom has none; the time zone list uses it to batch its rows.
+    vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} });
+    const { controller, requests } = requestHarness();
+    render(StructuredProfileEditor, { controller, section: 'addresses', current: postalAddress() });
+
+    const search = await openTypeahead('Time zone');
+    await fireEvent.input(search, { target: { value: 'America/New York' } });
+    await fireEvent.mouseDown(await screen.findByRole('option', { name: /America\/New York/ }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect((await requests[0]!.json()).addresses.add[0].timezone).toBe('America/New_York');
+    vi.unstubAllGlobals();
   });
 
   it('adds an address from non-street components without inventing a street or original value', async () => {

@@ -22,6 +22,7 @@
   import { RELATIONSHIP_READER_HISTORY_KEY, relationshipReaderHistory } from '../../relationships/reader-history';
   import FilesWorkspace from '../files/FilesWorkspace.svelte';
   import PersonHeader from './PersonHeader.svelte';
+  import { displayClaimValue } from '../directory/attribute-value';
   import InlineNotice from '../common/InlineNotice.svelte';
   import PersonMessages from './PersonMessages.svelte';
   import DomainCalendar from './DomainCalendar.svelte';
@@ -62,6 +63,16 @@
       details ||= !filesOpen &&
         !(controller.target === target && target !== null && controller.firstContactAt);
     });
+  });
+  const savedEntity = $derived(profileID !== null && directory.selectedPersonID === profileID ? directory.entity : null);
+  // Details reads jobs itself; the header needs them on the other tabs too.
+  $effect(() => {
+    const entity = savedEntity;
+    if (entity) untrack(() => { if (!details) void entity.loadEmployments(); });
+  });
+  const role = $derived.by(() => {
+    const job = savedEntity?.employmentProjection;
+    return job ? displayClaimValue({ title: job.title, role: job.role, organization: job.organization_name }, 'employment') : null;
   });
   const routes = $derived(contactRoutes(savedProfile?.structuredProfile?.contact_points, person?.identifiers));
   const name = $derived(domain ?? savedProfile?.person?.display_name ?? person?.display_label ?? 'Person');
@@ -110,10 +121,10 @@
 
 <section class="person-page" class:details-open={details} role="group" aria-label="Person page" {@attach overlayScrollbars()}>
   {#if durablePersonID !== null || (detail && !controller.detailMissing)}
-    <PersonHeader {name} {email} domain={Boolean(domain)} {onBack} onOpenDetails={() => details = true}>
+    <PersonHeader {name} {email} domain={Boolean(domain)} profile={profileID === null ? null : savedProfile} {role} {onBack} {onAnnounce} onOpenDetails={() => details = true}>
       {#snippet actions()}
         {#if !domain}<Button label="Merge with…" onclick={() => mergeOpen = true} />{/if}
-        {#if profileID !== null && savedProfile}{#key savedProfile}<PersonRecordActions {client} controller={savedProfile} personID={profileID} onOpenPerson={onOpenDirectoryPerson} {onAnnounce} onDeleted={onRecordDeleted} {onSplitCommitted} {onOpenCardDAVConflict} {onOpenCardDAVSettings} onSetUpTracking={sweepConfigured === false ? () => onOpenSettings?.('people_catalog') : undefined} />{/key}
+        {#if profileID !== null && savedProfile}{#key savedProfile}<PersonRecordActions {client} controller={savedProfile} personID={profileID} {name} identifiers={person?.identifiers} {role} onOpenPerson={onOpenDirectoryPerson} {onAnnounce} onDeleted={onRecordDeleted} {onSplitCommitted} {onOpenCardDAVConflict} {onOpenCardDAVSettings} onSetUpTracking={sweepConfigured === false ? () => onOpenSettings?.('people_catalog') : undefined} />{/key}
         {:else if person && profileID === null}<Button label={saving ? 'Saving…' : 'Save'} disabled={saving} onclick={() => void savePerson()} />
         {:else if directory.detailLoading && durablePersonID !== null && !details}<span class="header-status" role="status">Loading details…</span>{/if}
       {/snippet}

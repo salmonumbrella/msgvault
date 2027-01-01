@@ -287,3 +287,27 @@ it.each([
     }
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }
 });
+
+it('shows a saved person\'s job above Messages and asks for no timeline without participants', async () => {
+  const saved = { id: 7, revision: 1, display_name: 'Avery Example', participant_ids: [], vcard_uid: 'person-7', created_at: when, updated_at: when };
+  const paths: string[] = [];
+  const client = createAPIClient(async input => {
+    const request = input instanceof Request ? input : new Request(input);
+    const path = new URL(request.url).pathname;
+    paths.push(path);
+    if (path === '/api/v1/people/7') return Response.json(saved, { headers: { ETag: '"person-7-r1"' } });
+    if (path === '/api/v1/people/7/profile') return Response.json(emptyProfile(saved), { headers: { ETag: '"person-7-r1"' } });
+    if (path === '/api/v1/people/7/employments') return Response.json({ employments: [], projection: { employment_id: 1, organization_id: 2, organization_name: 'Example Labs', title: 'Engineer', vcard: {} } });
+    return meetingFixtureResponse(path) ?? Response.json({ rows: [] });
+  });
+  const controller = new RelationshipsController(client, () => 'UTC'), directory = new DirectoryController(client);
+  await directory.loadSelection(7);
+  // Files is open, so Details stays closed and doesn't read the jobs itself.
+  const view = render(PersonPage, { props: { client, directory, controller, target: null, durablePersonID: 7, filesOpen: true, predicate: {}, onFilesToggle: vi.fn(), onFiltersChange: vi.fn(), onReconcilePersonMerge: context => controller.reconcilePersonMerge(context) } });
+  try {
+    expect(await screen.findByText('Engineer at Example Labs')).toBeDefined();
+    expect(screen.getByRole('heading', { level: 1, name: 'Avery Example' })).toBeDefined();
+    expect(screen.getByRole('radio', { name: 'Details' }).getAttribute('aria-checked')).toBe('false');
+    expect(paths.filter(path => path.includes('/timeline'))).toEqual([]);
+  } finally { view.unmount(); controller.destroy(); directory.destroy(); }
+});

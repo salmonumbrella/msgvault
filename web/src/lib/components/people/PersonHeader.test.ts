@@ -1,6 +1,89 @@
-import { fireEvent, render, screen } from '@testing-library/svelte';
-import { expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { afterEach, expect, it, vi } from 'vitest';
+import type { PersonProfilePatchRequest } from '../../api/generated/models';
+import { createAPIClient } from '../../api/client';
+import { envelope, pathOf, person, postalAddress, requestOf } from '../../directory/entity-fixtures.test-support';
+import type { DirectoryReadBundle } from '../../directory/models';
+import { DirectoryProfileController } from '../../directory/profile-controller.svelte';
+import { emptyProfile } from '../../directory/profile-fixtures.test-support';
 import PersonHeader from './PersonHeader.svelte';
+
+afterEach(() => vi.restoreAllMocks());
+
+type Profile = NonNullable<DirectoryReadBundle['structuredProfile']>;
+
+function savedProfile(): Profile {
+  return emptyProfile({ ...person(7), display_name: 'Avery Example' });
+}
+function photo(id: number, pref = 1) {
+  return { person_id: 7, envelope: envelope(id, { pref }), media_kind: 'photo', has_data: true, original_value: '' };
+}
+function link(id: number, url: string) {
+  return {
+    person_id: 7, envelope: envelope(id), address_kind: 'url', original_value: url, uri: url,
+    identity_key: url, normalized_value: url, normalization: 'exact', normalization_version: 1,
+  };
+}
+function tag(id: number, value: string) {
+  return { person_id: 7, envelope: envelope(id), original_value: value, normalized_value: value.toLowerCase() };
+}
+
+/** A daemon that applies the header's patches, or answers each write with `failure`. */
+function setup(profile: Profile, failure?: { status: number; error: string }) {
+  const writes: Request[] = [];
+  let revision = 1, nextID = 100;
+  const etag = () => ({ headers: { ETag: `"person-7-r${revision}"` } });
+  const definition = { id: 2, slug: 'pronouns', universal_id: '5260f45d-7647-4929-9f06-7ebd4d0bd654', is_active: true, options: {} };
+  const attributes = { person_id: 7, attributes: [{ definition, current: [{ value: { type: 'text', text: 'they/them' } }], history: [] }] };
+  const client = createAPIClient(async input => {
+    const request = requestOf(input), path = pathOf(request);
+    if (request.method === 'PATCH') {
+      writes.push(request.clone());
+      if (failure) {
+        // The daemon has moved on; a reload reads the newer revision.
+        revision = 9;
+        return Response.json({ error: failure.error, message: 'stale revision' }, { status: failure.status });
+      }
+      const patch = await request.json();
+      revision += 1;
+      if (path.endsWith('/profile')) {
+        const { media, contact_points, categories } = patch as PersonProfilePatchRequest;
+        const keep = <T extends { envelope: { id: number } }>(rows: T[], gone: number[] = []) => rows.filter(row => !gone.includes(row.envelope.id));
+        profile = {
+          ...profile,
+          media: keep(profile.media, media?.supersede),
+          contact_points: [...keep(profile.contact_points, contact_points?.supersede), ...(contact_points?.add ?? []).map(added => link(++nextID, added.uri!))],
+          categories: [...keep(profile.categories, categories?.supersede), ...(categories?.add ?? []).map(added => tag(++nextID, added.original_value))],
+        };
+        return Response.json(profile, etag());
+      }
+      profile = { ...profile, person: { ...profile.person, display_name: patch.display_name } };
+      return Response.json(profile.person, etag());
+    }
+    if (path === '/api/v1/people/7') return Response.json(profile.person, etag());
+    if (path === '/api/v1/people/7/profile') return Response.json(profile, etag());
+    if (path === '/api/v1/people/7/attributes') return Response.json(attributes);
+    if (path === '/api/v1/attribute-definitions') return Response.json({ definitions: [definition] });
+    return Response.json({ person_id: 7 });
+  });
+  const controller = new DirectoryProfileController(client, 7, {
+    person: profile.person, structuredProfile: profile, attributes: attributes as unknown as DirectoryReadBundle['attributes'],
+    etags: { person: '"person-7-r1"', structuredProfile: '"person-7-r1"' }, errors: {},
+  });
+  const onAnnounce = vi.fn(), onOpenDetails = vi.fn();
+  const view = render(PersonHeader, { name: 'Avery Example', email: 'avery@example.com', profile: controller, role: 'Engineer at Example Labs', onOpenDetails, onAnnounce });
+  const fileInput = view.container.querySelector<HTMLInputElement>('input[type="file"]')!;
+  return { view, controller, writes, onAnnounce, onOpenDetails, fileInput };
+}
+
+const choose = (input: HTMLInputElement, file: File) => fireEvent.change(input, { target: { files: [file] } });
+const png = () => new File([new Uint8Array([1, 2, 3])], 'avery.png', { type: 'image/png' });
+async function type(label: string, value: string, key = 'Enter'): Promise<HTMLInputElement> {
+  const input = screen.getByRole('textbox', { name: label }) as HTMLInputElement;
+  await fireEvent.input(input, { target: { value } });
+  await fireEvent.keyDown(input, { key });
+  return input;
+}
 
 it('offers one keyboard stop to open details from the avatar and name', async () => {
   const onOpenDetails = vi.fn();
@@ -28,4 +111,149 @@ it('shows the email once when it is also the person heading', async () => {
   await view.rerender({ email: '' });
   expect(screen.getByRole('heading', { name: 'Alice Example' })).toBeDefined();
   expect(screen.queryByText('alice@example.com')).toBeNull();
+});
+
+it('writes nothing for a person who is not saved', () => {
+  const view = render(PersonHeader, { name: 'Example Person', onOpenDetails: vi.fn() });
+  for (const name of ['Change photo', '+ link', '+ tag']) expect(screen.queryByRole('button', { name })).toBeNull();
+  expect(view.container.querySelector('input[type="file"]')).toBeNull();
+  view.unmount();
+});
+
+it('shows a saved person with pronouns, job, place, local time, links and the stored photo', () => {
+  const profile = savedProfile();
+  profile.media.push(photo(5));
+  profile.addresses.push(postalAddress('1 Example Street', { locality: 'New York', timezone: 'America/New_York' }));
+  profile.contact_points.push(link(3, 'https://example.com/avery'));
+  profile.categories.push(tag(4, 'Mentor'));
+  const { view } = setup(profile);
+  expect(screen.getByRole('heading', { level: 1, name: 'Avery Example' })).toBeDefined();
+  for (const text of ['they/them', 'Engineer at Example Labs', 'avery@example.com', 'New York', 'Mentor']) expect(screen.getByText(text)).toBeDefined();
+  expect(view.container.querySelector('time')!.textContent).toMatch(/\d:\d\d/);
+  const anchor = screen.getByRole('link', { name: 'example.com' });
+  expect(anchor.getAttribute('href')).toBe('https://example.com/avery');
+  expect(anchor.getAttribute('rel')).toBe('noopener noreferrer');
+  expect(view.container.querySelector('img')!.getAttribute('src')).toBe('/api/v1/people/7/profile/media/5/content');
+});
+
+it('saves a chosen photo over both preferred photos with the current ETag', async () => {
+  const profile = savedProfile();
+  profile.media.push(photo(5), photo(6));
+  const { view, writes, fileInput } = setup(profile);
+  await choose(fileInput, png());
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]!.headers.get('If-Match')).toBe('"person-7-r1"');
+  expect(await writes[0]!.json()).toEqual({ media: {
+    add: [{ media_kind: 'photo', media_type: 'image/png', data: 'AQID', envelope: { source: 'user', pref: 1 } }],
+    supersede: [5, 6],
+  } });
+  view.unmount();
+});
+
+it.each([
+  [new File(['x'], 'a.svg', { type: 'image/svg+xml' }), 'Choose a JPEG, PNG, WebP or GIF image.'],
+  [new File([new Uint8Array(8 * 1024 * 1024 + 1)], 'large.png', { type: 'image/png' }), 'Choose an image under 8 MB.'],
+])('sends nothing for a file it cannot save', async (file, message) => {
+  const { view, writes, fileInput } = setup(savedProfile());
+  await choose(fileInput, file);
+  expect(await screen.findByText(message)).toBeDefined();
+  expect(writes).toHaveLength(0);
+  view.unmount();
+});
+
+it('says a photo was not saved when the daemon fails', async () => {
+  const { view, fileInput } = setup(savedProfile(), { status: 500, error: 'internal_error' });
+  await choose(fileInput, png());
+  expect(await screen.findByText("Couldn't save the photo.")).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull();
+  view.unmount();
+});
+
+it('renames by Enter and restores the heading on Escape', async () => {
+  const { view, writes, onOpenDetails } = setup(savedProfile());
+  await fireEvent.click(screen.getByRole('button', { name: 'Avery Example' }));
+  await type('Name', 'Someone Else', 'Escape');
+  expect(await screen.findByRole('heading', { name: 'Avery Example' })).toBeDefined();
+  expect(writes).toHaveLength(0);
+  await fireEvent.click(screen.getByRole('button', { name: 'Avery Example' }));
+  await type('Name', 'Avery Q. Example');
+  await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull());
+  expect(await writes[0]!.json()).toEqual({ display_name: 'Avery Q. Example' });
+  expect(onOpenDetails).not.toHaveBeenCalled();
+  view.unmount();
+});
+
+it('adds a link once and removes it', async () => {
+  const { view, writes } = setup(savedProfile());
+  await fireEvent.click(screen.getByRole('button', { name: '+ link' }));
+  await type('Paste a link', 'not a link');
+  expect(await screen.findByText('Enter a web address, such as example.com/avery.')).toBeDefined();
+  await type('Paste a link', 'example.com/avery');
+  await screen.findByRole('link', { name: 'example.com' });
+  expect(await writes[0]!.json()).toEqual({ contact_points: { add: [
+    { address_kind: 'url', original_value: 'https://example.com/avery', uri: 'https://example.com/avery', envelope: { source: 'user' } },
+  ] } });
+
+  await fireEvent.click(await screen.findByRole('button', { name: '+ link' }));
+  await type('Paste a link', 'http://www.example.com/avery/');
+  expect(await screen.findByText('This person already has that link')).toBeDefined();
+  expect(writes).toHaveLength(1);
+
+  await fireEvent.click(screen.getByRole('button', { name: 'Link options for example.com/avery' }));
+  await fireEvent.click(screen.getByRole('menuitem', { name: 'Remove link' }));
+  await waitFor(() => expect(screen.queryByRole('link', { name: 'example.com' })).toBeNull());
+  expect(await writes[1]!.json()).toEqual({ contact_points: { supersede: [101] } });
+  view.unmount();
+});
+
+it('saves two tags in one change and leaves an empty field focused', async () => {
+  const profile = savedProfile();
+  profile.categories.push(tag(4, 'Mentor'));
+  const { view, writes } = setup(profile);
+  await fireEvent.click(screen.getByRole('button', { name: '+ tag' }));
+  await type('Add tags', 'climbing, MENTOR, music');
+  await screen.findByRole('button', { name: 'Remove tag music' });
+  const empty = async () => waitFor(() => {
+    const input = screen.getByRole('textbox', { name: 'Add tags' }) as HTMLInputElement;
+    expect(input.value).toBe('');
+    expect(document.activeElement).toBe(input);
+  });
+  await empty();
+  expect(writes).toHaveLength(1);
+  expect(await writes[0]!.json()).toEqual({ categories: { add: [
+    { original_value: 'climbing', envelope: { source: 'user' } }, { original_value: 'music', envelope: { source: 'user' } },
+  ] } });
+  await type('Add tags', 'Mentor');
+  await empty();
+  expect(writes).toHaveLength(1);
+  await type('Add tags', '');
+  await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Add tags' })).toBeNull());
+  view.unmount();
+});
+
+it('moves focus to the next tag, then the previous, then + tag after a removal', async () => {
+  const profile = savedProfile();
+  profile.categories.push(tag(4, 'one'), tag(5, 'two'), tag(6, 'three'));
+  const { view } = setup(profile);
+  for (const [removed, next] of [['two', 'Remove tag three'], ['three', 'Remove tag one'], ['one', '+ tag']] as const) {
+    const button = screen.getByRole('button', { name: `Remove tag ${removed}` });
+    button.focus();
+    await fireEvent.click(button);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: next })));
+  }
+  view.unmount();
+});
+
+it.each([409, 412])('offers Reload after a %i and keeps the typed tag', async status => {
+  const { view, controller } = setup(savedProfile(), { status, error: 'person_revision_conflict' });
+  await fireEvent.click(screen.getByRole('button', { name: '+ tag' }));
+  const input = await type('Add tags', 'climbing');
+  expect(await screen.findByText('This person changed since you opened it.')).toBeDefined();
+  expect(input.value).toBe('climbing');
+  await waitFor(() => expect(input.disabled).toBe(true));
+  await fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+  await waitFor(() => expect(screen.queryByText('This person changed since you opened it.')).toBeNull());
+  expect(controller.canWriteProfile).toBe(true);
+  expect((screen.getByRole('textbox', { name: 'Add tags' }) as HTMLInputElement).value).toBe('climbing');
+  view.unmount();
 });
