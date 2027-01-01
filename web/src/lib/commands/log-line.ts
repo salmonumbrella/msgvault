@@ -5,6 +5,9 @@ import { nameKey, palettePeoplePage, WORD, type PalettePerson } from './people-p
 // What may follow a name: a comma or the like, or full stops and then a space or the end.
 const NAME_END = /^(?:[,;:.!?]*[,;:!?]|\.*(?=\s|$))/;
 
+/** Whether the folded line starts with this whole folded name. */
+const written = (query: string, name: string) => query.startsWith(name) && NAME_END.test(query.slice(name.length));
+
 export interface LogPage {
   text: string;
   people: PalettePerson[];
@@ -38,7 +41,10 @@ export function logLine(line: string, pages: LogPage[] = [], chosen?: PalettePer
   if (chosen && text.startsWith(chosen.label)) {
     const after = text.slice(chosen.label.length);
     const end = NAME_END.exec(after);
-    if (end) return { person: chosen, people: [], body: after.slice(end[0].length).trimStart() };
+    // A longer name written in full takes the line back from the choice.
+    const longer = pages.some(page => page.people.some(({ label }) =>
+      nameKey(label).length > nameKey(chosen.label).length && written(nameKey(text), nameKey(label))));
+    if (end && !longer) return { person: chosen, people: [], body: after.slice(end[0].length).trimStart() };
   }
 
   const words = [...text.matchAll(WORD)];
@@ -58,7 +64,7 @@ export function logLine(line: string, pages: LogPage[] = [], chosen?: PalettePer
   for (const person of people.values()) {
     const name = nameKey(person.label);
     if (name.startsWith(query)) growing.push(person);
-    if (!query.startsWith(name) || !NAME_END.test(query.slice(name.length))) continue;
+    if (!written(query, name)) continue;
     if (name.length > longest.length) {
       longest = name;
       same = [];

@@ -28,7 +28,12 @@ export class LogMode {
   private found = $state.raw<{ search: string; pages?: LogPage[] }>();
   /** The line Escape has already asked about. */
   private asked = $state('');
-  private readonly parsed = $derived(this.line === undefined ? undefined : logLine(this.line, this.found?.pages, this.chosen));
+  private readonly parsed = $derived.by(() => {
+    if (this.line === undefined) return undefined;
+    const parsed = logLine(this.line, this.found?.pages, this.chosen);
+    // A choice from Recent searched no names, and the note may finish a longer one.
+    return parsed.person && parsed.body && !this.found?.pages ? { search: this.line, people: [], body: '' } : parsed;
+  });
   // Derived on its own: an effect reading `parsed` would ask again on every answer, a failed one included.
   private readonly unsearched = $derived(this.parsed?.search);
 

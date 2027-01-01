@@ -34,6 +34,7 @@
     notice,
     personRow,
     searchesAddress,
+    uniquelyNamed,
     type PalettePerson,
     type PersonAction,
     type PersonCommand,
@@ -230,7 +231,7 @@
     if (picker) return pickerRows(picker);
     if (log.active) return log.rows;
     if (typing) return valueRows(typing.field);
-    if (!text && !facets.length) return recentPeople.people.slice(0, 3).map((person) => personRow(person, 'Recent'));
+    if (!text && !facets.length) return uniquelyNamed(recentPeople.people).slice(0, 3).map((person) => personRow(person, 'Recent'));
     const typed = (command: PaletteCommand) => !command.disabled && command.label.trim().toLowerCase() === text.toLowerCase();
     // kit-ui prefixes and sections only the children it matches itself, so a hosted child carries both.
     const exact = paletteCommands.flatMap((command) =>

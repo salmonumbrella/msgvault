@@ -989,7 +989,8 @@ search for an email address or phone number, because the **People** list can't
 run those searches.
 
 Before you type, **Recent** starts with the last three people you opened or
-created from the palette. This list is kept only in this browser.
+created from the palette, leaving out any who share a name; type the name to
+find them. This list is kept only in this browser.
 
 ## Settings and restart behavior
 

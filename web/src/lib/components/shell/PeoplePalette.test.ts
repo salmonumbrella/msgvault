@@ -160,7 +160,12 @@ it('never replaces a newer answer with a late one', async () => {
 });
 
 it('shows three recent people when empty and none among other matches', async () => {
-  localStorage.setItem(RECENT_KEY, JSON.stringify([1, 2, 3, 4].map((id) => ({ id, label: `Recent ${id}` }))));
+  // Nothing on a row tells two recent namesakes apart, so neither is listed.
+  localStorage.setItem(RECENT_KEY, JSON.stringify([
+    { id: 5, label: 'Ada Rivers' },
+    { id: 6, label: 'Ada Rivers' },
+    ...[1, 2, 3, 4].map((id) => ({ id, label: `Recent ${id}` })),
+  ]));
   const { opened, searches } = renderPalette(() => people());
   await screen.findByRole('option', { name: 'Recent 1' });
   expect(options()).toEqual(
@@ -530,6 +535,33 @@ it('types the chosen name, and saves a `>` note once, dated today', async () => 
   await text(/^Note saved for Ada Rivers$/);
   expect(box()).toBe('> ');
   expect(sent).toEqual([['POST', saveURL, { kind: 'note', body: 'sent tag:x the deck', person_ids: [7] }]]);
+
+  // After Ada is chosen, from a search or from Recent, a longer name typed over the line wins,
+  // though Enter comes before any search for it has answered.
+  for (const start of ['> Ad', '> ']) {
+    cleanup();
+    localStorage.setItem(RECENT_KEY, JSON.stringify([{ id: 7, label: 'Ada' }]));
+    const both = renderPalette(() => people(person(7, 'Ada'), person(8, 'Ada Rivers')), undefined, undefined, writable);
+    const chooseAda = async () => fireEvent.click(await option(/^Ada(?! Rivers)/));
+    await type(start);
+    await chooseAda();
+    expect(box()).toBe('> Ada ');
+    await type('> Ada Rivers sent the deck');
+    await enter();
+    await option(/^Log for Ada Rivers: sent the deck/);
+    await enter();
+    await text(/^Note saved for Ada Rivers$/);
+    await type(start);
+    await chooseAda();
+    await type('> Ada called');
+    await option(/^Log for Ada: called/);
+    await enter();
+    await text(/^Note saved for Ada$/);
+    expect(both.sent).toEqual([
+      ['POST', saveURL, { kind: 'note', body: 'sent the deck', person_ids: [8] }],
+      ['POST', saveURL, { kind: 'note', body: 'called', person_ids: [7] }],
+    ]);
+  }
 });
 
 it('keeps a `>` line whose save failed, and asks once before Escape drops it', async () => {

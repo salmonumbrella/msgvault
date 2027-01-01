@@ -25,6 +25,10 @@ it('waits for a growing name and uses the longest whole name', async () => {
   expect(logLine(line, pages)).toMatchObject({ person: { id: 2, summary: { display_name: 'Ada Rivers' } }, body: 'sent  the deck' });
   expect(logLine(line + ' today', pages)).toMatchObject({ person: { id: 2 }, body: 'sent  the deck today' });
   const chosen = logLine(line, pages).person!;
+  // A choice of the shorter name does not outlast typing the longer one.
+  const shorter = pages[0]!.people[0];
+  const longer = 'Ada Rivers sent the deck';
+  expect(logLine(longer, await search(longer), shorter)).toMatchObject({ person: { id: 2 }, body: 'sent the deck' });
   for (const typed of ['Ada Rivers, sent the deck', 'Ada Rivers,sent the deck', 'Ada Rivers. sent the deck']) {
     expect(logLine(typed, await search(typed))).toMatchObject({ person: { id: 2 }, body: 'sent the deck' });
     expect(logLine(typed, [], chosen)).toMatchObject({ person: chosen, body: 'sent the deck' });
