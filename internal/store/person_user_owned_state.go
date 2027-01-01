@@ -17,7 +17,7 @@ func (s *Store) personHasUserOwnedStateTx(
 	return s.personHasUserOwnedStateScopeTx(ctx, tx, personID, baselineRevision, true)
 }
 
-// A delivery policy, opt-out or settled publication under "all" protects
+// A merge, delivery policy, opt-out or settled publication under "all" protects
 // the person from deletion without freezing source-owned contact fields.
 // Keep the existing protection for manual publications and pending writes.
 func (s *Store) personHasUserEditedStateTx(
@@ -35,8 +35,8 @@ func (s *Store) personHasUserOwnedStateScopeTx(
 			OR EXISTS (SELECT 1 FROM carddav_publication_optouts o
 				JOIN carddav_address_books b ON b.id = o.address_book_id
 				WHERE o.person_id = persons.id AND b.publish_policy = 'all')
-			OR EXISTS (SELECT 1 FROM delivery_policies
-				WHERE person_id = persons.id)`
+			OR EXISTS (SELECT 1 FROM delivery_policies WHERE person_id = persons.id)
+			OR EXISTS (SELECT 1 FROM person_merges WHERE current_person_id = persons.id)`
 	}
 	var revision int64
 	err := tx.QueryRowContext(ctx, `SELECT revision FROM persons WHERE id = ?`+

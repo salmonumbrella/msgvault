@@ -30,13 +30,13 @@ func (s *Store) migrateCardDAVResourceHistory(ctx context.Context) error {
 	}); err != nil {
 		return fmt.Errorf("migrate CardDAV local publication origin: %w", err)
 	}
-	// Older releases refilled a cleared cleanup baseline on the next refresh, and
-	// stored rows cannot tell that apart from a real one. Keep it only on cards
-	// that created or named their person, so doubt keeps the person.
+	// Older releases refilled cleared baselines on refresh. On cards that neither
+	// created nor named the person, only revision 1 is safe to keep because
+	// it can only match a person who was never revised.
 	if err := s.runOnceMigration(ctx, migrationCardDAVRefilledBaseline, 1, false, func(ctx context.Context) error {
 		return s.runMaintenance(ctx, func(ctx context.Context, tx *loggedTx) error {
 			_, err := tx.ExecContext(ctx, `UPDATE carddav_resources SET person_revision_at_bind = NULL
-				WHERE governance <> 'remote' AND owns_display_name = FALSE`)
+				WHERE governance <> 'remote' AND owns_display_name = FALSE AND person_revision_at_bind <> 1`)
 			return err
 		})
 	}); err != nil {
