@@ -1612,13 +1612,12 @@ workspaces remain unavailable on PostgreSQL; see
 ### `[backup]`
 
 Set defaults for `msgvault backup` and schedule backups. For the capture,
-verify, and restore workflow, see [Backup](/docs/usage/backup/). Change `repo`
-only in `config.toml`; **Settings** shows it but can't edit it.
+verify, and restore workflow, see [Backup](/docs/usage/backup/).
 
 | Key | Default | Description |
 |---|---|---|
-| `repo` | — | Default backup repository directory used when a backup subcommand omits `--repo`. `~` expands, and a relative path is a folder inside msgvault's home directory. |
-| `schedule` | — | [Cron schedule](#cron-schedules) for backups taken by the daemon; empty disables them. Requires `repo` or `MSGVAULT_BACKUP_REPO`. See [Scheduled backups](usage/backup.md#scheduled-backups). |
+| `repo` | — | Default backup repository directory used when a backup subcommand omits `--repo`. `~` expands. A relative path resolves against the directory you run the command in, or against the config directory when `--config` is used. |
+| `schedule` | — | [Cron schedule](#cron-schedules) for backups taken by the daemon; empty disables them. Needs an absolute path, or one starting with `~`, in `repo` or `MSGVAULT_BACKUP_REPO`. See [Scheduled backups](usage/backup.md#scheduled-backups). |
 | `keep` | `0` | Set `1` through `1000` to keep that many newest snapshots plus their restore dependencies. Each scheduled backup removes the rest, including snapshots you took yourself, and `backup prune` uses it when you omit `--keep`. `0` keeps all snapshots. |
 | `zstd_level` | `0` | Compression level for backup pack files. `0` uses msgvault's built-in default; otherwise use `1` through `19` |
 
