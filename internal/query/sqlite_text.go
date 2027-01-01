@@ -832,7 +832,7 @@ func sqliteFTSTextSearch(
 			m.id,
 			COALESCE(m.source_message_id, '') AS source_message_id,
 			COALESCE(m.conversation_id, 0) AS conversation_id,
-			'' AS source_conversation_id,
+			COALESCE(c.source_conversation_id, '') AS source_conversation_id,
 			COALESCE(m.subject, '') AS subject,
 			COALESCE(m.snippet, '') AS snippet,
 			%s AS from_email,
