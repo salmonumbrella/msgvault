@@ -187,6 +187,15 @@ it('links a username on a known service, refuses the same link, and leaves an un
   view.unmount();
 });
 
+it('shows the addresses of two links that would read the same', () => {
+  const profile = savedProfile();
+  const social = (id: number, url: string) => ({ ...link(id, url), address_kind: 'social' });
+  profile.contact_points.push(social(3, 'https://github.com/avery'), social(4, 'https://www.linkedin.com/in/avery'), link(5, 'https://example.com/avery'));
+  const { view } = setup(profile);
+  for (const name of ['github.com/avery', 'linkedin.com/in/avery', 'example.com']) expect(screen.getByRole('link', { name })).toBeDefined();
+  view.unmount();
+});
+
 it('does not read the service list without a saved username', () => {
   const profile = savedProfile();
   profile.contact_points.push(link(3, 'https://example.com/avery'));

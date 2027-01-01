@@ -28,6 +28,7 @@
   const place = $derived(placeOf(structured));
   const time = $derived(localTime(structured, now));
   const links = $derived((structured?.contact_points ?? []).filter(point => point.address_kind === 'url' || point.address_kind === 'social'));
+  const texts = $derived(links.map(linkText));
   const tags = $derived(structured?.categories ?? []);
   // The service list is read only for a saved username; until then, or if it fails, that stays plain text.
   const hasUsername = $derived(links.some(point => point.address_kind === 'social' && point.service_slug && !webLink(point)));
@@ -112,11 +113,13 @@
   {#each links as point, index (point.envelope.id)}
     {@const url = profileLink(point, services)}
     {@const options = `Link options for ${url ? linkKey(url) : point.original_value}`}
+    <!-- Two links that would read the same, such as one username on two sites, show their addresses instead. -->
+    {@const text = url && texts.indexOf(texts[index]) !== texts.lastIndexOf(texts[index]) ? linkKey(url) : texts[index]}
     <span class="fact">
       {#if url}
-        <a href={url.href} target="_blank" rel="noopener noreferrer" title={url.href}>{linkText(point)}<ArrowUpRight size={12} aria-hidden="true" /></a>
+        <a href={url.href} target="_blank" rel="noopener noreferrer" title={url.href}>{text}<ArrowUpRight size={12} aria-hidden="true" /></a>
       {:else}
-        <span>{linkText(point)}</span>
+        <span>{text}</span>
       {/if}
       <Menu align="start">
         <MenuTrigger ariaLabel={options}>
@@ -159,15 +162,21 @@
 </div>
 
 <style>
-  /* Place · time · links · + link, on the 18 Meta line, wrapping. The dot ends a line rather than starting one. */
-  .facts { display: flex; max-width: 100%; flex-wrap: wrap; align-items: center; margin-top: var(--space-tight); row-gap: var(--space-3); color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
-  .fact { display: inline-flex; min-width: 0; max-width: 100%; align-items: center; overflow-wrap: anywhere; }
-  .fact:not(:last-child)::after { content: '·'; margin-inline: var(--space-3); color: var(--text-muted); }
+  /* Place · time · links · + link, on the 18 Meta line, wrapping. Each item's dot sits in the 16 gap before it, so the
+   * one before a line's first item falls outside the row and is clipped. The row's 6 of padding keeps focus rings whole. */
+  .facts { display: flex; align-self: stretch; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-6); margin-top: var(--space-tight); margin-inline: calc(-1 * var(--space-3)); padding-inline: var(--space-3); overflow-x: clip; color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
+  .fact { position: relative; display: inline-flex; min-width: 0; max-width: 100%; align-items: center; overflow-wrap: anywhere; }
+  .fact::before { content: '·'; position: absolute; right: 100%; width: var(--space-6); text-align: center; pointer-events: none; }
+  /* On touch the rows stay 24 apart, so that one row's 24-high targets don't overlap the next's. */
+  @media (hover: none), (pointer: coarse) {
+    .facts { row-gap: var(--space-3); }
+  }
   time { white-space: nowrap; }
   a { display: inline-flex; min-width: 0; align-items: center; gap: var(--space-1); }
   button { border: 0; background: none; color: var(--text-muted); font: inherit; cursor: pointer; }
-  /* Both are 24-high targets that leave the line 18 high. The menu's chevron sits close to its link. */
-  .link-menu { display: inline-flex; width: 18px; height: 24px; flex: none; align-items: center; justify-content: center; margin-block: calc(-1 * var(--space-2)); padding: 0; border-radius: var(--radius-sm); }
+  /* Both are 24-high targets that leave the line 18 high. The menu's chevron sits close to its link, and its spare
+   * width doesn't widen the gap after it. */
+  .link-menu { display: inline-flex; width: 18px; height: 24px; flex: none; align-items: center; justify-content: center; margin-block: calc(-1 * var(--space-2)); margin-right: calc(-1 * var(--space-2)); padding: 0; border-radius: var(--radius-sm); }
   .add { min-height: 24px; margin-block: calc(-1 * var(--space-2)); padding: 0; white-space: nowrap; }
   button:hover:not(:disabled) { color: var(--text-primary); }
   .add:hover:not(:disabled) { text-decoration: underline; }
