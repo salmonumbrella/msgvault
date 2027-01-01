@@ -95,7 +95,7 @@ func personRecordDefinitions() []operationalDefinition {
 		envelope := item.Properties["envelope"]
 		omitInputField(envelope, "source")
 		// Accept source from cached schemas. PreparePersonPatch overwrites it.
-		envelope.AdditionalProperties = nil
+		envelope.PatternProperties = map[string]*jsonschema.Schema{"^source$": {}}
 		item.Required = slices.DeleteFunc(item.Required, func(name string) bool { return name == "envelope" })
 	}
 	input := closedObject(map[string]*jsonschema.Schema{"person_id": person(), "etag": stringSchema("Exact opaque ETag"), "patch": patch}, "person_id", "etag", "patch")

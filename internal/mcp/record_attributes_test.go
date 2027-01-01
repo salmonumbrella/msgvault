@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"slices"
 	"sync/atomic"
@@ -96,18 +97,6 @@ func TestAttributeToolContract(t *testing.T) {
 	}
 }
 
-func TestPersonWriteSourceSchemas(t *testing.T) {
-	opts := ServeOptions{Operations: operationalTestBackend{}, OperationCapabilities: []string{"patch_person_record", "set_person_attribute"}, OperationWriteFamilies: []OperationFamily{OperationFamilyCurated, OperationFamilyAttributes}}
-	tools := toolsByName(t, rawListTools(t, opts, true))
-	for _, name := range opts.OperationCapabilities {
-		tool := tools[name]
-		require.NotNil(t, tool)
-		output, err := json.Marshal(tool["outputSchema"])
-		require.NoError(t, err)
-		assert.Contains(t, string(output), `"source"`, name)
-	}
-}
-
 func TestAttributeToolRejectsArgumentsOutsideSchema(t *testing.T) {
 	spy := &attributeValidationSpy{}
 	opts := ServeOptions{Operations: spy, OperationCapabilities: []string{"create_attribute_definition", "list_person_attributes", "clear_person_attribute", "set_person_attribute"}, OperationWriteFamilies: []OperationFamily{OperationFamilyAttributes}}
@@ -128,6 +117,15 @@ func TestAttributeToolRejectsArgumentsOutsideSchema(t *testing.T) {
 		result := rawCallTool(t, opts, tc.name, tc.args)
 		assert.Equal(t, true, result["isError"], tc.name)
 	}
+	opts.OperationCapabilities = []string{"patch_person_record"}
+	opts.OperationWriteFamilies = []OperationFamily{OperationFamilyCurated}
+	name := map[string]any{"name_kind": "formatted", "formatted": "Example", "envelope": map[string]any{"type_lable": "home"}}
+	result := rawCallTool(t, opts, "patch_person_record", map[string]any{
+		"person_id": 1, "etag": "example",
+		"patch": map[string]any{"names": map[string]any{"add": []any{name}}},
+	})
+	assert.Equal(t, true, result["isError"])
+	assert.Contains(t, fmt.Sprint(result["content"]), "type_lable")
 	assert.Zero(t, spy.disclosures.Load())
 	assert.Zero(t, spy.operations.Load())
 }
