@@ -410,15 +410,18 @@ Simultaneous local and remote edits can still cause a conflict.
 Cards in subscribed books add postal addresses even when you already named
 the person or confirmed the match yourself. Sync reports unreadable address
 lines. On upgrade, msgvault checks saved cards in subscribed books once.
-Lookup-only books stay untouched. If a write is pending, msgvault imports
-the address when the write completes. If a conflict is open, msgvault
-imports the address from the version you keep when you resolve it.
+Lookup-only books stay untouched. The upgrade skips a card with a pending
+write or an open conflict: if you keep the remote version, its addresses are
+imported then, but if the pending write completes or you keep your local
+version, they stay missing until a later change to that card syncs.
 Unreadable cards need a later sync to import a readable version.
 
 **Unpublished profiles miss later address changes** if the card matched
 someone already named or you track, rename or edit the person. Addresses you
 enter stay yours. Deleting a card, removing a book or unsubscribing retires
 its imported addresses. Another subscribed card can supply the same address.
+Unpublishing someone keeps their imported addresses on the profile, even
+though it deletes the remote card.
 
 Publishing leaves an equal, unowned address line alone. If you later change
 the address, publishing can leave both lines. Merging two people who each

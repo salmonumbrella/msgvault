@@ -1306,12 +1306,12 @@ func (s *Store) importCardDAVMatchTx(
 		if err != nil {
 			return incoming, false, err
 		}
-		added, err := s.importCardDAVAddressesTx(ctx, tx, personID, &incoming, nil, result)
+		added, err := s.importCardDAVAddressesTx(ctx, tx, personID, &incoming, nil, nil, result)
 		if err != nil || !added {
 			return incoming, false, err
 		}
 		incoming.Residue = vcard.ResidueWithMappings(incoming.PropertyTree, incoming.NativeMappings)
-		return incoming, false, s.finishCardDAVAddressChangeTx(ctx, tx, personID, revision, clean)
+		return incoming, false, s.finishCardDAVAddressChangeTx(ctx, tx, personID, clean)
 	}
 	inferenceBefore, err := s.captureInferenceExportPeopleTx(ctx, tx, personID)
 	if err != nil {
@@ -1525,7 +1525,7 @@ func (s *Store) addCardDAVImportedProjectionTx(
 		}
 		mapCardDAVImport(incoming, occurrence.Identity, personmerge.PersonContactPointsTableName, added.Envelope.ID)
 	}
-	if _, err := s.importCardDAVAddressesTx(ctx, tx, personID, incoming, skipped, result); err != nil {
+	if _, err := s.importCardDAVAddressesTx(ctx, tx, personID, incoming, skipped, nil, result); err != nil {
 		return err
 	}
 	incoming.Residue = vcard.ResidueWithMappings(incoming.PropertyTree, incoming.NativeMappings)
@@ -1675,29 +1675,33 @@ func (s *Store) rebaseCardDAVImportedProjectionTx(
 	if err := s.releaseStaleCardDAVNamesTx(ctx, tx, personID, input.Href, incoming); err != nil {
 		return false, err
 	}
-	retiredAddresses := false
+	retired, err := importedCardDAVAddressesTx(ctx, tx, resource)
+	if err != nil {
+		return false, err
+	}
+	details, _, err := vcard.ReadCardDetails(incoming.RenderMetadata.StoredVersion, incoming.PropertyTree)
+	if err != nil {
+		return false, err
+	}
+	// A grouped label can change independently of its ADR line.
+	retired = slices.DeleteFunc(retired, func(row PersonAddress) bool {
+		for i, m := range incoming.NativeMappings {
+			if m.Table != personAddressesTableName || m.RowID != row.Envelope.ID {
+				continue
+			}
+			if slices.ContainsFunc(details, func(d vcard.CardDetail) bool {
+				return d.Occurrence.Identity.Equal(m.Identity) && *d.Address == row.PostalAddress()
+			}) {
+				return true
+			}
+			incoming.NativeMappings = slices.Delete(incoming.NativeMappings, i, i+1)
+			break
+		}
+		return false
+	})
 	for _, rule := range importedTables {
-		table := rule.table
-		var query strings.Builder
-		query.WriteString(`UPDATE ` + table + ` SET superseded_at = ` + s.dialect.Now() + `, updated_at = ` + s.dialect.Now() + `
-			WHERE ` + cardDAVImportedRowFilter)
-		args := []any{personID, ProvenanceCardDAVImport, sourceRef, input.Href}
-		for _, mapping := range incoming.NativeMappings {
-			if mapping.Table == table {
-				query.WriteString(" AND id <> ?")
-				args = append(args, mapping.RowID)
-			}
-		}
-		update, err := tx.ExecContext(ctx, query.String(), args...)
-		if err != nil {
-			return false, fmt.Errorf("supersede %s CardDAV projection: %w", table, err)
-		}
-		if table == personAddressesTableName {
-			count, err := update.RowsAffected()
-			if err != nil {
-				return false, err
-			}
-			retiredAddresses = count > 0
+		if err := s.retireCardDAVTableTx(ctx, tx, resource, rule.table, incoming.NativeMappings); err != nil {
+			return false, err
 		}
 	}
 	// Rows still active after superseding this import retain their matched occurrences.
@@ -1734,8 +1738,8 @@ func (s *Store) rebaseCardDAVImportedProjectionTx(
 	if err := s.addCardDAVImportedProjectionTx(ctx, tx, personID, incoming, skipped, result); err != nil {
 		return false, err
 	}
-	if retiredAddresses {
-		if err := s.fillCardDAVAddressesTx(ctx, tx, resource); err != nil {
+	if len(retired) > 0 {
+		if err := s.fillCardDAVAddressesTx(ctx, tx, resource, retired); err != nil {
 			return false, err
 		}
 	}
@@ -1899,14 +1903,23 @@ func bareCardDAVFullName(occurrence vcard.PropertyOccurrence) bool {
 		len(occurrence.Property.Parameters) == 0 && !occurrence.GeneratedFullName
 }
 
-func (s *Store) retireCardDAVTableTx(ctx context.Context, tx *loggedTx, resource *carddavrecord.Resource, table string) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET
-		superseded_at = `+s.dialect.Now()+`, updated_at = `+s.dialect.Now()+`
-		WHERE `+cardDAVImportedRowFilter, *resource.PersonID, ProvenanceCardDAVImport,
-		fmt.Sprintf("carddav:%d", resource.AddressBookID), resource.Href); err != nil {
-		return fmt.Errorf("retire %s CardDAV projection: %w", table, err)
+func importedCardDAVAddressesTx(ctx context.Context, tx *loggedTx, r *carddavrecord.Resource) ([]PersonAddress, error) {
+	return queryProfileRowsTx(ctx, tx, personAddressSelect+" WHERE "+cardDAVImportedRowFilter, scanPersonAddress,
+		*r.PersonID, ProvenanceCardDAVImport, fmt.Sprintf("carddav:%d", r.AddressBookID), r.Href)
+}
+
+func (s *Store) retireCardDAVTableTx(ctx context.Context, tx *loggedTx, r *carddavrecord.Resource, table string, mappings []vcard.NativeMapping) error {
+	var query strings.Builder
+	query.WriteString("UPDATE " + table + " SET superseded_at = " + s.dialect.Now() + ", updated_at = " + s.dialect.Now() + " WHERE " + cardDAVImportedRowFilter)
+	args := []any{*r.PersonID, ProvenanceCardDAVImport, fmt.Sprintf("carddav:%d", r.AddressBookID), r.Href}
+	for _, m := range mappings {
+		if m.Table == table {
+			query.WriteString(" AND id <> ?")
+			args = append(args, m.RowID)
+		}
 	}
-	return nil
+	_, err := tx.ExecContext(ctx, query.String(), args...)
+	return err
 }
 
 // Losing a card retires only its addresses on a surviving profile.
@@ -1915,27 +1928,21 @@ func (s *Store) retireCardDAVAddressesTx(ctx context.Context, tx *loggedTx, reso
 		return nil
 	}
 	personID := *resource.PersonID
-	var revision int64
-	err := tx.QueryRowContext(ctx, `SELECT revision FROM persons WHERE id = ? AND EXISTS (
-		SELECT 1 FROM person_addresses WHERE `+cardDAVImportedRowFilter+`)`,
-		personID, personID, ProvenanceCardDAVImport, fmt.Sprintf("carddav:%d", resource.AddressBookID), resource.Href).Scan(&revision)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
+	retired, err := importedCardDAVAddressesTx(ctx, tx, resource)
+	if err != nil || len(retired) == 0 {
 		return err
 	}
 	clean, err := s.cleanCardDAVResourcesTx(ctx, tx, resource.ID, personID)
 	if err != nil {
 		return err
 	}
-	if err := s.retireCardDAVTableTx(ctx, tx, resource, personAddressesTableName); err != nil {
+	if err := s.retireCardDAVTableTx(ctx, tx, resource, personAddressesTableName, nil); err != nil {
 		return err
 	}
-	if err := s.finishCardDAVAddressChangeTx(ctx, tx, personID, revision, clean); err != nil {
+	if err := s.finishCardDAVAddressChangeTx(ctx, tx, personID, clean); err != nil {
 		return err
 	}
-	return s.fillCardDAVAddressesTx(ctx, tx, resource)
+	return s.fillCardDAVAddressesTx(ctx, tx, resource, retired)
 }
 
 // retireCardDAVImportedProjectionTx retains source history and clears only the resource-owned scalar.
@@ -1949,8 +1956,8 @@ func (s *Store) retireCardDAVImportedProjectionTx(
 		return err
 	}
 
-	for _, rule := range importedTables {
-		if err := s.retireCardDAVTableTx(ctx, tx, resource, rule.table); err != nil {
+	for _, table := range []string{personNamesTableName, personmerge.PersonContactPointsTableName} {
+		if err := s.retireCardDAVTableTx(ctx, tx, resource, table, nil); err != nil {
 			return err
 		}
 	}
@@ -2212,7 +2219,7 @@ func (s *Store) removeCardDAVResourceWithModeTx(
 			return false, err
 		}
 	}
-	if mode == cardDAVRemovalRemoteDelete || mode == cardDAVRemovalBookRemoved {
+	if mode != cardDAVRemovalPreserveProjection {
 		if err := s.retireCardDAVAddressesTx(ctx, tx, resource); err != nil {
 			return false, err
 		}

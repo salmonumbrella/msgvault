@@ -825,7 +825,7 @@ it('scopes manual sync to the selected connection and resets binding conflicts',
     requests.push(request);
     const url = new URL(request.url);
     if (request.method === 'POST') {
-      if (++posts === 1) return Response.json({ books: 0, created: 0, updated: 0, removed: 0, binding_conflicts: 1 });
+      if (++posts === 1) return Response.json({ books: 0, created: 0, updated: 0, removed: 0, binding_conflicts: 1, unread_addresses: 2 });
       return nextSync.promise;
     }
     if (url.pathname.endsWith('/status')) return Response.json(idleStatus);
@@ -845,10 +845,12 @@ it('scopes manual sync to the selected connection and resets binding conflicts',
     requests.filter((r) => r.method === 'GET').every((r) => !new URL(r.url).searchParams.has('connection'))
   ).toBe(true);
   expect(controller.bindingConflicts).toBe(1);
+  expect(controller.syncStatus).toBe('CardDAV sync completed. Unread addresses: 2.');
   const pending = controller.sync('work');
   expect(controller.bindingConflicts).toBeUndefined();
   nextSync.resolve(Response.json({ books: 0, created: 0, updated: 0, removed: 0 }));
   await pending;
+  expect(controller.syncStatus).toBe('CardDAV sync completed.');
   controller.destroy();
 });
 

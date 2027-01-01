@@ -1,7 +1,8 @@
 import type { PersonAddress, PersonAddressInputRequest } from '../api/generated/models';
 
 export function postalAddressText(address: PersonAddress): string {
-  const extra = (address.extended_components ?? '').split(';').map(part => part.trim());
+  const extra = ((address.extended_components ?? '').match(/(?:\\.?|[^\\;])+/g) ?? [])
+    .map(part => part.replace(/\\([\\;,])/g, '$1').trim());
   return [...postalComponents(address), ...extra].filter(Boolean).join(', ')
     || address.free_text || (/^;+$/.test(address.original_value) ? address.geo_uri ?? '' : address.original_value);
 }

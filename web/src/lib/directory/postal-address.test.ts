@@ -122,4 +122,5 @@ it('displays nonempty extended components without positional separators', () => 
   expect(postalAddressText(postal('Lane', { extended_components: ';;;;;;;Lab 3;;Floor 2' })))
     .toBe('Lane, Lab 3, Floor 2');
   expect(postalAddressText(postal('Lane', { extended_components: 'Lab 3' }))).toBe('Lane, Lab 3');
+  expect(postalAddressText(postal('Lane', { extended_components: ';;;;;;;Room A\\;B' }))).toBe('Lane, Room A;B');
 });

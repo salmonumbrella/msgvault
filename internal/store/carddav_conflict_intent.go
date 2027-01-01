@@ -168,14 +168,8 @@ func (s *Store) CommitCardDAVConflictLocalIntentContext(ctx context.Context, inp
 		if _, err = tx.ExecContext(ctx, `UPDATE carddav_conflicts SET local_mutation_intent=NULL WHERE id=?`, source.Conflict.ID); err != nil {
 			return err
 		}
-		if _, err = s.resolveCardDAVConflictAuditTx(ctx, tx, s.dialect, source.Conflict.ID, carddavrecord.ResolutionKeepLocal); err != nil {
-			return err
-		}
-		if !source.Book.IsSubscribed {
-			return nil
-		}
-		source.Resource.LocalHash = current.LocalHash
-		return s.fillSavedCardAddressesTx(ctx, tx, current.PersonID, source.Resource, nil)
+		_, err = s.resolveCardDAVConflictAuditTx(ctx, tx, s.dialect, source.Conflict.ID, carddavrecord.ResolutionKeepLocal)
+		return err
 	})
 }
 
