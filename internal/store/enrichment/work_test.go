@@ -982,7 +982,7 @@ func TestPersonEnrichmentBeginAttemptReplacesActiveAttemptAfterFreshTrigger(t *t
 		Kind: personenrichment.TriggerManual, Generation: "manual:fresh-active", DueAt: f.now,
 	}))
 	replayed, created, err := f.repo.BeginAttempt(t.Context(), first.Token, start)
-	requirements.ErrorIs(err, ledger.ErrStaleLease)
+	requirements.ErrorIs(err, personenrichment.ErrAttemptSuperseded)
 	checks.Nil(replayed)
 	checks.False(created)
 
@@ -1513,23 +1513,35 @@ func TestPersonEnrichmentSuccessfulCompletionComposesInsideCallerTransaction(t *
 	assert.Equal(attempt.ID, *work[0].ActiveAttemptID)
 }
 
-func TestPersonEnrichmentClaimRepairsExpiryBehindFinishedManualLookup(t *testing.T) {
+func TestPersonEnrichmentClaimRepairsCoalescedWork(t *testing.T) {
+	manual := personenrichment.Trigger{Kind: personenrichment.TriggerManual, Generation: "manual:hand"}
+	identity := personenrichment.Trigger{Kind: personenrichment.TriggerIdentity, Generation: "revision:2"}
+	expiry := personenrichment.Trigger{Kind: personenrichment.TriggerExpiry, Generation: "claim:99"}
+	for _, tc := range []struct{ first, next personenrichment.Trigger }{
+		{manual, expiry}, {manual, identity}, {identity, expiry},
+	} {
+		t.Run(string(tc.first.Kind)+" then "+string(tc.next.Kind), func(t *testing.T) {
+			testCoalescedWork(t, tc.first, tc.next)
+		})
+	}
+}
+
+func testCoalescedWork(t *testing.T, first, followUp personenrichment.Trigger) {
+	t.Helper()
 	f := newEnrichmentWorkFixture(t)
 	ctx := t.Context()
-	manual := personenrichment.Trigger{Kind: personenrichment.TriggerManual, Generation: "manual:hand"}
-	expiry := personenrichment.Trigger{Kind: personenrichment.TriggerExpiry, Generation: "claim:99"}
 	put := func(trigger personenrichment.Trigger) {
 		require.NoError(t, f.repo.PutPersonEnrichmentWorkContext(ctx, enrichment.PersonEnrichmentWorkInput{
 			PersonID: f.person.ID, ProfileFingerprint: f.profile.Fingerprint, Trigger: trigger, DueAt: f.now,
 		}))
 	}
 	run := f.startRun(t, "original")
-	put(manual)
-	put(expiry)
+	put(first)
+	put(followUp)
 	lease := f.claim(t, run.ID, "first")
-	require.Equal(t, manual, lease.Trigger, "unconsumed manual work still takes priority")
+	require.Equal(t, first, lease.Trigger, "unconsumed work still takes priority")
 	start := testAttemptStart(&f, run.ID, "a")
-	start.Trigger = manual
+	start.Trigger = first
 	attempt, _, err := f.repo.BeginAttempt(ctx, lease.Token, start)
 	require.NoError(t, err)
 	require.NoError(t, f.repo.MarkTerminal(ctx, attempt.Token, personenrichment.SafeFailure{
@@ -1537,12 +1549,12 @@ func TestPersonEnrichmentClaimRepairsExpiryBehindFinishedManualLookup(t *testing
 	}))
 
 	// Recreate the mixed row older versions left after the poll ended.
-	put(manual)
-	put(expiry)
+	put(first)
+	put(followUp)
 	next := f.startRun(t, "scheduled")
 	repaired := f.claim(t, next.ID, "second")
-	require.Equal(t, personenrichment.TriggerExpiry, repaired.Trigger.Kind)
-	assert.NotEqual(t, manual.Generation, repaired.Trigger.Generation)
+	require.Equal(t, followUp.Kind, repaired.Trigger.Kind)
+	assert.NotEqual(t, first.Generation, repaired.Trigger.Generation)
 	f.setNow(repaired.LeaseUntil.Add(time.Second))
 	reclaimed := f.claim(t, next.ID, "third")
 	assert.Equal(t, repaired.Trigger, reclaimed.Trigger)

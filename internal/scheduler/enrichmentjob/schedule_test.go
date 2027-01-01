@@ -370,6 +370,16 @@ func (s *restartSchedule) wake(ctx context.Context) error {
 	return s.runner().Wake(ctx, s.now)
 }
 
+func immediateSuccess(t *testing.T, req personenrichment.Request, target personfacts.TargetDescriptor, id string) personenrichment.Attempt {
+	t.Helper()
+	result := enrichmenttest.Result(t, req, target, id, "")
+	return personenrichment.Attempt{
+		State: personenrichment.AttemptComplete, RequestID: result.RequestID,
+		AdapterVersion: result.AdapterVersion, SchemaVersion: result.SchemaVersion,
+		ProgramFingerprint: enrichmenttest.ProgramFingerprint(t), Result: &result,
+	}
+}
+
 func TestPersonEnrichmentScheduleInterruptedStart(t *testing.T) {
 	s := newRestartSchedule(t, "ana@example.test", "ben@example.test")
 	ctx, stop := context.WithCancel(t.Context())
@@ -382,12 +392,7 @@ func TestPersonEnrichmentScheduleInterruptedStart(t *testing.T) {
 				stop()
 				return personenrichment.Attempt{}, call.Err()
 			}
-			result := enrichmenttest.Result(t, req, s.target, "immediate", "")
-			return personenrichment.Attempt{
-				State: personenrichment.AttemptComplete, RequestID: result.RequestID,
-				AdapterVersion: result.AdapterVersion, SchemaVersion: result.SchemaVersion,
-				ProgramFingerprint: enrichmenttest.ProgramFingerprint(t), Result: &result,
-			}, nil
+			return immediateSuccess(t, req, s.target, "immediate"), nil
 		},
 	}
 	require.ErrorIs(t, s.wake(ctx), context.Canceled)
@@ -440,12 +445,7 @@ func TestPersonEnrichmentScheduleRealWorkerIsolatesProviderCredentialsAndFailure
 			return &enrichmenttest.Provider{
 				StartFunc: func(_ context.Context, request personenrichment.Request) (personenrichment.Attempt, error) {
 					goodStarts++
-					result := enrichmenttest.Result(t, request, goodTarget, "good-request", "")
-					return personenrichment.Attempt{
-						State: personenrichment.AttemptComplete, RequestID: result.RequestID,
-						AdapterVersion: result.AdapterVersion, SchemaVersion: result.SchemaVersion,
-						ProgramFingerprint: enrichmenttest.ProgramFingerprint(t), Result: &result,
-					}, nil
+					return immediateSuccess(t, request, goodTarget, "good-request"), nil
 				},
 				PollFunc: func(context.Context, personenrichment.Attempt) (personenrichment.Result, error) {
 					return personenrichment.Result{}, nil
@@ -602,6 +602,12 @@ func TestScheduledEnrichmentCountsPersonWaitingImmediatelyAfterKeyRejection(t *t
 }
 
 func TestPersonEnrichmentScheduleExpiryDuringManualLookup(t *testing.T) {
+	t.Run("pending", func(t *testing.T) { testExpiryDuringManualLookup(t, false) })
+	t.Run("rate limited", func(t *testing.T) { testExpiryDuringManualLookup(t, true) })
+}
+
+func testExpiryDuringManualLookup(t *testing.T, rateLimited bool) {
+	t.Helper()
 	s := newRestartSchedule(t, "ana@example.test", "ben@example.test")
 	ctx := t.Context()
 	due, err := s.repo.ListPersonEnrichmentWorkContext(ctx, enrichment.PersonEnrichmentWorkFilter{Limit: 2})
@@ -617,6 +623,9 @@ func TestPersonEnrichmentScheduleExpiryDuringManualLookup(t *testing.T) {
 		StartFunc: func(_ context.Context, req personenrichment.Request) (personenrichment.Attempt, error) {
 			starts = append(starts, req.Identity.Email)
 			if len(starts) == 1 {
+				if rateLimited {
+					return personenrichment.Attempt{}, &personenrichment.ProviderError{Class: personenrichment.FailureRateLimited, Status: 429}
+				}
 				accepted = req
 				return personenrichment.Attempt{
 					State: personenrichment.AttemptPending, RequestID: "accepted", JobID: "job-1",
@@ -624,12 +633,7 @@ func TestPersonEnrichmentScheduleExpiryDuringManualLookup(t *testing.T) {
 					SchemaVersion: "schedule-wire-v1", ProgramFingerprint: enrichmenttest.ProgramFingerprint(t),
 				}, nil
 			}
-			result := enrichmenttest.Result(t, req, s.target, "request:"+req.RequestHash[:16], "")
-			return personenrichment.Attempt{
-				State: personenrichment.AttemptComplete, RequestID: result.RequestID,
-				AdapterVersion: result.AdapterVersion, SchemaVersion: result.SchemaVersion,
-				ProgramFingerprint: enrichmenttest.ProgramFingerprint(t), Result: &result,
-			}, nil
+			return immediateSuccess(t, req, s.target, "request:"+req.RequestHash[:16]), nil
 		},
 		PollFunc: func(_ context.Context, a personenrichment.Attempt) (personenrichment.Result, error) {
 			return enrichmenttest.Result(t, accepted, s.target, a.RequestID, a.JobID), nil
@@ -653,5 +657,10 @@ func TestPersonEnrichmentScheduleExpiryDuringManualLookup(t *testing.T) {
 	assert.Equal(t, "claim_expiry", attempts[0].TriggerKind)
 	assert.Equal(t, "claim:99", attempts[0].TriggerGeneration)
 	assert.Equal(t, "manual:hand", attempts[1].TriggerGeneration)
-	assert.Equal(t, "succeeded", attempts[1].State)
+	if rateLimited {
+		require.NotNil(t, attempts[1].FailureClass)
+		assert.Equal(t, "policy", *attempts[1].FailureClass)
+	} else {
+		assert.Equal(t, "succeeded", attempts[1].State)
+	}
 }

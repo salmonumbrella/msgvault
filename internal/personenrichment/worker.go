@@ -449,6 +449,9 @@ func (w *Worker) resumeAttempt(
 				CheckedIdentifiers: authorization.CheckedIdentifiers,
 			})
 		})
+		if errors.Is(err, ErrAttemptSuperseded) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
