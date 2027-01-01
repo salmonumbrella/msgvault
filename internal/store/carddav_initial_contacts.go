@@ -16,6 +16,7 @@ type CardDAVParticipantContact struct {
 
 func (s *Store) initialCardDAVContactsTx(
 	ctx context.Context, tx *loggedTx, personID int64, saved []PersonContactPoint,
+	holders *cardDAVParticipantHolders, formatted *serviceFormattedContactOwners,
 ) ([]CardDAVParticipantContact, error) {
 	var members []ParticipantIdentityMember
 	const manual = `SELECT participant_id FROM person_participants WHERE person_id = ? AND NOT carddav_owned`
@@ -57,14 +58,16 @@ func (s *Store) initialCardDAVContactsTx(
 	}
 	// Claiming an identifier of a participant bound elsewhere could displace
 	// that person's automatic binding on the next reconciliation.
-	var holders cardDAVParticipantHolders
-	if err := holders.load(ctx, tx); err != nil {
-		return nil, err
+	if holders.people == nil {
+		if err := holders.load(ctx, tx); err != nil {
+			return nil, err
+		}
 	}
-	// Respect other profiles' ownership even under a service-specific spelling.
-	formatted := serviceFormattedContactOwners{persons: map[string][]contactOwner{}}
-	if err := formatted.load(ctx, tx, points); err != nil {
-		return nil, err
+	if formatted.persons == nil {
+		formatted.persons = map[string][]contactOwner{}
+		if err := formatted.load(ctx, tx, []personCreateContactPoint{{kind: ContactAddressEmail}, {kind: ContactAddressPhone}}); err != nil {
+			return nil, err
+		}
 	}
 	var contacts []CardDAVParticipantContact
 	for _, point := range points {

@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { Menu, MenuContent, MenuItem, MenuTrigger, Modal, TextInput } from '@kenn-io/kit-ui';
+  import { Menu, MenuContent, MenuItem, MenuTrigger, Modal, showFlash, TextInput } from '@kenn-io/kit-ui';
   import Ellipsis from '@lucide/svelte/icons/ellipsis';
   import { onDestroy, tick, untrack } from 'svelte';
   import type { APIClient } from '../../api/client';
+  import { downloadContactCards } from '../../api/download';
   import type { DirectoryProfileController } from '../../directory/profile-controller.svelte';
   import { PersonTrackingController } from '../../directory/person-tracking-controller.svelte';
   import PersonTrackingControl from './PersonTrackingControl.svelte';
@@ -31,6 +32,7 @@
   let renaming = $state(false);
   let renameValue = $state('');
   let confirmingDelete = $state(false);
+  let downloading = $state(false);
   // The menu's content unmounts when it closes; the tracking state lives here so a save outlives it.
   const tracking = new PersonTrackingController(untrack(() => client));
   $effect.pre(() => {
@@ -53,6 +55,13 @@
   async function openHistory(): Promise<void> {
     await tick();
     historyOpen = true;
+  }
+  async function downloadCard(): Promise<void> {
+    if (downloading) return;
+    downloading = true;
+    try { showFlash(await downloadContactCards(client, [personID]), { durationMs: 8000 }); }
+    catch { showFlash("Couldn't download this contact card.", { tone: 'danger', durationMs: 8000 }); }
+    finally { downloading = false; }
   }
   /** The server's words go under Details; the sentence says what happened to the change. */
   function conflictSentence(verb: 'save' | 'delete'): string {
@@ -79,6 +88,7 @@
     <MenuItem disabled={!controller.canWritePerson} textValue="Rename…" onselect={beginRename}>Rename…</MenuItem>
     <PersonTrackingControl controller={tracking} {onAnnounce} onSetUp={onSetUpTracking} />
     <MenuItem textValue="Publish to address book…" onselect={async () => { await tick(); publishing = true; }}>Publish to address book…</MenuItem>
+    <MenuItem disabled={downloading} textValue="Download contact card" onselect={() => void downloadCard()}>Download contact card</MenuItem>
     <MenuItem textValue="History" onselect={() => void openHistory()}>History</MenuItem>
     <MenuItem disabled={!controller.canWritePerson} tone="danger" textValue="Delete…" onselect={beginDelete}>Delete…</MenuItem>
   </MenuContent>

@@ -10,6 +10,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"go.kenn.io/msgvault/internal/query/cachepub"
 )
@@ -138,4 +140,21 @@ func ContextError(err error) *HTTPError {
 func WriteHTTPError(w http.ResponseWriter, err *HTTPError) {
 	resp := err.ErrorResponse
 	WriteError(w, err.GetStatus(), resp.Error, resp.Message)
+}
+
+func ContentDisposition(filename string) string {
+	if filename == "" {
+		return "attachment"
+	}
+	ascii := strings.Map(func(r rune) rune {
+		if r < 0x20 || r >= 0x7f || r == '"' || r == '\\' {
+			return '_'
+		}
+		return r
+	}, filename)
+	value := fmt.Sprintf("attachment; filename=%q", ascii)
+	if ascii != filename {
+		value += "; filename*=UTF-8''" + url.PathEscape(filename)
+	}
+	return value
 }

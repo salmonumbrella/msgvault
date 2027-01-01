@@ -24,6 +24,7 @@ searchable.
 | Find files you exchanged | [Person files](#find-files-related-to-a-person) |
 | Keep profile facts current from messages | [Profile automation](/docs/usage/people-automation/) |
 | Look up public profile information | [External enrichment](/docs/usage/people-enrichment/) |
+| Save people to a contact file | [Contact file](#export-people-as-a-contact-file) |
 | Sync contacts with an address book | [CardDAV contacts](/docs/usage/people-carddav/) |
 | Tell msgvault which accounts and aliases are mine | [Source identities](#discover-source-identities) |
 | Review suggested identity links | [Identity match review](#review-identity-matches) |
@@ -550,6 +551,49 @@ reject a concurrent change. Notes are marked sensitive and excluded from
 semantic person search and MCP's general `get_person_profile` response, though
 the separate MCP `get_person_notes` tool can read them. If you publish a profile
 to CardDAV, Notes map to the vCard `NOTE` property.
+
+## Export people as a contact file
+
+On unreleased `main`, you can save one person, several people, or everyone you
+have saved to a `.vcf` file in vCard 4.0 format. In the Web UI:
+
+- **One person:** open their profile in **People** and choose
+  **More actions → Download contact card**.
+- **Several people:** check them in the **People** list and select
+  **Download contact card** in the selection bar. The button works for up to
+  500 people, and only when everyone you checked is saved.
+- **Everyone:** select **Download all people (.vcf)** in **Settings → People**.
+
+Or use the [CLI](../cli-reference.md#person-export):
+
+```bash
+msgvault person export --id 7 --id 8 --output people.vcf
+msgvault person export --all --output everyone.vcf
+```
+
+The file leaves out:
+
+- **Details msgvault guessed.** These were extracted from your messages, looked
+  up online (including by `person create --github`), or added by an assistant
+  through MCP. They stay out even if you approved them for an address book.
+- **Sensitive fields.** These include Notes, Religion, Politics, Personality,
+  and any custom field marked sensitive.
+- **Fields with no vCard property.** This covers built-in fields such as
+  Pronouns, Born in and Pets, and custom fields without one. The number of
+  details left out does not include them unless they were also guessed or
+  sensitive.
+
+The file also omits properties from synced cards that msgvault has no field
+for and chat handles you can opt to publish to a CardDAV address book.
+
+Each card also includes the main email address and international phone number of
+the archived contacts you saved the person from or linked to them, under the same
+[rules as a first CardDAV publish](people-carddav.md#sync-and-publish-selected-people).
+
+A card without a name uses the person's primary current employer, then their
+email address, then their phone number. msgvault skips anyone who has none of
+these left. After each export, it reports how many cards it wrote, how many
+details it left out, and how many people it skipped.
 
 ## Record employment and relationships
 

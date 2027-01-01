@@ -1113,6 +1113,11 @@ func (g GetPersonMessagingRoutesQuery) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(g))
 }
 
+type ExportPeopleVCardsQuery struct {
+	// Ids Up to 500 unique person IDs, comma-separated in export order. Omit for all saved people.
+	Ids *string `json:"ids,omitempty"`
+}
+
 type FindPeopleWhoKnowQuery struct {
 	// Topic Plain words; search operators are refused
 	Topic string `json:"topic" validate:"required"`

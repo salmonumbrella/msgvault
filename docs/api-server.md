@@ -683,7 +683,7 @@ active messages.
 Participant analytics live under `/api/v1/participants/*`; durable curated
 profiles live under `/api/v1/people/*`. CardDAV publication and conflict
 responses are bounded projections that omit raw vCards and resource hrefs;
-only the explicit publication preview route returns a raw vCard.
+of the CardDAV routes, only the explicit publication preview returns a raw vCard.
 See [release changes](changelog.md#upgrade-and-compatibility) for removed paths
 and the 1.x/2.x transition.
 
@@ -1245,6 +1245,32 @@ including people in tier 3. The response includes the preview row's fields plus
 `required`, `enabled`, and `met`). An unknown person returns `404` /
 `person_profile_not_found`, and rebuild and config errors match the preview
 route.
+
+---
+
+### Export people as vCards {#get-apiv1peoplevcards}
+
+**Endpoint:** `GET /api/v1/people/vcards`
+
+On unreleased `main`, returns saved people as one vCard 4.0 file. The route is
+owner-only: agent tokens and remote clients get `403`.
+
+`ids` is a comma-separated list of up to 500 different person IDs, and cards
+follow its order. Send no query parameters to export everyone. An empty, repeated, or
+malformed `ids` returns `400` / `invalid_ids`. One unknown ID returns `404` /
+`person_not_found` and no cards.
+
+| Response header | Value |
+| --- | --- |
+| `Content-Type` | `text/vcard; charset=utf-8` |
+| `Content-Disposition` | `attachment`, with the filename `msgvault-people-YYYY-MM-DD.vcf` |
+| `Cache-Control` | `no-store` |
+| `X-Msgvault-Cards-Written` | Number of cards in the file |
+| `X-Msgvault-Details-Omitted` | Number of guessed or sensitive details left out |
+| `X-Msgvault-People-Skipped` | Number of people left out because nothing could name their card |
+
+If everyone is skipped, the response is `200` with an empty body. See
+[what the file contains](usage/people.md#export-people-as-a-contact-file).
 
 ---
 

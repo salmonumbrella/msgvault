@@ -359,11 +359,7 @@ func (s *Service) preparePublicationEnvelope(source *store.CardDAVPublicationRev
 		if err != nil {
 			return vcard.ResourceEnvelope{}, err
 		}
-		// The projector must own FN so scalar renames update it and a typed
-		// formatted name can replace it. Rendering supplies a nameless fallback.
-		raw := []byte("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:" + vcard.EscapeText(person.VCardUID) +
-			"\r\nEND:VCARD\r\n")
-		envelope, err = vcard.ParseResourceEnvelope(raw)
+		envelope, err = vcardmap.NewPersonEnvelope(person.VCardUID)
 		if err != nil {
 			return vcard.ResourceEnvelope{}, err
 		}
@@ -391,7 +387,7 @@ func (s *Service) preparePublicationEnvelope(source *store.CardDAVPublicationRev
 		}
 	}
 	if len(source.InitialContacts) > 0 {
-		prepared, err = appendParticipantContacts(prepared, source.InitialContacts)
+		prepared, err = vcardmap.AppendParticipantContacts(prepared, source.InitialContacts)
 		if err != nil {
 			return vcard.ResourceEnvelope{}, err
 		}

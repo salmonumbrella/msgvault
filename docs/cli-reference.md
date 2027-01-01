@@ -28,7 +28,7 @@ explains their defaults. Flags a parent command defines, such as
 | Inspect room policy | [policy](#policy) |
 | Organize accounts | [account list](#list-accounts), [identity](#identity), [collection](#collection), [account update](#update-account), [account merge](#merge-account) |
 | Read meeting evidence | [meetings](#meetings), [meeting workflow](usage/meetings.md) |
-| Export | [export messages](#export-messages), [export eml](#export-eml), [export attachments](#export-attachments), [export subset](#create-subset) |
+| Export | [person export](#person-export), [export messages](#export-messages), [export eml](#export-eml), [export attachments](#export-attachments), [export subset](#create-subset) |
 | Review and remove mail | [deletion stage](#stage-delete), [deletion execute](#delete-staged), [deduplicate](#deduplicate), [gc](#gc) |
 | Back up and manage attachment storage | [backup](#backup), [attachment pack](#pack-attachments), [attachment verify](#attachment-verify), [attachment purge-excluded](#purge-excluded-media) |
 | Compare Gmail presence | [diagnose gmail-inventory](#diagnose-gmail-inventory), [verify](#verify) |
@@ -5014,6 +5014,35 @@ Pass inline text, `@path`, or `-` (stdin) to `--text`. Every subcommand accepts
 [private notes](/docs/usage/people/#keep-private-notes) for how Notes work with
 search, MCP, and CardDAV.
 
+### person export
+
+On unreleased `main`, write saved people to a contact file in vCard 4.0 format.
+Only the owner can export people.
+
+```bash
+msgvault person export --id 8 --id 7 --output people.vcf
+msgvault person export --all > people.vcf
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--id <person-id>` | — | Person to export; repeat for up to 500 different people. Cards follow the order you give |
+| `--all` | `false` | Export every saved person |
+| `--output <file>` | stdout | Write the cards to a file, replacing an existing one |
+
+Pass either `--id` or `--all`. If any ID is unknown, the command fails and
+writes no cards. The cards go to stdout or the file, and the count line goes to
+stderr:
+
+```text
+2 cards written, 3 details left out, 0 people skipped.
+```
+
+If no cards are written, stdout stays empty. With `--output`, the command
+leaves any existing file untouched, creates no file and prints
+`No file was saved.` after the count line. See
+[what the file contains](usage/people.md#export-people-as-a-contact-file).
+
 ### person search and files
 
 | Command | Purpose |
@@ -5387,6 +5416,7 @@ msgvault person split <source-person-id> [flags]
 msgvault person merge-history <person-id> [--json]
 msgvault person merge-show <merge-id> [--snapshot] [--json]
 msgvault person merge-candidate <candidate-id> [flags]
+msgvault person export (--id <person-id>... | --all) [--output <file>]
 
 msgvault person attributes list <person-id> [--slug <slug>] [--history] [--json]
 msgvault person attributes set <person-id> <slug> (--value <scalar> | --value-json <json|@path|-> | --list A|B|C|D) [flags]

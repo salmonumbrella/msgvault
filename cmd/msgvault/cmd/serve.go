@@ -3187,6 +3187,10 @@ func (a *storeAPIAdapter) SetPersonFactPinContext(
 	return a.store.SetPersonFactPinContext(ctx, personID, target, pinned, actor)
 }
 
+func (a *storeAPIAdapter) ExportPeopleVCardsContext(ctx context.Context, ids []int64, visit func(store.PersonVCardExport) error) error {
+	return a.store.ExportPeopleVCardsContext(ctx, ids, visit)
+}
+
 func (a *storeAPIAdapter) ListPersonsContext(ctx context.Context) ([]store.Person, error) {
 	return a.store.ListPersonsContext(ctx)
 }

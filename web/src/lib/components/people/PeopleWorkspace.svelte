@@ -3,6 +3,7 @@
   import { RelationshipsHTTPRequestCadence as Cadence } from '../../api/generated/models/relationshipsHTTPRequestCadence';
   import { DUE_WITHIN_MAX, validDueWithin } from '../../explore/models';
   import { deletePerson } from '../../api/generated/api/api';
+  import { downloadContactCards } from '../../api/download';
   import { onMount, tick, untrack } from 'svelte';
   import type { RelationshipsController, RelationshipsMergeContext } from '../../relationships/controller.svelte';
   import type { DirectoryController } from '../../directory/controller.svelte';
@@ -103,19 +104,32 @@
     return () => { observer.disconnect(); controller.suspendList(); directory.resetForPromotion(); };
   });
   const rows = $derived.by((): PeopleRow[] => cadenceBlocked || invalidDue ? [] : directoryMode ? directory.rows.map((person) => ({
-    key: `person:${person.id}`, label: person.display_name || `Person ${person.id}`, detail: person.organizations.join(', '), lastAt: person.last_contact_at ?? '', saved: true, domain: false,
+    key: `person:${person.id}`, label: person.display_name || `Person ${person.id}`, detail: person.organizations.join(', '), lastAt: person.last_contact_at ?? '', saved: true, domain: false, personID: person.id,
   })) : (controller.listRows as Array<RelationshipRow | PersonSummary | DomainSummary>).map((row) => {
     if ('canonical_id' in row) {
       const person = row as RelationshipRow;
-      return { key: `cluster:${person.canonical_id}`, label: person.display_label, detail: `${person.signals.sent_count.toLocaleString()} from you`, lastAt: person.signals.last_interaction_at, saved: Boolean(person.person_id), sharedProfile: person.shared_profile, domain: false, cadence: person.person_id && person.cadence ? cadenceLabel(person.cadence) : undefined, cadenceOverdue: Boolean(person.person_id && person.cadence && !person.cadence.stale && person.cadence.status === 'overdue') };
+      return { key: `cluster:${person.canonical_id}`, label: person.display_label, detail: `${person.signals.sent_count.toLocaleString()} from you`, lastAt: person.signals.last_interaction_at, saved: Boolean(person.person_id), personID: person.person_id, sharedProfile: person.shared_profile, domain: false, cadence: person.person_id && person.cadence ? cadenceLabel(person.cadence) : undefined, cadenceOverdue: Boolean(person.person_id && person.cadence && !person.cadence.stale && person.cadence.status === 'overdue') };
     }
     if ('domain' in row) {
       const domain = row as DomainSummary;
       return { key: `domain:${domain.domain}`, label: domain.domain, detail: messageCount(domain.activity_count), lastAt: domain.last_at, saved: false, domain: true };
     }
     const person = row as PersonSummary;
-    return { key: `cluster:${person.id}`, label: person.display_label, detail: messageCount(person.activity_count), lastAt: person.last_at, saved: Boolean(person.profile), sharedProfile: person.shared_profile, domain: false };
+    return { key: `cluster:${person.id}`, label: person.display_label, detail: messageCount(person.activity_count), lastAt: person.last_at, saved: Boolean(person.profile), personID: person.profile?.id, sharedProfile: person.shared_profile, domain: false };
   }));
+  // The saved people behind the selection, in the order they were selected; none when any row isn't saved.
+  const selectedPersonIDs = $derived.by((): number[] => {
+    const byKey = new Map(rows.map((row) => [row.key, row.personID]));
+    const ids = new Set<number>();
+    for (const key of selection.explicitKeys) {
+      const id = byKey.get(key);
+      if (id === undefined) return [];
+      ids.add(id);
+    }
+    return [...ids];
+  });
+  let downloading = $state(false);
+  const canDownload = $derived(!downloading && selectedPersonIDs.length > 0 && selectedPersonIDs.length <= 500);
   const loading = $derived(cadenceBlocked || invalidDue ? false : directoryMode ? directory.loading : controller.listLoading);
   const hasMore = $derived(!cadenceBlocked && !invalidDue && Boolean(directoryMode ? directory.cursor : controller.listCursor));
   const activeKey = $derived(soloPerson !== null ? `person:${soloPerson}` : page.target);
@@ -191,6 +205,13 @@
     await peopleDeleted(deleted);
     bulkMessage = `${deleted.length} deleted.${failures.length ? ` ${failures.join(' ')}` : ''}`;
     bulkPending = false; confirmDelete = false;
+  }
+  async function downloadSelected(): Promise<void> {
+    if (!canDownload) return;
+    downloading = true; bulkMessage = null;
+    try { bulkMessage = await downloadContactCards(page.client, selectedPersonIDs); }
+    catch (cause) { bulkMessage = cause instanceof Error ? cause.message : 'Could not download contact cards.'; }
+    finally { downloading = false; }
   }
   async function peopleDeleted(ids: number[]): Promise<void> {
     onDuplicatesChanged();
@@ -283,12 +304,13 @@
         {facet} savedOnly={saved} {query} {activeKey} {selection} {filterSections} filterCount={chips.length} onResetFilters={reset} {chips} sort={directoryMode && sort === 'closest' ? 'name' : sort}
         sortOptions={[...(!directoryMode ? [{ value: 'closest', label: 'Closest' }] : []), { value: 'recent', label: 'Most recent' }, { value: 'name', label: 'Name' }, ...(directoryMode || sort === 'last_contact_asc' ? [{ value: 'last_contact_asc', label: 'Least recently contacted' }] : [])]}
         canDelete={selectedSaved.length > 0 && [...selection.explicitKeys].every(key => key.startsWith('person:'))} onDelete={() => confirmDelete = true}
+        {canDownload} onDownload={() => void downloadSelected()}
         canMerge={selection.count >= 2 && [...selection.explicitKeys].every((key) => key.startsWith('cluster:'))}
         onFacetChange={(value) => onNavigate({ relationshipFacet: value, directoryPersonID: null, relationshipTarget: null, relationshipFiles: false })} onSortChange={(value) => onNavigate({ relationshipSort: value as ExploreURLState['relationshipSort'] })} onOpen={(key) => void open(key)}
         buildingCache={controller.buildingCache} onBuildCache={() => void controller.buildPeopleList()}
         onLoadMore={loadMore} onRetry={() => directoryMode ? void directory.reloadFirstPage() : controller.degraded ? void controller.buildPeopleList() : void controller.loadList(page.predicate)} onMerge={() => void startBulk()} />
     </div>
-    {#if bulkMessage}<p role="status">{bulkMessage}</p>{/if}
+    {#if bulkMessage}<p class="bulk-message" role="status">{bulkMessage}</p>{/if}
   </div>
 {/snippet}
 {#snippet person()}
@@ -333,6 +355,7 @@
   .body { display: flex; min-height: 0; flex: 1; }
   .list { display: flex; min-height: 0; height: 100%; width: 100%; flex-direction: column; }
   .list-content { display: flex; min-height: 0; flex: 1; }
+  .bulk-message { margin: 0; padding: var(--space-3); background: var(--bg-primary); }
   .filters { display: flex; flex-wrap: wrap; gap: var(--control-gap); padding: var(--space-3); }
   .cadence-controls { display: flex; flex-direction: column; gap: var(--space-2); color: var(--text-muted); font-size: var(--font-size-xs); }
   .cadence-controls label { display: flex; align-items: center; gap: var(--space-3); }

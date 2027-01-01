@@ -6,6 +6,7 @@ import { openTypeahead } from '../../../test/kit-ui';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { expect, it, vi, onTestFinished } from 'vitest';
 import { createAPIClient } from '../../api/client';
+import { captureSaves, contactCardsResponse } from '../../api/download.test-support';
 import { RelationshipsController } from '../../relationships/controller.svelte';
 import { DirectoryController } from '../../directory/controller.svelte';
 import { ExploreState } from '../../explore/state.svelte';
@@ -68,6 +69,56 @@ it('marks each row whose saved profile covers another row', async () => {
     await list.findByText('Alex 1');
     expect(list.getAllByText('3 from you · Shared profile')).toHaveLength(2);
     expect(list.getByText('3 from you')).toBeDefined();
+  } finally { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
+});
+
+it('downloads contact cards for the selected saved people in the order selected', async () => {
+  const saved = captureSaves();
+  const row = (id: number, personID?: number) => ({ canonical_id: id, display_label: `Alex ${id}`, member_ids: [id], score: 1, signals: { sent_count: 3, last_interaction_at: when }, last_at: when, person_id: personID });
+  const requests: string[] = [];
+  let fail = false;
+  const client = clientFor({
+    '/api/v1/relationships': () => Response.json({ rows: [row(1, 9), row(2, 7), row(3, 9), row(4)], total_count: 4, cache_revision: 'cache-1', identity_revision: 1 }),
+    '/api/v1/people/vcards': request => {
+      requests.push(new URL(request.url).searchParams.get('ids')!);
+      return fail ? Response.json({ message: 'Could not export people' }, { status: 500 }) : contactCardsResponse(2, 3, 1);
+    },
+  });
+  const controller = new RelationshipsController(client, () => 'UTC'); const directory = new DirectoryController(client); const state = new ExploreState(null);
+  const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: state.current, target: null, filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
+  try {
+    for (const name of ['Alex 2', 'Alex 1', 'Alex 3']) await fireEvent.click(await screen.findByRole('checkbox', { name: `Select ${name}` }));
+    const download = () => screen.getByRole('button', { name: 'Download contact card' });
+    await fireEvent.click(download());
+    expect(await screen.findByText('2 cards written, 3 details left out, 1 person skipped.')).toBeDefined();
+    expect(requests).toEqual(['7,9']);
+    expect(saved).toEqual(['msgvault-people-2027-01-01.vcf']);
+
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Select Alex 4' }));
+    expect(download()).toHaveProperty('disabled', true);
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Unselect Alex 4' }));
+    fail = true;
+    await fireEvent.click(download());
+    expect(await screen.findByText('Could not export people')).toBeDefined();
+    expect(saved).toHaveLength(1);
+  } finally { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
+});
+
+it('downloads contact cards from the Saved list', async () => {
+  captureSaves();
+  const requests: string[] = [];
+  const client = clientFor({
+    '/api/v1/people/directory': () => Response.json({ people: [directoryPerson(7), directoryPerson(8)] }),
+    '/api/v1/people/vcards': request => { requests.push(new URL(request.url).searchParams.get('ids')!); return contactCardsResponse(2, 0, 0); },
+  });
+  const controller = new RelationshipsController(client, () => 'UTC'); const directory = new DirectoryController(client); const state = new ExploreState(null);
+  const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: { ...state.current, relationshipSaved: true }, target: null, filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
+  try {
+    const boxes = await screen.findAllByRole('checkbox', { name: /^Select / });
+    await fireEvent.click(boxes[1]!);
+    await fireEvent.click(boxes[0]!);
+    await fireEvent.click(screen.getByRole('button', { name: 'Download contact card' }));
+    await waitFor(() => expect(requests).toEqual(['8,7']));
   } finally { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
 });
 

@@ -148,6 +148,7 @@ import type {
   EndEmploymentPathParameters,
   ExplainPersonTierPathParameters,
   ExportCLIMessagesParams,
+  ExportPeopleVCardsParams,
   FactSummary,
   FastSearchParams,
   FileMetadataResponse,
@@ -3447,6 +3448,23 @@ export const previewPersonTiers = (
 ) => {
   return orvalFetch<PersonTierPreview>(
     { url: `/api/v1/people/tiers`, method: "GET" },
+    options,
+  );
+};
+/**
+ * @summary Download saved people as vCard 4.0 (owner only)
+ */
+export const exportPeopleVCards = (
+  params?: ExportPeopleVCardsParams,
+  options?: SecondParameter<typeof orvalFetch<Blob>>,
+) => {
+  return orvalFetch<Blob>(
+    {
+      url: `/api/v1/people/vcards`,
+      method: "GET",
+      params,
+      responseType: "blob",
+    },
     options,
   );
 };

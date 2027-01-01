@@ -3005,6 +3005,20 @@ type PreviewPersonTiersErrorResponseJSON = ErrorResponse
 
 type PreviewPersonTiersErrorResponseJSONDefault = ErrorResponse
 
+type ExportPeopleVCardsResponse = []byte
+
+type ExportPeopleVCardsErrorResponse = ErrorResponse
+
+type ExportPeopleVCardsErrorResponseJSON = ErrorResponse
+
+type ExportPeopleVCardsErrorResponseJSON404 = ErrorResponse
+
+type ExportPeopleVCardsErrorResponseJSON500 = ErrorResponse
+
+type ExportPeopleVCardsErrorResponseJSON503 = ErrorResponse
+
+type ExportPeopleVCardsErrorResponseJSONDefault = ErrorResponse
+
 type FindPeopleWhoKnowResponse = WhoKnowsResponse
 
 type FindPeopleWhoKnowErrorResponse = ErrorResponse
@@ -7277,6 +7291,25 @@ type PreviewPersonTiersResp struct {
 	JSON409      *PreviewPersonTiersErrorResponse
 	JSON503      *PreviewPersonTiersErrorResponseJSON
 	JSONDefault  *PreviewPersonTiersErrorResponseJSONDefault
+}
+
+type ExportPeopleVCardsResp200Headers struct {
+	XMsgvaultCardsWritten   string `header:"X-Msgvault-Cards-Written"`
+	XMsgvaultDetailsOmitted string `header:"X-Msgvault-Details-Omitted"`
+	XMsgvaultPeopleSkipped  string `header:"X-Msgvault-People-Skipped"`
+}
+
+type ExportPeopleVCardsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	Headers200   *ExportPeopleVCardsResp200Headers
+	JSON400      *ExportPeopleVCardsErrorResponse
+	JSON403      *ExportPeopleVCardsErrorResponseJSON
+	JSON404      *ExportPeopleVCardsErrorResponseJSON404
+	JSON500      *ExportPeopleVCardsErrorResponseJSON500
+	JSON503      *ExportPeopleVCardsErrorResponseJSON503
+	JSONDefault  *ExportPeopleVCardsErrorResponseJSONDefault
 }
 
 type FindPeopleWhoKnowResp struct {

@@ -1,9 +1,11 @@
 import { tick } from 'svelte';
 import { emptyProfile } from '../../directory/profile-fixtures.test-support';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { dismissFlash, getFlashes } from '@kenn-io/kit-ui';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createAPIClient } from '../../api/client';
+import { captureSaves, contactCardsResponse } from '../../api/download.test-support';
 import type { DirectoryReadBundle } from '../../directory/models';
 import { DirectoryProfileController } from '../../directory/profile-controller.svelte';
 import { PersonTrackingController } from '../../directory/person-tracking-controller.svelte';
@@ -11,7 +13,7 @@ import PersonRecordActions from './PersonRecordActions.svelte';
 
 const when = '2026-08-01T00:00:00Z';
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); dismissFlash(); });
 
 function person() {
   return { id: 7, revision: 3, display_name: 'Test User', participant_ids: [], vcard_uid: 'person-7', created_at: when, updated_at: when };
@@ -246,6 +248,33 @@ describe('PersonRecordActions', () => {
 
     resolveDelete(new Response(null, { status: 204 }));
     await waitFor(() => expect(controller.mutationPending).toBe(false));
+  });
+
+  it.each([
+    { response: () => contactCardsResponse(1, 1, 0), line: '1 card written, 1 detail left out, 0 people skipped.', files: ['msgvault-people-2027-01-01.vcf'] },
+    { response: () => Response.json({ message: 'Could not export people' }, { status: 500 }), line: "Couldn't download this contact card.", tone: 'danger', files: [] },
+  ])('requests this contact card once and says $line', async ({ response, line, tone, files }) => {
+    const saved = captureSaves();
+    const requests: URL[] = [];
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    renderActions(async input => {
+      const url = new URL((input as Request).url);
+      if (url.pathname !== '/api/v1/people/vcards') return Response.json({ person_id: 7, tracked: false });
+      requests.push(url);
+      await held;
+      return response();
+    });
+    await choose('Download contact card');
+    await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    const item = screen.getByRole('menuitem', { name: 'Download contact card' });
+    expect(item.getAttribute('aria-disabled')).toBe('true');
+    await fireEvent.click(item);
+    release();
+    await waitFor(() => expect(getFlashes().map(flash => flash.message)).toEqual([line]));
+    if (tone) expect(getFlashes()[0]?.tone).toBe(tone);
+    expect(requests.map(url => url.searchParams.get('ids'))).toEqual(['7']);
+    expect(saved).toEqual(files);
   });
 
   it('disables both write actions when the person cannot be written', async () => {

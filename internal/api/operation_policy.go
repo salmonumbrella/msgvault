@@ -255,6 +255,7 @@ var operationPolicies = map[string]OperationPolicy{
 	"getPersonByUID":         {},
 	"getPersonProfile":       {},
 	"listDirectoryPeople":    {},
+	"exportPeopleVCards":     {},
 	"listPeople":             {},
 	"patchPerson":            {},
 	"searchPeople":           {},

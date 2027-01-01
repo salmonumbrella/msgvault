@@ -367,6 +367,9 @@ func TestDelegatedOperationAllowlistIsClosed(t *testing.T) {
 					assertions.Equal(read.want, w.Body.String())
 				}
 				assertions.NotContains(w.Body.String(), "outside@example.test", op.OperationID)
+			} else if op.OperationID == "exportPeopleVCards" {
+				assertions.Equal(http.StatusForbidden, w.Code, op.OperationID)
+				denied++
 			} else if allowed[op.OperationID] {
 				assertions.NotEqual(http.StatusUnauthorized, w.Code, op.OperationID)
 			} else {
@@ -375,6 +378,7 @@ func TestDelegatedOperationAllowlistIsClosed(t *testing.T) {
 			}
 		}
 	}
+	assertions.True(seen["exportPeopleVCards"], "missing export operation")
 	for op := range reads {
 		assertions.True(seen[op], "missing read operation: "+op)
 	}

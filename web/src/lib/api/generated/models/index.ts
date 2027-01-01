@@ -353,6 +353,7 @@ export * from "./exploreSortDirection";
 export * from "./exploreSortField";
 export * from "./exploreUnavailableAction";
 export * from "./exportCLIMessagesParams";
+export * from "./exportPeopleVCardsParams";
 export * from "./factSummary";
 export * from "./failingSourceHealth";
 export * from "./fastSearchParams";

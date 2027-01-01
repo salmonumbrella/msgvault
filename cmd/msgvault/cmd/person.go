@@ -385,7 +385,7 @@ func init() {
 	personCmd.AddCommand(personPromoteCmd, personGetCmd, personListCmd,
 		personSetDisplayNameCmd, personDeleteCmd, track, untrack,
 		profileRuntime.Merge(), profileRuntime.Split(), profileRuntime.MergeHistory(), profileRuntime.MergeShow(),
-		profileRuntime.MergeCandidate(), profileRuntime.Notes(),
+		profileRuntime.MergeCandidate(), profileRuntime.Notes(), profileRuntime.Export(),
 		newPersonFilesCommand(defaultPersonFilesCommandDeps()), personSearchCmd,
 		newPersonWhoKnowsCommand(),
 		newPersonFactsCommand(), newPersonDirectoryCommand(), newPersonIdentitiesCommand())

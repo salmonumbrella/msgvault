@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { expect, it } from 'vitest';
 import { createAPIClient } from '../../api/client';
+import { captureSaves, contactCardsResponse } from '../../api/download.test-support';
 import PeopleCatalogSettings from './PeopleCatalogSettings.svelte';
 
 function renderMutationCatalog(conflict = false) {
@@ -172,5 +173,36 @@ it('keeps a committed field creation resumable after closing its catalog dialog'
     expect(screen.getByRole('button', { name: 'Add field' })).toHaveProperty('disabled', true);
     await fireEvent.click(screen.getByRole('button', { name: 'Resume field creation' }));
     expect(await screen.findByRole('dialog', { name: 'Create attribute field' })).toBeDefined();
+  } finally { view.unmount(); }
+});
+
+it.each([
+  { response: () => contactCardsResponse(2, 3, 1), role: 'status', text: '2 cards written, 3 details left out, 1 person skipped.', files: ['msgvault-people-2027-01-01.vcf'] },
+  { response: () => contactCardsResponse(0, 0, 0), role: 'status', text: '0 cards written, 0 details left out, 0 people skipped. No file was saved.', files: [] },
+  { response: () => Response.json({ message: 'Could not export people' }, { status: 500 }), role: 'alert', text: 'Could not export people', files: [] },
+])('downloads everybody once and says $text', async ({ response, role, text, files }) => {
+  const saved = captureSaves();
+  const requests: URL[] = [];
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const client = createAPIClient(async input => {
+    const url = new URL((input as Request).url);
+    if (url.pathname !== '/api/v1/people/vcards') return Response.json({ definitions: [], targets: [], relationship_types: [], organizations: [], total: 0, limit: 50, offset: 0 });
+    requests.push(url);
+    await held;
+    return response();
+  });
+  const view = render(PeopleCatalogSettings, { client });
+  try {
+    const section = within(screen.getByRole('region', { name: 'Contact file' }));
+    const button = section.getByRole('button', { name: 'Download all people (.vcf)' });
+    await fireEvent.click(button);
+    expect(button).toHaveProperty('disabled', true);
+    await fireEvent.click(button);
+    release();
+    await waitFor(() => expect(section.getByRole(role).textContent).toBe(text));
+    expect(requests.map(url => url.searchParams.has('ids'))).toEqual([false]);
+    expect(saved).toEqual(files);
+    expect(button).toHaveProperty('disabled', false);
   } finally { view.unmount(); }
 });
