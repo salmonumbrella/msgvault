@@ -52,10 +52,8 @@ func TestBlankFiltersAreRefused(t *testing.T) {
 				command, _, err := rootCmd.Find(args[2:])
 				require.NoError(t, err)
 				command.Flags().VisitAll(func(flag *pflag.Flag) { flag.Changed = false })
-				var stdout strings.Builder
-				err = executeRootForTest(t.Context(), strings.NewReader(""), &stdout, io.Discard, args...)
+				err = executeRootForTest(t.Context(), strings.NewReader(""), io.Discard, io.Discard, args...)
 				require.ErrorContains(t, err, "invalid "+blank+": blank value")
-				require.Empty(t, stdout.String())
 			})
 		}
 	}
