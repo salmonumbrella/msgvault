@@ -586,7 +586,9 @@ To review potential merges, choose **Filter → Possible duplicates** and compar
 names, addresses, activity, and evidence. The People badge counts waiting pairs
 and displays **500+** once it reaches 500. Both **Merge** and **Keep separate**
 offer **Undo** before recording your decision, and **History** lists earlier
-decisions. Merging two saved profiles requires choosing a survivor and then
+decisions. **Merge history** lists every merge in your archive, so you can
+[find one made by mistake](/docs/usage/people/#find-a-past-merge-in-the-web-ui).
+Merging two saved profiles requires choosing a survivor and then
 confirming the refreshed pair. **Evidence and notes** keeps the reviewed
 details and decision note beside the pair.
 

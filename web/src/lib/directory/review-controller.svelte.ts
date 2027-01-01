@@ -157,6 +157,8 @@ export class DirectoryReviewController {
     }
     this.initialized = true;
     this.identityState = state;
+    // Merge history reads its own list, so there is no candidate queue to load behind it.
+    if (state === 'merges') return true;
     this.pageAbort?.abort();
     const abort = new AbortController();
     this.pageAbort = abort;

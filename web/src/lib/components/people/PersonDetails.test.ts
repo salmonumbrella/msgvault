@@ -129,6 +129,22 @@ it('shows one alert when the person was deleted', async () => {
   expect(notice.queryByRole('button', { name: 'Retry' })).toBeNull();
 });
 
+it('names the person a missing one was merged into, with a link to them', async () => {
+  const onOpenPerson = vi.fn();
+  const client = createAPIClient(async input => new URL((input instanceof Request ? input : new Request(input)).url).pathname === '/api/v1/people/7/successor'
+    ? Response.json({ person_id: 9, display_name: 'Ada Example', restored: false })
+    : Response.json({ error: 'person_profile_not_found' }, { status: 404 }));
+  const directory = new DirectoryController(client);
+  await directory.loadSelection(7);
+  const view = render(PersonDetails, { client, directory, personID: 7, onOpenPerson });
+  onTestFinished(() => { view.unmount(); directory.destroy(); });
+
+  expect(view.container.textContent).toContain('This person was merged into Ada Example.');
+  expect(screen.queryByText("This person isn't in your archive anymore.")).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: 'Ada Example' }));
+  expect(onOpenPerson).toHaveBeenCalledWith(9);
+});
+
 it('shows profile failure details and recovers through Retry', async () => {
   const options = { detailsFailure: true, personFailure: true };
   await renderDetails([], options);

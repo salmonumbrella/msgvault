@@ -239,6 +239,30 @@ describe('DirectoryController', () => {
     expect(controller.detail?.structuredProfile).toBeUndefined();
   });
 
+  it.each([
+    { outcome: 'merged away', successor: { person_id: 9, display_name: 'Ada Example', restored: false }, selected: 7, mergedInto: { id: 9, name: 'Ada Example' }, commits: [7] },
+    { outcome: 'restored by a split', successor: { person_id: 9, display_name: 'Ada Example', restored: true }, selected: 9, mergedInto: undefined, commits: [7, 9] },
+    { outcome: 'deleted', successor: undefined, selected: null, mergedInto: undefined, commits: [7, null] },
+  ])('follows an old link to a person who was $outcome', async ({ successor, selected, mergedInto, commits }) => {
+    const committed: Array<[number | null | undefined, string]> = [];
+    const fetchFn = vi.fn<typeof fetch>(async (input) => {
+      const path = pathOf(input instanceof Request ? input : new Request(input));
+      if (path === '/api/v1/people/7/successor') return successor ? Response.json(successor) : Response.json({ error: 'person_profile_not_found' }, { status: 404 });
+      if (path === '/api/v1/people/7') return Response.json({ error: 'person_profile_not_found', message: 'gone' }, { status: 404 });
+      return detailResponse(path, path.includes('/people/9') ? 9 : 7);
+    });
+    const controller = new DirectoryController(createAPIClient(fetchFn), (patch, history) => committed.push([patch.directoryPersonID, history]));
+
+    await controller.loadSelection(7, true);
+
+    expect(controller.selectedPersonID).toBe(selected);
+    expect(controller.detail?.mergedInto).toEqual(mergedInto);
+    expect(controller.detailLoading).toBe(false);
+    // A restored person replaces the old link, so Back doesn't return to it.
+    expect(committed).toEqual(commits.map(id => [id, id === 9 ? 'replace' : 'push']));
+    controller.destroy();
+  });
+
   it('retains successful detail sections and ETags when one section rejects', async () => {
     const fetchFn = vi.fn<typeof fetch>(async (input) => {
       const request = input instanceof Request ? input : new Request(input);

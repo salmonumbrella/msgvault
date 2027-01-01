@@ -1,5 +1,6 @@
 import type { PersonMergeDetail, PersonMergeLabels, ParticipantAddress } from '../api/generated/models';
 import { identityChipText } from '../relationships/identity-chip';
+import { formatDateTime, formatShortDate } from '../util/format';
 
 export interface AddressIdentity { identity_key: string; service_slug?: string; scope_kind?: string; scope_value?: string }
 type AddressLabel = AddressIdentity & { title: string; detail: string };
@@ -18,6 +19,27 @@ export interface MergedInAddress extends AddressIdentity { mergeID: number; part
  */
 export function mergeSentence(absorbed: string | undefined, survivor: string | undefined, absorbedAddress?: string): string {
   return `${absorbedCardTitle(absorbed, survivor, absorbedAddress)} merged into ${survivor ?? 'this profile'}`;
+}
+
+/** "Nov 6 · 1 address moved in · split back once": what the merge brought, not both sides' total. */
+export function mergeRowMeta(item: { merge: { created_at: string }; split_count: number; pending_candidate_count: number }, row: MergeRow | undefined) {
+  const count = row?.incomplete ? undefined : row?.count;
+  return {
+    text: [formatShortDate(item.merge.created_at), count !== undefined ? `${count} ${count === 1 ? 'address' : 'addresses'} moved in` : '',
+      item.split_count ? `split back ${item.split_count === 1 ? 'once' : `${item.split_count} times`}` : '',
+      item.pending_candidate_count ? `${item.pending_candidate_count} waiting for review` : ''].filter(Boolean).join(' · '),
+    title: `Merged ${formatDateTime(item.merge.created_at)}`
+  };
+}
+
+export const MERGE_DAYS = ['Today', 'Yesterday', 'This week', 'Older'] as const;
+
+/** A merge's day heading, by the viewer's calendar day. "This week" is the days before yesterday, back to six days ago. */
+export function mergeDay(at: string, now = new Date()): typeof MERGE_DAYS[number] {
+  // Counted between calendar dates, so a 23 or 25 hour day doesn't move a merge.
+  const day = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
+  const ago = day(now) - day(new Date(at));
+  return ago <= 0 ? 'Today' : ago === 1 ? 'Yesterday' : ago <= 6 ? 'This week' : 'Older';
 }
 
 /**

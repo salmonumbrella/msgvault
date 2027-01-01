@@ -65,6 +65,8 @@
   });
   const routes = $derived(contactRoutes(savedProfile?.structuredProfile?.contact_points, person?.identifiers));
   const name = $derived(domain ?? savedProfile?.person?.display_name ?? person?.display_label ?? 'Person');
+  // A link to a person who is gone. The list target it carried now belongs to someone else, so none of it shows.
+  const gone = $derived(durablePersonID !== null && directory.selectedPersonID === durablePersonID && !directory.profile && directory.detail?.personNotFound === true);
   let saving = $state(false);
   let mergeOpen = $state(false);
   $effect(() => { void target; mergeOpen = false; });
@@ -108,7 +110,13 @@
     onOpenItem={onOpenFileItem} onOpenConversation={onOpenFileConversation} /></div>
 {/snippet}
 
-<section class="person-page" class:details-open={details} role="group" aria-label="Person page" {@attach overlayScrollbars()}>
+<section class="person-page" class:details-open={details && !gone} role="group" aria-label="Person page" {@attach overlayScrollbars()}>
+  {#if gone}
+    <div class="gone">
+      {#if onBack}<Button label="Back to People" onclick={onBack} />{/if}
+      <PersonDetails {client} {directory} personID={durablePersonID!} onOpenPerson={onOpenDirectoryPerson} />
+    </div>
+  {:else}
   {#if durablePersonID !== null || (detail && !controller.detailMissing)}
     <PersonHeader {name} {email} domain={Boolean(domain)} {onBack} onOpenDetails={() => details = true}>
       {#snippet actions()}
@@ -178,10 +186,13 @@
       {/if}
     {/if}
   </div>
+  {/if}
   {#if mergeOpen}<MergePeopleDialog {client} {controller} personID={profileID} participantID={person?.id ?? null} {name} onReconcile={onReconcilePersonMerge} onOpenPerson={onOpenDirectoryPerson} onClose={() => mergeOpen = false} />{/if}
 </section>
 
 <style>
+  .gone { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-group); padding: var(--space-pane) var(--page-gutter); }
+  .gone > :global(.details) { width: 100%; max-width: 880px; }
   .header-status { color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
   .person-page { display: flex; min-width: 0; min-height: 0; width: 100%; height: 100%; flex-direction: column; overflow: auto; }
   /* Desktop Details scrolls below its header and tabs; phones scroll the whole person page. */

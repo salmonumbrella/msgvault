@@ -287,3 +287,22 @@ it.each([
     }
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }
 });
+
+it('offers nothing but the notice for a missing person, even with the list target their old link carried', async () => {
+  const client = createAPIClient(async input => {
+    const path = new URL((input instanceof Request ? input : new Request(input)).url).pathname;
+    if (path === '/api/v1/people/7/successor') return Response.json({ person_id: 9, display_name: 'Ada Example', restored: false });
+    if (path.startsWith('/api/v1/people/7')) return Response.json({ error: 'person_profile_not_found' }, { status: 404 });
+    if (path === '/api/v1/participants/1') return Response.json({ id: 1, display_label: 'Ada Example', identifiers: [], first_at: when, last_at: when, activity_count: 1, file_count: 0, source_counts: [] });
+    return Response.json({ rows: [] });
+  });
+  const directory = new DirectoryController(client), controller = new RelationshipsController(client, () => 'UTC');
+  await directory.loadSelection(7);
+  await controller.openTarget('cluster:1', {});
+  const view = render(PersonPage, { props: { client, directory, controller, durablePersonID: 7, target: 'cluster:1', filesOpen: false, predicate: {}, onFilesToggle: vi.fn(), onFiltersChange: vi.fn(), onReconcilePersonMerge: vi.fn() } });
+  try {
+    expect(view.container.textContent).toContain('This person was merged into Ada Example.');
+    expect(screen.getAllByRole('button').map(button => button.textContent?.trim())).toEqual(['Ada Example']);
+    expect(screen.queryByRole('radio')).toBeNull();
+  } finally { view.unmount(); controller.destroy(); directory.destroy(); }
+});

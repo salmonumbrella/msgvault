@@ -16,6 +16,8 @@
   import PeopleList, { type PeopleRow } from './PeopleList.svelte';
   import { messageCount } from '../../util/format';
   import PossibleDuplicates from './PossibleDuplicates.svelte';
+  import MergeHistoryList from './MergeHistoryList.svelte';
+  import type { PersonSplitCommittedContext } from '../../directory/person-merge-history-controller.svelte';
   import type { DirectoryReviewController } from '../../directory/review-controller.svelte';
   import PersonPage from './PersonPage.svelte';
   import { RELATIONSHIP_DAY_HISTORY_KEY, relationshipDayHistory } from '../../relationships/reader-history';
@@ -230,6 +232,11 @@
     await directory.reloadFirstPage();
     if (directory.selectedPersonID === selectedProfileID) await directory.refreshSelectedPerson();
   }
+  async function splitCommitted(context: PersonSplitCommittedContext): Promise<void> {
+    onDuplicatesChanged();
+    await directory.reconcilePersonSplit(context);
+    await controller.reconcilePersonMerge(controller.personMergeContextSnapshot());
+  }
   async function reconcilePersonMerge(context: RelationshipsMergeContext, success: PersonMergeSuccess | undefined = undefined): Promise<void> {
     if (success && soloPerson === success.result.merge.absorbed_person_id) {
       onReplaceNavigation({ directoryPersonID: success.survivor.id });
@@ -297,7 +304,7 @@
   {:else}
   <PersonPage {...page} {directory} bind:details bind:selectedDate bind:domainYear bind:sort={fileSort} bind:filenameQuery bind:mimeFamilies
     onRecordDeleted={(deletedID) => void peopleDeleted([deletedID])}
-    onSplitCommitted={async (context) => { onDuplicatesChanged(); onReplaceNavigation({ directoryPersonID: context.sourcePersonID }); await directory.reconcilePersonSplit(context); await controller.reconcilePersonMerge(controller.personMergeContextSnapshot()); }}
+    onSplitCommitted={(context) => { onReplaceNavigation({ directoryPersonID: context.sourcePersonID }); return splitCommitted(context); }}
     onReconcilePersonMerge={(context, participantsLinked, success) => participantsLinked ? refreshProfiles() : reconcilePersonMerge(context, success)}
     onIdentityChange={() => { onDuplicatesChanged(); return directory.reloadFirstPage(); }} durablePersonID={soloPerson} onBack={narrow ? close : undefined} />
   {/if}
@@ -306,7 +313,9 @@
 <main class="people" aria-label="People" bind:this={root} onkeydown={escape}>
   <div class="heading"><PageHeader title={urlState.peopleDuplicates ? 'Possible duplicates' : 'People'}>{#snippet actions()}{#if urlState.peopleDuplicates}<Button label="Back to People" onclick={() => onNavigate({ peopleDuplicates: false })} />{/if}{/snippet}</PageHeader></div>
   {#if urlState.peopleDuplicates}
-    <PossibleDuplicates controller={reviews} onDecide={(candidate, decision) => reviews.queueDecision(candidate, decision)} />
+    <PossibleDuplicates controller={reviews} onDecide={(candidate, decision) => reviews.queueDecision(candidate, decision)}>
+      {#snippet merges()}<MergeHistoryList client={page.client} onOpenPerson={(id) => page.onOpenDirectoryPerson?.(id)} onSplitCommitted={splitCommitted} />{/snippet}
+    </PossibleDuplicates>
   {:else}
   <div class="body">
     {#if narrow}{#if hasPerson}<div class="solo-page" tabindex="-1">{@render person()}</div>{:else}{@render list()}{/if}

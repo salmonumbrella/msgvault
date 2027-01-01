@@ -3,7 +3,7 @@
   import { Button, Disclosure, overlayScrollbars, Spinner } from '@kenn-io/kit-ui';
   import { onDestroy, onMount, untrack, type Snippet } from 'svelte';
 
-  import { addressText, absorbedCardTitle, mergeAddresses, mergeSentence, type AddressIdentity, type MergedInAddress } from '../../directory/merge-labels';
+  import { addressText, absorbedCardTitle, mergeAddresses, mergeRowMeta, mergeSentence, type AddressIdentity, type MergedInAddress } from '../../directory/merge-labels';
   import type { APIClient } from '../../api/client';
   import {
     PersonMergeHistoryController,
@@ -23,6 +23,8 @@
   interface Props {
     client: APIClient;
     personID: number;
+    /** Starts at this merge instead of the person's list. */
+    initialMergeID?: number;
     scopeSources?: Omit<AddressIdentity, 'identity_key'>[];
     /** Field history, under the merges, with what this page's merges brought in. */
     fields?: Snippet<[(mergeID: number) => void, MergedInAddress[], Map<string, string>]>;
@@ -33,7 +35,7 @@
   }
 
   let {
-    client, personID, fields, scopeSources = [], onClose = () => undefined,
+    client, personID, initialMergeID, fields, scopeSources = [], onClose = () => undefined,
     definitions = [],
     onOpenPerson = () => undefined,
     onSplitCommitted = () => undefined
@@ -53,7 +55,10 @@
     }
   });
 
-  onMount(() => void controller.loadHistory());
+  onMount(() => {
+    void controller.loadHistory();
+    if (initialMergeID !== undefined) openMerge(initialMergeID);
+  });
   onDestroy(() => controller.destroy());
 
   function openMerge(mergeID: number): void {
@@ -74,23 +79,14 @@
   const absorbedAddresses = $derived(controller.detail ? mergeAddresses(controller.detail, 'absorbed', controller.scopes) : []);
   const absorbedAddress = $derived(addressText(absorbedAddresses[0]));
   function mergeTitle(merge: { id: number; absorbed_person_id: number; survivor_person_id: number }): string {
-    if (!controller.historyRows.has(merge.id)) return 'Loading merge…';
-    const address = controller.detail?.merge.id === merge.id && labels ? absorbedAddress : controller.historyRows.get(merge.id)?.absorbedAddress;
-    const names = controller.historyRows.get(merge.id)?.names;
-    return mergeSentence(names?.get(merge.absorbed_person_id), names?.get(merge.survivor_person_id), address);
+    // A merge opened from elsewhere may not be on this page of the person's list; its own labels name it then.
+    const shown = controller.detail?.merge.id === merge.id ? labels : null;
+    const row = controller.historyRows.get(merge.id);
+    const names = row?.names ?? shown?.names;
+    if (!names) return 'Loading merge…';
+    const address = shown ? absorbedAddress : row?.absorbedAddress;
+    return mergeSentence(names.get(merge.absorbed_person_id), names.get(merge.survivor_person_id), address);
   }
-  /** "Nov 6 · 1 address moved in · split back once": what the merge brought, not both sides' total. */
-  function mergeMeta(item: { merge: { id: number; created_at: string }; split_count: number; pending_candidate_count: number }) {
-    const row = controller.historyRows.get(item.merge.id);
-    const count = row?.incomplete ? undefined : row?.count;
-    return {
-      text: [formatShortDate(item.merge.created_at), count !== undefined ? `${count} ${count === 1 ? 'address' : 'addresses'} moved in` : '',
-        item.split_count ? `split back ${item.split_count === 1 ? 'once' : `${item.split_count} times`}` : '',
-        item.pending_candidate_count ? `${item.pending_candidate_count} waiting for review` : ''].filter(Boolean).join(' · '),
-      title: `Merged ${formatDateTime(item.merge.created_at)}`
-    };
-  }
-
   // The merge step: the absorbed card is named as the title names it, and a card headed by its address doesn't list it again.
   const absorbedNames = $derived(controller.detail ? [labels?.names.get(controller.detail.merge.absorbed_person_id), labels?.names.get(controller.detail.merge.survivor_person_id)] as const : [undefined, undefined] as const);
   const absorbedTitle = $derived(controller.detail ? absorbedCardTitle(absorbedNames[0], absorbedNames[1], absorbedAddress) : '');
@@ -170,7 +166,7 @@
         {#if controller.historyError}<InlineNotice message="Couldn't load merge history." actionLabel="Retry" onaction={() => void controller.retryHistory()} details={controller.historyError} />{/if}
         {#if controller.historyLoading && !controller.history.length}<p role="status">Loading merges…</p>{/if}
         {#each controller.history as item (item.merge.id)}
-          <DetailRow actionLabel={`Open ${mergeTitle(item.merge)} · ${formatShortDate(item.merge.created_at)}`} onclick={() => openMerge(item.merge.id)} description={mergeMeta(item)}>
+          <DetailRow actionLabel={`Open ${mergeTitle(item.merge)} · ${formatShortDate(item.merge.created_at)}`} onclick={() => openMerge(item.merge.id)} description={mergeRowMeta(item, controller.historyRows.get(item.merge.id))}>
             {mergeTitle(item.merge)}
           </DetailRow>
         {/each}

@@ -113,7 +113,7 @@ export type ExploreWorkspace =
 export type OperationKind = GeneratedOperationKind;
 export type OperationLane = GeneratedOperationLane;
 export type OperationState = GeneratedOperationState;
-export type IdentityReviewState = 'candidate' | 'conflict' | 'accepted' | 'rejected';
+export type IdentityReviewState = 'candidate' | 'conflict' | 'accepted' | 'rejected' | 'merges';
 export type RelationshipFacet = 'people' | 'domains';
 export type ExploreColumn = 'kind' | 'people' | 'title' | 'excerpt' | 'time' | 'attachments' | 'size';
 

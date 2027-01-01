@@ -3,6 +3,7 @@ import {
   getPersonContactState as generatedGetPersonContactState,
   getPersonProfile as generatedGetPersonProfile,
   getPersonStructuredProfile as generatedGetPersonStructuredProfile,
+  getPersonSuccessor as generatedGetPersonSuccessor,
   listDirectoryPeople as generatedListDirectoryPeople,
   listPersonAttributes as generatedListPersonAttributes,
 } from '../api/generated/api/api';
@@ -363,9 +364,21 @@ export class DirectoryController {
       if (!person.data && person.response?.status === 404) {
         this.entity?.destroy();
         this.entity = null;
-        this.selectedPersonID = shouldCommit ? null : personID;
-        this.detail = shouldCommit ? null : { personNotFound: true, etags: {}, errors: { person: PERSON_NOT_FOUND_MESSAGE } };
-        if (shouldCommit) this.commit({ directoryPersonID: null }, 'push');
+        // Only a missing person is looked up by its old ID. A failed lookup reads as not found.
+        const successor = await generatedGetPersonSuccessor({ id: personID }, requestOptions).then(response => response.data, () => undefined);
+        if (controller.signal.aborted || generation !== this.detailGeneration) return;
+        if (successor?.restored) {
+          this.commit({ directoryPersonID: successor.person_id }, 'replace');
+          return this.loadSelection(successor.person_id);
+        }
+        // The old ID stays while there is someone to name.
+        const keep = !shouldCommit || successor !== undefined;
+        this.selectedPersonID = keep ? personID : null;
+        this.detail = keep ? {
+          personNotFound: true, etags: {}, errors: { person: PERSON_NOT_FOUND_MESSAGE },
+          mergedInto: successor && { id: successor.person_id, name: successor.display_name || `Person ${successor.person_id}` },
+        } : null;
+        if (!keep) this.commit({ directoryPersonID: null }, 'push');
         return;
       }
       const bundle: DirectoryReadBundle = { etags: {}, errors: {} };

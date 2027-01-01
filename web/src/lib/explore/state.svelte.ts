@@ -461,7 +461,7 @@ function normalize(value: unknown): ExploreURLState {
     ? legacyRelationshipTarget(analysisTarget, legacyFacet)
     : relationshipTargetValue(value.relationshipTarget);
   const identityState: IdentityReviewState =
-    value.identityState === 'conflict' || value.identityState === 'accepted' || value.identityState === 'rejected'
+    value.identityState === 'conflict' || value.identityState === 'accepted' || value.identityState === 'rejected' || value.identityState === 'merges'
       ? value.identityState
       : 'candidate';
   const settingsAuthority = normalizeSettingsNavigationAuthority(value.settingsAuthority);
