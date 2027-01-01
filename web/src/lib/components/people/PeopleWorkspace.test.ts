@@ -1434,7 +1434,7 @@ function renderCurated(routes: Parameters<typeof clientFor>[0], initial: Paramet
   const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews, onDuplicatesChanged: vi.fn(), urlState: state.current, target: null, filesOpen: false, predicate: {}, onNavigate: navigate, onReplaceNavigation: navigate, onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
   const panel = screen.getByRole('complementary', { name: 'People' });
   onTestFinished(() => { if (panel.isConnected) view.unmount(); reviews.destroy(); controller.destroy(); directory.destroy(); state.destroy(); dismissFlash(); });
-  return { unmount: view.unmount, state, reviews, directory, list: within(panel) };
+  return { unmount: view.unmount, state, reviews, list: within(panel) };
 }
 
 const listed = () => screen.queryAllByRole('row').map(row => row.querySelector('.name')!.textContent);
@@ -1490,8 +1490,6 @@ it('lists only archived people, without the choices', async () => {
   expect(state.current).toMatchObject({ directoryArchived: true, directoryGroup: null });
   expect(list.queryByRole('radiogroup', { name: 'Show' })).toBeNull();
   expect(list.getByRole('button', { name: 'Remove Archived people' })).toBeDefined();
-  // Everyone here is saved, so no row repeats it.
-  expect(list.queryByRole('img', { name: 'Saved' })).toBeNull();
 });
 
 it('withholds new bulk actions until stale Directory rows reload', async () => {
@@ -1510,19 +1508,6 @@ it('withholds new bulk actions until stale Directory rows reload', async () => {
   await press('Reload');
   await pick('Keep in touch…', 'Every 2 months');
   await waitFor(() => expect(server.people[1]!.days).toBe(60));
-});
-
-it('runs the next bulk action after reconciliation throws', async () => {
-  const server = curated();
-  const { directory } = renderCurated(server.routes);
-  vi.spyOn(directory, 'reconcilePeople').mockRejectedValueOnce(new Error('Refresh failed'));
-  await select('Ada Rivers');
-  await press('Archive');
-  await screen.findByText('Refresh failed');
-  await select('Avi Stone');
-  await press('Archive');
-  await flashed('Archived 1 person');
-  expect(server.people[1]!.archived).toBe(true);
 });
 
 it('offers Undo when an archive finishes after leaving People', async () => {

@@ -458,7 +458,7 @@ for several people at once, use the
 
 A person's contact list is their `contact_frequency` attribute, an interval in
 days. Lists A, B, C, and D correspond to 21, 60, 180, and 365 days, while any
-other interval stays a custom list. In the CLI, use `person attributes set`,
+other interval stays a custom list. Set a list with `person attributes set`,
 where `--list` writes the matching interval through the same audited attribute
 writer:
 
@@ -578,16 +578,14 @@ counts, group counts, and the Web UI's related-person picker.
 You keep their messages, saved details, linked addresses, groups, and contact
 list. They can still appear in searches and relationship results.
 
-In the Web UI, [select saved people and press **Archive**](../web-ui.md#people-list-groups).
-To bring them back, open **Filter → Archived people**, select them, and press
-**Unarchive**.
+In the Web UI, [select saved people and press **Archive**](../web-ui.md#people-list-groups),
+or **Unarchive** in **Filter → Archived people**.
 
 You can also use the owner-only HTTP API. For example, to archive person 12, send
 `{"archived":true}` to `PUT /api/v1/people/12/archive`. To find people you
 archived, use `GET /api/v1/people/directory?archived=only`. To bring person 12
 back, send `{"archived":false}` to the same path as before.
-If you page through the Directory with the API, start again from the first page
-after archiving someone or bringing them back.
+After archiving someone or bringing them back, reload the list from the first page.
 
 Archiving happens only in msgvault. It leaves the published contact card
 alone, publishes nothing, and starts no paid lookup. Your address book

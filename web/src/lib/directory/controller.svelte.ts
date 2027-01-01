@@ -200,7 +200,6 @@ export class DirectoryController {
     await this.reloadFirstPage();
   }
   async reconcilePeople(ids: readonly number[]): Promise<void> {
-    if (!ids.length) return;
     this.onWrite();
     await Promise.all([
       this.refreshLoadedPagesAfterSummaryWrite(),

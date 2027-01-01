@@ -478,8 +478,8 @@ list with the global **Search people** field, **Filter**, and sort. The one-way
 sender filter applies to Closest, while saved profiles sort by **Most recent**,
 **Name**, or **Least recently contacted**. **Saved** and profile filters show
 saved profiles, including people with no archived messages. To link observed
-identities, check multiple observed people and select **Merge**. To change or
-delete several saved profiles at once, see
+identities, check multiple observed people and select **Merge**. To delete
+saved profiles in bulk, select them from the list. To change several at once, see
 [Groups, contact lists, and the archive](#people-list-groups).
 
 When you sort **People** by **Closest**, the list also shows any keep-in-touch list or custom frequency and any due status for saved people. Open **Filter** and choose **Keep in touch** to narrow the ranked People list to people who are overdue, due within 0–3660 UTC days (including overdue), on no list, or with an unknown due date. To use the **Keep in touch** filter, sort by **Closest** and clear search, **Saved**, and profile filters; unsaved clusters have no cadence. **Due date updating** marks stale cadence without claiming a current due date.
@@ -658,10 +658,7 @@ To change several saved people, select them here and use the bar at the bottom:
 You can archive or unarchive up to 500 people at a time, or add them to or
 remove them from a group.
 
-**Delete** is in the same bar. It is permanent and has no **Undo**.
-
-A message says what changed and offers **Undo** for a few seconds. Undo leaves
-alone anyone who was already on that list or in that group.
+A message says what changed and offers **Undo** for a few seconds.
 
 If a **Keep in touch…** change fails partway, the message says how many people
 were set. The rest stay selected so you can try again.

@@ -376,7 +376,6 @@
 
   .toolbar-row :global(.sort-select) {
     min-width: 0;
-    max-width: min(100%, var(--kit-select-dropdown-max-width, 300px));
   }
 
   .toolbar-row > :global(*) {

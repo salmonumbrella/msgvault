@@ -272,7 +272,7 @@
     }).then(async () => {
       await tick();
       if (document.activeElement === document.body) focusList();
-    }, cause => { bulkMessage = errorMessage(cause, 'Bulk action failed.'); });
+    });
   }
   const peopleCount = (count: number): string => `${count.toLocaleString()} ${count === 1 ? 'person' : 'people'}`;
 
@@ -457,7 +457,7 @@
       <PeopleList blocked={cadenceBlocked || invalidDue} {cadenceControls} pageRecovery={directoryMode ? directory.pageRecovery : controller.listError && !controller.listCursor ? 'reload' : null} {rows} {loading} loadingMore={directoryMode ? directory.loadingMore : controller.listLoadingMore} {hasMore}
         countLabel={`${(directoryMode ? rows.length : controller.listTotalCount ?? rows.length).toLocaleString()}${hasMore && directoryMode ? '+' : ''} ${facet === 'domains' ? (rows.length === 1 && !hasMore ? 'domain' : 'domains') : (rows.length === 1 && !hasMore ? 'person' : 'people')}`}
         error={cadenceBlocked || invalidDue ? null : directoryMode ? directory.error ?? directory.pageError : controller.listError} degraded={cadenceBlocked || invalidDue || directoryMode ? null : controller.degraded}
-        {facet} savedOnly={saved || archived} {query} {activeKey} {selection} {filterSections} filterCount={chips.length + (choice === 'listed' || pressedGroup ? 1 : 0)} onResetFilters={reset} {chips} {choices} {choice} onChoose={choose} choicesError={groupsFailed && choices.length ? "Couldn't load groups." : ''} {bulkActions} sort={directoryMode && sort === 'closest' ? 'name' : sort}
+        {facet} savedOnly={saved} {query} {activeKey} {selection} {filterSections} filterCount={chips.length + (choice === 'listed' || pressedGroup ? 1 : 0)} onResetFilters={reset} {chips} {choices} {choice} onChoose={choose} choicesError={groupsFailed && choices.length ? "Couldn't load groups." : ''} {bulkActions} sort={directoryMode && sort === 'closest' ? 'name' : sort}
         sortOptions={[...(!directoryMode ? [{ value: 'closest', label: 'Closest' }] : []), { value: 'recent', label: 'Most recent' }, { value: 'name', label: 'Name' }, ...(directoryMode || sort === 'last_contact_asc' ? [{ value: 'last_contact_asc', label: 'Least recently contacted' }] : [])]}
         canDelete={!directory.loading && selectedSaved.length > 0 && [...selection.explicitKeys].every(key => key.startsWith('person:'))} onDelete={() => confirmDelete = true}
         canMerge={selection.count >= 2 && [...selection.explicitKeys].every((key) => key.startsWith('cluster:'))}
