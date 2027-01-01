@@ -249,11 +249,17 @@ export class DirectoryProfileController {
     }
     if (deleted) await this.options.onDeleted?.(this.personID);
   }
-  async patchProfile(body: PersonProfilePatchRequest): Promise<void | DirectoryProfileOperationBlocked> {
+  /** A body still to be prepared is built inside this write's turn, so no other edit starts meanwhile. */
+  async patchProfile(body: PersonProfilePatchRequest | (() => Promise<PersonProfilePatchRequest>)): Promise<void | DirectoryProfileOperationBlocked> {
     const draftGeneration = this.prepareMutation({ kind: 'profile', body });
     if (typeof draftGeneration !== 'number') return draftGeneration;
     if (!this.structuredProfileETag) return this.missingETag();
     this.beginMutation(draftGeneration);
+    if (typeof body === 'function') body = await body().catch((cause: unknown) => {
+      if (this.draftGeneration === draftGeneration) this.draft = null;
+      this.finishMutation(draftGeneration);
+      throw cause;
+    });
     try {
       const response = await generatedPatchPersonStructuredProfile({ id: this.personID }, body, {
         ...this.client,

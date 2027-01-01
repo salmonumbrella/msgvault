@@ -102,3 +102,28 @@ func TestPersonMediaValidation(t *testing.T) {
 	})
 	require.ErrorIs(err, store.ErrPersonMediaTooLarge)
 }
+
+func TestPersonMediaListsTiedRowsNewestFirst(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	st := storetest.New(t).Store
+	ctx := t.Context()
+	personID := storetest.NewPerson(t, st)
+	add := func(name string) int64 {
+		stored, err := st.AddPersonMediaContext(ctx, personID, store.PersonMediaInput{
+			MediaKind: store.PersonMediaPhoto, Data: []byte(name),
+			OriginalValue: "data:image/png;base64,<elided>",
+			Envelope: store.ValueEnvelopeInput{
+				Source: store.ProvenanceUser, Pref: new(1), Ordinal: new(0),
+			},
+		})
+		require.NoError(err)
+		return stored.Envelope.ID
+	}
+	older, newer := add("synthetic-older"), add("synthetic-newer")
+	media, err := st.ListPersonMediaContext(ctx, personID, true)
+	require.NoError(err)
+	require.Len(media, 2)
+	assert.Equal(newer, media[0].Envelope.ID)
+	assert.Equal(older, media[1].Envelope.ID)
+}

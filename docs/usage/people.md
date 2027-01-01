@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-15"
+last_edited: "2027-01-01"
 title: People and Profiles
 description: Find people across your archive, keep their details together, and understand your contact history.
 ---
@@ -18,6 +18,7 @@ searchable.
 |---|---|
 | Save someone you have never messaged | [Create a person](#create-a-person) |
 | Save an observed contact's details or notes | [Promote a profile](#promote-a-durable-person) |
+| Change someone's photo, links, or tags | [Person header](#update-a-person-from-the-header) |
 | See which conversations still need an answer | [Open loops](open-loops.md) |
 | Remember what they recently shared | [Person briefs](/docs/usage/people-briefs/) |
 | Review meeting time and recorded follow-ups | [Meeting activity](meetings.md#export-context-and-read-follow-ups) |
@@ -525,6 +526,36 @@ reflect live data between requests. To read a selected person's current fields,
 call `get_person_profile`, where attribute values retain their `source` and
 `active_from` provenance. Private Notes remain in the separate
 `get_person_notes` tool.
+
+## Update a person from the header
+
+In the Web UI, a saved person's header shows their photo or initials, name,
+pronouns, job, place, local time, links, and tags. You can change these there:
+
+- **Name.** Select the name, type a new one, and press `Enter`. `Escape` keeps
+  the old name.
+- **Photo.** Select the pencil on the photo and choose a JPEG, PNG, WebP, or GIF
+  image. Your browser shrinks it to fit 512 by 512 pixels and leaves out its
+  location and other metadata before saving. An animated image becomes a still.
+- **Links.** Select **+ link**, paste a web address, and press `Enter`. The menu
+  beside each link holds **Copy link** and **Remove link**.
+- **Tags.** Select **+ tag**, type one or more tags separated by commas, and
+  press `Enter`. The field stays open for more until you press `Escape`.
+
+A saved username opens its profile page when msgvault knows the service's
+address, such as Telegram or Instagram. Otherwise it stays plain text.
+
+Place and local time come from the person's first postal address. Local time
+appears only when that address has a time zone: edit the address in **Details**
+and choose a **Time zone**.
+
+Under **More actions**, **Copy basic details** copies the name, emails, and phone
+numbers. **Copy full details** adds the job, dates, and postal addresses. If the
+profile has no saved email, the copy uses the addresses found in your archive,
+and the same goes for phone numbers.
+
+If the person changed elsewhere, your edit isn't saved and the header offers
+**Reload**.
 
 ## Keep private notes
 

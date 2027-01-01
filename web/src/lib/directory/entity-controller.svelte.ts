@@ -168,10 +168,13 @@ export class DirectoryEntityController {
   async refreshDirectoryViews(): Promise<void> {
     await Promise.all([this.options.onDirectoryChange?.(), this.refreshNetwork()]);
   }
-  private async loadEmployments(clearCreateBlock: boolean): Promise<boolean> {
+  async loadEmploymentProjection(): Promise<void> {
+    if (!this.employmentAbort) await this.loadEmployments(false, 'header');
+  }
+  private async loadEmployments(clearCreateBlock: boolean, view: 'header' | 'details' = 'details'): Promise<boolean> {
     const { abort, generation } = this.beginCollection('employments');
     try {
-      const response = await this.readEmployments(abort.signal);
+      const response = await this.readEmployments(abort.signal, view);
       if (!this.owns('employments', abort, generation)) return false;
       if (response.data) {
         this.employments = response.data.employments ?? [];
@@ -190,8 +193,9 @@ export class DirectoryEntityController {
       if (generation === this.employmentGeneration) this.loading.employments = false;
     }
   }
-  private async readEmployments(signal: AbortSignal) {
+  private async readEmployments(signal: AbortSignal, view: 'header' | 'details') {
     const response = await generatedListPersonEmployments({ id: this.personID }, undefined, { ...this.client, signal });
+    if (view === 'header') return response;
     const ids = new Set((response.data?.employments ?? []).map(item => item.organization_id).filter(id => !this.organizationRecords.has(id)));
     void Promise.allSettled([...ids].map(id => this.prepareOrganizationMutation(id, signal)));
     return response;
@@ -384,7 +388,8 @@ export class DirectoryEntityController {
       },
       prepared,
     );
-    return this.afterDirectoryMutation(result);
+    // The job projection carries the employer's name.
+    return this.afterDirectoryMutation(result, this.employmentProjection?.organization_id === id);
   }
   async putOrganizationProfile(
     id: number,

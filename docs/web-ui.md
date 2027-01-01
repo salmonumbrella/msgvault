@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-28"
+last_edited: "2027-01-01"
 title: Web UI
 description: Browse messages and files, maintain people, and monitor archive work from your browser.
 ---
@@ -488,11 +488,12 @@ Selecting a person or domain opens three tabs: **Messages**, **Files**, and
 workspace. A person's events and meetings appear when an account owner
 attended, while email and chat keep their participant scope. **Details** holds
 contact fields, custom attributes, Work, Connections, Network, Open loops,
-Tasks, Facts, Last time we talked, Meetings, and Linked addresses, with the
-header and tabs staying visible as you scroll. To save an observed person,
-select **Save** in the header. Selecting the name or avatar also opens
-**Details**, and **Merge with…** beside the person's menu lets you find another
-saved profile or observed person. For a saved profile, **Files** covers all
+Tasks, Facts, Last time we talked, Meetings, and Linked addresses.
+To save an observed person,
+select **Save** in the header. Selecting the avatar also opens **Details**, as
+does the name of a domain or an observed person. Selecting a saved person's
+name renames them. **Merge with…** beside the person's menu lets you find
+another saved profile or observed person. For a saved profile, **Files** covers all
 bound identities, while **Messages** and the calendar open its first observed
 identity cluster. Profiles without archived activity open directly on
 **Details**.
@@ -515,6 +516,10 @@ display names, and editing typed profile attributes are separate curated
 operations; see [People, Profiles, and Source Identities](/docs/usage/people/).
 
 ### Saved profiles and possible duplicates
+
+A saved person's header stays above every tab and shows their photo, job,
+place, local time, links, and tags. To change them, see
+[Update a person from the header](/docs/usage/people/#update-a-person-from-the-header).
 
 Choose **Filter → Saved** to view the profiles you curate across sources. You
 can search by name, email, or organization, or open **Filter → Profile
@@ -540,8 +545,9 @@ differences such as `CA` versus `California` can prevent a match. The hint
 never merges addresses or blocks saving. It doesn't confirm that mail can
 reach the address or that the person lives there.
 
-**More actions** in the person header holds **Rename…**, **Keep this profile
-updated**, **Publish to address book…**, **History**, and **Delete…**. **Keep
+**More actions** in the person header holds **Rename…**, **Copy basic
+details**, **Copy full details**, **Keep this profile updated**, **Publish to
+address book…**, **History**, and **Delete…**. **Keep
 this profile updated** is a switch inside the menu; the line beneath it shows
 when you turned it on, and a save started there finishes even after the menu
 closes. When People lookups are not set up, that item reads **Set up…** and

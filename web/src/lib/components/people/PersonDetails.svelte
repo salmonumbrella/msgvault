@@ -16,9 +16,9 @@
   import PersonOpenLoops from '../directory/PersonOpenLoops.svelte';
   import PersonAgenda from '../directory/PersonAgenda.svelte';
   import PersonBriefCard from '../directory/PersonBriefCard.svelte';
-  let { client, directory, personID, onOpenPerson = () => undefined, onAnnounce, onOpenSettings, sweepConfigured, onOpenMeeting }:
+  let { client, directory, personID, onOpenPerson = () => undefined, onAnnounce, onOpenSettings, sweepConfigured, onOpenMeeting, reported }:
     { client: APIClient; directory: DirectoryController; personID: number; onOpenPerson?: (id: number) => void;
-      onOpenMeeting?: (meeting: import('../../api/generated/models').MeetingRef) => void; sweepConfigured?: boolean; onAnnounce?: (text: string) => void; onOpenSettings?: (category?: string) => void } = $props();
+      onOpenMeeting?: (meeting: import('../../api/generated/models').MeetingRef) => void; sweepConfigured?: boolean; onAnnounce?: (text: string) => void; onOpenSettings?: (category?: string) => void; reported?: import('../../directory/models').DirectoryProfileConflict } = $props();
   let organizationRequest = $state<{ id: number; key: number }>();
   let requestKey = 0;
   const profile = $derived(directory.selectedPersonID === personID ? directory.profile : null);
@@ -36,7 +36,7 @@
   {/if}
   {#if profile}
     {@const contact = bundle?.contactState}
-    <PersonFields controller={profile} overdue={contact?.cadence_status === 'overdue'}>
+    <PersonFields controller={profile} {reported} overdue={contact?.cadence_status === 'overdue'}>
       {#snippet summary()}
         {#if contact && (contact.interaction_count > 0 || contact.last_contact_at)}
           <DetailRow label="Last contact">

@@ -10,3 +10,5 @@ export const CONTACT_LABELS: Record<string, string> = {
   org_directory: 'Directory page',
   language: 'Language',
 };
+
+export const DATE_LABELS: Record<string, string> = { birthday: 'Birthday', anniversary: 'Anniversary', death: 'Died' };

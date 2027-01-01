@@ -74,6 +74,42 @@ test('Directory keeps a one-sided last contacted date as a chip across reload un
   expect(JSON.parse(new URL(page.url()).searchParams.get('explore') ?? '{}').directoryLastContactAfter ?? '').toBe('');
 });
 
+test('Change photo sends JPEG for opaque pixels and PNG for transparency', async ({ page }) => {
+  await installMixedArchive(page);
+  await page.goto(directoryURL(42));
+
+  for (const [format, transparent, expected] of [
+    ['png', false, 'image/jpeg'],
+    ['webp', false, 'image/jpeg'],
+    ['png', true, 'image/png'],
+  ] as const) {
+    const source = await page.evaluate(({ format, transparent }) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 2;
+      const context = canvas.getContext('2d')!;
+      context.fillRect(0, 0, 2, 2);
+      if (transparent) context.clearRect(1, 1, 1, 1);
+      return canvas.toDataURL(`image/${format}`);
+    }, { format, transparent });
+    expect(source).toMatch(`data:image/${format};base64,`);
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Change photo' }).click();
+    const patch = page.waitForRequest(request =>
+      request.method() === 'PATCH' && request.url().endsWith('/api/v1/people/42/profile'));
+    await (await chooser).setFiles({
+      name: `photo.${format}`, mimeType: `image/${format}`, buffer: Buffer.from(source.split(',')[1], 'base64'),
+    });
+    const { media_type, data } = (await patch).postDataJSON().media.add[0];
+    expect(media_type).toBe(expected);
+    expect(data).toMatch(expected === 'image/png' ? /^iVBORw0KGgo/ : /^\/9j\//);
+    await page.evaluate(async src => {
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+    }, `data:${media_type};base64,${data}`);
+  }
+});
+
 test('Person tabs stay on one line at phone width', async ({ page }) => {
   await installMixedArchive(page);
   await page.setViewportSize({ width: 420, height: 860 });
@@ -104,6 +140,30 @@ test('People Details scrolls independently at desktop width', async ({ page }) =
   await scrollPane.evaluate((el) => el.scrollTo(0, el.scrollHeight));
   expect(await scrollPane.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
   await expect(pane.getByRole('heading', { name: 'Meetings', exact: true })).toBeInViewport();
+});
+
+test('People Details stays reachable under a tall header at desktop width', async ({ page }) => {
+  const envelope = (id: number) => ({ id, sensitive: false, source: 'synthetic', created_at: '2026-01-03T12:00:00Z' });
+  await installMixedArchive(page, 'small', {
+    categories: Array.from({ length: 40 }, (_, index) => ({
+      person_id: 42, original_value: `Synthetic tag ${index}`, normalized_value: `synthetic tag ${index}`, envelope: envelope(200 + index)
+    }))
+  });
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await page.goto(directoryURL(42));
+
+  const pane = page.getByRole('group', { name: 'Person page' });
+  await pane.getByRole('radio', { name: 'Details', exact: true }).click();
+  await pane.getByRole('button', { name: 'Show 32 more' }).click();
+  // A wheel, unlike scrollIntoView, cannot move a clipped pane.
+  await pane.getByRole('button', { name: 'Open details' }).hover();
+  await page.mouse.wheel(0, 5000);
+  await expect(pane.getByRole('button', { name: 'Show fewer' })).toBeInViewport();
+  await expect(pane.getByRole('radio', { name: 'Details', exact: true })).toBeInViewport();
+  expect(await pane.locator('[data-scroll-pane]').evaluate(el => el.clientHeight)).toBeGreaterThanOrEqual(400);
+
+  await pane.getByRole('radio', { name: 'Files', exact: true }).click();
+  await expect.poll(() => pane.locator('.files').evaluate(el => el.clientHeight)).toBeGreaterThanOrEqual(400);
 });
 
 test('Directory opens an accessible narrow People page and returns to its list', async ({ page }) => {

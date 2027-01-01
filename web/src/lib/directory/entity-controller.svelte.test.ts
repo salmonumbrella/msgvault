@@ -4,7 +4,7 @@ import { createAPIClient } from '../api/client';
 import { DirectoryEntityController } from './entity-controller.svelte';
 import { WriteAttempt } from './write-attempt.svelte';
 import type { DirectoryEntityMutationResult, Employment, PersonRelationship, Prepared } from './models';
-import { requestOf, pathOf, employment, organization, organizationProfile, relationship, relationshipType as makeRelationshipType } from './entity-fixtures.test-support';
+import { collection, requestOf, pathOf, employment, organization, organizationProfile, relationship, relationshipType as makeRelationshipType } from './entity-fixtures.test-support';
 
 function relationshipType(id = 31, revision = 1) {
   return makeRelationshipType({ id, revision, slug: 'knows', forward_label: 'knows', reverse_label: 'is known by', is_canonical: false, universal_id: `relationship-type-${id}` });
@@ -96,6 +96,35 @@ describe('DirectoryEntityController', () => {
       await Promise.allSettled([prepare.mock.results[0]!.value]);
       controller.destroy();
     }
+  });
+
+  it.each([
+    { id: 21, shown: 'Renamed employer', jobReads: 2 },
+    { id: 22, shown: 'Synthetic Org', jobReads: 1 },
+  ])('rereads the job only when organization $id is the shown employer', async ({ id, shown, jobReads }) => {
+    let renamed = false;
+    let reads = 0;
+    const client = createAPIClient(async input => {
+      const request = requestOf(input);
+      const path = pathOf(request);
+      if (path === '/api/v1/people/7/employments') {
+        reads += 1;
+        return collection([employment(11)], { employment_id: 11, organization_id: 21, organization_name: renamed ? 'Renamed employer' : 'Synthetic Org', title: 'Engineer', vcard: {} });
+      }
+      if (path === `/api/v1/organizations/${id}`) {
+        if (request.method === 'GET') return Response.json({ ...organizationProfile(), organization: organization(id) }, { headers: { ETag: `"organization-${id}-r1"` } });
+        renamed ||= id === 21;
+        return Response.json(organization(id, 2, 'Renamed employer'), { headers: { ETag: `"organization-${id}-r2"` } });
+      }
+      return defaultResponse(request);
+    });
+    const controller = new DirectoryEntityController(client, 7);
+    try {
+      await controller.loadEmploymentProjection();
+      expect(await controller.updateOrganization(id, { name: 'Renamed employer' })).toMatchObject({ ok: true });
+      expect(controller.employmentProjection?.organization_name).toBe(shown);
+      expect(reads).toBe(jobReads);
+    } finally { controller.destroy(); }
   });
 
   it.each(['connection', 'work'])('refreshes an open Network after a %s write', async (kind) => {

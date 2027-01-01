@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { Menu, MenuContent, MenuItem, MenuTrigger, Modal, TextInput } from '@kenn-io/kit-ui';
+  import { copyToClipboard, Menu, MenuContent, MenuItem, MenuTrigger, Modal, TextInput } from '@kenn-io/kit-ui';
   import Ellipsis from '@lucide/svelte/icons/ellipsis';
   import { onDestroy, tick, untrack } from 'svelte';
   import type { APIClient } from '../../api/client';
+  import type { PersonIdentifier } from '../../api/generated/models';
+  import { detailsText } from '../../people/person-header';
   import type { DirectoryProfileController } from '../../directory/profile-controller.svelte';
   import { PersonTrackingController } from '../../directory/person-tracking-controller.svelte';
   import PersonTrackingControl from './PersonTrackingControl.svelte';
@@ -16,6 +18,10 @@
     client: APIClient;
     controller: DirectoryProfileController;
     personID: number;
+    /** The heading's name, and the archived addresses and job that Copy details adds. */
+    name?: string;
+    identifiers?: PersonIdentifier[];
+    role?: string | null;
     onDeleted?: (personID: number) => void;
     onOpenPerson?: (id: number) => void;
     /** Set when lookups aren't set up, so Keep this profile updated opens their settings. */
@@ -25,7 +31,7 @@
     onOpenCardDAVSettings?: () => void;
     onSplitCommitted?: (context: PersonSplitCommittedContext) => void | Promise<void>;
   }
-  let { client, controller, personID, onDeleted, onOpenPerson, onSetUpTracking, onAnnounce, onOpenCardDAVConflict, onOpenCardDAVSettings, onSplitCommitted }: Props = $props();
+  let { client, controller, personID, name, identifiers, role, onDeleted, onOpenPerson, onSetUpTracking, onAnnounce, onOpenCardDAVConflict, onOpenCardDAVSettings, onSplitCommitted }: Props = $props();
   let publishing = $state(false);
   let historyOpen = $state(false);
   let renaming = $state(false);
@@ -43,6 +49,14 @@
     renameValue = controller.person?.display_name ?? '';
     renaming = true;
     confirmingDelete = false;
+  }
+  async function copyDetails(mode: 'basic' | 'full'): Promise<void> {
+    const profile = controller.structuredProfile;
+    const text = detailsText({
+      name: name ?? controller.person?.display_name ?? '',
+      identifiers, role, profile,
+    }, mode);
+    onAnnounce?.((await copyToClipboard(text)) ? 'Copied' : "Couldn't copy.");
   }
   function beginDelete(): void {
     confirmingDelete = true;
@@ -77,6 +91,8 @@
   </MenuTrigger>
   <MenuContent ariaLabel="More actions">
     <MenuItem disabled={!controller.canWritePerson} textValue="Rename…" onselect={beginRename}>Rename…</MenuItem>
+    <MenuItem disabled={!controller.structuredProfile} textValue="Copy basic details" onselect={() => void copyDetails('basic')}>Copy basic details</MenuItem>
+    <MenuItem disabled={!controller.structuredProfile} textValue="Copy full details" onselect={() => void copyDetails('full')}>Copy full details</MenuItem>
     <PersonTrackingControl controller={tracking} {onAnnounce} onSetUp={onSetUpTracking} />
     <MenuItem textValue="Publish to address book…" onselect={async () => { await tick(); publishing = true; }}>Publish to address book…</MenuItem>
     <MenuItem textValue="History" onselect={() => void openHistory()}>History</MenuItem>
