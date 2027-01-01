@@ -76,6 +76,13 @@ func TestLocate(t *testing.T) {
 		{Address{StreetAddress: "12 Example Road, Austin", Region: "TX"}, "Austin, Texas, United States"},
 		{Address{StreetAddress: "Lisbon", CountryName: "Portugal"}, ""},
 		{Address{FreeText: "Example Hall, Santa Cruz, CA"}, "Santa Cruz, California, United States"},
+		{Address{Locality: "Victoria", Region: "Calif."}, ""},
+		{Address{FreeText: "Washington, D.C."}, "Washington, District of Columbia, United States"},
+		{Address{FreeText: "Buenos Aires, Argentina"}, "Buenos Aires, Buenos Aires F.D., Argentina"},
+		{Address{FreeText: "Wyoming, USA"}, ""},
+		{Address{FreeText: "Washington, USA"}, ""},
+		{Address{FreeText: "Dubai, UAE"}, "Dubai, Dubai, United Arab Emirates"},
+		{Address{Locality: "Istanbul", CountryName: "Türkiye"}, "Istanbul, Istanbul, Turkey"},
 	}
 	var addresses []Address
 	for _, tt := range tests {

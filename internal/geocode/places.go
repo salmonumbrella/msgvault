@@ -35,7 +35,7 @@ func (a Address) Text() string {
 	return cmp.Or(a.StreetAddress, a.FreeText, a.OriginalValue)
 }
 
-func fold(s string) string { return strings.Join(strings.Fields(textmatch.Fold(s)), " ") }
+func fold(s string) string { return strings.Join(strings.Fields(strings.ReplaceAll(textmatch.Fold(s), ".", "")), " ") }
 
 type placeNames struct {
 	countries, countryNames, regions map[string]string
@@ -51,9 +51,9 @@ var placeDictionary = sync.OnceValues(func() (*placeNames, error) {
 	defer func() { _ = reader.Close() }()
 	d := &placeNames{
 		countries: map[string]string{
-			"united states of america": "US", "u.s.": "US", "u.s.a.": "US",
-			"netherlands": "NL", "czech republic": "CZ",
-			"great britain": "GB", "uk": "GB", "usa": "US", "us": "US",
+			"united states of america": "US", "usa": "US", "us": "US",
+			"netherlands": "NL", "czech republic": "CZ", "great britain": "GB", "uk": "GB",
+			"uae": "AE", "korea": "KR", "turkiye": "TR", "viet nam": "VN",
 		},
 		countryNames: map[string]string{},
 		regions:      map[string]string{},
@@ -110,11 +110,11 @@ func (d *placeNames) canonical(region, country string) placeQualifier {
 	for _, id := range d.qualifiers[region] {
 		if country == "" || strings.HasPrefix(id, country+".") {
 			allowed = append(allowed, id)
-		} else if allowed == nil && fold(d.regions[id]) == region {
-			// A full name binds even outside its country. A foreign
-			// abbreviation may stand for an unlisted local region.
-			allowed = []string{}
 		}
+	}
+	// A full name abroad or an unread region alone binds to nothing; an abbreviation abroad may be local.
+	if allowed == nil && region != "" && (country == "" || d.fullRegion(region, d.qualifiers[region])) {
+		allowed = []string{}
 	}
 	return placeQualifier{country, allowed}
 }
@@ -340,7 +340,7 @@ func (d *placeNames) locate(p []addressPart, address placeQualifier, declared bo
 	p = p[:len(p)-1]
 	// A numbered street can precede a city named for its region.
 	if d.fullRegion(region, q.allowed) && (len(p) == 0 || p[len(p)-1].numbered) {
-		city := choose(region, q)
+		city := cmp.Or(choose(region, q), choose(region, d.ownDistrict(region, country, candidates[region])))
 		if len(p) == 0 {
 			return city
 		}
@@ -352,6 +352,19 @@ func (d *placeNames) locate(p []addressPart, address placeQualifier, declared bo
 		return Place{}
 	}
 	return find(p, q)
+}
+
+// ownDistrict allows the regions of country named after a large city in them,
+// where a capital such as Buenos Aires or Sofia can be filed.
+func (d *placeNames) ownDistrict(name, country string, towns []town) placeQualifier {
+	ids := []string{} // not nil, which would allow every region
+	for _, t := range towns {
+		if t.mainName && t.population > 100_000 && strings.HasPrefix(t.regionID, country+".") &&
+			strings.HasPrefix(fold(d.regions[t.regionID]), name) {
+			ids = append(ids, t.regionID)
+		}
+	}
+	return placeQualifier{allowed: ids}
 }
 
 func unambiguous(a, b Place) Place {
