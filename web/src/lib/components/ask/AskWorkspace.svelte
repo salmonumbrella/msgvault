@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Card, Chip, EmptyState, isComposingKey, PageHeader, SearchInput, Spinner } from '@kenn-io/kit-ui';
+  import { Button, Card, Chip, EmptyState, isComposingKey, overlayScrollbars, PageHeader, SearchInput, Spinner } from '@kenn-io/kit-ui';
   import type { APIClient } from '../../api/client';
   import { askPeople } from '../../api/generated/api/api';
   import type { AskAnswer } from '../../api/generated/models';
@@ -73,71 +73,138 @@
   }
 </script>
 
-<main aria-label="Ask" class="touch-controls">
-  <PageHeader title="Ask" />
-  <form onsubmit={(event) => { event.preventDefault(); ask(draft); }}>
-    <SearchInput
-      bind:inputEl bind:value={draft}
-      ariaLabel="Ask about your people" placeholder="Ask about your people"
-      onclear={clear}
-      onkeydown={(event) => {
-        if (event.key === 'Escape' && question && !isComposingKey(event)) {
-          event.preventDefault();
-          event.stopPropagation();
-          clear();
-        }
-      }}
-    />
-    <Button type="submit">Ask</Button>
+<main aria-label="Ask" class="ask touch-controls">
+  <div class="heading"><PageHeader title="Ask" /></div>
+
+  <form class="controls" role="search" aria-label="Ask about your people" onsubmit={(event) => { event.preventDefault(); ask(draft); }}>
+    <div class="question">
+      <SearchInput
+        block
+        bind:inputEl bind:value={draft}
+        ariaLabel="Ask about your people" placeholder="Ask about your people"
+        onclear={clear}
+        onkeydown={(event) => {
+          if (event.key === 'Escape' && question && !isComposingKey(event)) {
+            event.preventDefault();
+            event.stopPropagation();
+            clear();
+          }
+        }}
+      />
+    </div>
+    <Button type="submit" label="Ask" surface="soft" />
   </form>
 
-  {#if !canAsk(question)}
-    <p>Type {ASK_MIN_LENGTH} or more letters to ask</p>
-  {:else if failure}
-    <InlineNotice message="Could not search" details={failure} actionLabel="Try again" onaction={() => ask(question)} />
-  {:else if !answer}
-    <p role="status"><Spinner size={14} label="" /> Searching your people…</p>
-  {:else}
-    {@const general = generalLabels.get(answer.general ?? '')}
-    {#each answer.understood ?? [] as facet}
-      <Chip uppercase={false}>{sentenceCase(facet.kind)}: {facet.value}</Chip>
-    {/each}
-    {#if general}<Chip uppercase={false}>{general}</Chip>{/if}
+  <div class="body" {@attach overlayScrollbars({ axis: 'y' })}>
+    <div class="content">
+      {#if !canAsk(question)}
+        <p class="state">Type {ASK_MIN_LENGTH} or more letters to ask</p>
+      {:else if failure}
+        <InlineNotice message="Could not search" details={failure} actionLabel="Try again" onaction={() => ask(question)} />
+      {:else if !answer}
+        <p class="state" role="status"><span aria-hidden="true"><Spinner size={14} label="" /></span> Searching your people…</p>
+      {:else}
+        {@const general = generalLabels.get(answer.general ?? '')}
+        {#if answer.understood?.length || general}
+          <div class="chips">
+            {#each answer.understood ?? [] as facet}
+              <Chip tone="info" uppercase={false}><span class="chip-text">{sentenceCase(facet.kind)}: {facet.value}</span></Chip>
+            {/each}
+            {#if general}<Chip tone="info" uppercase={false}>{general}</Chip>{/if}
+          </div>
+        {/if}
 
-    {#if answer.results.length === 0}
-      <EmptyState role="status" title="No one matches" description="Try fewer words, or ask about a place, an organization or a category." />
-    {:else}
-      <p role="status">{matchCount(answer)}</p>
-      {#if answer.narrow?.length}
-        <h2>Narrow</h2>
-        {#each answer.narrow.slice(0, 6) as option}
-          <Chip interactive uppercase={false} onclick={() => ask(option.question)}>
-            {sentenceCase(option.facet.kind)}: {option.facet.value} {option.count.toLocaleString('en-US')}
-          </Chip>
-        {/each}
+        {#if answer.results.length === 0}
+          <EmptyState role="status" title="No one matches" description="Try fewer words, or ask about a place, an organization or a category." />
+        {:else}
+          <p class="count" role="status">{matchCount(answer)}</p>
+          {#if answer.narrow?.length}
+            <div class="chips">
+              <h2>Narrow</h2>
+              {#each answer.narrow.slice(0, 6) as option}
+                <Chip interactive tone="neutral" uppercase={false} onclick={() => ask(option.question)}>
+                  <span class="chip-text">{sentenceCase(option.facet.kind)}: {option.facet.value} {option.count.toLocaleString('en-US')}</span>
+                </Chip>
+              {/each}
+            </div>
+          {/if}
+
+          <!-- svelte-ignore a11y_no_noninteractive_element_interactions -- The list handles keys from its focused card buttons. -->
+          <ul onkeydown={handleKeydown}>
+            {#each answer.results as result (result.person.id)}
+              {@const person = result.person}
+              {@const label = person.display_name || `Person ${person.id}`}
+              <li>
+                <Card onclick={() => onOpenPerson(person.id)}>
+                  <span class="person">
+                    <IdentityAvatar {label} seed={`person:${person.id}`} size={32} />
+                    <span class="text">
+                      <span class="line">
+                        <span class="name">{label}</span>
+                        {#if result.approximate}<Chip size="sm" uppercase={false} tone="warning">Approximate</Chip>{/if}
+                      </span>
+                      {#if person.organizations.length}<span class="organizations">{person.organizations.join(', ')}</span>{/if}
+                      {#each result.matched?.slice(0, 3) ?? [] as field}
+                        <span class="matched">{field.label}: <MatchedText segments={field.segments} /></span>
+                      {/each}
+                      {#if person.categories.length}
+                        <span class="categories">
+                          {#each person.categories as category}
+                            <Chip size="sm" uppercase={false} tone="muted"><span class="chip-text">{category}</span></Chip>
+                          {/each}
+                        </span>
+                      {/if}
+                    </span>
+                  </span>
+                </Card>
+              </li>
+            {/each}
+          </ul>
+        {/if}
       {/if}
-
-      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -- The list handles keys from its focused card buttons. -->
-      <ul onkeydown={handleKeydown}>
-        {#each answer.results as result (result.person.id)}
-          {@const person = result.person}
-          {@const label = person.display_name || `Person ${person.id}`}
-          <li>
-            <Card onclick={() => onOpenPerson(person.id)}>
-              <IdentityAvatar {label} seed={`person:${person.id}`} size={32} />
-              <span>{label}</span>
-              {#if result.approximate}<Chip uppercase={false} tone="warning">Approximate</Chip>{/if}
-              {#if person.organizations.length}<span>{person.organizations.join(', ')}</span>{/if}
-              {#each result.matched?.slice(0, 3) ?? [] as field}
-                <span>{field.label}: <MatchedText segments={field.segments} /></span>
-              {/each}
-              {#each person.categories as category}
-                <Chip uppercase={false} tone="muted">{category}</Chip>
-              {/each}
-            </Card>
-          </li>
-        {/each}
-      </ul>
-    {/if}
-  {/if}
+    </div>
+  </div>
 </main>
+
+<style>
+  /* Timeline's page: the title and the question stay put; the answer scrolls under them at a readable width. */
+  .ask { display: flex; min-height: 0; height: 100%; flex-direction: column; background: var(--bg-canvas); }
+  .heading { --page-header-gap: 0px; display: grid; padding: var(--space-5) var(--page-gutter) 0; }
+  .controls { display: flex; align-items: center; gap: var(--control-gap); padding: var(--space-group) var(--page-gutter); border-bottom: 1px solid var(--border-muted); }
+  .question { min-width: 0; max-width: 40rem; flex: 1; }
+  .body { min-height: 0; flex: 1; overflow-y: auto; overflow-wrap: anywhere; }
+  .content { display: flex; max-width: 56rem; flex-direction: column; gap: var(--space-group); padding: var(--space-pane) var(--page-gutter) var(--space-section); }
+  .state, .count { margin: 0; color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
+  .state { display: flex; align-items: center; gap: var(--space-2); }
+  .chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-group); }
+  .chips > :global(*) { min-width: 0; max-width: 100%; }
+  h2 { margin: 0; color: var(--text-muted); font-size: var(--type-meta-size); font-weight: var(--font-weight-medium, 500); line-height: var(--type-meta-line); }
+  ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--control-gap); margin: 0; padding: 0; list-style: none; }
+  li { display: grid; min-width: 0; }
+  .person { display: flex; align-items: flex-start; gap: var(--space-box); }
+  /* A name alone centers on the 32 avatar; more lines run down from its top. */
+  .text { display: flex; min-width: 0; min-height: 32px; flex: 1; flex-direction: column; justify-content: center; font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
+  .line { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-group); }
+  .name { min-width: 0; font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--font-weight-medium, 500); }
+  .line > :global(.kit-chip) { flex: none; }
+  .organizations { color: var(--text-muted); }
+  .matched { color: var(--text-secondary); }
+  .categories { display: flex; flex-wrap: wrap; gap: var(--space-tight); margin-top: var(--space-tight); }
+  .categories > :global(*) { min-width: 0; max-width: 100%; }
+  /* A long saved value wraps inside its chip, as it does in the card's other lines. One line stays a pill;
+   * the capped corners keep several lines from turning into an oval. */
+  .chip-text { display: block; line-height: 1.3; overflow-wrap: anywhere; white-space: normal; }
+  .chips :global(.kit-chip.kit-chip), .categories :global(.kit-chip.kit-chip) { padding-block: var(--space-1); }
+  .chips :global(.kit-chip.kit-chip) { border-radius: var(--space-section); }
+  .categories :global(.kit-chip.kit-chip) { border-radius: var(--space-box); }
+
+  /* A touch screen's buttons are 44 high (app.css), so the question box is too. */
+  @media (hover: none), (pointer: coarse) {
+    .controls { --kit-control-height: 44px; }
+  }
+
+  /* On a phone the typed question is 16, so iOS doesn't zoom on focus. */
+  @media (max-width: 640px) {
+    .question :global(.kit-text-input) { font-size: var(--field-text-size); }
+  }
+</style>

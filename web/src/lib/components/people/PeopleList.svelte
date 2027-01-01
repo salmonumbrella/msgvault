@@ -252,6 +252,7 @@
         <p class="list-status" role="status">Loading…</p>
       {:else if rows.length === 0}
         <EmptyState
+          class="touch-controls"
           title={query.trim() || filterCount > 0 ? 'No matches' : facet === 'domains' ? 'No domains yet' : 'No people yet'}
         >
           {#if facet === 'people' && onAsk && canAsk(query)}
@@ -507,6 +508,11 @@
 
   .cadence { color: var(--text-muted); font-size: var(--font-size-xs); overflow-wrap: anywhere; }
   .cadence.overdue { color: var(--status-warning-ink); }
+
+  /* A long question cuts its button's label instead of widening the list. */
+  .rows :global(.kit-empty-state__actions) { min-width: 0; max-width: 100%; }
+  .rows :global(.kit-empty-state__actions:empty) { display: none; }
+  .rows :global(.kit-empty-state__actions > .kit-button) { min-width: 0; max-width: 100%; }
 
   .list-status {
     margin: 0;
