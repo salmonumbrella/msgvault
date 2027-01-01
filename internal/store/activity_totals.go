@@ -133,7 +133,7 @@ func (s *Store) pulseCalendarMeetings(ctx context.Context, now time.Time, from, 
 	}
 	counted, held := make(map[pulseOccurrence]bool), make(map[meetinglink.Key]int64)
 	for _, occ := range page.Occurrences {
-		if !slices.Contains(ids, occ.MessageID) || occ.Omitted() || (!occ.AllDay && occ.Start.After(now)) {
+		if _, ok := slices.BinarySearch(ids, occ.MessageID); !ok || occ.Omitted() || (!occ.AllDay && occ.Start.After(now)) {
 			continue
 		}
 		date, _ := calendarOccurrenceDateBounds(occ, now.Location())

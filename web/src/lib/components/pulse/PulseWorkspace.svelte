@@ -115,8 +115,7 @@
     void load();
     void loadMeetings();
     const timer = setInterval(() => {
-      if (document.hidden) return;
-      void load();
+      if (!document.hidden) void load();
     }, 60_000);
     return () => {
       clearInterval(timer);
