@@ -46,6 +46,12 @@ func (s *Store) GetIdentityMatchReviewContext(
 	return result, err
 }
 
+// notKeptSeparate hides an open pair of saved people that was kept separate
+// under another basis. A later merge can move such a row onto the same two people.
+const notKeptSeparate = ` WHERE NOT (c.state = 'candidate' AND c.left_kind = 'person' AND c.right_kind = 'person'
+	AND EXISTS (SELECT 1 FROM identity_match_candidates k WHERE k.state = 'rejected'
+	AND k.left_kind = c.left_kind AND k.left_id = c.left_id AND k.right_kind = c.right_kind AND k.right_id = c.right_id))`
+
 func (s *Store) ListIdentityMatchReviewsContext(
 	ctx context.Context, states []IdentityMatchState, limit, offset int,
 ) ([]IdentityMatchCandidate, error) {
@@ -59,7 +65,7 @@ func (s *Store) ListIdentityMatchReviewsContext(
 		offset = 0
 	}
 	args := make([]any, 0, len(states)+2)
-	query := identityMatchCandidateSelect
+	query := identityMatchCandidateSelect + notKeptSeparate
 	if len(states) > 0 {
 		placeholders := make([]string, len(states))
 		for i, state := range states {
@@ -69,7 +75,7 @@ func (s *Store) ListIdentityMatchReviewsContext(
 			placeholders[i] = "?"
 			args = append(args, state)
 		}
-		query += ` WHERE c.state IN (` + strings.Join(placeholders, ",") + `)`
+		query += ` AND c.state IN (` + strings.Join(placeholders, ",") + `)`
 	}
 	query += ` ORDER BY CASE c.basis WHEN 'stable_provider_id' THEN 1 WHEN 'email' THEN 2 WHEN 'phone' THEN 3
  WHEN 'service_scope_username' THEN 4 WHEN 'conversation_membership' THEN 5 ELSE 6 END,c.id LIMIT ? OFFSET ?`
