@@ -3598,6 +3598,19 @@ CREATE TABLE IF NOT EXISTS daily_note_entries (
 CREATE INDEX IF NOT EXISTS idx_daily_note_entries_date
     ON daily_note_entries(local_date, ordinal, id);
 
+CREATE TABLE IF NOT EXISTS person_reminders (
+    id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    person_id       BIGINT NOT NULL REFERENCES persons(id) ON DELETE CASCADE,
+    title           TEXT NOT NULL,
+    due_date        TEXT NOT NULL,
+    snoozed_until   TEXT,
+    completed_at    TIMESTAMPTZ,
+    source_entry_id BIGINT REFERENCES daily_note_entries(id) ON DELETE SET NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_person_reminders_person ON person_reminders(person_id, id);
+
 CREATE TABLE IF NOT EXISTS daily_note_entry_persons (
     entry_id  BIGINT NOT NULL REFERENCES daily_note_entries(id) ON DELETE CASCADE,
     person_id BIGINT NOT NULL REFERENCES persons(id) ON DELETE CASCADE,

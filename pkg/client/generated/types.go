@@ -3779,6 +3779,13 @@ func (c CreatePersonRelationshipRequest) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(c))
 }
 
+type CreatePersonReminderRequest struct {
+	DueDate       *string `json:"due_date,omitzero"`
+	SourceEntryID *int64  `json:"source_entry_id,omitempty"`
+	Text          *string `json:"text,omitzero"`
+	Title         *string `json:"title,omitzero"`
+}
+
 type CreatePersonRequest struct {
 	DisplayName   *string `json:"display_name,omitzero"`
 	ParticipantID int64   `json:"participant_id"`
@@ -11925,6 +11932,12 @@ type PatchPersonRelationshipRequest struct {
 	Notes   *string `json:"notes,omitzero"`
 }
 
+type PatchPersonReminderRequest struct {
+	DueDate      *string `json:"due_date,omitzero"`
+	SnoozedUntil *string `json:"snoozed_until,omitzero"`
+	Title        *string `json:"title,omitzero"`
+}
+
 type PatchPersonRequest struct {
 	DisplayName *string `json:"display_name" validate:"omitempty"`
 }
@@ -15876,6 +15889,46 @@ func (p PersonRelationshipsResponse) Validate() error {
 	return errors
 }
 
+type PersonReminder struct {
+	CompletedAt   *time.Time `json:"completed_at,omitempty"`
+	CreatedAt     time.Time  `json:"created_at" validate:"required"`
+	DueDate       string     `json:"due_date" validate:"required"`
+	EffectiveDate string     `json:"effective_date" validate:"required"`
+	ID            int64      `json:"id"`
+	PersonID      int64      `json:"person_id"`
+	PersonName    string     `json:"person_name" validate:"required"`
+	SnoozedUntil  *string    `json:"snoozed_until,omitzero"`
+	SourceEntryID *int64     `json:"source_entry_id,omitempty"`
+	Title         string     `json:"title" validate:"required"`
+	UpdatedAt     time.Time  `json:"updated_at" validate:"required"`
+}
+
+func (p PersonReminder) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
+type PersonRemindersResponse struct {
+	Reminders []PersonReminder `json:"reminders" validate:"required"`
+}
+
+func (p PersonRemindersResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.Reminders, "required"); err != nil {
+		errors = errors.Append("Reminders", err)
+	}
+	for i, item := range p.Reminders {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Reminders[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type PersonSearchRequest struct {
 	Limit          *int64 `json:"limit,omitempty" validate:"omitempty,gte=0,lte=100"`
 	OrganizationID *int64 `json:"organization_id,omitempty" validate:"omitempty,gte=0"`
@@ -18201,6 +18254,14 @@ type SnoozeLoopRequest struct {
 }
 
 func (s SnoozeLoopRequest) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(s))
+}
+
+type SnoozePersonReminderRequest struct {
+	Until string `json:"until" validate:"required"`
+}
+
+func (s SnoozePersonReminderRequest) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(s))
 }
 

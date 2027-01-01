@@ -1337,6 +1337,11 @@ type ListPersonRelationshipsQuery struct {
 	IncludeEnded *bool `json:"include_ended,omitempty"`
 }
 
+type CreatePersonReminderQuery struct {
+	// DryRun Preview without saving
+	DryRun *bool `json:"dry_run,omitempty"`
+}
+
 type GetPersonCardQuery struct {
 	// AsOf RFC3339 evaluation time; defaults to collection time
 	AsOf *string `json:"as_of,omitempty"`
@@ -1414,6 +1419,44 @@ type RunQueryQuery struct {
 type RunArchiveQueryQuery struct {
 	// Fresh Request a background cache check including writes committed before this request
 	Fresh *bool `json:"fresh,omitempty"`
+}
+
+type ListRemindersQuery struct {
+	// PersonID Only reminders for this person
+	PersonID *int64 `json:"person_id,omitempty"`
+
+	// DueOnOrBefore Latest effective date, inclusive
+	DueOnOrBefore *string `json:"due_on_or_before,omitempty"`
+
+	// IncludeCompleted Also show completed reminders
+	IncludeCompleted *bool `json:"include_completed,omitempty"`
+
+	// Limit Page size
+	Limit *int64 `json:"limit,omitempty" validate:"omitempty,gte=1,lte=500"`
+
+	// Offset Rows to skip
+	Offset *int64 `json:"offset,omitempty" validate:"omitempty,gte=0"`
+}
+
+func (l ListRemindersQuery) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := runtime.ValidatePattern(l.DueOnOrBefore, `^[0-9]{4}-[0-9]{2}-[0-9]{2}$`); err != nil {
+		errors = errors.Append("DueOnOrBefore", err)
+	}
+	if l.Limit != nil {
+		if err := typesValidator.Var(l.Limit, "omitempty,gte=1,lte=500"); err != nil {
+			errors = errors.Append("Limit", err)
+		}
+	}
+	if l.Offset != nil {
+		if err := typesValidator.Var(l.Offset, "omitempty,gte=0"); err != nil {
+			errors = errors.Append("Offset", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type SearchMessagesQuery struct {

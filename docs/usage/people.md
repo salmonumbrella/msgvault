@@ -703,6 +703,35 @@ messages with citations. The guide covers enrollment, generation, reading in
 **People** **Details** or the TUI, refresh timing, and saved versions.
 For email-only contacts, [enable verified email](../configuration.md#peoplesweepbrief).
 
+## Follow up with someone
+
+Save a dated reminder on a person. Replace `7` with their person ID.
+
+```bash
+msgvault person reminder add 7 --text "Send the deck next Tuesday"
+msgvault person reminder list --due-within-days 0
+```
+
+Check the date in the confirmation. A weekday such as `Tuesday` means the
+next occurrence after today. `next Tuesday` and `Tuesday next week` both mean
+Tuesday of the following Monday-to-Sunday week. msgvault reads only
+[these date phrases](../cli-reference.md#person-reminder).
+When a date is part of wording msgvault can't read, such as "a week from Friday"
+or "every Friday", nothing is saved and the command asks for a clear date.
+Relative dates use the daemon's `[activity]` timezone, which defaults to UTC.
+Set it to your local zone if your day starts at a different time.
+
+The list above includes overdue reminders and those due today across all
+people. Run it to check what needs attention. Reminders stay in your archive
+and don't send notifications. To finish a follow-up, use the reminder ID
+from the [list](../cli-reference.md#person-reminder), for example
+`msgvault person reminder done 1`.
+
+You write a reminder yourself. It has a date and belongs to a person. A
+[task on a person's page](#keep-a-persons-follow-ups-in-view) lives in Kata
+and has no due date. A [promise in open loops](open-loops.md#promises) is found
+in a message and belongs to that message. None of these is copied into another.
+
 ## Keep a person’s follow-ups in view
 
 Enable the [Kata connection](../configuration.md#integrationskata) to see live
