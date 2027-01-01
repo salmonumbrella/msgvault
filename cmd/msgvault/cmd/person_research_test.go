@@ -273,6 +273,12 @@ func testStartPersonResearch(t *testing.T, mode string) {
 	refuse(link, "", 409, "contact_point_exists")
 }
 
+type researchMailAligner struct{}
+
+func (researchMailAligner) Align(_ context.Context, e personfacts.EvidenceInput) (personfacts.AlignmentResult, error) {
+	return personfacts.AlignmentResult{Accepted: true, SourceVersion: e.SourceVersion, ContentSHA256: e.ContentSHA256}, nil
+}
+
 func TestTakeBackPersonResearchHTTP(t *testing.T) {
 	ctx := t.Context()
 	f := storetest.New(t)
@@ -302,6 +308,9 @@ func TestTakeBackPersonResearchHTTP(t *testing.T) {
 			if err == nil {
 				// Exa's aggregator evidence alone falls below the projection threshold.
 				for _, claim := range a.Result.Claims {
+					if claim.Target.Kind != personfacts.TargetEmployment && calls.Load() != 3 {
+						continue
+					}
 					claim.Evidence[0].Authority = personfacts.AuthorityAuthoritative
 					claim.Evidence[0].Directness = personfacts.DirectOther
 				}
@@ -342,6 +351,37 @@ func TestTakeBackPersonResearchHTTP(t *testing.T) {
 		require.NotEmpty(t, page.Attempts)
 		return page
 	}
+	cities := func() []store.PersonAttributeValue {
+		values, err := f.Store.ListPersonAttributeValuesContext(ctx, person.ID, store.PersonAttributeQuery{DefinitionSlug: store.AttributeSlugLocation})
+		require.NoError(t, err)
+		return values
+	}
+	// Mail scores 700. Only corroboration from the first lookup gets it to 750.
+	now := time.Now().UTC()
+	var location personfacts.TargetDescriptor
+	for _, target := range catalog.Targets {
+		if target.Slug == store.AttributeSlugLocation {
+			location = target
+		}
+	}
+	const excerpt = "I live in Test City."
+	_, err = f.Store.ApplyPersonFactGenerationContext(ctx, personfacts.GenerationInput{
+		PersonID: person.ID, SourceCursors: []personfacts.SourceCursor{{Lane: "mail", Start: "a", End: "b"}},
+		ProgramID: "fixture", ProgramVersion: "v1", ProgramFingerprint: strings.Repeat("a", 64), CatalogFingerprint: "fixture",
+		Provider: "fixture", ProviderVersion: "v1", Model: "fixture", ModelVersion: "v1", ResolvedAt: now,
+		Policy: personfacts.PolicyContext{ProviderPolicyFingerprint: "fixture"},
+		Claims: []personfacts.ProposedClaim{{
+			Target: location, Relation: personfacts.RelationSupport, SubmittedValue: []byte(`"Test City"`), Origin: personfacts.OriginExtraction,
+			Evidence: []personfacts.EvidenceInput{{
+				PersonID: person.ID, SubjectPersonID: &person.ID, SubjectRef: "synthetic", IdentityScore: 990,
+				SourceClass: personfacts.EvidenceArchive, Directness: personfacts.DirectOther, Authority: personfacts.AuthorityOrdinary,
+				SourceRef: "message:location", SourceVersion: "v1", EventTime: now, RecordedTime: now,
+				Excerpt: excerpt, ContentSHA256: strings.Repeat("b", 64), SpanStart: new(int64(0)), SpanEnd: new(int64(len(excerpt))),
+			}},
+		}},
+	}, researchMailAligner{})
+	require.NoError(t, err)
+	require.Empty(t, cities())
 	page := lookup("first")
 	attempt := page.Attempts[0].Attempt
 	require.Equal(t, "succeeded", attempt.State)
@@ -354,12 +394,9 @@ func TestTakeBackPersonResearchHTTP(t *testing.T) {
 		Source: job.Source, SourceRef: job.SourceRef, IsCurrent: &job.IsCurrent,
 	})
 	require.NoError(t, err)
-	cities := func() []store.PersonAttributeValue {
-		values, err := f.Store.ListPersonAttributeValuesContext(ctx, person.ID, store.PersonAttributeQuery{DefinitionSlug: store.AttributeSlugLocation})
-		require.NoError(t, err)
-		return values
-	}
-	require.Len(t, cities(), 1)
+	firstCities := cities()
+	require.Len(t, firstCities, 1)
+	require.Equal(t, new("Test City"), firstCities[0].Value.Text)
 	takeBack := fmt.Sprintf("%s/research/attempts/%d/take-back", path, attempt.ID)
 	assert.Equal(t, 404, post(path+"/research/attempts/999999/take-back").Code)
 	rr := post(takeBack)

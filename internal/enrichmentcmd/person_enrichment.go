@@ -817,6 +817,9 @@ func (row enrichmentHistoryRow) write(w io.Writer) error {
 }
 
 func enrichmentOutcome(a enrichment.PersonEnrichmentAttempt, p personenrichment.ProviderProfile) string {
+	if a.TakenBackAt != nil {
+		return "Taken back: you said this is another person"
+	}
 	if a.FailureClass != nil {
 		switch personenrichment.FailureClass(*a.FailureClass) {
 		case personenrichment.FailureOwnerRejected:

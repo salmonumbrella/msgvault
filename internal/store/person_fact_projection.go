@@ -671,7 +671,7 @@ func (s *Store) resolvePersonFactTargetWithOrganizationLocksTx(
 	}
 
 	policy := personfacts.DefaultPolicyV1()
-	if projectable && eligibility.FreeTextField && personfacts.EligibleForTextGrouping(descriptor) {
+	if (projectable || w != nil) && eligibility.FreeTextField && personfacts.EligibleForTextGrouping(descriptor) {
 		policy = personfacts.DefaultPolicyV2()
 	}
 	resolver, err := personfacts.NewResolver(policy)
@@ -683,7 +683,7 @@ func (s *Store) resolvePersonFactTargetWithOrganizationLocksTx(
 	if err != nil {
 		return false, err
 	}
-	var removed []personfacts.CurrentProjection
+	var removed bool
 	if w != nil && (projectable || eligibility.Attribute != nil) {
 		withdrawalCurrent := current
 		if !projectable {
@@ -694,11 +694,11 @@ func (s *Store) resolvePersonFactTargetWithOrganizationLocksTx(
 				return false, err
 			}
 		}
-		removed, err = w.withdraw(ctx, s, tx, generation.PersonID, withdrawalCurrent, resolvedClaims, resolver, descriptor, resolvedAt, transactionTime)
+		removed, err = w.withdraw(ctx, s, tx, generation.PersonID, withdrawalCurrent, resolvedClaims, chronology, resolver, descriptor, eligibility.Attribute, resolvedAt, transactionTime)
 		if err != nil {
 			return false, err
 		}
-		if projectable && len(removed) > 0 {
+		if projectable && removed {
 			current, err = projector.loadCurrent(ctx, generation.PersonID, descriptor)
 			if err != nil {
 				return false, err
@@ -817,7 +817,7 @@ func (s *Store) resolvePersonFactTargetWithOrganizationLocksTx(
 		decisionIndex[resolution.Decisions[index].ClaimKey] = index
 	}
 	sortPersonFactProjectionPlans(resolution.Projections)
-	changed := len(withdrawn) > 0 || len(removed) > 0
+	changed := len(withdrawn) > 0 || removed
 	for _, projection := range withdrawn {
 		if index, exists := decisionIndex[projection.ClaimKey]; exists && resolution.Decisions[index].Projection == nil {
 			ref := projection.Ref
@@ -913,11 +913,6 @@ func (s *Store) resolvePersonFactTargetWithOrganizationLocksTx(
 	sameDirection := func(a, b *personfacts.NormalizedValue) bool {
 		return a != nil && b != nil && personfacts.DirectionKey(resolver.Policy.Version, descriptor, *a) ==
 			personfacts.DirectionKey(resolver.Policy.Version, descriptor, *b)
-	}
-	for _, old := range removed {
-		if !slices.ContainsFunc(remaining, func(item personfacts.CurrentProjection) bool { return sameDirection(&old.Normalized, &item.Normalized) }) {
-			w.answer.Removed = append(w.answer.Removed, w.rows[old.Ref])
-		}
 	}
 	for _, decision := range resolution.Decisions {
 		claim := claimByKey[decision.ClaimKey]

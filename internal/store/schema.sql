@@ -1187,8 +1187,6 @@ CREATE INDEX IF NOT EXISTS idx_person_fact_resolutions_person_target
     ON person_fact_resolutions(person_id, target_kind, target_key, id DESC);
 CREATE INDEX IF NOT EXISTS idx_person_fact_decisions_person
     ON person_fact_decisions(person_id, id DESC);
-CREATE INDEX IF NOT EXISTS idx_person_fact_decisions_claim
-    ON person_fact_decisions(claim_id, person_id);
 CREATE INDEX IF NOT EXISTS idx_person_fact_decisions_projection
     ON person_fact_decisions(person_id, projection_kind, projection_row_id);
 CREATE INDEX IF NOT EXISTS idx_person_fact_pin_events_latest

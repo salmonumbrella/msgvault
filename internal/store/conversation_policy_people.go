@@ -324,7 +324,6 @@ func (s *Store) resolvePolicyFactTargetsTx(ctx context.Context, tx *loggedTx, pe
 	}
 	if w != nil {
 		input.EvidenceStatusChanges = w.changes
-		input.Policy = w.policy
 	}
 	prepared, err := personfacts.PreparePersonFactGeneration(ctx, input, nil)
 	if err != nil {
@@ -353,21 +352,17 @@ func (s *Store) resolvePolicyFactTargetsTx(ctx context.Context, tx *loggedTx, pe
 	changed := false
 	for _, target := range sortedPersonFactTouchedTargets(targets) {
 		var policy personfacts.PolicyContext
-		if w != nil {
-			policy = w.policy
-		} else {
-			latestID, exists, err := latestPersonFactTargetGenerationIDTx(ctx, tx, person, target.Kind, target.Key)
+		latestID, exists, err := latestPersonFactTargetGenerationIDTx(ctx, tx, person, target.Kind, target.Key)
+		if err != nil {
+			return err
+		}
+		if exists {
+			latest, err := s.loadPersonFactGenerationByIDTx(ctx, tx, latestID)
 			if err != nil {
 				return err
 			}
-			if exists {
-				latest, err := s.loadPersonFactGenerationByIDTx(ctx, tx, latestID)
-				if err != nil {
-					return err
-				}
-				if policy, err = s.personFactProfilePolicyTx(ctx, tx, latest.Policy.ProviderPolicyFingerprint); err != nil {
-					return err
-				}
+			if policy, err = s.personFactProfilePolicyTx(ctx, tx, latest.Policy.ProviderPolicyFingerprint); err != nil {
+				return err
 			}
 		}
 		descriptor, eligibility, err := s.loadPersonFactTargetDescriptorTx(

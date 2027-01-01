@@ -753,6 +753,7 @@ func testPersonEnrichmentCommandDeps(
 }
 
 func TestPersonEnrichmentLookupOutcome(t *testing.T) {
+	assert.Equal(t, "Taken back: you said this is another person", enrichmentOutcome(enrichment.PersonEnrichmentAttempt{State: "succeeded", TakenBackAt: new(time.Now())}, personenrichment.ProviderProfile{}))
 	assert.Contains(t, enrichmentOutcome(enrichment.PersonEnrichmentAttempt{State: "suppressed", AttemptCount: 1}, personenrichment.ProviderProfile{}), "Nothing saved")
 	for _, tc := range []struct{ state, class, want string }{
 		{"retry_wait", "transient", "Waiting to retry"}, {"pending", "", "Waiting for the provider"}, {"succeeded", "", "Found"}, {"identity_rejected", "identity_rejected", "Not saved"},

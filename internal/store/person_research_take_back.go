@@ -68,13 +68,14 @@ func (s *Store) TakeBackPersonResearchAttemptContext(ctx context.Context, person
 				}
 				return err
 			}
-			var saved, generation sql.NullString
-			var fingerprint string
+			var saved sql.NullString
+			var generation sql.NullInt64
 			var done bool
 			err := tx.QueryRowContext(ctx, `SELECT take_back_result, completed_at IS NOT NULL,
-				CASE WHEN state = 'succeeded' THEN fact_generation_key END, profile_fingerprint
-				FROM person_enrichment_attempts WHERE person_id = ? AND id = ?`+s.dialect.SelectForUpdate(),
-				personID, attemptID).Scan(&saved, &done, &generation, &fingerprint)
+				(SELECT g.id FROM person_fact_generations g
+					WHERE g.person_id = a.person_id AND g.generation_key = a.fact_generation_key AND a.state = 'succeeded')
+				FROM person_enrichment_attempts a WHERE person_id = ? AND id = ?`+s.dialect.SelectForUpdate(),
+				personID, attemptID).Scan(&saved, &done, &generation)
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrProfileValueNotFound
 			}
@@ -88,7 +89,7 @@ func (s *Store) TakeBackPersonResearchAttemptContext(ctx context.Context, person
 				return enrichment.ErrResearchInProgress
 			}
 			if generation.Valid {
-				if err := s.withdrawResearchFactsTx(ctx, tx, personID, generation.String, fingerprint, answer); err != nil {
+				if err := s.withdrawResearchFactsTx(ctx, tx, personID, generation.Int64, answer); err != nil {
 					return err
 				}
 			}
@@ -101,20 +102,18 @@ func (s *Store) TakeBackPersonResearchAttemptContext(ctx context.Context, person
 				s.personEnrichmentTime(), string(data), attemptID); err != nil {
 				return err
 			}
-			// Older successful attempts have no recorded IDs and may still support this binding.
+			// A binding verified before its first recorded attempt predates attribution.
 			_, err = tx.ExecContext(ctx, `DELETE FROM person_enrichment_provider_identities AS binding
 				WHERE person_id = ? AND EXISTS (
 					SELECT 1 FROM person_enrichment_attempt_identities i
 					WHERE i.attempt_id = ? AND i.provider_namespace = binding.provider_namespace
 						AND i.provider_person_id = binding.provider_person_id
-				) AND NOT EXISTS (
-					SELECT 1 FROM person_enrichment_attempts a
-					JOIN person_enrichment_profiles p ON p.fingerprint = a.profile_fingerprint
-					LEFT JOIN person_enrichment_attempt_identities i ON i.attempt_id = a.id
-					WHERE a.person_id = binding.person_id AND a.state = 'succeeded'
-						AND p.provider_namespace = binding.provider_namespace
-						AND ((i.attempt_id IS NULL AND a.generated_schema = FALSE)
-							OR (a.taken_back_at IS NULL AND i.provider_person_id = binding.provider_person_id))
+				) AND EXISTS (
+					SELECT COUNT(*) FROM person_enrichment_attempts a
+					JOIN person_enrichment_attempt_identities i ON i.attempt_id = a.id
+					WHERE a.person_id = binding.person_id AND i.provider_namespace = binding.provider_namespace
+						AND i.provider_person_id = binding.provider_person_id
+					HAVING MIN(a.completed_at) <= binding.verified_at AND COUNT(*) = COUNT(a.taken_back_at)
 				)`, personID, attemptID)
 			return err
 		})
@@ -123,28 +122,22 @@ func (s *Store) TakeBackPersonResearchAttemptContext(ctx context.Context, person
 }
 
 type researchWithdrawal struct {
-	policy  personfacts.PolicyContext
-	changes []personfacts.EvidenceStatusChange
-	rows    map[personfacts.ProjectionRef]string
-	answer  *PersonResearchTakeBack
+	generationID int64
+	changes      []personfacts.EvidenceStatusChange
+	answer       *PersonResearchTakeBack
 }
 
-func (s *Store) withdrawResearchFactsTx(ctx context.Context, tx *loggedTx, personID int64, generation, fingerprint string, answer *PersonResearchTakeBack) error {
+func (s *Store) withdrawResearchFactsTx(ctx context.Context, tx *loggedTx, personID, generationID int64, answer *PersonResearchTakeBack) error {
 	if err := s.lockProfileIdentityKeyTxContext(ctx, tx, "person-fact-generation", personID); err != nil {
 		return err
 	}
-	policy, err := s.personFactProfilePolicyTx(ctx, tx, fingerprint)
-	if err != nil {
-		return err
-	}
-	w := &researchWithdrawal{policy: policy, answer: answer, rows: make(map[personfacts.ProjectionRef]string)}
+	w := &researchWithdrawal{generationID: generationID, answer: answer}
 	rows, err := tx.QueryContext(ctx, `SELECT e.id, e.evidence_key, e.source_version
 		FROM person_fact_evidence e WHERE e.person_id = ? AND EXISTS (
 			SELECT 1 FROM person_fact_claim_evidence ce
 			JOIN person_fact_claims c ON c.id = ce.claim_id
-			JOIN person_fact_generations g ON g.id = c.generation_id
-			WHERE ce.evidence_id = e.id AND g.generation_key = ? AND g.person_id = e.person_id
-		) ORDER BY e.id`, personID, generation)
+			WHERE ce.evidence_id = e.id AND c.generation_id = ?
+		) ORDER BY e.id`, personID, generationID)
 	if err != nil {
 		return err
 	}
@@ -162,63 +155,162 @@ func (s *Store) withdrawResearchFactsTx(ctx context.Context, tx *loggedTx, perso
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	if _, err := s.researchFindings(ctx, tx, nil, personID, w); err != nil {
-		return err
-	}
 	return s.resolvePolicyFactTargetsTx(ctx, tx, personID, evidence, "research-take-back", strconv.FormatInt(answer.AttemptID, 10), w)
 }
 
 func (w *researchWithdrawal) withdraw(
 	ctx context.Context, s *Store, tx *loggedTx, personID int64, current []personfacts.CurrentProjection,
-	claims []personfacts.ResolvedClaim, resolver personfacts.Resolver, target personfacts.TargetDescriptor,
-	resolvedAt, now time.Time,
-) ([]personfacts.CurrentProjection, error) {
-	// Resolve once without pins or current values to find values the remaining claims would save.
-	resolverClaims, _ := personFactResolverClaims(claims)
-	resolution, err := resolver.Resolve(personfacts.ResolutionInput{
-		PersonID: personID, Target: target, ResolvedAt: resolvedAt, Policy: w.policy, Claims: resolverClaims,
-	})
+	claims []personfacts.ResolvedClaim, chronology map[string]personFactClaimChronology,
+	resolver personfacts.Resolver, target personfacts.TargetDescriptor, definition *AttributeDefinition, resolvedAt, now time.Time,
+) (bool, error) {
+	label := "Role"
+	if definition != nil {
+		label = definition.Label
+	}
+	directions := make(map[string]string)
+	touched := make(map[string]bool)
+	for _, c := range claims {
+		if c.Claim.Relation == personfacts.RelationSupport && c.Normalized != nil {
+			key := personfacts.DirectionKey(resolver.Policy.Version, target, *c.Normalized)
+			directions[c.ClaimKey] = key
+			if chronology[c.ClaimKey].GenerationID == w.generationID {
+				touched[key] = true
+			}
+		}
+	}
+
+	// A job can be revised in place. Only its last writer describes the saved value.
+	rows, err := tx.QueryContext(ctx, `SELECT d.projection_row_id, c.claim_key, r.generation_id, r.resolved_at,
+		COALESCE(v.source_ref, j.source_ref, '') = ? || d.decision_key,
+		COALESCE(j.source = 'user', FALSE) OR EXISTS (
+			SELECT 1 FROM person_attribute_values u WHERE u.person_id = v.person_id
+				AND u.definition_id = v.definition_id AND u.ordinal = v.ordinal
+				AND u.superseded_at IS NULL AND u.source = 'user'),
+		j.description IS NOT NULL OR j.address_id IS NOT NULL
+		FROM person_fact_resolutions r
+		JOIN person_fact_decisions d ON d.resolution_id = r.id
+		JOIN person_fact_claims c ON c.id = d.claim_id
+		LEFT JOIN person_attribute_values v ON d.projection_kind = 'person_attribute'
+			AND v.id = d.projection_row_id AND v.person_id = r.person_id
+		LEFT JOIN employments j ON d.projection_kind = 'employment'
+			AND j.id = d.projection_row_id AND j.person_id = r.person_id
+		WHERE r.person_id = ? AND r.target_kind = ? AND r.target_key = ?
+			AND d.action = 'applied' AND d.projection_row_id IS NOT NULL ORDER BY d.id DESC`,
+		personFactDecisionSourceRefPrefix, personID, target.Kind, target.Key)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	applied := make(map[string]bool)
-	for _, decision := range resolution.Decisions {
-		if decision.Action == personfacts.DecisionApplied {
-			applied[decision.ClaimKey] = true
+	defer func() { _ = rows.Close() }()
+	type save struct {
+		id, generation int64
+		at             personFactTimestamp
+		direction      string
+		owner, extra   bool
+	}
+	var saves []save
+	seen := make(map[int64]bool)
+	for rows.Next() {
+		var row save
+		var claim string
+		var owned bool
+		if err := rows.Scan(&row.id, &claim, &row.generation, &row.at, &owned, &row.owner, &row.extra); err != nil {
+			return false, err
 		}
-	}
-	supported := make(map[string]bool)
-	for _, claim := range claims {
-		if applied[claim.ClaimKey] && claim.Claim.Relation == personfacts.RelationSupport && claim.Normalized != nil {
-			supported[personfacts.DirectionKey(resolver.Policy.Version, target, *claim.Normalized)] = true
-		}
-	}
-	var removed []personfacts.CurrentProjection
-	for _, item := range current {
-		if _, ok := w.rows[item.Ref]; !ok {
+		if seen[row.id] {
 			continue
 		}
-		if supported[personfacts.DirectionKey(resolver.Policy.Version, target, item.Normalized)] {
-			continue
+		seen[row.id] = true
+		row.direction = directions[claim]
+		if touched[row.direction] && (owned || row.owner) {
+			saves = append(saves, row)
 		}
-		if item.Ref.Kind == personFactProjectionKindEmployment {
-			job, err := getEmploymentTx(ctx, tx, item.Ref.RowID)
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+
+	// Replay from an empty field. Permission changes and pins affect future writes,
+	// not whether the remaining evidence could justify the original save.
+	supported := func(direction string, generation int64, at time.Time) (bool, error) {
+		var candidates []personfacts.ResolvedClaim
+		for _, c := range claims {
+			if generation == 0 || chronology[c.ClaimKey].GenerationID <= generation {
+				c.Claim.Target.Revision = target.Revision
+				candidates = append(candidates, c)
+			}
+		}
+		if target.Kind == personfacts.TargetEmployment {
+			var err error
+			candidates, err = s.reconcilePersonFactEmploymentClaimsTx(ctx, tx, personID, candidates, chronology, resolver, false)
 			if err != nil {
-				return nil, err
+				return false, err
+			}
+		}
+		input, _ := personFactResolverClaims(candidates)
+		result, err := resolver.Resolve(personfacts.ResolutionInput{
+			PersonID: personID, Target: target, ResolvedAt: at, Claims: input,
+			Policy: personfacts.PolicyContext{AllowSensitive: true},
+		})
+		if err != nil {
+			return false, err
+		}
+		if target.Kind == personfacts.TargetEmployment {
+			if err := reconcilePersonFactEmploymentCompetition(&result, candidates); err != nil {
+				return false, err
+			}
+		}
+		for _, decision := range result.Decisions {
+			if decision.Action == personfacts.DecisionApplied && directions[decision.ClaimKey] == direction {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	live := make(map[int64]personfacts.CurrentProjection, len(current))
+	for _, item := range current {
+		live[item.Ref.RowID] = item
+	}
+	changed := false
+	for _, row := range saves {
+		item, present := live[row.id]
+		if !present && !row.owner {
+			continue
+		}
+		if ok, err := supported(row.direction, row.generation, row.at.Time); err != nil {
+			return false, err
+		} else if ok {
+			continue
+		}
+		if row.owner || row.extra || personfacts.DirectionKey(resolver.Policy.Version, target, item.Normalized) != row.direction {
+			if row.owner || target.Kind == personfacts.TargetEmployment {
+				w.answer.Kept = append(w.answer.Kept, label)
+			}
+			continue
+		}
+		if ok, err := supported(row.direction, 0, resolvedAt); err != nil {
+			return false, err
+		} else if ok {
+			continue
+		}
+		if target.Kind == personfacts.TargetEmployment {
+			job, err := getEmploymentTx(ctx, tx, row.id)
+			if err != nil {
+				return false, err
 			}
 			if _, err = retractEmploymentProjectionTx(ctx, tx, job); err != nil {
-				return nil, err
+				return false, err
 			}
 		} else {
 			until := now
 			if until.Before(item.ActiveFrom) {
 				until = item.ActiveFrom
 			}
-			if _, err := s.closePersonAttributeValueTx(ctx, tx, item.Ref.RowID, until, now); err != nil {
-				return nil, err
+			if _, err := s.closePersonAttributeValueTx(ctx, tx, row.id, until, now); err != nil {
+				return false, err
 			}
 		}
-		removed = append(removed, item)
+		w.answer.Removed = append(w.answer.Removed, label)
+		changed = true
 	}
-	return removed, nil
+	return changed, nil
 }
