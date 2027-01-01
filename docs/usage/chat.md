@@ -1459,7 +1459,7 @@ require `--allow-profile-writes` (plus `--http-allow-writes` over HTTP).
 | `list_person_groups` | List groups in saved order with IDs and member counts. | None |
 | `list_person_categories` | List tags and person counts. Use a tag as the Directory `category` filter. | None |
 | `create_person_group` | Create an empty group with the default icon. If the name is taken, use the ID from `list_person_groups`. | `name` |
-| `add_to_person_group` | Add saved people and return only newly added IDs. Look up missing IDs with `search_people` or `list_directory_people`. | `group_id`, `person_ids` (1–500 unique IDs) |
+| `add_to_person_group` | Add saved people and return only newly added IDs. Use `person_id` from `search_people`, never its `id`, or `id` from `list_directory_people`. | `group_id`, `person_ids` (1–500 unique IDs) |
 | `remove_from_person_group` | Remove members and return only removed IDs. | `group_id`, `person_ids` (1–500 unique IDs) |
 | `set_person_contact_list` | Set an audited A/B/C/D contact interval after confirmation. Requires an expected value ID for replacement and atomically checks absence for first creation. Signal tiers never assign lists automatically. | `person_id`, `list`, `expected_value_id` |
 
