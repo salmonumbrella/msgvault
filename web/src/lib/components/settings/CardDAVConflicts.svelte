@@ -11,8 +11,7 @@
   import CardDAVConflictDecisionModal from './CardDAVConflictDecisionModal.svelte';
 
   let { controller }: { controller: CardDAVConflictsController } = $props();
-  let decision = $state<{ choice: CardDAVConflictChoice; id: number; revision: number }>();
-  const activeChoice = $derived(decision?.choice);
+  let activeChoice = $state<CardDAVConflictChoice>();
   let decisionTrigger = $state<HTMLButtonElement>();
   let conflictsHeading = $state<HTMLHeadingElement>();
   let detailHeading = $state<HTMLHeadingElement>();
@@ -32,7 +31,7 @@
     if (controller.unavailable) {
       const shouldFocusUnavailable = surfaceHadFocus;
       focusContext += 1;
-      decision = undefined;
+      activeChoice = undefined;
       decisionTrigger = undefined;
       handledFocusKey = 0;
       if (shouldFocusUnavailable) void focusUnavailableSurface(focusContext);
@@ -59,35 +58,27 @@
   }
 
   function openDecision(choice: CardDAVConflictChoice, event: MouseEvent): void {
-    const detail = controller.selectedDetail;
-    if (!detail || !controller.isResolutionAllowed(choice)) return;
+    if (!controller.isResolutionAllowed(choice)) return;
     surfaceHadFocus = true;
     decisionTrigger = event.currentTarget as HTMLButtonElement;
-    decision = { choice, id: detail.id, revision: detail.review_revision };
+    activeChoice = choice;
   }
-
-  $effect(() => {
-    if (!decision || controller.pendingResolutionID !== undefined) return;
-    const detail = controller.selectedDetail;
-    if (decision.id !== detail?.id || decision.revision !== detail.review_revision) {
-      decision = undefined;
-      if (detail) controller.resolutionError = 'The comparison changed. Review the latest versions and choose again.';
-    }
-  });
 
   async function closeDecision(): Promise<void> {
     if (controller.pendingResolutionID !== undefined) return;
-    decision = undefined;
+    activeChoice = undefined;
     await tick();
     if (decisionTrigger?.isConnected) decisionTrigger.focus();
     else if (detailHeading?.isConnected) detailHeading.focus();
   }
 
   async function confirmDecision(): Promise<void> {
-    if (!decision || decision.revision !== controller.selectedDetail?.review_revision) return;
-    const outcome = await controller.resolve(decision.id, decision.choice);
+    const choice = activeChoice;
+    const id = controller.selectedDetail?.id;
+    if (!choice || id === undefined) return;
+    const outcome = await controller.resolve(id, choice);
     if (outcome.kind === 'error' || outcome.kind === 'ignored') return;
-    decision = undefined;
+    activeChoice = undefined;
     await tick();
     if (outcome.kind !== 'resolved') {
       if (decisionTrigger?.isConnected) decisionTrigger.focus();

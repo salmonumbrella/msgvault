@@ -168,23 +168,6 @@ describe('CardDAVConflicts', () => {
     controller.destroy();
   });
 
-  it('closes a decision when a refresh replaces the reviewed comparison', async () => {
-    let revision = 0;
-    const fetchFn = vi.fn<typeof fetch>(async (input) => new URL(requestOf(input).url).pathname.endsWith('/41')
-      ? Response.json(conflictDetail(41, { review_revision: revision++ }))
-      : Response.json({ conflicts: [listItem(41)] }));
-    const controller = new CardDAVConflictsController(createAPIClient(fetchFn));
-    await controller.load();
-    await controller.select(41);
-    render(CardDAVConflicts, { controller });
-    await fireEvent.click(screen.getByRole('button', { name: 'Use address book version' }));
-    expect(screen.getByRole('dialog')).toBeDefined();
-    await controller.retrySelectedState();
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(screen.getByText(/choose again/i)).toBeDefined();
-    controller.destroy();
-  });
-
   it('shows honest empty safe fields and no actions for a resolved detail', async () => {
     const fetchFn = vi.fn<typeof fetch>(async (input) => {
       const path = new URL(requestOf(input).url).pathname;

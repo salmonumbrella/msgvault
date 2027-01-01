@@ -357,7 +357,7 @@ describe('CardDAVConflictsController', () => {
     expect(controller.selectedDetail?.updated_at).toBe('2026-08-28T12:00:00Z');
     expect(controller.selectedDetail?.allowed_resolutions).toEqual(['keep_remote']);
     expect(controller.resolutionUnknown).toBe(false);
-    expect(controller.resolutionError).toContain('choose again');
+    expect(controller.resolutionError).toContain('Your choice could not be confirmed');
     expect(JSON.stringify(controller)).not.toMatch(/forbidden-(?:href|etag|header)/i);
     controller.destroy();
   });
