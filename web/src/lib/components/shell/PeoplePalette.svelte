@@ -349,7 +349,8 @@
 
   function act(person: PalettePerson, action: PersonAction): void {
     if (action === 'open') openPerson(person);
-    else if (action === 'note') noteFor = person;
+    // A copy for each form, so that a save can tell its own form from one opened later.
+    else if (action === 'note') noteFor = { ...person };
     else {
       picker = { person, kind: action, query };
       query = '';
@@ -361,6 +362,13 @@
       say({ text: saved === 'Note saved' ? `Note saved for ${person.label}` : `${person.label}: ${saved}` });
       if (noteFor?.id === person.id) noteFor = undefined;
       onchanged(person.id);
+    };
+  }
+
+  /** An open form shows its own failure. */
+  function noteFailed(person: PalettePerson): (failed: string) => void {
+    return (failed) => {
+      if (noteFor !== person) say({ text: `${person.label}: ${failed}`, tone: 'error' });
     };
   }
 
@@ -413,7 +421,8 @@
   {#each noteFor ? [noteFor] : [] as person (person.id)}
     <div class="note" {@attach (node) => node.querySelector('textarea')?.focus()}>
       <p>Note about {person.label}</p>
-      <NoteComposer {client} personID={person.id} onAnnounce={noteSaved(person)} />
+      <NoteComposer {client} personID={person.id} onAnnounce={noteSaved(person)}
+        onFailure={noteFailed(person)} />
     </div>
   {/each}
 {/snippet}

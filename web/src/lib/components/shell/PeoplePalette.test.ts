@@ -463,6 +463,39 @@ it('keeps a note as her unsent draft through Escape, and saves it with Cmd+Enter
   await text(/^Note saved for Ada Rivers$/);
   expect(screen.queryByRole('textbox', { name: 'Note' })).toBeNull();
   expect(sent).toEqual([['POST', saveURL, { kind: 'note', body: 'Sent the deck', person_ids: [7] }]]);
+
+  // A failure that arrives after its form was left is said with her name, though the form was opened again.
+  const escape = () => fireEvent.keyDown(noteBox(), { key: 'Escape' });
+  const reopen = async () => {
+    await escape();
+    await key('ArrowRight');
+    await key('n');
+  };
+  const inline = /^Couldn't save the note$/;
+  const named = /^Ada Rivers: Couldn't save the note$/;
+  type Leave = (rerender: ReturnType<typeof findAda>['rerender']) => Promise<unknown>;
+  const ways: [Leave, RegExp][] = [
+    [async () => {}, inline],
+    [escape, named],
+    [(rerender) => rerender({ open: false }), named],
+    [reopen, named],
+  ];
+  for (const [leave, said] of ways) {
+    cleanup();
+    render(FlashBanner);
+    let answer!: (response: Response) => void;
+    const failing = renderPalette(() => people(person(7, 'Ada Rivers')), undefined, undefined, {
+      [saveURL]: () => new Promise<Response>((resolve) => (answer = resolve)),
+    });
+    await act('n');
+    await fireEvent.input(noteBox(), { target: { value: 'Sent the slides' } });
+    await fireEvent.keyDown(noteBox(), { key: 'Enter', metaKey: true });
+    await waitFor(() => expect(failing.sent).toHaveLength(1));
+    await leave(failing.rerender);
+    answer(Response.json({ message: 'Synthetic refusal' }, { status: 500 }));
+    await text(said);
+    expect(screen.queryByText(said === inline ? named : inline)).toBeNull();
+  }
 });
 
 it('creates a group from the typed name, and Undo takes the person out again', async () => {

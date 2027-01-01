@@ -17,8 +17,13 @@
   import NoteBodyField from './NoteBodyField.svelte';
   import { NOTE_KINDS, type NoteKind } from './kinds';
 
-  let { client, personID, onAnnounce }:
-    { client: APIClient; personID: number; onAnnounce?: (message: string) => void } = $props();
+  let { client, personID, onAnnounce, onFailure }: {
+    client: APIClient;
+    personID: number;
+    onAnnounce?: (message: string) => void;
+    /** A save failed. Gets the sentence shown here, which nobody sees if the composer is gone by now. */
+    onFailure?: (message: string) => void;
+  } = $props();
 
   const draft = (field: string) => textDraft('note', String(untrack(() => personID)), field);
   const drafts = { body: draft('body'), followUp: draft('follow-up'), kind: draft('kind'), date: draft('date') };
@@ -104,6 +109,7 @@
         message: `Couldn't save the ${!line ? 'note' : text ? 'note or the follow-up' : 'follow-up'}`,
         details: cause instanceof Error ? cause.message : undefined,
       };
+      onFailure?.(failure.message);
     } finally {
       savingNotes.delete(id);
       await tick();
