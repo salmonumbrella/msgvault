@@ -300,8 +300,8 @@ be non-negative. The server returns the saved entry. Saving again ignores
 case, accents and extra spaces, updates the wording, count and time, and
 increments `run_count`.
 
-If a backup or another long job blocks the save for 10 seconds, the server
-returns `503` with `operation_in_progress`. Retry the save later.
+If a backup or another long job blocks saving, pinning, deleting or clearing
+for 10 seconds, the server returns `503` with `operation_in_progress`. Retry later.
 
 All history routes are owner-only and return `Cache-Control: no-store`.
 The server keeps all pins and the 500 most recent unpinned questions.
