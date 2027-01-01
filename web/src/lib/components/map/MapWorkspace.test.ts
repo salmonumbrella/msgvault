@@ -1,7 +1,9 @@
-import { fireEvent, render, screen, within } from '@testing-library/svelte';
+import { getFlashes } from '@kenn-io/kit-ui';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createAPIClient } from '../../api/client';
+import { MapViews } from '../../map/views.svelte';
 import MapWorkspace from './MapWorkspace.svelte';
 import { placed } from './people.test-support';
 
@@ -15,12 +17,27 @@ const people = [
   placed(3, '', 178.44, -18.14, { address: '1 Example Road, Suva', pin_source: 'saved_point' }),
 ];
 
-function setup(props: { query?: string; chosen?: number[] } = {}, respond = () => Response.json({ people })) {
-  const handlers = { onOpenPerson: vi.fn(), onShowEveryone: vi.fn() };
-  const client = createAPIClient(async () => respond());
-  const view = render(MapWorkspace, { client, query: '', chosen: [], ...handlers, ...props });
-  return { ...handlers, ...view };
+const lisbon = { id: 1, name: 'Lisbon', west: -10, south: 38, east: -9, north: 39, query: 'harbour' };
+const fiji = { id: 2, name: 'Fiji', west: 170, south: -20, east: 190, north: -14, query: '' };
+
+type Props = { query?: string; chosen?: number[]; view?: number | null };
+
+function setup(props: Props = {}, respond = () => Response.json({ people }), respondViews = () => Response.json({ revision: 2, views: [lisbon, fiji] })) {
+  const handlers = { onOpenPerson: vi.fn(), onShowEveryone: vi.fn(), beforeRead: vi.fn(), onViewChange: vi.fn(), onViewDeleted: vi.fn() };
+  const client = createAPIClient(async (input) => {
+    const request = input as Request;
+    if (!new URL(request.url).pathname.endsWith('/map/views')) return respond();
+    if (request.method !== 'PUT') return respondViews();
+    const saved = await request.json();
+    return Response.json({ ...saved, revision: saved.revision + 1 });
+  });
+  const views = new MapViews(client);
+  const view = render(MapWorkspace, { client, query: '', chosen: [], views, view: null, ...handlers, ...props });
+  return { ...handlers, ...view, views };
 }
+
+/** The saved view's own button, which the header's button shares a name with once it is chosen. */
+const row = async (name: string) => within(await screen.findByRole('dialog', { name: 'Saved views' })).findByRole('button', { name });
 
 const status = (text: string) => screen.findByText(text, { selector: '[role="status"]' });
 const canvas = () => screen.getByRole('region', { name: 'World map' });
@@ -119,6 +136,63 @@ describe('MapWorkspace', () => {
     expect(onShowEveryone).toHaveBeenCalledOnce();
     const list = screen.getByRole('complementary', { name: 'People' });
     expect(list.contains(document.activeElement)).toBe(true);
+  });
+
+  it('moves the map to a chosen view and asks for its address and filter', async () => {
+    const { onViewChange, views } = setup();
+    await status('3 in view, of 3 on the map');
+
+    await press('Views');
+    await fireEvent.click(await row('Fiji'));
+    expect(canvas().textContent).toContain('area 170,-20,190,-14');
+    expect(canvas().textContent).not.toContain('at once');
+    expect(onViewChange).toHaveBeenLastCalledWith({ mapView: 2, mapQuery: '' }, 'push');
+    expect(views.last).toEqual(fiji);
+    expect(screen.queryByRole('dialog', { name: 'Saved views' })).toBeNull();
+  });
+
+  it('opens the view in the address at once, over a link\'s people, with its filter as saved now', async () => {
+    const { onViewChange } = setup({ view: 1, chosen: [1, 3] });
+    await waitFor(() => expect(canvas().textContent).toContain('area -10,38,-9,39 at once'));
+    expect(onViewChange).toHaveBeenLastCalledWith({ mapView: 1, mapQuery: 'harbour' }, 'replace');
+    expect(screen.getByRole('button', { name: 'Lisbon' })).toBeTruthy();
+    expect(screen.getByText('2 chosen people')).toBeTruthy();
+  });
+
+  it('drops a deleted view from the address and says so', async () => {
+    const { onViewChange } = setup({ view: 9 });
+    await waitFor(() => expect(getFlashes().map((flash) => flash.message)).toContain('That view was deleted.'));
+    expect(onViewChange).toHaveBeenCalledWith({ mapView: null }, 'replace');
+    expect(canvas().textContent).not.toContain('area');
+  });
+
+  it('keeps the address while the views cannot load, and opens it after Retry', async () => {
+    let failing = true;
+    const { onViewChange } = setup({ view: 2 }, undefined,
+      () => (failing ? Response.json({ message: 'No archive' }, { status: 500 }) : Response.json({ revision: 2, views: [fiji] })));
+    await status('3 in view, of 3 on the map');
+
+    await press('Views');
+    expect(await screen.findByText("Couldn't load your views.")).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save current view…' }).disabled).toBe(true);
+    expect(onViewChange).not.toHaveBeenCalled();
+
+    failing = false;
+    await press('Retry');
+    await waitFor(() => expect(canvas().textContent).toContain('area 170,-20,190,-14 at once'));
+  });
+
+  it('moves a view with Alt+Down, keeps focus on it and says where it went', async () => {
+    const { views } = setup();
+    await status('3 in view, of 3 on the map');
+    await press('Views');
+    const button = await row('Lisbon');
+    button.focus();
+
+    await fireEvent.keyDown(button, { key: 'ArrowDown', altKey: true });
+    expect(await screen.findByText('Lisbon, 2 of 2')).toBeTruthy();
+    expect(views.list!.map((view) => view.name)).toEqual(['Fiji', 'Lisbon']);
+    await waitFor(() => expect(document.activeElement).toBe(button));
   });
 
   it('says how to place a person when no one is on the map', async () => {

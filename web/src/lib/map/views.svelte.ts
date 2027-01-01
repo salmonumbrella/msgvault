@@ -3,7 +3,7 @@ import { listMapViews, saveMapViews } from '../api/generated/api/api';
 import type { MapView, MapViews as ViewsDocument } from '../api/generated/models';
 
 type Edit = (views: MapView[]) => MapView[] | string;
-type ViewLocation = Pick<MapView, 'west' | 'south' | 'east' | 'north' | 'query'>;
+export type ViewLocation = Pick<MapView, 'west' | 'south' | 'east' | 'north' | 'query'>;
 
 const orderChanged = 'The order changed in another browser. Check it, then try again.';
 const saveFailed = "Couldn't save your views. Try again.";

@@ -257,6 +257,19 @@
     if (box) map.fitBounds([[box[0], box[1]], [box[2], box[3]]], { padding: FIT_PADDING, maxZoom: FIT_ZOOM, animate });
   }
 
+  /** Shows the area a saved view names. */
+  export function showArea([west, south, east, north]: Bounds, animate = true): void {
+    card = null;
+    map?.fitBounds([[west, south], [east, north]], { padding: 0, animate });
+  }
+
+  /** The area on screen now, which `onMove` reports only once the map stops. */
+  export function visibleArea(): Bounds | null {
+    if (!map) return null;
+    const [[west, south], [east, north]] = map.getBounds().toArray() as [[number, number], [number, number]];
+    return [west, south, east, north];
+  }
+
   // The farthest zoom, where the world is as tall as the map, so no one is cut off north or south.
   function farthestZoom(): number {
     return Math.log2(Math.max(host.clientHeight, 1) / 512);
@@ -325,9 +338,8 @@
       .setDOMContent(cardBody);
 
     const report = () => {
-      const [[west, south], [east, north]] = instance.getBounds().toArray() as [[number, number], [number, number]];
       const center = instance.getCenter().wrap();
-      onMove([west, south, east, north], [center.lng, center.lat, instance.getZoom()]);
+      onMove(visibleArea()!, [center.lng, center.lat, instance.getZoom()]);
     };
     const paint = () => {
       for (const [layer, property, color] of colors()) instance.setPaintProperty(layer, property, color);
