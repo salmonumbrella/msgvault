@@ -8713,6 +8713,61 @@ func (m Manifest) Validate() error {
 	return errors
 }
 
+type MapPeopleResponse struct {
+	People   []PlacedPerson   `json:"people" validate:"required"`
+	Unplaced []UnplacedPerson `json:"unplaced" validate:"required"`
+}
+
+func (m MapPeopleResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(m.People, "required"); err != nil {
+		errors = errors.Append("People", err)
+	}
+	for i, item := range m.People {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("People[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(m.Unplaced, "required"); err != nil {
+		errors = errors.Append("Unplaced", err)
+	}
+	for i, item := range m.Unplaced {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Unplaced[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type MapPlacesResponse struct {
+	Places []Place `json:"places" validate:"required"`
+}
+
+func (m MapPlacesResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(m.Places, "required"); err != nil {
+		errors = errors.Append("Places", err)
+	}
+	for i, item := range m.Places {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Places[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type MatchSummary struct {
 	LexicalMatchCount *int64   `json:"lexical_match_count,omitempty"`
 	SemanticScore     *float64 `json:"semantic_score,omitempty"`
@@ -16302,6 +16357,45 @@ type PingInfo struct {
 	Version *string `json:"version,omitzero"`
 }
 
+type Place struct {
+	Label     string  `json:"label" validate:"required"`
+	Latitude  float64 `json:"latitude"`
+	Longitude float64 `json:"longitude"`
+}
+
+func (p Place) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
+type PlacedPerson struct {
+	Address      string                `json:"address" validate:"required"`
+	DisplayName  string                `json:"display_name" validate:"required"`
+	ID           int64                 `json:"id"`
+	Latitude     float64               `json:"latitude"`
+	Longitude    float64               `json:"longitude"`
+	MatchedPlace *string               `json:"matched_place,omitzero"`
+	PinSource    PlacedPersonPinSource `json:"pin_source" validate:"required"`
+}
+
+func (p PlacedPerson) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.Address, "required"); err != nil {
+		errors = errors.Append("Address", err)
+	}
+	if err := typesValidator.Var(p.DisplayName, "required"); err != nil {
+		errors = errors.Append("DisplayName", err)
+	}
+	if v, ok := any(p.PinSource).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("PinSource", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type Preset struct {
 	Days int64  `json:"days"`
 	List string `json:"list" validate:"required"`
@@ -19947,6 +20041,32 @@ type TriggerSyncResponse struct {
 
 func (t TriggerSyncResponse) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(t))
+}
+
+type UnplacedPerson struct {
+	Address     string               `json:"address" validate:"required"`
+	DisplayName string               `json:"display_name" validate:"required"`
+	ID          int64                `json:"id"`
+	Reason      UnplacedPersonReason `json:"reason" validate:"required"`
+}
+
+func (u UnplacedPerson) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(u.Address, "required"); err != nil {
+		errors = errors.Append("Address", err)
+	}
+	if err := typesValidator.Var(u.DisplayName, "required"); err != nil {
+		errors = errors.Append("DisplayName", err)
+	}
+	if v, ok := any(u.Reason).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Reason", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type UnresolvedGroup struct {

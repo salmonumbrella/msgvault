@@ -366,6 +366,7 @@ func registerHumaRoutes(api huma.API, apiV1 huma.API) {
 	directoryRoutes.RegisterPersonNetworkRoutes(apiV1)
 	directoryRoutes.RegisterPersonTrackingRoutes(apiV1)
 	directoryRoutes.RegisterPersonTierRoutes(apiV1)
+	directoryRoutes.RegisterMapRoutes(apiV1)
 	registerEmailTagRoutes(apiV1)
 	registerMessageArchiveRoute(apiV1)
 	registerAPIV1RawHumaJSONRoute[TaskIntegrationStatusResponse](apiV1,

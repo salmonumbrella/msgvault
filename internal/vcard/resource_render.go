@@ -3,6 +3,7 @@ package vcard
 import (
 	"encoding/base64"
 	"fmt"
+	"math"
 	"mime"
 	"net/url"
 	"strconv"
@@ -679,23 +680,54 @@ func v3GeoCoordinates(value string) (string, string, bool) {
 // default wgs84, or any other geo parameter has no vCard 3 spelling and is
 // reported as unconvertible rather than silently truncated.
 func geoURICoordinates(value string) (string, string, bool) {
+	return geoComponents(value, true)
+}
+
+// ParseGeoURI reads a WGS-84 point for display, ignoring altitude and uncertainty.
+func ParseGeoURI(value string) (latitude, longitude float64, ok bool) {
+	lat, lon, ok := geoComponents(value, false)
+	if !ok {
+		return 0, 0, false
+	}
+	latitude, _ = strconv.ParseFloat(lat, 64)
+	longitude, _ = strconv.ParseFloat(lon, 64)
+	return latitude, longitude, true
+}
+
+func geoComponents(value string, forV3 bool) (string, string, bool) {
 	const scheme = "geo:"
 	if len(value) < len(scheme) || !strings.EqualFold(value[:len(scheme)], scheme) {
 		return "", "", false
 	}
 	coordinates, parameters, _ := strings.Cut(value[len(scheme):], ";")
 	latitude, longitude, found := strings.Cut(coordinates, ",")
+	if !forV3 {
+		var altitude string
+		var hasAltitude bool
+		longitude, altitude, hasAltitude = strings.Cut(longitude, ",")
+		if hasAltitude {
+			if _, valid := geoCoordinate(altitude, math.MaxFloat64); !valid || strings.HasPrefix(altitude, "+") {
+				return "", "", false
+			}
+		}
+	}
 	if !found || strings.Contains(longitude, ",") {
 		return "", "", false
 	}
 	if parameters != "" {
 		for parameter := range strings.SplitSeq(parameters, ";") {
 			name, parameterValue, _ := strings.Cut(parameter, "=")
+			if !forV3 && !strings.EqualFold(name, "crs") {
+				continue
+			}
 			if !strings.EqualFold(name, "crs") ||
 				!strings.EqualFold(parameterValue, "wgs84") {
 				return "", "", false
 			}
 		}
+	}
+	if !forV3 && (strings.HasPrefix(latitude, "+") || strings.HasPrefix(longitude, "+")) {
+		return "", "", false
 	}
 	return v3GeoCoordinates(latitude + ";" + longitude)
 }

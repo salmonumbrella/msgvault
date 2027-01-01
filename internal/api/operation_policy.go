@@ -41,6 +41,8 @@ var operationPolicies = map[string]OperationPolicy{
 	"importMuesliRecording":      {},
 	"listCalendarEvents":         {AgentReadPermission: agentgrant.PermissionCalendarEventRead},
 	"listLoops":                  {},
+	"listMapPeople":              {},
+	"searchMapPlaces":            {},
 	"markLoopDone":               {},
 	"mergeCLIAccounts":           {},
 	"previewPersonTiers":         {},
