@@ -1238,7 +1238,20 @@ func TestUnpublishFromApprovedBookRefusesRepublishedPerson(t *testing.T) {
 	// The owner approves unpublishing from Personal. Meanwhile another client
 	// unpublishes, moves the write target to Work, and publishes there.
 	require.NoError(service.UnpublishPerson(t.Context(), personID))
+	expected, err := service.writeTargetID(t.Context())
+	require.NoError(err)
+	require.Equal(approved.ID, expected)
 	require.NoError(st.SetCardDAVBookRolesContext(t.Context(), books[1].ID, store.CardDAVBookRoles{IsWriteTarget: true, IsSubscribed: true, IsLookupSource: true}, nil))
+
+	// Resume a publish that checked Personal before the switch to Work.
+	err = service.publishCurrentUnlocked(t.Context(), Mutation{
+		PersonID: personID, Desired: true, explicitPublish: true, ExpectedAddressBookID: expected,
+	}, "")
+	assert.ErrorIs(err, carddavrecord.ErrPublicationChanged)
+	fixture.mu.Lock()
+	assert.Equal(1, fixture.puts)
+	fixture.mu.Unlock()
+
 	require.NoError(service.PublishPerson(t.Context(), personID))
 	fixture.mu.Lock()
 	deletes := fixture.deletes

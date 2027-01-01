@@ -356,9 +356,6 @@ func runCardDAVResolve(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return usageErr(cmd, err)
 		}
-		if revision < 0 {
-			return usageErr(cmd, errors.New("--expected-review-revision must be 0 or more"))
-		}
 		body.ExpectedReviewRevision = &revision
 	}
 	client, _, err := OpenHTTPStore(cmd.Context())

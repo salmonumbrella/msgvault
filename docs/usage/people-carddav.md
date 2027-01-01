@@ -542,7 +542,7 @@ choose **More actions → Publish to address book**, and turn on
 **Publish person to CardDAV**. A contact UID tracks that published person
 across syncs, and later profile changes reconcile to the write target. Turning
 publication off removes the remote card while keeping the local profile.
-If another window changed the publication or the publishing address book,
+If the address book for publishing changed in another window,
 msgvault shows the current book and asks you to choose again. The same applies
 when you change address-book roles in Settings. Check the refreshed roles
 before making your edit again.
