@@ -149,6 +149,7 @@
   .body > :global(*) { min-width: 0; flex: 1; }
   .messages { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--page-gutter) var(--field-gap); color: var(--text-secondary); font-size: var(--font-size-sm); }
   .messages p { margin: 0; }
+  .messages [role="alert"] { color: var(--status-warning-ink); }
   .toolbar { display: flex; padding: var(--pane-pad-y) var(--pane-pad-x); border-bottom: 1px solid var(--border-muted); }
   .rows { min-height: 0; flex: 1; overflow: auto; }
   h2 { margin: 0; padding: var(--field-gap) var(--pane-pad-x) var(--space-2); color: var(--text-muted); font-size: var(--font-size-xs); font-weight: var(--font-weight-medium, 500); }

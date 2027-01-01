@@ -37,6 +37,7 @@
   const same = $derived(rows.filter(row => row.same));
   const merge = $derived(!history && candidate.blocker === 'person_merge_required' ? controller.merge : undefined);
   const saved = $derived(sides.every(side => side.id));
+  const mergeLabel = $derived(merge ? `Merge into ${choice(sides.findIndex(side => side.id === merge.survivor.person.id))}` : 'Merge');
 
   /** Two people with one name need their detail to tell the choices apart. */
   function choice(index: number): string {
@@ -93,18 +94,19 @@
   <div class="scroll" {@attach overlayScrollbars()}>
     <div class="content">
       {#if narrow}<div><Button label="Back to list" surface="soft" size="sm" onclick={onBack} /></div>{/if}
+      <!-- Outside the header so the names stay in view down to the decision. -->
+      <h2 class="columns" tabindex="-1" data-pair-heading>
+        {#each sides as side (side.which)}
+          <span class="who">
+            {#if side.data && side.data !== 'failed'}<IdentityAvatar label={side.name} seed={side.key} size={32} />{/if}
+            {#if side.id && side.data && side.data !== 'failed'}
+              <!-- kit-ui-check-ignore: the pair's heading is the name itself, opening that profile. -->
+              <button type="button" class="name" onclick={() => onOpenPerson(side.id!)}>{side.name}</button>
+            {:else}<span class="name">{side.name}</span>{/if}
+          </span>
+        {/each}
+      </h2>
       <header>
-        <h2 class="columns" tabindex="-1" data-pair-heading>
-          {#each sides as side (side.which)}
-            <span class="who">
-              {#if side.data && side.data !== 'failed'}<IdentityAvatar label={side.name} seed={side.key} size={32} />{/if}
-              {#if side.id && side.data && side.data !== 'failed'}
-                <!-- kit-ui-check-ignore: the pair's heading is the name itself, opening that profile. -->
-                <button type="button" class="name" onclick={() => onOpenPerson(side.id!)}>{side.name}</button>
-              {:else}<span class="name">{side.name}</span>{/if}
-            </span>
-          {/each}
-        </h2>
         <div class="columns notes">
           {#each sides as side (side.which)}
             <div>
@@ -179,9 +181,9 @@
         </Button>
         <span class="merge">
           <Button tone="info" surface={tier === 'check_carefully' ? 'outline' : 'solid'}
-            ariaLabel={merge ? `Merge into ${personName(merge.survivor.person)}` : 'Merge'}
+            ariaLabel={mergeLabel}
             disabled={!controller.canMerge} onclick={() => void controller.queueDecision(candidate, 'accept')}>
-            <span class="label">{merge ? `Merge into ${personName(merge.survivor.person)}` : 'Merge'}</span>{#if !narrow}<KbdBadge keys={formatShortcutKeys('l')} />{/if}
+            <span class="label">{mergeLabel}</span>{#if !narrow}<KbdBadge keys={formatShortcutKeys('l')} />{/if}
           </Button>
         </span>
       </div>
@@ -195,6 +197,8 @@
   .content { display: flex; flex-direction: column; gap: var(--section-gap); max-width: 880px; padding: var(--pane-pad-y) var(--page-gutter) var(--section-gap); }
   header, .table, .outcome, .evidence { display: flex; flex-direction: column; gap: var(--control-gap); }
   h2, h3, p, ul { margin: 0; }
+  h2 { position: sticky; top: 0; z-index: 1; margin-bottom: calc(var(--control-gap) - var(--section-gap)); padding-block: var(--space-2); background: var(--bg-canvas); }
+  h2:focus-visible { outline-offset: var(--space-1); }
   h3 { color: var(--text-muted); font-size: var(--font-size-xs); font-weight: var(--font-weight-medium, 500); }
   .columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--section-gap); }
   .who { display: flex; align-items: center; gap: var(--control-gap); min-width: 0; }
@@ -213,7 +217,7 @@
   .outcome ul { display: flex; flex-direction: column; gap: var(--space-1); padding-left: var(--space-6); color: var(--text-secondary); font-size: var(--font-size-sm); }
   label { display: flex; flex-direction: column; gap: var(--space-2); color: var(--text-secondary); font-size: var(--font-size-sm); }
   footer { flex: none; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--pane-pad-y) var(--page-gutter); border-top: 1px solid var(--border-default); background: var(--bg-surface); }
-  .armed { color: var(--status-warning-ink); font-size: var(--font-size-sm); }
+  .armed { color: var(--status-warning-ink); font-size: var(--font-size-sm); text-align: right; }
   .armed:empty { position: absolute; }
   .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--control-gap); }
   .merge { display: flex; min-width: 0; }

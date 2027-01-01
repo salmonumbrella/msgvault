@@ -465,7 +465,7 @@ export class DirectoryReviewController {
         if (this.isReviewContextCurrent(context)) void this.openPair();
         await this.loadIdentityPage(this.offset, this.identityState, id);
         if (this.selected?.id === id) this.focus = { on: 'heading' };
-        const message = saved ? 'One of these people changed. Compare them again.' : changedPair;
+        const message = saved ? 'One of these people changed. Check the updated comparison, then decide.' : changedPair;
         return result = { ok: false, kind: 'stale', status, message };
       }
       if (decision === 'accept') this.invalidateSummaries();

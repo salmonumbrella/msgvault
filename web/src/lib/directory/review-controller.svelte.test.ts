@@ -262,7 +262,7 @@ describe('DirectoryReviewController', () => {
       await controller.settleDecision();
       await vi.waitFor(() => expect(controller.merge?.survivor.etag).toBe('"person-7-r6"'));
       expect(controller.selected?.review_token).toBe('updated');
-      expect(controller.decisionError).toBe('One of these people changed. Compare them again.');
+      expect(controller.decisionError).toBe('One of these people changed. Check the updated comparison, then decide.');
       expect(writes).toBe(1);
     } finally { controller.destroy(); }
   });
@@ -277,6 +277,33 @@ describe('DirectoryReviewController', () => {
       await controller.queueDecision(next, 'accept', { survivor: merge.absorbed, absorbed: { person: person(11), etag: '"person-11-r2"' } });
       expect(controller.pending).toBeUndefined();
       expect(controller.decisionError).toBe('This pair changed. Compare it again.');
+    } finally { controller.destroy(); }
+  });
+
+  it.each([7, 9])('can merge the next pair of a chain once it reloads, keeping %i', async keep => {
+    const first = { ...saved, review_token: 'first' }, next = { ...saved, id: 18, left_id: 9, right_id: 11, review_token: 'before' };
+    let merged = false;
+    const controller = new DirectoryReviewController(createAPIClient(async input => {
+      const request = requestOf(input), path = new URL(request.url).pathname;
+      if (request.method === 'POST') { merged = true; return Response.json(mergeResult(person(keep, 5))); }
+      if (path.endsWith('/identities')) return Response.json({ identities: [] });
+      if (path.endsWith('/profile')) {
+        const id = Number(path.split('/').at(-2)), revision = merged ? 6 : 4;
+        return Response.json({ person: person(id, revision) }, { headers: { ETag: `"person-${id}-r${revision}"` } });
+      }
+      return page(merged ? [{ ...next, left_id: keep, review_token: 'after' }] : [first, next]);
+    }));
+    try {
+      await controller.loadIdentityPage();
+      await controller.openPair(controller.rows[0]);
+      controller.chooseKeeper(keep);
+      await controller.queueDecision(controller.selected!, 'accept');
+      expect(controller.selected?.id).toBe(18);
+      await controller.settleDecision();
+      await vi.waitFor(() => expect(controller.canMerge).toBe(true));
+      expect(controller.selected).toMatchObject({ left_id: keep, review_token: 'after' });
+      expect(controller.merge?.survivor.person.revision).toBe(6);
+      expect(controller.submitting).toBe(false);
     } finally { controller.destroy(); }
   });
 

@@ -27,7 +27,7 @@ it('folds equal rows and lets the choice of keeper change the preview', async ()
   });
   expect(screen.getByText('Loading both people…')).toBeDefined();
   expect(button('Merge').disabled).toBe(true);
-  await waitFor(() => expect(button('Merge into Ada Example').disabled).toBe(false));
+  await waitFor(() => expect(button('Merge into Ada Example (p7@example.com)').disabled).toBe(false));
 
   expect(screen.getByText('Same: name')).toBeDefined();
   expect(screen.getByRole('group', { name: 'Email, Ada Example (p7@example.com)' }).textContent).toContain('ada@work.example.com');
@@ -38,6 +38,7 @@ it('folds equal rows and lets the choice of keeper change the preview', async ()
   await fireEvent.click(screen.getByRole('radio', { name: 'Ada Example (p9@example.com)' }));
   expect(screen.getByText('Adds 1 email and 1 linked contact.')).toBeDefined();
   expect(controller.keeperID).toBe(9);
+  expect(button('Merge into Ada Example (p9@example.com)').textContent).toContain('p9@example.com');
 
   await fireEvent.click(screen.getAllByRole('button', { name: 'Ada Example' })[1]!);
   expect(onOpenPerson).toHaveBeenCalledWith(9);
