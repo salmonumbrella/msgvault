@@ -136,8 +136,20 @@ function ignorableReference(value) {
 }
 
 function inspectReferencedFile(path, logicalPath, enqueue, parsers, allowSourceMaps) {
-  if (!/\.(?:css|js|mjs)$/i.test(logicalPath)) return;
+  if (!/\.(?:css|js|mjs|webmanifest)$/i.test(logicalPath)) return;
   const text = readFileSync(path, 'utf8');
+  if (/\.webmanifest$/i.test(logicalPath)) {
+    const manifest = JSON.parse(text);
+    const base = new URL(logicalPath, 'https://release.invalid/');
+    for (const entry of [manifest, ...(manifest.shortcuts ?? [])]) {
+      for (const icon of entry.icons ?? []) {
+        const url = new URL(icon.src, base);
+        if (url.origin !== base.origin) throw new Error(`${logicalPath} icon uses an external icon URL: ${icon.src}`);
+        enqueue(icon.src.trim() && url.pathname, logicalPath, `${logicalPath} icon`);
+      }
+    }
+    return;
+  }
   for (const value of sourceMapReferences(text)) {
     if (!allowSourceMaps) throw new Error(`source map is present in release graph: ${value}`);
     enqueue(value, logicalPath, `${logicalPath} source map`);
@@ -238,7 +250,7 @@ export function validateWebAssets(options = {}) {
       throw new Error(`source map is present in release graph: ${reference}`);
     }
     const path = resolve(dist, reference);
-    if (!existsSync(path) || !lstatSync(path).isFile()) throw new Error(`release asset is missing: ${reference}`);
+    if (!distFiles.includes(reference)) throw new Error(`release asset is missing: ${reference}`);
     assertContained(dist, path, `release asset ${reference}`);
     inspectReferencedFile(path, reference, enqueue, parsers, allowSourceMaps);
     const bytes = readFileSync(path);

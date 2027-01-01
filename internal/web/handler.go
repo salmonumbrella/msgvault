@@ -32,16 +32,17 @@ const (
 // assetContentTypes pins Content-Type headers for the embedded asset
 // extensions. mime.TypeByExtension consults OS-level tables (the registry on
 // Windows), so relying on it would let the host system change what the
-// handler serves. Values match Go's built-in table so behavior is unchanged
-// on Linux and macOS.
+// handler serves.
 var assetContentTypes = map[string]string{
-	".css":   "text/css; charset=utf-8",
-	".html":  "text/html; charset=utf-8",
-	".js":    "text/javascript; charset=utf-8",
-	".json":  "application/json",
-	".mjs":   "text/javascript; charset=utf-8",
-	".svg":   "image/svg+xml",
-	".woff2": "font/woff2",
+	".css":         "text/css; charset=utf-8",
+	".html":        "text/html; charset=utf-8",
+	".js":          "text/javascript; charset=utf-8",
+	".json":        "application/json",
+	".mjs":         "text/javascript; charset=utf-8",
+	".png":         "image/png",
+	".svg":         "image/svg+xml",
+	".webmanifest": "application/manifest+json",
+	".woff2":       "font/woff2",
 }
 
 type viteManifestEntry struct {

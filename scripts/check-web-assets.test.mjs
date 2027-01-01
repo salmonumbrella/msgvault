@@ -181,3 +181,42 @@ test('requires immutable release assets to carry Vite hash-bearing names', (t) =
   writeFileSync(resolve(paths.embedded, '.vite/manifest.json'), JSON.stringify(manifest));
   assert.throws(() => validateWebAssets(paths), /immutable release asset lacks a content hash/);
 });
+
+test('resolves relative shortcut icons and rejects missing or external web manifest icons', (t) => {
+  const paths = releaseCopy(t);
+  appendReleaseFile(paths, 'index.html', '<link rel="manifest" href="/demo/app.webmanifest">');
+  writeReleaseFile(paths, 'demo/app.webmanifest', JSON.stringify({
+    shortcuts: [{ icons: [{ src: 'shortcut.png' }] }]
+  }));
+  writeReleaseFile(paths, 'demo/shortcut.png', 'shortcut');
+  validateWebAssets(paths);
+
+  writeReleaseFile(paths, 'demo/app.webmanifest', JSON.stringify({ icons: [{ src: '/missing.png' }] }));
+  assert.throws(() => validateWebAssets(paths), /release asset is missing: missing\.png/);
+  writeReleaseFile(paths, 'demo/app.webmanifest', JSON.stringify({ icons: [{ src: '/icons/App-192.png' }] }));
+  assert.throws(() => validateWebAssets(paths), /release asset is missing: icons\/App-192\.png/);
+  writeReleaseFile(paths, 'demo/app.webmanifest', JSON.stringify({
+    shortcuts: [{ icons: [{ src: 'https://example.com/icon.png' }] }]
+  }));
+  assert.throws(() => validateWebAssets(paths), /uses an external icon URL/);
+  writeReleaseFile(paths, 'demo/app.webmanifest', JSON.stringify({
+    icons: [{ src: 'ht\ntps://example.com/../../../icons/app-192.png' }]
+  }));
+  assert.throws(() => validateWebAssets(paths), /uses an external icon URL/);
+  writeReleaseFile(paths, 'demo/app.webmanifest', JSON.stringify({
+    icons: [{ src: '\u00a0/icons/app-192.png' }]
+  }));
+  assert.throws(() => validateWebAssets(paths), /release asset is missing: demo\/\u00a0\/icons\/app-192\.png/);
+});
+
+test('public app icons have their advertised PNG dimensions', () => {
+  const dir = resolve(root, 'web/public');
+  const manifest = JSON.parse(readFileSync(resolve(dir, 'manifest.webmanifest'), 'utf8'));
+  for (const { icons } of [manifest, ...manifest.shortcuts]) {
+    for (const { src, sizes } of icons) {
+      const png = readFileSync(resolve(dir, '.' + src));
+      assert.equal(png.toString('ascii', 1, 4), 'PNG', src);
+      assert.equal(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`, sizes, src);
+    }
+  }
+});

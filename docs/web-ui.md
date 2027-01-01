@@ -115,6 +115,23 @@ as `Secure`. You can run plain HTTP over an encrypted private network as an
 explicit tradeoff, though the UI warns you that the session cookie travels
 without TLS. `HttpOnly` and `SameSite=Strict` do not encrypt that traffic.
 
+## Use msgvault on your phone
+
+Open the daemon's [HTTPS address](#remote-access-and-https) in your phone's
+browser and log in with the API key.
+
+- **iPhone or iPad** — In Safari, tap **Share**, then **Add to Home Screen**.
+  Leave **Open as Web App** on if offered.
+- **Android** — In Chrome, open the menu and choose **Add to Home screen**,
+  then **Install**. Android requires HTTPS to install the app. Over plain HTTP,
+  a shortcut opens the page in the browser.
+
+The home-screen app opens on **People**. On devices that support app shortcuts,
+press and hold the icon to choose **People** or **Messages**.
+
+The app can keep a separate sign-in from your browser. If prompted, enter the
+API key again inside the app. See [when sessions end](#start-and-discover-the-url).
+
 ## Messages and search
 
 At 640px or narrower, message rows display the sender and time, the subject,

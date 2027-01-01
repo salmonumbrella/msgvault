@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"io/fs"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -183,8 +184,15 @@ func TestWebHandlerDelegatesUnsafeFallbacks(t *testing.T) {
 }
 
 func TestWebHandlerSupportsHEADWithoutResponseBodies(t *testing.T) {
+	// Make the host MIME table disagree with the handler's PNG type.
+	original := mime.TypeByExtension(".png")
+	require.NoError(t, mime.AddExtensionType(".png", "application/x-host-table"))
+	t.Cleanup(func() { require.NoError(t, mime.AddExtensionType(".png", original)) })
+
 	handler := NewHandler(fstest.MapFS{
 		"index.html":               {Data: []byte(testIndex)},
+		"manifest.webmanifest":     {Data: []byte(`{}`)},
+		"icons/app.png":            {Data: []byte("png")},
 		".vite/manifest.json":      {Data: []byte(testViteManifest)},
 		"assets/index-DV9xHoWC.js": {Data: []byte(`console.log("bundle")`)},
 	}, jsonNotFoundHandler(t))
@@ -196,6 +204,18 @@ func TestWebHandlerSupportsHEADWithoutResponseBodies(t *testing.T) {
 		wantCache  string
 		wantLength string
 	}{
+		{
+			name:       "app manifest",
+			path:       "/manifest.webmanifest",
+			wantType:   "application/manifest+json",
+			wantLength: "2",
+		},
+		{
+			name:       "app icon",
+			path:       "/icons/app.png",
+			wantType:   "image/png",
+			wantLength: "3",
+		},
 		{
 			name:       "shell",
 			path:       "/everything",
