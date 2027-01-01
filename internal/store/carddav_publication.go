@@ -631,8 +631,9 @@ func (s *Store) CommitCardDAVPublicationContext(
 			s.dialect.SelectForUpdate(), current.AddressBookID).Scan(&generation); err != nil {
 			return err
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT sync_revision FROM carddav_address_books WHERE id = ?`+
-			s.dialect.SelectForUpdate(), current.AddressBookID).Scan(&bookRevision); err != nil {
+		var subscribed bool
+		if err := tx.QueryRowContext(ctx, `SELECT sync_revision, is_subscribed FROM carddav_address_books WHERE id = ?`+
+			s.dialect.SelectForUpdate(), current.AddressBookID).Scan(&bookRevision, &subscribed); err != nil {
 			return err
 		}
 		if generation != current.ConnectionGeneration || bookRevision != current.BookSyncRevision {
@@ -788,6 +789,13 @@ func (s *Store) CommitCardDAVPublicationContext(
 		}
 		if err := s.resolvePublicationConflictAuditTx(ctx, tx, pending); err != nil {
 			return err
+		}
+		// Only an existing card could have been skipped during upgrade.
+		if subscribed && resource != nil {
+			resource.LocalHash = current.LocalHash
+			if err := s.fillSavedCardAddressesTx(ctx, tx, current.PersonID, resource, nil); err != nil {
+				return err
+			}
 		}
 		if pending.ResolutionConflictID == 0 {
 			return s.cleanupCardDAVParticipantBindingsTx(ctx, tx)

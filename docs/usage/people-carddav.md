@@ -409,8 +409,11 @@ Simultaneous local and remote edits can still cause a conflict.
 
 Cards in subscribed books add postal addresses even when you already named
 the person or confirmed the match yourself. Sync reports unreadable address
-lines. On upgrade, msgvault checks saved cards once, skipping unreadable
-cards and those with pending writes or unresolved conflicts.
+lines. On upgrade, msgvault checks saved cards in subscribed books once.
+Lookup-only books stay untouched. If a write is pending, msgvault imports
+the address when the write completes. If a conflict is open, msgvault
+imports the address from the version you keep when you resolve it.
+Unreadable cards need a later sync to import a readable version.
 
 **Unpublished profiles miss later address changes** if the card matched
 someone already named or you track, rename or edit the person. Addresses you

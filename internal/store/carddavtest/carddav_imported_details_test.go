@@ -217,7 +217,7 @@ func TestCardDAVImportedAddressesAcrossBooks(t *testing.T) {
 }
 
 func TestCardDAVImportedAddressUpgrade(t *testing.T) {
-	for _, state := range []string{"untouched", "renamed", "published", "conflict", "pending", "removed", "structured name", "equal", "tracked", "corrupt", "named"} {
+	for _, state := range []string{"untouched", "renamed", "published", "conflict remote", "conflict local", "pending", "lookup only", "removed", "structured name", "equal", "tracked", "corrupt", "named"} {
 		t.Run(state, func(t *testing.T) {
 			ctx := t.Context()
 			st, account, book := storetest.NewCardDAVStore(t)
@@ -257,22 +257,15 @@ func TestCardDAVImportedAddressUpgrade(t *testing.T) {
 				require.NoError(t, st.SupersedePersonAddressContext(ctx, id, row.Envelope.ID, nil))
 			case "equal":
 				typedAddress(t, st, id)
-			case "conflict":
-				carddavfixture.RecordBindingConflict(t, st, book.ID, card, id, card.RemoteBody)
-			case "pending":
-				_, err := st.PrepareCardDAVPublicationContext(ctx, store.CardDAVPublicationPlan{
-					PersonID: id, Desired: true, AddressBookID: book.ID, Href: card.Href, OutgoingBody: card.RemoteBody,
-					OutgoingSemanticHash: "pending", LocalHash: storetest.MustPersonSnapshot(t, st, id).Fingerprint,
-				})
-				require.NoError(t, err)
 			}
+			var envelope vcard.ResourceEnvelope
 			if state != "removed" {
 				// Before the upgrade ADR was unowned residue.
 				saved, err := st.GetVCardResourceEnvelopeContext(ctx, "carddav:1", card.Href)
 				require.NoError(t, err)
 				adr, err := vcard.NewProperty("", "ADR", ";; Lane ;;;;")
 				require.NoError(t, err)
-				envelope, err := saved.MergeProperties([]vcard.PropertyEdit{{Property: adr}})
+				envelope, err = saved.MergeProperties([]vcard.PropertyEdit{{Property: adr}})
 				require.NoError(t, err)
 				envelope, err = envelope.PrepareWireRender(saved.RenderMetadata.StoredVersion)
 				require.NoError(t, err)
@@ -281,7 +274,25 @@ func TestCardDAVImportedAddressUpgrade(t *testing.T) {
 				})
 				require.NoError(t, err)
 			}
-			if state == "corrupt" {
+			switch state {
+			case "lookup only":
+				// Preserve the mapped card to exercise the upgrade's subscription filter.
+				_, err := st.DB().ExecContext(ctx, st.Rebind(`UPDATE carddav_address_books SET is_subscribed = FALSE,
+					is_lookup_source = TRUE, is_write_target = FALSE WHERE id = ?`), book.ID)
+				require.NoError(t, err)
+			case "conflict remote", "conflict local":
+				card.RemoteBody = envelope.StoredBody
+				carddavfixture.RecordBindingConflict(t, st, book.ID, card, id, addressCard(book, "ada", "Road").RemoteBody)
+			case "pending":
+				card.RemoteBody = envelope.StoredBody
+				metadata, err := vcard.MarshalResourceMetadata(envelope)
+				require.NoError(t, err)
+				_, err = st.PrepareCardDAVPublicationContext(ctx, store.CardDAVPublicationPlan{
+					PersonID: id, Desired: true, AddressBookID: book.ID, Href: card.Href, OutgoingBody: card.RemoteBody,
+					OutgoingEnvelopeMetadata: metadata, OutgoingSemanticHash: "pending", LocalHash: storetest.MustPersonSnapshot(t, st, id).Fingerprint,
+				})
+				require.NoError(t, err)
+			case "corrupt":
 				_, err := st.DB().ExecContext(ctx, "UPDATE vcard_resource_envelopes SET content_hash='invalid'")
 				require.NoError(t, err)
 			}
@@ -300,7 +311,7 @@ func TestCardDAVImportedAddressUpgrade(t *testing.T) {
 			}
 			after := storetest.MustPersonSnapshot(t, st, id).Profile
 			switch state {
-			case "conflict", "pending", "removed", "corrupt":
+			case "conflict remote", "conflict local", "pending", "lookup only", "removed", "corrupt":
 				assert.Empty(t, after.Addresses)
 				assert.Equal(t, before, after.Person.Revision)
 			case "equal":
@@ -319,13 +330,47 @@ func TestCardDAVImportedAddressUpgrade(t *testing.T) {
 			assert.Equal(t, after, storetest.MustPersonSnapshot(t, st, id).Profile)
 			conflicts, err := repo.ListConflicts(ctx, true, carddavrecord.AllAccounts)
 			require.NoError(t, err)
-			assert.Equal(t, state == "conflict", len(conflicts) > 0)
+			require.Equal(t, state == "conflict remote" || state == "conflict local", len(conflicts) > 0)
+			var wantStreet string
+			switch state {
+			case "conflict remote":
+				c := conflicts[0]
+				remote := addressCard(book, "ada", "Road")
+				remote.RemoteETag, remote.SemanticHash = c.RemoteETag, "remote"
+				_, err = st.ResolveCardDAVConflictRemoteContext(ctx, store.CardDAVConflictRemoteResolution{
+					ConflictID: c.ID, ExpectedMappingRevision: c.MappingRevision, Remote: remote,
+				})
+				require.NoError(t, err)
+				wantStreet = "Road"
+			case "conflict local":
+				c := conflicts[0]
+				pending, err := st.PrepareCardDAVConflictLocalContext(ctx, store.CardDAVConflictLocalPlan{
+					ConflictID: c.ID, ExpectedMappingRevision: c.MappingRevision, RemoteETag: c.RemoteETag, OutgoingSemanticHash: "local",
+				})
+				require.NoError(t, err)
+				card.RemoteETag, card.SemanticHash = "three", pending.OutgoingSemanticHash
+				require.NoError(t, st.CommitCardDAVConflictLocalIntentContext(ctx, store.CardDAVCanonicalMutation{Publication: *pending, Remote: card}))
+				wantStreet = " Lane "
+			case "pending":
+				pub, err := repo.GetPublication(ctx, id)
+				require.NoError(t, err)
+				require.NotEmpty(t, pub.PendingOperation)
+				card.RemoteETag, card.SemanticHash = "two", pub.OutgoingSemanticHash
+				require.NoError(t, st.CommitCardDAVPublicationContext(ctx, store.CardDAVCanonicalMutation{Publication: *pub, Remote: card}))
+				wantStreet = " Lane "
+			}
+			if wantStreet != "" {
+				rows := storetest.MustPersonSnapshot(t, st, id).Profile.Addresses
+				require.Len(t, rows, 1)
+				assert.Equal(t, &wantStreet, rows[0].StreetAddress)
+				assert.Equal(t, store.ProvenanceCardDAVImport, rows[0].Envelope.Source)
+			}
 			if state == "published" || state == "pending" {
 				pub, err := repo.GetPublication(ctx, id)
 				require.NoError(t, err)
-				assert.Equal(t, state == "pending", pub.PendingOperation != "")
+				assert.Empty(t, pub.PendingOperation)
 			}
-			if state == "untouched" || state == "published" {
+			if state == "untouched" || state == "published" || state == "pending" {
 				card.SemanticHash += "changed"
 				conflict, err := st.CardDAVRemoteUpdateNeedsConflictContext(ctx, book.ID, card.Href, card)
 				require.NoError(t, err)
