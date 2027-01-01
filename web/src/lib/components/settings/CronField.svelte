@@ -340,6 +340,14 @@
     flex: 0 0 10.5rem;
     min-width: 0;
   }
+  /* A phone's 16px field text needs a wider slot, and the zone wraps below it. */
+  @media (max-width: 640px) {
+    .cron__presets:not(.cron__presets--custom) {
+      flex: 1 0 12rem;
+      /* Fill the row, so both fields share their edges. */
+      --kit-select-dropdown-max-width: 100%;
+    }
+  }
   /* "Custom" is a short word; the slot shrinks so the expression editor
      beside it gets the line length instead. The open menu keeps the
      toolkit's own minimum width, so the preset names still read in full. */

@@ -56,6 +56,7 @@
     type CategoryID,
   } from '../../settings/layout';
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
+  import BackupsPanel from './BackupsPanel.svelte';
   import CardDAVSettingsWorkspace from './CardDAVSettingsWorkspace.svelte';
   import PeopleInferenceSettings from './PeopleInferenceSettings.svelte';
   import PersonEnrichmentProviderCard from './PersonEnrichmentProviderCard.svelte';
@@ -457,6 +458,10 @@
   }
   function find(key: string): SettingState | undefined {
     return settings.find((candidate) => candidate.key === key);
+  }
+  function savedValue(key: string): unknown {
+    const setting = find(key);
+    return setting && persistedValue(setting);
   }
   function currentValue(setting: SettingState): unknown {
     return Object.hasOwn(drafts, setting.key) ? drafts[setting.key] : persistedValue(setting);
@@ -862,6 +867,11 @@
               </div>
             {:else}
               {@render blocks(layout.blocks)}
+            {/if}
+
+            <!-- Removed while restarting, so it loads again from the restarted daemon. -->
+            {#if activeId === 'backups' && !restarting}
+              <BackupsPanel {client} saved={{ repo: savedValue('backup.repo'), schedule: savedValue('backup.schedule'), keep: savedValue('backup.keep') }} />
             {/if}
 
             {#if activeId === 'people_catalog'}

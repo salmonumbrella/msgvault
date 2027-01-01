@@ -672,7 +672,7 @@ describe('SettingsWorkspace', () => {
     expect(within(sidebar).getByRole('heading', { name: 'Settings', level: 2 })).toBeDefined();
     const names = [...window.document.querySelectorAll('.kit-settings__nav-item')].map((item) => item.textContent?.trim());
     expect(names).toEqual([
-      'Overview', 'Appearance', 'Search by meaning', 'People', 'Connections', 'Contacts', 'Sources', 'Advanced'
+      'Overview', 'Appearance', 'Search by meaning', 'People', 'Connections', 'Contacts', 'Sources', 'Backups', 'Advanced'
     ]);
   });
 
