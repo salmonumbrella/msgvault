@@ -112,17 +112,9 @@ func (resolve Routes) RegisterMapRoutes(api huma.API) {
 }
 
 func (s *Handler) serveMapFile(w http.ResponseWriter, r *http.Request, name string) {
-	notFound := func() {
-		apiwire.WriteError(w, http.StatusNotFound, "map_file_not_found", "Map file not found")
-	}
-	dir := s.Config.Map.BasemapDir
-	if dir == "" || name == "" {
-		notFound()
-		return
-	}
-	file, info, err := fileutil.OpenRegularInDir(dir, name)
+	file, info, err := fileutil.OpenRegularInDir(s.Config.Map.BasemapDir, name)
 	if err != nil {
-		notFound()
+		apiwire.WriteError(w, http.StatusNotFound, "map_file_not_found", "Map file not found")
 		return
 	}
 	defer func() { _ = file.Close() }()
