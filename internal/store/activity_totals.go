@@ -1,7 +1,9 @@
 package store
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"time"
 
 	"go.kenn.io/msgvault/internal/calrecur"
@@ -18,6 +20,8 @@ type PulseActivityDay struct {
 
 // PulseActivityContext counts each event once even when several saved people took part.
 // now is in the projection's time zone. Step through civil dates independently of DST.
+// Reads start a day before the grid, so a meeting there still claims its recording;
+// only grid days are returned.
 func (s *Store) PulseActivityContext(ctx context.Context, now time.Time) ([]PulseActivityDay, int, error) {
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	direct := `EXISTS (SELECT 1 FROM activity_event_persons p
@@ -31,7 +35,7 @@ func (s *Store) PulseActivityContext(ctx context.Context, now time.Time) ([]Puls
 	defer release()
 
 	first := today.AddDate(0, 0, -83)
-	from, to := first.Format(time.DateOnly), today.Format(time.DateOnly)
+	from, to := first.AddDate(0, 0, -1).Format(time.DateOnly), today.Format(time.DateOnly)
 	byDate := make(map[string]PulseActivityDay)
 	streak := 0
 	reader := s.meetingSQLReader(ctx)
@@ -113,20 +117,13 @@ func (s *Store) pulseCalendarMeetings(ctx context.Context, now time.Time, from, 
 		SELECT c.message_id FROM calendar_events c
 		JOIN activity_events e ON e.message_id = c.message_id
 		WHERE e.channel = 'meeting' AND (c.kind = 'series' OR e.local_date BETWEEN ? AND ?)
-		AND `+direct, from, to)
+		AND `+direct+` ORDER BY c.message_id`, from, to)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	ids := make(map[int64]bool)
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids[id] = true
-	}
-	if err := rows.Err(); err != nil || len(ids) == 0 {
+	ids, err := scanInt64Rows(rows)
+	if err := cmp.Or(err, rows.Err()); err != nil || len(ids) == 0 {
 		return nil, err
 	}
 	start, end := personCalendarExpansionWindow(from, to, now.Location(), now)
@@ -134,16 +131,23 @@ func (s *Store) pulseCalendarMeetings(ctx context.Context, now time.Time, from, 
 	if err != nil {
 		return nil, err
 	}
-	counted := make(map[pulseOccurrence]bool)
+	counted, held := make(map[pulseOccurrence]bool), make(map[meetinglink.Key]int64)
 	for _, occ := range page.Occurrences {
-		if !ids[occ.MessageID] || occ.Omitted() || (!occ.AllDay && occ.Start.After(now)) {
+		if !slices.Contains(ids, occ.MessageID) || occ.Omitted() || (!occ.AllDay && occ.Start.After(now)) {
 			continue
 		}
 		date, _ := calendarOccurrenceDateBounds(occ, now.Location())
 		if date < from || date > to {
 			continue
 		}
-		count(date)
+		copied := false // held by another calendar, which has already counted it
+		for _, key := range occurrenceKeys(occ) {
+			held[key] = cmp.Or(held[key], occ.SourceID)
+			copied = copied || held[key] != occ.SourceID
+		}
+		if !copied {
+			count(date)
+		}
 		counted[pulseOccurrence{occ.MessageID, occ.Start.UTC()}] = true
 	}
 	return counted, nil
