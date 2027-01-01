@@ -5593,7 +5593,7 @@ reminder ID, title, and date. It reads these English phrases:
 - `today`, `tomorrow`, or `the day after tomorrow`.
 - A weekday, such as `Tuesday` or `this Tuesday`. You can shorten it to `mon`,
   `tue`, `tues`, `thu`, `thur`, `thurs`, or `fri`. Use `sat`, `sun`, and `wed`
-  only after `next`, before `next week`, or before a written date.
+  only after `this`, after `next`, before `next week`, or before a written date.
 - `next Tuesday` or `Tuesday next week`. Both mean the same day.
 - `next week`, which means its Monday, or `next month`, which means the first.
 - A number of days, weeks, or months, such as `in 2 weeks`.

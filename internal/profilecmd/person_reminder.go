@@ -82,7 +82,8 @@ func (r Runtime) reminderList(now func() time.Time) *cobra.Command {
 	all := list.Flags().Bool("all", false, "Include completed reminders")
 	clioutput.BindResult(list, func(cmd *cobra.Command, _ []string) (generated.PersonRemindersResponse, error) {
 		var result generated.PersonRemindersResponse
-		var q generated.ListRemindersQuery
+		const pageSize = 500
+		q := generated.ListRemindersQuery{Limit: new(int64(pageSize))}
 		if cmd.Flags().Changed("person") {
 			if *person <= 0 {
 				return result, r.UsageError(cmd, errors.New("--person must be positive"))
@@ -106,11 +107,10 @@ func (r Runtime) reminderList(now func() time.Time) *cobra.Command {
 			if err != nil {
 				return result, err
 			}
-			date := now().In(zone).AddDate(0, 0, *days).Format(time.DateOnly)
+			y, m, d := now().In(zone).Date()
+			date := time.Date(y, m, d+*days, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
 			q.DueOnOrBefore = &date
 		}
-		const pageSize = 500
-		q.Limit = new(int64(pageSize))
 		result.Reminders = []generated.PersonReminder{}
 		for {
 			page, err := client.ListReminders(ctx, q)

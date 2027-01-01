@@ -19,7 +19,9 @@ type Match struct {
 const (
 	bareWeekday = `(?:mon(?:day)?|tue(?:sday|s)?|wednesday|thu(?:rsday|rs|r)?|fri(?:day)?|saturday|sunday)`
 	weekday     = `(?:` + bareWeekday + `|wed|sat|sun)`
-	month       = `(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember|t)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`
+	month       = `(?:january|february|march|april|may|june|july|august|september|october|november|december|` +
+		`(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\.?)`
+	weekdayJoin = `(?:\.?,\s*|\s*-\s*|\s+)`
 	dayNumber   = `[0-9]{1,2}(?:st|nd|rd|th)?`
 	separator   = `(?:,\s*|\s+)`
 	monthDay    = `(?:` + month + `\s+` + dayNumber + `|` + dayNumber + `\s+` + month + `)`
@@ -27,12 +29,12 @@ const (
 
 	// Capture the date without its weekday, the month and day alone,
 	// and any ISO suffix after what looked like a year.
-	written = `(?:(?:(?:this|next)\s+)?` + weekday + separator + `)?` +
+	written = `(?:(?:(?:this|next)\s+)?` + weekday + weekdayJoin + `)?` +
 		`([0-9]{4}` + isoTail + `|(` + monthDay + `)(?:` + separator + `[0-9]{4}(` + isoTail + `)?)?)`
 )
 
-var phrase = regexp.MustCompile(`(?i)\b(?:` + written + `|today|(?:day\s+after\s+)?tomorrow|next\s+(?:week|month|` + weekday + `)|` +
-	weekday + `\s+next\s+week|(?:this\s+)?` + bareWeekday +
+var phrase = regexp.MustCompile(`(?i)\b(?:` + written + `|today|(?:(?:the\s+)?day\s+after\s+)?tomorrow|next\s+(?:week|month|` + weekday + `)|` +
+	weekday + `\s+next\s+week|this\s+` + weekday + `|` + bareWeekday +
 	`|in\s+(?:an?|[0-9]{1,3})\s+(?:days?|weeks?|months?))\b`)
 
 // Find returns the first valid phrase relative to today's local calendar day.
@@ -77,7 +79,7 @@ func parse(value string, today time.Time) (time.Time, bool) {
 	switch words[0] {
 	case "today":
 		return today, true
-	case "day":
+	case "the", "day":
 		return today.AddDate(0, 0, 2), true
 	case "tomorrow":
 		return today.AddDate(0, 0, 1), true
@@ -153,18 +155,18 @@ func readWeekday(word string) time.Weekday {
 // ReminderTitle removes the phrase and its connecting words, preserving
 // phrasal verbs such as "check in" on either side of the date.
 func ReminderTitle(text string, m Match) string {
+	const separators = " ,;:.-"
 	left := strings.Fields(text[:m.Start])
 	connector := func(word string) bool {
 		switch strings.ToLower(word) {
-		case "on", "at", "by", "for", "with", "the", "to":
+		case "on", "at", "by", "for", "with", "to":
 			return true
 		}
-		return false
+		return strings.EqualFold(word, "the") && (len(left) <= 1 || strings.Trim(text[m.End:], separators+"!?") == "")
 	}
 	for len(left) > 0 && connector(left[len(left)-1]) {
 		left = left[:len(left)-1]
 	}
-	const separators = " ,;:.-"
 	title := strings.TrimSpace(strings.Join(left, " ") + text[m.End:])
 	title = strings.TrimLeft(strings.TrimRight(title, separators), separators+"!?")
 	if len(left) == 0 {

@@ -76,3 +76,24 @@ func TestPersonReminderInvalidFlags(t *testing.T) {
 		require.Error(t, cmd.ExecuteContext(t.Context()))
 	}
 }
+
+func TestPersonReminderListSkippedMidnight(t *testing.T) {
+	zone, err := time.LoadLocation("America/Santiago")
+	require.NoError(t, err)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/settings":
+			_, _ = w.Write([]byte(`{"settings":[{"key":"activity.timezone","value":{"string":"America/Santiago"}}]}`))
+		case "/api/v1/reminders":
+			assert.Equal(t, "2026-09-06", r.URL.Query().Get("due_on_or_before"))
+			_, _ = w.Write([]byte(`{"reminders":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	cmd := testRuntime(server.URL).reminder(func() time.Time { return time.Date(2026, 9, 5, 0, 30, 0, 0, zone) })
+	cmd.SetArgs([]string{"list", "--due-within-days", "1"})
+	require.NoError(t, cmd.ExecuteContext(t.Context()))
+}

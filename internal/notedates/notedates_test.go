@@ -8,9 +8,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type dateCase struct{ text, want, title string }
+
 func TestFind(t *testing.T) {
 	tuesday := time.Date(2026, 10, 13, 9, 0, 0, 0, time.UTC)
-	cases := []struct{ text, want, title string }{
+	cases := []dateCase{
 		{"Send the pilot numbers next Tuesday", "2026-10-20", "Send the pilot numbers"},
 		{"Call about the offer on Friday", "2026-10-16", "Call about the offer"},
 		{"Lunch this Friday", "2026-10-16", "Lunch"},
@@ -29,6 +31,11 @@ func TestFind(t *testing.T) {
 		{"Meet on Jan 15, 2028", "2028-01-15", "Meet"},
 		{"15 January 2028 dinner", "2028-01-15", "Dinner"},
 		{"Send this tomorrow", "2026-10-14", "Send this"},
+		{"Send this Wed or Friday", "2026-10-14", "Send or Friday"},
+		{"Lunch this Sat", "2026-10-17", "Lunch"},
+		{"Lunch this Sun", "2026-10-18", "Lunch"},
+		{"Send the May 5 report", "2027-05-05", "Send the report"},
+		{"Call Alex the day after tomorrow about rent", "2026-10-15", "Call Alex about rent"},
 		{"Lunch this fri", "2026-10-16", "Lunch"},
 		{"Meet on Jan 15,2028", "2028-01-15", "Meet"},
 		{"Follow up on today's call next Tuesday", "2026-10-20", "Follow up on today's call"},
@@ -46,19 +53,17 @@ func TestFind(t *testing.T) {
 		{"Oct 13", "2026-10-13", "Follow up"},
 		{"by 2026-11-02 send it", "2026-11-02", "Send it"},
 	}
-	for _, tc := range cases {
-		t.Run(tc.text, func(t *testing.T) {
-			m, ok := Find(tc.text, tuesday)
-			require.True(t, ok)
-			assert.Equal(t, tc.want, m.Date)
-			assert.Equal(t, tc.title, ReminderTitle(tc.text, m))
-		})
-	}
+	checkDates(t, tuesday, cases)
 }
 
 func TestFindWrittenDatesAndAbbreviations(t *testing.T) {
 	friday := time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC)
-	cases := []struct{ text, want, title string }{
+	cases := []dateCase{
+		{"Lunch on Jan. 15", "2027-01-15", "Lunch"},
+		{"Dinner Friday, Dec. 11", "2027-12-11", "Dinner"},
+		{"Dinner Friday - Dec 11", "2027-12-11", "Dinner"},
+		{"Dinner Fri., Dec 11", "2027-12-11", "Dinner"},
+		{"Call Friday. Dec 11 is the deadline", "2027-01-08", "Call. Dec 11 is the deadline"},
 		{"Dinner Friday, December 11", "2027-12-11", "Dinner"},
 		{"Dinner on Friday 11 December", "2027-12-11", "Dinner"},
 		{"Dinner next Friday, Dec 11", "2027-12-11", "Dinner"},
@@ -74,9 +79,14 @@ func TestFindWrittenDatesAndAbbreviations(t *testing.T) {
 		{"Call Thur", "2027-01-07", "Call"},
 		{"Lunch this Wed, 3rd Feb", "2027-02-03", "Lunch"},
 	}
+	checkDates(t, friday, cases)
+}
+
+func checkDates(t *testing.T, today time.Time, cases []dateCase) {
+	t.Helper()
 	for _, tc := range cases {
 		t.Run(tc.text, func(t *testing.T) {
-			m, ok := Find(tc.text, friday)
+			m, ok := Find(tc.text, today)
 			require.True(t, ok)
 			assert.Equal(t, tc.want, m.Date)
 			assert.Equal(t, tc.title, ReminderTitle(tc.text, m))
