@@ -254,6 +254,43 @@ func TestLegacyIssueEvidence(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, envelopeOf(t, retried).Entries[0].Pending)
 	assert.Len(t, commentsOf(t, f.kata, pending.UID), 1)
+
+	// Re-syncing outside the legacy quote changes the ID but not the passage.
+	f.message = plain.MessageID
+	_, err = f.store.Store.DB().ExecContext(ctx, f.store.Store.Rebind("UPDATE message_bodies SET body_text=body_text||? WHERE message_id=?"), " Signature.", f.message)
+	require.NoError(t, err)
+	resynced := f.evidence(t, 0)
+	require.NotEqual(t, quote.ID, resynced.ID)
+	require.Equal(t, quote.Excerpt, resynced.Excerpt)
+	linked, err = f.service.Link(ctx, pending.QualifiedRef, []kataevidence.Reference{resynced.Reference})
+	require.NoError(t, err)
+	assert.Len(t, commentsOf(t, f.kata, pending.UID), 1)
+	assert.Equal(t, 1, passagesOf(t, linked))
+	entries = envelopeOf(t, linked).Entries
+	require.Len(t, entries, 2)
+	assert.Equal(t, resynced.ID, entries[1].ID)
+	assert.Nil(t, entries[1].Pending)
+
+	// Different words in the same range still need their own comment.
+	_, err = f.store.Store.DB().ExecContext(ctx, f.store.Store.Rebind("UPDATE message_bodies SET body_text=? WHERE message_id=?"), strings.Repeat("Changed words. ", 180), f.message)
+	require.NoError(t, err)
+	changed := f.evidence(t, 0)
+	require.Equal(t, kataevidence.PassageLocation(resynced.Reference), kataevidence.PassageLocation(changed.Reference))
+	linked, err = f.service.Link(ctx, pending.QualifiedRef, []kataevidence.Reference{changed.Reference})
+	require.NoError(t, err)
+	assert.Equal(t, 2, passagesOf(t, linked))
+	comments := commentsOf(t, f.kata, pending.UID)
+	require.Len(t, comments, 2)
+	assert.Contains(t, comments[1], changed.Excerpt)
+
+	_, err = f.store.Store.DB().ExecContext(ctx, f.store.Store.Rebind("UPDATE messages SET deleted_at=CURRENT_TIMESTAMP WHERE id=?"), f.message)
+	require.NoError(t, err)
+	read, err = f.service.Context(ctx, pending.QualifiedRef, 0)
+	require.NoError(t, err)
+	require.Len(t, read.Passages, 2)
+	assert.Equal(t, kataevidence.Unavailable, read.Passages[0].State)
+	assert.Equal(t, quote.Excerpt, read.Passages[0].SavedQuote)
+	assert.Equal(t, changed.Excerpt, read.Passages[1].SavedQuote)
 }
 
 func TestCreateSavesPreparedQuotation(t *testing.T) {

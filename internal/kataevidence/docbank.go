@@ -245,13 +245,11 @@ func (r *DocbankReader) ReadKataEvidenceSource(ctx context.Context, ref Referenc
 	if err != nil {
 		return SourceRecord{}, err
 	}
-	if ref.Version == 1 {
-		key, err := r.store.KataEvidenceKey(ctx)
-		if err != nil {
-			return SourceRecord{}, err
-		}
-		ref = key.Protect(ref)
+	key, err := r.store.KataEvidenceKey(ctx)
+	if err != nil {
+		return SourceRecord{}, err
 	}
+	ref = key.Protect(ref)
 	a := binding.Reference
 	if a.ArchiveUID != ref.ArchiveUID || a.MessageID != ref.MessageID || a.SourceType != ref.SourceType || a.SourceIdentifier != ref.SourceIdentifier ||
 		a.SourceMessageID != ref.SourceMessageID || a.OccurrenceKey != ref.OccurrenceKey || binding.VaultUID != p.VaultUID {

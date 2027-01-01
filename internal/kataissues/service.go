@@ -223,12 +223,12 @@ func (s *Service) Link(ctx context.Context, issueRef string, evidence []kataevid
 				continue
 			}
 			quote := resolved[id]
-			entry := quote.Entry
-			if !recorded[quote.Passage] {
+			entry := quote.linkEntry(key, envelope.Entries)
+			if !recorded[entry.Passage] {
 				entry.Pending = &Pending{Quote: quote.Snapshot, Label: quote.Label}
 				added++
 			}
-			passageOf[id], recorded[quote.Passage] = quote.Passage, true
+			passageOf[id], recorded[entry.Passage] = entry.Passage, true
 			entries = append(entries, entry)
 		}
 		if len(entries) > 0 {
@@ -253,6 +253,19 @@ func (s *Service) Link(ctx context.Context, issueRef string, evidence []kataevid
 		return s.postPending(ctx, project, current)
 	}
 	return taskclient.KataTask{}, ErrIssueChanged
+}
+
+// A re-sync can change the evidence ID while the same words still occupy
+// the same range. Keep the passage ID made with the legacy source fields.
+func (q quotation) linkEntry(key kataevidence.Key, entries []Entry) Entry {
+	for _, old := range entries {
+		if old.Reference.Version == 1 && kataevidence.PassageID(old.Reference, q.Snapshot) == old.Passage &&
+			kataevidence.PassageLocation(key.Protect(old.Reference)) == kataevidence.PassageLocation(q.Reference) {
+			q.Passage = old.Passage
+			break
+		}
+	}
+	return q.Entry
 }
 
 // Citing scans recent issues and returns matches oldest first, with a flag when the list may be incomplete.

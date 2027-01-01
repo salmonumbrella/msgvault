@@ -22,9 +22,7 @@ func (s *Store) KataEvidenceKey(ctx context.Context) (kataevidence.Key, error) {
 	var encoded string
 	err := s.db.QueryRowContext(ctx, "SELECT value FROM archive_metadata WHERE key='kata_evidence_key'").Scan(&encoded)
 	if errors.Is(err, sql.ErrNoRows) {
-		if _, err := rand.Read(key[:]); err != nil {
-			return kataevidence.Key{}, fmt.Errorf("generate Kata evidence key: %w", err)
-		}
+		rand.Read(key[:])
 		err = s.db.QueryRowContext(ctx, s.Rebind(`INSERT INTO archive_metadata (key,value) VALUES ('kata_evidence_key',?)
 			ON CONFLICT (key) DO UPDATE SET value=archive_metadata.value RETURNING value`), hex.EncodeToString(key[:])).Scan(&encoded)
 	}
