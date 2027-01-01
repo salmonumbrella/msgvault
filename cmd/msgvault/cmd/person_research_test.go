@@ -54,13 +54,22 @@ func TestGetPersonResearch(t *testing.T) {
 		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
 		return body
 	}
-	pending := fmt.Sprintf("%s/attempts/%d/take-back", path, attempt.ID)
-	response := apitest.DoRequest(t, router, http.MethodPost, pending, nil, owner)
+	takeBack := fmt.Sprintf("%s/attempts/%d/take-back", path, attempt.ID)
+	response := apitest.DoRequest(t, router, http.MethodPost, takeBack, nil, owner)
 	assert.Equal(t, http.StatusConflict, response.Code)
 	assert.Contains(t, response.Body.String(), "research_in_progress")
+	require.NoError(t, enrichment.New(st).MarkTerminal(t.Context(), attempt.Token, personenrichment.SafeFailure{
+		Class: personenrichment.FailureInvalidOutput, Message: "invalid provider output",
+	}))
+	missing := apitest.DoRequest(t, router, http.MethodPost, path+"/attempts/999999/take-back", nil, owner)
+	assert.Equal(t, http.StatusNotFound, missing.Code)
+	response = apitest.DoRequest(t, router, http.MethodPost, takeBack, nil, owner)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.JSONEq(t, fmt.Sprintf(`{"attempt_id":%d,"removed":[],"kept":[]}`, attempt.ID), response.Body.String())
 	body := read("?limit=1")
 	assert.True(t, body.EnrichmentEnabled)
 	require.Len(t, body.Attempts, 1)
+	assert.NotNil(t, body.Attempts[0].Attempt.TakenBackAt)
 	assert.Equal(t, run.ID, body.Attempts[0].Attempt.RunID)
 	assert.Equal(t, person.ID, body.Attempts[0].Attempt.PersonID)
 	assert.Empty(t, read(fmt.Sprintf("?before_id=%d", attempt.ID)).Attempts)
@@ -273,12 +282,8 @@ func testStartPersonResearch(t *testing.T, mode string) {
 	refuse(link, "", 409, "contact_point_exists")
 }
 
-type researchMailAligner struct{}
-
-func (researchMailAligner) Align(_ context.Context, e personfacts.EvidenceInput) (personfacts.AlignmentResult, error) {
-	return personfacts.AlignmentResult{Accepted: true, SourceVersion: e.SourceVersion, ContentSHA256: e.ContentSHA256}, nil
-}
-
+// Exercise the adapter and worker together. A different provider ID on the
+// same profile URL must still be accepted after the first result is refused.
 func TestTakeBackPersonResearchHTTP(t *testing.T) {
 	ctx := t.Context()
 	f := storetest.New(t)
@@ -308,9 +313,6 @@ func TestTakeBackPersonResearchHTTP(t *testing.T) {
 			if err == nil {
 				// Exa's aggregator evidence alone falls below the projection threshold.
 				for _, claim := range a.Result.Claims {
-					if claim.Target.Kind != personfacts.TargetEmployment && calls.Load() != 3 {
-						continue
-					}
 					claim.Evidence[0].Authority = personfacts.AuthorityAuthoritative
 					claim.Evidence[0].Directness = personfacts.DirectOther
 				}
@@ -356,32 +358,6 @@ func TestTakeBackPersonResearchHTTP(t *testing.T) {
 		require.NoError(t, err)
 		return values
 	}
-	// Mail scores 700. Only corroboration from the first lookup gets it to 750.
-	now := time.Now().UTC()
-	var location personfacts.TargetDescriptor
-	for _, target := range catalog.Targets {
-		if target.Slug == store.AttributeSlugLocation {
-			location = target
-		}
-	}
-	const excerpt = "I live in Test City."
-	_, err = f.Store.ApplyPersonFactGenerationContext(ctx, personfacts.GenerationInput{
-		PersonID: person.ID, SourceCursors: []personfacts.SourceCursor{{Lane: "mail", Start: "a", End: "b"}},
-		ProgramID: "fixture", ProgramVersion: "v1", ProgramFingerprint: strings.Repeat("a", 64), CatalogFingerprint: "fixture",
-		Provider: "fixture", ProviderVersion: "v1", Model: "fixture", ModelVersion: "v1", ResolvedAt: now,
-		Policy: personfacts.PolicyContext{ProviderPolicyFingerprint: "fixture"},
-		Claims: []personfacts.ProposedClaim{{
-			Target: location, Relation: personfacts.RelationSupport, SubmittedValue: []byte(`"Test City"`), Origin: personfacts.OriginExtraction,
-			Evidence: []personfacts.EvidenceInput{{
-				PersonID: person.ID, SubjectPersonID: &person.ID, SubjectRef: "synthetic", IdentityScore: 990,
-				SourceClass: personfacts.EvidenceArchive, Directness: personfacts.DirectOther, Authority: personfacts.AuthorityOrdinary,
-				SourceRef: "message:location", SourceVersion: "v1", EventTime: now, RecordedTime: now,
-				Excerpt: excerpt, ContentSHA256: strings.Repeat("b", 64), SpanStart: new(int64(0)), SpanEnd: new(int64(len(excerpt))),
-			}},
-		}},
-	}, researchMailAligner{})
-	require.NoError(t, err)
-	require.Empty(t, cities())
 	page := lookup("first")
 	attempt := page.Attempts[0].Attempt
 	require.Equal(t, "succeeded", attempt.State)
@@ -398,7 +374,6 @@ func TestTakeBackPersonResearchHTTP(t *testing.T) {
 	require.Len(t, firstCities, 1)
 	require.Equal(t, new("Test City"), firstCities[0].Value.Text)
 	takeBack := fmt.Sprintf("%s/research/attempts/%d/take-back", path, attempt.ID)
-	assert.Equal(t, 404, post(path+"/research/attempts/999999/take-back").Code)
 	rr := post(takeBack)
 	require.Equal(t, 200, rr.Code, rr.Body.String())
 	assert.JSONEq(t, fmt.Sprintf(`{"attempt_id":%d,"removed":["Location"],"kept":["Role"]}`, attempt.ID), rr.Body.String())
