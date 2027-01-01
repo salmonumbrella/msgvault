@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	_ "embed"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,6 +25,16 @@ type Place struct {
 	Label     string  `json:"label"`
 	Latitude  float64 `json:"latitude"`
 	Longitude float64 `json:"longitude"`
+}
+
+// DistanceKM returns the great-circle distance using the haversine formula.
+func (p Place) DistanceKM(latitude, longitude float64) float64 {
+	const rad = math.Pi / 180
+	const earthRadiusKM = 6371
+	x := math.Sin((latitude - p.Latitude) * rad / 2)
+	y := math.Sin((longitude - p.Longitude) * rad / 2)
+	a := x*x + math.Cos(p.Latitude*rad)*math.Cos(latitude*rad)*y*y
+	return 2 * earthRadiusKM * math.Asin(min(1, math.Sqrt(a)))
 }
 
 type Address struct {

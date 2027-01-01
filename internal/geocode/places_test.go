@@ -120,3 +120,10 @@ func TestSearch(t *testing.T) {
 	require.NotEmpty(t, places)
 	assert.Equal(t, "Lisbon, Lisbon, Portugal", places[0].Label)
 }
+
+func TestDistanceKM(t *testing.T) {
+	p := Place{Latitude: 60, Longitude: 179}
+	assert.Zero(t, p.DistanceKM(60, 179))
+	assert.InDelta(t, 111.2, p.DistanceKM(60, -179), 0.1)
+	assert.InDelta(t, 20015, p.DistanceKM(-60, -1), 1)
+}

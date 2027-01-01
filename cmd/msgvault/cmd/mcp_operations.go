@@ -111,6 +111,8 @@ func (b *daemonMCPOperations) ExecuteOperation(ctx context.Context, name string,
 		return operationFailure("operation_not_supported", false), nil
 	}
 	switch name {
+	case "find_people_near_place":
+		return b.findPeopleNearPlace(ctx, args)
 	case "export_person_messages":
 		return b.exportPersonMessages(ctx, args)
 	case "get_source_scheduler_status":

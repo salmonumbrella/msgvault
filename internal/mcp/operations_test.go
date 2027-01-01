@@ -213,3 +213,22 @@ func TestBriefCatalogIsOwnerOnlyAndIndependentlyGated(t *testing.T) {
 		assert.False(t, *definition.definition.annotations.OpenWorldHint)
 	}
 }
+
+func TestFindPeopleNearPlaceCatalog(t *testing.T) {
+	opts := ServeOptions{Operations: operationalTestBackend{}, OperationCapabilities: []string{"find_people_near_place"}}
+	catalog := operationalCatalog(opts, false)
+	require.Len(t, catalog, 1)
+	tool := catalog[0].definition
+	assert.True(t, tool.annotations.ReadOnlyHint)
+	assert.Equal(t, rejectAllSchema(), tool.inputSchema.AdditionalProperties)
+	assert.Equal(t, []string{"place"}, tool.inputSchema.Required)
+	assert.Equal(t, new(2), tool.inputSchema.Properties["place"].MinLength)
+	assert.Equal(t, new(120), tool.inputSchema.Properties["place"].MaxLength)
+	radius := tool.inputSchema.Properties["radius_km"]
+	assert.Equal(t, new(float64(1)), radius.Minimum)
+	assert.Equal(t, new(float64(500)), radius.Maximum)
+	assert.Equal(t, "50", string(radius.Default))
+	opts.DelegatedOnly = true
+	opts.GrantPermissions = allMCPToolOptions().GrantPermissions
+	assert.Empty(t, operationalCatalog(opts, false))
+}

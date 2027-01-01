@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/daemonclient"
 	mcpserver "go.kenn.io/msgvault/internal/mcp"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
@@ -398,4 +399,55 @@ func TestPersonRecordLargeProfileAndSmallMedia(t *testing.T) {
 		assertions.NotEqual(etag, updated.ETag)
 		assertions.Nil(updated.Profile)
 	})
+}
+
+func TestMCPFindPeopleNearPlace(t *testing.T) {
+	f := storetest.NewOn(t, lendTestArchive(t))
+	backend, _ := newPersonRecord(t, f, "owner@example.test", nil)
+	add := func(name, address string) int64 {
+		t.Helper()
+		person, _, err := f.Store.CreatePersonFromParticipant(f.EnsureParticipant(name+"@example.test", name, "example.test"))
+		require.NoError(t, err)
+		_, err = f.Store.AddPersonAddressContext(t.Context(), person.ID, store.PersonAddressInput{
+			AddressKind: store.PersonAddressPostal, OriginalValue: address,
+			Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+		})
+		require.NoError(t, err)
+		return person.ID
+	}
+	porto := add("Alex", "Porto, Portugal")
+	lisbon := add("Sam", "Lisbon, Portugal")
+	unknown := add("Pat", "12 Example Road, LÍSBON")
+	add("Max", "12 Example Road, Porto")
+
+	const name = "find_people_near_place"
+	session := operationMCPSession(t, backend, nil, nil)
+	call := func(args map[string]any) *sdkmcp.CallToolResult {
+		t.Helper()
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: args})
+		require.NoError(t, err)
+		return result
+	}
+	near := loopToolOutput[mcpserver.PeopleNearPlace](t, call(map[string]any{"place": "Lisbon, Portugal"}))
+	assert.Equal(t, "Lisbon, Lisbon, Portugal", near.Place.Label)
+	require.Len(t, near.People, 1)
+	assert.Equal(t, lisbon, near.People[0].ID)
+	assert.Zero(t, near.People[0].DistanceKM)
+	require.Len(t, near.Unplaced, 1)
+	assert.Equal(t, unknown, near.Unplaced[0].ID)
+	assert.Equal(t, "town_not_found", string(near.Unplaced[0].Reason))
+	wide := loopToolOutput[mcpserver.PeopleNearPlace](t, call(map[string]any{"place": "Lisbon", "radius_km": 300}))
+	require.Len(t, wide.People, 2)
+	assert.Equal(t, lisbon, wide.People[0].ID)
+	assert.Equal(t, porto, wide.People[1].ID)
+	assert.InDelta(t, 273.4, wide.People[1].DistanceKM, 0.001)
+	assert.Equal(t, "place_not_found", loopToolFailure(t, call(map[string]any{"place": "NoSuchTownExample"}))["error"])
+
+	caps, err := backend.client.MCPCapabilities(t.Context())
+	require.NoError(t, err)
+	for _, id := range []string{"listMapPeople", "searchMapPlaces"} {
+		copyCaps := *caps
+		copyCaps.Routes = slices.DeleteFunc(slices.Clone(caps.Routes), func(route apiprotocol.MCPRouteDescriptor) bool { return route.OperationID == id })
+		assert.NotContains(t, newDaemonMCPOperations(backend.client, &copyCaps).capabilities(), name)
+	}
 }

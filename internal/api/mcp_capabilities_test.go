@@ -95,6 +95,8 @@ func TestMCPCapabilitiesDescribeRealOperationRoutes(t *testing.T) {
 		{"getPersonProfileMediaContent", http.MethodGet, "/api/v1/people/{id}/profile/media/{media_id}/content"},
 		{"runCLI", http.MethodPost, "/api/v1/cli/run"},
 		{"listChangedMessages", http.MethodGet, "/api/v1/messages/changes"},
+		{"listMapPeople", http.MethodGet, "/api/v1/map/people"},
+		{"searchMapPlaces", http.MethodGet, "/api/v1/map/places"},
 		{"listLoops", http.MethodGet, "/api/v1/loops"},
 		{"listDeletions", http.MethodGet, "/api/v1/deletions"},
 		{"getDeletion", http.MethodGet, "/api/v1/deletions/{id}"},
