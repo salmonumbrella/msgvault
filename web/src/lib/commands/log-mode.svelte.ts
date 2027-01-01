@@ -26,8 +26,8 @@ export class LogMode {
   private chosen = $state.raw<PalettePerson>();
   /** The last name search's outcome. `pages` is missing when it failed. */
   private found = $state.raw<{ search: string; pages?: LogPage[] }>();
-  /** The line Escape has already asked about. */
-  private asked = $state('');
+  /** Whether Escape has asked about the line as it stands. */
+  discarding = $state(false);
   private readonly parsed = $derived.by(() => {
     if (this.line === undefined) return undefined;
     const parsed = logLine(this.line, this.found?.pages, this.chosen);
@@ -39,9 +39,9 @@ export class LogMode {
 
   constructor(private readonly host: Host) {
     $effect(() => {
-      const query = host.query();
+      host.query();
       untrack(() => {
-        if (query !== this.asked) this.asked = '';
+        this.discarding = false;
         // Changing the name forgets the choice, even if it is typed again later.
         if (this.chosen && logLine(this.line ?? '', [], this.chosen).person !== this.chosen) this.chosen = undefined;
         if (!this.line?.trim()) this.found = undefined;
@@ -62,13 +62,8 @@ export class LogMode {
     return this.line !== undefined;
   }
 
-  get discarding(): boolean {
-    return !!this.asked && this.asked === this.host.query();
-  }
-
   get loading(): boolean {
-    const search = this.parsed?.search;
-    return !!search && search !== this.found?.search;
+    return !!this.unsearched && this.unsearched !== this.found?.search;
   }
 
   get rows(): PaletteCommand[] {
@@ -112,26 +107,19 @@ export class LogMode {
 
   /** Runs a row about `person`: saves their note, or types their name. */
   async run(person: PalettePerson): Promise<Outcome | undefined> {
-    if (this.ready) return this.save();
-    this.choose(person);
-  }
-
-  /** Types the chosen person's name over the name part, keeping any note. */
-  private choose(person: PalettePerson): void {
+    const body = this.parsed?.body ?? '';
+    if (this.ready) return this.save(person, body.trim());
     this.chosen = person;
-    this.host.setQuery(`> ${person.label} ${this.parsed?.body ?? ''}`);
+    this.host.setQuery(`> ${person.label} ${body}`);
   }
 
-  private async save(): Promise<Outcome | undefined> {
-    const { person, body } = this.parsed ?? {};
-    const text = body?.trim();
-    if (!person || !text || savingNotes.has(person.id)) return;
+  private async save(person: PalettePerson, body: string): Promise<Outcome> {
     const sent = this.host.query();
     // An open person page reads its notes again when this save ends.
     savingNotes.add(person.id);
     try {
       const { data, error } = await createDayEntry(
-        { date: todayStr() }, { kind: 'note', body: text, person_ids: [person.id] }, this.host.client,
+        { date: todayStr() }, { kind: 'note', body, person_ids: [person.id] }, this.host.client,
       );
       if (!data) throw new Error(errorMessage(error, "Couldn't save the note"));
       if (this.host.query() === sent) {
@@ -146,8 +134,8 @@ export class LogMode {
 
   /** Whether Escape may drop the text: a typed note is asked about once. */
   mayClear(text: string): boolean {
-    if (!this.active || !text.slice(1).trim() || this.asked === text) return true;
-    this.asked = text;
+    if (!this.active || !text.slice(1).trim() || this.discarding) return true;
+    this.discarding = true;
     return false;
   }
 }

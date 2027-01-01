@@ -1198,7 +1198,7 @@
   function reloadPeople(personID?: number): void {
     void directoryController.reloadFirstPage();
     void relationshipsController.refreshList();
-    if (personID !== undefined && personID === directoryController.selectedPersonID) void directoryController.refreshSelectedPerson();
+    if (personID === directoryController.selectedPersonID) void directoryController.refreshSelectedPerson();
   }
   $effect(() => {
     const id = directoryController.selectedPersonID;

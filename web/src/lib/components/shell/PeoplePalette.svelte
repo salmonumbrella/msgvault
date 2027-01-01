@@ -40,7 +40,7 @@
     type PersonCommand,
     type RecentPeople,
   } from '../../commands/people-palette';
-  import { groupRows, listRows, pickRow, type Outcome } from '../../commands/pickers';
+  import { groupRows, listRows, type Outcome, type PickerCommand } from '../../commands/pickers';
   import type { ExploreURLState } from '../../explore/models';
   import { loadContactList } from '../../people/contact-list';
   import InlineNotice from '../common/InlineNotice.svelte';
@@ -213,22 +213,24 @@
     return typing!.finished && !stale ? [none, ...rows] : rows;
   }
 
-  function pickerRows({ kind }: Picker): PaletteCommand[] {
-    const busy = writing === picker;
+  function pickerRows({ kind, person }: Picker): PaletteCommand[] {
     if (kind === 'list') {
       if (!contact) return [];
-      return contact.list ? listRows(contact.list, query, busy) : [notice("Couldn't load contact lists")];
+      return contact.list ? listRows(person, contact.list, query) : [notice("Couldn't load contact lists")];
     }
     if (!listed) return [];
     const stale = listed.key !== valuesKey;
     if (!listed.values) return stale ? [] : [notice("Couldn't load the groups")];
-    return groupRows(listed.values, query.trim(), stale, busy);
+    return groupRows(client, person, listed.values, query.trim(), stale);
   }
 
   const paletteCommands = $derived(facets.length ? [] : [...commands, LOG_ROW, ...FILTER_ROWS]);
 
   const results = $derived.by((): PaletteCommand[] => {
-    if (picker) return pickerRows(picker);
+    if (picker) {
+      const busy = writing === picker;
+      return pickerRows(picker).map((row) => ({ ...row, disabled: row.disabled || busy, keepOpen: true }));
+    }
     if (log.active) return log.rows;
     if (typing) return valueRows(typing.field);
     if (!text && !facets.length) return uniquelyNamed(recentPeople.people).slice(0, 3).map((person) => personRow(person, 'Recent'));
@@ -335,8 +337,7 @@
     const asked = picker!;
     writing = asked;
     const failed = asked.kind === 'group' ? "Couldn't add to the group" : "Couldn't change the contact list";
-    const work = pickRow(client, row, asked.person, query.trim(), contact?.list);
-    void write(work, failed, asked.person.id).then(() => {
+    void write((row as PickerCommand).pick(), failed, asked.person.id).then(() => {
       if (picker === asked) leavePicker();
     });
   }

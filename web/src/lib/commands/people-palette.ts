@@ -6,7 +6,6 @@ import UsersRound from '@lucide/svelte/icons/users-round';
 import type { APIClient } from '../api/client';
 import { listDirectoryPeople, listPersonIdentities } from '../api/generated/api/api';
 import type { DirectoryPersonSummary, ListDirectoryPeopleParams } from '../api/generated/models';
-import { errorMessage } from '../api/session.svelte';
 import { dialTarget } from '../people/contact-links';
 import { compactDate } from '../util/dates';
 
@@ -63,8 +62,8 @@ export async function findPalettePeople(
 export async function palettePeoplePage(
   client: APIClient, text: string, params: ListDirectoryPeopleParams, signal: AbortSignal,
 ) {
-  const { data, error } = await listDirectoryPeople({ ...params, ...directorySearch(text) }, { ...client, signal });
-  if (!data) throw new Error(errorMessage(error, "Couldn't search people"));
+  const { data } = await listDirectoryPeople({ ...params, ...directorySearch(text) }, { ...client, signal });
+  if (!data) throw new Error("Couldn't search people");
 
   const contact = (id: number) => contactLabel(id, client, signal).catch(() => undefined);
   const people = await Promise.all(data.people.map(async person => {
@@ -105,7 +104,6 @@ export function personRow(person: PalettePerson, section: 'People' | 'Recent'): 
   return { id: `person:${id}`, label, section, description, avatar: { name: label }, person, actions };
 }
 
-/** A row that only says something. */
 export function notice(label: string, section?: string, description?: string): PaletteCommand {
   return { id: 'palette:notice', label, description, section, disabled: true };
 }

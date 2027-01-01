@@ -10,11 +10,8 @@ export async function loadContactList(client: APIClient, id: number, label: stri
     listPersonAttributes({ id }, { universal_id }, options),
     listDirectoryPeople({ limit: 1 }, options),
   ]);
-  if (!attributes.data || !directory.data?.cadence_presets) {
-    throw new Error(errorMessage(attributes.error ?? directory.error, "Couldn't load contact lists"));
-  }
-  const frequency = attributes.data.attributes[0];
-  if (!frequency) throw new Error("Couldn't load the contact frequency");
+  const frequency = attributes.data?.attributes[0];
+  if (!frequency || !directory.data?.cadence_presets) throw new Error("Couldn't load contact lists");
   const current = frequency.current[0];
   const days = current?.value.integer ?? null;
   const path = { id, slug: frequency.definition.slug };
@@ -28,18 +25,14 @@ export async function loadContactList(client: APIClient, id: number, label: stri
         ? `${label}'s contact list changed since, so nothing was undone.`
         : `${label}'s contact list changed. Open it again to see the current list.`);
     }
-    if (!data || (next !== null && !data.value)) {
-      throw new Error(errorMessage(error, "Couldn't change the contact list"));
-    }
+    if (!data) throw new Error(errorMessage(error, "Couldn't change the contact list"));
     return data.value?.id ?? 0;
   }
 
-  async function change(next: number | null): Promise<(() => Promise<void>) | undefined> {
+  async function change(next: number | null): Promise<(() => Promise<unknown>) | undefined> {
     if (days === next) return;
     const written = await write(next, current?.id ?? 0, false);
-    return async () => {
-      await write(days, written, true);
-    };
+    return () => write(days, written, true);
   }
 
   return { presets: directory.data.cadence_presets, days, change };
