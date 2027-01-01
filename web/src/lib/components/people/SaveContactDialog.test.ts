@@ -49,8 +49,11 @@ function open(daemon: ReturnType<typeof fakeDaemon>) {
 const button = (name: string) => screen.getByRole('button', { name });
 
 describe('SaveContactDialog', () => {
-  it('previews one card by name and saves it only on Save', async () => {
-    const daemon = fakeDaemon();
+  it.each([
+    { result: {}, heading: 'Saved Ada Example', line: '1 new person' },
+    { result: { counts: { ...counts, failed: 1 }, entries: [entry(1, '', 'failed')] }, heading: 'Nothing was saved from ada.vcf', line: '1 could not be imported' },
+  ])('previews one card and reports "$heading" after Save', async ({ result, heading, line }) => {
+    const daemon = fakeDaemon((body) => body.apply ? saved(result) : undefined);
     const { contactsSaved, onclose } = open(daemon);
     expect(screen.getByText('Reading ada.vcf…')).toBeDefined();
     await screen.findByRole('heading', { name: 'Ada Example' });
@@ -62,7 +65,8 @@ describe('SaveContactDialog', () => {
     expect(contactsSaved).not.toHaveBeenCalled();
 
     await fireEvent.click(button('Save'));
-    await waitFor(() => expect(document.activeElement?.textContent).toBe('Saved Ada Example'));
+    await waitFor(() => expect(document.activeElement?.textContent).toBe(heading));
+    expect(screen.getByText(line)).toBeDefined();
     expect(daemon.posts[1]!.body).toEqual({ attachment_id: 7, apply: true, preview_token: 'token-1' });
     expect(contactsSaved).toHaveBeenCalledOnce();
     expect(screen.queryByRole('button', { name: 'Review possible duplicates' })).toBeNull();

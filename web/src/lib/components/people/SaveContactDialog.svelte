@@ -107,6 +107,12 @@
   const review = $derived(stage.step === 'done' && stage.report.counts.review > 0);
   // One card is headed by its person, several by their file.
   const subject = (report: PersonImport) => (!several && report.entries?.[0]?.name) || report.file_name;
+
+  function resultTitle(report: PersonImport): string {
+    const { created, with_history, matched, review } = report.counts;
+    if (created + with_history + matched + review === 0) return `Nothing was saved from ${report.file_name}`;
+    return several ? `Saved contacts from ${report.file_name}` : `Saved ${subject(report)}`;
+  }
 </script>
 
 {#snippet reviewButton()}
@@ -137,7 +143,7 @@
       </div>
       <ContactImportReport report={stage.report} named={several} publishers={stage.publishers} />
     {:else if stage.step === 'done'}
-      <h3 tabindex="-1" bind:this={resultHeading}>{several ? `Saved contacts from ${stage.report.file_name}` : `Saved ${subject(stage.report)}`}</h3>
+      <h3 tabindex="-1" bind:this={resultHeading}>{resultTitle(stage.report)}</h3>
       <ContactImportReport report={stage.report} named={several} />
     {:else if stage.step === 'error'}
       <InlineNotice message={stage.message} details={stage.details} />

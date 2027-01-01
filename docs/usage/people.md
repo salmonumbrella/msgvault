@@ -171,8 +171,8 @@ Matching and the details kept are the same as when you
 the file name under **Recent imports** links to the message. If the message is
 deleted from the archive, the import stays listed without a link.
 
-The button appears only when msgvault has the file's contents, and not on
-places shared from iMessage (`.loc.vcf`). The file can hold up to 20 cards,
+The button is for stored files except iMessage places (`.loc.vcf`).
+The dialog reports missing files. The file can hold up to 20 cards,
 counting groups and unreadable cards, and weigh up to 10 MiB. For more cards,
 download the file and import it in **Settings › Contacts**. Split a larger file
 and import each part there.

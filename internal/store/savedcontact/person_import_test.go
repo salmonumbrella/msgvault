@@ -275,6 +275,27 @@ Example"
 	}
 }
 
+func TestPersonImportUpgradeFrom91(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	_, err := f.Store.DB().ExecContext(ctx, "ALTER TABLE person_imports DROP COLUMN message_id")
+	require.NoError(t, err)
+	_, err = f.Store.DB().ExecContext(ctx, "UPDATE archive_metadata SET value='91' WHERE key='schema_version'")
+	require.NoError(t, err)
+	require.Error(t, f.Store.ValidateSchemaContext(ctx))
+	require.NoError(t, f.Store.InitSchemaUnlessCurrentContext(ctx))
+	require.NoError(t, f.Store.ValidateSchemaContext(ctx))
+
+	const card = "BEGIN:VCARD\nVERSION:3.0\nFN:Ada Example\nEND:VCARD\n"
+	assert.Equal(t, 1, importFile(t, f.Store, "vcard", card, true).Counts.Created)
+	saved := importFile(t, f.Store, "vcard", card, false)
+	assert.Equal(t, 1, saved.Counts.Created)
+	reports, err := f.Store.ListPersonImportsContext(ctx)
+	require.NoError(t, err)
+	require.Len(t, reports, 1)
+	assert.Equal(t, saved.ID, reports[0].ID)
+}
+
 func TestPersonImportMessageLink(t *testing.T) {
 	f := storetest.New(t)
 	ctx := t.Context()
@@ -312,18 +333,27 @@ func TestPersonImportMessageMatchName(t *testing.T) {
 	f := storetest.New(t)
 	ctx := t.Context()
 	id := f.CreateMessage("contact-card")
-	_, err := f.Store.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Ada Example", Emails: []store.PersonCreateContact{{Value: "ada@example.com"}}})
+	person, err := f.Store.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Ada Example", Emails: []store.PersonCreateContact{{Value: "ada@example.com"}}})
 	require.NoError(t, err)
 	in, err := contactfile.Parse(ctx, "vcard", strings.NewReader("BEGIN:VCARD\nVERSION:3.0\nFN:Ada at Work\nEMAIL:ada@example.com\nEND:VCARD\n"))
 	require.NoError(t, err)
 	in.FileName, in.MessageID = "ada.vcf", &id
+	in.Receipt = "message-match"
+	var report *store.PersonImport
 	for _, preview := range []bool{true, false} {
-		report, err := f.Store.ImportPeopleContext(ctx, in, preview)
+		report, err = f.Store.ImportPeopleContext(ctx, in, preview)
 		require.NoError(t, err)
 		require.Len(t, report.Entries, 1)
 		assert.Equal(t, "matched", report.Entries[0].Outcome)
 		assert.Equal(t, "Ada Example", report.Entries[0].Name, "preview %t", preview)
 	}
+	person, err = f.Store.GetPersonContext(ctx, person.ID)
+	require.NoError(t, err)
+	_, err = f.Store.UpdatePersonDisplayNameContext(ctx, person.ID, person.Revision, new("Ada Renamed"))
+	require.NoError(t, err)
+	replayed, err := f.Store.ImportPeopleContext(ctx, in, false)
+	require.NoError(t, err)
+	assert.Equal(t, report, replayed)
 }
 
 func TestPersonImportMultipleOwners(t *testing.T) {

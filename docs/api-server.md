@@ -1176,7 +1176,7 @@ token, or one from an upload, another attachment or different contents, returns
 | 404 | The attachment ID is unknown, or the daemon has no stored contents for it, as with a link |
 | 413 `too_many_contacts` | The file has more than 20 cards, counting groups and unreadable cards |
 | 413 `contact_file_too_large` | The file is over 10 MiB |
-| 422 `contact_file_empty` | The file has no contact card, or no card has a name |
+| 422 `contact_file_empty` | The file has no cards, or it has up to 20 cards and none has a name |
 | 500 | The contents can't be read or don't match their saved hash |
 
 Reports of these imports include the `message_id` of the message that held the

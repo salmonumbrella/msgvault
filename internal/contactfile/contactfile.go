@@ -66,15 +66,12 @@ func Parse(ctx context.Context, format string, r io.Reader) (store.PersonImportI
 	case "facebook_json":
 		err = f.facebook(data)
 	default:
-		return empty, errors.New("unknown contact file format")
+		err = errors.New("unknown contact file format")
 	}
-	if err != nil {
-		return empty, err
+	if err == nil && f.named == 0 {
+		err = ErrNoEntries
 	}
-	if f.named == 0 {
-		return empty, ErrNoEntries
-	}
-	return f.PersonImportInput, nil
+	return f.PersonImportInput, err
 }
 
 func addName(e *store.PersonImportEntryInput, value string) {

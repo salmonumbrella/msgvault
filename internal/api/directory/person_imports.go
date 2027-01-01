@@ -1,7 +1,6 @@
 package directory
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/hmac"
@@ -10,7 +9,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,7 +21,6 @@ import (
 	"go.kenn.io/msgvault/internal/api/apiwire"
 	"go.kenn.io/msgvault/internal/contactfile"
 	"go.kenn.io/msgvault/internal/store"
-	"go.kenn.io/msgvault/internal/vcard"
 )
 
 type PersonImportStore interface {
@@ -190,25 +187,19 @@ func (s *Handler) importPeopleAttachment(w http.ResponseWriter, r *http.Request)
 		apiwire.WriteError(w, 500, "internal_error", "Failed to open file content")
 		return
 	}
-	data, err := io.ReadAll(io.LimitReader(content, contactfile.MaxImportBytes+1))
+	input, err := contactfile.Parse(r.Context(), "vcard", content)
 	closeErr := content.Close()
 	switch {
-	case err != nil || closeErr != nil:
-		apiwire.WriteError(w, 500, "internal_error", "Failed to read file content")
-		return
-	case len(data) > contactfile.MaxImportBytes:
+	case closeErr == nil && errors.Is(err, contactfile.ErrTooLarge):
 		tooLarge()
-		return
-	case vcard.ContentHash(data) != file.ContentHash:
+	case closeErr != nil || input.ContentSHA256 == "":
+		apiwire.WriteError(w, 500, "internal_error", "Failed to read file content")
+	case input.ContentSHA256 != file.ContentHash:
 		apiwire.WriteError(w, 500, "internal_error", "File content does not match its saved hash")
-		return
-	}
-	input, err := contactfile.Parse(r.Context(), "vcard", bytes.NewReader(data))
-	switch {
-	case errors.Is(err, contactfile.ErrNoEntries), errors.Is(err, contactfile.ErrNoCards):
-		apiwire.WriteError(w, 422, "contact_file_empty", "This file has no contacts.")
 	case errors.Is(err, contactfile.ErrTooManyEntries), len(input.Entries) > 20:
 		apiwire.WriteError(w, 413, "too_many_contacts", "This file has more than 20 contacts. Download it, then import it in Settings › Contacts.")
+	case errors.Is(err, contactfile.ErrNoEntries), errors.Is(err, contactfile.ErrNoCards):
+		apiwire.WriteError(w, 422, "contact_file_empty", "This file has no contacts.")
 	case err != nil:
 		s.writePersonError(w, err)
 	default:
