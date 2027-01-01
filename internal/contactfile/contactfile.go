@@ -163,6 +163,8 @@ func (f *reader) card(data []byte) error {
 	return f.add(e)
 }
 
+const nameKind = "name"
+
 var cardKinds = map[string]string{
 	"BDAY": "birthday", "ANNIVERSARY": "anniversary", "X-ANNIVERSARY": "anniversary",
 	"X-ABDATE": "date", "DEATHDATE": "date of death", "NICKNAME": "nickname",
@@ -171,14 +173,16 @@ var cardKinds = map[string]string{
 	"RELATED": "related person", "X-ABRELATEDNAMES": "related person",
 	"TITLE": "job title", "ROLE": "role", "ORG": "department",
 	"EMAIL": "email", "TEL": "phone", "ADR": "address", "NOTE": "note",
-	"FN": "name", "X-ABLABEL": "label", "GENDER": "gender",
+	"X-PHONETIC-FIRST-NAME": nameKind, "X-PHONETIC-MIDDLE-NAME": nameKind, "X-PHONETIC-LAST-NAME": nameKind,
+	"FN": nameKind, "X-ABLABEL": "label", "GENDER": "gender",
 	"PRONOUNS": "pronouns", "LANG": "language", "TZ": "time zone", "GEO": "location",
 }
 
 func (f *reader) cardOmissions(unread []vcard.UnreadDetail) {
 	for _, d := range unread {
 		switch d.Property {
-		case "PRODID", "UID", "REV", "X-ABUID", "SOURCE", "CLIENTPIDMAP", "KIND", "SORT-STRING", "X-ABSHOWAS", "X-ABADR", "CREATED":
+		case "PRODID", "UID", "REV", "X-ABUID", "SOURCE", "CLIENTPIDMAP", "KIND", "SORT-STRING", "X-ABSHOWAS", "X-ABADR", "CREATED",
+			"X-SHARED-PHOTO-DISPLAY-PREF":
 			continue
 		case "X-ABLABEL":
 			// Only a failed label on a readable point is a separate loss.
@@ -303,7 +307,11 @@ var csvKinds = map[string]string{
 	"custom field": "custom field", "im": "chat address", "photo": "photo",
 	"labels": "category", "group membership": "category", "nickname": "nickname",
 	"birthday": "birthday", "anniversary": "anniversary", "organization department": "department",
-	"organization": "job", "connected on": "date",
+	"organization": "job", "organization location": "location", "connected on": "date",
+	"gender": "gender", "language": "language", "location": "location",
+	"name prefix": nameKind, "name suffix": nameKind,
+	"phonetic first name": nameKind, "phonetic middle name": nameKind, "phonetic last name": nameKind,
+	"yomi name": nameKind, "given name yomi": nameKind, "additional name yomi": nameKind, "family name yomi": nameKind,
 }
 
 func (f *reader) google(data []byte) error {
@@ -357,8 +365,12 @@ func (f *reader) google(data []byte) error {
 			}
 			prefix, field, _ := strings.Cut(h, " - ")
 			kind, _ := googleColumn(prefix)
-			if field == "type" || field == "label" {
+			if field == "type" || field == "label" ||
+				(kind == "im" && field == "service") || (kind == "organization" && field == "symbol") {
 				continue
+			}
+			if kind == "organization" && (field == "department" || field == "location") {
+				kind += " " + field
 			}
 			label := cmp.Or(row[prefix+" - label"], row[prefix+" - type"])
 			if kind == "address" && slices.Contains(googleAddressFields, field) {

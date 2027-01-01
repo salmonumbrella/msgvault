@@ -59,6 +59,10 @@ SORT-STRING:Example
 X-ABSHOWAS:COMPANY
 X-ADDRESSBOOKSERVER-KIND:individual
 X-IMAGE-HASH:example
+X-SHARED-PHOTO-DISPLAY-PREF:ALWAYSASK
+X-PHONETIC-FIRST-NAME:Ay-da
+X-PHONETIC-MIDDLE-NAME:Bee
+X-PHONETIC-LAST-NAME:Example
 item1.X-ABADR:us
 item2.X-ABLabel:Graduation
 item2.X-ABDATE:2001-02-03
@@ -83,7 +87,7 @@ END:VCARD
 		for _, d := range got.Unread {
 			kinds = append(kinds, d.Property)
 		}
-		assert.ElementsMatch(t, []string{"date", "birthday", "anniversary", "nickname", "website", "chat address", "social profile", "photo", "category", "category", "related person", "role", "department", "other"}, kinds)
+		assert.ElementsMatch(t, []string{"date", "birthday", "anniversary", "nickname", "website", "chat address", "social profile", "photo", "category", "category", "related person", "role", "department", "name", "name", "name", "other"}, kinds)
 	})
 	assert.Equal(t, "unreadable", r.Entries[1].Skip)
 	assert.Equal(t, "Ada Example", r.Entries[2].Name())
@@ -150,6 +154,29 @@ Ada,Work,https://example.com,https://example.org,Friend,Ben,Graduation,2001-02-0
 			kinds = append(kinds, d.Property)
 		}
 		assert.ElementsMatch(t, []string{"website", "website", "related person", "date", "custom field", "job title"}, kinds)
+	})
+	t.Run("old organization and chat columns", func(t *testing.T) {
+		got, err := contactfile.Parse(t.Context(), "google_csv", strings.NewReader(`Name,IM 1 - Type,IM 1 - Service,IM 1 - Value,Organization 1 - Type,Organization 1 - Name,Organization 1 - Title,Organization 1 - Department,Organization 1 - Location,Organization 1 - Symbol,Organization 2 - Name
+Ada,Home,Google Talk,ada@example.com,Work,Example Co,Engineer,Research,West,EX,Second Co
+`))
+		require.NoError(t, err)
+		assert.Equal(t, &vcard.Job{Organization: "Example Co", Title: "Engineer"}, got.Entries[0].Details[0].Job)
+		var kinds []string
+		for _, d := range got.Unread {
+			kinds = append(kinds, d.Property)
+		}
+		assert.ElementsMatch(t, []string{"chat address", "department", "location", "job"}, kinds)
+	})
+	t.Run("personal details", func(t *testing.T) {
+		got, err := contactfile.Parse(t.Context(), "google_csv", strings.NewReader(`Name,Labels,Gender,Language,Location,Name Prefix,Name Suffix,Phonetic First Name,Phonetic Middle Name,Phonetic Last Name,Yomi Name,Given Name Yomi,Additional Name Yomi,Family Name Yomi
+Ada,,Female,en,West,Dr,Jr,Ay-da,Bee,Example,Ada Example,Ay-da,Bee,Example
+`))
+		require.NoError(t, err)
+		var kinds []string
+		for _, d := range got.Unread {
+			kinds = append(kinds, d.Property)
+		}
+		assert.ElementsMatch(t, []string{"gender", "language", "location", "name", "name", "name", "name", "name", "name", "name", "name", "name"}, kinds)
 	})
 	t.Run("empty duplicate email column", func(t *testing.T) {
 		got, err := contactfile.Parse(t.Context(), "google_csv", strings.NewReader("Name,Email 1 - Value,Email 1 - Value\nAda,ada@example.com,\n"))
