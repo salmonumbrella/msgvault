@@ -764,23 +764,34 @@ describe('AppShell', () => {
   it.each([
     { workspace: 'everything' as const, relationshipFacet: 'domains' as const, peopleDuplicates: false },
     { workspace: 'relationships' as const, relationshipFacet: 'people' as const, peopleDuplicates: true },
-  ])('finds people using the palette query from $relationshipFacet with duplicates=$peopleDuplicates', async startingPoint => {
+  ])('opens a person from the palette from $relationshipFacet with duplicates=$peopleDuplicates', async startingPoint => {
     window.history.replaceState(null, '', '/?workspace=relationships');
     const state = new ExploreState(window);
-    state.commitNavigation({ ...startingPoint, relationshipTarget: 'cluster:42', directoryPersonID: 42, relationshipFiles: true });
-    const rendered = render(AppShell, { client: createAPIClient(vi.fn()), state, enabled: false });
-    await fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
-    const palette = await screen.findByRole('dialog', { name: 'Messages commands' });
-    await fireEvent.input(within(palette).getByRole('combobox'), { target: { value: 'Example' } });
-    await fireEvent.click(within(palette).getByRole('option', { name: 'Find person…' }));
-    expect(state.current.workspace).toBe('relationships');
-    expect(state.current.identityQuery).toBe('Example');
-    expect(state.current.relationshipFacet).toBe('people');
-    expect(state.current.peopleDuplicates).toBe(false);
-    expect(state.current.relationshipTarget).toBeNull();
-    expect(state.current.directoryPersonID).toBeNull();
-    expect(state.current.relationshipFiles).toBe(false);
-    rendered.unmount(); state.destroy();
+    state.commitNavigation({ ...startingPoint, directoryPersonID: null, relationshipFiles: true });
+    const rendered = render(AppShell, { client: createAPIClient(directoryPersonFetch()), state, enabled: false });
+    try {
+      await fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+      const palette = await screen.findByRole('dialog', { name: 'Messages commands' });
+      await fireEvent.input(within(palette).getByRole('combobox'), { target: { value: 'Synthetic' } });
+      await fireEvent.click(await within(palette).findByRole('option', { name: 'Synthetic Person' }));
+      expect(state.current).toMatchObject({ workspace: 'relationships', directoryPersonID: 7, peopleDuplicates: false, relationshipFiles: false });
+    } finally { rendered.unmount(); state.destroy(); }
+  });
+
+  it('drops a recent person who is gone from the archive', async () => {
+    localStorage.setItem('msgvault.palette.recent-people', JSON.stringify([{ id: 8, label: 'Gone Example' }, { id: 7, label: 'Synthetic Person' }]));
+    window.history.replaceState(null, '', '/?workspace=relationships');
+    const state = new ExploreState(window);
+    const known = directoryPersonFetch();
+    const client = createAPIClient(async (input, init) => new URL((input as Request).url).pathname.startsWith('/api/v1/people/8')
+      ? Response.json({ message: 'Person not found' }, { status: 404 })
+      : known(input, init));
+    const rendered = render(AppShell, { client, state, enabled: false });
+    try {
+      await fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+      await fireEvent.click(await screen.findByRole('option', { name: 'Gone Example' }));
+      await waitFor(() => expect(JSON.parse(localStorage.getItem('msgvault.palette.recent-people')!)).toEqual([{ id: 7, label: 'Synthetic Person' }]));
+    } finally { rendered.unmount(); state.destroy(); }
   });
 
   it('retries the same failed archive search from the palette', async () => {

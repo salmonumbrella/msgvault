@@ -1,0 +1,142 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { dismissFlash, FlashBanner, getFlashes, type PaletteCommand } from '@kenn-io/kit-ui';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createAPIClient } from '../../api/client';
+import { RecentPeople } from '../../commands/people-palette';
+import { directoryPerson, pathOf, requestOf } from '../../directory/entity-fixtures.test-support';
+import PeoplePalette from './PeoplePalette.svelte';
+
+const RECENT_KEY = 'msgvault.palette.recent-people';
+const person = (id: number, name: string) => directoryPerson(id, { display_name: name, organizations: ['Example Labs'] });
+
+function renderPalette(answer: (query: string) => Response | Promise<Response>, create = () => Response.json({ id: 9 }, { status: 201 })) {
+  const searches: string[] = [];
+  const writes: unknown[] = [];
+  const client = createAPIClient(async (input) => {
+    const request = requestOf(input);
+    const path = pathOf(request);
+    if (path === '/api/v1/people/directory') {
+      const query = new URL(request.url).searchParams.get('q')!;
+      searches.push(query);
+      return answer(query);
+    }
+    if (path === '/api/v1/people/create') {
+      writes.push(await request.json());
+      return create();
+    }
+    throw new Error(`unexpected ${request.method} ${path}`);
+  });
+  const opened = vi.fn();
+  const created = vi.fn();
+  const ran: string[] = [];
+  render(PeoplePalette, {
+    open: true,
+    client,
+    recentPeople: new RecentPeople(),
+    onopenperson: opened,
+    oncreated: created,
+    commands: [{ id: 'go:relationships', label: 'People', section: 'Go to' }],
+    fallbacks: (query: string) => [{ id: 'search:archive', label: `Search archive for "${query}"`, section: 'Search' }],
+    onrun: (command: PaletteCommand) => ran.push(command.id),
+  });
+  return { searches, writes, opened, created, ran };
+}
+
+const people = (...rows: ReturnType<typeof person>[]) => Response.json({ people: rows });
+const type = (value: string) => fireEvent.input(screen.getByRole('combobox'), { target: { value } });
+const enter = () => fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
+const options = () => screen.queryAllByRole('option').map((option) => option.textContent!.replace(/\s+/g, ' ').trim());
+
+beforeEach(() => localStorage.clear());
+afterEach(() => {
+  cleanup();
+  for (const flash of [...getFlashes()]) dismissFlash(flash.id);
+});
+
+it('lists people in the server order, and Enter opens and remembers the first', async () => {
+  const { opened } = renderPalette(() => people(person(7, 'Ada Rivers'), person(8, 'Adam Lane')));
+  await type('ada');
+  await screen.findByRole('option', { name: /Ada Rivers/ });
+  expect(options()).toEqual([
+    expect.stringMatching(/Ada Rivers.*Example Labs/),
+    expect.stringContaining('Adam Lane'),
+    'Search archive for "ada"',
+    'Create person "ada"',
+  ]);
+  await enter();
+  expect(opened).toHaveBeenCalledExactlyOnceWith(7);
+  expect(JSON.parse(localStorage.getItem(RECENT_KEY)!)).toEqual([{ id: 7, label: 'Ada Rivers' }]);
+});
+
+it('runs a command typed exactly ahead of a matching person', async () => {
+  const { ran, opened } = renderPalette(() => people(person(4, 'People Ops Example')));
+  await type('people');
+  await screen.findByRole('option', { name: /People Ops Example/ });
+  await enter();
+  expect(ran).toEqual(['go:relationships']);
+  expect(opened).not.toHaveBeenCalled();
+});
+
+it('never replaces a newer answer with a late one', async () => {
+  let finishEarlier!: (response: Response) => void;
+  const earlier = new Promise<Response>((resolve) => (finishEarlier = resolve));
+  const { searches } = renderPalette((query) => (query === 'ad' ? earlier : people(person(7, 'Ada Rivers'))));
+  await type('ad');
+  await waitFor(() => expect(searches).toEqual(['ad']));
+  await type('ada');
+  await screen.findByRole('option', { name: /Ada Rivers/ });
+  finishEarlier(people(person(8, 'Adam Lane')));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(screen.queryByRole('option', { name: /Adam Lane/ })).toBeNull();
+  expect(screen.getByRole('option', { name: /Ada Rivers/ })).toBeTruthy();
+});
+
+it('shows three recent people when empty and none among other matches', async () => {
+  localStorage.setItem(RECENT_KEY, JSON.stringify([1, 2, 3, 4].map((id) => ({ id, label: `Recent ${id}` }))));
+  const { opened, searches } = renderPalette(() => people());
+  await screen.findByRole('option', { name: 'Recent 1' });
+  expect(options()).toEqual(['Recent 1', 'Recent 2', 'Recent 3', 'People'].map((label) => expect.stringContaining(label)));
+  await type('?');
+  expect(options()).toEqual(['Search archive for "?"']);
+  await type('peo');
+  await waitFor(() => expect(options()).toContain('Create person "peo"'));
+  expect(screen.queryByRole('option', { name: /Recent/ })).toBeNull();
+  // Punctuation was never searched.
+  expect(searches).toEqual(['peo']);
+  await type('');
+  await enter();
+  expect(opened).toHaveBeenCalledExactlyOnceWith(1);
+});
+
+it('creates a person from the typed name and opens their page', async () => {
+  const { writes, opened, created, searches } = renderPalette(() => people());
+  await type(' Noor Example ');
+  await fireEvent.click(await screen.findByRole('option', { name: 'Create person "Noor Example"' }));
+  await waitFor(() => expect(created).toHaveBeenCalledOnce());
+  expect(searches).toEqual(['Noor Example']);
+  expect(writes).toEqual([{ name: 'Noor Example' }]);
+  expect(opened).toHaveBeenCalledExactlyOnceWith(9);
+  expect(JSON.parse(localStorage.getItem(RECENT_KEY)!)).toEqual([{ id: 9, label: 'Noor Example' }]);
+});
+
+it('shows why a person was not created', async () => {
+  render(FlashBanner);
+  const { opened, created } = renderPalette(
+    () => people(),
+    () => Response.json({ error: 'person_exists', message: 'A synthetic person already exists' }, { status: 409 }),
+  );
+  await type('Noor Example');
+  await fireEvent.click(await screen.findByRole('option', { name: 'Create person "Noor Example"' }));
+  expect(await screen.findByText('A synthetic person already exists')).toBeTruthy();
+  expect(opened).not.toHaveBeenCalled();
+  expect(created).not.toHaveBeenCalled();
+});
+
+it('says a failed search failed and offers no Create', async () => {
+  renderPalette(() => Response.json({ message: 'Synthetic failure' }, { status: 500 }));
+  await type('Noor Example');
+  const failed = await screen.findByRole('option', { name: "Couldn't search people" });
+  expect(failed.getAttribute('aria-disabled')).toBe('true');
+  expect(screen.queryByRole('option', { name: /Create person/ })).toBeNull();
+  expect(screen.getByRole('option', { name: 'Search archive for "Noor Example"' }).getAttribute('aria-selected')).toBe('true');
+});
