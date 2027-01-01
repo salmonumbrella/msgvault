@@ -52,9 +52,7 @@ func loopOperationFixtureWithClock(t *testing.T, clock func() time.Time) (*store
 	f.PersistEmail(storetest.EmailSpec{Thread: "asked", From: storetest.OwnerAddress, To: []string{"sam@example.test"}, Body: "Are you free?", SentAt: now.Add(-20 * 24 * time.Hour)})
 	sched := scheduler.New(nil)
 	require.NoError(t, sched.AddAccount(f.Source.Identifier, "0 6 * * *"))
-	cfg := config.NewDefaultConfig()
-	cfg.Activity.Timezone = "UTC"
-	backend := sourceOperationFixture(t, api.NewServerWithOptions(api.ServerOptions{Clock: clock, Config: cfg, Store: &storeAPIAdapter{store: f.Store}, Scheduler: &daemonjobs.Adapter{Primary: sched}, Logger: slog.New(slog.DiscardHandler)}))
+	backend := sourceOperationFixture(t, api.NewServerWithOptions(api.ServerOptions{Clock: clock, Config: config.NewDefaultConfig(), Store: &storeAPIAdapter{store: f.Store}, Scheduler: &daemonjobs.Adapter{Primary: sched}, Logger: slog.New(slog.DiscardHandler)}))
 	return f, backend, anchor
 }
 

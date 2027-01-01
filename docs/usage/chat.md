@@ -1302,9 +1302,6 @@ An assistant connected as the owner can answer with one `get_pulse` call:
 
 Promises you made are left out; `list_open_loops` has them in `commitments`.
 
-`today` follows the time zone set under
-[`[activity]`](../configuration.md#activity), which is UTC by default.
-
 These fields mean the briefing may be incomplete:
 
 - **`stale`.** The overdue list and count may be outdated.

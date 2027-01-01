@@ -22,10 +22,10 @@ func (b *daemonMCPOperations) getPulse(ctx context.Context) (*mcpserver.Operatio
 	pulse.PeopleNextCursor = nil
 
 	const replyLimit = 10
-	owed := make([]generated.LoopItem, 0, replyLimit+1)
+	owed := []generated.LoopItem{}
 	query := &generated.ListLoopsQuery{Limit: new(int64(loops.MaxLimit))}
 	var replies generated.LoopListResponse
-	for {
+	for len(owed) <= replyLimit {
 		result, err = readMCPArchivePageJSON[generated.LoopListResponse](ctx, b.client, "/api/v1/loops",
 			&generated.ListLoopsRequestOptions{Query: query}, loopRefusal)
 		replies, ok = result.Output.(generated.LoopListResponse)
@@ -35,13 +35,10 @@ func (b *daemonMCPOperations) getPulse(ctx context.Context) (*mcpserver.Operatio
 		for _, item := range replies.Items {
 			if item.Kind == loops.ReplyOwed {
 				owed = append(owed, item)
-				if len(owed) > replyLimit {
-					break
-				}
 			}
 		}
 		// Paging incomplete coverage would repeat the history scan on every page.
-		if len(owed) > replyLimit || replies.CoverageIncomplete || replies.NextCursor == nil {
+		if replies.CoverageIncomplete || replies.NextCursor == nil {
 			break
 		}
 		query.Cursor = replies.NextCursor
