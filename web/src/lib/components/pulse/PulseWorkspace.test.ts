@@ -118,7 +118,7 @@ describe('Pulse workspace', () => {
     await screen.findByText('Ada');
   });
 
-  it('appends a later page and keeps the loaded rows until the day changes', async () => {
+  it('keeps loaded rows on a same-count refresh and resets on a new day', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let finishPage!: (response: Response) => void;
     const page = new Promise<Response>((resolve) => { finishPage = resolve; });
@@ -141,8 +141,8 @@ describe('Pulse workspace', () => {
       ...pulse, people: [person(3), person(4, 'Cal')], cadence_coverage: { ...coverage, total: 4, scheduled: 3, overdue: 3 },
     }));
     await screen.findByText('Cal');
-    // The day line counts from the latest page.
-    expect(screen.getByText('3 overdue')).toBeTruthy();
+    // The count stays with the first page until the next refresh.
+    expect(screen.getByText('2 overdue')).toBeTruthy();
     expect(screen.getAllByRole('listitem').map((row) => row.textContent)).toMatchObject([
       expect.stringContaining('Unnamed person'), expect.stringContaining('Cal'),
     ]);
@@ -161,6 +161,36 @@ describe('Pulse workspace', () => {
     await screen.findByRole('heading', { name: 'Saturday, January 2, 2027' });
     expect(screen.queryByText('Cal')).toBeNull();
     expect(button('Load more')).toBeTruthy();
+  });
+
+  it('refreshes the first page after Load more fails even when the count stays the same', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let people = firstPage.people;
+    setup((url) => url.searchParams.has('cursor') ? failed() : Response.json({ ...firstPage, people }));
+    await screen.findByText('Unnamed person');
+    await fireEvent.click(button('Load more'));
+    await screen.findByText('Could not load more people');
+    people = [person(4, 'Cal')];
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(screen.queryByText('Unnamed person')).toBeNull();
+    expect(screen.getByText('Cal')).toBeTruthy();
+  });
+
+  it('replaces loaded pages when the overdue count changes between refreshes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let refreshed = false;
+    setup((url) => {
+      if (url.searchParams.has('cursor')) return Response.json({ ...pulse, people: [person(4, 'Cal')] });
+      return Response.json(refreshed ? { ...pulse, dates: [], people: [person(4, 'Cal')] } : firstPage);
+    });
+    await screen.findByText('Unnamed person');
+    await fireEvent.click(button('Load more'));
+    await screen.findByText('Cal');
+    refreshed = true;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(screen.getByText('1 overdue')).toBeTruthy();
+    expect(screen.queryByText('Unnamed person')).toBeNull();
+    expect(screen.getByText('Cal')).toBeTruthy();
   });
 
   it.each([

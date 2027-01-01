@@ -117,7 +117,8 @@ func (s *Store) hydrateDirectoryCadenceTx(ctx context.Context, tx *loggedTx, can
 				stale = stale || direct != 0
 			}
 			person := &chunk[byID[id]].summary
-			person.Cadence = directoryCadence(ContactState{LastContactAt: utcNullTimePointer(last), Stale: stale}, frequencies[id], hasDeath[id], now, useStale)
+			// An unstamped row may cover only part of the contact history.
+			person.Cadence = directoryCadence(ContactState{LastContactAt: utcNullTimePointer(last), Stale: stale}, frequencies[id], hasDeath[id], now, useStale && identity.Int64 > 0)
 			person.LastContactChannel = channel.String
 		}
 		err = rows.Err()

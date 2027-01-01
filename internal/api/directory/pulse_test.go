@@ -245,3 +245,36 @@ func TestPulseOverdueAfterSave(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, readPulse(t, srv, "").Stale)
 }
+
+func TestPulsePartialRebuildAfterSave(t *testing.T) {
+	f, project := pulseFixture(t)
+	now := time.Now().UTC()
+	srv := newPulseServer(t, f.Store, "UTC", now)
+	existing := f.EnsureParticipant("existing@example.com", "Existing", "example.com")
+	id := listedPerson(t, f.Store, existing)
+	newcomer := f.EnsureParticipant("new@example.com", "New", "example.com")
+	pulseMessage(t, f, newcomer, now.AddDate(-3, 0, 0))
+	pulseMessage(t, f, existing, now.AddDate(0, 0, -30))
+	pulseMessage(t, f, newcomer, now.AddDate(0, 0, -1))
+	project()
+	listedPerson(t, f.Store, newcomer)
+
+	// Stop after the old message, before the rebuild reaches yesterday's contact.
+	p, err := activity.NewProjector(activityrepo.New(f.Store), activity.Options{
+		Timezone: "UTC", BatchSize: 1, MaxBatches: 1,
+	})
+	require.NoError(t, err)
+	_, err = p.RunOnce(t.Context())
+	require.ErrorIs(t, err, activity.ErrWorkRemaining)
+
+	during := readPulse(t, srv, "")
+	assert.True(t, during.Stale)
+	assert.Equal(t, 1, during.CadenceCoverage.Unknown)
+	assert.Equal(t, 1, during.CadenceCoverage.Overdue)
+	assert.Equal(t, []int64{id}, storetest.DirectoryPersonIDs(during.People))
+
+	project()
+	after := readPulse(t, srv, "")
+	assert.Zero(t, after.CadenceCoverage.Unknown)
+	assert.Equal(t, []int64{id}, storetest.DirectoryPersonIDs(after.People))
+}

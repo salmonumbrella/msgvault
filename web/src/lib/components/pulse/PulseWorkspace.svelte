@@ -50,23 +50,24 @@
     if (!pulse) error = '';
     try {
       // A dropped request or a busy daemon keeps the rows and the cursor for another try.
-      if (cursor) paged = true;
       const { data, response } = await getPulse({ cursor }, { ...client, signal });
       if (!data) {
         // A refused cursor never works again: Try again and the next refresh start at page one.
-        if (cursor) paged = isRetryableStatus(response.status);
+        if (cursor && !isRetryableStatus(response.status)) paged = false;
         throw new Error(failure);
       }
       error = '';
       if (cursor && pulse) {
+        paged = true;
         // A person whose due date moved between the two requests can be sent again; the rows are keyed by person.
         // The rows stay marked stale, even if this page isn't, until a refresh replaces them.
         pulse = {
           ...pulse, people: mergeRows(pulse.people, data.people), people_next_cursor: data.people_next_cursor,
-          cadence_coverage: data.cadence_coverage, stale: pulse.stale || data.stale,
+          stale: pulse.stale || data.stale,
         };
-      } else if (paged && data.today === pulse?.today && (data.stale || !pulse.stale)) {
-        // Loaded pages keep the reader's place until the daemon's day changes or stale due dates catch up.
+      } else if (paged && data.today === pulse?.today && (data.stale || !pulse.stale)
+        && data.cadence_coverage.overdue === pulse.cadence_coverage.overdue) {
+        // Keep the reader's place while the day and count agree and due dates haven't finished updating.
         pulse = { ...pulse, dates: data.dates, stale: data.stale };
       } else {
         pulse = data;
