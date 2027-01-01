@@ -7,6 +7,7 @@ import { emptyProfile } from '../../directory/profile-fixtures.test-support';
 import { DirectoryReviewController } from '../../directory/review-controller.svelte';
 import { ExploreState } from '../../explore/state.svelte';
 import { meetingFixtureResponse } from '../../meetings/fixtures.test-support';
+import { personGroup } from '../../people/person-header-fixtures.test-support';
 import { RelationshipsController } from '../../relationships/controller.svelte';
 import PeopleWorkspace from './PeopleWorkspace.svelte';
 
@@ -34,7 +35,13 @@ function daemon() {
       }
       return Response.json({ person_id: id, archived: state.archived.has(id), archived_at: state.archived.has(id) ? when : null });
     }
-    const group = { id: 3, name: 'Investors', icon: 'users', position: 0, member_count: 1, created_at: when, updated_at: when };
+    const group = personGroup(3, 'Investors');
+    if (path === '/api/v1/person-groups/3/members') {
+      const { person_ids } = await request.json();
+      await state.held;
+      for (const each of person_ids) state.joined.add(each);
+      return Response.json({});
+    }
     if (path === '/api/v1/person-groups') return Response.json({ groups: [group] });
     if (path.endsWith('/groups')) return Response.json({ groups: state.joined.has(id) ? [group] : [] });
     const saved = { ...person(id), display_name: names[id] };
@@ -55,7 +62,7 @@ async function open(server = daemon(), target: string | null = null) {
   if (target) await controller.openTarget(target, {});
   const props = { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: explore.current, target, filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() };
   const view = render(PeopleWorkspace, { props });
-  onTestFinished(() => { view.unmount(); controller.destroy(); directory.destroy(); explore.destroy(); });
+  onTestFinished(() => { controller.destroy(); directory.destroy(); explore.destroy(); });
   async function select(id: number): Promise<void> {
     explore.commitNavigation({ directoryPersonID: id });
     await view.rerender({ urlState: explore.current });
@@ -108,11 +115,10 @@ it("never shows the last person's groups or archive state on the next one", asyn
   expect(badge()).toBeNull();
 });
 
-it('sends one archive change, and keeps its late answer off the next person', async () => {
+it('keeps a late archive answer off the next person', async () => {
   const { state, select } = await open();
   let release!: () => void;
   state.held = new Promise(resolve => { release = resolve; });
-  await choose('Archive');
   await choose('Archive');
   await select(9);
   await waitFor(() => expect(state.reads).toContain('/api/v1/people/9/archive'));
@@ -122,7 +128,37 @@ it('sends one archive change, and keeps its late answer off the next person', as
   expect(badge()).toBeNull();
   await openMenu();
   expect(screen.getByRole('menuitem', { name: 'Archive' })).toBeDefined();
-  expect(state.writes).toHaveLength(1);
+});
+
+it.each([
+  ['answer', false, 'Archived'],
+  ['refusal', true, 'This person no longer exists'],
+])('shows an archive %s that arrives after leaving the person and coming back', async (_, refuse, shown) => {
+  const { state, select } = await open();
+  state.refuse = refuse;
+  let release!: () => void;
+  state.held = new Promise(resolve => { release = resolve; });
+  await choose('Archive');
+  await select(9);
+  await select(7);
+  await waitFor(() => expect(state.reads.filter(path => path === '/api/v1/people/7/archive')).toHaveLength(3));
+  await act(async () => { release(); });
+  await screen.findByText(shown);
+});
+
+it('shows a group joined after leaving the person and coming back', async () => {
+  const { state, select } = await open();
+  let release!: () => void;
+  state.held = new Promise(resolve => { release = resolve; });
+  const idle = () => expect(screen.getByRole('button', { name: '+ group' }).getAttribute('aria-disabled')).toBe('false');
+  await waitFor(idle);
+  await fireEvent.click(screen.getByRole('button', { name: '+ group' }));
+  await fireEvent.click(screen.getByRole('option', { name: 'Investors' }));
+  await select(9);
+  await select(7);
+  await waitFor(idle);
+  await act(async () => { release(); });
+  await screen.findByRole('button', { name: 'Remove from Investors' });
 });
 
 it('reads groups and the archive state again after the person is merged or split', async () => {

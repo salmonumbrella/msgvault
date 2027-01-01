@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  // Raised by a write that finished after its groups left the page, so that those now there read again.
+  let late = $state(0);
+</script>
+
 <script lang="ts">
   import { Chip, ChipStack, IconButton, Typeahead } from '@kenn-io/kit-ui';
   import X from '@lucide/svelte/icons/x';
@@ -12,8 +17,9 @@
   let { client, person }: { client: APIClient; person: Person } = $props();
 
   const refusals: Record<string, string> = { person_group_name_taken: 'A group with this name exists', person_group_not_found: 'This group no longer exists', person_profile_not_found: 'This person no longer exists' };
-  // Group names are unique ignoring case and outer spaces.
-  const fold = (name: string) => name.trim().normalize('NFC').toUpperCase().toLowerCase();
+  // Group names are unique ignoring case and outer spaces, compared as the server folds them: ẞ is ss, ς is σ, and ı isn't i.
+  const fold = (name: string) => name.trim().normalize('NFC').toLowerCase()
+    .replace(/[^ı]+/gu, part => part.toUpperCase().toLowerCase()).replaceAll('ς', 'σ');
 
   let groups = $state.raw<PersonGroup[]>([]);
   let joined = $state.raw<PersonGroup[]>([]);
@@ -24,12 +30,13 @@
   let query = $state('');
   let root = $state<HTMLDivElement>();
   let reading: AbortController | undefined;
+  let gone = false;
 
   const key = $derived(fold(query));
   const named = $derived(groups.some(group => fold(group.name) === key));
-  // The group with the typed name comes first, so that Enter takes it. A typed name can't hold a newline,
-  // so an option's name is never mistaken for one.
-  const options = $derived(groups
+  // The group with the typed name comes first, so that Enter takes it; when the person is already in it, nothing
+  // is offered. A typed name can't hold a newline, so an option's name is never mistaken for one.
+  const options = $derived((joined.some(group => fold(group.name) === key) ? [] : groups)
     .filter(group => !joined.some(other => other.id === group.id) && fold(group.name).includes(key))
     .sort((a, b) => Number(fold(b.name) === key) - Number(fold(a.name) === key))
     .map(group => ({ name: `\n${group.id}`, label: group.name })));
@@ -49,8 +56,8 @@
     joined = own.data.groups ?? [];
     loaded = true;
   }
-  $effect(() => { void person; untrack(() => void load()); });
-  onDestroy(() => reading?.abort());
+  $effect(() => { void person; void late; untrack(() => void load()); });
+  onDestroy(() => { gone = true; reading?.abort(); });
 
   /** Sends a change, or says why it was refused. True when it read the groups again, with the controls held until then. */
   async function change(fallback: string, send: () => Promise<{ error?: { error?: string }; response: Response }>): Promise<boolean> {
@@ -58,6 +65,10 @@
     refused = '';
     try {
       const result = await send();
+      if (gone) {
+        if (result.response.ok) late += 1;
+        return false;
+      }
       if (!result.response.ok) {
         refused = refusals[result.error?.error ?? ''] ?? fallback;
         // The group was deleted elsewhere: reading again drops its chip and its option.
@@ -73,7 +84,8 @@
 
   /** `value` is an option's name, or the name typed for a new group. */
   async function add(value: string): Promise<void> {
-    const join = (groupId: number) => addPersonGroupMembers({ groupId }, { person_ids: [person.id] }, client);
+    const personID = person.id; // Another person may be open by the time a new group is made.
+    const join = (groupId: number) => addPersonGroupMembers({ groupId }, { person_ids: [personID] }, client);
     await change("Couldn't add to the group.", async () => {
       if (value.startsWith('\n')) return join(Number(value.slice(1)));
       const created = await createPersonGroup({ name: value }, client);

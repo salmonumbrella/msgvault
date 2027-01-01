@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  // The last archive write answered. Leaving a person replaces the page that asked, so the page now there learns of it here.
+  let answered = $state.raw<{ personID: number; refusal?: string } | null>(null);
+</script>
+
 <script lang="ts">
   import { untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
@@ -77,7 +82,6 @@
   // Each records the saved profile it is about, so it never shows on the next person opened.
   let archive = $state.raw<{ owner: DirectoryProfileController; archived: boolean } | null>(null);
   let archiveFailure = $state.raw<{ owner: DirectoryProfileController; message: string; retry?: () => void } | null>(null);
-  let archiving: DirectoryProfileController | null = null;
   let archiveRead: AbortController | undefined;
   const archived = $derived(archive && archive.owner === savedProfile ? archive.archived : undefined);
   async function readArchive(owner: DirectoryProfileController, id: number): Promise<void> {
@@ -90,23 +94,22 @@
     else archiveFailure = { owner, message: "Couldn't check whether this person is archived.", retry: () => void readArchive(owner, id) };
   }
   $effect(() => {
-    const owner = savedProfile, id = profileID;
+    const owner = savedProfile, id = profileID, answer = answered;
     // A merge or a split reloads the person, who may now be archived.
     void owner?.person;
-    if (owner && id !== null) untrack(() => void readArchive(owner, id));
+    if (owner && id !== null) untrack(() => {
+      void readArchive(owner, id);
+      if (answer?.personID !== id || !answer.refusal) return;
+      archiveFailure = { owner, message: answer.refusal };
+      answer.refusal = undefined; // Said once.
+    });
   });
-  async function setArchived(owner: DirectoryProfileController, id: number, value: boolean): Promise<void> {
-    if (archiving === owner) return;
-    archiving = owner;
-    // An older read must not undo the answer.
-    archiveRead?.abort();
+  async function setArchived(id: number, value: boolean): Promise<void> {
     archiveFailure = null;
     const response = await setPersonArchive({ id }, { archived: value }, client).catch(() => undefined);
-    if (archiving === owner) archiving = null;
     if (response?.data) void onArchiveChange?.();
-    if (owner !== savedProfile) return;
-    if (response?.data) archive = { owner, archived: response.data.archived };
-    else archiveFailure = { owner, message: response?.error?.error === 'person_profile_not_found' ? 'This person no longer exists' : `Couldn't ${value ? 'archive' : 'unarchive'} this person.` };
+    const refusal = response?.error?.error === 'person_profile_not_found' ? 'This person no longer exists' : `Couldn't ${value ? 'archive' : 'unarchive'} this person.`;
+    answered = { personID: id, refusal: response?.data ? undefined : refusal };
   }
   const routes = $derived(contactRoutes(savedProfile?.structuredProfile?.contact_points, person?.identifiers));
   const name = $derived(domain ?? savedProfile?.person?.display_name ?? person?.display_label ?? 'Person');
@@ -160,7 +163,7 @@
     <PersonHeader {client} {name} {email} domain={Boolean(domain)} profile={profileID === null ? null : savedProfile} {role} {archived} bind:reported={headerConflict} {onBack} {onAnnounce} onOpenDetails={() => details = true}>
       {#snippet actions()}
         {#if !domain}<Button label="Merge with…" onclick={() => mergeOpen = true} />{/if}
-        {#if profileID !== null && savedProfile}{#key savedProfile}<PersonRecordActions {client} controller={savedProfile} personID={profileID} {name} identifiers={person?.identifiers} {role} {archived} onSetArchived={value => void setArchived(savedProfile, profileID, value)} onOpenPerson={onOpenDirectoryPerson} {onAnnounce} onDeleted={onRecordDeleted} {onSplitCommitted} {onOpenCardDAVConflict} {onOpenCardDAVSettings} onSetUpTracking={sweepConfigured === false ? () => onOpenSettings?.('people_catalog') : undefined} />{/key}
+        {#if profileID !== null && savedProfile}{#key savedProfile}<PersonRecordActions {client} controller={savedProfile} personID={profileID} {name} identifiers={person?.identifiers} {role} {archived} onSetArchived={value => void setArchived(profileID, value)} onOpenPerson={onOpenDirectoryPerson} {onAnnounce} onDeleted={onRecordDeleted} {onSplitCommitted} {onOpenCardDAVConflict} {onOpenCardDAVSettings} onSetUpTracking={sweepConfigured === false ? () => onOpenSettings?.('people_catalog') : undefined} />{/key}
         {:else if person && profileID === null}<Button label={saving ? 'Saving…' : 'Save'} disabled={saving} onclick={() => void savePerson()} />
         {:else if directory.detailLoading && durablePersonID !== null && !details}<span class="header-status" role="status">Loading details…</span>{/if}
       {/snippet}

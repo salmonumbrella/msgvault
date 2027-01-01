@@ -2,13 +2,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { expect, it } from 'vitest';
 import { createAPIClient } from '../../api/client';
 import { pathOf, person, requestOf } from '../../directory/entity-fixtures.test-support';
+import { personGroup } from '../../people/person-header-fixtures.test-support';
 import PersonGroups from './PersonGroups.svelte';
 
-const group = (id: number, name: string) => ({ id, name, icon: 'users', position: id, member_count: 0, created_at: '2026-08-01T00:00:00Z', updated_at: '2026-08-01T00:00:00Z' });
-
 /** A daemon holding groups in the owner's order, and which of them person 7 is in. */
-function setup(names: [number, string][], joined: number[], options: { refuse?: string; failLoads?: number } = {}) {
-  const groups = names.map(([id, name]) => group(id, name));
+function setup(names: [number, string][], joined: number[], options: { refuse?: string; failLoads?: number; holdCreate?: Promise<void> } = {}) {
+  const groups = names.map(([id, name]) => personGroup(id, name));
   const members = new Set(joined);
   const writes: [string, unknown][] = [];
   let failLoads = options.failLoads ?? 0;
@@ -22,8 +21,9 @@ function setup(names: [number, string][], joined: number[], options: { refuse?: 
     writes.push([path, body]);
     if (options.refuse) return Response.json({ error: options.refuse, message: 'refused' }, { status: 404 });
     if (path === '/api/v1/person-groups') {
+      await options.holdCreate;
       if (groups.some(({ name }) => name.toLowerCase() === body.name.toLowerCase())) return Response.json({ error: 'person_group_name_taken', message: 'taken' }, { status: 409 });
-      const created = group(100, body.name);
+      const created = personGroup(100, body.name);
       groups.push(created);
       return Response.json(created, { status: 201 });
     }
@@ -31,8 +31,9 @@ function setup(names: [number, string][], joined: number[], options: { refuse?: 
     if (path.endsWith('/remove')) members.delete(id); else members.add(id);
     return Response.json({});
   });
-  render(PersonGroups, { client, person: person(7) });
-  return { groups, members, writes };
+  const view = render(PersonGroups, { client, person: person(7) });
+  const open = (id: number) => view.rerender({ client, person: person(id) });
+  return { groups, members, writes, open };
 }
 
 const addButton = () => screen.getByRole('button', { name: '+ group' });
@@ -86,10 +87,41 @@ it('takes a name in other capitals as that group', async () => {
   expect(writes).toEqual([added(5)]);
 });
 
+it.each([
+  ['Κόσμος', 'Κόσ', ['Κόσμος', 'Create group "Κόσ"']],
+  ['Straße', 'STRAẞE', ['Straße']],
+  ['Kır', 'Kir', ['Create group "Kir"']],
+])('compares %s with the typed %s as the server does', async (name, typed, expected) => {
+  setup([[3, name]], []);
+  await openPicker(typed);
+  expect(offered()).toEqual(expected);
+});
+
+it("offers nothing for the typed name of a group the person is in", async () => {
+  const { writes } = setup([[3, 'Family friends'], [5, 'Family']], [5]);
+  const input = await openPicker('family');
+  expect(offered()).toEqual([]);
+  expect(screen.getByText('Already in this group')).toBeDefined();
+  await fireEvent.keyDown(input, { key: 'Enter' });
+  expect(writes).toEqual([]);
+});
+
+it('adds the new group to the person it was created for, after another is opened', async () => {
+  let release!: () => void;
+  const { writes, open } = setup([], [], { holdCreate: new Promise<void>(resolve => { release = resolve; }) });
+  await openPicker('Advisors');
+  await fireEvent.click(screen.getByRole('option', { name: 'Create group "Advisors"' }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  await open(9);
+  release();
+  await waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes[1]).toEqual(added(100));
+});
+
 it('adds the person to a group that was made after the list was read', async () => {
   const { groups, writes } = setup([[3, 'Investors']], []);
   await openPicker('family');
-  groups.push(group(5, 'Family'));
+  groups.push(personGroup(5, 'Family'));
   await fireEvent.click(screen.getByRole('option', { name: 'Create group "family"' }));
   await waitFor(() => expect(chip('Family')).not.toBeNull());
   expect(writes).toEqual([['/api/v1/person-groups', { name: 'family' }], added(5)]);
