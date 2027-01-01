@@ -658,8 +658,7 @@ To change several saved people, select them here and use the bar at the bottom:
 **Delete** is in the same bar. It is permanent and has no **Undo**.
 
 A message says what changed and offers **Undo** for a few seconds. Undo leaves
-alone anyone who was already on that list or in that group. It also won't
-overwrite a contact list that was changed again in the meantime.
+alone anyone who was already on that list or in that group.
 
 If a **Keep in touch…** change fails partway, the message says how many people
 were set. The rest stay selected so you can try again.

@@ -13,7 +13,6 @@ export const CONTACT_LISTS = [
 interface ContactListChange {
   id: number;
   days: number | null;
-  expectedValueID?: number;
 }
 
 export async function writeContactLists(client: APIClient, changes: readonly ContactListChange[]): Promise<{
@@ -22,20 +21,17 @@ export async function writeContactLists(client: APIClient, changes: readonly Con
 }> {
   const undo: ContactListChange[] = [];
   try {
-    for (const { id, days, expectedValueID } of changes) {
+    for (const { id, days } of changes) {
       const path = { id, slug: 'contact_frequency' };
-      const expected = { expected_value_id: expectedValueID };
       const response = days === null
-        ? await clearPersonAttribute(path, expected, client)
+        ? await clearPersonAttribute(path, undefined, client)
         : await setPersonAttribute(path, {
-            ...expected, source: 'user', value: { type: 'integer', integer: days },
+            source: 'user', value: { type: 'integer', integer: days },
           }, undefined, client);
-      if (!response.data) return { undo, error: errorMessage(response.error, 'Could not update contact list.') };
-      // Undo only while the value we just wrote is current. Zero requires an empty slot.
-      undo.push({
-        id, days: response.data.superseded?.value.integer ?? null,
-        expectedValueID: response.data.value?.id ?? 0,
-      });
+      // Nothing to clear means the person is already on no list.
+      const cleared = days === null && response.error?.error === 'attribute_value_not_found';
+      if (!response.data && !cleared) return { undo, error: errorMessage(response.error, 'Could not update contact list.') };
+      undo.push({ id, days: response.data?.superseded?.value.integer ?? null });
     }
   } catch (cause) {
     return { undo, error: errorMessage(cause, 'Could not update contact list.') };
