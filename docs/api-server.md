@@ -262,7 +262,14 @@ citation's `sender_authenticated` is true only when the source sets the sender.
 The API publishes its generated OpenAPI contract at `/openapi.json`.
 `msgvault openapi` prints the checked-in contract without starting a daemon or
 opening an archive. OpenAPI `info.version` is the **API schema version**;
-it is separate from the binary release version. The current schema is **9.0.0**.
+it is separate from the binary release version. The current schema is **10.0.0**.
+
+Schema 10.0.0 stops Kata evidence from revealing the source account and message ID.
+References from `POST /api/v1/integrations/kata/evidence/prepare` now have `version` 2,
+and `source_identifier`, `source_message_id`, and `occurrence_key` hold codes instead of
+the plain values. Creating an issue or linking evidence with a `version` 1 reference
+returns HTTP 409 `evidence_changed`; prepare it again. See
+[what the issue contains](usage/kata-issues.md#what-the-issue-contains).
 
 Schema 9.0.0 moves managed drafts from `POST /api/v1/cli/run` to
 `POST /api/v1/cli/draft`. Send a `DraftRequest` with an operation and its
