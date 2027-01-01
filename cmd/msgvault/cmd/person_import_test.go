@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/api"
@@ -86,4 +87,19 @@ func TestPersonImportOlderDaemon(t *testing.T) {
 	require.ErrorContains(t, command.Execute(), "9.0.0")
 	assert.Equal(t, int32(1), health.Load())
 	assert.Zero(t, other.Load())
+}
+
+func TestPersonImportReport(t *testing.T) {
+	var out bytes.Buffer
+	command := &cobra.Command{}
+	command.SetOut(&out)
+	report := &store.PersonImport{Status: "preview", Counts: store.PersonImportCounts{Review: 1, Skipped: 1}, Entries: []store.PersonImportEntry{{Ordinal: 1, Outcome: "skipped", Error: "unreadable"}, {Ordinal: 2, Name: "Ada", Outcome: "review"}}}
+	require.NoError(t, writePersonImport(command, report))
+	assert.Contains(t, out.String(), `#1: skipped ("unreadable")`)
+	assert.Contains(t, out.String(), `#2 "Ada": review`)
+	assert.Contains(t, out.String(), "can create separate profiles")
+	out.Reset()
+	report.Status = "complete"
+	require.NoError(t, writePersonImport(command, report))
+	assert.Contains(t, out.String(), "msgvault identity matches list")
 }

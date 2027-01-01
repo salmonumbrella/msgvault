@@ -108,11 +108,22 @@ func writePersonImport(cmd *cobra.Command, r *store.PersonImport) error {
 		fmt.Fprintf(&out, "Left out %q (%s): %d\n", item.Kind, item.Reason, item.Count)
 	}
 	for _, e := range r.Entries {
-		fmt.Fprintf(&out, "#%d %q: %s", e.Ordinal, e.Name, e.Outcome)
+		fmt.Fprintf(&out, "#%d", e.Ordinal)
+		if e.Name != "" {
+			fmt.Fprintf(&out, " %q", e.Name)
+		}
+		fmt.Fprintf(&out, ": %s", e.Outcome)
 		if e.Error != "" {
 			fmt.Fprintf(&out, " (%q)", e.Error)
 		}
 		out.WriteByte('\n')
+	}
+	if c.Review > 0 {
+		if r.Status == "preview" {
+			out.WriteString("Entries to review can create separate profiles.\n")
+		} else {
+			out.WriteString("Review matches in Possible duplicates or run msgvault identity matches list.\n")
+		}
 	}
 	if _, err := fmt.Fprint(cmd.OutOrStdout(), out.String()); err != nil {
 		return fmt.Errorf("write import report: %w", err)
