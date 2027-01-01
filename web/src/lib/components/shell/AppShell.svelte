@@ -1188,6 +1188,9 @@
   $effect(() => {
     const id = directoryController.selectedPersonID;
     if (id !== null && directoryController.detail?.personNotFound) untrack(() => recentPeople.forget(id));
+    const person = directoryController.detail?.person;
+    const name = person?.display_name?.trim();
+    if (person && name) untrack(() => recentPeople.relabel(person.id, name));
   });
   // KeyboardHelp's search input takes focus before the Modal's trap records
   // where focus came from, so the shell remembers the return target itself.
@@ -1485,6 +1488,7 @@
           sweepConfigured={operationsController.snapshot.statusError ? undefined : operationsController.snapshot.statusLanes.flatMap(lane => lane.kinds).find(kind => kind.kind === 'person_sweep')?.configured}
           reviews={directoryReviewController}
           onDuplicatesChanged={() => void identityChanged()}
+          onPeopleDeleted={(ids) => ids.forEach((id) => recentPeople.forget(id))}
           directory={directoryController}
           onOpenCardDAVConflict={openCardDAVConflict}
           onOpenCardDAVSettings={openCardDAVSettings}

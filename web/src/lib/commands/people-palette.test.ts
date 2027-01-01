@@ -39,6 +39,7 @@ describe('findPalettePeople', () => {
     [' Sam.Q@Example.com ', 'address', 'Sam.Q@Example.com'],
     ['+1 (202) 555-0123', 'address', '+12025550123'],
     ['555.0123', 'address', '5550123'],
+    ['00 1 202 555 0123', 'address', '+12025550123'],
     ['555 012', 'q', '555 012'],
     ['Room 5550123', 'q', 'Room 5550123'],
   ])('searches %j by %s', async (text, param, value) => {
@@ -75,8 +76,8 @@ describe('findPalettePeople', () => {
 });
 
 it('offers creation only for a new name, preserving accents', () => {
-  const people = [{ id: 7, label: 'Zoë', name: 'Zoë' }];
-  for (const text of [' ZOË ', 'zoe@example.com', 'from:zoe', '123 !']) {
+  const people = [{ id: 7, label: 'Zoë', name: 'Zoë' }, { id: 8, label: 'Ada  Rivers', name: 'Ada  Rivers' }];
+  for (const text of [' ZOË ', 'ada rivers ', 'ada   rivers', 'zoe@example.com', 'from:zoe', '123 !']) {
     expect(canCreatePerson(text, people)).toBe(false);
   }
   expect(canCreatePerson('Zoe', people)).toBe(true);
@@ -94,8 +95,13 @@ describe('RecentPeople', () => {
     const restored = new RecentPeople();
     expect(restored.people.map(person => person.id)).toEqual([4, 11, 10, 9, 8, 7, 6, 5, 3, 2]);
     expect(JSON.parse(localStorage.getItem(key)!)[0]).toEqual({ id: 4, label: 'Ada' });
+    restored.relabel(10, 'Bea');
+    restored.relabel(99, 'Never opened');
+    expect(restored.people.map(person => person.id)).toEqual([4, 11, 10, 9, 8, 7, 6, 5, 3, 2]);
+    expect(restored.people[2]).toEqual({ id: 10, label: 'Bea' });
     restored.forget(4);
-    expect(new RecentPeople().people).toEqual(recent.people.slice(1));
+    expect(new RecentPeople().people).toEqual(restored.people);
+    expect(restored.people).toHaveLength(9);
   });
 
   it('ignores unreadable storage and keeps valid entries in a mixed list', () => {

@@ -68,7 +68,9 @@
 
   const results = $derived.by((): PaletteCommand[] => {
     if (!text) return recentPeople.people.slice(0, 3).map((person) => personRow(person, 'Recent'));
-    const exact = commands.filter((command) => !command.disabled && command.label.trim().toLowerCase() === text.toLowerCase());
+    const exact = commands
+      .flatMap((command) => (command.disabled ? [] : [command, ...(command.children ?? [])]))
+      .filter((command) => !command.disabled && command.label.trim().toLowerCase() === text.toLowerCase());
     if (current && !current.people) {
       return [...exact, { id: 'person:failed', label: "Couldn't search people", section: 'People', disabled: true }];
     }

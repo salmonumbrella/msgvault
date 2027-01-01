@@ -149,11 +149,11 @@ it('shows why a person was not created', async () => {
   render(FlashBanner);
   const { opened, created } = renderPalette(
     () => people(),
-    () => Response.json({ error: 'person_exists', message: 'A synthetic person already exists' }, { status: 409 }),
+    () => Response.json({ error: 'invalid_person', message: 'That synthetic name is too long' }, { status: 400 }),
   );
   await type('Noor Example');
   await fireEvent.click(await screen.findByRole('option', { name: 'Create person "Noor Example"' }));
-  expect(await screen.findByText('A synthetic person already exists')).toBeTruthy();
+  expect(await screen.findByText('That synthetic name is too long')).toBeTruthy();
   expect(opened).not.toHaveBeenCalled();
   expect(created).not.toHaveBeenCalled();
 });

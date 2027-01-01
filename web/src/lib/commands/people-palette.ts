@@ -2,6 +2,7 @@ import { jsonCodec, Setting, type PaletteCommand } from '@kenn-io/kit-ui';
 import type { APIClient } from '../api/client';
 import { listDirectoryPeople, listPersonIdentities } from '../api/generated/api/api';
 import { errorMessage } from '../api/session.svelte';
+import { dialTarget } from '../people/contact-links';
 import { compactDate } from '../util/dates';
 
 export interface PalettePerson {
@@ -28,7 +29,7 @@ function directorySearch(text: string) {
   const typed = text.trim();
   if (typed.includes('@')) return { address: typed };
   // Stored phone numbers have no spaces or punctuation.
-  const phone = /^\+?[\d\s().-]+$/.test(typed) ? typed.replace(/[^\d+]/g, '') : '';
+  const phone = dialTarget(typed) ?? '';
   return phone.length >= 7 ? { address: phone } : { q: typed };
 }
 
@@ -56,9 +57,10 @@ export function personRow(
 }
 
 export function canCreatePerson(text: string, people: PalettePerson[]): boolean {
-  const name = text.trim().toLowerCase();
+  const fold = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase();
+  const name = fold(text);
   return /\p{L}/u.test(name) && !/[@:]/.test(name)
-    && !people.some(person => person.name?.trim().toLowerCase() === name);
+    && !people.some(person => person.name && fold(person.name) === name);
 }
 
 type RecentPerson = Pick<PalettePerson, 'id' | 'label'>;
@@ -85,6 +87,11 @@ export class RecentPeople {
 
   remember({ id, label }: RecentPerson): void {
     this.saved.set([{ id, label }, ...this.people.filter(person => person.id !== id)].slice(0, recentLimit));
+  }
+
+  relabel(id: number, label: string): void {
+    if (!this.people.some(person => person.id === id && person.label !== label)) return;
+    this.saved.set(this.people.map(person => person.id === id ? { id, label } : person));
   }
 
   forget(id: number): void {

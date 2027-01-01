@@ -778,19 +778,34 @@ describe('AppShell', () => {
     } finally { rendered.unmount(); state.destroy(); }
   });
 
-  it('drops a recent person who is gone from the archive', async () => {
-    localStorage.setItem('msgvault.palette.recent-people', JSON.stringify([{ id: 8, label: 'Gone Example' }, { id: 7, label: 'Synthetic Person' }]));
+  it('keeps recent people current: gone, renamed and deleted ones', async () => {
+    localStorage.setItem('msgvault.palette.recent-people', JSON.stringify([{ id: 8, label: 'Gone Example' }, { id: 7, label: 'Person 7' }]));
+    const recent = () => JSON.parse(localStorage.getItem('msgvault.palette.recent-people')!);
     window.history.replaceState(null, '', '/?workspace=relationships');
     const state = new ExploreState(window);
     const known = directoryPersonFetch();
-    const client = createAPIClient(async (input, init) => new URL((input as Request).url).pathname.startsWith('/api/v1/people/8')
-      ? Response.json({ message: 'Person not found' }, { status: 404 })
-      : known(input, init));
+    const client = createAPIClient(async (input, init) => {
+      const request = input as Request;
+      const path = new URL(request.url).pathname;
+      if (path.startsWith('/api/v1/people/8')) return Response.json({ message: 'Person not found' }, { status: 404 });
+      if (path !== '/api/v1/people/7') return known(input, init);
+      if (request.method === 'DELETE') return new Response(null, { status: 204 });
+      const response = await known(input, init);
+      response.headers.set('ETag', '"person-7-r1"');
+      return response;
+    });
     const rendered = render(AppShell, { client, state, enabled: false });
     try {
       await fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
       await fireEvent.click(await screen.findByRole('option', { name: 'Gone Example' }));
-      await waitFor(() => expect(JSON.parse(localStorage.getItem('msgvault.palette.recent-people')!)).toEqual([{ id: 7, label: 'Synthetic Person' }]));
+      await waitFor(() => expect(recent()).toEqual([{ id: 7, label: 'Person 7' }]));
+      await fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+      await fireEvent.click(await screen.findByRole('option', { name: 'Person 7' }));
+      await waitFor(() => expect(recent()).toEqual([{ id: 7, label: 'Synthetic Person' }]));
+      await fireEvent.click(await screen.findByRole('button', { name: 'More actions' }));
+      await fireEvent.click(screen.getByRole('menuitem', { name: 'Delete…' }));
+      await fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+      await waitFor(() => expect(recent()).toEqual([]));
     } finally { rendered.unmount(); state.destroy(); }
   });
 
@@ -889,7 +904,7 @@ describe('AppShell', () => {
       await fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
       palette = await screen.findByRole('dialog', { name: 'Messages commands' });
       await fireEvent.input(within(palette).getByRole('combobox'), { target: { value: 'source' } });
-      await fireEvent.click(within(palette).getByRole('option', { name: 'Group by… › Source' }));
+      await fireEvent.click(within(palette).getByRole('option', { name: 'Source' }));
       expect(state.current.groupingChain).toEqual(['source']);
       await fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
       palette = await screen.findByRole('dialog', { name: 'Messages commands' });
@@ -915,6 +930,25 @@ describe('AppShell', () => {
       await fireEvent.keyDown(input, { key: 'Enter' });
       expect(state.current.groupingChain).toEqual(['source']);
       expect(screen.queryByRole('dialog', { name: 'Messages commands' })).toBeNull();
+    } finally { rendered.unmount(); state.destroy(); }
+  });
+
+  // Grouping is disabled on Relationships, and so are its children.
+  it.each([
+    { workspace: 'everything', chain: ['source'] },
+    { workspace: 'relationships', chain: [] },
+  ])('puts a grouping typed exactly ahead of people in $workspace only where grouping applies', async ({ workspace, chain }) => {
+    window.history.replaceState(null, '', `/?workspace=${workspace}`);
+    const state = new ExploreState(window);
+    const rendered = render(AppShell, { client: createAPIClient(directoryPersonFetch()), state, enabled: false });
+    try {
+      await fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+      const palette = await screen.findByRole('dialog', { name: 'Messages commands' });
+      const input = within(palette).getByRole('combobox');
+      await fireEvent.input(input, { target: { value: 'Source' } });
+      await within(palette).findByRole('option', { name: 'Synthetic Person' });
+      await fireEvent.keyDown(input, { key: 'Enter' });
+      expect(state.current.groupingChain).toEqual(chain);
     } finally { rendered.unmount(); state.destroy(); }
   });
 
