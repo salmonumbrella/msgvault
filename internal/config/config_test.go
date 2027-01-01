@@ -2541,6 +2541,7 @@ func TestLoadWithBackupConfig(t *testing.T) {
 		wantErrContains string
 		wantRepo        string
 		wantZstdLevel   int
+		wantKeep        int
 	}{
 		{
 			name:          "valid empty",
@@ -2560,6 +2561,26 @@ zstd_level = 9
 `,
 			wantRepo:      "{{REPO}}",
 			wantZstdLevel: 9,
+		},
+		{
+			name:          "minimum keep",
+			configContent: "[backup]\nkeep = 1",
+			wantKeep:      1,
+		},
+		{
+			name:          "maximum keep",
+			configContent: "[backup]\nkeep = 1000",
+			wantKeep:      1000,
+		},
+		{
+			name:            "negative keep",
+			configContent:   "[backup]\nkeep = -1",
+			wantErrContains: "invalid [backup] keep",
+		},
+		{
+			name:            "keep above maximum",
+			configContent:   "[backup]\nkeep = 1001",
+			wantErrContains: "invalid [backup] keep",
 		},
 		{
 			name: "invalid zstd level",
@@ -2592,6 +2613,7 @@ zstd_level = 20
 			require.NoError(err, "Load()")
 			assert.Equal(strings.ReplaceAll(tt.wantRepo, "{{REPO}}", absRepo), cfg.Backup.Repo)
 			assert.Equal(tt.wantZstdLevel, cfg.Backup.ZstdLevel)
+			assert.Equal(tt.wantKeep, cfg.Backup.Keep)
 		})
 	}
 }

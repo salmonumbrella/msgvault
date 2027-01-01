@@ -1617,6 +1617,7 @@ workflow, see [Backup](/docs/usage/backup/).
 | Key | Default | Description |
 |---|---|---|
 | `repo` | — | Default backup repository directory used when a backup subcommand omits `--repo` |
+| `keep` | `0` | Default for `backup prune`. Keep all snapshots unless you supply `--keep`, or set `1` through `1000` to keep that many newest snapshots plus their restore dependencies. |
 | `zstd_level` | `0` | Compression level for backup pack files. `0` uses msgvault's built-in default; otherwise use `1` through `19` |
 
 ### `[remote]`
@@ -3615,6 +3616,7 @@ auto_build_cache = true
 # Default repository for `msgvault backup`.
 repo = "~/Backups/msgvault"
 zstd_level = 0
+keep = 0
 
 [deletion]
 # Durable consent for remote deletion execution. Opt in deliberately;

@@ -3910,7 +3910,7 @@ msgvault sync-synctech-sms <name>
 
 ## backup
 
-Create, list, verify, and restore incremental archive snapshots in a backup
+Create, list, verify, prune, and restore incremental archive snapshots in a backup
 repository.
 
 ```bash
@@ -3926,7 +3926,7 @@ Every backup subcommand needs a repository path. Pass `--repo`, or configure
 initializes the repository directory without modifying `config.toml`.
 `backup create` routes through the selected daemon so the daemon can freeze a
 consistent SQLite snapshot while scanning pages and attachments. Because
-`backup verify` and `backup restore` do not write to the live archive, they run
+`backup verify`, `backup prune`, and `backup restore` do not write to the live archive, they run
 locally against the repository.
 
 ### backup init
@@ -3976,6 +3976,23 @@ msgvault backup verify [snapshot] [flags]
 | `--quick` | Skip reading and hash-verifying content blobs |
 | `--force-unlock` | Break a stale exclusive repository lock before verifying |
 | `--jobs N` | Concurrent pack readers; `0` uses one per CPU |
+
+### backup prune
+
+```bash
+msgvault backup prune [--keep N] [--dry-run] [--repo <dir>] [--force-unlock]
+```
+
+Keep the newest N snapshots and their restore dependencies. Remove older
+snapshots and reclaim unused pack data. See [Backup](usage/backup.md#backup-prune)
+for reported sizes and recovery after an interrupted run.
+
+| Flag | Description |
+|---|---|
+| `--keep N` | Keep the newest N snapshots. N must be a decimal whole number of at least 1. Required unless `[backup] keep` is positive. |
+| `--dry-run` | Show the count and snapshot IDs, oldest first, without deleting snapshots or packs |
+| `--repo <dir>` | Backup repository directory. |
+| `--force-unlock` | Override repository locks once, including shared locks. A dry run only overrides an exclusive lock blocking verification. See [Locking](usage/backup.md#locking). |
 
 ### backup restore
 

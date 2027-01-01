@@ -3,12 +3,10 @@ title: Backup
 description: Create incremental, verifiable snapshots of your archive in a local backup repository that is safe to sync off-site.
 ---
 
-Use `msgvault backup` to save your entire archive to a **backup repository**, a self-contained directory of immutable, checksummed files. A snapshot covers your SQLite database, every attachment, and optionally your configuration and deletion audit trail. Snapshots are incremental (storing only changed database pages and new attachments), deduplicated, and verifiable down to the byte.
+Use `msgvault backup` to save your entire archive to a **backup repository**, a self-contained directory of checksummed files. A snapshot covers your SQLite database, every attachment, and optionally your configuration and deletion audit trail. Snapshots are incremental (storing only changed database pages and new attachments), deduplicated, and verifiable down to the byte.
 
-Because the repository is append-only and holds only write-once files, it works cleanly with `rsync`, `rclone`, cloud-drive folders, and filesystem snapshots. You can point any off-site sync tool at the repository without worrying about files changing underneath a transfer.
-
-!!! note "Encryption and retention are not implemented yet"
-    This release ships capture and restore: `init`, `create`, `list`, `verify`, and `restore`. Repository encryption and retention (pruning old snapshots) are planned follow-ups.
+!!! note "Repository encryption is not implemented yet"
+    Protect the repository and its off-site copies as you would the archive itself.
 
 ## Quick start
 
@@ -86,6 +84,25 @@ Verification takes a shared lock, so multiple verifies can run at the same time,
 
 For repositories on spinning disks or NAS shares, pass `--jobs 1` to read packs strictly one at a time instead of using the default one-reader-per-CPU parallelism. `create` accepts the same flag for its attachment reads and changed-page packing.
 
+### `backup prune`
+
+Preview which snapshots you would lose, then run the same command without `--dry-run` to remove them.
+
+```bash
+msgvault backup prune --keep 7 --dry-run
+msgvault backup prune --keep 7
+```
+
+`--keep N` keeps the newest N snapshots and every snapshot they need to restore, back to the last full baseline (about every 30 snapshots). Keeping seven can therefore leave more than seven. You can set the default in `[backup]`. Creating a snapshot never runs pruning automatically.
+
+A dry run prints the count followed by one snapshot ID per line, oldest first. It cannot predict how much space removal will free.
+
+Before forgetting any snapshots, `backup prune` checks that the snapshots it will keep are structurally complete. A dry run performs the same check. This check does not read the backed-up contents. For a full check, run `msgvault backup verify --all` first.
+
+After removing snapshots, msgvault deletes unused packs and rewrites packs when less than half their encoded data is still needed. Rewrites use the built-in compression level and ignore `[backup] zstd_level`. Other packs stay in place, so removing snapshots can free no packs. The reported byte total is the size of pack files removed. Replacement packs can make the net space savings smaller.
+
+If cleanup stops partway through, run the command again. It checks for unused packs even when no more snapshots need removing.
+
 ### `backup restore --target DIR [SNAPSHOT] [--overwrite] [--integrity-check] [--loose-attachments] [--permissions-only]`
 
 Materializes a snapshot (the latest by default) into `--target` as a complete archive home containing `msgvault.db`, the attachment store, and any captured extras (deletions manifests, config, and tokens) at their original relative paths with their recorded file modes. On macOS and Linux, the config, token, and client secret files are readable only by you, whatever mode was recorded. Point msgvault at the restored directory, or swap it into place, to use it.
@@ -115,22 +132,25 @@ repo = "~/Backups/msgvault"
 
 # zstd compression level: 0 uses the built-in default (3); 1-19 otherwise.
 zstd_level = 0
+
+# Default for backup prune: 0 keeps all unless you pass --keep; 1-1000 otherwise.
+keep = 0
 ```
 
 ## How incremental capture works
 
-The repository is a content-addressed store where every piece of data (a run of database pages, an attachment, or a metadata object) is a **blob** named by the SHA-256 of its content. msgvault appends blobs into ~32 MB **pack files** that are sealed once and never modified. It writes the snapshot **manifest**, a small JSON file, last, only after everything it references is durably on disk. Because of that order, an interrupted backup never produces a half-snapshot: either the manifest exists and the snapshot is complete, or it doesn't and at worst some unreferenced data sits in the repository until a future cleanup command reclaims it.
+The repository is a content-addressed store where every piece of data (a run of database pages, an attachment, or a metadata object) is a **blob** named by the SHA-256 of its content. msgvault appends blobs into ~32 MB **pack files** that are sealed once and never modified. It writes the snapshot **manifest**, a small JSON file, last, only after everything it references is durably on disk. Because of that order, an interrupted backup never produces a half-snapshot: either the manifest exists and the snapshot is complete, or it doesn't and at worst some unreferenced data sits in the repository until `backup prune` reclaims it. If the repository has no snapshot manifests, `backup prune` leaves all packs in place.
 
 Between snapshots, msgvault keeps a per-page hash map of the database. At backup time, it re-hashes the frozen database, diffs against the previous snapshot's map, and stores only the changed pages, packing large contiguous changed regions as dedicated blobs and grouping scattered small changes together. Every ~30 snapshots, or sooner once deltas outweigh a fresh baseline, it writes a new full baseline so restore and verify never walk long chains.
 
 ## Locking
 
-`create` takes an exclusive lock on the repository, and `verify` takes a shared lock. Locks carry the hostname, process ID, and operation, heartbeat every 30 seconds, and become stale after 30 minutes, when msgvault reaps them automatically. If a lock is genuinely orphaned but still fresh, for example after a hard power cut within the stale window, you can override it with `--force-unlock`. Never use `--force-unlock` while another msgvault process might still be running against the repository.
+`create` and `prune` take exclusive locks on the repository, and `verify` takes a shared lock. Locks carry the hostname, process ID, and operation, heartbeat every 30 seconds, and become stale after 30 minutes, when msgvault reaps them automatically. If a lock is genuinely orphaned but still fresh, for example after a hard power cut within the stale window, you can override it with `--force-unlock`. For pruning, `--force-unlock` overrides repository locks once, including shared locks. A dry run only overrides an exclusive lock that blocks verification. Never use `--force-unlock` while another msgvault process might still be running against the repository.
 
 ## Operating recommendations
 
 - **Schedule it.** `backup create` is built for unattended nightly runs with cron, launchd, or systemd timers. Repeat runs with no changes are cheap and produce a small snapshot recording that nothing changed.
-- **Sync it off-site.** Everything in the repository is write-once, so you can point `rclone`, `rsync`, or a cloud-drive client at it. Sync after the backup completes, not during.
+- **Sync it off-site.** Wait for creation and pruning to finish before syncing with `rclone`, `rsync`, or a cloud-drive client. Pruning can replace packs and delete files. Check whether your sync tool propagates deletions.
 - **Verify on a schedule too.** `backup verify --all --quick` is fast enough to run alongside every backup. Run a full `backup verify --all` weekly or monthly to catch bit rot on the storage medium itself.
 - **Keep the cache.** msgvault stores a small per-repository page-hash cache under `~/.msgvault/backup-cache/`. Losing it is harmless because the next backup re-derives it, and keeping it makes nightly backups faster.
 
@@ -206,9 +226,9 @@ msgvault treats hiding a message (flagging it deleted) differently from purging 
 
 - **Flag-deleted messages.** Flagging a message is a database change like any other. The message and its attachments stay in the archive, so new snapshots continue to capture them and store the changed database pages incrementally. Restoring any snapshot restores the flag state as of that snapshot.
 - **Purged messages.** Purged messages disappear *logically* from subsequent snapshots. Once the rows and attachment files are gone, the next `backup create` no longer references them: the purged attachment content is not in the snapshot's attachment list, and no query against a restored database returns the purged rows. Physically, however, backups capture the database byte-for-byte at page granularity, and SQLite keeps deleted row payloads in free pages until those pages are rewritten or the database is vacuumed. Fragments of purged content can therefore persist inside later snapshots' database pages, and inside a *fresh* repository seeded from the same unvacuumed archive.
-- **Older snapshots.** The repository is append-only, so a snapshot taken before a purge still references the purged content, and that content remains in the repository's pack files. This behavior is deliberate and protects you against an accidental or malicious purge.
+- **Older snapshots.** Snapshots taken before a purge still reference the purged content. It stays available while any retained snapshot needs it.
 
-From a privacy standpoint, purging a message from the archive does **not** expunge it from backups taken earlier. Until the planned `forget`/`prune` commands ship (to delete old snapshots and reclaim unreferenced data), expunging content from a backup repository takes two steps: rewrite the archive database so free-page remnants are gone (`VACUUM`, or any msgvault compact operation that rewrites the file), then recreate the repository and take a fresh snapshot. Recreating the repository without vacuuming first can carry purged fragments along in the new snapshot's pages. If you sync the repository off-site, apply the same steps to the replica.
+`backup prune` removes older snapshots and reclaims unused packs. **Pruning is not secure erasure.** To clear SQLite free-page remnants, rewrite the archive database with `VACUUM` before taking a fresh snapshot. Account for older snapshots, off-site replicas, and any file versions your sync service retains.
 
 ## Compatibility
 

@@ -773,3 +773,33 @@ func TestBackupRestoreRebuildsAnalyticsForReplacement(t *testing.T) {
 		assert.True(t, clitest.BuilderLockFree(t, cfg.AnalyticsDir()))
 	})
 }
+
+func TestBackupPruneKeep(t *testing.T) {
+	for _, value := range []string{"-1", "0", "1.5", "0x10"} {
+		cfg := &config.Config{Backup: config.BackupConfig{Keep: 7, Repo: t.TempDir()}}
+		cmd := newBackupPruneCmd()
+		cmd.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
+		require.NoError(t, cmd.ParseFlags([]string{"--keep=" + value}))
+		require.ErrorContains(t, cmd.RunE(cmd, nil), "--keep must be a whole number of at least 1", value)
+	}
+
+	for _, value := range []string{"08", "1001"} {
+		cmd := newBackupPruneCmd()
+		cmd.SetContext(testInvocationContext(t.Context(), &config.Config{}, invocationOptions{}))
+		require.NoError(t, cmd.ParseFlags([]string{"--keep=" + value}))
+		require.ErrorContains(t, cmd.RunE(cmd, nil), "no repository configured")
+	}
+
+	repo, err := backup.Init(filepath.Join(t.TempDir(), "repo"))
+	require.NoError(t, err)
+	cfg := &config.Config{Backup: config.BackupConfig{Keep: 1, Repo: repo.Root()}}
+	cmd := newBackupPruneCmd()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{})
+	require.NoError(t, cmd.ExecuteContext(testInvocationContext(t.Context(), cfg, invocationOptions{})))
+	assert.Contains(t, out.String(), "Forgot 0 snapshots; removed 0 packs")
+	usage := cmd.UsageString()
+	assert.Contains(t, usage, "--keep N")
+	assert.Contains(t, usage, "including shared")
+}
