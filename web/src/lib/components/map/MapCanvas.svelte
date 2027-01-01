@@ -486,11 +486,11 @@
     if (!lasso) stroke = null;
   });
 
-  // A card goes with its person, and a group's card with its group.
+  // A hover card goes with its pin, a chosen one with its person, and a group's card with its group.
   $effect(() => {
     if (!card) return;
     const gone = card.kind === 'person'
-      ? !find(card.id)
+      ? !(card.held ? find(card.id) : byID.get(card.id))
       : !groups.some((group) => group.key === (card as { ids: number[] }).ids.join(','));
     if (gone) card = null;
   });

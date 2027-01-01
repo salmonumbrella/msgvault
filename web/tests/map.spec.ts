@@ -574,9 +574,15 @@ test('keeps a filtered-out person in the selection, and fits a phone', async ({ 
   await selectAllInView(page);
   await expect(selection(page)).toHaveText('5 selected');
   const filter = page.getByRole('searchbox', { name: 'Filter people' });
-  await filter.fill('harbour');
-  await filter.press('Enter');
+  // A hover card goes with its pin, though its person stays selected.
+  await pin(page, 'Eli Fictive, selected').hover();
+  await expect(card(page)).toContainText('Eli Fictive');
+  await page.keyboard.press('/');
+  await expect(filter).toBeFocused();
+  await page.keyboard.type('harbour');
+  await page.keyboard.press('Enter');
   await expect(selection(page)).toHaveText('5 selected (4 hidden by filter)');
+  await expect(card(page)).toHaveCount(0);
   // The bar lies over the map, which keeps its size, so the pins keep their places.
   expect(await area()).toEqual(before);
 
