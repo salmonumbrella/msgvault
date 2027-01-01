@@ -215,12 +215,14 @@ export class DirectoryController {
   }
   /** Identity changes rebind the selected profile; refresh it in place so History keeps its receipt. */
   async refreshSelectedPerson(): Promise<void> {
+    // A missing person has nothing to reload in place; their old ID is looked up again.
+    if (this.detail?.personNotFound) return this.loadSelection(this.selectedPersonID);
     await Promise.all([this.profile?.reload(false), this.entity?.load(), this.entity?.refreshNetwork()]);
   }
   /** Re-read server-owned Directory projections after a committed split. */
   async reconcilePersonSplit(_context: PersonSplitCommittedContext): Promise<void> {
     await Promise.all([this.reloadFirstPage(), this.refreshSelectedPerson()]);
-    const failure = this.pageError ?? this.error ?? this.profile?.attributesError ?? this.profile?.definitionsError ?? Object.values(this.detail?.errors ?? {})[0] ?? Object.entries(this.entity?.errors ?? {}).find(([resource]) => resource !== 'organizations')?.[1];
+    const failure = this.pageError ?? this.error ?? this.profile?.attributesError ?? this.profile?.definitionsError ?? Object.values((this.detail?.personNotFound ? undefined : this.detail?.errors) ?? {})[0] ?? Object.entries(this.entity?.errors ?? {}).find(([resource]) => resource !== 'organizations')?.[1];
     if (failure) throw new Error(failure);
   }
   async promote(participantID: number): Promise<DirectoryPromotionResult> {
@@ -364,21 +366,20 @@ export class DirectoryController {
       if (!person.data && person.response?.status === 404) {
         this.entity?.destroy();
         this.entity = null;
-        // Only a missing person is looked up by its old ID. A failed lookup reads as not found.
-        const successor = await generatedGetPersonSuccessor({ id: personID }, requestOptions).then(response => response.data, () => undefined);
+        // Only a missing person is looked up by its old ID.
+        const lookup = await generatedGetPersonSuccessor({ id: personID }, requestOptions);
         if (controller.signal.aborted || generation !== this.detailGeneration) return;
+        // Only a 404 says there is nobody to name; any other failure can be retried.
+        if (!lookup.data && lookup.response.status !== 404) throw new Error(errorMessage(lookup.error, lookup.response.status));
+        const successor = lookup.data;
         if (successor?.restored) {
           this.commit({ directoryPersonID: successor.person_id }, 'replace');
           return this.loadSelection(successor.person_id);
         }
-        // The old ID stays while there is someone to name.
-        const keep = !shouldCommit || successor !== undefined;
-        this.selectedPersonID = keep ? personID : null;
-        this.detail = keep ? {
+        this.detail = {
           personNotFound: true, etags: {}, errors: { person: PERSON_NOT_FOUND_MESSAGE },
           mergedInto: successor && { id: successor.person_id, name: successor.display_name || `Person ${successor.person_id}` },
-        } : null;
-        if (!keep) this.commit({ directoryPersonID: null }, 'push');
+        };
         return;
       }
       const bundle: DirectoryReadBundle = { etags: {}, errors: {} };

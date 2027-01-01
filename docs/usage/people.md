@@ -796,7 +796,7 @@ went into. The list shows every merge in your archive, newest first, under
 Select a row to see what the merge brought together. When it can still be split,
 **Split…** is there, and you stay on Merge history afterwards. Not every merge can
 be undone: there may be nothing left to split, and msgvault may refuse a split it
-can't do safely. A row marked **nothing left to split** can't be opened.
+can't do safely. A row marked **nothing left to split** still opens its detail.
 
 A saved link to a person who was later merged into someone else says "This person
 was merged into …" and links to that person. If a split brought the person back,

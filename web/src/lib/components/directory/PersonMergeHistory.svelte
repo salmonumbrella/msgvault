@@ -29,14 +29,12 @@
     /** Field history, under the merges, with what this page's merges brought in. */
     fields?: Snippet<[(mergeID: number) => void, MergedInAddress[], Map<string, string>]>;
     onClose?: () => void;
-    definitions?: { id: number; label: string; is_sensitive?: boolean }[];
     onOpenPerson?: (personID: number) => void;
     onSplitCommitted?: (context: PersonSplitCommittedContext) => void | Promise<void>;
   }
 
   let {
     client, personID, initialMergeID, fields, scopeSources = [], onClose = () => undefined,
-    definitions = [],
     onOpenPerson = () => undefined,
     onSplitCommitted = () => undefined
   }: Props = $props();
@@ -125,7 +123,7 @@
   }
   function reviewRows(pending: boolean) {
     return (controller.detail?.review_candidates ?? []).filter(candidate => (candidate.state === 'pending') === pending).map(candidate => ({
-      id: candidate.id, value: definitions.find(definition => definition.id === candidate.definition_id)?.label ?? 'Field',
+      id: candidate.id, value: candidate.field_label || 'Field',
       provenance: !pending && candidate.reviewed_by && candidate.reviewed_at ? provenance(candidate.reviewed_by, candidate.reviewed_at, undefined, { action: reviewStateChip(candidate.state).label }) : undefined,
     }));
   }

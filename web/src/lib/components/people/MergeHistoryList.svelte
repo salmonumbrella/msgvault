@@ -61,8 +61,11 @@
     return merges.map(item => {
       const row = mergeSummaryRow(item, scopes);
       const { id, absorbed_person_id, survivor_person_id, current_person_id, created_at } = item.merge;
+      const meta = mergeRowMeta(item, row);
       return {
-        id, personID: current_person_id, day: mergeDay(created_at), at: formatShortDate(created_at), meta: mergeRowMeta(item, row),
+        // With nobody holding the merge now, its detail opens under the person it first went into.
+        id, personID: current_person_id ?? survivor_person_id, day: mergeDay(created_at), at: formatShortDate(created_at),
+        meta: current_person_id ? meta : { ...meta, text: `${meta.text} · nothing left to split` },
         title: mergeSentence(row.names.get(absorbed_person_id), row.names.get(survivor_person_id) ?? `Person ${survivor_person_id}`, row.absorbedAddress),
       };
     });
@@ -84,12 +87,7 @@
     <section aria-label={day.label}>
       <h3>{day.label}</h3>
       {#each day.rows as row (row.id)}
-        {#if row.personID}
-          {@const personID = row.personID}
-          <DetailRow actionLabel={`Open ${row.title} · ${row.at}`} onclick={() => opened = { personID, mergeID: row.id }} description={row.meta}>{row.title}</DetailRow>
-        {:else}
-          <DetailRow description={{ ...row.meta, text: `${row.meta.text} · nothing left to split` }}>{row.title}</DetailRow>
-        {/if}
+        <DetailRow actionLabel={`Open ${row.title} · ${row.at}`} onclick={() => opened = { personID: row.personID, mergeID: row.id }} description={row.meta}>{row.title}</DetailRow>
       {/each}
     </section>
   {/each}

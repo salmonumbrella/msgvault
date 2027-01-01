@@ -41,22 +41,29 @@ function renderList(respond: (path: string, request: Request) => Response | unde
 
 it('groups merges by day, opens one at its merge, and reloads the list after a split', async () => {
   const first = summary(4, 'A. Example', 'Ada Example', new Date(2026, 11, 3, 9));
+  const splitBack = summary(2, 'C. Example', 'Cy Example', new Date(2026, 9, 1, 9), null);
   let merges = [
     first,
     summary(3, 'B. Example', 'Bo Example', new Date(2026, 11, 2, 9)),
-    summary(2, 'C. Example', 'Cy Example', new Date(2026, 9, 1, 9), null),
+    splitBack,
     summary(1, 'D. Example', 'Di Example', new Date(2026, 9, 1, 8)),
   ];
   const survivor = person(12, 4, [400], 'Ada Example');
   const detail = { merge: first.merge, participants: first.labels.participants, rows: [], splits: [], review_candidates: [], labels: { ...first.labels, participants: undefined } };
+  const splitBackDetail = {
+    merge: splitBack.merge, participants: splitBack.labels.participants!.map(participant => ({ ...participant, split_id: 54 })), rows: [], review_candidates: [], labels: { ...splitBack.labels, participants: undefined },
+    splits: [{ id: 54, merge_id: 2, source_person_id: 12, new_person_id: 1002, new_person_uid: 'example-1002', source_revision_before: 4, source_revision_after: 5, exact_reversal: true, actor: 'user', created_at: splitBack.merge.created_at }],
+  };
   const { lists, onSplitCommitted } = renderList((path, request) => {
+    if (path === '/api/v1/person-merges/2') return Response.json(splitBackDetail);
     if (path === '/api/v1/person-merges') return Response.json({ merges, limit: 51, offset: 0 });
     if (path === '/api/v1/person-merges/4') return Response.json(detail);
     // The person's own list need not hold this merge on its first page.
     if (path === '/api/v1/people/12/merges') return Response.json({ merges: [], limit: 101, offset: 0 });
     if (path === '/api/v1/people/12') return Response.json(survivor, { headers: { ETag: '"person-12-r4"' } });
     if (path === '/api/v1/people/12/split' && request.method === 'POST') {
-      merges = merges.slice(1);
+      // As the server does: a merge split back in full stays listed, with nobody left to split.
+      merges = [{ ...first, merge: { ...first.merge, current_person_id: undefined }, split_count: 1 }, ...merges.slice(1)];
       return Response.json({
         exact_reversal: true, cache_state: 'ready', identity_revision: 2, source_person: person(12, 5, [], 'Ada Example'), new_person: person(19, 1, [400], 'A. Example'),
         split: { id: 55, merge_id: 4, source_person_id: 12, new_person_id: 19, new_person_uid: 'example-19', source_revision_before: 4, source_revision_after: 5, exact_reversal: true, actor: 'user', created_at: first.merge.created_at },
@@ -68,10 +75,18 @@ it('groups merges by day, opens one at its merge, and reloads the list after a s
   await screen.findByText('A. Example merged into Ada Example');
   expect(screen.getAllByRole('heading', { level: 3 }).map(heading => heading.textContent)).toEqual(['Today', 'Yesterday', 'Older']);
   expect(within(screen.getByRole('region', { name: 'Older' })).getAllByText(/ merged into /).map(row => row.firstChild?.textContent?.trim())).toEqual(['C. Example merged into Cy Example', 'D. Example merged into Di Example']);
-  // Split back in full: the row stays, says so, and is not a button.
-  expect(screen.queryByRole('button', { name: /^Open C\. Example/ })).toBeNull();
-  expect(screen.getByText(/nothing left to split/)).toBeDefined();
   expect(screen.queryByRole('navigation', { name: 'Merge history pages' })).toBeNull();
+
+  // Split back in full: the row says so and still opens its detail, which offers no Split.
+  const row = (name: string) => screen.getByRole('button', { name: new RegExp(`^Open ${name} merged into `) }).closest('.detail-row')!.textContent;
+  expect(row('C\\. Example')).toContain('nothing left to split');
+  expect(row('A\\. Example')).not.toContain('nothing left to split');
+  await fireEvent.click(screen.getByRole('button', { name: /^Open C\. Example merged into Cy Example · / }));
+  const past = within(await screen.findByRole('dialog', { name: 'C. Example merged into Cy Example' }));
+  expect(await past.findByText(/nothing left to split$/)).toBeDefined();
+  expect(past.queryByRole('button', { name: 'Split…' })).toBeNull();
+  await fireEvent.click(past.getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(lists()).toHaveLength(2));
 
   await fireEvent.click(screen.getByRole('button', { name: /^Open A\. Example merged into Ada Example · / }));
   const dialog = within(await screen.findByRole('dialog', { name: 'A. Example merged into Ada Example' }));
@@ -79,10 +94,10 @@ it('groups merges by day, opens one at its merge, and reloads the list after a s
   await fireEvent.click(await screen.findByRole('checkbox', { name: 'merge4@example.com' }));
   await fireEvent.click(screen.getByRole('button', { name: 'Split into new person' }));
   await waitFor(() => expect(onSplitCommitted).toHaveBeenCalledWith({ sourcePersonID: 12, newPersonID: 19 }));
-  expect(lists()).toHaveLength(1);
+  expect(lists()).toHaveLength(2);
   await fireEvent.click(await screen.findByRole('button', { name: 'Done' }));
 
-  await waitFor(() => expect(screen.queryByText('A. Example merged into Ada Example')).toBeNull());
+  await waitFor(() => expect(row('A\\. Example')).toContain('nothing left to split'));
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(screen.getByText('B. Example merged into Bo Example')).toBeDefined();
 });
