@@ -11,12 +11,14 @@
   import InlineNotice from '../common/InlineNotice.svelte';
   import PersonHeaderDetails from './PersonHeaderDetails.svelte';
 
-  let { client, name, email = '', domain = false, profile = null, role = null, onBack, onOpenDetails, onAnnounce, actions }: {
+  let { client, name, email = '', domain = false, profile = null, role = null, reported = $bindable(), onBack, onOpenDetails, onAnnounce, actions }: {
     client: APIClient;
     name: string; email?: string; domain?: boolean;
     /** Set for a saved person only; without it the header writes nothing. */
     profile?: DirectoryProfileController | null;
     role?: string | null;
+    /** The conflict the header's notice shows, so that Details doesn't repeat it. */
+    reported?: DirectoryProfileConflict;
     onBack?: () => void; onOpenDetails: () => void; onAnnounce?: (message: string) => void; actions?: Snippet;
   } = $props();
 
@@ -37,9 +39,10 @@
     if (!failure.conflict) return { message: failure.message };
     const conflict = failure.owner.conflict;
     if (conflict !== failure.conflict) return null;
-    const changed = conflict.status === 409 || conflict.status === 412 || conflict.status === 428;
+    const changed = failure.owner.hasUnresolvedConflict;
     return { message: changed ? 'This person changed since you opened it.' : failure.message, details: conflict.message, reload: changed };
   });
+  $effect(() => { reported = notice ? failure?.conflict : undefined; });
 
   async function save(owner: DirectoryProfileController, write: () => Promise<void | DirectoryProfileOperationBlocked>, message = "Couldn't save this person."): Promise<boolean> {
     failure = null;
@@ -63,15 +66,11 @@
     if (!owner || !file) return;
     // Choosing the same file again must still count as a change.
     fileInput!.value = '';
-    failure = null;
-    let body: Awaited<ReturnType<typeof photoPatch>>;
     try {
-      body = await photoPatch(file, photo);
+      await save(owner, () => owner.patchProfile(() => photoPatch(file, photo)), "Couldn't save the photo.");
     } catch (cause) {
       failure = { owner, message: cause instanceof Error ? cause.message : "Couldn't save the photo." };
-      return;
     }
-    await save(owner, () => owner.patchProfile(body), "Couldn't save the photo.");
   }
 </script>
 

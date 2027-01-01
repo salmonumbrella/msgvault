@@ -341,5 +341,8 @@ it('reports a stale header edit in the header while Details is open', async () =
     await fireEvent.keyDown(field, { key: 'Enter' });
     await waitFor(() => expect(header.nextElementSibling?.textContent).toContain('This person changed since you opened it.'));
     expect(within(header.nextElementSibling as HTMLElement).getByRole('button', { name: 'Reload' })).toBeDefined();
+    // Details, on the same controller, does not repeat it.
+    await waitFor(() => expect(screen.getAllByText('This person changed since you opened it.')).toHaveLength(1));
+    expect(screen.getAllByRole('button', { name: 'Reload' })).toHaveLength(1);
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }
 });

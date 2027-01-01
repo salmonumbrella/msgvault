@@ -155,7 +155,7 @@ export function detailsText({ name, identifiers, role, profile }: Details, mode:
     const saved = profile?.contact_points.filter(point => point.address_kind === kind);
     if (!saved?.length) return archived[list].map(route => route.label);
     // A route label includes extensions stored only in the URI. Some saved values have no route.
-    return saved.map(point => contactRoutes([point])[list][0]?.label ?? point.original_value);
+    return [...new Set(saved.map(point => contactRoutes([point])[list][0]?.label ?? point.original_value))];
   }
   const lines = [name, ...values('email', 'email'), ...values('phone', 'call')];
   if (mode === 'full') {

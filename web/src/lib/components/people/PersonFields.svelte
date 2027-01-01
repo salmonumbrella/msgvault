@@ -9,7 +9,7 @@
     AttributeDefinition,
     PersonAttributeValue,
   } from '../../api/generated/models';
-  import type { PersonProfilePatchRequest } from '../../directory/models';
+  import type { DirectoryProfileConflict, PersonProfilePatchRequest } from '../../directory/models';
   import type { DirectoryProfileController } from '../../directory/profile-controller.svelte';
   import { CONTACT_LABELS, DATE_LABELS } from '../../directory/contact-labels';
   import { postalAddressText } from '../../directory/postal-address';
@@ -25,9 +25,11 @@
     overdue?: boolean;
     /** Rows shown after the values, before the add line. */
     summary?: import('svelte').Snippet;
+    /** A conflict the person header already shows. */
+    reported?: DirectoryProfileConflict;
   }
 
-  let { controller, overdue = false, summary = undefined }: Props = $props();
+  let { controller, overdue = false, summary = undefined, reported = undefined }: Props = $props();
 
   type Editing =
     | { kind: 'profile'; section: FieldSection; current?: FieldRecord; contactKind?: string; nameKind?: string }
@@ -298,7 +300,7 @@
     </Menu>
   </div>
 
-  {#if controller.conflict && !editing}
+  {#if controller.conflict && controller.conflict !== reported && !editing}
     {@const changed = controller.conflict.code === 'person_revision_conflict'}
     <InlineNotice tone={changed ? 'warning' : 'error'} message={changed ? 'This person changed since you opened it.' : "Couldn't save this person."}
       details={changed ? undefined : controller.conflict.message} actionLabel={controller.canReload ? 'Reload' : undefined} onaction={() => void reload()} />

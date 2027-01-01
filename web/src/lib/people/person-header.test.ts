@@ -164,6 +164,13 @@ it('copies archived email alongside a saved phone, adding job, dates and address
   expect(detailsText({ name: 'Avery', role: ' ' }, 'full')).toBe('Avery');
 });
 
+it('copies a repeated saved email or phone once', () => {
+  const profile = emptyProfile(person(7));
+  profile.contact_points.push(point('email', 'avery@example.com'), point('email', 'avery@example.com', undefined, 2),
+    point('phone', '+12025550123', undefined, 3), point('phone', '+12025550123', undefined, 4));
+  expect(detailsText({ name: 'Avery', profile }, 'basic')).toBe('Avery\navery@example.com\n+12025550123');
+});
+
 it('leaves birth and death places out of full details', () => {
   const profile = emptyProfile(person(7));
   profile.addresses.push(postalAddress('Example Harbour', { address_kind: 'birth_place' }),

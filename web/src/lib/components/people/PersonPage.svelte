@@ -7,6 +7,7 @@
   import EmptyLine from '../common/EmptyLine.svelte';
   import type { APIClient } from '../../api/client';
   import type { DirectoryController } from '../../directory/controller.svelte';
+  import type { DirectoryProfileConflict } from '../../directory/models';
   import PersonDetails from './PersonDetails.svelte';
   import PersonRecordActions from '../directory/PersonRecordActions.svelte';
   import type { PersonMergeSuccess } from '../../directory/person-merge';
@@ -73,6 +74,7 @@
   });
   const routes = $derived(contactRoutes(savedProfile?.structuredProfile?.contact_points, person?.identifiers));
   const name = $derived(domain ?? savedProfile?.person?.display_name ?? person?.display_label ?? 'Person');
+  let headerConflict = $state.raw<DirectoryProfileConflict>();
   let saving = $state(false);
   let mergeOpen = $state(false);
   $effect(() => { void target; mergeOpen = false; });
@@ -118,7 +120,7 @@
 
 <section class="person-page" role="group" aria-label="Person page" {@attach overlayScrollbars()}>
   {#if durablePersonID !== null || (detail && !controller.detailMissing)}
-    <PersonHeader {client} {name} {email} domain={Boolean(domain)} profile={profileID === null ? null : savedProfile} {role} {onBack} {onAnnounce} onOpenDetails={() => details = true}>
+    <PersonHeader {client} {name} {email} domain={Boolean(domain)} profile={profileID === null ? null : savedProfile} {role} bind:reported={headerConflict} {onBack} {onAnnounce} onOpenDetails={() => details = true}>
       {#snippet actions()}
         {#if !domain}<Button label="Merge with…" onclick={() => mergeOpen = true} />{/if}
         {#if profileID !== null && savedProfile}{#key savedProfile}<PersonRecordActions {client} controller={savedProfile} personID={profileID} {name} identifiers={person?.identifiers} {role} onOpenPerson={onOpenDirectoryPerson} {onAnnounce} onDeleted={onRecordDeleted} {onSplitCommitted} {onOpenCardDAVConflict} {onOpenCardDAVSettings} onSetUpTracking={sweepConfigured === false ? () => onOpenSettings?.('people_catalog') : undefined} />{/key}
@@ -173,7 +175,7 @@
   {/if}
   <div class="details" hidden={!details} data-scroll-pane {@attach overlayScrollbars({ axis: 'y' })}>
     {#if profileID !== null && details}
-      {#key profileID}<PersonDetails {onOpenMeeting} {sweepConfigured} {client} {directory} personID={profileID} onOpenPerson={onOpenDirectoryPerson} {onAnnounce} {onOpenSettings} />{/key}
+      {#key profileID}<PersonDetails {onOpenMeeting} {sweepConfigured} {client} {directory} personID={profileID} reported={headerConflict} onOpenPerson={onOpenDirectoryPerson} {onAnnounce} {onOpenSettings} />{/key}
     {/if}
     {#if detail && !controller.detailMissing}
       {#if profileID === null || !directory.detailLoading}

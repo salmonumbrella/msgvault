@@ -149,10 +149,32 @@ it('saves a chosen photo over just the shown preferred photo with the current ET
 });
 
 it('sends nothing for a file it cannot save', async () => {
-  const { view, writes, fileInput } = setup(savedProfile());
+  const { view, controller, writes, fileInput } = setup(savedProfile());
   await choose(fileInput, new File(['x'], 'a.svg', { type: 'image/svg+xml' }));
   expect(await screen.findByText('Choose a JPEG, PNG, WebP or GIF image.')).toBeDefined();
   expect(writes).toHaveLength(0);
+  expect([controller.canWriteProfile, controller.draft]).toEqual([true, null]);
+  view.unmount();
+});
+
+it('holds other edits while a chosen photo is prepared', async () => {
+  const profile = savedProfile();
+  profile.categories.push(tag(4, 'Mentor'));
+  const { decode } = fakeImageCodec(8, 8);
+  let finish!: () => void;
+  decode.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ width: 8, height: 8, close: () => undefined }); }));
+  const { view, controller, writes, fileInput } = setup(profile);
+  const picker = vi.spyOn(fileInput, 'click');
+  await choose(fileInput, png());
+  await fireEvent.click(screen.getByRole('button', { name: 'Remove tag Mentor' }));
+  await fireEvent.click(screen.getByRole('button', { name: 'Change photo' }));
+  expect(writes).toHaveLength(0);
+  expect(picker).not.toHaveBeenCalled();
+  finish();
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect((await writes[0]!.json()).media.add).toHaveLength(1);
+  await waitFor(() => expect(controller.canWriteProfile).toBe(true));
+  expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull();
   view.unmount();
 });
 
@@ -287,6 +309,16 @@ it('moves focus to the next tag, then the previous, then + tag after a removal',
     await fireEvent.click(button);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: next })));
   }
+  view.unmount();
+});
+
+it('does not call a person changed when the daemon is only busy with them', async () => {
+  const { view } = setup(savedProfile(), { status: 409, error: 'person_enrichment_dispatch_in_progress' });
+  await fireEvent.click(screen.getByRole('button', { name: '+ tag' }));
+  await type('Add tags', 'climbing');
+  expect(await screen.findByText("Couldn't save this person.")).toBeDefined();
+  expect(screen.queryByText('This person changed since you opened it.')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull();
   view.unmount();
 });
 

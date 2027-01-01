@@ -95,7 +95,7 @@ export type DirectoryEntityMutationResult<T, C = never> =
 export type DirectoryProfileDraft =
   | { kind: 'rename'; body: PatchPersonRequest }
   | { kind: 'delete' }
-  | { kind: 'profile'; body: PersonProfilePatchRequest }
+  | { kind: 'profile'; body: PersonProfilePatchRequest | (() => Promise<PersonProfilePatchRequest>) }
   | { kind: 'setAttribute'; slug: string; body: SetPersonAttributeRequest }
   | { kind: 'clearAttribute'; slug: string; expectedValueID: number; ordinal?: number }
   | { kind: 'createDefinition'; body: CreateAttributeDefinitionRequest };
