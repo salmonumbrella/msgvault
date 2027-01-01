@@ -42,10 +42,10 @@ describe('NoteComposer', () => {
     const { client, calls } = answers((call) => call.path === FILES ? attached(image) : undefined);
     render(NoteComposer, { client, personID: 7 });
 
-    // A spreadsheet copies a picture of its cells too, which must not be attached.
-    await paste([new File(['png'], 'image.png')], 'Q1\t40');
-    expect(screen.queryByRole('list', { name: 'Files to attach' })).toBeNull();
-    await paste([image]);
+    // A spreadsheet's cells still paste as text; the picture of them is added and can be removed.
+    expect(await paste([new File(['png'], 'image.png')], 'Q1\t40')).toBe(true);
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove image.png' }));
+    await paste([image], 'https://example.com/photos/42');
     expect(screen.getByRole('list', { name: 'Files to attach' }).textContent).toContain('whiteboard.png');
     expect(calls).toEqual([]);
     await save();

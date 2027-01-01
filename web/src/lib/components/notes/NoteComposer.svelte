@@ -112,9 +112,9 @@
   function paste(event: ClipboardEvent): void {
     const pasted = [...(event.clipboardData?.files ?? [])];
     const text = event.clipboardData?.getData('text/plain');
-    // A spreadsheet copies a picture of its cells beside their text. That stays a text paste.
-    if (saving || !pasted.length || (text && !pasted.some((file) => text.includes(file.name)))) return;
-    event.preventDefault();
+    // Text beside a picture, such as spreadsheet cells or a web image's address, still pastes unless it names a file.
+    if (saving || !pasted.length) return;
+    if (!text || pasted.some((file) => text.includes(file.name))) event.preventDefault();
     addFiles(pasted);
   }
 
