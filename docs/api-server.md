@@ -1141,11 +1141,16 @@ These routes require owner access. Send the file as raw bytes with
 `POST /api/v1/people/imports?format=vcard&file_name=contacts.vcf&dry_run=true`.
 The format is `vcard`, `google_csv`, `linkedin_csv` or `facebook_json`.
 Older daemons without this route return 404 and save nothing. The preview returns
-200 with a `preview_token` and saves nothing. To save, send the same bytes
+200 with a unique `preview_token` and saves nothing. To save, send the same bytes
 and format again, replacing `dry_run=true` with `preview_token=<token>`.
-A missing or mismatched token, including after a daemon restart, returns
-409 `contact_import_preview_required`. The daemon repeats matching and
-returns 201 with the saved report.
+Supply exactly one `preview_token` parameter. Missing, duplicate, malformed
+or mismatched parameters return 409 `contact_import_preview_required`.
+Restarting the daemon invalidates all tokens.
+
+The first save repeats matching and returns 201 with the saved report.
+After it finishes, retrying with the same token returns 201 with that
+original report, including its entries, without saving again. To match
+against current profiles, preview again and save with the new token.
 
 Invalid input, including a CSV header that fails the
 [selected format’s checks](/docs/usage/people/#import-a-contacts-file),

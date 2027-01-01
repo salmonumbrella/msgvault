@@ -77,7 +77,10 @@ msgvault person import contacts.vcf --format vcard
 
 For scripts, `--json` prints only the preview. Add `--yes` to save without
 a prompt and print only the final JSON report. A preview saves no people,
-participants, review pairs or report.
+participants, review pairs or report. Each run gets a new preview token
+and checks for matches again when you save. If an API client retries a
+completed save with the same token, it gets the original report, even if
+you’ve since edited, merged or split a profile.
 
 **A newer Facebook export adds every friend again.** Facebook supplies
 names without addresses. Check **New** before saving.

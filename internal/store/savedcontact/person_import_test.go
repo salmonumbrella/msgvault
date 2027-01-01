@@ -335,7 +335,12 @@ func TestPersonImportReplayAfterMerge(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	ctx := t.Context()
 	const data = "BEGIN:VCARD\nVERSION:3.0\nFN:Right\nEND:VCARD\n"
-	assert.Equal(t, 1, importFile(t, st, "vcard", data, false).Counts.Created)
+	in, err := contactfile.Parse(ctx, "vcard", strings.NewReader(data))
+	require.NoError(t, err)
+	in.Receipt = "before-merge"
+	first, err := st.ImportPeopleContext(ctx, in, false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, first.Counts.Created)
 	people, err := st.ListPersonsContext(ctx)
 	require.NoError(t, err)
 	require.Len(t, people, 1)
@@ -346,7 +351,10 @@ func TestPersonImportReplayAfterMerge(t *testing.T) {
 	detail, err := st.GetPersonMergeContext(ctx, merged.Merge.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "user", detail.Merge.Actor)
-	// Replaying the same bytes follows the retired UID.
+	replay, err := st.ImportPeopleContext(ctx, in, false)
+	require.NoError(t, err)
+	assert.Equal(t, first, replay)
+	// A new preview of the same bytes follows the retired UID.
 	assert.Equal(t, 1, importFile(t, st, "vcard", data, false).Counts.Matched)
 }
 

@@ -23,6 +23,7 @@ import (
 type PersonImportInput struct {
 	Format, FileName string
 	ContentSHA256    string
+	Receipt          string
 	Unread           []vcard.UnreadDetail
 	Entries          []PersonImportEntryInput
 }
@@ -219,7 +220,20 @@ func (s *Store) ImportPeopleContext(ctx context.Context, input PersonImportInput
 				return err
 			}
 			if run.id == 0 {
-				if err := tx.QueryRowContext(ctx, `INSERT INTO person_imports(format,file_name,content_sha256,left_out) VALUES(?,?,?,'[]') RETURNING id`, input.Format, input.FileName, run.hash).Scan(&run.id); err != nil {
+				if !preview && input.Receipt != "" {
+					var id int64
+					err := tx.QueryRowContext(ctx, `SELECT id FROM person_imports
+ WHERE receipt=? AND finished_at IS NOT NULL ORDER BY id LIMIT 1`, input.Receipt).Scan(&id)
+					if err == nil {
+						report, err = personImportTx(ctx, tx, id)
+						return err
+					}
+					if !errors.Is(err, sql.ErrNoRows) {
+						return err
+					}
+				}
+				if err := tx.QueryRowContext(ctx, `INSERT INTO person_imports(format,file_name,content_sha256,receipt,left_out)
+ VALUES(?,?,?,?,'[]') RETURNING id`, input.Format, input.FileName, run.hash, trimmedOrNil(&input.Receipt)).Scan(&run.id); err != nil {
 					return err
 				}
 				run.ref = fmt.Sprintf("person-import:%d", run.id)
@@ -281,6 +295,9 @@ func (s *Store) ImportPeopleContext(ctx context.Context, input PersonImportInput
 	for _, batch := range batches {
 		if err := write(batch, false); err != nil {
 			return nil, err
+		}
+		if report != nil {
+			return report, nil
 		}
 		if s.personImportAfterBatchHook != nil {
 			s.personImportAfterBatchHook()

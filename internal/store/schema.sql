@@ -1217,6 +1217,7 @@ CREATE TABLE IF NOT EXISTS person_imports (
     format TEXT NOT NULL,
     file_name TEXT NOT NULL,
     content_sha256 TEXT NOT NULL,
+    receipt TEXT,
     left_out TEXT NOT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     finished_at DATETIME

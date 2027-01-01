@@ -120,12 +120,20 @@ func (s *Handler) importPeopleFile(w http.ResponseWriter, r *http.Request, st Pe
 		apiwire.WriteError(w, 400, "invalid_contact_file", err.Error())
 		return
 	}
+	nonce, _, _ := strings.Cut(q.Get("preview_token"), ".")
+	if preview {
+		nonce = rand.Text()
+	}
 	mac := hmac.New(sha256.New, importPreviewKey())
-	mac.Write([]byte(input.Format + "\x00" + input.ContentSHA256))
-	token := hex.EncodeToString(mac.Sum(nil))
+	mac.Write([]byte(nonce + "\x00" + input.Format + "\x00" + input.ContentSHA256))
+	signature := hex.EncodeToString(mac.Sum(nil))
+	token := nonce + "." + signature
 	if !preview && (len(q["preview_token"]) != 1 || !hmac.Equal([]byte(q.Get("preview_token")), []byte(token))) {
 		apiwire.WriteError(w, http.StatusConflict, "contact_import_preview_required", "Preview this file again before saving")
 		return
+	}
+	if !preview {
+		input.Receipt = signature
 	}
 	input.FileName = filepath.Base(name)
 	report, err := st.ImportPeopleContext(r.Context(), input, preview)
