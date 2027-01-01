@@ -630,6 +630,7 @@ files and meeting activity when meetings exist.
 
 On unreleased `main`, **Map** shows your saved people on a world map. Point at a
 pin for a short card, choose a group to zoom in, or list the **People in view**.
+Use **Select** to [pick out the people in an area](usage/people.md#select-people-on-the-map).
 See [where saved people live](usage/people.md#see-where-saved-people-live) for
 how to use the page and how a person gets a pin.
 
@@ -890,11 +891,11 @@ Tab keeps its normal browser meaning. Outside inputs and content viewers:
 | Key | Action |
 |---|---|
 | `j` / `k`, `↓` / `↑` | Move to the next or previous row; in Messages, `↑` from the first row moves to the column headers, where `←` / `→` pick a column, `Enter` sorts by **Time**, and `↓` returns to the rows |
-| `H` / `L` | Open the previous or next item in the reader |
+| `H` / `L` | Open the previous or next item in the reader; on Map, `L` turns **Lasso select** on or off |
 | `Home` / `End` | Move to the first or last row |
 | `PgUp` / `PgDn` | Move up or down one page |
 | `Enter` | Open or drill into the focused row |
-| `Esc` | Clear the selection, then close the current layer or restore the prior context. A reader or person page that covers the list closes first |
+| `Esc` | Clear the selection, then close the current layer or restore the prior context. A reader or person page that covers the list closes first. On Map, close an open card, then leave **Lasso select**, then clear the selection |
 | `/` | Focus search |
 | `Space` | Toggle selection of the focused row |
 | `⇧ Space` | Extend the selection to the focused row |

@@ -687,6 +687,25 @@ view goes to an outside service.
 The map opens where you last left it in that browser. If the browser can't draw
 it, you get the list of people instead.
 
+### Select people on the map
+
+To list everyone you know in an area, open **Select**:
+
+- **All in view** selects everyone the map shows now. On a touch screen, it's the
+  only choice.
+- **Box select** reminds you to hold `Shift` and drag a box on the map.
+- **Lasso select** (`L`) lets you drag a loop around people. It stays on until you
+  press `L` or `Esc`.
+
+Each box, loop, or **All in view** adds to the selection, which stays while you
+move the map, change the filter, or open someone's profile or another page.
+Reloading the page ends it. Selected pins get a check mark, and a group shows how
+many of its people are selected, as in `3/12`.
+
+A bar over the top of the map says how many people are selected and how many of
+them the filter hides. Choose **Selected people** (`i`) to list them all, **Zoom
+to selection** to see them together, or **Clear selection** to start over.
+
 ### How a person gets a pin
 
 msgvault uses coordinates saved with the address when it can read them. Otherwise

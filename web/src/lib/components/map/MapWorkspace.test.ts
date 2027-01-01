@@ -1,3 +1,4 @@
+import { MEDIA } from '@kenn-io/kit-ui';
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -26,6 +27,11 @@ const status = (text: string) => screen.findByText(text, { selector: '[role="sta
 const canvas = () => screen.getByRole('region', { name: 'World map' });
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 const names = (list: HTMLElement) => [...list.querySelectorAll('.row__name')].map((name) => name.textContent);
+const spoken = () => screen.getByRole('status', { name: 'Selection status' }).textContent;
+const menu = async () => {
+  await press('Select');
+  return screen.getByRole('menu', { name: 'Select' });
+};
 
 describe('MapWorkspace', () => {
   beforeEach(() => vi.stubGlobal('fetch', async () => Response.json({ type: 'FeatureCollection', features: [] })));
@@ -119,6 +125,60 @@ describe('MapWorkspace', () => {
     expect(onShowEveryone).toHaveBeenCalledOnce();
     const list = screen.getByRole('complementary', { name: 'People' });
     expect(list.contains(document.activeElement)).toBe(true);
+  });
+
+  it('adds each shape to a selection that outlasts the filter, lists it and clears it', async () => {
+    const { rerender } = setup();
+    await status('3 in view, of 3 on the map');
+    expect(spoken()).toBe('0 selected');
+
+    await press('Draw round Lisbon');
+    await press('Draw round Ana and Suva');
+    expect(spoken()).toBe('3 selected');
+    expect(canvas().dataset.selected).toBe('1,2,3');
+
+    await rerender({ query: 'harbour' });
+    expect(spoken()).toBe('3 selected (2 hidden by filter)');
+    expect(canvas().dataset.selected).toBe('1,2,3');
+    await press('Selected people');
+    const list = screen.getByRole('complementary', { name: '3 selected' });
+    expect(names(list)).toEqual(['Bo Sample', 'Ana Example', 'Person 3']);
+    await press('Zoom to selection');
+    expect(canvas().textContent).toContain('fit 1,2,3 to 12');
+
+    screen.getByRole('button', { name: 'Clear selection' }).focus();
+    await press('Clear selection');
+    expect(spoken()).toBe('0 selected');
+    expect(screen.queryByRole('button', { name: 'Zoom to selection' })).toBeNull();
+    expect(screen.getByRole('complementary', { name: 'People in view' })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Fit all' }));
+  });
+
+  it('selects everyone in view from the Select menu, and turns the lasso on there', async () => {
+    setup();
+    await status('3 in view, of 3 on the map');
+    await press('Look at Lisbon');
+    await fireEvent.click(within(await menu()).getByRole('menuitem', { name: 'All in view' }));
+    expect(spoken()).toBe('2 selected');
+
+    await fireEvent.click(within(await menu()).getByRole('menuitemcheckbox', { name: 'Lasso select' }));
+    expect(canvas().dataset.lasso).toBe('true');
+    const lasso = within(await menu()).getByRole('menuitemcheckbox', { name: 'Lasso select' });
+    expect(lasso.getAttribute('aria-checked')).toBe('true');
+
+    await press('Look at open sea');
+    const all = screen.getByRole('menuitem', { name: 'All in view' });
+    expect(all.getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('offers only All in view on a touch screen', async () => {
+    const original = window.matchMedia;
+    const media = vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({ ...original(query), matches: query === MEDIA.touch }));
+    setup();
+    await status('3 in view, of 3 on the map');
+    const items = [...(await menu()).querySelectorAll('[role^="menuitem"]')];
+    expect(items.map((item) => item.textContent?.trim())).toEqual(['All in view']);
+    media.mockRestore();
   });
 
   it('says how to place a person when no one is on the map', async () => {

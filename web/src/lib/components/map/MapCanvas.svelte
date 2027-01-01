@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Button, escapeLayer } from '@kenn-io/kit-ui';
+  import Check from '@lucide/svelte/icons/check';
   import type { Feature, FeatureCollection, Point } from 'geojson';
   import {
     GPUInitializationError, Map as MapLibreMap, MercatorCoordinate, Popup, setWorkerUrl, type GeoJSONSource,
@@ -16,6 +17,10 @@
   const FIT_PADDING = 48;
   const PREVIEWED = 5;
   const LISTED = 50;
+  /** A drag narrower or shorter than this is a click, as MapLibre's click tolerance has it. */
+  const DRAG = 3;
+  /** The closest two points of a lasso, which keeps its path short. */
+  const SPACING = 4;
   const COLORS = [
     ['sea', 'background-color', '--bg-inset'],
     ['land', 'fill-color', '--bg-surface'],
@@ -30,6 +35,9 @@
     latitude: number;
   }
 
+  /** A point in the map's pixels. */
+  type Pixel = { x: number; y: number };
+
   /** The one open card. A held card was chosen, so pointing at its own pin leaves it alone. */
   type Card = { longitude: number; latitude: number; held: boolean } &
     ({ kind: 'person'; id: number } | { kind: 'preview' | 'list'; ids: number[] });
@@ -42,13 +50,23 @@
     framed: PlacedPerson[];
     /** The person whose pin or group to ring. */
     ringID: number | null;
+    /** The selected people, whose pins are marked, also those the filter hides. */
+    selected: PlacedPerson[];
+    /** Whether a drag draws a free shape instead of moving the map. */
+    lasso: boolean;
+    /** The height of what lies over the map's top, which a framing keeps people below. */
+    above: () => number;
+    onSelect: (ids: number[]) => void;
     onMove: (bounds: Bounds, camera: Camera) => void;
     onOpenPerson: (id: number) => void;
     onUnsupported: () => void;
     onFailed: () => void;
   }
 
-  let { world, people, camera, framed, ringID, onMove, onOpenPerson, onUnsupported, onFailed }: Props = $props();
+  let {
+    world, people, camera, framed, ringID, selected, lasso, above, onSelect, onMove, onOpenPerson, onUnsupported,
+    onFailed,
+  }: Props = $props();
 
   let host: HTMLDivElement;
   let pinLayer: HTMLDivElement;
@@ -65,10 +83,18 @@
   let splits = $state<Record<string, number>>({});
   let card = $state.raw<Card | null>(null);
   let focusedKey = $state<string | null>(null);
+  /** The shape being drawn by the lasso. */
+  let stroke = $state.raw<Pixel[] | null>(null);
   // Set while focus returns to a pin, which must not reopen the card just closed.
   let returningFocus = false;
 
   const byID = $derived(new Map(people.map((person) => [person.id, person])));
+  const selectedByID = $derived(new Map(selected.map((person) => [person.id, person])));
+
+  /** A card's person, who may be selected and hidden by the filter. */
+  function find(id: number): PlacedPerson | undefined {
+    return byID.get(id) ?? selectedByID.get(id);
+  }
 
   function members(ids: number[]): PlacedPerson[] {
     return ids.flatMap((id) => byID.get(id) ?? []).sort(listOrder);
@@ -82,7 +108,8 @@
   // Sorted apart from the pins, which are placed again on every camera change.
   const grouped = $derived(groups.flatMap((group) => {
     const inside = members(group.ids);
-    return inside.length ? [{ ...group, members: inside }] : [];
+    const picked = inside.filter((person) => selectedByID.has(person.id)).length;
+    return inside.length ? [{ ...group, members: inside, picked }] : [];
   }));
 
   const pins = $derived.by(() => {
@@ -97,7 +124,7 @@
     });
   });
 
-  const cardPerson = $derived(card?.kind === 'person' ? byID.get(card.id) : undefined);
+  const cardPerson = $derived(card?.kind === 'person' ? find(card.id) : undefined);
   const cardMembers = $derived(card && card.kind !== 'person' ? members(card.ids) : []);
 
   function collection(shown: PlacedPerson[]): FeatureCollection {
@@ -197,6 +224,17 @@
     map.easeTo({ center: at, offset: [0, below], zoom });
   }
 
+  function pinName(pin: (typeof pins)[number]): string {
+    const person = pin.members[0]!;
+    if (pin.ids.length === 1) {
+      return `${person.display_name}${person.days_overdue != null ? ', overdue' : ''}${pin.picked ? ', selected' : ''}`;
+    }
+    const split = splits[pin.key];
+    const count = `${pin.members.length} people${split !== undefined && split > CLOSEST_ZOOM ? ' here' : ''}`;
+    const action = split === undefined ? '' : split > CLOSEST_ZOOM ? ', list them' : ', zoom in';
+    return `${count}${pin.picked ? `, ${pin.picked} selected` : ''}${action}`;
+  }
+
   async function choose(pin: (typeof pins)[number]): Promise<void> {
     if (pin.cluster === undefined) {
       openPerson(pin.members[0]!);
@@ -242,19 +280,72 @@
     returningFocus = false;
   }
 
+  /** Passes on everyone a shape holds. It tests people, not pins, so those in groups and at shared points count. */
+  function enclose(shape: Pixel[]): void {
+    const { clientWidth, clientHeight } = map!.getContainer();
+    const across = shape.map(({ x }) => x);
+    const down = shape.map(({ y }) => y);
+    // Only what is on the map was shaded.
+    const left = Math.max(0, Math.min(...across));
+    const right = Math.min(clientWidth, Math.max(...across));
+    const top = Math.max(0, Math.min(...down));
+    const bottom = Math.min(clientHeight, Math.max(...down));
+    if (right - left < DRAG || bottom - top < DRAG) return;
+    const path = new Path2D();
+    for (const { x, y } of shape) path.lineTo(x, y);
+    // Filled by the nonzero rule, as the drawn shape is, so a loop that overlaps itself keeps what is inside.
+    const context = document.createElement('canvas').getContext('2d')!;
+    // The map never tilts or turns, and repeats the world at this many pixels.
+    const repeat = 512 * 2 ** map!.getZoom();
+    const inside = people.filter((person) => {
+      const { x, y } = map!.project([person.longitude, person.latitude]);
+      if (y < top || y > bottom) return false;
+      for (let at = x + repeat * Math.ceil((left - x) / repeat); at <= right; at += repeat) {
+        if (context.isPointInPath(path, at, y)) return true;
+      }
+      return false;
+    });
+    onSelect(inside.map((person) => person.id));
+  }
+
+  function pointOnMap({ clientX, clientY }: MouseEvent): Pixel {
+    const { left, top } = host.getBoundingClientRect();
+    return { x: clientX - left, y: clientY - top };
+  }
+
+  function extend(event: MouseEvent): void {
+    if (!stroke) return;
+    const next = pointOnMap(event);
+    const last = stroke[stroke.length - 1]!;
+    if (Math.hypot(next.x - last.x, next.y - last.y) >= SPACING) stroke = [...stroke, next];
+  }
+
+  function finish(event: MouseEvent): void {
+    if (!stroke || event.button !== 0) return;
+    const shape = [...stroke, pointOnMap(event)];
+    stroke = null;
+    enclose(shape);
+  }
+
   /** Centers the map on a person and opens their card. */
   export function show(id: number): void {
-    const person = byID.get(id);
+    const person = find(id);
     if (person) openPerson(person, true);
   }
 
-  /** Frames these people: the densest stretch when they are spread wider than the map can show. */
-  export function fit(shown: PlacedPerson[] = people, animate = true): void {
+  /**
+   * Frames these people: the densest stretch when they are spread wider than the map can show. The map zooms in no
+   * further than `maxZoom`, and they stay below what lies over its top unless it is too short for that.
+   */
+  export function fit(shown: PlacedPerson[] = people, animate = true, maxZoom = FIT_ZOOM): void {
     if (!map) return;
     // At the farthest zoom a wider box stays centred and spills into the padding, so only a pin's 32px face needs room.
     const degrees = 360 * (map.getContainer().clientWidth - 32) / (512 * 2 ** map.getMinZoom());
     const box = frame(shown, Math.max(0, Math.min(360, degrees)));
-    if (box) map.fitBounds([[box[0], box[1]], [box[2], box[3]]], { padding: FIT_PADDING, maxZoom: FIT_ZOOM, animate });
+    const covered = above();
+    const top = map.getContainer().clientHeight > covered + 2 * FIT_PADDING ? covered + FIT_PADDING : FIT_PADDING;
+    const padding = { top, right: FIT_PADDING, bottom: FIT_PADDING, left: FIT_PADDING };
+    if (box) map.fitBounds([[box[0], box[1]], [box[2], box[3]]], { padding, maxZoom, animate });
   }
 
   // The farthest zoom, where the world is as tall as the map, so no one is cut off north or south.
@@ -311,6 +402,10 @@
         dragRotate: false,
         pitchWithRotate: false,
         touchPitch: false,
+        // Shift-drag selects the people in the box instead of zooming to it.
+        boxZoom: {
+          boxZoomEnd: (_, start, end) => enclose([start, { x: end.x, y: start.y }, end, { x: start.x, y: end.y }]),
+        },
         locale: { 'Map.Title': 'World map' },
       });
     } catch (error) {
@@ -339,12 +434,32 @@
       console.error(event.error);
       if (!source) onFailed();
     });
-    instance.on('move', () => moves++);
+    instance.on('move', () => {
+      moves++;
+      // A shape is in screen pixels, so one being drawn goes when the map moves under it.
+      stroke = null;
+      if (instance.boxZoom.isActive()) instance.boxZoom.reset();
+    });
     instance.on('moveend', report);
     instance.on('idle', readGroups);
     instance.on('click', (event) => {
       if (!pinLayer.contains(event.originalEvent.target as Node)) card = null;
     });
+    instance.on('mousedown', (event) => {
+      const press = event.originalEvent;
+      if (pinLayer.contains(press.target as Node)) {
+        // A pin opens on a click, so no box starts on it.
+        if (press.shiftKey) event.preventDefault();
+        return;
+      }
+      if (!lasso || press.button !== 0 || press.shiftKey || press.ctrlKey || press.metaKey || press.altKey) return;
+      // Keeps the map still. The press still focuses the map, and MapLibre's stylesheet stops it selecting text.
+      event.preventDefault();
+      card = null;
+      stroke = [event.point];
+    });
+    // Esc drops the box alone, not what the key would close next.
+    instance.on('boxzoomcancel', (event) => event.originalEvent.preventDefault());
     const sized = new ResizeObserver(() => {
       if (!host.clientWidth || !host.clientHeight) return;
       instance.resize();
@@ -367,11 +482,15 @@
     source?.setData(collection(people));
   });
 
-  // A card goes with its person, and a group's card with its group.
+  $effect(() => {
+    if (!lasso) stroke = null;
+  });
+
+  // A hover card goes with its pin, a chosen one with its person, and a group's card with its group.
   $effect(() => {
     if (!card) return;
     const gone = card.kind === 'person'
-      ? !byID.has(card.id)
+      ? !(card.held ? find(card.id) : byID.get(card.id))
       : !groups.some((group) => group.key === (card as { ids: number[] }).ids.join(','));
     if (gone) card = null;
   });
@@ -389,8 +508,16 @@
   });
 </script>
 
-<div class="map-canvas">
+<svelte:window onmousemove={extend} onmouseup={finish} onblur={() => (stroke = null)} />
+
+<div class="map-canvas" class:map-canvas--lasso={lasso}>
   <div class="host" bind:this={host}></div>
+  {#if stroke}
+    <!-- Over the map while drawing, so neither the wheel nor a pin's hover card gets in the way. -->
+    <svg class="lasso" aria-hidden="true">
+      <path d={`M${stroke.map(({ x, y }) => `${x} ${y}`).join('L')}Z`} />
+    </svg>
+  {/if}
   <p class="credits">Map data: Natural Earth, GeoNames</p>
   <!-- MapLibre moves these two into the map, which owns where they sit. -->
   <div hidden>
@@ -403,11 +530,7 @@
           class:pin--ringed={ringID !== null && pin.ids.includes(ringID)}
           data-pin={pin.key}
           style:transform={`translate(${Math.round(pin.x)}px, ${Math.round(pin.y)}px) translate(-50%, -50%)`}
-          aria-label={pin.ids.length === 1
-            ? `${person.display_name}${person.days_overdue != null ? ', overdue' : ''}`
-            : splits[pin.key] === undefined
-              ? `${pin.members.length} people`
-              : splits[pin.key]! > CLOSEST_ZOOM ? `${pin.members.length} people here, list them` : `${pin.members.length} people, zoom in`}
+          aria-label={pinName(pin)}
           onpointerenter={() => point(pin)}
           onpointerleave={release}
           onfocus={() => { focusedKey = pin.key; if (!returningFocus) point(pin); }}
@@ -419,9 +542,10 @@
             <span class="face">
               <IdentityAvatar label={person.display_name} seed={`person:${person.id}`} size={32} />
               {#if person.days_overdue != null}<span class="overdue-dot" aria-hidden="true"></span>{/if}
+              {#if pin.picked}<span class="selected-check" aria-hidden="true"><Check size={10} strokeWidth={4} /></span>{/if}
             </span>
           {:else}
-            <span class="total" data-mono>{pin.members.length}</span>
+            <span class="total" data-mono>{pin.picked ? `${pin.picked}/` : ''}{pin.members.length}</span>
           {/if}
         </button>
       {/each}
@@ -482,6 +606,38 @@
   .map-canvas :global(.maplibregl-canvas:focus-visible) {
     outline: var(--focus-ring);
     outline-offset: -2px;
+  }
+
+  .lasso {
+    position: absolute;
+    z-index: var(--z-popover, 2);
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    cursor: crosshair;
+  }
+
+  .lasso path {
+    fill: color-mix(in srgb, var(--accent-blue) 15%, transparent);
+    stroke: var(--accent-blue);
+    stroke-width: 2px;
+  }
+
+  /* MapLibre's Shift-drag box, drawn as the lasso is and over the selection bar. */
+  .map-canvas :global(.maplibregl-boxzoom) {
+    z-index: 3;
+    border: 2px solid var(--accent-blue);
+    background: color-mix(in srgb, var(--accent-blue) 15%, transparent);
+    opacity: 1;
+  }
+
+  /* A box drawn over a pin opens no card. */
+  .map-canvas :global(.maplibregl-crosshair [data-pin]) {
+    pointer-events: none;
+  }
+
+  .map-canvas--lasso :global(.maplibregl-canvas-container.maplibregl-interactive) {
+    cursor: crosshair;
   }
 
   .credits {
@@ -562,6 +718,20 @@
     border: 2px solid var(--bg-surface);
     border-radius: 999px;
     background: var(--status-warning-ink);
+  }
+
+  .selected-check {
+    position: absolute;
+    right: -5px;
+    bottom: -5px;
+    display: grid;
+    width: 14px;
+    height: 14px;
+    place-items: center;
+    border: 1px solid var(--bg-surface);
+    border-radius: 999px;
+    background: var(--accent-blue);
+    color: var(--bg-surface);
   }
 
   /* The card below draws the chrome; the popup only places it. */

@@ -1,8 +1,14 @@
 <script lang="ts">
-  import { Button, Chip, EmptyState, IconButton, jsonCodec, LoadError, matchesWords, PageHeader, Setting, VirtualList } from '@kenn-io/kit-ui';
+  import {
+    appShortcuts, Button, Chip, EmptyState, IconButton, jsonCodec, LoadError, matchesWords, MEDIA, Menu, MenuContent,
+    MenuItem, MenuTrigger, PageHeader, Setting, showFlash, VirtualList,
+  } from '@kenn-io/kit-ui';
+  import Check from '@lucide/svelte/icons/check';
+  import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import X from '@lucide/svelte/icons/x';
   import type { FeatureCollection } from 'geojson';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
+  import { MediaQuery, SvelteSet } from 'svelte/reactivity';
   import { listMapPeople } from '../../api/generated/api/api';
   import type { APIClient } from '../../api/client';
   import type { PlacedPerson } from '../../api/generated/models';
@@ -20,16 +26,22 @@
     query: string;
     /** People a link limits the map to; empty shows everyone. */
     chosen: number[];
+    /** The IDs of the selected people, changed in place, so a caller that holds them keeps them past this page. */
+    picked?: SvelteSet<number>;
     onOpenPerson: (id: number) => void;
     onShowEveryone: () => void;
   }
 
-  let { client, query, chosen, onOpenPerson, onShowEveryone }: Props = $props();
+  let { client, query, chosen, picked = new SvelteSet(), onOpenPerson, onShowEveryone }: Props = $props();
 
   const savedView = new Setting<Camera | null>('msgvault.map.view', null, jsonCodec(
     (value): value is Camera | null => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite),
   ));
   const rowHeight = new RowGeometry('--person-list-item-h');
+  /** Zoom to selection goes no closer than about one town. */
+  const SELECTION_ZOOM = 12;
+  // Drawing takes a mouse, so a touch screen is offered All in view alone.
+  const touch = new MediaQuery(MEDIA.touch);
 
   let loaded = $state.raw<{ people: PlacedPerson[]; world: FeatureCollection; Canvas: typeof MapCanvas }>();
   let failure = $state.raw<LoadFailure | null>(null);
@@ -42,6 +54,9 @@
   let activeID = $state<number | null>(null);
   let list = $state<HTMLElement>();
   let headerActions = $state<HTMLElement>();
+  let lasso = $state(false);
+  let selectOpen = $state(false);
+  let selectionBar = $state<HTMLElement>();
   let request: AbortController | undefined;
 
   const everyone = $derived(loaded?.people ?? []);
@@ -55,8 +70,14 @@
     return limited.filter((person) => matches([person.display_name, ...person.organizations, placeName(person), person.address]));
   });
   const inside = $derived(bounds ? shown.filter((person) => inView(person, bounds!)) : []);
+  const selected = $derived(picked.size ? everyone.filter((person) => picked.has(person.id)) : []);
+  const hidden = $derived(selected.length - shown.filter((person) => picked.has(person.id)).length);
+  const summary = $derived(
+    `${selected.length.toLocaleString()} selected${hidden ? ` (${hidden.toLocaleString()} hidden by filter)` : ''}`,
+  );
+  const selecting = $derived(drawable && selected.length > 0);
   // Without a map there is no view, so the list holds everyone shown.
-  const rows = $derived([...(drawable ? inside : shown)].sort(listOrder));
+  const rows = $derived([...(selecting ? selected : drawable ? inside : shown)].sort(listOrder));
   const mapped = $derived(drawable && everyone.length > 0);
   const listShown = $derived(!drawable || listOpen);
   const ringID = $derived(pointedID ?? (listFocused ? activeID : null));
@@ -124,6 +145,37 @@
   export function fitAll(): void {
     canvas?.fit();
   }
+
+  /** Adds people to the selection. */
+  function select(ids: number[]): void {
+    for (const id of ids) picked.add(id);
+  }
+
+  function clearSelection(): void {
+    const held = selectionBar?.contains(document.activeElement);
+    picked.clear();
+    if (held) keepFocus();
+  }
+
+  /** Whether there is a map to draw a lasso on, and a mouse to draw it with. */
+  export function canLasso(): boolean {
+    return mapped && !touch.current;
+  }
+
+  /** Turns Lasso select on or off from the keyboard. */
+  export function toggleLasso(): void {
+    if (canLasso()) lasso = !lasso;
+  }
+
+  /** Takes an Esc that no card, menu or dialog used: it leaves the lasso, then clears the selection. */
+  export function escape(): void {
+    if (lasso) lasso = false;
+    else if (selected.length) clearSelection();
+  }
+
+  $effect(() => {
+    if (selectOpen) return appShortcuts.pushScope('map-select-menu');
+  });
 
   /** Shows or hides People in view from the keyboard, taking focus with it. */
   export async function toggleList(): Promise<void> {
@@ -193,7 +245,25 @@
         {#if mapped}
           <div class="map-page__actions" bind:this={headerActions}>
             <Button surface="outline" label="Fit all" onclick={fitAll} />
-            <Button tone={listOpen ? 'info' : 'neutral'} surface={listOpen ? 'soft' : 'outline'} label="People in view" ariaExpanded={listOpen} onclick={() => (listOpen ? closeList(false) : (listOpen = true))} />
+            <Button tone={listOpen ? 'info' : 'neutral'} surface={listOpen ? 'soft' : 'outline'} label={selecting ? 'Selected people' : 'People in view'} ariaExpanded={listOpen} onclick={() => (listOpen ? closeList(false) : (listOpen = true))} />
+            <!-- After the list button: closing the list focuses the first button with aria-expanded. -->
+            <Menu align="end" bind:open={selectOpen}>
+              <MenuTrigger class={['map-page__select', lasso && 'map-page__select--on']}>Select <ChevronDown size={14} aria-hidden="true" /></MenuTrigger>
+              <MenuContent ariaLabel="Select">
+                <MenuItem disabled={!inside.length} onselect={() => select(inside.map((person) => person.id))}>All in view</MenuItem>
+                {#if !touch.current}
+                  <MenuItem onselect={() => showFlash('Hold Shift and drag on the map to draw a box.')}>
+                    Box select
+                    {#snippet trailing()}⇧ drag{/snippet}
+                  </MenuItem>
+                  <MenuItem checked={lasso} keyshortcuts="L" onselect={() => (lasso = !lasso)}>
+                    {#snippet icon()}{#if lasso}<Check size={14} />{/if}{/snippet}
+                    Lasso select
+                    {#snippet trailing()}L{/snippet}
+                  </MenuItem>
+                {/if}
+              </MenuContent>
+            </Menu>
           </div>
         {/if}
       {/snippet}
@@ -210,6 +280,10 @@
           {/snippet}
         </Chip>
       {/if}
+      {#if mapped}
+        <!-- Outlives the bar, so the first count is announced. -->
+        <span class="kit-sr-only" role="status" aria-label="Selection status">{summary}</span>
+      {/if}
     </div>
   </div>
 
@@ -222,12 +296,23 @@
     {:else if loaded}
       {#if drawable}
         {@const Canvas = loaded.Canvas}
+        {#if selected.length}
+          <div class="map-page__selection kit-popover-card" bind:this={selectionBar}>
+            <span class="map-page__count">{summary}</span>
+            <!-- Wraps as one, so neither button is left on a line of its own. -->
+            <div class="map-page__selection-actions">
+              <Button size="sm" surface="soft" label="Zoom to selection" onclick={() => canvas?.fit(selected, true, SELECTION_ZOOM)} />
+              <Button size="sm" surface="soft" label="Clear selection" onclick={clearSelection} />
+            </div>
+          </div>
+        {/if}
         <Canvas bind:this={canvas} world={loaded.world} people={shown} framed={limited}
-          camera={chosen.length ? null : savedView.value} {ringID} onMove={moved} {onOpenPerson}
+          camera={chosen.length ? null : savedView.value} {ringID} {selected} {lasso} above={() => selectionBar?.offsetHeight ?? 0}
+          onSelect={select} onMove={moved} {onOpenPerson}
           onUnsupported={() => (drawable = false)} onFailed={fail} />
       {/if}
       {#if listShown}
-        {@const title = drawable ? 'People in view' : 'People'}
+        {@const title = selecting ? `${selected.length.toLocaleString()} selected` : drawable ? 'People in view' : 'People'}
         <aside class="map-page__list" aria-label={title} bind:this={list}
           onfocusin={() => (listFocused = true)} onfocusout={() => (listFocused = false)}>
           <h2>{title}</h2>
@@ -279,7 +364,48 @@
     overflow-wrap: anywhere;
   }
 
+  /* Drawn as the buttons beside it are. */
+  .map-page__actions :global(.map-page__select) {
+    --kit-menu-trigger-px: 14px;
+    font-size: var(--font-size-md);
+    font-weight: var(--font-weight-medium, 500);
+  }
+
+  .map-page__actions :global(.map-page__select--on) {
+    border-color: var(--accent-blue);
+    background: color-mix(in srgb, var(--accent-blue) 14%, transparent);
+    color: var(--accent-blue);
+  }
+
+  .map-page__selection,
+  .map-page__selection-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--control-gap);
+  }
+
+  /* Centred over the top of the map column, above the pins and below the cards, so it never resizes the map. */
+  .map-page__selection {
+    position: absolute;
+    z-index: 2;
+    top: var(--space-3);
+    right: var(--space-3);
+    left: var(--space-3);
+    width: fit-content;
+    justify-content: center;
+    margin-inline: auto;
+    padding: var(--space-2) var(--space-3);
+    grid-area: 1 / 1 / 2 / 2;
+    font-size: var(--font-size-sm);
+  }
+
+  .map-page__count {
+    font-weight: var(--font-weight-semibold, 600);
+  }
+
   .map-page__body {
+    position: relative;
     display: grid;
     min-height: 0;
     flex: 1;

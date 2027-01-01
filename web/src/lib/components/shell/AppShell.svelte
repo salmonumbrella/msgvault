@@ -17,7 +17,7 @@
     type PaletteCommand,
   } from '@kenn-io/kit-ui';
   import { onDestroy, onMount, setContext, tick, type Snippet, untrack } from 'svelte';
-  import { MediaQuery } from 'svelte/reactivity';
+  import { MediaQuery, SvelteSet } from 'svelte/reactivity';
   import type { APIClient } from '../../api/client';
   import { mediaReadiness } from '../../search/media-ready.svelte';
   import { visualReadiness } from '../../search/visual-ready.svelte';
@@ -291,6 +291,8 @@
   let sourcesPage = $state<{ refresh: () => void }>();
   let filesPage = $state<{ reloadListing: () => void }>();
   let mapPage = $state<MapWorkspace>();
+  // Held here so that opening a person or another page keeps the Map's selection.
+  const mapPicked = new SvelteSet<number>();
 
   // Registration saves the account before setup shows its first sync or its
   // registration error, so hold setup from registration start until Done or
@@ -991,6 +993,8 @@
   }
   // In a compact window the open reader covers the results and their selection.
   const compact = new MediaQuery(MEDIA.compact);
+  // Drawing on the Map takes a mouse.
+  const touch = new MediaQuery(MEDIA.touch);
   let claimedEscape: KeyboardEvent | undefined;
   // The Relationships hub owns its own Esc layering (reading pane → timeline
   // → list) and only lets an Esc it didn't consume bubble here once it has
@@ -1003,6 +1007,7 @@
   function handleEscape(event: KeyboardEvent): void {
     if (event === claimedEscape) return;
     if (editableTarget(event.target)) return;
+    if (exploreState.current.workspace === 'map') mapPage?.escape();
     if (exploreState.current.workspace === 'relationships' || exploreState.current.workspace === 'map') return;
     if (selectedAttachmentID !== undefined) {
       void closeContextualViewer();
@@ -1072,7 +1077,10 @@
     'move-next': (event) => relay(event, 'j'),
     'move-previous': (event) => relay(event, 'k'),
     'reader-previous': () => navigateReader(-1),
-    'reader-next': () => navigateReader(1),
+    'reader-next': () => {
+      if (exploreState.current.workspace === 'map') mapPage?.toggleLasso();
+      else navigateReader(1);
+    },
     'page-up': (event) => relay(event, 'PageUp'),
     'page-down': (event) => relay(event, 'PageDown'),
     'first-row': (event) => relay(event, 'Home'),
@@ -1102,6 +1110,7 @@
     },
     'map-fit-all': () => mapPage?.fitAll(),
     'map-people-in-view': () => void mapPage?.toggleList(),
+    'map-lasso': () => mapPage?.toggleLasso(),
     'open-grouping': () => openContextControl('grouping'),
     'change-sort': () => openContextControl('sort'),
     'reverse-sort': reverseSort,
@@ -1153,6 +1162,7 @@
           // On Map, F fits everyone, so the palette names that instead of filters.
           (id === 'open-filters' && exploreState.current.workspace === 'map') ||
           (id.startsWith('map-') && exploreState.current.workspace !== 'map') ||
+          (id === 'map-lasso' && !mapPage?.canLasso()) ||
           (id === 'clear-selection' && (exploreState.current.workspace !== 'everything' || !selection.active)) ||
           (id === 'review-delete-selected' && reviewSelection?.mode !== 'explicit') ||
           (id === 'review-delete-matching' && reviewSelection?.mode !== 'all_matching'),
@@ -1491,7 +1501,7 @@
         <DeletionsWorkspace {client} controller={shellData.deletions} onChanged={() => void shellData.refreshDeletions()} />
       {:else if exploreState.current.workspace === 'map'}
         <MapWorkspace bind:this={mapPage} {client} query={exploreState.current.mapQuery} chosen={exploreState.current.mapPeople}
-          onOpenPerson={openDirectoryPerson} onShowEveryone={() => commitNavigation({ mapPeople: [] })} />
+          picked={mapPicked} onOpenPerson={openDirectoryPerson} onShowEveryone={() => commitNavigation({ mapPeople: [] })} />
       {:else if exploreState.current.workspace === 'relationships'}
         <PeopleWorkspace
           onMessagesTableChange={(table) => personMessages = table}
@@ -1811,7 +1821,7 @@
 
 {#if keyboardHelpOpen}
   <KeyboardHelp
-    commands={commandRegistry}
+    commands={touch.current ? commandRegistry.filter(({ id }) => id !== 'map-lasso') : commandRegistry}
     onclose={() => void closeKeyboardHelp()}
     onOpenCommands={(query) => {
       void openCommandsFromHelp(query);

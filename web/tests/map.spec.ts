@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { exploreHistoryState } from './explore-state';
 import { setKitTheme, stubOperationStatus } from './kit-ui';
 
@@ -43,7 +43,8 @@ const pin = (page: Page, name: string) => map(page).getByRole('button', { name, 
 const card = (page: Page) => page.locator('.map-popup');
 const status = (page: Page) => map(page).getByRole('status').first();
 
-const savedZoom = (page: Page) => page.evaluate(() => (JSON.parse(localStorage.getItem('msgvault.map.view')!) as number[])[2]!);
+const savedView = (page: Page) => page.evaluate(() => localStorage.getItem('msgvault.map.view'));
+const savedZoom = async (page: Page) => (JSON.parse((await savedView(page))!) as number[])[2]!;
 
 async function openMap(page: Page, query = ''): Promise<void> {
   await page.goto(`/?workspace=map${query}`);
@@ -282,13 +283,318 @@ for (const theme of ['light', 'dark'] as const) {
   test(`${theme} map, list and card have no axe violations`, async ({ page }) => {
     await openMap(page);
     await setKitTheme(page, theme);
-    await page.getByRole('button', { name: 'People in view' }).click();
+    await selectAllInView(page);
+    await page.getByRole('button', { name: 'Selected people' }).click();
     await page.getByRole('button', { name: 'Fit all' }).first().click();
-    await page.getByRole('complementary', { name: 'People in view' }).getByText('Eli Fictive').click();
+    await page.getByRole('complementary', { name: '5 selected' }).getByText('Eli Fictive').click();
     await expect(card(page)).toContainText('Eli Fictive');
+    await page.keyboard.press('l');
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   });
 }
+
+const selection = (page: Page) => map(page).getByRole('status', { name: 'Selection status' });
+const cursor = (page: Page) => page.locator('.maplibregl-canvas-container');
+
+/** Presses at the first point, passes through the rest and lets go, once `meanwhile` is done. */
+async function drag(page: Page, points: [number, number][], meanwhile?: () => Promise<unknown>): Promise<void> {
+  await page.mouse.move(...points[0]!);
+  await page.mouse.down();
+  for (const point of points.slice(1)) await page.mouse.move(...point, { steps: 4 });
+  await meanwhile?.();
+  await page.mouse.up();
+}
+
+async function boxDrag(page: Page, from: [number, number], to: [number, number]): Promise<void> {
+  await page.keyboard.down('Shift');
+  await drag(page, [from, to]);
+  await page.keyboard.up('Shift');
+}
+
+/** The corners of a loop round something on the map, ending where it starts. */
+async function loop(target: Locator, margin = 8): Promise<[number, number][]> {
+  const { x, y, width, height } = (await target.boundingBox())!;
+  const [left, top, right, bottom] = [x - margin, y - margin, x + width + margin, y + height + margin];
+  return [[left, top], [right, top], [right, bottom], [left, bottom], [left, top]];
+}
+
+async function selectAllInView(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'All in view' }).click();
+}
+
+test('adds the people a lasso and a box are drawn round, without moving the map', async ({ page }) => {
+  await openMap(page);
+  // Parts Sintra from the people who share a place in Lisbon.
+  await pin(page, '4 people, zoom in').click();
+  await expect(pin(page, 'Dee Madeup')).toBeVisible();
+  await expect(pin(page, '3 people here, list them')).toBeVisible();
+
+  await page.keyboard.press('l');
+  await expect(cursor(page)).toHaveCSS('cursor', 'crosshair');
+  // The shape is in screen pixels, so a key that moves the map under it drops it: I resizes the map and an arrow pans
+  // it.
+  const dropsLoop = async (key: string) => {
+    await drag(page, await loop(pin(page, '3 people here, list them')), async () => {
+      await expect(page.locator('svg.lasso')).toHaveCount(1);
+      await page.keyboard.press(key);
+      await expect(page.locator('svg.lasso')).toHaveCount(0);
+    });
+    await expect(selection(page)).toHaveText('0 selected');
+  };
+  const width = () => page.locator('.maplibregl-canvas').evaluate((canvas) => canvas.clientWidth);
+  const full = await width();
+  await dropsLoop('i');
+  await page.keyboard.press('i');
+  await expect.poll(width).toBe(full);
+  await dropsLoop('ArrowRight');
+
+  const view = await savedView(page);
+  await drag(page, await loop(pin(page, '3 people here, list them')));
+  await expect(selection(page)).toHaveText('3 selected');
+  await expect(pin(page, '3 people here, 3 selected, list them')).toBeVisible();
+  await expect(pin(page, 'Dee Madeup')).toBeVisible();
+  expect(await savedView(page)).toBe(view);
+
+  await page.getByRole('button', { name: 'Selected people' }).click();
+  const list = page.getByRole('complementary', { name: '3 selected' });
+  await expect(list.getByRole('heading', { name: '3 selected' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Fit all' }).first().click();
+  const [from, , to] = await loop(pin(page, 'Eli Fictive'));
+  await boxDrag(page, from!, to!);
+  await expect(page.getByRole('complementary', { name: '4 selected' })).toContainText('Eli Fictive');
+  await expect(pin(page, 'Eli Fictive, selected')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Clear selection' }).click();
+  await expect(selection(page)).toHaveText('0 selected');
+
+  // Leaving the window drops the shape, so letting go selects no one.
+  await drag(page, await loop(pin(page, 'Eli Fictive')), async () => {
+    await page.evaluate(() => { window.dispatchEvent(new Event('blur')); });
+    await expect(page.locator('svg.lasso')).toHaveCount(0);
+  });
+  await expect(selection(page)).toHaveText('0 selected');
+
+  // A slow drag keeps points 4px apart, so the shape's path stays short.
+  const area = (await page.getByRole('region', { name: 'World map' }).boundingBox())!;
+  const [x, y] = [area.x + 40, area.y + 40];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 40, y, { steps: 40 });
+  await page.mouse.move(x + 40, y + 40, { steps: 40 });
+  const path = (await page.locator('svg.lasso path').getAttribute('d'))!;
+  await page.mouse.up();
+  const points = path.match(/[\d.]+ [\d.]+/g)!.map((point) => point.split(' ').map(Number));
+  const gaps = points.slice(1).map(([px, py], index) => Math.hypot(px! - points[index]![0]!, py! - points[index]![1]!));
+  expect(gaps.length).toBeGreaterThan(15);
+  expect(Math.min(...gaps)).toBeGreaterThanOrEqual(4);
+
+  // A press stops a map still flying to fit everyone, so the loop drawn then survives.
+  const fitted = await savedZoom(page);
+  await pin(page, '4 people, zoom in').click();
+  await expect(pin(page, 'Dee Madeup')).toBeVisible();
+  await expect.poll(() => savedZoom(page)).toBeGreaterThan(fitted);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.getByRole('button', { name: 'Fit all' }).first().click();
+  const most = (await page.getByRole('region', { name: 'World map' }).boundingBox())!;
+  const [left, top] = [most.x + 40, most.y + 40];
+  const [right, bottom] = [most.x + most.width - 40, most.y + most.height - 40];
+  await drag(page, [[left, top], [right, top], [right, bottom], [left, bottom], [left, top]]);
+  await expect(selection(page)).toHaveText(/^[1-5] selected$/);
+  // It was still flying: stopped short of the view that fits everyone.
+  expect(await savedZoom(page)).toBeGreaterThan(fitted);
+});
+
+test('marks part of a group, keeps a loop that overlaps itself and zooms to the selection', async ({ page }) => {
+  await openMap(page);
+  await pin(page, '4 people, zoom in').click();
+  await expect(pin(page, 'Dee Madeup')).toBeVisible();
+  await page.keyboard.press('l');
+  // Twice round, so an even-odd fill would leave Dee out.
+  const once = await loop(pin(page, 'Dee Madeup'));
+  await drag(page, [...once, ...once]);
+  await expect(selection(page)).toHaveText('1 selected');
+
+  await page.getByRole('button', { name: 'Fit all' }).first().click();
+  await expect(pin(page, '4 people, 1 selected, zoom in')).toContainText('1/4');
+
+  const before = await savedZoom(page);
+  await page.getByRole('button', { name: 'Zoom to selection' }).click();
+  await expect.poll(() => savedZoom(page)).toBeCloseTo(12, 5);
+  expect(before).toBeLessThan(12);
+  // A map closer than that comes back out to it.
+  await page.getByRole('region', { name: 'World map' }).focus();
+  await page.keyboard.press('Shift+Equal');
+  await expect.poll(() => savedZoom(page)).toBeCloseTo(14, 5);
+  await page.getByRole('button', { name: 'Zoom to selection' }).click();
+  await expect.poll(() => savedZoom(page)).toBeCloseTo(12, 5);
+
+  // Far apart north to south, so the zoom puts the northern pin as high as it lets anyone go, under the bar.
+  const tall = [
+    { ...people[0], display_name: 'Middle Example', longitude: 0, latitude: 40 },
+    { ...people[3], display_name: 'North Example', longitude: 0, latitude: 50 },
+    { ...people[4], display_name: 'South Example', longitude: 0, latitude: 30 },
+  ];
+  await page.route('**/api/v1/map/people', (route) => route.fulfill({ json: { people: tall } }));
+  const zoomTo = page.getByRole('button', { name: 'Zoom to selection' });
+  const belowBar = () => expect.poll(async () => {
+    const over = (await page.locator('.map-page__selection').boundingBox())!;
+    return (await pin(page, 'North Example, selected').boundingBox())!.y - (over.y + over.height);
+  }).toBeGreaterThanOrEqual(0);
+  // Goes to an address inside the open app, as a link does.
+  const follow = (search: string) => page.evaluate((search) => {
+    window.history.pushState(null, '', search);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }, search);
+  await page.setViewportSize({ width: 390, height: 844 });
+  // A link's people are framed, whatever view was saved.
+  await openMap(page, '&mapPeople=1,4,5');
+  await selectAllInView(page);
+  await zoomTo.click();
+  await belowBar();
+
+  // Framed afresh with no one selected, so the bar comes up over the northern pin. A link followed on the open page
+  // then frames its people below the bar, wrapped by the hidden count.
+  await openMap(page, '&mapPeople=1,4,5');
+  await selectAllInView(page);
+  await follow('/?workspace=map&mapPeople=4,5');
+  await expect(selection(page)).toHaveText('3 selected (1 hidden by filter)');
+  await belowBar();
+
+  // Coming back to the link frames them on a new map, which finds the bar already there.
+  await follow('/?workspace=sources');
+  await expect(map(page)).toBeHidden();
+  await page.goBack();
+  await expect(selection(page)).toHaveText('3 selected (1 hidden by filter)');
+  await belowBar();
+
+  // A map too short to leave the bar's room still frames them.
+  const mapHeight = () => page.locator('.maplibregl-canvas').evaluate((canvas) => canvas.clientHeight);
+  await page.setViewportSize({ width: 390, height: 844 - await mapHeight() + 130 });
+  await expect.poll(mapHeight).toBe(130);
+  await page.getByRole('region', { name: 'World map' }).focus();
+  await page.keyboard.press('Shift+Equal');
+  await page.keyboard.press('Shift+Equal');
+  await expect(status(page)).toHaveText('No one in view');
+  await zoomTo.click();
+  await expect(status(page)).toHaveText('2 in view, of 2 on the map');
+});
+
+test('selects across the 180th meridian and on a repeat of the world', async ({ page }) => {
+  const apart = [
+    { ...people[3], display_name: 'East Example', longitude: 150, latitude: 0 },
+    { ...people[4], display_name: 'West Example', longitude: -150, latitude: 0 },
+  ];
+  await page.route('**/api/v1/map/people', (route) => route.fulfill({ json: { people: apart } }));
+  await openMap(page);
+  const openAt = async (view: string) => {
+    await page.evaluate((view) => localStorage.setItem('msgvault.map.view', view), view);
+    await openMap(page);
+    await expect(pin(page, 'East Example')).toBeVisible();
+  };
+
+  await openAt('[180,0,2]');
+  const east = (await pin(page, 'East Example').boundingBox())!;
+  const west = (await pin(page, 'West Example').boundingBox())!;
+  await boxDrag(page, [east.x - 8, east.y - 8], [west.x + west.width + 8, west.y + west.height + 8]);
+  await expect(selection(page)).toHaveText('2 selected');
+  await page.getByRole('button', { name: 'Clear selection' }).click();
+
+  // Zoomed right out, the world is as wide as the map is tall, and West shows again east of East, without a pin.
+  await openAt('[0,0,0]');
+  const bounds = (await page.getByRole('region', { name: 'World map' }).boundingBox())!;
+  const x = bounds.x + bounds.width / 2 + bounds.height * 210 / 360;
+  const y = bounds.y + bounds.height / 2;
+  // A drag too small to hold an area selects no one.
+  await boxDrag(page, [x, y], [x + 1, y + 1]);
+  await expect(selection(page)).toHaveText('0 selected');
+  await boxDrag(page, [x - 20, y - 20], [x + 20, y + 20]);
+  await expect(selection(page)).toHaveText('1 selected');
+  await page.getByRole('button', { name: 'Selected people' }).click();
+  await expect(page.getByRole('complementary', { name: '1 selected' })).toContainText('West Example');
+});
+
+test('draws no shape from a pin, and takes Esc one step at a time', async ({ page }) => {
+  await openMap(page);
+  const view = await savedView(page);
+  const [from, , to] = await loop(pin(page, 'Eli Fictive'), 40);
+  const eli = (await pin(page, 'Eli Fictive').boundingBox())!;
+  // Inside the pin but off the person's point, so a box drawn from here would hold them.
+  await boxDrag(page, [eli.x + 6, eli.y + 6], to!);
+  await expect(selection(page)).toHaveText('0 selected');
+  expect(await savedView(page)).toBe(view);
+
+  // A box is in screen pixels too, so a key that moves the map drops it.
+  await page.keyboard.down('Shift');
+  await page.mouse.move(...from!);
+  await page.mouse.down();
+  await page.mouse.move(...to!, { steps: 4 });
+  await expect(page.locator('.maplibregl-boxzoom')).toBeVisible();
+  // With Shift still held the app has no shortcut for the key, so let go of it first.
+  await page.keyboard.up('Shift');
+  await page.keyboard.press('f');
+  await expect(page.locator('.maplibregl-boxzoom')).toHaveCount(0);
+  await page.mouse.up();
+  await expect(selection(page)).toHaveText('0 selected');
+
+  await selectAllInView(page);
+  await expect(selection(page)).toHaveText('5 selected');
+  // Esc drops the box being drawn, and nothing else.
+  await page.keyboard.down('Shift');
+  await page.mouse.move(...from!);
+  await page.mouse.down();
+  await page.mouse.move(...to!, { steps: 4 });
+  await expect(page.locator('.maplibregl-boxzoom')).toBeVisible();
+  // With Shift still held the app has no shortcut for the key, so let go of it first.
+  await page.keyboard.up('Shift');
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(selection(page)).toHaveText('5 selected');
+
+  await page.keyboard.press('l');
+  await pin(page, 'Eli Fictive, selected').click();
+  await expect(card(page).getByRole('button', { name: 'Open person' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(card(page)).toHaveCount(0);
+  await expect(cursor(page)).toHaveCSS('cursor', 'crosshair');
+  await expect(selection(page)).toHaveText('5 selected');
+  await page.keyboard.press('Escape');
+  await expect(cursor(page)).toHaveCSS('cursor', 'grab');
+  await expect(selection(page)).toHaveText('5 selected');
+  await page.keyboard.press('Escape');
+  await expect(selection(page)).toHaveText('0 selected');
+});
+
+test('keeps a filtered-out person in the selection, and fits a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openMap(page);
+  const area = () => page.locator('.maplibregl-map').boundingBox();
+  const before = await area();
+  await selectAllInView(page);
+  await expect(selection(page)).toHaveText('5 selected');
+  const filter = page.getByRole('searchbox', { name: 'Filter people' });
+  // A hover card goes with its pin, though its person stays selected.
+  await pin(page, 'Eli Fictive, selected').hover();
+  await expect(card(page)).toContainText('Eli Fictive');
+  await page.keyboard.press('/');
+  await expect(filter).toBeFocused();
+  await page.keyboard.type('harbour');
+  await page.keyboard.press('Enter');
+  await expect(selection(page)).toHaveText('5 selected (4 hidden by filter)');
+  await expect(card(page)).toHaveCount(0);
+  // The bar lies over the map, which keeps its size, so the pins keep their places.
+  expect(await area()).toEqual(before);
+
+  // Their row still opens their card, which stays.
+  await page.getByRole('button', { name: 'Selected people' }).click();
+  await page.getByRole('complementary', { name: '5 selected' }).getByText('Eli Fictive').click();
+  await expect(card(page).getByRole('button', { name: 'Open person' })).toBeFocused();
+  await expect(card(page)).toContainText('2 Example Road, Madrid');
+  await expect(status(page)).toHaveText('No one in view');
+  await expect(card(page)).toContainText('Eli Fictive');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
 
 test('says when the browser cannot draw the map', async ({ page }) => {
   await page.addInitScript(() => {

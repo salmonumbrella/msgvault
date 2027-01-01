@@ -3,6 +3,7 @@ import Filter from '@lucide/svelte/icons/filter';
 import Group from '@lucide/svelte/icons/group';
 import ArrowDownUp from '@lucide/svelte/icons/arrow-down-up';
 import ArrowUpDown from '@lucide/svelte/icons/arrow-up-down';
+import LassoSelect from '@lucide/svelte/icons/lasso-select';
 import ListChecks from '@lucide/svelte/icons/list-checks';
 import ListX from '@lucide/svelte/icons/list-x';
 import Trash2 from '@lucide/svelte/icons/trash-2';
@@ -16,6 +17,7 @@ export const PALETTE_ACTIONS: { id: CommandID; icon: Component; label?: string }
   { id: 'open-filters', icon: Filter },
   { id: 'map-fit-all', icon: Maximize },
   { id: 'map-people-in-view', icon: Users },
+  { id: 'map-lasso', icon: LassoSelect },
   { id: 'open-grouping', icon: Group, label: 'Group by…' },
   { id: 'change-sort', icon: ArrowDownUp },
   { id: 'reverse-sort', icon: ArrowUpDown },
