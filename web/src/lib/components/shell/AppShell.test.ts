@@ -1068,6 +1068,27 @@ describe('AppShell', () => {
     state.destroy();
   });
 
+  it('opens Keep in touch with t outside editable controls', async () => {
+    const state = new ExploreState(window);
+    const view = render(AppShell, { client: createAPIClient(vi.fn()), state, enabled: false });
+    const menu = document.createElement('div');
+    menu.dataset.keepInTouch = '';
+    const trigger = document.createElement('button');
+    const open = vi.fn();
+    trigger.onclick = open;
+    menu.append(trigger);
+    document.body.append(menu);
+    try {
+      await fireEvent.keyDown(window, { key: 't' });
+      expect(document.activeElement).toBe(trigger);
+      expect(open).toHaveBeenCalledOnce();
+      const search = screen.getByRole('searchbox', { name: 'Search messages' });
+      search.focus();
+      await fireEvent.keyDown(search, { key: 't' });
+      expect(open).toHaveBeenCalledOnce();
+    } finally { menu.remove(); view.unmount(); state.destroy(); }
+  });
+
   it('suspends the shortcut registry without preventing defaults in every editable control', async () => {
     window.history.replaceState(null, '', `/?explore=${encodeURIComponent(JSON.stringify({ workspace: 'everything' }))}`);
     const state = new ExploreState(window);

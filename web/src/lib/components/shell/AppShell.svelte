@@ -1097,6 +1097,11 @@
     'open-grouping': () => openContextControl('grouping'),
     'change-sort': () => openContextControl('sort'),
     'reverse-sort': reverseSort,
+    'open-keep-in-touch': () => {
+      const trigger = document.querySelector<HTMLButtonElement>('[data-keep-in-touch] button');
+      trigger?.focus();
+      trigger?.click();
+    },
     'open-keyboard-help': openKeyboardHelp,
     'open-command-palette': (event) => {
       if (!editableTarget(event?.target ?? null)) {
