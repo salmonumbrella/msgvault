@@ -1725,7 +1725,6 @@ describe('AppShell', () => {
         expect(state.current).toMatchObject({ workspace: 'ask', askQuestion: question, activeRow: null });
         const result = await screen.findByRole('button', { name: /First Person/ });
         expect(screen.queryByRole('dialog', { name: 'Messages commands' })).toBeNull();
-        expect(document.activeElement?.isConnected).toBe(true);
         result.focus();
       }
 

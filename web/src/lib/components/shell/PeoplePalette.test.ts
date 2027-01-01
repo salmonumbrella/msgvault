@@ -203,6 +203,16 @@ it('lists only the question after `?`, searches no people, and Enter asks it', a
   expect(ran).toEqual([]);
 });
 
+it('keeps an open command list while a question is typed in it', async () => {
+  renderPalette(() => people(), undefined, [
+    { id: 'open-grouping', label: 'Group by…', children: [{ id: 'group:people', label: 'People' }] },
+  ]);
+  await fireEvent.click(screen.getByRole('option', { name: 'Group by…' }));
+  await type('? who climbs');
+  expect(screen.getByRole<HTMLInputElement>('combobox').value).toBe('? who climbs');
+  expect(screen.getByRole('listbox', { name: 'Group by…' })).toBeTruthy();
+});
+
 it('says a question is too short to ask, and Enter does nothing', async () => {
   const { asked, ran } = renderPalette(() => people());
   for (const typed of ['?', '? ab']) {
