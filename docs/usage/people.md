@@ -528,14 +528,23 @@ call `get_person_profile`, where attribute values retain their `source` and
 
 ## Manage tags
 
+Tags are a person's categories. They appear as `categories` in a profile, and as
+`CATEGORIES` on a contact card you publish. To list the people with a tag, use
+`msgvault person directory --category <tag>`.
+
 As the archive owner, use `GET /api/v1/people/categories` to see each current tag
 and how many people have it. Tag names ignore capitalization and surrounding spaces.
 
 - To rename a tag for everyone, send `{"from":"vc","to":"Investor"}` to
-  `POST /api/v1/people/categories/rename`. People who already have both tags
-  keep their spelling of Investor. You can also change just the capitalization.
+  `POST /api/v1/people/categories/rename`. If some people already have the
+  Investor tag, the two tags merge.
 - To remove a tag from everyone, send `{"value":"Investor"}` to
   `POST /api/v1/people/categories/delete`. People and their tag history stay intact.
+
+After a merge, people who already had the Investor tag keep their own
+capitalization, such as `investor`, even if they also had `vc`. To make it match
+for everyone, rename the tag to the capitalization you want:
+`{"from":"investor","to":"Investor"}`.
 
 Both requests return the number of people changed in `affected_people`.
 
