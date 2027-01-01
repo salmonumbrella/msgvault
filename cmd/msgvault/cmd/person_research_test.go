@@ -200,7 +200,7 @@ func testStartPersonResearch(t *testing.T, mode string) {
 		assert.Empty(t, result.Attempts)
 		assert.Equal(t, []enrichment.PersonResearchProvider{{
 			Name: provider.Name, Fingerprint: fingerprint, Consent: true,
-			Waiting: true, Notice: "Waiting: no API key for " + provider.Name,
+			Waiting: true, Notice: "Lookups wait because there is no API key for " + provider.Name + ". Add one in Settings > People.",
 		}}, result.Providers)
 		return
 	}

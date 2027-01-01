@@ -21,7 +21,7 @@ func TestResearchProviders(t *testing.T) {
 	}{
 		{"no consent", "", false, "Needs consent"},
 		{"ready", "", false, ""},
-		{"no key", "", false, "Waiting: no API key"},
+		{"no key", "", false, "there is no API key"},
 		{"bound", personenrichment.TriggerTracked, true, ""},
 		{"daily limit deferred", personenrichment.TriggerManual, true, ""},
 		{"tracked", personenrichment.TriggerTracked, false, ""},

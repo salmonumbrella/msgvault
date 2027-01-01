@@ -52,7 +52,7 @@ afterEach(() => {
 
 it.each(['mount', 'start'])('shows a lookup waiting after %s, then its result, and stops reading', async mode => {
   vi.useFakeTimers();
-  const waiting = page([], [{ ...provider, waiting: true, notice: 'Waiting: no API key for exa-default' }]);
+  const waiting = page([], [{ ...provider, waiting: true, notice: 'Lookups wait because there is no API key for exa-default. Add one in Settings > People.' }]);
   const { calls, onChanged, onAnnounce } = mount([
     ...(mode === 'start' ? [page(), Response.json({ run_id: 3 }, { status: 202 })] : []),
     waiting, page([attempt(1)]),
@@ -65,7 +65,7 @@ it.each(['mount', 'start'])('shows a lookup waiting after %s, then its result, a
     onChanged.mockClear();
   }
   expect(screen.getByText('exa-default · Waiting to start')).toBeDefined();
-  expect(screen.getByText('Waiting: no API key for exa-default')).toBeDefined();
+  expect(screen.getByText('Lookups wait because there is no API key for exa-default. Add one in Settings > People.')).toBeDefined();
   expect(unavailable('Look up')).toBe(true);
   await vi.advanceTimersByTimeAsync(5000);
   expect(screen.getByText('Found 1 detail')).toBeDefined();
@@ -93,15 +93,15 @@ it('keeps an unfinished lookup in sight when another provider finished after it'
 it('says once that nothing was saved, and per finding otherwise', async () => {
   const second = { ...finding, decision_key: 'd2', label: 'Role', value: 'Engineer', target_kind: 'employment', target_key: 'system:employment' };
   const { view } = mount([page([attempt(1, { findings: [finding, second] })])]);
-  expect(await screen.findByText("Not saved from this lookup. A web lookup alone doesn't change the profile.")).toBeDefined();
+  expect(await screen.findByText("Nothing was saved from this lookup. Details are saved only when other evidence, such as your mail, supports them.")).toBeDefined();
   expect(screen.getAllByText('Source 1')).toHaveLength(2);
   view.unmount();
 
   mount([page([attempt(1, { findings: [finding, { ...second, action: 'applied', still_current: true }, { ...second, decision_key: 'd3', action: 'applied' }] })])]);
   expect(await screen.findByText('Not saved from this lookup · Source 1')).toBeDefined();
   expect(screen.getByText('Saved · Source 1')).toBeDefined();
-  expect(screen.getByText('Saved then, updated since · Source 1')).toBeDefined();
-  expect(screen.queryByText(/alone doesn't change/)).toBeNull();
+  expect(screen.getByText('Saved at the time, updated since · Source 1')).toBeDefined();
+  expect(screen.queryByText(/Nothing was saved from/)).toBeNull();
 });
 
 it('hides a sensitive value, or one whose field did not load, until asked', async () => {
@@ -144,7 +144,7 @@ it('shows an already saved link, and folds pages that were only checked', async 
 
 it('says when a provider lists no pages', async () => {
   mount([page([attempt(1, { citations: [], findings: [{ ...finding, citation_ids: [] }] })])]);
-  expect(await screen.findByText("This provider doesn't list its pages.")).toBeDefined();
+  expect(await screen.findByText("The provider didn't say which pages it used.")).toBeDefined();
 });
 
 it('shows the server refusal once', async () => {
@@ -171,7 +171,7 @@ it('offers to keep an untracked person updated, then starts the lookup', async (
 
 it.each([
   [{ removed: ['Location'], kept: ['Role'] }, 'Removed: Location. Kept, because you changed them: Role.'],
-  [{ removed: [], kept: [] }, "Nothing was removed: this lookup hadn't saved anything that needed removing."],
+  [{ removed: [], kept: [] }, "Nothing was removed: no saved detail came only from this lookup."],
 ])('takes a lookup back and says what happened %o', async (labels, sentence) => {
   const taken = attempt(1, { outcome: 'Taken back: you said this is another person' }, { taken_back_at: '2026-01-03T00:00:00Z' });
   const refused = attempt(2, { outcome: 'Nothing saved: you said this is another person', findings: [], citations: [] }, { state: 'suppressed' });
@@ -204,7 +204,7 @@ it('asks for older lookups from the folded history', async () => {
 
 it.each([
   ['lookups off', page([], [], false), 'Web lookups are off.', true],
-  ['no active provider', page([], []), 'No lookup provider is running. Check its setup, then restart msgvault.', true],
+  ['no active provider', page([], []), "No lookup provider is ready. Check the provider's setup, then restart msgvault.", true],
   ['no consent', page([], [{ ...provider, consent: false, notice: 'Needs consent.' }]), 'Needs consent.', false],
 ])('says what to do with %s', async (_, answer, text, setup) => {
   const onSetUp = vi.fn();

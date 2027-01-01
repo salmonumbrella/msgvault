@@ -83,7 +83,7 @@
   function note(item: PersonResearchAttempt, finding: PersonResearchFinding, noneSaved: boolean): string {
     const saved = finding.action !== 'applied' ? (noneSaved ? '' : 'Not saved from this lookup')
       : finding.still_current ? 'Saved'
-      : item.attempt.taken_back_at ? 'Was saved' : 'Saved then, updated since';
+      : item.attempt.taken_back_at ? 'Was saved' : 'Saved at the time, updated since';
     const numbers = finding.citation_ids.map(id => item.citations.findIndex(citation => citation.id === id) + 1).filter(Boolean);
     const sources = numbers.length ? `${numbers.length === 1 ? 'Source' : 'Sources'} ${numbers.join(', ')}` : '';
     return [saved, sources].filter(Boolean).join(' · ');
@@ -101,7 +101,7 @@
 
   function takeBackSentence({ removed, kept }: PersonResearchTakeBack): string {
     return [removed.length && `Removed: ${removed.join(', ')}.`, kept.length && `Kept, because you changed them: ${kept.join(', ')}.`]
-      .filter(Boolean).join(' ') || "Nothing was removed: this lookup hadn't saved anything that needed removing.";
+      .filter(Boolean).join(' ') || "Nothing was removed: no saved detail came only from this lookup.";
   }
 
   // A finished action can remove the control that had focus.
@@ -178,7 +178,7 @@
 {#snippet lookup(item: PersonResearchAttempt)}
   {@const noneSaved = item.findings.length > 0 && item.findings.every(finding => finding.action !== 'applied')}
   {@const pages = otherPages(item)}
-  {#if noneSaved}<p class="muted">Not saved from this lookup. A web lookup alone doesn't change the profile.</p>{/if}
+  {#if noneSaved}<p class="muted">Nothing was saved from this lookup. Details are saved only when other evidence, such as your mail, supports them.</p>{/if}
   {#if item.findings.length}
     <div class="rows">
       {#each item.findings as finding (finding.decision_key)}
@@ -211,7 +211,7 @@
       {/each}
     </div>
   {:else if item.outcome === 'Found' && item.findings.length && !item.sources.length}
-    <p class="muted">This provider doesn't list its pages.</p>
+    <p class="muted">The provider didn't say which pages it used.</p>
   {/if}
   {#if pages.length}
     <Disclosure variant="plain" class="fold" title={`Other pages checked (${pages.length})`}>
@@ -247,13 +247,13 @@
         {#if !controller.error}<p class="muted" role="status">Loading lookups…</p>{/if}
       {:else}
         {#if off}<EmptyLine message="Web lookups are off." onsetup={onSetUp} setupLabel="Set up web lookups" />
-        {:else if !providers.length}<EmptyLine message="No lookup provider is running. Check its setup, then restart msgvault." onsetup={onSetUp} setupLabel="Set up web lookups" />
+        {:else if !providers.length}<EmptyLine message="No lookup provider is ready. Check the provider's setup, then restart msgvault." onsetup={onSetUp} setupLabel="Set up web lookups" />
         {/if}
         {#each notices as provider (provider.fingerprint)}
           <p class="muted">{providers.length > 1 ? `${provider.name}: ` : ''}{provider.notice}</p>
         {/each}
         {#if controller.needsTracking}
-          <InlineNotice tone="warning" message="msgvault looks up only people it keeps updated. Turning that on also allows scheduled lookups, which can cost money.">
+          <InlineNotice tone="warning" message="msgvault looks up only people it keeps updated. Turning that on also allows scheduled lookups and, if set up, AI updates from your messages. Both can cost money.">
             <div class="buttons"><Button size="sm" label="Keep updated and look up" onclick={() => void lookUp(controller.needsTracking!, true)} /></div>
           </InlineNotice>
         {/if}

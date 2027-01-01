@@ -53,10 +53,18 @@ Owners can call `GET /api/v1/people/{id}/research?limit=20` to read stored
 lookups, newest first. Pass the last `attempt.id` as `before_id` for the
 next page. The default limit is 20. Values outside 1–200 return HTTP 400.
 
-The response includes `enrichment_enabled` and an `attempts` array. Each
-entry contains the stored `attempt`, its `findings`, `citations`, and
-`sources`. Each source has a `canonical_url` and an outcome of `cited`,
-`visited`, `failed`, `blocked`, or `unsupported`.
+The response includes `enrichment_enabled`, a `providers` array, and an
+`attempts` array. Each attempt entry contains the `provider` name, an `outcome`
+sentence, the stored `attempt`, and its `findings`, `citations`, and `sources`.
+Each source has a `canonical_url` and an outcome of `cited`, `visited`,
+`failed`, `blocked`, or `unsupported`.
+
+`providers` lists the providers the running daemon loaded, and is empty when it
+has none. Each has a `name`, the `fingerprint` that starts a lookup, and
+`consent`, which is true once you have granted it. `waiting` is true while this
+person has an unfinished lookup with that provider, even before it appears in
+`attempts`. `notice`, when present, says what is holding lookups up, such as a
+missing API key.
 
 A finding includes the decision key and action, the target kind and key,
 a label, the display value, and `citation_ids` pointing to that entry's

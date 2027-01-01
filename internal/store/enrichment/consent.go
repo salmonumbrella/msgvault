@@ -466,7 +466,7 @@ func (s *Store) enrichmentUsage(ctx context.Context, state *PersonEnrichmentProv
 		// These failures don't pause the provider.
 	}
 	if state.Paused {
-		state.Notice += " Scheduled lookups retry after an hour. Run one person to retry now."
+		state.Notice += " Scheduled lookups retry after an hour. Look up one person to retry now."
 	} else if state.RequestsToday >= state.MaxRequestsPerDay {
 		state.Notice = "Today's request limit is used up. Lookups resume after 00:00 UTC."
 	}
