@@ -1,4 +1,4 @@
-import { appShortcuts, dismissFlash, getFlashes, runFlashAction } from '@kenn-io/kit-ui';
+import { appShortcuts, dismissFlash, FlashBanner, getFlashes, runFlashAction } from '@kenn-io/kit-ui';
 import { directoryPerson, mergeResult, person as profile } from '../../directory/entity-fixtures.test-support';
 import { DirectoryReviewController } from '../../directory/review-controller.svelte';
 import { emptyProfile } from '../../directory/profile-fixtures.test-support';
@@ -1603,7 +1603,14 @@ it('archives and unarchives, undoing only the people it changed', async () => {
   await flashed('Archived 1 person');
   await waitFor(() => expect(listed()).toEqual(['Bea Lund']));
   expect(list.getByRole('radio', { name: 'Board 0' })).toBeDefined();
-  undo();
+  render(FlashBanner);
+  const path = '/api/v1/people/archive';
+  const archive = server.routes[path]!;
+  server.routes[path] = () => Response.json({ message: 'Conflict' }, { status: 409 });
+  await press('Undo');
+  await flashed('Conflict');
+  server.routes[path] = archive;
+  await press('Undo');
   await waitFor(() => expect(listed()).toEqual(['Ada Rivers', 'Bea Lund']));
   expect(server.writes).toEqual([{ archived: true, person_ids: [7, 8] }, { archived: false, person_ids: [7] }]);
 

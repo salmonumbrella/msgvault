@@ -338,14 +338,15 @@
     runBulk(async () => {
       const { moved, refused } = await attempt(move, ids, fallback);
       if (!moved) return { message: refused, failed: true, changed: ids };
+      const restore = async (): Promise<BulkResult> => {
+        const undone = await attempt(back, moved, "Couldn't undo.");
+        return { changed: moved, failed: !undone.moved, message: undone.refused, undo: undone.moved ? undefined : restore };
+      };
       return {
         message: describe(chosen.filter(person => moved.includes(person.id)).map(person => person.display_name || `Person ${person.id}`)),
         done: ids,
         changed: ids,
-        undo: moved.length ? async () => {
-          const undone = await attempt(back, moved, "Couldn't undo.");
-          return { changed: moved, failed: !undone.moved, message: undone.refused };
-        } : undefined,
+        undo: moved.length ? restore : undefined,
       };
     });
   }
