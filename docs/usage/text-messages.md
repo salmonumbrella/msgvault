@@ -319,10 +319,12 @@ The unresolved reply count covers messages written in that run.
 
 If a backup marks an archived message as deleted for everyone, msgvault marks
 it as deleted from Signal and keeps its earlier archived text, attachments,
-reactions, and reply links. If you later import a backup that still has the
-original message, msgvault clears the deletion mark only when it can match both
-the conversation and the message in the archive.
+reactions, and reply links. Re-importing an older backup keeps the deletion
+mark and the latest archived revision (including text and removed link
+previews) so older backups do not restore deleted or superseded content.
 msgvault never marks a message as deleted just because it is missing from a backup.
+Use `msgvault deletion mark --ids <id> --undo` if you need to clear a manual
+deletion mark on a Signal message.
 
 ### Format limits
 
@@ -635,8 +637,14 @@ unexported history cannot be recovered.
 
 `--account` and `--self-name` are required. Handles are lowercased with any
 leading `@` removed so refreshed downloads for the same account share one
-source (`instagram_export`). `--self-name` marks sent messages only on an exact
-decoded display-name match and does not confirm a contact identity.
+source (`instagram_export`). `--self-name` marks sent messages on an exact
+decoded display-name match, and the importer automatically confirms the account
+owner's default identity for the source unless you pass `--no-default-identity`.
+
+Senders of unaccepted `message_requests` threads get a per-thread synthetic
+address so a stranger using a friend's display name is not merged into that
+friend's contact. Once a request is accepted and appears in `inbox`, its
+messages promote to the standard inbox contact.
 
 Instagram names every deleted account "Instagram User", so each chat with one
 gets its own person. Import the same export again to separate deleted accounts
