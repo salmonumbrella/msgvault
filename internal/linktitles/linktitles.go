@@ -3,6 +3,7 @@ package linktitles
 
 import (
 	"context"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -18,7 +19,7 @@ import (
 	"go.kenn.io/msgvault/internal/textutil"
 )
 
-// Adapted from linkify-it 5.0.2 (MIT, Vitaly Puzrin), lib/re.mjs and index.mjs.
+// Adapted from linkify-it 5.0.2, lib/re.mjs and index.mjs. See third_party/linkify-it/LICENSE.
 const (
 	letter  = `[^<>｜\p{Z}\p{P}\p{Cc}]`
 	label   = `(?:xn--[a-z0-9-]{1,59}|` + letter + `(?:(?:-|` + letter + `){0,61}` + letter + `)?)`
@@ -31,7 +32,7 @@ const (
 		`!+(?![\p{Z}\p{Cc}!]|$)|\?(?![\p{Z}\p{Cc}?]|$))+|/)?`
 )
 
-var webLink = regexp2.MustCompile(`(?:^|(?<=[<>｜\p{Z}\p{P}\p{Cc}])(?<!_))https?://`+
+var webLink = regexp2.MustCompile(`(?:^|(?<=[<>｜\p{Z}\p{P}\p{Cc}])(?<!_))(?:https?|ftp)://`+
 	`(?:[^\p{Z}\p{Cc}@/\[\]()]{1,50}@)?`+label+`(?:\.`+label+`)*`+port+endHost+path, regexp2.IgnoreCase)
 
 func Find(text string) []string {
@@ -39,7 +40,7 @@ func Find(text string) []string {
 	seen := make(map[string]bool)
 	for m, err := webLink.FindStringMatch(text); err == nil && m != nil; m, err = webLink.FindNextMatch(m) {
 		url := m.String()
-		if !seen[url] {
+		if strings.EqualFold(url[:4], "http") && !seen[url] {
 			urls = append(urls, url)
 			seen[url] = true
 		}
@@ -90,11 +91,14 @@ func fetchTitle(ctx context.Context, f *remoteimage.Fetcher, url string) string 
 		case html.TextToken, html.EndTagToken, html.CommentToken, html.DoctypeToken:
 			continue
 		case html.ErrorToken:
-			return title
+			if errors.Is(z.Err(), io.EOF) {
+				return title
+			}
+			return ""
 		case html.StartTagToken, html.SelfClosingTagToken:
 			token := z.Token()
 			switch token.Data {
-			case "body":
+			case "body", "svg":
 				return title
 			case "title":
 				if title == "" && z.Next() == html.TextToken {

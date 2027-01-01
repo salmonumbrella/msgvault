@@ -53,6 +53,7 @@ func TestFetchNoteLinkTitles(t *testing.T) {
 		"/long":  "<title>" + strings.Repeat("é", 301) + "</title>",
 		"/limit": strings.Repeat(" ", 512<<10) + "<title>Late</title>",
 		"/body":  "<body><title>Late</title>",
+		"/svg":   "<svg><title>Icon</title></svg>",
 		"/empty": "<head></head>",
 	}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -60,6 +61,9 @@ func TestFetchNoteLinkTitles(t *testing.T) {
 		assert.Equal(t, "msgvault", r.UserAgent())
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		switch r.URL.Path {
+		case "/short":
+			w.Header().Set("Content-Length", "2048")
+			_, _ = fmt.Fprint(w, "<title>Incomplete</title>", strings.Repeat(" ", 1024))
 		case "/gzip":
 			w.Header().Set("Content-Encoding", "gzip")
 			zw := gzip.NewWriter(w)
@@ -88,7 +92,7 @@ func TestFetchNoteLinkTitles(t *testing.T) {
 		return conn, nil
 	}
 	const base = "http://example.com"
-	urls := []string{base + "/gzip", base + "/legacy", base + "/image", base + "/missing"}
+	urls := []string{base + "/gzip", base + "/legacy", base + "/image", base + "/missing", base + "/short"}
 	for path := range pages {
 		urls = append(urls, base+path)
 	}

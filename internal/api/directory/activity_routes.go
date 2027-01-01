@@ -13,7 +13,6 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/msgvault/internal/api/apiwire"
-	"go.kenn.io/msgvault/internal/linktitles"
 	"go.kenn.io/msgvault/internal/store"
 )
 
@@ -614,16 +613,7 @@ func (s *Handler) handlePersonDayEntries(w http.ResponseWriter, r *http.Request)
 		}
 		for i := range page.Entries {
 			entry := &page.Entries[i]
-			saved := titles[entry.ID]
-			if len(saved) == 0 {
-				continue
-			}
-			entry.LinkTitles = make(map[string]string)
-			for _, url := range linktitles.Find(store.NoteTextWithoutMentions(entry.Body)) {
-				if title, ok := saved[url]; ok {
-					entry.LinkTitles[url] = title
-				}
-			}
+			entry.LinkTitles = titles[entry.ID]
 		}
 	}
 	apiwire.WriteJSON(w, http.StatusOK, page)

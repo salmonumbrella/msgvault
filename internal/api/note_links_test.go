@@ -10,7 +10,9 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,13 +25,25 @@ func TestEntryLinkTitlesOnlyWhenEnabled(t *testing.T) {
 	f := newActivityRouteFixture(t)
 	f.server.cfg.HomeDir = t.TempDir()
 	f.server.cfg.Data.DataDir = f.server.cfg.HomeDir
-	f.server = NewServerWithOptions(ServerOptions{Config: f.server.cfg, Store: f.store, Logger: testLogger(), OperationGate: NewSerialOperationGate()})
+	gate := NewSerialOperationGate()
+	f.server = NewServerWithOptions(ServerOptions{Config: f.server.cfg, Store: f.store, Logger: testLogger(), OperationGate: gate})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	require.NoError(t, os.WriteFile(f.server.cfg.ConfigFilePath(), []byte("[people.notes]\nlink_previews = true\n"), 0600))
+	var writes sync.WaitGroup
+	t.Cleanup(writes.Wait)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/a" {
 			cancel()
+			wait, stop := context.WithTimeout(r.Context(), time.Second)
+			defer stop()
+			release, ok := gate.BeginWorkContext(wait)
+			if assert.True(t, ok, "another write can start during the fetch") {
+				writes.Go(func() {
+					defer release()
+					assert.Eventually(t, gate.HasRequestWaiters, 2*time.Second, time.Millisecond)
+				})
+			}
 		}
 		if r.URL.Path == "/missing" {
 			http.NotFound(w, r)
@@ -87,14 +101,21 @@ func TestEntryLinkTitlesOnlyWhenEnabled(t *testing.T) {
 	assert.Equal(t, 2, seams.dialCount())
 	saved, err := f.store.DailyNoteLinkTitlesContext(t.Context(), []int64{entry.ID})
 	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"http://example.com/b": "Garden /b"}, saved[entry.ID])
+	assert.Empty(t, saved[entry.ID])
+	edit(`{"body":"http://example.com/b"}`)
 	toggle(true)
 	assert.Empty(t, list())
+	assert.Equal(t, 2, seams.dialCount())
+	edit(`{"body":"http://example.com/6"}`)
+	assert.Equal(t, map[string]string{"http://example.com/6": "Garden /6"}, list())
+	toggle(false)
 	const links = "http://example.com/1 http://example.com/2 http://example.com/3 http://example.com/4 http://example.com/5 http://example.com/6"
 	edit(`{"body":"` + links + `"}`)
-	assert.Equal(t, 7, seams.dialCount())
+	toggle(true)
+	assert.Empty(t, list())
+	assert.Equal(t, 3, seams.dialCount())
 	edit(`{"body":"See ` + links + `"}`)
-	assert.Equal(t, 7, seams.dialCount())
+	assert.Equal(t, 8, seams.dialCount())
 	assert.Equal(t, map[string]string{
 		"http://example.com/1": "Garden /1",
 		"http://example.com/2": "Garden /2",
@@ -105,7 +126,7 @@ func TestEntryLinkTitlesOnlyWhenEnabled(t *testing.T) {
 	path := fmt.Sprintf("/api/v1/people/%d/reminders", f.personID)
 	preview := activityRequest(t, f.server, http.MethodPost, path+"?dry_run=true", []byte(`{"text":"Call tomorrow"}`), true)
 	require.Equal(t, http.StatusOK, preview.Code, preview.Body.String())
-	assert.Equal(t, 7, seams.dialCount())
+	assert.Equal(t, 8, seams.dialCount())
 	reminder := activityRequest(t, f.server, http.MethodPost, path, []byte(`{"text":"Call tomorrow","source_entry":{"date":"2026-10-14","body":" http://example.com/d "}}`), true)
 	require.Equal(t, http.StatusCreated, reminder.Code, reminder.Body.String())
 	assert.Equal(t, map[string]string{"http://example.com/d": "Garden /d"}, list())
@@ -114,6 +135,6 @@ func TestEntryLinkTitlesOnlyWhenEnabled(t *testing.T) {
 	require.NoError(t, os.WriteFile(f.server.cfg.ConfigFilePath(), []byte("[people.notes]\nlink_previews = true\n"), 0600))
 	failed := activityRequest(t, f.server, http.MethodPost, "/api/v1/days/2026-10-15/entries", fmt.Appendf(nil, `{"body":"http://example.com/missing","person_ids":[%d]}`, f.personID), true)
 	require.Equal(t, http.StatusCreated, failed.Code, failed.Body.String())
-	assert.Equal(t, 9, seams.dialCount())
+	assert.Equal(t, 10, seams.dialCount())
 	assert.Empty(t, list())
 }
