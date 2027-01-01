@@ -114,13 +114,29 @@ func (b Scheduled) repositoryDue(ctx context.Context, status backupStatus, now t
 	if err != nil {
 		return nil, false, fmt.Errorf("reading newest snapshot: %w", err)
 	}
-	due, err := b.due(latest, now)
-	if err != nil || due || latest.SnapshotID == status.LastVerified.SnapshotID {
-		return r, due, err
+	due, err := b.uncovered(ctx, r, latest, status, now)
+	return r, due, err
+}
+
+// uncovered walks back from m for a usable snapshot made since the last
+// scheduled time. Tags and past failures don't show whether one is usable.
+func (b Scheduled) uncovered(ctx context.Context, r *backup.Repo, m *backup.Manifest, status backupStatus, now time.Time) (bool, error) {
+	for {
+		due, err := b.due(m, now)
+		if err != nil || due || m.SnapshotID == status.LastVerified.SnapshotID {
+			return due, err
+		}
+		problems, err := b.quickCheck(ctx, r, m.SnapshotID)
+		if err != nil {
+			return false, err
+		}
+		if len(problems) == 0 {
+			status.LastVerified = verified{SnapshotID: m.SnapshotID, CheckedAt: b.Now().UTC()}
+			return false, status.save(b.StatusPath)
+		}
+		// No parent, or an unreadable one, loads as nil: nothing covers the slot.
+		m, _ = r.LoadManifest(m.ParentID)
 	}
-	// A tag or a previous failure doesn't tell us whether this snapshot is usable.
-	problems, err := b.quickCheck(ctx, r, latest.SnapshotID)
-	return r, len(problems) > 0, err
 }
 
 func (b Scheduled) due(latest *backup.Manifest, now time.Time) (bool, error) {

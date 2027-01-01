@@ -143,7 +143,7 @@ The path must be absolute or start with `~`. You can set `MSGVAULT_BACKUP_REPO` 
 
 You can also change `schedule` and `keep` in the Web UI's **Settings**, but `repo` only in `config.toml`. Apply changes with `msgvault daemon restart`.
 
-At each scheduled time, and each time it starts, the daemon takes one backup if the repository has no snapshots or a scheduled time has passed since the newest one. Snapshots you take yourself count. If the newest snapshot is recent enough but hasn't passed a scheduled backup's check, the daemon checks it and takes a new one only if it finds problems.
+At each scheduled time, and each time it starts, the daemon takes one backup if the repository has no snapshots or a scheduled time has passed since the newest one. Snapshots you take yourself count. If the newest snapshot is recent enough but isn't the one in `last_verified`, the daemon checks it. If that finds problems, it tries the earlier recent ones in turn, and takes a backup only if none passes.
 
 Each scheduled backup:
 
@@ -164,7 +164,7 @@ If the error is `repository is locked`, see [Locking](#locking).
 Failures don't appear in the Web UI. Look in:
 
 - **The daemon's log**, which records each failure as an error.
-- **`backup-status.json`** in your data directory (`~/.msgvault` by default). `last_attempt` has the start time, snapshot ID, and error of the latest scheduled backup; an empty error means it succeeded. `last_verified` names the last scheduled snapshot that passed its check and when. While a backup is running, `last_attempt` says it didn't finish.
+- **`backup-status.json`** in your data directory (`~/.msgvault` by default). `last_attempt` has the start time, snapshot ID, and error of the latest scheduled backup; an empty error means it succeeded. `last_verified` names the last snapshot that passed the daemon's check, including one you took yourself, and when. While a backup is running, `last_attempt` says it didn't finish.
 
 ## Configuration
 
