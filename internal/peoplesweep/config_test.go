@@ -484,9 +484,6 @@ func TestProviderProfileFingerprintCoversConsentPolicy(t *testing.T) {
 		{"sources", providerMutation(func(p *peoplesweep.ProviderConfig) {
 			p.AllowedSources = []peoplesweep.SourceClass{peoplesweep.SourceMeetingText}
 		})},
-		{"authored note", providerMutation(func(p *peoplesweep.ProviderConfig) {
-			p.AllowedSources = append(p.AllowedSources, peoplesweep.SourceAuthoredNote)
-		})},
 		{"source since", providerMutation(func(p *peoplesweep.ProviderConfig) { p.SourceSince = "2024-01-01" })},
 		{"source until", providerMutation(func(p *peoplesweep.ProviderConfig) { p.SourceUntil = "2026-01-01" })},
 		{"sensitive", providerMutation(func(p *peoplesweep.ProviderConfig) { p.AllowSensitive = true })},

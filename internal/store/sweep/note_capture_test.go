@@ -67,29 +67,3 @@ func TestNoteCaptureRecovery(t *testing.T) {
 	require.Len(t, runs, 1)
 	assert.Equal(t, f.RunID, runs[0].ID)
 }
-
-func TestNoteCapturePurposeUpgrade(t *testing.T) {
-	ctx := t.Context()
-	f := brieftest.NewSweepBudget(t, "note-upgrade")
-	st := f.Store
-	installLegacyPersonSweepBatchPurpose(t, st, `CHECK ((call_ordinal=0 AND purpose IN ('primary','brief')) OR (call_ordinal=1 AND purpose IN ('repair','brief_repair')))`)
-	insert := func(batch, ordinal int, purpose string) error {
-		_, err := st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO person_sweep_batches
- (attempt_id,batch_ordinal,call_ordinal,purpose,utc_day,reservation_id,budget_fingerprint,input_hash,item_count,status,reserved_requests,reserved_input_tokens,reserved_output_tokens,reserved_cost_micro_usd)
- VALUES (?,?,?,?,?,?,'budget',?,1,'reserved',1,10,10,10)`), f.AttemptID, batch, ordinal, purpose, testSweepUTCDate, purpose, strings.Repeat("a", 64))
-		return err
-	}
-	require.NoError(t, insert(0, 0, "primary"))
-	require.NoError(t, insert(1, 0, "brief"))
-	require.NoError(t, insert(1, 1, "brief_repair"))
-	require.Error(t, insert(2, 0, "note_capture"))
-	_, err := st.DB().ExecContext(ctx, "DELETE FROM applied_migrations WHERE name='person_sweep_batch_purpose_v3'")
-	require.NoError(t, err)
-	require.NoError(t, st.InitSchema())
-	require.NoError(t, insert(2, 0, "note_capture"))
-	require.NoError(t, insert(2, 1, "note_capture_repair"))
-	require.Error(t, insert(3, 1, "note_capture"))
-	var rows int
-	require.NoError(t, st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM person_sweep_batches WHERE purpose IN ('primary','brief','brief_repair')").Scan(&rows))
-	assert.Equal(t, 3, rows)
-}

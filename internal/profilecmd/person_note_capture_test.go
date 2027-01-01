@@ -63,7 +63,7 @@ func TestNoteCaptureCommands(t *testing.T) {
 	out, err = run("list", "7", "--status", "proposed", "--json")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, `"id":9`)
-	for _, args := range [][]string{{"capture", "42"}, {"decide", "1"}, {"decide", "1", "--accept", "4=0"}, {"decide", "1", "--reject", "4=17"}, {"decide", "1", "--accept", "2", "--reject", "2"}} {
+	for _, args := range [][]string{{"capture", "42"}, {"decide", "9"}, {"decide", "9", "--accept", "4=0"}, {"decide", "9", "--reject", "4=17"}, {"decide", "9", "--accept", "2", "--reject", "2"}} {
 		_, err := run(args...)
 		assert.Error(t, err)
 	}

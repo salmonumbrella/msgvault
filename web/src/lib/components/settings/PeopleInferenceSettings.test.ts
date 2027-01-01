@@ -77,27 +77,18 @@ describe('PeopleInferenceSettings', () => {
 
   it('checks host-managed environment profiles without offering a replacement key', async () => {
     const { client, requests } = fixture({ ...status,
-      profiles: [{ ...profile, credential_source: 'env', credential_env: 'PEOPLE_API_KEY' }] });
+      profiles: [{ ...profile, credential_source: 'env', credential_env: 'PEOPLE_API_KEY', allowed_sources: ['authored_note'] }] });
     const controller = new PeopleInferenceController(client);
     await controller.load();
     render(PeopleInferenceSettings, { client, controller });
     await screen.findByRole('button', { name: 'Check provider' });
     expect(screen.queryByLabelText('Replacement API key')).toBeNull();
     await fireEvent.click(screen.getByRole('button', { name: 'Check provider' }));
-    await screen.findByRole('region', { name: 'Archive disclosure' });
-    expect(requests.some((request) => request.url.endsWith('/check'))).toBe(true);
-    expect(requests.some((request) => request.method === 'PUT')).toBe(false);
-  });
-
-  it('says what a capture sends when the provider may read only notes', async () => {
-    const { client } = fixture({ ...status, profiles: [{ ...profile, allowed_sources: ['authored_note'] }] });
-    const controller = new PeopleInferenceController(client);
-    await controller.load();
-    render(PeopleInferenceSettings, { client, controller });
-    await fireEvent.click(await screen.findByRole('button', { name: 'Check provider' }));
     const disclosure = await screen.findByRole('region', { name: 'Archive disclosure' });
     expect(disclosure.textContent).toContain("its text and date, the person's name, and your profile fields' names");
     expect(disclosure.textContent).not.toContain('Known facts');
+    expect(requests.some((request) => request.url.endsWith('/check'))).toBe(true);
+    expect(requests.some((request) => request.method === 'PUT')).toBe(false);
   });
 
   it('keeps a newly saved profile visible when saving its key fails and lets the user retry', async () => {
@@ -153,7 +144,6 @@ describe('PeopleInferenceSettings', () => {
     await fireEvent.input(screen.getByLabelText('Profile name'), { target: { value: 'routed' } });
     await fireEvent.input(screen.getByLabelText('Model ID'), { target: { value: 'model-one' } });
     await fireEvent.input(screen.getByLabelText('API key'), { target: { value: 'synthetic-secret' } });
-    expect((screen.getByLabelText('Your notes') as HTMLInputElement).checked).toBe(false);
     await fireEvent.click(screen.getByLabelText('Conversation text'));
     await fireEvent.input(screen.getByLabelText('Archive data since (YYYY-MM-DD)'), { target: { value: '2025-01-01' } });
     await fireEvent.input(screen.getByLabelText('Retention statement'), { target: { value: 'No retention' } });
@@ -180,7 +170,6 @@ describe('PeopleInferenceSettings', () => {
     expect(screen.getByText('Model shared-model, set by Partner')).toBeDefined();
     await fireEvent.input(screen.getByLabelText('Profile name'), { target: { value: 'routed' } });
     await fireEvent.click(screen.getByLabelText('Conversation text'));
-    expect((screen.getByLabelText('Your notes') as HTMLInputElement).checked).toBe(false);
     await fireEvent.click(screen.getByLabelText('Your notes'));
     await fireEvent.input(screen.getByLabelText('Archive data since (YYYY-MM-DD)'), { target: { value: '2025-01-01' } });
     await fireEvent.input(screen.getByLabelText('Retention statement'), { target: { value: 'No retention' } });

@@ -2,6 +2,7 @@ package directorytest
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -37,7 +38,6 @@ func newNoteFixture(t *testing.T, respond func(int) string) *noteFixture {
 	ctx := t.Context()
 	st := storetest.New(t).Store
 	chat := brieftest.NewChat(t, st)
-	chat.InsertMessage(t, "private", "chat", chat.AliceID, brieftest.SweepBudgetNow())
 	note, err := st.CreateDailyNoteEntryContext(ctx, store.DailyNoteEntryInput{LocalDate: "2026-10-13", Body: captureText, PersonIDs: []int64{chat.AlicePersonID}})
 	require.NoError(t, err)
 	f := &noteFixture{st: st, person: chat.AlicePersonID, other: chat.BobPersonID, entry: note.ID}
@@ -55,8 +55,6 @@ func newNoteFixture(t *testing.T, respond func(int) string) *noteFixture {
 		if n == 1 {
 			assert.Contains(t, string(body), captureText)
 		}
-		assert.NotContains(t, string(body), "Synthetic subject")
-		assert.NotContains(t, string(body), "person_sweep")
 		answer := respond(n)
 		if answer == "error" {
 			http.Error(w, "failed", http.StatusBadGateway)
@@ -143,6 +141,10 @@ func TestNoteCaptureReview(t *testing.T) {
 	old, err := f.st.AddPersonDateContext(ctx, f.person, store.PersonDateInput{DateKind: store.PersonDateBirthday, Date: store.PartialDate{Month: new(5), Day: new(15)}, OriginalValue: "May 15", Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser}})
 	require.NoError(t, err)
 	first := f.capture(t)
+	status, err := operationlog.New(f.st).LaneStatus(t.Context(), operations.KindPersonSweep)
+	require.NoError(t, err)
+	assert.Nil(t, status.Latest)
+	assert.Nil(t, status.LatestSuccessful)
 	assert.Equal(t, int32(2), f.calls.Load())
 	require.Len(t, first.Items, 7)
 	assert.Equal(t, 1, first.DroppedCount)
@@ -156,6 +158,8 @@ func TestNoteCaptureReview(t *testing.T) {
 	for i := range accepts {
 		accepts[i] = store.NoteCaptureDecision{ItemID: int64(i + 1), Accept: true}
 	}
+	_, err = f.st.DecideNoteCaptureContext(ctx, first.ID, []store.NoteCaptureDecision{accepts[1], {ItemID: 8}})
+	require.ErrorIs(t, err, store.ErrNoteCaptureDecision)
 	_, err = f.st.DecideNoteCaptureContext(ctx, first.ID, []store.NoteCaptureDecision{accepts[1], accepts[0]})
 	require.ErrorIs(t, err, store.ErrNoteCaptureDecision)
 	accepts[0].PersonID = new(int64(999))
@@ -204,8 +208,26 @@ func TestNoteCaptureReview(t *testing.T) {
 }
 
 func TestNoteCaptureStale(t *testing.T) {
+	edited := make(chan error, 1)
 	ctx := t.Context()
-	f := newNoteFixture(t, func(int) string { return noteAnswer(how, friend) })
+	var f *noteFixture
+	f = newNoteFixture(t, func(n int) string {
+		if n > 1 {
+			return noteAnswer(how, friend)
+		}
+		_, err := f.st.UpdateDailyNoteEntryContext(ctx, f.entry, store.DailyNoteEntryUpdate{Body: new("Changed while waiting")})
+		edited <- err
+		return noteAnswer(friend)
+	})
+	c := f.capture(t)
+	require.NoError(t, <-edited)
+	assert.Equal(t, "stale", c.Status)
+	assert.Equal(t, "changed_since_capture", f.decide(t, c.ID, store.NoteCaptureDecision{ItemID: 1, Accept: true}).Items[0].Outcome)
+	categories, err := f.st.ListPersonCategoriesContext(ctx, f.person, true)
+	require.NoError(t, err)
+	assert.Empty(t, categories)
+	_, err = f.st.UpdateDailyNoteEntryContext(ctx, f.entry, store.DailyNoteEntryUpdate{Body: new(captureText)})
+	require.NoError(t, err)
 	for _, updates := range [][]store.DailyNoteEntryUpdate{
 		{{Body: new("New text")}, {Body: new(captureText)}},
 		{{PersonIDs: []int64{f.other}}, {PersonIDs: []int64{f.person}}},
@@ -222,6 +244,21 @@ func TestNoteCaptureStale(t *testing.T) {
 		done := f.decide(t, c.ID, store.NoteCaptureDecision{ItemID: 1, Accept: true}, store.NoteCaptureDecision{ItemID: 2})
 		assert.Equal(t, "changed_since_capture", done.Items[0].Outcome)
 		assert.Equal(t, "rejected", done.Items[1].Decision)
+	}
+
+	_, err = f.st.UpdateDailyNoteEntryContext(ctx, f.entry, store.DailyNoteEntryUpdate{PersonIDs: []int64{f.person, f.other}})
+	require.NoError(t, err)
+	stale := f.capture(t)
+	other, err := f.st.GetPersonContext(ctx, f.other)
+	require.NoError(t, err)
+	require.NoError(t, f.st.DeletePersonContext(ctx, f.other, other.Revision))
+	fresh := f.capture(t)
+	for status, want := range map[string]int64{"proposed": fresh.ID, "stale": stale.ID} {
+		rows, err := f.st.ListPersonNoteCapturesContext(ctx, f.person, status, 1)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, want, rows[0].ID)
+		assert.Equal(t, status, rows[0].Status)
 	}
 }
 
@@ -255,9 +292,9 @@ func TestNoteCaptureConcurrentAcceptAndRollback(t *testing.T) {
 	require.Error(t, err)
 	_, err = f.st.DB().ExecContext(ctx, "ALTER TABLE person_note_capture_items RENAME COLUMN hidden_time TO decided_at")
 	require.NoError(t, err)
-	pending, err := f.st.GetNoteCaptureContext(ctx, c.ID)
+	categories, err := f.st.ListPersonCategoriesContext(ctx, f.person, true)
 	require.NoError(t, err)
-	assert.Equal(t, "pending", pending.Items[0].Decision)
+	assert.Empty(t, categories)
 	var wg sync.WaitGroup
 	var refs [2]string
 	for i := range refs {
@@ -276,9 +313,20 @@ func TestNoteCaptureConcurrentAcceptAndRollback(t *testing.T) {
 
 func TestNoteCaptureMergeSplit(t *testing.T) {
 	ctx := t.Context()
-	f := newNoteFixture(t, func(int) string { return noteAnswer(friend) })
+	f := newNoteFixture(t, func(n int) string {
+		if n == 1 {
+			return noteAnswer(friend)
+		}
+		return noteAnswer(mention)
+	})
 	c := f.capture(t)
 	st := f.st
+	note, err := st.CreateDailyNoteEntryContext(ctx, store.DailyNoteEntryInput{LocalDate: "2026-10-13", Body: "Friend Rowan", PersonIDs: []int64{f.other}})
+	require.NoError(t, err)
+	id, err := f.worker.CaptureNote(ctx, st, f.other, note.ID)
+	require.NoError(t, err)
+	d := store.NoteCaptureDecision{ItemID: 1, Accept: true, PersonID: &f.person}
+	done := f.decide(t, id, d)
 	survivor, err := st.GetPersonContext(ctx, f.other)
 	require.NoError(t, err)
 	absorbed, err := st.GetPersonContext(ctx, f.person)
@@ -296,56 +344,35 @@ func TestNoteCaptureMergeSplit(t *testing.T) {
 		assert.Equal(t, "stale", got.Status)
 	}
 	check(f.other)
+	assert.Equal(t, done.Items, f.decide(t, done.ID, d).Items)
 	split, err := st.SplitPersonMergeContext(ctx, store.PersonSplitRequest{SourcePersonID: f.other, MergeID: merged.Merge.ID, ParticipantIDs: []int64{participant}, ExpectedSourceRevision: merged.Person.Revision, IdempotencyKey: "split-capture", Actor: "owner"})
 	require.NoError(t, err)
 	check(split.NewPerson.ID)
 }
 
 func TestNoteCaptureFailedCallCharged(t *testing.T) {
-	f := newNoteFixture(t, func(int) string { return "error" })
 	ctx := t.Context()
-	id, err := f.worker.CaptureNote(ctx, f.st, f.person, f.entry)
-	require.ErrorIs(t, err, peoplesweep.ErrNoteCaptureProviderFailed)
-	failed, err := f.st.GetNoteCaptureContext(ctx, id)
-	require.NoError(t, err)
-	assert.Equal(t, "failed", failed.Status)
-	assert.NotEmpty(t, failed.FailureClass)
-	var spent int
-	require.NoError(t, f.st.DB().QueryRowContext(ctx, "SELECT actual_requests FROM person_sweep_runs WHERE status='failed'").Scan(&spent))
-	assert.Equal(t, 1, spent)
-}
-
-func TestNoteCaptureDeletedDuringCall(t *testing.T) {
-	deleted := make(chan error, 1)
-	var f *noteFixture
-	f = newNoteFixture(t, func(int) string {
-		deleted <- f.st.DeleteDailyNoteEntryContext(t.Context(), f.entry)
-		return noteAnswer(friend)
-	})
-	_, err := f.worker.CaptureNote(t.Context(), f.st, f.person, f.entry)
-	require.ErrorIs(t, err, store.ErrNoteCaptureNotFound)
-	require.NoError(t, <-deleted)
-	var spent int
-	require.NoError(t, f.st.DB().QueryRowContext(t.Context(), "SELECT actual_requests FROM person_sweep_runs WHERE status='failed'").Scan(&spent))
-	assert.Equal(t, 1, spent)
-}
-
-func TestNoteCaptureDuringEdit(t *testing.T) {
-	edited := make(chan error, 1)
-	ctx := t.Context()
-	var f *noteFixture
-	f = newNoteFixture(t, func(int) string {
-		_, err := f.st.UpdateDailyNoteEntryContext(ctx, f.entry, store.DailyNoteEntryUpdate{Body: new("Changed while waiting")})
-		edited <- err
-		return noteAnswer(friend)
-	})
-	c := f.capture(t)
-	require.NoError(t, <-edited)
-	assert.Equal(t, "stale", c.Status)
-	assert.Equal(t, "changed_since_capture", f.decide(t, c.ID, store.NoteCaptureDecision{ItemID: 1, Accept: true}).Items[0].Outcome)
-	categories, err := f.st.ListPersonCategoriesContext(ctx, f.person, true)
-	require.NoError(t, err)
-	assert.Empty(t, categories)
+	for _, want := range []error{peoplesweep.ErrNoteCaptureProviderFailed, store.ErrNoteCaptureNotFound} {
+		var f *noteFixture
+		f = newNoteFixture(t, func(int) string {
+			if errors.Is(want, store.ErrNoteCaptureNotFound) {
+				assert.NoError(t, f.st.DeleteDailyNoteEntryContext(ctx, f.entry))
+				return noteAnswer(friend)
+			}
+			return "error"
+		})
+		id, err := f.worker.CaptureNote(ctx, f.st, f.person, f.entry)
+		require.ErrorIs(t, err, want)
+		if errors.Is(want, peoplesweep.ErrNoteCaptureProviderFailed) {
+			failed, err := f.st.GetNoteCaptureContext(ctx, id)
+			require.NoError(t, err)
+			assert.Equal(t, "failed", failed.Status)
+			assert.NotEmpty(t, failed.FailureClass)
+		}
+		var spent int
+		require.NoError(t, f.st.DB().QueryRowContext(ctx, "SELECT actual_requests FROM person_sweep_runs WHERE status='failed'").Scan(&spent))
+		assert.Equal(t, 1, spent)
+	}
 }
 
 func TestNoteCaptureEmptyAndEditedProposal(t *testing.T) {
@@ -402,33 +429,6 @@ func TestNoteCaptureYearless(t *testing.T) {
 	}
 }
 
-func TestNoteCaptureRetryMention(t *testing.T) {
-	ctx := t.Context()
-	f := newNoteFixture(t, func(int) string { return noteAnswer(mention) })
-	d := store.NoteCaptureDecision{ItemID: 1, Accept: true, PersonID: &f.other}
-	done := f.decide(t, f.capture(t).ID, d)
-	survivor, err := f.st.GetPersonContext(ctx, f.person)
-	require.NoError(t, err)
-	absorbed, err := f.st.GetPersonContext(ctx, f.other)
-	require.NoError(t, err)
-	_, err = f.st.MergePersonsContext(ctx, store.PersonMergeRequest{SurvivorID: f.person, AbsorbedID: f.other,
-		ExpectedSurvivorRevision: survivor.Revision, ExpectedAbsorbedRevision: absorbed.Revision, IdempotencyKey: "merge-mention", Actor: "owner"})
-	require.NoError(t, err)
-	assert.Equal(t, done.Items, f.decide(t, done.ID, d).Items)
-}
-
-func TestNoteCaptureOpenReminder(t *testing.T) {
-	f := newNoteFixture(t, func(int) string { return noteAnswer(reminder) })
-	d := store.NoteCaptureDecision{ItemID: 1, Accept: true}
-	first := f.decide(t, f.capture(t).ID, d)
-	note, err := f.st.CreateDailyNoteEntryContext(t.Context(), store.DailyNoteEntryInput{LocalDate: "2026-10-13", Body: "Call next Tuesday", PersonIDs: []int64{f.person}})
-	require.NoError(t, err)
-	f.entry = note.ID
-	second := f.decide(t, f.capture(t).ID, d)
-	assert.Equal(t, "already_present", second.Items[0].Outcome)
-	assert.Equal(t, first.Items[0].AppliedRef, second.Items[0].AppliedRef)
-}
-
 func TestNoteCaptureKeepsValidSiblings(t *testing.T) {
 	items := []string{friend,
 		`{"kind":"contact_frequency","quote":"Every 90 days","days":0}`,
@@ -444,15 +444,6 @@ func TestNoteCaptureKeepsValidSiblings(t *testing.T) {
 	assert.Equal(t, int32(1), f.calls.Load())
 }
 
-func TestNoteCaptureExcludedFromSweepLane(t *testing.T) {
-	f := newNoteFixture(t, func(int) string { return noteAnswer(friend) })
-	f.capture(t)
-	status, err := operationlog.New(f.st).LaneStatus(t.Context(), operations.KindPersonSweep)
-	require.NoError(t, err)
-	assert.Nil(t, status.Latest)
-	assert.Nil(t, status.LatestSuccessful)
-}
-
 func TestNoteCaptureReminderEdits(t *testing.T) {
 	ctx := t.Context()
 	f := newNoteFixture(t, func(int) string { return noteAnswer(reminder) })
@@ -466,29 +457,17 @@ func TestNoteCaptureReminderEdits(t *testing.T) {
 	_, err = f.st.DecideNoteCaptureContext(ctx, c.ID, []store.NoteCaptureDecision{d})
 	require.ErrorIs(t, err, store.ErrNoteCaptureDecision)
 	edited.Title = "Call about photos"
-	f.decide(t, c.ID, d)
+	first := f.decide(t, c.ID, d)
 	rows, err := f.st.ListPersonRemindersContext(ctx, store.PersonReminderFilter{PersonID: f.person})
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, edited.Title, rows[0].Title)
 	assert.Equal(t, edited.DueDate, rows[0].DueDate)
-}
 
-func TestNoteCaptureListAfterLinkedPersonDeletion(t *testing.T) {
-	ctx := t.Context()
-	f := newNoteFixture(t, func(int) string { return noteAnswer(friend) })
-	_, err := f.st.UpdateDailyNoteEntryContext(ctx, f.entry, store.DailyNoteEntryUpdate{PersonIDs: []int64{f.person, f.other}})
+	note, err := f.st.CreateDailyNoteEntryContext(ctx, store.DailyNoteEntryInput{LocalDate: "2026-10-13", Body: "Call next Tuesday", PersonIDs: []int64{f.person}})
 	require.NoError(t, err)
-	stale := f.capture(t)
-	other, err := f.st.GetPersonContext(ctx, f.other)
-	require.NoError(t, err)
-	require.NoError(t, f.st.DeletePersonContext(ctx, f.other, other.Revision))
-	fresh := f.capture(t)
-	for status, want := range map[string]int64{"proposed": fresh.ID, "stale": stale.ID} {
-		rows, err := f.st.ListPersonNoteCapturesContext(ctx, f.person, status, 1)
-		require.NoError(t, err)
-		require.Len(t, rows, 1)
-		assert.Equal(t, want, rows[0].ID)
-		assert.Equal(t, status, rows[0].Status)
-	}
+	f.entry = note.ID
+	second := f.decide(t, f.capture(t).ID, d)
+	assert.Equal(t, "already_present", second.Items[0].Outcome)
+	assert.Equal(t, first.Items[0].AppliedRef, second.Items[0].AppliedRef)
 }

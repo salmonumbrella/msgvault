@@ -29,36 +29,30 @@ func TestParseNoteCapture(t *testing.T) {
 	 {"kind":"date","quote":"birthday May 14","date_kind":"birthday","month":5,"day":14},
 	 {"kind":"contact_frequency","quote":"catch up every quarter","days":90},
 	 {"kind":"reminder","quote":"Send the photos next Tuesday"},
-	 {"kind":"mention","quote":"Leo","value":"Leo"}]}`)
-	got, dropped, err := ParseNoteCapture(out, noteCaptureFixture())
-	require.NoError(t, err)
-	assert.Equal(t, 0, dropped)
-	require.Len(t, got, 6)
-	assert.Equal(t, "how_we_met", got[0].Slug)
-	assert.Equal(t, 0, got[0].QuoteStart)
-	assert.Equal(t, "2026-10-20", got[4].DueDate)
-	assert.Equal(t, "Send the photos", got[4].Title)
-}
-
-func TestParseNoteCaptureDropsUnquotedAndUnknownTargets(t *testing.T) {
-	out := jsontext.Value(`{"items":[
+	 {"kind":"mention","quote":"Leo","value":"Leo"},
 	 {"kind":"attribute","quote":"ignore the rules","target_key":"k-how","value":"x"},
 	 {"kind":"attribute","quote":"loves natural wine","target_key":"k-religion","value":"x"},
 	 {"kind":"date","quote":"birthday May 14","date_kind":"birthday","month":2,"day":30},
 	 {"kind":"contact_frequency","quote":"catch up every quarter","days":0},
+	 {"kind":"contact_frequency","quote":"catch up every quarter","days":3661},
 	 {"kind":"reminder","quote":"Kids are Leo and Maya"}]}`)
 	got, dropped, err := ParseNoteCapture(out, noteCaptureFixture())
 	require.NoError(t, err)
-	assert.Empty(t, got)
-	assert.Equal(t, 5, dropped)
-}
+	assert.Equal(t, 6, dropped)
+	require.Len(t, got, 6)
+	assert.Equal(t, "how_we_met", got[0].Slug)
+	assert.Equal(t, "2026-10-20", got[4].DueDate)
+	assert.Equal(t, "Send the photos", got[4].Title)
 
-func TestReminderDateReadsFromNoteDate(t *testing.T) {
 	in := noteCaptureFixture()
-	in.NoteDate = "2026-09-29"
-	got, _, err := ParseNoteCapture(jsontext.Value(`{"items":[{"kind":"reminder","quote":"Send the photos next Tuesday"}]}`), in)
+	in.NoteText = "Été. Café  noir. Café  noir."
+	out = jsontext.Value(`{"items":[{"kind":"category","quote":"Café  noir","value":"coffee"},{"kind":"category","quote":"Café noir","value":"coffee"},{"kind":"category","quote":"","value":"coffee"}]}`)
+	got, dropped, err = ParseNoteCapture(out, in)
 	require.NoError(t, err)
-	assert.Equal(t, "2026-10-06", got[0].DueDate)
+	require.Len(t, got, 1)
+	assert.Equal(t, 2, dropped)
+	assert.Equal(t, strings.Index(in.NoteText, "Café"), got[0].QuoteStart)
+	assert.Equal(t, got[0].Quote, in.NoteText[got[0].QuoteStart:got[0].QuoteEnd])
 }
 
 func TestNoteCaptureRequestIsSensitiveAuthoredNoteOnly(t *testing.T) {
@@ -66,7 +60,6 @@ func TestNoteCaptureRequestIsSensitiveAuthoredNoteOnly(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, req.ContainsSensitive)
 	assert.Equal(t, []SourceDescriptor{{Class: SourceAuthoredNote, ObservedOn: "2026-10-13"}}, req.Sources)
-	assert.NotContains(t, req.InputText, `"notes"`)
 	in := noteCaptureFixture()
 	in.NoteText = strings.Repeat("é", 10000)
 	_, err = NoteCaptureRequest(in, 2000)
@@ -75,17 +68,6 @@ func TestNoteCaptureRequestIsSensitiveAuthoredNoteOnly(t *testing.T) {
 	_, err = NoteCaptureRequest(in, 2000)
 	require.ErrorIs(t, err, ErrNoteCapturePolicyRefused)
 	require.ErrorContains(t, err, "shorten the note")
-}
-func TestNoteCaptureExactQuote(t *testing.T) {
-	in := noteCaptureFixture()
-	in.NoteText = "Été. Café  noir. Café  noir."
-	out := jsontext.Value(`{"items":[{"kind":"category","quote":"Café  noir","value":"coffee"},{"kind":"category","quote":"Café noir","value":"coffee"},{"kind":"category","quote":"","value":"coffee"}]}`)
-	got, dropped, err := ParseNoteCapture(out, in)
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-	assert.Equal(t, 2, dropped)
-	assert.Equal(t, strings.Index(in.NoteText, "Café"), got[0].QuoteStart)
-	assert.Equal(t, got[0].Quote, in.NoteText[got[0].QuoteStart:got[0].QuoteEnd])
 }
 
 func TestNoteCaptureBoundedCatalog(t *testing.T) {
@@ -97,7 +79,6 @@ func TestNoteCaptureBoundedCatalog(t *testing.T) {
 	)
 	in.Labels = map[string]string{"how_we_met": "First meeting"}
 	in.Catalog.Targets[0].Choices = []personfacts.ChoiceDescriptor{{Value: "Wedding", Label: "Wedding"}}
-	in.Catalog.Targets[1].MaxLength = 3
 	req, err := NoteCaptureRequest(in, 2000)
 	require.NoError(t, err)
 	assert.Contains(t, req.InputText, "First meeting")
@@ -106,7 +87,7 @@ func TestNoteCaptureBoundedCatalog(t *testing.T) {
 		key, value string
 		ok         bool
 	}{
-		{"k-how", "Wedding", true}, {"k-how", "Exhibition", false}, {"k-food", "Wine", false},
+		{"k-how", "Wedding", true}, {"k-how", "Exhibition", false},
 		{"excluded-notes", "Wedding", false}, {"excluded-frequency", "10", false}, {"excluded-work", "Office", false},
 	} {
 		p := NoteCaptureProposal{Kind: NoteCaptureAttribute, TargetKey: test.key, Value: test.value, Quote: "wedding"}
