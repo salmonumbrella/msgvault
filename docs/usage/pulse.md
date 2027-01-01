@@ -66,6 +66,9 @@ These count, once each, however many saved people took part:
 A repeating meeting counts on each day it was held, and a recorded meeting
 counts once. Repeats that can't be read aren't counted.
 
+If your calendar has too many repeating meetings to read, such as more than 2,000
+series in those weeks, the card says so instead and there is no streak.
+
 Messages and meetings you send to more people than
 [`max_direct_counterparts`](../configuration.md#activity) don't count. Neither
 do conversations whose [archive tier](../configuration.md#conversation-archive-tiers)

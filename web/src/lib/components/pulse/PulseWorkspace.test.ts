@@ -156,6 +156,17 @@ describe('Pulse workspace', () => {
     expect(screen.queryByText('Welcome to Pulse')).toBeNull();
   });
 
+  it('says the calendar is too large for Activity instead of drawing it or welcoming', async () => {
+    const { activity: _, ...tooLarge } = empty;
+    setup(() => Response.json(tooLarge));
+    const activity = within(await screen.findByRole('region', { name: 'Activity' }));
+    expect(activity.getByText("Can't show activity: your calendar has too many repeating meetings.")).toBeTruthy();
+    expect(activity.queryByRole('button')).toBeNull();
+    expect(activity.queryByText(/in the last four weeks/)).toBeNull();
+    expect(screen.queryByText('Welcome to Pulse')).toBeNull();
+    expect(screen.queryByText(/days in a row/)).toBeNull();
+  });
+
   it('shows a failed or incomplete meeting read instead of Welcome', async () => {
     let answer!: (response: Response) => void;
     let first = true;

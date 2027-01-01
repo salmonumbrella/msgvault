@@ -1199,6 +1199,8 @@ entry has a `date` (YYYY-MM-DD) and the counts `email`, `chat`, `meeting` and
 counts once if it has direct contact with at least one saved person and has
 already started. Only conversations in the `full`
 [archive tier](configuration.md#conversation-archive-tiers) count.
+If the calendar is too large to read, such as more than 2,000 recurring series
+in that time, `activity` is left out and `streak` is 0.
 
 `streak` is the number of consecutive days on which the owner sent a message to
 a saved person. It ends today, or yesterday if nothing was sent yet today, and

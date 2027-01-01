@@ -16413,7 +16413,8 @@ func (p PulseActivityDay) Validate() error {
 }
 
 type PulseResponse struct {
-	Activity         []PulseActivityDay       `json:"activity" validate:"required"`
+	// Activity Left out when the calendar is too large to read.
+	Activity         []PulseActivityDay       `json:"activity,omitempty"`
 	CadenceCoverage  DirectoryCadenceCoverage `json:"cadence_coverage"`
 	Dates            []UpcomingPersonDate     `json:"dates" validate:"required"`
 	People           []DirectoryPersonSummary `json:"people" validate:"required"`
@@ -16428,9 +16429,6 @@ type PulseResponse struct {
 
 func (p PulseResponse) Validate() error {
 	var errors runtime.ValidationErrors
-	if err := typesValidator.Var(p.Activity, "required"); err != nil {
-		errors = errors.Append("Activity", err)
-	}
 	for i, item := range p.Activity {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {

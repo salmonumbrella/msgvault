@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/msgvault/internal/activity"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/api/directory"
+	"go.kenn.io/msgvault/internal/calendarwindow"
 	"go.kenn.io/msgvault/internal/calrecur"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/meetinglink"
@@ -36,11 +37,22 @@ func (failingPulseStore) UpcomingPersonDatesContext(context.Context, time.Time) 
 	return nil, errors.New("date query failed")
 }
 
+type failingActivityStore struct {
+	*store.Store
+
+	err error
+}
+
+func (s failingActivityStore) PulseActivityContext(context.Context, time.Time) ([]store.PulseActivityDay, int, error) {
+	return nil, 0, s.err
+}
+
 func TestPulseUnavailable(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	for name, backend := range map[string]api.MessageStore{
-		"date query fails": failingPulseStore{st},
-		"no query":         struct{ api.MessageStore }{st},
+		"date query fails":     failingPulseStore{st},
+		"activity query fails": failingActivityStore{st, errors.New("activity query failed")},
+		"no query":             struct{ api.MessageStore }{st},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := newDirectoryHTTPServer(t, backend)
@@ -48,6 +60,21 @@ func TestPulseUnavailable(t *testing.T) {
 			assert.Equal(t, http.StatusServiceUnavailable, response.Code, response.Body.String())
 		})
 	}
+}
+
+// A calendar too large to expand costs activity and the streak, not the page.
+func TestPulseTooManyRepeatingMeetings(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	storetest.NewPerson(t, st)
+	srv := newPulseServer(t, failingActivityStore{st, fmt.Errorf("%w: more than 2000 recurring series overlap the window", calendarwindow.ErrQueryTooBroad)},
+		"UTC", time.Date(2026, 9, 17, 12, 0, 0, 0, time.UTC))
+	response := organizationRequest(t, srv, http.MethodGet, "/api/v1/pulse", nil, "")
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.NotContains(t, response.Body.String(), `"activity"`)
+	var got directory.PulseResponse
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &got))
+	assert.Zero(t, got.Streak)
+	assert.Equal(t, 1, got.CadenceCoverage.Total)
 }
 
 func TestPulseActivityTimezone(t *testing.T) {
@@ -86,7 +113,7 @@ func TestPulseEveningActivity(t *testing.T) {
 	assert.Equal(t, 1, got.Streak)
 }
 
-func newPulseServer(t *testing.T, st *store.Store, zone string, now time.Time) *api.Server {
+func newPulseServer(t *testing.T, st api.MessageStore, zone string, now time.Time) *api.Server {
 	t.Helper()
 	cfg := &config.Config{HomeDir: t.TempDir()}
 	cfg.Activity.Timezone = zone
@@ -365,8 +392,8 @@ func TestPulseDeletedFirstOccurrence(t *testing.T) {
 	assert.Equal(t, want, readPulse(t, srv, "").Activity)
 	note := project("meeting_transcript", first.AddDate(0, 0, 8))
 	_, err := f.Store.DecideMeetingLinkContext(ctx,
-		meetinglink.Ref{Kind: meetinglink.Event, OccurrenceRef: meetinglink.OccurrenceRef{MessageID: series, Identity: calrecur.Identity{Instant: first.AddDate(0, 0, 7)}}},
-		meetinglink.Ref{Kind: meetinglink.Message, OccurrenceRef: meetinglink.OccurrenceRef{MessageID: note}}, "link")
+		meetinglink.Ref{Kind: meetinglink.Event, MessageID: series, Identity: calrecur.Identity{Instant: first.AddDate(0, 0, 7)}},
+		meetinglink.Ref{Kind: meetinglink.Message, MessageID: note}, "link")
 	require.NoError(t, err)
 	assert.Equal(t, want, readPulse(t, srv, "").Activity)
 }

@@ -16666,6 +16666,7 @@ components:
       additionalProperties: true
       properties:
         activity:
+          description: Left out when the calendar is too large to read.
           items:
             $ref: "#/components/schemas/PulseActivityDay"
           type: array
@@ -16692,7 +16693,6 @@ components:
         today:
           type: string
       required:
-        - activity
         - streak
         - stale
         - today

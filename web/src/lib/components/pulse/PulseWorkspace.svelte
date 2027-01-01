@@ -42,7 +42,7 @@
   const { signal } = controller;
   const dates = $derived(pulse?.dates.filter((date) => date.days_until <= 7) ?? []);
   // Welcome gives way to anything the cards can show, and to a meeting read that failed or came back incomplete.
-  const welcome = $derived(pulse?.cadence_coverage.total === 0 && !pulse.dates.length && !pulse.activity.length
+  const welcome = $derived(pulse?.cadence_coverage.total === 0 && !pulse.dates.length && pulse.activity?.length === 0
     && !meetingsFailed && !timeline?.upcoming?.length && !timeline?.calendar_warnings?.length);
 
   // After a page, or when Load more is leaving, its focus moves to the row before it. This runs before

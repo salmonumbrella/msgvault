@@ -7,7 +7,8 @@ import type { PulseActivityDay } from "./pulseActivityDay";
 import type { UpcomingPersonDate } from "./upcomingPersonDate";
 
 export interface PulseResponse {
-  activity: PulseActivityDay[];
+  /** Left out when the calendar is too large to read. */
+  activity?: PulseActivityDay[];
   cadence_coverage: DirectoryCadenceCoverage;
   dates: UpcomingPersonDate[];
   people: DirectoryPersonSummary[];

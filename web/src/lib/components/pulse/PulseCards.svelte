@@ -30,7 +30,8 @@
   }: Props = $props();
 
   const id = $props.id();
-  const days = $derived(activityDays(pulse.today, pulse.activity));
+  // Left out when the calendar is too large to read.
+  const days = $derived(pulse.activity && activityDays(pulse.today, pulse.activity));
   const coverage = $derived(pulse.cadence_coverage);
   const listed = $derived(coverage.total - coverage.no_list);
   const within = $derived(coverage.scheduled - coverage.overdue);
@@ -54,8 +55,12 @@
     <Card>
       <div class="card">
         <h2 id={`${id}-activity`}>Activity</h2>
-        <ActivityGrid {days} end={pulse.today} weeks={12} ariaLabel="Messages and meetings by day, last 12 weeks" />
-        <p class="line">{compareFourWeeks(days)}</p>
+        {#if days}
+          <ActivityGrid {days} end={pulse.today} weeks={12} ariaLabel="Messages and meetings by day, last 12 weeks" />
+          <p class="line">{compareFourWeeks(days)}</p>
+        {:else}
+          <p class="line">Can't show activity: your calendar has too many repeating meetings.</p>
+        {/if}
       </div>
     </Card>
   </section>

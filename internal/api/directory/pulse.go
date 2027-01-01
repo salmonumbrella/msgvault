@@ -2,10 +2,12 @@ package directory
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
 	"go.kenn.io/msgvault/internal/api/apiwire"
+	"go.kenn.io/msgvault/internal/calendarwindow"
 	"go.kenn.io/msgvault/internal/store"
 )
 
@@ -16,7 +18,7 @@ type PulseStore interface {
 }
 
 type PulseResponse struct {
-	Activity         []store.PulseActivityDay       `json:"activity"`
+	Activity         []store.PulseActivityDay       `json:"activity,omitzero" doc:"Left out when the calendar is too large to read."`
 	Streak           int                            `json:"streak"`
 	Stale            bool                           `json:"stale" doc:"A stored contact date used for the overdue count or list may be out of date."`
 	Today            string                         `json:"today"`
@@ -51,8 +53,9 @@ func (s *Handler) handlePulse(w http.ResponseWriter, r *http.Request) {
 		s.WriteDirectoryPeopleError(w, err)
 		return
 	}
+	// A calendar too large to expand costs activity and the streak, not the page.
 	activity, streak, err := pulse.PulseActivityContext(r.Context(), now)
-	if err != nil {
+	if err != nil && !errors.Is(err, calendarwindow.ErrQueryTooBroad) {
 		s.WriteDirectoryPeopleError(w, err)
 		return
 	}
