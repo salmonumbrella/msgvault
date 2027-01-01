@@ -106,7 +106,6 @@ func (resolve Routes) RegisterPersonGroupRoutes(api huma.API) {
 }
 
 func (s *Handler) personGroupStore(w http.ResponseWriter) (PersonGroupStore, bool) {
-	w.Header().Set("Cache-Control", "no-store")
 	groups, ok := s.Store.(PersonGroupStore)
 	if !ok {
 		apiwire.WriteError(w, http.StatusServiceUnavailable, "person_groups_unavailable", "Person groups are unavailable")
