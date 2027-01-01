@@ -78,6 +78,35 @@ it.each(['observed@example.com', 'Observed example'])('shows an address once whe
   } finally { view.unmount(); controller.destroy(); }
 });
 
+it('tells two saved people apart and explains why they are listed', () => {
+  const saved = { ...pair, left_kind: 'person', right_kind: 'person', basis: 'display_name' };
+  const side = (detail: string) => ({ name: 'Ben Sample', detail });
+  const controller = new DirectoryReviewController(createAPIClient(async () => { throw new Error('Unexpected request'); }));
+  controller.rows = [
+    { ...saved, blocker: 'person_merge_required', review: { tier: 'check_carefully', reason: 'Same name', cautions: ['Different organizations', 'Different places'], left: side('ben@example.com'), right: side('North Co') } },
+    { ...saved, id: 18, left_id: 3, right_id: 4, basis: 'email', normalized_value: 'ada@example.com', review: { tier: 'very_likely', reason: 'Same email address', cautions: [], left: side('ada@example.com'), right: side('') } },
+    { ...saved, id: 19, left_id: 5, right_id: 6 },
+  ];
+  for (const id of [1, 2, 3, 4, 5, 6]) controller.summaries.set(`person:${id}`, { id, name: 'Ben Sample', address: 'Saved person', lastAt: null });
+  const view = render(PossibleDuplicates, { controller, onDecide: vi.fn() });
+  try {
+    const card = (id: number) => within(document.getElementById(`duplicate-${id}`)!);
+    const footer = (id: number) => document.querySelector(`#duplicate-${id} .basis`)!;
+    expect(card(17).getByText('ben@example.com')).toBeDefined();
+    expect(card(17).getByText('North Co')).toBeDefined();
+    expect(card(17).queryByText('Saved person')).toBeNull();
+    expect(footer(17).textContent).toContain('Check carefully · Same name. Both are saved as different people');
+    expect(card(17).getByText('Different organizations · Different places')).toBeDefined();
+
+    expect(card(18).getAllByText('Saved person')).toHaveLength(1);
+    expect(footer(18).textContent?.trim()).toBe('Very likely · Same email address: ada@example.com');
+    expect(footer(18).children).toHaveLength(0);
+
+    expect(card(19).getAllByText('Saved person')).toHaveLength(2);
+    expect(footer(19).textContent?.trim()).toBe('Same display name');
+  } finally { view.unmount(); controller.destroy(); }
+});
+
 it.each([
   { state: 'rejected', pending: false, label: /^Kept separate ·/ },
   { state: 'accepted', pending: false, label: /^Merged ·/ },
