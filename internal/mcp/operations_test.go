@@ -178,6 +178,22 @@ func TestLoopCatalogGatesSchemasAndAnnotations(t *testing.T) {
 	assertions.Empty(operationalCatalog(opts, true))
 }
 
+func TestAskPeopleCatalog(t *testing.T) {
+	opts := ServeOptions{Operations: operationalTestBackend{}, OperationCapabilities: []string{"ask_people"}}
+	tools := toolsByName(t, rawListTools(t, opts, false))
+	require.Contains(t, tools, "ask_people")
+	tool := tools["ask_people"]
+	assert.Equal(t, true, toolReadOnlyHint(t, tool))
+	assert.Equal(t, []string{"question"}, toolPropertyNames(t, tool))
+	assert.Equal(t, []string{"question"}, toolRequiredPropertyNames(t, tool))
+	schema, ok := tool["inputSchema"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, false, schema["additionalProperties"])
+	opts.DelegatedOnly = true
+	opts.GrantPermissions = allMCPToolOptions().GrantPermissions
+	assert.Empty(t, operationalCatalog(opts, true))
+}
+
 func TestPersonRecordCatalogRequiresCuratedWriteOptIn(t *testing.T) {
 	opts := ServeOptions{Operations: operationalTestBackend{}, OperationCapabilities: []string{"get_person_record", "get_person_record_history", "get_person_record_media", "patch_person_record"}}
 	names := func(opts ServeOptions, allowWrites bool) []string {
