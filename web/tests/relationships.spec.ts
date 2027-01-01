@@ -571,14 +571,7 @@ test('domain calendar retries and clears date filters', async ({ page }) => {
   expect((await exploreHistoryState(page)).filters).toEqual([]);
 });
 
-test('saved people keep durable IDs separate from participants and open profiles with no messages', async ({ page }) => {
-  await prepare(page);
-  const profiles = [
-    { id: 91, participant_ids: [1], display_name: 'Saved Alice', organizations: ['Example Org'], categories: [], contact_state: 'active', revision: 1, carddav_bindings: [], vcard_uid: 'example-91' },
-    { id: 92, participant_ids: [], display_name: 'Saved Contact', organizations: [], categories: [], contact_state: 'active', revision: 1, carddav_bindings: [], vcard_uid: 'example-92' },
-    { id: 93, participant_ids: [3], display_name: 'Draft Contact', organizations: [], categories: [], contact_state: 'active', revision: 1, carddav_bindings: [], vcard_uid: 'example-93' },
-  ];
-  await page.route('**/api/v1/people/directory**', route => route.fulfill({ json: { people: profiles } }));
+async function stubSavedProfiles(page: Page, profiles: { id: number }[]) {
   await page.route('**/api/v1/people/*/**', route => {
     const url = new URL(route.request().url());
     const id = Number(url.pathname.split('/')[4]);
@@ -596,6 +589,17 @@ test('saved people keep durable IDs separate from participants and open profiles
     await page.route(`**/api/v1/people/${person.id}`, route => route.fulfill({ json: person }));
     await page.route(`**/api/v1/people/${person.id}/profile`, route => route.fulfill({ json: { person, names: [], contact_points: [], addresses: [], dates: [], categories: [], media: [] } }));
   }
+}
+
+test('saved people keep durable IDs separate from participants and open profiles with no messages', async ({ page }) => {
+  await prepare(page);
+  const profiles = [
+    { id: 91, participant_ids: [1], display_name: 'Saved Alice', organizations: ['Example Org'], categories: [], contact_state: 'active', revision: 1, carddav_bindings: [], vcard_uid: 'example-91' },
+    { id: 92, participant_ids: [], display_name: 'Saved Contact', organizations: [], categories: [], contact_state: 'active', revision: 1, carddav_bindings: [], vcard_uid: 'example-92' },
+    { id: 93, participant_ids: [3], display_name: 'Draft Contact', organizations: [], categories: [], contact_state: 'active', revision: 1, carddav_bindings: [], vcard_uid: 'example-93' },
+  ];
+  await page.route('**/api/v1/people/directory**', route => route.fulfill({ json: { people: profiles } }));
+  await stubSavedProfiles(page, profiles);
   await page.route('**/api/v1/participants/3', route => route.fulfill({ status: 404, json: { error: 'not_found' } }));
   await page.goto(`/?explore=${encodeURIComponent(JSON.stringify({ workspace: 'relationships', relationshipSaved: true }))}`);
   const list = page.getByRole('grid', { name: 'People results' });
@@ -1001,11 +1005,40 @@ test('cadence filters reach ranked requests and the due date list', async ({ pag
   await expect.poll(() => bodies.at(-1)).toMatchObject({ cadence: 'due', due_within_days: 0 });
   expect(await page.evaluate(() => history.length)).toBe(dueHistoryLength);
   const reads: Record<string, string>[] = [];
+  const profiles = Array.from({ length: 21 }, (_, index) => ({
+    id: index + 1, display_name: `Saved ${index + 1}`, participant_ids: [], organizations: [], categories: [],
+    contact_state: 'active', revision: 1, carddav_bindings: [], vcard_uid: `example-${index + 1}`,
+    cadence: { list: 'A', frequency_days: 21, status: 'overdue', due_at: new Date(Date.UTC(2026, 0, index + 1)).toISOString(), stale: false }
+  }));
+  const last = profiles.at(-1)!;
+  await stubSavedProfiles(page, [last]);
   await page.route(/\/api\/v1\/people\/directory(\?|$)/, route => {
-    reads.push(Object.fromEntries(new URL(route.request().url()).searchParams));
-    return route.fulfill({ json: { people: [] } });
+    const params = Object.fromEntries(new URL(route.request().url()).searchParams);
+    reads.push(params);
+    return route.fulfill({ json: params.cursor ? { people: [last] } : { people: profiles.slice(0, -1), next_cursor: 'page-two' } });
   });
   await list.getByRole('combobox', { name: 'Sort: Closest', exact: true }).click();
   await page.getByRole('option', { name: 'Due date', exact: true }).click();
   await expect.poll(() => reads.at(-1)).toMatchObject({ cadence: 'due', due_within_days: '0', sort: 'next_due' });
+
+  const queue = { workspace: 'relationships', relationshipCadence: 'overdue', relationshipSaved: true, relationshipSort: 'due' };
+  await page.goto(`/?explore=${encodeURIComponent(JSON.stringify(queue))}`);
+  const grid = list.getByRole('grid', { name: 'People results' });
+  const first = grid.getByRole('row', { name: /Saved 1\b/ });
+  await expect(first).toContainText('List A · Overdue');
+  expect(reads.at(-1)).toMatchObject({ cadence: 'overdue', sort: 'next_due' });
+  expect(reads.at(-1)).not.toHaveProperty('cursor');
+  await expect(list.getByRole('button', { name: 'Remove Saved' })).toBeVisible();
+  await grid.evaluate(element => element.scrollTo(0, element.scrollHeight));
+  await grid.getByText(last.display_name, { exact: true }).click();
+  expect(reads.at(-1)).toMatchObject({ cursor: 'page-two', cadence: 'overdue', sort: 'next_due' });
+  await expect(page.getByRole('heading', { name: last.display_name })).toBeVisible();
+
+  await page.goBack();
+  await expect.poll(() => exploreHistoryState(page)).toMatchObject({ ...queue, directoryPersonID: null });
+  await expect(page.getByRole('heading', { name: last.display_name })).toBeHidden();
+  await expect(list.getByRole('button', { name: 'Remove Keep in touch: Overdue' })).toBeVisible();
+  await expect(list.getByRole('button', { name: 'Remove Saved' })).toBeVisible();
+  await expect(list.getByRole('combobox', { name: 'Sort: Due date' })).toBeVisible();
+  await expect(first).toContainText('List A · Overdue');
 });
