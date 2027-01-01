@@ -359,8 +359,8 @@ func (s *Store) claimWorkOnce(
 	return lease, err
 }
 
-// Older publishers kept the consumed generation when a lower-priority
-// trigger arrived between polls. Only replace it after the attempt finished.
+// Between polls or retries, a lower-priority trigger shares the active
+// lookup's generation. Give it a fresh generation once that lookup ends.
 func recoverCoalescedTrigger(
 	ctx context.Context, tx dbcore.BoundTx, token personenrichment.LeaseToken,
 	mask int64, current personenrichment.Trigger,

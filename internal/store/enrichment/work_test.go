@@ -1548,7 +1548,7 @@ func testCoalescedWork(t *testing.T, first, followUp personenrichment.Trigger) {
 		Class: personenrichment.FailureInvalidOutput, Message: "invalid provider output",
 	}))
 
-	// Recreate the mixed row older versions left after the poll ended.
+	// Recreate the mixed row left when the higher-priority lookup finishes.
 	put(first)
 	put(followUp)
 	next := f.startRun(t, "scheduled")
