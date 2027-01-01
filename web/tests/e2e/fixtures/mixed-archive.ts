@@ -295,6 +295,7 @@ export async function installMixedArchive(
   });
   await page.route('**/api/v1/people/42/profile', (route) =>
     route.fulfill({
+      headers: { ETag: '"person-42-r1"' },
       json: {
         person: {
           id: 42,

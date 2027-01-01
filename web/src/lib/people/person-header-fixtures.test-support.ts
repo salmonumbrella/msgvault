@@ -21,7 +21,10 @@ export function fakeImageCodec(width: number, height: number) {
   const decode = vi.fn(async () => ({ width, height, close: () => undefined }));
   vi.stubGlobal('createImageBitmap', decode);
   const drawImage = vi.fn();
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as unknown as ReturnType<HTMLCanvasElement['getContext']>);
+  const getImageData = () => ({ data: new Uint8ClampedArray([0, 0, 0, 255]) });
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
+    return { canvas: this, drawImage, getImageData } as unknown as ReturnType<HTMLCanvasElement['getContext']>;
+  });
   vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockImplementation(function (this: HTMLCanvasElement, type) {
     return `data:${type};base64,${btoa(`${this.width}x${this.height}`)}`;
   });
