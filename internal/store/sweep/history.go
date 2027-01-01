@@ -281,7 +281,7 @@ func (s *Store) PersonSweepOperationalStatus(
 	attemptErr := s.db.QueryRowContext(ctx, `
 		SELECT failure_class, COALESCE(completed_at, started_at)
 		FROM person_sweep_attempts
-		WHERE failure_class <> ''
+		WHERE failure_class <> '' AND NOT (lease_fence = 0 AND cursor_envelope_json = '[]')
 		ORDER BY COALESCE(completed_at, started_at) DESC, id DESC LIMIT 1`,
 	).Scan(&attemptFailure, &attemptFailedAt)
 	if attemptErr != nil && !errors.Is(attemptErr, sql.ErrNoRows) {

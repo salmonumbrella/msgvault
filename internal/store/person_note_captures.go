@@ -361,8 +361,13 @@ func (s *Store) DecideNoteCaptureContext(ctx context.Context, id int64, decision
 		if d.PersonID != nil && (!d.Accept || p.Kind != peoplesweep.NoteCaptureMention) {
 			return nil, ErrNoteCaptureDecision
 		}
-		if d.Accept && p.Kind == peoplesweep.NoteCaptureMention && (d.PersonID == nil || *d.PersonID <= 0) {
-			return nil, ErrNoteCaptureDecision
+		if d.Accept && p.Kind == peoplesweep.NoteCaptureMention {
+			if d.PersonID == nil || *d.PersonID <= 0 {
+				return nil, ErrNoteCaptureDecision
+			}
+			if _, err := s.GetPersonContext(ctx, *d.PersonID); err != nil {
+				return nil, err
+			}
 		}
 		if d.Proposal != nil && (p.Kind != d.Proposal.Kind || p.Quote != d.Proposal.Quote || p.TargetKey != d.Proposal.TargetKey || p.DateKind != d.Proposal.DateKind) {
 			return nil, ErrNoteCaptureDecision
@@ -566,7 +571,11 @@ func (s *Store) applyNoteDateTx(ctx context.Context, tx *loggedTx, c *captureSta
 	}
 	birthday := p.DateKind == "birthday"
 	current := currentBirthdays(dates)
-	input := PersonDateInput{DateKind: PersonDateKind(p.DateKind), Date: PartialDate{Year: p.Year, Month: &p.Month, Day: &p.Day}, OriginalValue: p.Quote, Envelope: env}
+	input := PersonDateInput{DateKind: PersonDateKind(p.DateKind), Date: PartialDate{Year: p.Year, Month: &p.Month, Day: &p.Day}, Envelope: env}
+	input.OriginalValue = fmt.Sprintf("%s %d", time.Month(p.Month), p.Day)
+	if p.Year != nil {
+		input.OriginalValue += fmt.Sprintf(", %04d", *p.Year)
+	}
 	if p.DateLabel != "" {
 		input.Label = &p.DateLabel
 	}

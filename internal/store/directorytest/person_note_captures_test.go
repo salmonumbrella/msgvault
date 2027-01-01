@@ -156,6 +156,9 @@ func TestNoteCaptureReview(t *testing.T) {
 	}
 	_, err = f.st.DecideNoteCaptureContext(ctx, first.ID, []store.NoteCaptureDecision{accepts[1], accepts[0]})
 	require.ErrorIs(t, err, store.ErrNoteCaptureDecision)
+	accepts[0].PersonID = new(int64(999))
+	_, err = f.st.DecideNoteCaptureContext(ctx, first.ID, []store.NoteCaptureDecision{accepts[1], accepts[0]})
+	require.ErrorIs(t, err, store.ErrPersonNotFound)
 	accepts[0].PersonID = &f.other
 	linked := f.decide(t, first.ID, accepts[0])
 	assert.Equal(t, "proposed", linked.Status)
@@ -185,6 +188,11 @@ func TestNoteCaptureReview(t *testing.T) {
 	require.Len(t, reminders, 1)
 	assert.Equal(t, &f.entry, reminders[0].SourceEntryID)
 	assert.Equal(t, "2026-10-20", reminders[0].DueDate)
+	profile, err := f.st.GetPersonProfileContext(ctx, f.person)
+	require.NoError(t, err)
+	require.Len(t, profile.Dates, 1)
+	assert.Equal(t, "May 14", profile.Dates[0].OriginalValue)
+	assert.Equal(t, "Birthday May 14", done.Items[4].Proposal.Quote)
 	var retired bool
 	require.NoError(t, f.st.DB().QueryRowContext(ctx, f.st.Rebind("SELECT superseded_at IS NOT NULL FROM person_dates WHERE id=?"), old.Envelope.ID).Scan(&retired))
 	assert.True(t, retired)

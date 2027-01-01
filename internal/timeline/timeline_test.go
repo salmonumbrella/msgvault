@@ -382,6 +382,7 @@ func TestTimelineDayRelationshipAnchorAndCalendarPermission(t *testing.T) {
 		assert.Contains(md, "2026-10-22 16:00-16:30 [meeting] Budget Sync") // Upcoming includes date
 		assert.Contains(md, "- 16:00-16:30 [meeting] Budget Sync")          // Dated day section stays clock-only
 		assert.Contains(md, "Looks great")
+		assert.Contains(md, "- [note:1] Met Alice about Q4 targets")
 	})
 
 	t.Run("delegated message.read without calendar.event.read omits meetings and forbids evt anchor", func(t *testing.T) {
@@ -445,7 +446,7 @@ func TestTimelineDayRelationshipAnchorAndCalendarPermission(t *testing.T) {
 
 		md := timeline.Markdown(tl)
 		assert.Contains(md, "2026-10-22 16:00-16:30 [meeting] Budget Sync")
-		assert.Contains(md, "2026-10-22 [note] Met Alice about Q4 targets")
+		assert.Contains(md, "2026-10-22 [note:1] Met Alice about Q4 targets")
 	})
 
 	t.Run("anchor view centers on exact message and before=0 after=0 skips surrounding meetings", func(t *testing.T) {

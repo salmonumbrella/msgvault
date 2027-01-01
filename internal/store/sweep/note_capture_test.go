@@ -59,6 +59,13 @@ func TestNoteCaptureRecovery(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "failed", capture.Status)
 	assert.Equal(t, "lease_lost", capture.FailureClass)
+	status, err := f.Work.PersonSweepOperationalStatus(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, status.LastFailure)
+	runs, err := f.Work.ListPersonSweepRuns(ctx, peoplesweep.RunFilter{Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	assert.Equal(t, f.RunID, runs[0].ID)
 }
 
 func TestNoteCapturePurposeUpgrade(t *testing.T) {

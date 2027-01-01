@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/msgvault/internal/clioutput"
@@ -96,35 +98,47 @@ func (r Runtime) noteDecisions(cmd *cobra.Command, accept, reject string) ([]gen
 func writeNoteCapture(w io.Writer, c generated.NoteCapture) error {
 	var out strings.Builder
 	fmt.Fprintf(&out, "Capture %d for person %d (%s, %d dropped)\n", c.ID, c.PersonID, c.Status, c.DroppedCount)
+	var example string
 	for _, item := range c.Items {
 		p := item.Proposal
-		value := clioutput.StringOrDash(p.Value)
+		prefix, value := "", clioutput.StringOrDash(p.Value)
+		current := clioutput.StringValue(item.CurrentValue)
 		switch p.Kind {
 		case "attribute":
-			value = clioutput.StringOrDash(p.Slug) + " = " + value
+			prefix = clioutput.StringOrDash(p.Slug) + " = "
 		case "contact_frequency":
 			if p.Days != nil {
 				value = fmt.Sprintf("%d days", *p.Days)
 			}
+			if current != "" {
+				current += " days"
+			}
 		case "date":
-			value = clioutput.StringOrDash(p.DateKind)
+			prefix = clioutput.StringOrDash(p.DateKind) + " "
 			if p.DateLabel != nil {
-				value += " " + *p.DateLabel
+				prefix += *p.DateLabel + " "
 			}
 			if p.Month != nil && p.Day != nil {
+				value = fmt.Sprintf("%s %d", time.Month(*p.Month), *p.Day)
 				if p.Year != nil {
-					value += fmt.Sprintf(" %04d-%02d-%02d", *p.Year, *p.Month, *p.Day)
-				} else {
-					value += fmt.Sprintf(" %02d-%02d", *p.Month, *p.Day)
+					value += fmt.Sprintf(", %04d", *p.Year)
 				}
 			}
+			current = captureDates(current)
 		case "reminder":
 			value = clioutput.StringOrDash(p.Title) + " due " + clioutput.StringOrDash(p.DueDate)
 		}
-		if item.CurrentValue != nil {
-			value += " (now " + *item.CurrentValue + ")"
+		if item.Decision == "pending" {
+			if current != "" && current != value {
+				value += " (now " + current + ")"
+			}
+			if p.Kind == "mention" {
+				example = fmt.Sprintf("%d=<person-id>", item.ID)
+			} else if example == "" {
+				example = strconv.FormatInt(item.ID, 10)
+			}
 		}
-		fmt.Fprintf(&out, "%d. %s %s — %q [%s", item.ID, p.Kind, value, p.Quote, item.Decision)
+		fmt.Fprintf(&out, "%d. %s %s%s — %q [%s", item.ID, p.Kind, prefix, value, p.Quote, item.Decision)
 		if item.Outcome != nil {
 			fmt.Fprintf(&out, ", %s", *item.Outcome)
 			if *item.Outcome == "changed_since_capture" {
@@ -133,9 +147,26 @@ func writeNoteCapture(w io.Writer, c generated.NoteCapture) error {
 		}
 		out.WriteString("]\n")
 	}
+	if example != "" {
+		fmt.Fprintf(&out, "Decide with msgvault person note decide %d --accept %s or --reject <item-id>\n", c.ID, example)
+	} else if c.Status == "reviewed" && len(c.Items) == 0 {
+		out.WriteString("No details found.\n")
+	}
 	if c.Status == "stale" {
 		out.WriteString("This note changed. Capture it again before accepting details.\n")
 	}
 	_, err := io.WriteString(w, textutil.SanitizeTerminalMultiline(out.String()))
 	return err
+}
+
+func captureDates(current string) string {
+	dates := strings.Split(current, ", ")
+	for i, date := range dates {
+		if d, err := time.Parse("--01-02", date); err == nil {
+			dates[i] = d.Format("January 2")
+		} else if d, err := time.Parse(time.DateOnly, date); err == nil {
+			dates[i] = d.Format("January 2, 2006")
+		}
+	}
+	return strings.Join(dates, ", ")
 }

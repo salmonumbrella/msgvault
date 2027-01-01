@@ -35,6 +35,11 @@ type captureAuthority struct {
 	driver      *workerRepairDriver
 	fingerprint string
 	until       int
+	unchecked   bool
+}
+
+func (a captureAuthority) HasSuccessfulPersonInferenceCheck(context.Context, string) (bool, error) {
+	return !a.unchecked, nil
 }
 
 func (a captureAuthority) HasActivePersonInferenceConsent(_ context.Context, fingerprint string) (bool, error) {
@@ -48,7 +53,7 @@ func TestNoteCaptureProviderGates(t *testing.T) {
 		calls int
 	}{
 		{"source", ErrNoteCaptureSourceNotAllowed, 0}, {"sensitive", ErrNoteCapturePolicyRefused, 0}, {"range", ErrNoteCapturePolicyRefused, 0},
-		{"old consent", ErrPersonSweepConsentRevoked, 0}, {"budget", ErrBudgetExceeded, 0},
+		{"unchecked", ErrNoteCaptureNotConfigured, 0}, {"old consent", ErrPersonSweepConsentRevoked, 0}, {"budget", ErrBudgetExceeded, 0},
 		{"withdrawn", ErrSharedOfferUnavailable, 0}, {"changed", ErrSharedOfferUnavailable, 0},
 		{"withdrawn repair", ErrSharedOfferUnavailable, 1}, {"changed repair", ErrSharedOfferUnavailable, 1}, {"revoked repair", ErrPersonSweepConsentRevoked, 1},
 		{"invalid repair", ErrNoteCaptureProviderFailed, 2},
@@ -74,7 +79,7 @@ func TestNoteCaptureProviderGates(t *testing.T) {
 			require.NoError(t, err)
 			bad := briefDriverResponse(json.RawMessage(`{"wrong":true}`), "bad")
 			driver := &workerRepairDriver{responses: []DriverResponse{bad, bad}}
-			auth := captureAuthority{driver: driver, fingerprint: profile.Fingerprint, until: 3}
+			auth := captureAuthority{driver: driver, fingerprint: profile.Fingerprint, until: 3, unchecked: test.name == "unchecked"}
 			if test.name == "old consent" {
 				auth.fingerprint = old.Fingerprint
 			}
@@ -104,6 +109,11 @@ func TestNoteCaptureProviderGates(t *testing.T) {
 			_, err = worker.CaptureNote(t.Context(), fixture, 7, 42)
 			require.ErrorIs(t, err, test.want)
 			assert.Equal(t, test.calls, driver.calls)
+			switch test.name {
+			case "source", "sensitive", "range", "unchecked", "old consent", "withdrawn", "changed":
+				assert.Empty(t, work.started)
+				assert.Empty(t, work.finished)
+			}
 			assert.Equal(t, test.calls > 0, fixture.started)
 			assert.False(t, fixture.finished)
 		})

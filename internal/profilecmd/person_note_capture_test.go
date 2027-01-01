@@ -5,10 +5,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/pkg/client/generated"
 )
 
 func TestNoteCaptureCommands(t *testing.T) {
@@ -26,7 +28,9 @@ func TestNoteCaptureCommands(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"id":9,"entry_id":42,"person_id":7,"status":"proposed","items":[{"id":1,"proposal":{"kind":"date","date_kind":"birthday","month":5,"day":14,"quote":"Birthday May 14"},"current_value":"--05-15","decision":"pending"}]}`)
+		_, _ = io.WriteString(w, `{"id":9,"entry_id":42,"person_id":7,"status":"proposed","items":[
+			{"id":7,"proposal":{"kind":"mention","value":"Sam","quote":"Sam"},"decision":"pending"},
+			{"id":1,"proposal":{"kind":"date","date_kind":"birthday","month":5,"day":14,"quote":"Birthday May 14"},"current_value":"--05-15","decision":"pending"}]}`)
 	}))
 	t.Cleanup(server.Close)
 	run := func(args ...string) (string, error) {
@@ -41,7 +45,8 @@ func TestNoteCaptureCommands(t *testing.T) {
 	out, err := run("capture", "42", "--person", "7")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "Capture 9")
-	assert.Contains(t, out, `1. date birthday 05-14 (now --05-15) — "Birthday May 14"`)
+	assert.Contains(t, out, `1. date birthday May 14 (now May 15) — "Birthday May 14"`)
+	assert.Contains(t, out, "msgvault person note decide 9 --accept 7=<person-id>")
 	out, err = run("decide", "9", "--accept", "1,3,4=17", "--reject", "2", "--json")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, `"entry_id":42`)
@@ -49,4 +54,24 @@ func TestNoteCaptureCommands(t *testing.T) {
 		_, err := run(args...)
 		assert.Error(t, err)
 	}
+}
+
+func TestNoteCaptureReviewOutput(t *testing.T) {
+	var out strings.Builder
+	c := generated.NoteCapture{ID: 9, Status: "reviewed"}
+	require.NoError(t, writeNoteCapture(&out, c))
+	assert.Contains(t, out.String(), "No details found.")
+	assert.NotContains(t, out.String(), "decide")
+	out.Reset()
+	c.Status = "proposed"
+	c.Items = []generated.NoteCaptureItem{
+		{ID: 1, Decision: "pending", Proposal: generated.NoteCaptureProposal{Kind: "attribute", Slug: new("how_we_met"), Value: new("At a wedding")}, CurrentValue: new("At a wedding")},
+		{ID: 2, Decision: "accepted", Proposal: generated.NoteCaptureProposal{Kind: "attribute", Value: new("new")}, CurrentValue: new("old")},
+		{ID: 3, Decision: "pending", Proposal: generated.NoteCaptureProposal{Kind: "contact_frequency", Days: new(int64(90))}, CurrentValue: new("90")},
+		{ID: 4, Decision: "pending", Proposal: generated.NoteCaptureProposal{Kind: "date", DateKind: new("birthday"), Month: new(int64(5)), Day: new(int64(14)), Year: new(int64(2000))}, CurrentValue: new("2000-05-14")},
+	}
+	require.NoError(t, writeNoteCapture(&out, c))
+	assert.NotContains(t, out.String(), "(now ")
+	assert.Contains(t, out.String(), "May 14, 2000")
+	assert.Contains(t, out.String(), "msgvault person note decide 9 --accept 1")
 }

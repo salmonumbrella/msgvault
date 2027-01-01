@@ -58,6 +58,25 @@ func (w *Worker) CaptureNote(ctx context.Context, store NoteCaptureStore, person
 		}
 		return 0, fmt.Errorf("%w: choose a note dated %s through %s", ErrNoteCapturePolicyRefused, profile.SourceSince, profile.SourceUntil)
 	}
+	req, err := NoteCaptureRequest(in, int64(w.Config.ExtractionMaxOutputTokens))
+	if err != nil {
+		return 0, err
+	}
+	if len(req.InputText) > maxStructuredInputBytes {
+		return 0, fmt.Errorf("%w: shorten the note to fit the provider input limit", ErrNoteCapturePolicyRefused)
+	}
+	prepared, err := w.Runner.PrepareStructured(ctx, req)
+	if err != nil {
+		return 0, errors.Join(ErrNoteCaptureNotConfigured, err)
+	}
+	execution, err := w.Runner.BeginStructuredExecution(ctx, prepared)
+	if err != nil {
+		return 0, errors.Join(ErrNoteCaptureNotConfigured, err)
+	}
+	send, err := execution.PrimaryCall(prepared)
+	if err != nil {
+		return 0, err
+	}
 	call := briefCall{runID: w.NewID(), attemptID: w.NewID(), profile: profile, resolvedAt: w.now(), lease: Lease{PersonID: personID}}
 	_, err = w.Store.StartPersonSweepRun(ctx, StartRun{
 		ID: call.runID, Kind: RunManual, Mode: RunIncremental, StartedAt: call.resolvedAt,
@@ -102,25 +121,6 @@ func (w *Worker) CaptureNote(ctx context.Context, store NoteCaptureStore, person
 			err = errors.Join(err, store.FailNoteCapture(cleanup, id, class))
 		}
 	}()
-	req, err := NoteCaptureRequest(in, int64(w.Config.ExtractionMaxOutputTokens))
-	if err != nil {
-		return 0, err
-	}
-	if len(req.InputText) > maxStructuredInputBytes {
-		return 0, fmt.Errorf("%w: shorten the note to fit the provider input limit", ErrNoteCapturePolicyRefused)
-	}
-	prepared, err := w.Runner.PrepareStructured(ctx, req)
-	if err != nil {
-		return 0, errors.Join(ErrNoteCaptureNotConfigured, err)
-	}
-	execution, err := w.Runner.BeginStructuredExecution(ctx, prepared)
-	if err != nil {
-		return 0, errors.Join(ErrNoteCaptureNotConfigured, err)
-	}
-	send, err := execution.PrimaryCall(prepared)
-	if err != nil {
-		return 0, err
-	}
 	purpose := ProviderCallPurposeNoteCapture
 	for ordinal := 0; ; ordinal++ {
 		current, reserveErr := w.reserveStructuredCall(ctx, call, PacketBatch{Request: req}, prepared, 1, ordinal, purpose)
