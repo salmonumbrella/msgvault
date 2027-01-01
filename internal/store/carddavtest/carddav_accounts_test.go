@@ -302,6 +302,202 @@ func TestCardDAVSetBookRolesUnsubscribeDeletesOnlyUntouchedImportedPeople(t *tes
 	}
 }
 
+// upgradeCardDAVBaselines reruns the upgrade that clears refilled baselines.
+func upgradeCardDAVBaselines(t *testing.T, st *store.Store) {
+	t.Helper()
+	_, err := st.DB().ExecContext(t.Context(), st.Rebind(`DELETE FROM applied_migrations WHERE name = ?`),
+		"carddav_refilled_baseline_v1")
+	require.NoError(t, err)
+	require.NoError(t, st.InitSchemaContext(t.Context()))
+}
+
+func replaceCardDAVTestAccount(t *testing.T, st *store.Store) {
+	t.Helper()
+	input := carddavfixture.RoleDiscovery()
+	input.Username = "bob"
+	_, _, err := st.ReplaceCardDAVDiscoveryContext(t.Context(), input)
+	require.NoError(t, err)
+}
+
+func TestCardDAVUnsubscribeImportedPerson(t *testing.T) {
+	for _, scenario := range []string{
+		"changed duplicate", "stored refill", "later book", "published then deleted",
+		"merge changed card", "account change", "untouched original first", "untouched resubscribe",
+		"untouched upgraded account change", "untouched upgraded duplicate", "merge keep remote",
+	} {
+		t.Run(scenario, func(t *testing.T) {
+			require := require.New(t)
+			ctx, st := t.Context(), testutil.NewTestStore(t)
+			account, books, err := st.ReplaceCardDAVDiscoveryContext(ctx, carddavfixture.RoleDiscovery())
+			require.NoError(err)
+			require.Len(books, 2)
+			subscribe := func(book int, on bool) {
+				require.NoError(st.SetCardDAVBookRolesContext(ctx, books[book].ID, store.CardDAVBookRoles{IsSubscribed: on}, nil))
+			}
+			name, phone := "Ada Example", ""
+			syncCard := func(book int, uid, etag, note string) *store.Person {
+				href := books[book].CanonicalURL + "ada.vcf"
+				carddavfixture.ApplyParticipantBindingCards(t, st, *account, books[book], carddavrecord.RemoteResource{
+					Href: href, RemoteUID: uid, RemoteETag: etag, SemanticHash: etag, DisplayName: name,
+					RemoteBody: []byte("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:" + uid + "\r\nFN:" + name + "\r\n" + note + "END:VCARD\r\n"),
+				})
+				return carddavfixture.BindingCardPerson(t, st, books[book], href)
+			}
+
+			subscribe(0, true)
+			ada := syncCard(0, boundRemoteUID, `"one"`, "")
+			last, uid := 1, boundRemoteUID
+			match := func(book int) {
+				subscribe(book, true)
+				require.Equal(ada.ID, syncCard(book, uid, `"one"`, "").ID)
+			}
+			switch scenario {
+			case "untouched upgraded account change":
+				// Book 1 creates the person, so the account change retires book 0's card first.
+				subscribe(0, false)
+				subscribe(1, true)
+				uid = "urn:uuid:10000000-0000-4000-8000-000000000002"
+				ada = syncCard(1, uid, `"one"`, "")
+				match(0)
+				upgradeCardDAVBaselines(t, st)
+				replaceCardDAVTestAccount(t, st)
+				_, err = st.GetPersonContext(ctx, ada.ID)
+				require.ErrorIs(err, store.ErrPersonNotFound)
+				return
+			case "untouched original first", "untouched resubscribe", "untouched upgraded duplicate":
+				match(1)
+				if scenario == "untouched resubscribe" {
+					subscribe(0, false)
+					match(0)
+					last = 0
+				}
+				subscribe(1-last, false)
+				_, err = st.GetPersonContext(ctx, ada.ID)
+				require.NoError(err)
+				if scenario == "untouched upgraded duplicate" {
+					upgradeCardDAVBaselines(t, st)
+					require.Equal(ada.ID, syncCard(last, uid, `"two"`, "NOTE:Updated\r\n").ID)
+				}
+				subscribe(last, false)
+				_, err = st.GetPersonContext(ctx, ada.ID)
+				require.ErrorIs(err, store.ErrPersonNotFound)
+				return
+			case "merge changed card", "account change", "merge keep remote":
+				switch scenario {
+				case "merge changed card":
+					name = "Ada Updated"
+					ada = syncCard(0, uid, `"two"`, "")
+				case "merge keep remote":
+					phone = "TEL:+15555550102\r\n"
+				}
+				uid = "urn:uuid:10000000-0000-4000-8000-000000000002"
+				subscribe(1, true)
+				survivor := syncCard(1, uid, `"one"`, phone)
+				mergeImportedPeople(t, st, survivor, ada)
+				ada = survivor
+				if scenario == "merge keep remote" {
+					upgradeCardDAVBaselines(t, st)
+					acceptChangedCardAfterRemovingPhone(t, st, books[1], ada.ID, uid)
+					last = 0
+				}
+				subscribe(1-last, false)
+				if scenario == "account change" {
+					ada = syncCard(last, uid, `"two"`, "TEL:+15555550102\r\n")
+					checkImportedPhoneRetiredOnAccountChange(t, st, ada.ID)
+					return
+				}
+			default:
+				_, err = st.UpdatePersonDisplayNameContext(ctx, ada.ID, ada.Revision, new("Aunt Ada"))
+				require.NoError(err)
+				switch scenario {
+				case "changed duplicate", "stored refill":
+					match(1)
+					subscribe(0, false)
+					require.Equal(ada.ID, syncCard(1, uid, `"two"`, "NOTE:Met at the fair\r\n").ID)
+					if scenario == "stored refill" {
+						// Older releases refilled the cleared baseline on refresh.
+						_, err = st.DB().ExecContext(ctx, st.Rebind(`UPDATE carddav_resources SET person_revision_at_bind =
+							(SELECT revision FROM persons WHERE id = ?) WHERE person_id = ?`), ada.ID, ada.ID)
+						require.NoError(err)
+						upgradeCardDAVBaselines(t, st)
+					}
+				case "published then deleted":
+					subscribe(0, false)
+					book := books[1]
+					require.NoError(st.SetCardDAVBookRolesContext(ctx, book.ID, store.CardDAVBookRoles{IsSubscribed: true, IsWriteTarget: true}, nil))
+					remote := carddavfixture.RemoteResource(book.CanonicalURL+"ada.vcf", uid, "Aunt Ada", "ada@example.test", `"one"`)
+					publishCardDAVTestPerson(t, st, book, ada.ID, remote)
+					last = 0
+					match(last)
+					current, err := carddavrepo.New(st.Core()).ListAddressBooks(ctx, account.ID)
+					require.NoError(err)
+					_, err = st.ApplyCardDAVSyncPlanContext(ctx, carddavrecord.SyncPlan{
+						AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
+						SyncRevision: current[1].SyncRevision, RemovedHrefs: []string{remote.Href},
+					})
+					require.NoError(err)
+				default:
+					subscribe(0, false)
+					match(last)
+				}
+			}
+			subscribe(last, false)
+			person, err := st.GetPersonContext(ctx, ada.ID)
+			require.NoError(err)
+			if scenario != "merge changed card" && scenario != "merge keep remote" {
+				assert.Equal(t, new("Aunt Ada"), person.DisplayName)
+			}
+		})
+	}
+}
+
+func mergeImportedPeople(t *testing.T, st *store.Store, survivor, absorbed *store.Person) {
+	t.Helper()
+	_, err := st.MergePersonsContext(t.Context(), store.PersonMergeRequest{
+		SurvivorID: survivor.ID, AbsorbedID: absorbed.ID, ExpectedSurvivorRevision: survivor.Revision,
+		ExpectedAbsorbedRevision: absorbed.Revision, Actor: "test", IdempotencyKey: "merge",
+	})
+	require.NoError(t, err)
+}
+
+func checkImportedPhoneRetiredOnAccountChange(t *testing.T, st *store.Store, personID int64) {
+	t.Helper()
+	ctx, require := t.Context(), require.New(t)
+	points, err := st.ListPersonContactPointsContext(ctx, personID, true)
+	require.NoError(err)
+	require.Contains(contactOriginalValues(points), "+15555550102")
+	replaceCardDAVTestAccount(t, st)
+	points, err = st.ListPersonContactPointsContext(ctx, personID, true)
+	require.NoError(err)
+	require.NotContains(contactOriginalValues(points), "+15555550102")
+	_, err = st.GetPersonContext(ctx, personID)
+	require.NoError(err)
+}
+
+func acceptChangedCardAfterRemovingPhone(t *testing.T, st *store.Store, book carddavrecord.AddressBook, personID int64, uid string) {
+	t.Helper()
+	ctx, require := t.Context(), require.New(t)
+	points, err := st.ListPersonContactPointsContext(ctx, personID, true)
+	require.NoError(err)
+	require.Len(points, 1)
+	require.NoError(st.SupersedePersonContactPointContext(ctx, personID, points[0].Envelope.ID, nil))
+	remote := carddavfixture.RemoteResource(book.CanonicalURL+"ada.vcf", uid, "Ada Example", "ada@example.test", `"two"`)
+	needed, err := st.CardDAVRemoteUpdateNeedsConflictContext(ctx, book.ID, remote.Href, remote)
+	require.NoError(err)
+	require.True(needed)
+	mapping, err := carddavrepo.New(st.Core()).GetResource(ctx, book.ID, remote.Href)
+	require.NoError(err)
+	capture := carddavfixture.ConflictCapture(mapping)
+	capture.LocalHash = storetest.MustPersonSnapshot(t, st, personID).Fingerprint
+	capture.RemoteBody = remote.RemoteBody
+	conflict, err := st.RecordCardDAVConflictContext(ctx, capture)
+	require.NoError(err)
+	_, err = st.ResolveCardDAVConflictRemoteContext(ctx, store.CardDAVConflictRemoteResolution{
+		ConflictID: conflict.ID, ExpectedMappingRevision: conflict.MappingRevision, Remote: remote,
+	})
+	require.NoError(err)
+}
+
 func TestCardDAVSetBookRolesUnsubscribePreservesUserLinkedImports(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -1315,9 +1511,15 @@ func settleCardDAVTestPublication(
 	var personID int64
 	require.NoError(t, st.DB().QueryRowContext(t.Context(), st.Rebind(`INSERT INTO persons (vcard_uid, display_name)
 		VALUES (?, ?) RETURNING id`), slug, "Settled Owner").Scan(&personID))
+	remote := carddavfixture.RemoteResource(book.CanonicalURL+slug+".vcf", slug, "Settled Owner", slug+"@example.test", `"settled"`)
+	publishCardDAVTestPerson(t, st, book, personID, remote)
+	return personID, remote
+}
+
+func publishCardDAVTestPerson(t *testing.T, st *store.Store, book carddavrecord.AddressBook, personID int64, remote carddavrecord.RemoteResource) {
+	t.Helper()
 	snapshot, err := st.LoadPersonVCardSnapshotContext(t.Context(), personID)
 	require.NoError(t, err)
-	remote := carddavfixture.RemoteResource(book.CanonicalURL+slug+".vcf", slug, "Settled Owner", slug+"@example.test", `"settled"`)
 	pending, err := st.PrepareCardDAVPublicationContext(t.Context(), store.CardDAVPublicationPlan{
 		PersonID: personID, Desired: true, AddressBookID: book.ID, Href: remote.Href,
 		OutgoingBody: remote.RemoteBody, OutgoingSemanticHash: remote.SemanticHash,
@@ -1327,7 +1529,6 @@ func settleCardDAVTestPublication(
 	require.NoError(t, st.CommitCardDAVPublicationContext(t.Context(), store.CardDAVCanonicalMutation{
 		Publication: *pending, Remote: remote,
 	}))
-	return personID, remote
 }
 
 func TestCardDAVDiscoveryPersistsRolesAndPrunesOnlyAfterCompleteReplacement(t *testing.T) {

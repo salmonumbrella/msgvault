@@ -457,9 +457,9 @@ func (s *Store) mergePersonsOnce(
 		if err := copyCardDAVPublishOptOutsTx(ctx, tx, absorbed.ID, survivor.ID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE carddav_resources SET person_id = ?, owns_display_name = FALSE WHERE person_id = ?`,
-			survivor.ID, absorbed.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE carddav_resources SET person_id = ?, owns_display_name = FALSE,
+			person_revision_at_bind = CASE WHEN person_revision_at_bind IS NOT NULL THEN CAST(? AS BIGINT) END
+			WHERE person_id = ?`, survivor.ID, survivor.Revision, absorbed.ID); err != nil {
 			return fmt.Errorf("rebind absorbed CardDAV resources: %w", err)
 		}
 		identityRevision, err := s.bumpIdentityRevisionContext(ctx, tx)

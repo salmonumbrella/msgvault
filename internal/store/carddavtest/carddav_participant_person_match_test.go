@@ -233,6 +233,13 @@ func TestCardDAVAdoptedNameOwnership(t *testing.T) {
 		resource, err := carddavrepo.New(st.Core()).GetResource(t.Context(), book.ID, card.Href)
 		require.NoError(err)
 		assert.False(resource.OwnsDisplayName)
+
+		// The upgrade clears this card's cleanup baseline. Replacing the account
+		// must still retire the contact details the card supplied.
+		upgradeCardDAVBaselines(t, st)
+		require.Positive(cardDAVImportedRows(t, st, archived.ID))
+		replaceCardDAVTestAccount(t, st)
+		assert.Zero(cardDAVImportedRows(t, st, archived.ID))
 	})
 }
 
