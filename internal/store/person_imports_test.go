@@ -76,10 +76,11 @@ func TestPersonImportSharedPhoneIsAtomic(t *testing.T) {
 	assert.Equal(t, PersonImportCounts{Created: 100, Review: 2}, r.Counts)
 	pairs, err := st.ListIdentityMatchCandidatesContext(ctx, []IdentityMatchState{IdentityMatchStateCandidate}, 10, 0)
 	require.NoError(t, err)
-	require.Len(t, pairs, 2)
-	for _, pair := range pairs {
-		assert.Equal(t, pairs[0].LeftID, pair.LeftID)
-	}
+	// The import lists both new contacts against the phone's owner; the scan
+	// after it then pairs those two, who share the phone as well.
+	require.Len(t, pairs, 3)
+	assert.Equal(t, pairs[0].LeftID, pairs[1].LeftID)
+	assert.Equal(t, []int64{pairs[0].RightID, pairs[1].RightID}, []int64{pairs[2].LeftID, pairs[2].RightID})
 }
 
 func TestPersonImportAmbiguousOrganization(t *testing.T) {

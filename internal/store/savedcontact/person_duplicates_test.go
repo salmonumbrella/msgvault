@@ -2,10 +2,12 @@ package savedcontact_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/contactfile"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
@@ -43,6 +45,24 @@ func TestDuplicateScanAfterImport(t *testing.T) {
 			assert.Equal(t, id, p.ID)
 		}
 	}
+}
+
+func TestDuplicateScanNotRepeatedOnImportReplay(t *testing.T) {
+	st, ctx := testutil.NewTestStore(t), t.Context()
+	in, err := contactfile.Parse(ctx, "google_csv", strings.NewReader("Name,Email 1 - Value\nCam,cam@example.com\n"))
+	require.NoError(t, err)
+	in.Receipt = "one-preview"
+	first, err := st.ImportPeopleContext(ctx, in, false)
+	require.NoError(t, err)
+	for range 2 {
+		_, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Ben Sample"})
+		require.NoError(t, err)
+	}
+	replay, err := st.ImportPeopleContext(ctx, in, false)
+	require.NoError(t, err)
+	assert.Equal(t, first, replay)
+	// The pair is still there to find, so the replay did not scan.
+	scanDuplicates(t, st, 1, 0)
 }
 
 func scanDuplicates(t *testing.T, st *store.Store, added, removed int) []store.IdentityMatchCandidate {
