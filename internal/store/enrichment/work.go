@@ -351,25 +351,26 @@ func (s *Store) claimWorkOnce(
 	return lease, err
 }
 
+// A coalesced row carries several trigger bits but one generation. Claims
+// and recovery must select the same cause for the request hash.
+var triggerPriority = [...]struct {
+	mask int64
+	kind personenrichment.TriggerKind
+}{
+	{16, personenrichment.TriggerManual},
+	{2, personenrichment.TriggerIdentity},
+	{4, personenrichment.TriggerExpiry},
+	{8, personenrichment.TriggerRefresh},
+	{1, personenrichment.TriggerTracked},
+}
+
 func triggerFromMaskAndGeneration(mask int64, generation string) (personenrichment.Trigger, error) {
-	// A coalesced row carries several trigger bits but one latest generation.
-	// Prefer the most specific latest cause for request hashing.
-	var kind personenrichment.TriggerKind
-	switch {
-	case mask&16 != 0:
-		kind = personenrichment.TriggerManual
-	case mask&2 != 0:
-		kind = personenrichment.TriggerIdentity
-	case mask&4 != 0:
-		kind = personenrichment.TriggerExpiry
-	case mask&8 != 0:
-		kind = personenrichment.TriggerRefresh
-	case mask&1 != 0:
-		kind = personenrichment.TriggerTracked
-	default:
-		return personenrichment.Trigger{}, errors.New("person enrichment work has invalid trigger mask")
+	for _, trigger := range triggerPriority {
+		if mask&trigger.mask != 0 {
+			return personenrichment.Trigger{Kind: trigger.kind, Generation: generation}, nil
+		}
 	}
-	return personenrichment.Trigger{Kind: kind, Generation: generation}, nil
+	return personenrichment.Trigger{}, errors.New("person enrichment work has invalid trigger mask")
 }
 
 func (s *Store) RenewLease(

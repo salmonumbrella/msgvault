@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/personenrichment"
+	"go.kenn.io/msgvault/internal/personfacts"
 	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/enrichment"
@@ -242,17 +243,9 @@ func TestPersonEnrichmentScheduleRegistersWithoutResolvingProviderCredentials(t 
 func TestPersonEnrichmentScheduleRealWorkerPollsAndRetriesAcrossRestart(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
-	f := storetest.New(t)
-	now := time.Now().UTC().Add(time.Minute).Truncate(time.Second)
-	config, profile, target := enrichmenttest.WorkerProfile(t, f, "a-restart", "RESTART_PROVIDER_KEY")
-	repo := enrichment.New(f.Store)
-	_, _, err := repo.GrantPersonEnrichmentConsent(t.Context(), profile.Fingerprint, "test")
-	require.NoError(err)
-	for _, email := range []string{"pending-person@example.test", "retry-person@example.test"} {
-		person := enrichmenttest.Person(t, f, email)
-		_, err = f.Store.SetPersonTrackingContext(t.Context(), person.ID, true)
-		require.NoError(err)
-	}
+	s := newRestartSchedule(t, "pending-person@example.test", "retry-person@example.test")
+	now := s.now
+	repo := s.repo
 	oldRun, _, err := repo.StartRun(t.Context(), personenrichment.RunStart{
 		Kind: "scheduled", RequestedBy: "real-worker-crash", RequestedAt: now.Add(-time.Hour),
 	})
@@ -261,7 +254,7 @@ func TestPersonEnrichmentScheduleRealWorkerPollsAndRetriesAcrossRestart(t *testi
 	requests := make(map[string]personenrichment.Request)
 	polls := make(map[string]int)
 	retryRequestID := ""
-	provider := &enrichmenttest.Provider{
+	s.provider = &enrichmenttest.Provider{
 		StartFunc: func(_ context.Context, request personenrichment.Request) (personenrichment.Attempt, error) {
 			jobID := "job:" + request.RequestHash[:16]
 			requestID := "request:" + request.RequestHash[:16]
@@ -280,60 +273,39 @@ func TestPersonEnrichmentScheduleRealWorkerPollsAndRetriesAcrossRestart(t *testi
 			polls[attempt.JobID]++
 			if attempt.RequestID == retryRequestID && polls[attempt.JobID] == 1 {
 				return personenrichment.Result{}, &personenrichment.ProviderError{
-					Provider: config.Name, RequestID: attempt.RequestID,
+					Provider: s.profile.Name, RequestID: attempt.RequestID,
 					Class: personenrichment.FailureTransient, RetryAfter: "1800",
 				}
 			}
-			return enrichmenttest.Result(t, requests[attempt.JobID], target,
+			return enrichmenttest.Result(t, requests[attempt.JobID], s.target,
 				attempt.RequestID, attempt.JobID), nil
 		},
 	}
-	factory := personenrichment.ProviderFactory(func(
-		personenrichment.ProviderConfig, string,
-	) (personenrichment.Provider, error) {
-		return provider, nil
-	})
-	first := enrichmenttest.Worker(t, f.Store, now, map[string]personenrichment.ProviderFactory{
-		config.Name: factory,
-	}, map[string]personenrichment.ProviderConfig{config.Name: config}, func(string) (string, bool) {
-		return "restart-secret", true
-	})
+	first := s.runner().Worker
 	for range 2 {
 		processed, runErr := first.RunOnce(t.Context(), oldRun.ID)
 		require.NoError(runErr)
 		require.True(processed)
 	}
 
-	now = now.Add(2 * time.Minute)
-	restarted := enrichmenttest.Worker(t, f.Store, now, map[string]personenrichment.ProviderFactory{
-		config.Name: factory,
-	}, map[string]personenrichment.ProviderConfig{config.Name: config}, func(string) (string, bool) {
-		return "restart-secret", true
-	})
-	runner := &schedule{Store: repo, Worker: restarted, CatchUpLimit: 200}
-	require.NoError(runner.Wake(t.Context(), now))
+	s.now = now.Add(2 * time.Minute)
+	require.NoError(s.wake(t.Context()))
 	old, err := repo.GetPersonEnrichmentRunContext(t.Context(), oldRun.ID)
 	require.NoError(err)
 	assert.Equal("running", old.State)
-	retryAttempt := scheduleAttemptByProviderRequestID(t, f.Store, retryRequestID)
+	retryAttempt := scheduleAttemptByProviderRequestID(t, s.st, retryRequestID)
 	require.NotNil(retryAttempt.NextActionAt)
 	futureRetry := *retryAttempt.NextActionAt
-	assert.True(futureRetry.After(now))
-	state, err := repo.PersonEnrichmentProviderStateContext(t.Context(), profile)
+	assert.True(futureRetry.After(s.now))
+	state, err := repo.PersonEnrichmentProviderStateContext(t.Context(), s.profile)
 	require.NoError(err)
 	assert.Equal(int64(1), state.Waiting)
 	for _, count := range polls {
 		assert.Equal(1, count)
 	}
 
-	now = futureRetry.Add(time.Second)
-	restarted = enrichmenttest.Worker(t, f.Store, now, map[string]personenrichment.ProviderFactory{
-		config.Name: factory,
-	}, map[string]personenrichment.ProviderConfig{config.Name: config}, func(string) (string, bool) {
-		return "restart-secret", true
-	})
-	runner = &schedule{Store: repo, Worker: restarted, CatchUpLimit: 200}
-	require.NoError(runner.Wake(t.Context(), now))
+	s.now = futureRetry.Add(time.Second)
+	require.NoError(s.wake(t.Context()))
 	old, err = repo.GetPersonEnrichmentRunContext(t.Context(), oldRun.ID)
 	require.NoError(err)
 	assert.Equal("succeeded", old.State)
@@ -346,20 +318,23 @@ func TestPersonEnrichmentScheduleRealWorkerPollsAndRetriesAcrossRestart(t *testi
 	assert.Equal(2, retryPolls)
 }
 
-type interruptedSchedule struct {
+type restartSchedule struct {
 	st            *store.Store
 	repo          *enrichment.Store
 	now           time.Time
-	wake          func(context.Context) error
+	profile       personenrichment.ProviderProfile
+	target        personfacts.TargetDescriptor
+	provider      *enrichmenttest.Provider
+	runner        func() *schedule
 	starts, polls []string
 }
 
-func interruptScheduledStart(t *testing.T, emails ...string) *interruptedSchedule {
+func newRestartSchedule(t *testing.T, emails ...string) *restartSchedule {
 	t.Helper()
 	f := storetest.New(t)
 	config, profile, target := enrichmenttest.WorkerProfile(t, f, "restart", "RESTART_PROVIDER_KEY")
-	s := &interruptedSchedule{
-		st: f.Store, repo: enrichment.New(f.Store),
+	s := &restartSchedule{
+		st: f.Store, repo: enrichment.New(f.Store), profile: profile, target: target,
 		now: time.Now().UTC().Add(time.Minute).Truncate(time.Second),
 	}
 	_, _, err := s.repo.GrantPersonEnrichmentConsent(t.Context(), profile.Fingerprint, "test")
@@ -376,10 +351,33 @@ func interruptScheduledStart(t *testing.T, emails ...string) *interruptedSchedul
 	require.NoError(t, err)
 	require.Len(t, due, len(emails))
 
+	s.runner = func() *schedule {
+		worker := enrichmenttest.Worker(t, f.Store, s.now, map[string]personenrichment.ProviderFactory{
+			config.Name: func(personenrichment.ProviderConfig, string) (personenrichment.Provider, error) {
+				return s.provider, nil
+			},
+		}, map[string]personenrichment.ProviderConfig{config.Name: config}, func(string) (string, bool) {
+			return "synthetic", true
+		})
+		return &schedule{
+			Store: s.repo, Worker: worker, CatchUpLimit: 200,
+			ActiveProfileFingerprints: []string{profile.Fingerprint},
+		}
+	}
+	return s
+}
+
+func (s *restartSchedule) wake(ctx context.Context) error {
+	return s.runner().Wake(ctx, s.now)
+}
+
+func interruptScheduledStart(t *testing.T, emails ...string) *restartSchedule {
+	t.Helper()
+	s := newRestartSchedule(t, emails...)
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	var accepted personenrichment.Request
-	provider := &enrichmenttest.Provider{
+	s.provider = &enrichmenttest.Provider{
 		StartFunc: func(call context.Context, req personenrichment.Request) (personenrichment.Attempt, error) {
 			s.starts = append(s.starts, req.Identity.Email)
 			switch req.Identity.Email {
@@ -397,7 +395,7 @@ func interruptScheduledStart(t *testing.T, emails ...string) *interruptedSchedul
 					ProgramFingerprint: enrichmenttest.ProgramFingerprint(t),
 				}, nil
 			}
-			result := enrichmenttest.Result(t, req, target, "immediate", "")
+			result := enrichmenttest.Result(t, req, s.target, "immediate", "")
 			return personenrichment.Attempt{
 				State: personenrichment.AttemptComplete, RequestID: result.RequestID,
 				AdapterVersion: result.AdapterVersion, SchemaVersion: result.SchemaVersion,
@@ -406,18 +404,8 @@ func interruptScheduledStart(t *testing.T, emails ...string) *interruptedSchedul
 		},
 		PollFunc: func(_ context.Context, a personenrichment.Attempt) (personenrichment.Result, error) {
 			s.polls = append(s.polls, a.JobID)
-			return enrichmenttest.Result(t, accepted, target, a.RequestID, a.JobID), nil
+			return enrichmenttest.Result(t, accepted, s.target, a.RequestID, a.JobID), nil
 		},
-	}
-	s.wake = func(ctx context.Context) error {
-		worker := enrichmenttest.Worker(t, f.Store, s.now, map[string]personenrichment.ProviderFactory{
-			config.Name: func(personenrichment.ProviderConfig, string) (personenrichment.Provider, error) {
-				return provider, nil
-			},
-		}, map[string]personenrichment.ProviderConfig{config.Name: config}, func(string) (string, bool) {
-			return "synthetic", true
-		})
-		return (&schedule{Store: s.repo, Worker: worker, CatchUpLimit: 200}).Wake(ctx, s.now)
 	}
 	require.ErrorIs(t, s.wake(ctx), context.Canceled)
 	attempts, err := s.repo.ListPersonEnrichmentAttemptsContext(t.Context(), enrichment.PersonEnrichmentAttemptFilter{
@@ -428,7 +416,7 @@ func interruptScheduledStart(t *testing.T, emails ...string) *interruptedSchedul
 	return s
 }
 
-func (s *interruptedSchedule) restart(t *testing.T) {
+func (s *restartSchedule) restart(t *testing.T) {
 	t.Helper()
 	n, err := s.repo.RecoverPersonEnrichmentRunsContext(t.Context(), s.now.Add(time.Second))
 	require.NoError(t, err)
@@ -481,21 +469,42 @@ func TestPersonEnrichmentScheduleRecoversArchiveAlreadyStuck(t *testing.T) {
 }
 
 func TestPersonEnrichmentSchedulePendingAlongsideInterruptedStart(t *testing.T) {
-	s := interruptScheduledStart(t, "pending@example.test", "ana@example.test")
-	before := scheduleAttemptByProviderRequestID(t, s.st, "accepted")
-	require.Equal(t, "pending", before.State)
-	require.NotNil(t, before.ProviderJobID)
-	require.Equal(t, "job-1", *before.ProviderJobID)
-	require.NotNil(t, before.NextActionAt)
-	s.restart(t)
-	require.True(t, before.NextActionAt.Before(s.now))
-	after := scheduleAttemptByProviderRequestID(t, s.st, "accepted")
-	assert.Equal(t, "pending", after.State)
-	assert.Equal(t, before.ProviderJobID, after.ProviderJobID)
-	require.NoError(t, s.wake(t.Context()))
-	assert.Equal(t, []string{"job-1"}, s.polls)
-	assert.Equal(t, []string{"pending@example.test", "ana@example.test"}, s.starts)
-	assert.Equal(t, "succeeded", scheduleAttemptByProviderRequestID(t, s.st, "accepted").State)
+	for _, state := range []string{"pending", "retry_wait"} {
+		t.Run(state, func(t *testing.T) {
+			s := interruptScheduledStart(t, "pending@example.test", "ana@example.test")
+			before := scheduleAttemptByProviderRequestID(t, s.st, "accepted")
+			require.Equal(t, "pending", before.State)
+			require.NotNil(t, before.ProviderJobID)
+			require.Equal(t, "job-1", *before.ProviderJobID)
+			require.NotNil(t, before.NextActionAt)
+			if state == "retry_wait" {
+				// Claim only the accepted job, leaving the interrupted start untouched.
+				s.now = *before.NextActionAt
+				lease, err := s.repo.ClaimWork(t.Context(), personenrichment.ClaimOptions{
+					RunID: before.RunID, Owner: "poll", ProviderName: s.profile.Name, Paused: true,
+					ProfileFingerprint: s.profile.Fingerprint, Now: s.now, LeaseDuration: time.Minute,
+				})
+				require.NoError(t, err)
+				require.NotNil(t, lease)
+				require.NoError(t, s.repo.ScheduleRetry(t.Context(), lease.Token, personenrichment.RetryUpdate{
+					Failure:      personenrichment.SafeFailure{Class: personenrichment.FailureTransient},
+					NextActionAt: s.now.Add(time.Minute),
+				}))
+				before = scheduleAttemptByProviderRequestID(t, s.st, "accepted")
+				require.Equal(t, state, before.State)
+				require.NotNil(t, before.NextActionAt)
+			}
+			s.restart(t)
+			require.True(t, before.NextActionAt.Before(s.now))
+			after := scheduleAttemptByProviderRequestID(t, s.st, "accepted")
+			assert.Equal(t, state, after.State)
+			assert.Equal(t, before.ProviderJobID, after.ProviderJobID)
+			require.NoError(t, s.wake(t.Context()))
+			assert.Equal(t, []string{"job-1"}, s.polls)
+			assert.Equal(t, []string{"pending@example.test", "ana@example.test"}, s.starts)
+			assert.Equal(t, "succeeded", scheduleAttemptByProviderRequestID(t, s.st, "accepted").State)
+		})
+	}
 }
 
 func TestPersonEnrichmentScheduleRealWorkerIsolatesProviderCredentialsAndFailure(t *testing.T) {

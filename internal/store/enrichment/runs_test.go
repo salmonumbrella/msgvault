@@ -310,7 +310,7 @@ func TestPersonEnrichmentRecoveryDropsOnlySettledTrigger(t *testing.T) {
 	for _, tc := range []struct {
 		later personenrichment.TriggerKind
 		kept  int
-	}{{personenrichment.TriggerExpiry, 0}, {personenrichment.TriggerManual, 1}} {
+	}{{personenrichment.TriggerExpiry, 0}, {personenrichment.TriggerManual, 1}, {personenrichment.TriggerIdentity, 1}} {
 		t.Run(string(tc.later), func(t *testing.T) {
 			f := newEnrichmentWorkFixture(t)
 			run := f.startRun(t, "interrupted")
@@ -326,13 +326,26 @@ func TestPersonEnrichmentRecoveryDropsOnlySettledTrigger(t *testing.T) {
 			start.Trigger = lease.Trigger
 			_, _, err := f.repo.BeginAttempt(t.Context(), lease.Token, start)
 			require.NoError(t, err)
+			// Recreate a stranded row unless the newer revision arrived mid-lookup.
+			if tc.later != personenrichment.TriggerIdentity {
+				_, err = f.repo.RecoverPersonEnrichmentRunsContext(t.Context(), f.now)
+				require.NoError(t, err)
+				put(identity)
+			}
+			later := personenrichment.Trigger{Kind: tc.later, Generation: "later"}
+			put(later)
 			_, err = f.repo.RecoverPersonEnrichmentRunsContext(t.Context(), f.now)
 			require.NoError(t, err)
-
-			put(identity)
-			put(personenrichment.Trigger{Kind: tc.later, Generation: "later"})
-			_, err = f.repo.RecoverPersonEnrichmentRunsContext(t.Context(), f.now)
-			require.NoError(t, err)
+			if tc.later == personenrichment.TriggerIdentity {
+				next := f.startRun(t, "restarted")
+				lease := f.claim(t, next.ID, "restarted-daemon")
+				require.Equal(t, later, lease.Trigger)
+				start := testAttemptStart(&f, next.ID, "b")
+				start.Trigger = lease.Trigger
+				_, created, err := f.repo.BeginAttempt(t.Context(), lease.Token, start)
+				require.NoError(t, err)
+				assert.True(t, created)
+			}
 			assert.Len(t, f.work(t), tc.kept)
 		})
 	}

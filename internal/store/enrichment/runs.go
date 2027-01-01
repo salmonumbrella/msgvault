@@ -532,7 +532,10 @@ func (s *Store) RecoverPersonEnrichmentRunsContext(ctx context.Context, recovere
 		}
 		// Work whose request already ended as an uncertain start can never begin
 		// again. This also clears rows left behind by earlier versions.
-		// Match the trigger priority in triggerFromMaskAndGeneration.
+		var cases strings.Builder
+		for _, trigger := range triggerPriority {
+			fmt.Fprintf(&cases, " WHEN (person_enrichment_work.trigger_mask & %d) <> 0 THEN '%s'", trigger.mask, trigger.kind)
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM person_enrichment_work
 			WHERE active_attempt_id IS NULL AND EXISTS (
 				SELECT 1 FROM person_enrichment_attempts a
@@ -540,12 +543,7 @@ func (s *Store) RecoverPersonEnrichmentRunsContext(ctx context.Context, recovere
 				  AND a.profile_fingerprint = person_enrichment_work.profile_fingerprint
 				  AND a.state = 'uncertain_start'
 				  AND a.trigger_generation = person_enrichment_work.trigger_generation
-				  AND a.trigger_kind = CASE
-					WHEN (person_enrichment_work.trigger_mask & 16) <> 0 THEN 'manual'
-					WHEN (person_enrichment_work.trigger_mask & 2) <> 0 THEN 'identity'
-					WHEN (person_enrichment_work.trigger_mask & 4) <> 0 THEN 'claim_expiry'
-					WHEN (person_enrichment_work.trigger_mask & 8) <> 0 THEN 'refresh'
-					ELSE 'tracked' END)`); err != nil {
+				  AND a.trigger_kind = CASE`+cases.String()+` END)`); err != nil {
 			return fmt.Errorf("delete work for uncertain person enrichment starts: %w", err)
 		}
 		return nil
