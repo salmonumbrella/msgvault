@@ -1460,6 +1460,43 @@ describe('AppShell', () => {
       expect(document.title).toBe('Messages · msgvault');
     });
 
+    it('opens the email body in Messages when clicked in Timeline', async () => {
+      const state = shellState('timeline');
+      const sentAt = '2026-12-31T18:00:00Z';
+      const body = 'Meet me at the garden cafe at noon.';
+      const message = {
+        id: 1, conversation_id: 1, subject: 'Lunch plan', tab_title: 'Lunch plan', sent_at: sentAt,
+        message_type: 'email', from: 'Alex Rivera <alex@example.test>', to: ['owner@example.test'], body, attachments: [],
+      };
+      const row = {
+        ...entry(1), key: 'source:1:message:mbox-lunch-1-m', kind: 'email', source_type: 'mbox',
+        anchor_message_id: 1, conversation_id: 1, conversation_type: 'email_thread', occurred_at: sentAt,
+        title: message.subject, preview: body,
+      };
+      const client = createAPIClient(async input => {
+        const path = new URL((input as Request).url).pathname;
+        if (path.endsWith('/timeline')) return Response.json({
+          mode: 'day', timezone: 'UTC', window: { from: '2026-12-31', to: '2026-12-31' },
+          days: [{ date: '2026-12-31', bursts: [{
+            kind: 'burst', ref: 'conv:1', anchor_ref: 'msg:1', time: sentAt,
+            open: [{ tool: 'list_messages', args: { conversation_id: 1 } }, { tool: 'get_message', args: { id: 1 } }],
+            burst: {
+              channel: 'email', inbound: 1, outbound: 0, message_count: 1, first_at: sentAt, last_at: sentAt,
+              subject: message.subject, untrusted_text: { text: body }, anchor_message_id: 1,
+            },
+          }] }],
+        });
+        if (path.endsWith('/messages/1')) return Response.json(message);
+        if (path.endsWith('/conversations/1')) return Response.json({ id: 1, anchor_id: 1, messages: [message], total: 1, has_before: false, has_after: false });
+        return Response.json(exploreResponse({ rows: [row], total_count: 1 }));
+      });
+      render(AppShell, { client, state });
+      await fireEvent.click(await screen.findByRole('link', { name: body }));
+      const pane = await screen.findByRole('complementary', { name: /Reading pane/ });
+      await within(pane).findByText(body);
+      expect(state.current.workspace).toBe('everything');
+    });
+
     it('archive selection uses its message tab_title', async () => {
       const state = shellState('everything');
       state.commitNavigation({ selectedRow: 'recording:1' });
