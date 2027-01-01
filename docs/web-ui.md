@@ -1000,25 +1000,27 @@ the daemon restarts, old browser sessions end and the login screen appears.
 
 **Settings → Backups** shows whether the daemon's
 [scheduled backups](usage/backup.md#scheduled-backups) are working, and lists
-your snapshots. Set the backup folder in `config.toml` first.
+your snapshots. [Create a backup folder and set it in
+`config.toml`](usage/backup.md#scheduled-backups) first.
 
 | Status | Meaning |
 |---|---|
 | **On time** | No scheduled time has passed since the newest snapshot. |
 | **Overdue** | A scheduled time has passed since the newest snapshot. |
 | **Running** | The daemon is taking or checking a backup, or waiting for other work to finish. |
-| **Failed** | The daemon's last backup failed or didn't pass its check, you haven't taken a newer snapshot, and its own snapshot hasn't passed a later check. Also shown if the daemon couldn't save its last result. |
+| **Failed** | The newest snapshot didn't pass the daemon's check, or the daemon's last backup failed and there is no newer snapshot. Also shown if the daemon couldn't save its last result. |
 | **Never run** | The backup folder has no snapshots. |
-| **Unknown** | No schedule is set, or the daemon can't read the backup folder or its last result. |
+| **Unknown** | No schedule is set, or the daemon can't read the backup folder or its saved results. |
 
 **Back up now** takes a backup even if none is due, and removes older snapshots
 as a scheduled backup does. It needs a schedule. Without one, run
 `msgvault backup create`.
 
 Under **Check**, **Checked** marks the last snapshot that passed the daemon's
-check and **Problem** marks one that the last backup took and that failed it.
-The daemon doesn't keep earlier results, so other snapshots show **No result**.
-To check them all, run `msgvault backup verify --all`.
+check. **Problem** marks one that failed it, and stays until the daemon checks
+that snapshot again and it passes. Other snapshots show **No result**, even if
+they passed earlier. To check them all, run `msgvault backup verify --all`. It
+prints its results and doesn't change this page.
 
 ### Provider policies and credentials
 

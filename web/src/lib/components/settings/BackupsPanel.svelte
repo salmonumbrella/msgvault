@@ -77,7 +77,7 @@
     {#if unreachable}
       <InlineNotice message="Can't reach msgvault. Trying again…" />
     {:else if startError !== undefined}
-      <InlineNotice message="Couldn't start a backup. msgvault may be restarting." details={startError} />
+      <InlineNotice message="Couldn't start a backup." details={startError} />
     {:else if summary.notice}
       <InlineNotice tone={summary.notice} message={summary.text} details={status.error} />
     {:else if status.prune_failed}
@@ -119,7 +119,7 @@
             onclick={() => void backUpNow()}
           />
           {#if status.keep > 0}
-            <p class="muted">Keeps the newest {status.keep} snapshots and any they need to restore. Removes the rest, including ones you took yourself.</p>
+            <p class="muted">Keeps the newest {status.keep}, plus any needed to restore them. Removes other snapshots, including ones you took yourself.</p>
           {/if}
         </div>
       {/if}

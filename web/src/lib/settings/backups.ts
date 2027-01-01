@@ -15,7 +15,7 @@ export interface BackupSummary {
   notice?: 'warning' | 'error';
 }
 
-// The daemon keeps only its latest check result, so an older snapshot may have passed one.
+// The daemon keeps only its latest pass, so an older snapshot may have passed one.
 const CHECKS: Readonly<Record<BackupSnapshotCheck, BackupChip>> = {
   checked: { label: 'Checked', tone: 'success' },
   failed: { label: 'Problem', tone: 'danger' },
@@ -59,7 +59,7 @@ export function backupSummary(status: BackupStatusResponse): BackupSummary {
     case 'overdue':
       return {
         chip: { label: 'Overdue', tone: 'warning' },
-        text: 'A scheduled time has passed since the last backup.',
+        text: 'A scheduled time has passed since the newest snapshot.',
       };
     case 'on_time':
       return { chip: { label: 'On time', tone: 'success' }, text: '' };

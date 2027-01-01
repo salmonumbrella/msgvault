@@ -25,7 +25,7 @@ describe('backupSummary', () => {
   it.each([
     [{ state: 'on_time' }, 'On time', 'success', '', undefined],
     [{ state: 'never_run' }, 'Never run', 'muted', '', undefined],
-    [{ state: 'overdue' }, 'Overdue', 'warning', 'A scheduled time has passed since the last backup.', undefined],
+    [{ state: 'overdue' }, 'Overdue', 'warning', 'A scheduled time has passed since the newest snapshot.', undefined],
     [
       { state: 'running' },
       'Running',

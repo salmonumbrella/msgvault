@@ -3521,7 +3521,7 @@ below live under `[data].data_dir` (which defaults to the home directory), and
 | `tokens/server-api-key` | Persisted daemon API key, reused on later loopback and non-loopback starts |
 | `logs/` | Structured log files (when [file logging](/docs/configuration/#log) is enabled) |
 | `analytics/` | Parquet cache files for Web UI and TUI analytical views |
-| `backup-status.json` | Result of the daemon's latest [backup](usage/backup.md#if-a-backup-fails) and the last snapshot that passed its check |
+| `backup-status.json` | Result of the daemon's latest [backup](usage/backup.md#if-a-backup-fails), the last snapshot that passed its check, and any that failed it |
 | `omi/` | Omi request pacing and provider cooldowns per backend and API key, shared by scheduled and manual syncs |
 
 ## Example configuration

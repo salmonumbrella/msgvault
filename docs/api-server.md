@@ -3767,8 +3767,6 @@ snapshots in the backup repository, newest first. Owner-only.
   "schedule": "0 3 * * *",
   "keep": 7,
   "state": "on_time",
-  "check_failed": false,
-  "prune_failed": false,
   "snapshots": [
     {
       "snapshot_id": "EXAMPLE_SNAPSHOT_ID",
@@ -3779,32 +3777,41 @@ snapshots in the backup repository, newest first. Owner-only.
       "check": "checked"
     }
   ],
-  "running": false,
   "next_run": "2027-01-02T03:00:00Z"
 }
 ```
 
 `repo`, `schedule`, and `keep` are the values the daemon is using, which can
-differ from `config.toml` until it restarts. `state` is one of:
+differ from `config.toml` until it restarts. `state` is the first of these
+that applies:
 
 | State | Meaning |
 |---|---|
 | `none` | No repository is set. |
-| `unknown` | No schedule is set, or the daemon couldn't read the repository or its last result. `error` is set if a read failed. |
-| `failed` | The daemon's last backup failed, no later snapshot replaces it, and its own snapshot hasn't passed a later check. Also used if the daemon couldn't save its last result. `check_failed` is true if the saved result says the snapshot didn't pass the check. |
+| `running` | A backup is running or waiting to start, or the daemon is checking whether one is due. |
+| `unknown` | The daemon couldn't read the repository or its saved results. `error` says why. |
+| `failed` | The newest snapshot didn't pass the daemon's check, the daemon's last backup failed and there is no newer snapshot, or the daemon couldn't save its last result. `error` says why. A failed backup stops counting if its own snapshot passes a later check. |
 | `never_run` | The repository has no snapshots. |
-| `overdue` | A scheduled time has passed since the newest snapshot. |
+| `unknown` | No schedule is set. |
+| `overdue` | A scheduled time has passed since the newest snapshot, or that snapshot is dated in the future. |
 | `on_time` | No scheduled time has passed since the newest snapshot. |
 
-`running` is also true while a backup is waiting to start, or while the daemon
-only checks whether one is due. `next_run` is absent without a schedule. If
-`prune_failed` is true, the backup passed its check but removing older
-snapshots failed, and `error` says why. A snapshot's `check` is `checked` for
-the last one that passed the daemon's check, `failed` for one the last backup
-took that didn't pass, and `not_checked` for the rest, because the daemon
-doesn't keep earlier results.
+These fields appear only when they apply:
 
-An unreadable repository still returns `200`, with `error` set.
+- `next_run`: the next scheduled time.
+- `attempted_at`: when the failed backup started, or the date of the newest
+  snapshot at that time if that is later. Absent if `state` is `failed` for
+  another reason.
+- `prune_failed`: `true` if the daemon's last backup passed its check but
+  removing older snapshots failed. `error` says why.
+
+A snapshot's `check` is `checked` for the last one that passed the daemon's
+check, and `failed` for any that didn't pass, until the daemon checks it again
+and it passes. The rest are `not_checked`: the daemon keeps only its latest
+pass, so they may have passed earlier.
+
+An unreadable repository still returns `200`. The route also answers while a
+backup holds other API reads.
 
 ---
 
@@ -3814,7 +3821,7 @@ An unreadable repository still returns `200`, with `error` set.
 
 Takes a backup even if none is due, then checks it and applies `keep` as a
 scheduled backup does. Owner-only. It returns `202` at once; poll
-`GET /api/v1/backups` until `running` is false.
+`GET /api/v1/backups` until `state` is no longer `running`.
 
 **Response (202 Accepted):**
 
@@ -3825,9 +3832,8 @@ scheduled backup does. Owner-only. It returns `202` at once; poll
 ```
 
 `disposition` has the same values as for
-[account sync](#post-apiv1syncaccount). A request made during a backup adds
-no second one if that backup succeeds, unless a scheduled time has passed
-since it started.
+[account sync](#post-apiv1syncaccount). A request made while a backup waits to
+start joins it. Requests made while one is running take one more after it.
 
 | Status | Error | Meaning |
 |---|---|---|

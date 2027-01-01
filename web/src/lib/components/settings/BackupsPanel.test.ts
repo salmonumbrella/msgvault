@@ -55,7 +55,7 @@ describe('BackupsPanel', () => {
     expect(screen.getByText('On time')).toBeDefined();
     expect(screen.getByText('2 KB')).toBeDefined();
     expect(
-      screen.getByText('Keeps the newest 7 snapshots and any they need to restore. Removes the rest, including ones you took yourself.'),
+      screen.getByText('Keeps the newest 7, plus any needed to restore them. Removes other snapshots, including ones you took yourself.'),
     ).toBeDefined();
   });
 
@@ -95,7 +95,7 @@ describe('BackupsPanel', () => {
 
     await fireEvent.click(button()!);
 
-    expect(await screen.findByText("Couldn't start a backup. msgvault may be restarting.")).toBeDefined();
+    expect(await screen.findByText("Couldn't start a backup.")).toBeDefined();
     expect(screen.getByText('scheduler stopped')).toBeDefined();
   });
 
