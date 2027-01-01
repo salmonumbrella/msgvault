@@ -1,9 +1,14 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"net/http"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -16,7 +21,18 @@ import (
 
 func TestMCPPersonReminders(t *testing.T) {
 	f := storetest.NewOn(t, lendTestArchive(t))
-	backend, ben := newPersonRecord(t, f, "ben@example.test", nil)
+	var createBody atomic.Value
+	backend, ben := newPersonRecord(t, f, "ben@example.test", func(r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/reminders") && r.URL.Query().Get("dry_run") != "true" {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				assert.Fail(t, "read reminder request", "%v", err)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			createBody.Store(string(body))
+		}
+	})
 	ada, _, err := f.Store.CreatePersonFromParticipantWithDisplayNameContext(t.Context(), f.EnsureParticipant("ada@example.test", "", "example.test"), new("Ada"))
 	require.NoError(t, err)
 	var approvals []string
@@ -33,22 +49,27 @@ func TestMCPPersonReminders(t *testing.T) {
 	}
 	const date = "2026-10-15"
 	text := fmt.Sprintf("Called @[Ada](person:%d) and @[Ben](person:%d) about the trail map", ada.ID, ben)
-	note := map[string]any{"person_ids": []int64{ada.ID}, "date": date, "kind": "call", "text": text}
+	note := map[string]any{"person_ids": []int64{ada.ID}, "date": date, "kind": "call", "text": "  " + text + "\n"}
 	entry := loopToolOutput[generated.DailyNoteEntry](t, call("log_person_note", note))
+	assert.Equal(t, text, entry.Body)
 	assert.Equal(t, "mcp", entry.Author)
 	assert.Equal(t, "call", string(entry.Kind))
 	assert.ElementsMatch(t, []int64{ada.ID, ben}, entry.PersonIds)
 	require.Len(t, approvals, 1)
-	assert.JSONEq(t, fmt.Sprintf(`{"operation":"log_person_note","date":%q,"kind":"call","text":%q,"person_ids":[%d,%d]}`, date, text, ben, ada.ID), approvals[0])
+	assert.JSONEq(t, fmt.Sprintf(`{"operation":"log_person_note","date":%q,"kind":"call","text":%q,"people":[{"person_id":%d,"name":"unnamed person"},{"person_id":%d,"name":"Ada"}]}`, date, text, ben, ada.ID), approvals[0])
 	for _, id := range entry.PersonIds {
 		result := loopToolOutput[map[string]any](t, call("timeline", map[string]any{"with": fmt.Sprintf("person:%d", id), "date": date}))
 		assert.Contains(t, result["markdown"], "trail map")
 	}
 	delete(note, "kind")
-	note["person_ids"] = []int64{ada.ID, 999999}
-	assert.Equal(t, "not_found", loopToolFailure(t, call("log_person_note", note))["error"])
+	action = "decline"
+	assert.True(t, call("log_person_note", note).IsError)
+	action = "accept"
 	require.Len(t, approvals, 2)
 	assert.Contains(t, approvals[1], `"kind":"note"`)
+	note["person_ids"] = []int64{ada.ID, 999999}
+	assert.Equal(t, "not_found", loopToolFailure(t, call("log_person_note", note))["error"])
+	assert.Len(t, approvals, 2)
 	entries, err := f.Store.ListDailyNoteEntriesContext(t.Context(), date, 10, 0)
 	require.NoError(t, err)
 	assert.Len(t, entries, 1)
@@ -79,9 +100,9 @@ func TestMCPPersonReminders(t *testing.T) {
 	added := loopToolOutput[generated.PersonReminder](t, call("add_person_reminder", map[string]any{"person_id": ada.ID, "text": "Send the deck next Tuesday"}))
 	assert.Equal(t, "Send the deck", added.Title)
 	require.Len(t, approvals, before+2)
-	for _, s := range []string{"Ada", added.Title, added.DueDate} {
-		assert.Contains(t, approvals[before+1], s)
-	}
+	assert.JSONEq(t, fmt.Sprintf(`{"operation":"add_person_reminder","person_id":%d,"person_name":"Ada","title":%q,"due_date":%q}`, ada.ID, added.Title, added.DueDate), approvals[before+1])
+	body, _ := createBody.Load().(string)
+	assert.JSONEq(t, fmt.Sprintf(`{"title":%q,"due_date":%q}`, added.Title, added.DueDate), body)
 	assert.Equal(t, []generated.PersonReminder{added}, list(map[string]any{"person_id": ada.ID, "due_on_or_before": added.DueDate}))
 	const until = "2099-12-01"
 	snoozed := loopToolOutput[generated.PersonReminder](t, call("snooze_person_reminder", map[string]any{"reminder_id": added.ID, "until": until}))
@@ -106,6 +127,7 @@ func TestMCPPersonReminderDiscovery(t *testing.T) {
 	require.NoError(t, err)
 	for _, tc := range []struct{ id, name, query, body string }{
 		{"createDayEntry", "log_person_note", "", "author"},
+		{"getPersonProfile", "log_person_note", "", ""},
 		{"listReminders", "list_person_reminders", "due_on_or_before", ""},
 		{"createPersonReminder", "add_person_reminder", "dry_run", "due_date"},
 		{"completeReminder", "complete_person_reminder", "", ""},
