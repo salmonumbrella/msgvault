@@ -1185,12 +1185,27 @@ func addProjectedEmail(t *testing.T, st *store.Store, personID int64) {
 	require.NoError(t, err)
 }
 
+func TestChangedTargetDuringBackoff(t *testing.T) {
+	t.Parallel()
+	for _, action := range []string{"publish", "unpublish"} {
+		t.Run(action, func(t *testing.T) {
+			service, st, personID, book := seededMutationService(t, &mutationFixture{})
+			mutate := service.PublishPersonToBook
+			if action == "unpublish" {
+				require.NoError(t, service.PublishPerson(t.Context(), personID))
+				mutate = service.UnpublishPersonFromBook
+			}
+			setRetryGate(t, st, time.Now().Add(time.Hour))
+			require.ErrorIs(t, mutate(t.Context(), personID, book.ID+1), carddavrecord.ErrPublicationChanged)
+			require.ErrorIs(t, mutate(t.Context(), personID, book.ID), carddavrecord.ErrRetryAfter)
+			require.ErrorIs(t, mutate(t.Context(), personID, 0), carddavrecord.ErrRetryAfter)
+		})
+	}
+}
+
 func TestPublishToExpectedBook(t *testing.T) {
 	t.Parallel()
-	fixture := &mutationFixture{}
-	server := httptest.NewServer(fixture.handler(t))
-	t.Cleanup(server.Close)
-	service, st, personID, book := seededMutationServiceForServer(t, server)
+	service, st, personID, book := seededMutationService(t, &mutationFixture{})
 	require.ErrorIs(t, service.PublishPersonToBook(t.Context(), personID, book.ID+1), carddavrecord.ErrPublicationChanged)
 	_, err := carddavrepo.New(st.Core()).GetPublication(t.Context(), personID)
 	require.ErrorIs(t, err, carddavrecord.ErrPublicationNotFound)

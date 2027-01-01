@@ -28,7 +28,7 @@ import (
 //
 // Replace the next line with each bump. If two branches take the same version
 // and the schema stays the same, only this line makes Git report a conflict.
-// 9.0.0 moves managed drafts from CLI arguments to typed requests.
+// 9.1.0 lets CardDAV publishing require the address book the caller reviewed.
 const APISchemaVersion = "9.1.0"
 
 // OpenAPIDocument builds the API schema from the same Huma route registration
