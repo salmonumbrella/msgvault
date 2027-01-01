@@ -360,6 +360,7 @@
     return (saved) => {
       say({ text: saved === 'Note saved' ? `Note saved for ${person.label}` : `${person.label}: ${saved}` });
       if (noteFor?.id === person.id) noteFor = undefined;
+      onchanged(person.id);
     };
   }
 
@@ -367,7 +368,7 @@
     message = undefined;
     const { person } = command as Partial<PersonCommand>;
     if (picker) choose(command);
-    else if (log.active) void write(log.run(person!), "Couldn't save the note");
+    else if (log.active) void write(log.run(person!), "Couldn't save the note", person!.id);
     // An action's ID ends in its name; the row itself opens the person.
     else if (person) act(person, (command.id.split(':')[2] ?? 'open') as PersonAction);
     else if (command.id === CREATE_ID) void create(typed);

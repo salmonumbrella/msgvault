@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { APIClient } from '../../api/client';
-  import { listPersonGroupsForPerson } from '../../api/generated/api/api';
-  import { palettePeoplePage, type PalettePerson } from '../../commands/people-palette';
+  import { listDirectoryPeople, listPersonGroupsForPerson } from '../../api/generated/api/api';
+  import { directorySearch, type PalettePerson } from '../../commands/people-palette';
   import { cadenceLabel } from '../../directory/labels';
   import { compactDate } from '../../util/dates';
 
@@ -33,9 +33,9 @@
     }, fail);
     // A recent person is only a name, so the Directory is asked for the rest.
     if (!known) {
-      palettePeoplePage(client, label, { limit: 100 }, signal).then(({ people }) => {
+      listDirectoryPeople({ limit: 100, ...directorySearch(label) }, { ...client, signal }).then(({ data }) => {
         if (signal.aborted) return;
-        found = people.find((other) => other.id === id)?.summary;
+        found = data?.people.find((other) => other.id === id);
         if (!found) fail();
       }, fail);
     }

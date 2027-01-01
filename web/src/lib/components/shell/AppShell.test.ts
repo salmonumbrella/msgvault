@@ -2,10 +2,11 @@ import { directoryPerson, person, mergeResult } from '../../directory/entity-fix
 import { emptyProfile } from '../../directory/profile-fixtures.test-support';
 import { lanes, visualStatus } from '../../../test/operations';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { appShortcuts, MEDIA } from '@kenn-io/kit-ui';
+import { appShortcuts, MEDIA, todayStr } from '@kenn-io/kit-ui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRawSnippet, getContext, mount, tick, unmount, type ComponentProps } from 'svelte';
 
+import { entries, golden } from '../../timeline/fixtures.test-support';
 import { meetingFixtureResponse, meetingMetrics } from '../../meetings/fixtures.test-support';
 import { createCaptureClient } from '../../telemetry/capture.test-support';
 import { LOAD_THROUGH_END_MAX_PAGES } from '../../explore/paging';
@@ -823,17 +824,28 @@ describe('AppShell', () => {
     } finally { rendered.unmount(); state.destroy(); }
   });
 
-  it('reads the open person page and the Settings groups again after the palette changes them', async () => {
+  it('reads the open person page, the Settings groups and the Timeline again after the palette changes them', async () => {
     window.history.replaceState(null, '', '/?workspace=relationships');
     const state = new ExploreState(window);
     state.commitNavigation({ relationshipFacet: 'people', directoryPersonID: 7 });
     const known = directoryPersonFetch();
     const groups = [{ id: 4, name: 'Board', icon: 'users', member_count: 0 }];
     const requests: string[] = [];
+    const notes = [entries[4]!];
     const client = createAPIClient(async (input, init) => {
       const request = input as Request;
       const path = new URL(request.url).pathname;
       requests.push(`${request.method} ${path}`);
+      if (path === '/api/v1/timeline') {
+        const result = golden();
+        result.days![0]!.notes = [...notes];
+        return Response.json(result);
+      }
+      if (path === `/api/v1/days/${todayStr()}/entries`) {
+        const { body } = await request.json() as { body: string };
+        notes.push({ ...entries[4]!, ref: `note:${notes.length + 17}`, note: { author: 'owner', untrusted_text: { text: body } } });
+        return Response.json({ id: notes.length + 16 }, { status: 201 });
+      }
       if (path === '/api/v1/people/directory') {
         const response = await known(input, init);
         return Response.json({ ...await response.json(), cadence_presets: [{ list: 'B', days: 60 }] });
@@ -896,6 +908,24 @@ describe('AppShell', () => {
       await waitFor(() => expect(section.queryByText('1 person')).toBeNull());
       expect(screen.getByRole('textbox', { name: 'New name for Board' })).toBe(rename);
       expect(rename).toHaveProperty('value', 'Boards');
+
+      // The palette opens over the Timeline too, which shows notes saved by line and by form.
+      state.commitNavigation({ workspace: 'timeline' });
+      await screen.findByText('Authored daily note');
+      await fireEvent.input(input, { target: { value: '> Synthetic Person sent the deck' } });
+      await within(palette).findByRole('option', { name: /^Log for Synthetic Person/ });
+      await fireEvent.keyDown(input, { key: 'Enter' });
+      await within(palette).findByText('Note saved for Synthetic Person');
+      await screen.findByText('sent the deck');
+      await fireEvent.input(input, { target: { value: 'Synthetic' } });
+      await within(palette).findByRole('option', { name: /Synthetic Person/ });
+      await fireEvent.keyDown(input, { key: 'ArrowRight' });
+      await fireEvent.keyDown(input, { key: 'n' });
+      const note = within(palette).getByRole('textbox', { name: 'Note' });
+      await fireEvent.input(note, { target: { value: 'booked a call' } });
+      await fireEvent.keyDown(note, { key: 'Enter', metaKey: true });
+      await waitFor(() => expect(within(palette).queryByRole('textbox', { name: 'Note' })).toBeNull());
+      await screen.findByText('booked a call');
     } finally { rendered.unmount(); state.destroy(); }
   });
 

@@ -36,7 +36,7 @@ async function contactLabel(id: number, client: APIClient, signal: AbortSignal) 
 }
 
 // `q` does not read linked senders' addresses; `address` matches them literally.
-function directorySearch(text: string) {
+export function directorySearch(text: string) {
   const typed = text.trim();
   if (!typed) return {};
   if (typed.includes('@')) return { address: typed };

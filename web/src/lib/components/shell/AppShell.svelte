@@ -1201,6 +1201,7 @@
   function reloadPeople(personID?: number): void {
     void directoryController.reloadFirstPage();
     void relationshipsController.refreshList();
+    if (exploreState.current.workspace === 'timeline') void timelineController.reload();
     if (personID === directoryController.selectedPersonID) void directoryController.refreshSelectedPerson();
   }
   $effect(() => {

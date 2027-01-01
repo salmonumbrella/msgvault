@@ -553,6 +553,26 @@ it('types the chosen name, and saves a `>` note once, dated today', async () => 
     await text(/^Note saved for Ada Rivers$/);
     expect(both.sent).toEqual([['POST', saveURL, { kind: 'note', body: 'sent the deck', person_ids: [8] }]]);
   }
+
+  // Ada's page is full, so Ada Rivers is found only by a search for the whole name.
+  cleanup();
+  const later = renderPalette(
+    (query) => query === 'Ada Rivers'
+      ? people(person(8, 'Ada Rivers'))
+      : Response.json({ people: [person(7, 'Ada')], next_cursor: 'next' }),
+    undefined,
+    undefined,
+    writable,
+  );
+  await type('> Ada');
+  await fireEvent.click(await option(/^Ada(?! Rivers)/));
+  expect(box()).toBe('> Ada ');
+  await type('> Ada Rivers sent the deck');
+  await enter();
+  await option(/^Log for Ada Rivers: sent the deck/);
+  await enter();
+  await text(/^Note saved for Ada Rivers$/);
+  expect(later.sent).toEqual([['POST', saveURL, { kind: 'note', body: 'sent the deck', person_ids: [8] }]]);
 });
 
 it('keeps a `>` line whose save failed, and asks once before Escape drops it', async () => {
@@ -615,17 +635,24 @@ it('puts a recent person on a contact list, and Undo takes them off', async () =
 
 it('shows a card about a recent person while Shift is held, looked up by name', async () => {
   localStorage.setItem(RECENT_KEY, JSON.stringify([{ id: 7, label: 'Ada Rivers' }]));
+  const identities = vi.fn(() => Response.json({ identities: [] }));
   renderPalette(
     () => people(person(8, 'Ada Rivers'), directoryPerson(7, { display_name: 'Ada Rivers', categories: ['investor'] })),
     undefined,
     undefined,
-    { '/api/v1/people/7/groups': () => Response.json({ groups: [{ id: 4, name: 'Board' }] }) },
+    {
+      '/api/v1/people/7/groups': () => Response.json({ groups: [{ id: 4, name: 'Board' }] }),
+      '/api/v1/people/7/identities': identities,
+      '/api/v1/people/8/identities': identities,
+    },
   );
   await option(/Ada Rivers/);
   await key('Shift');
   await text(/^Board$/);
   await text(/^investor$/);
   expect(screen.queryByText('Organizations')).toBeNull();
+  // The card takes its person by ID, so it has no namesakes to tell apart.
+  expect(identities).not.toHaveBeenCalled();
 });
 
 it('says a failed name search failed, without asking again by itself', async () => {

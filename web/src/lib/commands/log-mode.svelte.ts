@@ -31,8 +31,9 @@ export class LogMode {
   private readonly parsed = $derived.by(() => {
     if (this.line === undefined) return undefined;
     const parsed = logLine(this.line, this.found?.pages, this.chosen);
-    // A choice from Recent searched no names, and the note may finish a longer one.
-    return parsed.person && parsed.body && !this.found?.pages ? { search: this.line, people: [], body: '' } : parsed;
+    // The note may finish a longer name than the choice, so the pages must cover every name the line could spell.
+    const search = parsed.person && parsed.body && logLine(this.line, this.found?.pages).search;
+    return search ? { search, people: [], body: '' } : parsed;
   });
   // Derived on its own: an effect reading `parsed` would ask again on every answer, a failed one included.
   private readonly unsearched = $derived(this.parsed?.search);
