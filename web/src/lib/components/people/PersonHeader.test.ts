@@ -7,6 +7,7 @@ import type { DirectoryReadBundle } from '../../directory/models';
 import { DirectoryProfileController } from '../../directory/profile-controller.svelte';
 import { emptyProfile } from '../../directory/profile-fixtures.test-support';
 import PersonHeader from './PersonHeader.svelte';
+import { contactFrequency } from '../../people/keep-in-touch';
 import { fakeImageCodec, frequencyDefinition, photo, point } from '../../people/person-header-fixtures.test-support';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -349,15 +350,27 @@ it('saves a custom number of days under the field\u2019s own name', async () => 
   view.unmount();
 });
 
-it('writes nothing for the checked list and stops the saved interval', async () => {
-  const { view, writes } = setup(savedProfile(), undefined, 60);
+it('writes nothing for the checked list and still allows Stop after deactivation', async () => {
+  const { view, writes, controller } = setup(savedProfile(), undefined, 60);
   await openMenu('List B');
   const checked = screen.getByRole('menuitemradio', { name: 'List B · Every 2 months' });
   expect(checked.getAttribute('aria-checked')).toBe('true');
   await fireEvent.click(checked);
   expect(writes).toHaveLength(0);
+
+  contactFrequency(controller.attributes)!.definition.is_active = false;
+  await view.rerender({ contactState: {
+    person_id: 7, computed_at: '', interaction_count: 1, stale: false, cadence_status: 'overdue',
+    last_contact_at: '2020-01-01T12:00:00Z', cadence_due_at: '2020-03-01T12:00:00Z',
+  } });
+  expect(screen.getByRole('note').textContent).toMatch(/Reach out: \d+ days overdue/);
   await openMenu('List B');
-  await fireEvent.click(screen.getByRole('menuitem', { name: 'Stop' }));
+  const lists = screen.getAllByRole('menuitemradio');
+  expect(lists).toHaveLength(4);
+  for (const list of lists) expect(list.getAttribute('aria-disabled')).toBe('true');
+  const stop = screen.getByRole('menuitem', { name: 'Stop' });
+  expect(stop.getAttribute('aria-disabled')).toBeNull();
+  await fireEvent.click(stop);
   expect(await screen.findByRole('button', { name: 'Keep in touch' })).toBeDefined();
   expect([writes[0]!.method, new URL(writes[0]!.url).searchParams.get('expected_value_id')]).toEqual(['DELETE', '101']);
   view.unmount();

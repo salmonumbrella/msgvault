@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 
+import { frequencyDefinition } from '../../src/lib/people/person-header-fixtures.test-support';
 import { installMixedArchive } from './fixtures/mixed-archive';
 import { stubOperationStatus } from '../kit-ui';
 
@@ -148,7 +149,7 @@ test('Directory opens an accessible narrow People page and returns to its list',
 
 test('Directory opens Keep in touch with t on a phone', async ({ page }) => {
   await installMixedArchive(page);
-  const definition = { id: 3, slug: 'contact_frequency', universal_id: '34b52841-dcf5-40c6-a24e-628b049e85b2', label: 'Contact every', value_type: 'integer', is_active: true, api_mutable: true, ui_creatable: true, ui_editable: true, cardinality: 'single', display_order: 1, options: {} };
+  const definition = frequencyDefinition();
   await page.route('**/api/v1/people/42/attributes*', route => route.fulfill({ json: { person_id: 42, attributes: [
     { definition, current: [{ id: 7, definition_id: 3, value: { type: 'integer', integer: 60 } }] }
   ] } }));

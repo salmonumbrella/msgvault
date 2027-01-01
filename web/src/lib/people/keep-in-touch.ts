@@ -17,7 +17,7 @@ const frequencyID = '34b52841-dcf5-40c6-a24e-628b049e85b2';
 
 export function contactFrequency(attributes: PersonAttributesResponse | undefined): PersonAttributeGroup | null {
   const group = attributes?.attributes?.find(({ definition }) => definition.universal_id === frequencyID);
-  return group?.definition.is_active ? group : null;
+  return group ?? null;
 }
 
 export function deathText(profile: StructuredPersonProfile | undefined): string | null {

@@ -1069,6 +1069,7 @@ describe('AppShell', () => {
   });
 
   it('opens Keep in touch with t outside editable controls', async () => {
+    window.history.replaceState(null, '', '/');
     const state = new ExploreState(window);
     const view = render(AppShell, { client: createAPIClient(vi.fn()), state, enabled: false });
     const menu = document.createElement('div');

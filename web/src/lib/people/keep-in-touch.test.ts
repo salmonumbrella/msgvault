@@ -47,14 +47,14 @@ it('omits provisional and unknown dates and ignores dates after stopping', () =>
   expect(keepInTouch(state, null, now)).toEqual({ trigger: 'Keep in touch', label: 'Keep in touch' });
 });
 
-it('finds the enabled frequency group by seed ID even before a value is set', () => {
+it('finds the frequency group by seed ID even before a value is set', () => {
   const definition = frequencyDefinition('frequency_2') as AttributeDefinition;
   const group = { definition, current: [] };
   const custom = { definition: { ...definition, universal_id: 'custom', slug: 'contact_frequency' }, current: [] };
   const attributes = { person_id: 7, attributes: [custom, group] };
   expect(contactFrequency(attributes)).toBe(group);
   definition.is_active = false;
-  expect(contactFrequency(attributes)).toBeNull();
+  expect(contactFrequency(attributes)).toBe(group);
 });
 
 it.each([
