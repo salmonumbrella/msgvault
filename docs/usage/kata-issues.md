@@ -142,8 +142,7 @@ the passage's words and the text before it stay the same. `link` records each
 new passage on the issue before posting its comment, so if it fails partway,
 retrying the same link posts any missing comment from the recorded quote, even
 when the source is gone. Kata replays a comment that already landed for 7 days;
-a retry after that posts the quote again. Issues from
-[earlier versions](#issues-from-earlier-versions) can differ.
+a retry after that posts the quote again.
 
 When `[integrations.kata]` is enabled, MCP
 clients get `prepare_kata_evidence`, `find_kata_issues`, and
@@ -235,9 +234,6 @@ the plain values stay in the issue and in Kata's history.
   it. Otherwise, it returns `evidence_changed`; prepare it again.
 - Repeating that `create` with a newly prepared reference returns
   `idempotency_conflict` with the old issue.
-- Linking an old passage posts no new comment while the source is unchanged. If
-  the message text or file processing changed, even outside the quote, it posts
-  the passage once more.
 
 Earlier versions can't read an issue that holds the new codes: `context` and
 `link` return `unsupported_issue_evidence`, and lookup skips the issue and
