@@ -67,10 +67,11 @@ func TestCommitmentUsageAlongsideFactAndBrief(t *testing.T) {
 	}
 	actual := peoplesweep.Usage{Requests: 1, InputTokens: 21, OutputTokens: 7, EstimatedCostMicroUSD: 28}
 	require.NoError(f.Store.ReserveCommitmentBudget(ctx, call))
+	outcome := peoplesweep.CommitmentCall{Usage: actual, StartedAt: brieftest.SweepBudgetNow(), ProviderFingerprint: "provider-fingerprint"}
 	missingDay := call
 	missingDay.UTCDate = "2026-08-24"
-	require.Error(f.Store.SettleCommitmentRunBudget(ctx, missingDay, actual))
-	require.NoError(f.Store.SettleCommitmentRunBudget(ctx, call, actual))
+	require.Error(f.Store.SettleCommitmentRunBudget(ctx, missingDay, outcome))
+	require.NoError(f.Store.SettleCommitmentRunBudget(ctx, call, outcome))
 
 	// A late attempt finalization must preserve calls already settled on the run.
 	require.NoError(f.Work.FinalizePersonSweepFailure(ctx, peoplesweep.FailureFinalization{
@@ -79,7 +80,7 @@ func TestCommitmentUsageAlongsideFactAndBrief(t *testing.T) {
 	}))
 	call.PersonUsage, call.RunUsage = actual, actual
 	require.NoError(f.Store.ReserveCommitmentBudget(ctx, call))
-	require.NoError(f.Store.SettleCommitmentRunBudget(ctx, call, actual))
+	require.NoError(f.Store.SettleCommitmentRunBudget(ctx, call, outcome))
 	require.NoError(f.Work.FinishPersonSweepRun(ctx, f.RunID, peoplesweep.RunFailed, brieftest.SweepBudgetNow().Add(time.Hour)))
 
 	runs, err := f.Work.ListPersonSweepRuns(ctx, peoplesweep.RunFilter{Limit: 1})
@@ -93,6 +94,9 @@ func TestCommitmentUsageAlongsideFactAndBrief(t *testing.T) {
 		FROM person_sweep_daily_usage WHERE utc_day = ?`), testSweepUTCDate).Scan(
 		&daily.Requests, &daily.InputTokens, &daily.OutputTokens, &daily.EstimatedCostMicroUSD))
 	require.Equal(want, daily)
+	var calls int
+	require.NoError(f.Store.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM person_sweep_commitment_calls").Scan(&calls))
+	require.Equal(2, calls, "failed settlement must leave no call")
 }
 
 func TestMissingCommitmentRunStillSettlesBudget(t *testing.T) {
@@ -101,10 +105,15 @@ func TestMissingCommitmentRunStillSettlesBudget(t *testing.T) {
 	call := peoplesweep.CommitmentReservation{RunID: f.RunID, PersonID: f.PersonID, UTCDate: testSweepUTCDate, Budget: generousSweepBudget(), Estimate: peoplesweep.Usage{Requests: 1, InputTokens: 12, OutputTokens: 3, EstimatedCostMicroUSD: 15}}
 	require.NoError(t, f.Store.ReserveCommitmentBudget(ctx, call))
 	call.RunID = "missing"
-	require.ErrorContains(t, f.Store.SettleCommitmentRunBudget(ctx, call, call.Estimate), "sweep run is missing")
+	require.ErrorContains(t, f.Store.SettleCommitmentRunBudget(ctx, call, peoplesweep.CommitmentCall{Usage: call.Estimate, StartedAt: brieftest.SweepBudgetNow()}), "sweep run is missing")
 	var reserved, actual int
 	require.NoError(t, f.Store.DB().QueryRowContext(ctx, f.Store.Rebind(`SELECT reserved_requests,actual_requests
     FROM person_sweep_daily_usage WHERE utc_day = ?`), call.UTCDate).Scan(&reserved, &actual))
 	require.Zero(t, reserved)
 	require.Equal(t, 1, actual)
+	report, err := f.Work.ModelUsage(ctx, brieftest.SweepBudgetNow())
+	require.NoError(t, err)
+	require.Len(t, report.Recent, 1)
+	require.Equal(t, "promises", report.Recent[0].Feature)
+	require.Equal(t, call.Estimate.EstimatedCostMicroUSD, *report.Recent[0].CostMicroUSD)
 }

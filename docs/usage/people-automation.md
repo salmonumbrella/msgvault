@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-24"
+last_edited: "2027-01-01"
 title: Profile Automation
 description: Maintain tracked people's profile facts from archive evidence and inspect why a value changed.
 ---
@@ -363,6 +363,50 @@ that evidence lost support before the model call fails. `show` finds those
 early changes by person and start time. If several attempts for that person
 started together, `other_attempt_ids` lists the others that could have made
 the change. `show` can't tell you which attempt retired a brief.
+
+## Check model usage and cost
+
+On unreleased `main`, **Settings → Model usage** shows the calls, tokens,
+estimated cost, and failed calls for the last 7, 30, or 90 days. You can see
+them by feature and provider, by UTC day, and for the 50 newest calls.
+The features are profile details from messages, [briefs](people-briefs.md),
+[promises in open loops](open-loops.md#promises), and
+[web lookups](people-enrichment.md).
+
+Tokens and cost are estimates, usually on the high side. For each model call,
+msgvault counts the higher of its own estimate and the tokens the provider
+reports. A call that was sent but got no answer counts as failed, at the full
+estimate. One that got an answer counts as completed, even if msgvault couldn't
+use the answer. Your provider's bill is the real cost.
+
+To see a cost for model calls, set your provider's prices in `config.toml`,
+then restart the daemon:
+
+```toml
+[people.sweep.budgets]
+input_cost_microusd_per_million_tokens = 1000000  # $1 per million tokens
+output_cost_microusd_per_million_tokens = 4000000 # $4 per million tokens
+```
+
+Both default to `0`, which shows as **No cost recorded**. New prices apply only
+to later calls. Lookups use the cost the lookup service reports, and a zero or
+missing cost also shows as **No cost recorded**. If only some calls in a total
+have a cost, the total adds up just those costs, and the page may not tell you
+that others are missing. Lookups have no token count.
+
+Some calls are missing or listed differently:
+
+- Model calls in progress appear once they finish, under the UTC day their run
+  started. **Recent calls** shows your local time.
+- Lookups count as soon as msgvault sets them aside to send, so one stopped
+  before sending still counts. One sent again counts once, and a later success
+  leaves no failure. A lookup with an unusable answer counts as failed.
+- Profile detail and brief calls for people since deleted or merged, and promise
+  calls made before msgvault recorded each one, stay in the totals as
+  **Not recorded by feature**.
+  They have no provider or failure count, and aren't in **Recent calls**.
+- Lookups for deleted or merged people stay under **Web lookups**, but leave
+  **Recent calls** and the failure count.
 
 ## Understand and correct automatic facts
 

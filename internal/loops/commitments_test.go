@@ -36,10 +36,11 @@ func TestCommitmentIDs(t *testing.T) {
 // promiseModel stands in for the provider. It reports every line that starts
 // with "I'll" as a promise, and records which messages it was sent.
 type promiseModel struct {
-	sent   []int64
-	texts  []string
-	calls  int
-	before func()
+	beforeSend, afterSend error
+	sent                  []int64
+	texts                 []string
+	calls                 int
+	before                func()
 	// broken makes any call holding this text return unusable output.
 	broken string
 }
@@ -126,8 +127,14 @@ func (s promiseSession) RepairCall(peoplesweep.PreparedStructuredRequest) (peopl
 }
 
 func (s promiseSession) Execute(ctx context.Context, started func(context.Context) error) (peoplesweep.StructuredResponse, error) {
+	if s.model.beforeSend != nil {
+		return peoplesweep.StructuredResponse{}, s.model.beforeSend
+	}
 	if err := started(ctx); err != nil {
 		return peoplesweep.StructuredResponse{}, err
+	}
+	if s.model.afterSend != nil {
+		return peoplesweep.StructuredResponse{}, s.model.afterSend
 	}
 	output, err := s.model.answer(s.prepared.Request().InputText)
 	return peoplesweep.StructuredResponse{Output: jsontext.Value(output), ProviderVersion: "test", ModelVersion: "test"}, err
@@ -227,6 +234,20 @@ func TestCommitmentOnlySweepHistory(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2, result.Usage.Requests)
 	require.Positive(t, result.Usage.EstimatedCostMicroUSD)
+
+	report, err := sweep.New(s.f.Store).ModelUsage(t.Context(), now)
+	require.NoError(t, err)
+	require.Len(t, report.Recent, 2)
+	require.Len(t, report.Rows, 1)
+	row := report.Rows[0]
+	assert.Equal(t, "promises", row.Feature)
+	assert.Equal(t, "api.example.test", *row.Provider)
+	assert.Equal(t, "test", *row.Model)
+	recorded := peoplesweep.Usage{
+		Requests: int(row.Calls), InputTokens: *row.InputTokens, OutputTokens: *row.OutputTokens,
+		EstimatedCostMicroUSD: *row.CostMicroUSD,
+	}
+	assert.Equal(t, result.Usage, recorded)
 
 	profile, err := s.worker.Config.Profile()
 	require.NoError(t, err)
@@ -575,4 +596,32 @@ func TestListLeavesOutPromisesFromHiddenMessages(t *testing.T) {
 	_, err := s.f.Store.DB().ExecContext(t.Context(), s.f.Store.Rebind(`UPDATE messages SET deleted_at = ? WHERE id = ?`), now, id)
 	require.NoError(err)
 	assert.Empty(s.listed(person))
+}
+
+func TestCommitmentUsageDispatch(t *testing.T) {
+	s := newPromiseSweep(t)
+	s.worker.Config.Budgets.InputCostMicroUSDPerMillionTokens = 1_000_000
+	s.worker.Config.Budgets.OutputCostMicroUSDPerMillionTokens = 1_000_000
+	s.track(alex)
+	s.email(alex, []string{me}, "I'll call tomorrow.", ago(day))
+	run := func() (sweep.ModelUsageReport, int64) {
+		t.Helper()
+		result, err := s.worker.Run(t.Context(), peoplesweep.RunRequest{Kind: peoplesweep.RunScheduled, Mode: peoplesweep.RunIncremental})
+		require.Error(t, err)
+		report, err := sweep.New(s.f.Store).ModelUsage(t.Context(), now)
+		require.NoError(t, err)
+		return report, result.Usage.EstimatedCostMicroUSD
+	}
+	s.model.beforeSend = context.DeadlineExceeded
+	empty, _ := run()
+	assert.Empty(t, empty.Rows)
+	assert.Empty(t, empty.Recent)
+	s.model.beforeSend = nil
+	s.model.afterSend = context.DeadlineExceeded
+	got, charged := run()
+	require.Len(t, got.Recent, 1)
+	assert.Equal(t, "failed", got.Recent[0].Status)
+	assert.Equal(t, "timeout", got.Recent[0].FailureClass)
+	require.Positive(t, charged)
+	assert.Equal(t, &charged, got.Recent[0].CostMicroUSD)
 }

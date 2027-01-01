@@ -67,6 +67,7 @@
   import type { SelectionMode } from './SyncSelection.svelte';
   import type { OperationStatusAuthority } from '../../explore/models';
   import SettingsOverview from './SettingsOverview.svelte';
+  import ModelUsageSettings from './ModelUsageSettings.svelte';
   import InlineNotice from '../common/InlineNotice.svelte';
 
   // Theme and density live in this browser, so they apply at once and stay
@@ -847,6 +848,8 @@
                 onStatusChange();
               }}
             />
+          {:else if activeId === 'model_usage'}
+            <ModelUsageSettings {client} />
           {:else}
             {#if activeId === 'search' && searchTabRow}
               {@render featureStatus(features.filter(row => row.id === 'message_embedding').map(row => row.action?.kind === 'settings' ? { ...row, action: undefined } : row))}

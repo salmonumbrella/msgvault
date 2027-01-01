@@ -384,8 +384,9 @@ var operationPolicies = map[string]OperationPolicy{
 
 	"getSearchCoverage": {},
 
-	"getSettings":   {},
-	"patchSettings": {},
+	"getSettingsModelUsage": {},
+	"getSettings":           {},
+	"patchSettings":         {},
 
 	"deleteSettingsProviderCredential": {},
 	"putSettingsProviderCredential":    {},

@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -4654,6 +4654,43 @@ See the [CLI field semantics](cli-reference.md#embeddings-status) and the
 [published OpenAPI schema](https://github.com/kenn-io/msgvault/blob/main/api/openapi.yaml).
 MCP exposes the same response through `get_embeddings_status` on API 3.21.0 or
 newer when vector search is enabled.
+
+## Model usage
+
+On unreleased `main`, call `GET /api/v1/settings/model-usage` to get the numbers
+behind [**Settings → Model usage**](usage/people-automation.md#check-model-usage-and-cost).
+This route requires owner access. `days` sets how many UTC days to include,
+counting today, from 1 to 366 (default 30).
+
+```json
+{
+  "since": "2026-12-03",
+  "rows": [
+    {"day": "2027-01-01", "feature": "briefs", "provider": "api.example.com", "model": "example-small", "calls": 2, "input_tokens": 9000, "output_tokens": 1200, "cost_micro_usd": 13800, "failures": 0}
+  ],
+  "recent": [
+    {"time": "2027-01-01T02:15:09Z", "feature": "briefs", "provider": "api.example.com", "model": "example-small", "status": "succeeded", "input_tokens": 4500, "output_tokens": 600, "cost_micro_usd": 6900, "latency_milliseconds": 2400}
+  ]
+}
+```
+
+`rows` has one entry per day, feature, provider, and model. A model call's `day`
+is the UTC day its run started. A lookup counts once, even if sent again or
+stopped before sending.
+`recent` lists up to 50 calls, newest first. Neither identifies a person.
+
+| Field | Meaning |
+|---|---|
+| `feature` | `profile_details`, `briefs`, `promises`, or `web_lookups`. Rows can also be `not_recorded`, for [usage without a known feature](usage/people-automation.md#check-model-usage-and-cost). |
+| `status` | `succeeded` or `failed`. A model call that got an answer is `succeeded` even if msgvault couldn't use it; a lookup with an unusable answer is `failed`. A lookup resent after a failure keeps only its final result. A lookup can also be `waiting` (not finished) or `stopped` (ended without a provider failure, such as by policy). |
+| `cost_micro_usd` | Estimated cost in millionths of a US dollar, or `null` when the cost is zero or missing, for a model call or a lookup. |
+| `failure_class` | Why a call failed. Left out for other calls. |
+
+A `null` token, latency, or failure value was not recorded; it does not mean
+zero. Lookups have no model, tokens, or latency, and `not_recorded` rows have no
+provider, model, or failure count.
+
+A `days` value outside the range returns `400` / `invalid_days`.
 
 ## Verification content
 

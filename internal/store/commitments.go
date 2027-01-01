@@ -282,19 +282,25 @@ func (s *Store) ReserveCommitmentBudget(ctx context.Context, r peoplesweep.Commi
 	return nil
 }
 
-// SettleCommitmentBudget replaces a reservation with what the call used.
-func (s *Store) SettleCommitmentBudget(ctx context.Context, utcDate string, reserved, actual peoplesweep.Usage) error {
-	return s.withTxContext(ctx, func(tx *loggedTx) error {
-		return ledger.AdjustDailyUsage(ctx, s.coreTx(tx), utcDate, reserved.Negate(), actual)
-	})
-}
-
 // SettleCommitmentRunBudget settles the daily budget before reporting usage
 // on the run. Takeover can update both rows in either order across attempts.
 // A failure after settlement can leave history short by this call, but the
 // budget is correct. Even a run finished by takeover owns its calls.
-func (s *Store) SettleCommitmentRunBudget(ctx context.Context, r peoplesweep.CommitmentReservation, actual peoplesweep.Usage) error {
-	if err := s.SettleCommitmentBudget(ctx, r.UTCDate, r.Estimate, actual); err != nil {
+func (s *Store) SettleCommitmentRunBudget(ctx context.Context, r peoplesweep.CommitmentReservation, call peoplesweep.CommitmentCall) error {
+	actual := call.Usage
+	if err := s.withTxContext(ctx, func(tx *loggedTx) error {
+		if err := ledger.AdjustDailyUsage(ctx, s.coreTx(tx), r.UTCDate, r.Estimate.Negate(), actual); err != nil || actual.Requests == 0 {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO person_sweep_commitment_calls
+		(run_id, provider_fingerprint, utc_day, input_tokens, output_tokens, cost_micro_usd, latency_milliseconds, failure_class, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, r.RunID, call.ProviderFingerprint, r.UTCDate, actual.InputTokens, actual.OutputTokens,
+			actual.EstimatedCostMicroUSD, call.LatencyMilliseconds, call.FailureClass, s.TimestampParam(call.StartedAt))
+		if err != nil {
+			return fmt.Errorf("record commitment call: %w", err)
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
 	return s.withTxContext(ctx, func(tx *loggedTx) error {

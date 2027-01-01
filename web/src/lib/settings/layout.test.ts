@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { layoutCategory } from './layout';
+import { layoutCategory, normalizeCategory, RAIL } from './layout';
 import type { SettingState, SettingGroupState } from './catalog';
 
 it('keeps the Sources section description', () => {
@@ -38,4 +38,9 @@ it('places rerank settings up front with the upload disclosure and keeps tuning 
   });
   expect(layout.advanced.map(s => s.key)).toEqual(['vector.rerank.candidates']);
   expect(layout.config.map(s => s.key)).toEqual(['vector.rerank.api_key_env']);
+});
+
+it('lists Model usage after People and opens it by its ID', () => {
+  expect(RAIL.map(category => category.id).slice(3, 5)).toEqual(['people_catalog', 'model_usage']);
+  expect(normalizeCategory('model_usage')).toBe('model_usage');
 });

@@ -39,6 +39,15 @@ type CommitmentReservation struct {
 	Budget                          BudgetConfig
 }
 
+// CommitmentCall records the outcome of one reserved provider call.
+type CommitmentCall struct {
+	Usage               Usage
+	ProviderFingerprint string
+	StartedAt           time.Time
+	LatencyMilliseconds int64
+	FailureClass        FailureClass
+}
+
 // CommitmentStore finds unread messages and keeps what was read from them.
 type CommitmentStore interface {
 	HasActivePersonCommitmentConsent(ctx context.Context, fingerprint string) (bool, error)
@@ -50,7 +59,7 @@ type CommitmentStore interface {
 	CommitmentSources(ctx context.Context, q CommitmentQuery) ([]CommitmentSource, []int64, error)
 	SaveCommitmentReads(ctx context.Context, reads []CommitmentRead) error
 	ReserveCommitmentBudget(ctx context.Context, r CommitmentReservation) error
-	SettleCommitmentRunBudget(ctx context.Context, r CommitmentReservation, actual Usage) error
+	SettleCommitmentRunBudget(ctx context.Context, r CommitmentReservation, call CommitmentCall) error
 }
 
 // commitmentPass reads unread messages once, after the people in a run.
@@ -221,25 +230,31 @@ func (p *commitmentPass) call(ctx context.Context, personID int64, sources []Com
 	if err := p.Commitments.ReserveCommitmentBudget(ctx, reservation); err != nil {
 		return nil, err
 	}
+	outcome := CommitmentCall{ProviderFingerprint: p.profile.Fingerprint}
 	started := false
 	response, runErr := call.Execute(ctx, func(context.Context) error {
 		started = true
+		outcome.StartedAt = p.Worker.now()
 		return nil
 	})
 	// A call that never left costs nothing. One that may have left counts in
 	// full unless the provider reported what it used.
 	actual := Usage{}
 	if started {
+		outcome.LatencyMilliseconds = max(0, p.Worker.now().Sub(outcome.StartedAt).Milliseconds())
 		actual = estimate
 		if structuredResponseCompleted(response) {
 			if accounted, _, err := accountCompletedProviderCall(response, tokens, cost, budget); err == nil {
 				actual = accounted
 			}
+		} else {
+			outcome.FailureClass, _ = classifyPersonSweepFailure(runErr)
 		}
 	}
+	outcome.Usage = actual
 	settleCtx, cancel := personSweepCleanupContext(ctx)
 	defer cancel()
-	if err := p.Commitments.SettleCommitmentRunBudget(settleCtx, reservation, actual); err != nil {
+	if err := p.Commitments.SettleCommitmentRunBudget(settleCtx, reservation, outcome); err != nil {
 		return nil, errors.Join(runErr, err)
 	}
 	if p.usage, err = p.usage.Add(actual); err != nil {

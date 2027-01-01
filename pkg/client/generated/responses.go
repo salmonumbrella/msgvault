@@ -4131,6 +4131,14 @@ type PatchSettingsErrorResponseJSON428 = ErrorResponse
 
 type PatchSettingsErrorResponseJSONDefault = ErrorResponse
 
+type GetSettingsModelUsageResponse = ModelUsageReport
+
+type GetSettingsModelUsageErrorResponse = ErrorResponse
+
+type GetSettingsModelUsageErrorResponseJSON = ErrorResponse
+
+type GetSettingsModelUsageErrorResponseJSONDefault = ErrorResponse
+
 type GetSettingsPeopleInferenceResponse = PeopleInferenceSettingsResponse
 
 type GetSettingsPeopleInferenceErrorResponse = ErrorResponse
@@ -8299,6 +8307,16 @@ type PatchSettingsResp struct {
 	JSON422      *PatchSettingsErrorResponseJSON422
 	JSON428      *PatchSettingsErrorResponseJSON428
 	JSONDefault  *PatchSettingsErrorResponseJSONDefault
+}
+
+type GetSettingsModelUsageResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *GetSettingsModelUsageResponse
+	JSON400      *GetSettingsModelUsageErrorResponse
+	JSON503      *GetSettingsModelUsageErrorResponseJSON
+	JSONDefault  *GetSettingsModelUsageErrorResponseJSONDefault
 }
 
 type GetSettingsPeopleInferenceResp200Headers struct {

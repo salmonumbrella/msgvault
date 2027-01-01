@@ -10591,6 +10591,122 @@ components:
         - months
         - scope
       type: object
+    ModelUsageCall:
+      additionalProperties: true
+      properties:
+        cost_micro_usd:
+          format: int64
+          type:
+            - integer
+            - "null"
+        failure_class:
+          type: string
+        feature:
+          type: string
+        input_tokens:
+          format: int64
+          type:
+            - integer
+            - "null"
+        latency_milliseconds:
+          format: int64
+          type:
+            - integer
+            - "null"
+        model:
+          type:
+            - string
+            - "null"
+        output_tokens:
+          format: int64
+          type:
+            - integer
+            - "null"
+        provider:
+          type: string
+        status:
+          type: string
+        time:
+          format: date-time
+          type: string
+      required:
+        - time
+        - feature
+        - provider
+        - model
+        - status
+        - input_tokens
+        - output_tokens
+        - cost_micro_usd
+        - latency_milliseconds
+      type: object
+    ModelUsageReport:
+      additionalProperties: true
+      properties:
+        recent:
+          items:
+            $ref: "#/components/schemas/ModelUsageCall"
+          type: array
+        rows:
+          items:
+            $ref: "#/components/schemas/ModelUsageRow"
+          type: array
+        since:
+          type: string
+      required:
+        - since
+        - rows
+        - recent
+      type: object
+    ModelUsageRow:
+      additionalProperties: true
+      properties:
+        calls:
+          format: int64
+          type: integer
+        cost_micro_usd:
+          format: int64
+          type:
+            - integer
+            - "null"
+        day:
+          type: string
+        failures:
+          format: int64
+          type:
+            - integer
+            - "null"
+        feature:
+          type: string
+        input_tokens:
+          format: int64
+          type:
+            - integer
+            - "null"
+        model:
+          type:
+            - string
+            - "null"
+        output_tokens:
+          format: int64
+          type:
+            - integer
+            - "null"
+        provider:
+          type:
+            - string
+            - "null"
+      required:
+        - day
+        - feature
+        - provider
+        - model
+        - calls
+        - input_tokens
+        - output_tokens
+        - cost_micro_usd
+        - failures
+      type: object
     MonthTotals:
       additionalProperties: true
       properties:
@@ -37939,6 +38055,46 @@ paths:
       security:
         - apiKey: []
       summary: Update browser-managed settings
+      tags:
+        - API
+  /api/v1/settings/model-usage:
+    get:
+      operationId: getSettingsModelUsage
+      parameters:
+        - description: UTC days including today, 1-366; default 30
+          in: query
+          name: days
+          schema:
+            format: int64
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelUsageReport"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Show daily model and lookup usage and the 50 most recent calls
       tags:
         - API
   /api/v1/settings/people-inference:
