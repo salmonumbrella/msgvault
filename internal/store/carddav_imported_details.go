@@ -158,9 +158,6 @@ func (s *Store) fillSavedCardAddressesTx(ctx context.Context, tx *loggedTx, pers
 	}
 	skipped := make(map[string]bool)
 	for _, m := range card.NativeMappings {
-		if m.Table == personAddressesTableName && slices.ContainsFunc(retired, func(row PersonAddress) bool { return row.Envelope.ID == m.RowID }) {
-			continue
-		}
 		skipped[m.Identity.Key()] = true
 	}
 	if !slices.ContainsFunc(card.PropertyTree, func(o vcard.PropertyOccurrence) bool {

@@ -1,6 +1,7 @@
 package carddav
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -427,12 +428,27 @@ func TestPublishPolicyReconcilesSourceChanges(t *testing.T) {
 	setPublishPolicy(t, svc, book.ID, "all")
 	source, other, work := policySource(t, svc)
 	href := work.CanonicalURL + "alice"
-	for _, name := range []string{"Alice", "Alice Updated", "Alice Again"} {
-		other.set(href, conflictCard("alice", name))
+	for _, step := range []struct{ name, street string }{{"Alice", "Road"}, {"Alice Updated", "Path"}, {"Alice Again", ""}} {
+		name := step.name
+		body := conflictCard("alice", name)
+		if step.street != "" {
+			body = bytes.Replace(body, []byte("END:VCARD"), []byte("ADR:;;"+step.street+";;;;\r\nEND:VCARD"), 1)
+		}
+		other.set(href, body)
 		_, err := source.Sync(ctx, SyncOptions{})
 		require.NoError(t, err)
 		_, err = svc.Sync(ctx, SyncOptions{})
 		require.NoError(t, err)
+		resource, err := carddavrepo.New(svc.store.Core()).GetResource(ctx, work.ID, href)
+		require.NoError(t, err)
+		profile, err := svc.store.GetPersonProfileContext(ctx, *resource.PersonID)
+		require.NoError(t, err)
+		if step.street == "" {
+			assert.Empty(t, profile.Addresses)
+		} else {
+			require.Len(t, profile.Addresses, 1)
+			assert.Equal(t, &step.street, profile.Addresses[0].StreetAddress)
+		}
 		require.Len(t, remote.cards, 1)
 		for _, body := range remote.cards {
 			assert.Contains(t, string(body), "FN:"+name+"\r\n")
