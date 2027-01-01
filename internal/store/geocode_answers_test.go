@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -13,7 +14,12 @@ import (
 func TestGeocodeAnswers(t *testing.T) {
 	st := storetest.New(t).Store
 	ctx := t.Context()
-	const query = "14 Example Row"
+	// A full address can exceed PostgreSQL's B-tree entry limit even after compression.
+	next := '一'
+	query := strings.Map(func(rune) rune {
+		next++
+		return next
+	}, strings.Repeat("一", 1000))
 	a := store.GeocodeAnswer{Server: "https://one.example", Latitude: new(0.0), Longitude: new(-1.12345678), LookedUpAt: time.Now().UTC().Truncate(time.Microsecond)}
 	for range 2 {
 		require.NoError(t, st.SaveGeocodeAnswerContext(ctx, query, a))

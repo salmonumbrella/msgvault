@@ -68,9 +68,20 @@ type Lookup struct {
 }
 
 func NewLookup(server, agent string) *Lookup {
-	return &Lookup{server: server, agent: agent, limiter: rate.NewLimiter(rate.Every(time.Second), 1),
-		client: http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+	client := http.Client{
+		Timeout:       10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+	if strings.HasPrefix(server, "http:") {
+		// A proxy would receive the full address in cleartext.
+		direct := &http.Transport{}
+		if base, ok := http.DefaultTransport.(*http.Transport); ok {
+			direct = base.Clone()
+			direct.Proxy = nil
+		}
+		client.Transport = direct
+	}
+	return &Lookup{server: server, agent: agent, limiter: rate.NewLimiter(rate.Every(time.Second), 1), client: client}
 }
 
 func currentQueries(ctx context.Context, st *store.Store) (map[string]bool, error) {
@@ -88,7 +99,7 @@ func currentQueries(ctx context.Context, st *store.Store) (map[string]bool, erro
 }
 
 func (l *Lookup) Run(ctx context.Context, st *store.Store, beginWrite func(context.Context) (func(), bool)) error {
-	write := func(ctx context.Context, fn func() error) error {
+	write := func(fn func() error) error {
 		release, ok := beginWrite(ctx)
 		if !ok {
 			return errors.New("operation gate unavailable for map geocoding")
@@ -106,7 +117,7 @@ func (l *Lookup) Run(ctx context.Context, st *store.Store, beginWrite func(conte
 	}
 	for q, a := range answers {
 		if !queries[q] {
-			if err := write(ctx, func() error { return st.DeleteGeocodeAnswerContext(ctx, q) }); err != nil {
+			if err := write(func() error { return st.DeleteGeocodeAnswerContext(ctx, q) }); err != nil {
 				return err
 			}
 		} else if a.Server == l.server && (a.Latitude != nil || time.Since(a.LookedUpAt) < 7*24*time.Hour) {
@@ -116,31 +127,31 @@ func (l *Lookup) Run(ctx context.Context, st *store.Store, beginWrite func(conte
 	if l.server == "" {
 		return nil
 	}
+	var firstErr error
 	for q := range queries {
-		if err := l.limiter.Wait(ctx); err != nil {
-			return fmt.Errorf("wait for geocoder: %w", err)
-		}
 		current, err := currentQueries(ctx, st)
 		if err != nil {
 			return err
-		}
-		if !current[q] {
+		} else if !current[q] {
 			continue
 		}
-		if err := ctx.Err(); err != nil {
-			return err
+		if err := l.limiter.Wait(ctx); err != nil {
+			return fmt.Errorf("wait for geocoder: %w", err)
 		}
-		// Once sent, finish the request and cache its answer even if the pass is canceled.
-		finish := context.WithoutCancel(ctx)
-		a, err := l.search(finish, q)
+		a, err := l.search(ctx, q)
 		if err != nil {
-			return err
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
-		a.Server = l.server
-		a.LookedUpAt = time.Now()
-		if err := write(finish, func() error { return st.SaveGeocodeAnswerContext(finish, q, a) }); err != nil {
+		a.Server, a.LookedUpAt = l.server, time.Now()
+		if err := write(func() error { return st.SaveGeocodeAnswerContext(ctx, q, a) }); err != nil {
 			return err
 		}
 	}
-	return nil
+	return firstErr
 }

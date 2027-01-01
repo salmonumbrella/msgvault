@@ -3400,19 +3400,23 @@ one the map uses, and only to the server you name. It sends the street, town,
 region, postal code, and country, or the address as you typed it on one line.
 It doesn't add the person's name or the address's label, suite, or PO box
 fields, but anything typed into the street or one-line address goes with it.
-The server also sees your IP address and msgvault version. Addresses with
-[saved coordinates](usage/people.md#see-where-saved-people-live) are never sent.
+Plain HTTP requests bypass the system proxy. HTTPS requests can use it.
+The server sees the connecting IP address and msgvault version. The daemon
+skips addresses with [saved coordinates](usage/people.md#see-where-saved-people-live)
+when it checks them. If you edit an address during the wait before a request,
+the previous address may still be sent.
 
 **How often.** The daemon schedules a check every ten minutes and sends at
 most one request a second. People who share an address
 share one lookup. If the server finds nothing, msgvault asks again
-after seven days. If a request fails, it tries again at a later check. Naming a
+after seven days. If a request fails, msgvault continues with the other
+addresses and retries the failed address at a later check. Naming a
 different server sends addresses without saved coordinates to that server.
 
-**What is kept.** The archive keeps each address sent, the server's URL, the
-point it returned or that it found nothing, and the time. At each check, the
-daemon deletes answers for addresses the map no longer uses, even when
-lookups are off.
+**What is kept.** For each successful request, the archive keeps the address,
+the server's URL, the time, and either the coordinates or a record that the
+server found nothing. At each check, the daemon deletes answers for addresses
+the map no longer uses, even when lookups are off.
 
 **How to stop.** Remove `geocoder_url` and restart the daemon. Nothing more is
 sent. The map ignores cached answers and uses saved coordinates or town

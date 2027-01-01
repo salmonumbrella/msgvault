@@ -2,7 +2,7 @@
 -- Native PostgreSQL types and identity columns, parallel to schema.sql.
 
 CREATE TABLE IF NOT EXISTS geocode_answers (
-    query TEXT PRIMARY KEY NOT NULL,
+    query TEXT NOT NULL,
     server TEXT NOT NULL,
     latitude DOUBLE PRECISION,
     longitude DOUBLE PRECISION,

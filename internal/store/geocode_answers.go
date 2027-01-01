@@ -31,11 +31,15 @@ func (s *Store) GeocodeAnswersContext(ctx context.Context) (map[string]GeocodeAn
 }
 
 func (s *Store) SaveGeocodeAnswerContext(ctx context.Context, query string, a GeocodeAnswer) error {
-	_, err := s.db.ExecContext(ctx, s.Rebind(`INSERT INTO geocode_answers
- (query,server,latitude,longitude,looked_up_at) VALUES (?,?,?,?,?)
- ON CONFLICT (query) DO UPDATE SET server=excluded.server, latitude=excluded.latitude,
- longitude=excluded.longitude, looked_up_at=excluded.looked_up_at`), query, a.Server, a.Latitude, a.Longitude, a.LookedUpAt.UTC())
-	return err
+	// Replace without indexing the full address, which can exceed PostgreSQL's index limit.
+	return s.withTxContext(ctx, func(tx *loggedTx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM geocode_answers WHERE query=?`, query); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO geocode_answers
+ (query,server,latitude,longitude,looked_up_at) VALUES (?,?,?,?,?)`, query, a.Server, a.Latitude, a.Longitude, a.LookedUpAt.UTC())
+		return err
+	})
 }
 
 func (s *Store) DeleteGeocodeAnswerContext(ctx context.Context, query string) error {
