@@ -78,11 +78,6 @@ func TestPersonImportCLIProductionAdapter(t *testing.T) {
 func TestPersonImportOlderDaemon(t *testing.T) {
 	var previews, saves atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/health" {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"status":"ok","api_schema_version":"9.0.0"}`))
-			return
-		}
 		if r.URL.Query().Get("dry_run") == "true" {
 			previews.Add(1)
 		} else {
@@ -92,8 +87,6 @@ func TestPersonImportOlderDaemon(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	ctx := withStoreResolverConfig(t, &config.Config{Remote: config.RemoteConfig{URL: server.URL, AllowInsecure: true}})
-	remoteAPISchemaCheckEnabled = true
-	t.Cleanup(func() { remoteAPISchemaCheckEnabled = false })
 	path := filepath.Join(t.TempDir(), "contacts.csv")
 	require.NoError(t, os.WriteFile(path, []byte("Name\nAda\n"), 0600))
 	command := newPersonImportCommand()

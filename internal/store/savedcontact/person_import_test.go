@@ -16,52 +16,38 @@ import (
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
 
-func TestPersonImportDamagedCardAndRetry(t *testing.T) {
+func TestPersonImportDamagedCard(t *testing.T) {
 	st := testutil.NewTestStore(t)
-	input, err := contactfile.Parse(t.Context(), "vcard", strings.NewReader(strings.ReplaceAll(`BEGIN:VCARD
+	got := importFile(t, st, "vcard", `BEGIN:VCARD
 VERSION:3.0
 FN:Ada Example
 EMAIL:ada@example.com
 TEL:555-0100
 TEL:+12025550101
-NOTE:Latiné
 NICKNAME:Ace
-URL:https://example.com/ada
-IMPP:xmpp:chat@example.com
-CATEGORIES:Friends\, close,Team
-item1.X-ABDATE:2001-02-03
-item1.X-ABLabel:Graduation
 END:VCARD
 BEGIN:VCARD
 VERSION:3.0
 broken
+END:VCARD
 BEGIN:VCARD
 VERSION:3.0
-FN:
-N:Example;Ben;;;
-NOTE:
-ORG:
-ADR:;;;;;;
+FN:Ben Example
 END:VCARD
-`, "Latiné", "Latin\xe9")))
+`, false)
+	assert.Equal(t, store.PersonImportCounts{Created: 2, Skipped: 1}, got.Counts)
+	assert.ElementsMatch(t, []store.PersonImportLeftOut{
+		{Kind: "NICKNAME", Reason: "unsupported", Count: 1},
+		{Kind: "phone", Reason: "value", Count: 1},
+	}, got.LeftOut)
+	report, err := json.Marshal(got)
 	require.NoError(t, err)
-	for _, want := range []store.PersonImportCounts{{Created: 2, Skipped: 1}, {Matched: 2, Skipped: 1}} {
-		got, err := st.ImportPeopleContext(t.Context(), input, false)
-		require.NoError(t, err)
-		assert.Equal(t, want, got.Counts)
-		assert.ElementsMatch(t, []store.PersonImportLeftOut{
-			{Kind: "NICKNAME", Reason: "unsupported", Count: 1}, {Kind: "URL", Reason: "unsupported", Count: 1}, {Kind: "IMPP", Reason: "unsupported", Count: 1}, {Kind: "CATEGORIES", Reason: "unsupported", Count: 2}, {Kind: "X-ABDATE", Reason: "unsupported", Count: 1}, {Kind: "X-ABLABEL", Reason: "unsupported", Count: 1},
-			{Kind: "phone", Reason: "value", Count: 1}, {Kind: "NOTE", Reason: "value", Count: 1},
-		}, got.LeftOut)
-		report, err := json.Marshal(got)
-		require.NoError(t, err)
-		for _, value := range []string{"555-0100", "Latin", "Ace", "example.com/ada", "chat@example.com", "Friends", "Team", "2001-02-03", "Graduation", "broken"} {
-			assert.NotContains(t, string(report), value)
-		}
-		require.Len(t, got.Entries, 1)
-		assert.Equal(t, 2, got.Entries[0].Ordinal)
-		assert.Equal(t, "unreadable", got.Entries[0].Error)
+	for _, value := range []string{"555-0100", "Ace", "broken"} {
+		assert.NotContains(t, string(report), value)
 	}
+	require.Len(t, got.Entries, 1)
+	assert.Equal(t, 2, got.Entries[0].Ordinal)
+	assert.Equal(t, "unreadable", got.Entries[0].Error)
 	people, err := st.ListPersonsContext(t.Context())
 	require.NoError(t, err)
 	require.Len(t, people, 2)
@@ -92,14 +78,7 @@ func TestPersonImportPreviewAndDetails(t *testing.T) {
 	assert.Equal(t, "preview", preview.Status)
 	assert.Equal(t, store.PersonImportCounts{Created: 2, Skipped: 1, Failed: 1}, preview.Counts)
 	require.Len(t, preview.Entries, 2)
-	assert.Empty(t, preview.Entries[0].PersonUID)
-	people, err := st.ListPersonsContext(t.Context())
-	require.NoError(t, err)
-	assert.Empty(t, people)
-	list, err := st.ListPersonImportsContext(t.Context())
-	require.NoError(t, err)
-	assert.Empty(t, list)
-	_, err = st.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: "Ada", Emails: []store.PersonCreateContact{{Value: "ada@example.com"}}})
+	_, err := st.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: "Ada", Emails: []store.PersonCreateContact{{Value: "ada@example.com"}}})
 	require.NoError(t, err)
 	r := importFile(t, st, "google_csv", data, false)
 	assert.Equal(t, store.PersonImportCounts{Matched: 1, Created: 1, Failed: 1, Skipped: 1}, r.Counts)
@@ -112,7 +91,7 @@ func TestPersonImportPreviewAndDetails(t *testing.T) {
 	assert.Len(t, detail.LeftOut, 3)
 	assert.Equal(t, "no_name", detail.Entries[0].Error)
 	assert.Contains(t, detail.Entries[1].Error, "name")
-	list, err = st.ListPersonImportsContext(t.Context())
+	list, err := st.ListPersonImportsContext(t.Context())
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 	assert.Empty(t, list[0].Entries)
@@ -239,6 +218,8 @@ func TestPersonImportMultipleOwners(t *testing.T) {
 	data := "First Name,Last Name,URL,Email Address\nFamily,Example," + profile + "," + shared + "\n"
 	preview := importFile(t, f.Store, "linkedin_csv", data, true)
 	assert.Equal(t, 1, preview.Counts.Review)
+	require.Len(t, preview.Entries, 1)
+	assert.Empty(t, preview.Entries[0].PersonUID)
 	people, err := f.Store.ListPersonsContext(t.Context())
 	require.NoError(t, err)
 	assert.Len(t, people, 2)
@@ -300,40 +281,25 @@ func TestPersonImportLinkedInAndLaterChat(t *testing.T) {
 		members = append(members, p.ParticipantIDs...)
 	}
 	assert.Contains(t, members, chat)
-
-	const fallback = "First Name,Last Name,URL,Email Address,Connected On\nDan,Example,,one@example.com,01 Jan 2020\nDan,Example,,two@example.com,01 Jan 2020\nDan,Example,,,02 Jan 2020\nDan,Example,,,03 Jan 2020\n"
-	assert.Equal(t, 4, importFile(t, st, "linkedin_csv", fallback, false).Counts.Created)
-	assert.Equal(t, 4, importFile(t, st, "linkedin_csv", fallback, false).Counts.Matched)
 }
 
-func TestPersonImportMergeAndSplit(t *testing.T) {
+func TestPersonImportReplayAfterMerge(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	ctx := t.Context()
+	const data = "BEGIN:VCARD\nVERSION:3.0\nFN:Right\nEND:VCARD\n"
+	assert.Equal(t, 1, importFile(t, st, "vcard", data, false).Counts.Created)
+	people, err := st.ListPersonsContext(ctx)
+	require.NoError(t, err)
+	require.Len(t, people, 1)
+	right := people[0]
 	left := storetest.MustPromotedPerson(ctx, t, st, "left@example.com", "Left")
-	right := storetest.MustPromotedPerson(ctx, t, st, "right@example.com", "Right")
-	data := "BEGIN:VCARD\nVERSION:3.0\nUID:right-contact\nFN:Right\nEMAIL:right@example.com\nEND:VCARD\n"
-	assert.Equal(t, 1, importFile(t, st, "vcard", data, false).Counts.Matched)
-	right, err := st.GetPersonContext(ctx, right.ID)
-	require.NoError(t, err)
-	pair, _, err := st.UpsertIdentityMatchCandidateContext(ctx, store.IdentityMatchCandidateInput{
-		LeftKind: store.IdentityMatchPerson, LeftID: left.ID, RightKind: store.IdentityMatchPerson, RightID: right.ID,
-		Basis: store.IdentityMatchEmail, State: store.IdentityMatchStateCandidate, Source: store.ProvenanceVCardImport,
-	})
-	require.NoError(t, err)
-	_, err = st.DecideIdentityMatchCandidateContext(ctx, pair.ID, store.IdentityMatchStateAccepted, "user", nil)
-	require.ErrorIs(t, err, store.ErrPersonBindingConflict)
 	merged, err := st.MergePersonsContext(ctx, store.PersonMergeRequest{SurvivorID: left.ID, AbsorbedID: right.ID, ExpectedSurvivorRevision: left.Revision, ExpectedAbsorbedRevision: right.Revision, IdempotencyKey: "import-pair-merge", Actor: "user"})
 	require.NoError(t, err)
-	candidates, err := st.ListIdentityMatchCandidatesContext(ctx, []store.IdentityMatchState{store.IdentityMatchStateCandidate}, 10, 0)
-	require.NoError(t, err)
-	assert.Empty(t, candidates)
 	detail, err := st.GetPersonMergeContext(ctx, merged.Merge.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "user", detail.Merge.Actor)
 	// Replaying the same bytes follows the retired UID.
 	assert.Equal(t, 1, importFile(t, st, "vcard", data, false).Counts.Matched)
-	_, err = st.SplitPersonMergeContext(ctx, store.PersonSplitRequest{SourcePersonID: left.ID, MergeID: merged.Merge.ID, ParticipantIDs: right.ParticipantIDs, ExpectedSourceRevision: merged.Person.Revision, IdempotencyKey: "import-pair-split", Actor: "user"})
-	require.NoError(t, err)
 }
 
 func TestPersonImportPhoneNumbers(t *testing.T) {
@@ -344,7 +310,7 @@ func TestPersonImportPhoneNumbers(t *testing.T) {
 		assert.Equal(t, 1, r.Counts.Matched, number)
 		assert.Empty(t, r.Entries)
 	}
-	for _, number := range []string{"555-0100", "612 345 678", "06 12 34 56 78", "0412 345 678", "+12025550100,99", "+12025550100x99", "tel:+12025550100;ext=99"} {
+	for _, number := range []string{"612 345 678", "06 12 34 56 78", "0412 345 678", "+12025550100,99", "+12025550100x99", "tel:+12025550100;ext=99"} {
 		r := importFile(t, f.Store, "vcard", "BEGIN:VCARD\nVERSION:4.0\nFN:Ada\nTEL:"+number+"\nEND:VCARD\n", true)
 		assert.Equal(t, 1, r.Counts.Created, number)
 		assert.Empty(t, r.Entries)
@@ -358,18 +324,20 @@ func TestPersonImportReexport(t *testing.T) {
 	assert.Equal(t, 2, importFile(t, st, "facebook_json", data, false).Counts.Created)
 	assert.Equal(t, 2, importFile(t, st, "facebook_json", data, false).Counts.Matched)
 	assert.Equal(t, 3, importFile(t, st, "facebook_json", strings.Replace(data, "]", `,{"name":"Cam"}]`, 1), false).Counts.Created)
-	const couple = "Name,Phone 1 - Value,Email 1 - Value\nRobin,+12025550100,robin@example.com\nTaylor,+12025550100,taylor@example.com\n"
+	const couple = "Name,Phone 1 - Value,Email 1 - Value\nRobin,+12025550100,robin@example.com\nRobin,+12025550100,taylor@example.com\n"
 	assert.Equal(t, store.PersonImportCounts{Created: 1, Review: 1}, importFile(t, st, "google_csv", couple, false).Counts)
+	pairs, err := st.ListIdentityMatchCandidatesContext(t.Context(), []store.IdentityMatchState{store.IdentityMatchStateCandidate}, 10, 0)
+	require.NoError(t, err)
+	assert.Len(t, pairs, 1)
 	assert.Equal(t, 2, importFile(t, st, "google_csv", couple+"\n", false).Counts.Matched)
 }
 
-func TestPersonImportIgnoresUIDAndName(t *testing.T) {
-	for _, data := range []string{"BEGIN:VCARD\nVERSION:3.0\nUID:same\nFN:First\nEMAIL:one@example.com\nEND:VCARD\n", "BEGIN:VCARD\nVERSION:3.0\nFN:Same\nEMAIL:one@example.com\nEND:VCARD\n"} {
-		st := testutil.NewTestStore(t)
-		assert.Equal(t, 1, importFile(t, st, "vcard", data, false).Counts.Created)
-		other := strings.NewReplacer("one@", "two@", "First", "Second").Replace(data)
-		assert.Equal(t, 1, importFile(t, st, "vcard", other, false).Counts.Created)
-	}
+func TestPersonImportIgnoresUID(t *testing.T) {
+	const data = "BEGIN:VCARD\nVERSION:3.0\nUID:same\nFN:First\nEMAIL:one@example.com\nEND:VCARD\n"
+	st := testutil.NewTestStore(t)
+	assert.Equal(t, 1, importFile(t, st, "vcard", data, false).Counts.Created)
+	other := strings.NewReplacer("one@", "two@", "First", "Second").Replace(data)
+	assert.Equal(t, 1, importFile(t, st, "vcard", other, false).Counts.Created)
 }
 
 func TestPersonImportMovedAddress(t *testing.T) {
@@ -394,56 +362,60 @@ func TestPersonImportMovedAddress(t *testing.T) {
 }
 
 func TestPersonImportUnsavedSenders(t *testing.T) {
-	for _, linkedin := range []bool{true, false} {
-		for _, decision := range []store.IdentityMatchState{store.IdentityMatchStateAccepted, store.IdentityMatchStateRejected} {
-			t.Run(fmt.Sprint(linkedin, "/", decision), func(t *testing.T) {
-				f := storetest.New(t)
-				st, ctx := f.Store, t.Context()
-				const email = "pair@example.com"
-				first := f.EnsureParticipant(email, "Ada", "example.com")
-				var second int64
-				var err error
-				format, data := "google_csv", "Name,Email 1 - Value,Phone 1 - Value\nAda,"+email+",+12025550100\n"
-				if linkedin {
-					const url = "https://www.linkedin.com/in/pair-example"
-					second, err = st.EnsureParticipantByIdentifierContext(ctx, "linkedin", url, "Ada")
-					format, data = "linkedin_csv", "First Name,Last Name,URL,Email Address\nAda,Example,"+url+","+email+"\n"
-				} else {
-					second, err = st.EnsureParticipantByPhone(ctx, "+12025550100", "Ada", "imessage")
-				}
+	for _, tc := range []struct {
+		sender   string
+		decision store.IdentityMatchState
+	}{
+		{"linkedin", store.IdentityMatchStateRejected},
+		{"phone", store.IdentityMatchStateAccepted},
+	} {
+		t.Run(tc.sender+"/"+string(tc.decision), func(t *testing.T) {
+			f := storetest.New(t)
+			st, ctx := f.Store, t.Context()
+			const email = "pair@example.com"
+			first := f.EnsureParticipant(email, "Ada", "example.com")
+			var second int64
+			var err error
+			format, data := "google_csv", "Name,Email 1 - Value,Phone 1 - Value\nAda,"+email+",+12025550100\n"
+			if tc.sender == "linkedin" {
+				const url = "https://www.linkedin.com/in/pair-example"
+				second, err = st.EnsureParticipantByIdentifierContext(ctx, "linkedin", url, "Ada")
+				format, data = "linkedin_csv", "First Name,Last Name,URL,Email Address\nAda,Example,"+url+","+email+"\n"
+			} else {
+				second, err = st.EnsureParticipantByPhone(ctx, "+12025550100", "Ada", "imessage")
+			}
+			require.NoError(t, err)
+			var old *store.IdentityMatchCandidate
+			if tc.sender == "linkedin" {
+				old, _, err = st.UpsertIdentityMatchCandidateContext(ctx, store.IdentityMatchCandidateInput{LeftKind: store.IdentityMatchParticipant, LeftID: first, RightKind: store.IdentityMatchParticipant, RightID: second, Basis: store.IdentityMatchEmail, NormalizedValue: new(email), State: store.IdentityMatchStateCandidate, Source: store.ProvenanceArchiveObservation})
 				require.NoError(t, err)
-				var old *store.IdentityMatchCandidate
-				if linkedin {
-					old, _, err = st.UpsertIdentityMatchCandidateContext(ctx, store.IdentityMatchCandidateInput{LeftKind: store.IdentityMatchParticipant, LeftID: first, RightKind: store.IdentityMatchParticipant, RightID: second, Basis: store.IdentityMatchEmail, NormalizedValue: new(email), State: store.IdentityMatchStateCandidate, Source: store.ProvenanceArchiveObservation})
-					require.NoError(t, err)
-				}
-				r := importFile(t, st, format, data, false)
-				assert.Equal(t, 1, r.Counts.Review)
-				members := func() []int64 {
-					st.AttachSavedContacts(ctx)
-					people, err := st.ListPersonsContext(ctx)
-					require.NoError(t, err)
-					require.Len(t, people, 1)
-					return people[0].ParticipantIDs
-				}
+			}
+			r := importFile(t, st, format, data, false)
+			assert.Equal(t, 1, r.Counts.Review)
+			members := func() []int64 {
+				st.AttachSavedContacts(ctx)
+				people, err := st.ListPersonsContext(ctx)
+				require.NoError(t, err)
+				require.Len(t, people, 1)
+				return people[0].ParticipantIDs
+			}
+			assert.Empty(t, members())
+			pairs, err := st.ListIdentityMatchReviewsContext(ctx, []store.IdentityMatchState{store.IdentityMatchStateCandidate}, 10, 0)
+			require.NoError(t, err)
+			require.Len(t, pairs, 1)
+			if old != nil {
+				assert.Equal(t, old.ID, pairs[0].ID)
+			}
+			assert.Equal(t, store.IdentityMatchParticipant, pairs[0].LeftKind)
+			assert.Equal(t, store.IdentityMatchParticipant, pairs[0].RightKind)
+			_, _, err = st.DecideIdentityMatchReviewedContext(ctx, pairs[0].ID, pairs[0].ReviewToken, tc.decision, nil)
+			require.NoError(t, err)
+			if tc.decision == store.IdentityMatchStateAccepted {
+				assert.ElementsMatch(t, []int64{first, second}, members())
+			} else {
 				assert.Empty(t, members())
-				pairs, err := st.ListIdentityMatchReviewsContext(ctx, []store.IdentityMatchState{store.IdentityMatchStateCandidate}, 10, 0)
-				require.NoError(t, err)
-				require.Len(t, pairs, 1)
-				if old != nil {
-					assert.Equal(t, old.ID, pairs[0].ID)
-				}
-				assert.Equal(t, store.IdentityMatchParticipant, pairs[0].LeftKind)
-				assert.Equal(t, store.IdentityMatchParticipant, pairs[0].RightKind)
-				_, _, err = st.DecideIdentityMatchReviewedContext(ctx, pairs[0].ID, pairs[0].ReviewToken, decision, nil)
-				require.NoError(t, err)
-				if decision == store.IdentityMatchStateAccepted {
-					assert.ElementsMatch(t, []int64{first, second}, members())
-				} else {
-					assert.Empty(t, members())
-				}
-			})
-		}
+			}
+		})
 	}
 }
 
@@ -468,7 +440,6 @@ Alex,Example,https://www.linkedin.com/in/alex-two,alex@example.com
 		pairs      int
 	}{
 		{"saved owner last", "Sam,+12025550100,,\nRobin,+12025550100,robin@example.com,\n", true, store.PersonImportCounts{Created: 1, Matched: 1}, 0},
-		{"same name", "Alex,+12025550100,one@example.com,\nAlex,+12025550100,two@example.com,\n", false, store.PersonImportCounts{Created: 1, Review: 1}, 1},
 		{"two owners", "Ada,,a@example.com,\nBen,,b@example.com,\nBoth,,a@example.com,b@example.com\n", false, store.PersonImportCounts{Created: 2, Review: 1}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -493,18 +493,35 @@ func TestProjectPersonEnvelopeRendersOrganizationUnitsAndSkipsBlankOrganizations
 	assert.Equal(vcard.HandlingPreserve,
 		mappingByOwner(t, blank.NativeMappings, "employments", 502, "organization_id").Kind)
 
-	// A hand-typed organization is added unless an unowned line already
-	// names it, whatever empty units that line ends with.
+	// Preserve unowned details, adding only values the card does not hold.
 	unowned := parseProjectEnvelope(t, []byte("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Alice\r\n"+
-		"ORG:Imported Org;\r\nEND:VCARD\r\n"))
+		"ORG:Imported Org;Sales\r\nTITLE:Engineer\r\nNOTE:Synthetic\r\n"+
+		"item1.ADR;TYPE=home:;;One Street;Example;;;\r\nEND:VCARD\r\n"))
+	for i, street := range []string{"One Street", "Two Street"} {
+		snapshot.Profile.Addresses = append(snapshot.Profile.Addresses, store.PersonAddress{
+			Envelope:    store.ValueEnvelope{ID: int64(i + 1), Source: store.ProvenanceVCardImport},
+			AddressKind: store.PersonAddressPostal, StreetAddress: new(street), Locality: new("Example"),
+		})
+	}
+	snapshot.Attributes = []store.PersonVCardAttribute{{
+		Definition: store.AttributeDefinition{ID: 1, Slug: "notes", VCardProperty: new("NOTE")},
+		Values: []store.PersonAttributeValue{{
+			ID: 21, DefinitionID: 1, Source: store.ProvenanceVCardImport,
+			Value: store.AttributeValue{Type: store.AttributeValueText, Text: new("Synthetic")},
+		}},
+	}}
 	for name, lines := range map[string]int{"Imported Org": 1, "Other Org": 2, "Imported": 2} {
 		snapshot.Employments = []store.PersonVCardEmployment{{
-			Employment:   store.Employment{ID: 503, IsCurrent: true, IsPrimary: true},
+			Employment:   store.Employment{ID: 503, IsCurrent: true, IsPrimary: true, Title: new("Engineer")},
 			Organization: store.OrganizationProfile{Organization: store.Organization{Name: name}},
 		}}
 		added, err := ProjectPersonEnvelope(snapshot, unowned)
 		require.NoError(err)
-		assert.Equal(lines, strings.Count(string(added.StoredBody), "ORG"), name)
+		body := string(added.StoredBody)
+		assert.Equal(lines, strings.Count(body, "ORG"), name)
+		for _, value := range []string{"One Street", "Two Street", "TITLE", "NOTE"} {
+			assert.Equal(1, strings.Count(body, value), "%s in %s", value, body)
+		}
 	}
 }
 

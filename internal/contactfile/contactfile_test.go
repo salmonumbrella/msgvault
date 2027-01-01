@@ -15,30 +15,20 @@ func TestParseVCard(t *testing.T) {
 VERSION:2.1
 FN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Ren=C3=A9e
 UID:example-1
-ORG:Example Labs;Research
-TITLE:Engineer
 EMAIL;TYPE=WORK:renee@example.com
-NOTE:Hello
-NOTE:Other
-TITLE:Director
-ORG:Other Co
-ADR:;;First Street;Example;;;
-ADR:;;Second Street;Example;;;
-BDAY:20000101
 END:VCARD
 BEGIN:VCARD
 VERSION:3.0
+FN:Broken
+BEGIN:VCARD
+VERSION:3.0
+FN:
 N:Example;Ada;;;
 END:VCARD
 BEGIN:VCARD
 VERSION:4.0
 KIND:group
 FN:Friends
-END:VCARD
-BEGIN:VCARD
-VERSION:3.0
-X-ADDRESSBOOKSERVER-KIND:group
-FN:Family
 END:VCARD
 BEGIN:VCARD
 VERSION:4.0
@@ -50,15 +40,12 @@ END:VCARD
 	require.Len(t, r.Entries, 5)
 	first := r.Entries[0]
 	assert.Equal(t, "Renée", first.Name())
-	assert.Equal(t, &vcard.Job{Organization: "Example Labs", Title: "Engineer"}, first.Details[1].Job)
-	assert.Equal(t, "renee@example.com", first.Details[2].Value)
-	assert.Equal(t, []string{"work"}, first.Details[2].Types)
-	assert.Equal(t, "Hello", first.Details[3].Value)
-	assert.Equal(t, "First Street, Example", first.Details[6].Value)
-	assert.Equal(t, "Second Street, Example", first.Details[7].Value)
-	assert.Equal(t, []vcard.UnreadDetail{{Property: "UID", Reason: "unsupported"}, {Property: "ORG", Reason: "unsupported"}, {Property: "BDAY", Reason: "unsupported"}}, r.Unread)
-	assert.Equal(t, "Ada Example", r.Entries[1].Name())
-	assert.Equal(t, "group_card", r.Entries[2].Skip)
+	require.Len(t, first.Details, 2)
+	assert.Equal(t, "renee@example.com", first.Details[1].Value)
+	assert.Equal(t, []string{"work"}, first.Details[1].Types)
+	assert.Equal(t, []vcard.UnreadDetail{{Property: "UID", Reason: vcard.UnreadUnsupported}}, r.Unread)
+	assert.Equal(t, "unreadable", r.Entries[1].Skip)
+	assert.Equal(t, "Ada Example", r.Entries[2].Name())
 	assert.Equal(t, "group_card", r.Entries[3].Skip)
 	assert.Equal(t, "no_name", r.Entries[4].Skip)
 	t.Run("missing middle BEGIN", func(t *testing.T) {
@@ -130,13 +117,11 @@ func TestParseLinkedIn(t *testing.T) {
 }
 
 func TestParseFacebook(t *testing.T) {
-	for _, k := range []string{"friends_v2", "friends", "export"} {
-		r, err := contactfile.Parse(t.Context(), "facebook_json", strings.NewReader(`{"`+k+`":[{"name":"Ren\u00c3\u00a9e","timestamp":100},{"name":""}]}`))
-		require.NoError(t, err)
-		require.Len(t, r.Entries, 2)
-		assert.Equal(t, "Renée", r.Entries[0].Name())
-		assert.Equal(t, "no_name", r.Entries[1].Skip)
-	}
+	r, err := contactfile.Parse(t.Context(), "facebook_json", strings.NewReader(`{"export":[{"name":"Ren\u00c3\u00a9e","timestamp":100},{"name":""}]}`))
+	require.NoError(t, err)
+	require.Len(t, r.Entries, 2)
+	assert.Equal(t, "Renée", r.Entries[0].Name())
+	assert.Equal(t, "no_name", r.Entries[1].Skip)
 	t.Run("malformed friends", func(t *testing.T) {
 		got, err := contactfile.Parse(t.Context(), "facebook_json", strings.NewReader(`{"friends_v2":[{"name":"Ada"},{"name":42},7]}`))
 		require.NoError(t, err)

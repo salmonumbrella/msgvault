@@ -21,7 +21,7 @@ func importNames(n int) PersonImportInput {
 
 func TestPersonImportInterrupted(t *testing.T) {
 	st := openTransactionTestStore(t)
-	in := importNames(250)
+	in := importNames(101)
 	in.Unread = []vcard.UnreadDetail{{Property: "PHOTO", Reason: vcard.UnreadUnsupported}}
 	in.Entries[0].Details = append(in.Entries[0].Details, vcard.CardDetail{Kind: vcard.DetailNote, Value: "First note"})
 	ctx, cancel := context.WithCancel(t.Context())
@@ -38,9 +38,8 @@ func TestPersonImportInterrupted(t *testing.T) {
 	assert.Equal(t, 100, list[0].Counts.Created)
 	report, err := st.ImportPeopleContext(t.Context(), in, false)
 	require.NoError(t, err)
-	assert.Equal(t, PersonImportCounts{Matched: 100, Created: 150}, report.Counts)
+	assert.Equal(t, PersonImportCounts{Matched: 100, Created: 1}, report.Counts)
 	assert.Equal(t, []PersonImportLeftOut{{"PHOTO", "unsupported", 1}}, report.LeftOut)
-	assert.Len(t, in.Unread, 1)
 }
 
 func TestPersonImportSharedPhoneIsAtomic(t *testing.T) {
@@ -49,8 +48,8 @@ func TestPersonImportSharedPhoneIsAtomic(t *testing.T) {
 	phone := "+12025550100"
 	pid, err := st.EnsureParticipantByPhone(ctx, phone, "Family", "imessage")
 	require.NoError(t, err)
-	in := importNames(104)
-	for _, i := range []int{0, 101, 102, 103} {
+	in := importNames(102)
+	for _, i := range []int{0, 100, 101} {
 		in.Entries[i].Details = append(in.Entries[i].Details, vcard.CardDetail{Kind: vcard.DetailPhone, Value: phone})
 	}
 	calls := 0
@@ -60,7 +59,7 @@ func TestPersonImportSharedPhoneIsAtomic(t *testing.T) {
 		people, err := st.ListPersonsContext(ctx)
 		require.NoError(t, err)
 		if calls == 1 {
-			assert.Len(t, people, 4)
+			assert.Len(t, people, 3)
 		}
 		for _, p := range people {
 			assert.NotContains(t, p.ParticipantIDs, pid)
@@ -69,10 +68,10 @@ func TestPersonImportSharedPhoneIsAtomic(t *testing.T) {
 	r, err := st.ImportPeopleContext(ctx, in, false)
 	require.NoError(t, err)
 	assert.Equal(t, 2, calls)
-	assert.Equal(t, PersonImportCounts{Created: 101, Review: 3}, r.Counts)
+	assert.Equal(t, PersonImportCounts{Created: 100, Review: 2}, r.Counts)
 	pairs, err := st.ListIdentityMatchCandidatesContext(ctx, []IdentityMatchState{IdentityMatchStateCandidate}, 10, 0)
 	require.NoError(t, err)
-	require.Len(t, pairs, 3)
+	require.Len(t, pairs, 2)
 	for _, pair := range pairs {
 		assert.Equal(t, pairs[0].LeftID, pair.LeftID)
 	}

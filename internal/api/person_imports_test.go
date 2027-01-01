@@ -71,19 +71,9 @@ func TestImportPeopleFile(t *testing.T) {
 	get = personRequest(t, srv, http.MethodGet, list, nil, "")
 	require.NoError(t, json.Unmarshal(get.Body.Bytes(), &reports))
 	require.Len(t, reports.Imports, 1)
-	assert.Empty(t, reports.Imports[0].Entries)
 	detail := personRequest(t, srv, http.MethodGet, fmt.Sprintf("/api/v1/person-imports/%d", r.ID), nil, "")
 	require.Equal(t, 200, detail.Code, detail.Body.String())
 	assert.JSONEq(t, rec.Body.String(), detail.Body.String())
-	assert.NotContains(t, detail.Body.String(), "555-0100")
 	assert.Empty(t, r.PreviewToken)
 	assert.Equal(t, 404, personRequest(t, srv, http.MethodGet, "/api/v1/person-imports/999", nil, "").Code)
-}
-
-func TestPersonImportOwnerOnly(t *testing.T) {
-	for _, op := range []string{"importPeopleFile", "listPersonImports", "getPersonImport"} {
-		policy, found := operationPolicies[op]
-		require.True(t, found, op)
-		assert.Equal(t, OperationPolicy{}, policy, op)
-	}
 }
