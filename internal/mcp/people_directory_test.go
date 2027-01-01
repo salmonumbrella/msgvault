@@ -51,7 +51,7 @@ func TestMCPListDirectoryPeopleForwardsQueryAndReturnsRows(t *testing.T) {
 				RemoteUID: "urn:uuid:remote-7", MappingStatus: carddavrecord.MappingMapped,
 			}},
 			PrimaryChannel: "chat", ContactState: "active", LastContactAt: &after,
-			Categories: []string{"friend"}, Organizations: []string{"Example Org"},
+			Categories: []string{"friend"}, GroupIDs: []int64{}, Organizations: []string{"Example Org"},
 		}},
 		NextCursor: "opaque/cursor+bytes",
 	}}
@@ -89,6 +89,7 @@ func TestMCPListDirectoryPeopleForwardsQueryAndReturnsRows(t *testing.T) {
 	assert.InDelta(4, row["revision"], 0)
 	assert.Equal("2026-08-20T12:30:00.123456789Z", row["last_contact_at"])
 	assert.Equal([]any{"friend"}, row["categories"])
+	assert.Equal([]any{}, row["group_ids"])
 	assert.Equal([]any{"Example Org"}, row["organizations"])
 }
 

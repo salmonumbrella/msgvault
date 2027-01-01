@@ -162,9 +162,6 @@ func normalizeDirectoryPeopleQuery(query DirectoryPeopleQuery) (normalizedDirect
 		primaryChannel: normalizeDirectoryText(query.PrimaryChannel),
 		sort:           strings.TrimSpace(query.Sort),
 	}
-	if normalized.groupID < 0 {
-		return normalized, fmt.Errorf("%w: group ID must not be negative", ErrInvalidDirectoryQuery)
-	}
 	if normalized.organizationID < 0 {
 		return normalized, fmt.Errorf("%w: organization ID must not be negative", ErrInvalidDirectoryQuery)
 	}
@@ -380,7 +377,7 @@ func (s *Store) directoryCandidateProjectionSQL(query normalizedDirectoryPeopleQ
 	if query.organization != "" {
 		where, filterArgs = append(where, `EXISTS (SELECT 1 FROM directory_person_filters filter WHERE filter.person_id = dp.person_id AND filter.filter_kind = 'organization' AND filter.value_key = ?)`), append(filterArgs, directoryKey(query.organization))
 	}
-	if query.groupID > 0 {
+	if query.groupID != 0 {
 		where = append(where, `EXISTS (SELECT 1 FROM person_group_members m WHERE m.group_id = ? AND m.person_id = dp.person_id)`)
 		filterArgs = append(filterArgs, query.groupID)
 	}

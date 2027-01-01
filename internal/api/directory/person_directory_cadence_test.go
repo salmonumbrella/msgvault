@@ -38,7 +38,7 @@ func TestDirectoryPeopleHTTPCadenceContract(t *testing.T) {
 	var page directory.DirectoryPeopleResponse
 	require.NoError(json.Unmarshal(due.Body.Bytes(), &page))
 	assert.Empty(page.People)
-	for _, suffix := range []string{"?group=abc", "?group=0", "?group=-1", "?group=", "?cadence=bad", "?cadence=due&due_within_days=-1", "?cadence=due&due_within_days=3661", "?due_within_days=0", "?cadence=due&due_within_days=nope", "?cadence=due&due_within_days="} {
+	for _, suffix := range []string{"?group=1;bad", "?group=%ZZ", "?group=abc", "?group=0", "?group=-1", "?group=", "?cadence=bad", "?cadence=due&due_within_days=-1", "?cadence=due&due_within_days=3661", "?due_within_days=0", "?cadence=due&due_within_days=nope", "?cadence=due&due_within_days="} {
 		response := organizationRequest(t, srv, http.MethodGet, directory.PeoplePath+"/directory"+suffix, nil, "")
 		assert.Equal(http.StatusBadRequest, response.Code, suffix)
 	}

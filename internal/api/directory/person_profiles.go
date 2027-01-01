@@ -240,7 +240,12 @@ func (s *Handler) handleListPeople(w http.ResponseWriter, r *http.Request) {
 
 func (s *Handler) handleDirectoryPeople(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	query, err := directoryPeopleQuery(r.URL.Query())
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		apiwire.RejectBadParam(w, fmt.Errorf("%w: query string is malformed", store.ErrInvalidDirectoryQuery))
+		return
+	}
+	query, err := directoryPeopleQuery(values)
 	if err != nil {
 		apiwire.RejectBadParam(w, err)
 		return

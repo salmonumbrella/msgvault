@@ -599,6 +599,7 @@ func TestDirectoryGroupAndListedFilters(t *testing.T) {
 	require.Equal([]int64{ada.ID, ben.ID, cam.ID}, storetest.DirectoryPersonIDs(members.People))
 	assert.Equal([]int64{board.ID, team.ID}, members.People[0].GroupIDs)
 	assert.Empty(page(store.DirectoryPeopleQuery{GroupID: team.ID + 1}).People)
+	assert.Empty(page(store.DirectoryPeopleQuery{GroupID: -1}).People)
 
 	listed := page(store.DirectoryPeopleQuery{Cadence: "listed"})
 	require.Equal([]int64{ada.ID, cam.ID, dee.ID}, storetest.DirectoryPersonIDs(listed.People))
