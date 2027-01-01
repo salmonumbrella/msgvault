@@ -570,6 +570,19 @@ next Tuesday". You can save it with a note or on its own. A note and its
 follow-up are saved together: if one can't be saved, neither is, and your text
 stays in the boxes. See [Follow up with someone](#follow-up-with-someone).
 
+To attach files, select the paperclip, drop them on the boxes, or paste them
+into the note. You can attach PDF, PNG, JPEG, GIF, WebP, text, Markdown, and
+CSV files of up to 50 MB each. They upload after the note is saved; files saved
+without any text get a note that reads "Attached files". If a file fails, the
+note stays saved: select **Retry** to send that file again. Keep the tab open
+until every file is attached, because closing or reloading it drops the rest.
+You can't add a file to a note that is already saved.
+
+The note shows its images and links to its other files. Use its menu to remove
+one file; deleting the note removes them all. A note keeps its files even if
+you delete a chat that holds the same ones, and
+[backups](backup.md) include them.
+
 ## Record employment and relationships
 
 Organizations have their own profiles. Employment connects a person to an

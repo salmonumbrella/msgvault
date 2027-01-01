@@ -600,6 +600,12 @@ content is written as a loose file first; background maintenance and
 reduce file-count overhead. The archive can remain in a mixed state, and all
 normal readers resolve loose and packed content transparently.
 
+Files attached to [dated notes](../usage/people.md#keep-dated-notes) use the
+same store. `daily_note_entry_files` records them instead of `attachments`, so
+every check for whether stored content is still in use reads both tables.
+Backup and restore include both. `attachment verify` reads only `attachments`
+and doesn't check note files.
+
 The attachment root can therefore contain both layouts:
 
 ```

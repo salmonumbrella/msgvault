@@ -95,14 +95,14 @@ func (s *Server) uploadNoteFile(w http.ResponseWriter, r *http.Request, st noteF
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			writeNoteFileError(w, export.ErrAttachmentTooLarge)
 		} else {
-			apiwire.WriteError(w, http.StatusBadRequest, "invalid_upload", "Invalid file upload")
+			apiwire.WriteError(w, http.StatusBadRequest, "invalid_upload", "The upload could not be read.")
 		}
 		return
 	}
 	defer func() { _ = r.MultipartForm.RemoveAll() }()
 	file, header, err := r.FormFile("file")
 	if err != nil {
-		apiwire.WriteError(w, http.StatusBadRequest, "missing_file", "File form field is required")
+		apiwire.WriteError(w, http.StatusBadRequest, "missing_file", "Send the file in a form field named \"file\".")
 		return
 	}
 	defer func() { _ = file.Close() }()
@@ -134,12 +134,12 @@ func (s *Server) uploadNoteFile(w http.ResponseWriter, r *http.Request, st noteF
 func writeNoteFileError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		apiwire.WriteError(w, http.StatusNotFound, "file_not_found", "Note file not found")
+		apiwire.WriteError(w, http.StatusNotFound, "file_not_found", "This file is no longer attached to the note.")
 	case errors.Is(err, store.ErrDailyNoteEntryNotFound):
-		apiwire.WriteError(w, http.StatusNotFound, "entry_not_found", "Note not found")
+		apiwire.WriteError(w, http.StatusNotFound, "entry_not_found", "This note no longer exists.")
 	case errors.Is(err, export.ErrAttachmentTooLarge):
 		apiwire.WriteError(w, http.StatusRequestEntityTooLarge, "file_too_large", "Files must be 50 MB or smaller.")
 	default:
-		apiwire.WriteError(w, http.StatusInternalServerError, "internal_error", "Could not process note file")
+		apiwire.WriteError(w, http.StatusInternalServerError, "internal_error", "The server could not complete the request.")
 	}
 }
