@@ -1,0 +1,116 @@
+package cmd
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"slices"
+	"testing"
+
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/api"
+	"go.kenn.io/msgvault/internal/api/apitest"
+	"go.kenn.io/msgvault/internal/apiprotocol"
+	mcpserver "go.kenn.io/msgvault/internal/mcp"
+	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/testutil/storetest"
+	"go.kenn.io/msgvault/pkg/client/generated"
+)
+
+func TestMCPPersonGroups(t *testing.T) {
+	f := storetest.NewOn(t, lendTestArchive(t))
+	backend, ben := newPersonRecord(t, f, "ben@example.test", nil)
+	ada := apitest.MustDirectoryPerson(t, f.Store, "Ada", "ada@example.test", "friend", "Example", false)
+	_, err := f.Store.SetPersonAttributeValueContext(t.Context(), store.PersonAttributeValueInput{
+		PersonID: ben, DefinitionSlug: store.AttributeSlugContactFrequency,
+		Value: store.AttributeValue{Type: store.AttributeValueInteger, Integer: new(int64(17))}, Source: store.ProvenanceUser})
+	require.NoError(t, err)
+	var prompts []string
+	session := operationMCPSession(t, backend, []mcpserver.OperationFamily{mcpserver.OperationFamilyRecords}, &sdkmcp.ClientOptions{ElicitationHandler: func(_ context.Context, r *sdkmcp.ElicitRequest) (*sdkmcp.ElicitResult, error) {
+		prompts = append(prompts, r.Params.Message)
+		return &sdkmcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
+	}})
+	call := func(name string, args map[string]any) *sdkmcp.CallToolResult {
+		t.Helper()
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: args})
+		require.NoError(t, err)
+		return result
+	}
+	tags := loopToolOutput[generated.PersonCategoriesResponse](t, call("list_person_categories", map[string]any{}))
+	assert.Equal(t, []generated.PersonCategorySummary{{Value: "friend", PersonCount: 1}}, tags.Categories)
+	create := map[string]any{"name": "Hiking"}
+	group := loopToolOutput[generated.PersonGroup](t, call("create_person_group", create))
+	assert.Equal(t, "users", group.Icon)
+	members := map[string]any{"group_id": group.ID, "person_ids": []int64{ada.ID}}
+	added := loopToolOutput[generated.AddedPersonGroupMembers](t, call("add_to_person_group", members))
+	assert.Equal(t, []int64{ada.ID}, added.AddedPersonIds)
+	groups := loopToolOutput[generated.PersonGroupsResponse](t, call("list_person_groups", map[string]any{}))
+	require.Len(t, groups.Groups, 1)
+	assert.Equal(t, int64(1), groups.Groups[0].MemberCount)
+	for _, tc := range []struct {
+		filter map[string]any
+		want   int64
+	}{{map[string]any{"group": group.ID}, ada.ID}, {map[string]any{"cadence": "listed"}, ben}} {
+		page := loopToolOutput[store.DirectoryPeoplePage](t, call("list_directory_people", tc.filter))
+		require.Len(t, page.People, 1, tc.filter)
+		assert.Equal(t, tc.want, page.People[0].ID)
+	}
+	removed := loopToolOutput[generated.RemovedPersonGroupMembers](t, call("remove_from_person_group", members))
+	assert.Equal(t, []int64{ada.ID}, removed.RemovedPersonIds)
+	require.Len(t, prompts, 3)
+	for i, op := range []string{"create_person_group", "add_to_person_group", "remove_from_person_group"} {
+		assert.Contains(t, prompts[i], op)
+		assert.Contains(t, prompts[i], "Hiking")
+		if i > 0 {
+			assert.Contains(t, prompts[i], fmt.Sprintf(`"group_id":%d`, group.ID))
+			assert.Contains(t, prompts[i], fmt.Sprintf(`"person_ids":[%d]`, ada.ID))
+		}
+	}
+	members["group_id"] = group.ID + 1
+	assert.Equal(t, "person_group_not_found", loopToolFailure(t, call("add_to_person_group", members))["error"])
+	assert.Len(t, prompts, 3)
+	assert.Equal(t, "person_group_name_taken", loopToolFailure(t, call("create_person_group", create))["error"])
+	members["group_id"] = group.ID
+	members["person_ids"] = []int64{ada.ID + 100}
+	assert.Equal(t, "person_profile_not_found", loopToolFailure(t, call("add_to_person_group", members))["error"])
+}
+
+func TestMCPPersonGroupMissingRoutes(t *testing.T) {
+	caps := api.MCPCapabilities(api.OpenAPIDocument(), false)
+	for id, tool := range map[string]string{"listPersonGroups": "list_person_groups", "listPersonCategories": "list_person_categories", "createPersonGroup": "create_person_group", "addPersonGroupMembers": "add_to_person_group", "removePersonGroupMembers": "remove_from_person_group"} {
+		partial := caps
+		partial.Routes = slices.DeleteFunc(slices.Clone(caps.Routes), func(r apiprotocol.MCPRouteDescriptor) bool { return r.OperationID == id })
+		names := newDaemonMCPOperations(nil, &partial).capabilities()
+		assert.NotContains(t, names, tool)
+		if id == "listPersonGroups" {
+			assert.NotContains(t, names, "add_to_person_group")
+			assert.NotContains(t, names, "remove_from_person_group")
+		}
+	}
+}
+
+func TestMCPPersonGroupRejectsInvalidWrites(t *testing.T) {
+	backend := &daemonMCPOperations{supported: []string{"create_person_group", "add_to_person_group", "remove_from_person_group"}}
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"create_person_group", map[string]any{"name": "  "}},
+		{"add_to_person_group", map[string]any{"group_id": 1, "person_ids": []int64{1, 1}}},
+		{"remove_from_person_group", map[string]any{"group_id": 1, "person_ids": []int64{}}},
+	} {
+		_, err := backend.OperationDisclosure(t.Context(), tc.name, tc.args)
+		require.ErrorContains(t, err, "invalid_arguments")
+	}
+}
+
+func TestMCPRejectsDaemonBeforeDirectoryGroupFilter(t *testing.T) {
+	_, ctx := remoteSchemaStub(t, func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"status":"ok","api_schema_version":"9.0.0"}`)
+	})
+	_, _, err := openMCPHTTPStore(ctx, nil)
+	require.ErrorContains(t, err, "9.0.0")
+}

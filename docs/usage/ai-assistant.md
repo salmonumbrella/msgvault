@@ -85,7 +85,7 @@ Each action below is off until you add its flag ([full list](chat.md#write-contr
 | To let the assistant | Add | Asks you each time |
 | --- | --- | --- |
 | Change Google Calendar events | `--allow-calendar-writes` | Yes |
-| Create people, rename them, and edit your private notes about them | `--allow-profile-writes` | For some changes |
+| Create or rename people, edit contact lists and private notes, create groups, and change membership | `--allow-profile-writes` | For some changes |
 | Merge or split saved people | `--allow-person-merges` | Yes |
 | Mark open loops as done, or snooze them | `--allow-loop-writes` | Yes |
 | Start a sync, or change which Slack chats sync | `--allow-source-writes` | Yes |

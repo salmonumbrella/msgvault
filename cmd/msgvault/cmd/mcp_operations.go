@@ -72,6 +72,7 @@ func newDaemonMCPOperations(client *daemonclient.Client, capabilities *apiprotoc
 		}
 	}
 	backend.supported = append(backend.supported, personBriefMCPCapabilities(hasRoute, capabilities)...)
+	backend.supported = append(backend.supported, personGroupCapabilities(hasRoute, capabilities)...)
 	backend.supported = append(backend.supported, loopMCPCapabilities(hasRoute, capabilities)...)
 	backend.supported = append(backend.supported, sourceMCPCapabilities(hasRoute, capabilities)...)
 	backend.supported = append(backend.supported, enrichmentMCPCapabilities(hasRoute, capabilities)...)
@@ -111,6 +112,12 @@ func (b *daemonMCPOperations) ExecuteOperation(ctx context.Context, name string,
 		return operationFailure("operation_not_supported", false), nil
 	}
 	switch name {
+	case "list_person_groups":
+		return b.listPersonGroups(ctx)
+	case "list_person_categories":
+		return readMCPOperationJSON[generated.PersonCategoriesResponse](ctx, b.client, http.MethodGet, "/api/v1/people/categories", nil, http.StatusOK)
+	case "create_person_group", "add_to_person_group", "remove_from_person_group":
+		return b.writePersonGroup(ctx, name, args)
 	case "export_person_messages":
 		return b.exportPersonMessages(ctx, args)
 	case "get_source_scheduler_status":
@@ -173,6 +180,10 @@ func (b *daemonMCPOperations) ExecuteOperation(ctx context.Context, name string,
 
 func (b *daemonMCPOperations) OperationDisclosure(ctx context.Context, name string, args map[string]any) (string, error) {
 	if slices.Contains(b.supported, name) {
+		switch name {
+		case "create_person_group", "add_to_person_group", "remove_from_person_group":
+			return b.personGroupDisclosure(ctx, name, args)
+		}
 		if disclosure, handled, err := b.personFactOperationDisclosure(name, args); handled {
 			return disclosure, err
 		}
@@ -324,7 +335,8 @@ func classifyOperationFailure(data []byte, writes bool, classify func(string) bo
 		return operationFailure(code, false)
 	}
 	switch code {
-	case "operation_in_progress", "unauthorized", "not_found", "scheduler_unavailable", "source_not_schedulable", "store_unavailable", "missing_account", "sync_error", "settings_conflict", "settings_edit_rejected", "if_match_required", "person_revision_conflict", "person_profile_not_found", "person_enrichment_dispatch_in_progress", "persons_unavailable", "cache_build_not_found", "cache_build_unavailable", "bad_request", "invalid_participant_id", "participant_not_found", "analytical_cache_unavailable", "analytical_cache_unsupported", "query_resource_exhausted", "engine_unavailable":
+	case "person_group_not_found", "person_group_name_taken", "person_groups_unavailable", "invalid_person_group",
+		"operation_in_progress", "unauthorized", "not_found", "scheduler_unavailable", "source_not_schedulable", "store_unavailable", "missing_account", "sync_error", "settings_conflict", "settings_edit_rejected", "if_match_required", "person_revision_conflict", "person_profile_not_found", "person_enrichment_dispatch_in_progress", "persons_unavailable", "cache_build_not_found", "cache_build_unavailable", "bad_request", "invalid_participant_id", "participant_not_found", "analytical_cache_unavailable", "analytical_cache_unsupported", "query_resource_exhausted", "engine_unavailable":
 		return operationFailure(code, false)
 	case "validation_failed":
 		// Settings credential cleanup can return this after the config commits.

@@ -213,3 +213,20 @@ func TestBriefCatalogIsOwnerOnlyAndIndependentlyGated(t *testing.T) {
 		assert.False(t, *definition.definition.annotations.OpenWorldHint)
 	}
 }
+
+func TestPersonGroupCatalog(t *testing.T) {
+	names := []string{"list_person_groups", "list_person_categories", "create_person_group", "add_to_person_group", "remove_from_person_group"}
+	opts := ServeOptions{Operations: operationalTestBackend{}, OperationCapabilities: names}
+	listed := func() []string {
+		var tools []string
+		for _, d := range operationalCatalog(opts, true) {
+			tools = append(tools, d.definition.name)
+		}
+		return tools
+	}
+	assert.ElementsMatch(t, names[:2], listed())
+	opts.OperationWriteFamilies = []OperationFamily{OperationFamilyRecords}
+	assert.ElementsMatch(t, names, listed())
+	opts.DelegatedOnly = true
+	assert.Empty(t, listed())
+}
