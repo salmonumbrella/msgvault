@@ -9,7 +9,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"strings"
 	"time"
 
 	"go.kenn.io/kit/backup"
@@ -193,9 +192,6 @@ func (b Scheduled) Run(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(id) == "" {
-		return errors.New("backup create returned an empty snapshot ID")
-	}
 	problems, err := b.quickCheck(ctx, r, id)
 	if err != nil {
 		return err
@@ -203,7 +199,7 @@ func (b Scheduled) Run(ctx context.Context) (err error) {
 	if len(problems) > 0 {
 		return fmt.Errorf("checking snapshot %s: %s", id, problems[0].Detail)
 	}
-	// A prune failure must not make this snapshot due again.
+	// Record the check before pruning, which can fail.
 	status.LastVerified = verified{SnapshotID: id, CheckedAt: b.Now().UTC()}
 	if b.Keep == 0 {
 		return nil

@@ -279,15 +279,6 @@ func TestScheduledCatchUpAndTick(t *testing.T) {
 	assert.Equal(t, snapshots[1].SnapshotID, readStatus(job.StatusPath).LastVerified.SnapshotID)
 }
 
-func TestScheduledEmptyID(t *testing.T) {
-	job, _, create := scheduledRepo(t)
-	job.Create = func(ctx context.Context) (string, error) {
-		_, err := create(ctx, "manual")
-		return "", err
-	}
-	require.ErrorContains(t, job.Run(t.Context()), "empty snapshot ID")
-}
-
 func TestWriteCreateSummary(t *testing.T) {
 	var out bytes.Buffer
 	m := &backup.Manifest{SnapshotID: "abc", BytesAdded: 1024, DurationSeconds: 2}
