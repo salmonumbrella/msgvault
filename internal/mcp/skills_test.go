@@ -97,7 +97,7 @@ func TestPeopleGuideTools(t *testing.T) {
 				"commitments", "owed_by", "owed_to", "today", "truncated", "commitments_truncated", "due_on_or_before",
 				"after_id", "next_after_id", "has_more", "cursor", "next_cursor", "offset", "display_name", "address", "+12025550123",
 				"effective_date", "overdue", "due_on", "cadence_coverage", "scheduled", "unknown",
-				"stale", "coverage_incomplete", "behind_sources", "id":
+				"stale", "coverage_incomplete", "replies", "behind_sources", "identifiers", "id":
 				continue
 			}
 			require.Contains(t, tools, key)
