@@ -113,7 +113,7 @@
       else if (!place) found = 'Nothing found for that place';
       else {
         movePin({ lng: place.longitude, lat: place.latitude });
-        found = place.label;
+        found = `Pin moved to ${place.label}`;
         pinMap?.place(moved!);
       }
     } catch (cause) {
@@ -191,7 +191,7 @@
       {/if}
       <p role="status" data-mono={point ? '' : undefined}>{coordinates}</p>
       {#if !noMap}<p class="hint">{point
-        ? 'Drag the pin, click the map, or Tab to the pin and use the arrow keys (Shift for bigger steps).'
+        ? 'Drag the pin, click the map, or Tab to it and use arrow keys (Shift: faster).'
         : 'To add a pin, find a place or click the map.'}</p>{/if}
     {/if}
   </div>
@@ -201,7 +201,7 @@
   .adjust-pin {
     display: flex;
     flex-direction: column;
-    gap: var(--field-gap);
+    gap: var(--space-2);
     color: var(--text-primary);
     font-size: var(--font-size-sm);
   }
@@ -222,8 +222,19 @@
     gap: var(--control-gap);
   }
 
+  /* As tall as the field beside it. */
+  form :global(.kit-button) {
+    align-self: stretch;
+  }
+
   /* One line even when empty, so the map doesn't jump as a match is named. */
   .found {
     min-height: 1lh;
+  }
+
+  /* A wider break after the name and after the search and its match. */
+  .who,
+  .found {
+    margin-bottom: var(--space-4);
   }
 </style>

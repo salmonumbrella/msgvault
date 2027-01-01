@@ -14,7 +14,7 @@
 
   const REASONS = {
     no_town: 'This address names no town',
-    town_not_found: 'No town, or more than one, matches this address',
+    town_not_found: "Can't match this address to one town",
   } as const;
 </script>
 
@@ -60,6 +60,10 @@
     padding: var(--space-3) 0;
   }
 
+  li:last-child {
+    padding-bottom: 0;
+  }
+
   .text {
     display: flex;
     min-width: 0;
@@ -78,6 +82,8 @@
   @media (max-width: 640px) {
     li {
       grid-template-columns: auto minmax(0, 1fr);
+      align-items: start;
+      row-gap: var(--space-2);
     }
 
     .action {
