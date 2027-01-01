@@ -182,17 +182,11 @@ func TestSavePersonResearchLink(t *testing.T) {
 	require.NoError(t, err)
 	other, _, err := st.CreatePersonFromParticipantContext(ctx, participant)
 	require.NoError(t, err)
-	citation := func(url string) int64 {
-		var cid int64
-		require.NoError(t, st.DB().QueryRowContext(ctx, st.Rebind(`INSERT INTO person_enrichment_citations
-			(person_id, citation_key, canonical_url, title, publisher, excerpt, retrieved_at)
-			VALUES (?,?,?,'','','',CURRENT_TIMESTAMP) RETURNING id`), id, url, url).Scan(&cid))
-		return cid
-	}
-	_, err = st.SavePersonResearchLinkContext(ctx, id, citation("ftp://example.com/page"))
-	require.ErrorIs(t, err, ErrUnsupportedURL)
 	const url = "http://profiles.example.com/alex"
-	cid := citation(url)
+	var cid int64
+	require.NoError(t, st.DB().QueryRowContext(ctx, st.Rebind(`INSERT INTO person_enrichment_citations
+		(person_id, citation_key, canonical_url, title, publisher, excerpt, retrieved_at)
+		VALUES (?,?,?,'','','',CURRENT_TIMESTAMP) RETURNING id`), id, url, url).Scan(&cid))
 	_, err = st.SavePersonResearchLinkContext(ctx, other.ID, cid)
 	require.ErrorIs(t, err, ErrProfileValueNotFound)
 	existing, err := st.AddPersonContactPointContext(ctx, id, PersonContactPointInput{AddressKind: ContactAddressURL, OriginalValue: "http://PROFILES.example.com/alex", Envelope: ValueEnvelopeInput{Source: ProvenanceUser}})

@@ -600,6 +600,8 @@ var readOnlyPostRoutePatterns = []string{
 	"/api/v1/meetings/context",
 	"/api/v1/meetings/metrics",
 	"/api/v1/search/coverage",
+	// Starts and replays must return while the research job holds the gate.
+	"/api/v1/people/{id}/research/runs",
 	// Account matching retry only queues work; its coordinator takes the gate.
 	"/api/v1/sources/{source_id}/account-attribution/repair",
 }

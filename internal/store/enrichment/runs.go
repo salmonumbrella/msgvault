@@ -147,9 +147,6 @@ func (s *Store) StartManualPersonEnrichmentRunContext(
 		if refusal != nil {
 			return refusal
 		}
-		if !dbcore.ValidLowerSHA256(profileFingerprint) {
-			return ErrInvalidProfile
-		}
 		if _, err := ledger.LockPerson(ctx, tx, personID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return s.runtime.ErrPersonNotFound

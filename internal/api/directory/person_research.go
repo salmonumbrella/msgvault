@@ -47,8 +47,8 @@ func (s *Handler) handleStartPersonResearch(w http.ResponseWriter, r *http.Reque
 	if !apiwire.DecodeEntityRequest(w, r, &body, "person research") {
 		return
 	}
-	if strings.TrimSpace(body.IdempotencyKey) == "" {
-		apiwire.WriteError(w, http.StatusBadRequest, "bad_request", "An idempotency key is required")
+	if key := strings.TrimSpace(body.IdempotencyKey); key == "" || len(key) > 128 {
+		apiwire.WriteError(w, http.StatusBadRequest, "bad_request", "The idempotency key must be 1 to 128 bytes after trimming whitespace")
 		return
 	}
 	research, ok := s.Store.(interface {

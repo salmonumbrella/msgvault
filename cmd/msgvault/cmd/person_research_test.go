@@ -20,7 +20,6 @@ import (
 	"go.kenn.io/msgvault/internal/api/apitest"
 	"go.kenn.io/msgvault/internal/api/directory"
 	"go.kenn.io/msgvault/internal/config"
-	"go.kenn.io/msgvault/internal/jobctx"
 	"go.kenn.io/msgvault/internal/personenrichment"
 	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/scheduler/daemonjobs"
@@ -66,6 +65,12 @@ func TestGetPersonResearch(t *testing.T) {
 }
 
 func TestStartPersonResearch(t *testing.T) {
+	t.Run("manual", func(t *testing.T) { testStartPersonResearch(t, false) })
+	t.Run("during wake", func(t *testing.T) { testStartPersonResearch(t, true) })
+}
+
+func testStartPersonResearch(t *testing.T, wake bool) {
+	t.Helper()
 	ctx := t.Context()
 	f := storetest.New(t)
 	person := enrichmenttest.Person(t, f, "alex@example.com")
@@ -73,17 +78,17 @@ func TestStartPersonResearch(t *testing.T) {
 	fixture, err := os.ReadFile("../../../internal/personenrichment/testdata/exa_people_success.json")
 	require.NoError(t, err)
 	result := strings.NewReplacer("Test User", "Schedule Person", "Example Labs", "Synthetic Schedule Company").Replace(string(fixture))
-	entered, release := make(chan struct{}, 1), make(chan struct{})
+	entered, release := make(chan struct{}), make(chan struct{})
+	signal := sync.OnceFunc(func() { close(entered) })
 	unblock := sync.OnceFunc(func() { close(release) })
 	var calls atomic.Int32
 	fake := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch calls.Add(1) {
-		case 1:
+		n := calls.Add(1)
+		if !wake && n == 1 {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
-		case 2:
-			entered <- struct{}{}
 		}
+		signal()
 		<-release
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(result))
@@ -137,7 +142,10 @@ func TestStartPersonResearch(t *testing.T) {
 	refuse(start, data, 409, "research_disabled")
 	adapter.research = runner
 	refuse(start, "{", 400, "")
-	refuse(start, body(fingerprint, " "), 400, "")
+	refuse(start, body(fingerprint, " "), 400, "bad_request")
+	key := strings.Repeat("é", 64)
+	refuse(start, body(fingerprint, " "+key+" "), 409, "research_not_tracked")
+	refuse(start, body(fingerprint, key+"x"), 400, "bad_request")
 	refuse(start, body("invalid", "lookup"), 422, "invalid_profile")
 	refuse(start, body(strings.Repeat("b", 64), "lookup"), 422, "invalid_profile")
 	refuse("/api/v1/people/999999/research/runs", data, 404, "")
@@ -147,22 +155,31 @@ func TestStartPersonResearch(t *testing.T) {
 	refuse(start, data, 409, "research_not_consented")
 	_, _, err = runner.Store.GrantPersonEnrichmentConsent(ctx, fingerprint, "test")
 	require.NoError(t, err)
-	rejected := post(start, body(fingerprint, "rejected"))
-	require.Equal(t, 202, rejected.Code, rejected.Body.String())
-	rejectedJob := <-started
-	<-rejectedJob.Done()
-	reason, err := runner.Store.EnrichmentPauseReason(ctx, fingerprint, time.Now().Add(-time.Hour))
-	require.NoError(t, err)
-	require.Equal(t, personenrichment.FailureCredentialRejected, reason)
-	replies := make(chan *httptest.ResponseRecorder, 2)
-	for range 2 {
-		go func() { replies <- post(start, data) }()
-	}
-	first := <-replies
-	require.Equal(t, 202, first.Code, first.Body.String())
+	var first *httptest.ResponseRecorder
 	var run directory.StartPersonResearchResponse
-	require.NoError(t, json.Unmarshal(first.Body.Bytes(), &run))
-	require.Positive(t, run.RunID)
+	if wake {
+		_, err = sched.StartJob(enrichmentjob.Name, false)
+		require.NoError(t, err)
+	} else {
+		rejected := post(start, body(fingerprint, "rejected"))
+		require.Equal(t, 202, rejected.Code, rejected.Body.String())
+		rejectedJob := <-started
+		<-rejectedJob.Done()
+		reason, err := runner.Store.EnrichmentPauseReason(ctx, fingerprint, time.Now().Add(-time.Hour))
+		require.NoError(t, err)
+		require.Equal(t, personenrichment.FailureCredentialRejected, reason)
+		replies := make(chan *httptest.ResponseRecorder, 2)
+		for range 2 {
+			go func() { replies <- post(start, data) }()
+		}
+		first = <-replies
+		require.Equal(t, 202, first.Code, first.Body.String())
+		require.NoError(t, json.Unmarshal(first.Body.Bytes(), &run))
+		require.Positive(t, run.RunID)
+		other := <-replies
+		require.Equal(t, 202, other.Code, other.Body.String())
+		assert.JSONEq(t, first.Body.String(), other.Body.String())
+	}
 	select {
 	case <-entered:
 	case <-time.After(5 * time.Second):
@@ -171,22 +188,41 @@ func TestStartPersonResearch(t *testing.T) {
 		require.FailNow(t, "provider never called", "%+v", history)
 	}
 	job := <-started
-	repeat := make(chan *httptest.ResponseRecorder, 1)
-	go func() { repeat <- post(start, data) }()
-	select {
-	case <-jobctx.PreemptionSignal(job):
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "waiting request did not ask the job to yield")
+	if !wake {
+		replay := post(start, data)
+		require.Equal(t, 202, replay.Code, replay.Body.String())
+		assert.JSONEq(t, first.Body.String(), replay.Body.String())
 	}
+	second := enrichmenttest.Person(t, f, "second@example.com")
+	_, err = f.Store.SetPersonTrackingContext(ctx, second.ID, true)
+	require.NoError(t, err)
+	accepted := post(fmt.Sprintf("/api/v1/people/%d/research/runs", second.ID), body(fingerprint, "second"))
+	require.Equal(t, 202, accepted.Code, accepted.Body.String())
+	var queued directory.StartPersonResearchResponse
+	require.NoError(t, json.Unmarshal(accepted.Body.Bytes(), &queued))
+	require.Positive(t, queued.RunID)
 	require.NoError(t, job.Err())
 	unblock()
-	replay := <-repeat
-	require.Equal(t, 202, replay.Code, replay.Body.String())
-	assert.JSONEq(t, first.Body.String(), replay.Body.String())
-	other := <-replies
-	require.Equal(t, 202, other.Code, other.Body.String())
-	assert.JSONEq(t, first.Body.String(), other.Body.String())
-	assert.Equal(t, int32(2), calls.Load())
+	<-job.Done()
+	select {
+	case next := <-started:
+		<-next.Done()
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "queued job never started")
+	}
+	attempts, err := runner.Store.ListPersonResearchContext(ctx, second.ID, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, attempts, 1)
+	assert.Equal(t, queued.RunID, attempts[0].Attempt.RunID)
+	if wake {
+		assert.Equal(t, int32(2), calls.Load())
+		scheduled, err := runner.Store.ListPersonResearchContext(ctx, person.ID, 0, 10)
+		require.NoError(t, err)
+		require.Len(t, scheduled, 1)
+		require.Len(t, scheduled[0].Citations, 1)
+		return
+	}
+	assert.Equal(t, int32(3), calls.Load())
 	refuse(start, body(strings.Repeat("b", 64), "lookup"), 409, "idempotency_conflict")
 	history := apitest.DoRequest(t, router, http.MethodGet, path+"/research", nil, owner)
 	require.Equal(t, 200, history.Code)
