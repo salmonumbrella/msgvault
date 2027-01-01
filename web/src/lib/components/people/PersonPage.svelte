@@ -193,7 +193,12 @@
         {#if shown === 'timeline' && reference}
           {#key `${reference}:${controller.activityRevision}`}
             <PersonHistory {client} {reference} {name}
-              onOpenDay={scope ? (date) => { selectedDate = date; selectTab('messages'); } : undefined}
+              onOpenDay={scope ? (date) => {
+                // The day's list must not restore a message opened from another view.
+                window.history.replaceState({ ...window.history.state, [RELATIONSHIP_READER_HISTORY_KEY]: undefined }, '');
+                selectedDate = date;
+                selectTab('messages');
+              } : undefined}
               onOpenMessage={onOpenFileItem && ((id) => onOpenFileItem(recordingSelection(id)))}
               onOpenConversation={onOpenFileItem && onOpenFileConversation && ((id, anchor) => anchor ? onOpenFileConversation(`conversation:${id}`, anchor, id) : onOpenFileItem(`conversation:${id}`))}
               onOpenPerson={onOpenDirectoryPerson}

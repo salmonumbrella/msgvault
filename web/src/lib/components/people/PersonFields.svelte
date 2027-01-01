@@ -177,10 +177,9 @@
     return { name: noun, opens: editorKey(target), disabled: !controller.canWriteProfile, run: () => open(target) };
   }
 
-  // A label or primary change is one write, made like a removal: any open form closes first.
+  // A label or primary change is one write, offered only while no form is open to lose.
   function write(patch: PersonProfilePatchRequest): void {
     confirming = undefined;
-    close();
     void controller.patchProfile(patch);
   }
 
@@ -203,7 +202,7 @@
       const record = row.record as PersonContactPoint;
       const sameKind = ((profile?.[section] ?? []) as PersonContactPoint[]).filter((other) => other.address_kind === record.address_kind);
       if (sameKind[0]?.envelope.id !== record.envelope.id) {
-        items.push({ label: 'Make primary', disabled: !controller.canWriteProfile, onselect: () => write(primaryPatch(section, record, sameKind)) });
+        items.push({ label: 'Make primary', disabled: !controller.canWriteProfile || Boolean(editing), onselect: () => write(primaryPatch(section, record, sameKind)) });
       }
     }
     items.push({ label: 'Remove', danger: true, disabled: !canRemove(row) || sensitive(row), onselect: () => startRemove(row) });
@@ -339,7 +338,7 @@
                     {@const current = typeLabel(record.envelope)}
                     <span class="extras">
                       <Menu>
-                        <MenuTrigger class="label-trigger" ariaLabel={`Label for ${valueLabel}${current ? `: ${current}` : ''}`} disabled={!controller.canWriteProfile}>
+                        <MenuTrigger class="label-trigger" ariaLabel={`Label for ${valueLabel}${current ? `: ${current}` : ''}`} disabled={!controller.canWriteProfile || Boolean(editing)}>
                           <Chip size="xs" tone={current ? 'neutral' : 'muted'} uppercase={false}>{current ?? '+ label'}</Chip>
                         </MenuTrigger>
                         <MenuContent ariaLabel={`Label for ${valueLabel}`}>

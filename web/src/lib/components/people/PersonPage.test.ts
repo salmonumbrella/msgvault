@@ -375,11 +375,13 @@ it('reports a stale header edit in the header while Details is open', async () =
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }
 });
 
-function savedPersonPage(props: Partial<ComponentProps<typeof PersonPage>> = {}) {
+function savedPersonPage(props: Partial<ComponentProps<typeof PersonPage>> = {}, route?: (request: Request) => Promise<Response | undefined>) {
   const person = { id: 7, revision: 1, display_name: 'Avery Example', participant_ids: [1], vcard_uid: 'person-7', created_at: when, updated_at: when };
   const client = createAPIClient(async input => {
     const request = input instanceof Request ? input : new Request(input);
     const path = new URL(request.url).pathname;
+    const routed = await route?.(request);
+    if (routed) return routed;
     if (path === '/api/v1/participants/1') return Response.json({ id: 1, display_label: 'Avery Example', identifiers: [], profile: person, first_at: when, last_at: when, activity_count: 1, file_count: 0, source_counts: [], cache_revision: 'cache-1' });
     if (path === '/api/v1/relationships/1/calendar') return Response.json(emptyCalendar(2026));
     if (path === '/api/v1/people/7') return Response.json(person, { headers: { ETag: '"person-7-r1"' } });
@@ -481,5 +483,33 @@ it('opens timeline items through the page handlers and a timeline day in Message
     await act(() => history.onOpenDay!('2026-07-18'));
     expect(checked('Messages')).toBe('true');
     expect(await screen.findByRole('button', { name: 'Clear date' })).toBeDefined();
+  } finally { close(); }
+});
+
+it('drops the open message when a timeline day opens Messages', async () => {
+  const at = '2026-07-18T10:00:00Z';
+  vi.stubEnv('TZ', 'UTC');
+  const close = await savedPersonPage({}, async request => {
+    const path = new URL(request.url).pathname;
+    if (path === '/api/v1/timeline') return Response.json({ mode: 'relationship', now: when, timezone: 'UTC', timezone_is_default: false, window: { from: '2026-07-19', to: '2026-07-19' }, history: [{ ref: 'msg:3', anchor_ref: 'msg:3', kind: 'message', time: '2026-07-17T10:00:00Z', open: [] }] });
+    if (path === '/api/v1/participants/1/timeline') {
+      // The chosen day holds no messages; without a day the list holds one from another date.
+      const day = (await request.json()).filters?.length;
+      return Response.json({ rows: day ? [] : [{ key: 'conversation:2', kind: 'conversation', title: 'Saved conversation', occurred_at: at, first_at: at, message_type: 'slack', conversation_type: 'chat', source_id: 1, source_type: 'slack', source_identifier: 'owner@example.com', participant_labels: [], participant_ids: [], attachment_count: 0, attachment_size: 0, message_count: 1, deleted_from_source: false, conversation_id: 2, anchor_message_id: 2, match: {} }], total_count: day ? 0 : 1, cache_revision: 'cache-1', search_provenance: {} });
+    }
+    if (path === '/api/v1/conversations/2') return Response.json({ id: 2, messages: [{ id: 2, conversation_id: 2, subject: 'Saved conversation', sent_at: at, message_type: 'slack', from: 'Avery Example', to: [], body: 'Conversation body', snippet: 'Conversation body', attachments: [] }], anchor_id: 2, total: 1, has_before: false, has_after: false });
+    if (path === '/api/v1/cli/accounts') return Response.json({ accounts: [] });
+  });
+  try {
+    await fireEvent.click(screen.getByRole('radio', { name: 'Messages' }));
+    await fireEvent.click(await screen.findByText('Saved conversation'));
+    await screen.findByText('Conversation body');
+    await fireEvent.click(screen.getByRole('radio', { name: 'Timeline' }));
+    await fireEvent.click(await screen.findByRole('button', { name: /^Messages on Jul 17/ }));
+    expect(checked('Messages')).toBe('true');
+    const grid = await screen.findByRole('grid', { name: 'Messages results' });
+    await waitFor(() => expect(grid.getAttribute('aria-busy')).toBe('false'));
+    expect(screen.queryByText('The selected entry is no longer available in this context.')).toBeNull();
+    expect(screen.queryByText('Conversation body')).toBeNull();
   } finally { close(); }
 });

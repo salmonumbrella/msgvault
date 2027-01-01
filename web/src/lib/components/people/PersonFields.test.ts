@@ -396,6 +396,24 @@ it('makes a later value primary, and offers that on no first value', async () =>
   } finally { view.unmount(); controller.destroy(); }
 });
 
+it('keeps typed input by blocking label and primary changes while a form is open', async () => {
+  const initial = profile();
+  initial.contact_points = ['first@example.com', 'second@example.com'].map((value, index) => ({ person_id: 7, identity_key: `email-${index}`, address_kind: 'email', original_value: value, normalized_value: value, normalization: 'email', normalization_version: 1, envelope: { ...envelope, id: 20 + index, ordinal: index } }));
+  const { controller, view, writes } = harness(initial);
+  try {
+    const label = () => screen.getByRole('button', { name: 'Label for Email: second@example.com' });
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit Email: first@example.com' }));
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Email' }), { target: { value: 'typed@example.com' } });
+    expect(label()).toHaveProperty('disabled', true);
+    await choose('Email: second@example.com', 'Make primary');
+    expect(writes).toHaveLength(0);
+    expect(screen.getByRole('textbox', { name: 'Email' })).toHaveProperty('value', 'typed@example.com');
+    await fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    await fireEvent.click(screen.getByRole('button', { name: /^Cancel$/ }));
+    expect(label()).toHaveProperty('disabled', false);
+  } finally { view.unmount(); controller.destroy(); }
+});
+
 it('copies a value without its label', async () => {
   const initial = profile();
   initial.dates = [{ person_id: 7, date_kind: 'birthday', date: { year: 1990, month: 5, day: 14 }, original_value: '1990-05-14', envelope }];
