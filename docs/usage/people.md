@@ -724,9 +724,15 @@ Who is missing a phone number? place:Toronto
 Who loves natural wine? category:"wine club"
 ```
 
-When Ask recognizes a place, organization, or category in plain words, other
-words rank the matches. If Paris is both a place and a category, Ask searches
-for the word Paris. Use `place:Paris` or `category:Paris` to choose one.
+When Ask recognizes a place, organization, or category in plain words, it lists
+everyone who matches it. Other words, except quoted phrases, only put people
+whose profiles hold them first, so "Who loves golf in Porto?" still lists people
+in Porto when no profile mentions golf. Each result shows what matched. To list
+only people whose profiles mention golf, ask "golf place:Porto".
+
+If Paris is both a place and a category, "in Paris" searches for the word Paris.
+"Who lives in Paris?" picks the place. "Who is in category Paris?" picks the
+category. You can also use `place:Paris` or `category:Paris`.
 
 Ask treats neither "or" nor "and" as alternatives.
 "Who do I know in Lisbon or Porto?" lists people in Lisbon, with Porto mentions

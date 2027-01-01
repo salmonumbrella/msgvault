@@ -63,13 +63,37 @@ func Ask(text string, profiles []store.AskProfile, now time.Time) Answer {
 	})
 	a.Total = len(matches)
 	for _, c := range matches[:min(ResultLimit, a.Total)] {
-		c.result.Matched = c.result.Matched[:min(3, len(c.result.Matched))]
+		c.result.Matched = distinctMatches(c.result.Matched)
 		a.Results = append(a.Results, c.result)
 	}
 	if a.Total > ResultLimit {
 		a.Narrow = narrow(text, matches)
 	}
 	return a
+}
+
+func distinctMatches(fields []MatchedField) []MatchedField {
+	out := fields[:0]
+	seen := make(map[[2]string]bool)
+	for _, f := range fields {
+		var text strings.Builder
+		for _, segment := range f.Segments {
+			text.WriteString(segment.Text)
+		}
+		key := [2]string{f.Label, text.String()}
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, f)
+			if len(out) == 3 {
+				break
+			}
+		}
+	}
+	return out
+}
+
+func (q *question) isDomain() bool {
+	return len(q.terms) == 1 && strings.Contains(q.terms[0][0], ".")
 }
 
 func (q *question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool) {
@@ -98,7 +122,7 @@ func (q *question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool
 		}
 	}
 	if quality == 0 || quality == 1 && !q.plainFilter {
-		if quality == 1 {
+		if quality == 1 || q.isDomain() {
 			c.tier = allWords
 			c.rank = -1
 		}
@@ -115,7 +139,7 @@ func (q *question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool
 	c.rank = len(ranks)
 	// Treat a domain as a literal address substring, while still searching
 	// the same text in websites and other profile fields.
-	if len(q.terms) == 1 && strings.Contains(q.terms[0][0], ".") {
+	if q.isDomain() {
 		domain := Facet{"email", store.DirectoryAddress(q.terms[0][0])}
 		if m, ok := domain.match(p); ok {
 			found[0] = true

@@ -66,10 +66,13 @@ func includes(general string, p *store.AskProfile, now time.Time) bool {
 
 var tokens = regexp.MustCompile(`(?i)(place|organization|category|org|company|tag):("[^"]*"?|[^\s"]+)|"[^"]*"|[^\s"]+`)
 var localKinds = []string{"place", "organization", "category"}
+var placeOnly = []string{"place"}
 var after = map[string][]string{
 	"in": localKinds, "from": localKinds,
-	"near": localKinds, "around": localKinds,
-	"at": {"organization", "place"}, "for": {"organization", "place"}, "tagged": {"category"},
+	"near": placeOnly, "around": placeOnly, "going to": placeOnly,
+	"lives in": placeOnly, "live in": placeOnly, "living in": placeOnly, "based in": placeOnly,
+	"in category": {"category"}, "tagged": {"category"},
+	"at": {"organization", "place"}, "for": {"organization", "place"},
 }
 
 func contact(text string) (Facet, bool) {
@@ -87,33 +90,44 @@ func contact(text string) (Facet, bool) {
 	return Facet{}, false
 }
 
+func (index *knownValues) typed(kind, value string) Facet {
+	kind = strings.ToLower(kind)
+	switch kind {
+	case "org", "company":
+		kind = "organization"
+	case "tag":
+		kind = "category"
+	}
+	if !strings.HasPrefix(value, `"`) {
+		if f, n := index.lookup([]string{value}, []string{kind}); n > 0 {
+			return f
+		}
+	}
+	return Facet{kind, strings.Trim(value, `"`)}
+}
+
 func parse(text string, profiles []store.AskProfile) question {
 	var q question
+	index := knownValues{profiles: profiles}
 	var words []string
 	for _, m := range tokens.FindAllStringSubmatch(lexical.StraightQuotes(text), -1) {
 		if m[1] != "" {
-			kind := strings.ToLower(m[1])
-			switch kind {
-			case "org", "company":
-				kind = "organization"
-			case "tag":
-				kind = "category"
-			}
-			q.filters = append(q.filters, Facet{kind, strings.Trim(m[2], `"`)})
+			q.filters = append(q.filters, index.typed(m[1], m[2]))
 		} else {
 			words = append(words, m[0])
 		}
 	}
 	rest := strings.Join(words, " ")
 	if !strings.Contains(rest, `"`) {
-		if f, ok := contact(rest); ok {
+		bare := strings.TrimRight(rest, "?!.,")
+		if f, ok := contact(bare); ok {
 			for i := range profiles {
 				if _, held := f.match(&profiles[i]); held {
 					q.filters = append(q.filters, f)
 					return q
 				}
 			}
-			rest = `"` + rest + `"`
+			rest = `"` + bare + `"`
 			words = []string{rest}
 		}
 	}
@@ -122,7 +136,7 @@ func parse(text string, profiles []store.AskProfile) question {
 	if q.general != "" {
 		return q
 	}
-	rest = q.extractKnown(words, profiles)
+	rest = q.extractKnown(words, &index)
 	if q.plainFilter {
 		clean = cleanQuestion(rest)
 		q.general = generalQuestions[clean]
@@ -151,18 +165,25 @@ func parse(text string, profiles []store.AskProfile) question {
 	}
 	q.phrases = len(q.terms)
 	for _, term := range natural.Words {
-		if slices.ContainsFunc(term.Forms, func(form string) bool {
-			switch form {
-			case "know", "people", "anyone", "someone", "love", "like", "enjoy", "live", "work", "based", "who", "i'm", "i’m", "there":
-				return true
-			}
-			return false
-		}) {
-			continue
+		if !slices.ContainsFunc(term.Forms, requestWord) {
+			q.terms = append(q.terms, term.Forms)
 		}
-		q.terms = append(q.terms, term.Forms)
+	}
+	if len(q.terms) == 0 && len(q.filters) == 0 {
+		for _, term := range natural.Words {
+			q.terms = append(q.terms, term.Forms)
+		}
 	}
 	return q
+}
+
+func requestWord(form string) bool {
+	switch form {
+	case "know", "people", "anyone", "someone", "love", "like", "enjoy", "live", "work", "based", "who", "i'm", "i’m", "there",
+		"friends", "contacts", "person", "everyone", "everybody", "anybody", "somebody", "you", "show", "find", "list", "about", "into":
+		return true
+	}
+	return lexical.IsStopWord(form)
 }
 
 func cleanQuestion(rest string) string {
@@ -176,13 +197,14 @@ func cleanQuestion(rest string) string {
 }
 
 type knownValues struct {
-	values  map[Facet]bool
-	longest int
+	profiles []store.AskProfile
+	values   map[Facet]bool
+	longest  int
 }
 
-func indexValues(profiles []store.AskProfile) knownValues {
-	index := knownValues{values: map[Facet]bool{}}
-	for _, p := range profiles {
+func (index *knownValues) build() {
+	index.values = map[Facet]bool{}
+	for _, p := range index.profiles {
 		for _, f := range p.Fields {
 			for v := range facets(f) {
 				index.longest = max(index.longest, len(strings.Fields(v.Value)))
@@ -190,12 +212,14 @@ func indexValues(profiles []store.AskProfile) knownValues {
 			}
 		}
 	}
-	return index
 }
 
 // Leave ambiguous values and phrases like "Lisbon office" as words.
 // A shorter filter would hide people who match the whole phrase.
-func (index knownValues) lookup(words, kinds []string) (Facet, int) {
+func (index *knownValues) lookup(words, kinds []string) (Facet, int) {
+	if index.values == nil {
+		index.build()
+	}
 	for n := min(len(words), index.longest); n > 0; n-- {
 		run := strings.Join(words[:n], " ")
 		for _, cutset := range []string{"?!,", "?!.,"} {
@@ -211,11 +235,8 @@ func (index knownValues) lookup(words, kinds []string) (Facet, int) {
 				}
 			}
 			if match.Kind != "" {
-				if n < len(words) {
-					switch strings.TrimRight(strings.ToLower(words[n]), "?!.,") {
-					case "office", "team", "branch", "area", "studio", "campus", "street", "road":
-						return Facet{}, 0
-					}
+				if n < len(words) && placeQualifier(words[n]) {
+					return Facet{}, 0
 				}
 				return match, n
 			}
@@ -224,20 +245,26 @@ func (index knownValues) lookup(words, kinds []string) (Facet, int) {
 	return Facet{}, 0
 }
 
-func (q *question) extractKnown(words []string, profiles []store.AskProfile) string {
-	var index knownValues
+func placeQualifier(word string) bool {
+	switch strings.TrimRight(strings.ToLower(word), "?!.,") {
+	case "office", "team", "branch", "area", "studio", "campus", "street", "road":
+		return true
+	}
+	return false
+}
+
+func (q *question) extractKnown(words []string, index *knownValues) string {
 	var rest []string
 	for i := 0; i < len(words); i++ {
 		kinds := after[strings.ToLower(words[i])]
 		start := i + 1
-		if strings.EqualFold(words[i], "going") && start < len(words) && strings.EqualFold(words[start], "to") {
-			kinds = []string{"place"}
-			start++
+		if start < len(words) {
+			if pair := after[strings.ToLower(words[i]+" "+words[start])]; pair != nil {
+				kinds = pair
+				start++
+			}
 		}
 		if kinds != nil {
-			if index.values == nil {
-				index = indexValues(profiles)
-			}
 			if f, n := index.lookup(words[start:], kinds); n > 0 {
 				q.filters = append(q.filters, f)
 				q.plainFilter = true
