@@ -383,7 +383,7 @@ func calendarExceptionWindow(dialect Dialect, lower, upper time.Time) (string, [
 func (s *Store) calendarCancellationFields(ctx context.Context, messageID int64) (map[string]any, error) {
 	var stored []byte
 	var compression, format sql.NullString
-	if err := s.db.QueryRowContext(ctx, `SELECT raw_data, compression, raw_format FROM message_raw WHERE message_id = ?`, messageID).Scan(&stored, &compression, &format); err != nil {
+	if err := s.meetingSQLReader(ctx).QueryRowContext(ctx, `SELECT raw_data, compression, raw_format FROM message_raw WHERE message_id = ?`, messageID).Scan(&stored, &compression, &format); err != nil {
 		return nil, fmt.Errorf("read cancellation evidence: %w", err)
 	}
 	if format.String == rawFormatICS {
