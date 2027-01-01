@@ -94,7 +94,12 @@ test('keyboard journey configures CardDAV, reconciles roles, syncs history, and 
     method: 'PATCH',
     path: '/api/v1/carddav/books/6',
     query: {},
-    body: { subscribed: true, lookup_source: false, write_target: true }
+    body: {
+      subscribed: true,
+      lookup_source: false,
+      write_target: true,
+      expected: { subscribed: false, lookup_source: false, write_target_book_id: 5 }
+    }
   }]);
 
   await applyRoles.focus();
@@ -104,7 +109,8 @@ test('keyboard journey configures CardDAV, reconciles roles, syncs history, and 
   expect(fixture.requests.filter(({ path }) => path === '/api/v1/carddav/books/6')[1]?.body).toEqual({
     subscribed: true,
     lookup_source: false,
-    write_target: true
+    write_target: true,
+    expected: { subscribed: false, lookup_source: false, write_target_book_id: 5 }
   });
 
   const sync = page.getByRole('button', { name: 'Sync now' });
@@ -138,7 +144,7 @@ test('keyboard journey configures CardDAV, reconciles roles, syncs history, and 
     method: 'POST',
     path: '/api/v1/carddav/conflicts/41/resolve',
     query: {},
-    body: { choice: 'keep_local' }
+    body: { choice: 'keep_local', expected_review_revision: 3 }
   }]);
 
   await submitConflictChoice(page, 'Use msgvault version', 'Restore in address book');
@@ -275,7 +281,7 @@ test('binding conflict list stays with its sentence and separates wrapped items'
 test('card review covers the publish pop-up it opens from', async ({ page }) => {
   await installDirectoryPerson42(page);
   await installCardDAV(page, { configured: true });
-  await page.route('**/api/v1/carddav/publications/42', (route) => route.request().method() === 'POST'
+  await page.route('**/api/v1/carddav/publications/42*', (route) => route.request().method() === 'POST'
     ? route.fulfill({ status: 409, json: { error: 'carddav_inference_review_required', message: 'Synthetic review required.' } })
     : route.fallback());
   await page.route('**/api/v1/carddav/publications/42/preview', (route) => route.fulfill({ json: {

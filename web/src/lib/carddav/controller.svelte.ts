@@ -185,16 +185,14 @@ export class CardDAVController {
     await this.loadRunsPage(this.nextBeforeID);
   }
   setBookDraft(id: number, roles: CardDAVBookRoles): void {
-    this.keepChangedRoles(id, normalizedRoles(roles));
+    this.keepChangedRoles(id, roles);
     this.bookError = null;
     this.bookStatus = null;
   }
   bookDraft(id: number): CardDAVBookRoles | undefined {
     const book = this.books.find((candidate) => candidate.id === id);
     const draft = this.drafts.get(id);
-    if (!book || !draft) return undefined;
-    const roles = normalizedRoles({ ...rolesFromBook(book), ...draft });
-    return Object.keys(changedRoles(book, roles)).length > 0 ? roles : undefined;
+    return book && draft ? { ...rolesFromBook(book), ...draft } : undefined;
   }
   rolesFor(book: CardDAVBook): CardDAVBookRoles {
     return this.bookDraft(book.id) ?? rolesFromBook(book);
@@ -486,7 +484,8 @@ export class CardDAVController {
   }
   private keepChangedRoles(id: number, roles: Partial<CardDAVBookRoles>): void {
     const book = this.books.find((candidate) => candidate.id === id);
-    const changed = book ? changedRoles(book, roles) : {};
+    // Compare what the page shows, so an edit it no longer shows is discarded.
+    const changed = book ? changedRoles(book, normalizedRoles({ ...rolesFromBook(book), ...roles })) : {};
     if (Object.keys(changed).length > 0) this.drafts.set(id, changed);
     else this.drafts.delete(id);
   }

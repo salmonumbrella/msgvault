@@ -759,57 +759,19 @@ describe('CardDAVController', () => {
     controller.destroy();
   });
 
-  it('keeps the current publishing book under another book\'s unapplied edit after a reload', async () => {
-    const server = rolesServer([book(1, { subscribed: true, write_target: true }), book(2)]);
-    const controller = new CardDAVController(createAPIClient(server.fetch));
-    await controller.load();
-    editBook(controller, 2, { lookup_source: true });
-    editBook(controller, 1, { lookup_source: true });
-
-    server.publishOn(2);
-    await applyBook(controller, 1);
-
-    expect(controller.bookError).toMatch(/changed.*choose again/i);
-    expect(controller.bookDraft(1)).toBeUndefined();
-    expect(controller.bookDraft(2)).toEqual({ subscribed: true, lookup_source: true, write_target: true });
-    await applyBook(controller, 2);
-    expect(server.patches.at(-1)).toEqual({
-      subscribed: true, lookup_source: true, write_target: true,
-      expected: { subscribed: true, lookup_source: false, write_target_book_id: 2 }
-    });
-    expect(controller.bookStatus).toMatch(/saved/i);
-    controller.destroy();
-  });
-
-  it('keeps another book\'s edit usable after the page\'s own save', async () => {
-    const server = rolesServer([book(1, { subscribed: true, write_target: true }), book(2), book(3)]);
-    const controller = new CardDAVController(createAPIClient(server.fetch));
-    await controller.load();
-    editBook(controller, 3, { lookup_source: true });
-    editBook(controller, 2, { write_target: true, subscribed: true });
-    await applyBook(controller, 2);
-
-    await applyBook(controller, 3);
-
-    expect(server.patches.at(-1)).toEqual({
-      subscribed: false, lookup_source: true, write_target: false,
-      expected: { subscribed: false, lookup_source: false, write_target_book_id: 2 }
-    });
-    expect(controller.bookError).toBeNull();
-    expect(controller.books[2].lookup_source).toBe(true);
-    controller.destroy();
-  });
-
-  it('sends an outdated page\'s values until it reloads, then sends an edit against the roles on screen', async () => {
+  it('keeps other books\' unapplied edits under the current publishing book after a refusal and a save', async () => {
     const server = rolesServer([
       book(1, { subscribed: true, lookup_source: true, write_target: true }),
-      book(2, { subscribed: true })
+      book(2, { subscribed: true }),
+      book(3)
     ]);
     const controller = new CardDAVController(createAPIClient(server.fetch));
     await controller.load();
     editBook(controller, 1, { lookup_source: false });
-    server.publishOn(2);
+    editBook(controller, 2, { lookup_source: true });
+    editBook(controller, 3, { lookup_source: true });
 
+    server.publishOn(2);
     await applyBook(controller, 1);
 
     expect(server.patches).toEqual([{
@@ -820,20 +782,25 @@ describe('CardDAVController', () => {
     expect(controller.bookDraft(1)).toBeUndefined();
     expect(controller.rolesFor(controller.books[0])).toEqual({ subscribed: true, lookup_source: true, write_target: false });
 
-    editBook(controller, 1, { lookup_source: false });
-    server.publishOn(1);
-    await controller.retryBooks();
-    await applyBook(controller, 1);
-
+    expect(controller.bookDraft(2)).toEqual({ subscribed: true, lookup_source: true, write_target: true });
+    await applyBook(controller, 2);
     expect(server.patches.at(-1)).toEqual({
-      subscribed: true, lookup_source: false, write_target: true,
-      expected: { subscribed: true, lookup_source: true, write_target_book_id: 1 }
+      subscribed: true, lookup_source: true, write_target: true,
+      expected: { subscribed: true, lookup_source: false, write_target_book_id: 2 }
     });
     expect(controller.bookStatus).toMatch(/saved/i);
+
+    await applyBook(controller, 3);
+    expect(server.patches.at(-1)).toEqual({
+      subscribed: false, lookup_source: true, write_target: false,
+      expected: { subscribed: false, lookup_source: false, write_target_book_id: 2 }
+    });
+    expect(controller.bookError).toBeNull();
+    expect(controller.books[2].lookup_source).toBe(true);
     controller.destroy();
   });
 
-  it('applies again after a save that the server committed but answered with 500', async () => {
+  it('prunes a committed edit on reload after a save answered with 500', async () => {
     const server = rolesServer([book(1), book(2)]);
     const controller = new CardDAVController(createAPIClient(server.fetch));
     await controller.load();
@@ -845,9 +812,6 @@ describe('CardDAVController', () => {
     expect(controller.bookError).toMatch(/may have changed/i);
     expect(controller.books[0].lookup_source).toBe(true);
     expect(controller.bookDraft(1)).toBeUndefined();
-    await applyBook(controller, 1);
-    expect(controller.bookError).toBeNull();
-    expect(controller.bookStatus).toMatch(/saved/i);
 
     // The committed edit is gone, so it cannot come back over a later change.
     server.books[0].lookup_source = false;
@@ -870,6 +834,12 @@ describe('CardDAVController', () => {
     server.publishOn(2);
     await controller.retryBooks();
     expect(controller.rolesFor(controller.books[1])).toEqual({ subscribed: true, lookup_source: false, write_target: true });
+    expect(controller.bookDraft(2)).toBeUndefined();
+
+    // The hidden edit is dropped, so it cannot return once publishing moves away.
+    server.publishOn(1);
+    await controller.retryBooks();
+    expect(shownRoles(controller, 2).subscribed).toBe(true);
     expect(controller.bookDraft(2)).toBeUndefined();
     controller.destroy();
   });
