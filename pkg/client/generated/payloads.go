@@ -92,6 +92,8 @@ type CreateCommunicationServiceBody = CreateCommunicationServiceRequest
 
 type GetRemoteImageBody = RemoteImageRequest
 
+type UpdateDayEntryBody = UpdateDailyNoteEntryRequest
+
 type CreateDayEntryBody = CreateDailyNoteEntryRequest
 
 type StageDeletionBody = StageDeletionRequest

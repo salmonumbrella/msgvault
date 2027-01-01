@@ -1,6 +1,7 @@
 package directorytest
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -126,4 +127,41 @@ func TestPersonReminderFollowsMergeAndSurvivesEntryDelete(t *testing.T) {
 	check(split.NewPerson.ID, &note.ID)
 	require.NoError(t, st.DeleteDailyNoteEntryContext(ctx, note.ID))
 	check(split.NewPerson.ID, nil)
+}
+
+func TestPersonReminderWithSourceEntry(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.New(t).Store
+	alex, _ := messagingPerson(t, st, "alex")
+	rowan, _ := messagingPerson(t, st, "rowan")
+	const day = "2026-10-13"
+	input := store.PersonReminderInput{
+		PersonID: alex.ID, Title: "Call", DueDate: "2026-10-20",
+		SourceEntry: &store.DailyNoteEntryInput{LocalDate: day, Kind: "meeting", Body: "@[Ghost](person:999999)"},
+	}
+	_, err := st.CreatePersonReminderContext(ctx, input)
+	require.ErrorIs(t, err, store.ErrPersonNotFound)
+
+	// Fail the reminder insert after the source note has been written.
+	input.SourceEntry.Body = fmt.Sprintf("Met @[Rowan](person:%d)", rowan.ID)
+	_, err = st.DB().ExecContext(ctx, "ALTER TABLE person_reminders RENAME TO hidden_reminders")
+	require.NoError(t, err)
+	_, err = st.CreatePersonReminderContext(ctx, input)
+	require.ErrorContains(t, err, "person_reminders")
+	_, err = st.DB().ExecContext(ctx, "ALTER TABLE hidden_reminders RENAME TO person_reminders")
+	require.NoError(t, err)
+	notes, err := st.ListDailyNoteEntriesContext(ctx, day, 10, 0)
+	require.NoError(t, err)
+	assert.Empty(t, notes)
+	reminders, err := st.ListPersonRemindersContext(ctx, store.PersonReminderFilter{})
+	require.NoError(t, err)
+	assert.Empty(t, reminders)
+
+	r, err := st.CreatePersonReminderContext(ctx, input)
+	require.NoError(t, err)
+	notes, err = st.ListDailyNoteEntriesContext(ctx, day, 10, 0)
+	require.NoError(t, err)
+	require.Len(t, notes, 1)
+	assert.Equal(t, &notes[0].ID, r.SourceEntryID)
+	assert.Equal(t, []int64{alex.ID, rowan.ID}, notes[0].PersonIDs)
 }

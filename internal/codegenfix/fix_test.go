@@ -30,6 +30,7 @@ func TestRewriteGeneratedValidatorsRepairsKnownGeneratorGaps(t *testing.T) {
 	assertions.NotContains(string(got), "typesValidator.Var(e.Excerpt")
 	assertions.Contains(string(got), "JSON jsontext.Value")
 	assertions.Contains(string(got), "SkipFolders []string `json:\"skip_folders,omitzero\"`")
+	assertions.Contains(string(got), "PersonIds []int64 `json:\"person_ids,omitzero\"`")
 	assertions.Contains(string(got), dailyNoteDecoyValidatorBlock())
 	assertions.Contains(string(got), dailyNotePersonIDsValidatorBlock("gte=1"))
 	assertions.NotContains(string(got), dailyNotePersonIDsValidatorBlock("omitempty,gte=1"))
@@ -183,6 +184,9 @@ func (c CalendarOccurrence) Validate() error {
 }
 type MailSyncUpdate struct {
 	SkipFolders []string ` + "`json:\"skip_folders,omitempty\"`" + `
+}
+type UpdateDailyNoteEntryRequest struct {
+	PersonIds []int64 ` + "`json:\"person_ids,omitempty\"`" + `
 }
 type AttributeValue struct {
 	JSON *struct{}  ` + "`json:\"json,omitempty\"`" + `

@@ -2009,6 +2009,18 @@ func (a *storeAPIAdapter) CreateDailyNoteEntryContext(
 	return a.store.CreateDailyNoteEntryContext(ctx, input)
 }
 
+func (a *storeAPIAdapter) UpdateDailyNoteEntryContext(
+	ctx context.Context, id int64, update store.DailyNoteEntryUpdate,
+) (*store.DailyNoteEntry, error) {
+	return a.store.UpdateDailyNoteEntryContext(ctx, id, update)
+}
+
+func (a *storeAPIAdapter) ListPersonNoteEntriesNewestFirstContext(
+	ctx context.Context, personID int64, limit, offset int,
+) (*store.PersonNoteEntriesResponse, error) {
+	return a.store.ListPersonNoteEntriesNewestFirstContext(ctx, personID, limit, offset)
+}
+
 func (a *storeAPIAdapter) DeleteDailyNoteEntryContext(ctx context.Context, id int64) error {
 	return a.store.DeleteDailyNoteEntryContext(ctx, id)
 }

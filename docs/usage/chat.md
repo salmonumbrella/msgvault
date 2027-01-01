@@ -38,7 +38,8 @@ export attachments, and stage deletion manifests. Deleting messages still
 requires the CLI [deletion workflow](/docs/usage/deletion/). Other write
 actions require explicit flags:
 
-- Person promotion, display-name edits, and Notes writes require
+- Person creation and promotion, display-name and contact-list changes, private
+  Notes edits, dated notes, and reminder changes require
   `--allow-profile-writes`.
 - Source sync and Slack selection changes require `--allow-source-writes`.
 - HTTP clients get read tools by default and require `--http-allow-writes` for
@@ -1440,7 +1441,7 @@ Enable only the write categories your assistant session needs:
 | Writes | Stdio | HTTP |
 |---|---|---|
 | Native email tag edits, Saved View management, attachment export, deletion staging, `archive_message`, meeting link edits, and drafts | Available by default | `--http-allow-writes` |
-| Person promotion, display names, and Notes | `--allow-profile-writes` | `--http-allow-writes --allow-profile-writes` |
+| Person creation and promotion, display-name and contact-list changes, private Notes edits, dated notes, and reminder changes | `--allow-profile-writes` | `--http-allow-writes --allow-profile-writes`; changes that ask for confirmation also need protocol `2026-07-28` or newer |
 | Identity match accept/reject decisions | `--allow-identity-decisions` | `--http-allow-writes --allow-identity-decisions`, protocol `2026-07-28` or newer |
 | Consented identity match scoring | `--allow-identity-scoring` | `--http-allow-writes --allow-identity-scoring`, protocol `2026-07-28` or newer |
 | Saved-profile merges, merge review decisions, and splits (`merge_person`, `decide_person_merge_candidate`, `split_person_merge`) | `--allow-person-merges` | `--http-allow-writes --allow-person-merges`, protocol `2026-07-28` or newer |
@@ -1483,6 +1484,28 @@ require `--allow-profile-writes` (plus `--http-allow-writes` over HTTP).
 | `set_person_display_name` | Set or clear a saved display name; requires confirmation. | `person_id` (int, required), `etag` (required), `display_name` (string, required) |
 | `update_person_notes` | Append or replace private Notes with `enrichment` provenance. | `person_id` (int, required), `text` (required), `mode` (`append` by default, or `replace`), `expected_value_id` |
 | `set_person_contact_list` | Set an audited A/B/C/D contact interval after confirmation. Requires an expected value ID for replacement and atomically checks absence for first creation. Signal tiers never assign lists automatically. | `person_id`, `list`, `expected_value_id` |
+| `log_person_note` | Save one dated note on all listed and mentioned people; requires confirmation. | `person_ids` (1–20 unique IDs), `date` (YYYY-MM-DD), `text` (1–4000 characters), optional `kind` (`note` by default, `call`, `meeting`, or `email`) |
+| `list_person_reminders` | List follow-ups, open ones by default, ordered by snooze date if set, otherwise due date. | Optional `person_id`, `due_on_or_before` (YYYY-MM-DD), `include_completed`, `limit` (1–100, default 50), `offset` |
+| `add_person_reminder` | Save a follow-up; requires confirmation. | `person_id` and either `text` with an English date or both `title` and `due_date` (YYYY-MM-DD) |
+| `snooze_person_reminder` | Move a follow-up to a new date, replacing any earlier snooze; requires confirmation. | `reminder_id` from `list_person_reminders`, `until` (YYYY-MM-DD) |
+| `complete_person_reminder` | Mark a follow-up complete; requires confirmation. | `reminder_id` from `list_person_reminders` |
+
+Dated notes and follow-ups are owner-only, and each write needs approval. If you
+log a call with Ada and mention `@[Ben](person:42)` in the text, the approval
+shows each person's name and ID, the date, the kind, and the text.
+
+Approvals for adding, completing, or snoozing a follow-up show the person's
+name and ID, the title, and the date. A snooze also shows the new date.
+If msgvault finds no clear date in text such as “Send the deck next Tuesday”,
+it returns `reminder_date_missing` and saves nothing; the assistant should
+ask you for one.
+To reopen a follow-up completed by mistake, call [`POST /api/v1/reminders/{id}/reopen`](../api-server.md#person-reminders).
+The CLI, web UI, and MCP tools can't reopen one.
+
+Logging a note or adding a follow-up twice creates a duplicate. If a write
+reports `operation_may_have_completed: true`, check before trying again: call
+`timeline` with `with: "person:<id>"` and `date` for a note, or
+`list_person_reminders` for a follow-up.
 
 Supporting daemons expose the display-name tools and the optional promotion
 name. Calling `promote_person` without `display_name` or with `null` uses
@@ -1493,9 +1516,10 @@ string leaves that new profile's saved name unset.
 To change an existing display name, call `get_person_edit_context` first and
 pass its exact `etag` to `set_person_display_name`. Passing an empty string
 clears the saved override. If the ETag is stale, the call returns
-`person_revision_conflict`; reload before retrying. Over HTTP, source writes
-and display-name changes require protocol `2026-07-28` or newer, while older
-HTTP clients keep reads and promotion without a name.
+`person_revision_conflict`; reload before retrying. Over HTTP, source writes,
+display-name and contact-list changes, dated notes, and reminder changes require
+protocol `2026-07-28` or newer. Older HTTP clients keep reads, person creation,
+promotion without a name, and private Notes edits.
 
 Appending Notes is atomic and rejects `expected_value_id`. Replacing existing
 Notes requires the current value ID from `get_person_notes`; a concurrent
@@ -1598,7 +1622,7 @@ msgvault mcp --http 8080
 | `--http-token-file` | — | Read an independent inbound bearer key from an owner-only file; requires `--http`. |
 | `--http-token-env` | — | Name the variable holding the inbound bearer key; file takes priority. Requires `--http`. |
 | `--http-allow-writes` | `false` | Expose write-class tools over HTTP. Identity review, scoring, person merges, CardDAV writes, profile writes, and other write tools still need their separate flags. |
-| `--allow-profile-writes` | `false` | Expose person promotion, display-name edits, and private Notes writes. HTTP also requires `--http-allow-writes`. |
+| `--allow-profile-writes` | `false` | Expose person creation and promotion, display-name and contact-list changes, private Notes edits, dated notes, and reminder changes. HTTP also requires `--http-allow-writes`, and changes that ask for confirmation need protocol `2026-07-28` or newer. |
 | `--allow-sweep-writes` | `false` | Expose approved people sweep runs. HTTP also requires `--http-allow-writes` and protocol `2026-07-28` or newer. |
 | `--allow-curated-writes` | `false` | Expose atomic structured person profile patches. Each call requires explicit client confirmation; the client is responsible for obtaining user approval. HTTP also requires `--http-allow-writes` and protocol `2026-07-28` or newer. |
 | `--allow-relationship-writes` | `false` | Expose approved person relationship and relationship type writes. Each call requires client confirmation; HTTP also requires `--http-allow-writes` and protocol `2026-07-28` or newer. |

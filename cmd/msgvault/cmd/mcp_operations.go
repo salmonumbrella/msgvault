@@ -80,6 +80,7 @@ func newDaemonMCPOperations(client *daemonclient.Client, capabilities *apiprotoc
 	}
 	backend.supported = append(backend.supported, sourceMCPCapabilities(hasRoute, capabilities)...)
 	backend.supported = append(backend.supported, enrichmentMCPCapabilities(hasRoute, capabilities)...)
+	backend.supported = append(backend.supported, personReminderCapabilities(hasRoute, capabilities)...)
 	backend.supported = append(backend.supported, personRecordCapabilities(hasRoute, capabilities)...)
 	backend.supported = append(backend.supported, recordAttributeMCPCapabilities(hasRoute, capabilities)...)
 	backend.supported = append(backend.supported, operationRunMCPCapabilities(hasRoute)...)
@@ -138,6 +139,9 @@ func (b *daemonMCPOperations) ExecuteOperation(ctx context.Context, name string,
 		if result, handled, err := b.executeCardDAVOperation(ctx, name, args); handled {
 			return result, err
 		}
+		if result, handled, err := b.executePersonReminder(ctx, name, args); handled {
+			return result, err
+		}
 		if result, handled, err := b.executePersonRecord(ctx, name, args); handled {
 			return result, err
 		}
@@ -190,6 +194,9 @@ func (b *daemonMCPOperations) OperationDisclosure(ctx context.Context, name stri
 			return disclosure, err
 		}
 		if disclosure, handled, err := importJobDisclosure(name, args); handled {
+			return disclosure, err
+		}
+		if disclosure, handled, err := b.personReminderDisclosure(ctx, name, args); handled {
 			return disclosure, err
 		}
 		if disclosure, handled, err := b.personRecordDisclosure(ctx, name, args); handled {

@@ -3745,15 +3745,23 @@ func (c CreateCommunicationServiceRequest) Validate() error {
 }
 
 type CreateDailyNoteEntryRequest struct {
-	Author    *string `json:"author,omitzero"`
-	Body      string  `json:"body" validate:"required"`
-	PersonIds []int64 `json:"person_ids,omitempty"`
+	Author    *string                          `json:"author,omitzero"`
+	Body      string                           `json:"body" validate:"required"`
+	Kind      *CreateDailyNoteEntryRequestKind `json:"kind,omitempty"`
+	PersonIds []int64                          `json:"person_ids,omitempty"`
 }
 
 func (c CreateDailyNoteEntryRequest) Validate() error {
 	var errors runtime.ValidationErrors
 	if err := typesValidator.Var(c.Body, "required"); err != nil {
 		errors = errors.Append("Body", err)
+	}
+	if c.Kind != nil {
+		if v, ok := any(c.Kind).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Kind", err)
+			}
+		}
 	}
 	for i, item := range c.PersonIds {
 		if err := typesValidator.Var(item, "gte=1"); err != nil {
@@ -3780,10 +3788,27 @@ func (c CreatePersonRelationshipRequest) Validate() error {
 }
 
 type CreatePersonReminderRequest struct {
-	DueDate       *string `json:"due_date,omitzero"`
-	SourceEntryID *int64  `json:"source_entry_id,omitempty"`
-	Text          *string `json:"text,omitzero"`
-	Title         *string `json:"title,omitzero"`
+	DueDate       *string              `json:"due_date,omitzero"`
+	SourceEntry   *ReminderSourceEntry `json:"source_entry,omitempty"`
+	SourceEntryID *int64               `json:"source_entry_id,omitempty"`
+	Text          *string              `json:"text,omitzero"`
+	Title         *string              `json:"title,omitzero"`
+	Today         *string              `json:"today,omitzero"`
+}
+
+func (c CreatePersonReminderRequest) Validate() error {
+	var errors runtime.ValidationErrors
+	if c.SourceEntry != nil {
+		if v, ok := any(c.SourceEntry).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("SourceEntry", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type CreatePersonRequest struct {
@@ -3861,20 +3886,51 @@ func (d DailyNoteEntriesResponse) Validate() error {
 }
 
 type DailyNoteEntry struct {
-	Author    string    `json:"author" validate:"required"`
-	Body      string    `json:"body" validate:"required"`
-	CreatedAt time.Time `json:"created_at" validate:"required"`
-	ID        int64     `json:"id"`
-	LocalDate string    `json:"local_date" validate:"required"`
-	Ordinal   int64     `json:"ordinal"`
-	PersonIds []int64   `json:"person_ids" validate:"required"`
-	Source    string    `json:"source" validate:"required"`
-	SourceRef *string   `json:"source_ref,omitzero"`
-	UpdatedAt time.Time `json:"updated_at" validate:"required"`
+	Author    string             `json:"author" validate:"required"`
+	Body      string             `json:"body" validate:"required"`
+	CreatedAt time.Time          `json:"created_at" validate:"required"`
+	ID        int64              `json:"id"`
+	Kind      DailyNoteEntryKind `json:"kind" validate:"required"`
+	LocalDate string             `json:"local_date" validate:"required"`
+	Ordinal   int64              `json:"ordinal"`
+	PersonIds []int64            `json:"person_ids" validate:"required"`
+	Source    string             `json:"source" validate:"required"`
+	SourceRef *string            `json:"source_ref,omitzero"`
+	UpdatedAt time.Time          `json:"updated_at" validate:"required"`
 }
 
 func (d DailyNoteEntry) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(d.Author, "required"); err != nil {
+		errors = errors.Append("Author", err)
+	}
+	if err := typesValidator.Var(d.Body, "required"); err != nil {
+		errors = errors.Append("Body", err)
+	}
+	if err := typesValidator.Var(d.CreatedAt, "required"); err != nil {
+		errors = errors.Append("CreatedAt", err)
+	}
+	if v, ok := any(d.Kind).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Kind", err)
+		}
+	}
+	if err := typesValidator.Var(d.LocalDate, "required"); err != nil {
+		errors = errors.Append("LocalDate", err)
+	}
+	if err := typesValidator.Var(d.PersonIds, "required"); err != nil {
+		errors = errors.Append("PersonIds", err)
+	}
+	if err := typesValidator.Var(d.Source, "required"); err != nil {
+		errors = errors.Append("Source", err)
+	}
+	if err := typesValidator.Var(d.UpdatedAt, "required"); err != nil {
+		errors = errors.Append("UpdatedAt", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type DayPage struct {
@@ -10531,6 +10587,15 @@ func (n NetworkNode) Validate() error {
 	return errors
 }
 
+type NoteTarget struct {
+	DisplayName string `json:"display_name" validate:"required"`
+	ID          int64  `json:"id"`
+}
+
+func (n NoteTarget) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(n))
+}
+
 type OperationErrorResponse struct {
 	ErrorData string  `json:"error" validate:"required"`
 	Message   *string `json:"message,omitzero"`
@@ -15598,6 +15663,40 @@ func (p PersonNetwork) Validate() error {
 	return errors
 }
 
+type PersonNoteEntriesResponse struct {
+	Entries    []DailyNoteEntry `json:"entries" validate:"required"`
+	People     []NoteTarget     `json:"people" validate:"required"`
+	TotalCount int64            `json:"total_count"`
+}
+
+func (p PersonNoteEntriesResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.Entries, "required"); err != nil {
+		errors = errors.Append("Entries", err)
+	}
+	for i, item := range p.Entries {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Entries[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(p.People, "required"); err != nil {
+		errors = errors.Append("People", err)
+	}
+	for i, item := range p.People {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("People[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type PersonProfile struct {
 	DisplayName *string `json:"display_name,omitzero"`
 	ID          int64   `json:"id"`
@@ -17045,6 +17144,33 @@ func (r RelationshipsHTTPResponse) Validate() error {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("Rows[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type ReminderSourceEntry struct {
+	Body string                   `json:"body" validate:"required"`
+	Date string                   `json:"date" validate:"required"`
+	Kind *ReminderSourceEntryKind `json:"kind,omitempty"`
+}
+
+func (r ReminderSourceEntry) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(r.Body, "required"); err != nil {
+		errors = errors.Append("Body", err)
+	}
+	if err := typesValidator.Var(r.Date, "required"); err != nil {
+		errors = errors.Append("Date", err)
+	}
+	if r.Kind != nil {
+		if v, ok := any(r.Kind).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Kind", err)
 			}
 		}
 	}
@@ -20113,6 +20239,32 @@ type UpcomingPersonDate struct {
 
 func (u UpcomingPersonDate) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(u))
+}
+
+type UpdateDailyNoteEntryRequest struct {
+	Body      *string                          `json:"body,omitzero"`
+	Kind      *UpdateDailyNoteEntryRequestKind `json:"kind,omitempty"`
+	PersonIds []int64                          `json:"person_ids,omitzero"`
+}
+
+func (u UpdateDailyNoteEntryRequest) Validate() error {
+	var errors runtime.ValidationErrors
+	if u.Kind != nil {
+		if v, ok := any(u.Kind).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Kind", err)
+			}
+		}
+	}
+	for i, item := range u.PersonIds {
+		if err := typesValidator.Var(item, "gte=1"); err != nil {
+			errors = errors.Append(fmt.Sprintf("PersonIds[%d]", i), err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type UpdateRequest struct {

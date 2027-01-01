@@ -25,6 +25,7 @@
   import InlineNotice from '../common/InlineNotice.svelte';
   import PersonMessages from './PersonMessages.svelte';
   import DomainCalendar from './DomainCalendar.svelte';
+  import NoteEntryList from '../notes/NoteEntryList.svelte';
 
   let { client, directory, onRecordDeleted, onSplitCommitted, onOpenCardDAVConflict, onOpenCardDAVSettings, controller, target, filesOpen, predicate, onFilesToggle, onBack, durablePersonID = null,
     onConfigureVisualSearch, onOpenDirectoryPerson, onAnnounce, onOpenPerson, onOpenMeeting, onOpenSettings, sweepConfigured,
@@ -165,7 +166,8 @@
   {/if}
   <div class="details" hidden={!details} data-scroll-pane {@attach overlayScrollbars({ axis: 'y' })}>
     {#if profileID !== null && details}
-      {#key profileID}<PersonDetails {onOpenMeeting} {sweepConfigured} {client} {directory} personID={profileID} onOpenPerson={onOpenDirectoryPerson} {onAnnounce} {onOpenSettings} />{/key}
+      {#key profileID}{#if savedProfile}<NoteEntryList {client} personID={profileID} refreshKey={String(savedProfile.person?.revision)} onOpenPerson={onOpenDirectoryPerson} {onAnnounce} />{/if}
+        <PersonDetails {onOpenMeeting} {sweepConfigured} {client} {directory} personID={profileID} onOpenPerson={onOpenDirectoryPerson} {onAnnounce} {onOpenSettings} />{/key}
     {/if}
     {#if detail && !controller.detailMissing}
       {#if profileID === null || !directory.detailLoading}

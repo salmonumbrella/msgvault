@@ -63,10 +63,12 @@ var operationPolicies = map[string]OperationPolicy{
 	"patchReminder":        {},
 
 	"createDayEntry":         {},
+	"updateDayEntry":         {},
 	"deleteDayEntry":         {},
 	"getActivityDay":         {},
 	"getPersonActivityDay":   {},
 	"getPersonContactState":  {},
+	"listPersonDayEntries":   {},
 	"listDayEntries":         {},
 	"listPersonActivityDays": {},
 

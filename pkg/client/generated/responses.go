@@ -859,6 +859,24 @@ type DeleteDayEntryErrorResponseJSON500 = ErrorResponse
 
 type DeleteDayEntryErrorResponseJSON503 = ErrorResponse
 
+type UpdateDayEntryResponse = DailyNoteEntry
+
+type UpdateDayEntryErrorResponse = ErrorResponse
+
+type UpdateDayEntryErrorResponseJSON = ErrorResponse
+
+type UpdateDayEntryErrorResponseJSON403 = ErrorResponse
+
+type UpdateDayEntryErrorResponseJSON404 = ErrorResponse
+
+type UpdateDayEntryErrorResponseJSON415 = ErrorResponse
+
+type UpdateDayEntryErrorResponseJSON500 = ErrorResponse
+
+type UpdateDayEntryErrorResponseJSON503 = ErrorResponse
+
+type UpdateDayEntryErrorResponseJSONDefault = ErrorResponse
+
 type GetActivityDayResponse = DayPage
 
 type GetActivityDayErrorResponse = ErrorResponse
@@ -3280,6 +3298,22 @@ type ListPersonEmploymentsErrorResponseJSON = ErrorResponse
 type ListPersonEmploymentsErrorResponseJSON503 = ErrorResponse
 
 type ListPersonEmploymentsErrorResponseJSONDefault = ErrorResponse
+
+type ListPersonDayEntriesResponse = PersonNoteEntriesResponse
+
+type ListPersonDayEntriesErrorResponse = ErrorResponse
+
+type ListPersonDayEntriesErrorResponseJSON = ErrorResponse
+
+type ListPersonDayEntriesErrorResponseJSON403 = ErrorResponse
+
+type ListPersonDayEntriesErrorResponseJSON404 = ErrorResponse
+
+type ListPersonDayEntriesErrorResponseJSON500 = ErrorResponse
+
+type ListPersonDayEntriesErrorResponseJSON503 = ErrorResponse
+
+type ListPersonDayEntriesErrorResponseJSONDefault = ErrorResponse
 
 type ListPersonFactClaimsResponse = PersonFactClaimsResponse
 
@@ -5765,6 +5799,21 @@ type DeleteDayEntryResp struct {
 	JSON503      *DeleteDayEntryErrorResponseJSON503
 }
 
+type UpdateDayEntryResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *UpdateDayEntryResponse
+	JSON400      *UpdateDayEntryErrorResponse
+	JSON401      *UpdateDayEntryErrorResponseJSON
+	JSON403      *UpdateDayEntryErrorResponseJSON403
+	JSON404      *UpdateDayEntryErrorResponseJSON404
+	JSON415      *UpdateDayEntryErrorResponseJSON415
+	JSON500      *UpdateDayEntryErrorResponseJSON500
+	JSON503      *UpdateDayEntryErrorResponseJSON503
+	JSONDefault  *UpdateDayEntryErrorResponseJSONDefault
+}
+
 type GetActivityDayResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
@@ -7669,6 +7718,20 @@ type ListPersonEmploymentsResp struct {
 	JSON404      *ListPersonEmploymentsErrorResponseJSON
 	JSON503      *ListPersonEmploymentsErrorResponseJSON503
 	JSONDefault  *ListPersonEmploymentsErrorResponseJSONDefault
+}
+
+type ListPersonDayEntriesResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ListPersonDayEntriesResponse
+	JSON400      *ListPersonDayEntriesErrorResponse
+	JSON401      *ListPersonDayEntriesErrorResponseJSON
+	JSON403      *ListPersonDayEntriesErrorResponseJSON403
+	JSON404      *ListPersonDayEntriesErrorResponseJSON404
+	JSON500      *ListPersonDayEntriesErrorResponseJSON500
+	JSON503      *ListPersonDayEntriesErrorResponseJSON503
+	JSONDefault  *ListPersonDayEntriesErrorResponseJSONDefault
 }
 
 type ListPersonFactClaimsResp struct {

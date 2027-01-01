@@ -29,6 +29,7 @@ type PersonReminderInput struct {
 	PersonID       int64
 	Title, DueDate string
 	SourceEntryID  *int64
+	SourceEntry    *DailyNoteEntryInput
 }
 
 type PersonReminderFilter struct {
@@ -77,11 +78,22 @@ func validReminderTitle(title string) bool {
 
 func (s *Store) CreatePersonReminderContext(ctx context.Context, input PersonReminderInput) (*PersonReminder, error) {
 	title := strings.TrimSpace(input.Title)
-	if !validReminderTitle(title) || !IsValidLocalDate(input.DueDate) {
+	if !validReminderTitle(title) || !IsValidLocalDate(input.DueDate) ||
+		input.SourceEntry != nil && (input.DryRun || input.SourceEntryID != nil) {
 		return nil, ErrInvalidPersonReminder
 	}
 	var result *PersonReminder
 	err := s.withTxContext(ctx, func(tx *loggedTx) error {
+		sourceID := input.SourceEntryID
+		if input.SourceEntry != nil {
+			note := *input.SourceEntry
+			note.PersonIDs = []int64{input.PersonID}
+			entry, err := s.createDailyNoteEntryTx(ctx, tx, note)
+			if err != nil {
+				return err
+			}
+			sourceID = &entry.ID
+		}
 		var name string
 		err := tx.QueryRowContext(ctx, `SELECT COALESCE(display_name, '') FROM persons WHERE id = ?`+s.dialect.SelectForUpdate(), input.PersonID).Scan(&name)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -91,8 +103,13 @@ func (s *Store) CreatePersonReminderContext(ctx context.Context, input PersonRem
 			return err
 		}
 		if input.SourceEntryID != nil {
+			// Keep the source alive without blocking an edit waiting for the person.
+			lock := ""
+			if s.dialect.DriverName() == postgresDriverName {
+				lock = " FOR KEY SHARE"
+			}
 			var entryID int64
-			err = tx.QueryRowContext(ctx, `SELECT id FROM daily_note_entries WHERE id = ?`+s.dialect.SelectForUpdate(), *input.SourceEntryID).Scan(&entryID)
+			err = tx.QueryRowContext(ctx, `SELECT id FROM daily_note_entries WHERE id = ?`+lock, *input.SourceEntryID).Scan(&entryID)
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrDailyNoteEntryNotFound
 			}
@@ -109,7 +126,7 @@ func (s *Store) CreatePersonReminderContext(ctx context.Context, input PersonRem
 		}
 		var id int64
 		err = tx.QueryRowContext(ctx, `INSERT INTO person_reminders (person_id, title, due_date, source_entry_id)
-            VALUES (?, ?, ?, ?) RETURNING id`, input.PersonID, title, input.DueDate, input.SourceEntryID).Scan(&id)
+            VALUES (?, ?, ?, ?) RETURNING id`, input.PersonID, title, input.DueDate, sourceID).Scan(&id)
 		if err != nil {
 			return err
 		}

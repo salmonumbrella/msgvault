@@ -192,6 +192,15 @@ func (d DeleteDayEntryPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
+type UpdateDayEntryPath struct {
+	// ID Positive durable identifier
+	ID int64 `json:"id" validate:"gte=1"`
+}
+
+func (u UpdateDayEntryPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(u))
+}
+
 type GetActivityDayPath struct {
 	// Date Exact local calendar date
 	Date string `json:"date" validate:"required"`
@@ -731,6 +740,15 @@ func (g GetPersonActivityDayPath) Validate() error {
 type ListPersonEmploymentsPath struct {
 	// ID Person ID
 	ID int64 `json:"id"`
+}
+
+type ListPersonDayEntriesPath struct {
+	// ID Positive durable identifier
+	ID int64 `json:"id" validate:"gte=1"`
+}
+
+func (l ListPersonDayEntriesPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(l))
 }
 
 type ListPersonFactClaimsPath struct {

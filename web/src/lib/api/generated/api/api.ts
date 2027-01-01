@@ -291,6 +291,8 @@ import type {
   ListPersonAttributesPathParameters,
   ListPersonBriefVersionsParams,
   ListPersonBriefVersionsPathParameters,
+  ListPersonDayEntriesParams,
+  ListPersonDayEntriesPathParameters,
   ListPersonEmploymentsParams,
   ListPersonEmploymentsPathParameters,
   ListPersonFactClaimsParams,
@@ -429,6 +431,7 @@ import type {
   PersonMergesResponse,
   PersonMessagingRoutesPage,
   PersonNetwork,
+  PersonNoteEntriesResponse,
   PersonProfileHistory,
   PersonProfilePatchRequest,
   PersonRelationship,
@@ -544,6 +547,8 @@ import type {
   UnpublishCardDAVPersonParams,
   UnpublishCardDAVPersonPathParameters,
   UpdateCardDAVBookRolesPathParameters,
+  UpdateDailyNoteEntryRequest,
+  UpdateDayEntryPathParameters,
   UpdateMessageTagsPathParameters,
   UpdatePersonAgendaItemPathParameters,
   UploadTokenPathParameters,
@@ -1698,6 +1703,24 @@ export const deleteDayEntry = (
     {
       url: `/api/v1/days/entries/${encodeURIComponent(String(id))}`,
       method: "DELETE",
+    },
+    options,
+  );
+};
+/**
+ * @summary Edit an authored daily entry
+ */
+export const updateDayEntry = (
+  { id }: UpdateDayEntryPathParameters,
+  updateDailyNoteEntryRequest: UpdateDailyNoteEntryRequest,
+  options?: SecondParameter<typeof orvalFetch<DailyNoteEntry>>,
+) => {
+  return orvalFetch<DailyNoteEntry>(
+    {
+      url: `/api/v1/days/entries/${encodeURIComponent(String(id))}`,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      data: updateDailyNoteEntryRequest,
     },
     options,
   );
@@ -3819,6 +3842,23 @@ export const listPersonEmployments = (
   return orvalFetch<EmploymentsResponse>(
     {
       url: `/api/v1/people/${encodeURIComponent(String(id))}/employments`,
+      method: "GET",
+      params,
+    },
+    options,
+  );
+};
+/**
+ * @summary List authored entries for a person, newest first
+ */
+export const listPersonDayEntries = (
+  { id }: ListPersonDayEntriesPathParameters,
+  params?: ListPersonDayEntriesParams,
+  options?: SecondParameter<typeof orvalFetch<PersonNoteEntriesResponse>>,
+) => {
+  return orvalFetch<PersonNoteEntriesResponse>(
+    {
+      url: `/api/v1/people/${encodeURIComponent(String(id))}/entries`,
       method: "GET",
       params,
     },

@@ -1218,7 +1218,7 @@ func noteToEntry(n store.DailyNoteEntry, loc *time.Location) Entry {
 		Open:      []Open{},
 		Note: &NoteEntry{
 			Author: n.Author,
-			Body:   clipText(n.Body, maxSnippetRunes),
+			Body:   clipText(store.PlainNoteText(n.Body), maxSnippetRunes),
 		},
 	}
 }
