@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { createAPIClient } from '../../api/client';
+import { tagKey } from '../../directory/attribute-text';
 import PeopleTagsSettings from './PeopleTagsSettings.svelte';
 
 afterEach(() => dismissFlash());
@@ -22,7 +23,7 @@ function renderTags(initial: [string, number][], { refuse = false, failList = -1
     const body = await request.json() as { from?: string; to?: string; value?: string };
     writes.push({ path, body });
     if (refuse) return Response.json({ error: 'invalid_category', message: 'Tag was refused' }, { status: 400 });
-    const removed = tags.find(tag => tag.value === (body.from ?? body.value))!;
+    const removed = tags.find(tag => tagKey(tag.value) === tagKey(body.from ?? body.value!))!;
     tags = tags.filter(tag => tag !== removed);
     if (body.to && !tags.some(tag => tag.value === body.to)) tags.push({ value: body.to, person_count: removed.person_count });
     return Response.json({ affected_people: removed.person_count });
@@ -39,6 +40,11 @@ async function typeName(tag: string, name: string) {
   await fireEvent.input(field, { target: { value: name } });
   await fireEvent.keyDown(field, { key: 'Enter' });
   return field;
+}
+
+async function askDelete(tag: string) {
+  await fireEvent.click(await screen.findByRole('button', { name: `Delete ${tag}` }));
+  return screen.findByRole('button', { name: 'Delete tag' });
 }
 
 const flashed = (message: string) => waitFor(() => expect(getFlashes()).toMatchObject([{ message }]));
@@ -78,23 +84,30 @@ it.each([
 it('reads the tags again before a rename, so one added elsewhere is not merged into unasked', async () => {
   const { tags, writes } = renderTags([['vc', 3]], { failList: 1 });
   await screen.findByText('vc');
-  tags[0]!.person_count = 4;
+  Object.assign(tags[0]!, { value: 'VC', person_count: 4 });
   tags.push({ value: 'investor', person_count: 2 });
   const field = await typeName('vc', 'investor');
   expect((await screen.findByRole('alert')).textContent).toBe("Couldn't load tags.");
   expect(field).toHaveProperty('value', 'investor');
   await fireEvent.keyDown(field, { key: 'Enter' });
-  expect(await screen.findByText('Merge vc into investor? This changes 4 people.')).toBeDefined();
+  expect(await screen.findByText('Merge VC into investor? This changes 4 people.')).toBeDefined();
   expect(writes).toEqual([]);
 });
 
-it('renames a tag to new capitals without asking', async () => {
-  const { writes } = renderTags([['vc', 3]]);
-  await typeName('vc', 'VC');
-  await flashed('Renamed vc to VC');
+it.each([
+  ['new capitals', 'vc', 'VC', 'VC'],
+  ['capitals another tab has since changed', 'Vc', 'VC', 'VC'],
+  ['a name with a pasted U+0085', 'vc', 'angel\u0085', 'angel'],
+])('renames to %s without asking', async (_, stored, typed, sent) => {
+  const { tags, writes, onTagChange } = renderTags([['vc', 3]]);
+  await screen.findByText('vc');
+  tags[0]!.value = stored;
+  await typeName('vc', typed);
+  await flashed(`Renamed vc to ${sent}`);
   expect(screen.queryByRole('dialog')).toBeNull();
-  expect(writes).toEqual([{ path: '/api/v1/people/categories/rename', body: { from: 'vc', to: 'VC' } }]);
-  await focused('Rename VC');
+  expect(writes).toEqual([{ path: '/api/v1/people/categories/rename', body: { from: 'vc', to: sent } }]);
+  expect(onTagChange).toHaveBeenCalledExactlyOnceWith('vc', sent);
+  await focused(`Rename ${sent}`);
 });
 
 it.each([
@@ -137,28 +150,32 @@ it('holds the other rows until a rename is saved and reloaded', async () => {
   expect(writes).toHaveLength(1);
 });
 
-it('holds rename until the list has reloaded after a delete', async () => {
+it('holds rename and delete until the list has reloaded after a delete', async () => {
   let release!: () => void;
   renderTags([['mentor', 1], ['vc', 3]], { reload: new Promise<void>(resolve => release = resolve) });
-  await fireEvent.click(await screen.findByRole('button', { name: 'Delete vc' }));
-  await fireEvent.click(screen.getByRole('button', { name: 'Delete tag' }));
-  await flashed('Deleted vc');
-  const held = () => screen.getByRole('button', { name: 'Rename mentor' }).hasAttribute('disabled');
-  expect(held()).toBe(true);
+  await fireEvent.click(await askDelete('mentor'));
+  await flashed('Deleted mentor');
+  const held = () => ['Rename vc', 'Delete vc'].map(name => screen.getByRole('button', { name }).hasAttribute('disabled'));
+  expect(held()).toEqual([true, true]);
   release();
-  await waitFor(() => expect(held()).toBe(false));
+  await waitFor(() => expect(held()).toEqual([false, false]));
+  expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Filter tags' }));
 });
 
 it('filters tags and deletes one after confirming', async () => {
-  const { writes, onTagChange } = renderTags([['investor', 2], ['mentor', 1]]);
+  const { tags, writes, onTagChange } = renderTags([['investor', 2], ['mentor', 1]]);
   const filter = await screen.findByRole('searchbox', { name: 'Filter tags' });
   await screen.findByText('investor');
   await fireEvent.input(filter, { target: { value: 'MÉN' } });
   expect(screen.queryByText('investor')).toBeNull();
-  await fireEvent.click(screen.getByRole('button', { name: 'Delete mentor' }));
-  expect(screen.getByText('Remove mentor from 1 person? Their earlier values stay in history.')).toBeDefined();
+  tags[1]!.person_count = 4;
+  await askDelete('mentor');
+  expect(screen.getByText('Remove mentor from 4 people? Their earlier values stay in history.')).toBeDefined();
+  // A click here leaves nothing focused, as Chromium does once the button is disabled for the read.
+  await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+  await focused('Delete mentor');
   expect(writes).toEqual([]);
-  await fireEvent.click(screen.getByRole('button', { name: 'Delete tag' }));
+  await fireEvent.click(await askDelete('mentor'));
   await flashed('Deleted mentor');
   expect(writes).toEqual([{ path: '/api/v1/people/categories/delete', body: { value: 'mentor' } }]);
   expect(await screen.findByText('No tags match')).toBeDefined();
@@ -166,10 +183,18 @@ it('filters tags and deletes one after confirming', async () => {
   await waitFor(() => expect(document.activeElement).toBe(filter));
 });
 
+it('asks nothing about a tag that was removed elsewhere', async () => {
+  const { tags } = renderTags([['mentor', 1], ['vc', 3]]);
+  const trash = await screen.findByRole('button', { name: 'Delete vc' });
+  tags.pop();
+  await fireEvent.click(trash);
+  await waitFor(() => expect(screen.queryByText('vc')).toBeNull());
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
 it('says why a delete was refused', async () => {
   renderTags([['vc', 3]], { refuse: true });
-  await fireEvent.click(await screen.findByRole('button', { name: 'Delete vc' }));
-  await fireEvent.click(screen.getByRole('button', { name: 'Delete tag' }));
+  await fireEvent.click(await askDelete('vc'));
   expect(await screen.findByText('Tag was refused')).toBeDefined();
   expect(screen.getByRole('dialog')).toBeDefined();
 });
@@ -182,16 +207,16 @@ it('says when it is loading and when there are no tags', async () => {
 
 it.each([
   ['load', 0],
-  ['reload', 1],
+  ['read before a delete', 1],
+  ['reload after a delete', 2],
 ])('shows only a retry after a failed %s', async (_, failList) => {
   renderTags([['investor', 2], ['vc', 3]], { failList });
-  if (failList) {
-    await fireEvent.click(await screen.findByRole('button', { name: 'Delete vc' }));
-    await fireEvent.click(screen.getByRole('button', { name: 'Delete tag' }));
-  }
+  if (failList === 1) await fireEvent.click(await screen.findByRole('button', { name: 'Delete vc' }));
+  if (failList === 2) await fireEvent.click(await askDelete('vc'));
   expect(await screen.findByText("Couldn't load tags.")).toBeDefined();
   expect(screen.queryByRole('button', { name: 'Rename investor' })).toBeNull();
   expect(screen.queryByText('No tags yet')).toBeNull();
+  expect(screen.queryByRole('dialog')).toBeNull();
   await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('investor')).toBeDefined();
   expect(screen.queryByText("Couldn't load tags.")).toBeNull();

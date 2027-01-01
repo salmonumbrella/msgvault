@@ -7,7 +7,7 @@
   import type { APIClient } from '../../api/client';
   import { deletePersonCategory, listPersonCategories, renamePersonCategory } from '../../api/generated/api/api';
   import type { PersonCategorySummary } from '../../api/generated/models';
-  import { tagKey } from '../../directory/attribute-text';
+  import { tagKey, trimAttributeText } from '../../directory/attribute-text';
   import InlineNotice from '../common/InlineNotice.svelte';
 
   let { client, onOpenTag, onTagChange }: { client: APIClient; onOpenTag?: (tag: string) => void; onTagChange?: (from: string, to: string) => void } = $props();
@@ -34,11 +34,8 @@
     failed = false;
     try {
       const response = await listPersonCategories({ ...client, signal: listAbort.signal });
-      if (response.data) {
-        tags = response.data.categories;
-        // A row that left the list takes its rename field with it, which would keep the other rows held.
-        if (!tags.some(tag => tag.value === renaming)) renaming = undefined;
-      } else failed = true;
+      if (response.data) tags = response.data.categories;
+      else failed = true;
     } catch { failed = true; }
     finally {
       loading = false;
@@ -60,16 +57,18 @@
     renaming = tag;
   }
 
-  const renameButton = () => Array.from(root?.querySelectorAll('button') ?? []).find(button => button.getAttribute('aria-label') === `Rename ${focusTag}`) ?? searchInput;
+  const rowButton = (label: string) => Array.from(root?.querySelectorAll('button') ?? []).find(button => button.getAttribute('aria-label') === label);
+  const renameButton = () => rowButton(`Rename ${focusTag}`) ?? searchInput;
 
   async function rename(tag: PersonCategorySummary, name: string): Promise<string | false | void> {
     // Tags and their counts may have changed elsewhere since the page loaded.
     const list = (await listPersonCategories(client)).data?.categories;
     if (!list) return "Couldn't load tags.";
-    const existing = list.find(other => other.value !== tag.value && tagKey(other.value) === tagKey(name));
-    const from = list.find(other => other.value === tag.value) ?? tag;
+    const key = tagKey(tag.value);
+    const existing = list.find(other => tagKey(other.value) !== key && tagKey(other.value) === tagKey(name));
+    const from = list.find(other => tagKey(other.value) === key) ?? tag;
     if (existing && !await new Promise<boolean>(answer => merging = { from, into: existing.value, answer })) return false;
-    const to = existing?.value ?? name;
+    const to = existing?.value ?? trimAttributeText(name);
     const response = await renamePersonCategory({ from: tag.value, to }, client);
     if (!response.data) return response.error?.message ?? 'Could not rename tag.';
     focusTag = to;
@@ -82,6 +81,18 @@
     merging = undefined;
   }
 
+  async function askDelete(tag: string): Promise<void> {
+    // More people may have the tag by now.
+    await load();
+    const fresh = tags.find(other => tagKey(other.value) === tagKey(tag));
+    if (!fresh) return;
+    // Loading disabled the button, which drops its focus. A cancelled question gives focus back to it.
+    await tick();
+    rowButton(`Delete ${fresh.value}`)?.focus();
+    deleteError = '';
+    deleting = fresh;
+  }
+
   async function remove(): Promise<void> {
     const tag = deleting;
     if (!tag) return;
@@ -90,11 +101,10 @@
     try {
       const response = await deletePersonCategory({ value: tag.value }, client);
       if (!response.data) throw new Error(response.error?.message ?? 'Could not delete tag.');
+      // This row is going, so the closing dialog must not hand focus back to it.
+      searchInput?.focus();
       deleting = undefined;
       await changed(`Deleted ${tag.value}`, tag.value, '');
-      // The row that held focus is gone.
-      await tick();
-      if (document.activeElement === document.body) searchInput?.focus();
     } catch (cause) { deleteError = cause instanceof Error ? cause.message : 'Could not delete tag.'; }
     finally { deletePending = false; }
   }
@@ -121,7 +131,7 @@
             <span class="actions">
               <Button size="sm" surface="soft" label="Show in People" ariaLabel={`Show ${tag.value} in People`} onclick={() => onOpenTag?.(tag.value)} />
               <IconButton size="sm" ariaLabel={`Rename ${tag.value}`} disabled={loading || renaming !== undefined} onclick={() => startRename(tag.value)}><Pencil size={14} aria-hidden="true" /></IconButton>
-              <IconButton size="sm" tone="danger" ariaLabel={`Delete ${tag.value}`} disabled={renaming !== undefined} onclick={() => { deleteError = ''; deleting = tag; }}><Trash2 size={14} aria-hidden="true" /></IconButton>
+              <IconButton size="sm" tone="danger" ariaLabel={`Delete ${tag.value}`} disabled={loading || renaming !== undefined} onclick={() => void askDelete(tag.value)}><Trash2 size={14} aria-hidden="true" /></IconButton>
             </span>
           {/if}
         </li>
