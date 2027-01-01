@@ -16005,6 +16005,16 @@ func (p PersonSplitResult) Validate() error {
 	return errors
 }
 
+type PersonSuccessor struct {
+	DisplayName string `json:"display_name" validate:"required"`
+	PersonID    int64  `json:"person_id"`
+	Restored    bool   `json:"restored"`
+}
+
+func (p PersonSuccessor) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
 type PersonSummary struct {
 	ActivityCount                  int64                                 `json:"activity_count"`
 	CacheRevision                  string                                `json:"cache_revision" validate:"required"`

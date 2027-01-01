@@ -11,13 +11,15 @@
   interface Props {
     controller: PersonMergeHistoryController;
     onOpenPerson: (personID: number) => void;
+    /** What to call the profile being split when it has no name. */
+    unnamed?: string;
   }
 
-  let { controller, onOpenPerson }: Props = $props();
+  let { controller, onOpenPerson, unnamed = 'this profile' }: Props = $props();
   let splitContent = $state<HTMLDivElement>();
   let retryAction = $state<HTMLSpanElement>();
 
-  const sourceName = $derived(controller.sourcePerson?.display_name?.trim() || 'this profile');
+  const sourceName = $derived(controller.sourcePerson?.display_name?.trim() || unnamed);
   const labels = $derived(controller.labels?.for === controller.detail ? controller.labels : null);
   /** An address as the person knows it, with its scope when it has one, so two alike addresses read apart. */
   function addressLabel(id: number): string {

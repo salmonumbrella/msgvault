@@ -142,3 +142,16 @@ it('keeps a queued decision failure visible after switching to History', async (
     expect(decisions).toHaveLength(1);
   } finally { view.unmount(); controller.destroy(); }
 });
+
+it('keeps Merge history selected without loading the pair queue behind it', () => {
+  const requests = vi.fn(async () => Response.json({ candidates: [], offset: 0, limit: 11 }));
+  const controller = new DirectoryReviewController(createAPIClient(requests));
+  controller.applyURLState({ identityState: 'merges' }, true);
+  const view = render(PossibleDuplicates, { controller, onDecide: vi.fn() });
+  try {
+    expect(screen.getByRole('radio', { name: 'Merge history' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByRole('navigation', { name: 'Duplicate pages' })).toBeNull();
+    expect(screen.queryByText('No possible duplicates')).toBeNull();
+    expect(requests).not.toHaveBeenCalled();
+  } finally { view.unmount(); controller.destroy(); }
+});

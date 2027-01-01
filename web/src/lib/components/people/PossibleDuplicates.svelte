@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Disclosure, Button, EmptyState, overlayScrollbars, SegmentedControl } from '@kenn-io/kit-ui';
 
-  import { tick, untrack } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
   import type { IdentityMatchCandidate } from '../../api/generated/models';
   import {
     type EndpointSummary,
@@ -45,9 +45,11 @@
     controller: DirectoryReviewController;
     /** Hides the card for the Undo window, then makes the decision. */
     onDecide: (candidate: IdentityMatchCandidate, decision: 'accept' | 'reject') => void;
+    /** The Merge history choice, which lists merges rather than pairs. */
+    merges?: Snippet;
   }
 
-  let { controller, onDecide }: Props = $props();
+  let { controller, onDecide, merges }: Props = $props();
   $effect(() => { void controller.rows; untrack(() => controller.requestSummaries()); });
   const history = $derived(controller.identityState === 'accepted' || controller.identityState === 'rejected');
 
@@ -85,17 +87,20 @@
   <div class="toolbar">
     <SegmentedControl
       ariaLabel="Show"
-      value={history ? 'history' : 'waiting'}
+      value={controller.identityState === 'merges' ? 'merges' : history ? 'history' : 'waiting'}
       disabled={controller.submitting}
       options={[
         { value: 'waiting', label: 'To review' },
         { value: 'history', label: 'History' },
+        { value: 'merges', label: 'Merge history' },
       ]}
-      onchange={(value) => controller.setIdentityState(value === 'history' ? 'accepted' : 'candidate')}
+      onchange={(value) => controller.setIdentityState(value === 'merges' ? 'merges' : value === 'history' ? 'accepted' : 'candidate')}
     />
   </div>
 
-  {#if controller.error}
+  {#if controller.identityState === 'merges'}
+    {@render merges?.()}
+  {:else if controller.error}
     <EmptyState title={controller.error} /><Button label="Retry" disabled={controller.submitting} onclick={() => void controller.retryPage()} />
   {:else if controller.loading && controller.rows.length === 0}
     <p class="status" role="status">Loading…</p>
@@ -163,7 +168,7 @@
   {#if controller.decisionError}<p role="alert">{controller.decisionError}</p>{/if}
   {#if controller.status && !controller.rows.some(row => row.id === controller.lastMerge?.candidateID)}<p role="status">{controller.status}</p>{/if}
   {#if controller.pageError}<p role="alert">{controller.pageError}<Button label="Retry page" disabled={controller.submitting} onclick={() => void controller.retryPage()} /></p>{/if}
-  <nav aria-label="Duplicate pages"><Button label="Previous" disabled={controller.submitting || !controller.hasPreviousPage} onclick={() => void controller.loadPreviousPage()} /><span>Page {Math.ceil(controller.offset / IDENTITY_REVIEW_PAGE_LIMIT) + 1}</span><Button label="Next" disabled={controller.submitting || !controller.hasNextPage} onclick={() => void controller.loadNextPage()} /></nav>
+  {#if controller.identityState !== 'merges'}<nav aria-label="Duplicate pages"><Button label="Previous" disabled={controller.submitting || !controller.hasPreviousPage} onclick={() => void controller.loadPreviousPage()} /><span>Page {Math.ceil(controller.offset / IDENTITY_REVIEW_PAGE_LIMIT) + 1}</span><Button label="Next" disabled={controller.submitting || !controller.hasNextPage} onclick={() => void controller.loadNextPage()} /></nav>{/if}
 </div>
 
 <style>

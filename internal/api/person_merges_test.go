@@ -119,6 +119,25 @@ func TestPersonMergeHTTPMergeInspectDecideAndSplit(t *testing.T) {
 	assert.Equal(merged.Merge.ID, listed.Merges[0].Merge.ID)
 	require.NotEmpty(listed.Merges[0].Labels.Profiles)
 
+	recent := personMergeAPIRequest(t, srv, http.MethodGet, "/api/v1/person-merges", nil, nil)
+	require.Equal(http.StatusOK, recent.Code, recent.Body.String())
+	var page directory.PersonMergesResponse
+	require.NoError(json.Unmarshal(recent.Body.Bytes(), &page))
+	assert.Equal(50, page.Limit)
+	assert.Equal(listed.Merges, page.Merges)
+
+	oldPath := fmt.Sprintf("/api/v1/people/%d", absorbed.ID)
+	response := personMergeAPIRequest(t, srv, http.MethodGet, oldPath+"/successor", nil, nil)
+	require.Equal(http.StatusOK, response.Code, response.Body.String())
+	var successor store.PersonSuccessor
+	require.NoError(json.Unmarshal(response.Body.Bytes(), &successor))
+	assert.Equal(survivor.ID, successor.PersonID)
+	assert.False(successor.Restored)
+	refused := personMergeAPIRequest(t, srv, http.MethodDelete, oldPath, nil,
+		map[string]string{"If-Match": directory.PersonETag(*absorbed)})
+	assert.Equal(http.StatusNotFound, refused.Code, refused.Body.String())
+	assert.Contains(refused.Body.String(), "person_profile_not_found")
+
 	detailResponse := personMergeAPIRequest(t, srv, http.MethodGet,
 		fmt.Sprintf("/api/v1/person-merges/%d", merged.Merge.ID), nil, nil)
 	require.Equal(http.StatusOK, detailResponse.Code, detailResponse.Body.String())
@@ -334,6 +353,8 @@ func TestPersonMergeOpenAPIContract(t *testing.T) {
 	}
 
 	expectedResponses := map[string]string{
+		"/api/v1/person-merges":                     "#/components/schemas/PersonMergesResponse",
+		"/api/v1/people/{id}/successor":             "#/components/schemas/PersonSuccessor",
 		"/api/v1/people/{id}/merges":                "#/components/schemas/PersonMergesResponse",
 		"/api/v1/person-merges/{merge_id}":          "#/components/schemas/PersonMergeDetail",
 		"/api/v1/person-merges/{merge_id}/snapshot": "#/components/schemas/PersonMergeSnapshotResponse",

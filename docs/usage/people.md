@@ -264,7 +264,10 @@ profiles requires a separate person merge review.
 
 In the Web UI, open **People → Filter → Possible duplicates**. A stale decision
 refreshes the pair. Review the changed evidence before choosing **Merge** or
-**Keep separate** again; your draft notes remain available.
+**Keep separate** again; your draft notes remain available. The same page has
+**History**, which lists the pairs you already decided, and
+[**Merge history**](#find-a-past-merge-in-the-web-ui), which lists the merges
+themselves.
 
 Review notes are private profile data. Avoid putting unnecessary personal
 details in them. For the matching CLI and token-guarded API, see the
@@ -781,6 +784,25 @@ values after later live-profile edits or redaction. A subset copies a complete
 merge packet only with `--include-attributes`, `--include-profiles`, and
 `--include-vcard-resources`; treat that output as containing historical
 personal data.
+
+### Find a past merge in the Web UI
+
+To find a merge you made by mistake, open **People → Filter → Possible
+duplicates** and choose **Merge history**. You don't need to know which person it
+went into. The list shows every merge in your archive, newest first, under
+**Today**, **Yesterday**, **This week** and **Older**. A row reads like
+"A. Example merged into Ada Example" and shows when it happened.
+
+Select a row to see what the merge brought together. When it can still be split,
+**Split…** is there, and you stay on Merge history afterwards. Not every merge can
+be undone: there may be nothing left to split, and msgvault may refuse a split it
+can't do safely. A row marked **nothing left to split** still opens its detail.
+
+A saved link to a person who was later merged into someone else says "This person
+was merged into …" and links to that person. If a split brought the person back,
+the link opens the restored profile. msgvault names someone only when it can tell
+which one person the link now means. Otherwise, and for a deleted person, the
+page says the person isn't in your archive anymore.
 
 ## Store typed attributes
 

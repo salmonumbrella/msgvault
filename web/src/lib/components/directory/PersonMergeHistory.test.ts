@@ -57,6 +57,7 @@ function detail(currentPersonID: number | null = 12): MergeDetail {
         merge_id: 41,
         person_id: 12,
         definition_id: 3,
+        field_label: 'Role',
         survivor_value_id: 81,
         absorbed_value_id: 82,
         resolution_value_id: 83,
@@ -130,7 +131,7 @@ function renderHistory(value: number | null | MergeDetail = 12, options: {
   });
   const onOpenPerson = vi.fn();
   const onClose = vi.fn();
-  render(PersonMergeHistory, { client, personID: 7, definitions: [{ id: 3, label: 'Role' }], onOpenPerson, onClose, onSplitCommitted: options.onSplitCommitted });
+  render(PersonMergeHistory, { client, personID: 7, onOpenPerson, onClose, onSplitCommitted: options.onSplitCommitted });
   return { requests, options, onOpenPerson, onClose };
 }
 

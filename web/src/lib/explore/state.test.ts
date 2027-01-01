@@ -343,6 +343,7 @@ describe('Explore URL state', () => {
 
   it('opens old review bookmarks in People', () => {
     expect(parseExploreURLState('?explore=' + encodeURIComponent(JSON.stringify({ workspace: 'directory_review', identityState: 'rejected' })))).toMatchObject({ workspace: 'relationships', peopleDuplicates: true, identityState: 'rejected' });
+    expect(parseExploreURLState('?explore=' + encodeURIComponent(JSON.stringify({ workspace: 'relationships', peopleDuplicates: true, identityState: 'merges' })))).toMatchObject({ peopleDuplicates: true, identityState: 'merges' });
     expect(parseExploreURLState('?explore=' + encodeURIComponent(JSON.stringify({ workspace: 'directory_review', reviewKind: 'fact', directoryPersonID: 7 })))).toMatchObject({ workspace: 'relationships', peopleDuplicates: false, directoryPersonID: 7 });
   });
   it('restores Directory query, filters, and selection', () => {

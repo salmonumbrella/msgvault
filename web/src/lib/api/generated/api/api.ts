@@ -221,6 +221,7 @@ import type {
   GetPersonProfilePathParameters,
   GetPersonRelationshipPathParameters,
   GetPersonStructuredProfilePathParameters,
+  GetPersonSuccessorPathParameters,
   GetPersonTrackingPathParameters,
   GetRelationshipTypePathParameters,
   GetSavedViewPathParameters,
@@ -305,6 +306,7 @@ import type {
   ListPersonRelationshipReviewsParams,
   ListPersonRelationshipsParams,
   ListPersonRelationshipsPathParameters,
+  ListRecentPersonMergesParams,
   ListSourceIdentitiesPathParameters,
   ListSourceStatusParams,
   ListTextConversationMessagesParams,
@@ -428,6 +430,7 @@ import type {
   PersonSearchRequest,
   PersonSearchResponse,
   PersonSplitResult,
+  PersonSuccessor,
   PersonSummary,
   PersonTierExplanation,
   PersonTierPreview,
@@ -4124,6 +4127,21 @@ export const splitPersonMerge = (
   );
 };
 /**
+ * @summary Find the sole living successor of a merged-away person
+ */
+export const getPersonSuccessor = (
+  { id }: GetPersonSuccessorPathParameters,
+  options?: SecondParameter<typeof orvalFetch<PersonSuccessor>>,
+) => {
+  return orvalFetch<PersonSuccessor>(
+    {
+      url: `/api/v1/people/${encodeURIComponent(String(id))}/successor`,
+      method: "GET",
+    },
+    options,
+  );
+};
+/**
  * @summary Show every count behind one person's tier
  */
 export const explainPersonTier = (
@@ -4216,6 +4234,18 @@ export const decidePersonMergeCandidate = (
       headers: { "Content-Type": "application/json" },
       data: decidePersonMergeCandidateRequest,
     },
+    options,
+  );
+};
+/**
+ * @summary List recent merges across the archive
+ */
+export const listRecentPersonMerges = (
+  params?: ListRecentPersonMergesParams,
+  options?: SecondParameter<typeof orvalFetch<PersonMergesResponse>>,
+) => {
+  return orvalFetch<PersonMergesResponse>(
+    { url: `/api/v1/person-merges`, method: "GET", params },
     options,
   );
 };

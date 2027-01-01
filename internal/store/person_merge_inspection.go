@@ -25,6 +25,17 @@ func (s *Store) ListPersonMergesPageContext(
 	if personID <= 0 {
 		return nil, ErrPersonNotFound
 	}
+	return s.listPersonMergesPage(ctx, personID, limit, offset)
+}
+
+func (s *Store) ListRecentPersonMergesContext(ctx context.Context, limit, offset int) ([]PersonMergeSummary, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	return s.listPersonMergesPage(ctx, 0, min(limit, 100), offset)
+}
+
+func (s *Store) listPersonMergesPage(ctx context.Context, personID int64, limit, offset int) ([]PersonMergeSummary, error) {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -34,8 +45,27 @@ func (s *Store) ListPersonMergesPageContext(
 	}
 	result := []PersonMergeSummary{}
 	err := s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
-		if _, err := s.getPersonTx(ctx, tx, personID); err != nil {
-			return err
+		var filter string
+		var args []any
+		if personID != 0 {
+			if _, err := s.getPersonTx(ctx, tx, personID); err != nil {
+				return err
+			}
+			filter = `WHERE merge_record.current_person_id = ?
+			   OR EXISTS (
+				SELECT 1 FROM person_splits split_record
+				WHERE (split_record.merge_id = merge_record.id OR split_record.id IN (
+					SELECT split_lineage.split_id FROM person_merge_participants split_lineage
+					WHERE split_lineage.merge_id = merge_record.id))
+				  AND (split_record.source_person_id = ? OR split_record.new_person_id = ?)
+			   )
+			   OR EXISTS (
+				SELECT 1 FROM person_merge_participants lineage
+				JOIN person_participants binding
+				  ON binding.participant_id = lineage.participant_id
+				WHERE lineage.merge_id = merge_record.id AND binding.person_id = ?
+			   )`
+			args = []any{personID, personID, personID, personID}
 		}
 		services, err := personMergeServicesTx(ctx, tx)
 		if err != nil {
@@ -59,22 +89,8 @@ func (s *Store) ListPersonMergesPageContext(
 			(SELECT COUNT(*) FROM person_merge_review_candidates candidate_count
 			 WHERE candidate_count.merge_id = merge_record.id AND candidate_count.state = 'pending')
 			FROM person_merges merge_record
-			WHERE merge_record.current_person_id = ?
-			   OR EXISTS (
-				SELECT 1 FROM person_splits split_record
-				WHERE (split_record.merge_id = merge_record.id OR split_record.id IN (
-					SELECT split_lineage.split_id FROM person_merge_participants split_lineage
-					WHERE split_lineage.merge_id = merge_record.id))
-				  AND (split_record.source_person_id = ? OR split_record.new_person_id = ?)
-			   )
-			   OR EXISTS (
-				SELECT 1 FROM person_merge_participants lineage
-				JOIN person_participants binding
-				  ON binding.participant_id = lineage.participant_id
-				WHERE lineage.merge_id = merge_record.id AND binding.person_id = ?
-			   )
-			ORDER BY merge_record.id DESC LIMIT ? OFFSET ?`,
-			personID, personID, personID, personID, limit, offset)
+			`+filter+` ORDER BY merge_record.id DESC LIMIT ? OFFSET ?`,
+			append(args, limit, offset)...)
 		if err != nil {
 			return fmt.Errorf("list person merge summaries: %w", err)
 		}
@@ -758,4 +774,61 @@ func absorbedAddressCount(labels PersonMergeLabels, participants []PersonMergePa
 		delete(seen, key)
 	}
 	return len(seen)
+}
+
+type PersonSuccessor struct {
+	PersonID    int64  `json:"person_id"`
+	DisplayName string `json:"display_name"`
+	Restored    bool   `json:"restored"`
+}
+
+// GetPersonSuccessorContext resolves retired links only. A partial split can
+// leave the alias on the source even after all the original addresses moved.
+func (s *Store) GetPersonSuccessorContext(ctx context.Context, id int64) (*PersonSuccessor, error) {
+	var result PersonSuccessor
+	err := s.db.QueryRowContext(ctx, s.Rebind(`WITH RECURSIVE retired AS (
+		SELECT m.id, m.absorbed_person_id, COALESCE(a.surviving_person_id, m.current_person_id) AS successor
+		FROM person_merges m LEFT JOIN person_uid_aliases a ON a.retired_uid = m.absorbed_uid
+		WHERE m.absorbed_person_id = ? AND COALESCE(a.surviving_person_id, m.current_person_id) IS NOT NULL
+	), own AS (
+		SELECT l.participant_id FROM person_merge_participants l
+		JOIN retired r ON r.id = l.merge_id
+		WHERE l.origin_side = 'absorbed'
+		-- Exclude addresses this person acquired by absorbing others.
+		EXCEPT
+		SELECT e.participant_id FROM retired r
+		JOIN person_merges m ON m.survivor_person_id_at_merge = r.absorbed_person_id
+		JOIN person_merge_participants e ON e.merge_id = m.id
+		WHERE e.origin_side = 'absorbed'
+	), holder AS (
+		SELECT b.person_id FROM own o
+		JOIN person_participants b ON b.participant_id = o.participant_id
+		GROUP BY b.person_id HAVING COUNT(*) = (SELECT COUNT(*) FROM own)
+		UNION ALL
+		SELECT successor FROM retired WHERE NOT EXISTS (SELECT 1 FROM own)
+	), restored(person_id) AS (
+		SELECT absorbed_person_id FROM retired
+		UNION
+		-- Only a single split of the whole absorbed side restores its identity.
+		SELECT sp.new_person_id FROM restored r
+		JOIN person_merges m ON m.absorbed_person_id = r.person_id
+		JOIN person_splits sp ON sp.merge_id = m.id
+		WHERE NOT EXISTS (
+			SELECT 1 FROM person_merge_participants x
+			WHERE x.merge_id = m.id AND x.origin_side = 'absorbed'
+			  AND (x.split_id IS NULL OR x.split_id <> sp.id)
+		)
+	)
+	SELECT p.id, COALESCE(p.display_name, ''), EXISTS (
+		SELECT 1 FROM restored WHERE person_id = p.id
+	)
+	FROM persons p JOIN holder h ON h.person_id = p.id`), id).
+		Scan(&result.PersonID, &result.DisplayName, &result.Restored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrPersonNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("resolve person successor: %w", err)
+	}
+	return &result, nil
 }

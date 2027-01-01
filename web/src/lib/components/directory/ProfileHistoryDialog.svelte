@@ -131,7 +131,7 @@
   }
 </script>
 
-<PersonMergeHistory {client} {personID} {onClose} scopeSources={[...(history?.contact_points ?? []), ...(history?.observations ?? [])]} definitions={controller?.definitions}
+<PersonMergeHistory {client} {personID} {onClose} scopeSources={[...(history?.contact_points ?? []), ...(history?.observations ?? [])]}
   onOpenPerson={onOpenPerson ? (id) => { onClose(); onOpenPerson?.(id); } : undefined}
   {onSplitCommitted}>
   {#snippet fields(openMerge, mergedIn, workspaces)}

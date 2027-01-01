@@ -2,6 +2,7 @@ import { emptyProfile } from '../../directory/profile-fixtures.test-support';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DirectoryController } from '../../directory/controller.svelte';
+import { parseExploreURLState } from '../../explore/state.svelte';
 import { createAPIClient } from '../../api/client';
 import { RelationshipsController, type RelationshipsMergeContext } from '../../relationships/controller.svelte';
 import { emptyCalendar } from './fixtures.test-support';
@@ -285,5 +286,35 @@ it.each([
       expect(screen.getByText('No items match this view')).toBeDefined();
       expect(screen.queryByText('Relationship activity has not loaded.')).toBeNull();
     }
+  } finally { view.unmount(); controller.destroy(); directory.destroy(); }
+});
+
+it('offers nothing but the notice for a missing person, even with the list target their old link carried', async () => {
+  const client = createAPIClient(async input => {
+    const path = new URL((input instanceof Request ? input : new Request(input)).url).pathname;
+    if (path === '/api/v1/people/7/successor') return Response.json({ person_id: 9, display_name: 'Ada Example', restored: false });
+    if (path.startsWith('/api/v1/people/7')) return Response.json({ error: 'person_profile_not_found' }, { status: 404 });
+    if (path === '/api/v1/participants/1') return Response.json({ id: 1, display_label: 'Ada Example', identifiers: [], first_at: when, last_at: when, activity_count: 1, file_count: 0, source_counts: [] });
+    return Response.json({ rows: [] });
+  });
+  const directory = new DirectoryController(client), controller = new RelationshipsController(client, () => 'UTC');
+  await directory.loadSelection(7);
+  await controller.openTarget('cluster:1', {});
+  const onOpenDirectoryPerson = vi.fn();
+  const view = render(PersonPage, { props: { client, directory, controller, durablePersonID: 7, target: 'cluster:1', filesOpen: false, predicate: {}, onFilesToggle: vi.fn(), onFiltersChange: vi.fn(), onReconcilePersonMerge: vi.fn(), onOpenDirectoryPerson } });
+  try {
+    expect(view.container.textContent).toContain('This person was merged into Ada Example.');
+    expect(screen.queryByText("This person isn't in your archive anymore.")).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByRole('radio')).toBeNull();
+    const link = screen.getByRole('link', { name: 'Ada Example' });
+    const address = new URL(link.getAttribute('href')!, 'http://localhost');
+    expect(address.pathname).toBe('/');
+    expect(parseExploreURLState(address.search)).toMatchObject({ workspace: 'relationships', directoryPersonID: 9 });
+    // A modified click is the browser's, to open the address in a new tab.
+    expect(await fireEvent.click(link, { metaKey: true })).toBe(true);
+    expect(onOpenDirectoryPerson).not.toHaveBeenCalled();
+    expect(await fireEvent.click(link)).toBe(false);
+    expect(onOpenDirectoryPerson).toHaveBeenCalledWith(9);
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }
 });

@@ -6,7 +6,7 @@
   import type { TimelineDay, TimelineEntry } from '../../api/generated/models';
   import { channelLabel } from '../../directory/labels';
   import { isCalendarDate } from '../../directory/dates';
-  import { defaultExploreURLState, serializeExploreURLState } from '../../explore/state.svelte';
+  import { followLink, personHref } from '../../explore/links';
   import { NEIGHBOR_MAX, type TimelineController, type TimelineTab } from '../../timeline/controller.svelte';
   import { REBUILD_MESSAGE } from '../../timeline/api';
   import { browserTimeZone, civilDateLabel, dateLabel, dateTimeLabel, dayHeading, localDate, timeZoneName, windowLabel } from '../../timeline/format';
@@ -173,10 +173,6 @@
     return (day.meetings?.length ?? 0) + (day.bursts?.length ?? 0) + (day.notes?.length ?? 0) > 0;
   }
 
-  function personHref(id: number): string {
-    return `/${serializeExploreURLState({ ...defaultExploreURLState, workspace: 'relationships', directoryPersonID: id })}`;
-  }
-
   function onTabChange(id: string): void {
     if (id !== 'day' && id !== 'person' && id !== 'around') return;
     pickerExpanded = false;
@@ -330,11 +326,7 @@
                 {#if result.person.person_id}
                   <a
                     href={personHref(result.person.person_id)}
-                    onclick={(event) => {
-                      if (!onOpenPerson || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                      event.preventDefault();
-                      onOpenPerson(result.person!.person_id!);
-                    }}
+                    onclick={(event) => followLink(event, onOpenPerson && (() => onOpenPerson(result.person!.person_id!)))}
                   >{result.person.name}</a>
                 {:else}{result.person.name}{/if}
               </h2>

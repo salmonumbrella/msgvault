@@ -6,7 +6,7 @@ import mailboxAddresses from './mailbox-case-identities.test-fixture.json';
 import { describe, expect, it } from 'vitest';
 import type { ParticipantAddress, PersonMergeDetail, PersonMergeLabels } from '../api/generated/models';
 import { addressFixture } from './merge-fixtures.test-support';
-import { addressText, mergeSummaryRow, mergeAddresses, mergedInAddresses, mergeSentence, scopeText, workspaceLabels } from './merge-labels';
+import { addressText, mergeSummaryRow, mergeAddresses, mergedInAddresses, mergeDay, mergeSentence, scopeText, workspaceLabels } from './merge-labels';
 
 const labelsOf = (addresses: ParticipantAddress[], count = addresses.length): PersonMergeLabels => ({ profiles: [{ id: 7, participant_ids: [] }, { id: 9, participant_ids: [...new Set(addresses.map(a => a.participant_id))] }], participant_ids: [...new Set(addresses.map(a => a.participant_id))], addresses, absorbed_address_count: count, incomplete: false });
 const merge = { id: 41, survivor_person_id: 7, absorbed_person_id: 9 } as PersonMergeDetail['merge'];
@@ -110,4 +110,11 @@ it('keeps the service and account on observed phone and email addresses', () => 
   const scopes = workspaceLabels(addresses);
   const expected = ['+12025550123 · WhatsApp · account 1', '+12025550123 · WhatsApp · account 2', 'reader@example.org · Slack · workspace 1'];
   expect(mergeAddresses({ merge, participants, labels }, 'absorbed', scopes).map(addressText)).toEqual(expected);
+});
+
+it('groups a merge by the viewer’s calendar day, not by hours elapsed', () => {
+  const now = new Date(2026, 11, 3, 12);
+  const day = (month: number, date: number, hour = 12) => mergeDay(new Date(2026, month, date, hour).toISOString(), now);
+  expect([day(11, 3, 0), day(11, 2, 23), day(11, 2, 0), day(11, 1, 23), day(10, 27, 0), day(10, 26, 23), day(9, 1)])
+    .toEqual(['Today', 'Yesterday', 'Yesterday', 'This week', 'This week', 'Older', 'Older']);
 });

@@ -120,6 +120,8 @@ export type DirectoryProfileOperationBlocked = Extract<DirectoryProfileOperation
 
 export interface DirectoryReadBundle {
   personNotFound?: boolean;
+  /** The living person a missing one was merged into. */
+  mergedInto?: { id: number; name: string };
   person?: GeneratedPerson;
   structuredProfile?: GeneratedStructuredPersonProfile;
   attributes?: GeneratedPersonAttributesResponse;

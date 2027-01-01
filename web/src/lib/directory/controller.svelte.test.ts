@@ -213,12 +213,12 @@ describe('DirectoryController', () => {
     expect(controller.pageRecovery).toBeNull();
   });
 
-  it('clears a stale 404 selection and retains partial detail errors and ETags', async () => {
+  it('keeps a missing person\'s ID and retains partial detail errors and ETags', async () => {
     const commits: Array<Record<string, unknown>> = [];
     const fetchFn = vi.fn<typeof fetch>(async (input) => {
       const request = input instanceof Request ? input : new Request(input);
       const path = pathOf(request);
-      if (path === '/api/v1/people/8') return Response.json({ error: 'not_found', message: 'gone' }, { status: 404 });
+      if (path === '/api/v1/people/8' || path === '/api/v1/people/8/successor') return Response.json({ error: 'not_found', message: 'gone' }, { status: 404 });
       if (path === '/api/v1/people/7/profile') return Response.json({ error: 'down', message: 'structured down' }, { status: 503 });
       if (path === '/api/v1/people/7') return new Response(JSON.stringify({ id: 7, revision: 3 }), { headers: { ETag: '"person-etag"' } });
       if (path === '/api/v1/people/7/attributes') return new Response(JSON.stringify({ person_id: 7, attributes: [] }), { headers: { ETag: '"attributes-etag"' } });
@@ -227,9 +227,10 @@ describe('DirectoryController', () => {
     const controller = new DirectoryController(createAPIClient(fetchFn), (patch) => commits.push(patch));
 
     await controller.loadSelection(8, true);
-    expect(controller.selectedPersonID).toBeNull();
+    expect(controller.selectedPersonID).toBe(8);
+    expect(controller.detail?.personNotFound).toBe(true);
     expect(controller.entity).toBeNull();
-    expect(commits).toContainEqual({ directoryPersonID: null });
+    expect(commits).not.toContainEqual({ directoryPersonID: null });
 
     await controller.loadSelection(7, true);
     expect(controller.detail?.person).toEqual({ id: 7, revision: 3 });
@@ -237,6 +238,67 @@ describe('DirectoryController', () => {
     expect(controller.detail?.etags).toMatchObject({ person: '"person-etag"', attributes: '"attributes-etag"' });
     expect(controller.detail?.attributes).toEqual({ person_id: 7, attributes: [] });
     expect(controller.detail?.structuredProfile).toBeUndefined();
+  });
+
+  it.each([
+    { outcome: 'merged away', successor: { person_id: 9, display_name: 'Ada Example', restored: false }, selected: 7, mergedInto: { id: 9, name: 'Ada Example' }, commits: [7] },
+    { outcome: 'restored by a split', successor: { person_id: 9, display_name: 'Ada Example', restored: true }, selected: 9, mergedInto: undefined, commits: [7, 9] },
+  ])('follows an old link to a person who was $outcome', async ({ successor, selected, mergedInto, commits }) => {
+    const committed: Array<[number | null | undefined, string]> = [];
+    const fetchFn = vi.fn<typeof fetch>(async (input) => {
+      const path = pathOf(input instanceof Request ? input : new Request(input));
+      if (path === '/api/v1/people/7/successor') return Response.json(successor);
+      if (path === '/api/v1/people/7') return Response.json({ error: 'person_profile_not_found', message: 'gone' }, { status: 404 });
+      return detailResponse(path, path.includes('/people/9') ? 9 : 7);
+    });
+    const controller = new DirectoryController(createAPIClient(fetchFn), (patch, history) => committed.push([patch.directoryPersonID, history]));
+
+    await controller.loadSelection(7, true);
+
+    expect(controller.selectedPersonID).toBe(selected);
+    expect(controller.detail?.mergedInto).toEqual(mergedInto);
+    expect(controller.detailLoading).toBe(false);
+    // A restored person replaces the old link, so Back doesn't return to it.
+    expect(committed).toEqual(commits.map(id => [id, id === 9 ? 'replace' : 'push']));
+    controller.destroy();
+  });
+
+  it.each([
+    { failure: 'an error answer', lookup: () => Response.json({ message: 'Lookup unavailable' }, { status: 500 }) },
+    { failure: 'no answer', lookup: () => { throw new TypeError('Lookup unavailable'); } },
+  ])('offers a retry, not "not found", when the old link lookup gets $failure', async ({ lookup }) => {
+    const controller = new DirectoryController(createAPIClient(async input => {
+      const path = pathOf(input instanceof Request ? input : new Request(input));
+      if (path === '/api/v1/people/7/successor') return lookup();
+      if (path === '/api/v1/people/7') return Response.json({ error: 'person_profile_not_found', message: 'gone' }, { status: 404 });
+      return detailResponse(path);
+    }));
+
+    await controller.loadSelection(7);
+
+    expect(controller.selectedPersonID).toBe(7);
+    expect(controller.detail?.personNotFound).toBeUndefined();
+    expect(controller.detail?.errors.person).toBe('Lookup unavailable');
+    expect(controller.detailLoading).toBe(false);
+    controller.destroy();
+  });
+
+  it('looks an old link up again after a split, without reporting the missing person as a failure', async () => {
+    let successor = { person_id: 9, display_name: 'Ada Example', restored: false };
+    const controller = new DirectoryController(createAPIClient(async input => {
+      const path = pathOf(input instanceof Request ? input : new Request(input));
+      if (path === '/api/v1/people/directory') return Response.json({ people: [directoryPerson(9)] });
+      if (path === '/api/v1/people/7/successor') return Response.json(successor);
+      if (path === '/api/v1/people/7') return Response.json({ error: 'person_profile_not_found', message: 'gone' }, { status: 404 });
+      if (path === '/api/v1/attribute-definitions') return Response.json({ definitions: [] });
+      return editableDetailResponse(path, 7);
+    }));
+    try {
+      await controller.loadSelection(7);
+      successor = { ...successor, display_name: 'Ada Renamed' };
+      await expect(controller.reconcilePersonSplit({ sourcePersonID: 12, newPersonID: 20 })).resolves.toBeUndefined();
+      expect(controller.detail?.mergedInto).toEqual({ id: 9, name: 'Ada Renamed' });
+    } finally { controller.destroy(); }
   });
 
   it('retains successful detail sections and ETags when one section rejects', async () => {

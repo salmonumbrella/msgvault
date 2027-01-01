@@ -3,7 +3,7 @@
   import { Button, Disclosure, overlayScrollbars, Spinner } from '@kenn-io/kit-ui';
   import { onDestroy, onMount, untrack, type Snippet } from 'svelte';
 
-  import { addressText, absorbedCardTitle, mergeAddresses, mergeSentence, type AddressIdentity, type MergedInAddress } from '../../directory/merge-labels';
+  import { addressText, absorbedCardTitle, mergeAddresses, mergeRowMeta, mergeSentence, type AddressIdentity, type MergedInAddress } from '../../directory/merge-labels';
   import type { APIClient } from '../../api/client';
   import {
     PersonMergeHistoryController,
@@ -23,18 +23,18 @@
   interface Props {
     client: APIClient;
     personID: number;
+    /** Starts at this merge instead of the person's list. */
+    initialMergeID?: number;
     scopeSources?: Omit<AddressIdentity, 'identity_key'>[];
     /** Field history, under the merges, with what this page's merges brought in. */
     fields?: Snippet<[(mergeID: number) => void, MergedInAddress[], Map<string, string>]>;
     onClose?: () => void;
-    definitions?: { id: number; label: string; is_sensitive?: boolean }[];
     onOpenPerson?: (personID: number) => void;
     onSplitCommitted?: (context: PersonSplitCommittedContext) => void | Promise<void>;
   }
 
   let {
-    client, personID, fields, scopeSources = [], onClose = () => undefined,
-    definitions = [],
+    client, personID, initialMergeID, fields, scopeSources = [], onClose = () => undefined,
     onOpenPerson = () => undefined,
     onSplitCommitted = () => undefined
   }: Props = $props();
@@ -53,7 +53,11 @@
     }
   });
 
-  onMount(() => void controller.loadHistory());
+  onMount(() => {
+    // Opened at a merge, the dialog has no way to the person's list, and that person may be gone.
+    if (initialMergeID === undefined) void controller.loadHistory();
+    else openMerge(initialMergeID);
+  });
   onDestroy(() => controller.destroy());
 
   function openMerge(mergeID: number): void {
@@ -73,26 +77,20 @@
   $effect(() => controller.addScopes(scopeSources));
   const absorbedAddresses = $derived(controller.detail ? mergeAddresses(controller.detail, 'absorbed', controller.scopes) : []);
   const absorbedAddress = $derived(addressText(absorbedAddresses[0]));
+  /** Merge history's rows name an unnamed profile by its number, so a dialog opened from one does too. */
+  const byNumber = (id: number) => initialMergeID === undefined ? undefined : `Person ${id}`;
   function mergeTitle(merge: { id: number; absorbed_person_id: number; survivor_person_id: number }): string {
-    if (!controller.historyRows.has(merge.id)) return 'Loading merge…';
-    const address = controller.detail?.merge.id === merge.id && labels ? absorbedAddress : controller.historyRows.get(merge.id)?.absorbedAddress;
-    const names = controller.historyRows.get(merge.id)?.names;
-    return mergeSentence(names?.get(merge.absorbed_person_id), names?.get(merge.survivor_person_id), address);
+    // A merge opened from elsewhere may not be on this page of the person's list; its own labels name it then.
+    const shown = controller.detail?.merge.id === merge.id ? labels : null;
+    const row = controller.historyRows.get(merge.id);
+    const names = row?.names ?? shown?.names;
+    if (!names) return 'Loading merge…';
+    const address = shown ? absorbedAddress : row?.absorbedAddress;
+    return mergeSentence(names.get(merge.absorbed_person_id), names.get(merge.survivor_person_id) ?? byNumber(merge.survivor_person_id), address);
   }
-  /** "Nov 6 · 1 address moved in · split back once": what the merge brought, not both sides' total. */
-  function mergeMeta(item: { merge: { id: number; created_at: string }; split_count: number; pending_candidate_count: number }) {
-    const row = controller.historyRows.get(item.merge.id);
-    const count = row?.incomplete ? undefined : row?.count;
-    return {
-      text: [formatShortDate(item.merge.created_at), count !== undefined ? `${count} ${count === 1 ? 'address' : 'addresses'} moved in` : '',
-        item.split_count ? `split back ${item.split_count === 1 ? 'once' : `${item.split_count} times`}` : '',
-        item.pending_candidate_count ? `${item.pending_candidate_count} waiting for review` : ''].filter(Boolean).join(' · '),
-      title: `Merged ${formatDateTime(item.merge.created_at)}`
-    };
-  }
-
   // The merge step: the absorbed card is named as the title names it, and a card headed by its address doesn't list it again.
-  const absorbedNames = $derived(controller.detail ? [labels?.names.get(controller.detail.merge.absorbed_person_id), labels?.names.get(controller.detail.merge.survivor_person_id)] as const : [undefined, undefined] as const);
+  const absorbedNames = $derived(controller.detail ? [labels?.names.get(controller.detail.merge.absorbed_person_id), labels?.names.get(controller.detail.merge.survivor_person_id) ?? byNumber(controller.detail.merge.survivor_person_id)] as const : [undefined, undefined] as const);
+  const survivorTitle = $derived(absorbedNames[1] ?? 'This profile');
   const absorbedTitle = $derived(controller.detail ? absorbedCardTitle(absorbedNames[0], absorbedNames[1], absorbedAddress) : '');
   const survivorAddresses = $derived(controller.detail ? mergeAddresses(controller.detail, 'survivor', controller.scopes) : []);
   const onCards = (split: { id: number }) => [...absorbedAddresses, ...survivorAddresses].some(address => address.splitID === split.id);
@@ -129,7 +127,7 @@
   }
   function reviewRows(pending: boolean) {
     return (controller.detail?.review_candidates ?? []).filter(candidate => (candidate.state === 'pending') === pending).map(candidate => ({
-      id: candidate.id, value: definitions.find(definition => definition.id === candidate.definition_id)?.label ?? 'Field',
+      id: candidate.id, value: candidate.field_label || 'Field',
       provenance: !pending && candidate.reviewed_by && candidate.reviewed_at ? provenance(candidate.reviewed_by, candidate.reviewed_at, undefined, { action: reviewStateChip(candidate.state).label }) : undefined,
     }));
   }
@@ -153,7 +151,7 @@
 </script>
 
 <Dialog {title} width={controller.splitOpen || controller.committedResult ? 'medium' : 'large'} onclose={onClose}
-  onback={controller.selectedMergeID !== null && !controller.committedResult ? back : undefined}
+  onback={!controller.committedResult && (controller.splitOpen || (controller.selectedMergeID !== null && initialMergeID === undefined)) ? back : undefined}
   backLabel={controller.splitOpen ? `Back to ${controller.detail ? mergeTitle(controller.detail.merge) : 'Merge'}` : 'Back to History'}
   busy={controller.splitPending}
   primaryLabel={controller.committedResult ? 'Done' : controller.splitOpen ? 'Split into new person' : undefined}
@@ -161,7 +159,7 @@
   primaryDisabled={!controller.committedResult && splitDisabled}
   onprimary={() => { if (controller.committedResult) onClose(); else if (controller.confirmSplit()) void controller.submitSplit(); }}>
   {#if controller.splitOpen}
-    <PersonSplitSteps {controller} {onOpenPerson} />
+    <PersonSplitSteps {controller} {onOpenPerson} unnamed={byNumber(controller.sourcePerson?.id ?? personID)} />
   {:else if controller.selectedMergeID === null}
     <div class="history-step">
       <!-- Merges lead: they change who a profile is, so they sit above field history. -->
@@ -170,7 +168,7 @@
         {#if controller.historyError}<InlineNotice message="Couldn't load merge history." actionLabel="Retry" onaction={() => void controller.retryHistory()} details={controller.historyError} />{/if}
         {#if controller.historyLoading && !controller.history.length}<p role="status">Loading merges…</p>{/if}
         {#each controller.history as item (item.merge.id)}
-          <DetailRow actionLabel={`Open ${mergeTitle(item.merge)} · ${formatShortDate(item.merge.created_at)}`} onclick={() => openMerge(item.merge.id)} description={mergeMeta(item)}>
+          <DetailRow actionLabel={`Open ${mergeTitle(item.merge)} · ${formatShortDate(item.merge.created_at)}`} onclick={() => openMerge(item.merge.id)} description={mergeRowMeta(item, controller.historyRows.get(item.merge.id))}>
             {mergeTitle(item.merge)}
           </DetailRow>
         {/each}
@@ -196,7 +194,7 @@
         {:else}
         <MergeProfileCards label="Merged profiles"
           from={{ title: absorbedTitle, addresses: mergeAddresses(detail, 'absorbed', controller.scopes, absorbedTitle) }}
-          to={{ title: labels?.names.get(detail.merge.survivor_person_id) ?? 'This profile', addresses: mergeAddresses(detail, 'survivor', controller.scopes, labels?.names.get(detail.merge.survivor_person_id) ?? 'This profile') }} />
+          to={{ title: survivorTitle, addresses: mergeAddresses(detail, 'survivor', controller.scopes, survivorTitle) }} />
         {/if}
         <div class="merge-line">
           <p><span title={merged.title}>{merged.text}</span>{#if labels}{#each cardSplits as split (split.id)}{' · '}<span title={split.title}>split back{split.by} to {#if split.name !== undefined}<button class="link" type="button" onclick={() => onOpenPerson(split.personID)}>{split.name || 'another profile'}</button>{:else}another profile{/if}{#if split.addresses}{` (${split.addresses})`}{/if}{split.rest}</span>{/each}{/if}{#if splitUnavailable}{` · ${splitUnavailable}`}{/if}</p>

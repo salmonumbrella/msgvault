@@ -2,6 +2,7 @@
   import { Button } from '@kenn-io/kit-ui';
   import type { TimelineEntry, TimelinePerson } from '../../api/generated/models';
   import { channelLabel } from '../../directory/labels';
+  import { followLink, personHref } from '../../explore/links';
   import { defaultExploreURLState, serializeExploreURLState } from '../../explore/state.svelte';
   import { allDayLastDate, civilDateLabel, clock, clockRange, dateLabel, localDate } from '../../timeline/format';
 
@@ -139,21 +140,6 @@
     return match ? safeID(Number(match[1])) : undefined;
   }
 
-  // A modified click keeps the browser's own behavior, such as opening a new tab.
-  function navigate(event: MouseEvent, action: (() => void) | undefined): void {
-    if (!action || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    action();
-  }
-
-  function personHref(id: number): string {
-    return `/${serializeExploreURLState({
-      ...defaultExploreURLState,
-      workspace: 'relationships',
-      directoryPersonID: id,
-    })}`;
-  }
-
   function conversationHref(id: number, anchorID: number | undefined = undefined): string {
     return `/${serializeExploreURLState({
       ...defaultExploreURLState,
@@ -179,24 +165,24 @@
   </div>
   <div class="main">
     {#if primary}
-      <a class="title" class:hidden-text={entry.hidden_text} data-row-focus href={primary.href} onclick={(event) => navigate(event, primary.open)}>{title}</a>
+      <a class="title" class:hidden-text={entry.hidden_text} data-row-focus href={primary.href} onclick={(event) => followLink(event, primary.open)}>{title}</a>
     {:else}
       <span class="title" class:hidden-text={entry.hidden_text} data-row-focus tabindex="-1">{title}</span>
     {/if}
     {#if details.length || people.length}
       <p class="meta">
-        {details.join(' · ')}{#if details.length && people.length}{' · '}{/if}{#each people.slice(0, PEOPLE_SHOWN) as person, index (`${person.person_id ?? person.participant_id ?? person.name}:${index}`)}{@const personID = safeID(person.person_id)}{#if index > 0}{', '}{/if}{#if personID}<a href={personHref(personID)} onclick={(event) => navigate(event, onOpenPerson && (() => onOpenPerson(personID)))}>{personName(person)}</a>{:else}{personName(person)}{/if}{/each}{#if people.length > PEOPLE_SHOWN}{` +${people.length - PEOPLE_SHOWN}`}{/if}
+        {details.join(' · ')}{#if details.length && people.length}{' · '}{/if}{#each people.slice(0, PEOPLE_SHOWN) as person, index (`${person.person_id ?? person.participant_id ?? person.name}:${index}`)}{@const personID = safeID(person.person_id)}{#if index > 0}{', '}{/if}{#if personID}<a href={personHref(personID)} onclick={(event) => followLink(event, onOpenPerson && (() => onOpenPerson(personID)))}>{personName(person)}</a>{:else}{personName(person)}{/if}{/each}{#if people.length > PEOPLE_SHOWN}{` +${people.length - PEOPLE_SHOWN}`}{/if}
       </p>
     {/if}
   </div>
   <div class="actions">
     {#each transcriptIDs.slice(1) as transcriptID, index (transcriptID)}
-      <a href={`/messages/${transcriptID}`} onclick={(event) => navigate(event, onOpenMeeting && (() => onOpenMeeting(transcriptID)))}>Transcript {index + 2}</a>
+      <a href={`/messages/${transcriptID}`} onclick={(event) => followLink(event, onOpenMeeting && (() => onOpenMeeting(transcriptID)))}>Transcript {index + 2}</a>
     {/each}
     {#if conversationID && !primary?.conversation}
       <a
         href={conversationHref(conversationID, anchorMessageID)}
-        onclick={(event) => navigate(event, onOpenConversation && (() => onOpenConversation(conversationID, anchorMessageID)))}
+        onclick={(event) => followLink(event, onOpenConversation && (() => onOpenConversation(conversationID, anchorMessageID)))}
       >Conversation</a>
     {/if}
     {#if entry.anchor_ref}

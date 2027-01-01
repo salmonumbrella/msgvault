@@ -1381,6 +1381,14 @@ type ListPersonFactTargetsQuery struct {
 	IncludeSensitive *bool `json:"include_sensitive,omitempty"`
 }
 
+type ListRecentPersonMergesQuery struct {
+	// Limit Maximum results (default 50, maximum 100)
+	Limit *int64 `json:"limit,omitempty"`
+
+	// Offset Results to skip
+	Offset *int64 `json:"offset,omitempty"`
+}
+
 type ListPersonRelationshipReviewsQuery struct {
 	Status   *ListPersonRelationshipReviewsQueryStatus `json:"status,omitempty"`
 	PersonID *int64                                    `json:"person_id,omitempty"`
