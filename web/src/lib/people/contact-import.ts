@@ -1,4 +1,7 @@
+import { listCardDAVBooks } from '../api/generated/api/api';
 import type { ImportPeopleFileFormat, PersonImportCounts, PersonImportLeftOut } from '../api/generated/models';
+import type { APIClient } from '../api/client';
+import { normalizeMime } from '../explore/labels';
 
 export type ImportSource = 'apple' | 'google' | 'linkedin' | 'facebook';
 
@@ -32,6 +35,20 @@ export const IMPORT_SOURCES: readonly [ImportSourceOption, ...ImportSourceOption
 
 /** The daemon stops reading at this size, so a larger file never gets a clear answer. */
 export const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
+
+/** Whether a file looks like a contact card. The daemon decides by its content. */
+export function isContactCard(filename: string, mimeType: string): boolean {
+  const name = filename.trim().toLowerCase();
+  // iMessage gives shared places this name.
+  if (name.endsWith('.loc.vcf')) return false;
+  return name.endsWith('.vcf') || ['text/vcard', 'text/x-vcard'].includes(normalizeMime(mimeType));
+}
+
+/** Books that publish everyone saved; null when they couldn't be read. */
+export async function publishingBooks(options: APIClient & { signal?: AbortSignal }): Promise<string[] | null> {
+  const read = await listCardDAVBooks(undefined, options).catch(() => undefined);
+  return read?.data?.books?.filter((book) => book.publish_policy === 'all').map((book) => book.name) ?? null;
+}
 
 export interface ReportLine {
   key: 'created' | 'with_history' | 'matched' | 'review' | 'failed' | 'skipped' | 'left_out';

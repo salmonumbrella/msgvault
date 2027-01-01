@@ -234,6 +234,19 @@ describe('ContactFileImport', () => {
     });
   });
 
+  it('links a recent import saved from a message back to it', async () => {
+    const daemon = fakeDaemon((url, request) => request.method === 'GET' && url.pathname.endsWith('/people/imports')
+      ? Response.json({ imports: [
+        report({ id: 2, file_name: 'ada.vcf', status: 'complete', message_id: 11 }),
+        report({ id: 1, status: 'complete' }),
+      ] })
+      : undefined);
+    render(ContactFileImport, { client: daemon.client });
+    expect((await screen.findByRole('link', { name: 'ada.vcf' })).getAttribute('href')).toBe('/messages/11');
+    expect(screen.queryByRole('link', { name: 'Contacts.vcf' })).toBeNull();
+    expect(screen.getByText('Contacts.vcf')).toBeDefined();
+  });
+
   it('remembers the tab, and falls back to Apple for an unknown stored one', async () => {
     localStorage.setItem('msgvault.contactImportSource', 'myspace');
     const first = render(ContactFileImport, { client: fakeDaemon().client });

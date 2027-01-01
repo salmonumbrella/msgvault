@@ -377,7 +377,9 @@
 
   setContext('msgvault:open-carddav-operations', () => openOperations('carddav_sync'));
   setContext('msgvault:open-duplicates', openDuplicates);
+  setContext('msgvault:contacts-saved', () => void refreshIdentityProfiles());
   function openDuplicates(): void {
+    contextualViewerFile = undefined;
     commitNavigation({ workspace: 'relationships', peopleDuplicates: true, identityState: 'candidate' });
   }
   setContext('msgvault:hold-settings-leave', (hold: ExploreState['holdLeave'], cancel: ExploreState['cancelHeldLeave']) => {

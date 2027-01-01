@@ -177,6 +177,28 @@ describe('MessageCard', () => {
     expect(screen.getByText('RE2.wav (not downloaded)')).toBeTruthy();
   });
 
+  it('offers Save contact on a stored contact card and no other file', async () => {
+    const posts: unknown[] = [];
+    const client = createAPIClient(async (input) => {
+      const request = input as Request;
+      if (request.url.endsWith('/people/imports/from-attachment')) {
+        posts.push(await request.json());
+        return Response.json({ error: 'synthetic', message: 'This file has no contacts.' }, { status: 422 });
+      }
+      return Response.json(disabledTaskLookup());
+    });
+    render(MessageCard, { client, expanded: true, message: detail({ attachments: [
+      { id: 1, stored: true, filename: 'ada.vcf', mimeType: 'text/vcard', sizeBytes: 10 },
+      { id: 2, stored: false, filename: 'bo.vcf', mimeType: 'text/vcard', sizeBytes: 10 },
+      { id: 3, stored: true, filename: 'notes.txt', mimeType: 'text/plain', sizeBytes: 10 },
+      { id: 4, stored: true, filename: 'CL.loc.vcf', mimeType: 'text/x-vlocation', sizeBytes: 10 },
+    ] }) });
+    expect(screen.getAllByRole('button', { name: /^Save contact/ })).toHaveLength(1);
+    await fireEvent.click(screen.getByRole('button', { name: 'Save contact from ada.vcf…' }));
+    await screen.findByText('This file has no contacts.');
+    expect(posts).toEqual([{ attachment_id: 1, apply: false }]);
+  });
+
   it('collapses again from the expanded header', async () => {
     const onToggle = vi.fn();
     render(MessageCard, {

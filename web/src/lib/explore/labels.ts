@@ -156,7 +156,7 @@ export function fallbackExtension(mimeType: string | undefined, filename?: strin
   return extensionForMime(normalizeMime(mimeType), filename);
 }
 
-function normalizeMime(mimeType: string | undefined): string {
+export function normalizeMime(mimeType: string | undefined): string {
   return mimeType?.toLowerCase().split(';')[0]?.trim() ?? '';
 }
 

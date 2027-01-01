@@ -21,6 +21,8 @@
   import { isEmailMessageType } from '../../explore/models';
   import { kataReadiness } from '../../kata/kata-ready.svelte';
   import InlineNotice from '../common/InlineNotice.svelte';
+  import SaveContactDialog from '../people/SaveContactDialog.svelte';
+  import { isContactCard } from '../../people/contact-import';
   import AddToTaskDialog from '../tasks/AddToTaskDialog.svelte';
   import { formatShortDate, formatBytes } from '../../util/format';
   interface Props {
@@ -73,6 +75,8 @@
     if (pages.length) pdfPage = index < 0 ? pages.length : index + 1;
   }
   let addingToTask = $state(false);
+  // The card being saved, held so stepping to another file can't retarget it.
+  let savingContact = $state.raw<{ id: number; filename: string }>();
   let metadata = $state<FileMetadata>();
   const kata = kataReadiness();
   const email = $derived(metadata ? isEmailMessageType(metadata.message_type) : false);
@@ -493,6 +497,9 @@
           </MenuContent>
         </Menu>
         <Button size="sm" tone={!metadata || metadata.content_state === 'local_content' ? 'neutral' : 'info'} surface={!metadata || metadata.content_state === 'local_content' ? 'outline' : 'solid'} label="Open message" disabled={!metadata && !file.entry_key} onclick={openItem} />
+        {#if metadata?.content_state === 'local_content' && isContactCard(metadata.filename, metadata.mime_type)}
+          <Button size="sm" surface="outline" label="Save contact…" ariaLabel={`Save contact from ${displayFilename}…`} onclick={() => { savingContact = { id: metadata!.id, filename: displayFilename }; }} />
+        {/if}
         <Button
           size="sm"
           tone="info"
@@ -509,6 +516,10 @@
 
 {#if addingToTask && metadata}
   <AddToTaskDialog {client} messageId={metadata.message_id} title={file.containing_title || displayFilename} {email} onsettings={onOpenTaskSettings} onclose={() => { addingToTask = false; }} />
+{/if}
+
+{#if savingContact}
+  <SaveContactDialog {client} attachmentID={savingContact.id} filename={savingContact.filename} onclose={() => { savingContact = undefined; }} />
 {/if}
 
 <style>

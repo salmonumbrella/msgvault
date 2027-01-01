@@ -4,9 +4,11 @@
 
   import type { APIClient } from '../../api/client';
   import type { ArchiveAttachment, ArchiveMessageDetail, MessageViewMode } from '../../archive/types';
+  import { isContactCard } from '../../people/contact-import';
   import { formatBytes } from '../../util/format';
   import MediaThumbnail, { MAX_THUMBNAIL_BYTES } from '../files/MediaThumbnail.svelte';
   import { isSupportedThumbnailMIME } from '../files/preview-bytes';
+  import SaveContactDialog from '../people/SaveContactDialog.svelte';
   import { browserTimeZone, clock } from '../../timeline/format';
   import MessageTasks from '../tasks/MessageTasks.svelte';
   import ContentFrame from './ContentFrame.svelte';
@@ -52,6 +54,7 @@
   }
 
   let tasksRefresh = $state(0);
+  let savingContact = $state.raw<ArchiveAttachment>();
   const days = $derived(chatRuns(messages));
   const byID = $derived(new Map(messages.map((message) => [message.id, message])));
   // The owner's own participant IDs, known from the messages they sent.
@@ -180,6 +183,11 @@
                       <small>{attachment.stored ? (attachment.sizeBytes > 0 ? formatBytes(attachment.sizeBytes) : '') : 'Not archived'}</small>
                     </span>
                   </svelte:element>
+                  {#if client && attachment.stored && isContactCard(attachment.filename, attachment.mimeType)}
+                    <div class="save-contact">
+                      <Button size="sm" label="Save contact…" ariaLabel={`Save contact from ${attachment.filename || 'Attachment'}…`} onclick={() => (savingContact = attachment)} />
+                    </div>
+                  {/if}
                 {/each}
                 {#if formatted}
                   <div class="html"><ContentFrame {client} messageId={message.id} html={message.bodyHtml ?? ''} title="Message body" onShowPlainText={() => onViewModeChange(message.id, 'text')} /></div>
@@ -233,6 +241,11 @@
     {/each}
   </div>
 </div>
+
+<!-- Outside the bubbles, so its clicks and keys don't select a message. -->
+{#if client && savingContact}
+  <SaveContactDialog {client} attachmentID={savingContact.id} filename={savingContact.filename || 'contact.vcf'} onclose={() => (savingContact = undefined)} />
+{/if}
 
 <style>
   .chat {
@@ -404,6 +417,8 @@
   }
 
   a.file:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+
+  .save-contact { margin-bottom: var(--space-2); }
 
   .file-text { display: grid; min-width: 0; }
   .file-name { overflow: hidden; font-size: 13.5px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }

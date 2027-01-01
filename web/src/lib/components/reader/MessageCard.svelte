@@ -2,6 +2,7 @@
   import { Button, Chip, Disclosure } from '@kenn-io/kit-ui';
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import { isEmailMessageType } from '../../explore/models';
+  import { isContactCard } from '../../people/contact-import';
   import { hasHTMLBody, reactionText } from './chat-thread';
   import MessageMenu from './MessageMenu.svelte';
   import PersonLink from './PersonLink.svelte';
@@ -11,8 +12,9 @@
   import type { MeetingRef } from '../../api/generated/models';
 
   import type { APIClient } from '../../api/client';
-  import type { ArchiveMessageDetail, MessageViewMode } from '../../archive/types';
+  import type { ArchiveAttachment, ArchiveMessageDetail, MessageViewMode } from '../../archive/types';
   import IdentityAvatar from '../common/IdentityAvatar.svelte';
+  import SaveContactDialog from '../people/SaveContactDialog.svelte';
   import ContentFrame from './ContentFrame.svelte';
   import { freshSnippet, splitReply } from './mail-thread';
   import MessageRecordings from './MessageRecordings.svelte';
@@ -67,6 +69,7 @@
 
   let tasksRefresh = $state(0);
   let menuError = $state('');
+  let savingContact = $state.raw<ArchiveAttachment>();
 
   const hasRenderableHTML = $derived(hasHTMLBody(message) && !sanitizationFailed);
   const renderAsHTML = $derived(hasRenderableHTML && viewMode === 'html');
@@ -168,13 +171,17 @@
     {#if message.attachments.length > 0}
       <ul class="attachments" aria-label="Attachments">
         {#each message.attachments as attachment (attachment.id)}
-          <li>
+          {@const card = client !== undefined && attachment.stored && isContactCard(attachment.filename, attachment.mimeType)}
+          <li class:card>
             {#if attachment.stored}
               <a href={`/api/v1/files/${attachment.id}/content`} download={attachment.filename}>
                 {attachment.filename || '(unnamed file)'}
               </a>
             {:else}
               <span>{attachment.filename || '(unnamed file)'} (not downloaded)</span>
+            {/if}
+            {#if card}
+              <Button size="sm" label="Save contact…" ariaLabel={`Save contact from ${attachment.filename || '(unnamed file)'}…`} onclick={() => (savingContact = attachment)} />
             {/if}
           </li>
         {/each}
@@ -209,6 +216,11 @@
       {#if message.deletedFromSource}<span><Chip size="xs" tone="danger">Deleted from source</Chip></span>{/if}
     </span>
   </button>
+{/if}
+
+<!-- Outside the card, so its clicks and keys stay its own. -->
+{#if client && savingContact}
+  <SaveContactDialog {client} attachmentID={savingContact.id} filename={savingContact.filename || 'contact.vcf'} onclose={() => (savingContact = undefined)} />
 {/if}
 
 <style>
@@ -436,6 +448,18 @@
     padding: 0 var(--pane-pad-x) var(--space-4);
     font-size: var(--font-size-sm);
     list-style: none;
+  }
+
+  .attachments li.card {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  .card a {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   /* Plain text renders on the theme surface with theme text, in the same
