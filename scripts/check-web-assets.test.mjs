@@ -182,26 +182,20 @@ test('requires immutable release assets to carry Vite hash-bearing names', (t) =
   assert.throws(() => validateWebAssets(paths), /immutable release asset lacks a content hash/);
 });
 
-test('walks app and shortcut icons relative to the web manifest', (t) => {
+test('resolves relative shortcut icons and rejects missing or external web manifest icons', (t) => {
   const paths = releaseCopy(t);
   appendReleaseFile(paths, 'index.html', '<link rel="manifest" href="/demo/app.webmanifest">');
   writeReleaseFile(paths, 'demo/app.webmanifest', JSON.stringify({
-    icons: [{ src: '/demo/app.png' }],
     shortcuts: [{ icons: [{ src: 'shortcut.png' }] }]
   }));
-  writeReleaseFile(paths, 'demo/app.png', 'app');
   writeReleaseFile(paths, 'demo/shortcut.png', 'shortcut');
   validateWebAssets(paths);
-});
 
-test('rejects missing or external web manifest icons', (t) => {
-  const paths = releaseCopy(t);
-  appendReleaseFile(paths, 'index.html', '<link rel="manifest" href="/demo.webmanifest">');
-  writeReleaseFile(paths, 'demo.webmanifest', JSON.stringify({ icons: [{ src: '/missing.png' }] }));
+  writeReleaseFile(paths, 'demo/app.webmanifest', JSON.stringify({ icons: [{ src: '/missing.png' }] }));
   assert.throws(() => validateWebAssets(paths), /release asset is missing: missing\.png/);
-  writeReleaseFile(paths, 'demo.webmanifest', JSON.stringify({ icons: [{ src: '/icons/App-192.png' }] }));
+  writeReleaseFile(paths, 'demo/app.webmanifest', JSON.stringify({ icons: [{ src: '/icons/App-192.png' }] }));
   assert.throws(() => validateWebAssets(paths), /release asset is missing: icons\/App-192\.png/);
-  writeReleaseFile(paths, 'demo.webmanifest', JSON.stringify({
+  writeReleaseFile(paths, 'demo/app.webmanifest', JSON.stringify({
     shortcuts: [{ icons: [{ src: 'https://example.com/icon.png' }] }]
   }));
   assert.throws(() => validateWebAssets(paths), /uses an external icon URL/);

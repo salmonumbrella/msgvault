@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"io/fs"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -183,6 +184,11 @@ func TestWebHandlerDelegatesUnsafeFallbacks(t *testing.T) {
 }
 
 func TestWebHandlerSupportsHEADWithoutResponseBodies(t *testing.T) {
+	// Make the host MIME table disagree with the handler's PNG type.
+	original := mime.TypeByExtension(".png")
+	require.NoError(t, mime.AddExtensionType(".png", "application/x-host-table"))
+	t.Cleanup(func() { require.NoError(t, mime.AddExtensionType(".png", original)) })
+
 	handler := NewHandler(fstest.MapFS{
 		"index.html":               {Data: []byte(testIndex)},
 		"manifest.webmanifest":     {Data: []byte(`{}`)},

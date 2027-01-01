@@ -44,6 +44,7 @@ describe('appearance preferences', () => {
     const metas = ['light', 'dark'].map((scheme) => {
       const meta = document.createElement('meta');
       meta.name = 'theme-color';
+      meta.content = scheme === 'light' ? '#fafaf8' : '#14151a';
       meta.media = `(prefers-color-scheme: ${scheme})`;
       return meta;
     });
