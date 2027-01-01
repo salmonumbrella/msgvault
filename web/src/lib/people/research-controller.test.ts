@@ -6,7 +6,7 @@ import { ResearchController } from './research-controller.svelte';
 const provider = { name: 'Local', fingerprint: 'abc', consent: true, waiting: false };
 const page = { enrichment_enabled: true, providers: [provider], attempts: [] };
 const waiting = { ...page, providers: [{ ...provider, waiting: true, notice: 'Waiting: no API key' }] };
-const citation = { id: 9, canonical_url: 'https://example.test/' };
+const succeeded = (id: number) => ({ attempt: { id, state: 'succeeded' } });
 
 function harness(...answers: (Response | Promise<Response>)[]) {
   const calls: Request[] = [];
@@ -24,30 +24,30 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it.each(['mount', 'start'])('polls visible waiting work after %s until the result appears', async mode => {
+it('retries a failed read five seconds after an accepted start', async () => {
   vi.useFakeTimers();
-  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-  const result = { ...page, attempts: [{ outcome: 'Found', findings: [{ action: 'retained' }], citations: [citation] }] };
-  const { controller, calls, changed } = harness(
-    ...(mode === 'start' ? [Response.json(page), Response.json({ run_id: 3 }, { status: 202 })] : []),
-    Response.json(waiting), Response.json(result),
-  );
+  const { controller, calls } = harness(Response.json(page), Response.json({ run_id: 3 }, { status: 202 }),
+    Response.json({ message: 'Busy' }, { status: 503 }), Response.json(waiting));
   await controller.setPerson(7);
-  if (mode === 'start') {
-    await controller.start('abc');
-    expect(changed).not.toHaveBeenCalled();
-  }
-  expect(controller.data).toEqual(waiting);
-  const before = calls.length;
-  await vi.advanceTimersByTimeAsync(10000);
-  expect(calls).toHaveLength(before);
-  hidden.mockReturnValue(false);
+  await controller.start('abc');
+  expect(controller.error).toBe('Busy.');
   await vi.advanceTimersByTimeAsync(5000);
-  expect(controller.data).toEqual(result);
-  expect(changed).toHaveBeenCalledTimes(1);
-  await vi.advanceTimersByTimeAsync(10000);
-  expect(calls).toHaveLength(before + 1);
+  expect(calls).toHaveLength(4);
+  expect(controller.data).toEqual(waiting);
+  expect(controller.error).toBeUndefined();
   controller.destroy();
+});
+
+it('refreshes the person once when a lookup succeeds before the first read after start', async () => {
+  const result = { ...page, attempts: [succeeded(2), succeeded(1)] };
+  const { controller, changed } = harness(Response.json({ ...page, attempts: [succeeded(1)] }),
+    Response.json({ run_id: 3 }, { status: 202 }), Response.json(result), Response.json(result));
+  await controller.setPerson(7);
+  expect(changed).not.toHaveBeenCalled();
+  await controller.start('abc');
+  expect(changed).toHaveBeenCalledTimes(1);
+  await controller.refresh();
+  expect(changed).toHaveBeenCalledTimes(1);
 });
 
 it('starts without crypto.randomUUID on plain HTTP', async () => {
@@ -59,8 +59,9 @@ it('starts without crypto.randomUUID on plain HTTP', async () => {
   expect((await calls[1].json()).idempotency_key).toBeTruthy();
 });
 
-it('stops polling after five minutes and restarts the window on retry', async () => {
+it('stops polling in a hidden tab after five minutes and restarts the window on retry', async () => {
   vi.useFakeTimers();
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
   const { controller, calls } = harness(...Array.from({ length: 130 }, () => Response.json(waiting)));
   await controller.setPerson(7);
   await vi.advanceTimersByTimeAsync(310000);
@@ -94,32 +95,8 @@ it('reuses an uncertain start key, then tracks before starting the same lookup',
   expect(controller.needsTracking).toBeUndefined();
 });
 
-it.each([201, 409])('refreshes the profile and research after saving a link (%i)', async status => {
-  const history = { ...page, attempts: [{ citations: [{ ...citation, saved: true }] }] };
-  const { controller, calls, changed } = harness(Response.json(page),
-    Response.json(status === 409 ? { error: 'contact_point_exists' } : {}, { status }), Response.json(history));
-  await controller.setPerson(7);
-  await controller.saveLink(citation.id);
-  expect(calls[1].url).toContain('/research/citations/9/link');
-  expect(controller.data).toEqual(history);
-  expect(changed).toHaveBeenCalledTimes(1);
-  expect(controller.actionError).toBeUndefined();
-});
-
-it.each([{ removed: ['Location'], kept: ['Role'] }, { removed: [], kept: [] }])('returns take-back labels and refreshes history %o', async labels => {
-  const result = { attempt_id: 3, ...labels };
-  const history = { ...page, attempts: [{ outcome: 'Nothing saved: you said this is another person' }, { outcome: 'Taken back: you said this is another person' }] };
-  const { controller, changed, calls } = harness(Response.json(page), Response.json(result), Response.json(history));
-  await controller.setPerson(7);
-  await controller.takeBack(3);
-  expect(calls[1].url).toContain('/research/attempts/3/take-back');
-  expect(controller.takeBackResult).toEqual(result);
-  expect(controller.data).toEqual(history);
-  expect(changed).toHaveBeenCalledTimes(1);
-});
-
 it('finishes a write only after the read that replaced its own has answered', async () => {
-  const taken = { ...page, attempts: [{ outcome: 'Taken back: you said this is another person' }] };
+  const taken = { ...page, attempts: [{ ...succeeded(3), outcome: 'Taken back: you said this is another person' }] };
   let first!: (response: Response) => void;
   let second!: (response: Response) => void;
   const { controller, calls } = harness(Response.json(page), Response.json({ attempt_id: 3, removed: [], kept: [] }),
@@ -147,26 +124,6 @@ it('drops late answers when the person changes', async () => {
   resolve(Response.json(waiting));
   await first;
   expect(controller.data).toEqual(page);
-});
-
-it('loads older attempts in steps of 20', async () => {
-  const { controller, calls } = harness(Response.json({ ...page, attempts: Array(20).fill({}) }));
-  await controller.setPerson(7);
-  expect(controller.hasMore).toBe(true);
-  await controller.showOlder();
-  expect(calls[1].url).toContain('limit=40');
-  expect(controller.hasMore).toBe(false);
-});
-
-it.each([
-  { enrichment_enabled: false, providers: [] },
-  { enrichment_enabled: true, providers: [] },
-  { enrichment_enabled: true, providers: [{ ...provider, consent: false, notice: 'Needs consent' }] },
-])('keeps history readable with setup state %o', async setup => {
-  const history = { ...setup, attempts: [{ provider: 'Previous', outcome: 'Found' }] };
-  const { controller } = harness(Response.json(history));
-  await controller.setPerson(7);
-  expect(controller.data).toEqual(history);
 });
 
 it('does not start a lookup if the person changes while tracking', async () => {

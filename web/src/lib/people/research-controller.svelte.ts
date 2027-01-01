@@ -11,13 +11,11 @@ const sentence = (message: string) => /[.!?]$/.test(message) ? message : `${mess
 
 export class ResearchController {
   data = $state.raw<PersonResearchResponse>();
-  loading = $state(false);
   pending = $state(false);
   error = $state<string>();
   actionError = $state<string>();
   needsTracking = $state<string>();
   takeBackResult = $state.raw<PersonResearchTakeBack>();
-  private limit = $state(20);
   private personID?: number;
   private request?: AbortController;
   private reading?: Promise<void>;
@@ -26,16 +24,11 @@ export class ResearchController {
 
   constructor(private client: APIClient, private onChanged: () => void) {}
 
-  get hasMore(): boolean {
-    return this.limit < 200 && this.data?.attempts.length === this.limit;
-  }
-
   async setPerson(id: number): Promise<void> {
     if (id !== this.personID) {
       this.destroy();
       this.personID = id;
       this.data = undefined;
-      this.limit = 20;
       this.retry = undefined;
       this.needsTracking = undefined;
       this.error = undefined;
@@ -50,7 +43,6 @@ export class ResearchController {
     clearTimeout(this.timer);
     this.personID = undefined;
     this.pending = false;
-    this.loading = false;
   }
 
   private begin(): AbortSignal {
@@ -70,39 +62,27 @@ export class ResearchController {
 
   private async read(personID: number, until: number): Promise<void> {
     const signal = this.begin();
-    this.loading = true;
     try {
-      const { data, error } = await getPersonResearch({ id: personID }, { limit: this.limit }, { ...this.client, signal });
+      const { data, error } = await getPersonResearch({ id: personID }, { limit: 200 }, { ...this.client, signal });
       if (signal.aborted) return;
       if (!data?.providers) {
         this.error = sentence(error?.message || 'Unable to load lookups');
         return;
       }
-      const finished = this.data?.providers.some(p => p.waiting && !data.providers.some(next => next.fingerprint === p.fingerprint && next.waiting));
+      const previous = this.data;
+      const finished = previous && data.attempts.some(({ attempt }) =>
+        attempt.state === 'succeeded' && !previous.attempts.some(({ attempt: old }) =>
+          old.id === attempt.id && old.state === 'succeeded'));
       this.error = undefined;
       this.data = data;
       if (finished) this.onChanged();
     } catch {
       if (!signal.aborted) this.error = 'Unable to load lookups.';
     } finally {
-      if (!signal.aborted) {
-        this.loading = false;
-        if (Date.now() < until && this.data?.providers.some(p => p.waiting)) this.poll(until);
+      if (!signal.aborted && Date.now() < until && (this.error || this.data?.providers.some(p => p.waiting))) {
+        this.timer = setTimeout(() => void this.refresh(until), 5000);
       }
     }
-  }
-
-  private poll(until: number): void {
-    this.timer = setTimeout(() => {
-      if (document.hidden) this.poll(until);
-      else void this.refresh(until);
-    }, 5000);
-  }
-
-  async showOlder(): Promise<void> {
-    if (!this.hasMore || this.pending || this.loading) return;
-    this.limit += 20;
-    await this.refresh();
   }
 
   start(fingerprint: string): Promise<void> {
@@ -156,7 +136,6 @@ export class ResearchController {
   private async write(send: (id: number, signal: AbortSignal) => Promise<APIResponse<unknown>>): Promise<void> {
     if (!this.personID || this.pending) return;
     const signal = this.begin();
-    this.loading = false;
     this.pending = true;
     this.actionError = undefined;
     this.needsTracking = undefined;

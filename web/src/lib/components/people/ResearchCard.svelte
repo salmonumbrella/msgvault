@@ -29,7 +29,6 @@
   let root = $state<HTMLElement>();
   let saving = $state<number>();
   let starting = $state(false);
-  let loadingOlder = $state(false);
   let takingBack = $state.raw<PersonResearchAttempt>();
   let revealed = $state<Record<string, boolean>>({});
 
@@ -132,13 +131,6 @@
     await keepFocus();
   }
 
-  async function showOlder(): Promise<void> {
-    loadingOlder = true;
-    await controller.showOlder();
-    loadingOlder = false;
-    await keepFocus();
-  }
-
   async function retry(): Promise<void> {
     await controller.refresh();
     await keepFocus();
@@ -218,16 +210,13 @@
       </DetailRow>
     {/each}
   </div>
-  {#if controller.hasMore || loadingOlder}
-    <div class="buttons"><Button size="sm" label="Show older" busy={loadingOlder} onclick={() => void showOlder()} /></div>
-  {/if}
 {/snippet}
 
 <div bind:this={root}>
   <DetailSection title="Research" {control}
     summary={latest ? `${formatShortDateTime(latest.attempt.created_at)}\u00a0· ${latest.provider}` : undefined}
     history={older.length ? olderLookups : undefined}
-    historyLabel={`${older.length}${controller.hasMore ? '+' : ''} older ${older.length === 1 ? 'lookup' : 'lookups'}`}>
+    historyLabel={`${older.length} older ${older.length === 1 ? 'lookup' : 'lookups'}`}>
     <div class="research" tabindex="-1">
       {#if controller.error}<InlineNotice message={controller.error} actionLabel="Retry" onaction={() => void retry()} />{/if}
       {#if !data}

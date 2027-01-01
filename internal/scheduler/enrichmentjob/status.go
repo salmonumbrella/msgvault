@@ -36,20 +36,14 @@ func States(ctx context.Context, st *store.Store, cfg personenrichment.Config, l
 // State includes credential availability when the store has no other notice.
 func State(ctx context.Context, st *enrichment.Store, profile personenrichment.ProviderProfile, credentials personenrichment.ProviderCredentialLookup) (enrichment.PersonEnrichmentProviderState, error) {
 	state, err := st.PersonEnrichmentProviderStateContext(ctx, profile)
-	if err == nil {
-		addCredentialNotice(&state, profile, credentials)
-	}
-	return state, err
-}
-
-func addCredentialNotice(state *enrichment.PersonEnrichmentProviderState, profile personenrichment.ProviderProfile, credentials personenrichment.ProviderCredentialLookup) {
-	if state.Notice == "" && credentials != nil {
+	if err == nil && state.Notice == "" && credentials != nil {
 		if _, ok, keyErr := credentials(profile); keyErr != nil {
 			state.Notice = "Can't read the API key for " + profile.Name + "."
 		} else if !ok {
 			state.Notice = "Lookups wait because there is no API key for " + profile.Name + ". Add one in Settings > People."
 		}
 	}
+	return state, err
 }
 
 func ResearchProviders(ctx context.Context, st *enrichment.Store, personID int64, fingerprints []string, credentials personenrichment.ProviderCredentialLookup) ([]enrichment.PersonResearchProvider, error) {
@@ -63,11 +57,10 @@ func ResearchProviders(ctx context.Context, st *enrichment.Store, personID int64
 		if err != nil {
 			return nil, err
 		}
-		state, err := st.ProviderReadiness(ctx, p)
+		state, err := State(ctx, st, p, credentials)
 		if err != nil {
 			return nil, err
 		}
-		addCredentialNotice(&state, p, credentials)
 		work, err := st.ListPersonEnrichmentWorkContext(ctx, enrichment.PersonEnrichmentWorkFilter{
 			PersonID: personID, ProfileFingerprint: fp, Limit: 1,
 		})

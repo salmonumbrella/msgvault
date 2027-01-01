@@ -57,6 +57,7 @@ it.each(['mount', 'start'])('shows a lookup waiting after %s, then its result, a
     waiting, page([attempt(1)]),
   ]);
   await vi.advanceTimersByTimeAsync(0);
+  expect(new URL(calls[0].url).searchParams.get('limit')).toBe('200');
   if (mode === 'start') {
     await fireEvent.click(button('Look up'));
     await vi.advanceTimersByTimeAsync(0);
@@ -224,15 +225,6 @@ it.each([
   await fireEvent.click(button('Details'));
   expect(screen.getByText('Example City')).toBeDefined();
   expect(screen.queryByText(/Details are saved only when/)).toBeNull();
-});
-
-it('asks for older lookups from the folded history', async () => {
-  const attempts = Array.from({ length: 20 }, (_, index) => attempt(index + 1));
-  const { calls } = mount([page(attempts), page([...attempts, attempt(21)])]);
-  await fireEvent.click(await screen.findByText('19+ older lookups'));
-  await fireEvent.click(button('Show older'));
-  expect(await screen.findByText('20 older lookups')).toBeDefined();
-  expect(calls[1]!.url).toContain('limit=40');
 });
 
 it.each([
