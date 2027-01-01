@@ -21,15 +21,13 @@
 
   interface Props {
     controller: DirectoryProfileController;
-    /** Shown beside the contact frequency when the person is overdue. */
-    overdue?: boolean;
     /** Rows shown after the values, before the add line. */
     summary?: import('svelte').Snippet;
     /** A conflict the person header already shows. */
     reported?: DirectoryProfileConflict;
   }
 
-  let { controller, overdue = false, summary = undefined, reported = undefined }: Props = $props();
+  let { controller, summary = undefined, reported = undefined }: Props = $props();
 
   type Editing =
     | { kind: 'profile'; section: FieldSection; current?: FieldRecord; contactKind?: string; nameKind?: string }
@@ -238,7 +236,6 @@
         actionLabel={`Edit ${valueLabel}`} onclick={canEdit(row) && !sensitive(row) ? () => startEdit(row) : undefined}>
         {#if sensitive(row)}<span class="hidden-value">Hidden</span>{:else if point && (point.address_kind === 'email' || point.address_kind === 'phone')}<span class="contact-value"><CopyValue value={point.original_value} label={row.label} ariaLabel={`Copy ${point.original_value}`} wrap /></span>{#if canEdit(row)}<span class="edit-hint" aria-hidden="true">Edit</span>{/if}{:else}{row.value}{/if}
         {#if scope}<small>{scope}</small>{/if}
-        {#if overdue && row.kind === 'attribute' && row.definition.slug === 'contact_frequency'}<span class="overdue">Overdue</span>{/if}
         {#snippet actions()}
           {#if row.kind === 'attribute' && row.definition.is_sensitive}
             <IconButton
@@ -347,15 +344,6 @@
     line-height: var(--type-meta-line);
   }
 
-  .overdue {
-    margin-left: var(--space-group);
-    padding: 0 var(--chip-pad-x);
-    border-radius: var(--radius-md);
-    background: var(--status-warning-bg);
-    color: var(--status-warning-ink);
-    font-size: var(--type-small-size);
-    line-height: var(--type-small-line);
-  }
 
   /* One add line after the values, starting at the value column: the empty common kinds, then More fields,
    * 12 apart on a 28 line. */

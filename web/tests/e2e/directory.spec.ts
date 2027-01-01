@@ -146,6 +146,40 @@ test('Directory opens an accessible narrow People page and returns to its list',
   await expect(page.getByRole('grid', { name: 'People results' })).toBeFocused();
 });
 
+test('Directory opens Keep in touch with t on a phone', async ({ page }) => {
+  await installMixedArchive(page);
+  const definition = { id: 3, slug: 'contact_frequency', universal_id: '34b52841-dcf5-40c6-a24e-628b049e85b2', label: 'Contact every', value_type: 'integer', is_active: true, api_mutable: true, ui_creatable: true, ui_editable: true, cardinality: 'single', display_order: 1, options: {} };
+  await page.route('**/api/v1/people/42/attributes*', route => route.fulfill({ json: { person_id: 42, attributes: [
+    { definition, current: [{ id: 7, definition_id: 3, value: { type: 'integer', integer: 60 } }] }
+  ] } }));
+  await page.route('**/api/v1/people/42/contact-state', route => route.fulfill({ json: {
+    person_id: 42, computed_at: '2026-01-03T12:00:00Z', interaction_count: 3, stale: false, cadence_status: 'overdue',
+    last_contact_at: '2026-01-03T12:00:00Z', cadence_due_at: '2026-03-04T12:00:00Z'
+  } }));
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.goto(directoryURL(42));
+
+  const pane = page.getByRole('group', { name: 'Person page' });
+  const trigger = pane.getByRole('button', { name: 'List B' });
+  await expect(pane.getByRole('note')).toContainText(/Reach out: \d+ days overdue/);
+  await expect(pane.locator('.kit-avatar__ring-arc')).toBeVisible();
+  // Keep in touch, Merge with… and ⋯ share one row inside the window.
+  const boxes = await Promise.all([trigger, pane.getByRole('button', { name: 'Merge with…' }), pane.getByRole('button', { name: 'More actions' })]
+    .map(async button => (await button.boundingBox())!));
+  expect(new Set(boxes.map(box => Math.round(box.y + box.height / 2))).size).toBe(1);
+  expect(boxes[2]!.x + boxes[2]!.width).toBeLessThanOrEqual(360);
+
+  await page.keyboard.press('t');
+  await expect(page.getByRole('menuitemradio', { name: 'List B · Every 2 months' })).toBeChecked();
+  await expectNoAxeViolations(page, 'Keep in touch menu');
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  const search = page.getByRole('searchbox', { name: 'Filter people' });
+  await search.press('t');
+  await expect(search).toHaveValue('t');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+});
+
 test('Directory profile updates menu is accessible on a phone', async ({ page }) => {
   await installMixedArchive(page);
   await stubOperationStatus(page, ['person_sweep']);

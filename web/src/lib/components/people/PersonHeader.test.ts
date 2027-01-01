@@ -23,31 +23,42 @@ function tag(id: number, value: string) {
   return { person_id: 7, envelope: envelope(id), original_value: value, normalized_value: value.toLowerCase() };
 }
 
-/** A daemon that applies the header's patches, or answers each write with `failure`. */
-function setup(profile: Profile, failure?: { status: number; error: string }) {
+/** A daemon that applies the header's writes, or answers each one with `failure`. A renamed field keeps its ID. */
+function setup(profile: Profile, failure?: { status: number; error: string }, days?: number) {
   const writes: Request[] = [], reads: string[] = [];
   let revision = 1, nextID = 100;
   const etag = () => ({ headers: { ETag: `"person-7-r${revision}"` } });
   const definition = { id: 2, slug: 'pronouns', universal_id: '5260f45d-7647-4929-9f06-7ebd4d0bd654', is_active: true, options: {} };
-  const attributes = { person_id: 7, attributes: [{ definition, current: [{ value: { type: 'text', text: 'they/them' } }], history: [] }] };
+  const frequency = { id: 3, slug: 'frequency_2', universal_id: '34b52841-dcf5-40c6-a24e-628b049e85b2', value_type: 'integer', is_active: true, api_mutable: true, ui_creatable: true, ui_editable: true, cardinality: 'single' };
+  const interval = (value: number) => ({ id: ++nextID, definition_id: 3, value: { type: 'integer', integer: value } });
+  const attributes = { person_id: 7, attributes: [
+    { definition, current: [{ value: { type: 'text', text: 'they/them' } }], history: [] },
+    { definition: frequency, current: days ? [interval(days)] : [], history: [] },
+  ] };
   const client = createAPIClient(async input => {
     const request = requestOf(input), path = pathOf(request);
-    if (request.method === 'PATCH') {
+    if (request.method !== 'GET') {
       writes.push(request.clone());
       if (failure) {
         // The daemon has moved on; a reload reads the newer revision.
         revision = 9;
         return Response.json({ error: failure.error, message: 'stale revision' }, { status: failure.status });
       }
+      if (request.method !== 'PATCH') {
+        const group = attributes.attributes[1]!, superseded = group.current[0];
+        group.current = request.method === 'PUT' ? [interval((await request.json()).value.integer)] : [];
+        return Response.json({ value: group.current[0], superseded });
+      }
       const patch = await request.json();
       revision += 1;
       if (path.endsWith('/profile')) {
-        const { media, contact_points, categories } = patch as PersonProfilePatchRequest;
+        const { media, contact_points, categories, dates } = patch as PersonProfilePatchRequest;
         const keep = <T extends { envelope: { id: number } }>(rows: T[], gone: number[] = []) => rows.filter(row => !gone.includes(row.envelope.id));
         profile = {
           ...profile,
           media: keep(profile.media, media?.supersede),
           contact_points: [...keep(profile.contact_points, contact_points?.supersede), ...(contact_points?.add ?? []).map(added => link(++nextID, added.uri!))],
+          dates: keep(profile.dates, dates?.supersede),
           categories: [...keep(profile.categories, categories?.supersede), ...(categories?.add ?? []).map(added => tag(++nextID, added.original_value))],
         };
         return Response.json(profile, etag());
@@ -60,11 +71,11 @@ function setup(profile: Profile, failure?: { status: number; error: string }) {
     if (path === '/api/v1/people/7') return Response.json(profile.person, etag());
     if (path === '/api/v1/people/7/profile') return Response.json(profile, etag());
     if (path === '/api/v1/people/7/attributes') return Response.json(attributes);
-    if (path === '/api/v1/attribute-definitions') return Response.json({ definitions: [definition] });
+    if (path === '/api/v1/attribute-definitions') return Response.json({ definitions: [definition, frequency] });
     return Response.json({ person_id: 7 });
   });
   const controller = new DirectoryProfileController(client, 7, {
-    person: profile.person, structuredProfile: profile, attributes: attributes as unknown as DirectoryReadBundle['attributes'],
+    person: profile.person, structuredProfile: profile, attributes: structuredClone(attributes) as unknown as DirectoryReadBundle['attributes'],
     etags: { person: '"person-7-r1"', structuredProfile: '"person-7-r1"' }, errors: {},
   });
   const onAnnounce = vi.fn(), onOpenDetails = vi.fn();
@@ -86,7 +97,7 @@ it('offers one keyboard stop for details and no edits for an unsaved person', as
   const onOpenDetails = vi.fn();
   const view = render(PersonHeader, { client: createAPIClient(), name: 'Example Person', onOpenDetails });
   try {
-    for (const name of ['Change photo', '+ link', '+ tag']) expect(screen.queryByRole('button', { name })).toBeNull();
+    for (const name of ['Change photo', '+ link', '+ tag', 'Keep in touch']) expect(screen.queryByRole('button', { name })).toBeNull();
     expect(view.container.querySelector('input[type="file"]')).toBeNull();
     expect(screen.getAllByRole('button').filter(button => button.tabIndex >= 0)).toHaveLength(1);
     await fireEvent.click(screen.getByRole('button', { name: 'Example Person' }));
@@ -315,5 +326,67 @@ it('offers Reload after a revision conflict and keeps the typed tag', async () =
   await waitFor(() => expect(screen.queryByText('This person changed since you opened it.')).toBeNull());
   expect(controller.canWriteProfile).toBe(true);
   expect((screen.getByRole('textbox', { name: 'Add tags' }) as HTMLInputElement).value).toBe('climbing');
+  view.unmount();
+});
+
+async function openMenu(trigger: string): Promise<void> {
+  await fireEvent.click(screen.getByRole('button', { name: trigger }));
+}
+
+it('saves a custom number of days under the field\u2019s own name', async () => {
+  const { view, writes } = setup(savedProfile());
+  await openMenu('Keep in touch');
+  expect(screen.queryByRole('menuitem', { name: 'Stop' })).toBeNull();
+  await fireEvent.click(screen.getByRole('menuitem', { name: 'Custom…' }));
+  const days = screen.getByRole('spinbutton', { name: 'Days between contacts' });
+  await fireEvent.input(days, { target: { value: '4000' } });
+  expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true);
+  await fireEvent.input(days, { target: { value: '45' } });
+  await fireEvent.keyDown(days, { key: 'Enter' });
+  expect(await screen.findByRole('button', { name: 'Every 45 days' })).toBeDefined();
+  expect(new URL(writes[0]!.url).pathname).toBe('/api/v1/people/7/attributes/frequency_2');
+  expect(await writes[0]!.json()).toEqual({ value: { type: 'integer', integer: 45 }, expected_value_id: 0, source: 'user' });
+  view.unmount();
+});
+
+it('writes nothing for the checked list and stops the saved interval', async () => {
+  const { view, writes } = setup(savedProfile(), undefined, 60);
+  await openMenu('List B');
+  const checked = screen.getByRole('menuitemradio', { name: 'List B · Every 2 months' });
+  expect(checked.getAttribute('aria-checked')).toBe('true');
+  await fireEvent.click(checked);
+  expect(writes).toHaveLength(0);
+  await openMenu('List B');
+  await fireEvent.click(screen.getByRole('menuitem', { name: 'Stop' }));
+  expect(await screen.findByRole('button', { name: 'Keep in touch' })).toBeDefined();
+  expect([writes[0]!.method, new URL(writes[0]!.url).searchParams.get('expected_value_id')]).toEqual(['DELETE', '101']);
+  view.unmount();
+});
+
+it('offers Reload when the interval changed elsewhere', async () => {
+  const { view } = setup(savedProfile(), { status: 409, error: 'attribute_value_conflict' });
+  await openMenu('Keep in touch');
+  await fireEvent.click(screen.getByRole('menuitemradio', { name: 'List A · Every 3 weeks' }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Reload' }));
+  await waitFor(() => expect(screen.queryByText('This person changed since you opened it.')).toBeNull());
+  view.unmount();
+});
+
+it('shows a date of death in place of reminders until it is removed', async () => {
+  const profile = savedProfile();
+  profile.dates.push({ person_id: 7, date_kind: 'death', date: { year: 2020 }, original_value: '2020', envelope: envelope(8, { source: 'user' }) });
+  const { view, controller } = setup(profile, undefined, 45);
+  const state = { person_id: 7, computed_at: '', interaction_count: 1, stale: false, cadence_status: 'overdue', last_contact_at: '2020-01-01T12:00:00Z', cadence_due_at: '2020-02-15T12:00:00Z' };
+  await view.rerender({ contactState: state });
+  expect(screen.getByText('Died 2020')).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Every 45 days' })).toBeNull();
+  expect(screen.queryByRole('note')).toBeNull();
+  expect(view.container.querySelector('.kit-avatar__ring-arc')).toBeNull();
+
+  await controller.patchProfile({ dates: { supersede: [8] } });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Every 45 days' })).toBeDefined());
+  expect(screen.queryByText('Died 2020')).toBeNull();
+  expect(screen.getByRole('note').textContent).toMatch(/Reach out: \d+ days overdue/);
+  expect(view.container.querySelector('.kit-avatar__ring-arc')).not.toBeNull();
   view.unmount();
 });

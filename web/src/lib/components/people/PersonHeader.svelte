@@ -1,21 +1,27 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { Avatar, IconButton, InlineRename } from '@kenn-io/kit-ui';
+  import { Avatar, IconButton, InlineRename, Notice } from '@kenn-io/kit-ui';
   import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+  import CalendarClock from '@lucide/svelte/icons/calendar-clock';
   import Pencil from '@lucide/svelte/icons/pencil';
   import type { APIClient } from '../../api/client';
+  import type { ContactState } from '../../api/generated/models';
   import type { DirectoryProfileConflict, DirectoryProfileOperationBlocked } from '../../directory/models';
   import type { DirectoryProfileController } from '../../directory/profile-controller.svelte';
+  import { contactFrequency, deathText, keepInTouch } from '../../people/keep-in-touch';
   import { attributeText, photoPatch } from '../../people/person-header';
+  import { initialsFor } from '../../util/identity';
   import IdentityAvatar from '../common/IdentityAvatar.svelte';
   import InlineNotice from '../common/InlineNotice.svelte';
+  import KeepInTouchMenu from './KeepInTouchMenu.svelte';
   import PersonHeaderDetails from './PersonHeaderDetails.svelte';
 
-  let { client, name, email = '', domain = false, profile = null, role = null, reported = $bindable(), onBack, onOpenDetails, onAnnounce, actions }: {
+  let { client, name, email = '', domain = false, profile = null, contactState, role = null, reported = $bindable(), onBack, onOpenDetails, onAnnounce, actions }: {
     client: APIClient;
     name: string; email?: string; domain?: boolean;
     /** Set for a saved person only; without it the header writes nothing. */
     profile?: DirectoryProfileController | null;
+    contactState?: ContactState;
     role?: string | null;
     /** The conflict the header's notice shows, so that Details doesn't repeat it. */
     reported?: DirectoryProfileConflict;
@@ -27,6 +33,15 @@
   const pronouns = $derived(profile ? attributeText(profile.attributes) : null);
   const photo = $derived(profile?.structuredProfile?.media.find(item => item.media_kind === 'photo' && item.has_data));
   const photoURL = $derived(photo && `/api/v1/people/${photo.person_id}/profile/media/${photo.envelope.id}/content`);
+  let now = $state(new Date());
+  $effect(() => {
+    const timer = setInterval(() => now = new Date(), 15_000);
+    return () => clearInterval(timer);
+  });
+  const death = $derived(profile ? deathText(profile.structuredProfile) : null);
+  // The profile holds the date of death, so nothing is offered until it has loaded.
+  const frequency = $derived(profile?.structuredProfile && !death ? contactFrequency(profile.attributes) : null);
+  const reminder = $derived(frequency ? keepInTouch(contactState, frequency.current[0]?.value.integer, now) : null);
 
   let fileInput = $state<HTMLInputElement>();
   let nameButton = $state<HTMLButtonElement>();
@@ -74,12 +89,21 @@
   }
 </script>
 
+{#if reminder?.banner}
+  <div class="header-notice">
+    <Notice variant="inline" live={false} tone={reminder.banner.tone} toneLabel="Keep in touch" message={reminder.banner.text}>
+      {#snippet icon()}<CalendarClock aria-hidden="true" />{/snippet}
+    </Notice>
+  </div>
+{/if}
 <header bind:clientWidth={width}>
   {#if onBack}<IconButton ariaLabel="Back to People" onclick={onBack}><ArrowLeft size={16} aria-hidden="true" /></IconButton>{/if}
   <div class="portrait">
     <!-- kit-ui-check-ignore: the custom identity tile is the control that opens the person's details. -->
-    <button class="avatar" type="button" tabindex="-1" aria-label="Open details" onclick={onOpenDetails}>
-      {#if photoURL}
+    <button class="avatar" type="button" tabindex="-1" aria-label="Open details" title={reminder?.ring?.label} onclick={onOpenDetails}>
+      {#if reminder?.ring}
+        <Avatar {name} initials={initialsFor(name)} colorKey={email || name} {size} src={photoURL} ring={reminder.ring} decorative />
+      {:else if photoURL}
         <Avatar {name} colorKey={email || name} shape="rounded" {size} src={photoURL} decorative />
       {:else}
         <IdentityAvatar label={name} seed={email || name} shape={domain ? 'domain' : 'person'} {size} />
@@ -99,13 +123,19 @@
         {#if pronouns}<span class="meta">{pronouns}</span>{/if}
       {/if}
     </div>
+    {#if death}<span class="meta">{death}</span>{/if}
     {#if role}<span class="role">{role}</span>{/if}
     {#if email && email !== name}<span class="meta">{email}</span>{/if}
     {#if profile}
-      {#key profile}<PersonHeaderDetails {client} {profile} {onAnnounce} save={write => save(profile, write)} />{/key}
+      {#key profile}<PersonHeaderDetails {client} {profile} {now} {onAnnounce} save={write => save(profile, write)} />{/key}
     {/if}
   </div>
-  <div class="actions">{@render actions?.()}</div>
+  <div class="actions">
+    {#if profile && frequency && reminder}
+      {#key profile}<KeepInTouchMenu {profile} group={frequency} label={reminder.label} save={write => save(profile, write)} />{/key}
+    {/if}
+    {@render actions?.()}
+  </div>
 </header>
 {#if notice}
   <div class="header-notice"><InlineNotice message={notice.message} details={notice.details} actionLabel={notice.reload ? 'Reload' : undefined} onaction={notice.reload ? () => void profile?.reload() : undefined} /></div>
@@ -113,12 +143,13 @@
 
 <style>
   /* Padded 12/16, top-aligned: the avatar, then 12, then the name (Title) over the role and email (Meta), the
-   * facts and the tags; Merge with… and ⋯ are 28, 8 apart, level with the name. */
-  header { display: flex; flex: none; gap: var(--space-box); align-items: flex-start; padding: var(--space-box) var(--space-pane); border-bottom: 1px solid var(--border-muted); }
+   * facts and the tags; Keep in touch, Merge with… and ⋯ are 28, 8 apart, level with the name. A narrow pane
+   * moves them under it rather than crushing it. */
+  header { display: flex; flex: none; flex-wrap: wrap; row-gap: var(--space-group); column-gap: var(--space-box); align-items: flex-start; padding: var(--space-box) var(--space-pane); border-bottom: 1px solid var(--border-muted); }
   .portrait { position: relative; display: flex; flex: none; }
   /* The pencil sits over the avatar's lower right corner, on the surface so it reads against a photo. */
   .portrait :global(.change-photo) { position: absolute; right: calc(-1 * var(--space-3)); bottom: calc(-1 * var(--space-3)); background: var(--bg-surface); }
-  .identity { display: flex; min-width: 0; flex: 1 1 0; flex-direction: column; align-items: flex-start; }
+  .identity { display: flex; min-width: 0; flex: 1 1 14rem; flex-direction: column; align-items: flex-start; }
   .title { display: flex; max-width: 100%; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-group); align-self: stretch; }
   h2 { min-width: 0; margin: 0; font-size: var(--type-title-size); font-weight: 600; line-height: var(--type-title-line); overflow-wrap: anywhere; }
   button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
@@ -131,10 +162,11 @@
   .meta, .role { max-width: 100%; font-size: var(--type-meta-size); line-height: var(--type-meta-line); overflow-wrap: anywhere; }
   .meta { color: var(--text-muted); }
   .header-notice { flex: none; padding: var(--space-group) var(--space-pane) 0; }
-  /* On a phone the name keeps the row, and Merge with… and ⋯ wrap together as one group under it, 8 below, at
-   * the header's left inset. */
+  /* On a phone the name keeps the row, and the actions wrap together as one group under it, 8 below, at the
+   * header's left inset. */
   @media (max-width: 640px) {
-    header { flex-wrap: wrap; row-gap: var(--space-group); padding-inline: var(--page-gutter); }
+    header { padding-inline: var(--page-gutter); }
+    .identity { flex-basis: 0; }
     .actions { flex-basis: 100%; flex-wrap: nowrap; }
     .header-notice { padding-inline: var(--page-gutter); }
   }

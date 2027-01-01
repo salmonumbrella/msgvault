@@ -11,19 +11,15 @@
   import type { DirectoryProfileController } from '../../directory/profile-controller.svelte';
   import { linkKey, linkPoint, linkText, localTime, newTags, placeOf, profileLink, webLink } from '../../people/person-header';
 
-  let { client, profile, save, onAnnounce }: {
+  let { client, profile, now, save, onAnnounce }: {
     client: APIClient;
     profile: DirectoryProfileController;
+    now: Date;
     /** Runs one header write and reports whether it was saved. */
     save: (write: () => Promise<void | DirectoryProfileOperationBlocked>) => Promise<boolean>;
     onAnnounce?: (message: string) => void;
   } = $props();
 
-  let now = $state(new Date());
-  $effect(() => {
-    const timer = setInterval(() => now = new Date(), 15_000);
-    return () => clearInterval(timer);
-  });
   const structured = $derived(profile.structuredProfile);
   const place = $derived(placeOf(structured));
   const time = $derived(localTime(structured, now));
