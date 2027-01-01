@@ -34,14 +34,18 @@ describe('labelPatch', () => {
     expect(labelPatch('contact_points', record, 'home').contact_points?.add?.[0]?.envelope.type_tokens).toEqual([capability, 'home']);
   });
 
-  it('replaces the custom label and only the label token on a phone', () => {
-    expect(labelPatch('contact_points', phone, 'mobile')).toEqual({
+  it.each([
+    [metadata.type_tokens, ['VOICE', 'cell', 'FAX']],
+    [['WORK', 'CELL'], ['cell']],
+  ])('replaces the custom label and keeps one mobile token for %j', (type_tokens, expected) => {
+    const record = { ...phone, envelope: { ...phone.envelope, type_tokens } };
+    expect(labelPatch('contact_points', record, 'mobile')).toEqual({
       contact_points: {
         supersede: [1],
         add: [{
           address_kind: 'phone', original_value: '+15550100', uri: 'tel:+15550100',
           service_slug: 'signal', scope_kind: 'workspace', scope_value: 'example',
-          envelope: { ...metadata, source: 'user', type_label: undefined, type_tokens: ['VOICE', 'cell', 'FAX'] },
+          envelope: { ...metadata, source: 'user', type_label: undefined, type_tokens: expected },
         }],
       },
     });

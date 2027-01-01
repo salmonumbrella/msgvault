@@ -347,6 +347,30 @@ it('heads each group once, in the card order', () => {
   } finally { view.unmount(); controller.destroy(); }
 });
 
+it('disables Add for a hidden sensitive field after a label conflict', async () => {
+  const initial = profile();
+  initial.contact_points = [{ ...point('phone', '+15550100'), envelope: { ...envelope, type_tokens: ['CELL'] } }];
+  const definition = {
+    id: 8, universal_id: '00000000-0000-4000-8000-000000000008', slug: 'personality', label: 'Personality',
+    value_type: 'text', field_type: 'text', cardinality: 'multi', object_type: 'person', display_order: 1,
+    ownership: 'user', is_active: true, api_mutable: true, ui_editable: true, ui_creatable: true, is_sensitive: true, revision: 1,
+  } as AttributeDefinition;
+  const value = { id: 41, person_id: 7, definition_id: 8, definition_slug: 'personality', ordinal: 0, value: { type: 'text' as const, text: 'Quiet' }, active_from: when, created_at: when, source: 'user' };
+  const { view, controller } = harness(initial, { fail: true, bundle: {
+    definitions: { definitions: [definition] },
+    attributes: { person_id: 7, attributes: [{ definition, current: [value], history: [] }] },
+  } });
+  try {
+    const add = () => screen.getByRole('button', { name: 'Add Personality' });
+    expect(add()).toHaveProperty('disabled', false);
+    await fireEvent.click(screen.getByRole('button', { name: 'Label for Phone: +15550100: mobile' }));
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Work' }));
+    await waitFor(() => expect(controller.conflict?.code).toBe('person_revision_conflict'));
+    expect(add()).toHaveProperty('disabled', true);
+    expect(screen.queryByText('Quiet')).toBeNull();
+  } finally { view.unmount(); controller.destroy(); }
+});
+
 it('sets a label from the chip', async () => {
   const initial = profile();
   initial.contact_points = [{ ...point('phone', '+15550100'), envelope: { ...envelope, id: 1, type_tokens: ['CELL'] } }];

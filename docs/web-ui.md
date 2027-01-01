@@ -486,7 +486,8 @@ When you sort **People** by **Closest**, the list also shows any keep-in-touch l
 Selecting a person opens their **Timeline**. Their page has these sections:
 
 - **Timeline** shows your history together: conversations, meetings, daily
-  notes, and open loops. Select a row's title to open it. Beside a past
+  notes, and open loops. People filters don't narrow Timeline.
+  Select a row's title to open it. Beside a past
   conversation or meeting, **Messages on Oct 13** shows that day in
   **Messages**. **Timeline** lists the newest 40 conversations, 20 meetings,
   and 15 notes; **Messages** has the older conversations.

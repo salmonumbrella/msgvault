@@ -162,7 +162,7 @@
   }
 
   function addBlocked(field: JoinedAttribute): boolean {
-    return !controller.attributes || !!controller.attributesError || (isAttributeRevealed(field.definition, revealed) && !canAddAttribute(field, controller, revealed));
+    return !canAddAttribute(field, controller, { [field.definition.universal_id]: true });
   }
 
   /** The add control on a group's heading line, where the group takes another value. */
