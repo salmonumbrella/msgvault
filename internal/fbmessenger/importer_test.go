@@ -504,9 +504,7 @@ func TestImportDYI_ReimportKeepsStoredAttachment(t *testing.T) {
 				require.NoError(err)
 				opts.AttachmentsDir = photo
 			} else {
-				// Even without storage, a readable photo would still match by hash.
 				require.NoError(os.Rename(photo, photo+".bak"))
-				opts.AttachmentsDir = ""
 			}
 			_, err = ImportDYI(t.Context(), st, opts)
 			require.NoError(err)

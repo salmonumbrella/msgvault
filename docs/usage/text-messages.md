@@ -667,9 +667,9 @@ millisecond timestamps and richer reaction data. To force a specific format,
 pass `--format html`, `--format json`, or `--format both`.
 
 msgvault does not follow symbolic links that lead outside the export folder: a
-chat whose message files are reached that way fails to import, and a photo or
-other attachment is recorded as missing. Importing again does not help until
-the real files are in the export folder.
+chat reached that way is not imported, and a photo or other attachment is
+recorded as missing. Importing again does not help until the real files are in
+the export folder.
 
 ### Flags
 
