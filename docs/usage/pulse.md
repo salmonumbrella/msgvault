@@ -71,7 +71,7 @@ Pulse uses the daemon's clock and the time zone set by `timezone` under
 UTC, so the date can change before or after your own midnight until you set it.
 
 The page updates every minute while it is visible. After you select **Load
-more**, these updates keep the list as it is until the day changes. If you open
+more**, these updates keep Catch up as it is until the day changes. If you open
 a person and come back, Catch up starts again at its first page.
 
 Pulse doesn't repeat open loops, promises, or meetings. Select **Open Timeline**

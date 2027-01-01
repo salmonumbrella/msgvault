@@ -121,7 +121,8 @@ describe('Pulse workspace', () => {
     let finishPage!: (response: Response) => void;
     const page = new Promise<Response>((resolve) => { finishPage = resolve; });
     let today = firstPage.today;
-    const { requests } = setup((url) => url.pathname === '/api/v1/pulse' ? Response.json({ ...firstPage, today }) : page);
+    let dates: PulseResponse['dates'] = [];
+    const { requests } = setup((url) => url.pathname === '/api/v1/pulse' ? Response.json({ ...firstPage, today, dates }) : page);
     await screen.findByText('2 overdue');
     expect(screen.queryByText('Birthdays and dates')).toBeNull();
     button('Load more').focus();
@@ -144,9 +145,13 @@ describe('Pulse workspace', () => {
     expect(screen.queryByText('Load more')).toBeNull();
     // The button is gone, so focus waits on the row before the new ones.
     expect(document.activeElement).toBe(button(/Unnamed person/));
+    // A same-day refresh brings new dates and leaves Catch up as it is.
+    dates = [birthday];
     await vi.advanceTimersByTimeAsync(60_000);
     expect(requests).toHaveLength(3);
+    await screen.findByText('Birthday · Friday, Jan 8');
     expect(screen.getByText('Cal')).toBeTruthy();
+    expect(screen.queryByText('Load more')).toBeNull();
     today = '2027-01-02';
     await vi.advanceTimersByTimeAsync(60_000);
     await screen.findByRole('heading', { name: 'Saturday, January 2, 2027' });

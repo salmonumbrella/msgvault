@@ -68,7 +68,7 @@
         if (!data) throw new Error(failure);
         error = '';
         // Loaded pages keep the reader's place until the daemon's day changes.
-        if (paged && data.today === pulse?.today) return;
+        if (paged && data.today === pulse?.today) { pulse = { ...pulse, dates: data.dates }; return; }
         pulse = data;
         paged = false;
       }
