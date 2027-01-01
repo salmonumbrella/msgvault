@@ -389,15 +389,16 @@ output_cost_microusd_per_million_tokens = 4000000 # $4 per million tokens
 ```
 
 Both default to `0`, which shows as **No cost recorded**. New prices apply only
-to later calls. Lookups use the cost the lookup service reports, and a free one
-also shows as **No cost recorded**. Lookups have no token count.
+to later calls. Lookups use the cost the lookup service reports, and a zero or
+missing cost also shows as **No cost recorded**. Lookups have no token count.
 
 Some calls are missing or listed differently:
 
 - Model calls in progress appear once they finish, under the UTC day their run
   started. **Recent calls** shows your local time.
-- Lookups count as soon as they start, and only once even if sent again. A later
-  success leaves no failure. A lookup with an unusable answer counts as failed.
+- Lookups count as soon as msgvault sets them aside to send, so one stopped
+  before sending still counts. One sent again counts once, and a later success
+  leaves no failure. A lookup with an unusable answer counts as failed.
 - Profile detail and brief calls for people since deleted or merged, and promise
   calls made before msgvault recorded each one, stay in the totals as
   **Not recorded by feature**.
