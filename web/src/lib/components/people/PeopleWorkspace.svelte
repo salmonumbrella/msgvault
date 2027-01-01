@@ -104,10 +104,10 @@
     urlState.directoryPrimaryChannel, urlState.directoryLastContactAfter, urlState.directoryLastContactBefore, archived,
   ]));
   $effect(() => { void selectionScope; untrack(() => selection.clear()); });
+  $effect(() => { void reviews.lastMerge; untrack(() => void loadGroups()); });
   onMount(() => {
     const observer = new ResizeObserver(([entry]) => narrow = (entry?.contentRect.width ?? 1200) < 720);
     if (root) observer.observe(root);
-    void loadGroups();
     return () => { observer.disconnect(); groupsAbort?.abort(); undoFlashes.forEach(dismissFlash); controller.suspendList(); directory.resetForPromotion(); };
   });
   const rows = $derived.by((): PeopleRow[] => cadenceBlocked || invalidDue ? [] : directoryMode ? directory.rows.map((person) => ({
@@ -204,7 +204,7 @@
   }
   // A pressed choice already says its filter, so no removable chip repeats it.
   const chips = $derived([
-    ...(cadence && choice !== 'listed' ? [{ id: 'cadence', label: listed ? 'On a contact list' : `Keep in touch: ${cadenceOptions.find(option => option.value === cadence)?.label}`, onremove: clearCadence }] : []),
+    ...(cadence && choice !== 'listed' && (facet === 'people' || cadenceBlocked) ? [{ id: 'cadence', label: listed ? 'On a contact list' : `Keep in touch: ${cadenceOptions.find(option => option.value === cadence)?.label}`, onremove: clearCadence }] : []),
     ...(facet === 'people' ? [
       ...(saved ? [{ id: 'saved', label: 'Saved', onremove: () => onNavigate({ relationshipSaved: false }) }] : []),
       ...(showAll && rankedList ? [{ id: 'one-way', label: 'Including one-way senders', onremove: () => onShowAllChange(false) }] : []),
@@ -217,20 +217,22 @@
   function loadMore(): void { if (directoryMode) void directory.loadNextPage(); else void controller.loadMoreList(); }
   async function deleteSelected(): Promise<void> {
     if (bulkPending || selectedSaved.length === 0) return;
-    bulkPending = true;
-    const deleted: number[] = [], failures: string[] = [];
-    for (const profile of selectedSaved) {
-      const id = profile.id;
-      try {
-        const result = await deletePerson({ id }, { ...page.client, headers: { 'If-Match': `"person-${id}-r${profile.revision}"` } });
-        if (result.response.status === 204) { deleted.push(id); selection.explicitKeys.delete(`person:${id}`); }
-        else failures.push(`${profile.display_name || `Person ${id}`}: ${result.error?.message ?? 'Could not delete.'}`);
-      } catch (cause) { failures.push(`${profile.display_name || `Person ${id}`}: ${cause instanceof Error ? cause.message : 'Could not delete.'}`); }
-    }
-    await directory.removeDeletedPeople(deleted);
-    await peopleDeleted(deleted);
-    bulkMessage = `${deleted.length} deleted.${failures.length ? ` ${failures.join(' ')}` : ''}`;
-    bulkPending = false; confirmDelete = false;
+    bulkMessage = null;
+    await queueBulk(async () => {
+      const deleted: number[] = [], failures: string[] = [];
+      for (const profile of selectedSaved) {
+        const id = profile.id;
+        try {
+          const result = await deletePerson({ id }, { ...page.client, headers: { 'If-Match': `"person-${id}-r${profile.revision}"` } });
+          if (result.response.status === 204) { deleted.push(id); selection.explicitKeys.delete(`person:${id}`); }
+          else failures.push(`${profile.display_name || `Person ${id}`}: ${result.error?.message ?? 'Could not delete.'}`);
+        } catch (cause) { failures.push(`${profile.display_name || `Person ${id}`}: ${cause instanceof Error ? cause.message : 'Could not delete.'}`); }
+      }
+      await directory.removeDeletedPeople(deleted);
+      await peopleDeleted(deleted);
+      bulkMessage = `${deleted.length} deleted.${failures.length ? ` ${failures.join(' ')}` : ''}`;
+      confirmDelete = false;
+    });
   }
   async function peopleDeleted(ids: number[]): Promise<void> {
     onDuplicatesChanged();
@@ -249,16 +251,22 @@
   let bulkQueue = Promise.resolve();
   const undoFlashes: number[] = [];
   // An Undo pressed while another write runs waits for it.
-  function runBulk(write: () => Promise<BulkResult>): void {
+  function queueBulk(write: () => Promise<void>): Promise<void> {
     bulkQueue = bulkQueue.then(async () => {
-      bulkPending = true; bulkMessage = null;
-      try {
-        const { message, failed, done = [], changed, undo } = await write();
-        for (const id of done) selection.explicitKeys.delete(`person:${id}`);
-        await Promise.all([directory.reconcilePeople(changed), loadGroups()]);
-        // A view left before the answer has nowhere to undo from.
-        if (message && root?.isConnected) undoFlashes.push(showFlash(message, { durationMs: 10000, tone: failed ? 'danger' : 'neutral', action: undo ? { label: 'Undo', onclick: () => runBulk(undo) } : undefined }));
-      } finally { bulkPending = false; }
+      bulkPending = true;
+      try { await write(); }
+      finally { bulkPending = false; }
+    });
+    return bulkQueue;
+  }
+  function runBulk(write: () => Promise<BulkResult>): void {
+    void queueBulk(async () => {
+      const { message, failed, done = [], changed, undo } = await write();
+      for (const id of done) selection.explicitKeys.delete(`person:${id}`);
+      await Promise.all([directory.reconcilePeople(changed), loadGroups()]);
+      // A view left before the answer has nowhere to undo from.
+      if (message && root?.isConnected) undoFlashes.push(showFlash(message, { durationMs: 10000, tone: failed ? 'danger' : 'neutral', action: undo ? { label: 'Undo', onclick: () => runBulk(undo) } : undefined }));
+    }).then(async () => {
       await tick();
       if (document.activeElement === document.body) focusList();
     });
@@ -269,20 +277,30 @@
     const chosen = selectedSaved.map(person => ({ id: person.id, days: person.cadence?.frequency_days ?? null }));
     const changes = chosen.filter(person => person.days !== days).map(({ id }) => ({ id, days }));
     const skipped = chosen.filter(person => person.days === days).map(person => person.id);
+    bulkMessage = null;
     runBulk(async () => {
-      const { undo, error } = await writeContactLists(page.client, changes);
-      const who = error ? `${undo.length} of ${peopleCount(changes.length)}` : peopleCount(undo.length);
+      const { undo, already, error } = await writeContactLists(page.client, changes);
+      const who = error ? `${undo.length} of ${peopleCount(changes.length - already.length)}` : peopleCount(undo.length);
       const did = days === null ? `Stopped for ${who}` : `${who} set to ${CONTACT_LISTS.find(list => list.days === days)!.label.toLowerCase()}`;
-      const already = skipped.length ? ` (${skipped.length} already ${skipped.length === 1 ? 'was' : 'were'})` : '';
+      const count = skipped.length + already.length;
+      const unchanged = count ? ` (${count} already ${count === 1 ? 'was' : 'were'})` : '';
+      async function restore(remaining: typeof undo): Promise<BulkResult> {
+        const back = await writeContactLists(page.client, remaining);
+        const changed = remaining.map(change => change.id);
+        if (!back.error) return { changed };
+        const completed = back.undo.length + back.already.length;
+        return {
+          changed, failed: true,
+          message: `${completed} of ${peopleCount(remaining.length)} changed back. ${back.error}`,
+          undo: () => restore(remaining.slice(completed)),
+        };
+      }
       return {
-        message: error ? `${did}. ${error}` : `${undo.length ? did : 'Nothing changed'}${already}`,
+        message: error ? `${did}${unchanged}. ${error}` : `${undo.length ? did : 'Nothing changed'}${unchanged}`,
         failed: Boolean(error),
-        done: [...skipped, ...undo.map(change => change.id)],
-        changed: changes.map(change => change.id),
-        undo: undo.length ? async () => {
-          const back = await writeContactLists(page.client, undo);
-          return { changed: undo.map(change => change.id), failed: Boolean(back.error), message: back.error ? `${back.undo.length} of ${peopleCount(undo.length)} changed back. ${back.error}` : undefined };
-        } : undefined,
+        done: [...skipped, ...already, ...undo.map(change => change.id)],
+        changed: chosen.map(person => person.id),
+        undo: undo.length ? () => restore(undo) : undefined,
       };
     });
   }
@@ -311,13 +329,14 @@
   function moveSelected(move: Move, back: Move, fallback: string, describe: (names: string[]) => string): void {
     const chosen = selectedSaved;
     const ids = chosen.map(person => person.id);
+    bulkMessage = null;
     runBulk(async () => {
       const { moved, refused } = await attempt(move, ids, fallback);
       if (!moved) return { message: refused, failed: true, changed: ids };
       return {
         message: describe(chosen.filter(person => moved.includes(person.id)).map(person => person.display_name || `Person ${person.id}`)),
         done: ids,
-        changed: moved,
+        changed: ids,
         undo: moved.length ? async () => {
           const undone = await attempt(back, moved, "Couldn't undo.");
           return { changed: moved, failed: !undone.moved, message: undone.refused };
@@ -342,13 +361,16 @@
   async function startBulk(): Promise<void> {
     const ids = [...selection.explicitKeys].map((key) => /^cluster:([1-9][0-9]*)$/.exec(key)?.[1]).filter((id): id is string => id !== undefined).map(Number);
     if (ids.length < 2 || bulkPending || bulkConflict) return;
-    bulkIDs = ids; bulkCompleted = 0; bulkContext = controller.personMergeContextSnapshot();
-    await continueBulk();
+    bulkMessage = null;
+    const context = controller.personMergeContextSnapshot();
+    await queueBulk(async () => {
+      bulkIDs = ids; bulkCompleted = 0; bulkContext = context;
+      await continueBulk();
+    });
   }
   async function continueBulk(): Promise<void> {
     if (bulkIDs.length < 2) return;
     const { controller } = page;
-    bulkPending = true;
     try {
       while (bulkCompleted < bulkIDs.length - 1) {
         const next = bulkIDs[bulkCompleted + 1]!;
@@ -363,7 +385,6 @@
       selection.clear();
       bulkMessage = 'People are now treated as the same person.';
     } finally {
-      bulkPending = false;
       // Linking moves activity between people, even when navigation has unmounted this workspace.
       if (bulkCompleted > 0) await directory.reloadFirstPage();
     }
@@ -381,12 +402,14 @@
     await Promise.all([controller.reconcilePersonMerge(context), refreshProfiles()]);
   }
   async function merged(success: PersonMergeSuccess): Promise<void> {
-    controller.recordIdentityCacheState(success.result.identity_revision, success.result.cache_state);
-    bulkPending = true; bulkConflict = undefined;
-    if (soloPerson === success.result.merge.absorbed_person_id) onReplaceNavigation({ directoryPersonID: success.survivor.id });
-    page.onAnnounce?.(`Profiles merged into ${success.survivor.display_name}.`);
-    if (bulkContext) await reconcilePersonMerge(bulkContext);
-    await continueBulk();
+    await queueBulk(async () => {
+      controller.recordIdentityCacheState(success.result.identity_revision, success.result.cache_state);
+      bulkConflict = undefined;
+      if (soloPerson === success.result.merge.absorbed_person_id) onReplaceNavigation({ directoryPersonID: success.survivor.id });
+      page.onAnnounce?.(`Profiles merged into ${success.survivor.display_name}.`);
+      if (bulkContext) await reconcilePersonMerge(bulkContext);
+      await continueBulk();
+    });
   }
 </script>
 
@@ -444,7 +467,7 @@
   {:else}
   <PersonPage {...page} {directory} bind:details bind:selectedDate bind:domainYear bind:sort={fileSort} bind:filenameQuery bind:mimeFamilies
     onRecordDeleted={(deletedID) => void peopleDeleted([deletedID])}
-    onSplitCommitted={async (context) => { onDuplicatesChanged(); onReplaceNavigation({ directoryPersonID: context.sourcePersonID }); await directory.reconcilePersonSplit(context); await controller.reconcilePersonMerge(controller.personMergeContextSnapshot()); }}
+    onSplitCommitted={async (context) => { onDuplicatesChanged(); void loadGroups(); onReplaceNavigation({ directoryPersonID: context.sourcePersonID }); await directory.reconcilePersonSplit(context); await controller.reconcilePersonMerge(controller.personMergeContextSnapshot()); }}
     onReconcilePersonMerge={(context, participantsLinked, success) => participantsLinked ? refreshProfiles() : reconcilePersonMerge(context, success)}
     onIdentityChange={() => { onDuplicatesChanged(); return directory.reloadFirstPage(); }} durablePersonID={soloPerson} onBack={narrow ? close : undefined} />
   {/if}

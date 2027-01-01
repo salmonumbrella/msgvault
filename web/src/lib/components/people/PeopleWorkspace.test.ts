@@ -906,6 +906,7 @@ it.each([false, true])('refreshes duplicates and navigation after source binding
   let split = false;
   const saved = () => profile(7, split ? 5 : 4, savedEntry ? (split ? [2] : [1, 2]) : (split ? [] : [1]));
   const client = clientFor({
+    '/api/v1/person-groups': () => Response.json({ groups: [{ id: 3, name: 'Board', member_count: split ? 2 : 1 }] }),
     '/api/v1/people/9': () => Response.json(profile(9, 1, [1]), { headers: { ETag: '"person-9-r1"' } }),
     '/api/v1/people/9/profile/history': () => Response.json({ ...emptyProfile(profile(9, 1, [1])), observations: [] }),
     '/api/v1/people/7': () => Response.json(saved(), { headers: { ETag: `"person-7-r${saved().revision}"` } }),
@@ -925,7 +926,9 @@ it.each([false, true])('refreshes duplicates and navigation after source binding
     await fireEvent.click(await screen.findByRole('radio', { name: 'Details' }));
     const enrollment = await screen.findByRole('switch', { name: 'Write briefs for this person' }) as HTMLInputElement;
     await waitFor(() => expect(enrollment.checked).toBe(true));
+    await screen.findByRole('radio', { name: 'Board 1' });
     await act(async () => { split = true; await personPageCallbacks.split!({ sourcePersonID: 7, newPersonID: 9 }); });
+    await screen.findByRole('radio', { name: 'Board 2' });
     await waitFor(() => expect(onDuplicatesChanged).toHaveBeenCalled());
     await waitFor(() => expect(state.current.relationshipTarget).toBe(savedEntry ? 'cluster:2' : null));
     await waitFor(() => expect((screen.getByLabelText('Write briefs for this person') as HTMLInputElement).checked).toBe(false));
@@ -1427,9 +1430,10 @@ function renderCurated(routes: Parameters<typeof clientFor>[0], initial: Paramet
   const controller = new RelationshipsController(client, () => 'UTC'), directory = new DirectoryController(client), state = new ExploreState(null);
   state.commitNavigation({ workspace: 'relationships', ...initial });
   const navigate = (patch: Parameters<typeof state.commitNavigation>[0]) => { state.commitNavigation(patch); void view.rerender({ urlState: state.current }); };
-  const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: state.current, target: null, filesOpen: false, predicate: {}, onNavigate: navigate, onReplaceNavigation: navigate, onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
-  onTestFinished(() => { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); dismissFlash(); });
-  return { state, list: within(screen.getByRole('complementary', { name: 'People' })) };
+  const reviews = new DirectoryReviewController(client);
+  const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews, onDuplicatesChanged: vi.fn(), urlState: state.current, target: null, filesOpen: false, predicate: {}, onNavigate: navigate, onReplaceNavigation: navigate, onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
+  onTestFinished(() => { view.unmount(); reviews.destroy(); controller.destroy(); directory.destroy(); state.destroy(); dismissFlash(); });
+  return { state, reviews, list: within(screen.getByRole('complementary', { name: 'People' })) };
 }
 
 const listed = () => screen.queryAllByRole('row').map(row => row.querySelector('.name')!.textContent);
@@ -1465,6 +1469,10 @@ it('shows one choice of saved people at a time, with each contact list beside it
   expect(list.queryByRole('button', { name: /^Remove Keep in touch/ })).toBeNull();
   expect(screen.queryByText(/Keep-in-touch filters require/)).toBeNull();
 
+  await choose('Domains');
+  expect(state.current.relationshipFacet).toBe('domains');
+  expect(screen.queryByRole('button', { name: 'Remove On a contact list' })).toBeNull();
+  await choose('People');
   await choose('All');
   await waitFor(() => expect(listed()).toHaveLength(3));
   expect(state.current).toMatchObject({ directoryGroup: null, relationshipCadence: '', relationshipSaved: true });
@@ -1506,8 +1514,10 @@ it('sets a contact list on the people who are not on it, and undoes only them', 
   expect(await screen.findByText('Every 45 days')).toBeDefined();
 
   await select('Avi Stone');
+  server.people[1]!.days = 0;
   await pick('Keep in touch…', 'Every 2 months');
   await flashed('Nothing changed (1 already was)');
+  expect(screen.queryByText('List B')).toBeNull();
   expect(getFlashes().at(-1)!.action).toBeUndefined();
 });
 
@@ -1579,6 +1589,13 @@ it('archives and unarchives, undoing only the people it changed', async () => {
   undo();
   await waitFor(() => expect(listed()).toEqual(['Avi Stone']));
   expect(server.writes.slice(2)).toEqual([{ archived: false, person_ids: [8] }, { archived: true, person_ids: [8] }]);
+
+  await select('Avi Stone');
+  server.people[1]!.archived = false;
+  await press('Unarchive');
+  await flashed('Nothing changed');
+  expect(listed()).toEqual([]);
+  expect(getFlashes().at(-1)!.action).toBeUndefined();
 });
 
 it('shows why the server refused, and keeps the selection', async () => {
@@ -1616,4 +1633,53 @@ it('says when groups could not load, and still offers the other choices', async 
   expect(await list.findByText("Couldn't load groups.")).toBeDefined();
   expect(list.getByRole('radio', { name: 'All' })).toBeDefined();
   expect(list.getByRole('radio', { name: 'On a contact list' })).toBeDefined();
+});
+
+it('reloads group counts when a duplicate review merge completes', async () => {
+  const server = curated();
+  const { reviews } = renderCurated(server.routes);
+  await screen.findByRole('radio', { name: 'Board 1' });
+  server.people.splice(1, 1);
+  const survivor = profile(7, 2, [1, 2]);
+  reviews.lastMerge = { candidateID: 1, survivor, result: mergeResult(survivor), responseETag: null };
+  await screen.findByRole('radio', { name: 'Board 0' });
+});
+
+it('queues Undo behind Delete and keeps the deletion result', async () => {
+  const server = curated();
+  let finish!: (response: Response) => void;
+  server.routes['/api/v1/people/8'] = () => new Promise<Response>(resolve => { finish = resolve; });
+  renderCurated(server.routes);
+  await select('Ada Rivers');
+  await press('Archive');
+  await flashed('Archived 1 person');
+  await select('Avi Stone');
+  await press('Delete');
+  await press('Confirm delete');
+  await waitFor(() => expect(finish).toBeDefined());
+  undo();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(server.writes).toHaveLength(1);
+  finish(new Response(null, { status: 204 }));
+  await waitFor(() => expect(server.writes).toHaveLength(2));
+  expect(screen.getByText('1 deleted.')).toBeDefined();
+});
+
+it('counts stale matches as already set and retries only the unfinished Undo', async () => {
+  const server = curated();
+  renderCurated(server.routes);
+  await select('Ada Rivers', 'Avi Stone', 'Bea Lund');
+  server.people[0]!.days = 365;
+  await pick('Keep in touch…', 'Every year');
+  await flashed('2 people set to every year (1 already was)');
+  expect(screen.queryByRole('button', { name: 'Clear selection' })).toBeNull();
+  const path = '/api/v1/people/9/attributes/contact_frequency';
+  const write = server.routes[path]!;
+  server.routes[path] = () => Response.json({ message: 'Conflict' }, { status: 409 });
+  undo();
+  await flashed('1 of 2 people changed back. Conflict');
+  server.routes[path] = write;
+  undo();
+  await waitFor(() => expect(server.people.map(person => person.days)).toEqual([365, 60, 45]));
+  expect(server.writes.slice(3)).toEqual([{ id: 8, days: 60 }, { id: 9, days: 45 }]);
 });

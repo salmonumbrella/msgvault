@@ -68,7 +68,7 @@ it.each([
 ])('undoes $before → $days by writing back what was there', async ({ before, days }) => {
   const held = server(new Map(before === null ? [] : [[7, before]]));
   const result = await writeContactLists(held.client, [{ id: 7, days }]);
-  expect(result).toEqual({ undo: [{ id: 7, days: before }], error: null });
+  expect(result).toEqual({ undo: [{ id: 7, days: before }], already: [], error: null });
   expect((await writeContactLists(held.client, result.undo)).error).toBeNull();
   expect(held.days.get(7) ?? null).toBe(before);
   expect(held.requests).toHaveLength(2);
@@ -93,7 +93,13 @@ it('stops at the first failure and returns undo only for completed writes', asyn
   });
   const changes = [7, 8, 9].map(id => ({ id, days: CONTACT_LISTS[1].days }));
   expect(await writeContactLists(client, changes)).toEqual({
-    undo: [{ id: 7, days: null }], error: 'Conflict',
+    undo: [{ id: 7, days: null }], already: [], error: 'Conflict',
   });
   expect(paths).toEqual([7, 8].map(id => `/api/v1/people/${id}/attributes/contact_frequency`));
+});
+
+it('leaves an absent interval and a matching interval out of Undo', async () => {
+  const { client } = server(new Map([[8, 60]]));
+  expect(await writeContactLists(client, [{ id: 7, days: null }, { id: 8, days: 60 }]))
+    .toEqual({ undo: [], already: [7, 8], error: null });
 });

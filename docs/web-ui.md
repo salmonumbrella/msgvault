@@ -655,6 +655,9 @@ To change several saved people, select them here and use the bar at the bottom:
 | **Archive** | Hides them from your saved people | Brings them back |
 | **Unarchive**, in **Archived people** | Brings them back | Archives them again |
 
+You can archive or unarchive up to 500 people at a time, or add them to or
+remove them from a group.
+
 **Delete** is in the same bar. It is permanent and has no **Undo**.
 
 A message says what changed and offers **Undo** for a few seconds. Undo leaves

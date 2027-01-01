@@ -17,9 +17,11 @@ interface ContactListChange {
 
 export async function writeContactLists(client: APIClient, changes: readonly ContactListChange[]): Promise<{
   undo: ContactListChange[];
+  already: number[];
   error: string | null;
 }> {
   const undo: ContactListChange[] = [];
+  const already: number[] = [];
   try {
     for (const { id, days } of changes) {
       const path = { id, slug: 'contact_frequency' };
@@ -30,11 +32,13 @@ export async function writeContactLists(client: APIClient, changes: readonly Con
           }, undefined, client);
       // Nothing to clear means the person is already on no list.
       const cleared = days === null && response.error?.error === 'attribute_value_not_found';
-      if (!response.data && !cleared) return { undo, error: errorMessage(response.error, 'Could not update contact list.') };
-      undo.push({ id, days: response.data?.superseded?.value.integer ?? null });
+      if (!response.data && !cleared) return { undo, already, error: errorMessage(response.error, 'Could not update contact list.') };
+      const previous = response.data?.superseded?.value.integer ?? null;
+      if (previous === days) already.push(id);
+      else undo.push({ id, days: previous });
     }
   } catch (cause) {
-    return { undo, error: errorMessage(cause, 'Could not update contact list.') };
+    return { undo, already, error: errorMessage(cause, 'Could not update contact list.') };
   }
-  return { undo, error: null };
+  return { undo, already, error: null };
 }
