@@ -113,6 +113,8 @@ func TestLocate(t *testing.T) {
 		{Address{StreetAddress: "Lisbon", CountryName: "Portugal"}, ""},
 		{Address{StreetAddress: "Home", CountryName: "Canada"}, ""},
 		{Address{StreetAddress: "350 Broadway", CountryCode: "US"}, ""},
+		{Address{FreeText: "Example Hall, San Jose, CA"}, "San Jose, California, United States"},
+		{Address{FreeText: "Example Hall, Santa Cruz, CA"}, "Santa Cruz, California, United States"},
 	}
 	var addresses []Address
 	for _, tt := range tests {

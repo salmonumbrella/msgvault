@@ -254,12 +254,21 @@ func (d *placeNames) resolve(a Address, p []addressPart, candidates map[string][
 	return place
 }
 
-// foreignRegion reports a town followed by a region outside ids, as in
+// foreignRegion reports a town followed by a peer region outside ids, as in
 // Toronto, Ontario, CA, where the code after them is a country.
-func (d *placeNames) foreignRegion(p []addressPart, ids []string) bool {
+func (d *placeNames) foreignRegion(p []addressPart, end string, ids []string) bool {
 	regions := d.qualifiers[p[len(p)-1].name]
-	return len(p) > 1 && !p[len(p)-2].numbered && len(regions) > 0 &&
+	return len(p) > 1 && !p[len(p)-2].numbered && slices.ContainsFunc(regions, d.peer(end, ids)) &&
 		!slices.ContainsFunc(regions, func(id string) bool { return slices.Contains(ids, id) })
+}
+
+// peer matches regions of the country end names, or of a country with a state in ids.
+func (d *placeNames) peer(end string, ids []string) func(string) bool {
+	named := d.canonical("", end).country
+	return func(id string) bool {
+		country, _, _ := strings.Cut(id, ".")
+		return country == named || slices.ContainsFunc(ids, func(s string) bool { return strings.HasPrefix(s, country+".") })
+	}
 }
 
 func (d *placeNames) fullRegion(name string, ids []string) bool {
@@ -314,7 +323,7 @@ func (d *placeNames) locate(p []addressPart, address placeQualifier, declared bo
 
 	// CA can mean California or Canada. Prefer a town in the region.
 	end, p := p[len(p)-1].name, p[:len(p)-1]
-	if ids := d.qualifiers[end]; len(ids) != 0 && !d.foreignRegion(p, ids) {
+	if ids := d.qualifiers[end]; len(ids) != 0 && !d.foreignRegion(p, end, ids) {
 		if town := find(p, placeQualifier{allowed: ids}); town.Label != "" {
 			return town
 		}
