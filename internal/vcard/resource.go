@@ -534,6 +534,8 @@ func placeVersionProperty(properties []Property, version Version) ([]Property, e
 	return properties, nil
 }
 
+const UnnamedContact = "Unnamed Contact"
+
 // ensureRenderedFullName derives the mandatory FN from N when the card has
 // none. DERIVED (RFC 6350 §5.9) marks the synthesized value in vCard 4.0; the
 // parameter does not exist in 3.0, whose FN is simply the derived text.
@@ -584,7 +586,7 @@ func ensureRenderedFullName(properties []Property, version Version) ([]Property,
 			}
 		}
 	}
-	fullName, err := NewProperty("", "FN", "Unnamed Contact")
+	fullName, err := NewProperty("", "FN", UnnamedContact)
 	if err == nil {
 		if version == Version40 {
 			if derived, err := NewParameter("DERIVED", "true"); err == nil {

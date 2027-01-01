@@ -1,13 +1,18 @@
 package api
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/agentgrant"
+	"go.kenn.io/msgvault/internal/apiprotocol"
 )
 
 func apiV1PolicyOperations(t *testing.T) map[string]*huma.Operation {
@@ -79,4 +84,21 @@ func TestLegacyOperationAdmissionIsPreserved(t *testing.T) {
 		assert.Equal(wantRemoteRead[id] || wantRemoteWrite[id], remoteClientOperationAllowed(id, true), "%s", id)
 		assert.Equal(read.permission, operationPolicies[id].AgentReadPermission, "%s", id)
 	}
+}
+
+func TestExportPeopleVCardsOwnerOnly(t *testing.T) {
+	t.Parallel()
+	policy, ok := operationPolicies["exportPeopleVCards"]
+	require.True(t, ok)
+	assert.Equal(t, OperationPolicy{}, policy)
+	srv, reg := newAgentTokenTestServer(t)
+	t.Cleanup(reg.Close)
+	src := agentgrant.SourceRef{ID: 1, Type: "imap", Identifier: "alice@example.com"}
+	_, secret, _, err := reg.Issue("reader", []agentgrant.Permission{agentgrant.PermissionSearchRead}, []agentgrant.SourceRef{src}, time.Time{})
+	require.NoError(t, err)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/people/vcards", nil)
+	req.Header.Set(apiprotocol.AgentTokenHeader, secret)
+	rec := httptest.NewRecorder()
+	srv.Router().ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
 }

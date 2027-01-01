@@ -10,7 +10,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -3943,7 +3942,7 @@ func (s *Server) handleGetAttachmentContent(w http.ResponseWriter, r *http.Reque
 	if withheld {
 		filename = verification.Masked
 	}
-	w.Header().Set("Content-Disposition", contentDisposition(filename))
+	w.Header().Set("Content-Disposition", apiwire.ContentDisposition(filename))
 	w.Header().Set("Content-Length", strconv.FormatInt(contentLength, 10))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
@@ -3991,23 +3990,6 @@ func openLooseAttachmentContent(attachmentsDir, contentHash, storagePath string)
 
 func resolveRecordedAttachmentPath(attachmentsDir, storagePath string) (string, error) {
 	return attachmentstore.ResolveRecordedPath(attachmentsDir, storagePath)
-}
-
-func contentDisposition(filename string) string {
-	if filename == "" {
-		return "attachment"
-	}
-	ascii := strings.Map(func(r rune) rune {
-		if r < 0x20 || r >= 0x7f || r == '"' || r == '\\' {
-			return '_'
-		}
-		return r
-	}, filename)
-	value := fmt.Sprintf("attachment; filename=%q", ascii)
-	if ascii != filename {
-		value += "; filename*=UTF-8''" + url.PathEscape(filename)
-	}
-	return value
 }
 
 func (s *Server) handleSearchByDomains(w http.ResponseWriter, r *http.Request) {

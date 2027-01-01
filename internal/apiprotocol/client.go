@@ -6,6 +6,10 @@ import (
 )
 
 const (
+	VCardsWrittenHeader       = "X-Msgvault-Cards-Written"
+	VCardDetailsOmittedHeader = "X-Msgvault-Details-Omitted"
+	VCardPeopleSkippedHeader  = "X-Msgvault-People-Skipped"
+
 	ClientClassHeader       = "X-Msgvault-Client"
 	ClientClassCLI          = "cli"
 	DeduplicatePlanProtocol = "explicit-backfill-v1"

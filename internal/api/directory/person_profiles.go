@@ -71,6 +71,7 @@ type DirectoryPeopleResponse struct {
 }
 
 func (resolve Routes) RegisterPersonProfileRoutes(api huma.API) {
+	resolve.registerPeopleVCards(api)
 	list := apiwire.NewOperation("listPeople", http.MethodGet, "/people", "List durable person profiles")
 	list.Description = "Durable people are curated profiles; /api/v1/participants exposes observed analytical groupings. " +
 		"The listing is deliberately unpaginated: persons exist only through explicit promotion, so the set stays small."

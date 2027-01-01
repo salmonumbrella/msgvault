@@ -934,7 +934,7 @@ func (s *Server) handleGetFileContent(w http.ResponseWriter, r *http.Request) {
 		contentType = "application/octet-stream"
 	}
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Disposition", contentDisposition(file.Filename))
+	w.Header().Set("Content-Disposition", apiwire.ContentDisposition(file.Filename))
 	w.Header().Set("Content-Length", strconv.FormatInt(length, 10))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, copyErr := io.Copy(w, content)

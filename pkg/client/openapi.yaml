@@ -32418,6 +32418,78 @@ paths:
       summary: List saved people in tier 1 or 2
       tags:
         - API
+  /api/v1/people/vcards:
+    get:
+      operationId: exportPeopleVCards
+      parameters:
+        - description: Up to 500 unique person IDs, comma-separated in export order. Omit for all saved people.
+          in: query
+          name: ids
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            text/vcard:
+              schema:
+                format: binary
+                type: string
+                x-contentMediaType: application/octet-stream
+          description: OK
+          headers:
+            X-Msgvault-Cards-Written:
+              description: Cards written
+              schema:
+                type: integer
+            X-Msgvault-Details-Omitted:
+              description: Inferred or sensitive details left out
+              schema:
+                type: integer
+            X-Msgvault-People-Skipped:
+              description: People skipped for lack of a usable name
+              schema:
+                type: integer
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Download saved people as vCard 4.0 (owner only)
+      tags:
+        - API
   /api/v1/people/who-knows:
     get:
       description: "Ranks saved people, then unsaved contacts, by how many recent full-text matching messages they wrote plus matching declared ask_me_about topics. Each entry cites its messages. limits lists each way the search came up short: pool_full when more messages matched beyond the search pool, partial_index when full-text search was unavailable and fell back to subjects and snippets, and declared_truncated when declared topics were searched only in part. A message's From address is not a verified identity unless its citation has sender_authenticated."
