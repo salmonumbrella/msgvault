@@ -17,6 +17,7 @@ searchable.
 | I want to… | Start here |
 |---|---|
 | Import a local address book | [Import a contacts file](#import-a-contacts-file) |
+| Save a contact card someone sent me | [Save a contact card from a message](#save-a-contact-card-from-a-message) |
 | Save someone you have never messaged | [Create a person](#create-a-person) |
 | Save an observed contact's details or notes | [Promote a profile](#promote-a-durable-person) |
 | See which conversations still need an answer | [Open loops](open-loops.md) |
@@ -150,6 +151,31 @@ even after a merge. If an address has moved to someone else, the entry goes
 to review without creating another person. Any change to the file starts a
 fresh comparison by address. Contacts with no address or only a shared one
 can appear twice.
+
+## Save a contact card from a message
+
+When someone sends you a contact card (a `.vcf` file) by email or chat, you can
+save it in the Web UI without downloading it:
+
+1. Open the message, or open the file in **Files**, and select **Save
+   contact…** by the file.
+2. Check the preview. It shows who is new or already saved, and saves nothing.
+3. Select **Save**, or **Cancel** to leave the archive unchanged.
+4. If entries need review, select **Review possible duplicates**.
+
+The dialog stays open until the save finishes. If msgvault can't confirm the
+save, select **Save again** to finish it or see the result.
+
+Matching and the details kept are the same as when you
+[import a contacts file](#import-a-contacts-file). In **Settings › Contacts**,
+the file name under **Recent imports** links to the message. If the message is
+deleted from the archive, the import stays listed without a link.
+
+The button appears only when msgvault has the file's contents, and not on
+places shared from iMessage (`.loc.vcf`). The file can hold up to 20 cards,
+counting groups and unreadable cards, and weigh up to 10 MiB. For more cards,
+download the file and import it in **Settings › Contacts**. Split a larger file
+and import each part there.
 
 ## Create a person
 
