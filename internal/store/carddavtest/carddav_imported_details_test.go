@@ -34,6 +34,98 @@ func typedAddress(t *testing.T, st *store.Store, id int64) *store.PersonAddress 
 	return row
 }
 
+func TestCardDAVAddressCleanup(t *testing.T) {
+	for _, tc := range []struct {
+		name                                    string
+		imported, twoBooks, rename, unsubscribe bool
+	}{
+		{name: "delete card"},
+		{name: "unsubscribe", unsubscribe: true},
+		{name: "two books", twoBooks: true},
+		{name: "imported", imported: true, twoBooks: true},
+		{name: "renamed", imported: true, twoBooks: true, rename: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			st := testutil.NewTestStore(t)
+			books := discoverTwoCardDAVBooks(t, st)
+			account, err := carddavrepo.New(st.Core()).GetAccountForBook(ctx, books[0].ID)
+			require.NoError(t, err)
+			uid := "10000000-0000-4000-8000-000000000001"
+			var id int64
+			if !tc.imported {
+				person, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Local"})
+				require.NoError(t, err)
+				uid, id = person.VCardUID, person.ID
+			}
+			apply := func(book carddavrecord.AddressBook) carddavrecord.RemoteResource {
+				t.Helper()
+				require.NoError(t, st.SetCardDAVBookRolesContext(ctx, book.ID, store.CardDAVBookRoles{IsSubscribed: true}, nil))
+				card := carddavrecord.RemoteResource{
+					Href: book.CanonicalURL + "ada.vcf", RemoteUID: uid, RemoteETag: `"one"`,
+					DisplayName: "Ada", SemanticHash: "original",
+					RemoteBody: []byte("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:" + uid + "\r\nFN:Ada\r\nADR:;;Road;;;;\r\nEND:VCARD\r\n"),
+				}
+				carddavfixture.ApplyParticipantBindingCards(t, st, *account, book, card)
+				return card
+			}
+			card := apply(books[0])
+			person := carddavfixture.BindingCardPerson(t, st, books[0], card.Href)
+			if tc.imported {
+				id = person.ID
+			} else {
+				require.Equal(t, id, person.ID)
+			}
+			profile := func() store.PersonProfile { return storetest.MustPersonSnapshot(t, st, id).Profile }
+			before := profile()
+			require.Len(t, before.Addresses, 1)
+			require.Equal(t, new("Road"), before.Addresses[0].StreetAddress)
+			book := books[0]
+			if tc.twoBooks {
+				book = books[1]
+				card = apply(book)
+				if tc.rename {
+					_, err := st.UpdatePersonDisplayNameContext(ctx, id, before.Person.Revision, new("Local"))
+					require.NoError(t, err)
+					before = profile()
+				}
+				require.NoError(t, st.SetCardDAVBookRolesContext(ctx, books[0].ID, store.CardDAVBookRoles{}, nil))
+				remaining := profile()
+				require.Equal(t, before.Person.DisplayName, remaining.Person.DisplayName)
+				require.Len(t, remaining.Addresses, 1)
+				require.Equal(t, &card.Href, remaining.Addresses[0].Envelope.SourceResourceUID)
+			}
+			if tc.imported {
+				card.RemoteBody = bytes.Replace(card.RemoteBody, []byte("Road"), []byte("Path"), 1)
+				card.SemanticHash, card.RemoteETag = "changed", `"two"`
+				carddavfixture.ApplyParticipantBindingCards(t, st, *account, book, card)
+				updated := profile()
+				require.Len(t, updated.Addresses, 1)
+				require.Equal(t, new("Path"), updated.Addresses[0].StreetAddress)
+			}
+			if tc.unsubscribe {
+				require.NoError(t, st.SetCardDAVBookRolesContext(ctx, book.ID, store.CardDAVBookRoles{}, nil))
+			} else {
+				_, err := st.ApplyCardDAVSyncPlanContext(ctx, carddavrecord.SyncPlan{
+					AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
+					SyncRevision: carddavfixture.CurrentBook(t, st, book).SyncRevision, RemovedHrefs: []string{card.Href},
+				})
+				require.NoError(t, err)
+			}
+			if tc.imported && !tc.rename {
+				_, err := st.GetPersonContext(ctx, id)
+				require.ErrorIs(t, err, store.ErrPersonNotFound)
+				return
+			}
+			after := profile()
+			assert.Equal(t, new("Local"), after.Person.DisplayName)
+			assert.Empty(t, after.Addresses)
+			assert.Equal(t, before.Names, after.Names)
+			assert.Equal(t, before.ContactPoints, after.ContactPoints)
+		})
+	}
+}
+
 func TestCardDAVAddressLifeCycle(t *testing.T) {
 	for _, action := range []string{"change", "remove line", "move", "delete card", "remove book", "ignore book", "account change", "account change shared"} {
 		t.Run(action, func(t *testing.T) {

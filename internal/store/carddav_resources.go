@@ -904,7 +904,7 @@ func (s *Store) applyCardDAVResourceTx(
 		}
 		projectionRebased = true
 	}
-	if personID != nil && personRevision == nil {
+	if personID != nil && personRevision == nil && mode != cardDAVRebaseAddressesOnly {
 		var revision int64
 		if err := tx.QueryRowContext(ctx, `SELECT revision FROM persons WHERE id = ?`, *personID).Scan(&revision); err != nil {
 			return false, false, fmt.Errorf("load CardDAV-bound person revision: %w", err)
@@ -942,10 +942,11 @@ func (s *Store) applyCardDAVResourceTx(
 			remote_uid = NULLIF(?, ''), remote_etag = ?, remote_body = ?,
 			remote_semantic_hash = ?, local_hash = ?, mapping_status = ?,
 			mapping_revision = mapping_revision + 1, governance = ?, person_id = ?,
-			person_revision_at_bind = ?, owns_display_name = ?, updated_at = `+s.dialect.Now()+`
+			person_revision_at_bind = CASE WHEN ? THEN person_revision_at_bind ELSE ? END,
+			owns_display_name = ?, updated_at = `+s.dialect.Now()+`
 			WHERE id = ?`, input.RemoteUID, input.RemoteETag, input.RemoteBody,
 			input.SemanticHash, localHash, status, governance,
-			nullableVCardInt64(personID), nullableVCardInt64(personRevision), ownsDisplayName, resourceID)
+			nullableVCardInt64(personID), mode == cardDAVRebaseAddressesOnly, nullableVCardInt64(personRevision), ownsDisplayName, resourceID)
 	}
 	if err != nil {
 		return false, false, fmt.Errorf("save CardDAV resource ledger: %w", err)
@@ -1852,6 +1853,13 @@ func (s *Store) rebaseCardDAVImportedProjectionTx(
 			}
 		}
 	}
+	// A matched card's address update must carry forward only current cleanup
+	// baselines. A nil baseline protects a local edit after another book left.
+	if mode == cardDAVRebaseAddressesOnly {
+		if err := s.advanceCardDAVAutomaticBindingBaselineTx(ctx, tx, personID); err != nil {
+			return false, err
+		}
+	}
 	if err := s.bumpPersonRevisionsTx(ctx, tx, personID); err != nil {
 		return false, err
 	}
@@ -2546,8 +2554,7 @@ func (s *Store) personHasCardDAVImportedProjectionTx(
 		SELECT 1 FROM person_names WHERE person_id = ? AND source = ?
 		UNION ALL
 		SELECT 1 FROM person_contact_points WHERE person_id = ? AND source = ?
-		UNION ALL SELECT 1 FROM person_addresses WHERE person_id = ? AND source = ?
-	)`, personID, ProvenanceCardDAVImport, personID, ProvenanceCardDAVImport, personID, ProvenanceCardDAVImport).Scan(&imported)
+	)`, personID, ProvenanceCardDAVImport, personID, ProvenanceCardDAVImport).Scan(&imported)
 	if err != nil {
 		return false, fmt.Errorf("check CardDAV imported person projection: %w", err)
 	}
