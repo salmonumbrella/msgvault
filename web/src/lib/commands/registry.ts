@@ -26,6 +26,7 @@ export const COMMAND_DEFINITIONS = [
   command('open-grouping', 'Open grouping controls', ['g'], 'Analyze'),
   command('change-sort', 'Change sort', ['s'], 'Analyze'),
   command('reverse-sort', 'Reverse time order', ['r'], 'Analyze'),
+  command('open-keep-in-touch', 'Open Keep in touch on a person’s page', ['t'], 'People'),
   command('open-keyboard-help', 'Open searchable keyboard help', ['shift+/'], 'Help'),
   command('open-command-palette', 'Open command palette', ['mod+k'], 'Help')
 ] as const;

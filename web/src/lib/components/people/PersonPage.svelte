@@ -53,6 +53,8 @@
   const scope = $derived(domain ? { kind: 'domain' as const, domain } : controller.target === target && controller.canonicalID !== null ? { kind: 'person' as const, id: controller.canonicalID } : undefined);
   const profileID = $derived(durablePersonID ?? person?.profile?.id ?? null);
   const savedProfile = $derived(directory.selectedPersonID === profileID ? directory.profile : null);
+  // A failed reread of either would leave or pair a wrong due date.
+  const contactState = $derived(savedProfile && !savedProfile.attributesError && !directory.detail?.errors.contactState ? directory.detail?.contactState : undefined);
   const savedEntity = $derived(profileID !== null && directory.selectedPersonID === profileID ? directory.entity : null);
   $effect(() => {
     void savedProfile;
@@ -120,7 +122,7 @@
 
 <section class="person-page" role="group" aria-label="Person page" {@attach overlayScrollbars()}>
   {#if durablePersonID !== null || (detail && !controller.detailMissing)}
-    <PersonHeader {client} {name} {email} domain={Boolean(domain)} profile={profileID === null ? null : savedProfile} {role} bind:reported={headerConflict} {onBack} {onAnnounce} onOpenDetails={() => details = true}>
+    <PersonHeader {client} {name} {email} domain={Boolean(domain)} profile={profileID === null ? null : savedProfile} {contactState} {role} bind:reported={headerConflict} {onBack} {onAnnounce} onOpenDetails={() => details = true}>
       {#snippet actions()}
         {#if !domain}<Button label="Merge with…" onclick={() => mergeOpen = true} />{/if}
         {#if profileID !== null && savedProfile}{#key savedProfile}<PersonRecordActions {client} controller={savedProfile} personID={profileID} {name} identifiers={person?.identifiers} {role} onOpenPerson={onOpenDirectoryPerson} {onAnnounce} onDeleted={onRecordDeleted} {onSplitCommitted} {onOpenCardDAVConflict} {onOpenCardDAVSettings} onSetUpTracking={sweepConfigured === false ? () => onOpenSettings?.('people_catalog') : undefined} />{/key}

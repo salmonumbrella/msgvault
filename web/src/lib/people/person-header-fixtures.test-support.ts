@@ -2,6 +2,13 @@ import { vi } from 'vitest';
 import type { PersonContactPoint } from '../api/generated/models';
 import { envelope } from '../directory/entity-fixtures.test-support';
 
+export function frequencyDefinition(slug = 'contact_frequency') {
+  return {
+    id: 3, slug, universal_id: '34b52841-dcf5-40c6-a24e-628b049e85b2', value_type: 'integer', cardinality: 'single',
+    is_active: true, api_mutable: true, ui_creatable: true, ui_editable: true, options: { unit: 'days' },
+  };
+}
+
 export function point(address_kind: string, original_value: string, uri?: string, id = 1): PersonContactPoint {
   return {
     person_id: 7, envelope: envelope(id), address_kind, original_value, uri,

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { PersonProfilePatchRequest } from '../../api/generated/models';
 import { createAPIClient } from '../../api/client';
@@ -7,7 +7,8 @@ import type { DirectoryReadBundle } from '../../directory/models';
 import { DirectoryProfileController } from '../../directory/profile-controller.svelte';
 import { emptyProfile } from '../../directory/profile-fixtures.test-support';
 import PersonHeader from './PersonHeader.svelte';
-import { fakeImageCodec, photo, point } from '../../people/person-header-fixtures.test-support';
+import { contactFrequency } from '../../people/keep-in-touch';
+import { fakeImageCodec, frequencyDefinition, photo, point } from '../../people/person-header-fixtures.test-support';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -23,31 +24,42 @@ function tag(id: number, value: string) {
   return { person_id: 7, envelope: envelope(id), original_value: value, normalized_value: value.toLowerCase() };
 }
 
-/** A daemon that applies the header's patches, or answers each write with `failure`. */
-function setup(profile: Profile, failure?: { status: number; error: string }) {
+/** A daemon that applies the header's writes, or answers each one with `failure`. A renamed field keeps its ID. */
+function setup(profile: Profile, failure?: { status: number; error: string }, days?: number) {
   const writes: Request[] = [], reads: string[] = [];
   let revision = 1, nextID = 100;
   const etag = () => ({ headers: { ETag: `"person-7-r${revision}"` } });
   const definition = { id: 2, slug: 'pronouns', universal_id: '5260f45d-7647-4929-9f06-7ebd4d0bd654', is_active: true, options: {} };
-  const attributes = { person_id: 7, attributes: [{ definition, current: [{ value: { type: 'text', text: 'they/them' } }], history: [] }] };
+  const frequency = frequencyDefinition('frequency_2');
+  const interval = (value: number) => ({ id: ++nextID, definition_id: 3, value: { type: 'integer', integer: value } });
+  const attributes = { person_id: 7, attributes: [
+    { definition, current: [{ value: { type: 'text', text: 'they/them' } }], history: [] },
+    { definition: frequency, current: days ? [interval(days)] : [], history: [] },
+  ] };
   const client = createAPIClient(async input => {
     const request = requestOf(input), path = pathOf(request);
-    if (request.method === 'PATCH') {
+    if (request.method !== 'GET') {
       writes.push(request.clone());
       if (failure) {
         // The daemon has moved on; a reload reads the newer revision.
         revision = 9;
         return Response.json({ error: failure.error, message: 'stale revision' }, { status: failure.status });
       }
+      if (request.method !== 'PATCH') {
+        const group = attributes.attributes[1]!, superseded = group.current[0];
+        group.current = request.method === 'PUT' ? [interval((await request.json()).value.integer)] : [];
+        return Response.json({ value: group.current[0], superseded });
+      }
       const patch = await request.json();
       revision += 1;
       if (path.endsWith('/profile')) {
-        const { media, contact_points, categories } = patch as PersonProfilePatchRequest;
+        const { media, contact_points, categories, dates } = patch as PersonProfilePatchRequest;
         const keep = <T extends { envelope: { id: number } }>(rows: T[], gone: number[] = []) => rows.filter(row => !gone.includes(row.envelope.id));
         profile = {
           ...profile,
           media: keep(profile.media, media?.supersede),
           contact_points: [...keep(profile.contact_points, contact_points?.supersede), ...(contact_points?.add ?? []).map(added => link(++nextID, added.uri!))],
+          dates: keep(profile.dates, dates?.supersede),
           categories: [...keep(profile.categories, categories?.supersede), ...(categories?.add ?? []).map(added => tag(++nextID, added.original_value))],
         };
         return Response.json(profile, etag());
@@ -60,11 +72,11 @@ function setup(profile: Profile, failure?: { status: number; error: string }) {
     if (path === '/api/v1/people/7') return Response.json(profile.person, etag());
     if (path === '/api/v1/people/7/profile') return Response.json(profile, etag());
     if (path === '/api/v1/people/7/attributes') return Response.json(attributes);
-    if (path === '/api/v1/attribute-definitions') return Response.json({ definitions: [definition] });
+    if (path === '/api/v1/attribute-definitions') return Response.json({ definitions: [definition, frequency] });
     return Response.json({ person_id: 7 });
   });
   const controller = new DirectoryProfileController(client, 7, {
-    person: profile.person, structuredProfile: profile, attributes: attributes as unknown as DirectoryReadBundle['attributes'],
+    person: profile.person, structuredProfile: profile, attributes: structuredClone(attributes) as unknown as DirectoryReadBundle['attributes'],
     etags: { person: '"person-7-r1"', structuredProfile: '"person-7-r1"' }, errors: {},
   });
   const onAnnounce = vi.fn(), onOpenDetails = vi.fn();
@@ -86,7 +98,7 @@ it('offers one keyboard stop for details and no edits for an unsaved person', as
   const onOpenDetails = vi.fn();
   const view = render(PersonHeader, { client: createAPIClient(), name: 'Example Person', onOpenDetails });
   try {
-    for (const name of ['Change photo', '+ link', '+ tag']) expect(screen.queryByRole('button', { name })).toBeNull();
+    for (const name of ['Change photo', '+ link', '+ tag', 'Keep in touch']) expect(screen.queryByRole('button', { name })).toBeNull();
     expect(view.container.querySelector('input[type="file"]')).toBeNull();
     expect(screen.getAllByRole('button').filter(button => button.tabIndex >= 0)).toHaveLength(1);
     await fireEvent.click(screen.getByRole('button', { name: 'Example Person' }));
@@ -315,5 +327,125 @@ it('offers Reload after a revision conflict and keeps the typed tag', async () =
   await waitFor(() => expect(screen.queryByText('This person changed since you opened it.')).toBeNull());
   expect(controller.canWriteProfile).toBe(true);
   expect((screen.getByRole('textbox', { name: 'Add tags' }) as HTMLInputElement).value).toBe('climbing');
+  view.unmount();
+});
+
+async function openMenu(trigger: string | RegExp): Promise<void> {
+  await fireEvent.click(screen.getByRole('button', { name: trigger }));
+}
+
+it('saves a custom number of days under the field\u2019s own name', async () => {
+  const { view, writes } = setup(savedProfile());
+  await openMenu('Keep in touch');
+  expect(screen.queryByRole('menuitem', { name: 'Stop' })).toBeNull();
+  await fireEvent.click(screen.getByRole('menuitem', { name: 'Custom…' }));
+  const days = screen.getByRole('spinbutton', { name: 'Days between contacts (1 to 3660)' });
+  const save = screen.getByRole('button', { name: 'Save' });
+  expect(days.getAttribute('inputmode')).toBe('numeric');
+  for (const value of ['4000', '0']) {
+    await fireEvent.focus(days);
+    await fireEvent.input(days, { target: { value } });
+    expect(save).toHaveProperty('disabled', true);
+    await fireEvent.blur(days);
+    expect(days).toHaveProperty('value', value);
+    expect(days.getAttribute('aria-invalid')).toBe('true');
+    expect(save).toHaveProperty('disabled', true);
+  }
+  await fireEvent.input(days, { target: { value: '45' } });
+  await fireEvent.keyDown(days, { key: 'Enter', isComposing: true });
+  expect(writes).toHaveLength(0);
+  expect(screen.getByRole('spinbutton')).toBe(days);
+  await fireEvent.keyDown(days, { key: 'Enter' });
+  expect(await screen.findByRole('button', { name: /^Every 45 days/ })).toBeDefined();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(new URL(writes[0]!.url).pathname).toBe('/api/v1/people/7/attributes/frequency_2');
+  expect(await writes[0]!.json()).toEqual({ value: { type: 'integer', integer: 45 }, expected_value_id: 0, source: 'user' });
+  view.unmount();
+});
+
+async function enterCustomDays(value: string): Promise<HTMLInputElement> {
+  await openMenu('Keep in touch');
+  await fireEvent.click(screen.getByRole('menuitem', { name: 'Custom…' }));
+  const days = screen.getByRole('spinbutton') as HTMLInputElement;
+  await fireEvent.input(days, { target: { value } });
+  await fireEvent.keyDown(days, { key: 'Enter' });
+  return days;
+}
+
+it('keeps the Custom dialog and its number open when the save fails', async () => {
+  const { view, writes } = setup(savedProfile(), { status: 500, error: 'internal_error' });
+  const days = await enterCustomDays('49');
+  // A second Enter while the write is in flight adds nothing.
+  await fireEvent.keyDown(days, { key: 'Enter' });
+  const dialog = screen.getByRole('dialog', { name: 'Keep in touch' });
+  expect(await within(dialog).findByText("Couldn't save this person.")).toBeDefined();
+  expect(days.value).toBe('49');
+  expect(writes).toHaveLength(1);
+  expect(screen.getAllByText("Couldn't save this person.")).toHaveLength(1);
+  expect(within(dialog).queryByRole('button', { name: 'Reload' })).toBeNull();
+  await fireEvent.keyDown(days, { key: 'Enter' });
+  await waitFor(() => expect(writes).toHaveLength(2));
+  await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveProperty('disabled', false));
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  // With the dialog gone, the header says it.
+  expect(screen.getAllByText("Couldn't save this person.")).toHaveLength(1);
+  view.unmount();
+});
+
+it('offers Reload in the Custom dialog when the interval changed elsewhere', async () => {
+  const { view } = setup(savedProfile(), { status: 409, error: 'attribute_value_conflict' });
+  const days = await enterCustomDays('49');
+  const dialog = screen.getByRole('dialog', { name: 'Keep in touch' });
+  await fireEvent.click(await within(dialog).findByRole('button', { name: 'Reload' }));
+  await waitFor(() => expect(screen.queryByText('This person changed since you opened it.')).toBeNull());
+  expect(days.value).toBe('49');
+  expect(within(dialog).getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false);
+  view.unmount();
+});
+
+it('writes nothing for the checked list and still allows Stop after deactivation', async () => {
+  const { view, writes, controller } = setup(savedProfile(), undefined, 60);
+  await openMenu(/^List B/);
+  const checked = screen.getByRole('menuitemradio', { name: 'Every 2 months' });
+  expect(checked.getAttribute('aria-checked')).toBe('true');
+  await fireEvent.click(checked);
+  expect(writes).toHaveLength(0);
+
+  contactFrequency(controller.attributes)!.definition.is_active = false;
+  await view.rerender({ contactState: {
+    person_id: 7, computed_at: '', interaction_count: 1, stale: false, cadence_status: 'overdue',
+    last_contact_at: '2020-01-01T12:00:00Z', cadence_due_at: '2020-03-01T12:00:00Z',
+  } });
+  expect(screen.getByRole('note').textContent).toMatch(/Reach out: \d+ days overdue/);
+  await openMenu(/^List B/);
+  const lists = screen.getAllByRole('menuitemradio');
+  expect(lists).toHaveLength(4);
+  for (const list of lists) expect(list.getAttribute('aria-disabled')).toBe('true');
+  const stop = screen.getByRole('menuitem', { name: 'Stop' });
+  expect(stop.getAttribute('aria-disabled')).toBeNull();
+  await fireEvent.click(stop);
+  expect(await screen.findByRole('button', { name: 'Keep in touch' })).toBeDefined();
+  expect([writes[0]!.method, new URL(writes[0]!.url).searchParams.get('expected_value_id')]).toEqual(['DELETE', '101']);
+  view.unmount();
+});
+
+it('offers Reload when the interval changed elsewhere', async () => {
+  const { view } = setup(savedProfile(), { status: 409, error: 'attribute_value_conflict' });
+  await openMenu('Keep in touch');
+  await fireEvent.click(screen.getByRole('menuitemradio', { name: 'Every 3 weeks' }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Reload' }));
+  await waitFor(() => expect(screen.queryByText('This person changed since you opened it.')).toBeNull());
+  view.unmount();
+});
+
+it('shows a date of death and no reminder for a contact state without a due date', async () => {
+  const profile = savedProfile();
+  profile.dates.push({ person_id: 7, date_kind: 'death', date: { year: 2020 }, original_value: '2020', envelope: envelope(8, { source: 'user' }) });
+  const { view } = setup(profile, undefined, 45);
+  await view.rerender({ contactState: { person_id: 7, computed_at: '', interaction_count: 1, stale: false, cadence_status: 'unknown', last_contact_at: '2020-01-01T12:00:00Z' } });
+  expect(screen.getByText('Died 2020')).toBeDefined();
+  expect(screen.queryByRole('note')).toBeNull();
+  expect(view.container.querySelector('.kit-avatar__ring-arc')).toBeNull();
   view.unmount();
 });

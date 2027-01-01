@@ -1068,6 +1068,24 @@ describe('AppShell', () => {
     state.destroy();
   });
 
+  it('focuses the Keep in touch trigger before clicking it with t', async () => {
+    window.history.replaceState(null, '', '/');
+    const state = new ExploreState(window);
+    const view = render(AppShell, { client: createAPIClient(vi.fn()), state, enabled: false });
+    const menu = document.createElement('div');
+    menu.dataset.keepInTouch = '';
+    const trigger = document.createElement('button');
+    const open = vi.fn(() => document.activeElement);
+    trigger.onclick = open;
+    menu.append(trigger);
+    document.body.append(menu);
+    try {
+      await fireEvent.keyDown(window, { key: 't' });
+      expect(open).toHaveBeenCalledOnce();
+      expect(open.mock.results[0]?.value).toBe(trigger);
+    } finally { menu.remove(); view.unmount(); state.destroy(); }
+  });
+
   it('suspends the shortcut registry without preventing defaults in every editable control', async () => {
     window.history.replaceState(null, '', `/?explore=${encodeURIComponent(JSON.stringify({ workspace: 'everything' }))}`);
     const state = new ExploreState(window);

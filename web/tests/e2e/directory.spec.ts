@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 
+import { frequencyDefinition } from '../../src/lib/people/person-header-fixtures.test-support';
 import { installMixedArchive } from './fixtures/mixed-archive';
 import { stubOperationStatus } from '../kit-ui';
 
@@ -180,6 +181,43 @@ test('Directory opens an accessible narrow People page and returns to its list',
   await drawer.getByRole('button', { name: 'Back to People', exact: true }).click();
   await expect(drawer).toBeHidden();
   await expect(page.getByRole('grid', { name: 'People results' })).toBeFocused();
+});
+
+test('Directory opens Keep in touch with t on a phone', async ({ page }) => {
+  await installMixedArchive(page);
+  const definition = frequencyDefinition();
+  await page.route('**/api/v1/people/42/attributes*', route => route.fulfill({ json: { person_id: 42, attributes: [
+    { definition, current: [{ id: 7, definition_id: 3, value: { type: 'integer', integer: 60 } }] }
+  ] } }));
+  await page.route('**/api/v1/people/42/contact-state', route => route.fulfill({ json: {
+    person_id: 42, computed_at: '2026-01-03T12:00:00Z', interaction_count: 3, stale: false, cadence_status: 'overdue',
+    last_contact_at: '2026-01-03T12:00:00Z', cadence_due_at: '2026-03-04T12:00:00Z'
+  } }));
+  await page.setViewportSize({ width: 360, height: 780 });
+  const writes: string[] = [];
+  page.on('request', request => { if (request.method() !== 'GET' && request.url().includes('/api/v1/people/')) writes.push(request.url()); });
+  await page.goto(directoryURL(42));
+
+  const pane = page.getByRole('group', { name: 'Person page' });
+  const trigger = pane.getByRole('button', { name: 'List B · Overdue · Mar 4, 2026' });
+  await expect(pane.locator('.kit-avatar__ring-arc')).toBeVisible();
+  // Keep in touch, Merge with… and ⋯ stay inside the window; a wrapped row starts at the same left edge.
+  const boxes = await Promise.all([trigger, pane.getByRole('button', { name: 'Merge with…' }), pane.getByRole('button', { name: 'More actions' })]
+    .map(async button => (await button.boundingBox())!));
+  for (const box of boxes) expect(box.x + box.width).toBeLessThanOrEqual(360);
+  const rowStarts = new Map<number, number>();
+  for (const box of boxes) {
+    const row = Math.round(box.y + box.height / 2);
+    rowStarts.set(row, Math.min(box.x, rowStarts.get(row) ?? box.x));
+  }
+  expect(new Set(rowStarts.values()).size).toBe(1);
+
+  await page.keyboard.press('t');
+  await expect(page.getByRole('menuitemradio', { name: 'Every 2 months' })).toBeChecked();
+  await expectNoAxeViolations(page, 'Keep in touch menu');
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  expect(writes).toEqual([]);
 });
 
 test('Directory profile updates menu is accessible on a phone', async ({ page }) => {
