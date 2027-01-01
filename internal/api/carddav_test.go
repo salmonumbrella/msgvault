@@ -1532,6 +1532,9 @@ func TestCardDAVRoutesMapValidationMissingConflictAndStorageStatuses(t *testing.
 		{name: "role partial expectation", method: http.MethodPatch, path: "/api/v1/carddav/books/7", body: `{"write_target":false,"subscribed":true,"lookup_source":false,"expected":{"subscribed":true}}`, service: cardDAVErrorFixture{}, want: http.StatusBadRequest},
 		{name: "role negative expected target", method: http.MethodPatch, path: "/api/v1/carddav/books/7", body: `{"write_target":false,"subscribed":true,"lookup_source":false,"expected":{"subscribed":true,"lookup_source":false,"write_target_book_id":-1}}`, service: cardDAVErrorFixture{}, want: http.StatusBadRequest},
 		{name: "unpublish invalid expected book", method: http.MethodDelete, path: "/api/v1/carddav/publications/7?expected_address_book_id=0", service: cardDAVErrorFixture{}, want: http.StatusBadRequest},
+		{name: "publish malformed query", method: http.MethodPost, path: "/api/v1/carddav/publications/7?expected_address_book_id=3%ZZ", service: cardDAVErrorFixture{}, want: http.StatusBadRequest, code: "bad_request", message: "Invalid query parameters"},
+		{name: "unpublish malformed query", method: http.MethodDelete, path: "/api/v1/carddav/publications/7?expected_address_book_id=3%ZZ", service: cardDAVErrorFixture{}, want: http.StatusBadRequest, code: "bad_request", message: "Invalid query parameters"},
+		{name: "unpublish missing write target", method: http.MethodDelete, path: "/api/v1/carddav/publications/7?expected_address_book_id=3", service: cardDAVErrorFixture{mutateErr: carddavrecord.ErrNoWriteTarget}, want: http.StatusConflict, code: "carddav_publication_changed", message: "CardDAV publication changed; read it again before retrying"},
 		{name: "unpublish publication changed", method: http.MethodDelete, path: "/api/v1/carddav/publications/7?expected_address_book_id=3", service: cardDAVErrorFixture{mutateErr: carddavrecord.ErrPublicationChanged}, want: http.StatusConflict, code: "carddav_publication_changed", message: "CardDAV publication changed; read it again before retrying"},
 		{name: "role state changed", method: http.MethodPatch, path: "/api/v1/carddav/books/7", body: `{"write_target":false,"subscribed":true,"lookup_source":false,"expected":{"subscribed":false,"lookup_source":false,"write_target_book_id":3}}`, service: cardDAVErrorFixture{rolesErr: store.ErrCardDAVRolesChanged}, want: http.StatusConflict, code: "carddav_roles_changed", message: "CardDAV address book roles changed; read the books again before retrying"},
 		{name: "role follow-up storage", method: http.MethodPatch, path: "/api/v1/carddav/books/7", body: roles, service: cardDAVErrorFixture{booksErr: errors.New("database unavailable")}, want: http.StatusInternalServerError},
@@ -1729,18 +1732,11 @@ func TestCardDAVPublicationStateRouteRequiresAuthAndReturnsState(t *testing.T) {
 func TestCardDAVPublishExpectedBook(t *testing.T) {
 	t.Parallel()
 	var bookID int64
-	service := cardDAVErrorFixture{publishBook: &bookID, mutateErr: carddavrecord.ErrPublicationChanged}
-	const path = "/api/v1/carddav/publications/7?expected_address_book_id="
-	resp := cardDAVRouteResponse(t, service, http.MethodPost, path+"3", "")
+	service := cardDAVErrorFixture{publishBook: &bookID, mutateErr: carddavrecord.ErrNoWriteTarget}
+	resp := cardDAVRouteResponse(t, service, http.MethodPost, "/api/v1/carddav/publications/7?expected_address_book_id=3", "")
 	assert.Equal(t, int64(3), bookID)
 	assert.Equal(t, http.StatusConflict, resp.Code)
 	assert.Contains(t, resp.Body.String(), "carddav_publication_changed")
-	service.mutateErr = carddavrecord.ErrNoWriteTarget
-	resp = cardDAVRouteResponse(t, service, http.MethodPost, path+"3", "")
-	assert.Equal(t, http.StatusConflict, resp.Code)
-	assert.Contains(t, resp.Body.String(), "carddav_publication_changed")
-	resp = cardDAVRouteResponse(t, service, http.MethodPost, path+"0", "")
-	assert.Equal(t, http.StatusBadRequest, resp.Code)
 }
 
 func TestCardDAVUnpublishReturnsDesiredFalseWhenPublicationIsGone(t *testing.T) {

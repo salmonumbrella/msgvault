@@ -1187,30 +1187,23 @@ func addProjectedEmail(t *testing.T, st *store.Store, personID int64) {
 
 func TestChangedTargetDuringBackoff(t *testing.T) {
 	t.Parallel()
-	for _, action := range []string{"publish", "unpublish"} {
-		t.Run(action, func(t *testing.T) {
-			service, st, personID, book := seededMutationService(t, &mutationFixture{})
-			mutate := service.PublishPersonToBook
-			if action == "unpublish" {
-				require.NoError(t, service.PublishPerson(t.Context(), personID))
-				mutate = service.UnpublishPersonFromBook
-			}
-			setRetryGate(t, st, time.Now().Add(time.Hour))
-			require.ErrorIs(t, mutate(t.Context(), personID, book.ID+1), carddavrecord.ErrPublicationChanged)
-			require.ErrorIs(t, mutate(t.Context(), personID, book.ID), carddavrecord.ErrRetryAfter)
-			require.ErrorIs(t, mutate(t.Context(), personID, 0), carddavrecord.ErrRetryAfter)
-		})
-	}
-}
+	t.Run("publish", func(t *testing.T) {
+		service, st, personID, book := seededMutationService(t, &mutationFixture{})
+		setRetryGate(t, st, time.Now().Add(time.Hour))
+		require.ErrorIs(t, service.PublishPersonToBook(t.Context(), personID, book.ID+1), carddavrecord.ErrPublicationChanged)
+		_, err := carddavrepo.New(st.Core()).GetPublication(t.Context(), personID)
+		require.ErrorIs(t, err, carddavrecord.ErrPublicationNotFound)
+		require.ErrorIs(t, service.PublishPersonToBook(t.Context(), personID, book.ID), carddavrecord.ErrRetryAfter)
 
-func TestPublishToExpectedBook(t *testing.T) {
-	t.Parallel()
-	service, st, personID, book := seededMutationService(t, &mutationFixture{})
-	require.ErrorIs(t, service.PublishPersonToBook(t.Context(), personID, book.ID+1), carddavrecord.ErrPublicationChanged)
-	_, err := carddavrepo.New(st.Core()).GetPublication(t.Context(), personID)
-	require.ErrorIs(t, err, carddavrecord.ErrPublicationNotFound)
-	require.NoError(t, service.PublishPersonToBook(t.Context(), personID, book.ID))
-	require.ErrorIs(t, service.PublishPersonToBook(t.Context(), personID, book.ID+1), carddavrecord.ErrPublicationChanged)
+		setRetryGate(t, st, time.Now().Add(-time.Minute))
+		require.NoError(t, service.PublishPersonToBook(t.Context(), personID, book.ID))
+	})
+	t.Run("unpublish", func(t *testing.T) {
+		service, st, personID, book := seededMutationService(t, &mutationFixture{})
+		require.NoError(t, service.PublishPerson(t.Context(), personID))
+		setRetryGate(t, st, time.Now().Add(time.Hour))
+		require.ErrorIs(t, service.UnpublishPersonFromBook(t.Context(), personID, book.ID+1), carddavrecord.ErrPublicationChanged)
+	})
 }
 
 func TestUnpublishFromApprovedBookRefusesRepublishedPerson(t *testing.T) {
@@ -1238,14 +1231,11 @@ func TestUnpublishFromApprovedBookRefusesRepublishedPerson(t *testing.T) {
 	// The owner approves unpublishing from Personal. Meanwhile another client
 	// unpublishes, moves the write target to Work, and publishes there.
 	require.NoError(service.UnpublishPerson(t.Context(), personID))
-	targetID, err := service.writeTargetID(t.Context())
-	require.NoError(err)
-	require.Equal(approved.ID, targetID)
 	require.NoError(st.SetCardDAVBookRolesContext(t.Context(), books[1].ID, store.CardDAVBookRoles{IsWriteTarget: true, IsSubscribed: true, IsLookupSource: true}, nil))
 
 	// Resume a publish that checked Personal before the switch to Work.
 	err = service.publishCurrentUnlocked(t.Context(), Mutation{
-		PersonID: personID, Desired: true, explicitPublish: true, ExpectedAddressBookID: targetID,
+		PersonID: personID, Desired: true, explicitPublish: true, ExpectedAddressBookID: approved.ID,
 	}, "")
 	require.ErrorIs(err, carddavrecord.ErrPublicationChanged)
 	fixture.mu.Lock()

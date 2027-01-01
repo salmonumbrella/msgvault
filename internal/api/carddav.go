@@ -1728,8 +1728,13 @@ func (s *Server) mutatePublication(w http.ResponseWriter, r *http.Request, mutat
 	apiwire.WriteJSON(w, 200, publicationResponse(p))
 }
 func (s *Server) handleCardDAVPublicationChange(w http.ResponseWriter, r *http.Request) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		apiwire.WriteError(w, http.StatusBadRequest, "bad_request", "Invalid query parameters")
+		return
+	}
 	var expected int64
-	if query := r.URL.Query(); query.Has("expected_address_book_id") {
+	if query.Has("expected_address_book_id") {
 		value, err := strconv.ParseInt(query.Get("expected_address_book_id"), 10, 64)
 		if err != nil || value <= 0 {
 			apiwire.WriteError(w, http.StatusBadRequest, "bad_request", "expected_address_book_id must be positive")
@@ -1738,10 +1743,12 @@ func (s *Server) handleCardDAVPublicationChange(w http.ResponseWriter, r *http.R
 		expected = value
 	}
 	s.mutatePublication(w, r, func(svc CardDAVOperations, id int64) error {
+		var err error
 		if r.Method == http.MethodDelete {
-			return svc.UnpublishPersonFromBook(r.Context(), id, expected)
+			err = svc.UnpublishPersonFromBook(r.Context(), id, expected)
+		} else {
+			err = svc.PublishPersonToBook(r.Context(), id, expected)
 		}
-		err := svc.PublishPersonToBook(r.Context(), id, expected)
 		if expected != 0 && errors.Is(err, carddavrecord.ErrNoWriteTarget) {
 			return carddavrecord.ErrPublicationChanged
 		}
