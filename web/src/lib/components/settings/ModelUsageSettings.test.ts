@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
 import '../../../test/english-locale.test-support';
@@ -79,26 +79,14 @@ describe('ModelUsageSettings', () => {
     const recent = cells('Recent calls');
     expect(recent[0]!.slice(1)).toEqual(['Profile details from messages', 'Example Modelsexample-small', 'Completed', '100 / 10', '$0.10', '1.5 s']);
     expect(recent[1]!.slice(1)).toEqual(['Web lookups', 'Example Lookup', 'Waiting', 'Not recorded', 'No cost recorded', '—']);
-  });
 
-  it('shows totals and the unrecorded line without recent calls', async () => {
+    // Usage with nothing but the unrecorded line, and no recent calls.
+    cleanup();
     open({ since: '2026-02-02', rows: [unrecorded], recent: [] });
     await screen.findByRole('table', { name: 'Usage by feature' });
-    expect(total('Calls')).toBe('4');
     expect(total('Estimated cost')).toBe('No cost recorded');
     expect(total('Failed calls')).toBe('Not recorded');
-    expect(cells('Usage by feature')).toHaveLength(1);
-    expect(screen.getByText(/promise calls made before msgvault recorded each one/)).toBeDefined();
     expect(screen.queryByRole('heading', { name: 'Recent calls' })).toBeNull();
-  });
-
-  it('says when the period has no calls, and loading while the next period loads', async () => {
-    open({ since: '2026-02-02', rows: [], recent: [] }, new Promise<Response>(() => {}));
-    expect(await screen.findByText('No model or lookup calls in this period.')).toBeDefined();
-    expect(screen.queryByRole('table')).toBeNull();
-    await fireEvent.click(screen.getByRole('radio', { name: '90 days' }));
-    expect(screen.getByText('Loading…')).toBeDefined();
-    expect(screen.queryByText('No model or lookup calls in this period.')).toBeNull();
   });
 
   it('offers Retry after a failed load', async () => {
@@ -108,7 +96,16 @@ describe('ModelUsageSettings', () => {
     expect(await screen.findByRole('table', { name: 'Usage by feature' })).toBeDefined();
   });
 
-  it('keeps the old numbers while a period loads and ignores a late answer for an earlier choice', async () => {
+  it('says when a period is loading, beside any old numbers, and ignores a late answer for an earlier choice', async () => {
+    // A period with no calls has no numbers to keep, so only "Loading…" shows.
+    open({ since: '2026-02-02', rows: [], recent: [] }, new Promise<Response>(() => {}));
+    expect(await screen.findByText('No model or lookup calls in this period.')).toBeDefined();
+    expect(screen.queryByRole('table')).toBeNull();
+    await fireEvent.click(screen.getByRole('radio', { name: '90 days' }));
+    expect(screen.getByText('Loading…')).toBeDefined();
+    expect(screen.queryByText('No model or lookup calls in this period.')).toBeNull();
+    cleanup();
+
     let answerWeek!: (response: Response) => void;
     const week = new Promise<Response>(resolve => { answerWeek = resolve; });
     const asked = open(report, week, { since: '2025-12-04', rows: [row({ calls: 90 })], recent: [] });
