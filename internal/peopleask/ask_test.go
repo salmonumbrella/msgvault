@@ -52,6 +52,7 @@ func TestAskPlaces(t *testing.T) {
 	profiles = append(profiles, profile(14, "Pat", field("category", "Paris"), field("note", "Lisbon office"), field("place", "D.C.")))
 	checkAnswers(t, profiles, []askCase{
 		{"in Lisbon", []int64{9, 10}},
+		{"in\u00a0Lisbon", []int64{9, 10}},
 		{"in Lisbon, Portugal", []int64{9, 10}},
 		{"place:TX", []int64{11}},
 		{"place:District", nil},
@@ -371,6 +372,7 @@ func TestAskMeaning(t *testing.T) {
 		assert.Fail(t, "unexpected search by meaning")
 		return nil, ""
 	}
+	assert.Empty(t, peopleask.Ask("in\u00a0Lisbon", people[2:], time.Time{}, skip).Results)
 	for _, text := range []string{"expert skier", "expert in Lisbon", "Ana", "Who has no email?", "pat@example.org",
 		"+12025550123", "example.org", "friends", "Who do I know in Lisbon?", `"gardening" place:Lisbon`, "gardening place:Paris",
 		"Who do I know in Tokyo?", "Who loves gardening in Tokyo?", "Who lives in tokyo and gardens?",

@@ -65,7 +65,7 @@ func includes(general string, p *store.AskProfile, now time.Time) bool {
 	return true
 }
 
-var tokens = regexp.MustCompile(`(?i)(place|organization|category|org|company|tag):("[^"]*"?|[^\s"]+)|"[^"]*"|[^\s"]+`)
+var tokens = regexp.MustCompile(`(?i)(place|organization|category|org|company|tag):("[^"]*"?|[^\s\v\x{85}\p{Z}"]+)|"[^"]*"|[^\s\v\x{85}\p{Z}"]+`)
 var localKinds = []string{"place", "organization", "category"}
 var placeOnly = []string{"place"}
 var after = map[string][]string{

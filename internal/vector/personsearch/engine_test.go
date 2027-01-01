@@ -320,7 +320,11 @@ func TestEngineSearchAmongIncompleteCoverage(t *testing.T) {
 	require.ErrorIs(t, emptyErr, ErrPersonCoverageIncomplete)
 	assert.Empty(t, embedder.calls)
 
-	engine, _ := newSearchAmongEngine("old")
+	engine, embedder := newSearchAmongEngine("old")
+	_, unrelatedErr := engine.SearchAmong(t.Context(), "gardening", 2, []int64{3})
+	require.ErrorIs(t, unrelatedErr, ErrPersonCoverageIncomplete)
+	assert.Empty(t, embedder.calls)
+
 	engine.config.PersonCoverage = func(context.Context, vector.GenerationID) (Coverage, error) {
 		return Coverage{Mismatched: 1}, nil
 	}

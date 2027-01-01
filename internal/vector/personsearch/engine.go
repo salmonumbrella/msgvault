@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"go.kenn.io/msgvault/internal/store"
@@ -148,12 +149,15 @@ func (e *Engine) search(ctx context.Context, query string, limit int, organizati
 	}
 	if personIDs != nil {
 		// SearchAmong revalidates each hit, so a partial index is usable.
-		// Avoid sending the query for embedding until someone is indexed.
+		// Only embed the query if at least one requested person is indexed.
 		revisions, err := e.backend.ListPersonRevisions(ctx, active.ID)
 		if err != nil {
 			return nil, fmt.Errorf("list person revisions: %w", err)
 		}
-		if len(revisions) == 0 {
+		if !slices.ContainsFunc(personIDs, func(id int64) bool {
+			_, indexed := revisions[id]
+			return indexed
+		}) {
 			return nil, ErrPersonCoverageIncomplete
 		}
 	} else if e.config.PersonCoverage != nil {
