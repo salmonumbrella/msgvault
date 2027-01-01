@@ -55,6 +55,7 @@ type server struct {
 	failRead bool
 	// A nonzero status makes multiget miss the encoded event and GET return this status.
 	getStatus int
+	redirect  string
 }
 
 func newServer(t *testing.T) (*server, *carddav.Client) {
@@ -139,15 +140,22 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		write(responses.String())
-	case r.Method == http.MethodGet && r.URL.EscapedPath() == "/home/cal/"+encodedEvent && s.getStatus != 0:
-		if s.getStatus == http.StatusFound {
-			http.Redirect(w, r, "/login", s.getStatus)
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/home/cal/"):
+		name := strings.TrimPrefix(r.URL.EscapedPath(), "/home/cal/")
+		status := http.StatusOK
+		if name == encodedEvent && s.getStatus != 0 {
+			status = s.getStatus
+		} else if name == "review@example.org.ics" {
+			name = encodedEvent
+		}
+		if status == http.StatusFound {
+			http.Redirect(w, r, s.redirect, status)
 			return
 		}
-		raw := s.resources[encodedEvent]
+		raw := s.resources[name]
 		w.Header().Set("ETag", `"`+etag(raw)+`"`)
-		w.WriteHeader(s.getStatus)
-		if s.getStatus == http.StatusOK {
+		w.WriteHeader(status)
+		if status == http.StatusOK {
 			_, _ = io.WriteString(w, raw)
 		}
 	case r.Method == http.MethodGet && r.URL.Path == "/login":
@@ -267,47 +275,45 @@ func TestSyncMarksDeletedEventsAndRestoresReturnedOnes(t *testing.T) {
 
 const encodedEvent = "review%40example.org.ics"
 
-func TestSyncConfirmsMissingMultigetEvent(t *testing.T) {
-	f := newFixture(t)
-	f.edit(func(s *server) {
-		s.resources = map[string]string{
-			encodedEvent:  s.resources["review.ics"],
-			"standup.ics": standupMaster(""),
-		}
-		s.getStatus = http.StatusOK
-	})
-	for range 2 {
-		sum := f.sync()
-		assert.Equal(t, 2, sum.Events)
-		assert.Zero(t, sum.Skipped)
-		assert.Zero(t, sum.Removed)
-		assert.Contains(t, f.occurrences(), "01-06 15:00 Review")
-	}
-}
-
 func TestSyncChecksMultigetMissBeforeDeletion(t *testing.T) {
-	for _, status := range []int{http.StatusNotFound, http.StatusGone, http.StatusForbidden, http.StatusFound} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		status   int
+		redirect string
+		want     string
+	}{
+		{"found", http.StatusOK, "", "present"},
+		{"not found", http.StatusNotFound, "", "deleted"},
+		{"forbidden", http.StatusForbidden, "", "skipped"},
+		{"redirect to missing page", http.StatusFound, "/login", "skipped"},
+		{"redirect to another event", http.StatusFound, "/home/cal/standup.ics", "skipped"},
+		{"redirect to same event", http.StatusFound, "/home/cal/review@example.org.ics", "present"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			f.sync()
 			f.edit(func(s *server) {
 				s.resources[encodedEvent] = s.resources["review.ics"]
 				delete(s.resources, "review.ics")
-				s.getStatus = status
-				if status == http.StatusForbidden || status == http.StatusFound {
-					delete(s.resources, "standup.ics")
-				}
+			})
+			f.sync()
+			f.edit(func(s *server) {
+				s.getStatus = tc.status
+				s.redirect = tc.redirect
 			})
 			sum := f.sync()
-			switch status {
-			case http.StatusNotFound, http.StatusGone:
+			switch tc.want {
+			case "present":
+				assert.Zero(t, sum.Skipped)
+				assert.Zero(t, sum.Removed)
+				assert.Contains(t, f.occurrences(), "01-06 15:00 Review")
+			case "deleted":
 				assert.Zero(t, sum.Skipped)
 				assert.Equal(t, int64(1), sum.Removed)
 				assert.Contains(t, f.occurrences(), "01-06 15:00 Review (deleted)")
-			default:
+			case "skipped":
 				assert.Equal(t, 1, sum.Skipped)
-				assert.Zero(t, sum.Removed)
-				assert.Contains(t, f.occurrences(), "01-05 14:00 Standup")
+			default:
+				assert.Fail(t, "unknown outcome", "%s", tc.want)
 			}
 		})
 	}

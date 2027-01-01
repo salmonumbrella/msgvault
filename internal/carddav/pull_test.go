@@ -862,7 +862,8 @@ func TestReadCalendarKeepsBatchesWhenConfirmationTimesOut(t *testing.T) {
 	for _, status := range []int{http.StatusMultiStatus, http.StatusMethodNotAllowed} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				const missed = "/cal/000.ics"
+				const stalled = "/cal/000.ics"
+				const next = "/cal/001.ics"
 				server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					var responses strings.Builder
 					switch r.Method {
@@ -878,14 +879,14 @@ func TestReadCalendarKeepsBatchesWhenConfirmationTimesOut(t *testing.T) {
 							return
 						}
 						for _, href := range hrefs {
-							if href == missed {
+							if href == stalled || href == next {
 								responses.WriteString(`<D:response><D:href>` + href + `</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>`)
 								continue
 							}
 							responses.WriteString(testutil.DAVPropResponse(href, `<D:getetag>etag</D:getetag><C:calendar-data>event</C:calendar-data>`))
 						}
 					case http.MethodGet:
-						if r.URL.Path == missed {
+						if r.URL.Path == stalled {
 							<-r.Context().Done()
 							return
 						}
@@ -900,20 +901,62 @@ func TestReadCalendarKeepsBatchesWhenConfirmationTimesOut(t *testing.T) {
 				const origin = "http://127.0.0.1:80"
 				client := newFixtureClient(t, origin, "alice", "secret")
 				client.dialContext = transport.DialContext
-				client.operationTimeout = 250 * time.Millisecond
+				// The first GET uses up the listing deadline. The next
+				// confirmation must still get its own request timeout.
+				client.requestTimeout = 250 * time.Millisecond
+				client.operationTimeout = client.requestTimeout
 				cal := DiscoveredBook{URL: mustParseURL(t, origin+"/cal/"), SupportsMultiget: true}
 				members, err := ReadCalendar(t.Context(), client, cal)
 				require.NoError(t, err)
 				require.Len(t, members, multigetBatch+1)
 				for _, member := range members {
-					if member.Href == origin+missed {
+					if member.Href == origin+stalled {
 						assert.ErrorIs(t, member.Err, context.DeadlineExceeded)
 					} else {
+						require.NoError(t, member.Err, member.Href)
 						assert.Equal(t, "event", string(member.Body))
 					}
 				}
 			})
 		})
+	}
+}
+
+func TestReadCalendarKeepsBatchWhenConfirmationExceedsBudget(t *testing.T) {
+	t.Parallel()
+	const found = "/cal/a.ics"
+	const missed = "/cal/b.ics"
+	listing := testutil.DAVMultiStatus(collectionResponse("/cal/")+
+		changedResponse(found, "etag")+changedResponse(missed, "etag"), calDAVNamespace)
+	batch := testutil.DAVMultiStatus(testutil.DAVPropResponse(found,
+		`<D:getetag>etag</D:getetag><C:calendar-data>event</C:calendar-data>`)+
+		`<D:response><D:href>`+missed+`</D:href><D:status>HTTP/1.1 404 Not Found</D:status></D:response>`, calDAVNamespace)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case "PROPFIND":
+			writeDAVXML(t, w, listing)
+		case "REPORT":
+			writeDAVXML(t, w, batch)
+		case http.MethodGet:
+			assert.Equal(t, missed, r.URL.Path)
+			w.Header().Set("ETag", "etag")
+			_, _ = io.WriteString(w, "event")
+		}
+	}))
+	t.Cleanup(server.Close)
+	client := newFixtureClient(t, server.URL, "alice", "secret")
+	client.operationBytes = int64(len(listing) + len(batch) + len("event") - 1)
+	cal := DiscoveredBook{URL: mustParseURL(t, server.URL+"/cal/"), SupportsMultiget: true}
+	members, err := ReadCalendar(t.Context(), client, cal)
+	require.NoError(t, err)
+	require.Len(t, members, 2)
+	for _, member := range members {
+		if member.Href == server.URL+missed {
+			assert.ErrorIs(t, member.Err, ErrOperationLimit)
+		} else {
+			assert.Equal(t, server.URL+found, member.Href)
+			assert.Equal(t, "event", string(member.Body))
+		}
 	}
 }
 

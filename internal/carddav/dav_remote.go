@@ -241,7 +241,7 @@ func (r *davRemote) fetchSyncCollection(
 
 // fetchMembers retrieves the bodies for hrefs in multiget batches when the book
 // advertises multiget, downgrading to individual GETs when the advertisement
-// proves wrong. CardDAV needs vanished members separately for incremental sync.
+// proves wrong. Members reported absent are returned separately as missing.
 func (r *davRemote) fetchMembers(
 	ctx context.Context, book davCollection, collection *url.URL, hrefs []string, budget *Budget,
 ) ([]Member, []string, error) {
@@ -266,23 +266,7 @@ func (r *davRemote) fetchMembers(
 			break
 		}
 	}
-	if !r.calendar {
-		return resources, missing, nil
-	}
-	// Some CalDAV servers miss escaped hrefs only in multiget. Finish
-	// every batch before spending the remaining deadline on confirmation.
-	for _, href := range missing {
-		members, _, err := r.fetchMembersIndividually(ctx, collection, []string{href}, budget)
-		if err != nil {
-			if errors.Is(err, ErrOperationLimit) {
-				return nil, nil, err
-			}
-			resources = append(resources, Member{Href: href, Err: err})
-			continue
-		}
-		resources = append(resources, members...)
-	}
-	return resources, nil, nil
+	return resources, missing, nil
 }
 
 // fetchEnumeratedSnapshot replaces the book's contents by listing its members
@@ -465,14 +449,13 @@ func (r *davRemote) fetchMembersIndividually(
 			return nil, nil, err
 		}
 		effective := response.EffectiveURL
-		if effective == nil {
-			effective, err = url.Parse(href)
-			if err != nil {
-				return nil, nil, ErrUnsafeHref
-			}
-		}
 		if _, err := r.resolveMemberHref(ctx, collection, effective.String(), false); err != nil {
 			return nil, nil, err
+		}
+		// A calendar redirect may respell the event's URL, but not name another.
+		if asked, err := url.Parse(href); r.calendar && (err != nil || asked.Path != effective.Path || asked.RawQuery != effective.RawQuery) {
+			resources = append(resources, Member{Href: href, Err: ErrUnsafeRedirect})
+			continue
 		}
 		etag := strings.TrimSpace(response.Header.Get("ETag"))
 		if etag == "" || len(response.Body) == 0 {

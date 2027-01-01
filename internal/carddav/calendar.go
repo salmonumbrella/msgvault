@@ -34,7 +34,21 @@ func ReadCalendar(ctx context.Context, client *Client, calendar DiscoveredBook) 
 	if err != nil {
 		return nil, err
 	}
-	members, _, err := remote.fetchMembers(operationCtx,
+	members, missing, err := remote.fetchMembers(operationCtx,
 		davCollection{URL: collection.String(), SupportsMultiget: calendar.SupportsMultiget}, collection, hrefs, budget)
-	return members, err
+	if err != nil {
+		return nil, err
+	}
+	// Some CalDAV servers miss escaped hrefs only in multiget. Confirm each
+	// miss under ctx: the requests run one at a time, so many of them can
+	// outlast the calendar's deadline. Each request keeps its own timeout.
+	for _, href := range missing {
+		confirmed, _, err := remote.fetchMembersIndividually(ctx, collection, []string{href}, budget)
+		if err != nil {
+			members = append(members, Member{Href: href, Err: err})
+			continue
+		}
+		members = append(members, confirmed...)
+	}
+	return members, nil
 }
