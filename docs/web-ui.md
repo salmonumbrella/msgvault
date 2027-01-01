@@ -944,7 +944,7 @@ space. Type `filter` to see all five:
 | Tag | `tag:investor` | People with that tag |
 | Group | `group:Board` | Members of that group |
 | Keep in touch | `touch:overdue` | `overdue`; `due`, which is due today or overdue; `listed`, anyone on a [contact list](usage/people.md#keep-in-touch-with-contact-lists); or `none`, anyone without one |
-| Last contact | `contacted:>6m` | `<30d` is within the last 30 days, and `>6m` is more than 6 months ago. Use `d`, `w`, `m`, or `y` for days, weeks, months, or years |
+| Last contact | `contacted:>6m` | `<30d` is within the last 30 days, and `>6m` is more than 6 months ago. Use `d`, `w`, `m`, or `y` for days, weeks, months, or years, counted in UTC |
 
 If you type a company, tag, or group yourself, use its full name, with quotes
 if it contains spaces. Each filter becomes a pill in front of your text, and

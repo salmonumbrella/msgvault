@@ -298,6 +298,46 @@ it.each([
   expect(searches).toEqual([]);
 });
 
+it('picks the exact value on Enter, though 20 longer ones sort before it', async () => {
+  const names = [...Array.from({ length: 20 }, (_, index) => `angel ${index} investor`), 'investor'];
+  renderPalette(() => people(), undefined, undefined, {
+    '/api/v1/people/categories': () => Response.json({ categories: names.map((value) => ({ value, person_count: 1 })) }),
+  });
+  await type('tag:investor');
+  await screen.findByRole('option', { name: /angel 0 investor/ });
+  await enter();
+  expect(pills()).toEqual(['tag:investor']);
+});
+
+it.each([
+  ['group:Boa ', 'Board'],
+  ['touch:ove ', 'Overdue'],
+  ['contacted:>6 ', 'More than 6 months ago'],
+])('says %j made no pill above the values that partly match it', async (typed, value) => {
+  const { searches } = renderPalette(() => people(), undefined, undefined, lists);
+  await type(typed);
+  await screen.findByRole('option', { name: value });
+  expect(options()).toEqual([expect.stringMatching(/^No value matches/), value]);
+  expect(pills()).toEqual([]);
+  await enter();
+  expect(pills()).toHaveLength(1);
+  expect(searches).not.toContain(typed.trim());
+});
+
+it('counts last contact from the UTC date', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-03T00:30:00Z'));
+  vi.stubEnv('TZ', 'America/Los_Angeles');
+  try {
+    const { filtered } = renderPalette(() => people());
+    await type('contacted:<1d ');
+    await waitFor(() => expect(filtered.at(-1)).toMatchObject({ last_contact_after: '2026-12-03T00:00:00Z' }));
+  } finally {
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+  }
+});
+
 it('lists 20 values at most, and keeps earlier ones disabled until the new ones arrive', async () => {
   const { ran } = renderPalette(() => people(), undefined, undefined, {
     '/api/v1/organizations': (params) =>

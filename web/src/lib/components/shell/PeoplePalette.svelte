@@ -27,7 +27,6 @@
     type RecentPeople,
   } from '../../commands/people-palette';
   import type { ExploreURLState } from '../../explore/models';
-  import { localDate } from '../../timeline/format';
 
   const SEARCH_DEBOUNCE_MS = 120;
   const CREATE_ID = 'person:create';
@@ -85,7 +84,8 @@
   // Rows for earlier text stay listed but disabled, so Enter cannot open one of them.
   const current = $derived(searchable && answer?.key === peopleKey ? answer : undefined);
   const listed = $derived(typing && choices?.field === typing.field ? choices : undefined);
-  const today = () => localDate(new Date().toISOString(), Intl.DateTimeFormat().resolvedOptions().timeZone);
+  // The Directory's date boundaries are UTC days.
+  const today = () => new Date().toISOString().slice(0, 10);
 
   function addFacets(added: Facet[]): void {
     for (const facet of added) facets = [...facets.filter((old) => old.field !== facet.field), facet];
@@ -154,8 +154,9 @@
     // A failed or empty list for earlier text says nothing about this one.
     if (!listed.values?.length && stale) return [];
     if (!listed.values) return [notice("Couldn't load the values", section)];
-    if (!listed.values.length) return [notice('No value matches', section, NO_VALUE[field])];
-    return listed.values.slice(0, 20).map(({ facet, label, description }) => ({
+    const none = notice('No value matches', section, NO_VALUE[field]);
+    if (!listed.values.length) return [none];
+    const rows = listed.values.slice(0, 20).map(({ facet, label, description }) => ({
       id: `${VALUE_ID}${facet.value}`,
       label,
       description,
@@ -163,6 +164,8 @@
       disabled: stale,
       keepOpen: true,
     }));
+    // A finished value still in the box made no pill, whatever partly matches it.
+    return typing!.finished && !stale ? [none, ...rows] : rows;
   }
 
   const paletteCommands = $derived(filtering ? [] : [...commands, ...FILTER_ROWS]);
@@ -248,9 +251,7 @@
   loading={typing ? listed?.key !== valuesKey : searchable && !current}
   tokens={facets.map(({ field, label }) => ({ id: field, label }))}
   ontokenremove={(id) => (facets = facets.filter((facet) => facet.field !== id))}
-  recentIds={filtering ? [] : palette.recentIds}
   fallbacks={filtering ? undefined : rowsAfterMatches}
   placeholder={facets.length ? 'Name…' : palette.placeholder}
-  emptyLabel={filtering ? 'No matches' : palette.emptyLabel}
   onrun={run}
 />

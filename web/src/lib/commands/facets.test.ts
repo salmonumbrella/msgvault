@@ -20,18 +20,33 @@ describe('palette facets', () => {
   });
 
   it.each([
-    ['tag:', 'tag', ''],
-    ['company:Ex', 'company', 'Ex'],
-    ['tag:"board mem', 'tag', 'board mem'],
-    ['tag:"board group:Board ', 'tag', 'board group:Board '],
-    ['group:"Angel investors"', 'group', 'Angel investors'],
-    ['touch:soon ', 'touch', 'soon'],
-    ['group:unknown ', 'group', 'unknown'],
-    ['Contacted:recent ', 'contacted', 'recent'],
-  ])('keeps %j available for suggestions', (token, field, partial) => {
+    ['tag:', 'tag', '', false],
+    ['tag: ', 'tag', '', false],
+    ['company:Ex', 'company', 'Ex', false],
+    ['tag:"board mem', 'tag', 'board mem', false],
+    ['tag:"board group:Board ', 'tag', 'board group:Board ', false],
+    ['group:"Angel investors"', 'group', 'Angel investors', false],
+    ['touch:soon ', 'touch', 'soon', true],
+    ['touch: soon ', 'touch', 'soon', true],
+    ['group:unknown ', 'group', 'unknown', true],
+    ['Contacted:recent ', 'contacted', 'recent', true],
+    ['contacted:>9999y ', 'contacted', '>9999y', true],
+    ['touch:due" ', 'touch', 'due"', true],
+    ['group:"Board"x ', 'group', '"Board"x', true],
+  ])('keeps %j available for suggestions', (token, field, partial, finished) => {
     const text = 'ada ' + token;
     expect(takeFacets(text, groups)).toEqual({ facets: [], rest: text });
-    expect(typedFacet(text)).toEqual({ field, partial, rest: 'ada ' });
+    expect(typedFacet(text)).toEqual({ field, partial, finished, rest: 'ada ' });
+  });
+
+  it.each([
+    ['tag: investor ', ['tag:investor'], ''],
+    ['company:  "Example Labs" ada', ['company:Example Labs'], 'ada'],
+    ['tag: group:"Angel investors" ', ['group:Angel investors'], 'tag: '],
+  ])('reads %j with its space as part of the filter', (text, labels, rest) => {
+    const taken = takeFacets(text, groups);
+    expect(taken.facets.map(facet => facet.label)).toEqual(labels);
+    expect(taken.rest).toBe(rest);
   });
 
   it.each([
@@ -48,7 +63,7 @@ describe('palette facets', () => {
   });
 
   it('can replace an unknown group without losing following text', () => {
-    expect(typedFacet('group:missing ada')).toEqual({ field: 'group', partial: 'missing', rest: 'ada' });
+    expect(typedFacet('group:missing ada')).toEqual({ field: 'group', partial: 'missing', finished: true, rest: 'ada' });
   });
 
   it.each([
@@ -116,6 +131,17 @@ describe('facetValues', () => {
       const rows = await facetValues(createAPIClient(), field, partial, signal);
       expect(rows.map(row => row.facet.value)).toEqual(values);
     });
+
+  it.each([
+    ['touch', 'due', {}, ['Due', 'Overdue']],
+    ['tag', 'Investor', { categories: [{ value: 'angel investor' }, { value: 'investor' }] }, ['investor', 'angel investor']],
+    ['group', 'board', { groups: [{ id: 5, name: 'Advisory Board' }, { id: 4, name: 'Board' }] }, ['Board', 'Advisory Board']],
+    ['company', 'example', { organizations: [{ name: 'Example Labs' }, { name: 'Example' }] }, ['Example', 'Example Labs']],
+  ] as const)('lists the exact %s value first', async (field, partial, data, labels) => {
+    const client = createAPIClient(async () => Response.json(data));
+    const rows = await facetValues(client, field, partial, signal);
+    expect(rows.map(row => row.label)).toEqual(labels);
+  });
 
   it.each(['company', 'tag', 'group'] as const)('reports a failed %s request', async field => {
     const client = createAPIClient(async () => Response.json({}, { status: 500 }));

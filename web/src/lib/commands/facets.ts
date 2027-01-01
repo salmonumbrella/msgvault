@@ -4,7 +4,7 @@ import { listOrganizations, listPersonCategories, listPersonGroups } from '../ap
 import type { ListDirectoryPeopleParams } from '../api/generated/models';
 import { RelationshipsHTTPRequestCadence as Cadence } from '../api/generated/models/relationshipsHTTPRequestCadence';
 import { directoryDateBoundary } from '../directory/controller.svelte';
-import { clearedPeopleFilters, type ExploreURLState } from '../explore/models';
+import { openedPeopleList, type ExploreURLState } from '../explore/models';
 import { addDays } from '../timeline/format';
 
 export type FacetField = 'company' | 'tag' | 'group' | 'touch' | 'contacted';
@@ -33,15 +33,15 @@ const contacted = [
   { value: '>6m', label: 'More than 6 months ago' },
   { value: '>1y', label: 'More than a year ago' },
 ];
-const range = /^([<>])([1-9]\d{0,3})([dwmy])$/;
+const range = /^([<>])([1-9]\d{0,2})([dwmy])$/;
 
 function pill(field: FacetField, name: string, value = name): Facet {
   return { field, value, label: `${field}:${name}` };
 }
 
 // Consume open quotes through the end so a word inside a value can't become a second filter.
-// Phones type curly quotes and capitals by themselves.
-const token = /(?<!\S)([a-z]+):(?:["“”]([^"“”]*)(?:["“”]|$)|([^"“”\s]*))(\s+|$)/gi;
+// Phones type curly quotes, capitals and a space after the colon by themselves.
+const token = /(?<!\S)([a-z]+):(?:\s+(?![a-z]+:))?(?:["“”]([^"“”]*)(?:["“”]|$)|((?:["“”][^"“”]*["“”])?\S*))(\s+|$)/gi;
 const fieldNamed = (name: string) => FACET_FIELDS.find(item => item.field === name.toLowerCase())?.field;
 
 export function takeFacets(text: string, groups: readonly FacetValue[] = []) {
@@ -73,8 +73,9 @@ export function takeFacets(text: string, groups: readonly FacetValue[] = []) {
 export function typedFacet(text: string) {
   for (const match of text.matchAll(token)) {
     const field = fieldNamed(match[1]!);
+    const partial = match[2] ?? match[3]!;
     if (field) return {
-      field, partial: match[2] ?? match[3]!,
+      field, partial, finished: !!match[4] && !!partial.trim(),
       rest: text.slice(0, match.index) + text.slice(match.index + match[0].length),
     };
   }
@@ -82,6 +83,14 @@ export function typedFacet(text: string) {
 }
 
 export async function facetValues(client: APIClient, field: FacetField, partial: string, signal: AbortSignal): Promise<FacetValue[]> {
+  const values = await matchingValues(client, field, partial, signal);
+  // Enter picks the first row, so an exact value or label goes ahead of longer ones.
+  const other = ({ facet, label }: FacetValue) =>
+    Number(![label, facet.label.slice(field.length + 1)].some(text => foldText(text) === foldText(partial.trim())));
+  return values.sort((a, b) => other(a) - other(b));
+}
+
+async function matchingValues(client: APIClient, field: FacetField, partial: string, signal: AbortSignal): Promise<FacetValue[]> {
   const options = { ...client, signal };
   const matches = (text: string) => foldText(text).includes(foldText(partial.trim()));
   if (field === 'company') {
@@ -144,9 +153,7 @@ export function peopleListState(facets: readonly Facet[], text: string, today: s
   const filters = directoryFilters(facets, today);
   if (filters.cadence) return null;
   return {
-    ...clearedPeopleFilters,
-    workspace: 'relationships', relationshipFacet: 'people', relationshipSaved: true,
-    identityQuery: text.trim(), peopleDuplicates: false, directoryPersonID: null, relationshipTarget: null, relationshipFiles: false,
+    ...openedPeopleList, relationshipSaved: true, identityQuery: text.trim(),
     directoryOrganization: filters.organization ?? '', directoryCategory: filters.category ?? '', directoryGroup: filters.group ?? null,
     directoryLastContactAfter: filters.last_contact_after?.slice(0, 10) ?? '',
     directoryLastContactBefore: filters.last_contact_before?.slice(0, 10) ?? '',
