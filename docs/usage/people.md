@@ -743,10 +743,16 @@ contain every remaining word as typed, in any order:
   `"natural wine"` also finds "natural winery".
 - Punctuation is ignored, so `C++` finds every word that starts with "c".
 
+A trip named after an asking phrase, as in "Who wrote about visiting Austin?",
+is part of the topic, even in a later sentence, and doesn't limit the answer to
+that place. To limit it, put the trip first, as in
+`I'm visiting Austin. Who wrote about natural wine?`, or add `place:Austin`.
+
 People whose name or email domain matches, or whose profile holds every word,
 come first, then people who wrote about the topic. Those who wrote more, and
-more recently, generally come before other writers. Profiles with only some of
-the words come last. They are left out when another profile holds every word,
+more recently, generally come before other writers, but only one message counts
+for list mail or email from someone you never wrote to. Profiles with only some
+of the words come last. They are left out when another profile holds every word,
 unless Ask recognized a place, organization, or category in plain words.
 
 Ask does not search messages when:
