@@ -390,7 +390,9 @@ output_cost_microusd_per_million_tokens = 4000000 # $4 per million tokens
 
 Both default to `0`, which shows as **No cost recorded**. New prices apply only
 to later calls. Lookups use the cost the lookup service reports, and a zero or
-missing cost also shows as **No cost recorded**. Lookups have no token count.
+missing cost also shows as **No cost recorded**. If only some calls in a total
+have a cost, the total adds up just those costs, and the page may not tell you
+that others are missing. Lookups have no token count.
 
 Some calls are missing or listed differently:
 
