@@ -1433,7 +1433,7 @@ function renderCurated(routes: Parameters<typeof clientFor>[0], initial: Paramet
   const reviews = new DirectoryReviewController(client);
   const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews, onDuplicatesChanged: vi.fn(), urlState: state.current, target: null, filesOpen: false, predicate: {}, onNavigate: navigate, onReplaceNavigation: navigate, onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
   onTestFinished(() => { view.unmount(); reviews.destroy(); controller.destroy(); directory.destroy(); state.destroy(); dismissFlash(); });
-  return { state, reviews, list: within(screen.getByRole('complementary', { name: 'People' })) };
+  return { state, reviews, directory, list: within(screen.getByRole('complementary', { name: 'People' })) };
 }
 
 const listed = () => screen.queryAllByRole('row').map(row => row.querySelector('.name')!.textContent);
@@ -1491,6 +1491,37 @@ it('lists only archived people, without the choices', async () => {
   expect(list.getByRole('button', { name: 'Remove Archived people' })).toBeDefined();
   // Everyone here is saved, so no row repeats it.
   expect(list.queryByRole('img', { name: 'Saved' })).toBeNull();
+});
+
+it('withholds new bulk actions until stale Directory rows reload', async () => {
+  const server = curated();
+  renderCurated(server.routes);
+  await select('Avi Stone');
+  const path = '/api/v1/people/directory';
+  const read = server.routes[path]!;
+  server.routes[path] = () => Response.json({ message: 'Unavailable' }, { status: 503 });
+  await pick('Keep in touch…', 'Every year');
+  await flashed('1 person set to every year');
+  await select('Avi Stone');
+  expect(screen.getByRole('button', { name: 'Delete' })).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Keep in touch…' })).toBeNull();
+  server.routes[path] = read;
+  await press('Reload');
+  await pick('Keep in touch…', 'Every 2 months');
+  await waitFor(() => expect(server.people[1]!.days).toBe(60));
+});
+
+it('runs the next bulk action after reconciliation throws', async () => {
+  const server = curated();
+  const { directory } = renderCurated(server.routes);
+  vi.spyOn(directory, 'reconcilePeople').mockRejectedValueOnce(new Error('Refresh failed'));
+  await select('Ada Rivers');
+  await press('Archive');
+  await screen.findByText('Refresh failed');
+  await select('Avi Stone');
+  await press('Archive');
+  await flashed('Archived 1 person');
+  expect(server.people[1]!.archived).toBe(true);
 });
 
 it('sets a contact list on the people who are not on it, and undoes only them', async () => {

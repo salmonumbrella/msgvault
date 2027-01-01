@@ -252,12 +252,13 @@
   const undoFlashes: number[] = [];
   // An Undo pressed while another write runs waits for it.
   function queueBulk(write: () => Promise<void>): Promise<void> {
-    bulkQueue = bulkQueue.then(async () => {
+    const result = bulkQueue.then(async () => {
       bulkPending = true;
       try { await write(); }
       finally { bulkPending = false; }
     });
-    return bulkQueue;
+    bulkQueue = result.catch(() => {});
+    return result;
   }
   function runBulk(write: () => Promise<BulkResult>): void {
     void queueBulk(async () => {
@@ -269,7 +270,7 @@
     }).then(async () => {
       await tick();
       if (document.activeElement === document.body) focusList();
-    });
+    }, cause => { bulkMessage = errorMessage(cause, 'Bulk action failed.'); });
   }
   const peopleCount = (count: number): string => `${count.toLocaleString()} ${count === 1 ? 'person' : 'people'}`;
 
@@ -428,7 +429,9 @@
   {/if}
 {/snippet}
 {#snippet bulkActions()}
-  <PeopleBulkActions {groups} {groupsFailed} group={pressedGroup} {archived} onKeepInTouch={keepInTouch} onAddToGroup={addToGroup} onRemoveFromGroup={removeFromGroup} onArchive={toggleArchived} />
+  {#if directory.pageRecovery !== 'reload' && !directory.error}
+    <PeopleBulkActions {groups} {groupsFailed} group={pressedGroup} {archived} onKeepInTouch={keepInTouch} onAddToGroup={addToGroup} onRemoveFromGroup={removeFromGroup} onArchive={toggleArchived} />
+  {/if}
 {/snippet}
 {#snippet list()}
   <div class="list">
