@@ -6,17 +6,20 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/api/directory"
 	"go.kenn.io/msgvault/internal/contactfile"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/sqltrace"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
+	"go.kenn.io/msgvault/internal/vcard"
 )
 
 func TestPersonImportDamagedCard(t *testing.T) {
@@ -62,6 +65,15 @@ END:VCARD
 			assert.Equal(t, "+12025550101", points[1].OriginalValue)
 		}
 	}
+}
+
+func personNamed(t *testing.T, st *store.Store, name string) store.Person {
+	t.Helper()
+	people, err := st.ListPersonsContext(t.Context())
+	require.NoError(t, err)
+	i := slices.IndexFunc(people, func(p store.Person) bool { return *p.DisplayName == name })
+	require.NotEqual(t, -1, i)
+	return people[i]
 }
 
 func importFile(t *testing.T, st *store.Store, format, data string, preview bool) *store.PersonImport {
@@ -119,6 +131,30 @@ END:VCARD
 				{Kind: "phone", Reason: "metadata", Count: 1},
 			}, got.LeftOut)
 		}
+	})
+	t.Run("unknown detail kind", func(t *testing.T) {
+		in := store.PersonImportInput{Format: "vcard", FileName: "contacts.vcf", ContentSHA256: vcard.ContentHash([]byte("synthetic birthday")),
+			Entries: []store.PersonImportEntryInput{{Ordinal: 1, Details: []vcard.CardDetail{
+				{Kind: vcard.DetailFullName, Value: "Cleo"},
+				{Kind: vcard.DetailEmail, Value: "cleo@example.com"},
+				{Kind: "birthday", Value: "2000-01-01"},
+			}}}}
+		want := []store.PersonImportLeftOut{{Kind: "birthday", Reason: vcard.UnreadUnsupported, Count: 1}}
+		var saved *store.PersonImport
+		for _, preview := range []bool{true, false} {
+			saved, err = st.ImportPeopleContext(t.Context(), in, preview)
+			require.NoError(t, err)
+			assert.Equal(t, 1, saved.Counts.Created)
+			assert.Equal(t, want, saved.LeftOut)
+		}
+		before := personNamed(t, st, "Cleo")
+		again, err := st.ImportPeopleContext(t.Context(), in, false)
+		require.NoError(t, err)
+		assert.Equal(t, 1, again.Counts.Matched)
+		assert.Equal(t, want, again.LeftOut)
+		after := personNamed(t, st, "Cleo")
+		assert.Equal(t, before.Revision, after.Revision)
+		assert.Equal(t, directory.PersonETag(before), directory.PersonETag(after))
 	})
 	t.Run("metadata on saved email", func(t *testing.T) {
 		const card = `BEGIN:VCARD
