@@ -394,7 +394,7 @@ func CreateIndexedSourceMessage(ctx context.Context, st *store.Store, identifier
 }
 
 // CreateIndexedMailAndEvent creates one source with searchable mail and a calendar event.
-func CreateIndexedMailAndEvent(t *testing.T, st *store.Store) *store.Source {
+func CreateIndexedMailAndEvent(t *testing.T, st *store.Store) (*store.Source, int64) {
 	t.Helper()
 	src, _, err := CreateIndexedSourceMessage(t.Context(), st, "reader@example.test", "mail", "Board mail", "")
 	require.NoError(t, err)
@@ -406,7 +406,7 @@ func CreateIndexedMailAndEvent(t *testing.T, st *store.Store) *store.Source {
 	require.NoError(t, err)
 	require.NoError(t, st.UpsertFTSContext(t.Context(), eventID, "Board meeting", "", "", "", ""))
 	require.NoError(t, CheckMessageCodes(t.Context(), st))
-	return src
+	return src, eventID
 }
 
 // InsertPersonUIDAlias records a retired person UID without a merge or delete.

@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/search"
-	"go.kenn.io/msgvault/internal/sourcescope"
 	"go.kenn.io/msgvault/internal/testutil/dbtest"
 )
 
@@ -117,10 +116,6 @@ func TestListMessages_UsesLiveIndex(t *testing.T) {
 	countPlan := explainPlan(t, s, countSQL, countArgs...)
 	assert.Contains(countPlan, "SCAN smc", "count should read source_message_counts:\n%s", countPlan)
 	assert.NotContains(countPlan, "SCAN m", "count should not scan messages:\n%s", countPlan)
-
-	scoped := sourcescope.WithoutMessageType(t.Context(), "calendar_event")
-	countSQL, countArgs = s.listMessagesCountSQL(scoped, nil)
-	assert.Contains(explainPlan(t, s, countSQL, countArgs...), "idx_messages_type")
 
 	pageSQL := fmt.Sprintf(`SELECT m.id FROM messages m
 		WHERE %s

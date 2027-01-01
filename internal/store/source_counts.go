@@ -28,9 +28,10 @@ func (s *Store) SourceMessageCountsContext(ctx context.Context) (map[int64]Sourc
 	query := `SELECT source_id, live_count, source_deleted_count FROM source_message_counts`
 	var args []any
 	if excluded, ok := sourcescope.ExcludedMessageType(ctx); ok {
-		scope, ids := sourceScopeClause(ctx, "s.id")
+		var scope string
+		scope, args = sourceScopeClause(ctx, "s.id")
 		query = `WITH scoped AS (SELECT s.id FROM sources s WHERE 1=1` + scope + `) ` + s.countsWithoutTypeSQL()
-		args = append(ids, excluded)
+		args = append(args, excluded)
 	}
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -75,10 +76,7 @@ func (s *Store) countsWithoutTypeSQL() string {
 }
 
 func (s *Store) incomingScopedSourceMessageCountsContext(ctx context.Context) (map[int64]SourceMessageCounts, error) {
-	scope, scopeArgs := sourceScopeClause(ctx, "m.source_id")
-	incoming, incomingArgs := s.incomingScopeClause(ctx, "m.id", "m.source_id")
-	scope += incoming
-	scopeArgs = append(scopeArgs, incomingArgs...)
+	scope, scopeArgs := s.incomingScopeClause(ctx, "m.id", "m.source_id")
 	stmt := fmt.Sprintf(`
 		SELECT m.source_id,
 			COALESCE(SUM(CASE WHEN %s THEN 1 ELSE 0 END), 0),

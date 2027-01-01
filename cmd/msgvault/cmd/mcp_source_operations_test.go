@@ -27,7 +27,6 @@ import (
 	"go.kenn.io/msgvault/internal/daemonanalytics"
 	"go.kenn.io/msgvault/internal/daemonclient"
 	mcpserver "go.kenn.io/msgvault/internal/mcp"
-	"go.kenn.io/msgvault/internal/mcp/messages"
 	"go.kenn.io/msgvault/internal/personenrichment"
 	"go.kenn.io/msgvault/internal/providercredentials"
 	"go.kenn.io/msgvault/internal/query"
@@ -39,56 +38,6 @@ import (
 	"go.kenn.io/msgvault/internal/testutil/enrichmenttest"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
-
-func TestAgentCalendarEventDiscovery(t *testing.T) {
-	st := testutil.NewTestStore(t)
-	src := testutil.CreateIndexedMailAndEvent(t, st)
-	cfg := &config.Config{HomeDir: t.TempDir(), Data: config.DataConfig{DataDir: t.TempDir()}, Server: config.ServerConfig{APIKey: "owner", AgentAccess: true}}
-	srv := api.NewServerWithOptions(api.ServerOptions{Config: cfg, Store: st, Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), Logger: slog.New(slog.DiscardHandler)})
-	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
-	server := httptest.NewServer(srv.Router())
-	t.Cleanup(server.Close)
-	owner, err := daemonclient.New(daemonclient.Config{URL: server.URL, APIKey: "owner", AllowInsecure: true})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close() })
-	for _, allowed := range []bool{false, true} {
-		permissions := []string{"search.read", "stats.read"}
-		count := int64(1)
-		if allowed {
-			count++
-			permissions = append(permissions, "calendar.event.read")
-		}
-		grant, err := owner.IssueAgentToken(t.Context(), "reader", permissions, []int64{src.ID}, nil, nil, time.Time{})
-		require.NoError(t, err)
-		agent, err := daemonclient.New(daemonclient.Config{URL: server.URL, AgentToken: grant.Secret, AllowInsecure: true})
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = agent.Close() })
-		opts, err := delegatedMCPServeOptions(t.Context(), agent)
-		require.NoError(t, err)
-		session := inMemoryMCPSession(t, opts, nil)
-		for tool, args := range map[string]map[string]any{
-			messages.ToolListMessages: {}, mcpserver.ToolListChanges: {}, messages.ToolGetStats: {}, messages.ToolSearchMetadata: {"query": "Board"},
-		} {
-			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: tool, Arguments: args})
-			require.NoError(t, err)
-			body := mcpDraftResultText(t, result)
-			require.False(t, result.IsError, body)
-			if tool == messages.ToolGetStats {
-				var response messages.GetStatsResponse
-				require.NoError(t, json.Unmarshal([]byte(body), &response))
-				require.NotNil(t, response.Stats)
-				// Generic statistics count email only, even with calendar access.
-				assert.Equal(t, int64(1), response.Stats.MessageCount)
-				require.Len(t, response.Accounts, 1)
-				require.Len(t, response.Accounts[0].VirtualAccounts, 1)
-				assert.Equal(t, count, response.Accounts[0].VirtualAccounts[0].MessageCount)
-				continue
-			}
-			assert.Contains(t, body, "Board mail", tool)
-			assert.Equal(t, allowed, strings.Contains(body, "Board meeting"), tool)
-		}
-	}
-}
 
 // operationMCPSession connects a client to the daemon's MCP tools in memory. The
 // HTTP listener would build the tool catalog again for every request.

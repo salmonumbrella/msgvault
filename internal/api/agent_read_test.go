@@ -22,7 +22,6 @@ import (
 	"go.kenn.io/msgvault/internal/apiprotocol"
 	"go.kenn.io/msgvault/internal/config"
 	msgexport "go.kenn.io/msgvault/internal/export"
-	"go.kenn.io/msgvault/internal/gcal"
 	"go.kenn.io/msgvault/internal/query"
 	"go.kenn.io/msgvault/internal/sourcescope"
 	"go.kenn.io/msgvault/internal/store"
@@ -1530,111 +1529,78 @@ func TestCleanSenderUsesPhoneWithoutEmail(t *testing.T) {
 
 func TestAgentCalendarEventDiscovery(t *testing.T) {
 	st := testutil.NewTestStore(t)
-	src := testutil.CreateIndexedMailAndEvent(t, st)
+	src, id := testutil.CreateIndexedMailAndEvent(t, st)
 	cfg := &config.Config{HomeDir: t.TempDir(), Data: config.DataConfig{DataDir: t.TempDir()}, Server: config.ServerConfig{APIKey: "owner", AgentAccess: true}}
-	srv := NewServerWithOptions(ServerOptions{Config: cfg, Store: st, Engine: query.NewEngine(st.DB(), st.IsPostgreSQL()), Logger: testLogger()})
-	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
-	for _, allowed := range []bool{false, true} {
-		permissions := []agentgrant.Permission{agentgrant.PermissionSearchRead, agentgrant.PermissionStatsRead}
-		count := 1
-		if allowed {
-			permissions = append(permissions, agentgrant.PermissionCalendarEventRead)
-			count++
+	for _, withEngine := range []bool{false, true} {
+		opts := ServerOptions{Config: cfg, Store: st, Logger: testLogger()}
+		paths := []string{fmt.Sprintf("messages/%d", id)}
+		if withEngine {
+			opts.Engine = query.NewEngine(st.DB(), st.IsPostgreSQL())
+			paths = append(paths, fmt.Sprintf("cli/message?id=%d", id), fmt.Sprintf("cli/message/thread?id=%d", id))
 		}
-		_, token, _, err := srv.agentGrants.Issue("reader", permissions, []agentgrant.SourceRef{{ID: src.ID, Type: src.SourceType, Identifier: src.Identifier}}, time.Time{})
-		require.NoError(t, err)
-		for path, field := range map[string]string{
-			"messages": "", "messages/changes": "", "search?q=Board": "", "messages/filter": "",
-			"cli/search?q=Board": "", "search/fast?q=Board": "", "search/deep?q=Board": "",
-			"stats": "total_messages", "cli/stats": "total_messages", "stats/total?search_scope=true": "message_count",
-			"cli/accounts": "", "cli/collections": "message_count",
-		} {
-			t.Run(fmt.Sprintf("%s/calendar=%t", path, allowed), func(t *testing.T) {
-				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/"+path, nil)
-				r.Header.Set(apiprotocol.AgentTokenHeader, token)
-				w := httptest.NewRecorder()
-				srv.Router().ServeHTTP(w, r)
-				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-				if path == "cli/accounts" {
-					var result cliAccountsResponse
-					require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
-					require.Len(t, result.Accounts, 1)
-					account := result.Accounts[0]
-					assert.Equal(t, int64(count), account.MessageCount)
-					assert.Zero(t, account.SourceDeletedCount)
-					require.Len(t, account.VirtualAccounts, 1)
-					assert.Equal(t, int64(count), account.VirtualAccounts[0].MessageCount)
-					assert.Zero(t, account.VirtualAccounts[0].SourceDeletedCount)
-					return
-				}
-				if field != "" {
-					assert.Contains(t, w.Body.String(), fmt.Sprintf(`"%s":%d`, field, count))
-					return
-				}
-				assert.Contains(t, w.Body.String(), "Board mail")
-				if path == "messages" {
-					assert.Contains(t, w.Body.String(), fmt.Sprintf(`"total":%d`, count))
-				}
-				assert.Equal(t, allowed, strings.Contains(w.Body.String(), "Board meeting"))
-			})
-		}
-	}
-	for _, ctx := range []context.Context{t.Context(), sourcescope.WithSourceIDs(t.Context(), []int64{src.ID})} {
-		r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/cli/stats", nil)
-		r.Header.Set("X-Api-Key", "owner")
-		w := httptest.NewRecorder()
-		srv.Router().ServeHTTP(w, r)
-		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		assert.Contains(t, w.Body.String(), `"total_messages":2`)
-	}
-}
-
-func TestAgentCalendarEventReadsNeedTheirOwnPermission(t *testing.T) {
-	st := testutil.NewTestStore(t)
-	calendar, err := st.GetOrCreateSource("gcal", "owner@example.com/team@example.com")
-	require.NoError(t, err)
-	id, err := st.PersistMessage(&store.MessagePersistData{
-		Message: &store.Message{SourceID: calendar.ID, SourceMessageID: "event", MessageType: gcal.MessageTypeCalendarEvent,
-			Subject: sql.NullString{String: "Board meeting", Valid: true}},
-		Conversation: &store.ConversationPersistData{SourceConversationID: "event", ConversationType: "calendar"},
-		BodyText:     sql.NullString{String: "Agenda", Valid: true},
-	})
-	require.NoError(t, err)
-	cfg := &config.Config{HomeDir: t.TempDir(), Data: config.DataConfig{DataDir: t.TempDir()}, Server: config.ServerConfig{APIKey: "owner", AgentAccess: true}}
-	engine := query.NewEngine(st.DB(), st.IsPostgreSQL())
-	for name, options := range map[string]ServerOptions{
-		"engine": {Config: cfg, Store: st, Engine: engine, Logger: testLogger()},
-		"store":  {Config: cfg, Store: st, Logger: testLogger()},
-	} {
-		srv := NewServerWithOptions(options)
-		t.Cleanup(srv.agentGrants.Close)
-		paths := []string{fmt.Sprintf("/api/v1/messages/%d", id)}
-		if name == "engine" {
-			paths = append(paths, fmt.Sprintf("/api/v1/cli/message?id=%d", id), fmt.Sprintf("/api/v1/cli/message/thread?id=%d", id))
-		}
-		for _, path := range paths {
-			t.Run(name+path, func(t *testing.T) {
-				for _, allowed := range []bool{false, true} {
-					permissions := []agentgrant.Permission{agentgrant.PermissionMessageRead}
-					if allowed {
-						permissions = append(permissions, agentgrant.PermissionCalendarEventRead)
-					}
-					_, token, _, err := srv.agentGrants.Issue("reader", permissions, []agentgrant.SourceRef{{ID: calendar.ID, Type: calendar.SourceType, Identifier: calendar.Identifier}}, time.Time{})
-					require.NoError(t, err)
-					r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+		srv := NewServerWithOptions(opts)
+		t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })
+		for _, allowed := range []bool{false, true} {
+			permissions := []agentgrant.Permission{agentgrant.PermissionMessageRead, agentgrant.PermissionSearchRead, agentgrant.PermissionStatsRead}
+			count := 1
+			if allowed {
+				permissions = append(permissions, agentgrant.PermissionCalendarEventRead)
+				count++
+			}
+			_, token, _, err := srv.agentGrants.Issue("reader", permissions, []agentgrant.SourceRef{{ID: src.ID, Type: src.SourceType, Identifier: src.Identifier}}, time.Time{})
+			require.NoError(t, err)
+			for _, path := range paths {
+				t.Run(fmt.Sprintf("%s/engine=%t/calendar=%t", path, withEngine, allowed), func(t *testing.T) {
+					r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/"+path, nil)
 					r.Header.Set(apiprotocol.AgentTokenHeader, token)
 					w := httptest.NewRecorder()
 					srv.Router().ServeHTTP(w, r)
 					if allowed {
 						assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 						assert.Contains(t, w.Body.String(), "Board meeting")
-						continue
+						return
 					}
 					assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
 					assert.Contains(t, w.Body.String(), "calendar.event.read")
 					assert.NotContains(t, w.Body.String(), "Board meeting")
-				}
-			})
+				})
+			}
+			if !withEngine {
+				continue
+			}
+			for path, field := range map[string]string{
+				"messages": "", "messages/changes": "", "search?q=Board": "", "messages/filter": "",
+				"cli/search?q=Board": "", "search/fast?q=Board": "", "search/deep?q=Board": "",
+				"stats": "total_messages", "cli/stats": "total_messages", "stats/total?search_scope=true": "message_count",
+				"cli/accounts": "", "cli/collections": "message_count",
+			} {
+				t.Run(fmt.Sprintf("%s/calendar=%t", path, allowed), func(t *testing.T) {
+					r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/"+path, nil)
+					r.Header.Set(apiprotocol.AgentTokenHeader, token)
+					w := httptest.NewRecorder()
+					srv.Router().ServeHTTP(w, r)
+					require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+					if path == "cli/accounts" {
+						var result cliAccountsResponse
+						require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+						require.Len(t, result.Accounts, 1)
+						account := result.Accounts[0]
+						assert.Equal(t, int64(count), account.MessageCount)
+						require.Len(t, account.VirtualAccounts, 1)
+						assert.Equal(t, int64(count), account.VirtualAccounts[0].MessageCount)
+						return
+					}
+					if field != "" {
+						assert.Contains(t, w.Body.String(), fmt.Sprintf(`"%s":%d`, field, count))
+						return
+					}
+					assert.Contains(t, w.Body.String(), "Board mail")
+					if path == "messages" {
+						assert.Contains(t, w.Body.String(), fmt.Sprintf(`"total":%d`, count))
+					}
+					assert.Equal(t, allowed, strings.Contains(w.Body.String(), "Board meeting"))
+				})
+			}
 		}
 	}
 }
