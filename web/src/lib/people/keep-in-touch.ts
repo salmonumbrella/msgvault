@@ -56,7 +56,8 @@ export function keepInTouch(state: ContactState | undefined, days: number | null
   } else if (remaining === 0) {
     result.banner = { text: 'Reach out today', tone: 'warning' };
   } else if (remaining <= 7) {
-    result.banner = { text: `Reach out by ${due.toLocaleDateString('en-US', { weekday: 'long' })}`, tone: 'info' };
+    // A week away is today's weekday, so "by Friday" on a Friday would read as today.
+    result.banner = { text: `Reach out by ${remaining === 7 ? 'next ' : ''}${due.toLocaleDateString('en-US', { weekday: 'long' })}`, tone: 'info' };
   }
   const last = Date.parse(state.last_contact_at ?? '');
   if (last < due.getTime()) {
