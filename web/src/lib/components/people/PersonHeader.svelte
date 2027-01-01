@@ -46,7 +46,7 @@
   let nameButton = $state<HTMLButtonElement>();
   // Each records whose header it belongs to, so it never shows on the next person opened.
   let renaming = $state.raw<DirectoryProfileController | null>(null);
-  let failure = $state.raw<{ owner: DirectoryProfileController; message: string; conflict?: DirectoryProfileConflict } | null>(null);
+  let failure = $state.raw<{ owner: DirectoryProfileController; message: string; conflict?: DirectoryProfileConflict; covered?: () => boolean } | null>(null);
   let renameSaving = $state(false);
   const notice = $derived.by(() => {
     if (!failure || failure.owner !== profile) return null;
@@ -58,11 +58,11 @@
   });
   $effect(() => { reported = notice ? failure?.conflict : undefined; });
 
-  async function save(owner: DirectoryProfileController, write: () => Promise<void | DirectoryProfileOperationBlocked>, message = "Couldn't save this person."): Promise<boolean> {
+  async function save(owner: DirectoryProfileController, write: () => Promise<void | DirectoryProfileOperationBlocked>, message = "Couldn't save this person.", covered?: () => boolean): Promise<boolean> {
     failure = null;
     const blocked = await write();
     if (!blocked && owner.draft === null) return true;
-    if (owner.conflict) failure = { owner, message, conflict: owner.conflict };
+    if (owner.conflict) failure = { owner, message, conflict: owner.conflict, covered };
     return false;
   }
 
@@ -131,12 +131,12 @@
   </div>
   <div class="actions">
     {#if profile && frequency && reminder}
-      {#key profile}<KeepInTouchMenu {profile} group={frequency} label={reminder.label} save={write => save(profile, write)} />{/key}
+      {#key profile}<KeepInTouchMenu {profile} group={frequency} label={reminder.label} save={(write, covered) => save(profile, write, undefined, covered)} />{/key}
     {/if}
     <div class="record-actions">{@render actions?.()}</div>
   </div>
 </header>
-{#if notice}
+{#if notice && !failure?.covered?.()}
   <div class="header-notice"><InlineNotice message={notice.message} details={notice.details} actionLabel={notice.reload ? 'Reload' : undefined} onaction={notice.reload ? () => void profile?.reload() : undefined} /></div>
 {/if}
 

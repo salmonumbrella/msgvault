@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { PersonProfilePatchRequest } from '../../api/generated/models';
 import { createAPIClient } from '../../api/client';
@@ -357,8 +357,50 @@ it('saves a custom number of days under the field\u2019s own name', async () => 
   expect(screen.getByRole('spinbutton')).toBe(days);
   await fireEvent.keyDown(days, { key: 'Enter' });
   expect(await screen.findByRole('button', { name: /^Every 45 days/ })).toBeDefined();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(new URL(writes[0]!.url).pathname).toBe('/api/v1/people/7/attributes/frequency_2');
   expect(await writes[0]!.json()).toEqual({ value: { type: 'integer', integer: 45 }, expected_value_id: 0, source: 'user' });
+  view.unmount();
+});
+
+async function enterCustomDays(value: string): Promise<HTMLInputElement> {
+  await openMenu('Keep in touch');
+  await fireEvent.click(screen.getByRole('menuitem', { name: 'Custom…' }));
+  const days = screen.getByRole('spinbutton') as HTMLInputElement;
+  await fireEvent.input(days, { target: { value } });
+  await fireEvent.keyDown(days, { key: 'Enter' });
+  return days;
+}
+
+it('keeps the Custom dialog and its number open when the save fails', async () => {
+  const { view, writes } = setup(savedProfile(), { status: 500, error: 'internal_error' });
+  const days = await enterCustomDays('49');
+  // A second Enter while the write is in flight adds nothing.
+  await fireEvent.keyDown(days, { key: 'Enter' });
+  const dialog = screen.getByRole('dialog', { name: 'Keep in touch' });
+  expect(await within(dialog).findByText("Couldn't save this person.")).toBeDefined();
+  expect(days.value).toBe('49');
+  expect(writes).toHaveLength(1);
+  expect(screen.getAllByText("Couldn't save this person.")).toHaveLength(1);
+  expect(within(dialog).queryByRole('button', { name: 'Reload' })).toBeNull();
+  await fireEvent.keyDown(days, { key: 'Enter' });
+  await waitFor(() => expect(writes).toHaveLength(2));
+  await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveProperty('disabled', false));
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  // With the dialog gone, the header says it.
+  expect(screen.getAllByText("Couldn't save this person.")).toHaveLength(1);
+  view.unmount();
+});
+
+it('offers Reload in the Custom dialog when the interval changed elsewhere', async () => {
+  const { view } = setup(savedProfile(), { status: 409, error: 'attribute_value_conflict' });
+  const days = await enterCustomDays('49');
+  const dialog = screen.getByRole('dialog', { name: 'Keep in touch' });
+  await fireEvent.click(await within(dialog).findByRole('button', { name: 'Reload' }));
+  await waitFor(() => expect(screen.queryByText('This person changed since you opened it.')).toBeNull());
+  expect(days.value).toBe('49');
+  expect(within(dialog).getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false);
   view.unmount();
 });
 

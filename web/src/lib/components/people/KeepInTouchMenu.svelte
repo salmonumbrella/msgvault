@@ -7,6 +7,7 @@
   import { DUE_WITHIN_MAX } from '../../explore/models';
   import { CONTACT_LISTS } from '../../people/keep-in-touch';
   import Dialog from '../common/Dialog.svelte';
+  import InlineNotice from '../common/InlineNotice.svelte';
   import { canAddAttribute, canCloseAttribute, canEditAttribute } from '../directory/attribute-value';
 
   let { profile, group, label, save }: {
@@ -14,7 +15,8 @@
     group: PersonAttributeGroup;
     /** The trigger's text: the interval and its due date, or "Keep in touch". */
     label: string;
-    save: (write: () => Promise<void | DirectoryProfileOperationBlocked>) => Promise<boolean>;
+    /** While `covered` answers true, the dialog shows the failure and the header doesn't. */
+    save: (write: () => Promise<void | DirectoryProfileOperationBlocked>, covered: () => boolean) => Promise<boolean>;
   } = $props();
 
   const id = $props.id();
@@ -32,15 +34,16 @@
     if (open) return appShortcuts.pushScope('keep-in-touch-menu');
   });
 
-  function set(next: number): void {
-    if (next === days) return;
-    void save(() => profile.setAttribute(group.definition.slug, { value: { type: 'integer', integer: next }, expected_value_id: current?.id ?? 0 }));
+  const covered = () => entering;
+
+  async function set(next: number): Promise<boolean> {
+    if (next === days) return true;
+    return save(() => profile.setAttribute(group.definition.slug, { value: { type: 'integer', integer: next }, expected_value_id: current?.id ?? 0 }), covered);
   }
 
-  function saveEntered(): void {
-    if (!valid) return;
-    entering = false;
-    set(entered!);
+  async function saveEntered(): Promise<void> {
+    if (!valid || profile.mutationPending) return;
+    if (await set(entered!)) entering = false;
   }
 </script>
 
@@ -51,7 +54,7 @@
       <ChevronDown size={12} aria-hidden="true" />
     </MenuTrigger>
     <MenuContent ariaLabel="Keep in touch">
-      <MenuRadioGroup ariaLabel="Contact list" value={String(days)} onchange={value => set(Number(value))}>
+      <MenuRadioGroup ariaLabel="Contact list" value={String(days)} onchange={value => void set(Number(value))}>
         {#each CONTACT_LISTS as item (item.list)}
           <MenuRadioItem value={String(item.days)} disabled={!canSet} closeOnSelect>{item.label}</MenuRadioItem>
         {/each}
@@ -59,16 +62,18 @@
       <MenuSeparator />
       <MenuItem disabled={!canSet} onselect={() => { entered = days ?? null; entering = true; }}>Custom…</MenuItem>
       {#if current}
-        <MenuItem disabled={!canCloseAttribute(group.definition, profile)} onselect={() => void save(() => profile.clearAttribute(group.definition.slug, current.id))}>Stop</MenuItem>
+        <MenuItem disabled={!canCloseAttribute(group.definition, profile)} onselect={() => void save(() => profile.clearAttribute(group.definition.slug, current.id), covered)}>Stop</MenuItem>
       {/if}
     </MenuContent>
   </Menu>
 </div>
 {#if entering}
-  <Dialog title="Keep in touch" width="small" primaryLabel="Save" primaryDisabled={!valid} onprimary={saveEntered} onclose={() => entering = false}>
+  <Dialog title="Keep in touch" width="small" onclose={() => entering = false}
+    primaryLabel={profile.mutationPending ? 'Saving…' : 'Save'} primaryDisabled={!valid || !canSet} busy={profile.mutationPending} onprimary={() => void saveEntered()}>
     <label for={id}>Days between contacts (1 to {DUE_WITHIN_MAX})</label>
     <!-- Without preventDefault, Enter would also press the button that gets focus back, and reopen the menu. -->
-    <NumberInput {id} min={0} bind:value={entered} invalid={entered !== null && !valid} block autofocus onkeydown={event => { if (event.key === 'Enter' && !isComposingKey(event)) { event.preventDefault(); saveEntered(); } }} />
+    <NumberInput {id} min={0} bind:value={entered} invalid={entered !== null && !valid} block autofocus onkeydown={event => { if (event.key === 'Enter' && !isComposingKey(event)) { event.preventDefault(); void saveEntered(); } }} />
+    {#snippet notice()}{#if profile.conflict}<InlineNotice message={profile.hasUnresolvedConflict ? 'This person changed since you opened it.' : "Couldn't save this person."} actionLabel={profile.hasUnresolvedConflict ? 'Reload' : undefined} onaction={() => void profile.reload()} details={profile.conflict.message} />{/if}{/snippet}
   </Dialog>
 {/if}
 
