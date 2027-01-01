@@ -237,7 +237,7 @@ func (s *Store) CreateStandalonePersonContext(
 		if _, err := s.bumpIdentityRevisionContext(ctx, tx); err != nil {
 			return err
 		}
-		if err := activityrecord.RecordPersonChange(ctx, s.coreTx(tx), id, nil); err != nil {
+		if err := activityrecord.RecordPersonChange(ctx, s.coreTx(tx), nil); err != nil {
 			return err
 		}
 		person, err = s.getPersonTx(ctx, tx, id)

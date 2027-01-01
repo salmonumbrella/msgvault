@@ -1847,6 +1847,9 @@ func TestPersonSaveKeepsOverdueDates(t *testing.T) {
 	require.NoError(t, err)
 	f.Store.AttachSavedContacts(ctx)
 	t.Run("attached", check)
+	state, err = f.Store.ContactStateContext(ctx, lee.ID, now)
+	require.NoError(t, err)
+	assert.True(t, state.Stale)
 	checkLee := func(want *time.Time) {
 		t.Helper()
 		_, err := p.RunOnce(ctx)
@@ -1865,6 +1868,10 @@ func TestPersonSaveKeepsOverdueDates(t *testing.T) {
 func TestPersonSaveResumesMemberHistory(t *testing.T) {
 	ctx := t.Context()
 	f, _, avery := projectorFixture(t, time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC), false)
+	lee, err := f.Store.CreateStandalonePersonContext(ctx, store.PersonCreateInput{
+		Name: "Lee", Emails: []store.PersonCreateContact{{Value: "lee@example.com"}},
+	})
+	require.NoError(t, err)
 	member := f.EnsureParticipant("sam@example.com", "Sam", "example.com")
 	second := f.EnsureParticipant("lee@example.com", "Lee", "example.com")
 	room, err := f.Store.EnsureConversationWithType(f.Source.ID, "sam-chat", "direct_chat", "Chat")
@@ -1886,8 +1893,7 @@ func TestPersonSaveResumesMemberHistory(t *testing.T) {
 	require.NoError(t, err)
 	person, _, err := f.Store.CreatePersonFromParticipant(member)
 	require.NoError(t, err)
-	lee, _, err := f.Store.CreatePersonFromParticipant(second)
-	require.NoError(t, err)
+	f.Store.AttachSavedContacts(ctx)
 	limited, err := NewProjector(repo, Options{BatchSize: 1, MaxBatches: 1})
 	require.NoError(t, err)
 	total := 0
@@ -1896,6 +1902,9 @@ func TestPersonSaveResumesMemberHistory(t *testing.T) {
 		require.NoError(t, err)
 		if total < 3 {
 			assert.True(t, state.Stale)
+			attached, err := f.Store.ContactStateContext(ctx, lee.ID, last)
+			require.NoError(t, err)
+			assert.True(t, attached.Stale, "after %d messages", total)
 		}
 		other, err := f.Store.ContactStateContext(ctx, avery, last)
 		require.NoError(t, err)
@@ -1923,8 +1932,6 @@ func TestPersonSaveChangesSharedAudience(t *testing.T) {
 	f, _, avery := projectorFixture(t, old, false)
 	first := f.EnsureParticipant("sam@example.com", "Sam", "example.com")
 	second := f.EnsureParticipant("alias@example.com", "Alias", "example.com")
-	_, err := f.Store.LinkParticipants(first, second)
-	require.NoError(t, err)
 	owner := f.EnsureParticipant("owner@example.com", "Owner", "example.com")
 	recipient := f.EnsureParticipant("counterpart@example.com", "Counterpart", "example.com")
 	recent := old.AddDate(0, 0, 3)
@@ -1949,16 +1956,56 @@ func TestPersonSaveChangesSharedAudience(t *testing.T) {
 	check(&old)
 	person, _, err := f.Store.CreatePersonFromParticipant(first)
 	require.NoError(t, err)
+	run()
+	check(&old)
+	addAlias := func(address string) int64 {
+		t.Helper()
+		point, err := f.Store.AddPersonContactPointContext(ctx, person.ID, store.PersonContactPointInput{
+			AddressKind: store.ContactAddressEmail, OriginalValue: address,
+			Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+		})
+		require.NoError(t, err)
+		return point.Envelope.ID
+	}
+	point := addAlias("alias@example.com")
+	f.Store.AttachSavedContacts(ctx)
+	check(nil)
+	run()
+	check(&recent)
+	require.NoError(t, f.Store.SupersedePersonContactPointContext(ctx, person.ID, point, nil))
+	check(nil)
+	run()
+	check(&old)
+	addAlias("alias@example.com")
+	saved, created, err := f.Store.CreatePersonFromParticipant(second)
+	require.NoError(t, err)
+	require.False(t, created)
+	require.Equal(t, person.ID, saved.ID)
 	check(nil)
 	_, err = p.RecomputeStale(ctx)
 	require.NoError(t, err)
 	check(nil)
 	run()
 	check(&recent)
-	require.NoError(t, f.Store.DeletePerson(person.ID, person.Revision))
+	require.NoError(t, f.Store.DeletePerson(saved.ID, saved.Revision))
 	check(nil)
 	run()
 	check(&old)
+
+	_, err = f.Store.LinkParticipants(first, second)
+	require.NoError(t, err)
+	run()
+	person, _, err = f.Store.CreatePersonFromParticipant(first)
+	require.NoError(t, err)
+	check(nil)
+	run()
+	check(&recent)
+
+	// Two retained addresses alone don't change the audience.
+	f.EnsureParticipant("other@example.com", "Other", "example.com")
+	addAlias("other@example.com")
+	f.Store.AttachSavedContacts(ctx)
+	check(&recent)
 }
 
 func TestPersonSavePreservesRevisionPass(t *testing.T) {

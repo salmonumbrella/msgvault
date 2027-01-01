@@ -190,7 +190,7 @@ func (s *Store) createPersonFromComponentTx(
 		if _, err := s.bumpIdentityRevisionContext(ctx, tx); err != nil {
 			return nil, false, err
 		}
-		if err := activityrecord.RecordPersonChange(ctx, s.coreTx(tx), personID, members); err != nil {
+		if err := activityrecord.RecordPersonChange(ctx, s.coreTx(tx), map[int64][]int64{personID: members}); err != nil {
 			return nil, false, err
 		}
 	}
@@ -556,7 +556,7 @@ func (s *Store) deletePersonOnce(ctx context.Context, input DeletePersonEnrichme
 		if len(person.ParticipantIDs) < 2 {
 			person.ParticipantIDs = nil
 		}
-		return activityrecord.RecordPersonChange(ctx, s.coreTx(tx), 0, person.ParticipantIDs)
+		return activityrecord.RecordPersonChange(ctx, s.coreTx(tx), map[int64][]int64{0: person.ParticipantIDs})
 	})
 }
 

@@ -341,8 +341,7 @@ func (s *Store) matchSavedContactsTx(ctx context.Context, tx *loggedTx, apply bo
 	if err != nil {
 		return false, err
 	}
-	var participants []int64
-	changed := make(cardDAVPersonSet)
+	changed := make(map[int64][]int64)
 	for _, id := range candidates {
 		members, err := s.linkedMembersTx(ctx, tx, id)
 		if err != nil {
@@ -370,11 +369,10 @@ func (s *Store) matchSavedContactsTx(ctx context.Context, tx *loggedTx, apply bo
 			return false, err
 		}
 		if inserted {
-			changed[owner] = struct{}{}
-			participants = append(participants, members...)
+			changed[owner] = append(changed[owner], members...)
 		}
 	}
-	return len(changed) != 0, s.finishAutomaticMemberChangesTx(ctx, tx, changed, participants)
+	return len(changed) != 0, s.finishAutomaticMemberChangesTx(ctx, tx, changed)
 }
 
 type personCreateMatches struct {
