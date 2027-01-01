@@ -3788,12 +3788,12 @@ that applies:
 | State | Meaning |
 |---|---|
 | `none` | No repository is set. |
-| `running` | A backup is running or waiting to start, or the daemon is checking whether one is due. |
 | `unknown` | The daemon couldn't read the repository or its saved results. `error` says why. |
+| `running` | A backup is running or waiting to start, or the daemon is checking whether one is due. |
 | `failed` | The newest snapshot didn't pass the daemon's check, the daemon's last backup failed and there is no newer snapshot, or the daemon couldn't save its last result. `error` says why. A failed backup stops counting if its own snapshot passes a later check. |
 | `never_run` | The repository has no snapshots. |
 | `unknown` | No schedule is set. |
-| `overdue` | A scheduled time has passed since the newest snapshot, or that snapshot is dated in the future. |
+| `overdue` | A scheduled time has passed since the newest snapshot. |
 | `on_time` | No scheduled time has passed since the newest snapshot. |
 
 These fields appear only when they apply:

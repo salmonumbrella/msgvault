@@ -27,7 +27,7 @@ func TestScheduledRapidBackups(t *testing.T) {
 	assert.Equal(t, savedStatus(t, job).LastAttempt.At, out.AttemptedAt)
 	_, err := create(t.Context(), "later")
 	require.NoError(t, err)
-	assert.Equal(t, "overdue", job.Status("disk full").State)
+	assert.Equal(t, "on_time", job.Status("disk full").State)
 }
 
 func TestScheduledDamagedNewest(t *testing.T) {
@@ -147,6 +147,7 @@ func TestScheduledStatus(t *testing.T) {
 		{"prune", "on_time", "checked"},
 		{"no schedule", "unknown", "not_checked"},
 		{"overdue", "overdue", "not_checked"},
+		{"clock moved back", "on_time", "not_checked"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := job
@@ -162,6 +163,8 @@ func TestScheduledStatus(t *testing.T) {
 				b.Schedule = ""
 			case "overdue":
 				b.Now = func() time.Time { return now.AddDate(0, 0, 1) }
+			case "clock moved back":
+				b.Now = func() time.Time { return now.Add(-2 * time.Minute) }
 			default:
 				switch tc.name {
 				case "another repo":

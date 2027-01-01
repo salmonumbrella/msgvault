@@ -85,11 +85,11 @@ func (b Scheduled) fillStatus(out *BackupStatus, jobError string) error {
 			return nil
 		}
 	}
+	created, err := snapshotTime(latest)
+	if err != nil {
+		return err
+	}
 	if last.Error != "" && !last.PruneFailed && (last.SnapshotID == "" || last.SnapshotID != status.LastVerified.SnapshotID) {
-		created, err := snapshotTime(latest)
-		if err != nil {
-			return err
-		}
 		if latest == nil || latest.SnapshotID == last.SnapshotID || !created.After(last.At) {
 			out.State, out.Error, out.AttemptedAt = "failed", last.Error, last.At
 			return nil
@@ -98,16 +98,16 @@ func (b Scheduled) fillStatus(out *BackupStatus, jobError string) error {
 	if last.PruneFailed {
 		out.Error, out.PruneFailed = last.Error, true
 	}
-	switch {
-	case latest == nil:
+	if latest == nil {
 		out.State = "never_run"
-	case b.Schedule != "":
-		due, err := b.due(latest, b.Now())
+	} else if b.Schedule != "" {
+		now := b.Now()
+		due, err := b.due(latest, now)
 		if err != nil {
 			return err
 		}
 		out.State = "on_time"
-		if due {
+		if due && !created.After(now) {
 			out.State = "overdue"
 		}
 	}

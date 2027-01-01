@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -63,6 +64,11 @@ func TestBackupMediaScheduler(t *testing.T) {
 		assert.Empty(t, out.Error)
 		assert.True(t, out.AttemptedAt.IsZero())
 		assert.False(t, out.NextRun.IsZero())
+		require.NoError(t, os.Rename(job.Repo, job.Repo+".offline"))
+		var offline backupapi.BackupStatusResponse
+		require.NoError(t, json.Unmarshal([]byte(request(http.MethodGet, "/backups", 200)), &offline))
+		assert.Equal(t, "unknown", offline.State)
+		assert.Contains(t, offline.Error, "opening backup repository")
 		<-jobs.Media.Stop().Done()
 		assert.Contains(t, request(http.MethodPost, "/backups/run", 503), "backup_unavailable")
 	})

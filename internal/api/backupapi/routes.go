@@ -60,7 +60,7 @@ func (h Handler) status(w http.ResponseWriter) {
 	}
 	out.NextRun = current.NextRun
 	out.BackupStatus = h.Job.Status(current.LastError)
-	if out.State != "none" && (current.Running || current.Queued || current.Pending) {
+	if out.State != "none" && out.State != "unknown" && (current.Running || current.Queued || current.Pending) {
 		out.State, out.Error, out.PruneFailed, out.AttemptedAt = "running", "", false, time.Time{}
 	}
 	apiwire.WriteJSON(w, http.StatusOK, out)
