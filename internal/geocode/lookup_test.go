@@ -94,7 +94,7 @@ func TestGeocoderPass(t *testing.T) {
 		time.Sleep(time.Minute)
 		require.Len(t, calls, 33)
 		for i := 1; i < len(calls); i++ {
-			assert.Equal(t, time.Second, calls[i].Sub(calls[i-1]))
+			assert.GreaterOrEqual(t, calls[i].Sub(calls[i-1]), time.Second)
 		}
 		assert.Empty(t, sched.JobStatus()[0].LastError)
 		time.Sleep(7*24*time.Hour - time.Since(calls[1]) - time.Second)

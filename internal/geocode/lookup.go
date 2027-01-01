@@ -115,7 +115,8 @@ func (l *Lookup) Run(ctx context.Context, st *store.Store) error {
 		}
 		a.Server = l.server
 		a.LookedUpAt = time.Now()
-		if err := st.SaveGeocodeAnswerContext(ctx, q, a); err != nil {
+		// Finish saving a received answer even if the pass expires so the next pass won't resend the address.
+		if err := st.SaveGeocodeAnswerContext(context.WithoutCancel(ctx), q, a); err != nil {
 			return err
 		}
 		jobctx.RecordProgress(ctx)
