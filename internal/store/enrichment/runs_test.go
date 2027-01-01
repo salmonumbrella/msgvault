@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/personenrichment"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/enrichment"
 )
 
@@ -275,6 +276,107 @@ func TestPersonEnrichmentRecoveryPreservesClaimedWorkBeforeAttempt(t *testing.T)
 	_, created, err := f.repo.BeginAttempt(t.Context(), reclaimed.Token, testAttemptStart(&f, nextRun.ID, "a"))
 	require.NoError(err)
 	assert.True(created, "the preserved work must still be processable")
+}
+
+func TestPersonEnrichmentRecoveryKeepsPendingAttemptBesideUnsentClaim(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	st, claims := newBudgetClaims(t, enrichmentBudgetProfile(t, 10, 0, 0, 0))
+	repo := enrichment.New(st)
+	attempt, _, err := repo.BeginAttempt(t.Context(), claims[0].token, claims[0].start)
+	require.NoError(err)
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind(`UPDATE person_enrichment_attempts
+		SET state = 'pending', provider_job_id = 'accepted-job' WHERE id = ?`), attempt.ID)
+	require.NoError(err)
+
+	_, err = repo.RecoverPersonEnrichmentRunsContext(t.Context(), time.Date(2026, 8, 22, 12, 5, 0, 0, time.UTC))
+	require.NoError(err)
+	run, err := repo.GetPersonEnrichmentRunContext(t.Context(), attempt.RunID)
+	require.NoError(err)
+	assert.Equal("queued", run.State)
+	stored, err := repo.GetPersonEnrichmentAttemptContext(t.Context(), attempt.ID)
+	require.NoError(err)
+	assert.Equal("pending", stored.State)
+	work, err := repo.ListPersonEnrichmentWorkContext(t.Context(), enrichment.PersonEnrichmentWorkFilter{
+		PersonID: claims[1].start.PersonID, Limit: 1,
+	})
+	require.NoError(err)
+	require.Len(work, 1)
+	assert.Nil(work[0].RunID)
+	assert.Nil(work[0].LeaseUntil)
+}
+
+func TestPersonEnrichmentRecoveryDropsOnlySettledTrigger(t *testing.T) {
+	for _, tc := range []struct {
+		later personenrichment.TriggerKind
+		kept  int
+	}{{personenrichment.TriggerExpiry, 0}, {personenrichment.TriggerManual, 1}} {
+		t.Run(string(tc.later), func(t *testing.T) {
+			f := newEnrichmentWorkFixture(t)
+			run := f.startRun(t, "interrupted")
+			identity := personenrichment.Trigger{Kind: personenrichment.TriggerIdentity, Generation: "revision:1"}
+			put := func(trigger personenrichment.Trigger) {
+				require.NoError(t, f.repo.PutPersonEnrichmentWorkContext(t.Context(), enrichment.PersonEnrichmentWorkInput{
+					PersonID: f.person.ID, ProfileFingerprint: f.profile.Fingerprint, Trigger: trigger, DueAt: f.now,
+				}))
+			}
+			put(identity)
+			lease := f.claim(t, run.ID, "stopped-daemon")
+			start := testAttemptStart(&f, run.ID, "a")
+			start.Trigger = lease.Trigger
+			_, _, err := f.repo.BeginAttempt(t.Context(), lease.Token, start)
+			require.NoError(t, err)
+			_, err = f.repo.RecoverPersonEnrichmentRunsContext(t.Context(), f.now)
+			require.NoError(t, err)
+
+			put(identity)
+			put(personenrichment.Trigger{Kind: tc.later, Generation: "later"})
+			_, err = f.repo.RecoverPersonEnrichmentRunsContext(t.Context(), f.now)
+			require.NoError(t, err)
+			assert.Len(t, f.work(t), tc.kept)
+		})
+	}
+}
+
+func TestPersonEnrichmentRecoverySettlesReclaimedStart(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	profile := enrichmentBudgetProfile(t, 10, 1200, 1200, 1200)
+	st, claims := newBudgetClaims(t, profile)
+	repo := enrichment.New(st)
+	start := claims[0].start
+	start.HardCostCap = true
+	start.GuaranteedMaxCost = personenrichment.Cost{Currency: "USD", AmountMicros: 600}
+	attempt, _, err := repo.BeginAttempt(t.Context(), claims[0].token, start)
+	require.NoError(err)
+
+	now := time.Date(2026, 8, 22, 12, 5, 0, 0, time.UTC)
+	store.SetPersonEnrichmentClockForTest(st, func() time.Time { return now })
+	lease, err := repo.ClaimWork(t.Context(), personenrichment.ClaimOptions{
+		RunID: start.RunID, Owner: "worker-reclaim", ProviderName: profile.Name,
+		ProfileFingerprint: profile.Fingerprint, Now: now, LeaseDuration: time.Minute,
+	})
+	require.NoError(err)
+	require.NotNil(lease)
+	require.NotNil(lease.ActiveAttempt)
+	require.Equal(attempt.ID, lease.ActiveAttempt.ID)
+	require.Equal("uncertain_start", lease.ActiveAttempt.State)
+
+	// The daemon stops before MarkUncertainStart can settle the reservation.
+	_, err = repo.RecoverPersonEnrichmentRunsContext(t.Context(), now)
+	require.NoError(err)
+	stored, err := repo.GetPersonEnrichmentAttemptContext(t.Context(), attempt.ID)
+	require.NoError(err)
+	assert.NotNil(stored.CompletedAt)
+	counters, err := repo.GetPersonEnrichmentRunCountersContext(t.Context(), start.RunID)
+	require.NoError(err)
+	assert.Zero(counters.CostReservedUSDMicros)
+	assert.Equal(int64(600), counters.CostChargedUSDMicros)
+	work, err := repo.ListPersonEnrichmentWorkContext(t.Context(), enrichment.PersonEnrichmentWorkFilter{
+		PersonID: start.PersonID, Limit: 1,
+	})
+	require.NoError(err)
+	assert.Empty(work)
 }
 
 func TestPersonEnrichmentRecoveryReconcilesUncertainStartCostOnce(t *testing.T) {
