@@ -50,7 +50,8 @@ func TestListAskProfilesCurrentValues(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, st.SupersedePersonContactPointContext(ctx, p.ID, phone.Envelope.ID, nil))
 	_, err = st.AddPersonAddressContext(ctx, p.ID, store.PersonAddressInput{
-		AddressKind: store.PersonAddressPostal, StreetAddress: new("123 Example Street"),
+		AddressKind: store.PersonAddressPostal, PostOfficeBox: new("Box 42"), ExtendedAddress: new("Suite 5"),
+		StreetAddress: new("123 Example Street"), PostalCode: new("M5V 1A1"),
 		Locality: new("Toronto"), Region: new("ON"), CountryName: new("Canada"), Envelope: env,
 	})
 	require.NoError(t, err)
@@ -76,11 +77,18 @@ func TestListAskProfilesCurrentValues(t *testing.T) {
 		{Field: "organization", Label: "Organization", Text: "Northwind"},
 		{Field: "organization", Label: "Organization", Text: "Current"},
 		{Field: "category", Label: "Category", Text: "Friends"},
-		{Field: "place", Label: "Address", Text: "123 Example Street, Toronto, ON, Canada"},
+		{Field: "place", Label: "Address", Text: "Box 42, Suite 5, 123 Example Street, Toronto, ON, Canada, M5V 1A1"},
 		{Field: "place", Label: "Work location", Text: "Lisbon"},
 		{Field: "title", Label: "Title", Text: "Engineer"},
 		{Field: "title", Label: "Role", Text: "Lead"},
 	}, got.Fields)
+	for _, part := range []string{"Box 42", "Suite 5", "123 Example Street", "Toronto", "ON", "Canada", "M5V 1A1"} {
+		a := peopleask.Ask("in "+part, profiles, time.Now())
+		require.Len(t, a.Results, 1, part)
+		assert.Equal(t, p.ID, a.Results[0].Person.ID)
+		require.Len(t, a.Results[0].Matched, 1)
+		assert.Contains(t, a.Results[0].Matched[0].Segments, peopleask.Segment{Text: part, Match: true})
+	}
 }
 
 func TestListAskProfilesRelationships(t *testing.T) {

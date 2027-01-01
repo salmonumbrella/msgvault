@@ -677,8 +677,9 @@ sends neither your question nor your profiles to another service.
 | Phone number, on its own | `+44 20 7946 0123` |
 | Words in their profile | `Who loves natural wine?` |
 
-Include the country code in a phone number. Ten digits without one are read as a
-US number. Put words in double quotes to find that exact phrase.
+You can search by the last seven digits of a phone number. Ten digits without
+a country code count as a US number. Put words in double quotes to find
+that exact phrase.
 
 Seven questions look at contact history or missing details. Use this wording:
 
@@ -723,6 +724,11 @@ Who is missing a phone number? place:Toronto
 Who loves natural wine? category:"wine club"
 ```
 
+When Ask recognizes a place, organization, or category in plain words, other
+words rank the matches. Ask treats neither "or" nor "and" as alternatives.
+"Who do I know in Lisbon or Porto?" lists people in Lisbon, with Porto mentions
+first. Ask about each place separately.
+
 An answer holds up to 30 people, and `total` counts everyone who matched. When
 more than 30 match, `narrow` can suggest up to six narrower questions, each with
 the number of people it finds.
@@ -732,8 +738,8 @@ the number of people it finds.
 A place matches as you saved it, ignoring capitals and accents: `sao paulo`
 finds São Paulo. Abbreviations are not expanded, so "Ontario" does not find
 someone saved under "ON". Ask about "Toronto" to find people saved under either
-"Toronto, ON" or "Toronto, Ontario". "Who do I know in York?" does not find
-people in New York.
+"Toronto, ON" or "Toronto, Ontario". If you saved someone in York, "Who do I
+know in York?" excludes New York. Otherwise, Ask searches for the word "York".
 
 See the [API reference](/docs/api-server/#ask-about-people) for every field.
 

@@ -13,32 +13,53 @@ type Option struct {
 }
 
 func narrow(text string, matches []candidate) []Option {
-	counts := map[Facet]Option{}
-	for _, m := range matches {
-		seen := map[Facet]bool{}
+	type group struct {
+		Option
+
+		people []int
+	}
+	groups := map[Facet]*group{}
+	for i, m := range matches {
 		for _, f := range m.profile.Fields {
 			for v := range facets(f) {
 				key := v.key()
-				if seen[key] || strings.ContainsAny(v.Value, "\"\r\n") {
+				if strings.ContainsAny(v.Value, "\"\r\n") {
 					continue
 				}
-				seen[key] = true
-				o := counts[key]
-				o.Facet = v
-				o.Count++
-				counts[key] = o
+				g := groups[key]
+				if g == nil {
+					g = &group{}
+					g.Facet = v
+					groups[key] = g
+				}
+				if len(g.people) == 0 || g.people[len(g.people)-1] != i {
+					g.people = append(g.people, i)
+				}
 			}
 		}
 	}
-	var options []Option
-	for _, o := range counts {
+	var options []*group
+	for _, o := range groups {
+		o.Count = len(o.people)
 		if o.Count < len(matches) {
 			o.Question = text + " " + o.Facet.Kind + `:"` + o.Facet.Value + `"`
 			options = append(options, o)
 		}
 	}
-	slices.SortFunc(options, func(a, b Option) int {
+	slices.SortFunc(options, func(a, b *group) int {
 		return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Question, b.Question))
 	})
-	return options[:min(6, len(options))]
+	var result []Option
+	var seen [][]int
+	for _, o := range options {
+		if slices.ContainsFunc(seen, func(ids []int) bool { return slices.Equal(ids, o.people) }) {
+			continue
+		}
+		seen = append(seen, o.people)
+		result = append(result, o.Option)
+		if len(result) == 6 {
+			break
+		}
+	}
+	return result
 }

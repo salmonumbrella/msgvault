@@ -266,7 +266,8 @@ keys cannot use it.
 
 Send `{"question": "Who do I know in Lisbon?"}`. `question` is the only field.
 It can include `place:`, `organization:`, and `category:` filters, and quoted
-phrases that must appear. A blank question returns `400 invalid_question`.
+phrases that must appear. After trimming spaces, a blank question or one
+over 500 characters returns `400 invalid_question`.
 
 | Response field | Meaning |
 |---|---|
@@ -283,12 +284,12 @@ Each result has a `person`, the same summary the Directory returns, including
 `cadence` and, when known, `last_contact_at`. `approximate` is true when at
 least one word of the name is spelled slightly differently from the question.
 
-`matched` lists the fields that matched, each with `field`, `label`, and
+`matched` lists up to three matching fields, each with `field`, `label`, and
 `segments`. `field` is `name`, `email`, `phone`, `place`, `organization`,
 `category`, `title`, `related`, `website`, `chat`, `attribute`, or `note`.
 `label` is the name to show, such as "Related person", "Chat name", or a custom
-field's own label. Join the `segments` to get the full text; `match` is true on
-the parts that matched.
+field's own label. Join the `segments` to read an excerpt of up to 110
+characters. `match` is true on the parts that matched.
 `matched` can include private Notes and How we met. It is omitted when one of
 the seven questions has no filter.
 

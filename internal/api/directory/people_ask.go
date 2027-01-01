@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/msgvault/internal/api/apiwire"
@@ -13,7 +14,7 @@ import (
 )
 
 type AskPeopleStore interface {
-	ListAskProfilesContext(context.Context, time.Time) ([]store.AskProfile, error)
+	ListAskProfilesContext(ctx context.Context, now time.Time) ([]store.AskProfile, error)
 }
 
 type AskPeopleRequest struct {
@@ -36,8 +37,8 @@ func (s *Handler) handleAskPeople(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	question := strings.TrimSpace(input.Question)
-	if question == "" {
-		apiwire.WriteError(w, http.StatusBadRequest, "invalid_question", "Enter a question")
+	if question == "" || utf8.RuneCountInString(question) > 500 {
+		apiwire.WriteError(w, http.StatusBadRequest, "invalid_question", "Enter a question of up to 500 characters")
 		return
 	}
 	st, ok := s.Store.(AskPeopleStore)

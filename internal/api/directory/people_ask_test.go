@@ -3,6 +3,7 @@ package directory_test
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,7 +26,7 @@ func TestAskPeople(t *testing.T) {
 	require.NoError(t, err)
 	_, err = st.AddPersonCategoryContext(t.Context(), jon.ID, store.PersonCategoryInput{OriginalValue: "Wine club", Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser}})
 	require.NoError(t, err)
-	bob, err := st.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: "Bob Example"})
+	bob, err := st.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: "Bob Example", Org: "Touch"})
 	require.NoError(t, err)
 	const path = directory.PeoplePath + "/ask"
 	for _, tc := range []struct {
@@ -33,9 +34,10 @@ func TestAskPeople(t *testing.T) {
 		approximate             bool
 	}{
 		{"Who do I know in Lisbon?", "place", "Lisbon", false},
-		{"Who works at Northwind?", "organization", "Northwind", false},
+		{"Who currently works at Northwind?", "organization", "Northwind", false},
 		{"Who is in Wine club?", "category", "Wine club", false},
 		{`category:"wine club"`, "category", "Wine club", false},
+		{"555-0123", "phone", "+12025550123", false},
 		{"Jonathan Smith", "name", "Jonathan Smith", false},
 		{"Jonathon Smith", "name", "Jonathan Smith", true},
 		{"JON@example.com", "email", "jon@example.com", false},
@@ -97,6 +99,7 @@ func TestAskPeople(t *testing.T) {
 			var answer peopleask.Answer
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &answer))
 			assert.Equal(t, tc.general, answer.General)
+			assert.Empty(t, answer.Understood)
 			require.Len(t, answer.Results, 1, answer)
 			person := answer.Results[0].Person
 			assert.Equal(t, tc.id, person.ID)
@@ -106,7 +109,20 @@ func TestAskPeople(t *testing.T) {
 			}
 		})
 	}
-	w := organizationRequest(t, srv, http.MethodPost, path, []byte(`{"question":" "}`), "")
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-	assert.Contains(t, w.Body.String(), "invalid_question")
+}
+
+func TestAskPeopleQuestionLength(t *testing.T) {
+	t.Parallel()
+	srv, _ := newOrganizationTestServerWithStore(t)
+	for _, n := range []int{0, 1, 500, 501} {
+		body, err := json.Marshal(directory.AskPeopleRequest{Question: " " + strings.Repeat("李", n) + " "})
+		require.NoError(t, err)
+		w := organizationRequest(t, srv, http.MethodPost, directory.PeoplePath+"/ask", body, "")
+		if n == 0 || n > 500 {
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+			assert.Contains(t, w.Body.String(), "invalid_question")
+		} else {
+			assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		}
+	}
 }

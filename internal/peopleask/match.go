@@ -9,7 +9,9 @@ import (
 
 	"go.kenn.io/kit/search/lexical"
 	"go.kenn.io/kit/search/textmatch"
+	"go.kenn.io/kit/textcut"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/textutil"
 )
 
 type Segment struct {
@@ -24,7 +26,7 @@ type MatchedField struct {
 }
 
 func whole(field, label, text string) MatchedField {
-	return MatchedField{field, label, []Segment{{text, true}}}
+	return mark(store.AskField{Field: field, Label: label, Text: text}, []span{{0, len(text)}})
 }
 
 type span struct{ start, end int }
@@ -54,8 +56,22 @@ func find(text, term string) []span {
 func mark(f store.AskField, hits []span) MatchedField {
 	slices.SortFunc(hits, func(a, b span) int { return cmp.Compare(a.start, b.start) })
 	m := MatchedField{Field: f.Field, Label: f.Label}
-	end := 0
+	end := hits[0].start
+	for range 20 {
+		if end == 0 {
+			break
+		}
+		end = textutil.CharStart(f.Text, end-1)
+	}
+	if end > 0 {
+		m.Segments = append(m.Segments, Segment{Text: "…"})
+	}
+	limit := end + len(textcut.PrefixRunes(f.Text[end:], 110))
 	for _, h := range hits {
+		if h.start >= limit {
+			break
+		}
+		h.end = min(h.end, limit)
 		if h.end <= end {
 			continue
 		}
@@ -65,8 +81,11 @@ func mark(f store.AskField, hits []span) MatchedField {
 		m.Segments = append(m.Segments, Segment{f.Text[max(end, h.start):h.end], true})
 		end = h.end
 	}
-	if end < len(f.Text) {
-		m.Segments = append(m.Segments, Segment{f.Text[end:], false})
+	if end < limit {
+		m.Segments = append(m.Segments, Segment{f.Text[end:limit], false})
+	}
+	if limit < len(f.Text) {
+		m.Segments = append(m.Segments, Segment{Text: "…"})
 	}
 	return m
 }
@@ -74,14 +93,18 @@ func mark(f store.AskField, hits []span) MatchedField {
 func (f Facet) match(p *store.AskProfile) (MatchedField, bool) {
 	if f.Kind == "email" {
 		for _, email := range p.Emails {
-			if start := strings.Index(email, f.Value); start >= 0 {
+			if start := strings.Index(email, f.Value); start >= 0 && (email == f.Value || strings.IndexByte(f.Value, '@') < 1) {
 				hit := span{start, start + len(f.Value)}
 				return mark(store.AskField{Field: "email", Label: "Email", Text: email}, []span{hit}), true
 			}
 		}
 	}
-	if f.Kind == "phone" && slices.Contains(p.Phones, f.Value) {
-		return whole("phone", "Phone", f.Value), true
+	if f.Kind == "phone" {
+		for _, phone := range p.Phones {
+			if strings.HasSuffix(phone, strings.TrimPrefix(f.Value, "+")) {
+				return whole("phone", "Phone", phone), true
+			}
+		}
 	}
 	for _, field := range p.Fields {
 		if field.Field == "attribute" && (f.Kind == "email" || f.Kind == "phone") {

@@ -85,7 +85,7 @@ func (s *Store) loadAskFieldsTx(ctx context.Context, tx *loggedTx, byID map[int6
 	}
 	for _, a := range addresses {
 		var parts []string
-		for _, part := range []*string{a.StreetAddress, a.Locality, a.Region, a.CountryName} {
+		for _, part := range []*string{a.PostOfficeBox, a.ExtendedAddress, a.StreetAddress, a.Locality, a.Region, a.CountryName, a.PostalCode} {
 			if v := strings.TrimSpace(derefString(part)); v != "" {
 				parts = append(parts, v)
 			}

@@ -35,7 +35,6 @@ type candidate struct {
 const (
 	exactName = iota
 	allWords
-	similarName
 	someWords
 )
 
@@ -47,6 +46,9 @@ func Ask(text string, profiles []store.AskProfile, now time.Time) Answer {
 	best := someWords
 	for i := range profiles {
 		c, ok := q.evaluate(&profiles[i], now)
+		if q.plainFilter {
+			c.tier = allWords
+		}
 		if !ok || c.tier > best {
 			continue
 		}
@@ -61,6 +63,7 @@ func Ask(text string, profiles []store.AskProfile, now time.Time) Answer {
 	})
 	a.Total = len(matches)
 	for _, c := range matches[:min(ResultLimit, a.Total)] {
+		c.result.Matched = c.result.Matched[:min(3, len(c.result.Matched))]
 		a.Results = append(a.Results, c.result)
 	}
 	if a.Total > ResultLimit {
@@ -69,7 +72,7 @@ func Ask(text string, profiles []store.AskProfile, now time.Time) Answer {
 	return a
 }
 
-func (q question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool) {
+func (q *question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool) {
 	c := candidate{tier: exactName, result: Result{Person: p.Summary}, profile: p}
 	if !includes(q.general, p, now) {
 		return c, false
@@ -95,6 +98,7 @@ func (q question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool)
 		}
 	}
 	if quality == 0 {
+		c.count = len(q.terms)
 		c.result.Matched = append(c.result.Matched, whole("name", "Name", name))
 		return c, true
 	}
@@ -116,9 +120,6 @@ func (q question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool)
 		}
 	}
 	for _, f := range fields {
-		if q.unresolvedPlace && f.Field == "place" {
-			continue
-		}
 		var hits []span
 		for i, forms := range q.terms {
 			for _, form := range forms {
@@ -146,7 +147,7 @@ func (q question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool)
 	case c.count > 0 && c.count == len(found):
 		c.tier = allWords
 	case name != "":
-		c.tier = similarName
+		c.tier = allWords
 		c.rank = quality
 		c.count = 0
 		c.result.Approximate = quality == 2
@@ -154,8 +155,11 @@ func (q question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool)
 	case c.count > 0:
 		c.tier = someWords
 	default:
-		return c, len(q.terms) == 0 && len(q.filters) > 0
+		return c, q.plainFilter || len(q.terms) == 0 && len(q.filters) > 0
 	}
+	slices.SortStableFunc(evidence, func(a, b MatchedField) int {
+		return cmp.Compare(ranks[a.Field], ranks[b.Field])
+	})
 	c.result.Matched = append(c.result.Matched, evidence...)
 	return c, true
 }
