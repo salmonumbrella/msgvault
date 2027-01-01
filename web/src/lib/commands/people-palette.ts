@@ -1,4 +1,8 @@
 import { jsonCodec, Setting, type PaletteCommand } from '@kenn-io/kit-ui';
+import CalendarClock from '@lucide/svelte/icons/calendar-clock';
+import NotebookPen from '@lucide/svelte/icons/notebook-pen';
+import User from '@lucide/svelte/icons/user';
+import UsersRound from '@lucide/svelte/icons/users-round';
 import type { APIClient } from '../api/client';
 import { listDirectoryPeople, listPersonIdentities } from '../api/generated/api/api';
 import type { DirectoryPersonSummary, ListDirectoryPeopleParams } from '../api/generated/models';
@@ -62,8 +66,28 @@ export async function palettePeoplePage(
   return { people, more: !!data.next_cursor };
 }
 
-export function personRow({ id, label, description }: PalettePerson, section: 'People' | 'Recent'): PaletteCommand {
-  return { id: `person:${id}`, label, section, description, avatar: { name: label } };
+/** A palette row, or one of its actions, that carries the person it is about. */
+export type PersonCommand = PaletteCommand & { person: PalettePerson };
+
+const PERSON_ACTIONS = [
+  { action: 'open', label: 'Open', combo: 'o', icon: User },
+  { action: 'note', label: 'Log a note', combo: 'n', icon: NotebookPen },
+  { action: 'group', label: 'Add to group', combo: 'l', icon: UsersRound },
+  { action: 'list', label: 'Keep in touch', combo: 't', icon: CalendarClock },
+] as const;
+
+export type PersonAction = (typeof PERSON_ACTIONS)[number]['action'];
+
+export function personRow(person: PalettePerson, section: 'People' | 'Recent'): PersonCommand {
+  const { id, label, description } = person;
+  const actions = PERSON_ACTIONS.map(({ action, ...row }) =>
+    ({ ...row, id: `person:${id}:${action}`, person, keepOpen: action !== 'open' }));
+  return { id: `person:${id}`, label, section, description, avatar: { name: label }, person, actions };
+}
+
+/** A row that only says something. */
+export function notice(label: string, section?: string, description?: string): PaletteCommand {
+  return { id: 'palette:notice', label, description, section, disabled: true };
 }
 
 export function canCreatePerson(text: string, people: PalettePerson[]): boolean {

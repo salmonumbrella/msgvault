@@ -822,6 +822,43 @@ describe('AppShell', () => {
     } finally { rendered.unmount(); state.destroy(); }
   });
 
+  it('reads the open person page again after the palette changes their contact list', async () => {
+    window.history.replaceState(null, '', '/?workspace=relationships');
+    const state = new ExploreState(window);
+    state.commitNavigation({ relationshipFacet: 'people', directoryPersonID: 7 });
+    const known = directoryPersonFetch();
+    const requests: string[] = [];
+    const client = createAPIClient(async (input, init) => {
+      const request = input as Request;
+      const path = new URL(request.url).pathname;
+      requests.push(`${request.method} ${path}`);
+      if (path === '/api/v1/people/directory') {
+        const response = await known(input, init);
+        return Response.json({ ...await response.json(), cadence_presets: [{ list: 'B', days: 60 }] });
+      }
+      if (path === '/api/v1/people/7/attributes' && new URL(request.url).searchParams.has('universal_id')) {
+        return Response.json({ attributes: [{ definition: { slug: 'contact_frequency' }, current: [] }] });
+      }
+      if (path === '/api/v1/people/7/attributes/contact_frequency') return Response.json({ value: { id: 42 } });
+      return known(input, init);
+    });
+    const rendered = render(AppShell, { client, state, enabled: false });
+    try {
+      await screen.findByRole('button', { name: 'More actions' });
+      await fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+      const palette = await screen.findByRole('dialog', { name: 'Messages commands' });
+      const input = within(palette).getByRole('combobox');
+      await fireEvent.input(input, { target: { value: 'Synthetic' } });
+      await within(palette).findByRole('option', { name: /Synthetic Person/ });
+      await fireEvent.keyDown(input, { key: 'ArrowRight' });
+      await fireEvent.keyDown(input, { key: 't' });
+      const list = await within(palette).findByRole('option', { name: /List B/ });
+      const before = requests.length;
+      await fireEvent.click(list);
+      await waitFor(() => expect(requests.slice(before)).toContain('GET /api/v1/people/7'));
+    } finally { rendered.unmount(); state.destroy(); }
+  });
+
   it('retries the same failed archive search from the palette', async () => {
     window.history.replaceState(null, '', '/?workspace=everything');
     const state = new ExploreState(window);
