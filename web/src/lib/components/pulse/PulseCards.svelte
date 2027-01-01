@@ -92,7 +92,7 @@
           <EmptyLine message="Nothing coming up" />
         {:else}
           <div class="meetings">
-            <h3>Meetings in the next 48 hours</h3>
+            <h3>Up to 10 meetings in the next 48 hours</h3>
             {#if meetingsFailed}
               <InlineNotice message="Could not load meetings" actionLabel="Try again" onaction={onRetryMeetings} />
             {/if}

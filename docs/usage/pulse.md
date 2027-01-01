@@ -101,7 +101,7 @@ If nobody is on a contact list, select **Choose people** to pick some.
 
 **Coming up** shows what follows **Up next**:
 
-- **Meetings in the next 48 hours**, at most 10. Select one to open it.
+- **Up to 10 meetings in the next 48 hours**. Select one to open it.
 - **Birthdays and dates** from 8 to 14 days ahead. Select one to open the person.
 
 If meetings can't be loaded, the card says so and offers **Try again**. If some

@@ -76,7 +76,7 @@ describe('Pulse workspace', () => {
     expect(screen.getByText('1 overdue · 1 birthday this week')).toBeTruthy();
     expect(screen.getAllByRole('heading').slice(1).map((h) => h.textContent)).toEqual([
       'Up next', 'Birthdays and dates', 'Catch up',
-      'Activity', 'Keeping up', 'Coming up', 'Meetings in the next 48 hours', 'Birthdays and dates',
+      'Activity', 'Keeping up', 'Coming up', 'Up to 10 meetings in the next 48 hours', 'Birthdays and dates',
     ]);
     expect(screen.getByText('Birthday · Friday, Jan 8')).toBeTruthy();
     expect(upNext().queryByText('Bo')).toBeNull();
@@ -521,13 +521,13 @@ describe('Pulse workspace', () => {
   const missing = "Some recurring meetings couldn't be read, so meetings may be missing.";
 
   it.each([
-    ['dates but no meetings', [birthday, pulse.dates[1]!], timeline, ['Meetings in the next 48 hours', 'No meetings']],
+    ['dates but no meetings', [birthday, pulse.dates[1]!], timeline, ['Up to 10 meetings in the next 48 hours', 'No meetings']],
     ['neither', [birthday], timeline, ['Nothing coming up']],
-    ['an unreadable series and no dates', [], warned, ['Meetings in the next 48 hours', missing]],
+    ['an unreadable series and no dates', [], warned, ['Up to 10 meetings in the next 48 hours', missing]],
   ])('says what is coming up with %s', async (_, dates, result, said) => {
     setup(() => Response.json({ ...pulse, dates }), () => Response.json(result));
     await screen.findByText(said.at(-1)!);
-    for (const text of ['Meetings in the next 48 hours', 'No meetings', 'Nothing coming up', missing]) {
+    for (const text of ['Up to 10 meetings in the next 48 hours', 'No meetings', 'Nothing coming up', missing]) {
       expect(card('Coming up').queryByText(text) !== null).toBe(said.includes(text));
     }
   });
