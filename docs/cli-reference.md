@@ -4441,6 +4441,7 @@ server, requires server schema 5.19.0 or later, and works with
 [read-only remote client](guides/remote-deployment.md#read-only-remote-clients)
 keys. For `--source`, combine an account's `type` and `email` from
 `msgvault list-accounts --json`, for example `--source mbox:you@example.com`.
+Blank values stop the export, so omit `--source` or `--message-type` to include all values.
 
 Pass `--person-id N` to export messages involving a durable person's bound
 participants; linked participants outside those bindings contribute no messages.
