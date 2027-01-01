@@ -124,6 +124,10 @@ func TestAskWorkedOutPlaces(t *testing.T) {
 		{"Who do I know near us.", []int64{1, 2, 3}},
 		{"Who is at Austin?", []int64{2}},
 	})
+	checkAnswers(t, []store.AskProfile{
+		profile(1, "Ana", field("place", "Lisbon"), place("Lisbon, Lisbon, Portugal")),
+		profile(2, "Ben", field("place", "Austin"), field("note", "golf")),
+	}, []askCase{{"Who in Portugal loves golf?", []int64{1}}})
 	checkAnswers(t, people[:1], []askCase{{"in the United States of America", []int64{1}}})
 	checkAnswers(t, []store.AskProfile{profile(1, "Sam", field("place", "US"))}, []askCase{
 		{"place:us", []int64{1}},

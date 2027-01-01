@@ -243,9 +243,14 @@ func (index *knownValues) lookup(words, kinds []string, savedOnly bool) (Facet, 
 				}
 			}
 			if match.Kind != "" {
-				if n < len(words) && (placeQualifier(words[n]) ||
-					!index.values[match.key()] && !requestWord(strings.ToLower(strings.Trim(words[n], "?!.,")))) {
+				if n < len(words) && placeQualifier(words[n]) {
 					return Facet{}, 0
+				}
+				if n < len(words) && !index.values[match.key()] {
+					next, err := lexical.Literal().PrepareNatural(words[n])
+					if err != nil || len(next.Words) != 1 || !slices.ContainsFunc(next.Words[0].Forms, requestWord) {
+						return Facet{}, 0
+					}
 				}
 				return match, n
 			}
