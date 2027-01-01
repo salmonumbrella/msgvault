@@ -18583,6 +18583,19 @@ func (s StageDeletionResponse) Validate() error {
 	return errors
 }
 
+type StartPersonResearchRequest struct {
+	IdempotencyKey     string `json:"idempotency_key" validate:"required"`
+	ProfileFingerprint string `json:"profile_fingerprint" validate:"required"`
+}
+
+func (s StartPersonResearchRequest) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(s))
+}
+
+type StartPersonResearchResponse struct {
+	RunID int64 `json:"run_id"`
+}
+
 type StatsResponse struct {
 	ActiveMessages         int64      `json:"active_messages"`
 	AsOf                   *time.Time `json:"as_of,omitempty"`

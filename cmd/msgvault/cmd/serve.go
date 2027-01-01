@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	stdsync "sync"
@@ -539,6 +540,7 @@ func newServeAnalytics(ctx context.Context, lc fx.Lifecycle, state *invocation, 
 }
 
 type serveSchedule struct {
+	research         *enrichmentjob.Schedule
 	primary, media   *scheduler.Scheduler
 	count            int
 	beeperRegistered bool
@@ -752,11 +754,13 @@ func registerServeMaintenance(ctx context.Context, in serveInputs) error {
 	); err != nil {
 		return fmt.Errorf("schedule people sweep: %w", err)
 	}
-	if err := enrichmentjob.Register(
+	research, err := enrichmentjob.Register(
 		ctx, sched, s, cfg.People.Enrichment, enrichmentjob.CredentialsForConfig(cfg),
-	); err != nil {
+	)
+	if err != nil {
 		logger.Error("Person enrichment is off until its setup is fixed and msgvault restarts", "error", err)
 	}
+	in.Schedule.research = research
 
 	return nil
 }
@@ -1323,6 +1327,7 @@ func newServeRuntime(ctx context.Context, lc fx.Lifecycle, in serveInputs, start
 		messageImporter:        messageImporter,
 		analyticsDir:           cfg.AnalyticsDir(),
 		cacheJobs:              cacheJobs,
+		research:               in.Schedule.research,
 		personEnrichmentConfig: cfg.People.Enrichment,
 		lookupEnv:              enrichmentjob.EnvironmentLookup(cfg),
 		lookupProvider:         enrichmentjob.ProviderLookup(cfg),
@@ -1746,6 +1751,7 @@ type storeAPIAdapter struct {
 	analyticsDir           string
 	activateAnalyticsCache func(context.Context) error
 	cacheJobs              *daemonanalytics.Jobs
+	research               *enrichmentjob.Schedule
 	personEnrichmentConfig personenrichment.Config
 	lookupEnv              personenrichment.CredentialLookup
 	lookupProvider         personenrichment.ProviderCredentialLookup
@@ -3168,6 +3174,30 @@ func (a *storeAPIAdapter) ListPersonFactDecisionsContext(
 	ctx context.Context, personID int64, filter personfacts.DecisionFilter,
 ) ([]personfacts.Decision, error) {
 	return a.store.ListPersonFactDecisionsContext(ctx, personID, filter)
+}
+
+func (a *storeAPIAdapter) StartPersonResearchContext(ctx context.Context, personID int64, fingerprint, key string) (int64, error) {
+	var refusal error
+	switch {
+	case a.research == nil:
+		refusal = enrichment.ErrResearchDisabled
+	case !slices.Contains(a.research.ActiveProfileFingerprints, fingerprint):
+		refusal = enrichment.ErrInvalidProfile
+	}
+	run, created, err := enrichment.New(a.store).StartManualPersonEnrichmentRunContext(ctx, personID, fingerprint, key, time.Now(), refusal)
+	if err != nil {
+		return 0, err
+	}
+	if created {
+		if err := a.research.RunNow(run); err != nil {
+			return 0, err
+		}
+	}
+	return run.ID, nil
+}
+
+func (a *storeAPIAdapter) SavePersonResearchLinkContext(ctx context.Context, personID, citationID int64) (*store.PersonContactPoint, error) {
+	return a.store.SavePersonResearchLinkContext(ctx, personID, citationID)
 }
 
 func (a *storeAPIAdapter) ListPersonResearchContext(

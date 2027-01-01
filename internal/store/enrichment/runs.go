@@ -16,6 +16,10 @@ import (
 )
 
 var (
+	ErrResearchDisabled             = errors.New("person research is disabled")
+	ErrInvalidProfile               = errors.New("invalid person enrichment profile")
+	ErrNotTracked                   = errors.New("person is not tracked")
+	ErrResearchInProgress           = errors.New("this provider already has an unfinished lookup for this person")
 	ErrRunNotTerminal               = errors.New("person enrichment run still owns nonterminal work")
 	ErrManualRunIdempotencyConflict = errors.New("manual person enrichment idempotency key belongs to another target")
 )
@@ -108,9 +112,10 @@ func (s *Store) StartManualPersonEnrichmentRunContext(
 	profileFingerprint string,
 	idempotencyKey string,
 	requestedAt time.Time,
+	refusal error,
 ) (*personenrichment.DurableRun, bool, error) {
 	idempotencyKey = strings.TrimSpace(idempotencyKey)
-	if personID <= 0 || !dbcore.ValidLowerSHA256(profileFingerprint) || idempotencyKey == "" || requestedAt.IsZero() {
+	if personID <= 0 || idempotencyKey == "" || requestedAt.IsZero() {
 		return nil, false, errors.New("manual person enrichment run input is invalid")
 	}
 	requestedAt = requestedAt.UTC()
@@ -139,6 +144,9 @@ func (s *Store) StartManualPersonEnrichmentRunContext(
 		if !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("read existing manual person enrichment run: %w", err)
 		}
+		if refusal != nil {
+			return refusal
+		}
 		if _, err := ledger.LockPerson(ctx, tx, personID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return s.runtime.ErrPersonNotFound
@@ -148,15 +156,18 @@ func (s *Store) StartManualPersonEnrichmentRunContext(
 		if s.runtime.Hooks.Tx != nil {
 			s.runtime.Hooks.Tx("manual_person_locked")
 		}
-		var authorized bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-			SELECT 1 FROM person_tracking pt
-			JOIN `+providerconsent.ActiveSQL(providerconsent.PersonEnrichment)+` c ON c.fingerprint = ?
-			WHERE pt.person_id = ?)`, profileFingerprint, personID).Scan(&authorized); err != nil {
+		var tracked, consented bool
+		if err := tx.QueryRowContext(ctx, `SELECT
+			EXISTS (SELECT 1 FROM person_tracking WHERE person_id = ?),
+			EXISTS (SELECT 1 FROM `+providerconsent.ActiveSQL(providerconsent.PersonEnrichment)+` c WHERE c.fingerprint = ?)`,
+			personID, profileFingerprint).Scan(&tracked, &consented); err != nil {
 			return fmt.Errorf("authorize manual person enrichment run: %w", err)
 		}
-		if !authorized {
-			return errors.New("manual person enrichment run requires a tracked person and active exact consent")
+		if !tracked {
+			return ErrNotTracked
+		}
+		if !consented {
+			return fmt.Errorf("manual person enrichment run requires active exact consent: %w", personenrichment.ErrConsentRequired)
 		}
 		run, created, err = s.startPersonEnrichmentRunTx(ctx, tx, personenrichment.RunStart{
 			Kind: "manual", RequestedBy: idempotencyKey, RequestedAt: requestedAt,
@@ -166,8 +177,6 @@ func (s *Store) StartManualPersonEnrichmentRunContext(
 		}
 		if err := s.bindManualPersonEnrichmentRunTargetTx(
 			ctx, tx, run.ID, personID, profileFingerprint, created); err != nil {
-			run = nil
-			created = false
 			return err
 		}
 		if run.State != personEnrichmentStateRunning {
@@ -191,13 +200,10 @@ func (s *Store) StartManualPersonEnrichmentRunContext(
 			return err
 		case err != nil:
 			return fmt.Errorf("lock manual person enrichment work: %w", err)
-		case leaseOwner.Valid && (!existingRun.Valid || existingRun.Int64 != run.ID):
-			return errors.New("person enrichment work is already leased by another run")
-		case existingRun.Valid && existingRun.Int64 != run.ID:
-			return errors.New("person enrichment work belongs to another run")
-		}
-		if existingRun.Valid && existingRun.Int64 == run.ID {
+		case existingRun.Valid && existingRun.Int64 == run.ID:
 			return nil
+		case leaseOwner.Valid || existingRun.Valid:
+			return ErrResearchInProgress
 		}
 		if err := ledger.PutWork(ctx, tx, ledger.TriggerInput{
 			PersonID: personID, ProfileFingerprint: profileFingerprint,
@@ -218,7 +224,10 @@ func (s *Store) StartManualPersonEnrichmentRunContext(
 		}
 		return nil
 	})
-	return run, created, err
+	if err != nil {
+		return nil, false, err
+	}
+	return run, created, nil
 }
 
 func (s *Store) bindManualPersonEnrichmentRunTargetTx(

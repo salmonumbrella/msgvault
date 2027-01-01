@@ -1163,6 +1163,14 @@ type ClientInterface interface {
 	GetPersonResearch(ctx context.Context, options *GetPersonResearchRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetPersonResearchResponse, error)
 	GetPersonResearchWithResponse(ctx context.Context, options *GetPersonResearchRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetPersonResearchResp, error)
 
+	// SavePersonResearchLink Save a cited page as a person's link
+	SavePersonResearchLink(ctx context.Context, options *SavePersonResearchLinkRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SavePersonResearchLinkResponse, error)
+	SavePersonResearchLinkWithResponse(ctx context.Context, options *SavePersonResearchLinkRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SavePersonResearchLinkResp, error)
+
+	// StartPersonResearch Start a web lookup for one person
+	StartPersonResearch(ctx context.Context, options *StartPersonResearchRequestOptions, reqEditors ...runtime.RequestEditorFn) (*StartPersonResearchResponseJSON, error)
+	StartPersonResearchWithResponse(ctx context.Context, options *StartPersonResearchRequestOptions, reqEditors ...runtime.RequestEditorFn) (*StartPersonResearchResp, error)
+
 	// SplitPersonMerge Split absorbed participant lineage into a new person
 	SplitPersonMerge(ctx context.Context, options *SplitPersonMergeRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SplitPersonMergeResponse, error)
 	SplitPersonMergeWithResponse(ctx context.Context, options *SplitPersonMergeRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SplitPersonMergeResp, error)
@@ -18864,6 +18872,133 @@ func (c *Client) GetPersonResearch(ctx context.Context, options *GetPersonResear
 	}
 
 	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/people/{id}/research")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+	return responseParser(ctx, resp)
+}
+
+// SavePersonResearchLink Save a cited page as a person's link
+func (c *Client) SavePersonResearchLink(ctx context.Context, options *SavePersonResearchLinkRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SavePersonResearchLinkResponse, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/people/{id}/research/citations/{citation_id}/link",
+		Method:     "POST",
+		Options:    options,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	responseParser := func(ctx context.Context, resp *runtime.Response) (*SavePersonResearchLinkResponse, error) {
+		bodyBytes := resp.Content
+		if resp.StatusCode != 201 {
+			target := new(SavePersonResearchLinkErrorResponse)
+			// Handle empty error response body gracefully - skip unmarshal if no content
+			if len(bodyBytes) > 0 {
+				if err = json.Unmarshal(bodyBytes, target); err != nil {
+					return nil, &runtime.ResponseDecodeError{
+						StatusCode:    resp.StatusCode,
+						ContentType:   resp.Headers.Get("Content-Type"),
+						ContentLength: len(bodyBytes),
+						TargetType:    "SavePersonResearchLinkErrorResponse",
+						Body:          bodyBytes,
+						Err:           err,
+					}
+				}
+			}
+			// Return error with (possibly empty) target
+			if errTarget, ok := any(*target).(error); ok {
+				return nil, runtime.NewClientAPIError(errTarget, runtime.WithStatusCode(resp.StatusCode))
+			}
+			return nil, runtime.NewClientAPIError(fmt.Errorf("API error (status %d): %v", resp.StatusCode, *target),
+				runtime.WithStatusCode(resp.StatusCode))
+		}
+		target := new(SavePersonResearchLinkResponse)
+		// Handle empty response body gracefully
+		if len(bodyBytes) == 0 {
+			return target, nil
+		}
+		if err = json.Unmarshal(bodyBytes, target); err != nil {
+			return nil, &runtime.ResponseDecodeError{
+				StatusCode:    resp.StatusCode,
+				ContentType:   resp.Headers.Get("Content-Type"),
+				ContentLength: len(bodyBytes),
+				TargetType:    "SavePersonResearchLinkResponse",
+				Body:          bodyBytes,
+				Err:           err,
+			}
+		}
+		return target, nil
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/people/{id}/research/citations/{citation_id}/link")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+	return responseParser(ctx, resp)
+}
+
+// StartPersonResearch Start a web lookup for one person
+func (c *Client) StartPersonResearch(ctx context.Context, options *StartPersonResearchRequestOptions, reqEditors ...runtime.RequestEditorFn) (*StartPersonResearchResponseJSON, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/api/v1/people/{id}/research/runs",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	responseParser := func(ctx context.Context, resp *runtime.Response) (*StartPersonResearchResponseJSON, error) {
+		bodyBytes := resp.Content
+		if resp.StatusCode != 202 {
+			target := new(StartPersonResearchErrorResponse)
+			// Handle empty error response body gracefully - skip unmarshal if no content
+			if len(bodyBytes) > 0 {
+				if err = json.Unmarshal(bodyBytes, target); err != nil {
+					return nil, &runtime.ResponseDecodeError{
+						StatusCode:    resp.StatusCode,
+						ContentType:   resp.Headers.Get("Content-Type"),
+						ContentLength: len(bodyBytes),
+						TargetType:    "StartPersonResearchErrorResponse",
+						Body:          bodyBytes,
+						Err:           err,
+					}
+				}
+			}
+			// Return error with (possibly empty) target
+			if errTarget, ok := any(*target).(error); ok {
+				return nil, runtime.NewClientAPIError(errTarget, runtime.WithStatusCode(resp.StatusCode))
+			}
+			return nil, runtime.NewClientAPIError(fmt.Errorf("API error (status %d): %v", resp.StatusCode, *target),
+				runtime.WithStatusCode(resp.StatusCode))
+		}
+		target := new(StartPersonResearchResponseJSON)
+		// Handle empty response body gracefully
+		if len(bodyBytes) == 0 {
+			return target, nil
+		}
+		if err = json.Unmarshal(bodyBytes, target); err != nil {
+			return nil, &runtime.ResponseDecodeError{
+				StatusCode:    resp.StatusCode,
+				ContentType:   resp.Headers.Get("Content-Type"),
+				ContentLength: len(bodyBytes),
+				TargetType:    "StartPersonResearchResponseJSON",
+				Body:          bodyBytes,
+				Err:           err,
+			}
+		}
+		return target, nil
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/people/{id}/research/runs")
 	if err != nil {
 		return nil, fmt.Errorf("error executing request: %w", err)
 	}

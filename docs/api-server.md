@@ -66,6 +66,60 @@ lookup that finds the same value reports `false`, even when its action is
 `applied`. Lookups that produced no fact generation have an empty
 `findings` array.
 
+### Start a person lookup
+
+Owners can call `POST /api/v1/people/{id}/research/runs` to look up one
+tracked person. Both fields are required:
+
+```json
+{"profile_fingerprint": "<fingerprint>", "idempotency_key": "person-7-lookup-1"}
+```
+
+`msgvault person enrichment status` shows each provider's fingerprint. The
+answer is HTTP 202 with `{"run_id": 2}`. The lookup runs in the background, and
+its result appears in the [research history](#person-research-history).
+
+Repeating a key for the same person and fingerprint returns the same `run_id`
+and starts nothing, even if that lookup failed. Use a new key for a new lookup.
+
+| Status and error | What to do |
+|---|---|
+| 400 `bad_request` | Send one JSON object with only these fields. The key must be 1 to 128 bytes, not counting spaces around it. |
+| 400 `invalid_person_id` | Use a positive person ID. |
+| 404 `person_profile_not_found` | Use the ID of a saved person. |
+| 409 `research_disabled` | Turn on enrichment or fix its setup, then restart the daemon. |
+| 422 `invalid_profile` | Copy the fingerprint of an enabled provider. Restart the daemon if you changed its settings. |
+| 409 `research_not_tracked` | Track the person. |
+| 409 `research_not_consented` | Grant consent for that fingerprint. |
+| 409 `research_in_progress` | Wait for this provider's unfinished lookup for the person. |
+| 409 `idempotency_conflict` | Use a new key. This one belongs to another person or fingerprint. |
+
+See [Start a lookup over the API](usage/people-enrichment.md#start-a-lookup-over-the-api)
+for when a result has to wait.
+
+### Save a cited page as a link
+
+Owners can call
+`POST /api/v1/people/{id}/research/citations/{citation_id}/link` with no body.
+Use a citation `id` from that person's research history. The answer is HTTP 201
+with the saved contact point.
+
+| Status and error | What to do |
+|---|---|
+| 400 `invalid_person_id` or `invalid_citation_id` | Use positive IDs. |
+| 404 `person_profile_not_found` | Use the ID of a saved person. |
+| 404 `profile_value_not_found` | Use a citation from this person's history. |
+| 409 `contact_point_exists` | Nothing. The person already has this link. |
+| 409 `person_enrichment_dispatch_in_progress` | Try again when the provider request finishes. |
+| 422 `unsupported_url` | Choose another citation. This one has no public HTTP or HTTPS address. |
+
+While a lookup is calling its provider, other writes, such as saving a link, can
+return 503 `operation_in_progress`; try them again when the lookup finishes.
+
+On a 500, check the daemon log and repeat the request. On a 503, wait and repeat
+it. The daemon may be running a backup or shutting down. Use the same key when
+you repeat a lookup request.
+
 ### Person fact decisions
 
 Call `GET /api/v1/people/{id}/fact-decisions` to list decisions in newest-first order. Pass `claim_key` to narrow the list to one claim before applying `limit` and `offset`. Each decision includes its target, resolver version, score, and the score maxima for that version, though an unknown resolver version omits score maxima. The outcome is `saved`, `value-retired`, `current-value-kept`, `pinned-value-kept`, `too-close-to-choose`, or `not-used`, and `reason` explains the decision. Older decisions return a `null` outcome when their history cannot establish the result.

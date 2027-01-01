@@ -134,6 +134,48 @@ stays.
 Sweep-provider consent and semantic-embedding consent do not cover external
 enrichment.
 
+## Start a lookup over the API
+
+Track the person and grant consent first. Copy the provider's fingerprint from
+`msgvault person enrichment status`, then send it with a new key:
+
+```bash
+curl -X POST http://localhost:8080/api/v1/people/7/research/runs \
+  -H "X-API-Key: $MSGVAULT_API_KEY" -H "Content-Type: application/json" \
+  -d '{"profile_fingerprint": "<fingerprint>", "idempotency_key": "person-7-lookup-1"}'
+```
+
+The daemon starts the lookup in the background without waiting for the
+schedule. Read the result from `GET /api/v1/people/7/research`.
+
+Some results have to wait for a scheduled run:
+
+- **The provider asks msgvault to check back.** Sixtyfour works this way.
+- **msgvault has to retry**, such as after a rate limit.
+- **The daily request limit is used up.** The lookup waits until after 00:00 UTC
+  and then appears under a different `run_id`.
+- **The daemon restarts before the lookup starts.** A later scheduled run does
+  the lookup, and the result appears under a different `run_id`.
+- **The daemon has no API key for the provider**, as `msgvault person enrichment
+  status` shows. Save the key in Settings, or set it in the daemon's environment
+  and restart, and a later scheduled run does the lookup.
+
+## Save a cited page as a link
+
+Take a citation's `id` from the person's research history:
+
+```bash
+curl -X POST http://localhost:8080/api/v1/people/7/research/citations/3/link \
+  -H "X-API-Key: $MSGVAULT_API_KEY"
+```
+
+Saving a link, like any contact edit, can queue a new lookup if the person is
+tracked and a provider has consent. The provider may charge for it. The edit
+also cancels any lookup still waiting for that person, so let it finish first.
+
+The [API reference](../api-server.md#start-a-person-lookup) lists every refusal
+and what to do about it.
+
 ## See what happened and fix problems
 
 `history` lists past lookups, newest first, with the outcome and cost of each.

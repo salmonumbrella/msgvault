@@ -11605,6 +11605,103 @@ func (o *GetPersonResearchRequestOptions) GetHeader() (map[string]string, error)
 	return nil, nil
 }
 
+// SavePersonResearchLinkRequestOptions is the options needed to make a request to SavePersonResearchLink.
+type SavePersonResearchLinkRequestOptions struct {
+	PathParams *SavePersonResearchLinkPath
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *SavePersonResearchLinkRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *SavePersonResearchLinkRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *SavePersonResearchLinkRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *SavePersonResearchLinkRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *SavePersonResearchLinkRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// StartPersonResearchRequestOptions is the options needed to make a request to StartPersonResearch.
+type StartPersonResearchRequestOptions struct {
+	PathParams *StartPersonResearchPath
+	Body       *StartPersonResearchBody
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *StartPersonResearchRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+
+	if o.Body != nil {
+		if v, ok := any(o.Body).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Body", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *StartPersonResearchRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *StartPersonResearchRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *StartPersonResearchRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *StartPersonResearchRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // SplitPersonMergeRequestOptions is the options needed to make a request to SplitPersonMerge.
 type SplitPersonMergeRequestOptions struct {
 	PathParams *SplitPersonMergePath

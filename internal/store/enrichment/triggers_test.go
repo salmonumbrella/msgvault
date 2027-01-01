@@ -142,14 +142,14 @@ func TestPersonEnrichmentManualRunRunningIdempotencyRejectsDifferentProfile(t *t
 	_, err := f.store.SetPersonTrackingContext(t.Context(), f.person.ID, true)
 	requirements.NoError(err)
 	first, created, err := f.repo.StartManualPersonEnrichmentRunContext(t.Context(),
-		f.person.ID, f.profiles[0].Fingerprint, "target-bound-key", f.now)
+		f.person.ID, f.profiles[0].Fingerprint, "target-bound-key", f.now, nil)
 	requirements.NoError(err)
 	requirements.True(created)
 	requirements.NotNil(first)
 	beforeConflict := f.work(t, 1)
 
 	conflict, created, err := f.repo.StartManualPersonEnrichmentRunContext(t.Context(),
-		f.person.ID, f.profiles[1].Fingerprint, "target-bound-key", f.now.Add(time.Minute))
+		f.person.ID, f.profiles[1].Fingerprint, "target-bound-key", f.now.Add(time.Minute), nil)
 	requirements.ErrorIs(err, enrichment.ErrManualRunIdempotencyConflict)
 	checks.Nil(conflict)
 	checks.False(created)
@@ -176,7 +176,7 @@ func TestPersonEnrichmentManualRunCompletedIdempotencyRejectsDifferentPerson(t *
 	})
 	requirements.NoError(err)
 	run, created, err := f.repo.StartManualPersonEnrichmentRunContext(t.Context(),
-		f.person.ID, f.profiles[0].Fingerprint, "completed-target-key", f.now)
+		f.person.ID, f.profiles[0].Fingerprint, "completed-target-key", f.now, nil)
 	requirements.NoError(err)
 	requirements.True(created)
 	lease, err := f.repo.ClaimWork(t.Context(), personenrichment.ClaimOptions{
@@ -200,7 +200,7 @@ func TestPersonEnrichmentManualRunCompletedIdempotencyRejectsDifferentPerson(t *
 	}))
 
 	conflict, created, err := f.repo.StartManualPersonEnrichmentRunContext(t.Context(),
-		other.ID, f.profiles[0].Fingerprint, "completed-target-key", f.now.Add(2*time.Minute))
+		other.ID, f.profiles[0].Fingerprint, "completed-target-key", f.now.Add(2*time.Minute), nil)
 	requirements.ErrorIs(err, enrichment.ErrManualRunIdempotencyConflict)
 	checks.Nil(conflict)
 	checks.False(created)
@@ -219,7 +219,7 @@ func TestPersonEnrichmentManualRunReplaysAfterPersonDeletion(t *testing.T) {
 	_, err := f.store.SetPersonTrackingContext(t.Context(), f.person.ID, true)
 	requirements.NoError(err)
 	run, created, err := f.repo.StartManualPersonEnrichmentRunContext(
-		t.Context(), f.person.ID, f.profiles[0].Fingerprint, "deleted-target-key", f.now)
+		t.Context(), f.person.ID, f.profiles[0].Fingerprint, "deleted-target-key", f.now, nil)
 	requirements.NoError(err)
 	requirements.True(created)
 
@@ -227,7 +227,7 @@ func TestPersonEnrichmentManualRunReplaysAfterPersonDeletion(t *testing.T) {
 		t.Context(), f.person.ID, f.person.Revision))
 	replayed, created, err := f.repo.StartManualPersonEnrichmentRunContext(
 		t.Context(), f.person.ID, f.profiles[0].Fingerprint,
-		"deleted-target-key", f.now.Add(time.Minute))
+		"deleted-target-key", f.now.Add(time.Minute), nil)
 	requirements.NoError(err)
 	checks.False(created)
 	requirements.NotNil(replayed)
@@ -319,7 +319,7 @@ func testPersonEnrichmentMissingPersonRevocation(t *testing.T, st *store.Store) 
 		if trackingErr == nil {
 			result.run, _, result.manualErr = repo.StartManualPersonEnrichmentRunContext(
 				t.Context(), person.ID, profile.Fingerprint,
-				"missing-person-revoke-"+suffix, time.Now().UTC())
+				"missing-person-revoke-"+suffix, time.Now().UTC(), nil)
 		}
 		publication <- result
 	}()
@@ -435,7 +435,7 @@ func testPersonEnrichmentManualAuthorizationRace(t *testing.T, st *store.Store, 
 	manualErr := make(chan error, 1)
 	go func() {
 		_, _, runErr := repo.StartManualPersonEnrichmentRunContext(t.Context(),
-			person.ID, profile.Fingerprint, "authorization-race-key", time.Now().UTC())
+			person.ID, profile.Fingerprint, "authorization-race-key", time.Now().UTC(), nil)
 		manualErr <- runErr
 	}()
 	requireChannelSignal(t, manualBeforeLock, "manual run did not reach person lock")

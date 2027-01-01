@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -172,4 +173,31 @@ func TestListPersonResearchSnapshot(t *testing.T) {
 	require.Len(t, page, 1)
 	require.Len(t, page[0].Findings, 1)
 	assert.Equal(t, "email", page[0].Findings[0].Value)
+}
+
+func TestSavePersonResearchLink(t *testing.T) {
+	ctx := t.Context()
+	st, id := newPersonFactLedgerStore(t)
+	participant, err := st.EnsureParticipant("other@example.com", "Other", "example.com")
+	require.NoError(t, err)
+	other, _, err := st.CreatePersonFromParticipantContext(ctx, participant)
+	require.NoError(t, err)
+	const url = "https://profiles.example.com/alex"
+	var cid int64
+	require.NoError(t, st.DB().QueryRowContext(ctx, st.Rebind(`INSERT INTO person_enrichment_citations
+		(person_id, citation_key, canonical_url, title, publisher, excerpt, retrieved_at)
+		VALUES (?,?,?,'','','',CURRENT_TIMESTAMP) RETURNING id`), id, url, url).Scan(&cid))
+	_, err = st.SavePersonResearchLinkContext(ctx, other.ID, cid)
+	require.ErrorIs(t, err, ErrProfileValueNotFound)
+	existing, err := st.AddPersonContactPointContext(ctx, id, PersonContactPointInput{AddressKind: ContactAddressURL, OriginalValue: "https://PROFILES.example.com/alex", Envelope: ValueEnvelopeInput{Source: ProvenanceUser}})
+	require.NoError(t, err)
+	_, err = st.SavePersonResearchLinkContext(ctx, id, cid)
+	require.ErrorIs(t, err, ErrContactPointExists)
+	require.NoError(t, st.SupersedePersonContactPointContext(ctx, id, existing.Envelope.ID, nil))
+	point, err := st.SavePersonResearchLinkContext(ctx, id, cid)
+	require.NoError(t, err)
+	assert.Equal(t, ProvenanceUser, point.Envelope.Source)
+	assert.Equal(t, new(fmt.Sprintf("person_enrichment_citation:%d", cid)), point.Envelope.SourceRef)
+	assert.Equal(t, ContactAddressURL, point.AddressKind)
+	assert.Equal(t, url, point.OriginalValue)
 }

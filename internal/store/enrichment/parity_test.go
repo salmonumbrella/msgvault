@@ -76,11 +76,11 @@ func TestPersonEnrichmentBackendParityMatrix(t *testing.T) {
 		_, err := f.store.SetPersonTrackingContext(t.Context(), f.person.ID, true)
 		requirements.NoError(err)
 		first, created, err := f.repo.StartManualPersonEnrichmentRunContext(
-			t.Context(), f.person.ID, f.profiles[0].Fingerprint, "parity-manual", f.now)
+			t.Context(), f.person.ID, f.profiles[0].Fingerprint, "parity-manual", f.now, nil)
 		requirements.NoError(err)
 		requirements.True(created)
 		again, created, err := f.repo.StartManualPersonEnrichmentRunContext(
-			t.Context(), f.person.ID, f.profiles[0].Fingerprint, "parity-manual", f.now.Add(time.Minute))
+			t.Context(), f.person.ID, f.profiles[0].Fingerprint, "parity-manual", f.now.Add(time.Minute), nil)
 		requirements.NoError(err)
 		checks.False(created)
 		checks.Equal(first.ID, again.ID)

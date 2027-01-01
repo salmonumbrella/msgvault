@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/msgvault/internal/personenrichment"
 	"go.kenn.io/msgvault/internal/vcard"
 )
 
@@ -145,6 +146,8 @@ type PersonContactPointInput struct {
 }
 
 var (
+	ErrContactPointExists            = errors.New("person already has this link")
+	ErrUnsupportedURL                = errors.New("the cited page does not have a public HTTP or HTTPS address")
 	ErrInvalidContactAddressKind     = errors.New("invalid contact address kind")
 	ErrContactPointValueMissing      = errors.New("contact point requires a non-empty value")
 	ErrProviderIdentityNotExportable = errors.New(
@@ -154,12 +157,52 @@ var (
 func (s *Store) AddPersonContactPointContext(
 	ctx context.Context, personID int64, input PersonContactPointInput,
 ) (*PersonContactPoint, error) {
+	return s.addPersonContactPoint(ctx, personID, func(*loggedTx) (PersonContactPointInput, error) { return input, nil })
+}
+
+func (s *Store) SavePersonResearchLinkContext(ctx context.Context, personID, citationID int64) (*PersonContactPoint, error) {
+	return s.addPersonContactPoint(ctx, personID, func(tx *loggedTx) (PersonContactPointInput, error) {
+		var input PersonContactPointInput
+		var raw string
+		err := tx.QueryRowContext(ctx, `SELECT canonical_url FROM person_enrichment_citations WHERE person_id = ? AND id = ?`, personID, citationID).Scan(&raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			return input, ErrProfileValueNotFound
+		}
+		if err != nil {
+			return input, err
+		}
+		url, err := personenrichment.CanonicalPublicURL(raw)
+		if err != nil {
+			return input, ErrUnsupportedURL
+		}
+		points, err := s.listPersonContactPointsTx(ctx, tx, personID, true)
+		if err != nil {
+			return input, err
+		}
+		for _, point := range points {
+			if point.AddressKind == ContactAddressURL {
+				if current, err := personenrichment.CanonicalPublicURL(point.NormalizedValue); err == nil && current == url {
+					return input, ErrContactPointExists
+				}
+			}
+		}
+		return PersonContactPointInput{AddressKind: ContactAddressURL, OriginalValue: url, Envelope: ValueEnvelopeInput{
+			Source: ProvenanceUser, SourceRef: new(fmt.Sprintf("person_enrichment_citation:%d", citationID)),
+		}}, nil
+	})
+}
+
+func (s *Store) addPersonContactPoint(ctx context.Context, personID int64, resolve func(*loggedTx) (PersonContactPointInput, error)) (*PersonContactPoint, error) {
 	var result *PersonContactPoint
 	err := s.withTxContext(ctx, func(tx *loggedTx) error {
 		if err := s.lockIdentityMutationTxContext(ctx, tx); err != nil {
 			return err
 		}
 		if err := ensureProfilePersonTx(ctx, tx, personID); err != nil {
+			return err
+		}
+		input, err := resolve(tx)
+		if err != nil {
 			return err
 		}
 		if err := s.reviewInferenceExportChangesTx(ctx, tx, personID, func() error {

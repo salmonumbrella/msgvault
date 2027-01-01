@@ -401,7 +401,7 @@ func runPersonEnrichmentManual(
 	}
 	now := clockNow()
 	run, _, err := repo.StartManualPersonEnrichmentRunContext(
-		command.Context(), personID, profile.Fingerprint, idempotencyKey, now)
+		command.Context(), personID, profile.Fingerprint, idempotencyKey, now, nil)
 	if err != nil {
 		return personEnrichmentRunOutput{}, err
 	}
