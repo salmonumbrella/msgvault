@@ -10,6 +10,8 @@ export interface PulseResponse {
   dates: UpcomingPersonDate[];
   people: DirectoryPersonSummary[];
   people_next_cursor?: string;
+  /** A stored contact date used for the overdue count or list may be out of date. */
+  stale: boolean;
   timezone: string;
   today: string;
   [key: string]: unknown;

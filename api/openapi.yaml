@@ -16653,11 +16653,15 @@ components:
           type: array
         people_next_cursor:
           type: string
+        stale:
+          description: A stored contact date used for the overdue count or list may be out of date.
+          type: boolean
         timezone:
           type: string
         today:
           type: string
       required:
+        - stale
         - today
         - timezone
         - dates
@@ -36301,6 +36305,12 @@ paths:
   /api/v1/pulse:
     get:
       operationId: getPulse
+      parameters:
+        - description: The people_next_cursor returned by the previous Pulse page
+          in: query
+          name: cursor
+          schema:
+            type: string
       responses:
         "200":
           content:
@@ -36308,6 +36318,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/PulseResponse"
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
         "503":
           content:
             application/json:

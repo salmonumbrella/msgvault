@@ -13,13 +13,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/activity"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/api/directory"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/activityrepo"
 	"go.kenn.io/msgvault/internal/testutil"
-	"go.kenn.io/msgvault/internal/testutil/activityfixture"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
 
@@ -33,10 +33,8 @@ func TestPulseActivityTimezone(t *testing.T) {
 	require.NoError(t, err)
 	// São Paulo skipped midnight on November 4. At 23:00 there, UTC is already November 5.
 	srv := newPulseServer(t, st, "America/Sao_Paulo", time.Date(2018, 11, 5, 1, 0, 0, 0, time.UTC))
-	response := organizationRequest(t, srv, http.MethodGet, "/api/v1/pulse", nil, "")
-	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	var got directory.PulseResponse
-	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &got))
+	got := readPulse(t, srv, "")
+	assert.False(t, got.Stale)
 	assert.Equal(t, "2018-11-04", got.Today)
 	assert.Equal(t, "America/Sao_Paulo", got.Timezone)
 	assert.Equal(t, []store.UpcomingPersonDate{{
@@ -59,60 +57,66 @@ func newPulseServer(t *testing.T, st *store.Store, zone string, now time.Time) *
 
 func TestPulseOverduePeople(t *testing.T) {
 	ctx := t.Context()
-	st := testutil.NewTestStore(t)
-	now := time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC)
+	f, project := pulseFixture(t)
+	st := f.Store
+	now := time.Now().UTC()
 	srv := newPulseServer(t, st, "UTC", now)
 	ids := make([]int64, store.DefaultDirectoryPeopleLimit+1)
 	for i := range ids {
-		participant, err := st.EnsureParticipantByIdentifier("email", fmt.Sprintf("person%d@example.test", i), fmt.Sprintf("Person %d", i))
-		require.NoError(t, err)
-		person, _, err := st.CreatePersonFromParticipantContext(ctx, participant)
-		require.NoError(t, err)
-		ids[i] = person.ID
-		_, err = st.SetPersonAttributeValueContext(ctx, store.PersonAttributeValueInput{
-			PersonID: person.ID, DefinitionSlug: store.AttributeSlugContactFrequency,
-			Value: store.AttributeValue{Type: store.AttributeValueInteger, Integer: new(int64(7))}, Source: store.ProvenanceUser,
-		})
-		require.NoError(t, err)
+		participant := f.EnsureParticipant(fmt.Sprintf("person%d@example.test", i), fmt.Sprintf("Person %d", i), "example.test")
+		ids[i] = listedPerson(t, st, participant)
+		pulseMessage(t, f, participant, now.AddDate(0, 0, -30).Add(time.Duration(i)*time.Minute))
 	}
-	revisions, err := activityrepo.New(st).ContactRevisionsContext(ctx)
-	require.NoError(t, err)
-	activityfixture.SeedReconciledEpoch(t, st, revisions)
-	for i, id := range ids {
-		last := now.AddDate(0, 0, -8).Add(time.Duration(i) * time.Minute)
-		_, err := st.DB().ExecContext(ctx, st.Rebind(`INSERT INTO person_contact_state (
- person_id, last_contact_channel, last_contact_at, interaction_count, identity_revision, account_identity_revision
- ) VALUES (?, 'email', ?, 1, ?, ?)`), id, last, revisions.IdentityRevision, revisions.AccountIdentityRevision)
-		require.NoError(t, err)
-	}
-	_, err = st.AddPersonDateContext(ctx, ids[0], store.PersonDateInput{
+	project()
+	_, err := st.AddPersonDateContext(ctx, ids[0], store.PersonDateInput{
 		DateKind: store.PersonDateBirthday, Date: storetest.PartialDate(0, int(now.Month()), now.Day()),
 		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
 	})
 	require.NoError(t, err)
-	pulse := func() directory.PulseResponse {
-		t.Helper()
-		response := organizationRequest(t, srv, http.MethodGet, "/api/v1/pulse", nil, "")
-		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-		var got directory.PulseResponse
-		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &got))
-		if got.PeopleNextCursor == "" {
-			assert.NotContains(t, response.Body.String(), "people_next_cursor")
-		}
-		return got
-	}
-	first := pulse()
+	first := readPulse(t, srv, "")
+	assert.False(t, first.Stale)
 	assert.Equal(t, len(ids), first.CadenceCoverage.Overdue)
 	require.Len(t, first.Dates, 1)
 	assert.Equal(t, ids[0], first.Dates[0].PersonID)
 	assert.Equal(t, ids[:store.DefaultDirectoryPeopleLimit], storetest.DirectoryPersonIDs(first.People))
 	require.NotEmpty(t, first.PeopleNextCursor)
-	response := organizationRequest(t, srv, http.MethodGet, directory.PeoplePath+"/directory?cadence=overdue&sort=most_overdue&cursor="+url.QueryEscape(first.PeopleNextCursor), nil, "")
-	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	var next directory.DirectoryPeopleResponse
-	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &next))
-	assert.Equal(t, ids[store.DefaultDirectoryPeopleLimit:], storetest.DirectoryPersonIDs(next.People))
-	assert.Empty(t, next.NextCursor)
+	peoplePath := directory.PeoplePath + "/directory?cadence=overdue&sort=most_overdue"
+	people := readDirectoryPage(t, srv, peoplePath)
+	require.NotEmpty(t, people.NextCursor)
+	for _, path := range []string{
+		peoplePath + "&cursor=" + url.QueryEscape(first.PeopleNextCursor),
+		"/api/v1/pulse?cursor=" + url.QueryEscape(people.NextCursor),
+	} {
+		response := organizationRequest(t, srv, http.MethodGet, path, nil, "")
+		require.Equal(t, http.StatusBadRequest, response.Code)
+		assertDirectoryPeopleError(t, response, "invalid_cursor")
+	}
+
+	// A stale date beyond the first page still affects the overall count.
+	require.NoError(t, activityrepo.New(st).MarkContactStateDirtyContext(ctx, ids[len(ids)-1]))
+	partial := readPulse(t, srv, "")
+	assert.True(t, partial.Stale)
+	require.Len(t, partial.People, store.DefaultDirectoryPeopleLimit)
+	for _, person := range partial.People {
+		assert.False(t, person.Cadence.Stale)
+	}
+	storetest.NewPerson(t, st)
+	stale := readPulse(t, srv, "")
+	require.NotEmpty(t, stale.PeopleNextCursor)
+	assert.True(t, stale.Stale)
+	assert.Equal(t, len(ids), stale.CadenceCoverage.Overdue)
+	checkNext := func(wantStale bool) {
+		t.Helper()
+		next := readPulse(t, srv, stale.PeopleNextCursor)
+		assert.Equal(t, wantStale, next.Stale)
+		assert.Equal(t, len(ids), next.CadenceCoverage.Overdue)
+		require.Equal(t, ids[store.DefaultDirectoryPeopleLimit:], storetest.DirectoryPersonIDs(next.People))
+		assert.Equal(t, wantStale, next.People[0].Cadence.Stale)
+		assert.Empty(t, next.PeopleNextCursor)
+	}
+	checkNext(true)
+	project()
+	checkNext(false)
 
 	input := store.PersonDateInput{DateKind: store.PersonDateDeath, Date: storetest.PartialDate(2020, 0, 0),
 		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceExtraction}}
@@ -120,7 +124,7 @@ func TestPulseOverduePeople(t *testing.T) {
 	require.NoError(t, err)
 	checkVisible := func() {
 		t.Helper()
-		got := pulse()
+		got := readPulse(t, srv, "")
 		assert.Equal(t, first.Dates, got.Dates)
 		assert.Equal(t, ids[:store.DefaultDirectoryPeopleLimit], storetest.DirectoryPersonIDs(got.People))
 		assert.NotEmpty(t, got.PeopleNextCursor)
@@ -129,10 +133,115 @@ func TestPulseOverduePeople(t *testing.T) {
 	input.Envelope.Source = store.ProvenanceUser
 	death, err := st.AddPersonDateContext(ctx, ids[0], input)
 	require.NoError(t, err)
-	confirmed := pulse()
+	confirmed := readPulse(t, srv, "")
 	assert.Empty(t, confirmed.Dates)
 	assert.Equal(t, ids[1:], storetest.DirectoryPersonIDs(confirmed.People))
 	assert.Empty(t, confirmed.PeopleNextCursor)
 	require.NoError(t, st.SupersedePersonDateContext(ctx, ids[0], death.Envelope.ID, nil))
 	checkVisible()
+}
+
+func readPulse(t *testing.T, srv *api.Server, cursor string) directory.PulseResponse {
+	t.Helper()
+	response := organizationRequest(t, srv, http.MethodGet, "/api/v1/pulse?cursor="+url.QueryEscape(cursor), nil, "")
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	var got directory.PulseResponse
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &got))
+	if got.PeopleNextCursor == "" {
+		assert.NotContains(t, response.Body.String(), "people_next_cursor")
+	}
+	return got
+}
+
+func readDirectoryPage(t *testing.T, srv *api.Server, path string) directory.DirectoryPeopleResponse {
+	t.Helper()
+	response := organizationRequest(t, srv, http.MethodGet, path, nil, "")
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	var got directory.DirectoryPeopleResponse
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &got))
+	return got
+}
+
+func pulseFixture(t *testing.T) (*storetest.Fixture, func()) {
+	t.Helper()
+	f := storetest.New(t)
+	require.NoError(t, f.Store.AddAccountIdentity(f.Source.ID, "owner@example.com", "manual"))
+	projector, err := activity.NewProjector(activityrepo.New(f.Store), activity.Options{Timezone: "UTC"})
+	require.NoError(t, err)
+	return f, func() {
+		t.Helper()
+		_, err := projector.RunOnce(t.Context())
+		require.NoError(t, err)
+	}
+}
+
+func listedPerson(t *testing.T, st *store.Store, participant int64) int64 {
+	t.Helper()
+	person, _, err := st.CreatePersonFromParticipantContext(t.Context(), participant)
+	require.NoError(t, err)
+	_, err = st.SetPersonAttributeValueContext(t.Context(), store.PersonAttributeValueInput{
+		PersonID: person.ID, DefinitionSlug: store.AttributeSlugContactFrequency,
+		Value: store.AttributeValue{Type: store.AttributeValueInteger, Integer: new(int64(21))}, Source: store.ProvenanceUser,
+	})
+	require.NoError(t, err)
+	return person.ID
+}
+
+func pulseMessage(t *testing.T, f *storetest.Fixture, contact int64, at time.Time) {
+	t.Helper()
+	owner := f.EnsureParticipant("owner@example.com", "Owner", "example.com")
+	id := f.NewMessage().WithSentAt(at).Create(t, f.Store)
+	require.NoError(t, f.Store.ReplaceMessageRecipients(id, "from", []int64{owner}, []string{"Owner"}))
+	require.NoError(t, f.Store.ReplaceMessageRecipients(id, "to", []int64{contact}, []string{"Contact"}))
+}
+
+func TestPulseOverdueAfterSave(t *testing.T) {
+	f, project := pulseFixture(t)
+	now := time.Now().UTC()
+	srv := newPulseServer(t, f.Store, "UTC", now)
+	contact := f.EnsureParticipant("contact@example.com", "Contact", "example.com")
+	id := listedPerson(t, f.Store, contact)
+	unknown := readPulse(t, srv, "")
+	assert.Equal(t, 1, unknown.CadenceCoverage.Unknown)
+	assert.Zero(t, unknown.CadenceCoverage.Overdue)
+	assert.Empty(t, unknown.People)
+	assert.False(t, unknown.Stale)
+	checkOverdue := func(stale bool) {
+		t.Helper()
+		got := readPulse(t, srv, "")
+		assert.Equal(t, stale, got.Stale)
+		assert.Equal(t, 1, got.CadenceCoverage.Overdue)
+		require.Equal(t, []int64{id}, storetest.DirectoryPersonIDs(got.People))
+		assert.Equal(t, stale, got.People[0].Cadence.Stale)
+	}
+	pulseMessage(t, f, contact, now.AddDate(0, 0, -30))
+	project()
+	checkOverdue(false)
+	storetest.NewPerson(t, f.Store)
+	checkOverdue(true)
+	people := readDirectoryPage(t, srv, directory.PeoplePath+"/directory?cadence=unknown&sort=most_overdue")
+	require.Equal(t, []int64{id}, storetest.DirectoryPersonIDs(people.People))
+	assert.True(t, people.People[0].Cadence.Stale)
+	assert.Equal(t, store.CadenceUnknown, people.People[0].Cadence.Status)
+	assert.Zero(t, people.CadenceCoverage.Overdue)
+	project()
+	checkOverdue(false)
+
+	pulseMessage(t, f, contact, now)
+	checkOverdue(true)
+	project()
+	got := readPulse(t, srv, "")
+	assert.Empty(t, got.People)
+	assert.Zero(t, got.CadenceCoverage.Overdue)
+	assert.False(t, got.Stale)
+
+	// A stale scheduled date can change the count even with no overdue rows.
+	require.NoError(t, activityrepo.New(f.Store).MarkContactStateDirtyContext(t.Context(), id))
+	assert.True(t, readPulse(t, srv, "").Stale)
+	_, err := f.Store.AddPersonDateContext(t.Context(), id, store.PersonDateInput{
+		DateKind: store.PersonDateDeath, Date: storetest.PartialDate(2020, 0, 0),
+		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+	})
+	require.NoError(t, err)
+	assert.False(t, readPulse(t, srv, "").Stale)
 }

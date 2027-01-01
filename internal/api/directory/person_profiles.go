@@ -72,8 +72,9 @@ type DirectoryPeopleResponse struct {
 
 func (resolve Routes) RegisterPersonProfileRoutes(api huma.API) {
 	pulse := apiwire.NewOperation("getPulse", http.MethodGet, "/pulse", "Get today's Pulse")
+	pulse.Parameters = append(pulse.Parameters, apiwire.QueryStringParam("cursor", "The people_next_cursor returned by the previous Pulse page", false))
 	pulse.Responses = apiwire.JSONResponsesFor[PulseResponse](api)
-	apiwire.AddErrorResponses(api, pulse.Responses, http.StatusServiceUnavailable)
+	apiwire.AddErrorResponses(api, pulse.Responses, http.StatusBadRequest, http.StatusServiceUnavailable)
 	apiwire.RegisterRawRoute(api, pulse, resolve.bind((*Handler).handlePulse))
 
 	list := apiwire.NewOperation("listPeople", http.MethodGet, "/people", "List durable person profiles")

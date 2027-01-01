@@ -43,6 +43,7 @@ const (
 // Address preserves internal whitespace and matches literal substrings;
 // other text fields use the Directory's lexical normalization.
 type DirectoryPeopleQuery struct {
+	UseStaleCadence   bool       `json:"-"` // Pulse can use the last projected contact date during a refresh.
 	Cadence           string     `json:"cadence,omitempty"`
 	DueWithinDays     *int       `json:"due_within_days,omitempty"`
 	Query             string     `json:"query,omitempty"`
@@ -87,6 +88,7 @@ type DirectoryPeoplePage struct {
 }
 
 type normalizedDirectoryPeopleQuery struct {
+	useStaleCadence   bool
 	cadence           string
 	dueWithinDays     int
 	all               bool
@@ -157,6 +159,8 @@ func normalizeDirectoryPeopleQuery(query DirectoryPeopleQuery) (normalizedDirect
 		organizationID: query.OrganizationID,
 		primaryChannel: normalizeDirectoryText(query.PrimaryChannel),
 		sort:           strings.TrimSpace(query.Sort),
+
+		useStaleCadence: query.UseStaleCadence,
 	}
 	if normalized.organizationID < 0 {
 		return normalized, fmt.Errorf("%w: organization ID must not be negative", ErrInvalidDirectoryQuery)
@@ -206,6 +210,7 @@ func normalizeDirectoryPeopleQuery(query DirectoryPeopleQuery) (normalizedDirect
 		normalized.limit = MaxDirectoryPeopleLimit
 	}
 	encoded, err := json.Marshal(struct {
+		UseStaleCadence   bool   `json:"use_stale_cadence,omitzero"`
 		Query             string `json:"query"`
 		Address           string `json:"address,omitempty"`
 		Cadence           string `json:"cadence"`
@@ -223,7 +228,7 @@ func normalizeDirectoryPeopleQuery(query DirectoryPeopleQuery) (normalizedDirect
 		Category: normalized.category, Organization: normalized.organization, OrganizationID: normalized.organizationID,
 		PrimaryChannel:   normalized.primaryChannel,
 		LastContactAfter: normalized.lastContactAfter, LastContactBefore: normalized.lastContactBefore,
-		Sort: normalized.sort,
+		Sort: normalized.sort, UseStaleCadence: normalized.useStaleCadence,
 	}, json.Deterministic(true))
 	if err != nil {
 		return normalized, fmt.Errorf("encode directory filters: %w", err)
@@ -290,7 +295,7 @@ func (s *Store) directoryPeoplePageContext(
 		if err := s.hydrateDirectoryPeopleTx(ctx, tx, candidates); err != nil {
 			return err
 		}
-		if err := s.hydrateDirectoryCadenceTx(ctx, tx, candidates, time.Now().UTC()); err != nil {
+		if err := s.hydrateDirectoryCadenceTx(ctx, tx, candidates, time.Now().UTC(), false); err != nil {
 			return err
 		}
 		for _, candidate := range candidates {

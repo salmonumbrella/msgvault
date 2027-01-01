@@ -1401,6 +1401,11 @@ func (l ListPersonRelationshipReviewsQuery) Validate() error {
 	return errors
 }
 
+type GetPulseQuery struct {
+	// Cursor The people_next_cursor returned by the previous Pulse page
+	Cursor *string `json:"cursor,omitempty"`
+}
+
 type RunQueryQuery struct {
 	// Fresh Request a background cache check including writes committed before this request
 	Fresh *bool `json:"fresh,omitempty"`

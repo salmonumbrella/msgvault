@@ -15,6 +15,7 @@ type PulseStore interface {
 }
 
 type PulseResponse struct {
+	Stale            bool                           `json:"stale" doc:"A stored contact date used for the overdue count or list may be out of date."`
 	Today            string                         `json:"today"`
 	Timezone         string                         `json:"timezone"`
 	Dates            []store.UpcomingPersonDate     `json:"dates"`
@@ -40,6 +41,7 @@ func (s *Handler) handlePulse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, err := pulse.DirectoryPeoplePageContext(r.Context(), store.DirectoryPeopleQuery{
+		UseStaleCadence: true, Cursor: r.URL.Query().Get("cursor"),
 		Cadence: "overdue", Sort: store.DirectoryPeopleSortMostOverdue,
 	})
 	if err != nil {
@@ -49,6 +51,6 @@ func (s *Handler) handlePulse(w http.ResponseWriter, r *http.Request) {
 	apiwire.WriteJSON(w, http.StatusOK, PulseResponse{
 		Today: now.Format(time.DateOnly), Timezone: now.Location().String(), Dates: upcoming,
 		People: page.People, PeopleNextCursor: page.NextCursor,
-		CadenceCoverage: *page.CadenceCoverage,
+		CadenceCoverage: *page.CadenceCoverage, Stale: page.CadenceCoverage.Stale,
 	})
 }
