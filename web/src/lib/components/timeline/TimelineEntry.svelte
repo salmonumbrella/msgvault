@@ -3,7 +3,7 @@
   import type { TimelineEntry, TimelinePerson } from '../../api/generated/models';
   import { channelLabel } from '../../directory/labels';
   import { defaultExploreURLState, serializeExploreURLState } from '../../explore/state.svelte';
-  import { allDayLastDate, civilDateLabel, clock, clockRange, dateLabel, localDate } from '../../timeline/format';
+  import { allDayLastDate, browserTimeZone, civilDateLabel, clock, clockRange, dateLabel, localDate } from '../../timeline/format';
 
   const PEOPLE_SHOWN = 3;
 
@@ -14,7 +14,8 @@
     now: string;
     /** Rows under a day heading show the time alone. */
     showDate?: boolean;
-    onAround: (reference: string) => void;
+    onOpenDay?: (date: string) => void;
+    onAround?: (reference: string) => void;
     onOpenMessage?: (id: number) => void;
     onOpenConversation?: (conversationID: number, messageID?: number) => void;
     onOpenPerson?: (id: number) => void;
@@ -27,6 +28,7 @@
     now,
     showDate = false,
     onAround,
+    onOpenDay,
     onOpenMessage,
     onOpenConversation,
     onOpenPerson,
@@ -104,6 +106,10 @@
       clock: meeting ? clockRange(meeting.start || entry.time, meeting.end, timezone) : clock(entry.time, timezone),
       datetime: entry.time,
     };
+  });
+  const messageDay = $derived.by(() => {
+    if (!onOpenDay || !when || entry.note || entry.loop) return '';
+    return entry.meeting?.all_day ? when.datetime : localDate(entry.time, browserTimeZone());
   });
   const details = $derived.by(() => {
     const parts: string[] = [];
@@ -199,8 +205,11 @@
         onclick={(event) => navigate(event, onOpenConversation && (() => onOpenConversation(conversationID, anchorMessageID)))}
       >Conversation</a>
     {/if}
-    {#if entry.anchor_ref}
-      <span data-around><Button label="Around" class="text-action" onclick={() => onAround(entry.anchor_ref)} /></span>
+    {#if messageDay}
+      <Button label={`Messages on ${civilDateLabel(messageDay, currentYear)}`} class="text-action" onclick={() => onOpenDay?.(messageDay)} />
+    {/if}
+    {#if onAround && entry.anchor_ref}
+      <span data-around><Button label="Around" class="text-action" onclick={() => onAround?.(entry.anchor_ref)} /></span>
     {/if}
   </div>
 </li>

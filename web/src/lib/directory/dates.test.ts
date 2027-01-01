@@ -50,6 +50,8 @@ describe('date readings', () => {
     try {
       vi.resetModules();
       const { DATE_HINT, dateNote, readablePartialDate } = await import('./dates');
+      expect(readablePartialDate({ month: 5, day: 14 })).toBe('May 14');
+      expect(readablePartialDate('--02-29')).toBe('Feb 29');
       expect(readablePartialDate('2024')).toBe('2024');
       expect(readablePartialDate({ year: 2024, month: 3 })).toBe('Mar 2024');
       expect(readablePartialDate('2024-03-05')).toBe('Mar 5, 2024');

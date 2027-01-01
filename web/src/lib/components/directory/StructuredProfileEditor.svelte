@@ -17,6 +17,7 @@
   import type { PersonProfilePatchRequest } from '../../directory/models';
   import { findSavedPostalDuplicate, isGeneratedPostalOriginal, postalAddressText } from '../../directory/postal-address';
   import type { DirectoryProfileController } from '../../directory/profile-controller.svelte';
+  import { keptEnvelope } from '../../people/person-field-groups';
   import { zoneOptions } from '../settings/CronField.svelte';
   import { sourceWho } from './history-format';
 
@@ -143,12 +144,9 @@
     void tick().then(() => formElement?.querySelector<HTMLElement>('input, select')?.focus());
   });
 
-  const ordinal = initialCurrent?.envelope.ordinal ?? 0;
   const supersede = initialCurrent ? [initialCurrent.envelope.id] : [];
-  const envelope = (): GeneratedValueEnvelopeInput => ({
-    source: 'user',
-    ...(initialCurrent && sameDiscriminator() ? { ordinal, pref: initialCurrent.envelope.pref } : {}),
-  });
+  const envelope = (): GeneratedValueEnvelopeInput =>
+    initialCurrent && sameDiscriminator() ? keptEnvelope(initialCurrent) : { source: 'user' };
 
   function dateParts(value: string): GeneratedPartialDate | undefined {
     const yearBearing = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(value);
@@ -496,7 +494,7 @@
         >Date<TextInput
           bind:value={dateValue}
           ariaLabel="Date"
-          placeholder="YYYY, YYYY-MM, or YYYY-MM-DD"
+          placeholder="YYYY, YYYY-MM, YYYY-MM-DD, or --05-14"
           required
           block
           disabled={submitting}

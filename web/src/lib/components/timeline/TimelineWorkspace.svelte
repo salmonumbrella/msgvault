@@ -26,6 +26,9 @@
 
   interface Props {
     controller: TimelineController;
+    embedded?: boolean;
+    personName?: string;
+    onOpenDay?: (date: string) => void;
     onOpenMessage?: (id: number) => void;
     onOpenConversation?: (conversationID: number, messageID?: number) => void;
     onOpenPerson?: (id: number) => void;
@@ -34,6 +37,9 @@
 
   let {
     controller,
+    embedded = false,
+    personName,
+    onOpenDay,
     onOpenMessage,
     onOpenConversation,
     onOpenPerson,
@@ -57,7 +63,7 @@
   let pickerExpanded = $state(false);
 
   const showPicker = $derived(
-    controller.tab === 'person' && (pickerExpanded || !controller.personRef || controller.candidates.length > 0),
+    !embedded && controller.tab === 'person' && (pickerExpanded || !controller.personRef || controller.candidates.length > 0),
   );
   // A date anchor is the date itself; an item anchor shows its day once loaded.
   const aroundDate = $derived(
@@ -73,12 +79,13 @@
       || (result.history?.length ?? 0) > 0
       || (result.upcoming?.length ?? 0) > 0
       || (result.open_loops?.length ?? 0) > 0
-      || Boolean(result.person?.brief?.text)
-      || (result.person?.agenda?.length ?? 0) > 0;
+      || (!embedded && Boolean(result.person?.brief?.text || result.person?.agenda?.length));
   });
   // Meetings a calendar series could not produce are absent, not known to be none.
   const meetingsMissing = $derived((result?.calendar_warnings?.length ?? 0) > 0);
-  const emptyTitle = $derived(meetingsMissing || result?.activity_uninitialized ? 'No activity to show' : 'No activity');
+  const emptyTitle = $derived(embedded && personName
+    ? `Nothing with ${personName} yet`
+    : meetingsMissing || result?.activity_uninitialized ? 'No activity to show' : 'No activity');
   const notices = $derived.by(() => {
     if (!result) return [];
     const lines: string[] = [];
@@ -252,7 +259,7 @@
     else if (event.key === 'k' || event.key === 'ArrowUp') focusRow(targets, current < 0 ? 0 : current - 1);
     else if (event.key === 'Home') focusRow(targets, 0);
     else if (event.key === 'End') focusRow(targets, targets.length - 1);
-    else if (event.key === 'a' && !event.shiftKey && current >= 0) active?.querySelector<HTMLElement>('[data-around] button')?.click();
+    else if (!embedded && event.key === 'a' && !event.shiftKey && current >= 0) active?.querySelector<HTMLElement>('[data-around] button')?.click();
     else if (event.key === 'Enter' && current >= 0 && !(event.target instanceof Element && event.target.closest('a, button'))) targets[current]!.click();
     else return;
     event.preventDefault();
@@ -260,7 +267,18 @@
   }
 </script>
 
-<main class="timeline" aria-label="Timeline">
+{#if embedded}
+  <div class="embedded">{@render content()}</div>
+{:else}
+  <main class="timeline" aria-label="Timeline">
+    {@render controls()}
+    <div class="body" {@attach overlayScrollbars({ axis: 'y' })}>
+      <div class="content">{@render content()}</div>
+    </div>
+  </main>
+{/if}
+
+{#snippet controls()}
   <div class="heading">
     <PageHeader title="Timeline" />
     <Tabs {tabs} value={controller.tab} ariaLabel="Timeline view" onchange={onTabChange} />
@@ -302,113 +320,113 @@
     {/if}
     {#if controller.loading && result}<span class="busy"><Spinner size={14} label="Loading timeline" /></span>{/if}
   </div>
+{/snippet}
 
-  <div class="body" {@attach overlayScrollbars({ axis: 'y' })}>
-    <div class="content">
-      {#if showPicker}
-        {@render picker()}
-      {:else if result}
-        <!-- svelte-ignore a11y_no_static_element_interactions -- Row keys reach the focused row's own link and button. -->
-        <div class="results" aria-busy={controller.loading} data-timeline-rows tabindex="-1" bind:this={results} onkeydown={handleKeydown}>
-          {#if controller.error}
-            <InlineNotice message="Couldn't refresh the timeline." details={controller.error} actionLabel="Retry" onaction={() => void controller.reload()} />
-          {/if}
-          {#if notices.length}
-            <InlineNotice
-              tone={noticeTone}
-              message={notices[0]!}
-              details={calendarDetails}
-              actions={result.loops_incomplete ? [{ label: 'Check more', onclick: () => void controller.reload(), disabled: controller.loading }] : undefined}
-            >
-              {#each notices.slice(1) as line (line)}<p class="notice-line">{line}</p>{/each}
-            </InlineNotice>
-          {/if}
+{#snippet content()}
+  {#if showPicker}
+    {@render picker()}
+  {:else if result}
+    <!-- svelte-ignore a11y_no_static_element_interactions -- Row keys reach the focused row's own link and button. -->
+    <div class="results" aria-busy={controller.loading} data-timeline-rows tabindex="-1" bind:this={results} onkeydown={handleKeydown}>
+      {#if controller.error}
+        <InlineNotice message="Couldn't refresh the timeline." details={controller.error} actionLabel="Retry" onaction={() => void controller.reload()} />
+      {/if}
+      {#if notices.length}
+        <InlineNotice
+          tone={noticeTone}
+          message={notices[0]!}
+          details={calendarDetails}
+          actions={result.loops_incomplete ? [{ label: 'Check more', onclick: () => void controller.reload(), disabled: controller.loading }] : undefined}
+        >
+          {#each notices.slice(1) as line (line)}<p class="notice-line">{line}</p>{/each}
+        </InlineNotice>
+      {/if}
 
-          {#if result.mode === 'relationship' && result.person}
-            <header class="result-head">
-              <h2>
-                {#if result.person.person_id}
-                  <a
-                    href={personHref(result.person.person_id)}
-                    onclick={(event) => {
-                      if (!onOpenPerson || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                      event.preventDefault();
-                      onOpenPerson(result.person!.person_id!);
-                    }}
-                  >{result.person.name}</a>
-                {:else}{result.person.name}{/if}
-              </h2>
-              {#if personSummary}<p class="summary">{personSummary}</p>{/if}
-              {#if zoneNote}<p class="summary">{zoneNote}</p>{/if}
-            </header>
-          {:else if result.mode === 'anchor'}
-            <header class="result-head">
-              <h2>{aroundHeading}</h2>
-              {#if zoneNote}<p class="summary">{zoneNote}</p>{/if}
-            </header>
+      {#if embedded}
+        {#if zoneNote}<p class="summary">{zoneNote}</p>{/if}
+      {:else if result.mode === 'relationship' && result.person}
+        <header class="result-head">
+          <h2>
+            {#if result.person.person_id}
+              <a
+                href={personHref(result.person.person_id)}
+                onclick={(event) => {
+                  if (!onOpenPerson || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  event.preventDefault();
+                  onOpenPerson(result.person!.person_id!);
+                }}
+              >{result.person.name}</a>
+            {:else}{result.person.name}{/if}
+          </h2>
+          {#if personSummary}<p class="summary">{personSummary}</p>{/if}
+          {#if zoneNote}<p class="summary">{zoneNote}</p>{/if}
+        </header>
+      {:else if result.mode === 'anchor'}
+        <header class="result-head">
+          <h2>{aroundHeading}</h2>
+          {#if zoneNote}<p class="summary">{zoneNote}</p>{/if}
+        </header>
+      {:else}
+        <h2 class="kit-sr-only">{windowLabel(result.window.from, result.window.to)}</h2>
+        {#if zoneNote}<p class="summary">{zoneNote}</p>{/if}
+      {/if}
+
+      {#if !hasContent}
+        <EmptyState title={emptyTitle} />
+      {:else}
+        {#if !embedded && result.person?.brief?.text}
+          <DetailSection title="Brief"><p class="prose">{result.person.brief.text}{result.person.brief.truncated ? '…' : ''}</p></DetailSection>
+        {/if}
+        {#if !embedded && result.person?.agenda?.length}
+          <DetailSection title="Agenda">
+            <ul class="agenda">
+              {#each result.person.agenda as item, index (index)}<li class="prose">{item}</li>{/each}
+            </ul>
+          </DetailSection>
+        {/if}
+        {#if result.open_loops?.length}
+          <DetailSection title="Open loops">{@render rows(result.open_loops, true)}</DetailSection>
+        {/if}
+        {#if result.upcoming?.length}
+          <DetailSection title="Upcoming">{@render rows(result.upcoming, true)}</DetailSection>
+        {/if}
+        {#each days as day (day.date)}
+          <DetailSection title={dayHeading(day.date, currentYear)}>
+            {#if dayHasActivity(day)}
+              <div class="groups">
+                {@render group('Meetings', day.meetings)}
+                {@render group('Conversations', day.bursts)}
+                {@render group('Notes', day.notes)}
+              </div>
+            {:else}
+              <EmptyLine message={emptyTitle} />
+            {/if}
+          </DetailSection>
+        {/each}
+        {#if result.history?.length}
+          {#if result.mode === 'anchor'}
+            {@render rows(result.history, true)}
           {:else}
-            <h2 class="kit-sr-only">{windowLabel(result.window.from, result.window.to)}</h2>
-            {#if zoneNote}<p class="summary">{zoneNote}</p>{/if}
+            <DetailSection title={result.mode === 'day' ? 'Older activity' : 'Activity'}>{@render rows(result.history, true, onOpenDay)}</DetailSection>
           {/if}
-
-          {#if !hasContent}
-            <EmptyState title={emptyTitle} />
-          {:else}
-            {#if result.person?.brief?.text}
-              <DetailSection title="Brief"><p class="prose">{result.person.brief.text}{result.person.brief.truncated ? '…' : ''}</p></DetailSection>
-            {/if}
-            {#if result.person?.agenda?.length}
-              <DetailSection title="Agenda">
-                <ul class="agenda">
-                  {#each result.person.agenda as item, index (index)}<li class="prose">{item}</li>{/each}
-                </ul>
-              </DetailSection>
-            {/if}
-            {#if result.open_loops?.length}
-              <DetailSection title="Open loops">{@render rows(result.open_loops, true)}</DetailSection>
-            {/if}
-            {#if result.upcoming?.length}
-              <DetailSection title="Upcoming">{@render rows(result.upcoming, true)}</DetailSection>
-            {/if}
-            {#each days as day (day.date)}
-              <DetailSection title={dayHeading(day.date, currentYear)}>
-                {#if dayHasActivity(day)}
-                  <div class="groups">
-                    {@render group('Meetings', day.meetings)}
-                    {@render group('Conversations', day.bursts)}
-                    {@render group('Notes', day.notes)}
-                  </div>
-                {:else}
-                  <EmptyLine message={emptyTitle} />
-                {/if}
-              </DetailSection>
-            {/each}
-            {#if result.history?.length}
-              {#if result.mode === 'anchor'}
-                {@render rows(result.history, true)}
-              {:else}
-                <DetailSection title={result.mode === 'day' ? 'Older activity' : 'Activity'}>{@render rows(result.history, true)}</DetailSection>
-              {/if}
-            {/if}
-          {/if}
-        </div>
-      {:else if controller.loading}
-        <p class="state" role="status"><span aria-hidden="true"><Spinner size={14} label="" /></span> Loading timeline…</p>
-      {:else if controller.error}
-        <EmptyState title="Can't load the timeline" description={controller.error}>
-          <Button label="Retry" onclick={() => void controller.reload()} />
-        </EmptyState>
-      {:else if controller.tab === 'around'}
-        <EmptyState title="No date or entry chosen" />
+        {/if}
       {/if}
     </div>
-  </div>
-</main>
+  {:else if controller.loading}
+    <p class="state" role="status"><span aria-hidden="true"><Spinner size={14} label="" /></span> Loading timeline…</p>
+  {:else if controller.error}
+    <EmptyState title="Can't load the timeline" description={controller.error}>
+      <Button label="Retry" onclick={() => void controller.reload()} />
+    </EmptyState>
+  {:else if controller.tab === 'around'}
+    <EmptyState title="No date or entry chosen" />
+  {/if}
+{/snippet}
 
-{#snippet rows(entries: TimelineEntry[], showDate: boolean)}
+{#snippet rows(entries: TimelineEntry[], showDate: boolean, openDay?: (date: string) => void)}
   <ul class="rows">
     {#each entries as entry, index (`${entry.kind}:${entry.ref}:${entry.anchor_ref}:${index}`)}
-      <TimelineEntryView {entry} {timezone} {now} {showDate} onAround={(reference) => controller.showAround(reference)} {...navigation} />
+      <TimelineEntryView {entry} {timezone} {now} {showDate} onOpenDay={openDay} onAround={embedded ? undefined : (reference) => controller.showAround(reference)} {...navigation} />
     {/each}
   </ul>
 {/snippet}
@@ -491,6 +509,7 @@
   .neighbors { width: 5.5rem; }
   .busy { display: inline-flex; align-items: center; height: var(--control-h); }
   .body { min-height: 0; flex: 1; overflow-y: auto; overflow-wrap: anywhere; }
+  .embedded { container: timeline / inline-size; overflow-wrap: anywhere; }
   .content { box-sizing: border-box; max-width: 56rem; padding: var(--space-pane) var(--page-gutter) var(--space-section); container: timeline / inline-size; }
   .results { display: grid; gap: var(--space-section); min-width: 0; outline: none; transition: opacity 120ms ease-out; }
   .results[aria-busy='true'] { opacity: 0.6; }

@@ -6,6 +6,7 @@ import type { PersonContactPoint as GeneratedPersonContactPoint } from '../../ap
 import { envelope, postalAddress, requestOf } from '../../directory/entity-fixtures.test-support';
 import type { DirectoryReadBundle } from '../../directory/models';
 import { DirectoryProfileController } from '../../directory/profile-controller.svelte';
+import { point } from '../../people/person-header-fixtures.test-support';
 import StructuredProfileEditor from './StructuredProfileEditor.svelte';
 import { openTypeahead } from '../../../test/kit-ui';
 import { emptyProfile } from '../../directory/profile-fixtures.test-support';
@@ -94,6 +95,22 @@ describe('StructuredProfileEditor', () => {
     const body = (await requests[0]!.clone().json()) as { contact_points: { add: Array<Record<string, unknown>> } };
     expect(body.contact_points.add[0]).not.toHaveProperty('actor');
     expect(body.contact_points.add[0]!.envelope).not.toHaveProperty('actor');
+  });
+
+  it('keeps the label, type tokens and vCard identity when correcting a number', async () => {
+    const { controller, requests } = requestHarness();
+    const details = { type_label: 'Clinic', type_tokens: ['WORK', 'VOICE'], vcard: { property: 'TEL', group: 'item1' } };
+    const current = {
+      ...point('phone', '+15550100'),
+      envelope: envelope(12, { source: 'carddav_import', ...details }),
+    } satisfies PersonContactPoint;
+    render(StructuredProfileEditor, { controller, section: 'contact_points', current });
+
+    await fireEvent.input(screen.getByLabelText('Contact value'), { target: { value: '+15550101' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save contact point' }));
+
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect((await requests[0]!.json()).contact_points.add[0].envelope).toMatchObject(details);
   });
 
   it.each([
