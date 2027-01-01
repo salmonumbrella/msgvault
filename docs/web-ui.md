@@ -481,7 +481,9 @@ saved profiles, including people with no archived messages. To link observed
 identities, check multiple observed people and select **Merge**. To delete
 saved profiles in bulk, select them from the list.
 
-When you sort **People** by **Closest**, the list also shows any keep-in-touch list or custom frequency and any due status for saved people. Open **Filter** and choose **Keep in touch** to narrow the ranked People list to people who are overdue, due within 0–3660 UTC days (including overdue), on no list, or with an unknown due date. To use the **Keep in touch** filter, sort by **Closest** and clear search, **Saved**, and profile filters; unsaved clusters have no cadence. **Due date updating** marks stale cadence without claiming a current due date.
+When you sort **People** by **Closest**, the list also shows any keep-in-touch list or custom frequency and any due status for saved people. For overdue contacts, the list shows how long you’re past due, such as **List A · 3 weeks past due**. It shows **Less than a day past due** for the first 24 hours, days through day 14, whole weeks through day 60, and whole 30-day months after that.
+
+Open **Filter** and choose **Keep in touch** to narrow the ranked People list to people who are overdue, due within 0–3660 UTC days (including overdue), on no list, or with an unknown due date. To use the **Keep in touch** filter, sort by **Closest** and clear search, **Saved**, and profile filters; unsaved clusters have no cadence. **Due date updating** marks stale cadence without claiming a current due date.
 
 Selecting a person or domain opens three tabs: **Messages**, **Files**, and
 **Details**. **Messages** uses the same table and reader as the Messages

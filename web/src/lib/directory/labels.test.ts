@@ -56,10 +56,18 @@ describe('work and connection labels', () => {
   });
 });
 
+const overdue = { stale: false, status: 'overdue', list: 'A', frequency_days: 21, due_at: '2026-07-18T00:00:00Z' } as const;
+
 it.each([
   [{ stale: false, status: 'unknown' }, 'No list'],
   [{ stale: false, status: 'unknown', frequency_days: 17 }, 'Every 17 days · Due date unknown'],
-  [{ stale: false, status: 'overdue', list: 'A', frequency_days: 21, due_at: '2026-07-18T00:00:00Z' }, 'List A · Overdue · Jul 18, 2026'],
+  [{ ...overdue, days_overdue: 0 }, 'List A · Less than a day past due'],
+  [{ ...overdue, days_overdue: 1 }, 'List A · 1 day past due'],
+  [{ ...overdue, days_overdue: 14 }, 'List A · 14 days past due'],
+  [{ ...overdue, days_overdue: 15 }, 'List A · 2 weeks past due'],
+  [{ ...overdue, days_overdue: 60 }, 'List A · 8 weeks past due'],
+  [{ ...overdue, days_overdue: 61 }, 'List A · 2 months past due'],
+  [overdue, 'List A · Overdue · Jul 18, 2026'],
   [{ stale: false, status: 'ok', frequency_days: 1, due_at: '2026-07-20T00:00:00Z' }, 'Every 1 day · Due Jul 20, 2026'],
   [{ stale: true, status: 'unknown', list: 'B', frequency_days: 60 }, 'List B · Due date updating'],
   [{ stale: true, status: 'unknown' }, 'No list'],

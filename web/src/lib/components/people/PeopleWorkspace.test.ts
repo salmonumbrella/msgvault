@@ -1308,12 +1308,13 @@ it('reloads cadence page one after a revision conflict without reusing its curso
   const client = clientFor({ '/api/v1/relationships': async request => {
     const body = await request.json(); bodies.push(body);
     return body.cursor ? Response.json({ error: 'cadence_revision_changed', message: 'Cadence changed; reload the list.' }, { status: 409 })
-      : Response.json({ rows: [{ canonical_id: 1, display_label: 'Saved Example', person_id: 91, signals: { sent_count: 3 }, cadence: { list: 'A', frequency_days: 21, status: 'overdue', due_at: '2026-07-18T00:00:00Z', stale: false } }], next_cursor: 'next' });
+      : Response.json({ rows: [{ canonical_id: 1, display_label: 'Saved Example', person_id: 91, signals: { sent_count: 3 }, cadence: { list: 'A', frequency_days: 21, status: 'overdue', days_overdue: 21, due_at: '2026-07-18T00:00:00Z', stale: false } }], next_cursor: 'next' });
   } });
   const controller = new RelationshipsController(client, () => 'UTC'), directory = new DirectoryController(client), state = new ExploreState(null);
   const view = render(PeopleWorkspace, { props: { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: { ...state.current, relationshipCadence: 'due', relationshipDueWithinDays: 7 }, target: null, filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() } });
   try {
     await screen.findByText('Saved Example');
+    expect(screen.getByText('List A · 3 weeks past due')).toBeDefined();
     await controller.loadMoreList();
     await fireEvent.click(await screen.findByRole('button', { name: 'Reload' }));
     await waitFor(() => expect(bodies).toHaveLength(3));
