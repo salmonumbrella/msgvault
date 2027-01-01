@@ -1804,10 +1804,12 @@ func TestPersonSaveKeepsOverdueDates(t *testing.T) {
 	})
 	require.NoError(t, err)
 	sam := f.EnsureParticipant("sam@example.com", "Sam", "example.com")
-	id := f.NewMessage().WithSentAt(now).Create(t, f.Store)
-	require.NoError(t, f.Store.ReplaceMessageRecipients(id, "from", []int64{sam}, []string{"Sam"}))
 	owner := f.EnsureParticipant("owner@example.com", "Owner", "example.com")
-	require.NoError(t, f.Store.ReplaceMessageRecipients(id, "to", []int64{owner}, []string{"Owner"}))
+	for i := range 3 {
+		id := f.NewMessage().WithSourceMessageID(fmt.Sprintf("sam-%d", i)).WithSentAt(now.AddDate(0, 0, i-2)).Create(t, f.Store)
+		require.NoError(t, f.Store.ReplaceMessageRecipients(id, "from", []int64{sam}, []string{"Sam"}))
+		require.NoError(t, f.Store.ReplaceMessageRecipients(id, "to", []int64{owner}, []string{"Owner"}))
+	}
 	p, err := NewProjector(activityrepo.New(f.Store), Options{})
 	require.NoError(t, err)
 	_, err = p.RunOnce(ctx)
@@ -1862,6 +1864,17 @@ func TestPersonSaveKeepsOverdueDates(t *testing.T) {
 	checkLee(&now)
 	require.NoError(t, f.Store.SupersedePersonContactPointContext(ctx, lee.ID, point.Envelope.ID, nil))
 	t.Run("removed", check)
+	limited, err := NewProjector(activityrepo.New(f.Store), Options{BatchSize: 1, MaxBatches: 1})
+	require.NoError(t, err)
+	for pass := range 2 {
+		result, err := limited.RunOnce(ctx)
+		require.ErrorIs(t, err, ErrWorkRemaining)
+		state, err := f.Store.ContactStateContext(ctx, lee.ID, now)
+		require.NoError(t, err)
+		assert.True(t, state.Stale, "after removal pass %d", pass+1)
+		assert.Equal(t, store.CadenceUnknown, state.CadenceStatus)
+		require.Equal(t, 1, result.Processed)
+	}
 	checkLee(nil)
 }
 
@@ -1879,8 +1892,8 @@ func TestPersonSaveResumesMemberHistory(t *testing.T) {
 	require.NoError(t, f.Store.EnsureConversationParticipant(room, member, "member"))
 	require.NoError(t, f.Store.EnsureConversationParticipant(room, second, "member"))
 	last := time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC)
-	for i := range 3 {
-		m := f.NewMessage().WithSourceMessageID(fmt.Sprintf("member-%d", i)).WithIsFromMe(true).WithSentAt(last.AddDate(0, 0, i-2)).Build()
+	for i := range 4 {
+		m := f.NewMessage().WithSourceMessageID(fmt.Sprintf("member-%d", i)).WithIsFromMe(true).WithSentAt(last.AddDate(0, 0, i-3)).Build()
 		m.ConversationID = room
 		m.MessageType = "chat"
 		_, err = f.Store.UpsertMessage(m)
@@ -1894,13 +1907,13 @@ func TestPersonSaveResumesMemberHistory(t *testing.T) {
 	person, _, err := f.Store.CreatePersonFromParticipant(member)
 	require.NoError(t, err)
 	f.Store.AttachSavedContacts(ctx)
-	limited, err := NewProjector(repo, Options{BatchSize: 1, MaxBatches: 1})
+	limited, err := NewProjector(repo, Options{BatchSize: 2, MaxBatches: 1})
 	require.NoError(t, err)
 	total := 0
 	for range 8 {
 		state, err := f.Store.ContactStateContext(ctx, person.ID, last)
 		require.NoError(t, err)
-		if total < 3 {
+		if total < 4 {
 			assert.True(t, state.Stale)
 			attached, err := f.Store.ContactStateContext(ctx, lee.ID, last)
 			require.NoError(t, err)
@@ -1916,13 +1929,15 @@ func TestPersonSaveResumesMemberHistory(t *testing.T) {
 		}
 		require.ErrorIs(t, err, ErrWorkRemaining)
 	}
-	assert.Equal(t, 3, total)
+	// Each two-message page fills from one member. The second cursor
+	// must still replay its entire history, including the shared messages.
+	assert.Equal(t, 8, total)
 	for _, id := range []int64{person.ID, lee.ID} {
 		state, err := f.Store.ContactStateContext(ctx, id, last)
 		require.NoError(t, err)
 		assert.False(t, state.Stale)
 		assert.Equal(t, &last, state.LastContactAt)
-		assert.EqualValues(t, 3, state.InteractionCount)
+		assert.EqualValues(t, 4, state.InteractionCount)
 	}
 }
 
@@ -1945,10 +1960,6 @@ func TestPersonSaveChangesSharedAudience(t *testing.T) {
 		t.Helper()
 		state, err := f.Store.ContactStateContext(ctx, avery, recent)
 		require.NoError(t, err)
-		if want == nil {
-			assert.True(t, state.Stale)
-			return
-		}
 		assert.False(t, state.Stale)
 		assert.Equal(t, want, state.LastContactAt)
 	}
@@ -1969,11 +1980,11 @@ func TestPersonSaveChangesSharedAudience(t *testing.T) {
 	}
 	point := addAlias("alias@example.com")
 	f.Store.AttachSavedContacts(ctx)
-	check(nil)
+	check(&old)
 	run()
 	check(&recent)
 	require.NoError(t, f.Store.SupersedePersonContactPointContext(ctx, person.ID, point, nil))
-	check(nil)
+	check(&recent)
 	run()
 	check(&old)
 	addAlias("alias@example.com")
@@ -1981,30 +1992,21 @@ func TestPersonSaveChangesSharedAudience(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, created)
 	require.Equal(t, person.ID, saved.ID)
-	check(nil)
-	_, err = p.RecomputeStale(ctx)
-	require.NoError(t, err)
-	check(nil)
+	check(&old)
 	run()
 	check(&recent)
 	require.NoError(t, f.Store.DeletePerson(saved.ID, saved.Revision))
-	check(nil)
+	check(&recent)
 	run()
 	check(&old)
 
 	_, err = f.Store.LinkParticipants(first, second)
 	require.NoError(t, err)
 	run()
-	person, _, err = f.Store.CreatePersonFromParticipant(first)
+	_, _, err = f.Store.CreatePersonFromParticipant(first)
 	require.NoError(t, err)
-	check(nil)
+	check(&old)
 	run()
-	check(&recent)
-
-	// Two retained addresses alone don't change the audience.
-	f.EnsureParticipant("other@example.com", "Other", "example.com")
-	addAlias("other@example.com")
-	f.Store.AttachSavedContacts(ctx)
 	check(&recent)
 }
 

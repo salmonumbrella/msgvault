@@ -10,7 +10,14 @@ import (
 	"go.kenn.io/msgvault/internal/store/dbcore"
 )
 
-const personPendingSQL = `EXISTS (SELECT 1 FROM archive_metadata WHERE ` + activityrecord.ParticipantCursorSQL + `)`
+// A removed address no longer joins through person_participants. Its cursor
+// still names the former owner in the token "<change>:<person>".
+const personPendingSQL = `(EXISTS (
+	SELECT 1 FROM person_participants pp JOIN archive_metadata am
+	ON am.key = '` + activityrecord.ParticipantCursorPrefix + `' || CAST(pp.participant_id AS TEXT)
+	WHERE pp.person_id = p.id)
+	OR EXISTS (SELECT 1 FROM archive_metadata WHERE ` + activityrecord.ParticipantCursorSQL + `
+		AND value LIKE '%:' || CAST(p.id AS TEXT) || '",%'))`
 
 const projectionPendingQuery = `SELECT CASE WHEN ` + activityrecord.ProjectionPendingSQL + ` THEN 1 ELSE 0 END`
 
@@ -159,11 +166,12 @@ func (r *Repository) RecomputeContactStateContext(
 		if err != nil {
 			return err
 		}
-		var marked bool
-		if err := tx.QueryRowContext(ctx, `SELECT `+personPendingSQL).Scan(&marked); err != nil {
-			return err
-		}
 		for _, personID := range personIDs {
+			var marked bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM persons p WHERE p.id = ? AND `+personPendingSQL+`)`, personID).Scan(&marked); err != nil {
+				return err
+			}
 			if err := activityrecord.RecomputeContact(
 				ctx, tx, r.rules, personID, revisions, reconciled && !marked); err != nil {
 				return err

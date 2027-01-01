@@ -889,8 +889,7 @@ func loadPersonMergeJoinsTx(
 func (s *Store) personSplitNeighborsTx(
 	ctx context.Context, tx *loggedTx, sourceID int64, selected []int64,
 ) ([][]int64, error) {
-	kept, err := personMergeRowIDsTx(ctx, tx,
-		`SELECT participant_id FROM person_participants WHERE person_id = ? ORDER BY participant_id`, sourceID)
+	kept, err := personParticipantIDsTx(ctx, tx, sourceID)
 	if err != nil {
 		return nil, fmt.Errorf("load split source participants: %w", err)
 	}

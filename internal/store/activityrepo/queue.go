@@ -214,7 +214,7 @@ func (r *Repository) ParticipantPageContext(ctx context.Context, limit int) (Par
 	if limit <= 0 {
 		return page, false, activityrecord.ErrInvalid
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT key, value FROM archive_metadata WHERE `+activityrecord.ParticipantCursorSQL+` ORDER BY key`)
+	rows, err := r.db.QueryContext(ctx, `SELECT key, value FROM archive_metadata WHERE `+activityrecord.ParticipantCursorSQL+` ORDER BY key LIMIT ?`, limit)
 	if err != nil {
 		return page, false, fmt.Errorf("read participant cursors: %w", err)
 	}
@@ -247,7 +247,13 @@ func (r *Repository) ParticipantPageContext(ctx context.Context, limit int) (Par
 			page.MessageIDs = append(page.MessageIDs, ids...)
 			slices.Sort(page.MessageIDs)
 			page.MessageIDs = slices.Compact(page.MessageIDs)
-			page.MessageIDs = page.MessageIDs[:min(limit, len(page.MessageIDs))]
+			// Leave later cursors untouched once the page is full. A
+			// message shared across pages can safely be replayed again.
+			if len(page.MessageIDs) >= limit {
+				page.MessageIDs = page.MessageIDs[:limit]
+				page.cursors = page.cursors[:i+1]
+				break
+			}
 		}
 	}
 	return page, len(page.cursors) > 0, nil
