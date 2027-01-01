@@ -380,15 +380,10 @@ func calendarExceptionWindow(dialect Dialect, lower, upper time.Time) (string, [
 	}
 }
 
-var errCancellationEvidence = errors.New("unavailable cancellation evidence")
-
 func (s *Store) calendarCancellationFields(ctx context.Context, messageID int64) (map[string]any, error) {
 	var stored []byte
 	var compression, format sql.NullString
 	if err := s.meetingSQLReader(ctx).QueryRowContext(ctx, `SELECT raw_data, compression, raw_format FROM message_raw WHERE message_id = ?`, messageID).Scan(&stored, &compression, &format); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, fmt.Errorf("%w: %w", errCancellationEvidence, err)
-		}
 		return nil, fmt.Errorf("read cancellation evidence: %w", err)
 	}
 	if format.String == rawFormatICS {
@@ -396,11 +391,11 @@ func (s *Store) calendarCancellationFields(ctx context.Context, messageID int64)
 	}
 	raw, _, err := rawmessage.DecodeBounded(stored, compression, maxMeetingRawBytes, errMeetingRawTooLarge)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errCancellationEvidence, err)
+		return nil, err
 	}
 	var fields map[string]any
 	if err := json.Unmarshal(raw, &fields); err != nil {
-		return nil, fmt.Errorf("%w: decode cancellation evidence: %w", errCancellationEvidence, err)
+		return nil, fmt.Errorf("decode cancellation evidence: %w", err)
 	}
 	return fields, nil
 }

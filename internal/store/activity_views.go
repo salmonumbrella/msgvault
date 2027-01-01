@@ -398,9 +398,16 @@ func listPersonDayActivityTx(
 	return refs, total, nil
 }
 
-// Series are expanded instead, and an edited repeat waits until it starts.
+// Expand series separately. Only edits to the first meeting can appear before they start.
 const activityStoredWhere = `NOT EXISTS (SELECT 1 FROM calendar_events ce WHERE ce.message_id = aep.message_id
-	AND (ce.kind = 'series' OR (ce.kind = 'exception' AND ce.start_at > ?)))`
+	AND (ce.kind = 'series' OR (ce.kind = 'exception' AND ce.start_at > ? AND NOT EXISTS (
+		SELECT 1 FROM calendar_events series
+		JOIN messages sm ON sm.id = series.message_id
+		JOIN messages em ON em.id = ce.message_id AND em.source_id = sm.source_id
+		WHERE series.kind = 'series' AND series.provider_event_id = ce.series_provider_id
+		  AND (series.start_at = ce.original_start_at
+		       OR (ce.original_start_date <> '' AND series.start_date = ce.original_start_date))
+	))))`
 
 func activityNow(now time.Time) time.Time {
 	if now.IsZero() {
@@ -446,7 +453,7 @@ func (s *Store) personSeriesActivity(ctx context.Context, tx *loggedTx, personID
 	var refs []ActivityRef
 	for _, stored := range series {
 		repeats, err := s.expandPersonSeries(ctx, stored, now, &budget)
-		if errors.Is(err, calendarwindow.ErrQueryTooBroad) || errors.Is(err, errCancellationEvidence) {
+		if errors.Is(err, calendarwindow.ErrQueryTooBroad) {
 			continue
 		}
 		if err != nil {

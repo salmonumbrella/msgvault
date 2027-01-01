@@ -156,6 +156,8 @@ func TestPersonDaysMeetingDates(t *testing.T) {
 	const weekly = "RRULE:FREQ=WEEKLY\r\n"
 	const hourly = "RRULE:FREQ=HOURLY;COUNT=3\r\n"
 	const cancel = "RECURRENCE-ID:20240305T160000Z\r\n" + start + "STATUS:CANCELLED\r\n"
+	future := strings.ReplaceAll(start, "20240305", "20240525")
+	const first = "RECURRENCE-ID:20240525T160000Z\r\n"
 	other := strings.Replace(event(start+"RRULE:FREQ=WEEKLY;COUNT=2\r\n"), "weekly@", "other@", 1)
 	now := time.Date(2024, 3, 26, 16, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
@@ -166,13 +168,16 @@ func TestPersonDaysMeetingDates(t *testing.T) {
 		{"all day", event("DTSTART;VALUE=DATE:20240305\r\nDTEND;VALUE=DATE:20240306\r\nRRULE:FREQ=WEEKLY;COUNT=2\r\n"), []string{"2024-03-12", "2024-03-05"}},
 		{"no end", event(start + weekly), []string{"2024-03-26", "2024-03-19", "2024-03-12", "2024-03-05"}},
 		{"long finite", event(start + "RRULE:FREQ=WEEKLY;COUNT=520\r\n"), []string{"2024-03-26", "2024-03-19", "2024-03-12", "2024-03-05"}},
-		{"future", event(strings.ReplaceAll(start, "20240305", "20240525") + weekly), []string{"2024-05-25"}},
-		{"finite", event(strings.ReplaceAll(start, "20240305", "20240525") + "RRULE:FREQ=WEEKLY;COUNT=2\r\n"), []string{"2024-05-25"}},
+		{"future", event(future + weekly), []string{"2024-05-25"}},
+		{"finite", event(future + "RRULE:FREQ=WEEKLY;COUNT=2\r\n"), []string{"2024-05-25"}},
 		{"edited into the future", event(start+"RRULE:FREQ=WEEKLY;COUNT=3\r\n") + event("RECURRENCE-ID:20240312T160000Z\r\nDTSTART:20240409T160000Z\r\nDTEND:20240409T163000Z\r\n"), []string{"2024-03-19", "2024-03-05"}},
 		{"future all day in Berlin", "BEGIN:VTIMEZONE\r\nTZID:Europe/Berlin\r\nBEGIN:STANDARD\r\nDTSTART:19701025T030000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nX-WR-TIMEZONE:Europe/Berlin\r\n" + event("DTSTART;VALUE=DATE:20240501\r\nDTEND;VALUE=DATE:20240502\r\nRRULE:FREQ=DAILY\r\n"), []string{"2024-05-01"}},
 		{"future across DST", event("DTSTART;TZID=America/New_York:20250308T090000\r\nDTEND;TZID=America/New_York:20250308T093000\r\nRRULE:FREQ=DAILY\r\n"), []string{"2025-03-08"}},
-		{"future extra date", event(strings.ReplaceAll(start, "20240305", "20240525") + "RRULE:FREQ=WEEKLY\r\nRDATE:20240525T180000Z\r\n"), []string{"2024-05-25"}},
-		{"future first cancelled", event(strings.ReplaceAll(start, "20240305", "20240525")+weekly) + event("RECURRENCE-ID:20240525T160000Z\r\n"+strings.ReplaceAll(start, "20240305", "20240525")+"STATUS:CANCELLED\r\n"), []string{}},
+		{"future extra date", event(future + "RRULE:FREQ=WEEKLY\r\nRDATE:20240525T180000Z\r\n"), []string{"2024-05-25"}},
+		{"future first moved an hour", event(future+weekly) + event(first+strings.ReplaceAll(future, "T16", "T17")), []string{"2024-05-25"}},
+		{"future first re-saved", event(future+weekly) + event(first+future), []string{"2024-05-25"}},
+		{"future first all day moved", event("DTSTART;VALUE=DATE:20240525\r\nDTEND;VALUE=DATE:20240526\r\n"+weekly) + event("RECURRENCE-ID;VALUE=DATE:20240525\r\nDTSTART;VALUE=DATE:20240526\r\nDTEND;VALUE=DATE:20240527\r\n"), []string{"2024-05-26"}},
+		{"future first cancelled", event(future+weekly) + event(first+future+"STATUS:CANCELLED\r\n"), []string{}},
 		{"unsupported", event(strings.ReplaceAll(start, "20240305", "20240306")+hourly) + other, []string{"2024-03-12", "2024-03-05"}},
 		{"unsupported cancelled", event(start+hourly) + event(cancel), []string{}},
 		{"work limit", event(strings.ReplaceAll(start, "20240305", "18000305")+"RRULE:FREQ=DAILY\r\nEXDATE:18000305T160000Z\r\n") + other, []string{"2024-03-12", "2024-03-05"}},
@@ -192,26 +197,4 @@ func TestPersonDaysMeetingDates(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestPersonDaysMissingCancellation(t *testing.T) {
-	const start = "DTSTART:20240305T160000Z\r\nDTEND:20240305T163000Z\r\n"
-	series := event(start + "RRULE:FREQ=WEEKLY;COUNT=2\r\n")
-	cancel := event("RECURRENCE-ID:20240305T160000Z\r\n" + start + "STATUS:CANCELLED\r\n")
-	other := strings.NewReplacer("weekly@", "other@", "20240305", "20240306").Replace(series)
-	st, id := projectPersonMeetings(t, series+cancel+other, "UTC")
-	ctx := t.Context()
-	result, err := st.DB().ExecContext(ctx, "DELETE FROM message_raw WHERE message_id IN (SELECT message_id FROM calendar_events WHERE status = 'cancelled')")
-	require.NoError(t, err)
-	n, err := result.RowsAffected()
-	require.NoError(t, err)
-	require.Equal(t, int64(1), n)
-	page, err := st.PersonDaysContext(ctx, store.PersonDaysRequest{PersonID: id})
-	require.NoError(t, err)
-	require.Len(t, page.Days, 2)
-	assert.Equal(t, "2024-03-13", page.Days[0].LocalDate)
-	assert.Equal(t, "2024-03-06", page.Days[1].LocalDate)
-	day, err := st.PersonDayContext(ctx, store.PersonDayRequest{PersonID: id, LocalDate: "2024-03-12"})
-	require.NoError(t, err)
-	assert.Empty(t, day.Activity)
 }

@@ -1,3 +1,3 @@
 ### Bug fixes
 
-- A person’s activity now lists each past date of a repeating meeting and skips dates that were cancelled, moved away or removed.
+- The API’s list of days with a person and the page for each day now show repeating meetings on the dates they took place, skipping cancelled or removed dates and using the new dates for moved meetings.
