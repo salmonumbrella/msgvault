@@ -1249,8 +1249,10 @@ for setup and what the provider receives.
 `accept` is required. An accepted `mention` needs `person_id`; other items
 refuse it. To correct an item as you accept it, send its full `proposal` with a
 new `value`, `date_label`, `year`, `month`, `day`, or `days`. Keep `kind`,
-`quote`, `target_key`, and `date_kind` unchanged. A reminder's title and date
-always come from its quote.
+`quote`, `target_key`, and `date_kind` unchanged. A reminder starts with the
+title and date read from the quote at capture. You can edit its `title`
+(1–500 characters after trimming) or `due_date` (a calendar date in
+`YYYY-MM-DD` format). Invalid edits return 400 before any decision is saved.
 
 A capture has `id`, `person_id`, `entry_id`, `status`, `dropped_count`, and
 `items`. `dropped_count` is how many suggestions msgvault left out because they

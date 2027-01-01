@@ -122,6 +122,17 @@ func ParseNoteCapture(output jsontext.Value, in NoteCaptureInput) ([]NoteCapture
 	}
 	var kept []NoteCaptureProposal
 	for _, p := range result.Items[:min(len(result.Items), NoteCaptureMaxItems)] {
+		if p.Kind == NoteCaptureReminder {
+			day, err := time.Parse(time.DateOnly, in.NoteDate)
+			if err != nil {
+				continue
+			}
+			match, ok := notedates.Find(p.Quote, day)
+			if !ok {
+				continue
+			}
+			p.DueDate, p.Title = match.Date, notedates.ReminderTitle(p.Quote, match)
+		}
 		if _, ok := p.Validate(in); ok {
 			kept = append(kept, p)
 		}
@@ -129,7 +140,7 @@ func ParseNoteCapture(output jsontext.Value, in NoteCaptureInput) ([]NoteCapture
 	return kept, len(result.Items) - len(kept), nil
 }
 
-// Validate rebuilds derived fields from the note even for owner edits.
+// Validate checks a captured or edited proposal and rebuilds its quote offsets.
 func (p *NoteCaptureProposal) Validate(in NoteCaptureInput) (*personfacts.NormalizedValue, bool) {
 	at := quoteRange(in.NoteText, p.Quote, true)
 	if at == nil {
@@ -180,16 +191,9 @@ func (p *NoteCaptureProposal) Validate(in NoteCaptureInput) (*personfacts.Normal
 		p.DateKind, p.DateLabel, p.Year, p.Month, p.Day = raw.DateKind, strings.TrimSpace(raw.DateLabel), raw.Year, raw.Month, raw.Day
 		return nil, d.Day() == p.Day
 	case NoteCaptureReminder:
-		day, err := time.Parse(time.DateOnly, in.NoteDate)
-		if err != nil {
-			return nil, false
-		}
-		match, ok := notedates.Find(p.Quote, day)
-		if !ok {
-			return nil, false
-		}
-		p.DueDate, p.Title = match.Date, notedates.ReminderTitle(p.Quote, match)
-		return nil, p.Title != ""
+		p.DueDate, p.Title = raw.DueDate, strings.TrimSpace(raw.Title)
+		_, err := time.Parse(time.DateOnly, p.DueDate)
+		return nil, err == nil && p.Title != ""
 	}
 	return nil, false
 }

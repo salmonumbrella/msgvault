@@ -87,4 +87,12 @@ func TestNoteCaptureReviewOutput(t *testing.T) {
 	assert.NotContains(t, out.String(), "(now ")
 	assert.Contains(t, out.String(), "May 14, 2000")
 	assert.Contains(t, out.String(), "msgvault person note decide 9 --accept 1")
+	out.Reset()
+	c.Status = "stale"
+	c.Items[0].Proposal.Value = new("Wedding\n5. Friend")
+	c.Items[0].CurrentValue = new("At\r\nwork")
+	require.NoError(t, writeNoteCapture(&out, c))
+	assert.Contains(t, out.String(), "Wedding 5. Friend (now At  work)")
+	assert.NotContains(t, out.String(), "msgvault person note decide")
+	assert.Contains(t, out.String(), "Capture it again")
 }

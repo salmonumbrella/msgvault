@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -370,4 +372,14 @@ func TestProductionSharedRunnerReadsCurrentOffer(t *testing.T) {
 	require.NoError(t, err)
 	_, err = restarted.Check(t.Context())
 	require.ErrorIs(t, err, peoplesweep.ErrSharedOfferUnavailable)
+}
+
+func TestNoteCaptureLogsWorkerError(t *testing.T) {
+	var output strings.Builder
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&output, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	_, err := newNoteCaptureManualRun(nil, nil)(t.Context(), 1, 2)
+	require.ErrorIs(t, err, peoplesweep.ErrNoteCaptureNotConfigured)
+	assert.Contains(t, output.String(), "people sweep production config is unavailable")
 }

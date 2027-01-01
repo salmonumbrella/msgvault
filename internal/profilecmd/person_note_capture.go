@@ -116,7 +116,7 @@ func (r Runtime) noteDecisions(cmd *cobra.Command, accept, reject []string) ([]g
 
 func writeNoteCapture(w io.Writer, c generated.NoteCapture) error {
 	var out strings.Builder
-	fmt.Fprintf(&out, "Capture %d for person %d (%s)\n", c.ID, c.PersonID, c.Status)
+	fmt.Fprintf(&out, "Capture %d for person %d (%s)\n", c.ID, c.PersonID, textutil.SanitizeTerminal(c.Status))
 	var example string
 	for _, item := range c.Items {
 		p := item.Proposal
@@ -157,16 +157,16 @@ func writeNoteCapture(w io.Writer, c generated.NoteCapture) error {
 				example = strconv.FormatInt(item.ID, 10)
 			}
 		}
-		fmt.Fprintf(&out, "%d. %s %s%s — %q [%s", item.ID, p.Kind, prefix, value, p.Quote, item.Decision)
+		line := fmt.Sprintf("%d. %s %s%s — %q [%s", item.ID, p.Kind, prefix, value, p.Quote, item.Decision)
 		if item.Outcome != nil {
-			fmt.Fprintf(&out, ", %s", *item.Outcome)
+			line += ", " + *item.Outcome
 			if *item.Outcome == "changed_since_capture" {
-				out.WriteString(", capture the note again")
+				line += ", capture the note again"
 			}
 		}
-		out.WriteString("]\n")
+		out.WriteString(textutil.SanitizeTerminal(line) + "]\n")
 	}
-	if example != "" {
+	if c.Status == "proposed" && example != "" {
 		fmt.Fprintf(&out, "Decide with msgvault person note decide %d --accept %s or --reject <item-id>\n", c.ID, example)
 	} else if c.Status == "reviewed" && len(c.Items) == 0 {
 		out.WriteString("No details found.\n")
@@ -177,7 +177,7 @@ func writeNoteCapture(w io.Writer, c generated.NoteCapture) error {
 	if c.Status == "stale" {
 		out.WriteString("This note changed. Capture it again before accepting details.\n")
 	}
-	_, err := io.WriteString(w, textutil.SanitizeTerminalMultiline(out.String()))
+	_, err := io.WriteString(w, out.String())
 	return err
 }
 

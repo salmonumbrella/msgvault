@@ -304,23 +304,28 @@ func (s *Store) ListPersonNoteCapturesContext(ctx context.Context, personID int6
 	}
 	var result []NoteCapture
 	err := s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
-		// Only undecided captures need a live revision and people comparison.
-		query := "SELECT id FROM person_note_captures WHERE person_id = ?"
+		query := "SELECT c.id FROM person_note_captures c WHERE c.person_id = ?"
 		args := []any{personID}
-		if status != "" {
-			stored := status
-			if stored == "stale" {
-				stored = "proposed"
+		switch status {
+		case "proposed", "stale":
+			// A linked person can be deleted without changing the note revision.
+			people := "json_group_array(person_id ORDER BY person_id)"
+			if s.IsPostgreSQL() {
+				people = "array_to_json(array_agg(person_id ORDER BY person_id))::text"
 			}
-			query += " AND status = ?"
-			args = append(args, stored)
+			query += " AND c.status = 'proposed' AND "
+			if status == "stale" {
+				query += "NOT "
+			}
+			query += `EXISTS (SELECT 1 FROM daily_note_entries e WHERE e.id = c.entry_id
+				AND e.revision = c.revision AND c.people_json = (SELECT ` + people + `
+				FROM daily_note_entry_persons WHERE entry_id = e.id))`
+		case "":
+		default:
+			query += " AND c.status = ?"
+			args = append(args, status)
 		}
-		query += " ORDER BY id DESC"
-		if status != "stale" && status != "proposed" {
-			query += " LIMIT ?"
-			args = append(args, limit)
-		}
-		ids, err := personMergeRowIDsTx(ctx, tx, query, args...)
+		ids, err := personMergeRowIDsTx(ctx, tx, query+" ORDER BY c.id DESC LIMIT ?", append(args, limit)...)
 		if err != nil {
 			return err
 		}
@@ -329,12 +334,7 @@ func (s *Store) ListPersonNoteCapturesContext(ctx context.Context, personID int6
 			if err != nil {
 				return err
 			}
-			if status == "" || status == c.Status {
-				result = append(result, c.NoteCapture)
-			}
-			if len(result) == limit {
-				break
-			}
+			result = append(result, c.NoteCapture)
 		}
 		return nil
 	})
@@ -389,7 +389,7 @@ func (s *Store) DecideNoteCaptureContext(ctx context.Context, id int64, decision
 				input = &snap.Input
 			}
 			edited := *d.Proposal
-			if _, ok := edited.Validate(*input); !ok {
+			if _, ok := edited.Validate(*input); !ok || (edited.Kind == peoplesweep.NoteCaptureReminder && !validReminderTitle(edited.Title)) {
 				return nil, fmt.Errorf("%w: invalid proposal for item %d", ErrNoteCaptureDecision, d.ItemID)
 			}
 		}
@@ -533,10 +533,7 @@ func (s *Store) applyNoteAttributeTx(ctx context.Context, tx *loggedTx, c *captu
 	if p.Kind == peoplesweep.NoteCaptureContactFrequency {
 		slug = AttributeSlugContactFrequency
 	}
-	if err := s.lockPersonFactAttributeTx(ctx, tx, c.PersonID, slug); err != nil {
-		return "", "", err
-	}
-	def, err := s.getPersonAttributeDefinitionBySlugTx(ctx, tx, slug)
+	def, err := s.lockPersonAttributeDefinitionTx(ctx, tx, c.PersonID, slug)
 	if err != nil {
 		return "", "", err
 	}
@@ -572,7 +569,7 @@ func (s *Store) applyNoteAttributeTx(ctx context.Context, tx *loggedTx, c *captu
 		}
 		input.ExpectedValueID = &expected
 	}
-	write, err := s.writePersonAttributeTx(ctx, tx, input, time.Now().UTC())
+	write, err := s.writePersonAttributeTx(ctx, tx, *def, input, time.Now().UTC())
 	if errors.Is(err, ErrAttributeValueConflict) {
 		return captureChanged, "", nil
 	}

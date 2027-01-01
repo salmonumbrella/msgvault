@@ -14,8 +14,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/operations"
 	"go.kenn.io/msgvault/internal/peoplesweep"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/store/operationlog"
 	"go.kenn.io/msgvault/internal/store/sweep"
 	"go.kenn.io/msgvault/internal/testutil/brieftest"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
@@ -440,4 +442,53 @@ func TestNoteCaptureKeepsValidSiblings(t *testing.T) {
 	assert.Equal(t, 3, c.DroppedCount)
 	assert.Len(t, c.Items, peoplesweep.NoteCaptureMaxItems-2)
 	assert.Equal(t, int32(1), f.calls.Load())
+}
+
+func TestNoteCaptureExcludedFromSweepLane(t *testing.T) {
+	f := newNoteFixture(t, func(int) string { return noteAnswer(friend) })
+	f.capture(t)
+	status, err := operationlog.New(f.st).LaneStatus(t.Context(), operations.KindPersonSweep)
+	require.NoError(t, err)
+	assert.Nil(t, status.Latest)
+	assert.Nil(t, status.LatestSuccessful)
+}
+
+func TestNoteCaptureReminderEdits(t *testing.T) {
+	ctx := t.Context()
+	f := newNoteFixture(t, func(int) string { return noteAnswer(reminder) })
+	c := f.capture(t)
+	edited := c.Items[0].Proposal
+	d := store.NoteCaptureDecision{ItemID: 1, Accept: true, Proposal: &edited}
+	edited.DueDate = "2026-02-29"
+	_, err := f.st.DecideNoteCaptureContext(ctx, c.ID, []store.NoteCaptureDecision{d})
+	require.ErrorIs(t, err, store.ErrNoteCaptureDecision)
+	edited.DueDate, edited.Title = "2026-11-03", "  "
+	_, err = f.st.DecideNoteCaptureContext(ctx, c.ID, []store.NoteCaptureDecision{d})
+	require.ErrorIs(t, err, store.ErrNoteCaptureDecision)
+	edited.Title = "Call about photos"
+	f.decide(t, c.ID, d)
+	rows, err := f.st.ListPersonRemindersContext(ctx, store.PersonReminderFilter{PersonID: f.person})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, edited.Title, rows[0].Title)
+	assert.Equal(t, edited.DueDate, rows[0].DueDate)
+}
+
+func TestNoteCaptureListAfterLinkedPersonDeletion(t *testing.T) {
+	ctx := t.Context()
+	f := newNoteFixture(t, func(int) string { return noteAnswer(friend) })
+	_, err := f.st.UpdateDailyNoteEntryContext(ctx, f.entry, store.DailyNoteEntryUpdate{PersonIDs: []int64{f.person, f.other}})
+	require.NoError(t, err)
+	stale := f.capture(t)
+	other, err := f.st.GetPersonContext(ctx, f.other)
+	require.NoError(t, err)
+	require.NoError(t, f.st.DeletePersonContext(ctx, f.other, other.Revision))
+	fresh := f.capture(t)
+	for status, want := range map[string]int64{"proposed": fresh.ID, "stale": stale.ID} {
+		rows, err := f.st.ListPersonNoteCapturesContext(ctx, f.person, status, 1)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, want, rows[0].ID)
+		assert.Equal(t, status, rows[0].Status)
+	}
 }
