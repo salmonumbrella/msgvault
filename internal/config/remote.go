@@ -23,7 +23,7 @@ func (c *Config) RemoteEndpoint() (*url.URL, error) {
 		return nil, errors.New("remote url must be an HTTP or HTTPS base URL with a host and no user information, query, or fragment")
 	}
 	if _, err := netguard.TargetPort(u); err != nil {
-		return nil, fmt.Errorf("remote url: %w", err)
+		return nil, fmt.Errorf("remote url: %w (server %s)", err, u)
 	}
 	if u.Scheme == "http" && (!r.AllowInsecure || r.Certificate != "") {
 		return nil, fmt.Errorf("HTTPS required for remote connections to %s (allow_insecure permits HTTP only without a certificate)", u)

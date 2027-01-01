@@ -12,11 +12,9 @@ Because the repository is append-only and holds only write-once files, it works 
 
 ## Quick start
 
-These steps assume a local daemon. With a remote server configured, only
-`backup create` runs on the server. It uses the server's default repository
-unless you pass `--repo` with a path there. The other backup commands always run
-on this machine, so run them on the server to work with its repository. To back
-up the archive on this machine instead, run `msgvault --local backup create`.
+With a remote server configured, only `backup create` runs on the server. The
+other backup commands always run on this machine, so run them on the server to
+work with its repository.
 
 ```bash
 # One-time: create an empty repository

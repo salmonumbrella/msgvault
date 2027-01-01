@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1072,15 +1071,10 @@ func startServeBackgroundProcess(c *config.Config, opts backgroundServeStartOpti
 		childOptions = *opts.Invocation
 	}
 	child := newServeBackgroundCommandForRun(exe, serveBackgroundChildArgs(childOptions)...)
-	env := append(os.Environ(), "MSGVAULT_HOME="+c.HomeDir, serveBackgroundChildEnv+"=1", servePersistentChildEnv+"="+strconv.FormatBool(opts.Persistent))
-	if !opts.Persistent {
-		// One command's repository must not become the default for later commands.
-		env = slices.DeleteFunc(env, func(entry string) bool {
-			name, _, _ := strings.Cut(entry, "=")
-			return strings.EqualFold(name, "MSGVAULT_BACKUP_REPO") // Windows names ignore case
-		})
-	}
-	child.Env = withStartupCacheBuildIntent(env, opts.CacheBuildIntent)
+	child.Env = withStartupCacheBuildIntent(
+		append(backupRepoDaemonEnv(os.Environ(), opts.Persistent), "MSGVAULT_HOME="+c.HomeDir, serveBackgroundChildEnv+"=1", servePersistentChildEnv+"="+strconv.FormatBool(opts.Persistent)),
+		opts.CacheBuildIntent,
+	)
 	child.Stdin = devNull
 	child.Stdout = logFile
 	child.Stderr = logFile

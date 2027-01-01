@@ -3921,19 +3921,22 @@ msgvault backup verify --repo ~/Backups/msgvault
 msgvault backup restore --target ~/msgvault-restored --repo ~/Backups/msgvault
 ```
 
-`backup init`, `list`, `verify`, and `restore` always run on this machine, and
-say so on stderr when a remote server is configured. They use `--repo`, then
-`MSGVAULT_BACKUP_REPO`, then `[backup].repo` in `config.toml`. Running
-`backup init` leaves `config.toml` unchanged.
+Every backup subcommand needs a repository path. Pass `--repo`, or configure
+`[backup].repo` in `config.toml` so you can omit the flag. Running `backup init`
+initializes the repository directory without modifying `config.toml`.
+`backup create` routes through the selected daemon so the daemon can freeze a
+consistent SQLite snapshot while scanning pages and attachments. Because
+`backup verify` and `backup restore` do not write to the live archive, they run
+locally against the repository.
 
-`backup create` uses the selected daemon to take a consistent SQLite snapshot.
-It chooses the repository this way:
+With a remote server configured, `init`, `list`, `verify`, and `restore` say on
+stderr that they use this machine. `backup create` chooses its repository this
+way:
 
 - **Local daemon:** `--repo` wins, then `MSGVAULT_BACKUP_REPO` from the shell
-  that runs the command. If that shell doesn't set the variable, the daemon uses
-  the value from its own environment, then `[backup].repo`. A daemon that a
-  command starts automatically does not keep this variable. A variable that is
-  set but empty is an error unless you pass `--repo`.
+  that runs the command, then from the daemon's environment, then
+  `[backup].repo`. A daemon that a command starts automatically does not keep
+  this variable, unless it replaces one started with `msgvault daemon start`.
 - **Remote server:** the command names the server on stderr and uses the server's
   default repository. Pass `--repo` to name another directory on that server.
 
@@ -4562,8 +4565,6 @@ You can pass an internal numeric ID or a Gmail message ID. See
 
 ## create-subset
 
-`create-subset` is the deprecated name of `msgvault export subset`.
-
 The command refuses to run with a remote server configured. Use
 `msgvault --local export subset` on the machine that holds the archive.
 
@@ -4575,7 +4576,7 @@ source home; the command reports how many distinct files were omitted. Use a
 full backup or the original home when the recipient needs the attachment bytes.
 
 ```bash
-msgvault export subset --output ./subset-vault --rows 1000
+msgvault create-subset --output ./subset-vault --rows 1000
 MSGVAULT_HOME=./subset-vault msgvault tui
 ```
 

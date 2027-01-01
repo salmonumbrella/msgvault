@@ -84,6 +84,13 @@ credential_provider = ["example-helper"]
 	_, err = cfg.RemoteEndpoint()
 	require.ErrorContains(t, err, "HTTPS required for remote connections to http://mail.example.test:8080")
 
+	t.Setenv("MSGVAULT_REMOTE_URL", "https://mail.example.test:70000")
+	cfg, err = Load("", home)
+	require.NoError(t, err)
+	_, err = cfg.RemoteEndpoint()
+	require.ErrorContains(t, err, "invalid port")
+	assert.ErrorContains(t, err, "https://mail.example.test:70000")
+
 	t.Setenv("MSGVAULT_REMOTE_URL", "https://mail.example.test:8443")
 	cfg, err = Load("", home)
 	require.NoError(t, err)

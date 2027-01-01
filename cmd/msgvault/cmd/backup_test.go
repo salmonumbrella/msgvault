@@ -500,7 +500,7 @@ func TestResolveBackupRepoPrecedence(t *testing.T) {
 			flagValue:   "",
 			configRepo:  "",
 			wantErr:     true,
-			wantErrText: "backup: no repository configured; pass --repo or set [backup] repo in config.toml",
+			wantErrText: "backup: no repository configured; pass --repo or set [backup] repo in config.toml (MSGVAULT_BACKUP_REPO overrides config.toml even when empty; if it is set, unset it or set a directory)",
 		},
 	}
 

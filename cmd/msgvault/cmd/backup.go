@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/backup"
@@ -115,7 +116,19 @@ func resolveBackupRepo(flagValue string, cfg *config.Config) (string, error) {
 	if cfg != nil && cfg.Backup.Repo != "" {
 		return cfg.Backup.Repo, nil
 	}
-	return "", errors.New("backup: no repository configured; pass --repo or set [backup] repo in config.toml")
+	return "", errors.New("backup: no repository configured; pass --repo or set [backup] repo in config.toml (MSGVAULT_BACKUP_REPO overrides config.toml even when empty; if it is set, unset it or set a directory)")
+}
+
+// backupRepoDaemonEnv keeps one command's MSGVAULT_BACKUP_REPO out of the daemon
+// it starts, so that it does not become the default for later commands.
+func backupRepoDaemonEnv(env []string, persistent bool) []string {
+	if persistent {
+		return env
+	}
+	return slices.DeleteFunc(env, func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return strings.EqualFold(name, "MSGVAULT_BACKUP_REPO")
+	})
 }
 
 func noteLocalBackupRepo(cmd *cobra.Command, state *invocation) {
