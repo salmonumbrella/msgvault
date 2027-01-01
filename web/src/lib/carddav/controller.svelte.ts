@@ -61,7 +61,8 @@ export class CardDAVController {
   bookStatus = $state<string | null>(null);
   booksUnknown = $state(false);
   private writeTargetBookID = 0;
-  private readonly drafts = new SvelteMap<number, GeneratedCardDAVBookRolesRequest>();
+  // Only the fields the user changed, so the others always show the current book.
+  private readonly drafts = new SvelteMap<number, Partial<CardDAVBookRoles>>();
   private readonly client: APIClient;
   private readonly visibilityDocument?: VisibilityDocument;
   private disposed = false;
@@ -184,20 +185,16 @@ export class CardDAVController {
     await this.loadRunsPage(this.nextBeforeID);
   }
   setBookDraft(id: number, roles: CardDAVBookRoles): void {
-    const book = this.books.find((candidate) => candidate.id === id);
-    if (!book) return;
-    const expected = this.drafts.get(id)?.expected ?? {
-      subscribed: book.subscribed,
-      lookup_source: book.lookup_source,
-      write_target_book_id: this.writeTargetBookID,
-    };
-    this.drafts.set(id, { ...normalizedRoles(roles), expected });
+    this.keepChangedRoles(id, normalizedRoles(roles));
     this.bookError = null;
     this.bookStatus = null;
   }
   bookDraft(id: number): CardDAVBookRoles | undefined {
+    const book = this.books.find((candidate) => candidate.id === id);
     const draft = this.drafts.get(id);
-    return draft ? normalizedRoles(draft) : undefined;
+    if (!book || !draft) return undefined;
+    const roles = normalizedRoles({ ...rolesFromBook(book), ...draft });
+    return Object.keys(changedRoles(book, roles)).length > 0 ? roles : undefined;
   }
   rolesFor(book: CardDAVBook): CardDAVBookRoles {
     return this.bookDraft(book.id) ?? rolesFromBook(book);
@@ -205,8 +202,17 @@ export class CardDAVController {
   async setBookRoles(id: number, roles: CardDAVBookRoles): Promise<void> {
     if (!this.canSetBookRoles) return;
     this.setBookDraft(id, roles);
-    const intended = this.drafts.get(id);
-    if (!intended) return;
+    const book = this.books.find((candidate) => candidate.id === id);
+    if (!book) return;
+    // The server compares these with what the page is showing at this click.
+    const intended = {
+      ...this.rolesFor(book),
+      expected: {
+        subscribed: book.subscribed,
+        lookup_source: book.lookup_source,
+        write_target_book_id: this.writeTargetBookID,
+      },
+    };
     const context = this.generation;
     this.bookMutationAbort?.abort();
     const requestController = new AbortController();
@@ -461,8 +467,8 @@ export class CardDAVController {
       const books = data.books ?? [];
       this.writeTargetBookID = books.find((book) => book.write_target)?.id ?? 0;
       this.books = books.filter((book) => !this.connection || book.connection === this.connection).map(safeBook);
-      const liveIDs = new Set(this.books.map(({ id }) => id));
-      for (const id of this.drafts.keys()) if (!liveIDs.has(id)) this.drafts.delete(id);
+      // A change the book now has is no longer an edit, and cannot return over a later one.
+      for (const [id, draft] of this.drafts) this.keepChangedRoles(id, draft);
       this.booksUnknown = false;
       return true;
     } catch {
@@ -477,6 +483,12 @@ export class CardDAVController {
         this.booksLoading = false;
       }
     }
+  }
+  private keepChangedRoles(id: number, roles: Partial<CardDAVBookRoles>): void {
+    const book = this.books.find((candidate) => candidate.id === id);
+    const changed = book ? changedRoles(book, roles) : {};
+    if (Object.keys(changed).length > 0) this.drafts.set(id, changed);
+    else this.drafts.delete(id);
   }
   private async loadRunsPage(cursor: number): Promise<void> {
     const context = this.generation;
@@ -631,6 +643,11 @@ function rolesFromBook(book: CardDAVBook): CardDAVBookRoles {
     lookup_source: book.lookup_source,
     write_target: book.write_target,
   };
+}
+function changedRoles(book: CardDAVBook, roles: Partial<CardDAVBookRoles>): Partial<CardDAVBookRoles> {
+  return Object.fromEntries(
+    Object.entries(roles).filter(([field, value]) => value !== book[field as keyof CardDAVBookRoles]),
+  );
 }
 function normalizedRoles(roles: CardDAVBookRoles): CardDAVBookRoles {
   return {
