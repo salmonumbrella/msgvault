@@ -458,6 +458,16 @@ func lineKey(property vcard.Property) string {
 	return name + "\x00" + value
 }
 
+// hasLeadingPlus reports whether a TEL has a plus before its first digit or letter.
+func hasLeadingPlus(property vcard.Property) bool {
+	if !strings.EqualFold(property.Name, "TEL") {
+		return false
+	}
+	number := withoutScheme(strings.TrimSpace(property.RawValue), "tel:")
+	before, _, found := strings.Cut(number, "+")
+	return found && phoneKey(before) == ""
+}
+
 // fieldKey returns the lineKey of a rendered property and its TYPE, which
 // names the Graph field that holds it.
 func fieldKey(property vcard.Property) string {
@@ -468,12 +478,15 @@ func fieldKey(property vcard.Property) string {
 // rendered and that fits accepts, when set, preferring one with every TYPE of
 // rendered, so the same number saved in two fields keeps each line. A fax
 // line or a phonetic name never matches, since mapVCard gives it no Graph
-// field. It returns -1 when none holds the value.
+// field. For phone numbers, it also compares the leading plus.
+// It returns -1 when none holds the value.
 func savedMatch(rendered vcard.Property, saved []vcard.Property, used []bool, fits func(vcard.Property) bool) int {
 	key, types := lineKey(rendered), typeValues(rendered)
+	plus := hasLeadingPlus(rendered)
 	match := -1
 	for j, old := range saved {
-		if used[j] || lineKey(old) != key || (strings.EqualFold(old.Name, "TEL") && noPhoneField(old)) ||
+		if used[j] || lineKey(old) != key || hasLeadingPlus(old) != plus ||
+			(strings.EqualFold(old.Name, "TEL") && noPhoneField(old)) ||
 			(strings.EqualFold(old.Name, "N") && len(old.ParametersNamed("PHONETIC")) > 0) ||
 			(fits != nil && !fits(old)) {
 			continue
