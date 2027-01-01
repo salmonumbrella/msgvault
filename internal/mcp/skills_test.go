@@ -33,17 +33,25 @@ func TestSkillsToolServesEveryBundledGuide(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			assertions, requirements := assert.New(t), require.New(t)
 			session := task5ConnectClient(t, opts, false)
-			assertions.Contains(session.InitializeResult().Instructions, "msgvault_skills {}")
+			instructions := session.InitializeResult().Instructions
+			assertions.Contains(instructions, "msgvault_skills {}")
+			if opts.DelegatedOnly {
+				assertions.NotContains(instructions, "people-review")
+			} else {
+				assertions.Contains(instructions, "Before catching the user up on a person or reviewing their week, read the people-review guide.")
+			}
 
 			listed, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "msgvault_skills", Arguments: map[string]any{}})
 			requirements.NoError(err)
 			requirements.False(listed.IsError, task5SDKResultText(listed))
-			catalog := task5StructuredAs[mcpskills.Output](t, listed)
+			assertions.Nil(listed.StructuredContent)
+			list := task5SDKResultText(listed)
 			var names []string
-			for _, entry := range catalog.Skills {
+			for _, entry := range bundledSkills().Entries() {
 				names = append(names, entry.Name)
 				assertions.NotEmpty(entry.Title, entry.Name)
 				assertions.NotEmpty(entry.Summary, entry.Name)
+				assertions.Contains(list, "- "+entry.Name+": "+entry.Title+". "+entry.Summary)
 			}
 			assertions.Equal(want, names)
 
@@ -51,6 +59,7 @@ func TestSkillsToolServesEveryBundledGuide(t *testing.T) {
 				guide, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: ToolSkills, Arguments: map[string]any{"name": name}})
 				requirements.NoError(err)
 				requirements.False(guide.IsError, task5SDKResultText(guide))
+				assertions.Nil(guide.StructuredContent, name)
 				text := task5SDKResultText(guide)
 				switch name {
 				case "workflow":
