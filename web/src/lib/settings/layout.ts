@@ -6,6 +6,7 @@ export const RAIL = [
   { id: 'browser', label: 'Appearance' },
   { id: 'search', label: 'Search by meaning' },
   { id: 'people_catalog', label: 'People' },
+  { id: 'model_usage', label: 'Model usage' },
   { id: 'tasks', label: 'Connections' },
   { id: 'carddav', label: 'Contacts' },
   { id: 'sources', label: 'Sources' },
