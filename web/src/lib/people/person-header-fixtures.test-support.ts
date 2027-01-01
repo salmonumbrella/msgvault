@@ -9,6 +9,10 @@ export function point(address_kind: string, original_value: string, uri?: string
   };
 }
 
+export function personGroup(id: number, name: string) {
+  return { id, name, icon: 'users', position: id, member_count: 0, created_at: '2026-08-01T00:00:00Z', updated_at: '2026-08-01T00:00:00Z' };
+}
+
 export function photo(id: number, pref = 1) {
   return { person_id: 7, envelope: envelope(id, { pref, ordinal: id + 2 }), media_kind: 'photo', has_data: true, original_value: '' };
 }

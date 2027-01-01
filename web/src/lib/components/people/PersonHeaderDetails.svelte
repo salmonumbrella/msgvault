@@ -3,13 +3,13 @@
   import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import X from '@lucide/svelte/icons/x';
-  import { tick } from 'svelte';
   import { listCommunicationServices } from '../../api/generated/api/api';
   import type { APIClient } from '../../api/client';
   import type { CommunicationService, PersonContactPoint } from '../../api/generated/models';
   import type { DirectoryProfileOperationBlocked } from '../../directory/models';
   import type { DirectoryProfileController } from '../../directory/profile-controller.svelte';
-  import { linkKey, linkPoint, linkText, localTime, newTags, placeOf, profileLink, webLink } from '../../people/person-header';
+  import PersonGroups from './PersonGroups.svelte';
+  import { focusAfterRemove, linkKey, linkPoint, linkText, localTime, newTags, placeOf, profileLink, webLink } from '../../people/person-header';
 
   let { client, profile, save, onAnnounce }: {
     client: APIClient;
@@ -55,14 +55,6 @@
 
   const addLinkButton = () => factsRow?.querySelector<HTMLElement>('.add');
   const addTagButton = () => tagsRow?.querySelector<HTMLElement>('.add');
-
-  /** A removed control drops focus to the page; move it to the nearest one left. */
-  async function focusAfterRemove(row: HTMLElement | undefined, selector: string, index: number, add: () => HTMLElement | null | undefined): Promise<void> {
-    await tick();
-    if (document.activeElement !== document.body) return;
-    const left = row?.querySelectorAll<HTMLElement>(selector) ?? [];
-    (left[Math.min(index, left.length - 1)] ?? add())?.focus();
-  }
 
   async function copyLink(text: string): Promise<void> {
     onAnnounce?.((await copyToClipboard(text)) ? 'Copied' : "Couldn't copy.");
@@ -145,22 +137,25 @@
     {/if}
   </span>
 </div>
-<div class="tags" bind:this={tagsRow}>
-  <ChipStack items={tags} maxVisible={8} size="sm" ariaLabel="Tags" key={tag => tag.envelope.id}>
-    {#snippet chip(tag, index)}
-      <Chip size="sm" tone="neutral" uppercase={false}>
-        {tag.original_value}
-        {#snippet trailing()}
-          <IconButton size="sm" ariaLabel={`Remove tag ${tag.original_value}`} ariaDisabled={!canWrite} onclick={() => void removeTag(tag.envelope.id, index)}><X size={12} aria-hidden="true" /></IconButton>
-        {/snippet}
-      </Chip>
-    {/snippet}
-  </ChipStack>
-  {#if addingTags}
-    <span class="field">{#key tagField}<InlineRename name="" ariaLabel="Add tags" disabled={!tagsSaving && !canWrite} onsave={addTags} onclose={closeTags} returnFocus={addTagButton} />{/key}</span>
-  {:else}
-    <button class="add kit-control-states" type="button" disabled={!canWrite} onclick={() => addingTags = true}>+ tag</button>
-  {/if}
+<div class="chip-blocks">
+  <div class="tags" bind:this={tagsRow}>
+    <ChipStack items={tags} maxVisible={8} size="sm" ariaLabel="Tags" key={tag => tag.envelope.id}>
+      {#snippet chip(tag, index)}
+        <Chip size="sm" tone="neutral" uppercase={false}>
+          {tag.original_value}
+          {#snippet trailing()}
+            <IconButton size="sm" ariaLabel={`Remove tag ${tag.original_value}`} ariaDisabled={!canWrite} onclick={() => void removeTag(tag.envelope.id, index)}><X size={12} aria-hidden="true" /></IconButton>
+          {/snippet}
+        </Chip>
+      {/snippet}
+    </ChipStack>
+    {#if addingTags}
+      <span class="field">{#key tagField}<InlineRename name="" ariaLabel="Add tags" disabled={!tagsSaving && !canWrite} onsave={addTags} onclose={closeTags} returnFocus={addTagButton} />{/key}</span>
+    {:else}
+      <button class="add kit-control-states" type="button" disabled={!canWrite} onclick={() => addingTags = true}>+ tag</button>
+    {/if}
+  </div>
+  {#if profile.person}<div class="tags"><PersonGroups {client} person={profile.person} /></div>{/if}
 </div>
 
 <style>
@@ -175,16 +170,21 @@
   }
   time { white-space: nowrap; }
   a { display: inline-flex; min-width: 0; align-items: center; gap: var(--space-1); }
-  button { border: 0; background: none; color: var(--text-muted); font: inherit; cursor: pointer; }
+  /* The global halves reach PersonGroups' + group, which styles itself like + tag. */
+  button, .tags :global(.add) { border: 0; background: none; color: var(--text-muted); font: inherit; cursor: pointer; }
   /* Both are 24-high targets that leave the line 18 high. The menu's chevron sits close to its link, and its spare
    * width doesn't widen the gap after it. */
   .link-menu { display: inline-flex; width: 18px; height: 24px; flex: none; align-items: center; justify-content: center; margin-block: calc(-1 * var(--space-2)); margin-right: calc(-1 * var(--space-2)); padding: 0; border-radius: var(--radius-sm); }
-  .add { min-height: 24px; margin-block: calc(-1 * var(--space-2)); padding: 0; white-space: nowrap; }
-  button:hover:not(:disabled) { color: var(--text-primary); }
-  .add:hover:not(:disabled) { text-decoration: underline; }
-  button:disabled { cursor: default; }
-  .tags { display: flex; max-width: 100%; flex-wrap: wrap; align-items: center; gap: var(--space-group); margin-top: var(--space-group); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
-  /* The chips and + tag wrap as one run. */
+  .add, .tags :global(.add) { min-height: 24px; margin-block: calc(-1 * var(--space-2)); padding: 0; white-space: nowrap; }
+  button:hover:not(:disabled), .tags :global(.add:hover:not([aria-disabled='true'])) { color: var(--text-primary); }
+  .add:hover:not(:disabled), .tags :global(.add:hover:not([aria-disabled='true'])) { text-decoration: underline; }
+  button:disabled, .tags :global(.add[aria-disabled='true']) { cursor: default; }
+  /* The tags with + tag and the groups with + group are two blocks, side by side when both fit and else each on its own
+   * row. Each wraps its own chips. */
+  .chip-blocks { display: flex; max-width: 100%; flex-wrap: wrap; gap: var(--space-group) var(--space-6); margin-top: var(--space-group); }
+  .tags { display: flex; min-width: 0; max-width: 100%; flex-wrap: wrap; align-items: center; gap: var(--space-group); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
   .tags :global(.kit-chip-stack) { display: contents; }
   .field { display: flex; width: min(100%, 18rem); }
+  /* The tag block is as wide as what it holds, so a percentage width would shrink an empty block's field. */
+  .tags .field { width: 18rem; max-width: 100%; }
 </style>

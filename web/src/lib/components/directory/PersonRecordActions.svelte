@@ -22,6 +22,9 @@
     name?: string;
     identifiers?: PersonIdentifier[];
     role?: string | null;
+    /** Unset until it is known, which offers neither Archive nor Unarchive. */
+    archived?: boolean;
+    onSetArchived?: (archived: boolean) => void;
     onDeleted?: (personID: number) => void;
     onOpenPerson?: (id: number) => void;
     /** Set when lookups aren't set up, so Keep this profile updated opens their settings. */
@@ -31,7 +34,7 @@
     onOpenCardDAVSettings?: () => void;
     onSplitCommitted?: (context: PersonSplitCommittedContext) => void | Promise<void>;
   }
-  let { client, controller, personID, name, identifiers, role, onDeleted, onOpenPerson, onSetUpTracking, onAnnounce, onOpenCardDAVConflict, onOpenCardDAVSettings, onSplitCommitted }: Props = $props();
+  let { client, controller, personID, name, identifiers, role, archived, onSetArchived, onDeleted, onOpenPerson, onSetUpTracking, onAnnounce, onOpenCardDAVConflict, onOpenCardDAVSettings, onSplitCommitted }: Props = $props();
   let publishing = $state(false);
   let historyOpen = $state(false);
   let renaming = $state(false);
@@ -96,6 +99,10 @@
     <PersonTrackingControl controller={tracking} {onAnnounce} onSetUp={onSetUpTracking} />
     <MenuItem textValue="Publish to address book…" onselect={async () => { await tick(); publishing = true; }}>Publish to address book…</MenuItem>
     <MenuItem textValue="History" onselect={() => void openHistory()}>History</MenuItem>
+    {#if archived !== undefined}
+      {@const label = archived ? 'Unarchive' : 'Archive'}
+      <MenuItem textValue={label} onselect={() => onSetArchived?.(!archived)}>{label}</MenuItem>
+    {/if}
     <MenuItem disabled={!controller.canWritePerson} tone="danger" textValue="Delete…" onselect={beginDelete}>Delete…</MenuItem>
   </MenuContent>
 </Menu>

@@ -1,13 +1,20 @@
+<script lang="ts" module>
+  // The last archive write answered. Leaving a person replaces the page that asked, so the page now there learns of it here.
+  let answered = $state.raw<{ personID: number; archived?: boolean; refusal?: string } | null>(null);
+</script>
+
 <script lang="ts">
   import { untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { contactRoutes } from '../../people/contact-links';
   import PersonQuickActions from './PersonQuickActions.svelte';
+  import { getPersonArchive, setPersonArchive } from '../../api/generated/api/api';
   import { Button, EmptyState, MEDIA, overlayScrollbars, SegmentedControl } from '@kenn-io/kit-ui';
   import EmptyLine from '../common/EmptyLine.svelte';
   import type { APIClient } from '../../api/client';
   import type { DirectoryController } from '../../directory/controller.svelte';
   import type { DirectoryProfileConflict } from '../../directory/models';
+  import type { DirectoryProfileController } from '../../directory/profile-controller.svelte';
   import PersonDetails from './PersonDetails.svelte';
   import PersonRecordActions from '../directory/PersonRecordActions.svelte';
   import type { PersonMergeSuccess } from '../../directory/person-merge';
@@ -30,12 +37,12 @@
 
   let { client, directory, onRecordDeleted, onSplitCommitted, onOpenCardDAVConflict, onOpenCardDAVSettings, controller, target, filesOpen, predicate, onFilesToggle, onBack, durablePersonID = null,
     onConfigureVisualSearch, onOpenDirectoryPerson, onAnnounce, onOpenPerson, onOpenMeeting, onOpenSettings, sweepConfigured,
-    onOpenFileItem, onOpenFileConversation, onReconcilePersonMerge, onIdentityChange, personFilePresentation = 'files', personFileDirections = ['from_person'],
+    onOpenFileItem, onOpenFileConversation, onReconcilePersonMerge, onIdentityChange, onArchiveChange, personFilePresentation = 'files', personFileDirections = ['from_person'],
     onPersonFilePresentationChange, onPersonFileDirectionsChange, onFiltersChange, onMessagesTableChange,
     details = $bindable(false), selectedDate = $bindable<string | null>(null), domainYear = $bindable<number | null>(null),
     sort = $bindable<FileSearchSort>({ field: 'occurred_at', direction: 'desc' }), filenameQuery = $bindable(''), mimeFamilies = $bindable<FileMIMEFamily[]>([]) }:
     { client: APIClient; directory: DirectoryController; onRecordDeleted?: (personID: number) => void; onSplitCommitted?: (context: import('../../directory/person-merge-history-controller.svelte').PersonSplitCommittedContext) => void | Promise<void>; onOpenCardDAVConflict?: (id: number) => void; onOpenCardDAVSettings?: () => void; controller: RelationshipsController; target: string | null; filesOpen: boolean; predicate: ExplorePredicate; durablePersonID?: number | null;
-      onReconcilePersonMerge: (context: RelationshipsMergeContext, participantsLinked?: boolean, success?: PersonMergeSuccess) => Promise<void>; onIdentityChange?: () => Promise<void>;
+      onReconcilePersonMerge: (context: RelationshipsMergeContext, participantsLinked?: boolean, success?: PersonMergeSuccess) => Promise<void>; onIdentityChange?: () => Promise<void>; onArchiveChange?: (personID: number) => Promise<void>;
       onFilesToggle: (value: boolean) => void; onBack?: () => void;
       onOpenDirectoryPerson?: (id: number) => void; onAnnounce?: (message: string) => void; onOpenPerson?: (id: number) => void;
       sweepConfigured?: boolean; onConfigureVisualSearch?: () => void; onOpenMeeting?: (meeting: MeetingRef) => void; onOpenSettings?: (category?: string) => void; onOpenFileItem?: (key: string) => void;
@@ -72,8 +79,44 @@
     const job = savedEntity?.employmentProjection;
     return job ? displayClaimValue({ title: job.title, role: job.role, organization: job.organization_name }, 'employment') : null;
   });
+  // Each records the saved profile it is about, so it never shows on the next person opened.
+  let archive = $state.raw<{ owner: DirectoryProfileController; archived: boolean } | null>(null);
+  let archiveFailure = $state.raw<{ owner: DirectoryProfileController; message: string; retry?: () => void } | null>(null);
+  let archiveRead: AbortController | undefined;
+  const archived = $derived(archive && archive.owner === savedProfile ? archive.archived : undefined);
+  async function readArchive(owner: DirectoryProfileController, id: number): Promise<void> {
+    archiveRead?.abort();
+    const abort = archiveRead = new AbortController();
+    // Reading again answers an earlier read's failure, not a change's refusal. Another person's failure goes too.
+    if (archiveFailure?.retry || archiveFailure?.owner !== owner) archiveFailure = null;
+    const response = await getPersonArchive({ id }, { ...client, signal: abort.signal }).catch(() => undefined);
+    if (abort.signal.aborted) return;
+    if (response?.data) archive = { owner, archived: response.data.archived };
+    else archiveFailure ??= { owner, message: "Couldn't check whether this person is archived.", retry: () => void readArchive(owner, id) };
+  }
+  $effect(() => {
+    const owner = savedProfile, id = profileID, answer = answered;
+    // A merge or a split reloads the person, who may now be archived.
+    void owner?.person;
+    if (owner && id !== null) untrack(() => {
+      void readArchive(owner, id);
+      if (answer?.personID !== id) return;
+      // Applied and said once. The state the write answered stands if reading it again fails.
+      if (answer.archived !== undefined) archive = { owner, archived: answer.archived };
+      if (answer.refusal) archiveFailure = { owner, message: answer.refusal };
+      answer.archived = answer.refusal = undefined;
+    });
+  });
+  async function setArchived(id: number, value: boolean): Promise<void> {
+    archiveFailure = null;
+    const response = await setPersonArchive({ id }, { archived: value }, client).catch(() => undefined);
+    if (response?.data) void onArchiveChange?.(id);
+    const refusal = response?.error?.error === 'person_profile_not_found' ? 'This person no longer exists' : `Couldn't ${value ? 'archive' : 'unarchive'} this person.`;
+    answered = { personID: id, archived: response?.data?.archived, refusal: response?.data ? undefined : refusal };
+  }
   const routes = $derived(contactRoutes(savedProfile?.structuredProfile?.contact_points, person?.identifiers));
   const name = $derived(domain ?? savedProfile?.person?.display_name ?? person?.display_label ?? 'Person');
+  let page = $state<HTMLElement>();
   let headerConflict = $state.raw<DirectoryProfileConflict>();
   let saving = $state(false);
   let mergeOpen = $state(false);
@@ -118,16 +161,21 @@
     onOpenItem={onOpenFileItem} onOpenConversation={onOpenFileConversation} /></div>
 {/snippet}
 
-<section class="person-page" role="group" aria-label="Person page" {@attach overlayScrollbars()}>
+<section bind:this={page} class="person-page" role="group" aria-label="Person page" {@attach overlayScrollbars()}>
   {#if durablePersonID !== null || (detail && !controller.detailMissing)}
-    <PersonHeader {client} {name} {email} domain={Boolean(domain)} profile={profileID === null ? null : savedProfile} {role} bind:reported={headerConflict} {onBack} {onAnnounce} onOpenDetails={() => details = true}>
+    <PersonHeader {client} {name} {email} domain={Boolean(domain)} profile={profileID === null ? null : savedProfile} {role} {archived} bind:reported={headerConflict} {onBack} {onAnnounce} onOpenDetails={() => details = true}>
       {#snippet actions()}
         {#if !domain}<Button label="Merge with…" onclick={() => mergeOpen = true} />{/if}
-        {#if profileID !== null && savedProfile}{#key savedProfile}<PersonRecordActions {client} controller={savedProfile} personID={profileID} {name} identifiers={person?.identifiers} {role} onOpenPerson={onOpenDirectoryPerson} {onAnnounce} onDeleted={onRecordDeleted} {onSplitCommitted} {onOpenCardDAVConflict} {onOpenCardDAVSettings} onSetUpTracking={sweepConfigured === false ? () => onOpenSettings?.('people_catalog') : undefined} />{/key}
+        {#if profileID !== null && savedProfile}{#key savedProfile}<PersonRecordActions {client} controller={savedProfile} personID={profileID} {name} identifiers={person?.identifiers} {role} {archived} onSetArchived={value => void setArchived(profileID, value)} onOpenPerson={onOpenDirectoryPerson} {onAnnounce} onDeleted={onRecordDeleted} {onSplitCommitted} {onOpenCardDAVConflict} {onOpenCardDAVSettings} onSetUpTracking={sweepConfigured === false ? () => onOpenSettings?.('people_catalog') : undefined} />{/key}
         {:else if person && profileID === null}<Button label={saving ? 'Saving…' : 'Save'} disabled={saving} onclick={() => void savePerson()} />
         {:else if directory.detailLoading && durablePersonID !== null && !details}<span class="header-status" role="status">Loading details…</span>{/if}
       {/snippet}
     </PersonHeader>
+    {#if archiveFailure && archiveFailure.owner === savedProfile}
+      {@const retry = archiveFailure.retry}
+      <!-- Retry removes its own notice, so focus moves to More actions, where Archive appears. -->
+      <div class="archive-notice"><InlineNotice message={archiveFailure.message} actionLabel={retry ? 'Retry' : undefined} onaction={retry && (() => { page?.querySelector<HTMLElement>('[aria-label="More actions"]')?.focus(); retry(); })} /></div>
+    {/if}
     {#if touch.current && (profileID === null || savedProfile?.structuredProfile)}<PersonQuickActions {name} {routes} />{/if}
   {/if}
   {#if controller.timelineLoading && !detail && durablePersonID === null}
@@ -194,6 +242,7 @@
 <style>
   .header-status { color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
   .person-page { display: flex; min-width: 0; min-height: 0; width: 100%; height: 100%; flex-direction: column; overflow: auto; }
+  .archive-notice { flex: none; padding: var(--space-group) var(--space-pane) 0; }
   .calendar { width: 100%; max-width: 960px; margin-inline: auto; padding: var(--pane-pad-y) var(--page-gutter); box-sizing: border-box; }
   /* Messages | Files | Details: a 28 segmented control 8 below the header, at the pane's 16 inset. */
   .tabs { flex: none; padding: var(--space-group) var(--space-pane); border-bottom: 1px solid var(--border-muted); }
@@ -207,7 +256,7 @@
   .details > :global(p) { margin: 0; color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
   .summary-error { display: flex; align-items: center; gap: var(--space-group); padding: var(--space-group) var(--space-pane); }
   @media (max-width: 640px) {
-    .tabs { padding-inline: var(--page-gutter); }
+    .tabs, .archive-notice { padding-inline: var(--page-gutter); }
     .details:not([hidden]) { min-height: 0; flex: none; overflow: visible; will-change: auto; padding-inline: var(--page-gutter); }
   }
 </style>

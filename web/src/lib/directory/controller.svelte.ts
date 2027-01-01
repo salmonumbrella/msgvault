@@ -443,11 +443,12 @@ export class DirectoryController {
     this.commit({ directoryPersonID: null }, 'push');
   }
   /**
-   * Category filters use Go-normalized projection keys. Re-read the already
-   * loaded page depth instead of approximating that normalization or
-   * collapsing pagination to page one.
+   * After a write that changes who is listed or what a row shows, re-reads the
+   * already loaded page depth instead of collapsing pagination to page one or
+   * working the change out here (category filters, for one, use Go-normalized
+   * projection keys). A failed re-read keeps the rows and offers Reload.
    */
-  private async refreshLoadedPagesAfterSummaryWrite(personID: number, overlay: DirectorySummaryOverlay): Promise<void> {
+  async refreshLoadedPagesAfterSummaryWrite(personID: number, overlay: DirectorySummaryOverlay): Promise<void> {
     const pageCount = Math.max(1, this.seenCursors.size + 1);
     const filters = this.urlState();
     const { controller, generation } = this.beginPageSequence();
@@ -480,7 +481,8 @@ export class DirectoryController {
       }
       return;
     } finally {
-      if (generation === this.pageGeneration) this.loadingMore = false;
+      // This replaced any page-one read in flight, which can no longer say it has ended.
+      if (generation === this.pageGeneration) this.loading = this.loadingMore = false;
     }
     if (!ownsReconciliation()) return;
     const reconciledRows = rows.map((row) => {
@@ -491,6 +493,7 @@ export class DirectoryController {
     this.rows = reconciledRows;
     this.cursor = nextCursor;
     this.seenCursors = consumedCursors;
+    this.error = null;
     this.pageError = null;
     this.pageRecovery = null;
   }

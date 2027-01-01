@@ -18,7 +18,7 @@ searchable.
 |---|---|
 | Save someone you have never messaged | [Create a person](#create-a-person) |
 | Save an observed contact's details or notes | [Promote a profile](#promote-a-durable-person) |
-| Change someone's photo, links, or tags | [Person header](#update-a-person-from-the-header) |
+| Change someone's photo, links, tags, or groups | [Person header](#update-a-person-from-the-header) |
 | See which conversations still need an answer | [Open loops](open-loops.md) |
 | Remember what they recently shared | [Person briefs](/docs/usage/people-briefs/) |
 | Review meeting time and recorded follow-ups | [Meeting activity](meetings.md#export-context-and-read-follow-ups) |
@@ -531,7 +531,8 @@ call `get_person_profile`, where attribute values retain their `source` and
 ## Update a person from the header
 
 In the Web UI, a saved person's header shows their photo or initials, name,
-pronouns, job, place, local time, links, and tags. You can change these there:
+pronouns, job, place, local time, links, tags, and groups. You can change these
+there:
 
 - **Name.** Select the name, type a new one, and press `Enter`. `Escape` keeps
   the old name.
@@ -542,6 +543,9 @@ pronouns, job, place, local time, links, and tags. You can change these there:
   beside each link holds **Copy link** and **Remove link**.
 - **Tags.** Select **+ tag**, type one or more tags separated by commas, and
   press `Enter`. The field stays open for more until you press `Escape`.
+- **Groups.** Select **+ group** and choose a group. To make a new one, type its
+  name and choose **Create group**. To take the person out of a group, select
+  the **×** on its chip.
 
 A saved username opens its profile page when msgvault knows the service's
 address, such as Telegram or Instagram. Otherwise it stays plain text.
@@ -560,8 +564,12 @@ If the person changed elsewhere, your edit isn't saved and the header offers
 
 ## Group people
 
-Use the owner-only HTTP API to organize saved people. A person can belong to
-several groups. For example, send `{"name":"Investors","icon":"briefcase"}` to
+A saved person can belong to several groups. In the Web UI, add or remove the
+person's groups [from the header](#update-a-person-from-the-header). A group you
+create there gets the `users` icon.
+
+To manage the groups themselves or change many people at once, use the
+owner-only HTTP API. For example, send `{"name":"Investors","icon":"briefcase"}` to
 `POST /api/v1/person-groups`. The new group goes last. Names must be unique
 after trimming spaces and ignoring case. A blank icon defaults to `users`.
 
@@ -597,11 +605,21 @@ counts, group counts, and the Web UI's related-person picker.
 You keep their messages, saved details, linked addresses, groups, and contact
 list. They can still appear in searches and relationship results.
 
-Use the owner-only HTTP API. For example, to archive person 12, send
+In the Web UI, open the person and choose **More actions → Archive**. The page
+stays open and its header says **Archived**. To bring them back, choose
+**More actions → Unarchive**. The People list leaves archived people out when
+you filter it by **Saved** or a profile filter. Otherwise it can still show those
+with messages in your archive.
+
+The Web UI has no list of archived people. To return to one, use a link to their
+page, find them in the unfiltered People list, or look them up with the API.
+
+You can also use the owner-only HTTP API. For example, to archive person 12, send
 `{"archived":true}` to `PUT /api/v1/people/12/archive`. To find people you
 archived, use `GET /api/v1/people/directory?archived=only`. To bring person 12
 back, send `{"archived":false}` to the same path as before.
-After archiving someone or bringing them back, reload the list from the first page.
+After archiving someone or bringing them back through the API, reload the list
+from the first page.
 
 Archiving happens only in msgvault. It leaves the published contact card
 alone, publishes nothing, and starts no paid lookup. Your address book
