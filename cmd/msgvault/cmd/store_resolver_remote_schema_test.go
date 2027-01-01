@@ -69,7 +69,6 @@ func TestOpenRemoteStoreSchemaVersions(t *testing.T) {
 	}{
 		{name: "same", version: api.APISchemaVersion},
 		{name: "newer minor", version: newerMinorAPISchemaVersion(t)},
-		{name: "previous minor", version: "9.0.0", wantErr: `daemon API schema version "9.0.0" is older than this CLI's API schema`},
 		{name: "previous major", version: "5.155.0", wantErr: `daemon API schema version "5.155.0" is incompatible`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

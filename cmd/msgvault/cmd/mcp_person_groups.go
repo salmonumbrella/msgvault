@@ -46,11 +46,6 @@ type groupMembersArguments struct {
 	PersonIDs []int64 `json:"person_ids"`
 }
 
-func parseGroupMembers(args map[string]any) (groupMembersArguments, bool) {
-	input, err := decodeMCPOperationArguments[groupMembersArguments](args)
-	return input, err == nil
-}
-
 func newGroupName(args map[string]any) string {
 	name, _ := args["name"].(string)
 	return strings.TrimSpace(name)
@@ -59,14 +54,11 @@ func newGroupName(args map[string]any) string {
 func (b *daemonMCPOperations) writePersonGroup(ctx context.Context, name string, args map[string]any) (*mcpserver.OperationResult, error) {
 	if name == "create_person_group" {
 		group := newGroupName(args)
-		if group == "" {
-			return operationFailure(invalidArguments, false), nil
-		}
 		return readMCPOperationJSON[generated.PersonGroup](ctx, b.client, http.MethodPost, personGroupsPath, &generated.CreatePersonGroupRequestOptions{Body: &generated.CreatePersonGroupBody{Name: group}}, http.StatusCreated)
 	}
-	input, ok := parseGroupMembers(args)
-	if !ok {
-		return operationFailure(invalidArguments, false), nil
+	input, err := decodeMCPOperationArguments[groupMembersArguments](args)
+	if err != nil {
+		return operationFailure(invalidArguments, false), nil //nolint:nilerr // Invalid arguments become a fixed structured tool refusal.
 	}
 	body := &generated.PersonGroupMembersRequest{PersonIds: input.PersonIDs}
 	if name == "add_to_person_group" {
@@ -84,8 +76,8 @@ func (b *daemonMCPOperations) personGroupDisclosure(ctx context.Context, name st
 		}
 		disclosure["name"] = group
 	} else {
-		input, ok := parseGroupMembers(args)
-		if !ok {
+		input, err := decodeMCPOperationArguments[groupMembersArguments](args)
+		if err != nil {
 			return "", &mcpserver.OperationRefusalError{Code: invalidArguments}
 		}
 		result, err := b.listPersonGroups(ctx)

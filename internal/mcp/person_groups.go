@@ -2,13 +2,14 @@ package mcp
 
 import (
 	"github.com/google/jsonschema-go/jsonschema"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
 
 func personGroupDefinitions() []operationalDefinition {
 	members := closedObject(map[string]*jsonschema.Schema{
 		"group_id":   safeIDSchema("Group ID from list_person_groups"),
-		"person_ids": {Type: schemaTypeArray, Items: safeIDSchema("person_id from search_people, never its id, or id from list_directory_people"), MinItems: new(1), MaxItems: new(500), UniqueItems: true},
+		"person_ids": {Type: schemaTypeArray, Items: safeIDSchema("person_id from search_people, never its id, or id from list_directory_people"), MinItems: new(1), MaxItems: new(store.MaxPersonBatch), UniqueItems: true},
 	}, "group_id", "person_ids")
 	return []operationalDefinition{
 		newOperationalDefinition("list_person_groups", "List groups in saved order with IDs and member counts.", OperationFamilyRecords, closedObject(nil), outputSchemaFor[generated.PersonGroupsResponse](), false),
