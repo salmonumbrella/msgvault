@@ -33,9 +33,6 @@ func TestScheduledDue(t *testing.T) {
 	time.Local = time.FixedZone("test", 2*60*60)
 	t.Cleanup(func() { time.Local = local })
 	latest := &backup.Manifest{SnapshotID: "manual", CreatedAt: "2026-01-01T00:00:00Z"}
-	status := backupStatus{LastVerified: verified{SnapshotID: "previous"}}
-	tagged := *latest
-	tagged.Options.Tag = ScheduledTag
 	now := time.Date(2026, 1, 1, 1, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name, schedule string
@@ -44,12 +41,11 @@ func TestScheduledDue(t *testing.T) {
 	}{
 		{"first", "0 4 * * *", nil, true},
 		{"manual covers slot", "0 2 * * *", latest, false},
-		{"manual scheduled tag after clean run", "0 2 * * *", &tagged, false},
 		{"changed schedule at local slot", "0 3 * * *", latest, true},
 		{"no matching date", "0 3 31 2 *", latest, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			due, err := (Scheduled{Schedule: tc.schedule}).due(tc.latest, status, now)
+			due, err := (Scheduled{Schedule: tc.schedule}).due(tc.latest, now)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, due)
 		})
@@ -118,7 +114,10 @@ log`), errors.New("exit"))
 	snapshots, err := repo.ListSnapshots()
 	require.NoError(t, err)
 	require.Len(t, snapshots, 2)
+	require.ErrorContains(t, restart.Run(t.Context()), "disk full")
 	require.NoError(t, os.Rename(damaged+".saved", damaged))
+	require.NoError(t, restart.Run(t.Context()))
+	restart.Now = job.Now
 	restart.Create = retry
 	require.NoError(t, restart.Run(t.Context()))
 	snapshots, err = repo.ListSnapshots()
@@ -144,7 +143,48 @@ func TestScheduledCancelAfterCreate(t *testing.T) {
 	require.NoError(t, job.Run(t.Context()))
 	snapshots, err := repo.ListSnapshots()
 	require.NoError(t, err)
-	assert.Len(t, snapshots, 2)
+	assert.Len(t, snapshots, 1)
+}
+
+func TestScheduledManualBackupDuringWait(t *testing.T) {
+	for _, name := range []string{"same repository", "changed repository"} {
+		t.Run(name, func(t *testing.T) {
+			job, repo, create := scheduledRepo(t)
+			job.Keep = 1
+			job.Create = func(context.Context) (string, error) { return "", errors.New("disk full") }
+			require.ErrorContains(t, job.Run(t.Context()), "disk full")
+			if name == "changed repository" {
+				repo, create = newRetentionRepo(t)
+				job.Repo = repo.Path()
+			}
+			job.Begin = func(ctx context.Context) (func(), bool) {
+				_, err := create(ctx, "older")
+				require.NoError(t, err)
+				_, err = create(ctx, "scheduled")
+				require.NoError(t, err)
+				return func() {}, true
+			}
+			job.Create = func(ctx context.Context) (string, error) { return create(ctx, "unexpected") }
+			before := readStatus(job.StatusPath)
+			require.NoError(t, job.Run(t.Context()))
+			assert.Equal(t, before, readStatus(job.StatusPath))
+			snapshots, err := repo.ListSnapshots()
+			require.NoError(t, err)
+			assert.Len(t, snapshots, 2)
+		})
+	}
+}
+
+func TestScheduledCheckUnavailable(t *testing.T) {
+	job, repo, create := scheduledRepo(t)
+	_, err := create(t.Context(), "manual")
+	require.NoError(t, err)
+	lock, err := repo.AcquireExclusiveLock("create", false)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, lock.Release()) })
+	job.Create = func(context.Context) (string, error) { return "", errors.New("unexpected create") }
+	require.ErrorContains(t, job.Run(t.Context()), "checking snapshot")
+	assert.Contains(t, readStatus(job.StatusPath).LastAttempt.Error, "checking snapshot")
 }
 
 func TestScheduledPruneLocked(t *testing.T) {

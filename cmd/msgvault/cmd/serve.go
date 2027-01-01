@@ -540,6 +540,7 @@ func newServeAnalytics(ctx context.Context, lc fx.Lifecycle, state *invocation, 
 }
 
 type serveSchedule struct {
+	backups          *api.SerialOperationGate
 	primary, media   *scheduler.Scheduler
 	count            int
 	beeperRegistered bool
@@ -573,7 +574,7 @@ func newServeSchedule(ctx context.Context, state *invocation, a *serveArchive, a
 	sched.WithAccountPreemptionPolicy(func(identifier string) bool {
 		return scheduledSyncPreemptible(ctx, s, identifier, logger)
 	})
-	return &serveSchedule{primary: sched, media: mediaSched}
+	return &serveSchedule{primary: sched, media: mediaSched, backups: api.NewSerialOperationGate()}
 }
 
 func newServeCardDAV(state *invocation, a *serveArchive, jobs *serveSchedule) (*api.CardDAVController, error) {
@@ -724,14 +725,22 @@ func registerServeBackup(in serveInputs) error {
 			case <-ctx.Done():
 				return nil, false
 			case <-in.Archive.upgradeReady:
-				return in.Idle.BeginMaintenanceWorkContext(ctx)
 			}
+			endIdle, ok := in.Idle.BeginMaintenanceWorkContext(ctx)
+			if !ok {
+				return nil, false
+			}
+			release, ok := in.Schedule.backups.BeginLabeledWorkContext(ctx, "scheduled backup")
+			if !ok {
+				endIdle()
+				return nil, false
+			}
+			return func() { release(); endIdle() }, true
 		},
 		Create: func(ctx context.Context) (string, error) {
-			defer in.Archive.store.ReloadSQLitePlannerStatistics(ctx)
 			var stdout bytes.Buffer
 			stderr := &childStderr{w: io.Discard}
-			args := []string{"--repo", cfg.Repo, "--tag", backupcmd.ScheduledTag, "--json"}
+			args := []string{"--repo", cfg.Repo, "--tag", "scheduled", "--json"}
 			err := runBackupScanner(ctx, args, "", func(stream, data string) error {
 				var out io.Writer = &stdout
 				if stream == cliStreamStderr {
@@ -1351,6 +1360,7 @@ func newServeRuntime(ctx context.Context, lc fx.Lifecycle, in serveInputs, start
 	storeAdapter := &storeAPIAdapter{
 		store:                  s,
 		operationGate:          operationGate,
+		backups:                in.Schedule.backups,
 		embeddingsScheduler:    sched,
 		policyReady:            in.Archive.policyReady,
 		config:                 cfg,
@@ -1760,6 +1770,7 @@ func newServeMCPEventsService(cfg *config.Config, st mcpevents.Store, idleTracke
 // Since api.APIMessage, api.StoreStats, etc. are type aliases for store types,
 // the adapter methods are simple pass-throughs with no conversion needed.
 type storeAPIAdapter struct {
+	backups                   *api.SerialOperationGate
 	operationGate             api.OperationGate
 	embeddingsOptimizeMu      stdsync.Mutex
 	embeddingsBuildRunning    atomic.Bool
@@ -2535,6 +2546,19 @@ func (a *storeAPIAdapter) RunCLICommand(
 			return a.runRequest(ctx, request, command)
 		}
 		if len(req.Args) >= 2 && req.Args[0] == "backup" && req.Args[1] == "create" {
+			if holder, _, held := a.backups.Holder(); held {
+				if err := emitStream(cliStreamStderr, fmt.Sprintf("Waiting: %s is running (Ctrl+C to cancel).\n", holder)); err != nil {
+					return err
+				}
+			}
+			release, ok := a.backups.BeginLabeledWorkContext(ctx, "backup create")
+			if !ok {
+				return ctx.Err()
+			}
+			defer release()
+			if gate, ok := a.operationGate.(api.LabeledOperationGate); ok && gate.Draining() {
+				return errors.New("daemon is shutting down")
+			}
 			defer a.store.ReloadSQLitePlannerStatistics(ctx)
 			out := &commandOutput{cancel: func() {}, emit: emitStream}
 			return runBackupScanner(ctx, req.Args[2:], req.Cwd, out.write)

@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -2293,4 +2294,75 @@ func TestRegisterServeBackup(t *testing.T) {
 	require.NoError(t, registerServeBackup(in))
 	assert.True(t, jobs.media.IsJobScheduled("backup"))
 	assert.False(t, jobs.primary.IsJobScheduled("backup"))
+}
+
+func TestBackupCreateWaitsForScheduled(t *testing.T) {
+	resolver := daemonCLIExecutableResolver
+	t.Cleanup(func() { daemonCLIExecutableResolver = resolver })
+	st := testutil.NewSQLiteTestStoreAt(t, filepath.Join(t.TempDir(), "archive.db"))
+	for _, action := range []string{"release", "cancel", "drain"} {
+		t.Run(action, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				gate := api.NewSerialOperationGate()
+				a := &storeAPIAdapter{store: st, backups: api.NewSerialOperationGate(), operationGate: gate}
+				release, ok := a.backups.BeginLabeledWorkContext(t.Context(), "scheduled backup")
+				require.True(t, ok)
+				scan := errors.New("scanner reached")
+				called := false
+				daemonCLIExecutableResolver = func() (string, error) { called = true; return "", scan }
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var events []api.CLIRunEvent
+				done := make(chan error, 1)
+				go func() {
+					done <- a.RunCLICommand(ctx, api.CLIRunRequest{Args: []string{"backup", "create", "--json"}}, func(e api.CLIRunEvent) error {
+						events = append(events, e)
+						return nil
+					})
+				}()
+				synctest.Wait()
+				assert.Equal(t, []api.CLIRunEvent{{Type: cliStreamStderr, Data: "Waiting: scheduled backup is running (Ctrl+C to cancel).\n"}}, events)
+				assert.False(t, called)
+				switch action {
+				case "cancel":
+					cancel()
+					require.ErrorIs(t, <-done, context.Canceled)
+					release()
+				case "drain":
+					gate.StartDrain()
+					release()
+					require.ErrorContains(t, <-done, "shutting down")
+				default:
+					release()
+					require.ErrorIs(t, <-done, scan)
+				}
+				assert.Equal(t, action == "release", called)
+				_, _, held := a.backups.Holder()
+				assert.False(t, held)
+			})
+		})
+	}
+}
+
+func TestScheduledBackupWaitsForCreate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		jobs := &serveSchedule{media: scheduler.New(nil), backups: api.NewSerialOperationGate()}
+		defer func() { <-jobs.media.Stop().Done() }()
+		cfg := &config.Config{Backup: config.BackupConfig{Repo: t.TempDir(), Schedule: "0 3 * * *"}}
+		cfg.Data.DataDir = t.TempDir()
+		archive := &serveArchive{upgradeReady: make(chan struct{})}
+		close(archive.upgradeReady)
+		state := &invocation{cfg: cfg, logger: slog.New(slog.DiscardHandler)}
+		require.NoError(t, registerServeBackup(serveInputs{State: state, Schedule: jobs, Archive: archive}))
+		release, ok := jobs.backups.BeginLabeledWorkContext(t.Context(), "backup create")
+		require.True(t, ok)
+		_, err := jobs.media.StartJob(backupJobName, false)
+		require.NoError(t, err)
+		synctest.Wait()
+		path := filepath.Join(cfg.Data.DataDir, "backup-status.json")
+		assert.NoFileExists(t, path)
+		release()
+		synctest.Wait()
+		assert.FileExists(t, path)
+	})
 }

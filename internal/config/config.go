@@ -655,8 +655,12 @@ func (d *DiscordConfig) ApplyDefaults() {
 // Validate checks the backup schedule, retention and compression defaults.
 func (b *BackupConfig) Validate() error {
 	if b.Schedule != "" {
-		if b.Repo == "" && os.Getenv("MSGVAULT_BACKUP_REPO") == "" {
-			return errors.New("[backup] schedule needs [backup] repo")
+		repo := b.Repo
+		if override, ok := os.LookupEnv("MSGVAULT_BACKUP_REPO"); ok {
+			repo = expandPath(override)
+		}
+		if !filepath.IsAbs(repo) {
+			return errors.New("[backup] schedule needs [backup] repo to be an absolute path or start with ~")
 		}
 		if err := cronexpr.Validate(b.Schedule); err != nil {
 			return fmt.Errorf("invalid [backup] schedule: %w", err)
@@ -1465,11 +1469,11 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 		configDir = absDir
 	}
 	cfg.Data.DatabaseURL = resolveDatabaseURL(cfg.Data.DatabaseURL, configDir)
-	cfg.Backup.Repo = resolveRelative(cfg.Backup.Repo, cfg.HomeDir)
 
 	// When --config is used, resolve relative paths against the config file's
 	// directory so behavior doesn't depend on the working directory.
 	if explicit {
+		cfg.Backup.Repo = resolveRelative(cfg.Backup.Repo, cfg.HomeDir)
 		cfg.Data.DataDir = resolveRelative(cfg.Data.DataDir, cfg.HomeDir)
 		cfg.Data.ExportDir = resolveRelative(cfg.Data.ExportDir, cfg.HomeDir)
 		cfg.Log.Dir = resolveRelative(cfg.Log.Dir, cfg.HomeDir)

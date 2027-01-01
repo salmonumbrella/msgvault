@@ -2535,9 +2535,15 @@ func TestDatabaseLabelHidesCredentials(t *testing.T) {
 }
 
 func TestLoadWithBackupConfig(t *testing.T) {
-	t.Run("whitespace is a literal repository name", func(t *testing.T) {
-		t.Setenv("MSGVAULT_BACKUP_REPO", "")
-		cfg := BackupConfig{Repo: "   ", Schedule: "0 3 * * *"}
+	t.Setenv("MSGVAULT_BACKUP_REPO", "")
+	require.NoError(t, os.Unsetenv("MSGVAULT_BACKUP_REPO"))
+	t.Run("environment overrides file", func(t *testing.T) {
+		cfg := BackupConfig{Repo: t.TempDir(), Schedule: "0 3 * * *"}
+		for _, value := range []string{"", "relative"} {
+			t.Setenv("MSGVAULT_BACKUP_REPO", value)
+			require.ErrorContains(t, cfg.Validate(), "absolute path")
+		}
+		t.Setenv("MSGVAULT_BACKUP_REPO", "~/backups")
 		require.NoError(t, cfg.Validate())
 	})
 	t.Run("edit schedule with environment repository", func(t *testing.T) {
@@ -2673,6 +2679,8 @@ path = "~/sms"
 }
 
 func TestLoadExpandsBackupRepoTilde(t *testing.T) {
+	t.Setenv("MSGVAULT_BACKUP_REPO", "")
+	require.NoError(t, os.Unsetenv("MSGVAULT_BACKUP_REPO"))
 	require := require.New(t)
 	assert := assert.New(t)
 	home, err := os.UserHomeDir()
@@ -2684,6 +2692,7 @@ func TestLoadExpandsBackupRepoTilde(t *testing.T) {
 	configContent := `
 [backup]
 repo = "~/backups"
+schedule = "0 3 * * *"
 `
 	configPath := filepath.Join(tmpDir, "config.toml")
 	require.NoError(os.WriteFile(configPath, []byte(configContent), 0o644), "WriteFile")
@@ -2701,6 +2710,8 @@ repo = "~/backups"
 // repo = "backups" resolved against the process's working directory instead
 // of the config file's directory.
 func TestLoadResolvesRelativeBackupRepo(t *testing.T) {
+	t.Setenv("MSGVAULT_BACKUP_REPO", "")
+	require.NoError(t, os.Unsetenv("MSGVAULT_BACKUP_REPO"))
 	require := require.New(t)
 	assert := assert.New(t)
 	tmpDir := t.TempDir()
@@ -2720,6 +2731,12 @@ repo = "backups"
 
 	t.Setenv("MSGVAULT_HOME", tmpDir)
 	cfg, err = Load("", "")
+	require.NoError(err)
+	assert.Equal("backups", cfg.Backup.Repo)
+	require.NoError(os.WriteFile(configPath, []byte(configContent+`schedule = "0 3 * * *"`), 0o644))
+	_, err = Load("", "")
+	require.ErrorContains(err, "absolute path")
+	cfg, err = Load(configPath, "")
 	require.NoError(err)
 	assert.Equal(expected, cfg.Backup.Repo)
 }

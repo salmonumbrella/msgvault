@@ -611,6 +611,7 @@ func newBackupFreezer(ctx context.Context, cfg *config.Config) (backup.FreezeCoo
 	if err != nil {
 		return nil, func() {}, fmt.Errorf("backup create: connecting to daemon: %w", err)
 	}
+	client.SetBusyNotifier(reportDaemonBusyWait)
 	return &freezeViaDaemon{client: client}, func() { _ = client.Close() }, nil
 }
 

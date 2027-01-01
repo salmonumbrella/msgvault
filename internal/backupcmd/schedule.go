@@ -19,8 +19,6 @@ import (
 	"go.kenn.io/msgvault/internal/fileutil"
 )
 
-const ScheduledTag = "scheduled"
-
 type createResult struct {
 	SnapshotID string `json:"snapshot_id"`
 }
@@ -107,7 +105,7 @@ func (s backupStatus) save(path string) error {
 	return fileutil.SecureReplaceFile(path, data, 0600)
 }
 
-func (b Scheduled) repositoryDue(status backupStatus, now time.Time) (*backup.Repo, bool, error) {
+func (b Scheduled) repositoryDue(ctx context.Context, status backupStatus, now time.Time) (*backup.Repo, bool, error) {
 	r, err := backup.Open(b.Repo)
 	if err != nil {
 		return nil, false, fmt.Errorf("opening backup repository: %w", err)
@@ -116,13 +114,17 @@ func (b Scheduled) repositoryDue(status backupStatus, now time.Time) (*backup.Re
 	if err != nil {
 		return nil, false, fmt.Errorf("reading newest snapshot: %w", err)
 	}
-	due, err := b.due(latest, status, now)
-	return r, due, err
+	due, err := b.due(latest, now)
+	if err != nil || due || latest.SnapshotID == status.LastVerified.SnapshotID {
+		return r, due, err
+	}
+	// A tag or a previous failure doesn't tell us whether this snapshot is usable.
+	problems, err := b.quickCheck(ctx, r, latest.SnapshotID)
+	return r, len(problems) > 0, err
 }
 
-func (b Scheduled) due(latest *backup.Manifest, status backupStatus, now time.Time) (bool, error) {
-	if latest == nil || (latest.Options.Tag == ScheduledTag && status.LastAttempt.Error != "" &&
-		latest.SnapshotID != status.LastVerified.SnapshotID) {
+func (b Scheduled) due(latest *backup.Manifest, now time.Time) (bool, error) {
+	if latest == nil {
 		return true, nil
 	}
 	created, err := time.Parse(time.RFC3339, latest.CreatedAt)
@@ -150,12 +152,12 @@ func (b Scheduled) Run(ctx context.Context) (err error) {
 	}()
 	status := readStatus(b.StatusPath)
 	now := b.Now().UTC()
-	r, due, err := b.repositoryDue(status, now)
+	r, due, err := b.repositoryDue(ctx, status, now)
 	if err == nil && !due {
 		return nil
 	}
 
-	// Publish an interrupted attempt before the scanner can commit a manifest.
+	// Record the attempt before create so an interruption stays visible.
 	status.LastAttempt = attempt{At: now, Error: "backup did not finish"}
 	defer func() {
 		status.LastAttempt.Error = ""
@@ -178,19 +180,27 @@ func (b Scheduled) Run(ctx context.Context) (err error) {
 	if strings.TrimSpace(id) == "" {
 		return errors.New("backup create returned an empty snapshot ID")
 	}
-	app := backupapp.New(b.Version)
-	result, err := backup.Verify(ctx, r, app, backup.VerifyOptions{SnapshotID: id, Quick: true})
+	problems, err := b.quickCheck(ctx, r, id)
 	if err != nil {
-		return fmt.Errorf("checking snapshot %s: %w", id, err)
+		return err
 	}
-	if len(result.Problems) > 0 {
-		return fmt.Errorf("checking snapshot %s: %s", id, result.Problems[0].Detail)
+	if len(problems) > 0 {
+		return fmt.Errorf("checking snapshot %s: %s", id, problems[0].Detail)
 	}
 	// A prune failure must not make this snapshot due again.
 	status.LastVerified = verified{SnapshotID: id, CheckedAt: b.Now().UTC()}
 	if b.Keep == 0 {
 		return nil
 	}
-	_, err = applyBackupRetention(ctx, r, app, b.Keep, false, false)
+	_, err = applyBackupRetention(ctx, r, backupapp.New(b.Version), b.Keep, false, false)
 	return err
+}
+
+// quickCheck returns snapshot problems separately from a failure to run the check.
+func (b Scheduled) quickCheck(ctx context.Context, r *backup.Repo, id string) ([]backup.Problem, error) {
+	result, err := backup.Verify(ctx, r, backupapp.New(b.Version), backup.VerifyOptions{SnapshotID: id, Quick: true})
+	if err != nil {
+		return nil, fmt.Errorf("checking snapshot %s: %w", id, err)
+	}
+	return result.Problems, nil
 }
