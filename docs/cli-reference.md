@@ -1058,8 +1058,9 @@ before or after it, even as separate words. If the same link also contains
 an image, `draft edit` refuses to delete the address. Make those changes
 in your mail client.
 
-For phone links, this rule covers any label with at least seven digits or
-with the same digits as the linked number before the first `;`. For example,
+For phone links, this rule covers any label with at least seven digits.
+It also covers shorter numbers when the digits match the entire link
+or the part before the first `;`. For example,
 you can change `24/7` on a link to a full phone number, but you can't change
 `Tel. 555-0111`. The rule also covers email addresses when the link sets a
 subject and web addresses that leave out the part starting with `?` or `#`.

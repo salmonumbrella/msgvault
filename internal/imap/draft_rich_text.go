@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/aymanbagabas/go-udiff"
 	msgmime "go.kenn.io/msgvault/internal/mime"
@@ -391,15 +393,14 @@ func isDisplayedLinkAddress(href, text string) bool {
 	if strings.EqualFold(strings.TrimSuffix(text, "/"), strings.TrimSuffix(href, "/")) {
 		return true
 	}
-	if !hasScheme {
-		return false
-	}
-	switch strings.ToLower(scheme) {
-	case "tel":
+	switch {
+	case hasScheme && strings.EqualFold(scheme, "tel"):
 		number, _, _ := strings.Cut(address, ";")
 		digits := draftNonDigits.ReplaceAllString(text, "")
-		return len(digits) >= 7 || digits != "" && digits == draftNonDigits.ReplaceAllString(number, "")
-	case "mailto":
+		return len(digits) >= 7 || digits != "" && (digits == draftNonDigits.ReplaceAllString(number, "") ||
+			digits == draftNonDigits.ReplaceAllString(address, ""))
+	case hasScheme && strings.EqualFold(scheme, "mailto"):
+		text = strings.TrimPrefix(strings.ToLower(text), "mailto:")
 		mailbox, _, _ := strings.Cut(address, "?")
 		decoded, err := url.PathUnescape(mailbox)
 		return strings.EqualFold(text, address) || strings.EqualFold(text, mailbox) ||
@@ -766,7 +767,7 @@ func editDraftHTML(original, plain, edited string) (string, error) {
 		for len(tags) > 0 && tags[0].end <= end {
 			tag := tags[0]
 			tags = tags[1:]
-			if tag.link.remove && tag.start >= last {
+			if tag.link.remove {
 				result.WriteString(original[last:tag.start])
 				last = tag.end
 			}
@@ -851,18 +852,18 @@ func draftEdits(plain, edited string) ([]udiff.Edit, bool) {
 // Prefer one deletion at a word boundary so a character diff cannot borrow
 // a letter from a deleted word and leave its formatting on a neighbor.
 func draftInlineDeletion(plain, edited string) []udiff.Edit {
-	size := len(plain) - len(edited)
-	// The common suffix gives the earliest possible start.
-	first := len(edited)
+	// Keep the original links when the edit cuts off a suffix between words.
+	next, _ := utf8.DecodeRuneInString(plain[len(edited):])
+	if strings.HasPrefix(plain, edited) && (unicode.IsSpace(next) || unicode.IsPunct(next)) {
+		return udiff.Strings(plain, edited)
+	}
+	size, first := len(plain)-len(edited), len(edited)
 	for first > 0 && plain[first-1+size] == edited[first-1] {
 		first--
 	}
-	for i := 0; i <= len(edited); i++ {
+	for i := 0; i <= len(edited) && (i == 0 || plain[i-1] == edited[i-1]); i++ {
 		if i >= first && (i == 0 || plain[i-1] == '\n' || draftTextSpace(plain[i])) {
 			return []udiff.Edit{{Start: i, End: i + size}}
-		}
-		if i == len(edited) || plain[i] != edited[i] {
-			break
 		}
 	}
 	return udiff.Strings(plain, edited)

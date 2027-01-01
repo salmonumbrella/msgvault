@@ -370,6 +370,9 @@ func TestRichDraftLinkAddressEdits(t *testing.T) {
 		})
 	}
 	for _, tc := range []struct{ markup, plain, edit string }{
+		{`<a href="tel:112;ext=5">112 ext 5</a>`, "112 ext 5", "113 ext 5"},
+		{`<a href="mailto:team@example.test?subject=Booking">mailto:team@example.test</a>`, "mailto:team@example.test", "mailto:other@example.test"},
+		{`First<br><a href="tel:112"> 112</a><br>Next`, "First\n112\nNext", "First\nNext"},
 		{`<a href="https://example.test">https://example.test</a>`, "https://example.test", "https://example.test/path"},
 		{`<a href="https://example.test">https://example.test</a>`, "https://example.test", "prefixhttps://example.test"},
 		{`<p>See <a href="https://example.test">https://example.test</a></p>`, "See https://example.test", "See prefixhttps://example.test"},
@@ -635,6 +638,8 @@ func TestRichDraftDeletedLinks(t *testing.T) {
 		{"Go: " + open + "review" + image + "</a>!", "Go: review!", "Go: !", "Go: " + open + image + "</a>!"},
 		{"A<br>" + open + "one<br></a>two", "A\none\ntwo", "A\n\ntwo", "A<br><br>two"},
 		{"<span>Go</span>" + open + " review </a><span>now</span>", "Go review now", "Go now", "<span>Go</span> <span>now</span>"},
+		{"Room A: " + open + `join</a>, Room B: <a href="https://example.test/internal-map">join</a>`,
+			"Room A: join, Room B: join", "Room A: join", "Room A: " + open + "join</a>"},
 		{"See " + open + "agenda </a>now", "See agenda now", "See now", "See now"},
 	} {
 		t.Run(tc.markup, func(t *testing.T) {
