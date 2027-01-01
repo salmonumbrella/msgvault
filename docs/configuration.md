@@ -1623,8 +1623,7 @@ workflow, see [Backup](/docs/usage/backup/).
 If the variable is set but empty, backup commands that need a repository fail
 unless you pass `--repo`. Local `backup create` reads the variable from the shell
 that runs it, then from the daemon's environment. A daemon that a command starts
-automatically does not keep this variable, unless it replaces one started with
-`msgvault daemon start`.
+automatically does not keep this variable.
 
 ### `[remote]`
 

@@ -119,10 +119,9 @@ func resolveBackupRepo(flagValue string, cfg *config.Config) (string, error) {
 	return "", errors.New("backup: no repository configured; pass --repo or set [backup] repo in config.toml (MSGVAULT_BACKUP_REPO overrides config.toml even when empty; if it is set, unset it or set a directory)")
 }
 
-// backupRepoDaemonEnv keeps one command's MSGVAULT_BACKUP_REPO out of the daemon
-// it starts, so that it does not become the default for later commands.
-func backupRepoDaemonEnv(env []string, persistent bool) []string {
-	if persistent {
+// Only explicit daemon starts and restarts set a default for later commands.
+func backupRepoDaemonEnv(env []string, explicit bool) []string {
+	if explicit {
 		return env
 	}
 	return slices.DeleteFunc(env, func(entry string) bool {

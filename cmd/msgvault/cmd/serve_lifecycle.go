@@ -404,6 +404,7 @@ type backgroundDaemonStartPreparation struct {
 
 type backgroundServeStartOptions struct {
 	Persistent       bool
+	Explicit         bool
 	ExecutablePath   string
 	CacheBuildIntent daemonanalytics.Intent
 	Invocation       *invocationOptions
@@ -490,7 +491,7 @@ func incompatibleDaemonError(err error, guidance string) error {
 }
 
 func runServeStart(cmd *cobra.Command, c *config.Config) error {
-	return runServeStartWithOptions(cmd, c, backgroundServeStartOptions{Persistent: true})
+	return runServeStartWithOptions(cmd, c, backgroundServeStartOptions{Persistent: true, Explicit: true})
 }
 
 func runServeStartWithOptions(cmd *cobra.Command, c *config.Config, opts backgroundServeStartOptions) error {
@@ -1072,7 +1073,7 @@ func startServeBackgroundProcess(c *config.Config, opts backgroundServeStartOpti
 	}
 	child := newServeBackgroundCommandForRun(exe, serveBackgroundChildArgs(childOptions)...)
 	child.Env = withStartupCacheBuildIntent(
-		append(backupRepoDaemonEnv(os.Environ(), opts.Persistent), "MSGVAULT_HOME="+c.HomeDir, serveBackgroundChildEnv+"=1", servePersistentChildEnv+"="+strconv.FormatBool(opts.Persistent)),
+		append(backupRepoDaemonEnv(os.Environ(), opts.Explicit), "MSGVAULT_HOME="+c.HomeDir, serveBackgroundChildEnv+"=1", servePersistentChildEnv+"="+strconv.FormatBool(opts.Persistent)),
 		opts.CacheBuildIntent,
 	)
 	child.Stdin = devNull

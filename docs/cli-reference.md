@@ -3936,7 +3936,7 @@ way:
 - **Local daemon:** `--repo` wins, then `MSGVAULT_BACKUP_REPO` from the shell
   that runs the command, then from the daemon's environment, then
   `[backup].repo`. A daemon that a command starts automatically does not keep
-  this variable, unless it replaces one started with `msgvault daemon start`.
+  this variable.
 - **Remote server:** the command names the server on stderr and uses the server's
   default repository. Pass `--repo` to name another directory on that server.
 
