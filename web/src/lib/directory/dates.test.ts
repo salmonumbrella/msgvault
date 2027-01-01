@@ -1,5 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import { intervalDateError, isCalendarDate, isTextProfileDate, profileDateError } from './dates';
+import { dateName, intervalDateError, isCalendarDate, isTextProfileDate, profileDateError } from './dates';
+
+describe('dateName', () => {
+  it.each([
+    ['anniversary', 'Work anniversary', 'Work anniversary'], ['custom', 'Graduation', 'Graduation'],
+    ['birthday', undefined, 'Birthday'], ['anniversary', undefined, 'Anniversary'],
+    ['death', undefined, 'Died'], ['custom', undefined, 'Date'],
+  ])('%s labelled %s reads %s', (date_kind, label, want) => expect(dateName({ date_kind, label })).toBe(want));
+});
 
 describe('isCalendarDate', () => {
   it.each([

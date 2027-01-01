@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -1176,9 +1176,22 @@ birthdays, anniversaries and custom dates saved on people's profiles fall
 from today through 14 days ahead, inclusive.
 The daemon uses its clock and the `[activity]` time zone (default `UTC`).
 The response includes `today` (YYYY-MM-DD), `timezone` (IANA name) and `dates`.
-`people` lists the first Directory page of overdue people, most overdue first.
-When present, pass `people_next_cursor` as `cursor` to
-`GET /api/v1/people/directory?cadence=overdue&sort=most_overdue`.
+`people` lists one page of overdue people, most overdue first. When
+`people_next_cursor` is present, pass it as `people_cursor` to `GET /api/v1/pulse` for
+the next page. Pulse and `GET /api/v1/people/directory` reject each other's
+cursors with HTTP 400.
+
+After someone is saved or deleted, or another identity change, contact dates are
+stale until the activity job has re-read the archive. Pulse still uses the last
+stored dates for `people` and `cadence_coverage`, and sets `stale` to `true` when
+any due date it counts may be out of date. Someone contacted since may still be
+listed. The Directory route treats a stale date as `unknown` instead, so it can
+return fewer overdue people.
+
+`cadence_coverage` counts all saved people, not only that page, but leaves out
+anyone with a date of death you entered. It has `total`, `no_list` (no contact
+list), `scheduled` (due date known), `unknown` (on a list, but no due date known)
+and `overdue`, which is part of `scheduled`.
 
 Each date gives the `person_id`, `date_kind`, next occurrence `on` (YYYY-MM-DD)
 and `days_until` (0 for today). It includes `display_name` and `label` when set.

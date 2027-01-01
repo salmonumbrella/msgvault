@@ -16401,15 +16401,24 @@ type ProviderUsage struct {
 }
 
 type PulseResponse struct {
+	CadenceCoverage  DirectoryCadenceCoverage `json:"cadence_coverage"`
 	Dates            []UpcomingPersonDate     `json:"dates" validate:"required"`
 	People           []DirectoryPersonSummary `json:"people" validate:"required"`
 	PeopleNextCursor *string                  `json:"people_next_cursor,omitzero"`
-	Timezone         string                   `json:"timezone" validate:"required"`
-	Today            string                   `json:"today" validate:"required"`
+
+	// Stale A stored contact date used for the overdue count or list may be out of date.
+	Stale    bool   `json:"stale"`
+	Timezone string `json:"timezone" validate:"required"`
+	Today    string `json:"today" validate:"required"`
 }
 
 func (p PulseResponse) Validate() error {
 	var errors runtime.ValidationErrors
+	if v, ok := any(p.CadenceCoverage).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("CadenceCoverage", err)
+		}
+	}
 	if err := typesValidator.Var(p.Dates, "required"); err != nil {
 		errors = errors.Append("Dates", err)
 	}

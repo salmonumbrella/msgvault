@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { meetingMetrics } from '../src/lib/meetings/fixtures.test-support';
-import { stubOperationStatus } from './kit-ui';
+import { stubShell } from './kit-ui';
 
 const ZONE = 'America/Chicago';
 const NOW = '2026-10-22T15:00:00Z';
@@ -153,11 +153,7 @@ const people = [
 /** Mocks the daemon for the Timeline workspace and records each timeline request's query. */
 export async function installTimeline(page: Page): Promise<{ requests: URLSearchParams[] }> {
   const requests: URLSearchParams[] = [];
-  await page.route('**/api/session', (route) => route.fulfill({ json: { auth_mode: 'loopback', https: false, plain_http_warning: false } }));
-  await page.route('**/api/v1/sources/status', (route) => route.fulfill({ json: { sources: [] } }));
-  await page.route('**/api/v1/saved-views', (route) => route.fulfill({ json: { saved_views: [] } }));
-  await page.route('**/api/v1/explore', (route) => route.fulfill({ json: { rows: [], total_count: 0, cache_revision: 'timeline', search_provenance: {} } }));
-  await stubOperationStatus(page);
+  await stubShell(page);
   await page.route('**/api/v1/people/directory**', (route) => {
     const query = (new URL(route.request().url()).searchParams.get('q') ?? '').toLowerCase();
     return route.fulfill({ json: { people: people.filter((person) => person.display_name.toLowerCase().includes(query)) } });

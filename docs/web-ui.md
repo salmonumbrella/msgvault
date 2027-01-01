@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-28"
+last_edited: "2027-01-01"
 title: Web UI
 description: Browse messages and files, maintain people, and monitor archive work from your browser.
 ---
@@ -19,6 +19,7 @@ deletions, or people edits you make in one place show up in the others.
 |---|---|
 | Where is that message, conversation, or meeting? | Messages |
 | What happened on a day, or lately with one person? | Timeline |
+| Whose birthday is coming up, and who should I catch up with? | [Pulse](usage/pulse.md) (unreleased `main`) |
 | Who have I been in contact with? | People |
 | Where is an attachment, image, or video? | Files |
 | What do I know about this person? | People → Details |
@@ -29,7 +30,8 @@ deletions, or people edits you make in one place show up in the others.
 | How do I change the daemon's configuration? | Settings |
 
 The sidebar gives you **Messages**, **Timeline**, **People**, **Files**, and **Sources**,
-with saved views nested under **Messages** or **Files**. At the bottom of the
+with saved views nested under **Messages** or **Files**. On unreleased `main`,
+**Pulse** comes first. At the bottom of the
 sidebar, you have **Settings**, **Help**, and a status dot. **Staged
 deletions** appears in the sidebar whenever a listed batch is pending, running,
 or failed. When that entry is hidden, you can still reach its history with **Go

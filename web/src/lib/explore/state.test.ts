@@ -567,7 +567,7 @@ describe('Explore URL state', () => {
   });
 
   it('round-trips every primary management workspace through the URL', () => {
-    for (const workspace of ['sources', 'deletions'] as const) {
+    for (const workspace of ['sources', 'deletions', 'pulse'] as const) {
       const parsed = parseExploreURLState(serializeExploreURLState({
         ...defaultExploreURLState,
         workspace

@@ -1,4 +1,5 @@
 import type { Component } from 'svelte';
+import Activity from '@lucide/svelte/icons/activity';
 import CalendarDays from '@lucide/svelte/icons/calendar-days';
 import Inbox from '@lucide/svelte/icons/inbox';
 import Paperclip from '@lucide/svelte/icons/paperclip';
@@ -19,6 +20,7 @@ export const SIDEBAR_COLLAPSED_KEY = 'msgvault.sidebar.collapsed';
 
 /** The places a user goes to. Saved views nest under Messages and Files. */
 export const NAVIGATION_ITEMS: NavigationItem[] = [
+  { id: 'pulse', label: 'Pulse', icon: Activity },
   { id: 'everything', label: 'Messages', icon: Inbox },
   { id: 'timeline', label: 'Timeline', icon: CalendarDays },
   { id: 'relationships', label: 'People', icon: Users },

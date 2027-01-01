@@ -4,6 +4,7 @@ import { expectKitTheme, selectKitOption, selectWorkspace, setKitTheme, setTempo
 import { assertCardDAVForbiddenMarkersAbsent, installCardDAV } from './fixtures/carddav';
 import { installDirectoryReviewArchive, installMixedArchive } from './fixtures/mixed-archive';
 import { installOperations } from './fixtures/operations';
+import { installPulse } from '../pulse-fixture';
 import { installTimeline } from '../timeline-fixture';
 import { sourceStatus } from '../../src/lib/jobs/fixtures.test-support';
 
@@ -84,6 +85,19 @@ for (const theme of ['light', 'dark'] as const) {
     await assertNoViolations(page, `Timeline around ${theme}`);
     await page.setViewportSize({ width: 390, height: 844 });
     await assertNoViolations(page, `Narrow Timeline around ${theme}`);
+  });
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`${theme} Pulse has no axe violations`, async ({ page }) => {
+    await installPulse(page);
+    await page.goto('/?workspace=pulse');
+    await setKitTheme(page, theme);
+    const view = page.getByRole('main', { name: 'Pulse' });
+    await expect(view.getByRole('button', { name: /Open Alex Example/ })).toBeVisible();
+    await assertNoViolations(page, `Pulse ${theme}`);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await assertNoViolations(page, `Narrow Pulse ${theme}`);
   });
 }
 

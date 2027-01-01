@@ -11,6 +11,11 @@ export const DATE_HINT = '2024, 2024-03, or 2024-03-15';
 /** The error under a date field that isn't one of those forms; it replaces the hint. */
 export const DATE_ERROR = 'Use 2024, 2024-03, or 2024-03-15.';
 const RANGE_MESSAGE = 'This date does not exist. Check the month and day.';
+/** What each saved kind of date is called; a custom date goes by its own label. */
+const DATE_LABELS: Record<string, string> = { birthday: 'Birthday', anniversary: 'Anniversary', death: 'Died' };
+export function dateName(date: { date_kind: string; label?: string }): string {
+  return date.label ?? DATE_LABELS[date.date_kind] ?? 'Date';
+}
 
 type DateParts = [number | undefined, number | undefined, number | undefined];
 

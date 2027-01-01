@@ -35,6 +35,7 @@
   import type { ExploreCacheUnavailable } from '../../explore/models';
   import { ExploreSelectionState } from '../../explore/state.svelte';
   import { compactDate as relativeDate } from '../../util/dates';
+  import { editableTarget } from '../../util/row-keys';
   import type { RelationshipFacet } from '../../relationships/models';
   import IdentityAvatar from '../common/IdentityAvatar.svelte';
   import SelectionCheckbox from '../common/SelectionCheckbox.svelte';
@@ -132,10 +133,6 @@
     if (focusKey !== null && orderedKeys.includes(focusKey)) return;
     focusKey = activeKey && orderedKeys.includes(activeKey) ? activeKey : (orderedKeys[0] ?? null);
   });
-
-  function editableTarget(target: EventTarget | null): boolean {
-    return Boolean((target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'));
-  }
 
   function moveTo(index: number): void {
     if (rows.length === 0) return;

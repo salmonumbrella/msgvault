@@ -467,6 +467,7 @@ export * from "./getPersonProfilePathParameters";
 export * from "./getPersonRelationshipPathParameters";
 export * from "./getPersonStructuredProfilePathParameters";
 export * from "./getPersonTrackingPathParameters";
+export * from "./getPulseParams";
 export * from "./getRelationshipCalendarPathParameters";
 export * from "./getRelationshipTimelinePathParameters";
 export * from "./getRelationshipTypePathParameters";

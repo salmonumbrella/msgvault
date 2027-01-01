@@ -1216,8 +1216,8 @@ type ClientInterface interface {
 	PatchPersonRelationshipWithResponse(ctx context.Context, options *PatchPersonRelationshipRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PatchPersonRelationshipResp, error)
 
 	// GetPulse Get today's Pulse
-	GetPulse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetPulseResponse, error)
-	GetPulseWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetPulseResp, error)
+	GetPulse(ctx context.Context, options *GetPulseRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetPulseResponse, error)
+	GetPulseWithResponse(ctx context.Context, options *GetPulseRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetPulseResp, error)
 
 	// RunQuery Run an aggregate query
 	RunQuery(ctx context.Context, options *RunQueryRequestOptions, reqEditors ...runtime.RequestEditorFn) (*RunQueryResponse, error)
@@ -19680,11 +19680,12 @@ func (c *Client) PatchPersonRelationship(ctx context.Context, options *PatchPers
 }
 
 // GetPulse Get today's Pulse
-func (c *Client) GetPulse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetPulseResponse, error) {
+func (c *Client) GetPulse(ctx context.Context, options *GetPulseRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetPulseResponse, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/pulse",
 		Method:     "GET",
+		Options:    options,
 	}
 
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)

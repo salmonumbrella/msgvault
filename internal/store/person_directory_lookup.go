@@ -76,7 +76,7 @@ func (s *Store) DirectoryPeopleForParticipantsAtContext(
 				return err
 			}
 		}
-		if err := s.hydrateDirectoryCadenceTx(ctx, tx, candidates, evaluatedAt); err != nil {
+		if err := s.hydrateDirectoryCadenceTx(ctx, tx, candidates, evaluatedAt, false); err != nil {
 			return err
 		}
 		byPerson := make(map[int64]DirectoryPersonSummary, len(candidates))

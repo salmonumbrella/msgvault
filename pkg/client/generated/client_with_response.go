@@ -31887,11 +31887,12 @@ func (c *Client) PatchPersonRelationshipWithResponse(ctx context.Context, option
 }
 
 // GetPulse Get today's Pulse
-func (c *Client) GetPulseWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetPulseResp, error) {
+func (c *Client) GetPulseWithResponse(ctx context.Context, options *GetPulseRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetPulseResp, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/pulse",
 		Method:     "GET",
+		Options:    options,
 	}
 
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
@@ -31927,11 +31928,11 @@ func (c *Client) GetPulseWithResponse(ctx context.Context, reqEditors ...runtime
 			}
 		}
 		return out, nil
-	case 503:
-		out.JSON503 = new(GetPulseErrorResponse)
+	case 400:
+		out.JSON400 = new(GetPulseErrorResponse)
 		bodyBytes := resp.Content
 		if len(bodyBytes) > 0 {
-			if err := json.Unmarshal(bodyBytes, out.JSON503); err != nil {
+			if err := json.Unmarshal(bodyBytes, out.JSON400); err != nil {
 				return out, &runtime.ResponseDecodeError{
 					StatusCode:    resp.StatusCode,
 					ContentType:   resp.Headers.Get("Content-Type"),
@@ -31943,8 +31944,24 @@ func (c *Client) GetPulseWithResponse(ctx context.Context, reqEditors ...runtime
 			}
 		}
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 503:
+		out.JSON503 = new(GetPulseErrorResponseJSON)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON503); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "GetPulseErrorResponseJSON",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	default:
-		out.JSONDefault = new(GetPulseErrorResponseJSON)
+		out.JSONDefault = new(GetPulseErrorResponseJSONDefault)
 		bodyBytes := resp.Content
 		if len(bodyBytes) > 0 {
 			if err := json.Unmarshal(bodyBytes, out.JSONDefault); err != nil {
@@ -31952,7 +31969,7 @@ func (c *Client) GetPulseWithResponse(ctx context.Context, reqEditors ...runtime
 					StatusCode:    resp.StatusCode,
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
-					TargetType:    "GetPulseErrorResponseJSON",
+					TargetType:    "GetPulseErrorResponseJSONDefault",
 					Body:          bodyBytes,
 					Err:           err,
 				}

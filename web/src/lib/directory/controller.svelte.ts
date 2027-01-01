@@ -568,7 +568,7 @@ async function settleSection<
     return { rejection };
   }
 }
-function mergeRows(current: DirectoryPerson[], incoming: DirectoryPerson[]): DirectoryPerson[] {
+export function mergeRows(current: DirectoryPerson[], incoming: DirectoryPerson[]): DirectoryPerson[] {
   const seen = new Set(current.map((row) => row.id));
   return [...current, ...incoming.filter((row) => !seen.has(row.id))];
 }

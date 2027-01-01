@@ -25,11 +25,12 @@ type DirectoryCadence struct {
 
 // DirectoryCadenceCoverage describes the matching roster before cadence filtering.
 type DirectoryCadenceCoverage struct {
-	Total     int `json:"total"`
-	NoList    int `json:"no_list"`
-	Unknown   int `json:"unknown"`
-	Scheduled int `json:"scheduled"`
-	Overdue   int `json:"overdue"`
+	Stale     bool `json:"-"`
+	Total     int  `json:"total"`
+	NoList    int  `json:"no_list"`
+	Unknown   int  `json:"unknown"`
+	Scheduled int  `json:"scheduled"`
+	Overdue   int  `json:"overdue"`
 }
 
 // DirectoryReachOutContext is optional, independent context for integrations.
@@ -46,7 +47,7 @@ func directoryCadenceSort(order string) bool {
 	return order == DirectoryPeopleSortMostOverdue || order == DirectoryPeopleSortNextDue
 }
 
-func directoryCadence(state ContactState, values []contactFrequencyValue, hasDeath bool, now time.Time) DirectoryCadence {
+func directoryCadence(state ContactState, values []contactFrequencyValue, hasDeath bool, now time.Time, useStale bool) DirectoryCadence {
 	result := DirectoryCadence{Excluded: hasDeath, Status: CadenceUnknown, Stale: state.Stale}
 	if len(values) != 1 || !values[0].Valid || values[0].Days <= 0 {
 		return result
@@ -54,7 +55,7 @@ func directoryCadence(state ContactState, values []contactFrequencyValue, hasDea
 	days := values[0].Days
 	result.FrequencyDays = &days
 	result.List = contactcadence.ListForDays(days)
-	if state.Stale {
+	if state.Stale && !useStale {
 		return result
 	}
 	deriveContactCadence(&state, values, hasDeath, now)
@@ -72,7 +73,7 @@ func directoryCadence(state ContactState, values []contactFrequencyValue, hasDea
 
 // hydrateDirectoryCadenceTx reads bounded metadata batches, never message bodies
 // or per-person contact-state queries. The global projection barrier is read once.
-func (s *Store) hydrateDirectoryCadenceTx(ctx context.Context, tx *loggedTx, candidates []directoryPersonCandidate, now time.Time) error {
+func (s *Store) hydrateDirectoryCadenceTx(ctx context.Context, tx *loggedTx, candidates []directoryPersonCandidate, now time.Time, useStale bool) error {
 	if len(candidates) == 0 {
 		return nil
 	}
@@ -116,7 +117,8 @@ func (s *Store) hydrateDirectoryCadenceTx(ctx context.Context, tx *loggedTx, can
 				stale = stale || direct != 0
 			}
 			person := &chunk[byID[id]].summary
-			person.Cadence = directoryCadence(ContactState{LastContactAt: utcNullTimePointer(last), Stale: stale}, frequencies[id], hasDeath[id], now)
+			// An unstamped row may cover only part of the contact history.
+			person.Cadence = directoryCadence(ContactState{LastContactAt: utcNullTimePointer(last), Stale: stale}, frequencies[id], hasDeath[id], now, useStale && identity.Int64 > 0)
 			person.LastContactChannel = channel.String
 		}
 		err = rows.Err()
@@ -146,7 +148,7 @@ func (s *Store) directoryCadencePageTx(ctx context.Context, tx *loggedTx, query 
 	if err != nil {
 		return nil, err
 	}
-	if err = s.hydrateDirectoryCadenceTx(ctx, tx, candidates, now); err != nil {
+	if err = s.hydrateDirectoryCadenceTx(ctx, tx, candidates, now, query.useStaleCadence); err != nil {
 		return nil, err
 	}
 	coverage := &DirectoryCadenceCoverage{}
@@ -166,6 +168,7 @@ func (s *Store) directoryCadencePageTx(ctx context.Context, tx *loggedTx, query 
 				coverage.Unknown++
 			default:
 				coverage.Scheduled++
+				coverage.Stale = coverage.Stale || cadence.Stale
 			}
 			if cadence.Status == CadenceOverdue {
 				coverage.Overdue++
@@ -211,7 +214,7 @@ func (s *Store) directoryCadencePageTx(ctx context.Context, tx *loggedTx, query 
 	}
 	if after != nil {
 		index := slices.IndexFunc(eligible, func(c directoryPersonCandidate) bool { return c.summary.ID == after.PersonID })
-		if index < 0 || after.Quality != eligible[index].quality || after.AnchorHash != directoryCadenceAnchorHash(eligible[index]) {
+		if index < 0 || after.Quality != eligible[index].quality || after.AnchorHash != query.directoryCadenceAnchorHash(eligible[index]) {
 			return nil, ErrInvalidDirectoryCursor
 		}
 		eligible = eligible[index+1:]
@@ -219,7 +222,7 @@ func (s *Store) directoryCadencePageTx(ctx context.Context, tx *loggedTx, query 
 	page := &DirectoryPeoplePage{People: []DirectoryPersonSummary{}, CadencePresets: contactcadence.Presets(), CadenceCoverage: coverage}
 	if len(eligible) > query.limit {
 		last := eligible[query.limit-1]
-		page.NextCursor, err = encodeDirectoryPeopleCursor(directoryPeopleCursor{Version: directoryCursorVersion, Fingerprint: query.fingerprint, Quality: last.quality, PersonID: last.summary.ID, AnchorHash: directoryCadenceAnchorHash(last), EvaluatedAt: now.Format(time.RFC3339Nano)})
+		page.NextCursor, err = encodeDirectoryPeopleCursor(directoryPeopleCursor{Version: directoryCursorVersion, Fingerprint: query.fingerprint, Quality: last.quality, PersonID: last.summary.ID, AnchorHash: query.directoryCadenceAnchorHash(last), EvaluatedAt: now.Format(time.RFC3339Nano)})
 		if err != nil {
 			return nil, err
 		}
@@ -234,9 +237,9 @@ func (s *Store) directoryCadencePageTx(ctx context.Context, tx *loggedTx, query 
 	return page, nil
 }
 
-func directoryCadenceAnchorHash(c directoryPersonCandidate) string {
+func (query normalizedDirectoryPeopleQuery) directoryCadenceAnchorHash(c directoryPersonCandidate) string {
 	cadence := c.summary.Cadence
-	key := fmt.Sprintf("%s/%v/%t/", c.sortKey, cadence.FrequencyDays != nil, cadence.Stale)
+	key := fmt.Sprintf("%s/%v/%t/", c.sortKey, cadence.FrequencyDays != nil, cadence.Stale && !query.useStaleCadence)
 	if cadence.FrequencyDays != nil {
 		key += strconv.FormatInt(*cadence.FrequencyDays, 10)
 	}

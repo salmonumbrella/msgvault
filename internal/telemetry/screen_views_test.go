@@ -213,6 +213,7 @@ func exerciseDailyViewRollover(t *testing.T, opts Options) {
 		report := func() {
 			for _, body := range []string{
 				`{"event":"screen_viewed","properties":{"screen":"settings","surface":"web"}}`,
+				`{"event":"screen_viewed","properties":{"screen":"pulse","surface":"web"}}`,
 				`{"event":"message_opened","properties":{"surface":"web"}}`,
 			} {
 				require.Equal(t, http.StatusAccepted, screenRequest(t.Context(), h, body).Code)
@@ -227,6 +228,6 @@ func exerciseDailyViewRollover(t *testing.T, opts Options) {
 		for _, event := range batchEvents(t, stub) {
 			counts[fmt.Sprint(event["event"])]++
 		}
-		assert.Equal(t, map[string]int{EventScreenViewed: 2, EventMessageOpened: 2}, counts)
+		assert.Equal(t, map[string]int{EventScreenViewed: 4, EventMessageOpened: 2}, counts)
 	})
 }

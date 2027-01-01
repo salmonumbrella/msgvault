@@ -104,6 +104,7 @@ export type TimelineTab = 'day' | 'person' | 'around';
 
 export type ExploreWorkspace =
   | 'everything'
+  | 'pulse'
   | 'timeline'
   | 'files'
   | 'relationships'

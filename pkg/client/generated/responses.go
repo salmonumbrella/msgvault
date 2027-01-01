@@ -3699,6 +3699,8 @@ type GetPulseErrorResponse = ErrorResponse
 
 type GetPulseErrorResponseJSON = ErrorResponse
 
+type GetPulseErrorResponseJSONDefault = ErrorResponse
+
 type RunQueryResponse = QueryResult
 
 type RunQueryResponseJSON = CacheBuildAccepted
@@ -8002,8 +8004,9 @@ type GetPulseResp struct {
 	Body         []byte
 	StatusCode   int
 	JSON200      *GetPulseResponse
-	JSON503      *GetPulseErrorResponse
-	JSONDefault  *GetPulseErrorResponseJSON
+	JSON400      *GetPulseErrorResponse
+	JSON503      *GetPulseErrorResponseJSON
+	JSONDefault  *GetPulseErrorResponseJSONDefault
 }
 
 type RunQueryResp struct {

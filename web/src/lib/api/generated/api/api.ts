@@ -222,6 +222,7 @@ import type {
   GetPersonRelationshipPathParameters,
   GetPersonStructuredProfilePathParameters,
   GetPersonTrackingPathParameters,
+  GetPulseParams,
   GetRelationshipTypePathParameters,
   GetSavedViewPathParameters,
   GetSettingsPeopleCodexLoginPathParameters,
@@ -4331,10 +4332,11 @@ export const patchPersonRelationship = (
  * @summary Get today's Pulse
  */
 export const getPulse = (
+  params?: GetPulseParams,
   options?: SecondParameter<typeof orvalFetch<PulseResponse>>,
 ) => {
   return orvalFetch<PulseResponse>(
-    { url: `/api/v1/pulse`, method: "GET" },
+    { url: `/api/v1/pulse`, method: "GET", params },
     options,
   );
 };
