@@ -353,10 +353,22 @@
     instance.on('click', (event) => {
       if (!pinLayer.contains(event.originalEvent.target as Node)) card = null;
     });
+    let [width, height] = [host.clientWidth, host.clientHeight];
     const sized = new ResizeObserver(() => {
-      if (!host.clientWidth || !host.clientHeight) return;
+      const { clientWidth, clientHeight } = host;
+      if (!clientWidth || !clientHeight) return;
+      const across = clientWidth / width;
+      const down = clientHeight / height;
+      // The list takes from one side of the map, so the zoom follows that side and keeps who is in view.
+      // Turning a phone changes both sides, and keeps the zoom.
+      const scale = across === 1 ? down : down === 1 ? across : 1;
+      [width, height] = [clientWidth, clientHeight];
+      // Read before the resize, which can move the map to keep the world filling it.
+      const view = { center: instance.getCenter(), zoom: instance.getZoom() + Math.log2(scale) };
       instance.resize();
       instance.setMinZoom(farthestZoom());
+      // The map goes no farther out than its farthest zoom.
+      if (scale !== 1) instance.jumpTo(view);
     });
     sized.observe(host);
     map = instance;

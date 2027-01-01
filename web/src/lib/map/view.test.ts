@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PlacedPerson } from '../api/generated/models/placedPerson';
-import { frame, inView, listOrder, urgentFact } from './view';
+import { frame, inView, listOrder, placeName, urgentFact } from './view';
 
 const point = (longitude: number, latitude: number) => ({ longitude, latitude });
 
@@ -33,6 +33,11 @@ describe('map bounds', () => {
 const person: PlacedPerson = {
   id: 1, display_name: 'Alex', address: 'Lisbon', organizations: [], pin_source: 'town_center', ...point(-9, 39)
 };
+
+it('names a place by its coordinates when the address has no words', () => {
+  expect(placeName(person)).toBe('Lisbon');
+  expect(placeName({ ...person, address: '' })).toBe('39, -9');
+});
 
 it('lists overdue people first and sorts each set by name', () => {
   const people = [

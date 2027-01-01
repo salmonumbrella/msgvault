@@ -159,11 +159,16 @@ test('filters by organization and limits the map to a link\'s people', async ({ 
 
 test('shows a person from the list and reopens on the last view', async ({ page }) => {
   await openMap(page);
-  await page.getByRole('button', { name: 'People in view' }).click();
-  // The list takes width from the map, which keeps its zoom, so fit the narrower map.
-  await expect(status(page)).toHaveText('No one in view');
-  await page.getByRole('button', { name: 'Fit all' }).first().click();
+  const before = await savedZoom(page);
+  const toggle = page.getByRole('button', { name: 'People in view' });
+  await toggle.click();
+  // Opening the list narrows the map without losing anyone from it.
+  await expect.poll(() => savedZoom(page)).toBeLessThan(before);
   await expect(status(page)).toHaveText('5 in view, of 5 on the map');
+  await toggle.click();
+  await expect.poll(() => savedZoom(page)).toBeCloseTo(before, 5);
+  await expect(status(page)).toHaveText('5 in view, of 5 on the map');
+  await toggle.click();
   await page.getByRole('complementary', { name: 'People in view' }).getByText('Eli Fictive').click();
   await expect(card(page)).toContainText('Eli Fictive');
   await expect(status(page)).toHaveText('1 in view, of 5 on the map');
@@ -177,7 +182,16 @@ test('shows a person from the list and reopens on the last view', async ({ page 
 test('stacks the list under the map on a phone and keeps the card inside', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openMap(page);
-  await page.getByRole('button', { name: 'People in view' }).click();
+  const before = await savedZoom(page);
+  const toggle = page.getByRole('button', { name: 'People in view' });
+  await toggle.click();
+  await expect.poll(() => savedZoom(page)).toBeLessThan(before);
+  await expect(status(page)).toHaveText('5 in view, of 5 on the map');
+  // Closing the list gives the space back, and the map returns to where it was.
+  await toggle.click();
+  await expect.poll(() => savedZoom(page)).toBeCloseTo(before, 5);
+  await expect(status(page)).toHaveText('5 in view, of 5 on the map');
+  await toggle.click();
   const list = page.getByRole('complementary', { name: 'People in view' });
   await list.getByText('Bo Sample').click();
   await expect(card(page)).toContainText('Overdue by 12 days');
@@ -198,7 +212,6 @@ for (const theme of ['light', 'dark'] as const) {
     await openMap(page);
     await setKitTheme(page, theme);
     await page.getByRole('button', { name: 'People in view' }).click();
-    await page.getByRole('button', { name: 'Fit all' }).first().click();
     await page.getByRole('complementary', { name: 'People in view' }).getByText('Eli Fictive').click();
     await expect(card(page)).toContainText('Eli Fictive');
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);

@@ -56,5 +56,5 @@ export function urgentFact(person: PlacedPerson, now?: Date): string {
 
 /** The place a person's card names. */
 export function placeName(person: PlacedPerson): string {
-  return person.matched_place || person.address;
+  return person.matched_place || person.address || `${person.latitude}, ${person.longitude}`;
 }
