@@ -173,10 +173,8 @@ func TestMCPAttributeProvenance(t *testing.T) {
 		return attributeAccept(), nil
 	}}, "2025-06-18")
 	for _, tc := range []struct{ source, actor, wantActor string }{
-		{"", "", "mcp"},
-		{" ", "  \t ", "mcp"},
 		{"user", "", "mcp"},
-		{"", "owner", "owner"},
+		{"", "  \t ", "mcp"},
 		{"user", "owner", "owner"},
 	} {
 		args := map[string]any{"person_id": person, "slug": store.AttributeSlugPrimaryChannel, "value": map[string]any{"type": "text", "text": "email"}}
@@ -201,6 +199,15 @@ func TestMCPAttributeProvenance(t *testing.T) {
 		assert.Equal(store.ProvenanceEnrichment, values[0].Source)
 		assert.Equal(tc.wantActor, *values[0].Actor)
 	}
+
+	// Exercise the backend directly because the SDK handler strips cached source.
+	args := map[string]any{"person_id": person, "slug": store.AttributeSlugPrimaryChannel, "source": "user", "value": map[string]any{"type": "text", "text": "phone"}}
+	result := attributeOperation(t, b, "set_person_attribute", args)
+	require.False(result.IsError)
+	values := attributeValues(t, st, person, store.AttributeSlugPrimaryChannel)
+	require.Len(values, 1)
+	assert.Equal("phone", *values[0].Value.Text)
+	assert.Equal(store.ProvenanceEnrichment, values[0].Source)
 }
 
 func TestMCPAttributePersonDefinitions(t *testing.T) {

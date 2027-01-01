@@ -96,6 +96,7 @@ func TestPersonRecordDisclosure(t *testing.T) {
 		disclosure, err := backend.OperationDisclosure(t.Context(), "patch_person_record", map[string]any{"person_id": id, "etag": current.ETag, "patch": patch})
 		require.NoError(t, err)
 		assert.Contains(t, disclosure, value)
+		assert.Contains(t, disclosure, `"source":"enrichment"`)
 	})
 	t.Run("current value selection", func(t *testing.T) {
 		var historyReads atomic.Int64
@@ -347,10 +348,11 @@ func TestPersonRecordLargeProfileAndSmallMedia(t *testing.T) {
 		for batch := range 2 {
 			// JSON writes this control character as six bytes, so four addresses
 			// exceed the 1 MiB inline response limit.
-			adds := make([]any, 2)
+			adds := make([]map[string]any, 2)
 			for i := range adds {
 				adds[i] = map[string]any{"address_kind": "postal", "free_text": fmt.Sprintf("address-%d-%d-%s", batch, i, strings.Repeat("\x01", 45000))}
 			}
+			adds[0]["envelope"] = map[string]any{"source": "user"}
 			result := call("patch_person_record", map[string]any{"person_id": id, "etag": etag, "patch": map[string]any{"addresses": map[string]any{"add": adds}}})
 			record := loopToolOutput[mcpserver.StructuredPersonRecord](t, result)
 			etag = record.ETag

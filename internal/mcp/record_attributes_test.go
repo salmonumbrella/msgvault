@@ -102,9 +102,6 @@ func TestPersonWriteSourceSchemas(t *testing.T) {
 	for _, name := range opts.OperationCapabilities {
 		tool := tools[name]
 		require.NotNil(t, tool)
-		input, err := json.Marshal(tool["inputSchema"])
-		require.NoError(t, err)
-		assert.NotContains(t, string(input), `"source"`, name)
 		output, err := json.Marshal(tool["outputSchema"])
 		require.NoError(t, err)
 		assert.Contains(t, string(output), `"source"`, name)
@@ -119,7 +116,7 @@ func TestAttributeToolRejectsArgumentsOutsideSchema(t *testing.T) {
 		args map[string]any
 	}{
 		{"create_attribute_definition", map[string]any{"definition": map[string]any{"object_type": "organization", "slug": "test", "label": "Test", "value_type": "text", "field_type": "text", "cardinality": "single"}}},
-		{"set_person_attribute", map[string]any{"person_id": 1, "slug": "example", "value": map[string]any{"type": "text", "text": "Example"}, "source": "user", "unexpected": true}},
+		{"set_person_attribute", map[string]any{"person_id": 1, "slug": "example", "value": map[string]any{"type": "text", "text": "Example"}, "unexpected": true}},
 		{"list_person_attributes", map[string]any{"person_id": "1"}},
 		{"list_person_attributes", map[string]any{"person_id": 1, "unexpected": true}},
 		{"list_person_attributes", map[string]any{"person_id": json.Number("1.0000000000000001")}},

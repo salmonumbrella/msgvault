@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"net/http/httptest"
 	"sync/atomic"
@@ -189,7 +190,12 @@ func TestPersonRecordCatalogRequiresCuratedWriteOptIn(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{"get_person_record", "get_person_record_history", "get_person_record_media"}, names(opts, true))
 	opts.OperationWriteFamilies = []OperationFamily{OperationFamilyCurated}
-	assert.Contains(t, names(opts, true), "patch_person_record")
+	patch := toolsByName(t, rawListTools(t, opts, true))["patch_person_record"]
+	require.NotNil(t, patch)
+	require.NotNil(t, patch["inputSchema"])
+	input, err := json.Marshal(patch["inputSchema"])
+	require.NoError(t, err)
+	assert.NotContains(t, string(input), `"source"`)
 }
 
 func TestBriefCatalogIsOwnerOnlyAndIndependentlyGated(t *testing.T) {
