@@ -19,6 +19,7 @@ export class ResearchController {
   private limit = $state(20);
   private personID?: number;
   private request?: AbortController;
+  private reading?: Promise<void>;
   private timer?: ReturnType<typeof setTimeout>;
   private retry?: { fingerprint: string; key: string };
   private saved = new SvelteSet<string>();
@@ -60,12 +61,19 @@ export class ResearchController {
     return this.request.signal;
   }
 
+  // A newer read replaces an older one, so a caller waits for the one that answers.
   async refresh(): Promise<void> {
     if (!this.personID || this.pending) return;
+    let read = this.reading = this.read(this.personID);
+    await read;
+    while (read !== this.reading) await (read = this.reading!);
+  }
+
+  private async read(personID: number): Promise<void> {
     const signal = this.begin();
     this.loading = true;
     try {
-      const { data, error } = await getPersonResearch({ id: this.personID }, { limit: this.limit }, { ...this.client, signal });
+      const { data, error } = await getPersonResearch({ id: personID }, { limit: this.limit }, { ...this.client, signal });
       if (signal.aborted) return;
       if (!data?.providers) {
         this.error = error?.message || 'Unable to load lookups.';

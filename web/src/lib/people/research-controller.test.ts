@@ -98,6 +98,26 @@ it.each([{ removed: ['Location'], kept: ['Role'] }, { removed: [], kept: [] }])(
   expect(changed).toHaveBeenCalledTimes(1);
 });
 
+it('finishes a write only after the read that replaced its own has answered', async () => {
+  const taken = { ...page, attempts: [{ outcome: 'Taken back: you said this is another person' }] };
+  let first!: (response: Response) => void;
+  let second!: (response: Response) => void;
+  const { controller, calls } = harness(Response.json(page), Response.json({ attempt_id: 3, removed: [], kept: [] }),
+    new Promise<Response>(done => { first = done; }), new Promise<Response>(done => { second = done; }));
+  await controller.setPerson(7);
+  let finished = false;
+  const write = controller.takeBack(3).then(() => { finished = true; });
+  await vi.waitFor(() => expect(calls).toHaveLength(3));
+  // The person page reloads after a write, which reads the history again.
+  const reread = controller.refresh();
+  first(Response.json(page));
+  await new Promise(done => setTimeout(done));
+  expect(finished).toBe(false);
+  second(Response.json(taken));
+  await Promise.all([write, reread]);
+  expect(controller.data).toEqual(taken);
+});
+
 it('drops late answers when the person changes', async () => {
   let resolve!: (response: Response) => void;
   const late = new Promise<Response>(done => { resolve = done; });
