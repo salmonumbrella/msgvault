@@ -652,7 +652,8 @@ it again. It also stays in your browser history.
 
 If a search in **People** ends in **No matches**, select **Ask about "…"** to ask
 the same words. The button needs three or more letters and does not appear for
-**Domains**.
+**Domains**. From any page, you can also type `?` and a question in the
+[command palette](#keyboard-controls), or choose **Ask about "…"** there.
 
 ## Saved views
 
@@ -944,6 +945,11 @@ organizations and last contact date when msgvault has them. If no result has
 the name you typed, **Create person** saves it as a new person and opens their
 page. The palette doesn't list senders you haven't saved. Search for them in
 **People** before creating someone who has already written to you.
+
+To ask about your saved people, type `?` and a question, such as
+`? who climbs`, and press `Enter`. The [Ask](#ask) page opens with the answer.
+Without the `?`, three or more letters also offer **Ask about "…"** after the
+archive search.
 
 Before you type, **Recent** starts with the last three people you opened or
 created from the palette. This list is kept only in this browser.
