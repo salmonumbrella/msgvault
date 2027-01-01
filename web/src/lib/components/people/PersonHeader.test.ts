@@ -7,7 +7,7 @@ import type { DirectoryReadBundle } from '../../directory/models';
 import { DirectoryProfileController } from '../../directory/profile-controller.svelte';
 import { emptyProfile } from '../../directory/profile-fixtures.test-support';
 import PersonHeader from './PersonHeader.svelte';
-import { fakeImageCodec, photo, point } from '../../people/person-header-fixtures.test-support';
+import { fakeImageCodec, frequencyDefinition, photo, point } from '../../people/person-header-fixtures.test-support';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -29,7 +29,7 @@ function setup(profile: Profile, failure?: { status: number; error: string }, da
   let revision = 1, nextID = 100;
   const etag = () => ({ headers: { ETag: `"person-7-r${revision}"` } });
   const definition = { id: 2, slug: 'pronouns', universal_id: '5260f45d-7647-4929-9f06-7ebd4d0bd654', is_active: true, options: {} };
-  const frequency = { id: 3, slug: 'frequency_2', universal_id: '34b52841-dcf5-40c6-a24e-628b049e85b2', value_type: 'integer', is_active: true, api_mutable: true, ui_creatable: true, ui_editable: true, cardinality: 'single' };
+  const frequency = frequencyDefinition('frequency_2');
   const interval = (value: number) => ({ id: ++nextID, definition_id: 3, value: { type: 'integer', integer: value } });
   const attributes = { person_id: 7, attributes: [
     { definition, current: [{ value: { type: 'text', text: 'they/them' } }], history: [] },

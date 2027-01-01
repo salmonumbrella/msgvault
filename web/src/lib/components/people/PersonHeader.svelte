@@ -132,7 +132,7 @@
   </div>
   <div class="actions">
     {#if profile && frequency && reminder}
-      {#key profile}<KeepInTouchMenu {profile} group={frequency} label={reminder.label} save={write => save(profile, write)} />{/key}
+      {#key profile}<KeepInTouchMenu {profile} group={frequency} trigger={reminder.trigger} label={reminder.label} save={write => save(profile, write)} />{/key}
     {/if}
     {@render actions?.()}
   </div>

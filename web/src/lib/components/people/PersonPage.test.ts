@@ -1,3 +1,4 @@
+import { frequencyDefinition } from '../../people/person-header-fixtures.test-support';
 import { collection, organizationProfile } from '../../directory/entity-fixtures.test-support';
 import { emptyProfile } from '../../directory/profile-fixtures.test-support';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
@@ -343,9 +344,9 @@ it('reports a stale header edit in the header while Details is open', async () =
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }
 });
 
-it('shows the new due date after a list is chosen', async () => {
+it('shows the new reminder after a list change and hides it if the next reread fails', async () => {
   const saved = { id: 7, revision: 1, display_name: 'Avery Example', participant_ids: [], vcard_uid: 'person-7', created_at: when, updated_at: when };
-  const definition = { id: 3, slug: 'contact_frequency', universal_id: '34b52841-dcf5-40c6-a24e-628b049e85b2', value_type: 'integer', is_active: true, api_mutable: true, ui_creatable: true, ui_editable: true, cardinality: 'single', options: {} };
+  const definition = frequencyDefinition();
   let current: object[] = [];
   const writes: Request[] = [];
   const client = createAPIClient(async input => {
@@ -360,6 +361,7 @@ it('shows the new due date after a list is chosen', async () => {
     if (path === '/api/v1/people/7/profile') return Response.json(emptyProfile(saved), { headers: { ETag: '"person-7-r1"' } });
     if (path === '/api/v1/people/7/attributes') return Response.json({ person_id: 7, attributes: [{ definition, current }] });
     if (path === '/api/v1/attribute-definitions') return Response.json({ definitions: [definition] });
+    if (path === '/api/v1/people/7/contact-state' && writes.length === 2) return new Response(null, { status: 500 });
     if (path === '/api/v1/people/7/contact-state') return Response.json({ person_id: 7, computed_at: when, interaction_count: 1, stale: false, cadence_status: 'overdue', ...(current.length ? { last_contact_at: '2020-01-01T12:00:00Z', cadence_due_at: '2020-03-01T12:00:00Z' } : {}) });
     if (path === '/api/v1/people/7/employments') return Response.json({ employments: [] });
     return meetingFixtureResponse(path) ?? Response.json({ rows: [] });
@@ -372,5 +374,13 @@ it('shows the new due date after a list is chosen', async () => {
     await fireEvent.click(screen.getByRole('menuitemradio', { name: 'List B · Every 2 months' }));
     expect((await screen.findByText(/Reach out: \d+ days overdue/)).closest('[role="note"]')).not.toBeNull();
     expect(await writes[0]!.json()).toEqual({ value: { type: 'integer', integer: 60 }, expected_value_id: 0, source: 'user' });
+    expect(view.container.querySelector('.kit-avatar__ring-arc')).not.toBeNull();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'List B' }));
+    await fireEvent.click(screen.getByRole('menuitemradio', { name: 'List A · Every 3 weeks' }));
+    await waitFor(() => expect(directory.detail?.errors.contactState).toBeTruthy());
+    expect(screen.getByRole('button', { name: 'List A' }).title).toContain('Due date unknown');
+    expect(screen.queryByText(/Reach out/)).toBeNull();
+    expect(view.container.querySelector('.kit-avatar__ring-arc')).toBeNull();
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }
 });

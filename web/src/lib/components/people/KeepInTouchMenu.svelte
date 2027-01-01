@@ -2,7 +2,6 @@
   import { appShortcuts, Menu, MenuContent, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger, NumberInput } from '@kenn-io/kit-ui';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import type { PersonAttributeGroup } from '../../api/generated/models';
-  import { cadenceList } from '../../directory/labels';
   import type { DirectoryProfileOperationBlocked } from '../../directory/models';
   import type { DirectoryProfileController } from '../../directory/profile-controller.svelte';
   import { DUE_WITHIN_MAX } from '../../explore/models';
@@ -10,9 +9,10 @@
   import Dialog from '../common/Dialog.svelte';
   import { canAddAttribute, canCloseAttribute, canEditAttribute } from '../directory/attribute-value';
 
-  let { profile, group, label, save }: {
+  let { profile, group, trigger, label, save }: {
     profile: DirectoryProfileController;
     group: PersonAttributeGroup;
+    trigger: string;
     /** The interval and its due date in words. */
     label: string;
     save: (write: () => Promise<void | DirectoryProfileOperationBlocked>) => Promise<boolean>;
@@ -48,7 +48,7 @@
 <div class="keep-in-touch" data-keep-in-touch>
   <Menu align="start" bind:open>
     <MenuTrigger title={days ? label : undefined}>
-      {days ? cadenceList({ frequency_days: days, list: CONTACT_LISTS.find(item => item.days === days)?.list }) : 'Keep in touch'}
+      {trigger}
       <ChevronDown size={12} aria-hidden="true" />
     </MenuTrigger>
     <MenuContent ariaLabel="Keep in touch">
