@@ -53,8 +53,8 @@
   const scope = $derived(domain ? { kind: 'domain' as const, domain } : controller.target === target && controller.canonicalID !== null ? { kind: 'person' as const, id: controller.canonicalID } : undefined);
   const profileID = $derived(durablePersonID ?? person?.profile?.id ?? null);
   const savedProfile = $derived(directory.selectedPersonID === profileID ? directory.profile : null);
-  // A failed reread would leave the previous due date.
-  const contactState = $derived(savedProfile && !directory.detail?.errors.contactState ? directory.detail?.contactState : undefined);
+  // A failed reread of either would leave or pair a wrong due date.
+  const contactState = $derived(savedProfile && !savedProfile.attributesError && !directory.detail?.errors.contactState ? directory.detail?.contactState : undefined);
   const savedEntity = $derived(profileID !== null && directory.selectedPersonID === profileID ? directory.entity : null);
   $effect(() => {
     void savedProfile;

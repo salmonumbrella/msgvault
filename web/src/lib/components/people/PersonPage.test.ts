@@ -383,3 +383,38 @@ it('shows the new reminder after a list change and hides it if the next reread f
     expect(view.container.querySelector('.kit-avatar__ring-arc')).toBeNull();
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }
 });
+
+it('hides the due date when a reread loads the contact state but not the interval', async () => {
+  const saved = { id: 7, revision: 1, display_name: 'Avery Example', participant_ids: [], vcard_uid: 'person-7', created_at: when, updated_at: when };
+  const definition = frequencyDefinition();
+  let rereading = false;
+  const client = createAPIClient(async input => {
+    const request = input instanceof Request ? input : new Request(input);
+    const path = new URL(request.url).pathname;
+    // Any save rereads the person; another client has shortened the interval by then.
+    if (request.method === 'PATCH') rereading = true;
+    if (path === '/api/v1/people/7') return Response.json(saved, { headers: { ETag: '"person-7-r1"' } });
+    if (path === '/api/v1/people/7/profile') return Response.json(emptyProfile(saved), { headers: { ETag: '"person-7-r1"' } });
+    if (path === '/api/v1/people/7/attributes' && rereading) return new Response(null, { status: 500 });
+    if (path === '/api/v1/people/7/attributes') return Response.json({ person_id: 7, attributes: [{ definition, current: [{ id: 11, definition_id: 3, value: { type: 'integer', integer: 60 } }] }] });
+    if (path === '/api/v1/attribute-definitions') return Response.json({ definitions: [definition] });
+    if (path === '/api/v1/people/7/contact-state') return Response.json({ person_id: 7, computed_at: when, interaction_count: 1, stale: false, cadence_status: 'overdue', last_contact_at: '2020-01-01T12:00:00Z', cadence_due_at: rereading ? '2020-01-22T12:00:00Z' : '2020-03-01T12:00:00Z' });
+    if (path === '/api/v1/people/7/employments') return Response.json({ employments: [] });
+    return meetingFixtureResponse(path) ?? Response.json({ rows: [] });
+  });
+  const controller = new RelationshipsController(client, () => 'UTC'), directory = new DirectoryController(client);
+  await directory.loadSelection(7);
+  const view = render(PersonPage, { props: { client, directory, controller, target: null, durablePersonID: 7, filesOpen: false, predicate: {}, onFilesToggle: vi.fn(), onFiltersChange: vi.fn(), onReconcilePersonMerge: context => controller.reconcilePersonMerge(context) } });
+  try {
+    expect(screen.getByRole('button', { name: /^List B · Overdue/ })).toBeDefined();
+    const header = screen.getByRole('heading', { level: 2, name: 'Avery Example' }).closest('header')!;
+    await fireEvent.click(within(header).getByRole('button', { name: '+ tag' }));
+    const field = within(header).getByRole('textbox', { name: 'Add tags' });
+    await fireEvent.input(field, { target: { value: 'climbing' } });
+    await fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => expect(directory.profile?.attributesError).toBeTruthy());
+    expect(screen.getByRole('button', { name: 'List B · Due date unknown' })).toBeDefined();
+    expect(screen.queryByText(/Reach out/)).toBeNull();
+    expect(view.container.querySelector('.kit-avatar__ring-arc')).toBeNull();
+  } finally { view.unmount(); controller.destroy(); directory.destroy(); }
+});
