@@ -63,6 +63,19 @@ it('sends six DELETEs once when the ten-second Undo expires', async () => {
   })));
 });
 
+it('sends all three staged DELETEs before the first response arrives', async () => {
+  const { history, fetchFn, latest } = setup();
+  const first = heldResponse();
+  fetchFn.mockReturnValueOnce(first.promise).mockImplementation(async () => new Response(null, { status: 204 }));
+  for (const entry of six.slice(0, 3)) history.remove(entry);
+  latest().expire();
+  await vi.waitFor(() => expect(fetchFn).toHaveBeenCalled());
+  const sent = fetchFn.mock.calls.map(([req]) => (req as Request).method);
+  first.resolve(new Response(null, { status: 204 }));
+  await history.settle();
+  expect(sent).toEqual(['DELETE', 'DELETE', 'DELETE']);
+});
+
 it('keeps a re-asked question without extending Undo for the others', async () => {
   const { history, fetchFn, latest } = setup();
   fetchFn.mockResolvedValueOnce(Response.json(row)).mockResolvedValueOnce(new Response(null, { status: 204 }));
@@ -136,10 +149,31 @@ it('keeps Lisbon when Undo expires while its new save is in flight', async () =>
   expect(history.entries).toEqual([row]);
 });
 
-it('waits for the current save and stops its busy retries before clearing', async () => {
+it('keeps the busy and queued questions saved when Clear is refused', async () => {
+  const { history, fetchFn } = setup();
+  const post = heldResponse();
+  const saved: string[] = [];
+  fetchFn.mockReturnValueOnce(post.promise).mockImplementation(async input => {
+    const request = input as Request;
+    if (request.method === 'DELETE') return busy();
+    const { question } = await request.json();
+    saved.push(question);
+    return Response.json(question === row.question ? row : other);
+  });
+  const first = history.save(row.question, 2);
+  await vi.waitFor(() => expect(fetchFn).toHaveBeenCalledOnce());
+  const second = history.save(other.question, 2);
+  const clear = history.clear();
+  post.resolve(busy());
+  await Promise.all([first, second]);
+  expect(await clear).toBe(false);
+  expect(saved).toEqual([row.question, other.question]);
+});
+
+it('finishes busy retries before clearing', async () => {
   const { history, fetchFn, latest } = setup();
   const post = heldResponse();
-  fetchFn.mockReturnValueOnce(post.promise).mockResolvedValueOnce(new Response(null, { status: 204 }));
+  fetchFn.mockReturnValueOnce(post.promise).mockResolvedValueOnce(Response.json(other)).mockResolvedValueOnce(new Response(null, { status: 204 }));
   history.remove(row);
   const save = history.save('Porto', 2);
   await vi.waitFor(() => expect(fetchFn).toHaveBeenCalledOnce());
@@ -150,7 +184,7 @@ it('waits for the current save and stops its busy retries before clearing', asyn
   expect(await clear).toBe(true);
   expect(latest().cancel).toHaveBeenCalledOnce();
   await history.settle();
-  expect(fetchFn.mock.calls.map(([req]) => (req as Request).method)).toEqual(['POST', 'DELETE']);
+  expect(fetchFn.mock.calls.map(([req]) => (req as Request).method)).toEqual(['POST', 'POST', 'DELETE']);
   expect(history.entries).toEqual([]);
 });
 

@@ -17,7 +17,6 @@ export class AskHistory {
   private cancelUndo?: () => void;
   private writes: Promise<unknown> = Promise.resolve();
   private deletes = new Set<Promise<boolean>>();
-  private generation = 0;
   entries = $derived(this.rows?.filter(({ id }) => !this.hidden.has(id)));
   failed = $state(false);
 
@@ -45,10 +44,9 @@ export class AskHistory {
   }
 
   async save(question: string, total: number) {
-    const generation = this.generation;
     const hidden = new Set(this.hidden);
     const saved = await this.enqueue(async () => {
-      for (let attempt = 0; attempt < 10 && generation === this.generation; attempt++) {
+      for (let attempt = 0; attempt < 10; attempt++) {
         const result = await saveAskHistory({ question, result_count: total }, this.writeClient()).catch(() => undefined);
         if (result?.data) {
           const { id } = result.data;
@@ -94,7 +92,6 @@ export class AskHistory {
   }
 
   clear() {
-    this.generation++;
     return this.enqueue(async () => {
       const result = await clearAskHistory(this.writeClient()).catch(() => undefined);
       if (!result?.response.ok) return false;
@@ -106,15 +103,21 @@ export class AskHistory {
     });
   }
 
+  private async deleteQuestion(id: number) {
+    if (!this.hidden.has(id)) return true;
+    const result = await deleteAskHistory({ id }, { ...this.writeClient(), keepalive: true }).catch(() => undefined);
+    if (result?.response.ok || result?.response.status === 404) return true;
+    this.hidden.delete(id);
+    showFlash('Could not delete question', { tone: 'danger' });
+    return false;
+  }
+
   async settle() {
-    for (const id of this.takeStaged()) {
+    const ids = this.takeStaged();
+    if (ids.length) {
       const request = this.enqueue(async () => {
-        if (!this.hidden.has(id)) return true;
-        const result = await deleteAskHistory({ id }, { ...this.writeClient(), keepalive: true }).catch(() => undefined);
-        if (result?.response.ok || result?.response.status === 404) return true;
-        this.hidden.delete(id);
-        showFlash('Could not delete question', { tone: 'danger' });
-        return false;
+        const results = await Promise.all(ids.map(id => this.deleteQuestion(id)));
+        return results.every(Boolean);
       });
       this.deletes.add(request);
       void request.then(() => this.deletes.delete(request));
