@@ -1,6 +1,6 @@
 import { showFlash } from '@kenn-io/kit-ui';
 import { tick } from 'svelte';
-import { SvelteSet } from 'svelte/reactivity';
+import { SvelteMap } from 'svelte/reactivity';
 import type { APIClient } from './api/client';
 import { clearAskHistory, deleteAskHistory, listAskHistory, pinAskHistory, saveAskHistory } from './api/generated/api/api';
 import type { AskHistoryEntry } from './api/generated/models';
@@ -12,7 +12,7 @@ export class AskHistory {
   asked?: string;
   private rows = $state.raw<AskHistoryEntry[]>();
   private view?: symbol;
-  private hidden = new SvelteSet<number>();
+  private hidden = new SvelteMap<number, symbol>();
   private staged: number[] = [];
   private cancelUndo?: () => void;
   private writes: Promise<unknown> = Promise.resolve();
@@ -44,13 +44,13 @@ export class AskHistory {
   }
 
   async save(question: string, total: number) {
-    const hidden = new Set(this.hidden);
+    const hidden = new Map(this.hidden);
     const saved = await this.enqueue(async () => {
       for (let attempt = 0; attempt < 10; attempt++) {
         const result = await saveAskHistory({ question, result_count: total }, this.writeClient()).catch(() => undefined);
         if (result?.data) {
           const { id } = result.data;
-          if (hidden.has(id)) {
+          if (hidden.has(id) && hidden.get(id) === this.hidden.get(id)) {
             this.hidden.delete(id);
             this.staged = this.staged.filter(entry => entry !== id);
             if (!this.staged.length) this.takeStaged();
@@ -71,7 +71,7 @@ export class AskHistory {
   }
 
   remove({ id }: AskHistoryEntry) {
-    this.hidden.add(id);
+    this.hidden.set(id, Symbol());
     this.staged.push(id);
     const message = this.staged.length === 1 ? 'Question deleted' : 'Questions deleted';
     const undo = async () => {

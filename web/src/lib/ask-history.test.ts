@@ -133,6 +133,27 @@ it('sends a newer delete even when an earlier save finishes during Undo', async 
   expect(history.entries).toEqual([]);
 });
 
+it('honors a second delete after Undo while a re-ask is in flight', async () => {
+  const { history, fetchFn, latest } = setup();
+  const post = heldResponse();
+  fetchFn.mockResolvedValueOnce(Response.json({ entries: [row] }))
+    .mockReturnValueOnce(post.promise)
+    .mockResolvedValueOnce(Response.json({ entries: [row] }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  await history.load();
+  history.remove(row);
+  const save = history.save(row.question, 2);
+  await vi.waitFor(() => expect(fetchFn).toHaveBeenCalledTimes(2));
+  await latest().undo();
+  history.remove(row);
+  post.resolve(Response.json(row));
+  await save;
+  latest().expire();
+  await history.settle();
+  expect(fetchFn.mock.calls.map(([req]) => (req as Request).method)).toEqual(['GET', 'POST', 'GET', 'DELETE']);
+  expect(history.entries).toEqual([]);
+});
+
 it('keeps Lisbon when Undo expires while its new save is in flight', async () => {
   const { history, fetchFn, latest } = setup();
   const post = heldResponse();
