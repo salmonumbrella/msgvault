@@ -1,3 +1,3 @@
 ### Bug fixes
 
-- Messenger imports now treat photos and other attachments as missing when a linked folder points outside the export. Files from that folder stay out of your archive.
+- Messenger imports no longer copy messages, photos or other attachments through links that lead outside the export. A photo reached through such a link is treated as missing. Copies from earlier imports stay in your archive even if you import the export again.

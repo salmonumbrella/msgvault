@@ -907,16 +907,35 @@ func buildSnippet(body string) string {
 	return textcut.PrefixRunes(strings.TrimSpace(body), 200)
 }
 
-// storeFile leaves the placeholder intact if the file cannot be stored.
-func (a *pendingAttachment) storeFile(ctx context.Context, root, path, attachmentsDir string) {
-	if path == "" {
-		return
-	}
+func openExportFile(root, path string) (*os.File, error) {
 	name, err := filepath.Rel(root, path)
 	if err != nil {
-		return
+		return nil, err
 	}
 	f, _, err := fileutil.OpenRegularInDir(root, name)
+	return f, err
+}
+
+func readMessageFile(root, path string) ([]byte, error) {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	path, err = filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	f, err := openExportFile(root, path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	return io.ReadAll(f)
+}
+
+// storeFile leaves the placeholder intact if the file cannot be stored.
+func (a *pendingAttachment) storeFile(ctx context.Context, root, path, attachmentsDir string) {
+	f, err := openExportFile(root, path)
 	if err != nil {
 		return
 	}

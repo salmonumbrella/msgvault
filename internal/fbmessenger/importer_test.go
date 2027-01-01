@@ -488,6 +488,11 @@ func TestImportDYI_AttachmentStorageFailureDoesNotAddPlaceholderBesideStoredAtta
 	require.NoError(err)
 	wantHash := fmt.Sprintf("%x", sha256.Sum256(png))
 
+	// Older imports have no source part key. Only the file hash can match them.
+	_, err = st.DB().ExecContext(t.Context(), st.Rebind(
+		"UPDATE attachments SET source_part_key = NULL WHERE message_id = ?"), messageID)
+	require.NoError(err)
+
 	badAttachRoot := filepath.Join(t.TempDir(), "attachments-file")
 	require.NoError(os.WriteFile(badAttachRoot, []byte("not a directory"), 0600), "write bad attachment root")
 	opts.AttachmentsDir = badAttachRoot
@@ -625,40 +630,60 @@ func TestImportDYI_AttachmentPathEscapeRejected(t *testing.T) {
 	assertSyntheticAttachmentKey(t, ch)
 }
 
+func linkFixture(t *testing.T, path, destDir string) {
+	t.Helper()
+	target := filepath.Join(destDir, "original")
+	require.NoError(t, os.Rename(path, target))
+	if err := os.Symlink(target, path); err != nil {
+		t.Skipf("symlink not supported: %v", err)
+	}
+}
+
+func TestImportDYI_MessageSymlink(t *testing.T) {
+	for _, tc := range []struct {
+		name, fixture, link string
+		want                int
+	}{
+		{"section", "json_with_media", "inbox", 0},
+		{"JSON", "json_with_media", "inbox/bob_XYZ789/message_1.json", 0},
+		{"HTML", "html_with_media", "inbox/bob_XYZ789/message_1.html", 0},
+		{"E2EE", "e2ee_simple", "alice_1.json", 2}, // Only the unlinked group chat.
+		{"inside", "json_with_media", "inbox/bob_XYZ789/message_1.json", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			require.NoError(t, os.CopyFS(root, os.DirFS("testdata/"+tc.fixture)))
+			dest := t.TempDir()
+			if tc.name == "inside" {
+				dest = root
+			}
+			linkFixture(t, filepath.Join(root, "your_activity_across_facebook/messages", tc.link), dest)
+			st := testutil.NewTestStore(t)
+			importFixture(t, st, root)
+			assert.Equal(t, tc.want, countMessages(t, st, ""))
+		})
+	}
+}
+
 func TestImportDYI_AttachmentSymlinkRejected(t *testing.T) {
-	for _, tc := range []struct{ format, file, body string }{
-		{"JSON", "message_1.json", `{"participants":[{"name":"Zoe"},{"name":"Test User"}],"messages":[
-			{"sender_name":"Zoe","timestamp_ms":1600000000000,"type":"Generic",
-			"photos":[{"uri":"messages/inbox/alice_TEST/photos/photo.jpg"}]}]}`},
-		{"HTML", "message_1.html", `<div>Participants: Zoe, Test User</div>
-			<div>Zoe</div><div><img src="photos/photo.jpg"></div><div>Sep 13, 2020, 12:26 PM</div>`},
-		{"E2EE", "chat.json", `{"participants":["Zoe","Test User"],"threadName":"Zoe","messages":[
-			{"senderName":"Zoe","timestamp":1600000000000,"type":"Generic","media":[{"uri":"./photos/photo.jpg"}]}]}`},
+	for _, tc := range []struct{ fixture, media string }{
+		{"json_with_media", "inbox/bob_XYZ789/photos/tiny.png"},
+		{"html_with_media", "inbox/bob_XYZ789/photos/tiny.png"},
+		{"e2ee_simple", "media/photo.jpg"},
 	} {
 		for _, layout := range []string{"linked file", "linked folder", "regular file"} {
-			t.Run(tc.format+"/"+layout, func(t *testing.T) {
-				root, chat := messengerThreadDir(t)
-				if tc.format == "E2EE" {
-					chat = root
+			t.Run(tc.fixture+"/"+layout, func(t *testing.T) {
+				root := t.TempDir()
+				require.NoError(t, os.CopyFS(root, os.DirFS("testdata/"+tc.fixture)))
+				photo := filepath.Join(root, "your_activity_across_facebook/messages", tc.media)
+				data, err := os.ReadFile(photo)
+				require.NoError(t, err)
+				switch layout {
+				case "linked file":
+					linkFixture(t, photo, t.TempDir())
+				case "linked folder":
+					linkFixture(t, filepath.Dir(photo), t.TempDir())
 				}
-				require.NoError(t, os.WriteFile(filepath.Join(chat, tc.file), []byte(tc.body), 0600))
-				photos := filepath.Join(chat, "photos")
-				if layout != "linked folder" {
-					require.NoError(t, os.Mkdir(photos, 0700))
-				}
-				source := photos
-				if layout != "regular file" {
-					source = t.TempDir()
-					target, link := source, photos
-					if layout == "linked file" {
-						target, link = filepath.Join(source, "photo.jpg"), filepath.Join(photos, "photo.jpg")
-					}
-					if err := os.Symlink(target, link); err != nil {
-						t.Skipf("symlink not supported: %v", err)
-					}
-				}
-				data := []byte("photo contents")
-				require.NoError(t, os.WriteFile(filepath.Join(source, "photo.jpg"), data, 0600))
 
 				st := testutil.NewTestStore(t)
 				dir := t.TempDir()
