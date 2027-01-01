@@ -22,25 +22,25 @@ type ModelUsageReport struct {
 type ModelUsageRow struct {
 	Day          string  `json:"day"`
 	Feature      string  `json:"feature"`
-	Provider     *string `json:"provider" nullable:"true"`
-	Model        *string `json:"model" nullable:"true"`
+	Provider     *string `json:"provider"`
+	Model        *string `json:"model"`
 	Calls        int64   `json:"calls"`
-	InputTokens  *int64  `json:"input_tokens" nullable:"true"`
-	OutputTokens *int64  `json:"output_tokens" nullable:"true"`
-	CostMicroUSD *int64  `json:"cost_micro_usd" nullable:"true"`
-	Failures     *int64  `json:"failures" nullable:"true"`
+	InputTokens  *int64  `json:"input_tokens"`
+	OutputTokens *int64  `json:"output_tokens"`
+	CostMicroUSD *int64  `json:"cost_micro_usd"`
+	Failures     *int64  `json:"failures"`
 }
 
 type ModelUsageCall struct {
 	Time                time.Time `json:"time"`
 	Feature             string    `json:"feature"`
 	Provider            string    `json:"provider"`
-	Model               *string   `json:"model" nullable:"true"`
+	Model               *string   `json:"model"`
 	Status              string    `json:"status"`
-	InputTokens         *int64    `json:"input_tokens" nullable:"true"`
-	OutputTokens        *int64    `json:"output_tokens" nullable:"true"`
-	CostMicroUSD        *int64    `json:"cost_micro_usd" nullable:"true"`
-	LatencyMilliseconds *int64    `json:"latency_milliseconds" nullable:"true"`
+	InputTokens         *int64    `json:"input_tokens"`
+	OutputTokens        *int64    `json:"output_tokens"`
+	CostMicroUSD        *int64    `json:"cost_micro_usd"`
+	LatencyMilliseconds *int64    `json:"latency_milliseconds"`
 	FailureClass        string    `json:"failure_class,omitempty"`
 }
 

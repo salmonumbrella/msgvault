@@ -32,7 +32,7 @@
   };
   // "(in / out)" stays together when a narrow column wraps the header.
   const TOKENS = 'Tokens (in\u00a0/\u00a0out)';
-  const timezone = browserTimeZone() || 'UTC';
+  const timezone = browserTimeZone();
   const year = String(new Date().getUTCFullYear());
 
   let days = $state('30');
@@ -285,14 +285,12 @@
   }
   /* Each table scrolls sideways in its own box, so the page never does. */
   .model-usage :global(.kit-scrollbox.usage-scroll) {
-    min-width: 0;
     border: 1px solid var(--border-muted);
     border-radius: var(--radius-md);
     /* Seven columns fit the settings card with slightly tighter cells. */
     --row-pad-inline: var(--space-3);
   }
   .model-usage :global(.usage-scroll .kit-scrollbox__viewport:focus-visible) {
-    outline: var(--focus-ring);
     outline-offset: -2px;
   }
   .model-usage :global(.usage-scroll .kit-table-wrapper),

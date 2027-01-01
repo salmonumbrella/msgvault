@@ -23,7 +23,6 @@ type modelUsageReader interface {
 }
 
 func (s *Server) handleSettingsModelUsage(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
 	days, ok, err := apiwire.QueryInt(r, "days")
 	if err != nil {
 		apiwire.RejectBadParam(w, err)
