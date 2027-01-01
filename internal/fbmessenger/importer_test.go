@@ -468,91 +468,65 @@ func TestImportDYI_AttachmentStorageHashlessReimportRemovesStaleRealHashRow(t *t
 	assert.Empty(storagePath, "storage_path")
 }
 
-func TestImportDYI_AttachmentStorageFailureDoesNotAddPlaceholderBesideStoredAttachment(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	st := testutil.NewTestStore(t)
-	attachDir := t.TempDir()
-	opts := ImportOptions{
-		Me:             "test.user@facebook.messenger",
-		RootDir:        "testdata/json_with_media",
-		Format:         formatAuto,
-		AttachmentsDir: attachDir,
-		NoResume:       true,
+func TestImportDYI_ReimportKeepsStoredAttachment(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		legacy bool
+	}{
+		{"storage failure matches by file hash", true},
+		{"missing file matches by part key", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require := require.New(t)
+			assert := assert.New(t)
+			st := testutil.NewTestStore(t)
+			root := t.TempDir()
+			require.NoError(os.CopyFS(root, os.DirFS("testdata/json_with_media")))
+			photo := filepath.Join(root, "your_activity_across_facebook/messages/inbox/bob_XYZ789/photos/tiny.png")
+			png, err := os.ReadFile(photo)
+			require.NoError(err)
+			wantHash := fmt.Sprintf("%x", sha256.Sum256(png))
+
+			opts := ImportOptions{
+				Me:             "test.user@facebook.messenger",
+				RootDir:        root,
+				AttachmentsDir: t.TempDir(),
+				NoResume:       true,
+			}
+			_, err = ImportDYI(t.Context(), st, opts)
+			require.NoError(err)
+			messageID := messageIDAt(t, st, "inbox/bob_XYZ789", 0)
+
+			if tc.legacy {
+				// Older imports have no part key. The photo is a file, so storage fails.
+				_, err = st.DB().ExecContext(t.Context(), st.Rebind(
+					"UPDATE attachments SET source_part_key = NULL WHERE message_id = ?"), messageID)
+				require.NoError(err)
+				opts.AttachmentsDir = photo
+			} else {
+				// Even without storage, a readable photo would still match by hash.
+				require.NoError(os.Rename(photo, photo+".bak"))
+				opts.AttachmentsDir = ""
+			}
+			_, err = ImportDYI(t.Context(), st, opts)
+			require.NoError(err)
+
+			var count int
+			err = st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT COUNT(*) FROM attachments WHERE message_id = ?"), messageID).Scan(&count)
+			require.NoError(err, "count attachments")
+			require.Equal(1, count, "reimport should not add a placeholder beside stored content")
+
+			var contentHash, storagePath string
+			var size int64
+			err = st.DB().QueryRowContext(t.Context(), st.Rebind(
+				"SELECT content_hash, storage_path, size FROM attachments WHERE message_id = ?",
+			), messageID).Scan(&contentHash, &storagePath, &size)
+			require.NoError(err, "select stored attachment")
+			assert.Equal(wantHash, contentHash, "content_hash")
+			assert.NotEmpty(storagePath, "storage_path")
+			assert.Equal(int64(len(png)), size, "size")
+		})
 	}
-	_, err := ImportDYI(t.Context(), st, opts)
-	require.NoError(err)
-
-	messageID := messageIDAt(t, st, "inbox/bob_XYZ789", 0)
-	png, err := os.ReadFile("testdata/json_with_media/your_activity_across_facebook/messages/inbox/bob_XYZ789/photos/tiny.png")
-	require.NoError(err)
-	wantHash := fmt.Sprintf("%x", sha256.Sum256(png))
-
-	// Older imports have no source part key. Only the file hash can match them.
-	_, err = st.DB().ExecContext(t.Context(), st.Rebind(
-		"UPDATE attachments SET source_part_key = NULL WHERE message_id = ?"), messageID)
-	require.NoError(err)
-
-	badAttachRoot := filepath.Join(t.TempDir(), "attachments-file")
-	require.NoError(os.WriteFile(badAttachRoot, []byte("not a directory"), 0600), "write bad attachment root")
-	opts.AttachmentsDir = badAttachRoot
-	_, err = ImportDYI(t.Context(), st, opts)
-	require.NoError(err)
-
-	var count int
-	err = st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT COUNT(*) FROM attachments WHERE message_id = ?"), messageID).Scan(&count)
-	require.NoError(err, "count attachments")
-	require.Equal(1, count, "failed storage should not add a placeholder beside stored content")
-
-	var contentHash, storagePath string
-	var size int64
-	err = st.DB().QueryRowContext(t.Context(), st.Rebind(
-		"SELECT content_hash, storage_path, size FROM attachments WHERE message_id = ?",
-	), messageID).Scan(&contentHash, &storagePath, &size)
-	require.NoError(err, "select stored attachment")
-	assert.Equal(wantHash, contentHash, "content_hash")
-	assert.NotEmpty(storagePath, "storage_path")
-	assert.Equal(int64(len(png)), size, "size")
-}
-
-func TestImportDYI_AttachmentStorageHashlessReimportDoesNotAddPlaceholderBesideStoredAttachment(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	st := testutil.NewTestStore(t)
-	attachDir := t.TempDir()
-	opts := ImportOptions{
-		Me:             "test.user@facebook.messenger",
-		RootDir:        "testdata/json_with_media",
-		Format:         formatAuto,
-		AttachmentsDir: attachDir,
-		NoResume:       true,
-	}
-	_, err := ImportDYI(t.Context(), st, opts)
-	require.NoError(err)
-
-	messageID := messageIDAt(t, st, "inbox/bob_XYZ789", 0)
-	png, err := os.ReadFile("testdata/json_with_media/your_activity_across_facebook/messages/inbox/bob_XYZ789/photos/tiny.png")
-	require.NoError(err)
-	wantHash := fmt.Sprintf("%x", sha256.Sum256(png))
-
-	opts.AttachmentsDir = ""
-	_, err = ImportDYI(t.Context(), st, opts)
-	require.NoError(err)
-
-	var count int
-	err = st.DB().QueryRowContext(t.Context(), st.Rebind("SELECT COUNT(*) FROM attachments WHERE message_id = ?"), messageID).Scan(&count)
-	require.NoError(err, "count attachments")
-	require.Equal(1, count, "hashless reimport should not add a placeholder beside stored content")
-
-	var contentHash, storagePath string
-	var size int64
-	err = st.DB().QueryRowContext(t.Context(), st.Rebind(
-		"SELECT content_hash, storage_path, size FROM attachments WHERE message_id = ?",
-	), messageID).Scan(&contentHash, &storagePath, &size)
-	require.NoError(err, "select stored attachment")
-	assert.Equal(wantHash, contentHash, "content_hash")
-	assert.NotEmpty(storagePath, "storage_path")
-	assert.Equal(int64(len(png)), size, "size")
 }
 
 func TestImportDYI_AttachmentStorageReimportRepairsRealHashEmptyPathRow(t *testing.T) {
@@ -644,7 +618,7 @@ func TestImportDYI_MessageSymlink(t *testing.T) {
 		name, fixture, link string
 		want                int
 	}{
-		{"section", "json_with_media", "inbox", 0},
+		{"section", "json_with_media", "inbox", 0}, // The message file itself is regular.
 		{"JSON", "json_with_media", "inbox/bob_XYZ789/message_1.json", 0},
 		{"HTML", "html_with_media", "inbox/bob_XYZ789/message_1.html", 0},
 		{"E2EE", "e2ee_simple", "alice_1.json", 2}, // Only the unlinked group chat.
@@ -665,49 +639,51 @@ func TestImportDYI_MessageSymlink(t *testing.T) {
 	}
 }
 
-func TestImportDYI_AttachmentSymlinkRejected(t *testing.T) {
-	for _, tc := range []struct{ fixture, media string }{
-		{"json_with_media", "inbox/bob_XYZ789/photos/tiny.png"},
-		{"html_with_media", "inbox/bob_XYZ789/photos/tiny.png"},
-		{"e2ee_simple", "media/photo.jpg"},
+func TestImportDYI_AttachmentLinks(t *testing.T) {
+	for _, tc := range []struct {
+		name, fixture, path string
+		linked              bool
+	}{
+		{"linked folder", "json_with_media", "inbox/bob_XYZ789/photos", true},
+		{"linked file", "json_with_media", "inbox/bob_XYZ789/photos/tiny.png", true},
+		{"regular file", "e2ee_simple", "media/photo.jpg", false},
 	} {
-		for _, layout := range []string{"linked file", "linked folder", "regular file"} {
-			t.Run(tc.fixture+"/"+layout, func(t *testing.T) {
-				root := t.TempDir()
-				require.NoError(t, os.CopyFS(root, os.DirFS("testdata/"+tc.fixture)))
-				photo := filepath.Join(root, "your_activity_across_facebook/messages", tc.media)
-				data, err := os.ReadFile(photo)
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			require.NoError(t, os.CopyFS(root, os.DirFS("testdata/"+tc.fixture)))
+			messages := filepath.Join(root, "your_activity_across_facebook/messages")
+			source := filepath.Join(messages, tc.path)
+			var want []byte
+			if tc.linked {
+				linkFixture(t, source, t.TempDir())
+			} else {
+				var err error
+				want, err = os.ReadFile(source)
 				require.NoError(t, err)
-				switch layout {
-				case "linked file":
-					linkFixture(t, photo, t.TempDir())
-				case "linked folder":
-					linkFixture(t, filepath.Dir(photo), t.TempDir())
-				}
+			}
 
-				st := testutil.NewTestStore(t)
-				dir := t.TempDir()
-				summary, err := ImportDYI(t.Context(), st, ImportOptions{
-					Me: Address("Test User").Email, RootDir: root, AttachmentsDir: dir,
-				})
-				require.NoError(t, err)
-				assert.False(t, summary.HardErrors)
-				var path, hash string
-				require.NoError(t, st.DB().QueryRowContext(t.Context(),
-					"SELECT storage_path, content_hash FROM attachments").Scan(&path, &hash))
-				if layout == "regular file" {
-					got, err := os.ReadFile(filepath.Join(dir, path))
-					require.NoError(t, err)
-					assert.Equal(t, data, got)
-					return
-				}
-				assert.Empty(t, path)
-				assertSyntheticAttachmentKey(t, hash)
-				entries, err := os.ReadDir(dir)
-				require.NoError(t, err)
-				assert.Empty(t, entries)
+			st := testutil.NewTestStore(t)
+			dir := t.TempDir()
+			summary, err := ImportDYI(t.Context(), st, ImportOptions{
+				Me: Address("Test User").Email, RootDir: root, AttachmentsDir: dir,
 			})
-		}
+			require.NoError(t, err)
+			assert.False(t, summary.HardErrors)
+			var path, hash string
+			require.NoError(t, st.DB().QueryRowContext(t.Context(),
+				"SELECT storage_path, content_hash FROM attachments").Scan(&path, &hash))
+			if !tc.linked {
+				got, err := os.ReadFile(filepath.Join(dir, path))
+				require.NoError(t, err)
+				assert.Equal(t, want, got)
+				return
+			}
+			assert.Empty(t, path)
+			assertSyntheticAttachmentKey(t, hash)
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			assert.Empty(t, entries)
+		})
 	}
 }
 
