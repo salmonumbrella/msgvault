@@ -17739,7 +17739,7 @@ func (c *Client) ReconnectGmailSourceWithResponse(ctx context.Context, options *
 	}
 }
 
-// ListMapPeople Locate saved people by their first current postal address
+// ListMapPeople List map locations for saved people from their postal addresses
 func (c *Client) ListMapPeopleWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListMapPeopleResp, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{
@@ -17815,7 +17815,7 @@ func (c *Client) ListMapPeopleWithResponse(ctx context.Context, reqEditors ...ru
 	}
 }
 
-// SearchMapPlaces Search offline for up to five towns
+// SearchMapPlaces Find up to five towns by name using built-in data
 func (c *Client) SearchMapPlacesWithResponse(ctx context.Context, options *SearchMapPlacesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SearchMapPlacesResp, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{

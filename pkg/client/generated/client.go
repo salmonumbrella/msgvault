@@ -739,11 +739,11 @@ type ClientInterface interface {
 	ReconnectGmailSource(ctx context.Context, options *ReconnectGmailSourceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ReconnectGmailSourceResponse, error)
 	ReconnectGmailSourceWithResponse(ctx context.Context, options *ReconnectGmailSourceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ReconnectGmailSourceResp, error)
 
-	// ListMapPeople Locate saved people by their first current postal address
+	// ListMapPeople List map locations for saved people from their postal addresses
 	ListMapPeople(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListMapPeopleResponse, error)
 	ListMapPeopleWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListMapPeopleResp, error)
 
-	// SearchMapPlaces Search offline for up to five towns
+	// SearchMapPlaces Find up to five towns by name using built-in data
 	SearchMapPlaces(ctx context.Context, options *SearchMapPlacesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SearchMapPlacesResponse, error)
 	SearchMapPlacesWithResponse(ctx context.Context, options *SearchMapPlacesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SearchMapPlacesResp, error)
 
@@ -12255,7 +12255,7 @@ func (c *Client) ReconnectGmailSource(ctx context.Context, options *ReconnectGma
 	return responseParser(ctx, resp)
 }
 
-// ListMapPeople Locate saved people by their first current postal address
+// ListMapPeople List map locations for saved people from their postal addresses
 func (c *Client) ListMapPeople(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListMapPeopleResponse, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{
@@ -12317,7 +12317,7 @@ func (c *Client) ListMapPeople(ctx context.Context, reqEditors ...runtime.Reques
 	return responseParser(ctx, resp)
 }
 
-// SearchMapPlaces Search offline for up to five towns
+// SearchMapPlaces Find up to five towns by name using built-in data
 func (c *Client) SearchMapPlaces(ctx context.Context, options *SearchMapPlacesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SearchMapPlacesResponse, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{

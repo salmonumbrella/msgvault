@@ -671,7 +671,7 @@ type SnoozeLoopQuery struct {
 }
 
 type SearchMapPlacesQuery struct {
-	// Q Town name or prefix, optionally followed by a region or country
+	// Q Town name or the start of one. Add a region, a country, or both after commas to narrow the search, as in King City, Ontario, Canada.
 	Q string `json:"q" validate:"required"`
 }
 

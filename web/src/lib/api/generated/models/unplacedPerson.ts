@@ -7,6 +7,7 @@ export interface UnplacedPerson {
   address: string;
   display_name: string;
   id: number;
+  /** no_town means the address has no town or address text to read; town_not_found means no known town matched */
   reason: UnplacedPersonReason;
   [key: string]: unknown;
 }

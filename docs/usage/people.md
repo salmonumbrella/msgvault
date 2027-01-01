@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-15"
+last_edited: "2027-01-01"
 title: People and Profiles
 description: Find people across your archive, keep their details together, and understand your contact history.
 ---
@@ -21,6 +21,7 @@ searchable.
 | See which conversations still need an answer | [Open loops](open-loops.md) |
 | Remember what they recently shared | [Person briefs](/docs/usage/people-briefs/) |
 | Review meeting time and recorded follow-ups | [Meeting activity](meetings.md#export-context-and-read-follow-ups) |
+| See where saved people live | [People map](#see-where-saved-people-live) |
 | Find files you exchanged | [Person files](#find-files-related-to-a-person) |
 | Keep profile facts current from messages | [Profile automation](/docs/usage/people-automation/) |
 | Look up public profile information | [External enrichment](/docs/usage/people-enrichment/) |
@@ -662,6 +663,27 @@ citations print `unverified sender`.
 
 The owner-only [HTTP endpoint](/docs/api-server/#find-who-knows-about-a-topic)
 provides the same result. See the [CLI options](/docs/cli-reference/#person-who-knows).
+
+## See where saved people live
+
+On unreleased `main`, the [map API](../api-server.md#get-apiv1mappeople) returns
+a map location for each saved person with a current postal address. msgvault uses
+coordinates saved with the address when it can read them. Otherwise it uses the
+center of the town in the address, found in a town list built into msgvault. The
+lookup runs on your msgvault server and sends no address to an outside service.
+
+Each person appears once, at their preferred current postal address, or the first
+one on their profile if none is preferred. Include the region and country, as in
+`King City, Ontario, Canada`. If several towns still match, msgvault picks the one with the most people. The response names the town
+it matched so you can spot a wrong guess, and lists the people it couldn't place.
+
+Addresses synced from an address book don't reach profiles yet, so those
+contacts don't appear. Add an address with `msgvault person create --address` or
+in the profile's **Details** tab in the Web UI.
+
+Town names and coordinates come from [GeoNames](https://www.geonames.org/),
+licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+msgvault selects and reformats the GeoNames data.
 
 ## Find files related to a person
 

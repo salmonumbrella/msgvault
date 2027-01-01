@@ -3074,6 +3074,7 @@ func (p PersonSummarySenderClassCeilingBasis) Validate() error {
 	}
 }
 
+// PlacedPersonPinSource saved_point uses coordinates saved with the address; town_center uses the center of the matched town
 type PlacedPersonPinSource string
 
 const (
@@ -3702,6 +3703,7 @@ func (t TelemetryEventResponseStatus) Validate() error {
 	}
 }
 
+// UnplacedPersonReason no_town means the address has no town or address text to read; town_not_found means no known town matched
 type UnplacedPersonReason string
 
 const (

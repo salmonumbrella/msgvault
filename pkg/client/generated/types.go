@@ -16368,13 +16368,17 @@ func (p Place) Validate() error {
 }
 
 type PlacedPerson struct {
-	Address      string                `json:"address" validate:"required"`
-	DisplayName  string                `json:"display_name" validate:"required"`
-	ID           int64                 `json:"id"`
-	Latitude     float64               `json:"latitude"`
-	Longitude    float64               `json:"longitude"`
-	MatchedPlace *string               `json:"matched_place,omitzero"`
-	PinSource    PlacedPersonPinSource `json:"pin_source" validate:"required"`
+	Address     string  `json:"address" validate:"required"`
+	DisplayName string  `json:"display_name" validate:"required"`
+	ID          int64   `json:"id"`
+	Latitude    float64 `json:"latitude"`
+	Longitude   float64 `json:"longitude"`
+
+	// MatchedPlace Matched town, region, and country; present only when pin_source is town_center
+	MatchedPlace *string `json:"matched_place,omitzero"`
+
+	// PinSource saved_point uses coordinates saved with the address; town_center uses the center of the matched town
+	PinSource PlacedPersonPinSource `json:"pin_source" validate:"required"`
 }
 
 func (p PlacedPerson) Validate() error {
@@ -20044,10 +20048,12 @@ func (t TriggerSyncResponse) Validate() error {
 }
 
 type UnplacedPerson struct {
-	Address     string               `json:"address" validate:"required"`
-	DisplayName string               `json:"display_name" validate:"required"`
-	ID          int64                `json:"id"`
-	Reason      UnplacedPersonReason `json:"reason" validate:"required"`
+	Address     string `json:"address" validate:"required"`
+	DisplayName string `json:"display_name" validate:"required"`
+	ID          int64  `json:"id"`
+
+	// Reason no_town means the address has no town or address text to read; town_not_found means no known town matched
+	Reason UnplacedPersonReason `json:"reason" validate:"required"`
 }
 
 func (u UnplacedPerson) Validate() error {

@@ -16318,8 +16318,10 @@ components:
           format: double
           type: number
         matched_place:
+          description: Matched town, region, and country; present only when pin_source is town_center
           type: string
         pin_source:
+          description: saved_point uses coordinates saved with the address; town_center uses the center of the matched town
           enum:
             - saved_point
             - town_center
@@ -19807,6 +19809,7 @@ components:
           format: int64
           type: integer
         reason:
+          description: no_town means the address has no town or address text to read; town_not_found means no known town matched
           enum:
             - no_town
             - town_not_found
@@ -28736,14 +28739,14 @@ paths:
           description: Error
       security:
         - apiKey: []
-      summary: Locate saved people by their first current postal address
+      summary: List map locations for saved people from their postal addresses
       tags:
         - API
   /api/v1/map/places:
     get:
       operationId: searchMapPlaces
       parameters:
-        - description: Town name or prefix, optionally followed by a region or country
+        - description: Town name or the start of one. Add a region, a country, or both after commas to narrow the search, as in King City, Ontario, Canada.
           in: query
           name: q
           required: true
@@ -28776,7 +28779,7 @@ paths:
           description: Error
       security:
         - apiKey: []
-      summary: Search offline for up to five towns
+      summary: Find up to five towns by name using built-in data
       tags:
         - API
   /api/v1/mcp-events/subscribe:

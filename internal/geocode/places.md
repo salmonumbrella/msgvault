@@ -2,14 +2,19 @@
 
 Derived from [GeoNames](https://www.geonames.org/), downloaded 2026-12-23
 under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-Download the three files from the [GeoNames dump](https://download.geonames.org/export/dump/)
-and run from this directory with paths to the downloaded files.
+To rebuild `places.tsv.gz`, download `cities1000.zip`, `admin1CodesASCII.txt`
+and `countryInfo.txt` from the
+[GeoNames dump](https://download.geonames.org/export/dump/). Then run this
+command from this directory, replacing each file name with the path to your
+download.
 
 ```sh
 go run ./cmd/gen-places cities1000.zip admin1CodesASCII.txt countryInfo.txt > places.tsv.gz
 ```
 
-The compressed TSV starts with country and first-level region codes and names.
-Town rows retain the main name, country and region key, latitude, longitude
-and population. A different ASCII spelling gets its own primary row.
-Only towns above 100,000 people include Latin-script aliases.
+The compressed, tab-separated file starts with the codes and names of countries,
+then of their regions, such as states and provinces. Each town row holds the
+town's name, its country and region code, latitude, longitude and population.
+If GeoNames spells the name differently in ASCII, a second row holds that
+spelling. Towns with more than 100,000 people also list their alternative names
+in Latin script.

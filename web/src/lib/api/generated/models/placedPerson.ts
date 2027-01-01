@@ -9,7 +9,9 @@ export interface PlacedPerson {
   id: number;
   latitude: number;
   longitude: number;
+  /** Matched town, region, and country; present only when pin_source is town_center */
   matched_place?: string;
+  /** saved_point uses coordinates saved with the address; town_center uses the center of the matched town */
   pin_source: PlacedPersonPinSource;
   [key: string]: unknown;
 }

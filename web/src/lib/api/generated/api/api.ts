@@ -2650,7 +2650,7 @@ export const reconnectGmailSource = (
   );
 };
 /**
- * @summary Locate saved people by their first current postal address
+ * @summary List map locations for saved people from their postal addresses
  */
 export const listMapPeople = (
   options?: SecondParameter<typeof orvalFetch<MapPeopleResponse>>,
@@ -2661,7 +2661,7 @@ export const listMapPeople = (
   );
 };
 /**
- * @summary Search offline for up to five towns
+ * @summary Find up to five towns by name using built-in data
  */
 export const searchMapPlaces = (
   params: SearchMapPlacesParams,

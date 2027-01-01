@@ -28,14 +28,14 @@ type PlacedPerson struct {
 
 	Latitude     float64 `json:"latitude"`
 	Longitude    float64 `json:"longitude"`
-	PinSource    string  `json:"pin_source" enum:"saved_point,town_center"`
-	MatchedPlace string  `json:"matched_place,omitzero"`
+	PinSource    string  `json:"pin_source" enum:"saved_point,town_center" doc:"saved_point uses coordinates saved with the address; town_center uses the center of the matched town"`
+	MatchedPlace string  `json:"matched_place,omitzero" doc:"Matched town, region, and country; present only when pin_source is town_center"`
 }
 
 type UnplacedPerson struct {
 	MapPerson
 
-	Reason string `json:"reason" enum:"no_town,town_not_found"`
+	Reason string `json:"reason" enum:"no_town,town_not_found" doc:"no_town means the address has no town or address text to read; town_not_found means no known town matched"`
 }
 
 type MapPeopleResponse struct {
@@ -48,13 +48,13 @@ type MapPlacesResponse struct {
 }
 
 func (resolve Routes) RegisterMapRoutes(api huma.API) {
-	people := apiwire.NewOperation("listMapPeople", http.MethodGet, "/map/people", "Locate saved people by their first current postal address")
+	people := apiwire.NewOperation("listMapPeople", http.MethodGet, "/map/people", "List map locations for saved people from their postal addresses")
 	people.Responses = apiwire.JSONResponsesFor[MapPeopleResponse](api)
 	apiwire.AddErrorResponses(api, people.Responses, http.StatusServiceUnavailable)
 	apiwire.RegisterRawRoute(api, people, resolve.bind((*Handler).handleMapPeople))
 
-	places := apiwire.NewOperation("searchMapPlaces", http.MethodGet, "/map/places", "Search offline for up to five towns")
-	places.Parameters = []*huma.Param{apiwire.QueryStringParam("q", "Town name or prefix, optionally followed by a region or country", true)}
+	places := apiwire.NewOperation("searchMapPlaces", http.MethodGet, "/map/places", "Find up to five towns by name using built-in data")
+	places.Parameters = []*huma.Param{apiwire.QueryStringParam("q", "Town name or the start of one. Add a region, a country, or both after commas to narrow the search, as in King City, Ontario, Canada.", true)}
 	places.Responses = apiwire.JSONResponsesFor[MapPlacesResponse](api)
 	apiwire.AddErrorResponses(api, places.Responses, http.StatusBadRequest, http.StatusServiceUnavailable)
 	apiwire.RegisterRawRoute(api, places, resolve.bind((*Handler).handleMapPlaces))
@@ -78,7 +78,7 @@ func (s *Handler) handleMapPlaces(w http.ResponseWriter, r *http.Request) {
 func (s *Handler) handleMapPeople(w http.ResponseWriter, r *http.Request) {
 	st, ok := s.Store.(MapStore)
 	if !ok {
-		apiwire.WriteError(w, http.StatusServiceUnavailable, "map_unavailable", "Map people are unavailable")
+		apiwire.WriteError(w, http.StatusServiceUnavailable, "map_unavailable", "The people map is unavailable")
 		return
 	}
 	rows, err := st.MapPeopleContext(r.Context())
