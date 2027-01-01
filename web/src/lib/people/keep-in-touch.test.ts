@@ -62,9 +62,10 @@ it.each([
   [{ year: 2020 }, '', {}, 'Died 2020'],
   [{}, 'Spring 2020', {}, 'Died Spring 2020'],
   [{ month: 3, day: 5 }, '--03-05', {}, 'Died --03-05'],
+  [{ month: 3, day: 5 }, undefined, {}, 'Died --03-05', '--03-05'],
   [{ year: 2020 }, '', { source: 'carddav_import' }, null],
-] as const)('shows only owner-entered death dates: %j %s %j', (date, date_text, overrides, expected) => {
+] as const)('shows only owner-entered death dates: %j %s %j', (date, date_text, overrides, expected, original_value: string = '') => {
   const profile = emptyProfile(person(7));
-  profile.dates.push({ person_id: 7, date_kind: 'death', date, date_text, original_value: '', envelope: envelope(1, overrides) });
+  profile.dates.push({ person_id: 7, date_kind: 'death', date, date_text, original_value, envelope: envelope(1, overrides) });
   expect(deathText(profile)).toBe(expected);
 });

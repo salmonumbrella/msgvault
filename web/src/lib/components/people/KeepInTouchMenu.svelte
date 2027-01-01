@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { appShortcuts, Menu, MenuContent, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger, NumberInput } from '@kenn-io/kit-ui';
+  import { appShortcuts, isComposingKey, Menu, MenuContent, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger, NumberInput } from '@kenn-io/kit-ui';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import type { PersonAttributeGroup } from '../../api/generated/models';
   import type { DirectoryProfileOperationBlocked } from '../../directory/models';
@@ -67,9 +67,9 @@
 </div>
 {#if entering}
   <Dialog title="Keep in touch" width="small" primaryLabel="Save" primaryDisabled={!valid} onprimary={saveEntered} onclose={() => entering = false}>
-    <label for={id}>Days between contacts</label>
+    <label for={id}>Days between contacts (1 to {DUE_WITHIN_MAX})</label>
     <!-- Without preventDefault, Enter would also press the button that gets focus back, and reopen the menu. -->
-    <NumberInput {id} bind:value={entered} min={1} max={DUE_WITHIN_MAX} block autofocus onkeydown={event => { if (event.key === 'Enter') { event.preventDefault(); saveEntered(); } }} />
+    <NumberInput {id} bind:value={entered} invalid={entered !== null && !valid} block autofocus onkeydown={event => { if (event.key === 'Enter' && !isComposingKey(event)) { event.preventDefault(); saveEntered(); } }} />
   </Dialog>
 {/if}
 

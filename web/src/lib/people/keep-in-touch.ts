@@ -25,7 +25,7 @@ export function deathText(profile: StructuredPersonProfile | undefined): string 
     date_kind === 'death' && envelope.source === 'user');
   if (!death) return null;
   // The formatter needs a year. Keep the saved text for yearless dates and free text.
-  const when = death.date?.year ? readablePartialDate(death.date) : death.date_text;
+  const when = death.date?.year ? readablePartialDate(death.date) : death.date_text || death.original_value;
   return when ? `${DATE_LABELS.death} ${when}` : DATE_LABELS.death;
 }
 

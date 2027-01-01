@@ -339,10 +339,23 @@ it('saves a custom number of days under the field\u2019s own name', async () => 
   await openMenu('Keep in touch');
   expect(screen.queryByRole('menuitem', { name: 'Stop' })).toBeNull();
   await fireEvent.click(screen.getByRole('menuitem', { name: 'Custom…' }));
-  const days = screen.getByRole('spinbutton', { name: 'Days between contacts' });
-  await fireEvent.input(days, { target: { value: '4000' } });
-  expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true);
+  const days = screen.getByRole('spinbutton', { name: 'Days between contacts (1 to 3660)' });
+  const save = screen.getByRole('button', { name: 'Save' });
+  await fireEvent.input(days, { target: { value: '1.5' } });
+  expect(days).toHaveProperty('value', '');
+  for (const value of ['4000', '0']) {
+    await fireEvent.focus(days);
+    await fireEvent.input(days, { target: { value } });
+    expect(save).toHaveProperty('disabled', true);
+    await fireEvent.blur(days);
+    expect(days).toHaveProperty('value', value);
+    expect(days.getAttribute('aria-invalid')).toBe('true');
+    expect(save).toHaveProperty('disabled', true);
+  }
   await fireEvent.input(days, { target: { value: '45' } });
+  await fireEvent.keyDown(days, { key: 'Enter', isComposing: true });
+  expect(writes).toHaveLength(0);
+  expect(screen.getByRole('spinbutton')).toBe(days);
   await fireEvent.keyDown(days, { key: 'Enter' });
   expect(await screen.findByRole('button', { name: 'Every 45 days' })).toBeDefined();
   expect(new URL(writes[0]!.url).pathname).toBe('/api/v1/people/7/attributes/frequency_2');
