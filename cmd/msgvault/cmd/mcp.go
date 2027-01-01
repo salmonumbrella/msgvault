@@ -668,9 +668,9 @@ func addMCPWriteFlags(cmd *cobra.Command, prefix string) {
 	flags.BoolVar(bind(&mcpConfirmSensitiveDrafts), prefix+"confirm-sensitive-drafts", false,
 		"Require MCP client confirmation before creating or editing drafts with likely sensitive content.")
 	flags.BoolVar(bind(&mcpAllowProfileWrites), prefix+"allow-profile-writes", false,
-		"Expose person promotion, display-name editing, and private Notes writes. Model tool calls "+
-			"can persist profile data, so enable this only for sessions where the user "+
-			"has explicitly authorized profile writes.")
+		"Expose person creation and promotion, display-name and contact-list changes, "+
+			"private Notes edits, dated notes, and reminder changes. Enable this only for "+
+			"sessions where the user has explicitly authorized profile writes.")
 	flags.BoolVar(bind(&mcpAllowIdentityDecisions), prefix+"allow-identity-decisions", false,
 		"Expose identity match accept/reject tools. Each call requires MCP client confirmation; the client must obtain user approval.")
 	flags.BoolVar(bind(&mcpAllowIdentityScoring), prefix+"allow-identity-scoring", false,

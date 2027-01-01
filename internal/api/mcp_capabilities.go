@@ -78,6 +78,7 @@ func mcpOperationDescribed(operationID string, mcpEventsEnabled bool) bool {
 		"getPersonProfile", "patchPerson", "createPerson", "enableLocalEmbeddings",
 		"listDeletions", "getDeletion", "explore", "preflightExploreSelection", "stageDeletion",
 		"createImportJob", "getImportJob",
+		"createDayEntry", "listReminders", "createPersonReminder", "completeReminder", "snoozeReminder",
 		"listCardDAVConnections", "listCardDAVBooks", "listCardDAVRuns", "getCardDAVStatus", "syncCardDAV",
 		"listCardDAVConflicts", "getCardDAVConflict", "updateCardDAVBookRoles", "resolveCardDAVConflict", "unpublishCardDAVPerson", "getCardDAVPublication",
 		"listLoops", "markLoopDone", "snoozeLoop", "reopenLoop",
