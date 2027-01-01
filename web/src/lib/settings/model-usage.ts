@@ -22,6 +22,8 @@ export interface UsageTotal {
   /** Some of the summed calls have a cost and others have none. */
   unpriced: boolean;
   failures: number | null;
+  /** Some of the summed calls have a failure count and others have none. */
+  uncounted: boolean;
 }
 
 export interface UsageGroup extends UsageTotal {
@@ -37,7 +39,9 @@ function add(sum: number | null, value: number | null): number | null {
 }
 
 export function totalUsage(rows: readonly ModelUsageRow[]): UsageTotal {
-  const total: UsageTotal = { calls: 0, input: null, output: null, cost: null, unpriced: false, failures: null };
+  const total: UsageTotal = {
+    calls: 0, input: null, output: null, cost: null, unpriced: false, failures: null, uncounted: false,
+  };
   for (const row of rows) {
     total.calls += row.calls;
     total.input = add(total.input, row.input_tokens);
@@ -46,6 +50,7 @@ export function totalUsage(rows: readonly ModelUsageRow[]): UsageTotal {
     total.failures = add(total.failures, row.failures);
   }
   total.unpriced = total.cost !== null && rows.some(row => row.cost_micro_usd === null);
+  total.uncounted = total.failures !== null && rows.some(row => row.failures === null);
   return total;
 }
 

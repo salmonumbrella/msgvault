@@ -62,7 +62,7 @@ describe('ModelUsageSettings', () => {
     expect(total('Calls')).toBe('14');
     expect(total('Tokens (in / out)')).toBe('1,500 / 250');
     expect(total('Estimated cost')).toBe('$0.62 some calls have no cost recorded');
-    expect(total('Failed calls')).toBe('3');
+    expect(total('Failed calls')).toBe('3 some calls have no failure count recorded');
     expect(screen.getByText(/Your provider's bill is the real cost\./)).toBeDefined();
 
     expect(cells('Usage by feature')).toEqual([
@@ -72,7 +72,7 @@ describe('ModelUsageSettings', () => {
     ]);
     expect(screen.getByText(/promise calls made before msgvault recorded each one, and calls for people since deleted or merged\./)).toBeDefined();
     expect(cells('Usage by day')).toEqual([
-      ['Mar 3', '11', '500 / 50', '$0.60 some calls have no cost recorded', '3'],
+      ['Mar 3', '11', '500 / 50', '$0.60 some calls have no cost recorded', '3 some calls have no failure count recorded'],
       ['Mar 2', '3', '1,000 / 200', '$0.02', '0'],
     ].map(([day, ...rest]) => [expect.stringContaining(day!), ...rest]));
 
@@ -92,10 +92,13 @@ describe('ModelUsageSettings', () => {
     expect(screen.queryByRole('heading', { name: 'Recent calls' })).toBeNull();
   });
 
-  it('says when the period has no calls', async () => {
-    open({ since: '2026-02-02', rows: [], recent: [] });
+  it('says when the period has no calls, and loading while the next period loads', async () => {
+    open({ since: '2026-02-02', rows: [], recent: [] }, new Promise<Response>(() => {}));
     expect(await screen.findByText('No model or lookup calls in this period.')).toBeDefined();
     expect(screen.queryByRole('table')).toBeNull();
+    await fireEvent.click(screen.getByRole('radio', { name: '90 days' }));
+    expect(screen.getByText('Loading…')).toBeDefined();
+    expect(screen.queryByText('No model or lookup calls in this period.')).toBeNull();
   });
 
   it('offers Retry after a failed load', async () => {

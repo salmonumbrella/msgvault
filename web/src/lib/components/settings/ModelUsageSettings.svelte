@@ -77,6 +77,10 @@
   {moneyText(total.cost)}{#if total.unpriced}{' '}<span class="sub">some calls have no cost recorded</span>{/if}
 {/snippet}
 
+{#snippet failures(total: Pick<UsageTotal, 'failures' | 'uncounted'>)}
+  {countText(total.failures)}{#if total.uncounted}{' '}<span class="sub">some calls have no failure count recorded</span>{/if}
+{/snippet}
+
 {#snippet provider(name: string | null, model: string | null)}
   {name ?? 'Not recorded'}{#if model}<span class="sub">{model}</span>{/if}
 {/snippet}
@@ -85,7 +89,7 @@
   <td class="number">{total.calls.toLocaleString()}</td>
   <td class="number">{tokensText(total.input, total.output)}</td>
   <td class="number cost">{@render cost(total)}</td>
-  <td class="number">{countText(total.failures)}</td>
+  <td class="number">{@render failures(total)}</td>
 {/snippet}
 
 <div class="model-usage" aria-busy={loading}>
@@ -95,7 +99,7 @@
 
   {#if failed}
     <EmptyState title="Can't load model usage" role="status"><Button label="Retry" onclick={() => void load()} /></EmptyState>
-  {:else if !report}
+  {:else if !report || (loading && report.rows.length === 0 && report.recent.length === 0)}
     <p class="muted" role="status">Loading…</p>
   {:else if report.rows.length === 0 && report.recent.length === 0}
     <EmptyState title="No model or lookup calls in this period." role="status" />
@@ -105,7 +109,7 @@
         <div><dt>Calls</dt><dd aria-label="Calls">{totals.calls.toLocaleString()}</dd></div>
         <div><dt>Tokens (in / out)</dt><dd aria-label="Tokens (in / out)">{tokensText(totals.input, totals.output)}</dd></div>
         <div><dt>Estimated cost</dt><dd aria-label="Estimated cost">{@render cost(totals)}</dd></div>
-        <div><dt>Failed calls</dt><dd aria-label="Failed calls">{countText(totals.failures)}</dd></div>
+        <div><dt>Failed calls</dt><dd aria-label="Failed calls">{@render failures(totals)}</dd></div>
       </dl>
       <p class="muted">Tokens and cost are estimates, usually on the high side. Your provider's bill is the real cost.</p>
     </div>
