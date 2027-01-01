@@ -540,6 +540,18 @@ it.each([
   expect(seen.filter(request => request.method !== 'GET')).toEqual([]);
 });
 
+it('offers link titles under People and says what fetching them reveals', async () => {
+  const doc = settingsDoc();
+  doc.settings.push(setting('people.notes.link_previews', 'enrichment', 'boolean', false, { label: 'Show titles for links in notes', restart_required: false }));
+  const { client, operationsController, onStatusChange } = fixture(doc);
+  render(SettingsWorkspace, { client, operationsController, onStatusChange, category: 'people_catalog' });
+
+  const toggle = await screen.findByRole('switch', { name: 'Show titles for links in notes' });
+  expect(document.getElementById(toggle.getAttribute('aria-describedby')!)?.textContent)
+    .toBe("Fetch the title of each web page linked in a note. The page's site sees this server's address.");
+  expect(toggle.compareDocumentPosition(screen.getByRole('region', { name: 'People lookups' }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
 it('keeps a People provider check through an unrelated settings save', async () => {
   let revision = '"s1"';
   let checked = false;

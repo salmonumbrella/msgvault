@@ -36,6 +36,18 @@ describe('NoteEntryCard', () => {
     expect(screen.getByRole('button', { name: 'via Person 8' })).toBeDefined();
   });
 
+  it('shows a stored title and its site in place of that address', () => {
+    const url = 'https://example.com/a8f3?ref=mail';
+    render(NoteEntryCard, { client: fakeClient(() => undefined).client, personID: 7, onChanged: vi.fn(), entry: entry(1, {
+      body: `She sent ${url}, then https://example.org/plain`, link_titles: { [url]: '<b>Garden</b> plan' },
+    }) });
+
+    const titled = screen.getByRole('link', { name: /Garden/ });
+    expect(titled.textContent).toBe('<b>Garden</b> planexample.com');
+    expect([titled.getAttribute('href'), titled.getAttribute('title')]).toEqual([url, url]);
+    expect(screen.getByRole('link', { name: 'https://example.org/plain' }).textContent).toBe('https://example.org/plain');
+  });
+
   it.each([
     // The removed mention leaves that person's page; the person written on stays.
     { body: 'Met @[Rowan Vale](person:12)', targets: [7, 12], sent: [7] },

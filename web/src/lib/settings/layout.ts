@@ -58,7 +58,10 @@ export const BLOCKS: Readonly<Partial<Record<CategoryID, readonly Block[]>>> = {
       ],
     },
   ],
-  people_catalog: [{ title: 'People lookups', rows: ['people.enrichment.enabled', 'people.enrichment.schedule'] }],
+  people_catalog: [
+    { description: "Fetch the title of each web page linked in a note. The page's site sees this server's address.", rows: ['people.notes.link_previews'] },
+    { title: 'People lookups', rows: ['people.enrichment.enabled', 'people.enrichment.schedule'] },
+  ],
   tasks: [
     {
       title: 'Kata',

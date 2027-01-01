@@ -96,7 +96,7 @@
   { label: 'Delete', danger: true, onselect: () => { failure = ''; deleting = true; } },
 ]}>
   <div class="meta">{kindLabel}{#if via}{' · '}<button type="button" data-link class="kit-control-states inline" onclick={() => onOpenPerson?.(via.id)}>via {via.name}</button>{/if}</div>
-  <div class="body">{#each segments as segment}{#if segment.kind === 'text'}{segment.text}{:else if segment.kind === 'link'}<a href={segment.url} target="_blank" rel="noopener noreferrer">{segment.url}</a>{:else if entry.person_ids.includes(segment.personID)}<button type="button" data-link class="kit-control-states inline" onclick={() => onOpenPerson?.(segment.personID)}>@{segment.label}</button>{:else}@{segment.label}{/if}{/each}</div>
+  <div class="body">{#each segments as segment}{#if segment.kind === 'text'}{segment.text}{:else if segment.kind === 'link'}{@const title = entry.link_titles?.[segment.url]}<a href={segment.url} class:titled={title} title={title ? segment.url : undefined} target="_blank" rel="noopener noreferrer">{#if title}<bdi>{title}</bdi><span class="meta">{new URL(segment.url).host}</span>{:else}{segment.url}{/if}</a>{:else if entry.person_ids.includes(segment.personID)}<button type="button" data-link class="kit-control-states inline" onclick={() => onOpenPerson?.(segment.personID)}>@{segment.label}</button>{:else}@{segment.label}{/if}{/each}</div>
 </DetailRow>
 
 {#if editing}
@@ -114,6 +114,7 @@
 <style>
   .meta { color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
   .body { white-space: pre-wrap; }
+  .titled { display: inline-flex; flex-direction: column; max-width: 100%; vertical-align: top; }
   /* Words in a line of text keep the line's height on touch screens too. */
   .inline.inline.inline { min-height: 0; }
   .fields { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-group); }
