@@ -1800,7 +1800,7 @@ func (s *Store) rebaseCardDAVImportedProjectionTx(
 		return false, err
 	}
 	if len(retired) > 0 {
-		if err := s.fillCardDAVAddressesTx(ctx, tx, resource, retired); err != nil {
+		if err := s.fillCardDAVAddressesTx(ctx, tx, 0, resource, retired); err != nil {
 			return false, err
 		}
 	}
@@ -2003,7 +2003,7 @@ func (s *Store) retireCardDAVAddressesTx(ctx context.Context, tx *loggedTx, reso
 	if err := s.finishCardDAVAddressChangeTx(ctx, tx, personID, clean); err != nil {
 		return err
 	}
-	return s.fillCardDAVAddressesTx(ctx, tx, resource, retired)
+	return s.fillCardDAVAddressesTx(ctx, tx, 0, resource, retired)
 }
 
 // retireCardDAVImportedProjectionTx retains source history and clears only the resource-owned scalar.

@@ -295,6 +295,17 @@ func TestCardDAVImportedAddressUpgrade(t *testing.T) {
 			require.Equal(t, state == "conflict remote" || state == "conflict local", len(conflicts) > 0)
 
 			switch state {
+			case "lookup only":
+				require.NoError(t, st.SetCardDAVBookRolesContext(ctx, book.ID, store.CardDAVBookRoles{IsSubscribed: true}, nil))
+				_, err = st.ApplyCardDAVSyncPlanContext(ctx, carddavrecord.SyncPlan{
+					AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
+					SyncRevision: carddavfixture.CurrentBook(t, st, book).SyncRevision, ReplaceAll: true, CompletesFullReconcile: true,
+					Upserts: []carddavrecord.RemoteResource{card},
+				})
+				require.NoError(t, err)
+				rows := storetest.MustPersonSnapshot(t, st, id).Profile.Addresses
+				require.Len(t, rows, 1)
+				assert.Equal(t, new("Lane"), rows[0].StreetAddress)
 			case "conflict remote":
 				c := conflicts[0]
 				remote := addressCard(book, "ada", "Road")

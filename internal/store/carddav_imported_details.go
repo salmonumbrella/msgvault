@@ -110,17 +110,21 @@ func (s *Store) importCardDAVAddressesTx(ctx context.Context, tx *loggedTx, pers
 
 func (s *Store) backfillCardDAVAddresses(ctx context.Context) error {
 	return s.withTxContext(ctx, func(tx *loggedTx) error {
-		return s.fillCardDAVAddressesTx(ctx, tx, nil, nil)
+		return s.fillCardDAVAddressesTx(ctx, tx, 0, nil, nil)
 	})
 }
 
 // A retired row may have stood in for an equal line in another book.
 // Read saved cards in resource order so the first remaining copy wins.
-func (s *Store) fillCardDAVAddressesTx(ctx context.Context, tx *loggedTx, source *carddavrecord.Resource, retired []PersonAddress) error {
+func (s *Store) fillCardDAVAddressesTx(ctx context.Context, tx *loggedTx, bookID int64, source *carddavrecord.Resource, retired []PersonAddress) error {
 	query := `SELECT r.id, r.address_book_id, r.person_id, r.href, r.local_hash
 		FROM carddav_resources r JOIN carddav_address_books b ON b.id = r.address_book_id
 		WHERE b.is_subscribed AND r.mapping_status = 'mapped' AND r.person_id IS NOT NULL`
 	var args []any
+	if bookID != 0 {
+		query += " AND r.address_book_id = ?"
+		args = append(args, bookID)
+	}
 	if source != nil {
 		query += " AND r.person_id = ? AND r.id <> ?"
 		args = append(args, *source.PersonID, source.ID)
