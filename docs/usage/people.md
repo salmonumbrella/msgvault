@@ -776,6 +776,14 @@ participant-attributable data instead of guessing; pass `--json` to inspect
 ambiguous or unrestored rows. An active merge prevents deletion of its current person; complete the split
 first.
 
+When a split returns a decision to the second person, it removes any automatic
+value or job still tied to that decision on the first person. A sweep may also
+have saved values on the first person using new evidence of its own between
+the merge and the split. Those values stay there. If the first person is
+untracked, deleting the message won't remove them and `person facts
+without-evidence` may miss them. Check the first person's automatic values
+after a split.
+
 Profiles with an active CardDAV publication cannot be merged. This keeps a local
 merge from silently reassigning a UID that an external address book is already
 syncing. Person merges, splits, display-name updates, identity links, and

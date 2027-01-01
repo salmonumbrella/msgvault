@@ -447,17 +447,19 @@ PERSON  NAME       FIELD       ROW  VALUE
 7       Ben Adler  location    81   Lisbon
 ```
 
-The list covers current attributes and jobs. It can also include a value that a
-sweep saved between a merge and its split. In an archive made with
-`create-subset`, it includes every automatic value, because subsets don't copy
+The list covers current attribute values and both current and past jobs.
+In an archive made with `create-subset`, it includes every automatic value, because subsets don't copy
 fact history. A value whose evidence is recorded but no longer supported isn't
 listed; use `evidence-status` for that.
 
 The command changes nothing, and the lost evidence can't be restored. Keep the
-values that are right. To remove a wrong one, pass its person ID and field to
-`attributes clear`, or its row ID to `employment delete`:
+values that are right. To clear an attribute, find the ordinal for the
+listed `ROW` and pass both numbers to `clear`. If the ordinal points to a
+different value, the command fails without changing anything.
 
-```bash
-msgvault person attributes clear 7 location
-msgvault employment delete 12
+```text
+msgvault person attributes list <person-id> --slug <field>
+msgvault person attributes clear <person-id> <field> --ordinal <n> --expected-value-id <ROW>
 ```
+
+To remove a job, use its row ID directly, for example `msgvault employment delete 12`.

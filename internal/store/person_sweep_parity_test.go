@@ -821,22 +821,19 @@ type parityResolutionSnapshot struct {
 func parityResolutionSnapshots(t *testing.T, f *personSweepParityFixture) []parityResolutionSnapshot {
 	t.Helper()
 	rows, err := f.store.DB().QueryContext(t.Context(), f.store.Rebind(`
-		SELECT COALESCE(a.run_id, 'deletion-recheck'), r.target_kind, r.target_key, r.target_revision,
+		SELECT a.run_id, r.target_kind, r.target_key, r.target_revision,
 		       r.resolver_version, r.input_fingerprint, r.provider_policy_fingerprint,
 		       r.resolved_at, d.decision_key, COALESCE(c.claim_key, ''),
 		       d.action, d.reason, CAST(d.score_json AS TEXT),
 		       COALESCE(competing.claim_key, ''), COALESCE(d.projection_kind, ''),
 		       COALESCE(d.projection_row_id, 0)
 		FROM person_fact_resolutions r
-		LEFT JOIN person_sweep_attempts a ON a.generation_id = r.generation_id
+		JOIN person_sweep_attempts a ON a.generation_id = r.generation_id
 		JOIN person_fact_decisions d ON d.resolution_id = r.id
 		LEFT JOIN person_fact_claims c ON c.id = d.claim_id
 		LEFT JOIN person_fact_claims competing ON competing.id = d.competing_claim_id
 		WHERE r.person_id = ? AND r.target_key = ?
-		  AND (a.run_id IS NOT NULL OR EXISTS (
-			SELECT 1 FROM person_fact_evidence_status_events e
-			WHERE e.generation_id = r.generation_id AND e.reason = 'source-deleted'))
-		ORDER BY 1, d.decision_key`), f.personID, f.target.Key)
+		ORDER BY a.run_id, d.decision_key`), f.personID, f.target.Key)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, rows.Close()) }()
 	result := make([]parityResolutionSnapshot, 0)
@@ -1029,7 +1026,7 @@ func assertPersonSweepParitySnapshot(t *testing.T, f *personSweepParityFixture,
 		editedClaim    = "sha256:c21f63ef5d68bab52c55beb24f4b18644eb3db3bdec4166962b858506a0b5bfb"
 	)
 	wantResolutions := []parityResolutionSnapshot{
-		{RunID: "deletion-recheck", TargetKind: "attribute", TargetKey: targetKey,
+		{RunID: "run-parity-deleted", TargetKind: "attribute", TargetKey: targetKey,
 			TargetRevision: targetRevision, ResolverVersion: resolver,
 			InputFingerprint:          "sha256:accecc38a7225222f5f55616f0b129b7e69fed5e63298f5fead2b239f0ae5c37",
 			ProviderPolicyFingerprint: providerPolicy, ResolvedAt: resolvedAt,

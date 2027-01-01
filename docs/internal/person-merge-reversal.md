@@ -44,17 +44,19 @@ left out because an immutable snapshot could keep message text after the
 message is deleted. A split restores the generations first, then follows them
 to return the remaining rows, including status events and decisions that sweeps
 added after the merge. If a partial split doesn't restore the absorbed profile,
-this history stays with the source person and the generations are reported as
-ambiguous.
+this history stays with the source person.
 
-Some automatic values have no decision in their current person's history:
+When a split returns a decision to the second person, it removes any automatic
+value or job still tied to that decision on the first person. A sweep may also
+have saved values on the first person using new evidence of its own between
+the merge and the split. Those values stay there. If the first person is
+untracked, deleting the message won't remove them and `person facts
+without-evidence` may miss them. Check the first person's automatic values
+after a split.
 
-- Merges made before this history was moved deleted it. Their snapshots have
-  no generations, so a split can't restore it.
-- After a merge, a sweep can save a value on the survivor from a claim that a
-  later split returns. The value stays, but its decision goes with the claim.
-
-`person facts without-evidence` lists these values.
+Older merges deleted the history and saved no generations, so a split can't
+restore it. `person facts without-evidence` lists automatic values whose
+decisions are missing.
 
 ## Lifecycle boundaries
 

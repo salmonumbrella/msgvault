@@ -925,12 +925,6 @@ func (s *Store) BuildPersonSweepEvidenceStatusChanges(ctx context.Context, perso
 			supported, reason, ok := personSweepStatusEffect(change.EvidenceEffect)
 			if ok {
 				key := evidenceVersion{stored.Key, stored.Input.SourceVersion}
-				// The pre-sweep recheck may already have recorded this deletion.
-				if reason == personfacts.EvidenceStatusSourceDeleted && stored.LatestStatus != nil &&
-					stored.LatestStatus.Reason == reason {
-					delete(terminal, key)
-					continue
-				}
 				if supported || reason == personfacts.EvidenceStatusIdentityReassigned {
 					// A merge rebinds participants but their messages can still
 					// support the same evidence under its new owner.

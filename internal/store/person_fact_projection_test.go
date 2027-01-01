@@ -2154,4 +2154,9 @@ func TestPersonFactsWithoutEvidence(t *testing.T) {
 		assert.Equal(t, id, row.PersonID)
 		assert.Positive(t, row.RowID)
 	}
+	_, err = st.db.ExecContext(ctx, "UPDATE employments SET is_current = FALSE")
+	require.NoError(t, err)
+	ended, err := st.ListPersonFactsWithoutEvidenceContext(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, rows, ended)
 }

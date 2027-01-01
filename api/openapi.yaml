@@ -35814,7 +35814,7 @@ paths:
           description: Error
       security:
         - apiKey: []
-      summary: List current automatic values with missing decisions across all people
+      summary: List automatic attributes and jobs with missing decisions across all people
       tags:
         - API
   /api/v1/person-merge-candidates/{candidate_id}/decision:

@@ -3596,7 +3596,7 @@ func TestSplitPersonMergeFactEvidence(t *testing.T) {
 			}
 			if name == "already deleted" {
 				require.NoError(t, f.store.MarkMessageDeleted(f.sourceID, "parity-late-old"))
-				sweepMergedPerson(t, f)
+				runFreshnessSweep(t, f.worker, f.personID)
 			}
 			source, err := f.store.GetPersonContext(ctx, f.personID)
 			require.NoError(t, err)
@@ -3630,7 +3630,7 @@ func TestSplitPersonMergeFactEvidence(t *testing.T) {
 			if name != "already deleted" {
 				require.Equal(t, []string{"Lisbon"}, parityCurrentValues(t, f))
 				require.NoError(t, f.store.MarkMessageDeleted(f.sourceID, "parity-late-old"))
-				sweepMergedPerson(t, f)
+				runFreshnessSweep(t, f.worker, f.personID)
 				assert.Empty(t, parityCurrentValues(t, f))
 			}
 			events, err := f.store.ListPersonFactEvidenceStatusEventsContext(ctx, f.personID, personfacts.EvidenceStatusFilter{})
@@ -3639,4 +3639,48 @@ func TestSplitPersonMergeFactEvidence(t *testing.T) {
 			assert.Equal(t, personfacts.EvidenceStatusSourceDeleted, events[0].Reason)
 		})
 	}
+}
+
+func TestSplitPersonMergePartialFactHistory(t *testing.T) {
+	ctx := t.Context()
+	f := newMergeFactFixture(t, false)
+	merged := mergeSweepPerson(t, f, newSweepSurvivor(t, f, "first"))
+	source, err := f.store.GetPersonContext(ctx, f.personID)
+	require.NoError(t, err)
+	split, err := f.store.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
+		SourcePersonID: source.ID, MergeID: merged.Merge.ID, ExpectedSourceRevision: source.Revision,
+		ParticipantIDs: []int64{f.aliasID}, IdempotencyKey: "partial-facts", Actor: "test",
+	})
+	require.NoError(t, err)
+	assert.False(t, split.ExactReversal)
+	for _, row := range split.AmbiguousRows {
+		assert.NotEqual(t, "person_fact_generations", row.TableName)
+	}
+}
+
+func TestSplitPersonMergeSweepThenDelete(t *testing.T) {
+	ctx := t.Context()
+	f := newMergeFactFixture(t, false)
+	survivor := newSweepSurvivor(t, f, "first")
+	merged := mergeSweepPerson(t, f, survivor)
+	// Reapply the original claim without extracting another one.
+	f.provider.calls = 4
+	require.NoError(t, f.store.MarkMessageDeleted(f.sourceID, "parity-late-old"))
+	runFreshnessSweep(t, f.worker, survivor)
+	require.Empty(t, parityCurrentValues(t, f))
+	require.NoError(t, f.store.ClearMessageDeletedFromSource(f.sourceID, "parity-late-old"))
+	runFreshnessSweep(t, f.worker, survivor)
+	require.Equal(t, []string{"Lisbon"}, parityCurrentValues(t, f))
+
+	source, err := f.store.GetPersonContext(ctx, survivor)
+	require.NoError(t, err)
+	split, err := f.store.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
+		SourcePersonID: survivor, MergeID: merged.Merge.ID, ExpectedSourceRevision: source.Revision,
+		ParticipantIDs: []int64{f.aliceID, f.aliasID}, IdempotencyKey: "split-places", Actor: "test",
+	})
+	require.NoError(t, err)
+	assert.Empty(t, parityCurrentValues(t, f))
+	require.NoError(t, f.store.MarkMessageDeleted(f.sourceID, "parity-late-old"))
+	runFreshnessSweep(t, f.worker, split.NewPerson.ID)
+	assert.Empty(t, parityCurrentValues(t, f))
 }

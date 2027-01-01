@@ -30881,7 +30881,7 @@ func (c *Client) ListPersonFactTargetsWithResponse(ctx context.Context, options 
 	}
 }
 
-// ListPersonFactsWithoutEvidence List current automatic values with missing decisions across all people
+// ListPersonFactsWithoutEvidence List automatic attributes and jobs with missing decisions across all people
 func (c *Client) ListPersonFactsWithoutEvidenceWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListPersonFactsWithoutEvidenceResp, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{

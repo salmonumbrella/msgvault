@@ -109,7 +109,22 @@ func (s *Store) RecheckPersonSweepEvidence(ctx context.Context, lease peopleswee
 					return counts, err
 				}
 				if !matched {
-					if recorded {
+					if !recorded {
+						continue
+					}
+					// Leave unread deletions to the sweep attempt and its range fence.
+					var pending bool
+					err := s.db.QueryRowContext(ctx, s.Rebind(`SELECT EXISTS (
+						SELECT 1 FROM person_sweep_changes ch
+						JOIN person_sweep_cursors c ON c.person_id = ch.person_id AND c.source_lane = ch.source_lane
+						WHERE ch.person_id = ? AND ch.message_id = ? AND ch.source_id = ?
+						  AND ch.evidence_effect = 'source-deleted' AND ch.sequence > c.optimistic_sequence
+						  AND c.program_fingerprint = ? AND c.catalog_fingerprint = ?)`),
+						lease.PersonID, id, e.coords.sourceID, g.ProgramFingerprint, g.CatalogFingerprint).Scan(&pending)
+					if err != nil {
+						return counts, err
+					}
+					if !pending {
 						g.EvidenceStatusChanges = append(g.EvidenceStatusChanges, personfacts.EvidenceStatusChange{
 							EvidenceKey: e.Key, SourceVersion: e.Input.SourceVersion, Reason: personfacts.EvidenceStatusSourceDeleted,
 						})

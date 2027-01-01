@@ -3316,8 +3316,8 @@ func copyPersonFactFailure(value *personfacts.ValidationFailure) *personfacts.Va
 	return &copyValue
 }
 
-// PersonFactWithoutEvidence identifies a current automatic value whose
-// decision is missing from its owner's ledger.
+// PersonFactWithoutEvidence identifies a current attribute or a current or past
+// job whose automatic decision is missing from its owner's ledger.
 type PersonFactWithoutEvidence struct {
 	PersonID int64  `json:"person_id"`
 	Name     string `json:"name"`
@@ -3328,7 +3328,7 @@ type PersonFactWithoutEvidence struct {
 
 func (s *Store) ListPersonFactsWithoutEvidenceContext(ctx context.Context) ([]PersonFactWithoutEvidence, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		WITH current_facts AS (
+		WITH profile_facts AS (
 			SELECT v.person_id, d.slug AS field, v.id AS row_id, v.source_ref,
 				COALESCE(v.value_text, CAST(v.value_integer AS TEXT), CAST(v.value_real AS TEXT),
 					CAST(v.value_boolean AS TEXT), v.value_date, CAST(v.value_timestamp AS TEXT), CAST(v.value_json AS TEXT), '') AS value
@@ -3338,10 +3338,9 @@ func (s *Store) ListPersonFactsWithoutEvidenceContext(ctx context.Context) ([]Pe
 			SELECT e.person_id, 'employment', e.id, e.source_ref,
 				COALESCE(NULLIF(e.title, '') || ', ', '') || o.name
 			FROM employments e JOIN organizations o ON o.id = e.organization_id
-			WHERE `+s.dialect.BoolTrueExpr("e.is_current")+`
 		)
 		SELECT f.person_id, COALESCE(p.display_name, ''), f.field, f.row_id, f.value
-		FROM current_facts f JOIN persons p ON p.id = f.person_id
+		FROM profile_facts f JOIN persons p ON p.id = f.person_id
 		WHERE substr(f.source_ref, 1, ?) = ? AND NOT EXISTS (
 			SELECT 1 FROM person_fact_decisions d
 			WHERE d.person_id = f.person_id AND d.decision_key = substr(f.source_ref, ?)

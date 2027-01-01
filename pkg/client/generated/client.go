@@ -1183,7 +1183,7 @@ type ClientInterface interface {
 	ListPersonFactTargets(ctx context.Context, options *ListPersonFactTargetsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListPersonFactTargetsResponse, error)
 	ListPersonFactTargetsWithResponse(ctx context.Context, options *ListPersonFactTargetsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListPersonFactTargetsResp, error)
 
-	// ListPersonFactsWithoutEvidence List current automatic values with missing decisions across all people
+	// ListPersonFactsWithoutEvidence List automatic attributes and jobs with missing decisions across all people
 	ListPersonFactsWithoutEvidence(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListPersonFactsWithoutEvidenceResponse, error)
 	ListPersonFactsWithoutEvidenceWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListPersonFactsWithoutEvidenceResp, error)
 
@@ -19187,7 +19187,7 @@ func (c *Client) ListPersonFactTargets(ctx context.Context, options *ListPersonF
 	return responseParser(ctx, resp)
 }
 
-// ListPersonFactsWithoutEvidence List current automatic values with missing decisions across all people
+// ListPersonFactsWithoutEvidence List automatic attributes and jobs with missing decisions across all people
 func (c *Client) ListPersonFactsWithoutEvidence(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListPersonFactsWithoutEvidenceResponse, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{

@@ -65,8 +65,19 @@ func (r Runtime) FactCommands() []*cobra.Command {
 	withoutEvidence := &cobra.Command{
 		Use:   "without-evidence",
 		Short: "List automatic values with no saved evidence history",
-		Long:  "List current automatic attributes and jobs, across all people, whose evidence and decision history is missing. Merges made by older versions can leave such values, and deleting their source messages no longer removes them.\n\nThis command changes nothing. To remove a wrong value, run 'msgvault person attributes clear <person-id> <field>', or 'msgvault employment delete <row>' for a job.",
-		Args:  cobra.NoArgs,
+		Long: `List automatic values with missing decisions across all people, including
+current attribute values and both current and past jobs. Older merges can
+leave these values behind even after you delete their source messages.
+
+This command changes nothing. To clear an attribute, find the ordinal for
+the listed ROW and pass both numbers to clear. A wrong ordinal fails without
+changing anything.
+
+  msgvault person attributes list <person-id> --slug <field>
+  msgvault person attributes clear <person-id> <field> --ordinal <n> --expected-value-id <ROW>
+
+To remove a job, run 'msgvault employment delete <ROW>'.`,
+		Args: cobra.NoArgs,
 	}
 	clioutput.BindResult(withoutEvidence, func(cmd *cobra.Command, _ []string) ([]generated.PersonFactWithoutEvidence, error) {
 		client, err := r.Open(cmd.Context())

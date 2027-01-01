@@ -957,7 +957,7 @@ func (s *Store) restorePersonSplitRowsTx(
 			move = append(move, row)
 			continue
 		}
-		if row.originSide == personmerge.Absorbed {
+		if row.originSide == personmerge.Absorbed && row.tableName != "person_fact_generations" {
 			ambiguous = append(ambiguous, personSplitJournalRef(row))
 		}
 	}

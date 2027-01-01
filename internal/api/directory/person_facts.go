@@ -178,7 +178,7 @@ func (resolve Routes) RegisterPersonFactRoutes(api huma.API) {
 	apiwire.RegisterRawRoute(api, catalog, resolve.bind((*Handler).handleListPersonFactTargets))
 
 	withoutEvidence := apiwire.NewOperation("listPersonFactsWithoutEvidence", http.MethodGet,
-		"/person-facts-without-evidence", "List current automatic values with missing decisions across all people")
+		"/person-facts-without-evidence", "List automatic attributes and jobs with missing decisions across all people")
 	withoutEvidence.Responses = apiwire.JSONResponsesFor[PersonFactsWithoutEvidenceResponse](api)
 	apiwire.AddErrorResponses(api, withoutEvidence.Responses, http.StatusServiceUnavailable)
 	apiwire.RegisterRawRoute(api, withoutEvidence, resolve.bind((*Handler).handleListPersonFactsWithoutEvidence))

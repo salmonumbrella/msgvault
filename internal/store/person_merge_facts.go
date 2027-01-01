@@ -49,8 +49,23 @@ func returnPersonFactLedgerTx(ctx context.Context, tx *loggedTx, sourceID, newID
 		newID, sourceID, newID); err != nil {
 		return fmt.Errorf("return person fact evidence statuses: %w", err)
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE person_fact_decisions SET person_id = ? WHERE person_id = ?
+	// Journaled values have already returned. Retire any later projections
+	// still on the source before their decisions leave its ledger.
+	const returning = `person_id = ?
 		AND (resolution_id IN (SELECT id FROM person_fact_resolutions WHERE person_id = ?)
-			OR claim_id IN (SELECT id FROM person_fact_claims WHERE person_id = ?))`, newID, sourceID, newID, newID)
+			OR claim_id IN (SELECT id FROM person_fact_claims WHERE person_id = ?))`
+	const leftover = `person_id = ? AND source_ref IN (
+		SELECT ? || decision_key FROM person_fact_decisions WHERE ` + returning + `)`
+	for _, query := range []string{
+		`UPDATE person_attribute_values SET active_until = CURRENT_TIMESTAMP, superseded_at = CURRENT_TIMESTAMP
+			WHERE active_until IS NULL AND superseded_at IS NULL AND ` + leftover,
+		`DELETE FROM employments WHERE ` + leftover,
+	} {
+		if _, err := tx.ExecContext(ctx, query, sourceID, personFactDecisionSourceRefPrefix, sourceID, newID, newID); err != nil {
+			return fmt.Errorf("retire split person fact projection: %w", err)
+		}
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE person_fact_decisions SET person_id = ? WHERE `+returning,
+		newID, sourceID, newID, newID)
 	return err
 }
