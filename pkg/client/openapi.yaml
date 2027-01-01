@@ -948,8 +948,9 @@ components:
       type: object
     BackupStatusResponse:
       properties:
-        check_failed:
-          type: boolean
+        attempted_at:
+          format: date-time
+          type: string
         error:
           type: string
         keep:
@@ -962,8 +963,6 @@ components:
           type: boolean
         repo:
           type: string
-        running:
-          type: boolean
         schedule:
           type: string
         snapshots:
@@ -973,6 +972,7 @@ components:
         state:
           enum:
             - none
+            - running
             - unknown
             - failed
             - never_run
@@ -981,19 +981,17 @@ components:
           type: string
           x-enum-names:
             - BackupStatusResponseStateNone
+            - BackupStatusResponseStateRunning
             - BackupStatusResponseStateUnknown
             - BackupStatusResponseStateFailed
             - BackupStatusResponseStateNeverRun
             - BackupStatusResponseStateOverdue
             - BackupStatusResponseStateOnTime
       required:
-        - running
         - repo
         - schedule
         - keep
         - state
-        - check_failed
-        - prune_failed
         - snapshots
       type: object
     BasisTotals:

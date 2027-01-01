@@ -33,6 +33,9 @@ func TestBackupRoutesOwnerOnly(t *testing.T) {
 	release, ok := f.srv.operationGate.BeginWork()
 	require.True(t, ok)
 	defer release()
+	resume, err := f.srv.backupReads.Pause(t.Context(), backupFreezeReadGraceTimeout, f.srv.clockNow, f.srv.logger)
+	require.NoError(t, err)
+	defer resume()
 	for _, tc := range []struct {
 		method, path string
 		want         int

@@ -7,6 +7,7 @@ export type BackupStatusResponseState =
 
 export const BackupStatusResponseState = {
   none: "none",
+  running: "running",
   unknown: "unknown",
   failed: "failed",
   never_run: "never_run",

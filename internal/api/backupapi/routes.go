@@ -15,7 +15,6 @@ import (
 type BackupStatusResponse struct {
 	backupcmd.BackupStatus
 
-	Running bool      `json:"running"`
 	NextRun time.Time `json:"next_run,omitzero"`
 }
 
@@ -50,18 +49,20 @@ func (resolve Routes) Register(api huma.API) {
 
 func (h Handler) status(w http.ResponseWriter) {
 	var out BackupStatusResponse
-	var lastError string
+	var current scheduler.JobStatus
 	if h.Scheduler != nil {
 		for _, job := range h.Scheduler.JobStatus() {
 			if job.Name == backupcmd.JobName {
-				out.Running = job.Running || job.Queued || job.Pending
-				out.NextRun = job.NextRun
-				lastError = job.LastError
+				current = job
 				break
 			}
 		}
 	}
-	out.BackupStatus = h.Job.Status(lastError)
+	out.NextRun = current.NextRun
+	out.BackupStatus = h.Job.Status(current.LastError)
+	if out.State != "none" && (current.Running || current.Queued || current.Pending) {
+		out.State, out.Error, out.PruneFailed, out.AttemptedAt = "running", "", false, time.Time{}
+	}
 	apiwire.WriteJSON(w, http.StatusOK, out)
 }
 
@@ -73,7 +74,6 @@ func (h Handler) start(w http.ResponseWriter) {
 	h.Job.Requested.Store(true)
 	disposition, err := h.Scheduler.StartJob(backupcmd.JobName, false)
 	if err != nil {
-		h.Job.Requested.Store(false)
 		apiwire.WriteError(w, http.StatusServiceUnavailable, "backup_unavailable", err.Error())
 		return
 	}

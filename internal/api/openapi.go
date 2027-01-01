@@ -1141,7 +1141,7 @@ func applyClientCodegenExtensions(doc *huma.OpenAPI) {
 			"check": qualifiedEnumNames("BackupSnapshotCheck", []string{"checked", "failed", "not_checked"}),
 		},
 		"BackupStatusResponse": {
-			"state": qualifiedEnumNames("BackupStatusResponseState", []string{"none", "unknown", "failed", "never_run", "overdue", "on_time"}),
+			"state": qualifiedEnumNames("BackupStatusResponseState", []string{"none", "running", "unknown", "failed", "never_run", "overdue", "on_time"}),
 		},
 		"AppendPersonNoteRequest": {
 			exploreFilterSource: {

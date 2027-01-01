@@ -76,7 +76,6 @@ type Scheduled struct {
 }
 
 type attempt struct {
-	CheckFailed bool      `json:"check_failed"`
 	PruneFailed bool      `json:"prune_failed"`
 	At          time.Time `json:"at"`
 	SnapshotID  string    `json:"snapshot_id"`
@@ -89,9 +88,10 @@ type verified struct {
 }
 
 type backupStatus struct {
-	Repo         string   `json:"repo"`
-	LastAttempt  attempt  `json:"last_attempt"`
-	LastVerified verified `json:"last_verified"`
+	FailedChecks map[string]string `json:"failed_checks,omitempty"`
+	Repo         string            `json:"repo"`
+	LastAttempt  attempt           `json:"last_attempt"`
+	LastVerified verified          `json:"last_verified"`
 }
 
 func (b Scheduled) readStatus() (backupStatus, error) {
@@ -118,51 +118,58 @@ func (s backupStatus) save(path string) error {
 	return fileutil.SecureReplaceFile(path, data, 0600)
 }
 
-func (b Scheduled) repositoryDue(ctx context.Context, status backupStatus, now time.Time, requested bool) (*backup.Repo, bool, error) {
+func (b Scheduled) repositoryDue(ctx context.Context, status *backupStatus, now time.Time, requested bool) (*backup.Repo, *backup.Manifest, bool, error) {
 	r, err := backup.Open(b.Repo)
 	if err != nil {
-		return nil, false, fmt.Errorf("opening backup repository: %w", err)
-	}
-	if requested {
-		return r, true, nil
+		return nil, nil, false, fmt.Errorf("opening backup repository: %w", err)
 	}
 	latest, err := r.LatestSnapshot()
 	if err != nil {
-		return nil, false, fmt.Errorf("reading newest snapshot: %w", err)
+		return nil, nil, false, fmt.Errorf("reading newest snapshot: %w", err)
+	}
+	if requested {
+		return r, latest, true, nil
 	}
 	due, err := b.uncovered(ctx, r, latest, status, now)
-	return r, due, err
+	return r, latest, due, err
 }
 
 // uncovered walks back from m for a usable snapshot made since the last
 // scheduled time. Tags and past failures don't show whether one is usable.
-func (b Scheduled) uncovered(ctx context.Context, r *backup.Repo, m *backup.Manifest, status backupStatus, now time.Time) (bool, error) {
+func (b Scheduled) uncovered(ctx context.Context, r *backup.Repo, m *backup.Manifest, status *backupStatus, now time.Time) (bool, error) {
 	for {
 		due, err := b.due(m, now)
 		if err != nil || due || m.SnapshotID == status.LastVerified.SnapshotID {
 			return due, err
 		}
-		problems, err := b.quickCheck(ctx, r, m.SnapshotID)
-		if err != nil {
+		problem, err := b.quickCheck(ctx, r, m.SnapshotID, status)
+		if err != nil || problem == "" {
 			return false, err
 		}
-		if len(problems) == 0 {
-			status.LastVerified = verified{SnapshotID: m.SnapshotID, CheckedAt: b.Now().UTC()}
-			return false, status.save(b.StatusPath)
-		}
-		b.Logger.Error("Backup snapshot failed its check", "snapshot_id", m.SnapshotID, "problem", problems[0].Detail)
+		b.Logger.Error("Backup snapshot failed its check", "snapshot_id", m.SnapshotID, "problem", problem)
 		// No parent, or an unreadable one, loads as nil: nothing covers the slot.
 		m, _ = r.LoadManifest(m.ParentID)
 	}
+}
+
+func snapshotTime(latest *backup.Manifest) (time.Time, error) {
+	if latest == nil {
+		return time.Time{}, nil
+	}
+	created, err := time.Parse(time.RFC3339, latest.CreatedAt)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("reading snapshot timestamp: %w", err)
+	}
+	return created, nil
 }
 
 func (b Scheduled) due(latest *backup.Manifest, now time.Time) (bool, error) {
 	if latest == nil {
 		return true, nil
 	}
-	created, err := time.Parse(time.RFC3339, latest.CreatedAt)
+	created, err := snapshotTime(latest)
 	if err != nil {
-		return false, fmt.Errorf("reading snapshot timestamp: %w", err)
+		return false, err
 	}
 	schedule, err := cronexpr.Parser.Parse(b.Schedule)
 	if err != nil {
@@ -186,11 +193,17 @@ func (b Scheduled) Run(ctx context.Context) (err error) {
 	requested := b.Requested.Swap(false)
 	status, _ := b.readStatus()
 	now := b.Now().UTC()
-	r, due, err := b.repositoryDue(ctx, status, now, requested)
+	r, latest, due, err := b.repositoryDue(ctx, &status, now, requested)
 	if err == nil && !due {
-		return nil
+		return status.save(b.StatusPath)
 	}
 
+	// Kit spaces snapshots at least a second apart, sometimes ahead of the clock.
+	if created, parseErr := snapshotTime(latest); parseErr != nil {
+		err = parseErr
+	} else if created.After(now) {
+		now = created
+	}
 	// Record the attempt before create so an interruption stays visible.
 	status.LastAttempt = attempt{At: now, Error: "backup did not finish"}
 	defer func() {
@@ -215,18 +228,13 @@ func (b Scheduled) Run(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
-	problems, err := b.quickCheck(ctx, r, id)
+	problem, err := b.quickCheck(ctx, r, id, &status)
 	if err != nil {
 		return err
 	}
-	if len(problems) > 0 {
-		status.LastAttempt.CheckFailed = true
-		return fmt.Errorf("checking snapshot %s: %s", id, problems[0].Detail)
+	if problem != "" {
+		return fmt.Errorf("checking snapshot %s: %s", id, problem)
 	}
-	// A successful backup also covers requests received during this run.
-	defer b.Requested.Store(false)
-	// Record the check before pruning, which can fail.
-	status.LastVerified = verified{SnapshotID: id, CheckedAt: b.Now().UTC()}
 	if b.Keep == 0 {
 		return nil
 	}
@@ -236,10 +244,19 @@ func (b Scheduled) Run(ctx context.Context) (err error) {
 }
 
 // quickCheck returns snapshot problems separately from a failure to run the check.
-func (b Scheduled) quickCheck(ctx context.Context, r *backup.Repo, id string) ([]backup.Problem, error) {
+func (b Scheduled) quickCheck(ctx context.Context, r *backup.Repo, id string, status *backupStatus) (string, error) {
 	result, err := backup.Verify(ctx, r, backupapp.New(b.Version), backup.VerifyOptions{SnapshotID: id, Quick: true})
 	if err != nil {
-		return nil, fmt.Errorf("checking snapshot %s: %w", id, err)
+		return "", fmt.Errorf("checking snapshot %s: %w", id, err)
 	}
-	return result.Problems, nil
+	if len(result.Problems) > 0 {
+		if status.FailedChecks == nil {
+			status.FailedChecks = make(map[string]string)
+		}
+		status.FailedChecks[id] = result.Problems[0].Detail
+		return status.FailedChecks[id], nil
+	}
+	delete(status.FailedChecks, id)
+	status.LastVerified = verified{SnapshotID: id, CheckedAt: b.Now().UTC()}
+	return "", nil
 }

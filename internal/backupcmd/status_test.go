@@ -11,6 +11,67 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestScheduledRapidBackups(t *testing.T) {
+	job, _, create := scheduledRepo(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	job.Now = func() time.Time { return now }
+	for range 3 {
+		job.Requested.Store(true)
+		require.NoError(t, job.Run(t.Context()))
+	}
+	job.Create = func(context.Context, string) (string, error) { return "", errors.New("disk full") }
+	job.Requested.Store(true)
+	require.ErrorContains(t, job.Run(t.Context()), "disk full")
+	out := job.Status("disk full")
+	assert.Equal(t, "failed", out.State)
+	assert.Equal(t, savedStatus(t, job).LastAttempt.At, out.AttemptedAt)
+	_, err := create(t.Context(), "later")
+	require.NoError(t, err)
+	assert.Equal(t, "overdue", job.Status("disk full").State)
+}
+
+func TestScheduledDamagedNewest(t *testing.T) {
+	job, repo, create := scheduledRepo(t)
+	require.NoError(t, job.Run(t.Context()))
+	_, err := create(t.Context(), "manual")
+	require.NoError(t, err)
+	damaged := damageRetentionPack(t, repo, 1)
+	require.NoError(t, job.Run(t.Context()))
+	out := job.Status("")
+	assert.Equal(t, "failed", out.State)
+	assert.Equal(t, "failed", out.Snapshots[0].Check)
+	assert.Equal(t, "checked", out.Snapshots[1].Check)
+	require.NoError(t, os.Rename(damaged+".saved", damaged))
+	require.NoError(t, job.Run(t.Context()))
+	out = job.Status("")
+	assert.Equal(t, "on_time", out.State)
+	assert.Equal(t, "checked", out.Snapshots[0].Check)
+}
+
+func TestScheduledFailedCheckSurvivesAttempts(t *testing.T) {
+	job, repo, create := scheduledRepo(t)
+	require.NoError(t, job.Run(t.Context()))
+	_, err := create(t.Context(), "manual")
+	require.NoError(t, err)
+	damaged := damageRetentionPack(t, repo, 1)
+	require.NoError(t, job.Run(t.Context()))
+	problem := job.Status("").Error
+	require.NotEmpty(t, problem)
+	job.Requested.Store(true)
+	job.Create = func(context.Context, string) (string, error) { return "", errors.New("disk full") }
+	require.ErrorContains(t, job.Run(t.Context()), "disk full")
+	out := job.Status("disk full")
+	assert.Equal(t, problem, out.Error)
+	assert.Equal(t, "failed", out.Snapshots[0].Check)
+	require.NoError(t, os.Rename(damaged+".saved", damaged))
+	job.Requested.Store(true)
+	job.Create = create
+	require.NoError(t, job.Run(t.Context()))
+	out = job.Status("")
+	assert.Equal(t, "on_time", out.State)
+	assert.Equal(t, "failed", out.Snapshots[1].Check)
+}
+
 func TestScheduledRequest(t *testing.T) {
 	for _, when := range []string{"waiting", "creating", "failing"} {
 		t.Run(when, func(t *testing.T) {
@@ -47,10 +108,17 @@ func TestScheduledRequest(t *testing.T) {
 			require.NoError(t, job.Run(t.Context()))
 			require.NoError(t, job.Run(t.Context()))
 			status := job.Status("")
-			require.Len(t, status.Snapshots, 1)
+			want := int64(3)
+			if when == "creating" {
+				// Retention can keep the previous manual snapshot as a map parent.
+				require.NotEmpty(t, status.Snapshots)
+				want = 4
+			} else {
+				require.Len(t, status.Snapshots, 1)
+			}
 			snap := status.Snapshots[0]
 			assert.Equal(t, "manual", snap.Tag)
-			assert.Equal(t, int64(3), snap.Messages)
+			assert.Equal(t, want, snap.Messages)
 			assert.Equal(t, "checked", snap.Check)
 		})
 	}
@@ -70,7 +138,6 @@ func TestScheduledStatus(t *testing.T) {
 	}{
 		{"missing", "on_time", "not_checked"},
 		{"another repo", "on_time", "not_checked"},
-		{"legacy", "on_time", "not_checked"},
 		{"unreadable", "unknown", "not_checked"},
 		{"failed check", "failed", "failed"},
 		{"verified on retry", "on_time", "checked"},
@@ -99,15 +166,14 @@ func TestScheduledStatus(t *testing.T) {
 				switch tc.name {
 				case "another repo":
 					status.Repo = t.TempDir()
-				case "legacy":
-					status.Repo = ""
 				case "failed check", "verified on retry":
 					status.LastAttempt.SnapshotID = id
-					status.LastAttempt.CheckFailed = true
 					status.LastAttempt.At, err = time.Parse(time.RFC3339, job.Status("").Snapshots[1].CreatedAt)
 					require.NoError(t, err)
 					if tc.name == "verified on retry" {
 						status.LastVerified.SnapshotID = id
+					} else {
+						status.FailedChecks = map[string]string{id: "pack missing"}
 					}
 				case "save failed", "newer snapshot":
 					status.LastAttempt.At = now.Add(-2 * time.Minute)
@@ -132,7 +198,7 @@ func TestScheduledStatus(t *testing.T) {
 				assert.Equal(t, jobError, out.Error)
 			}
 			assert.Equal(t, tc.state, out.State)
-			assert.Equal(t, tc.name == "failed check", out.CheckFailed)
+			assert.Equal(t, tc.name == "interrupted", !out.AttemptedAt.IsZero())
 			assert.Equal(t, tc.name == "prune", out.PruneFailed)
 			assert.Equal(t, tc.state == "failed" || out.PruneFailed || tc.name == "unreadable", out.Error != "")
 			require.Len(t, out.Snapshots, 2)
@@ -141,7 +207,7 @@ func TestScheduledStatus(t *testing.T) {
 			if tc.name == "failed check" {
 				assert.Equal(t, "checked", out.Snapshots[1].Check)
 			}
-			if tc.name == "another repo" || tc.name == "legacy" {
+			if tc.name == "another repo" {
 				assert.Equal(t, "not_checked", out.Snapshots[1].Check)
 			}
 		})

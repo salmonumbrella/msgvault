@@ -814,13 +814,12 @@ func (b BackupSnapshot) Validate() error {
 }
 
 type BackupStatusResponse struct {
-	CheckFailed bool                      `json:"check_failed"`
+	AttemptedAt *time.Time                `json:"attempted_at,omitempty"`
 	ErrorData   *string                   `json:"error,omitzero"`
 	Keep        int64                     `json:"keep"`
 	NextRun     *time.Time                `json:"next_run,omitempty"`
-	PruneFailed bool                      `json:"prune_failed"`
+	PruneFailed *bool                     `json:"prune_failed,omitempty"`
 	Repo        string                    `json:"repo" validate:"required"`
-	Running     bool                      `json:"running"`
 	Schedule    string                    `json:"schedule" validate:"required"`
 	Snapshots   []BackupSnapshot          `json:"snapshots" validate:"required"`
 	State       BackupStatusResponseState `json:"state" validate:"required"`

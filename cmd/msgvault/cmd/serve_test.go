@@ -2342,11 +2342,14 @@ func TestScheduledBackupWaitsForCreate(t *testing.T) {
 		state := &invocation{cfg: cfg, logger: slog.New(slog.DiscardHandler)}
 		in := serveInputs{State: state, Schedule: jobs, Archive: archive}
 		require.NoError(t, registerServeBackup(in))
+		assert.Equal(t, cfg.Backup.Repo, jobs.backup.Repo)
+		assert.Empty(t, jobs.backup.Schedule)
 		assert.False(t, jobs.media.IsJobScheduled("backup"))
 		assert.False(t, jobs.primary.IsJobScheduled("backup"))
 
 		cfg.Backup.Schedule = "0 3 * * *"
 		require.NoError(t, registerServeBackup(in))
+		assert.Equal(t, cfg.Backup.Schedule, jobs.backup.Schedule)
 		assert.True(t, jobs.media.IsJobScheduled("backup"))
 		assert.False(t, jobs.primary.IsJobScheduled("backup"))
 		release, ok := jobs.backups.BeginLabeledWorkContext(t.Context(), "backup create")

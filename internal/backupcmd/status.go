@@ -22,9 +22,9 @@ type BackupStatus struct {
 	Repo        string           `json:"repo"`
 	Schedule    string           `json:"schedule"`
 	Keep        int              `json:"keep"`
-	State       string           `json:"state" enum:"none,unknown,failed,never_run,overdue,on_time"`
-	CheckFailed bool             `json:"check_failed"`
-	PruneFailed bool             `json:"prune_failed"`
+	State       string           `json:"state" enum:"none,running,unknown,failed,never_run,overdue,on_time"`
+	AttemptedAt time.Time        `json:"attempted_at,omitzero"`
+	PruneFailed bool             `json:"prune_failed,omitzero"`
 	Error       string           `json:"error,omitempty"`
 	Snapshots   []BackupSnapshot `json:"snapshots"`
 }
@@ -52,9 +52,6 @@ func (b Scheduled) fillStatus(out *BackupStatus, jobError string) error {
 	}
 	slices.Reverse(snapshots)
 	status, readErr := b.readStatus()
-	last := status.LastAttempt
-	failed := last.Error != "" && !last.PruneFailed &&
-		(last.SnapshotID == "" || last.SnapshotID != status.LastVerified.SnapshotID)
 	for _, m := range snapshots {
 		stats, err := backupapp.ParseStats(m.Stats)
 		if err != nil {
@@ -63,41 +60,49 @@ func (b Scheduled) fillStatus(out *BackupStatus, jobError string) error {
 		check := "not_checked"
 		if m.SnapshotID == status.LastVerified.SnapshotID {
 			check = "checked"
-		} else if m.SnapshotID == last.SnapshotID && last.CheckFailed {
+		} else if status.FailedChecks[m.SnapshotID] != "" {
 			check = "failed"
 		}
 		out.Snapshots = append(out.Snapshots, BackupSnapshot{
 			SnapshotID: m.SnapshotID, CreatedAt: m.CreatedAt, Messages: stats.Messages,
 			BytesAdded: m.BytesAdded, Tag: m.Options.Tag, Check: check,
 		})
-		// The failed attempt may itself have published a snapshot.
-		if failed && m.SnapshotID != last.SnapshotID {
-			created, err := time.Parse(time.RFC3339, m.CreatedAt)
-			if err != nil {
-				return fmt.Errorf("reading snapshot timestamp: %w", err)
-			}
-			if created.After(last.At) {
-				failed = false
-			}
-		}
 	}
 	if readErr != nil {
 		return fmt.Errorf("reading backup status: %w", readErr)
 	}
 	// The job may have failed to save its attempt, leaving an older result on disk.
+	last := status.LastAttempt
 	if jobError != "" && jobError != last.Error {
-		failed = true
-		out.Error = jobError
-	} else if failed || last.PruneFailed {
-		out.Error, out.CheckFailed, out.PruneFailed = last.Error, last.CheckFailed, last.PruneFailed
+		out.State, out.Error = "failed", jobError
+		return nil
+	}
+	var latest *backup.Manifest
+	if len(snapshots) > 0 {
+		latest = snapshots[0]
+		if problem := status.FailedChecks[latest.SnapshotID]; problem != "" {
+			out.State, out.Error = "failed", problem
+			return nil
+		}
+	}
+	if last.Error != "" && !last.PruneFailed && (last.SnapshotID == "" || last.SnapshotID != status.LastVerified.SnapshotID) {
+		created, err := snapshotTime(latest)
+		if err != nil {
+			return err
+		}
+		if latest == nil || latest.SnapshotID == last.SnapshotID || !created.After(last.At) {
+			out.State, out.Error, out.AttemptedAt = "failed", last.Error, last.At
+			return nil
+		}
+	}
+	if last.PruneFailed {
+		out.Error, out.PruneFailed = last.Error, true
 	}
 	switch {
-	case failed:
-		out.State = "failed"
-	case len(snapshots) == 0:
+	case latest == nil:
 		out.State = "never_run"
 	case b.Schedule != "":
-		due, err := b.due(snapshots[0], b.Now())
+		due, err := b.due(latest, b.Now())
 		if err != nil {
 			return err
 		}

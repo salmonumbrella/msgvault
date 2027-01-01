@@ -5,13 +5,12 @@ import type { BackupSnapshot } from "./backupSnapshot";
 import type { BackupStatusResponseState } from "./backupStatusResponseState";
 
 export interface BackupStatusResponse {
-  check_failed: boolean;
+  attempted_at?: string;
   error?: string;
   keep: number;
   next_run?: string;
-  prune_failed: boolean;
+  prune_failed?: boolean;
   repo: string;
-  running: boolean;
   schedule: string;
   snapshots: BackupSnapshot[];
   state: BackupStatusResponseState;

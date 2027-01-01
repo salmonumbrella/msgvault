@@ -702,7 +702,7 @@ func classifyRequestGate(r *http.Request, auth requestAuthentication) (requestGa
 	case http.MethodOptions:
 		return requestGateNone, "", nil
 	case http.MethodGet, http.MethodHead:
-		if strings.HasPrefix(r.URL.Path, "/api/v1/") && r.URL.Path != "/api/v1/health" {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/") && r.URL.Path != "/api/v1/health" && r.URL.Path != "/api/v1/backups" {
 			return requestGateAPIRead, "", nil
 		}
 		return requestGateNone, "", nil

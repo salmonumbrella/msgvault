@@ -73,13 +73,14 @@ const (
 	BackupStatusResponseStateNone     BackupStatusResponseState = "none"
 	BackupStatusResponseStateOnTime   BackupStatusResponseState = "on_time"
 	BackupStatusResponseStateOverdue  BackupStatusResponseState = "overdue"
+	BackupStatusResponseStateRunning  BackupStatusResponseState = "running"
 	BackupStatusResponseStateUnknown  BackupStatusResponseState = "unknown"
 )
 
 // Validate checks if the BackupStatusResponseState value is valid
 func (b BackupStatusResponseState) Validate() error {
 	switch b {
-	case BackupStatusResponseStateFailed, BackupStatusResponseStateNeverRun, BackupStatusResponseStateNone, BackupStatusResponseStateOnTime, BackupStatusResponseStateOverdue, BackupStatusResponseStateUnknown:
+	case BackupStatusResponseStateFailed, BackupStatusResponseStateNeverRun, BackupStatusResponseStateNone, BackupStatusResponseStateOnTime, BackupStatusResponseStateOverdue, BackupStatusResponseStateRunning, BackupStatusResponseStateUnknown:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid BackupStatusResponseState value, got: %v", b))

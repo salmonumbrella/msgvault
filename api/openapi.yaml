@@ -960,8 +960,9 @@ components:
     BackupStatusResponse:
       additionalProperties: true
       properties:
-        check_failed:
-          type: boolean
+        attempted_at:
+          format: date-time
+          type: string
         error:
           type: string
         keep:
@@ -974,8 +975,6 @@ components:
           type: boolean
         repo:
           type: string
-        running:
-          type: boolean
         schedule:
           type: string
         snapshots:
@@ -985,6 +984,7 @@ components:
         state:
           enum:
             - none
+            - running
             - unknown
             - failed
             - never_run
@@ -992,13 +992,10 @@ components:
             - on_time
           type: string
       required:
-        - running
         - repo
         - schedule
         - keep
         - state
-        - check_failed
-        - prune_failed
         - snapshots
       type: object
     BasisTotals:

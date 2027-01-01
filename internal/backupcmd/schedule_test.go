@@ -90,7 +90,10 @@ func TestScheduledChecksOwnSnapshotAndKeepsAll(t *testing.T) {
 	var log bytes.Buffer
 	job.Logger = slog.New(slog.NewTextHandler(&log, nil))
 	require.NoError(t, job.Run(t.Context()))
-	assert.Equal(t, status, savedStatus(t, job))
+	after := savedStatus(t, job)
+	assert.Equal(t, status.LastVerified, after.LastVerified)
+	assert.Equal(t, status.LastAttempt, after.LastAttempt)
+	assert.NotEmpty(t, after.FailedChecks[snapshots[1].SnapshotID])
 	assert.Contains(t, log.String(), "level=ERROR")
 	assert.Contains(t, log.String(), "snapshot_id="+snapshots[1].SnapshotID)
 	assert.Contains(t, log.String(), "problem=")
@@ -118,7 +121,7 @@ func TestScheduledRetryAfterFailedCheck(t *testing.T) {
 	}
 	require.ErrorContains(t, job.Run(t.Context()), "checking snapshot")
 	failed := savedStatus(t, job)
-	assert.True(t, failed.LastAttempt.CheckFailed)
+	assert.NotEmpty(t, failed.FailedChecks[failed.LastAttempt.SnapshotID])
 	assert.Equal(t, good, failed.LastVerified)
 	require.NotEmpty(t, failed.LastAttempt.SnapshotID)
 	assert.Contains(t, failed.LastAttempt.Error, failed.LastAttempt.SnapshotID)
@@ -224,7 +227,7 @@ func TestScheduledCheckUnavailable(t *testing.T) {
 				require.ErrorIs(t, job.Run(ctx), context.Canceled)
 			}
 			failed := savedStatus(t, job)
-			assert.False(t, failed.LastAttempt.CheckFailed)
+			assert.Empty(t, failed.FailedChecks)
 			assert.Empty(t, failed.LastVerified.SnapshotID)
 			assert.Contains(t, failed.LastAttempt.Error, "checking snapshot")
 
