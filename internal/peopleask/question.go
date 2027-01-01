@@ -71,9 +71,7 @@ var localKinds = []string{"place", "organization", "category"}
 var placeOnly = []string{"place"}
 var after = map[string][]string{
 	"in": localKinds, "from": localKinds,
-	"near": placeOnly, "around": placeOnly, "going to": placeOnly,
-	"visiting": placeOnly, "heading to": placeOnly, "flying to": placeOnly,
-	"travelling to": placeOnly, "traveling to": placeOnly,
+	"near": placeOnly, "around": placeOnly,
 	"lives in": placeOnly, "live in": placeOnly, "living in": placeOnly, "based in": placeOnly,
 	"in category": {"category"}, "tagged": {"category"},
 	"at": {"organization", "place"}, "for": {"organization", "place"},
@@ -167,9 +165,8 @@ func parse(text string, profiles []store.AskProfile) question {
 func (q *question) parseTerms(rest string) {
 	allowFallback := len(q.filters) == 0
 	drop := requestWord
-	// A quote or a topic word before the verb makes it part of the topic.
-	if m := messageRequest.FindStringSubmatchIndex(rest); m != nil && m[2] < 0 && onlyRequestWords(rest[:m[0]]) {
-		rest = rest[m[1]:]
+	if end := requestEnd(rest); end > 0 {
+		rest = rest[end:]
 		drop = lexical.IsStopWord
 		allowFallback = false
 	}
@@ -192,6 +189,14 @@ func (q *question) parseTerms(rest string) {
 			q.terms = append(q.terms, term.Forms)
 		}
 	}
+}
+
+func requestEnd(rest string) int {
+	// A quote or a topic word before the verb makes it part of the topic.
+	if m := messageRequest.FindStringSubmatchIndex(rest); m != nil && m[2] < 0 && onlyRequestWords(rest[:m[0]]) {
+		return m[1]
+	}
+	return 0
 }
 
 func onlyRequestWords(prefix string) bool {
@@ -280,13 +285,25 @@ func placeQualifier(word string) bool {
 	return false
 }
 
+func filterKinds(phrase string, rest []string) []string {
+	switch phrase {
+	case "going to", "visiting", "heading to", "flying to", "travelling to", "traveling to":
+		// After a request, the trip is the topic. Keep the space after the verb.
+		if requestEnd(strings.Join(rest, " ")+" ") > 0 {
+			return nil
+		}
+		return placeOnly
+	}
+	return after[phrase]
+}
+
 func (q *question) extractKnown(words []string, index *knownValues) string {
 	var rest []string
 	for i := 0; i < len(words); i++ {
-		kinds := after[strings.ToLower(words[i])]
+		kinds := filterKinds(strings.ToLower(words[i]), rest)
 		start := i + 1
 		if start < len(words) {
-			if pair := after[strings.ToLower(words[i]+" "+words[start])]; pair != nil {
+			if pair := filterKinds(strings.ToLower(words[i]+" "+words[start]), rest); pair != nil {
 				kinds = pair
 				start++
 			}

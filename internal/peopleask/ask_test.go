@@ -66,6 +66,8 @@ func TestAskPlaces(t *testing.T) {
 		{"in Toronto", []int64{1, 2}},
 		{"I'm going to Reykjavik. Who do I know there?", nil},
 		{"I'm visiting Austin.", []int64{11}},
+		{"I'm going to Austin. Who wrote about sailing?", []int64{11}},
+		{"Who loves visiting Austin?", []int64{11}},
 		{"I'm heading to Austin.", []int64{11}},
 		{"I'm travelling to Austin.", []int64{11}},
 		{"I'm traveling to Austin.", []int64{11}},
@@ -364,7 +366,8 @@ func TestAskExcerpt(t *testing.T) {
 
 func TestAskMessageTerms(t *testing.T) {
 	t.Parallel()
-	people := []store.AskProfile{profile(1, "Ana Snow", field("place", "Porto")), profile(2, "Rose", field("place", "Lisbon")), profile(3, "Example Net")}
+	people := []store.AskProfile{profile(1, "Ana Snow", field("place", "Porto")), profile(2, "Rose", field("place", "Lisbon")), profile(3, "Example Net"),
+		profile(4, "Ben", field("place", "Austin")), profile(5, "Cal", field("place", "New York"))}
 	people[0].Emails = []string{"ana@example.org"}
 	people[0].Phones = []string{"+12025550123"}
 	people[2].Emails = []string{"team@example.net"}
@@ -384,6 +387,16 @@ func TestAskMessageTerms(t *testing.T) {
 		{"Who wrote about love?", []string{"love"}},
 		{"Who wrote about work schedules?", []string{"work", "schedules"}},
 		{"Who wrote about work in Lisbon?", []string{"work"}},
+		{"Who wrote about visiting Austin?", []string{"visiting", "austin"}},
+		{"Who wrote about going to Austin?", []string{"going", "austin"}},
+		{"Who wrote about heading to Austin?", []string{"heading", "austin"}},
+		{"Who wrote about travelling to Austin?", []string{"travelling", "austin"}},
+		{"Who wrote about traveling to Austin?", []string{"traveling", "austin"}},
+		{"Who wrote about flying to Austin?", []string{"flying", "austin"}},
+		{"Who emailed me about visiting Austin?", []string{"visiting", "austin"}},
+		{"Who wrote about visiting New York?", []string{"visiting", "new", "york"}},
+		{"Who wrote about visiting Dallas?", []string{"visiting", "dallas"}},
+		{"I'm going to Austin. Who wrote about sailing?", []string{"sailing"}},
 		{"Who wrote about people writing software?", []string{"people", "writing", "software"}},
 		{"Who coaches people writing novels?", []string{"coaches", "writing", "novels"}},
 		{"Who teaches in-person writing workshops?", []string{"teaches", "in-person", "writing", "workshops"}},
@@ -440,10 +453,10 @@ func TestAskMessageOrderAndFilters(t *testing.T) {
 	t.Parallel()
 	porto := field("place", "Porto")
 	people := []store.AskProfile{
-		profile(1, "Ana", porto, field("note", "natural Node.js")),
+		profile(1, "Ana", porto, field("note", "natural Node.js"), field("place", "Austin")),
 		profile(2, "Ben", porto, field("organization", "Cafe")),
 		profile(3, "Cal", porto, field("note", "natural wine")),
-		profile(5, "Eve", field("note", "wine")),
+		profile(5, "Eve", field("note", "wine"), field("note", "visiting Austin")),
 		profile(4, "Dan", field("category", "Club")),
 	}
 	search := func(context.Context, []string) ([]peopleask.Writer, *peopleask.Lanes) {
@@ -451,6 +464,7 @@ func TestAskMessageOrderAndFilters(t *testing.T) {
 	}
 	for _, tc := range []askCase{
 		{"Who writes about wine?", []int64{3, 5, 4, 2}},
+		{"Who wrote about visiting Austin?", []int64{5, 4, 2, 3}},
 		{"Who knows Node.js?", []int64{1, 4, 2, 3}},
 		{"natural wine", []int64{3, 4, 2}},
 		{"natural wine in Porto", []int64{3, 2, 1}},
