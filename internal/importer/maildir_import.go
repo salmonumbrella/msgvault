@@ -39,15 +39,8 @@ func ImportMaildir(ctx context.Context, st *store.Store, root string, opts Maild
 	defer func() { _ = dir.Close() }()
 	return importRawDirectory(ctx, st, absRoot, opts, rawDirectoryLayout{
 		sourceType: "maildir",
-		discover: func(root string) ([]directoryMailbox, error) {
-			boxes, err := maildir.Discover(root)
-			result := make([]directoryMailbox, len(boxes))
-			for i, box := range boxes {
-				result[i] = directoryMailbox(box)
-			}
-			return result, err
-		},
-		labels: maildir.Flags,
+		discover:   maildir.Discover,
+		labels:     maildir.Flags,
 		read: func(path string, maxBytes int64) ([]byte, error) {
 			rel, err := filepath.Rel(absRoot, path)
 			if err != nil {
