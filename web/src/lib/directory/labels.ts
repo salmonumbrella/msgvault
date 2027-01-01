@@ -65,7 +65,7 @@ export function formatDay(day: string): string {
   return new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { ...DATE_FORMAT, timeZone: 'UTC' });
 }
 
-export function pastDue(days: number): string {
+function pastDue(days: number): string {
   if (days === 0) return 'Less than a day past due';
   if (days <= 14) return `${plural(days, 'day')} past due`;
   if (days <= 60) return `${plural(Math.floor(days / 7), 'week')} past due`;
