@@ -1464,9 +1464,10 @@ require `--allow-profile-writes` (plus `--http-allow-writes` over HTTP).
 | `set_person_contact_list` | Set an audited A/B/C/D contact interval after confirmation. Requires an expected value ID for replacement and atomically checks absence for first creation. Signal tiers never assign lists automatically. | `person_id`, `list`, `expected_value_id` |
 
 The five group and tag tools are owner-only and require the corresponding
-daemon routes. Each group write requires confirmation. Check the new group
-name or the group ID, name, and person IDs before approving. An unknown
-group stops a membership change before the prompt.
+daemon routes. Each group write requires confirmation. When creating a group,
+check its name. Before adding or removing people, check the group ID and name,
+the total, and each person’s ID and name. An unknown group or person stops
+the change before the prompt.
 
 Supporting daemons expose the display-name tools and the optional promotion
 name. Calling `promote_person` without `display_name` or with `null` uses

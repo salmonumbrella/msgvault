@@ -24,9 +24,12 @@ func personGroupCapabilities(has mcpRouteCheck, caps *apiprotocol.MCPCapabilitie
 	if has("createPersonGroup", http.MethodPost, personGroupsPath) && mcpRequestPropertiesPresent(caps, "createPersonGroup", "name") {
 		names = append(names, "create_person_group")
 	}
-	// Membership approval needs the group's current name.
 	if has("listPersonGroups", http.MethodGet, personGroupsPath) {
 		names = append(names, "list_person_groups")
+		// Membership approval needs both the group and person names.
+		if !has("getPersonProfile", http.MethodGet, "/api/v1/people/{id}") {
+			return names
+		}
 		if has("addPersonGroupMembers", http.MethodPost, personGroupMembersPath) && mcpRequestPropertiesPresent(caps, "addPersonGroupMembers", "person_ids") {
 			names = append(names, "add_to_person_group")
 		}
@@ -90,14 +93,29 @@ func (b *daemonMCPOperations) personGroupDisclosure(ctx context.Context, name st
 		}
 		for _, group := range groups.Groups {
 			if group.ID == input.GroupID {
-				disclosure["group_id"], disclosure["name"], disclosure["person_ids"] = group.ID, group.Name, input.PersonIDs
+				disclosure["group_id"], disclosure["name"] = group.ID, group.Name
 				break
 			}
 		}
 		if disclosure["name"] == nil {
 			return "", &mcpserver.OperationRefusalError{Code: "person_group_not_found"}
 		}
+		type member struct {
+			PersonID int64  `json:"person_id"`
+			Name     string `json:"name"`
+		}
+		people := make([]member, 0, len(input.PersonIDs))
+		for _, id := range input.PersonIDs {
+			person, err := b.relationshipParty(ctx, id, "")
+			if err != nil {
+				return "", err
+			}
+			people = append(people, member{PersonID: id, Name: person.Name})
+		}
+		disclosure["total"], disclosure["people"] = len(people), people
 	}
 	data, err := json.Marshal(disclosure, json.Deterministic(true))
-	return string(data), err
+	// Start each person on a new line. JSON escapes quotes inside names.
+	const start = `{"person_id":`
+	return strings.ReplaceAll(string(data), start, "\n"+start), err
 }

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"fmt"
 	"net/http"
 	"slices"
@@ -23,6 +24,8 @@ func TestMCPPersonGroups(t *testing.T) {
 	f := storetest.NewOn(t, lendTestArchive(t))
 	backend, ben := newPersonRecord(t, f, "ben@example.test", nil)
 	ada, err := f.Store.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: "Ada"})
+	require.NoError(t, err)
+	quoted, err := f.Store.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: `Jo "JJ" {"person_id":1`})
 	require.NoError(t, err)
 	_, err = f.Store.AddPersonCategoryContext(t.Context(), ada.ID, store.PersonCategoryInput{
 		OriginalValue: "friend", Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
@@ -50,41 +53,52 @@ func TestMCPPersonGroups(t *testing.T) {
 	create := map[string]any{"name": "Hiking"}
 	group := loopToolOutput[generated.PersonGroup](t, call("create_person_group", create))
 	assert.Equal(t, "users", group.Icon)
-	members := map[string]any{"group_id": group.ID, "person_ids": []int64{ada.ID}}
+	ids := []int64{ada.ID, ben, quoted.ID}
+	members := map[string]any{"group_id": group.ID, "person_ids": ids}
 	duplicate := map[string]any{"group_id": group.ID, "person_ids": []int64{ada.ID, ada.ID}}
 	assert.True(t, call("add_to_person_group", duplicate).IsError)
 	assert.Len(t, prompts, 1)
 	added := loopToolOutput[generated.AddedPersonGroupMembers](t, call("add_to_person_group", members))
-	assert.Equal(t, []int64{ada.ID}, added.AddedPersonIds)
+	assert.ElementsMatch(t, ids, added.AddedPersonIds)
 	groups := loopToolOutput[generated.PersonGroupsResponse](t, call("list_person_groups", map[string]any{}))
 	require.Len(t, groups.Groups, 1)
-	assert.Equal(t, int64(1), groups.Groups[0].MemberCount)
-	for _, tc := range []struct {
-		filter map[string]any
-		want   int64
-	}{{map[string]any{"group": group.ID}, ada.ID}, {map[string]any{"cadence": "listed"}, ben}} {
-		page := loopToolOutput[store.DirectoryPeoplePage](t, call("list_directory_people", tc.filter))
-		require.Len(t, page.People, 1, tc.filter)
-		assert.Equal(t, tc.want, page.People[0].ID)
+	assert.Equal(t, int64(3), groups.Groups[0].MemberCount)
+	page := loopToolOutput[store.DirectoryPeoplePage](t, call("list_directory_people", map[string]any{"group": group.ID}))
+	var listed []int64
+	for _, person := range page.People {
+		listed = append(listed, person.ID)
 	}
+	assert.ElementsMatch(t, ids, listed)
+	page = loopToolOutput[store.DirectoryPeoplePage](t, call("list_directory_people", map[string]any{"cadence": "listed"}))
+	require.Len(t, page.People, 1)
+	assert.Equal(t, ben, page.People[0].ID)
 	removed := loopToolOutput[generated.RemovedPersonGroupMembers](t, call("remove_from_person_group", members))
-	assert.Equal(t, []int64{ada.ID}, removed.RemovedPersonIds)
+	assert.ElementsMatch(t, ids, removed.RemovedPersonIds)
 	require.Len(t, prompts, 3)
 	for i, op := range []string{"create_person_group", "add_to_person_group", "remove_from_person_group"} {
 		assert.Contains(t, prompts[i], op)
 		assert.Contains(t, prompts[i], "Hiking")
 		if i > 0 {
 			assert.Contains(t, prompts[i], fmt.Sprintf(`"group_id":%d`, group.ID))
-			assert.Contains(t, prompts[i], fmt.Sprintf(`"person_ids":[%d]`, ada.ID))
+			t.Log(prompts[i])
+			assert.True(t, jsontext.Value(prompts[i]).IsValid())
+			assert.Contains(t, prompts[i], `"total":3`)
+			assert.NotContains(t, prompts[i], `"person_ids"`)
+			assert.Contains(t, prompts[i], fmt.Sprintf(`"people":[
+{"person_id":%d,"name":"Ada"},
+{"person_id":%d,"name":"unnamed person"},
+{"person_id":%d,"name":"Jo \"JJ\" {\"person_id\":1"}]`, ada.ID, ben, quoted.ID))
 		}
 	}
+	members["person_ids"] = []int64{ada.ID, quoted.ID + 100}
 	members["group_id"] = group.ID + 1
 	assert.Equal(t, "person_group_not_found", loopToolFailure(t, call("add_to_person_group", members))["error"])
 	assert.Len(t, prompts, 3)
 	assert.Equal(t, "person_group_name_taken", loopToolFailure(t, call("create_person_group", create))["error"])
 	members["group_id"] = group.ID
-	members["person_ids"] = []int64{ada.ID + 100}
+	before := len(prompts)
 	assert.Equal(t, "person_profile_not_found", loopToolFailure(t, call("add_to_person_group", members))["error"])
+	assert.Len(t, prompts, before)
 }
 
 func TestMCPPersonGroupLargeLists(t *testing.T) {
@@ -97,6 +111,8 @@ func TestMCPPersonGroupLargeLists(t *testing.T) {
 			_, _ = fmt.Fprintf(w, `{"groups":[{"id":1,"name":%q},{"id":2,"name":"Hiking"}]}`, large)
 		case "/api/v1/people/categories":
 			_, _ = fmt.Fprintf(w, `{"categories":[{"value":%q,"person_count":1},{"value":"friend","person_count":1}]}`, large)
+		case "/api/v1/people/3":
+			_, _ = fmt.Fprint(w, `{"id":3,"display_name":"Ada"}`)
 		case "/api/v1/person-groups/2/members":
 			_, _ = fmt.Fprint(w, `{"added_person_ids":[3]}`)
 		default:
@@ -131,14 +147,19 @@ func TestMCPPersonGroupLargeLists(t *testing.T) {
 
 func TestMCPPersonGroupMissingRoutes(t *testing.T) {
 	caps := api.MCPCapabilities(api.OpenAPIDocument(), false)
-	for id, tool := range map[string]string{"listPersonGroups": "list_person_groups", "listPersonCategories": "list_person_categories", "createPersonGroup": "create_person_group", "addPersonGroupMembers": "add_to_person_group", "removePersonGroupMembers": "remove_from_person_group"} {
+	for id, tools := range map[string][]string{
+		"getPersonProfile":         {"add_to_person_group", "remove_from_person_group"},
+		"listPersonGroups":         {"list_person_groups", "add_to_person_group", "remove_from_person_group"},
+		"listPersonCategories":     {"list_person_categories"},
+		"createPersonGroup":        {"create_person_group"},
+		"addPersonGroupMembers":    {"add_to_person_group"},
+		"removePersonGroupMembers": {"remove_from_person_group"},
+	} {
 		partial := caps
 		partial.Routes = slices.DeleteFunc(slices.Clone(caps.Routes), func(r apiprotocol.MCPRouteDescriptor) bool { return r.OperationID == id })
 		names := newDaemonMCPOperations(nil, &partial).capabilities()
-		assert.NotContains(t, names, tool)
-		if id == "listPersonGroups" {
-			assert.NotContains(t, names, "add_to_person_group")
-			assert.NotContains(t, names, "remove_from_person_group")
+		for _, tool := range tools {
+			assert.NotContains(t, names, tool, id)
 		}
 	}
 }
