@@ -709,16 +709,23 @@ msgvault person reminder list --due-within-days 0
 ```
 
 Check the date in the confirmation. A weekday such as `Tuesday` means the
-next occurrence after today. `next Tuesday` means Tuesday of the following
-Monday-to-Sunday week. Relative dates use the daemon's `[activity]` timezone,
-which defaults to UTC. Set it to your local zone if your day starts at a
-different time.
+next occurrence after today. `next Tuesday` and `Tuesday next week` both mean
+Tuesday of the following Monday-to-Sunday week. msgvault reads only
+[these date phrases](../cli-reference.md#person-reminder). Other words don't
+change the date, so "a week from Friday" saves Friday. Relative dates use the
+daemon's `[activity]` timezone, which defaults to UTC. Set it to your local
+zone if your day starts at a different time.
 
 The list above includes overdue reminders and those due today across all
 people. Run it to check what needs attention. Reminders stay in your archive
 and don't send notifications. To finish a follow-up, use the reminder ID
 from the [list](../cli-reference.md#person-reminder), for example
 `msgvault person reminder done 1`.
+
+You write a reminder yourself. It has a date and belongs to a person. A
+[task on a person's page](#keep-a-persons-follow-ups-in-view) lives in Kata
+and has no due date. A [promise in open loops](open-loops.md#promises) is found
+in a message and belongs to that message. None of these is copied into another.
 
 ## Keep a person’s follow-ups in view
 

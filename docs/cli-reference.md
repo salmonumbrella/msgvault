@@ -5587,14 +5587,26 @@ msgvault person reminder list [--person <id>] [--due-within-days <days>] [--all]
 msgvault person reminder done <reminder-id> [--json]
 ```
 
-`add` reads the first English date phrase and prints the reminder ID, title,
-and date. Try `today`, `tomorrow`, `Fri`, `next week`, `next month`, `in 2 weeks`,
-`Dec 5`, `5 December`, or an exact date such as `2027-01-15`. Next week starts
-on Monday. Next month starts on the first. A date alone gives the title
+`add` uses the first date in the text that isn't in the past. It prints the
+reminder ID, title, and date. It reads these English phrases:
+
+- `today`, `tomorrow`, or `the day after tomorrow`.
+- A weekday, such as `Tuesday` or `this Tuesday`. You can shorten it to `mon`,
+  `tue`, `thu`, or `fri`. `sat`, `sun`, and `wed` work only after `next` or
+  before `next week`.
+- `next Tuesday` or `Tuesday next week`. Both mean the same day.
+- `next week`, which means its Monday, or `next month`, which means the first.
+- A number of days, weeks, or months, such as `in 2 weeks`.
+- `Dec 5` or `5 December`. Add a year if you want one, as in `Dec 5, 2028`.
+- An exact date, such as `2027-01-15`.
+
+Words outside these phrases don't change the date. For example, "a week from
+Friday" saves Friday, so check the printed date. A date alone gives the title
 “Follow up”.
 
-`list` shows open reminders for everyone by default. Use `--person` to limit
-the list to one person and `--all` to include completed reminders.
+`list` shows open reminders for everyone by default, with each person's ID
+next to their name. Use `--person` to limit the list to one person and `--all`
+to include completed reminders.
 `--due-within-days` accepts 0 through 3660 and includes overdue reminders.
 Zero sets the cutoff to today in the daemon's `[activity]` timezone (UTC by
 default). A snooze moves the effective date to the snooze date.
