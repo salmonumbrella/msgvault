@@ -66,7 +66,7 @@ func Ask(text string, profiles []store.AskProfile, now time.Time) Answer {
 		c.result.Matched = distinctMatches(c.result.Matched)
 		a.Results = append(a.Results, c.result)
 	}
-	if a.Total > ResultLimit {
+	if a.Total > ResultLimit && !q.usesRequestWords() {
 		a.Narrow = narrow(text, matches)
 	}
 	return a
@@ -151,7 +151,7 @@ func (q *question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool
 		var hits []span
 		for i, forms := range q.terms {
 			for _, form := range forms {
-				ranges := find(f.Text, form)
+				ranges := find(f.Text, form, i >= q.phrases)
 				if len(ranges) > 0 {
 					found[i] = true
 					hits = append(hits, ranges...)

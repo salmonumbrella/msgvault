@@ -737,12 +737,16 @@ category. You can also use `place:Paris` or `category:Paris`.
 Ask treats neither "or" nor "and" as alternatives.
 "Who do I know in Lisbon or Porto?" lists people in Lisbon, with Porto mentions
 first. Ask about each place separately.
+Ask does not read "not" as an exclusion. "Who is not in Lisbon?" lists people in Lisbon.
 
 An answer holds up to 30 people, and `total` counts everyone who matched. When
 more than 30 match, `narrow` can suggest up to six narrower questions, each with
 the number of people it finds.
 
 ### How places match
+
+In plain words, Ask uses the longest saved value. Use `place:"Paris, Texas"`
+or `organization:"Acme Labs"` to match the whole name.
 
 A place matches as you saved it, ignoring capitals and accents: `sao paulo`
 finds São Paulo. Abbreviations are not expanded, so "Ontario" does not find

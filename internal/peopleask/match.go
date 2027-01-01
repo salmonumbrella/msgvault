@@ -34,23 +34,35 @@ type span struct{ start, end int }
 
 func word(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }
 
-func find(text, term string) []span {
+func find(text, term string, allowPrefix bool) []span {
 	var hits []span
+	unspaced := lexical.ContainsUnspaced(term)
+	prefix := allowPrefix && !unspaced && utf8.RuneCountInString(term) >= 4
 	for offset := 0; offset < len(text); {
 		a, b, _ := textmatch.Find(text[offset:], term, true)
 		if a < 0 {
 			break
 		}
-		a += offset
-		b += offset
+		a, b = a+offset, b+offset
 		left, _ := utf8.DecodeLastRuneInString(text[:a])
-		right, _ := utf8.DecodeRuneInString(text[b:])
-		if lexical.ContainsUnspaced(term) || !word(left) && !word(right) {
-			hits = append(hits, span{a, b})
+		if end, ok := matchEnd(text, b, prefix); unspaced || !word(left) && ok {
+			hits = append(hits, span{a, end})
 		}
 		offset = b
 	}
 	return hits
+}
+
+func matchEnd(text string, end int, prefix bool) (int, bool) {
+	for i, r := range text[end:] {
+		if !word(r) {
+			return end + i, true
+		}
+		if !prefix {
+			return end, false
+		}
+	}
+	return len(text), true
 }
 
 // Keep byte ranges in the original text even when folding changes its length.

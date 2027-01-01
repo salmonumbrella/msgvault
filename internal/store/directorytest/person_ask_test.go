@@ -23,47 +23,68 @@ func TestListAskProfiles(t *testing.T) {
 		}
 	}
 	for _, slug := range []string{store.AttributeSlugBirthplace, store.AttributeSlugNotes, store.AttributeSlugHowWeMet, store.AttributeSlugLocation} {
-		_, err := st.SetPersonAttributeValueContext(ctx, store.PersonAttributeValueInput{PersonID: person.ID, DefinitionSlug: slug, Value: store.AttributeValue{Type: store.AttributeValueText, Text: &slug}, Source: store.ProvenanceUser})
+		text := slug
+		if slug == store.AttributeSlugNotes {
+			text = "natural\nwine"
+		}
+		_, err := st.SetPersonAttributeValueContext(ctx, store.PersonAttributeValueInput{PersonID: person.ID, DefinitionSlug: slug, Value: store.AttributeValue{Type: store.AttributeValueText, Text: &text}, Source: store.ProvenanceUser})
 		require.NoError(t, err, slug)
 	}
-	for _, slug := range []string{"pastime", "hidden", "private", "level", "backup"} {
+	addAskAttributes(t, st, person.ID)
+	profiles, err := st.ListAskProfilesContext(ctx, time.Now())
+	require.NoError(t, err)
+	require.Len(t, profiles, 2)
+	require.Equal(t, person.ID, profiles[0].Summary.ID)
+	// Search the holder alone so the target's exact name doesn't take precedence.
+	profiles = profiles[:1]
+	assert.Zero(t, peopleask.Ask("person", profiles, time.Now()).Total)
+	assert.Equal(t, 1, peopleask.Ask(`"natural wine"`, profiles, time.Now()).Total)
+	assert.Equal(t, []string{"linked@example.com"}, profiles[0].Emails)
+	assert.ElementsMatch(t, []store.AskField{
+		{Field: "place", Label: "Location", Text: "location"},
+		{Field: "note", Label: "How we met", Text: "how_we_met"},
+		{Field: "note", Label: "Notes", Text: "natural wine"},
+		{Field: "attribute", Label: "Test mentor", Text: "Zelda"},
+		{Field: "attribute", Label: "Test pastime", Text: "Kayaking"},
+		{Field: "attribute", Label: "Test level", Text: "7"},
+		{Field: "attribute", Label: "Test level", Text: "Expert"},
+		{Field: "attribute", Label: "Test backup", Text: "backup@example.org"},
+	}, profiles[0].Fields)
+	for query, label := range map[string]string{"Zelda": "Test mentor", "Kayaking": "Test pastime", "Expert": "Test level", "7": "Test level", "backup@example.org": "Test backup"} {
+		a := peopleask.Ask(query, profiles, time.Now())
+		require.Len(t, a.Results, 1, query)
+		assert.Equal(t, []peopleask.MatchedField{{Field: "attribute", Label: label, Segments: []peopleask.Segment{{Text: query, Match: true}}}}, a.Results[0].Matched)
+	}
+	assert.Zero(t, peopleask.Ask("Beginner", profiles, time.Now()).Total)
+}
+
+func addAskAttributes(t *testing.T, st *store.Store, id int64) {
+	t.Helper()
+	ctx := t.Context()
+	target, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Zelda"})
+	require.NoError(t, err)
+	for _, slug := range []string{"pastime", "hidden", "private", "level", "backup", "mentor"} {
 		d := storetest.PersonTextDefinition(slug)
 		d.IsSearchable = slug != "hidden"
 		d.IsSensitive = slug == "private"
 		value := store.AttributeValue{Type: store.AttributeValueText, Text: new("Kayaking")}
-		if slug == "backup" {
+		switch slug {
+		case "mentor":
+			d.FieldType, d.ValueType, d.RecordTarget = store.AttributeFieldPerson, store.AttributeValueRecordReference, new("person")
+			value = store.AttributeValue{Type: d.ValueType, RecordType: d.RecordTarget, RecordID: &target.ID}
+		case "backup":
 			d.FieldType = store.AttributeFieldEmail
 			value.Text = new("backup@example.org")
-		}
-		if slug == "level" {
+		case "level":
 			d.FieldType, d.ValueType = store.AttributeFieldSelect, store.AttributeValueInteger
 			d.Options = &store.AttributeOptions{Choices: []store.AttributeChoice{{Value: "7", Label: "Expert"}, {Value: "1", Label: "Beginner"}}}
 			value = store.AttributeValue{Type: d.ValueType, Integer: new(int64(7))}
 		}
 		_, err := st.CreateAttributeDefinitionContext(ctx, d)
 		require.NoError(t, err)
-		_, err = st.SetPersonAttributeValueContext(ctx, store.PersonAttributeValueInput{PersonID: person.ID, DefinitionSlug: slug, Value: value, Source: store.ProvenanceUser})
+		_, err = st.SetPersonAttributeValueContext(ctx, store.PersonAttributeValueInput{PersonID: id, DefinitionSlug: slug, Value: value, Source: store.ProvenanceUser})
 		require.NoError(t, err)
 	}
-	profiles, err := st.ListAskProfilesContext(ctx, time.Now())
-	require.NoError(t, err)
-	require.Len(t, profiles, 1)
-	assert.Equal(t, []string{"linked@example.com"}, profiles[0].Emails)
-	assert.ElementsMatch(t, []store.AskField{
-		{Field: "place", Label: "Location", Text: "location"},
-		{Field: "note", Label: "How we met", Text: "how_we_met"},
-		{Field: "note", Label: "Notes", Text: "notes"},
-		{Field: "attribute", Label: "Test pastime", Text: "Kayaking"},
-		{Field: "attribute", Label: "Test level", Text: "7"},
-		{Field: "attribute", Label: "Test level", Text: "Expert"},
-		{Field: "attribute", Label: "Test backup", Text: "backup@example.org"},
-	}, profiles[0].Fields)
-	for query, label := range map[string]string{"Kayaking": "Test pastime", "Expert": "Test level", "7": "Test level", "backup@example.org": "Test backup"} {
-		a := peopleask.Ask(query, profiles, time.Now())
-		require.Len(t, a.Results, 1, query)
-		assert.Equal(t, []peopleask.MatchedField{{Field: "attribute", Label: label, Segments: []peopleask.Segment{{Text: query, Match: true}}}}, a.Results[0].Matched)
-	}
-	assert.Zero(t, peopleask.Ask("Beginner", profiles, time.Now()).Total)
 }
 
 func TestListAskProfilesCurrentValues(t *testing.T) {
@@ -81,7 +102,7 @@ func TestListAskProfilesCurrentValues(t *testing.T) {
 	})
 	require.NoError(t, err)
 	_, err = st.AddPersonAddressContext(ctx, p.ID, store.PersonAddressInput{
-		AddressKind: store.PersonAddressPostal, Locality: new("Porto"), CountryCode: new("PT"), Envelope: env,
+		AddressKind: store.PersonAddressPostal, CountryName: new("Italy"), FreeText: new("Turin"), CountryCode: new("IT"), Envelope: env,
 	})
 	require.NoError(t, err)
 	phone, err := st.AddPersonContactPointContext(ctx, p.ID, store.PersonContactPointInput{
@@ -127,8 +148,8 @@ func TestListAskProfilesCurrentValues(t *testing.T) {
 		{Field: "organization", Label: "Organization", Text: "Current"},
 		{Field: "category", Label: "Category", Text: "Friends"},
 		{Field: "place", Label: "Address", Text: "Box 42, Suite 5, 123 Example Street, Toronto, ON, Canada, M5V 1A1"},
-		{Field: "place", Label: "Address", Text: "Porto"},
-		{Field: "place", Label: "Country code", Text: "PT"},
+		{Field: "place", Label: "Address", Text: "Italy"},
+		{Field: "place", Label: "Address", Text: "Turin"},
 		{Field: "place", Label: "Work location", Text: "Lisbon"},
 		{Field: "title", Label: "Title", Text: "Engineer"},
 		{Field: "title", Label: "Role", Text: "Lead"},

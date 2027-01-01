@@ -177,6 +177,11 @@ func parse(text string, profiles []store.AskProfile) question {
 	return q
 }
 
+// Adding a filter disables the fallback search for request words.
+func (q *question) usesRequestWords() bool {
+	return q.phrases == 0 && len(q.terms) > 0 && slices.ContainsFunc(q.terms[0], requestWord)
+}
+
 func requestWord(form string) bool {
 	switch form {
 	case "know", "people", "anyone", "someone", "love", "like", "enjoy", "live", "work", "based", "who", "i'm", "i’m", "there",
@@ -278,9 +283,6 @@ func (q *question) extractKnown(words []string, index *knownValues) string {
 }
 
 func (f Facet) key() Facet {
-	if f.Kind == "place" {
-		return Facet{f.Kind, textmatch.Fold(f.Value)}
-	}
 	return Facet{f.Kind, store.DirectoryFilterText(f.Value)}
 }
 

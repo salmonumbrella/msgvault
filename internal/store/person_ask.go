@@ -18,7 +18,7 @@ type AskProfile struct {
 type AskField struct{ Field, Label, Text string }
 
 func (p *AskProfile) add(field, label, value string) {
-	value = strings.TrimSpace(value)
+	value = strings.Join(strings.Fields(value), " ")
 	if value == "" {
 		return
 	}
@@ -91,15 +91,13 @@ func (s *Store) loadAskFieldsTx(ctx context.Context, tx *loggedTx, byID map[int6
 			}
 		}
 		line := strings.Join(parts, ", ")
-		if line == "" {
-			line = derefString(a.FreeText)
-		}
-		if line == "" {
+		free := derefString(a.FreeText)
+		if line == "" && free == "" {
 			line = a.OriginalValue
 		}
 		if p := byID[a.PersonID]; p != nil {
 			p.add("place", "Address", line)
-			p.add("place", "Country code", derefString(a.CountryCode))
+			p.add("place", "Address", free)
 		}
 	}
 	var linked cardDAVParticipantHolders
@@ -202,12 +200,7 @@ func (s *Store) loadAskAttributesTx(ctx context.Context, tx *loggedTx, byID map[
 		case AttributeUniversalIDNotes, AttributeUniversalIDHowWeMet:
 			kind = "note"
 		}
-		var text string
-		if attributeValueTypeHasCanonicalString(v.Value.Type) {
-			text, err = v.Value.CanonicalString()
-		} else {
-			text, err = renderPersonSemanticAttribute(v.Value)
-		}
+		text, err := askAttributeText(v.Value, byID)
 		if err != nil {
 			return err
 		}
@@ -221,4 +214,17 @@ func (s *Store) loadAskAttributesTx(ctx context.Context, tx *loggedTx, byID map[
 		}
 	}
 	return nil
+}
+
+func askAttributeText(value AttributeValue, byID map[int64]*AskProfile) (string, error) {
+	if value.Type == AttributeValueRecordReference {
+		if value.RecordID == nil || byID[*value.RecordID] == nil {
+			return "", nil
+		}
+		return derefString(byID[*value.RecordID].Summary.DisplayName), nil
+	}
+	if attributeValueTypeHasCanonicalString(value.Type) {
+		return value.CanonicalString()
+	}
+	return renderPersonSemanticAttribute(value)
 }

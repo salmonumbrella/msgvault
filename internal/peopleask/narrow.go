@@ -26,7 +26,7 @@ func narrow(text string, matches []candidate) []Option {
 		for _, f := range m.profile.Fields {
 			for v := range facets(f) {
 				key := v.key()
-				if strings.ContainsAny(v.Value, "\"\r\n") {
+				if strings.ContainsRune(v.Value, '"') {
 					continue
 				}
 				g := groups[key]
