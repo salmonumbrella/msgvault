@@ -82,7 +82,7 @@
     if (!loaded) return 'Loading people…';
     if (!everyone.length) return '';
     if (!limited.length) return 'None of the chosen people are on the map';
-    if (!shown.length) return `No one matches “${query.trim()}”`;
+    if (!shown.length) return `No one on the map matches “${query.trim()}”`;
     if (!drawable) return "This browser can't draw the map, which needs WebGL";
     if (!bounds) return 'Loading people…';
     if (!inside.length) return 'No one in view';
@@ -96,7 +96,7 @@
   }
 
   /** The people, the outline and the map code, which only this page loads. */
-  async function load(): Promise<void> {
+  async function load() {
     request?.abort();
     const current = request = new AbortController();
     failure = null;
@@ -120,9 +120,16 @@
         people: result.data.people.map(named), unplaced: result.data.unplaced.map(named),
         world, Canvas: module.default, PinMap: pinModule.default,
       };
+      return loaded;
     } catch (cause) {
       if (!current.signal.aborted) failure = loadFailureFrom(cause);
     }
+  }
+
+  async function adjustPin({ id }: PlacedPerson | UnplacedPerson): Promise<void> {
+    const fresh = await load();
+    if (!fresh) return;
+    adjusting = fresh.people.find((person) => person.id === id) ?? fresh.unplaced.find((person) => person.id === id) ?? null;
   }
 
   function fail(): void {
@@ -260,7 +267,7 @@
         {@const Canvas = loaded.Canvas}
         <Canvas bind:this={canvas} world={loaded.world} people={shown} framed={limited}
           camera={chosen.length ? null : savedView.value} {ringID} onMove={moved} {onOpenPerson}
-          onUnsupported={() => (drawable = false)} onFailed={fail} onAdjustPin={(person) => (adjusting = person)} />
+          onUnsupported={() => (drawable = false)} onFailed={fail} onAdjustPin={adjustPin} />
       {/if}
       {#if listShown}
         {@const title = drawable ? 'People in view' : 'People'}
@@ -276,7 +283,7 @@
   </div>
 
   {#if listingMissing}
-    <NotOnMapDialog people={missing} onSetLocation={(person) => (adjusting = person)} onClose={() => (listingMissing = false)} />
+    <NotOnMapDialog people={missing} onSetLocation={adjustPin} onClose={() => (listingMissing = false)} />
   {/if}
   {#if adjusting && loaded}
     <AdjustPinDialog {client} person={adjusting} world={loaded.world} PinMap={loaded.PinMap} onClose={() => (adjusting = null)}

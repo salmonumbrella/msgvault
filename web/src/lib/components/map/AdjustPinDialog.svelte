@@ -72,7 +72,11 @@
       revision = response.headers.get('ETag') ?? '';
       // The map places a person by their first postal address.
       address = data.addresses.find((row) => row.address_kind === 'postal') ?? null;
-      if (address && !placed) find = townText(postalAddressText(address));
+      if (address && !placed) {
+        find = address.locality
+          ? [address.locality, address.region, address.country_name || address.country_code].filter(Boolean).join(', ')
+          : townText(postalAddressText(address));
+      }
     } catch (cause) {
       if (!request.signal.aborted) loadError = errorMessage(cause, fallback);
     }
@@ -113,7 +117,7 @@
 
   /** Saves the point on the address, or without one removes the saved point. */
   async function write(kind: 'save' | 'remove', geo?: string): Promise<void> {
-    if (!address || working || conflict) return;
+    if (!address) return;
     working = kind;
     saveError = '';
     const fallback = "Can't save the location.";
@@ -157,7 +161,7 @@
 <Dialog title={placed ? 'Adjust pin' : 'Set location'} onclose={() => { if (!working) onClose(); }}
   primaryLabel={address === undefined ? undefined : 'Save'}
   onprimary={() => { if (point) void write('save', geoURI(point)); }}
-  primaryDisabled={!address || !changed || conflict || working !== null}
+  primaryDisabled={!address || !changed || finding || conflict || working !== null}
   busy={working === 'save'} cancelDisabled={working !== null}
   footerStart={removable ? useAddress : undefined} notice={problem}>
   <div class="adjust-pin" bind:this={content}>

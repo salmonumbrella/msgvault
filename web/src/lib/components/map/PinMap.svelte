@@ -39,7 +39,7 @@
       const pin = marker!.getElement().getBoundingClientRect();
       const view = map!.getContainer().getBoundingClientRect();
       if (pin.left < view.left || pin.right > view.right || pin.top < view.top || pin.bottom > view.bottom) map!.panTo(moved);
-      onMove(moved);
+      onMove(moved.wrap());
     });
     marker.addTo(map!);
   }
@@ -56,7 +56,7 @@
       put(event.lngLat);
       // So the arrow keys move the pin from here, not the map.
       marker!.getElement().focus({ preventScroll: true });
-      onMove(event.lngLat);
+      onMove(event.lngLat.wrap());
     });
   }
 

@@ -69,7 +69,7 @@ describe('MapWorkspace', () => {
     [{ query: 'harbour' }, '1 in view, of 1 on the map'],
     [{ query: 'lisbon' }, '2 in view, of 2 on the map'],
     [{ query: 'alfama' }, '1 in view, of 1 on the map'],
-    [{ query: 'nowhere' }, 'No one matches “nowhere”'],
+    [{ query: 'nowhere' }, 'No one on the map matches “nowhere”'],
     [{ chosen: [99] }, 'None of the chosen people are on the map'],
   ])('says what %o leaves on the map', async (props, expected) => {
     setup(props);
@@ -177,6 +177,27 @@ describe('MapWorkspace', () => {
       person_id: 3, address_kind: 'postal', original_value: '1 Example Road, Suva', free_text: '1 Example Road, Suva',
       envelope: { id: 9, ordinal: 0, source: 'user', vcard: {} }, ...extra,
     }],
+  });
+
+  it('opens one fresh pin when Set location is pressed twice during the reload', async () => {
+    let placedElsewhere = false;
+    let reads = 0;
+    setup({}, (request) => {
+      if (request.url.includes('/profile')) {
+        reads++;
+        return Response.json(profile({ geo_uri: 'geo:38.8,-9.4' }));
+      }
+      return Response.json(placedElsewhere
+        ? { people: [placed(7, 'Sam Example', -9.4, 38.8, { pin_source: 'saved_point' })], unplaced: [] }
+        : { people, unplaced });
+    });
+    await fireEvent.click(await screen.findByRole('button', { name: '2 not on the map' }));
+    placedElsewhere = true;
+    const set = screen.getByRole('button', { name: 'Set location for Sam Example' });
+    await Promise.all([fireEvent.click(set), fireEvent.click(set)]);
+    await screen.findByRole('button', { name: 'Use address again' });
+    expect(screen.getByText('38.8000, -9.4000')).toBeTruthy();
+    expect(reads).toBe(1);
   });
 
   it('reloads after a location is set and shows the person', async () => {

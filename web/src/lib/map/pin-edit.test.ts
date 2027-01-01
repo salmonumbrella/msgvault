@@ -2,9 +2,9 @@ import { expect, it } from 'vitest';
 import type { PersonAddress } from '../api/generated/models/personAddress';
 import { geoURI, townText, withPin } from './pin-edit';
 
-it('wraps longitude and writes latitude first with six decimal places', () => {
-  expect(geoURI({ lng: 181, lat: 38.8029127 })).toBe('geo:38.802913,-179.000000');
-  expect(geoURI({ lng: -181, lat: 1e-8 })).toBe('geo:0.000000,179.000000');
+it('writes latitude first with six decimal places', () => {
+  expect(geoURI({ lng: -179, lat: 38.8029127 })).toBe('geo:38.802913,-179.000000');
+  expect(geoURI({ lng: 179, lat: 1e-8 })).toBe('geo:0.000000,179.000000');
 });
 
 it('replaces only the selected address and keeps its order and vCard identity', () => {

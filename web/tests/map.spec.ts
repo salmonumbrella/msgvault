@@ -407,6 +407,22 @@ test('moves a pin by dragging, clicking and arrow keys, and Cancel goes back to 
   await expect(card(page)).toContainText(eli.display_name);
 });
 
+test('opens at the latest pin and wraps moves across 180 degrees', async ({ page }) => {
+  await editable(page);
+  await openMap(page);
+  await page.route('**/api/v1/map/people', (route) => route.fulfill({
+    json: { people: [{ ...eli, longitude: 180 }], unplaced: [] },
+  }));
+  await adjustEli(page);
+  const adjusting = dialog(page, 'Adjust pin');
+  await expect(adjusting).toContainText('40.4168, 180.0000');
+  await marker(page).press('Shift+ArrowRight');
+  await expect(adjusting).toContainText(/40\.4168, -179\./);
+  const map = (await adjusting.getByRole('region', { name: 'Map for the pin' }).boundingBox())!;
+  await page.mouse.click(map.x + map.width / 2 + 80, map.y + 100);
+  await expect(adjusting).toContainText(/, -177\./);
+});
+
 test('keeps the zoom after a save and shows the person at the new spot', async ({ page }) => {
   await editable(page);
   await openMap(page);

@@ -733,10 +733,10 @@ If the map can't place someone's address, the page shows a count, such as
 **3 not on the map**. Choose it to see each person's name, address, and the reason.
 The count follows **Filter people** and leaves out people without an address.
 
-**Set location** opens the same dialog as **Adjust pin**, with the town from the
-address, if it has one, already in **Find a place**. Choose **Find** or click the
-map to add a pin, then choose **Save**. If the browser can't draw the map, **Find a
-place** still works.
+**Set location** opens the same dialog as **Adjust pin**. **Find a place** starts
+with a guess at the town from the address. You can change it. Choose **Find** or
+click the map to add a pin, then choose **Save**. If the browser can't draw the
+map, **Find a place** still works.
 
 The [map API](../api-server.md#get-apiv1mappeople) lists everyone it couldn't place
 under `unplaced`.

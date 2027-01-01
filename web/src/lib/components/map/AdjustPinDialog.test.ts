@@ -24,7 +24,7 @@ interface Fixture {
   addresses?: unknown[];
   person?: PlacedPerson | UnplacedPerson;
   patch?: () => Response;
-  places?: unknown[];
+  places?: unknown[] | Promise<unknown[]>;
 }
 
 function setup({ addresses = [address()], person = onMap, patch = () => Response.json({}), places = [] }: Fixture = {}) {
@@ -33,7 +33,7 @@ function setup({ addresses = [address()], person = onMap, patch = () => Response
   let revision = 7;
   const client = createAPIClient(async (input) => {
     const request = input as Request;
-    if (request.url.includes('/map/places')) return Response.json({ places });
+    if (request.url.includes('/map/places')) return Response.json({ places: await places });
     if (request.method === 'PATCH') {
       writes.push({ match: request.headers.get('If-Match'), body: await request.json() });
       return patch();
@@ -92,6 +92,23 @@ describe('AdjustPinDialog', () => {
     await press('Find');
     expect(await screen.findByText('Nothing found for that place')).toBeTruthy();
     expect(screen.getByText('38.8000, -9.4000')).toBeTruthy();
+  });
+
+  it('uses the structured town and waits for Find before saving a moved pin', async () => {
+    let finish!: (places: unknown[]) => void;
+    setup({
+      person: offMap,
+      addresses: [address({ street_address: 'Main Street', region: 'Lisbon', country_name: '', country_code: 'PT' })],
+      places: new Promise((resolve) => { finish = resolve; }),
+    });
+    await press('Drag the pin');
+    expect(find().value).toBe('Sintra, Lisbon, PT');
+    expect(button('Save').disabled).toBe(false);
+    await press('Find');
+    expect(button('Save').disabled).toBe(true);
+    finish([{ label: 'Sintra, Lisbon, Portugal', latitude: 38.8, longitude: -9.38 }]);
+    await screen.findByText('38.8000, -9.3800');
+    expect(button('Save').disabled).toBe(false);
   });
 
   it('stops saving after an edit made elsewhere', async () => {

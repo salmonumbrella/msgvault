@@ -2,8 +2,7 @@ import type { PersonAddress } from '../api/generated/models/personAddress';
 import type { PersonProfilePatchRequest } from '../api/generated/models/personProfilePatchRequest';
 
 export function geoURI(point: { lng: number; lat: number }): string {
-  const lng = point.lng - 360 * Math.ceil((point.lng - 180) / 360);
-  return `geo:${point.lat.toFixed(6)},${lng.toFixed(6)}`;
+  return `geo:${point.lat.toFixed(6)},${point.lng.toFixed(6)}`;
 }
 
 export function withPin(address: PersonAddress, geo?: string): PersonProfilePatchRequest {

@@ -89,10 +89,10 @@ func TestMapAdjustPin(t *testing.T) {
 	srv, st := newOrganizationTestServerWithStore(t)
 	id := seedAPIPerson(t, st)
 	path := personProfilePath(id)
-	for i, town := range []string{"Paris", "Lisbon"} {
+	for _, town := range []string{"Paris", "Lisbon"} {
 		_, err := st.AddPersonAddressContext(t.Context(), id, store.PersonAddressInput{
 			AddressKind: store.PersonAddressPostal, Locality: &town,
-			Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser, Pref: new(2 - i), Ordinal: new(i)},
+			Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser, Pref: new(1), Ordinal: new(0)},
 		})
 		require.NoError(t, err)
 	}
