@@ -112,7 +112,8 @@
 
   function moved(next: Bounds, camera: Camera): void {
     bounds = next;
-    savedView.set(camera);
+    // A view framing chosen people isn't the one to reopen the whole map at.
+    if (!chosen.length) savedView.set(camera);
   }
 
   function choose(person: PlacedPerson): void {
@@ -150,14 +151,16 @@
     if (returnFocus) headerActions?.querySelector<HTMLElement>('button[aria-expanded]')?.focus();
   }
 
-  // A link that chooses other people while the page is open frames them.
+  // A link that chooses other people while the map is limited frames them.
   const chosenKey = $derived(chosen.join(','));
   let framedKey = untrack(() => chosen.join(','));
   $effect(() => {
     const key = chosenKey;
     if (!canvas || key === framedKey) return;
+    // Adding or removing the limit reopens the map, which frames itself.
+    const limitKept = key && framedKey;
     framedKey = key;
-    if (key) untrack(() => canvas!.fit(limited));
+    if (limitKept) untrack(() => canvas!.fit(limited));
   });
 
   $effect(() => {
@@ -222,9 +225,12 @@
     {:else if loaded}
       {#if drawable}
         {@const Canvas = loaded.Canvas}
-        <Canvas bind:this={canvas} world={loaded.world} people={shown} framed={limited}
-          camera={chosen.length ? null : savedView.value} {ringID} onMove={moved} {onOpenPerson}
-          onUnsupported={() => (drawable = false)} onFailed={fail} />
+        <!-- A map takes its view on opening, so adding or removing the limit opens another. -->
+        {#key chosen.length > 0}
+          <Canvas bind:this={canvas} world={loaded.world} people={shown} framed={limited}
+            camera={chosen.length ? null : savedView.value} {ringID} onMove={moved} {onOpenPerson}
+            onUnsupported={() => (drawable = false)} onFailed={fail} />
+        {/key}
       {/if}
       {#if listShown}
         {@const title = drawable ? 'People in view' : 'People'}

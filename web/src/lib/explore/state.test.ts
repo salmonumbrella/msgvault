@@ -34,6 +34,12 @@ describe('Explore URL state', () => {
     const away = new URLSearchParams(serializeExploreURLState({ ...state, workspace: 'files' }, link));
     expect(away.has('mapPeople')).toBe(false);
     expect(away.has('explore')).toBe(false);
+    // Choosing a page, Map included, opens all of it.
+    const explore = new ExploreState(null);
+    explore.commitNavigation({ workspace: 'map', mapPeople: [3, 7] });
+    explore.commitWorkspace('map');
+    expect(explore.current.mapPeople).toEqual([]);
+    explore.destroy();
   });
 
   it('keeps the full trimmed question only in Ask links', () => {

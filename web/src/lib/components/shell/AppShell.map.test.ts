@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createAPIClient } from '../../api/client';
+import { directoryPerson } from '../../directory/entity-data.test-support';
 import { ExploreState } from '../../explore/state.svelte';
 import { placed } from '../map/people.test-support';
 import AppShell from './AppShell.svelte';
@@ -9,19 +10,17 @@ import AppShell from './AppShell.svelte';
 vi.mock('../map/MapCanvas.svelte', () => import('../map/MapCanvas.test-support.svelte'));
 
 const person = placed(7, 'Ana Example', -9.14, 38.72, { address: 'Lisbon', pin_source: 'saved_point' });
-const client = createAPIClient(async (input) => {
-  const path = new URL((input as Request).url).pathname;
-  if (path === '/api/v1/map/people') return Response.json({ people: [person] });
-  if (path === '/api/v1/sources/status') return Response.json({ sources: [] });
-  if (path === '/api/v1/operations/status') return Response.json({ lanes: [] });
-  return Response.json({ rows: [], total_count: 0, cache_revision: 'cache-1', search_provenance: {} });
-});
+const empty = { sources: [], lanes: [], rows: [], total_count: 0, cache_revision: 'cache-1', search_provenance: {} };
+const clientWith = (answers: Record<string, object>) => createAPIClient(async (input) =>
+  Response.json(answers[new URL((input as Request).url).pathname] ?? empty));
 
 describe('AppShell on Map', () => {
+  beforeEach(() => vi.stubGlobal('fetch', async () => Response.json({ type: 'FeatureCollection', features: [] })));
+
   it('filters in place and gives F and I to the map, leaving F to filters elsewhere', async () => {
-    vi.stubGlobal('fetch', async () => Response.json({ type: 'FeatureCollection', features: [] }));
     window.history.replaceState(null, '', '/?workspace=map');
     const state = new ExploreState(window);
+    const client = clientWith({ '/api/v1/map/people': { people: [person] } });
     const rendered = render(AppShell, { client, state, enabled: false });
     const map = await screen.findByRole('region', { name: 'World map' });
 
@@ -58,6 +57,30 @@ describe('AppShell on Map', () => {
     await fireEvent.keyDown(window, { key: 'f' });
     expect(screen.getByRole('button', { name: 'Filter' }).getAttribute('aria-expanded')).toBe('true');
     expect(await commands()).toEqual(['Open filters']);
+    rendered.unmount();
+    state.destroy();
+  });
+
+  it('shows the people Ask listed, past an old filter, and returns to the button with Back', async () => {
+    const client = clientWith({
+      '/api/v1/people/ask': { question: 'Lisbon', total: 1, results: [{ person: directoryPerson(7), approximate: false }] },
+      '/api/v1/map/people': { people: [person, placed(8, 'Bo Sample', -8.61, 41.15)] },
+    });
+    window.history.replaceState(null, '', '/?workspace=map');
+    const state = new ExploreState(window);
+    state.commitNavigation({ mapQuery: 'nobody' });
+    state.commitNavigation({ workspace: 'ask', askQuestion: 'Lisbon' });
+    const rendered = render(AppShell, { client, state, enabled: false });
+
+    await fireEvent.click(await screen.findByRole('button', { name: 'Show on map' }));
+    const map = await screen.findByRole('region', { name: 'World map' });
+    expect(screen.getByText('1 chosen person')).toBeTruthy();
+    await fireEvent.keyDown(window, { key: 'f' });
+    expect(within(map).getByRole('status').textContent).toBe('fit 7');
+
+    window.history.back();
+    await screen.findByRole('main', { name: 'Ask' });
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Show on map' })));
     rendered.unmount();
     state.destroy();
   });

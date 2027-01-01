@@ -1488,6 +1488,11 @@
           bind:inputEl={searchInput}
           onAsk={(askQuestion) => commitNavigation({ askQuestion, activeRow: null })}
           onOpenPerson={(id) => { replaceTransient({ activeRow: `person:${id}` }); openDirectoryPerson(id); }}
+          onShowOnMap={(mapPeople) => {
+            replaceTransient({ activeRow: 'map' });
+            // A filter left on Map would hide some of them.
+            commitNavigation({ workspace: 'map', mapPeople, mapQuery: '', activeRow: null });
+          }}
         />
       {:else if exploreState.current.workspace === 'timeline'}
         <TimelineWorkspace

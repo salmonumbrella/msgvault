@@ -641,6 +641,8 @@ select **Ask**.
   marked. **Approximate** means the name is spelled slightly differently from
   your question.
 - Select a person to open their page. Going back returns to the answer.
+- Select **Show on map**, beside the count, to see only the listed people on
+  **Map**; anyone without a place there has no pin.
 - When more people match than the page shows, **Narrow** can offer more specific
   questions. Select one to ask it.
 
