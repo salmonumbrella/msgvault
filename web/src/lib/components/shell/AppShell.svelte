@@ -1173,7 +1173,7 @@
   });
   function fallbacks(query: string): PaletteCommand[] {
     return [
-      { id: 'search:archive', label: `Search archive for "${query}"`, icon: Search, section: 'Search', combo: 'enter' },
+      { id: 'search:archive', label: `Search archive for "${query}"`, icon: Search, section: 'Search' },
     ];
   }
   function runPalette(command: PaletteCommand, query: string): void {
