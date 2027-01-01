@@ -5,7 +5,7 @@
   let zoneOptionsCache: TypeaheadOption[] | undefined;
 
   // The zone list is the same for every field on the page, so build it once.
-  function zoneOptions(): TypeaheadOption[] {
+  export function zoneOptions(): TypeaheadOption[] {
     zoneOptionsCache ??= timeZoneNames().map((zone) => ({
       name: zone,
       label: timeZoneLabel(zone),

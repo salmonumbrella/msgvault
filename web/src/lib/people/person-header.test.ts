@@ -1,0 +1,108 @@
+import { expect, it } from 'vitest';
+import type { AttributeDefinition, PersonContactPoint } from '../api/generated/models';
+import { envelope, person, postalAddress } from '../directory/entity-fixtures.test-support';
+import { emptyProfile } from '../directory/profile-fixtures.test-support';
+import { contactRoutes } from './contact-links';
+import { attributeText, detailsText, linkKey, linkPoint, linkText, localTime, newTags, photoPatch, placeOf, webLink } from './person-header';
+
+function point(address_kind: string, original_value: string, uri?: string): PersonContactPoint {
+  return {
+    person_id: 7, envelope: envelope(1), address_kind, original_value, uri,
+    identity_key: original_value, normalized_value: original_value, normalization: 'exact', normalization_version: 1,
+  };
+}
+
+it('reads current pronouns by seed ID even when the slug was taken', () => {
+  const definition = { slug: 'pronouns_2', universal_id: '5260f45d-7647-4929-9f06-7ebd4d0bd654', is_active: true } as AttributeDefinition;
+  const current = [{ id: 1, person_id: 7, definition_id: 2, definition_slug: definition.slug, ordinal: 0,
+    active_from: '', created_at: '', source: 'user', value: { type: 'text', text: ' they/them ' } }];
+  const custom = { definition: { ...definition, slug: 'pronouns', universal_id: 'custom' }, current };
+  expect(attributeText({ person_id: 7, attributes: [custom] })).toBeNull();
+  expect(attributeText({ person_id: 7, attributes: [custom, { definition, current }] })).toBe('they/them');
+  definition.is_sensitive = true;
+  expect(attributeText({ person_id: 7, attributes: [{ definition, current }] })).toBeNull();
+});
+
+it('uses the first postal address for both place and local time', () => {
+  const profile = emptyProfile(person(7));
+  const now = new Date('2026-10-13T00:22:00Z');
+  profile.addresses.push(postalAddress('Elsewhere', { address_kind: 'birth_place', timezone: 'UTC' }));
+  expect(placeOf(profile)).toBeNull();
+  expect(localTime(profile, now)).toBeNull();
+  const address = postalAddress('Example City, EX', { locality: 'New York', timezone: 'America/New_York' });
+  profile.addresses.push(address, postalAddress());
+  expect(placeOf(profile)).toBe('New York');
+  expect(localTime(profile, now)).toBe(new Intl.DateTimeFormat(undefined, {
+    hour: 'numeric', minute: '2-digit', timeZoneName: 'short', timeZone: 'America/New_York',
+  }).format(now));
+  address.locality = '';
+  address.timezone = 'Not/AZone';
+  expect(placeOf(profile)).toBe('Example City');
+  expect(localTime(profile, now)).toBeNull();
+});
+
+it('adds HTTPS to pasted hosts and websites but leaves social handles alone', () => {
+  const url = webLink(' www.Example.com/team/Avery/ ')!;
+  expect(url.href).toBe('https://www.example.com/team/Avery/');
+  expect(linkKey(url)).toBe(linkKey(webLink('http://example.com/team/Avery?q=1#top')!));
+  expect(linkKey(webLink('example.com:8443/team')!)).toBe('example.com:8443/team');
+  expect(linkPoint(url)).toEqual({ address_kind: 'url', original_value: url.href, uri: url.href, envelope: { source: 'user' } });
+  expect(linkText(point('url', 'www.example.com/path'))).toBe('example.com');
+  expect(webLink(point('social', 'avery.example'))).toBeNull();
+  expect(linkText(point('social', 'avery.example'))).toBe('avery.example');
+  expect(linkText(point('social', 'avery', 'https://linkedin.com/in/avery-example/'))).toBe('avery-example');
+  for (const value of ['javascript:alert(1)', 'ftp://example.com', 'https://localhost', 'not a link', 'a@example.com']) {
+    expect(webLink(value)).toBeNull();
+  }
+});
+
+it.each([
+  ['linkedin.com', 'linkedin'], ['instagram.com', 'instagram'], ['facebook.com', 'facebook'],
+  ['x.com', 'x'], ['twitter.com', 'x'], ['bsky.app', 'bluesky'],
+  ['github.com', undefined], ['mastodon.social', undefined],
+])('saves %s as social with only seeded services', (host, slug) => {
+  const url = webLink('www.' + host + '/avery')!;
+  expect(linkPoint(url)).toStrictEqual({
+    address_kind: 'social', ...(slug && { service_slug: slug }), original_value: url.href, uri: url.href, envelope: { source: 'user' },
+  });
+});
+
+it('drops blank and repeated tags while keeping the first spelling', () => {
+  const saved = [{ person_id: 7, envelope: envelope(1), original_value: 'Mentor', normalized_value: 'mentor' }];
+  expect(newTags(' MENTOR, ,Climbing,climbing, Music ', saved)).toEqual(['Climbing', 'Music']);
+});
+
+it('replaces only the shown photo and other preferred photos with data', async () => {
+  const profile = emptyProfile(person(7));
+  const photo = (id: number, pref: number) => ({
+    person_id: 7, envelope: envelope(id, { pref }), media_kind: 'photo', has_data: true, original_value: '',
+  });
+  profile.media.push(photo(1, 1), photo(2, 1), photo(3, 2), { ...photo(4, 1), has_data: false }, { ...photo(5, 1), media_kind: 'logo' });
+  const file = new File([new Uint8Array([1, 2, 3])], 'avatar.png', { type: 'image/png' });
+  expect(await photoPatch(file, profile)).toEqual({ media: {
+    add: [{ media_kind: 'photo', media_type: 'image/png', data: 'AQID', envelope: { source: 'user', pref: 1 } }],
+    supersede: [1, 2],
+  } });
+  profile.media = [photo(3, 2), photo(6, 3)];
+  expect((await photoPatch(file, profile)).media?.supersede).toEqual([3]);
+});
+
+it('rejects unsupported and oversized photos', async () => {
+  await expect(photoPatch(new File(['x'], 'a.txt', { type: 'text/plain' }), undefined)).rejects.toThrow('Choose a JPEG, PNG, WebP or GIF image.');
+  const large = new File([new Uint8Array(8 * 1024 * 1024 + 1)], 'large.png', { type: 'image/png' });
+  await expect(photoPatch(large, undefined)).rejects.toThrow('Choose an image under 8 MB.');
+});
+
+it('copies archived email alongside a saved phone, adding job, dates and addresses only for full details', () => {
+  const profile = emptyProfile(person(7));
+  profile.contact_points.push(point('phone', '+12025550123'));
+  profile.dates.push({ person_id: 7, envelope: envelope(2), date_kind: 'birthday', date: { month: 5, day: 1 }, original_value: '--0501', date_text: 'May 1' });
+  profile.addresses.push(postalAddress());
+  const identifier = { participant_id: 1, is_primary: true, provenance: 'observed' };
+  const identifiers = [{ ...identifier, type: 'email', value: 'avery@example.com' }, { ...identifier, type: 'phone', value: '+12025550124' }];
+  const details = { name: 'Avery', routes: contactRoutes(profile.contact_points, identifiers), identifiers, role: 'Engineer at Example', profile };
+  const basic = 'Avery\navery@example.com\n+12025550123';
+  expect(detailsText(details, 'basic')).toBe(basic);
+  expect(detailsText(details, 'full')).toBe(basic + '\nEngineer at Example\nBirthday: May 1\n12 Maple Ave');
+  expect(detailsText({ name: 'Avery', routes: contactRoutes(), role: ' ' }, 'full')).toBe('Avery');
+});

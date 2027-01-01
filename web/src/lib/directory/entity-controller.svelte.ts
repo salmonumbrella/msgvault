@@ -168,7 +168,7 @@ export class DirectoryEntityController {
   async refreshDirectoryViews(): Promise<void> {
     await Promise.all([this.options.onDirectoryChange?.(), this.refreshNetwork()]);
   }
-  private async loadEmployments(clearCreateBlock: boolean): Promise<boolean> {
+  async loadEmployments(clearCreateBlock = false): Promise<boolean> {
     const { abort, generation } = this.beginCollection('employments');
     try {
       const response = await this.readEmployments(abort.signal);
