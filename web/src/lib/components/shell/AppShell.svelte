@@ -72,6 +72,7 @@
   import FilesWorkspace from '../files/FilesWorkspace.svelte';
   import FileViewer from '../files/FileViewer.svelte';
   import AskWorkspace from '../ask/AskWorkspace.svelte';
+  import { AskHistory } from '../../ask-history.svelte';
   import PeopleWorkspace from '../people/PeopleWorkspace.svelte';
   import TimelineWorkspace from '../timeline/TimelineWorkspace.svelte';
   import { TimelineController } from '../../timeline/controller.svelte';
@@ -145,14 +146,14 @@
     const leave = async () => {
       if (destroyed) return;
       do {
-        const viewError = await shellData.settleDeletes();
+        const [viewError, historyOK] = await Promise.all([shellData.settleDeletes(), askHistory.settle()]);
         if (destroyed) return;
         const decision = await directoryReviewController.settleDecision();
         if (destroyed) return;
         if (viewError) showFlash(viewError, { tone: 'danger', durationMs: 8000 });
         if (decision && !decision.ok && decision.kind === 'merge_required') flashDecisionError('Resolve the possible duplicate before logging out.');
-        if (viewError || (decision && !decision.ok)) return;
-      } while (shellData.hasPendingDeletes || directoryReviewController.pending);
+        if (viewError || !historyOK || (decision && !decision.ok)) return;
+      } while (shellData.hasPendingDeletes || askHistory.hasPendingDeletes || directoryReviewController.pending);
       if (!exploreState.holdNavigation({ workspace: 'everything' }, () => void leave())) onLogout();
     };
     if (!exploreState.holdNavigation({ workspace: 'everything' }, () => void leave())) void leave();
@@ -326,6 +327,7 @@
   const displayResultsWidth = $derived(exploreState.current.workspace === 'everything' ? resultsWidth : exploreState.current.workspace === 'relationships' ? personMessages?.resultsWidth ?? 0 : 0);
   const operationsController = new OperationsController(untrack(() => client));
   const shellData = new ShellData(untrack(() => client), operationsController);
+  const askHistory = new AskHistory(untrack(() => client), stageUndo);
 
   function openOperations(kind: OperationsURLState['operationKind'] = ''): void {
     setRunHistory(defaultOperationsState(kind));
@@ -483,9 +485,9 @@
   });
 
   /** The flash only offers Undo; the timer and pagehide make the staged change final. */
-  function stageUndo(message: string, undo: () => Promise<void>, expire: () => void): () => void {
-    const flashID = showFlash(message, { durationMs: 8000, action: { label: 'Undo', onclick: () => void undo() } });
-    const timer = setTimeout(expire, 8000);
+  function stageUndo(message: string, undo: () => Promise<void>, expire: () => void, durationMs = 8000): () => void {
+    const flashID = showFlash(message, { durationMs, action: { label: 'Undo', onclick: () => void undo() } });
+    const timer = setTimeout(expire, durationMs);
     const refocus = (target: () => HTMLElement | null | undefined) => void tick().then(() => document.activeElement === document.body && target()?.focus());
     window.addEventListener('pagehide', expire);
     refocus(() => [...flashRoot?.querySelectorAll<HTMLElement>('.kit-flash-banner__action') ?? []].at(-1));
@@ -493,7 +495,8 @@
       clearTimeout(timer);
       window.removeEventListener('pagehide', expire);
       dismissFlash(flashID);
-      refocus(() => shellRoot?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]') ?? navigationFocusTarget());
+      refocus(() => shellRoot?.querySelector<HTMLElement>('.side-panel [role="dialog"]')
+        ?? shellRoot?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]') ?? navigationFocusTarget());
     };
   }
 
@@ -806,6 +809,14 @@
   function preserveNativeControlKey(event: KeyboardEvent): void {
     if (!(event.target instanceof Element)) return;
     const target = event.target;
+    if (event.key === 'Tab' && flashRoot?.contains(target)) {
+      const panel = shellRoot?.querySelector<HTMLElement>('.side-panel [role="dialog"]');
+      const buttons = flashRoot.querySelectorAll('button');
+      if (panel && target === buttons[event.shiftKey ? 0 : buttons.length - 1]) {
+        event.preventDefault();
+        panel.focus();
+      }
+    }
     const activationControl = target.closest('button, a[href], summary, [role="button"], [role="option"]');
     const directionalControl = target.closest('[role="radio"], [role="option"], select');
     if (
@@ -1355,6 +1366,7 @@
   });
   onDestroy(() => {
     destroyed = true;
+    void askHistory.settle();
     debouncedSearchPatch.cancel();
     loader.destroy();
     archivedMeeting.cancel();
@@ -1470,6 +1482,8 @@
       {:else if exploreState.current.workspace === 'ask'}
         <AskWorkspace
           {client}
+          history={askHistory}
+          onOpenPeople={() => commitWorkspace('relationships')}
           question={exploreState.current.askQuestion}
           activeRow={exploreState.current.activeRow}
           bind:inputEl={searchInput}

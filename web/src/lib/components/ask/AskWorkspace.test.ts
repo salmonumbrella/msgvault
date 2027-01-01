@@ -1,15 +1,23 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { expect, it, vi } from 'vitest';
 import { createAPIClient } from '../../api/client';
+import { AskHistory } from '../../ask-history.svelte';
 import { directoryPerson } from '../../directory/entity-data.test-support';
 import AskWorkspace from './AskWorkspace.svelte';
 
-function show(question: string, fetchFn: typeof fetch) {
+function show(question: string, fetchFn: typeof fetch, activeRow: string | null = null) {
   const onAsk = vi.fn();
   const onOpenPerson = vi.fn();
-  const view = render(AskWorkspace, { client: createAPIClient(fetchFn), question, onAsk, onOpenPerson });
+  const onOpenPeople = vi.fn();
+  const save = vi.fn<typeof fetch>(() => new Promise(() => {}));
+  const client = createAPIClient(input => {
+    const request = input as Request;
+    return request.method === 'POST' && request.url.endsWith('/ask/history') ? save(input) : fetchFn(input);
+  });
+  const history = new AskHistory(client, vi.fn());
+  const view = render(AskWorkspace, { client, history, question, activeRow, onAsk, onOpenPerson, onOpenPeople });
   const input = screen.getByRole('searchbox', { name: 'Ask about your people' });
-  return { ...view, onAsk, onOpenPerson, input };
+  return { ...view, onAsk, onOpenPerson, onOpenPeople, input, save };
 }
 
 // The focused area is on the page and holds what replaced the control that had focus.
@@ -38,10 +46,59 @@ it('commits trimmed drafts and sends only questions with three or more code poin
     await rerender({ question });
     expect(screen.getByText('Type 3 or more letters to ask')).toBeDefined();
   }
-  expect(fetchFn).not.toHaveBeenCalled();
+  expect(fetchFn).toHaveBeenCalledTimes(1);
+  expect((fetchFn.mock.calls[0]![0] as Request).url).toMatch(/\/ask\/starters$/);
   await rerender({ question: '😀ab' });
   await screen.findByText('No one matches');
-  expect(await (fetchFn.mock.calls[0]![0] as Request).json()).toEqual({ question: '😀ab' });
+  expect(await (fetchFn.mock.calls[1]![0] as Request).json()).toEqual({ question: '😀ab' });
+});
+
+it('asks a starter and offers People when there are none on the next visit', async () => {
+  const fetchFn = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ questions: [{ kind: 'place', text: 'Who lives in Lisbon?' }] }))
+    .mockResolvedValueOnce(answer(0)).mockResolvedValueOnce(Response.json({ questions: [] }));
+  const { onAsk, rerender, onOpenPeople } = show('', fetchFn);
+  await fireEvent.click(await screen.findByText('Who lives in Lisbon?'));
+  expect(onAsk).toHaveBeenCalledWith('Who lives in Lisbon?');
+  await rerender({ question: 'Who lives in Lisbon?' });
+  await screen.findByText('No one matches');
+  await rerender({ question: '' });
+  await fireEvent.click(await screen.findByText('Go to People'));
+  expect(onOpenPeople).toHaveBeenCalledOnce();
+});
+
+it('still accepts a question after starters fail and shows the answer before saving finishes', async () => {
+  const { rerender, save } = show('', vi.fn<typeof fetch>().mockRejectedValueOnce(new Error()).mockResolvedValueOnce(answer(1, 35)));
+  await act(async () => {});
+  expect(screen.queryByText('Try asking')).toBeNull();
+  expect(screen.getByText('Type 3 or more letters to ask')).toBeDefined();
+  await rerender({ question: 'Lisbon' });
+  await screen.findByText('1 of 35 matches');
+  expect(await (save.mock.calls[0]![0] as Request).json()).toEqual({ question: 'Lisbon', result_count: 35 });
+});
+
+it('skips a restored answer until Ask is pressed', async () => {
+  const { save } = show('Lisbon', async () => answer(1), 'person:1');
+  await screen.findByText('1 match');
+  expect(save).not.toHaveBeenCalled();
+  await fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+  await screen.findByText('1 match');
+  expect(save).toHaveBeenCalledOnce();
+});
+
+it('replays the same question over an edited draft and focuses the answer', async () => {
+  const fetchFn = vi.fn<typeof fetch>().mockResolvedValueOnce(answer(1))
+    .mockResolvedValueOnce(Response.json({ entries: [
+      { id: 1, question: 'Lisbon', result_count: 1, run_count: 1, pinned: false, last_run_at: '2026-12-01' },
+    ] })).mockResolvedValueOnce(answer(0));
+  const { input } = show('Lisbon', fetchFn);
+  await screen.findByText('1 match');
+  await fireEvent.input(input, { target: { value: 'Porto' } });
+  await fireEvent.click(screen.getByRole('button', { name: 'History' }));
+  await fireEvent.click(await screen.findByText('Lisbon'));
+  expect((input as HTMLInputElement).value).toBe('Lisbon');
+  expectFocusAround(await screen.findByText('No one matches'));
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 it.each([[1, 1, '1 match'], [12, 12, '12 matches'], [30, 1501, '30 of 1,501 matches']] as const)(
@@ -98,8 +155,9 @@ it('shows error details, retries without losing typed words and resubmits an unc
   const fetchFn = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(Response.json({ message: 'Search unavailable' }, { status: 503 }))
     .mockResolvedValueOnce(answer(1)).mockResolvedValueOnce(answer(1)).mockResolvedValueOnce(answer(0));
-  const { input, rerender } = show('Lisbon', fetchFn);
+  const { input, rerender, save } = show('Lisbon', fetchFn);
   await screen.findByText('Could not search');
+  expect(save).not.toHaveBeenCalled();
   await fireEvent.click(screen.getByText('Details'));
   expect(screen.getByText('Search unavailable')).toBeDefined();
   await fireEvent.input(input, { target: { value: 'dentists in Porto' } });

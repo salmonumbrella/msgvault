@@ -1628,6 +1628,44 @@ describe('AppShell', () => {
       expect(await screen.findByRole('searchbox', { name: 'Filter people' })).toBe(screen.getByDisplayValue(question));
     });
 
+    it('focuses Undo, returns to History and settles a pending delete before logout', async () => {
+      const fallback = directoryPersonFetch();
+      let finish!: (response: Response) => void;
+      const onLogout = vi.fn();
+      const client = createAPIClient(async input => {
+        const request = input as Request;
+        if (request.url.endsWith('/ask/history/1') && request.method === 'DELETE') {
+          return new Promise<Response>(resolve => { finish = resolve; });
+        }
+        if (request.url.endsWith('/ask/history')) return Response.json({ entries: [
+          { id: 1, question: 'Lisbon', result_count: 2, run_count: 1, pinned: false, last_run_at: '2026-12-01' },
+        ] });
+        if (request.url.endsWith('/ask/starters')) return Response.json({ questions: [] });
+        return fallback(input);
+      });
+      render(AppShell, { client, state: shellState('ask'), onLogout });
+      const opener = screen.getByRole('button', { name: 'History' });
+      opener.focus();
+      await fireEvent.click(opener);
+      const remove = await screen.findByRole('button', { name: 'Delete Lisbon' });
+      remove.focus();
+      await fireEvent.click(remove);
+      const undo = await screen.findByRole('button', { name: 'Undo' });
+      expect(document.activeElement).toBe(undo);
+      await fireEvent.click(undo);
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Lisbon/ }));
+      await fireEvent.click(screen.getByRole('button', { name: 'Delete Lisbon' }));
+      await fireEvent.keyDown(document.activeElement!, { key: 'Tab', shiftKey: true });
+      expect(screen.getByRole('dialog', { name: 'History' }).contains(document.activeElement)).toBe(true);
+      await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      expect(document.activeElement).toBe(opener);
+      await fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
+      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+      expect(onLogout).not.toHaveBeenCalled();
+      finish(new Response(null, { status: 204 }));
+      await waitFor(() => expect(onLogout).toHaveBeenCalledOnce());
+    });
+
     function askClient(held?: Promise<void>) {
       const fallback = directoryPersonFetch();
       let requests = 0;
