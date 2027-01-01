@@ -21,10 +21,12 @@ import (
 	"go.kenn.io/msgvault/internal/api/directory"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/personenrichment"
+	"go.kenn.io/msgvault/internal/personfacts"
 	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/scheduler/daemonjobs"
 	"go.kenn.io/msgvault/internal/scheduler/enrichmentjob"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/store/enrichment"
 	"go.kenn.io/msgvault/internal/testutil/enrichmenttest"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
@@ -52,6 +54,10 @@ func TestGetPersonResearch(t *testing.T) {
 		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
 		return body
 	}
+	pending := fmt.Sprintf("%s/attempts/%d/take-back", path, attempt.ID)
+	response := apitest.DoRequest(t, router, http.MethodPost, pending, nil, owner)
+	assert.Equal(t, http.StatusConflict, response.Code)
+	assert.Contains(t, response.Body.String(), "research_in_progress")
 	body := read("?limit=1")
 	assert.True(t, body.EnrichmentEnabled)
 	require.Len(t, body.Attempts, 1)
@@ -251,4 +257,129 @@ func testStartPersonResearch(t *testing.T, mode string) {
 	assert.Equal(t, citation.CanonicalURL, point.OriginalValue)
 	assert.Equal(t, new(fmt.Sprintf("person_enrichment_citation:%d", citation.ID)), point.Envelope.SourceRef)
 	refuse(link, "", 409, "contact_point_exists")
+}
+
+func TestTakeBackPersonResearchHTTP(t *testing.T) {
+	ctx := t.Context()
+	f := storetest.New(t)
+	participant := f.EnsureParticipant("alex@example.com", "Test User", "example.com")
+	person, _, err := f.Store.CreatePersonFromParticipantContext(ctx, participant)
+	require.NoError(t, err)
+	_, err = f.Store.AddPersonContactPointContext(ctx, person.ID, store.PersonContactPointInput{AddressKind: store.ContactAddressURL, OriginalValue: "https://profiles.example.test/test-user", Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser}})
+	require.NoError(t, err)
+	_, err = f.Store.SetPersonTrackingContext(ctx, person.ID, true)
+	require.NoError(t, err)
+	fixture, err := os.ReadFile("../../../internal/personenrichment/testdata/exa_people_success.json")
+	require.NoError(t, err)
+	var calls atomic.Int32
+	fake := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reply := string(fixture)
+		if calls.Add(1) == 3 {
+			reply = strings.NewReplacer("person_test_42", "person_test_43", "Test City", "Other City").Replace(reply)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(reply))
+	}))
+	t.Cleanup(fake.Close)
+	provider, _, _ := enrichmenttest.WorkerProfile(t, f, "local", "TEST_RESEARCH_KEY")
+	provider.Endpoint = fake.URL + "/search"
+	provider.AllowedIdentifiers = []personenrichment.IdentifierClass{personenrichment.IdentifierPublicProfileURL}
+	provider.TargetKeys = append(provider.TargetKeys, "system:employment")
+	factory := func(config personenrichment.ProviderConfig, key string) (personenrichment.Provider, error) {
+		exa, err := personenrichment.NewExaProvider(config, key, fake.Client())
+		if err != nil {
+			return nil, err
+		}
+		return &enrichmenttest.Provider{StartFunc: func(ctx context.Context, req personenrichment.Request) (personenrichment.Attempt, error) {
+			a, err := exa.Start(ctx, req)
+			if err == nil {
+				// Exa's aggregator evidence alone falls below the projection threshold.
+				for _, claim := range a.Result.Claims {
+					claim.Evidence[0].Authority = personfacts.AuthorityAuthoritative
+					claim.Evidence[0].Directness = personfacts.DirectOther
+				}
+			}
+			return a, err
+		}}, nil
+	}
+	repo := enrichment.New(f.Store)
+	catalog, err := f.Store.BuildPersonFactCatalogContext(ctx, true)
+	require.NoError(t, err)
+	profile, err := repo.ResolvePersonEnrichmentProfile(ctx, provider, catalog)
+	require.NoError(t, err)
+	_, err = repo.EnsurePersonEnrichmentProfile(ctx, profile)
+	require.NoError(t, err)
+	_, _, err = repo.GrantPersonEnrichmentConsent(ctx, profile.Fingerprint, "test")
+	require.NoError(t, err)
+	cfg := enrichmenttest.Config(t)
+	cfg.HomeDir = cfg.Data.DataDir
+	cfg.Server = config.ServerConfig{APIPort: 8080, APIKey: "research-test-key"}
+	cfg.People.Enrichment.Enabled = true
+	srv := api.NewServer(cfg, &storeAPIAdapter{store: f.Store, config: cfg}, nil, slog.Default())
+	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(ctx))) })
+	router := srv.Router()
+	owner := map[string]string{"X-Api-Key": cfg.Server.APIKey}
+	path := fmt.Sprintf("/api/v1/people/%d", person.ID)
+	post := func(url string) *httptest.ResponseRecorder {
+		return apitest.DoRequest(t, router, http.MethodPost, url, nil, owner)
+	}
+	lookup := func(key string) directory.PersonResearchResponse {
+		t.Helper()
+		run, _, err := repo.StartManualPersonEnrichmentRunContext(ctx, person.ID, profile.Fingerprint, key, time.Now(), nil)
+		require.NoError(t, err)
+		worker := enrichmenttest.Worker(t, f.Store, time.Now(),
+			map[string]personenrichment.ProviderFactory{provider.Name: factory},
+			map[string]personenrichment.ProviderConfig{provider.Name: provider},
+			func(string) (string, bool) { return "local-test", true })
+		processed, err := worker.RunOnce(ctx, run.ID)
+		require.NoError(t, err)
+		require.True(t, processed)
+		require.NoError(t, repo.CompleteRun(ctx, run.ID, personenrichment.RunCompletion{CompletedAt: time.Now()}))
+		history := apitest.DoRequest(t, router, http.MethodGet, path+"/research", nil, owner)
+		require.Equal(t, 200, history.Code)
+		var page directory.PersonResearchResponse
+		require.NoError(t, json.Unmarshal(history.Body.Bytes(), &page))
+		require.NotEmpty(t, page.Attempts)
+		return page
+	}
+	page := lookup("first")
+	attempt := page.Attempts[0].Attempt
+	require.Equal(t, "succeeded", attempt.State)
+	jobs, err := f.Store.ListEmploymentsContext(ctx, store.EmploymentFilter{PersonID: person.ID})
+	require.NoError(t, err)
+	require.Len(t, jobs, 1)
+	job := jobs[0]
+	_, err = f.Store.UpdateEmploymentContext(ctx, job.ID, job.Revision, store.EmploymentInput{
+		PersonID: person.ID, OrganizationID: job.OrganizationID, Title: new("Owner edit"),
+		Source: job.Source, SourceRef: job.SourceRef, IsCurrent: &job.IsCurrent,
+	})
+	require.NoError(t, err)
+	cities := func() []store.PersonAttributeValue {
+		values, err := f.Store.ListPersonAttributeValuesContext(ctx, person.ID, store.PersonAttributeQuery{DefinitionSlug: store.AttributeSlugLocation})
+		require.NoError(t, err)
+		return values
+	}
+	require.Len(t, cities(), 1)
+	takeBack := fmt.Sprintf("%s/research/attempts/%d/take-back", path, attempt.ID)
+	assert.Equal(t, 404, post(path+"/research/attempts/999999/take-back").Code)
+	rr := post(takeBack)
+	require.Equal(t, 200, rr.Code, rr.Body.String())
+	assert.JSONEq(t, fmt.Sprintf(`{"attempt_id":%d,"removed":["Location"],"kept":["Role"]}`, attempt.ID), rr.Body.String())
+	assert.JSONEq(t, rr.Body.String(), post(takeBack).Body.String())
+	assert.Empty(t, cities())
+	jobs, err = f.Store.ListEmploymentsContext(ctx, store.EmploymentFilter{PersonID: person.ID})
+	require.NoError(t, err)
+	require.Len(t, jobs, 1)
+	assert.Equal(t, new("Owner edit"), jobs[0].Title)
+	page = lookup("same")
+	require.Len(t, page.Attempts, 2)
+	assert.NotNil(t, page.Attempts[1].Attempt.TakenBackAt)
+	assert.Equal(t, "suppressed", page.Attempts[0].Attempt.State)
+	assert.Equal(t, new("owner_rejected"), page.Attempts[0].Attempt.FailureClass)
+	assert.Empty(t, cities())
+	page = lookup("different")
+	assert.Equal(t, "succeeded", page.Attempts[0].Attempt.State)
+	values := cities()
+	require.Len(t, values, 1)
+	assert.Equal(t, new("Other City"), values[0].Value.Text)
 }

@@ -811,6 +811,8 @@ func (d *PostgreSQLDialect) LegacyColumnMigrations() []ColumnMigration {
 		{`ALTER TABLE person_enrichment_attempts ADD COLUMN IF NOT EXISTS targets_json TEXT`, "person_enrichment_attempts.targets_json"},
 		{`ALTER TABLE person_enrichment_attempts ADD COLUMN IF NOT EXISTS provider_started_at TIMESTAMPTZ`, "person_enrichment_attempts.provider_started_at"},
 		{`ALTER TABLE person_enrichment_attempts ADD COLUMN IF NOT EXISTS dispatch_authorized_at TIMESTAMPTZ`, "person_enrichment_attempts.dispatch_authorized_at"},
+		{`ALTER TABLE person_enrichment_attempts ADD COLUMN IF NOT EXISTS taken_back_at TIMESTAMPTZ`, "person_enrichment_attempts.taken_back_at"},
+		{`ALTER TABLE person_enrichment_attempts ADD COLUMN IF NOT EXISTS take_back_result TEXT`, "person_enrichment_attempts.take_back_result"},
 		{`ALTER TABLE person_enrichment_work ADD COLUMN IF NOT EXISTS has_fresh_trigger BOOLEAN NOT NULL DEFAULT FALSE`, "person_enrichment_work.has_fresh_trigger"},
 	}
 }

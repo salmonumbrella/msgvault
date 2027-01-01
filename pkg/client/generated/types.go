@@ -13731,6 +13731,7 @@ type PersonEnrichmentAttempt struct {
 	RunID                 int64      `json:"run_id"`
 	SchemaVersion         *string    `json:"schema_version,omitzero"`
 	State                 string     `json:"state" validate:"required"`
+	TakenBackAt           *time.Time `json:"taken_back_at,omitempty"`
 	TriggerGeneration     string     `json:"trigger_generation" validate:"required"`
 	TriggerKind           string     `json:"trigger_kind" validate:"required"`
 }
@@ -16038,6 +16039,16 @@ func (p PersonResearchSource) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type PersonResearchTakeBack struct {
+	AttemptID int64    `json:"attempt_id"`
+	Kept      []string `json:"kept" validate:"required"`
+	Removed   []string `json:"removed" validate:"required"`
+}
+
+func (p PersonResearchTakeBack) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
 }
 
 type PersonSearchRequest struct {

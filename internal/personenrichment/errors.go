@@ -11,6 +11,7 @@ type FailureClass string
 const (
 	FailurePolicy             FailureClass = "policy"
 	FailureProfileUnavailable FailureClass = "profile_unavailable"
+	FailureOwnerRejected      FailureClass = "owner_rejected"
 	FailureSuppressed         FailureClass = "suppressed"
 	FailureRateLimited        FailureClass = "rate_limited"
 	FailureTransient          FailureClass = "transient"

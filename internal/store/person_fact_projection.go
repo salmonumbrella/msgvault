@@ -278,7 +278,7 @@ func (s *Store) applyPreparedPersonFactGenerationDetailedTx(
 		}
 		changed, resolveErr := s.resolvePersonFactTargetWithOrganizationLocksTx(
 			ctx, tx, generation, descriptor, eligibility, input.Policy,
-			preparedFailures, organizationLocks, transactionTime, systemRetirements)
+			preparedFailures, organizationLocks, transactionTime, systemRetirements, nil)
 		if resolveErr != nil {
 			return nil, personFactApplyMetadata{}, resolveErr
 		}
@@ -626,7 +626,7 @@ func (s *Store) resolvePersonFactTargetTx(
 ) (bool, error) {
 	return s.resolvePersonFactTargetWithOrganizationLocksTx(
 		ctx, tx, generation, descriptor, eligibility, policyContext,
-		preparedFailures, nil, transactionTime, systemRetirements)
+		preparedFailures, nil, transactionTime, systemRetirements, nil)
 }
 
 func (s *Store) resolvePersonFactTargetWithOrganizationLocksTx(
@@ -635,7 +635,7 @@ func (s *Store) resolvePersonFactTargetWithOrganizationLocksTx(
 	policyContext personfacts.PolicyContext,
 	preparedFailures map[string]*personfacts.ValidationFailure,
 	organizationLocks *personFactOrganizationLockSet, transactionTime time.Time,
-	systemRetirements map[personfacts.ProjectionRef]struct{},
+	systemRetirements map[personfacts.ProjectionRef]struct{}, w *researchWithdrawal,
 ) (bool, error) {
 	resolvedClaims, chronology, err := s.loadPersonFactResolvedClaimsTx(
 		ctx, tx, generation.PersonID, descriptor, preparedFailures)
@@ -697,6 +697,19 @@ func (s *Store) resolvePersonFactTargetWithOrganizationLocksTx(
 		ctx, tx, generation.PersonID, descriptor, generation.ResolvedAt)
 	if err != nil {
 		return false, err
+	}
+	var removed []personfacts.CurrentProjection
+	if w != nil && projectable {
+		removed, err = w.withdraw(ctx, s, tx, generation.PersonID, current, resolvedClaims, resolver, descriptor, pin.Pinned, transactionTime)
+		if err != nil {
+			return false, err
+		}
+		if len(removed) > 0 {
+			current, err = projector.loadCurrent(ctx, generation.PersonID, descriptor)
+			if err != nil {
+				return false, err
+			}
+		}
 	}
 	var withdrawn []personFactRetiredProjection
 	if employment, ok := projector.(*personFactEmploymentProjector); ok && !pin.Pinned {
@@ -792,7 +805,7 @@ func (s *Store) resolvePersonFactTargetWithOrganizationLocksTx(
 		decisionIndex[resolution.Decisions[index].ClaimKey] = index
 	}
 	sortPersonFactProjectionPlans(resolution.Projections)
-	changed := len(withdrawn) > 0
+	changed := len(withdrawn) > 0 || len(removed) > 0
 	for _, projection := range withdrawn {
 		if index, exists := decisionIndex[projection.ClaimKey]; exists && resolution.Decisions[index].Projection == nil {
 			ref := projection.Ref
@@ -888,6 +901,11 @@ func (s *Store) resolvePersonFactTargetWithOrganizationLocksTx(
 	sameDirection := func(a, b *personfacts.NormalizedValue) bool {
 		return a != nil && b != nil && personfacts.DirectionKey(resolver.Policy.Version, descriptor, *a) ==
 			personfacts.DirectionKey(resolver.Policy.Version, descriptor, *b)
+	}
+	for _, old := range removed {
+		if !slices.ContainsFunc(remaining, func(item personfacts.CurrentProjection) bool { return sameDirection(&old.Normalized, &item.Normalized) }) {
+			w.answer.Removed = append(w.answer.Removed, w.rows[old.Ref])
+		}
 	}
 	for _, decision := range resolution.Decisions {
 		claim := claimByKey[decision.ClaimKey]

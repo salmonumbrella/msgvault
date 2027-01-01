@@ -751,6 +751,8 @@ func (d *SQLiteDialect) LegacyColumnMigrations() []ColumnMigration {
 		{`ALTER TABLE person_enrichment_attempts ADD COLUMN targets_json TEXT`, "person_enrichment_attempts.targets_json"},
 		{`ALTER TABLE person_enrichment_attempts ADD COLUMN provider_started_at DATETIME`, "person_enrichment_attempts.provider_started_at"},
 		{`ALTER TABLE person_enrichment_attempts ADD COLUMN dispatch_authorized_at DATETIME`, "person_enrichment_attempts.dispatch_authorized_at"},
+		{`ALTER TABLE person_enrichment_attempts ADD COLUMN taken_back_at DATETIME`, "person_enrichment_attempts.taken_back_at"},
+		{`ALTER TABLE person_enrichment_attempts ADD COLUMN take_back_result TEXT`, "person_enrichment_attempts.take_back_result"},
 		{`ALTER TABLE person_enrichment_work ADD COLUMN has_fresh_trigger BOOLEAN NOT NULL DEFAULT FALSE`, "person_enrichment_work.has_fresh_trigger"},
 	}
 }

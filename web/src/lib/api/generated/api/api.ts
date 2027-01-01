@@ -429,6 +429,7 @@ import type {
   PersonRelationship,
   PersonRelationshipsResponse,
   PersonResearchResponse,
+  PersonResearchTakeBack,
   PersonSearchRequest,
   PersonSearchResponse,
   PersonSplitResult,
@@ -516,6 +517,7 @@ import type {
   SyncCLIParams,
   SyncFullCLIParams,
   SyncResult,
+  TakeBackPersonResearchPathParameters,
   TaskIntegrationStatusResponse,
   TaskLinkLookupResponse,
   TaskLinkMutationRequest,
@@ -4126,6 +4128,21 @@ export const getPersonResearch = (
       url: `/api/v1/people/${encodeURIComponent(String(id))}/research`,
       method: "GET",
       params,
+    },
+    options,
+  );
+};
+/**
+ * @summary Take back a lookup that found someone else
+ */
+export const takeBackPersonResearch = (
+  { id, attemptId }: TakeBackPersonResearchPathParameters,
+  options?: SecondParameter<typeof orvalFetch<PersonResearchTakeBack>>,
+) => {
+  return orvalFetch<PersonResearchTakeBack>(
+    {
+      url: `/api/v1/people/${encodeURIComponent(String(id))}/research/attempts/${encodeURIComponent(String(attemptId))}/take-back`,
+      method: "POST",
     },
     options,
   );

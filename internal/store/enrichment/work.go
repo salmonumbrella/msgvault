@@ -83,6 +83,7 @@ type PersonEnrichmentAttempt struct {
 	CreatedAt             time.Time  `json:"created_at"`
 	ProviderStartedAt     *time.Time `json:"provider_started_at,omitempty"`
 	CompletedAt           *time.Time `json:"completed_at,omitempty"`
+	TakenBackAt           *time.Time `json:"taken_back_at,omitzero" nullable:"false"`
 }
 
 type PersonEnrichmentAttemptFilter struct {
@@ -1214,7 +1215,7 @@ func (s *Store) MarkTerminal(
 	switch failure.Class {
 	case personenrichment.FailureIdentityRejected:
 		state = "identity_rejected"
-	case personenrichment.FailureSuppressed:
+	case personenrichment.FailureSuppressed, personenrichment.FailureOwnerRejected:
 		state = "suppressed"
 	case personenrichment.FailurePolicy, personenrichment.FailureProfileUnavailable, personenrichment.FailureRateLimited,
 		personenrichment.FailureTransient, personenrichment.FailureInvalidOutput,
@@ -1416,13 +1417,13 @@ const personEnrichmentAttemptSelect = `SELECT id, run_id, person_id, profile_fin
 	provider_request_id, provider_job_id, adapter_version, schema_version, generated_schema,
 	generated_schema_hash, program_fingerprint, fact_generation_key, lease_owner, lease_fence, lease_until,
 	next_action_at, attempt_count, hard_cost_cap_enforced, reserved_cost_usd_micros,
-	actual_cost_usd_micros, failure_class, created_at, provider_started_at, completed_at
+	actual_cost_usd_micros, failure_class, created_at, provider_started_at, completed_at, taken_back_at
 	FROM person_enrichment_attempts`
 
 func scanPersonEnrichmentAttempt(row dbcore.Scanner) (*PersonEnrichmentAttempt, error) {
 	var attempt PersonEnrichmentAttempt
 	var requestID, jobID, adapter, schema, generatedHash, program, generationKey, owner, failure sql.NullString
-	var leaseUntil, nextAction, createdAt, providerStartedAt, completedAt sqliteutil.NullableTimestamp
+	var leaseUntil, nextAction, createdAt, providerStartedAt, completedAt, takenBackAt sqliteutil.NullableTimestamp
 	var actual sql.NullInt64
 	if err := row.Scan(&attempt.ID, &attempt.RunID, &attempt.PersonID, &attempt.ProfileFingerprint,
 		&attempt.TriggerKind, &attempt.TriggerGeneration, &attempt.PersonRevision,
@@ -1430,7 +1431,7 @@ func scanPersonEnrichmentAttempt(row dbcore.Scanner) (*PersonEnrichmentAttempt, 
 		&adapter, &schema, &attempt.GeneratedSchema, &generatedHash, &program, &generationKey, &owner,
 		&attempt.LeaseFence, &leaseUntil, &nextAction, &attempt.AttemptCount,
 		&attempt.HardCostCapEnforced, &attempt.ReservedCostUSDMicros, &actual,
-		&failure, &createdAt, &providerStartedAt, &completedAt); err != nil {
+		&failure, &createdAt, &providerStartedAt, &completedAt, &takenBackAt); err != nil {
 		return nil, err
 	}
 	if !createdAt.Valid {
@@ -1439,6 +1440,7 @@ func scanPersonEnrichmentAttempt(row dbcore.Scanner) (*PersonEnrichmentAttempt, 
 	attempt.CreatedAt = createdAt.Time
 	attempt.ProviderStartedAt = providerStartedAt.Ptr()
 	attempt.CompletedAt = completedAt.Ptr()
+	attempt.TakenBackAt = takenBackAt.Ptr()
 	attempt.LeaseUntil = leaseUntil.Ptr()
 	attempt.NextActionAt = nextAction.Ptr()
 	attempt.ProviderRequestID = nullStringPtr(requestID)
@@ -1562,7 +1564,7 @@ func validateSafeFailure(failure personenrichment.SafeFailure) error {
 
 func validPersonEnrichmentFailureClass(class personenrichment.FailureClass) bool {
 	switch class {
-	case personenrichment.FailurePolicy, personenrichment.FailureProfileUnavailable, personenrichment.FailureSuppressed,
+	case personenrichment.FailurePolicy, personenrichment.FailureProfileUnavailable, personenrichment.FailureSuppressed, personenrichment.FailureOwnerRejected,
 		personenrichment.FailureRateLimited, personenrichment.FailureTransient,
 		personenrichment.FailureInvalidOutput, personenrichment.FailureIdentityRejected,
 		personenrichment.FailureTerminal, personenrichment.FailureUncertainStart, personenrichment.FailureCredentialRejected, personenrichment.FailurePaymentRequired:

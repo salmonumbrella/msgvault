@@ -31,6 +31,7 @@ export interface PersonEnrichmentAttempt {
   run_id: number;
   schema_version?: string;
   state: string;
+  taken_back_at?: string;
   trigger_generation: string;
   trigger_kind: string;
   [key: string]: unknown;

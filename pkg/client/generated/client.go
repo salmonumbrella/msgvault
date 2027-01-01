@@ -1163,6 +1163,10 @@ type ClientInterface interface {
 	GetPersonResearch(ctx context.Context, options *GetPersonResearchRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetPersonResearchResponse, error)
 	GetPersonResearchWithResponse(ctx context.Context, options *GetPersonResearchRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetPersonResearchResp, error)
 
+	// TakeBackPersonResearch Take back a lookup that found someone else
+	TakeBackPersonResearch(ctx context.Context, options *TakeBackPersonResearchRequestOptions, reqEditors ...runtime.RequestEditorFn) (*TakeBackPersonResearchResponse, error)
+	TakeBackPersonResearchWithResponse(ctx context.Context, options *TakeBackPersonResearchRequestOptions, reqEditors ...runtime.RequestEditorFn) (*TakeBackPersonResearchResp, error)
+
 	// SavePersonResearchLink Save a cited page as a person's link
 	SavePersonResearchLink(ctx context.Context, options *SavePersonResearchLinkRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SavePersonResearchLinkResponse, error)
 	SavePersonResearchLinkWithResponse(ctx context.Context, options *SavePersonResearchLinkRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SavePersonResearchLinkResp, error)
@@ -18872,6 +18876,69 @@ func (c *Client) GetPersonResearch(ctx context.Context, options *GetPersonResear
 	}
 
 	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/people/{id}/research")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+	return responseParser(ctx, resp)
+}
+
+// TakeBackPersonResearch Take back a lookup that found someone else
+func (c *Client) TakeBackPersonResearch(ctx context.Context, options *TakeBackPersonResearchRequestOptions, reqEditors ...runtime.RequestEditorFn) (*TakeBackPersonResearchResponse, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/people/{id}/research/attempts/{attempt_id}/take-back",
+		Method:     "POST",
+		Options:    options,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	responseParser := func(ctx context.Context, resp *runtime.Response) (*TakeBackPersonResearchResponse, error) {
+		bodyBytes := resp.Content
+		if resp.StatusCode != 200 {
+			target := new(TakeBackPersonResearchErrorResponse)
+			// Handle empty error response body gracefully - skip unmarshal if no content
+			if len(bodyBytes) > 0 {
+				if err = json.Unmarshal(bodyBytes, target); err != nil {
+					return nil, &runtime.ResponseDecodeError{
+						StatusCode:    resp.StatusCode,
+						ContentType:   resp.Headers.Get("Content-Type"),
+						ContentLength: len(bodyBytes),
+						TargetType:    "TakeBackPersonResearchErrorResponse",
+						Body:          bodyBytes,
+						Err:           err,
+					}
+				}
+			}
+			// Return error with (possibly empty) target
+			if errTarget, ok := any(*target).(error); ok {
+				return nil, runtime.NewClientAPIError(errTarget, runtime.WithStatusCode(resp.StatusCode))
+			}
+			return nil, runtime.NewClientAPIError(fmt.Errorf("API error (status %d): %v", resp.StatusCode, *target),
+				runtime.WithStatusCode(resp.StatusCode))
+		}
+		target := new(TakeBackPersonResearchResponse)
+		// Handle empty response body gracefully
+		if len(bodyBytes) == 0 {
+			return target, nil
+		}
+		if err = json.Unmarshal(bodyBytes, target); err != nil {
+			return nil, &runtime.ResponseDecodeError{
+				StatusCode:    resp.StatusCode,
+				ContentType:   resp.Headers.Get("Content-Type"),
+				ContentLength: len(bodyBytes),
+				TargetType:    "TakeBackPersonResearchResponse",
+				Body:          bodyBytes,
+				Err:           err,
+			}
+		}
+		return target, nil
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/people/{id}/research/attempts/{attempt_id}/take-back")
 	if err != nil {
 		return nil, fmt.Errorf("error executing request: %w", err)
 	}

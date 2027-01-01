@@ -819,6 +819,8 @@ func (row enrichmentHistoryRow) write(w io.Writer) error {
 func enrichmentOutcome(a enrichment.PersonEnrichmentAttempt, p personenrichment.ProviderProfile) string {
 	if a.FailureClass != nil {
 		switch personenrichment.FailureClass(*a.FailureClass) {
+		case personenrichment.FailureOwnerRejected:
+			return "Nothing saved: you said this is another person"
 		case "missing_identity":
 			if p.Kind == personenrichment.ProviderSixtyfour {
 				return "Not sent: needs a name and a current company"
