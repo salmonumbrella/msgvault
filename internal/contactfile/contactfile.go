@@ -171,7 +171,7 @@ var cardKinds = map[string]string{
 	"RELATED": "related person", "X-ABRELATEDNAMES": "related person",
 	"TITLE": "job title", "ROLE": "role", "ORG": "department",
 	"EMAIL": "email", "TEL": "phone", "ADR": "address", "NOTE": "note",
-	"FN": "full_name", "X-ABLABEL": "label", "GENDER": "gender",
+	"FN": "name", "X-ABLABEL": "label", "GENDER": "gender",
 	"PRONOUNS": "pronouns", "LANG": "language", "TZ": "time zone", "GEO": "location",
 }
 

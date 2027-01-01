@@ -176,6 +176,9 @@ type personImportRun struct {
 }
 
 func (run personImportRun) drop(kind vcard.DetailKind, reason vcard.UnreadReason) {
+	if kind == vcard.DetailFullName {
+		kind = "name"
+	}
 	run.left[vcard.UnreadDetail{Property: string(kind), Reason: reason}]++
 }
 
@@ -437,7 +440,7 @@ func (s *Store) importContactTx(ctx context.Context, tx *loggedTx, c *importCont
 			return false, err
 		}
 		if held {
-			run.drop("linkedin", "ambiguous")
+			run.drop("social profile", "ambiguous")
 			return changed, nil
 		}
 		inserted, err := s.bindPersonParticipantsTx(ctx, tx, id, members)

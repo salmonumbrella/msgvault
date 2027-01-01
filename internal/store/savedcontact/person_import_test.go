@@ -177,7 +177,7 @@ END:VCARD
 			if existing {
 				assert.ElementsMatch(t, []int64{sender, phone}, p.ParticipantIDs)
 				assert.Equal(t, 1, r.Counts.Matched)
-				assert.Equal(t, []store.PersonImportLeftOut{{Kind: "full_name", Reason: "kept", Count: 1}}, r.LeftOut)
+				assert.Equal(t, []store.PersonImportLeftOut{{Kind: "name", Reason: "kept", Count: 1}}, r.LeftOut)
 				assert.Empty(t, r.Entries)
 				assert.Equal(t, id, p.ID)
 				assert.Equal(t, "Existing Example", *p.DisplayName)
@@ -443,7 +443,9 @@ func TestPersonImportUnsavedSenders(t *testing.T) {
 				t.Run("already rejected", func(t *testing.T) {
 					_, err := st.DecideIdentityMatchCandidateContext(ctx, old.ID, store.IdentityMatchStateRejected, "user", nil)
 					require.NoError(t, err)
-					assert.Equal(t, store.PersonImportCounts{Created: 1}, importFile(t, st, format, data, false).Counts)
+					r := importFile(t, st, format, data, false)
+					assert.Equal(t, store.PersonImportCounts{Created: 1}, r.Counts)
+					assert.Contains(t, r.LeftOut, store.PersonImportLeftOut{Kind: "social profile", Reason: "ambiguous", Count: 1})
 					pending, err := st.ListIdentityMatchReviewsContext(ctx, []store.IdentityMatchState{store.IdentityMatchStateCandidate, store.IdentityMatchStateConflict}, 10, 0)
 					require.NoError(t, err)
 					assert.Empty(t, pending)
