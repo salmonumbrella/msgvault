@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createAPIClient } from '../api/client';
+import type { ListDirectoryPeopleParams } from '../api/generated/models';
 import { directoryPerson } from '../directory/entity-data.test-support';
 import { canCreatePerson, findPalettePeople, personRow, RecentPeople } from './people-palette';
 
@@ -31,34 +32,26 @@ describe('findPalettePeople', () => {
     expect(paths).not.toContain('/api/v1/people/7/identities');
   });
 
-  it.each([
-    ['sam', 'q', 'sam'],
-    [' Sam.Q@Example.com ', 'address', 'Sam.Q@Example.com'],
-    ['+1 (202) 555-0123', 'address', '+12025550123'],
-    ['555.0123', 'address', '5550123'],
-    ['555 012', 'q', '555 012'],
-    ['Room 5550123', 'q', 'Room 5550123'],
-  ])('searches %j by %s', async (text, param, value) => {
-    let sent: URLSearchParams | undefined;
-    const client = createAPIClient(async input => {
-      sent = new URL((input as Request).url).searchParams;
-      return Response.json({ people: [] });
-    });
-    await findPalettePeople(client, text, {}, new AbortController().signal);
-    expect(Object.fromEntries(sent!)).toEqual({ [param]: value, limit: '20' });
-  });
+  const filters = { category: 'investor', group: 4 };
+  const filtered = { category: 'investor', group: '4' };
 
-  it.each([
-    ['', {}],
-    ['sam@example.com', { address: 'sam@example.com' }],
-  ])('sends the filters with the text %j', async (text, search) => {
+  it.each<[string, ListDirectoryPeopleParams, Record<string, string>]>([
+    ['sam', {}, { q: 'sam' }],
+    [' Sam.Q@Example.com ', {}, { address: 'Sam.Q@Example.com' }],
+    ['+1 (202) 555-0123', {}, { address: '+12025550123' }],
+    ['555.0123', {}, { address: '5550123' }],
+    ['555 012', {}, { q: '555 012' }],
+    ['Room 5550123', {}, { q: 'Room 5550123' }],
+    ['', filters, filtered],
+    ['sam@example.com', filters, { ...filtered, address: 'sam@example.com' }],
+  ])('searches for %j within %j', async (text, within, params) => {
     let sent: URLSearchParams | undefined;
     const client = createAPIClient(async input => {
       sent = new URL((input as Request).url).searchParams;
       return Response.json({ people: [] });
     });
-    await findPalettePeople(client, text, { category: 'investor', group: 4 }, new AbortController().signal);
-    expect(Object.fromEntries(sent!)).toEqual({ ...search, category: 'investor', group: '4', limit: '20' });
+    await findPalettePeople(client, text, within, new AbortController().signal);
+    expect(Object.fromEntries(sent!)).toEqual({ ...params, limit: '20' });
   });
 
   it('shows only available details under the avatar and label', async () => {

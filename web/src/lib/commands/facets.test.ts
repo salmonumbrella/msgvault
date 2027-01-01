@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createAPIClient } from '../api/client';
-import { directoryFilters, facetValues, peopleListState, takeFacets, typedFacet } from './facets';
+import { directoryFilters, facetValues, peopleListState, takeFacets, typedFacet, type FacetField } from './facets';
 
 const group = (id: number, name: string) =>
   ({ facet: { field: 'group' as const, value: String(id), label: `group:${name}` }, label: name });
@@ -9,17 +9,7 @@ const today = '2026-12-03';
 const signal = new AbortController().signal;
 
 describe('palette facets', () => {
-  it('extracts complete filters and preserves ordinary text and unfinished values', () => {
-    expect(takeFacets('ada Company:“Example Labs” colour:red group:"angel investors" tag:inv', groups)).toEqual({
-      facets: [
-        { field: 'company', value: 'Example Labs', label: 'company:Example Labs' },
-        { field: 'group', value: '4', label: 'group:Angel investors' },
-      ],
-      rest: 'ada colour:red tag:inv',
-    });
-  });
-
-  it.each([
+  it.each<[string, FacetField, string, boolean, string?]>([
     ['tag:', 'tag', '', false],
     ['tag: ', 'tag', '', false],
     ['company:Ex', 'company', 'Ex', false],
@@ -33,17 +23,20 @@ describe('palette facets', () => {
     ['contacted:>9999y ', 'contacted', '>9999y', true],
     ['touch:due" ', 'touch', 'due"', true],
     ['group:"Board"x ', 'group', '"Board"x', true],
-  ])('keeps %j available for suggestions', (token, field, partial, finished) => {
-    const text = 'ada ' + token;
+    ['group:missing ', 'group', 'missing', true, 'lane'],
+  ])('keeps %j available for suggestions', (token, field, partial, finished, after = '') => {
+    const text = 'ada ' + token + after;
     expect(takeFacets(text, groups)).toEqual({ facets: [], rest: text });
-    expect(typedFacet(text)).toEqual({ field, partial, finished, rest: 'ada ' });
+    expect(typedFacet(text)).toEqual({ field, partial, finished, rest: 'ada ' + after });
   });
 
   it.each([
+    ['ada Company:“Example Labs” colour:red group:"angel investors" tag:inv',
+      ['company:Example Labs', 'group:Angel investors'], 'ada colour:red tag:inv'],
     ['tag: investor ', ['tag:investor'], ''],
     ['company:  "Example Labs" ada', ['company:Example Labs'], 'ada'],
     ['tag: group:"Angel investors" ', ['group:Angel investors'], 'tag: '],
-  ])('reads %j with its space as part of the filter', (text, labels, rest) => {
+  ])('takes the complete filters from %j and keeps the rest', (text, labels, rest) => {
     const taken = takeFacets(text, groups);
     expect(taken.facets.map(facet => facet.label)).toEqual(labels);
     expect(taken.rest).toBe(rest);
@@ -60,10 +53,6 @@ describe('palette facets', () => {
 
   it.each(['ada', 'colour:red', 'prefix-tag:inv'])('leaves %s in people search', text => {
     expect(typedFacet(text)).toBeNull();
-  });
-
-  it('can replace an unknown group without losing following text', () => {
-    expect(typedFacet('group:missing ada')).toEqual({ field: 'group', partial: 'missing', finished: true, rest: 'ada' });
   });
 
   it.each([
@@ -135,7 +124,6 @@ describe('facetValues', () => {
   it.each([
     ['touch', 'due', {}, ['Due', 'Overdue']],
     ['tag', 'Investor', { categories: [{ value: 'angel investor' }, { value: 'investor' }] }, ['investor', 'angel investor']],
-    ['group', 'board', { groups: [{ id: 5, name: 'Advisory Board' }, { id: 4, name: 'Board' }] }, ['Board', 'Advisory Board']],
     ['company', 'example', { organizations: [{ name: 'Example Labs' }, { name: 'Example' }] }, ['Example', 'Example Labs']],
     ['group', 'Équipe', { groups: [{ id: 1, name: 'Equipe nord' }, { id: 2, name: 'Equipe' }, { id: 3, name: 'Équipe' }] },
       ['Équipe', 'Equipe', 'Equipe nord']],

@@ -344,17 +344,17 @@ it('counts last contact from the UTC date, and Show all keeps the day that was s
 });
 
 it('lists 20 values at most, and keeps earlier ones disabled until the new ones arrive', async () => {
-  const { ran } = renderPalette(() => people(), undefined, undefined, {
-    '/api/v1/organizations': (params) =>
-      params.get('q') === 'Ex'
-        ? Response.json({ organizations: Array.from({ length: 25 }, (_, index) => ({ name: `Example ${index}` })) })
-        : new Promise<Response>(() => {}),
-  });
-  await type('company:Ex');
-  await screen.findByRole('option', { name: 'Example 0' });
+  // The tag request has no limit, so the cap is the palette's own.
+  const categories = Array.from({ length: 25 }, (_, index) => ({ value: `Example ${index}`, person_count: 1 }));
+  const tagList = vi.fn()
+    .mockReturnValueOnce(Response.json({ categories }))
+    .mockReturnValue(new Promise<Response>(() => {}));
+  const { ran } = renderPalette(() => people(), undefined, undefined, { '/api/v1/people/categories': tagList });
+  await type('tag:Ex');
+  await screen.findByRole('option', { name: /^Example 0 / });
   expect(screen.getAllByRole('option', { name: /^Example / })).toHaveLength(20);
-  await type('company:Exa');
-  expect(screen.getByRole('option', { name: 'Example 0' }).getAttribute('aria-disabled')).toBe('true');
+  await type('tag:Exa');
+  expect(screen.getByRole('option', { name: /^Example 0 / }).getAttribute('aria-disabled')).toBe('true');
   await enter();
   expect(pills()).toEqual([]);
   expect(ran).toEqual([]);
