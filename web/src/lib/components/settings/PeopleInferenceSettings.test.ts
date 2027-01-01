@@ -89,6 +89,17 @@ describe('PeopleInferenceSettings', () => {
     expect(requests.some((request) => request.method === 'PUT')).toBe(false);
   });
 
+  it('says what a capture sends when the provider may read only notes', async () => {
+    const { client } = fixture({ ...status, profiles: [{ ...profile, allowed_sources: ['authored_note'] }] });
+    const controller = new PeopleInferenceController(client);
+    await controller.load();
+    render(PeopleInferenceSettings, { client, controller });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Check provider' }));
+    const disclosure = await screen.findByRole('region', { name: 'Archive disclosure' });
+    expect(disclosure.textContent).toContain("its text and date, the person's name, and your profile fields' names");
+    expect(disclosure.textContent).not.toContain('Known facts');
+  });
+
   it('keeps a newly saved profile visible when saving its key fails and lets the user retry', async () => {
     let failKey = true;
     const { client, requests } = fixture({ ...status, profiles: [] }, (request) => {

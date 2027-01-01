@@ -16,7 +16,7 @@ import (
 )
 
 var ErrNoteCaptureNotFound = errors.New("note capture not found")
-var ErrNoteCaptureDecision = errors.New("invalid note capture decision")
+var ErrNoteCaptureDecision = errors.New("nothing was saved")
 
 type NoteCapture struct {
 	ID           int64             `json:"id"`
@@ -349,28 +349,34 @@ func (s *Store) DecideNoteCaptureContext(ctx context.Context, id int64, decision
 		return nil, err
 	}
 	if len(decisions) == 0 {
-		return nil, ErrNoteCaptureDecision
+		return nil, fmt.Errorf("%w: choose at least one item to accept or reject", ErrNoteCaptureDecision)
+	}
+	if len(capture.Items) == 0 {
+		return nil, fmt.Errorf("%w: capture %d has nothing to accept or reject", ErrNoteCaptureDecision, id)
 	}
 	seen := make(map[int64]bool)
 	for _, d := range decisions {
-		if d.ItemID < 1 || d.ItemID > int64(len(capture.Items)) || capture.Items[d.ItemID-1].ID != d.ItemID || seen[d.ItemID] {
-			return nil, ErrNoteCaptureDecision
+		if d.ItemID < 1 || d.ItemID > int64(len(capture.Items)) || capture.Items[d.ItemID-1].ID != d.ItemID {
+			return nil, fmt.Errorf("%w: capture %d has no item %d", ErrNoteCaptureDecision, id, d.ItemID)
+		}
+		if seen[d.ItemID] {
+			return nil, fmt.Errorf("%w: item %d is listed twice", ErrNoteCaptureDecision, d.ItemID)
 		}
 		seen[d.ItemID] = true
 		p := capture.Items[d.ItemID-1].Proposal
 		if d.PersonID != nil && (!d.Accept || p.Kind != peoplesweep.NoteCaptureMention) {
-			return nil, ErrNoteCaptureDecision
+			return nil, fmt.Errorf("%w: item %d can't take a person; only an accepted mention can", ErrNoteCaptureDecision, d.ItemID)
 		}
 		if d.Accept && p.Kind == peoplesweep.NoteCaptureMention {
 			if d.PersonID == nil || *d.PersonID <= 0 {
-				return nil, ErrNoteCaptureDecision
+				return nil, fmt.Errorf("%w: item %d mentions someone, so say who: %d=<person-id> on the command line, or person_id in the API", ErrNoteCaptureDecision, d.ItemID, d.ItemID)
 			}
 			if _, err := s.GetPersonContext(ctx, *d.PersonID); err != nil {
 				return nil, err
 			}
 		}
 		if d.Proposal != nil && (p.Kind != d.Proposal.Kind || p.Quote != d.Proposal.Quote || p.TargetKey != d.Proposal.TargetKey || p.DateKind != d.Proposal.DateKind) {
-			return nil, ErrNoteCaptureDecision
+			return nil, fmt.Errorf("%w: keep the kind, quote, target_key and date_kind of item %d unchanged", ErrNoteCaptureDecision, d.ItemID)
 		}
 	}
 	for _, d := range decisions {

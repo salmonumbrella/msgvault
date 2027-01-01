@@ -295,16 +295,18 @@ msgvault daemon restart
 ```
 
 `set` checks the provider and revokes its old consent. The first `consent`
-command shows what you are agreeing to, and the second grants it. Sweeps and
-briefs never read your dated notes, even when notes are allowed.
+command shows what you are agreeing to, including what a capture sends, and the
+second grants it. Sweeps and briefs never read your dated notes, even when notes
+are allowed. If `authored_note` is the only source, `person sweep run` reports
+that there is nothing to sweep.
 
 ### Capture and review
 
-1. Find the note's ID. In the JSON timeline, a note's `ref` is `note:` followed
-   by its ID, such as `note:42`:
+1. Find the note's ID. The timeline shows it beside each note, such as
+   `[note:42]`:
 
    ```bash
-   msgvault timeline --with person:7 --date 2026-12-30 --json
+   msgvault timeline --with person:7 --date 2026-12-30
    ```
 
 2. Capture the note for a person linked to it. You don't need to track them:
@@ -314,11 +316,12 @@ briefs never read your dated notes, even when notes are allowed.
    ```
 
    ```text
-   Capture 9 for person 7 (proposed, 0 dropped)
-   1. date birthday 05-14 (now --05-15) — "birthday is May 14" [pending]
+   Capture 9 for person 7 (proposed)
+   1. date birthday May 14 (now May 15) — "birthday is May 14" [pending]
    2. category wine — "loves natural wine" [pending]
    3. reminder Send the photos due 2027-01-05 — "Send the photos next Tuesday" [pending]
    4. mention Sam — "met Sam" [pending]
+   Decide with msgvault person note decide 9 --accept 4=<person-id> or --reject <item-id>
    ```
 
 3. Accept or reject items by number. To accept a mention, add the ID of the
@@ -334,8 +337,9 @@ field, date, category, and reminder records which note it came from.
 `now` shows the value the profile had when you captured the note. Accepting
 replaces a birthday or a field that holds one value, and the old value stays in
 history. Other dates, categories, and fields that hold several values gain an
-entry. Relative dates in reminders count from the note's date. `dropped` counts
-suggestions msgvault left out, such as those whose quote isn't in the note.
+entry. Relative dates in reminders count from the note's date. If msgvault
+left out suggestions, such as those whose quote isn't in the note, the output
+says how many.
 
 ### What the provider receives
 

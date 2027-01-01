@@ -8,10 +8,10 @@ import (
 )
 
 var (
-	ErrNoteCaptureNotConfigured    = errors.New("choose a people provider, check it and grant consent in Settings, People")
-	ErrNoteCaptureSourceNotAllowed = errors.New("allow \"Your notes\" for the selected people provider, then grant consent again")
-	ErrNoteCapturePolicyRefused    = errors.New("note excluded by provider policy")
-	ErrNoteCaptureEntryMismatch    = errors.New("choose a person linked to this note")
+	ErrNoteCaptureNotConfigured    = errors.New("no people provider is ready to read notes")
+	ErrNoteCaptureSourceNotAllowed = errors.New("the selected people provider may not read notes")
+	ErrNoteCapturePolicyRefused    = errors.New("the selected people provider can't read this note")
+	ErrNoteCaptureEntryMismatch    = errors.New("person not linked to this note, or the note just changed")
 	ErrNoteCaptureProviderFailed   = errors.New("note capture failed, check the provider and try again")
 )
 
@@ -45,7 +45,7 @@ func (w *Worker) CaptureNote(ctx context.Context, store NoteCaptureStore, person
 		return 0, ErrNoteCaptureSourceNotAllowed
 	}
 	if !profile.AllowSensitive {
-		return 0, fmt.Errorf("%w: enable sensitive content and grant consent again", ErrNoteCapturePolicyRefused)
+		return 0, fmt.Errorf("%w: run msgvault person provider set <name> --allow-sensitive --yes, then msgvault person provider consent <name> and msgvault daemon restart", ErrNoteCapturePolicyRefused)
 	}
 	snapshot, err := store.ReadNoteSnapshot(ctx, personID, entryID)
 	if err != nil {

@@ -67,7 +67,7 @@ func newPersonProviderCodexEnrollCommand(deps codexEnrollDeps) *cobra.Command {
 	flags.StringVar(&options.reasoningEffort, "reasoning-effort", "", "Supported reasoning effort (prompt when omitted)")
 	flags.StringVar(&options.retentionPosture, "retention-posture", "", "Operator retention assertion")
 	flags.StringVar(&options.trainingPosture, "training-posture", "", "Operator training assertion")
-	flags.StringSliceVar(&options.allowedSources, "source", nil, "Archive source class (repeatable)")
+	flags.StringSliceVar(&options.allowedSources, "source", nil, "Allowed source class: conversation_text, meeting_text, or authored_note (repeatable)")
 	flags.StringVar(&options.sourceSince, "source-since", "", "Earliest disclosed source date (YYYY-MM-DD)")
 	flags.StringVar(&options.sourceUntil, "source-until", "", "Latest disclosed source date (YYYY-MM-DD)")
 	flags.BoolVar(&options.allowSensitive, "allow-sensitive", false, "Explicitly allow or exclude sensitive archive content")

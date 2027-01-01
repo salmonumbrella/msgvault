@@ -97,7 +97,7 @@ func (r Runtime) noteDecisions(cmd *cobra.Command, accept, reject string) ([]gen
 
 func writeNoteCapture(w io.Writer, c generated.NoteCapture) error {
 	var out strings.Builder
-	fmt.Fprintf(&out, "Capture %d for person %d (%s, %d dropped)\n", c.ID, c.PersonID, c.Status, c.DroppedCount)
+	fmt.Fprintf(&out, "Capture %d for person %d (%s)\n", c.ID, c.PersonID, c.Status)
 	var example string
 	for _, item := range c.Items {
 		p := item.Proposal
@@ -151,6 +151,9 @@ func writeNoteCapture(w io.Writer, c generated.NoteCapture) error {
 		fmt.Fprintf(&out, "Decide with msgvault person note decide %d --accept %s or --reject <item-id>\n", c.ID, example)
 	} else if c.Status == "reviewed" && len(c.Items) == 0 {
 		out.WriteString("No details found.\n")
+	}
+	if c.DroppedCount > 0 {
+		fmt.Fprintf(&out, "Suggestions left out because they didn't match the note or fit the profile: %d\n", c.DroppedCount)
 	}
 	if c.Status == "stale" {
 		out.WriteString("This note changed. Capture it again before accepting details.\n")

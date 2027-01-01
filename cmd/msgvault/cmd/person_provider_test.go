@@ -711,6 +711,30 @@ func TestPersonProviderDisclosureDestination(t *testing.T) {
 	}
 }
 
+func TestPersonProviderDisclosureNotes(t *testing.T) {
+	archive := []string{"Known facts:", "Person brief:", "- person_id"}
+	for _, test := range []struct {
+		name           string
+		sources        []peoplesweep.SourceClass
+		notes, archive bool
+	}{
+		{"messages", []peoplesweep.SourceClass{peoplesweep.SourceConversationText}, false, true},
+		{"both", []peoplesweep.SourceClass{peoplesweep.SourceConversationText, peoplesweep.SourceAuthoredNote}, true, true},
+		{"notes", []peoplesweep.SourceClass{peoplesweep.SourceAuthoredNote}, true, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var output bytes.Buffer
+			printPersonProviderDisclosure(&output, peoplesweep.ProviderProfile{
+				AllowedSources: test.sources, DisclosedPacketFields: []string{"person_id"},
+			})
+			assert.Equal(t, test.notes, strings.Contains(output.String(), "its text and date, the person's name"))
+			for _, line := range archive {
+				assert.Equal(t, test.archive, strings.Contains(output.String(), line), line)
+			}
+		})
+	}
+}
+
 func TestPersonProviderConsentDisclosesBeforeConfirmationAndIsIdempotent(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

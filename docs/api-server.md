@@ -1253,10 +1253,12 @@ new `value`, `date_label`, `year`, `month`, `day`, or `days`. Keep `kind`,
 always come from its quote.
 
 A capture has `id`, `person_id`, `entry_id`, `status`, `dropped_count`, and
-`items`. Each item has an `id`, a `proposal` with its `quote`, and a `decision`
-of `pending`, `accepted`, `rejected`, or `failed`. `current_value` is the value
-the profile had at capture. `quote_start` and `quote_end` are byte positions in
-the note text, where a mention reads as `@Example Person`.
+`items`. `dropped_count` is how many suggestions msgvault left out because they
+didn't match the note or fit the profile. Each item has an `id`, a `proposal`
+with its `quote`, and a `decision` of `pending`, `accepted`, `rejected`, or
+`failed`. `current_value` is the value the profile had at capture. `quote_start`
+and `quote_end` are byte positions in the note text, where a mention reads as
+`@Example Person`.
 
 Each item is saved separately, so check every `outcome`, even after a 200:
 
@@ -1272,10 +1274,10 @@ capture the note again.
 
 | Status | Code | What to do |
 |---|---|---|
-| `400` | `bad_request` | Correct the IDs or decisions; no decision was saved |
+| `400` | `bad_request` | Follow the message, which names the item to correct; no decision was saved |
 | `404` | `note_capture_not_found` | Check the note, capture, and person IDs |
-| `409` | `note_capture_not_configured` | Turn on people sweeps, then select, check, and consent to a provider; restart the daemon |
-| `409` | `note_capture_source_not_allowed` | Allow `authored_note` for the provider, grant consent, and restart the daemon |
+| `409` | `note_capture_not_configured` | Check a provider, grant consent, and select it; restart the daemon if you changed the provider |
+| `409` | `note_capture_source_not_allowed` | Run `msgvault person provider set <name>` with every `--source` to keep plus `--source authored_note`, grant consent, and restart the daemon |
 | `409` | `note_capture_policy_refused` | Follow the message: allow sensitive text, choose a note within the provider's dates, or shorten the note |
 | `422` | `note_capture_entry_mismatch` | Choose a person linked to the note, or retry if the note just changed |
 | `429` | `note_capture_budget_exhausted` | Raise the people budget or try again tomorrow |

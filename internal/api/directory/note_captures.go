@@ -122,7 +122,7 @@ func (s *Handler) decideNoteCapture(w http.ResponseWriter, r *http.Request) {
 		Accept *bool `json:"accept"`
 	}
 	if err := json.Unmarshal(fields["decisions"], &choices); err != nil || len(choices) == 0 {
-		writeCaptureError(w, store.ErrNoteCaptureDecision)
+		apiwire.WriteError(w, 400, "bad_request", "Choose at least one item to accept or reject.")
 		return
 	}
 	for _, choice := range choices {
@@ -142,17 +142,17 @@ func (s *Handler) decideNoteCapture(w http.ResponseWriter, r *http.Request) {
 func writeCaptureError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, store.ErrNoteCaptureDecision):
-		apiwire.WriteError(w, 400, "bad_request", "Choose valid item numbers and a person for each accepted mention.")
+		apiwire.WriteError(w, 400, "bad_request", err.Error())
 	case errors.Is(err, store.ErrNoteCaptureNotFound), errors.Is(err, store.ErrDailyNoteEntryNotFound), errors.Is(err, store.ErrPersonNotFound):
 		apiwire.WriteError(w, 404, "note_capture_not_found", "Check the note, capture and person IDs.")
 	case errors.Is(err, peoplesweep.ErrNoteCaptureNotConfigured), errors.Is(err, peoplesweep.ErrPersonSweepConsentRevoked):
-		apiwire.WriteError(w, 409, "note_capture_not_configured", "Choose a people provider and grant consent in Settings, People.")
+		apiwire.WriteError(w, 409, "note_capture_not_configured", "In Settings, People, check a people provider, grant consent, and select it. If you changed the provider, run msgvault daemon restart.")
 	case errors.Is(err, peoplesweep.ErrNoteCaptureSourceNotAllowed):
-		apiwire.WriteError(w, 409, "note_capture_source_not_allowed", "Allow \"Your notes\" for the selected people provider, then grant consent again.")
+		apiwire.WriteError(w, 409, "note_capture_source_not_allowed", "The selected people provider may not read your notes yet. Run msgvault person provider set <name> --source ... --source authored_note --yes, listing every source to keep because the list replaces the old one. Then run msgvault person provider consent <name> and msgvault daemon restart.")
 	case errors.Is(err, peoplesweep.ErrNoteCapturePolicyRefused):
 		apiwire.WriteError(w, 409, "note_capture_policy_refused", err.Error())
 	case errors.Is(err, peoplesweep.ErrNoteCaptureEntryMismatch):
-		apiwire.WriteError(w, 422, "note_capture_entry_mismatch", "Choose a person linked to this note and capture it again.")
+		apiwire.WriteError(w, 422, "note_capture_entry_mismatch", "Choose a person linked to this note. If the note just changed, try again.")
 	case errors.Is(err, peoplesweep.ErrBudgetExceeded), errors.Is(err, peoplesweep.ErrBudgetOverflow):
 		apiwire.WriteError(w, 429, "note_capture_budget_exhausted", "Review the people provider budget or try again tomorrow.")
 	case errors.Is(err, peoplesweep.ErrNoteCaptureProviderFailed):
