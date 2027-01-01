@@ -753,10 +753,11 @@ func testPersonEnrichmentCommandDeps(
 }
 
 func TestPersonEnrichmentLookupOutcome(t *testing.T) {
-	assert.Equal(t, "Taken back: you said this is another person", enrichmentOutcome(enrichment.PersonEnrichmentAttempt{State: "succeeded", TakenBackAt: new(time.Now())}, personenrichment.ProviderProfile{}))
-	assert.Contains(t, enrichmentOutcome(enrichment.PersonEnrichmentAttempt{State: "suppressed", AttemptCount: 1}, personenrichment.ProviderProfile{}), "Nothing saved")
+	assert.Equal(t, "Taken back: you said this is another person", enrichment.Outcome(enrichment.PersonEnrichmentAttempt{State: "succeeded", TakenBackAt: new(time.Now())}, personenrichment.ProviderProfile{}))
+	assert.Contains(t, enrichment.Outcome(enrichment.PersonEnrichmentAttempt{State: "suppressed", AttemptCount: 1}, personenrichment.ProviderProfile{}), "Nothing saved")
 	for _, tc := range []struct{ state, class, want string }{
 		{"retry_wait", "transient", "Waiting to retry"}, {"pending", "", "Waiting for the provider"}, {"succeeded", "", "Found"}, {"identity_rejected", "identity_rejected", "Not saved"},
+		{"terminal", "policy", "Stopped: this person's details, or the provider's settings or consent, changed"},
 		{"terminal", "missing_identity", "profile link, or a name and a current company"},
 		{"suppressed", "owner_rejected", "Nothing saved: you said this is another person"},
 		{"suppressed", "suppressed", "opted out"}, {"terminal", "credential_rejected", "refused the API key"},
@@ -776,9 +777,9 @@ func TestPersonEnrichmentLookupOutcome(t *testing.T) {
 	class := "missing_identity"
 	a := enrichment.PersonEnrichmentAttempt{State: "terminal", FailureClass: &class}
 	profile := personenrichment.ProviderProfile{Kind: personenrichment.ProviderExa, Mode: "people", AllowedIdentifiers: []personenrichment.IdentifierClass{personenrichment.IdentifierPublicProfileURL}}
-	assert.NotContains(t, enrichmentOutcome(a, profile), "company")
+	assert.NotContains(t, enrichment.Outcome(a, profile), "company")
 	profile.AllowedIdentifiers = []personenrichment.IdentifierClass{personenrichment.IdentifierName, personenrichment.IdentifierCurrentCompany}
-	assert.NotContains(t, enrichmentOutcome(a, profile), "link")
+	assert.NotContains(t, enrichment.Outcome(a, profile), "link")
 }
 
 func TestPersonEnrichmentHistoryLabelsEstimatedCost(t *testing.T) {
@@ -1057,7 +1058,7 @@ func TestEnrichmentDuplicatePolicy(t *testing.T) {
 func TestEnrichmentUnavailableHistory(t *testing.T) {
 	class := string(personenrichment.FailureProfileUnavailable)
 	a := enrichment.PersonEnrichmentAttempt{State: "terminal", FailureClass: &class}
-	assert.Equal(t, "Stopped: the provider's settings or consent changed", enrichmentOutcome(a, personenrichment.ProviderProfile{}))
+	assert.Equal(t, "Stopped: the provider's settings or consent changed", enrichment.Outcome(a, personenrichment.ProviderProfile{}))
 }
 
 func TestPersonEnrichmentManualRetryAfterInterveningKeyRejection(t *testing.T) {

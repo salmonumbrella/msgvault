@@ -729,8 +729,9 @@ func personFactPinWriteDTO(write *personfacts.PinWrite) PersonFactPinWrite {
 }
 
 type PersonResearchResponse struct {
-	Attempts          []enrichment.PersonResearchAttempt `json:"attempts"`
-	EnrichmentEnabled bool                               `json:"enrichment_enabled"`
+	Providers         []enrichment.PersonResearchProvider `json:"providers"`
+	Attempts          []enrichment.PersonResearchAttempt  `json:"attempts"`
+	EnrichmentEnabled bool                                `json:"enrichment_enabled"`
 }
 
 func (s *Handler) handlePersonResearch(w http.ResponseWriter, r *http.Request) {
@@ -757,10 +758,21 @@ func (s *Handler) handlePersonResearch(w http.ResponseWriter, r *http.Request) {
 		apiwire.WriteError(w, http.StatusServiceUnavailable, "research_unavailable", "Person research is unavailable")
 		return
 	}
+	providers := []enrichment.PersonResearchProvider{}
+	if source, ok := facts.(interface {
+		PersonResearchProvidersContext(ctx context.Context, personID int64) ([]enrichment.PersonResearchProvider, error)
+	}); ok {
+		var err error
+		providers, err = source.PersonResearchProvidersContext(r.Context(), id)
+		if err != nil {
+			s.writePersonFactError(w, err)
+			return
+		}
+	}
 	attempts, err := research.ListPersonResearchContext(r.Context(), id, before, int(limit))
 	if err != nil {
 		s.writePersonFactError(w, err)
 		return
 	}
-	writePersonFactDiagnostic(w, PersonResearchResponse{Attempts: attempts, EnrichmentEnabled: s.Config != nil && s.Config.People.Enrichment.Enabled})
+	writePersonFactDiagnostic(w, PersonResearchResponse{Providers: providers, Attempts: attempts, EnrichmentEnabled: s.Config != nil && s.Config.People.Enrichment.Enabled})
 }

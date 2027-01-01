@@ -68,7 +68,10 @@ func TestGetPersonResearch(t *testing.T) {
 	assert.JSONEq(t, fmt.Sprintf(`{"attempt_id":%d,"removed":[],"kept":[]}`, attempt.ID), response.Body.String())
 	body := read("?limit=1")
 	assert.True(t, body.EnrichmentEnabled)
+	assert.Equal(t, []enrichment.PersonResearchProvider{}, body.Providers)
 	require.Len(t, body.Attempts, 1)
+	assert.Equal(t, profile.Name, body.Attempts[0].Provider)
+	assert.Equal(t, "Taken back: you said this is another person", body.Attempts[0].Outcome)
 	assert.NotNil(t, body.Attempts[0].Attempt.TakenBackAt)
 	assert.Equal(t, run.ID, body.Attempts[0].Attempt.RunID)
 	assert.Equal(t, person.ID, body.Attempts[0].Attempt.PersonID)
@@ -110,7 +113,7 @@ func researchServer(t *testing.T, f *storetest.Fixture, gate api.OperationGate, 
 }
 
 func TestStartPersonResearch(t *testing.T) {
-	for _, mode := range []string{"manual", "queued rejection"} {
+	for _, mode := range []string{"manual", "queued rejection", "missing key"} {
 		t.Run(mode, func(t *testing.T) { testStartPersonResearch(t, mode) })
 	}
 }
@@ -185,6 +188,22 @@ func testStartPersonResearch(t *testing.T, mode string) {
 	refuse(start, data, 409, "research_not_consented")
 	_, _, err = runner.Store.GrantPersonEnrichmentConsent(ctx, fingerprint, "test")
 	require.NoError(t, err)
+	if mode == "missing key" {
+		adapter.lookupProvider = enrichmentjob.ProviderLookup(cfg)
+		t.Setenv(provider.APIKeyEnv, "")
+		rr := post(start, data)
+		require.Equal(t, http.StatusAccepted, rr.Code, rr.Body.String())
+		rr = apitest.DoRequest(t, router, http.MethodGet, path+"/research", nil, owner)
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		var result directory.PersonResearchResponse
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &result))
+		assert.Empty(t, result.Attempts)
+		assert.Equal(t, []enrichment.PersonResearchProvider{{
+			Name: provider.Name, Fingerprint: fingerprint, Consent: true,
+			Waiting: true, Notice: "Waiting: no API key for " + provider.Name,
+		}}, result.Providers)
+		return
+	}
 	var first *httptest.ResponseRecorder
 	var run directory.StartPersonResearchResponse
 	if mode == "queued rejection" {

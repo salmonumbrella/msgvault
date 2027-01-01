@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -795,7 +794,7 @@ func enrichmentRow(a enrichment.PersonEnrichmentAttempt, p personenrichment.Prov
 	return enrichmentHistoryRow{
 		AttemptID: a.ID, RunID: a.RunID, PersonID: a.PersonID, Provider: p.Name,
 		CreatedAt: a.CreatedAt, State: a.State, FailureClass: a.FailureClass,
-		Cost: a.ActualCostUSDMicros, Outcome: enrichmentOutcome(a, p),
+		Cost: a.ActualCostUSDMicros, Outcome: enrichment.Outcome(a, p),
 		// Without an adapter version no response arrived, so a zero is ours.
 		Estimated: a.ActualCostUSDMicros != nil && a.AdapterVersion != nil && p.Kind == personenrichment.ProviderExa,
 	}
@@ -814,70 +813,6 @@ func (row enrichmentHistoryRow) write(w io.Writer) error {
 		return fmt.Errorf("write person enrichment history: %w", err)
 	}
 	return nil
-}
-
-func enrichmentOutcome(a enrichment.PersonEnrichmentAttempt, p personenrichment.ProviderProfile) string {
-	if a.TakenBackAt != nil {
-		return "Taken back: you said this is another person"
-	}
-	if a.FailureClass != nil {
-		switch personenrichment.FailureClass(*a.FailureClass) {
-		case personenrichment.FailureOwnerRejected:
-			return "Nothing saved: you said this is another person"
-		case "missing_identity":
-			if p.Kind == personenrichment.ProviderSixtyfour {
-				return "Not sent: needs a name and a current company"
-			}
-			people, link := p.Mode == "people", slices.Contains(p.AllowedIdentifiers, personenrichment.IdentifierPublicProfileURL)
-			pair := people && slices.Contains(p.AllowedIdentifiers, personenrichment.IdentifierName) && slices.Contains(p.AllowedIdentifiers, personenrichment.IdentifierCurrentCompany)
-			switch {
-			case link && pair:
-				return "Not sent: needs a profile link, or a name and a current company"
-			case pair:
-				return "Not sent: needs a name and a current company"
-			case link:
-				return "Not sent: needs a profile link"
-			case people:
-				return `Not sent: "Details sent to the provider" must include public_profile_url, or both name and current_company`
-			}
-			return `Not sent: "Details sent to the provider" must include public_profile_url`
-		case personenrichment.FailureCredentialRejected:
-			return "Failed: the provider refused the API key"
-		case personenrichment.FailurePaymentRequired:
-			return "Failed: the provider account is out of credit"
-		case personenrichment.FailurePolicy, personenrichment.FailureProfileUnavailable:
-			return "Stopped: the provider's settings or consent changed"
-		case personenrichment.FailureInvalidOutput:
-			return "Failed: msgvault couldn't use the provider's response"
-		case personenrichment.FailureRateLimited:
-			if a.State == "retry_wait" {
-				return "Waiting to retry: the provider's rate limit was reached"
-			}
-			return "Failed: the provider's rate limit was reached"
-		default: // Report the attempt state below.
-		}
-	}
-	if a.State == "suppressed" {
-		if a.AttemptCount > 0 {
-			return "Nothing saved: this person opted out"
-		}
-		return "Not sent: this person opted out"
-	}
-	if outcome, ok := enrichmentStateOutcomes[a.State]; ok {
-		return outcome
-	}
-	return "Unknown outcome"
-}
-
-var enrichmentStateOutcomes = map[string]string{
-	"succeeded":         "Found",
-	"identity_rejected": "Not saved: the provider didn't return this person",
-	"terminal":          "Failed: the provider didn't answer or returned an error",
-	"uncertain_start":   "No clear answer: the provider may still have accepted and charged for the lookup",
-	"retry_wait":        "Waiting to retry after a temporary problem",
-	"queued":            "Waiting to start",
-	"starting":          "Starting the lookup",
-	"pending":           "Waiting for the provider",
 }
 
 func newPersonEnrichmentHistoryCommand(bind bindCommand) *cobra.Command {

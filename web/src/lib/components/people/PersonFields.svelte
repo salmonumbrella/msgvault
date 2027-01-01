@@ -140,6 +140,10 @@
     return items;
   });
 
+  export function addWebsite(): void {
+    startAdd({ kind: 'profile', section: 'contact_points', contactKind: 'url' });
+  }
+
   function startAdd(target: Editing): void {
     confirming = undefined;
     editing = target;

@@ -3204,6 +3204,13 @@ func (a *storeAPIAdapter) SavePersonResearchLinkContext(ctx context.Context, per
 	return a.store.SavePersonResearchLinkContext(ctx, personID, citationID)
 }
 
+func (a *storeAPIAdapter) PersonResearchProvidersContext(ctx context.Context, personID int64) ([]enrichment.PersonResearchProvider, error) {
+	if a.research == nil {
+		return []enrichment.PersonResearchProvider{}, nil
+	}
+	return enrichmentjob.ResearchProviders(ctx, a.research.Store, personID, a.research.ActiveProfileFingerprints, a.lookupProvider)
+}
+
 func (a *storeAPIAdapter) ListPersonResearchContext(
 	ctx context.Context, personID, beforeID int64, limit int,
 ) ([]enrichment.PersonResearchAttempt, error) {
