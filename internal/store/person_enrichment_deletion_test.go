@@ -89,7 +89,12 @@ func TestDeletePersonContextCopiesPreviouslyRecordedEnrichmentDigests(t *testing
 			ctx := t.Context()
 			f := newEnrichmentDeletionFixture(t)
 			if takenBack {
-				_, err := f.store.TakeBackPersonResearchAttemptContext(ctx, f.person.ID, f.firstAttemptID)
+				require.NoError(t, f.repo.MarkTerminal(ctx, f.secondAttempt.Token, personenrichment.SafeFailure{
+					Class: personenrichment.FailureTerminal, Message: "synthetic failure",
+				}))
+				_, err := f.store.TakeBackPersonResearchAttemptContext(ctx, f.person.ID, f.secondAttempt.ID)
+				require.NoError(t, err)
+				_, err = f.store.TakeBackPersonResearchAttemptContext(ctx, f.person.ID, f.firstAttemptID)
 				require.NoError(t, err)
 			}
 			require.NoError(t, f.store.DeletePersonContext(ctx, f.person.ID, f.person.Revision))
@@ -100,7 +105,7 @@ func TestDeletePersonContextCopiesPreviouslyRecordedEnrichmentDigests(t *testing
 			for _, digest := range f.returned {
 				found, err := f.repo.HasPersonEnrichmentSuppressionContext(ctx, deletionSuppressionLookup(digest))
 				require.NoError(t, err)
-				assert.Equal(t, !takenBack, found, "%s", digest.IdentifierClass)
+				assert.True(t, found, "%s", digest.IdentifierClass)
 			}
 		})
 	}
@@ -138,6 +143,7 @@ func TestPersonEnrichmentReimportRemainsSuppressedAfterDeletion(t *testing.T) {
 
 type enrichmentDeletionFixture struct {
 	firstAttemptID int64
+	secondAttempt  *personenrichment.DurableAttempt
 	repo           *enrichment.Store
 	store          *Store
 	person         *Person
@@ -179,7 +185,7 @@ func newEnrichmentDeletionFixture(t *testing.T) enrichmentDeletionFixture {
 	})
 	require.NoError(t, err)
 	require.NotNil(t, lease)
-	_, created, err = f.repo.BeginAttempt(t.Context(), lease.Token, personenrichment.AttemptStart{
+	second, created, err := f.repo.BeginAttempt(t.Context(), lease.Token, personenrichment.AttemptStart{
 		RunID: run.ID, PersonID: person.ID, ProfileFingerprint: f.profile.Fingerprint,
 		PayloadHash: strings.Repeat("7", 64), RequestHash: strings.Repeat("8", 64),
 		PersonRevision: person.Revision, Trigger: lease.Trigger,
@@ -198,7 +204,8 @@ func newEnrichmentDeletionFixture(t *testing.T) enrichmentDeletionFixture {
 	require.NoError(t, err)
 	return enrichmentDeletionFixture{
 		store: f.store, repo: f.repo, person: person, profile: f.profile, hasher: hasher,
-		firstAttemptID: f.attempt.ID, disclosed: disclosed, returned: returned,
+		firstAttemptID: f.attempt.ID, secondAttempt: second,
+		disclosed: disclosed, returned: returned,
 	}
 }
 

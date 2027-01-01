@@ -410,7 +410,7 @@ func (s *Store) deletePersonOnce(ctx context.Context, input DeletePersonEnrichme
 		       i.normalization_version, i.key_id, i.digest
 		FROM person_enrichment_attempt_identifiers i
 		WHERE i.attempt_id IN (
-			SELECT id FROM person_enrichment_attempts WHERE person_id = ? AND taken_back_at IS NULL
+			SELECT id FROM person_enrichment_attempts WHERE person_id = ?
 		)
 		GROUP BY i.provider_namespace, i.identifier_class,
 		         i.normalization_version, i.key_id, i.digest`, id)
