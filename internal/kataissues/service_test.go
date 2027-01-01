@@ -166,6 +166,119 @@ func (f *fixture) evidence(t *testing.T, start int) kataevidence.Evidence {
 	return prepared[0]
 }
 
+func TestProtectIssueSources(t *testing.T) {
+	f := newFixture(t)
+	quote := f.evidence(t, 0)
+	input := kataissues.CreateInput{Title: "Budget", Evidence: []kataevidence.Reference{quote.Reference}}
+	created, err := f.service.Create(t.Context(), "budget", input)
+	require.NoError(t, err)
+	data, err := json.Marshal(created.Issue)
+	require.NoError(t, err)
+	plain := quote.Reference
+	plain.Version, plain.SourceIdentifier, plain.SourceMessageID = 1, f.store.Source.Identifier, "evidence-message"
+	request := kataevidence.Digest("msgvault.kata.create-request.v1", input.Title, "", personagenda.DefaultList, "", kataevidence.PassageLocation(plain))
+	for _, value := range []string{plain.SourceIdentifier, plain.SourceMessageID, kataevidence.ID(plain), kataevidence.PassageID(plain, quote.Excerpt), request} {
+		assert.NotContains(t, string(data), value)
+	}
+}
+
+func TestLegacyIssueEvidence(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	quote := f.evidence(t, 0)
+	plain := quote.Reference
+	plain.Version, plain.SourceIdentifier, plain.SourceMessageID = 1, f.store.Source.Identifier, "evidence-message"
+	old := kataissues.Entry{ID: kataevidence.ID(plain), Passage: kataevidence.PassageID(plain, quote.Excerpt), Reference: plain}
+	create := func(key string, entry kataissues.Entry) taskclient.KataTask {
+		t.Helper()
+		var body string
+		if entry.Pending == nil {
+			body = "Evidence: Budget\n\n> " + strings.ReplaceAll(quote.Excerpt, "\n", "\n> ")
+		}
+		issue, _, err := f.service.Kata.CreateTaskReused(ctx, "example", key, taskclient.KataCreate{Title: "Budget", Body: body, Metadata: map[string]any{
+			kataissues.EvidenceMetadataKey: kataissues.Envelope{Version: 1, Entries: []kataissues.Entry{entry}},
+		}})
+		require.NoError(t, err)
+		return issue
+	}
+	issue := create("legacy", old)
+	issues, incomplete, err := f.service.Citing(ctx, kataevidence.SourceKeys(quote.Reference), 10)
+	require.NoError(t, err)
+	require.Len(t, issues, 1)
+	assert.False(t, incomplete)
+	assert.Equal(t, issue.UID, issues[0].UID)
+
+	unrecorded := f.evidence(t, quote.NextRune).Reference
+	unrecorded.Version, unrecorded.SourceIdentifier, unrecorded.SourceMessageID = 1, plain.SourceIdentifier, plain.SourceMessageID
+	stale := []kataevidence.Reference{unrecorded}
+	creates := f.kata.creates.Load()
+	_, err = f.service.Create(ctx, "stale", kataissues.CreateInput{Title: "Budget", Evidence: stale})
+	require.ErrorIs(t, err, kataevidence.ErrChanged)
+	assert.Equal(t, creates, f.kata.creates.Load())
+	_, err = f.service.Link(ctx, issue.QualifiedRef, stale)
+	require.ErrorIs(t, err, kataevidence.ErrChanged)
+
+	current := []kataevidence.Reference{quote.Reference}
+	_, err = f.service.Link(ctx, issue.QualifiedRef, current)
+	require.NoError(t, err)
+	assert.Empty(t, commentsOf(t, f.kata, issue.UID))
+
+	f.checkLegacyRelink(t, issue, create("reworded", old), old, quote)
+
+	old.Pending = &kataissues.Pending{Quote: quote.Excerpt, Label: "Budget"}
+	pending := create("pending", old)
+	_, err = f.store.Store.DB().ExecContext(ctx, f.store.Store.Rebind("UPDATE messages SET deleted_at=CURRENT_TIMESTAMP WHERE id=?"), plain.MessageID)
+	require.NoError(t, err)
+	f.checkLegacyContext(t, issue, old.Passage, kataevidence.Unavailable, quote.Excerpt)
+	retried, err := f.service.Link(ctx, pending.QualifiedRef, []kataevidence.Reference{plain})
+	require.NoError(t, err)
+	assert.Nil(t, envelopeOf(t, retried).Entries[0].Pending)
+	posted := commentsOf(t, f.kata, pending.UID)
+	require.Len(t, posted, 1)
+	assert.Contains(t, posted[0], quote.Excerpt)
+	f.checkLegacyContext(t, pending, old.Passage, kataevidence.Unavailable, quote.Excerpt)
+}
+
+func (f *fixture) checkLegacyRelink(t *testing.T, issue, reworded taskclient.KataTask, old kataissues.Entry, quote kataevidence.Evidence) {
+	t.Helper()
+	ctx := t.Context()
+	// Only the signature changed, so the issue already quotes this passage.
+	_, err := f.store.Store.DB().ExecContext(ctx, f.store.Store.Rebind("UPDATE message_bodies SET body_text=body_text||? WHERE message_id=?"), " Signature.", f.message)
+	require.NoError(t, err)
+	resynced := f.evidence(t, 0)
+	require.Equal(t, quote.Excerpt, resynced.Excerpt)
+	linked, err := f.service.Link(ctx, issue.QualifiedRef, []kataevidence.Reference{resynced.Reference})
+	require.NoError(t, err)
+	entries := envelopeOf(t, linked).Entries
+	require.Len(t, entries, 2)
+	assert.Equal(t, old, entries[0])
+	assert.Equal(t, resynced.ID, entries[1].ID)
+	assert.Equal(t, old.Passage, entries[1].Passage)
+	assert.Empty(t, commentsOf(t, f.kata, issue.UID))
+	f.checkLegacyContext(t, issue, old.Passage, kataevidence.Available, "")
+
+	_, err = f.store.Store.DB().ExecContext(ctx, f.store.Store.Rebind("UPDATE message_bodies SET body_text=? WHERE message_id=?"), strings.Repeat("Changed words. ", 180), f.message)
+	require.NoError(t, err)
+	changed := f.evidence(t, 0)
+	require.Equal(t, kataevidence.PassageLocation(resynced.Reference), kataevidence.PassageLocation(changed.Reference))
+	linked, err = f.service.Link(ctx, reworded.QualifiedRef, []kataevidence.Reference{changed.Reference})
+	require.NoError(t, err)
+	assert.Equal(t, 2, passagesOf(t, linked))
+	posted := commentsOf(t, f.kata, reworded.UID)
+	require.Len(t, posted, 1)
+	assert.Contains(t, posted[0], changed.Excerpt)
+}
+
+func (f *fixture) checkLegacyContext(t *testing.T, issue taskclient.KataTask, passage string, state kataevidence.State, saved string) {
+	t.Helper()
+	read, err := f.service.Context(t.Context(), issue.QualifiedRef, 0)
+	require.NoError(t, err)
+	require.Len(t, read.Passages, 1)
+	assert.Equal(t, passage, read.Passages[0].Evidence.Passage)
+	assert.Equal(t, state, read.Passages[0].State)
+	assert.Equal(t, saved, read.Passages[0].SavedQuote)
+}
+
 func TestCreateSavesPreparedQuotation(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

@@ -31,6 +31,7 @@ var (
 const RequestMetadataKey = "msgvault.request"
 
 type Archive interface {
+	KataEvidenceKey(ctx context.Context) (kataevidence.Key, error)
 	ArchiveUIDContext(ctx context.Context) (string, error)
 }
 
@@ -177,6 +178,10 @@ func (s *Service) Link(ctx context.Context, issueRef string, evidence []kataevid
 	if project != s.Project {
 		return taskclient.KataTask{}, ErrOutsideProject
 	}
+	key, err := s.Archive.KataEvidenceKey(ctx)
+	if err != nil {
+		return taskclient.KataTask{}, fmt.Errorf("%w: %w", kataevidence.ErrArchiveUnavailable, err)
+	}
 	resolved := map[string]quotation{}
 	for range maxLinkAttempts {
 		current, envelope, err := s.issueEvidence(ctx, project, issueRef)
@@ -188,6 +193,10 @@ func (s *Service) Link(ctx context.Context, issueRef string, evidence []kataevid
 		passageOf, recorded := map[string]string{}, map[string]bool{}
 		for _, entry := range envelope.Entries {
 			passageOf[entry.ID], recorded[entry.Passage] = entry.Passage, true
+			if entry.Reference.Version == 1 {
+				// Keep the original passage and pending comment key across upgrades.
+				passageOf[kataevidence.ID(key.Protect(entry.Reference))] = entry.Passage
+			}
 		}
 		var missing []kataevidence.Reference
 		for _, ref := range refs {
@@ -214,12 +223,12 @@ func (s *Service) Link(ctx context.Context, issueRef string, evidence []kataevid
 				continue
 			}
 			quote := resolved[id]
-			entry := quote.Entry
-			if !recorded[quote.Passage] {
+			entry := quote.linkEntry(key, envelope.Entries)
+			if !recorded[entry.Passage] {
 				entry.Pending = &Pending{Quote: quote.Snapshot, Label: quote.Label}
 				added++
 			}
-			passageOf[id], recorded[quote.Passage] = quote.Passage, true
+			passageOf[id], recorded[entry.Passage] = entry.Passage, true
 			entries = append(entries, entry)
 		}
 		if len(entries) > 0 {
@@ -246,8 +255,25 @@ func (s *Service) Link(ctx context.Context, issueRef string, evidence []kataevid
 	return taskclient.KataTask{}, ErrIssueChanged
 }
 
+// A re-sync can change the evidence ID while the same words still occupy
+// the same range. Keep the passage ID made with the legacy source fields.
+func (q quotation) linkEntry(key kataevidence.Key, entries []Entry) Entry {
+	for _, old := range entries {
+		if old.Reference.Version == 1 && kataevidence.PassageID(old.Reference, q.Snapshot) == old.Passage &&
+			kataevidence.PassageLocation(key.Protect(old.Reference)) == kataevidence.PassageLocation(q.Reference) {
+			q.Passage = old.Passage
+			break
+		}
+	}
+	return q.Entry
+}
+
 // Citing scans recent issues and returns matches oldest first, with a flag when the list may be incomplete.
 func (s *Service) Citing(ctx context.Context, keys []string, limit int) ([]taskclient.KataTask, bool, error) {
+	key, err := s.Archive.KataEvidenceKey(ctx)
+	if err != nil {
+		return nil, false, fmt.Errorf("%w: %w", kataevidence.ErrArchiveUnavailable, err)
+	}
 	const maxCandidates = 500
 	candidates, err := s.Kata.FindMetadataTasks(ctx, s.Project, EvidenceMetadataKey, maxCandidates+1)
 	incomplete := errors.Is(err, taskclient.ErrResponseTooLarge)
@@ -269,7 +295,7 @@ func (s *Service) Citing(ctx context.Context, keys []string, limit int) ([]taskc
 			continue
 		}
 		for _, entry := range envelope.Entries {
-			if slices.ContainsFunc(kataevidence.SourceKeys(entry.Reference), func(key string) bool { return slices.Contains(keys, key) }) {
+			if slices.ContainsFunc(kataevidence.SourceKeys(key.Protect(entry.Reference)), func(source string) bool { return slices.Contains(keys, source) }) {
 				issues = append(issues, candidate)
 				break
 			}
@@ -406,6 +432,9 @@ func (s *Service) archiveUID(ctx context.Context) (string, error) {
 func (s *Service) resolve(ctx context.Context, refs []kataevidence.Reference) ([]quotation, error) {
 	quotes := make([]quotation, 0, len(refs))
 	for _, ref := range refs {
+		if ref.Version != kataevidence.Version {
+			return nil, kataevidence.ErrChanged
+		}
 		resolved, err := s.Evidence.ResolveAround(ctx, ref, 0)
 		if err != nil {
 			return nil, err

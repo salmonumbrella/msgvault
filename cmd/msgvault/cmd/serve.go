@@ -1933,6 +1933,10 @@ func (a *storeAPIAdapter) PersonDayContext(
 }
 
 // Kata issue evidence reaches the API through the adapter.
+func (a *storeAPIAdapter) KataEvidenceKey(ctx context.Context) (kataevidence.Key, error) {
+	return a.store.KataEvidenceKey(ctx)
+}
+
 func (a *storeAPIAdapter) LoadKataEvidenceSource(ctx context.Context, selector kataevidence.Selector) (kataevidence.SourceRecord, error) {
 	return a.store.LoadKataEvidenceSource(ctx, selector)
 }

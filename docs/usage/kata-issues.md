@@ -1,13 +1,14 @@
 ---
-last_edited: "2026-11-02"
+last_edited: "2027-01-01"
 title: Kata issues from archive evidence
 description: Create Kata issues that quote exact text from messages, meeting transcripts, and files.
 ---
 
 Turn a commitment in an email, chat, meeting transcript, or attachment into a
-Kata issue. The issue quotes the exact passage you choose and records where it
-came from, so anyone reading it in Kata sees the original words. After that,
-Kata owns the issue, including its title, state, and history.
+Kata issue. The issue quotes the exact passage you choose and
+[records where it came from](#what-the-issue-contains), so anyone reading it in
+Kata sees the original words. After that, Kata owns the issue, including its
+title, state, and history.
 
 ## Connect Kata
 
@@ -108,7 +109,7 @@ issue and choose **Add quote** to post the passage as a comment that quotes it.
     issue:
 
     ```json
-    {"title":"Send the revised budget","brief":"Due Friday","evidence":[{"version":1,"kind":"message","...":"the prepared reference"}]}
+    {"title":"Send the revised budget","brief":"Due Friday","evidence":[{"version":2,"kind":"message","...":"the prepared reference"}]}
     ```
 
     ```bash
@@ -203,6 +204,41 @@ Docbank holds a newer version of the file or has transcribed it again,
 `unavailable` when Docbank deleted the file, and `unreachable` while Docbank
 cannot be reached.
 
+## What the issue contains
+
+Anyone who can read the Kata project can read all of this:
+
+- **Text, unchanged.** The title, the description, each quote, and the email
+  subject or file name shown above the quote. A phone number inside a quote
+  stays readable.
+- **Where the quote sits.** The kind of source, such as `whatsapp`, msgvault's
+  own message number and archive ID, the quote's position, and a fingerprint
+  (hash) of the source text.
+- **Codes for your account and the message ID.** msgvault makes them with a
+  secret key kept in your archive. Without that key, nobody can turn them back
+  into your phone number, email address, or the message ID, or check a guess.
+
+A full backup or copy of the archive includes the key. If you restore a backup
+made before the key existed, msgvault creates a new one. Quotes saved with the
+lost key then show as `unavailable` with their saved words, lookup no longer
+finds them, and linking the same passage posts it again.
+
+### Issues from earlier versions
+
+Earlier versions saved your account and the message ID as plain text. msgvault
+can still find, read, and link to those issues, but it does not rewrite them:
+the plain values stay in the issue and in Kata's history.
+
+- A reference prepared by an earlier version still works when you repeat the
+  `create` that filed an issue, or `link` it to an issue that already records
+  it. Otherwise, it returns `evidence_changed`; prepare it again.
+- Repeating that `create` with a newly prepared reference returns
+  `idempotency_conflict` with the old issue.
+
+Earlier versions can't read an issue that holds the new codes: `context` and
+`link` return `unsupported_issue_evidence`, and lookup skips the issue and
+warns that the list may be incomplete.
+
 ## Find issues that already cite a source
 
 Before filing a new issue, check whether an earlier issue (including closed
@@ -255,7 +291,7 @@ passage shows as its own entry after the passages cited before it.
 |---|---|
 | `available` | The cited words are still there. |
 | `changed` | The message or file text changed since it was cited, or Docbank transcribed the file again. |
-| `unavailable` | The source was deleted, or the evidence names another archive. |
+| `unavailable` | The source was deleted, the evidence names another archive, or the archive lost [the key](#what-the-issue-contains) the evidence was saved with. |
 | `failed` | Docbank transcript processing failed. |
 | `unprocessed` | The file has no extracted text or transcript. |
 | `unsupported` | The source can't be cited, Docbank is too old to serve transcript windows, or Docbank refused msgvault's credential or processing profile. |
@@ -292,8 +328,10 @@ which needs no write flag.
   `evidence_unavailable`. Looking up the surviving message does not find issues
   that cite only the hidden copy, though the citations remain on the issues in
   Kata.
-- If the source text changed or was deleted since you prepared it, msgvault
-  refuses to create the issue. Prepare it again.
+- `create` and `link` return `evidence_changed` if the source text changed since
+  you prepared it, or for most references an
+  [earlier version](#issues-from-earlier-versions) prepared. Prepare it again. A
+  deleted source returns `evidence_unavailable`.
 
 ## Retries
 
@@ -324,4 +362,5 @@ Kata no longer remembers the key. Keep these edge cases in mind:
 The Web UI derives its key from the title, brief, passage location, and passage
 words, so submitting the same title, brief, and passage again returns the same
 issue even after a reload or re-sync, while a passage whose words changed gets
-a new one.
+a new one. Issues filed by [earlier versions](#issues-from-earlier-versions)
+are not matched.

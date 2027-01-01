@@ -2,8 +2,11 @@ package store_test
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,10 +14,48 @@ import (
 	"go.kenn.io/msgvault/internal/kataevidence"
 	"go.kenn.io/msgvault/internal/mediadelivery"
 	"go.kenn.io/msgvault/internal/mediasubmit"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/docbank"
 	"go.kenn.io/msgvault/internal/testutil/mediafixture"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
+
+func TestKataEvidenceKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "archive.db")
+	open := func() *store.Store {
+		s, err := store.OpenForTest(t.Context(), path)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = s.Close() })
+		return s
+	}
+	first := open()
+	require.NoError(t, first.InitSchema())
+	var keys [2]kataevidence.Key
+	var errs [2]error
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i, s := range []*store.Store{first, open()} {
+		wg.Go(func() {
+			<-start
+			keys[i], errs[i] = s.KataEvidenceKey(t.Context())
+		})
+	}
+	close(start)
+	wg.Wait()
+	for _, err := range errs {
+		require.NoError(t, err)
+	}
+	assert.NotZero(t, keys[0])
+	assert.Equal(t, keys[0], keys[1])
+	reopened := open()
+	key, err := reopened.KataEvidenceKey(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, keys[0], key)
+	_, err = reopened.DB().ExecContext(t.Context(), "UPDATE archive_metadata SET value='broken' WHERE key='kata_evidence_key'")
+	require.NoError(t, err)
+	_, err = reopened.KataEvidenceKey(t.Context())
+	require.Error(t, err)
+}
 
 func TestKataDocbankSourceEditBeforeReconciliation(t *testing.T) {
 	for _, transcript := range []string{"edited transcript", ""} {
@@ -84,7 +125,9 @@ func TestKataCitationSourceMatchesLegacyDocumentCitation(t *testing.T) {
 			require.NoError(err)
 			citation := citation
 			citation.OccurrenceKey = tc.key
-			savedKeys := kataevidence.SourceKeys(citation)
+			key, err := f.Store.KataEvidenceKey(t.Context())
+			require.NoError(err)
+			savedKeys := kataevidence.SourceKeys(key.Protect(citation))
 			refs, err := f.Store.KataCitationSource(t.Context(), 4101, 4201)
 			require.NoError(err)
 			var lookupKeys []string
@@ -115,7 +158,20 @@ func TestKataEvidenceMessage(t *testing.T) {
 	prepared, err := svc.Prepare(t.Context(), []kataevidence.Selector{selector})
 	require.NoError(err)
 	assert.Equal("send the revised budget", prepared[0].Excerpt)
-	got, err := svc.ResolveAround(t.Context(), prepared[0].Reference, 0)
+	ref := prepared[0].Reference
+	assert.Equal(2, ref.Version)
+	data, err := json.Marshal(ref)
+	require.NoError(err)
+	assert.NotContains(string(data), f.Source.Identifier)
+	assert.NotContains(string(data), "evidence-message")
+	got, err := svc.ResolveAround(t.Context(), ref, 0)
+	require.NoError(err)
+	assert.Equal(kataevidence.Available, got.State)
+	assert.Equal(prepared[0].Excerpt, got.Evidence.Excerpt)
+
+	legacy := ref
+	legacy.Version, legacy.SourceIdentifier, legacy.SourceMessageID = 1, f.Source.Identifier, "evidence-message"
+	got, err = svc.ResolveAround(t.Context(), legacy, 0)
 	require.NoError(err)
 	assert.Equal(kataevidence.Available, got.State)
 	assert.Equal(prepared[0].Excerpt, got.Evidence.Excerpt)
@@ -175,9 +231,11 @@ func TestKataDocbankBindingDeliverySelection(t *testing.T) {
 			}
 			uid, err := f.Store.ArchiveUIDContext(t.Context())
 			require.NoError(err)
-			ref := kataevidence.Reference{Version: kataevidence.Version, Kind: "docbank_rendition", ArchiveUID: uid,
+			key, err := f.Store.KataEvidenceKey(t.Context())
+			require.NoError(err)
+			ref := key.Protect(kataevidence.Reference{Version: 1, Kind: "docbank_rendition", ArchiveUID: uid,
 				MessageID: audio.MessageID, AttachmentID: audio.AttachmentID, SourceType: "beeper", SourceIdentifier: "signal",
-				SourceMessageID: "voice1", OccurrenceKey: mapping.OccurrenceRef}
+				SourceMessageID: "voice1", OccurrenceKey: mapping.OccurrenceRef})
 			switch name {
 			case "replaced revision":
 				mapping.Revision = "new-revision"

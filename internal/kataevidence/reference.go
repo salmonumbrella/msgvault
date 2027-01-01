@@ -1,6 +1,7 @@
 package kataevidence
 
 import (
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
@@ -9,11 +10,33 @@ import (
 	"unicode/utf8"
 )
 
+// Key protects source identities in references shared outside this archive.
+type Key [32]byte
+
+// Protect converts a legacy reference without changing its passage range.
+// Bind each field to the whole message so an account cannot be tracked across messages.
+func (k Key) Protect(r Reference) Reference {
+	if r.Version != 1 {
+		return r
+	}
+	code := func(field, value string) string {
+		mac := hmac.New(sha256.New, k[:])
+		_, _ = io.WriteString(mac, Digest("msgvault.kata.source-code.v1", field, r.SourceType, r.SourceIdentifier, r.SourceMessageID, value))
+		return hex.EncodeToString(mac.Sum(nil))
+	}
+	if r.OccurrenceKey != "" {
+		r.OccurrenceKey = code("occurrence_key", r.OccurrenceKey)
+	}
+	r.SourceIdentifier, r.SourceMessageID = code("source_identifier", r.SourceIdentifier), code("source_message_id", r.SourceMessageID)
+	r.Version = Version
+	return r
+}
+
 // Canonicalize validates every identity and copies nested payloads so digest
 // normalization cannot mutate the caller's reference.
 func Canonicalize(r Reference) (Reference, error) {
 	invalid := func() (Reference, error) { return Reference{}, ErrInvalidReference }
-	if r.Version != Version || r.MessageID < 1 ||
+	if (r.Version != 1 && r.Version != Version) || r.MessageID < 1 ||
 		!validIdentity(r.ArchiveUID) || !validIdentity(r.SourceType) ||
 		!validIdentity(r.SourceIdentifier) || !validIdentity(r.SourceMessageID) {
 		return invalid()

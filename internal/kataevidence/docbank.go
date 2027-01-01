@@ -21,6 +21,7 @@ const transcriptCheckTimeout = time.Minute
 
 // DocbankBindingStore finds the retained Docbank delivery of an attachment.
 type DocbankBindingStore interface {
+	KataEvidenceKey(ctx context.Context) (Key, error)
 	KataDocbankBinding(ctx context.Context, destination string, attachmentID int64) (DocbankBinding, error)
 }
 
@@ -244,6 +245,11 @@ func (r *DocbankReader) ReadKataEvidenceSource(ctx context.Context, ref Referenc
 	if err != nil {
 		return SourceRecord{}, err
 	}
+	key, err := r.store.KataEvidenceKey(ctx)
+	if err != nil {
+		return SourceRecord{}, err
+	}
+	ref = key.Protect(ref)
 	a := binding.Reference
 	if a.ArchiveUID != ref.ArchiveUID || a.MessageID != ref.MessageID || a.SourceType != ref.SourceType || a.SourceIdentifier != ref.SourceIdentifier ||
 		a.SourceMessageID != ref.SourceMessageID || a.OccurrenceKey != ref.OccurrenceKey || binding.VaultUID != p.VaultUID {
