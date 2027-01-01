@@ -248,7 +248,8 @@ func (s *Handler) activityStore(w http.ResponseWriter) (ActivityStore, bool) {
 	return activityStore, ok
 }
 
-func positivePathID(r *http.Request) (int64, error) {
+// PositivePathID reads a positive integer from the route's id parameter.
+func PositivePathID(r *http.Request) (int64, error) {
 	value, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || value <= 0 {
 		return 0, store.ErrInvalidActivityRequest
@@ -297,7 +298,7 @@ func (s *Handler) handlePersonContactState(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	id, err := positivePathID(r)
+	id, err := PositivePathID(r)
 	if err != nil {
 		s.writeActivityError(w, err)
 		return
@@ -315,7 +316,7 @@ func (s *Handler) handlePersonDays(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id, err := positivePathID(r)
+	id, err := PositivePathID(r)
 	if err != nil {
 		s.writeActivityError(w, err)
 		return
@@ -360,7 +361,7 @@ func (s *Handler) handlePersonDay(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id, err := positivePathID(r)
+	id, err := PositivePathID(r)
 	if err != nil {
 		s.writeActivityError(w, err)
 		return
@@ -548,7 +549,7 @@ func (s *Handler) handleUpdateDayEntry(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id, err := positivePathID(r)
+	id, err := PositivePathID(r)
 	if err != nil {
 		s.writeActivityError(w, err)
 		return
@@ -581,7 +582,7 @@ func (s *Handler) handlePersonDayEntries(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	id, err := positivePathID(r)
+	id, err := PositivePathID(r)
 	if err != nil {
 		s.writeActivityError(w, err)
 		return
@@ -604,7 +605,7 @@ func (s *Handler) handleDeleteDayEntry(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id, err := positivePathID(r)
+	id, err := PositivePathID(r)
 	if err != nil {
 		s.writeActivityError(w, err)
 		return

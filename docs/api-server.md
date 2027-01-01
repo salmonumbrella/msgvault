@@ -1220,6 +1220,18 @@ These owner-only operations manage [dated notes](usage/people.md#keep-dated-note
   `person_ids`. Omitted fields keep their values. Supplying `person_ids` replaces
   the targets. Everyone mentioned in the resulting `body` stays linked, even
   if omitted from `person_ids`.
+- `POST /api/v1/days/entries/{id}/files` attaches one file, sent as the `file`
+  field of a `multipart/form-data` body, and returns it with 201. The name must
+  end in `.pdf`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.txt`, `.md`, or
+  `.csv`; any other returns 415. The server sets the type from that ending and
+  doesn't check the contents. A file over 50 MiB returns 413, and an unknown
+  note returns 404. Uploading the same bytes with the same filename to the
+  same note returns the existing file. A different filename adds a second file.
+- `GET /api/v1/days/entries/files/{id}/content` downloads a file, and
+  `DELETE /api/v1/days/entries/files/{id}` removes it from its note.
+
+Each returned entry lists its `files`, with the `id`, `filename`, `mime_type`,
+and `size_bytes` of each.
 
 ### Person reminders
 

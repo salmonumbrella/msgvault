@@ -8650,15 +8650,8 @@ func (s *Store) AttachmentPathsUniqueToSourceContext(ctx context.Context, source
 // deleting a file to guard against a concurrent sync that added a new
 // reference after the candidate list was collected.
 func (s *Store) IsAttachmentPathReferenced(ctx context.Context, storagePath string) (bool, error) {
-	var count int
-	err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM attachments WHERE storage_path = ? OR thumbnail_path = ?`,
-		storagePath, storagePath,
-	).Scan(&count)
-	if err != nil {
-		return true, err // fail safe: treat error as referenced
-	}
-	return count > 0, nil
+	referenced, err := s.AttachmentBlobReferenced(ctx, "", storagePath)
+	return referenced || err != nil, err
 }
 
 // UpsertAttachment is the compatibility write path for callers without stable

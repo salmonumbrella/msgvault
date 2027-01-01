@@ -4109,6 +4109,20 @@ CREATE TABLE IF NOT EXISTS person_reminders (
 );
 CREATE INDEX IF NOT EXISTS idx_person_reminders_person ON person_reminders(person_id, id);
 
+CREATE TABLE IF NOT EXISTS daily_note_entry_files (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    entry_id     INTEGER NOT NULL REFERENCES daily_note_entries(id) ON DELETE CASCADE,
+    content_hash TEXT NOT NULL,
+    storage_path TEXT NOT NULL,
+    filename     TEXT NOT NULL,
+    mime_type    TEXT NOT NULL,
+    size_bytes   BIGINT NOT NULL,
+    created_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_daily_note_entry_files_entry ON daily_note_entry_files(entry_id, content_hash, filename);
+CREATE INDEX IF NOT EXISTS idx_daily_note_entry_files_hash ON daily_note_entry_files(content_hash);
+CREATE INDEX IF NOT EXISTS idx_daily_note_entry_files_path ON daily_note_entry_files(storage_path);
+
 CREATE TABLE IF NOT EXISTS daily_note_entry_persons (
     entry_id  INTEGER NOT NULL REFERENCES daily_note_entries(id) ON DELETE CASCADE,
     person_id INTEGER NOT NULL REFERENCES persons(id) ON DELETE CASCADE,

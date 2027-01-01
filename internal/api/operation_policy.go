@@ -62,6 +62,9 @@ var operationPolicies = map[string]OperationPolicy{
 	"snoozeReminder":       {},
 	"patchReminder":        {},
 
+	"addDayEntryFile":        {},
+	"getDayEntryFileContent": {},
+	"deleteDayEntryFile":     {},
 	"createDayEntry":         {},
 	"updateDayEntry":         {},
 	"deleteDayEntry":         {},

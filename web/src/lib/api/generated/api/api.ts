@@ -4,6 +4,8 @@
 import type {
   AccountListResponse,
   AddAccountRequest,
+  AddDayEntryFileBody,
+  AddDayEntryFilePathParameters,
   AgentTokenIssueRequest,
   AgentTokenIssueResponse,
   AgentTokenListResponse,
@@ -114,6 +116,7 @@ import type {
   CreateSavedViewRequest,
   DailyNoteEntriesResponse,
   DailyNoteEntry,
+  DailyNoteEntryFile,
   DayPage,
   DecideIdentityMatchReviewedRequest,
   DecidePersonMergeCandidatePathParameters,
@@ -121,6 +124,7 @@ import type {
   DeepSearchParams,
   DeepSearchResponse,
   DeleteAttributeDefinitionPathParameters,
+  DeleteDayEntryFilePathParameters,
   DeleteDayEntryPathParameters,
   DeleteEmploymentPathParameters,
   DeleteOrganizationPathParameters,
@@ -182,6 +186,7 @@ import type {
   GetCardDAVStatusParams,
   GetConversationParams,
   GetConversationPathParameters,
+  GetDayEntryFileContentPathParameters,
   GetDeletionPathParameters,
   GetDomainPathParameters,
   GetEmailFamilyPathParameters,
@@ -1691,6 +1696,37 @@ export const restartDaemon = (
   );
 };
 /**
+ * @summary Remove a file from a daily entry
+ */
+export const deleteDayEntryFile = (
+  { id }: DeleteDayEntryFilePathParameters,
+  options?: SecondParameter<typeof orvalFetch<void>>,
+) => {
+  return orvalFetch<void>(
+    {
+      url: `/api/v1/days/entries/files/${encodeURIComponent(String(id))}`,
+      method: "DELETE",
+    },
+    options,
+  );
+};
+/**
+ * @summary Download a daily entry file
+ */
+export const getDayEntryFileContent = (
+  { id }: GetDayEntryFileContentPathParameters,
+  options?: SecondParameter<typeof orvalFetch<Blob>>,
+) => {
+  return orvalFetch<Blob>(
+    {
+      url: `/api/v1/days/entries/files/${encodeURIComponent(String(id))}/content`,
+      method: "GET",
+      responseType: "blob",
+    },
+    options,
+  );
+};
+/**
  * @summary Delete an authored daily entry
  */
 export const deleteDayEntry = (
@@ -1719,6 +1755,27 @@ export const updateDayEntry = (
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       data: updateDailyNoteEntryRequest,
+    },
+    options,
+  );
+};
+/**
+ * @summary Attach a file to a daily entry
+ */
+export const addDayEntryFile = (
+  { id }: AddDayEntryFilePathParameters,
+  addDayEntryFileBody: AddDayEntryFileBody,
+  options?: SecondParameter<typeof orvalFetch<DailyNoteEntryFile>>,
+) => {
+  const formData = new FormData();
+  formData.append(`file`, addDayEntryFileBody.file);
+
+  return orvalFetch<DailyNoteEntryFile>(
+    {
+      url: `/api/v1/days/entries/${encodeURIComponent(String(id))}/files`,
+      method: "POST",
+      headers: { "Content-Type": "multipart/form-data" },
+      data: formData,
     },
     options,
   );

@@ -205,7 +205,15 @@ func validateRestoredPackAuthority(
 }
 
 func restoredAttachmentMembership(ctx context.Context, tx *sql.Tx) (map[packstore.Hash]struct{}, error) {
-	rows, err := tx.QueryContext(ctx, packdb.ReferencedHashesSQL)
+	hasFiles, err := packdb.HasNoteFiles(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	query := packdb.AttachmentHashesSQL
+	if hasFiles {
+		query = packdb.ReferencedHashesSQL
+	}
+	rows, err := tx.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("list restored attachment membership: %w", err)
 	}

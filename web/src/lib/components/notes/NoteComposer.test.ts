@@ -1,9 +1,9 @@
 import { todayStr } from '@kenn-io/kit-ui';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { textDraft } from '../../drafts';
-import NoteComposer from './NoteComposer.svelte';
+import NoteComposer, { waitingFiles } from './NoteComposer.svelte';
 import { entry, fakeClient, type Call } from './fixtures.test-support';
 
 const ENTRIES = /^\/api\/v1\/days\/[\d-]+\/entries$/;
@@ -25,8 +25,85 @@ const followUp = () => screen.getByRole<HTMLInputElement>('textbox', { name: 'Fo
 const type = (field: HTMLElement, value: string) => fireEvent.input(field, { target: { value } });
 const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save note' }));
 const writes = (calls: Call[]) => calls.filter((call) => call.method === 'POST' && !call.query.dry_run);
+const paths = (calls: Call[]) => writes(calls).map((call) => call.path);
+const FILES = '/api/v1/days/entries/41/files';
+const image = new File(['png'], 'whiteboard.png', { type: 'image/png' });
+const pdf = new File(['pdf'], 'plan.pdf', { type: 'application/pdf' });
+const attach = (...files: File[]) => fireEvent.drop(screen.getByRole('group', { name: 'New note' }), { dataTransfer: { types: ['Files'], files } });
+const paste = (files: File[], text = '') => fireEvent.paste(note(), { clipboardData: { files, getData: () => text } });
+const attached = (file: File) => Response.json({ id: 5, entry_id: 41, filename: file.name }, { status: 201 });
 
 describe('NoteComposer', () => {
+  // Waiting files live as long as the module.
+  afterEach(() => { for (const id of Object.keys(waitingFiles)) delete waitingFiles[Number(id)]; });
+
+  it('uploads a pasted image after saving a note for it', async () => {
+    const append = vi.spyOn(FormData.prototype, 'append');
+    const { client, calls } = answers((call) => call.path === FILES ? attached(image) : undefined);
+    render(NoteComposer, { client, personID: 7 });
+
+    // A spreadsheet's cells still paste as text; the picture of them is added and can be removed.
+    expect(await paste([new File(['png'], 'image.png')], 'Q1\t40')).toBe(true);
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove image.png' }));
+    await paste([image], 'https://example.com/photos/42');
+    expect(screen.getByRole('list', { name: 'Files to attach' }).textContent).toContain('whiteboard.png');
+    expect(calls).toEqual([]);
+    await save();
+
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Files to attach' })).toBeNull());
+    expect(paths(calls)).toEqual([`/api/v1/days/${todayStr()}/entries`, FILES]);
+    expect(calls[0]?.body).toMatchObject({ body: 'Attached files' });
+    expect(append).toHaveBeenCalledWith('file', image);
+  });
+
+  it('refuses a large file or an unknown type', async () => {
+    const { client } = answers();
+    render(NoteComposer, { client, personID: 7 });
+    const large = new File(['x'], 'scan.pdf');
+    Object.defineProperty(large, 'size', { value: 60 << 20 });
+
+    await attach(large);
+    expect(screen.getByText('Files must be 50 MB or smaller.')).toBeDefined();
+    await attach(new File(['x'], 'page.html'));
+    expect(screen.getByText('Only PDF, PNG, JPEG, GIF, WebP, text, Markdown and CSV files can be attached.')).toBeDefined();
+    expect(screen.queryByRole('list', { name: 'Files to attach' })).toBeNull();
+  });
+
+  it('retries a failed file on its own note, across a remount, and keeps it off the next note', async () => {
+    let reachable = false;
+    let failing = true;
+    const { client, calls } = answers((call) => {
+      if (call.path === REMINDERS && !call.query.dry_run) return Response.json({ id: 3, due_date: '2026-10-20', source_entry_id: 41 }, { status: 201 });
+      if (call.path !== FILES) return undefined;
+      if (!reachable) return Promise.reject(new TypeError('Failed to fetch'));
+      return failing ? Response.json({ error: 'internal_error', message: 'disk full' }, { status: 500 }) : attached(pdf);
+    });
+    const first = render(NoteComposer, { client, personID: 7 });
+    await attach(pdf);
+    await type(followUp(), 'Call Friday');
+    await save();
+
+    expect(await screen.findByText("Couldn't attach plan.pdf")).toBeDefined();
+    expect(screen.getByText("msgvault couldn't be reached.")).toBeDefined();
+    reachable = true;
+    await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('disk full')).toBeDefined();
+    expect(writes(calls)[0]?.body).toMatchObject({ source_entry: { body: 'Attached files' } });
+    first.unmount();
+    render(NoteComposer, { client, personID: 7 });
+    calls.length = 0;
+    await type(note(), 'Later words');
+    await save();
+    await waitFor(() => expect(note().value).toBe(''));
+    expect(paths(calls)).toEqual([`/api/v1/days/${todayStr()}/entries`]);
+
+    failing = false;
+    calls.length = 0;
+    await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Files to attach' })).toBeNull());
+    expect(paths(calls)).toEqual([FILES]);
+  });
+
   it('disables a composer mounted during a save, then empties it', async () => {
     let release!: (response: Response) => void;
     const held = new Promise<Response>((resolve) => release = resolve);
@@ -43,6 +120,9 @@ describe('NoteComposer', () => {
     expect(note().disabled).toBe(true);
     expect(followUp().disabled).toBe(true);
     await fireEvent.keyDown(note(), { key: 'Enter', metaKey: true });
+    // Files are ignored, and the browser still must not open a dropped one.
+    expect(await attach(pdf)).toBe(false);
+    expect(screen.queryByRole('list', { name: 'Files to attach' })).toBeNull();
     release(Response.json(entry(41), { status: 201 }));
 
     await waitFor(() => expect(note().value).toBe(''));
@@ -126,16 +206,19 @@ describe('NoteComposer', () => {
     expect(note().value).toBe('Talked about the deck');
   });
 
-  it('keeps the text when the note cannot be saved, and asks for something to save', async () => {
-    const { client } = fakeClient(() => undefined);
+  it('keeps the text and files when the note cannot be saved, and asks for something to save', async () => {
+    const { client, calls } = fakeClient(() => undefined);
     render(NoteComposer, { client, personID: 7 });
 
     await save();
     expect(await screen.findByText('Write a note or a follow-up.')).toBeDefined();
+    await attach(pdf);
     await type(note(), 'Talked about the deck');
     await save();
     expect(await screen.findByText("Couldn't save the note")).toBeDefined();
     expect(note().value).toBe('Talked about the deck');
+    expect(paths(calls)).toEqual([`/api/v1/days/${todayStr()}/entries`]);
+    expect(screen.getByRole('button', { name: 'Remove plan.pdf' })).toBeDefined();
   });
 
   it('inserts a mention token for a person other than this one, telling namesakes apart', async () => {
@@ -187,17 +270,25 @@ describe('NoteComposer', () => {
   it('shows and saves the same day on a page left open past midnight', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date(2027, 0, 1, 23, 59) });
     try {
-      const { client, calls } = answers();
+      const { client, calls } = answers((call) => {
+        if (call.path === REMINDERS && !call.query.dry_run) return Response.json({ id: 3, due_date: '2027-01-08', source_entry_id: 41 }, { status: 201 });
+        return call.path === FILES ? attached(pdf) : undefined;
+      });
       render(NoteComposer, { client, personID: 7 });
+      const noteDate = () => screen.getByRole('button', { name: /Note date/ }).textContent?.trim();
       vi.setSystemTime(new Date(2027, 0, 2, 0, 1));
+      await attach(pdf);
+      expect(noteDate()).toBe('Jan 2, 2027');
+      // Typing re-reads the day too, not only a new file.
+      vi.setSystemTime(new Date(2027, 0, 3, 0, 1));
       await type(note(), 'Late call');
       await type(followUp(), 'Call Friday');
-      expect(screen.getByRole('button', { name: /Note date/ }).textContent?.trim()).toBe('Jan 2, 2027');
-      await waitFor(() => expect(calls.find((call) => call.query.dry_run)?.body).toMatchObject({ today: '2027-01-02' }));
+      expect(noteDate()).toBe('Jan 3, 2027');
+      await waitFor(() => expect(calls.find((call) => call.query.dry_run)?.body).toMatchObject({ today: '2027-01-03' }));
       await save();
 
-      await waitFor(() => expect(writes(calls)).toHaveLength(1));
-      expect(writes(calls)[0]?.body).toMatchObject({ today: '2027-01-02', source_entry: { date: '2027-01-02' } });
+      await waitFor(() => expect(paths(calls)).toEqual([REMINDERS, FILES]));
+      expect(writes(calls)[0]?.body).toMatchObject({ today: '2027-01-03', source_entry: { date: '2027-01-03' } });
     } finally {
       vi.useRealTimers();
     }

@@ -276,6 +276,7 @@ func (s *Store) deleteUnreferencedPackMappings(ctx context.Context, q purgeQueri
 		if _, err := q.ExecContext(ctx, s.dialect.Rebind(`
 			DELETE FROM attachment_pack_index
 			WHERE blob_hash IN (`+placeholders+`)
+			  AND NOT EXISTS (SELECT 1 FROM daily_note_entry_files WHERE content_hash = attachment_pack_index.blob_hash)
 			  AND NOT EXISTS (
 			      SELECT 1 FROM attachments a
 			      WHERE LOWER(a.content_hash) = attachment_pack_index.blob_hash

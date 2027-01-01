@@ -477,7 +477,7 @@ func (op removeAccountOperation) remove(cmd *cobra.Command, args []string, crede
 	}
 	if preservedFiles > 0 {
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(),
-			"Preserved %d attachment file(s) shared with other accounts.\n",
+			"Preserved %d attachment file(s) still in use.\n",
 			preservedFiles,
 		)
 	}

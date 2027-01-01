@@ -94,6 +94,24 @@ type GetRemoteImageBody = RemoteImageRequest
 
 type UpdateDayEntryBody = UpdateDailyNoteEntryRequest
 
+type AddDayEntryFileBody struct {
+	// File PDF, PNG, JPEG, GIF, WebP, text, Markdown or CSV, up to 50 MiB
+	File runtime.File `json:"file" validate:"required"`
+}
+
+func (a AddDayEntryFileBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(a.File).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("File", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type CreateDayEntryBody = CreateDailyNoteEntryRequest
 
 type StageDeletionBody = StageDeletionRequest

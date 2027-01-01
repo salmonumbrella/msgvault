@@ -226,16 +226,21 @@ func (s *Store) AttachmentBlobReferenced(ctx context.Context, contentHash, stora
 }
 
 func attachmentBlobReferenceQuery(contentHash, storagePath string) (string, []any) {
-	var conditions []string
-	var args []any
+	var conditions, notes []string
+	var args, noteArgs []any
 	// Empty-input guards in SQL prevent SQLite from using its multi-index OR plan.
 	if contentHash != "" {
 		conditions = append(conditions, "content_hash = ? OR thumbnail_hash = ?")
 		args = append(args, contentHash, contentHash)
+		notes = append(notes, "content_hash = ?")
+		noteArgs = append(noteArgs, contentHash)
 	}
 	if storagePath != "" {
 		conditions = append(conditions, "storage_path = ? OR thumbnail_path = ?")
 		args = append(args, storagePath, storagePath)
+		notes = append(notes, "storage_path = ?")
+		noteArgs = append(noteArgs, storagePath)
 	}
-	return "SELECT EXISTS (SELECT 1 FROM attachments WHERE " + strings.Join(conditions, " OR ") + ")", args
+	return "SELECT EXISTS (SELECT 1 FROM attachments WHERE " + strings.Join(conditions, " OR ") +
+		" UNION ALL SELECT 1 FROM daily_note_entry_files WHERE " + strings.Join(notes, " OR ") + ")", append(args, noteArgs...)
 }

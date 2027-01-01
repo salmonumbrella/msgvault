@@ -420,6 +420,7 @@ const resolveAttachmentBlobSQL = `
 	                   WHERE LOWER(a.content_hash) = ?)
 	           OR EXISTS (SELECT 1 FROM attachments a
 	                      WHERE LOWER(a.thumbnail_hash) = ?)
+	           OR EXISTS (SELECT 1 FROM daily_note_entry_files WHERE content_hash = ?)
 	       ) THEN 1 ELSE 0 END,
 	       p.blob_hash, p.pack_id, p.pack_offset,
 	       p.stored_len, p.raw_len, p.flags, p.crc32c
@@ -427,7 +428,7 @@ const resolveAttachmentBlobSQL = `
 	LEFT JOIN attachment_pack_index p ON p.blob_hash = requested.blob_hash`
 
 // ResolveAttachmentBlobContext determines attachment liveness and the optional pack
-// location in one query. Attachment rows, rather than storage metadata, are
+// location in one query. Attachment and note file rows are
 // the liveness authority, so stale unreferenced index rows are never exposed
 // to the production read path.
 func (c *Catalog) ResolveAttachmentBlobContext(ctx context.Context, blobHash string) (AttachmentBlobLocation, error) {
@@ -454,7 +455,7 @@ func (c *Catalog) ResolveAttachmentBlobContext(ctx context.Context, blobHash str
 	var hash, packID sql.NullString
 	var offset, storedLen, rawLen, flags, crc sql.NullInt64
 	err = c.db.QueryRowContext(ctx, c.db.Rebind(resolveAttachmentBlobSQL),
-		canonicalHash, canonicalHash, canonicalHash).
+		canonicalHash, canonicalHash, canonicalHash, canonicalHash).
 		Scan(&referenced, &hash, &packID, &offset, &storedLen, &rawLen, &flags, &crc)
 	if err != nil {
 		return AttachmentBlobLocation{}, fmt.Errorf("resolve attachment blob %s: %w", blobHash, err)
@@ -483,14 +484,15 @@ func (c *Catalog) ResolveAttachmentBlobContext(ctx context.Context, blobHash str
 }
 
 // ListReferencedBlobHashesContext returns every non-empty content or thumbnail hash
-// named by an attachment row. A hash shared across columns appears once.
+// named by an attachment or note file. A hash shared across columns appears once.
 func (c *Catalog) ListReferencedBlobHashesContext(ctx context.Context) (map[string]struct{}, error) {
 	rows, err := c.db.QueryContext(ctx, `
 		SELECT content_hash FROM attachments
 		WHERE content_hash IS NOT NULL AND content_hash != ''
 		UNION
 		SELECT thumbnail_hash FROM attachments
-		WHERE thumbnail_hash IS NOT NULL AND thumbnail_hash != ''`)
+		WHERE thumbnail_hash IS NOT NULL AND thumbnail_hash != ''
+		UNION SELECT content_hash FROM daily_note_entry_files`)
 	if err != nil {
 		return nil, fmt.Errorf("list referenced attachment blob hashes: %w", err)
 	}
@@ -510,7 +512,7 @@ func (c *Catalog) ListReferencedBlobHashesContext(ctx context.Context) (map[stri
 }
 
 // PruneUnreferenced removes stale storage mappings whose hash no
-// longer appears in either attachment hash column. References are compared
+// longer appears in an attachment or note file. References are compared
 // case-insensitively because legacy rows may contain uppercase SHA-256 text;
 // pruning must not destroy their otherwise-readable canonical mapping before
 // alias-aware maintenance can normalize the row.
@@ -638,6 +640,12 @@ func (c *Catalog) ListUnpackedBlobsContext(ctx context.Context) ([]UnpackedBlob,
 		                  WHERE p.blob_hash = LOWER(attachments.content_hash))
 		GROUP BY content_hash, storage_path
 		ORDER BY MIN(id), storage_path`, true); err != nil {
+		return nil, err
+	}
+	if err := collect(`
+		SELECT content_hash, storage_path, size_bytes FROM daily_note_entry_files f
+		WHERE NOT EXISTS (SELECT 1 FROM attachment_pack_index p WHERE p.blob_hash = f.content_hash)
+		ORDER BY id`, true); err != nil {
 		return nil, err
 	}
 	if err := collect(`

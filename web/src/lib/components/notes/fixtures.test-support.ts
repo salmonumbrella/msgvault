@@ -6,7 +6,7 @@ import type { DailyNoteEntry } from '../../api/generated/models';
 export function entry(id: number, fields: Partial<DailyNoteEntry> = {}): DailyNoteEntry {
   return {
     id, local_date: '2026-10-13', ordinal: id, kind: 'note', body: `Entry ${id}`, author: 'user', source: 'user',
-    person_ids: [7], created_at: '2026-10-13T10:00:00Z', updated_at: '2026-10-13T10:00:00Z', ...fields,
+    person_ids: [7], files: [], created_at: '2026-10-13T10:00:00Z', updated_at: '2026-10-13T10:00:00Z', ...fields,
   };
 }
 
@@ -19,7 +19,7 @@ export function fakeClient(answer: (call: Call) => Response | Promise<Response> 
     const request = input instanceof Request ? input : new Request(new URL(String(input), 'http://localhost'), init);
     const url = new URL(request.url);
     const text = await request.text();
-    const call = { method: request.method, path: url.pathname, query: Object.fromEntries(url.searchParams), body: text ? JSON.parse(text) : undefined };
+    const call = { method: request.method, path: url.pathname, query: Object.fromEntries(url.searchParams), body: text && request.headers.get('content-type')?.includes('application/json') ? JSON.parse(text) : undefined };
     calls.push(call);
     return answer(call) ?? Response.json({ error: 'internal_error', message: 'unexpected request' }, { status: 500 });
   }));

@@ -15,8 +15,7 @@ import (
 	"go.kenn.io/msgvault/internal/store"
 )
 
-// seedDB creates the minimal msgvault-shaped schema (same shape as the
-// internal/backupapp/testdata/compat fixture) with 2 messages, 2 attachments,
+// seedDB creates a minimal msgvault-shaped schema with 2 messages, 2 attachments,
 // 1 thumbnail, one attachment recorded at a non-canonical namespaced path.
 func seedDB(t *testing.T) string {
 	t.Helper()
@@ -30,6 +29,8 @@ func seedDB(t *testing.T) string {
 		`CREATE TABLE sources (id INTEGER PRIMARY KEY)`,
 		`CREATE TABLE account_identities (id INTEGER PRIMARY KEY)`,
 		`CREATE TABLE labels (id INTEGER PRIMARY KEY)`,
+		`CREATE TABLE daily_note_entry_files (id INTEGER PRIMARY KEY,
+			content_hash TEXT, storage_path TEXT, size_bytes INTEGER)`,
 		`CREATE TABLE attachments (id INTEGER PRIMARY KEY,
 			content_hash TEXT, storage_path TEXT,
 			thumbnail_hash TEXT, thumbnail_path TEXT, size INTEGER)`,

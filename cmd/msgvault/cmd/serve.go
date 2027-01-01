@@ -2020,6 +2020,27 @@ func (a *storeAPIAdapter) ListPersonNoteEntriesNewestFirstContext(
 	return a.store.ListPersonNoteEntriesNewestFirstContext(ctx, personID, limit, offset)
 }
 
+func (a *storeAPIAdapter) UploadDailyNoteEntryFile(ctx context.Context, id int64, name, mimeType string, body io.Reader) (*store.DailyNoteEntryFile, error) {
+	var file *store.DailyNoteEntryFile
+	err := attachmentjobs.Ingest(ctx, a.attachmentMaintenance, func(ctx context.Context) error {
+		path, hash, size, err := export.StoreAttachmentStream(ctx, a.config.AttachmentsDir(), body, api.MaxNoteFileBytes)
+		if err != nil {
+			return err
+		}
+		file, err = a.store.AddDailyNoteEntryFileContext(ctx, id, hash, path, name, mimeType, size)
+		return err
+	})
+	return file, err
+}
+
+func (a *storeAPIAdapter) GetDailyNoteEntryFileContext(ctx context.Context, id int64) (*store.DailyNoteEntryFile, string, error) {
+	return a.store.GetDailyNoteEntryFileContext(ctx, id)
+}
+
+func (a *storeAPIAdapter) DeleteDailyNoteEntryFileContext(ctx context.Context, id int64) error {
+	return a.store.DeleteDailyNoteEntryFileContext(ctx, id)
+}
+
 func (a *storeAPIAdapter) DeleteDailyNoteEntryContext(ctx context.Context, id int64) error {
 	return a.store.DeleteDailyNoteEntryContext(ctx, id)
 }

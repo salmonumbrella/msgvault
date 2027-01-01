@@ -14,6 +14,7 @@
   import AppShell from './lib/components/shell/AppShell.svelte';
   import { startSessionReporting } from './lib/telemetry/session';
   import { mailFileImport } from './lib/sources/mail-file-import.svelte';
+  import { waitingFiles } from './lib/components/notes/NoteComposer.svelte';
   import type { ExploreSearchMode } from './lib/explore/models';
   import { parseSearchMode, rememberSearchMode } from './lib/search/modes';
   import { startAppearance } from './lib/theme/preferences.svelte';
@@ -113,8 +114,10 @@
   }
 </script>
 
-<!-- Leaving the page ends a running mail-file import, whichever screen is showing. -->
-<svelte:window onbeforeunload={(event) => { if (mailFileImport.state === 'running') event.preventDefault(); }} />
+<!-- Leaving the page ends a running mail-file import and drops files a note still waits for, whichever screen is showing. -->
+<svelte:window onbeforeunload={(event) => {
+  if (mailFileImport.state === 'running' || Object.values(waitingFiles).some((files) => files.length)) event.preventDefault();
+}} />
 
 <svelte:head>
   {#if !shellMounted}<title>msgvault</title>{/if}

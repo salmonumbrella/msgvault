@@ -36,6 +36,8 @@ func seedCompatArchive(t *testing.T, dir string) (string, string) {
 		`CREATE TABLE sources (id INTEGER PRIMARY KEY)`,
 		`CREATE TABLE account_identities (id INTEGER PRIMARY KEY)`,
 		`CREATE TABLE labels (id INTEGER PRIMARY KEY)`,
+		`CREATE TABLE daily_note_entry_files (id INTEGER PRIMARY KEY,
+			content_hash TEXT, storage_path TEXT, size_bytes INTEGER)`,
 		`CREATE TABLE attachments (id INTEGER PRIMARY KEY,
 			content_hash TEXT, storage_path TEXT,
 			thumbnail_hash TEXT, thumbnail_path TEXT, size INTEGER)`,

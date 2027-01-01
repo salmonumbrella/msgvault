@@ -644,8 +644,11 @@ func listDailyNotePageTx(
 	if err != nil {
 		return nil, 0, fmt.Errorf("list daily note page: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-	return scanDailyNotePageRows(rows)
+	entries, total, err := scanDailyNotePageRows(rows)
+	if err != nil {
+		return nil, 0, err
+	}
+	return entries, total, loadNoteFiles(ctx, tx, entries)
 }
 
 func (s *Store) contactStateTxContext(

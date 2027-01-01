@@ -3886,17 +3886,18 @@ func (d DailyNoteEntriesResponse) Validate() error {
 }
 
 type DailyNoteEntry struct {
-	Author    string             `json:"author" validate:"required"`
-	Body      string             `json:"body" validate:"required"`
-	CreatedAt time.Time          `json:"created_at" validate:"required"`
-	ID        int64              `json:"id"`
-	Kind      DailyNoteEntryKind `json:"kind" validate:"required"`
-	LocalDate string             `json:"local_date" validate:"required"`
-	Ordinal   int64              `json:"ordinal"`
-	PersonIds []int64            `json:"person_ids" validate:"required"`
-	Source    string             `json:"source" validate:"required"`
-	SourceRef *string            `json:"source_ref,omitzero"`
-	UpdatedAt time.Time          `json:"updated_at" validate:"required"`
+	Author    string               `json:"author" validate:"required"`
+	Body      string               `json:"body" validate:"required"`
+	CreatedAt time.Time            `json:"created_at" validate:"required"`
+	Files     []DailyNoteEntryFile `json:"files" validate:"required"`
+	ID        int64                `json:"id"`
+	Kind      DailyNoteEntryKind   `json:"kind" validate:"required"`
+	LocalDate string               `json:"local_date" validate:"required"`
+	Ordinal   int64                `json:"ordinal"`
+	PersonIds []int64              `json:"person_ids" validate:"required"`
+	Source    string               `json:"source" validate:"required"`
+	SourceRef *string              `json:"source_ref,omitzero"`
+	UpdatedAt time.Time            `json:"updated_at" validate:"required"`
 }
 
 func (d DailyNoteEntry) Validate() error {
@@ -3909,6 +3910,16 @@ func (d DailyNoteEntry) Validate() error {
 	}
 	if err := typesValidator.Var(d.CreatedAt, "required"); err != nil {
 		errors = errors.Append("CreatedAt", err)
+	}
+	if err := typesValidator.Var(d.Files, "required"); err != nil {
+		errors = errors.Append("Files", err)
+	}
+	for i, item := range d.Files {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Files[%d]", i), err)
+			}
+		}
 	}
 	if v, ok := any(d.Kind).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
@@ -3931,6 +3942,19 @@ func (d DailyNoteEntry) Validate() error {
 		return nil
 	}
 	return errors
+}
+
+type DailyNoteEntryFile struct {
+	CreatedAt time.Time `json:"created_at" validate:"required"`
+	EntryID   int64     `json:"entry_id"`
+	Filename  string    `json:"filename" validate:"required"`
+	ID        int64     `json:"id"`
+	MimeType  string    `json:"mime_type" validate:"required"`
+	SizeBytes int64     `json:"size_bytes"`
+}
+
+func (d DailyNoteEntryFile) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
 type DayPage struct {

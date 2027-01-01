@@ -435,6 +435,14 @@ type ClientInterface interface {
 	RestartDaemon(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*struct{}, error)
 	RestartDaemonWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*RestartDaemonResp, error)
 
+	// DeleteDayEntryFile Remove a file from a daily entry
+	DeleteDayEntryFile(ctx context.Context, options *DeleteDayEntryFileRequestOptions, reqEditors ...runtime.RequestEditorFn) (*struct{}, error)
+	DeleteDayEntryFileWithResponse(ctx context.Context, options *DeleteDayEntryFileRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteDayEntryFileResp, error)
+
+	// GetDayEntryFileContent Download a daily entry file
+	GetDayEntryFileContent(ctx context.Context, options *GetDayEntryFileContentRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetDayEntryFileContentResponse, error)
+	GetDayEntryFileContentWithResponse(ctx context.Context, options *GetDayEntryFileContentRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetDayEntryFileContentResp, error)
+
 	// DeleteDayEntry Delete an authored daily entry
 	DeleteDayEntry(ctx context.Context, options *DeleteDayEntryRequestOptions, reqEditors ...runtime.RequestEditorFn) (*struct{}, error)
 	DeleteDayEntryWithResponse(ctx context.Context, options *DeleteDayEntryRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteDayEntryResp, error)
@@ -442,6 +450,10 @@ type ClientInterface interface {
 	// UpdateDayEntry Edit an authored daily entry
 	UpdateDayEntry(ctx context.Context, options *UpdateDayEntryRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UpdateDayEntryResponse, error)
 	UpdateDayEntryWithResponse(ctx context.Context, options *UpdateDayEntryRequestOptions, reqEditors ...runtime.RequestEditorFn) (*UpdateDayEntryResp, error)
+
+	// AddDayEntryFile Attach a file to a daily entry
+	AddDayEntryFile(ctx context.Context, options *AddDayEntryFileRequestOptions, reqEditors ...runtime.RequestEditorFn) (*AddDayEntryFileResponse, error)
+	AddDayEntryFileWithResponse(ctx context.Context, options *AddDayEntryFileRequestOptions, reqEditors ...runtime.RequestEditorFn) (*AddDayEntryFileResp, error)
 
 	// GetActivityDay Get people, activity, and notes for a day
 	GetActivityDay(ctx context.Context, options *GetActivityDayRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetActivityDayResponse, error)
@@ -7552,6 +7564,103 @@ func (c *Client) RestartDaemon(ctx context.Context, reqEditors ...runtime.Reques
 	return responseParser(ctx, resp)
 }
 
+// DeleteDayEntryFile Remove a file from a daily entry
+func (c *Client) DeleteDayEntryFile(ctx context.Context, options *DeleteDayEntryFileRequestOptions, reqEditors ...runtime.RequestEditorFn) (*struct{}, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/days/entries/files/{id}",
+		Method:     "DELETE",
+		Options:    options,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	responseParser := func(ctx context.Context, resp *runtime.Response) (*struct{}, error) {
+		bodyBytes := resp.Content
+		if resp.StatusCode != 204 {
+			target := new(DeleteDayEntryFileErrorResponse)
+			// Handle empty error response body gracefully - skip unmarshal if no content
+			if len(bodyBytes) > 0 {
+				if err = json.Unmarshal(bodyBytes, target); err != nil {
+					return nil, &runtime.ResponseDecodeError{
+						StatusCode:    resp.StatusCode,
+						ContentType:   resp.Headers.Get("Content-Type"),
+						ContentLength: len(bodyBytes),
+						TargetType:    "DeleteDayEntryFileErrorResponse",
+						Body:          bodyBytes,
+						Err:           err,
+					}
+				}
+			}
+			// Return error with (possibly empty) target
+			if errTarget, ok := any(*target).(error); ok {
+				return nil, runtime.NewClientAPIError(errTarget, runtime.WithStatusCode(resp.StatusCode))
+			}
+			return nil, runtime.NewClientAPIError(fmt.Errorf("API error (status %d): %v", resp.StatusCode, *target),
+				runtime.WithStatusCode(resp.StatusCode))
+		}
+		return nil, nil
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/days/entries/files/{id}")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+	return responseParser(ctx, resp)
+}
+
+// GetDayEntryFileContent Download a daily entry file
+func (c *Client) GetDayEntryFileContent(ctx context.Context, options *GetDayEntryFileContentRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetDayEntryFileContentResponse, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/days/entries/files/{id}/content",
+		Method:     "GET",
+		Options:    options,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	responseParser := func(ctx context.Context, resp *runtime.Response) (*GetDayEntryFileContentResponse, error) {
+		bodyBytes := resp.Content
+		if resp.StatusCode != 200 {
+			target := new(GetDayEntryFileContentErrorResponse)
+			// Handle empty error response body gracefully - skip unmarshal if no content
+			if len(bodyBytes) > 0 {
+				if err = json.Unmarshal(bodyBytes, target); err != nil {
+					return nil, &runtime.ResponseDecodeError{
+						StatusCode:    resp.StatusCode,
+						ContentType:   resp.Headers.Get("Content-Type"),
+						ContentLength: len(bodyBytes),
+						TargetType:    "GetDayEntryFileContentErrorResponse",
+						Body:          bodyBytes,
+						Err:           err,
+					}
+				}
+			}
+			// Return error with (possibly empty) target
+			if errTarget, ok := any(*target).(error); ok {
+				return nil, runtime.NewClientAPIError(errTarget, runtime.WithStatusCode(resp.StatusCode))
+			}
+			return nil, runtime.NewClientAPIError(fmt.Errorf("API error (status %d): %v", resp.StatusCode, *target),
+				runtime.WithStatusCode(resp.StatusCode))
+		}
+		result := GetDayEntryFileContentResponse(bodyBytes)
+		return &result, nil
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/days/entries/files/{id}/content")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+	return responseParser(ctx, resp)
+}
+
 // DeleteDayEntry Delete an authored daily entry
 func (c *Client) DeleteDayEntry(ctx context.Context, options *DeleteDayEntryRequestOptions, reqEditors ...runtime.RequestEditorFn) (*struct{}, error) {
 	var err error
@@ -7658,6 +7767,70 @@ func (c *Client) UpdateDayEntry(ctx context.Context, options *UpdateDayEntryRequ
 	}
 
 	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/days/entries/{id}")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+	return responseParser(ctx, resp)
+}
+
+// AddDayEntryFile Attach a file to a daily entry
+func (c *Client) AddDayEntryFile(ctx context.Context, options *AddDayEntryFileRequestOptions, reqEditors ...runtime.RequestEditorFn) (*AddDayEntryFileResponse, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/api/v1/days/entries/{id}/files",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "multipart/form-data",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	responseParser := func(ctx context.Context, resp *runtime.Response) (*AddDayEntryFileResponse, error) {
+		bodyBytes := resp.Content
+		if resp.StatusCode != 201 {
+			target := new(AddDayEntryFileErrorResponse)
+			// Handle empty error response body gracefully - skip unmarshal if no content
+			if len(bodyBytes) > 0 {
+				if err = json.Unmarshal(bodyBytes, target); err != nil {
+					return nil, &runtime.ResponseDecodeError{
+						StatusCode:    resp.StatusCode,
+						ContentType:   resp.Headers.Get("Content-Type"),
+						ContentLength: len(bodyBytes),
+						TargetType:    "AddDayEntryFileErrorResponse",
+						Body:          bodyBytes,
+						Err:           err,
+					}
+				}
+			}
+			// Return error with (possibly empty) target
+			if errTarget, ok := any(*target).(error); ok {
+				return nil, runtime.NewClientAPIError(errTarget, runtime.WithStatusCode(resp.StatusCode))
+			}
+			return nil, runtime.NewClientAPIError(fmt.Errorf("API error (status %d): %v", resp.StatusCode, *target),
+				runtime.WithStatusCode(resp.StatusCode))
+		}
+		target := new(AddDayEntryFileResponse)
+		// Handle empty response body gracefully
+		if len(bodyBytes) == 0 {
+			return target, nil
+		}
+		if err = json.Unmarshal(bodyBytes, target); err != nil {
+			return nil, &runtime.ResponseDecodeError{
+				StatusCode:    resp.StatusCode,
+				ContentType:   resp.Headers.Get("Content-Type"),
+				ContentLength: len(bodyBytes),
+				TargetType:    "AddDayEntryFileResponse",
+				Body:          bodyBytes,
+				Err:           err,
+			}
+		}
+		return target, nil
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/days/entries/{id}/files")
 	if err != nil {
 		return nil, fmt.Errorf("error executing request: %w", err)
 	}

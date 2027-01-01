@@ -847,3 +847,39 @@ func TestBackupCaptureFailsLoudlyAfterLogicalDeletion(t *testing.T) {
 	require.Error(createErr)
 	assert.Contains(createErr.Error(), hash)
 }
+
+func TestNoteFilePackedRestore(t *testing.T) {
+	r := require.New(t)
+	ctx := t.Context()
+	f := newVaultFixture(t)
+	data := []byte("meeting")
+	hash := hashOf(data)
+	path := canonicalPath(hash)
+	note, err := f.store.CreateDailyNoteEntryContext(ctx, store.DailyNoteEntryInput{LocalDate: "2026-10-13", Body: "Meeting"})
+	r.NoError(err)
+	f.writeLoose(path, data)
+	_, err = f.store.AddDailyNoteEntryFileContext(ctx, note.ID, hash, path, "plan.txt", "text/plain", int64(len(data)))
+	r.NoError(err)
+	r.Equal(1, f.pack().BlobsPacked)
+	app := backupapp.New("test")
+	repo, err := backup.Init(filepath.Join(t.TempDir(), "repo"))
+	r.NoError(err)
+	_, err = backup.Create(ctx, repo, app, backup.CreateOptions{
+		DBPath: f.dbPath, ContentDir: f.attDir, DataDir: f.dataDir,
+		ContentSource: f.contentSource(),
+	})
+	r.NoError(err)
+	dir := filepath.Join(t.TempDir(), "restored")
+	result, err := backup.Restore(ctx, repo, app, backup.RestoreOptions{TargetDir: dir, PackedContent: backupapp.NewPackedRestoreTarget(packstore.DefaultLimits())})
+	r.NoError(err)
+	r.Equal(int64(1), result.PackedAttachmentBlobs)
+	st, err := store.OpenForTest(ctx, result.DBPath)
+	r.NoError(err)
+	t.Cleanup(func() { _ = st.Close() })
+	r.NoError(st.InitSchema())
+	blobs, err := attachmentstore.New(packcatalog.New(st), filepath.Join(dir, "attachments"))
+	r.NoError(err)
+	reader, _, err := blobs.Open(ctx, hash)
+	r.NoError(err)
+	r.Equal(data, readAllAndClose(t, reader))
+}

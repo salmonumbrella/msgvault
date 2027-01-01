@@ -154,7 +154,7 @@ func (s *Handler) writeReminder(w http.ResponseWriter, r *http.Request, operatio
 	if !ok {
 		return
 	}
-	id, err := positivePathID(r)
+	id, err := PositivePathID(r)
 	if err != nil {
 		s.writeActivityError(w, err)
 		return

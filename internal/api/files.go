@@ -920,7 +920,11 @@ func (s *Server) handleGetFileContent(w http.ResponseWriter, r *http.Request) {
 		apiwire.WriteError(w, http.StatusNotFound, "file_content_unavailable", "File content is not available")
 		return
 	}
-	content, length, err := s.openFileContent(r.Context(), *file)
+	s.serveFileContent(w, r, *file)
+}
+
+func (s *Server) serveFileContent(w http.ResponseWriter, r *http.Request, file store.FileMetadata) {
+	content, length, err := s.openFileContent(r.Context(), file)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			apiwire.WriteError(w, http.StatusNotFound, "file_content_unavailable", "File content is not available")
@@ -939,7 +943,7 @@ func (s *Server) handleGetFileContent(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, copyErr := io.Copy(w, content)
 	if err := errors.Join(copyErr, content.Close()); err != nil {
-		s.logger.Error("failed to stream file", "error", err, "file_id", id)
+		s.logger.Error("failed to stream file", "error", err, "file_id", file.ID)
 	}
 }
 

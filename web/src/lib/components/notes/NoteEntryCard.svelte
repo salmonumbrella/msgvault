@@ -1,11 +1,13 @@
 <script lang="ts">
-  import { ConfirmDialog, isComposingKey, SegmentedControl } from '@kenn-io/kit-ui';
+  import { ConfirmDialog, IconButton, ImagePreview, isComposingKey, SegmentedControl } from '@kenn-io/kit-ui';
+  import XIcon from '@lucide/svelte/icons/x';
   import type { APIClient } from '../../api/client';
-  import { deleteDayEntry, updateDayEntry } from '../../api/generated/api/api';
-  import type { DailyNoteEntry, NoteTarget, UpdateDailyNoteEntryRequest } from '../../api/generated/models';
+  import { deleteDayEntry, deleteDayEntryFile, updateDayEntry } from '../../api/generated/api/api';
+  import type { DailyNoteEntry, DailyNoteEntryFile, NoteTarget, UpdateDailyNoteEntryRequest } from '../../api/generated/models';
   import { errorMessage } from '../../api/session.svelte';
   import { noteSegments } from '../../notes/body';
   import { civilDateLabel } from '../../timeline/format';
+  import { formatBytes } from '../../util/format';
   import Dialog from '../common/Dialog.svelte';
   import InlineNotice from '../common/InlineNotice.svelte';
   import DetailRow from '../people/DetailRow.svelte';
@@ -38,7 +40,12 @@
   });
   const name = $derived(`${kindLabel.toLowerCase()} from ${civilDateLabel(entry.local_date)}`);
 
+  const fileURL = (file: DailyNoteEntryFile) => `/api/v1/days/entries/files/${file.id}/content`;
+  const images = $derived(entry.files.filter((file) => file.mime_type.startsWith('image/')));
+  const documents = $derived(entry.files.filter((file) => !file.mime_type.startsWith('image/')));
+
   let editing = $state(false);
+  let removing = $state<DailyNoteEntryFile>();
   let deleting = $state(false);
   let body = $state('');
   let kind = $state<NoteKind>('note');
@@ -62,6 +69,7 @@
       const { error, response } = await request();
       if (!response.ok) throw new Error(errorMessage(error, `The request failed (${response.status}).`));
       editing = deleting = false;
+      removing = undefined;
       onChanged();
     } catch (cause) {
       failure = errorMessage(cause, 'The request failed.');
@@ -97,7 +105,23 @@
 ]}>
   <div class="meta">{kindLabel}{#if via}{' · '}<button type="button" data-link class="kit-control-states inline" onclick={() => onOpenPerson?.(via.id)}>via {via.name}</button>{/if}</div>
   <div class="body">{#each segments as segment}{#if segment.kind === 'text'}{segment.text}{:else if segment.kind === 'link'}<a href={segment.url} target="_blank" rel="noopener noreferrer">{segment.url}</a>{:else if entry.person_ids.includes(segment.personID)}<button type="button" data-link class="kit-control-states inline" onclick={() => onOpenPerson?.(segment.personID)}>@{segment.label}</button>{:else}@{segment.label}{/if}{/each}</div>
+  {#if entry.files.length}
+    <div class="files">
+      {#each images as file (file.id)}
+        <div class="file image"><div><ImagePreview src={fileURL(file)} alt={file.filename} maxHeight="240px" /></div>{@render remove(file)}</div>
+      {/each}
+      {#each documents as file (file.id)}
+        <div class="file"><div><a href={fileURL(file)} download={file.filename}>{file.filename}</a> <span class="size">{formatBytes(file.size_bytes)}</span></div>{@render remove(file)}</div>
+      {/each}
+    </div>
+  {/if}
 </DetailRow>
+
+{#snippet remove(file: DailyNoteEntryFile)}
+  <IconButton ariaLabel={`Remove ${file.filename}`} onclick={() => { failure = ''; removing = file; }}>
+    <XIcon size="14" aria-hidden="true" />
+  </IconButton>
+{/snippet}
 
 {#if editing}
   <Dialog title="Edit note" onclose={() => editing = false} primaryLabel="Save" primaryDisabled={!body.trim()} {busy} onprimary={() => void save()}>
@@ -108,12 +132,24 @@
     {#snippet notice()}{#if failure}<InlineNotice message="Couldn't save the changes" details={failure} />{/if}{/snippet}
   </Dialog>
 {/if}
-<ConfirmDialog open={deleting} title="Delete this note?" message="It's removed from every page that shows it. A follow-up saved with it stays." confirmLabel="Delete note" busyLabel="Deleting…" {busy} error={failure ? `Couldn't delete the note. ${failure}` : undefined}
+<ConfirmDialog open={deleting} title="Delete this note?" message={`It's removed from every page that shows it${entry.files.length ? ', with its files' : ''}. A follow-up saved with it stays.`} confirmLabel="Delete note" busyLabel="Deleting…" {busy} error={failure ? `Couldn't delete the note. ${failure}` : undefined}
   onconfirm={() => void run(() => deleteDayEntry({ id: entry.id }, client))} oncancel={() => deleting = false} />
+<ConfirmDialog open={!!removing} title="Remove this file?" message={`${removing?.filename} is removed from this note on every page that shows it.`} confirmLabel="Remove file" busyLabel="Removing…" {busy} error={failure ? `Couldn't remove the file. ${failure}` : undefined}
+  onconfirm={() => void run(() => deleteDayEntryFile({ id: removing!.id }, client))} oncancel={() => removing = undefined} />
 
 <style>
   .meta { color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
   .body { white-space: pre-wrap; }
+  /* The files reach the row's edge, so every × is in the menu's column. */
+  .files { display: flex; flex-direction: column; gap: var(--space-group); margin: var(--space-group) calc(-1 * (var(--control-h) + var(--space-group))) 0 0; }
+  .file { display: flex; align-items: center; gap: var(--space-group); }
+  .file > div { min-width: 0; flex: 1; }
+  .file.image { align-items: flex-start; }
+  .size { color: var(--text-muted); font-size: var(--type-meta-size); }
+  /* On a phone they start under the date too. */
+  @media (max-width: 640px) {
+    .files { margin-left: calc(-1 * (var(--detail-label-width) + var(--space-group))); }
+  }
   /* Words in a line of text keep the line's height on touch screens too. */
   .inline.inline.inline { min-height: 0; }
   .fields { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-group); }

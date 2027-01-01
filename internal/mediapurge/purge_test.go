@@ -342,6 +342,24 @@ func TestSweepAttachmentCandidates(t *testing.T) {
 }
 
 func TestSweepUnreferencedLooseMedia(t *testing.T) {
+	t.Run("note file", func(t *testing.T) {
+		ctx := t.Context()
+		f := newPurgeMediaFixture(t, "beeper")
+		dir := f.config.AttachmentsDir()
+		h := strings.Repeat("ab", 32)
+		path := "ab/" + h
+		full := testutil.WriteFile(t, dir, path, []byte("note"))
+		note, err := f.store.CreateDailyNoteEntryContext(ctx, store.DailyNoteEntryInput{LocalDate: "2026-10-13", Body: "Meeting"})
+		require.NoError(t, err)
+		_, err = f.store.AddDailyNoteEntryFileContext(ctx, note.ID, h, path, "plan.txt", "text/plain", 4)
+		require.NoError(t, err)
+		live, err := f.store.IsAttachmentPathReferenced(ctx, path)
+		require.NoError(t, err)
+		assert.True(t, live)
+		_, err = SweepLoose(ctx, f.store, dir, os.Remove)
+		require.NoError(t, err)
+		assert.FileExists(t, full)
+	})
 	t.Run("cancellation", func(t *testing.T) {
 		assert := assert.New(t)
 		f := newPurgeMediaFixture(t, "beeper")
