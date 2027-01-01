@@ -70,7 +70,7 @@ describe('ModelUsageSettings', () => {
       ['Profile details', 'Example Modelsexample-small', '5', '1,100 / 210', '$0.12', '1'],
       ['Not recorded by feature', 'Not recorded', '4', '400 / 40', 'No cost recorded', 'Not recorded'],
     ]);
-    expect(screen.getByText(/Promise calls made before this update, and calls for people since deleted or merged\./)).toBeDefined();
+    expect(screen.getByText(/promise calls made before msgvault recorded each one, and calls for people since deleted or merged\./)).toBeDefined();
     expect(cells('Usage by day')).toEqual([
       ['Mar 3', '11', '500 / 50', '$0.60, some calls have no cost recorded', '3'],
       ['Mar 2', '3', '1,000 / 200', '$0.02', '0'],
@@ -88,7 +88,7 @@ describe('ModelUsageSettings', () => {
     expect(total('Estimated cost')).toBe('No cost recorded');
     expect(total('Failed calls')).toBe('Not recorded');
     expect(cells('Usage by feature')).toHaveLength(1);
-    expect(screen.getByText(/Promise calls made before this update/)).toBeDefined();
+    expect(screen.getByText(/promise calls made before msgvault recorded each one/)).toBeDefined();
     expect(screen.queryByRole('heading', { name: 'Recent calls' })).toBeNull();
   });
 

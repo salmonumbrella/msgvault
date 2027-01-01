@@ -133,7 +133,7 @@
       </ScrollBox>
       <!-- Outside the table, so it wraps to the page and never widens a column. -->
       {#if byFeature.some(group => group.feature === 'not_recorded')}
-        <p class="muted">Not recorded by feature: Promise calls made before this update, and calls for people since deleted or merged.</p>
+        <p class="muted">Not recorded by feature: promise calls made before msgvault recorded each one, and calls for people since deleted or merged.</p>
       {/if}
     </section>
 
