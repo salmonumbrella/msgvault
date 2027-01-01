@@ -1470,6 +1470,11 @@ clears the saved override. If the ETag is stale, the call returns
 and display-name changes require protocol `2026-07-28` or newer, while older
 HTTP clients keep reads and promotion without a name.
 
+Confirming a name change saves it locally. If an agent sets a new profile's
+name or changes or clears an existing name, you must also
+[review the card](people-carddav.md#review-inferred-changes-before-they-are-exported)
+before CardDAV sends it to your address book.
+
 Appending Notes is atomic and rejects `expected_value_id`. Replacing existing
 Notes requires the current value ID from `get_person_notes`; a concurrent
 change fails the write instead of overwriting newer text. Creating the first

@@ -545,9 +545,14 @@ func TestMCPSourceToolsRequireActualRoutesAndRequestFields(t *testing.T) {
 	assertions.Subset(backend.capabilities(), []string{"list_source_status", "get_source_identities", "get_source_scheduler_status", "sync_source", "get_slack_sync_policy", "update_slack_sync_policy", "get_participant_identity", "get_cache_build_status", "get_person_edit_context", "set_person_display_name"})
 	capabilities, err := backend.client.MCPCapabilities(t.Context())
 	requirements.NoError(err)
+	assertions.True(supportsNamedPromotion(capabilities))
 	for i := range capabilities.Routes {
-		if capabilities.Routes[i].OperationID == "patchSettings" || capabilities.Routes[i].OperationID == "patchPerson" || capabilities.Routes[i].OperationID == "createPerson" {
-			capabilities.Routes[i].RequestProperties = nil
+		route := &capabilities.Routes[i]
+		switch route.OperationID {
+		case "patchSettings":
+			route.RequestProperties = nil
+		case "patchPerson", "createPerson":
+			route.RequestProperties = slices.DeleteFunc(route.RequestProperties, func(field string) bool { return field == "source" })
 		}
 	}
 	missingFields := newDaemonMCPOperations(backend.client, capabilities)

@@ -1137,6 +1137,8 @@ func applyClientCodegenExtensions(doc *huma.OpenAPI) {
 	}
 
 	for schemaName, properties := range map[string]map[string][]any{
+		"CreatePersonRequest": {exploreFilterSource: qualifiedEnumNames("CreatePersonRequestSource", []string{"user", "enrichment"})},
+		"PatchPersonRequest":  {exploreFilterSource: qualifiedEnumNames("PatchPersonRequestSource", []string{"user", "enrichment"})},
 		"AppendPersonNoteRequest": {
 			exploreFilterSource: {
 				"AppendPersonNoteRequestSourceUser",

@@ -29,7 +29,10 @@ import (
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
 
-type optOutSyncRemote struct{ puts int }
+type optOutSyncRemote struct {
+	puts int
+	card carddavrecord.RemoteResource
+}
 
 func (*optOutSyncRemote) Discover(context.Context, string) (carddav.Discovery, error) {
 	return carddav.Discovery{}, nil
@@ -37,18 +40,29 @@ func (*optOutSyncRemote) Discover(context.Context, string) (carddav.Discovery, e
 func (*optOutSyncRemote) Pull(context.Context, carddavrecord.AddressBook, string, *carddav.Budget) (carddavrecord.SyncPlan, error) {
 	return carddavrecord.SyncPlan{ReplaceAll: true}, nil
 }
-func (*optOutSyncRemote) Get(_ context.Context, href string) (carddavrecord.RemoteResource, bool, error) {
+func (r *optOutSyncRemote) Get(_ context.Context, href string) (carddavrecord.RemoteResource, bool, error) {
+	if r.card.Href == href {
+		return r.card, false, nil
+	}
 	return carddavrecord.RemoteResource{Href: href}, true, nil
 }
-func (r *optOutSyncRemote) Put(context.Context, string, []byte, string, bool) error {
+func (r *optOutSyncRemote) Put(_ context.Context, href string, body []byte, _ string, _ bool) error {
+	hash, err := carddav.SemanticHash(body)
+	if err != nil {
+		return err
+	}
+	r.card = carddavrecord.RemoteResource{Href: href, RemoteBody: body, RemoteETag: `"one"`, SemanticHash: hash, RemoteUID: r.card.RemoteUID}
 	r.puts++
 	return nil
 }
 func (*optOutSyncRemote) Delete(context.Context, string, string) error { return nil }
-func (*optOutSyncRemote) CreateHref(book, uid string) (string, error)  { return book + uid, nil }
-func (*optOutSyncRemote) Limits() (time.Duration, int64)               { return time.Minute, 1 << 20 }
+func (*optOutSyncRemote) CreateHref(book, uid string) (string, error) {
+	return book + uid, nil
+}
+func (*optOutSyncRemote) Limits() (time.Duration, int64) { return time.Minute, 1 << 20 }
 
-func TestCardDAVMCPOptOutBeforeFirstPublication(t *testing.T) {
+func cardDAVWriteFixture(t *testing.T, remote *optOutSyncRemote) (*daemonMCPOperations, *store.Store, *carddav.Service) {
+	t.Helper()
 	ctx := t.Context()
 	cfg := config.NewDefaultConfig()
 	cfg.HomeDir = t.TempDir()
@@ -79,7 +93,13 @@ func TestCardDAVMCPOptOutBeforeFirstPublication(t *testing.T) {
 	require.NoError(t, err)
 	caps, err := client.MCPCapabilities(ctx)
 	require.NoError(t, err)
-	backend := newDaemonMCPOperations(client, caps)
+	return newDaemonMCPOperations(client, caps), st, carddav.NewRemoteService(st, remote).ForConnection("default", account.ConnectionGeneration)
+}
+
+func TestCardDAVMCPOptOutBeforeFirstPublication(t *testing.T) {
+	ctx := t.Context()
+	remote := &optOutSyncRemote{}
+	backend, st, svc := cardDAVWriteFixture(t, remote)
 	person, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Synthetic Person", Source: store.ProvenanceUser})
 	require.NoError(t, err)
 	session := operationMCPSession(t, backend, []mcpserver.OperationFamily{mcpserver.OperationFamilyCardDAV}, &sdkmcp.ClientOptions{ElicitationHandler: func(_ context.Context, _ *sdkmcp.ElicitRequest) (*sdkmcp.ElicitResult, error) {
@@ -92,8 +112,7 @@ func TestCardDAVMCPOptOutBeforeFirstPublication(t *testing.T) {
 	}
 	result := call()
 	require.False(t, result.IsError, "%v", result.Content)
-	remote := &optOutSyncRemote{}
-	svc := carddav.NewRemoteService(st, remote).ForConnection("default", account.ConnectionGeneration)
+
 	_, err = svc.Sync(ctx, carddav.SyncOptions{})
 	require.NoError(t, err)
 	assert.Zero(t, remote.puts)
@@ -618,4 +637,90 @@ func TestCardDAVResolveKeepLocalContactTooLargeReturnsPublicGuidance(t *testing.
 		text.Text,
 	)
 	assertions.NotContains(text.Text, "private outlook diagnostic payload")
+}
+
+func TestCardDAVMCPDisplayNameReview(t *testing.T) {
+	for _, tc := range []struct {
+		label, name                      string
+		promote, existing, owner, review bool
+	}{
+		{label: "unchanged", name: " Owner Example "},
+		{label: "owner HTTP", name: "Owner Update", owner: true},
+		{label: "agent rename", name: "Agent Example", review: true},
+		{label: "agent clear", review: true},
+		{label: "named promotion", name: "Promoted Example", promote: true, review: true},
+		{label: "existing profile", name: "Ignored Example", promote: true, existing: true},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			ctx := t.Context()
+			remote := &optOutSyncRemote{}
+			backend, st, svc := cardDAVWriteFixture(t, remote)
+			client, err := backend.client.GeneratedClient()
+			require.NoError(t, err)
+			session := operationMCPSession(t, backend, []mcpserver.OperationFamily{mcpserver.OperationFamilyRecords}, &sdkmcp.ClientOptions{ElicitationHandler: func(context.Context, *sdkmcp.ElicitRequest) (*sdkmcp.ElicitResult, error) {
+				return attributeAccept(), nil
+			}})
+			call := func(tool string, args map[string]any) *sdkmcp.CallToolResult {
+				t.Helper()
+				result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: tool, Arguments: args})
+				require.NoError(t, err)
+				require.False(t, result.IsError, "%v", result.Content)
+				return result
+			}
+			var id int64
+			rename := func(name string) {
+				t.Helper()
+				edit := loopToolOutput[mcpserver.PersonEditContext](t, call("get_person_edit_context", map[string]any{"person_id": id}))
+				if tc.owner {
+					response, err := client.PatchPersonWithResponse(ctx, &generated.PatchPersonRequestOptions{
+						PathParams: &generated.PatchPersonPath{ID: id}, Header: &generated.PatchPersonHeaders{IfMatch: edit.ETag},
+						Body: &generated.PatchPersonBody{DisplayName: &name},
+					})
+					require.NoError(t, err)
+					require.NotNil(t, response.JSON200)
+					return
+				}
+				call("set_person_display_name", map[string]any{"person_id": id, "etag": edit.ETag, "display_name": name})
+			}
+			if tc.promote {
+				participant, err := st.EnsureParticipant("promotion@example.com", "Observed Example", "example.com")
+				require.NoError(t, err)
+				if tc.existing {
+					call(mcpserver.ToolPromotePerson, map[string]any{"participant_id": participant})
+				}
+				result := call(mcpserver.ToolPromotePerson, map[string]any{"participant_id": participant, "display_name": tc.name})
+				id = loopToolOutput[generated.Person](t, result).ID
+			} else {
+				person, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Owner Example"})
+				require.NoError(t, err)
+				id = person.ID
+				remote.card.RemoteUID = person.VCardUID
+				rename(tc.name)
+			}
+			checkReview := func(want bool) {
+				t.Helper()
+				preview, err := backend.client.PreviewCardDAVPublication(ctx, id)
+				require.NoError(t, err)
+				require.Equal(t, want, preview.ReviewRequired)
+				if want {
+					response, err := client.PublishCardDAVPersonWithResponse(ctx, &generated.PublishCardDAVPersonRequestOptions{
+						PathParams: &generated.PublishCardDAVPersonPath{PersonID: id},
+					})
+					var refusal *daemonclient.APIError
+					require.ErrorAs(t, daemonclient.APIResponseError(response, err), &refusal)
+					assert.Equal(t, http.StatusConflict, refusal.Status)
+					assert.Equal(t, "carddav_inference_review_required", refusal.Code)
+				}
+			}
+			checkReview(tc.review)
+			if tc.review && !tc.promote && tc.name != "" {
+				preview, err := svc.PreviewPublication(ctx, id)
+				require.NoError(t, err)
+				require.NoError(t, svc.PublishReviewedPerson(ctx, id, preview.ApprovalToken))
+				checkReview(false)
+				rename("Second Example")
+				checkReview(true)
+			}
+		})
+	}
 }

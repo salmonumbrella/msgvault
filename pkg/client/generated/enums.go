@@ -748,6 +748,24 @@ func (c CreateCommunicationServiceRequestScopePolicy) Validate() error {
 	}
 }
 
+// CreatePersonRequestSource Source of the display name, defaulting to user
+type CreatePersonRequestSource string
+
+const (
+	CreatePersonRequestSourceEnrichment CreatePersonRequestSource = "enrichment"
+	CreatePersonRequestSourceUser       CreatePersonRequestSource = "user"
+)
+
+// Validate checks if the CreatePersonRequestSource value is valid
+func (c CreatePersonRequestSource) Validate() error {
+	switch c {
+	case CreatePersonRequestSourceEnrichment, CreatePersonRequestSourceUser:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid CreatePersonRequestSource value, got: %v", c))
+	}
+}
+
 type DecidePersonMergeCandidateRequestDecision string
 
 const (
@@ -2604,6 +2622,24 @@ func (p ParticipantCompletionHTTPRowKind) Validate() error {
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ParticipantCompletionHTTPRowKind value, got: %v", p))
+	}
+}
+
+// PatchPersonRequestSource Source of the display name, defaulting to user
+type PatchPersonRequestSource string
+
+const (
+	PatchPersonRequestSourceEnrichment PatchPersonRequestSource = "enrichment"
+	PatchPersonRequestSourceUser       PatchPersonRequestSource = "user"
+)
+
+// Validate checks if the PatchPersonRequestSource value is valid
+func (p PatchPersonRequestSource) Validate() error {
+	switch p {
+	case PatchPersonRequestSourceEnrichment, PatchPersonRequestSourceUser:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid PatchPersonRequestSource value, got: %v", p))
 	}
 }
 

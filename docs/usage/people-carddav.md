@@ -644,6 +644,11 @@ them, including through profile edits, requires a new review. A merge or split
 that moves an inferred fact to another person requires a review of that
 person's card too.
 
+Review also applies when an MCP agent names a new profile with
+`promote_person` or changes or clears a name with `set_person_display_name`.
+Saving the same name again or promoting an existing profile does not require
+another review.
+
 To review and approve changes, preview the card and then publish with its
 token:
 
