@@ -637,6 +637,18 @@ curl http://localhost:8080/api/v1/people/ask \
   -d '{"question": "Who do I know in Lisbon?"}'
 ```
 
+On unreleased `main`, you can also send `GET /api/v1/people/ask/starters`
+with the same API key. It suggests questions about cities, organizations
+and categories in your saved profiles. It also suggests questions about
+contact history and missing details when they match some but not all people.
+Pick a question and send its `text` as the `question` above.
+
+A suggested place question uses the city saved in a postal address. On the
+person’s page, add or edit a postal address and enter the city in **Locality**.
+A **Locality** containing digits won’t prompt a suggestion.
+A city in a one-line address, Location or work location can match a question
+but won’t prompt a suggestion on its own.
+
 The answer lists each person with the text that matched. Shortened, it looks
 like this:
 

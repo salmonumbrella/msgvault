@@ -258,6 +258,7 @@ var operationPolicies = map[string]OperationPolicy{
 	"listPeople":             {},
 	"patchPerson":            {},
 	"askPeople":              {},
+	"listAskStarters":        {},
 	"searchPeople":           {},
 
 	"createPersonRelationship":      {},

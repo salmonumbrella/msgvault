@@ -147,7 +147,7 @@ func TestListAskProfilesCurrentValues(t *testing.T) {
 		{Field: "organization", Label: "Organization", Text: "Northwind"},
 		{Field: "organization", Label: "Organization", Text: "Current"},
 		{Field: "category", Label: "Category", Text: "Friends"},
-		{Field: "place", Label: "Address", Text: "Box 42, Suite 5, 123 Example Street, Toronto, ON, Canada, M5V 1A1"},
+		{Field: "place", Label: "Address", Text: "Box 42, Suite 5, 123 Example Street, Toronto, ON, Canada, M5V 1A1", City: "Toronto"},
 		{Field: "place", Label: "Address", Text: "Italy"},
 		{Field: "place", Label: "Address", Text: "Turin"},
 		{Field: "place", Label: "Work location", Text: "Lisbon"},

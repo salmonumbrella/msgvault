@@ -15,14 +15,18 @@ type AskProfile struct {
 	Fields                []AskField
 }
 
-type AskField struct{ Field, Label, Text string }
+type AskField struct{ Field, Label, Text, City string }
 
 func (p *AskProfile) add(field, label, value string) {
-	value = strings.Join(strings.Fields(value), " ")
+	p.addField(AskField{Field: field, Label: label, Text: value})
+}
+
+func (p *AskProfile) addField(f AskField) {
+	value := strings.Join(strings.Fields(f.Text), " ")
 	if value == "" {
 		return
 	}
-	switch field {
+	switch f.Field {
 	case "name":
 		if !slices.Contains(p.Names, value) {
 			p.Names = append(p.Names, value)
@@ -36,7 +40,9 @@ func (p *AskProfile) add(field, label, value string) {
 			p.Phones = append(p.Phones, value)
 		}
 	default:
-		p.Fields = append(p.Fields, AskField{field, label, value})
+		f.Text = value
+		f.City = strings.Join(strings.Fields(f.City), " ")
+		p.Fields = append(p.Fields, f)
 	}
 }
 
@@ -96,7 +102,7 @@ func (s *Store) loadAskFieldsTx(ctx context.Context, tx *loggedTx, byID map[int6
 			line = a.OriginalValue
 		}
 		if p := byID[a.PersonID]; p != nil {
-			p.add("place", "Address", line)
+			p.addField(AskField{Field: "place", Label: "Address", Text: line, City: derefString(a.Locality)})
 			p.add("place", "Address", free)
 		}
 	}

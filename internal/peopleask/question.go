@@ -31,17 +31,26 @@ type question struct {
 	phrases     int
 }
 
-var generalQuestions = map[string]string{
-	"who havent i contacted in over 3 months": "not_contacted_3_months",
-	"who am i overdue to contact":             "overdue",
-	"who am i keeping in touch with":          "keeping_in_touch",
-	"who am i not keeping in touch with":      "not_keeping_in_touch",
-	"who has no email":                        "missing_email",
-	"who has no phone number":                 "missing_phone",
-	"who is missing an email address":         "missing_email",
-	"who is missing a phone number":           "missing_phone",
-	"who is missing a location":               "missing_place",
+var generalStarters = []struct{ text, rule string }{
+	{"Who haven't I contacted in over 3 months?", "not_contacted_3_months"},
+	{"Who am I overdue to contact?", "overdue"},
+	{"Who am I keeping in touch with?", "keeping_in_touch"},
+	{"Who am I not keeping in touch with?", "not_keeping_in_touch"},
+	{"Who is missing an email address?", "missing_email"},
+	{"Who is missing a phone number?", "missing_phone"},
+	{"Who is missing a location?", "missing_place"},
 }
+
+var generalQuestions = func() map[string]string {
+	rules := map[string]string{
+		"who has no email":        "missing_email",
+		"who has no phone number": "missing_phone",
+	}
+	for _, q := range generalStarters {
+		rules[cleanQuestion(q.text)] = q.rule
+	}
+	return rules
+}()
 
 func includes(general string, p *store.AskProfile, now time.Time) bool {
 	s := p.Summary
@@ -109,8 +118,12 @@ func (index *knownValues) typed(kind, value string) Facet {
 }
 
 func parse(text string, profiles []store.AskProfile) question {
-	var q question
 	index := knownValues{profiles: profiles}
+	return index.parse(text)
+}
+
+func (index *knownValues) parse(text string) question {
+	var q question
 	var words []string
 	for _, m := range tokens.FindAllStringSubmatch(lexical.StraightQuotes(text), -1) {
 		if m[1] != "" {
@@ -123,8 +136,8 @@ func parse(text string, profiles []store.AskProfile) question {
 	if !strings.Contains(rest, `"`) {
 		bare := strings.TrimRight(rest, "?!.,")
 		if f, ok := contact(bare); ok {
-			for i := range profiles {
-				if _, held := f.match(&profiles[i]); held {
+			for i := range index.profiles {
+				if _, held := f.match(&index.profiles[i]); held {
 					q.filters = append(q.filters, f)
 					return q
 				}
@@ -138,7 +151,7 @@ func parse(text string, profiles []store.AskProfile) question {
 	if q.general != "" {
 		return q
 	}
-	rest = q.extractKnown(words, &index)
+	rest = q.extractKnown(words, index)
 	if q.plainFilter {
 		clean = cleanQuestion(rest)
 		q.general = generalQuestions[clean]
@@ -203,19 +216,39 @@ func cleanQuestion(rest string) string {
 	return strings.Join(strings.Fields(clean), " ")
 }
 
+// A profile can hold the same value in several fields.
+func addPerson(people []int, i int) []int {
+	if len(people) == 0 || people[len(people)-1] != i {
+		people = append(people, i)
+	}
+	return people
+}
+
+type holders struct {
+	people  []int
+	starter string
+}
+
 type knownValues struct {
 	profiles []store.AskProfile
-	values   map[Facet]bool
+	values   map[Facet]holders
 	longest  int
 }
 
 func (index *knownValues) build() {
-	index.values = map[Facet]bool{}
-	for _, p := range index.profiles {
+	index.values = map[Facet]holders{}
+	for i, p := range index.profiles {
 		for _, f := range p.Fields {
 			for v := range facets(f) {
 				index.longest = max(index.longest, len(strings.Fields(v.Value)))
-				index.values[v.key()] = true
+				key := v.key()
+				h := index.values[key]
+				h.people = addPerson(h.people, i)
+				// Every place match counts, but only a postal locality can name a starter.
+				if h.starter == "" && (v.Kind != "place" || v.Value == f.City && strings.IndexFunc(f.City, unicode.IsDigit) == -1) {
+					h.starter = v.Value
+				}
+				index.values[key] = h
 			}
 		}
 	}
@@ -234,7 +267,7 @@ func (index *knownValues) lookup(words, kinds []string) (Facet, int) {
 			var match Facet
 			for _, kind := range kinds {
 				facet := Facet{kind, value}
-				if index.values[facet.key()] {
+				if _, ok := index.values[facet.key()]; ok {
 					if match.Kind != "" {
 						return Facet{}, 0
 					}
