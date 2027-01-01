@@ -17,6 +17,7 @@ func (s *Server) directoryHandler() *directory.Handler {
 		Store:                s.store,
 		Agenda:               s.personAgendaOperations,
 		BriefGenerator:       s.personBriefGeneratorFunc,
+		AskMessages:          s.askMessages,
 		SenderAuth:           s.senderAuth,
 		Config:               s.cfg,
 		Logger:               s.logger,

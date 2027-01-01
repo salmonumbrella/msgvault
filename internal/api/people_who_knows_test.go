@@ -1,11 +1,15 @@
 package api
 
 import (
+	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -18,6 +22,7 @@ import (
 	"go.kenn.io/msgvault/internal/query/querytest"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
+	"go.kenn.io/msgvault/internal/testutil/storetest"
 )
 
 func TestWhoKnowsTokenMatching(t *testing.T) {
@@ -358,4 +363,42 @@ func TestWhoKnowsPoolLooksPastSendersThatDoNotCount(t *testing.T) {
 		}
 	}
 	assert.Equal([]int64{alice, again, bob}, wrote)
+}
+
+func TestAskMessagesLooksBeyondPoolAndCitesNewest(t *testing.T) {
+	require := require.New(t)
+	ctx := t.Context()
+	st := testutil.NewSQLiteTestStore(t)
+	fixture := storetest.NewOn(t, st)
+	now := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+	pid, err := st.EnsureParticipant("ana@example.test", "Ana", "example.test")
+	require.NoError(err)
+	person, _, err := st.CreatePersonFromParticipantContext(ctx, pid)
+	require.NoError(err)
+	fixture.IndexedEmail("ana@example.test", "Storage", now.AddDate(-4, 0, 0))
+	newest := fixture.IndexedEmail("ana@example.test", "Storage", now.AddDate(-3, 0, 0))
+	for i := range WhoKnowsSearchPool {
+		fixture.IndexedEmail("guest"+strconv.Itoa(i)+"@example.test", "Storage", now)
+	}
+	srv := &Server{store: st, clock: func() time.Time { return now }, logger: testLogger()}
+	writers, lanes := srv.askMessages(ctx, []string{"storage"})
+	require.Nil(lanes)
+	require.Len(writers, 1)
+	assert.Equal(t, person.ID, writers[0].PersonID)
+	assert.Equal(t, newest, writers[0].Evidence.MessageID)
+	assert.Equal(t, 2, writers[0].Evidence.Count)
+}
+
+func TestAskMessagesLogging(t *testing.T) {
+	st := testutil.NewSQLiteTestStore(t)
+	var log bytes.Buffer
+	srv := &Server{store: st, logger: slog.New(slog.NewTextHandler(&log, nil))}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	srv.askMessages(ctx, []string{"wine"})
+	assert.Empty(t, log.String())
+	require.NoError(t, st.Close())
+	srv.askMessages(t.Context(), []string{"wine"})
+	assert.Contains(t, log.String(), `msg="ask message search failed"`)
+	assert.NotContains(t, log.String(), "who-knows")
 }

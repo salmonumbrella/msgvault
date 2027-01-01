@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/loops"
 	"go.kenn.io/msgvault/internal/meetingcontent"
+	"go.kenn.io/msgvault/internal/peopleask"
 	"go.kenn.io/msgvault/internal/senderauth"
 	"go.kenn.io/msgvault/internal/store"
 )
@@ -25,6 +26,7 @@ type Handler struct {
 	}
 	Agenda               PersonAgendaOperations
 	BriefGenerator       func() PersonBriefGenerator
+	AskMessages          peopleask.MessageSearch
 	SenderAuth           func(ctx context.Context, id, sourceID int64, messageType, from string) *senderauth.Verdict
 	ClockNow             func() time.Time
 	Config               *config.Config

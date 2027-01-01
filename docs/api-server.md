@@ -266,7 +266,7 @@ keys cannot use it.
 
 Send `{"question": "Who do I know in Lisbon?"}`. `question` is the only field.
 It can include `place:`, `organization:`, and `category:` filters, and quoted
-phrases that must appear. After trimming spaces, a blank question or one
+phrases that must appear in a profile or a matching message. After trimming spaces, a blank question or one
 over 500 characters returns `400 invalid_question`.
 
 | Response field | Meaning |
@@ -276,9 +276,12 @@ over 500 characters returns `400 invalid_question`.
 | `general` | Set for the seven questions about contact history or missing details: `not_contacted_3_months`, `overdue`, `keeping_in_touch`, `not_keeping_in_touch`, `missing_email`, `missing_phone`, or `missing_place` |
 | `total` | Everyone who matched, including people beyond the first 30 |
 | `results` | Up to 30 people |
+| `message_terms` | The words and phrases searched for in messages. One message must contain them all. |
+| `lanes` | Set when message search was incomplete. `messages` is `partial` when more than 2,000 messages matched or the search fell back to subjects and snippets, so people or counts may be missing. It is `unavailable` when message search failed; the profile matches still return with status `200`. |
 | `narrow` | When more than 30 match, up to six narrower questions, each with its `facet`, `count`, and `question` |
 
-`understood`, `general`, and `narrow` are omitted when empty.
+`understood`, `general`, `narrow`, `message_terms`, and `lanes` are omitted when
+empty.
 
 Each result has a `person`, the same summary the Directory returns, including
 `cadence` and, when known, `last_contact_at`. `approximate` is true when at
@@ -291,7 +294,12 @@ least one word of the name is spelled slightly differently from the question.
 field's own label. Join the `segments` to read an excerpt of up to 110
 characters. `match` is true on the parts that matched.
 `matched` can include private Notes and How we met. It is omitted when one of
-the seven questions has no filter.
+the seven questions has no filter, or when only the person's messages matched.
+
+`messages` appears when the person wrote messages that matched. `count` is how
+many matched among those examined. `message_id`, `subject`, and `sent_at`
+describe the newest one; `subject` and `sent_at` are omitted when missing. The
+sender of an email is not verified.
 
 See [Ask about people](usage/people.md#ask-about-people) for the questions you
 can ask and what they read.

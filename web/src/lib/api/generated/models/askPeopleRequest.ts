@@ -3,6 +3,6 @@
  */
 
 export interface AskPeopleRequest {
-  /** Ask who you know in Lisbon, enter a name, email or phone number, or filter by place:, organization: or category:. Quote phrases to require them. */
+  /** Ask who you know in Lisbon, enter a name, email or phone number, or filter by place:, organization: or category:. Quote phrases to require them in a profile or a matching message. */
   question: string;
 }

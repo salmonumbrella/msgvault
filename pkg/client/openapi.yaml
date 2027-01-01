@@ -622,6 +622,13 @@ components:
         general:
           description: For contact and missing-detail questions, the rule each person meets. Check cadence and last_contact_at on the person for contact history.
           type: string
+        lanes:
+          $ref: "#/components/schemas/AskLanes"
+        message_terms:
+          description: Words and phrases sent to local message search. Each must match in the same message.
+          items:
+            type: string
+          type: array
         narrow:
           items:
             $ref: "#/components/schemas/AskOption"
@@ -655,6 +662,18 @@ components:
         - kind
         - value
       type: object
+    AskLanes:
+      properties:
+        messages:
+          description: Partial means more than 2,000 messages matched or search fell back to subjects and snippets. People or counts may be missing. Unavailable means message search failed.
+          enum:
+            - partial
+            - unavailable
+          type: string
+          x-enum-names:
+            - AskLanesMessagesPartial
+            - AskLanesMessagesUnavailable
+      type: object
     AskMatchedField:
       properties:
         field:
@@ -669,6 +688,26 @@ components:
         - field
         - label
         - segments
+      type: object
+    AskMessageEvidence:
+      properties:
+        count:
+          description: Matching messages this person sent among the messages examined.
+          format: int64
+          type: integer
+        message_id:
+          description: ID of the newest matching message from this person.
+          format: int64
+          type: integer
+        sent_at:
+          description: Message date, when known.
+          format: date-time
+          type: string
+        subject:
+          type: string
+      required:
+        - count
+        - message_id
       type: object
     AskOption:
       properties:
@@ -689,7 +728,7 @@ components:
       additionalProperties: false
       properties:
         question:
-          description: "Ask who you know in Lisbon, enter a name, email or phone number, or filter by place:, organization: or category:. Quote phrases to require them."
+          description: "Ask who you know in Lisbon, enter a name, email or phone number, or filter by place:, organization: or category:. Quote phrases to require them in a profile or a matching message."
           type: string
       required:
         - question
@@ -703,6 +742,8 @@ components:
           items:
             $ref: "#/components/schemas/AskMatchedField"
           type: array
+        messages:
+          $ref: "#/components/schemas/AskMessageEvidence"
         person:
           $ref: "#/components/schemas/DirectoryPersonSummary"
       required:
@@ -31928,7 +31969,7 @@ paths:
         - API
   /api/v1/people/ask:
     post:
-      description: Search saved profiles locally, including Notes and How we met. Only the owner can ask. No model is needed. Returns up to 30 people with the matching text marked, the total count and suggestions for narrowing longer lists.
+      description: Search saved profiles locally, including Notes and How we met. Topic questions also search email and chat sent by saved people in searchable conversations. Email sender addresses are unverified and quoted replies can match. Only the owner can ask. No model is needed. Returns up to 30 people with profile highlights or message evidence, the total count and suggestions for narrowing longer lists.
       operationId: askPeople
       requestBody:
         content:

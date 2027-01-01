@@ -18,12 +18,12 @@ type AskPeopleStore interface {
 }
 
 type AskPeopleRequest struct {
-	Question string `json:"question" doc:"Ask who you know in Lisbon, enter a name, email or phone number, or filter by place:, organization: or category:. Quote phrases to require them."`
+	Question string `json:"question" doc:"Ask who you know in Lisbon, enter a name, email or phone number, or filter by place:, organization: or category:. Quote phrases to require them in a profile or a matching message."`
 }
 
 func (resolve Routes) RegisterAskPeopleRoute(api huma.API) {
 	op := apiwire.NewOperation("askPeople", http.MethodPost, "/people/ask", "Ask about saved people")
-	op.Description = "Search saved profiles locally, including Notes and How we met. Only the owner can ask. No model is needed. Returns up to 30 people with the matching text marked, the total count and suggestions for narrowing longer lists."
+	op.Description = "Search saved profiles locally, including Notes and How we met. Topic questions also search email and chat sent by saved people in searchable conversations. Email sender addresses are unverified and quoted replies can match. Only the owner can ask. No model is needed. Returns up to 30 people with profile highlights or message evidence, the total count and suggestions for narrowing longer lists."
 	op.RequestBody = apiwire.JSONRequestBodyFor[AskPeopleRequest](api)
 	op.Responses = apiwire.JSONResponsesFor[peopleask.Answer](api, http.StatusOK)
 	apiwire.AddErrorResponses(api, op.Responses, http.StatusBadRequest, http.StatusServiceUnavailable)
@@ -52,5 +52,5 @@ func (s *Handler) handleAskPeople(w http.ResponseWriter, r *http.Request) {
 		s.WriteDirectoryPeopleError(w, err)
 		return
 	}
-	apiwire.WriteJSON(w, http.StatusOK, peopleask.Ask(question, profiles, now))
+	apiwire.WriteJSON(w, http.StatusOK, peopleask.Ask(r.Context(), question, profiles, now, s.AskMessages))
 }

@@ -47,6 +47,24 @@ func (a AppendPersonNoteRequestSource) Validate() error {
 	}
 }
 
+// AskLanesMessages Partial means more than 2,000 messages matched or search fell back to subjects and snippets. People or counts may be missing. Unavailable means message search failed.
+type AskLanesMessages string
+
+const (
+	AskLanesMessagesPartial     AskLanesMessages = "partial"
+	AskLanesMessagesUnavailable AskLanesMessages = "unavailable"
+)
+
+// Validate checks if the AskLanesMessages value is valid
+func (a AskLanesMessages) Validate() error {
+	switch a {
+	case AskLanesMessagesPartial, AskLanesMessagesUnavailable:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid AskLanesMessages value, got: %v", a))
+	}
+}
+
 type CLIDeduplicatePlanRequestPlanProtocol string
 
 const (

@@ -519,10 +519,14 @@ type ArchiveResult struct {
 
 type AskAnswer struct {
 	// General For contact and missing-detail questions, the rule each person meets. Check cadence and last_contact_at on the person for contact history.
-	General  *string     `json:"general,omitzero"`
-	Narrow   []AskOption `json:"narrow,omitempty"`
-	Question string      `json:"question" validate:"required"`
-	Results  []AskResult `json:"results" validate:"required"`
+	General *string   `json:"general,omitzero"`
+	Lanes   *AskLanes `json:"lanes,omitempty"`
+
+	// MessageTerms Words and phrases sent to local message search. Each must match in the same message.
+	MessageTerms []string    `json:"message_terms,omitempty"`
+	Narrow       []AskOption `json:"narrow,omitempty"`
+	Question     string      `json:"question" validate:"required"`
+	Results      []AskResult `json:"results" validate:"required"`
 
 	// Total Number of people who matched, including those beyond the first 30.
 	Total      int64      `json:"total"`
@@ -531,6 +535,13 @@ type AskAnswer struct {
 
 func (a AskAnswer) Validate() error {
 	var errors runtime.ValidationErrors
+	if a.Lanes != nil {
+		if v, ok := any(a.Lanes).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Lanes", err)
+			}
+		}
+	}
 	for i, item := range a.Narrow {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
@@ -573,6 +584,26 @@ func (a AskFacet) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(a))
 }
 
+type AskLanes struct {
+	// Messages Partial means more than 2,000 messages matched or search fell back to subjects and snippets. People or counts may be missing. Unavailable means message search failed.
+	Messages *AskLanesMessages `json:"messages,omitempty"`
+}
+
+func (a AskLanes) Validate() error {
+	var errors runtime.ValidationErrors
+	if a.Messages != nil {
+		if v, ok := any(a.Messages).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Messages", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type AskMatchedField struct {
 	Field    string       `json:"field" validate:"required"`
 	Label    string       `json:"label" validate:"required"`
@@ -603,6 +634,18 @@ func (a AskMatchedField) Validate() error {
 	return errors
 }
 
+type AskMessageEvidence struct {
+	// Count Matching messages this person sent among the messages examined.
+	Count int64 `json:"count"`
+
+	// MessageID ID of the newest matching message from this person.
+	MessageID int64 `json:"message_id"`
+
+	// SentAt Message date, when known.
+	SentAt  *time.Time `json:"sent_at,omitempty"`
+	Subject *string    `json:"subject,omitzero"`
+}
+
 type AskOption struct {
 	Count int64    `json:"count"`
 	Facet AskFacet `json:"facet"`
@@ -628,7 +671,7 @@ func (a AskOption) Validate() error {
 }
 
 type AskPeopleRequest struct {
-	// Question Ask who you know in Lisbon, enter a name, email or phone number, or filter by place:, organization: or category:. Quote phrases to require them.
+	// Question Ask who you know in Lisbon, enter a name, email or phone number, or filter by place:, organization: or category:. Quote phrases to require them in a profile or a matching message.
 	Question string `json:"question" validate:"required"`
 }
 
@@ -640,6 +683,7 @@ type AskResult struct {
 	// Approximate At least one word of the name is spelled slightly differently from the question.
 	Approximate bool                   `json:"approximate"`
 	Matched     []AskMatchedField      `json:"matched,omitempty"`
+	Messages    *AskMessageEvidence    `json:"messages,omitempty"`
 	Person      DirectoryPersonSummary `json:"person"`
 }
 
@@ -649,6 +693,13 @@ func (a AskResult) Validate() error {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("Matched[%d]", i), err)
+			}
+		}
+	}
+	if a.Messages != nil {
+		if v, ok := any(a.Messages).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Messages", err)
 			}
 		}
 	}

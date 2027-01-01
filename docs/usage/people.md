@@ -637,8 +637,8 @@ curl http://localhost:8080/api/v1/people/ask \
   -d '{"question": "Who do I know in Lisbon?"}'
 ```
 
-The answer lists each person with the text that matched. Shortened, it looks
-like this:
+The answer lists each person with the profile text that matched, the messages
+they wrote about the topic, or both. Shortened, a profile match looks like this:
 
 ```json
 {
@@ -675,11 +675,14 @@ sends neither your question nor your profiles to another service.
 | Email address, on its own | `ana@example.com` |
 | Email domain, on its own | `example.com` |
 | Phone number, on its own | `+44 20 7946 0123` |
-| Words in their profile | `Who loves natural wine?` |
+| Words in their profile or in messages they sent | `Who loves natural wine?` |
 
-With a country code (starting with `+` or `00`), the whole phone number must
-match. Without one, enter the last seven or more digits. Leave out the leading
-0 you dial locally. Put words in double quotes to find that exact phrase.
+To find a phone number saved in a profile, enter the whole number with its
+country code (starting with `+` or `00`), or the last seven or more digits
+without one. Leave out the leading 0 you dial locally. If no profile has the
+number, Ask searches messages for it as a quoted phrase, so a longer number that
+starts with it can also match. Put words in double quotes to find that exact
+phrase.
 
 Seven questions look at contact history or missing details. Use this wording:
 
@@ -697,8 +700,9 @@ Seven questions look at contact history or missing details. Use this wording:
 
 ### What it reads
 
-Ask reads saved people only, not your messages or unsaved contacts. For each
-person it looks at current:
+Ask lists saved people only, not unsaved contacts. It reads their profiles and,
+for questions about a topic or email domain, the
+[messages they sent](#how-messages-match). In each profile it looks at current:
 
 - names, postal addresses, and websites
 - email addresses, phone numbers, and chat names, including those from linked
@@ -714,6 +718,65 @@ person it looks at current:
 It does not read birthplace, details that are not searchable, or any other
 details marked sensitive, such as Religion, Politics, and Personality.
 
+### How messages match
+
+"Who loves natural wine?" also lists saved people who wrote about natural wine,
+even if their profiles don't mention it. Each person appears once, with the
+number of matching messages they sent and the newest one's ID, subject, and
+date. Open that message with `msgvault show-message <id>`.
+
+Ask searches the subject and text of email and chat messages. It leaves out
+messages you sent, automated senders, messages deleted at their source, and chats
+that [default search leaves out](/docs/configuration/#conversation-archive-tiers).
+
+Ask drops words such as "who" and "loves", and an asking phrase at the start of
+the question, such as "who wrote about" or "who emailed me about". After an
+asking phrase, it drops only small words such as "the": "Who wrote about work
+schedules?" looks for "work" and "schedules". Later in the
+question, words such as "writing" and "talk" are searched: "Who coaches people
+writing novels?" looks for "coaches", "writing", and "novels". One message must
+contain every remaining word as typed, in any order:
+
+- Longer words that start with yours match too: "climb" finds "climbing", but
+  "climbs" does not.
+- A quoted phrase must appear as written, though its last word can be longer:
+  `"natural wine"` also finds "natural winery".
+- Punctuation is ignored, so `C++` finds every word that starts with "c".
+
+A trip named after an asking phrase, as in "Who wrote about visiting Austin?",
+is part of the topic, even in a later sentence, and doesn't limit the answer to
+that place. To limit it, put the trip first, as in
+`I'm visiting Austin. Who wrote about natural wine?`, or add `place:Austin`.
+
+People whose name or email domain matches, or whose profile holds every word,
+come first, then people who wrote about the topic. Those who wrote more, and
+more recently, generally come before other writers, but only one message counts
+for list mail or email from someone you never wrote to. Profiles with only some
+of the words come last. They are left out when another profile holds every word,
+unless Ask recognized a place, organization, or category in plain words.
+
+Ask does not search messages when:
+
+- you ask one of the seven questions above, use only filters, or name no topic,
+  as in "Who do I know?"
+- the question is just a saved person's name or any whole words from it, without
+  quotes, as in "Who is Ana Silva?", or "wine" when you saved "Example Wine Co"
+- you ask for an email address or phone number that a saved person has
+- nobody matches the filters
+
+A matching message is a lead, not proof:
+
+- Anyone can forge an email's sender address, and Ask does not verify it.
+- A reply that quotes your own words counts as a message from the person who
+  replied.
+- Ask looks at the 2,000 best matches. If there are more, some people or
+  messages can be missing, and `lanes.messages` is `partial`.
+- `lanes.messages` is also `partial` when the full-text index is unavailable.
+  Ask then searches only subjects and short previews, and matches parts of
+  words, so "wine" also finds "swine".
+- If message search fails, you still get the profile matches, and
+  `lanes.messages` is `unavailable`.
+
 ### Narrow the answer
 
 Add `place:`, `organization:`, or `category:` to any question, with quotes
@@ -726,9 +789,10 @@ Who loves natural wine? category:"wine club"
 
 When Ask recognizes a place, organization, or category in plain words, it lists
 everyone who matches it. Other words, except quoted phrases, only put people
-whose profiles hold them first, so "Who loves golf in Porto?" still lists people
-in Porto when no profile mentions golf. Each result shows what matched. To list
-only people whose profiles mention golf, ask "golf place:Porto".
+whose profiles or messages hold them first, so "Who loves golf in Porto?" still
+lists people in Porto when nobody mentions golf. Each result shows what matched.
+To list only people whose profiles or messages mention golf, ask
+"golf place:Porto".
 
 If Paris is both a place and a category, "in Paris" searches for the word Paris.
 "Who lives in Paris?" picks the place. "Who is in category Paris?" picks the

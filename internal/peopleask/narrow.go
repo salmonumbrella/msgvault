@@ -15,11 +15,12 @@ type Option struct {
 	Question string `json:"question" doc:"Ask this question to limit the results to this group."`
 }
 
-func narrow(text string, matches []candidate) []Option {
+func narrow(text string, matches []candidate, best int) []Option {
 	type group struct {
 		Option
 
-		people []int
+		people  []int
+		hasBest bool
 	}
 	groups := map[Facet]*group{}
 	for i, m := range matches {
@@ -35,6 +36,7 @@ func narrow(text string, matches []candidate) []Option {
 					g.Facet = v
 					groups[key] = g
 				}
+				g.hasBest = g.hasBest || m.tier == best
 				if len(g.people) == 0 || g.people[len(g.people)-1] != i {
 					g.people = append(g.people, i)
 				}
@@ -44,7 +46,8 @@ func narrow(text string, matches []candidate) []Option {
 	var options []*group
 	for _, o := range groups {
 		o.Count = len(o.people)
-		if o.Count < len(matches) {
+		// Without a winning profile the narrower question could restore dropped partial matches.
+		if o.Count < len(matches) && (best == someWords || o.hasBest) {
 			o.Question = o.Facet.Kind + `:"` + o.Facet.Value + `" ` + text
 			if utf8.RuneCountInString(o.Question) <= QuestionLimit {
 				options = append(options, o)

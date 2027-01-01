@@ -2,6 +2,7 @@ package peopleask
 
 import (
 	"cmp"
+	"context"
 	"slices"
 	"strings"
 	"time"
@@ -11,16 +12,37 @@ import (
 
 const ResultLimit = 30
 
+type MessageEvidence struct {
+	Count     int        `json:"count" doc:"Matching messages this person sent among the messages examined."`
+	MessageID int64      `json:"message_id" doc:"ID of the newest matching message from this person."`
+	SentAt    *time.Time `json:"sent_at,omitempty" doc:"Message date, when known."`
+	Subject   string     `json:"subject,omitempty"`
+}
+
+type Lanes struct {
+	Messages string `json:"messages,omitempty" enum:"partial,unavailable" doc:"Partial means more than 2,000 messages matched or search fell back to subjects and snippets. People or counts may be missing. Unavailable means message search failed."`
+}
+
+type Writer struct {
+	PersonID int64
+	Evidence MessageEvidence
+}
+
+type MessageSearch func(context.Context, []string) ([]Writer, *Lanes)
+
 type Answer struct {
-	Question   string   `json:"question"`
-	Understood []Facet  `json:"understood,omitempty"`
-	General    string   `json:"general,omitempty" doc:"For contact and missing-detail questions, the rule each person meets. Check cadence and last_contact_at on the person for contact history."`
-	Total      int      `json:"total" doc:"Number of people who matched, including those beyond the first 30."`
-	Results    []Result `json:"results" nullable:"false"`
-	Narrow     []Option `json:"narrow,omitempty"`
+	MessageTerms []string `json:"message_terms,omitempty" doc:"Words and phrases sent to local message search. Each must match in the same message."`
+	Lanes        *Lanes   `json:"lanes,omitempty"`
+	Question     string   `json:"question"`
+	Understood   []Facet  `json:"understood,omitempty"`
+	General      string   `json:"general,omitempty" doc:"For contact and missing-detail questions, the rule each person meets. Check cadence and last_contact_at on the person for contact history."`
+	Total        int      `json:"total" doc:"Number of people who matched, including those beyond the first 30."`
+	Results      []Result `json:"results" nullable:"false"`
+	Narrow       []Option `json:"narrow,omitempty"`
 }
 
 type Result struct {
+	Messages    *MessageEvidence             `json:"messages,omitempty"`
 	Person      store.DirectoryPersonSummary `json:"person"`
 	Approximate bool                         `json:"approximate" doc:"At least one word of the name is spelled slightly differently from the question."`
 	Matched     []MatchedField               `json:"matched,omitempty"`
@@ -30,46 +52,80 @@ type candidate struct {
 	result            Result
 	profile           *store.AskProfile
 	tier, count, rank int
+	order             int
 }
 
 const (
 	exactName = iota
 	allWords
 	someWords
+	noMatch
 )
 
 // Ask preserves the Directory's name order within equal ranks.
-func Ask(text string, profiles []store.AskProfile, now time.Time) Answer {
+func Ask(ctx context.Context, text string, profiles []store.AskProfile, now time.Time, search MessageSearch) Answer {
 	q := parse(text, profiles)
 	a := Answer{Question: text, Understood: q.filters, General: q.general, Results: []Result{}}
 	var matches []candidate
 	best := someWords
+	skipMessages := q.requestFallback
 	for i := range profiles {
 		c, ok := q.evaluate(&profiles[i], now)
-		if q.plainFilter {
-			c.tier = allWords
-		}
-		if !ok || c.tier > best {
+		if !ok {
 			continue
 		}
-		if c.tier < best {
-			matches = nil
-			best = c.tier
+		if c.tier == exactName && c.count > 0 {
+			skipMessages = true
+		}
+		// A plain filter keeps partial profiles even alongside complete matches.
+		if !q.plainFilter {
+			best = min(best, c.tier)
 		}
 		matches = append(matches, c)
 	}
+	if search != nil && len(matches) > 0 && len(q.terms) > 0 && !skipMessages {
+		a.MessageTerms = q.messageTerms()
+		var writers []Writer
+		writers, a.Lanes = search(ctx, a.MessageTerms)
+		mergeWriters(matches, writers)
+	}
+	matches = slices.DeleteFunc(matches, func(c candidate) bool {
+		return c.tier > best && c.result.Messages == nil
+	})
 	slices.SortStableFunc(matches, func(a, b candidate) int {
-		return cmp.Or(cmp.Compare(b.count, a.count), cmp.Compare(a.rank, b.rank))
+		return cmp.Or(cmp.Compare(a.order, b.order), cmp.Compare(b.count, a.count), cmp.Compare(a.rank, b.rank))
 	})
 	a.Total = len(matches)
 	for _, c := range matches[:min(ResultLimit, a.Total)] {
 		c.result.Matched = distinctMatches(c.result.Matched)
 		a.Results = append(a.Results, c.result)
 	}
-	if a.Total > ResultLimit && !q.usesRequestWords() {
-		a.Narrow = narrow(text, matches)
+	if a.Total > ResultLimit && !q.requestFallback {
+		a.Narrow = narrow(text, matches, best)
 	}
 	return a
+}
+
+func mergeWriters(matches []candidate, writers []Writer) {
+	byID := make(map[int64]int, len(writers))
+	for i, w := range writers {
+		byID[w.PersonID] = i
+	}
+	for i := range matches {
+		c := &matches[i]
+		j, wrote := byID[c.profile.Summary.ID]
+		if wrote {
+			c.result.Messages = &writers[j].Evidence
+		}
+		// Keep allWords matches first, then writers in rank order.
+		if c.tier == allWords {
+			continue
+		}
+		c.order = len(writers) + 1
+		if wrote {
+			c.order = j + 1
+		}
+	}
 }
 
 func distinctMatches(fields []MatchedField) []MatchedField {
@@ -96,6 +152,8 @@ func (q *question) isDomain() bool {
 	return len(q.terms) == 1 && strings.Contains(q.terms[0][0], ".")
 }
 
+// evaluate returns false only when a filter rules the person out.
+// A noMatch profile can still match through messages.
 func (q *question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool) {
 	c := candidate{tier: exactName, result: Result{Person: p.Summary}, profile: p}
 	if !includes(q.general, p, now) {
@@ -137,8 +195,6 @@ func (q *question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool
 	found := make([]bool, len(q.terms))
 	var evidence []MatchedField
 	c.rank = len(ranks)
-	// Treat a domain as a literal address substring, while still searching
-	// the same text in websites and other profile fields.
 	if q.isDomain() {
 		domain := Facet{"email", store.DirectoryAddress(q.terms[0][0])}
 		if m, ok := domain.match(p); ok {
@@ -164,7 +220,8 @@ func (q *question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool
 		}
 	}
 	if slices.Contains(found[:q.phrases], false) {
-		return c, false
+		c.tier = noMatch
+		return c, true
 	}
 	for _, ok := range found {
 		if ok {
@@ -183,7 +240,10 @@ func (q *question) evaluate(p *store.AskProfile, now time.Time) (candidate, bool
 	case c.count > 0:
 		c.tier = someWords
 	default:
-		return c, q.plainFilter || len(q.terms) == 0 && len(q.filters) > 0
+		if !q.plainFilter && (len(q.terms) > 0 || len(q.filters) == 0) {
+			c.tier = noMatch
+		}
+		return c, true
 	}
 	slices.SortStableFunc(evidence, func(a, b MatchedField) int {
 		return cmp.Compare(ranks[a.Field], ranks[b.Field])

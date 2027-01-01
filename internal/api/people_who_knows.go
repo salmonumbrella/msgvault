@@ -15,6 +15,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/msgvault/internal/api/apiwire"
+	"go.kenn.io/msgvault/internal/peopleask"
 	"go.kenn.io/msgvault/internal/search"
 	"go.kenn.io/msgvault/internal/store"
 	"golang.org/x/text/cases"
@@ -212,41 +213,23 @@ func (s *Server) handleWhoKnows(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	owner, err := reader.OwnerFamilyContext(ctx)
+	found, err := searchWhoKnows(ctx, reader, params, WhoKnowsSearchPool)
 	if err != nil {
 		if apiwire.WriteIfContextError(w, err) {
 			return
 		}
-		s.logger.Error("who-knows owner lookup failed", "error", err)
-		apiwire.WriteError(w, http.StatusInternalServerError, "who_knows_failed", "Failed to look up topic authors")
+		s.logger.Error(found.logMessage, "error", err)
+		apiwire.WriteError(w, http.StatusInternalServerError, "who_knows_failed", found.failure)
 		return
 	}
-	ids, total, usedFTS, err := reader.SearchTopicMessageIDsContext(ctx, params.terms, params.after, params.before, whoKnowsSearchScan)
-	if err != nil {
-		if apiwire.WriteIfContextError(w, err) {
-			return
-		}
-		s.logger.Error("who-knows search failed", "error", err)
-		apiwire.WriteError(w, http.StatusInternalServerError, "who_knows_failed", "Failed to search topic messages")
-		return
-	}
-	ids, authors, err := whoKnowsPool(ctx, reader, ids, owner, WhoKnowsSearchPool)
-	if err != nil {
-		if apiwire.WriteIfContextError(w, err) {
-			return
-		}
-		s.logger.Error("who-knows author lookup failed", "error", err)
-		apiwire.WriteError(w, http.StatusInternalServerError, "who_knows_failed", "Failed to resolve topic authors")
-		return
-	}
-	candidates := buildWhoKnowsCandidates(ids, authors)
+	candidates := found.candidates
 	authored := map[int64]bool{}
 	for _, c := range candidates {
 		if c.personID != 0 {
 			authored[c.personID] = true
 		}
 	}
-	declared, truncated, err := reader.AskMeAboutValuesContext(ctx, owner, func(v store.PersonAskMeAbout) bool {
+	declared, truncated, err := reader.AskMeAboutValuesContext(ctx, found.owner, func(v store.PersonAskMeAbout) bool {
 		if authored[v.PersonID] {
 			return whoKnowsMatches(params.freeText, v.Value)
 		}
@@ -267,13 +250,7 @@ func (s *Server) handleWhoKnows(w http.ResponseWriter, r *http.Request) {
 		now = params.before.UTC()
 	}
 	people, contacts := rankWhoKnows(candidates, params.limit, params.evidence, now)
-	limits := []string{}
-	if total > int64(len(ids)) {
-		limits = append(limits, WhoKnowsLimitPoolFull)
-	}
-	if !usedFTS {
-		limits = append(limits, WhoKnowsLimitPartialIndex)
-	}
+	limits := found.limits
 	if truncated {
 		limits = append(limits, WhoKnowsLimitDeclaredTruncated)
 	}
@@ -283,6 +260,76 @@ func (s *Server) handleWhoKnows(w http.ResponseWriter, r *http.Request) {
 		People:          people,
 		UnsavedContacts: contacts,
 	})
+}
+
+type whoKnowsSearchResult struct {
+	owner               []int64
+	candidates          []whoKnowsCandidate
+	limits              []string
+	logMessage, failure string
+}
+
+func searchWhoKnows(ctx context.Context, reader WhoKnowsStore, params whoKnowsParams, pool int) (whoKnowsSearchResult, error) {
+	owner, err := reader.OwnerFamilyContext(ctx)
+	if err != nil {
+		return whoKnowsSearchResult{logMessage: "who-knows owner lookup failed", failure: "Failed to look up topic authors"}, err
+	}
+	ids, total, usedFTS, err := reader.SearchTopicMessageIDsContext(ctx, params.terms, params.after, params.before, whoKnowsSearchScan)
+	if err != nil {
+		return whoKnowsSearchResult{logMessage: "who-knows search failed", failure: "Failed to search topic messages"}, err
+	}
+	ids, authors, err := whoKnowsPool(ctx, reader, ids, owner, pool)
+	if err != nil {
+		return whoKnowsSearchResult{logMessage: "who-knows author lookup failed", failure: "Failed to resolve topic authors"}, err
+	}
+	limits := []string{}
+	if total > int64(len(ids)) {
+		limits = append(limits, WhoKnowsLimitPoolFull)
+	}
+	if !usedFTS {
+		limits = append(limits, WhoKnowsLimitPartialIndex)
+	}
+
+	return whoKnowsSearchResult{owner: owner, candidates: buildWhoKnowsCandidates(ids, authors), limits: limits}, nil
+}
+
+func (s *Server) askMessages(ctx context.Context, terms []string) ([]peopleask.Writer, *peopleask.Lanes) {
+	reader, ok := s.store.(WhoKnowsStore)
+	if !ok {
+		return nil, &peopleask.Lanes{Messages: "unavailable"}
+	}
+	found, err := searchWhoKnows(ctx, reader, whoKnowsParams{terms: terms}, whoKnowsSearchScan)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.logger.Error("ask message search failed", "error", err)
+		}
+		return nil, &peopleask.Lanes{Messages: "unavailable"}
+	}
+	var lanes *peopleask.Lanes
+	if len(found.limits) > 0 {
+		lanes = &peopleask.Lanes{Messages: "partial"}
+	}
+	// Ask filters people after ranking. Keep every citation because old messages tie at the recency floor.
+	people, _ := rankWhoKnows(found.candidates, len(found.candidates), whoKnowsSearchScan, s.clockNow().UTC())
+	writers := make([]peopleask.Writer, 0, len(people))
+	for _, p := range people {
+		newest := slices.MaxFunc(p.Citations, func(a, b WhoKnowsCitation) int {
+			switch {
+			case a.SentAt != nil && b.SentAt != nil:
+				return cmp.Or(a.SentAt.Compare(*b.SentAt), cmp.Compare(a.MessageID, b.MessageID))
+			case a.SentAt != nil:
+				return 1
+			case b.SentAt != nil:
+				return -1
+			default:
+				return cmp.Compare(a.MessageID, b.MessageID)
+			}
+		})
+		writers = append(writers, peopleask.Writer{PersonID: p.PersonID, Evidence: peopleask.MessageEvidence{
+			Count: p.AuthoredMessages, MessageID: newest.MessageID, SentAt: newest.SentAt, Subject: newest.Subject,
+		}})
+	}
+	return writers, lanes
 }
 
 // whoKnowsPool keeps the matches, best first, up to the one that fills the pool

@@ -11,6 +11,14 @@ import (
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
+// IndexedEmail saves a dated email with its subject indexed for search.
+func (f *Fixture) IndexedEmail(from, subject string, date time.Time) int64 {
+	f.T.Helper()
+	id := f.PersistEmail(EmailSpec{From: from, Subject: subject, SentAt: date})
+	require.NoError(f.T, f.Store.UpsertFTS(id, subject, "", "", "", ""))
+	return id
+}
+
 // EmailMergeMessage archives the email that source-merge tests match on.
 func EmailMergeMessage(
 	t *testing.T,
