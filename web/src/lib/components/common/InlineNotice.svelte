@@ -13,13 +13,15 @@
     onaction?: () => void;
     /** Text actions in place of the single action, left to right at the right of the sentence. */
     actions?: { label: string; onclick: () => void; disabled?: boolean }[];
+    /** False for a standing note in page content, which is not announced. */
+    live?: boolean;
   }
 
-  let { tone = 'error', message, children = undefined, details = undefined, actionLabel = undefined, onaction = undefined, actions = undefined }: Props = $props();
+  let { tone = 'error', message, children = undefined, details = undefined, actionLabel = undefined, onaction = undefined, actions = undefined, live = true }: Props = $props();
 </script>
 
 <div class="inline-notice">
-  <Notice {tone} {actionLabel} {onaction}>
+  <Notice {tone} {actionLabel} {onaction} {live}>
     {#if actions?.length}
       <div class="inline-notice__lead"><p>{message}</p><span>{#each actions as action (action.label)}<button class="kit-control-states" type="button" disabled={action.disabled} onclick={action.onclick}>{action.label}</button>{/each}</span></div>
     {:else}<p>{message}</p>{/if}

@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-28"
+last_edited: "2027-01-01"
 title: Web UI
 description: Browse messages and files, maintain people, and monitor archive work from your browser.
 ---
@@ -916,9 +916,9 @@ background features. The **Settings** heading sits in the category rail, with
 after background work changes. **Build index** appears when the daemon offers
 it and asks for confirmation before building.
 
-Settings is organized into eight categories: **Overview**, **Appearance**,
-**Search by meaning**, **People**, **Connections**, **Contacts**, **Sources**,
-and **Advanced**. **Appearance** holds theme, density, and default search mode.
+Settings is organized into nine categories: **Overview**, **Appearance**,
+**Search by meaning**, **People**, **Connections**, **Assistants**,
+**Contacts**, **Sources**, and **Advanced**. **Appearance** holds theme, density, and default search mode.
 **Search by meaning** has **Turn on** and **Turn off** like **Overview**, configures text and visual embeddings, and displays any
 shared local embedding server recorded for msgvault when no dedicated provider
 is configured. **People** holds **People lookups**, named enrichment providers,
@@ -930,6 +930,15 @@ sign in to Microsoft contacts with a device-code link and copyable code.
 **Sources** includes source settings, attachment rules, and **Download remote
 images in email**, and **Advanced** includes **Server**, **Logs**, **Archive**,
 and **Deletion** (including **Allow deletion from the source server**).
+
+**Assistants** helps you [connect an AI assistant](usage/ai-assistant.md#connect-your-assistant).
+Pick the assistant and whether it runs on msgvault's computer or another device,
+then copy the setup; on msgvault's computer, Grok Build and VS Code also have an
+install link. The page never shows the owner API key: setups for another device
+use the `MSGVAULT_API_KEY` environment variable, which you set there first.
+Most assistants read it each time they connect, but Antigravity CLI saves the
+key itself in `~/.gemini/config/mcp_config.json`. If msgvault has no key, set
+`api_key` and restart it, because `/mcp` refuses every request without one.
 
 The daemon supplies allowed values and validation, while Settings provides
 category and selected field labels, groups controls into the category rail, and

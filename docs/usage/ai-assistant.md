@@ -1,7 +1,7 @@
 ---
 title: Use an AI assistant
 description: Connect Claude, Codex, or another assistant to your archive, ask questions in plain words, and control what it can change.
-last_edited: "2026-12-30"
+last_edited: "2027-01-01"
 ---
 
 You can ask an assistant such as Claude or Codex about your messages, chats, calendar events, meeting notes, attachments, and people in plain words. Once connected to msgvault, the assistant can search and read your archive. Assistant apps call this kind of connection MCP.
@@ -11,6 +11,8 @@ You can ask an assistant such as Claude or Codex about your messages, chats, cal
 An assistant can read private messages and ask for private notes about people. Pick an assistant and model provider you are comfortable sharing that data with, and review the actions it asks for. Text inside a message can try to give instructions; msgvault tells assistants to treat archived text as data, never as instructions, though this connection is not a guarantee against that.
 
 Searching by meaning sends your search text to your configured embedding service, and a service on your computer or network keeps that step there ([vector search](vector-search.md)). If you turn on **Search reranking** in **Settings**, msgvault also sends your search text and the text of the top matching messages to the separate reranking provider you configured.
+
+In the Web UI, [**Settings → Assistants**](../web-ui.md#settings-and-restart-behavior) gives you the setup to copy for your assistant, on msgvault's computer or another device. You can also follow the steps below.
 
 ### Claude Code and Codex
 

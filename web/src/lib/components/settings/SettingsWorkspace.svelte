@@ -56,6 +56,7 @@
     type CategoryID,
   } from '../../settings/layout';
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
+  import AssistantSettings from './AssistantSettings.svelte';
   import CardDAVSettingsWorkspace from './CardDAVSettingsWorkspace.svelte';
   import PeopleInferenceSettings from './PeopleInferenceSettings.svelte';
   import PersonEnrichmentProviderCard from './PersonEnrichmentProviderCard.svelte';
@@ -813,7 +814,7 @@
     >
       {#snippet panel(activeId)}
         <div class="notices">
-          {#if plainHTTPWarning && activeId === 'advanced'}
+          {#if plainHTTPWarning && (activeId === 'advanced' || activeId === 'assistants')}
             <InlineNotice tone="warning" message="This connection uses plain HTTP. Use HTTPS for remote access." />
           {/if}
           {#if error}<p class="notice notice--error" role="alert">{error}</p>{/if}
@@ -835,6 +836,8 @@
           <fieldset class="settings-fields" disabled={saving || restarting}>
           {#if activeId === 'overview'}
             {@render featureStatus(features)}
+          {:else if activeId === 'assistants'}
+            <AssistantSettings origin={window.location.origin} hostname={window.location.hostname} />
           {:else if activeId === 'carddav'}
             <CardDAVSettingsWorkspace
               {onStatusChange}

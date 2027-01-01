@@ -672,7 +672,7 @@ describe('SettingsWorkspace', () => {
     expect(within(sidebar).getByRole('heading', { name: 'Settings', level: 2 })).toBeDefined();
     const names = [...window.document.querySelectorAll('.kit-settings__nav-item')].map((item) => item.textContent?.trim());
     expect(names).toEqual([
-      'Overview', 'Appearance', 'Search by meaning', 'People', 'Connections', 'Contacts', 'Sources', 'Advanced'
+      'Overview', 'Appearance', 'Search by meaning', 'People', 'Connections', 'Assistants', 'Contacts', 'Sources', 'Advanced'
     ]);
   });
 
@@ -756,11 +756,13 @@ describe('SettingsWorkspace', () => {
     expect(nonsensitive.queryByText('Favorite color')).toBeNull();
   });
 
-  it('shows the plain-HTTP warning on Advanced only', async () => {
+  it('shows the plain-HTTP warning on Advanced and Assistants only', async () => {
     const { client, operationsController, onStatusChange } = fixture();
     const view = render(SettingsWorkspace, { client, operationsController, onStatusChange, category: 'browser', plainHTTPWarning: true });
     await screen.findByRole('heading', { name: 'Appearance', level: 2 });
     expect(screen.queryByText(/plain HTTP/)).toBeNull();
+    await view.rerender({ client, category: 'assistants', plainHTTPWarning: true });
+    expect(await screen.findByText(/plain HTTP/)).toBeDefined();
     await view.rerender({ client, category: 'advanced', plainHTTPWarning: true });
     expect(await screen.findByText(/plain HTTP/)).toBeDefined();
   });
