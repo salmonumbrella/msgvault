@@ -17,7 +17,15 @@ func writeDaemonSectionConfig(t *testing.T, content string) string {
 }
 
 func TestInvalidDaemonSectionsAreRecordedForClientsAndRejectedElsewhere(t *testing.T) { //nolint:paralleltest // environment overrides are process-wide
+	t.Setenv("MSGVAULT_BACKUP_REPO", "")
+	require.NoError(t, os.Unsetenv("MSGVAULT_BACKUP_REPO"))
+	const scheduled = "[backup]\nrepo = '~/backups'\nschedule = '0 3 * * *'\n"
 	for _, tc := range []struct{ name, content, mention string }{
+		{"relative backup repo", "[backup]\nrepo = 'backups'\nschedule = '0 3 * * *'\n", "absolute path"},
+		{"missing backup repo", "[backup]\nschedule = '0 3 * * *'\n", "[backup] schedule needs [backup] repo"},
+		{"relative backup repo env", scheduled, "absolute path"},
+		{"empty backup repo env", scheduled, "absolute path"},
+		{"invalid backup schedule", "[backup]\nrepo = '~/backups'\nschedule = 'every night'\n", "invalid [backup] schedule"},
 		{"account schedule", "[[accounts]]\nemail = 'me@example.com'\nenabled = true\nschedule = '@hourly'\n", `schedule "@hourly" for account "me@example.com"`},
 		{"empty cron field", "[[accounts]]\nemail = 'me@example.com'\nenabled = true\nschedule = ', * * * *'\n", "lists no values"},
 		{"server", "[server]\napi_port = 70000\n", "api_port"},
@@ -35,6 +43,11 @@ func TestInvalidDaemonSectionsAreRecordedForClientsAndRejectedElsewhere(t *testi
 		t.Run(tc.name, func(t *testing.T) {
 			require := require.New(t)
 			switch tc.name {
+			case "relative backup repo env":
+				// A nonempty override must not be resolved against the config directory.
+				t.Setenv("MSGVAULT_BACKUP_REPO", "relative")
+			case "empty backup repo env":
+				t.Setenv("MSGVAULT_BACKUP_REPO", "")
 			case "api port env":
 				t.Setenv("MSGVAULT_API_PORT", "invalid")
 			case "cors credentials env":

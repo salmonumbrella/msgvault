@@ -3954,6 +3954,7 @@ msgvault backup create [flags]
 | `--tag <text>` | Optional label recorded on the snapshot manifest |
 | `--force-unlock` | Break a stale exclusive repository lock before creating |
 | `--jobs N` | Concurrent attachment capture workers; `0` uses one per CPU |
+| `--json` | Print only the new snapshot's ID, as `{"snapshot_id":"…"}`, and suppress progress |
 
 ### backup list
 

@@ -139,6 +139,9 @@ var settingsMetadata = map[string]settingMetadata{
 	"activity.max_direct_counterparts": {"Direct conversation limit", "Conversations with more other people than this count as broadcasts, not direct activity.", "activity"},
 	"activity.batch_size":              {"Batch size", "Records processed per projection batch.", "activity"},
 	"activity.schedule":                {"Schedule", "When the activity projection runs.", "activity"},
+	"backup.repo":                      {"Backup folder", "Folder that holds your backups. Change it in config.toml.", "backups"},
+	"backup.schedule":                  {"Backup schedule", "When the daemon takes a backup. Needs a backup folder with an absolute path. Empty turns scheduled backups off.", "backups"},
+	"backup.keep":                      {"Snapshots to keep", "How many of the newest snapshots to keep. Each scheduled backup removes older ones that these don't need.", "backups"},
 	"backup.zstd_level":                {"Compression level", "Zstandard level for portable backups.", "backups"},
 
 	"vector.enabled":               {"Semantic search", "Index message text with an embedding provider so semantic and hybrid search work.", "semantic"},
@@ -365,6 +368,8 @@ var settingsValidation = map[string]SettingValidation{
 	"activity.max_direct_counterparts": numberRange(1, 10_000),
 	"activity.batch_size":              numberRange(1, 10_000),
 	"activity.schedule":                cronValidation(false),
+	"backup.schedule":                  cronValidation(false),
+	"backup.keep":                      withOff(numberRange(1, 1000), "Keep all", "7"),
 	"backup.zstd_level":                withOff(numberRange(1, 19), "Encoder default", "3"),
 	"people.enrichment.schedule":       cronValidation(true),
 	"people.enrichment.batch_size":     atLeast(1),

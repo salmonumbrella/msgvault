@@ -2535,6 +2535,24 @@ func TestDatabaseLabelHidesCredentials(t *testing.T) {
 }
 
 func TestLoadWithBackupConfig(t *testing.T) {
+	t.Setenv("MSGVAULT_BACKUP_REPO", "")
+	require.NoError(t, os.Unsetenv("MSGVAULT_BACKUP_REPO"))
+	t.Run("edit schedule with relative repository", func(t *testing.T) {
+		path := writeDaemonSectionConfig(t, "[backup]\nrepo = 'backups'\n")
+		before, err := ReadConfigFile(path)
+		require.NoError(t, err)
+		_, err = EditConfigFilePrivate(path, before.ETag, []Edit{{Key: "backup.schedule", Value: "0 3 * * *"}})
+		require.ErrorContains(t, err, "absolute path")
+	})
+	t.Run("edit schedule with environment repository", func(t *testing.T) {
+		t.Setenv("MSGVAULT_BACKUP_REPO", "~/backups")
+		path := writeDaemonSectionConfig(t, "[backup]\nrepo = 'backups'\n")
+		before, err := ReadConfigFile(path)
+		require.NoError(t, err)
+		_, err = EditConfigFilePrivate(path, before.ETag, []Edit{{Key: "backup.schedule", Value: "0 3 * * *"}})
+		require.NoError(t, err)
+	})
+
 	tests := []struct {
 		name            string
 		configContent   string
@@ -2542,6 +2560,7 @@ func TestLoadWithBackupConfig(t *testing.T) {
 		wantRepo        string
 		wantZstdLevel   int
 		wantKeep        int
+		wantSchedule    string
 	}{
 		{
 			name:          "valid empty",
@@ -2557,10 +2576,12 @@ func TestLoadWithBackupConfig(t *testing.T) {
 			configContent: `
 [backup]
 repo = "{{REPO}}"
+schedule = "0 3 * * *"
 zstd_level = 9
 `,
 			wantRepo:      "{{REPO}}",
 			wantZstdLevel: 9,
+			wantSchedule:  "0 3 * * *",
 		},
 		{
 			name:          "minimum keep",
@@ -2614,6 +2635,7 @@ zstd_level = 20
 			assert.Equal(strings.ReplaceAll(tt.wantRepo, "{{REPO}}", absRepo), cfg.Backup.Repo)
 			assert.Equal(tt.wantZstdLevel, cfg.Backup.ZstdLevel)
 			assert.Equal(tt.wantKeep, cfg.Backup.Keep)
+			assert.Equal(tt.wantSchedule, cfg.Backup.Schedule)
 		})
 	}
 }
@@ -2641,6 +2663,8 @@ path = "~/sms"
 }
 
 func TestLoadExpandsBackupRepoTilde(t *testing.T) {
+	t.Setenv("MSGVAULT_BACKUP_REPO", "")
+	require.NoError(t, os.Unsetenv("MSGVAULT_BACKUP_REPO"))
 	require := require.New(t)
 	assert := assert.New(t)
 	home, err := os.UserHomeDir()
@@ -2652,6 +2676,7 @@ func TestLoadExpandsBackupRepoTilde(t *testing.T) {
 	configContent := `
 [backup]
 repo = "~/backups"
+schedule = "0 3 * * *"
 `
 	configPath := filepath.Join(tmpDir, "config.toml")
 	require.NoError(os.WriteFile(configPath, []byte(configContent), 0o644), "WriteFile")
@@ -2669,6 +2694,8 @@ repo = "~/backups"
 // repo = "backups" resolved against the process's working directory instead
 // of the config file's directory.
 func TestLoadResolvesRelativeBackupRepo(t *testing.T) {
+	t.Setenv("MSGVAULT_BACKUP_REPO", "")
+	require.NoError(t, os.Unsetenv("MSGVAULT_BACKUP_REPO"))
 	require := require.New(t)
 	assert := assert.New(t)
 	tmpDir := t.TempDir()
@@ -2685,6 +2712,14 @@ repo = "backups"
 
 	expected := filepath.Join(tmpDir, "backups")
 	assert.Equal(expected, cfg.Backup.Repo)
+
+	t.Setenv("MSGVAULT_HOME", tmpDir)
+	cfg, err = Load("", "")
+	require.NoError(err)
+	assert.Equal("backups", cfg.Backup.Repo)
+	require.NoError(os.WriteFile(configPath, []byte(configContent+`schedule = "0 3 * * *"`), 0o644))
+	_, err = Load("", "")
+	require.ErrorContains(err, "absolute path")
 }
 
 func TestLoadResolvesDatabaseURL(t *testing.T) {

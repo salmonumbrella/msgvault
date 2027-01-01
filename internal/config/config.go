@@ -580,6 +580,7 @@ func (s FastmailSource) Selector() (identityops.SourceSelector, error) {
 // 10). Repo lets `--repo` be omitted on every invocation; ZstdLevel tunes
 // the pack compression level (0 keeps kit/pack's own default).
 type BackupConfig struct {
+	Schedule  string `toml:"schedule"`   // Cron schedule for daemon backups, empty disables scheduling.
 	Keep      int    `toml:"keep"`       // Default for backup prune (0 keeps all)
 	Repo      string `toml:"repo"`       // Default snapshot repository directory
 	ZstdLevel int    `toml:"zstd_level"` // 0 (default) or 1-19
@@ -649,6 +650,23 @@ func (d *DiscordConfig) ApplyDefaults() {
 	if d.Guilds == nil {
 		d.Guilds = map[string]DiscordGuildConfig{}
 	}
+}
+
+func (b *BackupConfig) validateSchedule() error {
+	if b.Schedule == "" {
+		return nil
+	}
+	repo := b.Repo
+	if override, ok := os.LookupEnv("MSGVAULT_BACKUP_REPO"); ok {
+		repo = expandPath(override)
+	}
+	if !filepath.IsAbs(repo) {
+		return errors.New("[backup] schedule needs [backup] repo to be an absolute path or start with ~")
+	}
+	if err := cronexpr.Validate(b.Schedule); err != nil {
+		return fmt.Errorf("invalid [backup] schedule: %w", err)
+	}
+	return nil
 }
 
 // Validate checks the backup retention and compression defaults.
@@ -1425,6 +1443,7 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 		}
 	}
 	cfg.Backup.Repo = expandPath(cfg.Backup.Repo)
+	cfg.deferDaemonError(cfg.Backup.validateSchedule())
 	for i := range cfg.SynctechSMS.Sources {
 		cfg.SynctechSMS.Sources[i].Path = expandPath(cfg.SynctechSMS.Sources[i].Path)
 	}
@@ -1460,6 +1479,7 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 	// When --config is used, resolve relative paths against the config file's
 	// directory so behavior doesn't depend on the working directory.
 	if explicit {
+		cfg.Backup.Repo = resolveRelative(cfg.Backup.Repo, cfg.HomeDir)
 		cfg.Data.DataDir = resolveRelative(cfg.Data.DataDir, cfg.HomeDir)
 		cfg.Data.ExportDir = resolveRelative(cfg.Data.ExportDir, cfg.HomeDir)
 		cfg.Log.Dir = resolveRelative(cfg.Log.Dir, cfg.HomeDir)
@@ -1472,7 +1492,6 @@ func decodeConfig(cfg *Config, path string, explicit, homeOverride bool, content
 		for i := range cfg.WhatsAppApple {
 			cfg.WhatsAppApple[i].Path = resolveRelative(cfg.WhatsAppApple[i].Path, cfg.HomeDir)
 		}
-		cfg.Backup.Repo = resolveRelative(cfg.Backup.Repo, cfg.HomeDir)
 		for i := range cfg.Muesli {
 			cfg.Muesli[i].DBPath = resolveRelative(cfg.Muesli[i].DBPath, cfg.HomeDir)
 			cfg.Muesli[i].ContactsPath = resolveRelative(cfg.Muesli[i].ContactsPath, cfg.HomeDir)

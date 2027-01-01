@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/backup"
@@ -26,6 +27,7 @@ import (
 
 var (
 	backupInitRepo   string
+	backupCreateJSON bool
 	backupCreateRepo string
 	backupListRepo   string
 	backupVerifyRepo string
@@ -544,8 +546,12 @@ func runBackupCreateLocal(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	renderer := backupcmd.NewProgressRenderer(cmd.OutOrStdout(), mode)
-	defer renderer.Finish()
+	var progress func(backup.ProgressEvent)
+	if !backupCreateJSON {
+		renderer := backupcmd.NewProgressRenderer(cmd.OutOrStdout(), mode)
+		defer renderer.Finish()
+		progress = renderer.Handle
+	}
 
 	extras, err := backupExtrasSpec(cfg)
 	if err != nil {
@@ -566,21 +572,13 @@ func runBackupCreateLocal(cmd *cobra.Command) error {
 		Freezer:               freezer,
 		ForceUnlock:           backupCreateForceUnlock,
 		Jobs:                  backupCreateJobs,
-		Progress:              renderer.Handle,
+		Progress:              progress,
 	})
 	if err != nil {
 		return fmt.Errorf("creating backup snapshot: %w", err)
 	}
 
-	parent := m.ParentID
-	if parent == "" {
-		parent = "initial"
-	}
-	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Created snapshot %s (parent: %s)\n", m.SnapshotID, parent)
-	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Packs added: %d\n", len(m.NewPacks))
-	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Bytes added: %s\n", clioutput.FormatSize(m.BytesAdded))
-	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Duration: %.1fs\n", m.DurationSeconds)
-	return nil
+	return backupcmd.WriteCreateSummary(cmd.OutOrStdout(), m, backupCreateJSON)
 }
 
 // newBackupFreezer resolves the parent daemon's runtime record and builds a
@@ -604,6 +602,7 @@ func newBackupFreezer(ctx context.Context, cfg *config.Config) (backup.FreezeCoo
 	// cleanup request that releases an already-open freeze window.
 	client, err := newDaemonCLIClient(context.WithoutCancel(ctx), daemonclient.Config{
 		URL:              urlFromDaemonRuntime(rt),
+		BusyWaitLimit:    12 * time.Hour,
 		APIKey:           cfg.Server.AuthenticationKey(),
 		LocalDaemonToken: rt.Record.Metadata[runtimeShutdownToken],
 		AllowInsecure:    true,
@@ -612,6 +611,7 @@ func newBackupFreezer(ctx context.Context, cfg *config.Config) (backup.FreezeCoo
 	if err != nil {
 		return nil, func() {}, fmt.Errorf("backup create: connecting to daemon: %w", err)
 	}
+	client.SetBusyNotifier(reportDaemonBusyWait)
 	return &freezeViaDaemon{client: client}, func() { _ = client.Close() }, nil
 }
 
@@ -639,6 +639,7 @@ func (f *freezeViaDaemon) End(ctx context.Context) error {
 func init() {
 	backupInitCmd.Flags().StringVar(&backupInitRepo, "repo", "", "Backup repository directory")
 
+	backupCreateCmd.Flags().BoolVar(&backupCreateJSON, "json", false, "Print only the new snapshot's ID as JSON, with no progress")
 	backupCreateCmd.Flags().StringVar(&backupCreateRepo, "repo", "", "Backup repository directory")
 	backupCreateCmd.Flags().BoolVar(&backupCreateIncludeConfig, "include-config", false, "Include config.toml verbatim (may contain API keys) in the snapshot")
 	backupCreateCmd.Flags().BoolVar(&backupCreateIncludeTokens, "include-tokens", false, "Include the tokens directory in the snapshot")

@@ -1611,13 +1611,14 @@ workspaces remain unavailable on PostgreSQL; see
 
 ### `[backup]`
 
-Set defaults for `msgvault backup`. For the capture, verify, and restore
-workflow, see [Backup](/docs/usage/backup/).
+Set defaults for `msgvault backup` and schedule backups. For the capture,
+verify, and restore workflow, see [Backup](/docs/usage/backup/).
 
 | Key | Default | Description |
 |---|---|---|
-| `repo` | — | Default backup repository directory used when a backup subcommand omits `--repo` |
-| `keep` | `0` | Default for `backup prune`. Keep all snapshots unless you supply `--keep`, or set `1` through `1000` to keep that many newest snapshots plus their restore dependencies. |
+| `repo` | — | Default backup repository directory used when a backup subcommand omits `--repo`. `~` expands. A relative path resolves against the directory you run the command in, or against the config directory when `--config` is used. |
+| `schedule` | — | [Cron schedule](#cron-schedules) for backups taken by the daemon; empty disables them. Needs an absolute path, or one starting with `~`, in `repo` or `MSGVAULT_BACKUP_REPO`. See [Scheduled backups](usage/backup.md#scheduled-backups). |
+| `keep` | `0` | Set `1` through `1000` to keep that many newest snapshots plus their restore dependencies. Each scheduled backup removes the rest, including snapshots you took yourself, and `backup prune` uses it when you omit `--keep`. `0` keeps all snapshots. |
 | `zstd_level` | `0` | Compression level for backup pack files. `0` uses msgvault's built-in default; otherwise use `1` through `19` |
 
 ### `[remote]`
@@ -3434,7 +3435,7 @@ and permissions on the target directory.
 | `MSGVAULT_API_KEY_FILE` | Mounted server key file |
 | `MSGVAULT_API_KEY_ENV` | Name of the environment variable holding the server key |
 | `MSGVAULT_ALLOW_INSECURE` | Allow unauthenticated non-loopback serving |
-| `MSGVAULT_BACKUP_REPO` | Backup repository path |
+| `MSGVAULT_BACKUP_REPO` | Backup repository path; overrides `[backup] repo` |
 | `MSGVAULT_CORS_ORIGINS` | Comma-separated browser origins; empty clears the list |
 | `MSGVAULT_CORS_CREDENTIALS` | Whether browser CORS requests may use credentials |
 | `MSGVAULT_TRUSTED_PROXIES` | Comma-separated proxy IP addresses or CIDRs; empty clears the list |
@@ -3520,6 +3521,7 @@ below live under `[data].data_dir` (which defaults to the home directory), and
 | `tokens/server-api-key` | Persisted daemon API key, reused on later loopback and non-loopback starts |
 | `logs/` | Structured log files (when [file logging](/docs/configuration/#log) is enabled) |
 | `analytics/` | Parquet cache files for Web UI and TUI analytical views |
+| `backup-status.json` | Result of the latest [scheduled backup](usage/backup.md#if-a-backup-fails) and the last snapshot that passed its check |
 | `omi/` | Omi request pacing and provider cooldowns per backend and API key, shared by scheduled and manual syncs |
 
 ## Example configuration
@@ -3615,6 +3617,7 @@ auto_build_cache = true
 [backup]
 # Default repository for `msgvault backup`.
 repo = "~/Backups/msgvault"
+# schedule = "0 3 * * *" # daemon takes a backup every day at 03:00
 zstd_level = 0
 keep = 0
 
