@@ -117,8 +117,7 @@
     const result = await write(editing.group
       ? patchPersonGroup({ groupId: editing.group.id }, { icon }, client)
       : createPersonGroup({ name: name.trim(), icon }, client), 'Could not save group.');
-    // A pressed Create was disabled while saving, which dropped focus.
-    if (typeof result === 'string') { saveError = result; root?.querySelector<HTMLElement>('[aria-label="Name"]')?.focus(); }
+    if (typeof result === 'string') saveError = result;
     else { editing = undefined; await load(); }
     saving = false;
   }
@@ -183,10 +182,12 @@
   async function add(group: PersonGroup, personID: string): Promise<void> {
     const person = found.find(option => option.name === personID)!.label;
     const result = await write(addPersonGroupMembers({ groupId: group.id }, { person_ids: [Number(personID)] }, client), 'Could not add to the group.');
+    // A section left before the answer has nowhere to undo from.
+    if (!root?.isConnected) return;
     if (typeof result === 'string') { refused = result; return; }
     const added = result.data!.added_person_ids;
-    if (!added.length) { showFlash(`${person} is already in ${group.name}`); return; }
-    undoFlashes.push(showFlash(`Added ${person} to ${group.name}`, { durationMs: 10000, action: { label: 'Undo', onclick: () => void undo(group.id, added) } }));
+    if (!added.length) showFlash(`${person} is already in ${group.name}`);
+    else undoFlashes.push(showFlash(`Added ${person} to ${group.name}`, { durationMs: 10000, action: { label: 'Undo', onclick: () => void undo(group.id, added) } }));
     await load();
   }
 
@@ -274,7 +275,7 @@
     </div>
     {#snippet footer()}
       <Button label="Cancel" disabled={saving} onclick={() => (editing = undefined)} />
-      <Button label={editing?.group ? 'Save' : 'Create'} tone="info" surface="solid" disabled={saving || (!editing?.group && !name.trim())} onclick={() => void save()} />
+      <Button label={editing?.group ? 'Save' : 'Create'} tone="info" surface="solid" busy={saving} disabled={!editing?.group && !name.trim()} onclick={() => void save()} />
     {/snippet}
   </Modal>
 {/if}
