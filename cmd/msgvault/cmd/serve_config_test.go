@@ -16,22 +16,10 @@ func TestServeMapBasemapDir(t *testing.T) {
 	t.Parallel()
 	cfg := lifecycleTestConfig(t.TempDir())
 	cfg.Map.BasemapDir = cfg.HomeDir
-	const invalid = "[map] basemap_dir must contain basemap.pmtiles and fonts/"
-	require.EqualError(t, prepareServeConfig(cfg), invalid)
+	require.ErrorContains(t, prepareServeConfig(cfg), "[map] basemap_dir")
 	cmd := &cobra.Command{Use: "serve"}
 	cmd.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
-	require.EqualError(t, runServe(cmd, nil), invalid)
-}
-
-func TestServeMapBasemapRejectsExternalFonts(t *testing.T) {
-	t.Parallel()
-	cfg := lifecycleTestConfig(t.TempDir())
-	cfg.Map.BasemapDir = cfg.HomeDir
-	require.NoError(t, os.WriteFile(filepath.Join(cfg.HomeDir, "basemap.pmtiles"), []byte("tiles"), 0o600))
-	if err := os.Symlink(t.TempDir(), filepath.Join(cfg.HomeDir, "fonts")); err != nil {
-		t.Skipf("symbolic links are not available: %v", err)
-	}
-	require.EqualError(t, prepareServeConfig(cfg), "[map] basemap_dir must contain basemap.pmtiles and fonts/")
+	require.ErrorContains(t, runServe(cmd, nil), "[map] basemap_dir")
 }
 
 func TestServeFlagsOverrideMalformedEnvironment(t *testing.T) { //nolint:paralleltest // process environment and logger

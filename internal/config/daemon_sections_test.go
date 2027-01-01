@@ -69,12 +69,21 @@ func TestMapBasemapDirRelativeToConfig(t *testing.T) {
 	t.Parallel()
 	path := writeDaemonSectionConfig(t, "[map]\nbasemap_dir = 'tiles'\n")
 	dir := filepath.Join(filepath.Dir(path), "tiles")
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "fonts"), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "basemap.pmtiles"), []byte("tiles"), 0o600))
-
 	cfg, err := Load(path, "")
 	require.NoError(t, err)
 	require.Equal(t, dir, cfg.Map.BasemapDir)
+
+	const invalid = "[map] basemap_dir must contain basemap.pmtiles and fonts/"
+	fonts := filepath.Join(dir, "fonts")
+	require.NoError(t, os.MkdirAll(fonts, 0o700))
+	require.EqualError(t, cfg.Map.Validate(), invalid)
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "basemap.pmtiles"), []byte("tiles"), 0o600))
+	require.NoError(t, os.Remove(fonts))
+	if err := os.Symlink(t.TempDir(), fonts); err != nil {
+		t.Skipf("symbolic links are not available: %v", err)
+	}
+	require.EqualError(t, cfg.Map.Validate(), invalid)
 }
 
 func TestLoadSkipsInactiveAccountSchedules(t *testing.T) {

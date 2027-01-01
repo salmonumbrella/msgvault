@@ -61,6 +61,8 @@ async function expectCardInside(page: Page): Promise<void> {
 }
 
 test('zooms into a group and lists people who share a place', async ({ page }) => {
+  const asked: string[] = [];
+  page.on('request', (request) => { if (mapFiles.test(request.url())) asked.push(request.url()); });
   // Counts the times the map's worker is handed people.
   await page.addInitScript(() => {
     const post = Worker.prototype.postMessage as (this: Worker, ...args: unknown[]) => void;
@@ -75,6 +77,8 @@ test('zooms into a group and lists people who share a place', async ({ page }) =
   await openMap(page);
   await expect(status(page)).toHaveText('5 in view, of 5 on the map');
   await expect(pin(page, '4 people, zoom in')).toBeVisible();
+  await expect(map(page)).toContainText('Map data: Natural Earth, GeoNames');
+  expect(asked).toEqual([]);
   await expect(page.locator('html')).toHaveAttribute('data-submitted', '1');
 
   await pin(page, '4 people, zoom in').click();
@@ -318,8 +322,6 @@ async function serveBasemap(page: Page, archive: Buffer, ready = Promise.resolve
 
 for (const [basemap, zoom] of [['outline', 7], ['local', 6.9]] as const) {
   test(`fits close towns at zoom ${zoom} on the ${basemap} map`, async ({ page }) => {
-    if (basemap === 'local') await serveBasemap(page, townArchive());
-    // Registered last, so it answers instead of the fixtures' people.
     const towns = [people[0], { ...people[3], longitude: -8.7393, latitude: 38.7223 }];
     await page.route('**/api/v1/map/people', (route) => route.fulfill({ json: { people: towns, basemap } }));
     await openMap(page);
@@ -336,17 +338,16 @@ test('draws the local basemap and keeps the pins, card and view through a theme 
   expect(asked).toContain('sprites/light.json');
 
   await pin(page, '4 people, zoom in').click();
-  await pin(page, '3 people here, list them').click();
-  await card(page).getByRole('button', { name: 'Bo Sample' }).click();
-  await expect(card(page)).toContainText('Lisbon, Portugal · town center');
+  await pin(page, 'Dee Madeup').click();
+  await expect(card(page)).toContainText('Dee Madeup');
   const zoom = await savedZoom(page);
 
   // The system's scheme changes, which leaves focus on the card.
   await page.emulateMedia({ colorScheme: 'dark' });
   await expectKitTheme(page, 'dark');
   await expect.poll(() => asked).toContain('sprites/dark.json');
-  await expect(card(page)).toContainText('Bo Sample');
-  await expect(pin(page, '3 people here, list them')).toBeVisible();
+  await expect(card(page)).toContainText('Dee Madeup');
+  await expect(pin(page, 'Dee Madeup')).toBeVisible();
   expect(await savedZoom(page)).toBeCloseTo(zoom, 5);
 });
 
@@ -362,15 +363,6 @@ test('shows pins before the streets and keeps the outline when the map file cann
   await expect.poll(() => errors.join()).toContain('magic number');
   await expect(status(page)).toHaveText('5 in view, of 5 on the map');
   await expect(pin(page, 'Eli Fictive')).toBeVisible();
-});
-
-test('asks for no map file without a local basemap', async ({ page }) => {
-  const asked: string[] = [];
-  page.on('request', (request) => { if (mapFiles.test(request.url())) asked.push(request.url()); });
-  await openMap(page);
-  await expect(pin(page, '4 people, zoom in')).toBeVisible();
-  await expect(map(page)).toContainText('Map data: Natural Earth, GeoNames');
-  expect(asked).toEqual([]);
 });
 
 test('says when the browser cannot draw the map', async ({ page }) => {

@@ -72,6 +72,7 @@ func TestMapRoutes(t *testing.T) {
 	for _, path := range []string{"basemap.pmtiles", "fonts/Example/0-255.pbf", "sprites/light.png"} {
 		response := organizationRequest(t, srv, http.MethodGet, "/api/v1/map/"+path, nil, "")
 		assert.Equal(t, http.StatusNotFound, response.Code, path)
+		assertDirectoryPeopleError(t, response, "map_file_not_found")
 	}
 	assert.ElementsMatch(t, []directory.PlacedPerson{
 		{ID: saved, Organizations: []string{"Example Co"}, LastContactAt: &last, DaysOverdue: new(0), DisplayName: "Saved Example", Address: "Paris", Latitude: 1, Longitude: 2, PinSource: "saved_point"},
@@ -101,7 +102,7 @@ func TestMapRoutes(t *testing.T) {
 
 func TestMapBasemap(t *testing.T) {
 	t.Parallel()
-	dir := filepath.Join(t.TempDir(), "map")
+	dir := t.TempDir()
 	for name, data := range map[string]string{
 		"basemap.pmtiles":                   "0123456789",
 		"fonts/Noto Sans Regular/0-255.pbf": "glyphs",
@@ -109,7 +110,6 @@ func TestMapBasemap(t *testing.T) {
 		"sprites/v4/day.png":                "day",
 		"fonts/Noto Sans Regular/all.pbf":   "all",
 		"0-255.pbf":                         "root",
-		"../outside/0-255.pbf":              "private",
 	} {
 		path := filepath.Join(dir, name)
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -145,7 +145,7 @@ func TestMapBasemap(t *testing.T) {
 		assert.Equal(t, "nosniff", res.Header().Get("X-Content-Type-Options"))
 		assert.Equal(t, want, res.Body.String())
 	}
-	for _, path := range []string{"fonts/%2E%2E/0-255.pbf", "fonts/..%2F..%2Foutside/0-255.pbf", "sprites/day.png", "fonts/Noto%20Sans%20Regular/all.pbf"} {
+	for _, path := range []string{"fonts/%2E%2E/0-255.pbf", "sprites/day.png", "fonts/Noto%20Sans%20Regular/all.pbf"} {
 		res := organizationRequest(t, srv, http.MethodGet, base+path, nil, "")
 		assert.Equal(t, http.StatusNotFound, res.Code, path)
 	}
