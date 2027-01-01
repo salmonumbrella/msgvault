@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dateWhat, dateWhen, dayLine, pastDue } from './words';
+import { dateWhat, dateWhen, dayLine, noDueDate, pastDue } from './words';
 
 const birthday = { person_id: 1, date_kind: 'birthday', days_until: 7, on: '2027-01-08' };
 const anniversary = { ...birthday, date_kind: 'anniversary' };
@@ -34,5 +34,16 @@ describe('Pulse labels', () => {
     expect(dayLine([], { ...coverage, overdue: 1 })).toBe('1 overdue');
     expect(dayLine([], coverage)).toBe('All caught up');
     expect(dayLine([], { ...coverage, scheduled: 0 })).toBe('Nothing due today');
+  });
+
+  it('claims nothing about an empty day while a due date is unknown', () => {
+    expect(dayLine([], { ...coverage, unknown: 1 })).toBe('');
+    expect(dayLine([], { ...coverage, scheduled: 0, unknown: 3 })).toBe('');
+    expect(dayLine([birthday], { ...coverage, overdue: 2, unknown: 3 })).toBe('2 overdue · 1 birthday this week');
+  });
+
+  it('counts the people without a due date', () => {
+    expect(noDueDate(1)).toBe('1 person on a contact list has no due date yet.');
+    expect(noDueDate(3)).toBe('3 people on a contact list have no due date yet.');
   });
 });

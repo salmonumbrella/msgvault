@@ -90,6 +90,17 @@ describe('Pulse workspace', () => {
     expect(onOpenTimeline).toHaveBeenCalledOnce();
   });
 
+  it('says who has no due date instead of reporting an empty day', async () => {
+    setup(() => Response.json({
+      ...pulse, dates: [], people: [], cadence_coverage: { ...coverage, scheduled: 0, overdue: 0, unknown: 3 },
+    }));
+    await screen.findByText('3 people on a contact list have no due date yet.');
+    expect(screen.getByRole('heading', { name: 'Catch up' })).toBeTruthy();
+    expect(screen.queryByText('Nothing due today')).toBeNull();
+    expect(screen.queryByText('All caught up')).toBeNull();
+    expect(screen.queryByRole('list')).toBeNull();
+  });
+
   it('welcomes an empty archive and opens Sources, People and the contact list guide', async () => {
     const { onOpenSources, onOpenPeople } = setup(() => Response.json({
       ...pulse, dates: [], people: [], cadence_coverage: { total: 0, scheduled: 0, no_list: 0, overdue: 0, unknown: 0 },

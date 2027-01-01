@@ -4,7 +4,7 @@
   import type { APIClient } from '../../api/client';
   import { getPulse, listDirectoryPeople } from '../../api/generated/api/api';
   import type { PulseResponse } from '../../api/generated/models';
-  import { dateWhat, dateWhen, dayLine, pastDue } from '../../pulse/words';
+  import { dateWhat, dateWhen, dayLine, noDueDate, pastDue } from '../../pulse/words';
   import { windowLabel } from '../../timeline/format';
   import { handleRowKey } from '../../util/row-keys';
   import EmptyLine from '../common/EmptyLine.svelte';
@@ -120,13 +120,18 @@
                   </ul>
                 </DetailSection>
               {/if}
-              {#if pulse.people.length}
+              {#if pulse.people.length || pulse.cadence_coverage.unknown}
                 <DetailSection title="Catch up">
-                  <ul>
-                    {#each pulse.people as person}
-                      {@render personRow(person.id, person.display_name, pastDue(person.cadence?.days_overdue ?? 0))}
-                    {/each}
-                  </ul>
+                  {#if pulse.cadence_coverage.unknown}
+                    <EmptyLine message={noDueDate(pulse.cadence_coverage.unknown)} />
+                  {/if}
+                  {#if pulse.people.length}
+                    <ul>
+                      {#each pulse.people as person}
+                        {@render personRow(person.id, person.display_name, pastDue(person.cadence?.days_overdue ?? 0))}
+                      {/each}
+                    </ul>
+                  {/if}
                   {#if error === MORE_FAILED}
                     <div class="more"><InlineNotice message={error} actionLabel="Try again" onaction={() => void load()} /></div>
                   {:else if pulse.people_next_cursor && !error}

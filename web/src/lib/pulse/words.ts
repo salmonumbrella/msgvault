@@ -21,6 +21,12 @@ export function dateWhat(date: UpcomingPersonDate): string {
   return date.label || 'Date';
 }
 
+export function noDueDate(count: number): string {
+  return count === 1
+    ? '1 person on a contact list has no due date yet.'
+    : `${count} people on a contact list have no due date yet.`;
+}
+
 export function dayLine(dates: UpcomingPersonDate[], coverage: DirectoryCadenceCoverage): string {
   const parts = [];
   if (coverage.overdue) parts.push(`${coverage.overdue} overdue`);
@@ -28,5 +34,8 @@ export function dayLine(dates: UpcomingPersonDate[], coverage: DirectoryCadenceC
     const unit = dates.every((date) => date.date_kind === 'birthday') ? 'birthday' : 'date';
     parts.push(`${plural(dates.length, unit)} this week`);
   }
-  return parts.join(' · ') || (coverage.scheduled ? 'All caught up' : 'Nothing due today');
+  if (parts.length) return parts.join(' · ');
+  // With a due date still unknown, neither empty line is known to be true.
+  if (coverage.unknown) return '';
+  return coverage.scheduled ? 'All caught up' : 'Nothing due today';
 }

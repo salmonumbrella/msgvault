@@ -59,10 +59,15 @@ Saved people only appear when msgvault knows when you were last in touch. It
 works that out in a background job that runs every hour by default, and after
 syncs and imports.
 
-Until that job catches up with a change, **Catch up** can be missing people or
-be empty. Saving a new person is one such change, and it affects everyone on the
-list, not only the person you saved. During that time the page can say "Nothing
-due today" even though someone is overdue.
+Until that job catches up with a change, **Catch up** can be missing people.
+Saving a new person is one such change, and it affects everyone on a contact
+list, not only the person you saved.
+
+A person on a contact list also has no due date while your archive holds no
+message, chat, or meeting with them. In both cases **Catch up** says how many
+people have no due date yet, for example "3 people on a contact list have no due
+date yet." While that number is above zero, the page doesn't say "Nothing due
+today" or "All caught up".
 
 To update it now, run:
 
