@@ -47,6 +47,12 @@ function exploreResponse(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** Makes MEDIA.compact match, as at phone widths. */
+function stubCompactMedia(): void {
+  const matchMedia = window.matchMedia;
+  vi.stubGlobal('matchMedia', (query: string) => ({ ...matchMedia(query), matches: query === MEDIA.compact }));
+}
+
 const sourceRun = canonical.runs.find(run => run.kind === 'source_sync')!;
 const OPERATION_RUN = sourceRun.id;
 
@@ -1385,8 +1391,8 @@ describe('AppShell', () => {
   describe('shell chrome', () => {
     const states: ExploreState[] = [];
 
-    function shellState(workspace: string): ExploreState {
-      window.history.replaceState(null, '', `/?explore=${encodeURIComponent(JSON.stringify({ workspace }))}`);
+    function shellState(workspace: string, explore: object = {}): ExploreState {
+      window.history.replaceState(null, '', `/?explore=${encodeURIComponent(JSON.stringify({ workspace, ...explore }))}`);
       const state = new ExploreState(window);
       states.push(state);
       return state;
@@ -1401,7 +1407,18 @@ describe('AppShell', () => {
       for (const state of states.splice(0)) state.destroy();
       localStorage.removeItem(SIDEBAR_COLLAPSED_KEY);
       window.innerWidth = 1024;
+      vi.unstubAllGlobals();
     });
+
+    /** A window narrow enough for the phone tab bar. */
+    function phoneWindow(): void {
+      window.innerWidth = 480;
+      stubCompactMedia();
+    }
+
+    function tab(name: string): HTMLElement {
+      return within(screen.getByRole('navigation', { name: 'Tab bar' })).getByRole('button', { name });
+    }
 
     it('names the browser tab after the workspace', async () => {
       const fetchFn = vi.fn<typeof fetch>(async (input) => {
@@ -2018,7 +2035,7 @@ describe('AppShell', () => {
     });
 
     it('focuses the navigation opener after Back on narrow screens', async () => {
-      window.innerWidth = 480;
+      phoneWindow();
       const state = shellState('sources');
       render(AppShell, { client: exploreClient(), state, enabled: false });
       await fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
@@ -2029,6 +2046,40 @@ describe('AppShell', () => {
       window.history.back();
       await waitFor(() => expect(state.current.workspace).toBe('sources'));
       await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open navigation' })));
+    });
+
+    it.each([
+      { open: 'a saved person', explore: { directoryPersonID: 7 }, participants: [], filter: 'Filter people' },
+      { open: "a person's files", explore: { relationshipTarget: 'cluster:42', relationshipFiles: true }, filter: 'Filter people' },
+      { open: 'a domain', explore: { relationshipTarget: 'domain:example.com', relationshipFacet: 'domains' }, filter: 'Filter domains' },
+      { open: 'possible duplicates', explore: { peopleDuplicates: true }, filter: 'Filter people' },
+    ])('returns from $open to the list on a People tap, and focuses the filter on the next', async ({ explore, participants, filter }) => {
+      phoneWindow();
+      const state = shellState('relationships', explore);
+      render(AppShell, { client: createAPIClient(directoryPersonFetch(participants)), state });
+      await waitFor(() => expect(state.current).toMatchObject(explore));
+
+      await fireEvent.click(tab('People'));
+      await waitFor(() => expect(state.current).toMatchObject({
+        workspace: 'relationships', directoryPersonID: null, relationshipTarget: null, relationshipFiles: false, peopleDuplicates: false,
+        relationshipFacet: explore.relationshipFacet ?? 'people'
+      }));
+
+      await fireEvent.click(tab('People'));
+      expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: filter }));
+    });
+
+    it('keeps the open message on a repeat Messages tap', async () => {
+      phoneWindow();
+      const state = shellState('everything', { selectedRow: 'message:1' });
+      render(AppShell, { client: exploreClient(), state, enabled: false });
+      const push = vi.spyOn(window.history, 'pushState').mockClear();
+
+      await fireEvent.click(tab('Messages'));
+
+      expect(state.current).toMatchObject({ workspace: 'everything', selectedRow: 'message:1' });
+      expect(push).not.toHaveBeenCalled();
+      push.mockRestore();
     });
   });
 
@@ -2095,7 +2146,7 @@ describe('AppShell', () => {
 
 
 
-  function directoryPersonFetch(): typeof fetch {
+  function directoryPersonFetch(participantIDs: number[] = [42, 19]): typeof fetch {
     return vi.fn<typeof fetch>(async (input) => {
       const request = input instanceof Request ? input : new Request(input);
       const path = new URL(request.url).pathname;
@@ -2105,7 +2156,7 @@ describe('AppShell', () => {
         id: 7, revision: 1, display_name: 'Synthetic Person', contact_state: 'active',
         categories: [], organizations: []
       }] });
-      const one = { id: 7, revision: 1, display_name: 'Synthetic Person', participant_ids: [42, 19], vcard_uid: '', created_at: '2026-08-01T00:00:00Z', updated_at: '2026-08-01T00:00:00Z' };
+      const one = { id: 7, revision: 1, display_name: 'Synthetic Person', participant_ids: participantIDs, vcard_uid: '', created_at: '2026-08-01T00:00:00Z', updated_at: '2026-08-01T00:00:00Z' };
       if (path === '/api/v1/people/7') return Response.json(one);
       if (path === '/api/v1/people/7/network') return Response.json({ root_person_id: 7, depth: 1, truncated: false, nodes: [], edges: [] });
       if (path === '/api/v1/people/7/contact-state') return Response.json({
@@ -3410,8 +3461,7 @@ describe('AppShell', () => {
     { layout: 'over the results', covers: true, selectAll: false },
     { layout: 'beside all matching results', covers: false, selectAll: true },
   ])('Escape closes one layer at a time with rows selected and the reader $layout', async ({ covers, selectAll }) => {
-    const matchMedia = window.matchMedia;
-    if (covers) vi.stubGlobal('matchMedia', (query: string) => ({ ...matchMedia(query), matches: query === MEDIA.compact }));
+    if (covers) stubCompactMedia();
     window.history.replaceState(null, '', `/?explore=${encodeURIComponent(JSON.stringify({ workspace: 'everything' }))}`);
     const state = new ExploreState(window);
     const client = createAPIClient(vi.fn<typeof fetch>(async input => new URL((input as Request).url).pathname.endsWith('/preflight')

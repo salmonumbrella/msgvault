@@ -62,10 +62,10 @@ test.describe('touch navigation', () => {
     expect(mode!.width).toBeLessThan(120);
 
     await opener.click();
-    await expect(page.getByRole('button', { name: 'Messages' })).toBeFocused();
-    for (let index = 0; index < 20; index += 1) await page.keyboard.press('Tab');
-    await expect(page.getByRole('dialog', { name: 'Navigation' }).locator(':focus')).toHaveCount(1);
     const drawer = page.getByRole('dialog', { name: 'Navigation' });
+    await expect(drawer.getByRole('button', { name: 'Messages' })).toBeFocused();
+    for (let index = 0; index < 20; index += 1) await page.keyboard.press('Tab');
+    await expect(drawer.locator(':focus')).toHaveCount(1);
     await expect(drawer.getByRole('button', { name: 'Project notes', exact: true })).toBeVisible();
     await expect(drawer.getByRole('button', { name: 'Project notes actions' })).toBeVisible();
     for (const button of await drawer.locator('button:visible').all()) {

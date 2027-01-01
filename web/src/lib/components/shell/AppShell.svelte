@@ -3,6 +3,7 @@
   import { relationshipDestination, tasksSettingsDestination } from './navigation';
   import { preflightExploreSelection as generatedPreflightExploreSelection } from '../../api/generated/exploration/exploration';
   import {
+    BottomNav,
     Button,
     CommandPalette,
     FlashBanner,
@@ -387,6 +388,16 @@
     if (workspace === 'settings') cardDAVSettingsRequest = undefined;
     commitWorkspace(workspace);
   }
+  // A second tap on People closes what is open there, and on the list focuses the filter.
+  function selectTab(id: string): void {
+    const { workspace, relationshipTarget, directoryPersonID, peopleDuplicates } = exploreState.current;
+    if (id !== workspace) openWorkspaceTab(id as ExploreWorkspace);
+    else if (id === 'relationships') {
+      if (relationshipTarget !== null || directoryPersonID !== null || peopleDuplicates) {
+        commitNavigation({ directoryPersonID: null, relationshipTarget: null, relationshipFiles: false, peopleDuplicates: false });
+      } else searchInput?.focus(); // Within the tap, so that iOS opens the keyboard.
+    }
+  }
   function commitGrouping(dimension: ExploreGroupDimension): void {
     beforeCommit();
     exploreState.commitGrouping(dimension);
@@ -531,7 +542,7 @@
   // Below NARROW_WIDTH the sidebar is not rendered, so the drawer opener
   // stands in for the current navigation item.
   function navigationFocusTarget(): HTMLElement | null {
-    const navigation = document.querySelector<HTMLElement>('button[aria-current="page"]') ?? drawerOpener();
+    const navigation = document.querySelector<HTMLElement>('button[aria-current="page"]:not(.kit-bottom-nav__tab)') ?? drawerOpener();
     if (navigation) return navigation;
     const heading = shellRoot?.querySelector<HTMLElement>('.app-main h1') ?? null;
     heading?.setAttribute('tabindex', '-1');
@@ -1717,6 +1728,9 @@
       {/if}
     </div>
     {#if !hostTab}<PromoNotice {client} />{/if}
+    {#if compact.current}
+      <BottomNav items={NAVIGATION_ITEMS} active={exploreState.current.workspace} ariaLabel="Tab bar" onselect={selectTab} />
+    {/if}
   </div>
   {#if saveViewOpen}
     <SaveViewDialog
@@ -1846,6 +1860,12 @@
     overflow: hidden;
     background: var(--bg-primary);
     color: var(--text-primary);
+  }
+
+  /* The shell pads the sides; the tab bar pads the bottom inset itself, in place of the shell's padding. */
+  .app-shell :global(.kit-bottom-nav) {
+    margin-bottom: calc(-1 * env(safe-area-inset-bottom));
+    padding-inline: var(--space-2);
   }
 
   .app-column {
