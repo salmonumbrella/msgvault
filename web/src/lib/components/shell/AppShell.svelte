@@ -1006,11 +1006,12 @@
   // and attachment viewers) — none of it relevant to the hub — so a bubbled
   // Esc must not fall through into clearing leftover state from a workspace
   // the user isn't even in (e.g. a groupingChain left behind by
-  // commitWorkspace, which does not reset it).
+  // commitWorkspace, which does not reset it). Ask has none of that state
+  // either; only its question box uses Esc.
   function handleEscape(event: KeyboardEvent): void {
     if (event === claimedEscape) return;
     if (editableTarget(event.target)) return;
-    if (exploreState.current.workspace === 'relationships') return;
+    if (exploreState.current.workspace === 'relationships' || exploreState.current.workspace === 'ask') return;
     if (selectedAttachmentID !== undefined) {
       void closeContextualViewer();
     } else if (exploreState.current.workspace === 'everything' && selection.active
