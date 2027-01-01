@@ -38,7 +38,7 @@ func personGroupCapabilities(has mcpRouteCheck, caps *apiprotocol.MCPCapabilitie
 }
 
 func (b *daemonMCPOperations) listPersonGroups(ctx context.Context) (*mcpserver.OperationResult, error) {
-	return readMCPOperationJSON[generated.PersonGroupsResponse](ctx, b.client, http.MethodGet, personGroupsPath, nil, http.StatusOK)
+	return readMCPArchivePageJSON[generated.PersonGroupsResponse](ctx, b.client, personGroupsPath, nil, nil)
 }
 
 type groupMembersArguments struct {
@@ -48,24 +48,11 @@ type groupMembersArguments struct {
 
 func parseGroupMembers(args map[string]any) (groupMembersArguments, bool) {
 	input, err := decodeMCPOperationArguments[groupMembersArguments](args)
-	if err != nil || !validLoopID(input.GroupID) || len(input.PersonIDs) < 1 || len(input.PersonIDs) > 500 {
-		return input, false
-	}
-	seen := make(map[int64]bool, len(input.PersonIDs))
-	for _, id := range input.PersonIDs {
-		if !validLoopID(id) || seen[id] {
-			return input, false
-		}
-		seen[id] = true
-	}
-	return input, true
+	return input, err == nil
 }
 
 func newGroupName(args map[string]any) string {
 	name, _ := args["name"].(string)
-	if len(args) != 1 {
-		return ""
-	}
 	return strings.TrimSpace(name)
 }
 

@@ -115,7 +115,7 @@ func (b *daemonMCPOperations) ExecuteOperation(ctx context.Context, name string,
 	case "list_person_groups":
 		return b.listPersonGroups(ctx)
 	case "list_person_categories":
-		return readMCPOperationJSON[generated.PersonCategoriesResponse](ctx, b.client, http.MethodGet, "/api/v1/people/categories", nil, http.StatusOK)
+		return readMCPArchivePageJSON[generated.PersonCategoriesResponse](ctx, b.client, "/api/v1/people/categories", nil, nil)
 	case "create_person_group", "add_to_person_group", "remove_from_person_group":
 		return b.writePersonGroup(ctx, name, args)
 	case "export_person_messages":
@@ -375,9 +375,9 @@ func readMCPQueryJSON[T any](ctx context.Context, client *daemonclient.Client, p
 	return readMCPOperationResponse[T](ctx, client, http.MethodPost, path, options, classify, nil, false, false, true, http.StatusOK)
 }
 
-// readMCPArchivePageJSON reads a successful archive page without the 1 MiB
-// cap. One stored message can exceed it, and a capped read would leave the
-// caller unable to page past that message. Error responses stay capped.
+// readMCPArchivePageJSON reads successful archive pages and unpaged lists
+// without the 1 MiB cap. A single message or a full list can exceed it,
+// leaving no way to retrieve the remaining items. Errors stay capped.
 func readMCPArchivePageJSON[T any](ctx context.Context, client *daemonclient.Client, path string, options runtime.RequestOptions, classify func(string) bool) (*mcpserver.OperationResult, error) {
 	return readMCPOperationResponse[T](ctx, client, http.MethodGet, path, options, classify, nil, true, false, false, http.StatusOK)
 }

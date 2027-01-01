@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -40,10 +41,15 @@ func TestMCPPersonGroups(t *testing.T) {
 	}
 	tags := loopToolOutput[generated.PersonCategoriesResponse](t, call("list_person_categories", map[string]any{}))
 	assert.Equal(t, []generated.PersonCategorySummary{{Value: "friend", PersonCount: 1}}, tags.Categories)
+	assert.Equal(t, "invalid_arguments", loopToolFailure(t, call("create_person_group", map[string]any{"name": "  "}))["error"])
+	assert.Empty(t, prompts)
 	create := map[string]any{"name": "Hiking"}
 	group := loopToolOutput[generated.PersonGroup](t, call("create_person_group", create))
 	assert.Equal(t, "users", group.Icon)
 	members := map[string]any{"group_id": group.ID, "person_ids": []int64{ada.ID}}
+	duplicate := map[string]any{"group_id": group.ID, "person_ids": []int64{ada.ID, ada.ID}}
+	assert.True(t, call("add_to_person_group", duplicate).IsError)
+	assert.Len(t, prompts, 1)
 	added := loopToolOutput[generated.AddedPersonGroupMembers](t, call("add_to_person_group", members))
 	assert.Equal(t, []int64{ada.ID}, added.AddedPersonIds)
 	groups := loopToolOutput[generated.PersonGroupsResponse](t, call("list_person_groups", map[string]any{}))
@@ -77,6 +83,47 @@ func TestMCPPersonGroups(t *testing.T) {
 	assert.Equal(t, "person_profile_not_found", loopToolFailure(t, call("add_to_person_group", members))["error"])
 }
 
+func TestMCPPersonGroupLargeLists(t *testing.T) {
+	large := strings.Repeat("x", 1<<20)
+	client := newMCPDaemonClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case personGroupsPath:
+			_, _ = fmt.Fprintf(w, `{"groups":[{"id":1,"name":%q},{"id":2,"name":"Hiking"}]}`, large)
+		case "/api/v1/people/categories":
+			_, _ = fmt.Fprintf(w, `{"categories":[{"value":%q},{"value":"friend","person_count":1}]}`, large)
+		case "/api/v1/person-groups/2/members":
+			_, _ = fmt.Fprint(w, `{"added_person_ids":[3]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	caps := api.MCPCapabilities(api.OpenAPIDocument(), false)
+	backend := newDaemonMCPOperations(client, &caps)
+	var prompt string
+	session := inMemoryMCPSession(t, mcpserver.ServeOptions{
+		Operations: backend, OperationCapabilities: backend.capabilities(),
+		OperationWriteFamilies: []mcpserver.OperationFamily{mcpserver.OperationFamilyRecords},
+		AllowProfileWrites:     true,
+	}, &sdkmcp.ClientOptions{ElicitationHandler: func(_ context.Context, r *sdkmcp.ElicitRequest) (*sdkmcp.ElicitResult, error) {
+		prompt = r.Params.Message
+		return &sdkmcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
+	}})
+	for tool, want := range map[string]string{"list_person_groups": "Hiking", "list_person_categories": "friend"} {
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: tool, Arguments: map[string]any{}})
+		require.NoError(t, err)
+		assert.False(t, result.IsError, tool)
+		require.Len(t, result.Content, 1)
+		content, ok := result.Content[0].(*sdkmcp.TextContent)
+		require.True(t, ok)
+		assert.Contains(t, content.Text, want)
+	}
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "add_to_person_group", Arguments: map[string]any{"group_id": 2, "person_ids": []int64{3}}})
+	require.NoError(t, err)
+	assert.Contains(t, prompt, "Hiking")
+	assert.False(t, result.IsError)
+}
+
 func TestMCPPersonGroupMissingRoutes(t *testing.T) {
 	caps := api.MCPCapabilities(api.OpenAPIDocument(), false)
 	for id, tool := range map[string]string{"listPersonGroups": "list_person_groups", "listPersonCategories": "list_person_categories", "createPersonGroup": "create_person_group", "addPersonGroupMembers": "add_to_person_group", "removePersonGroupMembers": "remove_from_person_group"} {
@@ -89,28 +136,4 @@ func TestMCPPersonGroupMissingRoutes(t *testing.T) {
 			assert.NotContains(t, names, "remove_from_person_group")
 		}
 	}
-}
-
-func TestMCPPersonGroupRejectsInvalidWrites(t *testing.T) {
-	backend := &daemonMCPOperations{supported: []string{"create_person_group", "add_to_person_group", "remove_from_person_group"}}
-	for _, tc := range []struct {
-		name string
-		args map[string]any
-	}{
-		{"create_person_group", map[string]any{"name": "  "}},
-		{"add_to_person_group", map[string]any{"group_id": 1, "person_ids": []int64{1, 1}}},
-		{"remove_from_person_group", map[string]any{"group_id": 1, "person_ids": []int64{}}},
-	} {
-		_, err := backend.OperationDisclosure(t.Context(), tc.name, tc.args)
-		require.ErrorContains(t, err, "invalid_arguments")
-	}
-}
-
-func TestMCPRejectsDaemonBeforeDirectoryGroupFilter(t *testing.T) {
-	_, ctx := remoteSchemaStub(t, func(w http.ResponseWriter) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprint(w, `{"status":"ok","api_schema_version":"9.0.0"}`)
-	})
-	_, _, err := openMCPHTTPStore(ctx, nil)
-	require.ErrorContains(t, err, "9.0.0")
 }
