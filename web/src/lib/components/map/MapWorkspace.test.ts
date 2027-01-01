@@ -44,6 +44,8 @@ describe('MapWorkspace', () => {
     const [, fit] = screen.getAllByRole('button', { name: 'Fit all' });
     await fireEvent.click(fit!);
     expect(canvas().textContent).toContain('fit 1,2,3');
+    // The status line's button goes once someone is in view, so focus moves to the header's.
+    expect(document.activeElement).toBe(screen.getAllByRole('button', { name: 'Fit all' })[0]);
   });
 
   it('opens at the saved view unless a link chose people', async () => {
@@ -59,6 +61,7 @@ describe('MapWorkspace', () => {
     expect(screen.getByText('2 chosen people')).toBeTruthy();
     await press('Stop showing only 2 chosen people');
     expect(onShowEveryone).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Fit all' }));
   });
 
   it.each([
@@ -106,6 +109,16 @@ describe('MapWorkspace', () => {
     expect(names(list)).toEqual(['Bo Sample', 'Ana Example', 'Person 3']);
     await fireEvent.click(within(list).getByText('Bo Sample'));
     expect(onOpenPerson).toHaveBeenCalledWith(2);
+  });
+
+  it('moves focus to the list when the chip goes from a page that cannot draw the map', async () => {
+    const { onShowEveryone } = setup({ chosen: [1, 3] });
+    await status('2 in view, of 2 on the map');
+    await press('Lose WebGL');
+    await press('Stop showing only 2 chosen people');
+    expect(onShowEveryone).toHaveBeenCalledOnce();
+    const list = screen.getByRole('complementary', { name: 'People' });
+    expect(list.contains(document.activeElement)).toBe(true);
   });
 
   it('says how to place a person when no one is on the map', async () => {

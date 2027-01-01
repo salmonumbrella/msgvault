@@ -137,6 +137,12 @@
     list?.querySelector<HTMLElement>('.kit-virtual-list')?.focus();
   }
 
+  /** Takes focus from a control that is about to go, so it doesn't fall to the page body. */
+  function keepFocus(): void {
+    // Without a map the header has no buttons, and the list is there instead.
+    (headerActions?.querySelector('button') ?? list?.querySelector<HTMLElement>('.kit-virtual-list'))?.focus();
+  }
+
   function closeList(returnFocus: boolean): void {
     listOpen = false;
     listFocused = false;
@@ -194,13 +200,13 @@
     </PageHeader>
     <div class="map-page__status">
       <p role="status">{status}</p>
-      {#if nobodyInView}<Button size="sm" surface="soft" label="Fit all" onclick={fitAll} />{/if}
+      {#if nobodyInView}<Button size="sm" surface="soft" label="Fit all" onclick={() => { keepFocus(); fitAll(); }} />{/if}
       {#if chosen.length}
         {@const label = `${chosen.length} chosen ${chosen.length === 1 ? 'person' : 'people'}`}
         <Chip size="sm" tone="neutral" uppercase={false}>
           {label}
           {#snippet trailing()}
-            <IconButton size="sm" ariaLabel={`Stop showing only ${label}`} onclick={onShowEveryone}><X size={12} aria-hidden="true" /></IconButton>
+            <IconButton size="sm" ariaLabel={`Stop showing only ${label}`} onclick={() => { keepFocus(); onShowEveryone(); }}><X size={12} aria-hidden="true" /></IconButton>
           {/snippet}
         </Chip>
       {/if}

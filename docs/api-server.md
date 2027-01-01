@@ -1302,7 +1302,7 @@ this route. It is owner-only, so restricted agent tokens cannot use it.
 | --- | --- | --- |
 | `organizations` | list of names | The person's organizations; empty if there are none. |
 | `last_contact_at` | time | When you were last in contact. Left out if there is no contact yet. |
-| `days_overdue` | whole number | Days past their keep-in-touch date; `0` means less than a day. Left out unless they are overdue. |
+| `days_overdue` | whole number | Days past their keep-in-touch date; `0` means less than a day. Left out unless they are overdue, and while due dates are being updated. |
 | `pin_source` | `saved_point` | The coordinates come from the address's `geo_uri`. |
 | `pin_source` | `town_center` | The coordinates are the center of the town in `matched_place`. |
 | `reason` | `no_town` | The address has no town or address text to read, such as one with only a region. |

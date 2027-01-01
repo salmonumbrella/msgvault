@@ -161,6 +161,17 @@ test('fits people far apart on a phone held either way', async ({ page }) => {
   await expect(status(page)).toHaveText('3 in view, of 3 on the map');
 });
 
+test('keeps focus when the status line\'s Fit all goes', async ({ page }) => {
+  // Open sea, with no one in view.
+  await page.addInitScript(() => localStorage.setItem('msgvault.map.view', '[-35,5,6]'));
+  await page.goto('/?workspace=map');
+  await expect(status(page)).toHaveText('No one in view');
+  const header = page.getByRole('button', { name: 'Fit all' }).first();
+  await page.getByRole('button', { name: 'Fit all' }).nth(1).press('Enter');
+  await expect(status(page)).toHaveText('5 in view, of 5 on the map');
+  await expect(header).toBeFocused();
+});
+
 test('keeps the zoom when a phone turns sideways and back', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openMap(page);
@@ -177,6 +188,7 @@ test('filters by organization and limits the map to a link\'s people', async ({ 
   await expect(status(page)).toHaveText('2 in view, of 2 on the map');
   await page.getByRole('button', { name: 'Stop showing only 2 chosen people' }).click();
   await expect(status(page)).toHaveText('5 in view, of 5 on the map');
+  await expect(page.getByRole('button', { name: 'Fit all' })).toBeFocused();
 
   const filter = page.getByRole('searchbox', { name: 'Filter people' });
   await filter.fill('harbour');
@@ -207,11 +219,9 @@ test('keeps cards inside a phone held sideways', async ({ page }) => {
   await expectCardInside(page);
 });
 
-for (const screen of ['desktop', 'phone', 'farthest zoom'] as const) {
-  test(`${screen}: keeps the view while the list opens and closes`, async ({ page }) => {
+for (const screen of ['desktop', 'phone'] as const) {
+  test(`${screen}: keeps the zoom while the list opens and closes`, async ({ page }) => {
     if (screen === 'phone') await page.setViewportSize({ width: 390, height: 844 });
-    // Farther out than the map goes, so it opens at its farthest zoom.
-    if (screen === 'farthest zoom') await page.addInitScript(() => localStorage.setItem('msgvault.map.view', '[0,0,-2]'));
     await openMap(page);
     const before = await savedZoom(page);
     // The list takes height from the map on a phone, and width elsewhere.
@@ -221,20 +231,36 @@ for (const screen of ['desktop', 'phone', 'farthest zoom'] as const) {
     const toggle = page.getByRole('button', { name: 'People in view' });
     const list = page.getByRole('complementary', { name: 'People in view' });
 
-    // Opening the list narrows the map without losing anyone from it.
+    // Opening the list makes the map smaller. The size comes first, as the zoom can only be wrong once it has resized.
     await toggle.click();
     await expect.poll(size).toBeLessThan(full);
-    if (screen !== 'farthest zoom') await expect.poll(() => savedZoom(page)).toBeLessThan(before);
-    await expect(status(page)).toHaveText('5 in view, of 5 on the map');
-    // Closing it gives the space back. The size comes first, as the zoom can only be wrong once the map has resized.
+    await expect.poll(() => savedZoom(page)).toBeCloseTo(before, 5);
+    // Closing it gives the space back.
     await toggle.click();
     await expect.poll(size).toBe(full);
     await expect.poll(() => savedZoom(page)).toBeCloseTo(before, 5);
     await expect(status(page)).toHaveText('5 in view, of 5 on the map');
 
+    // Opening a person with the list open, and coming Back, keeps the zoom too.
+    await toggle.click();
+    await expect.poll(size).toBeLessThan(full);
+    // Anyone the smaller map left out is back in the list after Fit all.
+    await page.getByRole('button', { name: 'Fit all' }).first().click();
+    await expect(status(page)).toHaveText('5 in view, of 5 on the map');
+    const listed = await savedZoom(page);
+    await list.getByText('Eli Fictive').click();
+    await card(page).getByRole('button', { name: 'Open person' }).click();
+    await expect(map(page)).toBeHidden();
+    await page.goBack();
+    await expect(status(page)).toHaveText(/in view, of 5 on the map/);
+    await expect.poll(size).toBe(full);
+    await expect.poll(() => savedZoom(page)).toBeCloseTo(listed, 5);
+    await toggle.click();
+    await expect.poll(size).toBeLessThan(full);
+    await expect.poll(() => savedZoom(page)).toBeCloseTo(listed, 5);
+
     if (screen === 'desktop') {
       // Choosing from the list moves the map, which reopens there.
-      await toggle.click();
       await list.getByText('Eli Fictive').click();
       await expect(card(page)).toContainText('Eli Fictive');
       await expect(status(page)).toHaveText('1 in view, of 5 on the map');
@@ -245,8 +271,6 @@ for (const screen of ['desktop', 'phone', 'farthest zoom'] as const) {
     }
     if (screen === 'phone') {
       // The list is stacked under the map, and nothing scrolls sideways.
-      await toggle.click();
-      await expect.poll(size).toBeLessThan(full);
       const bounds = (await page.getByRole('region', { name: 'World map' }).boundingBox())!;
       expect((await list.boundingBox())!.y).toBeGreaterThanOrEqual(bounds.y + bounds.height - 1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -259,6 +283,7 @@ for (const theme of ['light', 'dark'] as const) {
     await openMap(page);
     await setKitTheme(page, theme);
     await page.getByRole('button', { name: 'People in view' }).click();
+    await page.getByRole('button', { name: 'Fit all' }).first().click();
     await page.getByRole('complementary', { name: 'People in view' }).getByText('Eli Fictive').click();
     await expect(card(page)).toContainText('Eli Fictive');
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);

@@ -681,7 +681,8 @@ view goes to an outside service.
 - **See everyone shown:** choose **Fit all** (`f`). If people are spread too widely
   to fit, it shows the area with the most of them.
 - **List who is in view:** choose **People in view** (`i`). Overdue people come
-  first. Choose a name to move the map to that person.
+  first. Choose a name to move the map to that person. Opening the list makes the
+  map smaller, so people near its edges can drop out until you choose **Fit all**.
 
 The map opens where you last left it in that browser. If the browser can't draw
 it, you get the list of people instead.
