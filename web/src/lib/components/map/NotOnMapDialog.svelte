@@ -14,7 +14,7 @@
 
   const REASONS = {
     no_town: 'This address names no town',
-    town_not_found: 'No single town matches this address',
+    town_not_found: 'No town, or more than one, matches this address',
   } as const;
 </script>
 

@@ -174,13 +174,15 @@
       </form>
       <p class="found" role="status">{found}</p>
       {#if noMap}
-        <p>{noMap} Find a place still sets the location.</p>
+        <p>{noMap} You can still set the location with Find a place.</p>
       {:else}
         <PinMap bind:this={pinMap} {world} label={`Pin for ${person.display_name}`} at={start}
           onMove={movePin} onUnavailable={(reason) => (noMap = reason)} />
       {/if}
       <p role="status" data-mono={point ? '' : undefined}>{coordinates}</p>
-      {#if !noMap}<p class="hint">Drag the pin, click the map, or use the arrow keys (Shift for bigger steps).</p>{/if}
+      {#if !noMap}<p class="hint">{point
+        ? 'Drag the pin, click the map, or Tab to the pin and use the arrow keys (Shift for bigger steps).'
+        : 'To add a pin, find a place or click the map.'}</p>{/if}
     {/if}
   </div>
 </Dialog>

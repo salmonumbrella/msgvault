@@ -147,7 +147,7 @@ describe('AdjustPinDialog', () => {
   it('saves a found place without a map', async () => {
     const { writes, onSaved } = setup({ person: offMap, places: [{ label: 'Sintra, Lisbon, Portugal', latitude: 38.8, longitude: -9.38 }] });
     await press('Lose the pin map');
-    expect(screen.getByText("This browser can't draw the map, which needs WebGL. Find a place still sets the location.")).toBeTruthy();
+    expect(screen.getByText("This browser can't draw the map, which needs WebGL. You can still set the location with Find a place.")).toBeTruthy();
     await press('Find');
     expect(await screen.findByText('38.8000, -9.3800')).toBeTruthy();
     await press('Save');

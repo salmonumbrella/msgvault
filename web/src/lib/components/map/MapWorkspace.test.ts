@@ -167,7 +167,7 @@ describe('MapWorkspace', () => {
     const list = screen.getByRole('dialog', { name: 'Not on the map' });
     expect([...list.querySelectorAll('li .text')].map((row) => [...row.children].map((line) => line.textContent))).toEqual([
       ['Person 8', 'PO Box 3', 'This address names no town'],
-      ['Sam Example', '14 Example Row, Nowhere', 'No single town matches this address'],
+      ['Sam Example', '14 Example Row, Nowhere', 'No town, or more than one, matches this address'],
     ]);
     expect(within(list).getByRole('button', { name: 'Set location for Sam Example' })).toBeTruthy();
   });
