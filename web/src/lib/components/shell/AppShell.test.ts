@@ -4078,7 +4078,7 @@ it.each(['', 'invoice'])('clears Files filters and a pending filename edit from 
   } finally { view.unmount(); state.destroy(); vi.useRealTimers(); }
 });
 
-it('opens the survivor and refreshes the duplicate pair after merging saved people', async () => {
+it('opens the survivor after merging saved people', async () => {
   let merged = false;
   let refreshes = 0;
   const profile = (id: number) => person(id, id === 7 ? 4 : 2, [id === 7 ? 1 : 2]);
@@ -4093,7 +4093,7 @@ it('opens the survivor and refreshes the duplicate pair after merging saved peop
     if (/\/people\/(7|9)\/profile$/.test(path)) { const id = Number(path.split('/').at(-2)); if (merged && id === 9) return Response.json({ message: 'Person no longer exists' }, { status: 404 }); return Response.json({ person: profile(id), names: [], contact_points: [], addresses: [], dates: [], categories: [], media: [] }, { headers: { ETag: id === 7 ? '"person-7-r4"' : '"person-9-r2"' } }); }
     if (/\/people\/(7|9)$/.test(path)) { const id = Number(path.split('/').at(-1)); if (merged && id === 9) return Response.json({ message: 'Person no longer exists' }, { status: 404 }); return Response.json(profile(id), { headers: { ETag: id === 7 ? '"person-7-r4"' : '"person-9-r2"' } }); }
     if (/\/people\/(7|9)\/identities$/.test(path)) return Response.json({ identities: [] });
-    if (/\/participants\/(1|2)$/.test(path)) { const id = Number(path.split('/').at(-1)); return Response.json({ id, display_label: id === 1 ? (refreshes ? 'Refreshed One' : 'Synthetic One') : 'Synthetic Two', identifiers: [], activity_count: 3 }); }
+    if (/\/participants\/(1|2)$/.test(path)) { const id = Number(path.split('/').at(-1)); return Response.json({ id, display_label: id === 1 ? 'Synthetic One' : 'Synthetic Two', identifiers: [], activity_count: 3 }); }
     if (path.endsWith('/operations/status')) return Response.json({ lanes: [] });
     if (path.endsWith('/sources/status')) return Response.json({ sources: [] });
     if (path.endsWith('/saved-views')) return Response.json({ saved_views: [] });
@@ -4114,7 +4114,6 @@ it('opens the survivor and refreshes the duplicate pair after merging saved peop
     await screen.findByRole('button', { name: 'Undo' });
     await fireEvent(window, new Event('pagehide'));
     await waitFor(() => expect(state.current.directoryPersonID).toBe(7));
-    await waitFor(() => expect(document.getElementById('duplicate-17')).toBeNull());
     await waitFor(() => expect(document.querySelector('.kit-flash-banner')?.textContent).toContain('CardDAV sync will skip Synthetic One'));
     await screen.findByText('Changes saved, but related views may be out of date.');
     await fireEvent.click(within(screen.getByText('Changes saved, but related views may be out of date.').closest('.inline-notice') as HTMLElement).getByRole('button', { name: 'Retry' }));

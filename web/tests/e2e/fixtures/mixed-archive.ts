@@ -584,7 +584,7 @@ export async function installDirectoryReviewArchive(page: Page) {
   const archive = await installMixedArchive(page);
   const candidates = [reviewCandidate(17), reviewCandidate(18), reviewCandidate(19, {
     left_id: 701, right_id: 901, actionable: false, blocker: 'person_merge_required',
-    left_person: { person_id: 7 }, right_person: { person_id: 9 },
+    left_person: { person_id: 7, revision: 4 }, right_person: { person_id: 9, revision: 2 },
     review: { tier: 'check_carefully', reason: 'Same account ID', cautions: [], left: { name: 'Synthetic One', detail: '' }, right: { name: 'Synthetic Two', detail: '' } },
   })];
   const people = new Map([

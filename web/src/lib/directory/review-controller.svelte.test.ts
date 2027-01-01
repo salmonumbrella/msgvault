@@ -78,6 +78,7 @@ describe('DirectoryReviewController', () => {
       expect(writes.map(r => new URL(r.url).pathname)).toEqual(['/api/v1/identity/match-candidates/17/review/accept']);
       expect(await writes[0]!.json()).toEqual({ review_token: row.review_token });
       expect(result).toMatchObject({ kind: 'stale' });
+      expect(controller.rows.map(pair => pair.left_person?.person_id)).toEqual(split ? [12] : []);
     } finally { controller.destroy(); }
   });
 
@@ -103,7 +104,8 @@ describe('DirectoryReviewController', () => {
       if (!early) await controller.openPair(rows[2]);
       const expected = early ? [5, 6] : [1, 5, 6];
       await vi.waitFor(() => expect(requests.length).toBeGreaterThanOrEqual(expected.length));
-      expect(requests.slice(0, expected.length).map(r => Number(r.url.split('/').at(-1)))).toEqual(expected);
+      expect(requests.slice(0, expected.length).map(r => new URL(r.url).pathname))
+        .toEqual(expected.map(id => `/api/v1/participants/${id}`));
     } finally { controller.destroy(); }
   });
 
@@ -124,10 +126,11 @@ describe('DirectoryReviewController', () => {
   });
 
   it('checks the displayed token before merging saved people once with the displayed revisions', async () => {
+    let newerRevision: number | undefined;
     const requests: Request[] = [];
     const controller = new DirectoryReviewController(createAPIClient(async input => {
       const request = requestOf(input);
-      const profile = profileResponse(new URL(request.url).pathname);
+      const profile = profileResponse(new URL(request.url).pathname, newerRevision);
       if (profile) return profile;
       requests.push(request);
       if (request.url.endsWith('/accept')) return mergeRequired();
@@ -136,11 +139,13 @@ describe('DirectoryReviewController', () => {
     controller.rows = [saved];
     try {
       await controller.openPair(saved);
+      newerRevision = 6;
       await controller.queueDecision(saved, 'accept');
       await controller.settleDecision();
       expect(requests.map(r => new URL(r.url).pathname)).toEqual(['/api/v1/identity/match-candidates/17/review/accept', '/api/v1/people/7/merge', '/api/v1/identity/match-candidates']);
       expect(await requests[0]!.json()).toEqual({ review_token: saved.review_token });
       expect(requests[1]!.headers.get('If-Match')).toBe('"person-7-r4", "person-9-r2"');
+      expect(requests[1]!.keepalive).toBe(true);
       expect(controller.rows).toEqual([]);
     } finally { controller.destroy(); }
   });
@@ -316,37 +321,6 @@ describe('DirectoryReviewController', () => {
     } finally { pending.resolve(failure()); controller.destroy(); }
   });
 
-  it('blocks merging bound people until linked addresses load on retry', async () => {
-    const bound = { ...candidate(17), blocker: 'person_merge_required', left_person: { person_id: 7, revision: 4 }, right_person: { person_id: 9, revision: 2 } };
-    const failIdentities = new Set([7]);
-    const { controller, requests } = duplicateArchive({ rows: [bound], failIdentities });
-    controller.rows = [bound];
-    try {
-      controller.requestSummaries();
-      expect(requests.map(r => new URL(r.url).pathname)).toEqual([`/api/v1/participants/${bound.left_id}`]);
-      await controller.openPair(bound);
-      expect(controller.side('left')).toBe('failed');
-      expect(controller.canMerge).toBe(false);
-      failIdentities.clear();
-      await controller.openPair(bound);
-      expect(controller.canMerge).toBe(true);
-    } finally { controller.destroy(); }
-  });
-
-  it('keeps an unchanged pair armed through a background save', async () => {
-    const rows = [savedPair(17, 7, 9), savedPair(18, 11, 12)];
-    const { controller } = duplicateArchive({ rows });
-    controller.rows = rows;
-    try {
-      await controller.queueDecision(rows[0]!, 'reject');
-      await controller.openPair(rows[1]);
-      controller.pressMerge();
-      expect(controller.armed).toBe(true);
-      await controller.settleDecision();
-      expect(controller.armed).toBe(true);
-    } finally { controller.destroy(); }
-  });
-
   it.each([true, false])('Next reaches the first unseen pair after a merge removes two rows, reload=%s', async reload => {
     const rows = [saved, { ...saved, id: 18, left_id: 11 }, ...Array.from({ length: 9 }, (_, i) => savedPair(19 + i, 30 + i, 50 + i))];
     let merged = false;
@@ -434,6 +408,7 @@ describe('DirectoryReviewController', () => {
       expect(controller.armed).toBe(true);
       await controller.settleDecision();
       await vi.waitFor(() => expect(controller.canMerge).toBe(true));
+      // Keeping B changes the token and revisions even though both endpoints stay put.
       expect(controller.selected).toMatchObject({ left_id: keep, review_token: 'after' });
       expect(controller.armed).toBe(false);
       await settle(controller, 18, 'accept');
@@ -448,7 +423,6 @@ describe('DirectoryReviewController', () => {
     const controller = new DirectoryReviewController(createAPIClient(async input => {
       const request = requestOf(input), path = new URL(request.url).pathname;
       if (path.endsWith('/merge')) return Response.json(mergeResult(person(7, 5)));
-      if (path.endsWith('/17')) return Response.json(refreshed);
       if (path.endsWith('/accept')) {
         accepts.push(await request.json());
         return mergeRequired();

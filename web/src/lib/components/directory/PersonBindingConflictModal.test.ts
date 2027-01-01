@@ -3,15 +3,6 @@ import { appShortcuts, dismissFlash, getFlashes } from '@kenn-io/kit-ui';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-  it('shows the server message without Retry when a merge returns 404', async () => {
-    renderModal(vi.fn<typeof fetch>(async () =>
-      Response.json({ error: 'not_found', message: 'Person profile not found' }, { status: 404 })));
-    await selectSurvivor();
-    await fireEvent.click(screen.getByRole('button', { name: 'Merge into selected survivor' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('Person profile not found');
-    expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull();
-  });
-
 import * as requestID from '../../api/request-id';
 import { createAPIClient } from '../../api/client';
 import type { PersonMergeSuccess, ValidatedPersonMergeRequired } from '../../directory/person-merge';
@@ -142,12 +133,12 @@ describe('PersonBindingConflictModal', () => {
     );
     renderModal(fetchFn);
 
-    await selectSurvivor();
+    await selectSurvivor('Synthetic Two (Person 9)');
     await fireEvent.click(screen.getByRole('button', { name: 'Merge into selected survivor' }));
 
     const alert = (await screen.findByRole('alert')).textContent;
     expect(alert).toMatch(
-      /Unpublish.*More actions → Publish to address book….*then merge.*Publish Synthetic One afterward/,
+      /Unpublish.*More actions → Publish to address book….*then merge.*Publish Synthetic Two afterward/,
     );
     expect(alert).not.toContain('msgvault person publish');
   });
@@ -294,6 +285,7 @@ describe('PersonBindingConflictModal', () => {
   });
 
   it.each([
+    { status: 404, error: 'not_found' },
     { status: 409, error: 'person_merge_idempotency_conflict' },
     { status: 409, error: 'person_merge_invalid' },
     { status: 412, error: 'precondition_failed' },
@@ -312,6 +304,7 @@ describe('PersonBindingConflictModal', () => {
     await selectSurvivor();
     await fireEvent.click(screen.getByRole('button', { name: 'Merge into selected survivor' }));
     expect((await screen.findByRole('alert')).textContent).toContain('Application failure');
+    expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull();
     expect(requests.filter((request) => request.method === 'GET')).toHaveLength(0);
     expect(screen.getByRole('checkbox', { name: /I understand this consolidates both profiles/i })).toHaveProperty(
       'checked',

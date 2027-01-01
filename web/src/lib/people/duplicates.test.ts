@@ -30,8 +30,11 @@ it('shows and compares extensions on the same saved number', () => {
   });
 });
 
-it('counts linked contacts toward the suggested keeper', () => {
-  expect(suggestKeeper(side(9), side(7))).toBe(9);
+it('prefers two linked contacts over one despite the higher person ID', () => {
+  const a = side(7), b = side(9);
+  a.person.participant_ids = [1];
+  b.person.participant_ids = [2, 3];
+  expect(suggestKeeper(a, b)).toBe(9);
 });
 
 it.each(['A. B.', 'AB', 'A B'])('ties a name with initials %s and one linked contact', initials => {

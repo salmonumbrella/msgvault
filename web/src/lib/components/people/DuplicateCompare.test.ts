@@ -68,27 +68,23 @@ it.each([
   { pair: 'senders on two saved people', row: senders(7, 9), dropped: true },
   { pair: 'senders on one saved person', row: { ...senders(7, 7), actionable: true, blocker: undefined }, dropped: false },
 ])('warns that notes need Keep separate only where Merge drops them: $pair', async ({ row, dropped }) => {
-  await open(row);
+  const { requests } = await open(row);
   await waitFor(() => expect(button(/^Merge/).disabled).toBe(false));
   expect(screen.queryByText('Notes are saved only with Keep separate.') !== null).toBe(dropped);
-});
-
-it('shows activity for both saved senders', async () => {
-  await open(senders(7, 9));
-  await waitFor(() => expect(screen.queryAllByText(/^3 messages, last .+, across all linked contacts$/)).toHaveLength(2));
-});
-
-it('says an open pair is already one person, and what each choice then does', async () => {
-  const { requests } = await open({ ...senders(7, 7), actionable: true, blocker: undefined });
-  expect(await screen.findByText(
-    'Both already belong to Person 7. Merge only records the pair, linking the two senders. Keep separate adds no link; both stay with Person 7.',
-  )).toBeDefined();
-  expect(requests.filter(r => r.url.includes('/people/7/'))).toHaveLength(2);
+  if (row.left_kind !== 'participant') return;
+  if (row.left_person?.person_id !== row.right_person?.person_id) {
+    await waitFor(() => expect(screen.queryAllByText(/^3 messages, last .+, across all linked contacts$/)).toHaveLength(2));
+  } else {
+    expect(await screen.findByText(
+      'Both already belong to Person 7. Merge only records the pair, linking the two senders. Keep separate adds no link; both stay with Person 7.',
+    )).toBeDefined();
+    expect(requests.filter(r => r.url.includes('/people/7/'))).toHaveLength(2);
+  }
 });
 
 it.each(['failProfiles', 'failIdentities'])('keeps Keep separate available and retries %s', async failure => {
   const failures = new Set([9]);
-  await open(savedPair(17, 7, 9), { [failure]: failures });
+  await open(failure === 'failIdentities' ? senders(7, 9) : savedPair(17, 7, 9), { [failure]: failures });
   await screen.findByText("These details couldn't load.");
   expect(screen.getByText('p7@example.com', { selector: '.cell span' })).toBeDefined();
   expect(button('Merge').disabled).toBe(true);

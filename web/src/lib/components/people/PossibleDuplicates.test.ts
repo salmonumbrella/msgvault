@@ -169,13 +169,21 @@ it('opens the first pair on a phone, and Back to list stays there through a relo
 });
 
 it('keeps History read-only, without levels, keeper or preview', async () => {
-  const rows = mixed().map(row => ({ ...row, state: 'rejected', blocker: undefined }));
+  const rows = [
+    { ...savedPair(1, 11, 12), state: 'rejected', blocker: undefined },
+    { ...savedPair(2, 7, 9), state: 'rejected', left_kind: 'participant', left_id: 5, right_kind: 'participant', right_id: 6,
+      left_person: { person_id: 7, revision: 2 }, right_person: { person_id: 9, revision: 2 } },
+  ];
   await show(rows, { failProfiles: new Set([12]) });
   void controller.setIdentityState('accepted');
   await screen.findByText('These details are unavailable.');
   expect(screen.queryByRole('heading', { name: /\(\d/ })).toBeNull();
   expect(screen.getAllByText(/^Kept separate ·/).length).toBeGreaterThan(0);
   for (const name of [/Keep separate/, /^Merge/, 'Retry']) expect(screen.queryByRole('button', { name })).toBeNull();
+  await fireEvent.click(document.querySelector<HTMLElement>('[data-row="2"]')!);
+  await waitFor(() => expect(controller.merge).toBeDefined());
+  expect(screen.queryByRole('radiogroup', { name: 'Person to keep' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Merge/ })).toBeNull();
   expect(screen.queryByText('After the merge')).toBeNull();
 });
 
