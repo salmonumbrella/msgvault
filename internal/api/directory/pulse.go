@@ -35,7 +35,7 @@ func (s *Handler) handlePulse(w http.ResponseWriter, r *http.Request) {
 	}
 	upcoming, err := pulse.UpcomingPersonDatesContext(r.Context(), now)
 	if err != nil {
-		s.writePersonError(w, err)
+		s.WriteDirectoryPeopleError(w, err)
 		return
 	}
 	page, err := pulse.DirectoryPeoplePageContext(r.Context(), store.DirectoryPeopleQuery{

@@ -5711,8 +5711,8 @@ Human-readable output prints `ID`, `DISPLAY NAME`, `LIST`, `LAST CONTACT`,
 `DUE`, and `STATUS` in daemon order. The `LIST` column shows a preset letter or
 a custom day interval. `STATUS` shows `ok` until the due date passes, then
 `overdue`. People without a contact list show `no_list`, and people with a list
-but no due date show `unknown`. If you enter a date of death or import
-one from an address book or contact file, the person keeps their interval
+but no due date show `unknown`. If you enter a date of death on a person's
+profile, the person keeps their interval
 without a due date and appears in no cadence filter or count.
 Timestamps print in UTC RFC3339 at
 whole-second precision, while JSON keeps fractional seconds. Missing display
