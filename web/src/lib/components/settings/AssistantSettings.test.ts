@@ -1,0 +1,50 @@
+import { fireEvent, render, screen } from '@testing-library/svelte';
+import { describe, expect, it } from 'vitest';
+import AssistantSettings from './AssistantSettings.svelte';
+
+const network = { origin: 'https://archive.example.com', hostname: 'archive.example.com' };
+const loopback = { origin: 'http://127.0.0.1:8080', hostname: '127.0.0.1' };
+const choose = (name: string) => fireEvent.click(screen.getByRole('radio', { name }));
+const chosen = (name: string) => screen.getByRole('radio', { name }).getAttribute('aria-checked');
+
+describe('AssistantSettings', () => {
+  it('starts on another device, read only, when opened from a network address', () => {
+    const { container } = render(AssistantSettings, network);
+    expect(chosen('Another device')).toBe('true');
+    expect(chosen('Read only')).toBe('true');
+    expect(container.querySelector('pre')?.textContent).toContain("claude mcp add --transport http --scope user msgvault 'https://archive.example.com/mcp'");
+    expect(screen.getByRole('note').textContent).toContain('The /mcp address is read-only');
+    expect(screen.queryByText(/This address works only/)).toBeNull();
+  });
+
+  it('switches to the write catalog and keeps that choice for another client', async () => {
+    const { container } = render(AssistantSettings, network);
+    await choose('Read and write');
+    await choose('Codex');
+    expect(container.querySelector('pre')?.textContent).toContain("--url 'https://archive.example.com/mcp/writes'");
+    expect(screen.getByRole('note').textContent).toContain('msgvault serve --mcp-allow-writes');
+  });
+
+  it('links to the Grok Build install on msgvault’s computer', async () => {
+    render(AssistantSettings, loopback);
+    await choose('Grok Build (Cursor)');
+    expect(screen.getByRole('link', { name: 'Add to Grok Build (Cursor)' }).getAttribute('href'))
+      .toMatch(/^cursor:\/\/anysphere\.cursor-deeplink\/mcp\/install\?name=msgvault&config=/);
+  });
+
+  it('warns that a loopback address does not reach another device', async () => {
+    render(AssistantSettings, loopback);
+    expect(screen.queryByText(/This address works only/)).toBeNull();
+    await choose('Another device');
+    expect(screen.getByText(/This address works only on msgvault’s computer/)).toBeDefined();
+  });
+
+  it('hides the place choice for Claude Desktop and restores it afterwards', async () => {
+    render(AssistantSettings, network);
+    await choose('Claude Desktop');
+    expect(screen.queryByRole('radiogroup', { name: 'Connect from' })).toBeNull();
+    expect(screen.queryByRole('radiogroup', { name: 'Access' })).toBeNull();
+    await choose('Claude Code');
+    expect(chosen('Another device')).toBe('true');
+  });
+});

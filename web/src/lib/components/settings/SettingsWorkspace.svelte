@@ -56,6 +56,7 @@
     type CategoryID,
   } from '../../settings/layout';
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
+  import AssistantSettings from './AssistantSettings.svelte';
   import CardDAVSettingsWorkspace from './CardDAVSettingsWorkspace.svelte';
   import PeopleInferenceSettings from './PeopleInferenceSettings.svelte';
   import PersonEnrichmentProviderCard from './PersonEnrichmentProviderCard.svelte';
@@ -835,6 +836,8 @@
           <fieldset class="settings-fields" disabled={saving || restarting}>
           {#if activeId === 'overview'}
             {@render featureStatus(features)}
+          {:else if activeId === 'assistants'}
+            <AssistantSettings origin={window.location.origin} hostname={window.location.hostname} />
           {:else if activeId === 'carddav'}
             <CardDAVSettingsWorkspace
               {onStatusChange}

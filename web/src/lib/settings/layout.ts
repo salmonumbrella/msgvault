@@ -7,6 +7,7 @@ export const RAIL = [
   { id: 'search', label: 'Search by meaning' },
   { id: 'people_catalog', label: 'People' },
   { id: 'tasks', label: 'Connections' },
+  { id: 'assistants', label: 'Assistants' },
   { id: 'carddav', label: 'Contacts' },
   { id: 'sources', label: 'Sources' },
   { id: 'advanced', label: 'Advanced' },
