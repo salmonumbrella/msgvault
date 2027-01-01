@@ -628,10 +628,8 @@ files and meeting activity when meetings exist.
 
 ### Groups, contact lists, and the archive {#people-list-groups}
 
-These controls work on saved people only. Choose **Filter → Saved** or any
-profile filter to see them.
-
-Press a choice in the row above the list:
+Press a choice in the row above the list to open saved people. Over the ranked
+list, none is pressed.
 
 - **All** shows all your saved people.
 - **On a contact list** shows everyone you plan to keep in touch with.
@@ -639,7 +637,7 @@ Press a choice in the row above the list:
   it holds.
 
 Only one choice is pressed at a time. Your search and profile filters stay on
-and narrow it further. Someone on a contact list has it beside their name, such
+and narrow it further. Saved people show their contact list by their name, such
 as "List B", or "Every 45 days" if the interval isn't one of the lists.
 
 To see who you archived, choose **Filter → Archived people**. The row of choices
@@ -647,7 +645,7 @@ is hidden there. Archived people are left out of the other saved-people views
 and the group counts, but they can still appear in search and in ranked results
 such as **Closest**.
 
-To change several people at once, select them and use the bar at the bottom:
+To change several saved people, select them here and use the bar at the bottom:
 
 | Press | What happens | What **Undo** does |
 |---|---|---|
