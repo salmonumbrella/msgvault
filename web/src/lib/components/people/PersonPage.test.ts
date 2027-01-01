@@ -344,10 +344,9 @@ it('reports a stale header edit in the header while Details is open', async () =
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }
 });
 
-it('shows the new reminder after a list change and hides it if the next reread fails', async () => {
+async function renderReminder(contactState: (writes: number) => Response | Promise<Response>, current: object[] = []) {
   const saved = { id: 7, revision: 1, display_name: 'Avery Example', participant_ids: [], vcard_uid: 'person-7', created_at: when, updated_at: when };
   const definition = frequencyDefinition();
-  let current: object[] = [];
   const writes: Request[] = [];
   const client = createAPIClient(async input => {
     const request = input instanceof Request ? input : new Request(input);
@@ -361,14 +360,26 @@ it('shows the new reminder after a list change and hides it if the next reread f
     if (path === '/api/v1/people/7/profile') return Response.json(emptyProfile(saved), { headers: { ETag: '"person-7-r1"' } });
     if (path === '/api/v1/people/7/attributes') return Response.json({ person_id: 7, attributes: [{ definition, current }] });
     if (path === '/api/v1/attribute-definitions') return Response.json({ definitions: [definition] });
-    if (path === '/api/v1/people/7/contact-state' && writes.length === 2) return new Response(null, { status: 500 });
-    if (path === '/api/v1/people/7/contact-state') return Response.json({ person_id: 7, computed_at: when, interaction_count: 1, stale: false, cadence_status: 'overdue', ...(current.length ? { last_contact_at: '2020-01-01T12:00:00Z', cadence_due_at: '2020-03-01T12:00:00Z' } : {}) });
+    if (path === '/api/v1/people/7/contact-state') return contactState(writes.length);
     if (path === '/api/v1/people/7/employments') return Response.json({ employments: [] });
     return meetingFixtureResponse(path) ?? Response.json({ rows: [] });
   });
   const controller = new RelationshipsController(client, () => 'UTC'), directory = new DirectoryController(client);
   await directory.loadSelection(7);
   const view = render(PersonPage, { props: { client, directory, controller, target: null, durablePersonID: 7, filesOpen: false, predicate: {}, onFilesToggle: vi.fn(), onFiltersChange: vi.fn(), onReconcilePersonMerge: context => controller.reconcilePersonMerge(context) } });
+  return { view, directory, controller, writes };
+}
+
+function contactResponse(status: 'unknown' | 'overdue' | 'ok') {
+  const dates = status === 'ok'
+    ? { last_contact_at: new Date().toISOString(), cadence_due_at: new Date(Date.now() + 60 * 86_400_000).toISOString() }
+    : { last_contact_at: '2020-01-01T12:00:00Z', cadence_due_at: '2020-03-01T12:00:00Z' };
+  return Response.json({ person_id: 7, computed_at: when, interaction_count: 1, stale: false, cadence_status: status, ...(status === 'unknown' ? {} : dates) });
+}
+
+it('shows the new reminder after a list change and hides it if the next reread fails', async () => {
+  const { view, directory, controller, writes } = await renderReminder(count =>
+    count === 2 ? new Response(null, { status: 500 }) : contactResponse(count ? 'overdue' : 'unknown'));
   try {
     await fireEvent.click(screen.getByRole('button', { name: 'Keep in touch' }));
     await fireEvent.click(screen.getByRole('menuitemradio', { name: 'List B · Every 2 months' }));
@@ -382,5 +393,34 @@ it('shows the new reminder after a list change and hides it if the next reread f
     expect(screen.getByRole('button', { name: 'List A' }).title).toContain('Due date unknown');
     expect(screen.queryByText(/Reach out/)).toBeNull();
     expect(view.container.querySelector('.kit-avatar__ring-arc')).toBeNull();
+  } finally { view.unmount(); controller.destroy(); directory.destroy(); }
+});
+
+it('refreshes the reminder on focus without blocking a save or overwriting its result', async () => {
+  let finishRead!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { finishRead = resolve; });
+  const read = vi.fn((): Response | Promise<Response> => contactResponse('overdue'));
+  const { view, directory, controller, writes } = await renderReminder(read, [
+    { id: 11, definition_id: 3, value: { type: 'integer', integer: 60 } },
+  ]);
+  try {
+    await screen.findByText(/Reach out:/);
+
+    read.mockReturnValueOnce(contactResponse('ok'));
+    window.dispatchEvent(new Event('focus'));
+    await waitFor(() => expect(screen.queryByText(/Reach out:/)).toBeNull());
+
+    read.mockClear().mockReturnValueOnce(pending);
+    window.dispatchEvent(new Event('focus'));
+    await waitFor(() => expect(read).toHaveBeenCalledOnce());
+    await fireEvent.click(screen.getByRole('button', { name: 'List B' }));
+    await fireEvent.click(screen.getByRole('menuitemradio', { name: 'List A · Every 3 weeks' }));
+    await screen.findByText(/Reach out:/);
+    expect(writes).toHaveLength(1);
+    await act(async () => {
+      finishRead(contactResponse('ok'));
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(screen.getByText(/Reach out:/)).toBeTruthy();
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }
 });

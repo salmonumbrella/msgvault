@@ -142,6 +142,15 @@ export class DirectoryProfileController {
     this.reloadAbort?.abort();
     this.settleMutation?.();
   }
+  private readContactState(client: APIClient) {
+    return settle(generatedGetPersonContactState({ id: this.personID }, client));
+  }
+  async refreshContactState(): Promise<void> {
+    if (this.disposed || this.reloadPending) return;
+    const generation = ++this.generation;
+    const { data } = await this.readContactState(this.client);
+    if (data && generation === this.generation) this.publish(data);
+  }
   async reload(resolveDraft = true): Promise<DirectoryProfileOperationResult> {
     while (this.mutationPending && !this.disposed) {
       if (resolveDraft) return { ok: false, code: 'mutation_in_progress' };
@@ -165,7 +174,7 @@ export class DirectoryProfileController {
         settle(generatedGetPersonStructuredProfile({ id: this.personID }, requestOptions)),
         settle(generatedListPersonAttributes({ id: this.personID }, { history: true }, requestOptions)),
         settle(generatedListAttributeDefinitions({ object_type: 'person', include_hidden: true }, requestOptions)),
-        settle(generatedGetPersonContactState({ id: this.personID }, requestOptions)),
+        this.readContactState(requestOptions),
       ]);
       if (this.disposed || abort.signal.aborted || generation !== this.generation)
         return { ok: false, code: 'reload_in_progress' };
@@ -200,16 +209,13 @@ export class DirectoryProfileController {
           this.definitionsError = null;
         } else this.definitionsError = failureMessage(definitions.error, definitions.response?.status ?? 0);
       }
-      if (contactState.data) {
-        this.bundle = { ...this.bundle, contactState: contactState.data };
-        delete errors.contactState;
-      } else errors.contactState = failureMessage(contactState.error, contactState.response?.status ?? 0);
+      if (!contactState.data) errors.contactState = failureMessage(contactState.error, contactState.response?.status ?? 0);
       this.bundle = { ...this.bundle, personNotFound: !person.data && person.response?.status === 404, errors };
       if (resolveDraft && (this.draft?.kind !== 'createDefinition' || definitionsGeneration === this.definitionsGeneration)) this.resolveReloadDraft(
         { person, structuredProfile, attributes, definitions },
         { personReady, structuredProfileReady, attributesReady, definitionsReady },
       );
-      this.publish();
+      this.publish(contactState.data);
       return { ok: true };
     } finally {
       if (generation === this.generation) this.reloadPending = false;
@@ -673,7 +679,11 @@ export class DirectoryProfileController {
       (this.conflict?.code === 'person_revision_conflict' || this.conflict?.code === 'precondition_required')
     );
   }
-  private publish(): void {
+  private publish(contactState?: DirectoryReadBundle['contactState']): void {
+    if (contactState) {
+      this.bundle = { ...this.bundle, contactState, errors: { ...this.bundle.errors } };
+      delete this.bundle.errors.contactState;
+    }
     const etags = { ...this.bundle.etags };
     if (this.personETag === null) delete etags.person;
     else etags.person = this.personETag;
