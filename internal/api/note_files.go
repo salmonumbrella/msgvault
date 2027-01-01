@@ -7,11 +7,11 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/msgvault/internal/api/apiwire"
+	"go.kenn.io/msgvault/internal/api/directory"
 	"go.kenn.io/msgvault/internal/export"
 	"go.kenn.io/msgvault/internal/store"
 )
@@ -60,8 +60,8 @@ func isNoteFileUpload(r *http.Request) bool {
 }
 
 func (s *Server) handleNoteFile(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
+	id, err := directory.PositivePathID(r)
+	if err != nil {
 		apiwire.WriteError(w, http.StatusBadRequest, "invalid_id", "ID must be a positive integer")
 		return
 	}
@@ -106,10 +106,6 @@ func (s *Server) uploadNoteFile(w http.ResponseWriter, r *http.Request, st noteF
 		return
 	}
 	defer func() { _ = file.Close() }()
-	if header.Size > MaxNoteFileBytes {
-		writeNoteFileError(w, export.ErrAttachmentTooLarge)
-		return
-	}
 	mimeType := noteFileTypes[strings.ToLower(filepath.Ext(header.Filename))]
 	if mimeType == "" {
 		apiwire.WriteError(w, http.StatusUnsupportedMediaType, "unsupported_file_type", "Only PDF, PNG, JPEG, GIF, WebP, text, Markdown and CSV files can be attached.")

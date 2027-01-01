@@ -1225,7 +1225,8 @@ These owner-only operations manage [dated notes](usage/people.md#keep-dated-note
   end in `.pdf`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.txt`, `.md`, or
   `.csv`; any other returns 415. The server sets the type from that ending and
   doesn't check the contents. A file over 50 MiB returns 413, and an unknown
-  note returns 404.
+  note returns 404. Uploading the same bytes with the same filename to the
+  same note returns the existing file. A different filename adds a second file.
 - `GET /api/v1/days/entries/files/{id}/content` downloads a file, and
   `DELETE /api/v1/days/entries/files/{id}` removes it from its note.
 

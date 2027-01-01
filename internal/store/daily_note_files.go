@@ -52,7 +52,9 @@ func (s *Store) AddDailyNoteEntryFileContext(ctx context.Context, entryID int64,
 		var err error
 		file, _, err = scanNoteFile(tx.QueryRowContext(ctx, `INSERT INTO daily_note_entry_files
 			(entry_id, content_hash, storage_path, filename, mime_type, size_bytes)
-			VALUES (?, ?, ?, ?, ?, ?) RETURNING `+noteFileColumns, entryID, hash, path, name, mimeType, size))
+			VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT (entry_id, content_hash, filename) DO UPDATE SET filename = excluded.filename
+			RETURNING `+noteFileColumns, entryID, hash, path, name, mimeType, size))
 		return err
 	})
 	return file, err

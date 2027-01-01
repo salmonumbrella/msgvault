@@ -3622,7 +3622,7 @@ CREATE TABLE IF NOT EXISTS daily_note_entry_files (
     size_bytes   BIGINT NOT NULL,
     created_at   TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
-CREATE INDEX IF NOT EXISTS idx_daily_note_entry_files_entry ON daily_note_entry_files(entry_id, id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_daily_note_entry_files_entry ON daily_note_entry_files(entry_id, content_hash, filename);
 CREATE INDEX IF NOT EXISTS idx_daily_note_entry_files_hash ON daily_note_entry_files(content_hash);
 CREATE INDEX IF NOT EXISTS idx_daily_note_entry_files_path ON daily_note_entry_files(storage_path);
 
