@@ -88,9 +88,11 @@ counts are printed to stderr.`,
 				return fmt.Errorf("write export counts: %w", err)
 			}
 			if written == 0 && output != "" {
-				_, err = fmt.Fprintln(cmd.ErrOrStderr(), "No file was saved.")
+				if _, err := fmt.Fprintln(cmd.ErrOrStderr(), "No file was saved."); err != nil {
+					return fmt.Errorf("write export notice: %w", err)
+				}
 			}
-			return err
+			return nil
 		},
 	}
 	cmd.Flags().StringArrayVar(&ids, "id", nil, "ID of a saved person (repeat for up to 500 people)")
