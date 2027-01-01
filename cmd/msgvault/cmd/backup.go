@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -205,6 +206,7 @@ func runBackupVerify(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	noteLocalBackupRepo(cmd, state)
 	r, err := backup.Open(repo)
 	if err != nil {
 		return fmt.Errorf("opening backup repository: %w", err)
@@ -256,6 +258,7 @@ func runBackupRestore(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	noteLocalBackupRepo(cmd, state)
 	r, err := backup.Open(repo)
 	if err != nil {
 		return fmt.Errorf("opening backup repository: %w", err)
@@ -411,7 +414,7 @@ func runBackupCreate(cmd *cobra.Command, args []string) error {
 			if err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Running on the remote server %s. Repository paths are on that server. This machine's MSGVAULT_BACKUP_REPO and [backup] repo are ignored.\n", endpoint)
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Using the remote server %s. Repository paths are on that server. This machine's MSGVAULT_BACKUP_REPO and [backup] repo are ignored.\n", endpoint)
 		}
 		// The subprocess's own stdout is a pipe back to the daemon, never a
 		// real terminal, so its own auto-detection would always fall back to
@@ -420,7 +423,7 @@ func runBackupCreate(cmd *cobra.Command, args []string) error {
 		if err := backupcmd.ResolveClientProgressFlag(cmd); err != nil {
 			return err
 		}
-		if !remote {
+		if _, set := os.LookupEnv("MSGVAULT_BACKUP_REPO"); !remote && set {
 			// The scanner inherits the daemon's environment, which can
 			// differ from the shell that selected this repository.
 			repo, err := resolveBackupRepo(backupCreateRepo, state.cfg)

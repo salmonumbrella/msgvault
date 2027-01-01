@@ -20,23 +20,35 @@ import (
 )
 
 func TestBackupCreateLocalRepo(t *testing.T) {
+	const unset = "<unset>"
 	chosen := t.TempDir()
 	for _, tc := range []struct {
-		name, env, flag, want string
+		name, config, env, flag, want string
 	}{
-		{"environment", chosen, "", chosen},
-		{"explicit", "chosen", "explicit", "explicit"},
-		{"relative", "relative", "", "relative"},
-		{"cleared", "", "", ""},
+		{"daemon default", "", unset, "", ""},
+		{"configured", "configured", unset, "", ""},
+		{"flag only", "configured", unset, "explicit", "explicit"},
+		{"environment", "configured", chosen, "", chosen},
+		{"explicit", "configured", "chosen", "explicit", "explicit"},
+		{"relative", "configured", "relative", "", "relative"},
+		{"cleared", "configured", "", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
-			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[backup]\nrepo = 'configured'\n"), 0o600))
+			cfg := fmt.Sprintf("[backup]\nrepo = %q\n", tc.config)
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(cfg), 0o600))
 			t.Setenv("MSGVAULT_BACKUP_REPO", tc.env)
+			if tc.env == unset {
+				require.NoError(t, os.Unsetenv("MSGVAULT_BACKUP_REPO"))
+			}
 			cwd, err := os.Getwd()
 			require.NoError(t, err)
 			server, requests := newDaemonCLIRunnerTestServer(t, func(req daemonCLIRunTestRequest) {
-				assert.Contains(t, req.Args, "--repo="+tc.want)
+				if tc.want == "" {
+					assert.NotContains(t, strings.Join(req.Args, " "), "--repo")
+				} else {
+					assert.Contains(t, req.Args, "--repo="+tc.want)
+				}
 				assert.Equal(t, cwd, req.Cwd)
 			})
 			writeStatsHTTPDaemonRuntime(t, home, server)
@@ -94,7 +106,7 @@ func TestBackupCreateRemoteLocation(t *testing.T) {
 			var stderr bytes.Buffer
 			err := executeRootForTest(t.Context(), nil, io.Discard, &stderr, "--home", home, "backup", "create")
 			require.Error(t, err)
-			assert.Contains(t, stderr.String(), "remote server "+server.URL)
+			assert.Contains(t, stderr.String(), "Using the remote server "+server.URL)
 			assert.Equal(t, 1, strings.Count(stderr.String(), "Error:"), stderr.String())
 			if failure == "child" {
 				require.ErrorIs(t, err, errCLISubprocessProxied)
@@ -108,10 +120,22 @@ func TestBackupLocalLocation(t *testing.T) {
 	server, requests := newDaemonCLIRunnerTestServer(t, nil)
 	for _, local := range []bool{false, true} {
 		home := backupRemoteHome(t, server.URL)
-		for _, sub := range []string{"init", "list"} {
+		for _, sub := range []string{"init", "list", "verify", "restore"} {
 			var stdout, stderr bytes.Buffer
-			err := executeRootForTest(t.Context(), nil, &stdout, &stderr, "--home", home, fmt.Sprintf("--local=%t", local), "backup", sub)
-			require.NoError(t, err)
+			missing := sub == "verify" || sub == "restore"
+			args := []string{"--home", home, fmt.Sprintf("--local=%t", local), "backup", sub}
+			if missing {
+				args = append(args, "--repo", filepath.Join(home, "missing"))
+			}
+			if sub == "restore" {
+				args = append(args, "--target", t.TempDir())
+			}
+			err := executeRootForTest(t.Context(), nil, &stdout, &stderr, args...)
+			if missing {
+				require.ErrorContains(t, err, "opening backup repository")
+			} else {
+				require.NoError(t, err)
+			}
 			assert.NotContains(t, stdout.String(), "this machine")
 			assert.Equal(t, !local, strings.Contains(stderr.String(), "this machine"), sub)
 		}
@@ -142,7 +166,6 @@ func TestBackupRepoBuiltCLI(t *testing.T) {
 		// The test context is canceled before cleanup.
 		run(context.WithoutCancel(t.Context()), "", "daemon", "stop")
 	})
-	run(t.Context(), "", "init-db")
 	run(t.Context(), "", "backup", "init")
 	run(t.Context(), chosen, "backup", "init")
 	run(t.Context(), "", "daemon", "start")

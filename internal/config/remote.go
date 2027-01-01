@@ -26,7 +26,7 @@ func (c *Config) RemoteEndpoint() (*url.URL, error) {
 		return nil, fmt.Errorf("remote url: %w", err)
 	}
 	if u.Scheme == "http" && (!r.AllowInsecure || r.Certificate != "") {
-		return nil, errors.New("HTTPS required for remote connections (allow_insecure permits HTTP only without a certificate)")
+		return nil, fmt.Errorf("HTTPS required for remote connections to %s (allow_insecure permits HTTP only without a certificate)", u)
 	}
 	if r.CredentialProvider != nil {
 		if err := validateSecretCommand(r.CredentialProvider); err != nil {

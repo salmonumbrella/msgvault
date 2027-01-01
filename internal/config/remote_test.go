@@ -78,8 +78,14 @@ credential_provider = ["example-helper"]
 url = "https://work.example.test"
 credential_provider = ["example-helper"]
 `), 0o600))
-	t.Setenv("MSGVAULT_REMOTE_URL", "https://mail.example.test:8443")
+	t.Setenv("MSGVAULT_REMOTE_URL", "http://mail.example.test:8080")
 	cfg, err := Load("", home)
+	require.NoError(t, err)
+	_, err = cfg.RemoteEndpoint()
+	require.ErrorContains(t, err, "HTTPS required for remote connections to http://mail.example.test:8080")
+
+	t.Setenv("MSGVAULT_REMOTE_URL", "https://mail.example.test:8443")
+	cfg, err = Load("", home)
 	require.NoError(t, err)
 	_, err = cfg.RemoteEndpoint()
 	require.ErrorContains(t, err, "another origin")

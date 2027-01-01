@@ -1620,9 +1620,10 @@ workflow, see [Backup](/docs/usage/backup/).
 | `zstd_level` | `0` | Compression level for backup pack files. `0` uses msgvault's built-in default; otherwise use `1` through `19` |
 
 `MSGVAULT_BACKUP_REPO` overrides `[backup].repo` and `--repo` overrides both.
-An empty variable clears the configured path. For local `backup create`, set
-the variable in the shell running msgvault. For remote `backup create`, the
-server supplies the default and `--repo` names a directory on that server.
+If the variable is set but empty, backup commands that need a repository fail
+unless you pass `--repo`. Local `backup create` reads the variable from the shell
+that runs it, then from the daemon's environment. Remote `backup create` uses the
+server's settings, and `--repo` names a directory on that server.
 
 ### `[remote]`
 

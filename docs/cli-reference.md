@@ -3921,14 +3921,20 @@ msgvault backup verify --repo ~/Backups/msgvault
 msgvault backup restore --target ~/msgvault-restored --repo ~/Backups/msgvault
 ```
 
-`backup init`, `list`, `verify`, and `restore` always run on this machine.
-They use `--repo`, then `MSGVAULT_BACKUP_REPO`, then `[backup].repo` in
-`config.toml`. Running `backup init` leaves `config.toml` unchanged.
+`backup init`, `list`, `verify`, and `restore` always run on this machine, and
+say so on stderr when a remote server is configured. They use `--repo`, then
+`MSGVAULT_BACKUP_REPO`, then `[backup].repo` in `config.toml`. Running
+`backup init` leaves `config.toml` unchanged.
 
 `backup create` uses the selected daemon to take a consistent SQLite snapshot.
-With a local daemon it uses the same repository settings as `backup list`.
-With a remote daemon it uses the server's default repository unless you pass
-`--repo` with a path on the server.
+It chooses the repository this way:
+
+- **Local daemon:** `--repo` wins, then `MSGVAULT_BACKUP_REPO` from the shell
+  that runs the command. If that shell doesn't set the variable, the daemon uses
+  the value from its own environment, then `[backup].repo`. A variable that is
+  set but empty is an error unless you pass `--repo`.
+- **Remote server:** the command names the server on stderr and uses the server's
+  default repository. Pass `--repo` to name another directory on that server.
 
 ### backup init
 
@@ -4555,8 +4561,10 @@ You can pass an internal numeric ID or a Gmail message ID. See
 
 ## create-subset
 
-Run this command on the daemon host. If you have a remote server configured,
-use `msgvault --local create-subset` on that host.
+`create-subset` is the deprecated name of `msgvault export subset`.
+
+The command refuses to run with a remote server configured. Use
+`msgvault --local export subset` on the machine that holds the archive.
 
 Create a new SQLite archive containing a chosen number of your most recent
 messages and the records they reference. The output directory gets its own
@@ -4566,7 +4574,7 @@ source home; the command reports how many distinct files were omitted. Use a
 full backup or the original home when the recipient needs the attachment bytes.
 
 ```bash
-msgvault create-subset --output ./subset-vault --rows 1000
+msgvault export subset --output ./subset-vault --rows 1000
 MSGVAULT_HOME=./subset-vault msgvault tui
 ```
 
