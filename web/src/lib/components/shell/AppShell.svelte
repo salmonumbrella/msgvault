@@ -1336,7 +1336,12 @@
     resyncEditableScope();
     const unregister = commandRegistry.flatMap((command) =>
       command.scopes.flatMap((scope) =>
-        command.combos.map((combo) => appShortcuts.register(combo, command.run, { scope, description: command.label }))),
+        command.combos.map((combo) => appShortcuts.register(combo, command.run, {
+          scope, description: command.label,
+          enabled: command.id === 'duplicate-merge' || command.id === 'duplicate-separate'
+            ? () => reviewingDuplicates() && directoryReviewController.canSeparate
+            : undefined,
+        }))),
     );
     return () => {
       disposed = true;

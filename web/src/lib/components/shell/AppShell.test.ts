@@ -4176,6 +4176,8 @@ it('decides duplicate pairs from the keyboard, once per press', async () => {
     const radio = screen.getByRole<HTMLInputElement>('radio', { name: 'Synthetic One' });
     radio.focus();
     await press('ArrowDown');
+    await press('ArrowRight');
+    await press('ArrowLeft');
     expect(open()).toBe('duplicate-17');
     await press('l');
     await screen.findByRole('button', { name: 'Undo' });
@@ -4184,6 +4186,13 @@ it('decides duplicate pairs from the keyboard, once per press', async () => {
     await waitFor(() => expect(undo()).toBeNull());
     expect(open()).toBe('duplicate-17');
 
+    for (const key of ['ArrowRight', 'ArrowLeft', 'L', 'H']) {
+      await ready();
+      await press(key, { shiftKey: key.length === 1 }, document.body);
+      const merging = key === 'ArrowRight' || key === 'L';
+      expect.soft(screen.queryByText(merging ? 'Merging into Synthetic One' : 'Keep separate queued'), key).toBeTruthy();
+      await press('z');
+    }
     await ready();
     await press('l');
     for (let held = 0; held < 3; held++) await press('l', { repeat: true });
@@ -4192,6 +4201,9 @@ it('decides duplicate pairs from the keyboard, once per press', async () => {
     expect(posts).toEqual([]);
     await fireEvent(window, new Event('pagehide'));
     await waitFor(() => expect(posts).toEqual(['/api/v1/people/7/merge']));
+    state.commitNavigation({ workspace: 'relationships', peopleDuplicates: false });
+    await tick();
+    for (const key of ['ArrowLeft', 'ArrowRight']) expect(await press(key, {}, document.body)).toBe(true);
   } finally { rendered.unmount(); state.destroy(); dismissFlash(); }
 });
 
@@ -4414,7 +4426,7 @@ it.each([
       await screen.findByRole('button', { name: 'Keep separate' });
     } else if (outcome === 'person_merge_required') {
       finish(Response.json({ error: 'person_merge_required' }, { status: 409 }));
-      await waitFor(() => expect(document.querySelector('.kit-flash-banner')?.textContent).toContain('This pair changed. Compare it again.'));
+      await waitFor(() => expect(document.querySelector('.kit-flash-banner')?.textContent).toContain('That pair changed, so your decision was not saved.'));
       dismissFlash();
     } else {
       finish(Response.json({ candidate: { ...pair, state: 'rejected' }, identity_revision: 1, cache_state: 'ready' }));

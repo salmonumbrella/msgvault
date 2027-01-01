@@ -884,7 +884,8 @@ Tab keeps its normal browser meaning. Outside inputs and content viewers:
 | Key | Action |
 |---|---|
 | `j` / `k`, `↓` / `↑` | Move to the next or previous row; in Messages, `↑` from the first row moves to the column headers, where `←` / `→` pick a column, `Enter` sorts by **Time**, and `↓` returns to the rows; in Possible duplicates, open the next or previous pair |
-| `H` / `L` | Open the previous or next item in the reader; in Possible duplicates, keep the open pair separate or merge it |
+| `H` / `L` | Open the previous or next item in the reader |
+| `H` / `←`, `L` / `→` | In Possible duplicates, keep the open pair separate or merge it. On **Check carefully**, press the merge key twice |
 | `z` | In Possible duplicates, undo the last decision before it is saved |
 | `Home` / `End` | Move to the first or last row |
 | `PgUp` / `PgDn` | Move up or down one page |

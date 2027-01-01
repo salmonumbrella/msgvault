@@ -1,3 +1,4 @@
+import { duplicateArchive, savedPair } from '../components/people/duplicates.test-support';
 import { candidate, requestOf } from './entity-fixtures.test-support';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -25,6 +26,45 @@ const saved = { ...candidate(17), left_kind: 'person', left_id: 7, right_kind: '
 const merge = { survivor: { person: person(7), etag: '"person-7-r4"' }, absorbed: { person: person(9), etag: '"person-9-r2"' } };
 
 describe('DirectoryReviewController', () => {
+  it('refreshes the open review even when the token is unchanged', async () => {
+    const row = savedPair(17, 7, 9, 'likely');
+    const updated = savedPair(17, 7, 9, 'check_carefully');
+    const { controller } = duplicateArchive({ rows: [updated] });
+    try {
+      await controller.openPair(row);
+      await controller.loadIdentityPage();
+      controller.pressMerge();
+      expect(controller.armed).toBe(true);
+    } finally { controller.destroy(); }
+  });
+
+  it.each([true, false])('prioritizes open senders, opened before queue starts=%s', async early => {
+    const rows = [1, 3, 5].map(id => ({ ...candidate(id), left_id: id, right_id: id + 1 }));
+    const { controller, requests } = duplicateArchive({ rows });
+    controller.rows = rows;
+    try {
+      if (early) await controller.openPair(rows[2]);
+      controller.requestSummaries();
+      if (!early) await controller.openPair(rows[2]);
+      const expected = early ? [5, 6] : [1, 5, 6];
+      await vi.waitFor(() => expect(requests.length).toBeGreaterThanOrEqual(expected.length));
+      expect(requests.slice(0, expected.length).map(r => Number(r.url.split('/').at(-1)))).toEqual(expected);
+    } finally { controller.destroy(); }
+  });
+
+  it('restores the chosen keeper on undo', async () => {
+    const row = savedPair(17, 7, 9);
+    const { controller } = duplicateArchive({ rows: [row] });
+    controller.rows = [row];
+    try {
+      await controller.openPair(row);
+      controller.chooseKeeper(9);
+      await controller.queueDecision(row, 'accept');
+      controller.undoDecision();
+      await vi.waitFor(() => expect(controller.merge?.survivor.person.id).toBe(9));
+    } finally { controller.destroy(); }
+  });
+
   it('merges saved people once with the displayed revisions without accepting the candidate', async () => {
     const requests: Request[] = [];
     const controller = new DirectoryReviewController(createAPIClient(async input => {
@@ -220,7 +260,7 @@ describe('DirectoryReviewController', () => {
       if (path.endsWith('/match-candidates')) return page([{ ...bound, review_token: 'updated' }]);
       if (path.endsWith('/identities')) return Response.json({}, { status: 503 });
       const id = Number(path.split('/').at(-2));
-      return Response.json({ person: person(id) }, { headers: { ETag: `"person-${id}-r${person(id).revision}"` } });
+      return Response.json({ person: person(id, undefined, []) }, { headers: { ETag: `"person-${id}-r${person(id).revision}"` } });
     });
     const controller = new DirectoryReviewController(createAPIClient(fetch));
     controller.rows = [bound];
@@ -250,7 +290,7 @@ describe('DirectoryReviewController', () => {
       if (path.endsWith('/identities')) return Response.json({ identities: [] });
       if (path.endsWith('/profile')) {
         const id = Number(path.split('/').at(-2)), revision = writes ? 6 : 4;
-        return Response.json({ person: person(id, revision) }, { headers: { ETag: `"person-${id}-r${revision}"` } });
+        return Response.json({ person: person(id, revision, []) }, { headers: { ETag: `"person-${id}-r${revision}"` } });
       }
       return page([{ ...saved, review_token: 'updated' }]);
     }));
@@ -260,9 +300,9 @@ describe('DirectoryReviewController', () => {
       controller.chooseKeeper(9);
       await controller.queueDecision(saved, 'accept');
       await controller.settleDecision();
-      await vi.waitFor(() => expect(controller.merge?.survivor.etag).toBe('"person-7-r6"'));
+      await vi.waitFor(() => expect(controller.merge?.survivor.etag).toBe('"person-9-r6"'));
       expect(controller.selected?.review_token).toBe('updated');
-      expect(controller.decisionError).toBe('One of these people changed. Check the updated comparison, then decide.');
+      expect(controller.decisionError).toBe('One of these people changed, so nothing was merged.');
       expect(writes).toBe(1);
     } finally { controller.destroy(); }
   });
@@ -276,7 +316,7 @@ describe('DirectoryReviewController', () => {
       await controller.queueDecision(saved, 'accept', merge);
       await controller.queueDecision(next, 'accept', { survivor: merge.absorbed, absorbed: { person: person(11), etag: '"person-11-r2"' } });
       expect(controller.pending).toBeUndefined();
-      expect(controller.decisionError).toBe('This pair changed. Compare it again.');
+      expect(controller.decisionError).toBe('That pair changed, so your decision was not saved.');
     } finally { controller.destroy(); }
   });
 
@@ -289,7 +329,7 @@ describe('DirectoryReviewController', () => {
       if (path.endsWith('/identities')) return Response.json({ identities: [] });
       if (path.endsWith('/profile')) {
         const id = Number(path.split('/').at(-2)), revision = merged ? 6 : 4;
-        return Response.json({ person: person(id, revision) }, { headers: { ETag: `"person-${id}-r${revision}"` } });
+        return Response.json({ person: person(id, revision, []) }, { headers: { ETag: `"person-${id}-r${revision}"` } });
       }
       return page(merged ? [{ ...next, left_id: keep, review_token: 'after' }] : [first, next]);
     }));
@@ -342,6 +382,8 @@ describe('DirectoryReviewController', () => {
       const result = await controller.settleDecision();
       expect(accepts).toEqual(right === 7 ? [{ review_token: 'fresh' }] : []);
       expect(result).toMatchObject({ ok: true, identityRevision: right === 7 ? 9 : 8 });
+      expect(controller.status).toBe(right === 7 ? 'Profiles merged into Synthetic One.' :
+        'Profiles merged into Synthetic One. Choose Merge on this pair to record it.');
     } finally { controller.destroy(); }
   });
 
@@ -396,7 +438,7 @@ describe('DirectoryReviewController', () => {
           await expect(decision).resolves.toMatchObject({ ok: false, kind: 'error', status: 503, message: 'Decision unavailable' });
           expect(controller.decisionError).toBe('Decision unavailable');
         } else {
-          expect(controller.decisionError).toBe('This pair changed. Compare it again.');
+          expect(controller.decisionError).toBe('That pair changed, so your decision was not saved.');
         }
         expect(controller.identityState).toBe('accepted');
         expect(controller.offset).toBe(0);
@@ -456,7 +498,7 @@ it.each(['restoration', 'stale token'] as const)('refreshes evidence through %s'
     } else {
       await expect(settle(controller, 1, 'accept')).resolves.toMatchObject({ ok: false, kind: 'stale', status: 409 });
       expect(writes).toHaveLength(1);
-      expect(controller.decisionError).toBe('This pair changed. Compare it again.');
+      expect(controller.decisionError).toBe('That pair changed, so your decision was not saved.');
       expect(controller.pageError).toBeNull();
     }
     await vi.waitFor(() => expect(controller.rows[0]?.review_token).toBe('fresh-token'));

@@ -21,9 +21,9 @@ export const COMMAND_DEFINITIONS = [
   command('timeline-around', 'Show activity around the focused Timeline entry', [], 'Navigate', false, ['root'], ['a']),
   command('clear-selection', 'Clear selection', ['x'], 'Selection'),
   command('undo-decision', 'Undo the last duplicate decision before it is saved', ['z'], 'Review'),
-  // Help only: the reader keys above decide pairs while Possible duplicates is open.
-  command('duplicate-merge', 'Merge the open possible duplicate', [], 'Review', false, ['root'], ['l']),
-  command('duplicate-separate', 'Keep the open possible duplicate separate', [], 'Review', false, ['root'], ['h']),
+  // The reader commands above also handle plain L and H during duplicate review.
+  command('duplicate-merge', 'Merge the open possible duplicate', ['arrowright', 'shift+l'], 'Review', false, ['root'], ['l', 'arrowright']),
+  command('duplicate-separate', 'Keep the open possible duplicate separate', ['arrowleft', 'shift+h'], 'Review', false, ['root'], ['h', 'arrowleft']),
   command('review-delete-selected', 'Review selected messages for deletion', ['d'], 'Safety', true),
   command('review-delete-matching', 'Review all matching messages for deletion', ['shift+d'], 'Safety', true),
   command('open-filters', 'Open filters', ['f'], 'Analyze'),

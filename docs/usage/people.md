@@ -399,7 +399,8 @@ profiles requires a separate [person merge](#merge-duplicate-profiles-and-revers
    people's details appear side by side, differences first. Details that match
    fold into one **Same** line. On a phone, **Back to list** returns to the pairs.
 2. For two saved people, check **Person to keep**. msgvault preselects the one
-   with more details.
+   with more details, counting each linked contact once. On a tie, it prefers
+   a display name beyond initials, then the lower person ID.
 3. Read **After the merge**, then choose **Merge into** that person or
    **Keep separate**.
 
@@ -422,14 +423,15 @@ merge of two saved people; **History** in Possible duplicates doesn't list it.
 | Key | Action |
 |---|---|
 | `J` / `K`, `↓` / `↑` | Open the next or previous pair |
-| `L` | Merge; on **Check carefully**, press it twice |
-| `H` | Keep separate |
+| `L` / `→` | Merge the open pair. On **Check carefully**, press twice |
+| `H` / `←` | Keep the open pair separate |
 | `Z` | Undo, while **Undo** is showing |
 
-If a pair changed since you opened it, msgvault asks you to compare it again
-instead of saving your decision. Some pairs, such as one with an address-book
-card, may only offer **Keep separate**. Under **Evidence and notes** you can add
-a note. For two saved people, it's saved only with **Keep separate**.
+If a pair changed since you opened it, msgvault tells you the decision wasn't
+saved. If the pair is still listed, compare it again. Some pairs, such as one
+with an address-book card, may only offer **Keep separate**. Under **Evidence
+and notes** you can add a note. For two saved people, it's saved only with
+**Keep separate**.
 
 Review notes are private profile data. Avoid putting unnecessary personal
 details in them. For the matching CLI and token-guarded API, see the

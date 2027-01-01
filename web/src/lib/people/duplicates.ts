@@ -1,4 +1,4 @@
-import type { IdentityMatchCandidate, PersonIdentifier, PersonIdentity, StructuredPersonProfile } from '../api/generated/models';
+import type { IdentityMatchCandidate, PersonContactPoint, PersonIdentifier, PersonIdentity, StructuredPersonProfile } from '../api/generated/models';
 import { nameText, dateLabel, dateText } from '../directory/contact-labels';
 import { personName } from '../directory/person-merge';
 import { postalAddressText } from '../directory/postal-address';
@@ -60,16 +60,20 @@ function values(side: ComparisonSide) {
     if (!result.has(field)) result.set(field, new Map());
     result.get(field)!.set(key.trim().toLowerCase(), value.trim());
   }
-  function contact(kind: string, value: string, normalized?: string) {
+  function contact(kind: string, value: string, point?: PersonContactPoint) {
     const field = kind === 'email' || kind === 'phone' ? kind : 'other';
-    add(field, field === 'other' ? `${kind}: ${value}` : value, addressKey(kind, normalized || value));
+    const key = addressKey(kind, point?.normalized_value || value);
+    if (field !== 'other') return add(field, value, key);
+    const scope = [point?.service_slug, point?.scope_kind, point?.scope_value].filter(Boolean).join(' · ');
+    const suffix = scope ? ` · ${scope}` : '';
+    add(field, `${kind}: ${value}${suffix}`, key + suffix);
   }
   if (side && side !== 'failed') {
     if ('person' in side) {
       add('name', side.person.display_name ?? '');
       for (const name of side.names ?? []) add('name', nameText(name));
       for (const link of side.identities ?? []) contact(link.kind, link.value);
-      for (const point of side.contact_points ?? []) contact(point.address_kind, point.original_value, point.normalized_value);
+      for (const point of side.contact_points ?? []) contact(point.address_kind, point.original_value, point);
       for (const address of side.addresses ?? []) add('address', postalAddressText(address));
       for (const date of side.dates ?? []) add('dates', `${dateLabel(date)}: ${dateText(date)}`);
       for (const category of side.categories ?? []) add('categories', category.original_value, category.normalized_value);
@@ -92,8 +96,12 @@ export function comparisonRows(left: ComparisonSide, right: ComparisonSide) {
 }
 
 export function suggestKeeper(left: SavedSide, right: SavedSide): number {
-  const score = (side: SavedSide) => [...values(side).values()].reduce((sum, row) => sum + row.size, 0);
-  const diff = score(left) - score(right);
+  const score = (side: SavedSide) => [...values(side).values()].reduce((sum, row) => sum + row.size, side.person.participant_ids?.length ?? 0);
+  const hasName = (side: SavedSide) => {
+    const name = side.person.display_name?.trim();
+    return name && !/^(?:\p{L}[.\s]+)*\p{L}\.?$|^\p{Lu}{2,3}$/u.test(name) ? 1 : 0;
+  };
+  const diff = score(left) - score(right) || hasName(left) - hasName(right);
   return diff === 0 ? Math.min(left.person.id, right.person.id) : diff > 0 ? left.person.id : right.person.id;
 }
 
