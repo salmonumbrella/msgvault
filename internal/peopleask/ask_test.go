@@ -116,6 +116,7 @@ func TestAskWorkedOutPlaces(t *testing.T) {
 		{"in the USA", []int64{1, 2, 3}},
 		{"place:USA", []int64{1, 2, 3}},
 		{"Who works at United Airlines?", nil},
+		{`"United"`, nil},
 		{"Who is Carol?", nil},
 		{"Who is Victoria?", []int64{4}},
 		{"Who works at Texas Instruments?", []int64{5}},
@@ -125,9 +126,20 @@ func TestAskWorkedOutPlaces(t *testing.T) {
 		{"Who is at Austin?", []int64{2}},
 	})
 	checkAnswers(t, []store.AskProfile{
+		people[1],
+		profile(5, "Pat", field("place", "Austin, TX"), place("Austin, Texas, United States"), field("organization", "United Airlines")),
+	}, []askCase{
+		{"Who in Texas works at United?", []int64{5}},
+		{`"United" Austin`, []int64{5}},
+	})
+	checkAnswers(t, []store.AskProfile{
 		profile(1, "Ana", field("place", "Lisbon"), place("Lisbon, Lisbon, Portugal")),
 		profile(2, "Ben", field("place", "Austin"), field("note", "golf")),
-	}, []askCase{{"Who in Portugal loves golf?", []int64{1}}})
+		profile(3, "Lee", field("note", "Portugal")),
+	}, []askCase{
+		{"Who in Portugal loves golf?", []int64{1}},
+		{"I'm going to Portugal. Who do I know there?", []int64{1}},
+	})
 	checkAnswers(t, people[:1], []askCase{{"in the United States of America", []int64{1}}})
 	checkAnswers(t, []store.AskProfile{profile(1, "Sam", field("place", "US"))}, []askCase{
 		{"place:us", []int64{1}},
