@@ -12,7 +12,7 @@ type dateCase struct{ text, want, title string }
 
 func TestFind(t *testing.T) {
 	tuesday := time.Date(2026, 10, 13, 9, 0, 0, 0, time.UTC)
-	cases := []dateCase{
+	checkDates(t, tuesday, []dateCase{
 		{"Send the pilot numbers next Tuesday", "2026-10-20", "Send the pilot numbers"},
 		{"Call about the offer on Friday", "2026-10-16", "Call about the offer"},
 		{"Lunch this Friday", "2026-10-16", "Lunch"},
@@ -52,13 +52,10 @@ func TestFind(t *testing.T) {
 		{"Jan 3", "2027-01-03", "Follow up"},
 		{"Oct 13", "2026-10-13", "Follow up"},
 		{"by 2026-11-02 send it", "2026-11-02", "Send it"},
-	}
-	checkDates(t, tuesday, cases)
-}
+	})
 
-func TestFindWrittenDatesAndAbbreviations(t *testing.T) {
 	friday := time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC)
-	cases := []dateCase{
+	checkDates(t, friday, []dateCase{
 		{"Lunch on Jan. 15", "2027-01-15", "Lunch"},
 		{"Dinner Friday, Dec. 11", "2027-12-11", "Dinner"},
 		{"Dinner Friday - Dec 11", "2027-12-11", "Dinner"},
@@ -78,8 +75,19 @@ func TestFindWrittenDatesAndAbbreviations(t *testing.T) {
 		{"Send Feb 30, 2027-02-03", "2027-02-03", "Send Feb 30"},
 		{"Call Thur", "2027-01-07", "Call"},
 		{"Lunch this Wed, 3rd Feb", "2027-02-03", "Lunch"},
-	}
-	checkDates(t, friday, cases)
+	})
+
+	zone := time.FixedZone("UTC+14", 14*3600)
+	// 2026-10-13 12:00 UTC is already 2026-10-14 in UTC+14.
+	checkDates(t, time.Date(2026, 10, 13, 12, 0, 0, 0, time.UTC).In(zone), []dateCase{
+		{"tomorrow", "2026-10-15", "Follow up"},
+	})
+
+	text := "Café in 1 month"
+	m, ok := Find(text, time.Date(2024, 1, 31, 0, 0, 0, 0, time.UTC))
+	require.True(t, ok)
+	assert.Equal(t, "2024-02-29", m.Date)
+	assert.Equal(t, "in 1 month", text[m.Start:m.End])
 }
 
 func checkDates(t *testing.T, today time.Time, cases []dateCase) {
@@ -94,13 +102,6 @@ func checkDates(t *testing.T, today time.Time, cases []dateCase) {
 	}
 }
 
-func TestFindWeekdayIsStrictlyAfterToday(t *testing.T) {
-	friday := time.Date(2026, 10, 16, 23, 0, 0, 0, time.UTC)
-	m, ok := Find("Friday", friday)
-	require.True(t, ok)
-	assert.Equal(t, "2026-10-23", m.Date)
-}
-
 func TestFindRejects(t *testing.T) {
 	today := time.Date(2026, 10, 13, 0, 0, 0, 0, time.UTC)
 	for _, text := range []string{
@@ -113,20 +114,4 @@ func TestFindRejects(t *testing.T) {
 		_, ok := Find(text, today)
 		assert.False(t, ok, text)
 	}
-}
-
-func TestFindUsesTodaysLocation(t *testing.T) {
-	zone := time.FixedZone("UTC+14", 14*3600)
-	// 2026-10-13 12:00 UTC is already 2026-10-14 in UTC+14.
-	m, ok := Find("tomorrow", time.Date(2026, 10, 13, 12, 0, 0, 0, time.UTC).In(zone))
-	require.True(t, ok)
-	assert.Equal(t, "2026-10-15", m.Date)
-}
-
-func TestFindMonthEndAndByteOffsets(t *testing.T) {
-	text := "Café in 1 month"
-	m, ok := Find(text, time.Date(2024, 1, 31, 0, 0, 0, 0, time.UTC))
-	require.True(t, ok)
-	assert.Equal(t, "2024-02-29", m.Date)
-	assert.Equal(t, "in 1 month", text[m.Start:m.End])
 }

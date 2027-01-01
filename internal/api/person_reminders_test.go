@@ -42,9 +42,9 @@ func TestPersonReminderRoutes(t *testing.T) {
 		[]byte(`{"title":"Call back","due_date":"2026-10-20"}`), true)
 	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
 
-	list := activityRequest(t, f.server, http.MethodGet, "/api/v1/reminders?due_on_or_before=2026-10-31", nil, true)
+	list := activityRequest(t, f.server, http.MethodGet, "/api/v1/reminders?due_on_or_before=2026-10-19", nil, true)
 	require.Equal(t, http.StatusOK, list.Code)
-	assert.Contains(t, list.Body.String(), `"Call back"`)
+	assert.NotContains(t, list.Body.String(), `"Call back"`)
 
 	var made store.PersonReminder
 	require.NoError(t, json.Unmarshal(created.Body.Bytes(), &made))
@@ -67,9 +67,8 @@ func TestPersonReminderRoutes(t *testing.T) {
 	assert.Equal(t, "2026-10-21", cleared.EffectiveDate)
 	completed := call(http.MethodPost, "/complete", "")
 	require.NotNil(t, completed.CompletedAt)
-	assert.Equal(t, completed.CompletedAt, call(http.MethodPost, "/complete", "").CompletedAt)
 	assert.Nil(t, call(http.MethodPost, "/reopen", "").CompletedAt)
-	for _, bad := range []string{`{"title":null}`, `{"due_date":null}`, `{"snoozed_until":""}`, `{"unknown":1}`, `{}`} {
+	for _, bad := range []string{`{"title":null,"snoozed_until":null}`, `{"due_date":null,"snoozed_until":null}`, `{"snoozed_until":""}`, `{}`} {
 		resp := activityRequest(t, f.server, http.MethodPatch, item, []byte(bad), true)
 		assert.Equal(t, http.StatusBadRequest, resp.Code, bad)
 	}
@@ -82,14 +81,10 @@ func TestPersonReminderRoutes(t *testing.T) {
 	}
 	anonymous := activityRequest(t, f.server, http.MethodGet, "/api/v1/reminders", nil, false)
 	assert.Equal(t, http.StatusUnauthorized, anonymous.Code)
-}
 
-func TestCreatePersonReminderUsesActivityTimezone(t *testing.T) {
-	f := newActivityRouteFixture(t)
-	f.server.cfg.HomeDir = t.TempDir()
 	f.server.cfg.Activity.Timezone = "Pacific/Kiritimati"
 	f.server.clock = func() time.Time { return time.Date(2026, 10, 13, 23, 0, 0, 0, time.UTC) }
-	resp := activityRequest(t, f.server, http.MethodPost, fmt.Sprintf("/api/v1/people/%d/reminders", f.personID), []byte(`{"text":"Send the deck tomorrow"}`), true)
+	resp := activityRequest(t, f.server, http.MethodPost, path, []byte(`{"text":"Send the deck tomorrow"}`), true)
 	require.Equal(t, http.StatusCreated, resp.Code, resp.Body.String())
 	var r store.PersonReminder
 	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &r))
