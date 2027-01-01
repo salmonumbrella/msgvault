@@ -73,7 +73,7 @@ it('shows what a stored lookup found, that it was not saved, and its source', as
   await renderDetails([], { research: [lookup([{ decision_key: 'd1', target_kind: 'employment', target_key: 'system:employment', label: 'Role', value: 'Engineer at Example', action: 'retained', citation_ids: [9] }])] });
   const research = within(screen.getByRole('region', { name: 'Research' }));
   expect(await research.findByText('Engineer at Example')).toBeDefined();
-  expect(research.getByText(/Not saved from this lookup/)).toBeDefined();
+  expect(research.getByText(/Nothing was saved from this lookup/)).toBeDefined();
   expect(research.getByRole('link', { name: 'Alex Example' }).getAttribute('href')).toBe('https://directory.example.test/alex');
 });
 
