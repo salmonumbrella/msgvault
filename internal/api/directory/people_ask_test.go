@@ -1,7 +1,10 @@
 package directory_test
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -13,6 +16,7 @@ import (
 	"go.kenn.io/msgvault/internal/peopleask"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/activityrepo"
+	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/activityfixture"
 )
 
@@ -74,4 +78,71 @@ func TestAskPeople(t *testing.T) {
 			assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		}
 	}
+}
+
+func TestAskPeopleByMessages(t *testing.T) {
+	t.Parallel()
+	srv, st := newOrganizationTestServerWithStore(t)
+	ctx := t.Context()
+	src, err := st.GetOrCreateSource("gmail", "owner@example.test")
+	require.NoError(t, err)
+	require.NoError(t, st.AddAccountIdentity(src.ID, "owner@example.test", "manual"))
+	conv, err := st.EnsureConversation(ctx, src.ID, "dinner", "Dinner")
+	require.NoError(t, err)
+	newest := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	add := func(key, from string, date time.Time) int64 {
+		sender, err := st.EnsureParticipant(from, "", "example.test")
+		require.NoError(t, err)
+		id, err := st.UpsertMessage(&store.Message{
+			ConversationID: conv, SourceID: src.ID, SourceMessageID: key, MessageType: "email",
+			SenderID: sql.NullInt64{Int64: sender, Valid: true},
+			Subject:  sql.NullString{String: "Natural wine", Valid: true},
+			SentAt:   sql.NullTime{Time: date, Valid: true},
+		})
+		require.NoError(t, err)
+		require.NoError(t, st.UpsertFTS(id, "Natural wine", "", "", "", ""))
+		return id
+	}
+	ana, err := st.EnsureParticipant("ana@example.test", "Ana", "example.test")
+	require.NoError(t, err)
+	person, _, err := st.CreatePersonFromParticipantContext(ctx, ana)
+	require.NoError(t, err)
+	add("a", "ana@example.test", newest.Add(-time.Hour))
+	id := add("b", "ana@example.test", newest)
+	owner, err := st.EnsureParticipant("owner@example.test", "Owner", "example.test")
+	require.NoError(t, err)
+	_, _, err = st.CreatePersonFromParticipantContext(ctx, owner)
+	require.NoError(t, err)
+	add("c", "owner@example.test", newest)
+	add("d", "guest@example.test", newest)
+	w := organizationRequest(t, srv, http.MethodPost, directory.PeoplePath+"/ask", []byte(`{"question":"Who loves natural wine?"}`), "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var answer peopleask.Answer
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &answer))
+	require.Len(t, answer.Results, 1, answer)
+	assert.Equal(t, person.ID, answer.Results[0].Person.ID)
+	assert.Equal(t, &peopleask.MessageEvidence{Count: 2, MessageID: id, SentAt: &newest, Subject: "Natural wine"}, answer.Results[0].Messages)
+	assert.Equal(t, []string{"natural", "wine"}, answer.MessageTerms)
+	assert.Nil(t, answer.Lanes)
+}
+
+type failedTopicSearch struct{ *store.Store }
+
+func (failedTopicSearch) SearchTopicMessageIDsContext(context.Context, []string, *time.Time, *time.Time, int) ([]int64, int64, bool, error) {
+	return nil, 0, false, errors.New("search failed")
+}
+
+func TestAskPeopleSearchFailure(t *testing.T) {
+	t.Parallel()
+	st := testutil.NewTestStore(t)
+	srv := newDirectoryHTTPServer(t, failedTopicSearch{st})
+	person, err := st.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: "Ana", Address: "Porto"})
+	require.NoError(t, err)
+	w := organizationRequest(t, srv, http.MethodPost, directory.PeoplePath+"/ask", []byte(`{"question":"Porto"}`), "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var a peopleask.Answer
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &a))
+	require.Len(t, a.Results, 1)
+	assert.Equal(t, person.ID, a.Results[0].Person.ID)
+	assert.Equal(t, &peopleask.Lanes{Messages: "unavailable"}, a.Lanes)
 }

@@ -1,4 +1,4 @@
-// Package peopleask answers questions locally from curated profiles.
+// Package peopleask answers questions locally from saved profiles and messages.
 package peopleask
 
 import (
@@ -338,4 +338,33 @@ func facets(f store.AskField) iter.Seq2[Facet, span] {
 			}
 		}
 	}
+}
+
+func (q *question) messageTerms(text string, profiles []store.AskProfile) []string {
+	if len(q.terms) == 0 || q.usesRequestWords() {
+		return nil
+	}
+	for _, p := range profiles {
+		for _, name := range p.Names {
+			if name != "" && len(find(text, name, false)) > 0 {
+				return nil
+			}
+		}
+	}
+	var terms []string
+	for i, forms := range q.terms {
+		term := forms[0]
+		if i >= q.phrases {
+			if slices.ContainsFunc(forms, func(s string) bool { return s == "write" || s == "wrote" || s == "mention" }) {
+				continue
+			}
+			for _, form := range forms[1:] {
+				if len(form) < len(term) && strings.HasPrefix(forms[0], form) {
+					term = form
+				}
+			}
+		}
+		terms = append(terms, term)
+	}
+	return terms
 }

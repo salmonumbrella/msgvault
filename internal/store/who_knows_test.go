@@ -261,6 +261,11 @@ func TestTopicAuthorsResolvesPeopleClustersOwnerAutomationAndOneWay(t *testing.T
 
 	bobMsg := msg(mailSrc.ID, convMail, "bob-1", "email", bobID, false, "dev.lists.example.test")
 	ownerAliasMsg := msg(mailSrc.ID, convMail, "owner-alt-1", "email", ownerAliasID, false, "")
+	robot, err := st.EnsureParticipant("sender@example.test", "Sender", "example.test")
+	require.NoError(err)
+	flagged := msg(mailSrc.ID, convMail, "flagged", "email", robot, false, "")
+	require.NoError(st.SetMessageMetadataContext(ctx, flagged, sql.NullString{String: `{"automated":true}`, Valid: true}))
+	other := msg(mailSrc.ID, convMail, "other", "email", robot, false, "")
 	noreplyMsg := msg(mailSrc.ID, convMail, "bot-1", "email", botID, false, "")
 	githubBotMsg := msg(mailSrc.ID, convMail, "gh-bot-1", "email", githubBotID, false, "")
 	githubHumanMsg := msg(mailSrc.ID, convMail, "gh-erin-1", "email", githubHumanID, false, "")
@@ -284,7 +289,7 @@ func TestTopicAuthorsResolvesPeopleClustersOwnerAutomationAndOneWay(t *testing.T
 	assert.Contains(owner, ownerAliasID)
 
 	authors, err := st.TopicAuthorsContext(ctx, []int64{
-		aliceMsg, bobMsg, ownerAliasMsg, noreplyMsg, slackBotMsg, slackHumanMsg,
+		aliceMsg, bobMsg, ownerAliasMsg, noreplyMsg, other, slackBotMsg, slackHumanMsg,
 		slackUserBotMsg, slackJoinMsg, teamsAppMsg, teamsSysMsg, teamsHumanMsg,
 		githubBotMsg, githubHumanMsg,
 	}, owner)
@@ -304,6 +309,7 @@ func TestTopicAuthorsResolvesPeopleClustersOwnerAutomationAndOneWay(t *testing.T
 
 	assert.False(authors[ownerAliasMsg].Counts)
 	assert.False(authors[noreplyMsg].Counts)
+	assert.False(authors[other].Counts, "a message outside the matches identifies this sender as automated")
 	assert.False(authors[githubBotMsg].Counts)
 	assert.True(authors[githubHumanMsg].Counts)
 	assert.False(authors[slackBotMsg].Counts)

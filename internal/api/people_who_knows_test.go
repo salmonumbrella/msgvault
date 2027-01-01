@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -358,4 +359,45 @@ func TestWhoKnowsPoolLooksPastSendersThatDoNotCount(t *testing.T) {
 		}
 	}
 	assert.Equal([]int64{alice, again, bob}, wrote)
+}
+
+func TestAskMessagesLooksBeyondPoolAndCitesNewest(t *testing.T) {
+	require := require.New(t)
+	ctx := t.Context()
+	st := testutil.NewSQLiteTestStore(t)
+	src, err := st.GetOrCreateSource("gmail", "owner@example.test")
+	require.NoError(err)
+	conv, err := st.EnsureConversation(ctx, src.ID, "c1", "Storage")
+	require.NoError(err)
+	now := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+	add := func(key, from string, date time.Time) int64 {
+		sender, err := st.EnsureParticipant(from, "", "example.test")
+		require.NoError(err)
+		id, err := st.UpsertMessage(&store.Message{
+			ConversationID: conv, SourceID: src.ID, SourceMessageID: key, MessageType: "email",
+			SenderID: sql.NullInt64{Int64: sender, Valid: true},
+			Subject:  sql.NullString{String: "Storage", Valid: true},
+			SentAt:   sql.NullTime{Time: date, Valid: true},
+		})
+		require.NoError(err)
+		require.NoError(st.UpsertFTS(id, "Storage", "", "", "", ""))
+		return id
+	}
+	pid, err := st.EnsureParticipant("ana@example.test", "Ana", "example.test")
+	require.NoError(err)
+	person, _, err := st.CreatePersonFromParticipantContext(ctx, pid)
+	require.NoError(err)
+	add("older", "ana@example.test", now.AddDate(-4, 0, 0))
+	newest := add("newer", "ana@example.test", now.AddDate(-3, 0, 0))
+	for i := range WhoKnowsSearchPool + 1 {
+		key := strconv.Itoa(i)
+		add(key, "guest"+key+"@example.test", now)
+	}
+	srv := &Server{store: st, clock: func() time.Time { return now }, logger: testLogger()}
+	writers, lanes := srv.askMessages(ctx, []string{"storage"})
+	require.Nil(lanes)
+	require.Len(writers, 1)
+	assert.Equal(t, person.ID, writers[0].PersonID)
+	assert.Equal(t, newest, writers[0].Evidence.MessageID)
+	assert.Equal(t, 2, writers[0].Evidence.Count)
 }

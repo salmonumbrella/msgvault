@@ -37,8 +37,8 @@ func TestListAskProfiles(t *testing.T) {
 	require.Equal(t, person.ID, profiles[0].Summary.ID)
 	// Search the holder alone so the target's exact name doesn't take precedence.
 	profiles = profiles[:1]
-	assert.Zero(t, peopleask.Ask("person", profiles, time.Now()).Total)
-	assert.Equal(t, 1, peopleask.Ask(`"natural wine"`, profiles, time.Now()).Total)
+	assert.Zero(t, peopleask.Ask(t.Context(), "person", profiles, time.Now(), nil).Total)
+	assert.Equal(t, 1, peopleask.Ask(t.Context(), `"natural wine"`, profiles, time.Now(), nil).Total)
 	assert.Equal(t, []string{"linked@example.com"}, profiles[0].Emails)
 	assert.ElementsMatch(t, []store.AskField{
 		{Field: "place", Label: "Location", Text: "location"},
@@ -51,11 +51,11 @@ func TestListAskProfiles(t *testing.T) {
 		{Field: "attribute", Label: "Test backup", Text: "backup@example.org"},
 	}, profiles[0].Fields)
 	for query, label := range map[string]string{"Zelda": "Test mentor", "Kayaking": "Test pastime", "Expert": "Test level", "7": "Test level", "backup@example.org": "Test backup"} {
-		a := peopleask.Ask(query, profiles, time.Now())
+		a := peopleask.Ask(t.Context(), query, profiles, time.Now(), nil)
 		require.Len(t, a.Results, 1, query)
 		assert.Equal(t, []peopleask.MatchedField{{Field: "attribute", Label: label, Segments: []peopleask.Segment{{Text: query, Match: true}}}}, a.Results[0].Matched)
 	}
-	assert.Zero(t, peopleask.Ask("Beginner", profiles, time.Now()).Total)
+	assert.Zero(t, peopleask.Ask(t.Context(), "Beginner", profiles, time.Now(), nil).Total)
 }
 
 func addAskAttributes(t *testing.T, st *store.Store, id int64) {

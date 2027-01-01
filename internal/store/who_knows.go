@@ -319,7 +319,7 @@ func (s *Store) TopicAuthorsContext(ctx context.Context, messageIDs, owner []int
 		return out, nil
 	}
 	query := `SELECT m.id, m.conversation_id, COALESCE(m.is_from_me, FALSE), COALESCE(m.list_id, '') <> '',
-			(` + s.automatedMessageFlagSQL("m") + ` OR ` + automatedParticipantSQL("p") + ` OR ` + s.automatedSenderFlagSQL("p") + `),
+			(` + s.automatedMessageFlagSQL("m") + ` OR ` + automatedParticipantSQL("p") + `),
 			(` + s.discordSystemMessageSQL("m") + ` OR ` + s.chatwootNonAuthoredMetadataSQL("m") + `),
 			COALESCE(m.message_type, ''), COALESCE(m.sent_at, m.received_at, m.internal_date), COALESCE(m.subject, ''), src.source_type,
 			p.id, COALESCE(p.email_address, '')
@@ -544,7 +544,7 @@ func (s *Store) topicContactsContext(ctx context.Context, bySender map[int64]int
 			AND m.deleted_at IS NULL AND m.deleted_from_source_at IS NULL
 			AND ` + FullMessageWhere("m") + `
 			AND NOT ` + s.activityUnsentSQL()
-	query := `WITH RECURSIVE ` + topicFamilyCTEs("", "p.id IN ("+directoryPlaceholders(len(senders))+")") + `,
+	query := `WITH RECURSIVE ` + topicFamilyCTEs("", "p.id IN ("+directoryPlaceholders(len(senders))+") AND NOT "+s.automatedSenderFlagSQL("p")) + `,
 		keyed(seed, family_key) AS (
 			SELECT seed, MIN(id) FROM family GROUP BY seed
 		), owner_seed(seed) AS (

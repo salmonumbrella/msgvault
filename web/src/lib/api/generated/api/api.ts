@@ -3320,7 +3320,7 @@ export const createPerson = (
   );
 };
 /**
- * Search saved profiles locally, including Notes and How we met. Only the owner can ask. No model is needed. Returns up to 30 people with the matching text marked, the total count and suggestions for narrowing longer lists.
+ * Search saved profiles locally, including Notes and How we met. Topic questions also search email and chat sent by saved people in searchable conversations. Email sender addresses are unverified and quoted replies can match. Only the owner can ask. No model is needed. Returns up to 30 people with profile highlights or message evidence, the total count and suggestions for narrowing longer lists.
  * @summary Ask about saved people
  */
 export const askPeople = (

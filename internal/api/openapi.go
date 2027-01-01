@@ -1021,6 +1021,9 @@ func applyClientCodegenExtensions(doc *huma.OpenAPI) {
 			}
 		}
 	}
+	if lanes := schemas["AskLanes"]; lanes != nil {
+		setEnumNames(lanes.Properties["messages"], qualifiedEnumNames("AskLanesMessages", []string{"partial", "unavailable"}))
+	}
 	if recording := schemas["MessageRecording"]; recording != nil {
 		setEnumNames(recording.Properties["state"], qualifiedEnumNames("MessageRecordingState",
 			mediasearch.RecordingStates()))
