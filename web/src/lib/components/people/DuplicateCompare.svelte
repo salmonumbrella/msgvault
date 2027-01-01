@@ -32,6 +32,8 @@
     const name = data && data !== 'failed' && 'person' in data ? personName(data.person) : summaryName(controller.summaries.get(key));
     return { which, data, id, key, name };
   }));
+  /** Both senders can already be one person, as after a merge whose pair was never recorded. */
+  const onePerson = $derived(!history && sides[0]!.id && sides[0]!.id === sides[1]!.id ? sides[0]!.name : '');
   const loading = $derived(sides.some(side => !side.data));
   const rows = $derived(comparisonRows(sides[0]!.data, sides[1]!.data));
   const different = $derived(rows.filter(row => !row.same));
@@ -125,6 +127,7 @@
           <span>{reason()}</span>
         </div>
         {#if candidate.review?.cautions.length}<p class="warning">{candidate.review.cautions.join(' · ')}</p>{/if}
+        {#if onePerson}<p class="warning">Both already belong to {onePerson}. Merge only records the pair, linking the two senders. Keep separate adds no link; both stay with {onePerson}.</p>{/if}
         {#if !history && blockerLine(candidate.blocker)}<p class="warning">{blockerLine(candidate.blocker)}</p>{/if}
       </header>
 

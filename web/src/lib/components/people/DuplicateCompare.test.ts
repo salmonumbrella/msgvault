@@ -73,6 +73,13 @@ it.each([
   expect(screen.queryByText('Notes are saved only with Keep separate.') !== null).toBe(dropped);
 });
 
+it('says an open pair is already one person, and what each choice then does', async () => {
+  await open({ ...senders(7, 7), actionable: true, blocker: undefined });
+  expect(await screen.findByText(
+    'Both already belong to Person 7. Merge only records the pair, linking the two senders. Keep separate adds no link; both stay with Person 7.',
+  )).toBeDefined();
+});
+
 it('keeps the other side and Keep separate when one profile fails, and retries', async () => {
   const failProfiles = new Set([9]);
   await open(savedPair(17, 7, 9), { failProfiles });

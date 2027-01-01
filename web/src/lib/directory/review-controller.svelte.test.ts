@@ -382,8 +382,7 @@ describe('DirectoryReviewController', () => {
       const result = await controller.settleDecision();
       expect(accepts).toEqual(right === 7 ? [{ review_token: 'fresh' }] : []);
       expect(result).toMatchObject({ ok: true, identityRevision: right === 7 ? 9 : 8 });
-      expect(controller.status).toBe(right === 7 ? 'Profiles merged into Synthetic One.' :
-        'Profiles merged into Synthetic One. Choose Merge on this pair to record it.');
+      expect(controller.status).toBe('Profiles merged into Synthetic One.');
     } finally { controller.destroy(); }
   });
 

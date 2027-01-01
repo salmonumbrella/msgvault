@@ -496,10 +496,8 @@ export class DirectoryReviewController {
       this.decisionDrafts.delete(id);
       if (this.isReviewContextCurrent(context)) {
         if (!success) this.rows = this.rows.map(row => row.id === id ? decided : row);
-        if (success) {
-          this.status = `Profiles merged into ${personName(success.survivor)}.`;
-          if (senderPair && !recorded) this.status += ' Choose Merge on this pair to record it.';
-        } else this.status = decided.state === 'rejected' ? 'Kept separate.' : decided.application_pending ? 'Merge pending.' : 'Merged.';
+        if (success) this.status = `Profiles merged into ${personName(success.survivor)}.`;
+        else this.status = decided.state === 'rejected' ? 'Kept separate.' : decided.application_pending ? 'Merge pending.' : 'Merged.';
       }
       result = { ok: true, candidate: decided, cacheState: data.cache_state, identityRevision: data.identity_revision, merge: success };
       await Promise.resolve().then(() => this.onSettled(result!)).catch(() => undefined);
