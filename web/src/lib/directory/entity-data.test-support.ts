@@ -22,6 +22,10 @@ export function directoryPerson(id: number, overrides: Partial<DirectoryPersonSu
   return { id, revision: detail.revision, display_name: detail.display_name, categories: [], organizations: [], carddav_bindings: [], contact_state: 'active', vcard_uid: detail.vcard_uid, ...overrides };
 }
 
+export function overduePerson(id: number, display_name: string | undefined, days_overdue: number): DirectoryPersonSummary {
+  return directoryPerson(id, { display_name, cadence: { status: 'overdue', stale: false, days_overdue } });
+}
+
 export function relationshipType(overrides: Partial<RelationshipType> = {}): RelationshipType {
   return {
     id: 31, revision: 1, slug: 'mentor', forward_label: 'mentors', reverse_label: 'is mentored by',

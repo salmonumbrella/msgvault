@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dateWhat, dateWhen, dayLine, noDueDate, pastDue } from './words';
+import { dateWhen, dayLine, noDueDate, pastDue } from './words';
 
 const birthday = { person_id: 1, date_kind: 'birthday', days_until: 7, on: '2027-01-08' };
 const anniversary = { ...birthday, date_kind: 'anniversary' };
@@ -17,13 +17,6 @@ describe('Pulse labels', () => {
     expect(dateWhen({ ...birthday, days_until: 0 })).toBe('Today');
     expect(dateWhen({ ...birthday, days_until: 1 })).toBe('Tomorrow');
     expect(dateWhen(birthday)).toBe('Friday, Jan 8');
-  });
-
-  it('names standard and custom dates', () => {
-    expect(dateWhat(birthday)).toBe('Birthday');
-    expect(dateWhat(anniversary)).toBe('Anniversary');
-    expect(dateWhat({ ...birthday, date_kind: 'custom', label: 'Graduation' })).toBe('Graduation');
-    expect(dateWhat({ ...birthday, date_kind: 'custom' })).toBe('Date');
   });
 
   it('counts only the dates shown and uses the full overdue count', () => {

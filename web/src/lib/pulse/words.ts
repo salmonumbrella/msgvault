@@ -1,5 +1,4 @@
 import type { DirectoryCadenceCoverage, UpcomingPersonDate } from '../api/generated/models';
-import { DATE_LABELS } from '../directory/dates';
 import { plural } from '../operations/labels';
 import { dayHeading } from '../timeline/format';
 
@@ -14,10 +13,6 @@ export function dateWhen(date: UpcomingPersonDate): string {
   if (date.days_until === 0) return 'Today';
   if (date.days_until === 1) return 'Tomorrow';
   return dayHeading(date.on, date.on.slice(0, 4));
-}
-
-export function dateWhat(date: UpcomingPersonDate): string {
-  return DATE_LABELS[date.date_kind] ?? (date.label || 'Date');
 }
 
 export function noDueDate(count: number): string {

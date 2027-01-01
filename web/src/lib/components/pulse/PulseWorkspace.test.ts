@@ -1,13 +1,11 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createAPIClient } from '../../api/client';
-import type { DirectoryPersonSummary, PulseResponse } from '../../api/generated/models';
-import { directoryPerson } from '../../directory/entity-data.test-support';
+import type { PulseResponse } from '../../api/generated/models';
+import { overduePerson } from '../../directory/entity-data.test-support';
 import PulseWorkspace from './PulseWorkspace.svelte';
 
-function person(id: number, display_name?: string): DirectoryPersonSummary {
-  return directoryPerson(id, { display_name, cadence: { status: 'overdue', stale: false, days_overdue: 22 } });
-}
+const person = (id: number, display_name?: string) => overduePerson(id, display_name, 22);
 
 const birthday = { person_id: 1, display_name: 'Ada', date_kind: 'birthday', on: '2027-01-08', days_until: 7 };
 const coverage = { total: 3, no_list: 1, scheduled: 2, overdue: 1, unknown: 0 };
@@ -133,14 +131,15 @@ describe('Pulse workspace', () => {
     await screen.findByText('2 overdue');
     expect(screen.queryByText('Birthdays and dates')).toBeNull();
     await fireEvent.click(button('Load more'));
-    // Disabling it would drop keyboard focus, so it stays enabled and a second press requests nothing.
-    expect(button('Loading…').hasAttribute('disabled')).toBe(false);
+    // Natively disabling it would drop keyboard focus, and a second press requests nothing.
+    expect(button('Loading…').getAttribute('aria-disabled')).toBe('true');
     await fireEvent.click(button('Loading…'));
     expect(requests).toHaveLength(2);
     const url = new URL(requests[1]!.url);
     expect(url.pathname).toBe('/api/v1/people/directory');
     expect(Object.fromEntries(url.searchParams)).toEqual({ cadence: 'overdue', sort: 'most_overdue', cursor: 'next+page' });
-    finishPage(Response.json({ people: [person(4, 'Cal')] }));
+    // A person whose due date moved between the two requests is sent again.
+    finishPage(Response.json({ people: [person(3), person(4, 'Cal')] }));
     await screen.findByText('Cal');
     expect(screen.getAllByRole('listitem').map((row) => row.textContent)).toMatchObject([
       expect.stringContaining('Unnamed person'), expect.stringContaining('Cal'),
@@ -156,26 +155,54 @@ describe('Pulse workspace', () => {
     expect(button('Load more')).toBeTruthy();
   });
 
-  it('retries from page one after a later page fails on the same day', async () => {
+  it.each(['Try again', 'the next refresh'])('keeps the rows when a later page fails, then starts at page one on %s', async (recovery) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     let pages = 0;
-    setup((url) => {
+    const { requests } = setup((url) => {
       if (url.pathname === '/api/v1/pulse') return Response.json(firstPage);
-      return ++pages === 1 ? Response.json({ people: [person(4, 'Cal')], next_cursor: 'third' }) : failed();
+      return ++pages === 2 ? failed() : Response.json({ people: [person(4, 'Cal')], next_cursor: 'third' });
     });
     await fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
     await screen.findByText('Cal');
     await fireEvent.click(button('Load more'));
     await screen.findByText('Could not load more people');
-    await fireEvent.click(button('Try again'));
+    expect(screen.getByText('Cal')).toBeTruthy();
+    if (recovery === 'Try again') await fireEvent.click(button(recovery));
+    else await vi.advanceTimersByTimeAsync(60_000);
     await vi.waitFor(() => expect(screen.queryByText('Cal')).toBeNull());
-    expect(button('Load more')).toBeTruthy();
+    expect(screen.queryByText('Could not load more people')).toBeNull();
+    await fireEvent.click(button('Load more'));
+    await screen.findByText('Cal');
+    expect(new URL(requests.at(-1)!.url).searchParams.get('cursor')).toBe('next+page');
   });
 
-  it('shows a person once when the next page sends them again', async () => {
-    setup((url) => Response.json(url.pathname === '/api/v1/pulse' ? firstPage : { people: [person(3), person(4, 'Cal')] }));
-    await fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+  it('holds Load more, focus and all, while a refresh runs and after it fails', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const refreshes: ((response: Response) => void)[] = [];
+    let loads = 0;
+    const { requests } = setup((url) => {
+      if (url.pathname !== '/api/v1/pulse') return Response.json({ people: [person(4, 'Cal')] });
+      return ++loads === 1 ? Response.json(firstPage) : new Promise((resolve) => { refreshes.push(resolve); });
+    });
+    const more = await screen.findByRole('button', { name: 'Load more' });
+    more.focus();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(more.getAttribute('aria-disabled')).toBe('true');
+    expect(document.activeElement).toBe(more);
+    await fireEvent.click(more);
+    expect(requests).toHaveLength(2);
+    refreshes[0]!(failed());
+    await screen.findByText('Could not load Pulse');
+    // The next refresh leaves the notice up until it has an answer.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(screen.getByText('Could not load Pulse')).toBeTruthy();
+    refreshes[1]!(failed());
+    await vi.waitFor(() => expect(more.getAttribute('aria-disabled')).not.toBe('true'));
+    expect(button('Load more')).toBe(more);
+    expect(document.activeElement).toBe(more);
+    await fireEvent.click(more);
     await screen.findByText('Cal');
-    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    expect(screen.queryByText('Could not load Pulse')).toBeNull();
   });
 
   it.each([
@@ -196,17 +223,6 @@ describe('Pulse workspace', () => {
     await vi.waitFor(() => expect(screen.queryByText('Ada')).toBeNull());
     await fireEvent.click(document.activeElement!);
     expect(onOpenPerson).toHaveBeenCalledWith(id);
-  });
-
-  it('retains rows on a stale cursor and retries from page one', async () => {
-    let retried = false;
-    setup((url) => url.pathname === '/api/v1/pulse' ? Response.json(retried ? pulse : firstPage) : failed());
-    await fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
-    await screen.findByText('Could not load more people');
-    expect(screen.getByText('Unnamed person')).toBeTruthy();
-    retried = true;
-    await fireEvent.click(button('Try again'));
-    await screen.findByText('Ada');
   });
 
   it('refreshes while visible and retains the previous day on failure until retry', async () => {

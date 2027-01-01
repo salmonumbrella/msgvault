@@ -12,7 +12,7 @@
   import type { PersonProfilePatchRequest } from '../../directory/models';
   import type { DirectoryProfileController } from '../../directory/profile-controller.svelte';
   import { CONTACT_LABELS } from '../../directory/contact-labels';
-  import { DATE_LABELS } from '../../directory/dates';
+  import { dateName } from '../../directory/dates';
   import { postalAddressText } from '../../directory/postal-address';
   import AttributeEditor from '../directory/AttributeEditor.svelte';
   import { displayAttributeValue, joinDefinitions, isAttributeRevealed, supportedAttribute, canAddAttribute, canEditAttribute, canCloseAttribute } from '../directory/attribute-value';
@@ -82,7 +82,7 @@
         id: `dates:${date.envelope.id}`,
         kind: 'profile',
         section: 'dates',
-        label: date.label ?? DATE_LABELS[date.date_kind] ?? 'Date',
+        label: dateName(date),
         value: date.date_text ?? date.original_value,
         record: date,
       });

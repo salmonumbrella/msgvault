@@ -52,3 +52,12 @@ export async function stubOperationStatus(target: Page | BrowserContext, configu
     lanes: lanes().map(lane => configuredKinds.includes(lane.kind) ? { ...lane, configured: true } : lane)
   } }));
 }
+
+/** Mocks what the app shell asks the daemon for: a loopback session and an empty archive. */
+export async function stubShell(page: Page): Promise<void> {
+  await page.route('**/api/session', (route) => route.fulfill({ json: { auth_mode: 'loopback', https: false, plain_http_warning: false } }));
+  await page.route('**/api/v1/sources/status', (route) => route.fulfill({ json: { sources: [] } }));
+  await page.route('**/api/v1/saved-views', (route) => route.fulfill({ json: { saved_views: [] } }));
+  await page.route('**/api/v1/explore', (route) => route.fulfill({ json: { rows: [], total_count: 0, cache_revision: 'shell', search_provenance: {} } }));
+  await stubOperationStatus(page);
+}

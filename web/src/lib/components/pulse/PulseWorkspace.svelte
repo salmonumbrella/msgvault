@@ -4,7 +4,9 @@
   import type { APIClient } from '../../api/client';
   import { getPulse, listDirectoryPeople } from '../../api/generated/api/api';
   import type { PulseResponse } from '../../api/generated/models';
-  import { dateWhat, dateWhen, dayLine, noDueDate, pastDue } from '../../pulse/words';
+  import { dateName } from '../../directory/dates';
+  import { mergeRows } from '../../directory/controller.svelte';
+  import { dateWhen, dayLine, noDueDate, pastDue } from '../../pulse/words';
   import { windowLabel } from '../../timeline/format';
   import { handleRowKey } from '../../util/row-keys';
   import EmptyLine from '../common/EmptyLine.svelte';
@@ -37,21 +39,24 @@
     if (loading) return;
     const failure = cursor ? MORE_FAILED : 'Could not load Pulse';
     loading = cursor ? 'more' : 'pulse';
-    error = '';
+    // Over a shown page a notice stays until the answer arrives, so a refresh doesn't blink it.
+    if (!pulse) error = '';
     try {
       if (cursor && pulse) {
+        // A page that fails leaves a cursor that may never work: the next refresh starts again at page one.
+        paged = false;
         const { data } = await listDirectoryPeople(
           { cadence: 'overdue', sort: 'most_overdue', cursor }, { ...client, signal },
         );
         if (!data) throw new Error(failure);
+        error = '';
         // A person whose due date moved between the two requests can be sent again; the rows are keyed by person.
-        const shown = pulse.people;
-        const added = data.people.filter((person) => !shown.some((other) => other.id === person.id));
-        pulse = { ...pulse, people: [...shown, ...added], people_next_cursor: data.next_cursor };
+        pulse = { ...pulse, people: mergeRows(pulse.people, data.people), people_next_cursor: data.next_cursor };
         paged = true;
       } else {
         const { data } = await getPulse({ ...client, signal });
         if (!data) throw new Error(failure);
+        error = '';
         // Loaded pages keep the reader's place until the daemon's day changes.
         if (paged && data.today === pulse?.today) return;
         pulse = data;
@@ -120,7 +125,7 @@
                 <DetailSection title="Birthdays and dates">
                   <ul>
                     {#each dates as date (`${date.person_id}:${date.date_kind}:${date.on}:${date.label ?? ''}`)}
-                      {@render personRow(date.person_id, date.display_name, `${dateWhat(date)} · ${dateWhen(date)}`)}
+                      {@render personRow(date.person_id, date.display_name, `${dateName(date)} · ${dateWhen(date)}`)}
                     {/each}
                   </ul>
                 </DetailSection>
@@ -133,10 +138,10 @@
                     {/each}
                   </ul>
                   {#if error === MORE_FAILED}
-                    <div class="more"><InlineNotice message={error} actionLabel="Try again" onaction={() => { paged = false; void load(); }} /></div>
-                  {:else if pulse.people_next_cursor && !error}
+                    <div class="more"><InlineNotice message={error} actionLabel="Try again" onaction={() => void load()} /></div>
+                  {:else if pulse.people_next_cursor}
                     <div class="more">
-                      <Button label={loading === 'more' ? 'Loading…' : 'Load more'} surface="soft" size="sm" onclick={() => void load(pulse?.people_next_cursor)} />
+                      <Button label={loading === 'more' ? 'Loading…' : 'Load more'} surface="soft" size="sm" disabled={loading !== null} focusableWhenDisabled onclick={() => void load(pulse?.people_next_cursor)} />
                     </div>
                   {/if}
                 </DetailSection>
