@@ -39,6 +39,39 @@ function renderList(respond: (path: string, request: Request) => Response | unde
   return { requests, lists, onSplitCommitted };
 }
 
+it('offers no Back on a merge opened from the list, and never loads the person\'s own list', async () => {
+  // Merged into a person who has since been deleted, so their own list can't load.
+  const merge = summary(2, 'C. Example', 'Cy Example', new Date(2026, 9, 1, 9), null);
+  const { requests } = renderList(path => {
+    if (path === '/api/v1/person-merges') return Response.json({ merges: [merge], limit: 51, offset: 0 });
+    if (path === '/api/v1/person-merges/2') return Response.json({ merge: merge.merge, participants: merge.labels.participants, rows: [], splits: [], review_candidates: [], labels: { ...merge.labels, participants: undefined } });
+    return Response.json({ error: 'person_profile_not_found' }, { status: 404 });
+  });
+  await fireEvent.click(await screen.findByRole('button', { name: /^Open C\. Example merged into Cy Example · / }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'C. Example merged into Cy Example' }));
+  expect(dialog.queryByRole('button', { name: 'Back to History' })).toBeNull();
+  expect(requests.map(request => new URL(request.url).pathname)).not.toContain('/api/v1/people/12/merges');
+});
+
+it('names an unnamed survivor by its number in the dialog, as its row does', async () => {
+  const merge = summary(4, 'A. Example', '', new Date(2026, 11, 3, 9));
+  renderList(path => {
+    if (path === '/api/v1/person-merges') return Response.json({ merges: [merge], limit: 51, offset: 0 });
+    if (path === '/api/v1/person-merges/4') return Response.json({ merge: merge.merge, participants: merge.labels.participants, rows: [], splits: [], review_candidates: [], labels: { ...merge.labels, participants: undefined } });
+    if (path === '/api/v1/people/12') return Response.json(person(12, 4, [400], ''), { headers: { ETag: '"person-12-r4"' } });
+    return undefined;
+  });
+  await fireEvent.click(await screen.findByRole('button', { name: /^Open A\. Example merged into Person 12 · / }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'A. Example merged into Person 12' }));
+  expect(await dialog.findByRole('region', { name: 'Person 12' })).toBeDefined();
+  await fireEvent.click(dialog.getByRole('button', { name: 'Split…' }));
+  expect(await screen.findByRole('region', { name: 'Stays with Person 12' })).toBeDefined();
+  // Back still leaves the split step for the merge it came from.
+  await fireEvent.click(screen.getByRole('button', { name: 'Back to A. Example merged into Person 12' }));
+  expect(await screen.findByRole('button', { name: 'Split…' })).toBeDefined();
+  expect(screen.queryByRole('button', { name: /^Back to / })).toBeNull();
+});
+
 it('groups merges by day, opens one at its merge, and reloads the list after a split', async () => {
   const first = summary(4, 'A. Example', 'Ada Example', new Date(2026, 11, 3, 9));
   const splitBack = summary(2, 'C. Example', 'Cy Example', new Date(2026, 9, 1, 9), null);
@@ -77,14 +110,12 @@ it('groups merges by day, opens one at its merge, and reloads the list after a s
   expect(within(screen.getByRole('region', { name: 'Older' })).getAllByText(/ merged into /).map(row => row.firstChild?.textContent?.trim())).toEqual(['C. Example merged into Cy Example', 'D. Example merged into Di Example']);
   expect(screen.queryByRole('navigation', { name: 'Merge history pages' })).toBeNull();
 
-  // Split back in full: the row says so and still opens its detail, which offers no Split.
+  // Split back in full: the row says so and still opens its detail.
   const row = (name: string) => screen.getByRole('button', { name: new RegExp(`^Open ${name} merged into `) }).closest('.detail-row')!.textContent;
   expect(row('C\\. Example')).toContain('nothing left to split');
   expect(row('A\\. Example')).not.toContain('nothing left to split');
   await fireEvent.click(screen.getByRole('button', { name: /^Open C\. Example merged into Cy Example · / }));
   const past = within(await screen.findByRole('dialog', { name: 'C. Example merged into Cy Example' }));
-  expect(await past.findByText(/nothing left to split$/)).toBeDefined();
-  expect(past.queryByRole('button', { name: 'Split…' })).toBeNull();
   await fireEvent.click(past.getByRole('button', { name: 'Close' }));
   await waitFor(() => expect(lists()).toHaveLength(2));
 

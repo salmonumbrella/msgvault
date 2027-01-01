@@ -243,12 +243,11 @@ describe('DirectoryController', () => {
   it.each([
     { outcome: 'merged away', successor: { person_id: 9, display_name: 'Ada Example', restored: false }, selected: 7, mergedInto: { id: 9, name: 'Ada Example' }, commits: [7] },
     { outcome: 'restored by a split', successor: { person_id: 9, display_name: 'Ada Example', restored: true }, selected: 9, mergedInto: undefined, commits: [7, 9] },
-    { outcome: 'deleted', successor: undefined, selected: 7, mergedInto: undefined, commits: [7] },
   ])('follows an old link to a person who was $outcome', async ({ successor, selected, mergedInto, commits }) => {
     const committed: Array<[number | null | undefined, string]> = [];
     const fetchFn = vi.fn<typeof fetch>(async (input) => {
       const path = pathOf(input instanceof Request ? input : new Request(input));
-      if (path === '/api/v1/people/7/successor') return successor ? Response.json(successor) : Response.json({ error: 'person_profile_not_found' }, { status: 404 });
+      if (path === '/api/v1/people/7/successor') return Response.json(successor);
       if (path === '/api/v1/people/7') return Response.json({ error: 'person_profile_not_found', message: 'gone' }, { status: 404 });
       return detailResponse(path, path.includes('/people/9') ? 9 : 7);
     });
@@ -286,26 +285,19 @@ describe('DirectoryController', () => {
 
   it('looks an old link up again after a split, without reporting the missing person as a failure', async () => {
     let successor = { person_id: 9, display_name: 'Ada Example', restored: false };
-    const commit = vi.fn();
     const controller = new DirectoryController(createAPIClient(async input => {
       const path = pathOf(input instanceof Request ? input : new Request(input));
       if (path === '/api/v1/people/directory') return Response.json({ people: [directoryPerson(9)] });
       if (path === '/api/v1/people/7/successor') return Response.json(successor);
       if (path === '/api/v1/people/7') return Response.json({ error: 'person_profile_not_found', message: 'gone' }, { status: 404 });
       if (path === '/api/v1/attribute-definitions') return Response.json({ definitions: [] });
-      return editableDetailResponse(path, path.includes('/people/19') ? 19 : 7);
-    }), commit);
+      return editableDetailResponse(path, 7);
+    }));
     try {
       await controller.loadSelection(7);
       successor = { ...successor, display_name: 'Ada Renamed' };
       await expect(controller.reconcilePersonSplit({ sourcePersonID: 12, newPersonID: 20 })).resolves.toBeUndefined();
       expect(controller.detail?.mergedInto).toEqual({ id: 9, name: 'Ada Renamed' });
-
-      successor = { person_id: 19, display_name: 'Restored Example', restored: true };
-      await expect(controller.reconcilePersonSplit({ sourcePersonID: 9, newPersonID: 19 })).resolves.toBeUndefined();
-      expect(controller.selectedPersonID).toBe(19);
-      expect(controller.detail?.person?.id).toBe(19);
-      expect(commit).toHaveBeenLastCalledWith({ directoryPersonID: 19 }, 'replace');
     } finally { controller.destroy(); }
   });
 

@@ -54,8 +54,9 @@
   });
 
   onMount(() => {
-    void controller.loadHistory();
-    if (initialMergeID !== undefined) openMerge(initialMergeID);
+    // Opened at a merge, the dialog has no way to the person's list, and that person may be gone.
+    if (initialMergeID === undefined) void controller.loadHistory();
+    else openMerge(initialMergeID);
   });
   onDestroy(() => controller.destroy());
 
@@ -76,6 +77,8 @@
   $effect(() => controller.addScopes(scopeSources));
   const absorbedAddresses = $derived(controller.detail ? mergeAddresses(controller.detail, 'absorbed', controller.scopes) : []);
   const absorbedAddress = $derived(addressText(absorbedAddresses[0]));
+  /** Merge history's rows name an unnamed profile by its number, so a dialog opened from one does too. */
+  const byNumber = (id: number) => initialMergeID === undefined ? undefined : `Person ${id}`;
   function mergeTitle(merge: { id: number; absorbed_person_id: number; survivor_person_id: number }): string {
     // A merge opened from elsewhere may not be on this page of the person's list; its own labels name it then.
     const shown = controller.detail?.merge.id === merge.id ? labels : null;
@@ -83,10 +86,11 @@
     const names = row?.names ?? shown?.names;
     if (!names) return 'Loading merge…';
     const address = shown ? absorbedAddress : row?.absorbedAddress;
-    return mergeSentence(names.get(merge.absorbed_person_id), names.get(merge.survivor_person_id), address);
+    return mergeSentence(names.get(merge.absorbed_person_id), names.get(merge.survivor_person_id) ?? byNumber(merge.survivor_person_id), address);
   }
   // The merge step: the absorbed card is named as the title names it, and a card headed by its address doesn't list it again.
-  const absorbedNames = $derived(controller.detail ? [labels?.names.get(controller.detail.merge.absorbed_person_id), labels?.names.get(controller.detail.merge.survivor_person_id)] as const : [undefined, undefined] as const);
+  const absorbedNames = $derived(controller.detail ? [labels?.names.get(controller.detail.merge.absorbed_person_id), labels?.names.get(controller.detail.merge.survivor_person_id) ?? byNumber(controller.detail.merge.survivor_person_id)] as const : [undefined, undefined] as const);
+  const survivorTitle = $derived(absorbedNames[1] ?? 'This profile');
   const absorbedTitle = $derived(controller.detail ? absorbedCardTitle(absorbedNames[0], absorbedNames[1], absorbedAddress) : '');
   const survivorAddresses = $derived(controller.detail ? mergeAddresses(controller.detail, 'survivor', controller.scopes) : []);
   const onCards = (split: { id: number }) => [...absorbedAddresses, ...survivorAddresses].some(address => address.splitID === split.id);
@@ -147,7 +151,7 @@
 </script>
 
 <Dialog {title} width={controller.splitOpen || controller.committedResult ? 'medium' : 'large'} onclose={onClose}
-  onback={controller.selectedMergeID !== null && !controller.committedResult ? back : undefined}
+  onback={!controller.committedResult && (controller.splitOpen || (controller.selectedMergeID !== null && initialMergeID === undefined)) ? back : undefined}
   backLabel={controller.splitOpen ? `Back to ${controller.detail ? mergeTitle(controller.detail.merge) : 'Merge'}` : 'Back to History'}
   busy={controller.splitPending}
   primaryLabel={controller.committedResult ? 'Done' : controller.splitOpen ? 'Split into new person' : undefined}
@@ -155,7 +159,7 @@
   primaryDisabled={!controller.committedResult && splitDisabled}
   onprimary={() => { if (controller.committedResult) onClose(); else if (controller.confirmSplit()) void controller.submitSplit(); }}>
   {#if controller.splitOpen}
-    <PersonSplitSteps {controller} {onOpenPerson} />
+    <PersonSplitSteps {controller} {onOpenPerson} unnamed={byNumber(controller.sourcePerson?.id ?? personID)} />
   {:else if controller.selectedMergeID === null}
     <div class="history-step">
       <!-- Merges lead: they change who a profile is, so they sit above field history. -->
@@ -190,7 +194,7 @@
         {:else}
         <MergeProfileCards label="Merged profiles"
           from={{ title: absorbedTitle, addresses: mergeAddresses(detail, 'absorbed', controller.scopes, absorbedTitle) }}
-          to={{ title: labels?.names.get(detail.merge.survivor_person_id) ?? 'This profile', addresses: mergeAddresses(detail, 'survivor', controller.scopes, labels?.names.get(detail.merge.survivor_person_id) ?? 'This profile') }} />
+          to={{ title: survivorTitle, addresses: mergeAddresses(detail, 'survivor', controller.scopes, survivorTitle) }} />
         {/if}
         <div class="merge-line">
           <p><span title={merged.title}>{merged.text}</span>{#if labels}{#each cardSplits as split (split.id)}{' · '}<span title={split.title}>split back{split.by} to {#if split.name !== undefined}<button class="link" type="button" onclick={() => onOpenPerson(split.personID)}>{split.name || 'another profile'}</button>{:else}another profile{/if}{#if split.addresses}{` (${split.addresses})`}{/if}{split.rest}</span>{/each}{/if}{#if splitUnavailable}{` · ${splitUnavailable}`}{/if}</p>

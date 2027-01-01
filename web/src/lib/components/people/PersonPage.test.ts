@@ -299,10 +299,14 @@ it('offers nothing but the notice for a missing person, even with the list targe
   const directory = new DirectoryController(client), controller = new RelationshipsController(client, () => 'UTC');
   await directory.loadSelection(7);
   await controller.openTarget('cluster:1', {});
-  const view = render(PersonPage, { props: { client, directory, controller, durablePersonID: 7, target: 'cluster:1', filesOpen: false, predicate: {}, onFilesToggle: vi.fn(), onFiltersChange: vi.fn(), onReconcilePersonMerge: vi.fn() } });
+  const onOpenDirectoryPerson = vi.fn();
+  const view = render(PersonPage, { props: { client, directory, controller, durablePersonID: 7, target: 'cluster:1', filesOpen: false, predicate: {}, onFilesToggle: vi.fn(), onFiltersChange: vi.fn(), onReconcilePersonMerge: vi.fn(), onOpenDirectoryPerson } });
   try {
     expect(view.container.textContent).toContain('This person was merged into Ada Example.');
+    expect(screen.queryByText("This person isn't in your archive anymore.")).toBeNull();
     expect(screen.getAllByRole('button').map(button => button.textContent?.trim())).toEqual(['Ada Example']);
     expect(screen.queryByRole('radio')).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: 'Ada Example' }));
+    expect(onOpenDirectoryPerson).toHaveBeenCalledWith(9);
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }
 });
