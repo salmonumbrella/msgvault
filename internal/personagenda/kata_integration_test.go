@@ -116,6 +116,9 @@ func TestPersonAgendaAgainstPinnedKataService(t *testing.T) {
 		task, err := client.CreateTask(t.Context(), "msgvault", "move", taskclient.KataCreate{Title: "Review proposal"})
 		require.NoError(t, err)
 		native.Endpoint(server).MoveIssue(t, task.UID, task.Revision, other)
+		_, err = agenda.Link(t.Context(), 1, task.UID, "")
+		require.ErrorIs(t, err, taskclient.ErrOutsideProject)
+
 		stale := agenda
 		stale.Tasks = staleRead{client, task}
 		_, err = stale.Link(t.Context(), 1, task.UID, "")

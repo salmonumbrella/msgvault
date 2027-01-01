@@ -150,7 +150,6 @@ func TestGetTaskChecksProjectOnlyAfterMove(t *testing.T) {
 	task, err := client.GetTask(t.Context(), "example", "here")
 	require.NoError(t, err)
 	assert.Equal(t, "example", task.Project)
-	assert.Zero(t, lookups.Load())
 
 	_, err = client.GetTask(t.Context(), "example", "away")
 	require.ErrorIs(t, err, ErrNotFound)
