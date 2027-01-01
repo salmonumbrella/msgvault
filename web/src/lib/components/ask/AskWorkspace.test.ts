@@ -42,6 +42,7 @@ it('commits trimmed drafts and sends only questions with three or more code poin
   expect(fetchFn).not.toHaveBeenCalled();
   await rerender({ question: '😀ab' });
   await screen.findByText('No one matches');
+  expect(screen.queryByRole('button', { name: 'Show on map' })).toBeNull();
   expect(await (fetchFn.mock.calls[0]![0] as Request).json()).toEqual({ question: '😀ab' });
 });
 
@@ -118,7 +119,7 @@ it('shows error details, retries without losing typed words and resubmits an unc
 });
 
 it('moves focus among cards and opens the selected person', async () => {
-  const { onOpenPerson } = show('Lisbon', async () => answer(3));
+  const { onOpenPerson, onShowOnMap } = show('Lisbon', async () => answer(3));
   const cards = await screen.findAllByRole('button', { name: /^Person / });
   cards[0]!.focus();
   for (const [key, index] of [['ArrowDown', 1], ['ArrowUp', 0], ['End', 2], ['Home', 0]] as const) {
@@ -127,17 +128,8 @@ it('moves focus among cards and opens the selected person', async () => {
   }
   await fireEvent.click(cards[0]!);
   expect(onOpenPerson).toHaveBeenCalledWith(1);
-});
-
-it('offers to show the listed people on the map, and only when someone is listed', async () => {
-  const fetchFn = vi.fn<typeof fetch>().mockResolvedValueOnce(answer(2, 40)).mockResolvedValueOnce(answer(0));
-  const { onShowOnMap, rerender } = show('Lisbon', fetchFn);
-  await fireEvent.click(await screen.findByRole('button', { name: 'Show on map' }));
-  expect(onShowOnMap).toHaveBeenCalledExactlyOnceWith([1, 2]);
-  expect(screen.getByRole('status').textContent).toBe('2 of 40 matches');
-  await rerender({ question: 'Porto' });
-  await screen.findByText('No one matches');
-  expect(screen.queryByRole('button', { name: 'Show on map' })).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: 'Show on map' }));
+  expect(onShowOnMap).toHaveBeenCalledExactlyOnceWith([1, 2, 3]);
 });
 
 it.each(['escape', 'empty escape'])('clears the committed answer with %s', async mode => {

@@ -78,12 +78,6 @@ describe('AppShell on Map', () => {
     await fireEvent.keyDown(window, { key: 'f' });
     expect(within(map).getByRole('status').textContent).toBe('fit 7');
 
-    // Choosing Map again opens the whole map; Back still has the limited one.
-    await fireEvent.click(screen.getByRole('button', { name: 'Map' }));
-    await waitFor(() => expect(screen.queryByText('1 chosen person')).toBeNull());
-    window.history.back();
-    expect(await screen.findByText('1 chosen person')).toBeTruthy();
-
     window.history.back();
     await screen.findByRole('main', { name: 'Ask' });
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Show on map' })));

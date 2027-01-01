@@ -54,17 +54,21 @@ describe('MapWorkspace', () => {
     await status('3 in view, of 3 on the map');
     expect(canvas().dataset.camera).toBe('[-9,38.7,6]');
     saved.unmount();
+    // The stand-in reported its own view on opening, which the whole map saved.
+    localStorage.setItem('msgvault.map.view', '[-9,38.7,6]');
 
-    const { onShowEveryone } = setup({ chosen: [1, 3] });
+    const { onShowEveryone, rerender } = setup({ chosen: [1, 3] });
     await status('2 in view, of 2 on the map');
     expect(canvas().dataset.camera).toBe('null');
     expect(screen.getByText('2 chosen people')).toBeTruthy();
-    // Looking around the chosen people leaves the remembered view as it was.
-    const remembered = localStorage.getItem('msgvault.map.view');
-    await press('Look at Lisbon');
-    expect(localStorage.getItem('msgvault.map.view')).toBe(remembered);
+    // Neither opening the chosen people's map nor looking around it changes the remembered view.
+    await press('Look at open sea');
+    expect(localStorage.getItem('msgvault.map.view')).toBe('[-9,38.7,6]');
     await press('Stop showing only 2 chosen people');
     expect(onShowEveryone).toHaveBeenCalledOnce();
+    // Without the limit the whole map opens at the remembered view.
+    await rerender({ chosen: [] });
+    expect(canvas().dataset.camera).toBe('[-9,38.7,6]');
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Fit all' }));
   });
 
