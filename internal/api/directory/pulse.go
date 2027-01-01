@@ -2,19 +2,24 @@ package directory
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
 	"go.kenn.io/msgvault/internal/api/apiwire"
+	"go.kenn.io/msgvault/internal/calendarwindow"
 	"go.kenn.io/msgvault/internal/store"
 )
 
 type PulseStore interface {
+	PulseActivityContext(ctx context.Context, now time.Time) ([]store.PulseActivityDay, int, error)
 	DirectoryPeoplePageContext(ctx context.Context, query store.DirectoryPeopleQuery) (*store.DirectoryPeoplePage, error)
 	UpcomingPersonDatesContext(ctx context.Context, now time.Time) ([]store.UpcomingPersonDate, error)
 }
 
 type PulseResponse struct {
+	Activity         []store.PulseActivityDay       `json:"activity,omitzero" doc:"Left out when the calendar is too large to read."`
+	Streak           int                            `json:"streak"`
 	Stale            bool                           `json:"stale" doc:"A stored contact date used for the overdue count or list may be out of date."`
 	Today            string                         `json:"today"`
 	Timezone         string                         `json:"timezone"`
@@ -48,7 +53,14 @@ func (s *Handler) handlePulse(w http.ResponseWriter, r *http.Request) {
 		s.WriteDirectoryPeopleError(w, err)
 		return
 	}
+	// A calendar too large to expand costs activity and the streak, not the page.
+	activity, streak, err := pulse.PulseActivityContext(r.Context(), now)
+	if err != nil && !errors.Is(err, calendarwindow.ErrQueryTooBroad) {
+		s.WriteDirectoryPeopleError(w, err)
+		return
+	}
 	apiwire.WriteJSON(w, http.StatusOK, PulseResponse{
+		Activity: activity, Streak: streak,
 		Today: now.Format(time.DateOnly), Timezone: now.Location().String(), Dates: upcoming,
 		People: page.People, PeopleNextCursor: page.NextCursor,
 		CadenceCoverage: *page.CadenceCoverage, Stale: page.CadenceCoverage.Stale,

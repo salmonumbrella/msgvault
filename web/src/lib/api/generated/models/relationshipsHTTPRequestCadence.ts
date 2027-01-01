@@ -6,6 +6,7 @@ export type RelationshipsHTTPRequestCadence =
   (typeof RelationshipsHTTPRequestCadence)[keyof typeof RelationshipsHTTPRequestCadence];
 
 export const RelationshipsHTTPRequestCadence = {
+  ok: "ok",
   overdue: "overdue",
   due: "due",
   no_list: "no_list",

@@ -1239,7 +1239,8 @@ it('renders only real saved cadence and clears selection when its filter changes
     expect(within(screen.getByRole('row', { name: /Unsaved Example/ })).queryByText('No list')).toBeNull();
     await fireEvent.click(within(savedRow).getByRole('checkbox', { name: 'Select Saved Example' }));
     expect(screen.getByText('1 selected')).toBeDefined();
-    await view.rerender({ urlState: { ...state.current, relationshipCadence: 'overdue' } });
+    await view.rerender({ urlState: { ...state.current, relationshipCadence: 'ok' } });
+    expect(screen.getByRole('button', { name: 'Remove Keep in touch: Within cadence' })).toBeDefined();
     await waitFor(() => expect(screen.queryByText('1 selected')).toBeNull());
     await view.rerender({ urlState: { ...state.current, relationshipCadence: 'due', relationshipDueWithinDays: 0 } });
     expect((screen.getByRole('spinbutton', { name: 'Due within days' }) as HTMLInputElement).value).toBe('0');

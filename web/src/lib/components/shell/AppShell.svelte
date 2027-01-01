@@ -1,6 +1,6 @@
 <script lang="ts">
   import { downloadRawMessage } from '../../api/download';
-  import { relationshipDestination, tasksSettingsDestination } from './navigation';
+  import { cadenceDestination, relationshipDestination, tasksSettingsDestination } from './navigation';
   import { preflightExploreSelection as generatedPreflightExploreSelection } from '../../api/generated/exploration/exploration';
   import {
     Button,
@@ -1463,8 +1463,10 @@
           {client}
           onOpenPerson={openDirectoryPerson}
           onOpenSources={() => commitWorkspace('sources')}
-          onOpenPeople={() => commitWorkspace('relationships')}
+          onOpenPeople={(cadence) => cadence ? commitNavigation(cadenceDestination(cadence)) : commitWorkspace('relationships')}
           onOpenTimeline={() => commitNavigation({ workspace: 'timeline', timelineTab: 'day', timelineDate: '' })}
+          onOpenMessage={(id) => openFileItem(recordingSelection(id))}
+          onOpenMeeting={(id) => void openArchivedMeeting({ message_id: id })}
         />
       {:else if exploreState.current.workspace === 'timeline'}
         <TimelineWorkspace

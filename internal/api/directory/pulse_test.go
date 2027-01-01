@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/msgvault/internal/activity"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/api/directory"
+	"go.kenn.io/msgvault/internal/calendarwindow"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/activityrepo"
@@ -33,11 +34,22 @@ func (failingPulseStore) UpcomingPersonDatesContext(context.Context, time.Time) 
 	return nil, errors.New("date query failed")
 }
 
+type failingActivityStore struct {
+	*store.Store
+
+	err error
+}
+
+func (s failingActivityStore) PulseActivityContext(context.Context, time.Time) ([]store.PulseActivityDay, int, error) {
+	return nil, 0, s.err
+}
+
 func TestPulseUnavailable(t *testing.T) {
 	st := testutil.NewTestStore(t)
 	for name, backend := range map[string]api.MessageStore{
-		"date query fails": failingPulseStore{st},
-		"no query":         struct{ api.MessageStore }{st},
+		"date query fails":     failingPulseStore{st},
+		"activity query fails": failingActivityStore{st, errors.New("activity query failed")},
+		"no query":             struct{ api.MessageStore }{st},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := newDirectoryHTTPServer(t, backend)
@@ -47,26 +59,52 @@ func TestPulseUnavailable(t *testing.T) {
 	}
 }
 
-func TestPulseActivityTimezone(t *testing.T) {
+// A calendar too large to expand costs activity and the streak, not the page.
+func TestPulseTooManyRepeatingMeetings(t *testing.T) {
 	st := testutil.NewTestStore(t)
-	id := storetest.NewPerson(t, st)
+	storetest.NewPerson(t, st)
+	srv := newPulseServer(t, failingActivityStore{st, fmt.Errorf("%w: more than 2000 recurring series overlap the window", calendarwindow.ErrQueryTooBroad)},
+		"UTC", time.Date(2026, 9, 17, 12, 0, 0, 0, time.UTC))
+	response := organizationRequest(t, srv, http.MethodGet, "/api/v1/pulse", nil, "")
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.NotContains(t, response.Body.String(), `"activity"`)
+	var got directory.PulseResponse
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &got))
+	assert.Equal(t, 1, got.CadenceCoverage.Total)
+}
+
+func TestPulseActivityTimezone(t *testing.T) {
+	const zone = "America/Sao_Paulo"
+	f, project := pulseFixture(t, zone)
+	st := f.Store
+	contact := f.EnsureParticipant("alice@example.test", "Alice Example", "example.test")
+	id := listedPerson(t, st, contact)
 	_, err := st.AddPersonDateContext(t.Context(), id, store.PersonDateInput{
 		DateKind: store.PersonDateCustom, Label: new("First meeting"), Date: storetest.PartialDate(2010, 11, 4),
 		Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
 	})
 	require.NoError(t, err)
 	// São Paulo skipped midnight on November 4. At 23:00 there, UTC is already November 5.
-	srv := newPulseServer(t, st, "America/Sao_Paulo", time.Date(2018, 11, 5, 1, 0, 0, 0, time.UTC))
+	now := time.Date(2018, 11, 5, 1, 0, 0, 0, time.UTC)
+	srv := newPulseServer(t, st, zone, now)
 	got := readPulse(t, srv, "")
 	assert.False(t, got.Stale)
+	assert.Equal(t, []store.PulseActivityDay{}, got.Activity)
+	assert.Zero(t, got.Streak)
 	assert.Equal(t, "2018-11-04", got.Today)
-	assert.Equal(t, "America/Sao_Paulo", got.Timezone)
+	assert.Equal(t, zone, got.Timezone)
 	assert.Equal(t, []store.UpcomingPersonDate{{
 		PersonID: id, DisplayName: new("Alice Example"), DateKind: store.PersonDateCustom, Label: new("First meeting"), On: got.Today, Years: new(8),
 	}}, got.Dates)
+	// At 22:30 local time the message still belongs to November 4.
+	pulseMessage(t, f, contact, now.Add(-30*time.Minute))
+	project()
+	got = readPulse(t, srv, "")
+	assert.Equal(t, []store.PulseActivityDay{{Date: "2018-11-04", Email: 1}}, got.Activity)
+	assert.Equal(t, 1, got.Streak)
 }
 
-func newPulseServer(t *testing.T, st *store.Store, zone string, now time.Time) *api.Server {
+func newPulseServer(t *testing.T, st api.MessageStore, zone string, now time.Time) *api.Server {
 	t.Helper()
 	cfg := &config.Config{HomeDir: t.TempDir()}
 	cfg.Activity.Timezone = zone
@@ -81,7 +119,7 @@ func newPulseServer(t *testing.T, st *store.Store, zone string, now time.Time) *
 
 func TestPulseOverduePeople(t *testing.T) {
 	ctx := t.Context()
-	f, project := pulseFixture(t)
+	f, project := pulseFixture(t, "UTC")
 	st := f.Store
 	now := time.Now().UTC()
 	srv := newPulseServer(t, st, "UTC", now)
@@ -205,11 +243,11 @@ func readDirectoryPage(t *testing.T, srv *api.Server, path string) directory.Dir
 	return got
 }
 
-func pulseFixture(t *testing.T) (*storetest.Fixture, func()) {
+func pulseFixture(t *testing.T, zone string) (*storetest.Fixture, func()) {
 	t.Helper()
 	f := storetest.New(t)
 	require.NoError(t, f.Store.AddAccountIdentity(f.Source.ID, "owner@example.com", "manual"))
-	projector, err := activity.NewProjector(activityrepo.New(f.Store), activity.Options{Timezone: "UTC"})
+	projector, err := activity.NewProjector(activityrepo.New(f.Store), activity.Options{Timezone: zone})
 	require.NoError(t, err)
 	return f, func() {
 		t.Helper()
@@ -239,7 +277,7 @@ func pulseMessage(t *testing.T, f *storetest.Fixture, contact int64, at time.Tim
 }
 
 func TestPulseOverdueAfterSave(t *testing.T) {
-	f, project := pulseFixture(t)
+	f, project := pulseFixture(t, "UTC")
 	now := time.Now().UTC()
 	srv := newPulseServer(t, f.Store, "UTC", now)
 	contact := f.EnsureParticipant("contact@example.com", "Contact", "example.com")
@@ -290,7 +328,7 @@ func TestPulseOverdueAfterSave(t *testing.T) {
 }
 
 func TestPulsePartialRebuildAfterSave(t *testing.T) {
-	f, project := pulseFixture(t)
+	f, project := pulseFixture(t, "UTC")
 	now := time.Now().UTC()
 	srv := newPulseServer(t, f.Store, "UTC", now)
 	existing := f.EnsureParticipant("existing@example.com", "Existing", "example.com")

@@ -126,3 +126,22 @@ export function timeZoneName(timezone: string, at = ''): string {
     return timezone;
   }
 }
+
+/**
+ * Times read in the archive's zone. Where that is not the browser's zone, this says so, because an unlabeled time
+ * reads as local. Otherwise it is ''.
+ */
+export function zoneNote(result: { timezone: string; timezone_is_default: boolean; now: string }): string {
+  if (result.timezone === browserTimeZone()) return '';
+  const name = timeZoneName(result.timezone, result.now);
+  return result.timezone_is_default
+    ? `Times are in ${name}, the default. Set [activity].timezone to change it.`
+    : `Times are in ${name}.`;
+}
+
+const shortDay = formatter({ weekday: 'short', month: 'short', day: 'numeric' }, 'UTC');
+
+export function shortDayHeading(dateOnly: string): string {
+  const date = civil(dateOnly);
+  return date ? shortDay.format(date) : dateOnly;
+}

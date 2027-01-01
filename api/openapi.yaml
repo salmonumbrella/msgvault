@@ -16638,9 +16638,38 @@ components:
         - billed_units
         - usage_available
       type: object
+    PulseActivityDay:
+      additionalProperties: true
+      properties:
+        chat:
+          format: int64
+          type: integer
+        date:
+          type: string
+        email:
+          format: int64
+          type: integer
+        meeting:
+          format: int64
+          type: integer
+        other:
+          format: int64
+          type: integer
+      required:
+        - date
+        - email
+        - chat
+        - meeting
+        - other
+      type: object
     PulseResponse:
       additionalProperties: true
       properties:
+        activity:
+          description: Left out when the calendar is too large to read.
+          items:
+            $ref: "#/components/schemas/PulseActivityDay"
+          type: array
         cadence_coverage:
           $ref: "#/components/schemas/DirectoryCadenceCoverage"
         dates:
@@ -16656,11 +16685,15 @@ components:
         stale:
           description: A stored contact date used for the overdue count or list may be out of date.
           type: boolean
+        streak:
+          format: int64
+          type: integer
         timezone:
           type: string
         today:
           type: string
       required:
+        - streak
         - stale
         - today
         - timezone
@@ -17175,6 +17208,7 @@ components:
       properties:
         cadence:
           enum:
+            - ok
             - overdue
             - due
             - no_list

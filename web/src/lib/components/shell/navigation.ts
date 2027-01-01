@@ -8,7 +8,7 @@ import Settings from '@lucide/svelte/icons/settings';
 import Trash2 from '@lucide/svelte/icons/trash-2';
 import Users from '@lucide/svelte/icons/users';
 
-import type { ExploreWorkspace } from '../../explore/models';
+import type { ExploreURLState, ExploreWorkspace } from '../../explore/models';
 
 export interface NavigationItem {
   id: ExploreWorkspace;
@@ -37,12 +37,14 @@ export function workspaceLabel(id: ExploreWorkspace): string {
   return [...NAVIGATION_ITEMS, SETTINGS_ITEM].find((item) => item.id === id)?.label ?? 'msgvault';
 }
 
-export function relationshipDestination(participantID: number) {
+export const CLEARED_PEOPLE_FILTERS = { relationshipSaved: false, relationshipShowAll: false, relationshipCadence: '' as const, relationshipDueWithinDays: null, directoryContactState: '', directoryCategory: '', directoryOrganization: '', directoryPrimaryChannel: '', directoryLastContactAfter: '', directoryLastContactBefore: '' };
+
+function peopleDestination() {
   return {
     workspace: 'relationships' as const,
     query: '',
     relationshipFacet: 'people' as const,
-    relationshipTarget: `cluster:${participantID}`,
+    relationshipTarget: null,
     directoryPersonID: null,
     peopleDuplicates: false,
     relationshipFiles: false,
@@ -55,6 +57,23 @@ export function relationshipDestination(participantID: number) {
     activeRow: null,
     conversationAnchor: null,
     scrollAnchor: null,
+  };
+}
+
+export function relationshipDestination(participantID: number) {
+  return { ...peopleDestination(), relationshipTarget: `cluster:${participantID}` };
+}
+
+export function cadenceDestination(cadence: Exclude<ExploreURLState['relationshipCadence'], ''>) {
+  return {
+    ...peopleDestination(),
+    ...CLEARED_PEOPLE_FILTERS,
+    relationshipCadence: cadence,
+    relationshipSort: 'closest' as const,
+    relationshipShowAll: true,
+    filters: [],
+    identityQuery: '',
+    directoryQuery: '',
   };
 }
 

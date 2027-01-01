@@ -26,7 +26,7 @@ type RelationshipsHTTPRequest struct {
 	ShowAll       bool            `json:"show_all,omitzero"`
 	Cursor        string          `json:"cursor,omitempty"`
 	Limit         int             `json:"limit,omitzero" minimum:"0" maximum:"500"`
-	Cadence       string          `json:"cadence,omitempty" enum:"overdue,due,no_list,unknown"`
+	Cadence       string          `json:"cadence,omitempty" enum:"ok,overdue,due,no_list,unknown"`
 	DueWithinDays *int            `json:"due_within_days,omitempty" minimum:"0" maximum:"3660"`
 }
 
@@ -363,9 +363,9 @@ func (s *Server) hydrateRelationshipRows(ctx context.Context, rows []query.Relat
 
 func validateRelationshipCadence(cadence string, dueWithinDays *int) error {
 	switch cadence {
-	case "", "overdue", "due", "no_list", "unknown":
+	case "", "ok", "overdue", "due", "no_list", "unknown":
 	default:
-		return errors.New("cadence must be overdue, due, no_list, or unknown")
+		return errors.New("cadence must be ok, overdue, due, no_list, or unknown")
 	}
 	if dueWithinDays == nil {
 		return nil
@@ -385,6 +385,8 @@ func relationshipRowMatchesCadence(row query.RelationshipRow, cadence string, du
 	}
 	schedule := row.Cadence
 	switch cadence {
+	case "ok":
+		return schedule.Status == store.CadenceOK
 	case "overdue":
 		return schedule.Status == store.CadenceOverdue
 	case "due":

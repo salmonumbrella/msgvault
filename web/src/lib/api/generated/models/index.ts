@@ -991,6 +991,7 @@ export * from "./providerCredentialResponse";
 export * from "./providerCredentialWriteRequest";
 export * from "./providerUsage";
 export * from "./publishCardDAVPersonPathParameters";
+export * from "./pulseActivityDay";
 export * from "./pulseResponse";
 export * from "./putOrganizationProfilePathParameters";
 export * from "./putPersonBriefEnrollmentRequest";

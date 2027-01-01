@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dateWhen, dayLine, noDueDate, pastDue } from './words';
+import { activityDays, compareFourWeeks, dateWhen, dayLine, noDueDate, pastDue } from './words';
 
 const birthday = { person_id: 1, date_kind: 'birthday', days_until: 7, on: '2027-01-08' };
 const anniversary = { ...birthday, date_kind: 'anniversary' };
@@ -37,5 +37,39 @@ describe('Pulse labels', () => {
   it('counts the people without a due date', () => {
     expect(noDueDate(1)).toBe('1 person on a contact list has no due date yet.');
     expect(noDueDate(3)).toBe('3 people on a contact list have no due date yet.');
+  });
+});
+
+describe('Pulse activity', () => {
+  it('fills civil days through today and names only channels with activity', () => {
+    const days = activityDays('2026-09-17', [
+      { date: '2026-09-16', email: 2, chat: 3, meeting: 1, other: 0 },
+      { date: '2026-09-15', email: 0, chat: 0, meeting: 0, other: 1 },
+    ]);
+    expect(days).toHaveLength(84);
+    expect(days[0].date).toBe('2026-06-26');
+    expect(days.slice(-3)).toEqual([
+      { date: '2026-09-15', count: 1, label: 'Tue, Sep 15: 1 other message' },
+      { date: '2026-09-16', count: 6, label: 'Wed, Sep 16: 2 emails, 3 chat messages, 1 meeting' },
+      { date: '2026-09-17', count: 0, label: 'Thu, Sep 17: No activity' },
+    ]);
+  });
+
+  it('compares adjacent 28-day periods including today', () => {
+    const days = activityDays('2027-01-01', []);
+    days[27].count = 10;
+    expect(compareFourWeeks(days)).toBe('0 messages and meetings in the last four weeks\u00a0· same as the four before');
+    days[28].count = 2;
+    days[55].count = 1;
+    expect(compareFourWeeks(days)).toContain('3 fewer than the four before');
+    days[56].count = 4;
+    days[83].count = 5;
+    expect(compareFourWeeks(days)).toBe('9 messages and meetings in the last four weeks\u00a0· 6 more than the four before');
+  });
+
+  it('adds a streak from two days, even while due dates are updating', () => {
+    expect(dayLine([], coverage, true, 1)).toBeUndefined();
+    expect(dayLine([], coverage, true, 2)).toBe('2 days in a row');
+    expect(dayLine([birthday], coverage, false, 12)).toBe('1 birthday this week · 12 days in a row');
   });
 });

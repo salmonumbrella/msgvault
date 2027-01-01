@@ -354,7 +354,7 @@ func TestRelationshipsJoinsDirectoryCadenceAndFiltersBeforePaging(t *testing.T) 
 		})
 		require.NoError(err)
 	}
-	for _, filter := range []string{"unknown", "no_list"} {
+	for _, filter := range []string{"ok", "unknown", "no_list"} {
 		response := postExploreJSON(t, srv, "/api/v1/relationships", fmt.Sprintf(`{"show_all":true,"cadence":%q}`, filter))
 		require.Equal(http.StatusOK, response.Code, response.Body.String())
 		var page RelationshipsHTTPResponse
@@ -424,12 +424,22 @@ func TestPeopleRowsMarkAProfileSharedAfterUnlink(t *testing.T) {
 	}
 }
 
-func TestRelationshipCadenceDueFilterIncludesTheWholeUTCDate(t *testing.T) {
+func TestRelationshipRowMatchesCadence(t *testing.T) {
 	now := time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC)
 	dueAt := time.Date(2026, 8, 20, 23, 59, 0, 0, time.UTC)
-	row := query.RelationshipRow{Cadence: &query.RelationshipCadence{DueAt: &dueAt}}
-
-	assert.True(t, relationshipRowMatchesCadence(row, "due", nil, now))
+	for _, tc := range []struct {
+		filter  string
+		cadence query.RelationshipCadence
+		want    bool
+	}{
+		{"ok", query.RelationshipCadence{Status: store.CadenceOK}, true},
+		{"ok", query.RelationshipCadence{Status: store.CadenceOverdue}, false},
+		{"ok", query.RelationshipCadence{Status: store.CadenceUnknown}, false},
+		{"due", query.RelationshipCadence{DueAt: &dueAt}, true},
+	} {
+		row := query.RelationshipRow{Cadence: &tc.cadence}
+		assert.Equal(t, tc.want, relationshipRowMatchesCadence(row, tc.filter, nil, now), "%s filter with %+v", tc.filter, tc.cadence)
+	}
 }
 
 func TestRelationshipsCadenceCursorPinsDirectoryEvaluationTime(t *testing.T) {

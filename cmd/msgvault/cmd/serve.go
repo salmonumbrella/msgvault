@@ -3192,6 +3192,12 @@ func (a *storeAPIAdapter) ListPersonsContext(ctx context.Context) ([]store.Perso
 	return a.store.ListPersonsContext(ctx)
 }
 
+func (a *storeAPIAdapter) PulseActivityContext(
+	ctx context.Context, now time.Time,
+) ([]store.PulseActivityDay, int, error) {
+	return a.store.PulseActivityContext(ctx, now)
+}
+
 func (a *storeAPIAdapter) UpcomingPersonDatesContext(
 	ctx context.Context, now time.Time,
 ) ([]store.UpcomingPersonDate, error) {

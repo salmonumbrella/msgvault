@@ -3,15 +3,19 @@
  */
 import type { DirectoryCadenceCoverage } from "./directoryCadenceCoverage";
 import type { DirectoryPersonSummary } from "./directoryPersonSummary";
+import type { PulseActivityDay } from "./pulseActivityDay";
 import type { UpcomingPersonDate } from "./upcomingPersonDate";
 
 export interface PulseResponse {
+  /** Left out when the calendar is too large to read. */
+  activity?: PulseActivityDay[];
   cadence_coverage: DirectoryCadenceCoverage;
   dates: UpcomingPersonDate[];
   people: DirectoryPersonSummary[];
   people_next_cursor?: string;
   /** A stored contact date used for the overdue count or list may be out of date. */
   stale: boolean;
+  streak: number;
   timezone: string;
   today: string;
   [key: string]: unknown;

@@ -19,7 +19,7 @@ deletions, or people edits you make in one place show up in the others.
 |---|---|
 | Where is that message, conversation, or meeting? | Messages |
 | What happened on a day, or lately with one person? | Timeline |
-| Whose birthday is coming up, and who should I catch up with? | [Pulse](usage/pulse.md) (unreleased `main`) |
+| Whose birthday is coming up, who should I catch up with, and how well do I keep in touch? | [Pulse](usage/pulse.md) (unreleased `main`) |
 | Who have I been in contact with? | People |
 | Where is an attachment, image, or video? | Files |
 | What do I know about this person? | People → Details |
@@ -483,7 +483,7 @@ saved profiles, including people with no archived messages. To link observed
 identities, check multiple observed people and select **Merge**. To delete
 saved profiles in bulk, select them from the list.
 
-When you sort **People** by **Closest**, the list also shows any keep-in-touch list or custom frequency and any due status for saved people. Open **Filter** and choose **Keep in touch** to narrow the ranked People list to people who are overdue, due within 0–3660 UTC days (including overdue), on no list, or with an unknown due date. To use the **Keep in touch** filter, sort by **Closest** and clear search, **Saved**, and profile filters; unsaved clusters have no cadence. A date of death you enter on a person's profile keeps the interval visible but removes the due date and excludes the person from these filters. **Due date updating** marks stale cadence without claiming a current due date.
+When you sort **People** by **Closest**, the list also shows any keep-in-touch list or custom frequency and any due status for saved people. Open **Filter** and choose **Keep in touch** to narrow the ranked People list to people who are overdue, due within 0–3660 UTC days (including overdue), on no list, or with an unknown due date. On unreleased `main`, **Within cadence** shows the people who are not past due. To use the **Keep in touch** filter, sort by **Closest** and clear search, **Saved**, and profile filters; unsaved clusters have no cadence. A date of death you enter on a person's profile keeps the interval visible but removes the due date and excludes the person from these filters. **Due date updating** marks stale cadence without claiming a current due date.
 
 Selecting a person or domain opens three tabs: **Messages**, **Files**, and
 **Details**. **Messages** uses the same table and reader as the Messages

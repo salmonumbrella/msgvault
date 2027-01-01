@@ -1193,6 +1193,19 @@ anyone with a date of death you entered. It has `total`, `no_list` (no contact
 list), `scheduled` (due date known), `unknown` (on a list, but no due date known)
 and `overdue`, which is part of `scheduled`.
 
+`activity` lists daily totals for the 84 days ending `today`, oldest first. Each
+entry has a `date` (YYYY-MM-DD) and the counts `email`, `chat`, `meeting` and
+`other`. Days without activity are left out, so the array can be empty. An event
+counts once if it has direct contact with at least one saved person and has
+already started. Only conversations in the `full`
+[archive tier](configuration.md#conversation-archive-tiers) count.
+If the calendar is too large to read, such as more than 2,000 recurring series
+in that time, `activity` is left out and `streak` is 0.
+
+`streak` is the number of consecutive days on which the owner sent a message to
+a saved person. It ends today, or yesterday if nothing was sent yet today, and
+is 0 if neither day has one. It can be longer than 84 days.
+
 Each date gives the `person_id`, `date_kind`, next occurrence `on` (YYYY-MM-DD)
 and `days_until` (0 for today). It includes `display_name` and `label` when set.
 `years` counts years since the saved date and is absent if the year is unknown
@@ -1213,6 +1226,10 @@ applying the cadence filter. Stale contact state never contributes to the count.
 A confirmed date of death excludes the person from all cadence filters and
 counts, including `total`. The interval stays visible, but the Directory and
 contact state show no due date until you remove the confirmed date.
+
+On unreleased `main`, `POST /api/v1/relationships` also accepts `"cadence": "ok"`
+for saved people whose due date is known and not past. Older daemons reject it
+with HTTP 400. The Directory `cadence` filter doesn't accept `ok`.
 
 ### Curated person network {#get-apiv1peopleidnetwork}
 

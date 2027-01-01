@@ -14,7 +14,8 @@
     now: string;
     /** Rows under a day heading show the time alone. */
     showDate?: boolean;
-    onAround: (reference: string) => void;
+    /** Without it the row has no Around button. */
+    onAround?: (reference: string) => void;
     onOpenMessage?: (id: number) => void;
     onOpenConversation?: (conversationID: number, messageID?: number) => void;
     onOpenPerson?: (id: number) => void;
@@ -199,7 +200,7 @@
         onclick={(event) => navigate(event, onOpenConversation && (() => onOpenConversation(conversationID, anchorMessageID)))}
       >Conversation</a>
     {/if}
-    {#if entry.anchor_ref}
+    {#if entry.anchor_ref && onAround}
       <span data-around><Button label="Around" class="text-action" onclick={() => onAround(entry.anchor_ref)} /></span>
     {/if}
   </div>

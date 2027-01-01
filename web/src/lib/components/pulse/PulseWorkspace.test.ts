@@ -1,8 +1,9 @@
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createAPIClient } from '../../api/client';
-import type { PulseResponse } from '../../api/generated/models';
+import type { PulseResponse, TimelineEntry, TimelineResult } from '../../api/generated/models';
 import { overduePerson } from '../../directory/entity-data.test-support';
+import { entries } from '../../timeline/fixtures.test-support';
 import PulseWorkspace from './PulseWorkspace.svelte';
 
 const person = (id: number, display_name?: string) => overduePerson(id, display_name, 22);
@@ -10,6 +11,7 @@ const person = (id: number, display_name?: string) => overduePerson(id, display_
 const birthday = { person_id: 1, display_name: 'Ada', date_kind: 'birthday', on: '2027-01-08', days_until: 7 };
 const coverage = { total: 3, no_list: 1, scheduled: 2, overdue: 1, unknown: 0 };
 const pulse: PulseResponse = {
+  activity: [], streak: 0,
   today: '2027-01-01', timezone: 'UTC', stale: false, cadence_coverage: coverage,
   dates: [birthday, { ...birthday, person_id: 2, display_name: 'Bo', on: '2027-01-09', days_until: 8 }],
   people: [person(3)],
@@ -19,19 +21,45 @@ const firstPage = {
   cadence_coverage: { ...coverage, overdue: 2 },
 };
 
-function setup(respond: (url: URL) => Response | Promise<Response> = () => Response.json(pulse)) {
+const timeline: TimelineResult = {
+  mode: 'day', now: '2027-01-01T08:00:00Z', timezone: 'UTC', timezone_is_default: false,
+  window: { from: '2027-01-01', to: '2027-01-01' },
+};
+// A calendar event with no transcript: its title opens the event's own message.
+const meeting: TimelineEntry = {
+  ...entries[0]!, ref: 'evt:21@20270102T100000Z', anchor_ref: 'evt:21@20270102T100000Z', time: '2027-01-02T10:00:00Z',
+  meeting: { ...entries[0]!.meeting!, start: '2027-01-02T10:00:00Z', end: '2027-01-02T11:00:00Z', linked_transcript_ids: [] },
+  open: [{ tool: 'get_meeting_record', args: { ref: 'evt:21@20270102T100000Z' } }],
+};
+
+function setup(
+  respond: (url: URL) => Response | Promise<Response> = () => Response.json(pulse),
+  meetings: () => Response | Promise<Response> = () => Response.json(timeline),
+) {
+  /** Pulse's own requests; Timeline's are kept apart. */
   const requests: Request[] = [];
+  const meetingRequests: Request[] = [];
   const client = createAPIClient(async (input) => {
     const request = input as Request;
+    const url = new URL(request.url);
+    if (url.pathname === '/api/v1/timeline') {
+      meetingRequests.push(request);
+      return meetings();
+    }
     requests.push(request);
-    return respond(new URL(request.url));
+    return respond(url);
   });
   const navigation = {
     onOpenPerson: vi.fn(), onOpenTimeline: vi.fn(), onOpenSources: vi.fn(), onOpenPeople: vi.fn(),
+    onOpenMessage: vi.fn(), onOpenMeeting: vi.fn(),
   };
   const view = render(PulseWorkspace, { client, ...navigation });
-  return { ...view, ...navigation, requests };
+  return { ...view, ...navigation, requests, meetingRequests };
 }
+
+// The cards have their own lists, rows and status, so Up next is asked on its own.
+const upNext = () => within(document.querySelector<HTMLElement>('.next')!);
+const card = (name: string) => within(screen.getByRole('region', { name }));
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
 const failed = () => Response.json({ error: 'unavailable' }, { status: 503 });
@@ -48,9 +76,10 @@ describe('Pulse workspace', () => {
     expect(screen.getByText('1 overdue · 1 birthday this week')).toBeTruthy();
     expect(screen.getAllByRole('heading').slice(1).map((h) => h.textContent)).toEqual([
       'Up next', 'Birthdays and dates', 'Catch up',
+      'Activity', 'Keeping up', 'Coming up', 'Up to 10 meetings in the next 48 hours', 'Birthdays and dates',
     ]);
     expect(screen.getByText('Birthday · Friday, Jan 8')).toBeTruthy();
-    expect(screen.queryByText('Bo')).toBeNull();
+    expect(upNext().queryByText('Bo')).toBeNull();
     expect(screen.getByText('Unnamed person')).toBeTruthy();
     expect(screen.getByText('3 weeks past due')).toBeTruthy();
     await fireEvent.click(button(/Ada/));
@@ -87,26 +116,80 @@ describe('Pulse workspace', () => {
     // The empty line in the body, and the day line too when a due date is unknown.
     expect(screen.getAllByText('Nothing due today')).toHaveLength(noDueDate ? 2 : 1);
     expect(screen.queryByRole('heading', { name: 'Catch up' })).toBeNull();
-    expect(screen.queryByRole('list')).toBeNull();
+    expect(upNext().queryByRole('list')).toBeNull();
     await fireEvent.click(button('Open Timeline'));
     expect(onOpenTimeline).toHaveBeenCalledOnce();
   });
 
   it('welcomes an empty archive and opens Sources, People and the contact list guide', async () => {
+    let answer!: (response: Response) => void;
     const { onOpenSources, onOpenPeople, onOpenTimeline } = setup(() => Response.json({
       ...pulse, dates: [], people: [], cadence_coverage: { total: 0, scheduled: 0, no_list: 0, overdue: 0, unknown: 0 },
-    }));
+    }), () => new Promise((resolve) => { answer = resolve; }));
     await screen.findByText('Welcome to Pulse');
     expect(screen.getByText(/upcoming birthdays and who you should catch up with/)).toBeTruthy();
     expect(screen.queryByText('Nothing due today')).toBeNull();
     expect(screen.queryByText('Up next')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Activity' })).toBeNull();
     await fireEvent.click(button('Open Timeline'));
     expect(onOpenTimeline).toHaveBeenCalledOnce();
     await fireEvent.click(button('Add a source'));
     expect(onOpenSources).toHaveBeenCalledOnce();
     await fireEvent.click(button('Save the people you talk to'));
-    expect(onOpenPeople).toHaveBeenCalledOnce();
+    expect(onOpenPeople).toHaveBeenCalledWith();
     expect(screen.getByRole('link', { name: 'Put people on a contact list' }).getAttribute('href')).toContain('/usage/people/');
+    // A meeting Timeline knows of is something to show, so the cards take the welcome's place.
+    answer(Response.json({ ...timeline, upcoming: [meeting] }));
+    await screen.findByRole('link', { name: 'Planning meeting' });
+    expect(screen.queryByText('Welcome to Pulse')).toBeNull();
+  });
+
+  // Nothing for Welcome to hide unless a test adds it.
+  const empty: PulseResponse = {
+    ...pulse, dates: [], people: [], cadence_coverage: { total: 0, scheduled: 0, no_list: 0, overdue: 0, unknown: 0 },
+  };
+
+  const { activity: _, ...tooLarge } = empty;
+
+  it.each<[string, PulseResponse, (activity: ReturnType<typeof within>) => void]>([
+    [
+      'there is activity and no saved person counts toward cadence',
+      { ...empty, activity: [{ date: '2026-12-30', email: 1, chat: 0, meeting: 0, other: 0 }] },
+      (activity) => { expect(activity.getByRole('button', { name: 'Wed, Dec 30: 1 email' })).toBeTruthy(); },
+    ],
+    [
+      'the calendar is too large to read',
+      tooLarge,
+      (activity) => {
+        expect(activity.getByText("Can't show activity: your calendar has too many repeating meetings.")).toBeTruthy();
+        expect(activity.queryByRole('button')).toBeNull();
+        expect(activity.queryByText(/in the last four weeks/)).toBeNull();
+      },
+    ],
+  ])('shows the Activity card instead of Welcome when %s', async (_, response, check) => {
+    setup(() => Response.json(response));
+    check(within(await screen.findByRole('region', { name: 'Activity' })));
+    expect(screen.queryByText('Welcome to Pulse')).toBeNull();
+  });
+
+  it('shows a failed or incomplete meeting read instead of Welcome', async () => {
+    let answer!: (response: Response) => void;
+    let first = true;
+    setup(() => Response.json(empty), () => {
+      if (!first) return new Promise((resolve) => { answer = resolve; });
+      first = false;
+      return failed();
+    });
+    await screen.findByText('Could not load meetings');
+    expect(screen.queryByText('Welcome to Pulse')).toBeNull();
+    await fireEvent.click(button('Try again'));
+    // The retry says it is running, and Welcome doesn't come back meanwhile.
+    expect(screen.getByText('Loading meetings…')).toBeTruthy();
+    expect(screen.queryByText('Could not load meetings')).toBeNull();
+    expect(screen.queryByText('Welcome to Pulse')).toBeNull();
+    answer(Response.json({ ...timeline, calendar_warnings: [{ ref: 'evt:90', reason: 'unsupported' }] }));
+    await screen.findByText("Some recurring meetings couldn't be read, so meetings may be missing.");
+    expect(screen.queryByText('Welcome to Pulse')).toBeNull();
   });
 
   it('retries the first load', async () => {
@@ -118,14 +201,16 @@ describe('Pulse workspace', () => {
     await screen.findByText('Ada');
   });
 
-  it('keeps loaded rows on a same-count refresh and resets on a new day', async () => {
+  it('refreshes the cards but keeps loaded rows on a same-count refresh, and resets on a new day', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let finishPage!: (response: Response) => void;
     const page = new Promise<Response>((resolve) => { finishPage = resolve; });
     let today = firstPage.today;
-    let dates: PulseResponse['dates'] = [];
-    const { requests } = setup((url) => url.searchParams.has('people_cursor') ? page : Response.json({ ...firstPage, today, dates }));
+    let refreshed: Partial<PulseResponse> = {};
+    const { requests, meetingRequests } = setup((url) => url.searchParams.has('people_cursor') ? page
+      : Response.json({ ...firstPage, today, ...refreshed }));
     await screen.findByText('2 overdue');
+    expect(screen.getByText('0 of 2 within cadence')).toBeTruthy();
     expect(screen.queryByText('Birthdays and dates')).toBeNull();
     button('Load more').focus();
     await fireEvent.click(button('Load more'));
@@ -143,17 +228,26 @@ describe('Pulse workspace', () => {
     await screen.findByText('Cal');
     // The count stays with the first page until the next refresh.
     expect(screen.getByText('2 overdue')).toBeTruthy();
-    expect(screen.getAllByRole('listitem').map((row) => row.textContent)).toMatchObject([
+    expect(upNext().getAllByRole('listitem').map((row) => row.textContent)).toMatchObject([
       expect.stringContaining('Unnamed person'), expect.stringContaining('Cal'),
     ]);
     expect(screen.queryByText('Load more')).toBeNull();
     // The button is gone, so focus waits on the row before the new ones.
     expect(document.activeElement).toBe(button(/Unnamed person/));
-    // A same-day refresh brings new dates and leaves Catch up as it is.
-    dates = [birthday];
+    // A same-day refresh brings new dates and cards, and leaves Catch up as it is.
+    refreshed = {
+      dates: [birthday], streak: 2,
+      activity: [
+        { date: '2026-12-31', email: 1, chat: 0, meeting: 0, other: 0 },
+        { date: '2027-01-01', email: 1, chat: 0, meeting: 0, other: 0 },
+      ],
+      cadence_coverage: { ...firstPage.cadence_coverage, total: 9, scheduled: 8 },
+    };
     await vi.advanceTimersByTimeAsync(60_000);
     expect(requests).toHaveLength(3);
     await screen.findByText('Birthday · Friday, Jan 8');
+    expect(screen.getByText('6 of 8 within cadence')).toBeTruthy();
+    expect(screen.getByText('2 overdue · 1 birthday this week · 2 days in a row')).toBeTruthy();
     expect(screen.getByText('Cal')).toBeTruthy();
     expect(screen.queryByText('Load more')).toBeNull();
     today = '2027-01-02';
@@ -161,6 +255,8 @@ describe('Pulse workspace', () => {
     await screen.findByRole('heading', { name: 'Saturday, January 2, 2027' });
     expect(screen.queryByText('Cal')).toBeNull();
     expect(button('Load more')).toBeTruthy();
+    // Timeline is read on open only.
+    expect(meetingRequests).toHaveLength(1);
   });
 
   it('refreshes the first page after Load more fails even when the count stays the same', async () => {
@@ -209,9 +305,9 @@ describe('Pulse workspace', () => {
       });
     });
     const line = await screen.findByText(UPDATING);
-    expect(screen.getByRole('status').textContent?.trim()).toBe(UPDATING);
+    expect(upNext().getByRole('status').textContent?.trim()).toBe(UPDATING);
     expect(screen.getByRole('heading', { name: 'Catch up' })).toBeTruthy();
-    expect(screen.queryAllByRole('listitem')).toHaveLength(overdue);
+    expect(upNext().queryAllByRole('listitem')).toHaveLength(overdue);
     expect(screen.queryByText(/All caught up|Nothing due today/)).toBeNull();
     if (pageStale !== undefined) {
       await fireEvent.click(button('Load more'));
@@ -342,9 +438,122 @@ describe('Pulse workspace', () => {
   });
 
   it('aborts a pending load when leaving Pulse', () => {
-    const { requests, unmount } = setup(() => new Promise(() => {}));
+    const pending = () => new Promise<Response>(() => {});
+    const { requests, meetingRequests, unmount } = setup(pending, pending);
     expect(screen.getByText('Loading Pulse…')).toBeTruthy();
     unmount();
     expect(requests[0]!.signal.aborted).toBe(true);
+    expect(meetingRequests[0]!.signal.aborted).toBe(true);
+  });
+
+  it('draws twelve weeks of activity, compares four of them and adds the streak to the day line', async () => {
+    setup(() => Response.json({
+      ...pulse, streak: 2,
+      activity: [
+        { date: '2026-12-31', email: 1, chat: 0, meeting: 0, other: 0 },
+        { date: '2026-12-30', email: 2, chat: 0, meeting: 1, other: 0 },
+        { date: '2026-11-25', email: 0, chat: 1, meeting: 0, other: 0 },
+      ],
+    }));
+    await screen.findByText('1 overdue · 1 birthday this week · 2 days in a row');
+    const activity = card('Activity');
+    expect(activity.getByRole('button', { name: 'Wed, Dec 30: 2 emails, 1 meeting' })).toBeTruthy();
+    expect(activity.getByRole('button', { name: 'Wed, Nov 25: 1 chat message' })).toBeTruthy();
+    expect(activity.getByText('4 messages and meetings in the last four weeks · 3 more than the four before')).toBeTruthy();
+  });
+
+  it('counts who is within cadence, opens each group in People and jumps to Catch up', async () => {
+    const { onOpenPeople } = setup(() => Response.json({
+      ...pulse, people: [person(3), person(4, 'Cal')],
+      cadence_coverage: { total: 7, no_list: 1, scheduled: 5, overdue: 2, unknown: 1 },
+    }));
+    await screen.findByText('3 of 6 within cadence');
+    const keeping = card('Keeping up');
+    for (const [name, cadence] of [[/3 Within cadence/, 'ok'], [/2 Overdue/, 'overdue'], [/1 No contact yet/, 'unknown']] as const) {
+      await fireEvent.click(keeping.getByRole('button', { name }));
+      expect(onOpenPeople).toHaveBeenLastCalledWith(cadence);
+    }
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+    onTestFinished(() => { scroll.mockRestore(); });
+    await fireEvent.click(keeping.getByRole('button', { name: '2 to catch up' }));
+    expect(document.activeElement).toBe(button(/Unnamed person/));
+    expect(scroll.mock.contexts).toEqual([screen.getByRole('heading', { name: 'Catch up' }).closest('section')]);
+    expect(scroll).toHaveBeenCalledWith({ block: 'start' });
+  });
+
+  it('offers Choose people with nobody on a list, and no jump with nobody overdue', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let cadence_coverage = { total: 2, no_list: 2, scheduled: 0, overdue: 0, unknown: 0 };
+    const { onOpenPeople } = setup(() => Response.json({ ...pulse, people: [], cadence_coverage }));
+    await screen.findByText('No one is on a contact list yet');
+    expect(card('Keeping up').queryByRole('img')).toBeNull();
+    await fireEvent.click(button('Choose people'));
+    expect(onOpenPeople).toHaveBeenLastCalledWith();
+    cadence_coverage = { total: 3, no_list: 1, scheduled: 2, overdue: 0, unknown: 0 };
+    await vi.advanceTimersByTimeAsync(60_000);
+    await screen.findByText('2 of 2 within cadence');
+    expect(screen.queryByText(/to catch up/)).toBeNull();
+  });
+
+  it('shows meetings of the next 48 hours, then the dates of days 8 to 14, and opens each', async () => {
+    const later = { ...birthday, person_id: 5, display_name: 'Di', on: '2027-01-15', days_until: 14 };
+    const { onOpenPerson, onOpenMessage, onOpenMeeting, meetingRequests } = setup(
+      () => Response.json({ ...pulse, dates: [...pulse.dates, later] }),
+      () => Response.json({ ...timeline, timezone: 'America/Chicago', upcoming: [meeting, entries[0]] }),
+    );
+    const coming = within(await screen.findByRole('region', { name: 'Coming up' }));
+    const [calendar, transcript] = await coming.findAllByRole('link', { name: 'Planning meeting' });
+    expect(Object.fromEntries(new URL(meetingRequests[0]!.url).searchParams)).toEqual({ mode: 'day', days: '1', format: 'json' });
+    expect(coming.getByText(/^Times are in /)).toBeTruthy();
+    expect(coming.queryByRole('button', { name: 'Around' })).toBeNull();
+    // Day seven stays in Up next; days eight to fourteen are here.
+    expect(coming.queryByText('Ada')).toBeNull();
+    expect(coming.getByText('Birthday · Saturday, Jan 9')).toBeTruthy();
+    await fireEvent.click(coming.getByRole('button', { name: /Open Di, Birthday/ }));
+    expect(onOpenPerson).toHaveBeenLastCalledWith(5);
+    await fireEvent.click(calendar!);
+    expect(onOpenMessage).toHaveBeenLastCalledWith(21);
+    await fireEvent.click(transcript!);
+    expect(onOpenMeeting).toHaveBeenLastCalledWith(11);
+  });
+
+  const warned = { ...timeline, calendar_warnings: [{ ref: 'evt:90', reason: 'unsupported' }] };
+  const missing = "Some recurring meetings couldn't be read, so meetings may be missing.";
+
+  it.each([
+    ['dates but no meetings', [birthday, pulse.dates[1]!], timeline, ['Up to 10 meetings in the next 48 hours', 'No meetings']],
+    ['neither', [birthday], timeline, ['Nothing coming up']],
+    ['an unreadable series and no dates', [], warned, ['Up to 10 meetings in the next 48 hours', missing]],
+  ])('says what is coming up with %s', async (_, dates, result, said) => {
+    setup(() => Response.json({ ...pulse, dates }), () => Response.json(result));
+    await screen.findByText(said.at(-1)!);
+    for (const text of ['Up to 10 meetings in the next 48 hours', 'No meetings', 'Nothing coming up', missing]) {
+      expect(card('Coming up').queryByText(text) !== null).toBe(said.includes(text));
+    }
+  });
+
+  it('shows dates while meetings load, and retries meetings alone after they fail', async () => {
+    let answer!: (response: Response) => void;
+    let first = true;
+    const { requests, meetingRequests } = setup(undefined, () => {
+      if (!first) return Response.json({ ...timeline, upcoming: [meeting] });
+      first = false;
+      return new Promise((resolve) => { answer = resolve; });
+    });
+    await screen.findByText('Loading meetings…');
+    expect(card('Coming up').getByText('Bo')).toBeTruthy();
+    answer(failed());
+    await screen.findByText('Could not load meetings');
+    const coming = card('Coming up');
+    expect(coming.queryByText(/No meetings|Nothing coming up|Loading meetings/)).toBeNull();
+    // The rest of Pulse is untouched.
+    expect(coming.getByText('Bo')).toBeTruthy();
+    expect(upNext().getByText('Ada')).toBeTruthy();
+    expect(screen.queryByText('Could not load Pulse')).toBeNull();
+    await fireEvent.click(coming.getByRole('button', { name: 'Try again' }));
+    await coming.findByRole('link', { name: 'Planning meeting' });
+    expect(screen.queryByText('Could not load meetings')).toBeNull();
+    expect(requests).toHaveLength(1);
+    expect(meetingRequests).toHaveLength(2);
   });
 });
