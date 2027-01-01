@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/loops"
 	mcpserver "go.kenn.io/msgvault/internal/mcp"
+	"go.kenn.io/msgvault/internal/peoplesweep"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/activityrepo"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
@@ -106,6 +108,32 @@ func TestMCPPulse(t *testing.T) {
 	require.Len(t, full.Reminders, 20)
 	assert.Equal(t, "2024-12-29", full.Reminders[19].EffectiveDate)
 	assert.True(t, full.RemindersTruncated)
+
+	// The first loops page can exceed 1 MiB from promise quotes alone.
+	body := "I will send " + strings.Repeat("資料", 990)
+	var promises []peoplesweep.CommitmentRead
+	for i := range loops.MaxLimit {
+		id := f.PersistEmail(storetest.EmailSpec{
+			Thread: fmt.Sprintf("promise-%d", i), From: storetest.OwnerAddress, To: []string{"kim@example.test"},
+			Body: body, SentAt: now.AddDate(0, 0, -2),
+		})
+		promises = append(promises, peoplesweep.CommitmentRead{
+			MessageID: id, BodySHA256: store.CommitmentBodyHash(body),
+			Promises: []peoplesweep.CommitmentPromise{{Summary: "Send", Quote: body, End: int64(len([]rune(body)))}},
+		})
+	}
+	require.NoError(t, f.Store.SaveCommitmentReads(ctx, promises))
+	replies := read().Replies
+	assert.Equal(t, full.Replies.Items, replies.Items)
+	assert.Empty(t, replies.Commitments)
+
+	// A fresh message leaves coverage incomplete even though another page exists.
+	f.PersistEmail(storetest.EmailSpec{Thread: "fresh", From: storetest.OwnerAddress, To: []string{"sam@example.test"}, Body: "Ready?", SentAt: now.Add(-time.Hour)})
+	t.Cleanup(loops.OverrideListEvidenceBudgetForTest(0))
+	partial := read().Replies
+	assert.True(t, partial.CoverageIncomplete)
+	assert.True(t, partial.Truncated)
+	assert.Empty(t, partial.Items)
 }
 
 func TestMCPPulseDiscovery(t *testing.T) {

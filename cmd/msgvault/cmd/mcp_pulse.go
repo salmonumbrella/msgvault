@@ -26,8 +26,8 @@ func (b *daemonMCPOperations) getPulse(ctx context.Context) (*mcpserver.Operatio
 	query := &generated.ListLoopsQuery{Limit: new(int64(loops.MaxLimit))}
 	var replies generated.LoopListResponse
 	for {
-		result, err = readMCPLoopJSON[generated.LoopListResponse](ctx, b.client, http.MethodGet, "/api/v1/loops",
-			&generated.ListLoopsRequestOptions{Query: query})
+		result, err = readMCPArchivePageJSON[generated.LoopListResponse](ctx, b.client, "/api/v1/loops",
+			&generated.ListLoopsRequestOptions{Query: query}, loopRefusal)
 		replies, ok = result.Output.(generated.LoopListResponse)
 		if err != nil || !ok {
 			return result, err
