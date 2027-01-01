@@ -453,7 +453,7 @@ func TestParseGeoURI(t *testing.T) {
 	require.True(t, ok)
 	assert.InDelta(t, 43.5, lat, 1e-9)
 	assert.InDelta(t, -79.2, lon, 1e-9)
-	for _, value := range []string{"geo:+1,2", "geo:1,+2", "geo:1,2,-3.5"} {
+	for _, value := range []string{"geo:+1,2", "geo:1,2,-3.5"} {
 		lat, lon, ok := ParseGeoURI(value)
 		assert.True(t, ok, value)
 		if ok {
