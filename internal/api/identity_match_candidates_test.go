@@ -533,6 +533,7 @@ func TestDuplicateScanHTTP(t *testing.T) {
 	require.Equal(t, http.StatusOK, scan.Code, scan.Body.String())
 	assert.JSONEq(t, `{"people_checked":2,"candidates_added":1}`, scan.Body.String())
 	list := personRequest(t, srv, http.MethodGet, path, nil, "")
+	require.Equal(t, http.StatusOK, list.Code, list.Body.String())
 	var page IdentityMatchCandidatesResponse
 	require.NoError(t, json.Unmarshal(list.Body.Bytes(), &page))
 	require.Len(t, page.Candidates, 1)
@@ -540,6 +541,7 @@ func TestDuplicateScanHTTP(t *testing.T) {
 	require.NotNil(t, pair.Review)
 	assert.Equal(t, "Same name", pair.Review.Reason)
 	show := personRequest(t, srv, http.MethodGet, fmt.Sprintf("%s/%d", path, pair.ID), nil, "")
+	require.Equal(t, http.StatusOK, show.Code, show.Body.String())
 	var got store.IdentityMatchCandidate
 	require.NoError(t, json.Unmarshal(show.Body.Bytes(), &got))
 	assert.Equal(t, pair.Review, got.Review)

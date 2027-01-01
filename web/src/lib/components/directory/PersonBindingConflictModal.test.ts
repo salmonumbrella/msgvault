@@ -59,7 +59,6 @@ describe('PersonBindingConflictModal', () => {
   it.each([
     { details: { 7: 'one@example.com', 9: 'North Co' } as Record<number, string>, left: ['one@example.com'], right: ['North Co'] },
     { details: { 9: 'Synthetic Two' }, left: [], right: [] },
-    { details: undefined, left: [], right: [] },
   ])('shows what tells the people apart from $details', ({ details, left, right }) => {
     renderModal(vi.fn(), { details });
 

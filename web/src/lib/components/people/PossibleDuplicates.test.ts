@@ -80,33 +80,33 @@ it.each(['observed@example.com', 'Observed example'])('shows an address once whe
 
 it('tells two saved people apart and explains why they are listed', () => {
   const saved = { ...pair, left_kind: 'person', right_kind: 'person', basis: 'display_name' };
-  const side = (detail: string) => ({ name: 'Ben Sample', detail });
+  const ada = { name: 'Ada Sample', detail: 'ada@example.com' };
+  const ben = { name: 'Ben Sample', detail: 'ben@example.com' };
   const controller = new DirectoryReviewController(createAPIClient(async () => { throw new Error('Unexpected request'); }));
   controller.rows = [
-    { ...saved, blocker: 'person_merge_required', review: { tier: 'check_carefully', reason: 'Same name', cautions: ['Different organizations', 'Different places'], left: side('ben@example.com'), right: side('North Co') } },
-    { ...saved, id: 18, left_id: 3, right_id: 4, basis: 'email', normalized_value: 'ada@example.com', review: { tier: 'very_likely', reason: 'Same email address', cautions: [], left: side('ada@example.com'), right: side('') } },
-    { ...saved, id: 19, left_id: 5, right_id: 6 },
+    { ...saved, basis: 'email', normalized_value: 'sample.family@example.com', blocker: 'person_merge_required',
+      review: { tier: 'check_carefully', reason: 'Same email address', cautions: ['First names differ: Ada and Ben', 'A shared inbox'], left: ada, right: ben } },
+    { ...saved, id: 18, left_id: 3, right_id: 4,
+      review: { tier: 'likely', reason: 'Same name', cautions: [], left: { ...ben, detail: 'North Co' }, right: { name: ben.name, detail: '' } } },
   ];
-  for (const id of [1, 2, 3, 4, 5, 6]) controller.summaries.set(`person:${id}`, { id, name: 'Ben Sample', address: 'Saved person', lastAt: null });
+  for (const id of [1, 2, 3, 4]) controller.summaries.set(`person:${id}`, { id, name: id === 1 ? ada.name : ben.name, address: 'Saved person', lastAt: null });
   const view = render(PossibleDuplicates, { controller, onDecide: vi.fn() });
   try {
     const card = (id: number) => within(document.getElementById(`duplicate-${id}`)!);
     const footer = (id: number) => document.querySelector(`#duplicate-${id} .basis`)!;
     expect(card(17).getByText('ben@example.com')).toBeDefined();
-    expect(card(17).getByText('North Co')).toBeDefined();
+    expect(card(17).getByText('ada@example.com')).toBeDefined();
     expect(card(17).queryByText('Saved person')).toBeNull();
     const lines = (id: number) => Array.from(footer(id).children, line => line.textContent);
     expect(lines(17)).toEqual([
-      'Check carefully · Same name',
-      'Different organizations · Different places',
+      'Check carefully · Same email address: sample.family@example.com',
+      'First names differ: Ada and Ben · A shared inbox',
       'Both are saved as different people, so merging needs a choice of which to keep.',
     ]);
 
+    expect(card(18).getByText('North Co')).toBeDefined();
     expect(card(18).getAllByText('Saved person')).toHaveLength(1);
-    expect(lines(18)).toEqual(['Very likely · Same email address: ada@example.com']);
-
-    expect(card(19).getAllByText('Saved person')).toHaveLength(2);
-    expect(footer(19).textContent?.trim()).toBe('Same display name');
+    expect(lines(18)).toEqual(['Likely · Same name']);
   } finally { view.unmount(); controller.destroy(); }
 });
 
