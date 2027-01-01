@@ -3,8 +3,8 @@ package cmd
 import (
 	"context"
 	"net/http"
-	"slices"
 
+	"go.kenn.io/msgvault/internal/loops"
 	mcpserver "go.kenn.io/msgvault/internal/mcp"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
@@ -21,16 +21,33 @@ func (b *daemonMCPOperations) getPulse(ctx context.Context) (*mcpserver.Operatio
 	pulse.People = pulse.People[:min(10, len(pulse.People))]
 	pulse.PeopleNextCursor = nil
 
-	// The oldest 200 loops can include questions waiting on someone else.
-	result, err = readMCPLoopJSON[generated.LoopListResponse](ctx, b.client, http.MethodGet, "/api/v1/loops",
-		&generated.ListLoopsRequestOptions{Query: &generated.ListLoopsQuery{Limit: new(int64(200))}})
-	replies, ok := result.Output.(generated.LoopListResponse)
-	if err != nil || !ok {
-		return result, err
+	const replyLimit = 10
+	owed := make([]generated.LoopItem, 0, replyLimit+1)
+	query := &generated.ListLoopsQuery{Limit: new(int64(loops.MaxLimit))}
+	var replies generated.LoopListResponse
+	for {
+		result, err = readMCPLoopJSON[generated.LoopListResponse](ctx, b.client, http.MethodGet, "/api/v1/loops",
+			&generated.ListLoopsRequestOptions{Query: query})
+		replies, ok = result.Output.(generated.LoopListResponse)
+		if err != nil || !ok {
+			return result, err
+		}
+		for _, item := range replies.Items {
+			if item.Kind == loops.ReplyOwed {
+				owed = append(owed, item)
+				if len(owed) > replyLimit {
+					break
+				}
+			}
+		}
+		// Paging incomplete coverage would repeat the history scan on every page.
+		if len(owed) > replyLimit || replies.CoverageIncomplete || replies.NextCursor == nil {
+			break
+		}
+		query.Cursor = replies.NextCursor
 	}
-	replies.Items = slices.DeleteFunc(replies.Items, func(item generated.LoopItem) bool { return item.Kind != "reply_owed" })
-	replies.Truncated = replies.Truncated || len(replies.Items) > 10
-	replies.Items = replies.Items[:min(10, len(replies.Items))]
+	replies.Truncated = replies.Truncated || len(owed) > replyLimit
+	replies.Items = owed[:min(replyLimit, len(owed))]
 	replies.NextCursor = nil
 	replies.Commitments = nil
 	replies.CommitmentsTruncated = nil
@@ -38,7 +55,7 @@ func (b *daemonMCPOperations) getPulse(ctx context.Context) (*mcpserver.Operatio
 	result, err = readMCPOperationJSONWithClassifier[generated.PersonRemindersResponse](ctx, b.client, http.MethodGet, "/api/v1/reminders",
 		&generated.ListRemindersRequestOptions{Query: &generated.ListRemindersQuery{DueOnOrBefore: &pulse.Today, Limit: new(int64(21))}},
 		func(code string) bool {
-			return code == "service_unavailable" || code == "internal_error" || code == "query_timeout" || code == "query_canceled"
+			return code == "service_unavailable" || code == "query_timeout" || code == "query_canceled"
 		}, http.StatusOK)
 	page, ok := result.Output.(generated.PersonRemindersResponse)
 	if err != nil || !ok {

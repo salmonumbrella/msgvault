@@ -74,7 +74,7 @@ func newDaemonMCPOperations(client *daemonclient.Client, capabilities *apiprotoc
 	backend.supported = append(backend.supported, personBriefMCPCapabilities(hasRoute, capabilities)...)
 	backend.supported = append(backend.supported, loopMCPCapabilities(hasRoute, capabilities)...)
 	if hasRoute("getPulse", http.MethodGet, "/api/v1/pulse") &&
-		hasRoute("listLoops", http.MethodGet, "/api/v1/loops", "limit") &&
+		hasRoute("listLoops", http.MethodGet, "/api/v1/loops", "limit", "cursor") &&
 		hasRoute("listReminders", http.MethodGet, "/api/v1/reminders", "due_on_or_before", "limit") {
 		backend.supported = append(backend.supported, "get_pulse")
 	}

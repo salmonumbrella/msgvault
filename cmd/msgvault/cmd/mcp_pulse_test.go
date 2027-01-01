@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"log/slog"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"go.kenn.io/msgvault/internal/activity"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/loops"
 	mcpserver "go.kenn.io/msgvault/internal/mcp"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/activityrepo"
@@ -46,6 +48,13 @@ func TestMCPPulse(t *testing.T) {
 	remind("2024-12-31")
 	remind("2024-12-30")
 	remind("2024-12-28")
+	// The fixture already has one older unanswered question. Fill the first page.
+	for i := range loops.MaxLimit - 1 {
+		f.PersistEmail(storetest.EmailSpec{
+			Thread: fmt.Sprintf("asked-%d", i), From: storetest.OwnerAddress, To: []string{"sam@example.test"},
+			Body: "Are you free?", SentAt: now.AddDate(0, 0, -19),
+		})
+	}
 	first := read()
 	assert.Equal(t, "2024-12-30", first.Today)
 	assert.Equal(t, "UTC", first.Timezone)
@@ -101,7 +110,8 @@ func TestMCPPulse(t *testing.T) {
 
 func TestMCPPulseDiscovery(t *testing.T) {
 	for _, missing := range []struct{ route, param string }{
-		{"getPulse", ""}, {"listLoops", "limit"}, {"listReminders", "limit"}, {"listReminders", "due_on_or_before"},
+		{"getPulse", ""}, {"listLoops", "limit"}, {"listLoops", "cursor"},
+		{"listReminders", "limit"}, {"listReminders", "due_on_or_before"},
 	} {
 		caps := api.MCPCapabilities(api.OpenAPIDocument(), false)
 		for i := range caps.Routes {
@@ -119,11 +129,27 @@ func TestMCPPulseDiscovery(t *testing.T) {
 }
 
 func TestMCPPulseRefusal(t *testing.T) {
-	backend := sourceOperationFixture(t, api.NewServerWithOptions(api.ServerOptions{
-		Config: config.NewDefaultConfig(), Logger: slog.New(slog.DiscardHandler),
-	}))
-	session := loopOperationMCPSession(t, backend, nil, nil)
-	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "get_pulse", Arguments: map[string]any{}})
-	require.NoError(t, err)
-	assert.Equal(t, "pulse_unavailable", loopToolFailure(t, result)["error"])
+	for _, tc := range []struct{ route, want string }{
+		{"pulse", "pulse_unavailable"},
+		{"loops", "operation_refused"},
+		{"reminders", "operation_refused"},
+	} {
+		t.Run(tc.route, func(t *testing.T) {
+			opts := api.ServerOptions{Config: config.NewDefaultConfig(), Logger: slog.New(slog.DiscardHandler)}
+			mux := http.NewServeMux()
+			if tc.route != "pulse" {
+				opts.Store = &storeAPIAdapter{store: lendTestArchive(t)}
+				mux.HandleFunc("/api/v1/"+tc.route, func(w http.ResponseWriter, r *http.Request) {
+					http.Error(w, `{"error":"internal_error"}`, http.StatusInternalServerError)
+				})
+			}
+			fixture := api.NewServerWithOptions(opts)
+			mux.Handle("/", fixture.Router())
+			backend := sourceOperationHandlerFixture(t, fixture, mux)
+			session := loopOperationMCPSession(t, backend, nil, nil)
+			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "get_pulse", Arguments: map[string]any{}})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, loopToolFailure(t, result)["error"])
+		})
+	}
 }
