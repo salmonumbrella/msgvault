@@ -56,6 +56,27 @@ func TestRunPruneDryRun(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, after, len(ids))
 
+	for _, name := range []string{"packs", "snapshots"} {
+		t.Run("symlinked "+name, func(t *testing.T) {
+			path := repo.Path(name)
+			moved := path + ".moved"
+			require.NoError(t, os.Rename(path, moved))
+			t.Cleanup(func() {
+				assert.NoError(t, os.RemoveAll(path))
+				assert.NoError(t, os.Rename(moved, path))
+			})
+			if err := os.Symlink(moved, path); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			for _, dry := range []bool{true, false} {
+				require.ErrorContains(t, RunPrune(t.Context(), io.Discard, repo, "test", 1, dry, false), path)
+				after, err := repo.ListSnapshots()
+				require.NoError(t, err)
+				assert.Len(t, after, len(ids))
+			}
+		})
+	}
+
 	reader, writer := io.Pipe()
 	require.NoError(t, reader.Close())
 	require.ErrorIs(t, RunPrune(t.Context(), writer, repo, "test", 1, true, false), io.ErrClosedPipe)

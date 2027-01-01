@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"slices"
 
 	"go.kenn.io/kit/backup"
@@ -41,6 +43,9 @@ func RunPrune(ctx context.Context, out io.Writer, r *backup.Repo, version string
 
 func applyBackupRetention(ctx context.Context, r *backup.Repo, app backup.App, keep int, dryRun, forceUnlock bool) (backupRetentionResult, error) {
 	var result backupRetentionResult
+	if err := refuseSymlinkedPruneDirs(r); err != nil {
+		return result, err
+	}
 	snapshots, err := r.ListSnapshots()
 	if err != nil {
 		return result, fmt.Errorf("listing snapshots: %w", err)
@@ -91,6 +96,24 @@ func applyBackupRetention(ctx context.Context, r *backup.Repo, app backup.App, k
 		return result, fmt.Errorf("pruning packs: %w", err)
 	}
 	return result, nil
+}
+
+// Kit's Prune refuses symlinked directories only after snapshots are forgotten.
+func refuseSymlinkedPruneDirs(r *backup.Repo) error {
+	for _, name := range []string{"packs", "indexes", "staging", "snapshots"} {
+		path := r.Path(name)
+		info, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("checking repository directory: %w", err)
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("repository directory %s must not be a symlink", path)
+		}
+	}
+	return nil
 }
 
 func verifyRetainedSnapshots(ctx context.Context, r *backup.Repo, app backup.App, ids []string, forceUnlock bool) error {
