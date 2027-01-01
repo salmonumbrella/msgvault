@@ -100,7 +100,7 @@
   {#if onBack}<IconButton ariaLabel="Back to People" onclick={onBack}><ArrowLeft size={16} aria-hidden="true" /></IconButton>{/if}
   <div class="portrait">
     <!-- kit-ui-check-ignore: the custom identity tile is the control that opens the person's details. -->
-    <button class="avatar" type="button" tabindex="-1" aria-label="Open details" title={reminder?.ring?.label} onclick={onOpenDetails}>
+    <button class="avatar" type="button" tabindex="-1" aria-label="Open details" title={reminder?.ring?.label} data-ring={reminder?.ring?.tone} onclick={onOpenDetails}>
       {#if reminder?.ring}
         <Avatar {name} initials={initialsFor(name)} colorKey={email || name} {size} src={photoURL} ring={reminder.ring} decorative />
       {:else if photoURL}
@@ -157,6 +157,10 @@
   h2 button:hover:not(:disabled) { text-decoration: underline; }
   /* kit-ui-check-ignore: this button frames the custom identity tile. */
   .avatar { display: flex; flex: none; }
+  /* The ring takes the banner icon's accents; the kit's darker ink reads brown and maroon beside them. */
+  .portrait :global([data-ring='danger'] svg) { color: var(--accent-red); }
+  .portrait :global([data-ring='warning'] svg) { color: var(--accent-amber); }
+  .portrait :global([data-ring='success'] svg) { color: var(--accent-green); }
   .field { display: flex; width: min(100%, 22rem); }
   .actions { flex-direction: row; align-items: center; display: flex; flex-wrap: wrap; gap: var(--space-group); }
   .meta, .role { max-width: 100%; font-size: var(--type-meta-size); line-height: var(--type-meta-line); overflow-wrap: anywhere; }

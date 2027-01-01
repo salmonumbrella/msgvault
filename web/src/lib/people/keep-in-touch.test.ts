@@ -53,10 +53,10 @@ it('finds the enabled, non-sensitive frequency group by seed ID even before a va
 });
 
 it.each([
-  [{ year: 2020, month: 3, day: 5 }, '', {}, 'Died ' + new Date(2020, 2, 5).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })],
+  [{ year: 2020, month: 3, day: 5 }, '2020-03-05', {}, 'Died ' + new Date(2020, 2, 5).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })],
   [{ year: 2020 }, '', {}, 'Died 2020'],
   [{}, 'Spring 2020', {}, 'Died Spring 2020'],
-  [{ month: 3, day: 5 }, '', {}, 'Died'],
+  [{ month: 3, day: 5 }, '--03-05', {}, 'Died'],
   [{ year: 2020 }, '', { source: 'carddav_import' }, null],
   [{ year: 2020 }, '', { active_until: '2026-01-01' }, null],
   [{ year: 2020 }, '', { superseded_at: '2026-01-01' }, null],

@@ -74,7 +74,7 @@
 {/if}
 
 <style>
-  /* One width for "Keep in touch", a list and a number of days. */
-  .keep-in-touch :global(.kit-menu__trigger) { min-width: 8.5rem; }
+  /* One width for "Keep in touch", a list and a number of days, in the weight of the buttons beside it. */
+  .keep-in-touch :global(.kit-menu__trigger) { min-width: 8.5rem; font-weight: 500; white-space: nowrap; }
   label { display: block; margin-bottom: var(--space-2); }
 </style>

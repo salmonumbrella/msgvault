@@ -24,7 +24,9 @@ export function deathText(profile: StructuredPersonProfile | undefined): string 
   const death = profile?.dates?.find(({ date_kind, envelope }) =>
     date_kind === 'death' && envelope.source === 'user' && !envelope.active_until && !envelope.superseded_at);
   if (!death) return null;
-  const when = death.date_text || readablePartialDate(death.date);
+  // Details saves the typed text beside the parts it read, so the text shows only when it read none.
+  const { year, month, day } = death.date ?? {};
+  const when = year || month || day ? readablePartialDate(death.date) : death.date_text;
   return when ? `${DATE_LABELS.death} ${when}` : DATE_LABELS.death;
 }
 
