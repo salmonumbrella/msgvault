@@ -63,6 +63,25 @@ func scanDuplicates(t *testing.T, st *store.Store, added int) []store.IdentityMa
 	return rows
 }
 
+func TestDuplicateScanSharedPhoneSurname(t *testing.T) {
+	st, ctx := testutil.NewTestStore(t), t.Context()
+	for _, name := range []string{"James White", "Peter James"} {
+		p, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: name})
+		require.NoError(t, err)
+		_, err = st.AddPersonContactPointContext(ctx, p.ID, store.PersonContactPointInput{
+			AddressKind: store.ContactAddressPhone, OriginalValue: "+12025550100",
+			Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+		})
+		require.NoError(t, err)
+	}
+	pairs := scanDuplicates(t, st, 1)
+	require.Len(t, pairs, 1)
+	assert.Equal(t, store.IdentityMatchPhone, pairs[0].Basis)
+	require.NotNil(t, pairs[0].Review)
+	assert.Equal(t, "check_carefully", pairs[0].Review.Tier)
+	assert.Equal(t, []string{"First names differ: James and Peter"}, pairs[0].Review.Cautions)
+}
+
 func TestDuplicateScanCurrentContacts(t *testing.T) {
 	st, ctx := testutil.NewTestStore(t), t.Context()
 	storetest.MustPromotedPerson(ctx, t, st, "ada@example.com", "Ada Example")
