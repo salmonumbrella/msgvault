@@ -11,7 +11,10 @@ export class AskHistory {
   // Only a user action marks the next request for saving. Navigation also fetches answers.
   asked?: string;
   private rows = $state.raw<AskHistoryEntry[]>();
-  private pending = new SvelteMap<number, () => void>();
+  private pending = new SvelteMap<number, number>();
+  private deleteSequence = 0;
+  private undoUntil = 0;
+  private cancelUndo?: () => void;
   private deleting = new SvelteMap<number, Promise<boolean>>();
   // A list requested before a DELETE can still contain the deleted row.
   private removedDuringLoad?: Set<number>;
@@ -33,14 +36,18 @@ export class AskHistory {
 
   async save(question: string, total: number) {
     const generation = this.generation;
-    const deletedBefore = new Set(this.pending.keys());
+    const deletedBefore = this.deleteSequence;
     for (let attempt = 0; attempt < 10; attempt++) {
       const result = await saveAskHistory({ question, result_count: total }, {
         ...this.client, signal: AbortSignal.timeout(20_000),
       }).catch(() => undefined);
       if (!result || generation !== this.generation) return;
       if (result.data) {
-        if (deletedBefore.has(result.data.id)) this.cancel(result.data.id);
+        const deletion = this.pending.get(result.data.id);
+        if (deletion !== undefined && deletion <= deletedBefore) {
+          this.pending.delete(result.data.id);
+          this.updateUndo();
+        }
         if (this.rows || this.removedDuringLoad) await this.load();
         return;
       }
@@ -54,23 +61,35 @@ export class AskHistory {
     else showFlash('Could not update pin', { tone: 'danger' });
   }
 
-  private cancel(id: number) {
-    this.pending.get(id)?.();
-    this.pending.delete(id);
+  remove({ id }: AskHistoryEntry) {
+    this.pending.set(id, ++this.deleteSequence);
+    this.updateUndo(10_000);
   }
 
-  remove({ id }: AskHistoryEntry) {
+  private updateUndo(duration = this.undoUntil - performance.now()) {
+    this.cancelUndo?.();
+    this.cancelUndo = undefined;
+    const count = this.pending.size;
+    if (!count) return;
+    if (duration <= 0) return void this.settle();
+    this.undoUntil = performance.now() + duration;
+    const message = count === 1 ? 'Question deleted' : `${count} questions deleted`;
     const undo = async () => {
-      this.cancel(id);
+      const id = this.takePending().at(-1);
       await tick();
       document.querySelector<HTMLElement>(`[data-ask-history="${id}"] button`)?.focus();
     };
-    this.pending.set(id, this.stageUndo('Question deleted', undo, () => this.commit(id), 10_000));
+    this.cancelUndo = this.stageUndo(message, undo, () => void this.settle(), duration);
+  }
+
+  private takePending() {
+    const ids = [...this.pending.keys()];
+    this.pending.clear();
+    this.updateUndo();
+    return ids;
   }
 
   private commit(id: number) {
-    if (!this.pending.has(id)) return;
-    this.cancel(id);
     const request = deleteAskHistory({ id }, { ...this.client, keepalive: true })
       .then(({ response }) => response.ok || response.status === 404, () => false)
       .then(ok => {
@@ -89,7 +108,7 @@ export class AskHistory {
     if (!result?.response.ok) return false;
     this.generation++;
     this.removedDuringLoad = undefined;
-    for (const id of this.pending.keys()) this.cancel(id);
+    this.takePending();
     this.rows = [];
     this.failed = false;
     return true;
@@ -100,7 +119,7 @@ export class AskHistory {
   }
 
   async settle() {
-    for (const id of this.pending.keys()) this.commit(id);
+    for (const id of this.takePending()) this.commit(id);
     return (await Promise.all(this.deleting.values())).every(Boolean);
   }
 }

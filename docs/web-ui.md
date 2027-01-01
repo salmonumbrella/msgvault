@@ -672,7 +672,8 @@ three times.
 - Select a question to ask it again.
 - Type in **Filter questions** to find one by its words.
 - Pin a question to keep it at the top.
-- Delete a question with its trash button. **Undo** lasts for up to 10 seconds.
+- Delete a question with its trash button. **Undo** is offered for 10 seconds
+  after the last deletion and brings back every question deleted in that time.
 - Select **Clear**, then **Clear history**, to delete every question, including
   pinned ones. You can't undo this.
 

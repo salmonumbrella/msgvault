@@ -1,4 +1,4 @@
-import { dismissFlash, getFlashes } from '@kenn-io/kit-ui';
+import { dismissFlash, getFlashes, runFlashAction, showFlash } from '@kenn-io/kit-ui';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createAPIClient } from './api/client';
 import { AskHistory } from './ask-history.svelte';
@@ -10,13 +10,15 @@ const busy = () => Response.json({ error: 'operation_in_progress' }, { status: 5
 function setup() {
   vi.useFakeTimers();
   const fetchFn = vi.fn<typeof fetch>();
-  const undos: (() => Promise<void>)[] = [];
-  const history = new AskHistory(createAPIClient(fetchFn), (_, undo, expire, duration) => {
-    undos.push(undo);
+  const history = new AskHistory(createAPIClient(fetchFn), (message, undo, expire, duration) => {
+    const id = showFlash(message, { durationMs: duration, action: { label: 'Undo', onclick: undo } });
     const timer = setTimeout(expire, duration);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      dismissFlash(id);
+    };
   });
-  return { history, fetchFn, undos };
+  return { history, fetchFn };
 }
 
 afterEach(() => {
@@ -34,22 +36,49 @@ it('retries only busy saves and stops at ten attempts', async () => {
   expect(fetchFn).toHaveBeenCalledTimes(10);
 });
 
-it('offers independent Undo and sends just the remaining DELETE after ten seconds', async () => {
-  const { history, fetchFn, undos } = setup();
-  fetchFn.mockResolvedValueOnce(Response.json({ entries: [row, other] })).mockResolvedValueOnce(new Response(null, { status: 404 }));
+const six = Array.from({ length: 6 }, (_, i) => ({ ...row, id: i + 1, question: `Question ${i + 1}` }));
+
+it('restores all six questions with one Undo', async () => {
+  const { history, fetchFn } = setup();
+  fetchFn.mockResolvedValueOnce(Response.json({ entries: six }));
   await history.load();
+  for (const entry of six) history.remove(entry);
+  expect(history.entries).toEqual([]);
+  expect(getFlashes().map(flash => flash.message)).toEqual(['6 questions deleted']);
+  runFlashAction(getFlashes()[0]!.id);
+  expect(history.entries).toEqual(six);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(fetchFn).toHaveBeenCalledOnce();
+});
+
+it('sends six DELETEs once, ten seconds after the last deletion', async () => {
+  const { history, fetchFn } = setup();
+  fetchFn.mockImplementation(async () => new Response(null, { status: 404 }));
+  for (const entry of six) {
+    await vi.advanceTimersByTimeAsync(500);
+    history.remove(entry);
+  }
+  await vi.advanceTimersByTimeAsync(9999);
+  expect(fetchFn).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(fetchFn.mock.calls.map(([req]) => req)).toMatchObject(six.map(({ id }) => ({
+    method: 'DELETE', keepalive: true, url: expect.stringMatching(new RegExp(`history/${id}$`)),
+  })));
+  expect(await history.settle()).toBe(true);
+  expect(fetchFn).toHaveBeenCalledTimes(6);
+});
+
+it('keeps a re-asked question without extending Undo for the others', async () => {
+  const { history, fetchFn } = setup();
+  fetchFn.mockResolvedValueOnce(Response.json(row)).mockResolvedValueOnce(new Response(null, { status: 204 }));
   history.remove(row);
   history.remove(other);
-  expect(history.entries).toEqual([]);
-  await undos[0]!();
-  await vi.advanceTimersByTimeAsync(9999);
-  expect(history.entries).toEqual([row]);
-  expect(fetchFn).toHaveBeenCalledOnce();
-  await vi.advanceTimersByTimeAsync(1);
+  await vi.advanceTimersByTimeAsync(5000);
+  await history.save(row.question, 2);
+  expect(getFlashes().map(flash => flash.message)).toEqual(['Question deleted']);
+  await vi.advanceTimersByTimeAsync(5000);
   expect(fetchFn.mock.calls[1]![0]).toMatchObject({ method: 'DELETE', keepalive: true, url: expect.stringMatching(/history\/2$/) });
-  expect(await history.settle()).toBe(true);
   expect(fetchFn).toHaveBeenCalledTimes(2);
-  expect(history.entries).toEqual([row]);
 });
 
 it('restores a refused delete and reports the failure', async () => {
