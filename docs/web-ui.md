@@ -1010,7 +1010,7 @@ your snapshots. [Create a backup folder and set it in
 | **Running** | The daemon is taking or checking a backup, or waiting for other work to finish. |
 | **Failed** | The newest snapshot didn't pass the daemon's check, or the daemon's last backup failed and there is no newer snapshot. Also shown if the daemon couldn't save its last result. |
 | **Never run** | The backup folder has no snapshots. |
-| **Unknown** | No schedule is set, or the daemon can't read the backup folder or its saved results. |
+| **Unknown** | No schedule is set, or the daemon can't read the backup folder or its saved results while no backup is running. |
 
 **Back up now** takes a backup even if none is due, and removes older snapshots
 as a scheduled backup does. It needs a schedule. Without one, run

@@ -34,6 +34,20 @@ describe('backupSummary', () => {
       undefined,
     ],
     [
+      { state: 'running', error: 'listing snapshots: gone' },
+      'Running',
+      'info',
+      "Can't read the backup status.",
+      'warning',
+    ],
+    [
+      { state: 'failed', error: 'disk full', attempted_at: attempted, snapshots: [{ ...checked, check: 'failed' }] },
+      'Failed',
+      'danger',
+      `The backup on ${formatShortDateTime(attempted)} failed.`,
+      'error',
+    ],
+    [
       { state: 'failed', error: 'pack missing', snapshots: [{ ...checked, check: 'failed' }] },
       'Failed',
       'danger',

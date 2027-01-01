@@ -78,6 +78,21 @@ describe('BackupsPanel', () => {
     expect(reads(requests)).toBe(4);
   });
 
+  it('keeps asking and holds Back up now after a read during a backup fails', async () => {
+    vi.useFakeTimers();
+    const failed = { state: 'running' as const, error: 'listing snapshots: gone', snapshots: [] };
+    const { requests } = mount([{ state: 'running' }, failed, { state: 'running' }]);
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(screen.getByText("Can't read the backup status.")).toBeDefined();
+    expect(screen.getByText('listing snapshots: gone')).toBeDefined();
+    expect(screen.queryByText(/No snapshots yet/)).toBeNull();
+    expect(button()!.getAttribute('aria-disabled') ?? String(button()!.disabled)).toBe('true');
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(reads(requests)).toBe(3);
+  });
+
   it('stops asking when it leaves the page', async () => {
     vi.useFakeTimers();
     const { requests, unmount } = mount([{ state: 'running' }]);

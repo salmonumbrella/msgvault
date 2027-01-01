@@ -33,6 +33,10 @@ export function backupSummary(status: BackupStatusResponse): BackupSummary {
     case 'none':
       return { text: '' };
     case 'running':
+      // An error here means the folder or its saved results can't be read.
+      if (error) {
+        return { chip: { label: 'Running', tone: 'info' }, text: "Can't read the backup status.", notice: 'warning' };
+      }
       return {
         chip: { label: 'Running', tone: 'info' },
         text: 'msgvault is taking or checking a backup, or waiting for other work to finish.',
@@ -46,12 +50,11 @@ export function backupSummary(status: BackupStatusResponse): BackupSummary {
     case 'failed':
       return {
         chip: { label: 'Failed', tone: 'danger' },
-        text:
-          snapshots[0]?.check === 'failed'
+        text: attempted_at
+          ? `The backup on ${formatShortDateTime(attempted_at)} failed.`
+          : snapshots[0]?.check === 'failed'
             ? "The newest snapshot didn't pass its check."
-            : attempted_at
-              ? `The backup on ${formatShortDateTime(attempted_at)} failed.`
-              : 'The last backup failed.',
+            : 'The last backup failed.',
         notice: 'error',
       };
     case 'never_run':
