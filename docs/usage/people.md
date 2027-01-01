@@ -488,9 +488,9 @@ without a due date last. Cadence filters combine with the other Directory
 filters, and each page carries the presets and a coverage count of the matching
 people before the cadence filter. A stale contact projection never produces a
 due date, so a person whose contact state is still being recomputed reads as
-`unknown` until it settles. Entering a date of death keeps the
-interval but removes the due date and excludes the person from all cadence
-filters and counts.
+`unknown` until it settles. A date of death you enter on a person's profile
+keeps the interval but removes the due date
+and excludes the person from all cadence filters and counts.
 
 MCP clients read the same queue through `list_directory_people` and set lists
 with `set_person_contact_list`. Signal tiers never assign a list automatically.

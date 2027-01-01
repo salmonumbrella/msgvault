@@ -1198,8 +1198,12 @@ and `days_until` (0 for today). It includes `display_name` and `label` when set.
 `years` counts years since the saved date and is absent if the year is unknown
 or later than the occurrence. February 29 falls on February 28 in common years.
 Only current Gregorian dates with a month and day qualify. Matching dates
-with different saved years appear once, without `years`. A date of death
-you enter leaves only custom dates in Pulse. Results sort by days until, then name (unnamed people last),
+with different saved years appear once, without `years`.
+A date of death leaves only custom dates in Pulse when its `envelope.source`
+is `user`, `carddav_import` or `vcard_import`. Any other source marks a guess,
+which counts only once you save the date as your own. Approving a card for
+an address book doesn't do that.
+Results sort by days until, then name (unnamed people last),
 person ID and kind. An unavailable date query returns HTTP 503.
 
 On unreleased `main`, `GET /api/v1/people/directory` includes

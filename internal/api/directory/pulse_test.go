@@ -3,6 +3,7 @@ package directory_test
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -25,6 +26,26 @@ import (
 	"go.kenn.io/msgvault/pkg/client"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
+
+type failingPulseStore struct{ *store.Store }
+
+func (failingPulseStore) UpcomingPersonDatesContext(context.Context, time.Time) ([]store.UpcomingPersonDate, error) {
+	return nil, errors.New("date query failed")
+}
+
+func TestPulseUnavailable(t *testing.T) {
+	st := testutil.NewTestStore(t)
+	for name, backend := range map[string]api.MessageStore{
+		"date query fails": failingPulseStore{st},
+		"no query":         struct{ api.MessageStore }{st},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := newDirectoryHTTPServer(t, backend)
+			response := organizationRequest(t, srv, http.MethodGet, "/api/v1/pulse", nil, "")
+			assert.Equal(t, http.StatusServiceUnavailable, response.Code, response.Body.String())
+		})
+	}
+}
 
 func TestPulseActivityTimezone(t *testing.T) {
 	st := testutil.NewTestStore(t)
