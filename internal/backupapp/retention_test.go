@@ -18,11 +18,11 @@ func manifest(id, parent, created string, depth int) *backup.Manifest {
 func TestRetentionSelectionKeepsChainsOfKeptSnapshots(t *testing.T) {
 	// A <- B <- C is one chain, D <- E another; created in that order.
 	snaps := []*backup.Manifest{
-		manifest("C", "B", "2026-01-03T00:00:00Z", 2),
 		manifest("A", "", "2026-01-01T00:00:00Z", 0),
-		manifest("E", "D", "2026-01-05T00:00:00Z", 1),
 		manifest("B", "A", "2026-01-02T00:00:00Z", 1),
+		manifest("C", "B", "2026-01-03T00:00:00Z", 2),
 		manifest("D", "", "2026-01-04T00:00:00Z", 0),
+		manifest("E", "D", "2026-01-05T00:00:00Z", 1),
 	}
 	for keep, want := range map[int][]string{
 		1: {"A", "B", "C"}, // E needs D

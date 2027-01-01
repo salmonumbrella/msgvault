@@ -86,7 +86,7 @@ For repositories on spinning disks or NAS shares, pass `--jobs 1` to read packs 
 
 ### `backup prune`
 
-Preview how many snapshots you would lose, then run the same command without `--dry-run` to remove them.
+Preview which snapshots you would lose, then run the same command without `--dry-run` to remove them.
 
 ```bash
 msgvault backup prune --keep 7 --dry-run
@@ -95,7 +95,11 @@ msgvault backup prune --keep 7
 
 `--keep N` keeps the newest N snapshots and every snapshot they need to restore, back to the last full baseline (about every 30 snapshots). Keeping seven can therefore leave more than seven. You can set the default in `[backup]`. Creating a snapshot never runs pruning automatically.
 
-A dry run reports only the snapshot count. After removing snapshots, msgvault deletes unused packs and rewrites packs when less than half their encoded data is still needed. Other packs stay in place, so removing snapshots can free no packs. The reported byte total is the size of pack files removed. Replacement packs can make the net space savings smaller.
+A dry run prints the count followed by each snapshot ID and its tag, if any. It cannot predict how much space removal will free.
+
+Before forgetting any snapshots, `backup prune` checks that the snapshots it will keep are structurally complete. A dry run performs the same check. This check does not read the backed-up contents. For a full check, run `msgvault backup verify --all` first.
+
+After removing snapshots, msgvault deletes unused packs and rewrites packs when less than half their encoded data is still needed. Rewrites use the built-in compression level and ignore `[backup] zstd_level`. Other packs stay in place, so removing snapshots can free no packs. The reported byte total is the size of pack files removed. Replacement packs can make the net space savings smaller.
 
 If cleanup stops partway through, run the command again. It checks for unused packs even when no more snapshots need removing.
 

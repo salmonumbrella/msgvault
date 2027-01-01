@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/backup"
@@ -96,8 +97,7 @@ var backupVerifyCmd = &cobra.Command{
 }
 
 func newBackupPruneCmd() *cobra.Command {
-	var repo string
-	var keep int
+	var repo, keep string
 	var dryRun, forceUnlock bool
 	cmd := &cobra.Command{
 		Use:   "prune",
@@ -108,30 +108,26 @@ func newBackupPruneCmd() *cobra.Command {
 			if state == nil || state.cfg == nil {
 				return errors.New("configuration is unavailable")
 			}
-			n := keep
-			if !cmd.Flags().Changed("keep") {
-				n = state.cfg.Backup.Keep
-				if n == 0 {
-					return errors.New("backup prune: set --keep or [backup] keep")
+			n := state.cfg.Backup.Keep
+			if cmd.Flags().Changed("keep") {
+				var err error
+				n, err = strconv.Atoi(keep)
+				if err != nil || backupapp.ValidateRetentionKeep(n) != nil {
+					return errors.New("backup prune: --keep must be a whole number of at least 1")
 				}
+			} else if n == 0 {
+				return errors.New("backup prune: set --keep or [backup] keep")
 			}
-			if n < 1 || n > config.MaxBackupKeep {
-				return fmt.Errorf("backup prune: --keep must be between 1 and %d", config.MaxBackupKeep)
-			}
-			path, err := resolveBackupRepo(repo, state.cfg)
+			r, err := openBackupRepo(repo, state.cfg)
 			if err != nil {
 				return err
-			}
-			r, err := backup.Open(path)
-			if err != nil {
-				return fmt.Errorf("opening backup repository: %w", err)
 			}
 			return backupcmd.RunPrune(cmd.Context(), cmd.OutOrStdout(), r, Version, n, dryRun, forceUnlock)
 		},
 	}
 	cmd.Flags().StringVar(&repo, "repo", "", "Backup repository directory")
-	cmd.Flags().IntVar(&keep, "keep", 0, "Keep the newest N snapshots and their dependencies (1-1000, defaults to [backup] keep)")
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show how many snapshots would be forgotten without removing anything")
+	cmd.Flags().StringVar(&keep, "keep", "", "Keep the newest N snapshots and their dependencies (at least 1, defaults to [backup] keep)")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show which snapshots would be forgotten without removing anything")
 	cmd.Flags().BoolVar(&forceUnlock, "force-unlock", false, "Break a stale exclusive repository lock before pruning")
 	return cmd
 }
@@ -156,6 +152,18 @@ func resolveBackupRepo(flagValue string, cfg *config.Config) (string, error) {
 		return cfg.Backup.Repo, nil
 	}
 	return "", errors.New("backup: no repository configured; pass --repo or set [backup] repo in config.toml")
+}
+
+func openBackupRepo(flagValue string, cfg *config.Config) (*backup.Repo, error) {
+	path, err := resolveBackupRepo(flagValue, cfg)
+	if err != nil {
+		return nil, err
+	}
+	r, err := backup.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("opening backup repository: %w", err)
+	}
+	return r, nil
 }
 
 func runBackupInit(cmd *cobra.Command, _ []string) error {
@@ -183,13 +191,9 @@ func runBackupList(cmd *cobra.Command, _ []string) error {
 	if state == nil || state.cfg == nil {
 		return errors.New("configuration is unavailable")
 	}
-	repo, err := resolveBackupRepo(backupListRepo, state.cfg)
+	r, err := openBackupRepo(backupListRepo, state.cfg)
 	if err != nil {
 		return err
-	}
-	r, err := backup.Open(repo)
-	if err != nil {
-		return fmt.Errorf("opening backup repository: %w", err)
 	}
 	snapshots, err := r.ListSnapshots()
 	if err != nil {
@@ -234,13 +238,9 @@ func runBackupVerify(cmd *cobra.Command, args []string) error {
 	if state == nil || state.cfg == nil {
 		return errors.New("configuration is unavailable")
 	}
-	repo, err := resolveBackupRepo(backupVerifyRepo, state.cfg)
+	r, err := openBackupRepo(backupVerifyRepo, state.cfg)
 	if err != nil {
 		return err
-	}
-	r, err := backup.Open(repo)
-	if err != nil {
-		return fmt.Errorf("opening backup repository: %w", err)
 	}
 	var snapshotID string
 	if len(args) > 0 {

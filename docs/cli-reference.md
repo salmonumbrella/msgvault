@@ -3990,8 +3990,8 @@ for recovery after an interrupted run.
 
 | Flag | Description |
 |---|---|
-| `--keep N` | Keep 1 through 1000 newest snapshots. Required unless `[backup] keep` is positive. Explicit zero is invalid. |
-| `--dry-run` | Report only how many snapshots would be forgotten, without removing anything |
+| `--keep N` | Keep the newest N snapshots. N must be a decimal whole number of at least 1. Required unless `[backup] keep` is positive. |
+| `--dry-run` | Show the count, IDs, and any tags of snapshots that would be forgotten without removing anything |
 | `--repo <dir>` | Backup repository directory |
 | `--force-unlock` | Break a stale exclusive repository lock before pruning |
 

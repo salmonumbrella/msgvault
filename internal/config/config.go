@@ -576,9 +576,6 @@ func (s FastmailSource) Selector() (identityops.SourceSelector, error) {
 	}
 }
 
-// MaxBackupKeep bounds both the configured default and backup prune --keep.
-const MaxBackupKeep = 1000
-
 // BackupConfig holds default settings for `msgvault backup` (spec Section
 // 10). Repo lets `--repo` be omitted on every invocation; ZstdLevel tunes
 // the pack compression level (0 keeps kit/pack's own default).
@@ -656,8 +653,9 @@ func (d *DiscordConfig) ApplyDefaults() {
 
 // Validate checks the backup retention and compression defaults.
 func (b *BackupConfig) Validate() error {
-	if b.Keep < 0 || b.Keep > MaxBackupKeep {
-		return fmt.Errorf("invalid [backup] keep %d (want 0 to keep all, or 1-%d)", b.Keep, MaxBackupKeep)
+	const maxBackupKeep = 1000
+	if b.Keep < 0 || b.Keep > maxBackupKeep {
+		return fmt.Errorf("invalid [backup] keep %d (want 0 to keep all, or 1-%d)", b.Keep, maxBackupKeep)
 	}
 	if b.ZstdLevel < 0 || b.ZstdLevel > 19 {
 		return fmt.Errorf("invalid [backup] zstd_level %d (want 0 or 1-19)", b.ZstdLevel)

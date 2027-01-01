@@ -3,28 +3,30 @@ package backupapp
 import (
 	"errors"
 	"fmt"
-	"slices"
-	"strings"
 
 	"go.kenn.io/kit/backup"
 )
 
-// RetentionSelection returns forgettable snapshot IDs oldest first, preserving
-// the newest keep snapshots and every page map needed to restore them.
-func RetentionSelection(snapshots []*backup.Manifest, keep int) ([]string, error) {
+// ValidateRetentionKeep checks the count before opening a repository or selecting snapshots.
+func ValidateRetentionKeep(keep int) error {
 	if keep < 1 {
-		return nil, errors.New("backup retention: keep must be at least 1")
+		return errors.New("backup retention: keep must be at least 1")
 	}
-	ordered := slices.Clone(snapshots)
-	slices.SortFunc(ordered, func(a, b *backup.Manifest) int {
-		return strings.Compare(a.CreatedAt, b.CreatedAt)
-	})
-	byID := make(map[string]*backup.Manifest, len(ordered))
-	for _, m := range ordered {
+	return nil
+}
+
+// RetentionSelection takes snapshots oldest first, as returned by ListSnapshots.
+// It preserves the newest keep snapshots and every page map needed to restore them.
+func RetentionSelection(snapshots []*backup.Manifest, keep int) ([]string, error) {
+	if err := ValidateRetentionKeep(keep); err != nil {
+		return nil, err
+	}
+	byID := make(map[string]*backup.Manifest, len(snapshots))
+	for _, m := range snapshots {
 		byID[m.SnapshotID] = m
 	}
 	kept := make(map[string]bool)
-	for _, m := range ordered[max(0, len(ordered)-keep):] {
+	for _, m := range snapshots[max(0, len(snapshots)-keep):] {
 		for !kept[m.SnapshotID] {
 			kept[m.SnapshotID] = true
 			// Portable metadata and baseline maps are self-contained.
@@ -38,8 +40,8 @@ func RetentionSelection(snapshots []*backup.Manifest, keep int) ([]string, error
 			m = parent
 		}
 	}
-	selected := make([]string, 0, len(ordered)-len(kept))
-	for _, m := range ordered {
+	selected := make([]string, 0, len(snapshots)-len(kept))
+	for _, m := range snapshots {
 		if !kept[m.SnapshotID] {
 			selected = append(selected, m.SnapshotID)
 		}
