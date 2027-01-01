@@ -37,6 +37,7 @@ export class ResearchController {
       this.limit = 20;
       this.retry = undefined;
       this.needsTracking = undefined;
+      this.error = undefined;
       this.actionError = undefined;
       this.takeBackResult = undefined;
       this.saved.clear();
@@ -63,7 +64,6 @@ export class ResearchController {
     if (!this.personID || this.pending) return;
     const signal = this.begin();
     this.loading = true;
-    this.error = undefined;
     try {
       const { data, error } = await getPersonResearch({ id: this.personID }, { limit: this.limit }, { ...this.client, signal });
       if (signal.aborted) return;
@@ -72,6 +72,7 @@ export class ResearchController {
         return;
       }
       const finished = this.data?.providers.some(p => p.waiting && !data.providers.some(next => next.fingerprint === p.fingerprint && next.waiting));
+      this.error = undefined;
       this.data = data;
       if (finished) this.onChanged();
     } catch {

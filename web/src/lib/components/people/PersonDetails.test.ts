@@ -14,7 +14,7 @@ it('shows one alert for an attributes failure', async () => {
   expect(screen.getAllByRole('alert')).toHaveLength(1);
 });
 
-async function renderDetails(participantIDs: number[], options: { meetingRequests?: Request[]; attributesFailure?: boolean; personFailure?: boolean; personDeleted?: boolean; detailsFailure?: boolean; pins?: 'save' | 'clear'; taskChange?: 'merge' | 'split'; loops?: boolean } = {}) {
+async function renderDetails(participantIDs: number[], options: { meetingRequests?: Request[]; attributesFailure?: boolean; personFailure?: boolean; personDeleted?: boolean; detailsFailure?: boolean; pins?: 'save' | 'clear'; taskChange?: 'merge' | 'split'; loops?: boolean; research?: unknown[] } = {}) {
   const when = '2026-08-01T00:00:00Z';
   const person = { id: 7, revision: 1, display_name: 'Example Person', participant_ids: participantIDs, vcard_uid: 'example-7', created_at: when, updated_at: when };
   let pinned = false;
@@ -43,6 +43,7 @@ async function renderDetails(participantIDs: number[], options: { meetingRequest
     if (path.endsWith('/fact-evidence')) return Response.json({ evidence: [] });
     if (path.endsWith('/fact-claims')) return Response.json({ claims: [] });
     if (path.endsWith('/fact-decisions')) return Response.json({ decisions: [] });
+    if (path === '/api/v1/people/7/research') return Response.json({ enrichment_enabled: false, providers: [], attempts: options.research ?? [] });
     if (path === '/api/v1/people/7') return options.personFailure ? Response.json({ error: 'unavailable', message: 'Saved profile unavailable' }, { status: 503 }) : Response.json(person, { headers: { ETag: `"person-7-r${person.revision}"` } });
     if (path.endsWith('/profile')) return options.detailsFailure ? Response.json({ message: 'Structured profile unavailable' }, { status: 503 }) : Response.json(emptyProfile(person), { headers: { ETag: `"person-7-r${person.revision}"` } });
     if (path.endsWith('/contact-state')) return options.detailsFailure ? Response.json({ message: 'Contact state unavailable' }, { status: 503 }) : Response.json({ person_id: 7, cadence_status: 'unknown', interaction_count: 0, computed_at: when, stale: false });
@@ -62,6 +63,28 @@ async function renderDetails(participantIDs: number[], options: { meetingRequest
   onTestFinished(() => { view.unmount(); directory.destroy(); });
   return { person, directory };
 }
+
+const lookup = (findings: unknown[]) => ({
+  attempt: { id: 1, state: 'succeeded', created_at: '2026-08-01T00:00:00Z' }, provider: 'exa-default', outcome: 'Found', findings, sources: [],
+  citations: findings.length ? [{ id: 9, canonical_url: 'https://directory.example.test/alex', title: 'Alex Example', publisher: 'Example Directory' }] : [],
+});
+
+it('shows what a stored lookup found, that it was not saved, and its source', async () => {
+  await renderDetails([], { research: [lookup([{ decision_key: 'd1', target_kind: 'employment', target_key: 'system:employment', label: 'Role', value: 'Engineer at Example', action: 'retained', citation_ids: [9] }])] });
+  const research = within(screen.getByRole('region', { name: 'Research' }));
+  expect(await research.findByText('Engineer at Example')).toBeDefined();
+  expect(research.getByText(/Not saved from this lookup/)).toBeDefined();
+  expect(research.getByRole('link', { name: 'Alex Example' }).getAttribute('href')).toBe('https://directory.example.test/alex');
+});
+
+it.each(['Add job', 'Add website'])('opens the editor from an empty lookup: %s', async name => {
+  await renderDetails([], { research: [lookup([])] });
+  const add = await screen.findByRole<HTMLButtonElement>('button', { name });
+  await waitFor(() => expect(add.disabled).toBe(false));
+  await fireEvent.click(add);
+  if (name === 'Add job') expect(await screen.findByRole('button', { name: /^Organization(:|$)/ })).toBeDefined();
+  else expect(await screen.findByRole('combobox', { name: 'Contact kind' })).toHaveProperty('value', 'url');
+});
 
 it('shows empty Meetings without requests when no identities are linked', async () => {
   const meetingRequests: Request[] = [];

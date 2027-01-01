@@ -10,6 +10,7 @@
   import EmptyLine from '../common/EmptyLine.svelte';
   import PersonMeetings from './PersonMeetings.svelte';
   import PersonFacts from './PersonFacts.svelte';
+  import ResearchCard from './ResearchCard.svelte';
   import OrganizationEmploymentTab from '../directory/OrganizationEmploymentTab.svelte';
   import RelationshipsTab from '../directory/RelationshipsTab.svelte';
   import PersonNetwork from '../directory/PersonNetwork.svelte';
@@ -21,6 +22,8 @@
       onOpenMeeting?: (meeting: import('../../api/generated/models').MeetingRef) => void; sweepConfigured?: boolean; onAnnounce?: (text: string) => void; onOpenSettings?: (category?: string) => void } = $props();
   let organizationRequest = $state<{ id: number; key: number }>();
   let requestKey = 0;
+  let fields = $state<PersonFields>();
+  let work = $state<OrganizationEmploymentTab>();
   const profile = $derived(directory.selectedPersonID === personID ? directory.profile : null);
   const entity = $derived(directory.selectedPersonID === personID ? directory.entity : null);
   const bundle = $derived(directory.selectedPersonID === personID ? directory.detail : null);
@@ -36,7 +39,7 @@
   {/if}
   {#if profile}
     {@const contact = bundle?.contactState}
-    <PersonFields controller={profile} overdue={contact?.cadence_status === 'overdue'}>
+    <PersonFields bind:this={fields} controller={profile} overdue={contact?.cadence_status === 'overdue'}>
       {#snippet summary()}
         {#if contact && (contact.interaction_count > 0 || contact.last_contact_at)}
           <DetailRow label="Last contact">
@@ -46,13 +49,15 @@
       {/snippet}
     </PersonFields>
     {#if entity}
-      <OrganizationEmploymentTab controller={entity} {personID} {organizationRequest} {onOpenPerson} />
+      <OrganizationEmploymentTab bind:this={work} controller={entity} {personID} {organizationRequest} {onOpenPerson} />
       <RelationshipsTab {client} controller={entity} {personID} personName={profile.person?.display_name} {onOpenPerson} />
       <PersonNetwork controller={entity} {onOpenPerson} onOpenOrganization={(id) => organizationRequest = { id, key: ++requestKey }} />
     {/if}
     <PersonOpenLoops {client} {personID} refreshKey={String(profile.person?.revision)} />
     <PersonAgenda {client} {personID} refreshKey={String(profile.person?.revision)} {onAnnounce} onSetUp={() => onOpenSettings?.('tasks')} />
     <PersonFacts {client} {personID} {profile} {entity} onManageFields={() => onOpenSettings?.('people_catalog')} refreshKey={profile.person} onSetUp={sweepConfigured === false ? () => onOpenSettings?.('people_catalog') : undefined} />
+    <ResearchCard {client} {personID} {profile} refreshKey={profile.person} {onAnnounce} onChanged={() => void directory.refreshSelectedPerson()}
+      onSetUp={onOpenSettings ? () => onOpenSettings('people_catalog') : undefined} onAddJob={entity ? () => void work?.addEmployment() : undefined} onAddWebsite={() => void fields?.addWebsite()} />
     <PersonBriefCard {client} {personID} refreshKey={String(profile.person?.revision)} {onAnnounce} onSetUp={sweepConfigured === false ? () => onOpenSettings?.('people_catalog') : undefined} />
     {#if profile.person}
       {#if profile.person.participant_ids.length > 0}<PersonMeetings {client} {personID} refreshKey={String(profile.person.revision)} {onOpenMeeting} />
