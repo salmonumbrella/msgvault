@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: Configuration
 description: Configuration file reference, environment variables, and file locations.
 ---
@@ -3281,9 +3281,13 @@ person from searchable non-sensitive attributes and embeds it into the
 text-search generation. This requires `[vector] enabled = true` and a separate
 consent with `msgvault person provider consent --semantic-embeddings --yes`.
 
+[Ask about people](usage/people.md#find-people-by-meaning) uses the same setting
+and consent. When words alone do not answer a question, it can send the whole
+question to the embedding provider.
+
 | Key | Default | Description |
 |---|---|---|
-| `enabled` | `false` | Embed curated person documents and serve `msgvault person search`. |
+| `enabled` | `false` | Embed curated person documents, serve `msgvault person search`, and let Ask find people by meaning. |
 | `retention_posture` | — | Your assertion about the embedding provider's retention; must be explicit (not `unknown`). |
 | `training_posture` | — | Your assertion about the embedding provider's training use; must be explicit. |
 
