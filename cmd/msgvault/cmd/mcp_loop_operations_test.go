@@ -40,14 +40,19 @@ func loopOperationMCPSession(t *testing.T, backend *daemonMCPOperations, familie
 
 func loopOperationFixture(t *testing.T) (*storetest.Fixture, *daemonMCPOperations, int64) {
 	t.Helper()
+	return loopOperationFixtureWithClock(t, time.Now)
+}
+
+func loopOperationFixtureWithClock(t *testing.T, clock func() time.Time) (*storetest.Fixture, *daemonMCPOperations, int64) {
+	t.Helper()
 	f := storetest.NewOn(t, lendTestArchive(t))
-	now := time.Now().UTC()
+	now := clock().UTC()
 	f.PersistEmail(storetest.EmailSpec{Thread: "owed", From: storetest.OwnerAddress, To: []string{"alex@example.test"}, Body: "Hello", SentAt: now.Add(-10 * 24 * time.Hour)})
 	anchor := f.PersistEmail(storetest.EmailSpec{Thread: "owed", From: "alex@example.test", To: []string{storetest.OwnerAddress}, Body: "Can you send the contract?", SentAt: now.Add(-5 * 24 * time.Hour)})
 	f.PersistEmail(storetest.EmailSpec{Thread: "asked", From: storetest.OwnerAddress, To: []string{"sam@example.test"}, Body: "Are you free?", SentAt: now.Add(-20 * 24 * time.Hour)})
 	sched := scheduler.New(nil)
 	require.NoError(t, sched.AddAccount(f.Source.Identifier, "0 6 * * *"))
-	backend := sourceOperationFixture(t, api.NewServerWithOptions(api.ServerOptions{Config: config.NewDefaultConfig(), Store: &storeAPIAdapter{store: f.Store}, Scheduler: &daemonjobs.Adapter{Primary: sched}, Logger: slog.New(slog.DiscardHandler)}))
+	backend := sourceOperationFixture(t, api.NewServerWithOptions(api.ServerOptions{Clock: clock, Config: config.NewDefaultConfig(), Store: &storeAPIAdapter{store: f.Store}, Scheduler: &daemonjobs.Adapter{Primary: sched}, Logger: slog.New(slog.DiscardHandler)}))
 	return f, backend, anchor
 }
 
