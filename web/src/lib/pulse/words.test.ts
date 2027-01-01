@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { personReminder } from '../directory/entity-data.test-support';
 import { dateWhen, dayLine, noDueDate, pastDue, reminderGroups, reminderWhen } from './words';
 
 const birthday = { person_id: 1, date_kind: 'birthday', days_until: 7, on: '2027-01-08' };
@@ -7,11 +8,7 @@ const coverage = { total: 4, scheduled: 3, overdue: 0, no_list: 1, unknown: 0 };
 
 const today = '2027-01-01';
 const noReminders = { overdue: 0, today: 0, loaded: true };
-const reminder = {
-  id: 1, person_id: 1, person_name: 'Ada Example', title: 'Send the deck',
-  due_date: '2026-12-29', effective_date: '2026-12-29',
-  created_at: '2026-12-28T00:00:00Z', updated_at: '2026-12-28T00:00:00Z',
-};
+const reminder = personReminder(1, 'Send the deck', '2026-12-29');
 
 describe('Pulse labels', () => {
   it.each([

@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createAPIClient } from '../../api/client';
 import type { PersonReminder, PulseResponse } from '../../api/generated/models';
-import { overduePerson } from '../../directory/entity-data.test-support';
+import { overduePerson, personReminder as reminder } from '../../directory/entity-data.test-support';
 import PulseWorkspace from './PulseWorkspace.svelte';
 
 const person = (id: number, display_name?: string) => overduePerson(id, display_name, 22);
@@ -38,7 +38,7 @@ function setup(
     onOpenPerson: vi.fn(), onOpenTimeline: vi.fn(), onOpenSources: vi.fn(), onOpenPeople: vi.fn(),
   };
   const view = render(PulseWorkspace, { client, ...navigation });
-  return { ...view, ...navigation, requests };
+  return { ...view, ...navigation, client, requests };
 }
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
@@ -46,10 +46,6 @@ const failed = () => Response.json({ error: 'unavailable' }, { status: 503 });
 
 const UPDATING = 'Due dates are being updated, so someone you just contacted may still show.';
 
-const reminder = (id: number, title: string, effective_date: string, extra: Partial<PersonReminder> = {}): PersonReminder => ({
-  id, person_id: 10 + id, person_name: 'Ada Example', title, due_date: effective_date, effective_date,
-  created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z', ...extra,
-});
 const deck = reminder(1, 'Send the deck', '2027-01-01');
 const late = reminder(2, 'Return the book', '2026-12-29', { person_name: '' });
 const soon = reminder(3, 'Book the room', '2027-01-05');
@@ -70,9 +66,12 @@ function reminderStore(...initial: PersonReminder[]) {
     if (fail.has(call)) return failed();
     if (call === 'list') {
       const through = url.searchParams.get('due_on_or_before')!;
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      if (fail.has(`list from ${offset}`)) return failed();
       return Response.json({ reminders: [...rows.values()]
         .filter((row) => !row.completed_at && row.effective_date <= through)
-        .sort((a, b) => a.effective_date.localeCompare(b.effective_date)) });
+        .sort((a, b) => a.effective_date.localeCompare(b.effective_date))
+        .slice(offset, offset + Number(url.searchParams.get('limit'))) });
     }
     const row = rows.get(Number(id))!;
     if (call === 'complete') row.completed_at = '2027-01-01T09:00:00Z';
@@ -117,6 +116,9 @@ describe('Pulse workspace', () => {
     expect(headings()).toEqual(['Up next', 'Overdue', 'Today', 'This week', 'Birthdays and dates', 'Catch up']);
     expect(screen.getByText('Unnamed person · 3 days overdue')).toBeTruthy();
     expect(screen.getByText('Ada Example · Tuesday, Jan 5')).toBeTruthy();
+    // The same words for two people still name two different buttons.
+    expect(button('Done: Return the book, Unnamed person')).toBeTruthy();
+    expect(button('Snooze: Return the book, Unnamed person')).toBeTruthy();
     await fireEvent.click(button('Open Ada Example, Send the deck, Today'));
     expect(onOpenPerson).toHaveBeenCalledWith(11);
   });
@@ -124,7 +126,7 @@ describe('Pulse workspace', () => {
   it('takes a finished reminder away and Undo brings it back with focus', async () => {
     const store = reminderStore(deck, soon);
     remind(store);
-    await fireEvent.click(await screen.findByRole('button', { name: 'Done: Send the deck' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Done: Send the deck, Ada Example' }));
     await screen.findByText('Marked “Send the deck” done');
     expect(screen.queryByText('Send the deck')).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Today' })).toBeNull();
@@ -141,7 +143,7 @@ describe('Pulse workspace', () => {
   ])('snoozes to %s, and Undo clears the snooze', async (choice, until, day, group) => {
     const store = reminderStore(deck);
     remind(store);
-    await fireEvent.click(await screen.findByRole('button', { name: 'Snooze: Send the deck' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Snooze: Send the deck, Ada Example' }));
     await fireEvent.click(await screen.findByRole('menuitem', { name: choice }));
     await screen.findByText(`Snoozed “Send the deck” until ${day}`);
     expect(screen.queryByRole('heading', { name: 'Today' })).toBeNull();
@@ -155,7 +157,7 @@ describe('Pulse workspace', () => {
   it('restores an earlier snooze date on Undo', async () => {
     const store = reminderStore(reminder(1, 'Send the deck', '2026-12-30', { due_date: '2026-12-20', snoozed_until: '2026-12-30' }));
     remind(store);
-    await fireEvent.click(await screen.findByRole('button', { name: 'Snooze: Send the deck' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Snooze: Send the deck, Ada Example' }));
     await fireEvent.click(await screen.findByRole('menuitem', { name: 'Tomorrow' }));
     await fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
     await screen.findByText('Ada Example · 2 days overdue');
@@ -170,7 +172,7 @@ describe('Pulse workspace', () => {
     const store = reminderStore(deck);
     store.fail.add(call);
     remind(store);
-    await fireEvent.click(await screen.findByRole('button', { name: `${action === 'Snooze' ? action : 'Done'}: Send the deck` }));
+    await fireEvent.click(await screen.findByRole('button', { name: `${action === 'Snooze' ? action : 'Done'}: Send the deck, Ada Example` }));
     if (action === 'Snooze') await fireEvent.click(await screen.findByRole('menuitem', { name: 'Tomorrow' }));
     if (action === 'Undo') await fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
     await screen.findByText(message);
@@ -192,14 +194,87 @@ describe('Pulse workspace', () => {
     expect(screen.queryByText('Could not load reminders')).toBeNull();
   });
 
+  it('shows a stored write when the reminders cannot be read again', async () => {
+    const store = reminderStore(deck, soon);
+    remind(store);
+    await screen.findByText('Send the deck');
+    store.fail.add('list');
+    rowHit('Send the deck').focus();
+    await fireEvent.click(button(/^Done: Send the deck/));
+    await screen.findByText('Could not load reminders');
+    expect(screen.queryByText('Send the deck')).toBeNull();
+    await vi.waitFor(() => expect(document.activeElement).toBe(rowHit('Book the room')));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    await screen.findByText('Ada Example · Today');
+  });
+
+  it('reads every page of reminders, and shows none of them when a page fails', async () => {
+    const backlog = Array.from({ length: 500 }, (_, i) => reminder(100 + i, `Overdue ${i}`, '2026-12-01'));
+    const store = reminderStore(...backlog, deck);
+    store.fail.add('list from 500');
+    remind(store);
+    await screen.findByText('Could not load reminders');
+    expect(screen.queryByText('Overdue 0')).toBeNull();
+    store.fail.clear();
+    await fireEvent.click(screen.getByText('Try again'));
+    await screen.findByText('Send the deck');
+    expect(screen.getByText(/^500 reminders overdue · 1 reminder due today/)).toBeTruthy();
+    expect(store.queries.at(-1)).toBe('?due_on_or_before=2027-01-08&limit=500&offset=500');
+  }, 30_000);
+
+  it('drops the older Undo of a reminder changed again, also after leaving Pulse', async () => {
+    const call = reminder(1, 'Call', '2027-01-01');
+    const other = reminder(2, 'Call', '2027-01-01', { person_name: 'Bo Example' });
+    const store = reminderStore(call, other);
+    const { unmount, client } = remind(store);
+    const snooze = async (choice: string) => {
+      await fireEvent.click((await screen.findAllByRole('button', { name: /^Snooze: Call/ }))[0]!);
+      await fireEvent.click(await screen.findByRole('menuitem', { name: choice }));
+    };
+    // Another reminder's Undo stays, though its title is the same.
+    await fireEvent.click((await screen.findAllByRole('button', { name: /^Done: Call/ }))[1]!);
+    await screen.findByText('Marked “Call” done');
+    await snooze('Tomorrow');
+    await screen.findByText('Snoozed “Call” until Saturday, Jan 2');
+    unmount();
+    render(PulseWorkspace, { client, onOpenPerson: vi.fn(), onOpenTimeline: vi.fn(), onOpenSources: vi.fn(), onOpenPeople: vi.fn() });
+    await snooze('In 3 days');
+    await screen.findByText('Snoozed “Call” until Monday, Jan 4');
+    expect(screen.queryByText('Snoozed “Call” until Saturday, Jan 2')).toBeNull();
+    expect(screen.getByText('Marked “Call” done')).toBeTruthy();
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Undo' }).at(-1)!);
+    await vi.waitFor(() => expect(store.writes.at(-1)).toEqual(['patch 1', { snoozed_until: '2027-01-02' }]));
+  });
+
+  it('counts a snooze from the daemon day at the time, and writes nothing without it', async () => {
+    const store = reminderStore(deck);
+    let today: string | undefined = pulse.today;
+    render(FlashBanner);
+    setup(() => today ? Response.json({ ...pulse, today }) : failed(), store.respond);
+    const snooze = async () => {
+      await fireEvent.click(await screen.findByRole('button', { name: /^Snooze: Send the deck/ }));
+      await fireEvent.click(await screen.findByRole('menuitem', { name: 'Tomorrow' }));
+    };
+    await screen.findByText('Send the deck');
+    today = undefined;
+    await snooze();
+    await screen.findByText('Could not snooze “Send the deck”');
+    expect(store.writes).toEqual([]);
+    // Midnight has passed since the page was loaded.
+    today = '2027-01-02';
+    await snooze();
+    await screen.findByText('Snoozed “Send the deck” until Sunday, Jan 3');
+    expect(store.writes).toEqual([['snooze 1', { until: '2027-01-03' }]]);
+  });
+
   it('shows a reminder instead of the welcome page, which returns once it is done', async () => {
     const store = reminderStore(deck);
     remind(store, { ...quiet, cadence_coverage: { total: 0, scheduled: 0, no_list: 0, overdue: 0, unknown: 0 } });
     await screen.findByText('Send the deck');
     expect(screen.queryByText('Welcome to Pulse')).toBeNull();
     expect(screen.queryByText('Nothing due today')).toBeNull();
-    button('Done: Send the deck').focus();
-    await fireEvent.click(button('Done: Send the deck'));
+    button('Done: Send the deck, Ada Example').focus();
+    await fireEvent.click(button('Done: Send the deck, Ada Example'));
     await screen.findByText('Welcome to Pulse');
     await vi.waitFor(() => expect(document.activeElement).toBe(button('Add a source')));
   });

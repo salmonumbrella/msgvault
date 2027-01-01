@@ -1,6 +1,12 @@
+<script module lang="ts">
+  // The Undo message showing for each reminder. An Undo outlives the page that showed it.
+  const undoFlashes = new Map<number, number>();
+</script>
+
 <script lang="ts">
   import {
-    Button, EmptyState, Menu, MenuContent, MenuItem, MenuTrigger, overlayScrollbars, PageHeader, showFlash, Spinner,
+    Button, dismissFlash, EmptyState, Menu, MenuContent, MenuItem, MenuTrigger, overlayScrollbars, PageHeader, showFlash,
+    Spinner,
   } from '@kenn-io/kit-ui';
   import { onMount, tick } from 'svelte';
   import type { APIClient } from '../../api/client';
@@ -12,7 +18,7 @@
   import { isRetryableStatus, mergeRows } from '../../directory/controller.svelte';
   import { dateWhen, dayLine, noDueDate, pastDue, reminderGroups, reminderWhen } from '../../pulse/words';
   import { addDays, dayHeading, windowLabel } from '../../timeline/format';
-  import { handleRowKey } from '../../util/row-keys';
+  import { focusRow, handleRowKey } from '../../util/row-keys';
   import EmptyLine from '../common/EmptyLine.svelte';
   import InlineNotice from '../common/InlineNotice.svelte';
   import DetailRow from '../people/DetailRow.svelte';
@@ -22,6 +28,7 @@
   const REMINDER_GROUPS = [['overdue', 'Overdue'], ['today', 'Today'], ['week', 'This week']] as const;
   const SNOOZES = [['Tomorrow', 1], ['In 3 days', 3], ['Next week', 7], ['Next month', 30]] as const;
   const FLASH_MS = 8000;
+  const REMINDER_PAGE = 500;
 
   interface Props {
     client: APIClient;
@@ -56,11 +63,6 @@
 
   const rowButtons = () => [...main?.querySelectorAll<HTMLElement>('[data-pulse-rows] li .row-hit') ?? []];
 
-  function focusRow(target: HTMLElement | null | undefined): void {
-    target?.focus({ preventScroll: true });
-    target?.closest('li')?.scrollIntoView({ block: 'nearest' });
-  }
-
   // Call before the rows change and the result after: when the focused reminder row has left or
   // moved, focus goes to the row now in its place.
   function holdFocus(): () => void {
@@ -72,7 +74,7 @@
       if (row.isConnected && row.dataset.on === on && row.contains(document.activeElement)) return;
       const rows = rowButtons();
       focusRow(rows[index] ?? rows.at(-1)
-        ?? main?.querySelector<HTMLElement>('[data-pulse-rows], .kit-empty-state button'));
+        ?? main?.querySelector<HTMLElement>('[data-pulse-rows], .kit-empty-state button'), 'li');
     });
   }
 
@@ -81,9 +83,20 @@
     const read = ++reads;
     let rows: PersonReminder[] | undefined;
     try {
-      // One page: more than 500 open reminders due by next week isn't normal use.
-      const { data } = await listReminders({ due_on_or_before: addDays(today, 7), limit: 500 }, { ...client, signal });
-      rows = data?.reminders;
+      const due_on_or_before = addDays(today, 7);
+      let all: PersonReminder[] = [];
+      // A short page is the last one. A failed page fails the read, so part of the list never shows as all of it.
+      for (let offset = 0; ; offset += REMINDER_PAGE) {
+        const { data } = await listReminders(
+          { due_on_or_before, limit: REMINDER_PAGE, offset: offset || undefined }, { ...client, signal });
+        if (!data) break;
+        // A reminder written between two pages can push a row onto the next one; the rows are keyed by reminder.
+        all = mergeRows(all, data.reminders);
+        if (data.reminders.length < REMINDER_PAGE) {
+          rows = all;
+          break;
+        }
+      }
     } catch {
       // A dropped request is reported like a refused one.
     }
@@ -101,14 +114,21 @@
     settle();
   }
 
-  // Writes have no abort signal, so Undo still works after a row was opened. The reminders are read
-  // again whether or not the write worked, so the rows show what is stored.
-  async function send(write: () => Promise<{ data?: PersonReminder }>): Promise<boolean> {
-    let stored = false;
+  // Writes have no abort signal, so Undo still works after a row was opened. A stored write shows at
+  // once, even if the reminders can't be read. They are read again whether or not the write worked,
+  // so the rows show what is stored.
+  async function send(write: () => Promise<{ data?: PersonReminder }>): Promise<PersonReminder | undefined> {
+    let stored: PersonReminder | undefined;
     try {
-      stored = Boolean((await write()).data);
+      stored = (await write()).data;
     } catch {
       // A dropped request is reported like a refused one.
+    }
+    if (stored) {
+      const settle = holdFocus();
+      const others = reminders.filter((reminder) => reminder.id !== stored.id);
+      reminders = stored.completed_at ? others : [...others, stored];
+      settle();
     }
     await reloadReminders();
     return stored;
@@ -123,12 +143,17 @@
     await tick();
     // The Undo button went with its message.
     if (document.activeElement === document.body) {
-      focusRow(main?.querySelector<HTMLElement>(`li[data-reminder="${reminder.id}"] .row-hit`));
+      focusRow(main?.querySelector<HTMLElement>(`li[data-reminder="${reminder.id}"] .row-hit`), 'li');
     }
   }
 
   function flashUndo(message: string, reminder: PersonReminder, undo: () => Promise<{ data?: PersonReminder }>): void {
-    showFlash(message, { durationMs: FLASH_MS, action: { label: 'Undo', onclick: () => void revert(reminder, undo) } });
+    // An older Undo would overwrite this change. Without an id, dismissFlash would dismiss every message.
+    const older = undoFlashes.get(reminder.id);
+    if (older !== undefined) dismissFlash(older);
+    undoFlashes.set(reminder.id, showFlash(message, {
+      durationMs: FLASH_MS, action: { label: 'Undo', onclick: () => void revert(reminder, undo) },
+    }));
   }
 
   async function finish(reminder: PersonReminder): Promise<void> {
@@ -139,9 +164,14 @@
 
   async function snooze(reminder: PersonReminder, days: number): Promise<void> {
     const path = { id: reminder.id };
-    const until = addDays(pulse!.today, days);
     const before = reminder.snoozed_until ?? null;
-    if (!await send(() => snoozeReminder(path, { until }, client))) return flashFailure(`Could not snooze “${reminder.title}”`);
+    const stored = await send(async () => {
+      // The day may have changed since the page was loaded, so the daemon is asked for it again.
+      const { data } = await getPulse(undefined, client);
+      return data ? snoozeReminder(path, { until: addDays(data.today, days) }, client) : {};
+    });
+    if (!stored) return flashFailure(`Could not snooze “${reminder.title}”`);
+    const until = stored.effective_date;
     flashUndo(`Snoozed “${reminder.title}” until ${dayHeading(until, until.slice(0, 4))}`, reminder,
       () => patchReminder(path, { snoozed_until: before }, client));
   }
@@ -229,14 +259,14 @@
     <DetailRow actionLabel={`Open ${label}, ${reminder.title}, ${when}`} description={`${label} · ${when}`} onclick={() => onOpenPerson(reminder.person_id)}>
       {reminder.title}
       {#snippet actions()}
-        <Button label="Done" ariaLabel={`Done: ${reminder.title}`} class="text-action" size="sm" onclick={() => void finish(reminder)} />
+        <Button label="Done" ariaLabel={`Done: ${reminder.title}, ${label}`} class="text-action" size="sm" onclick={() => void finish(reminder)} />
         <Menu align="end">
-          <MenuTrigger ariaLabel={`Snooze: ${reminder.title}`}>
+          <MenuTrigger ariaLabel={`Snooze: ${reminder.title}, ${label}`}>
             {#snippet child({ attachment })}
               <button type="button" class="snooze" {@attach attachment}><span>Snooze</span></button>
             {/snippet}
           </MenuTrigger>
-          <MenuContent ariaLabel={`Snooze: ${reminder.title}`}>
+          <MenuContent ariaLabel={`Snooze: ${reminder.title}, ${label}`}>
             {#each SNOOZES as [choice, days] (days)}
               <MenuItem onselect={() => void snooze(reminder, days)}>{choice}</MenuItem>
             {/each}
