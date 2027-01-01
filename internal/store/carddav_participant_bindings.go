@@ -271,8 +271,7 @@ func (s *Store) finishAutomaticMemberChangesTx(ctx context.Context, tx *loggedTx
 	if len(changed) == 0 {
 		return nil
 	}
-	people := slices.Sorted(maps.Keys(changed))
-	for _, personID := range people {
+	for _, personID := range slices.Sorted(maps.Keys(changed)) {
 		if err := s.advanceCardDAVAutomaticBindingBaselineTx(ctx, tx, personID); err != nil {
 			return err
 		}
@@ -290,7 +289,7 @@ func (s *Store) finishAutomaticMemberChangesTx(ctx context.Context, tx *loggedTx
 	if err := activityrecord.RecordPersonChange(ctx, s.coreTx(tx), changed); err != nil {
 		return err
 	}
-	return s.coalescePersonSweepPeopleTx(ctx, tx, people)
+	return s.coalescePersonSweepPeopleTx(ctx, tx, slices.Sorted(maps.Keys(changed)))
 }
 
 // Confirmation is a provenance-only change: membership and its revisions stay

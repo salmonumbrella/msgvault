@@ -30,41 +30,30 @@ func RecordPersonChange(ctx context.Context, tx dbcore.BoundTx, changes map[int6
 		RETURNING value`).Scan(&token); err != nil {
 		return fmt.Errorf("record activity person change: %w", err)
 	}
-	if len(changes) == 0 {
-		return nil
-	}
 	// With no spine yet, normal projection will see the new bindings.
 	var projected bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM activity_events)`).Scan(&projected); err != nil || !projected {
 		return err
 	}
 	for _, personID := range slices.Sorted(maps.Keys(changes)) {
-		if len(changes[personID]) == 0 {
+		value, err := json.Marshal(ProjectionProgress{Token: token + ":" + strconv.FormatInt(personID, 10)})
+		if err != nil {
+			return err
+		}
+		for _, id := range changes[personID] {
+			if err := dbcore.SetMetadataValue(ctx, tx, ParticipantCursorPrefix+strconv.FormatInt(id, 10), string(value)); err != nil {
+				return err
+			}
+		}
+		if personID == 0 {
 			continue
 		}
-		if err := recordMemberChange(ctx, tx, token, personID, changes[personID]); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO person_contact_state (person_id, dirty_at)
+			VALUES (?, `+tx.Now()+`) ON CONFLICT(person_id) DO UPDATE SET dirty_at = excluded.dirty_at`, personID); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func recordMemberChange(ctx context.Context, tx dbcore.BoundTx, token string, personID int64, participants []int64) error {
-	value, err := json.Marshal(ProjectionProgress{Token: token + ":" + strconv.FormatInt(personID, 10)})
-	if err != nil {
-		return err
-	}
-	for _, id := range participants {
-		if err := dbcore.SetMetadataValue(ctx, tx, ParticipantCursorPrefix+strconv.FormatInt(id, 10), string(value)); err != nil {
-			return err
-		}
-	}
-	if personID == 0 {
-		return nil
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO person_contact_state (person_id, dirty_at)
-		VALUES (?, `+tx.Now()+`) ON CONFLICT(person_id) DO UPDATE SET dirty_at = excluded.dirty_at`, personID)
-	return err
 }
 
 // CurrentRevisions reads the same snapshot as candidate loading. Only the

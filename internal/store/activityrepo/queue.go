@@ -211,9 +211,6 @@ type participantCursor struct {
 
 func (r *Repository) ParticipantPageContext(ctx context.Context, limit int) (ParticipantPage, bool, error) {
 	var page ParticipantPage
-	if limit <= 0 {
-		return page, false, activityrecord.ErrInvalid
-	}
 	rows, err := r.db.QueryContext(ctx, `SELECT key, value FROM archive_metadata WHERE `+activityrecord.ParticipantCursorSQL+` ORDER BY key LIMIT ?`, limit)
 	if err != nil {
 		return page, false, fmt.Errorf("read participant cursors: %w", err)
