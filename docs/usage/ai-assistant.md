@@ -85,7 +85,7 @@ Each action below is off until you add its flag ([full list](chat.md#write-contr
 | To let the assistant | Add | Asks you each time |
 | --- | --- | --- |
 | Change Google Calendar events | `--allow-calendar-writes` | Yes |
-| Create people, rename them, and edit your private notes about them | `--allow-profile-writes` | For some changes |
+| Create and rename people, set their contact lists, edit your private notes, log dated notes, and manage follow-up reminders | `--allow-profile-writes` | Yes, except when it creates people or edits private notes |
 | Merge or split saved people | `--allow-person-merges` | Yes |
 | Mark open loops as done, or snooze them | `--allow-loop-writes` | Yes |
 | Start a sync, or change which Slack chats sync | `--allow-source-writes` | Yes |
@@ -95,7 +95,7 @@ Each action below is off until you add its flag ([full list](chat.md#write-contr
 
 Creating Kata issues does not ask each time; adding the flag is your consent. Calendar changes do not notify guests unless you ask for that.
 
-In Claude Desktop, add the flag to the entry (for example, `"args": ["mcp", "--allow-profile-writes"]`) and restart. Because Claude Desktop cannot show confirmation prompts, the rows marked **Yes** do not work there. For other assistants, add the flag to the `msgvault mcp` command.
+In Claude Desktop, add the flag to the entry (for example, `"args": ["mcp", "--allow-profile-writes"]`) and restart. Because Claude Desktop cannot show confirmation prompts, changes that ask you each time do not work there. For other assistants, add the flag to the `msgvault mcp` command.
 
 ## Limit what it can do
 
