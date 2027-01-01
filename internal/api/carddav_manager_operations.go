@@ -49,7 +49,7 @@ func (m *cardDAVManagerOperations) forBook(ctx context.Context, id int64) (CardD
 	return service, nil
 }
 
-func (m *cardDAVManagerOperations) forPerson(ctx context.Context, id int64) (CardDAVOperations, error) {
+func (m *cardDAVManagerOperations) forPerson(ctx context.Context, id, expectedBookID int64) (CardDAVOperations, error) {
 	source, err := m.controller.store.GetCardDAVPublicationStateSourceContext(ctx, id)
 	if err != nil {
 		return nil, err
@@ -58,6 +58,9 @@ func (m *cardDAVManagerOperations) forPerson(ctx context.Context, id int64) (Car
 	if bookID == 0 {
 		bookID = source.ProspectiveBookID
 	}
+	if expectedBookID != 0 && expectedBookID != bookID {
+		return nil, carddavrecord.ErrPublicationChanged
+	}
 	if bookID == 0 {
 		return nil, carddavrecord.ErrNoWriteTarget
 	}
@@ -65,7 +68,7 @@ func (m *cardDAVManagerOperations) forPerson(ctx context.Context, id int64) (Car
 }
 
 func (m *cardDAVManagerOperations) PublishPersonToBook(ctx context.Context, id, expectedBookID int64) error {
-	service, err := m.forPerson(ctx, id)
+	service, err := m.forPerson(ctx, id, expectedBookID)
 	if err != nil {
 		return err
 	}
@@ -73,7 +76,7 @@ func (m *cardDAVManagerOperations) PublishPersonToBook(ctx context.Context, id, 
 }
 
 func (m *cardDAVManagerOperations) PreviewPublication(ctx context.Context, id int64) (*carddav.PublicationPreview, error) {
-	service, err := m.forPerson(ctx, id)
+	service, err := m.forPerson(ctx, id, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +84,7 @@ func (m *cardDAVManagerOperations) PreviewPublication(ctx context.Context, id in
 }
 
 func (m *cardDAVManagerOperations) PublishReviewedPerson(ctx context.Context, id int64, token string) error {
-	service, err := m.forPerson(ctx, id)
+	service, err := m.forPerson(ctx, id, 0)
 	if err != nil {
 		return err
 	}
@@ -89,7 +92,7 @@ func (m *cardDAVManagerOperations) PublishReviewedPerson(ctx context.Context, id
 }
 
 func (m *cardDAVManagerOperations) UnpublishPersonFromBook(ctx context.Context, id, expectedBookID int64) error {
-	service, err := m.forPerson(ctx, id)
+	service, err := m.forPerson(ctx, id, expectedBookID)
 	if err != nil {
 		return err
 	}

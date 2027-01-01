@@ -45,8 +45,13 @@ func TestCardDAVConnectionsExposeOrphansAndRecoverByName(t *testing.T) {
 	restarted.factory = controller.factory
 	manager, ok := restarted.globalOperations().(*cardDAVManagerOperations)
 	require.True(ok)
-	_, err = manager.forPerson(t.Context(), personID)
+	_, err = manager.forPerson(t.Context(), personID, 0)
 	require.ErrorIs(err, carddav.ErrConnectionUnavailable)
+	bookID := books[0].ID
+	assertions.ErrorIs(manager.PublishPersonToBook(t.Context(), personID, bookID+1), carddavrecord.ErrPublicationChanged)
+	assertions.ErrorIs(manager.UnpublishPersonFromBook(t.Context(), personID, bookID+1), carddavrecord.ErrPublicationChanged)
+	assertions.ErrorIs(manager.PublishPersonToBook(t.Context(), personID, bookID), carddav.ErrConnectionUnavailable)
+	assertions.ErrorIs(manager.UnpublishPersonFromBook(t.Context(), personID, bookID), carddav.ErrConnectionUnavailable)
 	server := cardDAVReadServer(t, restarted.cfg, restarted, nil)
 	response := getCardDAVRead(t, server, "/api/v1/carddav/connections")
 	require.Equal(http.StatusOK, response.Code, response.Body.String())
@@ -72,7 +77,7 @@ func TestCardDAVConnectionsExposeOrphansAndRecoverByName(t *testing.T) {
 	require.NoError(err)
 	require.Len(recoveredBooks, 1)
 	assertions.Equal(books[0].ID, recoveredBooks[0].ID)
-	owner, err := manager.forPerson(t.Context(), personID)
+	owner, err := manager.forPerson(t.Context(), personID, 0)
 	require.NoError(err)
 	require.NotNil(owner, "restoring config makes the pending publication's owning connection usable")
 	publication, err := controller.store.GetCardDAVPublicationStateSourceContext(t.Context(), personID)

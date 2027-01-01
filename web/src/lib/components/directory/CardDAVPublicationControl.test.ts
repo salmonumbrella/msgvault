@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createAPIClient } from '../../api/client';
+import { requestOf } from '../../directory/entity-fixtures.test-support';
 import CardDAVPublicationControl from './CardDAVPublicationControl.svelte';
 
 const unsafe = {
@@ -134,7 +135,7 @@ describe('CardDAVPublicationControl', () => {
 
   it('asks to choose again, without a retry, when the address book changed', async () => {
     const fetchFn = vi.fn<typeof fetch>(async (input) => {
-      const request = input instanceof Request ? input : new Request(input);
+      const request = requestOf(input);
       if (request.method === 'POST') return Response.json({ error: 'carddav_publication_changed' }, { status: 409 });
       return Response.json(state('unpublished'));
     });
