@@ -3154,6 +3154,7 @@ type RelationshipsHTTPRequestCadence string
 
 const (
 	Due                                    RelationshipsHTTPRequestCadence = "due"
+	Listed                                 RelationshipsHTTPRequestCadence = "listed"
 	NoList                                 RelationshipsHTTPRequestCadence = "no_list"
 	Overdue                                RelationshipsHTTPRequestCadence = "overdue"
 	RelationshipsHTTPRequestCadenceUnknown RelationshipsHTTPRequestCadence = "unknown"
@@ -3162,7 +3163,7 @@ const (
 // Validate checks if the RelationshipsHTTPRequestCadence value is valid
 func (r RelationshipsHTTPRequestCadence) Validate() error {
 	switch r {
-	case Due, NoList, Overdue, RelationshipsHTTPRequestCadenceUnknown:
+	case Due, Listed, NoList, Overdue, RelationshipsHTTPRequestCadenceUnknown:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid RelationshipsHTTPRequestCadence value, got: %v", r))

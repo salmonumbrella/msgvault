@@ -5684,7 +5684,7 @@ msgvault person directory --last-contact-after 2026-06-01 --cursor "<next_cursor
 | `--last-contact-after <date>` | absent | Inclusive lower bound, `YYYY-MM-DD` or RFC3339 |
 | `--last-contact-before <date>` | absent | Inclusive upper bound, `YYYY-MM-DD` or RFC3339 |
 | `--sort <order>` | `last_contact_desc` | `name`, `last_contact_desc`, `last_contact_asc`, `most_overdue`, or `next_due` |
-| `--cadence <filter>` | absent | `overdue`, `due`, `no_list`, or `unknown` |
+| `--cadence <filter>` | absent | `overdue`, `due`, `listed`, `no_list`, or `unknown` |
 | `--due-within-days <days>` | `0` | Inclusive UTC horizon 0..3660; requires `--cadence due` |
 | `--cursor <cursor>` | absent | Opaque `next_cursor` from the previous page |
 | `--limit <count>` | `50` | Maximum rows per page; the daemon caps it at 100 |
@@ -5706,6 +5706,9 @@ Sparse or no-match address-only lookups can scan the entire saved directory, and
 remote PostgreSQL connections can add network latency to those round trips. If
 you know a name or organization, combine `--query` with `--address` to narrow
 candidates first.
+
+Use `--cadence listed` to find everyone with a preset or custom contact
+interval, including people whose due date is unknown.
 
 Human-readable output prints `ID`, `DISPLAY NAME`, `LIST`, `LAST CONTACT`,
 `DUE`, and `STATUS` in daemon order. The `LIST` column shows a preset letter or

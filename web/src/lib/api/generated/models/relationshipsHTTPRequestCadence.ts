@@ -8,6 +8,7 @@ export type RelationshipsHTTPRequestCadence =
 export const RelationshipsHTTPRequestCadence = {
   overdue: "overdue",
   due: "due",
+  listed: "listed",
   no_list: "no_list",
   unknown: "unknown",
 } as const;

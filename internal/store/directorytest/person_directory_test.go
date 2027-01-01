@@ -123,6 +123,14 @@ func TestDirectoryPeoplePageContextPaginatesAndRejectsForeignCursor(t *testing.T
 	require.Len(first.People, 1)
 	assert.Equal(alice.ID, first.People[0].ID)
 	require.NotEmpty(first.NextCursor)
+	decoded, err := base64.RawURLEncoding.DecodeString(first.NextCursor)
+	require.NoError(err)
+	var cursor struct {
+		Fingerprint string `json:"fingerprint"`
+	}
+	require.NoError(json.Unmarshal(decoded, &cursor))
+	// Unfiltered cursors issued before the group filter must still page.
+	assert.Equal("841a383b4be791bcbfdd273605aadecf1abaaa063e7fa88a8f1b374ab93290ba", cursor.Fingerprint)
 
 	second, err := st.DirectoryPeoplePageContext(t.Context(), store.DirectoryPeopleQuery{Limit: 1, Cursor: first.NextCursor})
 	require.NoError(err)
@@ -552,4 +560,56 @@ func TestDirectoryGivenNames(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []int64{person.ID}, storetest.DirectoryPersonIDs(page.People))
 	}
+}
+
+func TestDirectoryGroupAndListedFilters(t *testing.T) {
+	t.Parallel()
+	ctx, st := t.Context(), testutil.NewTestStore(t)
+	require, assert := require.New(t), assert.New(t)
+	board, err := st.CreatePersonGroupContext(ctx, "Board", "")
+	require.NoError(err)
+	team, err := st.CreatePersonGroupContext(ctx, "Team", "")
+	require.NoError(err)
+	ada := storetest.MustPromotedPerson(ctx, t, st, "ada@example.test", "Ada North")
+	other := storetest.MustPromotedPerson(ctx, t, st, "alias@example.test", "Ada North")
+	ben := storetest.MustPromotedPerson(ctx, t, st, "ben@example.test", "Ben North")
+	cam := storetest.MustPromotedPerson(ctx, t, st, "cam@example.test", "Cam South")
+	dee := storetest.MustPromotedPerson(ctx, t, st, "dee@example.test", "Dee North")
+	_, err = st.AddPersonGroupMembersContext(ctx, team.ID, []int64{ada.ID, other.ID, ben.ID, cam.ID})
+	require.NoError(err)
+	_, err = st.AddPersonGroupMembersContext(ctx, board.ID, []int64{ada.ID})
+	require.NoError(err)
+	_, err = st.MergePersonsContext(ctx, store.PersonMergeRequest{
+		SurvivorID: ada.ID, AbsorbedID: other.ID, ExpectedSurvivorRevision: ada.Revision,
+		ExpectedAbsorbedRevision: other.Revision, IdempotencyKey: "merge-ada", Actor: "test"})
+	require.NoError(err)
+	for id, days := range map[int64]int64{ada.ID: 17, cam.ID: 21, dee.ID: 21} {
+		_, err = st.SetPersonAttributeValueContext(ctx, store.PersonAttributeValueInput{
+			PersonID: id, DefinitionSlug: store.AttributeSlugContactFrequency,
+			Value: store.AttributeValue{Type: store.AttributeValueInteger, Integer: &days}, Source: store.ProvenanceUser})
+		require.NoError(err)
+	}
+	page := func(q store.DirectoryPeopleQuery) *store.DirectoryPeoplePage {
+		t.Helper()
+		result, err := st.DirectoryPeoplePageContext(ctx, q)
+		require.NoError(err)
+		return result
+	}
+	members := page(store.DirectoryPeopleQuery{GroupID: team.ID})
+	require.Equal([]int64{ada.ID, ben.ID, cam.ID}, storetest.DirectoryPersonIDs(members.People))
+	assert.Equal([]int64{board.ID, team.ID}, members.People[0].GroupIDs)
+	assert.Empty(page(store.DirectoryPeopleQuery{GroupID: team.ID + 1}).People)
+	assert.Empty(page(store.DirectoryPeopleQuery{GroupID: -1}).People)
+
+	listed := page(store.DirectoryPeopleQuery{Cadence: "listed"})
+	require.Equal([]int64{ada.ID, cam.ID, dee.ID}, storetest.DirectoryPersonIDs(listed.People))
+	assert.Nil(listed.People[0].Cadence.DueAt)
+	assert.Equal([]int64{}, listed.People[2].GroupIDs)
+	match := page(store.DirectoryPeopleQuery{GroupID: team.ID, Query: "North", Cadence: "listed"})
+	assert.Equal([]int64{ada.ID}, storetest.DirectoryPersonIDs(match.People))
+
+	first := page(store.DirectoryPeopleQuery{GroupID: team.ID, Limit: 1})
+	require.NotEmpty(first.NextCursor)
+	_, err = st.DirectoryPeoplePageContext(ctx, store.DirectoryPeopleQuery{GroupID: board.ID, Cursor: first.NextCursor})
+	require.ErrorIs(err, store.ErrInvalidDirectoryCursor)
 }
