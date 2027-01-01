@@ -47,6 +47,9 @@ func TestImportPeopleFile(t *testing.T) {
 	require.NotEmpty(t, plan.PreviewToken)
 	assert.Equal(t, "preview", plan.Status)
 	save := path + "&preview_token=" + plan.PreviewToken
+	malformed := upload(save+"&dry_run=%ZZ", body)
+	require.Equal(t, 400, malformed.Code, malformed.Body.String())
+	assert.Contains(t, malformed.Body.String(), "invalid_contact_file")
 	wrong := upload(save, bytes.ReplaceAll(body, []byte("Ada"), []byte("Ben")))
 	assert.Equal(t, 409, wrong.Code)
 	assert.Contains(t, wrong.Body.String(), "contact_import_preview_required")

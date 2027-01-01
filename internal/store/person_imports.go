@@ -149,7 +149,7 @@ func importBatches(run personImportRun, input []PersonImportEntryInput) ([][]imp
 		}
 		keys := slices.Concat(byKind[ContactAddressEmail], byKind[ContactAddressPhone])
 		slices.Sort(keys)
-		cards[i] = vcard.Contact{FullName: c.result.Name + "\x00" + strings.Join(keys, "\x00"), Emails: byKind[ContactAddressEmail], Phones: byKind[ContactAddressPhone]}
+		cards[i] = vcard.Contact{FullName: c.result.Name + "\x00" + c.LinkedInURL + "\x00" + strings.Join(keys, "\x00"), Emails: byKind[ContactAddressEmail], Phones: byKind[ContactAddressPhone]}
 	}
 	shared := vcard.AmbiguousContactKeys(cards, func(c vcard.Contact) []string { return slices.Concat(c.Emails, c.Phones) })
 	var first, rest []importContact

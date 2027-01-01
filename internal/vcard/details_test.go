@@ -13,6 +13,7 @@ func TestReadCardDetails(t *testing.T) {
 		want    []CardDetail
 		unread  []UnreadDetail
 	}{
+		{Version21, `NOTE:C:\notes`, []CardDetail{{Kind: DetailNote, Value: `C:\notes`}}, nil},
 		{Version30, "TEL;TYPE=CELL,PREF:123", []CardDetail{{Kind: DetailPhone, Value: "123", Types: []string{"cell"}, Pref: new(1)}}, nil},
 		{Version40, `TEL;TYPE="voice,work";PREF=2:123`, []CardDetail{{Kind: DetailPhone, Value: "123", Types: []string{"voice", "work"}, Pref: new(2)}}, nil},
 		{Version30, "item1.TEL:123\nitem2.EMAIL:a@example.com\nitem1.X-ABLabel:_$!<Mobile>!$_\nitem2.X-ABLabel:Boat\nitem3.X-ABLabel:House", []CardDetail{{Kind: DetailPhone, Value: "123", Label: "Mobile"}, {Kind: DetailEmail, Value: "a@example.com", Label: "Boat"}}, []UnreadDetail{{"X-ABLABEL", UnreadUnsupported}}},

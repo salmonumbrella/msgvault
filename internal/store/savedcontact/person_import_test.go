@@ -436,6 +436,18 @@ func TestPersonImportUnsavedSenders(t *testing.T) {
 }
 
 func TestPersonImportSharedContacts(t *testing.T) {
+	t.Run("same name and email with different profiles", func(t *testing.T) {
+		st := testutil.NewTestStore(t)
+		const data = `First Name,Last Name,URL,Email Address
+Alex,Example,https://www.linkedin.com/in/alex-one,alex@example.com
+Alex,Example,https://www.linkedin.com/in/alex-two,alex@example.com
+`
+		r := importFile(t, st, "linkedin_csv", data, false)
+		assert.Equal(t, store.PersonImportCounts{Created: 1, Review: 1}, r.Counts)
+		pairs, err := st.ListIdentityMatchCandidatesContext(t.Context(), []store.IdentityMatchState{store.IdentityMatchStateCandidate}, 10, 0)
+		require.NoError(t, err)
+		assert.Len(t, pairs, 1)
+	})
 	const header = "Name,Phone 1 - Value,Email 1 - Value,Email 2 - Value\n"
 	for _, tc := range []struct {
 		name, rows string

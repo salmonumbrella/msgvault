@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -96,10 +97,10 @@ func (s *Handler) handlePersonImports(w http.ResponseWriter, r *http.Request) {
 var importPreviewKey = sync.OnceValue(func() []byte { return []byte(rand.Text()) })
 
 func (s *Handler) importPeopleFile(w http.ResponseWriter, r *http.Request, st PersonImportStore) {
-	q := r.URL.Query()
+	q, queryErr := url.ParseQuery(r.URL.RawQuery)
 	name := strings.TrimSpace(q.Get("file_name"))
 	preview, err := strconv.ParseBool(q.Get("dry_run")) // false when absent
-	if q.Has("dry_run") && (err != nil || len(q["dry_run"]) != 1) {
+	if queryErr != nil || (q.Has("dry_run") && (err != nil || len(q["dry_run"]) != 1)) {
 		apiwire.WriteError(w, 400, "invalid_contact_file", "Invalid dry_run parameter")
 		return
 	}

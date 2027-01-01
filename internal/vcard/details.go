@@ -71,7 +71,7 @@ func ReadCardDetails(version Version, tree []PropertyOccurrence) ([]CardDetail, 
 		}
 		drop := func(reason UnreadReason) { unread = append(unread, UnreadDetail{name, reason}) }
 		d := CardDetail{Occurrence: o}
-		raw, err := DecodeLegacyRawValue(p)
+		raw, err := decodeLegacyRawText(version, p)
 		if err != nil || validatePropertyEncoding(p, version) != nil {
 			drop(UnreadValue)
 			continue
@@ -182,7 +182,7 @@ func ReadCardDetails(version Version, tree []PropertyOccurrence) ([]CardDetail, 
 }
 
 func (d *CardDetail) readLabel(version Version, label Property) bool {
-	value, e := DecodeLegacyRawValue(label)
+	value, e := decodeLegacyRawText(version, label)
 	text, err := UnescapeText(value)
 	if e != nil || err != nil || validatePropertyEncoding(label, version) != nil {
 		return false

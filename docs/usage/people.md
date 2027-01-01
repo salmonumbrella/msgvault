@@ -81,8 +81,10 @@ names without addresses. Check **New** before saving.
 Each file can contain up to 5,000 named entries and weigh up to 10 MiB.
 For a large address book, export smaller selections or turn off photo export
 in the address book’s vCard settings. Photos, birthdays and contact groups
-are left out. Email addresses, phone numbers and postal addresses keep
-their types, custom labels and preferred marks. A vCard needs a formatted name (`FN`) or
+are left out. New email addresses, phone numbers and postal addresses
+keep their types, custom labels and preferred marks. An address or number
+already on the profile keeps its existing labels and marks.
+A vCard needs a formatted name (`FN`) or
 a structured name (`N`). An organization alone is enough for a Google CSV row.
 
 Without a country code, msgvault accepts only North American numbers with
@@ -96,6 +98,8 @@ and card IDs never decide a match. The import fills a blank name, adds
 missing email, phone and postal addresses, and saves a note or current
 job (organization and title) if the person has none. Existing values stay
 intact. A private email can distinguish people who share a phone.
+If two LinkedIn rows share a name and email but have different profile
+links, msgvault flags the pair for review.
 
 When addresses point to different people or only a shared number matches,
 msgvault saves a separate profile and queues the matches in **Possible
