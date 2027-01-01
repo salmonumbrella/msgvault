@@ -1213,8 +1213,8 @@ These owner-only operations manage [dated notes](usage/people.md#keep-dated-note
   first, with `total_count` and the names of linked `people`. Page with
   `limit` (1 to 500, default 100) and `offset` (default 0). While
   [`link_previews`](configuration.md#people-notes) is on, an entry with fetched
-  page titles has `link_titles`, an object that maps each address in `body` to
-  its title. Addresses without a title are left out.
+  page titles has `link_titles`, an object that maps addresses in the current
+  `body` to their titles. Addresses without a title are left out.
 - `POST /api/v1/days/{date}/entries` takes `body` and optional `kind`
   (default `note`), `author`, and `person_ids`. A mention in `body`, written
   `@[Example Person](person:42)`, also links that person. An unknown person
@@ -1224,10 +1224,10 @@ These owner-only operations manage [dated notes](usage/people.md#keep-dated-note
   the targets. Everyone mentioned in the resulting `body` stays linked, even
   if omitted from `person_ids`.
 
-While `link_previews` is on, saving a `body` with new links, including through a
-reminder's `source_entry`, can take up to 5 seconds longer. A failed title
-doesn't fail the save. The reply doesn't include `link_titles`; read them from
-`GET /api/v1/people/{id}/entries`.
+While `link_previews` is on, msgvault fetches titles for the first five links in
+a saved `body`, including a reminder's `source_entry`. This can make the save
+take up to 5 seconds longer. A failed title doesn't fail the save. The reply
+doesn't include `link_titles`; read them from `GET /api/v1/people/{id}/entries`.
 
 ### Person reminders
 

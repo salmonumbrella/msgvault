@@ -568,11 +568,12 @@ don't count as contact, so last contact and keep-in-touch dates stay the same.
 To see page titles instead of web addresses, turn on **Show titles for links in
 notes** in **Settings > People**. It is off by default because each linked site
 sees the IP address of the computer running msgvault. When you save a note,
-msgvault fetches the titles of pages linked with `http://` or `https://`, which
-can delay the save by up to 5 seconds. The note then shows each title with its
-site underneath. If a title can't be fetched, the note still saves and shows the
-address. Notes saved before you turned this on show addresses until you edit
-their text.
+msgvault fetches page titles for its first five `http://` or `https://` links,
+which can delay the save by up to 5 seconds. The note then shows each title with
+its site underneath. A page behind a sign-in may show the sign-in screen's title.
+If a title can't be fetched, the note still saves and shows the address. Links
+added while this is off show addresses until you turn it on and edit the note's
+text.
 
 To add a reminder, fill in **Follow-up** with a date, such as "Send the deck
 next Tuesday". You can save it with a note or on its own. A note and its
