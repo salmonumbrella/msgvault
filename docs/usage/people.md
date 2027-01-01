@@ -626,9 +626,13 @@ values and provenance.
 ## Ask about people
 
 On unreleased `main`, you can ask a plain question about the people you have
-saved, such as "Who do I know in Lisbon?" There is no Ask page or command yet,
-so you send the question to the API. First set `MSGVAULT_API_KEY` in your shell
-to your server's API key:
+saved, such as "Who do I know in Lisbon?" In an owner session, an assistant
+connected over [MCP](chat.md) can pass your question to `ask_people`. The
+assistant sees the matching text, which can include your private **Notes**
+and **How we met**.
+
+To ask the API directly, first set `MSGVAULT_API_KEY` in your shell to your
+server's API key.
 
 ```bash
 curl http://localhost:8080/api/v1/people/ask \

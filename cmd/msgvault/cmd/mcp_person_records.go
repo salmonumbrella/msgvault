@@ -23,6 +23,7 @@ const maxPersonRecordDisclosureBytes = directory.MaxPersonProfilePatchBytes + (1
 func personRecordCapabilities(hasRoute mcpRouteCheck, caps *apiprotocol.MCPCapabilities) []string {
 	var names []string
 	for _, route := range []struct{ name, id, method, path string }{
+		{"ask_people", "askPeople", http.MethodPost, "/api/v1/people/ask"},
 		{"get_person_record", "getPersonStructuredProfile", http.MethodGet, "/api/v1/people/{id}/profile"},
 		{"get_person_record_history", "getPersonProfileHistory", http.MethodGet, "/api/v1/people/{id}/profile/history"},
 		{"get_person_record_media", "getPersonProfileMediaContent", http.MethodGet, "/api/v1/people/{id}/profile/media/{media_id}/content"},
@@ -49,7 +50,7 @@ type personPatchArgs struct {
 
 func personRecordRefusal(code string) bool {
 	switch code {
-	case "profile_values_unavailable", "profile_media_not_found", "profile_media_content_unavailable", "profile_value_not_found", "invalid_profile_value", "profile_patch_too_large", "person_category_duplicate", "service_alias_conflict", "invalid_if_match", "server_busy":
+	case "invalid_question", "profile_values_unavailable", "profile_media_not_found", "profile_media_content_unavailable", "profile_value_not_found", "invalid_profile_value", "profile_patch_too_large", "person_category_duplicate", "service_alias_conflict", "invalid_if_match", "server_busy":
 		return true
 	}
 	return false
@@ -59,6 +60,13 @@ func (b *daemonMCPOperations) executePersonRecord(ctx context.Context, name stri
 		return operationFailure(invalidArguments, false), true, nil
 	}
 	switch name {
+	case "ask_people":
+		input, err := decodeMCPOperationArguments[generated.AskPeopleRequest](args)
+		if err != nil {
+			return invalid()
+		}
+		result, err := readMCPQueryJSON[generated.AskAnswer](ctx, b.client, "/api/v1/people/ask", &generated.AskPeopleRequestOptions{Body: &input}, personRecordRefusal)
+		return result, true, err
 	case "get_person_record", "get_person_record_history":
 		input, err := decodeMCPOperationArguments[personEditArguments](args)
 		if err != nil || !validLoopID(input.PersonID) {

@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/daemonclient"
 	mcpserver "go.kenn.io/msgvault/internal/mcp"
+	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/pkg/client/generated"
 )
@@ -60,6 +61,31 @@ func newPersonRecord(t *testing.T, f *storetest.Fixture, address string, hook fu
 	caps, err := client.MCPCapabilities(t.Context())
 	require.NoError(t, err)
 	return newDaemonMCPOperations(client, caps), person.ID
+}
+
+func TestMCPAskPeople(t *testing.T) {
+	f := storetest.NewOn(t, lendTestArchive(t))
+	backend, _ := newPersonRecord(t, f, "alex@example.test", nil)
+	person, err := f.Store.CreateStandalonePersonContext(t.Context(), store.PersonCreateInput{Name: "Sam Example", Address: "Toronto, Canada"})
+	require.NoError(t, err)
+	require.Contains(t, backend.capabilities(), "ask_people")
+	assert.NotContains(t, newDaemonMCPOperations(backend.client, &apiprotocol.MCPCapabilities{}).capabilities(), "ask_people")
+	session := loopOperationMCPSession(t, backend, nil, nil)
+	ask := func(question string) *sdkmcp.CallToolResult {
+		t.Helper()
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "ask_people", Arguments: map[string]any{"question": question}})
+		require.NoError(t, err)
+		return result
+	}
+	answer := loopToolOutput[generated.AskAnswer](t, ask("I'm going to Toronto. Who do I know there?"))
+	require.Len(t, answer.Results, 1)
+	assert.Equal(t, person.ID, answer.Results[0].Person.ID)
+	require.Len(t, answer.Results[0].Matched, 1)
+	assert.Contains(t, answer.Results[0].Matched[0].Segments, generated.AskSegment{Text: "Toronto", Match: true})
+	assert.Zero(t, loopToolOutput[generated.AskAnswer](t, ask("place:Lisbon")).Total)
+	for _, question := range []string{"   ", strings.Repeat("x", 501)} {
+		assert.Equal(t, "invalid_question", loopToolFailure(t, ask(question))["error"])
+	}
 }
 
 func TestPersonRecordDisclosure(t *testing.T) {

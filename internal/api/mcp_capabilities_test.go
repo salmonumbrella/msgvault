@@ -89,6 +89,7 @@ func TestMCPCapabilitiesDescribeRealOperationRoutes(t *testing.T) {
 		routes[route.OperationID] = route
 	}
 	for _, tc := range []struct{ id, method, path string }{
+		{"askPeople", http.MethodPost, "/api/v1/people/ask"},
 		{"getPersonStructuredProfile", http.MethodGet, "/api/v1/people/{id}/profile"},
 		{"patchPersonStructuredProfile", http.MethodPatch, "/api/v1/people/{id}/profile"},
 		{"getPersonProfileHistory", http.MethodGet, "/api/v1/people/{id}/profile/history"},
