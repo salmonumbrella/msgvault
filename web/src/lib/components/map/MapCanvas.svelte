@@ -410,7 +410,7 @@
 
 <div class="map-canvas">
   <div class="host" bind:this={host}></div>
-  <p class="credits">Natural Earth · GeoNames</p>
+  <p class="credits">Map data: Natural Earth, GeoNames</p>
   <!-- MapLibre moves these two into the map, which owns where they sit. -->
   <div hidden>
     <div class="pins" bind:this={pinLayer}>

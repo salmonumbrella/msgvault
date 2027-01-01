@@ -80,7 +80,7 @@ test('opens a person by mouse and by keyboard', async ({ page }) => {
 test('filters by organization and limits the map to a link\'s people', async ({ page }) => {
   await openMap(page, '&mapPeople=1,5');
   await expect(status(page)).toHaveText('2 in view, of 2 on the map');
-  await page.getByRole('button', { name: 'Remove 2 chosen people' }).click();
+  await page.getByRole('button', { name: 'Stop showing only 2 chosen people' }).click();
   await expect(status(page)).toHaveText('5 in view, of 5 on the map');
 
   const filter = page.getByRole('searchbox', { name: 'Filter people' });
@@ -152,7 +152,7 @@ test('lists everyone when the browser cannot draw the map', async ({ page }) => 
     } as typeof HTMLCanvasElement.prototype.getContext;
   });
   await openMap(page);
-  await expect(status(page)).toHaveText("This browser can't draw the map");
+  await expect(status(page)).toHaveText("This browser can't draw the map, which needs WebGL");
   await page.getByRole('complementary', { name: 'People' }).getByText('Ana Example').click();
   await expect(map(page)).toBeHidden();
   expect(await exploreHistoryState(page)).toMatchObject({ workspace: 'relationships', directoryPersonID: 1 });

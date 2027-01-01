@@ -59,7 +59,7 @@ describe('MapWorkspace', () => {
     await status('2 in view, of 2 on the map');
     expect(canvas().dataset.camera).toBe('null');
     expect(screen.getByText('2 chosen people')).toBeTruthy();
-    await press('Remove 2 chosen people');
+    await press('Stop showing only 2 chosen people');
     expect(onShowEveryone).toHaveBeenCalledOnce();
   });
 
@@ -99,7 +99,7 @@ describe('MapWorkspace', () => {
     await status('3 in view, of 3 on the map');
 
     await press('Lose WebGL');
-    await status("This browser can't draw the map");
+    await status("This browser can't draw the map, which needs WebGL");
     expect(screen.queryByRole('button', { name: 'Fit all' })).toBeNull();
     const list = screen.getByRole('complementary', { name: 'People' });
     expect(names(list)).toEqual(['Bo Sample', 'Ana Example', 'Person 3']);

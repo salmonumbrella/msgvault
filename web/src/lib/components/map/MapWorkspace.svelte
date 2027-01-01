@@ -68,7 +68,7 @@
     if (!everyone.length) return '';
     if (!limited.length) return 'None of the chosen people are on the map';
     if (!shown.length) return `No one matches “${query.trim()}”`;
-    if (!drawable) return "This browser can't draw the map";
+    if (!drawable) return "This browser can't draw the map, which needs WebGL";
     if (!bounds) return 'Loading people…';
     if (!inside.length) return 'No one in view';
     return `${inside.length.toLocaleString()} in view, of ${shown.length.toLocaleString()} on the map`;
@@ -206,7 +206,7 @@
         <Chip size="sm" tone="neutral" uppercase={false}>
           {label}
           {#snippet trailing()}
-            <IconButton size="sm" ariaLabel={`Remove ${label}`} onclick={onShowEveryone}><X size={12} aria-hidden="true" /></IconButton>
+            <IconButton size="sm" ariaLabel={`Stop showing only ${label}`} onclick={onShowEveryone}><X size={12} aria-hidden="true" /></IconButton>
           {/snippet}
         </Chip>
       {/if}
@@ -218,7 +218,7 @@
       <LoadError title="Can't load the map" code={failure.code} unreachable={failure.unreachable} message={failure.message} onretry={() => void load()} />
     {:else if loaded && !everyone.length}
       <EmptyState role="status" title="No one is on the map yet"
-        description="To place a person, open them and add an address with a town and a region or country under Details." />
+        description="To put someone on the map, save them in People, then add an address with a town and a region or country under Details." />
     {:else if loaded}
       {#if drawable}
         {@const Canvas = loaded.Canvas}
