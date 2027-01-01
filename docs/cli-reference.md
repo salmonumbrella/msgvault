@@ -6447,8 +6447,7 @@ substantial archive growth to retrain its fixed bucket count.
 msgvault embeddings prune
 ```
 
-Remove stored embeddings for permanently deleted messages and clean up picture
-vectors that no longer have a valid reference.
+Remove stored embeddings for permanently deleted messages.
 
 ### embeddings activate
 
@@ -6485,8 +6484,7 @@ generation serving vector or hybrid search, doing so requires `--force-active`.
 msgvault embeddings prune
 ```
 
-Remove stored embeddings for permanently deleted messages and clean up picture
-vectors that no longer have a valid reference.
+Remove stored embeddings for permanently deleted messages.
 
 `msgvault build-embeddings` stays available as a deprecated alias for
 `msgvault embeddings build` with the same `--full-rebuild` and `--yes` flags.
@@ -7523,10 +7521,12 @@ Attachment files are removed only when no other account references the same
 content hash. The daemon rebuilds the shared Parquet analytics cache
 automatically.
 
-The command also removes message and picture vectors even if search by meaning
-is off. If vector cleanup fails, the account is still gone. Run
-`msgvault embeddings prune` before syncing or importing again so new messages
-cannot inherit old search results when SQLite reuses an ID.
+Even with search by meaning off, msgvault checks that it can update any existing
+vector index before signing out or deleting the account. If the index is busy,
+try again when it is free. If the SQLite file is damaged, move the file named in
+the error aside, retry removal, then run `msgvault embeddings build --full-rebuild`.
+If cleanup fails after removal, run `msgvault embeddings prune` before syncing
+or importing again.
 
 A sign-in stays stored while anything else in msgvault still uses it, and the
 command says what does. For example, Gmail, Google Calendar, Google Contacts and

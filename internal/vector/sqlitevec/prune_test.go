@@ -31,7 +31,7 @@ func TestBackend_PruneOrphanEmbeddingsRemovesOnlyHardDeletedMessages(t *testing.
 	require.NoError(t, err)
 
 	backend, err := openFixtureBackend(t.Context(), Options{
-		Path: filepath.Join(dir, "vectors.db"), MainPath: mainPath,
+		Path: filepath.Join(dir, "vectors.db"), MainPath: mainPath + "?_busy_timeout=1",
 		Dimension: 4, MainDB: mainDB,
 	})
 	require.NoError(t, err)
@@ -103,15 +103,25 @@ func TestBackend_PruneOrphanEmbeddingsRemovesOnlyHardDeletedMessages(t *testing.
 	assert.Empty(t, record.Members)
 	assert.Equal(t, vector.DocumentTombstoned, record.State)
 
+	// Removal checks writability while all remaining IDs still exist.
+	lock, err := backend.DB().BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	_, err = lock.ExecContext(t.Context(), "DELETE FROM embedding_checkpoints WHERE 0")
+	require.NoError(t, err)
+	_, err = pruner.PruneOrphanEmbeddings(t.Context())
+	require.NoError(t, lock.Rollback())
+	require.ErrorContains(t, err, "locked")
+
 	// Interrupted builds can leave saved responses without searchable vectors.
 	checkpoints := backend.EmbeddingCheckpoints()
 	require.NoError(t, checkpoints.Save(t.Context(), building, []vector.EmbeddingCheckpoint{
 		{Owner: "message:2"}, {Owner: "message:3"}, {Owner: "context:message:3"}, {Owner: "context:meeting:3"},
+		{Owner: "context:chat:42:v3:2"}, {Owner: "context:chat:42:v3:3"},
 	}))
 	pruned, err = pruner.PruneOrphanEmbeddings(t.Context())
 	require.NoError(t, err)
 	assert.Zero(t, pruned, "second prune is idempotent")
 	owners, err := checkpoints.Owners(t.Context(), building, "", "", 10)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"message:2"}, owners)
+	assert.Equal(t, []string{"context:chat:42:v3:2", "message:2"}, owners)
 }

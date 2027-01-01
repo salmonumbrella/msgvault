@@ -270,8 +270,7 @@ func pruneRemovedVectors(ctx context.Context, st *store.Store) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("prune orphan embeddings: %w", err)
 	}
-	_, err = lanes.Visuals.PruneIneligibleVisuals(ctx)
-	return pruned, err
+	return pruned, nil
 }
 
 // errRetireActiveGeneration explains the consequence of retiring the

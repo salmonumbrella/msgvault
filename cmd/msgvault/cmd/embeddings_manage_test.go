@@ -45,9 +45,6 @@ func TestRunEmbeddingsPruneRemovesOrphansWithoutEmbeddingCalls(t *testing.T) {
 	require.NoError(t, backend.Upsert(testCtx, generation, []vector.Chunk{
 		{MessageID: 9001, Vector: []float32{1, 0, 0, 0}},
 	}))
-	image := make([]float32, 1024)
-	image[0] = 1
-	require.NoError(t, backend.Visual().PutUnpublished(testCtx, "orphan", image))
 	require.NoError(t, backend.Close())
 	invocationFromContext(testCtx).archive = mainStore
 
@@ -66,9 +63,6 @@ func TestRunEmbeddingsPruneRemovesOrphansWithoutEmbeddingCalls(t *testing.T) {
 	stats, err := reopened.Stats(testCtx, generation)
 	require.NoError(t, err)
 	assert.Zero(t, stats.EmbeddingCount)
-	var pictures int
-	require.NoError(t, reopened.DB().QueryRowContext(testCtx, "SELECT COUNT(*) FROM visual_vectors").Scan(&pictures))
-	assert.Zero(t, pictures)
 }
 
 func TestRunEmbeddingsOptimizeBuildsFromStoredVectorsWithoutProvider(t *testing.T) {

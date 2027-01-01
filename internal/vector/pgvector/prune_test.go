@@ -36,6 +36,7 @@ func TestBackend_PruneOrphanEmbeddingsRemovesOnlyHardDeletedMessages(t *testing.
 		{Owner: "message:1", Revision: "r", Key: "input", Vectors: [][]float32{{1, 0}}},
 		{Owner: "message:3", Revision: "r", Key: "input", Vectors: [][]float32{{1, 0}}},
 		{Owner: "context:message:3"}, {Owner: "context:meeting:3"},
+		{Owner: "context:chat:42:v3:2"}, {Owner: "context:chat:42:v3:3"},
 		{Owner: "context:chat-a", Revision: "r", Key: "input", Vectors: [][]float32{{1, 0}}},
 	}))
 
@@ -51,7 +52,7 @@ func TestBackend_PruneOrphanEmbeddingsRemovesOnlyHardDeletedMessages(t *testing.
 	assert.Equal(t, int64(2), pruned, "generation/message pairs pruned")
 	owners, err := checkpoints.Owners(t.Context(), building, "", "", 10)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"context:chat-a", "message:1"}, owners)
+	assert.Equal(t, []string{"context:chat-a", "context:chat:42:v3:2", "message:1"}, owners)
 
 	var embeddings int64
 	require.NoError(t, db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM embeddings`).Scan(&embeddings))

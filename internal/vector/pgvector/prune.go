@@ -39,7 +39,7 @@ func PruneOrphanEmbeddings(ctx context.Context, db *sql.DB, schema string) (int6
 	}
 	if checkpoints {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM embedding_checkpoints c
-			WHERE c.owner ~ '^(message|context:message|context:meeting):[0-9]+$'
+			WHERE c.owner ~ '^(message|context:message|context:meeting|context:chat:[0-9]+:v[0-9]+):[0-9]+$'
 			  AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.id = substring(c.owner from '[0-9]+$')::bigint)`); err != nil {
 			return 0, fmt.Errorf("delete orphan embedding checkpoints: %w", err)
 		}

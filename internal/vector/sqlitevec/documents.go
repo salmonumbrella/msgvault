@@ -21,11 +21,11 @@ var _ vector.DocumentJournalLifecycle = (*Backend)(nil)
 // SQLite can reuse a deleted message ID. Release ownership even when the
 // build stopped before publishing any chunks, keeping the sequence fences.
 func pruneOrphanMetadata(ctx context.Context, tx *sql.Tx) error {
-	for _, prefix := range []string{"message:", "context:message:", "context:meeting:"} {
+	for _, prefix := range []string{"message:", "context:message:", "context:meeting:", "context:chat:"} {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM vec.embedding_checkpoints
 			WHERE owner LIKE ? AND NOT EXISTS (
-				SELECT 1 FROM messages WHERE id = substr(owner, ?)
-			)`, prefix+"%", len(prefix)+1); err != nil {
+				SELECT 1 FROM messages WHERE id = substr(owner, length(rtrim(owner, '0123456789')) + 1)
+			)`, prefix+"%"); err != nil {
 			return fmt.Errorf("delete orphan embedding checkpoints: %w", err)
 		}
 	}
