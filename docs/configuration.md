@@ -3223,22 +3223,22 @@ provider, which is OpenRouter by default. Hybrid searches can send messages from
 accounts outside `[vector.embed.scope].accounts`, because keyword matches still
 cover them.
 
-Reranking requires `[vector] enabled = true`. The default endpoint also needs an
-API key: set `OPENROUTER_API_KEY` in the daemon's environment or store a key with
-`msgvault credentials set vector.rerank --stdin` (see
-[Stored provider credentials](#stored-provider-credentials)). Restart the daemon
-after changing these settings or the key.
+Reranking works only when [search by meaning](#vectorembeddings) is on. The
+default endpoint also needs an API key: set `OPENROUTER_API_KEY` in the daemon's
+environment or store a key with `msgvault credentials set vector.rerank --stdin`
+(see [Stored provider credentials](#stored-provider-credentials)). Restart the
+daemon after changing these settings or the key.
 
 | Key | Default | Description |
 |---|---|---|
 | `enabled` | `false` | Make reranking available. Searches use it only when they ask for it, unless `default = true`. |
-| `default` | `false` | Rerank vector and hybrid searches from `msgvault search`, `GET /api/v1/search`, and the MCP `semantic_search_messages` tool without being asked. To choose for one search, pass `--rerank` or `--rerank=false` (`rerank` in the API and MCP). |
+| `default` | `false` | Rerank vector and hybrid searches from `msgvault search`, the TUI, `GET /api/v1/search`, and the MCP `semantic_search_messages` and `search_messages` tools without being asked. To choose for one search, pass `--rerank` or `--rerank=false` to `msgvault search`, or `rerank` to the API or `semantic_search_messages`. |
 | `endpoint` | `https://openrouter.ai/api/v1` | HTTP(S) base URL of a Cohere-style rerank API. msgvault appends `/rerank`. |
 | `api_key_env` | `OPENROUTER_API_KEY` for the default endpoint; otherwise unset | Name of an environment variable containing the API key. A stored key takes precedence. Omit for a custom endpoint that needs no key. |
 | `model` | `cohere/rerank-4-pro` | Model name to pass in each request. |
 | `candidates` | `50` | Most results sent per search. Range: 1–100. `0` uses the default. |
 | `max_candidate_chars` | `4000` | Most characters sent per result, including the subject. Range: 1–32000. `0` uses the default. |
-| `timeout` | `10s` | Longest wait for the provider. `0s` uses the default; negative values are invalid. If reranking times out or fails, the search keeps its original order. |
+| `timeout` | `10s` | Longest wait for the provider. `0s` uses the default; negative values are invalid. If reranking times out or fails, the search keeps its original order, but if the whole request times out first, the search fails. |
 
 #### `[vector.embed.scope]`
 
