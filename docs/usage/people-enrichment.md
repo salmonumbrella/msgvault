@@ -147,7 +147,9 @@ Grant a provider consent first. Then open a saved person in **People** and find
    reload the page to check again. If the lookup can't run yet, the page says
    why. Some lookups [wait for a scheduled run](#start-a-lookup-over-the-api).
 3. Read what the lookup found, whether each detail was saved, and the pages
-   behind it. Older lookups are folded below.
+   behind it. Older lookups are folded below. The page lists the newest 200
+   lookups; to read further back, [use the API](../api-server.md#person-research-history)
+   with `before_id`.
 
 If web lookups are off or no provider is ready, **Research** says what to do.
 You can still read past lookups.
@@ -240,8 +242,9 @@ answer and each refusal.
 
 ## Save a cited page as a link
 
-In **Research** on the person's page, select **Save as link** beside a source. To
-use the API instead, take a citation's `id` from the person's research history:
+In **Research** on the person's page, select **Save as link** beside a source.
+Lookups you took back don't offer it. To use the API instead, take a citation's
+`id` from the person's research history:
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/people/7/research/citations/3/link \
