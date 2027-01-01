@@ -17,13 +17,14 @@ const people: PeopleInferenceSettingsResponse = {
   running_name: 'local', running_enabled: true, running_fingerprint: 'fingerprint-local', pending_restart: false,
   brief_enabled: true, commitments_enabled: true, commitment_consent_active: true,
 };
-const lookup = { name: 'primary', kind: 'exa', enabled: true } as PersonEnrichmentProviderSetting;
+const lookup = { name: 'primary', kind: 'exa', enabled: true, consent_active: true } as PersonEnrichmentProviderSetting;
 
 function rows(changes: Partial<PeopleInferenceSettingsResponse> = {},
-  profileChanges: Partial<PeopleInferenceProfileSetting> = {}, lookupsEnabled = true): Record<string, string> {
+  profileChanges: Partial<PeopleInferenceProfileSetting> = {}, lookupsEnabled = true,
+  lookupProviders = [lookup]): Record<string, string> {
   const view = render(ModelFeaturesList, {
     people: { ...people, profiles: [{ ...profile, ...profileChanges }], ...changes },
-    lookupsEnabled, lookupProviders: [lookup],
+    lookupsEnabled, lookupProviders,
   });
   const result = Object.fromEntries(Array.from(view.container.querySelectorAll('dl > div'), (row) =>
     [row.querySelector('dt')!.textContent!, row.querySelector('dd')!.textContent!.replace(/\s+/g, ' ').trim()]));
@@ -37,7 +38,7 @@ describe('ModelFeaturesList', () => {
       'Profile details from messages': 'model-one · 127.0.0.1:11434',
       Briefs: 'model-one · 127.0.0.1:11434',
       'Promises in open loops': 'model-one · 127.0.0.1:11434 On, allowed',
-      'Web lookups': 'primary (Exa) Runs only if allowed with the CLI, which Settings can’t show',
+      'Web lookups': 'primary (Exa)',
     });
     expect(rows({ running_enabled: false }).Briefs).toBe('model-one · 127.0.0.1:11434 Starts after a restart');
   });
@@ -72,8 +73,43 @@ describe('ModelFeaturesList', () => {
   it('says Off for features that are off, web lookups included', () => {
     const result = rows({ brief_enabled: false, commitments_enabled: false }, {}, false);
     expect(result.Briefs).toBe('Off');
-    expect(result['Promises in open loops']).toBe('Off');
     expect(result['Web lookups']).toBe('Off');
-    expect(rows({ configured_enabled: false, running_enabled: false })['Profile details from messages']).toBe('Off');
+    // Disabling revokes consent, so calls have stopped even while the daemon still runs.
+    expect(rows({ configured_enabled: false })['Profile details from messages']).toBe('Off');
+  });
+
+  it('says whether promises are allowed when they or people sweep are off', () => {
+    const promises = (changes: Partial<PeopleInferenceSettingsResponse>) => rows(changes)['Promises in open loops'];
+    expect(promises({ commitments_enabled: false })).toBe('Off Allowed');
+    expect(promises({ commitments_enabled: false, commitment_consent_active: false })).toBe('Off Not allowed');
+    expect(promises({ configured_enabled: false })).toBe('Not in use On, allowed. People sweep is off');
+    expect(promises({ configured_enabled: false, commitment_consent_active: false }))
+      .toBe('Not in use On, not allowed. People sweep is off');
+  });
+
+  it('names the other profile the running daemon still uses on blocked rows', () => {
+    const older = { running_name: 'older', running_fingerprint: 'fingerprint-older' };
+    const still = 'The running daemon still uses older until it restarts';
+    const result = rows({ ...older, commitment_consent_active: false }, { consent_active: false });
+    expect(result['Profile details from messages']).toBe(`Not in use local isn’t allowed yet. ${still}`);
+    expect(result.Briefs).toBe(`Not in use local isn’t allowed yet. ${still}`);
+    expect(result['Promises in open loops']).toBe(`Not in use On, not allowed. local isn’t allowed yet. ${still}`);
+    // The same profile with older settings, or a stopped daemon, is not another profile in use.
+    for (const changes of [{ running_fingerprint: 'fingerprint-older' }, { ...older, running_enabled: false }]) {
+      expect(rows(changes, { consent_active: false }).Briefs).toBe('Not in use local isn’t allowed yet');
+    }
+  });
+
+  it('names only web lookup providers that are allowed and have a key', () => {
+    const lookups = (...providers: Partial<PersonEnrichmentProviderSetting>[]) =>
+      rows({}, {}, true, providers.map((changes) => ({ ...lookup, ...changes })))['Web lookups'];
+    const noKey = { configured: false } as PersonEnrichmentProviderSetting['credential'];
+    expect(lookups({ consent_active: false })).toBe('Not in use primary (Exa) isn’t allowed yet');
+    expect(lookups({ credential: noKey })).toBe('Not in use primary (Exa) has no API key');
+    expect(lookups({ notice: 'Rename it.' })).toBe('Not in use primary (Exa): Rename it.');
+    const second = { name: 'second', kind: 'sixtyfour' as const };
+    expect(lookups({ consent_active: false }, second)).toBe('second (SixtyFour)');
+    expect(lookups({ consent_active: false }, { ...second, credential: noKey }))
+      .toBe('Not in use primary (Exa) isn’t allowed yet; second (SixtyFour) has no API key');
   });
 });

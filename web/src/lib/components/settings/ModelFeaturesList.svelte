@@ -2,6 +2,7 @@
   import type {
     PeopleInferenceProfileSetting, PeopleInferenceSettingsResponse, PersonEnrichmentProviderSetting,
   } from '../../api/generated/models';
+  import { PRESET_NAMES } from '../../settings/people-inference-controller.svelte';
 
   let { people, lookupsEnabled, lookupProviders }: {
     people: PeopleInferenceSettingsResponse;
@@ -11,14 +12,13 @@
 
   type Row = { feature: string; value: string; note?: string };
 
-  const PRESETS: Record<string, string> = { openai: 'OpenAI Platform', openrouter: 'OpenRouter', venice: 'Venice' };
   const selected = $derived(people.configured_enabled ? people.profiles.find((profile) => profile.selected) : undefined);
   // The daemon keeps the profile it started with until it restarts.
   const restartDue = $derived(!people.running_enabled || people.running_fingerprint !== people.configured_fingerprint);
 
   function providerName(profile: PeopleInferenceProfileSetting): string {
     if (profile.preset_id === 'shared') return profile.supplier_label ?? 'Shared provider';
-    return PRESETS[profile.preset_id ?? ''] ?? (profile.endpoint ? new URL(profile.endpoint).host : profile.protocol);
+    return PRESET_NAMES[profile.preset_id ?? ''] ?? (profile.endpoint ? new URL(profile.endpoint).host : profile.protocol);
   }
 
   // Mirrors the daemon's own gates: every call needs the exact check and consent,
@@ -38,37 +38,46 @@
     return { feature, value: `${profile.model} · ${providerName(profile)}`, note };
   }
 
-  function peopleRow(feature: string, on: boolean, needsConversation: boolean): Row {
-    if (!on || !selected) {
-      return { feature, value: 'Off', note: on && people.running_enabled ? 'Stops after a restart' : '' };
+  // Until it restarts, the daemon can still be on another profile than the one blocked here.
+  function blocked(feature: string, ...notes: string[]): Row {
+    if (people.running_enabled && restartDue && people.running_name !== people.configured_name) {
+      notes.push(`The running daemon still uses ${people.running_name} until it restarts`);
     }
+    return { feature, value: 'Not in use', note: notes.join('. ') };
+  }
+
+  function peopleRow(feature: string, on: boolean, needsConversation: boolean): Row {
+    if (!on || !selected) return { feature, value: 'Off' };
     const reason = blocker(selected, needsConversation);
-    return reason ? { feature, value: 'Not in use', note: reason } : inUse(feature, selected);
+    return reason ? blocked(feature, reason) : inUse(feature, selected);
   }
 
   // Promises need their own consent on top of the profile's.
   function promisesRow(): Row {
     const feature = 'Promises in open loops';
-    if (!people.commitments_enabled) return { feature, value: 'Off' };
-    if (!selected) return { feature, value: 'Not in use', note: 'On, but people sweep is off' };
     const allowed = people.commitment_consent_active;
+    if (!people.commitments_enabled) return { feature, value: 'Off', note: allowed ? 'Allowed' : 'Not allowed' };
+    const state = `On, ${allowed ? 'allowed' : 'not allowed'}`;
+    if (!selected) return { feature, value: 'Not in use', note: `${state}. People sweep is off` };
     const reason = blocker(selected, true);
-    if (!reason && allowed) return inUse(feature, selected, 'On, allowed');
-    return {
-      feature, value: 'Not in use',
-      note: `On, ${allowed ? 'allowed' : 'not allowed'}. ${reason ?? 'Allow it with msgvault person provider consent --commitments'}`,
-    };
+    if (!reason && allowed) return inUse(feature, selected, state);
+    return blocked(feature, state, reason ?? 'Allow it with msgvault person provider consent --commitments');
   }
 
-  // Settings has no read of lookup consent, so this never claims a lookup provider is allowed.
   function lookupsRow(): Row {
     const feature = 'Web lookups';
     const on = lookupsEnabled ? lookupProviders.filter((provider) => provider.enabled) : [];
     if (!on.length) return { feature, value: 'Off' };
     const name = (provider: PersonEnrichmentProviderSetting) => `${provider.name} (${provider.kind === 'exa' ? 'Exa' : 'SixtyFour'})`;
-    const keyed = on.filter((provider) => provider.credential?.configured !== false);
-    if (!keyed.length) return { feature, value: 'Not in use', note: `${on.map(name).join(', ')}: no API key` };
-    return { feature, value: keyed.map(name).join(', '), note: 'Runs only if allowed with the CLI, which Settings can’t show' };
+    const reason = (provider: PersonEnrichmentProviderSetting) => {
+      if (provider.notice) return `${name(provider)}: ${provider.notice}`;
+      if (!provider.consent_active) return `${name(provider)} isn’t allowed yet`;
+      if (provider.credential?.configured === false) return `${name(provider)} has no API key`;
+      return undefined;
+    };
+    const usable = on.filter((provider) => !reason(provider));
+    if (!usable.length) return { feature, value: 'Not in use', note: on.map(reason).join('; ') };
+    return { feature, value: usable.map(name).join(', ') };
   }
 
   const rows = $derived([

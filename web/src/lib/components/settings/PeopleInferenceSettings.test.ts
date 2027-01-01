@@ -177,7 +177,7 @@ describe('PeopleInferenceSettings', () => {
     expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('');
     await fireEvent.click(screen.getByRole('combobox', { name: /^API style:/ }));
     await fireEvent.click(screen.getByRole('option', { name: 'Anthropic Messages' }));
-    expect(screen.getByLabelText('Endpoint').getAttribute('placeholder')).toBe('https://api.anthropic.com/v1');
+    expect(screen.getByLabelText('Endpoint').getAttribute('placeholder')).toBe('https://api.anthropic.com');
     await fireEvent.input(screen.getByLabelText('Endpoint'), { target: { value: ' https://models.example.com/v1 ' } });
     await fillProfile();
     await fireEvent.input(screen.getByLabelText('API key'), { target: { value: 'synthetic-secret' } });
@@ -190,7 +190,7 @@ describe('PeopleInferenceSettings', () => {
     await expect(writes[1]!.json()).resolves.toEqual({ value: 'synthetic-secret' });
   });
 
-  it('offers No key only for an endpoint on this computer and drops it with the host', async () => {
+  it('offers No key only for an endpoint on this computer and keeps a typed key when the endpoint changes', async () => {
     const { client, requests } = fixture({ ...status, profiles: [] });
     const controller = new PeopleInferenceController(client);
     await controller.load();
@@ -209,13 +209,13 @@ describe('PeopleInferenceSettings', () => {
     }
 
     await fireEvent.input(endpoint, { target: { value: 'http://127.0.0.1:11434/v1' } });
-    await fireEvent.input(screen.getByLabelText('API key'), { target: { value: 'stale-secret' } });
+    await fireEvent.input(screen.getByLabelText('API key'), { target: { value: 'typed-secret' } });
     await fireEvent.click(noKey()!);
     expect(screen.queryByLabelText('API key')).toBeNull();
     await fireEvent.input(endpoint, { target: { value: 'https://models.example.com/v1' } });
-    expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('typed-secret');
     await fireEvent.input(endpoint, { target: { value: 'http://127.0.0.1:11434/v1' } });
-    expect(noKey()!.checked).toBe(false);
+    await fireEvent.click(noKey()!);
 
     const chooseStyle = async (name: string) => {
       await fireEvent.click(screen.getByRole('combobox', { name: /^API style:/ }));
@@ -241,6 +241,28 @@ describe('PeopleInferenceSettings', () => {
     expect(writes).toHaveLength(1);
     expect((await writes[0]!.json()).custom).toEqual(
       { protocol: 'openai_chat', endpoint: 'http://127.0.0.1:11434/v1', without_key: true });
+    // A created profile leaves no choice behind for the next one.
+    await fireEvent.input(endpoint, { target: { value: 'http://127.0.0.1:11434/v1' } });
+    expect(noKey()!.checked).toBe(false);
+  });
+
+  it('never sends No key for an endpoint that is not on this computer', async () => {
+    const { client, requests } = fixture({ ...status, profiles: [] });
+    const controller = new PeopleInferenceController(client);
+    await controller.load();
+    render(PeopleInferenceSettings, { client, controller });
+    await fireEvent.click(await screen.findByRole('radio', { name: 'Other provider' }));
+    const endpoint = screen.getByLabelText('Endpoint');
+    await fireEvent.input(endpoint, { target: { value: 'http://127.0.0.1:11434/v1' } });
+    await fireEvent.click(screen.getByLabelText('No key (local server only)'));
+    await fireEvent.input(endpoint, { target: { value: 'https://models.example.com/v1' } });
+    await fillProfile();
+    await fireEvent.input(screen.getByLabelText('API key'), { target: { value: 'synthetic-secret' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Create profile' }));
+    await screen.findByText('Stored key');
+    const writes = requests.filter(request => request.method !== 'GET');
+    expect((await writes[0]!.json()).custom.without_key).toBe(false);
+    await expect(writes[1]!.json()).resolves.toEqual({ value: 'synthetic-secret' });
   });
 
   it('creates a shared provider profile without a model or key', async () => {

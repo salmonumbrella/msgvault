@@ -4,7 +4,9 @@
   import type {
     PeopleInferenceCustomTransportProtocol, PeopleInferencePresetCreateRequestPresetId,
   } from '../../api/generated/models';
-  import { credentialStatus, PeopleInferenceController } from '../../settings/people-inference-controller.svelte';
+  import {
+    credentialStatus, PeopleInferenceController, PRESET_NAMES,
+  } from '../../settings/people-inference-controller.svelte';
   import TrackedFieldsList from './TrackedFieldsList.svelte';
   import { trackUnsavedForm } from '../../settings/unsaved-forms.svelte';
 
@@ -20,7 +22,7 @@
   const API_STYLES: { value: PeopleInferenceCustomTransportProtocol; label: string; example: string; takesNoKey?: boolean }[] = [
     { value: 'openai_chat', label: 'OpenAI-compatible chat', example: 'http://127.0.0.1:11434/v1', takesNoKey: true },
     { value: 'openai_responses', label: 'OpenAI Responses', example: 'https://api.openai.com/v1', takesNoKey: true },
-    { value: 'anthropic_messages', label: 'Anthropic Messages', example: 'https://api.anthropic.com/v1' },
+    { value: 'anthropic_messages', label: 'Anthropic Messages', example: 'https://api.anthropic.com' },
     { value: 'google_generate_content', label: 'Google Gemini', example: 'https://generativelanguage.googleapis.com/v1beta' },
   ];
   let mode = $state<'preset' | 'custom'>('preset');
@@ -37,16 +39,10 @@
   const apiStyle = $derived(API_STYLES.find((style) => style.value === protocol));
   const offersNoKey = $derived(custom && onThisComputer && Boolean(apiStyle?.takesNoKey));
   const withoutKey = $derived(offersNoKey && noKeyChoice);
-  // A key or a No key choice belongs to the host it was made for.
-  $effect(() => {
-    void endpointHost;
-    noKeyChoice = false;
-    key = '';
-  });
   const sharedLabel = $derived(controller.status?.shared_label);
   const sharedModel = $derived(controller.status?.shared_model ?? '');
   const providerOptions = $derived([
-    { value: 'openai', label: 'OpenAI Platform' }, { value: 'openrouter', label: 'OpenRouter' }, { value: 'venice', label: 'Venice' },
+    ...Object.entries(PRESET_NAMES).map(([value, label]) => ({ value, label })),
     ...(sharedLabel ? [{ value: 'shared', label: `Provider set in ${sharedLabel}` }] : []),
   ]);
   $effect(() => {
@@ -70,6 +66,7 @@
       name = model = endpoint = key = replacementKey = sourceSince = sourceUntil = '';
       sensitiveChoice = retentionPosture = trainingPosture = '';
       allowedSources = [];
+      noKeyChoice = false;
     },
   });
 
@@ -104,6 +101,7 @@
       sensitiveChoice = '';
       retentionPosture = '';
       trainingPosture = '';
+      noKeyChoice = false;
     }
   }
 
