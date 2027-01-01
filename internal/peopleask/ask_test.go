@@ -49,6 +49,7 @@ func TestAskPlaces(t *testing.T) {
 		profiles = append(profiles, profile(int64(i+1), "Example", field("place", place)))
 	}
 	profiles[1].Fields = append(profiles[1].Fields, field("note", "Great show"))
+	profiles[8].Fields = append(profiles[8].Fields, field("note", "Going to introduce them to the design team. Visiting, heading out, travelling, traveling, flying."))
 	profiles = append(profiles, profile(14, "Pat", field("category", "Paris"), field("note", "Lisbon office"), field("place", "D.C.")))
 	checkAnswers(t, profiles, []askCase{
 		{"in Lisbon", []int64{9, 10}},
@@ -63,6 +64,13 @@ func TestAskPlaces(t *testing.T) {
 		{"in Paris", []int64{14, 5, 6}},
 		{"Who is in Lisbon office?", []int64{14}},
 		{"in Toronto", []int64{1, 2}},
+		{"I'm going to Reykjavik. Who do I know there?", nil},
+		{"I'm visiting Austin.", []int64{11}},
+		{"I'm heading to Austin.", []int64{11}},
+		{"I'm travelling to Austin.", []int64{11}},
+		{"I'm traveling to Austin.", []int64{11}},
+		{"I'm flying to Austin.", []int64{11}},
+		{"Who loves flying?", []int64{9}},
 		{"Who do I know in York?", []int64{4}},
 		{"Who lives near New York?", []int64{3}},
 		{"Who do I know in Paris, Texas?", []int64{6}},
