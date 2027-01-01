@@ -1385,8 +1385,8 @@ describe('AppShell', () => {
   describe('shell chrome', () => {
     const states: ExploreState[] = [];
 
-    function shellState(workspace: string): ExploreState {
-      window.history.replaceState(null, '', `/?explore=${encodeURIComponent(JSON.stringify({ workspace }))}`);
+    function shellState(workspace: string, explore: object = {}): ExploreState {
+      window.history.replaceState(null, '', `/?explore=${encodeURIComponent(JSON.stringify({ workspace, ...explore }))}`);
       const state = new ExploreState(window);
       states.push(state);
       return state;
@@ -1401,7 +1401,19 @@ describe('AppShell', () => {
       for (const state of states.splice(0)) state.destroy();
       localStorage.removeItem(SIDEBAR_COLLAPSED_KEY);
       window.innerWidth = 1024;
+      vi.unstubAllGlobals();
     });
+
+    /** A window narrow enough for the phone tab bar. */
+    function phoneWindow(): void {
+      window.innerWidth = 480;
+      const matchMedia = window.matchMedia;
+      vi.stubGlobal('matchMedia', (query: string) => ({ ...matchMedia(query), matches: query === MEDIA.compact }));
+    }
+
+    function tab(name: string): HTMLElement {
+      return within(screen.getByRole('navigation', { name: 'Tab bar' })).getByRole('button', { name });
+    }
 
     it('names the browser tab after the workspace', async () => {
       const fetchFn = vi.fn<typeof fetch>(async (input) => {
@@ -2017,18 +2029,44 @@ describe('AppShell', () => {
       await waitFor(() => expect(document.activeElement).toBe(heading));
     });
 
-    it('focuses the navigation opener after Back on narrow screens', async () => {
-      window.innerWidth = 480;
+    it.each([
+      { target: 'navigation opener', arrange: () => { window.innerWidth = 700; }, find: () => screen.getByRole('button', { name: 'Open navigation' }) },
+      { target: 'current tab', arrange: phoneWindow, find: () => tab('Sources') },
+    ])('focuses the $target after Back on narrow screens', async ({ arrange, find }) => {
+      arrange();
       const state = shellState('sources');
       render(AppShell, { client: exploreClient(), state, enabled: false });
       await fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
-      await fireEvent.click(await screen.findByRole('button', { name: 'Settings' }));
+      const drawer = await screen.findByRole('dialog', { name: 'Navigation' });
+      await fireEvent.click(within(drawer).getByRole('button', { name: 'Settings' }));
       await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Navigation' })).toBeNull());
       (document.activeElement as HTMLElement).blur();
 
       window.history.back();
       await waitFor(() => expect(state.current.workspace).toBe('sources'));
-      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open navigation' })));
+      await waitFor(() => expect(document.activeElement).toBe(find()));
+    });
+
+    it.each([
+      { open: 'a person', explore: { relationshipTarget: 'cluster:42' }, filter: 'Filter people' },
+      { open: 'a saved person', explore: { directoryPersonID: 7 }, settled: { directoryPersonID: 7, relationshipTarget: 'cluster:42' }, filter: 'Filter people' },
+      { open: "a person's files", explore: { relationshipTarget: 'cluster:42', relationshipFiles: true }, filter: 'Filter people' },
+      { open: 'a domain', explore: { relationshipTarget: 'domain:example.com', relationshipFacet: 'domains' }, filter: 'Filter domains' },
+      { open: 'possible duplicates', explore: { relationshipTarget: 'cluster:42', peopleDuplicates: true }, filter: 'Filter people' },
+    ])('returns from $open to the list on a People tap, and focuses the filter on the next', async ({ explore, settled, filter }) => {
+      phoneWindow();
+      const state = shellState('relationships', explore);
+      render(AppShell, { client: createAPIClient(directoryPersonFetch()), state });
+      await waitFor(() => expect(state.current).toMatchObject(settled ?? explore));
+
+      await fireEvent.click(tab('People'));
+      await waitFor(() => expect(state.current).toMatchObject({
+        workspace: 'relationships', directoryPersonID: null, relationshipTarget: null, relationshipFiles: false, peopleDuplicates: false,
+        relationshipFacet: explore.relationshipFacet ?? 'people'
+      }));
+
+      await fireEvent.click(tab('People'));
+      expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: filter }));
     });
   });
 

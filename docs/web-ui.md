@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-28"
+last_edited: "2027-01-01"
 title: Web UI
 description: Browse messages and files, maintain people, and monitor archive work from your browser.
 ---
@@ -38,6 +38,10 @@ rail, select **Collapse sidebar**, and your browser remembers that choice. The
 app sidebar automatically collapses to an icon rail while Settings is open and
 restores its saved state when you leave. On
 windows narrower than 900 pixels, **Open navigation** opens a drawer instead.
+At 640 pixels or narrower, a tab bar at the bottom also opens **Messages**,
+**Timeline**, **People**, **Files**, and **Sources** in one tap. With a person
+open, tap **People** again to return to the list; on the list, tap it to start
+typing in the filter. On a touch screen, the bar hides while you type.
 
 Across the top bar, you have global search and **Display**. **Display** sets
 the theme and density, and on the ungrouped Messages table it also offers

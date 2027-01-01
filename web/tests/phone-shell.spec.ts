@@ -84,6 +84,35 @@ test('a side panel keeps its header and footer controls clear of the cutouts', a
   await expectClearOfCutouts(page, panel.getByRole('button', { name: 'Cancel batch' }), landscape);
 });
 
+test('the tab bar opens a section in one tap, clear of the cutouts', async ({ page }) => {
+  await page.route('**/api/v1/relationships', (route) => route.fulfill({ json: { rows: [], total_count: 0, cache_revision: 'phone-shell' } }));
+  await setSafeAreas(page, portrait);
+  await page.goto('/?workspace=everything');
+  const bar = page.getByRole('navigation', { name: 'Tab bar' });
+  await expect(bar.getByRole('button')).toHaveCount(5);
+  for (const tab of await bar.getByRole('button').all()) await expectClearOfCutouts(page, tab, portrait);
+  const box = (await bar.boundingBox())!;
+  expect(box.y + box.height).toBe(844);
+
+  await bar.getByRole('button', { name: 'Timeline' }).tap();
+  await expect(page.getByRole('main', { name: 'Timeline' })).toBeVisible();
+
+  const people = bar.getByRole('button', { name: 'People' });
+  await people.tap();
+  await expect(page.getByRole('main', { name: 'People' })).toBeVisible();
+  await people.tap();
+  const filter = page.getByRole('searchbox', { name: 'Filter people' });
+  await expect(filter).toBeFocused();
+  await expect(bar).toBeHidden();
+  await filter.blur();
+  await expect(bar).toBeVisible();
+
+  // On its side the phone is wider than the bar's 640px.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(bar).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Open navigation' })).toBeVisible();
+});
+
 test('Login clears the top cutout', async ({ page }) => {
   await page.route('**/api/session', (route) => route.fulfill({ json: { auth_mode: 'required', https: true, plain_http_warning: false } }));
   await setSafeAreas(page, portrait);
