@@ -71,6 +71,9 @@ func ReadCardDetails(version Version, tree []PropertyOccurrence) (details []Card
 				address.ExtendedComponents = extra
 			}
 		}
+		if !IsURIValue(address.Geo) {
+			address.Geo = ""
+		}
 		if err != nil || splitErr != nil || address.Same(PostalAddress{}) {
 			unread = append(unread, UnreadDetail{Property: "ADR", Reason: UnreadValue})
 			continue

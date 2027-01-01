@@ -16,13 +16,19 @@ func TestReadCardDetailsAddresses(t *testing.T) {
 		{
 			version: Version40,
 			lines: `item1.ADR;LABEL="Office^nAnnex";GEO="geo:1,2";TZ=UTC:Box;Suite;Lane\, East;City;State;12345;Land;Room 5` + "\r\n" +
-				"item1.X-ABLabel:Other\r\nitem2.ADR:;;Lane;;;;\r\nITEM2.X-ABLabel:_$!<Office>!$_\r\nADR:;;;;;;\r\nADR;LABEL=Home:;;;;;;\r\n",
+				"item1.X-ABLabel:Other\r\nitem2.ADR:;;Lane;;;;\r\nITEM2.X-ABLabel:_$!<Office>!$_\r\nADR:;;;;;;\r\nADR;LABEL=Home:;;;;;;\r\n" +
+				"ADR;GEO=invalid:;;Main Street;;;;\r\n",
 			want: []PostalAddress{
 				{Parts: [7]string{"Box", "Suite", "Lane, East", "City", "State", "12345", "Land"},
 					ExtendedComponents: ";;;;;;;Room 5", Label: "Office\nAnnex", Geo: "geo:1,2", Timezone: "UTC"},
 				{Parts: [7]string{2: "Lane"}, Label: "Office"},
 				{Label: "Home"},
+				{Parts: [7]string{2: "Main Street"}},
 			},
+		},
+		{
+			version: Version30,
+			lines:   "ADR;GEO=invalid:;;;;;;\r\n",
 		},
 		{
 			version: Version21,
