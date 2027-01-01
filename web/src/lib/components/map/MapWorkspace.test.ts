@@ -59,6 +59,10 @@ describe('MapWorkspace', () => {
     await status('2 in view, of 2 on the map');
     expect(canvas().dataset.camera).toBe('null');
     expect(screen.getByText('2 chosen people')).toBeTruthy();
+    // Looking around the chosen people leaves the remembered view as it was.
+    const remembered = localStorage.getItem('msgvault.map.view');
+    await press('Look at Lisbon');
+    expect(localStorage.getItem('msgvault.map.view')).toBe(remembered);
     await press('Stop showing only 2 chosen people');
     expect(onShowEveryone).toHaveBeenCalledOnce();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Fit all' }));

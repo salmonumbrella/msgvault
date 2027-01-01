@@ -112,7 +112,8 @@
 
   function moved(next: Bounds, camera: Camera): void {
     bounds = next;
-    savedView.set(camera);
+    // A view framing chosen people isn't the one to reopen the whole map at.
+    if (!chosen.length) savedView.set(camera);
   }
 
   function choose(person: PlacedPerson): void {

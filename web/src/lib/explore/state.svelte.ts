@@ -877,6 +877,8 @@ export class ExploreState {
   commitWorkspace(workspace: ExploreWorkspace): void {
     this.navigate({
       workspace,
+      // Choosing a page opens all of it; only a link limits the map.
+      mapPeople: [],
       // The Relationships ranking and cluster-timeline endpoints accept no
       // text query (ranking is over reciprocity signals, not lexical), so a
       // carried search query could only ever half-apply (domains and files
