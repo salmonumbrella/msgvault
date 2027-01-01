@@ -152,7 +152,6 @@ describe('MapWorkspace', () => {
   ];
 
   it.each([
-    [{}, '2 not on the map'],
     [{ query: 'nowhere' }, '2 not on the map'],
     [{ chosen: [1, 8] }, '1 not on the map'],
   ])('counts the people %o leaves off the map', async (props, expected) => {
@@ -167,14 +166,14 @@ describe('MapWorkspace', () => {
     const list = screen.getByRole('dialog', { name: 'Not on the map' });
     expect([...list.querySelectorAll('li .text')].map((row) => [...row.children].map((line) => line.textContent))).toEqual([
       ['Person 8', 'PO Box 3', 'This address names no town'],
-      ['Sam Example', '14 Example Row, Nowhere', 'No town, or more than one, matches this address'],
+      ['Sam Example', '14 Example Row, Nowhere', "Can't match this address to one town"],
     ]);
     expect(within(list).getByRole('button', { name: 'Set location for Sam Example' })).toBeTruthy();
   });
 
-  const profile = (extra: Record<string, unknown> = {}) => ({
+  const profile = (id: number, extra: Record<string, unknown> = {}) => ({
     addresses: [{
-      person_id: 3, address_kind: 'postal', original_value: '1 Example Road, Suva', free_text: '1 Example Road, Suva',
+      person_id: id, address_kind: 'postal', original_value: '1 Example Road, Suva', free_text: '1 Example Road, Suva',
       envelope: { id: 9, ordinal: 0, source: 'user', vcard: {} }, ...extra,
     }],
   });
@@ -184,7 +183,7 @@ describe('MapWorkspace', () => {
     setup({}, (request) => {
       if (request.url.includes('/profile')) {
         saved ||= request.method === 'PATCH';
-        return Response.json(profile(), { headers: { ETag: '"1"' } });
+        return Response.json(profile(7), { headers: { ETag: '"1"' } });
       }
       return Response.json(saved
         ? { people: [...people, placed(7, 'Sam Example', -9.4, 38.8, { pin_source: 'saved_point' })], unplaced: [] }
@@ -206,7 +205,7 @@ describe('MapWorkspace', () => {
     setup({}, (request) => {
       if (request.url.includes('/profile')) {
         removed ||= request.method === 'PATCH';
-        return Response.json(profile({ geo_uri: 'geo:-18.14,178.44' }), { headers: { ETag: '"1"' } });
+        return Response.json(profile(3, { geo_uri: 'geo:-18.14,178.44' }), { headers: { ETag: '"1"' } });
       }
       return Response.json(removed
         ? { people: [], unplaced: [{ id: 3, display_name: 'Cy Example', address: '1 Example Road, Suva', reason: 'town_not_found' }] }

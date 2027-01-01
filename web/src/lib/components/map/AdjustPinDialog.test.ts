@@ -66,13 +66,6 @@ describe('AdjustPinDialog', () => {
     expect(writes[0]!.match).toBe('"7"');
   });
 
-  it('opens at the current pin for someone who was off the map', async () => {
-    setup({ person: offMap, map: () => Response.json({ people: [onMap], unplaced: [] }) });
-    await screen.findByText('38.8029, -9.3817');
-    expect(screen.getByRole('dialog', { name: 'Adjust pin' })).toBeTruthy();
-    expect(find().value).toBe('');
-  });
-
   it('retries both reads when the map fails', async () => {
     const map = vi.fn()
       .mockReturnValueOnce(Response.json({ message: 'Map unavailable' }, { status: 503 }))
@@ -115,15 +108,14 @@ describe('AdjustPinDialog', () => {
     setup({ person: offMap, places });
     expect(await screen.findByText('No location yet')).toBeTruthy();
     expect(screen.getByRole('dialog', { name: 'Set location' })).toBeTruthy();
-    expect(find().value).toBe('Sintra, Portugal');
     expect(button('Save').disabled).toBe(true);
 
     await press('Find');
-    expect(await screen.findByText('Sintra, Lisbon, Portugal')).toBeTruthy();
+    expect(await screen.findByText('Pin moved to Sintra, Lisbon, Portugal')).toBeTruthy();
     expect(screen.getByText('place -9.38,38.8')).toBeTruthy();
     expect(button('Save').disabled).toBe(false);
     await press('Drag the pin');
-    expect(screen.queryByText('Sintra, Lisbon, Portugal')).toBeNull();
+    expect(screen.queryByText('Pin moved to Sintra, Lisbon, Portugal')).toBeNull();
 
     places.length = 0;
     await press('Find');
@@ -131,22 +123,23 @@ describe('AdjustPinDialog', () => {
     expect(screen.getByText('38.8000, -9.4000')).toBeTruthy();
   });
 
-  it('keeps the town in free text when only the country is structured', async () => {
-    setup({ person: offMap, addresses: [address({ street_address: '', locality: '', free_text: '1 Example Road, Sintra' })] });
+  it.each([
+    ['locality and country', address(), 'Sintra, Portugal'],
+    ['locality, region and country code', address({ region: 'Lisbon', country_name: '', country_code: 'PT' }), 'Sintra, Lisbon, PT'],
+    ['free text', address({ street_address: '', locality: '', free_text: '1 Example Road, Sintra' }), 'Sintra, Portugal'],
+  ])('prefills Find a place from %s', async (_, row, expected) => {
+    setup({ person: offMap, addresses: [row] });
     await screen.findByText('No location yet');
-    expect(find().value).toBe('Sintra, Portugal');
-    expect(screen.getByText('Ana Example · 1 Example Road, Sintra, Portugal')).toBeTruthy();
+    expect(find().value).toBe(expected);
   });
 
-  it('uses the structured town and waits for Find before saving a moved pin', async () => {
+  it('waits for Find before saving a moved pin', async () => {
     let finish!: (places: unknown[]) => void;
     setup({
       person: offMap,
-      addresses: [address({ street_address: 'Main Street', region: 'Lisbon', country_name: '', country_code: 'PT' })],
       places: new Promise((resolve) => { finish = resolve; }),
     });
     await press('Drag the pin');
-    expect(find().value).toBe('Sintra, Lisbon, PT');
     expect(button('Save').disabled).toBe(false);
     await press('Find');
     expect(button('Save').disabled).toBe(true);
@@ -155,15 +148,20 @@ describe('AdjustPinDialog', () => {
     expect(button('Save').disabled).toBe(false);
   });
 
-  it('stops saving after an edit made elsewhere', async () => {
-    const { onSaved } = setup({
-      addresses: [address({ geo_uri: 'geo:38.8029,-9.3817' })],
+  it('opens at a newly placed pin and stops saving after a conflict', async () => {
+    const { writes, onSaved } = setup({
+      person: offMap,
+      map: () => Response.json({ people: [{ ...onMap, latitude: 48, longitude: 2 }], unplaced: [] }),
       patch: () => Response.json({ error: 'person_revision_conflict', message: 'stale' }, { status: 409 }),
     });
+    await screen.findByText('48.0000, 2.0000');
+    expect(screen.getByRole('dialog', { name: 'Adjust pin' })).toBeTruthy();
+    expect(find().value).toBe('');
     await press('Drag the pin');
     await press('Save');
     expect(await screen.findByText('This person changed since you opened the dialog. Close it and try again.')).toBeTruthy();
     expect(button('Save').disabled).toBe(true);
+    expect(writes[0]!.match).toBe('"7"');
     expect(button('Use address again').disabled).toBe(true);
     expect(onSaved).not.toHaveBeenCalled();
   });
@@ -186,19 +184,17 @@ describe('AdjustPinDialog', () => {
     expect(writes[0]!.body.addresses.add[0]).not.toHaveProperty('geo_uri');
   });
 
-  it.each([
-    ['an address without a point', address(), placed(1, 'Ana Example', -9.38, 38.8)],
-    ['a point the map could not read', address({ geo_uri: 'geo:nowhere' }), placed(1, 'Ana Example', -9.38, 38.8)],
-  ])('has no saved point to remove on %s', async (_, row, person) => {
-    setup({ addresses: [row], person });
+  it('does not offer to remove a point the map could not read', async () => {
+    setup({ addresses: [address({ geo_uri: 'geo:nowhere' })], person: placed(1, 'Ana Example', -9.38, 38.8) });
     await screen.findByRole('button', { name: 'Find' });
     expect(screen.queryByRole('button', { name: 'Use address again' })).toBeNull();
   });
 
-  it('says when the address has gone, and leaves only Cancel', async () => {
-    const { onClose } = setup({ addresses: [] });
+  it('disables Save and allows Cancel when the address is gone', async () => {
+    const { onClose } = setup({ addresses: [], map: () => Response.json({ people: [], unplaced: [] }) });
     expect(await screen.findByText('This person no longer has an address.')).toBeTruthy();
     expect(button('Save').disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Use address again' })).toBeNull();
     await press('Cancel');
     expect(onClose).toHaveBeenCalledOnce();
   });

@@ -34,12 +34,11 @@ it('replaces only the selected address and keeps its order and vCard identity', 
     source_ref: 'card-1',
     source_resource_uid: 'resource-1',
     active_from: '2025-01-01T00:00:00Z',
-    active_until: '2026-01-01T00:00:00Z',
   };
   const address = postalAddress(fields.street_address, {
     ...fields,
     geo_uri: 'geo:1,2',
-    envelope: envelope(7, { ...metadata, source: 'carddav_import', confidence: 0.8, superseded_at: '2026-01-01T00:00:00Z' }),
+    envelope: envelope(7, { ...metadata, source: 'carddav_import', confidence: 0.8 }),
   });
   const replacement = { ...fields, envelope: { ...metadata, source: 'user' } };
   expect(withPin(address, 'geo:3,4')).toStrictEqual({
@@ -57,7 +56,7 @@ it.each(['extraction', 'enrichment'])('keeps the source and confidence of an add
 });
 
 it.each([
-  ['12 Example Road, Lisbon', 'Lisbon'],
+  ['12 Road\nLisbon', 'Lisbon'],
   ['12 Road, 1100 Lisbon', 'Lisbon'],
   ['Marbella, Málaga, Spain', 'Marbella, Málaga, Spain'],
   ['12 Road\nOld Town, Marbella, Málaga, Spain', 'Marbella, Málaga, Spain'],

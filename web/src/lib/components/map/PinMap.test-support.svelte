@@ -9,7 +9,7 @@
   export function place(point: { lng: number; lat: number }): void { asked = `place ${point.lng},${point.lat}`; }
 </script>
 
-<section aria-label={label} data-at={JSON.stringify(at)}>
+<section aria-label={label}>
   <output>{asked}</output>
   <button onclick={() => onMove({ lng: -9.4, lat: 38.8 })}>Drag the pin</button>
   <button onclick={() => onMove(at!)}>Put the pin back</button>

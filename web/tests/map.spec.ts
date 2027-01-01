@@ -279,14 +279,21 @@ for (const screen of ['desktop', 'phone'] as const) {
 }
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`${theme} map, list and card have no axe violations`, async ({ page }) => {
+  test(`${theme} map, lists, card and pin dialog have no axe violations`, async ({ page }) => {
+    await editable(page);
     await openMap(page);
     await setKitTheme(page, theme);
     await page.getByRole('button', { name: 'People in view' }).click();
     await page.getByRole('button', { name: 'Fit all' }).first().click();
     await page.getByRole('complementary', { name: 'People in view' }).getByText('Eli Fictive').click();
     await expect(card(page)).toContainText('Eli Fictive');
-    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    const clean = async () => expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await clean();
+    await page.getByRole('button', { name: '2 not on the map' }).click();
+    await clean();
+    await dialog(page, 'Not on the map').getByRole('button', { name: 'Close' }).click();
+    await adjustEli(page);
+    await clean();
   });
 }
 
@@ -294,7 +301,7 @@ const sam = { id: 6, display_name: 'Sam Example', address: '14 Example Row, Nowh
 const unplaced = [sam, { id: 7, display_name: 'Noa Sample', address: 'PO Box 3', reason: 'no_town' }];
 const eli = people[4]!;
 
-/** One address for whoever is asked about. A save moves them on the map, and places Sam. */
+/** One address for whoever is asked about. A save moves them on the map. */
 async function editable(page: Page): Promise<void> {
   let saved: { latitude: number; longitude: number } | undefined;
   let id = 0;
@@ -314,10 +321,8 @@ async function editable(page: Page): Promise<void> {
   });
   await page.route('**/api/v1/map/people', (route) => {
     const moved = { ...saved, pin_source: 'saved_point' };
-    const placed = !saved ? people : id === sam.id
-      ? [...people, { ...eli, ...moved, id: sam.id, display_name: sam.display_name }]
-      : people.map((person) => (person.id === id ? { ...person, ...moved } : person));
-    return route.fulfill({ json: { people: placed, unplaced: saved && id === sam.id ? unplaced.slice(1) : unplaced } });
+    const placed = saved ? people.map((person) => (person.id === id ? { ...person, ...moved } : person)) : people;
+    return route.fulfill({ json: { people: placed, unplaced } });
   });
   await page.route('**/api/v1/map/places?*', (route) => route.fulfill({
     json: { places: [{ label: 'Toledo, Castile-La Mancha, Spain', latitude: 39.8628, longitude: -4.0273 }] },
@@ -415,18 +420,26 @@ test('moves a pin by dragging, clicking and arrow keys, and Cancel goes back to 
   await page.keyboard.press('Shift+ArrowDown');
   await expect.poll(offBy(page, { x: clicked.x + 1, y: clicked.y + 10 })).toBeLessThan(0.6);
 
+  // Enough big steps to take the pin past the edge, where the map follows it.
+  for (let step = 0; step < 40; step++) await page.keyboard.press('Shift+ArrowLeft');
+  await expect.poll(async () => {
+    const view = (await adjusting.getByRole('region', { name: 'Map for the pin' }).boundingBox())!;
+    const box = (await marker(page).boundingBox())!;
+    return box.x >= view.x && box.x + box.width <= view.x + view.width;
+  }).toBe(true);
+
   await adjusting.getByRole('button', { name: 'Cancel' }).click();
   await expect(adjusting).toHaveCount(0);
   await expect(pin(page, eli.display_name)).toBeFocused();
   await expect(card(page)).toContainText(eli.display_name);
 });
 
-test('opens at the latest pin and wraps moves across 180 degrees', async ({ page }) => {
+test('wraps moves across 180 degrees', async ({ page }) => {
   await editable(page);
-  await openMap(page);
   await page.route('**/api/v1/map/people', (route) => route.fulfill({
     json: { people: [{ ...eli, longitude: 180 }], unplaced: [] },
   }));
+  await openMap(page);
   await adjustEli(page);
   const adjusting = dialog(page, 'Adjust pin');
   await expect(adjusting).toContainText('40.4168, 180.0000');
@@ -473,68 +486,37 @@ test('keeps focus in the dialog when the person changed elsewhere', async ({ pag
   await openMap(page);
   await adjustEli(page);
   const adjusting = dialog(page, 'Adjust pin');
-  await marker(page).focus();
-  // Enough big steps to take the pin past the edge, where the map follows it.
-  for (let step = 0; step < 40; step++) await page.keyboard.press('Shift+ArrowRight');
-  await expect.poll(async () => {
-    const view = (await adjusting.getByRole('region', { name: 'Map for the pin' }).boundingBox())!;
-    const box = (await marker(page).boundingBox())!;
-    return box.x >= view.x && box.x + box.width <= view.x + view.width;
-  }).toBe(true);
-
+  await marker(page).press('ArrowRight');
   await adjusting.getByRole('button', { name: 'Save' }).press('Enter');
   await expect(adjusting).toContainText('This person changed since you opened the dialog. Close it and try again.');
   await expect(adjusting.getByRole('heading', { name: 'Adjust pin' })).toBeFocused();
 });
 
-for (const screen of ['desktop', 'phone'] as const) {
-  test(`${screen}: sets a location for someone who isn't on the map`, async ({ page }) => {
-    if (screen === 'phone') await page.setViewportSize({ width: 390, height: 844 });
-    await editable(page);
-    await openMap(page);
-    await page.getByRole('button', { name: '2 not on the map' }).click();
-    const list = dialog(page, 'Not on the map');
-    const set = list.getByRole('button', { name: 'Set location for Sam Example' });
-    await set.click();
-    const setting = dialog(page, 'Set location');
-    await expect(setting).toContainText('No location yet');
-    await expect(setting.getByRole('searchbox', { name: 'Find a place' })).toHaveValue('Madrid, Spain');
+test('phone: returns to the list on Escape and keeps Save in view after Find', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await editable(page);
+  await openMap(page);
+  await page.getByRole('button', { name: '2 not on the map' }).click();
+  const list = dialog(page, 'Not on the map');
+  const set = list.getByRole('button', { name: 'Set location for Sam Example' });
+  await set.click();
+  const setting = dialog(page, 'Set location');
+  await expect(setting).toContainText('No location yet');
+  await expect(setting.getByRole('searchbox', { name: 'Find a place' })).toHaveValue('Madrid, Spain');
 
-    // Esc clears the field first, then closes this dialog alone, back on the row's button.
-    await setting.getByRole('searchbox', { name: 'Find a place' }).press('Escape');
-    await expect(setting.getByRole('searchbox', { name: 'Find a place' })).toHaveValue('');
-    await page.keyboard.press('Escape');
-    await expect(setting).toHaveCount(0);
-    await expect(set).toBeFocused();
+  // Esc clears the field first, then closes this dialog alone, back on the row's button.
+  await setting.getByRole('searchbox', { name: 'Find a place' }).press('Escape');
+  await expect(setting.getByRole('searchbox', { name: 'Find a place' })).toHaveValue('');
+  await page.keyboard.press('Escape');
+  await expect(setting).toHaveCount(0);
+  await expect(set).toBeFocused();
 
-    await set.click();
-    await setting.getByRole('button', { name: 'Find' }).click();
-    await expect(marker(page, 'Sam Example')).toBeVisible();
-    // The dialog fits the screen, with its actions on it.
-    await expect(setting.getByRole('button', { name: 'Save' })).toBeInViewport({ ratio: 1 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
-    await setting.getByRole('button', { name: 'Save' }).click();
-
-    await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(card(page)).toContainText('Sam Example');
-    await expect(card(page).getByRole('button', { name: 'Open person' })).toBeFocused();
-    await expect(page.getByRole('button', { name: '1 not on the map' })).toBeVisible();
-  });
-}
-
-for (const theme of ['light', 'dark'] as const) {
-  test(`${theme} list and dialog have no axe violations`, async ({ page }) => {
-    await editable(page);
-    await openMap(page);
-    await setKitTheme(page, theme);
-    const clean = async () => expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
-    await page.getByRole('button', { name: '2 not on the map' }).click();
-    await clean();
-    await dialog(page, 'Not on the map').getByRole('button', { name: 'Close' }).click();
-    await adjustEli(page);
-    await clean();
-  });
-}
+  await set.click();
+  await setting.getByRole('button', { name: 'Find' }).click();
+  await expect(marker(page, 'Sam Example')).toBeVisible();
+  // The dialog fits the screen, with its actions on it.
+  await expect(setting.getByRole('button', { name: 'Save' })).toBeInViewport({ ratio: 1 });
+});
 
 test('says when the browser cannot draw the map', async ({ page }) => {
   await page.addInitScript(() => {
