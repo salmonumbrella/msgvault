@@ -510,13 +510,12 @@ func (s *Store) writeImportDetailsTx(ctx context.Context, tx *loggedTx, id int64
 			case vcard.DetailEmail, vcard.DetailPhone:
 				p := points[0]
 				points = points[1:]
-				if !fresh && slices.ContainsFunc(basis, func(m PersonMatchBasis) bool {
-					return m.PersonID != nil && *m.PersonID == id && m.Matched == "contact_point" && m.Value == p.normalized
-				}) {
-					continue
-				}
-				if _, err := s.addPersonContactPointTx(ctx, tx, id, PersonContactPointInput{AddressKind: p.kind, OriginalValue: p.value, Envelope: env}); err != nil {
+				added, err := s.addMissingImportPointTx(ctx, tx, id, p, env, basis, run)
+				if err != nil {
 					return err
+				}
+				if !added {
+					continue
 				}
 			case vcard.DetailAddress:
 				if invalidImportText(d.Value, MaxPersonCreateAddressLength) {
@@ -602,6 +601,44 @@ func (s *Store) writeImportDetailsTx(ctx context.Context, tx *loggedTx, id int64
 		return false, err
 	}
 	return true, s.invalidatePersonEnrichmentIdentitiesAfterRevisionTx(ctx, tx, id)
+}
+
+// addMissingImportPointTx adds an email or phone the person lacks. A saved one
+// is never edited, so types, a label or a preferred mark it doesn't already
+// hold are counted as left out.
+func (s *Store) addMissingImportPointTx(ctx context.Context, tx *loggedTx, id int64, p personCreateContactPoint, env ValueEnvelopeInput, basis []PersonMatchBasis, run personImportRun) (bool, error) {
+	if !slices.ContainsFunc(basis, func(m PersonMatchBasis) bool {
+		return m.PersonID != nil && *m.PersonID == id && m.Matched == "contact_point" && m.Value == p.normalized
+	}) {
+		_, err := s.addPersonContactPointTx(ctx, tx, id, PersonContactPointInput{AddressKind: p.kind, OriginalValue: p.value, Envelope: env})
+		return err == nil, err
+	}
+	saved, err := s.listPersonContactPointsTx(ctx, tx, id, true)
+	if err != nil {
+		return false, err
+	}
+	if !slices.ContainsFunc(saved, func(v PersonContactPoint) bool { return holdsImportMetadata(v, p, env) }) {
+		run.drop(vcard.DetailKind(p.kind), vcard.UnreadMetadata)
+	}
+	return false, nil
+}
+
+func holdsImportMetadata(v PersonContactPoint, p personCreateContactPoint, env ValueEnvelopeInput) bool {
+	// A service may keep the value as typed, so match it as the lookup does.
+	typed, err := NormalizeServiceValue(nil, p.kind, v.OriginalValue)
+	if v.AddressKind != p.kind || v.NormalizedValue != p.normalized && (err != nil || typed != p.normalized) {
+		return false
+	}
+	saved := v.Envelope
+	if env.TypeLabel != nil && (saved.TypeLabel == nil || *saved.TypeLabel != *env.TypeLabel) {
+		return false
+	}
+	if env.Pref != nil && (saved.Pref == nil || *saved.Pref != *env.Pref) {
+		return false
+	}
+	return !slices.ContainsFunc(env.TypeTokens, func(want string) bool {
+		return !slices.ContainsFunc(saved.TypeTokens, func(have string) bool { return strings.EqualFold(have, want) })
+	})
 }
 
 func (s *Store) importSenderPairsTx(ctx context.Context, tx *loggedTx, run personImportRun, m *personCreateMatches) error {

@@ -99,32 +99,47 @@ func (f *reader) add(e store.PersonImportEntryInput) error {
 	return nil
 }
 
-func (f *reader) cards(ctx context.Context, data []byte) error {
-	// Only unindented BEGIN lines delimit resources. A missing END must
-	// not swallow a later card or turn a folded property into a new card.
-	start := -1
-	offset := 0
+// splitCards cuts only at unindented BEGIN and END lines, so a card missing
+// one is read alone and a folded property never starts a card.
+func splitCards(data []byte) (segments [][]byte, begun bool) {
+	start, offset := 0, 0
 	for line := range bytes.Lines(data) {
+		cut := offset
+		offset += len(line)
+		switch text := bytes.TrimRight(line, "\r\n"); {
+		case bytes.EqualFold(text, []byte("END:VCARD")):
+			cut = offset
+		case bytes.EqualFold(text, []byte("BEGIN:VCARD")):
+			begun = true
+		default:
+			continue
+		}
+		segments = append(segments, data[start:cut])
+		start = cut
+	}
+	return append(segments, data[start:]), begun
+}
+
+func (f *reader) cards(ctx context.Context, data []byte) error {
+	segments, begun := splitCards(data)
+	if !begun {
+		return errors.New("missing BEGIN:VCARD")
+	}
+	for _, segment := range segments {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if bytes.EqualFold(bytes.TrimRight(line, "\r\n"), []byte("BEGIN:VCARD")) {
-			if start >= 0 {
-				if err := f.card(data[start:offset]); err != nil {
-					return err
-				}
-			}
-			start = offset
+		if err := f.card(segment); err != nil {
+			return err
 		}
-		offset += len(line)
 	}
-	if start < 0 {
-		return errors.New("missing BEGIN:VCARD")
-	}
-	return f.card(data[start:])
+	return nil
 }
 
 func (f *reader) card(data []byte) error {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil
+	}
 	doc, err := vcard.Decode(bytes.NewReader(data))
 	bad := store.PersonImportEntryInput{Skip: "unreadable"}
 	if err != nil || len(doc.Cards) != 1 {
@@ -270,7 +285,7 @@ func (f *reader) google(ctx context.Context, data []byte) error {
 		}
 		row := map[string]string{}
 		for i, v := range values {
-			row[headers[i]] = strings.TrimSpace(v)
+			row[headers[i]] = cmp.Or(strings.TrimSpace(v), row[headers[i]])
 		}
 		var e store.PersonImportEntryInput
 		org := cmp.Or(row["organization name"], row["organization 1 - name"])
@@ -325,29 +340,44 @@ func (f *reader) google(ctx context.Context, data []byte) error {
 	}
 }
 
+// facebookFriends reads each element alone, so a bad one skips only itself.
+// The value is a friend list when at least one element has a name.
+func facebookFriends(data jsontext.Value) (entries []store.PersonImportEntryInput, ok bool) {
+	var values []jsontext.Value
+	if json.Unmarshal(data, &values) != nil {
+		return nil, false
+	}
+	for _, value := range values {
+		var friend struct {
+			Name *string `json:"name"`
+		}
+		var e store.PersonImportEntryInput
+		var name string
+		if json.Unmarshal(value, &friend) != nil {
+			e.Skip = "unreadable"
+		} else if friend.Name != nil {
+			name, ok = fbmessenger.DecodeMojibake(*friend.Name), true
+		}
+		addName(&e, name)
+		entries = append(entries, e)
+	}
+	return entries, ok
+}
+
 func (f *reader) facebook(ctx context.Context, data []byte) error {
 	var root map[string]jsontext.Value
 	if err := json.Unmarshal(data, &root); err != nil {
 		return errors.New("invalid Facebook JSON")
 	}
 	for _, k := range append([]string{"friends_v2", "friends"}, slices.Sorted(maps.Keys(root))...) {
-		type friend struct {
-			Name *string `json:"name"`
-		}
-		var friends []friend
-		if json.Unmarshal(root[k], &friends) != nil || !slices.ContainsFunc(friends, func(v friend) bool { return v.Name != nil }) {
+		friends, ok := facebookFriends(root[k])
+		if !ok {
 			continue
 		}
-		for _, friend := range friends {
+		for _, e := range friends {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			var name string
-			if friend.Name != nil {
-				name = fbmessenger.DecodeMojibake(*friend.Name)
-			}
-			var e store.PersonImportEntryInput
-			addName(&e, name)
 			if err := f.add(e); err != nil {
 				return err
 			}

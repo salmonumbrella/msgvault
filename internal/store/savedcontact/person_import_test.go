@@ -116,6 +116,20 @@ func TestPersonImportPreviewAndDetails(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 	assert.Empty(t, list[0].Entries)
+	t.Run("metadata on saved email", func(t *testing.T) {
+		const card = `BEGIN:VCARD
+VERSION:4.0
+FN:Ada
+item1.EMAIL;TYPE=work;PREF=1:ada@example.com
+item1.X-ABLabel:Boat
+END:VCARD
+`
+		for _, preview := range []bool{true, false} {
+			got := importFile(t, st, "vcard", card, preview)
+			assert.Equal(t, 1, got.Counts.Matched)
+			assert.Equal(t, []store.PersonImportLeftOut{{Kind: "email", Reason: "metadata", Count: 1}}, got.LeftOut)
+		}
+	})
 }
 
 func TestPersonImportExistingAndNewSenders(t *testing.T) {

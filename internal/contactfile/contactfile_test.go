@@ -61,6 +61,25 @@ END:VCARD
 	assert.Equal(t, "group_card", r.Entries[2].Skip)
 	assert.Equal(t, "group_card", r.Entries[3].Skip)
 	assert.Equal(t, "no_name", r.Entries[4].Skip)
+	t.Run("missing middle BEGIN", func(t *testing.T) {
+		got, err := contactfile.Parse(t.Context(), "vcard", strings.NewReader(`BEGIN:VCARD
+VERSION:3.0
+FN:Ada
+END:VCARD
+VERSION:3.0
+FN:Broken
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+FN:Ben
+END:VCARD
+`))
+		require.NoError(t, err)
+		require.Len(t, got.Entries, 3)
+		assert.Equal(t, "Ada", got.Entries[0].Name())
+		assert.Equal(t, "unreadable", got.Entries[1].Skip)
+		assert.Equal(t, "Ben", got.Entries[2].Name())
+	})
 }
 
 func TestParseGoogleCSV(t *testing.T) {
@@ -75,6 +94,12 @@ func TestParseGoogleCSV(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, vcard.ContentHash([]byte(data)), r.ContentSHA256)
 	assert.Equal(t, []vcard.CardDetail{{Kind: vcard.DetailPhone, Value: "+12025550100", Label: "Boat", Pref: new(1)}}, r.Entries[0].Details[1:])
+	t.Run("empty duplicate email column", func(t *testing.T) {
+		got, err := contactfile.Parse(t.Context(), "google_csv", strings.NewReader("Name,Email 1 - Value,Email 1 - Value\nAda,ada@example.com,\n"))
+		require.NoError(t, err)
+		require.Len(t, got.Entries, 1)
+		assert.Equal(t, []vcard.CardDetail{{Kind: vcard.DetailEmail, Value: "ada@example.com"}}, got.Entries[0].Details[1:])
+	})
 	for _, header := range []string{"First Name,Last Name,Organization Name,Email 1 - Label,Email 1 - Value", "Given Name,Family Name,Organization 1 - Name,E-mail 1 - Type,E-mail 1 - Value"} {
 		r, err := contactfile.Parse(t.Context(), "google_csv", strings.NewReader("\ufeff"+header+",Address 1 - Formatted,Address 1 - Street,Address 1 - City,Address 1 - Type,Address 2 - Street,Address 2 - City,Address 2 - Label,Address 3 - Formatted\nAda,Example,,Work,ada@example.com ::: home@example.com,First ::: Second,One ::: Two,East ::: West,* Home,Third,Example,Boat,Fourth\n,,Example Co,,,\n"))
 		require.NoError(t, err)
@@ -112,6 +137,14 @@ func TestParseFacebook(t *testing.T) {
 		assert.Equal(t, "Renée", r.Entries[0].Name())
 		assert.Equal(t, "no_name", r.Entries[1].Skip)
 	}
+	t.Run("malformed friends", func(t *testing.T) {
+		got, err := contactfile.Parse(t.Context(), "facebook_json", strings.NewReader(`{"friends_v2":[{"name":"Ada"},{"name":42},7]}`))
+		require.NoError(t, err)
+		require.Len(t, got.Entries, 3)
+		assert.Equal(t, "Ada", got.Entries[0].Name())
+		assert.Equal(t, "unreadable", got.Entries[1].Skip)
+		assert.Equal(t, "unreadable", got.Entries[2].Skip)
+	})
 }
 
 func TestParseLimits(t *testing.T) {
