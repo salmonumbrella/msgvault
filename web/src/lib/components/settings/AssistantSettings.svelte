@@ -33,13 +33,13 @@
   const endpoint = $derived(mcpEndpoint(origin, access));
   const setup = $derived(assistantSetup(client, place, access, origin));
   const keyNote =
-    'Before you use this setup, set MSGVAULT_API_KEY on the other device to the owner API key: [server] api_key in config.toml or, if msgvault generated it, tokens/server-api-key in its data folder.';
+    'Before you use this setup, set MSGVAULT_API_KEY on the other device to the owner API key. The key comes from the server’s environment, or from api_key, api_key_file or api_key_env under [server] in config.toml. If none of those is set, use tokens/server-api-key in the data folder.';
   const note = $derived(
     !remote
       ? 'msgvault mcp can already make some changes. Flags such as --allow-profile-writes, added to the mcp arguments, allow more.'
       : access === 'read'
         ? `The /mcp address is read-only. ${keyNote}`
-        : `/mcp/writes needs msgvault serve --mcp-allow-writes. Some write tools also need their own --mcp-allow-* flag. ${keyNote}`,
+        : `/mcp/writes needs msgvault serve --mcp-allow-writes. Some write tools also need their own --mcp-allow-* flag. Some also need a client that uses MCP protocol 2026-07-28 or newer; older clients don’t get them or can’t run them. ${keyNote}`,
   );
 </script>
 

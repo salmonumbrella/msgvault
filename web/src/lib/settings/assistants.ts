@@ -86,8 +86,7 @@ export function assistantSetup(
       if (!local) {
         return config(file, { url, headers: { Authorization: 'Bearer ${env:MSGVAULT_API_KEY}' } });
       }
-      const bytes = new TextEncoder().encode(JSON.stringify(stdio));
-      const encoded = encodeURIComponent(btoa(String.fromCharCode(...bytes)));
+      const encoded = encodeURIComponent(btoa(JSON.stringify(stdio)));
       return {
         ...config(file, stdio),
         install: {

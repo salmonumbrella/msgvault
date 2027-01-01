@@ -29,7 +29,10 @@ describe('AssistantSettings', () => {
     expect(screen.queryByRole('button', { name: 'Copied' })).toBeNull();
     expect(container.querySelector('pre')?.textContent).toContain("--url 'https://archive.example.com/mcp/writes'");
     expect(screen.getByRole('note').textContent).toContain('msgvault serve --mcp-allow-writes');
-    expect(screen.getByRole('note').textContent).toContain('tokens/server-api-key');
+    expect(screen.getByRole('note').textContent).toContain('MCP protocol 2026-07-28 or newer');
+    expect(screen.getByRole('note').textContent).toContain(
+      'The key comes from the server’s environment, or from api_key, api_key_file or api_key_env under [server] in config.toml. If none of those is set, use tokens/server-api-key in the data folder.',
+    );
   });
 
   it('links to the Grok Build install on msgvault’s computer', async () => {
