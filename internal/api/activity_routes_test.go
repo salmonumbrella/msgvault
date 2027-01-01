@@ -178,6 +178,47 @@ func TestActivityHTTPRealProjectionAndIntersectionContract(t *testing.T) {
 	assert.Equal(-240, day.Persons[0].Activity[0].UTCOffsetMinutes)
 }
 
+func TestCreateEntryRejectsUnknownMention(t *testing.T) {
+	t.Parallel()
+	f := newActivityRouteFixture(t)
+	path := "/api/v1/days/2026-10-13/entries"
+	created := activityRequest(t, f.server, http.MethodPost, path,
+		fmt.Appendf(nil, `{"body":"@[Ghost](person:999999)","person_ids":[%d]}`, f.personID), true)
+	require.Equal(t, http.StatusNotFound, created.Code, created.Body.String())
+	listed := activityRequest(t, f.server, http.MethodGet, path, nil, true)
+	require.Equal(t, http.StatusOK, listed.Code)
+	assert.JSONEq(t, `{"entries":[]}`, listed.Body.String())
+}
+
+func TestPersonDayEntriesHTTP(t *testing.T) {
+	t.Parallel()
+	f := newActivityRouteFixture(t)
+	path := fmt.Sprintf("/api/v1/days/entries/%d", f.noteID)
+	for _, body := range []string{`{"kind":"fax"}`, `{"person_ids":[0]}`, `{"body":null}`, `{}`, `{"local_date":"2026-10-13"}`} {
+		res := activityRequest(t, f.server, http.MethodPatch, path, []byte(body), true)
+		assert.Equal(t, http.StatusBadRequest, res.Code, body)
+	}
+	edited := activityRequest(t, f.server, http.MethodPatch, path, []byte(`{"body":"Sent the deck","kind":"email"}`), true)
+	require.Equal(t, http.StatusOK, edited.Code, edited.Body.String())
+	var entry store.DailyNoteEntry
+	require.NoError(t, json.Unmarshal(edited.Body.Bytes(), &entry))
+	assert.Equal(t, "Sent the deck", entry.Body)
+	assert.Equal(t, store.DailyNoteKindEmail, entry.Kind)
+	assert.Equal(t, []int64{f.personID}, entry.PersonIDs)
+	list := fmt.Sprintf("/api/v1/people/%d/entries", f.personID)
+	listed := activityRequest(t, f.server, http.MethodGet, list+"?limit=1&offset=0", nil, true)
+	require.Equal(t, http.StatusOK, listed.Code, listed.Body.String())
+	var page store.PersonNoteEntriesResponse
+	require.NoError(t, json.Unmarshal(listed.Body.Bytes(), &page))
+	assert.Equal(t, []store.DailyNoteEntry{entry}, page.Entries)
+	assert.Equal(t, int64(1), page.TotalCount)
+	assert.Equal(t, []store.NoteTarget{{ID: f.personID, DisplayName: "Counterpart"}}, page.People)
+	tail := activityRequest(t, f.server, http.MethodGet, list+"?offset=1", nil, true)
+	assert.JSONEq(t, `{"entries":[],"people":[],"total_count":1}`, tail.Body.String())
+	assert.Equal(t, http.StatusBadRequest, activityRequest(t, f.server, http.MethodGet, list+"?limit=0", nil, true).Code)
+	assert.Equal(t, http.StatusNotFound, activityRequest(t, f.server, http.MethodGet, "/api/v1/people/999999/entries", nil, true).Code)
+}
+
 func TestDayEntriesHTTPCreateListDeleteAndValidation(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)
@@ -219,6 +260,7 @@ func TestDayEntriesHTTPCreateListDeleteAndValidation(t *testing.T) {
 		want        int
 		wantMessage string
 	}{
+		{"bad kind", activityTestJSONMediaType, []byte(`{"body":"ok","kind":"fax"}`), false, http.StatusBadRequest, ""},
 		{"malformed", activityTestJSONMediaType, []byte(`{"body":`), false, http.StatusBadRequest, ""},
 		{"trailing", activityTestJSONMediaType, []byte(`{"body":"ok","person_ids":[]} {}`), false, http.StatusBadRequest, ""},
 		{"unknown field", activityTestJSONMediaType, []byte(`{"body":"ok","extra":true}`), false, http.StatusBadRequest, ""},
@@ -562,6 +604,18 @@ func TestActivityOpenAPIContract(t *testing.T) {
 			"201", "DailyNoteEntry",
 		},
 		{
+			"/api/v1/people/{id}/entries", http.MethodGet, "listPersonDayEntries",
+			[]string{"id", "limit", "offset"},
+			[]string{"200", "400", "401", "403", "404", "500", "503", activityTestDefaultResponse},
+			"200", "PersonNoteEntriesResponse",
+		},
+		{
+			"/api/v1/days/entries/{id}", http.MethodPatch, "updateDayEntry",
+			[]string{"id"},
+			[]string{"200", "400", "401", "403", "404", "415", "500", "503", activityTestDefaultResponse},
+			"200", "DailyNoteEntry",
+		},
+		{
 			"/api/v1/days/entries/{id}", http.MethodDelete, "deleteDayEntry",
 			[]string{"id"},
 			[]string{"204", "400", "401", "403", "404", "500", "503", activityTestDefaultResponse},
@@ -580,6 +634,8 @@ func TestActivityOpenAPIContract(t *testing.T) {
 				operation = item.Get
 			case http.MethodPost:
 				operation = item.Post
+			case http.MethodPatch:
+				operation = item.Patch
 			case http.MethodDelete:
 				operation = item.Delete
 			}
@@ -662,11 +718,12 @@ func TestActivityOpenAPIContract(t *testing.T) {
 	}
 
 	for schemaName, arrayFields := range map[string][]string{
-		"PersonDaysPage":           {"days"},
-		"PersonDayPage":            {"activity", "entries"},
-		"DayPage":                  {"persons", "entries"},
-		"DayPerson":                {"activity"},
-		"DailyNoteEntriesResponse": {"entries"},
+		"PersonDaysPage":            {"days"},
+		"PersonDayPage":             {"activity", "entries"},
+		"DayPage":                   {"persons", "entries"},
+		"DayPerson":                 {"activity"},
+		"DailyNoteEntriesResponse":  {"entries"},
+		"PersonNoteEntriesResponse": {"entries", "people"},
 	} {
 		schema := doc.Components.Schemas.Map()[schemaName]
 		requirements.NotNil(schema, schemaName)

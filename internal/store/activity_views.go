@@ -304,15 +304,15 @@ func (s *Store) PersonDayContext(
 		}
 		page.Activity = activity
 		page.ActivityTotalCount = total
-		entries, entryTotal, err := listDailyNotePageTx(
+		notes, err := listDailyNotePageTx(
 			ctx, tx, request.LocalDate, &request.PersonID,
 			entryLimit, request.EntryOffset,
 		)
 		if err != nil {
 			return err
 		}
-		page.Entries = entries
-		page.EntryTotalCount = entryTotal
+		page.Entries = notes.Entries
+		page.EntryTotalCount = notes.TotalCount
 		return nil
 	})
 	if err != nil {
@@ -472,14 +472,14 @@ func (s *Store) DayContext(
 		}
 		page.Persons = persons
 		page.PersonTotalCount = total
-		entries, entryTotal, err := listDailyNotePageTx(
+		notes, err := listDailyNotePageTx(
 			ctx, tx, request.LocalDate, nil, entryLimit, request.EntryOffset,
 		)
 		if err != nil {
 			return err
 		}
-		page.Entries = entries
-		page.EntryTotalCount = entryTotal
+		page.Entries = notes.Entries
+		page.EntryTotalCount = notes.TotalCount
 		return nil
 	})
 	if err != nil {
@@ -611,9 +611,15 @@ func listDailyNotePageTx(
 	personID *int64,
 	limit int,
 	offset int,
-) ([]DailyNoteEntry, int64, error) {
+) (*PersonNoteEntriesResponse, error) {
 	filter := "e.local_date = ?"
 	args := []any{localDate}
+	order := "ordinal, id"
+	if localDate == "" {
+		filter = "1=1"
+		args = nil
+		order = "local_date DESC, ordinal DESC, id DESC"
+	}
 	if personID != nil {
 		filter += ` AND EXISTS (
 			SELECT 1 FROM daily_note_entry_persons filter_target
@@ -624,7 +630,7 @@ func listDailyNotePageTx(
 	args = append(args, limit, offset)
 	rows, err := queryDailyNoteRowsTx(ctx, tx, `
 		WITH base AS (
-			SELECT e.id, e.local_date, e.ordinal, e.body, e.author, e.source,
+			SELECT e.id, e.local_date, e.ordinal, e.body, e.kind, e.author, e.source,
 			       e.source_ref, e.created_at, e.updated_at
 			FROM daily_note_entries e
 			WHERE `+filter+`
@@ -632,22 +638,23 @@ func listDailyNotePageTx(
 		page AS (
 			SELECT base.*, COUNT(*) OVER () AS total_count
 			FROM base
-			ORDER BY ordinal, id
+			ORDER BY `+order+`
 			LIMIT ? OFFSET ?
 		)
-		SELECT page.id, page.local_date, page.ordinal, page.body, page.author,
+		SELECT page.id AS id, page.local_date, page.ordinal, page.body, page.kind, page.author,
 		       page.source, page.source_ref, page.created_at, page.updated_at,
-		       target.person_id, page.total_count, 0 AS sentinel
+		       target.person_id, p.display_name, page.total_count, 0 AS sentinel
 		FROM page
 		LEFT JOIN daily_note_entry_persons target ON target.entry_id = page.id
+		LEFT JOIN persons p ON p.id = target.person_id
 		UNION ALL
-		SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+		SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
 		       (SELECT COUNT(*) FROM base), 1
 		WHERE NOT EXISTS (SELECT 1 FROM page)
-		ORDER BY sentinel, ordinal, id, person_id
+		ORDER BY sentinel, `+order+`, person_id
 	`, args...)
 	if err != nil {
-		return nil, 0, fmt.Errorf("list daily note page: %w", err)
+		return nil, fmt.Errorf("list daily note page: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	return scanDailyNotePageRows(rows)

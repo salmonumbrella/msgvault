@@ -11,6 +11,7 @@ import (
 )
 
 var (
+	ErrInvalidDailyNoteKind       = errors.New("invalid daily note kind")
 	ErrDailyNoteDateRequired      = errors.New("daily note entry requires a local date")
 	ErrDailyNoteBodyRequired      = errors.New("daily note entry requires a body")
 	ErrDailyNoteEntryNotFound     = errors.New("daily note entry not found")
@@ -18,6 +19,11 @@ var (
 )
 
 const (
+	DailyNoteKindNote    = "note"
+	DailyNoteKindCall    = "call"
+	DailyNoteKindMeeting = "meeting"
+	DailyNoteKindEmail   = "email"
+
 	// DailyNoteDefaultLimit is used when callers omit a positive page size.
 	DailyNoteDefaultLimit = 100
 	// DailyNoteMaxLimit bounds a single authored-entry page.
@@ -32,6 +38,7 @@ type DailyNoteEntry struct {
 	ID        int64     `json:"id"`
 	LocalDate string    `json:"local_date"`
 	Ordinal   int64     `json:"ordinal"`
+	Kind      string    `json:"kind" enum:"note,call,meeting,email"`
 	Body      string    `json:"body"`
 	Author    string    `json:"author"`
 	Source    string    `json:"source"`
@@ -44,6 +51,7 @@ type DailyNoteEntry struct {
 type DailyNoteEntryInput struct {
 	LocalDate string
 	Body      string
+	Kind      string
 	Author    string
 	PersonIDs []int64
 }
@@ -86,13 +94,11 @@ func (s *Store) CreateDailyNoteEntryContext(
 	if body == "" {
 		return nil, ErrDailyNoteBodyRequired
 	}
-	targets := slices.Clone(input.PersonIDs)
-	slices.Sort(targets)
-	targets = slices.Compact(targets)
-	for _, personID := range targets {
-		if personID <= 0 {
-			return nil, ErrPersonNotFound
-		}
+	if input.Kind == "" {
+		input.Kind = DailyNoteKindNote
+	}
+	if !validDailyNoteKind(input.Kind) {
+		return nil, ErrInvalidDailyNoteKind
 	}
 
 	for attempt := 1; attempt <= dailyNoteMaxTransactionAttempts; attempt++ {
@@ -109,35 +115,19 @@ func (s *Store) CreateDailyNoteEntryContext(
 				return fmt.Errorf("allocate daily note ordinal: %w", err)
 			}
 
-			for _, personID := range targets {
-				var lockedID int64
-				err := tx.QueryRowContext(ctx,
-					`SELECT id FROM persons WHERE id = ?`+s.dialect.SelectForUpdate(),
-					personID).Scan(&lockedID)
-				if errors.Is(err, sql.ErrNoRows) {
-					return ErrPersonNotFound
-				}
-				if err != nil {
-					return fmt.Errorf("verify daily note target: %w", err)
-				}
-			}
-
 			var id int64
 			if err := tx.QueryRowContext(ctx, fmt.Sprintf(`
 				INSERT INTO daily_note_entries (
-					local_date, ordinal, body, author, source, source_ref, created_at, updated_at
-				) VALUES (?, ?, ?, ?, 'user', NULL, %s, %s)
+					local_date, ordinal, body, kind, author, source, source_ref, created_at, updated_at
+				) VALUES (?, ?, ?, ?, ?, 'user', NULL, %s, %s)
 				RETURNING id
 			`, s.dialect.Now(), s.dialect.Now()),
-				input.LocalDate, ordinal, body, input.Author).Scan(&id); err != nil {
+				input.LocalDate, ordinal, body, input.Kind, input.Author).Scan(&id); err != nil {
 				return fmt.Errorf("insert daily note entry: %w", err)
 			}
-			for _, personID := range targets {
-				if _, err := tx.ExecContext(ctx, `
-					INSERT INTO daily_note_entry_persons (entry_id, person_id) VALUES (?, ?)
-				`, id, personID); err != nil {
-					return fmt.Errorf("insert daily note target: %w", err)
-				}
+			targets := slices.Concat(input.PersonIDs, ParseNoteMentions(body))
+			if err := s.insertDailyNoteTargetsTx(ctx, tx, id, targets); err != nil {
+				return err
 			}
 			var err error
 			entry, err = loadDailyNoteEntryTx(ctx, tx, id)
@@ -151,6 +141,135 @@ func (s *Store) CreateDailyNoteEntryContext(
 		}
 	}
 	return nil, errors.New("daily note transaction attempts exhausted")
+}
+
+func validDailyNoteKind(kind string) bool {
+	switch kind {
+	case DailyNoteKindNote, DailyNoteKindCall, DailyNoteKindMeeting, DailyNoteKindEmail:
+		return true
+	}
+	return false
+}
+
+func (s *Store) insertDailyNoteTargetsTx(ctx context.Context, tx *loggedTx, id int64, targets []int64) error {
+	slices.Sort(targets)
+	targets = slices.Compact(targets)
+	for _, personID := range targets {
+		if personID <= 0 {
+			return ErrPersonNotFound
+		}
+		var lockedID int64
+		err := tx.QueryRowContext(ctx,
+			`SELECT id FROM persons WHERE id = ?`+s.dialect.SelectForUpdate(),
+			personID).Scan(&lockedID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrPersonNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("verify daily note target: %w", err)
+		}
+	}
+
+	for _, personID := range targets {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO daily_note_entry_persons (entry_id, person_id) VALUES (?, ?)
+		`, id, personID); err != nil {
+			return fmt.Errorf("insert daily note target: %w", err)
+		}
+	}
+	return nil
+}
+
+type DailyNoteEntryUpdate struct {
+	Body      *string
+	Kind      *string
+	PersonIDs []int64
+}
+
+func (s *Store) UpdateDailyNoteEntryContext(
+	ctx context.Context, id int64, update DailyNoteEntryUpdate,
+) (*DailyNoteEntry, error) {
+	if update.Kind != nil && !validDailyNoteKind(*update.Kind) {
+		return nil, ErrInvalidDailyNoteKind
+	}
+	var entry *DailyNoteEntry
+	err := s.withTxContext(ctx, func(tx *loggedTx) error {
+		// Lock the entry before reading the body and targets that this edit replaces.
+		if _, err := tx.ExecContext(ctx, "UPDATE daily_note_entries SET updated_at = ? WHERE id = ?", time.Now().UTC(), id); err != nil {
+			return err
+		}
+		old, err := loadDailyNoteEntryTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		body, kind := old.Body, old.Kind
+		if update.Body != nil {
+			body = strings.TrimSpace(*update.Body)
+		}
+		if body == "" {
+			return ErrDailyNoteBodyRequired
+		}
+		if update.Kind != nil {
+			kind = *update.Kind
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE daily_note_entries SET body = ?, kind = ? WHERE id = ?", body, kind, id); err != nil {
+			return err
+		}
+		targets := update.PersonIDs
+		if targets == nil {
+			targets = old.PersonIDs
+		}
+		mentions := ParseNoteMentions(body)
+		previous := ParseNoteMentions(old.Body)
+		// Merges move targets without rewriting the original text.
+		mentions = slices.DeleteFunc(mentions, func(person int64) bool {
+			_, wasMentioned := slices.BinarySearch(previous, person)
+			_, stillTarget := slices.BinarySearch(old.PersonIDs, person)
+			return wasMentioned && !stillTarget
+		})
+		if _, err := tx.ExecContext(ctx, "DELETE FROM daily_note_entry_persons WHERE entry_id = ?", id); err != nil {
+			return err
+		}
+		if err := s.insertDailyNoteTargetsTx(ctx, tx, id, slices.Concat(targets, mentions)); err != nil {
+			return err
+		}
+		entry, err = loadDailyNoteEntryTx(ctx, tx, id)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return entry, nil
+}
+
+type NoteTarget struct {
+	ID          int64  `json:"id"`
+	DisplayName string `json:"display_name"`
+}
+
+type PersonNoteEntriesResponse struct {
+	Entries    []DailyNoteEntry `json:"entries"`
+	TotalCount int64            `json:"total_count"`
+	People     []NoteTarget     `json:"people"`
+}
+
+func (s *Store) ListPersonNoteEntriesNewestFirstContext(
+	ctx context.Context, personID int64, limit, offset int,
+) (*PersonNoteEntriesResponse, error) {
+	limit, err := normalizeDailyNotePage(limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	var page *PersonNoteEntriesResponse
+	err = s.withReadSnapshotContext(ctx, func(tx *loggedTx) error {
+		if err := requirePersonTxContext(ctx, tx, personID); err != nil {
+			return err
+		}
+		var err error
+		page, err = listDailyNotePageTx(ctx, tx, "", &personID, limit, offset)
+		return err
+	})
+	return page, err
 }
 
 type sqlStateError interface {
@@ -175,7 +294,7 @@ func loadDailyNoteEntryTx(
 	ctx context.Context, tx *loggedTx, id int64,
 ) (*DailyNoteEntry, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT e.id, e.local_date, e.ordinal, e.body, e.author, e.source,
+		SELECT e.id, e.local_date, e.ordinal, e.body, e.kind, e.author, e.source,
 		       e.source_ref, e.created_at, e.updated_at, target.person_id
 		FROM daily_note_entries e
 		LEFT JOIN daily_note_entry_persons target ON target.entry_id = e.id
@@ -208,14 +327,14 @@ func (s *Store) ListDailyNoteEntriesContext(
 	}
 	return s.listDailyNoteEntries(ctx, `
 		WITH page AS (
-			SELECT e.id, e.local_date, e.ordinal, e.body, e.author, e.source,
+			SELECT e.id, e.local_date, e.ordinal, e.body, e.kind, e.author, e.source,
 			       e.source_ref, e.created_at, e.updated_at
 			FROM daily_note_entries e
 			WHERE e.local_date = ?
 			ORDER BY e.ordinal, e.id
 			LIMIT ? OFFSET ?
 		)
-		SELECT page.id, page.local_date, page.ordinal, page.body, page.author,
+		SELECT page.id, page.local_date, page.ordinal, page.body, page.kind, page.author,
 		       page.source, page.source_ref, page.created_at, page.updated_at,
 		       target.person_id
 		FROM page
@@ -239,7 +358,7 @@ func (s *Store) ListDailyNoteEntriesForPersonContext(
 	}
 	return s.listDailyNoteEntries(ctx, `
 		WITH page AS (
-			SELECT e.id, e.local_date, e.ordinal, e.body, e.author, e.source,
+			SELECT e.id, e.local_date, e.ordinal, e.body, e.kind, e.author, e.source,
 			       e.source_ref, e.created_at, e.updated_at
 			FROM daily_note_entries e
 			WHERE EXISTS (
@@ -250,7 +369,7 @@ func (s *Store) ListDailyNoteEntriesForPersonContext(
 			ORDER BY e.local_date, e.ordinal, e.id
 			LIMIT ? OFFSET ?
 		)
-		SELECT page.id, page.local_date, page.ordinal, page.body, page.author,
+		SELECT page.id, page.local_date, page.ordinal, page.body, page.kind, page.author,
 		       page.source, page.source_ref, page.created_at, page.updated_at,
 		       target.person_id
 		FROM page
@@ -277,7 +396,7 @@ func (s *Store) ListDailyNoteEntriesForPersonWindowContext(
 	}
 	return s.listDailyNoteEntries(ctx, `
 		WITH page AS (
-			SELECT e.id, e.local_date, e.ordinal, e.body, e.author, e.source,
+			SELECT e.id, e.local_date, e.ordinal, e.body, e.kind, e.author, e.source,
 			       e.source_ref, e.created_at, e.updated_at
 			FROM daily_note_entries e
 			WHERE EXISTS (
@@ -289,7 +408,7 @@ func (s *Store) ListDailyNoteEntriesForPersonWindowContext(
 			ORDER BY e.local_date DESC, e.ordinal DESC, e.id DESC
 			LIMIT ? OFFSET ?
 		)
-		SELECT page.id, page.local_date, page.ordinal, page.body, page.author,
+		SELECT page.id, page.local_date, page.ordinal, page.body, page.kind, page.author,
 		       page.source, page.source_ref, page.created_at, page.updated_at,
 		       target.person_id
 		FROM page
@@ -341,17 +460,17 @@ func queryDailyNoteRowsTx(
 }
 
 type dailyNoteRow struct {
-	id, ordinal                     sql.NullInt64
-	localDate, body, author, source sql.NullString
-	sourceRef                       sql.NullString
-	createdAt, updatedAt            nullableTimestamp
-	personID                        sql.NullInt64
+	id, ordinal                           sql.NullInt64
+	localDate, body, kind, author, source sql.NullString
+	sourceRef                             sql.NullString
+	createdAt, updatedAt                  nullableTimestamp
+	personID                              sql.NullInt64
 }
 
 func (row *dailyNoteRow) destinations() []any {
 	return []any{
 		&row.id, &row.localDate, &row.ordinal,
-		&row.body, &row.author, &row.source,
+		&row.body, &row.kind, &row.author, &row.source,
 		&row.sourceRef, &row.createdAt, &row.updatedAt,
 		&row.personID,
 	}
@@ -362,7 +481,7 @@ func (row *dailyNoteRow) build() (DailyNoteEntry, bool, error) {
 		return DailyNoteEntry{}, false, nil
 	}
 	if !row.ordinal.Valid || !row.localDate.Valid || !row.body.Valid ||
-		!row.author.Valid || !row.source.Valid ||
+		!row.kind.Valid || !row.author.Valid || !row.source.Valid ||
 		!row.createdAt.Valid || !row.updatedAt.Valid {
 		return DailyNoteEntry{}, false,
 			errors.New("scan daily note entry: required column is NULL")
@@ -372,6 +491,7 @@ func (row *dailyNoteRow) build() (DailyNoteEntry, bool, error) {
 		LocalDate: row.localDate.String,
 		Ordinal:   row.ordinal.Int64,
 		Body:      row.body.String,
+		Kind:      row.kind.String,
 		Author:    row.author.String,
 		Source:    row.source.String,
 		CreatedAt: row.createdAt.Time,
@@ -389,7 +509,7 @@ func scanDailyNoteRow(
 	suffix ...any,
 ) (dailyNoteRow, error) {
 	var row dailyNoteRow
-	destinations := make([]any, 0, 10+len(suffix))
+	destinations := make([]any, 0, 11+len(suffix))
 	destinations = append(destinations, row.destinations()...)
 	destinations = append(destinations, suffix...)
 	if err := scanner.Scan(destinations...); err != nil {
@@ -438,28 +558,33 @@ func scanDailyNoteRows(rows rowsScanner) ([]DailyNoteEntry, error) {
 	return entries, nil
 }
 
-func scanDailyNotePageRows(rows rowsScanner) ([]DailyNoteEntry, int64, error) {
+func scanDailyNotePageRows(rows rowsScanner) (*PersonNoteEntriesResponse, error) {
 	entries := make([]DailyNoteEntry, 0)
+	people := []NoteTarget{}
+	seen := map[int64]bool{}
 	var total int64
 	for rows.Next() {
-		var rowTotal int64
+		var name sql.NullString
 		var sentinel int
-		row, err := scanDailyNoteRow(rows, &rowTotal, &sentinel)
+		row, err := scanDailyNoteRow(rows, &name, &total, &sentinel)
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
-		total = rowTotal
+		if row.personID.Valid && !seen[row.personID.Int64] {
+			seen[row.personID.Int64] = true
+			people = append(people, NoteTarget{ID: row.personID.Int64, DisplayName: name.String})
+		}
 		if sentinel == 0 {
 			entries, err = appendDailyNoteRow(entries, row)
 			if err != nil {
-				return nil, 0, err
+				return nil, err
 			}
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("iterate daily note page: %w", err)
+		return nil, fmt.Errorf("iterate daily note page: %w", err)
 	}
-	return entries, total, nil
+	return &PersonNoteEntriesResponse{Entries: entries, TotalCount: total, People: people}, nil
 }
 
 func (s *Store) DeleteDailyNoteEntryContext(ctx context.Context, id int64) error {
