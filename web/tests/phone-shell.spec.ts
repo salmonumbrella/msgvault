@@ -113,6 +113,15 @@ test('the tab bar opens a section in one tap, clear of the cutouts', async ({ pa
   await expect(opener).toBeFocused();
   await expect(bar).toBeVisible();
 
+  // Zoomed in on its side, a phone is this narrow and keeps its side cutouts. The shell pads them,
+  // so the bar has room for every label.
+  await page.setViewportSize({ width: 408, height: 844 });
+  await setSafeAreas(page, { ...portrait, left: 44, right: 44 });
+  const labels = bar.locator('.kit-bottom-nav__label');
+  await expect(labels).toHaveCount(5);
+  const clipped = await labels.evaluateAll((spans) => spans.filter((span) => span.scrollWidth > span.clientWidth).map((span) => span.textContent));
+  expect(clipped).toEqual([]);
+
   // On its side the phone is wider than the bar's 640px.
   await page.setViewportSize({ width: 844, height: 390 });
   await expect(bar).toHaveCount(0);

@@ -1862,9 +1862,10 @@
     color: var(--text-primary);
   }
 
-  /* The tab bar pads the bottom inset itself, in place of the shell's padding. */
+  /* The shell pads the sides; the tab bar pads the bottom inset itself, in place of the shell's padding. */
   .app-shell :global(.kit-bottom-nav) {
     margin-bottom: calc(-1 * env(safe-area-inset-bottom));
+    padding-inline: var(--space-2);
   }
 
   .app-column {
