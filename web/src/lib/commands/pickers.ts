@@ -40,7 +40,7 @@ export function groupRows(values: FacetValue[], name: string, stale: boolean, bu
 export function listRows({ presets, days }: ContactList, typed: string, disabled: boolean): PaletteCommand[] {
   const rows: PaletteCommand[] = presets.map((preset) => ({
     id: `${LIST_ID}${preset.days}`,
-    label: `List ${preset.list}${preset.days === days ? ' · Current' : ''}`,
+    label: `List ${preset.list}`,
     description: cadenceInterval(preset.days),
     icon: CalendarClock,
     disabled,

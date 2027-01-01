@@ -6,7 +6,7 @@ import { errorMessage } from '../api/session.svelte';
 import { savingNotes } from '../components/notes/NoteComposer.svelte';
 import { ask } from './ask';
 import { logLine, searchLogPeople, type LogPage } from './log-line';
-import { notice, personRow, type PalettePerson, type PersonCommand } from './people-palette';
+import { notice, personRow, uniquelyNamed, type PalettePerson, type PersonCommand } from './people-palette';
 import type { Outcome } from './pickers';
 
 interface Host {
@@ -69,7 +69,8 @@ export class LogMode {
   get rows(): PaletteCommand[] {
     if (!this.parsed) return [];
     if (!this.line!.trim()) {
-      const recent = this.host.recent().slice(0, 3).map((person) => this.candidate(person, 'Recent'));
+      // Nothing tells two recent namesakes apart, so they are chosen from the search.
+      const recent = uniquelyNamed(this.host.recent()).slice(0, 3).map((person) => this.candidate(person, 'Recent'));
       return recent.length ? recent : [notice('Type a name, then the note')];
     }
     const stale = !!this.parsed.search;

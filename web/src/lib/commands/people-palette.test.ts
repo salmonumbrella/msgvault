@@ -59,9 +59,9 @@ describe('findPalettePeople', () => {
     const organizations = ['Example Labs'];
     const client = createAPIClient(async () => Response.json({ people: [
       directoryPerson(7, { display_name: 'Ada', organizations, last_contact_at }),
-      directoryPerson(8, { organizations }),
-      directoryPerson(9, { last_contact_at }),
-      directoryPerson(10),
+      directoryPerson(8, { display_name: 'Bea', organizations }),
+      directoryPerson(9, { display_name: 'Cy', last_contact_at }),
+      directoryPerson(10, { display_name: 'Dee' }),
     ] }));
     const people = await findPalettePeople(client, 'ada', {}, new AbortController().signal);
     const rows = people.map(person => personRow(person, 'People'));

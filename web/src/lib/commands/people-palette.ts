@@ -1,4 +1,4 @@
-import { jsonCodec, Setting, type PaletteCommand } from '@kenn-io/kit-ui';
+import { foldText, jsonCodec, Setting, type PaletteCommand } from '@kenn-io/kit-ui';
 import CalendarClock from '@lucide/svelte/icons/calendar-clock';
 import NotebookPen from '@lucide/svelte/icons/notebook-pen';
 import User from '@lucide/svelte/icons/user';
@@ -15,6 +15,18 @@ export interface PalettePerson {
   label: string;
   description?: string;
   summary?: DirectoryPersonSummary;
+}
+
+/** A line's words. Punctuation such as a comma ends one, so it ends a name too. */
+export const WORD = /[^\s,;:!?]+[,;:!?]*|[,;:!?]+/g;
+
+/** What two names are compared by. */
+export const nameKey = (name: string) => foldText((name.match(WORD) ?? []).join(' '));
+
+/** The people whose name no other of `people` has. */
+export function uniquelyNamed<T extends PalettePerson>(people: T[]): T[] {
+  const keys = people.map(person => nameKey(person.label));
+  return people.filter((_, i) => keys.indexOf(keys[i]!) === keys.lastIndexOf(keys[i]!));
 }
 
 async function contactLabel(id: number, client: APIClient, signal: AbortSignal) {
@@ -54,16 +66,24 @@ export async function palettePeoplePage(
   const { data, error } = await listDirectoryPeople({ ...params, ...directorySearch(text) }, { ...client, signal });
   if (!data) throw new Error(errorMessage(error, "Couldn't search people"));
 
+  const contact = (id: number) => contactLabel(id, client, signal).catch(() => undefined);
   const people = await Promise.all(data.people.map(async person => {
     const { id, last_contact_at } = person;
-    const label = person.display_name?.trim() || await contactLabel(id, client, signal).catch(() => undefined) || `Person ${id}`;
+    const label = person.display_name?.trim() || await contact(id) || `Person ${id}`;
     const description = [
       person.organizations.join(', '),
       last_contact_at && `Last contact ${compactDate(last_contact_at)}`,
     ].filter(Boolean).join(' · ') || undefined;
     return { id, label, description, summary: person };
   }));
-  return { people, more: !!data.next_cursor };
+  // Namesakes can have the same details, or none, so each also gets an address to be told apart by.
+  const unique = new Set(uniquelyNamed(people));
+  const told = await Promise.all(people.map(async person => {
+    if (unique.has(person)) return person;
+    const address = await contact(person.id) ?? `Person ${person.id}`;
+    return { ...person, description: [address, person.description].filter(Boolean).join(' · ') };
+  }));
+  return { people: told, more: !!data.next_cursor };
 }
 
 /** A palette row, or one of its actions, that carries the person it is about. */

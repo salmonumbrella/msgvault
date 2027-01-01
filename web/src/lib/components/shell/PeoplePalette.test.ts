@@ -465,8 +465,9 @@ it('creates a group from the typed name, and Undo takes the person out again', a
   await act('l');
   await option('Board');
   expect(pills()).toEqual(['Add to group: Ada Rivers']);
-  await type('Boa');
-  await fireEvent.click(await option('Create group "Boa"'));
+  // The picker owns the typed text, so `>` starts no note here.
+  await type('> Boa');
+  await fireEvent.click(await option('Create group "> Boa"'));
   await text(/^Added Ada Rivers to Boa$/);
   expect(box()).toBe('ada');
   expect(pills()).toEqual([]);
@@ -476,23 +477,29 @@ it('creates a group from the typed name, and Undo takes the person out again', a
   expect(document.activeElement).toBe(screen.getByRole('combobox'));
   await text(/^Removed Ada Rivers from Boa$/);
   expect(sent).toEqual([
-    ['POST', '/api/v1/person-groups', { name: 'Boa' }],
+    ['POST', '/api/v1/person-groups', { name: '> Boa' }],
     ['POST', '/api/v1/person-groups/5/members', { person_ids: [7] }],
     ['POST', '/api/v1/person-groups/5/members/remove', { person_ids: [7] }],
   ]);
   expect(created).toHaveBeenLastCalledWith(7);
 });
 
-it('says somebody is already in a group, without Undo or an offer to create it', async () => {
-  findAda();
-  await act('l');
-  await type('board');
-  await option('Board');
-  expect(screen.queryByRole('option', { name: /Create group/ })).toBeNull();
-  await enter();
-  await text(/^Ada Rivers is already in Board$/);
-  expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
-});
+it.each([['board', 'Board'], ['STRASSE', 'Straße']])(
+  'says somebody is already in the group typed as %j, without Undo or an offer to create it',
+  async (typed, name) => {
+    renderPalette(() => people(person(7, 'Ada Rivers')), undefined, undefined, {
+      ...writable,
+      '/api/v1/person-groups': () => Response.json({ groups: [{ id: 4, name }] }),
+    });
+    await act('l');
+    await type(typed);
+    await option(name);
+    expect(screen.queryByRole('option', { name: /Create group/ })).toBeNull();
+    await enter();
+    await text(new RegExp(`^Ada Rivers is already in ${name}$`));
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  },
+);
 
 it.each(['Escape', 'Backspace'])('leaves a picker on %s with the search text and filter pills back', async (pressed) => {
   renderPalette(() => people(person(7, 'Ada Rivers')), undefined, undefined, { ...lists, ...writable });
@@ -546,12 +553,18 @@ it('keeps a `>` line whose save failed, and asks once before Escape drops it', a
 
 it('puts a recent person on a contact list, and Undo takes them off', async () => {
   localStorage.setItem(RECENT_KEY, JSON.stringify([{ id: 7, label: 'Ada Rivers' }]));
+  const attributes = (...current: unknown[]) =>
+    Response.json({ attributes: [{ definition: { slug: 'contact_frequency' }, current }] });
+  const frequency = vi.fn()
+    .mockReturnValueOnce(attributes())
+    .mockReturnValue(attributes({ id: 41, value: { integer: 21 } }));
+  const presets = [{ list: 'A', days: 21 }, { list: 'B', days: 60 }, { list: 'C', days: 180 }];
   const { sent } = renderPalette(
-    () => Response.json({ people: [], cadence_presets: [{ list: 'A', days: 21 }, { list: 'B', days: 60 }] }),
+    () => Response.json({ people: [], cadence_presets: presets }),
     undefined,
     undefined,
     {
-      '/api/v1/people/7/attributes': () => Response.json({ attributes: [{ definition: { slug: 'contact_frequency' }, current: [] }] }),
+      '/api/v1/people/7/attributes': frequency,
       '/api/v1/people/7/attributes/contact_frequency': () => Response.json({ value: { id: 42 } }),
     },
   );
@@ -559,12 +572,22 @@ it('puts a recent person on a contact list, and Undo takes them off', async () =
   await key('ArrowRight');
   await key('t');
   await option(/List B/);
-  expect(options()).toEqual([expect.stringMatching(/List A.*Every 3 weeks/), expect.stringMatching(/List B.*Every 2 months/)]);
+  expect(options()).toEqual([
+    expect.stringMatching(/List A.*Every 3 weeks/),
+    expect.stringMatching(/List B.*Every 2 months/),
+    expect.stringMatching(/List C/),
+  ]);
   await fireEvent.click(screen.getByRole('option', { name: /List B/ }));
   await text(/^Ada Rivers is on List B, every 2 months$/);
   await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
   await text(/^Undone: Ada Rivers's contact list is as it was$/);
   expect(sent.map(([method]) => method)).toEqual(['PUT', 'DELETE']);
+  // Now on List A: its letter must not pick out any other list.
+  await key('ArrowRight');
+  await key('t');
+  await option(/List B/);
+  await type('c');
+  expect(options()).toEqual([expect.stringMatching(/^List C/), expect.stringMatching(/^Stop/)]);
 });
 
 it('shows a card about a recent person while Shift is held, looked up by name', async () => {
@@ -591,14 +614,26 @@ it('says a failed name search failed, without asking again by itself', async () 
 });
 
 it('saves on the chosen one of two people with one name, never on a guess', async () => {
+  localStorage.setItem(RECENT_KEY, JSON.stringify(
+    ['Ada Rivers', 'Ada Rivers', 'Bo Lane'].map((label, index) => ({ id: 7 + index, label })),
+  ));
   const { sent } = renderPalette(
     () => people(person(7, 'Ada Rivers'), person(8, 'Ada Rivers')),
     undefined,
     undefined,
-    writable,
+    {
+      ...writable,
+      '/api/v1/people/7/identities': () => Response.json({ identities: [{ kind: 'email', value: 'ada@example.com' }] }),
+      '/api/v1/people/8/identities': () => Response.json({ identities: [] }),
+    },
   );
+  await type('> ');
+  expect(options()).toEqual([expect.stringContaining('Bo Lane')]);
   await type('> Ada Rivers sent the deck');
-  await waitFor(() => expect(options()).toHaveLength(2));
+  await waitFor(() => expect(options()).toEqual([
+    expect.stringContaining('ada@example.com · Example Labs'),
+    expect.stringContaining('Person 8 · Example Labs'),
+  ]));
   expect(screen.queryByRole('option', { name: /Log for/ })).toBeNull();
   await key('ArrowDown');
   // Choosing leaves the line as it was, and the save row must still take Enter.

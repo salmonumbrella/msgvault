@@ -106,7 +106,8 @@
   let version = $state(0);
   const log = new LogMode({
     get client() { return client; },
-    query: () => query,
+    // An open picker alone owns the typed text, even one that starts with `>`.
+    query: () => (picker ? '' : query),
     setQuery: (next) => (query = next),
     recent: () => recentPeople.people,
   });
