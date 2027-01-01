@@ -488,8 +488,8 @@ Selecting a person or domain opens three tabs: **Messages**, **Files**, and
 workspace. A person's events and meetings appear when an account owner
 attended, while email and chat keep their participant scope. **Details** holds
 contact fields, custom attributes, Work, Connections, Network, Open loops,
-Tasks, Facts, Last time we talked, Meetings, and Linked addresses, with the
-header and tabs staying visible as you scroll. To save an observed person,
+Tasks, Facts, Last time we talked, Meetings, and Linked addresses.
+To save an observed person,
 select **Save** in the header. Selecting the avatar also opens **Details**, as
 does the name of a domain or an observed person. Selecting a saved person's
 name renames them. **Merge with…** beside the person's menu lets you find

@@ -76,10 +76,18 @@ export function linkKey(url: URL): string {
   return url.host.replace(/^www\./, '') + url.pathname.replace(/\/$/, '') + url.search + url.hash;
 }
 
+function readableLink(text: string): string {
+  try {
+    return decodeURI(text);
+  } catch {
+    return text;
+  }
+}
+
 export function linkText(point: PersonContactPoint): string {
   const url = webLink(point);
   if (!url) return point.original_value;
-  if (point.address_kind === 'social' && !url.search) return url.pathname.split('/').filter(Boolean).at(-1) ?? host(url);
+  if (point.address_kind === 'social' && !url.search) return readableLink(url.pathname.split('/').filter(Boolean).at(-1) ?? host(url));
   return host(url);
 }
 
@@ -94,7 +102,7 @@ export function linkPoint(url: URL): PersonContactPointInputRequest {
   return {
     address_kind: slug === undefined ? 'url' : 'social',
     ...(slug && { service_slug: slug }),
-    original_value: url.href, uri: url.href, envelope: { source: 'user' },
+    original_value: readableLink(url.href), uri: url.href, envelope: { source: 'user' },
   };
 }
 

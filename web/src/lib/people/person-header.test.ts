@@ -36,6 +36,17 @@ it('uses the first postal address for both place and local time', () => {
   expect(localTime(profile, now)).toBeNull();
 });
 
+it.each([
+  ['josé-example', 'jos%C3%A9-example'],
+  ['%E9', '%E9'],
+])('saves and shows %s while keeping the link target encoded', (handle, encoded) => {
+  const original = `https://linkedin.com/in/${handle}`;
+  const uri = `https://linkedin.com/in/${encoded}`;
+  const saved = linkPoint(webLink(original)!);
+  expect.soft(saved).toMatchObject({ original_value: original, uri });
+  expect(linkText(point('social', saved.original_value, saved.uri))).toBe(handle);
+});
+
 it('adds HTTPS to pasted hosts and websites but leaves social handles alone', () => {
   const url = webLink(' www.Example.com/team/Avery/ ')!;
   expect(url.href).toBe('https://www.example.com/team/Avery/');

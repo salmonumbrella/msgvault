@@ -147,7 +147,7 @@
   const supersede = initialCurrent ? [initialCurrent.envelope.id] : [];
   const envelope = (): GeneratedValueEnvelopeInput => ({
     source: 'user',
-    ...(initialCurrent && sameDiscriminator() ? { ordinal } : {}),
+    ...(initialCurrent && sameDiscriminator() ? { ordinal, pref: initialCurrent.envelope.pref } : {}),
   });
 
   function dateParts(value: string): GeneratedPartialDate | undefined {

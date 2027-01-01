@@ -305,11 +305,11 @@ describe('StructuredProfileEditor', () => {
     } finally { release(); view.unmount(); controller.destroy(); }
   });
 
-  it('saves a chosen time zone with an address', async () => {
+  it('keeps address preference and order when saving a new time zone', async () => {
     // jsdom has none; the time zone list uses it to batch its rows.
     vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} });
     const { controller, requests } = requestHarness();
-    render(StructuredProfileEditor, { controller, section: 'addresses', current: postalAddress() });
+    render(StructuredProfileEditor, { controller, section: 'addresses', current: postalAddress(undefined, { envelope: envelope(11, { ordinal: 5, pref: 1 }) }) });
 
     const search = await openTypeahead('Time zone');
     await fireEvent.input(search, { target: { value: 'America/New York' } });
@@ -317,7 +317,7 @@ describe('StructuredProfileEditor', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
 
     await waitFor(() => expect(requests).toHaveLength(1));
-    expect((await requests[0]!.json()).addresses.add[0].timezone).toBe('America/New_York');
+    expect((await requests[0]!.json()).addresses.add[0]).toMatchObject({ timezone: 'America/New_York', envelope: { ordinal: 5, pref: 1 } });
     vi.unstubAllGlobals();
   });
 
