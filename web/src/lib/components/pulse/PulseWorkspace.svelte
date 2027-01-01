@@ -168,7 +168,7 @@
             </div>
           </div>
         {/if}
-        <p class="elsewhere">Open loops, promises and meetings are in Timeline. <Button label="Open Timeline" class="text-action" onclick={onOpenTimeline} /></p>
+        <p class="elsewhere">Open loops and meetings are in Timeline. <Button label="Open Timeline" class="text-action" onclick={onOpenTimeline} /></p>
       {/if}
     </div>
   </div>
