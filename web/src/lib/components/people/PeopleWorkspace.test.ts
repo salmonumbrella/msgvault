@@ -568,7 +568,7 @@ it.each([
     }
     expect(linked).toBe(true);
     await waitFor(() => expect(within(screen.getByRole('grid', { name: 'People results' })).getAllByRole('row').map(row => row.textContent)).toEqual([expect.stringMatching(/Synthetic One.*2021/), expect.stringMatching(/Synthetic Two.*2020/)]));
-    expect(sorts).toEqual(Array(navigateAway ? 3 : 2).fill('last_contact_desc'));
+    expect(sorts).toEqual(Array(3).fill('last_contact_desc'));
   } finally { releaseLink?.(); view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
 });
 
@@ -924,23 +924,37 @@ it('keeps bulk progress when a later link fails', async () => {
   } finally { view.unmount(); controller.destroy(); directory.destroy(); state.destroy(); }
 });
 
-it.each(['remount', 'restoration epoch'])('refreshes retained Saved rows after %s', async entry => {
+it.each(['remount', 'restoration epoch', 'switching from Due date to Closest and back'])('refreshes retained Saved rows after %s', async entry => {
+  const switchSort = entry.startsWith('switching');
   let synced = false;
-  const client = clientFor({ '/api/v1/people/directory': () => Response.json({ people: [directoryPerson(7, { display_name: synced ? 'After sync' : 'Before sync' })] }) });
+  const client = clientFor({
+    '/api/v1/relationships': () => Response.json({ rows: [] }),
+    '/api/v1/people/directory': request => {
+      if (new URL(request.url).searchParams.has('cursor')) return Response.json({ people: [directoryPerson(8, { display_name: 'Second page' })] });
+      return Response.json({ people: [directoryPerson(7, { display_name: synced ? 'After sync' : 'Before sync' })], next_cursor: switchSort ? 'second' : undefined });
+    },
+  });
   const state = new ExploreState(null);
-  state.commitNavigation({ workspace: 'relationships', relationshipSaved: true });
+  state.commitNavigation({ workspace: 'relationships', ...(switchSort ? { relationshipSort: 'due' } : { relationshipSaved: true }) });
   const directory = new DirectoryController(client), controller = new RelationshipsController(client, () => 'UTC');
   const props = { client, controller, directory, reviews: new DirectoryReviewController(client), onDuplicatesChanged: vi.fn(), urlState: state.current, target: null, filesOpen: false, predicate: {}, onNavigate: vi.fn(), onReplaceNavigation: vi.fn(), onDraftNavigation: vi.fn(), onShowAllChange: vi.fn(), onFilesToggle: vi.fn(), onFiltersChange: vi.fn() };
   let view = render(PeopleWorkspace, { props });
   try {
     await within(await screen.findByRole('grid', { name: 'People results' })).findByText('Before sync');
     if (entry === 'remount') view.unmount();
+    if (switchSort) {
+      await directory.loadNextPage();
+      await screen.findByText('Second page');
+      await view.rerender({ urlState: { ...state.current, relationshipSort: 'closest' } });
+    }
     synced = true;
     if (entry === 'remount') view = render(PeopleWorkspace, { props });
+    else if (switchSort) await view.rerender({ urlState: state.current });
     else await view.rerender({ ...props, urlState: { ...state.current }, restorationEpoch: 1 });
     const grid = await screen.findByRole('grid', { name: 'People results' });
     await within(grid).findByText('After sync');
     expect(within(grid).queryByText('Before sync')).toBeNull();
+    expect(within(grid).queryByText('Second page')).toBeNull();
   } finally { view.unmount(); directory.destroy(); controller.destroy(); state.destroy(); }
 });
 
@@ -1299,7 +1313,7 @@ it.each([
 
 it.each([
   { patch: { relationshipCadence: 'overdue' as const }, sort: 'Closest', savedList: false, due: true, options: ['Closest', 'Most recent', 'Name', 'Due date'] },
-  { patch: { relationshipSort: 'due' as const }, sort: 'Due date', savedList: true, due: true, options: ['Closest', 'Most recent', 'Name', 'Least recently contacted', 'Due date'] },
+  { patch: { relationshipSort: 'due' as const }, sort: 'Due date', savedList: true, due: true, options: ['Closest', 'Most recent', 'Name', 'Due date'] },
   { patch: { relationshipSaved: true }, sort: 'Name', savedList: true, due: false, options: ['Most recent', 'Name', 'Least recently contacted', 'Due date'] },
   { patch: { relationshipFacet: 'domains' as const, relationshipSort: 'due' as const }, sort: 'Closest', savedList: false, due: false, options: ['Closest', 'Most recent', 'Name'] },
 ])('picks the list and its sort choices: %j', async ({ patch, sort, savedList, due, options }) => {

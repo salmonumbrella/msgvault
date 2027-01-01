@@ -80,7 +80,7 @@
   const shownSort = $derived(directoryMode && sort === 'closest' ? 'name' : facet === 'domains' && sort === 'due' ? 'closest' : sort);
   const soloPerson = $derived(urlState.directoryPersonID);
   const predicateKey = $derived(JSON.stringify(page.predicate));
-  // The directory outlives this view, so a new mount reloads its retained rows once.
+  // The directory outlives this view, so re-entering the directory reloads its retained rows once.
   let appliedRestorationEpoch: number | undefined;
   $effect(() => {
     controller.facet = facet; controller.showAll = showAll; controller.query = query;
@@ -91,7 +91,11 @@
     else untrack(() => controller.suspendList());
   });
   $effect(() => {
-    if (!directoryMode || urlState.peopleDuplicates || invalidDue) return;
+    if (!directoryMode) {
+      appliedRestorationEpoch = undefined;
+      return;
+    }
+    if (urlState.peopleDuplicates || invalidDue) return;
     const filters = { ...urlState, directoryQuery: query, directorySort: sort === 'due' ? 'next_due' : sort === 'last_contact_asc' ? 'last_contact_asc' : sort === 'recent' ? 'last_contact_desc' : 'name' } as const;
     untrack(() => directory.applyURLState(filters, appliedRestorationEpoch !== (appliedRestorationEpoch = restorationEpoch), false));
   });
@@ -294,7 +298,7 @@
         countLabel={`${(directoryMode ? rows.length : controller.listTotalCount ?? rows.length).toLocaleString()}${hasMore && directoryMode ? '+' : ''} ${facet === 'domains' ? (rows.length === 1 && !hasMore ? 'domain' : 'domains') : (rows.length === 1 && !hasMore ? 'person' : 'people')}`}
         error={cadenceBlocked || invalidDue ? null : directoryMode ? directory.error ?? directory.pageError : controller.listError} degraded={cadenceBlocked || invalidDue || directoryMode ? null : controller.degraded}
         {facet} savedOnly={saved} {query} {activeKey} {selection} {filterSections} filterCount={chips.length} onResetFilters={reset} {chips} sort={shownSort}
-        sortOptions={[...(closestRanks || facet === 'domains' ? [{ value: 'closest', label: 'Closest' }] : []), { value: 'recent', label: 'Most recent' }, { value: 'name', label: 'Name' }, ...(directoryMode || sort === 'last_contact_asc' ? [{ value: 'last_contact_asc', label: 'Least recently contacted' }] : []), ...(facet === 'people' ? [{ value: 'due', label: 'Due date' }] : [])]}
+        sortOptions={[...(closestRanks || facet === 'domains' ? [{ value: 'closest', label: 'Closest' }] : []), { value: 'recent', label: 'Most recent' }, { value: 'name', label: 'Name' }, ...((directoryMode && (!closestRanks || Boolean(cadence))) || sort === 'last_contact_asc' ? [{ value: 'last_contact_asc', label: 'Least recently contacted' }] : []), ...(facet === 'people' ? [{ value: 'due', label: 'Due date' }] : [])]}
         canDelete={!directory.loading && selectedSaved.length > 0 && [...selection.explicitKeys].every(key => key.startsWith('person:'))} onDelete={() => confirmDelete = true}
         canMerge={selection.count >= 2 && [...selection.explicitKeys].every((key) => key.startsWith('cluster:'))}
         onFacetChange={(value) => onNavigate({ relationshipFacet: value, directoryPersonID: null, relationshipTarget: null, relationshipFiles: false })} onSortChange={(value) => onNavigate({ relationshipSort: value as ExploreURLState['relationshipSort'] })} onOpen={(key) => void open(key)}
