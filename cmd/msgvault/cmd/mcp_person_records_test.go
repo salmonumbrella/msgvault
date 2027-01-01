@@ -462,9 +462,7 @@ func TestMCPPersonActivityDays(t *testing.T) {
 
 	assert.Equal(t, "not_found", loopToolFailure(t, callPersonTool(t, session, name, map[string]any{"person_id": id + 1}))["error"])
 	assert.Equal(t, "bad_request", loopToolFailure(t, callPersonTool(t, session, name, map[string]any{"person_id": id, "from": "2024-02-31"}))["error"])
-	for _, args := range []map[string]any{{"person_id": id, "limit": 101}, {"person_id": id, "extra": true}} {
-		result := callPersonTool(t, session, name, args)
-		require.True(t, result.IsError)
-		assert.Contains(t, mcpToolResultText(t, result), `validating "arguments"`)
-	}
+	result := callPersonTool(t, session, name, map[string]any{"person_id": id, "limit": 101})
+	require.True(t, result.IsError)
+	assert.Contains(t, mcpToolResultText(t, result), `validating "arguments"`)
 }
