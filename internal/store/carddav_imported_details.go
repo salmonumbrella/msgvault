@@ -46,7 +46,10 @@ func mapCardDAVImport(card *vcard.ResourceEnvelope, id vcard.PropertyIdentity, t
 	})
 }
 
-func (s *Store) importCardDAVAddressesTx(ctx context.Context, tx *loggedTx, personID int64, card *vcard.ResourceEnvelope, skipped map[string]bool, retired []PersonAddress, result *CardDAVApplyResult) (bool, error) {
+func (s *Store) importCardDAVAddressesTx(
+	ctx context.Context, tx *loggedTx, personID int64, card *vcard.ResourceEnvelope,
+	skipped map[string]bool, retired []PersonAddress, mode cardDAVRebaseMode, result *CardDAVApplyResult,
+) (bool, error) {
 	details, unread, err := vcard.ReadCardDetails(card.RenderMetadata.StoredVersion, card.PropertyTree)
 	if result != nil {
 		result.UnreadAddresses += len(unread)
@@ -56,12 +59,17 @@ func (s *Store) importCardDAVAddressesTx(ctx context.Context, tx *loggedTx, pers
 	if err != nil || len(details) == 0 {
 		return false, err
 	}
-	current, err := s.listPersonAddressesTx(ctx, tx, personID, true)
+	rows, err := s.listPersonAddressesTx(ctx, tx, personID, mode == cardDAVRebaseAcceptRemote)
 	if err != nil {
 		return false, err
 	}
-	var published []vcard.PostalAddress
-	for _, row := range current {
+	var seen []vcard.PostalAddress
+	for _, row := range rows {
+		// Profile removal sets both timestamps. Sync sets only
+		// superseded_at so another book can supply the same address.
+		if !row.Envelope.IsCurrent() && (row.Envelope.Source != ProvenanceCardDAVImport || row.Envelope.ActiveUntil == nil) {
+			continue
+		}
 		if row.AddressKind != PersonAddressPostal {
 			continue
 		}
@@ -72,13 +80,13 @@ func (s *Store) importCardDAVAddressesTx(ctx context.Context, tx *loggedTx, pers
 		address := row.PostalAddress()
 		copy(address.Parts[:], parts)
 		address.Label = derefString(label)
-		published = append(published, address)
+		seen = append(seen, address)
 	}
-	before := len(published)
+	before := len(seen)
 	for _, detail := range details {
 		id := detail.Occurrence.Identity
 		a := detail.Address
-		if skipped[id.Key()] || slices.ContainsFunc(published, a.Same) {
+		if skipped[id.Key()] || slices.ContainsFunc(seen, a.Same) {
 			continue
 		}
 		if retired != nil && !slices.ContainsFunc(retired, func(row PersonAddress) bool { return a.Same(row.PostalAddress()) }) {
@@ -102,10 +110,10 @@ func (s *Store) importCardDAVAddressesTx(ctx context.Context, tx *loggedTx, pers
 		if err != nil {
 			return false, err
 		}
-		published = append(published, *a)
+		seen = append(seen, *a)
 		mapCardDAVImport(card, id, personAddressesTableName, row.Envelope.ID)
 	}
-	return len(published) > before, nil
+	return len(seen) > before, nil
 }
 
 func (s *Store) backfillCardDAVAddresses(ctx context.Context) error {
@@ -182,7 +190,7 @@ func (s *Store) fillSavedCardAddressesTx(ctx context.Context, tx *loggedTx, pers
 	if resource.LocalHash == before.Fingerprint {
 		clean = append(clean, resource.ID)
 	}
-	added, err := s.importCardDAVAddressesTx(ctx, tx, personID, &card.ResourceEnvelope, skipped, retired, nil)
+	added, err := s.importCardDAVAddressesTx(ctx, tx, personID, &card.ResourceEnvelope, skipped, retired, cardDAVRebaseSync, nil)
 	if err != nil || !added {
 		return err
 	}

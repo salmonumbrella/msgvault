@@ -1339,7 +1339,7 @@ func (s *Store) importCardDAVMatchTx(
 		if err != nil {
 			return incoming, false, err
 		}
-		added, err := s.importCardDAVAddressesTx(ctx, tx, personID, &incoming, nil, nil, result)
+		added, err := s.importCardDAVAddressesTx(ctx, tx, personID, &incoming, nil, nil, cardDAVRebaseSync, result)
 		if err != nil || !added {
 			return incoming, false, err
 		}
@@ -1365,7 +1365,7 @@ func (s *Store) importCardDAVMatchTx(
 	if err := s.bumpPersonDisplayNameRevisionContext(ctx, tx); err != nil {
 		return vcard.ResourceEnvelope{}, false, err
 	}
-	if err := s.addCardDAVImportedProjectionTx(ctx, tx, personID, &incoming, nil, result); err != nil {
+	if err := s.addCardDAVImportedProjectionTx(ctx, tx, personID, &incoming, nil, cardDAVRebaseSync, result); err != nil {
 		return vcard.ResourceEnvelope{}, false, err
 	}
 	if err := s.bumpPersonRevisionsTx(ctx, tx, personID); err != nil {
@@ -1480,7 +1480,7 @@ func (s *Store) createCardDAVImportedPersonTx(
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if err := s.addCardDAVImportedProjectionTx(ctx, tx, personID, &incoming, nil, result); err != nil {
+	if err := s.addCardDAVImportedProjectionTx(ctx, tx, personID, &incoming, nil, cardDAVRebaseSync, result); err != nil {
 		return nil, nil, nil, err
 	}
 	revision := int64(1)
@@ -1488,7 +1488,7 @@ func (s *Store) createCardDAVImportedPersonTx(
 }
 
 func (s *Store) addCardDAVImportedProjectionTx(
-	ctx context.Context, tx *loggedTx, personID int64, incoming *vcard.ResourceEnvelope, skipped map[string]bool, result *CardDAVApplyResult,
+	ctx context.Context, tx *loggedTx, personID int64, incoming *vcard.ResourceEnvelope, skipped map[string]bool, mode cardDAVRebaseMode, result *CardDAVApplyResult,
 ) error {
 	nameAdded := false
 	for _, occurrence := range incoming.PropertyTree {
@@ -1547,7 +1547,7 @@ func (s *Store) addCardDAVImportedProjectionTx(
 		}
 		mapCardDAVImport(incoming, occurrence.Identity, personmerge.PersonContactPointsTableName, added.Envelope.ID)
 	}
-	if _, err := s.importCardDAVAddressesTx(ctx, tx, personID, incoming, skipped, nil, result); err != nil {
+	if _, err := s.importCardDAVAddressesTx(ctx, tx, personID, incoming, skipped, nil, mode, result); err != nil {
 		return err
 	}
 	incoming.Residue = vcard.ResidueWithMappings(incoming.PropertyTree, incoming.NativeMappings)
@@ -1815,10 +1815,10 @@ func (s *Store) rebaseCardDAVImportedProjectionTx(
 		skipped[legacyFullName] = true
 	}
 	if mode == cardDAVRebaseAddressesOnly {
-		_, err = s.importCardDAVAddressesTx(ctx, tx, personID, incoming, skipped, nil, result)
+		_, err = s.importCardDAVAddressesTx(ctx, tx, personID, incoming, skipped, nil, mode, result)
 		incoming.Residue = vcard.ResidueWithMappings(incoming.PropertyTree, incoming.NativeMappings)
 	} else {
-		err = s.addCardDAVImportedProjectionTx(ctx, tx, personID, incoming, skipped, result)
+		err = s.addCardDAVImportedProjectionTx(ctx, tx, personID, incoming, skipped, mode, result)
 	}
 	if err != nil {
 		return false, err

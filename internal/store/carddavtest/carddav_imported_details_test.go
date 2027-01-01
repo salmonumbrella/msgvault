@@ -473,6 +473,52 @@ func TestCardDAVAddressComponents(t *testing.T) {
 }
 
 func TestCardDAVSharedAddress(t *testing.T) {
+	for _, action := range []string{"duplicate line", "second book", "subscribe later"} {
+		t.Run(action, func(t *testing.T) {
+			ctx := t.Context()
+			st := testutil.NewTestStore(t)
+			books := discoverTwoCardDAVBooks(t, st)
+			account, err := carddavrepo.New(st.Core()).GetAccountForBook(ctx, books[0].ID)
+			require.NoError(t, err)
+			person, err := st.CreateStandalonePersonContext(ctx, store.PersonCreateInput{Name: "Local"})
+			require.NoError(t, err)
+			if action == "duplicate line" {
+				books = books[:1]
+			}
+			var card carddavrecord.RemoteResource
+			id := person.ID
+			for i, book := range books {
+				lookup := i == 1 && action == "subscribe later"
+				require.NoError(t, st.SetCardDAVBookRolesContext(ctx, book.ID, store.CardDAVBookRoles{IsSubscribed: !lookup, IsLookupSource: lookup}, nil))
+				card = addressCard(book, person.VCardUID, "Road")
+				if action == "duplicate line" {
+					card.RemoteBody = bytes.Replace(card.RemoteBody, []byte("END:VCARD"), []byte("ADR:;;Road;;;;\r\nEND:VCARD"), 1)
+				}
+				if i == 1 && !lookup {
+					card.RemoteBody = bytes.Replace(card.RemoteBody, []byte("END:VCARD"), []byte("ADR:;;Lane;;;;\r\nEND:VCARD"), 1)
+				}
+				carddavfixture.ApplyParticipantBindingCards(t, st, *account, book, card)
+				require.Equal(t, id, carddavfixture.BindingCardPerson(t, st, book, card.Href).ID)
+			}
+			rows := storetest.MustPersonSnapshot(t, st, id).Profile.Addresses
+			require.NotEmpty(t, rows)
+			require.Equal(t, new("Road"), rows[0].StreetAddress)
+			require.NoError(t, st.SupersedePersonAddressContext(ctx, id, rows[0].Envelope.ID, nil))
+			remaining := storetest.MustPersonSnapshot(t, st, id).Profile.Addresses
+			require.Len(t, remaining, len(rows)-1)
+
+			book := books[len(books)-1]
+			if action == "subscribe later" {
+				require.NoError(t, st.SetCardDAVBookRolesContext(ctx, book.ID, store.CardDAVBookRoles{IsSubscribed: true}, nil))
+			} else {
+				card.RemoteBody = bytes.Replace(card.RemoteBody, []byte("END:VCARD"), []byte("TEL:+12025550100\r\nEND:VCARD"), 1)
+				card.SemanticHash, card.RemoteETag = "changed", "two"
+				carddavfixture.ApplyParticipantBindingCards(t, st, *account, book, card)
+			}
+			assert.Equal(t, remaining, storetest.MustPersonSnapshot(t, st, id).Profile.Addresses)
+		})
+	}
+
 	for _, action := range []string{"remove book", "conflict", "remove line", "remove both", "delete source after publishing", "previously removed"} {
 		t.Run(action, func(t *testing.T) {
 			ctx := t.Context()
