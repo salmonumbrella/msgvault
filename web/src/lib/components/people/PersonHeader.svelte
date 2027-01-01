@@ -10,7 +10,7 @@
   import type { DirectoryProfileController } from '../../directory/profile-controller.svelte';
   import { contactFrequency, deathText, keepInTouch } from '../../people/keep-in-touch';
   import { attributeText, photoPatch } from '../../people/person-header';
-  import { initialsFor } from '../../util/identity';
+  import { identityHue, initialsFor } from '../../util/identity';
   import IdentityAvatar from '../common/IdentityAvatar.svelte';
   import InlineNotice from '../common/InlineNotice.svelte';
   import KeepInTouchMenu from './KeepInTouchMenu.svelte';
@@ -100,7 +100,7 @@
   {#if onBack}<IconButton ariaLabel="Back to People" onclick={onBack}><ArrowLeft size={16} aria-hidden="true" /></IconButton>{/if}
   <div class="portrait">
     <!-- kit-ui-check-ignore: the custom identity tile is the control that opens the person's details. -->
-    <button class="avatar" type="button" tabindex="-1" aria-label="Open details" title={reminder?.ring?.label} data-ring={reminder?.ring?.tone} onclick={onOpenDetails}>
+    <button class="avatar" type="button" tabindex="-1" aria-label="Open details" title={reminder?.ring?.label} data-ring={reminder?.ring?.tone} style:--avatar-hue={identityHue(email || name)} onclick={onOpenDetails}>
       {#if reminder?.ring}
         <Avatar {name} initials={initialsFor(name)} colorKey={email || name} {size} src={photoURL} ring={reminder.ring} decorative />
       {:else if photoURL}
@@ -157,6 +157,9 @@
   h2 button:hover:not(:disabled) { text-decoration: underline; }
   /* kit-ui-check-ignore: this button frames the custom identity tile. */
   .avatar { display: flex; flex: none; }
+  /* A ringed tile keeps IdentityAvatar's colours. Not the background shorthand, which would fill the ring's gap. */
+  .portrait :global(.kit-avatar--ring) { background-color: hsl(var(--avatar-hue) 55% 45% / 0.13); color: hsl(var(--avatar-hue) 40% 28%); }
+  :global(.dark) .portrait :global(.kit-avatar--ring) { background-color: hsl(var(--avatar-hue) 55% 65% / 0.14); color: hsl(var(--avatar-hue) 45% 74%); }
   /* The ring takes the banner icon's accents; the kit's darker ink reads brown and maroon beside them. */
   .portrait :global([data-ring='danger'] svg) { color: var(--accent-red); }
   .portrait :global([data-ring='warning'] svg) { color: var(--accent-amber); }
