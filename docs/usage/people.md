@@ -711,10 +711,11 @@ msgvault person reminder list --due-within-days 0
 Check the date in the confirmation. A weekday such as `Tuesday` means the
 next occurrence after today. `next Tuesday` and `Tuesday next week` both mean
 Tuesday of the following Monday-to-Sunday week. msgvault reads only
-[these date phrases](../cli-reference.md#person-reminder). Other words don't
-change the date, so "a week from Friday" saves Friday. Relative dates use the
-daemon's `[activity]` timezone, which defaults to UTC. Set it to your local
-zone if your day starts at a different time.
+[these date phrases](../cli-reference.md#person-reminder).
+When a date is part of wording msgvault can't read, such as "a week from Friday"
+or "every Friday", nothing is saved and the command asks for a clear date.
+Relative dates use the daemon's `[activity]` timezone, which defaults to UTC.
+Set it to your local zone if your day starts at a different time.
 
 The list above includes overdue reminders and those due today across all
 people. Run it to check what needs attention. Reminders stay in your archive

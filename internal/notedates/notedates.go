@@ -37,6 +37,14 @@ var phrase = regexp.MustCompile(`(?i)\b(?:` + written + `|today|(?:(?:the\s+)?da
 	weekday + `\s+next\s+week|this\s+` + weekday + `|` + bareWeekday +
 	`|in\s+(?:an?|[0-9]{1,3})\s+(?:days?|weeks?|months?))\b`)
 
+var unclearBefore = regexp.MustCompile(`(?i)\b(?:from|after|before|since|until|till|every|each|other|not|last|first|second|third|fourth)\s+(?:the\s+)?$`)
+var unclearAfter = regexp.MustCompile(`(?i)^(?:\s*[-–—]\s*` + dayNumber + `\b|[\s,.:(–—-]*(?:` +
+	`(?:(?:from|after|before)\s+)?` + phrase.String() + `|of\b|the\s+\d|\d{1,2}(?:[/.\-]\d{1,2}|st|nd|rd|th)\b))`)
+
+func unclearDate(before, after string) bool {
+	return unclearBefore.MatchString(before) || unclearAfter.MatchString(after)
+}
+
 // Find returns the first valid phrase relative to today's local calendar day.
 func Find(text string, today time.Time) (Match, bool) {
 	y, m, d := today.Date()
@@ -64,6 +72,9 @@ func Find(text string, today time.Time) (Match, bool) {
 		}
 		date, ok := parse(strings.ToLower(text[from:end]), day)
 		if ok && !date.Before(day) {
+			if unclearDate(text[:start], text[end:]) {
+				return Match{}, false
+			}
 			return Match{date.Format(time.DateOnly), start, end}, true
 		}
 	}
@@ -167,7 +178,7 @@ func ReminderTitle(text string, m Match) string {
 	for len(left) > 0 && connector(left[len(left)-1]) {
 		left = left[:len(left)-1]
 	}
-	title := strings.TrimSpace(strings.Join(left, " ") + text[m.End:])
+	title := strings.TrimSpace(strings.TrimRight(strings.Join(left, " "), ",") + text[m.End:])
 	title = strings.TrimLeft(strings.TrimRight(title, separators), separators+"!?")
 	if len(left) == 0 {
 		for word := range strings.FieldsSeq(title) {

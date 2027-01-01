@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/api/apiwire"
 	"go.kenn.io/msgvault/internal/store"
 )
 
@@ -36,7 +37,10 @@ func TestPersonReminderRoutes(t *testing.T) {
 
 	missing := activityRequest(t, f.server, http.MethodPost, path, []byte(`{"text":"Send the deck"}`), true)
 	assert.Equal(t, http.StatusUnprocessableEntity, missing.Code)
-	assert.Contains(t, missing.Body.String(), "reminder_date_missing")
+	var problem apiwire.ErrorResponse
+	require.NoError(t, json.Unmarshal(missing.Body.Bytes(), &problem))
+	assert.Equal(t, "reminder_date_missing", problem.Error)
+	assert.Equal(t, `No clear date. Write one such as "next Tuesday" or "Dec 5".`, problem.Message)
 
 	created := activityRequest(t, f.server, http.MethodPost, path,
 		[]byte(`{"title":"Call back","due_date":"2026-10-20"}`), true)

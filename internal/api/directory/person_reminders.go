@@ -229,7 +229,7 @@ func (s *Handler) reminderInput(w http.ResponseWriter, r *http.Request, id int64
 	}
 	match, found := notedates.Find(body.Text, s.ClockNow().In(zone))
 	if !found {
-		apiwire.WriteError(w, http.StatusUnprocessableEntity, "reminder_date_missing", `Add a date, such as "next Tuesday".`)
+		apiwire.WriteError(w, http.StatusUnprocessableEntity, "reminder_date_missing", `No clear date. Write one such as "next Tuesday" or "Dec 5".`)
 		return input, false
 	}
 	input.Title = notedates.ReminderTitle(body.Text, match)

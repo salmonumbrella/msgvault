@@ -5604,8 +5604,10 @@ reminder ID, title, and date. It reads these English phrases:
 A weekday before a written date doesn't change it. For example, “Friday,
 December 11” saves December 11 even if it falls on a Saturday.
 
-`add` skips dates followed by an apostrophe and dates in other formats.
-For example, “Friday 12/11” saves the coming Friday. Check the printed date.
+`add` skips dates followed by an apostrophe.
+When a date is part of wording msgvault can't read, such as "a week from Friday"
+or "every Friday", nothing is saved and the command asks for a clear date.
+Check the printed date.
 A date alone gives the title “Follow up”.
 
 `list` shows open reminders for everyone by default, with each person's ID

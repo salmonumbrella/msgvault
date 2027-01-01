@@ -332,7 +332,7 @@ func TestCardDAVSetBookRolesUnsubscribePreservesUserLinkedImports(t *testing.T) 
 	require.NoError(err)
 	mappings, err := carddavrepo.New(st.Core()).ListResources(t.Context(), book.ID)
 	require.NoError(err)
-	require.Len(mappings, len(resources))
+	require.Len(mappings, 5)
 	personByHref := make(map[string]int64, len(mappings))
 	revisionAtBind := make(map[int64]int64, len(mappings))
 	for _, mapping := range mappings {
