@@ -310,7 +310,7 @@ it.each([true, false])('reads jobs once and prepares organizations only in Detai
     expect(await screen.findByText('Engineer at Synthetic Org')).toBeDefined();
     expect(paths.filter(path => path.endsWith('/employments'))).toHaveLength(1);
     expect(paths.filter(path => path.endsWith('/organizations/21'))).toHaveLength(filesOpen ? 0 : 1);
-    expect(screen.getByRole('heading', { level: 1, name: 'Avery Example' })).toBeDefined();
+    expect(screen.getByRole('heading', { level: 2, name: 'Avery Example' })).toBeDefined();
     expect(screen.getByRole('radio', { name: 'Details' }).getAttribute('aria-checked')).toBe(String(!filesOpen));
     expect(paths.filter(path => path.includes('/timeline'))).toEqual([]);
   } finally { view.unmount(); controller.destroy(); directory.destroy(); }

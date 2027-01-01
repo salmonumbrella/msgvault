@@ -103,6 +103,19 @@ it('copies a contact value and labels the row that edits it', async () => {
   } finally { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: originalClipboard }); view.unmount(); controller.destroy(); }
 });
 
+it('reports a header write that went stale while an attribute editor is open', async () => {
+  const definition = { id: 8, universal_id: '00000000-0000-4000-8000-000000000008', slug: 'note', label: 'Note', value_type: 'text', field_type: 'text', cardinality: 'single', object_type: 'person', display_order: 1, ownership: 'user', is_active: true, api_mutable: true, ui_editable: true, ui_creatable: true, is_sensitive: false, revision: 1 } as AttributeDefinition;
+  const value = { id: 41, person_id: 7, definition_id: 8, definition_slug: 'note', ordinal: 0, value: { type: 'text' as const, text: 'Private example' }, active_from: when, created_at: when, source: 'user' };
+  const { controller, view } = harness(profile(), { fail: true, bundle: { definitions: { definitions: [definition] }, attributes: { person_id: 7, attributes: [{ definition, current: [value], history: [] }] } } });
+  try {
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit Note: Private example' }));
+    expect(screen.getByRole('textbox', { name: 'Note' })).toBeDefined();
+    await act(() => controller.patchProfile({ categories: { add: [{ original_value: 'mentor', envelope: { source: 'user' } }] } }));
+    expect(screen.getByText('This person changed since you opened it.')).toBeDefined();
+    expect(screen.getAllByRole('button', { name: 'Reload' })).toHaveLength(1);
+  } finally { view.unmount(); controller.destroy(); }
+});
+
 it('blocks attribute additions after a failed read and routes Retry to the profile controller', async () => {
   const definition = { id: 8, universal_id: '00000000-0000-4000-8000-000000000008', slug: 'note', label: 'Note', value_type: 'text', field_type: 'text', cardinality: 'single', object_type: 'person', display_order: 1, ownership: 'user', is_active: true, api_mutable: true, ui_editable: true, ui_creatable: true, is_sensitive: false, revision: 1 } as AttributeDefinition;
   const client = createAPIClient(async input => {

@@ -116,9 +116,9 @@
     onOpenItem={onOpenFileItem} onOpenConversation={onOpenFileConversation} /></div>
 {/snippet}
 
-<section class="person-page" class:details-open={details} role="group" aria-label="Person page" {@attach overlayScrollbars()}>
+<section class="person-page" role="group" aria-label="Person page" {@attach overlayScrollbars()}>
   {#if durablePersonID !== null || (detail && !controller.detailMissing)}
-    <PersonHeader {client} {name} {email} domain={Boolean(domain)} profile={profileID === null ? null : savedProfile} {role} {onBack} {onAnnounce} onOpenDetails={() => details = true}>
+    <PersonHeader {client} {name} {email} domain={Boolean(domain)} profile={profileID === null ? null : savedProfile} {role} detailsOpen={details} {onBack} {onAnnounce} onOpenDetails={() => details = true}>
       {#snippet actions()}
         {#if !domain}<Button label="Merge with…" onclick={() => mergeOpen = true} />{/if}
         {#if profileID !== null && savedProfile}{#key savedProfile}<PersonRecordActions {client} controller={savedProfile} personID={profileID} {name} identifiers={person?.identifiers} {role} onOpenPerson={onOpenDirectoryPerson} {onAnnounce} onDeleted={onRecordDeleted} {onSplitCommitted} {onOpenCardDAVConflict} {onOpenCardDAVSettings} onSetUpTracking={sweepConfigured === false ? () => onOpenSettings?.('people_catalog') : undefined} />{/key}
@@ -192,22 +192,20 @@
 <style>
   .header-status { color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
   .person-page { display: flex; min-width: 0; min-height: 0; width: 100%; height: 100%; flex-direction: column; overflow: auto; }
-  /* Desktop Details scrolls below its header and tabs; phones scroll the whole person page. */
-  .person-page.details-open { overflow: hidden; }
   .calendar { width: 100%; max-width: 960px; margin-inline: auto; padding: var(--pane-pad-y) var(--page-gutter); box-sizing: border-box; }
   /* Messages | Files | Details: a 28 segmented control 8 below the header, at the pane's 16 inset. */
   .tabs { flex: none; padding: var(--space-group) var(--space-pane); border-bottom: 1px solid var(--border-muted); }
   .files { display: flex; min-height: 0; flex: 1; padding: var(--pane-pad-y) var(--page-gutter) var(--page-gutter); }
   /* The Details pane uses zero-gutter overlay scrollbars, so rows keep a 16 inset on both sides and never
    * shift when the bar appears. 16 above, 24 between sections, and 32 after the last one. It fills its
-   * column up to 880. */
-  .details:not([hidden]) { display: flex; min-height: 0; flex: 1; flex-direction: column; gap: var(--space-section); padding-block: var(--space-pane) var(--space-end); }
+   * column up to 880. Desktop Details scrolls below the header and tabs; a header too tall to leave it 400
+   * scrolls the whole person page, as phones always do. */
+  .details:not([hidden]) { display: flex; min-height: 400px; flex: 1; flex-direction: column; gap: var(--space-section); padding-block: var(--space-pane) var(--space-end); }
   .details > :global(*:not(.kit-scrollbar)) { width: 100%; max-width: 880px; box-sizing: border-box; }
   .details > :global(p) { margin: 0; color: var(--text-muted); font-size: var(--type-meta-size); line-height: var(--type-meta-line); }
   .summary-error { display: flex; align-items: center; gap: var(--space-group); padding: var(--space-group) var(--space-pane); }
   @media (max-width: 640px) {
-    .person-page.details-open { overflow: auto; }
     .tabs { padding-inline: var(--page-gutter); }
-    .details:not([hidden]) { flex: none; overflow: visible; will-change: auto; padding-inline: var(--page-gutter); }
+    .details:not([hidden]) { min-height: 0; flex: none; overflow: visible; will-change: auto; padding-inline: var(--page-gutter); }
   }
 </style>

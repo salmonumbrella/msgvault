@@ -124,7 +124,7 @@ it('shows a saved person with pronouns, job, place, local time, links and the st
   profile.contact_points.push(link(3, 'https://example.com/avery'));
   profile.categories.push(tag(4, 'Mentor'));
   const { view } = setup(profile);
-  expect(screen.getByRole('heading', { level: 1, name: 'Avery Example' })).toBeDefined();
+  expect(screen.getByRole('heading', { level: 2, name: 'Avery Example' })).toBeDefined();
   for (const text of ['they/them', 'Engineer at Example Labs', 'avery@example.com', 'New York', 'Mentor']) expect(screen.getByText(text)).toBeDefined();
   expect(view.container.querySelector('time')!.textContent).toMatch(/\d:\d\d/);
   const anchor = screen.getByRole('link', { name: 'example.com' });
@@ -284,5 +284,17 @@ it.each([409, 412])('offers Reload after a %i and keeps the typed tag', async st
   await waitFor(() => expect(screen.queryByText('This person changed since you opened it.')).toBeNull());
   expect(controller.canWriteProfile).toBe(true);
   expect((screen.getByRole('textbox', { name: 'Add tags' }) as HTMLInputElement).value).toBe('climbing');
+  view.unmount();
+});
+
+it('leaves a stale write to Details while it is open', async () => {
+  const { view, controller } = setup(savedProfile(), { status: 409, error: 'person_revision_conflict' });
+  await view.rerender({ detailsOpen: true });
+  await fireEvent.click(screen.getByRole('button', { name: '+ tag' }));
+  await type('Add tags', 'climbing');
+  await waitFor(() => expect(controller.conflict).not.toBeNull());
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull());
+  await view.rerender({ detailsOpen: false });
+  expect(screen.getByRole('button', { name: 'Reload' })).toBeDefined();
   view.unmount();
 });

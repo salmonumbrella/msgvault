@@ -106,6 +106,37 @@ test('People Details scrolls independently at desktop width', async ({ page }) =
   await expect(pane.getByRole('heading', { name: 'Meetings', exact: true })).toBeInViewport();
 });
 
+test('People Details stays reachable under a tall header at desktop width', async ({ page }) => {
+  await installMixedArchive(page);
+  const when = '2026-01-03T12:00:00Z';
+  const envelope = (id: number) => ({ id, sensitive: false, source: 'synthetic', created_at: when });
+  await page.route('**/api/v1/people/42/profile', route => route.fulfill({
+    headers: { ETag: '"person-42-r1"' },
+    json: {
+      person: { id: 42, revision: 1, display_name: 'Archive Person', participant_ids: [12], vcard_uid: 'urn:uuid:archive-person', created_at: when, updated_at: when },
+      names: [], addresses: [], dates: [], media: [],
+      contact_points: Array.from({ length: 40 }, (_, index) => ({
+        person_id: 42, address_kind: 'url', original_value: `https://site-${index}.example.com`, uri: `https://site-${index}.example.com`, envelope: envelope(100 + index)
+      })),
+      categories: Array.from({ length: 40 }, (_, index) => ({
+        person_id: 42, original_value: `Synthetic tag ${index}`, normalized_value: `synthetic tag ${index}`, envelope: envelope(200 + index)
+      }))
+    }
+  }));
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await page.goto(directoryURL(42));
+
+  const pane = page.getByRole('group', { name: 'Person page' });
+  await pane.getByRole('radio', { name: 'Details', exact: true }).click();
+  await pane.getByRole('button', { name: 'Show 32 more' }).click();
+  // A wheel, unlike scrollIntoView, cannot move a clipped pane.
+  await pane.getByRole('button', { name: 'Open details' }).hover();
+  await page.mouse.wheel(0, 5000);
+  await expect(pane.getByRole('button', { name: 'Show fewer' })).toBeInViewport();
+  await expect(pane.getByRole('radio', { name: 'Details', exact: true })).toBeInViewport();
+  expect(await pane.locator('[data-scroll-pane]').evaluate(el => el.clientHeight)).toBeGreaterThanOrEqual(400);
+});
+
 test('Directory opens an accessible narrow People page and returns to its list', async ({ page }) => {
   await installMixedArchive(page);
   await page.setViewportSize({ width: 640, height: 900 });

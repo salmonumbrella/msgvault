@@ -11,12 +11,14 @@
   import InlineNotice from '../common/InlineNotice.svelte';
   import PersonHeaderDetails from './PersonHeaderDetails.svelte';
 
-  let { client, name, email = '', domain = false, profile = null, role = null, onBack, onOpenDetails, onAnnounce, actions }: {
+  let { client, name, email = '', domain = false, profile = null, role = null, detailsOpen = false, onBack, onOpenDetails, onAnnounce, actions }: {
     client: APIClient;
     name: string; email?: string; domain?: boolean;
     /** Set for a saved person only; without it the header writes nothing. */
     profile?: DirectoryProfileController | null;
     role?: string | null;
+    /** Details reports a failed write itself. */
+    detailsOpen?: boolean;
     onBack?: () => void; onOpenDetails: () => void; onAnnounce?: (message: string) => void; actions?: Snippet;
   } = $props();
 
@@ -36,7 +38,7 @@
     if (!failure || failure.owner !== profile) return null;
     if (!failure.conflict) return { message: failure.message };
     const conflict = failure.owner.conflict;
-    if (conflict !== failure.conflict) return null;
+    if (detailsOpen || conflict !== failure.conflict) return null;
     const changed = conflict.status === 409 || conflict.status === 412 || conflict.status === 428;
     return { message: changed ? 'This person changed since you opened it.' : failure.message, details: conflict.message, reload: changed };
   });
@@ -96,7 +98,7 @@
       {#if profile && renaming === profile}
         <span class="field"><InlineRename name={profile.person?.display_name ?? ''} ariaLabel="Name" disabled={!renameSaving && !profile.canWritePerson} onsave={rename} onclose={() => renaming = null} returnFocus={() => nameButton} /></span>
       {:else}
-        <h1><button bind:this={nameButton} type="button" title={profile ? 'Rename' : undefined} disabled={profile ? !profile.canWritePerson : false} onclick={() => { if (profile) renaming = profile; else onOpenDetails(); }}>{name}</button></h1>
+        <h2><button bind:this={nameButton} type="button" title={profile ? 'Rename' : undefined} disabled={profile ? !profile.canWritePerson : false} onclick={() => { if (profile) renaming = profile; else onOpenDetails(); }}>{name}</button></h2>
         {#if pronouns}<span class="meta">{pronouns}</span>{/if}
       {/if}
     </div>
@@ -121,10 +123,10 @@
   .portrait :global(.change-photo) { position: absolute; right: calc(-1 * var(--space-3)); bottom: calc(-1 * var(--space-3)); background: var(--bg-surface); }
   .identity { display: flex; min-width: 0; flex: 1 1 0; flex-direction: column; align-items: flex-start; }
   .title { display: flex; max-width: 100%; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-group); align-self: stretch; }
-  h1 { min-width: 0; margin: 0; font-size: var(--type-title-size); font-weight: 600; line-height: var(--type-title-line); overflow-wrap: anywhere; }
+  h2 { min-width: 0; margin: 0; font-size: var(--type-title-size); font-weight: 600; line-height: var(--type-title-line); overflow-wrap: anywhere; }
   button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
   button:disabled { cursor: default; }
-  h1 button:hover:not(:disabled) { text-decoration: underline; }
+  h2 button:hover:not(:disabled) { text-decoration: underline; }
   /* kit-ui-check-ignore: this button frames the custom identity tile. */
   .avatar { display: flex; flex: none; }
   .field { display: flex; width: min(100%, 22rem); }
