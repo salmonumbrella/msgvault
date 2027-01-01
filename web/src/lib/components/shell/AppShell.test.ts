@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRawSnippet, getContext, mount, tick, unmount, type ComponentProps } from 'svelte';
 
 import { meetingFixtureResponse, meetingMetrics } from '../../meetings/fixtures.test-support';
+import { golden } from '../../timeline/fixtures.test-support';
 import { createCaptureClient } from '../../telemetry/capture.test-support';
 import { LOAD_THROUGH_END_MAX_PAGES } from '../../explore/paging';
 import { sourceGroup } from '../../explore/fixtures.test-support';
@@ -1458,6 +1459,17 @@ describe('AppShell', () => {
       finish(Response.json({ message: 'Conversation unavailable' }, { status: 404 }));
       await screen.findByText("Can't load conversation");
       expect(document.title).toBe('Messages · msgvault');
+    });
+
+    it('opens a Timeline message by its ID', async () => {
+      const state = shellState('timeline');
+      const client = createAPIClient(async input => {
+        const path = new URL((input as Request).url).pathname;
+        return Response.json(path.endsWith('/timeline') ? golden() : exploreResponse());
+      });
+      render(AppShell, { client, state });
+      await fireEvent.click(await screen.findByRole('link', { name: 'A conversation preview' }));
+      expect(state.current.selectedRow).toBe('recording:13');
     });
 
     it('archive selection uses its message tab_title', async () => {
