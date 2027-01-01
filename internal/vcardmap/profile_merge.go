@@ -275,9 +275,10 @@ func staleMappedOccurrences(
 	return stale
 }
 
-// dropRedundantAppends leaves an existing FN or matching chat profile
-// unowned when it can stand in for a derived property. Stale occurrences
-// cannot stand in because the merge will delete them.
+// dropRedundantAppends leaves an existing line unowned when it can stand in
+// for an appended property: any FN for the derived one, a matching chat
+// profile, or the same address, organization, title or note. Stale
+// occurrences cannot stand in because the merge will delete them.
 func dropRedundantAppends(
 	tree []vcard.PropertyOccurrence, bindings []projectedBinding,
 	stale []vcard.PropertyIdentity,
@@ -300,13 +301,47 @@ func redundantAppend(binding projectedBinding, tree []vcard.PropertyOccurrence, 
 	if binding.property.FullNameFallback {
 		return hasUnclaimedFullName(tree, taken)
 	}
-	if binding.property.Owner.Table != ownerChatHandle.table {
-		return false
-	}
+	chat := binding.property.Owner.Table == ownerChatHandle.table
 	return slices.ContainsFunc(tree, func(occurrence vcard.PropertyOccurrence) bool {
 		_, used := taken[occurrence.Identity.Key()]
-		return !used && vcard.SameChatProfile(binding.property.Property, occurrence.Property)
+		return !used && (chat && vcard.SameChatProfile(binding.property.Property, occurrence.Property) ||
+			holdsSameValue(occurrence.Property, binding.property.Property))
 	})
+}
+
+// holdsSameValue reports whether held already says the address, organization,
+// title or note that added would repeat. A held organization may name more
+// units than the added one.
+func holdsSameValue(held, added vcard.Property) bool {
+	want := comparableValue(added)
+	if len(want) == 0 || !strings.EqualFold(held.Name, added.Name) {
+		return false
+	}
+	have := comparableValue(held)
+	if strings.EqualFold(added.Name, "ORG") {
+		have = have[:min(len(have), len(want))]
+	}
+	return slices.Equal(have, want)
+}
+
+// comparableValue decodes an ADR, ORG, TITLE or NOTE value without trailing
+// empty components. Other properties and undecodable values yield nothing.
+func comparableValue(property vcard.Property) []string {
+	var parts []string
+	switch strings.ToUpper(property.Name) {
+	case "ADR", "ORG":
+		parts, _ = vcard.SplitStructuredText(property.RawValue)
+	case "TITLE", "NOTE":
+		text, _ := vcard.UnescapeText(property.RawValue)
+		parts = []string{text}
+	}
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	for len(parts) > 0 && parts[len(parts)-1] == "" {
+		parts = parts[:len(parts)-1]
+	}
+	return parts
 }
 
 func hasUnclaimedFullName(tree []vcard.PropertyOccurrence, taken map[string]struct{}) bool {

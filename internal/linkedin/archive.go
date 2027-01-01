@@ -22,9 +22,10 @@ import (
 const maxCSVBytes = 64 << 20
 
 type csvFile struct {
-	name string
-	kind string
-	open func() (io.ReadCloser, error)
+	requireEmail bool
+	name         string
+	kind         string
+	open         func() (io.ReadCloser, error)
 }
 
 type row map[string]string
@@ -105,6 +106,35 @@ func discover(root string, summary *Summary) ([]csvFile, func() error, error) {
 	return files, closeArchive, nil
 }
 
+// ReadConnections visits rows after the optional prose preamble, with lower-case headers.
+func ReadConnections(ctx context.Context, r io.Reader, visit func(map[string]string) error) error {
+	file := csvFile{
+		kind: "connections.csv", requireEmail: true,
+		open: func() (io.ReadCloser, error) { return io.NopCloser(r), nil },
+	}
+	return readRows(ctx, file, func(values row, _ int) error { return visit(values) })
+}
+
+// Connections exports have a variable prose preamble. The archive importer
+// also accepts older files with only names and profile URLs.
+func connectionsHeader(data []byte, requireEmail bool) ([]byte, error) {
+	offset := 0
+	for line := range bytes.Lines(data) {
+		fields, err := csv.NewReader(bytes.NewReader(line)).Read()
+		if err == nil && hasHeader(fields, "first name") && hasHeader(fields, "last name") {
+			if requireEmail && !hasHeader(fields, "email address") {
+				return nil, errors.New("this isn't a LinkedIn Connections.csv: it has no Email Address column")
+			}
+			return data[offset:], nil
+		}
+		offset += len(line)
+	}
+	if requireEmail {
+		return nil, errors.New("this isn't a LinkedIn Connections.csv: choose a Connections export with First Name, Last Name and Email Address columns")
+	}
+	return nil, errors.New("connections CSV has no name header")
+}
+
 func readRows(ctx context.Context, file csvFile, visit func(row, int) error) error {
 	reader, err := file.open()
 	if err != nil {
@@ -123,21 +153,9 @@ func readRows(ctx context.Context, file csvFile, visit func(row, int) error) err
 	}
 	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
 	if file.kind == "connections.csv" {
-		// Connections exports have a variable prose preamble. Find the actual
-		// header by parsing each physical line, rather than assuming three lines.
-		offset := 0
-		found := false
-		for _, line := range bytes.SplitAfter(data, []byte{'\n'}) {
-			fields, e := csv.NewReader(bytes.NewReader(line)).Read()
-			if e == nil && hasHeader(fields, "first name") && hasHeader(fields, "last name") {
-				data = data[offset:]
-				found = true
-				break
-			}
-			offset += len(line)
-		}
-		if !found {
-			return errors.New("connections CSV has no name header")
+		data, err = connectionsHeader(data, file.requireEmail)
+		if err != nil {
+			return err
 		}
 	}
 	if file.kind == "comments.csv" {

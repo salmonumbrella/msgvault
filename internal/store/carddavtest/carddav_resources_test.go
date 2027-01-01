@@ -3,6 +3,7 @@ package carddavtest
 import (
 	"bytes"
 	"fmt"
+	"strings"
 	"testing"
 
 	"go.kenn.io/msgvault/internal/store/carddavrecord"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/msgvault/internal/contactfile"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/testutil/carddavfixture"
@@ -24,7 +26,6 @@ func TestCardDAVApplyPersistsLosslessEnvelopeAndMaterializesSubscribedPerson(t *
 
 	st, account, book := storetest.NewCardDAVStore(t)
 	input := carddavfixture.RemoteResource(book.CanonicalURL+"alice.vcf", "remote-alice", "Alice Example", "alice@example.test", `"one"`)
-
 	result, err := st.ApplyCardDAVSyncPlanContext(t.Context(), carddavrecord.SyncPlan{
 		AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
 		SyncRevision: book.SyncRevision, ReplaceAll: true, NextSyncToken: "token-1",
@@ -49,6 +50,19 @@ func TestCardDAVApplyPersistsLosslessEnvelopeAndMaterializesSubscribedPerson(t *
 	require.NoError(err)
 	assert.Equal("token-1", books[0].SyncToken)
 	assert.Equal(book.SyncRevision+1, books[0].SyncRevision)
+
+	// A file import adds a note to the subscribed person.
+	file, err := contactfile.Parse(t.Context(), "vcard", strings.NewReader(
+		"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Alice Example\r\nEMAIL:alice@example.test\r\n"+
+			"NOTE:Synthetic\r\nEND:VCARD\r\n"))
+	require.NoError(err)
+	_, err = st.ImportPeopleContext(t.Context(), file, false)
+	require.NoError(err)
+	snapshot, err := st.LoadCardDAVPersonSnapshotContext(t.Context(), *resource.PersonID, book.ID, "")
+	require.NoError(err)
+	projected, err := vcardmap.ProjectPersonEnvelope(*snapshot, envelope.ResourceEnvelope)
+	require.NoError(err)
+	assert.Contains(string(projected.StoredBody), "NOTE:Synthetic\r\n")
 }
 
 func TestCardDAVImportAdoptsValidRemoteUIDAndKeepsInvalidUIDsLocal(t *testing.T) {

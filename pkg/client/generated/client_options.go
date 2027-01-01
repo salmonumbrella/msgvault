@@ -9354,6 +9354,59 @@ func (o *ListDirectoryPeopleRequestOptions) GetHeader() (map[string]string, erro
 	return nil, nil
 }
 
+// ImportPeopleFileRequestOptions is the options needed to make a request to ImportPeopleFile.
+type ImportPeopleFileRequestOptions struct {
+	Query *ImportPeopleFileQuery
+	Body  *ImportPeopleFileBody
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *ImportPeopleFileRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Query != nil {
+		if v, ok := any(o.Query).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Query", err)
+			}
+		}
+	}
+
+	if o.Body != nil {
+		if v, ok := any(o.Body).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Body", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *ImportPeopleFileRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *ImportPeopleFileRequestOptions) GetQuery() (map[string]any, error) {
+	return runtime.AsMap[any](o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *ImportPeopleFileRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *ImportPeopleFileRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // GetPersonMessagingRoutesRequestOptions is the options needed to make a request to GetPersonMessagingRoutes.
 type GetPersonMessagingRoutesRequestOptions struct {
 	Query *GetPersonMessagingRoutesQuery
@@ -11849,6 +11902,50 @@ func (o *ListPersonFactTargetsRequestOptions) GetBody() any {
 
 // GetHeader returns the headers as a map.
 func (o *ListPersonFactTargetsRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// GetPersonImportRequestOptions is the options needed to make a request to GetPersonImport.
+type GetPersonImportRequestOptions struct {
+	PathParams *GetPersonImportPath
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *GetPersonImportRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetPersonImportRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetPersonImportRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetPersonImportRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetPersonImportRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 

@@ -101,7 +101,7 @@ func personCreateCuratedMatch(kind ContactAddressKind, value string) (string, []
 const savedPoint = `c.scope_kind IS NULL AND c.scope_value IS NULL
  AND (c.service_id IS NULL OR c.address_kind = 'phone'
  AND c.normalization IN ('` + NormalizationPhoneE164 + `', '` + NormalizationByAddressKind + `'))
- AND (c.source = 'user' OR (c.source = 'enrichment' AND c.source_ref IS NULL))`
+ AND (c.source IN ('user','vcard_import') OR (c.source = 'enrichment' AND c.source_ref IS NULL))`
 
 // observedContacts selects each participant's primary addresses, identifiers,
 // and current observations, with each value as its index stores it. Eligible
@@ -231,7 +231,7 @@ func (s *Store) formattedPhoneHeldElsewhere(ctx context.Context, q *loggedTx, ow
 }
 
 // savedContactOwner returns a single owner across the whole component.
-// Imported points can rule out a match but cannot establish one on their own.
+// Only a saved point can establish a match.
 func (s *Store) savedContactOwner(ctx context.Context, q *loggedTx, members []int64, formatted *serviceFormattedContactOwners) (int64, error) {
 	points, err := s.normalizedMemberContacts(ctx, q, members)
 	if err != nil {
@@ -354,6 +354,13 @@ func (s *Store) matchSavedContactsTx(ctx context.Context, tx *loggedTx, apply bo
 		if len(bound) != 0 {
 			continue
 		}
+		held, err := importPairOutsideTx(ctx, tx, members)
+		if err != nil {
+			return false, err
+		}
+		if held {
+			continue
+		}
 		owner, err := s.savedContactOwner(ctx, tx, members, &formatted)
 		if err != nil {
 			return false, err
@@ -373,6 +380,19 @@ func (s *Store) matchSavedContactsTx(ctx context.Context, tx *loggedTx, apply bo
 		}
 	}
 	return len(changed) != 0, s.finishAutomaticMemberChangesTx(ctx, tx, changed)
+}
+
+// A rejection still separates senders. Only linking the whole group
+// removes the boundary, even if the candidate predates the import.
+func importPairOutsideTx(ctx context.Context, tx *loggedTx, members []int64) (bool, error) {
+	placeholders, args := sortedIDPlaceholders(members)
+	var held bool
+	err := tx.QueryRowContext(ctx, `WITH members AS (SELECT id FROM participants WHERE id IN (`+placeholders+`))
+ SELECT EXISTS(SELECT 1 FROM identity_match_candidates c
+ WHERE c.left_kind='participant' AND c.right_kind='participant'
+ AND (c.left_id IN (SELECT id FROM members)) <> (c.right_id IN (SELECT id FROM members))
+ AND EXISTS(SELECT 1 FROM identity_match_evidence e WHERE e.candidate_id=c.id AND e.evidence_ref LIKE 'person-import:%'))`, args...).Scan(&held)
+	return held, err
 }
 
 type personCreateMatches struct {

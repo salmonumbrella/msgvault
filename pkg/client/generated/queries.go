@@ -1095,6 +1095,29 @@ func (l ListDirectoryPeopleQuery) Validate() error {
 	return errors
 }
 
+type ImportPeopleFileQuery struct {
+	Format       ImportPeopleFileQueryFormat `json:"format" validate:"required"`
+	FileName     string                      `json:"file_name" validate:"required"`
+	PreviewToken *string                     `json:"preview_token,omitempty"`
+	DryRun       *bool                       `json:"dry_run,omitempty"`
+}
+
+func (i ImportPeopleFileQuery) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(i.Format).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Format", err)
+		}
+	}
+	if err := typesValidator.Var(i.FileName, "required"); err != nil {
+		errors = errors.Append("FileName", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type GetPersonMessagingRoutesQuery struct {
 	// PersonUID Canonical or retired person UID. Tombstones return 410; unknown UIDs return 404.
 	PersonUID string `json:"person_uid" validate:"required"`

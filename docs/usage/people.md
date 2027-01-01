@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-15"
+last_edited: "2027-01-01"
 title: People and Profiles
 description: Find people across your archive, keep their details together, and understand your contact history.
 ---
@@ -16,6 +16,7 @@ searchable.
 
 | I want to… | Start here |
 |---|---|
+| Import a local address book | [Import a contacts file](#import-a-contacts-file) |
 | Save someone you have never messaged | [Create a person](#create-a-person) |
 | Save an observed contact's details or notes | [Promote a profile](#promote-a-durable-person) |
 | See which conversations still need an answer | [Open loops](open-loops.md) |
@@ -47,6 +48,93 @@ Observed contacts use **participant IDs**, while saved profiles use
 interchangeable. Promoting an observed person creates a profile from it. You can
 also create a profile directly or import one from a subscribed CardDAV address
 book.
+
+## Import a contacts file
+
+Export contacts without connecting your account to msgvault. Choose the
+format that matches the export.
+
+| Export | File | `--format` |
+|---|---|---|
+| Apple Contacts → File → Export → Export vCard | `contacts.vcf` | `vcard` |
+| Google Contacts → Export → Google CSV | `contacts.csv` | `google-csv` |
+| LinkedIn → Get a copy of your data → Connections | `Connections.csv` | `linkedin-csv` |
+| Facebook → Download your information → JSON → Friends and followers | `friends.json` | `facebook-json` |
+
+msgvault refuses to preview or save a LinkedIn file without First Name,
+Last Name and Email Address columns. Google files need a numbered column
+such as `E-mail 1 - Value`, a Labels column or a Group Membership column.
+
+Run the command to preview the file on your configured daemon. Answer
+`yes` to upload it again and save, or `no` to leave the archive unchanged.
+The daemon checks matches again when you save. If your address book
+automatically publishes every person, it publishes imported people at the
+next sync.
+
+```bash
+msgvault person import contacts.vcf --format vcard
+```
+
+For scripts, `--json` prints only the preview. Add `--yes` to save without
+a prompt and print only the final JSON report. A preview saves no people,
+participants, review pairs or report. Each run gets a new preview token
+and checks for matches again when you save. If an API client retries a
+completed save with the same token, it gets the original report, even if
+you’ve since edited, merged or split a profile.
+
+**A newer Facebook export adds every friend again.** Facebook supplies
+names without addresses. Check **New** before saving.
+
+Each file can contain up to 5,000 named entries and weigh up to 10 MiB.
+For a large address book, export smaller selections or turn off photo export
+in the address book’s vCard settings. Photos, birthdays and contact groups
+are left out. New email addresses, phone numbers and postal addresses
+keep their types, custom labels and preferred marks. An address or number
+already on the profile keeps its existing labels and marks.
+A vCard needs a formatted name (`FN`) or
+a structured name (`N`). An organization alone is enough for a Google CSV row.
+
+Without a country code, msgvault accepts only North American numbers with
+ten digits and an optional leading 1. For example, `(202) 555-0100` becomes
+`+12025550100`. Include the country code with `+` or `00` for numbers from
+other countries. Numbers with extensions or dialing pauses never match.
+
+An email, phone or LinkedIn profile can identify a saved person. Names
+and card IDs never decide a match. The import fills a blank name, adds
+missing email, phone and postal addresses, and saves a note or current
+job (organization and title) if the person has none. Existing values stay
+intact. A private email can distinguish people who share a phone.
+If two LinkedIn rows share a name and email but have different profile
+links, msgvault flags the pair for review.
+
+When addresses point to different people, msgvault saves a separate profile
+and queues the matches in **Possible duplicates**. An email or number listed
+under different names in the file can’t identify a saved person on its own,
+so each entry, even the saved person’s own, may be saved as a copy and
+queued in **Possible duplicates**.
+
+If a card matches two unsaved senders, their conversations
+stay separate until you link them there. The pair’s reason shows one address
+from the card, which the other sender may not have. Compare both senders
+before linking. The next sync or import attaches the linked history.
+Rejecting the pair keeps the senders apart.
+
+The report names new profiles with past conversations and counts matches,
+entries to review, failures and skipped cards (groups, unreadable cards or
+missing names). The `left_out` list counts personal details by kind and reason.
+For example, two filled website columns count as two `website` values, with no
+extra counts for column labels or file metadata.
+`unsupported` means the importer cannot save that kind yet. `value` and
+`metadata` flag unusable values and labels or marks. `kept` means an
+existing value took precedence. `ambiguous` means the person or organization
+was unclear. The report excludes the values themselves.
+
+Retry an interrupted import with the same file and format. Completed batches
+stay saved. Identical bytes let msgvault find each saved entry by its position,
+even after a merge. If an address has moved to someone else, the entry goes
+to review without creating another person. Any change to the file starts a
+fresh comparison by address. Contacts with no address or only a shared one
+can appear twice.
 
 ## Create a person
 

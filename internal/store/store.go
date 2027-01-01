@@ -142,6 +142,7 @@ type Store struct {
 	cardDAVPublicationStateReadHook       func()
 	identityMatchAcceptBeforeDecisionHook func()
 	identityMatchReviewAfterDecisionHook  func()
+	personImportAfterBatchHook            func()
 	senderRepairMessageLockHook           func()
 	personOperationBeforeIdentityLockHook func()
 	sourceMergeBeforeIdentityLockHook     func()

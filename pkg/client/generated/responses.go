@@ -2975,6 +2975,32 @@ type ListDirectoryPeopleErrorResponseJSON = ErrorResponse
 
 type ListDirectoryPeopleErrorResponseJSONDefault = ErrorResponse
 
+type ListPersonImportsResponse = PersonImportsResponse
+
+type ListPersonImportsErrorResponse = ErrorResponse
+
+type ListPersonImportsErrorResponseJSON = ErrorResponse
+
+type ListPersonImportsErrorResponseJSONDefault = ErrorResponse
+
+type ImportPeopleFileResponse = PersonImport
+
+type ImportPeopleFileResponseJSON = PersonImport
+
+type ImportPeopleFileErrorResponse = ErrorResponse
+
+type ImportPeopleFileErrorResponseJSON = ErrorResponse
+
+type ImportPeopleFileErrorResponseJSON413 = ErrorResponse
+
+type ImportPeopleFileErrorResponseJSON422 = ErrorResponse
+
+type ImportPeopleFileErrorResponseJSON500 = ErrorResponse
+
+type ImportPeopleFileErrorResponseJSON503 = ErrorResponse
+
+type ImportPeopleFileErrorResponseJSONDefault = ErrorResponse
+
 type GetPersonMessagingRoutesResponse = PersonMessagingRoutesPage
 
 type GetPersonMessagingRoutesErrorResponse = ErrorResponse
@@ -3598,6 +3624,18 @@ type ListPersonFactTargetsErrorResponse = ErrorResponse
 type ListPersonFactTargetsErrorResponseJSON = ErrorResponse
 
 type ListPersonFactTargetsErrorResponseJSONDefault = ErrorResponse
+
+type GetPersonImportResponse = PersonImport
+
+type GetPersonImportErrorResponse = ErrorResponse
+
+type GetPersonImportErrorResponseJSON = ErrorResponse
+
+type GetPersonImportErrorResponseJSON500 = ErrorResponse
+
+type GetPersonImportErrorResponseJSON503 = ErrorResponse
+
+type GetPersonImportErrorResponseJSONDefault = ErrorResponse
 
 type DecidePersonMergeCandidateResponse = PersonMergeReviewCandidate
 
@@ -7246,6 +7284,31 @@ type ListDirectoryPeopleResp struct {
 	JSONDefault  *ListDirectoryPeopleErrorResponseJSONDefault
 }
 
+type ListPersonImportsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ListPersonImportsResponse
+	JSON500      *ListPersonImportsErrorResponse
+	JSON503      *ListPersonImportsErrorResponseJSON
+	JSONDefault  *ListPersonImportsErrorResponseJSONDefault
+}
+
+type ImportPeopleFileResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ImportPeopleFileResponse
+	JSON201      *ImportPeopleFileResponseJSON
+	JSON400      *ImportPeopleFileErrorResponse
+	JSON409      *ImportPeopleFileErrorResponseJSON
+	JSON413      *ImportPeopleFileErrorResponseJSON413
+	JSON422      *ImportPeopleFileErrorResponseJSON422
+	JSON500      *ImportPeopleFileErrorResponseJSON500
+	JSON503      *ImportPeopleFileErrorResponseJSON503
+	JSONDefault  *ImportPeopleFileErrorResponseJSONDefault
+}
+
 type GetPersonMessagingRoutesResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
@@ -7868,6 +7931,18 @@ type ListPersonFactTargetsResp struct {
 	JSON400      *ListPersonFactTargetsErrorResponse
 	JSON503      *ListPersonFactTargetsErrorResponseJSON
 	JSONDefault  *ListPersonFactTargetsErrorResponseJSONDefault
+}
+
+type GetPersonImportResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *GetPersonImportResponse
+	JSON400      *GetPersonImportErrorResponse
+	JSON404      *GetPersonImportErrorResponseJSON
+	JSON500      *GetPersonImportErrorResponseJSON500
+	JSON503      *GetPersonImportErrorResponseJSON503
+	JSONDefault  *GetPersonImportErrorResponseJSONDefault
 }
 
 type DecidePersonMergeCandidateResp200Headers struct {

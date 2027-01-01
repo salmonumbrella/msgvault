@@ -76,22 +76,7 @@ func sendRecorder[T any](ctx context.Context, c *Client, path string, body any, 
 	}, func(resp *http.Response) (T, error) { return decodeRecorderResponse[T](resp, e) })
 }
 func sendRecorderRecording[T any](ctx context.Context, c *Client, path string, options runtime.RequestOptions, recording *meetingarchive.Recording, e recorderErrors) error {
-	client, err := c.GeneratedClient()
-	if err != nil {
-		return err
-	}
-	_, err = retryRecorder(ctx, c, func() (*http.Response, error) {
-		req, err := client.APIClient().CreateRequest(ctx, runtime.RequestOptionsParameters{RequestURL: client.APIClient().GetBaseURL() + path, Method: http.MethodPost, Options: options})
-		if err != nil {
-			return nil, err
-		}
-		req.GetBody = func() (io.ReadCloser, error) {
-			return io.NopCloser(io.NewSectionReader(recording.File, 0, recording.Size)), nil
-		}
-		req.Body, _ = req.GetBody()
-		req.ContentLength = recording.Size
-		return doRequestWithRootContext(c.requestContext(), httpClientWithoutTimeout(c.httpClient), req, maxErrorBodyBytes, c.credential)
-	}, func(resp *http.Response) (struct{}, error) {
+	_, err := uploadFile(ctx, c, path, options, recording.File, recording.Size, func(resp *http.Response) (struct{}, error) {
 		if resp.StatusCode == http.StatusRequestEntityTooLarge {
 			return struct{}{}, meetingarchive.ErrRecordingTooLarge
 		}

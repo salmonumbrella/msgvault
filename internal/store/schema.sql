@@ -1212,6 +1212,27 @@ CREATE INDEX IF NOT EXISTS idx_vcard_resource_envelopes_person
 CREATE INDEX IF NOT EXISTS idx_vcard_resource_envelopes_canonical_uid
     ON vcard_resource_envelopes(canonical_person_uid);
 
+CREATE TABLE IF NOT EXISTS person_imports (
+    id INTEGER PRIMARY KEY,
+    format TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    content_sha256 TEXT NOT NULL,
+    receipt TEXT,
+    left_out TEXT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    finished_at DATETIME
+);
+
+CREATE TABLE IF NOT EXISTS person_import_entries (
+    import_id INTEGER NOT NULL REFERENCES person_imports(id) ON DELETE CASCADE,
+    ordinal INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    person_uid TEXT,
+    error TEXT NOT NULL,
+    PRIMARY KEY (import_id, ordinal)
+);
+
 -- Retired canonical UIDs are a separate namespace from source-resource UIDs.
 CREATE TABLE IF NOT EXISTS person_uid_aliases (
     retired_uid          TEXT PRIMARY KEY,

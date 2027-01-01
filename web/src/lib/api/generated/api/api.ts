@@ -211,6 +211,7 @@ import type {
   GetPersonCardPathParameters,
   GetPersonContactStatePathParameters,
   GetPersonFactSummaryPathParameters,
+  GetPersonImportPathParameters,
   GetPersonMergePathParameters,
   GetPersonMergeSnapshotPathParameters,
   GetPersonMessagingRoutesParams,
@@ -247,6 +248,7 @@ import type {
   ImportJobRequest,
   ImportJobResponse,
   ImportMuesliRecordingParams,
+  ImportPeopleFileParams,
   KataEvidenceLinkRequest,
   KataEvidencePrepareRequest,
   KataEvidencePrepareResponse,
@@ -407,6 +409,8 @@ import type {
   PersonFactPinWrite,
   PersonFactPinsResponse,
   PersonIdentitiesResponse,
+  PersonImport,
+  PersonImportsResponse,
   PersonInboxResponse,
   PersonMatchConsentDecisionRequest,
   PersonMatchConsentDecisionResponse,
@@ -3410,6 +3414,36 @@ export const listDirectoryPeople = (
   );
 };
 /**
+ * @summary List the 20 newest contact file imports
+ */
+export const listPersonImports = (
+  options?: SecondParameter<typeof orvalFetch<PersonImportsResponse>>,
+) => {
+  return orvalFetch<PersonImportsResponse>(
+    { url: `/api/v1/people/imports`, method: "GET" },
+    options,
+  );
+};
+/**
+ * @summary Import or preview a local contacts file
+ */
+export const importPeopleFile = (
+  importPeopleFileBody: Blob,
+  params: ImportPeopleFileParams,
+  options?: SecondParameter<typeof orvalFetch<PersonImport>>,
+) => {
+  return orvalFetch<PersonImport>(
+    {
+      url: `/api/v1/people/imports`,
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      data: importPeopleFileBody,
+      params,
+    },
+    options,
+  );
+};
+/**
  * @summary Read one person's archived messaging routes and contact evidence by stable UID
  */
 export const getPersonMessagingRoutes = (
@@ -4198,6 +4232,21 @@ export const listPersonFactTargets = (
 ) => {
   return orvalFetch<Catalog>(
     { url: `/api/v1/person-fact-targets`, method: "GET", params },
+    options,
+  );
+};
+/**
+ * @summary Read a contact file import report
+ */
+export const getPersonImport = (
+  { id }: GetPersonImportPathParameters,
+  options?: SecondParameter<typeof orvalFetch<PersonImport>>,
+) => {
+  return orvalFetch<PersonImport>(
+    {
+      url: `/api/v1/person-imports/${encodeURIComponent(String(id))}`,
+      method: "GET",
+    },
     options,
   );
 };

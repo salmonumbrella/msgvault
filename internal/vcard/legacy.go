@@ -91,7 +91,7 @@ func ParseFileWithOptions(path string, options ParseFileOptions) ([]Contact, err
 			}
 		}
 		if contact.FullName == "" {
-			contact.FullName = card.structuredName()
+			contact.FullName = card.StructuredName()
 		}
 		if contact.FullName != "" || len(contact.Phones) > 0 || len(contact.Emails) > 0 {
 			contacts = append(contacts, contact)
@@ -328,7 +328,8 @@ func TelephoneNumber(raw string) string {
 	return normalizeLegacyPhone(strings.TrimSpace(raw), func(value string) string { return value })
 }
 
-func (c Card) structuredName() string {
+// StructuredName returns a display name from the first usable N property.
+func (c Card) StructuredName() string {
 	for _, property := range c.PropertiesNamed("N") {
 		if name := structuredNameText(fallbackComponents(property)); name != "" {
 			return name
@@ -356,7 +357,7 @@ func (e ResourceEnvelope) FallbackFullName() string {
 	for _, occurrence := range e.PropertyTree {
 		card.Properties = append(card.Properties, occurrence.Property)
 	}
-	if name := card.structuredName(); name != "" {
+	if name := card.StructuredName(); name != "" {
 		return name
 	}
 	for _, property := range card.PropertiesNamed("ORG") {
@@ -388,4 +389,29 @@ func AmbiguousContactKeys(contacts []Contact, keys func(Contact) []string) map[s
 		}
 	}
 	return ambiguous
+}
+
+// IsGroup recognizes standard and Apple address book groups.
+func (e ResourceEnvelope) IsGroup() (bool, error) {
+	// Check the parsed properties before projecting any contact fields. A
+	// group can have a display name and even share an email with a member.
+	for _, occurrence := range e.PropertyTree {
+		property := occurrence.Property
+		switch strings.ToUpper(property.Name) {
+		case "KIND", "X-ADDRESSBOOKSERVER-KIND":
+			decoded, err := DecodeLegacyRawValue(property)
+			if err != nil {
+				return false, err
+			}
+			property.RawValue = decoded
+			value, err := PropertyValue(e.RenderMetadata.StoredVersion, property)
+			if err != nil {
+				return false, err
+			}
+			if strings.EqualFold(strings.TrimSpace(value), "group") {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }

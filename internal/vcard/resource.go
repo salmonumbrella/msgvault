@@ -176,18 +176,12 @@ func ParseResourceEnvelope(raw []byte) (ResourceEnvelope, error) {
 	if err != nil {
 		return ResourceEnvelope{}, fmt.Errorf("vCard resource version: %w", err)
 	}
-	propertyTree := make([]PropertyOccurrence, 0, len(card.Properties))
-	for ordinal, property := range card.Properties {
+	for _, property := range card.Properties {
 		if err := validatePropertyEncoding(property, version); err != nil {
 			return ResourceEnvelope{}, err
 		}
-		propertyTree = append(propertyTree, PropertyOccurrence{
-			Identity:       propertyIdentity(ordinal, property),
-			Property:       property,
-			Classification: classifyProperty(property),
-		})
 	}
-
+	propertyTree := card.PropertyTree()
 	return ResourceEnvelope{
 		OriginalRawBytes:      append([]byte(nil), raw...),
 		StoredBody:            append([]byte(nil), raw...),
@@ -416,6 +410,20 @@ func (e ResourceEnvelope) commitRenderedVersion(body []byte, version Version) (R
 		committed.RenderMetadata.Revision = 1
 	}
 	return committed, nil
+}
+
+// PropertyTree assigns occurrence identities without requiring every value to decode.
+func (card Card) PropertyTree() []PropertyOccurrence {
+	propertyTree := make([]PropertyOccurrence, 0, len(card.Properties))
+	for ordinal, property := range card.Properties {
+		propertyTree = append(propertyTree, PropertyOccurrence{
+			Identity:       propertyIdentity(ordinal, property),
+			Property:       property,
+			Classification: classifyProperty(property),
+		})
+	}
+
+	return propertyTree
 }
 
 // validatePropertyEncoding is the version-aware half of the decoder's

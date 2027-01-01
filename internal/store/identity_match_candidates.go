@@ -743,6 +743,9 @@ func (s *Store) decideIdentityMatchCandidateContext(
 				return nil
 			}
 		}
+		if state == IdentityMatchStateAccepted && current.savedPair() {
+			return newPersonBindingConflict([]int64{current.LeftID, current.RightID})
+		}
 		if current.State == IdentityMatchStateAccepted && state == IdentityMatchStateRejected {
 			if current.DecidedBy != nil && *current.DecidedBy == string(ProvenanceUser) {
 				return ErrIdentityMatchAlreadyAccepted
