@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -14,6 +15,31 @@ import (
 	"go.kenn.io/msgvault/internal/store/docbank/ledger"
 )
 
+// KataEvidenceKey creates one durable key on first use. Concurrent callers
+// return the winning insert, and a damaged key must never be replaced.
+func (s *Store) KataEvidenceKey(ctx context.Context) (kataevidence.Key, error) {
+	var key kataevidence.Key
+	var encoded string
+	err := s.db.QueryRowContext(ctx, "SELECT value FROM archive_metadata WHERE key='kata_evidence_key'").Scan(&encoded)
+	if errors.Is(err, sql.ErrNoRows) {
+		if _, err := rand.Read(key[:]); err != nil {
+			return kataevidence.Key{}, fmt.Errorf("generate Kata evidence key: %w", err)
+		}
+		err = s.db.QueryRowContext(ctx, s.Rebind(`INSERT INTO archive_metadata (key,value) VALUES ('kata_evidence_key',?)
+			ON CONFLICT (key) DO UPDATE SET value=archive_metadata.value RETURNING value`), hex.EncodeToString(key[:])).Scan(&encoded)
+	}
+	if err != nil {
+		return kataevidence.Key{}, fmt.Errorf("load Kata evidence key: %w", err)
+	}
+	if len(encoded) != hex.EncodedLen(len(key)) {
+		return kataevidence.Key{}, errors.New("invalid Kata evidence key length")
+	}
+	if _, err := hex.Decode(key[:], []byte(encoded)); err != nil {
+		return kataevidence.Key{}, errors.New("invalid Kata evidence key")
+	}
+	return key, nil
+}
+
 // LoadKataEvidenceSource reads a named representation of one live occurrence.
 // It never changes the active extraction or starts processing.
 func (s *Store) LoadKataEvidenceSource(ctx context.Context, selector kataevidence.Selector) (kataevidence.SourceRecord, error) {
@@ -21,17 +47,22 @@ func (s *Store) LoadKataEvidenceSource(ctx context.Context, selector kataevidenc
 	if err != nil {
 		return kataevidence.SourceRecord{}, err
 	}
-	return s.loadKataEvidenceSource(ctx, uid, selector)
+	key, err := s.KataEvidenceKey(ctx)
+	if err != nil {
+		return kataevidence.SourceRecord{}, err
+	}
+	return s.loadKataEvidenceSource(ctx, uid, key, selector)
 }
 
-func (s *Store) loadKataEvidenceSource(ctx context.Context, uid string, selector kataevidence.Selector) (kataevidence.SourceRecord, error) {
+func (s *Store) loadKataEvidenceSource(ctx context.Context, uid string, key kataevidence.Key, selector kataevidence.Selector) (kataevidence.SourceRecord, error) {
 	var result kataevidence.SourceRecord
-	result.Reference = kataevidence.Reference{Version: kataevidence.Version, Kind: selector.Kind, ArchiveUID: uid, MessageID: selector.MessageID}
+	result.Reference = kataevidence.Reference{Version: 1, Kind: selector.Kind, ArchiveUID: uid, MessageID: selector.MessageID}
 	ref := &result.Reference
 	// A message cites its stored body text or the raw MIME fallback.
 	if err := s.kataMessageSource(ctx, ref, &result.Display); err != nil {
 		return result, err
 	}
+	result.Reference = key.Protect(result.Reference)
 	switch selector.Kind {
 	case "message":
 		var plain, html sql.NullString
@@ -64,13 +95,17 @@ func (s *Store) KataCitationSource(ctx context.Context, messageID, attachmentID 
 	if err != nil {
 		return nil, err
 	}
-	ref := kataevidence.Reference{Version: kataevidence.Version, Kind: "message", ArchiveUID: uid, MessageID: messageID}
+	key, err := s.KataEvidenceKey(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ref := kataevidence.Reference{Version: 1, Kind: "message", ArchiveUID: uid, MessageID: messageID}
 	var display kataevidence.Display
 	if err := s.kataMessageSource(ctx, &ref, &display); err != nil {
 		return nil, err
 	}
 	if attachmentID == 0 {
-		return []kataevidence.Reference{ref}, nil
+		return []kataevidence.Reference{key.Protect(ref)}, nil
 	}
 	ref.AttachmentID = attachmentID
 	var refs []kataevidence.Reference
@@ -108,6 +143,9 @@ func (s *Store) KataCitationSource(ctx context.Context, messageID, attachmentID 
 	if len(refs) == 0 {
 		return nil, kataevidence.ErrUnavailable
 	}
+	for i := range refs {
+		refs[i] = key.Protect(refs[i])
+	}
 	return refs, nil
 }
 
@@ -132,7 +170,7 @@ func (s *Store) KataDocbankBinding(ctx context.Context, destination string, atta
 	}
 	var occurred nullableTimestamp
 	ref := &result.Reference
-	ref.Version, ref.Kind, ref.ArchiveUID, ref.AttachmentID = kataevidence.Version, "docbank_rendition", uid, attachmentID
+	ref.Version, ref.Kind, ref.ArchiveUID, ref.AttachmentID = 1, "docbank_rendition", uid, attachmentID
 	// The producer hashes the source tuple; reconciliation revokes its older revisions.
 	err = s.db.QueryRowContext(ctx, s.Rebind(`
 		SELECT o.vault_uid, o.content_version_id, o.source_sha256,
@@ -160,6 +198,11 @@ func (s *Store) KataDocbankBinding(ctx context.Context, destination string, atta
 	if result.VaultUID == "" || result.ContentVersionID == "" || result.Revision == "" || result.SourceID == "" || result.SourceVersionID == "" || result.Profile == "supplied-transcript" && result.SuppliedInputID == "" {
 		return kataevidence.DocbankBinding{}, kataevidence.ErrUnavailable
 	}
+	key, err := s.KataEvidenceKey(ctx)
+	if err != nil {
+		return kataevidence.DocbankBinding{}, err
+	}
+	result.Reference = key.Protect(result.Reference)
 	return result, nil
 }
 
@@ -206,7 +249,12 @@ func (s *Store) ReadKataEvidenceSource(ctx context.Context, ref kataevidence.Ref
 		return empty, kataevidence.ErrUnavailable
 	}
 	selector := kataevidence.Selector{Kind: ref.Kind, MessageID: ref.MessageID, AttachmentID: ref.AttachmentID}
-	record, err := s.loadKataEvidenceSource(ctx, uid, selector)
+	key, err := s.KataEvidenceKey(ctx)
+	if err != nil {
+		return empty, err
+	}
+	ref = key.Protect(ref)
+	record, err := s.loadKataEvidenceSource(ctx, uid, key, selector)
 	if err != nil {
 		return empty, err
 	}

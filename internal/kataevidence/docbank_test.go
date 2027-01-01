@@ -85,6 +85,10 @@ func (f *fakeDocbank) Transcript(ctx context.Context, _, _, _ string) (docbankme
 	}}, f.err
 }
 
+func (*fakeDocbank) KataEvidenceKey(context.Context) (kataevidence.Key, error) {
+	return kataevidence.Key{}, nil
+}
+
 func (f *fakeDocbank) KataDocbankBinding(_ context.Context, destination string, attachmentID int64) (kataevidence.DocbankBinding, error) {
 	f.destination = destination
 	if attachmentID != f.binding.Reference.AttachmentID {
@@ -296,6 +300,21 @@ func TestDocbankResolveAroundKeepsContextCharactersWhole(t *testing.T) {
 	require.NoError(err)
 	assert.Equal(t, strings.Repeat("a", 497), around.Before)
 	assert.Equal(t, strings.Repeat("b", 499), around.After)
+}
+
+func TestDocbankResolvesLegacyReference(t *testing.T) {
+	docbank := newFakeDocbank()
+	legacy := docbank.binding.Reference
+	legacy.Version = 1
+	docbank.binding.Reference = kataevidence.Key{}.Protect(legacy)
+	svc := kataevidence.New(nil).WithDocbank(kataevidence.NewDocbankReader(docbank, docbank, func(context.Context) (string, error) { return "destination", nil }, docbank.MediaRevision))
+	prepared, err := svc.Prepare(t.Context(), []kataevidence.Selector{{Kind: legacy.Kind, MessageID: legacy.MessageID, AttachmentID: legacy.AttachmentID, MaxChars: new(10)}})
+	require.NoError(t, err)
+	legacy.DocbankRendition = prepared[0].Reference.DocbankRendition
+	resolved, err := svc.ResolveAround(t.Context(), legacy, 0)
+	require.NoError(t, err)
+	assert.Equal(t, kataevidence.Available, resolved.State)
+	assert.Equal(t, prepared[0].Excerpt, resolved.Evidence.Excerpt)
 }
 
 func TestDocbankWindowsPageAndResolve(t *testing.T) {

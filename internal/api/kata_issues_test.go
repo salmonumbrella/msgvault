@@ -97,7 +97,7 @@ func TestKataIssueHTTP(t *testing.T) {
 	require.Len(operations.selectors, 1)
 	assert.Equal(1000, *operations.selectors[0].StartRune)
 
-	createBody := `{"title":"Send the budget","list":"follow up","person_id":3,"evidence":[{"version":1,"kind":"message","archive_uid":"archive","message_id":7,"source_type":"email","source_identifier":"inbox@example.com","source_message_id":"m7","message":{"body_sha256":"` + strings.Repeat("ab", 32) + `","start_rune":0,"end_rune":5}}]}`
+	createBody := `{"title":"Send the budget","list":"follow up","person_id":3,"evidence":[{"version":2,"kind":"message","archive_uid":"archive","message_id":7,"source_type":"email","source_identifier":"inbox@example.com","source_message_id":"m7","message":{"body_sha256":"` + strings.Repeat("ab", 32) + `","start_rune":0,"end_rune":5}}]}`
 	missingKey := serveKataIssue(t.Context(), server, "/api/v1/integrations/kata/issues", createBody, nil)
 	assert.Equal(http.StatusPreconditionRequired, missingKey.Code)
 	assert.Empty(operations.key, "a key the daemon rejects never reaches the service")

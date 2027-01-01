@@ -182,7 +182,7 @@
         {/if}
         {#if error}<p role="alert">{error}</p>{/if}
         {#if deletedKey}<Button label="File as a new issue" disabled={busy} onclick={() => void fileAgain()} />{/if}
-        <p class="disclosure">{mode === 'create' ? 'The quote, title, and description are sent; attachments stay out.' : 'Only the quote is sent; attachments stay out.'}</p>
+        <p class="disclosure">{mode === 'create' ? 'The quote, title, and description are sent, with a reference msgvault uses to find the message; attachments stay out.' : 'The quote is sent, with a reference msgvault uses to find the message; attachments stay out.'}</p>
         <div class="actions"><Button label="Cancel" surface="soft" disabled={busy} onclick={onclose} />
         <Button type="submit" tone={canSubmit ? 'info' : 'neutral'} surface={canSubmit ? 'solid' : 'soft'} label={mode === 'create' ? 'Create issue' : 'Add quote'} disabled={!canSubmit} /></div>
       </form>

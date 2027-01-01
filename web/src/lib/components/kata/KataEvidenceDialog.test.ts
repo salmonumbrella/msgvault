@@ -9,8 +9,8 @@ const issue = { uid: 'issue-uid', ref: 'abcd', qualified_ref: 'example#abcd', pr
 
 function evidence(start: number, excerpt: string, next?: number) {
   const reference = {
-    version: 1, kind: 'message', archive_uid: 'archive-example', message_id: 42,
-    source_type: 'email', source_identifier: 'archive@example.com', source_message_id: 'message-example',
+    version: 2, kind: 'message', archive_uid: 'archive-example', message_id: 42,
+    source_type: 'email', source_identifier: 'b'.repeat(64), source_message_id: 'c'.repeat(64),
     message: { body_sha256: 'a'.repeat(64), start_rune: start, end_rune: start + [...excerpt].length }
   };
   return { id: `${start}`.padStart(64, '0'), passage: `${start}:${[...excerpt].length}`.padStart(64, 'p'), reference, excerpt, display: { containing_title: 'Synthetic message' }, content_trust: 'untrusted', ...(next ? { next_rune: next } : {}) };
@@ -71,7 +71,7 @@ describe('KataEvidenceDialog', () => {
       const end = wanted.end_rune ?? Math.min(runes.length, wanted.start_rune + (wanted.max_chars ?? runes.length));
       const range = { start_rune: wanted.start_rune, end_rune: end };
       const located = { message: { body_sha256: 'a'.repeat(64), ...range } };
-      const reference = { version: 1, kind: wanted.kind, archive_uid: 'archive-example', message_id: 42, source_type: 'email', source_identifier: 'archive@example.com', source_message_id: 'message-example', ...located };
+      const reference = { ...passages[0].reference, kind: wanted.kind, ...located };
       const excerpt = runes.slice(wanted.start_rune, end).join('');
       return Response.json({ evidence: [{ id: `${wanted.start_rune}`.padStart(64, '0'), passage: `${wanted.start_rune}:${end}`.padStart(64, 'p'), reference, excerpt, display: { filename: 'transcript.txt' }, content_trust: 'untrusted', ...(end < runes.length ? { next_rune: end } : {}) }] });
     });
@@ -187,9 +187,9 @@ describe('KataEvidenceDialog', () => {
     await fireEvent.input(screen.getByLabelText('Issue title'), { target: { value: 'Kata draft' } });
     await fireEvent.input(screen.getByLabelText('Description'), { target: { value: 'Brief draft' } });
     await fireEvent.click(screen.getByRole('radio', { name: 'Existing' }));
-    expect(screen.getByText(/only.*quote.*sent.*attachments.*out/i)).toBeDefined();
+    expect(screen.getByText('The quote is sent, with a reference msgvault uses to find the message; attachments stay out.')).toBeDefined();
     await fireEvent.click(screen.getByRole('radio', { name: 'New' }));
-    expect(screen.getByText(/quote.*title.*description.*sent.*attachments.*out/i)).toBeDefined();
+    expect(screen.getByText('The quote, title, and description are sent, with a reference msgvault uses to find the message; attachments stay out.')).toBeDefined();
     expect(screen.getByLabelText('Issue title')).toHaveProperty('value', 'Kata draft');
     expect(screen.getByLabelText('Description')).toHaveProperty('value', 'Brief draft');
   });

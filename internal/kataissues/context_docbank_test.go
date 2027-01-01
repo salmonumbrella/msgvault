@@ -58,6 +58,10 @@ func (f *contextKata) GetTask(context.Context, string, string) (taskclient.KataT
 	return taskclient.KataTask{Metadata: map[string]any{kataissues.EvidenceMetadataKey: kataissues.Envelope{Version: 1, Entries: f.entries}}}, nil
 }
 
+func (*slowDocbank) KataEvidenceKey(context.Context) (kataevidence.Key, error) {
+	return kataevidence.Key{}, nil
+}
+
 func (f *slowDocbank) KataDocbankBinding(context.Context, string, int64) (kataevidence.DocbankBinding, error) {
 	f.reads++
 	if f.bindingErr != nil {

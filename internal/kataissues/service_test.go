@@ -166,6 +166,96 @@ func (f *fixture) evidence(t *testing.T, start int) kataevidence.Evidence {
 	return prepared[0]
 }
 
+func TestProtectIssueSources(t *testing.T) {
+	f := newFixture(t)
+	const account = "+447700900123"
+	_, err := f.store.Store.DB().ExecContext(t.Context(), f.store.Store.Rebind("UPDATE sources SET identifier=?, source_type='whatsapp' WHERE id=?"), account, f.store.Source.ID)
+	require.NoError(t, err)
+	first := f.evidence(t, 0)
+	later := f.evidence(t, first.NextRune)
+	input := kataissues.CreateInput{Title: "Budget", Evidence: []kataevidence.Reference{first.Reference}}
+	created, err := f.service.Create(t.Context(), "budget", input)
+	require.NoError(t, err)
+	linked, err := f.service.Link(t.Context(), created.Issue.QualifiedRef, []kataevidence.Reference{later.Reference})
+	require.NoError(t, err)
+	data, err := json.Marshal(linked)
+	require.NoError(t, err)
+	for _, value := range []string{account, "evidence-message"} {
+		assert.NotContains(t, string(data), value)
+	}
+	for _, quote := range []kataevidence.Evidence{first, later} {
+		plain := quote.Reference
+		plain.Version, plain.SourceIdentifier, plain.SourceMessageID = 1, account, "evidence-message"
+		passage := kataevidence.PassageID(plain, quote.Excerpt)
+		assert.NotEqual(t, passage, quote.Passage)
+		request := kataevidence.Digest("msgvault.kata.create-request.v1", input.Title, "", personagenda.DefaultList, "", kataevidence.PassageLocation(plain))
+		for _, digest := range []string{kataevidence.ID(plain), passage, request} {
+			assert.NotContains(t, string(data), digest)
+		}
+	}
+}
+
+func TestLegacyIssueEvidence(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	quote := f.evidence(t, 0)
+	plain := quote.Reference
+	plain.Version, plain.SourceIdentifier, plain.SourceMessageID = 1, f.store.Source.Identifier, "evidence-message"
+	old := kataissues.Entry{ID: kataevidence.ID(plain), Passage: kataevidence.PassageID(plain, quote.Excerpt), Reference: plain}
+	create := func(key string, entry kataissues.Entry) taskclient.KataTask {
+		t.Helper()
+		issue, _, err := f.service.Kata.CreateTaskReused(ctx, "example", key, taskclient.KataCreate{Title: "Budget", Metadata: map[string]any{
+			kataissues.EvidenceMetadataKey: kataissues.Envelope{Version: 1, Entries: []kataissues.Entry{entry}},
+		}})
+		require.NoError(t, err)
+		return issue
+	}
+	issue := create("legacy", old)
+	issues, incomplete, err := f.service.Citing(ctx, kataevidence.SourceKeys(quote.Reference), 10)
+	require.NoError(t, err)
+	require.Len(t, issues, 1)
+	assert.False(t, incomplete)
+	assert.Equal(t, issue.UID, issues[0].UID)
+	read, err := f.service.Context(ctx, issue.QualifiedRef, 0)
+	require.NoError(t, err)
+	require.Len(t, read.Passages, 1)
+	assert.Equal(t, kataevidence.Available, read.Passages[0].State)
+	assert.Equal(t, quote.Excerpt, read.Passages[0].Evidence.Excerpt)
+
+	stale := []kataevidence.Reference{plain}
+	_, err = f.service.Create(ctx, "stale", kataissues.CreateInput{Title: "Budget", Evidence: stale})
+	require.ErrorIs(t, err, kataevidence.ErrChanged)
+	_, err = f.service.Link(ctx, issue.QualifiedRef, stale)
+	require.ErrorIs(t, err, kataevidence.ErrChanged)
+	current := []kataevidence.Reference{quote.Reference}
+	_, err = f.service.Link(ctx, issue.QualifiedRef, current)
+	require.NoError(t, err)
+	assert.Empty(t, commentsOf(t, f.kata, issue.UID))
+
+	f.message = f.store.CreateMessage("second-message")
+	_, err = f.store.Store.DB().ExecContext(ctx, f.store.Store.Rebind("INSERT INTO message_bodies (message_id,body_text) VALUES (?,?)"), f.message, "Send the slides.")
+	require.NoError(t, err)
+	linked, err := f.service.Link(ctx, issue.QualifiedRef, []kataevidence.Reference{f.evidence(t, 0).Reference})
+	require.NoError(t, err)
+	entries := envelopeOf(t, linked).Entries
+	require.Len(t, entries, 2)
+	assert.Equal(t, old, entries[0])
+	assert.Equal(t, 2, entries[1].Reference.Version)
+	assert.Len(t, commentsOf(t, f.kata, issue.UID), 1)
+
+	old.Pending = &kataissues.Pending{Quote: quote.Excerpt, Label: "Budget"}
+	pending := create("pending", old)
+	// Lose the write clearing the pending flag after the comment lands.
+	f.kata.failMetadataWrite.Store(1)
+	_, err = f.service.Link(ctx, pending.QualifiedRef, current)
+	require.Error(t, err)
+	require.Len(t, commentsOf(t, f.kata, pending.UID), 1)
+	retried, err := f.service.Link(ctx, pending.QualifiedRef, current)
+	require.NoError(t, err)
+	assert.Nil(t, envelopeOf(t, retried).Entries[0].Pending)
+	assert.Len(t, commentsOf(t, f.kata, pending.UID), 1)
+}
+
 func TestCreateSavesPreparedQuotation(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
