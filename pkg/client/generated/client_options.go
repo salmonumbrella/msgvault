@@ -11614,6 +11614,50 @@ func (o *SplitPersonMergeRequestOptions) GetHeader() (map[string]string, error) 
 	return runtime.AsMap[string](o.Header)
 }
 
+// GetPersonSuccessorRequestOptions is the options needed to make a request to GetPersonSuccessor.
+type GetPersonSuccessorRequestOptions struct {
+	PathParams *GetPersonSuccessorPath
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *GetPersonSuccessorRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *GetPersonSuccessorRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *GetPersonSuccessorRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *GetPersonSuccessorRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *GetPersonSuccessorRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // ExplainPersonTierRequestOptions is the options needed to make a request to ExplainPersonTier.
 type ExplainPersonTierRequestOptions struct {
 	PathParams *ExplainPersonTierPath
@@ -11912,6 +11956,50 @@ func (o *DecidePersonMergeCandidateRequestOptions) GetBody() any {
 // GetHeader returns the headers as a map.
 func (o *DecidePersonMergeCandidateRequestOptions) GetHeader() (map[string]string, error) {
 	return runtime.AsMap[string](o.Header)
+}
+
+// ListRecentPersonMergesRequestOptions is the options needed to make a request to ListRecentPersonMerges.
+type ListRecentPersonMergesRequestOptions struct {
+	Query *ListRecentPersonMergesQuery
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *ListRecentPersonMergesRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Query != nil {
+		if v, ok := any(o.Query).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Query", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *ListRecentPersonMergesRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *ListRecentPersonMergesRequestOptions) GetQuery() (map[string]any, error) {
+	return runtime.AsMap[any](o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *ListRecentPersonMergesRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *ListRecentPersonMergesRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
 }
 
 // GetPersonMergeRequestOptions is the options needed to make a request to GetPersonMerge.

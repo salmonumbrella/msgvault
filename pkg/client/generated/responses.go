@@ -3547,6 +3547,18 @@ type SplitPersonMergeErrorResponseJSON503 = ErrorResponse
 
 type SplitPersonMergeErrorResponseJSONDefault = ErrorResponse
 
+type GetPersonSuccessorResponse = PersonSuccessor
+
+type GetPersonSuccessorErrorResponse = ErrorResponse
+
+type GetPersonSuccessorErrorResponseJSON = ErrorResponse
+
+type GetPersonSuccessorErrorResponseJSON500 = ErrorResponse
+
+type GetPersonSuccessorErrorResponseJSON503 = ErrorResponse
+
+type GetPersonSuccessorErrorResponseJSONDefault = ErrorResponse
+
 type ExplainPersonTierResponse = PersonTierExplanation
 
 type ExplainPersonTierErrorResponse = ErrorResponse
@@ -3614,6 +3626,16 @@ type DecidePersonMergeCandidateErrorResponseJSON500 = ErrorResponse
 type DecidePersonMergeCandidateErrorResponseJSON503 = ErrorResponse
 
 type DecidePersonMergeCandidateErrorResponseJSONDefault = ErrorResponse
+
+type ListRecentPersonMergesResponse = PersonMergesResponse
+
+type ListRecentPersonMergesErrorResponse = ErrorResponse
+
+type ListRecentPersonMergesErrorResponseJSON = ErrorResponse
+
+type ListRecentPersonMergesErrorResponseJSON503 = ErrorResponse
+
+type ListRecentPersonMergesErrorResponseJSONDefault = ErrorResponse
 
 type GetPersonMergeResponse = PersonMergeDetail
 
@@ -7814,6 +7836,18 @@ type SplitPersonMergeResp struct {
 	JSONDefault  *SplitPersonMergeErrorResponseJSONDefault
 }
 
+type GetPersonSuccessorResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *GetPersonSuccessorResponse
+	JSON400      *GetPersonSuccessorErrorResponse
+	JSON404      *GetPersonSuccessorErrorResponseJSON
+	JSON500      *GetPersonSuccessorErrorResponseJSON500
+	JSON503      *GetPersonSuccessorErrorResponseJSON503
+	JSONDefault  *GetPersonSuccessorErrorResponseJSONDefault
+}
+
 type ExplainPersonTierResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
@@ -7887,6 +7921,17 @@ type DecidePersonMergeCandidateResp struct {
 	JSON500      *DecidePersonMergeCandidateErrorResponseJSON500
 	JSON503      *DecidePersonMergeCandidateErrorResponseJSON503
 	JSONDefault  *DecidePersonMergeCandidateErrorResponseJSONDefault
+}
+
+type ListRecentPersonMergesResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ListRecentPersonMergesResponse
+	JSON400      *ListRecentPersonMergesErrorResponse
+	JSON500      *ListRecentPersonMergesErrorResponseJSON
+	JSON503      *ListRecentPersonMergesErrorResponseJSON503
+	JSONDefault  *ListRecentPersonMergesErrorResponseJSONDefault
 }
 
 type GetPersonMergeResp struct {

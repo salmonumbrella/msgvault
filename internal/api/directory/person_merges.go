@@ -94,6 +94,25 @@ func (resolve Routes) RegisterPersonMergeRoutes(api huma.API) {
 		http.StatusServiceUnavailable)
 	apiwire.RegisterRawRoute(api, list, resolve.bind((*Handler).handleListPersonMerges))
 
+	recent := apiwire.NewOperation("listRecentPersonMerges", http.MethodGet, "/person-merges",
+		"List recent merges across the archive")
+	recent.Parameters = []*huma.Param{
+		apiwire.QueryIntegerParam("limit", "Maximum results (default 50, maximum 100)"),
+		apiwire.QueryIntegerParam("offset", "Results to skip"),
+	}
+	recent.Responses = apiwire.JSONResponsesFor[PersonMergesResponse](api)
+	apiwire.AddErrorResponses(api, recent.Responses, http.StatusBadRequest, http.StatusInternalServerError,
+		http.StatusServiceUnavailable)
+	apiwire.RegisterRawRoute(api, recent, resolve.bind((*Handler).handleListRecentPersonMerges))
+
+	successor := apiwire.NewOperation("getPersonSuccessor", http.MethodGet, "/people/{id}/successor",
+		"Find the sole living successor of a merged-away person")
+	AddPersonIDParameter(&successor)
+	successor.Responses = apiwire.JSONResponsesFor[store.PersonSuccessor](api)
+	apiwire.AddErrorResponses(api, successor.Responses, http.StatusBadRequest, http.StatusNotFound,
+		http.StatusInternalServerError, http.StatusServiceUnavailable)
+	apiwire.RegisterRawRoute(api, successor, resolve.bind((*Handler).handleGetPersonSuccessor))
+
 	detail := apiwire.NewOperation("getPersonMerge", http.MethodGet, "/person-merges/{merge_id}",
 		"Inspect one durable person merge")
 	addMergeIDParameter(&detail)
@@ -218,21 +237,57 @@ func (s *Handler) handleListPersonMerges(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
+	s.writePersonMerges(w, r, 100, 500, func(limit, offset int) ([]store.PersonMergeSummary, error) {
+		return profiles.ListPersonMergesPageContext(r.Context(), personID, limit, offset)
+	})
+}
+
+func (s *Handler) handleListRecentPersonMerges(w http.ResponseWriter, r *http.Request) {
+	profiles, ok := s.personProfileStore(w)
+	if !ok {
+		return
+	}
+	s.writePersonMerges(w, r, 50, 100, func(limit, offset int) ([]store.PersonMergeSummary, error) {
+		return profiles.ListRecentPersonMergesContext(r.Context(), limit, offset)
+	})
+}
+
+func (s *Handler) handleGetPersonSuccessor(w http.ResponseWriter, r *http.Request) {
+	profiles, ok := s.personProfileStore(w)
+	if !ok {
+		return
+	}
+	id, ok := PersonProfileID(w, r)
+	if !ok {
+		return
+	}
+	successor, err := profiles.GetPersonSuccessorContext(r.Context(), id)
+	if err != nil {
+		s.writePersonError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	apiwire.WriteJSON(w, http.StatusOK, successor)
+}
+
+func (s *Handler) writePersonMerges(w http.ResponseWriter, r *http.Request, defaultLimit, maxLimit int,
+	list func(int, int) ([]store.PersonMergeSummary, error),
+) {
 	limit, _, err := apiwire.QueryInt(r, "limit")
 	if err != nil {
 		apiwire.WriteError(w, http.StatusBadRequest, "invalid_limit", "limit must be an integer")
 		return
 	}
 	if limit <= 0 {
-		limit = 100
+		limit = defaultLimit
 	}
-	limit = min(limit, 500)
+	limit = min(limit, maxLimit)
 	offset, _, err := apiwire.QueryInt(r, "offset")
 	if err != nil || offset < 0 {
 		apiwire.WriteError(w, http.StatusBadRequest, "invalid_offset", "offset must be a non-negative integer")
 		return
 	}
-	merges, err := profiles.ListPersonMergesPageContext(r.Context(), personID, limit, offset)
+	merges, err := list(limit, offset)
 	if err != nil {
 		s.writePersonMergeError(w, err)
 		return

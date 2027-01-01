@@ -38,6 +38,8 @@ type PersonProfileStore interface {
 	PersonForParticipantsContext(ctx context.Context, participantIDs []int64) (*store.Person, error)
 	MergePersonsContext(ctx context.Context, request store.PersonMergeRequest) (*store.PersonMergeResult, error)
 	SplitPersonMergeContext(ctx context.Context, request store.PersonSplitRequest) (*store.PersonSplitResult, error)
+	ListRecentPersonMergesContext(ctx context.Context, limit, offset int) ([]store.PersonMergeSummary, error)
+	GetPersonSuccessorContext(ctx context.Context, id int64) (*store.PersonSuccessor, error)
 	ListPersonMergesPageContext(
 		ctx context.Context, personID int64, limit, offset int,
 	) ([]store.PersonMergeSummary, error)

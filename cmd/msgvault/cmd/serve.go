@@ -3259,6 +3259,14 @@ func (a *storeAPIAdapter) SplitPersonMergeContext(
 	return a.store.SplitPersonMergeContext(ctx, request)
 }
 
+func (a *storeAPIAdapter) ListRecentPersonMergesContext(ctx context.Context, limit, offset int) ([]store.PersonMergeSummary, error) {
+	return a.store.ListRecentPersonMergesContext(ctx, limit, offset)
+}
+
+func (a *storeAPIAdapter) GetPersonSuccessorContext(ctx context.Context, id int64) (*store.PersonSuccessor, error) {
+	return a.store.GetPersonSuccessorContext(ctx, id)
+}
+
 func (a *storeAPIAdapter) ListPersonMergesPageContext(
 	ctx context.Context, personID int64, limit, offset int,
 ) ([]store.PersonMergeSummary, error) {

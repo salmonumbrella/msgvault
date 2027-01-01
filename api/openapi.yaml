@@ -16184,6 +16184,21 @@ components:
         - identity_revision
         - cache_state
       type: object
+    PersonSuccessor:
+      additionalProperties: true
+      properties:
+        display_name:
+          type: string
+        person_id:
+          format: int64
+          type: integer
+        restored:
+          type: boolean
+      required:
+        - person_id
+        - display_name
+        - restored
+      type: object
     PersonSummary:
       additionalProperties: true
       properties:
@@ -35483,6 +35498,59 @@ paths:
       summary: Split absorbed participant lineage into a new person
       tags:
         - API
+  /api/v1/people/{id}/successor:
+    get:
+      operationId: getPersonSuccessor
+      parameters:
+        - description: Durable person ID
+          in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonSuccessor"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Find the sole living successor of a merged-away person
+      tags:
+        - API
   /api/v1/people/{id}/tier:
     get:
       operationId: explainPersonTier
@@ -35839,6 +35907,58 @@ paths:
       security:
         - apiKey: []
       summary: Accept or reject a person merge attribute candidate
+      tags:
+        - API
+  /api/v1/person-merges:
+    get:
+      operationId: listRecentPersonMerges
+      parameters:
+        - description: Maximum results (default 50, maximum 100)
+          in: query
+          name: limit
+          schema:
+            format: int64
+            type: integer
+        - description: Results to skip
+          in: query
+          name: offset
+          schema:
+            format: int64
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonMergesResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: List recent merges across the archive
       tags:
         - API
   /api/v1/person-merges/{merge_id}:

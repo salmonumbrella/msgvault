@@ -237,6 +237,8 @@ var operationPolicies = map[string]OperationPolicy{
 	"decidePersonMergeCandidate": {},
 	"getPersonMerge":             {},
 	"getPersonMergeSnapshot":     {},
+	"listRecentPersonMerges":     {},
+	"getPersonSuccessor":         {},
 	"listPersonMerges":           {},
 	"mergePersons":               {},
 	"splitPersonMerge":           {},
