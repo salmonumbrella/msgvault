@@ -531,8 +531,13 @@ call `get_person_profile`, where attribute values retain their `source` and
 Tags are a person's categories. They appear as `categories` in a profile, and as
 `CATEGORIES` on a contact card you publish.
 
-As the archive owner, use `GET /api/v1/people/categories` to see each current tag
-and how many people have it. Tag names ignore capitalization and surrounding spaces.
+In the Web UI, open **Settings → People** and find **Tags** to see each current
+tag and how many people have it. There you can rename a tag, merge it into
+another, delete it, or show the people who have it.
+
+You can do the same through the API. As the archive owner, use
+`GET /api/v1/people/categories` to see each current tag and how many people have
+it. Tag names ignore capitalization and surrounding spaces.
 
 - To rename a tag for everyone, send `{"from":"vc","to":"Investor"}` to
   `POST /api/v1/people/categories/rename`. If some people already have the

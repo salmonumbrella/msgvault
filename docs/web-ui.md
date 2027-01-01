@@ -579,7 +579,7 @@ rejection, sentence sources, and earlier versions. Generating a brief requires
 a consented provider and uses its budget; see
 [person briefs](/docs/usage/people-briefs/).
 
-You can manage organizations, connection types, and field definitions under
+You can manage organizations, connection types, tags, and field definitions under
 **Settings → People**, where catalog edits save immediately.
 
 To review potential merges, choose **Filter → Possible duplicates** and compare
@@ -836,6 +836,21 @@ history through **View CardDAV operations**.
 sensitivity, and active state. Use **Search fields** to filter the displayed
 names, descriptions, and metadata. Custom fields offer **Edit**.
 
+**Tags**, on the same page, lists each tag and how many people have it. Use
+**Filter tags** to narrow the list.
+
+- **Show in People** opens the People list with the saved people who have that
+  tag, replacing any filters set there. The People filter calls a tag a
+  **Category**. It ignores accents and repeated spaces, so the list can include
+  people whose tag differs only in those, such as "cafe" and "café".
+- To rename a tag for everyone, select its pencil button, type the new name, and
+  press `Enter`. `Escape` leaves the tag as it was.
+- If another tag already has the new name, ignoring capitals and surrounding
+  spaces, Settings asks before merging the two and says how many people change.
+  Select **Merge tags** to go ahead. The merge uses the existing tag's spelling.
+- To remove a tag from everyone, select its trash button, then confirm with
+  **Delete tag**. The people stay, and their earlier tags stay in history.
+
 **Settings Overview** shows current feature status, and **Details** opens live
 counts for configured Visual search, including features with no past run.
 
@@ -924,7 +939,7 @@ shared local embedding server recorded for msgvault when no dedicated provider
 is configured. **People** holds **People lookups**, named enrichment providers,
 People sweep profiles, **Fields kept updated** (the fields **Keep this profile
 updated** may change, with sensitive fields folded until you open them), plus
-**Fields**, **Organizations**, and connection types. **Connections** holds the
+**Fields**, **Organizations**, connection types, and **Tags**. **Connections** holds the
 Tasks and Kata integrations. **Contacts** manages CardDAV accounts and lets you
 sign in to Microsoft contacts with a device-code link and copyable code.
 **Sources** includes source settings, attachment rules, and **Download remote

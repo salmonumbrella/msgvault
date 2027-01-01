@@ -127,7 +127,7 @@
 {:else if shellMounted}
   <div inert={session.loading} style="display: contents">
   <AppShell client={session.client} {searchModeDefault} onLogout={session.authMode === 'session' ? logout : undefined}>
-    {#snippet settings(cardDAVRequest, onCardDAVRequestConsumed, navigationTarget, category, onCategoryChange, onSources, onOpenStatus, onStatusChange, operationsController, onDirectoryChange, onOpenPerson)}
+    {#snippet settings(cardDAVRequest, onCardDAVRequestConsumed, navigationTarget, category, onCategoryChange, onSources, onOpenStatus, onStatusChange, operationsController, onDirectoryChange, onOpenPerson, onOpenTag, onTagChange)}
       <SettingsWorkspace
         client={session.client}
         plainHTTPWarning={session.status?.plain_http_warning ?? false}
@@ -142,6 +142,8 @@
         {operationsController}
         {onDirectoryChange}
         {onOpenPerson}
+        {onOpenTag}
+        {onTagChange}
         onSearchModeSaved={searchModeSaved}
       />
     {/snippet}

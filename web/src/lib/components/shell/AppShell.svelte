@@ -38,7 +38,8 @@
     FileViewerTarget,
     FileSearchSort,
   } from '../../explore/models';
-  import { ranksByRelevance } from '../../explore/models';
+  import { clearedPeopleFilters, ranksByRelevance } from '../../explore/models';
+  import { tagKey } from '../../directory/attribute-text';
   import { parseAttachmentSelection } from '../../explore/attachment-authority';
   import { filtersForGroup } from '../../explore/group-context';
   import { ExploreLoader, type MessagesTable } from '../../explore/loader.svelte';
@@ -122,7 +123,9 @@
       () => void,
       OperationsController,
       () => Promise<void>,
-      (personID: number) => void
+      (personID: number) => void,
+      (tag: string) => void,
+      (from: string, to: string) => void
     ]>;
     searchModeDefault?: ExploreSearchMode;
     onLogout?: () => void;
@@ -266,6 +269,18 @@
   function openDirectoryPerson(personID: number): void {
     beforeCommit();
     exploreState.commitNavigation({ workspace: 'relationships', directoryPersonID: personID, peopleDuplicates: false, relationshipTarget: null, relationshipFiles: false });
+  }
+  // People shows only this tag, whatever its list was filtered by before.
+  function openDirectoryTag(tag: string): void {
+    commitNavigation({
+      ...clearedPeopleFilters,
+      workspace: 'relationships', relationshipFacet: 'people', relationshipSaved: true, directoryCategory: tag,
+      identityQuery: '', peopleDuplicates: false, directoryPersonID: null, relationshipTarget: null, relationshipFiles: false,
+    });
+  }
+  // A tag renamed, merged or deleted in Settings must not stay behind as People's filter.
+  function retagDirectoryFilter(from: string, to: string): void {
+    if (tagKey(exploreState.current.directoryCategory) === tagKey(from)) replaceCommittedNavigation({ directoryCategory: to });
   }
   function announceOperation(message: string): void {
     operationAnnouncement = { key: ++operationAnnouncementKey, message };
@@ -1454,7 +1469,9 @@
           () => void shellData.jobs.refresh(true),
           operationsController,
           () => directoryController.reloadFirstPage(),
-          openDirectoryPerson
+          openDirectoryPerson,
+          openDirectoryTag,
+          retagDirectoryFilter
         )}{/if}
       {:else if exploreState.current.workspace === 'timeline'}
         <TimelineWorkspace

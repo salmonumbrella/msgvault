@@ -198,6 +198,13 @@ export interface ExploreURLState {
   [futureField: string]: unknown;
 }
 
+/** The People list with no filter on it. */
+export const clearedPeopleFilters = {
+  relationshipSaved: false, relationshipShowAll: false, relationshipCadence: '', relationshipDueWithinDays: null,
+  directoryContactState: '', directoryCategory: '', directoryOrganization: '', directoryPrimaryChannel: '',
+  directoryLastContactAfter: '', directoryLastContactBefore: '',
+} satisfies Partial<ExploreURLState>;
+
 export interface ExplicitExploreSelection {
   mode: 'explicit';
   rowKeys: string[];

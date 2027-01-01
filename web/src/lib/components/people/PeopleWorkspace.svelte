@@ -1,7 +1,7 @@
 <script lang="ts">
   import { appShortcuts, ROOT_SCOPE, Button, ConfirmDialog, NumberInput, PageHeader, TextInput, SelectDropdown, type FilterDropdownSection } from '@kenn-io/kit-ui';
   import { RelationshipsHTTPRequestCadence as Cadence } from '../../api/generated/models/relationshipsHTTPRequestCadence';
-  import { DUE_WITHIN_MAX, validDueWithin } from '../../explore/models';
+  import { clearedPeopleFilters, DUE_WITHIN_MAX, validDueWithin } from '../../explore/models';
   import { deletePerson } from '../../api/generated/api/api';
   import { onMount, tick, untrack } from 'svelte';
   import type { RelationshipsController, RelationshipsMergeContext } from '../../relationships/controller.svelte';
@@ -155,7 +155,7 @@
     void tick().then(focusList);
   }
   function focusList(): void { root?.querySelector<HTMLElement>('[aria-label="People results"]')?.focus(); }
-  function reset(): void { onNavigate({ relationshipSaved: false, relationshipShowAll: false, relationshipCadence: '', relationshipDueWithinDays: null, directoryContactState: '', directoryCategory: '', directoryOrganization: '', directoryPrimaryChannel: '', directoryLastContactAfter: '', directoryLastContactBefore: '' }); }
+  function reset(): void { onNavigate(clearedPeopleFilters); }
   const filterSections = $derived<FilterDropdownSection[]>([{ items: [
     { id: 'duplicates', active: false, label: 'Possible duplicates', onSelect: () => onNavigate({ peopleDuplicates: true, identityState: 'candidate' }) },
     { id: 'saved', label: 'Saved', active: saved, closeOnSelect: false, onSelect: () => onNavigate({ relationshipSaved: !saved }) },
