@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -43,10 +44,13 @@ func (r Runtime) reminder(now func() time.Time) *cobra.Command {
 	}, clioutput.WriteCompactJSON, func(w io.Writer, item generated.PersonReminder) error {
 		due, err := time.Parse(time.DateOnly, item.DueDate)
 		if err != nil {
-			return err
+			return fmt.Errorf("parse reminder due date: %w", err)
 		}
 		_, err = fmt.Fprintf(w, "Reminder %d: %s, due %s\n", item.ID, textutil.SanitizeTerminal(item.Title), due.Format("Mon 2006-01-02"))
-		return err
+		if err != nil {
+			return fmt.Errorf("write reminder: %w", err)
+		}
+		return nil
 	})
 
 	done := &cobra.Command{Use: "done <reminder-id>", Short: "Complete a reminder", Args: cobra.ExactArgs(1)}
@@ -63,7 +67,10 @@ func (r Runtime) reminder(now func() time.Time) *cobra.Command {
 		return client.CompleteReminder(cmd.Context(), id)
 	}, clioutput.WriteCompactJSON, func(w io.Writer, item generated.PersonReminder) error {
 		_, err := fmt.Fprintf(w, "Completed reminder %d: %s\n", item.ID, textutil.SanitizeTerminal(item.Title))
-		return err
+		if err != nil {
+			return fmt.Errorf("write completed reminder: %w", err)
+		}
+		return nil
 	})
 	root.AddCommand(add, r.reminderList(now), done)
 	return root
@@ -147,11 +154,15 @@ func writeReminders(w io.Writer, result generated.PersonRemindersResponse) error
 	table := textutil.NewTableWriter(w)
 	_, _ = fmt.Fprintln(table, "ID\tDUE\tPERSON\tSTATUS\tTITLE")
 	for _, item := range result.Reminders {
+		person := textutil.SanitizeTerminal(item.PersonName)
+		if strings.TrimSpace(person) == "" {
+			person = strconv.FormatInt(item.PersonID, 10)
+		}
 		state := "open"
 		if item.CompletedAt != nil {
 			state = "done"
 		}
-		_, _ = fmt.Fprintf(table, "%d\t%s\t%s\t%s\t%s\n", item.ID, textutil.SanitizeTerminal(item.EffectiveDate), textutil.SanitizeTerminal(item.PersonName), state, textutil.SanitizeTerminal(item.Title))
+		_, _ = fmt.Fprintf(table, "%d\t%s\t%s\t%s\t%s\n", item.ID, textutil.SanitizeTerminal(item.EffectiveDate), person, state, textutil.SanitizeTerminal(item.Title))
 	}
 	return table.Flush()
 }

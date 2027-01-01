@@ -17,13 +17,15 @@ type Match struct {
 }
 
 const (
-	weekday = `(?:mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)`
-	month   = `(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`
+	bareWeekday = `(?:mon(?:day)?|tue(?:sday)?|wednesday|thu(?:rsday)?|fri(?:day)?|saturday|sunday)`
+	weekday     = `(?:` + bareWeekday + `|wed|sat|sun)`
+	month       = `(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`
 )
 
-var phrase = regexp.MustCompile(`(?i)\b(?:today|tomorrow|next\s+(?:week|month|` + weekday + `)|` + weekday +
+var phrase = regexp.MustCompile(`(?i)\b(?:today|(?:day\s+after\s+)?tomorrow|next\s+(?:week|month|` + weekday + `)|` +
+	weekday + `\s+next\s+week|(?:this\s+)?` + bareWeekday +
 	`|in\s+(?:an?|[0-9]{1,3})\s+(?:days?|weeks?|months?)|(?:` + month + `\s+[0-9]{1,2}|[0-9]{1,2}\s+` + month +
-	`)(?:,?\s+[0-9]{4})?|[0-9]{4}-[0-9]{2}-[0-9]{2})\b`)
+	`)(?:(?:,\s*|\s+)[0-9]{4}(?:-[0-9]{2}-[0-9]{2})?)?|[0-9]{4}-[0-9]{2}-[0-9]{2})\b`)
 
 // Find returns the first valid phrase relative to today's local calendar day.
 func Find(text string, today time.Time) (Match, bool) {
@@ -32,12 +34,18 @@ func Find(text string, today time.Time) (Match, bool) {
 	for _, span := range phrase.FindAllStringIndex(text, -1) {
 		start, end := span[0], span[1]
 		before, _ := utf8.DecodeLastRuneInString(text[:start])
-		after, _ := utf8.DecodeRuneInString(text[end:])
+		after, size := utf8.DecodeRuneInString(text[end:])
 		if unicode.IsLetter(before) || unicode.IsLetter(after) || unicode.IsNumber(before) || unicode.IsNumber(after) {
 			continue
 		}
+		if after == '\'' || after == '’' {
+			suffix := text[end+size:]
+			if strings.HasPrefix(suffix, "s") || strings.HasPrefix(suffix, "S") {
+				continue
+			}
+		}
 		date, ok := parse(strings.ToLower(text[start:end]), day)
-		if ok {
+		if ok && !date.Before(day) {
 			return Match{date.Format(time.DateOnly), start, end}, true
 		}
 	}
@@ -45,10 +53,17 @@ func Find(text string, today time.Time) (Match, bool) {
 }
 
 func parse(value string, today time.Time) (time.Time, bool) {
-	words := strings.Fields(strings.Replace(value, ",", "", 1))
+	words := strings.Fields(strings.Replace(value, ",", " ", 1))
+	if words[0] == "this" {
+		words = words[1:]
+	} else if len(words) == 3 && words[1] == "next" {
+		words = []string{"next", words[0]}
+	}
 	switch words[0] {
 	case "today":
 		return today, true
+	case "day":
+		return today.AddDate(0, 0, 2), true
 	case "tomorrow":
 		return today.AddDate(0, 0, 1), true
 	case "in":
@@ -81,7 +96,7 @@ func parse(value string, today time.Time) (time.Time, bool) {
 			date, err := time.Parse(time.DateOnly, value)
 			return date, err == nil
 		}
-		delta := int(readWeekday(value)) - int(today.Weekday())
+		delta := int(readWeekday(words[0])) - int(today.Weekday())
 		if delta <= 0 {
 			delta += 7
 		}
@@ -97,7 +112,10 @@ func parse(value string, today time.Time) (time.Time, bool) {
 	day, _ := strconv.Atoi(words[1])
 	year := today.Year()
 	if len(words) == 3 {
-		year, _ = strconv.Atoi(words[2])
+		year, err = strconv.Atoi(words[2])
+		if err != nil {
+			return time.Time{}, false
+		}
 	} else if mon.Month() < today.Month() || mon.Month() == today.Month() && day < today.Day() {
 		year++
 	}
@@ -120,10 +138,10 @@ func readWeekday(word string) time.Weekday {
 // ReminderTitle removes the phrase and its connecting words, preserving
 // phrasal verbs such as "check in" on either side of the date.
 func ReminderTitle(text string, m Match) string {
-	left, right := strings.Fields(text[:m.Start]), strings.Fields(text[m.End:])
+	left := strings.Fields(text[:m.Start])
 	connector := func(word string) bool {
 		switch strings.ToLower(word) {
-		case "on", "at", "by", "for", "with", "the", "to", "this":
+		case "on", "at", "by", "for", "with", "the", "to":
 			return true
 		}
 		return false
@@ -131,12 +149,17 @@ func ReminderTitle(text string, m Match) string {
 	for len(left) > 0 && connector(left[len(left)-1]) {
 		left = left[:len(left)-1]
 	}
+	const separators = " ,;:.-"
+	title := strings.TrimSpace(strings.Join(left, " ") + text[m.End:])
+	title = strings.TrimLeft(strings.TrimRight(title, separators), separators+"!?")
 	if len(left) == 0 {
-		for len(right) > 0 && (connector(right[0]) || strings.EqualFold(right[0], "in")) {
-			right = right[1:]
+		for word := range strings.FieldsSeq(title) {
+			if !connector(word) && !strings.EqualFold(word, "in") {
+				break
+			}
+			title = strings.TrimSpace(strings.TrimPrefix(title, word))
 		}
 	}
-	title := strings.Join(append(left, right...), " ")
 	if title == "" {
 		return "Follow up"
 	}

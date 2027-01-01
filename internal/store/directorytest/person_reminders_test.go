@@ -63,7 +63,7 @@ func TestPersonReminderValidation(t *testing.T) {
 		{PersonID: person, Title: strings.Repeat("x", 501), DueDate: "2026-10-20"},
 	} {
 		_, err := f.Store.CreatePersonReminderContext(t.Context(), in)
-		assert.ErrorIs(t, err, store.ErrInvalidPersonReminder)
+		require.ErrorIs(t, err, store.ErrInvalidPersonReminder)
 	}
 	_, err := f.Store.CreatePersonReminderContext(t.Context(), store.PersonReminderInput{PersonID: 999999, Title: "x", DueDate: "2026-10-20"})
 	assert.ErrorIs(t, err, store.ErrPersonNotFound)

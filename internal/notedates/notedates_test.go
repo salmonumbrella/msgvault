@@ -28,8 +28,19 @@ func TestFind(t *testing.T) {
 		{"5 December dinner", "2026-12-05", "Dinner"},
 		{"Meet on Jan 15, 2028", "2028-01-15", "Meet"},
 		{"15 January 2028 dinner", "2028-01-15", "Dinner"},
-		{"Meet Feb 29 2024", "2024-02-29", "Meet"},
-		{"Meet 15 Jan, 2025", "2025-01-15", "Meet"},
+		{"Send this tomorrow", "2026-10-14", "Send this"},
+		{"Lunch this fri", "2026-10-16", "Lunch"},
+		{"Meet on Jan 15,2028", "2028-01-15", "Meet"},
+		{"Follow up on today's call next Tuesday", "2026-10-20", "Follow up on today's call"},
+		{"Return the sun hat on Thursday", "2026-10-15", "Return the sun hat"},
+		{"next sat", "2026-10-24", "Follow up"},
+		{"wed next week", "2026-10-21", "Follow up"},
+		{"Call Tuesday next week", "2026-10-20", "Call"},
+		{"Send the deck the day after tomorrow", "2026-10-15", "Send the deck"},
+		{"Per the 2026-10-01 call, send the deck Friday", "2026-10-16", "Per the 2026-10-01 call, send the deck"},
+		{"Send the deck next Tuesday.", "2026-10-20", "Send the deck"},
+		{"Tomorrow, call Alex", "2026-10-14", "Call Alex"},
+		{"in 2 weeks' time", "2026-10-27", "' time"},
 		{"Jan 3", "2027-01-03", "Follow up"},
 		{"Oct 13", "2026-10-13", "Follow up"},
 		{"by 2026-11-02 send it", "2026-11-02", "Send it"},
@@ -54,6 +65,8 @@ func TestFindWeekdayIsStrictlyAfterToday(t *testing.T) {
 func TestFindRejects(t *testing.T) {
 	today := time.Date(2026, 10, 13, 0, 0, 0, 0, time.UTC)
 	for _, text := range []string{
+		"Send May 5 2027-01-01", "Dinner Dec 5th", "Meet Feb 29 2024", "Meet 15 Jan, 2025",
+		"today’s call", "sat", "sun", "wed",
 		"no date here", "Feb 30", "Feb 30, 2028", "29 February 2027",
 		"in 0 days", "in 400 days", "mondays", "2026-13-01",
 	} {

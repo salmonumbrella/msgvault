@@ -142,7 +142,7 @@ func (s *Store) ListPersonRemindersContext(ctx context.Context, filter PersonRem
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	result := []PersonReminder{}
 	for rows.Next() {
 		r, err := scanReminder(rows)

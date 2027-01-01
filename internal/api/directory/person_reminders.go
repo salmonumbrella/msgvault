@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"net/url"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/msgvault/internal/activity"
@@ -98,7 +99,10 @@ func (s *Handler) reminderStore(w http.ResponseWriter) (ReminderStore, bool) {
 // QueryBool and QueryInt64 treat an empty value as absent. Reject ambiguous
 // options before applying defaults, particularly before a dry run can write.
 func invalidReminderQuery(r *http.Request, names ...string) bool {
-	query := r.URL.Query()
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return true
+	}
 	for _, name := range names {
 		if values, ok := query[name]; ok && (len(values) != 1 || values[0] == "") {
 			return true
@@ -182,9 +186,6 @@ func (s *Handler) writeReminder(w http.ResponseWriter, r *http.Request, operatio
 		_, set := fields["snoozed_until"]
 		result, err = st.UpdatePersonReminderContext(ctx, id, store.PersonReminderUpdate{
 			Title: body.Title, DueDate: body.DueDate, SetSnoozedUntil: set, SnoozedUntil: body.SnoozedUntil})
-	default:
-		s.writeActivityError(w, store.ErrInvalidActivityRequest)
-		return
 	}
 	switch {
 	case err == nil:

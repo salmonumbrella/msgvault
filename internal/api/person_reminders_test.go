@@ -18,10 +18,14 @@ func TestPersonReminderRoutes(t *testing.T) {
 	f.server.cfg.HomeDir = t.TempDir()
 	path := fmt.Sprintf("/api/v1/people/%d/reminders", f.personID)
 
-	for _, q := range []string{"dry_run=", "dry_run=false&dry_run=true"} {
+	for _, q := range []string{"dry_run=", "dry_run=false&dry_run=true", "dry_run=true;preview=1"} {
 		resp := activityRequest(t, f.server, http.MethodPost, path+"?"+q, []byte(`{"text":"Send tomorrow"}`), true)
 		assert.Equal(t, http.StatusBadRequest, resp.Code, q)
 	}
+	before := activityRequest(t, f.server, http.MethodGet, "/api/v1/reminders", nil, true)
+	require.Equal(t, http.StatusOK, before.Code)
+	assert.Contains(t, before.Body.String(), `"reminders":[]`)
+
 	preview := activityRequest(t, f.server, http.MethodPost, path+"?dry_run=true",
 		[]byte(`{"text":"Send the deck tomorrow"}`), true)
 	require.Equal(t, http.StatusOK, preview.Code, preview.Body.String())

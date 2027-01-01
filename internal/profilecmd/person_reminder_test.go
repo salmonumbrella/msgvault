@@ -28,6 +28,10 @@ func TestPersonReminderAddPrintsDate(t *testing.T) {
 			return
 		case "GET /api/v1/reminders":
 			q := r.URL.Query()
+			if !q.Has("person_id") {
+				_, _ = w.Write([]byte(`{"reminders":[{"id":1,"person_id":7,"effective_date":"2026-10-20","title":"Call"}]}`))
+				return
+			}
 			assert.Equal(t, "2026-10-15", q.Get("due_on_or_before"))
 			assert.Equal(t, "7", q.Get("person_id"))
 			assert.Equal(t, "true", q.Get("include_completed"))
@@ -52,6 +56,7 @@ func TestPersonReminderAddPrintsDate(t *testing.T) {
 		return out.String()
 	}
 	assert.Equal(t, "Reminder 1: Send the deck, due Tue 2026-10-20\n", run("add", "7", "--text", "Send the deck next Tuesday"))
+	assert.Regexp(t, `2026-10-20\s+7\s+open\s+Call`, run("list"))
 	assert.JSONEq(t, `{"reminders":[]}`, run("list", "--person", "7", "--due-within-days", "0", "--all", "--json"))
 	assert.Equal(t, "Completed reminder 1: Send the deck\n", run("done", "1"))
 }
