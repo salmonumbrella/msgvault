@@ -848,6 +848,27 @@ func TestBackupCaptureFailsLoudlyAfterLogicalDeletion(t *testing.T) {
 	assert.Contains(createErr.Error(), hash)
 }
 
+// legacyCapture supplies the single attachment known to the pre-note-files archive.
+type legacyCapture struct {
+	backup.App
+
+	ref backup.ContentRef
+}
+
+func (a legacyCapture) FrozenView(s *backup.FrozenSession) backup.FrozenView {
+	return legacyView{a.App.FrozenView(s), a.ref}
+}
+
+type legacyView struct {
+	backup.FrozenView
+
+	ref backup.ContentRef
+}
+
+func (v legacyView) ContentInfo(context.Context) (*backup.ContentInfo, error) {
+	return &backup.ContentInfo{Refs: []backup.ContentRef{v.ref}, Rows: 1}, nil
+}
+
 func TestNoteFilePackedRestore(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
 		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
@@ -857,9 +878,12 @@ func TestNoteFilePackedRestore(t *testing.T) {
 			data := []byte("meeting")
 			hash := hashOf(data)
 			path := canonicalPath(hash)
+			app := backupapp.New("test")
+			var capture backup.App = app
 			opts := backup.CreateOptions{DBPath: f.dbPath, ContentDir: f.attDir, DataDir: f.dataDir}
 			if legacy {
 				f.addBlob(data, path)
+				capture = legacyCapture{app, backup.ContentRef{Hash: hash, StoragePath: path, Size: int64(len(data))}}
 				_, err := f.store.DB().ExecContext(ctx, "DROP TABLE daily_note_entry_files")
 				r.NoError(err)
 			} else {
@@ -873,8 +897,7 @@ func TestNoteFilePackedRestore(t *testing.T) {
 			}
 			repo, err := backup.Init(filepath.Join(t.TempDir(), "repo"))
 			r.NoError(err)
-			app := backupapp.New("test")
-			manifest, err := backup.Create(ctx, repo, app, opts)
+			manifest, err := backup.Create(ctx, repo, capture, opts)
 			r.NoError(err)
 			if !legacy {
 				stats, err := backupapp.ParseStats(manifest.Stats)

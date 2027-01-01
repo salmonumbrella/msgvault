@@ -125,14 +125,8 @@ type frozenView struct{ tx *sql.Tx }
 // capture re-derives the hash from the bytes), because importers may
 // namespace paths rather than use the plain "<aa>/<hash>" layout.
 func (v *frozenView) ContentInfo(ctx context.Context) (*backup.ContentInfo, error) {
-	hasFiles, err := packdb.HasNoteFiles(ctx, v.tx)
-	if err != nil {
-		return nil, err
-	}
-	files := "SELECT id, content_hash, size, storage_path FROM attachments WHERE " + store.ContentBearingAttachmentPredicate
-	if hasFiles {
-		files += " UNION ALL SELECT id, content_hash, size_bytes, storage_path FROM daily_note_entry_files"
-	}
+	files := "SELECT id, content_hash, size, storage_path FROM attachments WHERE " + store.ContentBearingAttachmentPredicate +
+		" UNION ALL SELECT id, content_hash, size_bytes, storage_path FROM daily_note_entry_files"
 	rows, err := v.tx.QueryContext(ctx,
 		"SELECT content_hash, COALESCE(MAX(size), -1), MIN(storage_path) FROM ("+files+") AS files GROUP BY content_hash ORDER BY MIN(id), content_hash")
 	if err != nil {

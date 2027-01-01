@@ -10,7 +10,6 @@ import (
 	"go.kenn.io/kit/packstore"
 	"go.kenn.io/msgvault/internal/export"
 	"go.kenn.io/msgvault/internal/store"
-	"go.kenn.io/msgvault/internal/store/packcatalog"
 	"go.kenn.io/msgvault/internal/testutil"
 )
 
@@ -28,29 +27,28 @@ func TestNoteFilePackedLiveness(t *testing.T) {
 			r.NoError(err)
 			note, err := st.CreateDailyNoteEntryContext(ctx, store.DailyNoteEntryInput{LocalDate: "2026-10-13", Body: "Meeting"})
 			r.NoError(err)
-			dir := t.TempDir()
-			layout, err := packstore.NewLayout(dir, packstore.LayoutOptions{Staging: packstore.StagingSameDirectory})
+			discard, err := st.CreateDailyNoteEntryContext(ctx, store.DailyNoteEntryInput{LocalDate: "2026-10-13", Body: "Discard"})
 			r.NoError(err)
-			catalog := packcatalog.NewMaintenance(st, dir)
-			m, err := packstore.NewMaintainer(catalog, layout, packstore.MaintainerOptions{})
-			r.NoError(err)
-			t.Cleanup(func() { r.NoError(m.Close()) })
+			layout, catalog, m := testutil.NewPackMaintainer(t, st)
 			var hash string
 			for _, body := range []string{"discard one", "discard two", "shared"} {
-				path, h, n, err := export.StoreAttachmentStream(ctx, dir, strings.NewReader(body), 100)
+				path, h, n, err := export.StoreAttachmentStream(ctx, layout.Root(), strings.NewReader(body), 100)
 				r.NoError(err)
-				r.NoError(st.UpsertAttachment(ctx, msg, body+".txt", "text/plain", path, h, int(n)))
+				entryID := discard.ID
 				if body == "shared" {
 					hash = h
-					_, err = st.AddDailyNoteEntryFileContext(ctx, note.ID, h, path, "plan.txt", "text/plain", n)
-					r.NoError(err)
+					entryID = note.ID
+					r.NoError(st.UpsertAttachment(ctx, msg, body+".txt", "text/plain", path, h, int(n)))
 				}
+				_, err = st.AddDailyNoteEntryFileContext(ctx, entryID, h, path, body+".txt", "text/plain", n)
+				r.NoError(err)
 			}
 			_, err = m.Pack(ctx, packstore.PackOptions{})
 			r.NoError(err)
 			old, err := catalog.GetAttachmentPackEntry(ctx, hash)
 			r.NoError(err)
 			r.NotNil(old)
+			r.NoError(st.DeleteDailyNoteEntryContext(ctx, discard.ID))
 			purge := func() { r.NoError(st.PurgeChannelContext(ctx, src.ID, "C01")) }
 			switch first {
 			case "note":
@@ -66,6 +64,10 @@ func TestNoteFilePackedLiveness(t *testing.T) {
 				r.NoError(err)
 			}
 			repack()
+			current, err := catalog.GetAttachmentPackEntry(ctx, hash)
+			r.NoError(err)
+			r.NotNil(current)
+			r.NotEqual(old.PackID, current.PackID)
 			got, _, err := m.Store().ReadBounded(ctx, packstore.Hash(hash), 100)
 			r.NoError(err)
 			r.Equal("shared", string(got))

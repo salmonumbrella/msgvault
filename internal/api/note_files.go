@@ -111,10 +111,8 @@ func (s *Server) uploadNoteFile(w http.ResponseWriter, r *http.Request, st noteF
 		apiwire.WriteError(w, http.StatusUnsupportedMediaType, "unsupported_file_type", "Only PDF, PNG, JPEG, GIF, WebP, text, Markdown and CSV files can be attached.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), operationGateWaitLimit)
-	defer cancel()
-	done, ok := s.beginLabeledOperationGateWork(ctx, operationGateLabelFromPath(r.URL.Path))
-	if !ok {
+	done, err := s.beginMutation(operationGateLabelFromPath(r.URL.Path))(r.Context())
+	if err != nil {
 		writeOperationGateBusy(w, r, s.operationGate)
 		return
 	}
