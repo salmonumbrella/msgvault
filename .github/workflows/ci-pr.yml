@@ -31,12 +31,30 @@ jobs:
           binaries: msgvault
           asset: msgvault_*[0-9]_linux_amd64.tar.gz
 
+  frontmatter:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: make docs-frontmatter
+        env:
+          FRONTMATTER_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+
   gate:
     name: CI gate
-    needs: [run, released-commands]
+    needs: [run, released-commands, frontmatter]
     if: always()
     runs-on: ${{ github.repository == 'kenn-io/msgvault' && 'namespace-profile-linux-1cpu' || 'ubuntu-latest' }}
     steps:
       - name: Check CI result
-        if: needs.run.result != 'success' || needs.released-commands.result != 'success'
+        if: needs.run.result != 'success' || needs.released-commands.result != 'success' || needs.frontmatter.result != 'success'
         run: exit 1
