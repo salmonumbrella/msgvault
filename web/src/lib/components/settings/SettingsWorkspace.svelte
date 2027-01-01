@@ -96,6 +96,8 @@
     onStatusChange = () => undefined,
     onDirectoryChange,
     onOpenPerson,
+    onOpenGroup,
+    onGroupDelete,
   }: {
     client: APIClient;
     operationsController: OperationsController;
@@ -111,6 +113,8 @@
     onStatusChange?: () => void;
     onDirectoryChange?: () => void | Promise<void>;
     onOpenPerson?: (personID: number) => void;
+    onOpenGroup?: (groupID: number) => void;
+    onGroupDelete?: (groupID: number) => void;
   } = $props();
 
   let settings = $state<SettingState[]>([]);
@@ -911,7 +915,7 @@
                 </div>
               </section>
               <PeopleInferenceSettings {client} controller={inference} {configSaving} bind:this={peopleInference} />
-              <PeopleCatalogSettings bind:this={peopleCatalog} {client} {onDirectoryChange} {onOpenPerson} onFieldsChanged={saved => {
+              <PeopleCatalogSettings bind:this={peopleCatalog} {client} {onDirectoryChange} {onOpenPerson} {onOpenGroup} {onGroupDelete} onFieldsChanged={saved => {
                 peopleInference?.refreshFields(saved);
                 void loadSettings(true);
               }} />

@@ -353,6 +353,7 @@ describe('Explore URL state', () => {
       directoryContactState: 'active',
       directoryCategory: 'friend',
       directoryOrganization: 'Example Co',
+      directoryGroup: 3,
       directoryPrimaryChannel: 'email',
       directoryLastContactAfter: '2026-01-01',
       directoryLastContactBefore: '2026-08-31',
@@ -372,6 +373,9 @@ describe('Explore URL state', () => {
       directorySort: 'last_contact_desc',
       directoryPersonID: 7
     });
+    expect(restored.directoryGroup).toBe(3);
+    // A link to another workspace leaves the People filter behind.
+    expect(parseExploreURLState(serializeExploreURLState({ ...restored, workspace: 'everything' })).directoryGroup).toBeNull();
   });
 
   it('round-trips normalized Operations filters and an opaque selected run without a cursor', () => {

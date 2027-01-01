@@ -1,8 +1,8 @@
 <script lang="ts">
   import { appShortcuts, ROOT_SCOPE, Button, ConfirmDialog, NumberInput, PageHeader, TextInput, SelectDropdown, type FilterDropdownSection } from '@kenn-io/kit-ui';
   import { RelationshipsHTTPRequestCadence as Cadence } from '../../api/generated/models/relationshipsHTTPRequestCadence';
-  import { DUE_WITHIN_MAX, validDueWithin } from '../../explore/models';
-  import { deletePerson } from '../../api/generated/api/api';
+  import { clearedPeopleFilters, DUE_WITHIN_MAX, validDueWithin } from '../../explore/models';
+  import { deletePerson, listPersonGroups } from '../../api/generated/api/api';
   import { onMount, tick, untrack } from 'svelte';
   import type { RelationshipsController, RelationshipsMergeContext } from '../../relationships/controller.svelte';
   import type { DirectoryController } from '../../directory/controller.svelte';
@@ -69,7 +69,7 @@
   let bulkIDs = $state<number[]>([]);
   let bulkCompleted = $state(0);
   let bulkContext = $state<ReturnType<RelationshipsController['personMergeContextSnapshot']>>();
-  const profileFilters = $derived(Boolean(urlState.directoryContactState || urlState.directoryCategory || urlState.directoryOrganization || urlState.directoryPrimaryChannel || urlState.directoryLastContactAfter || urlState.directoryLastContactBefore));
+  const profileFilters = $derived(Boolean(urlState.directoryContactState || urlState.directoryCategory || urlState.directoryOrganization || urlState.directoryGroup || urlState.directoryPrimaryChannel || urlState.directoryLastContactAfter || urlState.directoryLastContactBefore));
   const directoryMode = $derived(facet === 'people' && (saved || profileFilters));
   const rankedList = $derived(facet === 'people' && !directoryMode && sort === 'closest' && query.trim() === '');
   const cadenceBlocked = $derived(Boolean(cadence) && !rankedList);
@@ -93,7 +93,7 @@
   // History restoration replaces urlState even when the list scope is unchanged.
   const selectionScope = $derived(JSON.stringify([
     facet, query, sort, directoryMode, predicateKey, showAll, cadence, urlState.relationshipDueWithinDays, invalidDue,
-    urlState.directoryContactState, urlState.directoryCategory, urlState.directoryOrganization,
+    urlState.directoryContactState, urlState.directoryCategory, urlState.directoryOrganization, urlState.directoryGroup,
     urlState.directoryPrimaryChannel, urlState.directoryLastContactAfter, urlState.directoryLastContactBefore,
   ]));
   $effect(() => { void selectionScope; untrack(() => selection.clear()); });
@@ -155,7 +155,7 @@
     void tick().then(focusList);
   }
   function focusList(): void { root?.querySelector<HTMLElement>('[aria-label="People results"]')?.focus(); }
-  function reset(): void { onNavigate({ relationshipSaved: false, relationshipShowAll: false, relationshipCadence: '', relationshipDueWithinDays: null, directoryContactState: '', directoryCategory: '', directoryOrganization: '', directoryPrimaryChannel: '', directoryLastContactAfter: '', directoryLastContactBefore: '' }); }
+  function reset(): void { onNavigate(clearedPeopleFilters); }
   const filterSections = $derived<FilterDropdownSection[]>([{ items: [
     { id: 'duplicates', active: false, label: 'Possible duplicates', onSelect: () => onNavigate({ peopleDuplicates: true, identityState: 'candidate' }) },
     { id: 'saved', label: 'Saved', active: saved, closeOnSelect: false, onSelect: () => onNavigate({ relationshipSaved: !saved }) },
@@ -165,6 +165,19 @@
     id: `cadence-${option.value}`, label: option.label, active: cadence === option.value,
     onSelect: () => onNavigate({ relationshipCadence: cadence === option.value ? '' : option.value, relationshipDueWithinDays: null }),
   })) }] : [])]);
+  // The URL holds the group's ID; its chip says the name.
+  const groupID = $derived(urlState.directoryGroup);
+  let groupName = $state('');
+  $effect(() => {
+    const id = groupID;
+    groupName = '';
+    if (!id) return;
+    const abort = new AbortController();
+    void listPersonGroups({ ...page.client, signal: abort.signal }).then(({ data }) => {
+      if (!abort.signal.aborted) groupName = data?.groups.find(group => group.id === id)?.name ?? '';
+    }).catch(() => {});
+    return () => abort.abort();
+  });
   const chips = $derived([
     ...(cadence ? [{ id: 'cadence', label: `Keep in touch: ${cadenceOptions.find(option => option.value === cadence)?.label}`, onremove: clearCadence }] : []),
     ...(facet === 'people' ? [
@@ -172,6 +185,7 @@
       ...(showAll && rankedList ? [{ id: 'one-way', label: 'Including one-way senders', onremove: () => onShowAllChange(false) }] : []),
       ...(['directoryContactState', 'directoryCategory', 'directoryOrganization', 'directoryPrimaryChannel', 'directoryLastContactAfter', 'directoryLastContactBefore'] as const)
         .filter((key) => urlState[key]).map((key) => ({ id: key, label: key === 'directoryContactState' ? contactStateLabel(urlState[key]) : key === 'directoryPrimaryChannel' ? channelLabel(urlState[key]) : key === 'directoryLastContactAfter' ? `Last contacted after ${formatDay(urlState[key])}` : key === 'directoryLastContactBefore' ? `Last contacted before ${formatDay(urlState[key])}` : urlState[key], onremove: () => onNavigate({ [key]: '' }) })),
+      ...(groupID ? [{ id: 'directoryGroup', label: groupName || `Group ${groupID}`, onremove: () => onNavigate({ directoryGroup: null }) }] : []),
     ] : []),
   ]);
   function loadMore(): void { if (directoryMode) void directory.loadNextPage(); else void controller.loadMoreList(); }

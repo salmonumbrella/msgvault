@@ -43,6 +43,7 @@ export class DirectoryController {
   contactState = $state('');
   category = $state('');
   organization = $state('');
+  group = $state<number | null>(null);
   primaryChannel = $state('');
   lastContactAfter = $state('');
   lastContactBefore = $state('');
@@ -86,6 +87,7 @@ export class DirectoryController {
       this.contactState !== state.directoryContactState ||
       this.category !== state.directoryCategory ||
       this.organization !== state.directoryOrganization ||
+      this.group !== state.directoryGroup ||
       this.primaryChannel !== state.directoryPrimaryChannel ||
       this.lastContactAfter !== state.directoryLastContactAfter ||
       this.lastContactBefore !== state.directoryLastContactBefore ||
@@ -106,6 +108,7 @@ export class DirectoryController {
       this.contactState !== next.directoryContactState ||
       this.category !== next.directoryCategory ||
       this.organization !== next.directoryOrganization ||
+      this.group !== next.directoryGroup ||
       this.primaryChannel !== next.directoryPrimaryChannel ||
       this.lastContactAfter !== next.directoryLastContactAfter ||
       this.lastContactBefore !== next.directoryLastContactBefore ||
@@ -293,6 +296,7 @@ export class DirectoryController {
       directoryContactState: this.contactState,
       directoryCategory: this.category,
       directoryOrganization: this.organization,
+      directoryGroup: this.group,
       directoryPrimaryChannel: this.primaryChannel,
       directoryLastContactAfter: this.lastContactAfter,
       directoryLastContactBefore: this.lastContactBefore,
@@ -305,6 +309,7 @@ export class DirectoryController {
     this.contactState = state.directoryContactState;
     this.category = state.directoryCategory;
     this.organization = state.directoryOrganization;
+    this.group = state.directoryGroup;
     this.primaryChannel = state.directoryPrimaryChannel;
     this.lastContactAfter = state.directoryLastContactAfter;
     this.lastContactBefore = state.directoryLastContactBefore;
@@ -323,6 +328,7 @@ export class DirectoryController {
       ...(filters.directoryContactState ? { contact_state: filters.directoryContactState } : {}),
       ...(filters.directoryCategory ? { category: filters.directoryCategory } : {}),
       ...(filters.directoryOrganization ? { organization: filters.directoryOrganization } : {}),
+      ...(filters.directoryGroup ? { group: filters.directoryGroup } : {}),
       ...(filters.directoryPrimaryChannel ? { primary_channel: filters.directoryPrimaryChannel } : {}),
       ...(lastContactAfter ? { last_contact_after: lastContactAfter } : {}),
       ...(lastContactBefore ? { last_contact_before: lastContactBefore } : {}),
@@ -529,6 +535,7 @@ function sameDirectoryFilters(left: DirectoryURLState, right: DirectoryURLState)
     left.directoryContactState === right.directoryContactState &&
     left.directoryCategory === right.directoryCategory &&
     left.directoryOrganization === right.directoryOrganization &&
+    left.directoryGroup === right.directoryGroup &&
     left.directoryPrimaryChannel === right.directoryPrimaryChannel &&
     left.directoryLastContactAfter === right.directoryLastContactAfter &&
     left.directoryLastContactBefore === right.directoryLastContactBefore &&

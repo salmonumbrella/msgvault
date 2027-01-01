@@ -9,9 +9,10 @@
   import RelationshipsTab from '../directory/RelationshipsTab.svelte';
   import AttributeDefinitionDialog from '../directory/AttributeDefinitionDialog.svelte';
   import OrganizationsSettings from './OrganizationsSettings.svelte';
+  import PeopleGroupsSettings from './PeopleGroupsSettings.svelte';
   import { valueTypeOptions } from '../../directory/field-options';
   import InlineNotice from '../common/InlineNotice.svelte';
-  let { client, onDirectoryChange, onOpenPerson, onFieldsChanged }: { client: APIClient; onDirectoryChange?: () => void | Promise<void>; onOpenPerson?: (personID: number) => void; onFieldsChanged?: (saved?: { slug: string; sensitive: boolean }) => void } = $props();
+  let { client, onDirectoryChange, onOpenPerson, onOpenGroup, onGroupDelete, onFieldsChanged }: { client: APIClient; onDirectoryChange?: () => void | Promise<void>; onOpenPerson?: (personID: number) => void; onOpenGroup?: (groupID: number) => void; onGroupDelete?: (groupID: number) => void; onFieldsChanged?: (saved?: { slug: string; sensitive: boolean }) => void } = $props();
   const entities = new DirectoryEntityController(untrack(() => client), 0, { onDirectoryChange: () => onDirectoryChange?.() });
   const fields = new DirectoryProfileController(untrack(() => client), 0, { etags: {}, errors: {} });
   let query = $state('');
@@ -109,6 +110,7 @@
 </section>
 <OrganizationsSettings controller={entities} {onOpenPerson} />
 <RelationshipsTab {client} controller={entities} personID={0} catalogOnly />
+<PeopleGroupsSettings {client} {onOpenGroup} {onGroupDelete} />
 {#if creating}<AttributeDefinitionDialog controller={fields} onClose={() => creating = false} />{/if}
 {#if editing && deleting}
   <ConfirmDialog
