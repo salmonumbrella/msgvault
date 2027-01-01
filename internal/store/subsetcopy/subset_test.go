@@ -414,7 +414,7 @@ func TestSubsetPersonGroupMergeUndo(t *testing.T) {
 	require.NoError(err)
 	_, err = source.CreatePersonGroupContext(ctx, "Empty", "")
 	require.NoError(err)
-	_, err = source.AddPersonGroupMembersContext(ctx, group.ID, []int64{absorbed.ID})
+	_, err = source.AddPersonGroupMembersContext(ctx, group.ID, []int64{survivor.ID, absorbed.ID})
 	require.NoError(err)
 	merged, err := source.MergePersonsContext(ctx, store.PersonMergeRequest{
 		SurvivorID: survivor.ID, AbsorbedID: absorbed.ID,
@@ -447,7 +447,9 @@ func TestSubsetPersonGroupMergeUndo(t *testing.T) {
 	require.True(split.ExactReversal)
 	restored, err := destination.ListPersonGroupsForPersonContext(ctx, split.NewPerson.ID)
 	require.NoError(err)
-	require.Equal(groups, restored)
+	require.Len(restored, 1)
+	require.Equal(group.ID, restored[0].ID)
+	require.Equal(2, restored[0].MemberCount)
 }
 
 func TestSubsetPersonMergePacketWithAbsorbedSplitResultIsOmitted(t *testing.T) {

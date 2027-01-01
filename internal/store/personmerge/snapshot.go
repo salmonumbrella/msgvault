@@ -904,7 +904,7 @@ func tableProvenance(table string) ProvenanceKind {
 		PersonRelationshipReviewsTableName, IdentityMatchCandidatesTableName,
 		"identity_match_candidate_redirects", IdentityMatchCandidateSourcesTableName,
 		IdentityMatchEvidenceTableName, IdentityMatchEvidenceSourcesTableName, "person_merges",
-		ReviewCandidatesTableName, "daily_note_entry_persons", "person_group_members":
+		ReviewCandidatesTableName, "daily_note_entry_persons":
 		return InboundReference
 	default:
 		return AbsorbedProfile

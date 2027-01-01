@@ -40,7 +40,7 @@ func personGroupIcon(icon string) string {
 
 func queryPersonGroups(ctx context.Context, q dbcore.Querier, where string, args ...any) ([]PersonGroup, error) {
 	rows, err := q.QueryContext(ctx, `SELECT g.id, g.name, g.icon, g.position,
-		(SELECT COUNT(*) FROM person_group_members m WHERE m.group_id = g.id),
+		(SELECT COUNT(DISTINCT m.person_id) FROM person_group_members m WHERE m.group_id = g.id),
 		g.created_at, g.updated_at FROM person_groups g `+where+` ORDER BY g.position, g.id`, args...)
 	if err != nil {
 		return nil, err
@@ -207,13 +207,16 @@ func (s *Store) changePersonGroupMembers(ctx context.Context, groupID int64, per
 				return err
 			}
 			query = `INSERT INTO person_group_members (group_id, person_id)
-				SELECT ?, id FROM persons WHERE id IN (` + params + `)
-				ON CONFLICT (group_id, person_id) DO NOTHING RETURNING person_id`
+				SELECT g.id, p.id FROM person_groups g CROSS JOIN persons p
+				WHERE g.id = ? AND p.id IN (` + params + `)
+				  AND NOT EXISTS (SELECT 1 FROM person_group_members m
+				                  WHERE m.group_id = g.id AND m.person_id = p.id)
+				RETURNING person_id`
 		}
 		var err error
 		changed, err = dbcore.QueryIDs(ctx, tx, []int64{}, query, appendInt64Args([]any{groupID}, ids)...)
 		return err
 	})
 	slices.Sort(changed)
-	return changed, err
+	return slices.Compact(changed), err
 }

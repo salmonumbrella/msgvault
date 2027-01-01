@@ -1291,18 +1291,29 @@ func TestCardDAVApplyMissingOwnerConflictCaptureRollsBackWholePlan(t *testing.T)
 }
 
 func TestCardDAVRemoteChangesIgnoreDeliveryPolicyOwnership(t *testing.T) {
-	testCardDAVRemoteEdit(t, false)
+	testCardDAVRemoteEdit(t, false, false)
 }
 
 func TestCardDAVPersonGroupAllowsRemoteEditsAndPreventsDeletion(t *testing.T) {
-	testCardDAVRemoteEdit(t, true)
+	testCardDAVRemoteEdit(t, true, false)
 }
 
-func testCardDAVRemoteEdit(t *testing.T, grouped bool) {
+func TestCardDAVPersonGroupPreservesOwnerEdits(t *testing.T) {
+	testCardDAVRemoteEdit(t, true, true)
+}
+
+func testCardDAVRemoteEdit(t *testing.T, grouped, edited bool) {
 	t.Helper()
 	assert, require := assert.New(t), require.New(t)
 	st, account, book := storetest.NewCardDAVStore(t)
 	input := carddavfixture.RemoteResource(book.CanonicalURL+"alice.vcf", "remote-alice", "Alice", "alice@example.test", `"one"`)
+	setPhone := func(card *carddavrecord.RemoteResource, phone string) {
+		card.Phones = []string{phone}
+		card.RemoteBody = bytes.Replace(card.RemoteBody, []byte("END:VCARD"), []byte("TEL:"+phone+"\r\nEND:VCARD"), 1)
+	}
+	if grouped {
+		setPhone(&input, "+12025550101")
+	}
 	_, err := st.ApplyCardDAVSyncPlanContext(t.Context(), carddavrecord.SyncPlan{
 		AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
 		SyncRevision: book.SyncRevision, ReplaceAll: true, Upserts: []carddavrecord.RemoteResource{input},
@@ -1313,6 +1324,10 @@ func testCardDAVRemoteEdit(t *testing.T, grouped bool) {
 	require.NotNil(resource.PersonID)
 	person, err := st.GetPersonContext(t.Context(), *resource.PersonID)
 	require.NoError(err)
+	if edited {
+		_, err = st.UpdatePersonDisplayNameContext(t.Context(), person.ID, person.Revision, new("Local Alice"))
+		require.NoError(err)
+	}
 	var groupID int64
 	if grouped {
 		group, err := st.CreatePersonGroupContext(t.Context(), "Board", "")
@@ -1320,6 +1335,12 @@ func testCardDAVRemoteEdit(t *testing.T, grouped bool) {
 		_, err = st.AddPersonGroupMembersContext(t.Context(), group.ID, []int64{person.ID})
 		require.NoError(err)
 		groupID = group.ID
+		var publications, work int
+		require.NoError(st.DB().QueryRowContext(t.Context(), `SELECT
+			(SELECT COUNT(*) FROM carddav_publications),
+			(SELECT COUNT(*) FROM person_enrichment_work)`).Scan(&publications, &work))
+		assert.Zero(publications)
+		assert.Zero(work)
 	} else {
 		state, err := st.GetDeliveryPolicyContext(t.Context(), store.DeliveryPolicyQuery{PersonUID: person.VCardUID, Endpoint: "alice@example.test"})
 		require.NoError(err)
@@ -1333,19 +1354,45 @@ func testCardDAVRemoteEdit(t *testing.T, grouped bool) {
 	books, err := carddavrepo.New(st.Core()).ListAddressBooks(t.Context(), carddavrecord.AllAccounts)
 	require.NoError(err)
 	changed := carddavfixture.RemoteResource(input.Href, "remote-alice", "Alice", "alice-new@example.test", `"two"`)
+	if grouped {
+		changed = carddavfixture.RemoteResource(input.Href, "remote-alice", "Alice", input.Emails[0], `"two"`)
+		setPhone(&changed, "+12025550102")
+	}
 	changed.SemanticHash = "semantic-remote-alice-changed"
-	_, err = st.ApplyCardDAVSyncPlanContext(t.Context(), carddavrecord.SyncPlan{
+	plan := carddavrecord.SyncPlan{
 		AddressBookID: book.ID, ConnectionGeneration: account.ConnectionGeneration,
 		SyncRevision: books[0].SyncRevision, ReplaceAll: true, Upserts: []carddavrecord.RemoteResource{changed},
-	})
+	}
+	if edited {
+		local, err := st.LoadPersonVCardSnapshotContext(t.Context(), person.ID)
+		require.NoError(err)
+		conflict := carddavfixture.ConflictCapture(resource)
+		conflict.LocalHash = local.Fingerprint
+		conflict.LocalBody = bytes.Replace(input.RemoteBody, []byte("FN:Alice"), []byte("FN:Local Alice"), 1)
+		conflict.RemoteBody = changed.RemoteBody
+		plan.Conflicts = []carddavrecord.ConflictCapture{conflict}
+	}
+	_, err = st.ApplyCardDAVSyncPlanContext(t.Context(), plan)
 	require.NoError(err)
 	points, err := st.ListPersonContactPointsContext(t.Context(), person.ID, true)
 	require.NoError(err)
-	assert.Equal([]string{"alice-new@example.test"}, contactPointValues(points))
 
 	if !grouped {
+		assert.Equal([]string{"alice-new@example.test"}, contactPointValues(points))
 		return
 	}
+	if edited {
+		conflicts, err := carddavrepo.New(st.Core()).ListConflicts(t.Context(), true, carddavrecord.AllAccounts)
+		require.NoError(err)
+		require.Len(conflicts, 1)
+		after, err := st.GetPersonContext(t.Context(), person.ID)
+		require.NoError(err)
+		require.NotNil(after.DisplayName)
+		assert.Equal("Local Alice", *after.DisplayName)
+		assert.ElementsMatch([]string{input.Emails[0], input.Phones[0]}, contactPointValues(points))
+		return
+	}
+	assert.ElementsMatch([]string{input.Emails[0], changed.Phones[0]}, contactPointValues(points))
 	books, err = carddavrepo.New(st.Core()).ListAddressBooks(t.Context(), carddavrecord.AllAccounts)
 	require.NoError(err)
 	require.Len(books, 1)

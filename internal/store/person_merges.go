@@ -444,11 +444,6 @@ func (s *Store) mergePersonsOnce(
 		); err != nil {
 			return err
 		}
-		if err := s.reconcilePersonGroupMembersTx(
-			ctx, tx, mergeID, survivor.ID, absorbed.ID,
-		); err != nil {
-			return err
-		}
 		if err := s.reconcilePersonDailyNotesTx(
 			ctx, tx, mergeID, survivor.ID, absorbed.ID,
 		); err != nil {
@@ -1031,6 +1026,10 @@ func (s *Store) moveCorePersonProfileTx(
 		    updated_at = `+s.dialect.Now()+`
 		WHERE person_id = ?`, survivorID, survivorUID, absorbedID); err != nil {
 		return fmt.Errorf("move absorbed vCard resources: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE person_group_members SET person_id = ?
+		WHERE person_id = ?`, survivorID, absorbedID); err != nil {
+		return fmt.Errorf("move absorbed group memberships: %w", err)
 	}
 	return nil
 }
@@ -2189,37 +2188,6 @@ func (s *Store) reconcilePersonIdentityCandidatesTx(
 			); err != nil {
 				return err
 			}
-		}
-	}
-	return nil
-}
-
-func (s *Store) reconcilePersonGroupMembersTx(
-	ctx context.Context, tx *loggedTx, mergeID, survivorID, absorbedID int64,
-) error {
-	ids, err := personMergeRowIDsTx(ctx, tx, `SELECT id FROM person_group_members WHERE person_id = ? ORDER BY id`, absorbedID)
-	if err != nil {
-		return fmt.Errorf("load absorbed group memberships: %w", err)
-	}
-	for _, id := range ids {
-		var duplicate sql.NullInt64
-		if err := tx.QueryRowContext(ctx, `SELECT kept.id FROM person_group_members incoming
-			LEFT JOIN person_group_members kept ON kept.group_id = incoming.group_id AND kept.person_id = ?
-			WHERE incoming.id = ?`,
-			survivorID, id).Scan(&duplicate); err != nil {
-			return fmt.Errorf("find duplicate group membership: %w", err)
-		}
-		action, currentID := "repointed", id
-		if duplicate.Valid {
-			action, currentID = personMergeActionDeduplicated, duplicate.Int64
-			if _, err := tx.ExecContext(ctx, `DELETE FROM person_group_members WHERE id = ?`, id); err != nil {
-				return fmt.Errorf("delete duplicate group membership: %w", err)
-			}
-		} else if _, err := tx.ExecContext(ctx, `UPDATE person_group_members SET person_id = ? WHERE id = ?`, survivorID, id); err != nil {
-			return fmt.Errorf("repoint group membership: %w", err)
-		}
-		if err := s.setPersonMergeRowDispositionTx(ctx, tx, mergeID, "person_group_members", id, action, &currentID); err != nil {
-			return err
 		}
 	}
 	return nil

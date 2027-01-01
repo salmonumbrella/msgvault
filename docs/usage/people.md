@@ -545,8 +545,11 @@ to add people. Append `/remove` to that path to remove them. Each request takes
 1 to 500 IDs and returns only the IDs that changed. An unknown person blocks
 the whole addition. Removal ignores unknown IDs.
 
-Merging profiles keeps their combined groups. Undoing a merge restores the
-original memberships unless you removed them or deleted the group afterward.
+Merging profiles keeps each group once, even if both people belonged to it.
+Undoing the merge restores each person’s memberships unless you removed them
+or deleted the group afterward. If a split returns only some of the absorbed
+person’s addresses, their memberships stay with the merged profile. This also
+applies if an earlier split already returned some of those addresses.
 
 ## Keep private notes
 

@@ -3,6 +3,7 @@ package directorytest
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -114,118 +115,121 @@ func TestPersonGroupMembers(t *testing.T) {
 }
 
 func TestPersonGroupMergeUndo(t *testing.T) {
-	for _, mode := range []string{
-		"exact", "deleted", "readded", "same-newest", "same-oldest",
-		"chain", "chain-delete", "chain-remove", "overlap", "overlap-delete", "overlap-remove",
+	type merge struct{ from, into string }
+	type undo struct {
+		source, restore, want string
+		partial               bool
+	}
+	chain := []merge{{"D", "B"}, {"B", "A"}}
+	same := []merge{{"B", "A"}, {"C", "A"}}
+	empty := []undo{{"A", "BD", "", false}, {"B", "D", "", false}}
+	for _, tc := range []struct {
+		name, members string
+		merges        []merge
+		edit          string
+		undos         []undo
+	}{
+		{"shared-inner", "ABC", []merge{{"C", "B"}, {"B", "A"}}, "", []undo{{"A", "C", "AC", false}}},
+		{"separate-branches", "BD", []merge{{"D", "A"}, {"B", "C"}, {"C", "A"}}, "", []undo{{"A", "D", "AD", false}, {"A", "B", "BD", false}}},
+		{"nested", "CD", []merge{{"D", "B"}, {"B", "A"}, {"C", "A"}}, "", []undo{{"A", "BD", "AB", false}, {"B", "D", "AD", false}}},
+		{"newest-first", "BC", same, "", []undo{{"A", "C", "AC", false}, {"A", "B", "BC", false}}},
+		{"oldest-first", "BC", same, "", []undo{{"A", "B", "AB", false}, {"A", "C", "BC", true}}},
+		{"chain", "D", chain, "", []undo{{"A", "BD", "B", false}, {"B", "D", "D", false}}},
+		{"inner-first", "BD", chain, "", []undo{{"A", "D", "AD", false}, {"A", "B", "AD", true}}},
+		{"chain-remove", "D", chain, "remove", empty},
+		{"chain-delete", "D", chain, "delete", empty},
+		{"overlap-remove", "AD", chain, "remove", empty},
+		{"overlap-delete", "AD", chain, "delete", empty},
+		{"readded", "B", []merge{{"B", "A"}}, "readd", []undo{{"A", "B", "A", false}}},
 	} {
-		t.Run(mode, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ctx, st := t.Context(), storetest.New(t).Store
 			require, assert := require.New(t), assert.New(t)
-			merge := func(key string, survivor, absorbed store.Person) *store.PersonMergeResult {
-				t.Helper()
-				result, err := st.MergePersonsContext(ctx, store.PersonMergeRequest{
-					SurvivorID: survivor.ID, AbsorbedID: absorbed.ID, ExpectedSurvivorRevision: survivor.Revision,
-					ExpectedAbsorbedRevision: absorbed.Revision, IdempotencyKey: key, Actor: "test"})
-				require.NoError(err)
-				return result
-			}
-			undo := func(key string, source store.Person, mergeID int64, absorbed store.Person) *store.PersonSplitResult {
-				t.Helper()
-				result, err := st.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
-					SourcePersonID: source.ID, MergeID: mergeID, ParticipantIDs: absorbed.ParticipantIDs,
-					ExpectedSourceRevision: source.Revision, IdempotencyKey: key, Actor: "test"})
-				require.NoError(err)
-				return result
-			}
-			check := func(person store.Person, ids ...int64) []store.PersonGroup {
-				t.Helper()
-				groups, err := st.ListPersonGroupsForPersonContext(ctx, person.ID)
-				require.NoError(err)
-				var got []int64
-				for _, g := range groups {
-					got = append(got, g.ID)
-				}
-				assert.Equal(ids, got)
-				return groups
-			}
-			a := storetest.MustPromotedPerson(ctx, t, st, "a@example.com", "A")
-			b := storetest.MustPromotedPerson(ctx, t, st, "b@example.com", "B")
-			shared, err := st.CreatePersonGroupContext(ctx, "Shared", "")
-			require.NoError(err)
 			board, err := st.CreatePersonGroupContext(ctx, "Board", "")
 			require.NoError(err)
-			_, err = st.AddPersonGroupMembersContext(ctx, shared.ID, []int64{a.ID, b.ID})
-			require.NoError(err)
-			_, err = st.AddPersonGroupMembersContext(ctx, board.ID, []int64{b.ID})
-			require.NoError(err)
-			first := merge("first", *a, *b)
-			source := first.Person
-			groups, err := st.ListPersonGroupsForPersonContext(ctx, source.ID)
-			require.NoError(err)
-			require.Len(groups, 2)
-			assert.Equal(1, groups[0].MemberCount)
-			assert.Equal(1, groups[1].MemberCount)
-			wantA, wantB := []int64{shared.ID}, []int64{shared.ID, board.ID}
-			switch mode {
-			case "deleted":
-				require.NoError(st.DeletePersonGroupContext(ctx, board.ID))
-				wantB = wantA
-			case "readded":
-				_, err = st.RemovePersonGroupMembersContext(ctx, board.ID, []int64{source.ID})
-				require.NoError(err)
-				_, err = st.AddPersonGroupMembersContext(ctx, board.ID, []int64{source.ID})
-				require.NoError(err)
-				wantA, wantB = wantB, wantA
-			case "same-newest", "same-oldest":
-				c := storetest.MustPromotedPerson(ctx, t, st, "c@example.com", "C")
-				_, err = st.AddPersonGroupMembersContext(ctx, board.ID, []int64{c.ID})
-				require.NoError(err)
-				second := merge("second", source, *c)
-				source = second.Person
-				wantC := []int64{board.ID}
-				if mode == "same-oldest" {
-					first, second = second, first
-					b, c = c, b
-					wantB, wantC = wantC, wantB
+			people := map[string]store.Person{}
+			participants := map[string][]int64{}
+			for _, m := range tc.merges {
+				for _, name := range []string{m.from, m.into} {
+					if _, ok := people[name]; ok {
+						continue
+					}
+					p := storetest.MustPromotedPerson(ctx, t, st, name+"@example.com", name)
+					people[name], participants[name] = *p, p.ParticipantIDs
+					if strings.Contains(tc.members, name) {
+						_, err := st.AddPersonGroupMembersContext(ctx, board.ID, []int64{p.ID})
+						require.NoError(err)
+					}
 				}
-				split := undo("undo-one", source, second.Merge.ID, *c)
-				assert.True(split.ExactReversal)
-				check(split.SourcePerson, shared.ID, board.ID)
-				check(split.NewPerson, wantC...)
-				source = split.SourcePerson
-			case "chain", "overlap", "chain-delete", "chain-remove", "overlap-delete", "overlap-remove":
-				c := storetest.MustPromotedPerson(ctx, t, st, "c@example.com", "C")
-				var wantC []int64
-				if mode == "overlap" || mode == "overlap-delete" || mode == "overlap-remove" {
-					_, err = st.AddPersonGroupMembersContext(ctx, board.ID, []int64{c.ID})
-					require.NoError(err)
-					wantC = []int64{board.ID}
-				}
-				second := merge("second", *c, source)
-				switch mode {
-				case "chain-delete", "overlap-delete":
-					wantC = nil
-					require.NoError(st.DeletePersonGroupContext(ctx, board.ID))
-					wantB = wantA
-				case "chain-remove", "overlap-remove":
-					wantC = nil
-					_, err = st.RemovePersonGroupMembersContext(ctx, board.ID, []int64{c.ID})
-					require.NoError(err)
-					wantB = wantA
-				}
-				split := undo("undo-one", second.Person, second.Merge.ID, source)
-				assert.Equal(mode != "overlap-delete" && mode != "overlap-remove", split.ExactReversal)
-				check(split.SourcePerson, wantC...)
-				source = split.NewPerson
 			}
-			split := undo("undo-last", source, first.Merge.ID, *b)
-			// Undoing B first breaks the survivor lineage recorded by the C merge.
-			assert.Equal(mode != "same-oldest" && mode != "overlap-delete" && mode != "overlap-remove", split.ExactReversal)
-			groups = check(split.SourcePerson, wantA...)
-			require.NotEmpty(groups)
-			assert.Equal(2, groups[0].MemberCount)
-			check(split.NewPerson, wantB...)
+			mergeIDs := map[string]int64{}
+			for _, m := range tc.merges {
+				from, into := people[m.from], people[m.into]
+				result, err := st.MergePersonsContext(ctx, store.PersonMergeRequest{
+					SurvivorID: into.ID, AbsorbedID: from.ID, ExpectedSurvivorRevision: into.Revision,
+					ExpectedAbsorbedRevision: from.Revision, IdempotencyKey: "merge-" + m.from, Actor: "test"})
+				require.NoError(err)
+				mergeIDs[m.from], people[m.into] = result.Merge.ID, result.Person
+				delete(people, m.from)
+			}
+			if tc.edit == "delete" {
+				require.NoError(st.DeletePersonGroupContext(ctx, board.ID))
+			} else if tc.edit != "" {
+				ids := []int64{people["A"].ID}
+				groups, err := st.ListPersonGroupsForPersonContext(ctx, ids[0])
+				require.NoError(err)
+				require.Len(groups, 1)
+				assert.Equal(1, groups[0].MemberCount)
+				added, err := st.AddPersonGroupMembersContext(ctx, board.ID, ids)
+				require.NoError(err)
+				assert.Equal([]int64{}, added)
+				changed, err := st.RemovePersonGroupMembersContext(ctx, board.ID, ids)
+				require.NoError(err)
+				assert.Equal(ids, changed)
+				if tc.edit == "readd" {
+					_, err = st.AddPersonGroupMembersContext(ctx, board.ID, ids)
+					require.NoError(err)
+				}
+			}
+			for _, u := range tc.undos {
+				// The first letter identifies the merge. Include only addresses still on the source.
+				name, source := u.restore[:1], people[u.source]
+				var ids []int64
+				for letter := range strings.SplitSeq(u.restore, "") {
+					ids = append(ids, participants[letter]...)
+				}
+				split, err := st.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
+					SourcePersonID: source.ID, MergeID: mergeIDs[name], ParticipantIDs: ids,
+					ExpectedSourceRevision: source.Revision, IdempotencyKey: "undo-" + name, Actor: "test"})
+				require.NoError(err)
+				assert.Equal(!u.partial, split.ExactReversal)
+				if tc.name == "inner-first" && u.partial {
+					assert.True(slices.ContainsFunc(split.AmbiguousRows, func(row store.PersonMergeRowRef) bool {
+						return row.TableName == "person_group_members"
+					}))
+				}
+				people[u.source], people[name] = split.SourcePerson, split.NewPerson
+				var members []string
+				for label, person := range people {
+					groups, err := st.ListPersonGroupsForPersonContext(ctx, person.ID)
+					require.NoError(err)
+					if len(groups) > 0 {
+						require.Len(groups, 1)
+						assert.Equal(board.ID, groups[0].ID)
+						members = append(members, label)
+					}
+				}
+				assert.ElementsMatch(strings.Split(u.want, ""), members, "after undoing %s", name)
+				groups, err := st.ListPersonGroupsContext(ctx)
+				require.NoError(err)
+				if tc.edit == "delete" {
+					assert.Empty(groups)
+				} else {
+					require.Len(groups, 1)
+					assert.Equal(len(u.want), groups[0].MemberCount)
+				}
+			}
 		})
 	}
 }

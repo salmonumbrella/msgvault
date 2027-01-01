@@ -219,27 +219,14 @@ func (s *Handler) handleDeletePersonGroup(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Handler) handleAddPersonGroupMembers(w http.ResponseWriter, r *http.Request) {
-	groups, ok := s.personGroupStore(w)
-	if !ok {
-		return
-	}
-	id, ok := personMergePositivePathID(w, r, "group_id", "invalid_person_group", "Group ID")
-	if !ok {
-		return
-	}
-	var req PersonGroupMembersRequest
-	if !DecodePersonRequest(w, r, &req) {
-		return
-	}
-	result, err := groups.AddPersonGroupMembersContext(r.Context(), id, req.PersonIDs)
-	if err != nil {
-		s.writePersonGroupError(w, err)
-		return
-	}
-	apiwire.WriteJSON(w, http.StatusOK, AddedPersonGroupMembers{AddedPersonIDs: result})
+	s.changePersonGroupMembers(w, r, true)
 }
 
 func (s *Handler) handleRemovePersonGroupMembers(w http.ResponseWriter, r *http.Request) {
+	s.changePersonGroupMembers(w, r, false)
+}
+
+func (s *Handler) changePersonGroupMembers(w http.ResponseWriter, r *http.Request, add bool) {
 	groups, ok := s.personGroupStore(w)
 	if !ok {
 		return
@@ -252,9 +239,17 @@ func (s *Handler) handleRemovePersonGroupMembers(w http.ResponseWriter, r *http.
 	if !DecodePersonRequest(w, r, &req) {
 		return
 	}
-	result, err := groups.RemovePersonGroupMembersContext(r.Context(), id, req.PersonIDs)
+	change := groups.RemovePersonGroupMembersContext
+	if add {
+		change = groups.AddPersonGroupMembersContext
+	}
+	result, err := change(r.Context(), id, req.PersonIDs)
 	if err != nil {
 		s.writePersonGroupError(w, err)
+		return
+	}
+	if add {
+		apiwire.WriteJSON(w, http.StatusOK, AddedPersonGroupMembers{AddedPersonIDs: result})
 		return
 	}
 	apiwire.WriteJSON(w, http.StatusOK, RemovedPersonGroupMembers{RemovedPersonIDs: result})
