@@ -7,7 +7,9 @@
   import workerURL from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
   import { onMount, tick } from 'svelte';
   import '../../map/maplibre.css';
+  import type { MapPeopleResponse } from '../../api/generated/models/mapPeopleResponse';
   import type { PlacedPerson } from '../../api/generated/models/placedPerson';
+  import { addBasemap, colorScheme, outlineColors, paintBasemap } from '../../map/basemap';
   import { frame, listOrder, placeName, urgentFact, type Bounds, type Camera } from '../../map/view';
   import IdentityAvatar from '../common/IdentityAvatar.svelte';
 
@@ -36,6 +38,8 @@
 
   interface Props {
     world: FeatureCollection;
+    /** `local` draws the daemon's map file over the outline. */
+    basemap: MapPeopleResponse['basemap'];
     people: PlacedPerson[];
     /** The view to open on; without one the map fits `framed`. */
     camera: Camera | null;
@@ -48,7 +52,7 @@
     onFailed: () => void;
   }
 
-  let { world, people, camera, framed, ringID, onMove, onOpenPerson, onUnsupported, onFailed }: Props = $props();
+  let { world, basemap, people, camera, framed, ringID, onMove, onOpenPerson, onUnsupported, onFailed }: Props = $props();
 
   let host: HTMLDivElement;
   let pinLayer: HTMLDivElement;
@@ -272,7 +276,10 @@
 
   onMount(() => {
     setWorkerUrl(workerURL);
-    const colors = () => COLORS.map(([layer, property, token]) => [layer, property, themeColor(token)] as const);
+    const colors = () => {
+      const local = basemap === 'local' ? outlineColors(colorScheme()) : [];
+      return COLORS.map(([layer, property, token], index) => [layer, property, local[index] ?? themeColor(token)] as const);
+    };
     const [sea, land, borders] = colors().map(([, , color]) => color);
     let instance: MapLibreMap;
     try {
@@ -329,12 +336,22 @@
       const center = instance.getCenter().wrap();
       onMove([west, south, east, north], [center.lng, center.lat, instance.getZoom()]);
     };
+    // The scheme the local map is drawn in, once it is added.
+    let drawn: ReturnType<typeof addBasemap> | undefined;
     const paint = () => {
       for (const [layer, property, color] of colors()) instance.setPaintProperty(layer, property, color);
+      if (drawn && drawn !== colorScheme()) {
+        drawn = colorScheme();
+        paintBasemap(instance, drawn);
+      }
     };
     const theme = new MutationObserver(() => { if (instance.getLayer('borders')) paint(); });
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-kit-theme', 'style'] });
-    instance.on('load', () => { source = instance.getSource('people'); });
+    instance.on('load', () => {
+      source = instance.getSource('people');
+      // Added once the outline is up, so a broken map file leaves the outline instead of failing the page.
+      if (basemap === 'local') drawn = addBasemap(instance);
+    });
     instance.on('error', (event) => {
       console.error(event.error);
       if (!source) onFailed();
@@ -342,6 +359,8 @@
     instance.on('move', () => moves++);
     instance.on('moveend', report);
     instance.on('idle', readGroups);
+    // Idle also waits for streets, and the pins shouldn't.
+    instance.on('sourcedata', (event) => { if (event.sourceId === 'people') readGroups(); });
     instance.on('click', (event) => {
       if (!pinLayer.contains(event.originalEvent.target as Node)) card = null;
     });
@@ -391,7 +410,7 @@
 
 <div class="map-canvas">
   <div class="host" bind:this={host}></div>
-  <p class="credits">Map data: Natural Earth, GeoNames</p>
+  <p class="credits">Map data: {basemap === 'local' ? '© OpenStreetMap contributors, ' : ''}Natural Earth, GeoNames</p>
   <!-- MapLibre moves these two into the map, which owns where they sit. -->
   <div hidden>
     <div class="pins" bind:this={pinLayer}>

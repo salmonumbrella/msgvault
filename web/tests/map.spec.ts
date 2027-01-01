@@ -1,7 +1,8 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { exploreHistoryState } from './explore-state';
-import { setKitTheme, stubOperationStatus } from './kit-ui';
+import { expectKitTheme, setKitTheme, stubOperationStatus } from './kit-ui';
+import { townArchive } from './pmtiles-fixture';
 
 const lisbon = { longitude: -9.1393, latitude: 38.7223, address: '', matched_place: 'Lisbon, Portugal', pin_source: 'town_center' };
 const people = [
@@ -33,7 +34,7 @@ test.beforeEach(async ({ page, baseURL }) => {
   await page.route('**/api/v1/saved-views', (route) => route.fulfill({ json: { saved_views: [] } }));
   await page.route('**/api/v1/explore', (route) => route.fulfill({ json: { rows: [], total_count: 0, cache_revision: 'map', search_provenance: {} } }));
   await stubOperationStatus(page);
-  await page.route('**/api/v1/map/people', (route) => route.fulfill({ json: { people } }));
+  await page.route('**/api/v1/map/people', (route) => route.fulfill({ json: { people, basemap: 'outline' } }));
 });
 
 test.afterEach(() => expect(problems).toEqual([]));
@@ -289,6 +290,77 @@ for (const theme of ['light', 'dark'] as const) {
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   });
 }
+
+/** A 1×1 PNG, standing in for the sprite sheet. */
+const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNgAAIAAAUAAen63NgAAAAASUVORK5CYII=', 'base64');
+const mapFiles = /\/api\/v1\/map\/(basemap|fonts|sprites)/;
+
+/** Serves a local basemap as the daemon does, once `ready`, and lists the map files the page asks for. */
+async function serveBasemap(page: Page, archive: Buffer, ready = Promise.resolve()): Promise<string[]> {
+  const asked: string[] = [];
+  await page.route('**/api/v1/map/people', (route) => route.fulfill({ json: { people, basemap: 'local' } }));
+  await page.route(mapFiles, async (route) => {
+    const path = decodeURIComponent(new URL(route.request().url()).pathname).replace('/api/v1/map/', '');
+    asked.push(path);
+    if (path === 'basemap.pmtiles') {
+      await ready;
+      const [, from, to] = /bytes=(\d+)-(\d+)/.exec(route.request().headers()['range']!)!;
+      const body = archive.subarray(Number(from), Number(to) + 1);
+      const range = `bytes ${from}-${Number(from) + body.length - 1}/${archive.length}`;
+      return route.fulfill({ status: 206, headers: { 'Content-Range': range }, body });
+    }
+    if (path.endsWith('.json')) return route.fulfill({ json: {} });
+    // An empty body is a font with no letters.
+    return route.fulfill({ body: path.endsWith('.png') ? pixel : '' });
+  });
+  return asked;
+}
+
+test('draws the local basemap and keeps the pins, card and view through a theme switch', async ({ page }) => {
+  const asked = await serveBasemap(page, townArchive());
+  await openMap(page);
+  await expect(map(page)).toContainText('Map data: © OpenStreetMap contributors, Natural Earth, GeoNames');
+  // Only the town in the archive has a name to draw, so asking for its letters means the archive was read.
+  await expect.poll(() => asked).toContain('fonts/Noto Sans Regular/0-255.pbf');
+  expect(asked).toContain('sprites/light.json');
+
+  await pin(page, '4 people, zoom in').click();
+  await pin(page, '3 people here, list them').click();
+  await card(page).getByRole('button', { name: 'Bo Sample' }).click();
+  await expect(card(page)).toContainText('Lisbon, Portugal · town center');
+  const zoom = await savedZoom(page);
+
+  // The system's scheme changes, which leaves focus on the card.
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expectKitTheme(page, 'dark');
+  await expect.poll(() => asked).toContain('sprites/dark.json');
+  await expect(card(page)).toContainText('Bo Sample');
+  await expect(pin(page, '3 people here, list them')).toBeVisible();
+  expect(await savedZoom(page)).toBeCloseTo(zoom, 5);
+});
+
+test('shows pins before the streets and keeps the outline when the map file cannot be read', async ({ page }) => {
+  let answer!: () => void;
+  await serveBasemap(page, Buffer.from('not a map'.repeat(20)), new Promise<void>((resolve) => { answer = resolve; }));
+  const errors: string[] = [];
+  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+  await openMap(page);
+  await expect(pin(page, 'Eli Fictive')).toBeVisible();
+
+  answer();
+  await expect.poll(() => errors.join()).toContain('magic number');
+  await expect(status(page)).toHaveText('5 in view, of 5 on the map');
+  await expect(pin(page, 'Eli Fictive')).toBeVisible();
+});
+
+test('asks for no map file without a local basemap', async ({ page }) => {
+  const asked: string[] = [];
+  page.on('request', (request) => { if (mapFiles.test(request.url())) asked.push(request.url()); });
+  await openMap(page);
+  await expect(pin(page, '4 people, zoom in')).toBeVisible();
+  await expect(map(page)).toContainText('Map data: Natural Earth, GeoNames');
+  expect(asked).toEqual([]);
+});
 
 test('says when the browser cannot draw the map', async ({ page }) => {
   await page.addInitScript(() => {

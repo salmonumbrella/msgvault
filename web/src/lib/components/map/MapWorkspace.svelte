@@ -5,7 +5,7 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { listMapPeople } from '../../api/generated/api/api';
   import type { APIClient } from '../../api/client';
-  import type { PlacedPerson } from '../../api/generated/models';
+  import type { MapPeopleResponse, PlacedPerson } from '../../api/generated/models';
   import { loadFailureFrom, type LoadFailure } from '../../explore/loader.svelte';
   import { inView, listOrder, placeName, urgentFact, type Bounds, type Camera } from '../../map/view';
   import worldURL from '../../map/world.json?url';
@@ -31,7 +31,9 @@
   ));
   const rowHeight = new RowGeometry('--person-list-item-h');
 
-  let loaded = $state.raw<{ people: PlacedPerson[]; world: FeatureCollection; Canvas: typeof MapCanvas }>();
+  let loaded = $state.raw<{
+    people: PlacedPerson[]; basemap: MapPeopleResponse['basemap']; world: FeatureCollection; Canvas: typeof MapCanvas;
+  }>();
   let failure = $state.raw<LoadFailure | null>(null);
   let canvas = $state<MapCanvas>();
   let drawable = $state(true);
@@ -99,7 +101,7 @@
         ...person,
         display_name: person.display_name || `Person ${person.id}`,
       }));
-      loaded = { people, world, Canvas: module.default };
+      loaded = { people, basemap: result.data.basemap, world, Canvas: module.default };
     } catch (cause) {
       if (!current.signal.aborted) failure = loadFailureFrom(cause);
     }
@@ -222,7 +224,7 @@
     {:else if loaded}
       {#if drawable}
         {@const Canvas = loaded.Canvas}
-        <Canvas bind:this={canvas} world={loaded.world} people={shown} framed={limited}
+        <Canvas bind:this={canvas} world={loaded.world} basemap={loaded.basemap} people={shown} framed={limited}
           camera={chosen.length ? null : savedView.value} {ringID} onMove={moved} {onOpenPerson}
           onUnsupported={() => (drawable = false)} onFailed={fail} />
       {/if}
