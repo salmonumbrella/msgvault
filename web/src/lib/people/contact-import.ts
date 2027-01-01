@@ -39,10 +39,11 @@ export const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
 /** Whether a file looks like a contact card. The daemon decides by its content. */
 export function isContactCard(filename: string, mimeType: string): boolean {
   const name = filename.trim().toLowerCase();
-  // iMessage gives shared places this name.
-  if (name.endsWith('.loc.vcf')) return false;
+  const mime = normalizeMime(mimeType);
+  // iMessage shares places as vCards of this type.
+  if (mime === 'text/x-vlocation') return false;
   // Telegram Desktop exports shared contacts as .vcard, which not every host types as one.
-  return name.endsWith('.vcf') || name.endsWith('.vcard') || ['text/vcard', 'text/x-vcard'].includes(normalizeMime(mimeType));
+  return name.endsWith('.vcf') || name.endsWith('.vcard') || ['text/vcard', 'text/x-vcard'].includes(mime);
 }
 
 /** Books that publish everyone saved; null when they couldn't be read. */

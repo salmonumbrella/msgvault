@@ -39,7 +39,8 @@ describe('isContactCard', () => {
     ['', 'Text/X-vCard', true],
     ['ada.pdf', 'application/pdf', false],
     ['ada.vcf.zip', 'application/zip', false],
-    ['CL.loc.vcf', 'text/vcard', false],
+    ['CL.loc.vcf', 'text/vcard', true],
+    ['place.vcf', 'text/x-vlocation', false],
     ['place', 'text/x-vlocation', false],
   ])('%s typed %s: %s', (filename, mimeType, card) => {
     expect(isContactCard(filename, mimeType)).toBe(card);

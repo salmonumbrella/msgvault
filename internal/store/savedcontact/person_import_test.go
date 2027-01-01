@@ -296,6 +296,37 @@ func TestPersonImportUpgradeFrom91(t *testing.T) {
 	assert.Equal(t, saved.ID, reports[0].ID)
 }
 
+func TestPersonImportHiddenMessage(t *testing.T) {
+	f := storetest.New(t)
+	ctx := t.Context()
+	keep, id := f.CreateMessage("keep"), f.CreateMessage("copy")
+	const card = "BEGIN:VCARD\nVERSION:3.0\nFN:Ada Example\nEMAIL:ada@example.com\nEND:VCARD\n"
+	importFile(t, f.Store, "vcard", card, false)
+	const cards = card + "BEGIN:VCARD\nVERSION:3.0\nFN:Ben Example\nEND:VCARD\n"
+	in, err := contactfile.Parse(ctx, "vcard", strings.NewReader(cards))
+	require.NoError(t, err)
+	in.FileName, in.MessageID = "team.vcf", &id
+	for _, msg := range []int64{keep, id} {
+		require.NoError(t, f.Store.UpsertAttachment(ctx, msg, in.FileName, "text/vcard", "", in.ContentSHA256, len(cards)))
+	}
+	saved, err := f.Store.ImportPeopleContext(ctx, in, false)
+	require.NoError(t, err)
+	require.Len(t, saved.Entries, 2)
+	assert.Equal(t, "matched", saved.Entries[0].Outcome)
+	assert.Equal(t, "created", saved.Entries[1].Outcome)
+	_, err = f.Store.MergeDuplicates(ctx, keep, []int64{id}, "hide-copy")
+	require.NoError(t, err)
+	recent, err := f.Store.ListPersonImportsContext(ctx)
+	require.NoError(t, err)
+	require.Len(t, recent, 2)
+	require.Equal(t, saved.ID, recent[0].ID)
+	assert.Nil(t, recent[0].MessageID)
+	report, err := f.Store.GetPersonImportContext(ctx, saved.ID)
+	require.NoError(t, err)
+	assert.Nil(t, report.MessageID)
+	assert.Equal(t, saved.Entries, report.Entries)
+}
+
 func TestPersonImportMessageLink(t *testing.T) {
 	f := storetest.New(t)
 	ctx := t.Context()

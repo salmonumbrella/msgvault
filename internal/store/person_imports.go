@@ -768,7 +768,8 @@ func personImportReportsTx(ctx context.Context, tx *loggedTx, id int64) ([]Perso
 	rows, err := tx.QueryContext(ctx, `WITH recent AS (SELECT * FROM person_imports `+where+`),
  counts AS (SELECT import_id,outcome,COUNT(*) AS total FROM person_import_entries
  WHERE import_id IN (SELECT id FROM recent) GROUP BY import_id,outcome)
- SELECT i.id,i.message_id,i.format,i.file_name,i.created_at,i.finished_at,i.left_out,c.outcome,c.total
+ SELECT i.id,(SELECT m.id FROM messages m WHERE m.id=i.message_id AND `+LiveMessagesWhere("m", false)+`),
+ i.format,i.file_name,i.created_at,i.finished_at,i.left_out,c.outcome,c.total
  FROM recent i JOIN counts c ON c.import_id=i.id ORDER BY i.id DESC`, args...)
 	if err != nil {
 		return nil, err
@@ -821,8 +822,8 @@ func personImportTx(ctx context.Context, tx *loggedTx, id int64) (*PersonImport,
 	}
 	r := &reports[0]
 	rows, err := tx.QueryContext(ctx, `SELECT ordinal,name,outcome,COALESCE(person_uid,''),error
- FROM person_import_entries
- WHERE import_id=? AND (? OR outcome IN ('with_history','review','failed','skipped')) ORDER BY ordinal`, id, r.MessageID != nil)
+ FROM person_import_entries e JOIN person_imports i ON i.id=e.import_id
+ WHERE e.import_id=? AND (i.message_id IS NOT NULL OR outcome IN ('with_history','review','failed','skipped')) ORDER BY ordinal`, id)
 	if err != nil {
 		return nil, err
 	}

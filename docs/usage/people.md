@@ -171,7 +171,7 @@ Matching and the details kept are the same as when you
 the file name under **Recent imports** links to the message. If the message is
 deleted from the archive, the import stays listed without a link.
 
-The button is for stored files except iMessage places (`.loc.vcf`).
+The button is for stored files except iMessage places.
 The dialog reports missing files. The file can hold up to 20 cards,
 counting groups and unreadable cards, and weigh up to 10 MiB. For more cards,
 download the file and import it in **Settings › Contacts**. Split a larger file

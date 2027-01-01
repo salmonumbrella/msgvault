@@ -16,9 +16,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/agentgrant"
 	"go.kenn.io/msgvault/internal/apiprotocol"
+	"go.kenn.io/msgvault/internal/attachmentstore"
 	"go.kenn.io/msgvault/internal/config"
 	"go.kenn.io/msgvault/internal/contactfile"
+	msgexport "go.kenn.io/msgvault/internal/export"
 	"go.kenn.io/msgvault/internal/store"
+	"go.kenn.io/msgvault/internal/store/packcatalog"
 	"go.kenn.io/msgvault/internal/testutil/storetest"
 	"go.kenn.io/msgvault/internal/vcard"
 )
@@ -227,7 +230,8 @@ func TestPersonImportAttachmentContent(t *testing.T) {
 		{"unnamed", strings.Repeat(unnamed, 20), "", 0, 422, "contact_file_empty"},
 		{"unnamed over limit", strings.Repeat(unnamed, 21), "", 0, 413, "too_many_contacts"},
 		{"overstated", card, "", large, 413, "contact_file_too_large"},
-		{"understated", strings.Repeat("x", large), "", 1, 413, "contact_file_too_large"},
+		{"understated", strings.Repeat("x", large+1), "", 1, 413, "contact_file_too_large"},
+		{"uppercase", card, "", len(card), 200, "Ada Example"},
 		{"twenty", strings.Repeat(card, 20), "", 0, 200, "Ada Example"},
 		{"twenty-one", strings.Repeat(card, 20) + unnamed, "", 0, 413, "too_many_contacts"},
 		{"corrupt", card, "", 0, 500, "saved hash"},
@@ -236,8 +240,21 @@ func TestPersonImportAttachmentContent(t *testing.T) {
 			msg := f.CreateMessage(tc.name)
 			data := []byte(tc.data)
 			hash := vcard.ContentHash(data)
+			server := srv
+			if tc.name == "uppercase" {
+				hash = strings.ToUpper(hash)
+			}
 			require.NoError(t, f.Store.UpsertAttachment(t.Context(), msg, "card.vcf", "text/vcard", tc.path, hash, tc.size))
 			switch tc.name {
+			case "understated", "uppercase":
+				path, err := msgexport.StoragePath(cfg.AttachmentsDir(), strings.ToLower(hash))
+				require.NoError(t, err)
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+				require.NoError(t, os.WriteFile(path, data, 0o600))
+				bs, err := attachmentstore.New(packcatalog.New(f.Store), cfg.AttachmentsDir())
+				require.NoError(t, err)
+				t.Cleanup(func() { assert.NoError(t, bs.Close()) })
+				server = NewServerWithOptions(ServerOptions{Config: cfg, Store: f.Store, BlobStore: bs, Logger: testLogger()})
 			case "loose":
 				require.NoError(t, os.WriteFile(filepath.Join(cfg.AttachmentsDir(), tc.path), data, 0o600))
 			case "missing", "overstated":
@@ -248,7 +265,7 @@ func TestPersonImportAttachmentContent(t *testing.T) {
 				blobs[hash] = data
 			}
 			body := fmt.Sprintf(`{"attachment_id":%d}`, apiSingleAttachmentID(t, f, msg))
-			rec := personRequest(t, srv, http.MethodPost, attachmentImportPath, []byte(body), "")
+			rec := personRequest(t, server, http.MethodPost, attachmentImportPath, []byte(body), "")
 			require.Equal(t, tc.status, rec.Code, rec.Body.String())
 			assert.Contains(t, rec.Body.String(), tc.want)
 		})
