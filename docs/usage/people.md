@@ -708,24 +708,34 @@ Ask does this only when words are not enough: nobody matches by name or holds
 every word, and fewer than 30 people hold some of them. Questions that only name
 a filter, such as "Who do I know in Lisbon?", never need it.
 
+Ask uses words only when a question names a place it does not recognize, such as
+"in Tokyo" when nobody is saved there. It takes these as naming a place:
+
+- anything after "near", "around", "going to", "lives in", "live in",
+  "living in", or "based in"
+- a capitalized word after "in" or "from", with or without "the". "Who works in
+  finance?" can still search by meaning, but "Who works in Finance?" cannot.
+
 People who match some words come first, then the people closest in meaning,
 marked `similar_meaning`. There is no minimum score, so even the closest people
-can be weak matches.
+can be weak matches. People whose profiles are new or changed since the last
+embedding run cannot be found by meaning until the next one.
 
 - **What is sent:** your whole question goes to the embedding provider,
   including any place, organization, or category in it. A suggested narrower
   question includes a value from your saved profiles. Ask adds no Notes or other
   profile text to the question.
 - **What limits the list:** only a place, organization, or category that Ask
-  recognizes or you type as a [filter](#narrow-the-answer). A name or place Ask
-  does not recognize is just another word.
+  recognizes or you type as a [filter](#narrow-the-answer). A name Ask does not
+  recognize is just another word.
 - **How to keep a question on your server:** put a word or phrase in double
   quotes. Ask then lists only people whose profiles contain it, and does not
   search by meaning. Quotes inside a filter, as in `place:"New York"`, do not
   do this.
 
 If search by meaning is off or not working, you still get the word matches.
-`lanes.meaning` is then `off` or `unavailable`.
+`lanes.meaning` is then `off` or `unavailable`. It is always `off` when semantic
+people search is turned off, even while the index is not ready.
 
 ### What it reads
 
@@ -777,7 +787,9 @@ Ask does not read "not" as an exclusion. "Who is not in Lisbon?" lists people in
 
 An answer holds up to 30 people. `total` counts everyone who matched, plus
 anyone added by meaning. When it is more than 30, `narrow` can suggest up to six
-narrower questions, each with the number of those people it keeps.
+narrower questions, each with the number of those people it keeps (`count`).
+Asking one can also find people by meaning, so its `total` can be higher than
+that `count`.
 
 ### How places match
 

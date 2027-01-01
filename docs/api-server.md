@@ -281,8 +281,8 @@ over 500 characters returns `400 invalid_question`.
 | `general` | Set for the seven questions about contact history or missing details: `not_contacted_3_months`, `overdue`, `keeping_in_touch`, `not_keeping_in_touch`, `missing_email`, `missing_phone`, or `missing_place` |
 | `total` | Everyone who matched, including people beyond the first 30, plus anyone added by meaning |
 | `results` | Up to 30 people |
-| `lanes` | Set when search by meaning was needed but did not run or failed. `lanes.meaning` is `off` when search by meaning or semantic people search is turned off, or its consent is missing. It is `unavailable` for anything else, such as an index that is not ready or a provider error. |
-| `narrow` | When `total` is more than 30, up to six narrower questions, each with its `facet`, `count`, and `question` |
+| `lanes` | Set when search by meaning was needed but did not run or failed. `lanes.meaning` is `off` when search by meaning or semantic people search is turned off, even while the index is not ready, or when its consent is missing. It is `unavailable` for anything else, such as an index that is not ready or a provider error. |
+| `narrow` | When `total` is more than 30, up to six narrower questions, each with its `facet`, `count`, and `question`. Asking one can also find people by meaning, so its `total` can be higher than `count`. |
 
 `understood`, `general`, `lanes`, and `narrow` are omitted when empty.
 
