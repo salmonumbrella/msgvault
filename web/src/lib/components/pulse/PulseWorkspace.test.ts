@@ -27,13 +27,24 @@ function setup(
   reminders: Reminders = () => Response.json({ reminders: [] }),
 ) {
   const requests: Request[] = [];
-  const client = createAPIClient(async (input) => {
-    const request = input as Request;
+  const answer = async (request: Request) => {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/v1/reminders')) return reminders(url, request);
     requests.push(request);
     return respond(url);
-  });
+  };
+  // Pages share one queue, so a request a test left unanswered must not hold up the next test.
+  const ended = new AbortController();
+  onTestFinished(() => ended.abort());
+  const client = createAPIClient((input) => new Promise((resolve, reject) => {
+    const request = input as Request;
+    // As fetch does, an aborted request rejects, and one aborted beforehand is never sent.
+    for (const signal of [request.signal, ended.signal]) {
+      if (signal.aborted) return reject(signal.reason);
+      signal.addEventListener('abort', () => reject(signal.reason));
+    }
+    answer(request).then(resolve, reject);
+  }));
   const navigation = {
     onOpenPerson: vi.fn(), onOpenTimeline: vi.fn(), onOpenSources: vi.fn(), onOpenPeople: vi.fn(),
   };
@@ -215,6 +226,23 @@ describe('Pulse workspace', () => {
     expect(store.queries.at(-1)).toBe('?due_on_or_before=2027-01-08&limit=500&offset=450');
   }, 30_000);
 
+  it('takes the later of two copies when a reminder moves between pages', async () => {
+    const backlog = Array.from({ length: 500 }, (_, i) => reminder(100 + i, `Overdue ${i}`, '2026-12-01'));
+    const store = reminderStore(...backlog, deck);
+    setup(undefined, (url, request) => {
+      // Between the two pages, another client snoozes a reminder from the first to the end of the list.
+      if (url.searchParams.has('offset')) {
+        Object.assign(store.rows.get(100)!, { snoozed_until: '2027-01-05', effective_date: '2027-01-05' });
+      }
+      return store.respond(url, request);
+    });
+    await screen.findByText('Send the deck');
+    const rows = [...document.querySelectorAll<HTMLElement>('li[data-reminder]')];
+    expect(rows.at(-1)!.textContent).toContain('Tuesday, Jan 5');
+    // The rows stay in date order.
+    expect(rows.map((row) => Number(row.dataset.reminder))).toEqual([...backlog.slice(1).map((row) => row.id), 1, 100]);
+  }, 30_000);
+
   it('keeps only the latest Undo, across reminders and after leaving Pulse', async () => {
     const call = reminder(1, 'Call', '2027-01-01');
     const other = reminder(2, 'Call', '2027-01-01', { person_name: 'Bo Example' });
@@ -256,6 +284,44 @@ describe('Pulse workspace', () => {
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
     release();
     await screen.findByText('Snoozed “Send the deck” until Monday, Jan 4');
+    await fireEvent.click(button('Undo'));
+    await vi.waitFor(() => expect(store.writes.at(-1)).toEqual(['patch 1', { snoozed_until: '2027-01-02' }]));
+  });
+
+  it('writes a snooze chosen just before leaving Pulse', async () => {
+    const store = reminderStore(deck);
+    const { unmount } = remind(store);
+    await screen.findByText('Send the deck');
+    const release = store.hold();
+    await snoozeDeck('Tomorrow');
+    await vi.waitFor(() => expect(store.queries).toHaveLength(2));
+    unmount();
+    release();
+    await vi.waitFor(() => expect(store.writes).toEqual([['snooze 1', { until: '2027-01-02' }]]));
+  });
+
+  it('keeps the newer Undo when a write from before leaving Pulse answers late', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const store = reminderStore(deck);
+    let release!: () => void;
+    const late = new Promise<void>((resolve) => { release = resolve; });
+    render(FlashBanner);
+    const { unmount, client } = setup(undefined, async (url, request) => {
+      const answer = await store.respond(url, request);
+      // The first snooze is stored at once and answered late.
+      if (request.method !== 'GET' && store.writes.length === 1) await late;
+      return answer;
+    });
+    await snoozeDeck('Tomorrow');
+    await vi.waitFor(() => expect(store.writes).toHaveLength(1));
+    unmount();
+    render(PulseWorkspace, { client, onOpenPerson: vi.fn(), onOpenTimeline: vi.fn(), onOpenSources: vi.fn(), onOpenPeople: vi.fn() });
+    const second = snoozeDeck('In 3 days');
+    // A page that did not wait for the first write would have finished the second snooze by now.
+    await vi.advanceTimersByTimeAsync(500);
+    release();
+    await second;
+    await vi.advanceTimersByTimeAsync(500);
     await fireEvent.click(button('Undo'));
     await vi.waitFor(() => expect(store.writes.at(-1)).toEqual(['patch 1', { snoozed_until: '2027-01-02' }]));
   });

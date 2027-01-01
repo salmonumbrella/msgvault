@@ -1,6 +1,8 @@
 <script module lang="ts">
   // The one Undo message. It outlives the page that showed it.
   let undoFlash: number | undefined;
+  // Page loads and writes run one at a time, across pages, so none reads or writes around another.
+  let turn: Promise<unknown> = Promise.resolve();
 </script>
 
 <script lang="ts">
@@ -29,6 +31,7 @@
   const SNOOZES = [['Tomorrow', 1], ['In 3 days', 3], ['Next week', 7], ['Next month', 30]] as const;
   const FLASH_MS = 8000;
   const REMINDER_PAGE = 500;
+  const byDate = (a: PersonReminder, b: PersonReminder) => a.effective_date.localeCompare(b.effective_date) || a.id - b.id;
 
   interface Props {
     client: APIClient;
@@ -45,7 +48,6 @@
   let error = $state('');
   let reminders = $state.raw<PersonReminder[]>([]);
   let remindersFailed = $state(false);
-  let turn: Promise<unknown> = Promise.resolve();
   let paged = false;
   let main = $state<HTMLElement>();
   const controller = new AbortController();
@@ -78,14 +80,13 @@
     });
   }
 
-  // Page loads and writes run one at a time, so none reads or writes around another.
   function inTurn<T>(job: () => Promise<T>): Promise<T> {
     const result = turn.then(job);
     turn = result.catch(() => {});
     return result;
   }
 
-  async function readReminders(today: string): Promise<PersonReminder[] | undefined> {
+  async function readReminders(today: string, from: APIClient): Promise<PersonReminder[] | undefined> {
     try {
       const due_on_or_before = addDays(today, 7);
       let all: PersonReminder[] = [];
@@ -93,11 +94,12 @@
       // Pages overlap by 50, so a row that moves up when another leaves between two reads is still read.
       for (let offset = 0; ; offset += REMINDER_PAGE - 50) {
         const { data } = await listReminders(
-          { due_on_or_before, limit: REMINDER_PAGE, offset: offset || undefined }, { ...client, signal });
+          { due_on_or_before, limit: REMINDER_PAGE, offset: offset || undefined }, from);
         if (!data) return;
-        // The overlap, and a reminder added between two pages, send rows twice; they are keyed by reminder.
-        all = mergeRows(all, data.reminders);
-        if (data.reminders.length < REMINDER_PAGE) return all;
+        // The overlap, and a reminder added between two pages, send rows twice; they are keyed by reminder,
+        // and the later copy is kept.
+        all = mergeRows(data.reminders, all);
+        if (data.reminders.length < REMINDER_PAGE) return all.sort(byDate);
       }
     } catch {
       // A dropped request is reported like a refused one.
@@ -123,7 +125,7 @@
     const settle = holdFocus();
     const others = reminders.filter((reminder) => reminder.id !== stored.id);
     reminders = stored.completed_at || stored.effective_date > addDays(pulse!.today, 7) ? others
-      : [...others, stored].sort((a, b) => a.effective_date.localeCompare(b.effective_date) || a.id - b.id);
+      : [...others, stored].sort(byDate);
     settle();
     return stored;
   }
@@ -202,16 +204,18 @@
     const failure = cursor ? MORE_FAILED : 'Could not load Pulse';
     // Over a shown page a notice stays until the answer arrives, so a refresh doesn't blink it.
     if (!pulse) error = '';
+    // Leaving Pulse ends the page's own loads, not the read a Snooze or a failed write makes.
+    const from = asked ? { ...client, signal } : client;
     try {
       // A dropped request or a busy daemon keeps the rows and the cursor for another try.
-      const { data, response } = await getPulse({ people_cursor: cursor }, { ...client, signal });
+      const { data, response } = await getPulse({ people_cursor: cursor }, from);
       if (!data) {
         // A refused cursor never works again: Try again and the next refresh start at page one.
         if (cursor && !isRetryableStatus(response.status)) paged = false;
         throw new Error(failure);
       }
       // The first page waits for the reminders, so rows don't move under the pointer.
-      const rows = cursor ? undefined : await readReminders(data.today);
+      const rows = cursor ? undefined : await readReminders(data.today, from);
       const settle = holdFocus();
       if (!cursor) {
         if (rows) reminders = rows;
