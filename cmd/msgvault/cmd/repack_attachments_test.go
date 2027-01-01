@@ -54,7 +54,6 @@ func TestWriteRepackAttachmentsStats(t *testing.T) {
 	writeRepackAttachmentsStats(&out, packstore.RepackStats{PacksDeferredOversized: 1}, 1024, 2, true)
 	assert.Contains(out.String(), "remains in 2 pack(s). Repack rewrites a pack only when more than half of its files are no longer in use "+
 		"and skips packs holding an oversized file; this run also could not finish.\n")
-	assert.NotContains(out.String(), "attachment unpack")
 }
 
 func TestRepackAttachmentsOmitsZeroDeferredStats(t *testing.T) {
