@@ -23,7 +23,6 @@ func TestBackend_PruneOrphanEmbeddingsRemovesOnlyHardDeletedMessages(t *testing.
 	_, err = mainDB.ExecContext(t.Context(), `
 		CREATE TABLE messages (
 			id INTEGER PRIMARY KEY,
-			source_id INTEGER DEFAULT 1,
 			deleted_at DATETIME,
 			deleted_from_source_at DATETIME,
 			embed_gen INTEGER
@@ -32,7 +31,7 @@ func TestBackend_PruneOrphanEmbeddingsRemovesOnlyHardDeletedMessages(t *testing.
 	require.NoError(t, err)
 
 	backend, err := openFixtureBackend(t.Context(), Options{
-		Path: filepath.Join(dir, "vectors.db"), MainPath: mainPath + "?_busy_timeout=1",
+		Path: filepath.Join(dir, "vectors.db"), MainPath: mainPath,
 		Dimension: 4, MainDB: mainDB,
 	})
 	require.NoError(t, err)
@@ -65,8 +64,6 @@ func TestBackend_PruneOrphanEmbeddingsRemovesOnlyHardDeletedMessages(t *testing.
 		DELETE FROM messages WHERE id = 3;`)
 	require.NoError(t, err)
 
-	// The rehearsal must leave all chunks and accelerators for the real prune.
-	require.NoError(t, backend.CheckSourceRemoval(t.Context(), 1))
 	pruner, ok := any(backend).(vector.OrphanEmbeddingPruner)
 	require.True(t, ok, "sqlite vector backend must support orphan pruning")
 	pruned, err := pruner.PruneOrphanEmbeddings(t.Context())
@@ -105,15 +102,6 @@ func TestBackend_PruneOrphanEmbeddingsRemovesOnlyHardDeletedMessages(t *testing.
 	require.NoError(t, err)
 	assert.Empty(t, record.Members)
 	assert.Equal(t, vector.DocumentTombstoned, record.State)
-
-	// Removal checks writability while all remaining IDs still exist.
-	lock, err := backend.DB().BeginTx(t.Context(), nil)
-	require.NoError(t, err)
-	_, err = lock.ExecContext(t.Context(), "DELETE FROM embedding_checkpoints WHERE 0")
-	require.NoError(t, err)
-	_, err = pruner.PruneOrphanEmbeddings(t.Context())
-	require.NoError(t, lock.Rollback())
-	require.ErrorContains(t, err, "locked")
 
 	// Interrupted builds can leave saved responses without searchable vectors.
 	checkpoints := backend.EmbeddingCheckpoints()

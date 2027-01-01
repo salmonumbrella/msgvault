@@ -2024,14 +2024,13 @@ func TestRemoveTelegramAccountKeepsSourceWhenLogoutFails(t *testing.T) {
 }
 
 func TestRemoveTelegramAccountLogsOutPendingSessionToo(t *testing.T) {
-	testCfg := sourceTestConfig(t)
-	s := testutil.NewSQLiteTestStoreAt(t, testCfg.DatabaseDSN())
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "msgvault.db")
+	s := testutil.NewSQLiteTestStoreAt(t, dbPath)
 	source, err := s.GetOrCreateSource(telegramsync.SourceType, "user42")
 	require.NoError(t, err)
-	conv, err := s.EnsureConversation(t.Context(), source.ID, "room", "Room")
-	require.NoError(t, err)
-	_, err = s.UpsertMessage(&store.Message{ConversationID: conv, SourceID: source.ID, SourceMessageID: "1", MessageType: "chat"})
-	require.NoError(t, err)
+
+	testCfg := &config.Config{HomeDir: tmpDir, Data: config.DataConfig{DataDir: tmpDir}}
 	require.NoError(t, telegramsync.SaveCredentials(testCfg.TokensDir(), telegramsync.Credentials{
 		UserID: 42, APIID: 1001, APIHash: "hash", Session: []byte(`{"session":"active"}`),
 	}))
@@ -2046,20 +2045,11 @@ func TestRemoveTelegramAccountLogsOutPendingSessionToo(t *testing.T) {
 		return nil
 	}
 
-	ctx := withTestConfig(t, testCfg)
-	path := sqliteVectorPath(testCfg)
-	require.NoError(t, os.WriteFile(path, []byte("damaged"), 0o600))
-	err = executeRemoveAccount(ctx, t, source.Identifier)
-	require.ErrorContains(t, err, "account was not removed")
-	require.ErrorContains(t, err, path)
-	require.ErrorContains(t, err, "msgvault embeddings build --full-rebuild")
-	require.ErrorContains(t, err, "only if you want to search by meaning again")
-	require.Empty(t, calls)
-	count, err := s.CountMessagesForSourceContext(ctx, source.ID)
-	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
-	require.NoError(t, os.Remove(path))
-	require.NoError(t, executeRemoveAccount(ctx, t, source.Identifier))
+	root := newTestRootCmd()
+	root.SetContext(testInvocationContext(t.Context(), testCfg, invocationOptions{}))
+	root.AddCommand(newRemoveAccountLocalTestCmd())
+	root.SetArgs([]string{"remove-account", "user42", "--type", telegramsync.SourceType, "--yes"})
+	require.NoError(t, root.Execute())
 
 	assert.Equal(t, []string{`{"session":"pending"}`, `{"session":"active"}`}, calls)
 	_, hasPending, err := telegramsync.LoadPendingCredentials(testCfg.TokensDir(), 42)

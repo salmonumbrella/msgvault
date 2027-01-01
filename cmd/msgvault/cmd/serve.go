@@ -589,12 +589,7 @@ func newServeCardDAV(state *invocation, a *serveArchive, jobs *serveSchedule) (*
 }
 
 func (in serveInputs) scheduledSourceRun(run func(context.Context) error) func(context.Context) error {
-	return projectionAfterScheduledSource(in.Schedule.primary, invocationBoundJobRun(in.State, func(ctx context.Context) error {
-		if err := refreshConversationPolicyForSync(ctx, in.Archive.store, currentConversationPolicySettingsSource(in.State), time.Now()); err != nil {
-			return err
-		}
-		return run(ctx)
-	}))
+	return projectionAfterScheduledSource(in.Schedule.primary, invocationBoundJobRun(in.State, run))
 }
 
 func registerServeAccounts(in serveInputs) {
@@ -3711,12 +3706,6 @@ func runScheduledSync(ctx context.Context, identifier string, s *store.Store, ge
 	}
 	logger := state.logger
 	ctx = withInvocation(ctx, state)
-	// A canceled run still reaches the importer to report its yield.
-	if ctx.Err() == nil {
-		if err := refreshConversationPolicyForSync(ctx, s, currentConversationPolicySettingsSource(state), time.Now()); err != nil {
-			return err
-		}
-	}
 	logger.Info("starting scheduled sync", "identifier", identifier)
 
 	// The source lookup is a short local read. It ignores cancellation, as it

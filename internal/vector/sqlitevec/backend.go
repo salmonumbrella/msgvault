@@ -2056,7 +2056,7 @@ func (b *Backend) Delete(ctx context.Context, gen vector.GenerationID, messageID
 // and attaches vectors.db on one pinned connection. Soft-deleted messages
 // remain present in main.messages and are intentionally preserved.
 func (b *Backend) PruneOrphanEmbeddings(ctx context.Context) (int64, error) {
-	n, _, err := b.pruneEmbeddingBatch(ctx, false, false, 0)
+	n, _, err := b.pruneEmbeddingBatch(ctx, false, false)
 	return n, err
 }
 
@@ -2068,7 +2068,7 @@ func (b *Backend) PruneIneligibleEmbeddings(ctx context.Context) (int64, error) 
 	var total int64
 	first := true
 	for {
-		n, ledger, err := b.pruneEmbeddingBatch(ctx, true, first, 0)
+		n, ledger, err := b.pruneEmbeddingBatch(ctx, true, first)
 		first = false
 		total += n
 		if err != nil || (n == 0 && ledger == 0) {
@@ -2077,13 +2077,7 @@ func (b *Backend) PruneIneligibleEmbeddings(ctx context.Context) (int64, error) 
 	}
 }
 
-// CheckSourceRemoval rehearses pruning without committing any vector changes.
-func (b *Backend) CheckSourceRemoval(ctx context.Context, sourceID int64) error {
-	_, _, err := b.pruneEmbeddingBatch(ctx, false, false, sourceID)
-	return err
-}
-
-func (b *Backend) pruneEmbeddingBatch(ctx context.Context, policy, resetProgress bool, checkSourceID int64) (int64, int64, error) {
+func (b *Backend) pruneEmbeddingBatch(ctx context.Context, policy, resetProgress bool) (int64, int64, error) {
 	var ledger int64
 	if policy {
 		release, err := b.policyStore.AcquireSQLiteConversationPolicyFence(ctx, store.ConversationPolicyExclusive)
@@ -2107,16 +2101,6 @@ func (b *Backend) pruneEmbeddingBatch(ctx context.Context, policy, resetProgress
 		return 0, 0, fmt.Errorf("begin orphan prune: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-
-	finish := tx.Commit
-	if checkSourceID != 0 {
-		// Shadow messages on this connection so every orphan predicate,
-		// including document ownership, sees the archive after removal.
-		if _, err := tx.ExecContext(ctx, `CREATE TEMP VIEW messages AS SELECT * FROM main.messages WHERE source_id <> `+strconv.FormatInt(checkSourceID, 10)); err != nil {
-			return 0, 0, err
-		}
-		finish = tx.Rollback
-	}
 
 	orphanWhere := `NOT EXISTS (
 		SELECT 1 FROM messages m WHERE m.id = e.message_id
@@ -2178,7 +2162,7 @@ func (b *Backend) pruneEmbeddingBatch(ctx context.Context, policy, resetProgress
 		return 0, 0, fmt.Errorf("count orphan embeddings: %w", err)
 	}
 	if pruned == 0 {
-		if err := finish(); err != nil {
+		if err := tx.Commit(); err != nil {
 			return 0, 0, fmt.Errorf("commit empty orphan prune: %w", err)
 		}
 		return 0, ledger, nil
@@ -2262,7 +2246,7 @@ func (b *Backend) pruneEmbeddingBatch(ctx context.Context, policy, resetProgress
 			return 0, 0, err
 		}
 	}
-	if err := finish(); err != nil {
+	if err := tx.Commit(); err != nil {
 		return 0, 0, fmt.Errorf("commit orphan prune: %w", err)
 	}
 	return pruned, ledger, nil

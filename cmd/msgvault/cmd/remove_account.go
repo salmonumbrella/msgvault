@@ -241,32 +241,31 @@ func (op removeAccountOperation) remove(cmd *cobra.Command, args []string, crede
 		}
 	}
 
-	// Keep execution ownership from the final eligibility check through
-	// remote sign-out and deletion so a merge cannot intervene.
-	if source.SourceType == sourceTypeMatrix || source.SourceType == telegramsync.SourceType {
+	// Keep the source row until the dedicated Matrix device is revoked. A
+	// transient homeserver failure must leave both the source and credentials
+	// available so remove-account can be retried. If a previous attempt revoked
+	// the device but failed later in the local cascade, the missing credential
+	// is treated as an already-completed revocation.
+	if source.SourceType == sourceTypeMatrix {
+		// The credential lifecycle lock has already waited for Matrix sync.
+		// Keep execution ownership until the cascade commits so a merge cannot
+		// make this source ineligible while the remote logout is in flight.
 		release, err := s.AcquireSourceRemovalLockContext(cmd.Context(), source.ID)
 		if err != nil {
-			return fmt.Errorf("prepare account removal: %w", err)
+			return fmt.Errorf("prepare Matrix account removal: %w", err)
 		}
 		defer func() { retErr = errors.Join(retErr, release()) }()
-	}
-
-	// Check for an unwritable index before signing out or freeing message IDs.
-	if _, err := pruneRemovedVectors(cmd.Context(), s, source.ID, true); err != nil {
-		hint := "Try again when nothing else is using the vector storage."
-		if !s.IsPostgreSQL() {
-			hint += fmt.Sprintf(" If %q is damaged, move it aside and retry. Run msgvault embeddings build --full-rebuild only if you want to search by meaning again.", sqliteVectorPath(cfg))
-		}
-		return fmt.Errorf("account was not removed: %w. %s", err, hint)
-	}
-
-	if source.SourceType == sourceTypeMatrix {
 		if err := revokeMatrixCredentials(cmd.Context(), cfg.TokensDir(), source.Identifier); err != nil {
 			return fmt.Errorf("revoke Matrix device (account was not removed): %w", err)
 		}
 	}
 
 	if source.SourceType == telegramsync.SourceType {
+		release, err := s.AcquireSourceRemovalLockContext(cmd.Context(), source.ID)
+		if err != nil {
+			return fmt.Errorf("prepare Telegram account removal: %w", err)
+		}
+		defer func() { retErr = errors.Join(retErr, release()) }()
 		if err := revokeTelegramSession(cmd.Context(), cfg.TokensDir(), source.Identifier); err != nil {
 			return fmt.Errorf("log out Telegram session (account was not removed): %w", err)
 		}
@@ -353,7 +352,7 @@ func (op removeAccountOperation) remove(cmd *cobra.Command, args []string, crede
 
 	// Finish before the daemon releases the mutation gate. SQLite can reuse
 	// deleted IDs on the very next import, hiding orphans from the pruner.
-	if _, err := pruneRemovedVectors(context.WithoutCancel(cmd.Context()), s, 0, true); err != nil {
+	if _, err := pruneRemovedVectors(context.WithoutCancel(cmd.Context()), s, true); err != nil {
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Warning: account removed, but vector cleanup failed: %v. Run msgvault embeddings prune before syncing or importing.\n", err)
 	}
 
