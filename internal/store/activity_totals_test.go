@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"database/sql"
 	"testing"
 	"time"
 	_ "time/tzdata"
@@ -54,6 +55,9 @@ func TestPulseActivity(t *testing.T) {
 	event := project(now, "calendar_event", outbound, direct)
 	require.NoError(t, f.Store.UpsertMessageRawWithFormatContext(ctx, event, []byte(
 		`{"id":"single","start":{"dateTime":"2026-09-16T12:00:00Z"},"end":{"dateTime":"2026-09-16T13:00:00Z"}}`), "gcal_json"))
+	home := pulseCalendarEvent(t, f, person, now,
+		`{"id":"home","eventType":"workingLocation","start":{"date":"2026-09-16"},"end":{"date":"2026-09-17"}}`)
+	require.NoError(t, f.Store.SetMessageMetadataContext(ctx, home, sql.NullString{String: `{"event_type":"workingLocation"}`, Valid: true}))
 	project(now.Add(time.Minute), "email", outbound, direct)
 	project(now, "email", outbound, present)
 	project(now, "email", outbound)
@@ -122,7 +126,7 @@ func TestPulseActivity(t *testing.T) {
 	assert.Equal(t, []store.PulseActivityDay{{Date: "2026-09-16", Chat: 1, Other: 1}}, read(0))
 }
 
-func pulseCalendarEvent(t *testing.T, f *storetest.Fixture, person int64, at time.Time, raw string) {
+func pulseCalendarEvent(t *testing.T, f *storetest.Fixture, person int64, at time.Time, raw string) int64 {
 	t.Helper()
 	msg := f.NewMessage().WithSentAt(at).Build()
 	msg.MessageType = "calendar_event"
@@ -136,6 +140,7 @@ func pulseCalendarEvent(t *testing.T, f *storetest.Fixture, person int64, at tim
 	p.Event.LocalDate = at.Format(time.DateOnly)
 	_, err = activityrepo.New(f.Store).ProjectActivityBatchContext(t.Context(), []activityrepo.Projection{p})
 	require.NoError(t, err)
+	return id
 }
 
 func TestPulseRepeatingMeetings(t *testing.T) {

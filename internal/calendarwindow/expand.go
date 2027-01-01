@@ -53,6 +53,12 @@ type CalendarOccurrence struct {
 	Attendees         []calevent.Attendee `json:"attendees"`
 }
 
+// Omitted reports whether Timeline and Pulse should skip this occurrence.
+func (occ CalendarOccurrence) Omitted() bool {
+	return strings.EqualFold(occ.Status, CancelledStatus) || occ.DeletedFromSource ||
+		occ.EventType == CalendarEventTypeWorkingLocation
+}
+
 type CalendarUnexpandable struct {
 	MessageID int64  `json:"message_id"`
 	Reason    string `json:"reason"`

@@ -2,10 +2,8 @@ package store
 
 import (
 	"context"
-	"strings"
 	"time"
 
-	"go.kenn.io/msgvault/internal/calendarwindow"
 	"go.kenn.io/msgvault/internal/calrecur"
 	"go.kenn.io/msgvault/internal/meetinglink"
 )
@@ -138,7 +136,7 @@ func (s *Store) pulseCalendarMeetings(ctx context.Context, now time.Time, from, 
 	}
 	counted := make(map[pulseOccurrence]bool)
 	for _, occ := range page.Occurrences {
-		if !ids[occ.MessageID] || strings.EqualFold(occ.Status, calendarwindow.CancelledStatus) || (!occ.AllDay && occ.Start.After(now)) {
+		if !ids[occ.MessageID] || occ.Omitted() || (!occ.AllDay && occ.Start.After(now)) {
 			continue
 		}
 		date, _ := calendarOccurrenceDateBounds(occ, now.Location())
