@@ -709,9 +709,9 @@ every word, and fewer than 30 people hold some of them. Questions that only name
 a filter, such as "Who do I know in Lisbon?", never need it.
 
 Ask searches by words alone when "in", "at", "for", "from", "near", "around",
-"going to", or "tagged" comes before a name or topic it does not recognize as a saved place,
-organization, or category. To search by meaning, ask without those words: "Who
-loves gardening?" can, but "Who is interested in gardening?" cannot.
+"going to", or "tagged" comes before a name or topic it does not recognize as a
+saved place, organization, or category. To search by meaning, ask without those
+words: "Who loves gardening?" can, but "Who is interested in gardening?" cannot.
 
 People who match some words come first, then the people closest in meaning,
 marked `similar_meaning`. There is no minimum score, so even the closest people
@@ -723,17 +723,15 @@ embedding run cannot be found by meaning until the next one.
   question includes a value from your saved profiles. Ask adds no Notes or other
   profile text to the question.
 - **What limits the list:** only a place, organization, or category that Ask
-  recognizes or you type as a [filter](#narrow-the-answer). A name Ask does not
-  recognize is just another word, unless it follows one of the words above. Ask
-  then does not search by meaning.
+  recognizes or you type as a [filter](#narrow-the-answer). Any other name is
+  just another word.
 - **How to keep a question on your server:** put a word or phrase in double
   quotes. Ask then lists only people whose profiles contain it, and does not
   search by meaning. Quotes inside a filter, as in `place:"New York"`, do not
   do this.
 
 If search by meaning is off or not working, you still get the word matches.
-`lanes.meaning` is then `off` or `unavailable`. It is always `off` when semantic
-people search is turned off, even while the index is not ready.
+`lanes.meaning` is then `off` or `unavailable`.
 
 ### What it reads
 
