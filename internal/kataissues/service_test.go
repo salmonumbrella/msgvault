@@ -222,20 +222,26 @@ func TestLegacyIssueEvidence(t *testing.T) {
 	assert.Equal(t, kataevidence.Available, read.Passages[0].State)
 	assert.Equal(t, quote.Excerpt, read.Passages[0].Evidence.Excerpt)
 
-	stale := []kataevidence.Reference{plain}
+	later := f.evidence(t, quote.NextRune).Reference
+	unrecorded := later
+	unrecorded.Version, unrecorded.SourceIdentifier, unrecorded.SourceMessageID = 1, plain.SourceIdentifier, plain.SourceMessageID
+	stale := []kataevidence.Reference{unrecorded}
+	creates := f.kata.creates.Load()
 	_, err = f.service.Create(ctx, "stale", kataissues.CreateInput{Title: "Budget", Evidence: stale})
 	require.ErrorIs(t, err, kataevidence.ErrChanged)
+	assert.Equal(t, creates, f.kata.creates.Load())
 	_, err = f.service.Link(ctx, issue.QualifiedRef, stale)
 	require.ErrorIs(t, err, kataevidence.ErrChanged)
+	recorded := []kataevidence.Reference{plain}
+	unchanged, err := f.service.Link(ctx, issue.QualifiedRef, recorded)
+	require.NoError(t, err)
+	assert.Equal(t, []kataissues.Entry{old}, envelopeOf(t, unchanged).Entries)
 	current := []kataevidence.Reference{quote.Reference}
 	_, err = f.service.Link(ctx, issue.QualifiedRef, current)
 	require.NoError(t, err)
 	assert.Empty(t, commentsOf(t, f.kata, issue.UID))
 
-	f.message = f.store.CreateMessage("second-message")
-	_, err = f.store.Store.DB().ExecContext(ctx, f.store.Store.Rebind("INSERT INTO message_bodies (message_id,body_text) VALUES (?,?)"), f.message, "Send the slides.")
-	require.NoError(t, err)
-	linked, err := f.service.Link(ctx, issue.QualifiedRef, []kataevidence.Reference{f.evidence(t, 0).Reference})
+	linked, err := f.service.Link(ctx, issue.QualifiedRef, []kataevidence.Reference{later})
 	require.NoError(t, err)
 	entries := envelopeOf(t, linked).Entries
 	require.Len(t, entries, 2)
@@ -245,18 +251,23 @@ func TestLegacyIssueEvidence(t *testing.T) {
 
 	old.Pending = &kataissues.Pending{Quote: quote.Excerpt, Label: "Budget"}
 	pending := create("pending", old)
+	_, err = f.store.Store.DB().ExecContext(ctx, f.store.Store.Rebind("UPDATE messages SET deleted_at=CURRENT_TIMESTAMP WHERE id=?"), plain.MessageID)
+	require.NoError(t, err)
 	// Lose the write clearing the pending flag after the comment lands.
 	f.kata.failMetadataWrite.Store(1)
-	_, err = f.service.Link(ctx, pending.QualifiedRef, current)
+	_, err = f.service.Link(ctx, pending.QualifiedRef, recorded)
 	require.Error(t, err)
 	require.Len(t, commentsOf(t, f.kata, pending.UID), 1)
-	retried, err := f.service.Link(ctx, pending.QualifiedRef, current)
+	retried, err := f.service.Link(ctx, pending.QualifiedRef, recorded)
 	require.NoError(t, err)
 	assert.Nil(t, envelopeOf(t, retried).Entries[0].Pending)
-	assert.Len(t, commentsOf(t, f.kata, pending.UID), 1)
+	posted := commentsOf(t, f.kata, pending.UID)
+	require.Len(t, posted, 1)
+	assert.Contains(t, posted[0], quote.Excerpt)
 
-	// Re-syncing outside the legacy quote changes the ID but not the passage.
-	f.message = plain.MessageID
+	// After a re-sync, the protected reference records the same words as a new passage.
+	_, err = f.store.Store.DB().ExecContext(ctx, f.store.Store.Rebind("UPDATE messages SET deleted_at=NULL WHERE id=?"), f.message)
+	require.NoError(t, err)
 	_, err = f.store.Store.DB().ExecContext(ctx, f.store.Store.Rebind("UPDATE message_bodies SET body_text=body_text||? WHERE message_id=?"), " Signature.", f.message)
 	require.NoError(t, err)
 	resynced := f.evidence(t, 0)
@@ -264,8 +275,8 @@ func TestLegacyIssueEvidence(t *testing.T) {
 	require.Equal(t, quote.Excerpt, resynced.Excerpt)
 	linked, err = f.service.Link(ctx, pending.QualifiedRef, []kataevidence.Reference{resynced.Reference})
 	require.NoError(t, err)
-	assert.Len(t, commentsOf(t, f.kata, pending.UID), 1)
-	assert.Equal(t, 1, passagesOf(t, linked))
+	assert.Len(t, commentsOf(t, f.kata, pending.UID), 2)
+	assert.Equal(t, 2, passagesOf(t, linked))
 	entries = envelopeOf(t, linked).Entries
 	require.Len(t, entries, 2)
 	assert.Equal(t, resynced.ID, entries[1].ID)
@@ -278,19 +289,20 @@ func TestLegacyIssueEvidence(t *testing.T) {
 	require.Equal(t, kataevidence.PassageLocation(resynced.Reference), kataevidence.PassageLocation(changed.Reference))
 	linked, err = f.service.Link(ctx, pending.QualifiedRef, []kataevidence.Reference{changed.Reference})
 	require.NoError(t, err)
-	assert.Equal(t, 2, passagesOf(t, linked))
+	assert.Equal(t, 3, passagesOf(t, linked))
 	comments := commentsOf(t, f.kata, pending.UID)
-	require.Len(t, comments, 2)
-	assert.Contains(t, comments[1], changed.Excerpt)
+	require.Len(t, comments, 3)
+	assert.Contains(t, comments[2], changed.Excerpt)
 
 	_, err = f.store.Store.DB().ExecContext(ctx, f.store.Store.Rebind("UPDATE messages SET deleted_at=CURRENT_TIMESTAMP WHERE id=?"), f.message)
 	require.NoError(t, err)
 	read, err = f.service.Context(ctx, pending.QualifiedRef, 0)
 	require.NoError(t, err)
-	require.Len(t, read.Passages, 2)
+	require.Len(t, read.Passages, 3)
 	assert.Equal(t, kataevidence.Unavailable, read.Passages[0].State)
 	assert.Equal(t, quote.Excerpt, read.Passages[0].SavedQuote)
-	assert.Equal(t, changed.Excerpt, read.Passages[1].SavedQuote)
+	assert.Equal(t, quote.Excerpt, read.Passages[1].SavedQuote)
+	assert.Equal(t, changed.Excerpt, read.Passages[2].SavedQuote)
 }
 
 func TestCreateSavesPreparedQuotation(t *testing.T) {

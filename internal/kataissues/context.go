@@ -82,7 +82,21 @@ func (s *Service) Context(ctx context.Context, issueRef string, offset int) (Con
 		}
 		passage := ContextPassage{Resolution: resolution}
 		if resolution.State != kataevidence.Available {
-			passage.SavedQuote = savedPassageQuote(entries, quotes)
+			for _, entry := range slices.Backward(entries) {
+				if entry.Pending != nil {
+					passage.SavedQuote = entry.Pending.Quote
+					break
+				}
+			}
+			if passage.SavedQuote == "" {
+				entry := entries[len(entries)-1]
+				for _, quote := range quotes {
+					if kataevidence.PassageID(entry.Reference, quote) == entry.Passage {
+						passage.SavedQuote = quote
+						break
+					}
+				}
+			}
 		}
 		result.Passages = append(result.Passages, passage)
 	}
@@ -90,23 +104,6 @@ func (s *Service) Context(ctx context.Context, issueRef string, offset int) (Con
 		result.NextOffset = end
 	}
 	return result, nil
-}
-
-func savedPassageQuote(entries []Entry, quotes []string) string {
-	for _, entry := range slices.Backward(entries) {
-		if entry.Pending != nil {
-			return entry.Pending.Quote
-		}
-	}
-	// A protected reference can share a passage ID made with a legacy reference.
-	for _, entry := range slices.Backward(entries) {
-		for _, quote := range quotes {
-			if kataevidence.PassageID(entry.Reference, quote) == entry.Passage {
-				return quote
-			}
-		}
-	}
-	return ""
 }
 
 // savedQuotes reverses renderQuote without relying on its repeated source labels.

@@ -223,12 +223,12 @@ func (s *Service) Link(ctx context.Context, issueRef string, evidence []kataevid
 				continue
 			}
 			quote := resolved[id]
-			entry := quote.linkEntry(key, envelope.Entries)
-			if !recorded[entry.Passage] {
+			entry := quote.Entry
+			if !recorded[quote.Passage] {
 				entry.Pending = &Pending{Quote: quote.Snapshot, Label: quote.Label}
 				added++
 			}
-			passageOf[id], recorded[entry.Passage] = entry.Passage, true
+			passageOf[id], recorded[quote.Passage] = quote.Passage, true
 			entries = append(entries, entry)
 		}
 		if len(entries) > 0 {
@@ -253,19 +253,6 @@ func (s *Service) Link(ctx context.Context, issueRef string, evidence []kataevid
 		return s.postPending(ctx, project, current)
 	}
 	return taskclient.KataTask{}, ErrIssueChanged
-}
-
-// A re-sync can change the evidence ID while the same words still occupy
-// the same range. Keep the passage ID made with the legacy source fields.
-func (q quotation) linkEntry(key kataevidence.Key, entries []Entry) Entry {
-	for _, old := range entries {
-		if old.Reference.Version == 1 && kataevidence.PassageID(old.Reference, q.Snapshot) == old.Passage &&
-			kataevidence.PassageLocation(key.Protect(old.Reference)) == kataevidence.PassageLocation(q.Reference) {
-			q.Passage = old.Passage
-			break
-		}
-	}
-	return q.Entry
 }
 
 // Citing scans recent issues and returns matches oldest first, with a flag when the list may be incomplete.
@@ -432,6 +419,9 @@ func (s *Service) archiveUID(ctx context.Context) (string, error) {
 func (s *Service) resolve(ctx context.Context, refs []kataevidence.Reference) ([]quotation, error) {
 	quotes := make([]quotation, 0, len(refs))
 	for _, ref := range refs {
+		if ref.Version != kataevidence.Version {
+			return nil, kataevidence.ErrChanged
+		}
 		resolved, err := s.Evidence.ResolveAround(ctx, ref, 0)
 		if err != nil {
 			return nil, err
@@ -497,9 +487,6 @@ func canonicalReferences(refs []kataevidence.Reference) ([]kataevidence.Referenc
 		canonical, err := kataevidence.Canonicalize(ref)
 		if err != nil {
 			return nil, err
-		}
-		if canonical.Version != kataevidence.Version {
-			return nil, kataevidence.ErrChanged
 		}
 		if id := kataevidence.ID(canonical); !seen[id] {
 			seen[id] = true
