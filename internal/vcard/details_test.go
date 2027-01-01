@@ -50,6 +50,10 @@ func TestReadCardDetailsAddresses(t *testing.T) {
 			}
 			if tc.version == Version40 {
 				assert.Equal(t, "item1", details[0].Occurrence.Identity.Group)
+				padded := *details[0].Address
+				padded.ExtendedComponents += ";;;"
+				assert.True(t, padded.Same(*details[0].Address))
+				assert.True(t, details[0].Address.Same(padded))
 			}
 		})
 	}

@@ -36,6 +36,8 @@ func (a PostalAddress) Same(b PostalAddress) bool {
 		a.Parts[i] = strings.TrimSpace(a.Parts[i])
 		b.Parts[i] = strings.TrimSpace(b.Parts[i])
 	}
+	a.ExtendedComponents = strings.TrimRight(a.ExtendedComponents, ";")
+	b.ExtendedComponents = strings.TrimRight(b.ExtendedComponents, ";")
 	if a.Parts != b.Parts || a.ExtendedComponents != b.ExtendedComponents {
 		return false
 	}
