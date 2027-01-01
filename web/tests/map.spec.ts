@@ -1,0 +1,159 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { exploreHistoryState } from './explore-state';
+import { setKitTheme, stubOperationStatus } from './kit-ui';
+
+const lisbon = { longitude: -9.1393, latitude: 38.7223, address: '', matched_place: 'Lisbon, Portugal', pin_source: 'town_center' };
+const people = [
+  { id: 1, display_name: 'Ana Example', organizations: ['Harbour Labs'], ...lisbon },
+  { id: 2, display_name: 'Bo Sample', organizations: [], days_overdue: 12, ...lisbon },
+  { id: 3, display_name: 'Cy Placeholder', organizations: [], ...lisbon },
+  { id: 4, display_name: 'Dee Madeup', organizations: [], longitude: -9.3817, latitude: 38.8029, address: '1 Example Road, Sintra', pin_source: 'saved_point' },
+  { id: 5, display_name: 'Eli Fictive', organizations: [], longitude: -3.7038, latitude: 40.4168, address: '2 Example Road, Madrid', pin_source: 'saved_point' },
+];
+
+// The map must work from the app's own files, under the daemon's content policy.
+let problems: string[] = [];
+
+test.beforeEach(async ({ page, baseURL }) => {
+  problems = [];
+  const origin = new URL(baseURL!).origin;
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.protocol.startsWith('http') && url.origin !== origin) problems.push(request.url());
+  });
+  page.on('console', (message) => {
+    if (message.text().includes('Content Security Policy')) problems.push(message.text());
+  });
+  page.on('pageerror', (error) => problems.push(error.message));
+  // Opening a person leaves Map for pages these fixtures don't fill.
+  await page.route('**/api/v1/**', (route) => route.fulfill({ status: 404, json: { message: 'Not in this fixture.' } }));
+  await page.route('**/api/session', (route) => route.fulfill({ json: { auth_mode: 'loopback', https: false, plain_http_warning: false } }));
+  await page.route('**/api/v1/sources/status', (route) => route.fulfill({ json: { sources: [] } }));
+  await page.route('**/api/v1/saved-views', (route) => route.fulfill({ json: { saved_views: [] } }));
+  await page.route('**/api/v1/explore', (route) => route.fulfill({ json: { rows: [], total_count: 0, cache_revision: 'map', search_provenance: {} } }));
+  await stubOperationStatus(page);
+  await page.route('**/api/v1/map/people', (route) => route.fulfill({ json: { people } }));
+});
+
+test.afterEach(() => expect(problems).toEqual([]));
+
+const map = (page: Page) => page.getByRole('main', { name: 'Map' });
+const pin = (page: Page, name: string) => map(page).getByRole('button', { name, exact: true });
+const card = (page: Page) => page.locator('.map-popup');
+const status = (page: Page) => map(page).getByRole('status').first();
+
+async function openMap(page: Page, query = ''): Promise<void> {
+  await page.goto(`/?workspace=map${query}`);
+  await expect(status(page)).toHaveText(/in view, of \d+ on the map|can't draw/);
+}
+
+test('zooms into a group and lists people who share a place', async ({ page }) => {
+  await openMap(page);
+  await expect(status(page)).toHaveText('5 in view, of 5 on the map');
+
+  await pin(page, '4 people, zoom in').click();
+  await expect(pin(page, 'Dee Madeup')).toBeVisible();
+  await pin(page, '3 people here, list them').click();
+  await card(page).getByRole('button', { name: 'Bo Sample' }).click();
+  await expect(card(page)).toContainText('Lisbon, Portugal · town center');
+  await expect(card(page)).toContainText('Overdue by 12 days');
+});
+
+test('opens a person by mouse and by keyboard', async ({ page }) => {
+  await openMap(page);
+  await pin(page, 'Eli Fictive').hover();
+  await expect(card(page)).toContainText('2 Example Road, Madrid');
+  await card(page).getByRole('button', { name: 'Open person' }).click();
+  await expect(map(page)).toBeHidden();
+  expect(await exploreHistoryState(page)).toMatchObject({ workspace: 'relationships', directoryPersonID: 5 });
+
+  await page.goBack();
+  await pin(page, 'Eli Fictive').focus();
+  await page.keyboard.press('Enter');
+  await expect(card(page).getByRole('button', { name: 'Open person' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(card(page)).toHaveCount(0);
+  await expect(pin(page, 'Eli Fictive')).toBeFocused();
+});
+
+test('filters by organization and limits the map to a link\'s people', async ({ page }) => {
+  await openMap(page, '&mapPeople=1,5');
+  await expect(status(page)).toHaveText('2 in view, of 2 on the map');
+  await page.getByRole('button', { name: 'Remove 2 chosen people' }).click();
+  await expect(status(page)).toHaveText('5 in view, of 5 on the map');
+
+  const filter = page.getByRole('searchbox', { name: 'Filter people' });
+  await filter.fill('harbour');
+  await filter.press('Enter');
+  await expect(status(page)).toHaveText('1 in view, of 1 on the map');
+  await expect(pin(page, 'Ana Example')).toBeVisible();
+});
+
+test('shows a person from the list and reopens on the last view', async ({ page }) => {
+  await openMap(page);
+  await page.getByRole('button', { name: 'People in view' }).click();
+  // Opening the list narrows the map without losing anyone from it.
+  await expect(status(page)).toHaveText('5 in view, of 5 on the map');
+  await page.getByRole('complementary', { name: 'People in view' }).getByText('Eli Fictive').click();
+  await expect(card(page)).toContainText('Eli Fictive');
+  await expect(status(page)).toHaveText('1 in view, of 5 on the map');
+
+  await page.reload();
+  await expect(status(page)).toHaveText('1 in view, of 5 on the map');
+  await page.getByRole('button', { name: 'Fit all' }).click();
+  await expect(status(page)).toHaveText('5 in view, of 5 on the map');
+});
+
+test('stacks the list under the map on a phone and keeps the card inside', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openMap(page);
+  const zoom = () => page.evaluate(() => (JSON.parse(localStorage.getItem('msgvault.map.view')!) as number[])[2]!);
+  const before = await zoom();
+  const toggle = page.getByRole('button', { name: 'People in view' });
+  await toggle.click();
+  await expect(status(page)).toHaveText('5 in view, of 5 on the map');
+  await expect.poll(zoom).toBeLessThan(before);
+  // Closing the list gives the space back, and the map returns to where it was.
+  await toggle.click();
+  await expect.poll(zoom).toBeCloseTo(before, 5);
+  await toggle.click();
+  const list = page.getByRole('complementary', { name: 'People in view' });
+  await list.getByText('Bo Sample').click();
+  await expect(card(page)).toContainText('Overdue by 12 days');
+
+  const canvas = page.getByRole('region', { name: 'World map' });
+  const bounds = (await canvas.boundingBox())!;
+  expect((await list.boundingBox())!.y).toBeGreaterThanOrEqual(bounds.y + bounds.height - 1);
+  await expect.poll(async () => {
+    const shown = (await card(page).boundingBox())!;
+    return shown.x >= bounds.x && shown.y >= bounds.y
+      && shown.x + shown.width <= bounds.x + bounds.width && shown.y + shown.height <= bounds.y + bounds.height;
+  }).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`${theme} map, list and card have no axe violations`, async ({ page }) => {
+    await openMap(page);
+    await setKitTheme(page, theme);
+    await page.getByRole('button', { name: 'People in view' }).click();
+    await page.getByRole('complementary', { name: 'People in view' }).getByText('Eli Fictive').click();
+    await expect(card(page)).toContainText('Eli Fictive');
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  });
+}
+
+test('lists everyone when the browser cannot draw the map', async ({ page }) => {
+  await page.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext as (this: HTMLCanvasElement, ...args: unknown[]) => unknown;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...args: unknown[]) {
+      return String(args[0]).startsWith('webgl') ? null : getContext.apply(this, args);
+    } as typeof HTMLCanvasElement.prototype.getContext;
+  });
+  await openMap(page);
+  await expect(status(page)).toHaveText("This browser can't draw the map");
+  await page.getByRole('complementary', { name: 'People' }).getByText('Ana Example').click();
+  await expect(map(page)).toBeHidden();
+  expect(await exploreHistoryState(page)).toMatchObject({ workspace: 'relationships', directoryPersonID: 1 });
+});

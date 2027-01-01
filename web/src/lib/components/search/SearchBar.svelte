@@ -13,7 +13,7 @@
     compact: boolean;
     onDraft: (query: string, mode: ExploreSearchMode) => void;
     onSubmit: (query: string, mode: ExploreSearchMode) => void;
-    /** Names the People list the box narrows, such as "Filter domains". */
+    /** Names what the box narrows, such as "Filter domains". */
     filterLabel?: string;
     inputEl?: HTMLInputElement;
   }
@@ -29,6 +29,8 @@
   const committedWorkspace = $derived(workspace);
   const committedQuery = $derived(query);
   const committedMode = $derived(mode);
+  // People and Map narrow as you type.
+  const filtering = $derived(workspace === 'relationships' || workspace === 'map');
 
   $effect(() => {
     void committedWorkspace;
@@ -65,7 +67,7 @@
   class="global-search"
   class:global-search--compact={compact}
   role="search"
-  aria-label={workspace === 'relationships' ? filterLabel : 'Search Messages'}
+  aria-label={filtering ? filterLabel : 'Search Messages'}
   onsubmit={submit}
 >
   <div class="global-search__query">
@@ -73,14 +75,14 @@
       id="everything-search"
       bind:inputEl
       value={draft}
-      ariaLabel={workspace === 'relationships' ? filterLabel : 'Search messages'}
-      placeholder={workspace === 'relationships' ? filterLabel : compact ? 'Search' : 'Search people, conversations, events, and files…'}
+      ariaLabel={filtering ? filterLabel : 'Search messages'}
+      placeholder={filtering ? filterLabel : compact ? 'Search' : 'Search people, conversations, events, and files…'}
       block
       oninput={changeQuery}
     />
   </div>
-  {#if workspace === 'relationships'}
-    <!-- People filters as you type, so it has no Search button. -->
+  {#if filtering}
+    <!-- A filter applies as you type, so it has no Search button. -->
   {:else if compact}
     <SelectDropdown
       class="search-mode"

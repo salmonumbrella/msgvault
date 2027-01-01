@@ -70,6 +70,7 @@
   import DeletionsWorkspace from '../deletions/DeletionsWorkspace.svelte';
   import FilesWorkspace from '../files/FilesWorkspace.svelte';
   import FileViewer from '../files/FileViewer.svelte';
+  import MapWorkspace from '../map/MapWorkspace.svelte';
   import PeopleWorkspace from '../people/PeopleWorkspace.svelte';
   import TimelineWorkspace from '../timeline/TimelineWorkspace.svelte';
   import { TimelineController } from '../../timeline/controller.svelte';
@@ -289,6 +290,7 @@
   let historyDialog = $state<{ restoreFocus: () => Promise<void> }>();
   let sourcesPage = $state<{ refresh: () => void }>();
   let filesPage = $state<{ reloadListing: () => void }>();
+  let mapPage = $state<MapWorkspace>();
 
   // Registration saves the account before setup shows its first sync or its
   // registration error, so hold setup from registration start until Done or
@@ -626,6 +628,7 @@
     loader.submitted = true;
     loader.retry();
     if (workspace === 'relationships') { commitNavigation({ identityQuery: query }); return; }
+    if (workspace === 'map') { commitNavigation({ mapQuery: query }); return; }
     if (workspace === exploreState.current.workspace && (workspace === 'everything' || workspace === 'files')) {
       commitSearch(query, mode);
       focusGrid();
@@ -1000,7 +1003,7 @@
   function handleEscape(event: KeyboardEvent): void {
     if (event === claimedEscape) return;
     if (editableTarget(event.target)) return;
-    if (exploreState.current.workspace === 'relationships') return;
+    if (exploreState.current.workspace === 'relationships' || exploreState.current.workspace === 'map') return;
     if (selectedAttachmentID !== undefined) {
       void closeContextualViewer();
     } else if (exploreState.current.workspace === 'everything' && selection.active
@@ -1093,7 +1096,12 @@
     },
     'review-delete-selected': () => openDeletionReview('explicit'),
     'review-delete-matching': () => openDeletionReview('all_matching'),
-    'open-filters': () => openContextControl('filters'),
+    'open-filters': () => {
+      if (exploreState.current.workspace === 'map') mapPage?.fitAll();
+      else openContextControl('filters');
+    },
+    'map-fit-all': () => mapPage?.fitAll(),
+    'map-people-in-view': () => void mapPage?.toggleList(),
     'open-grouping': () => openContextControl('grouping'),
     'change-sort': () => openContextControl('sort'),
     'reverse-sort': reverseSort,
@@ -1411,14 +1419,16 @@
       {#if exploreState.current.workspace !== 'relationships' || !exploreState.current.peopleDuplicates}
       <SearchBar
         workspace={exploreState.current.workspace}
-        query={exploreState.current.workspace === 'relationships' ? exploreState.current.identityQuery ?? '' : exploreState.current.query}
+        query={exploreState.current.workspace === 'relationships' ? exploreState.current.identityQuery ?? ''
+          : exploreState.current.workspace === 'map' ? exploreState.current.mapQuery : exploreState.current.query}
         mode={exploreState.current.searchMode}
-        live={exploreState.current.workspace === 'everything' || exploreState.current.workspace === 'files' || exploreState.current.workspace === 'relationships'}
+        live={['everything', 'files', 'relationships', 'map'].includes(exploreState.current.workspace)}
         compact={narrow}
         bind:inputEl={searchInput}
-        onDraft={(query, mode) => exploreState.current.workspace === 'relationships' ? debouncedSearchPatch({ identityQuery: query }) : exploreState.replaceSearchDraft(query, mode)}
+        onDraft={(query, mode) => exploreState.current.workspace === 'relationships' ? debouncedSearchPatch({ identityQuery: query })
+          : exploreState.current.workspace === 'map' ? debouncedSearchPatch({ mapQuery: query }) : exploreState.replaceSearchDraft(query, mode)}
         onSubmit={submitGlobalSearch}
-        filterLabel={exploreState.current.relationshipFacet === 'domains' ? 'Filter domains' : 'Filter people'}
+        filterLabel={exploreState.current.workspace === 'relationships' && exploreState.current.relationshipFacet === 'domains' ? 'Filter domains' : 'Filter people'}
       />
       {/if}
       <div class="app-top-bar__end" aria-label="Appearance controls">
@@ -1476,6 +1486,9 @@
         <SourcesWorkspace bind:this={sourcesPage} {client} onStatusChange={() => void shellData.jobs.refresh(true)} onOpenSettings={(settingsCategory, connection) => { cardDAVSettingsRequest = connection ? { connection, key: ++cardDAVSettingsRequestKey } : undefined; commitNavigation({ workspace: 'settings', settingsCategory, settingsAuthority: '' }); }} onOpenOperations={() => openOperations('source_sync')} />
       {:else if exploreState.current.workspace === 'deletions'}
         <DeletionsWorkspace {client} controller={shellData.deletions} onChanged={() => void shellData.refreshDeletions()} />
+      {:else if exploreState.current.workspace === 'map'}
+        <MapWorkspace bind:this={mapPage} {client} query={exploreState.current.mapQuery} chosen={exploreState.current.mapPeople}
+          onOpenPerson={openDirectoryPerson} onShowEveryone={() => commitNavigation({ mapPeople: [] })} />
       {:else if exploreState.current.workspace === 'relationships'}
         <PeopleWorkspace
           onMessagesTableChange={(table) => personMessages = table}

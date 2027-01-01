@@ -2,7 +2,9 @@ import type { PlacedPerson } from '../api/generated/models/placedPerson';
 import { formatRelativeTime } from '../util/format';
 
 type Point = Pick<PlacedPerson, 'longitude' | 'latitude'>;
-type Bounds = [west: number, south: number, east: number, north: number];
+export type Bounds = [west: number, south: number, east: number, north: number];
+/** A saved view: where the map was centered and how far it was zoomed in. */
+export type Camera = [longitude: number, latitude: number, zoom: number];
 
 // Slide a window over two copies of the world so a group can straddle 180°.
 // Break ties by longitude span, then take latitude limits only for the winner.
@@ -50,4 +52,9 @@ export function urgentFact(person: PlacedPerson, now?: Date): string {
   if (days === 0) return 'Overdue by less than a day';
   if (days != null) return `Overdue by ${days} ${days === 1 ? 'day' : 'days'}`;
   return person.last_contact_at ? `Last contact ${formatRelativeTime(person.last_contact_at, now)}` : 'No contact yet';
+}
+
+/** The place a person's card names and the filter matches. */
+export function placeName(person: PlacedPerson): string {
+  return person.matched_place || person.address;
 }

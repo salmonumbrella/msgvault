@@ -19,6 +19,9 @@ export const COMMAND_DEFINITIONS = [
   command('select-visible', 'Select all visible rows', ['a', 'shift+a'], 'Selection', false, ['root'], ['a']),
   // Listed for Keyboard Help; select-visible owns the key and hands it over in the Timeline.
   command('timeline-around', 'Show activity around the focused Timeline entry', [], 'Navigate', false, ['root'], ['a']),
+  // Listed for Keyboard Help; open-filters owns the key and hands it over on Map.
+  command('map-fit-all', 'Fit everyone on the Map', [], 'Navigate', false, ['root'], ['f']),
+  command('map-people-in-view', 'Show or hide People in view on the Map', ['i'], 'Navigate'),
   command('clear-selection', 'Clear selection', ['x'], 'Selection'),
   command('review-delete-selected', 'Review selected messages for deletion', ['d'], 'Safety', true),
   command('review-delete-matching', 'Review all matching messages for deletion', ['shift+d'], 'Safety', true),

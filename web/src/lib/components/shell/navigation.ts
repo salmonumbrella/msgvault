@@ -1,6 +1,7 @@
 import type { Component } from 'svelte';
 import CalendarDays from '@lucide/svelte/icons/calendar-days';
 import Inbox from '@lucide/svelte/icons/inbox';
+import MapIcon from '@lucide/svelte/icons/map';
 import Paperclip from '@lucide/svelte/icons/paperclip';
 import Plug from '@lucide/svelte/icons/plug';
 import Settings from '@lucide/svelte/icons/settings';
@@ -22,6 +23,7 @@ export const NAVIGATION_ITEMS: NavigationItem[] = [
   { id: 'everything', label: 'Messages', icon: Inbox },
   { id: 'timeline', label: 'Timeline', icon: CalendarDays },
   { id: 'relationships', label: 'People', icon: Users },
+  { id: 'map', label: 'Map', icon: MapIcon },
   { id: 'files', label: 'Files', icon: Paperclip },
   { id: 'sources', label: 'Sources', icon: Plug },
 ];
