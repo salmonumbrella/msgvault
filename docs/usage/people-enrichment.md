@@ -177,17 +177,21 @@ curl -X POST http://localhost:8080/api/v1/people/7/research/attempts/12/take-bac
   -H "X-API-Key: $MSGVAULT_API_KEY"
 ```
 
-The lookup's findings stop counting as support, and values and jobs credited to
-it leave the profile. An earlier value from another source can return in their
-place. These stay:
+The lookup's findings stop counting as support. Values and jobs saved only
+because the lookup agreed are removed, even if your mail also suggested them. An
+earlier value from another source can return in their place.
 
-- Values and jobs you edited, and a job you made primary.
-- Values the remaining evidence supports well enough to save. Another lookup can
-  add to that support, so if two lookups found the wrong person, take back both.
-- Values credited to your mail, even if they were saved only because the lookup
-  agreed. Remove wrong ones by hand.
+These stay:
+
+- Values and jobs you edited. Making a job primary doesn't count as an edit.
+- Values that other evidence was or is enough to save without this lookup. Other
+  lookups count as evidence, so if two found the wrong person, take back both.
 - Company records, even if the job there is removed.
-- The lookup itself, in the person's history.
+- The lookup itself. `history` shows
+  `Taken back: you said this is another person`.
+
+A pin alone doesn't keep a value: take-back can remove a value from a pinned
+field, and you can set it again afterwards.
 
 Later lookups for this person still run, and the provider can still charge for
 them. If one finds the same person from the same provider, msgvault saves
@@ -204,9 +208,9 @@ How msgvault recognizes the same person depends on the provider:
   now finds the right person. Correct or add a detail the provider receives
   before you try again.
 
-You can take back Exa `people` lookups from before this version, but that blocks
-nothing later, because msgvault didn't record whom they found. If a new lookup
-finds the same wrong person, take that one back too.
+You can take back Exa `people` lookups made before msgvault had this feature, but
+that blocks nothing later, because msgvault didn't record whom they found. If a
+new lookup finds the same wrong person, take that one back too.
 
 The [API reference](../api-server.md#take-back-a-person-lookup) explains the
 answer and each refusal.

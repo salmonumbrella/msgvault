@@ -111,10 +111,10 @@ Use an `attempt.id` from that person's research history. The answer is HTTP 200:
 {"attempt_id": 1, "removed": ["Location"], "kept": ["Role"]}
 ```
 
-`removed` names the values that left the profile. `kept` names the values from
-this lookup that stay because you edited them or made the job primary. A value
-that stays because of other evidence is in neither list. Both lists are often
-empty, because
+Both lists hold field labels, with `Role` for a job. `removed` lists values that
+were saved only because of this lookup and have left the profile. `kept` lists
+values that stay because you edited them. A value that stays because of other
+evidence is in neither list. Both lists are often empty, because
 [a web lookup alone doesn't save values](usage/people-enrichment.md#take-back-a-lookup-that-found-someone-else).
 
 Repeating the request changes nothing and returns the same answer, even if the
@@ -146,7 +146,8 @@ with the saved contact point.
 | 422 `unsupported_url` | Choose another citation. This one has no public HTTP or HTTPS address. |
 
 While a lookup is calling its provider, other writes, such as saving a link or
-taking back a lookup, can return 503 `operation_in_progress`; try them again when the lookup finishes.
+taking back a lookup, can return 503 `operation_in_progress`; try them again when
+the lookup finishes.
 
 On a 500, check the daemon log and repeat the request. On a 503, wait and repeat
 it. The daemon may be running a backup or shutting down. Use the same key when
