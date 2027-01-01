@@ -3,7 +3,6 @@ package fbmessenger
 import (
 	"encoding/json/v2"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -49,11 +48,9 @@ func missingThreadKey(hasP, hasM bool) string {
 	return ""
 }
 
-// ParseE2EEJSONFile parses a single E2EE flat-export JSON file and
-// returns a populated Thread. rootDir is the export root (used for
-// resolving media paths); filePath is the absolute path to the JSON file.
+// ParseE2EEJSONFile parses a single E2EE flat-export JSON file under rootDir.
 func ParseE2EEJSONFile(rootDir, filePath string) (*Thread, error) {
-	data, err := os.ReadFile(filePath)
+	data, err := readMessageFile(rootDir, filePath)
 	if err != nil {
 		return nil, fmt.Errorf("fbmessenger: read e2ee file: %w", err)
 	}

@@ -69,7 +69,7 @@ func ParseHTMLThread(rootDir, threadDir string) (*Thread, error) {
 	thread.DirName = filepath.Base(threadDir)
 
 	for _, name := range files {
-		data, err := os.ReadFile(filepath.Join(threadDir, name))
+		data, err := readMessageFile(rootDir, filepath.Join(threadDir, name))
 		if err != nil {
 			return nil, fmt.Errorf("fbmessenger: read %s: %w", name, err)
 		}

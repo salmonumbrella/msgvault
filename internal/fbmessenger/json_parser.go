@@ -121,7 +121,7 @@ func ParseJSONThread(rootDir, threadDir string) (*Thread, error) {
 
 	for i, f := range files {
 		full := filepath.Join(threadDir, f.name)
-		data, err := os.ReadFile(full)
+		data, err := readMessageFile(rootDir, full)
 		if err != nil {
 			return nil, fmt.Errorf("fbmessenger: read %s: %w", f.name, err)
 		}
@@ -173,7 +173,7 @@ func ParseJSONThread(rootDir, threadDir string) (*Thread, error) {
 		if i > 0 {
 			rawBuf.WriteByte(',')
 		}
-		data, err := os.ReadFile(filepath.Join(threadDir, f.name))
+		data, err := readMessageFile(rootDir, filepath.Join(threadDir, f.name))
 		if err != nil {
 			return nil, err
 		}

@@ -20,6 +20,7 @@ import (
 
 	"go.kenn.io/kit/textcut"
 	"go.kenn.io/msgvault/internal/export"
+	"go.kenn.io/msgvault/internal/fileutil"
 	"go.kenn.io/msgvault/internal/identityops"
 	"go.kenn.io/msgvault/internal/mime"
 	"go.kenn.io/msgvault/internal/store"
@@ -764,7 +765,7 @@ func writeThreadToStore(
 		}
 		return pendingMessage{
 			data: data, reactions: reactions,
-			attachments: prepareAttachments(ctx, m.Attachments, opts.AttachmentsDir),
+			attachments: prepareAttachments(ctx, m.Attachments, absRoot, opts.AttachmentsDir),
 		}, nil
 	}
 
@@ -906,48 +907,62 @@ func buildSnippet(body string) string {
 	return textcut.PrefixRunes(strings.TrimSpace(body), 200)
 }
 
-// handleAttachment copies an attachment file into content-addressed
-// storage and returns (storagePath, contentHash, size). All zero values
-// when the file is missing, unreadable, or no AttachmentsDir is configured.
-// Symlinks and non-regular files (devices, sockets, named pipes) are
-// rejected: a malicious DYI export could plant a symlink pointing at a
-// sensitive local file (e.g. ~/.ssh/id_rsa) and we would otherwise copy
-// the target into the attachment store.
-func handleAttachment(ctx context.Context, att Attachment, attachmentsDir string) (string, string, int) {
-	if attachmentsDir == "" || att.AbsPath == "" {
-		return "", "", 0
-	}
-	rel, contentHash, size, err := export.StoreAttachmentFromPath(ctx, attachmentsDir, att.AbsPath, 0)
+func openExportFile(root, path string) (*os.File, error) {
+	name, err := filepath.Rel(root, path)
 	if err != nil {
-		// contentHash is set when hashing succeeded but storage failed —
-		// preserved so the caller's failed-store bookkeeping still works.
-		return "", contentHash, 0
+		return nil, err
 	}
-	return rel, contentHash, int(size)
+	f, _, err := fileutil.OpenRegularInDir(root, name)
+	return f, err
 }
 
-func hashAttachmentSource(att Attachment) string {
-	if att.AbsPath == "" {
-		return ""
-	}
-	linfo, err := os.Lstat(att.AbsPath)
-	if err != nil || !linfo.Mode().IsRegular() {
-		return ""
-	}
-	f, err := os.Open(att.AbsPath)
+func readMessageFile(root, path string) ([]byte, error) {
+	root, err := filepath.Abs(root)
 	if err != nil {
-		return ""
+		return nil, err
+	}
+	path, err = filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	f, err := openExportFile(root, path)
+	if err != nil {
+		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return ""
+	return io.ReadAll(f)
+}
+
+// storeFile leaves the placeholder intact if the file cannot be stored.
+func (a *pendingAttachment) storeFile(ctx context.Context, root, path, attachmentsDir string) {
+	f, err := openExportFile(root, path)
+	if err != nil {
+		return
 	}
+	defer func() { _ = f.Close() }()
+
+	if attachmentsDir != "" {
+		rel, hash, size, err := export.StoreAttachmentFromFile(ctx, attachmentsDir, f, 0)
+		a.contentHash, a.existingHash = hash, hash
+		if err == nil {
+			a.write.StoragePath = rel
+			a.write.ContentHash = hash
+			a.write.Size = size
+			return
+		}
+		if hash != "" {
+			return
+		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return
+		}
+	}
+
+	// A reimport can still match a previously stored file by hash.
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return ""
+	if _, err := io.Copy(h, f); err == nil {
+		a.existingHash = hex.EncodeToString(h.Sum(nil))
 	}
-	return hex.EncodeToString(h.Sum(nil))
 }
 
 const fbSyntheticAttachmentKeyPrefix = "fbmessenger:attachment:"

@@ -28,7 +28,7 @@ type pendingAttachment struct {
 }
 
 // stored reports whether the attachment's file is in the attachment store.
-func (a pendingAttachment) stored() bool { return a.write.StoragePath != "" }
+func (a *pendingAttachment) stored() bool { return a.write.StoragePath != "" }
 
 // writeMessages writes each message with its labels, attachments, and
 // reactions. All of them commit in one transaction or none do.
@@ -102,30 +102,23 @@ func writeAttachment(ctx context.Context, st *store.Store, messageID int64, att 
 
 // prepareAttachments stores the message's attachment files and builds their
 // rows.
-func prepareAttachments(ctx context.Context, attachments []Attachment, attachmentsDir string) []pendingAttachment {
+func prepareAttachments(ctx context.Context, attachments []Attachment, root, attachmentsDir string) []pendingAttachment {
 	prepared := make([]pendingAttachment, len(attachments))
 	for i, att := range attachments {
-		storagePath, contentHash, size := handleAttachment(ctx, att, attachmentsDir)
 		partKey := fbAttachmentHash(att, i)
 		role, roleSource := store.AttachmentRoleStandalone, store.AttachmentRoleSourceImporterSemantics
 		if att.Kind == "sticker" {
 			role, roleSource = store.AttachmentRoleSticker, store.AttachmentRoleSourceProviderExplicit
 		}
 		p := pendingAttachment{
-			contentHash:  contentHash,
-			existingHash: contentHash,
 			write: store.AttachmentWrite{
-				Filename: att.Filename, MIMEType: att.MimeType, StoragePath: storagePath,
-				ContentHash: partKey, Size: int64(size), SourceAttachmentID: att.URI,
+				Filename: att.Filename, MIMEType: att.MimeType,
+				ContentHash: partKey, SourceAttachmentID: att.URI,
 				MediaType: att.Kind, Role: role, RoleSource: roleSource,
 				SourcePartKey: partKey,
 			},
 		}
-		if p.stored() {
-			p.write.ContentHash = contentHash
-		} else if contentHash == "" {
-			p.existingHash = hashAttachmentSource(att)
-		}
+		p.storeFile(ctx, root, att.AbsPath, attachmentsDir)
 		prepared[i] = p
 	}
 	return prepared
