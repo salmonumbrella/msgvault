@@ -2090,6 +2090,53 @@ describe('AppShell', () => {
     }
   });
 
+  // A raw snippet receives a getter for each value AppShell passes.
+  type Getters<Values> = { [Key in keyof Values]: () => Values[Key] };
+  type SettingsArgs = Getters<Parameters<NonNullable<ComponentProps<typeof AppShell>['settings']>>>;
+
+  // Opens AppShell on Settings, handing the test what AppShell passes to its settings snippet.
+  async function withSettings(current: object, run: (args: SettingsArgs, state: ExploreState) => void): Promise<void> {
+    window.history.replaceState(null, '', `/?explore=${encodeURIComponent(JSON.stringify({ workspace: 'settings', ...current }))}`);
+    let args: SettingsArgs | undefined;
+    const settings = createRawSnippet<unknown[]>((...received) => ({
+      render: () => '<main aria-label="Settings group fixture"></main>',
+      setup: () => { args = received as unknown as SettingsArgs; }
+    }));
+    const state = new ExploreState(window);
+    const rendered = render(AppShell, {
+      client: createAPIClient(vi.fn()), state, enabled: false, settings: settings as never
+    });
+    try {
+      expect(await screen.findByRole('main', { name: 'Settings group fixture' })).toBeDefined();
+      run(args!, state);
+    } finally {
+      rendered.unmount();
+      state.destroy();
+    }
+  }
+
+  it('opens People from a Settings group with only that group filtered', () => withSettings({
+    identityQuery: 'Synthetic', relationshipFacet: 'domains', directoryOrganization: 'Example Org', peopleDuplicates: true
+  }, (args, state) => {
+    args[11]()(3);
+    expect(state.current).toMatchObject({
+      workspace: 'relationships', relationshipFacet: 'people', relationshipSaved: false, directoryGroup: 3,
+      identityQuery: '', directoryOrganization: '', peopleDuplicates: false
+    });
+  }));
+
+  it.each([
+    ['drops the deleted group', 3, null],
+    ['keeps another group', 4, 4]
+  ])('%s from the People filter when Settings deletes a group', (_, filtered, expected) => withSettings({}, (args, state) => {
+    // The settings link carries no People filter, so set the one People left behind.
+    state.replaceCommittedNavigation({ directoryGroup: filtered });
+    const entries = window.history.length;
+    args[12]()(3);
+    expect(state.current.directoryGroup).toBe(expected);
+    expect(window.history.length).toBe(entries);
+  }));
+
   it.each(['constructor', 'toString', '__proto__'] as const)(
     'does not pass inherited Settings authority %s to the Settings workspace',
     async (settingsAuthority) => {

@@ -39,6 +39,7 @@ export interface DirectoryURLState {
   directoryContactState: string;
   directoryCategory: string;
   directoryOrganization: string;
+  directoryGroup: number | null;
   directoryPrimaryChannel: string;
   directoryLastContactAfter: string;
   directoryLastContactBefore: string;

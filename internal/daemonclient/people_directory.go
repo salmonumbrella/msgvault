@@ -39,6 +39,9 @@ func (b *PeopleBrowser) ListDirectoryPeople(
 		days := int64(*query.DueWithinDays)
 		options.Query.DueWithinDays = &days
 	}
+	if query.GroupID != 0 {
+		options.Query.Group = &query.GroupID
+	}
 	if query.OrganizationID > 0 {
 		options.Query.OrganizationID = &query.OrganizationID
 	}
@@ -79,6 +82,7 @@ func (b *PeopleBrowser) ListDirectoryPeople(
 			ContactState:       person.ContactState,
 			LastContactAt:      copyTime(person.LastContactAt),
 			LastContactChannel: stringValue(person.LastContactChannel),
+			GroupIDs:           append([]int64{}, person.GroupIds...),
 			Categories:         append([]string{}, person.Categories...),
 			Organizations:      append([]string{}, person.Organizations...),
 		}

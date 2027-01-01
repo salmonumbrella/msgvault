@@ -37,7 +37,7 @@
     FileViewerTarget,
     FileSearchSort,
   } from '../../explore/models';
-  import { ranksByRelevance } from '../../explore/models';
+  import { clearedPeopleFilters, ranksByRelevance } from '../../explore/models';
   import { parseAttachmentSelection } from '../../explore/attachment-authority';
   import { filtersForGroup } from '../../explore/group-context';
   import { ExploreLoader, type MessagesTable } from '../../explore/loader.svelte';
@@ -122,7 +122,9 @@
       () => void,
       OperationsController,
       () => Promise<void>,
-      (personID: number) => void
+      (personID: number) => void,
+      (groupID: number) => void,
+      (groupID: number) => void
     ]>;
     searchModeDefault?: ExploreSearchMode;
     onLogout?: () => void;
@@ -266,6 +268,18 @@
   function openDirectoryPerson(personID: number): void {
     beforeCommit();
     exploreState.commitNavigation({ workspace: 'relationships', directoryPersonID: personID, peopleDuplicates: false, relationshipTarget: null, relationshipFiles: false });
+  }
+  // People shows only this group, whatever its list was filtered by before.
+  function openDirectoryGroup(groupID: number): void {
+    commitNavigation({
+      ...clearedPeopleFilters,
+      workspace: 'relationships', relationshipFacet: 'people', directoryGroup: groupID,
+      identityQuery: '', peopleDuplicates: false, directoryPersonID: null, relationshipTarget: null, relationshipFiles: false,
+    });
+  }
+  // A group deleted in Settings must not stay behind as People's filter.
+  function dropDirectoryGroupFilter(groupID: number): void {
+    if (exploreState.current.directoryGroup === groupID) replaceCommittedNavigation({ directoryGroup: null });
   }
   function announceOperation(message: string): void {
     operationAnnouncement = { key: ++operationAnnouncementKey, message };
@@ -1459,7 +1473,9 @@
           () => void shellData.jobs.refresh(true),
           operationsController,
           () => directoryController.reloadFirstPage(),
-          openDirectoryPerson
+          openDirectoryPerson,
+          openDirectoryGroup,
+          dropDirectoryGroupFilter
         )}{/if}
       {:else if exploreState.current.workspace === 'timeline'}
         <TimelineWorkspace

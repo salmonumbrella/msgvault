@@ -47,7 +47,7 @@ describe('DirectoryController', () => {
 
     controller.applyURLState({
       directoryQuery: '', directoryContactState: '', directoryCategory: '',
-      directoryOrganization: '', directoryPrimaryChannel: '', directoryLastContactAfter: '', directoryLastContactBefore: '', directorySort: 'name' as const, directoryPersonID: null
+      directoryOrganization: '', directoryGroup: null, directoryPrimaryChannel: '', directoryLastContactAfter: '', directoryLastContactBefore: '', directorySort: 'name' as const, directoryPersonID: null
     });
 
     await vi.waitFor(() => expect(controller.rows).toEqual([directoryPerson(1)]));
@@ -67,7 +67,7 @@ describe('DirectoryController', () => {
     const controller = new DirectoryController(createAPIClient(fetchFn));
     controller.applyURLState({
       directoryQuery: 'alice', directoryContactState: 'active', directoryCategory: 'friend',
-      directoryOrganization: 'Example Co', directoryPrimaryChannel: 'email', directoryLastContactAfter: '2026-01-01', directoryLastContactBefore: '2026-08-31', directorySort: 'last_contact_desc', directoryPersonID: null
+      directoryOrganization: 'Example Co', directoryGroup: 3, directoryPrimaryChannel: 'email', directoryLastContactAfter: '2026-01-01', directoryLastContactBefore: '2026-08-31', directorySort: 'last_contact_desc', directoryPersonID: null
     });
     await vi.waitFor(() => expect(resolveFirst).toBeDefined());
 
@@ -79,6 +79,7 @@ describe('DirectoryController', () => {
     expect(parameters.get('contact_state')).toBe('active');
     expect(parameters.get('category')).toBe('friend');
     expect(parameters.get('organization')).toBe('Example Co');
+    expect(parameters.get('group')).toBe('3');
     expect(parameters.get('primary_channel')).toBe('email');
     expect(parameters.get('last_contact_after')).toBe('2026-01-01T00:00:00Z');
     expect(parameters.get('last_contact_before')).toBe('2026-08-31T23:59:59.999999999Z');
@@ -1068,7 +1069,7 @@ describe('DirectoryController', () => {
     const controller = new DirectoryController(createAPIClient(fetchFn));
     const state = {
       directoryQuery: 'alice', directoryContactState: '', directoryCategory: '',
-      directoryOrganization: '', directoryPrimaryChannel: '', directoryLastContactAfter: '', directoryLastContactBefore: '', directorySort: 'name', directoryPersonID: null
+      directoryOrganization: '', directoryGroup: null, directoryPrimaryChannel: '', directoryLastContactAfter: '', directoryLastContactBefore: '', directorySort: 'name', directoryPersonID: null
     } as const;
     controller.applyURLState(state);
     await vi.waitFor(() => expect(controller.rows).toEqual([directoryPerson(1)]));

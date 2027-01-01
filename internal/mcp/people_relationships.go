@@ -19,7 +19,7 @@ func listRelationshipsDefinition(_ *handlers) toolDefinition {
 			contract.ArgCursor: stringSchema("Opaque cursor from the previous list_relationships response"),
 			contract.ArgLimit:  nonNegativeIntegerSchema("Maximum rows to return (default 50, max 500)", 50),
 			"show_all":         {Type: "boolean", Description: "Include inbound-only observed relationships"},
-			"cadence":          stringSchema("Keep-in-touch cadence filter", "overdue", "due", "no_list", "unknown"),
+			"cadence":          stringSchema("Keep-in-touch cadence filter", "overdue", "due", "listed", "no_list", "unknown"),
 			"due_within_days":  boundedIntegerSchema("UTC days ahead, only with cadence=due (default 0)", 0, 3660),
 		}),
 		outputSchemaFor[peoplebrowser.RelationshipListPage](),
@@ -38,9 +38,9 @@ func (h *handlers) listRelationships(ctx context.Context, req contract.Request) 
 	args := req.GetArguments()
 	cadence := strings.ToLower(strings.TrimSpace(contract.StringArgument(args, "cadence")))
 	switch cadence {
-	case "", "overdue", "due", "no_list", "unknown":
+	case "", "overdue", "due", "listed", "no_list", "unknown":
 	default:
-		return contract.ErrorResult("cadence must be overdue, due, no_list, or unknown"), nil
+		return contract.ErrorResult("cadence must be overdue, due, listed, no_list, or unknown"), nil
 	}
 	dueWithinDaysValue, hasDueWithinDays, err := relationshipDueWithinDays(args, cadence)
 	if err != nil {

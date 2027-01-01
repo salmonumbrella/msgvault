@@ -83,6 +83,7 @@ func TestPersonDirectoryCommandMapsDirectoryQueryParameters(t *testing.T) {
 		want url.Values
 	}{
 		{name: "default recent ordering", want: url.Values{"sort": {"last_contact_desc"}}},
+		{name: "on a contact list", args: []string{"--cadence", "listed"}, want: url.Values{"cadence": {"listed"}, "sort": {"last_contact_desc"}}},
 		{name: "organization scope and page size", args: []string{"--organization-id", "13", "--organization", "Example Cooperative", "--category", "colleague", "--contact-state", "active", "--limit", "2"}, want: url.Values{"organization_id": {"13"}, "organization": {"Example Cooperative"}, "category": {"colleague"}, "contact_state": {"active"}, "limit": {"2"}, "sort": {"last_contact_desc"}}},
 		{
 			name: "saved name and literal address",
@@ -180,12 +181,12 @@ const personDirectoryCLIPayload = `{
 		{
 			"id": 9007199254740993, "revision": 9007199254740995, "display_name": "Zulu Example",
 			"vcard_uid": "person-9007199254740993", "carddav_bindings": [],
-			"categories": ["friend", "colleague"], "organizations": ["Example Org", "Test Org"],
+			"categories": ["friend", "colleague"], "group_ids": [], "organizations": ["Example Org", "Test Org"],
 			"contact_state": "active", "primary_channel": "email",
 			"last_contact_at": "2026-06-01T12:34:56.123456789+02:00"
 		},
 		{"id": 7, "revision": 9, "vcard_uid": "person-7", "carddav_bindings": [],
-			"categories": [], "organizations": [], "contact_state": "inactive"}
+			"categories": [], "group_ids": [], "organizations": [], "contact_state": "inactive"}
 	],
 	"next_cursor": "opaque+/=&% cursor"
 }`
@@ -239,7 +240,7 @@ func TestPersonDirectoryCommandSanitizesDaemonSuppliedText(t *testing.T) {
 		"people": [{
 			"id": 7, "revision": 9, "display_name": "\u001b[31mAlice\u001b[0m\r\n\u0007\u009b Example",
 			"vcard_uid": "", "carddav_bindings": [],
-			"categories": [], "organizations": [], "contact_state": "active"
+			"categories": [], "group_ids": [], "organizations": [], "contact_state": "active"
 		}],
 		"next_cursor": "\u001b]8;;https://example.test\u0007opaque\u001b]8;;\u0007\u001b[31m-cursor\u001b[0m\r\n"
 	}`

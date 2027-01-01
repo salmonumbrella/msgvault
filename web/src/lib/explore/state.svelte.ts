@@ -74,6 +74,7 @@ const RESTORATION_INVALIDATING_FIELDS = new Set<keyof ExploreURLState>([
   'directoryContactState',
   'directoryCategory',
   'directoryOrganization',
+  'directoryGroup',
   'directoryPrimaryChannel',
   'directoryLastContactAfter',
   'directoryLastContactBefore',
@@ -165,6 +166,7 @@ export const defaultExploreURLState: ExploreURLState = {
   directoryContactState: '',
   directoryCategory: '',
   directoryOrganization: '',
+  directoryGroup: null,
   directoryPrimaryChannel: '',
   directoryLastContactAfter: '',
   directoryLastContactBefore: '',
@@ -348,7 +350,7 @@ function relationshipTargetValue(value: unknown): string | null {
     : null;
 }
 
-function directoryPersonID(value: unknown): number | null {
+function positiveID(value: unknown): number | null {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
@@ -505,11 +507,12 @@ function normalize(value: unknown): ExploreURLState {
     directoryContactState: typeof value.directoryContactState === 'string' ? value.directoryContactState : '',
     directoryCategory: typeof value.directoryCategory === 'string' ? value.directoryCategory : '',
     directoryOrganization: typeof value.directoryOrganization === 'string' ? value.directoryOrganization : '',
+    directoryGroup: positiveID(value.directoryGroup),
     directoryPrimaryChannel: typeof value.directoryPrimaryChannel === 'string' ? value.directoryPrimaryChannel : '',
     directoryLastContactAfter: directoryDay(value.directoryLastContactAfter),
     directoryLastContactBefore: directoryDay(value.directoryLastContactBefore),
     directorySort: value.directorySort === 'last_contact_desc' || value.directorySort === 'last_contact_asc' ? value.directorySort : 'name',
-    directoryPersonID: directoryPersonID(value.directoryPersonID),
+    directoryPersonID: positiveID(value.directoryPersonID),
     identityState,
     peopleDuplicates: value.peopleDuplicates === true || value.workspace === 'directory_review' && value.reviewKind !== 'fact' && value.reviewKind !== 'relationship',
     query: typeof value.query === 'string' ? value.query : '',
@@ -580,6 +583,7 @@ const WORKSPACE_FIELDS: Partial<Record<keyof ExploreURLState, ReadonlyArray<Expl
   directoryContactState: ['relationships'],
   directoryCategory: ['relationships'],
   directoryOrganization: ['relationships'],
+  directoryGroup: ['relationships'],
   directoryPrimaryChannel: ['relationships'],
   directoryLastContactAfter: ['relationships'],
   directoryLastContactBefore: ['relationships'],

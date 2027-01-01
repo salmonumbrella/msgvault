@@ -588,7 +588,7 @@ ID  DISPLAY NAME  LIST  LAST CONTACT          DUE                   STATUS
 7   Alex Example  B     2026-08-20T12:30:00Z  2026-10-19T12:30:00Z  due
 Next cursor: cursor-2
 $ msgvault person directory --json
-{"next_cursor":"cursor-2","people":[{"cadence":{"due_at":"2026-10-19T12:30:00Z","frequency_days":60,"list":"B","stale":false,"status":"due"},"carddav_bindings":[],"categories":[],"contact_state":"","display_name":"Alex Example","id":7,"last_contact_at":"2026-08-20T12:30:00Z","organizations":[],"revision":0,"vcard_uid":""}]}
+{"next_cursor":"cursor-2","people":[{"cadence":{"due_at":"2026-10-19T12:30:00Z","frequency_days":60,"list":"B","stale":false,"status":"due"},"carddav_bindings":[],"categories":[],"contact_state":"","display_name":"Alex Example","group_ids":[],"id":7,"last_contact_at":"2026-08-20T12:30:00Z","organizations":[],"revision":0,"vcard_uid":""}]}
 $ msgvault person identities 7
 KIND   VALUE             DRAFTS
 email  alex@example.com  supported

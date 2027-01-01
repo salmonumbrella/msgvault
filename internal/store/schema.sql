@@ -413,6 +413,25 @@ CREATE TABLE IF NOT EXISTS person_participants (
     UNIQUE(participant_id)
 );
 
+CREATE TABLE IF NOT EXISTS person_groups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    name_key TEXT NOT NULL UNIQUE,
+    icon TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Merges retain one row per original member for undo. Count distinct people.
+CREATE TABLE IF NOT EXISTS person_group_members (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    group_id INTEGER NOT NULL REFERENCES person_groups(id) ON DELETE CASCADE,
+    person_id INTEGER NOT NULL REFERENCES persons(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_person_group_members_group ON person_group_members(group_id, person_id);
+CREATE INDEX IF NOT EXISTS idx_person_group_members_person ON person_group_members(person_id);
+
 -- Explicit opt-in for future profile maintenance. Row presence is the state;
 -- no row means the person is not tracked.
 CREATE TABLE IF NOT EXISTS person_tracking (

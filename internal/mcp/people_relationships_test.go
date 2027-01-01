@@ -69,6 +69,9 @@ func TestMCPListRelationshipsForwardsCadenceAndReturnsJoinedRows(t *testing.T) {
 	assert.InDelta(7, row["canonical_id"], 0)
 	assert.Equal("Alice Example", row["display_label"])
 	assert.InDelta(11, row["person_id"], 0)
+	result = rawCallTool(t, relationshipToolOptions(backend), ToolListRelationships, map[string]any{"cadence": "listed"})
+	require.NotEqual(true, result["isError"], "result: %#v", result)
+	assert.Equal("listed", backend.request.Cadence)
 }
 
 func TestMCPListRelationshipsValidatesCadenceArguments(t *testing.T) {

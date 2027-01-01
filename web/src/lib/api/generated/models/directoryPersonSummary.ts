@@ -11,6 +11,7 @@ export interface DirectoryPersonSummary {
   categories: string[];
   contact_state: string;
   display_name?: string;
+  group_ids: number[];
   id: number;
   last_contact_at?: string;
   last_contact_channel?: string;

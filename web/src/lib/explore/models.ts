@@ -139,6 +139,8 @@ export interface ExploreURLState {
   directoryContactState: string;
   directoryCategory: string;
   directoryOrganization: string;
+  /** A person group's ID. */
+  directoryGroup: number | null;
   directoryPrimaryChannel: string;
   directoryLastContactAfter: string;
   directoryLastContactBefore: string;
@@ -197,6 +199,13 @@ export interface ExploreURLState {
   selection?: never;
   [futureField: string]: unknown;
 }
+
+/** The People list with no filter on it. */
+export const clearedPeopleFilters = {
+  relationshipSaved: false, relationshipShowAll: false, relationshipCadence: '', relationshipDueWithinDays: null,
+  directoryContactState: '', directoryCategory: '', directoryOrganization: '', directoryGroup: null, directoryPrimaryChannel: '',
+  directoryLastContactAfter: '', directoryLastContactBefore: '',
+} satisfies Partial<ExploreURLState>;
 
 export interface ExplicitExploreSelection {
   mode: 'explicit';

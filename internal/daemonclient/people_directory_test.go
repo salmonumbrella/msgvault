@@ -41,13 +41,16 @@ func TestPeopleBrowserListDirectoryMapsQueryAndResponse(t *testing.T) {
                 "display_name":"Alice Example","revision":9,
                 "primary_channel":"chat","contact_state":"active",
                 "last_contact_at":"2026-08-20T12:30:00.123456789Z",
-                "categories":null,"organizations":null
+                "group_ids":[2,9],"categories":null,"organizations":null
+            },{
+                "id":8,"vcard_uid":"person-uid-8","revision":1,
+                "group_ids":[],"categories":[],"organizations":[]
             }]
         }`)
 	}))
 
 	page, err := engine.ListDirectoryPeople(t.Context(), store.DirectoryPeopleQuery{
-		Query:             "Alice",
+		Query: "Alice", GroupID: 9, Cadence: "listed",
 		Address:           "ÉCOLE+%_@example.test",
 		Cursor:            "opaque/cursor+bytes",
 		Limit:             -7,
@@ -61,10 +64,10 @@ func TestPeopleBrowserListDirectoryMapsQueryAndResponse(t *testing.T) {
 	})
 	require.NoError(err)
 	require.NotNil(page)
-	require.Len(page.People, 1)
+	require.Len(page.People, 2)
 
 	assert.Equal(map[string]string{
-		"q":                   "Alice",
+		"q": "Alice", "group": "9", "cadence": "listed",
 		"address":             "ÉCOLE+%_@example.test",
 		"cursor":              "opaque/cursor+bytes",
 		"limit":               "-7",
@@ -78,7 +81,7 @@ func TestPeopleBrowserListDirectoryMapsQueryAndResponse(t *testing.T) {
 	}, gotQuery)
 	assert.Equal("cursor-bytes-%2F%2B", page.NextCursor)
 	assert.Equal(store.DirectoryPersonSummary{
-		ID: 7, VCardUID: "person-uid-7",
+		ID: 7, GroupIDs: []int64{2, 9}, VCardUID: "person-uid-7",
 		CardDAVBindings: []store.CardDAVBinding{{
 			Connection: "personal", Book: "Personal",
 			Href:      "https://contacts.example.test/book/person.vcf",
@@ -89,6 +92,7 @@ func TestPeopleBrowserListDirectoryMapsQueryAndResponse(t *testing.T) {
 		LastContactAt: new(time.Date(2026, 8, 20, 12, 30, 0, 123456789, time.UTC)),
 		Categories:    []string{}, Organizations: []string{},
 	}, page.People[0])
+	assert.Equal([]int64{}, page.People[1].GroupIDs)
 	var _ peoplebrowser.DirectoryLister = engine
 }
 
@@ -115,7 +119,7 @@ func TestPeopleBrowserDirectoryCadenceRoundTrip(t *testing.T) {
 		assert.Equal("due", r.URL.Query().Get("cadence"))
 		assert.Equal("7", r.URL.Query().Get("due_within_days"))
 		assert.Equal("next_due", r.URL.Query().Get("sort"))
-		writePeopleBrowserJSON(t, w, http.StatusOK, `{"cadence_presets":[{"list":"A","days":21}],"cadence_coverage":{"total":4,"no_list":1,"unknown":1,"scheduled":2},"people":[{"id":7,"vcard_uid":"person-7","revision":1,"contact_state":"active","last_contact_channel":"email","cadence":{"frequency_days":21,"list":"A","due_at":"2026-10-20T12:00:00Z","status":"ok","stale":false},"reach_out_context":{"awaiting_reply_count":2,"needs_reply_count":1,"open_loops_stale":true,"suggested_list":"B","signals_stale":false},"categories":[],"organizations":[]}]}`)
+		writePeopleBrowserJSON(t, w, http.StatusOK, `{"cadence_presets":[{"list":"A","days":21}],"cadence_coverage":{"total":4,"no_list":1,"unknown":1,"scheduled":2},"people":[{"id":7,"vcard_uid":"person-7","revision":1,"contact_state":"active","last_contact_channel":"email","cadence":{"frequency_days":21,"list":"A","due_at":"2026-10-20T12:00:00Z","status":"ok","stale":false},"reach_out_context":{"awaiting_reply_count":2,"needs_reply_count":1,"open_loops_stale":true,"suggested_list":"B","signals_stale":false},"group_ids":[],"categories":[],"organizations":[]}]}`)
 	}))
 	days := 7
 	page, err := engine.ListDirectoryPeople(t.Context(), store.DirectoryPeopleQuery{Cadence: "due", DueWithinDays: &days, Sort: "next_due"})

@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-15"
+last_edited: "2027-01-01"
 title: People and Profiles
 description: Find people across your archive, keep their details together, and understand your contact history.
 ---
@@ -478,6 +478,7 @@ msgvault person directory --cadence no_list
 |---|---|
 | `overdue` | Due date has passed |
 | `due` | Due on or before the end of the UTC date `--due-within-days` days from today (0 to 3660) |
+| `listed` | Has a contact list (A to D or a custom number of days), even if the due date is unknown |
 | `no_list` | No contact list |
 | `unknown` | Has a list but no trustworthy due date: no last contact yet, or contact state is still being recomputed |
 
@@ -525,6 +526,45 @@ reflect live data between requests. To read a selected person's current fields,
 call `get_person_profile`, where attribute values retain their `source` and
 `active_from` provenance. Private Notes remain in the separate
 `get_person_notes` tool.
+
+## Group people
+
+Organize saved people into groups in the Web UI under **Settings → People →
+Groups**, or through the owner-only HTTP API. A person can belong to several
+groups.
+
+In Settings you can make, rename, reorder, and delete groups, change their
+icons, add people, and open a group's people in the People list. **Undo** takes
+out the person you just added. To remove people later, use the API. See
+[Settings › People](/docs/web-ui/#people-catalog-settings) for the controls.
+
+With the API, send `{"name":"Investors","icon":"briefcase"}` to
+`POST /api/v1/person-groups`. The new group goes last. Names must be unique
+after trimming spaces and ignoring case. A blank icon defaults to `users`.
+
+- `GET /api/v1/person-groups` lists groups in order with member counts.
+  `GET /api/v1/people/{id}/groups` lists that person's groups with the same counts.
+- `PATCH /api/v1/person-groups/{group_id}` changes the name, icon, or both.
+- `PUT /api/v1/person-groups/order` takes every group ID once, in the order
+  you want, such as `{"group_ids":[3,1,2]}`.
+- `DELETE /api/v1/person-groups/{group_id}` deletes the group and keeps the people.
+
+Send `{"person_ids":[12,34]}` to `POST /api/v1/person-groups/{group_id}/members`
+to add people. Append `/remove` to that path to remove them. Each request takes
+1 to 500 IDs and returns only the IDs that changed. An unknown person blocks
+the whole addition. Removal ignores unknown IDs.
+
+To find members of group 3 who have a contact list, use
+`GET /api/v1/people/directory?group=3&cadence=listed`. The group ID must be a
+positive integer. An unknown group returns an empty page. Each person’s
+`group_ids` lists all their groups once in ascending ID order, or `[]` if they
+belong to none.
+
+Merging profiles keeps each group once, even if both people belonged to it.
+Undoing the merge restores each person’s memberships unless you removed them
+or deleted the group afterward. If a split returns only some of the absorbed
+person’s addresses, their memberships stay with the merged profile. This also
+applies if an earlier split already returned some of those addresses.
 
 ## Keep private notes
 
