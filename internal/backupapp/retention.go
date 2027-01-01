@@ -3,6 +3,8 @@ package backupapp
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"go.kenn.io/kit/backup"
 )
@@ -15,12 +17,30 @@ func ValidateRetentionKeep(keep int) error {
 	return nil
 }
 
-// RetentionSelection takes snapshots oldest first, as returned by ListSnapshots.
+// RetentionSelection returns the IDs to forget, oldest first.
 // It preserves the newest keep snapshots and every page map needed to restore them.
 func RetentionSelection(snapshots []*backup.Manifest, keep int) ([]string, error) {
 	if err := ValidateRetentionKeep(keep); err != nil {
 		return nil, err
 	}
+	snapshots = slices.Clone(snapshots)
+	slices.SortFunc(snapshots, func(a, b *backup.Manifest) int {
+		return strings.Compare(a.CreatedAt, b.CreatedAt)
+	})
+	kept, err := retainedSnapshots(snapshots, keep)
+	if err != nil {
+		return nil, err
+	}
+	selected := make([]string, 0, len(snapshots)-len(kept))
+	for _, m := range snapshots {
+		if !kept[m.SnapshotID] {
+			selected = append(selected, m.SnapshotID)
+		}
+	}
+	return selected, nil
+}
+
+func retainedSnapshots(snapshots []*backup.Manifest, keep int) (map[string]bool, error) {
 	byID := make(map[string]*backup.Manifest, len(snapshots))
 	for _, m := range snapshots {
 		byID[m.SnapshotID] = m
@@ -40,11 +60,5 @@ func RetentionSelection(snapshots []*backup.Manifest, keep int) ([]string, error
 			m = parent
 		}
 	}
-	selected := make([]string, 0, len(snapshots)-len(kept))
-	for _, m := range snapshots {
-		if !kept[m.SnapshotID] {
-			selected = append(selected, m.SnapshotID)
-		}
-	}
-	return selected, nil
+	return kept, nil
 }

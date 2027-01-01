@@ -804,3 +804,21 @@ func TestBackupPruneConfiguredKeep(t *testing.T) {
 	require.NoError(t, cmd.ExecuteContext(testInvocationContext(t.Context(), cfg, invocationOptions{})))
 	assert.Contains(t, out.String(), "Forgot 0 snapshots; removed 0 packs")
 }
+
+func TestBackupPruneRejectsBlankRepo(t *testing.T) {
+	cfg := &config.Config{Backup: config.BackupConfig{Keep: 1, Repo: t.TempDir()}}
+	for _, value := range []string{"", " "} {
+		cmd := newBackupPruneCmd()
+		cmd.SetArgs([]string{"--repo=" + value})
+		cmd.SetErr(io.Discard)
+		cmd.SetOut(io.Discard)
+		cmd.SetContext(testInvocationContext(t.Context(), cfg, invocationOptions{}))
+		require.ErrorContains(t, cmd.Execute(), "invalid --repo: blank value")
+	}
+}
+
+func TestBackupPruneHelp(t *testing.T) {
+	usage := newBackupPruneCmd().UsageString()
+	assert.Contains(t, usage, "--keep N")
+	assert.Contains(t, usage, "including shared")
+}

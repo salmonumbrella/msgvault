@@ -3991,9 +3991,9 @@ for recovery after an interrupted run.
 | Flag | Description |
 |---|---|
 | `--keep N` | Keep the newest N snapshots. N must be a decimal whole number of at least 1. Required unless `[backup] keep` is positive. |
-| `--dry-run` | Show the count, IDs, and any tags of snapshots that would be forgotten without removing anything |
-| `--repo <dir>` | Backup repository directory |
-| `--force-unlock` | Break a stale exclusive repository lock before pruning |
+| `--dry-run` | Show the count and snapshot IDs, oldest first, without deleting snapshots or packs |
+| `--repo <dir>` | Backup repository directory. An explicitly blank value is invalid. |
+| `--force-unlock` | Override repository locks once, including shared locks. A dry run only overrides an exclusive lock blocking verification. See [Locking](usage/backup.md#locking). |
 
 ### backup restore
 

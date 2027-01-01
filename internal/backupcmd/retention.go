@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"go.kenn.io/kit/backup"
 	"go.kenn.io/msgvault/internal/backupapp"
@@ -13,7 +14,6 @@ import (
 
 type backupRetentionResult struct {
 	Forgotten    []string
-	Tags         map[string]string
 	PacksRemoved int
 	BytesRemoved int64
 }
@@ -28,11 +28,7 @@ func RunPrune(ctx context.Context, out io.Writer, r *backup.Repo, version string
 			if writeErr != nil {
 				break
 			}
-			if tag := result.Tags[id]; tag != "" {
-				_, writeErr = fmt.Fprintln(out, id, tag)
-			} else {
-				_, writeErr = fmt.Fprintln(out, id)
-			}
+			_, writeErr = fmt.Fprintln(out, id)
 		}
 	} else if !dryRun && (err == nil || len(result.Forgotten) > 0 || result.PacksRemoved > 0) {
 		_, writeErr = fmt.Fprintf(out, "Forgot %d snapshots; removed %d packs (%s)\n", len(result.Forgotten), result.PacksRemoved, clioutput.FormatSize(result.BytesRemoved))
@@ -47,54 +43,63 @@ func applyBackupRetention(ctx context.Context, r *backup.Repo, app backup.App, k
 	var result backupRetentionResult
 	snapshots, err := r.ListSnapshots()
 	if err != nil {
-		return result, err
+		return result, fmt.Errorf("listing snapshots: %w", err)
 	}
 	ids, err := backupapp.RetentionSelection(snapshots, keep)
 	if err != nil {
 		return result, err
 	}
-	if len(ids) > 0 {
-		result.Tags = make(map[string]string, len(ids))
-		for _, id := range ids {
-			result.Tags[id] = ""
-		}
-		for _, m := range snapshots {
-			if _, forget := result.Tags[m.SnapshotID]; forget {
-				result.Tags[m.SnapshotID] = m.Options.Tag
-				continue
-			}
-			verified, err := backup.Verify(ctx, r, app, backup.VerifyOptions{
-				SnapshotID: m.SnapshotID, Quick: true, ForceUnlock: forceUnlock,
-			})
-			// Only break the initial lock. Later locks may belong to a new operation.
-			forceUnlock = false
-			if err != nil {
-				return result, fmt.Errorf("verifying kept snapshot %s: %w", m.SnapshotID, err)
-			}
-			if len(verified.Problems) > 0 {
-				return result, fmt.Errorf("verifying kept snapshot %s: %s", m.SnapshotID, verified.Problems[0].Detail)
-			}
-		}
-		forgotten, err := backup.Forget(ctx, r, backup.ForgetOptions{SnapshotIDs: ids, DryRun: dryRun})
-		if forgotten != nil {
-			result.Forgotten = forgotten.Forgotten
-			if dryRun {
-				result.Forgotten = forgotten.Selected
-			}
-		}
+	// A preview only needs Verify's shared lock. Leave other readers alone.
+	if forceUnlock && !dryRun {
+		lock, err := r.AcquireExclusiveLockContext(ctx, "prune", true)
 		if err != nil {
+			return result, fmt.Errorf("acquiring prune lock: %w", err)
+		}
+		if err := lock.Release(); err != nil {
+			return result, fmt.Errorf("releasing prune lock: %w", err)
+		}
+	}
+	if len(ids) > 0 {
+		if err := verifyRetainedSnapshots(ctx, r, app, ids, dryRun && forceUnlock); err != nil {
 			return result, err
 		}
 	}
-	// Prune sees only manifests on disk, so it cannot predict a dry run's savings.
 	if dryRun {
+		result.Forgotten = ids
 		return result, nil
 	}
+	if len(ids) > 0 {
+		forgotten, err := backup.Forget(ctx, r, backup.ForgetOptions{SnapshotIDs: ids})
+		if forgotten != nil {
+			result.Forgotten = forgotten.Forgotten
+		}
+		if err != nil {
+			return result, fmt.Errorf("forgetting snapshots: %w", err)
+		}
+	}
 	// Always retry pack cleanup, even if a previous run already forgot the snapshots.
-	pruned, err := backup.Prune(ctx, r, app, backup.PruneOptions{ForceUnlock: forceUnlock})
+	pruned, err := backup.Prune(ctx, r, app, backup.PruneOptions{})
 	if pruned != nil {
 		result.PacksRemoved = len(pruned.RemovedPacks)
 		result.BytesRemoved = pruned.BytesRemoved
 	}
-	return result, err
+	if err != nil {
+		return result, fmt.Errorf("pruning packs: %w", err)
+	}
+	return result, nil
+}
+
+func verifyRetainedSnapshots(ctx context.Context, r *backup.Repo, app backup.App, ids []string, forceUnlock bool) error {
+	verified, err := backup.Verify(ctx, r, app, backup.VerifyOptions{
+		All: true, Quick: true, ForceUnlock: forceUnlock,
+	})
+	if err != nil {
+		return fmt.Errorf("verifying snapshots: %w", err)
+	}
+	for _, problem := range verified.Problems {
+		if !slices.Contains(ids, problem.SnapshotID) {
+			return fmt.Errorf("verifying kept snapshot %s: %s", problem.SnapshotID, problem.Detail)
+		}
+	}
+	return nil
 }

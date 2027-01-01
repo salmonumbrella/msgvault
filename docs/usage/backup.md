@@ -95,7 +95,7 @@ msgvault backup prune --keep 7
 
 `--keep N` keeps the newest N snapshots and every snapshot they need to restore, back to the last full baseline (about every 30 snapshots). Keeping seven can therefore leave more than seven. You can set the default in `[backup]`. Creating a snapshot never runs pruning automatically.
 
-A dry run prints the count followed by each snapshot ID and its tag, if any. It cannot predict how much space removal will free.
+A dry run prints the count followed by one snapshot ID per line, oldest first. It leaves snapshots and packs in place. It cannot predict how much space removal will free.
 
 Before forgetting any snapshots, `backup prune` checks that the snapshots it will keep are structurally complete. A dry run performs the same check. This check does not read the backed-up contents. For a full check, run `msgvault backup verify --all` first.
 
@@ -151,7 +151,7 @@ Between snapshots, msgvault keeps a per-page hash map of the database. At backup
 
 ## Locking
 
-`create` and `prune` take exclusive locks on the repository, and `verify` takes a shared lock. Locks carry the hostname, process ID, and operation, heartbeat every 30 seconds, and become stale after 30 minutes, when msgvault reaps them automatically. If a lock is genuinely orphaned but still fresh, for example after a hard power cut within the stale window, you can override it with `--force-unlock`. Never use `--force-unlock` while another msgvault process might still be running against the repository.
+`create` and `prune` take exclusive locks on the repository, and `verify` takes a shared lock. Locks carry the hostname, process ID, and operation, heartbeat every 30 seconds, and become stale after 30 minutes, when msgvault reaps them automatically. If a lock is genuinely orphaned but still fresh, for example after a hard power cut within the stale window, you can override it with `--force-unlock`. For pruning, `--force-unlock` overrides repository locks once, including shared locks. A dry run only overrides an exclusive lock that blocks verification. Never use `--force-unlock` while another msgvault process might still be running against the repository.
 
 ## Operating recommendations
 

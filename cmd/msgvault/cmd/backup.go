@@ -100,23 +100,18 @@ func newBackupPruneCmd() *cobra.Command {
 	var repo, keep string
 	var dryRun, forceUnlock bool
 	cmd := &cobra.Command{
-		Use:   "prune",
-		Short: "Forget old snapshots and reclaim unused pack data",
-		Args:  cobra.NoArgs,
+		Use:     "prune",
+		Short:   "Forget old snapshots and reclaim unused pack data",
+		PreRunE: refuseBlankFlags("repo"),
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			state := invocationFromCommand(cmd)
 			if state == nil || state.cfg == nil {
 				return errors.New("configuration is unavailable")
 			}
-			n := state.cfg.Backup.Keep
-			if cmd.Flags().Changed("keep") {
-				var err error
-				n, err = strconv.Atoi(keep)
-				if err != nil || backupapp.ValidateRetentionKeep(n) != nil {
-					return errors.New("backup prune: --keep must be a whole number of at least 1")
-				}
-			} else if n == 0 {
-				return errors.New("backup prune: set --keep or [backup] keep")
+			n, err := resolveBackupKeep(keep, cmd.Flags().Changed("keep"), state.cfg.Backup.Keep)
+			if err != nil {
+				return err
 			}
 			r, err := openBackupRepo(repo, state.cfg)
 			if err != nil {
@@ -126,10 +121,24 @@ func newBackupPruneCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&repo, "repo", "", "Backup repository directory")
-	cmd.Flags().StringVar(&keep, "keep", "", "Keep the newest N snapshots and their dependencies (at least 1, defaults to [backup] keep)")
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show which snapshots would be forgotten without removing anything")
-	cmd.Flags().BoolVar(&forceUnlock, "force-unlock", false, "Break a stale exclusive repository lock before pruning")
+	cmd.Flags().StringVar(&keep, "keep", "", "Keep the newest `N` snapshots and their dependencies (at least 1, defaults to [backup] keep)")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "List snapshot IDs to forget, oldest first, without deleting snapshots")
+	cmd.Flags().BoolVar(&forceUnlock, "force-unlock", false, "Override repository locks, including shared locks (dry runs only override exclusive locks)")
 	return cmd
+}
+
+func resolveBackupKeep(value string, provided bool, configured int) (int, error) {
+	if provided {
+		n, err := strconv.Atoi(value)
+		if err != nil || backupapp.ValidateRetentionKeep(n) != nil {
+			return 0, errors.New("backup prune: --keep must be a whole number of at least 1")
+		}
+		return n, nil
+	}
+	if configured == 0 {
+		return 0, errors.New("backup prune: set --keep or [backup] keep")
+	}
+	return configured, nil
 }
 
 var backupRestoreCmd = &cobra.Command{
