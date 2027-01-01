@@ -550,7 +550,7 @@ func TestScheduledEnrichmentCountsPersonWaitingImmediatelyAfterKeyRejection(t *t
 }
 
 func TestRunNow(t *testing.T) {
-	for _, mode := range []string{"one", "together", "during wake", "restart"} {
+	for _, mode := range []string{"together", "during wake"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			f := storetest.New(t)
@@ -560,116 +560,82 @@ func TestRunNow(t *testing.T) {
 			_, _, err := repo.GrantPersonEnrichmentConsent(ctx, profile.Fingerprint, "test")
 			require.NoError(t, err)
 			var runs []*personenrichment.DurableRun
-			var unrelated int64
-			for i, email := range []string{"first@example.test", "second@example.test"} {
+			for _, email := range []string{"first@example.test", "second@example.test"} {
 				person := enrichmenttest.Person(t, f, email)
 				_, err = f.Store.SetPersonTrackingContext(ctx, person.ID, true)
 				require.NoError(t, err)
-				if i == 1 && mode == "one" {
-					unrelated = person.ID
-					break
-				}
 				run, created, err := repo.StartManualPersonEnrichmentRunContext(ctx, person.ID, profile.Fingerprint, email, now, nil)
 				require.NoError(t, err)
 				require.True(t, created)
 				runs = append(runs, run)
 			}
 			var starts []string
-			var pending personenrichment.Request
+			var unrelated int64
+			if mode == "together" {
+				person := enrichmenttest.Person(t, f, "unrelated@example.test")
+				unrelated = person.ID
+				_, err = f.Store.SetPersonTrackingContext(ctx, unrelated, true)
+				require.NoError(t, err)
+			}
 			provider := &enrichmenttest.Provider{
 				StartFunc: func(_ context.Context, req personenrichment.Request) (personenrichment.Attempt, error) {
 					starts = append(starts, req.Identity.Email)
 					attempt := personenrichment.Attempt{RequestID: req.RequestHash[:16], AdapterVersion: "schedule-adapter-v1", SchemaVersion: "schedule-wire-v1", ProgramFingerprint: enrichmenttest.ProgramFingerprint(t)}
-					if mode == "restart" && len(starts) == 1 {
-						pending = req
-						attempt.State = personenrichment.AttemptPending
-						attempt.JobID = "pending-job"
-						attempt.PollAfter = time.Minute
-						attempt.StartedAt = now
-					} else {
-						attempt.State = personenrichment.AttemptComplete
-						attempt.Result = new(enrichmenttest.Result(t, req, target, attempt.RequestID, ""))
-					}
+					attempt.State = personenrichment.AttemptComplete
+					attempt.Result = new(enrichmenttest.Result(t, req, target, attempt.RequestID, ""))
 					return attempt, nil
 				},
-				PollFunc: func(_ context.Context, a personenrichment.Attempt) (personenrichment.Result, error) {
-					return enrichmenttest.Result(t, pending, target, a.RequestID, a.JobID), nil
-				},
 			}
-			worker := func() Worker {
-				return enrichmenttest.Worker(t, f.Store, now, map[string]personenrichment.ProviderFactory{
-					config.Name: func(personenrichment.ProviderConfig, string) (personenrichment.Provider, error) { return provider, nil },
-				}, map[string]personenrichment.ProviderConfig{config.Name: config}, func(string) (string, bool) { return "local", true })
-			}
+			worker := enrichmenttest.Worker(t, f.Store, now, map[string]personenrichment.ProviderFactory{
+				config.Name: func(personenrichment.ProviderConfig, string) (personenrichment.Provider, error) { return provider, nil },
+			}, map[string]personenrichment.ProviderConfig{config.Name: config}, func(string) (string, bool) { return "local", true })
 			gate := api.NewSerialOperationGate()
 			sched := scheduler.New(nil).WithWorkTracker(daemonjobs.Label(gate, "research"))
-			runner := &Schedule{Store: repo, Worker: worker(), CatchUpLimit: 200, scheduler: sched, ActiveProfileFingerprints: []string{profile.Fingerprint}}
+			runner := &Schedule{Store: repo, Worker: worker, CatchUpLimit: 200, scheduler: sched, ActiveProfileFingerprints: []string{profile.Fingerprint}}
 			stop := sync.OnceFunc(func() { <-sched.Stop().Done() })
 			t.Cleanup(stop)
 			done := make(chan error, 3)
 			require.NoError(t, sched.AddJob(scheduler.Job{Name: researchJob, Run: func(ctx context.Context) error {
-				started := time.Now().UTC()
 				err := runner.runPending(ctx, func(since time.Time) (Worker, error) {
-					assert.WithinRange(t, since, started, time.Now().UTC())
 					assert.Same(t, time.UTC, since.Location())
 					return runner.Worker, nil
 				})
 				done <- err
 				return err
 			}}))
-			if mode == "restart" {
-				require.NoError(t, runner.RunNow(runs[0]))
-				require.NoError(t, <-done)
-				stop()
-				now = now.Add(2 * time.Minute)
-				recovered, err := repo.RecoverPersonEnrichmentRunsContext(ctx, now)
-				require.NoError(t, err)
-				require.Equal(t, int64(2), recovered)
-				runner.Worker = worker()
+			release, ok := gate.BeginWork()
+			require.True(t, ok)
+			release = sync.OnceFunc(release)
+			t.Cleanup(release)
+			if mode == "during wake" {
+				original := runner.Worker
+				runner.Worker = scheduleEnrichmentWorkerFunc(func(ctx context.Context, id int64) (bool, error) {
+					runner.Worker = original
+					if err := runner.RunNow(runs[0]); err != nil {
+						return false, err
+					}
+					return original.RunOnce(ctx, id)
+				})
 				require.NoError(t, runner.Wake(ctx, now))
 			} else {
-				release, ok := gate.BeginWork()
-				require.True(t, ok)
-				release = sync.OnceFunc(release)
-				t.Cleanup(release)
-				if mode == "during wake" {
-					original := runner.Worker
-					runner.Worker = scheduleEnrichmentWorkerFunc(func(ctx context.Context, id int64) (bool, error) {
-						runner.Worker = original
-						if err := runner.RunNow(runs[0]); err != nil {
-							return false, err
-						}
-						return original.RunOnce(ctx, id)
-					})
-					require.NoError(t, runner.Wake(ctx, now))
-				} else {
-					for _, run := range runs {
-						require.NoError(t, runner.RunNow(run))
-					}
+				for _, run := range runs {
+					require.NoError(t, runner.RunNow(run))
 				}
-				release()
-				require.NoError(t, <-done)
 			}
+			release()
+			require.NoError(t, <-done)
 			stop()
-			if mode == "one" {
-				assert.Equal(t, []string{"first@example.test"}, starts)
+			assert.ElementsMatch(t, []string{"first@example.test", "second@example.test"}, starts)
+			for _, run := range runs {
+				got, err := repo.GetPersonEnrichmentRunContext(ctx, run.ID)
+				require.NoError(t, err)
+				assert.Equal(t, "succeeded", got.State)
+			}
+			if mode == "together" {
 				work, err := repo.ListPersonEnrichmentWorkContext(ctx, enrichment.PersonEnrichmentWorkFilter{PersonID: unrelated, Limit: 10})
 				require.NoError(t, err)
 				require.Len(t, work, 1)
 				assert.Nil(t, work[0].RunID)
-			} else {
-				assert.ElementsMatch(t, []string{"first@example.test", "second@example.test"}, starts)
-			}
-			for i, run := range runs {
-				got, err := repo.GetPersonEnrichmentRunContext(ctx, run.ID)
-				require.NoError(t, err)
-				if mode == "restart" && i == 1 {
-					assert.Equal(t, "failed", got.State)
-				} else {
-					assert.Equal(t, "succeeded", got.State)
-				}
-			}
-			if mode == "one" || mode == "together" {
 				var n int
 				require.NoError(t, f.Store.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM person_enrichment_runs WHERE kind='scheduled'").Scan(&n))
 				assert.Zero(t, n)

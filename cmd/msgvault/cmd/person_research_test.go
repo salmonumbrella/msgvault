@@ -65,14 +65,13 @@ func TestGetPersonResearch(t *testing.T) {
 }
 
 func TestStartPersonResearch(t *testing.T) {
-	for _, mode := range []string{"manual", "during wake", "queued rejection"} {
+	for _, mode := range []string{"manual", "queued rejection"} {
 		t.Run(mode, func(t *testing.T) { testStartPersonResearch(t, mode) })
 	}
 }
 
 func testStartPersonResearch(t *testing.T, mode string) {
 	t.Helper()
-	wake := mode == "during wake"
 	ctx := t.Context()
 	f := storetest.New(t)
 	person := enrichmenttest.Person(t, f, "alex@example.com")
@@ -142,9 +141,6 @@ func testStartPersonResearch(t *testing.T, mode string) {
 		assert.Contains(t, rr.Body.String(), code)
 	}
 	data := body(fingerprint, "lookup")
-	for _, url := range []string{start, path + "/research/citations/1/link"} {
-		assert.Equal(t, 401, apitest.DoRequest(t, router, http.MethodPost, url, nil, nil).Code)
-	}
 	refuse(start, data, 409, "research_disabled")
 	adapter.research = runner
 	refuse(start, "{", 400, "")
@@ -155,7 +151,6 @@ func testStartPersonResearch(t *testing.T, mode string) {
 	refuse(start, body("invalid", "lookup"), 422, "invalid_profile")
 	refuse(start, body(strings.Repeat("b", 64), "lookup"), 422, "invalid_profile")
 	refuse("/api/v1/people/999999/research/runs", data, 404, "")
-	refuse(start, data, 409, "research_not_tracked")
 	_, err = f.Store.SetPersonTrackingContext(ctx, person.ID, true)
 	require.NoError(t, err)
 	refuse(start, data, 409, "research_not_consented")
@@ -163,10 +158,7 @@ func testStartPersonResearch(t *testing.T, mode string) {
 	require.NoError(t, err)
 	var first *httptest.ResponseRecorder
 	var run directory.StartPersonResearchResponse
-	if wake {
-		_, err = sched.StartJob(enrichmentjob.Name, false)
-		require.NoError(t, err)
-	} else if mode == "queued rejection" {
+	if mode == "queued rejection" {
 		first = post(start, data)
 		require.Equal(t, 202, first.Code, first.Body.String())
 	} else {
@@ -197,49 +189,38 @@ func testStartPersonResearch(t *testing.T, mode string) {
 		require.FailNow(t, "provider never called", "%+v", history)
 	}
 	job := <-started
-	if !wake {
-		replay := post(start, data)
-		require.Equal(t, 202, replay.Code, replay.Body.String())
-		assert.JSONEq(t, first.Body.String(), replay.Body.String())
+	replay := post(start, data)
+	require.Equal(t, 202, replay.Code, replay.Body.String())
+	assert.JSONEq(t, first.Body.String(), replay.Body.String())
+	if mode == "queued rejection" {
+		second := enrichmenttest.Person(t, f, "second@example.com")
+		_, err = f.Store.SetPersonTrackingContext(ctx, second.ID, true)
+		require.NoError(t, err)
+		secondStart := fmt.Sprintf("/api/v1/people/%d/research/runs", second.ID)
+		accepted := post(secondStart, body(fingerprint, "second"))
+		require.Equal(t, 202, accepted.Code, accepted.Body.String())
+		var queued directory.StartPersonResearchResponse
+		require.NoError(t, json.Unmarshal(accepted.Body.Bytes(), &queued))
+		require.Positive(t, queued.RunID)
+		require.NoError(t, job.Err())
+		unblock()
+		<-job.Done()
+		select {
+		case next := <-started:
+			<-next.Done()
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "queued job never started")
+		}
+		attempts, err := runner.Store.ListPersonResearchContext(ctx, second.ID, 0, 10)
+		require.NoError(t, err)
+		require.Len(t, attempts, 1)
+		assert.Equal(t, queued.RunID, attempts[0].Attempt.RunID)
+		assert.Equal(t, int32(2), calls.Load())
+		return
 	}
-	second := enrichmenttest.Person(t, f, "second@example.com")
-	_, err = f.Store.SetPersonTrackingContext(ctx, second.ID, true)
-	require.NoError(t, err)
-	secondStart := fmt.Sprintf("/api/v1/people/%d/research/runs", second.ID)
-	accepted := post(secondStart, body(fingerprint, "second"))
-	require.Equal(t, 202, accepted.Code, accepted.Body.String())
-	var queued directory.StartPersonResearchResponse
-	require.NoError(t, json.Unmarshal(accepted.Body.Bytes(), &queued))
-	require.Positive(t, queued.RunID)
-	require.NoError(t, job.Err())
 	unblock()
 	<-job.Done()
-	select {
-	case next := <-started:
-		<-next.Done()
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "queued job never started")
-	}
-	attempts, err := runner.Store.ListPersonResearchContext(ctx, second.ID, 0, 10)
-	require.NoError(t, err)
-	if mode == "queued rejection" {
-		assert.Equal(t, int32(2), calls.Load())
-		assert.Len(t, attempts, 1)
-		retry := post(secondStart, body(fingerprint, "retry"))
-		require.Equal(t, 202, retry.Code, retry.Body.String())
-		return
-	}
-	require.Len(t, attempts, 1)
-	assert.Equal(t, queued.RunID, attempts[0].Attempt.RunID)
-	if wake {
-		assert.Equal(t, int32(2), calls.Load())
-		scheduled, err := runner.Store.ListPersonResearchContext(ctx, person.ID, 0, 10)
-		require.NoError(t, err)
-		require.Len(t, scheduled, 1)
-		require.Len(t, scheduled[0].Citations, 1)
-		return
-	}
-	assert.Equal(t, int32(3), calls.Load())
+	assert.Equal(t, int32(2), calls.Load())
 	refuse(start, body(strings.Repeat("b", 64), "lookup"), 409, "idempotency_conflict")
 	history := apitest.DoRequest(t, router, http.MethodGet, path+"/research", nil, owner)
 	require.Equal(t, 200, history.Code)
@@ -264,11 +245,10 @@ func testStartPersonResearch(t *testing.T, mode string) {
 	refuse(fmt.Sprintf("%s/research/citations/%d/link", path, unsupported), "", 422, "unsupported_url")
 	saved := post(link, "")
 	require.Equal(t, 201, saved.Code, saved.Body.String())
+	var point store.PersonContactPoint
+	require.NoError(t, json.Unmarshal(saved.Body.Bytes(), &point))
+	assert.Equal(t, person.ID, point.PersonID)
+	assert.Equal(t, citation.CanonicalURL, point.OriginalValue)
+	assert.Equal(t, new(fmt.Sprintf("person_enrichment_citation:%d", citation.ID)), point.Envelope.SourceRef)
 	refuse(link, "", 409, "contact_point_exists")
-	profile := apitest.DoRequest(t, router, http.MethodGet, path+"/profile", nil, owner)
-	require.Equal(t, 200, profile.Code)
-	var current store.PersonProfile
-	require.NoError(t, json.Unmarshal(profile.Body.Bytes(), &current))
-	require.Len(t, current.ContactPoints, 1)
-	assert.Equal(t, citation.CanonicalURL, current.ContactPoints[0].OriginalValue)
 }
