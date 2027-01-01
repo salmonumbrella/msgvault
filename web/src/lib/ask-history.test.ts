@@ -1,4 +1,4 @@
-import { dismissFlash, getFlashes, runFlashAction, showFlash } from '@kenn-io/kit-ui';
+import { dismissFlash, getFlashes } from '@kenn-io/kit-ui';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createAPIClient } from './api/client';
 import { AskHistory } from './ask-history.svelte';
@@ -7,24 +7,22 @@ const row = { id: 1, question: 'Lisbon', result_count: 2, run_count: 3, pinned: 
 const other = { ...row, id: 2, question: 'Porto' };
 const busy = () => Response.json({ error: 'operation_in_progress' }, { status: 503 });
 
-function setup() {
-  vi.useFakeTimers();
-  const fetchFn = vi.fn<typeof fetch>();
-  const history = new AskHistory(createAPIClient(fetchFn), (message, undo, expire, duration) => {
-    const id = showFlash(message, { durationMs: duration, action: { label: 'Undo', onclick: undo } });
-    const timer = setTimeout(expire, duration);
-    return () => {
-      clearTimeout(timer);
-      dismissFlash(id);
-    };
-  });
-  return { history, fetchFn };
+function heldResponse() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>(finish => { resolve = finish; });
+  return { promise, resolve };
 }
 
-afterEach(() => {
-  dismissFlash();
-  vi.useRealTimers();
-});
+function setup() {
+  const fetchFn = vi.fn<typeof fetch>();
+  const stage = vi.fn((message: string, undo: () => Promise<void>, expire: () => void, duration: number) => ({
+    message, undo, expire, duration, cancel: vi.fn(),
+  }));
+  const history = new AskHistory(createAPIClient(fetchFn), (...args) => stage(...args).cancel);
+  return { history, fetchFn, stage, latest: () => stage.mock.results.at(-1)!.value };
+}
+
+afterEach(() => dismissFlash());
 
 it('retries only busy saves and stops at ten attempts', async () => {
   const { history, fetchFn } = setup();
@@ -39,44 +37,42 @@ it('retries only busy saves and stops at ten attempts', async () => {
 const six = Array.from({ length: 6 }, (_, i) => ({ ...row, id: i + 1, question: `Question ${i + 1}` }));
 
 it('restores all six questions with one Undo', async () => {
-  const { history, fetchFn } = setup();
+  const { history, fetchFn, stage, latest } = setup();
   fetchFn.mockResolvedValueOnce(Response.json({ entries: six }));
   await history.load();
   for (const entry of six) history.remove(entry);
   expect(history.entries).toEqual([]);
-  expect(getFlashes().map(flash => flash.message)).toEqual(['6 questions deleted']);
-  runFlashAction(getFlashes()[0]!.id);
+  expect(stage.mock.results.filter(({ value }) => !value.cancel.mock.calls.length)).toHaveLength(1);
+  expect(latest().message).toBe('Questions deleted');
+  await latest().undo();
   expect(history.entries).toEqual(six);
-  await vi.advanceTimersByTimeAsync(10_000);
+  await history.settle();
   expect(fetchFn).toHaveBeenCalledOnce();
 });
 
-it('sends six DELETEs once, ten seconds after the last deletion', async () => {
-  const { history, fetchFn } = setup();
+it('sends six DELETEs once when the ten-second Undo expires', async () => {
+  const { history, fetchFn, latest } = setup();
   fetchFn.mockImplementation(async () => new Response(null, { status: 404 }));
-  for (const entry of six) {
-    await vi.advanceTimersByTimeAsync(500);
-    history.remove(entry);
-  }
-  await vi.advanceTimersByTimeAsync(9999);
+  for (const entry of six) history.remove(entry);
+  expect(latest().duration).toBe(10_000);
   expect(fetchFn).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(1);
+  latest().expire();
+  expect(await history.settle()).toBe(true);
   expect(fetchFn.mock.calls.map(([req]) => req)).toMatchObject(six.map(({ id }) => ({
     method: 'DELETE', keepalive: true, url: expect.stringMatching(new RegExp(`history/${id}$`)),
   })));
-  expect(await history.settle()).toBe(true);
-  expect(fetchFn).toHaveBeenCalledTimes(6);
 });
 
 it('keeps a re-asked question without extending Undo for the others', async () => {
-  const { history, fetchFn } = setup();
+  const { history, fetchFn, latest } = setup();
   fetchFn.mockResolvedValueOnce(Response.json(row)).mockResolvedValueOnce(new Response(null, { status: 204 }));
   history.remove(row);
   history.remove(other);
-  await vi.advanceTimersByTimeAsync(5000);
+  const message = latest();
   await history.save(row.question, 2);
-  expect(getFlashes().map(flash => flash.message)).toEqual(['Question deleted']);
-  await vi.advanceTimersByTimeAsync(5000);
+  expect(message.cancel).not.toHaveBeenCalled();
+  message.expire();
+  await history.settle();
   expect(fetchFn.mock.calls[1]![0]).toMatchObject({ method: 'DELETE', keepalive: true, url: expect.stringMatching(/history\/2$/) });
   expect(fetchFn).toHaveBeenCalledTimes(2);
 });
@@ -100,7 +96,7 @@ it('cancels a pending deletion on save and reloads after unpinning evicts the ro
   await history.load();
   history.remove(row);
   await history.save('Lisbon', 2);
-  await vi.advanceTimersByTimeAsync(10_000);
+  await history.settle();
   expect(history.entries).toEqual([saved]);
   await history.setPinned(saved);
   expect(history.entries).toEqual([]);
@@ -109,31 +105,81 @@ it('cancels a pending deletion on save and reloads after unpinning evicts the ro
 
 it('sends a newer delete even when an earlier save finishes during Undo', async () => {
   const { history, fetchFn } = setup();
-  let finish!: (response: Response) => void;
+  const post = heldResponse();
   fetchFn.mockResolvedValueOnce(Response.json({ entries: [row] }))
-    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+    .mockReturnValueOnce(post.promise)
     .mockResolvedValueOnce(Response.json({ entries: [row] }))
     .mockResolvedValueOnce(new Response(null, { status: 204 }));
   await history.load();
   const save = history.save(row.question, 2);
   history.remove(row);
-  finish(Response.json(row));
+  post.resolve(Response.json(row));
   await save;
-  await vi.advanceTimersByTimeAsync(10_000);
+  await history.settle();
   expect(fetchFn).toHaveBeenLastCalledWith(expect.objectContaining({ method: 'DELETE', url: expect.stringMatching(/history\/1$/) }));
   expect(history.entries).toEqual([]);
 });
 
-it('stops older retries and pending deletes after clear', async () => {
-  const { history, fetchFn } = setup();
-  let finish!: (response: Response) => void;
-  fetchFn.mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce(new Response(null, { status: 204 }));
+it('keeps Lisbon when Undo expires while its new save is in flight', async () => {
+  const { history, fetchFn, latest } = setup();
+  const post = heldResponse();
+  fetchFn.mockResolvedValueOnce(Response.json({ entries: [row] })).mockReturnValueOnce(post.promise)
+    .mockImplementation(async () => Response.json({ entries: [row] }));
+  await history.load();
+  history.remove(row);
+  const save = history.save(row.question, 2);
+  await vi.waitFor(() => expect(fetchFn).toHaveBeenCalledTimes(2));
+  latest().expire();
+  post.resolve(Response.json(row));
+  await Promise.all([save, history.settle()]);
+  expect(fetchFn.mock.calls.map(([req]) => (req as Request).method)).toEqual(['GET', 'POST', 'GET']);
+  expect(history.entries).toEqual([row]);
+});
+
+it('waits for the current save and stops its busy retries before clearing', async () => {
+  const { history, fetchFn, latest } = setup();
+  const post = heldResponse();
+  fetchFn.mockReturnValueOnce(post.promise).mockResolvedValueOnce(new Response(null, { status: 204 }));
   history.remove(row);
   const save = history.save('Porto', 2);
-  expect(await history.clear()).toBe(true);
-  finish(busy());
+  await vi.waitFor(() => expect(fetchFn).toHaveBeenCalledOnce());
+  const clear = history.clear();
+  expect(fetchFn).toHaveBeenCalledOnce();
+  post.resolve(busy());
   await save;
-  await vi.advanceTimersByTimeAsync(10_000);
-  expect(fetchFn).toHaveBeenCalledTimes(2);
+  expect(await clear).toBe(true);
+  expect(latest().cancel).toHaveBeenCalledOnce();
+  await history.settle();
+  expect(fetchFn.mock.calls.map(([req]) => (req as Request).method)).toEqual(['POST', 'DELETE']);
   expect(history.entries).toEqual([]);
+});
+
+it('deletes after the last POST when a busy save is retried', async () => {
+  const { history, fetchFn, latest } = setup();
+  fetchFn.mockImplementation(async input => {
+    if ((input as Request).method === 'GET') return Response.json({ entries: [row] });
+    if ((input as Request).method === 'DELETE') return new Response(null, { status: 204 });
+    if (history.entries?.length) {
+      history.remove(row);
+      latest().expire();
+      return busy();
+    }
+    return Response.json(row);
+  });
+  await history.load();
+  await history.save(row.question, 2);
+  await history.settle();
+  expect(fetchFn.mock.calls.map(([req]) => (req as Request).method).filter(method => method !== 'GET'))
+    .toEqual(['POST', 'POST', 'DELETE']);
+  expect(history.entries).toEqual([]);
+});
+
+it('does not reload after the panel closes', async () => {
+  const { history, fetchFn } = setup();
+  fetchFn.mockResolvedValueOnce(Response.json({ entries: [row] })).mockResolvedValueOnce(Response.json(row));
+  await history.load();
+  history.close();
+  await history.save(row.question, 2);
+  expect(fetchFn).toHaveBeenCalledTimes(2);
+  expect(history.entries).toBeUndefined();
 });

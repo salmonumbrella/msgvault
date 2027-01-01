@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Card, ConfirmDialog, EmptyState, foldText, IconButton, isComposingKey, SearchInput } from '@kenn-io/kit-ui';
+  import { Button, Card, ConfirmDialog, EmptyState, foldText, IconButton, SearchInput } from '@kenn-io/kit-ui';
   import Pin from '@lucide/svelte/icons/pin';
   import PinOff from '@lucide/svelte/icons/pin-off';
   import Trash2 from '@lucide/svelte/icons/trash-2';
@@ -25,15 +25,10 @@
   const query = $derived(foldText(filter.trim()));
   const visible = $derived(history.entries?.filter(row => foldText(row.question).includes(query)) ?? []);
 
-  onMount(() => { void history.load(); });
-
-  function escape(event: KeyboardEvent) {
-    if (event.key !== 'Escape' || confirming || !filter || !input?.isConnected || event.target === input || isComposingKey(event)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    filter = '';
-    input?.focus();
-  }
+  onMount(() => {
+    void history.load();
+    return () => history.close();
+  });
 
   async function pin(entry: AskHistoryEntry) {
     pinning = entry.id;
@@ -54,8 +49,6 @@
     clearing = false;
   }
 </script>
-
-<svelte:window onkeydowncapture={escape} />
 
 {#snippet clearAction()}
   <Button label="Clear" tone="danger" surface="soft" onclick={() => { clearError = undefined; confirming = true; }} />

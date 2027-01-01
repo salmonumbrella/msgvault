@@ -1686,6 +1686,7 @@ describe('AppShell', () => {
         }
         if (request.url.endsWith('/ask/history')) return Response.json({ entries: [
           { id: 1, question: 'Lisbon', result_count: 2, run_count: 1, pinned: false, last_run_at: '2026-12-01' },
+          { id: 2, question: 'Porto', result_count: 1, run_count: 1, pinned: false, last_run_at: '2026-12-01' },
         ] });
         if (request.url.endsWith('/ask/starters')) return Response.json({ questions: [] });
         return fallback(input);
@@ -1694,12 +1695,13 @@ describe('AppShell', () => {
       const opener = screen.getByRole('button', { name: 'History' });
       opener.focus();
       await fireEvent.click(opener);
-      const remove = await screen.findByRole('button', { name: 'Delete Lisbon' });
-      remove.focus();
-      await fireEvent.click(remove);
-      const undo = await screen.findByRole('button', { name: 'Undo' });
-      expect(document.activeElement).toBe(undo);
-      await fireEvent.click(undo);
+      for (const name of ['Delete Porto', 'Delete Lisbon']) {
+        const remove = await screen.findByRole('button', { name });
+        remove.focus();
+        await fireEvent.click(remove);
+        expect(document.activeElement).toBe(await screen.findByRole('button', { name: 'Undo' }));
+      }
+      await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
       expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Lisbon/ }));
       await fireEvent.click(screen.getByRole('button', { name: 'Delete Lisbon' }));
       await fireEvent.keyDown(document.activeElement!, { key: 'Tab', shiftKey: true });
