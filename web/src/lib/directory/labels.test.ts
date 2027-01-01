@@ -67,7 +67,6 @@ it.each([
   [{ ...overdue, days_overdue: 15 }, 'List A · 2 weeks past due'],
   [{ ...overdue, days_overdue: 60 }, 'List A · 8 weeks past due'],
   [{ ...overdue, days_overdue: 61 }, 'List A · 2 months past due'],
-  [overdue, 'List A · Overdue · Jul 18, 2026'],
   [{ stale: false, status: 'ok', frequency_days: 1, due_at: '2026-07-20T00:00:00Z' }, 'Every 1 day · Due Jul 20, 2026'],
   [{ stale: true, status: 'unknown', list: 'B', frequency_days: 60 }, 'List B · Due date updating'],
   [{ stale: true, status: 'unknown' }, 'No list'],

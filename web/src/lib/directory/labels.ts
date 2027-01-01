@@ -78,9 +78,6 @@ export function cadenceLabel(cadence: NonNullable<RelationshipRow['cadence']>): 
   if (!cadence.frequency_days) return frequency;
   if (cadence.stale) return `${frequency} · Due date updating`;
   if (!cadence.due_at) return `${frequency} · Due date unknown`;
-  if (cadence.status === 'overdue' && cadence.days_overdue != null) {
-    return `${frequency} · ${pastDue(cadence.days_overdue)}`;
-  }
-  const date = formatDay(cadence.due_at.slice(0, 10));
-  return `${frequency} · ${cadence.status === 'overdue' ? `Overdue · ${date}` : `Due ${date}`}`;
+  if (cadence.days_overdue != null) return `${frequency} · ${pastDue(cadence.days_overdue)}`;
+  return `${frequency} · Due ${formatDay(cadence.due_at.slice(0, 10))}`;
 }
