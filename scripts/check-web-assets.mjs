@@ -140,9 +140,12 @@ function inspectReferencedFile(path, logicalPath, enqueue, parsers, allowSourceM
   const text = readFileSync(path, 'utf8');
   if (/\.webmanifest$/i.test(logicalPath)) {
     const manifest = JSON.parse(text);
+    const base = new URL(logicalPath, 'https://release.invalid/');
     for (const entry of [manifest, ...(manifest.shortcuts ?? [])]) {
       for (const icon of entry.icons ?? []) {
-        enqueue(icon.src, logicalPath, `${logicalPath} icon`, 'external icon URL');
+        const url = new URL(icon.src, base);
+        if (url.origin !== base.origin) throw new Error(`${logicalPath} icon uses an external icon URL: ${icon.src}`);
+        enqueue(icon.src.trim() && url.pathname, logicalPath, `${logicalPath} icon`);
       }
     }
     return;

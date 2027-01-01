@@ -199,6 +199,14 @@ test('resolves relative shortcut icons and rejects missing or external web manif
     shortcuts: [{ icons: [{ src: 'https://example.com/icon.png' }] }]
   }));
   assert.throws(() => validateWebAssets(paths), /uses an external icon URL/);
+  writeReleaseFile(paths, 'demo/app.webmanifest', JSON.stringify({
+    icons: [{ src: 'ht\ntps://example.com/../../../icons/app-192.png' }]
+  }));
+  assert.throws(() => validateWebAssets(paths), /uses an external icon URL/);
+  writeReleaseFile(paths, 'demo/app.webmanifest', JSON.stringify({
+    icons: [{ src: '\u00a0/icons/app-192.png' }]
+  }));
+  assert.throws(() => validateWebAssets(paths), /release asset is missing: demo\/\u00a0\/icons\/app-192\.png/);
 });
 
 test('public app icons have their advertised PNG dimensions', () => {
