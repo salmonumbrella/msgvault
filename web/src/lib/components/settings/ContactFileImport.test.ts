@@ -77,6 +77,7 @@ describe('ContactFileImport', () => {
     expect(sent).toContain('FN:Mira Example');
     expect(await save.text()).toBe(sent);
     expect(screen.getByText('Entry 4: no name')).toBeDefined();
+    expect(screen.getByText("Contacts to review may be saved as separate people. They aren't included in the new people count.")).toBeDefined();
     await screen.findByRole('list', { name: 'Recent imports' });
     expect(onDirectoryChange).toHaveBeenCalledOnce();
     await fireEvent.click(screen.getByRole('button', { name: 'Review possible duplicates' }));
@@ -134,7 +135,7 @@ describe('ContactFileImport', () => {
 
   it.each([
     [413, 'This file has more than 5,000 contacts. Split it and import each part.'],
-    [422, 'No contacts with a name in this file.'],
+    [422, 'No contact in this file has a name, so there is nothing to import.'],
     [400, "msgvault can't read this as an Apple export. Check that you picked the right tab."],
     [503, "Couldn't preview this file."],
   ])('explains a %s preview answer', async (status, message) => {
@@ -187,5 +188,13 @@ describe('ContactFileImport', () => {
     render(ContactFileImport, { client: fakeDaemon().client });
     expect(screen.getByRole('tab', { name: 'LinkedIn' }).getAttribute('aria-selected')).toBe('true');
     expect(screen.getByText('Connections.csv only')).toBeDefined();
+  });
+
+  it('warns that an earlier Facebook import is not recognised in a newer export', async () => {
+    localStorage.setItem('msgvault.contactImportSource', 'facebook');
+    const daemon = fakeDaemon();
+    const view = render(ContactFileImport, { client: daemon.client });
+    await choose(new NodeFile(['{"friends_v2":[]}'], 'friends.json') as unknown as File, view.container);
+    await screen.findByText("If you've imported Facebook friends before, a newer export adds them all again.");
   });
 });

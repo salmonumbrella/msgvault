@@ -64,9 +64,9 @@ const ENTRY_REASONS: Record<string, string> = {
 const LEFT_OUT_REASONS: Record<string, string> = {
   unsupported: 'not supported yet',
   value: 'not usable',
-  metadata: 'label or mark not kept',
+  metadata: 'label or preferred mark not saved',
   kept: 'you already have a different value',
-  ambiguous: 'unclear match',
+  ambiguous: 'matches more than one person or organization',
 };
 
 export function entryReason(error: string): string {

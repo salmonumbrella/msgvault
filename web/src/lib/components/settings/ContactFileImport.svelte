@@ -95,7 +95,7 @@
       } else if (response.status === 413) {
         fail('This file has more than 5,000 contacts. Split it and import each part.');
       } else if (response.status === 422) {
-        fail('No contacts with a name in this file.');
+        fail('No contact in this file has a name, so there is nothing to import.');
       } else if (response.status === 400) {
         const article = from.id === 'apple' ? 'an' : 'a';
         fail(`msgvault can't read this as ${article} ${from.label} export. Check that you picked the right tab.`, error?.message);
@@ -151,7 +151,7 @@
     {/each}
   </div>
   {#if report.counts.review > 0}
-    <p class="note">An entry to review can also be saved as a separate person, not counted as new.</p>
+    <p class="note">Contacts to review may be saved as separate people. They aren't included in the new people count.</p>
   {/if}
 {/snippet}
 
@@ -195,10 +195,12 @@
       {@const held = stage}
       <div class="report">
         {#if held.expired}<InlineNotice tone="info" message="The earlier preview expired. Check this one, then import." />{/if}
-        <h4>Preview of {held.file.name}</h4>
-        <p>Nothing is saved yet.</p>
+        <div class="title">
+          <h4>Preview of {held.file.name}</h4>
+          <p>Nothing is saved yet.</p>
+        </div>
         {@render lines(held.report)}
-        {#if held.from.id === 'facebook'}<p class="note">A newer Facebook export adds every friend again.</p>{/if}
+        {#if held.from.id === 'facebook'}<p class="note">If you've imported Facebook friends before, a newer export adds them all again.</p>{/if}
         {#if held.publishers === undefined}
           <InlineNotice tone="warning" message="Couldn't check your address books. If one is set to publish everyone, new people from this file may be published too." />
         {:else}
@@ -266,6 +268,11 @@
     gap: var(--space-5);
     min-width: 0;
   }
+  .title {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
   .lines {
     display: flex;
     flex-direction: column;
@@ -290,14 +297,14 @@
   }
   .counts {
     display: flex;
-    flex-wrap: wrap;
-    column-gap: var(--space-4);
+    flex-direction: column;
     white-space: normal;
   }
   h4,
   p {
     margin: 0;
     overflow-wrap: anywhere;
+    text-wrap: pretty;
   }
   h4 {
     font-size: var(--font-size-md);
@@ -307,6 +314,7 @@
     margin: 0;
     padding-left: var(--space-6);
     overflow-wrap: anywhere;
+    text-wrap: pretty;
   }
   .note {
     color: var(--text-muted);
