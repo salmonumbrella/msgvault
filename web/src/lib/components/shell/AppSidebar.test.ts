@@ -43,7 +43,7 @@ describe('AppSidebar', () => {
     expect(primary().getByRole('button', { name: duplicateCount === 500 ? 'People 500+' : 'People 4' }).textContent).toContain(duplicateCount === 500 ? '500+' : '4');
   });
 
-  it('lists five places with the active one current', () => {
+  it('lists six places with the active one current', () => {
     renderSidebar();
     expect(
       primary()

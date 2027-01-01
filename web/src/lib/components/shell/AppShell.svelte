@@ -1,5 +1,6 @@
 <script lang="ts">
   import { downloadRawMessage } from '../../api/download';
+  import { canAsk } from '../../ask';
   import { relationshipDestination, tasksSettingsDestination } from './navigation';
   import { preflightExploreSelection as generatedPreflightExploreSelection } from '../../api/generated/exploration/exploration';
   import {
@@ -266,7 +267,7 @@
   }
   function openDirectoryPerson(personID: number): void {
     beforeCommit();
-    exploreState.commitNavigation({ workspace: 'relationships', directoryPersonID: personID, peopleDuplicates: false, relationshipTarget: null, relationshipFiles: false });
+    exploreState.commitNavigation({ workspace: 'relationships', directoryPersonID: personID, peopleDuplicates: false, relationshipTarget: null, relationshipFiles: false, activeRow: null });
   }
   function announceOperation(message: string): void {
     operationAnnouncement = { key: ++operationAnnouncementKey, message };
@@ -827,6 +828,7 @@
     if (document.querySelector('[aria-modal="true"]')) return;
     focusableResultsGrid()?.focus();
   }
+  let historyFocusTarget: HTMLElement | null = null;
   async function restoreHistoryFocus(): Promise<void> {
     await tick();
     if (runHistory) {
@@ -838,9 +840,16 @@
       return;
     }
     if (exploreState.current.workspace === 'settings' && document.activeElement?.closest('.app-main')) return;
+    // Ask focuses the opened person itself, once the answer it asks again has rendered. Focus placed
+    // here on an earlier Back or Forward is not the user's, so it must not block that.
+    if (exploreState.current.workspace === 'ask' && exploreState.current.activeRow !== null) {
+      if (document.activeElement === historyFocusTarget) historyFocusTarget?.blur();
+      return;
+    }
     const grid = exploreState.current.workspace === 'files' && exploreState.current.selectedRow === null
       ? focusableResultsGrid() : null;
-    (grid ?? navigationFocusTarget())?.focus();
+    historyFocusTarget = grid ?? navigationFocusTarget();
+    historyFocusTarget?.focus();
   }
   async function focusGridAfterUpdate(): Promise<void> {
     await tick();
@@ -1461,9 +1470,10 @@
         <AskWorkspace
           {client}
           question={exploreState.current.askQuestion}
+          activeRow={exploreState.current.activeRow}
           bind:inputEl={searchInput}
-          onAsk={(askQuestion) => commitNavigation({ askQuestion })}
-          onOpenPerson={openDirectoryPerson}
+          onAsk={(askQuestion) => commitNavigation({ askQuestion, activeRow: null })}
+          onOpenPerson={(id) => { replaceTransient({ activeRow: `person:${id}` }); openDirectoryPerson(id); }}
         />
       {:else if exploreState.current.workspace === 'timeline'}
         <TimelineWorkspace
@@ -1489,7 +1499,10 @@
         <PeopleWorkspace
           onAsk={() => {
             beforeCommit();
-            exploreState.commitNavigation({ workspace: 'ask', askQuestion: exploreState.current.identityQuery });
+            // The button shows the last searched words; newer ones may be too short to ask.
+            const askQuestion = exploreState.current.identityQuery ?? '';
+            // The words move to Ask, and Back restores them on People.
+            if (canAsk(askQuestion)) exploreState.commitNavigation({ workspace: 'ask', askQuestion, identityQuery: '' });
           }}
           onMessagesTableChange={(table) => personMessages = table}
           onConfigureVisualSearch={openVisualAttachmentSettings}

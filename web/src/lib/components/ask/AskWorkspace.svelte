@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Button, Card, Chip, EmptyState, isComposingKey, overlayScrollbars, PageHeader, SearchInput, Spinner } from '@kenn-io/kit-ui';
+  import { tick } from 'svelte';
   import type { APIClient } from '../../api/client';
   import { askPeople } from '../../api/generated/api/api';
   import type { AskAnswer } from '../../api/generated/models';
@@ -10,9 +11,10 @@
   import InlineNotice from '../common/InlineNotice.svelte';
   import MatchedText from './MatchedText.svelte';
 
-  let { client, question, onAsk, onOpenPerson, inputEl = $bindable() }: {
+  let { client, question, activeRow = null, onAsk, onOpenPerson, inputEl = $bindable() }: {
     client: APIClient;
     question: string;
+    activeRow?: string | null;
     onAsk: (question: string) => void;
     onOpenPerson: (id: number) => void;
     inputEl?: HTMLInputElement;
@@ -22,6 +24,7 @@
   let attempt = $state(0);
   let answer = $state.raw<AskAnswer>();
   let failure = $state<string>();
+  let list = $state<HTMLUListElement>();
 
   $effect(() => {
     void attempt;
@@ -31,10 +34,15 @@
     if (!canAsk(question)) return;
 
     const abort = new AbortController();
-    void askPeople({ question }, { ...client, signal: abort.signal }).then(({ data, error }) => {
+    void askPeople({ question }, { ...client, signal: abort.signal }).then(async ({ data, error }) => {
       if (abort.signal.aborted) return;
       if (!data) throw error;
       answer = data;
+      await tick();
+      // Back from a person returns to their card, unless the user has put focus somewhere.
+      if (abort.signal.aborted || document.activeElement !== document.body) return;
+      const index = data.results.findIndex(result => `person:${result.person.id}` === activeRow);
+      list?.querySelectorAll('button')[index]?.focus();
     }).catch(error => {
       if (!abort.signal.aborted) failure = errorMessage(error, 'The request failed.');
     });
@@ -121,7 +129,7 @@
           {#if answer.narrow?.length}
             <div class="chips">
               <h2>Narrow</h2>
-              {#each answer.narrow.slice(0, 6) as option}
+              {#each answer.narrow as option}
                 <Chip interactive tone="neutral" uppercase={false} onclick={() => ask(option.question)}>
                   <span class="chip-text">{sentenceCase(option.facet.kind)}: {option.facet.value} {option.count.toLocaleString('en-US')}</span>
                 </Chip>
@@ -130,7 +138,7 @@
           {/if}
 
           <!-- svelte-ignore a11y_no_noninteractive_element_interactions -- The list handles keys from its focused card buttons. -->
-          <ul onkeydown={handleKeydown}>
+          <ul bind:this={list} onkeydown={handleKeydown}>
             {#each answer.results as result (result.person.id)}
               {@const person = result.person}
               {@const label = person.display_name || `Person ${person.id}`}
@@ -141,10 +149,10 @@
                     <span class="text">
                       <span class="line">
                         <span class="name">{label}</span>
-                        {#if result.approximate}<Chip size="sm" uppercase={false} tone="warning">Approximate</Chip>{/if}
+                        {#if result.approximate}<Chip size="sm" uppercase={false} tone="warning"><span class="chip-text">Approximate</span></Chip>{/if}
                       </span>
                       {#if person.organizations.length}<span class="organizations">{person.organizations.join(', ')}</span>{/if}
-                      {#each result.matched?.slice(0, 3) ?? [] as field}
+                      {#each result.matched ?? [] as field}
                         <span class="matched">{field.label}: <MatchedText segments={field.segments} /></span>
                       {/each}
                       {#if person.categories.length}
@@ -195,7 +203,7 @@
   /* A long saved value wraps inside its chip, as it does in the card's other lines. One line stays a pill;
    * the capped corners keep several lines from turning into an oval. */
   .chip-text { display: block; line-height: 1.3; overflow-wrap: anywhere; white-space: normal; text-align: start; }
-  .chips :global(.kit-chip.kit-chip), .categories :global(.kit-chip.kit-chip) { padding-block: var(--space-1); }
+  .chips :global(.kit-chip.kit-chip), .line :global(.kit-chip.kit-chip), .categories :global(.kit-chip.kit-chip) { padding-block: var(--space-1); }
   .chips :global(.kit-chip.kit-chip) { padding-inline: var(--space-box); border-radius: var(--space-section); }
   .categories :global(.kit-chip.kit-chip) { border-radius: var(--space-box); }
 
@@ -203,7 +211,7 @@
   @media (hover: none), (pointer: coarse) {
     .controls { --kit-control-height: 44px; }
     /* kit-ui enlarges chip text on touch screens; keep it the size of the lines around it. */
-    .chips :global(.kit-chip.kit-chip), .categories :global(.kit-chip.kit-chip) { font-size: var(--type-meta-size); }
+    .chips :global(.kit-chip.kit-chip), .line :global(.kit-chip.kit-chip), .categories :global(.kit-chip.kit-chip) { font-size: var(--type-meta-size); }
   }
 
   /* On a phone the typed question is 16, so iOS doesn't zoom on focus. */

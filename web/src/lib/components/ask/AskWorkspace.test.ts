@@ -32,9 +32,13 @@ it('commits trimmed drafts and sends only questions with three or more code poin
     expect(screen.getByText('Type 3 or more letters to ask')).toBeDefined();
   }
   expect(fetchFn).not.toHaveBeenCalled();
+  // The page has no length cap of its own: the server rejects a long question.
+  fetchFn.mockResolvedValueOnce(Response.json(
+    { error: 'invalid_question', message: 'Enter a question of up to 500 characters' }, { status: 400 },
+  ));
   const question = 'a'.repeat(600);
   await rerender({ question });
-  await screen.findByText('No one matches');
+  await screen.findByText('Could not search');
   expect(await (fetchFn.mock.calls[0]![0] as Request).json()).toEqual({ question });
 });
 

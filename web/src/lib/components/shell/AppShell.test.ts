@@ -1609,7 +1609,8 @@ describe('AppShell', () => {
       const result = await screen.findByRole('button', { name: /Synthetic Person/ });
       expect(questions).toEqual([question]);
       await fireEvent.click(result);
-      await waitFor(() => expect(state.current).toMatchObject({ workspace: 'relationships', directoryPersonID: 7 }));
+      await waitFor(() => expect(state.current).toMatchObject({ workspace: 'relationships', directoryPersonID: 7, identityQuery: '' }));
+      expect((await screen.findByRole<HTMLInputElement>('searchbox', { name: 'Filter people' })).value).toBe('');
       window.history.back();
       await screen.findByRole('main', { name: 'Ask' });
       await screen.findByRole('button', { name: /Synthetic Person/ });
@@ -1617,6 +1618,78 @@ describe('AppShell', () => {
       expect(screen.getByDisplayValue(question)).toBe(screen.getByRole('searchbox'));
       window.history.back();
       expect(await screen.findByRole('searchbox', { name: 'Filter people' })).toBe(screen.getByDisplayValue(question));
+    });
+
+    it('stays on People when the words still being typed are too short to ask', async () => {
+      const state = shellState('relationships');
+      state.commitNavigation({ identityQuery: 'dentist' });
+      const fetchFn = vi.fn(directoryPersonFetch());
+      render(AppShell, { client: createAPIClient(fetchFn), state, enabled: false });
+      const ask = await screen.findByRole('button', { name: 'Ask about “dentist”' });
+      await fireEvent.input(screen.getByRole('searchbox', { name: 'Filter people' }), { target: { value: 'de' } });
+      await fireEvent.click(ask);
+      expect(state.current).toMatchObject({ workspace: 'relationships', identityQuery: 'de' });
+      expect(screen.queryByRole('main', { name: 'Ask' })).toBeNull();
+    });
+
+    function askClient(held?: Promise<void>) {
+      const fallback = directoryPersonFetch();
+      let requests = 0;
+      return createAPIClient(async input => {
+        const request = input as Request;
+        if (!request.url.endsWith('/people/ask')) return fallback(input);
+        const { question } = await request.json();
+        if (++requests > 1) await held;
+        const results = ['First', 'Second', 'Third'].map((name, index) => (
+          { person: directoryPerson(index + 5, { display_name: `${name} Person` }), approximate: false }));
+        return Response.json({ question, total: 3, results });
+      });
+    }
+
+    async function openThirdResultAndGoBack(state: ExploreState) {
+      await fireEvent.click(await screen.findByRole('button', { name: /Third Person/ }));
+      await waitFor(() => expect(state.current).toMatchObject({ workspace: 'relationships', directoryPersonID: 7 }));
+      window.history.back();
+      await screen.findByRole('main', { name: 'Ask' });
+    }
+
+    it('focuses the opened Ask result after Back, and not in the next answer', async () => {
+      const state = shellState('ask');
+      state.commitNavigation({ askQuestion: 'dentist' });
+      render(AppShell, { client: askClient(), state, enabled: false });
+      await openThirdResultAndGoBack(state);
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /Third Person/ })));
+
+      // Forward focuses the People navigation item itself, which is not a place the user put focus.
+      window.history.forward();
+      await waitFor(() => expect(document.activeElement).toBe(
+        within(screen.getByRole('navigation', { name: 'Primary' })).getByRole('button', { name: /^People/ })));
+      window.history.back();
+      await screen.findByRole('main', { name: 'Ask' });
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /Third Person/ })));
+
+      const box = screen.getByRole('searchbox', { name: 'Ask about your people' });
+      await fireEvent.input(box, { target: { value: 'florist' } });
+      await fireEvent.click(within(screen.getByRole('search', { name: 'Ask about your people' })).getByRole('button', { name: 'Ask' }));
+      await screen.findByRole('button', { name: /Third Person/ });
+      await tick();
+      expect(state.current.askQuestion).toBe('florist');
+      expect(document.activeElement).not.toBe(screen.getByRole('button', { name: /Third Person/ }));
+    });
+
+    it('leaves focus where the user put it while the Ask answer reloads', async () => {
+      const state = shellState('ask');
+      state.commitNavigation({ askQuestion: 'dentist' });
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      render(AppShell, { client: askClient(held), state, enabled: false });
+      await openThirdResultAndGoBack(state);
+      const box = screen.getByRole('searchbox', { name: 'Ask about your people' });
+      box.focus();
+      release();
+      await screen.findByRole('button', { name: /Third Person/ });
+      await tick();
+      expect(document.activeElement).toBe(box);
     });
 
     it.each([
