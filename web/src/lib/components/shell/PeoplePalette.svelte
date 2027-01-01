@@ -13,7 +13,7 @@
     type RecentPeople,
   } from '../../commands/people-palette';
 
-  const SEARCH_DEBOUNCE_MS = 250;
+  const SEARCH_DEBOUNCE_MS = 120;
   const CREATE_ID = 'person:create';
   const PERSON_ID = 'person:';
   type Props = Omit<ComponentProps<typeof CommandPalette>, 'query' | 'results' | 'loading'> & {
@@ -40,11 +40,14 @@
   const searchable = $derived(open && /[\p{L}\p{N}]/u.test(text));
   /** The last search's outcome. `people` is missing when it failed. */
   let answer = $state.raw<{ text: string; people?: PalettePerson[] }>();
-  // Only an answer for the typed text is shown, so Enter cannot open a match for earlier text.
+  // Rows for earlier text stay listed but disabled, so Enter cannot open one of them.
   const current = $derived(searchable && answer?.text === text ? answer : undefined);
 
   $effect(() => {
-    if (!searchable) return;
+    if (!searchable) {
+      answer = undefined;
+      return;
+    }
     const asked = text;
     const controller = new AbortController();
     const search = debounce(async () => {
@@ -60,7 +63,6 @@
     return () => {
       search.cancel();
       controller.abort();
-      answer = undefined;
     };
   });
 
@@ -70,13 +72,14 @@
     if (current && !current.people) {
       return [...exact, { id: 'person:failed', label: "Couldn't search people", section: 'People', disabled: true }];
     }
-    return [...exact, ...(current?.people ?? []).map((person) => personRow(person, 'People'))];
+    const people = (searchable ? answer?.people : undefined) ?? [];
+    return [...exact, ...people.map((person) => ({ ...personRow(person, 'People'), disabled: !current }))];
   });
 
   function rowsAfterMatches(typed: string): PaletteLeaf[] {
     const rows = fallbacks?.(typed) ?? [];
     if (!current?.people || !canCreatePerson(typed, current.people)) return rows;
-    return [...rows, { id: CREATE_ID, label: `Create person "${typed}"`, icon: UserPlus, section: 'People' }];
+    return [...rows, { id: CREATE_ID, label: `Create person "${typed}"`, icon: UserPlus, section: 'Create' }];
   }
 
   function openPerson(person: { id: number; label: string }): void {

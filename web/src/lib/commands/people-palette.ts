@@ -1,6 +1,6 @@
 import { jsonCodec, Setting, type PaletteCommand } from '@kenn-io/kit-ui';
 import type { APIClient } from '../api/client';
-import { getPersonStructuredProfile, listDirectoryPeople } from '../api/generated/api/api';
+import { listDirectoryPeople, listPersonIdentities } from '../api/generated/api/api';
 import { errorMessage } from '../api/session.svelte';
 import { compactDate } from '../util/dates';
 
@@ -13,18 +13,27 @@ export interface PalettePerson {
 
 async function contactLabel(id: number, client: APIClient, signal: AbortSignal) {
   try {
-    const { data } = await getPersonStructuredProfile({ id }, { ...client, signal });
-    const points = data?.contact_points ?? [];
-    return points.find(point => point.address_kind === 'email')?.original_value
-      || points.find(point => point.address_kind === 'phone')?.original_value;
+    // A sender's addresses are on the linked identities, not in the profile's contact points.
+    const { data } = await listPersonIdentities({ id }, { ...client, signal });
+    const identities = data?.identities ?? [];
+    return (identities.find(item => item.kind === 'email') ?? identities.find(item => item.kind === 'phone'))?.value;
   } catch {
     signal.throwIfAborted();
     return undefined;
   }
 }
 
+// `q` does not read linked senders' addresses; `address` matches them literally.
+function directorySearch(text: string) {
+  const typed = text.trim();
+  if (typed.includes('@')) return { address: typed };
+  // Stored phone numbers have no spaces or punctuation.
+  const phone = /^\+?[\d\s().-]+$/.test(typed) ? typed.replace(/[^\d+]/g, '') : '';
+  return phone.length >= 7 ? { address: phone } : { q: typed };
+}
+
 export async function findPalettePeople(client: APIClient, text: string, signal: AbortSignal): Promise<PalettePerson[]> {
-  const { data, error } = await listDirectoryPeople({ q: text.trim(), limit: 20 }, { ...client, signal });
+  const { data, error } = await listDirectoryPeople({ ...directorySearch(text), limit: 20 }, { ...client, signal });
   if (!data) throw new Error(errorMessage(error, "Couldn't search people"));
 
   return Promise.all(data.people.map(async person => {

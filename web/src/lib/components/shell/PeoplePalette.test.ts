@@ -49,13 +49,18 @@ const options = () => screen.queryAllByRole('option').map((option) => option.tex
 
 beforeEach(() => localStorage.clear());
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   for (const flash of [...getFlashes()]) dismissFlash(flash.id);
 });
 
 it('lists people in the server order, and Enter opens and remembers the first', async () => {
-  const { opened } = renderPalette(() => people(person(7, 'Ada Rivers'), person(8, 'Adam Lane')));
+  const { opened, searches } = renderPalette(() => people(person(7, 'Ada Rivers'), person(8, 'Adam Lane')));
+  vi.useFakeTimers();
   await type('ada');
+  await vi.advanceTimersByTimeAsync(120);
+  vi.useRealTimers();
+  expect(searches).toEqual(['ada']);
   await screen.findByRole('option', { name: /Ada Rivers/ });
   expect(options()).toEqual([
     expect.stringMatching(/Ada Rivers.*Example Labs/),
@@ -63,6 +68,8 @@ it('lists people in the server order, and Enter opens and remembers the first', 
     'Search archive for "ada"',
     'Create person "ada"',
   ]);
+  const headings = [...document.querySelectorAll('.kit-command-palette__section')];
+  expect(headings.map((heading) => heading.textContent!.trim())).toEqual(['People', 'Search', 'Create']);
   await enter();
   expect(opened).toHaveBeenCalledExactlyOnceWith(7);
   expect(JSON.parse(localStorage.getItem(RECENT_KEY)!)).toEqual([{ id: 7, label: 'Ada Rivers' }]);
@@ -74,6 +81,25 @@ it('runs a command typed exactly ahead of a matching person', async () => {
   await screen.findByRole('option', { name: /People Ops Example/ });
   await enter();
   expect(ran).toEqual(['go:relationships']);
+  expect(opened).not.toHaveBeenCalled();
+});
+
+it('keeps rows for earlier text listed but disabled, and drops them with the text', async () => {
+  const { ran, opened } = renderPalette((query) =>
+    query === 'ada' ? people(person(7, 'Ada Rivers')) : new Promise<Response>(() => {}),
+  );
+  await type('ada');
+  await screen.findByRole('option', { name: /Ada Rivers/ });
+  await type('');
+  await type('bo');
+  expect(screen.queryByRole('option', { name: /Ada Rivers/ })).toBeNull();
+  await type('ada');
+  await screen.findByRole('option', { name: /Ada Rivers/ });
+  await type('adam');
+  expect(screen.getByRole('option', { name: /Ada Rivers/ }).getAttribute('aria-disabled')).toBe('true');
+  expect(screen.queryByRole('option', { name: /Create person/ })).toBeNull();
+  await enter();
+  expect(ran).toEqual(['search:archive']);
   expect(opened).not.toHaveBeenCalled();
 });
 

@@ -6,8 +6,9 @@ import { canCreatePerson, findPalettePeople, personRow, RecentPeople } from './p
 describe('findPalettePeople', () => {
   it('keeps directory order and looks up contact labels only for unnamed people', async () => {
     const paths: string[] = [];
-    const phone = { address_kind: 'phone', original_value: '+1 202 555 0123' };
-    const email = { address_kind: 'email', original_value: 'ada@example.com' };
+    const chat = { kind: 'matrix', value: '@ada:example.com' };
+    const phone = { kind: 'phone', value: '+12025550123' };
+    const email = { kind: 'email', value: 'ada@example.com' };
     const client = createAPIClient(async input => {
       const url = new URL((input as Request).url);
       paths.push(url.pathname);
@@ -19,18 +20,35 @@ describe('findPalettePeople', () => {
           ...[5, 3, 8, 9].map(id => directoryPerson(id, { display_name: '' })),
         ] });
       }
-      if (url.pathname === '/api/v1/people/5/profile') return Response.json({ contact_points: [phone, email] });
-      if (url.pathname === '/api/v1/people/3/profile') return Response.json({ contact_points: [phone] });
-      if (url.pathname === '/api/v1/people/8/profile') return Response.json({ contact_points: [] });
+      if (url.pathname === '/api/v1/people/5/identities') return Response.json({ identities: [phone, email] });
+      if (url.pathname === '/api/v1/people/3/identities') return Response.json({ identities: [phone] });
+      if (url.pathname === '/api/v1/people/8/identities') return Response.json({ identities: [chat] });
       return Response.json({}, { status: 500 });
     });
 
     const people = await findPalettePeople(client, 'ada', new AbortController().signal);
-    expect(people.map(person => person.label)).toEqual(['Ada Rivers', email.original_value, phone.original_value, 'Person 8', 'Person 9']);
+    expect(people.map(person => person.label)).toEqual(['Ada Rivers', email.value, phone.value, 'Person 8', 'Person 9']);
     expect(people.map(person => person.name)).toEqual(['Ada Rivers', undefined, undefined, undefined, undefined]);
     expect(paths).toHaveLength(5);
-    expect(paths).not.toContain('/api/v1/people/7/profile');
+    expect(paths).not.toContain('/api/v1/people/7/identities');
     expect(canCreatePerson('Person 8', people)).toBe(true);
+  });
+
+  it.each([
+    ['sam', 'q', 'sam'],
+    [' Sam.Q@Example.com ', 'address', 'Sam.Q@Example.com'],
+    ['+1 (202) 555-0123', 'address', '+12025550123'],
+    ['555.0123', 'address', '5550123'],
+    ['555 012', 'q', '555 012'],
+    ['Room 5550123', 'q', 'Room 5550123'],
+  ])('searches %j by %s', async (text, param, value) => {
+    let sent: URLSearchParams | undefined;
+    const client = createAPIClient(async input => {
+      sent = new URL((input as Request).url).searchParams;
+      return Response.json({ people: [] });
+    });
+    await findPalettePeople(client, text, new AbortController().signal);
+    expect(Object.fromEntries(sent!)).toEqual({ [param]: value, limit: '20' });
   });
 
   it('propagates directory failures', async () => {

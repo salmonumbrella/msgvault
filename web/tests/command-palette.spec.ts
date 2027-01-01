@@ -38,7 +38,23 @@ test('palette keeps fallback rows in Search with and without command matches', a
     const search = palette.locator('.kit-command-palette__section', { hasText: /^Search$/ });
     await expect(search).toBeVisible();
     await expect(search.locator('xpath=following-sibling::*[1]').locator('.kit-command-palette__label')).toHaveText(`Search archive for "${query}"`);
-    await expect(search.locator('xpath=following-sibling::*[2]')).toHaveText('People');
+    await expect(search.locator('xpath=following-sibling::*[2]')).toHaveText('Create');
     await expect(search.locator('xpath=following-sibling::*[3]')).toHaveAccessibleName(`Create person "${query}"`);
   }
+});
+
+test('palette shows a saved person with an avatar', async ({ page }) => {
+  await mockArchiveLayout(page);
+  await page.route('**/api/v1/people/directory?**', (route) => route.fulfill({
+    json: { people: [{ id: 7, display_name: 'Ada Rivers', organizations: ['Example Labs'] }] },
+  }));
+  await page.goto('/');
+  await expect(page.getByText('Synthetic archive subject')).toBeVisible();
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+K' : 'Control+K');
+  const palette = page.getByRole('dialog', { name: 'Messages commands' });
+  await palette.getByRole('combobox').fill('ada');
+  const person = palette.getByRole('option', { name: /Ada Rivers/ });
+  await expect(person).toContainText('Example Labs');
+  await expect(person.locator('.kit-avatar')).toBeVisible();
+  await expect(person).toHaveAttribute('aria-selected', 'true');
 });
