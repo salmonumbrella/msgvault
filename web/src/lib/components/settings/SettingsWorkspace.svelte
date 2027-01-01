@@ -57,6 +57,7 @@
   } from '../../settings/layout';
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
   import CardDAVSettingsWorkspace from './CardDAVSettingsWorkspace.svelte';
+  import ContactFileImport from './ContactFileImport.svelte';
   import PeopleInferenceSettings from './PeopleInferenceSettings.svelte';
   import PersonEnrichmentProviderCard from './PersonEnrichmentProviderCard.svelte';
   import PersonEnrichmentProviderCreator from './PersonEnrichmentProviderCreator.svelte';
@@ -836,6 +837,7 @@
           {#if activeId === 'overview'}
             {@render featureStatus(features)}
           {:else if activeId === 'carddav'}
+            <ContactFileImport {client} {onDirectoryChange} />
             <CardDAVSettingsWorkspace
               {onStatusChange}
               {client}
