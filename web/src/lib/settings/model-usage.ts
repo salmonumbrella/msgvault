@@ -3,7 +3,7 @@
 import type { ModelUsageRow } from '../api/generated/models';
 
 const FEATURES: Readonly<Record<string, string>> = {
-  profile_details: 'Profile details',
+  profile_details: 'Profile details from messages',
   briefs: 'Briefs',
   promises: 'Promises in open loops',
   web_lookups: 'Web lookups',

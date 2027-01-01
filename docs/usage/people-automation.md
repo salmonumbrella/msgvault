@@ -369,7 +369,7 @@ the change. `show` can't tell you which attempt retired a brief.
 On unreleased `main`, **Settings → Model usage** shows the calls, tokens,
 estimated cost, and failed calls for the last 7, 30, or 90 days. You can see
 them by feature and provider, by UTC day, and for the 50 newest calls.
-The features are profile details, [briefs](people-briefs.md),
+The features are profile details from messages, [briefs](people-briefs.md),
 [promises in open loops](open-loops.md#promises), and
 [web lookups](people-enrichment.md).
 
@@ -389,8 +389,8 @@ output_cost_microusd_per_million_tokens = 4000000 # $4 per million tokens
 ```
 
 Both default to `0`, which shows as **No cost recorded**. New prices apply only
-to later calls. Lookups use the cost the lookup service reports, with `$0.00`
-for a free one, and have no token count.
+to later calls. Lookups use the cost the lookup service reports, and a free one
+also shows as **No cost recorded**. Lookups have no token count.
 
 Some calls are missing or listed differently:
 

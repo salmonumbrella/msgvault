@@ -71,6 +71,7 @@
   const totals = $derived(totalUsage(report?.rows ?? []));
   const byFeature = $derived(usageByFeature(report?.rows ?? []));
   const byDay = $derived(usageByDay(report?.rows ?? []));
+  const empty = $derived(!report?.rows.length && !report?.recent.length);
 </script>
 
 {#snippet cost(total: Pick<UsageTotal, 'cost' | 'unpriced'>)}
@@ -95,13 +96,15 @@
 <div class="model-usage" aria-busy={loading}>
   <div class="period">
     <SegmentedControl ariaLabel="Period" options={PERIODS} value={days} onchange={choosePeriod} />
+    <!-- The numbers below are for the earlier period until the new ones arrive. -->
+    {#if loading && !empty}<p class="muted" role="status">Loading…</p>{/if}
   </div>
 
   {#if failed}
     <EmptyState title="Can't load model usage" role="status"><Button label="Retry" onclick={() => void load()} /></EmptyState>
-  {:else if !report || (loading && report.rows.length === 0 && report.recent.length === 0)}
+  {:else if !report || (loading && empty)}
     <p class="muted" role="status">Loading…</p>
-  {:else if report.rows.length === 0 && report.recent.length === 0}
+  {:else if empty}
     <EmptyState title="No model or lookup calls in this period." role="status" />
   {:else}
     <div class="summary">
@@ -209,6 +212,9 @@
     min-width: 0;
   }
   .period {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
     justify-self: start;
   }
   h3,

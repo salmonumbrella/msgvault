@@ -4682,12 +4682,12 @@ is the UTC day its run started. A lookup counts once, even if sent again.
 |---|---|
 | `feature` | `profile_details`, `briefs`, `promises`, or `web_lookups`. Rows can also be `not_recorded`, for [usage without a known feature](usage/people-automation.md#check-model-usage-and-cost). |
 | `status` | `succeeded` or `failed`. A model call that got an answer is `succeeded` even if msgvault couldn't use it; a lookup with an unusable answer is `failed`. A lookup resent after a failure keeps only its final result. A lookup can also be `waiting` (not finished) or `stopped` (ended without a provider failure, such as by policy). |
-| `cost_micro_usd` | Estimated cost in millionths of a US dollar, or `null` when no cost was recorded. `0` is a lookup the service reported as free. |
+| `cost_micro_usd` | Estimated cost in millionths of a US dollar, or `null` when no cost was recorded. A zero cost, such as a free lookup, is also `null`. |
 | `failure_class` | Why a call failed. Left out for other calls. |
 
-A `null` value was not recorded; it does not mean zero. Lookups have no model,
-tokens, or latency, and `not_recorded` rows have no provider, model, or failure
-count.
+A `null` token, latency, or failure value was not recorded; it does not mean
+zero. Lookups have no model, tokens, or latency, and `not_recorded` rows have no
+provider, model, or failure count.
 
 A `days` value outside the range returns `400` / `invalid_days`.
 

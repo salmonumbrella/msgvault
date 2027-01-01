@@ -67,7 +67,7 @@ describe('ModelUsageSettings', () => {
 
     expect(cells('Usage by feature')).toEqual([
       ['Web lookups', 'Example Lookup', '5', 'Not recorded', '$0.50', '2'],
-      ['Profile details', 'Example Modelsexample-small', '5', '1,100 / 210', '$0.12', '1'],
+      ['Profile details from messages', 'Example Modelsexample-small', '5', '1,100 / 210', '$0.12', '1'],
       ['Not recorded by feature', 'Not recorded', '4', '400 / 40', 'No cost recorded', 'Not recorded'],
     ]);
     expect(screen.getByText(/promise calls made before msgvault recorded each one, and calls for people since deleted or merged\./)).toBeDefined();
@@ -77,7 +77,7 @@ describe('ModelUsageSettings', () => {
     ].map(([day, ...rest]) => [expect.stringContaining(day!), ...rest]));
 
     const recent = cells('Recent calls');
-    expect(recent[0]!.slice(1)).toEqual(['Profile details', 'Example Modelsexample-small', 'Completed', '100 / 10', '$0.10', '1.5 s']);
+    expect(recent[0]!.slice(1)).toEqual(['Profile details from messages', 'Example Modelsexample-small', 'Completed', '100 / 10', '$0.10', '1.5 s']);
     expect(recent[1]!.slice(1)).toEqual(['Web lookups', 'Example Lookup', 'Waiting', 'Not recorded', 'No cost recorded', '—']);
   });
 
@@ -113,10 +113,13 @@ describe('ModelUsageSettings', () => {
     const week = new Promise<Response>(resolve => { answerWeek = resolve; });
     const asked = open(report, week, { since: '2025-12-04', rows: [row({ calls: 90 })], recent: [] });
     await screen.findByRole('table', { name: 'Usage by feature' });
+    expect(screen.queryByRole('status')).toBeNull();
     await fireEvent.click(screen.getByRole('radio', { name: '7 days' }));
     expect(total('Calls')).toBe('14');
+    expect(screen.getByRole('status').textContent).toBe('Loading…');
     await fireEvent.click(screen.getByRole('radio', { name: '90 days' }));
     await vi.waitFor(() => expect(total('Calls')).toBe('90'));
+    expect(screen.queryByRole('status')).toBeNull();
     answerWeek(Response.json({ since: '2026-02-25', rows: [row({ calls: 7 })], recent: [] }));
     await new Promise(resolve => setTimeout(resolve));
     expect(total('Calls')).toBe('90');
