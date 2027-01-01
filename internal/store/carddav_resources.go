@@ -867,7 +867,7 @@ func (s *Store) applyCardDAVResourceTx(
 			projectionRebased = true
 		}
 	}
-	if personID != nil && personRevision == nil {
+	if personID != nil && personRevision == nil && (created || current.PersonID == nil) {
 		var revision int64
 		if err := tx.QueryRowContext(ctx, `SELECT revision FROM persons WHERE id = ?`, *personID).Scan(&revision); err != nil {
 			return false, false, fmt.Errorf("load CardDAV-bound person revision: %w", err)
