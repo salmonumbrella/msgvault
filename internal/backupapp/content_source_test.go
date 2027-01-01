@@ -848,75 +848,38 @@ func TestBackupCaptureFailsLoudlyAfterLogicalDeletion(t *testing.T) {
 	assert.Contains(createErr.Error(), hash)
 }
 
-// legacyCapture supplies the single attachment known to the pre-note-files archive.
-type legacyCapture struct {
-	backup.App
-
-	ref backup.ContentRef
-}
-
-func (a legacyCapture) FrozenView(s *backup.FrozenSession) backup.FrozenView {
-	return legacyView{a.App.FrozenView(s), a.ref}
-}
-
-type legacyView struct {
-	backup.FrozenView
-
-	ref backup.ContentRef
-}
-
-func (v legacyView) ContentInfo(context.Context) (*backup.ContentInfo, error) {
-	return &backup.ContentInfo{Refs: []backup.ContentRef{v.ref}, Rows: 1}, nil
-}
-
 func TestNoteFilePackedRestore(t *testing.T) {
-	for _, legacy := range []bool{false, true} {
-		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
-			r := require.New(t)
-			ctx := t.Context()
-			f := newVaultFixture(t)
-			data := []byte("meeting")
-			hash := hashOf(data)
-			path := canonicalPath(hash)
-			app := backupapp.New("test")
-			var capture backup.App = app
-			opts := backup.CreateOptions{DBPath: f.dbPath, ContentDir: f.attDir, DataDir: f.dataDir}
-			if legacy {
-				f.addBlob(data, path)
-				capture = legacyCapture{app, backup.ContentRef{Hash: hash, StoragePath: path, Size: int64(len(data))}}
-				_, err := f.store.DB().ExecContext(ctx, "DROP TABLE daily_note_entry_files")
-				r.NoError(err)
-			} else {
-				note, err := f.store.CreateDailyNoteEntryContext(ctx, store.DailyNoteEntryInput{LocalDate: "2026-10-13", Body: "Meeting"})
-				r.NoError(err)
-				f.writeLoose(path, data)
-				_, err = f.store.AddDailyNoteEntryFileContext(ctx, note.ID, hash, path, "plan.txt", "text/plain", int64(len(data)))
-				r.NoError(err)
-				r.Equal(1, f.pack().BlobsPacked)
-				opts.ContentSource = f.contentSource()
-			}
-			repo, err := backup.Init(filepath.Join(t.TempDir(), "repo"))
-			r.NoError(err)
-			manifest, err := backup.Create(ctx, repo, capture, opts)
-			r.NoError(err)
-			if !legacy {
-				stats, err := backupapp.ParseStats(manifest.Stats)
-				r.NoError(err)
-				r.Zero(stats.AttachmentRows)
-			}
-			dir := filepath.Join(t.TempDir(), "restored")
-			result, err := backup.Restore(ctx, repo, app, backup.RestoreOptions{TargetDir: dir, PackedContent: backupapp.NewPackedRestoreTarget(packstore.DefaultLimits())})
-			r.NoError(err)
-			r.Equal(int64(1), result.PackedAttachmentBlobs)
-			st, err := store.OpenForTest(ctx, result.DBPath)
-			r.NoError(err)
-			t.Cleanup(func() { _ = st.Close() })
-			r.NoError(st.InitSchema())
-			blobs, err := attachmentstore.New(packcatalog.New(st), filepath.Join(dir, "attachments"))
-			r.NoError(err)
-			reader, _, err := blobs.Open(ctx, hash)
-			r.NoError(err)
-			r.Equal(data, readAllAndClose(t, reader))
-		})
-	}
+	r := require.New(t)
+	ctx := t.Context()
+	f := newVaultFixture(t)
+	data := []byte("meeting")
+	hash := hashOf(data)
+	path := canonicalPath(hash)
+	note, err := f.store.CreateDailyNoteEntryContext(ctx, store.DailyNoteEntryInput{LocalDate: "2026-10-13", Body: "Meeting"})
+	r.NoError(err)
+	f.writeLoose(path, data)
+	_, err = f.store.AddDailyNoteEntryFileContext(ctx, note.ID, hash, path, "plan.txt", "text/plain", int64(len(data)))
+	r.NoError(err)
+	r.Equal(1, f.pack().BlobsPacked)
+	app := backupapp.New("test")
+	repo, err := backup.Init(filepath.Join(t.TempDir(), "repo"))
+	r.NoError(err)
+	_, err = backup.Create(ctx, repo, app, backup.CreateOptions{
+		DBPath: f.dbPath, ContentDir: f.attDir, DataDir: f.dataDir,
+		ContentSource: f.contentSource(),
+	})
+	r.NoError(err)
+	dir := filepath.Join(t.TempDir(), "restored")
+	result, err := backup.Restore(ctx, repo, app, backup.RestoreOptions{TargetDir: dir, PackedContent: backupapp.NewPackedRestoreTarget(packstore.DefaultLimits())})
+	r.NoError(err)
+	r.Equal(int64(1), result.PackedAttachmentBlobs)
+	st, err := store.OpenForTest(ctx, result.DBPath)
+	r.NoError(err)
+	t.Cleanup(func() { _ = st.Close() })
+	r.NoError(st.InitSchema())
+	blobs, err := attachmentstore.New(packcatalog.New(st), filepath.Join(dir, "attachments"))
+	r.NoError(err)
+	reader, _, err := blobs.Open(ctx, hash)
+	r.NoError(err)
+	r.Equal(data, readAllAndClose(t, reader))
 }

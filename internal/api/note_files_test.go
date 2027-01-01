@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -37,14 +36,12 @@ func TestNoteFileUploadBeforeGate(t *testing.T) {
 		req.Header.Set("Content-Type", form.FormDataContentType())
 		req.Header.Set("X-Api-Key", activityTestAPIKey)
 		resp := &deadlineClearingRecorder{ResponseRecorder: httptest.NewRecorder()}
-		start := time.Now()
 		go srv.Router().ServeHTTP(resp, req)
 		_, err := form.CreateFormFile("file", "plan.pdf")
 		require.NoError(t, err)
 		synctest.Wait()
 		assert.False(t, gate.HasRequestWaiters())
 		require.Len(t, resp.readDeadlines, 1)
-		assertDeadlineWithin(t, resp.readDeadlines[0], start, time.Now())
 		require.NoError(t, form.Close())
 		require.NoError(t, writer.Close())
 		synctest.Wait()

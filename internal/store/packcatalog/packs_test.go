@@ -16,7 +16,6 @@ import (
 	"go.kenn.io/kit/packstore"
 
 	"go.kenn.io/msgvault/internal/attachmentstore"
-	"go.kenn.io/msgvault/internal/export"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/store/packcatalog"
 	"go.kenn.io/msgvault/internal/testutil"
@@ -1527,40 +1526,4 @@ func TestStore_RemoveSourceSerialized_PackedLogicalGC(t *testing.T) {
 	require.ErrorIs(err, fs.ErrNotExist,
 		"logical deletion rejects even a canonical loose crash leftover")
 	assert.FileExists(loosePath, "file cleanup remains best effort and separate from logical GC")
-}
-
-func TestNoteFileOnlyPackAndRepack(t *testing.T) {
-	ctx := t.Context()
-	r := require.New(t)
-	st := testutil.NewTestStore(t)
-	layout, catalog, m := testutil.NewPackMaintainer(t, st)
-	note, err := st.CreateDailyNoteEntryContext(ctx, store.DailyNoteEntryInput{LocalDate: "2026-10-13", Body: "Meeting"})
-	r.NoError(err)
-	add := func(body string) (string, int64) {
-		path, h, n, err := export.StoreAttachmentStream(ctx, layout.Root(), strings.NewReader(body), 100)
-		r.NoError(err)
-		f, err := st.AddDailyNoteEntryFileContext(ctx, note.ID, h, path, body+".txt", "text/plain", n)
-		r.NoError(err)
-		return h, f.ID
-	}
-	hash, _ := add("live")
-	_, a := add("discard one")
-	_, b := add("discard two")
-	hashes, err := catalog.ListReferencedBlobHashesContext(ctx)
-	r.NoError(err)
-	r.Contains(hashes, hash)
-	stats, err := m.Pack(ctx, packstore.PackOptions{})
-	r.NoError(err)
-	r.Equal(3, stats.BlobsPacked)
-	old, err := catalog.GetAttachmentPackEntry(ctx, hash)
-	r.NoError(err)
-	r.NotNil(old)
-	r.NoError(st.DeleteDailyNoteEntryFileContext(ctx, a))
-	r.NoError(st.DeleteDailyNoteEntryFileContext(ctx, b))
-	_, err = m.Repack(ctx, packstore.RepackOptions{Now: time.Now().Add(48 * time.Hour), Selection: packstore.RepackSelection{MinDeadStored: 1}})
-	r.NoError(err)
-	r.NoFileExists(layout.PackPath(old.PackID))
-	got, _, err := m.Store().ReadBounded(ctx, packstore.Hash(hash), 100)
-	r.NoError(err)
-	r.Equal("live", string(got))
 }

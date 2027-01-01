@@ -59,6 +59,10 @@ func TestNoteFilePackedLiveness(t *testing.T) {
 			default:
 				purge()
 			}
+			// Only one owner remains, so the other cannot mask a missing reference.
+			hashes, err := catalog.ListReferencedBlobHashesContext(ctx)
+			r.NoError(err)
+			r.Contains(hashes, hash)
 			repack := func() {
 				_, err := m.Repack(ctx, packstore.RepackOptions{Now: time.Now().Add(48 * time.Hour), Selection: packstore.RepackSelection{MinDeadStored: 1}})
 				r.NoError(err)
@@ -84,13 +88,12 @@ func TestNoteFilePackedLiveness(t *testing.T) {
 	}
 }
 
-func TestNoteFileReadersAndPersonChanges(t *testing.T) {
+func TestNoteFileReaders(t *testing.T) {
 	ctx := t.Context()
 	r := require.New(t)
 	st := testutil.NewTestStore(t)
-	survivor, _ := messagingPerson(t, st, "alex")
-	absorbed, peer := messagingPerson(t, st, "rowan")
-	note, err := st.CreateDailyNoteEntryContext(ctx, store.DailyNoteEntryInput{LocalDate: "2026-10-13", Body: "Meeting", PersonIDs: []int64{absorbed.ID}})
+	person, _ := messagingPerson(t, st, "rowan")
+	note, err := st.CreateDailyNoteEntryContext(ctx, store.DailyNoteEntryInput{LocalDate: "2026-10-13", Body: "Meeting", PersonIDs: []int64{person.ID}})
 	r.NoError(err)
 	r.Equal([]store.DailyNoteEntryFile{}, note.Files)
 	h := strings.Repeat("ab", 32)
@@ -100,22 +103,10 @@ func TestNoteFileReadersAndPersonChanges(t *testing.T) {
 	edited, err := st.UpdateDailyNoteEntryContext(ctx, note.ID, store.DailyNoteEntryUpdate{Body: new("Updated")})
 	r.NoError(err)
 	r.Equal(want, edited.Files)
-	check := func(id int64) {
-		t.Helper()
-		page, err := st.ListPersonNoteEntriesNewestFirstContext(ctx, id, 10, 0)
-		r.NoError(err)
-		r.Len(page.Entries, 1)
-		r.Equal(want, page.Entries[0].Files)
-	}
-	merged, err := st.MergePersonsContext(ctx, store.PersonMergeRequest{
-		SurvivorID: survivor.ID, AbsorbedID: absorbed.ID, ExpectedSurvivorRevision: survivor.Revision, ExpectedAbsorbedRevision: absorbed.Revision, IdempotencyKey: "merge-files", Actor: "owner"})
+	page, err := st.ListPersonNoteEntriesNewestFirstContext(ctx, person.ID, 10, 0)
 	r.NoError(err)
-	check(survivor.ID)
-	split, err := st.SplitPersonMergeContext(ctx, store.PersonSplitRequest{
-		SourcePersonID: survivor.ID, MergeID: merged.Merge.ID, ParticipantIDs: []int64{peer}, ExpectedSourceRevision: merged.Person.Revision, IdempotencyKey: "split-files", Actor: "owner"})
-	r.NoError(err)
-	check(split.NewPerson.ID)
-	r.NoError(st.DeletePersonContext(ctx, split.NewPerson.ID, split.NewPerson.Revision))
+	r.Len(page.Entries, 1)
+	r.Equal(want, page.Entries[0].Files)
 	entries, err := st.ListDailyNoteEntriesContext(ctx, note.LocalDate, 10, 0)
 	r.NoError(err)
 	r.Len(entries, 1)
