@@ -493,7 +493,7 @@ export class DirectoryReviewController {
       result = { ok: true, candidate: decided, cacheState: data.cache_state, identityRevision: data.identity_revision, merge: success };
       await Promise.resolve().then(() => this.onSettled(result!)).catch(() => undefined);
       const refreshed = await this.loadIdentityPage();
-      if (refreshed && success && this.isReviewContextCurrent(context) && this.rows.some(row => row.id === id)) this.status += ' The pair you merged is back in the list and is not the one now open. Open it there and choose Merge again to record the sender match.';
+      if (refreshed && success && this.isReviewContextCurrent(context) && this.rows.some(row => row.id === id)) this.status += ' The pair you merged is back in the list: open it and choose Merge again to record the sender match.';
       if (!refreshed && success && this.pageError && this.isReviewContextCurrent(context)) {
         const affected = new Set<number | undefined>([success.survivor.id, success.result.merge.absorbed_person_id]);
         this.rows = this.rows.filter(row => !affected.has(savedID(row, 'left')) && !affected.has(savedID(row, 'right')));
