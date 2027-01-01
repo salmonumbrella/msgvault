@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: Web UI & API Server
 description: Daemon-served analytical Web UI and REST API for your msgvault archive, with optional background sync scheduling.
 ---
@@ -1133,6 +1133,24 @@ engine is unavailable, `/query/archive` returns `503` without falling back to
 the privileged engine.
 
 ---
+
+### Contact file imports
+
+These routes require owner access. Send the file as raw bytes with
+`Content-Type: application/octet-stream` to
+`POST /api/v1/people/imports?format=vcard&file_name=contacts.vcf`.
+The format is `vcard`, `google_csv`, `linkedin_csv` or `facebook_json`.
+A completed import returns 201. Add `&dry_run=true` to preview the report
+with status 200 and no saved changes. Invalid input returns 400, a file
+over 10 MiB or 5,000 named entries returns 413, and a file without a
+usable name returns 422. These checks happen before any writes.
+
+`GET /api/v1/people/imports` returns the newest 20 reports in `imports`
+without entry details. An unfinished import reads `interrupted` until it
+finishes. `GET /api/v1/person-imports/{id}` includes skipped, failed and
+review entries and any entries with unapplied values. See
+[Import a contacts file](/docs/usage/people/#import-a-contacts-file)
+for matching and retry behavior.
 
 ### Person creation conflicts {#person-creation-conflicts}
 

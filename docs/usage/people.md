@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-15"
+last_edited: "2027-01-01"
 title: People and Profiles
 description: Find people across your archive, keep their details together, and understand your contact history.
 ---
@@ -16,6 +16,7 @@ searchable.
 
 | I want to… | Start here |
 |---|---|
+| Import a local address book | [Import a contacts file](#import-a-contacts-file) |
 | Save someone you have never messaged | [Create a person](#create-a-person) |
 | Save an observed contact's details or notes | [Promote a profile](#promote-a-durable-person) |
 | See which conversations still need an answer | [Open loops](open-loops.md) |
@@ -47,6 +48,45 @@ Observed contacts use **participant IDs**, while saved profiles use
 interchangeable. Promoting an observed person creates a profile from it. You can
 also create a profile directly or import one from a subscribed CardDAV address
 book.
+
+## Import a contacts file
+
+Export contacts without connecting your account to msgvault. Choose the
+format that matches the export.
+
+| Export | File | `--format` |
+|---|---|---|
+| Apple Contacts → File → Export → Export vCard | `contacts.vcf` | `vcard` |
+| Google Contacts → Export → Google CSV | `contacts.csv` | `google-csv` |
+| LinkedIn → Get a copy of your data → Connections | `Connections.csv` | `linkedin-csv` |
+| Facebook → Download your information → JSON → Friends and followers | `friends.json` | `facebook-json` |
+
+Preview the report, then save the contacts. Both commands upload the file
+to your configured daemon. A preview saves neither people nor a report.
+
+```bash
+msgvault person import contacts.vcf --format vcard --dry-run
+msgvault person import contacts.vcf --format vcard --json
+```
+
+Each file can contain up to 5,000 named entries and weigh up to 10 MiB.
+For a large address book, export smaller selections or turn off photo export
+in the address book’s vCard settings. Photos, birthdays and contact groups
+or labels are left out. New profiles can include postal addresses, notes,
+an organization and a job title.
+
+Names alone never join profiles. An exact email, phone or LinkedIn profile
+match adds missing emails and phones to the saved person and fills a blank
+name. Existing details stay intact. If several people match, or only a shared
+household address matches, msgvault saves a separate profile and puts the
+pair in **Possible duplicates**. Choose whether to merge or reject the pair.
+
+The report separates new profiles with past conversations from other new
+profiles. It also counts matches, entries to review, invalid entries that
+failed, and skipped groups, unreadable cards and contacts without names.
+Check `unapplied` for values such as a local phone number or a title without
+an organization. If the upload or import stops, run the same file again.
+Completed batches stay saved and repeat entries match their previous profiles.
 
 ## Create a person
 

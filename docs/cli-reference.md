@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-29"
+last_edited: "2027-01-01"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -5364,13 +5364,15 @@ Pass the returned participant `id` to `person promote`. Running
 `person list --json` returns `id`, `participant_ids`, `revision`, `vcard_uid`,
 `created_at`, `updated_at`, and `display_name` when known. Promotion takes the
 name from the first named participant, CardDAV import takes the contact's name,
-and `create` uses `--name`. The list stays empty until you create a person,
-promote a participant, or import a CardDAV contact. Check addresses with
+and `create` uses `--name`. Use `person import` to
+[save contacts from a file](/docs/usage/people/#import-a-contacts-file).
+Add `--dry-run` to preview matches and skipped entries without saving changes. Check addresses with
 `person identities <person-id>` and saved profiles with `person get`.
 `person search` ranks semantic matches; `msgvault setup status` explains how to
 enable that lane.
 
 ```bash
+msgvault person import <file> --format vcard|google-csv|linkedin-csv|facebook-json [--dry-run] [--json]
 msgvault person create --name <name> [flags]
 msgvault person create --github <login> [--json] [--if-exists error|return]
 msgvault person promote <participant-id>
