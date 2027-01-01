@@ -48,14 +48,13 @@
     startError = undefined;
     try {
       const { response, error } = await startBackup({ ...client, signal: controller.signal });
-      if (!response.ok) throw new Error(error?.message);
-      status = { ...status, state: 'running', error: undefined, prune_failed: false };
-      await load();
-    } catch (cause) {
-      if (!controller.signal.aborted) startError = cause instanceof Error ? cause.message : '';
-    } finally {
-      starting = false;
+      if (response.ok) status = { ...status, state: 'running', error: undefined, prune_failed: false };
+      else startError = error?.message ?? '';
+    } catch {
+      // No answer: msgvault may have started it. The read below says.
     }
+    if (!controller.signal.aborted) await load();
+    starting = false;
   }
 </script>
 

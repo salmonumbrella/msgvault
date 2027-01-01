@@ -99,6 +99,20 @@ describe('BackupsPanel', () => {
     expect(screen.getByText('scheduler stopped')).toBeDefined();
   });
 
+  it('reads the status instead of calling a start that got no answer failed', async () => {
+    const { requests } = mount([{}, { state: 'running' }], () => {
+      throw new TypeError('Failed to fetch');
+    });
+    await screen.findByText('Checked');
+
+    await fireEvent.click(button()!);
+
+    expect(await screen.findByText('Running')).toBeDefined();
+    expect(reads(requests)).toBe(2);
+    expect(screen.queryByText("Couldn't start a backup.")).toBeNull();
+    expect(button()!.getAttribute('aria-disabled') ?? String(button()!.disabled)).toBe('true');
+  });
+
   it('explains how to start when no folder is in use', async () => {
     mount([{ state: 'none', repo: '', schedule: '', snapshots: [] }]);
 
