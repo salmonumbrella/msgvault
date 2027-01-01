@@ -796,6 +796,7 @@ func (s *Store) applyCardDAVResourceTx(
 	projectionRebased := false
 	remoteOwnsDisplay := false
 	ownsDisplayName := false
+	adopted := false
 	preserveLocalTombstone := !created && current.MappingStatus == carddavrecord.MappingMapped &&
 		current.PersonID == nil && current.RemoteSemanticHash == input.SemanticHash
 	if preserveLocalTombstone {
@@ -818,7 +819,8 @@ func (s *Store) applyCardDAVResourceTx(
 		case personID != nil:
 			status, governance = carddavrecord.MappingMapped, carddavrecord.GovernanceLocal
 			if book.IsSubscribed {
-				envelope, adopted, err := s.adoptCardDAVNameForUnnamedPersonTx(ctx, tx, book.ID, *personID, input)
+				var envelope vcard.ResourceEnvelope
+				envelope, adopted, err = s.adoptCardDAVNameForUnnamedPersonTx(ctx, tx, book.ID, *personID, input)
 				if err != nil {
 					return false, false, err
 				}
@@ -867,13 +869,6 @@ func (s *Store) applyCardDAVResourceTx(
 			projectionRebased = true
 		}
 	}
-	if personID != nil && personRevision == nil && (created || current.PersonID == nil) {
-		var revision int64
-		if err := tx.QueryRowContext(ctx, `SELECT revision FROM persons WHERE id = ?`, *personID).Scan(&revision); err != nil {
-			return false, false, fmt.Errorf("load CardDAV-bound person revision: %w", err)
-		}
-		personRevision = &revision
-	}
 	localHash := input.SemanticHash
 	if !created {
 		localHash = current.LocalHash
@@ -882,6 +877,9 @@ func (s *Store) applyCardDAVResourceTx(
 		snapshot, err := s.loadPersonVCardSnapshotTx(ctx, tx, *personID, book.ID, input.Href)
 		if err != nil {
 			return false, false, fmt.Errorf("hash CardDAV-bound local person: %w", err)
+		}
+		if adopted {
+			personRevision = &snapshot.Profile.Person.Revision
 		}
 		if created || current.PersonID == nil || projectionRebased || snapshot.Fingerprint == input.EquivalentLocalHash || snapshot.Fingerprint == current.LocalHash {
 			localHash = snapshot.Fingerprint
@@ -946,7 +944,7 @@ func (s *Store) applyCardDAVResourceTx(
 			return false, false, err
 		}
 	}
-	if projectionRebased && current.Governance == carddavrecord.GovernanceRemote {
+	if projectionRebased && current.Governance == carddavrecord.GovernanceRemote && current.PersonRevisionAtBind != nil {
 		if err := s.refreshCardDAVImportedPersonBindBaselineTx(
 			ctx, tx, resourceID, *personID, remoteOwnsDisplay,
 		); err != nil {
@@ -1048,9 +1046,9 @@ func (s *Store) acceptCardDAVIdentityMatchCandidateReviewedContext(
 				return ErrIdentityMatchReviewStale
 			}
 		}
-		var personRevision int64
-		if err := tx.QueryRowContext(ctx, `SELECT revision FROM persons WHERE id = ?`+
-			s.dialect.SelectForUpdate(), candidate.RightID).Scan(&personRevision); err != nil {
+		var lockedID int64
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM persons WHERE id = ?`+
+			s.dialect.SelectForUpdate(), candidate.RightID).Scan(&lockedID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrIdentityMatchEndpointNotFound
 			}
@@ -1063,24 +1061,22 @@ func (s *Store) acceptCardDAVIdentityMatchCandidateReviewedContext(
 			if err != nil {
 				return err
 			}
-			if adopted {
-				if err := tx.QueryRowContext(ctx, `SELECT revision FROM persons WHERE id = ?`,
-					candidate.RightID).Scan(&personRevision); err != nil {
-					return fmt.Errorf("reload CardDAV candidate person revision: %w", err)
-				}
-			}
 		}
 		snapshot, err := s.loadPersonVCardSnapshotTx(ctx, tx, candidate.RightID, resource.AddressBookID, resource.Href)
 		if err != nil {
 			return fmt.Errorf("hash accepted CardDAV candidate person: %w", err)
 		}
 		if resource.PersonID == nil {
+			var personRevision *int64
+			if adopted {
+				personRevision = &snapshot.Profile.Person.Revision
+			}
 			if _, err := tx.ExecContext(ctx, `UPDATE carddav_resources SET
 				mapping_status = ?, mapping_revision = mapping_revision + 1,
 				governance = ?, person_id = ?, person_revision_at_bind = ?, owns_display_name = ?,
 				local_hash = ?, updated_at = `+s.dialect.Now()+` WHERE id = ?`,
 				carddavrecord.MappingMapped, carddavrecord.GovernanceLocal, candidate.RightID,
-				personRevision, adopted, snapshot.Fingerprint, resource.ID,
+				nullableVCardInt64(personRevision), adopted, snapshot.Fingerprint, resource.ID,
 			); err != nil {
 				return fmt.Errorf("bind accepted CardDAV identity candidate: %w", err)
 			}

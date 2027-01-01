@@ -302,37 +302,79 @@ func TestCardDAVSetBookRolesUnsubscribeDeletesOnlyUntouchedImportedPeople(t *tes
 	}
 }
 
-func TestCardDAVUnsubscribeKeepsRenamedPersonAfterDuplicateCardChanges(t *testing.T) {
-	require := require.New(t)
-	ctx, st := t.Context(), testutil.NewTestStore(t)
-	account, books, err := st.ReplaceCardDAVDiscoveryContext(ctx, carddavfixture.RoleDiscovery())
-	require.NoError(err)
-	require.Len(books, 2)
-	subscribe := func(book int, on bool) {
-		require.NoError(st.SetCardDAVBookRolesContext(ctx, books[book].ID, store.CardDAVBookRoles{IsSubscribed: on}, nil))
-	}
-	syncCard := func(book int, etag, note string) *store.Person {
-		href := books[book].CanonicalURL + "ada.vcf"
-		carddavfixture.ApplyParticipantBindingCards(t, st, *account, books[book], carddavrecord.RemoteResource{
-			Href: href, RemoteUID: boundRemoteUID, RemoteETag: etag, SemanticHash: etag, DisplayName: "Ada Example",
-			RemoteBody: []byte("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:" + boundRemoteUID + "\r\nFN:Ada Example\r\n" + note + "END:VCARD\r\n"),
+func TestCardDAVUnsubscribeImportedPerson(t *testing.T) {
+	for _, scenario := range []string{
+		"changed duplicate", "resubscribe", "later book", "merge", "untouched original first", "untouched duplicate first",
+	} {
+		t.Run(scenario, func(t *testing.T) {
+			require := require.New(t)
+			ctx, st := t.Context(), testutil.NewTestStore(t)
+			account, books, err := st.ReplaceCardDAVDiscoveryContext(ctx, carddavfixture.RoleDiscovery())
+			require.NoError(err)
+			require.Len(books, 2)
+			subscribe := func(book int, on bool) {
+				require.NoError(st.SetCardDAVBookRolesContext(ctx, books[book].ID, store.CardDAVBookRoles{IsSubscribed: on}, nil))
+			}
+			syncCard := func(book int, uid, etag, note string) *store.Person {
+				href := books[book].CanonicalURL + "ada.vcf"
+				carddavfixture.ApplyParticipantBindingCards(t, st, *account, books[book], carddavrecord.RemoteResource{
+					Href: href, RemoteUID: uid, RemoteETag: etag, SemanticHash: etag, DisplayName: "Ada Example",
+					RemoteBody: []byte("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:" + uid + "\r\nFN:Ada Example\r\n" + note + "END:VCARD\r\n"),
+				})
+				return carddavfixture.BindingCardPerson(t, st, books[book], href)
+			}
+
+			subscribe(0, true)
+			ada := syncCard(0, boundRemoteUID, `"one"`, "")
+			last, uid := 1, boundRemoteUID
+			switch scenario {
+			case "untouched original first", "untouched duplicate first":
+				subscribe(1, true)
+				require.Equal(ada.ID, syncCard(1, uid, `"one"`, "").ID)
+				if scenario == "untouched duplicate first" {
+					last = 0
+				}
+				subscribe(1-last, false)
+				_, err = st.GetPersonContext(ctx, ada.ID)
+				require.NoError(err)
+				subscribe(last, false)
+				_, err = st.GetPersonContext(ctx, ada.ID)
+				require.ErrorIs(err, store.ErrPersonNotFound)
+				return
+			case "merge":
+				uid = "urn:uuid:10000000-0000-4000-8000-000000000002"
+				subscribe(1, true)
+				survivor := syncCard(1, uid, `"one"`, "")
+				_, err = st.MergePersonsContext(ctx, store.PersonMergeRequest{
+					SurvivorID: survivor.ID, AbsorbedID: ada.ID, ExpectedSurvivorRevision: survivor.Revision,
+					ExpectedAbsorbedRevision: ada.Revision, Actor: "test", IdempotencyKey: "merge",
+				})
+				require.NoError(err)
+				ada = survivor
+			default:
+				_, err = st.UpdatePersonDisplayNameContext(ctx, ada.ID, ada.Revision, new("Aunt Ada"))
+				require.NoError(err)
+				if scenario != "changed duplicate" {
+					subscribe(0, false)
+				}
+				if scenario == "resubscribe" {
+					last = 0
+				}
+				subscribe(last, true)
+				require.Equal(ada.ID, syncCard(last, uid, `"one"`, "").ID)
+			}
+			if scenario == "changed duplicate" || scenario == "merge" {
+				subscribe(0, false)
+				require.Equal(ada.ID, syncCard(last, uid, `"two"`, "NOTE:Met at the fair\r\n").ID)
+			}
+			subscribe(last, false)
+			person, err := st.GetPersonContext(ctx, ada.ID)
+			require.NoError(err)
+			if scenario != "merge" {
+				assert.Equal(t, new("Aunt Ada"), person.DisplayName)
+			}
 		})
-		return carddavfixture.BindingCardPerson(t, st, books[book], href)
 	}
-
-	subscribe(0, true)
-	ada := syncCard(0, `"one"`, "")
-	_, err = st.UpdatePersonDisplayNameContext(ctx, ada.ID, ada.Revision, new("Aunt Ada"))
-	require.NoError(err)
-	subscribe(1, true)
-	require.Equal(ada.ID, syncCard(1, `"one"`, "").ID)
-	subscribe(0, false)
-	syncCard(1, `"two"`, "NOTE:Met at the fair\r\n")
-	subscribe(1, false)
-
-	person, err := st.GetPersonContext(ctx, ada.ID)
-	require.NoError(err)
-	assert.Equal(t, new("Aunt Ada"), person.DisplayName)
 }
 
 func TestCardDAVSetBookRolesUnsubscribePreservesUserLinkedImports(t *testing.T) {
