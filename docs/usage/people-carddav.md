@@ -13,6 +13,9 @@ hold several address books, and you can configure multiple independent
 connections. Publishing, unpublishing, and choosing the local side of a
 conflict can modify that external address book.
 
+To save people to a file without connecting an address book, see
+[Export people as a contact file](people.md#export-people-as-a-contact-file).
+
 ## Connect an address book
 
 To test and save a connection in the Web UI, open **Settings → Contacts**, then

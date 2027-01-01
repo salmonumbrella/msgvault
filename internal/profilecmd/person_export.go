@@ -20,8 +20,15 @@ func (r Runtime) Export() *cobra.Command {
 	var output string
 	cmd := &cobra.Command{
 		Use:   "export (--id ID... | --all) [--output FILE]",
-		Short: "Export saved people as vCard 4.0, omitting sensitive and inferred details",
-		Args:  cobra.NoArgs,
+		Short: "Save people to a contact file (vCard 4.0)",
+		Long: `Write saved people as vCard 4.0 cards to stdout or a file.
+
+Details msgvault guessed and sensitive fields such as Notes stay out. Anyone
+left without a name, employer, email address or phone number is skipped. The
+counts are printed to stderr.`,
+		Example: `  msgvault person export --id 7 --id 8 --output people.vcf
+  msgvault person export --all --output everyone.vcf`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if all == (len(ids) > 0) {
 				return r.UsageError(cmd, errors.New("choose either --id or --all"))
@@ -81,8 +88,8 @@ func (r Runtime) Export() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringArrayVar(&ids, "id", nil, "Saved person ID (repeat for up to 500 people)")
+	cmd.Flags().StringArrayVar(&ids, "id", nil, "ID of a saved person (repeat for up to 500 people)")
 	cmd.Flags().BoolVar(&all, "all", false, "Export all saved people")
-	cmd.Flags().StringVar(&output, "output", "", "Write to FILE instead of stdout")
+	cmd.Flags().StringVar(&output, "output", "", "Write to FILE instead of stdout, replacing an existing file")
 	return cmd
 }
