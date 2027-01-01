@@ -25,24 +25,15 @@ func (s *Handler) handlePulse(w http.ResponseWriter, r *http.Request) {
 		apiwire.WriteError(w, http.StatusServiceUnavailable, "pulse_unavailable", "Pulse is unavailable")
 		return
 	}
-	cfg, ok := s.CurrentConfig()
-	if !ok {
-		cfg = s.Config
+	now, err := s.ActivityNow()
+	if err != nil {
+		s.writePersonError(w, err)
+		return
 	}
-	location := time.UTC
-	if cfg != nil {
-		var err error
-		location, err = time.LoadLocation(cfg.Activity.Timezone)
-		if err != nil {
-			apiwire.WriteError(w, http.StatusServiceUnavailable, "pulse_timezone_invalid", "Invalid activity timezone")
-			return
-		}
-	}
-	now := s.ClockNow().In(location)
 	upcoming, err := dates.UpcomingPersonDatesContext(r.Context(), now)
 	if err != nil {
 		s.writePersonError(w, err)
 		return
 	}
-	apiwire.WriteJSON(w, http.StatusOK, PulseResponse{Today: now.Format(time.DateOnly), Timezone: location.String(), Dates: upcoming})
+	apiwire.WriteJSON(w, http.StatusOK, PulseResponse{Today: now.Format(time.DateOnly), Timezone: now.Location().String(), Dates: upcoming})
 }

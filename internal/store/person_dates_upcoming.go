@@ -24,16 +24,16 @@ func (s *Store) UpcomingPersonDatesContext(ctx context.Context, now time.Time) (
 	// can be missing and a local day need not be 24 hours long.
 	y, m, d := now.Date()
 	today := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-	// Group identical dates from different sources, including merged profiles.
+	// Group matching dates across profiles after a merge, keeping a known year.
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT p.id, p.display_name, d.date_kind, d.label, d.date_year, d.date_month, d.date_day
+		SELECT p.id, p.display_name, d.date_kind, d.label, MAX(d.date_year), d.date_month, d.date_day
 		FROM person_dates d JOIN persons p ON p.id = d.person_id
 		WHERE d.active_until IS NULL AND d.superseded_at IS NULL
 		 AND d.date_kind IN ('birthday', 'anniversary', 'custom')
 		 AND d.date_month IS NOT NULL AND d.date_day IS NOT NULL
 		 AND (d.calendar_scale IS NULL OR LOWER(d.calendar_scale) = 'gregorian')
-		GROUP BY p.id, p.display_name, d.date_kind, d.label, d.date_year, d.date_month, d.date_day
-		ORDER BY p.display_name NULLS LAST, p.id, d.date_kind, d.label, d.date_year`)
+		GROUP BY p.id, p.display_name, d.date_kind, d.label, d.date_month, d.date_day
+		ORDER BY p.id, d.date_kind, d.label NULLS LAST`)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +62,22 @@ func (s *Store) UpcomingPersonDatesContext(ctx context.Context, now time.Time) (
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	slices.SortStableFunc(dates, func(a, b UpcomingPersonDate) int { return cmp.Compare(a.DaysUntil, b.DaysUntil) })
+	slices.SortStableFunc(dates, func(a, b UpcomingPersonDate) int {
+		if order := cmp.Compare(a.DaysUntil, b.DaysUntil); order != 0 {
+			return order
+		}
+		if a.DisplayName == nil && b.DisplayName == nil {
+			return 0
+		}
+		if a.DisplayName == nil {
+			return 1
+		}
+		if b.DisplayName == nil {
+			return -1
+		}
+		return cmp.Compare(directoryOrderKey(normalizeDirectoryText(*a.DisplayName)),
+			directoryOrderKey(normalizeDirectoryText(*b.DisplayName)))
+	})
 	return dates, nil
 }
 

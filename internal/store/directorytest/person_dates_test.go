@@ -183,3 +183,39 @@ func TestUpcomingPersonDates(t *testing.T) {
 	assert.Equal(t, 14, got[1].DaysUntil)
 	assert.Nil(t, got[1].Years)
 }
+
+func TestUpcomingPersonDatesSameDay(t *testing.T) {
+	st := storetest.New(t).Store
+	ctx := t.Context()
+	birthday := func(email, name string, year int) *store.Person {
+		t.Helper()
+		p := storetest.MustPromotedPerson(ctx, t, st, email, name)
+		_, err := st.AddPersonDateContext(ctx, p.ID, store.PersonDateInput{
+			DateKind: store.PersonDateBirthday, Date: storetest.PartialDate(year, 3, 5),
+			Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+		})
+		require.NoError(t, err)
+		p, err = st.GetPersonContext(ctx, p.ID)
+		require.NoError(t, err)
+		return p
+	}
+	unnamed := birthday("unnamed@example.com", "", 0)
+	zed := birthday("zed@example.com", "Zed", 0)
+	elise := birthday("elise@example.com", "Élise", 0)
+	bob := birthday("bob@example.com", "bob", 0)
+	other := birthday("other@example.com", "bob", 1990)
+	_, err := st.MergePersonsContext(ctx, store.PersonMergeRequest{
+		SurvivorID: bob.ID, AbsorbedID: other.ID,
+		ExpectedSurvivorRevision: bob.Revision, ExpectedAbsorbedRevision: other.Revision,
+		IdempotencyKey: "merge-birthdays", Actor: "test",
+	})
+	require.NoError(t, err)
+
+	got, err := st.UpcomingPersonDatesContext(ctx, time.Date(2027, 3, 5, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	require.Len(t, got, 4)
+	assert.Equal(t, []int64{bob.ID, elise.ID, zed.ID, unnamed.ID},
+		[]int64{got[0].PersonID, got[1].PersonID, got[2].PersonID, got[3].PersonID})
+	assert.Equal(t, new(37), got[0].Years)
+	assert.Nil(t, got[3].DisplayName)
+}

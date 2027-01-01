@@ -1171,8 +1171,9 @@ Omitting `if_exists` or using `"error"` retains the original
 
 ### Pulse {#get-apiv1pulse}
 
-On unreleased `main`, the owner can call `GET /api/v1/pulse` to see birthdays,
-anniversaries and custom dates from today through 14 days ahead, inclusive.
+On unreleased `main`, the owner can call `GET /api/v1/pulse` to see which
+birthdays, anniversaries and custom dates saved on people's profiles fall
+from today through 14 days ahead, inclusive.
 The daemon uses its clock and the `[activity]` time zone (default `UTC`).
 The response includes `today` (YYYY-MM-DD), `timezone` (IANA name) and `dates`.
 
