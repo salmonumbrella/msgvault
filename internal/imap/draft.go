@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -57,6 +58,36 @@ func ValidateDraftMailbox(mailbox string) error {
 // AppendDraft sends one authenticated APPEND. It never selects, creates, or
 // retries the mailbox operation.
 func (c *Client) AppendDraft(ctx context.Context, mailbox string, raw []byte) (DraftAppendResult, error) {
+	return c.appendDraft(ctx, mailbox, raw, []imaplib.Flag{imaplib.FlagDraft})
+}
+
+// EditFlags returns the star and keywords to carry over to a replacement.
+func (o DraftObservation) EditFlags() []imaplib.Flag {
+	var flags []imaplib.Flag
+	for _, flag := range o.Flags {
+		if !strings.HasPrefix(string(flag), "\\") || strings.EqualFold(string(flag), string(imaplib.FlagFlagged)) {
+			flags = append(flags, flag)
+		}
+	}
+	slices.Sort(flags)
+	return flags
+}
+
+// AppendDraftReplacement retries without keywords only after a definitive
+// APPEND rejection. A lost response could mean the first copy was saved.
+func (c *Client) AppendDraftReplacement(ctx context.Context, original DraftObservation, raw []byte) (DraftAppendResult, error) {
+	flags := append(original.EditFlags(), imaplib.FlagDraft)
+	result, err := c.appendDraft(ctx, original.Mailbox, raw, flags)
+	if result.Code == "append_rejected" {
+		system := slices.DeleteFunc(flags, func(flag imaplib.Flag) bool { return !strings.HasPrefix(string(flag), "\\") })
+		if len(system) < len(flags) {
+			return c.appendDraft(ctx, original.Mailbox, raw, system)
+		}
+	}
+	return result, err
+}
+
+func (c *Client) appendDraft(ctx context.Context, mailbox string, raw []byte, flags []imaplib.Flag) (DraftAppendResult, error) {
 	if err := ValidateDraftMailbox(mailbox); err != nil {
 		return DraftAppendResult{State: DraftStateRejected, Code: "invalid_mailbox"}, err
 	}
@@ -88,7 +119,7 @@ func (c *Client) AppendDraft(ctx context.Context, mailbox string, raw []byte) (D
 			return err
 		}
 		command := conn.Append(mailbox, int64(len(raw)), &imaplib.AppendOptions{
-			Flags: []imaplib.Flag{imaplib.FlagDraft},
+			Flags: flags,
 		})
 		finished := make(chan struct{})
 		var data *imaplib.AppendData

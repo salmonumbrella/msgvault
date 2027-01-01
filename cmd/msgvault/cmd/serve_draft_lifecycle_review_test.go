@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -274,6 +275,16 @@ func TestEmitDraftLifecycleOutputHuman(t *testing.T) {
 	}
 }
 
+func TestDraftEditFlagReportText(t *testing.T) {
+	var text string
+	intent := draftLifecycleIntent{flagReport: draftFlagReport{MissingFlags: []string{"\\Flagged", "reviewtag"}}}
+	require.NoError(t, emitDraftLifecycleOutput(func(event api.CLIRunEvent) error {
+		text = event.Data
+		return nil
+	}, cliStreamStdout, intent, draftLifecycleOutput{Status: "edited"}))
+	assert.Contains(t, text, "flags not kept: \\Flagged, reviewtag")
+}
+
 func TestEmitDraftLifecycleOutputJSONRoundTrip(t *testing.T) {
 	requirements := require.New(t)
 	assertions := assert.New(t)
@@ -519,6 +530,65 @@ func TestDraftLifecycleHumanAcknowledgedReceiptWhenRecordFails(t *testing.T) {
 	requirements.NoError(provider.Close())
 }
 
+func TestDraftLifecycleEditKeepsFlags(t *testing.T) {
+	fixture, _ := newDraftRecoveryFixture(t)
+	reviewStoreFlagsForLifecycle(t, fixture.config.Addr(), 1, emersionimap.StoreFlagsAdd, emersionimap.FlagFlagged, "ReviewTag", emersionimap.FlagSeen)
+	events, err := runReviewLifecycle(t, fixture.adapter, api.DraftEdit, fixture.draft.DraftID, "--revision", "1", "--body", "candidate", "--json")
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	var output draftLifecycleOutput
+	require.NoError(t, json.Unmarshal([]byte(events[0].Data), &output))
+	provider := imaplib.NewClient(fixture.config, testutil.IMAPTestPassword)
+	t.Cleanup(func() { _ = provider.Close() })
+	got, err := provider.InspectDraft(t.Context(), imaplib.DraftReceipt{Mailbox: "Drafts", UIDValidity: output.Receipt.UIDValidity, UID: output.Receipt.UID})
+	require.NoError(t, err)
+	want := []emersionimap.Flag{emersionimap.FlagDraft, emersionimap.FlagFlagged, "reviewtag"}
+	assert.ElementsMatch(t, want, got.Flags)
+	assertArchivedDraftFlags(t, fixture, output.Receipt, []string{`\Draft`, `\Flagged`, "reviewtag"})
+	assert.Empty(t, output.MissingFlags)
+	assert.Empty(t, output.UnverifiedFlags)
+}
+
+func assertArchivedDraftFlags(t *testing.T, fixture reviewManagedLifecycleFixture, receipt draftLifecycleReceipt, want []string) {
+	t.Helper()
+	rows, err := fixture.store.GetIMAPStoredMemberships(t.Context(), fixture.source.ID, receipt.Mailbox, receipt.UIDValidity, []uint32{receipt.UID})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, want, rows[receipt.UID].Flags)
+}
+
+func TestDraftLifecycleEditFlagWarnings(t *testing.T) {
+	for _, mode := range []string{"reject", "drop", "unverified"} {
+		t.Run(mode, func(t *testing.T) {
+			barrier := &reviewCmdStoreBarrier{flagMode: mode}
+			addr, user := startReviewCmdStoreBarrierServer(t, barrier)
+			fixture := newReviewManagedLifecycleFixtureOnServer(t, addr, func() {
+				testutil.AppendIMAPRawMessage(t, user, "Drafts", []byte("From: alice@example.com\r\nTo: bob@example.com\r\nSubject: Original\r\n\r\noriginal\r\n"))
+			})
+			reviewStoreFlagsForLifecycle(t, addr, 1, emersionimap.StoreFlagsAdd, emersionimap.FlagFlagged, "reviewtag")
+			events, err := runReviewLifecycle(t, fixture.adapter, api.DraftEdit, fixture.draft.DraftID, "--revision", "1", "--body", "candidate", "--json")
+			require.NoError(t, err)
+			require.Len(t, events, 1)
+			var output draftLifecycleOutput
+			require.NoError(t, json.Unmarshal([]byte(events[0].Data), &output))
+			assert.Equal(t, "edited", output.Status)
+			attempts := int32(1)
+			if mode == "reject" {
+				attempts++
+			}
+			assert.Equal(t, attempts, barrier.appendCalls.Load())
+			if mode == "unverified" {
+				assert.Empty(t, output.MissingFlags)
+				assert.ElementsMatch(t, []string{"\\Flagged", "reviewtag"}, output.UnverifiedFlags)
+				assertArchivedDraftFlags(t, fixture, output.Receipt, []string{"\\Draft"})
+			} else {
+				assert.Equal(t, []string{"reviewtag"}, output.MissingFlags)
+				assert.Empty(t, output.UnverifiedFlags)
+				assertArchivedDraftFlags(t, fixture, output.Receipt, []string{"\\Draft", "\\Flagged"})
+			}
+		})
+	}
+}
+
 func TestDraftLifecycleUnknownAppend(t *testing.T) {
 	requirements := require.New(t)
 	assertions := assert.New(t)
@@ -527,6 +597,7 @@ func TestDraftLifecycleUnknownAppend(t *testing.T) {
 	fixture := newReviewManagedLifecycleFixtureOnServerWithDBPath(t, addr, dbPath, func() {
 		testutil.AppendIMAPRawMessage(t, user, "Drafts", []byte("From: alice@example.com\r\nTo: bob@example.com\r\nSubject: Original\r\n\r\noriginal\r\n"))
 	})
+	reviewStoreFlagsForLifecycle(t, addr, 1, emersionimap.StoreFlagsAdd, "reviewtag")
 	var providerCalls atomic.Int32
 	fixture.adapter.draftClientFactory = func(context.Context, *store.Source) (*imaplib.Client, error) {
 		providerCalls.Add(1)
@@ -1522,6 +1593,7 @@ type reviewCmdStoreBarrier struct {
 	fetchCalls   atomic.Int32
 	storeCalls   atomic.Int32
 	expungeCalls atomic.Int32
+	flagMode     string
 	appendErr    error
 	onAppend     func()
 	onFetch      func(int32)
@@ -1538,6 +1610,13 @@ func (s *reviewCmdStoreBarrierSession) Append(
 	r emersionimap.LiteralReader,
 	options *emersionimap.AppendOptions,
 ) (*emersionimap.AppendData, error) {
+	if s.barrier.flagMode == "reject" && s.barrier.appendCalls.Load() == 0 {
+		s.barrier.appendCalls.Add(1)
+		return nil, &emersionimap.Error{Type: emersionimap.StatusResponseTypeNo, Text: "keyword refused"}
+	}
+	if s.barrier.flagMode == "drop" {
+		options.Flags = slices.DeleteFunc(options.Flags, func(flag emersionimap.Flag) bool { return flag == "reviewtag" })
+	}
 	if s.barrier.appendErr != nil {
 		s.barrier.appendCalls.Add(1)
 		return nil, s.barrier.appendErr
@@ -1558,6 +1637,9 @@ func (s *reviewCmdStoreBarrierSession) Fetch(
 	numSet emersionimap.NumSet,
 	options *emersionimap.FetchOptions,
 ) error {
+	if s.barrier.flagMode == "unverified" && s.barrier.fetchCalls.Load() == 1 {
+		options.Flags = false
+	}
 	err := s.Session.Fetch(w, numSet, options)
 	n := s.barrier.fetchCalls.Add(1)
 	if s.barrier.onFetch != nil {
@@ -1628,7 +1710,7 @@ func reviewIMAPConfig(t *testing.T, addr string) *imaplib.Config {
 	return &imaplib.Config{Host: host, Port: port, Username: testutil.IMAPTestUsername}
 }
 
-func reviewStoreFlagsForLifecycle(t *testing.T, addr string, uid uint32, op emersionimap.StoreFlagsOp, flag emersionimap.Flag) {
+func reviewStoreFlagsForLifecycle(t *testing.T, addr string, uid uint32, op emersionimap.StoreFlagsOp, flags ...emersionimap.Flag) {
 	t.Helper()
 	client, err := imapclient.DialInsecure(addr, nil)
 	require.NoError(t, err)
@@ -1638,7 +1720,7 @@ func reviewStoreFlagsForLifecycle(t *testing.T, addr string, uid uint32, op emer
 	require.NoError(t, err)
 	var uids emersionimap.UIDSet
 	uids.AddNum(emersionimap.UID(uid))
-	require.NoError(t, client.Store(uids, &emersionimap.StoreFlags{Op: op, Flags: []emersionimap.Flag{flag}}, nil).Close())
+	require.NoError(t, client.Store(uids, &emersionimap.StoreFlags{Op: op, Flags: flags}, nil).Close())
 }
 
 func reviewDraftMailboxCount(t *testing.T, addr string) uint32 {
