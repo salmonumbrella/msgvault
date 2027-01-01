@@ -249,6 +249,8 @@ func writePersonAgendaError(w http.ResponseWriter, err error) {
 		apiwire.WriteError(w, http.StatusUnauthorized, "authentication_required", "Task service authentication is required")
 	case errors.Is(err, taskclient.ErrWrongProject):
 		apiwire.WriteError(w, http.StatusServiceUnavailable, "wrong_project", "The configured task project is unavailable")
+	case errors.Is(err, taskclient.ErrOutsideProject):
+		apiwire.WriteError(w, http.StatusUnprocessableEntity, "kata_issue_outside_project", "msgvault links only tasks in the configured Kata project")
 	case errors.Is(err, taskclient.ErrResponseTooLarge):
 		apiwire.WriteError(w, http.StatusServiceUnavailable, "task_response_too_large", "Kata's response exceeds the agenda size limit; view these tasks in Kata")
 	default:

@@ -5581,7 +5581,8 @@ still require the provider grant. Clearing a rule restores inheritance.
 
 Read and organize a person's live Kata tasks. Configure
 [`[integrations.kata]`](configuration.md#integrationskata) on the daemon first.
-Tasks belong to one person and stay in the configured Kata project.
+Tasks belong to one person. If a task moved out of the configured Kata project,
+`person agenda link` returns `kata_issue_outside_project` and leaves the task unchanged.
 
 ```bash
 msgvault person agenda list <person-id> [--json]

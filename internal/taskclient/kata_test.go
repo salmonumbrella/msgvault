@@ -130,6 +130,33 @@ func TestKataResolveProjectLargeList(t *testing.T) {
 	assert.EqualValues(t, 2, id)
 }
 
+func TestGetTaskChecksProjectOnlyAfterMove(t *testing.T) {
+	var lookups atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/projects/1/issues/here":
+			writeTestJSON(t, w, map[string]any{"issue": map[string]any{"project_id": 1}})
+		case "/api/v1/projects/1/issues/away":
+			writeTestJSON(t, w, map[string]any{"issue": map[string]any{"project_id": 2}})
+		case "/api/v1/projects":
+			lookups.Add(1)
+			writeTestJSON(t, w, map[string]any{"projects": []any{}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	client := &KataClient{transport: newLoopbackClient(t, server.URL, "test-key", nil), project: "example", projectID: 1}
+	task, err := client.GetTask(t.Context(), "example", "here")
+	require.NoError(t, err)
+	assert.Equal(t, "example", task.Project)
+	assert.Zero(t, lookups.Load())
+
+	_, err = client.GetTask(t.Context(), "example", "away")
+	require.ErrorIs(t, err, ErrWrongProject)
+	assert.EqualValues(t, 1, lookups.Load())
+}
+
 func TestKataRejectsIssueIdentifiersWithPathDelimiters(t *testing.T) {
 	require := require.New(t)
 	var requestCount atomic.Int64

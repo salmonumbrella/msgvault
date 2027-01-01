@@ -135,6 +135,7 @@ func TestPersonAgendaErrorResponses(t *testing.T) {
 	}{
 		{"Kata unavailable", context.DeadlineExceeded, http.StatusServiceUnavailable, "task_integration_unavailable"},
 		{"missing UID", personagenda.ErrPersonIdentity, http.StatusConflict, "person_identity_required"},
+		{"moved issue", taskclient.ErrOutsideProject, http.StatusUnprocessableEntity, "kata_issue_outside_project"},
 		{"lookup failure", personagenda.ErrIdentityLookup, http.StatusServiceUnavailable, "person_identity_unavailable"},
 		{"oversized Kata response", taskclient.ErrResponseTooLarge, http.StatusServiceUnavailable, "task_response_too_large"},
 	} {

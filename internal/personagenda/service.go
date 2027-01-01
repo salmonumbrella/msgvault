@@ -163,6 +163,9 @@ func (s Service) Link(ctx context.Context, personID int64, taskID, listName stri
 	if err != nil {
 		return Item{}, err
 	}
+	if task.Project != s.Project {
+		return Item{}, taskclient.ErrOutsideProject
+	}
 	linked, err := personUID(task.Metadata)
 	if err != nil {
 		return Item{}, err

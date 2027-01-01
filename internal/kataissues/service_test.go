@@ -304,6 +304,18 @@ func TestCreateRetryUnderTheSameKey(t *testing.T) {
 		require.Equal(created.Issue.UID, again.Issue.UID)
 		require.Equal("other", again.Issue.Project)
 
+		for _, ref := range []string{created.Issue.QualifiedRef, created.Issue.Ref, created.Issue.UID, again.Issue.QualifiedRef} {
+			page, err := f.service.Context(t.Context(), ref, 0)
+			require.NoError(err)
+			assert.Equal(t, again.Issue.QualifiedRef, page.Issue.QualifiedRef, ref)
+			assert.Equal(t, "other", page.Issue.Project, ref)
+		}
+		client, ok := f.service.Kata.(personagenda.TaskClient)
+		require.True(ok)
+		agenda := personagenda.Service{Tasks: client, People: f.service.People, Project: f.service.Project}
+		_, err = agenda.Link(t.Context(), 7, created.Issue.Ref, "")
+		assert.ErrorIs(t, err, kataissues.ErrOutsideProject)
+
 		// Link writes only to the configured project, so the moved issue and
 		// any other project are out of reach, and Kata sees no write.
 		for _, tc := range []struct {
@@ -311,6 +323,9 @@ func TestCreateRetryUnderTheSameKey(t *testing.T) {
 			err error
 		}{
 			{again.Issue.QualifiedRef, kataissues.ErrOutsideProject},
+			{created.Issue.QualifiedRef, kataissues.ErrOutsideProject},
+			{created.Issue.Ref, kataissues.ErrOutsideProject},
+			{created.Issue.UID, kataissues.ErrOutsideProject},
 			{"missing#abcd", kataissues.ErrOutsideProject},
 			{"#abcd", taskclient.ErrInvalidRef},
 		} {

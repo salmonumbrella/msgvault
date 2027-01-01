@@ -16,6 +16,8 @@ import (
 
 const minKataAPISchemaVersion = "0.21.0"
 
+var ErrOutsideProject = errors.New("kata issue is outside the configured project")
+
 // KataClient speaks Kata's native issue API. Its transport shares the generic
 // client's endpoint validation, authentication, timeouts, and response limits.
 type KataClient struct {
@@ -144,18 +146,23 @@ func (c *KataClient) resolveProject(ctx context.Context, name string) (int64, er
 	if name == c.project {
 		return c.projectID, nil
 	}
+	project, err := c.findProject(ctx, func(p kata.ProjectOut) bool { return p.Name == name })
+	return project.ID, err
+}
+
+func (c *KataClient) findProject(ctx context.Context, match func(kata.ProjectOut) bool) (kata.ProjectOut, error) {
 	transport := *c.transport
 	transport.maxResponseBytes = max(transport.maxResponseBytes, issueListMaxResponseBytes)
 	var response kata.ListProjectsResponseBody
 	if err := transport.doJSON(ctx, http.MethodGet, "/api/v1/projects", nil, nil, &response, http.StatusOK); err != nil {
-		return 0, err
+		return kata.ProjectOut{}, err
 	}
 	for _, project := range response.Projects {
-		if project.Name == name && project.Active && project.DeletedAt == nil {
-			return project.ID, nil
+		if project.Active && project.DeletedAt == nil && match(project) {
+			return project, nil
 		}
 	}
-	return 0, ErrWrongProject
+	return kata.ProjectOut{}, ErrWrongProject
 }
 
 func (c *KataClient) issuePath(ctx context.Context, project, suffix string) (string, error) {
@@ -163,7 +170,11 @@ func (c *KataClient) issuePath(ctx context.Context, project, suffix string) (str
 	if err != nil {
 		return "", err
 	}
-	return "/api/v1/projects/" + strconv.FormatInt(id, 10) + "/issues" + suffix, nil
+	return projectIssuesPath(id) + suffix, nil
+}
+
+func projectIssuesPath(id int64) string {
+	return "/api/v1/projects/" + strconv.FormatInt(id, 10) + "/issues"
 }
 
 // issueListMaxResponseBytes bounds an issue list, which Kata returns
@@ -292,13 +303,22 @@ func (c *KataClient) GetTask(ctx context.Context, project, taskID string) (KataT
 	if err := validatePathSegment(taskID); err != nil {
 		return KataTask{}, fmt.Errorf("%w: invalid path identity", ErrInvalidRef)
 	}
-	path, err := c.issuePath(ctx, project, "/"+taskID)
+	id, err := c.resolveProject(ctx, project)
 	if err != nil {
 		return KataTask{}, err
 	}
 	var response kata.ShowIssueResponseBody
+	path := projectIssuesPath(id) + "/" + taskID
 	if err := c.transport.doJSON(ctx, http.MethodGet, path, nil, nil, &response, http.StatusOK); err != nil {
 		return KataTask{}, err
+	}
+	// Kata follows old refs across moves. Only a move needs another lookup.
+	if response.Issue.ProjectID != id {
+		current, err := c.findProject(ctx, func(p kata.ProjectOut) bool { return p.ID == response.Issue.ProjectID })
+		if err != nil {
+			return KataTask{}, err
+		}
+		project = current.Name
 	}
 	labels := make([]string, 0, len(response.Labels))
 	for _, label := range response.Labels {
