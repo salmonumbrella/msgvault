@@ -17,7 +17,10 @@ import (
 
 func newIdentityMatchesCommand() *cobra.Command {
 	command := &cobra.Command{Use: "matches", Short: "Review suggested identity matches", Args: cobra.NoArgs}
-	scan := &cobra.Command{Use: "scan", Short: "Find possible duplicates among saved people", Args: cobra.NoArgs}
+	scan := &cobra.Command{Use: "scan", Short: "Find possible duplicates among saved people", Args: cobra.NoArgs,
+		Long: `Compare saved people by email, phone and name, and list likely copies for review.
+It also removes open pairs from earlier scans that no longer match.
+Nothing is merged. Saving a contacts file runs the same check.`}
 	clioutput.BindResult(scan, func(cmd *cobra.Command, _ []string) (*generated.PersonDuplicateScanResult, error) {
 		client, _, err := OpenHTTPStore(cmd.Context())
 		if err != nil {
@@ -181,13 +184,22 @@ func identityMatchDecisionView(response any, candidate *generated.IdentityMatchC
 	}}
 }
 
+// matchLevel spells a tier as the Web UI does, such as "Check carefully".
+func matchLevel(tier generated.PersonDuplicateReviewTier) string {
+	level := strings.ReplaceAll(string(tier), "_", " ")
+	if level == "" {
+		return ""
+	}
+	return strings.ToUpper(level[:1]) + level[1:]
+}
+
 func writeIdentityMatchesTable(w io.Writer, response *generated.IdentityMatchCandidatesResponse) error {
 	tw := newTableWriter(w)
 	_, _ = fmt.Fprintln(tw, "ID\tSTATE\tENDPOINTS\tBASIS\tMATCH\tREASON\tEVIDENCE\tREVIEW TOKEN\tBLOCKER")
 	for _, candidate := range response.Candidates {
 		var tier, reason string
 		if v := candidate.Review; v != nil {
-			tier, reason = string(v.Tier), v.Reason
+			tier, reason = matchLevel(v.Tier), v.Reason
 		}
 		_, _ = fmt.Fprintf(tw, "%d\t%s\t%s:%d → %s:%d\t%s\t%s\t%s\t%d\t%s\t%s\n",
 			candidate.ID, candidate.State, candidate.LeftKind, candidate.LeftID,
@@ -212,7 +224,7 @@ func writeIdentityMatchDetail(w io.Writer, c *generated.IdentityMatchCandidate) 
 			}
 			return textutil.SanitizeTerminal(p.Name)
 		}
-		_, _ = fmt.Fprintf(&out, "Left: %s\nRight: %s\nMatch: %s. %s\n", side(v.Left), side(v.Right), textutil.SanitizeTerminal(string(v.Tier)), textutil.SanitizeTerminal(v.Reason))
+		_, _ = fmt.Fprintf(&out, "Left: %s\nRight: %s\nMatch: %s. %s\n", side(v.Left), side(v.Right), textutil.SanitizeTerminal(matchLevel(v.Tier)), textutil.SanitizeTerminal(v.Reason))
 		for _, warning := range v.Cautions {
 			_, _ = fmt.Fprintln(&out, "Caution:", textutil.SanitizeTerminal(warning))
 		}

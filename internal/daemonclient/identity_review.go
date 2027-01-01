@@ -78,7 +78,7 @@ func (c *Client) ScanIdentityMatches(ctx context.Context) (*generated.PersonDupl
 		return api.ScanIdentityMatchCandidatesWithResponse(ctx)
 	})
 	if e, ok := errors.AsType[*APIError](err); ok && e.Status == http.StatusNotFound {
-		return nil, errors.New("this server can't scan saved people yet. Update the daemon and try again")
+		return nil, errors.New("this server can't check saved people for duplicates yet. Update the daemon and try again")
 	}
 	if err != nil {
 		return nil, err
