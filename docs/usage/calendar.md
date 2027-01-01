@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-24"
+last_edited: "2027-01-01"
 title: Calendars
 description: Archive Google Calendar, Microsoft 365, and CalDAV calendar events alongside your email, with full-text and semantic search over meetings, organizers, and attendees.
 ---
@@ -228,8 +228,10 @@ When `username` is an email address, the events belong to that account, so
 [imported `.ics` files](../cli-reference.md#import-ics), so `calendar events`
 lists them with your other calendars and repeating events expand into
 occurrences. A resource that is not valid iCalendar is skipped and counted in
-the sync summary. While any are skipped, the sync does not mark events deleted,
-because a skipped resource might hold one of them.
+the sync summary. So is an event that the server lists but reports missing in a
+group request, if asking for it on its own fails with anything other than 404 or
+410. While any are skipped, the sync does not mark events deleted, because a
+skipped resource might hold one of them.
 
 ## Sync events
 
