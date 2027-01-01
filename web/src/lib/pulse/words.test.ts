@@ -29,9 +29,9 @@ describe('Pulse labels', () => {
     expect(dayLine([], { ...coverage, scheduled: 0 })).toBe('Nothing due today');
   });
 
-  it('claims nothing about an empty day while a due date is unknown', () => {
-    expect(dayLine([], { ...coverage, unknown: 1 })).toBe('');
-    expect(dayLine([], { ...coverage, scheduled: 0, unknown: 3 })).toBe('');
+  it('does not claim all caught up while a due date is unknown', () => {
+    expect(dayLine([], { ...coverage, unknown: 1 })).toBe('Nothing due today');
+    expect(dayLine([], { ...coverage, scheduled: 0, unknown: 3 })).toBe('Nothing due today');
     expect(dayLine([birthday], { ...coverage, overdue: 2, unknown: 3 })).toBe('2 overdue · 1 birthday this week');
   });
 

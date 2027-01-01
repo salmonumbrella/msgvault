@@ -108,7 +108,7 @@
         {/if}
       {:else}
         {#if error && error !== MORE_FAILED}
-          <InlineNotice message={error} actionLabel="Try again" onaction={() => void load()} />
+          <InlineNotice message={error} actionLabel="Try again" onaction={() => { paged = false; void load(); }} />
         {/if}
         {#if welcome}
           <EmptyState title="Welcome to Pulse" description="Pulse shows upcoming birthdays and who you should catch up with. To get started:">

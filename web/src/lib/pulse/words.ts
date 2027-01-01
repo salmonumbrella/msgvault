@@ -29,7 +29,5 @@ export function dayLine(dates: UpcomingPersonDate[], coverage: DirectoryCadenceC
     parts.push(`${plural(dates.length, unit)} this week`);
   }
   if (parts.length) return parts.join(' · ');
-  // With a due date still unknown, neither day line is known to be true.
-  if (coverage.unknown) return '';
-  return coverage.scheduled ? 'All caught up' : 'Nothing due today';
+  return coverage.scheduled && !coverage.unknown ? 'All caught up' : 'Nothing due today';
 }

@@ -91,7 +91,8 @@ describe('Pulse workspace', () => {
     }));
     await screen.findByText('3 people on a contact list have no due date yet.');
     expect(screen.queryByRole('heading', { name: 'Catch up' })).toBeNull();
-    expect(screen.getByText('Nothing due today')).toBeTruthy();
+    // The day line under the date, and the empty line in the body.
+    expect(screen.getAllByText('Nothing due today')).toHaveLength(2);
     expect(screen.queryByText('All caught up')).toBeNull();
     expect(screen.queryByRole('list')).toBeNull();
   });
@@ -174,6 +175,23 @@ describe('Pulse workspace', () => {
     await fireEvent.click(button('Load more'));
     await screen.findByText('Cal');
     expect(new URL(requests.at(-1)!.url).searchParams.get('cursor')).toBe('next+page');
+  });
+
+  it('shows page one when Try again follows a refresh that failed after Load more', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let loads = 0;
+    setup((url) => {
+      if (url.pathname !== '/api/v1/pulse') return Response.json({ people: [person(4, 'Cal')] });
+      return ++loads === 2 ? failed() : Response.json(firstPage);
+    });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    await screen.findByText('Cal');
+    await vi.advanceTimersByTimeAsync(60_000);
+    await screen.findByText('Could not load Pulse');
+    await fireEvent.click(button('Try again'));
+    await vi.waitFor(() => expect(screen.queryByText('Cal')).toBeNull());
+    expect(screen.queryByText('Could not load Pulse')).toBeNull();
+    expect(button('Load more')).toBeTruthy();
   });
 
   it('holds Load more, focus and all, while a refresh runs and after it fails', async () => {
