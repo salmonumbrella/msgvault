@@ -167,7 +167,7 @@ func (s *Store) StartManualPersonEnrichmentRunContext(
 			return ErrNotTracked
 		}
 		if !consented {
-			return fmt.Errorf("grant consent for this provider's current policy before starting a lookup: %w", personenrichment.ErrConsentRequired)
+			return fmt.Errorf("manual person enrichment run requires active exact consent: %w", personenrichment.ErrConsentRequired)
 		}
 		run, created, err = s.startPersonEnrichmentRunTx(ctx, tx, personenrichment.RunStart{
 			Kind: "manual", RequestedBy: idempotencyKey, RequestedAt: requestedAt,
