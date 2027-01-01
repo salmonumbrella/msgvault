@@ -984,3 +984,19 @@ func TestSharedProviderRequiresSupplierLabel(t *testing.T) {
 	_, err := config.Profile()
 	require.Error(t, err)
 }
+
+func TestCustomProviderConfig(t *testing.T) {
+	for protocol, auth := range map[peoplesweep.Protocol]peoplesweep.AuthScheme{
+		peoplesweep.ProtocolOpenAIChat:            peoplesweep.AuthBearer,
+		peoplesweep.ProtocolOpenAIResponses:       peoplesweep.AuthBearer,
+		peoplesweep.ProtocolAnthropicMessages:     peoplesweep.AuthXAPIKey,
+		peoplesweep.ProtocolGoogleGenerateContent: peoplesweep.AuthGoogleAPIKey,
+	} {
+		provider, err := peoplesweep.CustomProviderConfig(protocol, "https://models.example.com/v1", "model", false)
+		require.NoError(t, err)
+		assert.Equal(t, auth, provider.Auth)
+		assert.Equal(t, peoplesweep.CredentialStored, provider.Credential)
+	}
+	_, err := peoplesweep.CustomProviderConfig(peoplesweep.ProtocolCodexAppServer, "https://models.example.com", "model", false)
+	assert.Error(t, err)
+}

@@ -12369,6 +12369,25 @@ components:
         - fingerprint
         - confirmed
       type: object
+    PeopleInferenceCustomTransport:
+      additionalProperties: false
+      properties:
+        endpoint:
+          minLength: 1
+          type: string
+        protocol:
+          enum:
+            - openai_chat
+            - openai_responses
+            - anthropic_messages
+            - google_generate_content
+          type: string
+        without_key:
+          type: boolean
+      required:
+        - protocol
+        - endpoint
+      type: object
     PeopleInferenceKeyWriteRequest:
       additionalProperties: false
       properties:
@@ -12388,6 +12407,8 @@ components:
             type: string
           minItems: 1
           type: array
+        custom:
+          $ref: "#/components/schemas/PeopleInferenceCustomTransport"
         model:
           minLength: 1
           type: string
@@ -12409,7 +12430,6 @@ components:
           minLength: 1
           type: string
       required:
-        - preset_id
         - model
         - retention_posture
         - training_posture
@@ -12455,6 +12475,8 @@ components:
           type: string
         selected:
           type: boolean
+        shared_offer_withdrawn:
+          type: boolean
         source_since:
           type: string
         source_until:
@@ -12490,6 +12512,12 @@ components:
       type: object
     PeopleInferenceSettingsResponse:
       properties:
+        brief_enabled:
+          type: boolean
+        commitment_consent_active:
+          type: boolean
+        commitments_enabled:
+          type: boolean
         configured_enabled:
           type: boolean
         configured_fingerprint:
@@ -12513,6 +12541,9 @@ components:
         shared_model:
           type: string
       required:
+        - brief_enabled
+        - commitments_enabled
+        - commitment_consent_active
         - profiles
         - configured_enabled
         - running_enabled
@@ -38228,7 +38259,7 @@ paths:
           description: Error
       security:
         - apiKey: []
-      summary: Create a vendor-bound people inference provider
+      summary: Create a people inference provider
       tags:
         - API
   /api/v1/settings/people-inference/providers/{name}/check:

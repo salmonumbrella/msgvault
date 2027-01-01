@@ -1351,7 +1351,7 @@ type ClientInterface interface {
 	DeleteSettingsPeopleInferenceProvider(ctx context.Context, options *DeleteSettingsPeopleInferenceProviderRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteSettingsPeopleInferenceProviderResponse, error)
 	DeleteSettingsPeopleInferenceProviderWithResponse(ctx context.Context, options *DeleteSettingsPeopleInferenceProviderRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteSettingsPeopleInferenceProviderResp, error)
 
-	// PutSettingsPeopleInferencePreset Create a vendor-bound people inference provider
+	// PutSettingsPeopleInferencePreset Create a people inference provider
 	PutSettingsPeopleInferencePreset(ctx context.Context, options *PutSettingsPeopleInferencePresetRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PutSettingsPeopleInferencePresetResponse, error)
 	PutSettingsPeopleInferencePresetWithResponse(ctx context.Context, options *PutSettingsPeopleInferencePresetRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PutSettingsPeopleInferencePresetResp, error)
 
@@ -21797,7 +21797,7 @@ func (c *Client) DeleteSettingsPeopleInferenceProvider(ctx context.Context, opti
 	return responseParser(ctx, resp)
 }
 
-// PutSettingsPeopleInferencePreset Create a vendor-bound people inference provider
+// PutSettingsPeopleInferencePreset Create a people inference provider
 func (c *Client) PutSettingsPeopleInferencePreset(ctx context.Context, options *PutSettingsPeopleInferencePresetRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PutSettingsPeopleInferencePresetResponse, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{

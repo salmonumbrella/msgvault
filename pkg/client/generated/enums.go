@@ -2607,6 +2607,25 @@ func (p ParticipantCompletionHTTPRowKind) Validate() error {
 	}
 }
 
+type PeopleInferenceCustomTransportProtocol string
+
+const (
+	AnthropicMessages     PeopleInferenceCustomTransportProtocol = "anthropic_messages"
+	GoogleGenerateContent PeopleInferenceCustomTransportProtocol = "google_generate_content"
+	OpenaiChat            PeopleInferenceCustomTransportProtocol = "openai_chat"
+	OpenaiResponses       PeopleInferenceCustomTransportProtocol = "openai_responses"
+)
+
+// Validate checks if the PeopleInferenceCustomTransportProtocol value is valid
+func (p PeopleInferenceCustomTransportProtocol) Validate() error {
+	switch p {
+	case AnthropicMessages, GoogleGenerateContent, OpenaiChat, OpenaiResponses:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid PeopleInferenceCustomTransportProtocol value, got: %v", p))
+	}
+}
+
 type PeopleInferencePresetCreateRequestPresetID string
 
 const (

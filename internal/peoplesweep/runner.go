@@ -885,25 +885,30 @@ func (config Config) RequireSharedOffer(ctx context.Context, profile ProviderPro
 			offer = nil
 		}
 	}
-	if offer.Available() {
-		config.Providers = maps.Clone(config.Providers)
-		provider := config.Providers[config.Provider.Name]
-		supplier := offer.ProviderConfig()
-		provider.SupplierLabel, provider.Endpoint, provider.Model = supplier.SupplierLabel, supplier.Endpoint, supplier.Model
-		provider.Auth, provider.Credential = supplier.Auth, supplier.Credential
-		provider.CredentialEnv, provider.CredentialFile = supplier.CredentialEnv, supplier.CredentialFile
-		provider.AllowedSources = slices.Clone(provider.AllowedSources)
-		config.Providers[config.Provider.Name] = provider
-		candidate, err := config.Profile()
-		if err == nil && candidate.Fingerprint == profile.Fingerprint {
-			return nil
-		}
+	if config.MatchesSharedOffer(profile, offer) {
+		return nil
 	}
-
 	if err := RevokeProviderAuthority(ctx, authority, "offer-withdrawn", profile.Fingerprint); err != nil {
 		return err
 	}
 	return ErrSharedOfferUnavailable
+}
+
+// MatchesSharedOffer compares the current offer without revoking authority on a settings read.
+func (config Config) MatchesSharedOffer(profile ProviderProfile, offer *SharedProvider) bool {
+	if !offer.Available() {
+		return false
+	}
+	config.Providers = maps.Clone(config.Providers)
+	provider := config.Providers[config.Provider.Name]
+	supplier := offer.ProviderConfig()
+	provider.SupplierLabel, provider.Endpoint, provider.Model = supplier.SupplierLabel, supplier.Endpoint, supplier.Model
+	provider.Auth, provider.Credential = supplier.Auth, supplier.Credential
+	provider.CredentialEnv, provider.CredentialFile = supplier.CredentialEnv, supplier.CredentialFile
+	provider.AllowedSources = slices.Clone(provider.AllowedSources)
+	config.Providers[config.Provider.Name] = provider
+	candidate, err := config.Profile()
+	return err == nil && candidate.Fingerprint == profile.Fingerprint
 }
 
 // RevokeProviderAuthority retires every consent and the proof before a credential

@@ -4758,7 +4758,7 @@ export const deleteSettingsPeopleInferenceProvider = (
   );
 };
 /**
- * @summary Create a vendor-bound people inference provider
+ * @summary Create a people inference provider
  */
 export const putSettingsPeopleInferencePreset = (
   { name }: PutSettingsPeopleInferencePresetPathParameters,
