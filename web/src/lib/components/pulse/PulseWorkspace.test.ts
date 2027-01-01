@@ -473,8 +473,12 @@ describe('Pulse workspace', () => {
       await fireEvent.click(keeping.getByRole('button', { name }));
       expect(onOpenPeople).toHaveBeenLastCalledWith(cadence);
     }
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+    onTestFinished(() => { scroll.mockRestore(); });
     await fireEvent.click(keeping.getByRole('button', { name: '2 to catch up' }));
     expect(document.activeElement).toBe(button(/Unnamed person/));
+    expect(scroll.mock.contexts).toEqual([screen.getByRole('heading', { name: 'Catch up' }).closest('section')]);
+    expect(scroll).toHaveBeenCalledWith({ block: 'start' });
   });
 
   it('offers Choose people with nobody on a list, and no jump with nobody overdue', async () => {

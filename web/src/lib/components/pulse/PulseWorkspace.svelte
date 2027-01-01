@@ -106,9 +106,11 @@
     }
   }
 
-  // Focus scrolls the row into view.
+  // Focus alone leaves a row that is already on screen where it is, with no ring after a click.
   function catchUp(): void {
-    next?.querySelector<HTMLElement>('section[aria-label="Catch up"] li button')?.focus();
+    const section = next?.querySelector('section[aria-label="Catch up"]');
+    section?.scrollIntoView({ block: 'start' });
+    section?.querySelector<HTMLElement>('li button')?.focus({ preventScroll: true });
   }
 
   onMount(() => {
