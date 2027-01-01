@@ -366,6 +366,7 @@ func TestAskExcerpt(t *testing.T) {
 
 func TestAskMessageTerms(t *testing.T) {
 	t.Parallel()
+	const visitingAustin = "Which friends are talking about visiting Austin?"
 	people := []store.AskProfile{profile(1, "Ana Snow", field("place", "Porto")), profile(2, "Rose", field("place", "Lisbon")), profile(3, "Example Net"),
 		profile(4, "Ben", field("place", "Austin")), profile(5, "Cal", field("place", "New York"))}
 	people[0].Emails = []string{"ana@example.org"}
@@ -395,6 +396,7 @@ func TestAskMessageTerms(t *testing.T) {
 		{"Who wrote about flying to Austin?", []string{"flying", "austin"}},
 		{"Who emailed me about visiting Austin?", []string{"visiting", "austin"}},
 		{"Who told me about visiting Austin?", []string{"visiting", "austin"}},
+		{visitingAustin, []string{"visiting", "austin"}},
 		{"Who wrote about visiting New York?", []string{"visiting", "new", "york"}},
 		{"Who wrote about visiting Dallas?", []string{"visiting", "dallas"}},
 		{"I'm going to Austin. Who wrote about sailing?", []string{"sailing"}},
@@ -409,6 +411,8 @@ func TestAskMessageTerms(t *testing.T) {
 		{`"people writing about wine"`, []string{"people writing about wine"}},
 		{"Who talked about sailing?", []string{"sailing"}},
 		{"Which friends wrote about sailing?", []string{"sailing"}},
+		{"Which friends are talking about sailing?", []string{"sailing"}},
+		{"Who recently mentioned sailing?", []string{"sailing"}},
 		{"Tell me who emailed about sailing?", []string{"sailing"}},
 		{"Who emailed me about sailing?", []string{"sailing"}},
 		{"Did anyone email about sailing?", []string{"sailing"}},
@@ -444,6 +448,9 @@ func TestAskMessageTerms(t *testing.T) {
 		})
 		assert.Equal(t, tc.terms, got, tc.question)
 		assert.Equal(t, tc.terms, a.MessageTerms, tc.question)
+		if tc.question == visitingAustin {
+			assert.Empty(t, a.Understood, tc.question)
+		}
 		if tc.terms == nil {
 			assert.Nil(t, a.Lanes, tc.question)
 		} else {

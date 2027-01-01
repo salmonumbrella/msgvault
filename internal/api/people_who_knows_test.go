@@ -399,6 +399,6 @@ func TestAskMessagesLogging(t *testing.T) {
 	assert.Empty(t, log.String())
 	require.NoError(t, st.Close())
 	srv.askMessages(t.Context(), []string{"wine"})
-	assert.Contains(t, log.String(), "ask")
+	assert.Contains(t, log.String(), `msg="ask message search failed"`)
 	assert.NotContains(t, log.String(), "who-knows")
 }
