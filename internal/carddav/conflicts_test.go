@@ -663,6 +663,20 @@ func TestKeepRemoteRebasesImportedPersonCleanupBaseline(t *testing.T) {
 		_, err = st.UpdatePersonDisplayNameContext(t.Context(), personID, person.Revision, new("Alice Local"))
 		require.NoError(t, err)
 	}
+	removeEmail := func(t *testing.T, st *store.Store, personID int64) {
+		t.Helper()
+		points, err := st.ListPersonContactPointsContext(t.Context(), personID, true)
+		require.NoError(t, err)
+		require.Len(t, points, 1)
+		require.NoError(t, st.SupersedePersonContactPointContext(t.Context(), personID, points[0].Envelope.ID, nil))
+	}
+	// A label alone no longer conflicts with an incoming address. Remove
+	// the imported address too so these cases still exercise keep-remote.
+	renameAndRemoveEmail := func(t *testing.T, st *store.Store, personID int64) {
+		t.Helper()
+		renameDisplay(t, st, personID)
+		removeEmail(t, st, personID)
+	}
 	tests := []struct {
 		name                string
 		makeLocalChange     func(t *testing.T, st *store.Store, personID int64)
@@ -674,16 +688,8 @@ func TestKeepRemoteRebasesImportedPersonCleanupBaseline(t *testing.T) {
 		followupName        bool
 	}{
 		{
-			name: "discarded imported projection edit advances cleanup baseline",
-			makeLocalChange: func(t *testing.T, st *store.Store, personID int64) {
-				t.Helper()
-				points, err := st.ListPersonContactPointsContext(t.Context(), personID, true)
-				require.NoError(t, err)
-				require.Len(t, points, 1)
-				require.NoError(t, st.SupersedePersonContactPointContext(
-					t.Context(), personID, points[0].Envelope.ID, nil,
-				))
-			},
+			name:            "discarded imported projection edit advances cleanup baseline",
+			makeLocalChange: removeEmail,
 		},
 		{
 			name:               "removed published formatted name is restored from unchanged remote name",
@@ -707,13 +713,13 @@ func TestKeepRemoteRebasesImportedPersonCleanupBaseline(t *testing.T) {
 		},
 		{
 			name:               "local display rename survives remote resolution and deletion",
-			makeLocalChange:    renameDisplay,
+			makeLocalChange:    renameAndRemoveEmail,
 			wantDisplayName:    "Alice Local",
 			wantPersonRetained: true,
 		},
 		{
 			name:                "unpublished malformed preference resolves while retaining local display rename",
-			makeLocalChange:     renameDisplay,
+			makeLocalChange:     renameAndRemoveEmail,
 			malformedPreference: true,
 			remoteName:          "Alice Remote Base",
 			wantDisplayName:     "Alice Local",
@@ -2664,4 +2670,68 @@ func assertKeepRemoteRejected(t *testing.T, fixture *mutationFixture, service *S
 	assert.Equal(t, carddavrecord.ConflictUnresolved, afterConflict.Status)
 	assert.Equal(t, conflict.RemoteBody, afterConflict.RemoteBody)
 	return rejection
+}
+
+func TestPullPreservesLocalPhoneEdits(t *testing.T) {
+	for _, action := range []string{"rename", "add", "edit", "remove"} {
+		t.Run(action, func(t *testing.T) {
+			ctx := t.Context()
+			card := func(phone string) []byte {
+				return bytes.Replace(conflictCard("person", "Ann"), []byte("END:VCARD"), []byte("TEL:tel:"+phone+"\r\nEND:VCARD"), 1)
+			}
+			fixture := &conflictMutationServer{body: card("+12025550101"), etag: `"one"`}
+			server := httptest.NewServer(fixture.handler(t))
+			t.Cleanup(server.Close)
+			service, st, book := newPullService(t, server, false)
+			_, err := service.Sync(ctx, SyncOptions{})
+			require.NoError(t, err)
+			mapping, err := carddavrepo.New(st.Core()).GetResource(ctx, book.ID, book.CanonicalURL+"person.vcf")
+			require.NoError(t, err)
+			require.NotNil(t, mapping.PersonID)
+			id := *mapping.PersonID
+			person, err := st.GetPersonContext(ctx, id)
+			require.NoError(t, err)
+			_, err = st.UpdatePersonDisplayNameContext(ctx, id, person.Revision, new("Local"))
+			require.NoError(t, err)
+			points, err := st.ListPersonContactPointsContext(ctx, id, true)
+			require.NoError(t, err)
+			require.Len(t, points, 1)
+			if action == "edit" || action == "remove" {
+				require.NoError(t, st.SupersedePersonContactPointContext(ctx, id, points[0].Envelope.ID, nil))
+			}
+			if action == "edit" || action == "add" {
+				_, err = st.AddPersonContactPointContext(ctx, id, store.PersonContactPointInput{
+					AddressKind: store.ContactAddressPhone, OriginalValue: "+12025550103",
+					Envelope: store.ValueEnvelopeInput{Source: store.ProvenanceUser},
+				})
+				require.NoError(t, err)
+			}
+			before, err := st.ListPersonContactPointsContext(ctx, id, true)
+			require.NoError(t, err)
+			// A full pull of the unchanged card must not restore a removed number.
+			_, err = service.Sync(ctx, SyncOptions{Full: true})
+			require.NoError(t, err)
+			fixture.mu.Lock()
+			fixture.body = bytes.Replace(card("+12025550102"), []byte("FN:Ann"), []byte("FN:Ann Remote"), 1)
+			fixture.etag = `"two"`
+			fixture.mu.Unlock()
+			_, err = service.Sync(ctx, SyncOptions{})
+			require.NoError(t, err)
+			after, err := st.ListPersonContactPointsContext(ctx, id, true)
+			require.NoError(t, err)
+			conflicts, err := service.ListConflicts(ctx)
+			require.NoError(t, err)
+			if action == "rename" {
+				assert.Empty(t, conflicts)
+				require.Len(t, after, 1)
+				assert.Equal(t, "+12025550102", after[0].OriginalValue)
+			} else {
+				assert.Len(t, conflicts, 1)
+				assert.Equal(t, before, after)
+			}
+			person, err = st.GetPersonContext(ctx, id)
+			require.NoError(t, err)
+			assert.Equal(t, new("Local"), person.DisplayName)
+		})
+	}
 }
