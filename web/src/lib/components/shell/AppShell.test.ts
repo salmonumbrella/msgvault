@@ -1636,14 +1636,18 @@ describe('AppShell', () => {
       expect(await screen.findByRole('searchbox', { name: 'Filter people' })).toBe(screen.getByDisplayValue(question));
     });
 
-    it('focuses Undo, returns to History and settles a pending delete before logout', async () => {
+    it('focuses Undo, returns to History and settles deletes added during logout', async () => {
       const fallback = directoryPersonFetch();
-      let finish!: (response: Response) => void;
+      let finishLisbon!: () => void;
+      let finishPorto!: () => void;
       const onLogout = vi.fn();
       const client = createAPIClient(async input => {
         const request = input as Request;
         if (request.url.endsWith('/ask/history/1') && request.method === 'DELETE') {
-          return new Promise<Response>(resolve => { finish = resolve; });
+          return new Promise<Response>(resolve => { finishLisbon = () => resolve(new Response(null, { status: 204 })); });
+        }
+        if (request.url.endsWith('/ask/history/2') && request.method === 'DELETE') {
+          return new Promise<Response>(resolve => { finishPorto = () => resolve(new Response(null, { status: 204 })); });
         }
         if (request.url.endsWith('/ask/history')) return Response.json({ entries: [
           { id: 1, question: 'Lisbon', result_count: 2, run_count: 1, pinned: false, last_run_at: '2026-12-01' },
@@ -1671,9 +1675,14 @@ describe('AppShell', () => {
       expect(document.activeElement).toBe(opener);
       await fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
       expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await waitFor(() => expect(finishLisbon).toBeDefined());
+      await fireEvent.click(opener);
+      await fireEvent.click(await screen.findByRole('button', { name: 'Delete Porto' }));
       expect(onLogout).not.toHaveBeenCalled();
-      finish(new Response(null, { status: 204 }));
+      finishLisbon();
+      await waitFor(() => expect(finishPorto).toBeDefined());
+      expect(onLogout).not.toHaveBeenCalled();
+      finishPorto();
       await waitFor(() => expect(onLogout).toHaveBeenCalledOnce());
     });
 

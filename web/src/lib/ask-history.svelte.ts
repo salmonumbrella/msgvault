@@ -107,6 +107,10 @@ export class AskHistory {
     return false;
   }
 
+  get hasPendingDeletes() {
+    return this.staged.length > 0 || this.deletes.size > 0;
+  }
+
   async settle() {
     const ids = this.takeStaged();
     if (ids.length) {

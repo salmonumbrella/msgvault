@@ -153,7 +153,7 @@
         if (viewError) showFlash(viewError, { tone: 'danger', durationMs: 8000 });
         if (decision && !decision.ok && decision.kind === 'merge_required') flashDecisionError('Resolve the possible duplicate before logging out.');
         if (viewError || !historyOK || (decision && !decision.ok)) return;
-      } while (shellData.hasPendingDeletes || directoryReviewController.pending);
+      } while (shellData.hasPendingDeletes || directoryReviewController.pending || askHistory.hasPendingDeletes);
       if (!exploreState.holdNavigation({ workspace: 'everything' }, () => void leave())) onLogout();
     };
     if (!exploreState.holdNavigation({ workspace: 'everything' }, () => void leave())) void leave();
