@@ -636,7 +636,7 @@ func (f *freezeViaDaemon) End(ctx context.Context) error {
 func init() {
 	backupInitCmd.Flags().StringVar(&backupInitRepo, "repo", "", "Backup repository directory")
 
-	backupCreateCmd.Flags().BoolVar(&backupCreateJSON, "json", false, "Print the new snapshot ID as JSON without progress")
+	backupCreateCmd.Flags().BoolVar(&backupCreateJSON, "json", false, "Print only the new snapshot's ID as JSON, with no progress")
 	backupCreateCmd.Flags().StringVar(&backupCreateRepo, "repo", "", "Backup repository directory")
 	backupCreateCmd.Flags().BoolVar(&backupCreateIncludeConfig, "include-config", false, "Include config.toml verbatim (may contain API keys) in the snapshot")
 	backupCreateCmd.Flags().BoolVar(&backupCreateIncludeTokens, "include-tokens", false, "Include the tokens directory in the snapshot")
