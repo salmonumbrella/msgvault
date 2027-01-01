@@ -316,6 +316,17 @@ async function serveBasemap(page: Page, archive: Buffer, ready = Promise.resolve
   return asked;
 }
 
+for (const [basemap, zoom] of [['outline', 7], ['local', 6.9]] as const) {
+  test(`fits close towns at zoom ${zoom} on the ${basemap} map`, async ({ page }) => {
+    if (basemap === 'local') await serveBasemap(page, townArchive());
+    // Registered last, so it answers instead of the fixtures' people.
+    const towns = [people[0], { ...people[3], longitude: -8.7393, latitude: 38.7223 }];
+    await page.route('**/api/v1/map/people', (route) => route.fulfill({ json: { people: towns, basemap } }));
+    await openMap(page);
+    await expect.poll(() => savedZoom(page)).toBeCloseTo(zoom, 5);
+  });
+}
+
 test('draws the local basemap and keeps the pins, card and view through a theme switch', async ({ page }) => {
   const asked = await serveBasemap(page, townArchive());
   await openMap(page);

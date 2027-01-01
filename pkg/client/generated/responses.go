@@ -2111,6 +2111,8 @@ type GetMapBasemapResponse206 = runtime.File
 
 type GetMapBasemapErrorResponse = ErrorResponse
 
+type GetMapBasemapErrorResponseText string
+
 type GetMapBasemapErrorResponseJSON = ErrorResponse
 
 type GetMapFontResponse = runtime.File
@@ -2118,6 +2120,8 @@ type GetMapFontResponse = runtime.File
 type GetMapFontResponse206 = runtime.File
 
 type GetMapFontErrorResponse = ErrorResponse
+
+type GetMapFontErrorResponseText string
 
 type GetMapFontErrorResponseJSON = ErrorResponse
 
@@ -2140,6 +2144,8 @@ type GetMapSpriteResponse = runtime.File
 type GetMapSpriteResponse206 = runtime.File
 
 type GetMapSpriteErrorResponse = ErrorResponse
+
+type GetMapSpriteErrorResponseText string
 
 type GetMapSpriteErrorResponseJSON = ErrorResponse
 
@@ -6551,6 +6557,7 @@ type GetMapBasemapResp struct {
 	Body         []byte
 	StatusCode   int
 	JSON404      *GetMapBasemapErrorResponse
+	Text416      *GetMapBasemapErrorResponseText
 	JSONDefault  *GetMapBasemapErrorResponseJSON
 }
 
@@ -6559,6 +6566,7 @@ type GetMapFontResp struct {
 	Body         []byte
 	StatusCode   int
 	JSON404      *GetMapFontErrorResponse
+	Text416      *GetMapFontErrorResponseText
 	JSONDefault  *GetMapFontErrorResponseJSON
 }
 
@@ -6586,6 +6594,7 @@ type GetMapSpriteResp struct {
 	Body         []byte
 	StatusCode   int
 	JSON404      *GetMapSpriteErrorResponse
+	Text416      *GetMapSpriteErrorResponseText
 	JSONDefault  *GetMapSpriteErrorResponseJSON
 }
 

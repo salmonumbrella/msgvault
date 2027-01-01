@@ -14,8 +14,7 @@
   import IdentityAvatar from '../common/IdentityAvatar.svelte';
 
   const CLOSEST_ZOOM = 16;
-  // The recipe's world map ends at zoom 6. Fitting at 7 would show bare land outside the region.
-  const FIT_ZOOM = 6.9;
+  const FIT_ZOOM = 7;
   const FIT_PADDING = 48;
   const PREVIEWED = 5;
   const LISTED = 50;
@@ -259,7 +258,9 @@
     // At the farthest zoom a wider box stays centred and spills into the padding, so only a pin's 32px face needs room.
     const degrees = 360 * (map.getContainer().clientWidth - 32) / (512 * 2 ** map.getMinZoom());
     const box = frame(shown, Math.max(0, Math.min(360, degrees)));
-    if (box) map.fitBounds([[box[0], box[1]], [box[2], box[3]]], { padding: FIT_PADDING, maxZoom: FIT_ZOOM, animate });
+    // The recipe's world map ends at zoom 6. Fitting at 7 would show bare land outside the region.
+    const maxZoom = basemap === 'local' ? 6.9 : FIT_ZOOM;
+    if (box) map.fitBounds([[box[0], box[1]], [box[2], box[3]]], { padding: FIT_PADDING, maxZoom, animate });
   }
 
   // The farthest zoom, where the world is as tall as the map, so no one is cut off north or south.

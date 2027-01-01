@@ -17784,6 +17784,10 @@ func (c *Client) GetMapBasemapWithResponse(ctx context.Context, reqEditors ...ru
 			}
 		}
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 416:
+		v := GetMapBasemapErrorResponseText(resp.Content)
+		out.Text416 = &v
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	default:
 		out.JSONDefault = new(GetMapBasemapErrorResponseJSON)
 		bodyBytes := resp.Content
@@ -17848,6 +17852,10 @@ func (c *Client) GetMapFontWithResponse(ctx context.Context, options *GetMapFont
 				}
 			}
 		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 416:
+		v := GetMapFontErrorResponseText(resp.Content)
+		out.Text416 = &v
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	default:
 		out.JSONDefault = new(GetMapFontErrorResponseJSON)
@@ -18082,6 +18090,10 @@ func (c *Client) GetMapSpriteWithResponse(ctx context.Context, options *GetMapSp
 				}
 			}
 		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 416:
+		v := GetMapSpriteErrorResponseText(resp.Content)
+		out.Text416 = &v
 		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
 	default:
 		out.JSONDefault = new(GetMapSpriteErrorResponseJSON)

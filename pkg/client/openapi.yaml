@@ -28759,6 +28759,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Error
+        "416":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Requested Range Not Satisfiable
         default:
           content:
             application/json:
@@ -28809,6 +28815,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Error
+        "416":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Requested Range Not Satisfiable
         default:
           content:
             application/json:
@@ -28920,6 +28932,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Error
+        "416":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Requested Range Not Satisfiable
         default:
           content:
             application/json:

@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"context"
 	"net/http"
-	"path/filepath"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -77,20 +77,26 @@ func (resolve Routes) RegisterMapRoutes(api huma.API) {
 			Description: http.StatusText(http.StatusPartialContent),
 			Content:     op.Responses[apiwire.HTTPStatusKey(http.StatusOK)].Content,
 		}
+		op.Responses[apiwire.HTTPStatusKey(http.StatusRequestedRangeNotSatisfiable)] = &huma.Response{
+			Description: http.StatusText(http.StatusRequestedRangeNotSatisfiable),
+			Content: map[string]*huma.MediaType{
+				"text/plain": {Schema: &huma.Schema{Type: huma.TypeString}},
+			},
+		}
 		apiwire.RegisterRawRoute(api, op, resolve.bind(func(s *Handler, w http.ResponseWriter, r *http.Request) {
 			s.serveMapFile(w, r, name(r))
 		}))
 	}
 	registerFile("getMapBasemap", "/map/basemap.pmtiles", "Read the local PMTiles archive in full or by byte range",
 		func(*http.Request) string { return "basemap.pmtiles" })
-	fontRange := regexp.MustCompile(`^[0-9]+-[0-9]+\.pbf$`)
+	font := regexp.MustCompile(`^fonts/[^/]+/[0-9]+-[0-9]+\.pbf$`)
 	registerFile("getMapFont", "/map/fonts/{fontstack}/{range}", "Read a map font glyph range",
 		func(r *http.Request) string {
-			name := r.PathValue("range")
-			if !fontRange.MatchString(name) {
+			name := path.Join("fonts", r.PathValue("fontstack"), r.PathValue("range"))
+			if !font.MatchString(name) {
 				return ""
 			}
-			return filepath.Join("fonts", r.PathValue("fontstack"), name)
+			return name
 		},
 		apiwire.PathStringParam("fontstack", "Font stack name"), apiwire.PathStringParam("range", "Glyph range file name"))
 	sprite := regexp.MustCompile(`^(light|dark)(@2x)?\.(json|png)$`)
@@ -100,7 +106,7 @@ func (resolve Routes) RegisterMapRoutes(api huma.API) {
 			if !sprite.MatchString(name) {
 				return ""
 			}
-			return filepath.Join("sprites", "v4", name)
+			return path.Join("sprites", "v4", name)
 		},
 		apiwire.PathStringParam("name", "Sprite file name"))
 }

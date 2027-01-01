@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/api"
@@ -107,6 +108,7 @@ func TestMapBasemap(t *testing.T) {
 		"sprites/v4/dark@2x.png":            "icons",
 		"sprites/v4/day.png":                "day",
 		"fonts/Noto Sans Regular/all.pbf":   "all",
+		"0-255.pbf":                         "root",
 		"../outside/0-255.pbf":              "private",
 	} {
 		path := filepath.Join(dir, name)
@@ -143,10 +145,22 @@ func TestMapBasemap(t *testing.T) {
 		assert.Equal(t, "nosniff", res.Header().Get("X-Content-Type-Options"))
 		assert.Equal(t, want, res.Body.String())
 	}
-	for _, path := range []string{"fonts/..%2F..%2Foutside/0-255.pbf", "sprites/day.png", "fonts/Noto%20Sans%20Regular/all.pbf"} {
+	for _, path := range []string{"fonts/%2E%2E/0-255.pbf", "fonts/..%2F..%2Foutside/0-255.pbf", "sprites/day.png", "fonts/Noto%20Sans%20Regular/all.pbf"} {
 		res := organizationRequest(t, srv, http.MethodGet, base+path, nil, "")
 		assert.Equal(t, http.StatusNotFound, res.Code, path)
 	}
+
+	invalid, err := c.GetMapBasemapWithResponse(t.Context(), func(_ context.Context, req *http.Request) error {
+		req.Header.Set("Range", "bytes=10-")
+		return nil
+	})
+	var apiErr *runtime.ClientAPIError
+	require.ErrorAs(t, err, &apiErr)
+	require.Equal(t, http.StatusRequestedRangeNotSatisfiable, apiErr.StatusCode())
+	require.NotNil(t, invalid)
+	require.NotNil(t, invalid.Text416)
+	assert.Equal(t, string(invalid.Body), string(*invalid.Text416))
+	assert.Contains(t, invalid.HTTPResponse.Header.Get("Content-Type"), "text/plain")
 
 	res := organizationRequest(t, srv, http.MethodGet, base+"people", nil, "")
 	require.Equal(t, http.StatusOK, res.Code)
