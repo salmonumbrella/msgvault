@@ -2985,6 +2985,24 @@ func (p PersonFileSuggestionRowMimeFamily) Validate() error {
 	}
 }
 
+type PersonImportStatus string
+
+const (
+	Interrupted                PersonImportStatus = "interrupted"
+	PersonImportStatusComplete PersonImportStatus = "complete"
+	Preview                    PersonImportStatus = "preview"
+)
+
+// Validate checks if the PersonImportStatus value is valid
+func (p PersonImportStatus) Validate() error {
+	switch p {
+	case Interrupted, PersonImportStatusComplete, Preview:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid PersonImportStatus value, got: %v", p))
+	}
+}
+
 type PersonMatchBasisMatched string
 
 const (
@@ -3800,6 +3818,25 @@ func (l ListDirectoryPeopleQuerySort) Validate() error {
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ListDirectoryPeopleQuerySort value, got: %v", l))
+	}
+}
+
+type ImportPeopleFileQueryFormat string
+
+const (
+	FacebookJSON ImportPeopleFileQueryFormat = "facebook_json"
+	GoogleCsv    ImportPeopleFileQueryFormat = "google_csv"
+	LinkedinCsv  ImportPeopleFileQueryFormat = "linkedin_csv"
+	Vcard        ImportPeopleFileQueryFormat = "vcard"
+)
+
+// Validate checks if the ImportPeopleFileQueryFormat value is valid
+func (i ImportPeopleFileQueryFormat) Validate() error {
+	switch i {
+	case FacebookJSON, GoogleCsv, LinkedinCsv, Vcard:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ImportPeopleFileQueryFormat value, got: %v", i))
 	}
 }
 

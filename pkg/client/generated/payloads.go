@@ -216,6 +216,8 @@ type GetDeliveryPolicyBody = DeliveryPolicyQuery
 
 type WriteDeliveryPolicyBody = DeliveryPolicyWrite
 
+type ImportPeopleFileBody = runtime.File
+
 type SearchPeopleBody = PersonSearchRequest
 
 type PatchPersonBody = PatchPersonRequest

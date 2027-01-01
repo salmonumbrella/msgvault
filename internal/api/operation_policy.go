@@ -250,6 +250,9 @@ var operationPolicies = map[string]OperationPolicy{
 
 	"createPerson":           {},
 	"createStandalonePerson": {},
+	"importPeopleFile":       {},
+	"listPersonImports":      {},
+	"getPersonImport":        {},
 	"deletePerson":           {},
 	"findPeopleWhoKnow":      {},
 	"getPersonByUID":         {},

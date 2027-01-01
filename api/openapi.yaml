@@ -15042,6 +15042,111 @@ components:
         - value
         - supported
       type: object
+    PersonImport:
+      additionalProperties: true
+      properties:
+        counts:
+          $ref: "#/components/schemas/PersonImportCounts"
+        created_at:
+          format: date-time
+          type: string
+        entries:
+          items:
+            $ref: "#/components/schemas/PersonImportEntry"
+          type: array
+        file_name:
+          type: string
+        finished_at:
+          format: date-time
+          type:
+            - string
+            - "null"
+        format:
+          type: string
+        id:
+          format: int64
+          type: integer
+        omitted:
+          additionalProperties:
+            format: int64
+            type: integer
+          type: object
+        status:
+          enum:
+            - complete
+            - interrupted
+            - preview
+          type: string
+      required:
+        - format
+        - file_name
+        - status
+        - created_at
+        - counts
+        - omitted
+      type: object
+    PersonImportCounts:
+      additionalProperties: true
+      properties:
+        created:
+          format: int64
+          type: integer
+        failed:
+          format: int64
+          type: integer
+        matched:
+          format: int64
+          type: integer
+        review:
+          format: int64
+          type: integer
+        skipped:
+          format: int64
+          type: integer
+        with_history:
+          format: int64
+          type: integer
+      required:
+        - created
+        - with_history
+        - matched
+        - review
+        - failed
+        - skipped
+      type: object
+    PersonImportEntry:
+      additionalProperties: true
+      properties:
+        error:
+          type: string
+        name:
+          type: string
+        ordinal:
+          format: int64
+          type: integer
+        outcome:
+          type: string
+        person_uid:
+          type: string
+        unapplied:
+          items:
+            type: string
+          type: array
+      required:
+        - ordinal
+        - name
+        - outcome
+      type: object
+    PersonImportsResponse:
+      additionalProperties: true
+      properties:
+        imports:
+          items:
+            $ref: "#/components/schemas/PersonImport"
+          type: array
+      required:
+        - imports
+      type: object
     PersonInboxResponse:
       additionalProperties: true
       properties:
@@ -32555,6 +32660,123 @@ paths:
       summary: Query durable people for the Directory
       tags:
         - API
+  /api/v1/people/imports:
+    get:
+      operationId: listPersonImports
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonImportsResponse"
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: List the 20 newest contact file imports
+      tags:
+        - API
+    post:
+      operationId: importPeopleFile
+      parameters:
+        - in: query
+          name: format
+          required: true
+          schema:
+            enum:
+              - vcard
+              - google_csv
+              - linkedin_csv
+              - facebook_json
+            type: string
+        - in: query
+          name: file_name
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: dry_run
+          schema:
+            type: boolean
+      requestBody:
+        content:
+          application/octet-stream:
+            schema:
+              contentMediaType: application/octet-stream
+              format: binary
+              type: string
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonImport"
+          description: OK
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonImport"
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Import or preview a local contacts file
+      tags:
+        - API
   /api/v1/people/messaging-routes:
     get:
       operationId: getPersonMessagingRoutes
@@ -35756,6 +35978,60 @@ paths:
       security:
         - apiKey: []
       summary: List eligible automatic person fact targets
+      tags:
+        - API
+  /api/v1/person-imports/{id}:
+    get:
+      operationId: getPersonImport
+      parameters:
+        - description: Import ID
+          in: path
+          name: id
+          required: true
+          schema:
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonImport"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Error
+      security:
+        - apiKey: []
+      summary: Read a contact file import report
       tags:
         - API
   /api/v1/person-merge-candidates/{candidate_id}/decision:

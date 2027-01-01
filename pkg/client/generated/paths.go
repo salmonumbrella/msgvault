@@ -882,6 +882,15 @@ func (g GetPersonCardPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(g))
 }
 
+type GetPersonImportPath struct {
+	// ID Import ID
+	ID int64 `json:"id" validate:"gte=1"`
+}
+
+func (g GetPersonImportPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(g))
+}
+
 type DecidePersonMergeCandidatePath struct {
 	// CandidateID Person merge review candidate ID
 	CandidateID int64 `json:"candidate_id" validate:"gte=1"`

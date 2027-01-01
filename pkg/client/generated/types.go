@@ -14722,6 +14722,96 @@ func (p PersonIdentity) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(p))
 }
 
+type PersonImport struct {
+	Counts     PersonImportCounts  `json:"counts"`
+	CreatedAt  time.Time           `json:"created_at" validate:"required"`
+	Entries    []PersonImportEntry `json:"entries,omitempty"`
+	FileName   string              `json:"file_name" validate:"required"`
+	FinishedAt *time.Time          `json:"finished_at,omitempty"`
+	Format     string              `json:"format" validate:"required"`
+	ID         *int64              `json:"id,omitempty"`
+	Omitted    map[string]int64    `json:"omitted"`
+	Status     PersonImportStatus  `json:"status" validate:"required"`
+}
+
+func (p PersonImport) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(p.Counts).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Counts", err)
+		}
+	}
+	if err := typesValidator.Var(p.CreatedAt, "required"); err != nil {
+		errors = errors.Append("CreatedAt", err)
+	}
+	for i, item := range p.Entries {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Entries[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(p.FileName, "required"); err != nil {
+		errors = errors.Append("FileName", err)
+	}
+	if err := typesValidator.Var(p.Format, "required"); err != nil {
+		errors = errors.Append("Format", err)
+	}
+	if v, ok := any(p.Status).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Status", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type PersonImportCounts struct {
+	Created     int64 `json:"created"`
+	Failed      int64 `json:"failed"`
+	Matched     int64 `json:"matched"`
+	Review      int64 `json:"review"`
+	Skipped     int64 `json:"skipped"`
+	WithHistory int64 `json:"with_history"`
+}
+
+type PersonImportEntry struct {
+	ErrorData *string  `json:"error,omitzero"`
+	Name      string   `json:"name" validate:"required"`
+	Ordinal   int64    `json:"ordinal"`
+	Outcome   string   `json:"outcome" validate:"required"`
+	PersonUID *string  `json:"person_uid,omitzero"`
+	Unapplied []string `json:"unapplied,omitempty"`
+}
+
+func (p PersonImportEntry) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
+type PersonImportsResponse struct {
+	Imports []PersonImport `json:"imports" validate:"required"`
+}
+
+func (p PersonImportsResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(p.Imports, "required"); err != nil {
+		errors = errors.Append("Imports", err)
+	}
+	for i, item := range p.Imports {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Imports[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type PersonInboxResponse struct {
 	CacheRevision    string           `json:"cache_revision" validate:"required"`
 	IdentityRevision int64            `json:"identity_revision"`

@@ -37,6 +37,7 @@ type identityCacheTestStore interface {
 	directory.OrganizationStore
 	directory.EmploymentStore
 	directory.StandalonePersonStore
+	directory.PersonImportStore
 	directory.PersonProfileValueStore
 	PersonCompletionStore
 	directory.ContactRouteStore
