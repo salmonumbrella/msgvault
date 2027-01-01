@@ -625,61 +625,65 @@ func TestImportDYI_AttachmentPathEscapeRejected(t *testing.T) {
 	assertSyntheticAttachmentKey(t, ch)
 }
 
-// TestImportDYI_AttachmentSymlinkRejected verifies that an attachment URI
-// pointing at a symlink (e.g. a malicious DYI export that planted a
-// symlink to a sensitive local file) is not followed: handleAttachment
-// returns no storage_path/content_hash, so the symlink target is never
-// copied into the attachment store.
 func TestImportDYI_AttachmentSymlinkRejected(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	st := testutil.NewTestStore(t)
-	tmp := t.TempDir()
-	threadPath := filepath.Join(tmp, "your_activity_across_facebook", "messages", "inbox", "evil_LNK")
-	photosDir := filepath.Join(threadPath, "photos")
-	require.NoError(os.MkdirAll(photosDir, 0755))
-	// Create a "secret" file outside the attachment URI tree and a
-	// symlink at the URI path that points at it. The URI itself stays
-	// inside the export root, so the path-escape guard does not catch
-	// it; only the symlink check does.
-	secret := filepath.Join(t.TempDir(), "secret.txt")
-	require.NoError(os.WriteFile(secret, []byte("password=hunter2"), 0600))
-	link := filepath.Join(photosDir, "innocent.png")
-	if err := os.Symlink(secret, link); err != nil {
-		t.Skipf("symlink not supported: %v", err)
-	}
+	for _, tc := range []struct{ format, file, body string }{
+		{"JSON", "message_1.json", `{"participants":[{"name":"Zoe"},{"name":"Test User"}],"messages":[
+			{"sender_name":"Zoe","timestamp_ms":1600000000000,"type":"Generic",
+			"photos":[{"uri":"messages/inbox/alice_TEST/photos/photo.jpg"}]}]}`},
+		{"HTML", "message_1.html", `<div>Participants: Zoe, Test User</div>
+			<div>Zoe</div><div><img src="photos/photo.jpg"></div><div>Sep 13, 2020, 12:26 PM</div>`},
+		{"E2EE", "chat.json", `{"participants":["Zoe","Test User"],"threadName":"Zoe","messages":[
+			{"senderName":"Zoe","timestamp":1600000000000,"type":"Generic","media":[{"uri":"./photos/photo.jpg"}]}]}`},
+	} {
+		for _, layout := range []string{"linked file", "linked folder", "regular file"} {
+			t.Run(tc.format+"/"+layout, func(t *testing.T) {
+				root, chat := messengerThreadDir(t)
+				if tc.format == "E2EE" {
+					chat = root
+				}
+				require.NoError(t, os.WriteFile(filepath.Join(chat, tc.file), []byte(tc.body), 0600))
+				photos := filepath.Join(chat, "photos")
+				if layout != "linked folder" {
+					require.NoError(t, os.Mkdir(photos, 0700))
+				}
+				source := photos
+				if layout != "regular file" {
+					source = t.TempDir()
+					target, link := source, photos
+					if layout == "linked file" {
+						target, link = filepath.Join(source, "photo.jpg"), filepath.Join(photos, "photo.jpg")
+					}
+					if err := os.Symlink(target, link); err != nil {
+						t.Skipf("symlink not supported: %v", err)
+					}
+				}
+				data := []byte("photo contents")
+				require.NoError(t, os.WriteFile(filepath.Join(source, "photo.jpg"), data, 0600))
 
-	body := `{"participants":[{"name":"A"},{"name":"B"}],"messages":[
-{"sender_name":"A","timestamp_ms":1600000000000,"type":"Generic","photos":[{"uri":"messages/inbox/evil_LNK/photos/innocent.png"}]}
-],"title":"x"}`
-	require.NoError(os.WriteFile(filepath.Join(threadPath, "message_1.json"), []byte(body), 0644))
-
-	attachmentsDir := t.TempDir()
-	summary, err := ImportDYI(t.Context(), st, ImportOptions{
-		Me:             "test.user@facebook.messenger",
-		RootDir:        tmp,
-		AttachmentsDir: attachmentsDir,
-	})
-	require.NoError(err)
-	assert.False(summary.HardErrors, "HardErrors")
-	var sp, ch string
-	err = st.DB().QueryRowContext(t.Context(), "SELECT storage_path, content_hash FROM attachments LIMIT 1").Scan(&sp, &ch)
-	require.NoError(err)
-	assert.Empty(sp, "storage_path: symlinked attachment not rejected")
-	assertSyntheticAttachmentKey(t, ch)
-	// The synthetic hash must never be the hash of the secret's contents.
-	leak := fmt.Sprintf("%x", sha256.Sum256([]byte("password=hunter2")))
-	assert.NotEqual(leak, ch, "content_hash must never be the secret's content hash")
-	// Defense in depth: assert nothing under attachmentsDir contains the
-	// secret bytes, so even a future copy regression would be caught.
-	_ = filepath.Walk(attachmentsDir, func(p string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
-			return nil //nolint:nilerr // skip unreadable entries and dirs; the walk is best-effort
+				st := testutil.NewTestStore(t)
+				dir := t.TempDir()
+				summary, err := ImportDYI(t.Context(), st, ImportOptions{
+					Me: Address("Test User").Email, RootDir: root, AttachmentsDir: dir,
+				})
+				require.NoError(t, err)
+				assert.False(t, summary.HardErrors)
+				var path, hash string
+				require.NoError(t, st.DB().QueryRowContext(t.Context(),
+					"SELECT storage_path, content_hash FROM attachments").Scan(&path, &hash))
+				if layout == "regular file" {
+					got, err := os.ReadFile(filepath.Join(dir, path))
+					require.NoError(t, err)
+					assert.Equal(t, data, got)
+					return
+				}
+				assert.Empty(t, path)
+				assertSyntheticAttachmentKey(t, hash)
+				entries, err := os.ReadDir(dir)
+				require.NoError(t, err)
+				assert.Empty(t, entries)
+			})
 		}
-		data, _ := os.ReadFile(p)
-		assert.NotContains(string(data), "hunter2", "symlink target leaked into attachments store at %s", p)
-		return nil
-	})
+	}
 }
 
 func TestImportDYI_MissingAttachment(t *testing.T) {
