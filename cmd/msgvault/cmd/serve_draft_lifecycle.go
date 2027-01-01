@@ -665,31 +665,30 @@ func (a *storeAPIAdapter) runDraftEdit(
 		}
 		return draftReplyError("accepted_local_failed", err)
 	}
-	var flags []string
-	if len(inspection.EditFlags()) > 0 {
-		target := draftProviderReceipt(receipt)
-		readFlags := func() []string {
-			saved, readErr := client.InspectDraft(ctx, target)
-			if readErr != nil {
-				saved = imaplib.DraftObservation{}
-			}
-			intent.flagReport = draftFlagReport{}
-			return intent.flagReport.compare(inspection, saved)
+	// Finish restoring flags after APPEND even if the caller cancels before cleanup.
+	flagCtx, cancelFlags := withCancelGrace(ctx)
+	original, target := draftProviderReceipt(draft.CurrentReceipt), draftProviderReceipt(receipt)
+	readFlags := func() []string {
+		saved, readErr := client.InspectDraft(flagCtx, target)
+		if readErr != nil {
+			saved = imaplib.DraftObservation{}
 		}
-		flags = readFlags()
-		retried := false
-		for _, tag := range intent.flagReport.MissingFlags {
-			if strings.HasPrefix(tag, `\`) {
-				continue
-			}
-			// One refused tag must not block the others. The final read decides what stuck.
-			_, _ = client.MessageKeywords(ctx, target, &emailtags.MessageTagChange{Add: []string{tag}})
-			retried = true
+		if current, err := client.InspectDraft(flagCtx, original); err == nil && current.Present {
+			inspection = current
 		}
-		if retried {
-			flags = readFlags()
-		}
+		intent.flagReport = draftFlagReport{}
+		return intent.flagReport.compare(inspection, saved)
 	}
+	flags := readFlags()
+	retry := slices.Concat(intent.flagReport.MissingFlags, intent.flagReport.UnverifiedFlags)
+	for _, flag := range retry {
+		// One refused tag must not block the others. The final read decides what stuck.
+		_, _ = client.MessageKeywords(flagCtx, target, &emailtags.MessageTagChange{Add: []string{flag}})
+	}
+	if len(retry) > 0 {
+		flags = readFlags()
+	}
+	cancelFlags()
 	evidenceCtx, cancelPublication := localDraftEvidenceContext(ctx)
 	defer cancelPublication()
 	reportAcceptedLocalFailure := func(cause error) error {
@@ -732,7 +731,7 @@ func (a *storeAPIAdapter) runDraftEdit(
 		}
 		return draftReplyError("cancelled", ctx.Err())
 	}
-	removed, err := client.RemoveDraft(ctx, imaplib.DraftReceipt{Mailbox: draft.CurrentReceipt.Mailbox, UIDValidity: draft.CurrentReceipt.UIDValidity, UID: draft.CurrentReceipt.UID})
+	removed, err := client.RemoveDraft(ctx, original)
 	evidenceCtx, cancelCleanupEvidence := localDraftEvidenceContext(ctx)
 	defer cancelCleanupEvidence()
 	if err != nil || !removed.Complete {
@@ -1194,15 +1193,16 @@ func (a *storeAPIAdapter) runDraftRecover(
 	if draft.Pending.Operation == store.IMAPDraftOperationEdit {
 		replacementReceipt := *draft.Pending.ReplacementReceipt
 		published = draft.CurrentReceipt == replacementReceipt
+		if !published && draft.Pending.OriginalReceipt.UIDValidity != replacementReceipt.UIDValidity {
+			return a.refuseDraftRecovery(
+				ctx, intent, draft, grant, "uidvalidity_mismatch",
+				errors.New("recorded original and replacement generations differ"),
+				&originalObservation, emit,
+			)
+		}
+		replacementObservation, replacementErr := client.InspectDraft(ctx, draftProviderReceipt(replacementReceipt))
+		flags := intent.flagReport.compare(originalObservation, replacementObservation)
 		if !published {
-			if draft.Pending.OriginalReceipt.UIDValidity != replacementReceipt.UIDValidity {
-				return a.refuseDraftRecovery(
-					ctx, intent, draft, grant, "uidvalidity_mismatch",
-					errors.New("recorded original and replacement generations differ"),
-					&originalObservation, emit,
-				)
-			}
-			replacementObservation, replacementErr := client.InspectDraft(ctx, draftProviderReceipt(replacementReceipt))
 			if replacementErr != nil || !replacementObservation.Present || !replacementObservation.Draft || replacementObservation.Deleted {
 				code := draftLifecycleObservationCode(replacementObservation, "provider_refused")
 				if replacementErr == nil {
@@ -1219,7 +1219,6 @@ func (a *storeAPIAdapter) runDraftRecover(
 				return a.refuseDraftRecovery(ctx, intent, draft, grant, code, replacementErr, &replacementObservation, emit)
 			}
 			publicationCtx, cancel := localDraftEvidenceContext(ctx)
-			flags := intent.flagReport.compare(originalObservation, replacementObservation)
 			publishedDraft, publishErr := a.publishRecoveredDraftReplacement(publicationCtx, draft, flags...)
 			if publishErr != nil {
 				output, outputErr := a.draftRecoveryOutput(publicationCtx, draft, "accepted_local_failed", draftLifecycleObservationOutput(replacementObservation), nil, grant)

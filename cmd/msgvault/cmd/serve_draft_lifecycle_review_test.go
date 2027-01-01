@@ -618,16 +618,92 @@ func TestDraftAppendEarlyRejection(t *testing.T) {
 	})
 }
 
+func TestDraftLifecycleEditCancelledDuringRestore(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	barrier := &reviewCmdStoreBarrier{flagMode: "reject"}
+	barrier.onFetch = func(n int32) {
+		if n == 2 {
+			cancel()
+		}
+	}
+	addr, user := startReviewCmdStoreBarrierServer(t, barrier)
+	fixture := newReviewManagedLifecycleFixtureOnServer(t, addr, func() {
+		testutil.AppendIMAPRawMessage(t, user, "Drafts", []byte("From: alice@example.com\r\nTo: bob@example.com\r\nSubject: Original\r\n\r\noriginal\r\n"))
+	})
+	reviewStoreFlagsForLifecycle(t, addr, 1, emersionimap.StoreFlagsAdd, "keep", "refused")
+	req := testDraftRequest(t, []string{api.DraftEdit, fixture.draft.DraftID, "--revision", "1", "--body", "candidate", "--json"})
+	_, err := runReviewDraft(ctx, fixture.adapter, req)
+	require.ErrorContains(t, err, "cancelled")
+	assert.Equal(t, uint32(2), reviewDraftMailboxCount(t, addr))
+	events, err := runReviewLifecycle(t, fixture.adapter, draftRecoverCommand, fixture.draft.DraftID, "--revision", "2", "--json")
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	var output draftLifecycleOutput
+	require.NoError(t, json.Unmarshal([]byte(events[0].Data), &output))
+	assert.Equal(t, []string{"refused"}, output.MissingFlags)
+	assertArchivedDraftFlags(t, fixture, output.Receipt, []string{`\Draft`, "keep"})
+	assert.Equal(t, uint32(1), reviewDraftMailboxCount(t, addr))
+}
+
+func TestDraftLifecycleEditFlagsAddedDuringAppend(t *testing.T) {
+	appended, release := make(chan struct{}), make(chan struct{})
+	barrier := &reviewCmdStoreBarrier{onAppend: func() {
+		close(appended)
+		<-release
+	}}
+	addr, user := startReviewCmdStoreBarrierServer(t, barrier)
+	fixture := newReviewManagedLifecycleFixtureOnServer(t, addr, func() {
+		testutil.AppendIMAPRawMessage(t, user, "Drafts", []byte("From: alice@example.com\r\nTo: bob@example.com\r\nSubject: Original\r\n\r\noriginal\r\n"))
+		testutil.AppendIMAPRawMessage(t, user, "Drafts", []byte("Subject: Other\r\n\r\nother\r\n"))
+	})
+	reviewStoreFlagsForLifecycle(t, addr, 2, emersionimap.StoreFlagsAdd, emersionimap.FlagDraft, "other")
+	req := testDraftRequest(t, []string{api.DraftEdit, fixture.draft.DraftID, "--revision", "1", "--body", "candidate", "--json"})
+	var events []api.CLIRunEvent
+	done := make(chan error, 1)
+	go func() {
+		var err error
+		events, err = runReviewDraft(t.Context(), fixture.adapter, req)
+		done <- err
+	}()
+	select {
+	case <-appended:
+		func() {
+			defer close(release)
+			reviewStoreFlagsForLifecycle(t, addr, 1, emersionimap.StoreFlagsAdd, emersionimap.FlagFlagged, "late")
+		}()
+	case err := <-done:
+		require.FailNow(t, "edit ended before APPEND", "%v", err)
+	}
+	require.NoError(t, <-done)
+	require.Len(t, events, 1)
+	var output draftLifecycleOutput
+	require.NoError(t, json.Unmarshal([]byte(events[0].Data), &output))
+	assert.Empty(t, output.MissingFlags)
+	assertArchivedDraftFlags(t, fixture, output.Receipt, []string{`\Draft`, `\Flagged`, "late"})
+	provider := imaplib.NewClient(fixture.config, testutil.IMAPTestPassword)
+	t.Cleanup(func() { _ = provider.Close() })
+	other, err := provider.InspectDraft(t.Context(), imaplib.DraftReceipt{Mailbox: "Drafts", UIDValidity: 1, UID: 2})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{`\Draft`, "other"}, draftFlagNames(other))
+}
+
 func TestDraftLifecycleEditFlagWarnings(t *testing.T) {
-	for _, mode := range []string{"reject", "drop", "unverified"} {
+	for _, mode := range []string{"reject", "drop", "unverified", "readback"} {
 		t.Run(mode, func(t *testing.T) {
 			barrier := &reviewCmdStoreBarrier{flagMode: mode}
+			if mode == "readback" {
+				barrier.flagMode = "reject"
+				barrier.onAppend = func() { barrier.failRead.Store(true) }
+			}
 			addr, user := startReviewCmdStoreBarrierServer(t, barrier)
 			fixture := newReviewManagedLifecycleFixtureOnServer(t, addr, func() {
 				testutil.AppendIMAPRawMessage(t, user, "Drafts", []byte("From: alice@example.com\r\nTo: bob@example.com\r\nSubject: Original\r\n\r\noriginal\r\n"))
 			})
+			attempts := int32(1)
 			tags := []emersionimap.Flag{emersionimap.FlagFlagged, "reviewtag"}
-			if mode == "reject" {
+			if barrier.flagMode == "reject" {
+				attempts++
 				tags = []emersionimap.Flag{emersionimap.FlagFlagged, "alpha", "beta", "refused"}
 			}
 			reviewStoreFlagsForLifecycle(t, addr, 1, emersionimap.StoreFlagsAdd, tags...)
@@ -637,33 +713,27 @@ func TestDraftLifecycleEditFlagWarnings(t *testing.T) {
 			var output draftLifecycleOutput
 			require.NoError(t, json.Unmarshal([]byte(events[0].Data), &output))
 			assert.Equal(t, "edited", output.Status)
-			attempts := int32(1)
-			if mode == "reject" {
-				attempts++
-			}
 			assert.Equal(t, attempts, barrier.appendCalls.Load())
-			switch mode {
-			case "unverified":
+			if mode == "unverified" {
 				assert.Empty(t, output.MissingFlags)
-				assert.ElementsMatch(t, []string{"\\Flagged", "reviewtag"}, output.UnverifiedFlags)
-				assertArchivedDraftFlags(t, fixture, output.Receipt, []string{"\\Draft"})
-			case "drop":
-				assert.Empty(t, output.MissingFlags)
-				assert.Empty(t, output.UnverifiedFlags)
-				assertArchivedDraftFlags(t, fixture, output.Receipt, []string{`\Draft`, `\Flagged`, "reviewtag"})
-			case "reject":
-				assert.Equal(t, []string{"refused"}, output.MissingFlags)
-				assert.Empty(t, output.UnverifiedFlags)
-				provider := imaplib.NewClient(fixture.config, testutil.IMAPTestPassword)
-				t.Cleanup(func() { _ = provider.Close() })
-				got, err := provider.InspectDraft(t.Context(), imaplib.DraftReceipt{
-					Mailbox: output.Receipt.Mailbox, UIDValidity: output.Receipt.UIDValidity, UID: output.Receipt.UID,
-				})
-				require.NoError(t, err)
-				want := []string{`\Draft`, `\Flagged`, "alpha", "beta"}
-				assert.ElementsMatch(t, want, draftFlagNames(got))
-				assertArchivedDraftFlags(t, fixture, output.Receipt, want)
+				assert.ElementsMatch(t, []string{`\Flagged`, "reviewtag"}, output.UnverifiedFlags)
+				assertArchivedDraftFlags(t, fixture, output.Receipt, []string{`\Draft`})
+				return
 			}
+			want := []string{`\Draft`, `\Flagged`, "reviewtag"}
+			if barrier.flagMode == "reject" {
+				assert.Equal(t, []string{"refused"}, output.MissingFlags)
+				want = []string{`\Draft`, `\Flagged`, "alpha", "beta"}
+			} else {
+				assert.Empty(t, output.MissingFlags)
+			}
+			assert.Empty(t, output.UnverifiedFlags)
+			provider := imaplib.NewClient(fixture.config, testutil.IMAPTestPassword)
+			t.Cleanup(func() { _ = provider.Close() })
+			got, err := provider.InspectDraft(t.Context(), imaplib.DraftReceipt{Mailbox: "Drafts", UIDValidity: 1, UID: output.Receipt.UID})
+			require.NoError(t, err)
+			assert.ElementsMatch(t, want, draftFlagNames(got))
+			assertArchivedDraftFlags(t, fixture, output.Receipt, want)
 		})
 	}
 }
@@ -1674,6 +1744,7 @@ type reviewCmdStoreBarrier struct {
 	expungeCalls atomic.Int32
 	flagMode     string
 	rejectNext   atomic.Bool
+	failRead     atomic.Bool
 	appendErr    error
 	onAppend     func()
 	onFetch      func(int32)
@@ -1695,7 +1766,7 @@ func (s *reviewCmdStoreBarrierSession) Append(
 		return nil, &emersionimap.Error{Type: emersionimap.StatusResponseTypeNo, Text: "keyword refused"}
 	}
 	if s.barrier.flagMode == "drop" {
-		options.Flags = slices.DeleteFunc(options.Flags, func(flag emersionimap.Flag) bool { return flag == "reviewtag" })
+		options.Flags = slices.DeleteFunc(options.Flags, func(flag emersionimap.Flag) bool { return flag == "reviewtag" || flag == emersionimap.FlagFlagged })
 	}
 	if s.barrier.appendErr != nil {
 		s.barrier.appendCalls.Add(1)
@@ -1717,8 +1788,8 @@ func (s *reviewCmdStoreBarrierSession) Fetch(
 	numSet emersionimap.NumSet,
 	options *emersionimap.FetchOptions,
 ) error {
-	if s.barrier.flagMode == "unverified" && s.barrier.fetchCalls.Load() == 1 {
-		options.Flags = false
+	if numSet.String() == "2" && (s.barrier.flagMode == "unverified" || s.barrier.failRead.Swap(false)) {
+		return &emersionimap.Error{Type: emersionimap.StatusResponseTypeNo, Text: "readback refused"}
 	}
 	err := s.Session.Fetch(w, numSet, options)
 	n := s.barrier.fetchCalls.Add(1)

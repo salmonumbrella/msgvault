@@ -470,8 +470,8 @@ for other limits, formatting markers, and supported MIME structures. Unsupported
 mapped safely are rejected. `--body=` sets an empty body. An edit keeps the From,
 Sender, To, Cc, Bcc, Reply-To, Subject, In-Reply-To, and References headers.
 It copies the star and tags. If the server rejects the tagged draft, msgvault
-retries without tags. It adds missing tags one at a time.
-The result lists any star (`\Flagged`) or tag the server dropped. If msgvault
+retries without tags. It tries to restore the star and each missing tag separately.
+The result lists any star (`\Flagged`) or tag still missing. If msgvault
 can't check the saved flags, it lists them as unverified and finishes the edit.
 
 msgvault records the new revision, removes the exact old UID, and confirms
