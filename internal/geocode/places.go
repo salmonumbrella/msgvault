@@ -92,12 +92,8 @@ var placeDictionary = sync.OnceValues(func() (*placeNames, error) {
 })
 
 // Country returns the list's country name for a name or alias, or an empty
-// string for ambiguous codes and the pronoun "us".
+// string for ambiguous codes.
 func Country(text string) string {
-	text = strings.TrimSpace(text)
-	if text == "us" {
-		return ""
-	}
 	d, err := placeDictionary()
 	if err != nil {
 		return ""

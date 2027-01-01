@@ -10,7 +10,7 @@ import (
 func TestCountry(t *testing.T) {
 	for text, want := range map[string]string{
 		"the UK": "United Kingdom", "U.S.A.": "United States", "Netherlands": "The Netherlands",
-		"US": "United States", "U.S.": "United States", "CA": "", "Ontario": "", "us": "",
+		"US": "United States", "U.S.": "United States", "us": "United States", "CA": "", "Ontario": "",
 	} {
 		assert.Equal(t, want, Country(text), text)
 	}

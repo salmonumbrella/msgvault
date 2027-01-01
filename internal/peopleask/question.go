@@ -243,7 +243,8 @@ func (index *knownValues) lookup(words, kinds []string, savedOnly bool) (Facet, 
 				}
 			}
 			if match.Kind != "" {
-				if n < len(words) && placeQualifier(words[n]) {
+				if n < len(words) && (placeQualifier(words[n]) ||
+					!index.values[match.key()] && !requestWord(strings.ToLower(strings.Trim(words[n], "?!.,")))) {
 					return Facet{}, 0
 				}
 				return match, n
@@ -273,7 +274,7 @@ func (q *question) extractKnown(words []string, index *knownValues) string {
 				start++
 			}
 		}
-		if kinds != nil {
+		if kinds != nil && start < len(words) && strings.Trim(words[start], "?!.,") != "us" {
 			if f, n := index.lookup(words[start:], kinds, prep == "at" || prep == "for"); n > 0 {
 				q.filters = append(q.filters, f)
 				q.plainFilter = true

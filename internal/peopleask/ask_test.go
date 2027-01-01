@@ -117,9 +117,22 @@ func TestAskWorkedOutPlaces(t *testing.T) {
 		{"Who is Carol?", nil},
 		{"Who is Victoria?", []int64{4}},
 		{"Who works at Texas Instruments?", []int64{5}},
+		{"Who do I know from Texas Instruments?", []int64{5}},
+		{"Who do I know in Texas?", []int64{2}},
+		{"Who do I know near us.", nil},
 		{"Who is at Austin?", []int64{2}},
 	})
 	checkAnswers(t, people[:1], []askCase{{"in the United States of America", []int64{1}}})
+	checkAnswers(t, []store.AskProfile{profile(1, "Sam", field("place", "US"))}, []askCase{
+		{"place:us", []int64{1}},
+	})
+	sf := profile(1, "Sam", place("San Francisco, California, United States"))
+	us := peopleask.Ask("Who do I know in United States?", []store.AskProfile{sf}, time.Time{})
+	require.Len(t, us.Results, 1)
+	require.Len(t, us.Results[0].Matched, 1)
+	assert.Equal(t, []peopleask.Segment{
+		{Text: "San Francisco, California, "}, {Text: "United States", Match: true},
+	}, us.Results[0].Matched[0].Segments)
 	people = append(people, profile(6, "Victoria"))
 	checkAnswers(t, people, []askCase{{"Who is Victoria?", []int64{6}}})
 	for len(people) <= peopleask.ResultLimit {

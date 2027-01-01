@@ -69,17 +69,21 @@ func matchEnd(text string, end int, prefix bool) (int, bool) {
 func mark(f store.AskField, hits []span) MatchedField {
 	slices.SortFunc(hits, func(a, b span) int { return cmp.Compare(a.start, b.start) })
 	m := MatchedField{Field: f.Field, Label: f.Label}
-	end := hits[0].start
-	for range 20 {
-		if end == 0 {
-			break
+	end := 0
+	limit := len(textcut.PrefixRunes(f.Text, 110))
+	if limit < len(f.Text) {
+		end = hits[0].start
+		for range 20 {
+			if end == 0 {
+				break
+			}
+			end = textutil.CharStart(f.Text, end-1)
 		}
-		end = textutil.CharStart(f.Text, end-1)
 	}
 	if end > 0 {
 		m.Segments = append(m.Segments, Segment{Text: "…"})
+		limit = end + len(textcut.PrefixRunes(f.Text[end:], 110))
 	}
-	limit := end + len(textcut.PrefixRunes(f.Text[end:], 110))
 	for _, h := range hits {
 		if h.start >= limit {
 			break
